@@ -1100,7 +1100,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 				veto |= HAMMER2_SNAPGEN_QUEUE;
 			if (hammer2_count_chain_modified != 0)
 				veto |= HAMMER2_SNAPGEN_COUNT;
-			if (hmp->flush_failed)
+			if (READ_ONCE(hmp->flush_failed))
 				veto |= HAMMER2_SNAPGEN_LATCH;
 		}
 		/* Linux: the control for the slot's writer, see hammer2_flush.c */
