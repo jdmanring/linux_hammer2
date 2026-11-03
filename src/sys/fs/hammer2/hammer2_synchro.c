@@ -1181,6 +1181,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	hammer2_tid_t root_tid = 0;
 	hammer2_tid_t mtid = 0;		/* the master root chain's tid */
 	hammer2_tid_t stid = 0;		/* the slave root chain's tid */
+	struct hammer2_snapgen sg;	/* XXX Linux: lever 2's candidate */
 	char name[HAMMER2_INODE_MAXNAME];
 	char tname[HAMMER2_INODE_MAXNAME];
 	int idx, m, n, error, derror, round, verified, idle;
@@ -1381,7 +1382,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	}
 	error = hammer2_pfs_snapshot(pmp, m, name,
 	    HAMMER2_PFSSNAP_PMPSYNC | HAMMER2_PFSSNAP_MNTLOCKED,
-	    &root_tid, &snap_pmp);
+	    &root_tid, &snap_pmp, &sg);
 	if (error || snap_pmp == NULL) {
 		hammer2_lk_unlock(&hammer2_mntlk);
 		kprintf("syncsnap: snapshot %s error %d\n", name, error);
@@ -1423,7 +1424,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		} else {
 			derror = hammer2_pfs_snapshot(pmp, idx, tname,
 			    HAMMER2_PFSSNAP_PMPSYNC | HAMMER2_PFSSNAP_MNTLOCKED,
-			    NULL, NULL);
+			    NULL, NULL, NULL);
 		}
 		if (derror == 0 || derror == EEXIST) {
 			thr->tgt_valid = 1;

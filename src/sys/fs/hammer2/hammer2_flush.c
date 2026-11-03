@@ -375,6 +375,16 @@ hammer2_flush(hammer2_chain_t *chain, int flags)
 		    info.scan_btype[5],
 		    info.scan_btype[6]);
 #endif
+	/*
+	 * XXX Linux: lever 2's latch (doc/SYNC_DESIGN.md, the amendment's
+	 * item 1).  A failed flush can leave a written chain's parent
+	 * unupdated with nothing to flush it again, and the sync above it
+	 * returns 0, so the device refuses every candidate until it is
+	 * mounted again.  Set here, since the lastdrop caller discards the
+	 * return.
+	 */
+	if (info.error)
+		atomic_set_int(&chain->hmp->flush_failed, 1);
 	hammer2_chain_drop(chain);
 	if (info.parent)
 		hammer2_chain_drop(info.parent);

@@ -1098,6 +1098,7 @@ struct hammer2_dev {
 	int			io_iterator;
 	hammer2_lk_t		vollk;		/* lockmgr lock */
 	hammer2_lk_t		bulklk;		/* bulkfree operation lock */
+	u_int			flush_failed;	/* XXX Linux: lever 2's latch */
 	hammer2_lk_t		bflk;		/* bulk-free manual function lock */
 	int			freemap_relaxed;
 	hammer2_off_t		free_reserved;	/* nominal free reserved */
@@ -1648,8 +1649,29 @@ int hammer2_ioctl_impl(struct inode *, unsigned int, void *, int,
 #define HAMMER2_PFSDEL_LOCKED		0x00000002
 #define HAMMER2_PFSDEL_SNAPONLY		0x00000004	/* a stale delete: snapshots only */
 
+/*
+ * XXX Linux: lever 2's candidate (doc/SYNC_DESIGN.md, the amendment of
+ * 2026-11-01, items 1 to 3), filled by hammer2_pfs_snapshot() for the
+ * synchronization thread's source call: the source device's flush
+ * generation at the cut, and a mask of every leg or read that refused
+ * it, 0 when it may be adopted.
+ */
+#define HAMMER2_SNAPGEN_NOCUT	0x0001	/* no cut read, or the call failed */
+#define HAMMER2_SNAPGEN_REMOTE	0x0002	/* a remote master's, not carried */
+#define HAMMER2_SNAPGEN_READS	0x0004	/* two reads at one point differ */
+#define HAMMER2_SNAPGEN_POINTS	0x0008	/* the cut and the copy differ */
+#define HAMMER2_SNAPGEN_QUEUE	0x0010	/* an inode on a source queue */
+#define HAMMER2_SNAPGEN_COUNT	0x0020	/* a chain still modified */
+#define HAMMER2_SNAPGEN_LATCH	0x0040	/* the device failed a flush */
+#define HAMMER2_SNAPGEN_SLOT	0x0080	/* the copied slot is not the root's */
+
+struct hammer2_snapgen {
+	hammer2_tid_t	gen;
+	u_int		veto;
+};
+
 int hammer2_pfs_snapshot(hammer2_pfs_t *, int, const char *, int,
-    hammer2_tid_t *, hammer2_pfs_t **);
+    hammer2_tid_t *, hammer2_pfs_t **, struct hammer2_snapgen *);
 int hammer2_pfs_delete_byname(hammer2_dev_t *, const char *, int);
 hammer2_pfs_t *hammer2_pfs_find_byname(hammer2_dev_t *, const char *, int *);
 hammer2_dev_t *hammer2_pfs_dev_byclid(const struct uuid *);
