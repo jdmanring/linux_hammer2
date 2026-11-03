@@ -899,17 +899,14 @@ hammer2_ioctl_pfs_snapshot(hammer2_inode_t *ip, void *data)
 		return (EROFS);
 
 	return (hammer2_pfs_snapshot(ip->pmp, 0, pfs->name, pfs->pfs_flags,
-	    NULL, NULL));
+	    NULL, NULL, NULL));
 }
 
-#if defined(HAMMER2_LOCKDEBUG)
 /*
- * Linux: lever 2's instrument, which changes nothing it reads
- * (doc/SYNC_DESIGN.md, skipping unchanged subtrees, the capture and the
- * residue veto), and reads nothing unless debug bit 0x8000 is set.  The
- * device's flush generation is read twice, under two holds of the
- * voldata lock, since the FREEMAP arm of the flush raises it outside
- * that lock.
+ * Linux: the device's flush generation for lever 2's candidate
+ * (doc/SYNC_DESIGN.md, skipping unchanged subtrees, the capture), read
+ * twice under two holds of the voldata lock, since the FREEMAP arm of the
+ * flush raises it outside that lock; the two must agree.
  */
 static void
 hammer2_snap_gen(hammer2_dev_t *hmp, hammer2_tid_t *gen)
@@ -921,6 +918,28 @@ hammer2_snap_gen(hammer2_dev_t *hmp, hammer2_tid_t *gen)
 	gen[1] = hmp->voldata.mirror_tid;
 	hammer2_voldata_unlock(hmp);
 }
+
+/*
+ * Linux: lever 2's queue leg, whether any inode of the PFS is on a
+ * dependency's sideq or on the syncq.
+ */
+static int
+hammer2_snap_queued(hammer2_pfs_t *pmp)
+{
+	hammer2_depend_t *depend;
+	int queued;
+
+	hammer2_spin_ex(&pmp->list_spin);
+	queued = !TAILQ_EMPTY(&pmp->syncq);
+	TAILQ_FOREACH(depend, &pmp->depq, entry) {
+		if (!TAILQ_EMPTY(&depend->sideq))
+			queued = 1;
+	}
+	hammer2_spin_unex(&pmp->list_spin);
+	return (queued);
+}
+
+#if defined(HAMMER2_LOCKDEBUG)
 
 /*
  * Linux: the instrument's count of the PFS's two queues, with the first
@@ -974,10 +993,16 @@ hammer2_snap_queues(hammer2_pfs_t *pmp, const char *name)
  * XXX Linux: the ioctl registers after releasing the transaction and bulklk,
  * then takes the lock for the registration alone.  Upstream registers inside
  * both, where the lock would deadlock against unmount.
+ *
+ * XXX Linux: sg, when not NULL, receives lever 2's candidate
+ * (doc/SYNC_DESIGN.md, the amendment of 2026-11-01, items 1 to 3): the
+ * device's flush generation at the cut and a mask of every leg or read
+ * that refused it.  Only the thread's source call passes it.
  */
 int
 hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
-	int flags, hammer2_tid_t *mtidp, hammer2_pfs_t **pmpp)
+	int flags, hammer2_tid_t *mtidp, hammer2_pfs_t **pmpp,
+	struct hammer2_snapgen *sg)
 {
 	hammer2_dev_t *hmp, *force_local;
 	hammer2_inode_t *ip;
@@ -987,13 +1012,21 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	int mntlocked;
 	hammer2_inode_data_t *wipdata;
 	hammer2_tid_t mtid, starting_inum;
+	hammer2_tid_t gen_t[2] = { 0 }, gen_e[2] = { 0 };
+	u_int veto = HAMMER2_SNAPGEN_NOCUT;
 	int error;
 #if defined(HAMMER2_LOCKDEBUG)
-	hammer2_tid_t gen_s[2] = { 0 }, gen_t[2] = { 0 }, gen_e[2] = { 0 };
+	hammer2_tid_t gen_s[2] = { 0 };
 	int dirty_s = 0, dirty_t = 0, dirty_e = 0;
 	unsigned int rootq0 = 0, rootq1 = 0;
 	int lever2 = (hammer2_debug & 0x8000) != 0;
+	char vbuf[8];
 #endif
+
+	if (sg) {		/* Linux */
+		sg->gen = 0;
+		sg->veto = veto;
+	}
 
 	/*
 	 * XXX Linux: hammer2_sync() needs the mount; the PFS sync does not,
@@ -1021,9 +1054,13 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	 * a super-root it does not have.
 	 */
 	if (hammer2_dev_is_conn(hmp) && (flags & HAMMER2_PFSSNAP_PMPSYNC) &&
-	    !HAMMER2_CTL_NOSNAPROUTE)
+	    !HAMMER2_CTL_NOSNAPROUTE) {
+		/* XXX Linux: no remote candidate until the wire carries one */
+		if (sg)
+			sg->veto |= HAMMER2_SNAPGEN_REMOTE;
 		return (hammer2_remote_snapshot_take(pmp, clindex, name, mtidp,
 		    pmpp));
+	}
 	if (hammer2_dev_is_conn(hmp))	/* XXX Linux */
 		return (EOPNOTSUPP);
 
@@ -1050,12 +1087,29 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		}
 #endif
 		hammer2_trans_init(pmp, HAMMER2_TRANS_ISFLUSH);
+		/*
+		 * XXX Linux: lever 2's cut (doc/SYNC_DESIGN.md, the
+		 * amendment's item 1): the generation and three of the four
+		 * legs, read once here, before the body's own work.  The
+		 * fourth, the slot's equality, is read at the copy below.
+		 */
+		if (sg) {
+			veto = 0;
+			hammer2_snap_gen(hmp, gen_t);
+			if (hammer2_snap_queued(pmp))
+				veto |= HAMMER2_SNAPGEN_QUEUE;
+			if (hammer2_count_chain_modified != 0)
+				veto |= HAMMER2_SNAPGEN_COUNT;
+			if (hmp->flush_failed)
+				veto |= HAMMER2_SNAPGEN_LATCH;
+		}
 		/* Linux: the control for the slot's writer, see hammer2_flush.c */
 		HAMMER2_DEBUG_HOLD(hammer2_snapshot_hold_ms, "snapshot");
 	}
 #if defined(HAMMER2_LOCKDEBUG)
 	if (lever2) {
-		hammer2_snap_gen(hmp, gen_t);
+		if (veto & HAMMER2_SNAPGEN_NOCUT)
+			hammer2_snap_gen(hmp, gen_t);
 		dirty_t = hammer2_count_chain_modified;
 	}
 #endif
@@ -1185,6 +1239,19 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		wipdata->meta = nip->meta;
 		hammer2_spin_ex(&pmp->blockset_spin);
 		wipdata->u.blockset = pmp->pfs_iroot_blocksets[clindex];
+		/*
+		 * XXX Linux: lever 2's equality leg, read here rather than at
+		 * the cut because the root chain is locked only here, under
+		 * the lock the flush holds when it refreshes the slot.  A
+		 * refresh between the cut and here brings only chains
+		 * modified after the cut, which the generation puts above any
+		 * pruned range; a modify here that the slot does not yet
+		 * hold refuses a sound candidate, never the reverse.
+		 */
+		if (sg && bcmp(&wipdata->u.blockset,
+		    &chain->data->ipdata.u.blockset,
+		    sizeof(wipdata->u.blockset)) != 0)
+			veto |= HAMMER2_SNAPGEN_SLOT;
 		hammer2_spin_unex(&pmp->blockset_spin);
 		/*
 		 * XXX Linux: whether the slot copied equals the element's root
@@ -1246,6 +1313,26 @@ done:
 		hammer2_chain_unlock(chain);
 	hammer2_chain_drop(chain);
 
+	/*
+	 * XXX Linux: lever 2's second point, after the copy and before the
+	 * transaction closes; the generation must not have moved since the
+	 * cut.  hmp is the element's device here as at the cut (chain->hmp,
+	 * the same device).
+	 */
+	if (sg) {
+		if ((veto & HAMMER2_SNAPGEN_NOCUT) == 0) {
+			hammer2_snap_gen(hmp, gen_e);
+			if (gen_t[0] != gen_t[1] || gen_e[0] != gen_e[1])
+				veto |= HAMMER2_SNAPGEN_READS;
+			if (gen_t[0] != gen_e[0])
+				veto |= HAMMER2_SNAPGEN_POINTS;
+		}
+		if (error)
+			veto |= HAMMER2_SNAPGEN_NOCUT;
+		sg->gen = gen_t[0];
+		sg->veto = veto;
+	}
+
 #if defined(HAMMER2_LOCKDEBUG)
 	/*
 	 * Linux: the instrument's end of the window, after the copy and
@@ -1256,14 +1343,19 @@ done:
 	 * chainless element's ENOENT above prints nothing.
 	 */
 	if (lever2) {
-		hammer2_snap_gen(hmp, gen_e);
+		if (sg == NULL || (sg->veto & HAMMER2_SNAPGEN_NOCUT))
+			hammer2_snap_gen(hmp, gen_e);
 		dirty_e = hammer2_count_chain_modified;
-		kprintf("lever2: snapshot %s clindex %d flags %08x tid %016llx error %08x gen sync %016llx/%016llx trans %016llx/%016llx end %016llx/%016llx dirty %d/%d/%d root %04x/%04x\n",
+		if (sg)
+			snprintf(vbuf, sizeof(vbuf), "%04x", sg->veto);
+		else
+			snprintf(vbuf, sizeof(vbuf), "-");
+		kprintf("lever2: snapshot %s clindex %d flags %08x tid %016llx error %08x gen sync %016llx/%016llx trans %016llx/%016llx end %016llx/%016llx dirty %d/%d/%d root %04x/%04x veto %s\n",
 		    name, clindex, flags, (unsigned long long)mtid, error,
 		    (unsigned long long)gen_s[0], (unsigned long long)gen_s[1],
 		    (unsigned long long)gen_t[0], (unsigned long long)gen_t[1],
 		    (unsigned long long)gen_e[0], (unsigned long long)gen_e[1],
-		    dirty_s, dirty_t, dirty_e, rootq0, rootq1);
+		    dirty_s, dirty_t, dirty_e, rootq0, rootq1, vbuf);
 		hammer2_snap_queues(pmp, name);
 	}
 #endif

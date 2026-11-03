@@ -530,6 +530,11 @@ setters: its prototype in `hammer2.h` is one more unnamed argument and
 its first and last returns two more `return (x);`, the one inside its
 loop not being counted by the checker. No category is new.
 
+1,707 to 1,709 with lever 2's capture: the seventh argument of
+`hammer2_pfs_snapshot()` is unnamed in its `hammer2.h` prototype, as
+that header's prototypes are, and the helper that reads the source
+PFS's two queues returns `return (x);`. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
