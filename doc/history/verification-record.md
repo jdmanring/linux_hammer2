@@ -28059,3 +28059,35 @@ carried. No cost in these passes meets the survey's rule for an OS-half
 fix. The create's 16 ms tail, with the syncer's kworker in the window,
 is a candidate for the syncer's flush holding the frontend, and it is
 unread.
+
+## The caller's readahead on the debug and KASAN builds, 2026-11-28
+
+`adad6f91` reads a window of `HAMMER2_PBUFSIZE` or less in the task
+that asked for it. The entry "Where a random read's time goes" measured
+it on the release build only. This batch ran it at `54735919`, whose
+`src/` is `adad6f91`'s, on `h2debug-7.3tls` and `h2kasan-7.3tls`
+(`p7-notes/perf-survey/inc12/final.sh`, `final.log`,
+`final-*-54735919.out`, the expected readings written in the script's
+header before the run). QEMU cores were 0 before and after every run.
+
+The control ran first, on the debug build. It was a worktree whose
+in-caller branch marks each folio up to date without reading it.
+`test-fixtures.sh` exited 1 with 10 failures, and in each of them the
+fixture's files failed to verify against the manifest
+(`final-test-fixtures-control-debug-54735919.out`). The fixtures' small
+files take the branch, so a gate run over them can see it.
+
+At the tip on the debug build: `test-fixtures.sh` exited 0 with 0
+failures, over 11 images, 43 files and 110 ioctl results; `test-enospc.sh`
+exited 0 with 0 failures; `throughput.sh` exited 0 with 0 failures,
+reading its 512 MiB file back by hash after a remount; `nix-closure.sh`
+exited 0 with 0 failures, on the 531-path closure of seq55, every file
+hashed against its source and 18076 left after the collection. On the
+KASAN build: `test-fixtures.sh`, `test-enospc.sh` and `nix-closure.sh`
+each exited 0 with 0 failures. The fixtures runs found no WARN, UBSAN
+or KASAN report during the reads and lockdep still enabled, and every
+other run printed 0 kernel warnings.
+The host instruments at the tip: W=1 compiled 24 objects with 0
+warnings, the analyzer found 16 candidates and smatch 59, and both sets
+match increment 11's by file and message once line numbers are removed.
+The compile database has 24 entries.
