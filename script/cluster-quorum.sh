@@ -469,7 +469,10 @@ echo 0 > $P/xop_gap_ms
 # window of its own so its xop_reruns delta is its own: dd of the
 # uncached page at 72 KiB (read_folio), filefrag -B (FIBMAP), and a 4 KiB
 # pwrite at 76 KiB, uncached (the read under i_rwsem, the folio lock and a
-# transaction). Milliseconds run from before the sync, as the probe's do,
+# transaction), and a WILLNEED of the block's fourteen uncached pages past
+# the written one (a forced window of page folios, which one strategy read
+# fills as a folio and its thirteen siblings, so the rerun is that read's).
+# Milliseconds run from before the sync, as the probe's do,
 # and sync-ms to the sync's exit: a window whose writeback was held reads
 # at least the gap there. The page read must be the one written before,
 # and the block read back cold the splice of the writes that answered.
@@ -477,6 +480,12 @@ echo 0 > $P/xop_gap_ms
 # no error to give: ->bmap returns a block number, and hammer2_bmap()
 # answers 0 for an error as for a hole, so filefrag reports the block
 # unmapped. Its control is that: 0 extents with the order out, 1 with it.
+# The WILLNEED has none either, a readahead reporting nothing to its
+# caller: the reading is the file's uptodate pages when the call returns,
+# 15 with the order, the written page and the fourteen read, and 1 with it
+# out, and the fourteen compared afterwards with those written. The count
+# is mincore(2)'s, which reports a page only once it is uptodate;
+# cachestat(2), behind fincore, counts a folio a failed read left.
 dd if=/dev/zero bs=4k count=1 2>/dev/null | tr '\000' '\132' > /tmp/q2.5a
 dd if=/dev/zero bs=4k count=1 2>/dev/null | tr '\000' '\245' > /tmp/q2.a5
 q2() {	# off tag
@@ -497,24 +506,29 @@ q2() {	# off tag
 	read)	dd if=/mnt/h2q/q2 of=/tmp/q2.rd bs=4k skip=18 count=1 > /tmp/q2.out 2>&1 ;;
 	fibmap)	filefrag -B /mnt/h2q/q2 > /tmp/q2.out 2>&1 ;;
 	pwrite)	xfs_io -c 'pwrite -S 0xa5 76k 4k' /mnt/h2q/q2 > /tmp/q2.out 2>&1 ;;
+	willneed) xfs_io -c 'fadvise -w 72k 56k' /mnt/h2q/q2 > /tmp/q2.out 2>&1 ;;
 	esac
 	s=$?
 	t1=$(date +%s%N); r1=$(cat $P/xop_reruns)
+	pg=-
+	[ "$2" = willneed ] && pg=$(xfs_io -r -c 'mmap -r 0 128k' -c mincore /mnt/h2q/q2 2>/dev/null | awk '{ s += $4 } END { print s + 0 }')
 	wait $sp; t2=$(date +%s%N)
 	echo 0 > $P/xop_gap_ms
 	echo 0 > $P/xop_order_off
 	grep -q 'wrote 4096/4096' /tmp/q2.out && dd if=/tmp/q2.a5 of=/tmp/q2.want bs=4k seek=3 count=1 conv=notrunc 2>/dev/null
 	same=-
 	[ "$2" = read ] && { dd if=/tmp/q2.want bs=4k skip=2 count=1 2>/dev/null | cmp -s - /tmp/q2.rd && same=1 || same=0; }
+	[ "$2" = willneed ] && { dd if=/mnt/h2q/q2 of=/tmp/q2.rd bs=4k skip=18 count=14 2>/dev/null
+		dd if=/tmp/q2.want bs=4k skip=2 count=14 2>/dev/null | cmp -s - /tmp/q2.rd && same=1 || same=0; }
 	sync; echo 3 > /proc/sys/vm/drop_caches
 	dd if=/mnt/h2q/q2 bs=64k skip=1 count=1 2>/dev/null | cmp -s - /tmp/q2.want && final=1 || final=0
 	ext=$(sed -n 's/.*: \([0-9][0-9]*\) extents\{0,1\} found.*/\1/p' /tmp/q2.out)
-	echo "vote q2$1-$2 exit $s eio $(grep -c 'Input/output error' /tmp/q2.out) wrote $(grep -c 'wrote 4096/4096' /tmp/q2.out) reruns $((r1 - r0)) ms $(( (t1 - t0) / 1000000 )) same $same final $final ext ${ext:--} sync-ms $(( (t2 - t0) / 1000000 ))"
+	echo "vote q2$1-$2 exit $s eio $(grep -c 'Input/output error' /tmp/q2.out) wrote $(grep -c 'wrote 4096/4096' /tmp/q2.out) reruns $((r1 - r0)) ms $(( (t1 - t0) / 1000000 )) same $same final $final ext ${ext:--} pages ${pg:-none} sync-ms $(( (t2 - t0) / 1000000 ))"
 	rm -f /mnt/h2q/q2
 }
 echo strategy_write > $P/xop_gap_desc
 for off in 0 1; do
-	for k in read fibmap pwrite; do
+	for k in read fibmap pwrite willneed; do
 		q2 $off $k
 	done
 done
@@ -961,25 +975,30 @@ if [ "$QVOTE" = 1 ]; then
 	# block read back cold is the splice of the writes. A sibling served
 	# from the page cache would answer with no rerun, which the delta
 	# catches. With the order out the read and the write fail EIO, and
-	# FIBMAP, which has no error to return, reports the block unmapped.
+	# FIBMAP, which has no error to return, reports the block unmapped,
+	# and the WILLNEED leaves the block's pages not uptodate.
 	# A sync that exits before the gap ends was not held, so an order-off
 	# call had no window to meet: that arm is COULD-NOT-RUN rather than a
 	# reading. The order-on arm is checked whatever the sync took, since a
 	# broken order can itself end the writeback before the gap.
 	unheld() { ym=$(vf "$1" sync-ms); [ -n "$ym" ] && [ "$ym" -lt "$QGAP" ] 2>/dev/null &&
 	    cnr "$1's writeback was not held (sync-ms $ym, gap $QGAP)"; }
-	for k in read fibmap pwrite; do
+	for k in read fibmap pwrite willneed; do
 		x=$(vote "q20-$k")
 		s=$(vf q20-$k exit); e=$(vf q20-$k eio); r=$(vf q20-$k reruns); m=$(vf q20-$k ms); sm=$(vf q20-$k same); f=$(vf q20-$k final); wr=$(vf q20-$k wrote)
 		ok=1
 		[ "$s" = 0 ] && [ "$e" = 0 ] && [ "${r:-0}" -ge 1 ] 2>/dev/null && [ "${m:-0}" -ge $((QGAP - QDELAY)) ] 2>/dev/null && [ "$f" = 1 ] && ok=0
-		case $k in read) [ "$sm" = 1 ] || ok=1 ;; pwrite) [ "$wr" = 1 ] || ok=1 ;; fibmap) [ "$(vf q20-$k ext)" = 1 ] || ok=1 ;; esac
-		check "Q2 $k beside a writeback held between the masters reruns under the order and answers" $ok "${x:-no line} (want exit 0, eio 0, reruns at least 1, ms at least $((QGAP - QDELAY)), final 1)"
+		case $k in read) [ "$sm" = 1 ] || ok=1 ;; pwrite) [ "$wr" = 1 ] || ok=1 ;; fibmap) [ "$(vf q20-$k ext)" = 1 ] || ok=1 ;;
+		willneed) { [ "$sm" = 1 ] && [ "$(vf q20-$k pages)" = 15 ]; } || ok=1 ;; esac
+		check "Q2 $k beside a writeback held between the masters reruns under the order and answers" $ok "${x:-no line} (want exit 0, eio 0, reruns at least 1, ms at least $((QGAP - QDELAY)), final 1; willneed same 1 and pages 15)"
 		x=$(vote "q21-$k"); e=$(vf q21-$k eio); r=$(vf q21-$k reruns)
 		if unheld "q21-$k"; then :
 		elif [ $k = fibmap ]; then
 			[ "${r:-0}" -ge 1 ] 2>/dev/null && [ "$(vf q21-$k ext)" = 0 ]
 			check "Q2 fibmap with xop_order_off reports the block unmapped in the held window, so the call met it" $? "${x:-no line} (want reruns at least 1, ext 0)"
+		elif [ $k = willneed ]; then
+			[ "${r:-0}" -ge 1 ] 2>/dev/null && [ "$(vf q21-$k pages)" = 1 ]
+			check "Q2 willneed with xop_order_off leaves the block's pages unread in the held window, so the call met it" $? "${x:-no line} (want reruns at least 1, pages 1)"
 		else
 			[ "${e:-0}" -ge 1 ] 2>/dev/null
 			check "Q2 $k with xop_order_off fails EIO in the held window, so the call met it" $? "${x:-no line}"
