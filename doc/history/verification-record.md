@@ -27971,8 +27971,8 @@ are the format's 64 KiB check unit and the carried chain lifecycle.
 The one OS-half cost. A window of one folio, which the reader waits on,
 went to a worker anyway. `adad6f91` reads a window of
 `HAMMER2_PBUFSIZE` or less in the caller. Its source was built against
-the release tree (`1b3a9e206a6886d0`) and run against the module before
-it (`469adff266744ade`) in one boot, alternated A B A B A B, each run
+the release tree (module `1b3a9e206a6886d0`) and run against the module
+before it (module `469adff266744ade`) in one boot, alternated A B A B A B, each run
 the exerciser's three passes and then a 1 GiB file written, synced and
 read cold with `dd bs=1M` (`ab-readahead.sh`, `ab-readahead-1b3a9e20.out`):
 
