@@ -94,6 +94,7 @@ case "$MIB" in ''|*[!0-9]*) echo "latency: COULD-NOT-RUN: H2_LAT_MIB is not a nu
 case "$OPS" in ''|*[!0-9]*) echo "latency: COULD-NOT-RUN: H2_LAT_OPS is not a number" >&2; exit 2 ;; esac
 [ "$MIB" -gt 0 ] || { echo "latency: COULD-NOT-RUN: H2_LAT_MIB must be positive" >&2; exit 2; }
 [ "$OPS" -gt 0 ] || { echo "latency: COULD-NOT-RUN: H2_LAT_OPS must be positive" >&2; exit 2; }
+case "$REPEAT" in ''|*[!0-9]*|0) echo "latency: COULD-NOT-RUN: H2_REPEAT must be a positive number" >&2; exit 2 ;; esac
 [ "$MIB" -ge 256 ] || { echo "latency: COULD-NOT-RUN: H2_LAT_MIB below 256 MiB cannot exceed a guest's cache" >&2; exit 2; }
 
 command -v virsh >/dev/null 2>&1 || { echo "latency: COULD-NOT-RUN: no virsh" >&2; exit 2; }
@@ -132,7 +133,12 @@ cc -static -O2 -o "$W/h2lat" test/hammer2-latency.c 2>/dev/null || {
 # the two control images with `truncate` alone and left them raw, so both
 # refused to mount and the run produced no control readings at all while
 # its own mount check, not this comment, was the only thing that said so.
-vol=$((MIB * 3 + 512))
+# Each pass fills the file, rewrites it in place and unlinks it, and
+# HAMMER2 returns none of that to the freemap until a bulkfree scan
+# runs, so its volume holds every pass: about 1.3 times the file each.
+# At three times the file a third repeat ran out of space at 526 MiB.
+# The images are sparse, so the size costs nothing the run does not write.
+vol=$((MIB * (2 * REPEAT + 1) + 512))
 rm -f "$IMG" "$EXT4" "$BTRFS"
 truncate -s "${vol}M" "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || {
 	echo "latency: COULD-NOT-RUN: newfs_hammer2 failed on $IMG" >&2; exit 2; }
