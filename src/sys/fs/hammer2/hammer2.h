@@ -818,7 +818,7 @@ struct hammer2_xop_strategy {
 	 * README.porting.md.
 	 */
 	struct folio		*folio;		/* Linux: was struct buf *bp */
-	struct folio_batch	*siblings;	/* Linux: the block's other dirty folios */
+	struct folio_batch	*siblings;	/* Linux: the block's other folios */
 	char			*block;		/* Linux: a sub-block folio's block, filled once */
 };
 

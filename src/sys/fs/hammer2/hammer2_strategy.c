@@ -368,9 +368,29 @@ hammer2_strategy_decode(hammer2_chain_t *focus, const char *data,
 	}
 }
 
+/* Linux: lay the part of a decoded block one folio covers into it. */
+static void
+hammer2_strategy_read_copy(struct folio *folio, const char *src, size_t dsize,
+    hammer2_off_t skip)
+{
+	size_t fsize = folio_size(folio), len;
+
+	if (skip >= (hammer2_off_t)dsize) {
+		folio_zero_range(folio, 0, fsize);
+		return;
+	}
+	len = dsize - skip;
+	if (len > fsize)
+		len = fsize;
+	memcpy_to_folio(folio, 0, src + skip, len);
+	if (len < fsize)
+		folio_zero_range(folio, len, fsize - len);
+}
+
 /*
- * Fill xop->folio from the collected chain.  Returns a positive errno by
- * the core's convention; the VFS boundary negates.
+ * Fill xop->folio from the collected chain, and the folios of
+ * xop->siblings the chain covers, each marked in *filledp.  Returns a
+ * positive errno by the core's convention; the VFS boundary negates.
  *
  * WHAT DIFFERS FROM UPSTREAM, AND WHY IT IS NOT A LIBERTY.  Upstream
  * panics on an unknown compression type and on an unknown bref type, and
@@ -391,15 +411,15 @@ hammer2_strategy_decode(hammer2_chain_t *focus, const char *data,
  */
 static int
 hammer2_strategy_read_completion(hammer2_xop_strategy_t *xop,
-    hammer2_chain_t *focus, const char *data)
+    hammer2_chain_t *focus, const char *data, unsigned int *filledp)
 {
 	struct folio *folio = xop->folio;
-	size_t fsize = folio_size(folio);
-	hammer2_key_t base;
+	hammer2_key_t base, pos;
 	hammer2_off_t skip;
 	const char *src;
 	char *buf;
-	size_t dsize, len;
+	size_t dsize;
+	unsigned int i;
 	int error;
 
 	error = hammer2_strategy_decode(focus, data, &base, &src, &dsize, &buf);
@@ -423,16 +443,28 @@ hammer2_strategy_read_completion(hammer2_xop_strategy_t *xop,
 		goto out;
 	}
 	skip = xop->lbase - base;
+	hammer2_strategy_read_copy(folio, src, dsize, skip);
 
-	if (skip >= (hammer2_off_t)dsize) {
-		folio_zero_range(folio, 0, fsize);
-	} else {
-		len = dsize - skip;
-		if (len > fsize)
-			len = fsize;
-		memcpy_to_folio(folio, 0, src + skip, len);
-		if (len < fsize)
-			folio_zero_range(folio, len, fsize - len);
+	/*
+	 * Linux: the block's other folios, where a readahead window handed
+	 * the block over as folios smaller than it.  Only a folio that
+	 * begins inside this chain's block is filled from it and marked in
+	 * *filledp; one outside it is left for a lookup of its own, as is
+	 * every sibling of a file living in its inode.  The width is the
+	 * constant and not a shift by keybits, which comes off the media
+	 * unbounded: a data chain of any other width fills the one folio
+	 * the lookup was made for and no more.
+	 */
+	if (xop->siblings && focus->bref.type == HAMMER2_BREF_TYPE_DATA &&
+	    focus->bref.keybits == HAMMER2_PBUFRADIX) {
+		for (i = 0; i < folio_batch_count(xop->siblings); i++) {
+			pos = folio_pos(xop->siblings->folios[i]) - base;
+			if (pos >= HAMMER2_PBUFSIZE)
+				continue;
+			hammer2_strategy_read_copy(xop->siblings->folios[i],
+			    src, dsize, pos);
+			*filledp |= 1U << i;
+		}
 	}
 out:
 	if (buf)
@@ -440,33 +472,68 @@ out:
 	return (error);
 }
 
+/* Linux: end the read of one folio, uptodate only where error is 0. */
+static void
+hammer2_read_done(struct folio *folio, int error)
+{
+	/*
+	 * Linux: the block is copied whole and a file's last block can
+	 * carry bytes past its end, so zero from i_size to the end of the
+	 * folio.  That is what nvextendbuf() does for upstream when a file
+	 * grows, and what keeps a later extend from exposing them.
+	 */
+	if (error == 0) {
+		loff_t isize = i_size_read(folio->mapping->host);
+
+		if (isize < folio_pos(folio) + folio_size(folio))
+			folio_zero_segment(folio, isize > folio_pos(folio) ?
+			    isize - folio_pos(folio) : 0, folio_size(folio));
+		folio_mark_uptodate(folio);
+	}
+	folio_unlock(folio);
+}
+
 /*
- * Read one folio of a regular file.
+ * Read one folio of a regular file and, where siblings is not NULL, the
+ * other folios of its block a readahead window holds, in one XOP.
  *
- * The folio arrives locked and must leave unlocked on every path,
+ * A folio arrives locked and must leave unlocked on every path,
  * including every error: a folio released still locked leaves the next
  * reader in folio_wait_locked() forever, which is a hang and writes no
  * report.  folio_mark_uptodate() is what makes the contents authoritative
  * for every later reader without asking this module again, so it is set
  * only where the bytes are known to be right.
+ *
+ * Linux: the BSD ports run one strategy read per logical buffer, which
+ * is the block.  The page cache hands a block over as up to sixteen
+ * folios wherever it allocates at the mapping's minimum order, a page:
+ * the first window of a read or a fault (page_cache_sync_ra() and
+ * do_sync_mmap_readahead() start at order 0) and every forced one
+ * (page_cache_ra_unbounded()).  A lookup for each of them is fifteen the
+ * block does not need, so the one made for the first folio fills the
+ * rest.  A sibling its chain does not cover is read by itself afterwards,
+ * as every sibling is when the read fails.
  */
-int
-hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
+static int
+hammer2_read_block(struct folio *folio, struct folio_batch *siblings)
 {
 	hammer2_xop_strategy_t *xop;
 	hammer2_inode_t *ip = VTOI(folio->mapping->host);
 	hammer2_chain_t *focus;
 	const char *data;
 	bool guarded = false;	/* Linux: the rerun under the order */
+	unsigned int filled, si;
 	int cerror, error;
 
 again:
+	filled = 0;
 	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
 	if (guarded)
 		down_read(&ip->xop_sem);	/* Linux */
 	xop = hammer2_xop_alloc(ip, HAMMER2_XOP_STRATEGY);
 	xop->lbase = folio_pos(folio);
 	xop->folio = folio;
+	xop->siblings = siblings;
 	hammer2_xop_start(&xop->head, &hammer2_strategy_read_desc);
 
 	cerror = hammer2_xop_collect(&xop->head, 0);
@@ -474,7 +541,8 @@ again:
 	if (error == 0) {
 		focus = xop->head.cluster.focus;
 		data = hammer2_xop_gdata(&xop->head)->buf;
-		error = hammer2_strategy_read_completion(xop, focus, data);
+		error = hammer2_strategy_read_completion(xop, focus, data,
+		    &filled);
 		hammer2_xop_pdata(&xop->head);
 	} else if (error == ENOENT) {
 		/*
@@ -484,6 +552,19 @@ again:
 		 * on is not one: the collect fails it, and it reads EIO.
 		 */
 		folio_zero_range(folio, 0, folio_size(folio));
+		/*
+		 * Linux: and the block's other folios with it.  A data
+		 * chain is created a block wide (hammer2_assign_physical()),
+		 * so none covers them either, which is what a block-sized
+		 * folio zeroed here on a lookup of its first byte already
+		 * takes on trust.
+		 */
+		for (si = 0; siblings && si < folio_batch_count(siblings);
+		    si++) {
+			folio_zero_range(siblings->folios[si], 0,
+			    folio_size(siblings->folios[si]));
+			filled |= 1U << si;
+		}
 		error = 0;
 	}
 	/*
@@ -524,47 +605,46 @@ again:
 		goto again;
 	}
 
-	/*
-	 * Linux: the block is copied whole and a file's last block can
-	 * carry bytes past its end, so zero from i_size to the end of the
-	 * folio.  That is what nvextendbuf() does for upstream when a file
-	 * grows, and what keeps a later extend from exposing them.
-	 */
-	if (error == 0) {
-		loff_t isize = i_size_read(folio->mapping->host);
-
-		if (isize < folio_pos(folio) + folio_size(folio))
-			folio_zero_segment(folio, isize > folio_pos(folio) ?
-			    isize - folio_pos(folio) : 0, folio_size(folio));
-		folio_mark_uptodate(folio);
+	hammer2_read_done(folio, error);
+	for (si = 0; siblings && si < folio_batch_count(siblings); si++) {
+		if (error == 0 && (filled & (1U << si)))
+			hammer2_read_done(siblings->folios[si], 0);
+		else
+			hammer2_read_block(siblings->folios[si], NULL);
 	}
-	folio_unlock(folio);
 
 	/* The block is already named in dmesg by hammer2_chain_testcheck(). */
 	return (hammer2_vfs_errno(error));	/* Linux: negative, EDOM is EIO */
 }
 
+int
+hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
+{
+	return (hammer2_read_block(folio, NULL));
+}
+
 /*
- * Linux: read the folios of a readahead window, each on a worker.
+ * Linux: read the blocks of a readahead window, each on a worker.
  *
  * hammer2_read_folio() verifies the block's checksum and copies it in
  * the caller's context, one block at a time, and on a release kernel
  * that one reader is the ceiling of a sequential read: a third of its
  * profile is xxh64, a sixth the copy, and the device is idle while it
  * runs.  btrfs verifies in bio completion on every CPU.  This hands
- * each folio of the window to an unbound workqueue and returns, so the
+ * each block of the window to an unbound workqueue and returns, so the
  * verify and the copy run on as many CPUs as there are blocks in
  * flight; the window is the superblock's bdi, 4 MiB, sixty-four
  * blocks.  readahead_folio() hands each folio locked with the page
- * cache's reference and no other, and hammer2_read_folio() unlocks it
+ * cache's reference and no other, and hammer2_read_block() unlocks it
  * on every path, which is the whole contract: a locked folio cannot be
  * truncated or evicted from under the worker, so the inode outlives
- * the work.  Where the work item cannot be allocated the folio is read
+ * the work.  Where the work item cannot be allocated the block is read
  * in place, which is what happened for every folio before this.
  */
 struct hammer2_ra_work {
 	struct work_struct work;
 	struct folio *folio;
+	struct folio_batch siblings;	/* the rest of the folio's block */
 };
 
 struct workqueue_struct *hammer2_ra_wq;	/* Linux */
@@ -575,7 +655,7 @@ hammer2_ra_work_fn(struct work_struct *work)
 	struct hammer2_ra_work *w =
 	    container_of(work, struct hammer2_ra_work, work);
 
-	hammer2_read_folio(NULL, w->folio);
+	hammer2_read_block(w->folio, &w->siblings);
 	kfree(w);
 }
 
@@ -583,19 +663,35 @@ void
 hammer2_readahead(struct readahead_control *rac)
 {
 	struct hammer2_ra_work *w;
-	struct folio *folio;
+	struct folio_batch here, *fb;
+	struct folio *folio, *next;
+	pgoff_t last;
 	/*
 	 * A window of one block or less is read here, as every folio was
 	 * before the worker existed.  A random read's caller waits on it
-	 * anyway; an fadvise or madvise WILLNEED of one block now waits for
-	 * it too.  Read first: readahead_folio() takes pages off the count.
+	 * anyway; an fadvise or madvise WILLNEED of one block waits for it
+	 * too.  Read first: readahead_folio() takes pages off the count.
 	 */
 	bool inline_read = readahead_length(rac) <= HAMMER2_PBUFSIZE;
 
-	while ((folio = readahead_folio(rac)) != NULL) {
+	/*
+	 * The window's folios arrive in index order.  Those of one block go
+	 * to one read: a block is sixteen pages, so its siblings fit a
+	 * batch, and a folio the batch has no room for starts a read of its
+	 * own.  The batch is an array only: readahead_folio() has dropped
+	 * its reference, so nothing here releases one.
+	 */
+	next = readahead_folio(rac);
+	while ((folio = next) != NULL) {
 		w = inline_read ? NULL : kmalloc_obj(*w, GFP_NOFS);
+		fb = w ? &w->siblings : &here;
+		folio_batch_init(fb);
+		last = folio->index | ((HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
+		while ((next = readahead_folio(rac)) != NULL &&
+		    next->index <= last && folio_batch_space(fb))
+			folio_batch_add(fb, next);
 		if (w == NULL) {
-			hammer2_read_folio(NULL, folio);
+			hammer2_read_block(folio, fb);
 			continue;
 		}
 		INIT_WORK(&w->work, hammer2_ra_work_fn);

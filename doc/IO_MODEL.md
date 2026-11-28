@@ -494,11 +494,20 @@ is 16, made one random 4 KiB read take 256 KiB from the device: 73 KiB
 after the correction against 256 before, and a median latency of 27.7 to
 28.5 us against 41.9 to 45.0. `doc/history/verification-record.md` has the table.
 
-The file mapping has `->readahead` as well: each folio of the window,
+The file mapping has `->readahead` as well: each block of the window,
 4 MiB by the device's bdi as in btrfs, goes to an unbound
-workqueue of at most one worker per CPU, and `hammer2_read_folio()`
+workqueue of at most one worker per CPU, and `hammer2_read_block()`
 runs there, so the checksum and the copy of one block no longer wait
-for the block before it. Two carried behaviors had to move for that.
+for the block before it. A window of one block or less is read in the
+task that asked for it, which waits on it either way. The page cache
+hands a block over as sixteen page folios wherever it allocates at the
+mapping's minimum order, which is the first window of a read or a fault
+and every forced one, a `WILLNEED` among them. The BSD ports run one
+strategy read per logical buffer, which is the block, and so does this
+path: the read made for a block's first folio in the window fills the
+block's other folios from the same decoded chain, and a hole zeroes
+them. A folio that read does not cover, or any folio of a read that
+failed, is read by itself. Two carried behaviors had to move for that.
 The XOP start gated every XOP on the inode dependency, one per inode
 at a time, which the synchronous ports do and DragonFly does only for
 non-strategy XOPs; strategy XOPs are exempt here as there. And

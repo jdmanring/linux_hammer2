@@ -551,7 +551,7 @@ inode of the number asked for,
 and for a read or `bmap` the data block covering the offset or
 the file's own inode, which the core's lookup returns for every key of
 a direct-data file, for a read only at offset 0 since the read
-completion refuses an inode anywhere else (`hammer2_strategy.c:418-421`);
+completion refuses an inode anywhere else (`hammer2_strategy.c:438-441`);
 an errored inode is taken as the file's, since its frame carries no
 number to check; a refetched block whose
 compression and check methods differ from the blockref the proxy keeps,
@@ -721,7 +721,7 @@ link, as the same bytes on a local volume do. A host booted with
 volume it did not write, trusting the writer. A frame's shape is the
 other kind: an inode fed for a read past a file's base is a frame no
 honest peer sends, and the range check refuses it before the read
-completion's warning sees it (`hammer2_strategy.c:418-421`). So is a
+completion's warning sees it (`hammer2_strategy.c:438-441`). So is a
 directory entry answering `nresolve` or `lookup`: both callers read the
 answer as an inode (`hammer2_inode.c:1098-1099`, `:2105`), and an entry
 with its name in the blockref has no data, so the read is through a
@@ -1057,7 +1057,7 @@ on a mount opened read-only), so nothing reaches
 `writepages` and no page is left under writeback. A dispatch-time
 refusal in the XOP layer was the first shape and is not the design: a
 strategy write ends its folios only inside its storage function
-(`hammer2_strategy.c:1697`, `:1709`, `:1712`), so a refusal before it
+(`hammer2_strategy.c:1793`, `:1805`, `:1808`), so a refusal before it
 would leave every buffered write under writeback until unmount, and the
 buffered writes and attribute changes dispatch no XOP at all
 (`hammer2_vnops.c` starts one at `:136`, `:260`, `:557`, `:714`, `:755`,
@@ -1330,7 +1330,7 @@ rather than from the design document alone.
   `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:3843`).
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
-  collect (`hammer2_strategy.c:1684-1686`), an inode sync clears
+  collect (`hammer2_strategy.c:1780-1782`), an inode sync clears
   `MODIFIED` and on error only prints (`hammer2_inode.c:1927-1937`), and
   the unmount's three syncs run on any superblock
   (`hammer2_vfsops.c:3890-3892`), so what was dirty when the quorum was
