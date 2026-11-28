@@ -26,6 +26,12 @@
  *   fsync               The durable commit on its own, over a batch of
  *                       small writes, which is what an installer does at
  *                       the end of unpacking a package.
+ *   small files         What unpacking a package does to the namespace:
+ *                       each of ten times the operation count (at most
+ *                       MAXOPS) of 4 KiB files created, written and
+ *                       closed, then after a sync and a cache drop each
+ *                       stat()ed cold, then each unlinked.  Not fsynced:
+ *                       the commit has its own pass.
  *
  * O_DIRECT is not used and cannot be: this port has no ->direct_IO, so
  * open(O_DIRECT) returns EINVAL.  O_SYNC is not used either, since
@@ -94,6 +100,27 @@ cmp_ll(const void *a, const void *b)
 	long long x = *(const long long *)a, y = *(const long long *)b;
 
 	return (x < y ? -1 : x > y ? 1 : 0);
+}
+
+/*
+ * Sync and drop the page, dentry and inode caches, saying which.  A drop
+ * refused (the host's tmpfs control runs unprivileged) is printed, and
+ * the passes after it read as warm.
+ */
+static void
+drop_caches(const char *fs, const char *after)
+{
+	int k;
+
+	sync();
+	k = open("/proc/sys/vm/drop_caches", O_WRONLY);
+	if (k >= 0 && write(k, "3", 1) == 1)
+		printf("lat-check %s caches dropped after %s\n", fs, after);
+	else
+		printf("lat-check %s caches not dropped after %s: %s\n",
+		    fs, after, strerror(errno));
+	if (k >= 0)
+		close(k);
 }
 
 /* Mark the start of a pass in CLOCK_MONOTONIC seconds, perf's -k clock. */
@@ -249,15 +276,7 @@ main(int argc, char **argv)
 		 * control runs unprivileged) is said, and the median check
 		 * below still fails a reading served from memory.
 		 */
-		sync();
-		k = open("/proc/sys/vm/drop_caches", O_WRONLY);
-		if (k >= 0 && write(k, "3", 1) == 1)
-			printf("lat-check %s caches dropped after the fill\n", fs);
-		else
-			printf("lat-check %s caches not dropped after the fill: %s\n",
-			    fs, strerror(errno));
-		if (k >= 0)
-			close(k);
+		drop_caches(fs, "the fill");
 	}
 
 	/*
@@ -402,6 +421,95 @@ main(int argc, char **argv)
 			    (double)(now_ns() - t0) / 1e9);
 			checks++;
 		}
+		free(b);
+	}
+
+	/*
+	 * Pass 4: small files in one directory, created, stat()ed cold and
+	 * unlinked, each operation timed alone.
+	 */
+	{
+		long nf = ops * 10 > MAXOPS ? MAXOPS : ops * 10;
+		long long *u = malloc((size_t)nf * sizeof(*u));
+		char *b = malloc(4096);
+		char d[4200], f[4300];
+		long long t0;
+		struct stat fst;
+		int ffd;
+
+		if (!u || !b) {
+			fprintf(stderr, "lat-setup malloc failed\n");
+			return 2;
+		}
+		memset(b, 0x3c, 4096);
+		snprintf(d, sizeof(d), "%s/latency.d", dir);
+		if (mkdir(d, 0755) != 0) {
+			printf("lat-fail mkdir %s: %s\n", d, strerror(errno));
+			fails++;
+			return (1);
+		}
+		phase(fs, "create4k");
+		t0 = now_ns();
+		for (i = 0; i < nf; ++i) {
+			long long a = now_ns();
+
+			snprintf(f, sizeof(f), "%s/f%06ld", d, i);
+			ffd = open(f, O_CREAT | O_EXCL | O_WRONLY, 0644);
+			if (ffd < 0 || write(ffd, b, 4096) != 4096 ||
+			    close(ffd) != 0) {
+				printf("lat-fail create %s: %s\n", f,
+				    strerror(errno));
+				fails++;
+				break;
+			}
+			u[i] = now_ns() - a;
+		}
+		if (i == nf) {
+			summary(fs, "create4k", u, nf,
+			    (double)(now_ns() - t0) / 1e9);
+			checks++;
+		}
+		drop_caches(fs, "the creates");
+		phase(fs, "statcold");
+		t0 = now_ns();
+		for (i = 0; i < nf; ++i) {
+			long long a = now_ns();
+
+			snprintf(f, sizeof(f), "%s/f%06ld", d, i);
+			if (stat(f, &fst) != 0 || fst.st_size != 4096) {
+				printf("lat-fail stat %s: %s\n", f,
+				    strerror(errno));
+				fails++;
+				break;
+			}
+			u[i] = now_ns() - a;
+		}
+		if (i == nf) {
+			summary(fs, "statcold", u, nf,
+			    (double)(now_ns() - t0) / 1e9);
+			checks++;
+		}
+		phase(fs, "unlink");
+		t0 = now_ns();
+		for (i = 0; i < nf; ++i) {
+			long long a = now_ns();
+
+			snprintf(f, sizeof(f), "%s/f%06ld", d, i);
+			if (unlink(f) != 0) {
+				printf("lat-fail unlink %s: %s\n", f,
+				    strerror(errno));
+				fails++;
+				break;
+			}
+			u[i] = now_ns() - a;
+		}
+		if (i == nf) {
+			summary(fs, "unlink", u, nf,
+			    (double)(now_ns() - t0) / 1e9);
+			checks++;
+		}
+		rmdir(d);
+		free(u);
 		free(b);
 	}
 
