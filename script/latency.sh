@@ -306,7 +306,7 @@ while [ "$n" -lt "$REPEAT" ]; do
 		# A pass that ran must report each of its readings.  A missing
 		# one is the failure this catches: a loop that silently skipped
 		# the measurement would otherwise read as a clean run.
-		for m in randread4k randread64k willneed64k randwrite4k_fsync fsync_batch8; do
+		for m in randread4k randread64k willneed64k advise64k randwrite4k_fsync fsync_batch8; do
 			printf '%s\n' "$out" | grep -q "^lat-summary $fs $m " || {
 				echo "  FAIL  $fs produced no $m reading"; fail=$((fail + 1)); }
 		done

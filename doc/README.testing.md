@@ -1862,7 +1862,10 @@ for one folio, and a read of a block asks for a window, which the page
 cache hands over as sixteen page folios on a first read and on every
 `WILLNEED`. Two modes, each from dropped caches: `randread64k`, a `pread`
 of the block, and `willneed64k`, a `posix_fadvise(POSIX_FADV_WILLNEED)`
-of it and then the `pread`, timed as one. The blocks read are eight
+of it and then the `pread`, timed as one, with the advisory call's own
+time printed as `advise64k`: advice that waits for its read is a read,
+and a caller advising a list of ranges then gets them one at a time.
+The blocks read are eight
 apart, so none lies in the window another read started. Every block
 read is summed and compared with a sum taken when the file was filled,
 outside the timed span, and a mismatch fails the run: a read that fills

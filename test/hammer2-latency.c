@@ -28,6 +28,10 @@
  *                       timed span, because a read that fills a folio
  *                       wrong is fast.  The blocks are eight apart, so no
  *                       window of one read holds the block of another.
+ *                       The WILLNEED call is also timed alone (advise64k):
+ *                       advice that waits for its read is a read, and a
+ *                       caller advising a list of ranges gets them one at
+ *                       a time.
  *   random 4 KiB write  A pwrite returns once the page cache has it, so
  *                       its latency alone is the page cache's and would
  *                       flatter every filesystem equally.  The unit
@@ -368,11 +372,12 @@ main(int argc, char **argv)
 		long slots = mb * 2, n = ops < slots ? ops : slots;
 		long stride = slots % 1021 ? 1021 : 1019, bad, blk;
 		unsigned long long *b = malloc(65536);
+		long long *ta = malloc((size_t)n * sizeof(*ta));
 		const char *mode;
 		long long t0;
 		int adv;
 
-		if (!b) {
+		if (!b || !ta) {
 			fprintf(stderr, "lat-setup malloc failed\n");
 			return 2;
 		}
@@ -386,13 +391,17 @@ main(int argc, char **argv)
 			for (i = 0; i < n; ++i) {
 				off_t o;
 				long long a;
+				int e = 0;
 
 				blk = i * stride % slots * 8;
 				o = (off_t)blk << 16;
 				a = now_ns();
-				if ((adv && posix_fadvise(fd, o, 65536,
-				    POSIX_FADV_WILLNEED) != 0) ||
-				    pread(fd, b, 65536, o) != 65536) {
+				if (adv) {
+					e = posix_fadvise(fd, o, 65536,
+					    POSIX_FADV_WILLNEED);
+					ta[i] = now_ns() - a;
+				}
+				if (e != 0 || pread(fd, b, 65536, o) != 65536) {
 					printf("lat-fail %s at block %ld failed\n",
 					    mode, blk);
 					fails++;
@@ -406,6 +415,9 @@ main(int argc, char **argv)
 			if (i < n)
 				continue;
 			summary(fs, mode, t, n, (double)(now_ns() - t0) / 1e9);
+			if (adv)
+				summary(fs, "advise64k", ta, n,
+				    (double)(now_ns() - t0) / 1e9);
 			checks++;
 			if (bad) {
 				printf("lat-fail %s read %ld of %ld block(s) back "
@@ -416,6 +428,7 @@ main(int argc, char **argv)
 				    "fill\n", mode, n);
 			}
 		}
+		free(ta);
 		free(b);
 	}
 
