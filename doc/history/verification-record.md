@@ -27915,3 +27915,75 @@ both. No other exerciser under `test/` times a read of a file it did not
 write: the others that make a file with `ftruncate()` check correctness
 (`hammer2-storm.c`, `hammer2-fallocate.c`, `hammer2-mmap-exercise.c`) or
 are sparse on purpose (`hammer2-seek.c`, `hammer2-seekprobe.c`).
+
+## Where a random read's time goes, 2026-11-28
+
+The first reading of the performance survey, on the filled file of the
+entry above: why HAMMER2's median random 4 KiB read is about twice
+ext4's. Every run is on `h2release-7.3tls`, one boot each, QEMU cores 0
+before and after; the outputs are under `p7-notes/perf-survey/`.
+
+The profile. `latency.sh` gained `H2_LAT_PERF` (`0bec57c6`), which runs
+each pass under `perf record -a -g` on `CLOCK_MONOTONIC` and keeps the
+data and the guest's kallsyms, and the exerciser prints a `lat-phase`
+line at each pass boundary on the same clock so a report selects one
+pass (`lat-prof-0bec57c6.out`, `lat-prof-report.sh`). Over the read pass
+HAMMER2's samples were 57% one kworker, 26% idle and 16% the reader;
+ext4's were 62% the reader. The kworker was `hammer2_ra_work_fn()`, and
+`xxh64` under it, through `hammer2_read_folio()`, the strategy read and
+`hammer2_chain_testcheck()`, was 24.8% and 21.8% of the window's samples
+in the two complete repeats (`lat-prof-0bec57c6-read-h2lat.txt`). The
+third repeat's fill ran out of space, which the next paragraph explains
+and `28bf1dff` fixes, and that profile is void.
+
+The volume. The exerciser now fills, rewrites and unlinks a file of the
+pass's size, and HAMMER2 frees none of it before a bulkfree scan, so a
+volume of three times the file held two repeats. That is the format's
+behavior and not a defect; `latency.sh` now sizes the volume by
+`H2_REPEAT` and refuses one that is not a positive number.
+
+The counts. A sample count taken at a sampling frequency is not time,
+so a kprobe run counted the read pass's calls and timed each hash from
+its entry to its return on the same CPU (`hash-probe.sh`,
+`hash-probe-0c182f35.out`, `-report.txt`; a first attempt found tracefs
+unmounted on the guest, set no probe and is kept as `-void-tracefs`).
+Over 2000 reads: 1996 `hammer2_readahead()` calls and 1996
+`hammer2_read_folio()` calls, so a window of one folio per read; 3975
+`hammer2_chain_testcheck()` calls, 1996 over 65536 bytes and 1979 over
+16384; `xxh64` at a median 5.0 us each and 17.6 ms in all, 8.8 us of a
+read. The second check is the indirect block above the data. The file
+has about 128 of them, so after the first reads each is cached, and it
+is checked again because the carried `hammer2_chain_lastdrop()` frees a
+childless, unmodified chain at its last reference and its `TESTEDGOOD`
+bit with it. DragonFly's `hammer2_chain_lastdrop()` does the same, so
+the cost is carried and recorded here, not changed.
+
+The device. Block tracepoints over the read pass, HAMMER2 and ext4 in
+one boot, each request paired from issue to completion
+(`blk-probe.sh`, `blk-probe-1b3a9e20.out`, `-report.txt`): HAMMER2
+issued 0.958 requests per read, 61.7 KiB each on average, at a median of
+23 us; ext4 1.000 of 4.0 KiB at 22 us. Device time per read was 24.1 us
+and 26.9 us. Under the tracepoints the read medians were 41 and 29 us,
+so the gap is time spent off the device: the 64 KiB block's hash, the
+indirect block's hash and the 64 KiB copy into the page cache, which
+are the format's 64 KiB check unit and the carried chain lifecycle.
+
+The one OS-half cost. A window of one folio, which the reader waits on,
+went to a worker anyway. `adad6f91` reads a window of
+`HAMMER2_PBUFSIZE` or less in the caller. Its source was built against
+the release tree (`1b3a9e206a6886d0`) and run against the module before
+it (`469adff266744ade`) in one boot, alternated A B A B A B, each run
+the exerciser's three passes and then a 1 GiB file written, synced and
+read cold with `dd bs=1M` (`ab-readahead.sh`, `ab-readahead-1b3a9e20.out`):
+
+| run | A read p50 / p95 us | B read p50 / p95 us | A sequential | B sequential |
+|---|---|---|---|---|
+| 1 | 43 / 70 | 40 / 55 | 7.2 GB/s | 7.3 GB/s |
+| 2 | 42 / 61 | 40 / 59 | 6.9 GB/s | 7.5 GB/s |
+| 3 | 43 / 66 | 42 / 64 | 6.9 GB/s | 7.6 GB/s |
+
+The handoff is about 2 us of the read; the rest of the 57% the worker
+held was the read's own work done on another CPU. The sequential read's
+windows are 4 MiB and take the worker in both, as expected; the write
+passes moved within their spread. No fleet run of the debug or KASAN
+build has read `adad6f91` yet.

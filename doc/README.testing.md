@@ -1867,6 +1867,15 @@ before the guest's numbers are believed. `H2_LAT_MIB` may not be set
 below 256, since a file smaller than a guest's cache cannot produce a
 media reading whatever else is done.
 
+`H2_LAT_PERF` names a perf binary on the host, and each pass then runs
+under `perf record -a -g` on `CLOCK_MONOTONIC`; the data and the guest's
+kallsyms, copied while the module is still loaded, are kept under
+`H2_LAT_PERF_OUT`. The exerciser prints a `lat-phase` line on the same
+clock as each pass begins, so `perf report --time` reads one pass. The
+sampler runs on every CPU, so a profiled run's latencies are not a
+latency reading. HAMMER2 returns nothing an unlink frees until a
+bulkfree scan, so the volume is sized by `H2_REPEAT`.
+
 `script/throughput.sh` takes the two readings that decide whether the
 port adds `->readahead` and changes its writeback order, the services
 DragonFly's buffer cache gives HAMMER2 through `cluster_readx()` and
