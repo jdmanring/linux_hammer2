@@ -668,11 +668,13 @@ hammer2_readahead(struct readahead_control *rac)
 	pgoff_t last;
 	/*
 	 * A window of one block or less is read here, as every folio was
-	 * before the worker existed.  A random read's caller waits on it
-	 * anyway; an fadvise or madvise WILLNEED of one block waits for it
-	 * too.  Read first: readahead_folio() takes pages off the count.
+	 * before the worker existed: a read's or a fault's caller waits on
+	 * it anyway.  An advisory call's does not, so a window made while
+	 * hammer2_fadvise() has one counted goes to the worker whatever its
+	 * size.  Read first: readahead_folio() takes pages off the count.
 	 */
-	bool inline_read = readahead_length(rac) <= HAMMER2_PBUFSIZE;
+	bool inline_read = readahead_length(rac) <= HAMMER2_PBUFSIZE &&
+	    atomic_read(&VTOI(rac->mapping->host)->willneed) == 0;
 
 	/*
 	 * The window's folios arrive in index order.  Those of one block go

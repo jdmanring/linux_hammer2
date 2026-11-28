@@ -487,6 +487,10 @@ strategy read: the helper that copies one folio's share of the block
 takes its arguments over two lines, the second with the BSD continuation
 indent. No category is new.
 
+1,685 to 1,686 when `->fadvise` came to count a `WILLNEED` on its inode:
+`hammer2_fadvise()` hands every other advice to `generic_fadvise()` in
+one more `return (x);`. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
