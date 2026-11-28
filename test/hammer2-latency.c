@@ -14,7 +14,9 @@
  *                       is dropped on the guest before the pass and the
  *                       file is sized well above the guest's RAM.  A
  *                       latency served from memory is a cache reading,
- *                       not the filesystem's.
+ *                       not the filesystem's.  The file is filled with
+ *                       incompressible data first, since a hole is read
+ *                       without the device.
  *   random 4 KiB write  A pwrite returns once the page cache has it, so
  *                       its latency alone is the page cache's and would
  *                       flatter every filesystem equally.  The unit
@@ -177,6 +179,72 @@ main(int argc, char **argv)
 	}
 	printf("lat-ok   %s: file ready, %ld MiB, %ld 4 KiB blocks\n",
 	    fs, mb, blocks);
+
+	/*
+	 * The file is filled before it is read.  ftruncate() leaves it a
+	 * hole, and until 2026-11-28 the read pass read that hole: no
+	 * filesystem reads a device to answer it, so the pass timed each
+	 * filesystem's lookup of a block it does not have.  The data is
+	 * pseudo-random so no compression or zero detection stores less
+	 * than was written, and the allocated size is printed before and
+	 * after so a file that is still sparse is visible and fails.
+	 */
+	{
+		static unsigned long long x = 0x9e3779b97f4a7c15ULL;
+		unsigned long long *w = malloc(1 << 20);
+		long m, k;
+
+		if (!w) {
+			fprintf(stderr, "lat-setup malloc failed\n");
+			return 2;
+		}
+		printf("lat-check %s allocated before the fill %lld bytes\n",
+		    fs, (long long)st.st_blocks * 512);
+		for (m = 0; m < mb; ++m) {
+			for (k = 0; k < (1 << 20) / 8; ++k) {
+				x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+				w[k] = x;
+			}
+			if (pwrite(fd, w, 1 << 20, (off_t)m << 20) != 1 << 20) {
+				printf("lat-fail fill write at %ld MiB failed: %s\n",
+				    m, strerror(errno));
+				fails++;
+				return (1);
+			}
+		}
+		free(w);
+		if (fsync(fd) != 0 || fstat(fd, &st) != 0) {
+			printf("lat-fail fill fsync failed: %s\n", strerror(errno));
+			fails++;
+			return (1);
+		}
+		printf("lat-check %s allocated after the fill %lld bytes\n",
+		    fs, (long long)st.st_blocks * 512);
+		checks++;
+		if ((long long)st.st_blocks * 512 < (long long)mb * 1024 * 1024) {
+			printf("lat-fail the filled file holds %lld bytes of "
+			    "%ld MiB, so the read pass would read holes\n",
+			    (long long)st.st_blocks * 512, mb);
+			fails++;
+			return (1);
+		}
+		printf("lat-ok   %s: file filled, every block allocated\n", fs);
+		/*
+		 * The driving side's drop came before the fill, which put the
+		 * file back in the cache.  A drop refused here (the host's tmpfs
+		 * control runs unprivileged) is said, and the median check
+		 * below still fails a reading served from memory.
+		 */
+		sync();
+		k = open("/proc/sys/vm/drop_caches", O_WRONLY);
+		if (k >= 0 && write(k, "3", 1) == 1)
+			printf("lat-check %s caches dropped after the fill\n", fs);
+		else
+			printf("lat-check %s caches not dropped after the fill: %s\n",
+			    fs, strerror(errno));
+		if (k >= 0)
+			close(k);
+	}
 
 	/*
 	 * Pass 1: random 4 KiB read, cold.  The driving script drops the

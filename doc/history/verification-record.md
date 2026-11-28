@@ -27868,3 +27868,50 @@ rerun on the edited script (`inc11/gates-psline.log`, script
 `1147d227`): the module built at `8a1d4ec1` (`ad58ab64`) read 17 checks,
 0 failed, with 0 threads, and `7477eba8` 17 checks, 1 failed, with 2;
 QEMU cores 0.
+
+## The random read pass read holes, 2026-11-28
+
+`test/hammer2-latency.c` created its file with `ftruncate()` and read it
+at random 4 KiB offsets before writing anything to it, in the only
+version it has had (`a8763fed`): no `pwrite` precedes the read pass. A
+read of a hole reaches no device on any of the three filesystems, so
+every `randread4k` figure the record holds timed a filesystem's lookup of
+a block it does not have, not a read of media: "Per-operation latency,
+the half that was never measured" (49 us against ext4's 11 and btrfs's
+23, read there as "what a 64 KiB block read through a DIO cache costs
+against a 4 KiB page-cache read"), "The kernel of record advanced to
+7.3-rc4" (47, 11, 24), the rc4 to rc5 movement under "The style gate
+could not see the tree of record, and said otherwise" (49 to 74, cause
+open), the 2026-10-02 and 2026-10-17 tables (64, 17, 33 and 47, 11, 24),
+and the two readings under "fsync commits the volume" (8, 2, 3 and 11,
+2, 2). Those numbers stand as what they measured. The mechanism the
+first gave for them does not, and no movement among them is a movement
+in reading data. The exerciser's own check, a median above a
+microsecond, separated a cached read from a lookup and could not
+separate a lookup from a read; ext4's hole lookup passed it at about
+1 us.
+
+The exerciser now fills the file with xorshift data before the read
+pass, prints its allocated bytes before and after the fill and fails a
+file that still holds less than its size, then syncs and drops the
+caches itself, since the driving side's drop came before the fill. Both
+were run on `h2release-7.3tls` in one session, the module of `6250f801`
+(`469adff2`), 2000 operations over 1024 MiB, QEMU cores 0
+(`p7-notes/perf-survey/lat-holes-6250f801.out`, `lat-filled.out`),
+microseconds at the median and p95:
+
+| file | HAMMER2 | ext4 | btrfs |
+|---|---|---|---|
+| holes, the old exerciser | 9 / 12 | 1 / 3 | 2 / 4 |
+| filled, every block allocated | 43 / 65 | 23 / 29 | 29 / 42 |
+
+The fill allocated 1075855360, 1073745920 and 1073741824 bytes and the
+guest's drop succeeded on each; the host's `tmpfs` control allocated
+its 64 MiB, was refused the drop as an unprivileged user and said so,
+and still failed its cache check at 871 ns. On data HAMMER2 reads at
+about twice ext4's median and 1.5 times btrfs's; the hole lookup is nine
+times ext4's. Neither is attributed here; the performance survey reads
+both. No other exerciser under `test/` times a read of a file it did not
+write: the others that make a file with `ftruncate()` check correctness
+(`hammer2-storm.c`, `hammer2-fallocate.c`, `hammer2-mmap-exercise.c`) or
+are sparse on purpose (`hammer2-seek.c`, `hammer2-seekprobe.c`).
