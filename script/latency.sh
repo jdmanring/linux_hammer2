@@ -34,6 +34,13 @@
 #   H2_LAT_OPS=2000          operations per pass
 #   H2_LAT_IMAGE             the HAMMER2 image (H2_FIXTURE_DIR by default)
 #   H2_LAT_MODARGS           module parameters for the guest's insmod
+#   H2_LAT_PERF              a perf binary on the host: each pass then runs
+#                            under `perf record -a -g -k CLOCK_MONOTONIC`, and
+#                            its data and the guest's kallsyms, read before the
+#                            module unloads, are kept in H2_LAT_PERF_OUT (made
+#                            if absent). Profiled latencies are not latency
+#                            readings, since the sampler runs on every CPU; the
+#                            exerciser's lat-phase lines slice the profile.
 #   KDIR                     the kernel of record's build tree, required
 
 # Run from a private copy so an edit to this file during a run cannot be
@@ -53,6 +60,9 @@ BTRFS=${H2_LAT_BTRFS:-$FIXDIR/latency-btrfs.img}
 MIB=${H2_LAT_MIB:-1024}
 OPS=${H2_LAT_OPS:-2000}
 MODARGS=${H2_LAT_MODARGS:-}
+PERF=${H2_LAT_PERF:-}
+PERFOUT=${H2_LAT_PERF_OUT:-}
+LATCMD=/tmp/h2lat
 REPEAT=${H2_REPEAT:-1}
 GUEST=${H2_GUEST:-artix-s6-kde}
 GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
@@ -73,6 +83,11 @@ fail=0; ringcnr=
 # cache holds the whole file is a cache reading whatever the exerciser
 # does, and the file size below is chosen against the guest's RAM so that
 # cannot happen.  Both are printed.
+if [ -n "$PERF" ]; then
+	[ -x "$PERF" ] || { echo "latency: COULD-NOT-RUN: H2_LAT_PERF=$PERF is not executable" >&2; exit 2; }
+	[ -n "$PERFOUT" ] && mkdir -p "$PERFOUT" || { echo "latency: COULD-NOT-RUN: H2_LAT_PERF needs H2_LAT_PERF_OUT" >&2; exit 2; }
+	LATCMD="/tmp/perf record -q -a -g -k CLOCK_MONOTONIC -o /tmp/perf.data -- /tmp/h2lat"
+fi
 case "$MIB" in ''|*[!0-9]*) echo "latency: COULD-NOT-RUN: H2_LAT_MIB is not a number" >&2; exit 2 ;; esac
 case "$OPS" in ''|*[!0-9]*) echo "latency: COULD-NOT-RUN: H2_LAT_OPS is not a number" >&2; exit 2 ;; esac
 [ "$MIB" -gt 0 ] || { echo "latency: COULD-NOT-RUN: H2_LAT_MIB must be positive" >&2; exit 2; }
@@ -191,6 +206,9 @@ scp -q -o ConnectTimeout=5 "$W/h2lat" "$GUEST_SSH:/tmp/h2lat" >/dev/null 2>&1 ||
 scp -q -o ConnectTimeout=5 "$KO" "$GUEST_SSH:/tmp/hammer2.ko" >/dev/null 2>&1 || {
 	echo "latency: COULD-NOT-RUN: could not copy the module to the guest" >&2
 	down; exit 2; }
+[ -z "$PERF" ] || scp -q -o ConnectTimeout=5 "$PERF" "$GUEST_SSH:/tmp/perf" >/dev/null 2>&1 || {
+	echo "latency: COULD-NOT-RUN: could not copy perf to the guest" >&2
+	down; exit 2; }
 
 # The host's tmpfs is the fourth control and needs no guest: it is what a
 # reading served from memory looks like, and it must fail the exerciser's
@@ -250,7 +268,8 @@ while [ "$n" -lt "$REPEAT" ]; do
 				# the write passes, where it would only add noise.
 				sync; echo 3 > /proc/sys/vm/drop_caches
 				dmesg -C; echo h2ring-start > /dev/kmsg
-				/tmp/h2lat /mnt/$fs $fs $MIB $OPS 2>&1
+				$LATCMD /mnt/$fs $fs $MIB $OPS 2>&1
+				[ -z '$PERF' ] || cat /proc/kallsyms > /tmp/kallsyms
 				test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 				echo \"kernel warnings \$(dmesg | grep -c 'cut here\|page allocation failure\|BUG: KASAN')\"
 			else
@@ -260,6 +279,13 @@ while [ "$n" -lt "$REPEAT" ]; do
 			rmmod hammer2 2>/dev/null || true
 		" 2>&1)
 		printf '%s\n' "$out" | sed 's/^/  /'
+		if [ -n "$PERF" ]; then
+			for f in perf.data kallsyms; do
+				scp -q -o ConnectTimeout=5 "$GUEST_SSH:/tmp/$f" "$PERFOUT/$fs-$n.$f" >/dev/null 2>&1 && [ -s "$PERFOUT/$fs-$n.$f" ] || {
+					echo "  FAIL  $fs kept no $f"; fail=$((fail + 1)); }
+			done
+			ssh -o ConnectTimeout=5 "$GUEST_SSH" 'rm -f /tmp/perf.data /tmp/kallsyms' >/dev/null 2>&1
+		fi
 		# A pass whose own filesystem was not mounted took no reading,
 		# and that is a failure rather than a skip to record: a missing
 		# control is the reason to distrust every number beside it.

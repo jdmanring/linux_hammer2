@@ -51,6 +51,8 @@
  *     lat-fail <what>        a check that failed
  *     lat-check <what>       a reading, in microseconds
  *     lat-summary <fs> <mode> <n> <ops/s> <min> <p50> <p95> <p99> <max>
+ *     lat-phase <fs> <pass> <s.us>  a pass begins, on CLOCK_MONOTONIC, so a
+ *                            profile recorded on that clock is sliced by pass
  *
  * The ops/s column is not comparable across the three modes, because an
  * "op" is a different amount of work in each: one read, one write plus a
@@ -92,6 +94,17 @@ cmp_ll(const void *a, const void *b)
 	long long x = *(const long long *)a, y = *(const long long *)b;
 
 	return (x < y ? -1 : x > y ? 1 : 0);
+}
+
+/* Mark the start of a pass in CLOCK_MONOTONIC seconds, perf's -k clock. */
+static void
+phase(const char *fs, const char *pass)
+{
+	long long ns = now_ns();
+
+	printf("lat-phase %s %s %lld.%06lld\n", fs, pass, ns / 1000000000LL,
+	    ns % 1000000000LL / 1000);
+	fflush(stdout);
 }
 
 /* Print the summary line for one pass.  ns are converted to microseconds. */
@@ -198,6 +211,7 @@ main(int argc, char **argv)
 			fprintf(stderr, "lat-setup malloc failed\n");
 			return 2;
 		}
+		phase(fs, "fill");
 		printf("lat-check %s allocated before the fill %lld bytes\n",
 		    fs, (long long)st.st_blocks * 512);
 		for (m = 0; m < mb; ++m) {
@@ -253,13 +267,15 @@ main(int argc, char **argv)
 	 * is visible in the numbers instead of silently flattering.
 	 */
 	{
-		long long t0 = now_ns();
+		long long t0;
 		char *b = malloc(4096);
 
 		if (!b) {
 			fprintf(stderr, "lat-setup malloc failed\n");
 			return 2;
 		}
+		phase(fs, "randread4k");
+		t0 = now_ns();
 		for (i = 0; i < ops; ++i) {
 			off_t o = rand_off(blocks);
 			long long a = now_ns();
@@ -298,7 +314,7 @@ main(int argc, char **argv)
 	 * unit a database's commit is.
 	 */
 	{
-		long long t0 = now_ns();
+		long long t0;
 		char *b = malloc(4096);
 
 		if (!b) {
@@ -306,6 +322,8 @@ main(int argc, char **argv)
 			return 2;
 		}
 		memset(b, 0x5a, 4096);
+		phase(fs, "randwrite4k_fsync");
+		t0 = now_ns();
 		for (i = 0; i < ops; ++i) {
 			off_t o = rand_off(blocks);
 			long long a = now_ns();
@@ -339,7 +357,7 @@ main(int argc, char **argv)
 	 */
 	{
 		long batches = ops / 8;
-		long long t0 = now_ns();
+		long long t0;
 		char *b = malloc(4096);
 
 		if (!b) {
@@ -347,6 +365,8 @@ main(int argc, char **argv)
 			return 2;
 		}
 		memset(b, 0xa5, 4096);
+		phase(fs, "fsync_batch8");
+		t0 = now_ns();
 		for (i = 0; i < batches; ++i) {
 			int k;
 			long long a;
@@ -385,6 +405,7 @@ main(int argc, char **argv)
 		free(b);
 	}
 
+	phase(fs, "end");
 	close(fd);
 	unlink(path);
 	free(t);
