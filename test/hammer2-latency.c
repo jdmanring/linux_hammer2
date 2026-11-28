@@ -1,4 +1,4 @@
-/* Per-operation latency on a HAMMER2 file: random 4 KiB and fsync.
+/* Per-operation latency on a HAMMER2 file: random reads and fsync.
  *
  * Every performance number this tree had was sequential.  Sequential
  * throughput is where a copy-on-write filesystem with 64 KiB blocks and a
@@ -17,6 +17,17 @@
  *                       not the filesystem's.  The file is filled with
  *                       incompressible data first, since a hole is read
  *                       without the device.
+ *   random 64 KiB read  A whole block, cold, by a plain pread and then by
+ *                       a WILLNEED of the block and the pread.  A read of
+ *                       one page asks the filesystem for one folio; a read
+ *                       of a block asks for a window, which the page cache
+ *                       hands over as page folios unless it has grown, and
+ *                       a forced window always.  The 4 KiB pass cannot see
+ *                       what that costs.  Each block read is compared with
+ *                       a sum taken when the file was filled, outside the
+ *                       timed span, because a read that fills a folio
+ *                       wrong is fast.  The blocks are eight apart, so no
+ *                       window of one read holds the block of another.
  *   random 4 KiB write  A pwrite returns once the page cache has it, so
  *                       its latency alone is the page cache's and would
  *                       flatter every filesystem equally.  The unit
@@ -92,6 +103,18 @@ now_ns(void)
 
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return ((long long)ts.tv_sec * 1000000000LL + ts.tv_nsec);
+}
+
+/* The sum of one 64 KiB block, taken at the fill and again at a read. */
+static unsigned long long
+bsum(const unsigned long long *p)
+{
+	unsigned long long h = 0;
+	long k;
+
+	for (k = 0; k < 65536 / 8; ++k)
+		h = h * 0x9e3779b97f4a7c15ULL + p[k];
+	return (h);
 }
 
 static int
@@ -170,6 +193,7 @@ main(int argc, char **argv)
 	long ops = argc > 4 ? atol(argv[4]) : 2000;
 	char path[4096];
 	long blocks;
+	unsigned long long *bs;
 	long long *t;
 	long i;
 	int fd;
@@ -184,7 +208,8 @@ main(int argc, char **argv)
 	}
 	blocks = mb * 256;			/* 4 KiB blocks in the file */
 	t = malloc((size_t)ops * sizeof(*t));
-	if (!t) {
+	bs = malloc((size_t)mb * 16 * sizeof(*bs));	/* a sum a 64 KiB block */
+	if (!t || !bs) {
 		fprintf(stderr, "lat-setup malloc failed\n");
 		return 2;
 	}
@@ -246,6 +271,8 @@ main(int argc, char **argv)
 				x ^= x << 13; x ^= x >> 7; x ^= x << 17;
 				w[k] = x;
 			}
+			for (k = 0; k < 16; ++k)
+				bs[m * 16 + k] = bsum(w + k * (65536 / 8));
 			if (pwrite(fd, w, 1 << 20, (off_t)m << 20) != 1 << 20) {
 				printf("lat-fail fill write at %ld MiB failed: %s\n",
 				    m, strerror(errno));
@@ -322,6 +349,71 @@ main(int argc, char **argv)
 			} else {
 				printf("lat-ok   randread4k median is device "
 				    "speed, the cache was cold\n");
+			}
+		}
+		free(b);
+	}
+
+	/*
+	 * A whole block, cold: a pread of it, then a WILLNEED of it and the
+	 * pread, each from dropped caches and each block compared with the
+	 * fill's sum.  The file is cut into slots of eight blocks and a read
+	 * takes the first block of the next slot of a fixed stride, so no
+	 * block is read twice in a pass and none lies in the window another
+	 * read started: a 64 KiB read's first window is four times the
+	 * request at most.  At most one read a slot, so a small file runs
+	 * fewer than the operation count and the summary says how many.
+	 */
+	{
+		long slots = mb * 2, n = ops < slots ? ops : slots;
+		long stride = slots % 1021 ? 1021 : 1019, bad, blk;
+		unsigned long long *b = malloc(65536);
+		const char *mode;
+		long long t0;
+		int adv;
+
+		if (!b) {
+			fprintf(stderr, "lat-setup malloc failed\n");
+			return 2;
+		}
+		for (adv = 0; adv < 2; ++adv) {
+			mode = adv ? "willneed64k" : "randread64k";
+			drop_caches(fs, adv ? "the 64 KiB reads" :
+			    "the 4 KiB reads");
+			phase(fs, mode);
+			bad = 0;
+			t0 = now_ns();
+			for (i = 0; i < n; ++i) {
+				off_t o;
+				long long a;
+
+				blk = i * stride % slots * 8;
+				o = (off_t)blk << 16;
+				a = now_ns();
+				if ((adv && posix_fadvise(fd, o, 65536,
+				    POSIX_FADV_WILLNEED) != 0) ||
+				    pread(fd, b, 65536, o) != 65536) {
+					printf("lat-fail %s at block %ld failed\n",
+					    mode, blk);
+					fails++;
+					break;
+				}
+				t[i] = now_ns() - a;
+				if (bsum(b) != bs[blk] && bad++ < 8)
+					printf("lat-check %s %s block %ld read back "
+					    "wrong\n", fs, mode, blk);
+			}
+			if (i < n)
+				continue;
+			summary(fs, mode, t, n, (double)(now_ns() - t0) / 1e9);
+			checks++;
+			if (bad) {
+				printf("lat-fail %s read %ld of %ld block(s) back "
+				    "wrong\n", mode, bad, n);
+				fails++;
+			} else {
+				printf("lat-ok   %s: %ld block(s) match the "
+				    "fill\n", mode, n);
 			}
 		}
 		free(b);

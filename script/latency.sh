@@ -1,6 +1,6 @@
 #!/bin/sh
-# Per-operation latency: random 4 KiB and fsync, on this port and on the
-# reference filesystems beside it.
+# Per-operation latency: random reads of a page and of a block, and fsync,
+# on this port and on the reference filesystems beside it.
 #
 # Every performance number this tree had was sequential.  Sequential
 # throughput is where a copy-on-write filesystem with 64 KiB blocks and a
@@ -303,13 +303,17 @@ while [ "$n" -lt "$REPEAT" ]; do
 			i=$((i + 1)); continue
 		fi
 		printf '%s\n' "$out" | grep -q "^${fs} mount refused" && { echo "  FAIL  $fs did not mount"; fail=$((fail + 1)); }
-		# A pass that ran must report its three readings.  A missing one
-		# is the failure this catches: a loop that silently skipped the
-		# measurement would otherwise read as a clean run.
-		for m in randread4k randwrite4k_fsync fsync_batch8; do
+		# A pass that ran must report each of its readings.  A missing
+		# one is the failure this catches: a loop that silently skipped
+		# the measurement would otherwise read as a clean run.
+		for m in randread4k randread64k willneed64k randwrite4k_fsync fsync_batch8; do
 			printf '%s\n' "$out" | grep -q "^lat-summary $fs $m " || {
 				echo "  FAIL  $fs produced no $m reading"; fail=$((fail + 1)); }
 		done
+		# The guest runs as root, so a drop refused there leaves the
+		# reads after it warm and their figures the page cache's.
+		printf '%s\n' "$out" | grep -q "^lat-check $fs caches not dropped" && {
+			echo "  FAIL  $fs read with its caches not dropped"; fail=$((fail + 1)); }
 		printf '%s\n' "$out" | grep -q "^lat-failures 0" || {
 			echo "  FAIL  $fs reported a failed check"; fail=$((fail + 1)); }
 		printf '%s\n' "$out" | grep -q "^kernel warnings 0" || {
