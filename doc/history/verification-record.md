@@ -27987,3 +27987,75 @@ held was the read's own work done on another CPU. The sequential read's
 windows are 4 MiB and take the worker in both, as expected; the write
 passes moved within their spread. No fleet run of the debug or KASAN
 build has read `adad6f91` yet.
+
+## Where small-file create, cold stat and unlink spend their time, 2026-11-28
+
+The exerciser's fourth pass (`08bdb52f`) creates 20,000 files of 4 KiB
+in one directory, drops the caches, stats each one, then unlinks each
+one, and times every operation. These are the first such figures beside
+ext4 and btrfs. Every run is on `h2release-7.3tls` with the module of
+`adad6f91` (`1b3a9e206a6886d0`), one boot per run, with 0 kernel
+warnings and QEMU cores 0 before and after. The outputs are under
+`p7-notes/perf-survey/`.
+
+The rate. `latency.sh` with `H2_REPEAT=5` (`rep-runs.sh`,
+`lat-rep5-08bdb52f.out`) gave these figures, in microseconds, with each
+range spanning the five repeats:
+
+| pass | HAMMER2 p50 / p95 / p99 | ext4 p50 / p95 / p99 | btrfs p50 / p95 / p99 |
+|---|---|---|---|
+| create4k | 22 to 31 / 34 to 78 / 181 to 224 | 19 / 24 to 25 / 31 to 35 | 17 / 40 to 42 / 74 to 104 |
+| statcold | 13 / 18 to 19 / 23 to 29 | 5 / 6 to 8 / 9 to 11 | 4 / 6 to 7 / 67 to 72 |
+| unlink | 6 / 7 to 20 / 12 to 29 | 8 to 9 / 10 to 12 / 15 to 17 | 16 / 23 to 24 / 37 to 40 |
+| randread4k | 39 to 41 / 54 to 68 / 79 to 102 | 23 to 24 / 28 to 35 / 34 to 56 | 29 to 30 / 38 to 53 / 72 to 84 |
+
+HAMMER2's slowest create took 15.8 to 17.3 ms in three repeats of five
+and under 0.35 ms in the other two; ext4's took at most 3.6 ms. One
+earlier single run (`lat-plain-08bdb52f.out`) read a create median of
+40 us, against 22 to 31 in the five repeats and 26 in the profiled run.
+The cause of that difference is unread.
+
+The profile. One run under `H2_LAT_PERF` (`lat-prof-08bdb52f.out`;
+`lat-prof-08bdb52f-create4k.txt`, `-statcold.txt`). Over the cold stat
+window, 95% of the samples were the stat's own task. `xxh64` was 33.5%
+of the window, all under `hammer2_xop_nresolve()` through
+`hammer2_chain_lookup()`, `hammer2_chain_lock()`,
+`hammer2_chain_load_data()` and `hammer2_chain_testcheck()`. Over the
+create window, the creating task held 67% of the samples and the
+syncer's kworker 18%. The top symbols were `hammer2_combined_find()`,
+9.1%, under `hammer2_chain_create_indirect()` from both the dirent
+insert and the syncer's inode insert, and `__pi_memset`, 7.9%, of which
+7.0% was `zero_user_segments()` under `hammer2_write_begin()`. No other
+symbol reached 3.6%.
+
+The counts. `hash-probe.sh` at this commit (`hash-probe-08bdb52f.out`,
+`-report.txt`) counted each pass's checks with kprobes in one boot, and
+its read pass repeats the entry above: 1.988 checks per read. A cold
+stat ran 5.013 `hammer2_chain_testcheck()` calls, four over 16384 bytes
+and one over 1024, for 6.88 us of hashing per stat. The median gap to
+ext4 is 8 us. The four 16 KiB checks are indirect blocks above the
+dirent and the inode. Each block's data is in the page cache after its
+first reading, and each is checked again because the carried
+`hammer2_chain_lastdrop()` frees a childless, unmodified chain together
+with its `TESTEDGOOD` bit, which DragonFly does too, as the entry above
+records. DragonFly's own comment in `hammer2_chain_load_data()` says the
+CRC cannot be re-run "on every fresh lock" because that "would be
+insanely expensive", and relies on chains staying cached. Under this
+workload they do not stay cached, on either system. An unlink after the
+stats ran 0.013 checks: by then each file's inode is held and keeps its
+chain's parents alive. A create ran 6.081 hashes, 4.21 us, over 1 KiB
+and 4 KiB. Those are check codes written at flush, which is the
+format's work.
+
+The classes. The cold stat's gap is the carried chain lifecycle. It is
+recorded here and not changed, with an upstream question about it as a
+candidate. The create's 64 KiB zero is OS half and below a tenth of the
+profile. It mirrors upstream, whose `hammer2_write_file()` clears its
+64 KiB logical buffer (`hammer2_calc_logical()` returns
+`HAMMER2_PBUFSIZE`) for a write past the end of the file. Zeroing only
+the part the write does not cover would remove a sixteenth of that
+cost, so it is left. `hammer2_chain_create_indirect()`'s scan is
+carried. No cost in these passes meets the survey's rule for an OS-half
+fix. The create's 16 ms tail, with the syncer's kworker in the window,
+is a candidate for the syncer's flush holding the frontend, and it is
+unread.
