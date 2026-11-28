@@ -63,6 +63,7 @@ MODARGS=${H2_LAT_MODARGS:-}
 PERF=${H2_LAT_PERF:-}
 PERFOUT=${H2_LAT_PERF_OUT:-}
 LATCMD=/tmp/h2lat
+KSYMS=:
 REPEAT=${H2_REPEAT:-1}
 GUEST=${H2_GUEST:-artix-s6-kde}
 GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
@@ -87,6 +88,7 @@ if [ -n "$PERF" ]; then
 	[ -x "$PERF" ] || { echo "latency: COULD-NOT-RUN: H2_LAT_PERF=$PERF is not executable" >&2; exit 2; }
 	[ -n "$PERFOUT" ] && mkdir -p "$PERFOUT" || { echo "latency: COULD-NOT-RUN: H2_LAT_PERF needs H2_LAT_PERF_OUT" >&2; exit 2; }
 	LATCMD="/tmp/perf record -q -a -g -k CLOCK_MONOTONIC -o /tmp/perf.data -- /tmp/h2lat"
+	KSYMS='cat /proc/kallsyms > /tmp/kallsyms'
 fi
 case "$MIB" in ''|*[!0-9]*) echo "latency: COULD-NOT-RUN: H2_LAT_MIB is not a number" >&2; exit 2 ;; esac
 case "$OPS" in ''|*[!0-9]*) echo "latency: COULD-NOT-RUN: H2_LAT_OPS is not a number" >&2; exit 2 ;; esac
@@ -269,7 +271,7 @@ while [ "$n" -lt "$REPEAT" ]; do
 				sync; echo 3 > /proc/sys/vm/drop_caches
 				dmesg -C; echo h2ring-start > /dev/kmsg
 				$LATCMD /mnt/$fs $fs $MIB $OPS 2>&1
-				[ -z '$PERF' ] || cat /proc/kallsyms > /tmp/kallsyms
+				$KSYMS
 				test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 				echo \"kernel warnings \$(dmesg | grep -c 'cut here\|page allocation failure\|BUG: KASAN')\"
 			else
