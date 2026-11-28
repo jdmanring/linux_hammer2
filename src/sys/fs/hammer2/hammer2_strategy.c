@@ -584,9 +584,16 @@ hammer2_readahead(struct readahead_control *rac)
 {
 	struct hammer2_ra_work *w;
 	struct folio *folio;
+	/*
+	 * A window of one block or less is a random read's, and its caller
+	 * waits on that folio: a worker would only add a wakeup on another
+	 * CPU between the two.  Read before the loop, since each
+	 * readahead_folio() takes its folio's pages off the count.
+	 */
+	bool inline_read = readahead_length(rac) <= HAMMER2_PBUFSIZE;
 
 	while ((folio = readahead_folio(rac)) != NULL) {
-		w = kmalloc_obj(*w, GFP_NOFS);
+		w = inline_read ? NULL : kmalloc_obj(*w, GFP_NOFS);
 		if (w == NULL) {
 			hammer2_read_folio(NULL, folio);
 			continue;
