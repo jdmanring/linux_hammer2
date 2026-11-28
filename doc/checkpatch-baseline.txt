@@ -332,6 +332,9 @@
 # 1,684 to 1,685: `no spaces at the start of a line` 257 -> 258, the
 # second parameter line of hammer2_strategy_read_copy(), which copies one folio's
 # share of a block. No category is new. See README.kernel-style.md.
+# 1,685 to 1,686: `return is not a function` 402 -> 403, the
+# `return (generic_fadvise(...));` of hammer2_fadvise(). No category is new.
+# See README.kernel-style.md.
 23 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -362,7 +365,7 @@
 4 please, no space before tabs
 258 please, no spaces at the start of a line
 86 quoted string split across lines
-402 return is not a function, parentheses are not required
+403 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 4 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)

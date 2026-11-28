@@ -54,6 +54,7 @@
 #include <linux/sched/mm.h>	/* memalloc_nofs_save, for the lock scope */
 #include <linux/string.h>
 #include <linux/blkdev.h>
+#include <linux/fadvise.h>	/* Linux: POSIX_FADV_WILLNEED */
 #include <linux/fs.h>	/* Linux: kernel_read, kernel_write, the cluster transport */
 #include <linux/file.h>	/* Linux: fget, fput, the transport descriptor */
 #include <linux/net.h>	/* Linux: sock_from_file, kernel_sock_shutdown */

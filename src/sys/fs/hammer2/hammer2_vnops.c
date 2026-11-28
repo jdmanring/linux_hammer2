@@ -2692,6 +2692,31 @@ hammer2_fallocate(struct file *file, int mode, loff_t offset, loff_t len)
 	return (error);
 }
 
+/*
+ * Linux: advice is not waited for.  hammer2_readahead() reads a window of
+ * one block in its caller, which suits a read or a fault that sleeps on
+ * the folio next and does not suit a WILLNEED, whose caller goes on to
+ * advise the next range.  Nothing in a readahead_control says which of
+ * the two it serves, so the advice is counted on the inode while it runs
+ * and a window that finds the count raised takes the worker.  A read of
+ * the same file beside it takes the worker too and loses the handoff's
+ * few microseconds, nothing else.  posix_fadvise(), readahead() and
+ * madvise() all arrive here through vfs_fadvise().
+ */
+static int
+hammer2_fadvise(struct file *file, loff_t offset, loff_t len, int advice)
+{
+	hammer2_inode_t *ip = VTOI(file_inode(file));
+	int error;
+
+	if (advice != POSIX_FADV_WILLNEED)
+		return (generic_fadvise(file, offset, len, advice));
+	atomic_inc(&ip->willneed);
+	error = generic_fadvise(file, offset, len, advice);
+	atomic_dec(&ip->willneed);
+	return (error);
+}
+
 const struct file_operations hammer2_file_fops = {
 	.llseek		= hammer2_llseek,		/* Linux */
 	.read_iter	= generic_file_read_iter,
@@ -2701,6 +2726,7 @@ const struct file_operations hammer2_file_fops = {
 	.mmap_prepare	= hammer2_file_mmap_prepare,	/* Linux */
 	.fsync		= hammer2_vop_fsync,
 	.fallocate	= hammer2_fallocate,		/* Linux: XXX */
+	.fadvise	= hammer2_fadvise,		/* Linux */
 	.unlocked_ioctl	= hammer2_ioctl,		/* Linux */
 	.setlease	= generic_setlease,		/* Linux */
 };

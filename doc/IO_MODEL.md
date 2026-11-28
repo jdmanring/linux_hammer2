@@ -238,7 +238,7 @@ changes the filesystem, not the port.
 | `hammer2_disk.h:1262` | `HAMMER2_VOLUME_ICRCVH_SIZE` 65536 - 4 |
 | `hammer2_disk.h:454` | maximum radix 16, which is 64 KiB |
 | `hammer2_disk.h:236,254` | freemap leaf and node geometry in the 64 KiB slot |
-| `hammer2.h:642` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
+| `hammer2.h:643` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
 
 Bootstrap, being this port's page-cache strategy, and a different
 strategy would meet the same format.
@@ -249,7 +249,7 @@ strategy would meet the same format.
 | `hammer2_io.c:82` | the `BLK_MAX_BLOCK_SIZE` static assert |
 | `hammer2_io.c:96-105` | `hammer2_io_index()` assuming the mapping's minimum folio order |
 | `hammer2_io.c:148` | `hammer2_io_folio_check()`, which fails the I/O when a folio is shorter than the physical buffer |
-| `hammer2_os.h:70-82` | the version floor, 7.3, the kernel of record |
+| `hammer2_os.h:71-83` | the version floor, 7.3, the kernel of record |
 | `test/contract/ctl-shrink-ceiling.h` | the control that shrinks the ceiling |
 
 `HAMMER2_LIMIT_DIRTY_INODES` in `hammer2.h` is 65536 and is neither: it
@@ -499,7 +499,12 @@ The file mapping has `->readahead` as well: each block of the window,
 workqueue of at most one worker per CPU, and `hammer2_read_block()`
 runs there, so the checksum and the copy of one block no longer wait
 for the block before it. A window of one block or less is read in the
-task that asked for it, which waits on it either way. The page cache
+task that asked for it where that task is a read or a fault, which
+waits on it either way. Advice is not waited for: `->fadvise` counts a
+`WILLNEED` on the inode while it runs, which `posix_fadvise()`,
+`readahead()` and `madvise()` all reach through `vfs_fadvise()`, and a
+window made under the count goes to a worker whatever its size, so a
+caller advising a list of ranges has them read side by side. The page cache
 hands a block over as sixteen page folios wherever it allocates at the
 mapping's minimum order, which is the first window of a read or a fault
 and every forced one, a `WILLNEED` among them. The BSD ports run one

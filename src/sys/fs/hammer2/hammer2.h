@@ -540,6 +540,7 @@ struct hammer2_inode {
 	uint8_t			comp_heuristic;
 	int			ipdep_idx;
 	struct rw_semaphore	xop_sem;	/* Linux: the order, below */
+	atomic_t		willneed;	/* Linux: hammer2_fadvise() */
 };
 
 /*
