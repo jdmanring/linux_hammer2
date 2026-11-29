@@ -2198,6 +2198,7 @@ disagreeing. Read the table.
 | `test-fixtures.sh` | a scan that returns success having read nothing | the PFS and volume counts, which must be non-zero, and which caught a zeroed capacity |
 | `test-fixtures.sh` | more images than there are target names | 26 manifests with an image beside each, which reports the ceiling rather than attaching over the last |
 | `test-fixtures.sh` | a seek on a corrupt file that loads the block it skips | the seek's scan asking `HAMMER2_LOOKUP_ALWAYS`, which failed SEEK_HOLE at 0 and both seeks at the altered block and failed `f9`, 2026-11-05 |
+| `test-fixtures.sh` | a failed read that leaves the rest of its block up to date | a build that ends a failed block's sibling folios as if the read had filled them, which exited 1 on `f9` alone with "blocks 2 refused 0 partial 1" while the file's own read still failed EIO, 2026-11-28 |
 | `test-fixtures.sh` | a seek probe that did not build | the probe's source path broken in a frozen copy, which failed `f9` by name, 2026-11-05 |
 
 All exit 2 and name what was missing. Two defects fell out of driving
