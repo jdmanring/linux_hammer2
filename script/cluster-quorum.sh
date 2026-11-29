@@ -481,13 +481,21 @@ echo 0 > $P/xop_gap_ms
 # answers 0 for an error as for a hole, so filefrag reports the block
 # unmapped. Its control is that: 0 extents with the order out, 1 with it.
 # The WILLNEED has none either, a readahead reporting nothing to its
-# caller: the reading is the file's uptodate pages when the call returns,
-# 15 with the order, the written page and the fourteen read, and 1 with it
-# out, and the fourteen compared afterwards with those written. The count
-# is mincore(2)'s, which reports a page only once it is uptodate;
-# cachestat(2), behind fincore, counts a folio a failed read left.
+# caller, and the call does not wait for its read (hammer2_fadvise()): the
+# reading is the file's uptodate pages, counted twice. When the call
+# returns, inside the held window, it is 1 either way, the written page:
+# the worker's read is waiting under the order or has failed. Once the
+# sync has returned it is 15 with the order, the written page and the
+# fourteen read, waited for up to 2 s since the worker ends after the
+# writeback does, and 1 with the order out, a failed read not being tried
+# again; the fourteen are compared afterwards with those written. The
+# call's milliseconds are printed and not checked, and its reruns are read
+# after the sync, the worker's being counted whenever it ran. The count is
+# mincore(2)'s, which reports a page only once it is uptodate; cachestat(2),
+# behind fincore, counts a folio a failed read left.
 dd if=/dev/zero bs=4k count=1 2>/dev/null | tr '\000' '\132' > /tmp/q2.5a
 dd if=/dev/zero bs=4k count=1 2>/dev/null | tr '\000' '\245' > /tmp/q2.a5
+q2pages() { xfs_io -r -c 'mmap -r 0 128k' -c mincore /mnt/h2q/q2 2>/dev/null | awk '{ s += $4 } END { print s + 0 }'; }
 q2() {	# off tag
 	rm -f /mnt/h2q/q2 /tmp/q2.rd
 	dd if=/dev/urandom of=/mnt/h2q/q2 bs=64k seek=1 count=1 2>/dev/null; sync
@@ -510,9 +518,12 @@ q2() {	# off tag
 	esac
 	s=$?
 	t1=$(date +%s%N); r1=$(cat $P/xop_reruns)
-	pg=-
-	[ "$2" = willneed ] && pg=$(xfs_io -r -c 'mmap -r 0 128k' -c mincore /mnt/h2q/q2 2>/dev/null | awk '{ s += $4 } END { print s + 0 }')
+	pg=- pg0=-
+	[ "$2" = willneed ] && pg0=$(q2pages)
 	wait $sp; t2=$(date +%s%N)
+	[ "$2" = willneed ] && { n=0; pg=$(q2pages)
+		while [ "$pg" != 15 ] && [ $n -lt 20 ]; do sleep 0.1; n=$((n + 1)); pg=$(q2pages); done
+		r1=$(cat $P/xop_reruns); }
 	echo 0 > $P/xop_gap_ms
 	echo 0 > $P/xop_order_off
 	grep -q 'wrote 4096/4096' /tmp/q2.out && dd if=/tmp/q2.a5 of=/tmp/q2.want bs=4k seek=3 count=1 conv=notrunc 2>/dev/null
@@ -523,7 +534,7 @@ q2() {	# off tag
 	sync; echo 3 > /proc/sys/vm/drop_caches
 	dd if=/mnt/h2q/q2 bs=64k skip=1 count=1 2>/dev/null | cmp -s - /tmp/q2.want && final=1 || final=0
 	ext=$(sed -n 's/.*: \([0-9][0-9]*\) extents\{0,1\} found.*/\1/p' /tmp/q2.out)
-	echo "vote q2$1-$2 exit $s eio $(grep -c 'Input/output error' /tmp/q2.out) wrote $(grep -c 'wrote 4096/4096' /tmp/q2.out) reruns $((r1 - r0)) ms $(( (t1 - t0) / 1000000 )) same $same final $final ext ${ext:--} pages ${pg:-none} sync-ms $(( (t2 - t0) / 1000000 ))"
+	echo "vote q2$1-$2 exit $s eio $(grep -c 'Input/output error' /tmp/q2.out) wrote $(grep -c 'wrote 4096/4096' /tmp/q2.out) reruns $((r1 - r0)) ms $(( (t1 - t0) / 1000000 )) same $same final $final ext ${ext:--} pages ${pg:-none} pages0 ${pg0:-none} sync-ms $(( (t2 - t0) / 1000000 ))"
 	rm -f /mnt/h2q/q2
 }
 echo strategy_write > $P/xop_gap_desc
@@ -986,11 +997,11 @@ if [ "$QVOTE" = 1 ]; then
 	for k in read fibmap pwrite willneed; do
 		x=$(vote "q20-$k")
 		s=$(vf q20-$k exit); e=$(vf q20-$k eio); r=$(vf q20-$k reruns); m=$(vf q20-$k ms); sm=$(vf q20-$k same); f=$(vf q20-$k final); wr=$(vf q20-$k wrote)
-		ok=1
-		[ "$s" = 0 ] && [ "$e" = 0 ] && [ "${r:-0}" -ge 1 ] 2>/dev/null && [ "${m:-0}" -ge $((QGAP - QDELAY)) ] 2>/dev/null && [ "$f" = 1 ] && ok=0
+		ok=1; mw=$((QGAP - QDELAY)); [ $k = willneed ] && mw=0
+		[ "$s" = 0 ] && [ "$e" = 0 ] && [ "${r:-0}" -ge 1 ] 2>/dev/null && [ "${m:-0}" -ge $mw ] 2>/dev/null && [ "$f" = 1 ] && ok=0
 		case $k in read) [ "$sm" = 1 ] || ok=1 ;; pwrite) [ "$wr" = 1 ] || ok=1 ;; fibmap) [ "$(vf q20-$k ext)" = 1 ] || ok=1 ;;
-		willneed) { [ "$sm" = 1 ] && [ "$(vf q20-$k pages)" = 15 ]; } || ok=1 ;; esac
-		check "Q2 $k beside a writeback held between the masters reruns under the order and answers" $ok "${x:-no line} (want exit 0, eio 0, reruns at least 1, ms at least $((QGAP - QDELAY)), final 1; willneed same 1 and pages 15)"
+		willneed) { [ "$sm" = 1 ] && [ "$(vf q20-$k pages)" = 15 ] && [ "$(vf q20-$k pages0)" = 1 ]; } || ok=1 ;; esac
+		check "Q2 $k beside a writeback held between the masters reruns under the order and answers" $ok "${x:-no line} (want exit 0, eio 0, reruns at least 1, ms at least $((QGAP - QDELAY)), final 1; willneed any ms, same 1, pages0 1 and pages 15)"
 		x=$(vote "q21-$k"); e=$(vf q21-$k eio); r=$(vf q21-$k reruns)
 		if unheld "q21-$k"; then :
 		elif [ $k = fibmap ]; then
