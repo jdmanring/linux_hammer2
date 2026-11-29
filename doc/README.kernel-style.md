@@ -491,6 +491,13 @@ indent. No category is new.
 `hammer2_fadvise()` hands every other advice to `generic_fadvise()` in
 one more `return (x);`. No category is new.
 
+1,686 to 1,694 when a failed device write came to stop its volume and
+`fsync` to read the PFS's own error sequence: two prototypes in
+`hammer2.h` with unnamed arguments, five between them, the two
+`__inline` helpers that say whether a device or a PFS is in error,
+written as the header's other inline helpers are, and one more
+`return (x);`. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
