@@ -1224,7 +1224,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * every pass took a snapshot; the master's root as it answered
 		 * this read is the element's blockset.
 		 */
-		if (hammer2_dev_is_conn(pmp->pfs_hmps[m])) {
+		if (hammer2_pfs_slot_is_conn(pmp, m)) {
 			hammer2_spin_ex(&pmp->blockset_spin);
 			pmp->pfs_iroot_blocksets[m] = ripdata->u.blockset;
 			hammer2_spin_unex(&pmp->blockset_spin);
@@ -1324,7 +1324,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		kprintf("lever2: pass clindex %d verified before %d prevcut %016llx\n",
 		    idx, thr->dbg_nverified, (unsigned long long)thr->snap_cut);
 #endif
-	error = hammer2_dev_is_conn(pmp->pfs_hmps[m]) ? ENOENT :
+	error = hammer2_pfs_slot_is_conn(pmp, m) ? ENOENT :
 	    hammer2_pfs_delete_byname(pmp->pfs_hmps[m], name,
 	    HAMMER2_PFSDEL_TRYLOCK | HAMMER2_PFSDEL_SNAPONLY);
 	if (error == 0) {

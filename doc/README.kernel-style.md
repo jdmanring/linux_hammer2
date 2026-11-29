@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:2793`), the same form checkpatch reads at
+(`hammer2_remote.c:2791`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -509,6 +509,13 @@ through `hammer2_pfs_bdev()`: its prototype and the debug hold's in
 whose two arguments go unused where the debug build is off, as
 `HAMMER2_DEBUG_HOLD()`'s do, and one more `return (x);`. No category is
 new.
+
+1,700 to 1,702 with `hammer2_pfs_slot_is_conn()` in `hammer2.h`, which
+the synchronization pass and `hammer2_remote_has_slot()` ask a slot
+through: one more `__inline` and one more `return (x);`, the form of
+`hammer2_pfs_in_error()` above it. `hammer2_remote_has_slot()` went
+back to two constant returns and its file's count did not move. No
+category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

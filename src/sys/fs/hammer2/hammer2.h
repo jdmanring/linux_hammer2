@@ -1805,8 +1805,11 @@ void hammer2_xop_seek(hammer2_xop_t *, void *, int);	/* Linux */
  * device inside one RCU read section, here and in hammer2_pfs_bdev(),
  * which hands out local devices only, and a connection's device is
  * freed a grace period after its last reference
- * (hammer2_remote_dev_free()).  The remote element's own code takes the
- * root inode's cluster_spin and a reference instead.
+ * (hammer2_remote_dev_free()).  The synchronization pass asks what a
+ * slot holds the same way, hammer2_pfs_slot_is_conn(), where it does
+ * not hold hammer2_mntlk, under which a slot is detached before its
+ * device can go.  The remote element's own code takes the root
+ * inode's cluster_spin and a reference instead.
  *
  * DEFER(a write on a PFS with a remote element): hammer2_vfs_enospace()
  * looks into each slot's device as upstream's does, with no read
@@ -1834,6 +1837,17 @@ hammer2_pfs_in_error(const hammer2_pfs_t *pmp)
 		if (hmp && READ_ONCE(hmp->wrerror))
 			r = 1;
 	}
+	rcu_read_unlock();
+	return (r);
+}
+
+static __inline int
+hammer2_pfs_slot_is_conn(const hammer2_pfs_t *pmp, int i)
+{
+	int r;
+
+	rcu_read_lock();
+	r = hammer2_dev_is_conn(READ_ONCE(pmp->pfs_hmps[i]));
 	rcu_read_unlock();
 	return (r);
 }

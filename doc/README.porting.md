@@ -576,15 +576,20 @@ cluster spin and takes a reference. A frontend path that looks at every
 slot takes neither, so it reads the slot and the device inside one RCU
 read section, in `hammer2_pfs_in_error()`, in `hammer2_remote_has_slot()`
 and in `hammer2_pfs_bdev()`, which hands its caller local devices only
-and is what the device sync, `statfs` and the discard after a fault now
-go through; and a connection's device is freed a grace period after
-its last reference (`kvfree_rcu_mightsleep()`). A grace period added
+and is what the device sync, `statfs`, the discard after a fault and
+the emergency-mode ioctl now go through; and a connection's device is
+freed a grace period after its last reference
+(`kvfree_rcu_mightsleep()`). The synchronization pass looked into its
+source's slot the same unguarded way at two places where it does not
+hold `hammer2_mntlk`, under which a slot is detached before its device
+can go, and asks through `hammer2_pfs_slot_is_conn()` now. A grace period added
 before a local device's free at first is taken out again: no reader
 needs it, and every unmount paid for it. `cluster-wire.sh` under
 `H2_WIRE_SLOTHOLD=1` is the reading: a debug knob holds an `fsync` between
 its read of the slot and its look at the device while a second dial ends
 the link, and the control, a module that frees the device at once, is
-reported by KASAN. The discard after a fault, which took the PFS's first
+reported by KASAN. The arm holds an `fsync`; the ioctl and the pass's
+two reads follow the same rule and no run holds either. The discard after a fault, which took the PFS's first
 slot alone, now takes each of its local devices, so a cluster's second
 device in error no longer keeps its dirty folios until the unmount; no
 run has a cluster on two devices with one in error. So a marked device gets

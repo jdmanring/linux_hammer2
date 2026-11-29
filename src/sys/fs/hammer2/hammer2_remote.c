@@ -2764,14 +2764,12 @@ hammer2_remote_detach_pmp(hammer2_pfs_t *pmp)
 int
 hammer2_remote_has_slot(hammer2_pfs_t *pmp)
 {
-	int j, r = 0;
+	int j;
 
-	rcu_read_lock();	/* see hammer2_pfs_in_error() */
-	for (j = 0; j < HAMMER2_MAXCLUSTER && r == 0; ++j)
-		if (hammer2_dev_is_conn(READ_ONCE(pmp->pfs_hmps[j])))
-			r = 1;
-	rcu_read_unlock();
-	return (r);
+	for (j = 0; j < HAMMER2_MAXCLUSTER; ++j)
+		if (hammer2_pfs_slot_is_conn(pmp, j))
+			return (1);
+	return (0);
 }
 
 /*
