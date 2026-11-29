@@ -28277,3 +28277,188 @@ returns of `hammer2_inode_chain_sync()` and
 leaves as EPERM; and a nonzero return there skips the block that
 records the error for the file and the superblock. It is the next
 increment's, with this test as its control.
+
+## fsync answered EPERM, hid the error from syncfs, and a failed write left a volume that did not mount, 2026-11-28
+
+The quick group run for 1.0.115 failed xfstests generic/484, 3 of 3 on
+the pushed tree `8a5c5551` and on the tip then
+(`p7-notes/perf-survey/inc13/final3.log`). The test passed in the quick
+group at `4cded09`, before the `fsync` series of 1.0.102, and the group
+had not been run between. It fails a device with dm's `error` target,
+rewrites a page, calls `fdatasync`, restores the device and calls
+`syncfs` on a descriptor opened afterwards, and wants `EIO` from the
+`fdatasync` and from one `syncfs`. Outputs named below without a
+directory are under `p7-notes/crash-instrument/inc14/`.
+
+The probe came before any fix: `p7-notes/crash-instrument/fsync-errseq.sh`
+with return probes on the `fsync` path and the block layer's completion
+tracepoint, at `c277535e` on `h2debug-7.3tls`, ext4 on the same target
+beside it. Under the `error` target the `fdatasync` read `EPERM` and
+each of three `syncfs` calls 0 (`probe-484-error-c277535e.out`); the
+trace has the read `R 768 + 128` completing with -5, then
+`hammer2_io_bread` returning 5, `hammer2_freemap_alloc` 1 and
+`hammer2_chain_modify` 1. Four defects came out of that reading and the
+ones that followed it.
+
+1. `hammer2_vop_fsync()` negated the returns of
+   `hammer2_inode_chain_sync()` and `hammer2_inode_chain_flush()`, which
+   are the core's codes and not errnos. `HAMMER2_ERROR_EIO` is 1, so the
+   call answered `EPERM`, and the nonzero return skipped the commit and
+   every recording, so no later `syncfs` heard of it. `2c5b2790` passes
+   both through `hammer2_sync_error()`.
+2. `fsync` advanced the descriptor's `f_sb_err`, which is `syncfs`'s
+   cursor. That marked the superblock's error seen, and a descriptor
+   opened afterwards read 0 from `syncfs`: at `2c5b2790`, with the errno
+   fixed, the `error` arm read `EIO` then 0, 0, 0
+   (`probe2-484-error-2c5b2790.out`). `f97e9d3f` gives the PFS a
+   sequence of its own, `fsync_err`, sampled at open into
+   `private_data` and advanced by `fsync` under `f_lock`.
+3. A device write that failed was followed by a volume header naming
+   the blocks it lost. Under dm-flakey `error_writes` for one `fsync`
+   the write bios complete with -5 and the commit fails; the next
+   unmount then synced, and at `2c5b2790` and at `f97e9d3f`, in both
+   sequences, the volume did not mount again, `hammer2_get_tree: chain
+   error 00000002 reading super-root`
+   (`probe2-484-flakey-*.out`, `probe2-orig-flakey-*.out`, four files).
+   The buffer cache leaves a failed buffer clean and never writes it
+   again (`bh_end_async_write()`, `fs/buffer.c`), so the next sync found
+   nothing to write and committed. `469888ee` marks the device and the
+   PFS on a failed write and writes no header for a marked device; with
+   it both sequences mount again and read the last commit
+   (`probe3-*-469888ee.out`). The expectation written before that run
+   (`probe3-expected.md`) was wrong in one place: it had every `syncfs`
+   after the failure answer `EIO`, and the read was one `EIO` and then
+   0, since the failing sync leaves the mount read-only and
+   `sync_filesystem()` returns 0 for a read-only superblock before
+   calling the filesystem (`fs/sync.c`).
+4. `hammer2_get_inode()` in `hammer2_export.c` returned
+   `ERR_PTR(-hammer2_vfs_errno(error))`, a positive errno as a pointer,
+   which `exportfs_decode_fh_raw()` takes for a dentry. Found by
+   reading while the errno route of defect 1 was traced; `d8f6fb95`.
+
+The entry "fsync commits the volume, review round 1" above describes
+`fsync` advancing the superblock's cursor and reporting 0 to a `syncfs`
+on the reporting descriptor. That held until `f97e9d3f` and does not
+now. Its run under `error_writes` did not mount the volume again, which
+is how defect 3 passed through it.
+
+The instrument is now `script/fsync-errseq.sh` with `test/fsync-errseq.c`
+(`d2e4cc1f`, `a3ab32b2`): five arms on fresh volumes, ext4's column
+checked first, a second HAMMER2 volume mounted beside the failing one,
+and a remount in the same module load. Its first trial failed one check
+of 33 (`trial-debug-7e685869.out`): an unrelated file's older descriptor
+read 0 from `fsync` where the script wanted `EIO`. The module was
+right. That arm rewrote other bytes than the file held, so the first
+failure was the data block's allocation in the file's own writeback,
+which `mapping_set_error()` records on that file alone, as ext4 does
+with a failed page. The xfstests case rewrites the same bytes, which
+deduplicate and leave the inode's update in the flush as the first
+thing to need the device, and that failure names no file. The exerciser
+takes the rewrite's bytes as an argument since `a3ab32b2`, each `error`
+arm is checked against the log for a `hammer2_xop_strategy_write: error`
+line or none, and the columns at the tip are these, `-` for 0
+(`trial-debug-a3ab32b2-run1.out`, module `3d3d9624d8d63a2c`):
+
+| arm | HAMMER2 | ext4 |
+|---|---|---|
+| `error-484`, same bytes | `- EIO EIO - -` | `- EIO EIO - -` |
+| `error-orig`, same bytes | `- - - EIO EIO - EIO EIO - - -` | `- - - EIO - - EIO EIO - - -` |
+| `error-data`, other bytes | `- - - EIO - - EIO EIO - - -` | `- - - EIO - - EIO EIO - - -` |
+| `flakey-484` | `- EIO EIO - -` | `- EIO EIO - -` |
+| `flakey-orig` | `- - - EIO EIO EIO EIO EIO - EIO EIO` | `- - - EIO - - EIO EIO - - -` |
+
+The 484 columns are `fsync`, the failing `fdatasync`, two `syncfs` on
+one new descriptor and one on another. The others are three setup
+`fsync` calls, the failing `fsync` of b, `fsync` of an unrelated older
+descriptor twice, `syncfs` on b's descriptor, `syncfs` on a third
+twice, `fsync` on a descriptor opened afterwards, and `fsync` of b
+again. The fifth column of `error-orig` is the port's choice: a flush
+failure is told once to every descriptor opened before it. In the
+`flakey` arms the device is in error from the failing call on, a later
+write is refused, the volume beside it takes its write, and after the
+unmount the volume mounts, reads the bytes of its last commit and takes
+a write.
+
+Controls, each the tip's script against a module with one fix taken
+back (`mutants.py`, expectations in `final.sh`'s header before the run;
+`final.log`, `trial-debug-*.out`):
+
+| module | exit | checks failed of 42 | what was read |
+|---|---|---|---|
+| `c277535e`, before the series | 1 | 11 | `EPERM` in both same-bytes arms, no `syncfs` told; after the `flakey` arms the volume mounts and the file whose `fsync` failed reads with an error |
+| `raw`, defect 1 back | 1 | 2 | `- EPERM - - -` and `- - - EPERM - - - - - - -` |
+| `norecord`, converted and not recorded | 1 | 2 | `- EIO - - -`: no `syncfs` told |
+| `sbcursor`, defect 2 back | 1 | 3 | `- EIO - - -`; `syncfs` on b's descriptor 0 in `error-orig` and `error-data` |
+| `nomark`, defect 3's marks out | 1 | 5 | the later write accepted; after the remount `media s size 4096 first none read 1` and the same for b |
+| `global`, the module's flag set in place of the device's | 1 | 9 | `beside-write 1` and `remount-write 1` in both `flakey` arms |
+| `nogate`, the header's gate reading the module's flag alone | 0 | 0 | no difference |
+
+The lost write has two faces. The probe's volume did not mount; the
+script's, which writes once more before its unmount, mounts and cannot
+read the file. Which block the device dropped decides which. `nogate`
+passing is by construction and no run can tell the gate apart:
+`hammer2_devvp_sync()` answers `-EIO` for a marked device, so
+`fsync_error` is nonzero before `hammer2_xop_inode_flush()` reads the
+gate. The line is kept so the gate reads the same condition as the
+other sites.
+
+How old defect 3 is: the same script against the module of `2d97223e`,
+the tree before the `fsync` series, exits 1 with the `flakey` arms
+mounting again and the file reading with an error
+(`trial-debug-2d97223e.out`: `media s size 4096 first none read 1`,
+`media b size 4096 first none read 1`). So it predates 1.0.102. How far
+back it goes was not read. On that module generic/484's sequence reads
+`- EIO EIO - -`, as the quick group at `4cded09` had it, so defects 1
+and 2 arrived with the series.
+
+The tip, `a3ab32b2` for `src/` and `test/` (`final.log`, outputs
+`final-*-a3ab32b2.out`):
+
+| reading | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `fsync-errseq.sh` | 42 checks, 0 failed, twice | 42 checks, 0 failed |
+| generic/484 and generic/441 | both pass, 3 of 3 | both pass |
+| the dm-flakey tests, targets loaded | 51 of 64 executed, none failed, 13 not run, generic/483 expunged | not run |
+| xfstests quick group | 122 of 631 executed, none failed | not run |
+| `test-fixtures.sh` | 0 | 0 |
+| `test-enospc.sh` | 0 failures; the failed decode a note, no failslab | 0 failures; `fh-decode-enomem ok` |
+| `cluster-sync.sh` | 60 checks, 0 failed | not run |
+| `pfs-domains.sh` | 0 failures | not run |
+| `hpanic-contain.sh`, knobs 2, 0, 3 | 5, 4 and 9 checks, 0 failed | not run |
+| `sync-io-fault.sh` | needs fault injection | 10 checks, 0 failed |
+
+Every run's log counts read 0 warnings, BUG, KASAN and UBSAN lines, and
+QEMU cores stayed 0. `hpanic-contain.sh` is the reading for the
+module's flag through the two new functions, and `sync-io-fault.sh` for
+a block write failed under the synchronization thread, which now marks
+the device.
+
+Defect 4's control found a gate defect. With the sign taken back
+(`mutants.py sign`) the KASAN run printed `oops 1`, `faulted in RIP:
+0010:exportfs_decode_fh_raw+0x26e` and no decode line, and
+`test-enospc.sh` exited 2: an oops marks lockdep unreliable,
+`debug_locks` read 0, and the gate stopped at the shutdown it could not
+attribute before reaching its oops check
+(`final-test-enospc-control-sign-kasan-a3ab32b2.out`). `d94089b0` limits
+that exit to a log with no oops. At `d94089b0` the control exits 1 with
+7 failures, among them "a handle decode that cannot allocate its inode:
+the exerciser printed nothing, so it died in the call" and "the kernel
+faulted during this run" at that RIP, and the unmutated tree exits 0
+with the decode `ok` (`final2.log`,
+`final-test-enospc-*-d94089b0.out`).
+
+Instruments at `a3ab32b2`: `make W=1` 24 objects, 0 warnings, module
+`4b47c917b985eedd`; the analyzer's 16 candidates and smatch's 59, the
+same sets as 1.0.115's kept outputs by file and message; compile
+database 24 entries. The checkpatch baseline moved 1,686 to 1,694, two
+prototypes, two inline helpers and one return, no new category.
+
+Not driven, and stated where an operator reads
+(`doc/README.porting.md`, `doc/STATUS_SNAPSHOT.md`): a cache flush that
+fails ahead of the volume header does not hold the header back, which
+is upstream's shape; a second PFS on a failed device is marked at its
+own next sync; `hammer2_inode_chain_sync()` clears the inode's flags
+before an XOP that can fail, upstream's `XXX`; a data block that cannot
+be placed stops its file and not the volume, the `DEFER` beside
+`hammer2_devvp_sync()`. No run tried to recover a volume an older
+module left with a header naming lost blocks.

@@ -504,30 +504,78 @@ leave the flush writing to a frozen volume. A flush error in
 the commit is recorded by `hammer2_sync_error()` on the inode that failed,
 and the kernel's `mapping_set_error()` records it on the superblock too;
 `hammer2_vfs_sync_pmp()` itself returns no error (`error = 0; /* XXX */`,
-carried). So `fsync` reads the superblock's error sequence through the
-descriptor's own cursor, as `syncfs(2)` does, and that is the only route
-by which a failed commit reaches it. The cursor is sampled at open, so a
-descriptor opened before any failure reports it once on its next `fsync`,
-whichever file it names and whichever commit failed, and since `fsync`
-and `syncfs` advance that one cursor, a `syncfs` on the descriptor
-after the `fsync` that reported the failure reads 0, where ext4's reads
-`EIO`; no other in-tree
-filesystem reads the superblock's sequence from `->fsync`, and this
-over-reporting is the port's choice, since a commit covers the whole PFS.
-Measured with a device that fails every write for one `fsync`, against
-ext4 on the same target (`fsync-errseq.sh`; the record, "fsync commits
-the volume, review round 1"): both report `EIO` to the failing `fsync`,
-to the first `syncfs` on a descriptor opened before it and to nothing
-after; the port also reports it once to an `fsync` of an unrelated file
-on an older descriptor, where ext4 reports nothing, and does not report it
-to a `syncfs` on the failing `fsync`'s own descriptor, which ext4 does,
-because that `fsync` has already advanced the cursor. Neither drops a
-failure on a descriptor that has not been told of it. The cursor is kept
-over a commit-scoped error because a waiter whose commit failed hears of
-it this way and no other: the failed commit leaves `fsync_done` where it
-was, and the waiter's own commit then finds the device's error already
-consumed by `hammer2_vfs_sync_devs()`, which is a reading of that
-function, not a run.
+carried). The two calls of upstream's body return the core's codes, which
+upstream's VFS takes as they are, and `fsync` negated them as if they
+were errnos until 1.0.116: `HAMMER2_ERROR_EIO` is 1, so a flush that
+could not read the device answered `EPERM`, and since the nonzero return
+skipped the commit and the recording with it, no later `syncfs` heard of
+the failure. Both now go through `hammer2_sync_error()`, which converts
+and records.
+
+A commit's failure names no file, so every descriptor opened before it is
+told at its next `fsync`, and that needs a cursor on each descriptor. The
+superblock's sequence has one, `f_sb_err`, and `fsync` advanced it until
+1.0.116. That cursor is `syncfs(2)`'s, and in the kernel of record
+`syncfs` alone advances it (`fs/sync.c`): an `fsync` that advanced it
+marked the error seen, so a descriptor opened afterwards read nothing
+from `syncfs`, which is what xfstests generic/484 asks, and a `syncfs` on
+the reporting descriptor read 0 where ext4's reads `EIO`. The PFS
+therefore keeps a sequence of its own, `fsync_err`, set by
+`hammer2_sync_error()` and by `hammer2_vfs_sync_devs()` beside the
+superblock's. `hammer2_vop_open()`, which the file and
+directory operation tables carry for nothing else, samples it into the file's `private_data`, and
+`fsync` checks and advances that sample under `f_lock`, the lock
+`file_check_and_advance_wb_err()` takes for the mapping's cursor.
+
+What each descriptor hears is measured against ext4 on one dm target
+(`fsync-errseq.sh`; the record, "fsync answered EPERM, hid the error
+from syncfs, and a failed write left a volume that did not mount"). Where
+the failure is the commit's, a flush that could not read the device or a
+device write that failed, both filesystems report `EIO` to the failing
+`fsync`, to a `syncfs` on that descriptor and to the first `syncfs` on
+any other, and to nothing after; the port also reports it once to an
+`fsync` of an unrelated file on a descriptor opened before the failure,
+where ext4, whose failure was a page of one file, reports nothing. That
+is the port's choice, since a commit covers the whole PFS. Where the
+failure is a data block's own, its allocation refused in the file's
+writeback, the strategy code records it on that file's mapping and
+nowhere else, and the port reads as ext4 does. Neither drops a failure
+on a descriptor that has not been told of it. A waiter whose commit
+failed hears of it through `fsync_err` and no other way: the failed
+commit leaves `fsync_done` where it was, and the waiter's own commit then
+finds the device's error already consumed by `hammer2_vfs_sync_devs()`,
+which is a reading of that function, not a run.
+
+A device write that fails is final, and the volume stops there. The
+buffer cache does not write a buffer again once its write has failed:
+`bh_end_async_write()` (`fs/buffer.c`) leaves it clean and not up to
+date, where DragonFly's buffer daemon requeues a `B_ERROR` buffer until
+it is written, and the mapping's `AS_EIO` bit is cleared by whoever reads
+it first. So the blocks of a flush whose writeback failed were lost, and
+the next sync, finding its chains clean and the device writing again,
+committed a volume header that named them: a volume given one failed
+writeback under dm-flakey and then a sync did not mount again, its
+super-root failing its check code. `hammer2_devvp_sync()` now marks the
+device when a write to it fails (`hmp->wrerror`), and
+`hammer2_vfs_sync_devs()` the PFS that was syncing (`pmp->wrerror`).
+`hammer2_dev_in_error()` and `hammer2_pfs_in_error()` read those marks
+beside the module's flag at every place the flag was read, so a marked
+device gets no volume header and no dirty block, a write to the PFS is
+refused with `EIO`, and the media stays at its last commit, which is
+what btrfs does with its superblock when a commit's writeback fails
+(`btrfs_commit_transaction()`). The marks are per device where
+`hpanic`'s flag is the module's: a second volume mounted beside the
+failed one goes on writing, and the failed one, unmounted and mounted
+again in the same module load, reads its last commit and takes writes.
+Three limits are known and not driven. A second PFS on the failed device
+is marked at its own next sync, not at once, though the device's mark
+already keeps its blocks and its header off the media. A cache flush
+that fails ahead of the header is reported and marks nothing, and the
+header is written after it, as upstream has it. And a data block that cannot be placed is its file's
+error alone, so the volume goes on; the `DEFER` beside
+`hammer2_devvp_sync()` names telling the two kinds of failed device
+write apart, which is what would let a failed data write stop one file
+and not the volume.
 And the volume header is followed by a second device cache flush, since
 the flush before it orders only what the header points at, and a drive
 with a volatile cache holds the header itself until a later flush. On a

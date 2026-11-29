@@ -43,6 +43,22 @@ seconds after its last run ended, or at once when dirty chains or
 dirty inodes pass half their limit, and is lost if the power fails
 before that sync completes.
 
+A device that fails a write stops its volume. The kernel's buffer cache
+does not write a buffer again once its write has failed, so after one
+the port commits nothing more to that device, neither a block nor a
+volume header. A write or an `fsync` on a PFS of that volume answers
+`EIO` from then on, a `syncfs` reports the failure once to each open
+descriptor, and the mount is read-only. The media stays at the last
+commit before the failure, and after an unmount the volume mounts from
+it and takes writes again. Before 1.0.116 the sync after a failed
+writeback wrote a volume header naming the blocks that were lost, and
+the volume did not mount again. A failure that belongs to one file, a
+data block the allocator could not place, is reported on that file's
+descriptors and by `syncfs`, and the volume goes on writing. What each
+open descriptor is told, beside ext4 on the same device, is in
+`doc/README.porting.md` under "fsync commits the PFS", and
+`script/fsync-errseq.sh` is the reading.
+
 ## Local callers
 
 Every HAMMER2 ioctl wants `CAP_SYS_ADMIN` except the version query and

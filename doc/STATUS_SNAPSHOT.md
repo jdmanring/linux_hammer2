@@ -98,6 +98,16 @@ has been read back by DragonFly and the other way round
   copies"). What earlier syncs, or DragonFly, already wrote stays
   on the media: neither tree's `fsck_hammer2` reports it, and
   `script/h2-dangling.py` reads it from an unmounted image.
+- **A device that fails a write**: the volume commits nothing after the
+  failed write, tells its writers `EIO`, and mounts again from its last
+  commit, so what was written after that commit is lost
+  (`doc/SECURITY_MODEL.md`). Before 1.0.116 the sync after one failed
+  writeback committed a volume header naming the blocks the device never
+  took, and the volume did not mount again; no run here has tried to
+  recover a volume an older module left that way. Still open: a cache
+  flush that fails ahead of the volume header does not hold the header
+  back, as upstream has it, and a second PFS on the failed device learns
+  of the failure at its own next sync.
 - **Writes through a cluster with a remote master**: refused; such a
   PFS mounts read-only until P8's lease protocol, whose design note is
   not yet written.
