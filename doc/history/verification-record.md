@@ -28462,3 +28462,124 @@ before an XOP that can fail, upstream's `XXX`; a data block that cannot
 be placed stops its file and not the volume, the `DEFER` beside
 `hammer2_devvp_sync()`. No run tried to recover a volume an older
 module left with a header naming lost blocks.
+
+Review round 1 (`review-inc14-round1.md`, FIX-FIRST; dispositions in
+`review-inc14-round1-dispositions.md`) read `c277535e..fe4b5b21`. Its
+first finding was that a failure found by `fsync`'s own flush marked
+the device and not the PFS. The path it named does not exist:
+`hammer2_vop_fsync()` passes `HAMMER2_XOP_INODE_STOP` without
+`HAMMER2_XOP_VOLHDR`, and `hammer2_xop_inode_flush()` skips its device
+loop without that flag. Its conclusion held by other callers.
+`hammer2_vfs_sync_pmp()` runs without `hammer2_vfs_sync_devs()` after it
+from the snapshot and bulkfree ioctls, the synchronization thread's
+snapshot pass, the PFS free scan, the remount and the unmount, and a
+second PFS on the device was told by no sync of the first. `cbc117eb`
+removes the PFS's mark: `hammer2_pfs_in_error()` reads the mark of each
+device in `pmp->pfs_hmps[]`, so every PFS with an element on a failed
+device refuses from the failed write on. That withdraws one item of the
+"not driven" list above, the second PFS marked at its own next sync.
+
+The driver for it was written wrong once. `aaedc110` gave the
+`flakey-orig` arm's volume a second PFS and read it by creating a file
+there after the failure. The control, the tip's script against the
+module of `fe4b5b21`, was expected to exit 1 on that check and exited 0
+with `second-pfs-write 1` (`final3.log`, written before the run with
+the note that an exit 0 means the check speaks for nothing; output kept
+as `trial-debug-fe4b5b21-script-aaedc110.out`). A probe with the create
+and an overwrite side by side (`probe4.sh`, candidates in its header
+before the run; `probe4-fe4b5b21.out`, `probe4-aaedc110.out`) read, on
+the module of `fe4b5b21`:
+
+- the overwrite of the PFS's existing file, with no `fsync`: accepted,
+  4096 bytes copied;
+- the create: `dd: failed to open '/mnt/es3/q': Input/output error`,
+  and in the log `hammer2_chain_testcheck: failed: chain freemap_leaf`
+  and `hammer2_freemap_try_alloc: error 2`.
+
+So that module's second PFS took a write into its page cache for a
+device that would commit nothing more, and its create went to the
+allocator, which read a freemap block back from the device mapping the
+first PFS's `->sync_fs` had emptied (`hammer2_io_discard()`) and failed
+its check code. That the discard is what took the block's memory copy
+is read, not inferred: the same module with `hammer2_io_discard()`
+returning at once (`mutants.py nodiscard`, `probe5.sh` with its two
+candidates before the run) accepts the create and logs no check failure
+(`trial-debug-fe4b5b21-nodiscard.out`: `second-pfs-create 0`,
+`check-failed-lines 0`). The create was refused on `fe4b5b21` by
+accident, which is why the check passed. On the tip both are refused at
+the entry check and the log holds neither line.
+
+`33660e20` reads the second PFS by the overwrite, keeps the create as a
+second reading, counts the arm's `hammer2_chain_testcheck: failed`
+lines, and makes the second PFS's setup a check: under the `global`
+control the setup is refused, `aaedc110`'s script ended that run as
+COULD-NOT-RUN ahead of every check, and `final3.log` has it as exit 2
+where 1 was expected. 47 checks. The controls again with that script
+(`final4.sh`, expectations in its header before the run; `final4.log`,
+`trial-debug-fe4b5b21.out`, `trial-debug-33660e20-*.out`):
+
+| module | exit | checks failed of 47 | the second PFS's lines |
+|---|---|---|---|
+| `fe4b5b21`, before `cbc117eb` | 1 | 2: the write refused at once, no chain failed its check code | `second-pfs-write 0`, `second-pfs-create 1`, `check-failed-lines 2` |
+| `nomark` at `33660e20`, the device's mark out | 1 | 7 | `second-pfs-write 0`, `second-pfs-create 0`, `check-failed-lines 0` |
+| `global` at `33660e20` | 1 | 13 | `second-pfs-setup 1`, the write, create and unmount lines absent |
+| `33660e20` | 0 | 0 | `second-pfs-write 1`, `second-pfs-create 1`, `check-failed-lines 0` |
+
+On `h2kasan-7.3tls` the tip reads the same four lines and 47 checks, 0
+failed (`trial-kasan-33660e20.out`). The `nomark` module logs no check
+failure because nothing is discarded there; it loses the file instead,
+as in the table further up.
+
+The batch after `cbc117eb` ran at `aaedc110` (`final3.log`, outputs
+`final-*-aaedc110.out`), and `src/` and `test/` do not differ between
+`aaedc110` and `33660e20` (`final4.log` prints the diff's line count,
+0), so its readings are the module's at the tip:
+
+| reading | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| generic/484 and generic/441 | both pass, once | both pass |
+| the dm-flakey tests, targets loaded | 51 of 64 executed, none failed | not run |
+| xfstests quick group | 122 of 631 executed, none failed | not run |
+| `test-fixtures.sh` | 0 failures | 0 failures |
+| `test-enospc.sh` | 0 failures; the failed decode a note, no failslab | 0 failures; the decode `ok` |
+| `cluster-sync.sh` | 60 checks, 0 failed | not run |
+| `pfs-domains.sh` | 0 failures | not run |
+| `hpanic-contain.sh`, knobs 2, 0, 3 | 5, 4 and 9 checks, 0 failed | not run |
+| `sync-io-fault.sh` | needs fault injection | 10 checks, 0 failed |
+
+`cluster-sync.sh` is the reading for a PFS whose elements sit on two
+devices, and `hpanic-contain.sh` for the refusal after `hpanic`, which
+`hammer2_pfs_in_error()` still answers from the module's flag.
+Instruments at `aaedc110`: `make W=1` 24 objects, 0 warnings, module
+`e76f614860c10446`; the analyzer's 16 candidates and smatch's 59, each
+output equal to `a3ab32b2`'s with line numbers removed; compile database
+24 entries; the checkpatch gate 0 at 1,694 hits. QEMU cores stayed 0
+through both batches.
+
+Three sentences of this entry are corrected, the second and third from
+the review's findings.
+
+"Every run's log counts read 0 warnings, BUG, KASAN and UBSAN lines" was
+wider than the outputs. What they hold, at `a3ab32b2` and at `aaedc110`
+alike: `fsync-errseq.sh` prints `warn 0 bug 0 kasan 0 circular 0 cut 0
+hung 0`; every xfstests run `bug 0 oops 0 warn 0 kasan 0 ubsan 0`;
+`cluster-sync.sh`, `sync-io-fault.sh` and `test-fixtures.sh` each pass
+a check of their own on warnings and reports, and `test-enospc.sh`
+prints `kernel warnings 0 after the run marker`. `hpanic-contain.sh` at knob 3 prints `bug 0 oops 0 warn 1
+hpanic 1 kasan 0 ubsan 0`, the one warning being the line `hpanic`
+itself prints, and checks BUG, oops, KASAN and UBSAN only. Its knob 0
+and knob 2 runs and `pfs-domains.sh` print no count of the log at all,
+so for those three outputs nothing is claimed.
+
+The `nogate` paragraph said the header's gate line is kept so the gate
+reads the same condition as the other sites. The reason it is kept is
+narrower. `hammer2_xop_inode_flush()` reads the mark after its device
+loop has returned, and between the two another PFS's sync on the same
+device, or `hpanic` from any context, can set it; the term is one load
+and closes that. No run here holds that window open, and none is
+claimed for it.
+
+`sync_filesystem()` returning 0 for a read-only superblock, in defect
+3's paragraph, is a reading of `fs/sync.c` (its `sb_rdonly()` return
+ahead of both `->sync_fs` calls) and of the one `EIO` then 0 the probe
+printed, not a run that isolates it.
