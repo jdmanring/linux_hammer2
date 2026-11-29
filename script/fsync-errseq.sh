@@ -41,8 +41,17 @@
 # for a data block it could not place, and each error arm is checked for
 # having one or none.
 #
-# The flakey-orig arm's volume carries a second PFS, mounted before the
-# sequence and written once without an fsync after it. An arm whose
+# The flakey-orig arm's volume carries a second PFS, made and mounted
+# before the sequence, its one file written with an fsync. After the
+# sequence that file is written over without an fsync and a second file
+# is created. The first is the write only the PFS's own entry check can
+# refuse: it allocates nothing and reaches the device at no sync the arm
+# runs. The second is the one that did harm before a PFS read its
+# device's mark: the create went to the allocator, which read a freemap
+# block back from the mapping the first PFS's sync had emptied and failed
+# its check code. The arm counts those lines. Making and mounting the
+# second PFS on a fresh volume is a reading too, since a module that
+# stops every volume for one device's failure refuses it. An arm whose
 # marker is gone from the kernel log has its log counts unread, and the
 # run is COULD-NOT-RUN.
 #
@@ -124,6 +133,7 @@ insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
 dev() { readlink -f /dev/disk/by-id/virtio-h2es$1; }
 i=0; until [ -b "$(dev x)" ] && [ -b "$(dev b)" ] && [ -b "$(dev 5)" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
 for s in 1 2 3 4 5 b x; do [ -b "$(dev $s)" ] || { echo "disk $s absent"; exit 9; }; done
+command -v hammer2 >/dev/null 2>&1 || { echo "no hammer2 command"; exit 9; }
 mkdir -p /mnt/es /mnt/es2
 mount -t hammer2 "$(dev b)" /mnt/es2 || { echo "second volume mount failed"; exit 9; }
 put() { dd if=/dev/zero of="$1" bs=4k count=1 conv=fsync 2>/dev/null; }
@@ -149,15 +159,17 @@ for arm in error-484 error-orig error-data flakey-484 flakey-orig; do
 		mount -t $fs /dev/mapper/h2es /mnt/es || { echo "$arm $fs first mount failed"; exit 9; }
 		p2=
 		[ $arm = flakey-orig ] && [ $fs = hammer2 ] && {
-			hammer2 -s /mnt/es pfs-create P2 >/dev/null 2>&1 && mkdir -p /mnt/es3 &&
-			    mount -t hammer2 /dev/mapper/h2es@P2 /mnt/es3 && put /mnt/es3/p ||
-			    { echo "$arm second PFS failed"; exit 9; }
-			p2=1
+			mkdir -p /mnt/es3
+			hammer2 -s /mnt/es pfs-create P2 >/dev/null 2>&1 &&
+			    mount -t hammer2 /dev/mapper/h2es@P2 /mnt/es3 && put /mnt/es3/p
+			p2=$?; echo "$arm $fs second-pfs-setup $p2"
+			[ $p2 = 0 ] || umount /mnt/es3 2>/dev/null
 		}
 		echo "h2es-arm $arm $fs" > /dev/kmsg
 		/tmp/fsync-errseq /mnt/es /tmp/es-fail /tmp/es-heal $seq $fill 2>&1 | sed "s/^/$arm $fs /"
-		[ -n "$p2" ] && {
-			dd if=/dev/zero of=/mnt/es3/q bs=4k count=1 2>/dev/null; echo "$arm $fs second-pfs-write $?"
+		[ "$p2" = 0 ] && {
+			dd if=/dev/zero of=/mnt/es3/p bs=4k count=1 conv=notrunc 2>/dev/null; echo "$arm $fs second-pfs-write $?"
+			dd if=/dev/zero of=/mnt/es3/q bs=4k count=1 2>/dev/null; echo "$arm $fs second-pfs-create $?"
 			umount /mnt/es3; echo "$arm $fs second-pfs-umount $?"
 		}
 		put /mnt/es/z; echo "$arm $fs later-write $?"
@@ -167,6 +179,7 @@ for arm in error-484 error-orig error-data flakey-484 flakey-orig; do
 		if [ -s /tmp/es-klog ]; then
 			echo "$arm $fs write-failed-lines $(grep -c 'hammer2: .*a write failed' /tmp/es-klog)"
 			echo "$arm $fs data-error-lines $(grep -c 'hammer2_xop_strategy_write: error' /tmp/es-klog)"
+			echo "$arm $fs check-failed-lines $(grep -c 'hammer2_chain_testcheck: failed' /tmp/es-klog)"
 		else
 			echo "$arm $fs log lines unread"
 		fi
@@ -193,7 +206,7 @@ test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-s
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here") hung $(dmesg | grep -c "blocked for more than")"
 REMOTE
 down
-v=$(grep -E 'guest (compile failed|no flakey or error target|insmod failed|disk . absent|second volume mount failed|.* (dmsetup failed|mkfs.ext4 failed|first mount failed|dmsetup remove failed|second PFS failed|log lines unread))' "$T") && {
+v=$(grep -E 'guest (compile failed|no flakey or error target|insmod failed|no hammer2 command|disk . absent|second volume mount failed|.* (dmsetup failed|mkfs.ext4 failed|first mount failed|dmsetup remove failed|log lines unread))' "$T") && {
 	echo "fsync-errseq: COULD-NOT-RUN: $(echo "$v" | head -1 | sed 's/^  guest //')" >&2; exit 2; }
 # One line of the run per call: "<arm> <fs> <step> <rc> <errno name or ->".
 tbl() {	# arm fs: the calls' results in order, on one line
@@ -250,9 +263,13 @@ for a in flakey-484 flakey-orig; do
 	want "$a: the remounted volume takes a write" "guest $a hammer2 remount-write 0\$"
 done
 # A PFS is in error when its device is: the second PFS of the failed
-# volume, which no sync of its own has told, refuses a write that asks
-# for no fsync.
+# volume, which no sync of its own has told, refuses a write over its
+# file that asks for no fsync, and a create, and no block is read back
+# for it from the mapping the failure emptied.
+want "flakey-orig: a second PFS is made, mounted and written on the fresh volume" 'guest flakey-orig hammer2 second-pfs-setup 0$'
 want "flakey-orig: a second PFS on the failed volume refuses a write at once" 'guest flakey-orig hammer2 second-pfs-write [1-9]'
+want "flakey-orig: the second PFS refuses a create" 'guest flakey-orig hammer2 second-pfs-create [1-9]'
+want "flakey-orig: no chain failed its check code" 'guest flakey-orig hammer2 check-failed-lines 0$'
 want "flakey-orig: the second PFS unmounted" 'guest flakey-orig hammer2 second-pfs-umount 0$'
 is "flakey-484: EIO from the failing fdatasync and from the first syncfs" flakey-484 hammer2 "$E484"
 want "flakey-484: s holds the bytes of the last commit" 'guest flakey-484 hammer2 media s size 4096 first 73 read 0$'
