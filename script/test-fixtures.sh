@@ -618,6 +618,29 @@ for m in $manifests; do
 			fail=$((fail + 1)); continue 2
 		fi
 		printf '%s\n' "$err" | sed 's/^\[[^]]*\] //; s/^/        /'
+		# The reads above failed at the first folio of a window. A
+		# window's other folios of that block are filled by the same
+		# read, so each page is now read alone, with no cache drop:
+		# a block refuses on every page or on none, and one page of
+		# a refused block that reads is a folio the failed read left
+		# up to date with bytes nothing checked.
+		pg=$(ssh "$GUEST_SSH" "cd $mnt && s=\$(stat -c %s '$rel') && b=0 r=0 p=0 && \
+		    while [ \$((b * 65536)) -lt \$s ]; do k=0 f=0; \
+		    while [ \$k -lt 16 ] && [ \$((b * 65536 + k * 4096)) -lt \$s ]; do \
+		    dd if='$rel' of=/dev/null bs=4096 skip=\$((b * 16 + k)) count=1 2>/dev/null || f=\$((f + 1)); \
+		    k=\$((k + 1)); done; \
+		    if [ \$f = \$k ]; then r=\$((r + 1)); elif [ \$f != 0 ]; then p=\$((p + 1)); fi; \
+		    b=\$((b + 1)); done; echo \"blocks \$b refused \$r partial \$p\"" 2>/dev/null)
+		echo "        $rel page by page: ${pg:-no answer}"
+		case "$pg" in
+		"blocks "*" refused 0 partial 0"|"") pgok=1 ;;
+		*" partial 0") pgok=0 ;;
+		*) pgok=1 ;;
+		esac
+		if [ "$pgok" != 0 ]; then
+			echo "  FAIL $base: $rel's altered block did not refuse every page read alone (want one block or more refused, 0 partial)"
+			fail=$((fail + 1)); continue 2
+		fi
 		corrupts=$((corrupts + 1))
 	done
 
