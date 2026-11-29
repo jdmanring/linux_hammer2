@@ -114,7 +114,8 @@ endif
 # client takes feeds past its window and says so once, takes a feed with
 # another call's tag or out of its place and a close short of its count,
 # and no keepalive is armed, so a silent peer is seen only at a request's
-# bound.  Never install any of them.
+# bound; and a connection's device is freed at once, under a frontend
+# that has read its slot.  Never install any of them.
 ifdef HAMMER2_NOCLIENTWINDOW
 ccflags-y += -DHAMMER2_NOCLIENTWINDOW
 endif
@@ -123,6 +124,9 @@ ccflags-y += -DHAMMER2_NOCLIENTSEQ
 endif
 ifdef HAMMER2_NOKEEPALIVE
 ccflags-y += -DHAMMER2_NOKEEPALIVE
+endif
+ifdef HAMMER2_NOSLOTGRACE
+ccflags-y += -DHAMMER2_NOSLOTGRACE
 endif
 # And five refusals, each switched off by its HAMMER2_CTL_ term in
 # hammer2_os.h: the read-only mount and remount of a PFS with a remote

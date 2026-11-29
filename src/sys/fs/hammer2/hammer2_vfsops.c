@@ -2738,6 +2738,50 @@ hammer2_sync_work(struct work_struct *work)
 		schedule_delayed_work(&pmp->sync_work, HAMMER2_SYNC_INTERVAL);
 }
 
+#if defined(HAMMER2_LOCKDEBUG)
+/*
+ * Linux: a busy wait between a frontend's read of a remote element's
+ * slot and its look at the device, inside the read section
+ * (hammer2_pfs_in_error(), hammer2_pfs_bdev()), so the end of a link can
+ * be aimed between the two.  Debug build only; zero holds nothing.
+ */
+static unsigned int hammer2_slot_hold_ms;
+module_param_named(slot_hold_ms, hammer2_slot_hold_ms, uint, 0644);
+
+void
+hammer2_debug_slot_hold(const hammer2_dev_t *hmp, int i)
+{
+	unsigned int ms = READ_ONCE(hammer2_slot_hold_ms);
+
+	if (ms == 0 || !hammer2_dev_is_conn(hmp))
+		return;
+	pr_info("hammer2: slot %d held %u ms\n", i, ms);
+	mdelay(ms);
+	pr_info("hammer2: slot %d hold ended\n", i);
+}
+#endif
+
+/*
+ * Linux: slot i's device when it is a block device's, NULL for an empty
+ * slot and for a remote element's.  The caller is a frontend path of a
+ * mounted PFS, which keeps its local devices (hammer2_pfs_in_error() has
+ * the rule), so what this returns may be used after it.  A connection's
+ * device is looked at here and not handed out.
+ */
+hammer2_dev_t *
+hammer2_pfs_bdev(hammer2_pfs_t *pmp, int i)
+{
+	hammer2_dev_t *hmp;
+
+	rcu_read_lock();
+	hmp = READ_ONCE(pmp->pfs_hmps[i]);
+	HAMMER2_DEBUG_SLOT_HOLD(hmp, i);
+	if (hammer2_dev_is_conn(hmp))
+		hmp = NULL;
+	rcu_read_unlock();
+	return (hmp);
+}
+
 /*
  * Linux: the first slot whose device is a block device, the one statfs,
  * the socket intake and the remote-row ioctls act on.  A slot registered
@@ -2747,11 +2791,13 @@ hammer2_sync_work(struct work_struct *work)
 hammer2_dev_t *
 hammer2_pfs_first_bdev(hammer2_pfs_t *pmp)
 {
+	hammer2_dev_t *hmp;
 	int i;
 
 	for (i = 0; i < pmp->iroot->cluster.nchains; ++i) {
-		if (pmp->pfs_hmps[i] && pmp->pfs_hmps[i]->bdev_file)
-			return (pmp->pfs_hmps[i]);
+		hmp = hammer2_pfs_bdev(pmp, i);
+		if (hmp && hmp->bdev_file)
+			return (hmp);
 	}
 	return (NULL);
 }
@@ -3248,8 +3294,6 @@ again:
 		bdi_unregister(hmp->bdi);
 		bdi_put(hmp->bdi);
 	}
-	/* Linux: a reader of a pfs_hmps[] slot may still hold it. */
-	synchronize_rcu();
 	hfree(hmp, M_HAMMER2, sizeof(*hmp));
 
 #ifdef HAMMER2_MALLOC
@@ -3850,7 +3894,7 @@ hammer2_vfs_sync_devs(hammer2_pfs_t *pmp)
 	int i, err, error = 0;
 
 	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
-		hmp = pmp->pfs_hmps[i];
+		hmp = hammer2_pfs_bdev(pmp, i);
 		if (hmp == NULL)
 			continue;
 		TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
@@ -3877,7 +3921,8 @@ hammer2_vfs_sync_devs(hammer2_pfs_t *pmp)
 static int
 hammer2_sync_fs(struct super_block *sb, int wait)
 {
-	int error = 0;
+	hammer2_dev_t *hmp;
+	int i, error = 0;
 
 #if defined(HAMMER2_LOCKDEBUG)
 	/*
@@ -3896,8 +3941,12 @@ hammer2_sync_fs(struct super_block *sb, int wait)
 			error = -hammer2_vfs_sync_devs(MPTOPMP(sb));
 	}
 	if (hammer2_pfs_in_error(MPTOPMP(sb))) {
-		if (MPTOPMP(sb)->pfs_hmps[0])
-			hammer2_io_discard(MPTOPMP(sb)->pfs_hmps[0]);
+		/* Each device in error; hammer2_io_discard() asks which. */
+		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+			hmp = hammer2_pfs_bdev(MPTOPMP(sb), i);
+			if (hmp)
+				hammer2_io_discard(hmp);
+		}
 		errseq_set(&sb->s_wb_err, -EIO);
 		sb->s_flags |= SB_RDONLY;
 		return (-EIO);

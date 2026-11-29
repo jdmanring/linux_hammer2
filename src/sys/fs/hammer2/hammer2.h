@@ -1316,6 +1316,7 @@ extern int hammer2_sync_walks;		/* XXX Linux: see hammer2_synchro.c */
 extern int hammer2_remote_timeout_ms;	/* Linux: see hammer2_remote.c */
 extern unsigned int hammer2_cluster_tls_timeout_ms; /* Linux: see hammer2_iocom.c */
 extern int hammer2_cluster_tls_required;	/* Linux: see hammer2_iocom.c */
+hammer2_dev_t *hammer2_pfs_bdev(hammer2_pfs_t *, int);	/* Linux */
 hammer2_dev_t *hammer2_pfs_first_bdev(hammer2_pfs_t *);	/* Linux */
 extern int hammer2_io_buf_only;		/* Linux */
 extern int hammer2_cluster_meta_read;
@@ -1352,10 +1353,13 @@ extern unsigned int hammer2_xop_withdrawn;	/* Linux */
 void hammer2_chain_dump_live(void);	/* Linux */
 void hammer2_debug_hold(unsigned int, const char *);	/* Linux */
 #define HAMMER2_DEBUG_HOLD(ms, what)	hammer2_debug_hold(READ_ONCE(ms), (what))
+void hammer2_debug_slot_hold(const struct hammer2_dev *, int);	/* Linux */
+#define HAMMER2_DEBUG_SLOT_HOLD(hmp, i)	hammer2_debug_slot_hold((hmp), (i))
 #define HAMMER2_XOP_RERUN()	\
 	__atomic_fetch_add(&hammer2_xop_reruns, 1, __ATOMIC_RELAXED)	/* Linux */
 #else
 #define HAMMER2_DEBUG_HOLD(ms, what)	((void)0)	/* Linux */
+#define HAMMER2_DEBUG_SLOT_HOLD(hmp, i)	((void)0)	/* Linux */
 #define HAMMER2_XOP_RERUN()	((void)0)	/* Linux */
 #endif
 #if defined(HAMMER2_LOCKDEBUG) && defined(CONFIG_LOCKDEP)
@@ -1793,17 +1797,21 @@ void hammer2_xop_seek(hammer2_xop_t *, void *, int);	/* Linux */
  * on is: every PFS of that device at once, with no mark of its own to
  * fall behind.
  *
- * A slot of pfs_hmps[] can empty while its PFS lives on: a remote
- * element's when its link ends (hammer2_remote_detach()), a local one's
- * when its device goes and another holds an element (hammer2_pfsfree_scan()).
- * The slot is read and its device looked at in one RCU read section, and
- * a device is freed a grace period after it has left every slot
- * (hammer2_unmount_helper(), hammer2_remote_dev_free()).
+ * A slot of pfs_hmps[] names a device its PFS does not own.  A local
+ * device stays while the PFS is mounted, since every element's device
+ * carries a mount count from it.  A remote element's does not: its slot
+ * empties when its link ends (hammer2_remote_detach()) with the PFS
+ * still mounted.  So a frontend path reads a slot and looks at its
+ * device inside one RCU read section, here and in hammer2_pfs_bdev(),
+ * which hands out local devices only, and a connection's device is
+ * freed a grace period after its last reference
+ * (hammer2_remote_dev_free()).  The remote element's own code takes the
+ * root inode's cluster_spin and a reference instead.
  *
- * DEFER(a device leaves a mounted PFS under frontend load in a run):
- * hammer2_vfs_enospace() reads the slots as upstream does and
- * hammer2_pfs_first_bdev() hands a slot's device to its caller, both
- * outside a read section.
+ * DEFER(a write on a PFS with a remote element): hammer2_vfs_enospace()
+ * looks into each slot's device as upstream's does, with no read
+ * section.  A PFS with a remote element mounts read-only, so no write
+ * reaches it there.
  */
 static __inline int
 hammer2_dev_in_error(const hammer2_dev_t *hmp)
@@ -1822,6 +1830,7 @@ hammer2_pfs_in_error(const hammer2_pfs_t *pmp)
 	rcu_read_lock();
 	for (i = 0; i < HAMMER2_MAXCLUSTER && r == 0; ++i) {
 		hmp = READ_ONCE(pmp->pfs_hmps[i]);
+		HAMMER2_DEBUG_SLOT_HOLD(hmp, i);
 		if (hmp && READ_ONCE(hmp->wrerror))
 			r = 1;
 	}
