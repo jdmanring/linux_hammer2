@@ -192,7 +192,7 @@ hammer2_get_inode(struct super_block *sb, hammer2_tid_t inum)
 	hammer2_inode_unlock(ip);
 
 	if (error)
-		return (ERR_PTR(-hammer2_vfs_errno(error)));	/* Linux */
+		return (ERR_PTR(hammer2_vfs_errno(error)));	/* Linux */
 	return (d_obtain_alias(inode));
 }
 
