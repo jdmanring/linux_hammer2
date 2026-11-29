@@ -3304,8 +3304,17 @@ again:
  * superblock's sequence is what syncfs(2) reads and what fsync(2) reads
  * for its commit, since hammer2_vfs_sync_pmp() returns no error of its
  * own; hammer2_vfs_sync_devs() records a device's write error there, the
- * third route.  Takes the core's error code and returns the VFS's
- * negative errno.
+ * third route.
+ *
+ * fsync(2) reads a second sequence, pmp->fsync_err, set wherever the
+ * superblock's is.  A device's write error names no file, so every
+ * descriptor opened before it is told at its next fsync, and that needs
+ * a cursor per descriptor.  The superblock's sequence has one, f_sb_err,
+ * and it is syncfs(2)'s: an fsync that advanced it marked the error seen,
+ * and a descriptor opened afterwards then read nothing from syncfs
+ * (xfstests generic/484).  In the kernel of record syncfs(2) alone
+ * advances f_sb_err (fs/sync.c).  Takes the core's error code and returns
+ * the VFS's negative errno.
  */
 int
 hammer2_sync_error(hammer2_pfs_t *pmp, hammer2_inode_t *ip, int error)
@@ -3315,6 +3324,7 @@ hammer2_sync_error(hammer2_pfs_t *pmp, hammer2_inode_t *ip, int error)
 	if (error == 0)
 		return (0);
 	err = hammer2_vfs_errno(hammer2_error_to_errno(error));
+	errseq_set(&pmp->fsync_err, err);
 	if (ip->vp)
 		mapping_set_error(ip->vp->i_mapping, err);
 	else if (pmp->mp)
@@ -3807,8 +3817,11 @@ hammer2_vfs_sync_devs(hammer2_pfs_t *pmp)
 				error = err;
 		}
 	}
-	if (error && pmp->mp)
-		errseq_set(&pmp->mp->s_wb_err, error);
+	if (error) {
+		errseq_set(&pmp->fsync_err, error);
+		if (pmp->mp)
+			errseq_set(&pmp->mp->s_wb_err, error);
+	}
 	return (error);
 }
 
