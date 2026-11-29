@@ -3304,20 +3304,22 @@ again:
  * superblock's sequence is what syncfs(2) reads and what fsync(2) reads
  * for its commit, since hammer2_vfs_sync_pmp() returns no error of its
  * own; hammer2_vfs_sync_devs() records a device's write error there, the
- * third route.
+ * third route.  Takes the core's error code and returns the VFS's
+ * negative errno.
  */
-static void
+int
 hammer2_sync_error(hammer2_pfs_t *pmp, hammer2_inode_t *ip, int error)
 {
 	int err;
 
 	if (error == 0)
-		return;
+		return (0);
 	err = hammer2_vfs_errno(hammer2_error_to_errno(error));
 	if (ip->vp)
 		mapping_set_error(ip->vp->i_mapping, err);
 	else if (pmp->mp)
 		errseq_set(&pmp->mp->s_wb_err, err);
+	return (err);
 }
 
 int
