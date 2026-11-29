@@ -1015,7 +1015,23 @@ hammer2_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	return (hammer2_vfs_errno(error));
 }
 
+/*
+ * Linux: ->open, which only samples the descriptor's cursor on its PFS's
+ * write errors.  hammer2_vop_fsync() reads and advances it; the cursor is
+ * an errseq_t and is kept in private_data as a number.  A descriptor
+ * opened after an error some fsync has reported starts past it, and one
+ * opened after an error nobody has read reports it, as a mapping's does.
+ */
+static int
+hammer2_vop_open(struct inode *inode, struct file *file)
+{
+	file->private_data = (void *)(unsigned long)
+	    errseq_sample(&VTOI(inode)->pmp->fsync_err);
+	return (0);
+}
+
 const struct file_operations hammer2_dir_fops = {
+	.open		= hammer2_vop_open,		/* Linux */
 	.llseek		= generic_file_llseek,
 	.read		= generic_read_dir,
 	.iterate_shared	= hammer2_vop_readdir,
@@ -1526,7 +1542,7 @@ hammer2_vop_setattr(struct mnt_idmap *idmap, struct dentry *dentry,
  * writers committed no faster than one.  A commit that returns an error
  * covers nothing, so each waiter then tries its own; the PFS sync returns
  * none of its flushes' errors, which reach a covered caller through the
- * superblock.  Returns the VFS's negative errno.
+ * PFS's error sequence.  Returns the VFS's negative errno.
  */
 static int
 hammer2_fsync_commit(hammer2_pfs_t *pmp)
@@ -1571,8 +1587,9 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp)
  * hammer2_fsync_commit(), so its cost is a sync's.  All of it, upstream's
  * flush too, is a filesystem-internal write held off by a freeze, since
  * hammer2_freeze_fs() stops only the syncer and a freeze's sync does not
- * wait for a normal transaction.  A commit's error is the superblock's
- * (hammer2_sync_error()); each descriptor reads it once, as syncfs(2) does.
+ * wait for a normal transaction.  A commit's error is the PFS's
+ * (hammer2_sync_error()); each descriptor reads it once here, on a cursor
+ * of its own, and once more from syncfs(2), whose cursor this leaves alone.
  * A flush that fails here is recorded the way the sync records one, so a
  * later syncfs(2) reports it: nothing else would, since
  * hammer2_inode_chain_sync() clears the inode's flags before it runs and
@@ -1587,6 +1604,7 @@ hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
 	struct inode *inode = file_inode(file);
 	struct super_block *sb = inode->i_sb;	/* Linux */
 	hammer2_inode_t *ip = VTOI(inode);
+	errseq_t since;				/* Linux */
 	int error1 = 0, error2;
 
 	if (READ_ONCE(hammer2_device_error))	/* Linux */
@@ -1625,7 +1643,11 @@ hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
 	error2 = file_check_and_advance_wb_err(file);
 	if (error1 == 0)
 		error1 = error2;
-	error2 = errseq_check_and_advance(&sb->s_wb_err, &file->f_sb_err);
+	spin_lock(&file->f_lock);
+	since = (errseq_t)(unsigned long)file->private_data;
+	error2 = errseq_check_and_advance(&ip->pmp->fsync_err, &since);
+	file->private_data = (void *)(unsigned long)since;
+	spin_unlock(&file->f_lock);
 	if (error1 == 0)
 		error1 = error2;
 	sb_end_intwrite(sb);	/* Linux */
@@ -2726,6 +2748,7 @@ hammer2_fadvise(struct file *file, loff_t offset, loff_t len, int advice)
 }
 
 const struct file_operations hammer2_file_fops = {
+	.open		= hammer2_vop_open,		/* Linux */
 	.llseek		= hammer2_llseek,		/* Linux */
 	.read_iter	= generic_file_read_iter,
 	.write_iter	= hammer2_file_write_iter,	/* Linux */
