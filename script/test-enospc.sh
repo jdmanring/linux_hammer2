@@ -1340,9 +1340,13 @@ printf '%s\n' "$out" | grep -q '^locks after sync 1$' ||
 # debug_locks reads 0 for a cycle and for four other faults alike, so a
 # shutdown this script cannot attribute is not evidence of the cycle it
 # was written for. Nothing is counted against the defect until the banner
-# names it.
+# names it. An oops is a reason and is in the log: the fault taints the
+# kernel with lockdep marked unreliable, and the run fails on the oops
+# below, where stopping here reported a faulting module as a run that
+# could not judge.
 if printf '%s\n' "$out" | command grep -q '^locks after sync 0$' &&
-   printf '%s\n' "$out" | command grep -q '^shutdown-reason none-found$'; then
+   printf '%s\n' "$out" | command grep -q '^shutdown-reason none-found$' &&
+   printf '%s\n' "$out" | command grep -q '^oops 0$'; then
 	echo "enospc: COULD-NOT-RUN: lockdep shut down during the sync and the" >&2
 	echo "          reason was not in the captured log, so the cycle is" >&2
 	echo "          neither confirmed nor ruled out for this run" >&2
