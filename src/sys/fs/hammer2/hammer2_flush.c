@@ -1296,7 +1296,7 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		 * the caller, so the vn_lock/VOP_UNLOCK pair goes with it.
 		 */
 		KKASSERT(e->bdev_file);
-		fsync_error = hammer2_dev_writeback(e->bdev_file);
+		fsync_error = -hammer2_devvp_sync(hmp, e);	/* Linux */
 		if (fsync_error || flush_error)
 			hprintf("fsync_error %d flush_error 0x%04x "
 			    "device \"%s\"\n",
@@ -1310,7 +1310,7 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 	 * XXX synchronize the flag & data with only this flush
 	 */
 	if (fsync_error == 0 && flush_error == 0 &&
-	    !READ_ONCE(hammer2_device_error) &&	/* XXX Linux */
+	    !hammer2_dev_in_error(hmp) &&	/* XXX Linux */
 	    (hmp->vchain.flags & HAMMER2_CHAIN_VOLUMESYNC)) {
 		/*
 		 * Synchronize the disk before flushing the volume header.
