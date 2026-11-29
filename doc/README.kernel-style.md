@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:2782`), the same form checkpatch reads at
+(`hammer2_remote.c:2785`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -497,6 +497,11 @@ one more `return (x);`. No category is new.
 `__inline` helpers that say whether a device or a PFS is in error,
 written as the header's other inline helpers are, and one more
 `return (x);`. No category is new.
+
+1,694 to 1,695 when `hammer2_pfs_in_error()` came to read its devices
+inside an RCU read section: it returns from one place, after the
+unlock, and that `return (r);` is counted where the two constant
+returns it replaced were not. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

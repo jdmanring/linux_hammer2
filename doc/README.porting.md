@@ -565,7 +565,14 @@ super-root failing its check code. `hammer2_devvp_sync()` now marks the
 device when a write to it fails (`hmp->wrerror`), whichever flush found
 it. `hammer2_dev_in_error()` reads that mark beside the module's flag,
 and `hammer2_pfs_in_error()` reads it for each device the PFS has an
-element on, at every place the flag was read. So a marked device gets
+element on, at every place the flag was read. That read looks at
+devices the PFS does not own, and a remote element's leaves its slot
+when its link ends with the PFS still mounted, so the slot and the
+device are read inside one RCU read section and a device is freed a
+grace period after it has left its last slot (`synchronize_rcu()` at
+the unmount, `kvfree_rcu_mightsleep()` for a connection's device). No
+run holds a reader across a departing device; the rule is by
+construction. So a marked device gets
 no volume header and no dirty block, a write to any PFS on it is
 refused with `EIO` from the failed write on, and the media stays at its
 last commit, which is what btrfs does with its superblock when a

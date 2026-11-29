@@ -3248,6 +3248,8 @@ again:
 		bdi_unregister(hmp->bdi);
 		bdi_put(hmp->bdi);
 	}
+	/* Linux: a reader of a pfs_hmps[] slot may still hold it. */
+	synchronize_rcu();
 	hfree(hmp, M_HAMMER2, sizeof(*hmp));
 
 #ifdef HAMMER2_MALLOC
