@@ -1394,7 +1394,7 @@ hammer2_ioctl_emerg_mode(hammer2_inode_t *ip, u_int mode)
 	}
 
 	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
-		hmp = pmp->pfs_hmps[i];
+		hmp = hammer2_pfs_bdev(pmp, i);	/* XXX Linux: was pfs_hmps[i] */
 		if (hmp == NULL)
 			continue;
 		if (mode)
