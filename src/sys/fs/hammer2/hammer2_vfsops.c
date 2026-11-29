@@ -3786,7 +3786,8 @@ restart:
  * generic/441 and generic/484: before this both read success over a
  * device returning EIO, since fsync returned before the device was
  * written and the test had restored it by the time it was.  Returns
- * the VFS's negative errno.  A device that failed a write marks the PFS,
+ * the VFS's negative errno.  A device that failed a write is in error,
+ * and so is every PFS with an element on it (hammer2_pfs_in_error()),
  * which then refuses writes as it does after hpanic.
  *
  * sync_blockdev() writes every dirty block of the device, where vfsync()
@@ -3859,7 +3860,6 @@ hammer2_vfs_sync_devs(hammer2_pfs_t *pmp)
 		}
 	}
 	if (error) {
-		WRITE_ONCE(pmp->wrerror, 1);
 		errseq_set(&pmp->fsync_err, error);
 		if (pmp->mp)
 			errseq_set(&pmp->mp->s_wb_err, error);
