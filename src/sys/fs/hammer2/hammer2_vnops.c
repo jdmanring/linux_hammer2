@@ -1573,6 +1573,12 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp)
  * hammer2_freeze_fs() stops only the syncer and a freeze's sync does not
  * wait for a normal transaction.  A commit's error is the superblock's
  * (hammer2_sync_error()); each descriptor reads it once, as syncfs(2) does.
+ * A flush that fails here is recorded the way the sync records one, so a
+ * later syncfs(2) reports it: nothing else would, since
+ * hammer2_inode_chain_sync() clears the inode's flags before it runs and
+ * is not run again until the inode changes.  The two calls return the core's
+ * codes, which upstream's VFS takes as they are; HAMMER2_ERROR_EIO is 1,
+ * and negated alone it left as EPERM.
  */
 static int
 hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
@@ -1594,10 +1600,10 @@ hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
 
 	hammer2_inode_lock(ip, 0);
 	if (ip->flags & (HAMMER2_INODE_RESIZED | HAMMER2_INODE_MODIFIED))
-		error1 = error1 ? error1 :
-		    hammer2_vfs_errno(hammer2_inode_chain_sync(ip));
-	error2 = hammer2_vfs_errno(hammer2_inode_chain_flush(ip,
-	    HAMMER2_XOP_INODE_STOP));
+		error1 = error1 ? error1 : hammer2_sync_error(ip->pmp, ip,
+		    hammer2_inode_chain_sync(ip));	/* Linux */
+	error2 = hammer2_sync_error(ip->pmp, ip,	/* Linux */
+	    hammer2_inode_chain_flush(ip, HAMMER2_XOP_INODE_STOP));
 	if (error2)
 		error1 = error2;
 	hammer2_inode_unlock(ip);
@@ -1608,18 +1614,20 @@ hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
 	 * cache.  Write them through now, and give a device's error to
 	 * this file's mapping, so every descriptor on it reads it once,
 	 * the way file_write_and_wait_range() above reports the mapping's
-	 * own.
+	 * own.  Both cursors advance on every return, so a failure this
+	 * call reports is not reported to this descriptor again.
 	 */
 	if (error1 == 0) {
 		error1 = hammer2_fsync_commit(ip->pmp);
 		if (error1)
 			mapping_set_error(inode->i_mapping, error1);
-		error1 = file_check_and_advance_wb_err(file);
-		error2 = errseq_check_and_advance(&sb->s_wb_err,
-		    &file->f_sb_err);
-		if (error1 == 0)
-			error1 = error2;
 	}
+	error2 = file_check_and_advance_wb_err(file);
+	if (error1 == 0)
+		error1 = error2;
+	error2 = errseq_check_and_advance(&sb->s_wb_err, &file->f_sb_err);
+	if (error1 == 0)
+		error1 = error2;
 	sb_end_intwrite(sb);	/* Linux */
 	return (error1);
 }
