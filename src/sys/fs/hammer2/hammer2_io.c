@@ -797,7 +797,7 @@ hammer2_io_putblk(hammer2_io_t **diop)
 		 */
 		if ((orefs & (HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY)) ==
 		    (HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY) &&
-		    !READ_ONCE(hammer2_device_error) &&
+		    !hammer2_dev_in_error(dio->hmp) &&
 		    dio->folio && !folio_test_dirty(dio->folio))
 			folio_mark_dirty_lock(dio->folio);
 		hammer2_mtx_unlock(&dio->lock);
@@ -811,13 +811,13 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	 * is disposed of as if the write had failed, so nothing written
 	 * after the fault reaches the media; see hpanic in hammer2_os.h.
 	 */
-	if ((orefs & HAMMER2_DIO_DIRTY) && READ_ONCE(hammer2_device_error)) {
+	if ((orefs & HAMMER2_DIO_DIRTY) && hammer2_dev_in_error(dio->hmp)) {
 		pr_warn_once(KBUILD_MODNAME ": device in error, block %016llx dropped unwritten\n",
 		    (long long)dio->pbase);
 		orefs &= ~HAMMER2_DIO_DIRTY;
 	}
 	folio = dio->folio;
-	if (folio && READ_ONCE(hammer2_device_error)) {
+	if (folio && hammer2_dev_in_error(dio->hmp)) {
 		/* A folio dirtied by an earlier drop is taken back too. */
 		folio_lock(folio);
 		folio_cancel_dirty(folio);
@@ -1227,7 +1227,7 @@ hammer2_io_discard(hammer2_dev_t *hmp)
 {
 	int i;
 
-	if (!READ_ONCE(hammer2_device_error))
+	if (!hammer2_dev_in_error(hmp))
 		return;
 	for (i = 0; i < hmp->nvolumes; ++i)
 		if (hmp->volumes[i].dev && hmp->volumes[i].dev->bdev_file)
@@ -1287,7 +1287,7 @@ hammer2_io_push_bufs(hammer2_dev_t *hmp)
 	int i;
 
 	if (hmp->rconn || READ_ONCE(hmp->iobuf_count) == 0 ||
-	    READ_ONCE(hammer2_device_error))
+	    hammer2_dev_in_error(hmp))
 		return;
 	hammer2_mtx_ex(&hmp->iohash_lock);
 	for (i = 0; i < HAMMER2_IOHASH_SIZE; ++i) {

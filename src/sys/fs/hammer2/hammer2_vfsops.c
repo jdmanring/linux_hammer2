@@ -3786,7 +3786,8 @@ restart:
  * generic/441 and generic/484: before this both read success over a
  * device returning EIO, since fsync returned before the device was
  * written and the test had restored it by the time it was.  Returns
- * the VFS's negative errno.
+ * the VFS's negative errno.  A device that failed a write marks the PFS,
+ * which then refuses writes as it does after hpanic.
  *
  * sync_blockdev() writes every dirty block of the device, where vfsync()
  * wrote the vnode's own buffers.  That cost fsync nothing it would not
@@ -3794,12 +3795,56 @@ restart:
  * dirty block of the device back before it writes the header, so a range
  * per inode would leave nothing out.
  */
+/*
+ * Linux: write one device's dirty blocks and say whether a write to it
+ * has failed, in this writeback or in the flusher's since the last one.
+ * The mapping's error sequence is read on the device's own cursor beside
+ * sync_blockdev()'s return, because that return is the mapping's AS_EIO
+ * bit and whoever reads the bit first clears it, an fsync(2) of the
+ * device node among them.
+ *
+ * A failed write puts the device in error.  The buffer cache does not
+ * write a buffer again once its write has failed: bh_end_async_write()
+ * leaves it clean and not up to date, where DragonFly's requeues a
+ * B_ERROR buffer until it is written (flushbufqueues(), vfs_bio.c).  So
+ * the blocks of a flush whose writeback failed are lost, and the next
+ * flush, finding its chains clean and the device writing again, would
+ * commit a volume header that names them.  Measured: a volume given one
+ * failed writeback and then a sync did not mount again, its super-root
+ * failing its check code.  With the device in error no header is written
+ * (hammer2_xop_inode_flush()) and the media stays at its last commit;
+ * btrfs leaves its superblock unwritten for the same reason
+ * (btrfs_commit_transaction()).  Returns the VFS's negative errno.
+ *
+ * DEFER(a data block's failed write is told from a metadata block's at
+ * the device): only the second needs the volume stopped.
+ */
+int
+hammer2_devvp_sync(hammer2_dev_t *hmp, hammer2_devvp_t *e)
+{
+	int err, seq;
+
+	if (hammer2_dev_in_error(hmp))
+		return (-EIO);
+	err = -hammer2_dev_writeback(e->bdev_file);
+	seq = errseq_check_and_advance(&e->bdev_file->f_mapping->wb_err,
+	    &e->wb_err);
+	if (err == 0)
+		err = seq;
+	if (err) {
+		pr_err(KBUILD_MODNAME ": %s: a write failed (%d), nothing more is committed to this volume\n",
+		    e->path, err);
+		WRITE_ONCE(hmp->wrerror, 1);
+	}
+	return (err);
+}
+
 int
 hammer2_vfs_sync_devs(hammer2_pfs_t *pmp)
 {
 	hammer2_dev_t *hmp;
 	hammer2_devvp_t *e;
-	int i, err, seq, error = 0;
+	int i, err, error = 0;
 
 	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
 		hmp = pmp->pfs_hmps[i];
@@ -3808,16 +3853,13 @@ hammer2_vfs_sync_devs(hammer2_pfs_t *pmp)
 		TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
 			if (e->bdev_file == NULL)
 				continue;
-			err = sync_blockdev(file_bdev(e->bdev_file));
-			seq = errseq_check_and_advance(
-			    &e->bdev_file->f_mapping->wb_err, &e->wb_err);
-			if (err == 0)
-				err = seq;
+			err = hammer2_devvp_sync(hmp, e);
 			if (err)
 				error = err;
 		}
 	}
 	if (error) {
+		WRITE_ONCE(pmp->wrerror, 1);
 		errseq_set(&pmp->fsync_err, error);
 		if (pmp->mp)
 			errseq_set(&pmp->mp->s_wb_err, error);
@@ -3845,13 +3887,13 @@ hammer2_sync_fs(struct super_block *sb, int wait)
 		hpanic("debug_hpanic is 2, so this second sync stops here");
 #endif
 	/* A device in error writes nothing more, and says so here. */
-	if (!READ_ONCE(hammer2_device_error)) {
+	if (!hammer2_pfs_in_error(MPTOPMP(sb))) {
 		error = hammer2_vfs_sync_pmp(MPTOPMP(sb),
 		    wait ? MNT_WAIT : MNT_NOWAIT);
 		if (error == 0)
 			error = -hammer2_vfs_sync_devs(MPTOPMP(sb));
 	}
-	if (READ_ONCE(hammer2_device_error)) {
+	if (hammer2_pfs_in_error(MPTOPMP(sb))) {
 		if (MPTOPMP(sb)->pfs_hmps[0])
 			hammer2_io_discard(MPTOPMP(sb)->pfs_hmps[0]);
 		errseq_set(&sb->s_wb_err, -EIO);

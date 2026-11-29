@@ -1041,6 +1041,7 @@ struct hammer2_link_rec {
 
 struct hammer2_dev {
 	TAILQ_ENTRY(hammer2_dev) mntentry;	/* hammer2_mntlist */
+	int			wrerror;	/* Linux: a write to a volume failed, no header after it */
 	hammer2_devvp_list_t	devvp_list;	/* list of devices including *bdev_file */
 	hammer2_io_hash_t	iohash[HAMMER2_IOHASH_SIZE];
 	/*
@@ -1286,6 +1287,7 @@ struct hammer2_pfs {
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
 	uint64_t		fsync_done;	/* Linux: tickets the last commit covered */
 	errseq_t		fsync_err;	/* Linux: write errors as ->fsync reads them */
+	int			wrerror;	/* Linux: a write to one of its devices failed */
 	/* note: inumhash not applicable to spmp */
 	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
 };
@@ -1748,6 +1750,7 @@ void hammer2_pfsfree_scan(hammer2_dev_t *, int);
 int hammer2_sync(struct super_block *, int);
 int hammer2_vfs_sync_pmp(hammer2_pfs_t *, int);
 int hammer2_vfs_sync_devs(hammer2_pfs_t *);	/* Linux */
+int hammer2_devvp_sync(hammer2_dev_t *, hammer2_devvp_t *);	/* Linux */
 int hammer2_sync_error(hammer2_pfs_t *, hammer2_inode_t *, int);	/* Linux */
 void hammer2_voldata_lock(hammer2_dev_t *);
 void hammer2_voldata_unlock(hammer2_dev_t *);
@@ -1782,6 +1785,26 @@ void hammer2_xop_inode_unlinkall(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_connect(hammer2_xop_t *, void *, int);
 void hammer2_xop_bmap(hammer2_xop_t *, void *, int);
 void hammer2_xop_seek(hammer2_xop_t *, void *, int);	/* Linux */
+
+/*
+ * Linux: whether a device, or a PFS, is in error and takes no more writes.
+ * hpanic has no device in scope and marks the module.  A write that fails
+ * marks its device where it is found, hammer2_devvp_sync(), and the PFS
+ * whose sync found it, hammer2_vfs_sync_devs(); another PFS on that device
+ * is marked by its own next sync, and no volume header is written for the
+ * device in between.
+ */
+static __inline int
+hammer2_dev_in_error(const hammer2_dev_t *hmp)
+{
+	return (READ_ONCE(hammer2_device_error) || READ_ONCE(hmp->wrerror));
+}
+
+static __inline int
+hammer2_pfs_in_error(const hammer2_pfs_t *pmp)
+{
+	return (READ_ONCE(hammer2_device_error) || READ_ONCE(pmp->wrerror));
+}
 
 /*
  * XXX no way to return multiple errnos.

@@ -400,7 +400,7 @@ hammer2_vop_ncreate(struct mnt_idmap *idmap, struct inode *dir,
 	uint64_t mtime;
 	int error;
 
-	if (READ_ONCE(hammer2_device_error))	/* Linux */
+	if (hammer2_pfs_in_error(dip->pmp))	/* Linux */
 		return (-EIO);
 	if (dip->pmp->rdonly || (dip->pmp->flags & HAMMER2_PMPF_EMERG))
 		return (-EROFS);
@@ -526,7 +526,7 @@ hammer2_vop_nremove(struct inode *dir, struct dentry *dentry, int isdir)
 	uint64_t mtime;
 	int error;
 
-	if (READ_ONCE(hammer2_device_error))	/* Linux */
+	if (hammer2_pfs_in_error(dip->pmp))	/* Linux */
 		return (-EIO);
 	if (dip->pmp->rdonly)
 		return (-EROFS);
@@ -657,7 +657,7 @@ hammer2_vop_rename(struct mnt_idmap *idmap __maybe_unused,
 
 	if (flags & ~RENAME_NOREPLACE)
 		return (-EINVAL);
-	if (READ_ONCE(hammer2_device_error))	/* Linux */
+	if (hammer2_pfs_in_error(fdip->pmp))	/* Linux */
 		return (-EIO);
 	if (fdip->pmp->rdonly || (fdip->pmp->flags & HAMMER2_PMPF_EMERG))
 		return (-EROFS);
@@ -868,7 +868,7 @@ hammer2_vop_link(struct dentry *odentry, struct inode *dir,
 	hammer2_pfs_memory_wait(tdip->pmp);	/* Linux: hammer2_vfs_modifying() */
 	if (hammer2_vfs_enospace(tdip, 0, current_cred()) > 1)
 		return (-ENOSPC);
-	if (READ_ONCE(hammer2_device_error))	/* Linux */
+	if (hammer2_pfs_in_error(tdip->pmp))	/* Linux */
 		return (-EIO);
 	if (tdip->pmp->rdonly || (tdip->pmp->flags & HAMMER2_PMPF_EMERG))
 		return (-EROFS);
@@ -1233,7 +1233,7 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	loff_t dirty;
 	ssize_t ret;
 
-	if (READ_ONCE(hammer2_device_error))	/* Linux */
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
 		return (-EIO);
 	if (ip->pmp->rdonly)
 		return (-EROFS);
@@ -1431,7 +1431,7 @@ hammer2_vop_setattr(struct mnt_idmap *idmap, struct dentry *dentry,
 	uint64_t ctime;
 	int error, resize;
 
-	if (READ_ONCE(hammer2_device_error))	/* Linux */
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
 		return (-EIO);
 	if (ip->pmp->rdonly)
 		return (-EROFS);
@@ -1554,12 +1554,12 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp)
 	hammer2_lk_ex(&pmp->fsync_lock);
 	if (pmp->fsync_done < ticket) {
 		covered = atomic64_read(&pmp->fsync_ticket);
-		if (!READ_ONCE(hammer2_device_error))
+		if (!hammer2_pfs_in_error(pmp))
 			error = hammer2_vfs_errno(
 			    hammer2_vfs_sync_pmp(pmp, MNT_WAIT));
 		if (error == 0)
 			error = hammer2_vfs_sync_devs(pmp);
-		if (READ_ONCE(hammer2_device_error))
+		if (hammer2_pfs_in_error(pmp))
 			error = -EIO;
 		if (error == 0)
 			pmp->fsync_done = covered;
@@ -1607,7 +1607,7 @@ hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
 	errseq_t since;				/* Linux */
 	int error1 = 0, error2;
 
-	if (READ_ONCE(hammer2_device_error))	/* Linux */
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
 		return (-EIO);
 	if (ip->pmp->rdonly)
 		return (0);
@@ -1700,7 +1700,7 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 	loff_t bytes, dirty;
 	int r;
 
-	if (READ_ONCE(hammer2_device_error))	/* Linux */
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
 		return (VM_FAULT_SIGBUS);
 	if (ip->pmp->rdonly)
 		return (VM_FAULT_SIGBUS);
@@ -2525,7 +2525,7 @@ hammer2_fallocate_locked(struct file *file, int mode, loff_t offset,
 		return (-EOPNOTSUPP);
 	}
 
-	if (READ_ONCE(hammer2_device_error))	/* Linux */
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
 		return (-EIO);
 	if (ip->pmp->rdonly)
 		return (-EROFS);
@@ -3446,7 +3446,7 @@ hammer2_vfs_update_time(struct inode *inode, enum fs_update_time type,
 #endif
 	if (flags & IOCB_NOWAIT)
 		return (-EAGAIN);
-	if (READ_ONCE(hammer2_device_error))
+	if (hammer2_pfs_in_error(ip->pmp))
 		return (-EIO);
 	if (ip->pmp->rdonly)
 		return (-EROFS);
