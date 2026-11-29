@@ -437,7 +437,7 @@ pass retries on its next cadence (`hammer2_synchro.c:1339`), so a refusal
 does not spin a worker through a bulkfree scan's hold, because every
 caller of
 `hammer2_unmount_helper()` holds `hammer2_mntlk` (`hammer2_vfsops.c:1493`,
-`:3878`) and that helper both tears the connection down
+`:3935`) and that helper both tears the connection down
 (`hammer2_iocom_uninit()` at `:3134`) and may drop a slot's last chain,
 so a wait there on an item blocked in `hammer2_lk_ex()` would hold the
 lock the item needs. The item is one per connection, on the device
@@ -479,7 +479,7 @@ helper's `mount_count` accounting (`hammer2_vfsops.c:3102-3110`) skips
 it by the same test, its `devvp_list` is initialized empty because
 `hammer2_register_sb()` walks every slot's list
 (`hammer2_ondisk.c:139-143`), and it is freed by a reference count the connection device alone
-carries (`struct hammer2_dev` has none, `hammer2.h:1042-1101`, only
+carries (`struct hammer2_dev` has none, `hammer2.h:1042-1102`, only
 `mount_count` and `iofree_count`): one reference per chain allocated on
 it, taken in `hammer2_chain_alloc()` (`hammer2_chain.c:176`) and dropped
 where the chain is freed (`:837`, not at `hammer2_chain_lastdrop()`'s
@@ -980,7 +980,7 @@ is a constraint on the write-capable pass of stage 3, which must either
 raise the bound with the size it asks for or ask in pieces, and stage
 2b's read-only pass never reaches it. A timed-out element feeds `HAMMER2_ERROR_ETIMEDOUT`
 (`hammer2.h:324`), which the errno map returns as `ETIMEDOUT`
-(`:1815-1816`), and retires normally; a connection that closes fails every
+(`:1840-1841`), and retires normally; a connection that closes fails every
 request pending on it at once with the same code. The aborted path at
 `hammer2_admin.c:674` is not reused for this: it passes the POSIX
 `ECONNABORTED` where `hammer2_xop_feed()` stores a `HAMMER2_ERROR_*`
@@ -1047,7 +1047,7 @@ way, taking `hammer2_mntlk` around its test and its write of
 `pmp->rdonly`
 (`hammer2_vfsops.c:3019-3034`; the read-only write at `:3003` takes no
 lock, since it only restricts; the order `s_umount` then
-`hammer2_mntlk` is the unmount's at `:3878`),
+`hammer2_mntlk` is the unmount's at `:3935`),
 since without the lock a remount could pass its test, registration
 install a slot, and the remount then clear the flag. That is Linux's
 own refusal: `write(2)`,
@@ -1061,7 +1061,7 @@ strategy write ends its folios only inside its storage function
 would leave every buffered write under writeback until unmount, and the
 buffered writes and attribute changes dispatch no XOP at all
 (`hammer2_vnops.c` starts one at `:136`, `:260`, `:557`, `:714`, `:755`,
-`:1767`, `:1854`, `:2157` and `:3034`), so they would have returned 0 and lost
+`:1797`, `:1884`, `:2187` and `:3065`), so they would have returned 0 and lost
 the update at the next `inode_chain_sync`, which clears `MODIFIED`
 before it starts and on error only prints (`hammer2_inode.c:1927-1937`).
 The slave's pass writes its element through chain calls and its own
@@ -1319,27 +1319,27 @@ rather than from the design document alone.
   `open` and in the path calls through `mnt_want_write`, not on the
   `write(2)` or `ftruncate` path (`fs/open.c:170` tests only
   `FMODE_WRITE`), and the port's own arms test `pmp->rdonly`
-  (`hammer2_vnops.c:405`, `:531`, `:662`, `:873`, `:1222`, `:1420`,
-  `:1675`, `:2500`, `:3420`), which a mount sets and only a remount
+  (`hammer2_vnops.c:405`, `:531`, `:662`, `:873`, `:1238`, `:1436`,
+  `:1705`, `:2530`, `:3451`), which a mount sets and only a remount
   rewrites (`hammer2_vfsops.c:2052`, `:3003`, `:3033`);
   with it set, `fsync` returns 0 before the sync without reading the
-  mapping's error (`hammer2_vnops.c:1588-1589`), and with it clear
-  `fsync` syncs and flushes the inode's chain (`:1595-1600`). ext4 sets
+  mapping's error (`hammer2_vnops.c:1612-1613`), and with it clear
+  `fsync` syncs and flushes the inode's chain (`:1619-1624`). ext4 sets
   no `SB_RDONLY` at run time for this reason, keeping its own flag
   (`fs/ext4/super.c:742-749`); the port's one run-time flip sits inside
-  `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:3843`).
+  `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:3900`).
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
   collect (`hammer2_strategy.c:1782-1784`), an inode sync clears
   `MODIFIED` and on error only prints (`hammer2_inode.c:1927-1937`), and
   the unmount's three syncs run on any superblock
-  (`hammer2_vfsops.c:3890-3892`), so what was dirty when the quorum was
+  (`hammer2_vfsops.c:3947-3949`), so what was dirty when the quorum was
   lost is flushed to the local media with no peer agreeing, and C3 says
   it cannot be taken back. Fail-closed on the media under a loss is a
   property of the write path's design, not of a flag.
 - **C14. A read served from the caches never reaches the quorum
   check.** Cached folios, the dentry cache and the in-memory inode
-  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:3345`) with no
+  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:3376`) with no
   XOP; only an uncached lookup and `readdir`, which is an XOP per call
   (`:215`), reach the check. "A read under quorum loss" means those.
 - **C15. The carried kernel answers no one-way `LNK_PING`.** The
@@ -1643,7 +1643,7 @@ issues it twice.
 ### C. The errno of fail-closed
 
 The three check codes map to `EINPROGRESS`, `ESRCH` and `EDEADLK`
-(`hammer2.h:1784-1828`), and the collect turned `ESRCH` and `EDEADLK` at
+(`hammer2.h:1809-1853`), and the collect turned `ESRCH` and `EDEADLK` at
 the end of a scan into `ENOENT` (C7). Since 1.0.92 `EDEADLK` fails the
 collect and reads as `EIO`, and only `ESRCH` still ends as `ENOENT`. With fewer than `nquorum` masters
 agreeing the check returns at `hammer2_cluster.c:369-402`, before pass 3,
@@ -1694,9 +1694,9 @@ keep (`EXT4_IOC_SHUTDOWN`, `XFS_IOC_GOINGDOWN`, `fs/ext4/ioctl.c:858-868`,
 those two test theirs: every VOP that modifies, since the port's
 create, unlink, rename, link, setattr, fallocate and time update modify
 local chains before the collect (C6), `open` and `mmap` for writing (the port has no `.open` and its
-`.read_iter` is the generic one, `hammer2_vnops.c:2722`, so those two are
+`.read_iter` is the generic one, `hammer2_vnops.c:2753`, so those two are
 new wrappers, and the mmap hook on the kernel of record is
-`.mmap_prepare`, `:2726`), `write_iter`, `page_mkwrite`, `writepages`,
+`.mmap_prepare`, `:2757`), `write_iter`, `page_mkwrite`, `writepages`,
 and the reads, which both refuse after a shutdown (`fs/ext4/file.c:136`, `fs/xfs/xfs_file.c:321`)
 so that a cut-off holder never serves cached data as current; `fsync`
 never returns 0 after the shutdown, as neither does (`fs/ext4/fsync.c:134`
@@ -1719,7 +1719,7 @@ state, read in the `quorum_loss` cell from `cat` and `ls` after the
 caches are dropped and from a `stat` of an uncached inode, which stage
 2's read-only remote element can already read. The `EIO` of disagreement
 depends on what disagreement is, which is decision A's protocol: the
-errno map has no `pmp` (`hammer2.h:1790-1791`), the collect's skip (C7)
+errno map has no `pmp` (`hammer2.h:1815-1816`), the collect's skip (C7)
 would hide a disputed key and `readdir` would end at it, so where the
 mapping lives and what it must never fire on is the protocol note's.
 **Taken: `ENOTCONN` for an uncached read with no quorum
