@@ -28186,8 +28186,9 @@ the 62 hole blocks, with every data block right. B, G and F read 0
 mismatches, 0 wrong bytes and "2000 block(s) match the fill" in every
 run, and every run printed 0 kernel warnings.
 
-Against the headers. Every band of the first run held. Of the second
-run's, three did not. F's `willneed64k` was predicted 4 to 9 us above
+Against the headers. Every band of the first run held but one: B's
+`randread4k` read 38 in the first alternation against a band of 39
+to 44. Of the second run's, three did not hold. F's `willneed64k` was predicted 4 to 9 us above
 G's for the handoff to the worker and back, and read 1, 3 and 4 above.
 The scratch exerciser's plain 4 KiB read was predicted at 38 to 41 us
 on all three modules and read 40.4 to 44.1. G's `randread4k` read 46
