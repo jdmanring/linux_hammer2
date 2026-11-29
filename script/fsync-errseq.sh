@@ -1,0 +1,229 @@
+#!/bin/sh
+# What fsync(2) and syncfs(2) tell each descriptor when the device fails,
+# and what the media holds once it works again. test/fsync-errseq.c makes
+# the calls; the device is a dm table swapped under the mounted volume
+# (suspend --nolockfs, load, resume) for one fsync and swapped back. ext4
+# runs every sequence on the same target beside HAMMER2 and is the
+# reference: its column is checked first, and a run where ext4 does not
+# read as the kernel of record's ext4 does is COULD-NOT-RUN, not a result.
+#
+# Two ways to fail and two sequences, four arms, each on a fresh volume:
+#
+#   error   dm's error target: every bio fails, reads too. xfstests'
+#           dmerror helpers load this one. The failing fsync fails on a
+#           read its flush needs, no write is lost, and the volume goes
+#           on working.
+#   flakey  dm-flakey error_writes: writes fail and reads pass, so the
+#           fsync's commit loses blocks. A failed write puts the device
+#           in error (hammer2_devvp_sync()): no volume header is written
+#           after it, the media stays at its last commit, and every fsync
+#           answers EIO. So does the first syncfs, whose ->sync_fs leaves
+#           the mount read-only; a later syncfs is answered by the VFS,
+#           which syncs nothing on a read-only mount (fs/sync.c) and
+#           reports the error once to a descriptor that has not read it.
+#   484     xfstests generic/484's sequence: write and fsync; fail;
+#           rewrite and fdatasync; heal; syncfs twice on a descriptor
+#           opened after the failure, and once on another.
+#   orig    files a, b and c written and fsync'ed through A, B and C; b
+#           rewritten; fail; fsync(B); heal; then fsync(A) twice,
+#           syncfs(B), syncfs(C) twice, fsync on a descriptor opened
+#           afterwards, fsync(B).
+#
+# After each sequence: a write with fsync to the volume, and in the flakey
+# arms one to a second HAMMER2 volume mounted beside it, which must go on
+# writing; the count of "a write failed" lines the arm logged; an unmount
+# and a mount in the same module load, each file's size, first byte and
+# read status, and a write with fsync to the remounted volume.
+#
+# Before the device was put in error a volume given one failed writeback
+# and then a sync did not mount again: the next flush's volume header
+# named the blocks the writeback had lost. That is the flakey arms'
+# "mounts again" check, and a module without the mark fails it.
+#
+# H2_KO names a module built for the guest's kernel; H2_DM_FLAKEY names a
+# dm-flakey.ko for it, which no guest kernel here builds. Needs the fleet;
+# exits 2 without it, 1 on a failed check.
+set -u
+KO=${H2_KO:-}; FL=${H2_DM_FLAKEY:-}
+[ -n "$KO" ] && [ -f "$KO" ] || { echo "COULD-NOT-RUN: H2_KO names no module"; exit 2; }
+[ -n "$FL" ] && [ -f "$FL" ] || { echo "COULD-NOT-RUN: H2_DM_FLAKEY names no module"; exit 2; }
+export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
+command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
+GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
+FIX=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2}
+HERE=$(cd "$(dirname "$0")" && pwd)
+SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
+T=$(mktemp) || exit 2
+trap 'rm -f "$T"' EXIT
+nf=0; nc=0
+want() {	# description, extended regex that a line of the run must match
+	nc=$((nc + 1))
+	grep -Eq -- "$2" "$T" && echo "  ok    $1" || { echo "  FAIL  $1"; nf=$((nf + 1)); }
+}
+# Disks: one fresh HAMMER2 volume an arm (1 to 4), the second volume (b),
+# and one for ext4 (x), each found on the guest by its serial.
+DISKS="1 2 3 4 b x"
+down() {
+	for s in $DISKS; do virsh detach-disk $GUEST "$FIX/fsync-errseq-$s.img" >/dev/null 2>&1; done
+	virsh shutdown $GUEST >/dev/null 2>&1
+	i=0; while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 2; i=$((i+1)); done
+	[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "guest did not shut down, destroyed"; virsh destroy $GUEST >/dev/null 2>&1; destroyed=1; }
+	for s in $DISKS; do rm -f "$FIX/fsync-errseq-$s.img"; done
+}
+destroyed=0
+for s in $DISKS; do
+	img=$FIX/fsync-errseq-$s.img
+	rm -f "$img"; truncate -s 2G "$img" || { echo "COULD-NOT-RUN: image"; exit 2; }
+	[ $s = x ] || "$NEWFS" "$img" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
+done
+[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
+virsh start $GUEST >/dev/null 2>&1
+i=0; until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 5; i=$((i+1)); [ $i -ge 60 ] && { echo "COULD-NOT-RUN: no ssh"; down; exit 2; }; done
+kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
+[ "$kr" = "$vm" ] || { echo "COULD-NOT-RUN: the module is for $vm, $GUEST runs $kr"; down; exit 2; }
+fv=$(modinfo -F vermagic "$FL" | cut -d' ' -f1)
+[ "$kr" = "$fv" ] || { echo "COULD-NOT-RUN: dm-flakey is for $fv, $GUEST runs $kr"; down; exit 2; }
+# One lockdep report turns lockdep off until the next boot.
+dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
+[ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; down; exit 2; }
+t=b
+for s in $DISKS; do
+	virsh attach-disk $GUEST "$FIX/fsync-errseq-$s.img" vd$t --targetbus virtio --serial h2es$s >/dev/null 2>&1 ||
+	    { echo "COULD-NOT-RUN: attach $s"; down; exit 2; }
+	t=$(echo $t | tr 'b-g' 'c-h')
+done
+scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$FL" "$GUEST_SSH:/tmp/dm-flakey.ko" &&
+    scp -q "$HERE/../test/fsync-errseq.c" "$GUEST_SSH:/tmp/fsync-errseq.c" ||
+    { echo "COULD-NOT-RUN: copy"; down; exit 2; }
+echo "fsync-errseq: module $(sha256sum "$KO" | cut -c1-16) on $kr"
+timeout 600 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+dmesg -C; echo h2ring-start > /dev/kmsg
+cc -O2 -o /tmp/fsync-errseq /tmp/fsync-errseq.c || { echo "compile failed"; exit 9; }
+modprobe dm_mod; insmod /tmp/dm-flakey.ko 2>/dev/null
+dmsetup targets | grep -q '^flakey ' && dmsetup targets | grep -q '^error ' ||
+    { echo "no flakey or error target"; exit 9; }
+insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
+dev() { readlink -f /dev/disk/by-id/virtio-h2es$1; }
+i=0; until [ -b "$(dev x)" ] && [ -b "$(dev b)" ] && [ -b "$(dev 4)" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+for s in 1 2 3 4 b x; do [ -b "$(dev $s)" ] || { echo "disk $s absent"; exit 9; }; done
+mkdir -p /mnt/es /mnt/es2
+mount -t hammer2 "$(dev b)" /mnt/es2 || { echo "second volume mount failed"; exit 9; }
+put() { dd if=/dev/zero of="$1" bs=4k count=1 conv=fsync 2>/dev/null; }
+n=0
+for arm in error-484 flakey-484 flakey-orig error-orig; do
+	tgt=${arm%-*}; seq=${arm#*-}; [ $seq = orig ] && seq=
+	n=$((n + 1))
+	for fs in hammer2 ext4; do
+		d=$(dev x); [ $fs = hammer2 ] && d=$(dev $n)
+		sz=$(blockdev --getsz "$d")
+		if [ $tgt = flakey ]; then
+			ok="0 $sz flakey $d 0 180 0"; bad="0 $sz flakey $d 0 0 180 1 error_writes"
+		else
+			ok="0 $sz linear $d 0"; bad="0 $sz error"
+		fi
+		printf '#!/bin/sh\ndmsetup suspend --nolockfs h2es && dmsetup load h2es --table "%s" && dmsetup resume h2es\n' "$bad" > /tmp/es-fail
+		printf '#!/bin/sh\ndmsetup suspend --nolockfs h2es && dmsetup load h2es --table "%s" && dmsetup resume h2es\n' "$ok" > /tmp/es-heal
+		chmod +x /tmp/es-fail /tmp/es-heal
+		dmsetup create h2es --table "$ok" || { echo "$arm $fs dmsetup failed"; exit 9; }
+		[ $fs = hammer2 ] || mkfs.ext4 -q -F /dev/mapper/h2es || { echo "$arm mkfs.ext4 failed"; exit 9; }
+		mount -t $fs /dev/mapper/h2es /mnt/es || { echo "$arm $fs first mount failed"; exit 9; }
+		echo "h2es-arm $arm $fs" > /dev/kmsg
+		/tmp/fsync-errseq /mnt/es /tmp/es-fail /tmp/es-heal $seq 2>&1 | sed "s/^/$arm $fs /"
+		put /mnt/es/z; echo "$arm $fs later-write $?"
+		[ $fs = hammer2 ] && { put /mnt/es2/$arm; echo "$arm $fs beside-write $?"; }
+		umount /mnt/es; echo "$arm $fs umount $?"
+		echo "$arm $fs write-failed-lines $(dmesg | awk -v m="h2es-arm $arm $fs" 'index($0, m) { on = 1 } on' | grep -c 'hammer2: .*a write failed')"
+		if mount -t $fs /dev/mapper/h2es /mnt/es 2>/dev/null; then
+			echo "$arm $fs mounts again"
+			for f in a b c s; do
+				[ -e /mnt/es/$f ] || { echo "$arm $fs media $f absent"; continue; }
+				c=$(dd if=/mnt/es/$f bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' ')
+				cat /mnt/es/$f > /dev/null 2>&1
+				echo "$arm $fs media $f size $(stat -c %s /mnt/es/$f) first ${c:-none} read $?"
+			done
+			put /mnt/es/n; echo "$arm $fs remount-write $?"
+			umount /mnt/es; echo "$arm $fs umount2 $?"
+		else
+			echo "$arm $fs does not mount again"
+		fi
+		dmsetup remove h2es || { echo "$arm $fs dmsetup remove failed"; exit 9; }
+	done
+done
+umount /mnt/es2; echo "second volume umount $?"
+echo "h2 threads after the last unmount $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2' /tmp/h2ps; true; } || echo unread)"
+rmmod hammer2; echo "rmmod $?"
+test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here") hung $(dmesg | grep -c "blocked for more than")"
+REMOTE
+down
+v=$(grep -E 'guest (compile failed|no flakey or error target|insmod failed|disk . absent|second volume mount failed|.* (dmsetup failed|mkfs.ext4 failed|first mount failed|dmsetup remove failed))' "$T") && {
+	echo "fsync-errseq: COULD-NOT-RUN: $(echo "$v" | head -1 | sed 's/^  guest //')" >&2; exit 2; }
+# One line of the run per call: "<arm> <fs> <step> <rc> <errno name or ->".
+tbl() {	# arm fs: the calls' results in order, on one line
+	sed -n "s/^  guest $1 $2 \([a-zA-Z0-9-]*\) \(-\{0,1\}[0-9][0-9]*\) \([A-Z-][A-Z]*\)\$/\3/p" "$T" | tr '\n' ' ' | sed 's/ $//'
+}
+is() {	# description, arm, fs, the table wanted
+	nc=$((nc + 1)); got=$(tbl "$2" "$3")
+	[ "$got" = "$4" ] && echo "  ok    $1" || { echo "  FAIL  $1: read [$got], wanted [$4]"; nf=$((nf + 1)); }
+}
+# The reference first: ext4 on the same target, as the kernel of record's
+# ext4 reads. A different column means the sequence or the target is not
+# what this script was written against.
+E484="- EIO EIO - -"
+for a in error-484 flakey-484; do
+	[ "$(tbl $a ext4)" = "$E484" ] || {
+		echo "fsync-errseq: COULD-NOT-RUN: ext4 read [$(tbl $a ext4)] in $a, the reference is [$E484]" >&2; exit 2; }
+done
+EORIG="- - - EIO - - EIO EIO - - -"
+for a in flakey-orig error-orig; do
+	[ "$(tbl $a ext4)" = "$EORIG" ] || {
+		echo "fsync-errseq: COULD-NOT-RUN: ext4 read [$(tbl $a ext4)] in $a, the reference is [$EORIG]" >&2; exit 2; }
+done
+# error: a flush that could not read the device. EIO to the fdatasync, to
+# the first syncfs on a descriptor opened afterwards and to nothing more.
+is "error-484: fdatasync EIO, one syncfs EIO, then none" error-484 hammer2 "$E484"
+want "error-484: no write failed" 'guest error-484 hammer2 write-failed-lines 0$'
+want "error-484: the volume goes on writing" 'guest error-484 hammer2 later-write 0$'
+want "error-484: mounts again" 'guest error-484 hammer2 mounts again$'
+want "error-484: s holds the bytes of the fsync before the failure" 'guest error-484 hammer2 media s size 4096 first 73 read 0$'
+# The port's own choice in the fourth call: a descriptor opened before a
+# failure is told at its next fsync whichever file it names, where ext4
+# tells only the file's own descriptors.
+is "error-orig: each older descriptor told once by fsync and once by syncfs" error-orig hammer2 "- - - EIO EIO - EIO EIO - - -"
+want "error-orig: no write failed" 'guest error-orig hammer2 write-failed-lines 0$'
+want "error-orig: mounts again" 'guest error-orig hammer2 mounts again$'
+want "error-orig: a reads back" 'guest error-orig hammer2 media a size 4096 first 61 read 0$'
+want "error-orig: b holds the bytes of its fsync before the failure" 'guest error-orig hammer2 media b size 4096 first 62 read 0$'
+want "error-orig: c reads back" 'guest error-orig hammer2 media c size 4096 first 63 read 0$'
+# flakey: the commit lost blocks, so the device is in error from the
+# failing call on, and the media is the last commit's.
+for a in flakey-484 flakey-orig; do
+	want "$a: a failed write was logged" "guest $a hammer2 write-failed-lines [1-9]"
+	want "$a: a later write to the volume is refused" "guest $a hammer2 later-write [1-9]"
+	want "$a: the volume beside it goes on writing" "guest $a hammer2 beside-write 0\$"
+	want "$a: the unmount returned 0" "guest $a hammer2 umount 0\$"
+	want "$a: mounts again" "guest $a hammer2 mounts again\$"
+	want "$a: the remounted volume takes a write" "guest $a hammer2 remount-write 0\$"
+done
+is "flakey-484: EIO from the failing fdatasync and from the first syncfs" flakey-484 hammer2 "$E484"
+want "flakey-484: s holds the bytes of the last commit" 'guest flakey-484 hammer2 media s size 4096 first 73 read 0$'
+is "flakey-orig: EIO from every fsync after the failure, and once from syncfs on each descriptor" flakey-orig hammer2 "- - - EIO EIO EIO EIO EIO - EIO EIO"
+want "flakey-orig: a reads back" 'guest flakey-orig hammer2 media a size 4096 first 61 read 0$'
+want "flakey-orig: c reads back" 'guest flakey-orig hammer2 media c size 4096 first 63 read 0$'
+want "flakey-orig: b holds the bytes of the last commit" 'guest flakey-orig hammer2 media b size 4096 first 62 read 0$'
+want "the second volume unmounted" 'guest second volume umount 0$'
+want "no hammer2 thread outlived the last unmount" 'guest h2 threads after the last unmount 0$'
+want "rmmod returned 0" 'guest rmmod 0$'
+nc=$((nc + 1))
+[ $destroyed = 0 ] && echo "  ok    the guest shut down by itself" ||
+    { echo "  FAIL  the guest shut down by itself"; nf=$((nf + 1)); }
+echo "fsync-errseq: $nc check(s), $nf failed"
+# A failure above is read from userland and stands whether or not the
+# ring survived; the counts below are the ring's and need it.
+[ $nf = 0 ] || exit 1
+grep -q 'ring whole' "$T" && ! grep -q 'ring COULD-NOT-READ' "$T" || {
+	echo "fsync-errseq: COULD-NOT-READ: the guest's kernel ring lost its start marker" >&2; exit 2; }
+want "no warning, BUG, KASAN, lockdep, cut-here or hung-task line in the log" 'guest log: warn 0 bug 0 kasan 0 circular 0 cut 0 hung 0$'
+[ $nf = 0 ] || exit 1
+exit 0
