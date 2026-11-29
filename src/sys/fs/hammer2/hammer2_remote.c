@@ -1209,7 +1209,8 @@ hammer2_remote_dev_free(struct work_struct *work)
 		    atomic_read(&rc->nb_taken), atomic_read(&rc->nb_dropped),
 		    atomic_read(&rc->nb_diofreed), atomic_read(&rc->nb_devfreed));
 	kfree(rc);
-	kvfree(cdev);
+	/* A reader of a pfs_hmps[] slot may still hold the device. */
+	kvfree_rcu_mightsleep(cdev);
 }
 
 void
@@ -2755,12 +2756,14 @@ hammer2_remote_detach_pmp(hammer2_pfs_t *pmp)
 int
 hammer2_remote_has_slot(hammer2_pfs_t *pmp)
 {
-	int j;
+	int j, r = 0;
 
-	for (j = 0; j < HAMMER2_MAXCLUSTER; ++j)
+	rcu_read_lock();	/* see hammer2_pfs_in_error() */
+	for (j = 0; j < HAMMER2_MAXCLUSTER && r == 0; ++j)
 		if (hammer2_dev_is_conn(READ_ONCE(pmp->pfs_hmps[j])))
-			return (1);
-	return (0);
+			r = 1;
+	rcu_read_unlock();
+	return (r);
 }
 
 /*

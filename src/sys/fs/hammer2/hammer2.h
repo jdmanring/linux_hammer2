@@ -1791,8 +1791,19 @@ void hammer2_xop_seek(hammer2_xop_t *, void *, int);	/* Linux */
  * marks its device where it is found, hammer2_devvp_sync(), whichever
  * flush found it, and a PFS is in error when a device it has an element
  * on is: every PFS of that device at once, with no mark of its own to
- * fall behind.  The devices are read as hammer2_vfs_enospace() reads them
- * on the same paths, without a lock.
+ * fall behind.
+ *
+ * A slot of pfs_hmps[] can empty while its PFS lives on: a remote
+ * element's when its link ends (hammer2_remote_detach()), a local one's
+ * when its device goes and another holds an element (hammer2_pfsfree_scan()).
+ * The slot is read and its device looked at in one RCU read section, and
+ * a device is freed a grace period after it has left every slot
+ * (hammer2_unmount_helper(), hammer2_remote_dev_free()).
+ *
+ * DEFER(a device leaves a mounted PFS under frontend load in a run):
+ * hammer2_vfs_enospace() reads the slots as upstream does and
+ * hammer2_pfs_first_bdev() hands a slot's device to its caller, both
+ * outside a read section.
  */
 static __inline int
 hammer2_dev_in_error(const hammer2_dev_t *hmp)
@@ -1804,16 +1815,18 @@ static __inline int
 hammer2_pfs_in_error(const hammer2_pfs_t *pmp)
 {
 	const hammer2_dev_t *hmp;
-	int i;
+	int i, r = 0;
 
 	if (READ_ONCE(hammer2_device_error))
 		return (1);
-	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+	rcu_read_lock();
+	for (i = 0; i < HAMMER2_MAXCLUSTER && r == 0; ++i) {
 		hmp = READ_ONCE(pmp->pfs_hmps[i]);
 		if (hmp && READ_ONCE(hmp->wrerror))
-			return (1);
+			r = 1;
 	}
-	return (0);
+	rcu_read_unlock();
+	return (r);
 }
 
 /*

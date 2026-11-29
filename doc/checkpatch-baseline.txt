@@ -341,6 +341,10 @@
 # hammer2_pfs_in_error() beside the header's other inline helpers; `return
 # is not a function` 403 -> 404. No category is new. See
 # README.kernel-style.md.
+# 1,694 to 1,695: `return is not a function` 404 -> 405, the `return (r);`
+# of hammer2_pfs_in_error(), which reads its devices inside an RCU read
+# section and so returns from one place. No category is new. See
+# README.kernel-style.md.
 23 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -371,7 +375,7 @@
 4 please, no space before tabs
 258 please, no spaces at the start of a line
 86 quoted string split across lines
-404 return is not a function, parentheses are not required
+405 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 4 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)
