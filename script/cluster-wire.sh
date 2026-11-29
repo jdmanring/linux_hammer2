@@ -211,6 +211,22 @@
 # the link. The plain run reads "connection ended" and no other path
 # prints "unmount".
 #
+# H2_WIRE_SLOTHOLD=1 reads what keeps a connection's device under a
+# frontend that has read its slot. B's module is built with
+# HAMMER2_LOCKDEBUG, whose slot_hold_ms makes hammer2_pfs_in_error() wait,
+# inside its read section, between reading a remote element's slot and
+# looking at the device. After every read above, B's CL is unmounted and
+# mounted again, so no inode but its root holds a proxy and the link's end
+# leaves the device no reference; fsyncs of CL's root directory run with
+# the hold at 1500 ms, and B dials again, which ends the first link under
+# them. The run must read the device's "freed" line between one hold's two
+# lines, every fsync 0, and no report. =control builds B with
+# HAMMER2_NOSLOTGRACE as well, which frees the device at once: on a KASAN
+# kernel the read after the hold is reported in hammer2_vop_fsync, and on
+# any other the control is COULD-NOT-RUN, since nothing there sees a read
+# of freed memory. A run where no hold spans the free has driven nothing,
+# and says so in place of a pass.
+#
 # H2_WIRE_SEEKTIME=1 times the seek a remote element serves: A writes a
 # 1 GiB file with every block written, seekdense.bin, and B asks SEEK_HOLE
 # at 0 on it three times, each through hammer2_seek_scanall(), whose DEFER
@@ -298,6 +314,7 @@ ROGATE=${H2_WIRE_ROGATE:-0}; PASSREFUSE=${H2_WIRE_PASSREFUSE:-0}; SNAPROUTE=${H2
 SRCGATE=${H2_WIRE_SRCGATE:-0}
 SNAPDEL=${H2_WIRE_SNAPDEL:-0}; ADMIT=${H2_WIRE_ADMIT:-0}; CONNWAIT=${H2_WIRE_CONNWAIT:-0}
 LINKDEV=${H2_WIRE_LINKDEV:-0}
+SLOTHOLD=${H2_WIRE_SLOTHOLD:-0}
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -377,6 +394,7 @@ for c in "$TLS" "$RAW" "$TLSWRONG"; do
 done
 [ "$TLSWRONG" = 0 ] || [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_TLS_WRONG rides H2_WIRE_TLS=1" >&2; exit 2; }
 [ "$TLS" = 0 ] || RAW=1
+case $SLOTHOLD in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SLOTHOLD is 1 or control" >&2; exit 2;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
 case $SILENCE in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1 or control" >&2; exit 2;; esac
@@ -402,6 +420,7 @@ for c in "$REKEY" "$STRIP" "$DIRENT" "$REFUSE"; do [ "$c" = 1 ] && nctl=$((nctl 
 [ "$WINDOW" = 0 ] || nctl=$((nctl + 1))
 [ "$LINKDEV" = 0 ] || nctl=$((nctl + 1))
 [ "$STALE" = 0 ] || nctl=$((nctl + 1))
+[ "$SLOTHOLD" = 0 ] || nctl=$((nctl + 1))
 [ "$RETYPE" = 0 ] || nctl=$((nctl + 1))
 [ "$SNAPROOT" = 0 ] || nctl=$((nctl + 1))
 [ -z "$CUT" ] || nctl=$((nctl + 1))
@@ -523,6 +542,8 @@ fi
 [ "$CONNWAIT" = control ] && BFLAGS="HAMMER2_CONNWAIT=1 HAMMER2_NOCONNFIX=1"
 [ "$SEQ" = control ] && BFLAGS=HAMMER2_NOCLIENTSEQ=1
 [ "$CLOSEWAIT" = 1 ] && BFLAGS=HAMMER2_CLOSEWAIT=1
+[ "$SLOTHOLD" = 1 ] && BFLAGS=HAMMER2_LOCKDEBUG=1
+[ "$SLOTHOLD" = control ] && BFLAGS="HAMMER2_LOCKDEBUG=1 HAMMER2_NOSLOTGRACE=1"
 # H2_WIRE_KO_A and H2_WIRE_KO_B load a prebuilt module on that side in place
 # of the build, for a scratch-build control; each is named by its sha256 in
 # the header, and a side given one builds nothing.
@@ -543,6 +564,7 @@ command -v nm >/dev/null 2>&1 || { echo "wire: COULD-NOT-RUN: no nm, so the modu
 WANT_ASAN=$(sed -n 's/^CONFIG_KASAN=//p' "$KDIR/.config")
 ASAN_A=$(nm -u "$KO_A" 2>/dev/null | grep -c '__asan' || true); UBSAN_A=$(nm -u "$KO_A" 2>/dev/null | grep -c '__ubsan' || true)
 ASAN_B=$(nm -u "$KO_B" 2>/dev/null | grep -c '__asan' || true); UBSAN_B=$(nm -u "$KO_B" 2>/dev/null | grep -c '__ubsan' || true)
+[ "$SLOTHOLD" != control ] || [ "${ASAN_B:-0}" -ge 1 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_SLOTHOLD=control is read by KASAN, and B's module carries no __asan import" >&2; exit 2; }
 # What was built, taken now: the tree can move before the report is written.
 SRC_REV=$(git describe --always --dirty); KO_SUM=$(sha256sum < "$KO_B" | cut -d' ' -f1); KO_A_SUM=$(sha256sum < "$KO_A" | cut -d' ' -f1)
 RELAY_SUM=$(sha256sum < test/h2loop.c | cut -d' ' -f1); WIRE_SUM=$(sha256sum < script/cluster-wire.sh | cut -d' ' -f1)
@@ -1383,6 +1405,24 @@ echo "conn-held $(klog 'reconnect held a second')"
 GUEST
 cat > "$W/down.sh" <<'GUEST'
 # down: unmount, the leak scan, unload
+# H2_WIRE_SLOTHOLD: CL mounted afresh, so its root alone holds a proxy on
+# the connection's device; fsyncs of the root directory, each held in its
+# read of the element's slot; a second dial, which ends the first link.
+if [ "${1:-0}" != 0 ]; then
+	umount $C && mount -t hammer2 -o ro /dev/vdb@CL $C || { echo "slothold remount failed"; exit 1; }
+	H=/sys/module/hammer2/parameters/slot_hold_ms
+	echo 1500 > $H || { echo "wire: COULD-NOT-RUN: the module has no slot_hold_ms" >&2; exit 2; }
+	( i=0; while [ $i -lt 5 ]; do sync $C; echo "rc $?"; i=$((i + 1)); done > /tmp/h2wire.slot 2>&1 ) &
+	n=0; until [ "$(klog 'hammer2: slot 1 held')" -ge 1 ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+	/tmp/h2service dial $R --keys /tmp/h2keys $TA > /tmp/h2wire.dial4 2>&1; echo "slothold-dial-rc $?"
+	wait
+	echo 0 > $H
+	echo "slothold-fsyncs $(grep -c '^rc 0' /tmp/h2wire.slot) of $(grep -c '^rc ' /tmp/h2wire.slot)"
+	echo "slothold-holds $(klog 'hammer2: slot 1 held')"
+	echo "slothold-freed-in-hold $(kl | awk '/hammer2: slot 1 held/ { h = 1; f = 0 } /H2 CDEV freed/ { if (h) f = 1 } /hammer2: slot 1 hold ended/ { if (h && f) n++; h = 0 } END { print n + 0 }')"
+	echo "slothold-kasan $(klog 'BUG: KASAN')"
+	echo "slothold-kasan-fsync $(kl | awk '/BUG: KASAN/ { r = 1 } r && /hammer2_vop_fsync/ { n++; r = 0 } /Allocated by task|Freed by task|The buggy address|=====/ { r = 0 } END { print n + 0 }')"
+fi
 if mountpoint -q $C; then umount $C || echo "umount CL failed"; fi
 # With CL unmounted the element stays registered while ROOT holds the
 # device, so a read-write mount of CL is the mount path's own refusal; a
@@ -1745,7 +1785,7 @@ esac && [ "$CUT" != control ] && [ "$SEQ" != control ] && [ "$CLOSEWAIT" != cont
 # what crossed, read with the link still up, so kTLS's counts are the link's
 [ "$RAW" = 0 ] || { phase A tls.sh stat; phase B tls.sh stat; }
 # a faulted B unmounts nothing; guest_off forces it under its bound
-[ "$CLOSEWAIT" = control ] || phase B down.sh
+[ "$CLOSEWAIT" = control ] || phase B down.sh "$SLOTHOLD"
 # B's down.sh, which vouches for its stream, does not run in that control
 [ "$CLOSEWAIT" = control ] && echo "B $($RUN "$SB" 'sh /tmp/kmsg-stream.sh --end /tmp/h2wire.klog' 2>/dev/null)" >> "$W/out"
 sleep 2
@@ -2313,7 +2353,7 @@ fi
 if [ "$ROGATE" = control ]; then
 	[ "$(num "$(val B rw-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B log-mount-refused)" 1)" = 0 ]; check "control: with the read-only gate off a read-write mount of B's CL is taken beside the remote master" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"
 else
-[ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || { [ "$(num "$(val B rw-mount-rc)" 0)" != 0 ] && [ "$(num "$(val B log-mount-refused)" 0)" -ge 1 ]; check "remote: a read-write mount of B's CL is refused while the element is registered" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"; }
+[ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SLOTHOLD" != 0 ] || { [ "$(num "$(val B rw-mount-rc)" 0)" != 0 ] && [ "$(num "$(val B log-mount-refused)" 0)" -ge 1 ]; check "remote: a read-write mount of B's CL is refused while the element is registered" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"; }
 fi
 # A PFS of either pass suffix asked for read-write on A, and what A's
 # image holds of the files written there.
@@ -2378,6 +2418,17 @@ elif [ "$STALE" = 1 ]; then
 	[ "$(num "$(val B pass-refused)" 0)" -ge 1 ]; check "stale: B's pass refuses its read-only device, so the slave keeps what it copied" $? "refusal lines $(val B pass-refused)"
 else
 	[ "$(num "$(val B log-detached)" 0)" = 1 ] && [ "$dw" = "connection ended" ]; check "remote: B's device unmount detaches the element once, by the connection's end" $? "$(val B log-detached), by $dw"
+fi
+# The slot hold: the device's free inside a reader's hold is the premise,
+# read from the log's order; without it the arm drove nothing.
+if [ "$SLOTHOLD" != 0 ]; then
+	fih=$(num "$(val B slothold-freed-in-hold)" 0)
+	[ "$(num "$(val B slothold-dial-rc)" 1)" = 0 ] && [ "$fih" -ge 1 ]; check "slot hold: the second dial ended the first link and the connection's device was freed inside a hold" $? "dial rc $(val B slothold-dial-rc), $(val B slothold-holds) hold(s), $fih with the free inside"
+	if [ "$SLOTHOLD" = 1 ]; then
+		[ "$(val B slothold-fsyncs)" = "5 of 5" ] && [ "$(num "$(val B slothold-kasan)" 1)" = 0 ]; check "slot hold: every fsync held in its read of the slot returned 0, with no report" $? "fsyncs $(val B slothold-fsyncs), KASAN reports $(val B slothold-kasan)"
+	else
+		[ "$(num "$(val B slothold-kasan-fsync)" 0)" -ge 1 ]; check "control: the device freed at once is read after the hold, and KASAN reports it in hammer2_vop_fsync" $? "KASAN reports $(val B slothold-kasan), $(val B slothold-kasan-fsync) in hammer2_vop_fsync"
+	fi
 fi
 # The keepalive: the silence starts at the marker's answer, so nothing is
 # in flight, and the link's end is the keepalive's own line or nothing.
