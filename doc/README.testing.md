@@ -1320,7 +1320,11 @@ with one data byte flipped, whose manifest carries `# corrupt
 random128k.bin` and whose other files must still verify. Before the gate
 reads the corrupt file, `hammer2-seekprobe corrupt` asks it SEEK_DATA and
 SEEK_HOLE at every block, each answering that block and the size, and its
-read must fail EIO. The other is `f10`, with
+read must fail EIO. Each page of the file is then read alone with the
+cache as those reads left it: a block must refuse on every page or on
+none, and at least one block must refuse, since a read that fails at a
+window's first folio could leave the block's other folios up to date.
+The other is `f10`, with
 one volume-header bit flipped, whose manifest is `# refuse` and no file
 rows. `f8`, the installed DragonFly root, has no manifest here: it is
 read by Saxum's walker as root and compared against two other readers,
