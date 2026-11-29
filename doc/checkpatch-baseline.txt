@@ -345,7 +345,14 @@
 # of hammer2_pfs_in_error(), which reads its devices inside an RCU read
 # section and so returns from one place. No category is new. See
 # README.kernel-style.md.
-23 Argument 'X' is not used in function-like macro
+# 1,695 to 1,700: `function definition argument` 533 -> 535, the prototypes
+# of hammer2_pfs_bdev() and hammer2_debug_slot_hold() in hammer2.h;
+# `Argument 'X' is not used in function-like macro` 23 -> 25, the two
+# arguments of HAMMER2_DEBUG_SLOT_HOLD() where the debug build is off, as
+# HAMMER2_DEBUG_HOLD() beside it; `return is not a function` 405 -> 406,
+# the `return (hmp);` of hammer2_pfs_bdev(). No category is new. See
+# README.kernel-style.md.
+25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
 2 Block comments should align the * on each line
@@ -370,12 +377,12 @@
 1 do not initialise statics to 0
 25 do not use assignment in if condition
 3 else is not generally useful after a break or return
-533 function definition argument 'X' should also have an identifier name
+535 function definition argument 'X' should also have an identifier name
 16 plain inline is preferred over __inline
 4 please, no space before tabs
 258 please, no spaces at the start of a line
 86 quoted string split across lines
-405 return is not a function, parentheses are not required
+406 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 4 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)

@@ -566,13 +566,28 @@ device when a write to it fails (`hmp->wrerror`), whichever flush found
 it. `hammer2_dev_in_error()` reads that mark beside the module's flag,
 and `hammer2_pfs_in_error()` reads it for each device the PFS has an
 element on, at every place the flag was read. That read looks at
-devices the PFS does not own, and a remote element's leaves its slot
-when its link ends with the PFS still mounted, so the slot and the
-device are read inside one RCU read section and a device is freed a
-grace period after it has left its last slot (`synchronize_rcu()` at
-the unmount, `kvfree_rcu_mightsleep()` for a connection's device). No
-run holds a reader across a departing device; the rule is by
-construction. So a marked device gets
+devices the PFS does not own. A local device stays while the PFS is
+mounted, since each element's device carries a mount count from it. A
+remote element's does not: its slot empties when its link ends with the
+PFS still mounted, and the connection's device is freed when its last
+proxy goes, which on a mount nothing has been looked up in is at once.
+The remote element's own code reads a slot under the root inode's
+cluster spin and takes a reference. A frontend path that looks at every
+slot takes neither, so it reads the slot and the device inside one RCU
+read section, in `hammer2_pfs_in_error()`, in `hammer2_remote_has_slot()`
+and in `hammer2_pfs_bdev()`, which hands its caller local devices only
+and is what the device sync, `statfs` and the discard after a fault now
+go through; and a connection's device is freed a grace period after
+its last reference (`kvfree_rcu_mightsleep()`). A grace period added
+before a local device's free at first is taken out again: no reader
+needs it, and every unmount paid for it. `cluster-wire.sh` under
+`H2_WIRE_SLOTHOLD=1` is the reading: a debug knob holds an `fsync` between
+its read of the slot and its look at the device while a second dial ends
+the link, and the control, a module that frees the device at once, is
+reported by KASAN. The discard after a fault, which took the PFS's first
+slot alone, now takes each of its local devices, so a cluster's second
+device in error no longer keeps its dirty folios until the unmount; no
+run has a cluster on two devices with one in error. So a marked device gets
 no volume header and no dirty block, a write to any PFS on it is
 refused with `EIO` from the failed write on, and the media stays at its
 last commit, which is what btrfs does with its superblock when a

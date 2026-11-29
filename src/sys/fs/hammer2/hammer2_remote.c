@@ -1209,8 +1209,16 @@ hammer2_remote_dev_free(struct work_struct *work)
 		    atomic_read(&rc->nb_taken), atomic_read(&rc->nb_dropped),
 		    atomic_read(&rc->nb_diofreed), atomic_read(&rc->nb_devfreed));
 	kfree(rc);
-	/* A reader of a pfs_hmps[] slot may still hold the device. */
+	/*
+	 * A reader of a pfs_hmps[] slot may still hold the device.
+	 * HAMMER2_NOSLOTGRACE builds the negative control, which frees it
+	 * under that reader.
+	 */
+#ifdef HAMMER2_NOSLOTGRACE
+	kvfree(cdev);
+#else
 	kvfree_rcu_mightsleep(cdev);
+#endif
 }
 
 void
