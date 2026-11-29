@@ -28091,3 +28091,188 @@ The host instruments at the tip: W=1 compiled 24 objects with 0
 warnings, the analyzer found 16 candidates and smatch 59, and both sets
 match increment 11's by file and message once line numbers are removed.
 The compile database has 24 entries.
+
+## A readahead window read each block once a page, and advice waited for its read, 2026-11-28
+
+The survey's next reading was what `adad6f91` cost a `WILLNEED`. A
+window of one block or less is read in its caller since that commit,
+and an advisory call's window is such a window. The cost found was a
+different one and older than that commit.
+
+The trace. On the pushed module (`1b3a9e206a6886d0`, `8a5c5551`) a
+`posix_fadvise(POSIX_FADV_WILLNEED)` of one cold 64 KiB block and a
+4 KiB `pread` of it took 74 us where the `pread` alone took 39
+(`p7-notes/perf-survey/willneed/willneed-fbb3c28f.out`). Kprobes over
+one such operation counted 16 `hammer2_read_folio()` calls and 64
+`hammer2_io_bread()` calls where the plain read made 1 and 4, with the
+same single device request of 128 sectors, the same 2 check-code
+verifications and the same 3 context switches
+(`trace-1b3a9e20-B-report.txt`, the report of the kept `.events`).
+`page_cache_ra_unbounded()` allocates every folio at the mapping's
+minimum order, which for this port's file mappings is a page, so a
+forced window over one block is sixteen folios, and
+`hammer2_readahead()` gave each a strategy XOP of its own: sixteen
+lookups of one chain, each copying a sixteenth of the block. The
+first window of a read and of a fault starts at order 0 too
+(`page_cache_sync_ra()`, `do_sync_mmap_readahead()`), so the cost was
+not the advisory call's alone. No pass of `test/hammer2-latency.c`
+could see it: its read pass asked for 4 KiB, one folio.
+
+The instrument. `955ef5ab` adds two passes to `test/hammer2-latency.c`,
+each from dropped caches: `randread64k`, a `pread` of a whole block,
+and `willneed64k`, a `WILLNEED` of the block and the `pread`. The
+blocks read are eight apart, so none lies in a window another read
+started, and each block read is compared with a sum taken at the fill,
+outside the timed span. `ffac8e5a` prints the advisory call's own time
+from the same pass as `advise64k`.
+
+The change. `4895f488`: `hammer2_readahead()` gathers the folios of one
+block into a `folio_batch` and `hammer2_read_block()` runs one XOP for
+them; the completion copies the decoded block into every folio that
+begins inside the chain's block, a hole zeroes them, and a folio the
+read did not fill, or any folio of a read that failed, is read by
+itself. The BSD ports run one strategy read per logical buffer, which
+is the block. `74f034ae`: `->fadvise` counts a `WILLNEED` on the inode
+while `generic_fadvise()` runs, and a window made under the count goes
+to the workqueue whatever its size, so the call returns without the
+read. No BSD port has an advisory call to follow.
+
+Two runs, each one boot of `h2release-7.3tls` with the modules
+alternated three times on one volume and the expected readings written
+in the driver's header first (`p7-notes/perf-survey/inc13/ab.sh`,
+`ab-4895f488.out`; `ab2.sh`, `ab2-74f034ae.out`; each `.log` has the
+host's side). B is the pushed module, G `4895f488`'s
+(`9a3af62f01198b09`), F `74f034ae`'s (`c5b3baff9766c223`). The first
+run had this tree's gates running on the host beside it, which was an
+error of the session's, and the host's load read 5.61 at its end; the
+guest's steal counter rose 53 ticks over the run. The second ran with
+nothing else started and the load read 1.96 at its end. Medians in
+microseconds, in run order:
+
+| pass | B | G | F | ext4 |
+|---|---|---|---|---|
+| `randread64k`, first run | 74 82 75 | 51 51 51 | | 38 |
+| `willneed64k`, first run | 75 79 76 | 51 51 51 | | 38 |
+| `randread4k`, first run | 38 40 39 | 39 38 39 | | 23 |
+| `randread64k` | 75 77 79 | 52 52 51 | 51 51 52 | 36 |
+| `willneed64k` | 76 77 77 | 53 52 51 | 54 55 55 | 36 |
+| `advise64k` | 74 74 74 | 50 50 49 | 9 10 10 | 12 |
+| `randread4k` | 40 40 39 | 41 46 39 | 39 39 40 | 23 |
+
+A cold read of a block went from 75 to 79 us to 51 to 52, and its 95th
+percentile from 102 to 103 us to 71 to 76. A kprobe on
+`hammer2_xop_strategy_read` counted 120220 strategy reads over the
+scratch exerciser's run on B and 8920 on G and on F, and 1024 against
+64 for a `WILLNEED` of a 64-block file that is holes but for its first
+and last block (`p7-notes/perf-survey/willneed/willneed.c`, its `run`
+and `hole` verbs). The advisory call returned in 9 to 10 us on F where
+ext4's returned in 12, against 49 to 50 on G and 74 on B. A batch of
+64 one-block advisory calls and then the 64 reads took 4.74 to 4.78 ms
+on B, 3.12 to 3.20 on G, 0.85 to 0.91 on F and 1.06 on ext4 (`wn batch
+both`, the scratch exerciser's median of 30). `posix_fadvise()`,
+`readahead()` and `madvise()` each returned in 10.0 to 10.3 us on F
+(`advise1`, `ra1`, `madv1`).
+
+The controls, both builds of the tip with one line changed
+(`inc13/mutants.py`). K zeroes a block's sibling folio where the read
+copies into it and still marks it filled: both block passes read 2000
+of 2000 blocks back wrong and the exerciser exited 1, the scratch
+verifier read 16292 mismatches of 16384 blocks, and the hole file
+122880 wrong bytes, fifteen pages of each of its two data blocks. That
+was so on G's source and again on F's, where a `WILLNEED`'s block is
+filled by the worker. K2 writes one byte into a hole's sibling after
+it is zeroed: 930 wrong bytes, one in each of the fifteen siblings of
+the 62 hole blocks, with every data block right. B, G and F read 0
+mismatches, 0 wrong bytes and "2000 block(s) match the fill" in every
+run, and every run printed 0 kernel warnings.
+
+Against the headers. Every band of the first run held. Of the second
+run's, three did not. F's `willneed64k` was predicted 4 to 9 us above
+G's for the handoff to the worker and back, and read 1, 3 and 4 above.
+The scratch exerciser's plain 4 KiB read was predicted at 38 to 41 us
+on all three modules and read 40.4 to 44.1. G's `randread4k` read 46
+in the second alternation against a band of 38 to 41. The guest's
+steal counter rose 14 ticks during that pass, and 15 during F's third,
+which read 40, so the steal does not account for it and the reading
+has no cause on record. Maxima of about 3 ms appear in some pass of every module and of
+ext4 in both runs, and are unread.
+
+`script/latency.sh` at `74f034ae`, three passes on `h2release-7.3tls`,
+0 failures (`inc13/lat-rep3-74f034ae.out`, module
+`c5b3baff9766c223`). Medians in microseconds, HAMMER2, ext4 and btrfs:
+`randread64k` 54, 51 and 56 against 38, 36 and 36 and against 48, 46
+and 47; `willneed64k` 55, 54 and 55 against 37, 36 and 36 and 47, 48
+and 46; `advise64k` 10 in each pass against 12, 13 and 12 and 15 in
+each; `randread4k` 42, 39 and 43 against 23 in each and 30, 32 and 31.
+The header written before it gave 50 to 53 for `randread64k` and 38 to
+41 for `randread4k`; two passes of each read above their band, by 1 to
+3 us. `doc/PERFORMANCE.md`'s row is these figures.
+
+The debug and KASAN batch ran at `6a0428bc`
+(`p7-notes/perf-survey/inc13/final.sh`, `final.log`,
+`final-*-6a0428bc.out`), with its expected readings in the script's
+header and QEMU cores at 0 before and after every run. Two controls ran
+first on `h2debug-7.3tls`, each a worktree of that commit with one line
+of `hammer2_strategy.c` changed. Under K, `test-fixtures.sh` exited 1
+with 6 failures, each an image whose files did not verify against the
+manifest. Under K3, where a failed read ends the block's sibling folios
+as if it had filled them, the gate exited 1 with 1 failure, on `f9`:
+the page-by-page read `6a0428bc` added reported "blocks 2 refused 0
+partial 1" for the file whose block is altered on the media, the first
+page of that block refusing and its fifteen siblings reading. The
+gate's older check, that a read of the file fails EIO, passes under K3,
+since that read fails at the window's first folio either way.
+
+At the tip on the debug build `test-fixtures.sh` exited 0 with 0
+failures over 11 images, 43 files and 110 ioctl results, the altered
+file reading "blocks 2 refused 1 partial 0"; `test-enospc.sh`,
+`throughput.sh` and `nix-closure.sh` each exited 0 with 0 failures, the
+last over the 531-path closure with 18076 files after the collection.
+On the KASAN build `test-fixtures.sh`, `test-enospc.sh` and
+`nix-closure.sh` each exited 0 with 0 failures and the same page line.
+The fixtures runs found lockdep still enabled and no WARN, UBSAN or
+KASAN report during the reads, and every other run printed 0 kernel
+warnings. W=1 compiled 24 objects with 0 warnings, the analyzer found
+16 candidates and smatch 59, each output identical to increment 12's
+once line numbers are removed, and the compile database has 24 entries.
+
+Three runs of that batch gave no reading. `storm.sh` and `xfstests.sh`
+exited 2 in 18 s each, "does not answer ssh": both want the guest
+already up, and the batch's helper shuts it down between runs.
+`cluster-quorum.sh` under `H2_QUORUM_SEEKVOTE=1` failed 1 check of 64
+on each build, the `WILLNEED` arm `0a824a0a` had added and no run had
+made. The arm asked for the block's fourteen pages up to date when the
+advisory call returned, and was written before `74f034ae` stopped the
+call waiting; the module's line read 1 rerun, the pages equal to those
+written and the block right when read cold, with 1 page up to date at
+the call's return. `92046793` counts the pages twice: 1 at the call's
+return, inside the held window, and after the held writeback's sync 15
+with the order and 1 with it out.
+
+The three ran again at `92046793`, whose `src` and `test` are
+`6a0428bc`'s, the guest started first for the two that want it
+(`final2.sh`, `final2.log`, `final-*-92046793.out`). `cluster-quorum.sh`
+read 64 checks and 0 failed on the debug build and on the KASAN build.
+Its `WILLNEED` line with the order: 1 rerun, pages 1 at the return and
+15 after the sync, the fourteen equal to those written. With
+`xop_order_off`: 14 reruns, the block's read and each of its thirteen
+siblings read alone, and pages 1 both times. `storm.sh` ran 1 cycle
+over 8 files with 0 failures. xfstests' quick group executed 122 of
+631 with 15 expunged and one failure, generic/484.
+
+generic/484 is not this increment's. It makes the device fail, writes
+and calls `fdatasync`, and wants EIO from that call and from one of
+the two `syncfs` calls that follow. `fdatasync` answered "Operation
+not permitted" and neither `syncfs` reported an error. The test passed
+in the quick group at `4cded09` (`p7-notes/seq45-debug-quick.out`).
+Run by name with generic/441 three times on the pushed tree `8a5c5551`
+and three times on the tip, alternated, it failed 3 of 3 on each and
+generic/441 passed in all six (`final3.sh`, `final3.log`,
+`final-xfstests-484-*-92046793.out`). A candidate for the cause, read
+from the code and not yet driven: `hammer2_vop_fsync()` hands the
+returns of `hammer2_inode_chain_sync()` and
+`hammer2_inode_chain_flush()`, which are the core's error codes, to
+`hammer2_vfs_errno()`, which negates an errno, so the core's EIO, 1,
+leaves as EPERM; and a nonzero return there skips the block that
+records the error for the file and the superblock. It is the next
+increment's, with this test as its control.
