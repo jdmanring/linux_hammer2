@@ -1,0 +1,147 @@
+/*
+ * fsync-errseq <dir> <fail-cmd> <heal-cmd> [484]: what each descriptor is
+ * told after one fsync fails on the device.  script/fsync-errseq.sh runs
+ * it, on HAMMER2 and on ext4 over one dm target, and has the readings.
+ *
+ * Files a, b and c are written and fsync'ed through descriptors A, B and
+ * C, so the last of the three leaves nothing dirty.  Then b is rewritten
+ * through B, <fail-cmd> makes the device fail, fsync(B) runs and
+ * <heal-cmd> restores the device.  Then, in order: fsync(A) twice, an
+ * unrelated file whose descriptor predates the failure; syncfs(B), after
+ * fsync(B) reported; syncfs(C) twice; fsync on a descriptor D opened on a
+ * after the failure; fsync(B) again.
+ *
+ * With a fourth argument of 484 the sequence is xfstests generic/484's:
+ * a page written to s and fsync'ed, the descriptor closed; <fail-cmd>; s
+ * opened again, the page rewritten, fdatasync; <heal-cmd>; s opened
+ * read-only and syncfs called twice, then opened read-only again and
+ * syncfs called once.  The test wants EIO from the fdatasync, EIO from
+ * one of the first two syncfs calls and nothing from the last.
+ *
+ * A file is filled with the first letter of its name, and a rewrite with
+ * that letter's capital, so the bytes on the media afterwards say which
+ * write they are.  Each result prints as "<step> <rc> <errno name>", the
+ * name "-" for a call that returned 0.  Each step's name is also written
+ * to the trace marker before its call when tracefs is mounted, so a
+ * kernel trace of the run can be read by step.  Exit 2 means the sequence
+ * could not be set up.
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int mark = -1;
+
+static void
+at(const char *step)
+{
+	if (mark >= 0 && write(mark, step, strlen(step)) < 0)
+		mark = -1;
+}
+
+static void
+put(const char *step, int rc)
+{
+	printf("%s %d %s\n", step, rc, rc ? strerrorname_np(errno) : "-");
+	fflush(stdout);
+}
+
+/* Open <dir>/<n>, and unless read-only write one page of <fill> at 0. */
+static int
+mk(const char *dir, const char *n, int flags, int fill)
+{
+	char p[4096], b[4096];
+	int fd;
+
+	snprintf(p, sizeof(p), "%s/%s", dir, n);
+	fd = open(p, flags, 0644);
+	if (fd < 0) {
+		perror(p);
+		exit(2);
+	}
+	if ((flags & O_ACCMODE) == O_RDONLY)
+		return (fd);
+	memset(b, fill, sizeof(b));
+	if (pwrite(fd, b, sizeof(b), 0) != (ssize_t)sizeof(b)) {
+		perror("pwrite");
+		exit(2);
+	}
+	return (fd);
+}
+
+static void
+run(const char *cmd)
+{
+	if (system(cmd) != 0) {
+		fprintf(stderr, "%s failed\n", cmd);
+		exit(2);
+	}
+}
+
+static int
+seq484(char **v)
+{
+	int fd;
+
+	fd = mk(v[1], "s", O_RDWR | O_CREAT, 's');
+	at("w1-fsync"); put("w1-fsync", fsync(fd));
+	close(fd);
+	run(v[2]);
+	fd = mk(v[1], "s", O_RDWR, 'S');
+	at("fdatasync-failing"); put("fdatasync-failing", fdatasync(fd));
+	close(fd);
+	run(v[3]);
+	fd = mk(v[1], "s", O_RDONLY, 0);
+	at("syncfs-R-1"); put("syncfs-R-1", syncfs(fd));
+	at("syncfs-R-2"); put("syncfs-R-2", syncfs(fd));
+	close(fd);
+	fd = mk(v[1], "s", O_RDONLY, 0);
+	at("syncfs-R2"); put("syncfs-R2", syncfs(fd));
+	at("end");
+	close(fd);
+	return (0);
+}
+
+int
+main(int c, char **v)
+{
+	char buf[4096];
+	int A, B, C, D;
+
+	if (c != 4 && !(c == 5 && !strcmp(v[4], "484"))) {
+		fprintf(stderr,
+		    "usage: fsync-errseq dir fail-cmd heal-cmd [484]\n");
+		return (2);
+	}
+	mark = open("/sys/kernel/tracing/trace_marker", O_WRONLY);
+	if (c == 5)
+		return (seq484(v));
+	A = mk(v[1], "a", O_RDWR | O_CREAT, 'a');
+	B = mk(v[1], "b", O_RDWR | O_CREAT, 'b');
+	C = mk(v[1], "c", O_RDWR | O_CREAT, 'c');
+	put("setup-fsync-a", fsync(A));
+	put("setup-fsync-b", fsync(B));
+	put("setup-fsync-c", fsync(C));
+	memset(buf, 'B', sizeof(buf));
+	if (pwrite(B, buf, sizeof(buf), 0) != (ssize_t)sizeof(buf)) {
+		perror("pwrite");
+		return (2);
+	}
+	run(v[2]);
+	at("fsync-B-failing"); put("fsync-B-failing", fsync(B));
+	run(v[3]);
+	at("fsync-A-1"); put("fsync-A-1", fsync(A));
+	at("fsync-A-2"); put("fsync-A-2", fsync(A));
+	at("syncfs-B"); put("syncfs-B", syncfs(B));
+	at("syncfs-C-1"); put("syncfs-C-1", syncfs(C));
+	at("syncfs-C-2"); put("syncfs-C-2", syncfs(C));
+	D = mk(v[1], "a", O_RDONLY, 0);
+	at("fsync-D-new"); put("fsync-D-new", fsync(D));
+	at("fsync-B-again"); put("fsync-B-again", fsync(B));
+	at("end");
+	return (0);
+}
