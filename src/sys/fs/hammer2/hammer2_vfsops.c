@@ -3816,8 +3816,8 @@ restart:
  * btrfs leaves its superblock unwritten for the same reason
  * (btrfs_commit_transaction()).  Returns the VFS's negative errno.
  *
- * DEFER(a data block's failed write is told from a metadata block's at
- * the device): only the second needs the volume stopped.
+ * DEFER(a failed data write is told from a failed metadata write): only
+ * the second needs the volume stopped.
  */
 int
 hammer2_devvp_sync(hammer2_dev_t *hmp, hammer2_devvp_t *e)
