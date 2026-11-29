@@ -45,6 +45,11 @@
  *     fh-fail <what>        a check that failed
  *     fh-checks <n>         how many checks ran
  *     fh-failures <n>       how many failed
+ *     fh-decode-enomem ok | fail <why> | skip <why>
+ *
+ * The last line is one more reading and not one of the counted checks,
+ * since it needs a kernel built with failslab: a decode whose inode
+ * allocation fails must answer ENOMEM.  See decode_enomem() below.
  *
  * The prefix is what lets the gate do no quoting.  This runs inside a
  * single-quoted ssh command, where a quote ends the string early and hands
@@ -128,6 +133,96 @@ slurp(int fd, char *buf, size_t n)
 	long got = read(fd, buf, n);
 
 	return (got);
+}
+
+static int
+put_str(const char *path, const char *s)
+{
+	ssize_t n = (ssize_t)strlen(s);
+	int fd, r;
+
+	fd = open(path, O_WRONLY);
+	if (fd < 0)
+		return (-1);
+	r = write(fd, s, n) == n ? 0 : -1;
+	close(fd);
+	return (r);
+}
+
+/*
+ * A decode that cannot allocate its inode answers ENOMEM.  The port's
+ * decoder once returned that errno to exportfs as a positive pointer,
+ * which is not an error to IS_ERR() and was used as a dentry, so the
+ * unfixed module does not fail this reading: the kernel faults in
+ * open_by_handle_at(2), the process dies there, and the gate finds no
+ * count lines.
+ *
+ * failslab fails the allocation: on the VFS's inode cache alone
+ * (cache-filter), for this task alone (task-filter), once, sleeping
+ * allocations included.  The cache is dropped first so the decode has
+ * to allocate; if the open succeeds the inode was still cached and
+ * nothing was driven, which is a skip and not a pass.
+ */
+#define FAILSLAB	"/sys/kernel/debug/failslab/"
+#define INODE_SLAB	"/sys/kernel/slab/inode_cache/failslab"
+
+static void
+decode_enomem(int mfd, const char *dir)
+{
+	struct file_handle *h;
+	char path[4096];
+	int fd, e, driven = 0;
+
+	if (access(FAILSLAB "task-filter", W_OK) != 0 ||
+	    access(INODE_SLAB, W_OK) != 0) {
+		printf("fh-decode-enomem skip no failslab on this kernel\n");
+		return;
+	}
+	snprintf(path, sizeof(path), "%s/g", dir);
+	fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	h = fh_alloc();
+	if (fd < 0 || fh_encode(mfd, "g", h) != 0) {
+		printf("fh-decode-enomem skip no handle to decode\n");
+		goto out;
+	}
+	close(fd);
+	fd = -1;
+	sync();
+	put_str("/proc/sys/vm/drop_caches", "2");
+	if (put_str(FAILSLAB "cache-filter", "Y") != 0 ||
+	    put_str(FAILSLAB "task-filter", "Y") != 0 ||
+	    put_str(FAILSLAB "ignore-gfp-wait", "N") != 0 ||
+	    put_str(FAILSLAB "verbose", "0") != 0 ||
+	    put_str(FAILSLAB "interval", "1") != 0 ||
+	    put_str(FAILSLAB "probability", "100") != 0 ||
+	    put_str(FAILSLAB "times", "1") != 0 ||
+	    put_str(INODE_SLAB, "1") != 0 ||
+	    put_str("/proc/self/make-it-fail", "1") != 0) {
+		printf("fh-decode-enomem skip failslab could not be set\n");
+	} else {
+		fd = open_by_handle_at(mfd, h, O_RDONLY);
+		e = errno;
+		driven = 1;
+	}
+	put_str("/proc/self/make-it-fail", "0");
+	put_str(INODE_SLAB, "0");
+	put_str(FAILSLAB "probability", "0");
+	put_str(FAILSLAB "task-filter", "N");
+	put_str(FAILSLAB "cache-filter", "N");
+	if (!driven)
+		;
+	else if (fd >= 0)
+		printf("fh-decode-enomem skip the inode was still cached\n");
+	else if (e == ENOMEM)
+		printf("fh-decode-enomem ok\n");
+	else
+		printf("fh-decode-enomem fail errno %d where ENOMEM is wanted\n",
+		    e);
+out:
+	if (fd >= 0)
+		close(fd);
+	unlink(path);
+	free(h);
 }
 
 int
@@ -364,6 +459,8 @@ main(int argc, char **argv)
 
 	printf("fh-checks %d\n", checks);
 	printf("fh-failures %d\n", failures);
+	fflush(stdout);
+	decode_enomem(mfd, argv[1]);
 	free(ha);
 	free(hb);
 	free(hdir);

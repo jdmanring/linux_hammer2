@@ -1490,6 +1490,18 @@ elif [ "$hc" -ne 9 ]; then
 else
 	echo "  ok    file handles $hc check(s) on a live mount, 0 failed"
 fi
+# One more reading from the same program, outside its count because it
+# needs failslab, which the KASAN guest kernel has and the others do not:
+# a decode whose inode allocation fails answers ENOMEM.  A module that
+# returns the errno as a pointer kills the program inside the call, after
+# its counts are printed, so no line at all is the failure.
+hd=$(printf '%s\n' "$out" | sed -n 's/^fh-decode-enomem //p')
+case $hd in
+ok)	echo "  ok    a handle decode that cannot allocate its inode answers ENOMEM" ;;
+skip*)	echo "  note  the failed handle decode was not driven: ${hd#skip }" ;;
+*)	echo "  FAIL  a handle decode that cannot allocate its inode: ${hd:-the exerciser printed nothing, so it died in the call}"
+	fail=$((fail + 1)) ;;
+esac
 
 # The reserve shared across PFS: two on one volume, which 1.0.107 fixed,
 # and a cluster mastered on two volumes, which 1.0.108 fixed. In each the
