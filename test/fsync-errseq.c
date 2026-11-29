@@ -1,26 +1,32 @@
 /*
- * fsync-errseq <dir> <fail-cmd> <heal-cmd> [484]: what each descriptor is
- * told after one fsync fails on the device.  script/fsync-errseq.sh runs
- * it, on HAMMER2 and on ext4 over one dm target, and has the readings.
+ * fsync-errseq <dir> <fail-cmd> <heal-cmd> orig|484 same|other: what each
+ * descriptor is told after one fsync fails on the device.
+ * script/fsync-errseq.sh runs it, on HAMMER2 and on ext4 over one dm
+ * target, and has the readings.
  *
- * Files a, b and c are written and fsync'ed through descriptors A, B and
- * C, so the last of the three leaves nothing dirty.  Then b is rewritten
- * through B, <fail-cmd> makes the device fail, fsync(B) runs and
- * <heal-cmd> restores the device.  Then, in order: fsync(A) twice, an
+ * orig: files a, b and c are written and fsync'ed through descriptors A,
+ * B and C, so the last of the three leaves nothing dirty.  Then b is
+ * rewritten through B, <fail-cmd> makes the device fail, fsync(B) runs
+ * and <heal-cmd> restores the device.  Then, in order: fsync(A) twice, an
  * unrelated file whose descriptor predates the failure; syncfs(B), after
  * fsync(B) reported; syncfs(C) twice; fsync on a descriptor D opened on a
  * after the failure; fsync(B) again.
  *
- * With a fourth argument of 484 the sequence is xfstests generic/484's:
- * a page written to s and fsync'ed, the descriptor closed; <fail-cmd>; s
- * opened again, the page rewritten, fdatasync; <heal-cmd>; s opened
- * read-only and syncfs called twice, then opened read-only again and
- * syncfs called once.  The test wants EIO from the fdatasync, EIO from
- * one of the first two syncfs calls and nothing from the last.
+ * 484 is xfstests generic/484's sequence: a page written to s and
+ * fsync'ed, the descriptor closed; <fail-cmd>; s opened again, the page
+ * rewritten, fdatasync; <heal-cmd>; s opened read-only and syncfs called
+ * twice, then opened read-only again and syncfs called once.  The test
+ * wants EIO from the fdatasync, EIO from one of the first two syncfs
+ * calls and nothing from the last.
  *
- * A file is filled with the first letter of its name, and a rewrite with
- * that letter's capital, so the bytes on the media afterwards say which
- * write they are.  Each result prints as "<step> <rc> <errno name>", the
+ * A file is filled with the first letter of its name.  The rewrite's
+ * bytes decide which of HAMMER2's writes meets the failing device.  With
+ * "same", which is what the xfstests case writes, the block deduplicates
+ * against the one already there and allocates nothing, so the first
+ * thing to need the device is the inode's own update in the flush.  With
+ * "other" the rewrite is the letter's capital, the data block needs a new
+ * allocation, and the bytes on the media afterwards say which write they
+ * are.  Each result prints as "<step> <rc> <errno name>", the
  * name "-" for a call that returned 0.  Each step's name is also written
  * to the trace marker before its call when tracefs is mounted, so a
  * kernel trace of the run can be read by step.  Exit 2 means the sequence
@@ -83,7 +89,7 @@ run(const char *cmd)
 }
 
 static int
-seq484(char **v)
+seq484(char **v, int other)
 {
 	int fd;
 
@@ -91,7 +97,7 @@ seq484(char **v)
 	at("w1-fsync"); put("w1-fsync", fsync(fd));
 	close(fd);
 	run(v[2]);
-	fd = mk(v[1], "s", O_RDWR, 'S');
+	fd = mk(v[1], "s", O_RDWR, other ? 'S' : 's');
 	at("fdatasync-failing"); put("fdatasync-failing", fdatasync(fd));
 	close(fd);
 	run(v[3]);
@@ -110,23 +116,25 @@ int
 main(int c, char **v)
 {
 	char buf[4096];
-	int A, B, C, D;
+	int A, B, C, D, other;
 
-	if (c != 4 && !(c == 5 && !strcmp(v[4], "484"))) {
-		fprintf(stderr,
-		    "usage: fsync-errseq dir fail-cmd heal-cmd [484]\n");
+	if (c != 6 || (strcmp(v[4], "orig") && strcmp(v[4], "484")) ||
+	    (strcmp(v[5], "same") && strcmp(v[5], "other"))) {
+		fprintf(stderr, "usage: fsync-errseq dir fail-cmd heal-cmd "
+		    "orig|484 same|other\n");
 		return (2);
 	}
+	other = !strcmp(v[5], "other");
 	mark = open("/sys/kernel/tracing/trace_marker", O_WRONLY);
-	if (c == 5)
-		return (seq484(v));
+	if (!strcmp(v[4], "484"))
+		return (seq484(v, other));
 	A = mk(v[1], "a", O_RDWR | O_CREAT, 'a');
 	B = mk(v[1], "b", O_RDWR | O_CREAT, 'b');
 	C = mk(v[1], "c", O_RDWR | O_CREAT, 'c');
 	put("setup-fsync-a", fsync(A));
 	put("setup-fsync-b", fsync(B));
 	put("setup-fsync-c", fsync(C));
-	memset(buf, 'B', sizeof(buf));
+	memset(buf, other ? 'B' : 'b', sizeof(buf));
 	if (pwrite(B, buf, sizeof(buf), 0) != (ssize_t)sizeof(buf)) {
 		perror("pwrite");
 		return (2);
