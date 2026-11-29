@@ -1287,7 +1287,6 @@ struct hammer2_pfs {
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
 	uint64_t		fsync_done;	/* Linux: tickets the last commit covered */
 	errseq_t		fsync_err;	/* Linux: write errors as ->fsync reads them */
-	int			wrerror;	/* Linux: a write to one of its devices failed */
 	/* note: inumhash not applicable to spmp */
 	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
 };
@@ -1789,10 +1788,11 @@ void hammer2_xop_seek(hammer2_xop_t *, void *, int);	/* Linux */
 /*
  * Linux: whether a device, or a PFS, is in error and takes no more writes.
  * hpanic has no device in scope and marks the module.  A write that fails
- * marks its device where it is found, hammer2_devvp_sync(), and the PFS
- * whose sync found it, hammer2_vfs_sync_devs(); another PFS on that device
- * is marked by its own next sync, and no volume header is written for the
- * device in between.
+ * marks its device where it is found, hammer2_devvp_sync(), whichever
+ * flush found it, and a PFS is in error when a device it has an element
+ * on is: every PFS of that device at once, with no mark of its own to
+ * fall behind.  The devices are read as hammer2_vfs_enospace() reads them
+ * on the same paths, without a lock.
  */
 static __inline int
 hammer2_dev_in_error(const hammer2_dev_t *hmp)
@@ -1803,7 +1803,17 @@ hammer2_dev_in_error(const hammer2_dev_t *hmp)
 static __inline int
 hammer2_pfs_in_error(const hammer2_pfs_t *pmp)
 {
-	return (READ_ONCE(hammer2_device_error) || READ_ONCE(pmp->wrerror));
+	const hammer2_dev_t *hmp;
+	int i;
+
+	if (READ_ONCE(hammer2_device_error))
+		return (1);
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+		hmp = READ_ONCE(pmp->pfs_hmps[i]);
+		if (hmp && READ_ONCE(hmp->wrerror))
+			return (1);
+	}
+	return (0);
 }
 
 /*

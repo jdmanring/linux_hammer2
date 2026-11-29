@@ -546,6 +546,12 @@ commit leaves `fsync_done` where it was, and the waiter's own commit then
 finds the device's error already consumed by `hammer2_vfs_sync_devs()`,
 which is a reading of that function, not a run.
 
+And the volume header is followed by a second device cache flush, since
+the flush before it orders only what the header points at, and a drive
+with a volatile cache holds the header itself until a later flush. On a
+device without a write cache the block layer completes that flush at
+once, as it already did the one before the header.
+
 A device write that fails is final, and the volume stops there. The
 buffer cache does not write a buffer again once its write has failed:
 `bh_end_async_write()` (`fs/buffer.c`) leaves it clean and not up to
@@ -556,31 +562,27 @@ the next sync, finding its chains clean and the device writing again,
 committed a volume header that named them: a volume given one failed
 writeback under dm-flakey and then a sync did not mount again, its
 super-root failing its check code. `hammer2_devvp_sync()` now marks the
-device when a write to it fails (`hmp->wrerror`), and
-`hammer2_vfs_sync_devs()` the PFS that was syncing (`pmp->wrerror`).
-`hammer2_dev_in_error()` and `hammer2_pfs_in_error()` read those marks
-beside the module's flag at every place the flag was read, so a marked
-device gets no volume header and no dirty block, a write to the PFS is
-refused with `EIO`, and the media stays at its last commit, which is
-what btrfs does with its superblock when a commit's writeback fails
-(`btrfs_commit_transaction()`). The marks are per device where
-`hpanic`'s flag is the module's: a second volume mounted beside the
-failed one goes on writing, and the failed one, unmounted and mounted
-again in the same module load, reads its last commit and takes writes.
-Three limits are known and not driven. A second PFS on the failed device
-is marked at its own next sync, not at once, though the device's mark
-already keeps its blocks and its header off the media. A cache flush
-that fails ahead of the header is reported and marks nothing, and the
-header is written after it, as upstream has it. And a data block that cannot be placed is its file's
-error alone, so the volume goes on; the `DEFER` beside
-`hammer2_devvp_sync()` names telling the two kinds of failed device
-write apart, which is what would let a failed data write stop one file
-and not the volume.
-And the volume header is followed by a second device cache flush, since
-the flush before it orders only what the header points at, and a drive
-with a volatile cache holds the header itself until a later flush. On a
-device without a write cache the block layer completes that flush at
-once, as it already did the one before the header.
+device when a write to it fails (`hmp->wrerror`), whichever flush found
+it. `hammer2_dev_in_error()` reads that mark beside the module's flag,
+and `hammer2_pfs_in_error()` reads it for each device the PFS has an
+element on, at every place the flag was read. So a marked device gets
+no volume header and no dirty block, a write to any PFS on it is
+refused with `EIO` from the failed write on, and the media stays at its
+last commit, which is what btrfs does with its superblock when a
+commit's writeback fails (`btrfs_commit_transaction()`). A PFS has no
+mark of its own: one was kept at first, set by the sync that found the
+failure, and a second PFS on the device, or the same PFS when a flush
+outside `->sync_fs` found it, went on accepting writes until its own
+next sync. The mark is per device where `hpanic`'s flag is the module's:
+a second volume mounted beside the failed one goes on writing, and the
+failed one, unmounted and mounted again in the same module load, reads
+its last commit and takes writes. Two limits are known and not driven. A
+cache flush that fails ahead of the header is reported and marks
+nothing, and the header is written after it, as upstream has it. And the
+mark does not tell a data block's device write from a metadata block's:
+either stops the volume, where only the second has to, which is the
+`DEFER` beside `hammer2_devvp_sync()`. A data block the allocator could
+not place never reaches the device and is its file's error alone.
 
 Concurrent callers share a commit (`hammer2_fsync_commit()`). Each takes
 a ticket once its own data and chains are flushed, and the caller holding
