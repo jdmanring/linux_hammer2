@@ -7,7 +7,7 @@
 # reference: its column is checked first, and a run where ext4 does not
 # read as the kernel of record's ext4 does is COULD-NOT-RUN, not a result.
 #
-# Two ways to fail and two sequences, four arms, each on a fresh volume:
+# Two ways to fail and two sequences, five arms, each on a fresh volume:
 #
 #   error   dm's error target: every bio fails, reads too. xfstests'
 #           dmerror helpers load this one. The failing fsync fails on a
@@ -28,6 +28,18 @@
 #           rewritten; fail; fsync(B); heal; then fsync(A) twice,
 #           syncfs(B), syncfs(C) twice, fsync on a descriptor opened
 #           afterwards, fsync(B).
+#
+# Under the error target the rewrite's bytes decide which write meets the
+# device. error-484 and error-orig rewrite the bytes already there, as the
+# xfstests case does: the block deduplicates, nothing is allocated for it,
+# and the failure is the inode's update in the flush, which names no file
+# to the block layer. error-data runs orig with other bytes: the data
+# block's allocation fails in the file's own writeback, and the error is
+# the file's, as a failed page write is ext4's. The flakey arms write
+# other bytes, so the media says which write it holds. Which write failed
+# is read from the log and not assumed: the strategy layer prints a line
+# for a data block it could not place, and each error arm is checked for
+# having one or none.
 #
 # After each sequence: a write with fsync to the volume, and in the flakey
 # arms one to a second HAMMER2 volume mounted beside it, which must go on
@@ -61,9 +73,9 @@ want() {	# description, extended regex that a line of the run must match
 	nc=$((nc + 1))
 	grep -Eq -- "$2" "$T" && echo "  ok    $1" || { echo "  FAIL  $1"; nf=$((nf + 1)); }
 }
-# Disks: one fresh HAMMER2 volume an arm (1 to 4), the second volume (b),
+# Disks: one fresh HAMMER2 volume an arm (1 to 5), the second volume (b),
 # and one for ext4 (x), each found on the guest by its serial.
-DISKS="1 2 3 4 b x"
+DISKS="1 2 3 4 5 b x"
 down() {
 	for s in $DISKS; do virsh detach-disk $GUEST "$FIX/fsync-errseq-$s.img" >/dev/null 2>&1; done
 	virsh shutdown $GUEST >/dev/null 2>&1
@@ -91,7 +103,7 @@ t=b
 for s in $DISKS; do
 	virsh attach-disk $GUEST "$FIX/fsync-errseq-$s.img" vd$t --targetbus virtio --serial h2es$s >/dev/null 2>&1 ||
 	    { echo "COULD-NOT-RUN: attach $s"; down; exit 2; }
-	t=$(echo $t | tr 'b-g' 'c-h')
+	t=$(echo $t | tr 'b-h' 'c-i')
 done
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$FL" "$GUEST_SSH:/tmp/dm-flakey.ko" &&
     scp -q "$HERE/../test/fsync-errseq.c" "$GUEST_SSH:/tmp/fsync-errseq.c" ||
@@ -105,14 +117,16 @@ dmsetup targets | grep -q '^flakey ' && dmsetup targets | grep -q '^error ' ||
     { echo "no flakey or error target"; exit 9; }
 insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
 dev() { readlink -f /dev/disk/by-id/virtio-h2es$1; }
-i=0; until [ -b "$(dev x)" ] && [ -b "$(dev b)" ] && [ -b "$(dev 4)" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
-for s in 1 2 3 4 b x; do [ -b "$(dev $s)" ] || { echo "disk $s absent"; exit 9; }; done
+i=0; until [ -b "$(dev x)" ] && [ -b "$(dev b)" ] && [ -b "$(dev 5)" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+for s in 1 2 3 4 5 b x; do [ -b "$(dev $s)" ] || { echo "disk $s absent"; exit 9; }; done
 mkdir -p /mnt/es /mnt/es2
 mount -t hammer2 "$(dev b)" /mnt/es2 || { echo "second volume mount failed"; exit 9; }
 put() { dd if=/dev/zero of="$1" bs=4k count=1 conv=fsync 2>/dev/null; }
 n=0
-for arm in error-484 flakey-484 flakey-orig error-orig; do
-	tgt=${arm%-*}; seq=${arm#*-}; [ $seq = orig ] && seq=
+for arm in error-484 error-orig error-data flakey-484 flakey-orig; do
+	tgt=${arm%-*}; seq=${arm#*-}; fill=other
+	[ $tgt = error ] && fill=same
+	[ $seq = data ] && { seq=orig; fill=other; }
 	n=$((n + 1))
 	for fs in hammer2 ext4; do
 		d=$(dev x); [ $fs = hammer2 ] && d=$(dev $n)
@@ -129,11 +143,13 @@ for arm in error-484 flakey-484 flakey-orig error-orig; do
 		[ $fs = hammer2 ] || mkfs.ext4 -q -F /dev/mapper/h2es || { echo "$arm mkfs.ext4 failed"; exit 9; }
 		mount -t $fs /dev/mapper/h2es /mnt/es || { echo "$arm $fs first mount failed"; exit 9; }
 		echo "h2es-arm $arm $fs" > /dev/kmsg
-		/tmp/fsync-errseq /mnt/es /tmp/es-fail /tmp/es-heal $seq 2>&1 | sed "s/^/$arm $fs /"
+		/tmp/fsync-errseq /mnt/es /tmp/es-fail /tmp/es-heal $seq $fill 2>&1 | sed "s/^/$arm $fs /"
 		put /mnt/es/z; echo "$arm $fs later-write $?"
 		[ $fs = hammer2 ] && { put /mnt/es2/$arm; echo "$arm $fs beside-write $?"; }
 		umount /mnt/es; echo "$arm $fs umount $?"
-		echo "$arm $fs write-failed-lines $(dmesg | awk -v m="h2es-arm $arm $fs" 'index($0, m) { on = 1 } on' | grep -c 'hammer2: .*a write failed')"
+		dmesg | awk -v m="h2es-arm $arm $fs" 'index($0, m) { on = 1 } on' > /tmp/es-klog
+		echo "$arm $fs write-failed-lines $(grep -c 'hammer2: .*a write failed' /tmp/es-klog)"
+		echo "$arm $fs data-error-lines $(grep -c 'hammer2_xop_strategy_write: error' /tmp/es-klog)"
 		if mount -t $fs /dev/mapper/h2es /mnt/es 2>/dev/null; then
 			echo "$arm $fs mounts again"
 			for f in a b c s; do
@@ -176,7 +192,7 @@ for a in error-484 flakey-484; do
 		echo "fsync-errseq: COULD-NOT-RUN: ext4 read [$(tbl $a ext4)] in $a, the reference is [$E484]" >&2; exit 2; }
 done
 EORIG="- - - EIO - - EIO EIO - - -"
-for a in flakey-orig error-orig; do
+for a in flakey-orig error-orig error-data; do
 	[ "$(tbl $a ext4)" = "$EORIG" ] || {
 		echo "fsync-errseq: COULD-NOT-RUN: ext4 read [$(tbl $a ext4)] in $a, the reference is [$EORIG]" >&2; exit 2; }
 done
@@ -184,18 +200,25 @@ done
 # the first syncfs on a descriptor opened afterwards and to nothing more.
 is "error-484: fdatasync EIO, one syncfs EIO, then none" error-484 hammer2 "$E484"
 want "error-484: no write failed" 'guest error-484 hammer2 write-failed-lines 0$'
+want "error-484: the failure was not a data block's" 'guest error-484 hammer2 data-error-lines 0$'
 want "error-484: the volume goes on writing" 'guest error-484 hammer2 later-write 0$'
 want "error-484: mounts again" 'guest error-484 hammer2 mounts again$'
 want "error-484: s holds the bytes of the fsync before the failure" 'guest error-484 hammer2 media s size 4096 first 73 read 0$'
-# The port's own choice in the fourth call: a descriptor opened before a
-# failure is told at its next fsync whichever file it names, where ext4
-# tells only the file's own descriptors.
+# The port's own choice in the fifth call: a flush's failure names no file,
+# so a descriptor opened before it is told at its next fsync whichever
+# file it names, where ext4, whose failure was a page of b, answers 0.
 is "error-orig: each older descriptor told once by fsync and once by syncfs" error-orig hammer2 "- - - EIO EIO - EIO EIO - - -"
-want "error-orig: no write failed" 'guest error-orig hammer2 write-failed-lines 0$'
-want "error-orig: mounts again" 'guest error-orig hammer2 mounts again$'
-want "error-orig: a reads back" 'guest error-orig hammer2 media a size 4096 first 61 read 0$'
-want "error-orig: b holds the bytes of its fsync before the failure" 'guest error-orig hammer2 media b size 4096 first 62 read 0$'
-want "error-orig: c reads back" 'guest error-orig hammer2 media c size 4096 first 63 read 0$'
+want "error-orig: the failure was not a data block's" 'guest error-orig hammer2 data-error-lines 0$'
+# A data block's failed write is its file's: ext4's column.
+want "error-data: the failure was a data block's" 'guest error-data hammer2 data-error-lines [1-9]'
+is "error-data: the failure is told to b's descriptor and to syncfs alone" error-data hammer2 "$EORIG"
+for a in error-orig error-data; do
+	want "$a: no write failed" "guest $a hammer2 write-failed-lines 0\$"
+	want "$a: mounts again" "guest $a hammer2 mounts again\$"
+	want "$a: a reads back" "guest $a hammer2 media a size 4096 first 61 read 0\$"
+	want "$a: b holds the bytes of its fsync before the failure" "guest $a hammer2 media b size 4096 first 62 read 0\$"
+	want "$a: c reads back" "guest $a hammer2 media c size 4096 first 63 read 0\$"
+done
 # flakey: the commit lost blocks, so the device is in error from the
 # failing call on, and the media is the last commit's.
 for a in flakey-484 flakey-orig; do
