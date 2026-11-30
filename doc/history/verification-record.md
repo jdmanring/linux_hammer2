@@ -28710,3 +28710,66 @@ four callers (the mount, the remount, the pass's narrowing and the
 seek), and it describes the `synchronize_rcu()` that `6f5c1e06` takes
 out. The message stands as written: kept outputs are named by the
 hashes after it.
+
+The review's third round read the tip in two halves and three things
+came of it. `342f51c4`'s change to the pass's stale delete was itself
+wrong in shape: it tested one read of the source's slot inside a read
+section and handed `hammer2_pfs_delete_byname()` a second read taken
+outside one. No path here follows a freed device through it, a local
+source's slot emptying only with the pass's thread frozen and a remote
+source taking the other branch, but the rule is one read. `3a399bc2`
+takes the device from `hammer2_pfs_bdev()`. `fsync-errseq.sh` lost the
+status of its guest block and of its exerciser in the pipes that prefix
+their lines, so a block that ended early, or a run whose table swap
+failed, printed failed checks where nothing had been judged;
+`ad3ed39a` requires the block's end line and reads the exerciser's
+message. And `final.sh`'s header predicted that the `nomark` module's
+volume would not mount again, where the control mounted and could not
+read its file, the second of the two faces described under that table;
+the header is the prediction as it was written, and
+`doc/README.testing.md` carried the same sentence and is corrected.
+
+`src/` at `ad3ed39a` differs from `342f51c4` in 12 lines, the stale
+delete and a comment, so the batch after it is not the whole list
+again (`final8.sh`, expectations and what it leaves out in its header
+before the run; `final8.log`, `trial-*-ad3ed39a*.out`,
+`sctl-*-ad3ed39a.out`, `final-*-ad3ed39a.out`). The dm-flakey list, the
+quick group, `pfs-domains.sh`, `hpanic-contain.sh`, `sync-io-fault.sh`
+and the slot-hold arm stand as read at `342f51c4`.
+
+| reading at `ad3ed39a` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| module controls `nomark`, `global` | exit 1, 7 and 13 of 47 failed | not run |
+| script control `early`, the block's timeout made 5 s | exit 2, "did not reach its end" | not run |
+| script control `swap`, the failing table's script made to exit 1 | exit 2, "/tmp/es-fail failed" | not run |
+| `fsync-errseq.sh` | 47 checks, 0 failed | 47 checks, 0 failed |
+| generic/484 and generic/441 | both pass | not run |
+| `test-fixtures.sh` | 0 failures | 0 failures |
+| `test-enospc.sh` | 0 failures | 0 failures; the decode `ok` |
+| `cluster-sync.sh` | 60 checks, 0 failed | not run |
+| `cluster-wire.sh`, `H2_WIRE_PASS=1` | 44 checks, 0 failed; 2 remote snapshots | 44 checks, 0 failed; 2 |
+| `H2_WIRE_CUT=disconnect H2_WIRE_CUT_AT=155` | not run | 45 checks, 0 failed; 3 |
+
+`cluster-sync.sh` is the stale delete with a local source, the one
+branch of the changed lines that calls the delete, and the pass over
+the link is the branch that returns without it. The script's third new
+branch, a guest that still answers with a BUG, an oops or a hung task
+after its block ended early, is not driven. Instruments at `ad3ed39a`:
+`make W=1` 24 objects, 0 warnings; the analyzer's 16 candidates and
+smatch's 59, the same sets as at `342f51c4`, one smatch line quoting a
+line number three higher; compile database 24 entries; the checkpatch
+gate 0 at 1,702. QEMU cores stayed 0.
+
+Left open by this entry, read from the code and not driven. After
+`hammer2_pfs_delete_byname()` has dropped a PFS's root chain it reads
+its device argument again, to ask whether the device is a connection's
+and to send the master its delete. When the pass deletes a remote
+source's snapshot after that source's link has ended, the snapshot's
+root may have held the connection device's last reference, and the
+reference `hammer2_remote_snapshot_del()` takes comes after that read.
+`342f51c4`'s message counts that root as what keeps the device, which
+holds only up to the drop. The three pass and cut runs above and the
+four at `342f51c4` show no report; nothing in them places a link's end
+before that delete, and the link's own reference may stand until the
+redial. The fix, a reference taken before the drop, is the next
+increment's, with a run that can fail on it.
