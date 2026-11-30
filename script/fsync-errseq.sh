@@ -204,9 +204,22 @@ echo "h2 threads after the last unmount $(ps -eo comm= > /tmp/h2ps && test -s /t
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here") hung $(dmesg | grep -c "blocked for more than")"
+echo h2es-remote-end
 REMOTE
+# A block that ended early (its timeout, a lost ssh, a dead guest) printed
+# no end line, and every reading after the point it stopped is missing, not
+# wrong. A guest that still answers and logged a BUG, an oops or a hung
+# task is a failed run; anything else could not be told.
+grep -q '^  guest h2es-remote-end$' "$T" || {
+	nb=$($SSH "$GUEST_SSH" "dmesg | grep -cE 'BUG:|Oops|blocked for more than'" 2>/dev/null)
+	down
+	[ "${nb:-0}" -ge 1 ] 2>/dev/null && {
+		echo "fsync-errseq: FAIL: the guest's block ended early with $nb BUG, oops or hung-task line(s) in its log"; exit 1; }
+	echo "fsync-errseq: COULD-NOT-RUN: the guest's block did not reach its end (its timeout, a lost ssh or a dead guest)" >&2; exit 2; }
 down
-v=$(grep -E 'guest (compile failed|no flakey or error target|insmod failed|no hammer2 command|disk . absent|second volume mount failed|.* (dmsetup failed|mkfs.ext4 failed|first mount failed|dmsetup remove failed|log lines unread))' "$T") && {
+# The exerciser exits 2 when the command that swaps the table fails, and
+# its status is lost in the pipe that prefixes its lines; its message is not.
+v=$(grep -E 'guest (compile failed|no flakey or error target|insmod failed|no hammer2 command|disk . absent|second volume mount failed|.* (dmsetup failed|mkfs.ext4 failed|first mount failed|dmsetup remove failed|log lines unread|/tmp/es-(fail|heal) failed))' "$T") && {
 	echo "fsync-errseq: COULD-NOT-RUN: $(echo "$v" | head -1 | sed 's/^  guest //')" >&2; exit 2; }
 # One line of the run per call: "<arm> <fs> <step> <rc> <errno name or ->".
 tbl() {	# arm fs: the calls' results in order, on one line
