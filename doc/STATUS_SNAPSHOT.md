@@ -79,10 +79,12 @@ has been read back by DragonFly and the other way round
   TLS link. A candidate read from the code and not driven: a peer that
   never closes a request the client gave up on keeps that request's
   state held until the link ends, with no bound found. A second, on the
-  client: a pass that deletes its snapshot of a remote source after that
-  source's link has ended reads the link's device once more after what
-  may have been its last reference is dropped
-  (`hammer2_pfs_delete_byname()`). P7 is closed at
+  client: a pass whose delete of its snapshot of a remote source is
+  refused the mount lock by something other than an unmount leaves that
+  snapshot's PFS in memory, and the next pass looks for a stale one
+  only on a local device, so the old one, and its link's device once
+  that link has ended, stay until the module unloads
+  (`hammer2_sync_pass_snap()`). P7 is closed at
   1.0.84, its closure mapping the pass's reading over TLS and the five
   criteria to their runs.
 - **A PFS root edited during a sync, on media written before the fix**:
