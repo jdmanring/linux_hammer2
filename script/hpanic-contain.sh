@@ -88,7 +88,11 @@ want "umount returned" 'guest umount 0$'
 if [ "$KNOB" = 0 ]; then
 	want "the sync passed without the fault" 'guest armed sync 0$'
 	want "the sync changed the device" 'guest device CHANGED'
+	want "no kernel warning in the log" ' warn 0 hpanic 0 '
 else
+	# hpanic warns once itself, so a second warning is something else's:
+	# the count is taken after the unload, past the unmount's leak check
+	want "one kernel warning in the log, the fault's own" ' warn 1 hpanic 1 '
 	want "the armed sync failed" 'guest armed sync [1-9]'
 	want "the create after the fault failed" 'guest create after the fault [1-9]'
 	want "the mount reads ro" 'guest mount options ro$'
@@ -117,16 +121,23 @@ echo "hard stop"; virsh destroy $GUEST >/dev/null 2>&1; sleep 3
 virsh start $GUEST >/dev/null 2>&1; waitssh || { echo "COULD-NOT-RUN: no ssh after restart"; exit 2; }
 virsh attach-disk $GUEST "$IMG" vdb --targetbus virtio >/dev/null 2>&1
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko"
+# The stop took the first boot's module with it, so the one unmount that
+# leaves nothing mounted is this boot's, and its leak warning is counted
+# here, from this boot's own marker on, after the unload.
 ssh "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+echo h2ring-start > /dev/kmsg
 insmod /tmp/h2.ko || exit 9
 mkdir -p /mnt/hp; mount -t hammer2 /dev/vdb@HP /mnt/hp || { echo "remount failed"; exit 9; }
 echo "on media: before $(ls /mnt/hp | grep -c before) after $(ls /mnt/hp | grep -c after)"
 umount /mnt/hp; rmmod hammer2; echo "rmmod $?"
+test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+echo "after the stop: warn $(dmesg | sed -n "/h2ring-start/,\$p" | grep -c "WARNING:")"
 REMOTE
 virsh detach-disk $GUEST vdb >/dev/null 2>&1; virsh shutdown $GUEST >/dev/null 2>&1
 want "the host's fsck is clean after the hard stop" '^host fsck clean after the stop$'
 want "the first sync passed" 'guest first sync 0$'
 want "every file synced before the fault is on the media" 'guest on media: before 20 '
+want "no kernel warning from the mount after the stop to the unload" 'guest after the stop: warn 0$'
 if [ "$KNOB" = 0 ]; then
 	want "the control's after-files are on the media" 'guest on media: before 20 after 20$'
 else
