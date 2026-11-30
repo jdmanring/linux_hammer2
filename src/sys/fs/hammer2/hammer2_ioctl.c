@@ -746,6 +746,9 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 	hammer2_inode_t *dip;
 	struct uuid clid;	/* Linux */
 	int error, i;
+#if defined(HAMMER2_LOCKDEBUG)
+	int dbg_conn;		/* Linux */
+#endif
 
 	/*
 	 * The PFS should be probed, so we should be able to
@@ -797,6 +800,9 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 	 */
 	debug_hprintf("FOUND PFS %s CLINDEX %d\n", name, i);
 	clid = pmp->pfs_clid;	/* Linux: for the master's delete below */
+#if defined(HAMMER2_LOCKDEBUG)
+	dbg_conn = hammer2_dev_is_conn(hmp);	/* Linux: the PFS holds it here */
+#endif
 	hammer2_pfsdealloc(pmp, i, 1);
 
 	/*
@@ -819,6 +825,11 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 
 	if ((flags & HAMMER2_PFSDEL_LOCKED) == 0)
 		hammer2_lk_unlock(&hammer2_mntlk);
+#if defined(HAMMER2_LOCKDEBUG)
+	/* Linux: see hammer2_snapdel_hold_ms */
+	if (dbg_conn)
+		HAMMER2_DEBUG_HOLD(hammer2_snapdel_hold_ms, "snapshot freed");
+#endif
 
 	/*
 	 * XXX Linux: a snapshot on a connection device is the master's, taken

@@ -266,6 +266,17 @@ module_param_named(pfsalloc_walk_hold_ms, hammer2_pfsalloc_walk_hold_ms,
  */
 unsigned int hammer2_snapshot_hold_ms;
 module_param_named(snapshot_hold_ms, hammer2_snapshot_hold_ms, uint, 0644);
+/*
+ * Linux: two holds around the delete of a snapshot on a connection
+ * device.  The first is in hammer2_sync_pass_snap() before the pass
+ * deletes its remote source's snapshot, so the link's end or an unmount
+ * can be aimed between the pass's last read and that delete.  The second
+ * is in hammer2_pfs_delete_byname() once the snapshot's PFS is freed, so
+ * a free of the device that PFS held finishes before the delete goes on.
+ * Debug build only; zero holds nothing.
+ */
+unsigned int hammer2_snapdel_hold_ms;
+module_param_named(snapdel_hold_ms, hammer2_snapdel_hold_ms, uint, 0644);
 
 /*
  * Linux: the hold behind every *_hold_ms parameter, so a test can aim
