@@ -277,6 +277,15 @@ module_param_named(snapshot_hold_ms, hammer2_snapshot_hold_ms, uint, 0644);
  */
 unsigned int hammer2_snapdel_hold_ms;
 module_param_named(snapdel_hold_ms, hammer2_snapdel_hold_ms, uint, 0644);
+/*
+ * Linux: a hold at the start of hammer2_remote_dev_free(), the queued
+ * free of a connection device, before it frees the device's DIOs.  The
+ * unmount that leaves nothing mounted reads the allocation counts, and
+ * this puts that read ahead of the free.  Debug build only; zero holds
+ * nothing.
+ */
+unsigned int hammer2_cdevfree_hold_ms;
+module_param_named(cdevfree_hold_ms, hammer2_cdevfree_hold_ms, uint, 0644);
 
 /*
  * Linux: the hold behind every *_hold_ms parameter, so a test can aim
