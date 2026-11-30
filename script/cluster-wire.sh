@@ -227,6 +227,24 @@
 # of freed memory. A run where no hold spans the free has driven nothing,
 # and says so in place of a pass.
 #
+# H2_WIRE_SNAPHOLD=redial and =unmount read what keeps a connection's
+# device under the delete of a snapshot taken on it, which goes on to ask
+# the master to delete its own after the snapshot's PFS here is freed. The
+# pass runs first, as under H2_WIRE_PASS=1. Then B's CL is unmounted, so no
+# inode of it holds a proxy, B's module, built with HAMMER2_LOCKDEBUG, has
+# snapdel_hold_ms set, and A writes a third set. The pass that copies it
+# waits before it deletes its snapshot, and waits again in the delete once
+# the PFS is freed. redial: B dials again inside the first wait, which ends
+# the link, so the snapshot's PFS holds the device's last references when
+# the pass deletes it. unmount: B's device is unmounted inside the first
+# wait, so the pass's delete is refused the lock and the unmount deletes the
+# snapshot after it has ended the link. Either way the device must outlive
+# the second wait and be freed within a second of its end, with no report:
+# freed later, something else held it and the arm drove nothing. The control
+# is a module whose delete takes no reference of its own, handed in as
+# H2_WIRE_KO_B, on a KASAN kernel: the device is freed inside the second
+# wait and the delete's next look at it is reported.
+#
 # H2_WIRE_SEEKTIME=1 times the seek a remote element serves: A writes a
 # 1 GiB file with every block written, seekdense.bin, and B asks SEEK_HOLE
 # at 0 on it three times, each through hammer2_seek_scanall(), whose DEFER
@@ -315,6 +333,7 @@ SRCGATE=${H2_WIRE_SRCGATE:-0}
 SNAPDEL=${H2_WIRE_SNAPDEL:-0}; ADMIT=${H2_WIRE_ADMIT:-0}; CONNWAIT=${H2_WIRE_CONNWAIT:-0}
 LINKDEV=${H2_WIRE_LINKDEV:-0}
 SLOTHOLD=${H2_WIRE_SLOTHOLD:-0}
+SNAPHOLD=${H2_WIRE_SNAPHOLD:-0}
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -395,6 +414,7 @@ done
 [ "$TLSWRONG" = 0 ] || [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_TLS_WRONG rides H2_WIRE_TLS=1" >&2; exit 2; }
 [ "$TLS" = 0 ] || RAW=1
 case $SLOTHOLD in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SLOTHOLD is 1 or control" >&2; exit 2;; esac
+case $SNAPHOLD in 0|redial|unmount) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SNAPHOLD is redial or unmount" >&2; exit 2;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
 case $SILENCE in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1 or control" >&2; exit 2;; esac
@@ -421,6 +441,7 @@ for c in "$REKEY" "$STRIP" "$DIRENT" "$REFUSE"; do [ "$c" = 1 ] && nctl=$((nctl 
 [ "$LINKDEV" = 0 ] || nctl=$((nctl + 1))
 [ "$STALE" = 0 ] || nctl=$((nctl + 1))
 [ "$SLOTHOLD" = 0 ] || nctl=$((nctl + 1))
+[ "$SNAPHOLD" = 0 ] || nctl=$((nctl + 1))
 [ "$RETYPE" = 0 ] || nctl=$((nctl + 1))
 [ "$SNAPROOT" = 0 ] || nctl=$((nctl + 1))
 [ -z "$CUT" ] || nctl=$((nctl + 1))
@@ -435,7 +456,7 @@ if [ "$RAW" = 1 ]; then
 	[ "$TLSWRONG" = 0 ] || [ "$PASS" = 0 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_TLS_WRONG leaves no link for H2_WIRE_PASS" >&2; exit 2; }
 fi
 # the two snapshot controls, the stale element and the retype run under the pass
-{ [ "$SNAPROUTE" = control ] || [ "$SNAPDEL" != 0 ] || [ "$STALE" = 1 ] || [ "$RETYPE" = 1 ] || [ "$SNAPROOT" = 1 ] || [ -n "$CUT" ]; } && PASS=1
+{ [ "$SNAPROUTE" = control ] || [ "$SNAPDEL" != 0 ] || [ "$STALE" = 1 ] || [ "$RETYPE" = 1 ] || [ "$SNAPROOT" = 1 ] || [ -n "$CUT" ] || [ "$SNAPHOLD" != 0 ]; } && PASS=1
 # the pass the retype or the cut fails ends unverified, once
 UNV=$RETYPE; [ -z "$CUT" ] || UNV=1
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
@@ -544,6 +565,7 @@ fi
 [ "$CLOSEWAIT" = 1 ] && BFLAGS=HAMMER2_CLOSEWAIT=1
 [ "$SLOTHOLD" = 1 ] && BFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$SLOTHOLD" = control ] && BFLAGS="HAMMER2_LOCKDEBUG=1 HAMMER2_NOSLOTGRACE=1"
+[ "$SNAPHOLD" = 0 ] || BFLAGS=HAMMER2_LOCKDEBUG=1
 # H2_WIRE_KO_A and H2_WIRE_KO_B load a prebuilt module on that side in place
 # of the build, for a scratch-build control; each is named by its sha256 in
 # the header, and a side given one builds nothing.
@@ -786,6 +808,14 @@ if [ "${1:-}" = stale ]; then
 	(cd $C && sha256sum ./big.bin) | sed 's/^\([0-9a-f]*\)  \(.*\)/stalesum \2 \1/'
 	exit 0
 fi
+if [ "${1:-}" = hold ]; then
+	# a third set, for the pass H2_WIRE_SNAPHOLD holds at its end
+	mkdir -p $C/hold
+	i=0; while [ $i -lt 5 ]; do head -c 4096 /dev/urandom > $C/hold/h$i; i=$((i + 1)); done
+	sync
+	echo "hold-files $(find $C/hold -type f | grep -c .)"
+	exit 0
+fi
 if [ "${1:-}" = more ]; then
 	mkdir -p $C/more
 	i=0; while [ $i -lt 5 ]; do head -c 4096 /dev/urandom > $C/more/m$i; i=$((i + 1)); done
@@ -977,6 +1007,15 @@ echo "stale-dial-rc $r"
 n=0; until [ "$(klog 'remote element CL registered at clindex 1')" -ge 2 ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
 echo "stale-registered $(klog 'remote element CL registered at clindex 1')"
 mount -t hammer2 -o ro /dev/vdb@CL $C || { echo "stale mount CL ro failed"; exit 1; }
+GUEST
+cat > "$W/hold.sh" <<'GUEST'
+# hold: B's CL unmounted, so the next pass's snapshot holds the only
+# proxies on the connection's device, and the two waits around that
+# snapshot's delete armed
+umount $C || { echo "snaphold unmount failed"; exit 1; }
+H=/sys/module/hammer2/parameters/snapdel_hold_ms
+echo 4000 > $H || { echo "wire: COULD-NOT-RUN: the module has no snapdel_hold_ms" >&2; exit 2; }
+echo "snaphold-armed $(cat $H)"
 GUEST
 cat > "$W/redial.sh" <<'GUEST'
 # redial: A dials again by the row already on its ROOT, once the link B's
@@ -1423,6 +1462,20 @@ if [ "${1:-0}" != 0 ]; then
 	echo "slothold-kasan $(klog 'BUG: KASAN')"
 	echo "slothold-kasan-fsync $(kl | awk '/BUG: KASAN/ { r = 1 } r && /hammer2_vop_fsync/ { n++; r = 0 } /Allocated by task|Freed by task|The buggy address|=====/ { r = 0 } END { print n + 0 }')"
 fi
+# H2_WIRE_SNAPHOLD: the pass copying A's third set waits before it deletes
+# its snapshot. redial: a second dial inside the wait, and then the end of
+# the delete's own wait. unmount: nothing here; the unmounts below start
+# inside the wait.
+SHOLD=${2:-0}
+if [ "$SHOLD" != 0 ]; then
+	n=0; until [ "$(klog 'hammer2: snapshot delete held')" -ge 1 ] || [ $n -ge 600 ]; do sleep 0.2; n=$((n + 1)); done
+	echo "snaphold-wait-ticks $n"
+	if [ "$SHOLD" = redial ]; then
+		/tmp/h2service dial $R --keys /tmp/h2keys $TA > /tmp/h2wire.dial5 2>&1; echo "snaphold-dial-rc $?"
+		n=0; until [ "$(klog 'hammer2: snapshot freed hold ended')" -ge 1 ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n + 1)); done
+		echo "snaphold-end-ticks $n"
+	fi
+fi
 if mountpoint -q $C; then umount $C || echo "umount CL failed"; fi
 # With CL unmounted the element stays registered while ROOT holds the
 # device, so a read-write mount of CL is the mount path's own refusal; a
@@ -1457,6 +1510,26 @@ echo "snap-link-left $(klog 'snapshot .* left by the link deleted')"
 echo "snapdel-not-ours $(klog 'syncsnap: peer named .*, not this link')"
 echo "snapdel-decoy-deleted $(klog 'syncsnap: peer deleted ZZ.decoy-snap')"
 echo "snapdel-own-deleted $(klog 'syncsnap: peer deleted CL.h2sync-peer')"
+# H2_WIRE_SNAPHOLD, by the log's order from the first wait on: the link's
+# end inside it, the delete's wait, and the device's free before, inside
+# or after that second wait, with the time from the wait's end to the free
+if [ "$SHOLD" != 0 ]; then
+	echo "snaphold-holds $(klog 'hammer2: snapshot delete held') $(klog 'hammer2: snapshot freed held')"
+	kl | awk -F'[][]' '
+	    /hammer2: snapshot delete held/ && !h1 { h1 = 1; next }
+	    !h1 { next }
+	    /hammer2: snapshot delete hold ended/ && h1 == 1 { h1 = 2; next }
+	    /detached: connection ended/ && h1 == 1 { ended++ }
+	    /hammer2: snapshot freed held/ && !h2 { h2 = 1; next }
+	    /hammer2: snapshot freed hold ended/ && h2 == 1 { h2 = 2; t2 = $2 + 0; next }
+	    /H2 CDEV freed/ && fr == "" { fr = !h2 ? "before" : (h2 == 1 ? "inside" : "after"); tf = $2 + 0 }
+	    END { printf "snaphold-ended-in-wait %d\nsnaphold-second-wait %d\nsnaphold-freed %s\nsnaphold-free-after-us %d\n",
+		ended, h2 + 0, fr == "" ? "never" : fr, fr == "after" ? (tf - t2) * 1000000 : -1 }'
+	echo "snaphold-refused $(klog 'syncsnap: delete CL.h2sync-src error 11')"
+	echo "snaphold-unmount-deleted $(klog 'syncsnap: unmount deleted CL.h2sync-src error 0')"
+	echo "snaphold-reports $(kl | grep -c -E 'BUG:|KASAN|refcount_t|WARNING')"
+	echo "snaphold-report-in-delete $(kl | awk '/BUG:|refcount_t:/ { r = 1 } r && /hammer2_pfs_delete_byname/ { n++; r = 0 } /Allocated by task|Freed by task|The buggy address|=====|end trace/ { r = 0 } END { print n + 0 }')"
+fi
 # blocks read through a page-cache folio larger than the block, which
 # read-ahead on the device mapping makes; a block then sits at its offset
 # in the folio, not at the folio's start
@@ -1637,7 +1710,7 @@ down)
 esac
 GUEST
 to_scripts() {	# to_scripts <ssh>
-	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
+	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
 		echo "wire: COULD-NOT-RUN: copy to $1 failed" >&2; exit 2; }
 }
 to_scripts "$SA"
@@ -1785,7 +1858,10 @@ esac && [ "$CUT" != control ] && [ "$SEQ" != control ] && [ "$CLOSEWAIT" != cont
 # what crossed, read with the link still up, so kTLS's counts are the link's
 [ "$RAW" = 0 ] || { phase A tls.sh stat; phase B tls.sh stat; }
 # a faulted B unmounts nothing; guest_off forces it under its bound
-[ "$CLOSEWAIT" = control ] || phase B down.sh "$SLOTHOLD"
+# H2_WIRE_SNAPHOLD: the waits armed on B, then A's third set for the pass
+# they hold; down.sh acts inside the first
+[ "$SNAPHOLD" = 0 ] || { phase B hold.sh && phase A fill.sh hold; }
+[ "$CLOSEWAIT" = control ] || phase B down.sh "$SLOTHOLD" "$SNAPHOLD"
 # B's down.sh, which vouches for its stream, does not run in that control
 [ "$CLOSEWAIT" = control ] && echo "B $($RUN "$SB" 'sh /tmp/kmsg-stream.sh --end /tmp/h2wire.klog' 2>/dev/null)" >> "$W/out"
 sleep 2
@@ -1818,9 +1894,21 @@ guest_off "$GB" "$SB"
 # script cannot read, refused before any check can fail on what survived;
 # so is a guest whose final stream line is missing. A verdict a guest reads
 # mid-run carries a prefix (srcgate-, restart-, cut-precut-), so whole is
-# judged on the last two words.
+# judged on the last two words. One case is not the stream's: a guest that
+# stopped answering after its kernel reported a fault. What was kept of its
+# log holds the report, which is the subject's failure and exits 1; read as
+# could-not-read it would hide a fault behind a status that asks for a rerun.
 sw=$(command grep -E '^[ABH] ([a-z]+-)*stream ' "$W/out" | command grep -vE '[ -]stream whole$' | head -1)
 [ -z "$sw" ] && command grep -qx 'A stream whole' "$W/out" && command grep -qx 'B stream whole' "$W/out" || {
+	if [ -z "$sw" ]; then
+		for g in a b; do
+			br=$(command grep -m1 -E 'BUG: (KASAN|unable to handle|kernel NULL)|Oops: |general protection fault' "$FIXDIR/wire-run-$stamp-$g.klog" 2>/dev/null)
+			[ -z "$br" ] || {
+				echo "  FAIL  guest $g stopped answering after a kernel report: $br"
+				echo "wire: ended early, 1 failed; the run's other checks were not read"
+				exit 1; }
+		done
+	fi
 	echo "wire: COULD-NOT-READ: the guest's kernel log stream lost records: ${sw:-a guest's final stream line is missing}" >&2
 	exit 2; }
 
@@ -1900,6 +1988,9 @@ nsa=$npa; [ "$TLS" = 1 ] && nsa=1	# A's spans B holds: CL alone over TLS
 # came through the remote element; the digests are A's own, taken on A.
 sums() { sed -n "s/^$1 $2 //p" "$W/out" | sort; }
 nfa=$(( $(num "$(val A files)" 0) + $(num "$(val A more-files)" 0) ))	# the pass mode's second set, read after it
+# and the snapshot hold's third, written after B's listing and so counted
+# on the media alone
+nfh=$(( nfa + $(num "$(val A hold-files)" 0) ))
 [ "$(num "$(val B lone-mount-rc)" 0)" != 0 ]; check "remote: B's SLAVE CL alone does not mount, having no master" $? "rc $(val B lone-mount-rc)"
 [ "$(num "$(val B log-registered)" 0)" = 1 ] && [ "$(num "$(val B log-nmasters)" 0)" = 1 ]; check "remote: B registers A's CL root as clindex 1, one master" $? "registered $(val B log-registered), pfs_nmasters $(val B log-nmasters)"
 # Lost ends the link at the first rewritten close, and the window control
@@ -1949,7 +2040,7 @@ if [ "$PASS" = 1 ] && [ "$SNAPROUTE" = 0 ] && [ -z "$CUT" ]; then
 		fpk=$(printf '%s\n' "$fpd" | awk '$1 == "data" { print $2, $3 }' | sort -u)
 		[ "$nfa" -ge 300 ] && [ "$nfpa" = "$nfa" ] && [ "$nfpb" = "$nfa" ] && [ "$(printf '%s\n' "$fpd" | grep -c .)" = 2 ] && [ "$(printf '%s\n' "$fpd" | grep -c '^data ')" = 2 ] && [ "$(printf '%s\n' "$fpk" | grep -c .)" = 1 ]; check "stale: the slave's CL differs from the master's by one data block alone, the one A rewrote" $? "A $nfpa file entries and $ndata data blocks, B $nfpb; $(printf '%s\n' "$fpd" | grep -c .) lines differ, at inum and key $(printf '%s' "$fpk" | tr '\n' ';')"
 	else
-	[ "$nfa" -ge 300 ] && [ "$nfpa" = "$nfa" ] && [ "$ndata" -gt 0 ] && cmp -s "$W/fp.a" "$W/fp.b"; check "pass: the slave's CL matches the master's entry for entry and block for block on the media" $? "A $nfpa file entries and $ndata data blocks, B $nfpb; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ of $(wc -l < "$W/fp.a")"
+	[ "$nfa" -ge 300 ] && [ "$nfpa" = "$nfh" ] && [ "$ndata" -gt 0 ] && cmp -s "$W/fp.a" "$W/fp.b"; check "pass: the slave's CL matches the master's entry for entry and block for block on the media" $? "A $nfpa file entries and $ndata data blocks, B $nfpb; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ of $(wc -l < "$W/fp.a")"
 	fi
 	[ "$fa" = 0 ] && [ "$fb" = 0 ]; check "pass: both volumes are clean by fsck_hammer2" $? "A rc $fa, B rc $fb"
 	# The snapshot pass over the wire: the master took the pass's source
@@ -1967,7 +2058,9 @@ if [ "$PASS" = 1 ] && [ "$SNAPROUTE" = 0 ] && [ -z "$CUT" ]; then
 	# deleted when a pass verified; a lost link's leftovers would show as
 	# A's own deletion line.
 	sa=$("$HAMMER2" -v show "$FIXDIR/wire-a.img" 2>/dev/null | grep -c 'filename "CL.h2sync-peer"'); sb=$("$HAMMER2" -v show "$FIXDIR/wire-b.img" 2>/dev/null | grep -c 'filename "CL.h2sync-tgt"')
-	[ "$sa" = 0 ] && [ "$sb" = 0 ] && [ "$(num "$(val A snap-link-left)" 1)" = 0 ]; check "pass: neither image holds a snapshot of the pass at the end" $? "CL.h2sync-peer on A $sa, CL.h2sync-tgt on B $sb, left by the link $(val A snap-link-left)"
+	# under H2_WIRE_SNAPHOLD the held pass's link ends before its delete can
+	# ask, so that one snapshot is A's to delete at the link's end
+	[ "$sa" = 0 ] && [ "$sb" = 0 ] && [ "$(num "$(val A snap-link-left)" 9)" = "$([ "$SNAPHOLD" = 0 ] && echo 0 || echo 1)" ]; check "pass: neither image holds a snapshot of the pass at the end" $? "CL.h2sync-peer on A $sa, CL.h2sync-tgt on B $sb, left by the link $(val A snap-link-left)"
 elif [ "$POWER" = 1 ]; then
 	# Where the power cut fell: past the first snapshot the pass read, with
 	# no verdict before it, and B's inode updates above the count at the
@@ -2353,7 +2446,7 @@ fi
 if [ "$ROGATE" = control ]; then
 	[ "$(num "$(val B rw-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B log-mount-refused)" 1)" = 0 ]; check "control: with the read-only gate off a read-write mount of B's CL is taken beside the remote master" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"
 else
-[ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SLOTHOLD" != 0 ] || { [ "$(num "$(val B rw-mount-rc)" 0)" != 0 ] && [ "$(num "$(val B log-mount-refused)" 0)" -ge 1 ]; check "remote: a read-write mount of B's CL is refused while the element is registered" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"; }
+[ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SLOTHOLD" != 0 ] || [ "$SNAPHOLD" = redial ] || { [ "$(num "$(val B rw-mount-rc)" 0)" != 0 ] && [ "$(num "$(val B log-mount-refused)" 0)" -ge 1 ]; check "remote: a read-write mount of B's CL is refused while the element is registered" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"; }
 fi
 # A PFS of either pass suffix asked for read-write on A, and what A's
 # image holds of the files written there.
@@ -2418,6 +2511,24 @@ elif [ "$STALE" = 1 ]; then
 	[ "$(num "$(val B pass-refused)" 0)" -ge 1 ]; check "stale: B's pass refuses its read-only device, so the slave keeps what it copied" $? "refusal lines $(val B pass-refused)"
 else
 	[ "$(num "$(val B log-detached)" 0)" = 1 ] && [ "$dw" = "connection ended" ]; check "remote: B's device unmount detaches the element once, by the connection's end" $? "$(val B log-detached), by $dw"
+fi
+# The snapshot hold. The first check is the premise, read on the fix and on
+# its control alike: one pass waited, the link ended inside the wait, and
+# the delete waited again with the snapshot's PFS freed. The second is the
+# subject: the device freed after that wait, and at once, with no report.
+if [ "$SNAPHOLD" != 0 ]; then
+	if [ "$SNAPHOLD" = redial ]; then
+		how="dial rc $(val B snaphold-dial-rc)"
+		[ "$(num "$(val B snaphold-dial-rc)" 1)" = 0 ]
+	else
+		how="the pass's delete refused the lock $(val B snaphold-refused)"
+		[ "$(num "$(val B snaphold-refused)" 0)" -ge 1 ]
+	fi && [ "$(val B snaphold-armed)" = 4000 ] && [ "$(num "$(val B snaphold-ended-in-wait)" 0)" -ge 1 ] && [ "$(num "$(val B snaphold-second-wait)" 0)" -ge 1 ]
+	check "snapshot hold: the link ended inside the pass's wait and the delete went on with the snapshot's PFS freed" $? "$how, waits $(val B snaphold-holds), link ends inside the first $(val B snaphold-ended-in-wait), second wait $(val B snaphold-second-wait) (2 is ended)"
+	fa=$(num "$(val B snaphold-free-after-us)" -1)
+	# the unmount's own line prints once its delete has returned 0
+	[ "$(val B snaphold-freed)" = after ] && [ "$fa" -ge 0 ] && [ "$fa" -lt 1000000 ] && [ "$(num "$(val B snaphold-reports)" 1)" = 0 ] && { [ "$SNAPHOLD" = redial ] || [ "$(num "$(val B snaphold-unmount-deleted)" 0)" -ge 1 ]; }
+	check "snapshot hold: the connection's device outlives the delete's wait, freed at its end, with no report" $? "freed $(val B snaphold-freed) the second wait, $fa us after its end; reports $(val B snaphold-reports), $(val B snaphold-report-in-delete) in hammer2_pfs_delete_byname$([ "$SNAPHOLD" = redial ] || echo "; the unmount's delete returned 0 $(val B snaphold-unmount-deleted) time(s)")"
 fi
 # The slot hold: the device's free inside a reader's hold is the premise,
 # read from the log's order; without it the arm drove nothing.
