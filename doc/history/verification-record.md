@@ -28583,3 +28583,130 @@ claimed for it.
 3's paragraph, is a reading of `fs/sync.c` (its `sb_rdonly()` return
 ahead of both `->sync_fs` calls) and of the one `EIO` then 0 the probe
 printed, not a run that isolates it.
+
+The read `cbc117eb` added had no rule for what it read through.
+`hammer2_pfs_in_error()` runs on every write, create and `fsync` and
+follows each slot of `pmp->pfs_hmps[]` to its device, and a PFS does not
+own those devices. A local device stays while the PFS is mounted, each
+element's device carrying a mount count from it. A remote element's
+does not: `hammer2_remote_detach()` empties its slot when the link ends
+with the PFS still mounted, and the connection's device is freed from a
+work item after its last proxy, which on a mount nothing has been
+looked up in is at once. A caller that had loaded the slot then read
+the mark from freed memory. Round 1 did not report it. Four commits:
+
+- `89e6d42b`: the predicate and `hammer2_remote_has_slot()` read the
+  slot and the device inside one RCU read section, and a connection's
+  device is freed by `kvfree_rcu_mightsleep()`.
+- `6f5c1e06`: `hammer2_pfs_bdev()` returns a slot's device when it is a
+  local one, deciding inside a read section, for three more frontend
+  paths that followed a slot: the device sync, which sleeps and so
+  cannot sit in a read section, `hammer2_pfs_first_bdev()` under
+  `statfs`, and the discard after a fault. The grace period `89e6d42b`
+  had put before a local device's free comes out, the mount count
+  already keeping that device. The discard took the PFS's first slot
+  alone and takes each local device.
+- `70007efe`: the reading, below.
+- `342f51c4`: a fourth frontend path, the emergency-mode ioctl, which
+  set a flag in every slot's device, and the synchronization pass's two
+  looks at its source's slot where it does not hold `hammer2_mntlk`
+  (`hammer2_pfs_slot_is_conn()`). `6f5c1e06`'s message counts three
+  frontend paths. The fourth was found after it, when every reference
+  to the field under `src/` was read as a set, 68 lines in six files.
+
+`cluster-wire.sh` under `H2_WIRE_SLOTHOLD=1` builds B's module with
+`HAMMER2_LOCKDEBUG`, mounts B's `CL` afresh so that its root alone holds
+a proxy on the connection's device, sets `slot_hold_ms` to 1500, runs
+five `fsync`s of the root directory and dials again, which ends the
+first link. `=control` adds `HAMMER2_NOSLOTGRACE`, a module that frees
+the device with `kvfree()`. The expectations are in `final7.sh`'s
+header, written before the run (`final7.log`,
+`final-cluster-wire-slothold-*-342f51c4.out`):
+
+| build | exit | checks | the arm's two lines |
+|---|---|---|---|
+| `h2debug-7.3tls`, `=1` | 0 | 37, 0 failed | `1 hold(s), 1 with the free inside`; `fsyncs 5 of 5, KASAN reports 0` |
+| `h2kasan-7.3tls`, `=1` | 0 | 37, 0 failed | the same two |
+| `h2kasan-7.3tls`, `=control` | 1 | 37, 1 failed | `1 hold(s), 1 with the free inside`; `KASAN reports 1, 1 in hammer2_vop_fsync` |
+
+The control's one failed check is the run's log check, on the report
+its own check requires: `BUG: KASAN: vmalloc-out-of-bounds in
+hammer2_pfs_in_error` under `hammer2_vop_fsync`, task `sync`, 16
+microseconds after `slot 1 hold ended` and 1.40 s after the device's
+`H2 CDEV freed` line (`fixtures/wire-run-20261129-154751-b.klog`). On a
+kernel without KASAN `=control` is could-not-run, exit 2, which the
+arm's first trial read on a tree not yet committed
+(`slot-trial-debug.log`) and no run since.
+
+What the arm holds is `hammer2_pfs_in_error()` under one `fsync`, at
+one slot, once: the link's end empties the slot and the four later
+`fsync`s take no hold. `hammer2_pfs_bdev()`'s callers, the ioctl among
+them, go by the same rule and no run holds one of them across a free.
+The discard of a second local device is not driven either: no run has a
+cluster on two devices with one in error. `hammer2_vfs_enospace()` reads
+the slots as DragonFly's does, under a `DEFER` whose trigger is a write
+on a PFS with a remote element, which the mount and the remount refuse
+through `hammer2_remote_has_slot()`.
+
+Two batches were started on this work and stopped by hand, each because
+`src/` had to change again: `final5.log` at `89e6d42b`, in its debug
+quick group, and one at `70007efe` five minutes in
+(`superseded/final6-70007efe/`). No reading of either is used here. The
+batch at `342f51c4` ran whole (`final7.sh`, expectations in its header
+before the run; `final7.log`, outputs `trial-*-342f51c4*.out` and
+`final-*-342f51c4.out`). The controls, the tip's script against a
+module with one line changed, on `h2debug-7.3tls`: `nomark` exit 1 with
+7 of 47 checks failed, `global` exit 1 with 13, as in `final4.log`. At
+the tip:
+
+| reading | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `fsync-errseq.sh` | 47 checks, 0 failed | 47 checks, 0 failed |
+| generic/484 and generic/441 | both pass, once | both pass |
+| the dm-flakey tests, targets loaded | 51 of 64 executed, none failed | not run |
+| xfstests quick group | 122 of 631 executed, none failed | not run |
+| `test-fixtures.sh` | 0 failures | 0 failures |
+| `test-enospc.sh` | 0 failures; the failed decode a note, no failslab | 0 failures; the decode `ok` |
+| `cluster-sync.sh` | 60 checks, 0 failed | not run |
+| `pfs-domains.sh` | 0 failures | not run |
+| `hpanic-contain.sh`, knobs 2, 0, 3 | 5, 4 and 9 checks, 0 failed | not run |
+| `sync-io-fault.sh` | needs fault injection | 10 checks, 0 failed |
+| `cluster-wire.sh` | 36 checks, 0 failed | 36 checks, 0 failed |
+
+The quick group's output is `final-xfstests-slothold-debug-342f51c4.out`:
+the batch script did not reset its output suffix after the arm before
+it, and the run took no `H2_WIRE_SLOTHOLD`, which `xfstests.sh` does not
+read.
+
+None of that batch's `cluster-wire.sh` runs holds a pass, so the two
+reads `342f51c4` changes in `hammer2_sync_pass_snap()` took only their
+local-source branch there, under `cluster-sync.sh`. A second batch ran
+the pass over the link (`final7b.sh`, written after `final7.log` was
+read and before its own run; `final7b.log`,
+`final-cluster-wire-{pass,cut}-*-342f51c4.out`):
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` | B's log |
+|---|---|---|---|
+| `H2_WIRE_PASS=1` | 44 checks, 0 failed | 44 checks, 0 failed | 2 `syncsnap: remote snapshot` lines on each build |
+| `H2_WIRE_CUT=disconnect H2_WIRE_CUT_AT=155` | 45 checks, 0 failed | 45 checks, 0 failed | 3 on each build; the link ended inside the pass |
+
+No KASAN or `refcount_t` line in any of the four logs. That is a pass
+that reached the remote branch and ran clean, not a pass held at either
+read while its link ended: nothing places the end there.
+
+Instruments at `342f51c4`: `make W=1` 24 objects and 0 warnings for the
+plain build, for `HAMMER2_LOCKDEBUG=1` and for that with
+`HAMMER2_NOSLOTGRACE=1` (`w1-configs-342f51c4.out`); the analyzer's 16
+candidates and smatch's 59, each output equal to `aaedc110`'s with line
+numbers removed; compile database 24 entries. The checkpatch gate reads
+0 at 1,702 hits: 1,694 to 1,695 at `89e6d42b`, to 1,700 at `6f5c1e06`
+and to 1,702 at `342f51c4`, each move named in
+`doc/checkpatch-baseline.txt`. QEMU cores stayed 0 through both
+batches.
+
+`89e6d42b`'s message is narrower and older than the code after it. It
+places `hammer2_remote_has_slot()` "on the seek path", which is one of
+four callers (the mount, the remount, the pass's narrowing and the
+seek), and it describes the `synchronize_rcu()` that `6f5c1e06` takes
+out. The message stands as written: kept outputs are named by the
+hashes after it.
