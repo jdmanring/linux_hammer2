@@ -4035,10 +4035,20 @@ hammer2_unmount(struct super_block *sb)
 	hammer2_unmount_helper(sb, pmp, NULL);
 	/* Linux: a mount waiting on this PFS in hammer2_get_tree() */
 	store_release_wake_up(&hammer2_unmount_gen, hammer2_unmount_gen + 1);
-	hammer2_lk_unlock(&hammer2_mntlk);
 
-	if (TAILQ_EMPTY(&hammer2_mntlist))
+	/*
+	 * Linux: the counts are read with the lock still held, so that no
+	 * mount adds to one between the list's test and the read, and after
+	 * the module's queue has run: a connection device releases its DIOs
+	 * from there (hammer2_remote_dev_free()), queued as late as this
+	 * unmount's own drop of the last proxy.  Nothing on that queue takes
+	 * the lock.
+	 */
+	if (TAILQ_EMPTY(&hammer2_mntlist)) {
+		flush_workqueue(hammer2_ra_wq);
 		hammer2_assert_clean();
+	}
+	hammer2_lk_unlock(&hammer2_mntlk);
 }
 
 
