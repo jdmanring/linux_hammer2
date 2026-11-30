@@ -446,7 +446,7 @@ for the device where DragonFly has one per bucket:
 | `hammer2_ondisk.c` | 22 | 1 | 21 |
 | `hammer2_inode.c` | 33 | 6 | 27 |
 | `hammer2_vfsops.c` | 91 | 9 | 82 |
-| `hammer2_ioctl.c` | 61 | 3 | 58 |
+| `hammer2_ioctl.c` | 62 | 3 | 59 |
 | `hammer2_strategy.c` | 26 | 0 | 26 |
 | `hammer2_vnops.c` | 4 | 0 | 4 |
 | `hammer2.h` | 52 | 3 | 49 |
@@ -464,9 +464,9 @@ for the device where DragonFly has one per bucket:
 | `kern_dmsg.c` | 35 | 5 | 30 |
 | `hammer2_iocom.c` | 42 | 3 | 39 |
 | `hammer2_msgops.c` | 1 | 0 | 1 |
-| total | 818 | 80 | 738 |
+| total | 819 | 80 | 739 |
 
-Seven hundred and thirty-eight are this port's, the right-hand column
+Seven hundred and thirty-nine are this port's, the right-hand column
 summed in the table's last row, which `test-inventory.sh` checks against
 the rows, and they fall in twenty-six files: one hundred and ninety-three in `hammer2_synchro.c`, ninety-five in `hammer2_chain.c`, eighty-two in `hammer2_vfsops.c`, fifty-eight in `hammer2_ioctl.c`, forty-nine in `hammer2.h`, thirty-nine in `hammer2_iocom.c`, thirty in `kern_dmsg.c`, twenty-seven in `hammer2_inode.c`, twenty-six in `hammer2_strategy.c`, twenty-three in `hammer2_admin.c`, twenty-one in `hammer2_ondisk.c`, sixteen in `sys/dmsg.h`, thirteen in `hammer2_flush.c`, twelve in `hammer2_freemap.c`, ten in `hammer2_io.c`, nine in `hammer2_cluster.c`, eight in `hammer2_xops.c`, seven in `hammer2_subr.c`, five in `hammer2_disk.h`, four in `hammer2_vnops.c`, three in `hammer2_os.h`, three in `hammer2_rb.h`, two in `hammer2_ccms.c`, one in `hammer2_bulkfree.c`, one in `hammer2_ioctl.h`, and one in `hammer2_msgops.c`. That is the whole of them, and
 it is the only place in this file that adds up to the column. The count
