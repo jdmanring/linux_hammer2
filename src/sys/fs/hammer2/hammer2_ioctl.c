@@ -746,9 +746,7 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 	hammer2_inode_t *dip;
 	struct uuid clid;	/* Linux */
 	int error, i;
-#if defined(HAMMER2_LOCKDEBUG)
-	int dbg_conn;		/* Linux */
-#endif
+	int conn;		/* Linux */
 
 	/*
 	 * The PFS should be probed, so we should be able to
@@ -800,9 +798,15 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 	 */
 	debug_hprintf("FOUND PFS %s CLINDEX %d\n", name, i);
 	clid = pmp->pfs_clid;	/* Linux: for the master's delete below */
-#if defined(HAMMER2_LOCKDEBUG)
-	dbg_conn = hammer2_dev_is_conn(hmp);	/* Linux: the PFS holds it here */
-#endif
+	/*
+	 * XXX Linux: a connection device lives until its last proxy, and once
+	 * its link has ended the chains of this PFS may be the last, so the
+	 * dealloc and the free below may drop its last reference.  It is
+	 * read here, with the PFS's chain standing, and held for the SNAPDEL.
+	 */
+	conn = hammer2_dev_is_conn(hmp);
+	if (conn)
+		hammer2_remote_dev_ref(hmp);
 	hammer2_pfsdealloc(pmp, i, 1);
 
 	/*
@@ -825,11 +829,6 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 
 	if ((flags & HAMMER2_PFSDEL_LOCKED) == 0)
 		hammer2_lk_unlock(&hammer2_mntlk);
-#if defined(HAMMER2_LOCKDEBUG)
-	/* Linux: see hammer2_snapdel_hold_ms */
-	if (dbg_conn)
-		HAMMER2_DEBUG_HOLD(hammer2_snapdel_hold_ms, "snapshot freed");
-#endif
 
 	/*
 	 * XXX Linux: a snapshot on a connection device is the master's, taken
@@ -839,8 +838,11 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 	 * loss is not this delete's failure: the master deletes what a lost
 	 * link left at the link's end.
 	 */
-	if (hammer2_dev_is_conn(hmp)) {
+	if (conn) {
+		/* Linux: see hammer2_snapdel_hold_ms */
+		HAMMER2_DEBUG_HOLD(hammer2_snapdel_hold_ms, "snapshot freed");
 		error = hammer2_remote_snapshot_del(hmp, &clid, name);
+		hammer2_remote_dev_drop(hmp);
 		return (error == ENOTCONN ? 0 : error);
 	}
 
