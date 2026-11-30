@@ -78,13 +78,13 @@ has been read back by DragonFly and the other way round
   replayed onto another connection, and a rekey, so a KeyUpdate ends a
   TLS link. A candidate read from the code and not driven: a peer that
   never closes a request the client gave up on keeps that request's
-  state held until the link ends, with no bound found. A second, on the
-  client: a pass whose delete of its snapshot of a remote source is
-  refused the mount lock by something other than an unmount leaves that
-  snapshot's PFS in memory, and the next pass looks for a stale one
-  only on a local device, so the old one, and its link's device once
-  that link has ended, stay until the module unloads
-  (`hammer2_sync_pass_snap()`). P7 is closed at
+  state held until the link ends, with no bound found. Two more, in the
+  synchronization pass, neither driven: `hammer2 pfs-delete` of a running pass's
+  source snapshot on the master's own device is refused by nothing and
+  frees the PFS the pass is reading (`hammer2_ioctl_pfs_delete()`), and
+  a second MASTER counted for a PFS gives a remote element's slot a
+  synchronization thread of its own (`hammer2_pfsalloc()`), which no
+  run on record has, every one having one master. P7 is closed at
   1.0.84, its closure mapping the pass's reading over TLS and the five
   criteria to their runs.
 - **A PFS root edited during a sync, on media written before the fix**:
