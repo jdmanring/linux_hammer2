@@ -1089,6 +1089,18 @@ live objects in a cache about to be destroyed, `kmem_cache_destroy()`
 complains about that itself, and the message naming which counter is more
 use ahead of the one saying the cache was not empty.
 
+**A count left is a kernel warning.** Upstream asserts each of the four
+counts, and this port compiles the assertions out, which left a leak as
+one printed line. Only inodes come from a cache, so only an inode left
+at unload drew a warning, the slab's own; a chain or a DIO left drew
+nothing, and no harness reads the printed lines: a `cluster-dmsg.sh` run
+of 2026-10-25 passed every check, kmemleak's among them, with
+`29 chain left` printed at its last unmount and again at unload.
+`hammer2_assert_clean()` now ends in one `WARN_ONCE()` when any count is
+nonzero, at the last unmount and at unload, so every run that counts
+kernel warnings fails on a leak without a check of its own. It is the
+Linux form of the assertion: once per load, and the module goes on.
+
 **`uma_zcreate(9)` cannot fail and `kmem_cache_create()` can.** Upstream
 asserts the zone pointer is non-NULL. `kmem_cache_create()` returns NULL
 on failure, so the assertion becomes an error path with an unwind, and

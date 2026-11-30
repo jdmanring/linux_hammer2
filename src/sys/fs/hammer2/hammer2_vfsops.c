@@ -1201,6 +1201,16 @@ hammer2_assert_clean(void)
 	}
 	KKASSERT(hammer2_count_dio_allocated == 0);
 
+	/*
+	 * XXX Linux: upstream asserts each count.  With the assertions
+	 * compiled out a leak was a line above and nothing else, and no
+	 * run's count of kernel reports reads those lines: the slab warns
+	 * for an inode left at unload, and nothing does for a chain or a
+	 * DIO, which no cache holds.  One warning per load, as the
+	 * assertion would have been one panic.
+	 */
+	WARN_ONCE(error, "hammer2: objects left allocated with nothing mounted\n");
+
 	return (error);
 }
 
