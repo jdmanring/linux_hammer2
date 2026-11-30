@@ -259,6 +259,15 @@
 # snapshot takes a second beside it and fails all three; it is the
 # control, handed in as H2_WIRE_KO_B.
 #
+# H2_WIRE_FREEHOLD=1 reads the unmount that leaves nothing mounted against
+# a connection device not yet freed. The device's free runs on the module's
+# work queue and releases its DIOs there; cdevfree_hold_ms, set on B's
+# HAMMER2_LOCKDEBUG module before its unmounts, has that free sleep 15 s
+# first. B's last unmount must wait for it: the hold's end before that
+# unmount's line of counts, every count 0, no "left" line and no report. A
+# module whose unmount reads the counts without waiting prints the DIOs as
+# left and warns; it is the control, handed in as H2_WIRE_KO_B.
+#
 # H2_WIRE_SEEKTIME=1 times the seek a remote element serves: A writes a
 # 1 GiB file with every block written, seekdense.bin, and B asks SEEK_HOLE
 # at 0 on it three times, each through hammer2_seek_scanall(), whose DEFER
@@ -348,6 +357,7 @@ SNAPDEL=${H2_WIRE_SNAPDEL:-0}; ADMIT=${H2_WIRE_ADMIT:-0}; CONNWAIT=${H2_WIRE_CON
 LINKDEV=${H2_WIRE_LINKDEV:-0}
 SLOTHOLD=${H2_WIRE_SLOTHOLD:-0}
 SNAPHOLD=${H2_WIRE_SNAPHOLD:-0}
+FREEHOLD=${H2_WIRE_FREEHOLD:-0}
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -429,6 +439,7 @@ done
 [ "$TLS" = 0 ] || RAW=1
 case $SLOTHOLD in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SLOTHOLD is 1 or control" >&2; exit 2;; esac
 case $SNAPHOLD in 0|redial|unmount|refuse) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SNAPHOLD is redial, unmount or refuse" >&2; exit 2;; esac
+case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
 case $SILENCE in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1 or control" >&2; exit 2;; esac
@@ -456,6 +467,7 @@ for c in "$REKEY" "$STRIP" "$DIRENT" "$REFUSE"; do [ "$c" = 1 ] && nctl=$((nctl 
 [ "$STALE" = 0 ] || nctl=$((nctl + 1))
 [ "$SLOTHOLD" = 0 ] || nctl=$((nctl + 1))
 [ "$SNAPHOLD" = 0 ] || nctl=$((nctl + 1))
+[ "$FREEHOLD" = 0 ] || nctl=$((nctl + 1))
 [ "$RETYPE" = 0 ] || nctl=$((nctl + 1))
 [ "$SNAPROOT" = 0 ] || nctl=$((nctl + 1))
 [ -z "$CUT" ] || nctl=$((nctl + 1))
@@ -580,6 +592,7 @@ fi
 [ "$SLOTHOLD" = 1 ] && BFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$SLOTHOLD" = control ] && BFLAGS="HAMMER2_LOCKDEBUG=1 HAMMER2_NOSLOTGRACE=1"
 [ "$SNAPHOLD" = 0 ] || BFLAGS=HAMMER2_LOCKDEBUG=1
+[ "$FREEHOLD" = 0 ] || BFLAGS=HAMMER2_LOCKDEBUG=1
 # H2_WIRE_KO_A and H2_WIRE_KO_B load a prebuilt module on that side in place
 # of the build, for a scratch-build control; each is named by its sha256 in
 # the header, and a side given one builds nothing.
@@ -1544,6 +1557,13 @@ if [ "$SHOLD" != 0 ]; then
 		echo "snaphold-end-ticks $n"
 	fi
 fi
+# H2_WIRE_FREEHOLD: the connection device's queued free sleeps first, so
+# the unmount that leaves nothing mounted comes to its counts ahead of it
+FHOLD=${3:-0}
+if [ "$FHOLD" != 0 ]; then
+	echo 15000 > /sys/module/hammer2/parameters/cdevfree_hold_ms || { echo "wire: COULD-NOT-RUN: the module has no cdevfree_hold_ms" >&2; exit 2; }
+	echo "freehold-armed $(cat /sys/module/hammer2/parameters/cdevfree_hold_ms)"
+fi
 if mountpoint -q $C; then umount $C || echo "umount CL failed"; fi
 # With CL unmounted the element stays registered while ROOT holds the
 # device, so a read-write mount of CL is the mount path's own refusal; a
@@ -1578,6 +1598,22 @@ echo "snap-link-left $(klog 'snapshot .* left by the link deleted')"
 echo "snapdel-not-ours $(klog 'syncsnap: peer named .*, not this link')"
 echo "snapdel-decoy-deleted $(klog 'syncsnap: peer deleted ZZ.decoy-snap')"
 echo "snapdel-own-deleted $(klog 'syncsnap: peer deleted CL.h2sync-peer')"
+# H2_WIRE_FREEHOLD, by the log's order: the free's hold begun before the
+# last unmount's line of counts, and ended before it or not
+if [ "$FHOLD" != 0 ]; then
+	echo "freehold-holds $(klog 'hammer2: connection device free held')"
+	kl | awk '
+	    /hammer2: connection device free held/ { h = NR }
+	    /hammer2: connection device free hold ended/ { e = NR }
+	    /hammer2_kill_sb: after unmount:/ { u = NR; clean = /after unmount: 0 inode, 0 chain, 0 modified, 0 dio/ }
+	    END {
+		print "freehold-pending " (h && u > h ? 1 : 0)
+		print "freehold-unmount " (e && e < u ? "waited" : "ahead")
+		print "freehold-clean " (clean + 0)
+	    }'
+	echo "freehold-left $(kl | grep -c -E '[0-9]+ (modified )?(chain|inode|dio) left')"
+	echo "freehold-reports $(kl | grep -c -E 'BUG:|KASAN|refcount_t|WARNING')"
+fi
 # H2_WIRE_SNAPHOLD, by the log's order from the first wait on: the link's
 # end inside it, the delete's wait, and the device's free before, inside
 # or after that second wait, with the time from the wait's end to the free
@@ -1934,7 +1970,7 @@ esac && [ "$CUT" != control ] && [ "$SEQ" != control ] && [ "$CLOSEWAIT" != cont
 # they hold; down.sh acts inside the first
 [ "$SNAPHOLD" = 0 ] || { phase B hold.sh && phase A fill.sh hold; }
 [ "$SNAPHOLD" != refuse ] || { phase B refuse.sh && phase A fill.sh hold2 && phase B refuse2.sh "$(num "$(val B refuse-snaps)" 0)" "$(num "$(val B refuse-ends)" 0)"; }
-[ "$CLOSEWAIT" = control ] || phase B down.sh "$SLOTHOLD" "$SNAPHOLD"
+[ "$CLOSEWAIT" = control ] || phase B down.sh "$SLOTHOLD" "$SNAPHOLD" "$FREEHOLD"
 # B's down.sh, which vouches for its stream, does not run in that control
 [ "$CLOSEWAIT" = control ] && echo "B $($RUN "$SB" 'sh /tmp/kmsg-stream.sh --end /tmp/h2wire.klog' 2>/dev/null)" >> "$W/out"
 sleep 2
@@ -2588,6 +2624,15 @@ fi
 # its control alike: one pass waited, the link ended inside the wait, and
 # the delete waited again with the snapshot's PFS freed. The second is the
 # subject: the device freed after that wait, and at once, with no report.
+if [ "$FREEHOLD" = 1 ]; then
+	# The premise: the free's hold had begun when B's last unmount printed
+	# its counts. The subject: that unmount waited for the hold's end,
+	# and left nothing.
+	[ "$(val B freehold-armed)" = 15000 ] && [ "$(num "$(val B freehold-holds)" 0)" = 1 ] && [ "$(num "$(val B freehold-pending)" 0)" = 1 ]
+	check "device free: the connection device's free was held once, from before B's last unmount ended" $? "armed $(val B freehold-armed) ms, holds $(val B freehold-holds), begun before the last unmount's counts $(val B freehold-pending)"
+	[ "$(val B freehold-unmount)" = waited ] && [ "$(num "$(val B freehold-clean)" 0)" = 1 ] && [ "$(num "$(val B freehold-left)" 1)" = 0 ] && [ "$(num "$(val B freehold-reports)" 1)" = 0 ]
+	check "device free: B's last unmount waited for the held free and left no object" $? "the unmount $(val B freehold-unmount) the hold's end, its counts all zero $(val B freehold-clean), counts left $(val B freehold-left), reports $(val B freehold-reports)"
+fi
 if [ "$SNAPHOLD" = refuse ]; then
 	# The first is the premise: the lock was held by a mount when the pass
 	# tried it, the delete was refused, and a later pass took a snapshot.
