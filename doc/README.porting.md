@@ -592,7 +592,16 @@ needs it, and every unmount paid for it. `cluster-wire.sh` under
 its read of the slot and its look at the device while a second dial ends
 the link, and the control, a module that frees the device at once, is
 reported by KASAN. The arm holds an `fsync`; the ioctl and the pass's
-two reads follow the same rule and no run holds either. The discard after a fault, which took the PFS's first
+two reads follow the same rule and no run holds either. The delete of
+a PFS had the same fault from the other side. It was handed a
+connection device by a caller whose snapshot held it, freed that
+snapshot's PFS, and then tested the device and sent SNAPDEL on it;
+with the link ended, the PFS's chains had been the device's last
+references. `hammer2_pfs_delete_byname()` now takes its own reference
+before the free. Two callers arrive that way, the pass after a second
+dial and the unmount's cleanup, which runs after the unmount has ended
+the link, and `cluster-wire.sh` under `H2_WIRE_SNAPHOLD` drives each
+with two debug waits around the delete. The discard after a fault, which took the PFS's first
 slot alone, now takes each of its local devices, so a cluster's second
 device in error no longer keeps its dirty folios until the unmount; no
 run has a cluster on two devices with one in error. So a marked device gets
