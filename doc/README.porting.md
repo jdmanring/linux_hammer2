@@ -1107,6 +1107,15 @@ of 2026-10-25 passed every check, kmemleak's among them, with
 nonzero, at the last unmount and at unload, so every run that counts
 kernel warnings fails on a leak without a check of its own. It is the
 Linux form of the assertion: once per load, and the module goes on.
+A warning has to be right when it fires, and the read at the last
+unmount was not placed to be: it came after the mount lock was let go,
+where a mount could add to a count, and it did not wait for the
+module's work queue, where a connection device releases its DIOs, so a
+free queued by that same unmount could be read as so many DIOs left.
+The unmount now flushes the queue and reads the counts before it lets
+the lock go; nothing on the queue takes that lock.
+`cluster-wire.sh` under `H2_WIRE_FREEHOLD=1` holds the free 15 s with a
+debug wait and reads the unmount waiting for it.
 
 **`uma_zcreate(9)` cannot fail and `kmem_cache_create()` can.** Upstream
 asserts the zone pointer is non-NULL. `kmem_cache_create()` returns NULL
