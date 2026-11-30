@@ -1264,6 +1264,35 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	snprintf(tname, sizeof(tname), "%s.h2sync-tgt", pmp->pfs_names[idx]);
 
 	/*
+	 * XXX Linux: first the snapshot whose delete the last pass was
+	 * refused.  It is in memory and, for a remote source, on a connection
+	 * device the slot may no longer name, so it is found by its own
+	 * cluster id, under the lock, which keeps the device found.  Left
+	 * alone, the delete at the next pass's end would take it for that
+	 * pass's snapshot, the two having one name, and every pass after
+	 * would leave one PFS behind with its device.  Ahead of the idle
+	 * test, since the master's own copy stands until its SNAPDEL.  A lock
+	 * still held puts the pass off.
+	 */
+	if (thr->snap_left) {
+		if (!hammer2_lk_tryex(&hammer2_mntlk)) {
+			if (hammer2_debug & 0x8000)
+				kprintf("syncsnap: stale %s error %d\n", name,
+				    EAGAIN);
+			return (0);
+		}
+		hmp = hammer2_pfs_dev_byclid(&thr->snap_clid);
+		derror = hmp == NULL ? ENOENT :
+		    hammer2_pfs_delete_byname(hmp, name,
+		    HAMMER2_PFSDEL_LOCKED | HAMMER2_PFSDEL_SNAPONLY);
+		hammer2_lk_unlock(&hammer2_mntlk);
+		thr->snap_left = 0;
+		if (hammer2_debug & 0x8000)
+			kprintf("syncsnap: stale %s deleted, left by a refused "
+			    "delete, error %d\n", name, derror);
+	}
+
+	/*
 	 * The idle test.  The blockset is read as the flush left it, so a
 	 * change still dirty in memory is seen one flush later, which the
 	 * snapshot's own flush then carries; the live pass compared in-memory
@@ -1307,7 +1336,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	/*
 	 * A snapshot a crash left behind.  XXX Linux: a remote master deletes
 	 * its own stale one at the snapshot request, and here nothing of the
-	 * name is in memory to find.
+	 * name is in memory to find, a refused delete's having gone above.
 	 *
 	 * The begin and end lines bracket the snapshot form, from here to the
 	 * snapshot's delete, so its cost is read from the log's timestamps
@@ -1577,16 +1606,19 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	if (hammer2_dev_is_conn(snap_pmp->pfs_hmps[0]))
 		HAMMER2_DEBUG_HOLD(hammer2_snapdel_hold_ms, "snapshot delete");
 #endif
+	thr->snap_clid = snap_pmp->pfs_clid;	/* Linux: read while it stands */
 	derror = hammer2_pfs_delete_byname(snap_pmp->pfs_hmps[0], name,
 	    HAMMER2_PFSDEL_TRYLOCK);	/* XXX Linux: the snapshot's own device */
 	if (derror && (hammer2_debug & 0x8000))
 		kprintf("syncsnap: delete %s error %d\n", name, derror);
 	/*
-	 * A refused delete is recorded for hammer2_sync_snap_cleanup(): the
-	 * lock that refused it is an unmount's, and the unmount deletes the
-	 * snapshot under that lock once this thread is frozen.  Measured
-	 * 2026-10-18: the final unmount of a run left `CL.h2sync-src` on the
-	 * master's media, 40039 inodes counted twice.
+	 * A refused delete is recorded, with the snapshot's cluster id
+	 * above.  When the lock that refused it is an unmount's, the unmount
+	 * deletes the snapshot under that lock once this thread is frozen
+	 * (hammer2_sync_snap_cleanup()); after any other holder the next pass
+	 * does, before it takes its own.  Measured 2026-10-18: the final
+	 * unmount of a run left `CL.h2sync-src` on the master's media, 40039
+	 * inodes counted twice.
 	 */
 	thr->snap_left = derror ? m + 1 : 0;
 	if (hammer2_debug & 0x8000)
@@ -1606,7 +1638,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
  */
 static int
 hammer2_sync_snap_cleanup_one(hammer2_thread_t *thr, int m,
-    const char *suffix)
+    const char *suffix, const struct uuid *clid)
 {
 	hammer2_pfs_t *pmp = thr->pmp;
 	hammer2_dev_t *hmp;
@@ -1618,11 +1650,12 @@ hammer2_sync_snap_cleanup_one(hammer2_thread_t *thr, int m,
 	if (n < 0 || n >= (int)sizeof(name))
 		return (0);
 	/*
-	 * The snapshot's own device, found by its name: a remote source's is
-	 * the link's, which slot m no longer names once the link has ended
-	 * or been made again.
+	 * The source snapshot's own device, found by the snapshot's cluster
+	 * id: a remote source's is the link's, which slot m no longer names
+	 * once the link has ended or been made again.  The target's is the
+	 * slave's own.
 	 */
-	hmp = hammer2_pfs_dev_byname(name);
+	hmp = clid ? hammer2_pfs_dev_byclid(clid) : NULL;
 	if (hmp == NULL)
 		hmp = pmp->pfs_hmps[m];
 	if (hmp == NULL)
@@ -1643,12 +1676,12 @@ hammer2_sync_snap_cleanup(hammer2_thread_t *thr)
 		return (0);
 	if (thr->snap_left) {
 		freed |= hammer2_sync_snap_cleanup_one(thr, thr->snap_left - 1,
-		    ".h2sync-src");
+		    ".h2sync-src", &thr->snap_clid);
 		thr->snap_left = 0;
 	}
 	if (thr->tgt_left) {
 		if (hammer2_sync_snap_cleanup_one(thr, thr->clindex,
-		    ".h2sync-tgt")) {
+		    ".h2sync-tgt", NULL)) {
 			freed = 1;
 			thr->tgt_valid = 0;
 		}

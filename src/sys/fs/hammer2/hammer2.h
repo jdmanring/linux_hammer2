@@ -1188,10 +1188,16 @@ struct hammer2_thread {
 	hammer2_key_t		rescan_upto;
 	/*
 	 * XXX Linux: the source element, plus one, whose snapshot the last
-	 * pass could not delete because an unmount held hammer2_mntlk; 0 when
-	 * none.  The unmount deletes it, see hammer2_sync_snap_cleanup().
+	 * pass could not delete because hammer2_mntlk was held; 0 when none.
+	 * An unmount that held it deletes the snapshot itself, see
+	 * hammer2_sync_snap_cleanup(), and after any other holder the next
+	 * pass does.  snap_clid is that snapshot's own cluster id, by which
+	 * both find it: a remote source's is on a connection device, which
+	 * the source's slot no longer names once the link has ended or been
+	 * made again, and its name is the same for every pass.
 	 */
 	int			snap_left;
+	struct uuid		snap_clid;	/* Linux */
 	/*
 	 * XXX Linux: the idle test of hammer2_sync_pass_snap(): the master
 	 * element's root blockset and the root meta fields the PFSROOT arm
@@ -1620,7 +1626,7 @@ int hammer2_pfs_snapshot(hammer2_pfs_t *, int, const char *, int,
     hammer2_tid_t *, hammer2_pfs_t **);
 int hammer2_pfs_delete_byname(hammer2_dev_t *, const char *, int);
 hammer2_pfs_t *hammer2_pfs_find_byname(hammer2_dev_t *, const char *, int *);
-hammer2_dev_t *hammer2_pfs_dev_byname(const char *);
+hammer2_dev_t *hammer2_pfs_dev_byclid(const struct uuid *);
 
 /* hammer2_ondisk.c */
 int hammer2_open_devvp(struct super_block *, const hammer2_devvp_list_t *);

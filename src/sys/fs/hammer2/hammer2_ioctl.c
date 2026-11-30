@@ -711,19 +711,23 @@ hammer2_pfs_find_byname(hammer2_dev_t *hmp, const char *name, int *idxp)
 }
 
 /*
- * XXX Linux: the device holding a PFS of the name, any element, or NULL.
- * Under hammer2_mntlk.
+ * XXX Linux: the device holding a PFS of the cluster id, its first element,
+ * or NULL.  Under hammer2_mntlk, which also keeps a connection device
+ * found here: the PFS is on the list with its chain in that slot, and the
+ * chain counts the device.  A pass's snapshot is looked for this way and
+ * not by its name, which two slaves of one label share.
  */
 hammer2_dev_t *
-hammer2_pfs_dev_byname(const char *name)
+hammer2_pfs_dev_byclid(const struct uuid *clid)
 {
 	hammer2_pfs_t *pmp;
 	int i;
 
 	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+		if (bcmp(&pmp->pfs_clid, clid, sizeof(*clid)) != 0)
+			continue;
 		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
-			if (pmp->pfs_hmps[i] && pmp->pfs_names[i] &&
-			    strcmp(pmp->pfs_names[i], name) == 0)
+			if (pmp->pfs_hmps[i])
 				return (pmp->pfs_hmps[i]);
 		}
 	}

@@ -517,6 +517,13 @@ through: one more `__inline` and one more `return (x);`, the form of
 back to two constant returns and its file's count did not move. No
 category is new.
 
+1,702 to 1,704 when `hammer2_sync_pass_snap()` came to delete a
+snapshot an earlier pass's delete had left: the line it prints is one
+more string split across two lines, as the pass's other lines are, and
+the pass put off while the lock is held is one more `return (x);`. The
+lookup by cluster id replaced the lookup by name return for return. No
+category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
