@@ -857,7 +857,24 @@ ended that PFS's chains are the last proxies, so it takes a reference
 while the PFS still stands and drops it after the SNAPDEL;
 `H2_WIRE_SNAPHOLD` is the reading, by the pass's own delete after a
 second dial and by the unmount's delete of a snapshot the pass could
-not.
+not. A delete the lock refused to any other holder, a mount or a PFS
+create on any device, has no unmount behind it. The pass records the
+snapshot's cluster id before the delete that may free it and, ahead of
+its next idle test, deletes a recorded snapshot under a try of the
+lock, on the device `hammer2_pfs_dev_byclid()` finds it on; a lock
+still held puts the pass off. The name would not do: every pass's
+snapshot has the one name, and two slaves of one label share it.
+`H2_WIRE_SNAPHOLD=refuse` is that reading.
+
+Who may follow a slot of `pfs_hmps[]`, in one place, with `hammer2.h`
+carrying the same rule beside the predicates. A slot is written under
+`hammer2_mntlk`, and a remote element's also under the root inode's
+cluster spin. A reader holds `hammer2_mntlk`; or reads the slot and
+its device inside one RCU read section; or holds the cluster spin and
+takes a reference before letting it go; or is an ioctl reading slot 0
+of its mounted PFS, which no connection's device occupies, a remote
+element registering above the local ones and a pass's proxy snapshot
+taking no mount; or holds a chain, which counts its device.
 
 **Alternatives recorded and declined.** A `NULL` slot with a side table
 for the remote state fails at `hammer2_admin.c:641`, which never runs it,
