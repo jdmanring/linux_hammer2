@@ -28773,3 +28773,126 @@ four at `342f51c4` show no report; nothing in them places a link's end
 before that delete, and the link's own reference may stand until the
 redial. The fix, a reference taken before the drop, is the next
 increment's, with a run that can fail on it.
+
+## The PFS delete read a connection device its own free had let go, 2026-11-30
+
+The entry above left this open, read and not driven. It is driven here,
+on the unfixed module first, and fixed.
+
+`hammer2_pfs_delete_byname()` takes a device and a name. It drops the
+PFS's root chain (`hammer2_pfsdealloc()`), frees a PFS left with no
+chain, and then, when the device is a connection's, sends the master
+its `SNAPDEL`. A connection device is counted by the link and by each
+proxy chain, so once the link has ended, the chain the delete drops may
+be the last count. The delete then tested the device and passed it to
+`hammer2_remote_snapshot_del()`, whose own reference came after both
+reads. Of the delete's ten call sites three can pass a connection
+device, and two of those arrive with the link's count gone: the pass's
+delete of its source snapshot after a second dial has ended the first
+link, and the unmount's cleanup of a snapshot whose delete the pass was
+refused, which runs after the unmount has ended the link. The second
+needs no fault, only an unmount of the slave's device while a pass over
+a remote master is in its last step. Of 424 slave logs kept from
+`cluster-wire.sh` before this work, 0 hold the unmount's delete of such
+a snapshot, so no earlier run stood on either route.
+
+The driver is two debug waits, `snapdel_hold_ms` (`b2c87e3f`): one in
+`hammer2_sync_pass_snap()` before the pass deletes a remote source's
+snapshot, one inside the delete once the PFS is freed. `cluster-wire.sh`
+under `H2_WIRE_SNAPHOLD=redial` or `=unmount` (`2c5a846b`) sets both to
+4000 ms and has the slave dial again or unmount its device inside the
+first. Two checks read it. The premise: the link's end falls inside the
+first wait and the delete reaches its second, without which nothing was
+driven. The subject: the connection device's freed line comes after the
+second wait's end and within a second of it, with no report in the log;
+a free before that end is a device the delete did not hold, and a later
+one a device something else held. The fix (`3c715404`) reads whether
+the device is a connection's once, before the drop, and takes a
+reference there that it drops after the `SNAPDEL`. The control is the
+slave's module built at `b2c87e3f`, the waits without the reference,
+handed to the same harness as `H2_WIRE_KO_B`.
+
+Two trials came before the harness was committed and are kept as what
+they were, readings of an uncommitted script whose sha256 each log
+prints (`trial1.log` on `h2kasan-7.3tls`, `trial2.log` on
+`h2debug-7.3tls`, both under `p7-notes/crash-instrument/inc15/`, as is
+every file named below). They found three faults in the script itself,
+none in the subject: the master's third set of files was left out of
+two of the script's own counts, each failing one check, and a guest
+that hung after a report ended a run as could-not-read. The numbers below
+are the committed harness's, from `final.sh`, whose header states each
+expected reading before the run, and `final.log`, at `3202b173`; `src/`
+there is `3c715404`'s.
+
+| reading at `3202b173` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| control, `H2_WIRE_SNAPHOLD=unmount` | exit 1, 2 of 46 failed: device freed before the second wait; `refcount_t: addition on 0` | exit 1, 3 of 46 failed: freed inside the second wait; `BUG: KASAN: slab-use-after-free in hammer2_remote_snapshot_del` |
+| control, `=redial` | exit 1 by the early end: `BUG: kernel NULL pointer dereference` | exit 1 by the early end: the same KASAN line |
+| tip, `=unmount` | 46 checks, 0 failed; freed 4380 us after the wait; the unmount's delete returned 0 once | 46 checks, 0 failed; 21042 us; returned 0 once |
+| tip, `=redial` | 45 checks, 0 failed; freed 3820 us after | 45 checks, 0 failed; 21361 us |
+| `H2_WIRE_PASS=1` | 44 checks, 0 failed | 44 checks, 0 failed |
+| `H2_WIRE_CUT=disconnect H2_WIRE_CUT_AT=155` | 45 checks, 0 failed | 45 checks, 0 failed |
+| `cluster-sync.sh` | 60 checks, 0 failed | not run |
+| `pfs-domains.sh` | 0 failures | not run |
+| `test-fixtures.sh` | 0 failures | 0 failures |
+| `test-enospc.sh` | 0 failures | 0 failures |
+
+Every premise check passed, the controls' included: the pass's delete
+was refused the lock once on each unmount run, each wait printed once,
+and the link's end fell inside the first. The controls' slave logs give
+the order the subject check reads. On the debug kernel the freed line
+precedes the second wait's first line by 1.3 ms on the unmount route
+and 0.5 ms on the redial route; on the KASAN kernel it falls 15 ms and
+13 ms inside that wait, and the KASAN report follows the wait's end by
+24 us and 22 us (`wire-run-20261130-012347-b.klog`, `-012716-`,
+`-020914-` and `-021353-` under `fixtures/`). The KASAN unmount control's third failing check is the
+fault's own: the unmount took a general protection fault in a mutex
+after the report, never printed its delete's line, and left the module
+loaded. Both redial controls ended early because the slave stopped
+answering; the KASAN one took 1442 s to do so. The early end reads the
+log copied from the guest and exits 1 only on a fault's report found
+there; with no such report copied it is could-not-read as before, and
+no run here drove that half.
+
+`H2_WIRE_PASS=1` and the cut set no wait and read that the delete's
+reference changes nothing on a link left up or cut mid-pass;
+`cluster-sync.sh` is the local pass, whose deletes take the branch that
+is not a connection's. Instruments at `3202b173`: `make W=1` 24 objects,
+0 warnings, and 24 with 0 under `HAMMER2_LOCKDEBUG=1`
+(`host-w1-lockdebug-3202b173.out`); the analyzer's 16 candidates and smatch's
+59, the same sets as at `ad3ed39a` with line numbers set aside
+(`host-instrument-sets-3202b173.out`); compile database 24 entries; the
+checkpatch gate 0 at 1,702. QEMU cores stayed 0 and both guests were
+returned to `h2debug-7.3tls` and shut off.
+
+The same series changes the workflow's fetch of `checkpatch.pl`
+(`f3ba8c35`). The run on `b6bea406` had saved a failed fetch's body as
+the checker on its first attempt, and the gate refused it by sha256 as
+could-not-run under a diff of 60 rows against nothing
+(`host-ci-46374230369-attempt1-checkpatch.out`); of the twelve runs on
+`main` ending with that one, it is the only one whose gate did not read
+the deviation set unchanged (`host-ci-runs.out`). The fetch now fails on
+an error status, retries, and removes the file when it fails for good.
+Driven against a closed local port it leaves no file and the gate exits
+2 on its no-checker line (`host-ci-fetch-drive-3202b173.out`). No CI run
+has taken the new step yet; the first is the push's.
+
+An independent review of the six commits, briefed without their
+conclusions, returned FIX-FIRST (`review-inc15-round1-code.md`,
+dispositions beside it). Its first finding, that the unmount's cleanup
+takes the new reference at a count of zero, does not hold: the link's
+end leaves a pass's snapshot of a remote source its root chain, that
+chain counts the device, and the log the finding cites is the control's.
+One sentence of `doc/README.testing.md` said more than the early end
+does and is narrowed in this commit. Nothing in `src/` or the harness
+changed after the batch.
+
+Left open, read from the code and not driven, named in
+`doc/STATUS_SNAPSHOT.md`: when the lock refuses the pass's delete of a
+remote source's snapshot and the holder is not an unmount, the next
+pass looks for a stale source only on a local device, takes and deletes
+a fresh snapshot, and clears the mark the unmount's cleanup reads. The
+refused snapshot's PFS and the device of a link since ended then stay
+in memory with nothing left to free them. It is the next increment's,
+with a lock holder aimed at the first wait's end and a count of freed
+connection devices at the unmount.
