@@ -1572,6 +1572,11 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * pass's flush has run; the snapshot can go.  One the lock refuses
 	 * is the next pass's stale one.
 	 */
+#if defined(HAMMER2_LOCKDEBUG)
+	/* Linux: see hammer2_snapdel_hold_ms; the snapshot's chain holds the device */
+	if (hammer2_dev_is_conn(snap_pmp->pfs_hmps[0]))
+		HAMMER2_DEBUG_HOLD(hammer2_snapdel_hold_ms, "snapshot delete");
+#endif
 	derror = hammer2_pfs_delete_byname(snap_pmp->pfs_hmps[0], name,
 	    HAMMER2_PFSDEL_TRYLOCK);	/* XXX Linux: the snapshot's own device */
 	if (derror && (hammer2_debug & 0x8000))
