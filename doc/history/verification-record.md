@@ -28787,10 +28787,12 @@ proxy chain, so once the link has ended, the chain the delete drops may
 be the last count. The delete then tested the device and passed it to
 `hammer2_remote_snapshot_del()`, whose own reference came after both
 reads. Of the delete's ten call sites three can pass a connection
-device, and two of those arrive with the link's count gone: the pass's
-delete of its source snapshot after a second dial has ended the first
-link, and the unmount's cleanup of a snapshot whose delete the pass was
-refused, which runs after the unmount has ended the link. The second
+device, all in `hammer2_synchro.c`: the pass's delete of a source
+snapshot whose target it could not take, the pass's delete at its end,
+and the unmount's cleanup. The last two arrive with the link's count
+gone: the pass's delete after a second dial has ended the first link,
+and the cleanup of a snapshot whose delete the pass was refused, which
+runs after the unmount has ended the link. The second
 needs no fault, only an unmount of the slave's device while a pass over
 a remote master is in its last step. Of 424 slave logs kept from
 `cluster-wire.sh` before this work, 0 hold the unmount's delete of such
@@ -28837,9 +28839,14 @@ there is `3c715404`'s.
 | `test-fixtures.sh` | 0 failures | 0 failures |
 | `test-enospc.sh` | 0 failures | 0 failures |
 
-Every premise check passed, the controls' included: the pass's delete
-was refused the lock once on each unmount run, each wait printed once,
-and the link's end fell inside the first. The controls' slave logs give
+The premise check passed on the six runs that reached it, the two
+unmount controls among them: the pass's delete was refused the lock once
+on each unmount run, each wait printed once, and the link's end fell
+inside the first. The two redial controls ended early, before any check
+was read, so their premise is read from the slave's log and not by the
+script: the link's end 0.13 s and 0.32 s into the first wait, and the
+second wait begun (`wire-run-20261130-012716-b.klog:3141-3174`,
+`-021353-b.klog:3141-3168`). The controls' slave logs give
 the order the subject check reads. On the debug kernel the freed line
 precedes the second wait's first line by 1.3 ms on the unmount route
 and 0.5 ms on the redial route; on the KASAN kernel it falls 15 ms and
@@ -28860,8 +28867,10 @@ reference changes nothing on a link left up or cut mid-pass;
 is not a connection's. Instruments at `3202b173`: `make W=1` 24 objects,
 0 warnings, and 24 with 0 under `HAMMER2_LOCKDEBUG=1`
 (`host-w1-lockdebug-3202b173.out`); the analyzer's 16 candidates and smatch's
-59, the same sets as at `ad3ed39a` with line numbers set aside
-(`host-instrument-sets-3202b173.out`); compile database 24 entries; the
+59, the same sets as at `ad3ed39a` once each line number, and each
+line number a message quotes, is replaced by a constant
+(`host-instrument-sets.sh` and its output
+`host-instrument-sets-3202b173.out`, 0 rows differing of 16 and of 59); compile database 24 entries; the
 checkpatch gate 0 at 1,702. QEMU cores stayed 0 and both guests were
 returned to `h2debug-7.3tls` and shut off.
 
@@ -28884,8 +28893,13 @@ takes the new reference at a count of zero, does not hold: the link's
 end leaves a pass's snapshot of a remote source its root chain, that
 chain counts the device, and the log the finding cites is the control's.
 One sentence of `doc/README.testing.md` said more than the early end
-does and is narrowed in this commit. Nothing in `src/` or the harness
-changed after the batch.
+does and is narrowed with this entry. A second review, of this entry
+against the kept files (`review-inc15-round2-evidence.md`, dispositions
+beside it), found two things, both corrected above: the entry had said
+every premise check passed, the controls' included, when the two redial
+controls ended before any check was read, and the file cited for the
+instruments' unchanged sets did not say how it compared them. Nothing
+in `src/` or the harness changed after the batch.
 
 Left open, read from the code and not driven, named in
 `doc/STATUS_SNAPSHOT.md`: when the lock refuses the pass's delete of a
