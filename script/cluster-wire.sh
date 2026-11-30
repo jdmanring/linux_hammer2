@@ -621,18 +621,28 @@ for g in a b $({ [ "$LINKDEV" = 1 ] || [ "$SNAPHOLD" = refuse ]; } && echo k); d
 	truncate -s 2G "$img" && "$NEWFS" -L "$labels" "$img" >/dev/null 2>&1 || {
 		echo "wire: COULD-NOT-RUN: newfs_hammer2 failed on $img" >&2; exit 2; }
 done
-attach() {	# attach <domain> <image> [target]: a guest that is off starts after vdb
+# The guest names its disks in the order it finds them, which is the order
+# they were attached in and not the target written here: with the second
+# volume attached first it was B's /dev/vdb, the pass wrote it, and the
+# host then read an untouched wire-b.img. So the guest's own volume goes
+# first, each disk carries its image's name as its serial, and setup.sh
+# refuses a /dev/vdb with another's.
+attach() {	# attach <domain> <image> [target [more]]: a guest that is off starts after its last disk
 	state=$($VIRSH domstate "$1" 2>/dev/null)
 	if [ "$state" = running ]; then how=--live; else how=--config; fi
-	err=$($VIRSH attach-disk "$1" "$2" "${3:-vdb}" --targetbus virtio $how 2>&1) || {
+	err=$($VIRSH attach-disk "$1" "$2" "${3:-vdb}" --targetbus virtio --serial "h2$(basename "$2" .img | tr -d -)" $how 2>&1) || {
 		echo "wire: COULD-NOT-RUN: could not attach $2 to $1: $err" >&2; exit 2; }
-	if [ "$state" != running ] && [ "${3:-vdb}" = vdb ]; then
+	if [ "$state" != running ] && [ -z "${4:-}" ]; then
 		$VIRSH start "$1" >/dev/null 2>&1 || { echo "wire: COULD-NOT-RUN: $1 did not start" >&2; exit 2; }
 	fi
 }
 attach "$GA" "$FIXDIR/wire-a.img"
-{ [ "$LINKDEV" = 1 ] || [ "$SNAPHOLD" = refuse ]; } && attach "$GB" "$FIXDIR/wire-k.img" vdc
-attach "$GB" "$FIXDIR/wire-b.img"
+if [ "$LINKDEV" = 1 ] || [ "$SNAPHOLD" = refuse ]; then
+	attach "$GB" "$FIXDIR/wire-b.img" vdb more
+	attach "$GB" "$FIXDIR/wire-k.img" vdc
+else
+	attach "$GB" "$FIXDIR/wire-b.img"
+fi
 wait_ssh() {	# wait_ssh <domain> <ssh>
 	n=0
 	until $SSH "$2" true 2>/dev/null; do
@@ -750,6 +760,8 @@ dbg=256; { [ "$1" = slave ] && [ "$SNAP" = 1 ]; } || [ -n "${4:-}" ] && dbg=$((2
 echo $dbg > /sys/module/hammer2/parameters/debug 2>/dev/null
 echo "sync-snapshot $(cat /sys/module/hammer2/parameters/sync_snapshot 2>/dev/null)"
 mkdir -p $R $C /tmp/h2keys
+ser=h2wire$([ "$1" = master ] && echo a || echo b)
+[ "$(cat /sys/block/vdb/serial 2>/dev/null)" = $ser ] || { echo "wire: COULD-NOT-RUN: /dev/vdb is not this guest's volume, its serial $(cat /sys/block/vdb/serial 2>/dev/null) and not $ser" >&2; exit 2; }
 mount -t hammer2 /dev/vdb@ROOT $R || { echo "mount failed"; exit 1; }
 if [ "$1" = master ]; then
 	hammer2 -s $R pfs-create CL >/dev/null 2>&1 || { echo "pfs-create failed"; exit 1; }
@@ -1790,6 +1802,7 @@ phase() {	# phase <A|B> <script> [args]: run it on that guest, keep its output
 val() {	# val <A|B> <name>
 	sed -n "s/^$1 $2 //p" "$W/out" | head -1
 }
+num() { case "$1" in ''|*[!0-9-]*) echo "$2";; *) echo "$1";; esac; }
 nval() {	# nval <A|B> <name>: how many lines carry it, with or without a value
 	grep -c -E "^$1 $2( |$)" "$W/out"
 }
@@ -1977,7 +1990,6 @@ check() {	# check <name> <0 ok / 1 fail> <reading>
 	checks=$((checks + 1))
 	if [ "$2" = 0 ]; then echo "  ok    $1: $3"; else echo "  FAIL  $1: $3"; fail=$((fail + 1)); fi
 }
-num() { case "$1" in ''|*[!0-9-]*) echo "$2";; *) echo "$1";; esac; }
 # inpass <trace>: a protocol cell's fault fell inside the pass: no verdict
 # before B's first HM2 line, which its check prints at the frame's receipt,
 # or with no such line the relay's next call opening within 1 s of the
