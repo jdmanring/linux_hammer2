@@ -245,6 +245,20 @@
 # H2_WIRE_KO_B, on a KASAN kernel: the device is freed inside the second
 # wait and the delete's next look at it is reported.
 #
+# H2_WIRE_SNAPHOLD=refuse reads what becomes of a snapshot of a remote
+# source whose delete the lock refused to a holder that is no unmount. A
+# second volume is attached to B as vdc. Inside the pass's wait B mounts
+# it with pfsalloc_hold_ms set, which holds hammer2_mntlk in
+# hammer2_pfsalloc() past the wait's end, so the pass's try at the lock
+# is refused and its snapshot's PFS stays in memory with the link up.
+# Both waits are then disarmed and A writes a fourth set. The pass that
+# copies it must delete the left snapshot first, by its stale line, and
+# at the end B's one connection device must be freed once and the module
+# must report no object left at its last unmount, which it prints as a
+# count and a kernel warning. A module that does not look for the left
+# snapshot takes a second beside it and fails all three; it is the
+# control, handed in as H2_WIRE_KO_B.
+#
 # H2_WIRE_SEEKTIME=1 times the seek a remote element serves: A writes a
 # 1 GiB file with every block written, seekdense.bin, and B asks SEEK_HOLE
 # at 0 on it three times, each through hammer2_seek_scanall(), whose DEFER
@@ -414,7 +428,7 @@ done
 [ "$TLSWRONG" = 0 ] || [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_TLS_WRONG rides H2_WIRE_TLS=1" >&2; exit 2; }
 [ "$TLS" = 0 ] || RAW=1
 case $SLOTHOLD in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SLOTHOLD is 1 or control" >&2; exit 2;; esac
-case $SNAPHOLD in 0|redial|unmount) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SNAPHOLD is redial or unmount" >&2; exit 2;; esac
+case $SNAPHOLD in 0|redial|unmount|refuse) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SNAPHOLD is redial, unmount or refuse" >&2; exit 2;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
 case $SILENCE in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1 or control" >&2; exit 2;; esac
@@ -600,7 +614,7 @@ cc -std=c11 -O1 -o "$W/h2loop" test/h2loop.c 2>"$W/cc.err" || {
 guest_off "$GA" "$SA"
 guest_off "$GB" "$SB"
 GUESTS_SET=1
-for g in a b $([ "$LINKDEV" = 1 ] && echo k); do
+for g in a b $({ [ "$LINKDEV" = 1 ] || [ "$SNAPHOLD" = refuse ]; } && echo k); do
 	img=$FIXDIR/wire-$g.img
 	rm -f "$img"
 	labels=ROOT; [ "$g" = a ] && [ "$SRCGATE" != 0 ] && labels=ROOT,ZZ.h2sync-src,ZZ.h2sync-peer
@@ -617,7 +631,7 @@ attach() {	# attach <domain> <image> [target]: a guest that is off starts after 
 	fi
 }
 attach "$GA" "$FIXDIR/wire-a.img"
-[ "$LINKDEV" = 1 ] && attach "$GB" "$FIXDIR/wire-k.img" vdc
+{ [ "$LINKDEV" = 1 ] || [ "$SNAPHOLD" = refuse ]; } && attach "$GB" "$FIXDIR/wire-k.img" vdc
 attach "$GB" "$FIXDIR/wire-b.img"
 wait_ssh() {	# wait_ssh <domain> <ssh>
 	n=0
@@ -814,6 +828,14 @@ if [ "${1:-}" = hold ]; then
 	i=0; while [ $i -lt 5 ]; do head -c 4096 /dev/urandom > $C/hold/h$i; i=$((i + 1)); done
 	sync
 	echo "hold-files $(find $C/hold -type f | grep -c .)"
+	exit 0
+fi
+if [ "${1:-}" = hold2 ]; then
+	# a fourth set, for the pass after the one whose delete was refused
+	mkdir -p $C/hold2
+	i=0; while [ $i -lt 5 ]; do head -c 4096 /dev/urandom > $C/hold2/g$i; i=$((i + 1)); done
+	sync
+	echo "hold2-files $(find $C/hold2 -type f | grep -c .)"
 	exit 0
 fi
 if [ "${1:-}" = more ]; then
@@ -1016,6 +1038,40 @@ umount $C || { echo "snaphold unmount failed"; exit 1; }
 H=/sys/module/hammer2/parameters/snapdel_hold_ms
 echo 4000 > $H || { echo "wire: COULD-NOT-RUN: the module has no snapdel_hold_ms" >&2; exit 2; }
 echo "snaphold-armed $(cat $H)"
+GUEST
+cat > "$W/refuse.sh" <<'GUEST'
+# refuse: inside the pass's wait before its delete, a second volume is
+# mounted with pfsalloc_hold_ms set, which holds hammer2_mntlk in
+# hammer2_pfsalloc() past the wait's end, so the delete's try at the lock
+# is refused by a holder that is no unmount; then no wait stays armed
+P=/sys/module/hammer2/parameters
+n=0; until [ "$(klog 'hammer2: snapshot delete held')" -ge 1 ] || [ $n -ge 600 ]; do sleep 0.2; n=$((n + 1)); done
+echo "refuse-wait-ticks $n"
+e0=$(klog 'syncsnap: end clindex')
+mkdir -p /mnt/h2k
+echo 6000 > $P/pfsalloc_hold_ms || { echo "wire: COULD-NOT-RUN: the module has no pfsalloc_hold_ms" >&2; exit 2; }
+mount -t hammer2 -o ro /dev/vdc@ROOT /mnt/h2k > /tmp/h2wire.refuse 2>&1 &
+mp=$!
+n=0; until [ "$(klog 'hammer2: pfsalloc held')" -ge 1 ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+echo 0 > $P/pfsalloc_hold_ms; echo 0 > $P/snapdel_hold_ms
+wait $mp; echo "refuse-mount-rc $?"
+umount /mnt/h2k || echo "refuse umount failed"
+n=0; until [ "$(klog 'syncsnap: end clindex')" -gt "$e0" ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n + 1)); done
+echo "refuse-held $(klog 'hammer2: pfsalloc held')"
+echo "refuse-refused $(klog 'syncsnap: delete CL.h2sync-src error 11')"
+echo "refuse-ends $(klog 'syncsnap: end clindex')"
+echo "refuse-snaps $(klog 'syncsnap: remote snapshot')"
+GUEST
+cat > "$W/refuse2.sh" <<'GUEST'
+# refuse2 <snapshots> <ends>, the counts at the refusal: the pass that
+# copies A's fourth set, from its snapshot to its end, and then the
+# passes after it until none ends for six seconds, past the cadence
+n=0; until [ "$(klog 'syncsnap: remote snapshot')" -gt "$1" ] || [ $n -ge 300 ]; do sleep 0.2; n=$((n + 1)); done
+echo "refuse-next-ticks $n"
+n=0; until [ "$(klog 'syncsnap: end clindex')" -gt "$2" ] || [ $n -ge 300 ]; do sleep 0.2; n=$((n + 1)); done
+n=0; e=$(klog 'syncsnap: end clindex'); until sleep 6; f=$(klog 'syncsnap: end clindex'); [ "$f" = "$e" ] || [ $n -ge 10 ]; do e=$f; n=$((n + 1)); done
+echo "refuse-next-snaps $(klog 'syncsnap: remote snapshot')"
+echo "refuse-next-ends $(klog 'syncsnap: end clindex')"
 GUEST
 cat > "$W/redial.sh" <<'GUEST'
 # redial: A dials again by the row already on its ROOT, once the link B's
@@ -1528,6 +1584,9 @@ if [ "$SHOLD" != 0 ]; then
 	echo "snaphold-refused $(klog 'syncsnap: delete CL.h2sync-src error 11')"
 	echo "snaphold-unmount-deleted $(klog 'syncsnap: unmount deleted CL.h2sync-src error 0')"
 	echo "snaphold-reports $(kl | grep -c -E 'BUG:|KASAN|refcount_t|WARNING')"
+	echo "refuse-stale-deleted $(klog 'syncsnap: stale CL.h2sync-src deleted, left by a refused delete, error 0')"
+	echo "refuse-cdev-freed $(klog 'H2 CDEV freed')"
+	echo "refuse-left $(kl | grep -c -E '[0-9]+ (modified )?(chain|inode|dio) left')"
 	echo "snaphold-report-in-delete $(kl | awk '/BUG:|refcount_t:/ { r = 1 } r && /hammer2_pfs_delete_byname/ { n++; r = 0 } /Allocated by task|Freed by task|The buggy address|=====|end trace/ { r = 0 } END { print n + 0 }')"
 fi
 # blocks read through a page-cache folio larger than the block, which
@@ -1710,7 +1769,7 @@ down)
 esac
 GUEST
 to_scripts() {	# to_scripts <ssh>
-	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
+	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/refuse.sh" "$W/refuse2.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
 		echo "wire: COULD-NOT-RUN: copy to $1 failed" >&2; exit 2; }
 }
 to_scripts "$SA"
@@ -1861,6 +1920,7 @@ esac && [ "$CUT" != control ] && [ "$SEQ" != control ] && [ "$CLOSEWAIT" != cont
 # H2_WIRE_SNAPHOLD: the waits armed on B, then A's third set for the pass
 # they hold; down.sh acts inside the first
 [ "$SNAPHOLD" = 0 ] || { phase B hold.sh && phase A fill.sh hold; }
+[ "$SNAPHOLD" != refuse ] || { phase B refuse.sh && phase A fill.sh hold2 && phase B refuse2.sh "$(num "$(val B refuse-snaps)" 0)" "$(num "$(val B refuse-ends)" 0)"; }
 [ "$CLOSEWAIT" = control ] || phase B down.sh "$SLOTHOLD" "$SNAPHOLD"
 # B's down.sh, which vouches for its stream, does not run in that control
 [ "$CLOSEWAIT" = control ] && echo "B $($RUN "$SB" 'sh /tmp/kmsg-stream.sh --end /tmp/h2wire.klog' 2>/dev/null)" >> "$W/out"
@@ -1990,7 +2050,7 @@ sums() { sed -n "s/^$1 $2 //p" "$W/out" | sort; }
 nfa=$(( $(num "$(val A files)" 0) + $(num "$(val A more-files)" 0) ))	# the pass mode's second set, read after it
 # and the snapshot hold's third, written after B's listing and so counted
 # on the media alone
-nfh=$(( nfa + $(num "$(val A hold-files)" 0) ))
+nfh=$(( nfa + $(num "$(val A hold-files)" 0) + $(num "$(val A hold2-files)" 0) ))
 [ "$(num "$(val B lone-mount-rc)" 0)" != 0 ]; check "remote: B's SLAVE CL alone does not mount, having no master" $? "rc $(val B lone-mount-rc)"
 [ "$(num "$(val B log-registered)" 0)" = 1 ] && [ "$(num "$(val B log-nmasters)" 0)" = 1 ]; check "remote: B registers A's CL root as clindex 1, one master" $? "registered $(val B log-registered), pfs_nmasters $(val B log-nmasters)"
 # Lost ends the link at the first rewritten close, and the window control
@@ -2060,7 +2120,7 @@ if [ "$PASS" = 1 ] && [ "$SNAPROUTE" = 0 ] && [ -z "$CUT" ]; then
 	sa=$("$HAMMER2" -v show "$FIXDIR/wire-a.img" 2>/dev/null | grep -c 'filename "CL.h2sync-peer"'); sb=$("$HAMMER2" -v show "$FIXDIR/wire-b.img" 2>/dev/null | grep -c 'filename "CL.h2sync-tgt"')
 	# under H2_WIRE_SNAPHOLD the held pass's link ends before its delete can
 	# ask, so that one snapshot is A's to delete at the link's end
-	[ "$sa" = 0 ] && [ "$sb" = 0 ] && [ "$(num "$(val A snap-link-left)" 9)" = "$([ "$SNAPHOLD" = 0 ] && echo 0 || echo 1)" ]; check "pass: neither image holds a snapshot of the pass at the end" $? "CL.h2sync-peer on A $sa, CL.h2sync-tgt on B $sb, left by the link $(val A snap-link-left)"
+	[ "$sa" = 0 ] && [ "$sb" = 0 ] && [ "$(num "$(val A snap-link-left)" 9)" = "$({ [ "$SNAPHOLD" = 0 ] || [ "$SNAPHOLD" = refuse ]; } && echo 0 || echo 1)" ]; check "pass: neither image holds a snapshot of the pass at the end" $? "CL.h2sync-peer on A $sa, CL.h2sync-tgt on B $sb, left by the link $(val A snap-link-left)"
 elif [ "$POWER" = 1 ]; then
 	# Where the power cut fell: past the first snapshot the pass read, with
 	# no verdict before it, and B's inode updates above the count at the
@@ -2516,7 +2576,16 @@ fi
 # its control alike: one pass waited, the link ended inside the wait, and
 # the delete waited again with the snapshot's PFS freed. The second is the
 # subject: the device freed after that wait, and at once, with no report.
-if [ "$SNAPHOLD" != 0 ]; then
+if [ "$SNAPHOLD" = refuse ]; then
+	# The first is the premise: the lock was held by a mount when the pass
+	# tried it, the delete was refused, and a later pass took a snapshot.
+	# The second is the subject: that pass deleted the left snapshot first,
+	# the one connection device was freed, and the module left nothing.
+	[ "$(val B snaphold-armed)" = 4000 ] && [ "$(num "$(val B refuse-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B refuse-held)" 0)" -ge 1 ] && [ "$(num "$(val B refuse-refused)" 0)" -ge 1 ] && [ "$(num "$(val B refuse-next-snaps)" 0)" -gt "$(num "$(val B refuse-snaps)" 0)" ]
+	check "snapshot refused: a mount held the lock at the pass's delete, which was refused, and a later pass ran" $? "mount rc $(val B refuse-mount-rc), holds $(val B refuse-held), refused $(val B refuse-refused), snapshots $(val B refuse-snaps) then $(val B refuse-next-snaps), ends $(val B refuse-ends) then $(val B refuse-next-ends)"
+	[ "$(num "$(val B refuse-stale-deleted)" 0)" -ge 1 ] && [ "$(num "$(val B refuse-cdev-freed)" 0)" = 1 ] && [ "$(num "$(val B refuse-left)" 1)" = 0 ] && [ "$(num "$(val B snaphold-reports)" 1)" = 0 ]
+	check "snapshot refused: the next pass deleted the left snapshot, and the device and every object were freed" $? "stale deletes $(val B refuse-stale-deleted), connection devices freed $(val B refuse-cdev-freed), counts left at the last unmount $(val B refuse-left), reports $(val B snaphold-reports)"
+elif [ "$SNAPHOLD" != 0 ]; then
 	if [ "$SNAPHOLD" = redial ]; then
 		how="dial rc $(val B snaphold-dial-rc)"
 		[ "$(num "$(val B snaphold-dial-rc)" 1)" = 0 ]
