@@ -1173,6 +1173,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 {
 	hammer2_pfs_t *pmp = thr->pmp;
 	hammer2_pfs_t *snap_pmp = NULL;
+	hammer2_dev_t *hmp;
 	hammer2_xop_ipcluster_t *xop2;
 	hammer2_chain_t *focus;
 	hammer2_chain_t *chain;
@@ -1324,8 +1325,10 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		kprintf("lever2: pass clindex %d verified before %d prevcut %016llx\n",
 		    idx, thr->dbg_nverified, (unsigned long long)thr->snap_cut);
 #endif
-	error = hammer2_pfs_slot_is_conn(pmp, m) ? ENOENT :
-	    hammer2_pfs_delete_byname(pmp->pfs_hmps[m], name,
+	/* One read of the slot: a local source's device, or nothing. */
+	hmp = hammer2_pfs_bdev(pmp, m);
+	error = hmp == NULL ? ENOENT :
+	    hammer2_pfs_delete_byname(hmp, name,
 	    HAMMER2_PFSDEL_TRYLOCK | HAMMER2_PFSDEL_SNAPONLY);
 	if (error == 0) {
 		if (hammer2_debug & 0x8000)

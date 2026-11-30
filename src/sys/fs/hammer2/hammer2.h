@@ -1809,7 +1809,10 @@ void hammer2_xop_seek(hammer2_xop_t *, void *, int);	/* Linux */
  * slot holds the same way, hammer2_pfs_slot_is_conn(), where it does
  * not hold hammer2_mntlk, under which a slot is detached before its
  * device can go.  The remote element's own code takes the root
- * inode's cluster_spin and a reference instead.
+ * inode's cluster_spin and a reference instead.  An ioctl reads slot 0
+ * of its mounted PFS as upstream's does: a connection's device is in
+ * slot 0 only of a pass's source snapshot, which is not mounted
+ * (hammer2_get_tree()).
  *
  * DEFER(a write on a PFS with a remote element): hammer2_vfs_enospace()
  * looks into each slot's device as upstream's does, with no read

@@ -582,7 +582,10 @@ freed a grace period after its last reference
 (`kvfree_rcu_mightsleep()`). The synchronization pass looked into its
 source's slot the same unguarded way at two places where it does not
 hold `hammer2_mntlk`, under which a slot is detached before its device
-can go, and asks through `hammer2_pfs_slot_is_conn()` now. A grace period added
+can go. It asks through `hammer2_pfs_slot_is_conn()` at the blockset
+copy, and its stale delete takes the device from one read of the slot
+through `hammer2_pfs_bdev()`, where a first fix had tested one read and
+passed on a second. A grace period added
 before a local device's free at first is taken out again: no reader
 needs it, and every unmount paid for it. `cluster-wire.sh` under
 `H2_WIRE_SLOTHOLD=1` is the reading: a debug knob holds an `fsync` between
