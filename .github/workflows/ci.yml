@@ -37,8 +37,15 @@ jobs:
           # the checker by content rather than by what anyone says it is.
           # v7.3 because the checker should be the one shipping with the
           # kernel this tree compiles against, which is also its floor.
-          curl -sSLo /tmp/checkpatch.pl \
-            https://raw.githubusercontent.com/torvalds/linux/v7.3/scripts/checkpatch.pl
+          #
+          # A failed fetch is retried, and one that fails for good leaves
+          # no file, so the gate reports the checker missing. Without
+          # --fail the error's body was saved as the checker, which the
+          # gate refused by its sha256 under a message about a deviation
+          # set that had moved.
+          curl -fsSL --retry 5 --retry-all-errors -o /tmp/checkpatch.pl \
+            https://raw.githubusercontent.com/torvalds/linux/v7.3/scripts/checkpatch.pl ||
+            { rm -f /tmp/checkpatch.pl; echo "::warning::checkpatch.pl was not fetched"; }
           echo "CHECKPATCH=/tmp/checkpatch.pl" >> "$GITHUB_ENV"
 
       # The provenance gate re-runs every "identical" row through cmp when
