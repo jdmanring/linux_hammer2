@@ -1188,6 +1188,8 @@ hammer2_remote_dev_free(struct work_struct *work)
 	struct hammer2_rhandle *h;
 	unsigned long id;
 
+	/* Linux: see hammer2_cdevfree_hold_ms */
+	HAMMER2_DEBUG_HOLD(hammer2_cdevfree_hold_ms, "connection device free");
 	hammer2_mtx_ex(&cdev->iohash_lock);
 	hammer2_io_hash_cleanup_all(cdev);
 	hammer2_mtx_unlock(&cdev->iohash_lock);
