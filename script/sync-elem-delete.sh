@@ -12,7 +12,8 @@
 # device's teardown. The fix freezes the thread and runs the cleanup that
 # hammer2_pfsfree_scan() runs, under the ioctl's lock, before the stop.
 #
-# Two volumes on one guest: a MASTER CL on vdb with NFILES files written,
+# Two volumes on one guest, found by serial and named vdb and vdc
+# below by their roles: a MASTER CL on vdb with NFILES files written,
 # CL unmounted so its PFS has no mount, then a SLAVE CL on vdc, whose
 # creation starts the thread; its first pass copies every file from a
 # snapshot of the master. Once that snapshot is listed the slave element
@@ -69,31 +70,32 @@ kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
 # One lockdep report turns lockdep off until the next boot.
 dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
 [ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; down; exit 2; }
-# Each disk carries its image's name as its serial, and the guest refuses
-# a /dev/vdb or /dev/vdc that is another.
+# Each disk carries its image's name as its serial, and the guest finds
+# each volume by it: a guest slow to probe (the KASAN build) can name the
+# second hot-added disk vdb.
 virsh attach-disk $GUEST "$IA" vdb --targetbus virtio --serial h2elemdela >/dev/null 2>&1 &&
     virsh attach-disk $GUEST "$IB" vdc --targetbus virtio --serial h2elemdelb >/dev/null 2>&1 ||
     { echo "COULD-NOT-RUN: attach"; down; exit 2; }
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 echo "sync-elem-delete: module $(sha256sum "$KO" | cut -c1-16) on $kr, $NFILES files"
 timeout 900 $SSH "$GUEST_SSH" "NFILES=$NFILES sh" <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
-for d in vdb:h2elemdela vdc:h2elemdelb; do
-	s=$(cat /sys/block/${d%%:*}/serial 2>/dev/null)
-	[ "$s" = "${d#*:}" ] || { echo "disk ${d%%:*} has serial '$s', not ${d#*:}"; exit 9; }
-done
+byserial() { for b in /sys/block/vd*; do [ "$(cat $b/serial 2>/dev/null)" = "$1" ] && echo /dev/${b##*/}; done; }
+A=$(byserial h2elemdela) B=$(byserial h2elemdelb)
+[ -b "$A" ] && [ -b "$B" ] && [ "$A" != "$B" ] || { echo "disk by serial not found: master '$A', slave '$B'"; exit 9; }
+echo "disks master $A slave $B"
 dmesg -C; echo h2ring-start > /dev/kmsg
 insmod /tmp/h2.ko debug=0x8000 || { echo "insmod failed"; exit 9; }
 klog() { dmesg | grep -c "$1"; }
 mkdir -p /mnt/h2m /mnt/h2c /mnt/h2s
-mount -t hammer2 /dev/vdb@ROOT /mnt/h2m || { echo "mount vdb ROOT failed"; exit 9; }
+mount -t hammer2 $A@ROOT /mnt/h2m || { echo "mount vdb ROOT failed"; exit 9; }
 hammer2 -s /mnt/h2m pfs-create CL >/dev/null 2>&1 || { echo "master pfs-create failed"; exit 9; }
 clid=$(hammer2 -s /mnt/h2m pfs-list | awk '$3=="CL"{print $2}')
-mount -t hammer2 /dev/vdb@CL /mnt/h2c || { echo "mount vdb CL failed"; exit 9; }
+mount -t hammer2 $A@CL /mnt/h2c || { echo "mount vdb CL failed"; exit 9; }
 mkdir /mnt/h2c/d
 i=0; while [ $i -lt $NFILES ]; do head -c 4096 /dev/urandom > /mnt/h2c/d/f$i; i=$((i + 1)); done
 sync
 umount /mnt/h2c || { echo "umount vdb CL failed"; exit 9; }
-mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || { echo "mount vdc ROOT failed"; exit 9; }
+mount -t hammer2 $B@ROOT /mnt/h2s || { echo "mount vdc ROOT failed"; exit 9; }
 hammer2 -s /mnt/h2s -t SLAVE -u "$clid" pfs-create CL >/dev/null 2>&1 || { echo "slave pfs-create failed"; exit 9; }
 verdicts() { dmesg | grep -cE 'syncsnap: (verified|unverified|newer) clindex'; }
 i=0; until [ "$(hammer2 -s /mnt/h2m pfs-list 2>/dev/null | grep -c h2sync-src)" -ge 1 ] || [ $i -ge 600 ]; do sleep 0.1; i=$((i + 1)); done
@@ -115,7 +117,7 @@ test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-s
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here") left $(dmesg | grep -cE '[0-9]+ (modified )?(chain|inode|dio) left')"
 REMOTE
 down
-v=$(grep -E 'guest (insmod failed|disk vd. has serial|mount vd. (ROOT|CL) failed|umount vdb CL failed|(master|slave) pfs-create failed|no source snapshot within)' "$T") && {
+v=$(grep -E 'guest (insmod failed|disk by serial not found|mount vd. (ROOT|CL) failed|umount vdb CL failed|(master|slave) pfs-create failed|no source snapshot within)' "$T") && {
 	echo "sync-elem-delete: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
 # The premise: without the delete meeting the pass in flight the run read
 # nothing of the subject.
