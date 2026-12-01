@@ -1191,7 +1191,8 @@ struct hammer2_thread {
 	 * pass could not delete because hammer2_mntlk was held; 0 when none.
 	 * An unmount that held it deletes the snapshot itself, see
 	 * hammer2_sync_snap_cleanup(), and after any other holder the next
-	 * pass does.  snap_clid is that snapshot's own cluster id, by which
+	 * pass does, ahead of its test for a source, so with the link down
+	 * as well.  snap_clid is that snapshot's own cluster id, by which
 	 * both find it: a remote source's is on a connection device, which
 	 * the source's slot no longer names once the link has ended or been
 	 * made again, and its name is the same for every pass.
