@@ -1273,6 +1273,14 @@ struct hammer2_pfs {
 	 * narrowed verify round, 1b of doc/SYNC_DESIGN.md.
 	 */
 	unsigned int		remote_detaches;
+	/*
+	 * XXX Linux: synchronization passes reading this PFS as their source
+	 * snapshot.  Raised under hammer2_mntlk by the pass that took the
+	 * snapshot and dropped ahead of that pass's own delete of it; while
+	 * it stands hammer2_pfs_delete_byname() answers EBUSY, as it does
+	 * for a mounted PFS.
+	 */
+	int			pass_hold;
 	hammer2_thread_t	sync_thrs[HAMMER2_MAXCLUSTER];
 	hammer2_blockset_t	pfs_iroot_blocksets[HAMMER2_MAXCLUSTER];
 	int			flags;		/* for HAMMER2_PMPF_xxx */
