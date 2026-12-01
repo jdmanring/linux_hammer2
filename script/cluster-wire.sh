@@ -259,6 +259,15 @@
 # snapshot takes a second beside it and fails all three; it is the
 # control, handed in as H2_WIRE_KO_B.
 #
+# H2_WIRE_SNAPHOLD=refusecut is the same refusal with no fourth set: the
+# relay then hangs the pair up and nothing dials again, so B's element
+# is detached and every pass after it finds no source. One of those
+# passes must delete the left snapshot, and its connection device must be
+# freed, before B's unmount. A module that looks for the left snapshot
+# only below its test for a source leaves both to the unmount's cleanup
+# and fails that check alone; it is the control, handed in as
+# H2_WIRE_KO_B.
+#
 # H2_WIRE_FREEHOLD=1 reads the unmount that leaves nothing mounted against
 # a connection device not yet freed. The device's free runs on the module's
 # work queue and releases its DIOs there; cdevfree_hold_ms, set on B's
@@ -438,7 +447,8 @@ done
 [ "$TLSWRONG" = 0 ] || [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_TLS_WRONG rides H2_WIRE_TLS=1" >&2; exit 2; }
 [ "$TLS" = 0 ] || RAW=1
 case $SLOTHOLD in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SLOTHOLD is 1 or control" >&2; exit 2;; esac
-case $SNAPHOLD in 0|redial|unmount|refuse) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SNAPHOLD is redial, unmount or refuse" >&2; exit 2;; esac
+case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SNAPHOLD is redial, unmount, refuse or refusecut" >&2; exit 2;; esac
+SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -627,7 +637,7 @@ cc -std=c11 -O1 -o "$W/h2loop" test/h2loop.c 2>"$W/cc.err" || {
 guest_off "$GA" "$SA"
 guest_off "$GB" "$SB"
 GUESTS_SET=1
-for g in a b $({ [ "$LINKDEV" = 1 ] || [ "$SNAPHOLD" = refuse ]; } && echo k); do
+for g in a b $({ [ "$LINKDEV" = 1 ] || [ "$SREFUSE" = 1 ]; } && echo k); do
 	img=$FIXDIR/wire-$g.img
 	rm -f "$img"
 	labels=ROOT; [ "$g" = a ] && [ "$SRCGATE" != 0 ] && labels=ROOT,ZZ.h2sync-src,ZZ.h2sync-peer
@@ -650,7 +660,7 @@ attach() {	# attach <domain> <image> [target [more]]: a guest that is off starts
 	fi
 }
 attach "$GA" "$FIXDIR/wire-a.img"
-if [ "$LINKDEV" = 1 ] || [ "$SNAPHOLD" = refuse ]; then
+if [ "$LINKDEV" = 1 ] || [ "$SREFUSE" = 1 ]; then
 	attach "$GB" "$FIXDIR/wire-b.img" vdb more
 	attach "$GB" "$FIXDIR/wire-k.img" vdc
 else
@@ -1097,6 +1107,24 @@ n=0; until [ "$(klog 'syncsnap: end clindex')" -gt "$2" ] || [ $n -ge 300 ]; do 
 n=0; e=$(klog 'syncsnap: end clindex'); until sleep 6; f=$(klog 'syncsnap: end clindex'); [ "$f" = "$e" ] || [ $n -ge 10 ]; do e=$f; n=$((n + 1)); done
 echo "refuse-next-snaps $(klog 'syncsnap: remote snapshot')"
 echo "refuse-next-ends $(klog 'syncsnap: end clindex')"
+GUEST
+cat > "$W/refusecut.sh" <<'GUEST'
+# refusecut base: the counts before the relay hangs the pair up.
+# refusecut down <detaches>: B's element detached by that, then three
+# passes that find no source, and what they deleted and freed, all before
+# B's unmount
+D='remote element CL at clindex 1 detached'
+if [ "$1" = base ]; then
+	echo "refusecut-detach-base $(klog "$D")"
+	exit 0
+fi
+n=0; until [ "$(klog "$D")" -gt "$2" ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n + 1)); done
+echo "refusecut-detached $(( $(klog "$D") - $2 ))"
+q0=$(klog 'syncsnap: noquorum clindex')
+n=0; until [ $(( $(klog 'syncsnap: noquorum clindex') - q0 )) -ge 3 ] || [ $n -ge 150 ]; do sleep 0.2; n=$((n + 1)); done
+echo "refusecut-noquorum $(( $(klog 'syncsnap: noquorum clindex') - q0 ))"
+echo "refusecut-stale $(klog 'syncsnap: stale CL.h2sync-src deleted, left by a refused delete, error 0')"
+echo "refusecut-cdev-freed $(klog 'H2 CDEV freed')"
 GUEST
 cat > "$W/redial.sh" <<'GUEST'
 # redial: A dials again by the row already on its ROOT, once the link B's
@@ -1817,7 +1845,7 @@ down)
 esac
 GUEST
 to_scripts() {	# to_scripts <ssh>
-	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/refuse.sh" "$W/refuse2.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
+	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/refuse.sh" "$W/refuse2.sh" "$W/refusecut.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
 		echo "wire: COULD-NOT-RUN: copy to $1 failed" >&2; exit 2; }
 }
 to_scripts "$SA"
@@ -1970,6 +1998,9 @@ esac && [ "$CUT" != control ] && [ "$SEQ" != control ] && [ "$CLOSEWAIT" != cont
 # they hold; down.sh acts inside the first
 [ "$SNAPHOLD" = 0 ] || { phase B hold.sh && phase A fill.sh hold; }
 [ "$SNAPHOLD" != refuse ] || { phase B refuse.sh && phase A fill.sh hold2 && phase B refuse2.sh "$(num "$(val B refuse-snaps)" 0)" "$(num "$(val B refuse-ends)" 0)"; }
+# refusecut: the relay hangs the pair up after the refusal, as a fault no
+# end reaches does, and nothing dials again
+[ "$SNAPHOLD" != refusecut ] || { phase B refuse.sh && phase B refusecut.sh base && kill -USR1 "$RELAY_PID" && phase B refusecut.sh down "$(num "$(val B refusecut-detach-base)" 0)"; }
 [ "$CLOSEWAIT" = control ] || phase B down.sh "$SLOTHOLD" "$SNAPHOLD" "$FREEHOLD"
 # B's down.sh, which vouches for its stream, does not run in that control
 [ "$CLOSEWAIT" = control ] && echo "B $($RUN "$SB" 'sh /tmp/kmsg-stream.sh --end /tmp/h2wire.klog' 2>/dev/null)" >> "$W/out"
@@ -2554,7 +2585,7 @@ fi
 if [ "$ROGATE" = control ]; then
 	[ "$(num "$(val B rw-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B log-mount-refused)" 1)" = 0 ]; check "control: with the read-only gate off a read-write mount of B's CL is taken beside the remote master" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"
 else
-[ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SLOTHOLD" != 0 ] || [ "$SNAPHOLD" = redial ] || { [ "$(num "$(val B rw-mount-rc)" 0)" != 0 ] && [ "$(num "$(val B log-mount-refused)" 0)" -ge 1 ]; check "remote: a read-write mount of B's CL is refused while the element is registered" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"; }
+[ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SLOTHOLD" != 0 ] || [ "$SNAPHOLD" = redial ] || [ "$SNAPHOLD" = refusecut ] || { [ "$(num "$(val B rw-mount-rc)" 0)" != 0 ] && [ "$(num "$(val B log-mount-refused)" 0)" -ge 1 ]; check "remote: a read-write mount of B's CL is refused while the element is registered" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"; }
 fi
 # A PFS of either pass suffix asked for read-write on A, and what A's
 # image holds of the files written there.
@@ -2642,6 +2673,15 @@ if [ "$SNAPHOLD" = refuse ]; then
 	check "snapshot refused: a mount held the lock at the pass's delete, which was refused, and a later pass ran" $? "mount rc $(val B refuse-mount-rc), holds $(val B refuse-held), refused $(val B refuse-refused), snapshots $(val B refuse-snaps) then $(val B refuse-next-snaps), ends $(val B refuse-ends) then $(val B refuse-next-ends)"
 	[ "$(num "$(val B refuse-stale-deleted)" 0)" -ge 1 ] && [ "$(num "$(val B refuse-cdev-freed)" 0)" = 1 ] && [ "$(num "$(val B refuse-left)" 1)" = 0 ] && [ "$(num "$(val B snaphold-reports)" 1)" = 0 ]
 	check "snapshot refused: the next pass deleted the left snapshot, and the device and every object were freed" $? "stale deletes $(val B refuse-stale-deleted), connection devices freed $(val B refuse-cdev-freed), counts left at the last unmount $(val B refuse-left), reports $(val B snaphold-reports)"
+elif [ "$SNAPHOLD" = refusecut ]; then
+	# The premise: the refusal as above, then the link's end with no dial
+	# after it and passes that found no source. The subject: one of those
+	# passes deleted the left snapshot and the device was freed, both
+	# before the unmount, and the module left nothing.
+	[ "$(val B snaphold-armed)" = 4000 ] && [ "$(num "$(val B refuse-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B refuse-held)" 0)" -ge 1 ] && [ "$(num "$(val B refuse-refused)" 0)" -ge 1 ] && [ "$(num "$(val B refusecut-detached)" 0)" = 1 ] && [ "$(num "$(val B refusecut-noquorum)" 0)" -ge 3 ]
+	check "snapshot refused, link cut: the delete was refused, then the link ended and passes found no source" $? "mount rc $(val B refuse-mount-rc), holds $(val B refuse-held), refused $(val B refuse-refused), detached $(val B refusecut-detached), sourceless passes $(val B refusecut-noquorum)"
+	[ "$(num "$(val B refusecut-stale)" 0)" -ge 1 ] && [ "$(num "$(val B refusecut-cdev-freed)" 0)" = 1 ] && [ "$(num "$(val B refuse-cdev-freed)" 0)" = 1 ] && [ "$(num "$(val B refuse-left)" 1)" = 0 ] && [ "$(num "$(val B snaphold-reports)" 1)" = 0 ]
+	check "snapshot refused, link cut: a sourceless pass deleted the left snapshot and its device was freed before the unmount" $? "stale deletes before the unmount $(val B refusecut-stale), devices freed then $(val B refusecut-cdev-freed) and in all $(val B refuse-cdev-freed), the unmount's deletes $(val B snaphold-unmount-deleted), counts left $(val B refuse-left), reports $(val B snaphold-reports)"
 elif [ "$SNAPHOLD" != 0 ]; then
 	if [ "$SNAPHOLD" = redial ]; then
 		how="dial rc $(val B snaphold-dial-rc)"
