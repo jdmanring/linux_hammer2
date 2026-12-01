@@ -1104,8 +1104,13 @@ nothing, and no harness reads the printed lines: a `cluster-dmsg.sh` run
 of 2026-10-25 passed every check, kmemleak's among them, with
 `29 chain left` printed at its last unmount and again at unload.
 `hammer2_assert_clean()` now ends in one `WARN_ONCE()` when any count is
-nonzero, at the last unmount and at unload, so every run that counts
-kernel warnings fails on a leak without a check of its own. It is the
+nonzero, at the last unmount and at unload, so a run that counts
+kernel warnings through its last unmount and its unload fails on a leak
+without a check of its own. Not every harness counted that far:
+`hpanic-contain.sh` judged nothing on its count and `sync-io-fault.sh`
+took its last count ahead of its unmount. Both are corrected, and the
+verification record names the harnesses read from a tree that warns
+always and the fleet scripts not yet read that way. It is the
 Linux form of the assertion: once per load, and the module goes on.
 A warning has to be right when it fires, and the read at the last
 unmount was not placed to be: it came after the mount lock was let go,
@@ -1125,8 +1130,8 @@ unflushed chains, intermittent in one shape of a stopped pass, left 29
 chains in each of 18 `cluster-dmsg.sh` logs of 2026-10-20 to 2026-10-25,
 and three logs of 2026-11-03 show one inode left with no scrap before
 it, cause unread. No kept log since then holds either, outside the
-controls built to leave a count, and a run that meets one now fails
-on it.
+controls built to leave a count, and `cluster-dmsg.sh` fails on one
+now.
 
 **`uma_zcreate(9)` cannot fail and `kmem_cache_create()` can.** Upstream
 asserts the zone pointer is non-NULL. `kmem_cache_create()` returns NULL
