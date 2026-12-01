@@ -28910,3 +28910,256 @@ refused snapshot's PFS and the device of a link since ended then stay
 in memory with nothing left to free them. It is the next increment's,
 with a lock holder aimed at the first wait's end and a count of freed
 connection devices at the unmount.
+
+## A snapshot whose delete the lock refused stayed in memory, and a count left at unload was a line nothing read, 2026-12-01
+
+The entry above left the first of these open, read and not driven. It
+is driven here on the unfixed module and fixed. The instrument that
+reads it came first, found a second defect in itself, and both are in
+this entry.
+
+### The count left at the last unmount
+
+`hammer2_assert_clean()` prints each of the module's four allocation
+counts that is not zero, at the unmount that leaves nothing mounted and
+at unload. DragonFly asserts each; this port compiles the assertions
+out, so a count left was a printed line and nothing more. No script
+read one: at `3d5df87a` no file under `script/` names a left line or
+the function. Of the 1,546 kernel logs kept under `fixtures/` from
+before this work, 21 hold such a line, all of `cluster-dmsg.sh`, from
+2026-10-20 to 2026-11-03: "29 chain left" in 18 logs, each time behind
+six `hammer2_unmount_scrap` lines, and "1 inode left" in three, behind
+none (`host-left-lines.out`, written by `host-left-lines.py` beside
+it, under `p7-notes/crash-instrument/inc16/` as is every file named
+below). Those runs passed. The scrap is the teardown item an earlier entry
+left intermittent and not fixed; what left the inode is unread, and no
+log from 2026-11-03 to this work's first run holds either.
+
+The function now ends in one `WARN_ONCE()` when any count is not zero
+(`fbbeaeb3`), so a harness that counts kernel warnings through its last
+unmount and its unload fails on a leak with no check of its own. Two
+readings say which do, and they speak for the harnesses they ran and
+no other. `sweep1.sh` ran thirteen at
+`fbbeaeb3` with the change in: `test-fixtures.sh`, `test-enospc.sh`,
+`pfs-domains.sh`, `sync-empty-base.sh`, `bulkfree.sh`,
+`cluster-dmsg.sh`, `cluster-quorum.sh`, `cluster-sync.sh`,
+`cluster-wire.sh`, `hpanic-contain.sh`, `fsync-errseq.sh` and
+`xfstests.sh` on `h2debug-7.3tls`, and `sync-io-fault.sh` on
+`h2kasan-7.3tls`. Each exited 0 and no kept log held a left line
+(`sweep1.log`). `sweep2.sh` ran the twelve of the debug kernel from a
+tree built at `8e05e97a` whose function warns always, `xfstests.sh` as
+one test: each exited 1, and every failing check is one that reads
+kernel reports (`sweep2.log`). Reading the harnesses ahead of that
+second sweep found one that could not fail: `hpanic-contain.sh` printed
+its warning count and judged nothing on it, and its two hard-stop arms
+read nothing of the boot that unmounts and unloads. It was corrected
+before the sweep, so no run of the old script from the mutated tree is
+kept. It now requires one warning beside the one
+fault line in the acceptance arm, none in that arm's control, and none
+from the mount after the stop to the unload (`8e05e97a`); its check
+counts moved from 5, 4 and 9 to 6, 5 and 10, and all three arms exit 1
+under the mutation. `sync-io-fault.sh` runs only on the KASAN build and
+was not in that sweep; its mutated run is in the table below, and it
+could not fail either.
+
+### The warning could fire with nothing left
+
+Read from the code while a review question on it was being written,
+not found by a run. The last unmount read the counts after letting
+`hammer2_mntlk` go and without waiting for the module's work queue,
+`hammer2_ra_wq`. A connection device releases its DIOs from that queue
+(`hammer2_remote_dev_free()`), and the device's last reference can be a
+proxy chain the same unmount drops, so the read could come first and
+report every DIO of the device as left. No kept log shows it: of 453
+slave logs of `cluster-wire.sh` from before the driver below, 436 print
+a connection device's free, none prints a "dio left" line, and in the
+431 where an unmount's count follows the free, the free came first by
+4.5 ms at the least and by under 100 ms in 37 (`host-left-lines.out`).
+
+The driver is a debug wait, `cdevfree_hold_ms` (`030bc199`), at the
+start of the device's free. `cluster-wire.sh` under `H2_WIRE_FREEHOLD=1`
+(`14933b23`) sets it to 15000 ms on the slave before its unmounts. The
+premise check reads that the hold had begun when the slave's last
+unmount printed its counts. The subject check reads that the unmount
+came after the hold's end with every count at zero, no left line and
+no report. The fix (`4aefde1b`) flushes the queue and reads the counts
+before the unmount lets the lock go; the queue's two users, read-ahead
+and the device's free, take no lock the unmount holds. The control is
+the slave's module built at `030bc199`, the wait without the flush,
+handed in as `H2_WIRE_KO_B`.
+
+### The refused delete
+
+A pass deletes its source snapshot at its end under a try of
+`hammer2_mntlk` and records a refusal in `snap_left`. The one reader of
+that record was the unmount's cleanup, which is enough when the holder
+was that unmount. With any other holder, a mount or a PFS create on any
+device, no unmount follows; the next pass to reach its end replaced the
+record with its own delete's status, and its stale delete looks only on
+the slave's local devices, where a remote source's snapshot is not. The
+snapshot's PFS then stayed in memory with a chain that keeps a
+connection device allocated after its link has ended.
+
+The driver is the two waits of the entry above with a third value of
+the harness's knob, `H2_WIRE_SNAPHOLD=refuse` (`3df996c4`): a second
+volume is attached to the slave and mounted inside the pass's wait with
+`pfsalloc_hold_ms` at 6000, which holds the lock past the wait's end at
+4000 ms; both waits are then disarmed and the master writes a fourth
+set. The premise check reads the mount's hold, the refused delete and a
+later pass's snapshot. The subject check reads that pass's line for the
+left snapshot's delete, one connection device freed, no count left at
+the slave's last unmount and no report. The fix (`b42820d7`) has the
+pass delete a recorded snapshot before its idle test, under a try of
+the lock, and puts the pass off while the lock is held. The snapshot is
+found by its cluster id, recorded before the delete that may free it,
+since every pass's snapshot has the one name and two slaves of one
+label share it; `hammer2_pfs_dev_byclid()` replaces
+`hammer2_pfs_dev_byname()`, and the unmount's cleanup finds its
+snapshot the same way. The control is the slave's module built at
+`fbbeaeb3`, the waits and the warning without the stale delete.
+
+The arm's first runs met two defects of the harness and none of the
+subject (`trial1.log`, void; `trial2.log`, whose hash a later rewrite
+of the unpushed commits removed). The arm called a shell function
+above its definition, so the step after the refusal got no counts and
+waited for nothing. With a second volume the slave's guest was given
+that volume first, named it `/dev/vdb`, and wrote its cluster there,
+while the host compared the master's image with one the slave never
+wrote; the `H2_WIRE_LINKDEV` arm attached the same way. The slave's own
+volume is now attached first, each disk carries its image's name as its
+serial, and the guest refuses a `/dev/vdb` with any other
+(`6b6d0964`).
+
+### Readings
+
+`trial3.log` (`8e05e97a`) and `trial4.log` (`4aefde1b`), both on
+`h2debug-7.3tls`, read each control and its fix once before the batch
+and are the source of the batch's expected readings, which `final.sh`
+states in its header ahead of the run. The numbers below are at
+`4aefde1b`: the debug column is `final.log`'s, and the KASAN column and
+the instruments are `final2.log`'s, from `final2.sh`, which is the
+first script's remainder under the same header without its wait for an
+idle host.
+
+| reading at `4aefde1b` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| control, `H2_WIRE_SNAPHOLD=refuse` | exit 1, 3 of 46 failed: stale deletes 0, devices freed 0, three counts left and the warning; the master's image keeps the snapshot | exit 1, 3 of 46 failed, the same three checks and the same three counts; no KASAN line |
+| tip, `=refuse` | 46 checks, 0 failed: refused 1, stale deleted 1 at error 0, device freed 1, 0 left | 46 checks, 0 failed: refused 1, stale deleted 1 at error 0, device freed 1, 0 left |
+| control, `H2_WIRE_FREEHOLD=1` | exit 1, 2 of 38 failed: the unmount ahead of the hold's end, one "dio left" line, the warning | exit 1, 2 of 38 failed, the same two checks: one "dio left" line, the warning |
+| tip, `H2_WIRE_FREEHOLD=1` | 38 checks, 0 failed: the unmount waited the hold's end, counts all zero | 38 checks, 0 failed: the unmount waited the hold's end, counts all zero |
+| tip, `=unmount` | 46 checks, 0 failed; the unmount's delete returned 0 once; freed 5889 us after the wait | 46 checks, 0 failed; the unmount's delete returned 0 once; freed 20189 us after |
+| tip, `=redial` | 45 checks, 0 failed; freed 3604 us after | 45 checks, 0 failed; freed 17786 us after |
+| `H2_WIRE_PASS=1` | 44 checks, 0 failed | 44 checks, 0 failed |
+| `H2_WIRE_CUT=disconnect H2_WIRE_CUT_AT=155` | 45 checks, 0 failed | 45 checks, 0 failed |
+| `H2_WIRE_LINKDEV=1`, plain | 36 and 36 checks, 0 failed | not run |
+| `cluster-sync.sh`, and under `H2_CRASH=1` | 60 and 49 checks, 0 failed | not run |
+| `fuzz-mount.sh` | 50 images, 40 mounted, 10 refused, 0 with a kernel report | not run |
+| `sync-empty-base.sh`, `cluster-dmsg.sh`, `cluster-quorum.sh` | 18, 87 and 24 checks, 0 failed | not run |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures | 0 failures |
+| `pfs-domains.sh`, `bulkfree.sh` | 0 failures | not run |
+| `hpanic-contain.sh`: knob 2, knob 0, `H2_KNOB=3`, `H2_ACCEPT_CONTROL=1 H2_KNOB=0` | 6, 5, 10 and 6 checks, 0 failed | not run |
+| `fsync-errseq.sh` | 47 checks, 0 failed | not run |
+| `xfstests.sh`, the quick group | 122 of 631 executed, failed none | not run |
+| `sync-io-fault.sh`, and from a tree that always warns | not run | 10 checks, 0 failed, and from the mutated tree 10 checks, 0 failed, exit 0 where exit 1 was expected; below |
+
+The refuse arm's premise check passed on its four runs, the two
+controls among them: the mount took the lock inside the pass's wait,
+the pass's delete was refused once, and a later pass took a fourth
+snapshot. Each control's slave printed three counts at its last
+unmount, 1 inode, 2 chain and 227 dio on both kernels, then the
+warning, and the three counts again at unload
+(`wire-run-20261130-144144-b.klog:3362-3468` and
+`wire-run-20261201-034845-b.klog:3338-3426`, under `fixtures/`). The
+fault is a leak, and the KASAN control printed no KASAN line. The
+device-free arm's premise passed on its four runs as well: the hold
+armed at 15000 ms and begun before the last unmount printed its
+counts. Its controls printed "235 dio left" on the debug kernel and
+"237 dio left" on the KASAN kernel, each with the warning, 10.9 s and
+9.9 s ahead of the device's free
+(`wire-run-20261130-145021-b.klog:852-930`,
+`wire-run-20261201-035840-b.klog:857-948`).
+
+`=unmount` and `=redial` are the arms of the entry above, run again
+because the pass's delete and the unmount's cleanup now find their
+snapshot by its cluster id. `H2_WIRE_PASS=1`, the cut,
+`H2_WIRE_LINKDEV=1` and the plain run set no wait and read that the
+pass's new step and the unmount's flush change nothing on a link left
+up or cut mid-pass. Of the 68 kernel logs stamped from this work's
+first run on, seven hold a left line, each one a control's
+(`host-left-lines.out`, its third reading).
+
+`sync-io-fault.sh` could not fail on the warning. Run from a tree whose
+`hammer2_assert_clean()` warns always, it passed its ten checks at
+`4aefde1b` (`final-sync-io-fault-ctl-kasan-4aefde1b.out`): it took its
+last count of kernel reports ahead of its last unmount and its unload
+and read nothing of the ring after them. The count now follows the
+unload (`b88d7362`; nothing under `src/` or `test/` differs from
+`4aefde1b`). `final3.log` states its expected readings ahead of two runs
+at that hash on `h2kasan-7.3tls` and read both: the tip 10 checks, 0
+failed; the mutated tree exit 1 with 1 of 10 failed, the count after
+the unload at 1 and the two counts ahead of it at 0. A first pair of
+runs, with the count placed inside a block the inventory gate holds
+identical across harnesses, read the same and is under `superseded/`,
+its hash rewritten.
+
+Instruments at `4aefde1b`: `make W=1` 24 objects, 0 warnings, and 24
+with 0 under `HAMMER2_LOCKDEBUG=1` (`host-w1-lockdebug-4aefde1b.out`);
+the analyzer's 16 candidates and smatch's 59, the same sets as at
+`3202b173` by the entry above's comparison (`host-instrument-sets.sh`
+and its output `host-instrument-sets-4aefde1b.out`, 0 rows differing of
+16 and of 59); compile database 24 entries; the checkpatch gate 0 at
+1,704, the baseline `b42820d7` set. QEMU cores stayed 0 through the
+three batches, and both guests were returned to `h2debug-7.3tls` and
+shut off.
+
+Three rounds of review were dispatched on the series, briefed without
+its conclusions, and none returned a reading at the lines. Two reports
+were thin and are set aside with their reasons; the third's reviewer
+ended on gateway errors with a heading written
+(`review-inc16-round1-dispositions.md`, `-round2-` and `-round3-`
+beside it). No fourth was sent. What stands in their place is less
+than a review. The four kernel commits have their author's own
+reading at `4aefde1b` (`author-reading.md`), which is not independent
+and which found the first two items under Left open, and each kernel
+fix has a control that fails without it on both kernels. The four
+harness commits and `b88d7362` have their controls and nothing else.
+This entry has been read against the kept files by its author only.
+
+### Left open
+
+The pass's new step sits below its test for a source. A pass that
+finds none, the link being down, runs the live pass and returns before
+the step, so a snapshot recorded as left stays with its device until a
+pass finds a source again or the slave's device is unmounted, whose
+cleanup finds it by the same id. That is a bounded hold where there was
+no one to free it, read from the code and not driven; moving the step
+needs a driver of its own, a refusal and then a link cut with no second
+dial, and goes with the next change to that function.
+
+The warning stops a host booted with `panic_on_warn`, where DragonFly's
+assertion stops any host. `doc/README.porting.md` says what is known to
+reach it. A refused mount and a pass resumed after a power cut did not,
+in the `fuzz-mount.sh` and `H2_CRASH=1` rows above. The scrap's chains
+and the one inode of the first section are the two shapes on record
+that have left a count, and neither is closed.
+
+Neither sweep ran the other fleet scripts under `script/`, so whether
+each can fail on the warning is unread: `ccms-lockdep.sh`,
+`crash-matrix.sh`, `cut-flush.sh`, `dfly-enospc.sh`, `f4-roundtrip.sh`,
+`latency.sh`, `million-tree.sh`, `nfsd-export.sh`, `nix-closure.sh`,
+`pfs-create-race.sh`, `ring-flood.sh`, `root-boot.sh`,
+`seek-matrix.sh`, `storm.sh`, `sync-alloc-fault.sh`,
+`sync-root-entry.sh` and `throughput.sh`. `fuzz-mount.sh` ran clean at
+the tip and not from the mutated tree. A report count taken ahead of
+the last unmount or the unload, the shape `sync-io-fault.sh` had, is
+what each is read for first. That sweep is its own increment.
+
+Two candidates read from the code while every reader of a slot of
+`pfs_hmps[]` was checked against one written rule
+(`audit-slot-lifetime-own.md`; the rule is in
+`doc/CLUSTER_PROTOCOL_DESIGN.md`), neither driven, both named in
+`doc/STATUS_SNAPSHOT.md`: `hammer2_pfsalloc()` starts a synchronization
+thread on a remote element's slot once two masters are counted, which
+no kept slave log shows happening, and a `pfs-delete` of a running
+local pass's source snapshot frees the PFS under the pass. Each is its
+own increment.
