@@ -261,11 +261,14 @@
 #
 # H2_WIRE_SNAPHOLD=refusecut is the same refusal with no fourth set: the
 # relay then hangs the pair up and nothing dials again, so B's element
-# is detached and every pass after it finds no source. One of those
-# passes must delete the left snapshot, and its connection device must be
-# freed, before B's unmount. A module that looks for the left snapshot
-# only below its test for a source leaves both to the unmount's cleanup
-# and fails that check alone; it is the control, handed in as
+# is detached by the spans the link's end deletes and every pass after it
+# finds no source. One of those passes must delete the left snapshot
+# before B's unmount, which then has none to delete. The connection
+# device keeps the link's reference until hammer2_remote_conn_end(),
+# which only a second dial or the teardown runs, so it is freed at B's
+# unmount, once, and not before. A module that looks for the left
+# snapshot only below its test for a source leaves it to the unmount's
+# cleanup and fails that check alone; it is the control, handed in as
 # H2_WIRE_KO_B.
 #
 # H2_WIRE_FREEHOLD=1 reads the unmount that leaves nothing mounted against
@@ -1111,8 +1114,8 @@ GUEST
 cat > "$W/refusecut.sh" <<'GUEST'
 # refusecut base: the counts before the relay hangs the pair up.
 # refusecut down <detaches>: B's element detached by that, then three
-# passes that find no source, and what they deleted and freed, all before
-# B's unmount
+# passes that find no source, what they deleted, and the devices freed,
+# all before B's unmount
 D='remote element CL at clindex 1 detached'
 if [ "$1" = base ]; then
 	echo "refusecut-detach-base $(klog "$D")"
@@ -2648,6 +2651,8 @@ elif [ "$STALE" = 1 ]; then
 	[ "$(num "$(val B stale-detached)" 0)" = 1 ] && [ "$(num "$(val B log-detached)" 0)" = 2 ] && [ "$dw" = "connection ended connection ended" ]; check "stale: each of B's two device unmounts detaches the element once, by the connection's end" $? "$(val B stale-detached) at the first, $(val B log-detached) in all, by $dw"
 	[ "$(num "$(val A redial-threads-before)" 1)" = 0 ] && [ "$(num "$(val A redial-rc)" 1)" = 0 ] && [ "$(num "$(val B stale-dial-rc)" 1)" = 0 ] && [ "$(num "$(val B stale-registered)" 0)" = 2 ]; check "stale: both sides dial again by their rows and B registers A's root a second time" $? "A's threads before $(val A redial-threads-before), A rc $(val A redial-rc), B rc $(val B stale-dial-rc), registered $(val B stale-registered)"
 	[ "$(num "$(val B pass-refused)" 0)" -ge 1 ]; check "stale: B's pass refuses its read-only device, so the slave keeps what it copied" $? "refusal lines $(val B pass-refused)"
+elif [ "$SNAPHOLD" = refusecut ]; then
+	[ "$(num "$(val B log-detached)" 0)" = 1 ] && [ "$dw" = "span deleted" ]; check "refusecut: the link's end with no dial detaches the element once, by its spans' deletion" $? "$(val B log-detached), by $dw"
 else
 	[ "$(num "$(val B log-detached)" 0)" = 1 ] && [ "$dw" = "connection ended" ]; check "remote: B's device unmount detaches the element once, by the connection's end" $? "$(val B log-detached), by $dw"
 fi
@@ -2676,12 +2681,13 @@ if [ "$SNAPHOLD" = refuse ]; then
 elif [ "$SNAPHOLD" = refusecut ]; then
 	# The premise: the refusal as above, then the link's end with no dial
 	# after it and passes that found no source. The subject: one of those
-	# passes deleted the left snapshot and the device was freed, both
-	# before the unmount, and the module left nothing.
+	# passes deleted the left snapshot before the unmount, the unmount's
+	# cleanup found none, and the module left nothing. The device is held
+	# by the link's reference to the unmount, so none is freed before it.
 	[ "$(val B snaphold-armed)" = 4000 ] && [ "$(num "$(val B refuse-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B refuse-held)" 0)" -ge 1 ] && [ "$(num "$(val B refuse-refused)" 0)" -ge 1 ] && [ "$(num "$(val B refusecut-detached)" 0)" = 1 ] && [ "$(num "$(val B refusecut-noquorum)" 0)" -ge 3 ]
 	check "snapshot refused, link cut: the delete was refused, then the link ended and passes found no source" $? "mount rc $(val B refuse-mount-rc), holds $(val B refuse-held), refused $(val B refuse-refused), detached $(val B refusecut-detached), sourceless passes $(val B refusecut-noquorum)"
-	[ "$(num "$(val B refusecut-stale)" 0)" -ge 1 ] && [ "$(num "$(val B refusecut-cdev-freed)" 0)" = 1 ] && [ "$(num "$(val B refuse-cdev-freed)" 0)" = 1 ] && [ "$(num "$(val B refuse-left)" 1)" = 0 ] && [ "$(num "$(val B snaphold-reports)" 1)" = 0 ]
-	check "snapshot refused, link cut: a sourceless pass deleted the left snapshot and its device was freed before the unmount" $? "stale deletes before the unmount $(val B refusecut-stale), devices freed then $(val B refusecut-cdev-freed) and in all $(val B refuse-cdev-freed), the unmount's deletes $(val B snaphold-unmount-deleted), counts left $(val B refuse-left), reports $(val B snaphold-reports)"
+	[ "$(num "$(val B refusecut-stale)" 0)" -ge 1 ] && [ "$(num "$(val B snaphold-unmount-deleted)" 1)" = 0 ] && [ "$(num "$(val B refusecut-cdev-freed)" 1)" = 0 ] && [ "$(num "$(val B refuse-cdev-freed)" 0)" = 1 ] && [ "$(num "$(val B refuse-left)" 1)" = 0 ] && [ "$(num "$(val B snaphold-reports)" 1)" = 0 ]
+	check "snapshot refused, link cut: a sourceless pass deleted the left snapshot before the unmount, and the device was freed at it" $? "stale deletes before the unmount $(val B refusecut-stale), devices freed then $(val B refusecut-cdev-freed) and in all $(val B refuse-cdev-freed), the unmount's deletes $(val B snaphold-unmount-deleted), counts left $(val B refuse-left), reports $(val B snaphold-reports)"
 elif [ "$SNAPHOLD" != 0 ]; then
 	if [ "$SNAPHOLD" = redial ]; then
 		how="dial rc $(val B snaphold-dial-rc)"

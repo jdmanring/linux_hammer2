@@ -866,10 +866,12 @@ still held puts the pass off. The name would not do: every pass's
 snapshot has the one name, and two slaves of one label share it.
 `H2_WIRE_SNAPHOLD=refuse` is that reading with the link up. Ahead of
 the test for a source, a pass that finds none, the link being down,
-deletes it too, and the snapshot's connection device is freed then
-rather than at a second dial or the unmount: `H2_WIRE_SNAPHOLD=refusecut`
-reads that, the relay hanging the pair up after the refusal with no dial
-after it.
+deletes it too, rather than leaving it to the unmount's cleanup. The
+connection device is not freed then: it keeps the link's reference
+until `hammer2_remote_conn_end()`, which a second dial or the teardown
+runs, and is freed at that end as for any link. `H2_WIRE_SNAPHOLD=refusecut`
+reads both, the relay hanging the pair up after the refusal with no
+dial after it.
 
 A pass holds its source snapshot's PFS from the snapshot to its own
 delete (`pass_hold` in `struct hammer2_pfs`), and
