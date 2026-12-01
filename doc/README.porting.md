@@ -606,9 +606,14 @@ with two debug waits around the delete. The pass's delete is a try of
 alone, so a refusal by a mount or a PFS create left the snapshot's PFS
 in memory with its chains on the connection's device, and the next
 pass's end overwrote the record. The pass now deletes a recorded
-snapshot ahead of its idle test, found by the cluster id it recorded
-before the refused delete (`hammer2_pfs_dev_byclid()`), and
-`H2_WIRE_SNAPHOLD=refuse` reads it with a mount as the holder. The discard after a fault, which took the PFS's first
+snapshot ahead of its test for a source, so with the link down as well,
+found by the cluster id it recorded before the refused delete
+(`hammer2_pfs_dev_byclid()`); `H2_WIRE_SNAPHOLD=refuse` reads it with a
+mount as the holder and `=refusecut` with the link then hung up. A pass
+also holds its source snapshot's PFS until its own delete, and a delete
+by name answers `EBUSY` for a held PFS as for a mounted one, since a
+`pfs-delete` of the name during a local pass freed the PFS under its
+scan (`cluster-sync.sh` under `H2_SYNC_SRCDEL=1`). The discard after a fault, which took the PFS's first
 slot alone, now takes each of its local devices, so a cluster's second
 device in error no longer keeps its dirty folios until the unmount; no
 run has a cluster on two devices with one in error. So a marked device gets
