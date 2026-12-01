@@ -295,8 +295,6 @@ i=0; while [ $i -lt 200 ]; do
 	i=$((i + 1))
 done
 echo "unreadable-base $bad"
-test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN')"
 umount /mnt/h2a && echo "umount-ok" || echo "umount-failed"
 sync
 sleep 6
@@ -336,6 +334,11 @@ elif echo scan > /sys/kernel/debug/kmemleak 2>/dev/null && echo scan > /sys/kern
 	echo "kmemleak-unloaded $h2n"
 	[ "$h2n" = 0 ] || sed 's/^/kmemleak-unloaded-report /' /sys/kernel/debug/kmemleak | head -200
 fi
+# Counted after the unload and not ahead of the unmount, where it sat: the
+# last unmount and the unload are where the module warns of an object left
+# allocated, and a count taken before them could not see it.
+test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+echo "warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN')"
 echo "done"
 GUEST
 )
