@@ -753,7 +753,14 @@ hammer2_pfsdealloc(hammer2_pfs_t *pmp, int clindex,
 		 *
 		 * XXX flush after acquiring the iroot lock.
 		 * XXX clean out the cluster index from all inode structures.
+		 *
+		 * XXX Linux: frozen and cleaned first, as hammer2_pfsfree_scan()
+		 * does.  The caller holds hammer2_mntlk, so a pass the stop
+		 * ends has its snapshot's delete refused, and the record of
+		 * it would leave with the thread.
 		 */
+		hammer2_thr_freeze(&pmp->sync_thrs[clindex]);
+		hammer2_sync_snap_cleanup(&pmp->sync_thrs[clindex]);
 		hammer2_thr_delete(&pmp->sync_thrs[clindex]);
 
 		/* Remove the cluster index from the group. */
