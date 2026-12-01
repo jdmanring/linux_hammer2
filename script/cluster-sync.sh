@@ -548,6 +548,14 @@ case $SEEKVOTE in 0|1) ;; *) echo "cluster: COULD-NOT-RUN: H2_SYNC_SEEKVOTE is 0
 if [ "$SEEKVOTE" = 1 ] && [ "$LOCKDEBUG" != 1 ] && [ -z "${H2_KO:-}" ]; then
 	echo "cluster: COULD-NOT-RUN: H2_SYNC_SEEKVOTE needs H2_LOCKDEBUG=1 (or an H2_KO built with it)" >&2; exit 2
 fi
+# H2_SYNC_SRCDEL=1: root deletes the pass's source snapshot by name,
+# `hammer2 pfs-delete CL.h2sync-src` on the master's device, while the
+# backlog pass reads it. The pass holds that snapshot's PFS, so the delete
+# must be refused and the snapshot still listed. The module before the hold
+# frees the PFS under the pass's scan, and the run then reads a kernel
+# report or ends with the guest.
+SRCDEL=${H2_SYNC_SRCDEL:-0}
+case $SRCDEL in 0|1) ;; *) echo "cluster: COULD-NOT-RUN: H2_SYNC_SRCDEL is 0 or 1" >&2; exit 2 ;; esac
 # Two arms of the tree run, each 0 or 1 and each needing H2_LOCKDEBUG=1's
 # knob. H2_FORCE_RESCAN=1 starts the first change's pass as if the rescan
 # set had overflowed, so it compares every inode; the set holds 64 entries
@@ -1632,6 +1640,15 @@ echo "interrupt-bracket-open $([ $(( $(klog 'sync_slaves pfs CL') - p0 )) -ge 1 
 # must read 0 and 0 here.
 echo "pass-src-listed $(hammer2 -s /mnt/h2m pfs-list 2>/dev/null | grep -c 'h2sync-src')"
 echo "pass-tgt-listed $(hammer2 -s /mnt/h2s pfs-list 2>/dev/null | grep -c 'h2sync-tgt')"
+# H2SRCDEL=1 (H2_SYNC_SRCDEL): the delete of the source snapshot by name,
+# inside the pass. In the pass means no verdict has printed since the
+# slave's device came up, read after the delete returns.
+if [ "${H2SRCDEL:-0}" = 1 ]; then
+	hammer2 -s /mnt/h2m pfs-delete CL.h2sync-src > /tmp/h2srcdel.out 2>&1; echo "srcdel-rc $?"
+	echo "srcdel-in-pass $([ "$(verdicts)" = "$v0" ]; echo $?)"
+	echo "srcdel-listed $(hammer2 -s /mnt/h2m pfs-list 2>/dev/null | grep -c 'h2sync-src')"
+	echo "srcdel-said $(head -1 /tmp/h2srcdel.out)"
+fi
 # 6. Crash recovery, under H2_CRASH=1 from the host. The copy is left running
 # and the host cuts the guest's power once the copy has gone H2_CRASH_DEPTH
 # updates past its start, which no command on the guest can do; the session
@@ -1844,7 +1861,7 @@ fingerprint() {	# image
 # The guest half loads /tmp/hammer2.ko by name, so a module given under
 # another name through H2_KO is copied to that name.
 scp -q "$KO" "$GUEST_SSH:/tmp/hammer2.ko" && scp -q "$W/guest.sh" "$W/tail.sh" "$(dirname "$0")/kmsg-stream.sh" "$GUEST_SSH:/tmp/" || { echo "cluster: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
-GUEST_ENV="H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
+GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
 if [ "${H2_CRASH:-0}" = 1 ]; then
 	# 6. The crash. The guest half runs to its armed line, the guest is
 	# destroyed under it (a power cut, so the session ends with it), both
@@ -2266,6 +2283,12 @@ mvoid=$(markvoid)	# empty unless the stop came short of the depth
 if [ "$H2SNAP" = 1 ]; then
 	a=$(val pass-src-listed); [ "${a:-0}" -ge 1 ] 2>/dev/null; check "the source snapshot is a listed PFS on the master's device while the pass runs" $? "${a:-none} .h2sync-src listed"
 	a=$(val pass-tgt-listed); [ "${a:-0}" -ge 1 ] 2>/dev/null; check "the target snapshot is a listed PFS on the slave's device while the pass runs" $? "${a:-none} .h2sync-tgt listed"
+	if [ "$SRCDEL" = 1 ]; then
+		a=$(val srcdel-in-pass); b=$(val pass-src-listed)
+		[ "${a:-1}" = 0 ] && [ "${b:-0}" -ge 1 ] 2>/dev/null; check "source delete: tried by name inside the pass, with the snapshot listed" $? "in the pass ${a:-none} (0 is yes), listed before ${b:-none}"
+		a=$(val srcdel-rc); b=$(val srcdel-listed)
+		[ "${a:-0}" != 0 ] && [ "${b:-0}" -ge 1 ] 2>/dev/null; check "source delete: refused while the pass reads the snapshot, which stays listed" $? "pfs-delete exit ${a:-none}, listed after ${b:-none}: $(val srcdel-said)"
+	fi
 	[ "${H2_CRASH:-0}" = 1 ] || { a=$(val interrupt-src-cleaned); [ "${a:-0}" -ge 1 ] 2>/dev/null; check "the interrupted pass's source snapshot is deleted by the teardown" $? "${a:-none}" ; }
 	[ "${H2_CRASH:-0}" = 1 ] || { a=$(val interrupt-tgt-on-media); [ "${a:-0}" = 1 ]; check "the interrupted pass's target snapshot survives on the slave's media" $? "${a:-none} .h2sync-tgt root(s) on /dev/vdc" ; }
 	a=$(val resume-tgt-kept); [ "${a:-0}" -ge 1 ] 2>/dev/null; check "the resumed thread finds the kept target by name" $? "${a:-none} kept"
