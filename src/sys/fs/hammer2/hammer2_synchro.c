@@ -1382,6 +1382,12 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		return (0);
 	}
 	/*
+	 * XXX Linux: held from here to this pass's own delete of it, see
+	 * hammer2_pfs.pass_hold.  Every return below passes one of the two
+	 * drops.
+	 */
+	atomic_add_int(&snap_pmp->pass_hold, 1);
+	/*
 	 * A target whose delete a verified pass could not finish, the lock
 	 * being held by something other than an unmount (a bulkfree scan
 	 * holds it across its sync of the device): deleted now, so the pass
@@ -1436,6 +1442,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: target %s error %d\n",
 				    tname, derror);
+			atomic_add_int(&snap_pmp->pass_hold, -1);
 			derror = hammer2_pfs_delete_byname(pmp->pfs_hmps[m],
 			    name, HAMMER2_PFSDEL_LOCKED);
 			if (derror && (hammer2_debug & 0x8000))
@@ -1607,8 +1614,15 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		HAMMER2_DEBUG_HOLD(hammer2_snapdel_hold_ms, "snapshot delete");
 #endif
 	thr->snap_clid = snap_pmp->pfs_clid;	/* Linux: read while it stands */
-	derror = hammer2_pfs_delete_byname(snap_pmp->pfs_hmps[0], name,
-	    HAMMER2_PFSDEL_TRYLOCK);	/* XXX Linux: the snapshot's own device */
+	/*
+	 * XXX Linux: the snapshot's own device, read with the id above while
+	 * the pass's hold stands.  The hold ends here and the PFS is not
+	 * read again: a delete by name may free it before the one below
+	 * takes the lock, which then finds nothing of the name.
+	 */
+	hmp = snap_pmp->pfs_hmps[0];
+	atomic_add_int(&snap_pmp->pass_hold, -1);
+	derror = hammer2_pfs_delete_byname(hmp, name, HAMMER2_PFSDEL_TRYLOCK);
 	if (derror && (hammer2_debug & 0x8000))
 		kprintf("syncsnap: delete %s error %d\n", name, derror);
 	/*

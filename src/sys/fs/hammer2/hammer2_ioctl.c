@@ -775,7 +775,13 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 			hammer2_lk_unlock(&hammer2_mntlk);
 		return (ENOENT);
 	}
-	if (pmp->mp) {
+	/*
+	 * XXX Linux: or held by a synchronization pass as its source
+	 * snapshot.  The pass keeps the PFS from its snapshot to its own
+	 * delete with no lock, and this ioctl refuses no name, so a delete
+	 * by name in between freed the PFS under the pass's scan.
+	 */
+	if (pmp->mp || pmp->pass_hold) {
 		if ((flags & HAMMER2_PFSDEL_LOCKED) == 0)
 			hammer2_lk_unlock(&hammer2_mntlk);
 		return (EBUSY);
