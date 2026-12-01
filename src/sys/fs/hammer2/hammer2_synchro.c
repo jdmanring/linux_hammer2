@@ -1233,6 +1233,41 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		hammer2_xop_pdata(&xop2->head);
 	}
 	hammer2_xop_retire(&xop2->head, HAMMER2_XOPMASK_VOP);
+
+	/*
+	 * XXX Linux: first the snapshot whose delete the last pass was
+	 * refused.  It is in memory and, for a remote source, on a connection
+	 * device the slot may no longer name, so it is found by its own
+	 * cluster id, under the lock, which keeps the device found.  Left
+	 * alone, the delete at the next pass's end would take it for that
+	 * pass's snapshot, the two having one name, and every pass after
+	 * would leave one PFS behind with its device.  Ahead of the test for
+	 * a source: with the link down no pass finds one, and the snapshot
+	 * would keep its connection device until a second dial or the
+	 * unmount.  Ahead of the idle test as well, since the master's own
+	 * copy stands until its SNAPDEL.  A lock still held puts the pass
+	 * off.
+	 */
+	if (thr->snap_left && pmp->pfs_names[idx] != NULL) {
+		snprintf(name, sizeof(name), "%s.h2sync-src",
+		    pmp->pfs_names[idx]);
+		if (!hammer2_lk_tryex(&hammer2_mntlk)) {
+			if (hammer2_debug & 0x8000)
+				kprintf("syncsnap: stale %s error %d\n", name,
+				    EAGAIN);
+			return (0);
+		}
+		hmp = hammer2_pfs_dev_byclid(&thr->snap_clid);
+		derror = hmp == NULL ? ENOENT :
+		    hammer2_pfs_delete_byname(hmp, name,
+		    HAMMER2_PFSDEL_LOCKED | HAMMER2_PFSDEL_SNAPONLY);
+		hammer2_lk_unlock(&hammer2_mntlk);
+		thr->snap_left = 0;
+		if (hammer2_debug & 0x8000)
+			kprintf("syncsnap: stale %s deleted, left by a refused "
+			    "delete, error %d\n", name, derror);
+	}
+
 	if (m < 0 || m == idx || pmp->pfs_hmps[m] == NULL ||
 	    pmp->pfs_names[idx] == NULL) {
 		/*
@@ -1262,35 +1297,6 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		return (hammer2_sync_pass(thr, NULL, list));
 	}
 	snprintf(tname, sizeof(tname), "%s.h2sync-tgt", pmp->pfs_names[idx]);
-
-	/*
-	 * XXX Linux: first the snapshot whose delete the last pass was
-	 * refused.  It is in memory and, for a remote source, on a connection
-	 * device the slot may no longer name, so it is found by its own
-	 * cluster id, under the lock, which keeps the device found.  Left
-	 * alone, the delete at the next pass's end would take it for that
-	 * pass's snapshot, the two having one name, and every pass after
-	 * would leave one PFS behind with its device.  Ahead of the idle
-	 * test, since the master's own copy stands until its SNAPDEL.  A lock
-	 * still held puts the pass off.
-	 */
-	if (thr->snap_left) {
-		if (!hammer2_lk_tryex(&hammer2_mntlk)) {
-			if (hammer2_debug & 0x8000)
-				kprintf("syncsnap: stale %s error %d\n", name,
-				    EAGAIN);
-			return (0);
-		}
-		hmp = hammer2_pfs_dev_byclid(&thr->snap_clid);
-		derror = hmp == NULL ? ENOENT :
-		    hammer2_pfs_delete_byname(hmp, name,
-		    HAMMER2_PFSDEL_LOCKED | HAMMER2_PFSDEL_SNAPONLY);
-		hammer2_lk_unlock(&hammer2_mntlk);
-		thr->snap_left = 0;
-		if (hammer2_debug & 0x8000)
-			kprintf("syncsnap: stale %s deleted, left by a refused "
-			    "delete, error %d\n", name, derror);
-	}
 
 	/*
 	 * The idle test.  The blockset is read as the flush left it, so a
