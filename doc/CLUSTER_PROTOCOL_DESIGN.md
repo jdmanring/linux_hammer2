@@ -864,7 +864,12 @@ its next idle test, deletes a recorded snapshot under a try of the
 lock, on the device `hammer2_pfs_dev_byclid()` finds it on; a lock
 still held puts the pass off. The name would not do: every pass's
 snapshot has the one name, and two slaves of one label share it.
-`H2_WIRE_SNAPHOLD=refuse` is that reading.
+`H2_WIRE_SNAPHOLD=refuse` is that reading. The step sits below the
+pass's test for a source, so a pass that finds none, the link being
+down, does not reach it: the recorded snapshot and its device then
+stay until a pass finds a source again or the slave's device is
+unmounted, whose cleanup finds the snapshot by the same id. That hold
+is read from the code and no run drives it.
 
 Who may follow a slot of `pfs_hmps[]`, in one place, with `hammer2.h`
 carrying the same rule beside the predicates. A slot is written under
