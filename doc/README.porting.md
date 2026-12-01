@@ -1116,6 +1116,17 @@ The unmount now flushes the queue and reads the counts before it lets
 the lock go; nothing on the queue takes that lock.
 `cluster-wire.sh` under `H2_WIRE_FREEHOLD=1` holds the free 15 s with a
 debug wait and reads the unmount waiting for it.
+A host booted with `panic_on_warn` stops at this warning, where
+DragonFly's assertion stops any host, so what can reach it matters. A
+refused mount and a pass resumed after a power cut do not: `fuzz-mount.sh`
+and `cluster-sync.sh` under `H2_CRASH=1` ran without it. Two shapes on
+record have left a count and are not closed. The unmount's scrap of
+unflushed chains, intermittent in one shape of a stopped pass, left 29
+chains in each of 18 `cluster-dmsg.sh` logs of 2026-10-20 to 2026-10-25,
+and three logs of 2026-11-03 show one inode left with no scrap before
+it, cause unread. No kept log since then holds either, outside the
+controls built to leave a count, and a run that meets one now fails
+on it.
 
 **`uma_zcreate(9)` cannot fail and `kmem_cache_create()` can.** Upstream
 asserts the zone pointer is non-NULL. `kmem_cache_create()` returns NULL
