@@ -85,6 +85,8 @@ hammer2 -s /mnt/s -t SLAVE -u "$clid" pfs-create CL
 Writes go through `/mnt/cl`. Each pass reads a snapshot of the master
 named `<pfs>.h2sync-src`, which refuses any mount, and keeps the slave's
 last verified copy as `<pfs>.h2sync-tgt` until a pass verifies again.
+The pass deletes its own snapshot when it ends; a `pfs-delete` of it
+while the pass is reading it fails with `EBUSY` (since 1.0.119).
 A master changed while the slave is mounted reaches the slave's media
 at the slave's unmount.
 
