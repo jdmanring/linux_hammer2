@@ -84,7 +84,7 @@ sleep "$secs"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "lockdep-reports $(dmesg | grep -cE 'possible circular locking|possible recursive locking|inconsistent lock state|bad unlock balance|held lock freed|BUG: sleeping function called|WARNING: .*lock|DEBUG_RWSEMS_WARN_ON')"
 echo "kasan $(dmesg | grep -c 'BUG: KASAN\|UBSAN:')"
-echo "bug $(dmesg | grep -cE '^\[[ 0-9.]*\] (BUG|kernel BUG):')"
+echo "bug $(dmesg | grep -cE '^\[[ 0-9.]*\] (BUG|kernel BUG|Oops):')"
 echo "debug-locks-mid $(dl)"
 echo "---report---"
 dmesg | grep -A40 -E 'possible circular locking|possible recursive locking|inconsistent lock state|bad unlock balance|held lock freed|DEBUG_RWSEMS_WARN_ON|BUG:' | head -60

@@ -1049,7 +1049,7 @@ echo "pass-sync-errors $(klog 'hammer2_sync_slaves: error')"
 echo "pass-refused-lines $(klog 'sync pass refused on clindex')"
 echo "pass-remote-xops $(klog 'H2 REMOTE ')"
 echo "pass-remote-ends $(kl | grep 'H2 REMOTE ' | grep -c -v 'end=00000000')"
-echo "pass-warnings $(kl | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|circular locking|possible recursive')"
+echo "pass-warnings $(kl | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive')"
 GUEST
 cat > "$W/stale.sh" <<'GUEST'
 # stale <down|up>: B's device opened again read-only after the pass, which
@@ -1643,7 +1643,7 @@ if [ "$FHOLD" != 0 ]; then
 		print "freehold-clean " (clean + 0)
 	    }'
 	echo "freehold-left $(kl | grep -c -E '[0-9]+ (modified )?(chain|inode|dio) left')"
-	echo "freehold-reports $(kl | grep -c -E 'BUG:|KASAN|refcount_t|WARNING')"
+	echo "freehold-reports $(kl | grep -c -E 'BUG:|KASAN|Oops|refcount_t|WARNING')"
 fi
 # H2_WIRE_SNAPHOLD, by the log's order from the first wait on: the link's
 # end inside it, the delete's wait, and the device's free before, inside
@@ -1662,7 +1662,7 @@ if [ "$SHOLD" != 0 ]; then
 		ended, h2 + 0, fr == "" ? "never" : fr, fr == "after" ? (tf - t2) * 1000000 : -1 }'
 	echo "snaphold-refused $(klog 'syncsnap: delete CL.h2sync-src error 11')"
 	echo "snaphold-unmount-deleted $(klog 'syncsnap: unmount deleted CL.h2sync-src error 0')"
-	echo "snaphold-reports $(kl | grep -c -E 'BUG:|KASAN|refcount_t|WARNING')"
+	echo "snaphold-reports $(kl | grep -c -E 'BUG:|KASAN|Oops|refcount_t|WARNING')"
 	echo "refuse-stale-deleted $(klog 'syncsnap: stale CL.h2sync-src deleted, left by a refused delete, error 0')"
 	echo "refuse-cdev-freed $(klog 'H2 CDEV freed')"
 	echo "refuse-left $(kl | grep -c -E '[0-9]+ (modified )?(chain|inode|dio) left')"
@@ -1748,7 +1748,7 @@ echo "cdev-blocks $(kl | grep 'H2 CDEV freed: blocks' | tail -1 | sed 's/.*block
 # The read-only gate's control enables emergency mode itself, and the
 # carried ioctl says so in a line holding the word WARNING; that line is
 # the harness's own act, not a report, so it is dropped by its full text.
-echo "kernel-warnings $(kl | grep -v -e 'MAX_LOCKDEP_ENTRIES too low' -e 'hammer2_ioctl_emerg_mode: WARNING: Emergency mode enabled' | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|circular locking|possible recursive|enqueued on deprecated workqueue')"
+echo "kernel-warnings $(kl | grep -v -e 'MAX_LOCKDEP_ENTRIES too low' -e 'hammer2_ioctl_emerg_mode: WARNING: Emergency mode enabled' | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive|enqueued on deprecated workqueue')"
 echo "lockdep-saturated $(klog 'MAX_LOCKDEP_ENTRIES too low')"
 # the connection device's own refusals, warnings by design
 echo "conn-warnings $(kl | grep 'WARNING' | grep -c -E 'hammer2_io_getblk_conn|hammer2_io\.c:')"
@@ -1929,7 +1929,7 @@ power_cut() {
 	  echo "H cut-precut-updates $(grep -c 'syncthr: update inode' "$FIXDIR/wire-run-$stamp-$cl-precut.klog" 2>/dev/null)"
 	  echo "H cut-precut-verdicts $(grep -c -E 'syncsnap: (verified|newer|unverified|interrupted) clindex' "$FIXDIR/wire-run-$stamp-$cl-precut.klog" 2>/dev/null)"
 	  echo "H cut-precut-hm2 $(grep -c 'hammer2: HM2 ' "$FIXDIR/wire-run-$stamp-$cl-precut.klog" 2>/dev/null)"
-	  echo "H cut-precut-warnings $(grep -v 'MAX_LOCKDEP_ENTRIES too low' "$FIXDIR/wire-run-$stamp-$cl-precut.klog" 2>/dev/null | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|circular locking|possible recursive|enqueued on deprecated workqueue')"; } >> "$W/out"
+	  echo "H cut-precut-warnings $(grep -v 'MAX_LOCKDEP_ENTRIES too low' "$FIXDIR/wire-run-$stamp-$cl-precut.klog" 2>/dev/null | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive|enqueued on deprecated workqueue')"; } >> "$W/out"
 }
 # DEFER(the first power-cut cell run over TLS): a rebooted
 # guest has lost its keyring, and neither this nor restart.sh provisions

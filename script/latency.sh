@@ -289,7 +289,7 @@ while [ "$n" -lt "$REPEAT" ]; do
 			# module warns of an object left allocated.
 			if [ \$m = 1 ]; then
 				test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-				echo \"kernel warnings \$(dmesg | grep -c 'cut here\|page allocation failure\|BUG: KASAN')\"
+				echo \"kernel warnings \$(dmesg | grep -c 'cut here\|page allocation failure\|BUG: KASAN\|Oops')\"
 			fi
 		" 2>&1)
 		printf '%s\n' "$out" | sed 's/^/  /'

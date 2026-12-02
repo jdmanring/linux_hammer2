@@ -153,7 +153,7 @@ umount /mnt/h2a; echo "umount vdb ROOT $?"
 echo "h2 threads after the last unmount $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2' /tmp/h2ps; true; } || echo unread)"
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
+echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
 REMOTE
 down
 v=$(grep -E 'guest (insmod failed|no pfsalloc_hold_ms|no pfsalloc_walk_hold_ms|race no hold within|snap no walk within|snap (pfs-create failed|mount vdc ROOT failed|remount))' "$T") && {
@@ -187,6 +187,6 @@ echo "pfs-create-race: $nc check(s), $nf failed"
 [ $nf = 0 ] || exit 1
 grep -q 'ring whole' "$T" && ! grep -q 'ring COULD-NOT-READ' "$T" || {
 	echo "pfs-create-race: COULD-NOT-READ: the guest's kernel ring lost its start marker" >&2; exit 2; }
-want "no warning, BUG, KASAN, lockdep or cut-here line in the log" 'guest log: warn 0 bug 0 kasan 0 circular 0 cut 0$'
+want "no warning, BUG, KASAN, oops, lockdep or cut-here line in the log" 'guest log: warn 0 bug 0 kasan 0 oops 0 circular 0 cut 0$'
 [ $nf = 0 ] || exit 1
 exit 0
