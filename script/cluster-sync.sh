@@ -916,7 +916,7 @@ finish() {
 	echo "space-after-bulkfree $(stat -f -c %f /mnt/h2m)"
 	timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s; timeout 60 umount /mnt/h2m
 	echo "cluster-umount ok"
-	echo "cluster-threads-after $(ps -eo comm | grep -c '^h2nod')"
+	echo "cluster-threads-after $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod' /tmp/h2ps; true; } || echo unread)"
 	# The per-chain scrap print is rate-limited, so its lines cap a count at
 	# the burst: two KASAN runs on 2026-11-09 printed ten each for thousands
 	# scrapped, with no "suppressed" line, which prints only on a later call.
@@ -1089,7 +1089,7 @@ if [ "$TREE" != 0 ]; then
 	mount -t hammer2 /dev/vdb@CL /mnt/h2c || exit 1
 	mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
 	hammer2 -s /mnt/h2s -t SLAVE -u "$clid" pfs-create CL >/dev/null 2>&1 || { echo "slave pfs-create failed"; exit 1; }
-	echo "cluster-thread $(ps -eo comm | grep -c '^h2nod-CL')"
+	echo "cluster-thread $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 	# The tree, one shell per writer, each taking the directories congruent
 	# to its number, as million-tree.sh does. Each file is past the 512 bytes
 	# an inode embeds, so its content has a data block the fingerprint
@@ -1145,7 +1145,7 @@ if [ "$TREE" != 0 ]; then
 	c=1
 	while [ $c -le "$PASS_CHANGES" ]; do
 		timeout 600 umount /mnt/h2c; timeout 600 umount /mnt/h2s
-		echo "change-$c-threads-down $(ps -eo comm | grep -c '^h2nod-CL')"
+		echo "change-$c-threads-down $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 		mount -t hammer2 /dev/vdb@CL /mnt/h2c || { echo "master-alone mount failed"; exit 1; }
 		# The same length as the file it replaces, so only the block's xxh
 		# tells the two apart.
@@ -1261,14 +1261,14 @@ done
 t1=$(date +%s%N); wait $up
 echo "lone-umount-ms $(( (t1 - t0) / 1000000 ))"
 echo "lone-umount-stack ${ls:-none}"
-echo "lone-threads-after $(ps -eo comm | grep -c '^h2nod-LONE')"
+echo "lone-threads-after $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-LONE' /tmp/h2ps; true; } || echo unread)"
 # The remount starts LONE's thread again, and pfs-delete stops it through
 # hammer2_pfsdealloc(); the PFS goes so the two volumes differ only by CL.
 mount -t hammer2 /dev/vdb@ROOT /mnt/h2m || exit 1
 sleep 1
-echo "lone-thread-remount $(ps -eo comm | grep -c '^h2nod-LONE')"
+echo "lone-thread-remount $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-LONE' /tmp/h2ps; true; } || echo unread)"
 hammer2 -s /mnt/h2m pfs-delete LONE >/dev/null 2>&1; echo "lone-delete-rc $?"
-echo "lone-threads-deleted $(ps -eo comm | grep -c '^h2nod-LONE')"
+echo "lone-threads-deleted $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-LONE' /tmp/h2ps; true; } || echo unread)"
 umount /mnt/h2m
 
 # 2. A MASTER with a set, then a SLAVE in the same cluster on the other volume.
@@ -1314,7 +1314,7 @@ if [ "${H2_FAULT:-0}" != 0 ]; then
 	echo 1 > /sys/module/hammer2/parameters/fail_alloc_after
 fi
 hammer2 -s /mnt/h2s -t SLAVE -u "$clid" pfs-create CL >/dev/null 2>&1 || { echo "slave pfs-create failed"; exit 1; }
-echo "cluster-thread $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "cluster-thread $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 if [ "${H2_FAULT:-0}" != 0 ]; then
 	n=0
 	while [ "$(cat /sys/module/hammer2/parameters/fail_alloc_after)" != 0 ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
@@ -1453,7 +1453,7 @@ done
 r0=$(fieldc replaced); d0=$(fieldc destroyed); f0=$(fieldc failed); a0=$(fieldc acted)
 rs0=$(fieldc rescan)
 timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s
-echo "diverge-threads-down $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "diverge-threads-down $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 mount -t hammer2 /dev/vdb@CL /mnt/h2c || { echo "master-alone mount failed"; exit 1; }
 rm -f /mnt/h2c/set/d0 /mnt/h2c/set/d1 /mnt/h2c/set/d2 /mnt/h2c/set/d3 /mnt/h2c/set/d4
 i=30; while [ $i -lt 35 ]; do head -c $(( i * 2003 + 777 )) /dev/urandom > /mnt/h2c/set/f$i; i=$((i + 1)); done
@@ -1468,7 +1468,7 @@ if [ "${H2_FAULT2:-0}" != 0 ]; then
 fi
 p0=$(passes CL)
 mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
-echo "diverge-threads-up $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "diverge-threads-up $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 if [ "${H2_FAULT2:-0}" != 0 ]; then
 	n=0
 	while [ "$(cat /sys/module/hammer2/parameters/fail_alloc_after)" != 0 ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
@@ -1590,7 +1590,7 @@ echo "write-destroys $(kl | sed -n '/h2probe: bigdir write start/,/h2probe: bigd
 # between deferrals: a real stop.
 u1=$(klog 'syncthr: update inode')
 timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s
-echo "backlog-threads-down $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "backlog-threads-down $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 mount -t hammer2 /dev/vdb@CL /mnt/h2c || { echo "backlog master-alone mount failed"; exit 1; }
 echo "h2probe: bigdir2 write start" > /dev/kmsg
 mkdir /mnt/h2c/bigdir2
@@ -1623,7 +1623,7 @@ if [ "$H2_INTERFLUSH" != 0 ]; then
 	echo "$H2_INTERFLUSH" > /sys/module/hammer2/parameters/sync_interflush
 fi
 mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
-echo "backlog-threads-up $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "backlog-threads-up $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 # The copy has begun once its update lines pass the baseline by more than a
 # root stamp or two: each inode the thread inserts and recurses into is
 # stamped and printed, so here the count is the copy's own, unlike the
@@ -1731,14 +1731,14 @@ echo "interrupt-stop-copied $(( $(copied) - u1 )) wanted $STOP_DEPTH after $(( $
 [ "$H2_INTERFLUSH" != 0 ] && echo "interflush $(cat /sys/module/hammer2/parameters/sync_interflush) $(( $(klog 'sync_interflush: clindex') - if0 ))"
 sh /tmp/kmsg-stream.sh --end $K	# a verdict not yet read would read as in the pass
 echo "interrupt-in-pass $([ "$(verdicts)" = "$v0" ]; echo $?)"
-echo "interrupt-threads-before $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "interrupt-threads-before $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 timeout 60 umount /mnt/h2c
 t0=$(date +%s%N); timeout 180 umount /mnt/h2s; urc=$?; t1=$(date +%s%N)
 echo "interrupt-umount-rc $urc"
 echo "interrupt-umount-ms $(( (t1 - t0) / 1000000 ))"
 sh /tmp/kmsg-stream.sh --end $K	# the counts below include the teardown's lines
 echo "interrupt-copied $(( $(copied) - u1 ))"
-echo "interrupt-threads $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "interrupt-threads $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 echo "interrupt-didbreak $(( $(klog didbreak) - db0 ))"
 echo "interrupt-rounds $(kl | awk -v n="$ir0" '/syncsnap: interrupted clindex/ { if (++c > n) v = $(NF - 2) } END { print v + 0 }')"
 echo "interrupt-src-cleaned $(klog 'syncsnap: unmount deleted CL.h2sync-src error 0')"
@@ -1780,7 +1780,7 @@ echo "resume-device-rc $drc"
 timeout 30 mount -t hammer2 /dev/vdb@CL /mnt/h2c; rrc=$?
 echo "resume-remount-rc $rrc"
 echo "resume-mounts $(mount 2>/dev/null | grep -c ' type hammer2')"
-echo "resume-thread $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "resume-thread $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 settle_wait
 echo "backlog-inserts $(( $(fieldc 'n>0') - ${ins0:-0} ))"
 echo "collapse-done $(klog 'syncsnap: collapse of .* on demand')"
@@ -1815,7 +1815,7 @@ passes() { echo $(( $(klog "sync_slaves pfs $1") + $(klog 'syncsnap: idle clinde
 mkdir -p /mnt/h2m /mnt/h2s /mnt/h2c
 mount -t hammer2 /dev/vdb@ROOT /mnt/h2m || { echo "recover master mount failed"; exit 1; }
 mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || { echo "recover slave mount failed"; exit 1; }
-echo "recover-threads $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "recover-threads $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 # The first pass deletes the source snapshot the cut left on the master and
 # finds the target the interrupted pass left on the slave, by name.
 n=0
@@ -1828,7 +1828,7 @@ echo "recover-tgt-kept $(klog 'syncsnap: target .* kept')"
 echo "recover-tgt-listed $(hammer2 -s /mnt/h2s pfs-list 2>/dev/null | grep -c 'h2sync-tgt')"
 timeout 30 mount -t hammer2 /dev/vdb@CL /mnt/h2c; rrc=$?
 echo "resume-remount-rc $rrc"
-echo "resume-thread $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "resume-thread $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 settle_wait
 finish
 GUESTB

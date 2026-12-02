@@ -200,7 +200,7 @@ sh /tmp/kmsg-stream.sh --started $K
 trap 'kill $KPID 2>/dev/null' EXIT
 kl() { sh /tmp/kmsg-stream.sh --read $K; }	# every read waits for the reader first
 klog() { kl | grep -c "$1"; }
-threads() { ps -eo comm | grep -c '^hammer2-msg'; }
+threads() { ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^hammer2-msg' /tmp/h2ps; true; } || echo unread; }
 A=/tmp/h2attach
 M=/mnt/h2d
 { echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# an earlier run's leaks are its own

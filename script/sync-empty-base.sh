@@ -269,7 +269,7 @@ echo "set-written $(find /mnt/c/set -type f | wc -l)"
 # the volume can be unmounted and remounted under the live master mount.
 timeout 30 mount -t hammer2 /dev/vdc@ROOT /mnt/s || { echo "slave-root-mount-failed"; exit 1; }
 hammer2 -s /mnt/s -t SLAVE -u "$clid" pfs-create CL >/dev/null 2>&1 || { echo "slave-pfs-create-failed"; exit 1; }
-echo "threads $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "threads $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 
 # Let the thread carry the set to the slave element once, so the slave's
 # topology holds the chains the later flush recurses into.

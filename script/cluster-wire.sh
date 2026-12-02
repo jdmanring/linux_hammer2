@@ -740,7 +740,7 @@ klog() { kl | grep -c "$1"; }
 # a line the module prints at an action read just after it: the stream to
 # $K can trail the print, so wait for one, at most 5 s
 klog1() { n=0; until [ "$(klog "$1")" -ge 1 ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done; klog "$1"; }
-threads() { ps -eo comm | grep -c '^hammer2-msg'; }
+threads() { ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^hammer2-msg' /tmp/h2ps; true; } || echo unread; }
 # a dial's TLS arguments, which tls.sh key writes; none on a plaintext
 # run. Read back only in the two shapes tls.sh writes, since they reach
 # h2service as root.
