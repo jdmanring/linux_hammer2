@@ -198,7 +198,7 @@ echo "type-b $(hammer2 -s /mnt/h2b pfs-list | awk '$3=="CL"{print $1}')"
 # pfs_nmasters <= 1, so two masters must each have one. One thread here
 # would mean the second volume was not seen and this is a lone master.
 sleep 2
-echo "quorum-threads $(ps -eo comm | grep -c '^h2nod-CL')"
+echo "quorum-threads $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 
 # The cluster's own mount. Every lookup through it is answered by the
 # quorum rather than by a single chain.
@@ -704,7 +704,7 @@ sync
 [ "${IDLE:-0}" -gt 0 ] && sleep "$IDLE"
 umount /mnt/h2q && echo "cluster-umount ok" || exit 1
 umount /mnt/h2b && umount /mnt/h2a || exit 1
-echo "threads-after $(ps -eo comm | grep -c '^h2nod')"
+echo "threads-after $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod' /tmp/h2ps; true; } || echo unread)"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "hung-task $(dmesg | grep -c 'blocked for more than') timeout $(cat /proc/sys/kernel/hung_task_timeout_secs 2>/dev/null || echo absent)"
 echo "debug-locks-after $(awk '/debug_locks:/ {print $2}' /proc/lockdep_stats 2>/dev/null)"

@@ -699,6 +699,18 @@ for s in script/*.sh; do
 		echo "       protection fault, which prints neither BUG: nor cut-here, passes it"
 		fail=$((fail + 1)); }
 done
+# A process list piped straight into a count prints 0 when ps fails, and
+# 0 is what a check for "no thread left" passes on: the form that writes
+# the list first and prints "unread" for an empty one is the only one.
+# One site was fixed and twenty-six were left with the shape.
+for s in script/*.sh; do
+	case "$s" in script/test-inventory.sh) continue ;; esac
+	command grep -n -v '^[[:space:]]*#' "$s" | command grep -E 'ps -e[^|]*[|] *grep -c' > /tmp/h2inv-ps.$$ || continue
+	echo "  FAIL $s: counts a process list piped from ps, which prints 0 when"
+	echo "       ps fails: $(head -1 /tmp/h2inv-ps.$$ | cut -c1-80)"
+	fail=$((fail + 1))
+done
+rm -f /tmp/h2inv-ps.$$
 [ "$nrep" -gt 0 ] || {
 	echo "  FAIL no script under script/ counts kernel reports, so the"
 	echo "       debug_locks check above read nothing"

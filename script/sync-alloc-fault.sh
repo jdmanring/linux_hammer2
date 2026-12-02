@@ -252,7 +252,7 @@ echo "in-thread-create $(dmesg | grep -A40 'FAULT_INJECTION: forcing' | grep -c 
 dmesg | grep -A12 'FAULT_INJECTION: forcing' | grep -E '^\[[ 0-9.]*\]  [a-z_]+' | head -14 | sed 's/^/  trace: /'
 echo "start-thread-log $(dmesg | grep -c 'cannot start thread')"
 echo "sync-exists $(hammer2 -s /mnt/h2a pfs-list 2>/dev/null | awk '$3=="SYNC"{print "yes"}')"
-echo "sync-thread $(ps -eo comm | grep -c '^h2nod-SYNC')"
+echo "sync-thread $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-SYNC' /tmp/h2ps; true; } || echo unread)"
 
 if [ "$crc" != 0 ]; then
 	# The create refused.  The module must have said why, and no half
@@ -288,11 +288,11 @@ fi
 # as one.
 umount /mnt/h2a
 mount -t hammer2 /dev/vdb@ROOT /mnt/h2a && echo "remount ok" || echo "remount-failed"
-echo "sync-thread-after-remount $(ps -eo comm | grep -c '^h2nod-SYNC')"
+echo "sync-thread-after-remount $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-SYNC' /tmp/h2ps; true; } || echo unread)"
 hammer2 -s /mnt/h2a pfs-delete SYNC >/dev/null 2>&1; echo "delete-rc $?"
-echo "threads-after-delete $(ps -eo comm | grep -c '^h2nod')"
+echo "threads-after-delete $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod' /tmp/h2ps; true; } || echo unread)"
 umount /mnt/h2a && echo "umount ok"
-echo "threads-after $(ps -eo comm | grep -c '^h2nod')"
+echo "threads-after $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod' /tmp/h2ps; true; } || echo unread)"
 # Scans before rmmod so the report's symbols resolve to the module.
 sleep 6
 if echo scan > /sys/kernel/debug/kmemleak 2>/dev/null && echo scan > /sys/kernel/debug/kmemleak; then

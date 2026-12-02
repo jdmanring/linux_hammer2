@@ -107,7 +107,7 @@ echo "interrupted $(klog 'syncsnap: interrupted clindex')"
 echo "pass-refused $(klog 'syncsnap: delete CL.h2sync-src error 11')"
 echo "src-listed-after $(hammer2 -s /mnt/h2m pfs-list 2>/dev/null | grep -c h2sync-src)"
 echo "cleanup-deleted $(klog 'syncsnap: unmount deleted CL.h2sync-src error 0')"
-echo "threads-after-delete $(ps -eo comm= | grep -c '^h2nod-CL')"
+echo "threads-after-delete $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 umount /mnt/h2s; echo "umount vdc ROOT $?"
 umount /mnt/h2m; echo "umount vdb ROOT $?"
 # A process list that cannot be read prints "unread", not a 0 that passes.
