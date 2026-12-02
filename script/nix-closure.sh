@@ -266,6 +266,7 @@ if [ $gc = 1 ]; then
 fi
 umount /mnt/h2; echo "second umount exit \$?"
 umount /mnt/sq; [ $erofs = 1 ] && umount /mnt/er
+rmmod hammer2; echo "rmmod exit \$?"
 echo "debug_locks \$(awk '/debug_locks:/{print \$2}' /proc/lockdep_stats)"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "lockdep ceiling \$(dmesg | grep -c 'MAX_LOCKDEP')"
@@ -273,7 +274,6 @@ echo "kernel warnings \$(dmesg | grep -c 'cut here\|page allocation failure\|BUG
 dmesg | grep -n 'cut here\|page allocation failure\|MAX_LOCKDEP\|lockdep is turned off\|^\[.*\] WARNING:\|BUG:' | sed 's/^/warning at /'
 dmesg | grep -m1 -A30 'cut here\|page allocation failure\|BUG: KASAN' | head -32
 dmesg > /tmp/closure-dmesg.txt
-rmmod hammer2; echo "rmmod exit \$?"
 GUEST
 echo "  built from $built, $npaths store paths from $(basename "$CLOSURE") on a $SIZE volume, erofs $erofs, ext4 $ext4, writers $jobs"
 er_arg=""; [ $erofs = 1 ] && er_arg=$ER

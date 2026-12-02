@@ -706,7 +706,6 @@ umount /mnt/h2q && echo "cluster-umount ok" || exit 1
 umount /mnt/h2b && umount /mnt/h2a || exit 1
 echo "threads-after $(ps -eo comm | grep -c '^h2nod')"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "kernel-warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|circular locking|possible recursive')"
 echo "hung-task $(dmesg | grep -c 'blocked for more than') timeout $(cat /proc/sys/kernel/hung_task_timeout_secs 2>/dev/null || echo absent)"
 echo "debug-locks-after $(awk '/debug_locks:/ {print $2}' /proc/lockdep_stats 2>/dev/null)"
 # Before rmmod, so the report's %pS resolves the module's own symbols, and
@@ -756,6 +755,9 @@ fi
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "scrapped $(dmesg | grep -o 'unmount scrapped [0-9]* chain' | awk '{s += $3} END {print s + 0}')"
 echo "scrap-summaries $(dmesg | grep -c 'unmount scrapped [0-9]* chain')"
+# After the unload, which is where the module warns of an object left
+# allocated at exit.
+echo "kernel-warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|circular locking|possible recursive')"
 dmesg | tail -40 > /tmp/q.log
 dmesg > /tmp/q.klog
 GUEST
