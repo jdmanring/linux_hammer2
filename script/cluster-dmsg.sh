@@ -1353,6 +1353,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	keysel s55n2 1 1 1 "s55n2: the same mount with the peer proving the first key: vdc receives CL and not ROOT, and vdb refuses vdc's ROOT"
 	pp=$(val s55p-lines)
 	[ "$(val s55p-create)" = 0 ] && [ "$(num "$(field " $pp" error17)" 0)" -ge 1 ] && [ "$(num "$(field " $pp" kept)" 0)" -ge 1 ] && [ "$(num "$(field " $pp" deleted)" 1)" = 0 ] && [ "$(num "$(field " $pp" listed)" 0)" = 1 ]; check "s55p: the local pass keeps a newfs CL.h2sync-src, which is no snapshot, and stops at EEXIST" $? "create $(val s55p-create), waited $(val s55p-wait) s; $pp"
+	[ "$(num "$(val threads-end)" 9)" = 0 ]; check "the unmounts leave no message thread before the unload" $? "$(val threads-end) threads"
 	final_checks
 	echo "dmsg: TLS link, $checks check(s), $fail failed${skipped:+, arm 4 not driven}"
 	[ "$fail" -eq 0 ] || exit 1
@@ -1515,6 +1516,7 @@ sb=$(num "$(val log-shitcan-before)" 0); sa=$(num "$(val log-shitcan-after)" 0)
 [ "$(num "$(field "$(val hold-start)" spans_open)" 0)" = 3 ] && [ "$(num "$(val log-spantab0-after-hold)" 0)" -ge 2 ] && [ "$(num "$(val log-spanleft)" 1)" = 0 ]; check "stage 1: the unmount under three open PROTO_2 spans empties the table by the teardown's DELETEs, nothing left for the sweep" $? "spans_open $(field "$(val hold-start)" spans_open), $(val log-spantab0-after-hold) line(s) at zero, $(val log-spanleft) left"
 cu=$(num "$(val ctl-umount-ms)" 99999); sf=$(num "$(val log-shitcan-final)" 0)
 [ "$cu" -lt 3000 ] && [ "$sf" = "$sa" ]; check "socket_faults: control, with the daemon closed first the unmount is fast and the line is absent" $? "$cu ms, line count $sa to $sf"
+[ "$(num "$(val ctl-umount-rc)" 1)" = 0 ] && [ "$(num "$(val ctl-threads-after)" 9)" = 0 ]; check "socket_faults: control, the unmount returns 0 and leaves no thread" $? "exit $(val ctl-umount-rc), $(val ctl-threads-after) threads"
 
 final_checks
 

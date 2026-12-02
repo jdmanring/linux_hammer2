@@ -152,10 +152,13 @@ check "BUG lines: ${bug:-?}" $r
 check "the module unloaded, so the threads stopped" $unload
 n=7
 if [ $unload = ok ]; then
-	n=8
+	n=9
 	u=$(get unload-reports)
 	[ "${u:-1}" = 0 ] && r=ok || r=no
 	check "kernel reports through the unload: ${u:-?}" $r
+	a=$(get debug-locks-after)
+	[ "$a" = 1 ] && r=ok || r=no
+	check "lockdep still on after the unload: debug_locks ${a:-?}" $r
 fi
 
 ringcnr=
