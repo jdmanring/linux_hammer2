@@ -20,6 +20,10 @@
 #     lock nobody took says nothing.
 #   - the report read from the wrong window.  dmesg is cleared before the
 #     load and read after the unload, so nothing from an earlier run counts.
+#   - a leak at the unload.  The report is read before the unload, which a
+#     broken lock can wedge, and the module warns of an object left
+#     allocated only as it unloads; once rmmod has returned, the log is
+#     read again and a report in it fails the run.
 #
 # Cannot prove: anything about a caller of this lock, since there is none;
 # it proves lockdep's view of the lock on its own.
@@ -91,6 +95,10 @@ while [ ! -s /tmp/h2-rmmod-rc ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
 if [ -s /tmp/h2-rmmod-rc ] && [ "$(cat /tmp/h2-rmmod-rc)" = 0 ]; then
 	echo "debug-locks-after $(dl)"
 	dmesg | grep 'ccms locktest rounds' | sed 's/.*ccms locktest rounds /rounds /'
+	# Read again once the unload has returned, which is where the module
+	# warns of an object left allocated; the reads above come before it.
+	test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+	echo "unload-reports $(dmesg | grep -cE 'WARNING|BUG:|KASAN|UBSAN:|Oops')"
 else
 	echo "rmmod-failed"
 fi
@@ -142,6 +150,13 @@ check "KASAN and UBSAN reports: ${kasan:-?}" $r
 [ "${bug:-1}" = 0 ] && r=ok || r=no
 check "BUG lines: ${bug:-?}" $r
 check "the module unloaded, so the threads stopped" $unload
+n=7
+if [ $unload = ok ]; then
+	n=8
+	u=$(get unload-reports)
+	[ "${u:-1}" = 0 ] && r=ok || r=no
+	check "kernel reports through the unload: ${u:-?}" $r
+fi
 
 ringcnr=
 printf '%s\n' "$out" | grep -q 'ring whole' && ! printf '%s\n' "$out" | grep -q 'ring COULD-NOT-READ' || ringcnr=" linux"
@@ -151,5 +166,5 @@ if [ $bad -ne 0 ]; then
 	echo "ccms-lockdep: $bad failed"
 	exit 1
 fi
-echo "ccms-lockdep: 7 check(s), 0 failed, $SECS s on $grel"
+echo "ccms-lockdep: $n check(s), 0 failed, $SECS s on $grel"
 exit 0

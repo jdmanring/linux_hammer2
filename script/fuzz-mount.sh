@@ -124,13 +124,14 @@ if mount -t hammer2 -o $opt "$dev@LABEL" /mnt/fz 2>/dev/null; then
 else
 	v="refused"
 fi
+# Unloaded after every image, in both arms, and counted after: the unload
+# is where the module warns of an object left allocated that no unmount
+# saw, and a refused mount reaches no unmount.
+timeout 60 rmmod hammer2 2>/dev/null; r=" rmmod=$?"
 g=$(test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ)
 h=$(dmesg | grep -c "device in error, see")
 w=$(dmesg | grep -v "device in error" | grep -c -i "WARNING\|BUG\|UBSAN\|Oops\|hung task\|panic\|lockdep\|circular")
-r=""
-if [ "$opt" = rw ]; then
-	timeout 60 rmmod hammer2 2>/dev/null; r=" rmmod=$?"; insmod /tmp/hammer2.ko 2>/dev/null
-fi
+insmod /tmp/hammer2.ko 2>/dev/null; r="$r insmod=$?"
 echo "$v $g hpanic=$h$r warn=$w"
 [ "$w" -gt 0 ] && dmesg | grep -v "device in error" | grep -i -A12 "WARNING\|BUG\|Oops\|hung task\|panic\|circular" | head -40
 exit 0
@@ -227,9 +228,18 @@ PY
 	*" write_errors=0 "*|refused*) ;;
 	*" write_errors="*) wrefused=$((wrefused + 1));;
 	esac
+	# Judged one at a time: a single case with both as alternatives
+	# passed a refused unload whenever the unmount had returned 0.
 	case "$v" in
-	*" rmmod=0 "*|*" umount=0 "*) ;;
-	*" rmmod="*|mounted*" umount="*) stuck=$((stuck + 1)); echo "  FAIL  image $i ($mut): umount or rmmod did not return 0: $v";;
+	mounted*|refused*)
+		case "$v" in
+		*" rmmod=0 insmod=0 "*) ;;
+		*) stuck=$((stuck + 1)); echo "  FAIL  image $i ($mut): rmmod or the reload after it did not return 0: $v";;
+		esac
+		case "$v" in
+		refused*|mounted*" umount=0 "*) ;;
+		*) stuck=$((stuck + 1)); echo "  FAIL  image $i ($mut): umount did not return 0: $v";;
+		esac;;
 	esac
 	case "$v" in
 	mounted*) mounted=$((mounted + 1));;

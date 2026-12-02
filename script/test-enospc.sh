@@ -1204,7 +1204,13 @@ out=$(ssh "$GUEST_SSH" '
 	# still print after it; a read among them that waited out its 30 s is
 	# refused here, before the unload prints.
 	sh /tmp/kmsg-stream.sh --end /tmp/kmsg.log
+	# The unload is where the module warns of an object left allocated
+	# that no unmount saw, one a refused mount left among them, so the
+	# reports from the marker on are counted after it returns.
+	echo "<6>h2unload-start" > /dev/kmsg
 	timeout 30 rmmod hammer2; echo "rmmod $?"
+	echo "unload warnings $(kl | command sed -n "/h2unload-start/,\$p" | command grep -c "cut here\|page allocation failure\|BUG: KASAN: \|Oops: " || true) marker $(kl | command grep -c h2unload-start || true)"
+	sh /tmp/kmsg-stream.sh --end /tmp/kmsg.log
 	kill $kpid 2>/dev/null
 ' 2>&1)
 echo "  built from $built"
@@ -1541,6 +1547,10 @@ fi
 printf '%s\n' "$out" | command grep -q '^kernel warnings 0' ||
 	{ echo "  FAIL  the kernel warned during the run:"
 	  printf '%s\n' "$out" | sed -n 's/^kernel warnings/        &/p'
+	  fail=$((fail + 1)); }
+printf '%s\n' "$out" | command grep -q '^unload warnings 0 marker 1$' ||
+	{ echo "  FAIL  the unload warned, or its count read no marker:"
+	  printf '%s\n' "$out" | sed -n 's/^unload warnings/        &/p'
 	  fail=$((fail + 1)); }
 printf '%s\n' "$out" | command grep -q '^oops 0$' ||
 	{ echo "  FAIL  the kernel faulted during this run:"

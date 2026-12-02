@@ -131,10 +131,10 @@ out=$(ssh "$GUEST_SSH" '
 	mount -t hammer2 -o ro /dev/vdb@ROOT /mnt/h2root
 	echo "mapped sum after remount $(md5sum /mnt/h2root/mapped | cut -d" " -f1)"
 	umount /mnt/h2root
+	rmmod hammer2
 	echo "debug_locks $(sed -n "s/^ *debug_locks: *//p" /proc/lockdep_stats)"
 	test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 	echo "reports $(dmesg | grep -ci "warn\|bug\|ubsan\|oops")"
-	rmmod hammer2
 ' 2>&1)
 printf '%s\n' "$out" | sed 's/^/  guest  /'
 $VIRSH detach-disk "$GUEST" vdb >/dev/null 2>&1

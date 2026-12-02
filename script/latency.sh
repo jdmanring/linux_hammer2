@@ -278,13 +278,19 @@ while [ "$n" -lt "$REPEAT" ]; do
 				dmesg -C; echo h2ring-start > /dev/kmsg
 				$LATCMD /mnt/$fs $fs $MIB $OPS 2>&1
 				$KSYMS
-				test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-				echo \"kernel warnings \$(dmesg | grep -c 'cut here\|page allocation failure\|BUG: KASAN')\"
+				m=1
 			else
 				echo \"SKIP /mnt/$fs is not a mount point, so no reading was taken\"
+				m=0
 			fi
 			umount /mnt/h2 /mnt/e4 /mnt/bt 2>/dev/null
 			rmmod hammer2 2>/dev/null || true
+			# Counted after the unmount and the unload, which are where the
+			# module warns of an object left allocated.
+			if [ \$m = 1 ]; then
+				test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+				echo \"kernel warnings \$(dmesg | grep -c 'cut here\|page allocation failure\|BUG: KASAN')\"
+			fi
 		" 2>&1)
 		printf '%s\n' "$out" | sed 's/^/  /'
 		if [ -n "$PERF" ]; then

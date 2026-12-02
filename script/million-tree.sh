@@ -286,6 +286,7 @@ if [ $CHURN = 1 ]; then
 	fi
 fi
 umount /mnt/tree; echo "second umount exit \$?"
+rmmod hammer2; echo "rmmod exit \$?"
 echo "debug_locks \$(awk '/debug_locks:/{print \$2}' /proc/lockdep_stats)"
 # A lockdep ceiling is the guest kernel's configuration running out, not
 # a report about the driver, and it reads as neither pass nor failure
@@ -304,7 +305,6 @@ grep -E 'lock-classes|direct dependencies|dependency chains|stack-trace entries'
 echo "kmsg lines \$(dmesg | wc -l)"
 echo "kernel warnings \$(dmesg | grep -c 'cut here\|page allocation failure\|BUG: KASAN')"
 dmesg | grep -m1 -A30 'cut here\|page allocation failure\|BUG: KASAN' | head -32
-rmmod hammer2; echo "rmmod exit \$?"
 GUEST
 echo "  built from $built, $N files under $FAN directories on a $SIZE volume"
 boot "$GUEST" "$GUEST_SSH" || { down "$GUEST" "$GUEST_SSH"; exit 2; }

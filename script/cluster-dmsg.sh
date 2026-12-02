@@ -209,8 +209,6 @@ echo 256 > /sys/module/hammer2/parameters/debug 2>/dev/null
 echo "debug $(cat /sys/module/hammer2/parameters/debug 2>/dev/null)"
 # The end of every mode: warnings, kmemleak before and after the unload.
 finish() {
-echo "kernel-warnings $(kl | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|circular locking|possible recursive')"
-sh /tmp/kmsg-stream.sh --end $K	# after the last read, so a read that waited out its 30 s is refused
 # Before rmmod, so the report's %pS resolves the module's own symbols, and
 # after the wait the scanner's age rule needs (kmemleak.c MSECS_MIN_AGE,
 # 5000 ms), as cluster-sync.sh does. The message core allocates a state and
@@ -254,6 +252,10 @@ elif echo scan > /sys/kernel/debug/kmemleak 2>/dev/null && echo scan > /sys/kern
 	[ "$h2n" = 0 ] || sed 's/^/kmemleak-unloaded-report /' /sys/kernel/debug/kmemleak | head -200
 fi
 echo "threads-final $(threads)"
+# After the unload, which is where the module warns of an object left
+# allocated at exit.
+echo "kernel-warnings $(kl | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|circular locking|possible recursive')"
+sh /tmp/kmsg-stream.sh --end $K	# after the last read, so a read that waited out its 30 s is refused
 }
 # H2_DMSG_TLS=1: the TLS link with tlshd and a stub agent answering, one
 # guest, vdb and vdc each mounted @ROOT; the host side's comment lists the

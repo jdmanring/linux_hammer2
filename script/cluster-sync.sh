@@ -938,16 +938,6 @@ finish() {
 		!seen { if ($0 ~ / completed / || index($0, " no element chain")) seen = 1; next }
 		{ if ($0 ~ /kept chain.s. left modified/) { for (i = 1; i < NF; i++) if ($i == "clindex") v = $(i + 2) } else v = 0; exit }
 		END { if (v != "") print v; else if (seen) print 0 }')"
-	# The guest's virtual GPU times out waiting for a vblank under a heavy
-	# write (drm_vblank.c and drm_atomic_helper.c WARNINGs, two in one run on
-	# 2026-10-18), which is the guest's and not the port's. Those lines name
-	# drivers/gpu/drm/ and are counted apart, so they neither hide a report of
-	# the port's nor fail the run on their own.
-	echo "kernel-warnings $(kl | grep -E 'WARNING|BUG:|UBSAN:|circular locking|possible recursive' | grep -vc 'drivers/gpu/drm/')"
-	echo "gpu-warnings $(kl | grep -c 'WARNING.*drivers/gpu/drm/')"
-	# After the last read of the run, so a read that waited out its 30 s,
-	# the teardown's counts above among them, is refused.
-	sh /tmp/kmsg-stream.sh --end $K
 	# Before rmmod, so the report's %pS resolves the module's own symbols. The
 	# scan used to follow rmmod, where those symbols print as addresses and only
 	# a process named hammer2 could match, and to run without the wait the
@@ -989,6 +979,17 @@ finish() {
 		echo "kmemleak-unloaded $h2n"
 		[ "$h2n" = 0 ] || sed 's/^/kmemleak-unloaded-report /' /sys/kernel/debug/kmemleak | head -200
 	fi
+	# The guest's virtual GPU times out waiting for a vblank under a heavy
+	# write (drm_vblank.c and drm_atomic_helper.c WARNINGs, two in one run on
+	# 2026-10-18), which is the guest's and not the port's. Those lines name
+	# drivers/gpu/drm/ and are counted apart, so they neither hide a report of
+	# the port's nor fail the run on their own. Counted after the unload,
+	# which is where the module warns of an object left allocated at exit.
+	echo "kernel-warnings $(kl | grep -E 'WARNING|BUG:|UBSAN:|circular locking|possible recursive' | grep -vc 'drivers/gpu/drm/')"
+	echo "gpu-warnings $(kl | grep -c 'WARNING.*drivers/gpu/drm/')"
+	# After the last read of the run, so a read that waited out its 30 s,
+	# the teardown's counts above among them, is refused.
+	sh /tmp/kmsg-stream.sh --end $K
 	sync
 	kill $KPID 2>/dev/null
 }

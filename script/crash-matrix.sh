@@ -212,9 +212,9 @@ if echo "after the cut, by linux" > /mnt/c/crash/linux-after; then wst=0; else w
 sync; echo "write after recovery exit \$wst"
 df -h /mnt/c | tail -1 | sed 's/^/free /'
 umount /mnt/c; echo "umount exit \$?"
+rmmod hammer2
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "debug_locks \$(awk '/debug_locks:/{print \$2}' /proc/lockdep_stats)"; echo "kmsg lines \$(dmesg | wc -l)"; dmesg | grep -c -i 'WARNING\|BUG\|UBSAN\|hung task' | sed 's/^/reports /'
-rmmod hammer2
 GUEST
 cat > "$W/recover-fbsd.sh" <<GUEST
 kldstat -q -m hammer2 || kldload hammer2 || exit 1
