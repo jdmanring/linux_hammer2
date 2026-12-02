@@ -29163,3 +29163,214 @@ thread on a remote element's slot once two masters are counted, which
 no kept slave log shows happening, and a `pfs-delete` of a running
 local pass's source snapshot frees the PFS under the pass. Each is its
 own increment.
+
+## A pass's source snapshot freed under it, an element's delete that left one, and counts blind to the unload and to an oops, 2026-12-02
+
+The entry above left two items open that are closed here, the stale
+step below the test for a source and the delete of a running pass's
+source snapshot (T2 there). A class audit of the defects found in the
+increments before this one found a third kernel defect and six
+classes of harness defect, and both are in this entry. Every file
+named below is under `p7-notes/crash-instrument/inc17/` unless another
+place is given.
+
+### The pass's source snapshot freed under it
+
+A pass keeps its source snapshot's PFS from the snapshot to its own
+delete of it, with `hammer2_mntlk` let go for the scan between.
+`hammer2_pfs_delete_byname()` refused a mounted PFS and no other, and
+the delete ioctl refuses no name, so a `pfs-delete CL.h2sync-src` on
+the master's device freed the structure the pass went on to read.
+`cluster-sync.sh` under `H2_SYNC_SRCDEL=1` (`8acc9dbd`) runs that
+delete where the harness lists the snapshot mid-pass. On the unfixed
+module on `h2kasan-7.3tls` the guest hung past the harness's 2400 s
+(`trial1.log`): its ring holds a general protection fault, a KASAN
+null-pointer dereference in `hammer2_xop_testset_ipdep()` under
+`hammer2_sync_slaves()` under `hammer2_sync_pass_snap()`, thread
+`h2nod-CL` (`fixtures/cluster-hang-20261201-122252.klog:5744-5783`).
+The harness failed that run through the hang alone: its count of
+kernel reports matched none of the fault's lines, which is the second
+harness class below.
+
+The fix (`9acfce42`) counts the pass on the snapshot's PFS,
+`pass_hold`, under the lock that took the snapshot, and drops it ahead
+of the pass's own delete with the device and the cluster id already
+read; the delete answers `EBUSY` for a held PFS as for a mounted one.
+DragonFly has no snapshot pass, and the count is marked `XXX`.
+
+### The stale step below the test for a source
+
+A snapshot left by a refused delete was deleted by the next pass, but
+below its test for a source, so with the link down no pass reached
+the step and the snapshot and its connection device waited for a
+second dial or the slave's unmount. The step moves above the test
+(`82fe3805`); it needs the slave's own name and the left snapshot's
+cluster id, both read without a source. The driver is
+`cluster-wire.sh` under `H2_WIRE_SNAPHOLD=refusecut` (`f5a71db7`): the
+refusal of the entry above, then the relay hung up with no dial after
+it. Its first reading (`trial2.log`, at `82fe3805`) failed the control
+and the fix on the same two checks, both the harness's: with the relay
+hung up and no dial, the link's end deletes its spans and detaches the
+element by that, and the device keeps the link's reference until
+`hammer2_remote_conn_end()`, which only a second dial or the teardown
+runs, so it is freed at the unmount and not before. The checks read
+that since `e90df8aa`, and the fix's run in `trial2.log` already shows
+it: the stale delete before the unmount 1, the unmount's 0.
+
+### An element's delete left its pass's snapshot
+
+Found by the class audit below and refused at its reviewer's verdict.
+`hammer2_pfsdealloc()` stopped the element's synchronization thread
+under the `hammer2_mntlk` its caller holds. A pass the stop ended
+reached its own delete of its source snapshot, the try of the lock was
+refused, and the refusal was recorded on a thread that then exited, so
+no later pass and no unmount's cleanup read it, and the snapshot stayed
+listed and in memory on the master's device until that device's
+teardown. `script/sync-elem-delete.sh` (`321cd058`) deletes the slave
+element once the pass's snapshot is listed and reads that the delete
+met the pass between its snapshot and its end. The fix (`2db09fb3`)
+freezes the thread and runs `hammer2_sync_snap_cleanup()` before the
+stop, under the caller's lock, as `hammer2_pfsfree_scan()` does at a
+device's teardown. `trial4.log` (`1653efa8`, which finds the script's
+volumes by serial since the KASAN guest of `trial3.log` named the
+second hot-added disk `vdb`) read the module of `321cd058` exit 1 with
+2 of 8 failed on both kernels (the snapshot listed after the delete,
+the cleanup's line 0), the premise met in each (interrupted 1, the
+pass's delete refused 1), and the fix exit 0 at 9 checks, no report,
+oops or left line on either.
+
+### Harness counts
+
+Six classes, each with the gate rule or the control that shows it can
+fail:
+
+- Sixteen harnesses took their last count of kernel reports before the
+  module unloaded (`f61d9b78`), so a leak reported at the unload, which
+  is the only check that sees a mount that failed or was refused, could
+  not fail them; `latency.sh` counted before its unmount as well, and
+  `fuzz-mount.sh`, whose subject is refused mounts, unloaded in its read
+  arm only at poweroff.
+- Twenty of the twenty-nine harnesses that count kernel reports matched
+  no line of a general protection fault (`e8166a8d`), the shape trial1's
+  fault took. `test-inventory.sh` now fails a counter without `Oops`;
+  run against the parent's scripts it names nineteen files, against
+  `e8166a8d`'s none (`inv-rules-control-*.out`). `ring-flood.sh` plants
+  the text `H2_RING_PLANT` names, so an `Oops` line is the control for a
+  counter on the guest.
+- Twenty-six thread counts in seven harnesses were `ps` piped into
+  `grep -c`, which prints 0, the passing value, when `ps` fails
+  (`1cff3d62`). Each prints `unread` on an empty list, and every
+  consumer fails on it. The gate refuses the shape; it names seven files
+  at `e8166a8d` and none at `1cff3d62`.
+- Readings printed and judged by nothing (`5a7fc9ac`): thread counts and
+  unmount statuses in `sync-alloc-fault.sh`, `cluster-sync.sh` and
+  `cluster-dmsg.sh`, `cluster-sync.sh`'s "cluster-umount ok" printed
+  whatever the unmounts returned, `ccms-lockdep.sh`'s `debug_locks`
+  after the unload, `fuzz-mount.sh`'s image with no verdict line, which
+  counted as nothing, and `dfly-enospc.sh`'s guest status.
+- `cluster-sync.sh`'s self-test listed the old pattern after the oops
+  commit and failed when run (`84bf2d34`).
+- Disks attached by position: the multi-disk harnesses can meet the
+  guest's order moving (trial3's KASAN half). Fixed in
+  `sync-elem-delete.sh` alone and left open for the others, below.
+
+`ctl1.sh` states its readings in its header ahead of the run and read
+them on `h2debug-7.3tls` (`ctl1.log`). Its leak is one line added to
+the module's exit path, raising `hammer2_count_dio_allocated` just
+before `hammer2_assert_clean()`, so the unload alone prints "1 dio
+left" and the warning and the last unmount reads 0. On `194aa9a4` with
+that line, fifteen of the sixteen harnesses exited 1 with their
+kernel-report count as the one failing check: `test-enospc.sh` on
+"unload warnings 1 marker 1", `ccms-lockdep.sh` on "kernel reports
+through the unload: 1", `fuzz-mount.sh` on all five images, and
+`crash-matrix.sh`, `cut-flush.sh` and `f4-roundtrip.sh` on the count of
+each of their two Linux mounts. On `194aa9a4` unchanged, the same
+fifteen exited 0. On `1653efa8`, the harnesses before this round, with the leak:
+`bulkfree.sh`, `pfs-domains.sh`, `cluster-quorum.sh`,
+`cluster-dmsg.sh`, `fuzz-mount.sh` and `ccms-lockdep.sh` exited 0,
+blind to it. With the unchanged module and an `Oops` line planted on
+the guest's disk as `ring-flood.sh`'s hook,
+`cluster-sync.sh`, `bulkfree.sh`, `ccms-lockdep.sh` and
+`cluster-quorum.sh` at `194aa9a4` exited 1 on their counts, and the
+first three at `1653efa8` exited 0; each of the seven runs read the
+plant fired. `latency.sh` ran in none of ctl1's arms: the batch set
+`H2_LAT_MIB=64`, below the harness's floor of 256, and it refused each
+with exit 2. `ctl2.sh` ran its five arms at 256 MiB (`ctl2.log`):
+with the leak at `194aa9a4`, exit 1 with three failures, the report count of each of
+its three runs, since each run loads the module, mounts the hammer2
+volume beside ext4 and btrfs, and unloads it before its count, and a
+fresh load re-arms the warning; unchanged, exit 0; the plant at
+`194aa9a4` exit 1 on the hammer2 run's count, the hook running once,
+and at `1653efa8` exit 0, both fired. Its leak arm at `1653efa8` could
+not run: guest A's boot took no carrier event on `eth0`, so
+NetworkManager left it unavailable and ssh went unanswered, which is
+one boot of the 85 in the guest's kept NetworkManager log. `ctl3.sh`
+ran that arm alone (`ctl3.log`): exit 0, blind to the leak as the
+other six harnesses at `1653efa8` were. QEMU cores stayed 0.
+
+### Readings at `194aa9a4`
+
+`final.sh` states its readings in its header ahead of the run
+(`final.log`). Its tip modules carry the srcversion of `2db09fb3`'s
+kept fix modules on both builds, which the batch required before it
+booted a guest. Its controls are the module of `f5a71db7`, the stale
+step below the test for a source, and the module of `321cd058`, the
+element delete without its cleanup.
+
+| reading at `194aa9a4` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| control, `H2_WIRE_SNAPHOLD=refusecut` | exit 1, 1 of 45 failed: stale deletes before the unmount 0, the unmount's 1 | exit 1, the same check: stale 0, the unmount's 1; no KASAN line |
+| tip, `=refusecut` | 45 checks, 0 failed: refused 1, stale deleted 1, the unmount's 0, device freed 1, 0 left | 45 checks, 0 failed, the same counts |
+| tip, `=refuse` | 46 checks, 0 failed | 46 checks, 0 failed |
+| tip, plain | 36 checks, 0 failed | not run |
+| `cluster-sync.sh H2_SYNC_SRCDEL=1` | 63 checks, 0 failed: the delete inside the pass refused `EBUSY`, the snapshot still listed | 63 checks, 0 failed, the same; no KASAN line |
+| `cluster-sync.sh` | not run here; ctl1's clean arm, 61 checks, 0 failed | 61 checks, 0 failed |
+| control, `sync-elem-delete.sh` | exit 1, 2 of 8 failed: listed after the delete 1, the cleanup 0 | exit 1, the same two |
+| tip, `sync-elem-delete.sh` | 9 checks, 0 failed: listed after 0, the cleanup 1, threads after 0 | 9 checks, 0 failed, the same |
+| `cluster-dmsg.sh`, TLS and plain | 83 and 88 checks, 0 failed | not run |
+| `sync-empty-base.sh` | 18 checks, 0 failed | not run |
+| `test-fixtures.sh`, `test-enospc.sh` | fixtures 0 failures; enospc in ctl1's clean arm, 0 failures | 0 failures each; enospc's unload warnings 0, marker 1 |
+| `sync-alloc-fault.sh` | not run | 13 checks, 0 failed: threads after the delete 0, after the last unmount 0 |
+| `sync-io-fault.sh` | not run | 10 checks, 0 failed |
+| `pfs-create-race.sh H2_SNAP_RACE=1`, `sync-root-entry.sh` | 17 checks, 0 failed; 8 checks, 0 failed, mode 0 failing on media in 20 of 20 create and 20 of 20 unlink rounds, mode 1 in none, `oops 0` in both log lines (`finalb.log`) | not run |
+
+`final.sh` gave `pfs-create-race.sh` and `sync-root-entry.sh` no
+`HAMMER2_LOCKDEBUG` module, and both exited 2 before a guest booted;
+`finalb.sh` ran them on such a build of the tip. Instruments at
+`194aa9a4`: `make W=1` 24 objects, 0 warnings; the analyzer's 16
+candidates and smatch's 59, the same sets as inc16's at `4aefde1b`, 0
+rows differing; compile database 24 entries; the checkpatch gate at
+1,704, its baseline. QEMU cores stayed 0, and both guests were returned
+to `h2debug-7.3tls` and shut off.
+
+### Audit
+
+The class audit ran in two rounds. Round 1 was the author's reading
+and is not counted (`author/`). Round 2 was four independent
+dispatches on the tree frozen at `e6b016c7`, briefed with the classes
+and their fixing commits and without the author's findings
+(`audit-class-{vfs,teardown,lifetime,harness}-r2.md`, dispositions in
+`audit-class-r2-dispositions.md`, each finding read at its line). The
+VFS answer was sent back once for a population short of the operation
+tables and returned SIGN-OFF. The teardown answer was sent back once,
+wrote no file the second time, and on the third returned SIGN-OFF with
+one site judged SAFE on a premise the code refutes; that site was driven and is the element delete above. The
+lifetime answer's one finding was refused at its lines: every caller
+and every writer of the slot holds `hammer2_mntlk`. The harness audit's
+`role:reviewer` dispatch wrote no file twice and the brief went to
+`slot:opus`, whose report is the source of the harness classes; R7 and
+R8 are left open below, part of R9 was refused at its lines, and the
+rest held. The fixes made after round 2 have their controls above and
+no review of their own; this entry has been read against the kept
+files by its author only.
+
+### Left open
+
+Disks found by position (R7) in the multi-disk harnesses, and a failed
+setup mount read as FAIL rather than COULD-NOT-RUN (R8), which fails
+toward the safe side: each goes with the next change to a multi-disk
+harness's attach. T1, `hammer2_pfsalloc()` starting a synchronization
+thread on a remote element's slot, stays a candidate, to be read before
+step 10. A guest boot that takes no carrier event on `eth0` leaves a
+fleet run that could not run, one boot in 85 in the kept log; no
+harness bounces the link, and none is changed for it.
