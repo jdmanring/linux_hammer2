@@ -85,8 +85,13 @@ hammer2 -s /mnt/s -t SLAVE -u "$clid" pfs-create CL
 Writes go through `/mnt/cl`. Each pass reads a snapshot of the master
 named `<pfs>.h2sync-src`, which refuses any mount, and keeps the slave's
 last verified copy as `<pfs>.h2sync-tgt` until a pass verifies again.
-The pass deletes its own snapshot when it ends; a `pfs-delete` of it
-while the pass is reading it fails with `EBUSY` (since 1.0.119).
+The pass holds its snapshot from taking it to deleting it at its end,
+and a `pfs-delete` of the snapshot in that time fails with `EBUSY`
+(since 1.0.119). If the pass's own delete finds the mount lock busy,
+the snapshot is deleted by whichever comes first: the next pass, a
+`pfs-delete` of the slave element, or the last unmount of either
+volume. On a local master, a snapshot left by a crash is deleted by
+the next pass.
 A master changed while the slave is mounted reaches the slave's media
 at the slave's unmount.
 
