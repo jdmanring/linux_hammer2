@@ -239,6 +239,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample k '[43173.515795] WARNING: drivers/gpu/drm/drm_atomic_helper.c:1927 at drm_atomic_helper_wait_for_vblanks.part.0+0x22e/0x270, CPU#4: kworker/4:2/6661'
 	sample k '[25202.064358] WARNING: possible recursive locking detected'
 	sample k '[25486.472663] BUG: KASAN: vmalloc-out-of-bounds in hammer2_chain_drop+0x147e/0x1ac0 [hammer2]'
+	sample k '[25208.475637] Oops: general protection fault, probably for non-canonical address 0xdffffc0000000000: 0000 [#1] SMP KASAN NOPTI'
 	sample k '[  953.750790] UBSAN: shift-out-of-bounds in hammer2_bulkfree.c:1222:10'
 	sample h '[  489.031291] h2probe: bigdir write start'
 	sample h '[  757.721149] h2probe: bigdir write end'
@@ -280,7 +281,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'unmount scrapped [0-9]* chain' 1
 	pat g 'WARNING.*drivers/gpu/drm/' 1
 	pat g 'drivers/gpu/drm/' 1
-	pat E 'WARNING|BUG:|UBSAN:|circular locking|possible recursive' 5
+	pat E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive' 6
 	pat g 'didbreak' 1
 	# A display filter for the crash run's last lines: begin, stale, three
 	# target lines, pass, verify, verified, unverified, newer clindex,
