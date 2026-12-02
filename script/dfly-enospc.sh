@@ -12,7 +12,8 @@
 # so a zero fill never ends. H2_KNOB is the allocation count after which
 # the allocator refuses, H2_KNOB_LIFT the seconds after which the refusal
 # is lifted, since a refusal left in place wedges the syncer and the fill
-# never reaches the unmount. Needs the fleet; exits 2 without it.
+# never reaches the unmount. Needs the fleet; exits 2 without it, and
+# when the guest run fails or does not finish.
 set -u
 DFLY=${H2_DFLY_GUEST:-dragonflybsd642}
 DFLY_SSH=${H2_DFLY_SSH:-root@192.168.122.42}
@@ -61,3 +62,10 @@ scp -q "$W/guest.sh" "$DFLY_SSH:/tmp/guest.sh" || { echo "COULD-NOT-RUN: scp fai
 out=$(timeout "${H2_RUN_TIMEOUT:-1800}" ssh "$DFLY_SSH" 'sh /tmp/guest.sh' 2>&1); rc=$?
 printf '%s\n' "$out" | sed 's/^/  dfly  /'
 echo "run exit $rc"
+# A reproducer judges none of its readings, but a run that never took them
+# is not one: the status was printed and the script exited 0 whatever it was.
+case $rc in
+0) ;;
+124) echo "COULD-NOT-RUN: the guest run did not finish in ${H2_RUN_TIMEOUT:-1800} s"; exit 2 ;;
+*) echo "COULD-NOT-RUN: the guest run exited $rc$(printf '%s\n' "$out" | command grep -q '^mount failed' && echo ', its mount failed')"; exit 2 ;;
+esac

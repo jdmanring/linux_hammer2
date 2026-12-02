@@ -429,6 +429,8 @@ case "$out" in
 	exit 1 ;;
 esac
 
+t=$(val threads-after-delete); [ "${t:-1}" = 0 ]; check "pfs-delete leaves no synchronization thread" $? "${t:-none}"
+t=$(val threads-after); [ "${t:-1}" = 0 ]; check "the last unmount leaves no thread" $? "${t:-none}"
 grep -q '^rmmod ok' "$W/out"; check "the module unloads" $? "$(grep -c '^rmmod ok' "$W/out") of 1"
 k=$(val base-warnings); [ "${k:-1}" = 0 ]; check "no kernel warning, lockdep, KASAN or UBSAN report in the base setup" $? "${k:-none}"
 k=$(val warnings); [ "${k:-1}" = 0 ]; check "no kernel warning, lockdep, KASAN or UBSAN report" $? "${k:-none}"

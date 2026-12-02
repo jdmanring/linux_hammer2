@@ -915,8 +915,9 @@ finish() {
 	echo "space-end $(stat -f -c %f /mnt/h2m)"
 	for bf in 1 2; do hammer2 -s /mnt/h2m bulkfree /mnt/h2m > /tmp/h2bf.$bf 2>&1; echo "space-bulkfree-rc-$bf $?"; sync; done
 	echo "space-after-bulkfree $(stat -f -c %f /mnt/h2m)"
-	timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s; timeout 60 umount /mnt/h2m
-	echo "cluster-umount ok"
+	# Each status read: the line was printed whatever the three returned.
+	u=0; for m in /mnt/h2c /mnt/h2s /mnt/h2m; do timeout 60 umount $m || u=$?; done
+	[ $u = 0 ] && echo "cluster-umount ok" || echo "cluster-umount failed $u"
 	echo "cluster-threads-after $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod' /tmp/h2ps; true; } || echo unread)"
 	# The per-chain scrap print is rate-limited, so its lines cap a count at
 	# the burst: two KASAN runs on 2026-11-09 printed ten each for thousands
@@ -2150,6 +2151,7 @@ done
 a=$(val tree-errors); [ "${a:-1}" = 0 ]; check "no pass reports an error" $? "${a:-none}"
 keptabsent
 grep -q '^cluster-umount ok' "$W/out"; check "the cluster unmounts" $? "$(grep -c '^cluster-umount ok' "$W/out") of 1"
+a=$(val cluster-threads-after); [ "${a:-1}" = 0 ]; check "the cluster's unmount leaves no synchronization thread" $? "${a:-none}"
 else
 t=$(val lone-thread)
 case "$t" in I*|S*) r=0 ;; *) r=1 ;; esac; check "lone SLAVE's thread exists and sleeps idle" $r "state '${t:-none}'"
@@ -2247,6 +2249,7 @@ if [ "${H2_FAULT2:-0}" != 0 ]; then
 	e=$(val diverge-errors); [ "${e:-1}" = 0 ]; check "the refused replace or destroy leaves no pass error" $? "${e:-none}"
 fi
 grep -q '^cluster-umount ok' "$W/out"; check "the cluster unmounts" $? "$(grep -c '^cluster-umount ok' "$W/out") of 1"
+a=$(val cluster-threads-after); [ "${a:-1}" = 0 ]; check "the cluster's unmount leaves no synchronization thread" $? "${a:-none}"
 if [ "${H2_CRASH:-0}" = 0 ]; then
 # Phase 4b/4c: the backlog must be the thread's copy, the stop must land
 # inside that copy, and the device teardown must stop the thread mid-pass.

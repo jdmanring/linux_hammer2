@@ -180,7 +180,7 @@ refused*" warn=0") echo "  ok    control: a volume header crc change is refused"
 esac
 echo "control header :: $v" >> "$LOG"
 
-mounted=0; refused=0; warned=0; hung=0; ran=0; faulted=0; stuck=0; wrefused=0
+mounted=0; refused=0; warned=0; hung=0; ran=0; faulted=0; stuck=0; wrefused=0; odd=0
 i=1
 while [ $i -le "$N" ]; do
 	rm -f "$WORK/fz.img"; cp "$SEEDIMG" "$WORK/fz.img"
@@ -245,7 +245,7 @@ PY
 	mounted*) mounted=$((mounted + 1));;
 	refused*) refused=$((refused + 1));;
 	"guest hung"*) hung=$((hung + 1)); echo "  FAIL  image $i ($mut): the guest stopped answering"; break;;
-	*) echo "  ??    image $i: $v";;
+	*) odd=$((odd + 1)); echo "  ??    image $i: $v";;
 	esac
 	i=$((i + 1))
 done
@@ -263,4 +263,8 @@ rm -f "$WORK/fz.img"
 [ "$ran" = "$N" ] || { echo "  FAIL  ran $ran of $N images"; fail=$((fail + 1)); }
 echo "fuzz: seed $SEED, $ran image(s): $mounted mounted, $refused refused, $faulted faulted, $wrefused mounted but refused a write, $warned with a kernel report, $hung hung, $stuck stuck at umount or rmmod; write $WRITE; built from $built; log $LOG"
 [ -z "$ringcnr" ] || { echo "fuzz: COULD-NOT-READ: the guest's kernel ring lost its start marker:$ringcnr" >&2; exit 2; }
+# An image whose line is neither a mount nor a refusal (an attach that
+# failed, a disk the guest never saw) was read by nothing, and a run of
+# them passed.
+[ $odd = 0 ] || { echo "fuzz: COULD-NOT-RUN: $odd image(s) gave no mount or refusal line" >&2; exit 2; }
 [ $fail = 0 ] || exit 1
