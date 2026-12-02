@@ -166,7 +166,7 @@ sync
 echo "base-files $(ls /mnt/h2a/set | wc -l)"
 # Each clear below erases what came before it, so that phase is counted first.
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "base-warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN')"
+echo "base-warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops')"
 dmesg -C; echo h2ring-start > /dev/kmsg
 
 # The fault.  fail_make_request needs the per-device make-it-fail flag AND the
@@ -254,7 +254,7 @@ echo 2 > $fs/verbose
 # injection without either the trace or the module's own log line had not
 # reached the code it named.
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "arm-warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN')"
+echo "arm-warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops')"
 dmesg -C; echo h2ring-start > /dev/kmsg
 before=$(cat $fs/times)
 echo "io-range $lo $hi"
@@ -338,7 +338,7 @@ fi
 # last unmount and the unload are where the module warns of an object left
 # allocated, and a count taken before them could not see it.
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN')"
+echo "warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops')"
 echo "done"
 GUEST
 )

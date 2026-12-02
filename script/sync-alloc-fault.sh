@@ -162,7 +162,7 @@ clid=$(hammer2 -s /mnt/h2a pfs-list | awk '$3=="BASE"{print $2}')
 # The base noise leaves the log; the fault window below is read on its own,
 # so what the base setup printed is counted before the clear erases it.
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "base-warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|circular locking|possible recursive')"
+echo "base-warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive')"
 dmesg -C; echo h2ring-start > /dev/kmsg
 
 # Inject one slab allocation failure into the process that mounts, with
@@ -332,7 +332,7 @@ elif echo scan > /sys/kernel/debug/kmemleak 2>/dev/null && echo scan > /sys/kern
 	[ "$h2n" = 0 ] || sed 's/^/kmemleak-unloaded-report /' /sys/kernel/debug/kmemleak | head -200
 fi
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|circular locking|possible recursive')"
+echo "warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive')"
 echo "done"
 GUEST
 )

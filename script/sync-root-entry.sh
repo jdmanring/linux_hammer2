@@ -228,7 +228,7 @@ else
 fi
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") ubsan $(dmesg | grep -c "UBSAN") circular $(dmesg | grep -c "circular") hung $(dmesg | grep -c "INFO: task") cut $(dmesg | grep -c "cut here")"
+echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") ubsan $(dmesg | grep -c "UBSAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") hung $(dmesg | grep -c "INFO: task") cut $(dmesg | grep -c "cut here")"
 REMOTE
 down
 v=$(grep -E 'guest (insmod failed|no rootsync_mode|no snapshot_hold_ms|no disk with serial|mount .*failed|mount failed)' "$T") && {
@@ -320,6 +320,6 @@ echo "sync-root-entry: $nc check(s), $nf failed"
 grep -q 'ring whole' "$T" && ! grep -q 'ring COULD-NOT-READ' "$T" || {
 	echo "sync-root-entry: COULD-NOT-READ: the guest's kernel ring lost its start marker" >&2; exit 2; }
 l=$(grep 'guest log: ' "$T")
-echo "$l" | grep -q 'warn 0 bug 0 kasan 0 ubsan 0 circular 0 hung 0 cut 0$'; check "no warning, BUG, KASAN, UBSAN, lockdep, hung-task or cut-here line in the log" $? "${l#  guest log: }"
+echo "$l" | grep -q 'warn 0 bug 0 kasan 0 ubsan 0 oops 0 circular 0 hung 0 cut 0$'; check "no warning, BUG, KASAN, UBSAN, oops, lockdep, hung-task or cut-here line in the log" $? "${l#  guest log: }"
 [ $nf = 0 ] || exit 1
 exit 0

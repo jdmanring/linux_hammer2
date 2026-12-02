@@ -739,7 +739,7 @@ fi
 # is exactly what it cannot see. Both print a cut-here line, a KASAN
 # report its own. Counted after the last unmount, from a ring whose start
 # marker must still be there, and an unread count is a failure.
-rep=$(ssh "$GUEST_SSH" 'test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ; echo "kernel reports $(dmesg | grep -c "cut here\|BUG: KASAN")"' 2>/dev/null)
+rep=$(ssh "$GUEST_SSH" 'test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ; echo "kernel reports $(dmesg | grep -c "cut here\|BUG: KASAN\|Oops")"' 2>/dev/null)
 printf '%s\n' "$rep" | grep -q 'ring whole' && ! printf '%s\n' "$rep" | grep -q 'ring COULD-NOT-READ' || ringcnr=" fixtures"
 nrep=$(printf '%s\n' "$rep" | sed -n 's/^kernel reports \([0-9]*\)$/\1/p')
 if [ "${nrep:-x}" = 0 ]; then

@@ -254,7 +254,7 @@ fi
 echo "threads-final $(threads)"
 # After the unload, which is where the module warns of an object left
 # allocated at exit.
-echo "kernel-warnings $(kl | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|circular locking|possible recursive')"
+echo "kernel-warnings $(kl | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive')"
 sh /tmp/kmsg-stream.sh --end $K	# after the last read, so a read that waited out its 30 s is refused
 }
 # H2_DMSG_TLS=1: the TLS link with tlshd and a stub agent answering, one

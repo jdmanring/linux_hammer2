@@ -985,7 +985,7 @@ finish() {
 	# drivers/gpu/drm/ and are counted apart, so they neither hide a report of
 	# the port's nor fail the run on their own. Counted after the unload,
 	# which is where the module warns of an object left allocated at exit.
-	echo "kernel-warnings $(kl | grep -E 'WARNING|BUG:|UBSAN:|circular locking|possible recursive' | grep -vc 'drivers/gpu/drm/')"
+	echo "kernel-warnings $(kl | grep -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive' | grep -vc 'drivers/gpu/drm/')"
 	echo "gpu-warnings $(kl | grep -c 'WARNING.*drivers/gpu/drm/')"
 	# After the last read of the run, so a read that waited out its 30 s,
 	# the teardown's counts above among them, is refused.

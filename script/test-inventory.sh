@@ -689,6 +689,15 @@ for s in script/*.sh; do
 		echo "  FAIL $s: counts kernel reports and never reads debug_locks,"
 		echo "       so a guest whose lockdep is already off passes it"
 		fail=$((fail + 1)); }
+	# A general protection fault prints an Oops line and no BUG: or
+	# cut-here line, and on the KASAN build a null dereference is one,
+	# so a counter of those alone passes it: twenty harnesses did, and
+	# a pass's fault in its synchronization thread failed one only by
+	# the hang that followed.
+	command grep -v '^[[:space:]]*#' "$s" | command grep -E 'grep( +-[A-Za-z]+)* +-[A-Za-z]*c' | command grep -qi oops || {
+		echo "  FAIL $s: counts kernel reports and no oops, so a general"
+		echo "       protection fault, which prints neither BUG: nor cut-here, passes it"
+		fail=$((fail + 1)); }
 done
 [ "$nrep" -gt 0 ] || {
 	echo "  FAIL no script under script/ counts kernel reports, so the"

@@ -344,8 +344,8 @@ echo "hammer2 iohash_waits \$(cat /sys/module/hammer2/parameters/iohash_waits 2>
 umount /mnt/h2; echo "second umount exit \$?"; umount /mnt/e4; umount /mnt/bt
 rmmod hammer2; echo "rmmod exit \$?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "kernel warnings \$(dmesg | grep -c 'cut here\|page allocation failure\|BUG: KASAN')"
-dmesg | grep -m1 -A30 'cut here\|page allocation failure\|BUG: KASAN' | head -32
+echo "kernel warnings \$(dmesg | grep -c 'cut here\|page allocation failure\|BUG: KASAN\|Oops')"
+dmesg | grep -m1 -A30 'cut here\|page allocation failure\|BUG: KASAN\|Oops' | head -32
 GUEST
 echo "  built from $built, a $MIB MiB file on a ${vol} MiB volume, ext4 beside it"
 # The timed reads are cold in the guest and warm on the host, so the host

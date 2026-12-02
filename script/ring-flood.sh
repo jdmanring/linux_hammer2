@@ -11,7 +11,10 @@
 # do, which deletes itself before it does anything else and so fires once.
 #
 # The file plants a line every report counter reads, "BUG: KASAN: h2ring
-# planted", and in the flood arm then writes 100000 records of about a
+# planted" unless H2_RING_PLANT names another, which must end in "h2ring
+# planted" so the count below finds it: a plant of "Oops: general
+# protection fault h2ring planted" is the control for a counter that sees
+# no oops. In the flood arm the file then writes 100000 records of about a
 # hundred bytes each, well past the guest's 8 MiB ring, at level 7 with the
 # console level lowered so the serial console does not carry them. Each
 # record is its own open of /dev/kmsg, because in its default mode,
@@ -113,6 +116,11 @@ if ! command grep -qF "$REFUSE" "script/$SUBJ"; then
 	command grep -qF "$REFUSE" "script/$SUBJ" || {
 		echo "ring-flood: COULD-NOT-RUN: script/$SUBJ carries no ring or stream refusal" >&2; exit 2; }
 fi
+PLANT=${H2_RING_PLANT:-BUG: KASAN: h2ring planted}
+case $PLANT in
+*"h2ring planted") ;;
+*) echo "ring-flood: COULD-NOT-RUN: H2_RING_PLANT must end in \"h2ring planted\"" >&2; exit 2 ;;
+esac
 stop=0; [ "$HOOK" = /var/lib/h2stream-flood ] && [ "$ARM" != plant ] && stop=1
 ssh -o ConnectTimeout=4 -o BatchMode=yes "$GUEST_SSH" true 2>/dev/null || {
 	echo "ring-flood: COULD-NOT-RUN: the guest does not answer ssh" >&2; exit 2; }
@@ -123,7 +131,7 @@ ssh "$GUEST_SSH" "cat > $HOOK; chmod 755 $HOOK; rm -f $HOOK.fired" <<EOF || {
 rm -f $HOOK
 echo fired > $HOOK.fired
 [ $stop = 0 ] || pkill -STOP -f '^cat /dev/kmsg'
-echo "<3>BUG: KASAN: h2ring planted" > /dev/kmsg
+echo "<3>$PLANT" > /dev/kmsg
 [ $flood = 1 ] || exit 0
 read lvl rest < /proc/sys/kernel/printk
 echo 1 > /proc/sys/kernel/printk

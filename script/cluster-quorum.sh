@@ -757,7 +757,7 @@ echo "scrapped $(dmesg | grep -o 'unmount scrapped [0-9]* chain' | awk '{s += $3
 echo "scrap-summaries $(dmesg | grep -c 'unmount scrapped [0-9]* chain')"
 # After the unload, which is where the module warns of an object left
 # allocated at exit.
-echo "kernel-warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|circular locking|possible recursive')"
+echo "kernel-warnings $(dmesg | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive')"
 dmesg | tail -40 > /tmp/q.log
 dmesg > /tmp/q.klog
 GUEST
