@@ -362,7 +362,11 @@ if [ "${1:-}" = "--selftest" ]; then
 		done
 		printf '%s\n' 'Fine `zz.c:1` here.' > "$t/norows/doc/a.md"
 		git -C "$t/norows" commit -qam norows
-		printf '%s\n' '| site | what |' '|---|---|' '| `script/test-citations.sh:1` | `sh` |' > "$t/noprose/doc/a.md"
+		# A row of a file with no extension, which the table half reads
+		# and the prose half does not, as in pop below.
+		printf '%s\n' 'alpha' > "$t/noprose/src/sys/fs/hammer2/Listing"
+		git -C "$t/noprose" add src/sys/fs/hammer2/Listing
+		printf '%s\n' '| site | what |' '|---|---|' '| `Listing:1` | `alpha` |' > "$t/noprose/doc/a.md"
 		git -C "$t/noprose" rm -q -r doc/history
 		git -C "$t/noprose" commit -qam noprose
 		printf '%s\n' 'alpha' 'beta' > "$t/pop/src/sys/fs/hammer2/Listing"
@@ -410,11 +414,24 @@ if [ "${1:-}" = "--selftest" ]; then
 			printf '%s\n' 'int pl;' '};' ' */' > src/sys/fs/hammer2/pl.c
 			mkdir -p src/sys/sys
 			printf '%s\n' 'int pq;' '}' > src/sys/sys/pq.h
+			# A harness and a test program are the port's too: ss.sh,
+			# found under script/ by its name, has a blank line 3 and
+			# four lines; tt.c, found under test/ by its path or its
+			# name, a blank line 2 and a closing brace at 3. A script
+			# name no file of the tree has is another tree's and left
+			# alone (o.md), and two that land on text are no failure (f.md).
+			mkdir -p test
+			printf '%s\n' '#!/bin/sh' 'echo one' '' 'echo two' > script/ss.sh
+			printf '%s\n' 'int tt;' '' '}' > test/tt.c
 			printf '%s\n' 'Blank `ff.c:11` here.' 'Brace `ff.c:10` here.' 'Past `ff.c:99` here.' 'Range `ff.c:30-40` here.' \
-			    'Semi `pl.c:2` here.' 'Comment `pl.c:3` here.' 'Header `pq.h:2` here.' > doc/p.md
+			    'Semi `pl.c:2` here.' 'Comment `pl.c:3` here.' 'Header `pq.h:2` here.' \
+			    'Script `ss.sh:3` here.' 'Path `script/ss.sh:9` here.' 'Test `test/tt.c:2` here.' \
+			    'Bare test `tt.c:3` here.' 'After a script `ss.sh:2`, `:3` here.' > doc/p.md
 			printf '%s\n' '```' 'Fenced `zz.c:1` here.' '```' 'In `zz.c` see head.cluster and `:5` there.' \
 			    'Quoted: kernel BUG at gone.c:12 here.' "<!-- citations at $one -->" 'Pinned `zz.c:30` here.' \
-			    '<!-- citations end -->' 'Above in `zz.c` see head.cluster' '`:6` there.' > doc/f.md
+			    '<!-- citations end -->' 'Above in `zz.c` see head.cluster' '`:6` there.' \
+			    'Text `ss.sh:4` and `test/tt.c:1` here.' > doc/f.md
+			printf '%s\n' 'Elsewhere `other.sh:3`, `:9` here.' > doc/o.md
 			git add -A
 			git commit -qm liv
 			edit src/sys/fs/hammer2/zz.c 's/^int n_10;$/int n_10;\
@@ -1141,9 +1158,9 @@ README.md"
 	rc=$?
 	expect 'COULD-NOT-RUN: no prose citation of the source found' 'documents with no prose citation of the source are no run of the prose half'
 	exits 2
-	out=$(cd "$t/noprose" && sed 's/`sh`/`nosuchword`/' doc/a.md > a.new && mv a.new doc/a.md && sh script/test-citations.sh 2>&1)
+	out=$(cd "$t/noprose" && sed 's/`alpha`/`nosuchword`/' doc/a.md > a.new && mv a.new doc/a.md && sh script/test-citations.sh 2>&1)
 	rc=$?
-	expect "FAIL doc/a.md: script/test-citations.sh:1 -- 'nosuchword' is not on" 'and a row wrong there is still a failure'
+	expect "FAIL doc/a.md: Listing:1 -- 'nosuchword' is not on" 'and a row wrong there is still a failure'
 	exits 1
 	out=$(cd "$t/pop" && sh script/test-citations.sh 2>&1)
 	rc=$?
@@ -1169,8 +1186,15 @@ README.md"
 	expect '  FAIL prose doc/p.md:5: pl.c:2 lands on [};]' 'and a line closing a declaration'
 	expect '  FAIL prose doc/p.md:6: pl.c:3 lands on [*/]' 'and a line closing a comment'
 	expect '  FAIL prose doc/p.md:7: pq.h:2 lands on [}]' 'and a header named alone, found under src/sys/sys/'
+	expect '  FAIL prose doc/p.md:8: ss.sh:3 lands on []' 'a harness named alone, found under script/, is read like the source'
+	expect '  FAIL prose doc/p.md:9: script/ss.sh:9 lands on [past the end]' 'and one named by its path'
+	expect '  FAIL prose doc/p.md:10: test/tt.c:2 lands on []' 'and a test program named by its path'
+	expect '  FAIL prose doc/p.md:11: tt.c:3 lands on [}]' 'and one named alone, found under test/'
+	expect '  FAIL prose doc/p.md:12: ss.sh:3 lands on []' 'and a bare line after a harness is that harness'"'"'s'
 	absent 'FAIL doc/m.md:' 'the markers of a living document are not read as a dated record'
 	absent 'doc/f.md' 'a closed fence, a word starting like a file name, a quoted kernel message and a pinned line since moved are no failure'
+	expect '  unchecked  doc/o.md: other.sh:3' 'a script name no file of the tree has is listed as unchecked'
+	absent 'FAIL prose doc/o.md' 'and fails nothing, nor does the bare line after it'
 	counted ' with a living document wrong in each of those ways'
 	exits 1
 	# The same with an ignored-revisions file naming one of the commits
@@ -1226,7 +1250,7 @@ README.md"
 	out=$(cd "$t/edt" && sh script/test-citations.sh 2>&1)
 	rc=$?
 	expect 'note: re-read, the cited line was edited: doc/a.md:7: zz.c:5 rewritten in place since' 'a citation of a line rewritten in place is a note'
-	expect 'rot read on 1 cited line(s), 0 of them dated past a later edit of their line, 0 moved or deleted since written, 1 rewritten in place' 'and is the one line the rot check read'
+	expect 'rot read on 4 cited line(s), 0 of them dated past a later edit of their line, 0 moved or deleted since written, 1 rewritten in place' 'and is the one rewritten among the four lines the rot check read, the three rows of a harness beside it'
 	expect 'citations: 3 row(s) read, 1 symbol-anchored pass(es), 1 literal-anchored, 1 unanchored note(s), 0 failure(s)' 'a row anchored on a literal and one on nothing pass, each counted as what it is'
 	counted ' with one note'
 	exits 0
@@ -1725,16 +1749,20 @@ fi
 # measurement the sections around it were reasoned from. The prose half below
 # leaves that file out for this reason.
 #
-# Prose citations of the port's source in the living documents, which the
-# rows above leave unchecked. Each `file.c:N` or `file.h:N` names a file in
-# the port, found by its name under src/sys/fs/hammer2/ or src/sys/sys/, or
-# by a path starting src/sys/; a path into another tree (a kernel's, an
-# upstream's) is not this repository's to check and is left alone. A bare
+# Prose citations of the port's source, harnesses and test programs in the
+# living documents, which the rows above leave unchecked. Each `file.c:N` or
+# `file.h:N` names a file in the port, found by its name under
+# src/sys/fs/hammer2/ or src/sys/sys/, or by a path starting src/sys/; a
+# `file.sh:N` names a harness when script/ holds it, a bare `file.c:N` the
+# source holds nowhere is looked for under test/, and a path starting
+# script/ or test/ is read as one under src/sys/ is. A path into another
+# tree (a kernel's, an upstream's) is not this repository's to check and is
+# left alone, as is a script name script/ does not hold. A bare
 # .c or .h name, or a src/sys/ path, that resolves nowhere fails, since that
 # is what a renamed or removed file leaves behind, and so does a bare `:N`
 # after it. A file name ends where a word does, so `head.cluster` names no
 # file. A bare `:N` is the last named file's, the way a reader reads it, and
-# is left alone when that file is a script, a document or another tree's.
+# is left alone when that file is a document or another tree's.
 # Every number of a list (`:N, M`) is checked, and the end of a range must
 # lie inside the file. A cited line fails when it is past the end of its
 # file, blank, a closing brace or the close of a comment, which is where a
@@ -1863,12 +1891,14 @@ while IFS= read -r d; do
 	# port does not hold and judge it as if it did.
 	function srcpath(f) {
 		if (f ~ /\//) {
-			if (f !~ /^src\/sys\//) return ""
+			if (f !~ /^(src\/sys|script|test)\//) return ""
 			if (("/" f "/") ~ /\/\.\.\//) return ""
 			return (exists(f) ? f : "")
 		}
 		if (exists("src/sys/fs/hammer2/" f)) return "src/sys/fs/hammer2/" f
 		if (exists("src/sys/sys/" f)) return "src/sys/sys/" f
+		if (f ~ /\.sh$/ && exists("script/" f)) return "script/" f
+		if (f ~ /\.c$/ && exists("test/" f)) return "test/" f
 		return ""
 	}
 	function lineof(p, n) { return lineat(at, p, n) }
