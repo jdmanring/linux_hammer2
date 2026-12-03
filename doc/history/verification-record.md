@@ -29771,3 +29771,166 @@ the lock every inode and chain operation takes, so it wants a rate from
 more runs, the debug and KASAN builds, and a review of its wake rule
 that is not its author's. The stall's one-second waits are upstream's
 behavior at upstream's limits and are recorded, not tuned.
+
+## What a mask of checked blocks would save a cold lookup, and the closure on the release build, 2026-12-03
+
+"Where small-file create, cold stat and unlink spend their time" left
+the cold stat's repeated checks as a carried cost, with a question
+about it as a candidate. This entry holds the number a change would
+buy, what DragonFly did about the same cost, a closure read on the
+release build, and the decision. The files are under
+`p7-notes/perf-survey/coldstat/` and `p7-notes/perf-survey/step5/`.
+
+### The prototype
+
+`proto-8a5c5551.diff` was never in the tree. It keeps, on each
+`hammer2_io`, a 64-bit mask of the 1 KiB fragments whose check code has
+passed since the buffer's folio was read. `hammer2_chain_load_data()`
+takes `TESTEDGOOD` from the mask when every fragment of the chain's
+block is set, and sets the block's bits after a check that passes. A
+block handed out as new clears its bits. `hammer2_io_getblk()` drops
+the whole mask when the buffer has no folio, when the folio is not the
+buffer's own size, when the folio no longer carries `PG_checked`, which
+a folio reclaimed and read again does not, and when the whole buffer is
+taken for anything but a read. A module parameter turns the mask off
+and another counts the checks it skipped.
+
+### The readings
+
+Both scripts carry their expectations in their headers, written before
+their first runs, and every reading below is inside them except the
+random read's median. All runs are on `h2release-7.3tls`, with 0 kernel
+warnings and QEMU cores 0 before and after.
+
+`mask-ab.sh` (`mask-ab-21685fcb.out`) ran the exerciser's four passes
+in one boot under three modules alternated three times: the release
+build of `8a5c5551` (`1b3a9e206a6886d0`), and the prototype
+(`21685fcb2636878b`) with the mask off and on. Medians in microseconds,
+one figure a run:
+
+| pass | `8a5c5551` | mask off | mask on |
+|---|---|---|---|
+| statcold, median | 13, 13, 13 | 13, 13, 13 | 9, 9, 9 |
+| statcold, p95 | 18, 18, 18 | 19, 19, 18 | 12, 12, 12 |
+| statcold, p99 | 24, 24, 26 | 24, 26, 23 | 17, 17, 16 |
+| statcold, a second | 70,590, 67,838, 67,744 | 68,427, 66,708, 69,782 | 99,588, 98,584, 98,690 |
+| randread4k | 40, 39, 41 | 39, 39, 40 | 43, 38, 38 |
+| create4k | 24, 22, 21 | 21, 21, 22 | 22, 22, 22 |
+| unlink | 6, 6, 6 | 6, 6, 6 | 6, 6, 6 |
+| checks skipped | none to skip | 0, 0, 0 | 88,257, 89,284, 88,946 |
+
+The two `fsync` passes' medians are within their spread in all nine
+runs. The random read's median was expected 1 to 2 us lower with the
+mask and is not distinguishable.
+
+`mask-ab.sh` ended with a count of the checks under kprobes, and that
+count is void: its two arms shared the volume the nine timed runs had
+filled, and the second stopped at "No space left on device" in its
+fill, HAMMER2 returning nothing an unlink frees until a bulkfree.
+`mask-count.sh` repeated it with a new volume for each arm
+(`mask-count-21685fcb.out`, `-mask0-report.txt`, `-mask1-report.txt`):
+
+| per operation | mask off | mask on |
+|---|---|---|
+| cold stat, `hammer2_chain_testcheck()` calls | 5.013 | 1.021 |
+| cold stat, time in `xxh64` | 6.88 us | 0.58 us |
+| random 4 KiB read, calls | 1.988 | 1.064 |
+| random 4 KiB read, time in `xxh64` | 7.19 us | 5.72 us |
+
+With the mask off the counts are those of `hash-probe-08bdb52f`. With
+it on, a stat's one remaining check is its own inode's 1 KiB block,
+read for the first time, and a read's is its 64 KiB data block. The
+fill hashed 65,536 blocks of 64 KiB in both arms, so no first check was
+skipped, and the mask skipped 87,161 checks in its arm and 0 in the
+other.
+
+So the mask takes 4 us from a 13 us cold stat, against ext4's 5 and
+btrfs's 4 in the earlier entry, and leaves the other passes as they
+were.
+
+### What DragonFly did
+
+DragonFly had this mask and removed it. Commit `8b892544aeb9` of
+2016-06-11, "hammer2 - Use B_IOISSUED" (`dfly-8b892544.json`, read from
+the forge, the clone here being shallow), reads: "Remove the dio
+crc_good_mask hack. Now that hammer2_chain is more persistent we just
+use the flag in the cached hammer2_chain structure, clearing it if we
+determine that the kernel had to re-issue read I/O", and: "Has approximately the same performance as the dio crc_good_mask
+hack had and is a bit safer w/regards to chain aliasing to the same
+physical block." Its `hammer2_chain_load_data()` still carries that
+clause at the clone's head (`250a8b4928`), with the comment that the
+check cannot be run "on every fresh lock" and that `TESTEDGOOD` works
+"because chains are cached". The port carries `TESTEDGOOD` and neither
+the mask nor the clause (`command grep` for `IOISSUED` and `crc_good`
+over `src/`, 0 lines), its `hammer2_io` having nothing that says a
+folio's read was issued again.
+
+The earlier entry's finding stands beside this: under a walk of names
+whose inodes are not held, the chains above them are not cached on
+either system, so the design's assumption is the thing that does not
+hold, and the 2016 mask is what would have covered it.
+
+### The closure on the release build
+
+`nix-closure.sh` had no reading on a release build and the performance
+page no row for it. `fleet-b.sh` ran it at `63df0367`, whose `src/` is
+`7b9282f3`'s, with one writer and the erofs and ext4 references
+(`fleet-closure-release-63df0367.out`): exit 0, 0 failures. The closure
+is a Saxum server system's, 531 store paths, 35,701 files, 8,709
+symlinks and 7,954 directories, 3,478,923,385 bytes. The September
+closure of 1,978 paths is no longer in the host's store.
+
+| reading, whole seconds | HAMMER2 | squashfs | erofs | ext4 |
+|---|---|---|---|---|
+| `cp -a` in, then sync | 17, 1 | | | 10, 6 |
+| walk of 52,364 entries | 0 | 0 | 1 | 1 |
+| full read | 1 | 1 | 2 | 1 |
+| hashed read of 35,701 files | 5 | 7 | 5 | 3 |
+
+Every file's hash is its source's, in path order, on all four
+(`01ad3ca928dcb8d2`), as is every symlink's target, and each holds
+4,583 hard-linked files. The collection removed 265 of the 531 paths
+beside a reader and what it left hashes as the source's. DragonFly
+counted the 18,076 files and 3,512 symlinks left and its checker was
+clean in 12 s. The host's checker was clean after each side and refused
+the image with one header byte changed.
+
+`fleet-b.sh` is `fleet.sh` without its first run. `fleet.sh` read
+`pfs-domains.sh`, the harness increment 18's batch could not run, at
+exit 0 with 0 failures on `h2debug-7.3tls`
+(`fleet-pfs-domains-debug-63df0367.out`), and then exited 2: the guest
+did not answer the kernel switch's ssh in six minutes, the host's load
+at 39. The cause is unread, and the guest booted in 15 s an hour later.
+
+`fleet.sh`'s header set a rule for the mask on the closure's walk, and
+the rule decided nothing. The walk is `find` with no test, which reads
+directories and stats no file, and the header took the closure for the
+September one, nearly six times this one's files. What the closure does give
+is a ceiling: one lookup for each of its 52,364 entries at the exerciser's
+6.88 us is 0.36 s, inside passes this harness times in whole seconds, and HAMMER2
+is within a second of ext4 on the walk and the read and 2 s behind it
+on the hashed read.
+
+### Not built
+
+The mask is not built. Its cost to a cold lookup is a carried cost,
+which the survey records beside DragonFly's and does not edit, and
+three things keep it from being the exception:
+
+- It is an edit to `hammer2_chain_load_data()` and
+  `hammer2_io_getblk()` that puts back what upstream took out for a
+  stated reason, chain aliasing, and its safety would rest on a rule
+  the port alone owns: that one buffer's lifetime and its folio's
+  `PG_checked` together say the bytes are the ones that passed.
+- Getting that rule wrong accepts a block without its check, silently,
+  in a filesystem whose check codes are the reason to use it.
+- The prototype has a rate on one build and nothing else: no debug or
+  KASAN run, no control in which a block that fails its check fails
+  again after its folio is reclaimed, none in which a block rewritten
+  through another buffer keeps no bit, and no review.
+
+It is reopened by a workload that is not the exerciser in which
+lookups of inodes the kernel does not hold are a tenth of the time, the
+survey's own threshold, or by upstream changing how long a chain lives.
+The diff, both scripts and their outputs are kept, and the scratch
+tree that built it is removed.
