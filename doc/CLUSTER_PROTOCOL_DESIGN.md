@@ -1590,7 +1590,7 @@ rather than an estimate; stage 2b builds its snapshot command and its
 write-capable pass in that order because 5 is the direction. One
 measurement can change the order before any code and needs only the
 local fleet, as a new arm of `cluster-sync.sh`, since today it times a
-convergence and an idle window and not one pass (`:847`, `:872`) and
+convergence and an idle window and not one pass (`:856`, `:881`) and
 builds volumes of its own: a volume of the million-tree size, one file
 changed, and one snapshot-form pass (the create, the verify rounds and
 the delete) timed against the thread's cadence of 5.12 s, which a
@@ -1659,7 +1659,7 @@ and exits (`:2309-2311`), copying nothing today in any tree
 a pass). **In P8 a MASTER element gets no synchronization thread**: the
 creation at `hammer2_vfsops.c:702`, which today skips a MASTER slot only
 when `pfs_nmasters` is at most one, skips every MASTER slot, one marked line with `DEFER(P9: reintegration of a
-stale master)`, and `cluster-quorum.sh`'s check at `:795`, which asserts
+stale master)`, and `cluster-quorum.sh`'s check at `:822`, which asserts
 two support threads as its only witness that `pfs_nmasters` is 2,
 inverts to assert none and takes a new witness, a `hammer2_debug` print
 of `pfs_nmasters` after `hammer2_pfsalloc()`'s count
@@ -2134,7 +2134,7 @@ the first link still up.
 registers nothing, shuts the socket down and drops the file. Nothing
 redials: `h2service` hands the socket in, closes its descriptor and
 exits, and nothing in userland reads the socket
-(`test/h2service.c:20-24, 336-346`), so an asynchronous intake that returned 0 reports the failure
+(`test/h2service.c:20-24, 336-357`), so an asynchronous intake that returned 0 reports the failure
 only in that line, and recovery is the next intake. The harness reads the
 line and runs `h2service` again; a supervisor that redials is the
 production daemon's, which this plan leaves out of scope. The bound is
@@ -2353,8 +2353,8 @@ The rules, audited before any code:
    nothing; each refusal is a named line before any handshake is
    requested. `h2service` binds, in either role, the cluster id of the
    row it dials to each key it passes: in `cluster-wire.sh` A holds the
-   key as server (`:1458`) and B as client (`:1459`), each dialing for
-   the one cluster id its row names (`:1463-1464`). The binding stays with the intake and off the media:
+   key as server (`:1893`) and B as client (`:1894`), each dialing for
+   the one cluster id its row names (`:1898-1899`). The binding stays with the intake and off the media:
    `copyinfo`'s reserved bytes are the lease note's to assign.
 3. **On a TLS link the bound set limits both directions.** Each end
    announces only a PFS whose cluster id its record binds, and sends
@@ -2385,8 +2385,9 @@ The rules, audited before any code:
    so a peer bound to X whose PFS is a SLAVE cannot register as X's
    master where the row says otherwise. Every harness that reaches the
    server adds the row first: `cluster-dmsg.sh`'s HM2 arms add none today
-   and gain one, and `cluster-wire.sh`'s rows (`:726`, `:1367`) take
-   `--type` explicitly.
+   and gain one, and `cluster-wire.sh`'s rows (`:822`, `:1540`) pass
+   no `--type` and take `h2service`'s default, MASTER
+   (`test/h2service.c:196-197`).
 5. **The server names a peer's snapshot.** SNAPSHOT is served only from
    a source that passes 3 and 4, is mounted, and whose own `pfs_types[]`
    entry is MASTER; a snapshot the link took passes 4 unmounted, and the
@@ -2406,7 +2407,7 @@ The rules, audited before any code:
    (`hammer2_ioctl.c:1157`). The lines naming what each deleted stay as
    they are (`hammer2_remote.c:676`, `hammer2_synchro.c:1369`, under
    `hammer2_debug` `0x8000`), unlimited, since `cluster-wire.sh` counts
-   them exactly (`:1133`). A PFS of that name of any other subtype is
+   them exactly (`:1306`). A PFS of that name of any other subtype is
    kept, and the SNAPSHOT, or the local pass, is refused with a line
    through the rate-limited `hprintf`, as rule 3's are, since the local
    pass retries every cadence and a peer chooses how many SNAPSHOTs it
@@ -2468,13 +2469,13 @@ The rules, audited before any code:
 Controls, each with its check removed in a scratch build and the
 opposite read where the check executes, one guest, `cluster-dmsg.sh
 H2_DMSG_TLS=1`. `tlspeer` takes only `--send ticket|keyupdate|alert|
-close|none` today (`test/h2attach.c:1176`), and the HM2 requests are
-separate actions (`:1582`), so HM2 requests and a `VOLCONF` count inside
+close|none` today (`test/h2attach.c:1327`), and the HM2 requests are
+separate actions (`:1937`), so HM2 requests and a `VOLCONF` count inside
 `tlspeer`'s GnuTLS session are harness work this stage adds; the
 plaintext arms use the existing `hm2*` actions. Every existing TLS arm
 of `cluster-dmsg.sh` binds both volumes' ROOT cluster ids on each end,
 which differ since each image is made by its own `newfs_hammer2`
-(`cluster-dmsg.sh:120`, `:128`), so each end announces its ROOT and
+(`cluster-dmsg.sh:139`, `:153`), so each end announces its ROOT and
 accepts the other's, and rule 2's refusal of an empty binding does not
 change what the arm reads. One more `HAMMER2_LOCKDEBUG` parameter,
 `volconf_hold_ms`, holds `hammer2_volconf_update()` after its alloc. One
@@ -2604,7 +2605,10 @@ below.
 
 On two guests, `cluster-wire.sh` changes where it reads names,
 enumerated from `grep -n 'h2sync-' script/cluster-wire.sh` at
-`a7aba6ea` (lines 147 to 2069):
+`a7aba6ea` (lines 147 to 2069). Every line number in this list is that
+commit's, before the changes it describes:
+
+<!-- citations at a7aba6ea -->
 - A's image read for the server's snapshot by its exact name, `filename
   "CL.h2sync-src"` (`:1485`, `:1699`, `:1741`, `:1848`), reads
   `CL.h2sync-peer`, so those checks do not pass on a name no longer
@@ -2613,8 +2617,8 @@ enumerated from `grep -n 'h2sync-' script/cluster-wire.sh` at
   `CL\.h2sync-` and already count both names.
 - The klog patterns on `CL.h2sync-src` (`:799` to `:1020`) match the
   client's prints, `syncsnap: snapshot ... error` (`:799`, `:801`;
-  `hammer2_synchro.c:1387`) and `syncsnap: remote snapshot ... tid`
-  (`hammer2_remote.c:2428`), which keep the name the client sends, and
+  `hammer2_synchro.c:1219`) and `syncsnap: remote snapshot ... tid`
+  (`hammer2_remote.c:2259`), which keep the name the client sends, and
   stay.
 - The SNAPDEL decoy (`cluster-wire.sh:147-151`, `:558`, `:1256-1257`,
   `:1443`, `:2062-2072`): the server now ignores the name the relay's
@@ -2638,7 +2642,7 @@ enumerated from `grep -n 'h2sync-' script/cluster-wire.sh` at
   under TLS). The CL check (`:1616`) is unchanged, and under plaintext
   every count stays. On one guest, `cluster-dmsg.sh` arm 1 expects `nb +
   nc` spans (`:776`), counted from `H2 +RXSPAN`, which prints before the
-  filter (`hammer2_iocom.c:453`, `hammer2_span_add()` at `:462`); with
+  filter (`hammer2_iocom.c:400`, `hammer2_span_add()` at `:409`); with
   both ROOT cluster ids bound on each end it reads 2, one each way, and
   a count of the refusal line, read 0, is added beside it.
 - SRCGATE (`cluster-wire.sh:161-169`, `:746-757`, `:1428`,
@@ -2648,6 +2652,7 @@ enumerated from `grep -n 'h2sync-' script/cluster-wire.sh` at
   no ioctl (read on the host: `-L ROOT,ZZ.h2sync-src,ZZ.h2sync-peer`
   makes three MASTER PFSs, rc 0), and an arm for `ZZ.h2sync-peer` joins
   it, each refused read-write and read-only.
+<!-- citations end -->
 
 Stage 5.7, the two-guest readings after this code, reads
 `H2_WIRE_PASS=1 H2_WIRE_TLS=1` over kTLS, the reading that shows a
@@ -2655,7 +2660,7 @@ link's own snapshot served without a row.
 
 **Controls**, each read on `h2debug-7.3tls` and `h2kasan-7.3tls`. Every
 relay mode but one parses frames (`relay_pair()` reads each through
-`frame_read()`, `test/h2loop.c:1580`, which checks the magic at `:477`),
+`frame_read()`, `test/h2loop.c:1734`, which checks the magic at `:494`),
 so a TLS stream through the frame relay ends at its first record as a
 torn frame; the controls that cross the relay run through `--raw 1`,
 which copies bytes (`relay_pair_raw()`) and refuses every frame knob. Two need an agent other than
