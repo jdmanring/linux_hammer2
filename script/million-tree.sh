@@ -32,6 +32,25 @@ IMG=${H2_TREE_IMAGE:-$FIXDIR/million-tree.img}
 SIZE=${H2_TREE_SIZE:-8G}
 N=${H2_TREE_FILES:-1000000}
 MODARGS=${H2_TREE_MODARGS:-}	# module parameters for the guest's insmod, for a control
+# H2_TREE_PERF names a perf binary on the host: the guest's run is then
+# recorded from the module's load to its unload under `perf record -a -g
+# -k CLOCK_MONOTONIC`, and its data and the guest's kallsyms are kept in
+# H2_TREE_PERF_OUT (made if absent). A profiled run's times are not
+# readings; the tree-phase line slices the profile, its last two fields
+# being one instant in the phases' seconds and in /proc/uptime's, which
+# is that clock on a guest that never suspends.
+PERF=${H2_TREE_PERF:-}
+PERFOUT=${H2_TREE_PERF_OUT:-}
+PERFON=:; PERFOFF=:
+if [ -n "$PERF" ]; then
+	[ -x "$PERF" ] || { echo "tree: COULD-NOT-RUN: H2_TREE_PERF=$PERF is not executable" >&2; exit 2; }
+	[ -n "$PERFOUT" ] && mkdir -p "$PERFOUT" || { echo "tree: COULD-NOT-RUN: H2_TREE_PERF needs H2_TREE_PERF_OUT" >&2; exit 2; }
+	# Started after the module loads, since perf maps the modules it finds
+	# at its start and prints a later one's frames as addresses, and in a
+	# subshell, so the guest script's bare wait does not wait for it.
+	PERFON='(/tmp/perf record -q -a -g -F 999 -k CLOCK_MONOTONIC -o /tmp/perf.data >/dev/null 2>&1 & echo $! > /tmp/perf.pid); sleep 2'
+	PERFOFF='kill -INT $(cat /tmp/perf.pid); tail --pid=$(cat /tmp/perf.pid) -f /dev/null; cat /proc/kallsyms > /tmp/kallsyms'
+fi
 GUESTPRE=${H2_TREE_GUESTPRE:-:}	# run on the guest before insmod, for a control (echo off > /sys/kernel/debug/kmemleak)
 FAN=${H2_TREE_FANOUT:-1000}
 WRITERS=${H2_TREE_WRITERS:-1}	# shells writing at once, each its share of the directories
@@ -91,6 +110,7 @@ repeat=${H2_REPEAT:-1}
 case $repeat in
 ''|*[!0-9]*) echo "tree: COULD-NOT-RUN: H2_REPEAT is not a number" >&2; exit 2 ;;
 esac
+[ -z "$PERF" ] || [ "$repeat" -le 1 ] || { echo "tree: COULD-NOT-RUN: H2_TREE_PERF keeps one run's profile, and H2_REPEAT is $repeat" >&2; exit 2; }
 if [ "$repeat" -gt 1 ]; then
 	pass=0; failed=0; cnr=0; seen=0; i=1
 	logdir=${H2_LOGDIR:-$(mktemp -d)} || exit 2
@@ -171,6 +191,7 @@ cat > "$W/linux.sh" <<GUEST
 dev=\$(ls /dev/vd? | tail -1); mkdir -p /mnt/tree
 $GUESTPRE
 rmmod hammer2 2>/dev/null; insmod /tmp/hammer2.ko $MODARGS || exit 1; dmesg -C; echo h2ring-start > /dev/kmsg
+$PERFON
 mem() { awk '/MemAvailable/{print \$2}' /proc/meminfo; }
 mount -t hammer2 \$dev@ROOT /mnt/tree || { echo "mount failed"; exit 1; }
 echo "memtotal \$(awk '/MemTotal/{print \$2}' /proc/meminfo) kB, kmemleak \$(echo stack=on > /sys/kernel/debug/kmemleak 2>/dev/null && echo on || echo off)"
@@ -251,6 +272,7 @@ t4=\$(date +%s)
 # count both sides agree on passed it (n10-6-seq22, a snapshot's d68).
 c=\$(find /mnt/tree -type f 2>/tmp/walk.err | wc -l); t5=\$(date +%s)
 echo "counted \$c files after remount, cold walk \$((t5 - t4)) s"
+echo "tree-phase create \$t0 \$t1 sync \$t1 \$t2 umount \$t2 \$t3 walk \$t4 \$t5 at \$(date +%s) \$(cut -d' ' -f1 /proc/uptime)"
 echo "walk errors \$(grep -c . /tmp/walk.err)"; head -3 /tmp/walk.err
 echo "memavailable after walk \$(mem) kB"
 bad=0; k=0
@@ -286,6 +308,7 @@ if [ $CHURN = 1 ]; then
 	fi
 fi
 umount /mnt/tree; echo "second umount exit \$?"
+$PERFOFF
 rmmod hammer2; echo "rmmod exit \$?"
 echo "debug_locks \$(awk '/debug_locks:/{print \$2}' /proc/lockdep_stats)"
 # A lockdep ceiling is the guest kernel's configuration running out, not
@@ -309,8 +332,17 @@ GUEST
 echo "  built from $built, $N files under $FAN directories on a $SIZE volume"
 boot "$GUEST" "$GUEST_SSH" || { down "$GUEST" "$GUEST_SSH"; exit 2; }
 scp -q -o ConnectTimeout=5 "$KO" "$W/linux.sh" "$GUEST_SSH:/tmp/" || { echo "tree: COULD-NOT-RUN: scp failed" >&2; down "$GUEST" "$GUEST_SSH"; exit 2; }
+[ -z "$PERF" ] || scp -q -o ConnectTimeout=5 "$PERF" "$GUEST_SSH:/tmp/perf" >/dev/null 2>&1 || {
+	echo "tree: COULD-NOT-RUN: could not copy perf to the guest" >&2; down "$GUEST" "$GUEST_SSH"; exit 2; }
 out=$($RUN "$GUEST_SSH" 'sh /tmp/linux.sh' 2>&1); st=$?
 printf '%s\n' "$out" | sed 's/^/  linux   /'
+if [ -n "$PERF" ]; then
+	for f in perf.data kallsyms; do
+		scp -q -o ConnectTimeout=5 "$GUEST_SSH:/tmp/$f" "$PERFOUT/linux.$f" >/dev/null 2>&1 && [ -s "$PERFOUT/linux.$f" ] || {
+			echo "  FAIL  the profiled run kept no $f"; fail=$((fail + 1)); }
+	done
+	ssh -o ConnectTimeout=5 "$GUEST_SSH" 'rm -f /tmp/perf.data /tmp/kallsyms' >/dev/null 2>&1
+fi
 if [ $st = 124 ]; then
 	# The report a hang leaves is read before the guest is reset, through
 	# the agent since ssh is usually wedged with the mount, and the guest

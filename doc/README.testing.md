@@ -1792,6 +1792,15 @@ its debugfs node that is refused once it is off. `H2_TREE_WRITERS`
 is the number of shells writing at once, each taking the directories
 congruent to its number, so 1 is the serial tree and more is 0.9's
 parallel build; each reports its own count and its own first refusal.
+`H2_TREE_PERF` names a perf binary on the host, as `latency.sh`'s
+`H2_LAT_PERF` does: the guest's run is recorded from the module's load
+to its unload under `perf record -a -g` on `CLOCK_MONOTONIC`, and the
+data and the guest's kallsyms are kept under `H2_TREE_PERF_OUT`. A
+`tree-phase` line gives the create, sync, unmount and walk in the
+script's seconds, with one instant in both those and `/proc/uptime`'s,
+which is the recording's clock on a guest that never suspends, for
+`perf report --time`. It keeps one run's profile and so refuses
+`H2_REPEAT` above 1, and a profiled run's times are not readings.
 `H2_TREE_CHURN=1` adds three phases: a tenth of the tree deleted and
 written again with `hammer2 snapshot` taken through it, the snapshot
 mounted read-only after the remount, counted and spot-checked by
@@ -1936,6 +1945,17 @@ was checked against a fixture file whose five blocks the tool lists as
 four contiguous steps, and its first two runs found the tool called
 without its subcommand and the name looked up in the wrong block, each
 reading zero blocks for both files and failing on the count.
+
+`H2_TP_PERF` names a perf binary on the host, and the guest's run is
+then recorded from the module's load to its unload under `perf record
+-a -g` on `CLOCK_MONOTONIC`, with the data and the guest's kallsyms
+kept under `H2_TP_PERF_OUT`. perf maps the modules it finds when it
+starts, so a recording begun before the load prints every frame of the
+module as an address. The
+single-writer passes print a `tp-phase` line for each timed write,
+`syncfs` and read from `/proc/uptime`, which is that clock on a guest
+that never suspends, so `perf report --time` reads one pass of one
+filesystem. A profiled run's rates are not rate readings.
 
 `H2_TP_WRITERS=n` splits the same total between n writers running at
 once, each on its own random source and its own file, and times the
