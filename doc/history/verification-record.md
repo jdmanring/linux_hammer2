@@ -29483,3 +29483,160 @@ entry have been read by their author only.
 
 Gates at `551553a3`: the sixteen host gates exit 0
 (`host-*-551553a3.out`).
+
+## A joining element started a sync thread on a remote master's slot, 2026-12-03
+
+`hammer2_pfsalloc()` decides which slots of a PFS get a synchronization
+thread, and only when a chain joins: it starts one on every slot holding
+a chain unless that slot is a MASTER of a cluster counting one master
+(`hammer2_vfsops.c:693-739`). A remote element's registration
+(`hammer2_remote_register()`, `hammer2_remote.c:2683-2701`) fills a slot
+and raises `pfs_nmasters` without running that loop, and a mount runs
+it with no chain (`hammer2_vfsops.c:1944`), so the audit of increment
+16 (`inc16/audit-slot-lifetime-own.md`, T1) named a driver that would not
+have reached it: a MASTER mounted after registration starts nothing. A
+later local join does. With A's MASTER registered on B and a local
+MASTER joining, two masters are counted and the loop started a thread
+on the remote slot. Files named below are under
+`p7-notes/crash-instrument/inc18/`.
+
+### The driver and the fix
+
+`f71034d0` adds `cluster-wire.sh` `H2_WIRE_JOIN=1`: after the pass's
+reads B unmounts its CL and creates `CLM`, a MASTER of A's cluster id,
+beside the slave and A's master at clindex 1. `CLM`'s own thread is the
+premise, since a MASTER gets one only where two masters are counted; the
+reading, after that thread's second pass, is the `h2nod-CL` thread count
+and the refusals on clindex 1; `CLM` is then deleted and its thread must
+stop. `507752f1` reads the count after the delete through a file, since
+a failed `ps` piped into `grep -c` printed the 0 the check passes on;
+`test-inventory.sh`'s rule over process lists refused the first form.
+
+`7b9282f3` skips a slot whose device is a connection
+(`hammer2_vfsops.c:728`, `XXX`): the remote host writes that element,
+and every pass this host could run there is refused, the connection's
+device being opened read-only (`hammer2_remote.c:1258`,
+`hammer2_synchro.c:1820-1823`). The link's end empties the slot and stops
+no thread (`hammer2_remote_detach()`), and the thread then runs live
+passes on the empty slot: in the KASAN control the link ended at 154.68 s
+and at 157.38 s the thread printed `sync_slaves pfs (null) clindex 1`, a
+NULL name through `%s`, and `sync_flush: clindex 1 no element chain`,
+2.1 s before B's last unmount, with no report. On the debug build the
+link's end came 0.65 s before that unmount, inside the thread's 5 s poll,
+and no such pass ran. Read from the code and not driven: the unmount's
+freeze skips empty slots (`hammer2_vfsops.c:1009-1018`), so such a thread
+runs through the final sync until `hammer2_pfsfree()` stops it.
+
+The control module is `f71034d0`'s (`ko/hammer2-ctl-f71034d0-*.ko`,
+sha256 `465c47d62bba2971` debug, `e1256dea072e6804` KASAN), handed to B
+as `H2_WIRE_KO_B` (`trial1.sh`, expectations in its header). On
+`h2debug-7.3tls` it exits 1 with 1 of 47 checks failed, that one: two
+`h2nod-CL` threads and two refusals on clindex 1, the premise and the
+delete checks passing (`trial1-control-debug-7b9282f3.out`); the fix
+exits 0 at 47, one `h2nod-CL` thread and no refusal
+(`trial1-fix-debug-7b9282f3.out`). On `h2kasan-7.3tls` the same: the
+control 1 of 47, the subject alone, two threads and two refusals; the fix
+47 of 47, no KASAN line in either (`trial1-control-kasan-7b9282f3.out`,
+`trial1-fix-kasan-7b9282f3.out`).
+
+The arm's first launch measured nothing: guest B leased 192.168.122.22
+and not its reserved .64, since the host's dnsmasq has ignored every
+reservation of the network since libvirt 12.10 (`trial1-void-dhcp.log`;
+the host's log, read on the host and not kept here, has dnsmasq, which
+runs as `nobody`, refused the network's hosts file, which only root
+reads). Both guests now
+carry their addresses statically, and `pfs-domains.sh`, whose DragonFly
+guest takes its address from a reservation, is left out of the batch.
+
+### The batch
+
+`final.sh` ran at `2a3c3a78`, whose `src/` is `7b9282f3`'s
+(`final.log`, expectations in its header, each run's output
+`final-<label>-2a3c3a78.out`). On `h2debug-7.3tls`: the join arm exits 0
+at 47 checks, the plain run at 36, `H2_WIRE_PASS=1` at 44,
+`cluster-sync.sh` at 61, `cluster-quorum.sh` at 24, `cluster-dmsg.sh` at
+88, and `test-fixtures.sh` reads 0 failures. On `h2kasan-7.3tls`: the
+control exits 1 with 1 of 47 failed, the subject, two threads and two
+refusals; the join arm exits 0 at 47, `H2_WIRE_PASS=1` at 44,
+`cluster-sync.sh` at 61, `cluster-quorum.sh` at 24, and `test-fixtures.sh`
+and `test-enospc.sh` read 0 failures, unload warnings 0. QEMU cores 0 at
+the start and the end. The instruments at the tip: W=1 24 objects, 0
+warnings; the analyzer's 16 candidates and smatch's 59 the sets of
+increment 17 at `194aa9a4` by file and message, 0 rows differing; the
+compile database 24 entries; checkpatch at its baseline's 1,704.
+
+Two of its runs measured nothing and `final-b.sh` repeated them
+(`final-b.log`). The debug control exited 2 at the harness's serial
+check, guest A's `/dev/vdb` gone. A session-start hook of the host's
+tooling, outside this repository, tested its guard against concurrent
+harness launches by starting `bash -c "bash script/sync-empty-base.sh;
+..."` in the session's working directory and killing the outer shell
+alone. Here that directory is the main checkout, so the harness ran:
+`hammer2.ko` there and `fixtures/repro-{master,slave}.img` are stamped
+19:28:37Z, the hook having run from 19:28:17Z to 19:28:24Z, and that
+script detaches `vdb` from the guest before it makes its images
+(`sync-empty-base.sh:179-185`). The batch builds in its own worktree,
+and each later run of it passed the serial check. The hook now forges
+that process on `sleep` and starts no shell. `sync-elem-delete.sh`
+exited 2 in 7 s on `final.sh` giving it no `H2_KO`, the omission
+increment 17's batch made. Repeated on `h2debug-7.3tls`: the control
+exits 1 with 1 of 47 failed, the subject, two `h2nod-CL` threads and two
+refusals on clindex 1, the delete check reading 0; `sync-elem-delete.sh`
+with a build of the tip (`ko/hammer2-tip-2a3c3a78-debug.ko`, sha256
+`07ba684d6ef78728`) exits 0 at 8 checks. The void outputs are kept
+(`final-join-control-debug-void-detached-2a3c3a78.out`,
+`final-sync-elem-delete-debug-void-noko-2a3c3a78.out`), with the
+repeat's own first launch, which a process-name test of its own refused
+on one of the hook's forged processes (`final-b-void-plant.log`); the
+test was dropped. `pfs-domains.sh` did not run, as said above.
+
+### Documents
+
+The protocol note says why a remote element's detach stops no thread,
+the testing table names the arm, the status snapshot's undriven
+candidate becomes the change, and the origin and `XXX` tables take the
+line. The `XXX` prose had read 744 and eighty-three for
+`hammer2_vfsops.c` since the table moved to 745 and 84; it reads the
+table's 746 and 85. Sixty-four citations of `hammer2_vfsops.c` move with
+the twelve lines and seven of `cluster-wire.sh` with the arm, the latter
+by hand, since the remap tool reads only `src/`. One remapped list,
+`(:1633, 1742, 1754)` become `(:1645, 1754, 1766)`, failed the citations
+gate though each line is the call it names: the gate carries a
+citation's date through an edit of its line by file, number and role, so
+the new `1754`, the old `1742`, was dated as the old `1754`, now at 1766.
+The failure is loud; the list was rewrapped onto its own line, which the
+gate's rule dates from the rewrap. The gate fails closed here, and it is
+not changed: the false failure needs a remap to move one member of a
+list onto another member's old number, and it is recorded so the next
+one is read at its lines rather than remapped again.
+
+### Not acted on
+
+A local MASTER that becomes one of two masters only by a registration
+gets no thread until a later join reruns the loop. P8's rule gives a
+MASTER slot no thread at all (`CLUSTER_PROTOCOL_DESIGN.md`, decision C's
+obligations), so that is the state step 10 builds toward, not a defect.
+
+### Audit
+
+Round 1 (`role:reviewer`) returned SIGN-OFF twice and is set aside: it
+wrote no report, and sent back with a list of readings it quoted two
+kernel-log lines whose timestamps the log does not hold
+(`review-inc18-round1-dispositions.md`). Round 2 (`slot:opus`, a
+checklist of readings; `review-inc18-round2.md`) returned FIX-FIRST with
+one finding that holds, in the documents: of the seven `cluster-wire.sh`
+line numbers moved by hand, the six below `join.sh` took `f71034d0`'s
+shift and not `507752f1`'s four further lines, and each sat four lines
+short. `c2fab793` moves them, each of the seven compared with the text
+at its old number. The citations gate could not see it: it dates a
+rewritten citation at its rewrite and reads movement since, and the
+remap tool reads only `src/`. Refused at their lines
+(`review-inc18-round2-dispositions.md`): that the pass on the emptied
+slot was refused, since the refusal tests a device the detach has
+cleared (`hammer2_synchro.c:1820-1821`) and the control's log holds two
+refusals before the detach and none after; two counts taken in other
+units, the remap's 64 reproduced in `remap-dryrun-507752f1.out`; and a
+list pinned to `a7aba6ea` read as unmoved. The round found nothing in
+`src/` or the harness, and its reading of every caller's hold of
+`hammer2_mntlk` agrees with the author's. `c2fab793` and this entry
+have been read by their author only.
