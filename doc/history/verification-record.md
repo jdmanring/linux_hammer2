@@ -29374,3 +29374,112 @@ thread on a remote element's slot, stays a candidate, to be read before
 step 10. A guest boot that takes no carrier event on `eth0` leaves a
 fleet run that could not run, one boot in 85 in the kept log; no
 harness bounces the link, and none is changed for it.
+
+## Citations of harnesses and test programs went unread, and a tracked link could make a gate read outside the tree, 2026-12-03
+
+A reading of the documents after 1.0.119 found that the prose half of
+`test-citations.sh` resolved a citation only under `src/sys/`. A
+`file:line` naming a harness under `script/` or a test program under
+`test/` in a living document was never placed on its line or dated, and
+the remaps that kept the source citations beside them current moved
+them by a C file's offsets or not at all. Files named below are under
+`p7-notes/crash-instrument/inc17/`.
+
+### The citations
+
+`df461bca` widens `srcpath()` to a path under `script/` or `test/`, a
+bare `.sh` name `script/` holds and a bare `.c` name `test/` holds where
+the source holds none; another tree's script name stays unchecked. The
+gate at `551553a3` run over the documents of `f8f2f421`, before any
+remap, read 741 prose citations and failed 58
+(`citations-551553a3-gate-on-f8f2f421-docs.out`). Of those, 34 sit in
+`CLUSTER_PROTOCOL_DESIGN.md`'s stage 5 list, which enumerates
+`cluster-wire.sh` as it stood at `a7aba6ea` before the changes the list
+plans; each is correct at that commit, and `d9dcacc6` pins the list to it
+with the gate's `citations at` marker and gives its four source
+citations that commit's numbers. Twenty-one are eighteen citations that
+had drifted (a range fails at each end it moved): in
+`CLUSTER_PROTOCOL_DESIGN.md` the `tlspeer` usage, the `dmsg` images, the
+relay's frame read, the `cluster-sync.sh` timing lines, the quorum
+check, the `h2service` handoff, the TLS key and dial lines, the row adds
+and the stale-delete count, and in `SYNC_DESIGN.md` the tree arm's
+unmount and the `bigdir` comment. `d9dcacc6` maps each to the line now
+holding the text it held at the commit its document line is blamed to.
+Two of those sentences were wrong beyond their numbers: the key and dial
+lines were one off when written, and `cluster-wire.sh`'s rows pass no
+`--type`, taking `h2service`'s default MASTER (`test/h2service.c:196-197`)
+where the note said they pass it. The last three are `IO_MODEL.md`'s
+kernel header lines, which a bare `:N` after a script's name reads as
+that script's; they are written as prose. At `551553a3` the gate reads
+670 citations and 0 failures (`host-citations-551553a3.out`).
+
+The selftest's living-document clone gains a harness and a test program
+cited by name, by path and by a bare line, each landing on a line a
+citation must not, and another tree's script listed as unchecked. At
+`551553a3` it passes with 915 checks (`citations-selftest-551553a3.out`);
+with `srcpath()` narrowed back to `src/sys/` it fails seven, the five
+new cases and the two fixtures that had relied on scripts going unread
+(`citations-selftest-narrowed-551553a3.out`).
+
+### Tracked links
+
+The gates open what the tree names through the working tree, where a
+link is followed, so a link committed under `src/`, `script/` or
+`test/` and cited in a document would have the citations gate open and
+print a line of a file outside the repository; the widening added two
+roots read that way. The tree holds no link and no gate refused one.
+`eab6186f` fails each tracked file of mode 120000, read from `git
+ls-files -s` with its status checked. On a clone of `551553a3` the gate
+exits 0 (`inventory-link-none-551553a3.out`); with a link to
+`/etc/hostname` committed as `script/escape.sh` it exits 1 with that link
+its one failure (`inventory-link-script-551553a3.out`), and the gate of
+`df461bca` on the same clone exits 0
+(`inventory-link-script-gate-df461bca.out`). With no `.git` the check
+lists links with `find`, and `eab6186f` took an empty answer as none,
+including the answer of a `find` that failed. `551553a3` fails with
+`find`'s status. On a copy of the tree without `.git`, with a `find` that
+exits 3 for `-type l` and runs `/usr/bin/find` otherwise, the gate of
+`eab6186f` exits 0 (`inventory-nogit-findfail-eab6186f.out`) and that of
+`551553a3` exits 1 on "find exited 3"
+(`inventory-nogit-findfail-fixed.out`); with the real `find` it exits 0
+(`inventory-nogit-realfind-fixed.out`). An earlier attempt at that
+control wrote its `find` as a bare name, which ran itself until stopped,
+and was not read.
+
+### The operator's page
+
+`6a801953`, pushed without review, said the pass deletes its source
+snapshot when it ends. Its own delete is a try of `hammer2_mntlk`, and a
+refused one leaves the snapshot for the next pass, a `pfs-delete` of
+the slave element or the last unmount of either volume; it also gave
+the EBUSY refusal as lasting while the pass reads the snapshot, where the
+hold runs from the snapshot to its delete. `f8f2f421` corrects both and
+adds that a snapshot a crash leaves on a local master is deleted by the
+next pass. Three review rounds read it (`review-userguide-dispositions.md`):
+round 1's SIGN-OFF was set aside for two statements false at their lines,
+and rounds 2 and 3 each returned FIX-FIRST, their held findings applied
+and the rest refused at their lines. The applied text has had no review
+of its own.
+
+### Audit
+
+`2db09fb3`, the element delete's cleanup in 1.0.119, had a `role:reviewer`
+review after that push on a brief that withheld the author's reading:
+SIGN-OFF with no findings, each answer naming lines
+(`review-2db09fb3-kernel.md`); the sole caller under `hammer2_mntlk`,
+the sync thread's tries of it and the name read before its free were
+read at those lines (`review-2db09fb3-kernel-dispositions.md`).
+`d9dcacc6` and `df461bca` had a `role:reviewer` review on a fresh
+brief (`review-citations-r1.md`), which reached its turn limit and
+wrote its report when asked: FIX-FIRST on two citations, both refused at
+their lines, since each cited line is the code the sentence's clause
+rests on (`review-citations-r1-dispositions.md`); the tree is
+unchanged by it. The harness fixes of 1.0.119 (`f61d9b78..194aa9a4`)
+had a `slot:opus` review whose SIGN-OFF named no line of the range and
+called `ring-flood.sh` absent; it is set aside
+(`review-harness-r1-dispositions.md`), and those fixes stand on their
+controls with no independent review. `eab6186f`, `551553a3` and this
+entry have been read by their author only.
+
+Gates at `551553a3`: the sixteen host gates exit 0
+(`host-*-551553a3.out`).
