@@ -280,6 +280,20 @@
 # module whose unmount reads the counts without waiting prints the DIOs as
 # left and warns; it is the control, handed in as H2_WIRE_KO_B.
 #
+# H2_WIRE_JOIN=1 reads which slots of B's CL get a synchronization thread
+# once a local element joins a cluster that has a remote one. After the
+# pass's reads B's CL is unmounted and B creates CLM, a MASTER of A's
+# cluster id, which hammer2_pfsalloc() adds beside the slave and A's
+# registered master. Two masters are then counted, so CLM's slot gets a
+# thread, which is the premise: a MASTER gets none in a cluster of one.
+# The remote master's slot must get none, since its element is written
+# by A and B's pass could only be refused it: one h2nod-CL thread, the
+# slave's, and no refusal on clindex 1. Both are read after CLM's thread
+# has run two passes. CLM is then deleted, which must stop its thread, so
+# the teardown reads what it reads without the arm. A module that starts a
+# thread on every counted slot runs two h2nod-CL threads and refuses
+# clindex 1; it is the control, handed in as H2_WIRE_KO_B.
+#
 # H2_WIRE_SEEKTIME=1 times the seek a remote element serves: A writes a
 # 1 GiB file with every block written, seekdense.bin, and B asks SEEK_HOLE
 # at 0 on it three times, each through hammer2_seek_scanall(), whose DEFER
@@ -370,6 +384,7 @@ LINKDEV=${H2_WIRE_LINKDEV:-0}
 SLOTHOLD=${H2_WIRE_SLOTHOLD:-0}
 SNAPHOLD=${H2_WIRE_SNAPHOLD:-0}
 FREEHOLD=${H2_WIRE_FREEHOLD:-0}
+JOIN=${H2_WIRE_JOIN:-0}
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -453,6 +468,7 @@ case $SLOTHOLD in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SLOTHOLD
 case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SNAPHOLD is redial, unmount, refuse or refusecut" >&2; exit 2;; esac
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
+case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
 case $SILENCE in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1 or control" >&2; exit 2;; esac
@@ -481,6 +497,7 @@ for c in "$REKEY" "$STRIP" "$DIRENT" "$REFUSE"; do [ "$c" = 1 ] && nctl=$((nctl 
 [ "$SLOTHOLD" = 0 ] || nctl=$((nctl + 1))
 [ "$SNAPHOLD" = 0 ] || nctl=$((nctl + 1))
 [ "$FREEHOLD" = 0 ] || nctl=$((nctl + 1))
+[ "$JOIN" = 0 ] || nctl=$((nctl + 1))
 [ "$RETYPE" = 0 ] || nctl=$((nctl + 1))
 [ "$SNAPROOT" = 0 ] || nctl=$((nctl + 1))
 [ -z "$CUT" ] || nctl=$((nctl + 1))
@@ -495,7 +512,7 @@ if [ "$RAW" = 1 ]; then
 	[ "$TLSWRONG" = 0 ] || [ "$PASS" = 0 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_TLS_WRONG leaves no link for H2_WIRE_PASS" >&2; exit 2; }
 fi
 # the two snapshot controls, the stale element and the retype run under the pass
-{ [ "$SNAPROUTE" = control ] || [ "$SNAPDEL" != 0 ] || [ "$STALE" = 1 ] || [ "$RETYPE" = 1 ] || [ "$SNAPROOT" = 1 ] || [ -n "$CUT" ] || [ "$SNAPHOLD" != 0 ]; } && PASS=1
+{ [ "$SNAPROUTE" = control ] || [ "$SNAPDEL" != 0 ] || [ "$STALE" = 1 ] || [ "$RETYPE" = 1 ] || [ "$SNAPROOT" = 1 ] || [ -n "$CUT" ] || [ "$SNAPHOLD" != 0 ] || [ "$JOIN" = 1 ]; } && PASS=1
 # the pass the retype or the cut fails ends unverified, once
 UNV=$RETYPE; [ -z "$CUT" ] || UNV=1
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
@@ -1128,6 +1145,31 @@ n=0; until [ $(( $(klog 'syncsnap: noquorum clindex') - q0 )) -ge 3 ] || [ $n -g
 echo "refusecut-noquorum $(( $(klog 'syncsnap: noquorum clindex') - q0 ))"
 echo "refusecut-stale $(klog 'syncsnap: stale CL.h2sync-src deleted, left by a refused delete, error 0')"
 echo "refusecut-cdev-freed $(klog 'H2 CDEV freed')"
+GUEST
+cat > "$W/join.sh" <<'GUEST'
+# join <clid>: CLM, a second local element of CL and a MASTER, created with
+# A's master registered at clindex 1; the threads, read once CLM's thread
+# has run two passes (each pass prints its clindex under 0x8000, and the
+# loop that started it started any thread of clindex 1 first); then CLM
+# deleted, which must stop its thread
+P=/sys/module/hammer2/parameters
+echo $(( $(cat $P/debug) | 32768 )) > $P/debug
+if mountpoint -q $C; then umount $C || { echo "join: umount CL failed"; exit 1; }; fi
+r0=$(klog 'sync pass refused on clindex 1')
+hammer2 -s $R -t MASTER -u "$1" pfs-create CLM >/dev/null 2>&1; echo "join-create-rc $?"
+n=0; until [ "$(klog 'sync_slaves pfs CLM clindex 2')" -ge 2 ] || [ $n -ge 150 ]; do sleep 0.2; n=$((n + 1)); done
+echo "join-ticks $n"
+echo "join-passes-clm $(klog 'sync_slaves pfs CLM clindex 2')"
+if ps -eo comm= > /tmp/h2ps2 && test -s /tmp/h2ps2; then
+	echo "join-threads-cl $(grep -cx 'h2nod-CL' /tmp/h2ps2)"
+	echo "join-threads-clm $(grep -cx 'h2nod-CLM' /tmp/h2ps2)"
+else
+	echo "join-threads-cl unread"; echo "join-threads-clm unread"
+fi
+echo "join-refused-1 $(( $(klog 'sync pass refused on clindex 1') - r0 ))"
+hammer2 -s $R pfs-delete CLM >/dev/null 2>&1; echo "join-delete-rc $?"
+n=0; while ps -eo comm= | grep -qx 'h2nod-CLM' && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+echo "join-threads-clm-after $(ps -eo comm= | grep -cx 'h2nod-CLM')"
 GUEST
 cat > "$W/redial.sh" <<'GUEST'
 # redial: A dials again by the row already on its ROOT, once the link B's
@@ -1848,7 +1890,7 @@ down)
 esac
 GUEST
 to_scripts() {	# to_scripts <ssh>
-	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/refuse.sh" "$W/refuse2.sh" "$W/refusecut.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
+	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/refuse.sh" "$W/refuse2.sh" "$W/refusecut.sh" "$W/join.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
 		echo "wire: COULD-NOT-RUN: copy to $1 failed" >&2; exit 2; }
 }
 to_scripts "$SA"
@@ -1997,6 +2039,8 @@ esac && [ "$CUT" != control ] && [ "$SEQ" != control ] && [ "$CLOSEWAIT" != cont
 # what crossed, read with the link still up, so kTLS's counts are the link's
 [ "$RAW" = 0 ] || { phase A tls.sh stat; phase B tls.sh stat; }
 # a faulted B unmounts nothing; guest_off forces it under its bound
+# H2_WIRE_JOIN: a local MASTER joins once the pass's reads are taken
+[ "$JOIN" = 0 ] || phase B join.sh "$clid"
 # H2_WIRE_SNAPHOLD: the waits armed on B, then A's third set for the pass
 # they hold; down.sh acts inside the first
 [ "$SNAPHOLD" = 0 ] || { phase B hold.sh && phase A fill.sh hold; }
@@ -2701,6 +2745,13 @@ elif [ "$SNAPHOLD" != 0 ]; then
 	# the unmount's own line prints once its delete has returned 0
 	[ "$(val B snaphold-freed)" = after ] && [ "$fa" -ge 0 ] && [ "$fa" -lt 1000000 ] && [ "$(num "$(val B snaphold-reports)" 1)" = 0 ] && { [ "$SNAPHOLD" = redial ] || [ "$(num "$(val B snaphold-unmount-deleted)" 0)" -ge 1 ]; }
 	check "snapshot hold: the connection's device outlives the delete's wait, freed at its end, with no report" $? "freed $(val B snaphold-freed) the second wait, $fa us after its end; reports $(val B snaphold-reports), $(val B snaphold-report-in-delete) in hammer2_pfs_delete_byname$([ "$SNAPHOLD" = redial ] || echo "; the unmount's delete returned 0 $(val B snaphold-unmount-deleted) time(s)")"
+fi
+# The join: CLM's own thread is the premise, since a MASTER gets one only
+# where two masters are counted, and it shows the process table is read.
+if [ "$JOIN" = 1 ]; then
+	[ "$(num "$(val B join-create-rc)" 1)" = 0 ] && [ "$(num "$(val B join-threads-clm)" 0)" = 1 ] && [ "$(num "$(val B join-passes-clm)" 0)" -ge 2 ]; check "join: CLM, a local MASTER joining A's registered master, gets its synchronization thread" $? "create rc $(val B join-create-rc), h2nod-CLM threads $(val B join-threads-clm), its passes $(val B join-passes-clm) after $(val B join-ticks) ticks"
+	[ "$(num "$(val B join-threads-cl)" 9)" = 1 ] && [ "$(num "$(val B join-refused-1)" 1)" = 0 ]; check "join: the remote master's slot gets no synchronization thread" $? "h2nod-CL threads $(val B join-threads-cl), refusals on clindex 1 $(val B join-refused-1)"
+	[ "$(num "$(val B join-delete-rc)" 1)" = 0 ] && [ "$(num "$(val B join-threads-clm-after)" 1)" = 0 ]; check "join: CLM's delete stops its thread" $? "delete rc $(val B join-delete-rc), h2nod-CLM threads after $(val B join-threads-clm-after)"
 fi
 # The slot hold: the device's free inside a reader's hold is the premise,
 # read from the log's order; without it the arm drove nothing.
