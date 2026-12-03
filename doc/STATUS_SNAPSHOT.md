@@ -78,11 +78,10 @@ has been read back by DragonFly and the other way round
   replayed onto another connection, and a rekey, so a KeyUpdate ends a
   TLS link. A candidate read from the code and not driven: a peer that
   never closes a request the client gave up on keeps that request's
-  state held until the link ends, with no bound found. One more, in the
-  synchronization pass and not driven: a second MASTER counted for a PFS
-  gives a remote element's slot a synchronization thread of its own
-  (`hammer2_pfsalloc()`), which no run on record has, every one having
-  one master. P7 is closed at
+  state held until the link ends, with no bound found. A remote
+  element's slot gets no synchronization thread since 1.0.121; before
+  it, a local MASTER joining a cluster with a registered remote master
+  started one there. P7 is closed at
   1.0.84, its closure mapping the pass's reading over TLS and the five
   criteria to their runs.
 - **A PFS root edited during a sync, on media written before the fix**:
