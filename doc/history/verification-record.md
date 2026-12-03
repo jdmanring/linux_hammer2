@@ -29640,3 +29640,134 @@ list pinned to `a7aba6ea` read as unmoved. The round found nothing in
 `src/` or the harness, and its reading of every caller's hold of
 `hammer2_mntlk` agrees with the author's. `c2fab793` and this entry
 have been read by their author only.
+
+## Where concurrent creators wait: the chain lock's wake-all and the dirty-chain stall, 2026-12-03
+
+Two runs of 2026-11-28 on `h2release-7.3tls` at `8a5c5551`, read then and
+not recorded. The lock (`hammer2_os.h`) and the stall
+(`hammer2_pfs_memory_wait()`) have not changed since: the file's one
+later line is not the lock's, and no later change to `hammer2_vfsops.c`
+touches the stall. Files named below are under `p7-notes/perf-survey/`.
+
+### The instrument
+
+`offcpu/offcpu.sh` (expectations in its header) records every
+`sched_switch` and `sched_waking` with its kernel stack over
+`hammer2-latency.c` and over 1, 2, 4 and 8 concurrent creators of 20,000
+files each (`offcpu/mkfiles.c`, a directory each), on HAMMER2 and on
+ext4 in one boot; `offcpu-report.py` pairs a task's switch out with its
+next switch in and classes the sleep by its stack. `hammer2_mtx` waits
+through `wait_event()` on its own queue, so the kernel's contention
+events never fire for it, and both waits are inlined: the module loaded
+is a `-g` build whose sleep sites `sites.py` resolves. The header says
+its text matched the plain build's; no output of that comparison was
+kept. Every report reads 0 events unparsed and 0 lost
+(`offcpu/report-all.log`).
+
+Controls. On the four ext4 creator arms no sleep holds a `hammer2`
+frame and the lock's classes carry no time (`mk-e4-*.report.txt`). On
+the ext4 latency arm one sleep of 1.5 ms does, under
+`hammer2_vfs_sync_pmp()`, a sync reaching the HAMMER2 volume mounted
+beside it being the candidate. The filter speaks: one creator on HAMMER2
+shows 719 exclusive sleeps totaling 8 ms.
+
+The host was not quiet: its load read 13.6 at the guest's start and 131
+at its end (`offcpu/offcpu.log`), and the guest's steal count rose
+through every arm. The traced rates are low for that and for the tracer,
+which wrote a call chain at each switch, 2.6 million in the 8-creator
+arm. Rates are taken from the second run, sleeps from this one.
+
+### Sleeps
+
+Per creator, traced (`mtx/mtx-tails.out`, from
+`offcpu/offcpu-8a5c5551.out`): 27,173 files/s alone, 14,253 at 2, 6,773
+at 4 and 1,793 at 8, ext4 41,573, 32,310, 17,529 and 12,758. Exclusive
+waits on the lock, all tasks (`mk-h2-*.report.txt`, "mtx totals"):
+
+| creators | exclusive sleeps | seconds asleep |
+|---|---|---|
+| 1 | 719 | 0.008 |
+| 2 | 28,747 | 0.36 |
+| 4 | 292,994 | 3.62 |
+| 8 | 1,176,057 | 27.38 |
+
+At 8 that is 7.35 sleeps a file. The creators' own were 23.77 s asleep
+with 8.95 s more runnable and waiting for a CPU, 17.65 s of the sleep at
+`hammer2_chain_lock()` and 5.79 s on the DIO's lock
+(`hammer2_io_getblk()`, `hammer2_io_putblk()`, `hammer2_io_alloc()`).
+Two creators on two volumes made 21,871 files/s each against 14,253 on
+one, with 0.078 s of exclusive sleep against 0.36: the collision is on
+chains two creators of one volume share, not on each creator's own
+workers.
+
+The second wait is the stall on dirty chains. At 8 creators 48 sleeps in
+`hammer2_pfs_memory_wait()` total 21.75 s, the longest 1.04 s; at 4,
+four total 0.73 s; at 1 and 2 the creators' class that would hold it is
+absent or holds only the inode lock's timed wait. The function stalls a modifying
+operation at the dirty-chain or dirty-inode limit until the count falls
+or one second passes (`hammer2_vfsops.c:2696-2732`), upstream's, called
+here from each modifying entry. The worst create of the 8-creator arm
+took 1.50 s.
+
+The eight creators' elapsed times sum to 82.7 s where eight times the
+lone creator's 0.74 s is 5.9. The sleep classes above hold 55 of the
+77 s between: the lock 23.8 and its run-queue wait 9.0, the stall 21.8.
+The rest was on a CPU under the tracer and is not attributed.
+
+### `sync_blockdev()`'s share of an `fsync`
+
+Of its sleep, none. Over 2,000 write-and-`fsync` operations the caller
+slept 23.46 s under `hammer2_vop_fsync()`, 22.82 s of it in 4,000 waits
+for a cache flush under the inode flush and 0.64 s in
+`filemap_write_and_wait_range()` under the same flush; no sleep has
+`hammer2_vfs_sync_devs()`, which calls `sync_blockdev()`, on its stack,
+and the lock's classes are empty
+(`lat-h2.randwrite4k_fsync.report.txt`). The device's pages were
+written by the flush before it, so the call found nothing to wait for;
+its time on a CPU is not what this instrument reads. Two cache flushes an `fsync` is
+what 1.0.102 chose, one before the volume header and one after
+(`hammer2_flush.c:1323`, `:1381`). The pass took 24.5 s where ext4's
+took 16.5 (`offcpu/offcpu-8a5c5551.out`), traced and on the loaded host.
+
+### The lock's policy, untraced
+
+`mtx/mtx-ab.sh` (expectations in its header; host load 1.6 at the start
+and 4.2 at the end, `mtx/mtx-ab.log`) alternates three modules three
+times, a volume made new for each, and runs ext4 once. A is `8a5c5551`:
+every waiter sleeps on one queue and the last release wakes all of them
+(`hammer2_os.h:651`), which the lock's own comment marks for change if
+it ever shows in a profile (`:407`). W queues an exclusive request
+exclusive and wakes one (`mtx/proto-W-8a5c5551.diff`). S is W with an
+exclusive request spinning while the holder is on a CPU
+(`mtx/proto-S-8a5c5551.diff`). Run 1 is left out: the boot's first, it
+read A at a third of its later rate for one creator. Median files/s per
+creator, runs 4 to 9, two runs an arm (`mtx/mtx-tails.out`):
+
+| creators | A | W | S | ext4 |
+|---|---|---|---|---|
+| 1 | 39,728, 39,919 | 40,760, 39,986 | 40,199, 39,625 | 49,782 |
+| 2 | 32,897, 32,107 | 32,756, 31,903 | 34,717, 34,212 | 46,989 |
+| 4 | 13,957, 16,063 | 16,385, 14,628 | 22,882, 23,157 | 42,654 |
+| 8 | 4,734, 6,040 | 7,610, 6,591 | 8,465, 8,123 | 29,369 |
+
+A's eight creators together make 40,209 and 53,274 files/s, about what
+one makes alone; S's make 72,452 and 64,721; ext4's 241,263. Context
+switches over the 8-creator pass: A 3.35 and 2.08 million, W 1.47 and
+1.76 million, S 177,525 and 149,777. Worst p99 of any creator at 8: A
+844 and 552 us, W 352 and 423, S 303 and 345. The worst single create
+at 4 and 8 creators is 169 to 626 ms in every arm and 12 and 26 ms on
+ext4, so it does not move with the lock's policy; the stall above is
+the candidate, and no untraced run attributes it.
+
+S was read for a lost wakeup and for the owner's lifetime by its author
+(`mtx/reading.md`), which is not a review. It has no spinner queue and
+no handoff, and its shared requests do not spin.
+
+### Not acted on
+
+Neither prototype is built into the tree. Two runs an arm is a small
+sample, A's own spread at 8 creators being 28 percent, and S changes
+the lock every inode and chain operation takes, so it wants a rate from
+more runs, the debug and KASAN builds, and a review of its wake rule
+that is not its author's. The stall's one-second waits are upstream's
+behavior at upstream's limits and are recorded, not tuned.
