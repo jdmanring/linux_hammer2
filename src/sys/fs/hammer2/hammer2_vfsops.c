@@ -717,6 +717,18 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 			continue;
 
 		/*
+		 * XXX Linux: a remote element's slot (hammer2_remote_register())
+		 * is written by the host that owns it, never by a pass here, whose
+		 * every poll the device's read-only open would refuse.  Its link's
+		 * end empties the slot and stops no thread, so a thread here would
+		 * run passes on an empty slot that an unmount's freeze, which skips
+		 * empty slots, does not stop before its last sync.  Every caller
+		 * holds hammer2_mntlk, under which a slot is detached.
+		 */
+		if (hammer2_dev_is_conn(pmp->pfs_hmps[i]))
+			continue;
+
+		/*
 		 * Sync support thread
 		 */
 		if (pmp->sync_thrs[i].td == NULL) {
