@@ -25,6 +25,14 @@
 #   H2_TP_WRITERS=1          concurrent writers, each writing an equal share
 #   H2_TP_IMAGE, H2_TP_EXT4  the two images (H2_FIXTURE_DIR by default)
 #   H2_TP_MODARGS            module parameters for the guest's insmod
+#   H2_TP_PERF               a perf binary on the host: the guest's run is then
+#                            recorded from the module's load to its unload
+#                            under `perf record -a -g -k CLOCK_MONOTONIC`,
+#                            and its data and the guest's kallsyms are
+#                            kept in H2_TP_PERF_OUT (made if absent). A
+#                            profiled run's rates are not rate readings; the
+#                            tp-phase lines slice the profile, /proc/uptime
+#                            being that clock on a guest that never suspends.
 #   KDIR                     the kernel of record's build tree, required
 
 # Run from a private copy so an edit to this file during a run cannot be
@@ -46,6 +54,18 @@ MIB=${H2_TP_MIB:-512}
 MODARGS=${H2_TP_MODARGS:-}
 REPEAT=${H2_REPEAT:-1}
 WRITERS=${H2_TP_WRITERS:-1}
+PERF=${H2_TP_PERF:-}
+PERFOUT=${H2_TP_PERF_OUT:-}
+PERFON=:; PERFOFF=:
+if [ -n "$PERF" ]; then
+	[ -x "$PERF" ] || { echo "throughput: COULD-NOT-RUN: H2_TP_PERF=$PERF is not executable" >&2; exit 2; }
+	[ -n "$PERFOUT" ] && mkdir -p "$PERFOUT" || { echo "throughput: COULD-NOT-RUN: H2_TP_PERF needs H2_TP_PERF_OUT" >&2; exit 2; }
+	# Started after the module loads, since perf maps the modules it finds
+	# at its start and prints a later one's frames as addresses, and in a
+	# subshell, so the guest script's bare wait does not wait for it.
+	PERFON='(/tmp/perf record -q -a -g -F 999 -k CLOCK_MONOTONIC -o /tmp/perf.data >/dev/null 2>&1 & echo $! > /tmp/perf.pid); sleep 2'
+	PERFOFF='kill -INT $(cat /tmp/perf.pid); tail --pid=$(cat /tmp/perf.pid) -f /dev/null; cat /proc/kallsyms > /tmp/kallsyms'
+fi
 case "$WRITERS" in
 ''|*[!0-9]*) echo "throughput: COULD-NOT-RUN: H2_TP_WRITERS is not a number" >&2; exit 2 ;;
 esac
@@ -167,6 +187,7 @@ fsck_control() {	# image; the negative control every host fsck verdict carries
 cat > "$W/linux.sh" <<GUEST
 set -u
 rmmod hammer2 2>/dev/null; insmod /tmp/hammer2.ko $MODARGS || exit 1; dmesg -C; echo h2ring-start > /dev/kmsg
+$PERFON
 mkdir -p /mnt/h2 /mnt/e4 /mnt/bt
 mount -t hammer2 /dev/vdb@ROOT /mnt/h2 || { echo "hammer2 mount failed"; exit 1; }
 mount -t ext4 /dev/vdc /mnt/e4 || { echo "ext4 mount failed"; exit 1; }
@@ -258,11 +279,14 @@ while [ \$i -lt $REPEAT ]; do
 			# The page cache admission and the flush, timed apart.
 			t0=\$(now); dd if=/dev/shm/h2tp.src.0 of=/mnt/\$fs/big bs=1M conv=notrunc status=none || echo "\$fs write refused (run \$i)"; t1=\$(now)
 			echo "\$fs buffered_write \$(rate $MIB \$t0 \$t1) MiB/s (run \$i)"
+			echo "tp-phase \$fs buffered_write \$t0 \$t1 (run \$i)"
 			t0=\$(now); sync -f /mnt/\$fs; t1=\$(now)
 			echo "\$fs syncfs \$(awk -v t0=\$t0 -v t1=\$t1 'BEGIN{printf "%.2f", t1-t0}') s (run \$i)"
+			echo "tp-phase \$fs syncfs \$t0 \$t1 (run \$i)"
 			# The combined number every earlier reading of record is.
 			t0=\$(now); dd if=/dev/shm/h2tp.src.0 of=/mnt/\$fs/big bs=1M conv=fsync status=none || echo "\$fs write refused (run \$i)"; t1=\$(now)
 			echo "\$fs write \$(rate $MIB \$t0 \$t1) MiB/s (run \$i)"
+			echo "tp-phase \$fs write \$t0 \$t1 (run \$i)"
 		done
 	fi
 	i=\$((i + 1))
@@ -296,6 +320,7 @@ for fs in h2 e4 bt; do
 		for f in $files; do dd if=/mnt/\$fs/\$f of=/dev/null bs=\$bs status=none; done
 		t1=\$(now)
 		echo "\$fs read \$bs \$(rate $MIB \$t0 \$t1) MiB/s"
+		echo "tp-phase \$fs read_\$bs \$t0 \$t1"
 		[ \$fs = h2 ] && echo "h2 read \$bs read_folio calls \$(prof_count)"
 	done
 done
@@ -342,6 +367,7 @@ echo "hammer2 folio_changed \$(cat /sys/module/hammer2/parameters/folio_changed 
 # for.  Printed, not judged: it is a measurement, not a threshold.
 echo "hammer2 iohash_waits \$(cat /sys/module/hammer2/parameters/iohash_waits 2>/dev/null || echo unavailable)"
 umount /mnt/h2; echo "second umount exit \$?"; umount /mnt/e4; umount /mnt/bt
+$PERFOFF
 rmmod hammer2; echo "rmmod exit \$?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "kernel warnings \$(dmesg | grep -c 'cut here\|page allocation failure\|BUG: KASAN\|Oops')"
@@ -366,8 +392,17 @@ if cc -static -O2 -o "$W/mmaptest" test/hammer2-mmap-exercise.c 2>/dev/null; the
 fi
 scp -q -o ConnectTimeout=5 "$KO" "$W/linux.sh" "$GUEST_SSH:/tmp/" || { echo "throughput: COULD-NOT-RUN: scp failed" >&2; down "$GUEST" "$GUEST_SSH"; exit 2; }
 [ -n "$MMAPTEST" ] && scp -q -o ConnectTimeout=5 "$MMAPTEST" "$GUEST_SSH:/tmp/h2mmaptest" || true
+[ -z "$PERF" ] || scp -q -o ConnectTimeout=5 "$PERF" "$GUEST_SSH:/tmp/perf" >/dev/null 2>&1 || {
+	echo "throughput: COULD-NOT-RUN: could not copy perf to the guest" >&2; down "$GUEST" "$GUEST_SSH"; exit 2; }
 out=$($RUN "$GUEST_SSH" 'sh /tmp/linux.sh' 2>&1); st=$?
 printf '%s\n' "$out" | sed 's/^/  linux   /'
+if [ -n "$PERF" ]; then
+	for f in perf.data kallsyms; do
+		scp -q -o ConnectTimeout=5 "$GUEST_SSH:/tmp/$f" "$PERFOUT/linux.$f" >/dev/null 2>&1 && [ -s "$PERFOUT/linux.$f" ] || {
+			echo "  FAIL  the profiled run kept no $f"; fail=$((fail + 1)); }
+	done
+	ssh -o ConnectTimeout=5 "$GUEST_SSH" 'rm -f /tmp/perf.data /tmp/kallsyms' >/dev/null 2>&1
+fi
 down "$GUEST" "$GUEST_SSH"
 [ $st = 124 ] && { echo "  FAIL  the guest hung: the run exceeded ${H2_RUN_TIMEOUT:-$RUNSECS}s"; fail=$((fail + 1)); }
 e4=$(printf '%s\n' "$out" | sed -n 's/^e4 read 1M \([0-9]*\) MiB.*/\1/p')
