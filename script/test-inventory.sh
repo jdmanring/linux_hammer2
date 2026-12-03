@@ -117,7 +117,9 @@ if [ -e .git ]; then
 		exit 1; }
 	links=$(printf '%s\n' "$lsout" | awk -F '\t' '$1 ~ /^120000 / { print $2 }')
 else
-	links=$(find . -type l ! -path './.git/*')
+	links=$(find . -type l ! -path './.git/*') || {
+		echo "inventory: FAIL: find exited $?, so no link was looked for" >&2
+		exit 1; }
 fi
 if [ -n "$links" ]; then
 	printf '%s\n' "$links" | while IFS= read -r n; do
