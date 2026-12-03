@@ -275,9 +275,9 @@ expressions do not.
 and `PAGE_SIZE` otherwise, in `include/linux/blkdev.h`. Cited by the
 expression and not by a line: this is the one citation in these documents
 that points outside the tree, so `script/test-citations.sh` cannot check
-it and a number here would be precision no instrument backs. It read `:286`
-and `:288` in the 7.1.9 headers on 2026-08-26, while a sibling repository's
-citation of `:287 at v7.2` matched no tag at all. The substance is
+it and a number here would be precision no instrument backs. It read lines
+286 and 288 in the 7.1.9 headers on 2026-08-26, while a sibling repository's
+citation of line 287 at v7.2 matched no tag at all. The substance is
 byte-identical wherever it sits.
 With 4 KiB pages and no THP the
 ceiling is 4 KiB, `set_blocksize` refuses 64 KiB, and the mount fails EINVAL
