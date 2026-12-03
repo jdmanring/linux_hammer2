@@ -1168,8 +1168,12 @@ else
 fi
 echo "join-refused-1 $(( $(klog 'sync pass refused on clindex 1') - r0 ))"
 hammer2 -s $R pfs-delete CLM >/dev/null 2>&1; echo "join-delete-rc $?"
-n=0; while ps -eo comm= | grep -qx 'h2nod-CLM' && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
-echo "join-threads-clm-after $(ps -eo comm= | grep -cx 'h2nod-CLM')"
+n=0; while { ps -eo comm= > /tmp/h2ps2 && grep -qx 'h2nod-CLM' /tmp/h2ps2; } && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+if ps -eo comm= > /tmp/h2ps2 && test -s /tmp/h2ps2; then
+	echo "join-threads-clm-after $(grep -cx 'h2nod-CLM' /tmp/h2ps2)"
+else
+	echo "join-threads-clm-after unread"
+fi
 GUEST
 cat > "$W/redial.sh" <<'GUEST'
 # redial: A dials again by the row already on its ROOT, once the link B's
