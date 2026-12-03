@@ -105,6 +105,26 @@ if [ -n "$bad" ]; then
 	done
 	fail=$((fail + $(printf '%s\n' "$bad" | wc -l)))
 fi
+# A tracked symbolic link is refused. The gates read the files the tree
+# names through the working tree, where a link is followed, so one committed
+# under src/, script/ or test/ and cited in a document would have the
+# citations gate open, and print a line of, a file outside the tree. git
+# prints mode 120000 for a link; a listing that fails is a failure, never
+# an empty one.
+if [ -e .git ]; then
+	lsout=$(git ls-files -s) || {
+		echo "inventory: FAIL: git ls-files -s exited $?, so no link was looked for" >&2
+		exit 1; }
+	links=$(printf '%s\n' "$lsout" | awk -F '\t' '$1 ~ /^120000 / { print $2 }')
+else
+	links=$(find . -type l ! -path './.git/*')
+fi
+if [ -n "$links" ]; then
+	printf '%s\n' "$links" | while IFS= read -r n; do
+		printf '  FAIL tracked symbolic link: %s\n' "'$n'"
+	done
+	fail=$((fail + $(printf '%s\n' "$links" | wc -l)))
+fi
 # The control runs the same function on every run, over each printable
 # ASCII byte as a name of its own and four names more, and compares what it
 # refuses, in order, with what a second spelling of the rule refuses: the
