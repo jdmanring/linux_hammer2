@@ -29934,3 +29934,336 @@ lookups of inodes the kernel does not hold are a tenth of the time, the
 survey's own threshold, or by upstream changing how long a chain lives.
 The diff, both scripts and their outputs are kept, and the scratch
 tree that built it is removed.
+
+## Where a large write, its flush and a million-file tree spend their time, 2026-12-04
+
+The survey's last profiles: `throughput.sh` and `million-tree.sh` under
+`perf` on `h2release-7.3tls`. Two costs were the port's own and above a
+tenth of a window, and both are changed; a third was the harness's. The
+control for the second change did not fire, and what that led to is
+that the debug build's check of the order had never read a new file.
+The closure of the entry before was timed and is not profiled, its passes
+being whole seconds within two of ext4's. The files are under
+`p7-notes/perf-survey/step5/`.
+
+### The instrument
+
+`H2_TP_PERF` and `H2_TREE_PERF` (`5e3dbbc1`) copy the host's `perf` to
+the guest and run the guest's half under `perf record -a -g -F 999 -k
+CLOCK_MONOTONIC`, started after the module is loaded, and each phase
+prints its start and end on that clock. `prof-report.sh` cuts the
+recording into those windows and prints, for each, its samples, the
+tasks that hold them, the share whose call chain passes through a
+`hammer2_` frame and the symbols above 2% by self time;
+`prof-callers.sh` prints one symbol's callers in one window. The ext4
+and btrfs phases of the same recording are the control: their windows
+hold 0.0% under a `hammer2_` frame in every report.
+
+Two earlier sets are void and kept under their reasons. `perf` refused
+the boot and wall clocks (`-void-clockid`), and a recording started
+before `insmod` printed the module's frames as addresses
+(`-nomodulemap`).
+
+### A block was hashed four times to be written
+
+`fleet-tp-prof-cb6736df.out` and `tp-prof-cb6736df-report.txt`, the
+`src/` of `7b9282f3`. The first pass's `syncfs` of a 512 MiB file, one
+flusher thread writing 8,192 blocks, is 575 samples, 93.9% of them under
+a `hammer2_` frame, and `xxh64` is 53.7% of the window. By caller, 27.9%
+is called from `hammer2_xop_strategy_write()` itself, 13.9% from
+`hammer2_chain_setcheck()` and 11.9% from `hammer2_dedup_lookup()`;
+`__memmove` under `hammer2_compress_and_write()` is 11.9%.
+
+The 27.9% is the port's. `hammer2_xop_strategy_write()` hashed each
+block before and after the core read it and counted a difference in
+`folio_changed`, to catch a folio that changes under the core. Its
+comment, `throughput.sh` and two documents called the sample the debug
+kernel's, and nothing made it so: every build took both hashes of every
+block. `0e5005b3` builds the sample and its parameter on a kernel with
+lockdep or KASAN and on no other.
+
+`fleet-g.sh` read it with the three images on tmpfs, so that a flush
+costs the guest's processor and a copy and nothing else; its header's
+expectations were written before it ran, and a rate on tmpfs is no
+statement about a disk. Base is `0a6af38b`, whose `src/` is
+`7b9282f3`'s. Each arm ran three passes, twice (`fleet-g.log`,
+`tp-table-0e5005b3.out`):
+
+| arm | `h2 syncfs`, seconds | `h2 write`, MiB/s | `folio_changed` |
+|---|---|---|---|
+| base | 0.48, 0.21, 0.22 | 711, 1463, 1463 | 0 |
+| base | 0.48, 0.22, 0.22 | 692, 1463, 1422 | 0 |
+| `0e5005b3` | 0.37, 0.15, 0.15 | 839, 1896, 1829 | unavailable |
+| `0e5005b3` | 0.36, 0.14, 0.15 | 853, 1829, 1829 | unavailable |
+
+The flush is a quarter to a third shorter, as the profile's 28% said it
+would be. ext4's write rate in the same four runs was 1829 to 2560
+MiB/s and its `syncfs` 0.04 to 0.10 s in both arms. In the profile at
+`0e5005b3` (`tp-prof-0e5005b3-report.txt`) `xxh64` is 37.5% of the same
+window and none of it is called from `hammer2_xop_strategy_write()`:
+19.4% is the dedup lookup's and 18.1% the check code's
+(`tp-prof-0e5005b3-syncfs0-xxh64-callers.txt`).
+
+Those two are carried and stay. The check code is the format's. The
+dedup heuristic hashes every block it is offered with a hash of its own
+in `hammer2_dedup_lookup()`, as DragonFly's does at its
+`hammer2_strategy.c:1564`, where the recording side carries upstream's
+note to use the block's check code instead (`:1447`). One hash a block
+where the check algorithm is already XXH64 would take a fifth of the
+flush, and it is an edit to carried code that upstream has marked and
+not made.
+
+### Two writebacks of one file spun for the order
+
+The third phase writes the file with `dd conv=fsync`, so the flusher
+and the `fsync` write it back together. In that window
+`rwsem_spin_on_owner` is 36.9%, 22.3% and 24.5% of the three passes at
+`cb6736df` and 36.2%, 24.4% and 25.8% at `0e5005b3`, all of it under
+`hammer2_xop_start_except()` from `hammer2_writepages()`: the order,
+`xop_sem`, taken for write around each block's XOP since `58a3be3e`.
+
+The order keeps a call from finding a block on one master and not yet
+on the next. `fleet-g.sh` ran the debug build's knob that withdraws it,
+on the release kernel:
+
+| arm | `h2 write`, MiB/s |
+|---|---|
+| order held | 826, 1896, 1829 |
+| order held | 826, 1896, 1829 |
+| order withdrawn | 1280, 2226, 2327 |
+| order withdrawn | 1067, 1969, 1766 |
+
+The first pass is 29 and 55% faster without it, and the later passes
+are faster in three of four; the fourth is in the run whose ext4 rate
+fell too (2226, 2133, 1896 against 2327 or more in the other three).
+
+An XOP allocated with one element has no next master, and there the
+order held for write only kept two writebacks of one file apart.
+`404e9796` has a block write whose XOP was allocated with fewer than two
+elements take the read side. It still waits out the fill of a block
+from smaller folios, the inode chain sync, the inode's flush and every
+other ordered XOP, which hold the order for write, and an XOP of two
+elements or more is unchanged. DragonFly spreads the strategy XOPs of
+one inode across its worker groups by block (its `hammer2_admin.c:511-524`),
+so two blocks of one file are written by two threads there as well. Its
+test of `ip1->cluster.nchains == 1` on the next line is another matter:
+it picks a worker on the caller's CPU for the XOPs it does serialize,
+and the commit's message reads more into it than that.
+
+The profile at `404e9796` (`tp-prof-404e9796-report.txt`,
+`tp-prof-404e9796-write-rwsem.txt`) holds no `rwsem_spin_on_owner` row
+in any of the three write windows.
+
+The rate was read four times on tmpfs, base `0e5005b3` against the
+change, three passes each. Pairs a and b are `fleet-h.sh`'s, with the
+host at a load of 16 to 27, and c and d are `fleet-k.sh`'s, at 6 to 9
+and at 19 to 20:
+
+| pair | `h2 write` base | `h2 write` changed | ext4 base | ext4 changed |
+|---|---|---|---|---|
+| a | 545, 1004, 1004 | 753, 1552, 1600 | 1384, 1219, 1384 | 1280, 1707, 1280 |
+| b | 674, 1506, 1552 | 539, 1969, 1766 | 1600, 1766, 2048 | 1829, 1969, 2048 |
+| c | 551, 1707, 1829 | 1280, 2226, 2327 | 2133, 2226, 2438 | 2226, 2438, 2438 |
+| d | 656, 1422, 1384 | 776, 1422, 1506 | 1707, 1707, 1552 | 1707, 1652, 1707 |
+
+The header written before pairs c and d asked for the changed module
+above base in each pass of each pair. It is in ten of twelve passes,
+equal in one (pair d's second) and below in one (pair b's first, where
+ext4 rose). On the quietest host, pair c, it is 2.3 times base in the
+first pass and 1.3 in the later two with ext4 within a tenth. The size
+of the gain is the host's to give; that the spin is gone is the
+profile's reading and does not move with it.
+
+### storm.sh failed at the change, and what failed was its sizing
+
+`fleet-h.sh` ran `storm.sh` with `H2_STORM_CYCLES=3` at `404e9796`.
+It failed on the debug build and on KASAN, each time with a volume
+filled in its second cycle (`fleet-storm-debug-404e9796.out`,
+`fleet-storm-kasan-404e9796.out`). The debug run's 5 s probe made 42
+write-and-`fsync` where the last run on record, at `92046793`, made
+1,204, and the three writer counts fell by one ratio, 28, so they
+shared one wait: the PFS sync an `fsync` runs. Two things could make a
+sync 28 times slower: the host's disk, or the change, since a sync's
+flush takes each dirty inode's order for write and a writer behind
+shared holders can wait out the rwsem's 4 ms handoff.
+
+`fleet-k.sh`, its rule written before it ran, read the probe at three
+commits on one host within minutes, with the guest's lock event counts
+(`CONFIG_LOCK_EVENT_COUNTS`) since boot beside each:
+
+| arm, debug build | write-and-`fsync` in 5 s | `rwsem_wlock_handoff` | cycles |
+|---|---|---|---|
+| `92046793` | 101 | 4 | 1 |
+| `0e5005b3` | 1056 | 5 | 1 |
+| `33b2ec8e`, the change | 1499 | 47 | 3 |
+| `0e5005b3` again | 598 | 8 | 1 |
+
+The change is within a factor of three of both base runs with all
+three above 400, which was the rule for clearing it, and 47 handoffs
+in 99 s of uptime is no stream of them. `92046793` made 101 here and
+1,204 five days before: the probe moves tenfold for one commit.
+
+The failure is the harness's. `storm.sh` gives every cycle after the
+first the seconds that half the volume buys at the first cycle's rate,
+and the first cycle is 5 s after a fresh mount. Since `fsync` commits
+the volume (1.0.102) that rate is the host's flush time and little
+else: the KASAN run at the change read 11, 20 and 38 MB/s in its three
+cycles, so its second was sized at 392 s and spent 8.0 GB of an 8.6 GB
+volume. Every storm run on record since 1.0.102 was one cycle, which
+is the probe alone, so no batch since then has run more than 5 s of
+storm, and `crash-instrument/final-debug-storm-7ea5758b.out` already
+prints "393 s per cycle" for a second cycle it never ran
+(`fleet-k-amendment.md`, written before `fleet-k.sh`'s first run).
+
+### The control that did not fire
+
+`fleet-h.sh` ran `throughput.sh` on a module with `order_check`
+narrowed to the write side, expecting a warning, and read exit 0. The
+harness then printed neither the count nor lockdep's state (`33b2ec8e`
+has it print and judge both), and the rerun in `fleet-k.sh` read
+`order_check 0` with `debug_locks 1`: the check did not see a block
+write at all.
+
+`oc-probe.sh` put two kprobes on that module, at
+`hammer2_chain_create_indirect()` and at `hammer2_inode_order_check()`,
+each with a stack where the chain is an inode's, and wrote two 512 MiB
+files. A block write does modify its inode's chain: five times for
+each new file, from the flusher, when `hammer2_chain_create()` makes
+an indirect block under the inode (`oc-probe-1.trace`). A second run
+had the scratch module print which branch the check took
+(`oc-probe-2.klog`): all ten returned at `chain->parent == NULL`, with
+seven other modifies.
+
+A new inode's chain is created detached and has no parent until the
+next sync inserts it (`hammer2_xop_inode_create_det()`). The check has
+returned at such a chain since `58a3be3e`, on the comment's reasoning
+that no collect reaches one. The strategy read, the map and the seek
+reach it through the inode. So the falsifier of the order never read a
+file between its create and the first sync after, which is where a new
+file's first writeback is, and every "order_check 0" on record is a
+statement about inodes a sync had already inserted.
+
+`21488da8` skips a detached chain only while its inode has no VFS
+inode, which is the create's own modify. On the scratch module, still
+narrowed, `oc-probe.sh`'s third run counted 5, 5 and 10 after its
+three phases with one warning, the ten being the flusher's under the
+read side, and every other modify it printed held the write side
+(`oc-probe.log`, `oc-probe.klog`).
+
+`fleet-l.sh` ran the tree's own harnesses at `21488da8`, expectations
+in its header:
+
+| run | debug | KASAN |
+|---|---|---|
+| `throughput.sh`, check narrowed to the write side | exit 1, `order_check 5`, 1 warning, `debug_locks 1` | not run |
+| `throughput.sh` | exit 0, `order_check 0`, `debug_locks 1`, `folio_changed 0` | the same |
+| `cluster-quorum.sh`, `H2_QUORUM_SEEKVOTE=1` | 64 checks, 0 failed, `order_check 0`, 34 with the order out | 64, 0 failed, 0, 30 with the order out |
+| `cluster-quorum.sh` | 24, 0 failed | not run |
+| `cluster-sync.sh` | 61, 0 failed | not run |
+| `cluster-wire.sh`, plain and `H2_WIRE_PASS=1` | 36 and 44, 0 failed | not run |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures, 0 warnings | 0 failures, 0 warnings |
+| `storm.sh`, 1 cycle | 0 failures | 0 failures |
+| `xfstests.sh -g quick` | 122 of 631 executed, failed none, log all 0 | not run |
+
+The header expected 60 checks of `cluster-sync.sh`; 61 is what
+increment 18's batch read, and the header was a count behind. With the
+order out the vote arm's own control counts 34 and 30 where it counted
+16 before, which is the detached inodes it now reads.
+
+The batch at `404e9796` (`fleet-h.log`) read as its header on both
+builds but for storm above and the control: `throughput.sh` exit 0
+with `folio_changed 0`, the vote arm 64 checks and 0 failed,
+`cluster-quorum.sh` 24, `test-fixtures.sh` and `test-enospc.sh` 0
+failures, and the quick group on the debug build 122 of 631 with none
+failed. The W=1 build is at 0 warnings on the four trees, the analyzer
+at 16 candidates and smatch at 59 rows, neither set moved from
+increment 18's (`host-instrument-sets-21488da8.out`).
+
+### A modified chain counted at an unmount
+
+`fleet-k.sh` kept each run's kernel ring, which `storm.sh` does not:
+it prints counts, and the KASAN run in `fleet-h.sh` had counted one
+warning whose text went with the guest. Two of `fleet-k.sh`'s
+three-cycle runs ended an unmount with "1 modified chain left" and the
+warning in `hammer2_assert_clean()`: the change on the debug build,
+in a run that filled nothing (`fleet-storm2-debug-33b2ec8e.klog`), and
+`0e5005b3` on KASAN (`fleet-storm-base-kasan-33b2ec8e.klog`), where
+the line after reads 0 inodes, 0 chains, 1 modified. The change's own
+KASAN run of three cycles printed none. It is in the base, so it is
+not the change's; the count moves at nine sites
+(`hammer2_count_chain_modified`), and which of them missed is unread.
+One earlier log holds the line, a control module's of 2026-11-16
+(`crash-instrument/sroot-probe-hold-control-4e3509d3.out`). It was not
+seen since because the warning dates from 1.0.118 and no storm run
+since then was longer than its probe.
+
+### The reads
+
+The two read phases are a tenth of a second each. At `cb6736df` and
+`0e5005b3` `__pi_memcpy` is 16 to 18% of them, the copy from the device
+buffer to the file's folio in `hammer2_strategy_read_copy()`, and
+`xxh64` 15 to 18%, the check. Both are the design's: `doc/IO_MODEL.md`
+has the two caches.
+
+`__pv_queued_spin_lock_slowpath` is 6.8 to 11.9% of the samples by
+count (`tp-prof-read-lock-sites.txt`), which would be a third cost above
+the threshold if it were one lock. It is more than a dozen. The largest site is
+the wake in `hammer2_chain_unlock()`, 1.9 to 4.0% of a window, then
+the wait in `hammer2_io_putblk()` at 0.9 to 1.2%; the rest are the
+workqueue's pool, the page cache and the allocator. The chain lock's
+wake is the cost the entry on concurrent creators measured, and its
+marker in `hammer2_os.h` stays as it is.
+
+### A million files
+
+`million-tree.sh` with one writer made its million files in 436 s
+(`fleet-tree-prof-cb6736df.out`). The profile of that pass
+(`tree-prof-cb6736df-report.txt`) holds 86.4% of its samples in `sh`
+and 9.1% under a `hammer2_` frame, the top symbols `__zap_vma_range`
+and the page fault path: the writer forked a shell for every file.
+`ec6fdb98` writes each file with a redirection. The same million then
+take 52 s (`fleet-tree-prof-ec6fdb98.out`), 64.4% of the samples are
+under a `hammer2_` frame, and no symbol is above 5.2%
+(`hammer2_combined_find`, then `__pi_memset` at 4.4%, the clear of a
+new folio in `hammer2_write_begin()` that the create entry has). The cold walk after a remount is
+2 s in both runs with no symbol above 5.4%, and DragonFly counted
+1,000,000 in both, its walk 13 s and 17 s.
+
+The performance page's September figure, 248 s with four writers on
+the debug build, is another build and writer count and is not
+compared; the fork dates from `8d31c5b9` of that month.
+
+### A DragonFly guest that stopped answering
+
+One of four `throughput.sh` runs in `fleet-f.sh`
+(`fleet-tp-order0-b-ec6fdb98.out`) ended with the DragonFly guest not
+answering ssh, after it had written its 512 MiB in 4 s. Its log for
+that boot ends at the mount, and the image was overwritten by the next
+run, so the cause is unread. `0a6af38b` adds `script/guest-console.sh`,
+which takes a stopped guest's screen and every CPU's registers through
+the monitor, and has `throughput.sh` call it and keep the image when
+that leg times out. The leg has run in 25 kept `throughput.sh` runs
+since and wrote its file in each (`dfly-legs.out`).
+
+`fleet-f.sh`'s own question, the order's cost with the images on the
+host's disk, could not be read from it: one arm's passes ran from 140
+to 1313 MiB/s.
+
+### Left open
+
+- The modified chain counted at an unmount after a storm of more than
+  one cycle. The next increment.
+- `storm.sh` ends a cycle on the clock, sized once from 5 s. It should
+  end it on what the cycle has spent, and until it does a run of more
+  than one cycle fails by the host's disk.
+- `storm.sh` counts a kernel report and keeps no text, and it is not
+  alone: of the 29 scripts that count one, a search found no kept text
+  in 18. A candidate set, unread.
+
+- The dedup lookup's second hash of a block, a fifth of a flush,
+  carried and marked upstream.
+- The chain lock's wake with no waiter, 2 to 4% of a read.
+- The cause of the DragonFly guest's stop.
+- A rate on a disk for either change. Both were read on tmpfs, where
+  they are a quarter of a flush and a third of a first write; on the
+  host's disk the device's own variation was ten times that.
