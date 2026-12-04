@@ -586,21 +586,21 @@ hammer2_inode_lookup(hammer2_pfs_t *pmp, hammer2_tid_t inum)
  * counts the ones that were not, and the first warns.  The PFS root's
  * chain is keyed by its name in the super-root and is not looked up,
  * since hammer2_inode_chain_ins() and _des() change it under the
- * inserted inode's order alone.  A chain with no parent is a new
- * inode's, detached until the next sync inserts it, and its blocks are
- * read through the inode all that time, so it is checked like any other
- * once the inode has its VFS inode.  Before that the modify is the
- * create's own, hammer2_xop_inode_create_det() under the directory's
- * order, and is not counted.  The PFS's synchronization threads are not
- * counted: they
- * modify the element their pass copies into directly, outside any XOP
- * (hammer2_synchro.c), which is a slave or a master the quorum already
- * outvotes, and a pass writes nothing where the masters disagree.  A
- * pass also flushes its own element with FLUSH_ALL, which raises and
- * collapses that element's dirty inode chains outside any order, master
- * or not, so a lookup can meet an inode at two tids between two
- * elements' passes; that is not counted here either.  The
- * hash is walked under its spin with no reference taken, so the check
+ * inserted inode's order alone.  A chain with no parent is a new inode's,
+ * detached until the next sync inserts it, and its blocks are read through
+ * the inode all that time, so it is checked like any other while the inode
+ * has a VFS inode.  With none the modify is the create's own, under the
+ * directory's order (hammer2_xop_inode_create_det()), or follows the
+ * eviction of an inode no sync has inserted, and neither is counted; ip->vp
+ * is read once with no lock, so that verdict is one instant's.  The PFS's
+ * synchronization threads are not counted: they modify the element their
+ * pass copies into directly, outside any XOP (hammer2_synchro.c), which is
+ * a slave or a master the quorum already outvotes, and a pass writes
+ * nothing where the masters disagree.  A pass also flushes its own element
+ * with FLUSH_ALL, which raises and collapses that element's dirty inode
+ * chains outside any order, master or not, so a lookup can meet an inode at
+ * two tids between two elements' passes; that is not counted here either.
+ * The hash is walked under its spin with no reference taken, so the check
  * drops nothing in the middle of a modify.  With
  * lockdep off after a report, lockdep_is_held_type() answers that the
  * lock is held, and the count stops.  While an ordered XOP runs with the
@@ -641,7 +641,7 @@ hammer2_inode_order_check(hammer2_chain_t *chain, hammer2_tid_t mtid)
 	hammer2_spin_sh(&hash->spin);
 	for (ip = hash->base; ip; ip = ip->next) {
 		if (ip->meta.inum == inum) {
-			if (chain->parent == NULL && ip->vp == NULL)
+			if (chain->parent == NULL && READ_ONCE(ip->vp) == NULL)
 				break;
 			held = lockdep_is_held(&ip->xop_sem);
 			break;
