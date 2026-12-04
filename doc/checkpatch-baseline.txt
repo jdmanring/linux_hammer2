@@ -361,6 +361,10 @@
 # line printed when a pass deletes a snapshot an earlier delete left, and
 # the `return (0);` that puts the pass off while the lock is held. No
 # category is new. See README.kernel-style.md.
+# 1,704 to 1,706: `function definition argument` 535 -> 536 and `return
+# is not a function` 408 -> 409, the prototype of
+# hammer2_chain_setmodified() in hammer2.h and its `return (1);`. No
+# category is new. See README.kernel-style.md.
 25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -386,12 +390,12 @@
 1 do not initialise statics to 0
 25 do not use assignment in if condition
 3 else is not generally useful after a break or return
-535 function definition argument 'X' should also have an identifier name
+536 function definition argument 'X' should also have an identifier name
 17 plain inline is preferred over __inline
 4 please, no space before tabs
 258 please, no spaces at the start of a line
 87 quoted string split across lines
-408 return is not a function, parentheses are not required
+409 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 4 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)

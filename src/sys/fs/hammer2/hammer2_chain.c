@@ -1410,6 +1410,36 @@ hammer2_chain_resize(hammer2_chain_t *chain, hammer2_tid_t mtid,
 }
 
 /*
+ * XXX Linux: set MODIFIED and count the chain in one step.  Returns
+ * nonzero if this call set the flag, and zero if the flag was already
+ * set, in which case the chain is already counted.
+ *
+ * The volume chain's flag has two setters that share no lock:
+ * hammer2_chain_modify() under the chain's lock, and
+ * hammer2_voldata_modify(), which the allocator among others calls
+ * under the volume data lock without the chain's.  Each tested the
+ * flag, counted, then set it, so two that read it clear together
+ * counted one chain twice and hammer2_count_chain_modified did not
+ * return to zero.
+ */
+int
+hammer2_chain_setmodified(hammer2_chain_t *chain)
+{
+	unsigned int flags;
+
+	do {
+		flags = chain->flags;
+		cpu_ccfence();
+		if (flags & HAMMER2_CHAIN_MODIFIED)
+			return (0);
+	} while (atomic_cmpset_int(&chain->flags, flags,
+	    flags | HAMMER2_CHAIN_MODIFIED) == 0);
+	atomic_add_int(&hammer2_count_chain_modified, 1);
+	hammer2_pfs_memory_inc(chain->pmp);  /* upstream's, can be NULL */
+	return (1);
+}
+
+/*
  * Set the chain modified so its data can be changed by the caller, or
  * install deduplicated data.  The caller must call this routine for each
  * set of modifications it makes, even if the chain is already flagged
@@ -1479,11 +1509,8 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 	 * If MODIFIED is already set determine if we can reuse the assigned
 	 * data block or if we need a new data block.
 	 */
-	if ((chain->flags & HAMMER2_CHAIN_MODIFIED) == 0) {
+	if (hammer2_chain_setmodified(chain)) {	/* XXX Linux: one step */
 		/* Must set modified bit. */
-		atomic_add_int(&hammer2_count_chain_modified, 1);
-		atomic_set_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
-		hammer2_pfs_memory_inc(chain->pmp);  /* XXX Linux: upstream's, can be NULL */
 		setmodified = 1;
 
 		/*

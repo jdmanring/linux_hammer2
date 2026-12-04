@@ -503,12 +503,9 @@ hammer2_voldata_unlock(hammer2_dev_t *hmp)
 void
 hammer2_voldata_modify(hammer2_dev_t *hmp)
 {
-	if ((hmp->vchain.flags & HAMMER2_CHAIN_MODIFIED) == 0) {
-		atomic_add_int(&hammer2_count_chain_modified, 1);
-		hammer2_pfs_memory_inc(hmp->vchain.pmp);  /* XXX Linux: upstream's, can be NULL */
-		atomic_set_int(&hmp->vchain.flags, HAMMER2_CHAIN_MODIFIED);
+	/* XXX Linux: one step, see hammer2_chain_setmodified() */
+	if (hammer2_chain_setmodified(&hmp->vchain))
 		hmp->vchain.bref.mirror_tid = hmp->voldata.mirror_tid + 1;
-	}
 }
 
 hammer2_pfs_t *
