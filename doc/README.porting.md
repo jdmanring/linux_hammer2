@@ -1965,7 +1965,12 @@ beside an `fsync`, then overlap block by block as DragonFly's do, where
 each had spun for the write side at every block, and each still waits out
 the fill of a block from smaller folios, the inode chain sync, the flush
 and every other ordered XOP on that file, which hold the order for write
-whatever the cluster's size. The flush of an inode holds that inode's order
+whatever the cluster's size. The count is the XOP's own, fixed when it
+was allocated, and its element loop runs no element added after
+(`hammer2_xop_start_except()`): a block write allocated before a cluster
+gained its second master writes the one element, with either hold, and
+a reader of both then meets the same disagreement whether or not its
+rerun waited for that write. The flush of an inode holds that inode's order
 too: it raises the inode chain's `modify_tid` to its newest child's, and
 collapsing an emptied indirect block beneath it modifies the chain at
 that block's transaction id (`hammer2_chain_indirect_maintenance()`), so
