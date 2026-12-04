@@ -446,11 +446,29 @@ hammer2_xop_order_take(hammer2_xop_head_t *xop)
 	xop->norder = n;
 }
 
+/*
+ * Linux: the read side, for a block write whose XOP was allocated with
+ * fewer than two elements and so has no next element to be behind
+ * (hammer2.h).  norder is -1 while it is held.
+ */
+static void
+hammer2_xop_order_share(hammer2_xop_head_t *xop)
+{
+	xop->order[0] = xop->ip1;
+	down_read(&xop->ip1->xop_sem);
+	hammer2_nofs_enter();
+	xop->norder = -1;
+}
+
 void
 hammer2_xop_order_release(hammer2_xop_head_t *xop)
 {
 	if (xop->norder == 0)
 		return;
+	if (xop->norder < 0) {
+		xop->norder = 0;
+		up_read(&xop->order[0]->xop_sem);
+	}
 	while (xop->norder > 0)
 		up_write(&xop->order[--xop->norder]->xop_sem);
 	hammer2_nofs_leave();
@@ -597,7 +615,10 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 * released after the element loop (hammer2.h), or by the frontend
 	 * after its collect where it asked (HAMMER2_XOP_ORDERHOLD).  With xop_order_off
 	 * set, hammer2_xop_withdrawn counts the ordered XOP for the length
-	 * of its loop instead, which is what order_check reads.
+	 * of its loop instead, which is what order_check reads.  A block
+	 * write that can run one element at most takes the read side: two
+	 * of them on one file then overlap, as upstream's do, and each
+	 * still waits out an XOP holding the order for write.
 	 * DEFER(a guarded read failing EIO on a PFS with a remote MASTER mounted read-write, or P8's lease step):
 	 * a peer's write runs on a local element through the server path
 	 * (hammer2_remote.c), which calls the storage function directly and
@@ -605,10 +626,13 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 */
 	withdrawn = 0;
 	if (desc->ordered && !(xop->flags & HAMMER2_XOP_ORDERED)) {
-		if (!HAMMER2_XOP_ORDER_OFF)
-			hammer2_xop_order_take(xop);
-		else
+		if (HAMMER2_XOP_ORDER_OFF)
 			withdrawn = 1;
+		else if ((xop->flags & HAMMER2_XOP_STRATEGY) &&
+		    xop->cluster.nchains < 2)
+			hammer2_xop_order_share(xop);
+		else
+			hammer2_xop_order_take(xop);
 	}
 	if (withdrawn)
 		HAMMER2_XOP_WITHDRAW(1);
