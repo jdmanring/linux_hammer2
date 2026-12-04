@@ -366,6 +366,14 @@ echo "hammer2 folio_changed \$(cat /sys/module/hammer2/parameters/folio_changed 
 # same as before and a zero here says the coarser lock is not being paid
 # for.  Printed, not judged: it is a measurement, not a threshold.
 echo "hammer2 iohash_waits \$(cat /sys/module/hammer2/parameters/iohash_waits 2>/dev/null || echo unavailable)"
+# The order's falsifier (hammer2_inode.c), in a module built with
+# HAMMER2_LOCKDEBUG on a kernel with lockdep: a modify of an inode chain
+# made without that inode's order.  It warns once and counts every one,
+# and it answers "held" once a lockdep report has turned lockdep off, so
+# lockdep's own state is read beside it; a lockdep report prints no
+# "cut here" and the count below does not see one.
+echo "hammer2 order_check \$(cat /sys/module/hammer2/parameters/order_check 2>/dev/null || echo unavailable)"
+echo "lockdep debug_locks \$(awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null)"
 umount /mnt/h2; echo "second umount exit \$?"; umount /mnt/e4; umount /mnt/bt
 $PERFOFF
 rmmod hammer2; echo "rmmod exit \$?"
@@ -406,6 +414,17 @@ fi
 down "$GUEST" "$GUEST_SSH"
 [ $st = 124 ] && { echo "  FAIL  the guest hung: the run exceeded ${H2_RUN_TIMEOUT:-$RUNSECS}s"; fail=$((fail + 1)); }
 e4=$(printf '%s\n' "$out" | sed -n 's/^e4 read 1M \([0-9]*\) MiB.*/\1/p')
+oc=$(printf '%s\n' "$out" | sed -n 's/^hammer2 order_check \([0-9a-z]*\)$/\1/p')
+case "${oc:-missing}" in
+0) echo "  ok    every modify of an inode chain was made under its order" ;;
+unavailable) echo "  note  order_check is not in this module: a HAMMER2_LOCKDEBUG build on a lockdep kernel has it" ;;
+missing) echo "  FAIL  the guest printed no order_check line"; fail=$((fail + 1)) ;;
+*) echo "  FAIL  order_check $oc: an inode chain was modified without its order"; fail=$((fail + 1)) ;;
+esac
+if printf '%s\n' "$out" | grep -q "^kernel .* lockdep 1$"; then
+	printf '%s\n' "$out" | grep -q '^lockdep debug_locks 1$' || {
+		echo "  FAIL  lockdep is off at the end of the run: a report turned it off, and order_check and lockdep read nothing after it"; fail=$((fail + 1)); }
+fi
 printf '%s\n' "$out" | grep -q "^kernel .* lockdep 1$" && echo "  note  the guest kernel carries CONFIG_PROVE_LOCKING: every number above is the debug kernel's, and a read on the release build of the same kernel measured four times faster"
 [ -n "$e4" ] && [ "$e4" -lt 2000 ] && echo "  note  ext4 read $e4 MiB/s: the host's cache was cold, so every read above is the host's disk and compares only with a run that says the same"
 if [ "$WRITERS" -gt 1 ]; then
