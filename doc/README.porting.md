@@ -1958,7 +1958,14 @@ disagreement. Each inode carries a read-write semaphore, the order
 that change a tree, the strategy write and the inode chain sync among
 them, holds the order for write on every inode it names across its
 element loop, taken in address order before the XOP dependency and
-released after the loop. The flush of an inode holds that inode's order
+released after the loop. One XOP holds the read side instead: a block
+write allocated with fewer than two elements, which runs one at most and
+so has nothing to be ahead of. Two writebacks of one file, the flusher
+beside an `fsync`, then overlap block by block as DragonFly's do, where
+each had spun for the write side at every block, and each still waits out
+the fill of a block from smaller folios, the inode chain sync, the flush
+and every other ordered XOP on that file, which hold the order for write
+whatever the cluster's size. The flush of an inode holds that inode's order
 too: it raises the inode chain's `modify_tid` to its newest child's, and
 collapsing an emptied indirect block beneath it modifies the chain at
 that block's transaction id (`hammer2_chain_indirect_maintenance()`), so
@@ -1990,9 +1997,10 @@ and the module from before the order, under the same harness, failed
 153 of 228 calls in the stream with EIO (`doc/history/verification-record.md`,
 "The order lock, and a flush that moved an inode's tid"). In a debug build on
 a kernel with lockdep, `order_check` counts a modify of a hashed inode's
-chain at a nonzero transaction id made without that inode's order held
-for write, which would show the order missing a change it was meant to
-cover. While an ordered XOP anywhere in the module runs with its order
+chain at a nonzero transaction id made without that inode's order held,
+which would show the order missing a change it was meant to cover. Either
+side counts as held: the one-element block write holds the read side, and
+its other holder, a guarded rerun, modifies nothing. While an ordered XOP anywhere in the module runs with its order
 withdrawn by `xop_order_off`, such a modify of any inode counts in
 `order_check_off` instead, without a warning, which the harness requires
 to be nonzero as the check's own control; a genuine miss inside such a

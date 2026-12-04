@@ -580,7 +580,9 @@ hammer2_inode_lookup(hammer2_pfs_t *pmp, hammer2_tid_t inum)
 /*
  * Linux: the falsifier of the order (hammer2.h).  A modify at a nonzero
  * mtid of an inode chain of a user PFS, whose inode is in the hash, must
- * be made by a task holding that inode's xop_sem for write; order_check
+ * be made by a task holding that inode's xop_sem, for write or, as a block
+ * write that runs one element does, for read (the other holder of the read
+ * side, a guarded rerun, modifies nothing); order_check
  * counts the ones that were not, and the first warns.  The PFS root's
  * chain is keyed by its name in the super-root and is not looked up,
  * since hammer2_inode_chain_ins() and _des() change it under the
@@ -636,7 +638,7 @@ hammer2_inode_order_check(hammer2_chain_t *chain, hammer2_tid_t mtid)
 	hammer2_spin_sh(&hash->spin);
 	for (ip = hash->base; ip; ip = ip->next) {
 		if (ip->meta.inum == inum) {
-			held = lockdep_is_held_type(&ip->xop_sem, 0);
+			held = lockdep_is_held(&ip->xop_sem);
 			break;
 		}
 	}

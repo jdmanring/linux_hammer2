@@ -570,7 +570,13 @@ struct hammer2_inode {
  * no inode lock, and opens its BUFCACHE transaction inside the order where
  * every other XOP opens its transaction first: a BUFCACHE begin takes only
  * trans_lock and never sleeps on a flush, so the order is never held across
- * a wait on one.  Upstream steps over the key.
+ * a wait on one.  Upstream steps over the key.  A block write whose XOP was
+ * allocated with fewer than two elements runs one at most, has no element
+ * to be behind, and holds the read side: block writes of one file then
+ * overlap as upstream's do (the flusher beside an fsync spun for the write
+ * side at every block), and each still excludes the fill, the inode's
+ * chain sync and flush, and every other ordered XOP, which hold it for
+ * write.
  */
 
 /*
