@@ -30265,8 +30265,9 @@ to 1313 MiB/s.
   end it on what the cycle has spent, and until it does a run of more
   than one cycle fails by the host's disk.
 - `storm.sh` counts a kernel report and keeps no text, and it is not
-  alone: of the 29 scripts that count one, a search found no kept text
-  in 19 (`ring-text-kept-555f3f39.out`). A candidate set, unread.
+  alone: of the 29 scripts that count one, a search of their lines
+  outside comments found no capture of the ring's text in 20
+  (`ring-text-kept-6ae64143.out`). A candidate set, unread.
 - The check does not read an inode evicted before its first sync, a
   file created and unlinked inside one sync interval among them.
 
