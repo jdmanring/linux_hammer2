@@ -30144,7 +30144,15 @@ file's first writeback is, and every "order_check 0" on record is a
 statement about inodes a sync had already inserted.
 
 `21488da8` skips a detached chain only while its inode has no VFS
-inode, which is the create's own modify. On the scratch module, still
+inode, which is the create's own modify and, the review of this entry
+found, any made after the VFS evicts an inode no sync has inserted:
+`hammer2_evict_inode()` clears the pointer and the inode stays hashed
+for the syncer. The comment and the porting note say so since `abab7c84`, and the
+read of the pointer is a `READ_ONCE()`; the debug and KASAN modules
+built at `21488da8` and at `abab7c84` differ in `.modinfo`, whose
+`srcversion` hashes the source text, and in the build ID, and in no
+other allocated section (`module-identical-abab7c84.out`), so the runs
+below are that commit's as well. On the scratch module, still
 narrowed, `oc-probe.sh`'s third run counted 5, 5 and 10 after its
 three phases with one warning, the ten being the flusher's under the
 read side, and every other modify it printed held the write side
@@ -30258,7 +30266,9 @@ to 1313 MiB/s.
   than one cycle fails by the host's disk.
 - `storm.sh` counts a kernel report and keeps no text, and it is not
   alone: of the 29 scripts that count one, a search found no kept text
-  in 18. A candidate set, unread.
+  in 19 (`ring-text-kept-555f3f39.out`). A candidate set, unread.
+- The check does not read an inode evicted before its first sync, a
+  file created and unlinked inside one sync interval among them.
 
 - The dedup lookup's second hash of a block, a fifth of a flush,
   carried and marked upstream.
