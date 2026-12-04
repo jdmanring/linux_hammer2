@@ -1996,7 +1996,12 @@ the read-only parameter `folio_changed` on any difference. The script
 runs the trigger before it reads the counter and treats a non-zero
 count as a failure, with `unavailable` read as the instrument saying it
 cannot answer rather than a pass, since the counter is on the debug
-kernel's module.
+kernel's module. A module built with `HAMMER2_LOCKDEBUG` on a kernel
+with lockdep also carries `order_check`, the count of inode chains
+modified without their order; the script prints it with lockdep's own
+`debug_locks`, fails on a count above 0, and fails where lockdep is off
+at the end of the run, since the check answers "held" from then on and a
+lockdep report prints no line the warning count matches.
 
 All four judge their image by the host's `fsck_hammer2` exiting zero,
 and each of those verdicts now carries its negative control beside it,
