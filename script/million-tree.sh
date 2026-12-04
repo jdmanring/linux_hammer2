@@ -203,7 +203,11 @@ echo "vmstat before \$(vm)"
 t0=\$(date +%s)
 # One shell per writer, each taking the directories congruent to its
 # number, so W=1 is the serial tree and W>1 is the parallel build. Each
-# writer reports its own count and the first refusal it met.
+# writer reports its own count and the first refusal it met, its reason
+# read from the writer's standard error, which is a file: a command
+# substitution around each write to capture it forked a shell a file,
+# and a profiled create's samples were 86% the shells' and 9% under any
+# frame of the module.
 w=0
 while [ \$w -lt $WRITERS ]; do
 	( d=\$w; n=0
@@ -211,8 +215,8 @@ while [ \$w -lt $WRITERS ]; do
 		mkdir /mnt/tree/d\$d || break
 		i=0
 		while [ \$i -lt $per ]; do
-			err=\$(echo "d\$d/f\$i" 2>&1 > /mnt/tree/d\$d/f\$i) || {
-				echo "write refused at file \$n of writer \$w: \$err"
+			echo "d\$d/f\$i" > /mnt/tree/d\$d/f\$i || {
+				echo "write refused at file \$n of writer \$w: \$(tail -1 /tmp/writer\$w.err)"
 				# What reclaim did, read at the moment it mattered.
 				echo "vmstat at refusal \$(vm)"
 				echo "buddyinfo at refusal: \$(cat /proc/buddyinfo | tr -s ' ' | tr '\n' ';')"
@@ -223,7 +227,7 @@ while [ \$w -lt $WRITERS ]; do
 		done
 		d=\$((d + $WRITERS))
 	done
-	echo "\$n" > /tmp/writer\$w.count ) &
+	echo "\$n" > /tmp/writer\$w.count ) 2>/tmp/writer\$w.err &
 	w=\$((w + 1))
 done
 wait
