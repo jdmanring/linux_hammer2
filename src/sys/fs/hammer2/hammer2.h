@@ -1343,7 +1343,16 @@ extern int hammer2_count_chain_modified;
 extern unsigned long hammer2_alloc_data_bytes;	/* Linux */
 extern unsigned long hammer2_alloc_meta_bytes;	/* Linux */
 extern unsigned long hammer2_data_rewrites;	/* Linux */
-extern unsigned long hammer2_folio_changed;	/* Linux */
+/*
+ * Linux: the write path hashes each block before and after the core
+ * reads it and counts a difference.  Two hashes a block, so the sample is
+ * built on a kernel with lockdep or KASAN, where the runs that read the
+ * count are taken, and on no other; there the parameter does not exist.
+ */
+#if defined(CONFIG_LOCKDEP) || defined(CONFIG_KASAN)
+#define HAMMER2_FOLIO_SAMPLE
+extern unsigned long hammer2_folio_changed;
+#endif
 extern unsigned long hammer2_iohash_waits[2];	/* Linux: [0] waited, [1] total */
 extern unsigned long hammer2_io_large_folios;	/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)

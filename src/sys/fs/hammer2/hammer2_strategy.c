@@ -90,6 +90,29 @@
 #include <linux/folio_batch.h>	/* Linux: the siblings of a split block */
 
 /*
+ * Linux: a block's hash before the core reads it, and the count of a
+ * block whose hash differs after (hammer2.h, HAMMER2_FOLIO_SAMPLE).
+ */
+static inline uint64_t
+hammer2_folio_sample(const void *data, size_t bytes)
+{
+#ifdef HAMMER2_FOLIO_SAMPLE
+	return (XXH64(data, bytes, XXH_HAMMER2_SEED));
+#else
+	return (0);
+#endif
+}
+
+static inline void
+hammer2_folio_sampled(uint64_t before, const void *data, size_t bytes)
+{
+#ifdef HAMMER2_FOLIO_SAMPLE
+	if (before != XXH64(data, bytes, XXH_HAMMER2_SEED))
+		__atomic_fetch_add(&hammer2_folio_changed, 1, __ATOMIC_RELAXED);
+#endif
+}
+
+/*
  * Clear the live dedup heuristic.  Carried.
  */
 void
@@ -1628,14 +1651,13 @@ hammer2_strategy_fill(hammer2_inode_t *ip, struct folio *folio,
 		if (error == 0) {
 			wb = folio_test_writeback(f);
 			if (wb)
-				before = XXH64(folio_address(f),
-				    folio_size(f), XXH_HAMMER2_SEED);
+				before = hammer2_folio_sample(folio_address(f),
+				    folio_size(f));
 			memcpy_from_folio(buf + (folio_pos(f) - lbase), f, 0,
 			    folio_size(f));
-			if (wb && before != XXH64(folio_address(f),
-			    folio_size(f), XXH_HAMMER2_SEED))
-				__atomic_fetch_add(&hammer2_folio_changed, 1,
-				    __ATOMIC_RELAXED);
+			if (wb)
+				hammer2_folio_sampled(before, folio_address(f),
+				    folio_size(f));
 		}
 		folio_put(f);
 	}
@@ -1746,19 +1768,15 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	 * have.
 	 *
 	 * Two xxh64 per block, so this is for the debug kernel, which is
-	 * where the gates that would read it already run.
+	 * where the gates that would read it already run
+	 * (HAMMER2_FOLIO_SAMPLE).
 	 */
-	if (whole) {
-		before = XXH64(bio_data, pblksize, XXH_HAMMER2_SEED);
-		hammer2_write_file_core(bio_data, ip, &parent, lbase, IO_ASYNC,
-		    pblksize, xop->head.mtid, &error);
-		if (before != XXH64(bio_data, pblksize, XXH_HAMMER2_SEED))
-			__atomic_fetch_add(&hammer2_folio_changed, 1,
-			    __ATOMIC_RELAXED);
-	} else {
-		hammer2_write_file_core(bio_data, ip, &parent, lbase, IO_ASYNC,
-		    pblksize, xop->head.mtid, &error);
-	}
+	if (whole)
+		before = hammer2_folio_sample(bio_data, pblksize);
+	hammer2_write_file_core(bio_data, ip, &parent, lbase, IO_ASYNC,
+	    pblksize, xop->head.mtid, &error);
+	if (whole)
+		hammer2_folio_sampled(before, bio_data, pblksize);
 	if (parent) {
 		hammer2_chain_unlock(parent);
 		hammer2_chain_drop(parent);
