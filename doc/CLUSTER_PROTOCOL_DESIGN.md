@@ -472,7 +472,7 @@ local element and is not mounted read-write, and registers; a `pmp`
 freed between the fetch and the lock is not found and nothing
 registers. Every inode's `ip->cluster.focus` is a copy
 of the root cluster's taken without a reference
-(`hammer2_inode.c:1683`); it is refreshed by the next collect and read
+(`hammer2_inode.c:1688`); it is refreshed by the next collect and read
 by no consumer between, and `RECLUSTER` no longer reads any focus (the
 ioctls section). The connection's device is on no mount list: the
 helper's `mount_count` accounting (`hammer2_vfsops.c:3201-3209`) skips
@@ -570,7 +570,7 @@ with a blockset and blocks beneath it is copied over the blockset by the
 replace arm (`hammer2_synchro.c:3537-3560`), leaving the blocks under an
 inode that no longer points at them. No honest master gives embedded
 data to an inode that has blocks, since the frontend only ever clears
-the flag (`hammer2_inode.c:1904-1908`), so only a peer reaches it, and
+the flag (`hammer2_inode.c:1909-1913`), so only a peer reaches it, and
 only through a pass that writes, which stage 2b's read-only device
 never runs; stage 3 refuses it or proves the blocks are freed before its
 pass writes over the wire. An error the peer reports on a fed chain is taken only from the
@@ -721,7 +721,7 @@ an inode's other fields, a data block's content and a directory's
 entries are the peer's, as a local volume's are whoever wrote it.
 That includes content that reaches a warning: a compressed block whose
 length word or stream does not decode (`hammer2_strategy.c:235`, `:243`,
-`:314`) and an inode with no links (`hammer2_inode.c:929`) each warn
+`:314`) and an inode with no links (`hammer2_inode.c:934`) each warn
 once through `WARN_ONCE` and fail the read with `EIO` or answer one
 link, as the same bytes on a local volume do. A host booted with
 `panic_on_warn` therefore admits a peer only on the terms it mounts a
@@ -730,7 +730,7 @@ other kind: an inode fed for a read past a file's base is a frame no
 honest peer sends, and the range check refuses it before the read
 completion's warning sees it (`hammer2_strategy.c:461-464`). So is a
 directory entry answering `nresolve` or `lookup`: both callers read the
-answer as an inode (`hammer2_inode.c:1100-1101`, `:2107`), and an entry
+answer as an inode (`hammer2_inode.c:1105-1106`, `:2112`), and an entry
 with its name in the blockref has no data, so the read is through a
 null pointer, a fault rather than a warning. The local storage
 functions never feed one, since `nresolve` resolves its entry to the
@@ -1130,7 +1130,7 @@ buffered writes and attribute changes dispatch no XOP at all
 (`hammer2_vnops.c` starts one at `:136`, `:260`, `:557`, `:714`, `:755`,
 `:1797`, `:1884`, `:2187` and `:3065`), so they would have returned 0 and lost
 the update at the next `inode_chain_sync`, which clears `MODIFIED`
-before it starts and on error only prints (`hammer2_inode.c:1929-1939`).
+before it starts and on error only prints (`hammer2_inode.c:1934-1944`).
 The slave's pass writes its element through chain calls and its own
 flush (`hammer2_synchro.c:3217`, `:3226`, `:3395`, `:3464`, `:712-767`,
 `:1446`), which a read-only superblock does not refuse, and it needs the
@@ -1398,7 +1398,7 @@ rather than from the design document alone.
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
   collect (`hammer2_strategy.c:1800-1802`), an inode sync clears
-  `MODIFIED` and on error only prints (`hammer2_inode.c:1929-1939`), and
+  `MODIFIED` and on error only prints (`hammer2_inode.c:1934-1944`), and
   the unmount's three syncs run on any superblock
   (`hammer2_vfsops.c:4051-4053`), so what was dirty when the quorum was
   lost is flushed to the local media with no peer agreeing, and C3 says
@@ -1535,7 +1535,7 @@ Five candidates, with what each met.
    slot, `hammer2_vfsops.c:697-736`), that mount's frontend outlives
    the term while descriptors are open, its `MODIFIED` inodes are
    written back whole by the carried sync the pass itself calls on its
-   mount (`hammer2_synchro.c:1446`, `hammer2_inode.c:1929-1939`), which is
+   mount (`hammer2_synchro.c:1446`, `hammer2_inode.c:1934-1944`), which is
    C5 on that host and moves a carried line to stop, and the snapshot pass keeps a slave chain it
    reads as newer at three arms (`hammer2_synchro.c:2164`, `:2538-2551`,
    `:2468`), which a demoted holder's writes, stamped from its own
@@ -1775,7 +1775,7 @@ no majority holds. The entries are in `hammer2_vnops.c` and
 (`doc/README.status.md`, the origin table), so the refusals move no
 carried line. What the state cannot do is take back what was dirty at
 the loss (C13), nor stop the carried sync writing a `MODIFIED` inode's
-meta back whole (`hammer2_inode.c:1929-1939`, a carried file); under
+meta back whole (`hammer2_inode.c:1934-1944`, a carried file); under
 candidate 5 both are the demotion's problem, answered by the pass
 overwriting the demoted holder once that sync is stopped, which does
 move a carried line, and it stays hard in full only under 4. The shutdown state is therefore the
@@ -2800,7 +2800,7 @@ master's answer (`:1222`) and a remote master's snapshot counted as a
 source (`:1280`), the pass's refusal on a device opened read-only
 (`:1820-1821`) and the insert's refusal beneath a direct-data inode
 (`:3145-3148`); in `hammer2_inode.c`, the release that skips the caller's own
-element in `hammer2_inode_get()` (`:1122`), the hang the first wire run
+element in `hammer2_inode_get()` (`:1127`), the hang the first wire run
 with a remote master found; in `hammer2_vfsops.c`, the remote slots'
 detach before a local device leaves (`:998`), the
 refusal of a read-write mount (`:2081`) and of `rw` through

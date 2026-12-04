@@ -2009,10 +2009,14 @@ its other holder, a guarded rerun, modifies nothing. While an ordered XOP anywhe
 withdrawn by `xop_order_off`, such a modify of any inode counts in
 `order_check_off` instead, without a warning, which the harness requires
 to be nonzero as the check's own control; a genuine miss inside such a
-window counts there too. It leaves out the synchronization threads, the PFS root, a chain
-with no parent and the super-root, and it cannot see a flush's raise of a
+window counts there too. It leaves out the synchronization threads, the
+PFS root, the super-root and the create's own modify of a new inode's
+chain, and it cannot see a flush's raise of a
 parent's `modify_tid`, an assignment rather than a modify, or any chain
-but an inode's. A synchronization thread's pass flushes its own element
+but an inode's. A new inode's chain has no parent until the next sync
+inserts it (`hammer2_xop_inode_create_det()`), and a file's first
+writeback is made on such a chain, so the check reads a detached chain
+like any other once its inode has a VFS inode. A synchronization thread's pass flushes its own element
 with `FLUSH_ALL`, which raises and collapses dirty inode chains there
 outside any order, master or not: a lookup can meet that between the
 two elements' passes, which predates the order and is not read yet. A peer's write arriving through the server path

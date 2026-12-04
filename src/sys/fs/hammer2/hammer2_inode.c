@@ -586,10 +586,13 @@ hammer2_inode_lookup(hammer2_pfs_t *pmp, hammer2_tid_t inum)
  * counts the ones that were not, and the first warns.  The PFS root's
  * chain is keyed by its name in the super-root and is not looked up,
  * since hammer2_inode_chain_ins() and _des() change it under the
- * inserted inode's order alone.  A chain with no parent is one no
- * collect can reach: hammer2_xop_inode_create_det() modifies the new
- * inode's chain detached, with the new inode hashed and the directory's
- * order held.  The PFS's synchronization threads are not counted: they
+ * inserted inode's order alone.  A chain with no parent is a new
+ * inode's, detached until the next sync inserts it, and its blocks are
+ * read through the inode all that time, so it is checked like any other
+ * once the inode has its VFS inode.  Before that the modify is the
+ * create's own, hammer2_xop_inode_create_det() under the directory's
+ * order, and is not counted.  The PFS's synchronization threads are not
+ * counted: they
  * modify the element their pass copies into directly, outside any XOP
  * (hammer2_synchro.c), which is a slave or a master the quorum already
  * outvotes, and a pass writes nothing where the masters disagree.  A
@@ -626,7 +629,7 @@ hammer2_inode_order_check(hammer2_chain_t *chain, hammer2_tid_t mtid)
 	int i;
 
 	if (mtid == 0 || chain->bref.type != HAMMER2_BREF_TYPE_INODE ||
-	    pmp == NULL || pmp->spmp_hmp != NULL || chain->parent == NULL ||
+	    pmp == NULL || pmp->spmp_hmp != NULL ||
 	    (chain->bref.flags & HAMMER2_BREF_FLAG_PFSROOT))
 		return;
 	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i)
@@ -638,6 +641,8 @@ hammer2_inode_order_check(hammer2_chain_t *chain, hammer2_tid_t mtid)
 	hammer2_spin_sh(&hash->spin);
 	for (ip = hash->base; ip; ip = ip->next) {
 		if (ip->meta.inum == inum) {
+			if (chain->parent == NULL && ip->vp == NULL)
+				break;
 			held = lockdep_is_held(&ip->xop_sem);
 			break;
 		}
