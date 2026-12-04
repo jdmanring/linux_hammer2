@@ -482,6 +482,16 @@ boot "$DFLY" "$DFLY_SSH" || { down "$DFLY" "$DFLY_SSH"; exit 2; }
 scp -q -o ConnectTimeout=5 "$W/dfly.sh" "$DFLY_SSH:/tmp/" || { echo "throughput: COULD-NOT-RUN: scp failed" >&2; down "$DFLY" "$DFLY_SSH"; exit 2; }
 dout=$($RUN "$DFLY_SSH" 'sh /tmp/dfly.sh' 2>&1); st=$?
 printf '%s\n' "$dout" | sed 's/^/  dfly    /'
+# A DragonFly guest that stops answering leaves nothing in its own log
+# (guest-console.sh), and the volume is made again by the next run: its
+# screen and registers are read before it is reset, and the image kept.
+if [ $st = 124 ] || [ $st = 255 ]; then
+	keep=$FIXDIR/throughput-dfly-stopped-$(date +%Y%m%d-%H%M%S)
+	echo "  FAIL  dragonfly stopped answering (ssh status $st)"; fail=$((fail + 1))
+	sh script/guest-console.sh "$DFLY" "$keep" 2>&1 | sed 's/^/  stopped /'
+	$VIRSH destroy "$DFLY" >/dev/null 2>&1
+	cp --sparse=always "$IMG" "$keep.img" && echo "  stopped image kept as $keep.img"
+fi
 down "$DFLY" "$DFLY_SSH"
 for f in $files; do
 	printf '%s\n' "$dout" | grep -q "^dragonfly read $f [1-9][0-9]* MiB/s" || {

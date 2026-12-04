@@ -1957,6 +1957,13 @@ single-writer passes print a `tp-phase` line for each timed write,
 that never suspends, so `perf report --time` reads one pass of one
 filesystem. A profiled run's rates are not rate readings.
 
+When the DragonFly guest stops answering during its leg the run fails,
+and before the guest is reset `script/guest-console.sh` keeps its
+screen and every CPU's registers under the fixture directory, with a
+copy of the volume as it stood. That guest has no agent and stops in
+its debugger on a panic, so its own log ends at the line before and
+says nothing of what stopped it.
+
 `H2_TP_WRITERS=n` splits the same total between n writers running at
 once, each on its own random source and its own file, and times the
 admission, the `syncfs` and the write with `fsync` the same way, for
