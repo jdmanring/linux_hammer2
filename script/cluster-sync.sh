@@ -138,8 +138,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	    bad "the tree yields $(wc -l < "$t/fmt") format string(s); the extraction has stopped seeing them"
 	# sample <origin> <line>: origin f[|<argument word>...] for a print of
 	# the module, k for the kernel's own line, h for this script's echo to
-	# /dev/kmsg. hprintf's "hammer2: <function>: " lead is allowed before
-	# the format.
+	# /dev/kmsg, p for its printf there with each number read as a %s.
+	# hprintf's "hammer2: <function>: " lead is allowed before the format.
 	sample() {
 		nsamp=$((nsamp + 1))
 		printf '%s\n' "$2" >> "$t/all"
@@ -160,6 +160,10 @@ if [ "${1:-}" = "--selftest" ]; then
 		h)
 			command grep -qF "echo \"${2#*] }\" > /dev/kmsg" "$t/rest" ||
 			    bad "this script no longer echoes \"${2#*] }\"" ;;
+		p)	# this script's printf to the kernel log, each number a %s
+			f=$(printf '%s\n' "${2#*] }" | command sed 's/ [0-9][0-9]*/ %s/g')
+			command grep -qF "printf \"$f\\n\"" "$t/rest" ||
+			    bad "this script no longer prints \"$f\" to the kernel log" ;;
 		k) ;;
 		*) bad "sample with no origin: $2" ;;
 		esac
@@ -243,6 +247,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample k '[  953.750790] UBSAN: shift-out-of-bounds in hammer2_bulkfree.c:1222:10'
 	sample h '[  489.031291] h2probe: bigdir write start'
 	sample h '[  757.721149] h2probe: bigdir write end'
+	sample p '[   80.400000] h2mem: 3512345 123456'
 	# The patterns, with how many of the lines above each must match.
 	pat g 'hammer2_sync_slaves: error' 1
 	pat g 'sync_slaves pfs CL' 1
@@ -259,6 +264,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat s '^filekeys' 1
 	pat g 'syncthr: update inode' 1
 	pat g 'root stamp failed on demand' 1
+	pat g 'h2mem: ' 1
+	pat a '\] h2mem: [0-9]+ [0-9]+$' 1
 	pat g 'syncsnap: verified' 1
 	pat g 'syncsnap: verified clindex' 1
 	pat g 'syncsnap: newer clindex' 1
@@ -366,10 +373,10 @@ if [ "${1:-}" = "--selftest" ]; then
 	check() { checks=$((checks + 1)); [ "$2" = 0 ] || fail=$((fail + 1)); }
 	for v in 5 0 missing x; do
 		if [ $v = missing ]; then : > "$W/out"; else
-			printf 'change-1-mem-samples %s\nchange-1-mem-baseline-kb 1 2\nchange-1-mem-avail-min-slab-max-kb 3 4\n' $v > "$W/out"; fi
+			printf 'change-1-mem-samples %s\nchange-1-mem-window-samples 9\nchange-1-mem-baseline-kb 1 2\nchange-1-mem-avail-min-slab-max-kb 3 4\n' $v > "$W/out"; fi
 		l=$(memline 1)
 		case $v:$l in
-		5:*baseline*samples=5*) ;; 0:*void*|missing:*void*|x:*void*) ;;
+		5:*baseline*"samples=5 inside the pass of 9 taken"*) ;; 0:*"void, samples=0 inside the pass of 9 taken"|missing:*void*|x:*void*) ;;
 		*) bad "memline with samples $v printed: $l" ;;
 		esac
 	done
@@ -397,6 +404,29 @@ if [ "${1:-}" = "--selftest" ]; then
 		at:|past:) ;;
 		*) bad "markvoid with ${v%:*} gave: ${l:-nothing}" ;;
 		esac
+	done
+	# The memory samples inside a pass, over a log with the guest's kl
+	# replaced: samples on both sides of the pass and none in it read 0;
+	# a lower MemAvailable and a higher Slab outside the pass are not
+	# the reading; a begin that no end closes gives its samples up to
+	# the begin that one does; an end with no begin before it, a pass
+	# that began ahead of the line the reading starts at, is passed
+	# over; and a pass that never ends reads 0.
+	eval "$(command sed -n '/^memin() {/,/^}/p' "$0")"
+	command -v memin >/dev/null || bad "the guest's memin function is not found"
+	B='[   80.000000] syncsnap: begin clindex 0'; E='[   82.000000] syncsnap: end clindex 0'
+	m() { printf '[   %s] h2mem: %s %s\n' "$1" "$2" "$3"; }
+	kl() { cat "$t/pair"; }
+	for v in none inside aborted orphan noend; do
+		case $v in
+		none) { m 79.8 900 10; echo "$B"; echo "$E"; m 82.2 800 20; } > "$t/pair"; w="0 0 0" ;;
+		inside) { m 79.8 100 999; echo "$B"; m 80.2 700 30; m 80.4 600 20; echo "$E"; m 82.2 50 9999; } > "$t/pair"; w="2 600 30" ;;
+		aborted) { echo "$B"; m 80.2 100 999; echo "$B"; m 80.4 500 40; echo "$E"; } > "$t/pair"; w="1 500 40" ;;
+		orphan) { m 79.6 100 999; echo "$E"; echo "$B"; m 80.4 500 40; echo "$E"; } > "$t/pair"; w="1 500 40" ;;
+		noend) { echo "$B"; m 80.2 700 30; } > "$t/pair"; w="0 0 0" ;;
+		esac
+		l=$(memin 0)
+		[ "$l" = "$w" ] || bad "memin over a log with samples $v gave: ${l:-nothing}, $w expected"
 	done
 	# The target pairing: two targets taken, one with its print and one
 	# without, and an errored target's print between, which a count of
@@ -1082,6 +1112,20 @@ bracket() {
 		found = 1; exit }
 	END { if (!found) print "none" }'
 }
+# memin() reads the memory samples inside the pass bracket() reads. The
+# sampler writes each sample to the kernel log, so a sample is inside the
+# pass when its line lies between the pass's begin and its end, and no
+# clock is compared with another. It prints how many, the lowest
+# MemAvailable and the highest Slab; a pass with no end, or with no
+# sample inside it, prints 0 0 0, which the report reads as void.
+memin() {
+	kl | tail -n +$(($1 + 1)) | awk '
+	/syncsnap: begin clindex/ { b = 1; n = 0; lo = 0; hi = 0; next }
+	!b { next }
+	/\] h2mem: [0-9]+ [0-9]+$/ { a = $(NF - 1) + 0; if (n == 0 || a < lo) lo = a; if ($NF + 0 > hi) hi = $NF + 0; n++ }
+	/syncsnap: end clindex/ { found = 1; exit }
+	END { if (found) print n + 0, lo + 0, hi + 0; else print "0 0 0" }'
+}
 if [ "$TREE" != 0 ]; then
 	: > /tmp/h2cluster.mem	# every change's memory samples, copied off beside the klog
 	mount -t hammer2 /dev/vdb@ROOT /mnt/h2m || { echo "mount failed"; exit 1; }
@@ -1168,12 +1212,14 @@ if [ "$TREE" != 0 ]; then
 		# N3.5's memory reading: the FIFO's peak across the pass. The
 		# sampler starts here, before the slave's remount below starts
 		# the pass, so the baseline is the idle state immediately
-		# before it; at 100,000 files and above the pass dominates the
-		# window, as the record states. A zero sample count voids the
-		# reading.
-		memdir=$(mktemp -d /tmp/h2mem.XXXXXX) || { echo "cluster: FAIL: cannot create memory-sample directory" >&2; exit 1; }
+		# before it, and it runs until the pass's end line. That
+		# window is not the pass: it was 6 to 8 s around passes of 0.8
+		# and 2.4 s at 100,000 files. So each sample goes to the kernel
+		# log, five a second, and memin() takes the minimum and maximum
+		# over the ones between the pass's begin and end lines. None
+		# inside voids the reading.
 		mem0=$(awk '/^MemAvailable:/{a=$2} /^Slab:/{s=$2} END{print a, s}' /proc/meminfo)
-		( while true; do awk '/^MemAvailable:/{a=$2} /^Slab:/{s=$2} END{print a, s}' /proc/meminfo; sleep 1; done > "$memdir/log" 2>&1 ) &
+		( while true; do awk '/^MemAvailable:/{a=$2} /^Slab:/{s=$2} END{printf "h2mem: %s %s\n", a, s}' /proc/meminfo > /dev/kmsg; sleep 0.2; done ) 2>/dev/null &
 		mempid=$!
 		# The arms are set before the slave's device returns, so the knob
 		# is read at the first pass of the thread it starts.
@@ -1197,13 +1243,16 @@ if [ "$TREE" != 0 ]; then
 		wait "$mempid" 2>/dev/null || true
 		echo "change-$c-wait-seconds $n"
 		echo "change-$c-mem-baseline-kb $mem0"
-		echo "change-$c-mem-samples $(wc -l < "$memdir/log")"
-		echo "change-$c-mem-min-kb $(awk 'NR==1{m1=$1;m2=$2} $1<m1{m1=$1} $2<m2{m2=$2} END{print m1+0, m2+0}' "$memdir/log")"
 		# Slab grows as the scan allocates chains, so its reading is the
-		# maximum; the minimum above sits at or below the baseline.
-		echo "change-$c-mem-avail-min-slab-max-kb $(awk 'NR==1{a=$1;m=$2} $1<a{a=$1} $2>m{m=$2} END{print a+0, m+0}' "$memdir/log")"
-		{ echo "change $c baseline $mem0"; cat "$memdir/log"; } >> /tmp/h2cluster.mem
-		rm -rf "$memdir"
+		# maximum; MemAvailable's is the minimum. Both are of the
+		# samples inside the pass, and the window's count stands beside
+		# theirs so a pass the sampler missed is told from a sampler
+		# that never ran.
+		mi=$(memin $l0)
+		echo "change-$c-mem-samples ${mi%% *}"
+		echo "change-$c-mem-avail-min-slab-max-kb ${mi#* }"
+		echo "change-$c-mem-window-samples $(kl | tail -n +$((l0 + 1)) | grep -c 'h2mem: ')"
+		{ echo "change $c baseline $mem0"; kl | tail -n +$((l0 + 1)) | grep 'h2mem: '; } >> /tmp/h2cluster.mem
 		echo "change-$c-pass $(bracket $l0)"
 		[ -n "$knob" ] && echo "change-$c-knob-left $(cat /sys/module/hammer2/parameters/$knob)"
 		echo "change-$c-rescan-all $(kl | tail -n +$((l0 + 1)) | grep -c 'syncthr: rescan all')"
@@ -2020,13 +2069,13 @@ check() {	# check <name> <condition-result 0/1> <reading>
 }
 # The two report lines a zero or a missing value steers, functions so
 # --selftest can drive each branch with literal values.
-# A pass that ended before the sampler's first line leaves awk's "0 0",
+# A pass with no sample between its begin and end lines leaves "0 0",
 # which is no reading; say so in the line a reader quotes.
 memline() {	# memline <change>
 	if [ "$(val change-$1-mem-samples)" -gt 0 ] 2>/dev/null; then
-		echo "  raw   change $1 memory kB: baseline (MemAvailable Slab)=$(val change-$1-mem-baseline-kb) samples=$(val change-$1-mem-samples) MemAvailable-min Slab-max=$(val change-$1-mem-avail-min-slab-max-kb)"
+		echo "  raw   change $1 memory kB: baseline (MemAvailable Slab)=$(val change-$1-mem-baseline-kb) samples=$(val change-$1-mem-samples) inside the pass of $(val change-$1-mem-window-samples) taken, MemAvailable-min Slab-max=$(val change-$1-mem-avail-min-slab-max-kb)"
 	else
-		echo "  raw   change $1 memory kB: void, samples=$(val change-$1-mem-samples) (none taken during the pass)"
+		echo "  raw   change $1 memory kB: void, samples=$(val change-$1-mem-samples) inside the pass of $(val change-$1-mem-window-samples) taken"
 	fi
 }
 # No kept-absent line is a read, not a pass: the arm did not run.
