@@ -903,6 +903,38 @@ was `/mnt/storage/hammer2-fixtures` on the backup drive, chosen without
 a decision from the owner, and older entries in the verification record
 name that path as it was.
 
+## What a harness leaves on a guest
+
+A fleet script runs as root on a guest and keeps its module, probes,
+scripts and outputs under the guest's `/tmp`. The scripts assume a guest
+kept for these runs, with no other user at work on it; the one other
+user a harness runs is its own, uid 65534.
+
+What keeps another user's file out of root's way in that directory is
+the kernel's doing and not the harness's. With `fs.protected_regular`
+and `fs.protected_symlinks` set, an open that would create a file in a
+sticky world-writable directory is refused when the file is there
+already and belongs to someone else, and a link there is followed only
+for its owner. A shell redirect and an `scp` are such opens, and those
+are how the harnesses write; a rename replaces the name whoever owned
+it. Three things are outside it:
+
+- a `cp` onto a name that exists opens without creating, and writes
+  into the other user's file, which stays theirs;
+- a directory: `mkdir -p` accepts one that is already there, and the
+  two settings read the sticky directory's own entries and nothing
+  beneath them. `cluster-wire.sh` keeps the markers its dial is admitted
+  by in one, `/tmp/h2keys`;
+- a refused write whose status the script does not read, after which
+  the name still holds the other user's file and the next command
+  loads or runs it.
+
+On a guest with other users the state would have to sit in a directory
+only root can enter. The one secret a harness writes is already in one:
+`cluster-wire.sh` keeps a TLS run's state under `/run/h2tls`, made fresh
+for the run. The verification record has the two guests' reading under
+"The pass's memory reading is taken inside the pass".
+
 ## Making a fixture to mount
 
 There is a Linux-native HAMMER2 writer on this machine and there has been
