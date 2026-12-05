@@ -17,7 +17,7 @@ The PFS lifetime pair has its own file,
 `README-pfs-lifetime-provenance.md`, because upstream has fixed a
 sibling of it and that needed room.
 
-## Checked on 2026-09-05, for all of the below
+## Checked on 2026-09-05, for each section below that gives no later date
 
 The three port trees are `kusumi/freebsd_hammer2`,
 `kusumi/netbsd_hammer2` and `kusumi/openbsd_hammer2`. Each is at
@@ -757,9 +757,12 @@ FreeBSD, NetBSD and OpenBSD heads (`3df307f7db9d`, `64095c3947f2`,
 `:958-959` in all three. The DragonFly patch was generated from its
 head's files and the ports patch from FreeBSD's, each by editing a copy
 and taking the difference (`inc19/upstream-mkpatch.py`); the ports patch
-applies to the NetBSD and OpenBSD heads with `patch -p1` at offsets
-(`inc19/upstream-mkpatch-20261204.out`). Neither has been compiled on a
-BSD. The collision was not reproduced on DragonFly or a port: it is read
+applies to the NetBSD and OpenBSD heads with `patch -p1` from each
+repository's root, at offsets (`inc19/upstream-mkpatch-20261204.out`).
+The two helpers differ by one line: DragonFly's raises the PFS's count
+of dirty chains with `hammer2_pfs_memory_inc()` where it has set the
+flag, as both of its sites did, and the ports' does not, none of the
+three having that call. Neither has been compiled on a BSD. The collision was not reproduced on DragonFly or a port: it is read
 from code there, and reproduced on this port, whose two sites were
 upstream's test, count and set until this fix. `bugs.dragonflybsd.org`
 was not searched, for the proof-of-work reason above, so the defect is

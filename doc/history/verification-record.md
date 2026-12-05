@@ -30278,3 +30278,281 @@ to 1313 MiB/s.
 - A rate on a disk for either change. Both were read on tmpfs, where
   they are a quarter of a flush and a third of a first write; on the
   host's disk the device's own variation was ten times that.
+
+## Two setters counted the volume chain's modified flag twice, 2026-12-05
+
+The last entry left an unmount that printed "1 modified chain left" and
+warned in `hammer2_assert_clean()` with no inode, chain or DIO left, in
+two `storm.sh` runs of three cycles, one at the tip and one at its base.
+The count, `hammer2_count_chain_modified`, moves beside
+`HAMMER2_CHAIN_MODIFIED` at the two sites that set the flag and the
+seven that clear it, and at every one the flag is tested, then the count
+moved, then the flag: three steps that a chain's exclusive lock makes
+one. The volume chain is the exception. `hammer2_chain_modify()` sets
+its flag under the chain's lock, and `hammer2_voldata_modify()` sets it
+too, called by the allocator under the volume data lock and not the
+chain's (`hammer2_freemap.c:746-747`, `:1060-1061`). Two setters that
+read the flag clear together both count, one flag is set, and the flush
+that clears it takes one off. Files named below are under
+`p7-notes/crash-instrument/inc19/`.
+
+### Finding the pair
+
+The first candidate was wrong and the first driver measured nothing.
+`voldata-race.sh` put a 30 ms debug hold between the test and the count
+in `hammer2_voldata_modify()`, then in both setters, under four writers
+with `fsync` for 20 s, and expected two callers inside one hold. Both
+runs are void by the script's own header: 455 and 305 holds from the
+allocator and 4 and 1 from the flush's modify of the volume chain, none
+overlapping, 0 modified at every unmount (`voldata-race-1.log`,
+`voldata-race-2.log`). That workload was not the one that had failed.
+
+The one that had was `storm.sh`, run next on a module that printed
+"MODIFIED set twice" from either setter whenever its atomic set found
+the flag already set, for any chain, and counted every move of the count
+by site and by chain (`voldata-knob3-6fa61fe0.diff`, module sha256
+`1f4fce7654cd6a50`; `storm-detect.sh`, expectations in its header). Four
+runs of three cycles reproduced nothing (`storm-detect-a.log`). Two runs
+of sixteen did (`storm-detect-b.log`):
+
+| run | "set twice" lines | sets less clears: volume chain, freemap chain, any other | "modified" at the unmounts, in order |
+|---|---|---|---|
+| 1 | 4 | 4, 0, 0 | 0 ten times, 1 four, 2 eight, 3 four, 4 six |
+| 2 | 5 | 5, 0, 0 | 0 twice, 1 eight, 2 ten, 3 twice, 4 eight, 5 twice |
+
+The count at the unmounts rises by one after each line and ends at the
+number of them, and the whole imbalance is the volume chain's. Of the
+nine second setters, eight are `hammer2_voldata_modify()` called from
+`hammer2_bmap_alloc()` and one is `hammer2_chain_modify()` of the volume
+chain called from `hammer2_flush_core()`, which modifies a parent to
+write a child's blockref into it. The candidate read first, the flush's
+own call of `hammer2_voldata_modify()` (`hammer2_flush.c:1265`), is in
+none of the nine. Nine collisions in 32 cycles of 35 to 50 s.
+
+`hammer2_voldata_modify()` has nine callers by the index (Serena's
+`find_referencing_symbols`, agreeing with a text search): the unmount,
+the flush, bulkfree, `hammer2_bmap_alloc()`, `hammer2_freemap_adjust()`
+and four ioctls. The unmount's and the flush's calls hold the volume
+chain's lock (`hammer2_vfsops.c:3239-3243`, `hammer2_flush.c:1257-1265`)
+and so cannot meet a modify of the volume chain; the allocator's two
+hold the volume data lock alone.
+
+### The fix
+
+`8856016e` adds `hammer2_chain_setmodified()` (`hammer2_chain.c:1430-1448`,
+`XXX`) and `c7d6d702` gives it the order it has: a test of the flag, the
+count raised (`:1436`), the flag set by compare-and-set, the count given
+back where another setter's set came first, and a return that says which
+it was. Both setters call it. The first commit's form set the flag and
+then counted, where both sites it replaced had counted first; the review
+found that, and it is below. The one that loses falls to the
+branch it already had for a chain found modified
+(`hammer2_chain_modify()`'s `else` arms; `hammer2_voldata_modify()` then
+leaves `mirror_tid` as it is), so each outcome is one the two calls had
+when one followed the other. The compare-and-set is the shim's
+`atomic_cmpset_int()`, which DragonFly and the three ports have and the
+carried core already uses in loops of this form; no new primitive was
+added. No debug hold was landed: the unchanged module under a storm is
+the control.
+
+The collision left a second count high, read from the code and not
+measured. The volume chain's `pmp` is the super-root PFS once the volume
+is mounted (`hammer2_vfsops.c:1737`), both setters called
+`hammer2_pfs_memory_inc()` inside their test of the flag, and the flush
+gives one back for one cleared flag, so each double count also left the
+super-root's `inmem_dirty_chains` one high. The helper raises it once
+per set.
+
+Read and not driven: the seven clears are not a mirror of this. A clear
+acts only on a set flag and a setter only on a clear one, and the two
+clears of the volume chain's flag run under its lock or at the device's
+free. An allocator that finds the flag set just before a flush clears it
+loses no mark either: the flush clears at `hammer2_flush.c:641` and
+copies `voldata` to `volsync` under the volume data lock afterwards
+(`:710-750`), the allocator tests and changes `voldata` inside that same
+lock, so its change is either in that copy or made after a test that
+found the flag clear.
+
+### The control and the fix's first form
+
+`fix1.sh` (expectations in its header; `fix1.log`), `h2debug-7.3tls`,
+sixteen cycles a run, on the helper as `8856016e` has it. The control is `6fa61fe0` with nothing changed
+(module sha256 `5263389b4a478205`). The fix arm is `6fa61fe0` with the
+fix and one print in `hammer2_chain_setmodified()`, "MODIFIED setter
+lost to another", when a compare-and-set failed and the flag was then
+found set, which is the collision met and resolved
+(`fix-count-6fa61fe0.diff`, module sha256 `3a716cf91aae6dc6`). Without
+it a zero at the unmounts could mean no collision happened.
+
+| arm | "modified" at the 32 unmounts | "modified chain left" lines | lost setters | kernel reports |
+|---|---|---|---|---|
+| control | 0 twice, 2 fourteen times, 3 sixteen | 31 | no print in this module | 1, the warning in `hammer2_assert_clean()` |
+| fix, run 1 | 0 at all 32 | 0 | 2 | 0 |
+| fix, run 2 | 0 at all 32 | 0 | 1 | 0 |
+
+All three lost setters are the volume chain's, in `hammer2_chain_modify()`.
+The control's `storm.sh` exits 1, and so does the fix's second run, for
+a reason that is the harness's and is the next section: two cycles of
+the control and three of that run filled the volume
+(`fix1-ctl-debug.out`, `fix1-cnt-debug-2.out`, "a mapped store hit a
+full volume"). The fix's first run exits 0.
+
+### The storm harness sized a cycle from a sample of the rate
+
+`storm.sh` gave each cycle the seconds half the volume bought at the
+rate of its first 5 s. In the three runs above that sample read 9.3,
+108 and 4.2 MB/s and later cycles of the same runs 37, 89 and 55: the
+rate is the host's as much as the filesystem's. The two runs whose
+sample was slow were given cycles of 461 and 1,024 s and filled the
+volume in their second. The cost of a cell write hardly moved: 60.4 to
+65.9 KB over the 45 cycles of these three runs and the trial's two
+below that ran whole, read as spend over writes, the lowest in cycles of
+under 15,000 writes (`cost-per-write.sh`, `cost-per-write.out`; the
+three 5 s samples read 30.7 to 60.7 and the five cycles that filled the
+volume printed no count).
+
+`27f609dc`: `test/hammer2-storm.c` takes a count of cell writes and its
+workers stop there; `storm.sh` passes the count half the volume buys at
+`H2_STORM_PEROP`, 81,920 B a write, a quarter above the measured cost,
+fails a cycle that spent over its budget, and keeps the guest's kernel
+ring beside its log, since it printed counts of the reports in the ring
+and no text. `H2_STORM_PROBE` is gone. The exerciser's `--selftest`
+gains a case, 200,000 writes against a 60 s clock on `tmpfs`: it passes
+in 1.5 s, and with the count ignored it fails after 60 s at 7,850,100
+writes (`storm-selftest-mutant.out`).
+
+`trial-storm.sh` (`trial-storm.log`, expectations in its header), debug
+build: three cycles end at 52,438, 52,428 and 52,431 writes with 3.34,
+3.36 and 3.36 GB spent of a budget of 4.29, exit 0. The control charges
+50,000 B a write, so 85,899 writes a cycle: both cycles spend 5.52 GB,
+the run exits 1 with one failing check, the budget's, and no cycle fills
+the volume.
+
+### The review, and the count's order
+
+Round 1 (`review-inc19-round1-brief.md`, the `reviewer` agent, range
+`6fa61fe0..46e0ed0c`) returned FIX-FIRST with ten findings, each read at
+its line (`review-inc19-round1-dispositions.md`). Two it called blockers
+do not hold: `mirror_tid` was already assigned only inside the test of
+the flag at `6fa61fe0` and in DragonFly's, and its interleaving for a
+setter beside a clear ends at a count of 1 for one flagged chain. One
+holds and changed `src/`: the helper's first form raised the count after
+the flag was set, so for an instant a chain carried `MODIFIED` uncounted.
+No reader acts on that today, the unmount reading the count after the
+last chain is gone and the snapshot's three reads printing only under
+`HAMMER2_LOCKDEBUG`; the second lever is designed to read the count as
+"nothing is dirty", and one short is the unsafe direction for it.
+`c7d6d702` is the answer. A second holds in part: the selftest's new
+case also failed a run of 30 s or more, which judged the host
+(`eb6f472a`). A batch at `27f609dc` was stopped in its third arm when
+the finding changed `src/`; what it had read is kept as
+`fix2-stopped-at-enospc-27f609dc.log` (the storm at that commit, 16
+cycles, 0 at 32 unmounts, exit 0; fixtures exit 0) and is not a reading
+of the final source.
+
+Round 2 (`review-inc19-round2-brief.md`, a fresh brief over
+`6fa61fe0..c7d6d702`) returned FIX-FIRST and asked for the count to go
+back after the compare-and-set, calling a count one high the unsafe
+reading for the lever. The direction is the other way: the lever prunes
+only at a count of 0 (`doc/SYNC_DESIGN.md`, the eligibility rule and the
+residue veto), so a count one high while a setter that lost is inside
+the helper refuses one pruned pass, and one short lets a pass prune with
+a chain dirty. Refused, with its two findings on the PFS's count, which
+its own later text withdraws (`review-inc19-round2-dispositions.md`).
+Two of its points on the staged patches' record held and are applied:
+the two helpers differ by the PFS's count, which DragonFly has at both
+sites and the ports do not, and `patch -p1` is from each repository's
+root.
+
+### The batch
+
+`fix3.sh c7d6d702` (expectations in its header; `fix3.log`, one
+`fix3-<arm>-c7d6d702.out` and `.klog` an arm), 2026-12-05, every storm
+arm sixteen cycles ending at 52,428 cell writes or 90 s. The print arms
+are `6fa61fe0` with the tip's `src/` and one print where a setter finds
+the flag set after it had read it clear and counted
+(`fix-count2-6fa61fe0.diff`, module sha256 `3f92fd56144baaa5`). The
+KASAN control is `6fa61fe0` unchanged, run with the tip's `storm.sh` and
+exerciser, since its own filled the volume; its files carry the tip's
+hash in their names.
+
+| arm | kernel | exit | "modified" at the 32 unmounts | "modified chain left" lines | lost setters | kernel reports |
+|---|---|---|---|---|---|---|
+| fix with the print, run 1 | debug | 0 | 0 at all 32 | 0 | 5 | 0 |
+| fix with the print, run 2 | debug | 0 | 0 at all 32 | 0 | 7 | 0 |
+| tip | debug | 0 | 0 at all 32 | 0 | no print in this module | 0 |
+| control | KASAN | 1 | 0 sixteen times, 1 twice, 2 six times, 4 twice, 5 six times | 17 | no print in this module | 1, the warning in `hammer2_assert_clean()` |
+| tip | KASAN | 0 | 0 at all 32 | 0 | no print in this module | 0 |
+
+All twelve lost setters are the volume chain's. In eight the loser was
+`hammer2_chain_modify()` and in four `hammer2_voldata_modify()`, which
+the runs on the first form had not seen lose. The control's seventeenth
+line is the unload's, and its one failing check is the kernel report's:
+every cell read whole in all five arms, in the run and after a remount,
+and every cycle stayed within its budget. The control on the debug
+kernel is `fix1.sh`'s, on the same unchanged module; it was not repeated
+at the tip.
+
+The standing harnesses at the tip, each as its header expected:
+
+| harness | debug | KASAN |
+|---|---|---|
+| `test-fixtures.sh` | exit 0 | exit 0 |
+| `test-enospc.sh` | exit 0, 0 failures, 0 kernel warnings | exit 0, 0 failures, 0 kernel warnings |
+| `cluster-sync.sh` | exit 0, 61 checks, 0 failed | exit 0, 61 checks, 0 failed |
+| `throughput.sh` | exit 0, `order_check` 0, `debug_locks` 1 | not run |
+| `xfstests.sh -g quick` | exit 0, 122 of 631 executed, failed none | not run |
+
+No KASAN or UBSAN line is in any arm's output or in the nine rings
+kept. Four arms shut their guest down before the batch could read its
+ring (`test-fixtures.sh` and `test-enospc.sh` on the debug kernel,
+`test-enospc.sh` on KASAN, `throughput.sh`); their `.klog` files are
+empty and what stands for them is each harness's own count of kernel
+reports, 0 in each. The cluster runs' rings hold one unmount each that
+counts modified chains, 49,118 and 44,074, and the quick group's holds
+48: every one also counts chains still allocated, which is an unmount
+beside a volume still mounted, the counts being the module's, and the
+last unmount of every run reads 0 with no "left" line. QEMU cores 0 before
+and after; the guests end on `h2debug-7.3tls` and off.
+
+W=1 with `HAMMER2_LOCKDEBUG` is at 0 warning lines on the four trees,
+the analyzer at 16 candidates and smatch at 59 rows, both the sets of
+`6ae64143` row for row, and the compile database holds 24 entries
+(`host-instruments-c7d6d702.out`). Checkpatch moved 1,704 to 1,707: the
+helper's prototype and two of its three returns, the one inside the
+loop not being counted by the checker.
+
+### Upstream
+
+DragonFly's head `41b8eec702f4` and Kusumi's FreeBSD, NetBSD and OpenBSD
+heads test, count and set at both sites, and their allocators take the
+volume data lock alone (`upstream-fetch-20261204.out`, the files under
+`upstream/`). DragonFly reads the count through a sysctl and nowhere
+else in the files fetched; the three ports print the line and assert on
+the count at an unmount that leaves no device mounted. Two patches are
+staged, generated from the fetched heads and applying to all four
+(`doc/upstream/README-provenance.md`, "hammer2_chain-modified-count-one-step").
+Not compiled on a BSD and not reproduced on one.
+
+### Left open
+
+- The debug build's "holds freed pmp" line in `hammer2_flush_core()`
+  printed 70, 190 and 480 times in three rings of the last entry's
+  storm runs. `hammer2_dead_pmp[]` is not cleared when a PFS is
+  allocated, so a PFS at a reused address reads as dead; no KASAN report
+  stands beside the lines. Read, not run; the probe needs its entry
+  cleared at `hammer2_pfsalloc()`.
+- The carried core's assertions compile only under `HAMMER2_INVARIANTS`,
+  `hammer2_mtx_assert_ex()` in `hammer2_chain_modify()` among them, and
+  no batch on record builds with it. One batch with it on both kernels
+  is the next reading.
+- `404e9796`, the block write that takes the order's read side, has
+  the author's reading and no review: the one dispatched for it came
+  back with no line read and was set aside
+  (`review-404e9796-dispositions.md`). The reading found nothing; it
+  did not read the DIO layer under two writers of one device buffer.
+- The second lever of the pass reads this count at the snapshot's cut
+  as an absolute (`doc/SYNC_DESIGN.md`, the dirty-chain leg). A count
+  left high by one collision would have refused every pruned pass until
+  the module was unloaded, which is the safe direction and would have
+  read as the lever never engaging.
