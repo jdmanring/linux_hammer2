@@ -1550,12 +1550,18 @@ done:
  * resident.  A live DATA chain is read for its blockref and released by
  * the next scan call.
  *
+ * The scan is asked for no data, so the INDIRECT comes back with its
+ * block unread.  A hole seek with one voting element steps over one whose
+ * blockref says every slot holds a block (hammer2_seek_leaf_full()), and
+ * a dense file is then crossed in the blocks above its leaves' own.  Any
+ * other is read before the walk recurses into it.
+ *
  * The media bounds nothing here: an indirect block whose array names
  * itself passes its check and recurses for good.  So the walk refuses a
  * blockref with HAMMER2_ERROR_BADBREF, which is EIO, past
  * HAMMER2_SEEK_DEPTH_MAX levels, or with keybits too large to shift.
  * Sixteen is bulkfree's bound for its own recursion over the same tree
- * (hammer2_bulkfree.c): this function's frame is 200 bytes on the kernel
+ * (hammer2_bulkfree.c): this function's frame is 208 bytes on the kernel
  * of record, so about 3 KiB of stack, and 392 under KASAN, whose stacks
  * are twice the size.  A child at its parent's keybits is not refused:
  * the carried hammer2_chain_create_indirect() could build one before
@@ -1587,10 +1593,66 @@ module_param_named(seek_fail_elm, hammer2_seek_fail_elm, int, 0644);
 static int hammer2_seek_media_only;
 module_param_named(seek_media_only, hammer2_seek_media_only, int, 0644);
 #define HAMMER2_SEEK_MEDIA_ONLY	READ_ONCE(hammer2_seek_media_only)
+/*
+ * Linux: how a hole seek treats an indirect block whose leaf_count says
+ * full.  1 steps over it where hammer2_seek_leaf_full() allows; 0 never
+ * does, so a test can ask one file both ways; 2 takes the count's word
+ * for a block that is dirty or has a child in memory, the control for
+ * that function's last two tests.  seek_leaf_skipped counts the blocks
+ * stepped over.
+ */
+static unsigned int hammer2_seek_leaf = 1;
+module_param_named(seek_leaf, hammer2_seek_leaf, uint, 0644);
+static unsigned int hammer2_seek_leaf_skipped;
+module_param_named(seek_leaf_skipped, hammer2_seek_leaf_skipped, uint, 0444);
+#define HAMMER2_SEEK_LEAF	READ_ONCE(hammer2_seek_leaf)
+#define HAMMER2_SEEK_LEAF_COUNT()					\
+	WRITE_ONCE(hammer2_seek_leaf_skipped, hammer2_seek_leaf_skipped + 1)
 #else
 #define HAMMER2_SEEK_DEPTH	HAMMER2_SEEK_DEPTH_MAX
 #define HAMMER2_SEEK_MEDIA_ONLY	0
+#define HAMMER2_SEEK_LEAF	1
+#define HAMMER2_SEEK_LEAF_COUNT()	((void)0)
 #endif
+
+/*
+ * Linux: whether an indirect block holds a data block in every 64 KiB
+ * slot of its range, read from its blockref without reading the block.
+ * leaf_count is the number of leaves beneath a blockref, kept by
+ * hammer2_base_insert() and hammer2_base_delete() and read by nothing
+ * else.  It saturates at HAMMER2_BLOCKREF_LEAF_MAX and never comes back
+ * down from there, so a range of 4 GiB or more is never judged by it.
+ *
+ * The count is the media's, and two things move it late.  A block
+ * created is counted when the flush inserts its blockref, so until then
+ * the count is low, which only costs a descent.  A block deleted leaves
+ * its own parent's count at once and no ancestor's until the flush puts
+ * the parent's blockref back, and the flush clears an ancestor's flags
+ * before it descends and lets its lock go while a child is flushed.  So
+ * the count is believed only on a chain that is clean and has no child
+ * in memory: a chain that is dirty or being flushed is in memory and
+ * keeps every chain above it there.  The caller holds this chain shared,
+ * and a change beneath it starts by locking it.
+ */
+static int
+hammer2_seek_leaf_full(hammer2_chain_t *chain, const hammer2_blockref_t *bref)
+{
+	unsigned int n, mode = HAMMER2_SEEK_LEAF;
+
+	if (mode == 0 || bref->keybits < HAMMER2_PBUFRADIX ||
+	    bref->keybits > 31 ||
+	    (bref->key & (((hammer2_key_t)1 << bref->keybits) - 1)) ||
+	    bref->leaf_count != 1U << (bref->keybits - HAMMER2_PBUFRADIX))
+		return (0);
+	if (mode == 2)
+		return (1);
+	if (chain->flags & HAMMER2_CHAIN_FLUSH_MASK)
+		return (0);
+	hammer2_spin_sh(&chain->core.spin);
+	n = chain->core.chain_count;
+	hammer2_spin_unsh(&chain->core.spin);
+	return (n == 0);
+}
 
 static int
 hammer2_xop_seek_walk(struct hammer2_seek_req *r, hammer2_chain_t *parent,
@@ -1609,7 +1671,7 @@ hammer2_xop_seek_walk(struct hammer2_seek_req *r, hammer2_chain_t *parent,
 	bref.keybits = 0;
 	for (;;) {
 		error = hammer2_chain_scan(parent, &chain, &bref, &first,
-		    HAMMER2_LOOKUP_SHARED);
+		    HAMMER2_LOOKUP_SHARED | HAMMER2_LOOKUP_NODATA);
 		if (error) {
 			if (error == HAMMER2_ERROR_EOF)
 				error = 0;
@@ -1633,6 +1695,25 @@ hammer2_xop_seek_walk(struct hammer2_seek_req *r, hammer2_chain_t *parent,
 				error = HAMMER2_ERROR_BADBREF;
 				break;
 			}
+			/* one voter: several compare blocks this would skip */
+			if (r->mode == HAMMER2_SEEK_MODE_HOLE && r->v == NULL &&
+			    hammer2_seek_leaf_full(chain, &bref)) {
+				HAMMER2_SEEK_LEAF_COUNT();
+				r->key = end;
+				if (end == 0 || end > r->key_end) {
+					error = -1;
+					break;
+				}
+				continue;
+			}
+			/*
+			 * The scan locked the chain without reading its
+			 * block.  A second lock reads it as the scan's own
+			 * would have, and the scan's keeps it resident.
+			 */
+			hammer2_chain_lock(chain, HAMMER2_RESOLVE_MAYBE |
+			    HAMMER2_RESOLVE_SHARED | HAMMER2_RESOLVE_LOCKAGAIN);
+			hammer2_chain_unlock(chain);
 			error = hammer2_xop_seek_walk(r, chain, depth + 1);
 			if (error)
 				break;
