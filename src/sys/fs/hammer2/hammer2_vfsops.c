@@ -369,6 +369,14 @@ module_param_named(sync_assert_cn, hammer2_sync_assert_cn, int, 0644);
 int hammer2_sync_narrow_alter;
 module_param_named(sync_narrow_alter, hammer2_sync_narrow_alter, int, 0644);
 /*
+ * XXX Linux: lever 2's leg controls (doc/SYNC_DESIGN.md, the amendment's
+ * item 10), HAMMER2_VETO_HOOK_* in hammer2.h.  A value is spent once, by
+ * the next create for the two writers and by the next source capture for
+ * the others, which prints "syncsnap: hook".  Debug build only.
+ */
+int hammer2_sync_veto_hook;
+module_param_named(sync_veto_hook, hammer2_sync_veto_hook, int, 0644);
+/*
  * XXX Linux: 1 or 2 collapses the synchronization insert's indirect parent
  * into its own at the insert's second or first release of it, as the
  * flusher can, and clears itself once one is done.  Debug build only.

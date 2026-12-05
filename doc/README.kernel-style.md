@@ -535,6 +535,11 @@ loop not being counted by the checker. No category is new.
 that header's prototypes are, and the helper that reads the source
 PFS's two queues returns `return (x);`. No category is new.
 
+1,709 to 1,714 with lever 2's leg controls, which the debug build alone
+compiles: the prototypes of the two helpers that spend and hold on
+`sync_veto_hook` are four more unnamed arguments, and the first helper's
+returns one more `return (x);`. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

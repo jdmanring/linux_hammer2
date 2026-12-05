@@ -222,6 +222,11 @@ if [ "${1:-}" = "--selftest" ]; then
 	# Built from the format: no kept run has printed either yet.
 	sample 'f|eligible' '[  120.100000] syncsnap: prune clindex 1 eligible veto 0000 gen 000000000000005d last 0000000000000049'
 	sample 'f|unpruned' '[  190.100000] syncsnap: prune clindex 1 unpruned veto 0030 gen 0000000000000061 last 000000000000005d'
+	sample 'f' '[  160.200000] syncsnap: hook 3 clindex 1'
+	sample 'f' '[  160.300000] syncsnap: veto writer 1 held'
+	sample 'f' '[  180.300000] syncsnap: veto writer 1 released'
+	sample h '[  160.100000] h2probe: veto hook begin'
+	sample h '[  200.100000] h2probe: veto hook end'
 	sample 'f' '[   87.760594] syncsnap: idlestamp clindex 0 tid 0000000000000752'
 	sample 'f' '[  390.497355] syncsnap: kept absent 000000000001b7e0/1 tid 00000000000c4241 cut 0000000000000009 focus e47f9043743c8001'
 	sample 'f' '[  436.972415] destroy focus 0000000000000000/-1 local 0000000000020000/3 last 0000000000010000'
@@ -265,6 +270,12 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'syncsnap: pass clindex' 1
 	pat g 'syncsnap: prune clindex' 2
 	pat g 'syncsnap: prune clindex .* eligible ' 1
+	pat g 'syncsnap: hook ' 1
+	pat g 'syncsnap: hook 5 clindex' 0
+	pat g 'syncsnap: veto writer .* held' 1
+	pat g 'syncsnap: veto writer .* released' 1
+	pat g 'h2probe: veto hook begin' 1
+	pat g 'h2probe: veto hook end' 1
 	pat g 'filekeys' 1
 	pat s '^filekeys' 1
 	pat g 'syncthr: update inode' 1
@@ -646,6 +657,15 @@ COLLAPSE_LATE=${H2_COLLAPSE_LATE:-0}
 # the knob must be spent, and it needs H2_DEBUG with 0x8000, whose
 # completed line bounds the pass the census is read from.
 INTERFLUSH=${H2_INTERFLUSH:-0}
+# H2_VETO_HOOK=1 to 7, in the default shape with the knob build: lever 2's
+# leg controls (doc/SYNC_DESIGN.md, the amendment's item 10), one hook
+# armed after phase 3, when a verified pass has left a generation adopted.
+# 1 holds a create before its inode's modify and must move no leg; 2 holds
+# it after, and its reading is printed, not judged; 3 to 6 make the queue,
+# count, latch and slot legs fire on the pass that spends them; 7 attaches
+# the source slot again, and the guard must drop the generation. Each
+# check fails against a build with that leg or the guard removed.
+VETO_HOOK=${H2_VETO_HOOK:-0}
 # The module's debug mask. 0x8000 prints a pass's bracket and an inode's
 # marking; 0x0001 adds the carried prints in hammer2_sync_insert(),
 # _replace() and _destroy(), one line per chain the thread writes, which
@@ -712,6 +732,13 @@ case $COLLAPSE_LATE in 0) ;; 1) [ "$COLLAPSE" != 0 ] || {
 	echo "cluster: COULD-NOT-RUN: H2_COLLAPSE_LATE=1 needs H2_COLLAPSE=1 or 2" >&2; exit 2; } ;; *)
 	echo "cluster: COULD-NOT-RUN: H2_COLLAPSE_LATE is 0 or 1" >&2; exit 2 ;;
 esac
+case $VETO_HOOK in 0|1|2|3|4|5|6|7) ;; *)
+	echo "cluster: COULD-NOT-RUN: H2_VETO_HOOK is 0 to 7" >&2; exit 2 ;;
+esac
+if [ "$VETO_HOOK" != 0 ] && { [ "$TREE" != 0 ] || [ $(( H2DEBUG & 0x8000 )) = 0 ] || { [ "$LOCKDEBUG" != 1 ] && [ -z "${H2_KO:-}" ]; }; }; then
+	echo "cluster: COULD-NOT-RUN: H2_VETO_HOOK needs the default shape (H2_PASS_TREE unset), H2_DEBUG with 0x8000, and H2_LOCKDEBUG=1 or an H2_KO built with it" >&2
+	exit 2
+fi
 case $INTERFLUSH in 0|1|2) ;; *)
 	echo "cluster: COULD-NOT-RUN: H2_INTERFLUSH is 0, 1 or 2" >&2; exit 2 ;;
 esac
@@ -922,6 +949,18 @@ finish() {
 	echo "snap-verified $(klog 'syncsnap: verified')"
 	echo "snap-prune $(klog 'syncsnap: prune clindex')"
 	echo "snap-prune-eligible $(klog 'syncsnap: prune clindex .* eligible ')"
+	# The captures after hook 5's, how many carry the latch, and the first
+	# that does: the latch holds from there to the device's next mount,
+	# which this run does not reach.
+	[ "$H2_VETO_HOOK" = 5 ] && echo "veto-latch $(kl | awk '
+		/syncsnap: hook 5 clindex/ { h = 1; next }
+		h && /syncsnap: prune clindex/ {
+			n++; v = ""
+			for (i = 1; i <= NF; i++) if ($i == "veto") v = $(i + 1)
+			d = index("0123456789abcdef", substr(v, 3, 1)) - 1
+			if (d >= 4 && int(d / 4) % 2) { k++; if (!f) f = n }
+		}
+		END { print n + 0, k + 0, f + 0 }')"
 	echo "snap-unverified $(klog 'syncsnap: unverified')"
 	echo "snap-newer $(klog 'syncsnap: newer clindex')"
 	echo "snap-interrupted $(klog 'syncsnap: interrupted')"
@@ -1567,6 +1606,63 @@ echo "change-passes $(( $(passes CL) - c ))"
 echo "change-files $(find /mnt/h2c/set -type f | wc -l)"
 echo "pass-errors $(klog 'hammer2_sync_slaves: error')"
 
+# 3b. Lever 2's leg controls, H2_VETO_HOOK=n. Phase 3's passes left a
+# generation adopted. The hook is armed, a change gives the next pass a
+# snapshot to take, and the pass that spends it prints the hook line ahead
+# of its capture; a second change gives one pass after it. The two writers
+# are held 20 s in a create under hook/, and the change is made in the
+# root while the hold lasts, with its sync in the background, since the
+# held inode can keep that sync waiting.
+if [ "$H2_VETO_HOOK" != 0 ]; then
+	[ -e /sys/module/hammer2/parameters/sync_veto_hook ] || {
+		echo "cluster: COULD-NOT-RUN: no sync_veto_hook knob; the module needs H2_LOCKDEBUG=1" >&2; exit 2; }
+	mkdir /mnt/h2c/hook; sync
+	pr0=$(klog 'syncsnap: prune clindex')
+	echo "h2probe: veto hook begin" > /dev/kmsg
+	echo "$H2_VETO_HOOK" > /sys/module/hammer2/parameters/sync_veto_hook
+	case $H2_VETO_HOOK in
+	1|2)
+		touch /mnt/h2c/hook/w0 & wpid=$!
+		n=0; until [ "$(klog 'syncsnap: veto writer .* held')" -ge 1 ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+		head -c 5003 /dev/urandom > /mnt/h2c/vh0; sync & spid=$!
+		wait $wpid; wait $spid ;;
+	*)
+		head -c 5003 /dev/urandom > /mnt/h2c/vh0; sync
+		n=0; until [ "$(klog 'syncsnap: hook ')" -ge 1 ] || [ $n -ge 60 ]; do sleep 1; n=$((n + 1)); done ;;
+	esac
+	n=0; until [ $(( $(klog 'syncsnap: prune clindex') - pr0 )) -ge 1 ] || [ $n -ge 60 ]; do sleep 1; n=$((n + 1)); done
+	pr1=$(klog 'syncsnap: prune clindex')
+	head -c 7001 /dev/urandom > /mnt/h2c/vh1; sync
+	n=0; until [ $(( $(klog 'syncsnap: prune clindex') - pr1 )) -ge 1 ] || [ $n -ge 60 ]; do sleep 1; n=$((n + 1)); done
+	echo "h2probe: veto hook end" > /dev/kmsg
+	echo "veto-hook-left $(cat /sys/module/hammer2/parameters/sync_veto_hook)"
+	echo "veto-hook-lines $(klog 'syncsnap: hook ')"
+	# The last prune line before the phase, the hook line, the first
+	# prune line after it and the one after that, and how many prune
+	# lines fell inside a writer's hold.
+	kl | awk '
+		{ l = $0; sub(/^\[[^]]*\] /, "", l) }
+		/h2probe: veto hook begin/ { b = 1; next }
+		/h2probe: veto hook end/ { e = 1; next }
+		!b && /syncsnap: prune clindex/ { before = l; next }
+		!b || e { next }
+		/syncsnap: hook / { hk = l; next }
+		/syncsnap: veto writer .* held/ { hold = 1; next }
+		/syncsnap: veto writer .* released/ { hold = 0; next }
+		/syncsnap: prune clindex/ {
+			if (hold) held++
+			if (hk != "" && p == "") p = l
+			else if (p != "" && nx == "") nx = l
+		}
+		END {
+			print "veto-hook-before " (before == "" ? "none" : before)
+			print "veto-hook-line " (hk == "" ? "none" : hk)
+			print "veto-hook-prune " (p == "" ? "none" : p)
+			print "veto-hook-next " (nx == "" ? "none" : nx)
+			print "veto-hook-held " held + 0
+		}'
+fi
+
 # 4. Interrupt a synchronization pass and resume it. A stop is read at the
 # top of the thread body and between the deferred directories (hammer2_admin.c
 # hammer2_thr_break, called once from hammer2_synchro.c), so a stop arriving
@@ -1920,7 +2016,7 @@ fingerprint() {	# image
 # The guest half loads /tmp/hammer2.ko by name, so a module given under
 # another name through H2_KO is copied to that name.
 scp -q "$KO" "$GUEST_SSH:/tmp/hammer2.ko" && scp -q "$W/guest.sh" "$W/tail.sh" "$(dirname "$0")/kmsg-stream.sh" "$GUEST_SSH:/tmp/" || { echo "cluster: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
-GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
+GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
 if [ "${H2_CRASH:-0}" = 1 ]; then
 	# 6. The crash. The guest half runs to its armed line, the guest is
 	# destroyed under it (a power cut, so the session ends with it), both
@@ -2464,6 +2560,34 @@ fi
 # than letting the pass verify the copy in memory; only the control's
 # order leaves one. Under the knob the census read is the interposed
 # pass's own, over the chains it kept.
+if [ "$VETO_HOOK" != 0 ]; then
+	hb=$(val veto-hook-before); hp=$(val veto-hook-prune)
+	# The veto mask's bit, read from a prune line.
+	vbit() { v=$(printf '%s\n' "$1" | sed -n 's/.* veto \([0-9a-f][0-9a-f]*\) .*/\1/p'); [ -n "$v" ] && [ $(( 0x$v & $2 )) != 0 ]; }
+	unpruned() { case $1 in *" unpruned veto "*) return 0 ;; esac; return 1; }
+	# Without a generation before the hook a leg's absence reads unpruned
+	# too, so nothing below could fail.
+	case $hb in *" last 0000000000000000"|none|"")
+		cnr="${cnr:+$cnr; }no generation stood before hook $VETO_HOOK: ${hb:-none}" ;; esac
+	[ "$(val veto-hook-left)" = 0 ] && [ "$(val veto-hook-lines)" = 1 ]; check "sync_veto_hook $VETO_HOOK is spent once" $? "knob left $(val veto-hook-left), $(val veto-hook-lines) hook line(s): $(val veto-hook-line)"
+	case $VETO_HOOK in
+	1|2)	h=$(val veto-hook-held)
+		[ "${h:-0}" -ge 1 ] 2>/dev/null || cnr="${cnr:+$cnr; }no capture inside the writer's hold" ;;
+	esac
+	case $VETO_HOOK in
+	1)	case $hp in *" eligible veto 0000 "*) r=0 ;; *) r=1 ;; esac
+		check "a writer held before its inode's modify moves no leg" $r "$hp" ;;
+	3)	vbit "$hp" 0x10 && unpruned "$hp"; check "the queue leg refuses a capture with an inode queued after the sync" $? "$hp" ;;
+	4)	vbit "$hp" 0x20 && unpruned "$hp"; check "the count leg refuses a capture with a chain left modified" $? "$hp" ;;
+	5)	ln=$(val veto-latch | awk '{print $1}'); lk=$(val veto-latch | awk '{print $2}'); lf=$(val veto-latch | awk '{print $3}')
+		[ "${lf:-0}" -ge 1 ] 2>/dev/null && [ "$lf" -le 2 ] && [ $(( ln - lf + 1 )) = "$lk" ]
+		check "the latch refuses from the hook's flush to the run's end" $? "${ln:-no} capture(s) from the hook, ${lk:-no} latched, the first ${lf:-none}" ;;
+	6)	vbit "$hp" 0x80 && unpruned "$hp"; check "the slot leg refuses a copy of a slot no flush refreshed" $? "$hp" ;;
+	7)	case $hp in *" last 0000000000000000") r=0 ;; *) r=1 ;; esac
+		check "the guard drops the generation when the source slot is attached again" $r "$hp" ;;
+	esac
+	echo "  raw   veto hook $VETO_HOOK: before $hb; hooked $hp; next $(val veto-hook-next); inside a hold $(val veto-hook-held)"
+fi
 m=$(val kept-left-modified); b=$(val interflush-left)
 if [ "$INTERFLUSH" = 2 ]; then
 	[ "${b:-0}" -ge 1 ] 2>/dev/null; check "the pass-end flush fails the pass that left its copy unwritten" $? "${b:-no census} chain(s) in the interposed pass, ${m:-no} line(s) in the run"

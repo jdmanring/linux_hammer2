@@ -1086,6 +1086,37 @@ hammer2_sync_narrow_ok(hammer2_thread_t *thr, hammer2_deferred_list_t *list,
 
 #if defined(HAMMER2_LOCKDEBUG)
 /*
+ * Linux: spends sync_veto_hook when it holds a value from lo to hi, and
+ * says so in the log.  Returns the value spent, or 0.
+ */
+int
+hammer2_veto_hook_take(int lo, int hi, int clindex)
+{
+	int v;
+
+	v = READ_ONCE(hammer2_sync_veto_hook);
+	if (v < lo || v > hi || cmpxchg(&hammer2_sync_veto_hook, v, 0) != v)
+		return (0);
+	kprintf("syncsnap: hook %d clindex %d\n", v, clindex);
+	return (v);
+}
+
+/*
+ * Linux: item 10's writer, a create held where it calls this when the
+ * hook is its own, long enough for a pass to take its snapshot.
+ */
+void
+hammer2_veto_hook_writer(int hook)
+{
+	if (!hammer2_veto_hook_take(hook, hook, -1))
+		return;
+	kprintf("syncsnap: veto writer %d held\n", hook);
+	schedule_timeout_uninterruptible(
+	    msecs_to_jiffies(HAMMER2_VETO_HOOK_HOLD_MS));
+	kprintf("syncsnap: veto writer %d released\n", hook);
+}
+
+/*
  * XXX Linux: sync_narrow_alter, see hammer2_vfsops.c.  The detach count is
  * raised as hammer2_remote_detach() raises it, and the slave inode with the
  * highest key outside the narrowed round's keys is destroyed through the
@@ -1381,6 +1412,14 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			kprintf("syncsnap: busy clindex %d\n", idx);
 		return (0);
 	}
+#if defined(HAMMER2_LOCKDEBUG)
+	/* Linux: item 10's hooks a capture spends, see hammer2_vfsops.c */
+	sg.hook = hammer2_veto_hook_take(HAMMER2_VETO_HOOK_QUEUE,
+	    HAMMER2_VETO_HOOK_REATTACH, idx);
+	sg.stale = thr->dbg_nverified ? &thr->last_blockset : NULL;
+	if (sg.hook == HAMMER2_VETO_HOOK_LATCH && hmp != NULL)
+		WRITE_ONCE(hmp->dbg_latch_hook, 1);
+#endif
 	error = hammer2_pfs_snapshot(pmp, m, name,
 	    HAMMER2_PFSSNAP_PMPSYNC | HAMMER2_PFSSNAP_MNTLOCKED,
 	    &root_tid, &snap_pmp, &sg);
@@ -1403,6 +1442,12 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * attachments it was adopted under.  Nothing prunes on it yet; the
 	 * line says what a pass could.
 	 */
+#if defined(HAMMER2_LOCKDEBUG)
+	/* Linux: item 10's reattach, the instance a detach and join draw */
+	if (sg.hook == HAMMER2_VETO_HOOK_REATTACH)
+		pmp->pfs_attach[m] =
+		    atomic_fetchadd_64(&hammer2_attach_seq, 1) + 1;
+#endif
 	att_src = pmp->pfs_attach[m];
 	att_slv = pmp->pfs_attach[idx];
 	if (thr->last_gen != 0 && (thr->last_att_src != att_src ||

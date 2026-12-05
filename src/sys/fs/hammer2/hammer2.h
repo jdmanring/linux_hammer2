@@ -1099,6 +1099,9 @@ struct hammer2_dev {
 	hammer2_lk_t		vollk;		/* lockmgr lock */
 	hammer2_lk_t		bulklk;		/* bulkfree operation lock */
 	u_int			flush_failed;	/* XXX Linux: lever 2's latch */
+#if defined(HAMMER2_LOCKDEBUG)
+	u_int			dbg_latch_hook;	/* Linux: sync_veto_hook 5 */
+#endif
 	hammer2_lk_t		bflk;		/* bulk-free manual function lock */
 	int			freemap_relaxed;
 	hammer2_off_t		free_reserved;	/* nominal free reserved */
@@ -1392,6 +1395,9 @@ extern int hammer2_sync_collapse_parent;	/* Linux */
 extern int hammer2_sync_interflush;	/* Linux */
 extern int hammer2_sync_assert_cn;	/* Linux */
 extern int hammer2_sync_narrow_alter;	/* Linux */
+extern int hammer2_sync_veto_hook;	/* Linux */
+int hammer2_veto_hook_take(int, int, int);	/* Linux */
+void hammer2_veto_hook_writer(int);	/* Linux */
 extern unsigned int hammer2_xop_reruns;	/* Linux */
 extern unsigned int hammer2_xop_withdrawn;	/* Linux */
 void hammer2_chain_dump_live(void);	/* Linux */
@@ -1679,7 +1685,25 @@ int hammer2_ioctl_impl(struct inode *, unsigned int, void *, int,
 struct hammer2_snapgen {
 	hammer2_tid_t	gen;
 	u_int		veto;
+#if defined(HAMMER2_LOCKDEBUG)
+	int		hook;	/* Linux: the sync_veto_hook the pass took */
+	const hammer2_blockset_t *stale;	/* Linux: the last verified copy */
+#endif
 };
+
+/*
+ * Linux: sync_veto_hook's values, doc/SYNC_DESIGN.md amendment item 10.
+ * The first two are spent by a create, the rest by a pass's source
+ * capture.  Debug build only.
+ */
+#define HAMMER2_VETO_HOOK_WRITER	1	/* held before its inode's modify */
+#define HAMMER2_VETO_HOOK_WRITER_AFTER	2	/* held after it */
+#define HAMMER2_VETO_HOOK_QUEUE		3
+#define HAMMER2_VETO_HOOK_COUNT		4
+#define HAMMER2_VETO_HOOK_LATCH		5
+#define HAMMER2_VETO_HOOK_SLOT		6
+#define HAMMER2_VETO_HOOK_REATTACH	7	/* the source slot's instance */
+#define HAMMER2_VETO_HOOK_HOLD_MS	20000
 
 int hammer2_pfs_snapshot(hammer2_pfs_t *, int, const char *, int,
     hammer2_tid_t *, hammer2_pfs_t **, struct hammer2_snapgen *);

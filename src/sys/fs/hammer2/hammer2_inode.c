@@ -1512,7 +1512,15 @@ hammer2_inode_create_normal(hammer2_inode_t *pip, umode_t mode, dev_t rdev,
 	xop->meta.name_key = inum;
 	nip->meta.name_len = xop->meta.name_len;
 	nip->meta.name_key = xop->meta.name_key;
+#if defined(HAMMER2_LOCKDEBUG)
+	/* Linux: item 10's writer, its tid drawn and nothing modified */
+	hammer2_veto_hook_writer(HAMMER2_VETO_HOOK_WRITER);
+#endif
 	hammer2_inode_modify(nip);
+#if defined(HAMMER2_LOCKDEBUG)
+	/* Linux: the same writer with its inode queued */
+	hammer2_veto_hook_writer(HAMMER2_VETO_HOOK_WRITER_AFTER);
+#endif
 	/*
 	 * Create the inode media chains but leave them detached.  We are
 	 * not in a flush transaction so we can't mess with media topology

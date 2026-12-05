@@ -1017,6 +1017,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	int error;
 #if defined(HAMMER2_LOCKDEBUG)
 	hammer2_tid_t gen_s[2] = { 0 };
+	static hammer2_blockset_t slot_saved;	/* under blockset_spin */
 	int dirty_s = 0, dirty_t = 0, dirty_e = 0;
 	unsigned int rootq0 = 0, rootq1 = 0;
 	int lever2 = (hammer2_debug & 0x8000) != 0;
@@ -1081,6 +1082,23 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		else
 			hammer2_sync(pmp->mp, MNT_WAIT);
 #if defined(HAMMER2_LOCKDEBUG)
+		/*
+		 * Linux: item 10's queue and count legs, each alone: the
+		 * root put back on the sideq after the sync, or the device's
+		 * volume chain modified under no inode, which only a device
+		 * flush clears.
+		 */
+		if (sg && sg->hook == HAMMER2_VETO_HOOK_QUEUE) {
+			hammer2_trans_init(pmp, 0);
+			hammer2_inode_lock(ip, 0);
+			hammer2_inode_modify(ip);
+			hammer2_inode_unlock(ip);
+			hammer2_trans_done(pmp, HAMMER2_TRANS_SIDEQ);
+		} else if (sg && sg->hook == HAMMER2_VETO_HOOK_COUNT) {
+			hammer2_voldata_lock(hmp);
+			hammer2_voldata_modify(hmp);
+			hammer2_voldata_unlock(hmp);
+		}
 		if (lever2) {
 			hammer2_snap_gen(hmp, gen_s);
 			dirty_s = hammer2_count_chain_modified;
@@ -1238,6 +1256,16 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		 */
 		wipdata->meta = nip->meta;
 		hammer2_spin_ex(&pmp->blockset_spin);
+#if defined(HAMMER2_LOCKDEBUG)
+		/*
+		 * Linux: item 10's equality leg, the slot as the last
+		 * verified pass copied it, put back before the spin is let go.
+		 */
+		if (sg && sg->hook == HAMMER2_VETO_HOOK_SLOT && sg->stale) {
+			slot_saved = pmp->pfs_iroot_blocksets[clindex];
+			pmp->pfs_iroot_blocksets[clindex] = *sg->stale;
+		}
+#endif
 		wipdata->u.blockset = pmp->pfs_iroot_blocksets[clindex];
 		/*
 		 * XXX Linux: lever 2's equality leg, read here rather than at
@@ -1252,6 +1280,10 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		    &chain->data->ipdata.u.blockset,
 		    sizeof(wipdata->u.blockset)) != 0)
 			veto |= HAMMER2_SNAPGEN_SLOT;
+#if defined(HAMMER2_LOCKDEBUG)
+		if (sg && sg->hook == HAMMER2_VETO_HOOK_SLOT && sg->stale)
+			pmp->pfs_iroot_blocksets[clindex] = slot_saved;
+#endif
 		hammer2_spin_unex(&pmp->blockset_spin);
 		/*
 		 * XXX Linux: whether the slot copied equals the element's root
