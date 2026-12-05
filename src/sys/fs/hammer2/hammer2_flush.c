@@ -385,6 +385,12 @@ hammer2_flush(hammer2_chain_t *chain, int flags)
 	 */
 	if (info.error)
 		atomic_set_int(&chain->hmp->flush_failed, 1);
+#if defined(HAMMER2_LOCKDEBUG)
+	/* Linux: sync_veto_hook 5, the latch as a failed flush sets it */
+	if (READ_ONCE(chain->hmp->dbg_latch_hook) &&
+	    xchg(&chain->hmp->dbg_latch_hook, 0))
+		atomic_set_int(&chain->hmp->flush_failed, 1);
+#endif
 	hammer2_chain_drop(chain);
 	if (info.parent)
 		hammer2_chain_drop(info.parent);

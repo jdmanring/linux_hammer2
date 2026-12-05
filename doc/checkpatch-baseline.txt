@@ -369,6 +369,11 @@
 # is not a function` 410 -> 411, the seventh argument of
 # hammer2_pfs_snapshot() in its hammer2.h prototype and the return of
 # hammer2_snap_queued(). No category is new. See README.kernel-style.md.
+# 1,709 to 1,714: `function definition argument` 537 -> 541 and `return
+# is not a function` 411 -> 412, the prototypes of
+# hammer2_veto_hook_take() and hammer2_veto_hook_writer() in hammer2.h,
+# four unnamed arguments, and one return of the first. No category is
+# new. See README.kernel-style.md.
 25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -394,12 +399,12 @@
 1 do not initialise statics to 0
 25 do not use assignment in if condition
 3 else is not generally useful after a break or return
-537 function definition argument 'X' should also have an identifier name
+541 function definition argument 'X' should also have an identifier name
 17 plain inline is preferred over __inline
 4 please, no space before tabs
 258 please, no spaces at the start of a line
 87 quoted string split across lines
-411 return is not a function, parentheses are not required
+412 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 4 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)
