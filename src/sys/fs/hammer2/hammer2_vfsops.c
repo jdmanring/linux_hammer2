@@ -90,6 +90,16 @@ int hammer2_dedup_enable = 1;
 int hammer2_count_inode_allocated;
 int hammer2_count_chain_allocated;
 int hammer2_count_chain_modified;
+/*
+ * XXX Linux: lever 2's attachment instance (doc/SYNC_DESIGN.md, the
+ * amendment of 2026-11-01, item 4).  Every element a PFS gains draws the
+ * next value into pfs_attach[], at the local join and at a remote
+ * registration, so a slot that was detached and filled again never reads
+ * as the slot it was; the device pointer can, since a later allocation
+ * reuses it.  A drawn value is never 0.  The super-root's one slot, set
+ * at the device's mount, draws none: no pass runs on it.
+ */
+uint64_t hammer2_attach_seq;
 int hammer2_device_error;	/* Linux: set by hpanic, read where a block turns dirty */
 unsigned long hammer2_alloc_data_bytes;	/* Linux: what the freemap handed out */
 unsigned long hammer2_alloc_meta_bytes;	/* Linux */
@@ -635,6 +645,8 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 			pmp->pfs_types[j] = ripdata->meta.pfs_type;
 		pmp->pfs_names[j] = hstrdup((const char *)ripdata->filename);
 		pmp->pfs_hmps[j] = chain->hmp;
+		pmp->pfs_attach[j] =	/* XXX Linux */
+		    atomic_fetchadd_64(&hammer2_attach_seq, 1) + 1;
 		hammer2_spin_ex(&pmp->blockset_spin);
 		pmp->pfs_iroot_blocksets[j] = chain->data->ipdata.u.blockset;
 		hammer2_spin_unex(&pmp->blockset_spin);

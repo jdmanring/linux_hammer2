@@ -1154,8 +1154,17 @@ struct hammer2_thread {
 	 * have been flushed into the next.  See hammer2_sync_slaves().
 	 */
 	hammer2_tid_t		snap_cut;
-	hammer2_tid_t		last_gen;	/* XXX Linux: lever 2 last verified generation */
-	hammer2_tid_t		cand_gen;	/* XXX Linux: lever 2 candidate generation */
+	/*
+	 * XXX Linux: lever 2's last verified generation (doc/SYNC_DESIGN.md,
+	 * the amendment of 2026-11-01, items 2 and 4), adopted by a verified
+	 * snapshot pass whose candidate no leg refused, with the attachment
+	 * instances of the source slot and of this thread's own at that
+	 * pass.  0 is none: the thread's start, or either slot attached
+	 * again since.
+	 */
+	hammer2_tid_t		last_gen;
+	uint64_t		last_att_src;
+	uint64_t		last_att_slv;
 #if defined(HAMMER2_LOCKDEBUG)
 	int			dbg_nverified;	/* Linux: verified snapshot passes, the instrument's */
 #endif
@@ -1271,6 +1280,7 @@ struct hammer2_pfs {
 	hammer2_dev_t		*spmp_hmp;	/* only if super-root pmp */
 	hammer2_dev_t		*force_local;	/* only if 'local' mount */
 	hammer2_dev_t		*pfs_hmps[HAMMER2_MAXCLUSTER];
+	uint64_t		pfs_attach[HAMMER2_MAXCLUSTER]; /* XXX Linux: see hammer2_attach_seq */
 	char			*pfs_names[HAMMER2_MAXCLUSTER];
 	uint8_t			pfs_types[HAMMER2_MAXCLUSTER];
 	uint8_t			pfs_nmasters;	/* masters in this cluster */
@@ -1347,6 +1357,7 @@ extern int hammer2_dedup_enable;
 extern int hammer2_count_inode_allocated;
 extern int hammer2_count_chain_allocated;
 extern int hammer2_count_chain_modified;
+extern uint64_t hammer2_attach_seq;	/* XXX Linux */
 extern unsigned long hammer2_alloc_data_bytes;	/* Linux */
 extern unsigned long hammer2_alloc_meta_bytes;	/* Linux */
 extern unsigned long hammer2_data_rewrites;	/* Linux */

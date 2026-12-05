@@ -1182,6 +1182,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	hammer2_tid_t mtid = 0;		/* the master root chain's tid */
 	hammer2_tid_t stid = 0;		/* the slave root chain's tid */
 	struct hammer2_snapgen sg;	/* XXX Linux: lever 2's candidate */
+	uint64_t att_src, att_slv;	/* XXX Linux: and its attachments */
 	char name[HAMMER2_INODE_MAXNAME];
 	char tname[HAMMER2_INODE_MAXNAME];
 	int idx, m, n, error, derror, round, verified, idle;
@@ -1395,6 +1396,25 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 */
 	atomic_add_int(&snap_pmp->pass_hold, 1);
 	/*
+	 * XXX Linux: lever 2's guard on the adopted generation
+	 * (doc/SYNC_DESIGN.md, the amendment's item 4), read under
+	 * hammer2_mntlk as the local join writes it.  The generation stands
+	 * only while the source slot and this thread's own still carry the
+	 * attachments it was adopted under.  Nothing prunes on it yet; the
+	 * line says what a pass could.
+	 */
+	att_src = pmp->pfs_attach[m];
+	att_slv = pmp->pfs_attach[idx];
+	if (thr->last_gen != 0 && (thr->last_att_src != att_src ||
+	    thr->last_att_slv != att_slv))
+		thr->last_gen = 0;
+	if (hammer2_debug & 0x8000)
+		kprintf("syncsnap: prune clindex %d %s veto %04x gen %016llx last %016llx\n",
+		    idx, (sg.veto == 0 && thr->last_gen != 0) ?
+		    "eligible" : "unpruned", sg.veto,
+		    (unsigned long long)sg.gen,
+		    (unsigned long long)thr->last_gen);
+	/*
 	 * A target whose delete a verified pass could not finish, the lock
 	 * being held by something other than an unmount (a bulkfree scan
 	 * holds it across its sync of the device): deleted now, so the pass
@@ -1540,6 +1560,25 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		}
 	}
 	thr->snap_cut = root_tid;	/* the next pass's cut, see hammer2.h */
+
+	/*
+	 * XXX Linux: lever 2's adoption (doc/SYNC_DESIGN.md, the amendment's
+	 * item 2): only a verified pass, only a candidate no leg refused, and
+	 * only with both slots as they were at the capture.  A narrowed pass
+	 * compared the inodes it was told of and no others, so it does not
+	 * adopt either, which is stricter than the item: the generation is
+	 * then always one a whole comparison stood behind.  Any other pass
+	 * keeps what it had.  The lock is not held here; a slot filled again
+	 * after this read is met by the next pass's guard, which runs before
+	 * that pass could prune.
+	 */
+	if (verified && !narrowed && sg.veto == 0 &&
+	    READ_ONCE(pmp->pfs_attach[m]) == att_src &&
+	    READ_ONCE(pmp->pfs_attach[idx]) == att_slv) {
+		thr->last_gen = sg.gen;
+		thr->last_att_src = att_src;
+		thr->last_att_slv = att_slv;
+	}
 
 	if (verified) {
 		/*
@@ -1738,6 +1777,7 @@ hammer2_primary_sync_thread(void *arg)
 	 * a target snapshot it left on media is found by name.
 	 */
 	thr->snap_cut = 0;
+	thr->last_gen = 0;		/* XXX Linux: lever 2, item 4 */
 	bzero(&thr->last_blockset, sizeof(thr->last_blockset));
 	bzero(&thr->last_meta, sizeof(thr->last_meta));
 	thr->tgt_valid = 0;
