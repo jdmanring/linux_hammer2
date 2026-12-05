@@ -30728,3 +30728,159 @@ gate failing.
 - `xfstests.sh` judges from the ring, so the quick group with the
   assertions built in takes two runs. Read from a stream of `/dev/kmsg`,
   as five harnesses read theirs, it would take one.
+
+## A hole seek steps over an indirect block whose count says full, 2026-12-05
+
+`SEEK_HOLE` across dense data was the walk's one slow answer:
+`hammer2_xop_seek_walk()` entered every indirect block at or past the
+cursor to learn that none held a hole, 2,048 leaf blocks under 16 GiB,
+14 to 16 ms warm and 20 ms cold ("SEEK_DATA, SEEK_HOLE and FIEMAP walk
+the blockref arrays"). A blockref carries `leaf_count`, the number of
+leaves beneath it, which `hammer2_base_insert()` and
+`hammer2_base_delete()` keep and nothing in DragonFly, the three ports
+or this one read. `f0ce60ca` reads it: a hole seek with one voting
+element steps over an indirect block whose count equals its range in
+64 KiB blocks, without reading the block.
+
+### Whether the count can be believed
+
+On flushed media, in every case read. The reading of 2026-11-09
+("Whether a blockref's leaf_count is exact on media") found no indirect
+block claiming full over a hole on the kept fixture images, none of
+which had been punched or truncated. `leaf-cases.sh 6aa292be` (`p7-notes/n10-7/`, expectations
+in its header, reading in `leaf-reading-6aa292be.md`) then wrote ten
+cases on one volume and read each after its flush: two files written
+dense, a punch of one block, two wider punches, the block written
+again, an overwrite in place, a truncate down and one up with a write
+past the old end, a snapshot with a punch after it, a truncate of the
+file whose count had saturated, and a delete. "Says full
+with a hole" is 0 in all ten and "says short and is full" 0 in all ten,
+over 866 to 1,732 indirect blocks a case. The one mismatch is the
+saturated count, 65535 over 8,192 leaves after the truncate: a count at
+`HAMMER2_BLOCKREF_LEAF_MAX` never comes down, so the skip refuses any
+range of 4 GiB or more (`keybits` above 31).
+
+In memory the count runs late in one direction that matters. A block
+deleted leaves its own parent's count at once, in the delete helper,
+and no ancestor's until the flush rewrites the parent's blockref in it;
+and the flush clears an ancestor's flags before it descends and lets
+the ancestor's lock go while a child is flushed. So an ancestor can read
+clean while its count is still full over a hole. `hammer2_seek_leaf_full()`
+believes the count only on a chain with none of `HAMMER2_CHAIN_FLUSH_MASK`
+set and no child in memory: a chain that is dirty or waiting on the
+flush is not scrapped at its last drop, and neither is a chain with a
+child, so every chain above a pending change is in memory with a child.
+A block created is counted only when the flush inserts it, which leaves
+the count low and costs a descent.
+
+Several voters keep the full walk, since they compare the blocks this
+would step over, and FIEMAP keeps it, needing every extent. The scan is
+now called with `HAMMER2_LOOKUP_NODATA`, so an indirect block is unread
+when the walk decides, and one the walk enters is read by a second
+lock. The walk is this port's own; no carried line moves.
+
+### The batch
+
+`step6.sh f9f7af91 d3d7069c` (`step6.log`, one
+`step6-<arm>-f9f7af91.out` and `.klog` an arm, expectations in its
+header), 2026-12-05. `f9f7af91` is the series' third commit and differs
+from the first two in documents alone.
+
+The race mode of `seek-matrix.sh` carries the new checks. Its layout
+file is dumped after a remount with the skip and with the debug
+parameter `seek_leaf` at 0; a dense 1 GiB file is asked `SEEK_HOLE` at
+0 clean, after one block is punched at 20 MiB and not flushed, and
+after the flush. `seek_leaf=2` believes the count on a dirty tree. The
+control is the tip with one line changed so that every mode does
+(`step6-ctl-f9f7af91.diff`).
+
+| check | tip, debug | tip, KASAN | control, debug |
+|---|---|---|---|
+| blocks stepped over in the dump, and with `seek_leaf=0` | 9,216 and 0 | 9,216 and 0 | 9,216 and 0 |
+| the two dumps against each other and against the forced scan's | equal, equal | equal, equal | equal, equal |
+| the clean file | its size, after 1 block stepped over | the same | the same |
+| the unflushed punch, `seek_leaf=2` | 1073741824, the file's end, wrong | the same | the same |
+| the unflushed punch, the module's rule | 20971520, the hole | 20971520 | 1073741824 |
+| after the flush | 20971520, after 2 blocks stepped over | the same | the same |
+| exit | 0 | 0 | 1, on the punch's check alone |
+
+The other arms, each as the header expected, with no kernel report in
+any ring:
+
+| harness | debug | KASAN |
+|---|---|---|
+| `seek-matrix.sh`, its three cases | exit 0, 31 checks | not run |
+| `seek-matrix.sh`, `H2_SEEK_WINDOW=1` | exit 0 | not run |
+| `cluster-quorum.sh`, `H2_QUORUM_SEEKVOTE=1` | exit 0, 64 checks | exit 0, 64 checks |
+| `xfstests.sh -g seek` | 8 of 8, failed none | 8 of 8, failed none |
+| `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+| `test-fixtures.sh` | exit 0 | exit 0 |
+| `cluster-sync.sh` | exit 0, 61 checks | not run |
+
+Two voters step over nothing, so what the quorum arm runs is the scan
+without data and the second lock.
+
+### The rate
+
+`h2release-7.3tls`, a 16 GiB dense file, the base module (`d3d7069c`
+built plain, sha256 `9d96478c5eddcc5f`) and the tip's (`450e646537f95a2b`)
+under one script and probe. Five repeats of twenty seeks, ten of each
+whence for the dense kind; the figure is the median of the repeats'
+medians, with their range:
+
+| seek | base | tip |
+|---|---|---|
+| `SEEK_HOLE` across the dense file | 14.02 ms (13.95 to 14.13) | 7.70 us (7.68 to 7.83) |
+| `SEEK_DATA` on the dense file | 8.09 us (7.64 to 8.20) | 7.13 us (7.11 to 7.24) |
+| `SEEK_DATA` in the file's last sixteenth | 7.18 us (7.10 to 7.50) | 7.73 us (7.61 to 7.78) |
+| sparse | 1.44 us | 1.45 us |
+| dirty | 3.32 us (3.31 to 4.65) | 3.55 us (3.34 to 4.91) |
+| `SEEK_DATA` from inside a 16 GiB hole | 1.44 us | 1.46 us |
+| `SEEK_HOLE` at 0, both caches dropped, five seeks | 19.74 ms, 66,432 sectors each | 0.195 ms (0.173 to 2.91), 128 sectors each |
+
+The base's dense figure is inside the band the header set from the
+record's 16.46 ms. The deep seek is slower at the tip in every repeat
+and the dense `SEEK_DATA` faster in every repeat; a walk that enters a
+block now locks it twice and a scan that returns a data chain no longer
+resolves it, which are candidates and were not measured apart.
+
+A 64 KiB write beside a `SEEK_HOLE` loop, tip only: medians 15.6, 15.9
+and 18.6 us over three repeats of fifty writes, worst 2.0 to 4.4 ms,
+2,904 to 3,216 seeks begun while the writes ran. The record's figure for
+the walk before this is 31.9 to 35.1 ms at `f09e415`; the base was not
+run again here.
+
+QEMU cores 0 before and after; the guests end on `h2debug-7.3tls` and
+off. W=1 with `HAMMER2_LOCKDEBUG` is at 0 warning lines on the four
+trees, with and without `HAMMER2_INVARIANTS`; the analyzer is at 16
+candidates and smatch at 59 rows, both the sets of `bed8dd3d` row for
+row, and the compile database holds 24 entries
+(`host-instruments-f9f7af91.out`). Checkpatch is unchanged at 1,707, and
+no `XXX` line was added. The walk's frame is 208 bytes, 392 under KASAN,
+by its prologue. The sixteen host gates exit 0 at the commit that added
+this entry (`host-<gate>-<that commit>.out`).
+
+### The review
+
+Before the batch, two dispatches on one brief
+(`review-step6-dispositions.md`), both a sign-off with no finding. The
+first quoted no line and was set aside. The second held at its lines on
+one thing, that the two block-table functions are the count's only
+writers, eight statements; its table of flag clears had three of
+thirteen sites and neither of the two the argument turns on. The
+orderings are the author's reading, at the lines, in that file.
+
+### Left open
+
+- The child-in-memory test has no run that fails without it. The
+  control removes it together with the flag test, and the punched file
+  is refused by either. The state it is for, an ancestor the flush has
+  cleared and not yet returned to, would need a hold in the carried
+  flush to drive.
+- A dense file is crossed in the blocks above its leaves' parents, 1 GiB
+  each, since the level above those is 128 GiB wide and its count
+  saturates: sixteen tests at 16 GiB, one a gigabyte beyond.
+- Media another implementation wrote after a punch or truncate of its
+  own has not been read for its counts; the fixture reading covered
+  flushed images with neither.
+- Several voters and FIEMAP take the full walk, at the cost on record.

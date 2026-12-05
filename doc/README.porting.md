@@ -1903,6 +1903,22 @@ it stops on a fatal signal between chunks, as the walk does at each
 indirect block it enters. The verification record has the readings on
 both sides.
 
+A hole seek with one voting element does not enter an indirect block
+whose blockref says every slot beneath it holds a block. The count is
+`leaf_count`, which the carried block-table functions keep and nothing
+else reads, and the walk believes it only on a chain that carries no
+flush flag and has no child in memory: a deleted block leaves its own
+parent's count at once and an ancestor's only when the flush rewrites
+the parent's blockref, and the flush clears an ancestor's flags before
+it descends. A count saturated at 65535 never comes down, so a range of
+4 GiB or more is always entered, and a dense file is crossed a gigabyte
+a test. Several voters compare the blocks this would step over and
+FIEMAP needs every extent, so both keep the full walk. The scan is
+asked for no data, which leaves an indirect block unread until the walk
+has decided, and the walk reads one it enters with a second lock. The
+debug parameter `seek_leaf` turns the skip off or, at 2, believes the
+count on a dirty tree, which is the control `seek-matrix.sh` runs.
+
 The walk is recursive and the media bounds nothing: an indirect block
 whose array names itself passes its check. The walk refuses a blockref
 with EIO past sixteen levels, bulkfree's bound for its own recursion
