@@ -1130,16 +1130,23 @@ A host booted with `panic_on_warn` stops at this warning, where
 DragonFly's assertion stops any host, so what can reach it matters. A
 refused mount and a pass resumed after a power cut do not: `fuzz-mount.sh`
 and `cluster-sync.sh` under `H2_CRASH=1` ran without it. Three shapes on
-record have left a count and are not closed. The unmount's scrap of
+record have left a count, and two are not closed. The unmount's scrap of
 unflushed chains, intermittent in one shape of a stopped pass, left 29
 chains in each of 18 `cluster-dmsg.sh` logs of 2026-10-20 to 2026-10-25,
 and three logs of 2026-11-03 show one inode left with no scrap before
 it, cause unread. No kept log since then holds either, outside the
 controls built to leave a count, and `cluster-dmsg.sh` fails on one
-now. The third is one modified chain counted at an unmount with no
-chain left, in two of three `storm.sh` runs of three cycles on
-2026-12-04, cause unread; a run of one cycle, which is all any batch
-had run since the warning was added, has not shown it.
+now. The third was the count's own: one modified chain counted at an
+unmount with no chain left, in `storm.sh` runs of more than one cycle.
+The volume chain's `MODIFIED` flag has two setters under two locks, a
+flush's `hammer2_chain_modify()` under the chain's and the allocator's
+`hammer2_voldata_modify()` under the volume data's, and each tested the
+flag, counted, then set it, as upstream's do, so two that read it clear
+together counted the one chain twice. `hammer2_chain_setmodified()` now
+counts, sets the flag by compare-and-set, and gives the count back
+where another setter's set came first, and both setters call it. A run
+of one cycle, which is all any batch had run since the warning was
+added, had not shown it.
 
 **`uma_zcreate(9)` cannot fail and `kmem_cache_create()` can.** Upstream
 asserts the zone pointer is non-NULL. `kmem_cache_create()` returns NULL

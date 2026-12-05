@@ -711,3 +711,56 @@ not run: its `fsync` runs no sync after the flush, so the window there
 is the same or wider, which is read from code. `bugs.dragonflybsd.org`
 was not searched, for the proof-of-work reason above, so the defect is
 not claimed unreported.
+
+## hammer2_chain-modified-count-one-step
+
+`dragonfly-hammer2_chain-modified-count-one-step.patch` and
+`ports-hammer2_chain-modified-count-one-step.patch`.
+
+`HAMMER2_CHAIN_MODIFIED` has two setters, `hammer2_chain_modify()` and
+`hammer2_voldata_modify()`, and each tests the flag, raises the count of
+modified chains, then sets the flag. A chain's exclusive lock makes that
+one step for every chain but the volume chain. `hammer2_voldata_modify()`
+sets the volume chain's flag as well, and the allocator calls it under
+the volume data lock without the chain's, from `hammer2_bmap_alloc()` and
+`hammer2_freemap_adjust()`, while a flush modifies the volume chain under
+the chain's lock as it writes a child's blockref into it. Two setters
+that read the flag clear together count the chain twice and the flush
+that clears the flag takes one off, so each collision leaves the count
+one higher until the module is unloaded. The patches add
+`hammer2_chain_setmodified()`, which counts, sets the flag by
+compare-and-set and gives the count back where another setter's set
+came first, and both setters call it;
+the one that loses takes the branch it already takes for a chain found
+modified. The verification record ("Two setters counted the volume
+chain's modified flag twice") has the control and the fix's readings.
+
+What the count is read by differs. DragonFly exports
+`hammer2_count_modified_chains` as `vfs.hammer2.count_modified_chains`
+and reads it nowhere else in the five files fetched, so there the defect
+is a statistic that drifts upward. The three ports print "modified chain
+left" and assert on the count in `hammer2_assert_clean()`, which each
+calls from its unmount once `hammer2_mntlist` is empty.
+
+Still present at head on 2026-12-04, read through the forge API, the
+responses and the fetched files kept in the port's working notes outside
+this repository
+(`linux_hammer2-data/p7-notes/crash-instrument/inc19/upstream-fetch-20261204.out`
+and `inc19/upstream/`): DragonFly `41b8eec702f4` tests, counts and sets
+at `sys/vfs/hammer2/hammer2_chain.c:1484-1489` and
+`hammer2_vfsops.c:3067-3069`, and its allocator takes the volume data
+lock alone at `hammer2_freemap.c:816-817` and `:1234-1235`. Kusumi's
+FreeBSD, NetBSD and OpenBSD heads (`3df307f7db9d`, `64095c3947f2`,
+`a3747df96660`) do the same at `src/sys/fs/hammer2/hammer2_chain.c`
+`:1261-1264` (NetBSD `:1280-1283`), at `hammer2_vfsops.c:2176-2178`,
+`:2377-2379` and `:2194-2196`, and at `hammer2_freemap.c:666-667` and
+`:958-959` in all three. The DragonFly patch was generated from its
+head's files and the ports patch from FreeBSD's, each by editing a copy
+and taking the difference (`inc19/upstream-mkpatch.py`); the ports patch
+applies to the NetBSD and OpenBSD heads with `patch -p1` at offsets
+(`inc19/upstream-mkpatch-20261204.out`). Neither has been compiled on a
+BSD. The collision was not reproduced on DragonFly or a port: it is read
+from code there, and reproduced on this port, whose two sites were
+upstream's test, count and set until this fix. `bugs.dragonflybsd.org`
+was not searched, for the proof-of-work reason above, so the defect is
+not claimed unreported.
