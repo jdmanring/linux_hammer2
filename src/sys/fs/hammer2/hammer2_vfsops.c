@@ -545,6 +545,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 
 	if (pmp == NULL) {
 		pmp = hmalloc(sizeof(*pmp), M_HAMMER2, M_WAITOK | M_ZERO);
+		hammer2_dbg_pmp_born(pmp);	/* Linux */
 		pmp->force_local = force_local;
 		hammer2_trans_manage_init(pmp);
 		hammer2_spin_init(&pmp->blockset_spin, "h2mp_bset");
@@ -844,6 +845,20 @@ __hammer2_dbg_pmp_dead(const void *pmp)
 		if (hammer2_dead_pmp[i] == pmp)
 			return (1);
 	return (0);
+}
+
+/*
+ * An address the allocator hands out again is a live PFS, and left in
+ * the ring every chain of the new PFS read as carrying a freed one.
+ */
+void
+__hammer2_dbg_pmp_born(const void *pmp)
+{
+	int i;
+
+	for (i = 0; i < HAMMER2_DEAD_PMPS; i++)
+		if (hammer2_dead_pmp[i] == pmp)
+			hammer2_dead_pmp[i] = NULL;
 }
 #endif
 
