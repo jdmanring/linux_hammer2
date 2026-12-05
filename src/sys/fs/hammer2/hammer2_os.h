@@ -234,7 +234,8 @@ hammer2_lk_destroy(hammer2_lk_t *p __always_unused)
 
 #ifdef HAMMER2_INVARIANTS
 #define hammer2_lk_assert_ex(p)		BUG_ON(!rwsem_is_locked(p))
-#define hammer2_lk_assert_unlocked(p)	BUG_ON(rwsem_is_locked(p))
+/* Linux: about the caller, see hammer2_mtx_assert_unlocked() */
+#define hammer2_lk_assert_unlocked(p)	lockdep_assert_not_held(p)
 #else
 #define hammer2_lk_assert_ex(p)		do {} while (0)
 #define hammer2_lk_assert_unlocked(p)	do {} while (0)
@@ -953,10 +954,17 @@ hammer2_mtx_sleep(hammer2_lkc_t *c, hammer2_mtx_t *p,
 
 #define hammer2_mtx_wakeup(c)	hammer2_lkc_wakeup(c)
 
+/*
+ * Linux: the unlocked assertion is about the caller, as FreeBSD's
+ * sx_assert(SA_UNLOCKED) is, which without WITNESS fails only when
+ * curthread is the exclusive holder.  A dio's lock is shared by every
+ * chain in its buffer, so "locked by nobody" is false whenever two
+ * writers record a dedup in one dio.
+ */
 #ifdef HAMMER2_INVARIANTS
 #define hammer2_mtx_assert_ex(p)	BUG_ON(!hammer2_mtx_owned(p))
 #define hammer2_mtx_assert_locked(p)	BUG_ON(!hammer2_mtx_islocked(p))
-#define hammer2_mtx_assert_unlocked(p)	BUG_ON(hammer2_mtx_islocked(p))
+#define hammer2_mtx_assert_unlocked(p)	BUG_ON(hammer2_mtx_owned(p))
 #define hammer2_mtx_assert_sh(p)					\
 	BUG_ON((atomic_read(&(p)->lock) & ~HAMMER2_MTX_EXCLUSIVE) == 0 ||	\
 	    (atomic_read(&(p)->lock) & HAMMER2_MTX_EXCLUSIVE))
@@ -1085,7 +1093,7 @@ hammer2_spin_destroy(hammer2_spin_t *p __always_unused)
 
 #ifdef HAMMER2_INVARIANTS
 #define hammer2_spin_assert_locked(p)	BUG_ON(!rwsem_is_locked(&(p)->lock))
-#define hammer2_spin_assert_unlocked(p)	BUG_ON(rwsem_is_locked(&(p)->lock))
+#define hammer2_spin_assert_unlocked(p)	lockdep_assert_not_held(&(p)->lock)
 #define hammer2_spin_assert_ex(p)	hammer2_spin_assert_locked(p)
 #define hammer2_spin_assert_sh(p)	hammer2_spin_assert_locked(p)
 #else
