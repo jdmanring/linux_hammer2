@@ -1661,6 +1661,9 @@ if [ "$H2_VETO_HOOK" != 0 ]; then
 			print "veto-hook-next " (nx == "" ? "none" : nx)
 			print "veto-hook-held " held + 0
 		}'
+	# What the phase wrote goes, so the run's counts of the master's
+	# files read as without it.
+	rm -f /mnt/h2c/vh0 /mnt/h2c/vh1 /mnt/h2c/hook/w0; rmdir /mnt/h2c/hook; sync
 fi
 
 # 4. Interrupt a synchronization pass and resume it. A stop is read at the
