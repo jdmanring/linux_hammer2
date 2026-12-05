@@ -1,6 +1,6 @@
 /* Mixed load on a HAMMER2 volume: mapped writers, write-then-fsync
  * writers, fdatasync batchers and readers, all on one set of files at
- * once, for a fixed time.
+ * once, for a fixed time or a fixed number of cell writes.
  *
  * Every other exerciser here asks one question on a quiet volume.  This
  * one is the load P2 names, mixed reads and writes with mmap and fsync
@@ -35,9 +35,17 @@
  * A crc that cannot fail is the other: --selftest corrupts a cell and a
  * header and requires both refused.
  *
- *   hammer2-storm <dir> <seconds> [files]
+ *   hammer2-storm <dir> <seconds> [files [writes]]
  *   hammer2-storm --verify <dir> [files]
  *   hammer2-storm --selftest
+ *
+ * A run ends at <seconds>, or sooner once its writers have written
+ * <writes> cells between them, where that is given and not 0.  A cell
+ * write costs a HAMMER2 volume a block whatever rate the load runs at,
+ * so the driver bounds what a run allocates by the count: a length in
+ * seconds sized from a rate sampled on a loaded host has filled the
+ * volume.  --selftest runs with a count and a long clock and requires
+ * the count to have ended it.
  *
  * The run writes the last sequence of every cell to <dir>/storm.seq after
  * an fsync of each file, and --verify checks the files against it, which
@@ -45,7 +53,7 @@
  *
  * Output, prefixed so the driver does no quoting:
  *   storm-ok <what>, storm-fail <what>, storm-ops <role> <n>,
- *   storm-checks <n>, storm-failures <n>
+ *   storm-writes <n>, storm-checks <n>, storm-failures <n>
  */
 #define _GNU_SOURCE
 #include <sys/mman.h>
@@ -83,6 +91,7 @@ struct shared {
 	uint64_t next[MAXF][CELLS];	/* last sequence written */
 	uint32_t lock[MAXF][CELLS];
 	long ops[NROLES];
+	long writes;			/* cells written, all writers */
 	long fails;
 	char first[256];
 };
@@ -90,6 +99,20 @@ struct shared {
 static struct shared *sh;
 static char dir[4096];
 static int nfiles = 4;
+static long wbudget;			/* cell writes that end a run, 0 none */
+
+static int
+spent(void)
+{
+	return (wbudget &&
+	    __atomic_load_n(&sh->writes, __ATOMIC_RELAXED) >= wbudget);
+}
+
+static void
+wrote(long n)
+{
+	__atomic_fetch_add(&sh->writes, n, __ATOMIC_RELAXED);
+}
 
 static uint32_t
 crc32(const unsigned char *p, size_t n)
@@ -234,7 +257,7 @@ worker(int role, int id, time_t end)
 	long ops = 0;
 
 	memset(seen, 0, sizeof(seen));
-	while (time(NULL) < end) {
+	while (time(NULL) < end && !spent()) {
 		int f = rnd(&s) % nfiles, c = rnd(&s) % CELLS, fd, k;
 		uint64_t q;
 
@@ -258,6 +281,7 @@ worker(int role, int id, time_t end)
 			fill(b, f, c, id, q);
 			memcpy(m + (size_t)c * CELL, b, CELL);
 			unlock(f, c);
+			wrote(1);
 			if ((rnd(&s) & 1) &&
 			    msync(m, (size_t)CELLS * CELL, MS_SYNC))
 				fail("msync failed", f, c);
@@ -270,6 +294,7 @@ worker(int role, int id, time_t end)
 			fill(b, f, c, id, q);
 			k = pwrite(fd, b, CELL, (off_t)c * CELL) != CELL;
 			unlock(f, c);
+			wrote(1);
 			if (k)
 				fail("pwrite failed", f, c);
 			else if (fsync(fd))
@@ -289,6 +314,7 @@ worker(int role, int id, time_t end)
 				if (bad)
 					fail("pwrite failed", f, cc);
 			}
+			wrote(8);
 			if (fdatasync(fd))
 				fail("fdatasync failed", f, c);
 			break;
@@ -382,7 +408,43 @@ selftest(void)
 			bad++, printf("storm-fail selftest: a dead holder's lock did not end the waiter\n");
 		munmap(sh, sizeof(*sh));
 	}
-	printf("storm-%s selftest: 6 cases, %d failed\n", bad ? "fail" : "ok", bad);
+	/*
+	 * A count of writes must end a run its clock would not: 200000
+	 * writes against 60 s, on files of this run's own under TMPDIR.
+	 * The writers stop within one operation of the count, eight cells
+	 * for a batcher.
+	 */
+	{
+		const char *t = getenv("TMPDIR");
+		char d[2048], exe[2048], cmd[4400], line[256];
+		ssize_t k = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+		time_t t0 = time(NULL);
+		long n = -1, want = 200000;
+		int st = -1;
+		FILE *p;
+
+		snprintf(d, sizeof(d), "%s/h2storm-selftest.XXXXXX",
+		    t && *t ? t : "/tmp");
+		if (k <= 0 || mkdtemp(d) == NULL)
+			return (2);
+		exe[k] = 0;
+		snprintf(cmd, sizeof(cmd), "'%s' '%s' 60 2 %ld", exe, d, want);
+		fflush(stdout);
+		if ((p = popen(cmd, "r")) != NULL) {
+			while (fgets(line, sizeof(line), p))
+				sscanf(line, "storm-writes %ld", &n);
+			st = pclose(p);
+		}
+		snprintf(cmd, sizeof(cmd), "rm -rf '%s'", d);
+		if (system(cmd) != 0)
+			printf("storm-fail selftest: %s was not removed\n", d);
+		if (st != 0 || n < want || n > want + 64 ||
+		    time(NULL) - t0 >= 30)
+			bad++, printf("storm-fail selftest: a count of writes "
+			    "did not end the run (status %d, %ld writes, "
+			    "%ld s)\n", st, n, (long)(time(NULL) - t0));
+	}
+	printf("storm-%s selftest: 7 cases, %d failed\n", bad ? "fail" : "ok", bad);
 	return (bad != 0);
 }
 
@@ -423,13 +485,16 @@ main(int argc, char **argv)
 		goto verify;
 	}
 	if (argc < 3) {
-		fprintf(stderr, "usage: %s <dir> <seconds> [files]\n", argv[0]);
+		fprintf(stderr, "usage: %s <dir> <seconds> [files [writes]]\n",
+		    argv[0]);
 		return (2);
 	}
 	snprintf(dir, sizeof(dir), "%s", argv[1]);
 	if (argc > 3)
 		nfiles = atoi(argv[3]);
 	if (nfiles < 1 || nfiles > MAXF)
+		return (2);
+	if (argc > 4 && (wbudget = atol(argv[4])) < 0)
 		return (2);
 	sh = mmap(NULL, sizeof(*sh), PROT_READ | PROT_WRITE,
 	    MAP_SHARED | MAP_ANONYMOUS, -1, 0);
@@ -496,6 +561,7 @@ main(int argc, char **argv)
 		if (sh->ops[r] == 0)
 			errno = 0, fail("a role completed no operation", -1, -1);
 	}
+	printf("storm-writes %ld\n", sh->writes);
 
 	for (f = 0; f < nfiles; f++) {
 		int fd;
