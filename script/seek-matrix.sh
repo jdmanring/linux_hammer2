@@ -57,6 +57,17 @@
 #                   both dumps came from one reader. Then seek_depth_max=0
 #                   refuses the walk's first indirect block, and both
 #                   seeks and FIEMAP must fail EIO (seekprobe refuse).
+#                   Then the leaf skip, a hole seek stepping over an
+#                   indirect block whose leaf_count says full: the same
+#                   file dumped after a remount with the skip and with
+#                   seek_leaf=0, equal to each other and to the scan's,
+#                   seek_leaf_skipped moving on the first only. Then a
+#                   dense 1 GiB file, clean, answers its end after one
+#                   block stepped over; a block punched at 20 MiB and not
+#                   flushed is answered at the file's end by seek_leaf=2,
+#                   which believes the count on a dirty tree and is the
+#                   control, and at the hole by the module's own rule;
+#                   flushed, the hole again after two blocks stepped over.
 #                   Last, after the fsck, a second boot of the module: one
 #                   byte of a file's first indirect block, found by
 #                   `hammer2 show`, is flipped on the device, the volume
@@ -160,8 +171,10 @@ case "$WANT" in ''|inside|after) ;; *) echo "seek-matrix: COULD-NOT-RUN: H2_SEEK
 DMB=${H2_SEEK_DENSE_MB:-}
 case "$DMB" in ''|*[!0-9]*|0) [ -z "$DMB" ] || { echo "seek-matrix: COULD-NOT-RUN: H2_SEEK_DENSE_MB=$DMB is not a count of MiB" >&2; exit 2; } ;; esac
 [ -z "$DMB" ] || [ "$TIME$CONTEND$COLD" != 000 ] || { echo "seek-matrix: COULD-NOT-RUN: H2_SEEK_DENSE_MB needs H2_SEEK_TIME=1, H2_SEEK_CONTEND=1 or H2_SEEK_COLD=1" >&2; exit 2; }
-# The scratch volume holds the dense file twice over, and 1 GiB at least.
+# The scratch volume holds the dense file twice over, and 1 GiB at least;
+# the race mode's leaf file is 1 GiB itself.
 IMGMB=1024; [ -n "$DMB" ] && [ $((DMB * 2)) -gt $IMGMB ] && IMGMB=$((DMB * 2))
+[ "$RACE" = 1 ] && IMGMB=3072
 
 [ -x "$NEWFS" ] || { echo "seek-matrix: COULD-NOT-RUN: no newfs_hammer2 at $NEWFS" >&2; exit 2; }
 [ -x "$FSCK" ] || { echo "seek-matrix: COULD-NOT-RUN: no fsck_hammer2 at $FSCK" >&2; exit 2; }
@@ -270,7 +283,32 @@ d0=$(cat $D)
 echo 0 > $D
 /tmp/h2seekprobe refuse /mnt/sm/lay; echo "refuse depth exit $?"
 echo $d0 > $D
-rm -f /mnt/sm/lay /tmp/h2dump-walk /tmp/h2dump-scan
+L=/sys/module/hammer2/parameters/seek_leaf
+LS=/sys/module/hammer2/parameters/seek_leaf_skipped
+[ -e $L ] && [ -e $LS ] || { echo "SETUP knob failed: no seek_leaf or seek_leaf_skipped"; umount /mnt/sm; rmmod hammer2; exit 0; }
+remount() { umount /mnt/sm && mount -t hammer2 /dev/vdb@SM /mnt/sm || { echo "SETUP leaf remount failed"; rmmod hammer2; exit 0; }; }
+remount
+k0=$(cat $LS)
+/tmp/h2seekprobe dump /mnt/sm/lay > /tmp/h2dump-leaf; echo "dump leaf exit $?"
+k1=$(cat $LS)
+echo 0 > $L
+/tmp/h2seekprobe dump /mnt/sm/lay > /tmp/h2dump-noleaf; echo "dump noleaf exit $?"
+k2=$(cat $LS)
+echo 1 > $L
+echo "leaf dump skipped $((k1 - k0)) off $((k2 - k1)) differ $(cmp -s /tmp/h2dump-leaf /tmp/h2dump-noleaf && echo 0 || echo 1) scan $(cmp -s /tmp/h2dump-leaf /tmp/h2dump-scan && echo 0 || echo 1)"
+rm -f /mnt/sm/lay /tmp/h2dump-walk /tmp/h2dump-scan /tmp/h2dump-leaf /tmp/h2dump-noleaf
+/tmp/h2seekprobe cold /mnt/sm/full 1024 >/dev/null || echo "SETUP leaf file failed"
+remount
+k0=$(cat $LS)
+echo "leaf clean $(/tmp/h2seekprobe hole /mnt/sm/full) skipped $(( $(cat $LS) - k0 ))"
+echo 2 > $L
+echo "leaf trust $(/tmp/h2seekprobe punchhole /mnt/sm/full 20)"
+echo 1 > $L
+echo "leaf punched $(/tmp/h2seekprobe hole /mnt/sm/full)"
+sync -f /mnt/sm
+k0=$(cat $LS)
+echo "leaf synced $(/tmp/h2seekprobe hole /mnt/sm/full) skipped $(( $(cat $LS) - k0 ))"
+rm -f /mnt/sm/full
 head -c 4194304 /dev/urandom > /mnt/sm/ind && sync -f /mnt/sm && echo "ind inum $(stat -c %i /mnt/sm/ind)"
 '
 # The corrupt pass, after the fsck: OFF is the byte the host chose inside
@@ -479,6 +517,48 @@ SETUP cold reattach failed"
 		else
 			echo "  FAIL  seek_walked: ${wk:-no line} (walk dump, forced dump)"; fail=$((fail + 1))
 		fi
+		# The leaf skip.  The same file after a remount, so nothing of it
+		# is in memory: the dump with the skip must step over blocks, the
+		# dump with seek_leaf=0 must step over none, and both must equal
+		# each other and the forced scan's.
+		for w in leaf noleaf; do
+			printf '%s\n' "$out" | command grep -q "^dump $w exit 0$" || {
+				echo "  FAIL  the $w dump did not exit 0"; fail=$((fail + 1)); }
+		done
+		ld=$(printf '%s\n' "$out" | sed -n 's/^leaf dump skipped \([0-9]*\) off \([0-9]*\) differ \([01]\) scan \([01]\)$/\1 \2 \3 \4/p')
+		set -- $ld
+		if [ $# -eq 4 ] && [ "$1" -gt 0 ] && [ "$2" -eq 0 ] && [ "$3" -eq 0 ] && [ "$4" -eq 0 ]; then
+			echo "  ok    the leaf skip stepped over $1 block(s) in one dump and none with seek_leaf=0, and both dumps equal the scan's"
+		else
+			echo "  FAIL  leaf dumps: ${ld:-no line} (skipped, skipped with it off, differ, differ from the scan)"; fail=$((fail + 1))
+		fi
+		# A dense 1 GiB file, clean: one block of 16384 leaves stands
+		# above the 128 that hold them, and the seek steps over that one.
+		# More than one means no such block, and the control below then
+		# cannot fail, so it is a premise and a failure.
+		G=1073741824; P=20971520
+		lc=$(printf '%s\n' "$out" | sed -n 's/^leaf clean seekm-hole \([0-9-]*\) size \([0-9]*\) skipped \([0-9]*\)$/\1 \2 \3/p')
+		if [ "$lc" = "$G $G 1" ]; then
+			echo "  ok    a clean dense file answers its end after stepping over 1 block"
+		else
+			echo "  FAIL  leaf clean: ${lc:-no line}, want $G $G 1 (answer, size, blocks stepped over)"; fail=$((fail + 1))
+		fi
+		# The control: a block punched at 20 MiB and not flushed leaves
+		# that upper block's count at full.  seek_leaf=2 believes it and
+		# answers the file's end; the module's own rule answers the hole.
+		lt=$(printf '%s\n' "$out" | sed -n 's/^leaf trust seekm-hole \([0-9-]*\) size [0-9]*$/\1/p')
+		lp=$(printf '%s\n' "$out" | sed -n 's/^leaf punched seekm-hole \([0-9-]*\) size [0-9]*$/\1/p')
+		if [ "$lt" = "$G" ] && [ "$lp" = "$P" ]; then
+			echo "  ok    an unflushed punch: the count alone answers $lt, the rule answers the hole at $lp"
+		else
+			echo "  FAIL  unflushed punch: trusting the count answered ${lt:-nothing} (want $G, or the control cannot fail), the rule ${lp:-nothing} (want $P)"; fail=$((fail + 1))
+		fi
+		ls=$(printf '%s\n' "$out" | sed -n 's/^leaf synced seekm-hole \([0-9-]*\) size [0-9]* skipped \([0-9]*\)$/\1 \2/p')
+		if [ "$ls" = "$P 2" ]; then
+			echo "  ok    once flushed the seek answers the hole after stepping over the 2 full blocks before it"
+		else
+			echo "  FAIL  leaf synced: ${ls:-no line}, want $P 2 (answer, blocks stepped over)"; fail=$((fail + 1))
+		fi
 		for want in "^refuse depth exit 0$" "^refuse corrupt exit 0$" \
 		    "^corrupt read exit [1-9][0-9]* eio [1-9]" "^corrupt umount exit 0$" \
 		    "^corrupt rmmod exit 0$" "^corrupt log: bug 0 oops 0 warn 0 kasan 0 ubsan 0$" "^corrupt debug_locks [1n]"; do
@@ -510,8 +590,9 @@ SETUP cold reattach failed"
 		mm=$(printf '%s\n' "$m" | sort -n | awk '{a[NR]=$1} END {print a[int((NR+1)/2)]}')
 		echo "  cold SEEK_HOLE ns: $(printf '%s\n' "$m" | tr '\n' ' ')median ${mm:-none}"
 		# A file's leaf indirect blocks are 16 KiB of 128 blockrefs, 8 MiB
-		# of data each (hammer2_chain_create_indirect()), so the walk
-		# across a dense file reads a 512th of it, 32 MiB at 16 GiB. Each
+		# of data each (hammer2_chain_create_indirect()), a 512th of a
+		# dense file, 32 MiB at 16 GiB, which the walk read whole before
+		# the leaf skip. Each
 		# drop's resident count must be a number and at most an eighth of
 		# that in pages, or the seek after it read the host's memory; the
 		# count before the first drop, with 64 MiB of the image just read,
@@ -532,14 +613,17 @@ SETUP cold reattach failed"
 		else
 			echo "  FAIL  host residency: $hn count(s) for $REPEAT drop(s), $hbig above $hb pages"; fail=$((fail + 1))
 		fi
-		# The guest's own read: at least the walk's indirect blocks, a
-		# 512th of the file in 512-byte sectors, or the seek was warm.
-		sf=$(( ${DMB:-64} * 4 ))
+		# The guest's own read.  Before the leaf skip the walk read every
+		# leaf indirect block, a 512th of the file, and that was the
+		# bound; a dense file's are now stepped over, so what is left
+		# to require is one 16 KiB block, 32 sectors, or the seek was
+		# warm.  The leaf blocks' size is printed beside the reading.
+		sf=32
 		rs=$(printf '%s\n' "$out" | sed -n 's/^cold read-sectors //p')
-		echo "  cold sectors read by each seek: $(printf '%s\n' "$rs" | tr '\n' ' ')"
+		echo "  cold sectors read by each seek: $(printf '%s\n' "$rs" | tr '\n' ' ')(the file's leaf indirect blocks are $(( ${DMB:-64} * 4 )))"
 		rlow=$(printf '%s\n' "$rs" | awk -v f="$sf" '!($1 ~ /^[0-9]+$/) || $1 < f' | wc -l)
 		if [ "$(printf '%s\n' "$rs" | command grep -c .)" -eq "$REPEAT" ] && [ "$rlow" -eq 0 ]; then
-			echo "  ok    each cold seek read at least $sf sectors, the walk's indirect blocks"
+			echo "  ok    each cold seek read at least $sf sectors, one indirect block"
 		else
 			echo "  FAIL  cold reads: $rlow of the seeks read under $sf sectors or no count"; fail=$((fail + 1))
 		fi
