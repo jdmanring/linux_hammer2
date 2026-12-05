@@ -30419,7 +30419,10 @@ ring beside its log, since it printed counts of the reports in the ring
 and no text. `H2_STORM_PROBE` is gone. The exerciser's `--selftest`
 gains a case, 200,000 writes against a 60 s clock on `tmpfs`: it passes
 in 1.5 s, and with the count ignored it fails after 60 s at 7,850,100
-writes (`storm-selftest-mutant.out`).
+writes (`storm-selftest-mutant.out`, which states that run and holds
+no raw output of it; rerun at `15d12298` with the output kept, the
+selftest as committed passes its 7 cases in 2 s and the mutant fails
+after 60 s at 7,790,521 writes, `storm-selftest-mutant-15d12298.out`).
 
 `trial-storm.sh` (`trial-storm.log`, expectations in its header), debug
 build: three cycles end at 52,438, 52,428 and 52,431 writes with 3.34,
