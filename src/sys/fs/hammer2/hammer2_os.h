@@ -2018,11 +2018,14 @@ int __hammer2_dbg_held_chains(const char *);
 #if defined(HAMMER2_LOCKDEBUG)
 #define hammer2_dbg_pmp_dead(pmp)	__hammer2_dbg_pmp_dead(pmp)
 #define hammer2_dbg_pmp_died(pmp)	__hammer2_dbg_pmp_died(pmp)
+#define hammer2_dbg_pmp_born(pmp)	__hammer2_dbg_pmp_born(pmp)
 int __hammer2_dbg_pmp_dead(const void *);
 void __hammer2_dbg_pmp_died(const void *);
+void __hammer2_dbg_pmp_born(const void *);
 #else
 #define hammer2_dbg_pmp_dead(pmp)	((void)(pmp), 0)
 #define hammer2_dbg_pmp_died(pmp)	((void)(pmp))
+#define hammer2_dbg_pmp_born(pmp)	((void)(pmp))
 #endif
 
 /*
