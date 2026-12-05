@@ -412,7 +412,10 @@ selftest(void)
 	 * A count of writes must end a run its clock would not: 200000
 	 * writes against 60 s, on files of this run's own under TMPDIR.
 	 * The writers stop within one operation of the count, eight cells
-	 * for a batcher.
+	 * for a batcher, so the count printed says which of the two ended
+	 * the run and no time is judged: a run the clock ended has written
+	 * fewer cells, or with the count ignored millions more.  A TMPDIR
+	 * with a single quote in it fails the case at the shell.
 	 */
 	{
 		const char *t = getenv("TMPDIR");
@@ -438,8 +441,7 @@ selftest(void)
 		snprintf(cmd, sizeof(cmd), "rm -rf '%s'", d);
 		if (system(cmd) != 0)
 			printf("storm-fail selftest: %s was not removed\n", d);
-		if (st != 0 || n < want || n > want + 64 ||
-		    time(NULL) - t0 >= 30)
+		if (st != 0 || n < want || n > want + 64)
 			bad++, printf("storm-fail selftest: a count of writes "
 			    "did not end the run (status %d, %ld writes, "
 			    "%ld s)\n", st, n, (long)(time(NULL) - t0));
