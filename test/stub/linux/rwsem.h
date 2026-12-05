@@ -17,4 +17,5 @@ void down_read_nested(struct rw_semaphore *sem, int subclass);
 int down_read_trylock(struct rw_semaphore *sem);
 void downgrade_write(struct rw_semaphore *sem);
 int rwsem_is_locked(struct rw_semaphore *sem);
+void rwsem_assert_held_write(const struct rw_semaphore *sem);
 #endif
