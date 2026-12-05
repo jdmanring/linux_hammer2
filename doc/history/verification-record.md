@@ -30464,6 +30464,16 @@ the two helpers differ by the PFS's count, which DragonFly has at both
 sites and the ports do not, and `patch -p1` is from each repository's
 root.
 
+Round 3 (`review-inc19-round3-brief.md`, the code at `af9f6882` and this
+entry) returned SIGN-OFF with no finding
+(`review-inc19-round3-dispositions.md`). On the code it worked two
+callers through the helper to one flag, one count and one increment of
+the PFS's count, and read a transient count as high and never low. On
+this entry it showed no recount from the raw files the brief named, so
+its SIGN-OFF there is thin: the entry's numbers rest on the author's
+recount from those files, which is not an independent reading. Three
+rounds is the limit and no fourth was dispatched.
+
 ### The batch
 
 `fix3.sh c7d6d702` (expectations in its header; `fix3.log`, one
@@ -30520,7 +30530,8 @@ the analyzer at 16 candidates and smatch at 59 rows, both the sets of
 `6ae64143` row for row, and the compile database holds 24 entries
 (`host-instruments-c7d6d702.out`). Checkpatch moved 1,704 to 1,707: the
 helper's prototype and two of its three returns, the one inside the
-loop not being counted by the checker.
+loop not being counted by the checker. The sixteen host gates exit 0 at
+`af9f6882`, the commit that added this entry (`host-<gate>-af9f6882.out`).
 
 ### Upstream
 
