@@ -62,6 +62,9 @@
  *                                             the module must refuse:
  *                                             both seeks at 0 and FIEMAP
  *                                             fail EIO, see refuse()
+ *     hammer2-seekprobe hole <path>           one SEEK_HOLE at 0, printed
+ *     hammer2-seekprobe punchhole <path> <MiB>  a block punched at MiB and
+ *                                             not synced, then the same
  *
  * The shape and bounds are hammer2-seek.c's, so the two answer to one
  * contract: one 64 KiB block of 'A', one of hole, one of 'A', and a
@@ -957,6 +960,31 @@ refuse(const char *path)
 	return (fails ? 1 : 0);
 }
 
+/*
+ * One SEEK_HOLE at 0, printed and not judged: the caller knows what the
+ * file holds.  Given a count of MiB, one block is punched there first and
+ * not synced, and the seek follows at once, so no flush falls between the
+ * punch and the question.
+ */
+static int
+hole(const char *path, long mib)
+{
+	struct stat st;
+	off_t got;
+	int fd;
+
+	if ((fd = open(path, mib >= 0 ? O_RDWR : O_RDONLY)) < 0 ||
+	    fstat(fd, &st) != 0)
+		return (2);
+	if (mib >= 0 && fallocate(fd, FALLOC_FL_PUNCH_HOLE |
+	    FALLOC_FL_KEEP_SIZE, mib << 20, BSIZE) != 0)
+		return (2);
+	got = lseek(fd, 0, SEEK_HOLE);
+	printf("seekm-hole %ld size %ld\n", (long)got, (long)st.st_size);
+	close(fd);
+	return (0);
+}
+
 static int
 dump(const char *path)
 {
@@ -1015,6 +1043,10 @@ main(int argc, char **argv)
 		return (dump(argv[2]));
 	if (argc == 3 && strcmp(argv[1], "refuse") == 0)
 		return (refuse(argv[2]));
+	if (argc == 3 && strcmp(argv[1], "hole") == 0)
+		return (hole(argv[2], -1));
+	if (argc == 4 && strcmp(argv[1], "punchhole") == 0)
+		return (hole(argv[2], strtol(argv[3], NULL, 10)));
 	if (argc == 3 && strcmp(argv[1], "cold") == 0)
 		return (cold(argv[2], 0));
 	if (argc == 4 && strcmp(argv[1], "cold") == 0 &&
@@ -1054,6 +1086,7 @@ main(int argc, char **argv)
 		return (timing(argv[2], argv[3], strtol(argv[4], NULL, 10)));
 	fprintf(stderr, "usage: %s make <path> [rand] | dedup <path> <n> | "
 	    "check|agree <path> <what> | race <path> | wbrace <path> data|hole|map [ms] | corrupt|refuse <path> | layout|dump <path> | "
+	    "hole <path> | punchhole <path> <MiB> | "
 	    "time <path> sparse|dense|dirty|hole|deep <n> [MiB] | cold <path> [MiB] | contend|contendgap <path> <n> [MiB] | contendon|contendeio <path> <n> <MiB> | fill <path> <MiB>\n",
 	    argv[0]);
 	return (2);
