@@ -2688,6 +2688,7 @@ hammer2_remote_register(hammer2_dev_t *hmp, hammer2_dev_t *cdev,
 	pmp->pfs_types[j] = c->pfs_type;
 	pmp->pfs_names[j] = name;
 	pmp->pfs_hmps[j] = cdev;
+	pmp->pfs_attach[j] = atomic_fetchadd_64(&hammer2_attach_seq, 1) + 1;
 	iroot->cluster.nchains = j + 1;
 	hammer2_spin_unex(&iroot->cluster_spin);
 	c->chain = NULL;

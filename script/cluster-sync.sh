@@ -219,6 +219,9 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample 'f' '[ 1129.577815] syncsnap: detached clindex 1 rounds 2 acted 0'
 	sample 'f' '[   82.253859] syncsnap: end clindex 0'
 	sample 'f' '[   87.760589] syncsnap: idle clindex 0 master 0000000000000752 slave 0000000000000160'
+	# Built from the format: no kept run has printed either yet.
+	sample 'f|eligible' '[  120.100000] syncsnap: prune clindex 1 eligible veto 0000 gen 000000000000005d last 0000000000000049'
+	sample 'f|unpruned' '[  190.100000] syncsnap: prune clindex 1 unpruned veto 0030 gen 0000000000000061 last 000000000000005d'
 	sample 'f' '[   87.760594] syncsnap: idlestamp clindex 0 tid 0000000000000752'
 	sample 'f' '[  390.497355] syncsnap: kept absent 000000000001b7e0/1 tid 00000000000c4241 cut 0000000000000009 focus e47f9043743c8001'
 	sample 'f' '[  436.972415] destroy focus 0000000000000000/-1 local 0000000000020000/3 last 0000000000010000'
@@ -260,6 +263,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'syncsnap: snapshot .* blockset stale' 1
 	pat E 'syncsnap: snapshot [^ ]*\.h2sync-tgt blockset (equal|stale)' 2
 	pat g 'syncsnap: pass clindex' 1
+	pat g 'syncsnap: prune clindex' 2
+	pat g 'syncsnap: prune clindex .* eligible ' 1
 	pat g 'filekeys' 1
 	pat s '^filekeys' 1
 	pat g 'syncthr: update inode' 1
@@ -915,6 +920,8 @@ finish() {
 	echo "snap-idle $(klog 'syncsnap: idle clindex')"
 	echo "snap-idlestamp $(klog 'syncsnap: idlestamp')"
 	echo "snap-verified $(klog 'syncsnap: verified')"
+	echo "snap-prune $(klog 'syncsnap: prune clindex')"
+	echo "snap-prune-eligible $(klog 'syncsnap: prune clindex .* eligible ')"
 	echo "snap-unverified $(klog 'syncsnap: unverified')"
 	echo "snap-newer $(klog 'syncsnap: newer clindex')"
 	echo "snap-interrupted $(klog 'syncsnap: interrupted')"
@@ -2401,6 +2408,9 @@ fi
 # produce, so a thread that never took a snapshot fails here.
 if [ "$H2SNAP" = 1 ]; then
 	a=$(val snap-verified); p=$(val snap-passes); [ "${a:-0}" -ge 1 ] 2>/dev/null; check "a snapshot pass verified against its own snapshot" $? "${a:-none} verified of ${p:-none} snapshot pass(es), at most $(val snap-verify-rounds) round(s)"
+	# Lever 2's line, one a pass that took its source snapshot: what the
+	# cut read and whether the pass could have pruned.  Nothing prunes yet.
+	a=$(val snap-prune); [ "${a:-0}" -ge 1 ] 2>/dev/null; check "a snapshot pass printed what lever 2 read at its cut" $? "${a:-none} prune line(s), $(val snap-prune-eligible) eligible"
 	# A pass raced by a frontend write keeps the newer key and waits for the
 	# next snapshot; that is printed as `newer` and is not a pass that ran
 	# out of rounds. MEASURED 2026-10-18: 5 such passes in a run, every one
