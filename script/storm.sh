@@ -35,7 +35,7 @@ CYCLES=${H2_STORM_CYCLES:-1}
 #
 # The size is a count of cell writes, which the exerciser stops at.  The
 # cost of a write is a property of the format and the same at any rate,
-# 64.0 to 65.9 KB over three 16-cycle runs, where the rate of the load
+# 60.4 to 65.9 KB over 45 cycles of five runs, where the rate of the load
 # moved between 4 and 108 MB/s inside one afternoon on one host: a cycle
 # given the seconds a 5 s sample of the rate bought filled the volume in
 # two of those three runs.  H2_STORM_PEROP is the cost a write is charged
