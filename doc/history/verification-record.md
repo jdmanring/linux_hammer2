@@ -30570,3 +30570,161 @@ Not compiled on a BSD and not reproduced on one.
   left high by one collision would have refused every pruned pass until
   the module was unloaded, which is the safe direction and would have
   read as the lever never engaging.
+
+## The shim's lock assertions asked about every holder, 2026-12-05
+
+The carried core's assertions compile only under `HAMMER2_INVARIANTS`,
+and no batch on record had built with it (the last entry's "Left
+open"). `inv1.sh` runs the standing harnesses on a module built with it
+and with `HAMMER2_LOCKDEBUG` (`p7-notes/crash-instrument/inc20/`, the
+expectations in the script's header, written before each run). The
+first run, at `c9ad56d2`, was stopped by hand after its fourth arm
+(`inv1-c9ad56d2.log`):
+
+| arm at `c9ad56d2` | exit | reading |
+|---|---|---|
+| `test-fixtures.sh` | 0 | no assertion |
+| `test-enospc.sh` | 0 | void for this purpose: the gate cleans its tree and builds without the flag, which the batch reads from the object's command line and prints |
+| `storm.sh`, 4 cycles | 1 | `kernel BUG at hammer2_strategy.c:1404`, 8.0 s after the run's marker (`inv1-storm-debug-c9ad56d2.klog:1`, `:319`) |
+| `cluster-sync.sh` | 0 | 61 checks, 0 failed, no assertion |
+
+### The assertion
+
+The line is `hammer2_mtx_assert_unlocked(&dio->lock)` in
+`hammer2_dedup_record()`, reached from `hammer2_compress_and_write()`
+under `hammer2_writepages()` under `hammer2_vop_fsync()`. The shim
+defined it as `BUG_ON(hammer2_mtx_islocked(p))`: nobody holds the lock.
+A dio is one device buffer, and every chain whose block lies in it
+takes the dio's lock, so with two writers recording a dedup in one
+buffer the lock is held by the other and the assertion fires on a
+caller that holds nothing.
+
+The call is not DragonFly's, whose `hammer2` has no
+`hammer2_mtx_assert_unlocked()` (clone at `250a8b4928d6`); it is in the
+three ports (`hammer2_strategy.c:994` in FreeBSD's at `3df307f7db9d`,
+`:1004` in NetBSD's at `64095c3947f2`, `:1025` in OpenBSD's at
+`a3747df96660`). FreeBSD's port maps it to
+`sx_assert(SA_UNLOCKED)`, which without WITNESS fails only when
+`curthread` is the exclusive holder ("We can't reliably check to see if
+we hold a shared lock or not", `upstream/freebsd-kern_sx.c:1467-1479`,
+freebsd-src main as fetched that day, sha256 `2b94d16b31cb3c27`).
+NetBSD's and OpenBSD's ports define it as this shim did, on
+`rw_lock_held()` and `rrw_status()`; whether either reaches the line
+with two writers was not read.
+
+### The change
+
+The assertions are statements about the caller, and the shim now makes
+them as FreeBSD's port does (`c384abd8`, `0aac9f08`):
+
+| assertion | before | now | FreeBSD's `sx_assert()` without WITNESS |
+|---|---|---|---|
+| `hammer2_mtx_assert_unlocked()` | fails when anyone holds the lock | fails when the caller is the exclusive holder | `SA_UNLOCKED`: the same |
+| `hammer2_mtx_assert_locked()` | passes when anyone holds it | fails also when another task holds it exclusively | `SA_LOCKED`: the same; a shared hold passes whoever took it |
+| `hammer2_mtx_assert_ex()` | the owner is the caller | unchanged | `SA_XLOCKED`: the same |
+| `hammer2_mtx_assert_sh()` | shared holders and no exclusive one | unchanged | `SA_SLOCKED`: the same |
+| `hammer2_lk_assert_ex()` | `rwsem_is_locked()`, any mode | `rwsem_assert_held_write()`: the caller under lockdep, a writer without it | `SA_XLOCKED` |
+| `hammer2_lk_assert_unlocked()`, `hammer2_spin_assert_unlocked()` | `rwsem_is_locked()` false | `lockdep_assert_not_held()` | `SA_UNLOCKED` |
+
+The two rwsem forms report through `WARN`, not `BUG`; every harness
+counts both. The other three spin assertions have no caller and are as
+they were. The 28 call sites are 9 exclusive, 11 locked, 4 shared, 2
+unlocked and 2 on the rwsem; the 13 that `0aac9f08` tightened (the 11
+locked and the 2 on the rwsem) were read and each is under the caller's
+own hold (`inv1.sh`'s header).
+
+`test-shim.sh` failed its invariants-on compile from `c384abd8` on:
+`test/stub` declared neither kernel assertion. It was not run at those
+commits, and was found failing when it was (`bed8dd3d` declares both).
+
+### The dead-PFS probe
+
+The debug build's "holds freed pmp" line is in 21 of the 63 rings kept
+from step 5 and increment 19 (`perf-survey/step5/*.klog`,
+`inc19/*.klog`), 70 to 3,068 times in each: nineteen storm runs and both
+runs of the quick group (2,624 and 3,068). A PFS allocated at an address
+the ring of sixteen freed ones still held read as dead. `5b4e2d4e` clears the address when `hammer2_pfsalloc()` is
+handed it. The ring's two writers run under `hammer2_mntlk`
+(`hammer2_pfsalloc()`'s six callers and `hammer2_pfsfree()`'s two); its
+reader in `hammer2_flush_core()` takes no lock and reads one slot at a
+time.
+
+### The batch
+
+`inv1.sh 339c1ea2` (`inv1.log`, one `inv1-<arm>-339c1ea2.out` and
+`.klog` an arm), 2026-12-05, every arm built `HAMMER2_INVARIANTS=1
+HAMMER2_LOCKDEBUG=1` from one tree at that commit, the flag read from
+`hammer2_chain.o`'s command line after each build. `bed8dd3d`, the tip,
+differs from it in `test/stub` alone.
+
+| harness | debug | KASAN |
+|---|---|---|
+| `test-fixtures.sh` | exit 0 | exit 0 |
+| `test-enospc.sh` | exit 0, void for this purpose | exit 0, void for this purpose |
+| `storm.sh`, 4 cycles | exit 0, 0 failures, 0 assertions in a whole ring of 9,984 lines | exit 0, 0 failures, 0 assertions in a whole ring of 11,886 lines |
+| `cluster-sync.sh` | exit 0, 61 checks, 0 failed | exit 0, 61 checks, 0 failed |
+| `throughput.sh` | exit 0, `order_check` 0, `debug_locks` 1 | not run |
+| `xfstests.sh -g quick` | exit 2 in one run, could not read; in two runs exit 0 and exit 0, 61 and 61 of 316 and 315 executed, failed none, 0 assertions in two whole rings | not run |
+
+The storm arm on the debug kernel is the fix's reading against the first
+run's: the same harness, cycles and kernel, `kernel BUG at
+hammer2_strategy.c:1404` there and no report here. Neither storm ring
+holds a "holds freed pmp" line, and neither does either ring of the quick group, whose two rings kept before `5b4e2d4e` hold 2,624 and 3,068.
+
+Both `cluster-sync.sh` rings lost their start (87,206 and 91,885 lines
+kept); the harness reads its own stream of `/dev/kmsg` and counted 0
+kernel reports in each. Three harnesses shut their guest down before the
+batch could read a ring (`test-fixtures.sh` and `test-enospc.sh` on both
+kernels, `throughput.sh`); what stands for them is each harness's own
+count of kernel reports, 0 in each.
+
+The quick group in one run exited 2: 122 of 631 executed and none
+failed, and its ring had lost its start, 82,697 lines kept from 429 s
+after boot. With the assertions built in, `debug_hprintf()` prints, and
+the kept ring holds 2,139 unmounts, about 38 lines to each mount and
+unmount. A ring without its
+start cannot say that no assertion fired, so the arm was repeated as
+`inv1b.sh 339c1ea2` (`inv1b.log`): the same 631 names in the order
+`check` ran them, the first 316 and the last 315 (`quick-a.list`,
+`quick-b.list`), each run under its own marker. Both exit 0 with their
+rings whole, 48,289 and 41,108 lines, and no "kernel BUG at", warning or
+report in either.
+
+QEMU cores 0 before and after; the guests end on `h2debug-7.3tls` and
+off.
+
+W=1 with `HAMMER2_LOCKDEBUG` is at 0 warning lines on the four trees,
+and at 0 again with `HAMMER2_INVARIANTS` beside it; the analyzer is at
+16 candidates and smatch at 59 rows, both the sets of `c7d6d702` row for
+row, and the compile database holds 24 entries
+(`host-instruments-bed8dd3d.out`). Checkpatch is unchanged at 1,707. The
+sixteen host gates exit 0 at the commit that added this entry
+(`host-<gate>-<that commit>.out`).
+
+### The review
+
+Two rounds on `role:reviewer`, the second with the author's reading
+withheld (`review-inc20-dispositions.md`). The second held at its lines
+on the six macros' meanings against FreeBSD's `_sx_assert()`. Its
+call-site counts disagreed with its own lists and it placed the probe's
+call a hundred lines off, so the call sites and the ring's
+serialization stand on the author's reading. Neither round saw the shim
+gate failing.
+
+
+### Left open
+
+- What the batch read is "the standing harnesses meet no assertion".
+  The paths they do not drive (a cluster over a link, bulkfree, the
+  crash matrix, a device in error) have not run with the assertions on.
+- `debug_hprintf()` is `hprintf()` under `HAMMER2_INVARIANTS`, as in the
+  three ports, and `cluster-sync.sh` then writes about 87,000 lines to a
+  ring that holds fewer, so its ring loses the start marker and the
+  batch's own count of reports reads what survived. The harness judges
+  from its stream and exits 0.
+- The probe's true case, a chain that outlives its PFS, is undriven
+  now as before; the fix removes the false one.
+- `test-enospc.sh` builds its own module and cannot be handed the flag.
+- `xfstests.sh` judges from the ring, so the quick group with the
+  assertions built in takes two runs. Read from a stream of `/dev/kmsg`,
+  as five harnesses read theirs, it would take one.
