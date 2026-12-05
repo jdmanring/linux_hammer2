@@ -20,30 +20,30 @@ cd "$(dirname "$0")/.." || exit 2
 FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
 IMG=$FIXDIR/storm.img
 SIZE=${H2_STORM_SIZE:-8G}
-# A cycle runs for the seconds the volume budget buys at the measured
-# rate, so the length is not set here.  SECS is the ceiling a cycle may
-# run for, which bounds the hang detection below; the default is far
-# above any cycle the budget produces on an 8G volume.
+# A cycle ends when its writers have written the cells the volume budget
+# buys, so its length is not set here.  SECS is the ceiling a cycle may
+# run for, which ends a cycle on a slow host before its count does and
+# bounds the hang detection below.
 SECS=${H2_STORM_SECS:-300}
 FILES=${H2_STORM_FILES:-8}
 CYCLES=${H2_STORM_CYCLES:-1}
-# A 4 KiB cell write costs about 80 KiB of allocation here: the write
-# allocates a new 64 KiB block and the inode's indirect blocks are
-# rewritten beside it, and nothing is freed until bulkfree runs.  A cycle
-# is therefore sized from the volume rather than from the clock, because
-# a cycle that outruns the allocator dies on the reserve check and its
-# checks are then about a run that was cut off.  The budget is a tenth of
-# the volume, which leaves the reserve and the metadata room.
+# A 4 KiB cell write costs a 64 KiB block and its share of the inode's
+# indirect blocks rewritten beside it, and nothing is freed until bulkfree
+# runs.  A cycle is therefore sized from the volume and not from the
+# clock, because a cycle that outruns the allocator dies on the reserve
+# check and its checks are then about a run that was cut off.
 #
-# The op RATE is not a constant: it is whatever the load does on the
-# machine, and a cycle sized from an assumed rate is a cycle that either
-# wastes the budget or overruns it.  The first cycle therefore runs for
-# PROBE seconds and its own cost counter says what a second of this load
-# spends; every cycle after it gets the seconds that budget buys at that
-# measured rate.  H2_STORM_PEROP overrides the per-op cost, which is the
-# only figure that is a property of the format rather than of the run.
+# The size is a count of cell writes, which the exerciser stops at.  The
+# cost of a write is a property of the format and the same at any rate,
+# 64.0 to 65.9 KB over three 16-cycle runs, where the rate of the load
+# moved between 4 and 108 MB/s inside one afternoon on one host: a cycle
+# given the seconds a 5 s sample of the rate bought filled the volume in
+# two of those three runs.  H2_STORM_PEROP is the cost a write is charged
+# at; the default is a quarter above the measured one, so the count ends
+# a cycle inside its budget, and each cycle's spend is checked against
+# the budget so that a format whose cost has grown past the charge fails
+# here and not on the reserve.
 PEROP=${H2_STORM_PEROP:-81920}
-PROBE=${H2_STORM_PROBE:-5}
 GUEST=${H2_GUEST:-artix-s6-kde}
 GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
@@ -55,7 +55,6 @@ KO=src/sys/fs/hammer2/hammer2.ko
 case $SECS in ''|*[!0-9]*) echo "storm: COULD-NOT-RUN: H2_STORM_SECS is not a number" >&2; exit 2 ;; esac
 case $CYCLES in ''|0|*[!0-9]*) echo "storm: COULD-NOT-RUN: H2_STORM_CYCLES is not a positive number" >&2; exit 2 ;; esac
 case $PEROP in ''|0|*[!0-9]*) echo "storm: COULD-NOT-RUN: H2_STORM_PEROP is not a positive number" >&2; exit 2 ;; esac
-case $PROBE in ''|0|*[!0-9]*) echo "storm: COULD-NOT-RUN: H2_STORM_PROBE is not a positive number" >&2; exit 2 ;; esac
 # The volume's size in bytes, so the budget is a fraction of the volume
 # the run was actually given and not of a size named here.
 case $SIZE in
@@ -66,25 +65,15 @@ case $SIZE in
 esac
 case $VOL in ''|0|*[!0-9]*) echo "storm: COULD-NOT-RUN: H2_STORM_SIZE=$SIZE is not a size" >&2; exit 2 ;; esac
 # A cycle may spend half the volume, data and meta together.  Every cycle
-# is bulkfreed and removed before the next, so nothing carries over, but
-# the probe's rate is lower than a full cycle's (the load is still ramping
-# in its first seconds) and the allocator keeps a twentieth in reserve.
-# At four fifths of data alone, a 24-cycle run on 8G spent 7.95 GB a cycle
-# against 7.81 usable and lost 9 cycles to ENOSPC by chance.
-#
-# Half the volume is a target and not a cap.  The reserve is
-# allocator_size / 20 (hammer2_vfsops.c), 400 MB on an 8G volume, and what
-# half the volume bounds is the allocator's own growth: a cycle that
-# spends the whole volume leaves nothing for the metadata the next
-# cycle's writes need, and the run dies on the reserve check with its
-# checks unrun.  A cycle sized at BUDGET/maxrate spends over the budget
-# when its rate is higher than the worst rate seen so far, by the ratio
-# of the two, and nothing bounds that ratio: the first cycle after a rate
-# the run has never seen can overshoot past the volume, which is why the
-# run prints the most any cycle has spent and stops on the first
-# ENOSPC rather than being left to fail by chance.
+# is bulkfreed and removed before the next, so nothing carries over.  The
+# allocator keeps a twentieth in reserve (allocator_size / 20,
+# hammer2_vfsops.c, 400 MB on an 8G volume), and a cycle that spent the
+# whole volume would leave nothing for the metadata the next cycle's
+# writes need.
 BUDGET=$((VOL / 2))
-echo "storm: a cycle may spend $BUDGET B of $VOL B"
+WRITES=$((BUDGET / PEROP))
+[ "$WRITES" -ge 1 ] || { echo "storm: COULD-NOT-RUN: the budget buys no write at $PEROP B each" >&2; exit 2; }
+echo "storm: a cycle may spend $BUDGET B of $VOL B, $WRITES cell writes at $PEROP B each"
 [ -x "$NEWFS" ] || { echo "storm: COULD-NOT-RUN: no newfs_hammer2 at $NEWFS" >&2; exit 2; }
 [ -x "$FSCK" ] || { echo "storm: COULD-NOT-RUN: no fsck_hammer2 at $FSCK" >&2; exit 2; }
 [ -d "$FIXDIR" ] || { echo "storm: COULD-NOT-RUN: no $FIXDIR" >&2; exit 2; }
@@ -150,39 +139,12 @@ for cyc in $(seq 1 NCYC); do
 	# the allocator itself makes and they are already there.
 	d0=$(($(cat $ALLOC/alloc_data_bytes) + $(cat $ALLOC/alloc_meta_bytes)))
 	echo "cost before cycle $cyc: data $(cat $ALLOC/alloc_data_bytes) meta $(cat $ALLOC/alloc_meta_bytes)"
-	# The first cycle is the probe: it runs for PROBE seconds and what it
-	# spent is what a second of this load costs, which sizes every cycle
-	# after it.  An assumed rate is a rate that is wrong on the machine
-	# the run is on.
-	if [ "$cyc" = 1 ]; then runsecs=PROBESEC; else runsecs=$cycsecs; fi
-	/tmp/h2storm /mnt/storm $runsecs FILES
+	/tmp/h2storm /mnt/storm CYCLEN FILES NWRITE
 	echo "run exit $?"
 	d1=$(($(cat $ALLOC/alloc_data_bytes) + $(cat $ALLOC/alloc_meta_bytes)))
 	spent=$((d1 - d0))
-	[ "$spent" -gt "${maxspent:-0}" ] && maxspent=$spent
-	echo "cycle spend $spent B, most any cycle spent ${maxspent:-0} B of BUDGET B"
-	# The seconds a cycle gets are recomputed from the WORST rate the run
-	# has seen and not from the probe alone.  The rate of the load moves
-	# between cycles and between runs, so a length sized from one sample
-	# overspends on a fast cycle: a run sized from one probe produced
-	# cycles spending several times the budget, which is why the worst
-	# rate is the largest spend over the seconds that cycle ran, a number
-	# that only ever shrinks the next cycle.  The budget is a target and
-	# not a cap: a cycle whose rate rises above every rate the run has
-	# seen spends over it by the ratio of the two, and nothing bounds that
-	# ratio, so the run prints the most any cycle has spent and a cycle
-	# that reached the reserve fails its own checks rather than passing
-	# quietly.
-	if [ "$cyc" = 1 ]; then
-		worst=$((spent / PROBESEC))
-	else
-		worst=$((spent / runsecs))
-	fi
-	[ "$worst" -gt "${maxrate:-0}" ] && maxrate=$worst
-	[ "${maxrate:-0}" -gt 0 ] || maxrate=1
-	cycsecs=$((BUDGET / maxrate))
-	[ "$cycsecs" -ge 1 ] || cycsecs=1
-	echo "rate $worst B/s this cycle, worst ${maxrate} B/s, so $cycsecs s per cycle"
+	echo "cycle spend $spent B of BUDGET B"
+	[ "$spent" -le BUDGET ] && echo "cycle within budget 1" || echo "cycle within budget 0"
 	# A store through a shared mapping with no msync, on a file nothing
 	# wrote through write(2) after its sync: the only thing carrying it to
 	# the media is writeback queueing the inode for the sync.  Nothing
@@ -214,13 +176,9 @@ echo "after unload: $(mem)"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "log: bug $(dmesg | grep -c "kernel BUG") oops $(dmesg | grep -ci oops) warn $(dmesg | grep -c "WARNING:") kasan $(dmesg | grep -c "BUG: KASAN") ubsan $(dmesg | grep -c "UBSAN:") lockdep $(dmesg | grep -c "possible circular locking")"
 '
-run=$(printf '%s' "$run" | sed "s/SECS/$SECS/; s/FILES/$FILES/g; s/NCYC/$CYCLES/g; s/PROBESEC/$PROBE/g; s/BUDGET/$BUDGET/g")
+run=$(printf '%s' "$run" | sed "s/CYCLEN/$SECS/g; s/FILES/$FILES/g; s/NCYC/$CYCLES/g; s/NWRITE/$WRITES/g; s/BUDGET/$BUDGET/g")
 # The bound is each cycle at the ceiling, a fifth of it again, and ten
-# minutes for its remount, checks and two bulkfree passes.  The ceiling
-# and not the measured length, because the length is not known until the
-# first cycle has run and the bound has to exist before it starts; a
-# cycle that reached the ceiling while making progress would be called
-# hung, so the ceiling is set well above what the budget buys.
+# minutes for its remount, checks and two bulkfree passes.
 # H2_STORM_BOUND overrides.
 BOUND=${H2_STORM_BOUND:-$((CYCLES * (SECS + SECS / 5 + 600)))}
 echo "storm: $CYCLES cycles, each at most $SECS s, called hung at $BOUND s"
@@ -267,6 +225,14 @@ if [ "$rc" != 0 ]; then
 	echo "storm: COULD-NOT-RUN: the guest session ended rc=$rc without finishing" >&2
 	exit 2
 fi
+# The counts below say whether the ring held a report.  Its text goes
+# with the guest unless it is kept, so the ring is saved beside the log.
+KLOG=${STORM_LOG%.log}.klog
+if ssh -o ConnectTimeout=4 -o BatchMode=yes "$GUEST_SSH" dmesg > "$KLOG" 2>/dev/null; then
+	echo "storm: the guest's kernel ring is kept at $KLOG, $(wc -l < "$KLOG") lines"
+else
+	echo "storm: the guest's kernel ring was not read"
+fi
 detach
 case $out in *SETUP*) echo "storm: COULD-NOT-RUN: $(printf '%s\n' "$out" | command grep -m1 SETUP)" >&2; exit 2 ;; esac
 
@@ -277,6 +243,7 @@ printf '%s\n' "$out" | command grep '^storm-fail worker ' | sed 's/^/  FAIL  /'
 # has to read clean: a grep for one clean line would pass a run whose
 # first cycle was clean and whose last was not.
 for want in '^storm-failures 0$' '^verify-failures 0$' '^quiet-mmap kept 1$' '^run exit 0$' '^umount exit 0$' \
+    '^cycle within budget 1$' \
     '^second umount exit 0$' '^bulkfree 1 of cycle [0-9]* exit 0$' \
     '^bulkfree 2 of cycle [0-9]* exit 0$' '^remove of cycle [0-9]* exit 0$'; do
 	n=$(printf '%s\n' "$out" | command grep -c "$want")
