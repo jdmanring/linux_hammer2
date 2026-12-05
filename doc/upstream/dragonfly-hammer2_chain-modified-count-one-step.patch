@@ -1,0 +1,87 @@
+--- a/sys/vfs/hammer2/hammer2_chain.c
++++ b/sys/vfs/hammer2/hammer2_chain.c
+@@ -1406,6 +1406,43 @@
+ }
+ 
+ /*
++ * Set MODIFIED and count the chain in one step.  Returns non-zero if
++ * this call set the flag, and zero if the flag was already set, in
++ * which case the chain is already counted.
++ *
++ * The volume chain's flag has two setters that share no lock:
++ * hammer2_chain_modify() under the chain's lock, and
++ * hammer2_voldata_modify(), which the allocator among others calls
++ * under the volume data lock without the chain's.  A test followed by
++ * a count and a set lets two that read the flag clear together count
++ * the one chain twice, and hammer2_count_modified_chains then stays
++ * above zero.
++ *
++ * The count is raised before the flag is set, as it was at both sites,
++ * and a call that loses the set gives its own back before it returns.
++ */
++int
++hammer2_chain_setmodified(hammer2_chain_t *chain)
++{
++	u_int flags;
++
++	if (chain->flags & HAMMER2_CHAIN_MODIFIED)
++		return (0);
++	atomic_add_long(&hammer2_count_modified_chains, 1);
++	do {
++		flags = chain->flags;
++		cpu_ccfence();
++		if (flags & HAMMER2_CHAIN_MODIFIED) {
++			atomic_add_long(&hammer2_count_modified_chains, -1);
++			return (0);
++		}
++	} while (atomic_cmpset_int(&chain->flags, flags,
++				   flags | HAMMER2_CHAIN_MODIFIED) == 0);
++	hammer2_pfs_memory_inc(chain->pmp);  /* can be NULL */
++	return (1);
++}
++
++/*
+  * Set the chain modified so its data can be changed by the caller, or
+  * install deduplicated data.  The caller must call this routine for each
+  * set of modifications it makes, even if the chain is already flagged
+@@ -1481,13 +1518,10 @@
+ 	 * If MODIFIED is already set determine if we can reuse the assigned
+ 	 * data block or if we need a new data block.
+ 	 */
+-	if ((chain->flags & HAMMER2_CHAIN_MODIFIED) == 0) {
++	if (hammer2_chain_setmodified(chain)) {
+ 		/*
+ 		 * Must set modified bit.
+ 		 */
+-		atomic_add_long(&hammer2_count_modified_chains, 1);
+-		atomic_set_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
+-		hammer2_pfs_memory_inc(chain->pmp);  /* can be NULL */
+ 		setmodified = 1;
+ 
+ 		/*
+--- a/sys/vfs/hammer2/hammer2.h
++++ b/sys/vfs/hammer2/hammer2.h
+@@ -1546,6 +1546,7 @@
+ 				int clindex, int flags,
+ 				hammer2_chain_t **parentp,
+ 				hammer2_chain_t **chainp);
++int hammer2_chain_setmodified(hammer2_chain_t *chain);
+ int hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
+ 				hammer2_off_t dedup_off, int flags);
+ int hammer2_chain_modify_ip(hammer2_inode_t *ip, hammer2_chain_t *chain,
+--- a/sys/vfs/hammer2/hammer2_vfsops.c
++++ b/sys/vfs/hammer2/hammer2_vfsops.c
+@@ -3064,12 +3064,8 @@
+ void
+ hammer2_voldata_modify(hammer2_dev_t *hmp)
+ {
+-	if ((hmp->vchain.flags & HAMMER2_CHAIN_MODIFIED) == 0) {
+-		atomic_add_long(&hammer2_count_modified_chains, 1);
+-		atomic_set_int(&hmp->vchain.flags, HAMMER2_CHAIN_MODIFIED);
+-		hammer2_pfs_memory_inc(hmp->vchain.pmp);
++	if (hammer2_chain_setmodified(&hmp->vchain))
+ 		hmp->vchain.bref.mirror_tid = hmp->voldata.mirror_tid + 1;
+-	}
+ }
+ 
+ /*

@@ -524,10 +524,11 @@ the pass put off while the lock is held is one more `return (x);`. The
 lookup by cluster id replaced the lookup by name return for return. No
 category is new.
 
-1,704 to 1,706 with `hammer2_chain_setmodified()`, which sets a chain's
-`MODIFIED` flag and counts the chain in one step for the flag's two
+1,704 to 1,707 with `hammer2_chain_setmodified()`, which sets a chain's
+`MODIFIED` flag and leaves the chain counted once for the flag's two
 setters: its prototype in `hammer2.h` is one more unnamed argument and
-its last line one more `return (x);`. No category is new.
+its first and last returns two more `return (x);`, the one inside its
+loop not being counted by the checker. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

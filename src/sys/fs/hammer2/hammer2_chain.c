@@ -1410,9 +1410,9 @@ hammer2_chain_resize(hammer2_chain_t *chain, hammer2_tid_t mtid,
 }
 
 /*
- * XXX Linux: set MODIFIED and count the chain in one step.  Returns
- * nonzero if this call set the flag, and zero if the flag was already
- * set, in which case the chain is already counted.
+ * XXX Linux: set MODIFIED and count the chain, once however many callers
+ * meet.  Returns nonzero if this call set the flag, and zero if the flag
+ * was already set, in which case the chain is already counted.
  *
  * The volume chain's flag has two setters that share no lock:
  * hammer2_chain_modify() under the chain's lock, and
@@ -1421,20 +1421,28 @@ hammer2_chain_resize(hammer2_chain_t *chain, hammer2_tid_t mtid,
  * flag, counted, then set it, so two that read it clear together
  * counted one chain twice and hammer2_count_chain_modified did not
  * return to zero.
+ *
+ * The count is raised before the flag is set, as it was at both sites,
+ * and a call that loses the set gives its own back here: a reader of the
+ * count sees a chain counted before it can see it flagged.
  */
 int
 hammer2_chain_setmodified(hammer2_chain_t *chain)
 {
 	unsigned int flags;
 
+	if (chain->flags & HAMMER2_CHAIN_MODIFIED)
+		return (0);
+	atomic_add_int(&hammer2_count_chain_modified, 1);
 	do {
 		flags = chain->flags;
 		cpu_ccfence();
-		if (flags & HAMMER2_CHAIN_MODIFIED)
+		if (flags & HAMMER2_CHAIN_MODIFIED) {
+			atomic_add_int(&hammer2_count_chain_modified, -1);
 			return (0);
+		}
 	} while (atomic_cmpset_int(&chain->flags, flags,
 	    flags | HAMMER2_CHAIN_MODIFIED) == 0);
-	atomic_add_int(&hammer2_count_chain_modified, 1);
 	hammer2_pfs_memory_inc(chain->pmp);  /* upstream's, can be NULL */
 	return (1);
 }
