@@ -30884,3 +30884,100 @@ orderings are the author's reading, at the lines, in that file.
   own has not been read for its counts; the fixture reading covered
   flushed images with neither.
 - Several voters and FIEMAP take the full walk, at the cost on record.
+
+## The pass's memory reading is taken inside the pass, 2026-12-05
+
+Two harness matters ahead of the pass's second lever, neither touching
+`src/`: what `cluster-sync.sh` reports as a pass's memory, and whether
+the harnesses' state on a guest should leave `/tmp`.
+
+### The sampler
+
+`cluster-sync.sh` sampled `MemAvailable` and `Slab` once a second from
+before the slave's remount to the pass's end line and reported the
+lowest and highest of every sample. The window was 6 to 8 s around
+passes of 0.8 and 2.4 s, so two equal narrowed passes read falls of
+36356 and 12976 kB ("The sampler's first kept reading", 2026-11-01),
+and the entry that kept them said they neither isolate nor bound the
+pass. `f19c5c6e` writes each sample to the kernel log as an `h2mem:`
+line, five a second, and the guest's `memin()` takes the extremes over
+the lines between the pass's `syncsnap: begin` and `end` lines. The
+bracket is the log's own order, so no clock is compared with another.
+The report prints the samples inside the pass beside the count taken,
+and a pass with none inside reads void.
+
+The selftest drives the bracket on five logs: a pass with samples on
+both sides and none in it, samples inside with more extreme ones
+outside, a begin no end closes ahead of one that is closed, an end with
+no begin before it, and a pass that never ends. It reads the report
+line for a count of 0, a missing count
+and one that is not a number, each void. Six mutants of the change each
+exit 1 on it (`p7-notes/step7a/sampler-mutants-f19c5c6e.out`): samples
+outside the bracket counted, the begin line not resetting, the end line
+not required, the printed format moved from the pattern, the maximum
+taken as the minimum, and the void branch removed. At `f19c5c6e` the
+selftest reads 56 samples, 67 patterns and 111 reads with 0 failures.
+
+`sampler1.sh f19c5c6e` (`p7-notes/step7a/`, expectations in its header,
+`sampler1.log`), 2026-12-05, both arms as the header expected and no
+kernel report in either ring:
+
+| arm | exit | reading |
+|---|---|---|
+| `h2release-7.3tls`, `H2_PASS_TREE=100000` | 0, 47 checks | samples inside the pass of those taken 9 of 38, 8 of 37, 8 of 38; `MemAvailable` at its lowest 3379304, 3373376 and 3379264 kB against baselines of 3445292, 3440372 and 3441820; `Slab` at its highest 155412, 155484 and 155612 kB against 98836, 98492 and 98560 |
+| `h2debug-7.3tls`, the default shape | 0, 61 checks | no samples taken; here for the selftest every run makes first |
+
+The kept `sampler1-tree-release-f19c5c6e.mem` holds 113 `h2mem` lines.
+About a quarter of the samples fall inside a pass; the old reading took
+its extremes over all of them. QEMU cores 0 before and after; the
+guests end on `h2debug-7.3tls` and off.
+
+### Guest state under /tmp
+
+The plan had every fleet harness's root-run guest state move from
+`/tmp` to a directory only root can enter. The harnesses name 225 files
+there in 37 scripts, so what the kernel already refuses was read first.
+`protected.sh` (`p7-notes/step7a/`, expectations in its header,
+`protected.out`) on both Linux guests, `7.3.0-tls`, 2026-12-05, as uid
+65534 planted an empty file and a symlink in `/tmp` and as root wrote
+to each. The two guests read alike:
+
+| | settings as shipped | `protected_regular` and `protected_symlinks` at 0 |
+|---|---|---|
+| the four `fs.protected_*` values | 1, from `/usr/lib/sysctl.d/50-default.conf` | |
+| redirect onto the planted file | refused, status 1 | written |
+| `scp` from the host onto it | refused, status 1, the file left empty | not run |
+| `cp` onto it | status 0, the file holds root's 10 bytes and is still the other user's | the same |
+| redirect and `cp` through the planted link | refused, the target not created | the target created, root's |
+
+The header expected the `cp` refused, and it is not: `cp` opens a name
+that exists without creating it, and the setting reads only an open
+that would create. A line search of `script/` and `test/` for `cp`,
+`install`, `mv`, `ln` and `rsync` onto a `/tmp` name finds `mv` alone,
+three lines of `cluster-sync.sh`, and a rename replaces the name. So
+the forms the harnesses write by are the ones the kernel refuses on a
+planted name.
+
+The move is not made. It would rewrite about a thousand uses in 37
+scripts, each then unread until its next run, against a user the fleet
+does not have: the scripts assume a guest kept for these runs, and the
+one secret a harness writes has been under `/run/h2tls` since
+`b249334`. `doc/README.testing.md` now states the assumption, what the
+kernel covers and what it does not ("What a harness leaves on a
+guest").
+
+### Left open
+
+- `cluster-wire.sh` keeps the markers its dial is admitted by in
+  `/tmp/h2keys`, made with `mkdir -p`, which accepts a directory another
+  user made. It moves under root's `/run` with the next change to that
+  script's key setup.
+- Of 92 lines that `scp` to a guest's `/tmp`, 29 carry no test of the
+  status on the line, and 53 lines load a module from there. A copy
+  that fails, for the refusal above or any other reason, would leave
+  the earlier run's file under the name; which of the 29 are read on a
+  following line was not traced, and no run has shown a stale module
+  loaded.
+- The sampler's five-a-second period puts 8 or 9 samples in a pass of
+  this size; a pass under 0.2 s reads void, by design.
+- Not reviewed: a harness change, read with the next change to `src/`.
