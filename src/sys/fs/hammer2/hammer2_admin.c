@@ -587,6 +587,9 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	hammer2_inode_t *ip1 = xop->ip1;
 	uint32_t mask;
 	int i, withdrawn;	/* Linux: withdrawn */
+#if defined(HAMMER2_LOCKDEBUG)
+	uint32_t skipped = 0;	/* Linux: sync_slave_nofront */
+#endif
 
 	KKASSERT(ip1);
 	hammer2_assert_cluster(&ip1->cluster);
@@ -662,6 +665,8 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	hammer2_spin_sh(&ip1->cluster_spin);
 	for (i = 0; i < ip1->cluster.nchains &&
 	    i < xop->cluster.nchains; ++i) {	/* FIFOs exist to here */
+		if (i == notidx || ip1->cluster.array[i].chain == NULL)
+			continue;
 #if defined(HAMMER2_LOCKDEBUG)
 		/*
 		 * Linux: sync_slave_nofront.  The one write it lets through
@@ -673,12 +678,24 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 		    (xop->flags & HAMMER2_XOP_MODIFYING) &&
 		    ip1->pmp->pfs_types[i] == HAMMER2_PFSTYPE_SLAVE &&
 		    !((xop->flags & HAMMER2_XOP_VOLHDR) &&
-		    READ_ONCE(ip1->pmp->nofront_exempt) == current))
+		    READ_ONCE(ip1->pmp->nofront_exempt) == current)) {
+			skipped |= 1U << i;
 			continue;
+		}
 #endif
-		if (i != notidx && ip1->cluster.array[i].chain)
-			atomic_set_32(&xop->chk_mask, 1U << i);
+		atomic_set_32(&xop->chk_mask, 1U << i);
 	}
+#if defined(HAMMER2_LOCKDEBUG)
+	/*
+	 * Linux: with every element a SLAVE there is no other to run, and a
+	 * strategy write completes its folio only inside an element's run,
+	 * so the skipped ones run after all.
+	 */
+	if (xop->chk_mask == 0 && skipped) {
+		pr_notice_once("hammer2: sync_slave_nofront found no element but a SLAVE\n");
+		atomic_set_32(&xop->chk_mask, skipped);
+	}
+#endif
 	/*
 	 * An element added since hammer2_xop_alloc() has no FIFO and is not
 	 * run.  Membership grows after mount when an element joins a
