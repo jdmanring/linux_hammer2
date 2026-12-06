@@ -540,6 +540,11 @@ compiles: the prototypes of the two helpers that spend and hold on
 `sync_veto_hook` are four more unnamed arguments, and the first helper's
 returns one more `return (x);`. No category is new.
 
+1,714 to 1,717 with lever 2's pruned-pass shape, which the debug build
+alone compiles: `hammer2_sync_setflush()` gains a `hammer2.h`
+prototype with its argument unnamed, and the `sync_freeze` parameter's
+set and get handlers each return `return (x);`. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
