@@ -39,6 +39,8 @@
 
 #include "hammer2.h"
 
+#define HAMMER2_REMOTE_NGENS	4	/* Linux: lever 2's candidates kept */
+
 struct hammer2_remote {
 	struct workqueue_struct	*wq;		/* ordered: one request at a time */
 	spinlock_t		lock;		/* reqq, req->window, req->cancelled, cdev */
@@ -50,6 +52,16 @@ struct hammer2_remote {
 	struct delayed_work	pingwork;	/* the keepalive */
 	unsigned long		ping_sent;	/* jiffies of the ping awaiting its answer, 0 none */
 	struct list_head	snaps;		/* snapshots taken for this link, rm->lock */
+	/*
+	 * XXX Linux: lever 2, the candidates this link sent, newest first, so
+	 * a threshold is honored only as one of them (doc/SYNC_DESIGN.md,
+	 * item 6): the slave's guard is not trusted for the master's side.
+	 */
+	struct hammer2_remote_gen {
+		struct uuid	src_clid;	/* the source PFS's cluster id */
+		uint64_t	src_attach;	/* its element's attachment */
+		hammer2_tid_t	gen;
+	}			gens[HAMMER2_REMOTE_NGENS];	/* rm->lock */
 };
 
 /*
@@ -60,6 +72,9 @@ struct hammer2_remote_snap {
 	struct list_head	entry;
 	struct uuid		clid;		/* the snapshot's own, served by it */
 	char			name[HAMMER2_INODE_MAXNAME];
+	struct uuid		src_clid;	/* Linux: its source's, lever 2 */
+	uint64_t		src_attach;	/* Linux: its source's attachment */
+	hammer2_tid_t		gen;		/* Linux: the candidate sent, 0 none */
 };
 
 /*
@@ -89,6 +104,7 @@ struct hammer2_remote_req {
 	uint32_t		nsent;		/* feeds sent, each frame's seq */
 	uint64_t		nbytes;		/* data sent in those feeds */
 	unsigned long		deadline;	/* the whole request's bound */
+	hammer2_tid_t		prune_tid;	/* Linux: a scanall's, long form */
 };
 
 /*
@@ -128,6 +144,7 @@ _Static_assert(sizeof(hammer2_blockref_t) ==
     sizeof(((dmsg_hm2_feed_t *)0)->bref), "a feed carries one blockref");
 _Static_assert(sizeof(dmsg_hm2_feed_t) == 256, "a feed frame's size");
 _Static_assert(sizeof(dmsg_hm2_xop_t) == 128, "a request frame's size");
+_Static_assert(sizeof(dmsg_hm2_xopp_t) == 192, "a pruned scan's request size");
 
 static const char *
 hammer2_remote_cmd_name(int idx)
@@ -359,8 +376,9 @@ hammer2_remote_rcvmsg(kdmsg_msg_t *msg)
 			why = "a modifying command";
 		else if (cmd & DMSGF_DELETE)
 			why = "one-shot, no continuation possible";
-		else if (msg->hdr_size != sizeof(dmsg_hm2_xop_t))
-			why = "wrong size";
+		else if (msg->hdr_size != sizeof(dmsg_hm2_xop_t) &&
+		    (idx != 6 || msg->hdr_size != sizeof(dmsg_hm2_xopp_t)))
+			why = "wrong size";	/* the long form: scanall's alone */
 		if (why == NULL) {
 			req = kzalloc_obj(*req);
 			if (req == NULL)
@@ -377,6 +395,8 @@ hammer2_remote_rcvmsg(kdmsg_msg_t *msg)
 		req->idx = idx;
 		req->window = HAMMER2_XOPFIFO;
 		memcpy(&req->req, &msg->any.hm2_xop, sizeof(req->req));
+		if (msg->hdr_size == sizeof(dmsg_hm2_xopp_t))	/* Linux */
+			req->prune_tid = msg->any.hm2_xopp.prune_tid;
 		kdmsg_detach_aux_data(msg, &req->aux);
 		init_waitqueue_head(&req->waitq);
 		INIT_WORK(&req->work, hammer2_remote_serve);
@@ -470,9 +490,16 @@ hammer2_remote_feed(struct hammer2_remote_req *req, hammer2_chain_t *chain,
 	kdmsg_msg_t *msg;
 	uint32_t cmd = DMSG_HM2_FEED | DMSGF_REPLY;
 	size_t abytes;
+	/*
+	 * XXX Linux: lever 2.  An indirect block in a scanall's feed is a
+	 * range record, which a scan returns only under a threshold and never
+	 * resolved: it goes as a NODATA data chain does, its blockref alone,
+	 * since reading it would undo the skip.
+	 */
 	int nodata = req->idx == 6 &&
-	    (req->req.lookup_flags & HAMMER2_LOOKUP_NODATA) &&
-	    chain->bref.type == HAMMER2_BREF_TYPE_DATA;
+	    (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT ||
+	    ((req->req.lookup_flags & HAMMER2_LOOKUP_NODATA) &&
+	    chain->bref.type == HAMMER2_BREF_TYPE_DATA));
 
 	if ((req->state->txcmd & DMSGF_CREATE) == 0)
 		cmd |= DMSGF_CREATE;
@@ -698,12 +725,6 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	error = hammer2_pfs_snapshot(pmp, clindex, name,
 	    HAMMER2_PFSSNAP_PMPSYNC | HAMMER2_PFSSNAP_MNTLOCKED,
 	    tidp, &spmp, &sg);
-	/*
-	 * XXX Linux: the master's capture and every leg ran on its own
-	 * device; a refused candidate is never sent, so the slave adopts only
-	 * what this side would have (doc/SYNC_DESIGN.md, item 6).
-	 */
-	*genp = (error == 0 && sg.veto == 0) ? sg.gen : 0;
 	if (error || spmp == NULL || spmp->iroot == NULL) {
 		kfree(snap);
 		kprintf("syncsnap: snapshot %s for a peer error %d\n", name,
@@ -711,8 +732,26 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 		return (HAMMER2_ERROR_EIO);
 	}
 	snap->clid = spmp->pfs_clid;	/* before the root is fed */
+	/*
+	 * XXX Linux: lever 2, item 6.  The master's capture and every leg
+	 * ran on its own device; a refused candidate is never sent, so the
+	 * slave adopts only what this side would have.  What is sent is kept,
+	 * with the source and its attachment read under hammer2_mntlk as the
+	 * local join writes them, for the threshold check in the scan.
+	 */
+	snap->src_clid = pmp->pfs_clid;
+	snap->src_attach = pmp->pfs_attach[clindex];
+	snap->gen = sg.veto == 0 ? sg.gen : 0;
+	*genp = snap->gen;
 	spin_lock(&rm->lock);
 	list_add_tail(&snap->entry, &rm->snaps);
+	if (snap->gen != 0) {
+		memmove(&rm->gens[1], &rm->gens[0],
+		    sizeof(rm->gens[0]) * (HAMMER2_REMOTE_NGENS - 1));
+		rm->gens[0].src_clid = snap->src_clid;
+		rm->gens[0].src_attach = snap->src_attach;
+		rm->gens[0].gen = snap->gen;
+	}
 	spin_unlock(&rm->lock);
 	*chainp = hammer2_inode_chain(spmp->iroot, 0, HAMMER2_RESOLVE_ALWAYS);
 	if (*chainp == NULL)
@@ -722,6 +761,54 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 		kprintf("syncsnap: snapshot %s for a peer tid %016llx\n", name,
 		    (long long)*tidp);
 	return (0);
+}
+
+/*
+ * XXX Linux: lever 2 (doc/SYNC_DESIGN.md, item 6).  The threshold a scanall
+ * asks for, honored only as a candidate this link sent for the source of
+ * the snapshot scanned, under the attachment that source had for this
+ * snapshot too, and not past this snapshot's own candidate; anything else
+ * scans whole, said once a request.  The slave's guard is its own; this
+ * one holds the master's side whatever the slave kept.
+ */
+static hammer2_tid_t
+hammer2_remote_prune_tid(struct hammer2_remote_req *req, hammer2_pfs_t *spmp)
+{
+	struct hammer2_remote *rm = req->hmp->remote;
+	struct hammer2_remote_snap *snap;
+	hammer2_tid_t t = req->prune_tid, ok = 0;
+	const char *why = "no snapshot this link took";
+	int i;
+
+	if (t == 0)
+		return (0);
+	spin_lock(&rm->lock);
+	list_for_each_entry(snap, &rm->snaps, entry) {
+		if (bcmp(&snap->clid, &spmp->pfs_clid, sizeof(snap->clid)))
+			continue;
+		why = "this snapshot sent no candidate";
+		if (snap->gen == 0)
+			break;
+		why = "past this snapshot's candidate";
+		if (t > snap->gen)
+			break;
+		why = "not a candidate this link sent for this source";
+		for (i = 0; i < HAMMER2_REMOTE_NGENS; ++i) {
+			if (rm->gens[i].gen == t &&
+			    rm->gens[i].src_attach == snap->src_attach &&
+			    bcmp(&rm->gens[i].src_clid, &snap->src_clid,
+			    sizeof(snap->src_clid)) == 0) {
+				ok = t;
+				break;
+			}
+		}
+		break;
+	}
+	spin_unlock(&rm->lock);
+	if (ok == 0 && (hammer2_debug & 0x8000))
+		kprintf("syncsnap: peer threshold %016llx refused: %s\n",
+		    (unsigned long long)t, why);
+	return (ok);
 }
 
 /*
@@ -738,6 +825,7 @@ hammer2_remote_snaps_drop(struct hammer2_remote *rm)
 
 	spin_lock(&rm->lock);
 	list_splice_init(&rm->snaps, &left);
+	memset(rm->gens, 0, sizeof(rm->gens));	/* Linux: the link's alone */
 	spin_unlock(&rm->lock);
 	list_for_each_entry_safe(snap, n, &left, entry) {
 		error = hammer2_pfs_delete_byname(rm->hmp, snap->name,
@@ -965,6 +1053,7 @@ hammer2_remote_serve(struct work_struct *work)
 		    (req->req.lookup_flags & HAMMER2_REMOTE_LOOKUPF);
 		if ((req->req.lookup_flags & HAMMER2_LOOKUP_NODATA) == 0)
 			xop->xop_scanall.lookup_flags |= HAMMER2_LOOKUP_ALWAYS;
+		xop->xop_scanall.prune_tid = hammer2_remote_prune_tid(req, pmp);
 		break;
 	case 7:
 		xop->xop_lookup.lhc = req->req.key_beg;
@@ -1516,7 +1605,7 @@ static struct hammer2_rcall *
 hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
     uint64_t inum, hammer2_key_t key_beg, hammer2_key_t key_end,
     uint32_t lookup_flags, int nmax, const char *name, size_t name_len,
-    int *errorp)
+    hammer2_tid_t prune_tid, int *errorp)
 {
 	struct hammer2_rconn *rc = cdev->rconn;
 	struct hammer2_rcall *call;
@@ -1550,8 +1639,10 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 		*errorp = HAMMER2_ERROR_ENOTCONN;
 		return (NULL);
 	}
+	/* XXX Linux: lever 2, the long form only with a threshold */
 	msg = kdmsg_msg_alloc(&rc->lhmp->iocom.state0,
-	    DMSG_HM2_XOP(idx) | DMSGF_CREATE, hammer2_rcall_reply, call);
+	    (prune_tid ? DMSG_HM2_XOPP(idx) : DMSG_HM2_XOP(idx)) | DMSGF_CREATE,
+	    hammer2_rcall_reply, call);
 	call->state = msg->state;
 	call->tag = ++rc->ntag;
 	memcpy(msg->any.hm2_xop.tag, &call->tag, sizeof(call->tag));
@@ -1561,6 +1652,8 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	msg->any.hm2_xop.key_end = key_end;
 	msg->any.hm2_xop.lookup_flags = lookup_flags;
 	msg->any.hm2_xop.nmax = nmax;
+	if (prune_tid)
+		msg->any.hm2_xopp.prune_tid = prune_tid;
 	if (name && name_len) {
 		msg->aux_data = hmalloc(DMSG_DOALIGN(name_len), rc->lhmp->mmsg,
 		    M_WAITOK | M_ZERO);
@@ -1878,7 +1971,7 @@ hammer2_remote_feed_ok(const hammer2_blockref_t *bref, uint32_t error,
 static int
 hammer2_remote_in_range(int idx, const struct hammer2_rframe *f,
     hammer2_key_t key_beg, hammer2_key_t key_end, const hammer2_inode_t *ip1,
-    uint32_t lookup_flags)
+    uint32_t lookup_flags, hammer2_tid_t prune_tid)
 {
 	uint64_t inum = ip1->meta.inum;
 	const hammer2_blockref_t *bref = &f->bref;
@@ -1907,6 +2000,15 @@ hammer2_remote_in_range(int idx, const struct hammer2_rframe *f,
 	case 6:			/* scanall */
 		if (bref->key > key_end || last < key_beg)
 			return (0);
+		/*
+		 * XXX Linux: lever 2.  A range record only under a threshold
+		 * this request carried, below it, and unresolved; a peer that
+		 * feeds one otherwise would have the slave skip keys it never
+		 * compared.
+		 */
+		if (bref->type == HAMMER2_BREF_TYPE_INDIRECT)
+			return (prune_tid != 0 && f->error == 0 &&
+			    f->bytes == 0 && bref->mirror_tid < prune_tid);
 		if (own && f->error == 0)	/* an errored chain is never a focus */
 			return ((lookup_flags & HAMMER2_LOOKUP_NODIRECT) == 0);
 		if (ip1->meta.type == HAMMER2_OBJTYPE_DIRECTORY)
@@ -1950,6 +2052,7 @@ hammer2_remote_proxy(hammer2_dev_t *cdev, hammer2_pfs_t *pmp,
 	case HAMMER2_BREF_TYPE_INODE:
 	case HAMMER2_BREF_TYPE_DATA:
 	case HAMMER2_BREF_TYPE_DIRENT:
+	case HAMMER2_BREF_TYPE_INDIRECT:	/* Linux: a range, in_range's */
 		break;
 	default:
 		return (NULL);
@@ -1976,6 +2079,14 @@ hammer2_remote_proxy(hammer2_dev_t *cdev, hammer2_pfs_t *pmp,
 	} else if (nodata && f->error == 0 &&
 	    bref.type == HAMMER2_BREF_TYPE_DATA) {
 		/* a position alone, asked for: its size, no block to load */
+		if (radix < HAMMER2_RADIX_MIN || radix > HAMMER2_PBUFRADIX)
+			return (NULL);
+		bref.data_off = radix;
+	} else if (f->error == 0 && bref.type == HAMMER2_BREF_TYPE_INDIRECT) {
+		/*
+		 * XXX Linux: lever 2, a range record, which the merge reads
+		 * for its key range alone: its size, no block to load.
+		 */
 		if (radix < HAMMER2_RADIX_MIN || radix > HAMMER2_PBUFRADIX)
 			return (NULL);
 		bref.data_off = radix;
@@ -2030,6 +2141,7 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 	struct hammer2_rcall *call;
 	struct hammer2_rframe *f;
 	hammer2_key_t key_beg = 0, key_end = 0;
+	hammer2_tid_t prune_tid = 0;	/* XXX Linux: lever 2 */
 	uint32_t lookup_flags = 0;
 	unsigned long deadline, t0 = jiffies;
 	const char *name = NULL;
@@ -2078,6 +2190,7 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 		key_end = x->xop_scanall.key_end;
 		lookup_flags = x->xop_scanall.lookup_flags &
 		    HAMMER2_REMOTE_LOOKUPF;
+		prune_tid = x->xop_scanall.prune_tid;	/* XXX Linux */
 		break;
 	case 7:			/* lookup */
 		key_beg = x->xop_lookup.lhc;
@@ -2121,7 +2234,8 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 
 	deadline = jiffies + msecs_to_jiffies(hammer2_remote_timeout_ms);
 	call = hammer2_rcall_start(cdev, idx, &pmp->pfs_clid, ip1->meta.inum,
-	    key_beg, key_end, lookup_flags, nmax, name, name_len, &error);
+	    key_beg, key_end, lookup_flags, nmax, name, name_len, prune_tid,
+	    &error);
 	if (call == NULL) {
 		hammer2_xop_feed(xop, NULL, clindex, hammer2_remote_end(error));
 		goto done;
@@ -2146,7 +2260,7 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 		chain = NULL;
 		if (fed < cap && (fed == 0 || f->bref.key > maxkey) &&
 		    hammer2_remote_in_range(idx, f, key_beg,
-		    key_end, ip1, lookup_flags))
+		    key_end, ip1, lookup_flags, prune_tid))
 			chain = hammer2_remote_proxy(cdev, pmp, f,
 			    &pmp->pfs_clid, ip1->meta.inum, level,
 			    idx == 6 && (lookup_flags & HAMMER2_LOOKUP_NODATA));
@@ -2157,7 +2271,20 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 			error = HAMMER2_ERROR_EIO;
 			break;
 		}
-		maxkey = f->bref.key;
+		/*
+		 * XXX Linux: past a range record, past its whole range, so a
+		 * key the peer feeds inside a range it skipped is refused.
+		 */
+		maxkey = f->bref.type == HAMMER2_BREF_TYPE_INDIRECT ?
+		    (f->bref.key | (((hammer2_key_t)1 << f->bref.keybits) - 1)) :
+		    f->bref.key;
+		/*
+		 * XXX Linux: counted on the slave's host as received, the
+		 * master's lookup having counted it on its own (item 8), so
+		 * the pass's ranges line reads what it was fed either way.
+		 */
+		if (f->bref.type == HAMMER2_BREF_TYPE_INDIRECT)
+			atomic_add_int(&hammer2_prune_ranges, 1);
 		error = hammer2_xop_feed(xop, chain, clindex, f->error);
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
@@ -2257,7 +2384,7 @@ hammer2_remote_fetch(hammer2_dev_t *cdev, hammer2_off_t lbase, int lsize,
 	 */
 	deadline = jiffies + msecs_to_jiffies(hammer2_remote_timeout_ms);
 	call = hammer2_rcall_start(cdev, h->cmd, &h->clid, h->inum, h->key, 0,
-	    0, 0, NULL, 0, &error);
+	    0, 0, NULL, 0, 0, &error);
 	if (call == NULL)
 		return (EIO);
 	error = EIO;
@@ -2374,7 +2501,7 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 
 	deadline = jiffies + msecs_to_jiffies(hammer2_remote_timeout_ms);
 	call = hammer2_rcall_start(cdev, DMSG_HM2_SNAPSHOT_IDX, &pmp->pfs_clid,
-	    1, 0, 0, 0, 0, name, len, &error);
+	    1, 0, 0, 0, 0, name, len, 0, &error);
 	if (call == NULL) {
 		hammer2_remote_dev_drop(cdev);
 		return (hammer2_error_to_errno(error));
@@ -2476,7 +2603,7 @@ hammer2_remote_snapshot_del(hammer2_dev_t *cdev, const struct uuid *clid,
 	hammer2_remote_dev_ref(cdev);
 	deadline = jiffies + msecs_to_jiffies(hammer2_remote_timeout_ms);
 	call = hammer2_rcall_start(cdev, DMSG_HM2_SNAPDEL_IDX, clid, 1, 0, 0,
-	    0, 0, name, strlen(name), &error);
+	    0, 0, name, strlen(name), 0, &error);
 	if (call == NULL) {
 		hammer2_remote_dev_drop(cdev);
 		return (hammer2_error_to_errno(error));
@@ -2538,7 +2665,7 @@ hammer2_remote_root(hammer2_dev_t *cdev, struct hammer2_rcand *c)
 
 	deadline = jiffies + msecs_to_jiffies(hammer2_remote_timeout_ms);
 	call = hammer2_rcall_start(cdev, 0, &c->peer_id, 1, 0, 0, 0, 0, NULL,
-	    0, &error);
+	    0, 0, &error);
 	if (call == NULL)
 		return (error);
 	while ((error = hammer2_rcall_next(call, deadline, &f)) == 0) {

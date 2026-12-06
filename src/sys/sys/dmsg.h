@@ -596,6 +596,22 @@ struct dmsg_hm2_xop {
 
 typedef struct dmsg_hm2_xop dmsg_hm2_xop_t;
 
+/*
+ * XXX Linux: lever 2 over the wire (doc/SYNC_DESIGN.md, items 6 and 7).  A
+ * scanall request carrying a prune threshold, sent only as the
+ * transaction's CREATE and only to a master that has sent a candidate on a
+ * snapshot's closing frame, the flag being the version: an older master
+ * never sends one, so never receives this.  Continuations and the DELETE
+ * keep the short form.
+ */
+struct dmsg_hm2_xopp {
+	dmsg_hm2_xop_t	xop;
+	uint64_t	prune_tid;	/* a generation the master sent */
+	uint8_t		reserved[56];	/* 192 bytes */
+};
+
+typedef struct dmsg_hm2_xopp dmsg_hm2_xopp_t;
+
 struct dmsg_hm2_feed {
 	dmsg_hdr_t	head;
 	uint8_t		bref[128];	/* hammer2_blockref_t, asserted where it is filled */
@@ -624,6 +640,7 @@ typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
 #define DMSG_HM2_XOP_BASE	0x010
 #define DMSG_HM2_XOP_COUNT	21
 #define DMSG_HM2_XOP(idx)	DMSG_HM2(DMSG_HM2_XOP_BASE + (idx), dmsg_hm2_xop)
+#define DMSG_HM2_XOPP(idx)	DMSG_HM2(DMSG_HM2_XOP_BASE + (idx), dmsg_hm2_xopp)
 #define DMSG_HM2_FEED		DMSG_HM2(0x030, dmsg_hm2_feed)
 
 /*
@@ -760,6 +777,7 @@ union dmsg_any {
 	dmsg_lnk_conn_t		lnk_conn;
 	dmsg_lnk_span_t		lnk_span;
 	dmsg_hm2_xop_t		hm2_xop;	/* XXX Linux */
+	dmsg_hm2_xopp_t		hm2_xopp;	/* XXX Linux */
 	dmsg_hm2_feed_t		hm2_feed;	/* XXX Linux */
 
 	dmsg_blk_open_t		blk_open;
