@@ -714,6 +714,13 @@ fi
 if { [ "$WALKS" = alt ] || [ "$SHAPE" != one ]; } && [ "$TREE" = 0 ]; then
 	echo "cluster: COULD-NOT-RUN: H2_SYNC_WALKS=alt and H2_PASS_SHAPE need H2_PASS_TREE" >&2; exit 2
 fi
+# Every change but bulk writes file f<change> of directory d<change>, or
+# of 8 or 100 directories, and rename moves it into d<change + 1>, so each
+# must already exist: a smaller tree turns a rewrite into a new file.
+if [ "$TREE" != 0 ] && [ "$SHAPE" != bulk ] && [ $(( TREE % TREE_FAN )) = 0 ] &&
+    { [ $(( TREE / TREE_FAN )) -le "$PASS_CHANGES" ] || [ "$TREE_FAN" -le $(( PASS_CHANGES + 1 )) ]; }; then
+	echo "cluster: COULD-NOT-RUN: H2_PASS_SHAPE=$SHAPE over $PASS_CHANGES change(s) needs more than $PASS_CHANGES file(s) a directory and more than $(( PASS_CHANGES + 1 )) directories" >&2; exit 2
+fi
 if [ "$TREE" != 0 ] && { { [ "$SHAPE" = spread ] && [ "$TREE_FAN" -lt 100 ]; } ||
     { [ "$SHAPE" = few ] && [ "$TREE_FAN" -lt 8 ]; } ||
     { [ "$SHAPE" = bulk ] && [ $(( TREE / TREE_FAN )) -lt $(( (4000 + TREE_FAN - 1) / TREE_FAN )) ]; }; }; then
@@ -2407,6 +2414,11 @@ while [ $c -le "$PASS_CHANGES" ]; do
 	set -- $(val change-$c-root-walks)
 	if [ "$w" = 0 ]; then
 		[ "${2:-1}" = 0 ] && [ "${3:-1}" = 0 ] && [ "${nrounds:-1}" = 0 ]; check "change $c: the carried pass takes no stamp alone, resumes no scan and narrows no round" $? "${2:-none} resumed, ${3:-none} alone, ${nrounds:-none} narrowed"
+	elif [ "$SHAPE" = frozen ] && [ "$NOFRONT" = 0 ]; then
+		# The control's passes act on nothing, the frontend having
+		# written the slave, so round 1 ends the pass and nothing is
+		# replaced; read, not judged.
+		echo "  read  change $c: the control's pass, ${1:-none} from key 0, ${2:-none} resumed, ${3:-none} alone"
 	elif [ "$w" = 1 ] && ! { [ $c = 1 ] && [ "$FORCE_RESCAN" = 1 ]; }; then
 		[ $(( ${2:-0} + ${3:-0} )) -ge 1 ] && [ "${1:-x}" = "$(( ${rounds:-0} - ${nrounds:-0} ))" ]; check "change $c: the pass replaces the root rescan, one scan from key 0 a round not narrowed" $? "${1:-none} from key 0 in ${rounds:-none} round(s), ${nrounds:-none} narrowed, ${2:-none} resumed, ${3:-none} alone"
 		# The design's reading: a one-file change's rounds after the
@@ -2666,7 +2678,9 @@ a=$(val sync-snapshot); b=$(val sync-walks); w0=$WALKS; [ "$w0" = alt ] && w0=1
 [ "${a:-x}" = "$H2SNAP" ] && [ "${b:-x}" = "$w0" ]; check "the module runs with the parameters asked for" $? "sync_snapshot ${a:-none} of $H2SNAP, sync_walks ${b:-none} of $w0"
 set -- $(val walks-run)
 echo "  read  1a over the run: ${1:-none} stamp(s) alone, ${2:-none} resumed segment(s), ${3:-none} START_SCAN line(s) without end and beg, ${4:-none} narrowed scan(s)"
-if [ "$H2SNAP" = 1 ] && [ "$w0" = 1 ]; then
+if [ "$SHAPE" = frozen ] && [ "$NOFRONT" = 0 ]; then
+	[ "${3:-1}" = 0 ]; check "every root scan's start key is read" $? "${3:-none} without end and beg; the control's passes act on nothing, so none replaces a rescan"
+elif [ "$H2SNAP" = 1 ] && [ "$w0" = 1 ]; then
 	[ "${3:-1}" = 0 ] && [ $(( ${1:-0} + ${2:-0} )) -ge 1 ]; check "a snapshot pass replaces its root rescan" $? "${1:-none} alone, ${2:-none} resumed"
 else
 	[ "${3:-1}" = 0 ] && [ "${1:-1}" = 0 ] && [ "${2:-1}" = 0 ]; check "no pass replaces its root rescan, the snapshot pass or sync_walks off" $? "${1:-none} alone, ${2:-none} resumed"
