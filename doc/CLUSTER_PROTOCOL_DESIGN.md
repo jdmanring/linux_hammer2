@@ -1293,7 +1293,7 @@ rather than from the design document alone.
 
 - **C1. The flush propagates `modify_tid` by maximum, per host.** A
   parent's `modify_tid` is raised to the largest child written back and
-  never lowered (`hammer2_flush.c:901-903, 948-949`, upstream's lines 1018
+  never lowered (`hammer2_flush.c:901-903, 956-957`, upstream's lines 1018
   and 1066); two hosts flush on their own schedules, so an inode chain,
   an indirect block or the root reads two tids on a healthy cluster
   between one host's flush and the other's, and a maximum cannot show a
