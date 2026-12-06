@@ -1172,9 +1172,10 @@ sh /tmp/kmsg-stream.sh --started $K
 trap 'kill $KPID 2>/dev/null' EXIT
 echo "mounts-before $(( $(mount 2>/dev/null | grep -c ' type hammer2') ))"
 w0=$H2WALKS; [ "$w0" = alt ] && w0=1
-pr=; [ "$H2PRUNE" = 1 ] && pr=sync_prune=1	# a module without it loads as it did
+# A module without sync_prune loads with the kernel's "unknown parameter
+# 'sync_prune' ignored" line (kernel/module/main.c, unknown_module_param_cb).
 { echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# an earlier run's leaks are its own
-insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 $pr || { echo "insmod failed"; exit 1; }
+insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 sync_prune=$H2PRUNE || { echo "insmod failed"; exit 1; }
 echo "sync-snapshot $(cat /sys/module/hammer2/parameters/sync_snapshot)"
 echo "sync-walks $(cat /sys/module/hammer2/parameters/sync_walks 2>/dev/null || echo absent)"
 echo "sync-prune $(cat /sys/module/hammer2/parameters/sync_prune 2>/dev/null || echo absent)"
@@ -2114,9 +2115,8 @@ KPID=$!
 sh /tmp/kmsg-stream.sh --started $K
 trap 'kill $KPID 2>/dev/null' EXIT
 w0=$H2WALKS; [ "$w0" = alt ] && w0=1
-pr=; [ "$H2PRUNE" = 1 ] && pr=sync_prune=1
 { echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# an earlier run's leaks are its own
-insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 $pr || { echo "insmod failed"; exit 1; }
+insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 sync_prune=$H2PRUNE || { echo "insmod failed"; exit 1; }
 kl() { sh /tmp/kmsg-stream.sh --read $K; }	# every read waits for the reader first
 klog() { kl | grep -c "$1"; }
 passes() { echo $(( $(klog "sync_slaves pfs $1") + $(klog 'syncsnap: idle clindex') - $(klog 'syncsnap: idlestamp') )); }
