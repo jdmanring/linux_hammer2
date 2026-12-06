@@ -720,7 +720,7 @@ Another element's sync thread reaches only chains of its own element,
 each found by its `clindex` (`hammer2_synchro.c:309`, `:2174`, `:2328`),
 and the pass's own snapshot, other threads' syncs and the remote
 server's snapshot commands (`hammer2_remote.c:112-114`) touch the slave's
-root chain (`:690`, `hammer2_ioctl.c:1149-1154`) and no root key. Under these a key round 1 found equal is still
+root chain (`:690`, `hammer2_ioctl.c:1155-1160`) and no root key. Under these a key round 1 found equal is still
 equal: the source is the snapshot, and the thread's round-1 writes touch
 the keys it acted on and the indirect blocks and root above them, while
 a move of a key between indirect blocks keeps the leaf's bref, its
@@ -749,7 +749,7 @@ narrowing's control can fail. The chmod's success with its sync failed
 is the carried `XXX return error somehow?` of that function, upstream's.
 Over the wire the source
 snapshot is taken on the peer by the peer's server
-(`hammer2_ioctl.c:1058-1064`) and is a PFS a mount there could write.
+(`hammer2_ioctl.c:1064-1070`) and is a PFS a mount there could write.
 The refusal is built by name rather than by the server's list of the
 snapshots it holds: a PFS whose name carries the pass's suffix,
 `<pfs>.h2sync-src`, is refused any mount (`hammer2_remote_is_source()`,
@@ -767,7 +767,7 @@ With no mount of
 a source there is no remount to refuse; an element of the suffix's name
 can still join a mounted PFS by `pfs-create` with that PFS's cluster id,
 a name collision rather than a pass's source, which takes a fresh cluster
-id (`hammer2_ioctl.c:1286`). The suffix's name is still reserved: an
+id (`hammer2_ioctl.c:1292`). The suffix's name is still reserved: an
 element named `<pfs>.h2sync-src` on the master's device is what that
 PFS's pass deletes by name at its start, so while it is mounted every
 pass stops as under a read-only mount, and unmounted it is deleted. The
@@ -887,12 +887,12 @@ line, and it prunes nothing: no skip is built (item 7; the
 eligible (item 6) and item 10's controls do not exist. Under
 `HAMMER2_LOCKDEBUG` alone an instrument prints what the capture read on
 each snapshot (`hammer2_snap_gen()`, `hammer2_snap_queues()`,
-`hammer2_ioctl.c:912, 950`).** The plan review of 2026-11-01 (five rounds, served by Gemini 4
+`hammer2_ioctl.c:918, 956`).** The plan review of 2026-11-01 (five rounds, served by Gemini 4
 Argon, transcript kept as
 `p8-notes/plan-review-20261101-a971c20377d8e83c7.jsonl` in the data
 tree) found the residue veto unsound as the design of 2026-10-30 wrote
 it: `hammer2_pfs_snapshot()` itself calls `hammer2_inode_modify()` on
-the source PFS root inside the window (`hammer2_ioctl.c:1149`), which
+the source PFS root inside the window (`hammer2_ioctl.c:1155`), which
 queues that root on the PFS's sideq (`hammer2_inode.c:1895-1896`), so
 the queue leg read after the copy would veto every pass. The failure is
 closed (nothing would prune), not a wrong prune. The same review asked
@@ -922,14 +922,14 @@ source before it was applied, and no lever-2 code precedes it.
 1. *Where the legs are read, and what they read.* Replaces "reads both
    legs after the snapshot copy" and the delta across the window. Every
    leg is read once, at the cut: after the PFS sync returns and before
-   `hammer2_trans_sub()` (`hammer2_ioctl.c:1141`), the point the
-   instrument reads as `trans` (`:1137`), with the source root's inode
-   not yet locked (`:1144`). A pass is pruned-eligible only if, at that
+   `hammer2_trans_sub()` (`hammer2_ioctl.c:1147`), the point the
+   instrument reads as `trans` (`:1143`), with the source root's inode
+   not yet locked (`:1150`). A pass is pruned-eligible only if, at that
    point, both of the source PFS's queues are empty,
    `hammer2_count_chain_modified` is 0, the source device has never
    failed a flush since its mount (the latch below), and the
    blockset the copy will take, `pmp->pfs_iroot_blocksets[clindex]`
-   (`:1308`), equals the source element's root chain's own blockset,
+   (`:1314`), equals the source element's root chain's own blockset,
    both read inside the root chain's lock, which is the lock the flush
    holds when it refreshes the slot (`hammer2_flush.c:1186-1200`).
    Since that flush writes the slot only under `FSSYNC`, an `fsync` of
@@ -940,8 +940,8 @@ source before it was applied, and no lever-2 code precedes it.
    entries whose inodes were not written (the verification record, "A
    root fsync moved the slot a snapshot copies"). These are
    absolute readings, not deltas. The body's own work all follows the cut (the source root's
-   `hammer2_inode_modify()` at `hammer2_ioctl.c:1149`, which touches no
-   chain, and the snapshot root's create at `:1222`), so no leg can see it and no
+   `hammer2_inode_modify()` at `hammer2_ioctl.c:1155`, which touches no
+   chain, and the snapshot root's create at `:1228`), so no leg can see it and no
    excuse for the body is needed. On the source calls of the run above
    the count read 0 at this point on all 8 calls outside the backlog
    window and 362 to 687 on the 7 inside it, which veto.
@@ -989,7 +989,7 @@ source before it was applied, and no lever-2 code precedes it.
      return (`hammer2_chain.c:637`), and zeroed only when the structure
      is allocated at the device's mount. It is not tied to item 4's
      attachment instance: every snapshot registers its PFS through the
-     same join (`hammer2_ioctl.c:1463` calls `hammer2_pfsalloc()`), so an
+     same join (`hammer2_ioctl.c:1469` calls `hammer2_pfsalloc()`), so an
      attachment value moves on every pass, while the stranded chain lives
      as long as the device structure. After a flush failure, ENOSPC
      among them, lever 2 is off on that device until it is mounted
@@ -1027,7 +1027,7 @@ source before it was applied, and no lever-2 code precedes it.
 
 3. *Which caller captures.* Adds what the 2026-10-30 text left out.
    `hammer2_pfs_snapshot()` has four callers: the user ioctl
-   (`hammer2_ioctl.c:901`), the server for a remote slave
+   (`hammer2_ioctl.c:907`), the server for a remote slave
    (`hammer2_remote.c:690`), and the thread's source and target calls
    (`hammer2_synchro.c:1422, 1489`). It gains an out-parameter beside
    `mtidp` for the candidate and its validity; the ioctl and the target
@@ -1035,7 +1035,7 @@ source before it was applied, and no lever-2 code precedes it.
    the slave device's own unrelated generation (0x12 to 0x44 against
    the source's 0x14 to 0x5d in the run above), cannot overwrite the
    master's candidate. A source behind a connection is routed to
-   `hammer2_remote_snapshot_take()` (`hammer2_ioctl.c:1056-1063`), which
+   `hammer2_remote_snapshot_take()` (`hammer2_ioctl.c:1062-1069`), which
    carries the same out-parameter and fills it from the closing frame
    (item 6).
 
@@ -1070,18 +1070,18 @@ source before it was applied, and no lever-2 code precedes it.
    a mismatch there is read first as a finding about those two legs.
    No shape that
    times a pass does: the tree arm unmounts both mounts on every change
-   and reads that no thread is left (`cluster-sync.sh:1291-1292`), so
+   and reads that no thread is left (`cluster-sync.sh:1308-1309`), so
    each timed pass is a new thread's first pass and item 4 resets it,
    and a slave element left attached is written directly by the
-   frontend (`cluster-sync.sh:1749-1753`), so a pass finds nothing to
+   frontend (`cluster-sync.sh:1766-1770`), so a pass finds nothing to
    copy. The shape built for the local rates is the plan's candidate
    (i): a `HAMMER2_LOCKDEBUG` knob under which an XOP allocated with
    `HAMMER2_XOP_MODIFYING` skips every element whose `pfs_types[]` is
-   `SLAVE` when its element set is built (`hammer2_admin.c:663-680`),
+   `SLAVE` when its element set is built (`hammer2_admin.c:666-698`),
    with one exception: the PFS root's own inode flush in the sync's
    second stage, the `VOLHDR` call (`hammer2_vfsops.c:3944-3946`), runs
    on every element when the sync is the snapshot body's on the thread
-   (`hammer2_ioctl.c:1085`). Without it the target call's sync would
+   (`hammer2_ioctl.c:1091`). Without it the target call's sync would
    leave the slave device's volume header unwritten, and that dirt would
    sit in the count at the next cut. It does not keep the slave's root
    slot current by itself: the exempt flush refreshes the slot only
@@ -1096,7 +1096,7 @@ source before it was applied, and no lever-2 code precedes it.
    the target call too, for a root the frontend dirtied after the pass's
    flush. On a mismatch the target call flushes the
    slave root chain inside the body's own flush transaction, already
-   open at the cut (`hammer2_ioctl.c:1114`): `hammer2_sync_setflush()` on
+   open at the cut (`hammer2_ioctl.c:1120`): `hammer2_sync_setflush()` on
    the root (static in `hammer2_synchro.c` today, so it gains a prototype
    in `hammer2.h`), then `hammer2_flush()` with `FLUSH_TOP`, `FLUSH_ALL`
    and `FLUSH_FSSYNC` under the root chain's lock, without calling
@@ -1153,7 +1153,9 @@ source before it was applied, and no lever-2 code precedes it.
    flushed`. `sync_freeze` takes 1 or 0 and reads back the count of
    threads frozen, every thread of every PFS, under `hammer2_mntlk`.
    `cluster-sync.sh H2_PASS_SHAPE=frozen` is the shape, `H2_NOFRONT=0` its
-   control.
+   control. An XOP whose elements are all SLAVEs runs them under the
+   knob anyway, since a strategy write completes its folio only inside
+   an element's run and would otherwise stay under writeback.
 
 6. *The remote veto.* Replaces "travels on the snapshot reply's closing
    frame", which named no field. Over the wire the capture and every
@@ -1272,7 +1274,7 @@ A snapshot pass that can acknowledge still walks the whole root index once
 a round even when one file changed. Lever 2 prunes subtrees the last
 verified snapshot already compared, keyed on `mirror_tid` rather than the
 cut: the cut is the snapshot flush transaction's id, taken right after
-the PFS sync (`hammer2_ioctl.c:1078-1141`), and a writer that took its tid before cut N
+the PFS sync (`hammer2_ioctl.c:1084-1147`), and a writer that took its tid before cut N
 can land in snapshot N+1 under blocks whose propagated `modify_tid` sits
 below cut N, with no fixed slack bounding a stalled writer
 (`hammer2_flush.c:118-121`, `hammer2.h:1150-1159`,
@@ -1293,9 +1295,9 @@ bound to the source's and the slave's attachment instances (item 4), and
 under the lease a term or holder change is another device and counter.
 The candidate is read from
 `voldata.mirror_tid` at two points inside the shared snapshot helper
-`hammer2_pfs_snapshot()` (`hammer2_ioctl.c:1003`), past its early returns:
+`hammer2_pfs_snapshot()` (`hammer2_ioctl.c:1009`), past its early returns:
 after the pre-snapshot PFS sync returns, before `hammer2_trans_sub()`
-takes the cut (`:1081-1148`), and
+takes the cut (`:1087-1154`), and
 after the snapshot copy before its flush transaction closes. A pass
 prunes only when both read equal. The pre-snapshot PFS sync can itself
 move the generation (`hammer2_vfs_sync_pmp()` stage 2 flushes with
@@ -1343,7 +1345,7 @@ residue in the PFS queues; anything dirtied with no queue entry still
 keeps the module-wide `hammer2_count_chain_modified` above zero
 (incremented where the flag is first set, `hammer2_chain.c:1436`,
 decremented as the flush clears MODIFIED, `hammer2_flush.c:657-658`). The snapshot
-helper already syncs before it cuts (`hammer2_ioctl.c:1081-1148`); lever 2
+helper already syncs before it cuts (`hammer2_ioctl.c:1087-1154`); lever 2
 reads every leg at the cut, as absolute values, and prunes nothing on any
 pass that finds a leg set there (amendment, item 1). The counter is
 module-wide (a file-scope global across devices), so dirt on a sibling PFS
@@ -1384,7 +1386,7 @@ under `H2_SYNC_SNAPSHOT=0` are the amendment's item 8.
 
 **Backstops and S5.** A wrong prune deletes the last known-good target
 (the verified arm deletes it, `hammer2_synchro.c:1646-1658`; the snapshot
-carries `pfs_lsnap_tid`, `hammer2_ioctl.c:1154, 1270`; the next pass's cut
+carries `pfs_lsnap_tid`, `hammer2_ioctl.c:1160, 1276`; the next pass's cut
 is set at `hammer2_synchro.c:1606`), so the lever takes the target
 lifecycle of branch K: the target is kept across pruned verifications and
 retaken at an unpruned one every K passes and on any `rescan_all`, with
@@ -1467,7 +1469,7 @@ counter.
   has no reader here, so it stands as `DEFER(a consumer that reads a
   slave element directly, a static mount or a standalone slave mount)`
   in the section above.
-- Whether the snapshot's blockset copy, one element's at `hammer2_ioctl.c:1308` under
+- Whether the snapshot's blockset copy, one element's at `hammer2_ioctl.c:1314` under
   upstream's "doesn't work with real cluster", is enough for a snapshot
   taken as a source. For a single-element master it is; for a two-master
   cluster the snapshot is of one element, and whether that is the right
