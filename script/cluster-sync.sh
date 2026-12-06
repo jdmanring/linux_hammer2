@@ -346,7 +346,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	nk "'^cluster-umount ok'"; nk "'^rmmod ok'"; nk "'^crash-armed'"; nk '"COULD-NOT-RUN"'	# this run's own output
 	nk "'^stream '"; nk 'whole'	# kmsg-stream.sh --end's verdict, in this run's output
 	nk "'^h2nod'"; nk "'^h2nod-CL'"; nk "'^h2nod-LONE'"; nk "'^hammer2'"; nk "' type hammer2'"; nk '" type hammer2"'	# ps, lsmod, mount
-	nk "'h2sync-src'"; nk "'h2sync-tgt'"	# pfs-list
+	nk "'h2sync-src'"; nk "'h2sync-tgt'"; nk 'CLflags'	# pfs-list
 	nk "'blockref ('"; nk "'^data '"; nk "'^dirent \"q[0-9]*\" '"; nk "'([0-9]* inode, [0-9]* indirect, [0-9]* data, [0-9]* dirent)'"	# show and fsck
 	nk "'filename \"CL\"'"; nk "'filename \"CL.h2sync-src\"'"; nk "'filename \"CL.h2sync-tgt\"'"; nk "'filename \"m[0-9]\"\$'"; nk "'filename \"new[0-9]\"\$'"
 	nk '/^ *data\.[0-9]/'; nk '/^ *dirent\.[0-9]/'; nk '/^ *(indirect|empty)\.[0-9]/'; nk '/^ *inode\.[0-9]/'
@@ -1196,6 +1196,23 @@ if [ "$TREE" != 0 ]; then
 	hammer2 -s /mnt/h2m pfs-create CL >/dev/null 2>&1 || { echo "master pfs-create failed"; exit 1; }
 	clid=$(hammer2 -s /mnt/h2m pfs-list | awk '$3=="CL"{print $2}')
 	mount -t hammer2 /dev/vdb@CL /mnt/h2c || exit 1
+	# The snapshot ioctl takes NOSYNC alone from its caller's flags. The
+	# sync thread's PMPSYNC, beside it in hammer2_pfs_snapshot()'s flags,
+	# copies the source root's mode onto the snapshot, so a root at 0700
+	# snapshotted with that bit set reads 0700 where the ioctl's own
+	# snapshot reads a new PFS's 0755. Before the slave exists, so no
+	# thread runs, and the mode is put back.
+	if [ -s /tmp/h2ioctl ]; then
+		chmod 755 /tmp/h2ioctl; chmod 0700 /mnt/h2c
+		r=$(/tmp/h2ioctl -s /mnt/h2c CLflags 0x40000000 | awk '$1 == "snapshot" { print $2 }')
+		m=none; mkdir -p /mnt/h2f
+		if mount -t hammer2 /dev/vdb@CLflags /mnt/h2f; then m=$(stat -c %a /mnt/h2f); umount /mnt/h2f; fi
+		hammer2 -s /mnt/h2m pfs-delete CLflags >/dev/null 2>&1
+		chmod 0755 /mnt/h2c
+		echo "snapflags ${r:-none} $m $(hammer2 -s /mnt/h2m pfs-list | grep -c CLflags)"
+	else
+		echo "snapflags absent"
+	fi
 	mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
 	hammer2 -s /mnt/h2s -t SLAVE -u "$clid" pfs-create CL >/dev/null 2>&1 || { echo "slave pfs-create failed"; exit 1; }
 	echo "cluster-thread $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
@@ -2090,7 +2107,12 @@ fingerprint() {	# image
 
 # The guest half loads /tmp/hammer2.ko by name, so a module given under
 # another name through H2_KO is copied to that name.
-scp -q "$KO" "$GUEST_SSH:/tmp/hammer2.ko" && scp -q "$W/guest.sh" "$W/tail.sh" "$(dirname "$0")/kmsg-stream.sh" "$GUEST_SSH:/tmp/" || { echo "cluster: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
+# The ioctl exerciser, for the tree arm's snapshot-flags reading, built
+# here and statically as test-fixtures.sh builds it; an empty file stands
+# in when it does not build, which the reading reports as absent.
+cc -static -O2 -I"$(dirname "$0")/../src/sys/fs/hammer2" -o "$W/h2ioctl" \
+    "$(dirname "$0")/../test/hammer2-ioctl-exercise.c" >/dev/null 2>&1 || : > "$W/h2ioctl"
+scp -q "$KO" "$GUEST_SSH:/tmp/hammer2.ko" && scp -q "$W/guest.sh" "$W/tail.sh" "$W/h2ioctl" "$(dirname "$0")/kmsg-stream.sh" "$GUEST_SSH:/tmp/" || { echo "cluster: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
 GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK H2_NOFRONT=$NOFRONT TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
 if [ "${H2_CRASH:-0}" = 1 ]; then
 	# 6. The crash. The guest half runs to its armed line, the guest is
@@ -2287,6 +2309,13 @@ if [ "$TREE" != 0 ]; then
 # and a pass that verified.
 echo "  raw   tree files=$(val tree-files) write-s=$(val tree-write-seconds) settle-s=$(val tree-settle-seconds) idles=$(val tree-settle-idles) snapshot-passes=$(val tree-snap-passes)"
 a=$(val cluster-thread); [ "${a:-0}" = 1 ]; check "the SLAVE in a cluster starts one thread" $? "${a:-0}"
+set -- $(val snapflags)
+if [ "${1:-absent}" = absent ]; then
+	cnr="${cnr:+$cnr; }the ioctl exerciser did not build or copy, so the snapshot flags were not read"
+else
+	[ "$1" = 0 ] && [ "${2:-x}" = 755 ] && [ "${3:-x}" = 0 ]
+	check "the snapshot ioctl takes only NOSYNC from its caller's flags" $? "ioctl ${1:-none}, snapshot root mode ${2:-none} (700 is the source's, copied under the thread's flag), ${3:-none} left after its delete"
+fi
 a=$(val tree-files); [ "${a:-0}" = "$TREE" ]; check "the tree holds its $TREE files" $? "${a:-none} in $(val tree-write-seconds) s by $TREE_WRITERS writer(s)"
 a=$(val tree-settle-idles); [ "${a:-0}" -ge 2 ] 2>/dev/null; check "the thread is idle on the tree before the change" $? "${a:-none} idle pass(es) after $(val tree-settle-seconds) s"
 if [ "$SHAPE" = frozen ]; then
