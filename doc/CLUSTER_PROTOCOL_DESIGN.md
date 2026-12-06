@@ -259,7 +259,34 @@ command, and a served scan that found nothing reads as zero feeds and
 error zero rather than as a refusal, which the client reads as its
 master unreachable and never as an empty answer. A reply
 frame with no data for a type that has data, other than that data chain
-of a `NODATA` scan, is a protocol error and ends the connection.
+of a `NODATA` scan and the range record below, is a protocol error and
+ends the connection.
+
+**Lever 2 over the wire** (`doc/SYNC_DESIGN.md`, items 6 and 7). Three
+additions, each in space only this port speaks and each failing closed
+between mixed builds, by the rule the tag and sequence fields followed
+below. The snapshot reply's closing frame carries the master's candidate
+in eight bytes of `dmsg_hm2_feed.reserved` as `gen`, with
+`DMSG_HM2_FEEDF_GEN`, set only when every leg of the master's own capture
+passed; an older master sends neither, a message being allocated zeroed,
+so its slave keeps the remote veto and never prunes. A `scanall` carrying
+a threshold is a second request structure, `dmsg_hm2_xopp`, 192 bytes:
+`dmsg_hm2_xop` followed by `prune_tid` and 56 reserved bytes, under the
+same command number with the size its structure encodes
+(`DMSG_HM2_XOPP()`). It goes only as the transaction's `CREATE`, the
+continuations and the `DELETE` keeping the short form, and only from a
+slave holding a candidate, which only a master that sends one gave it:
+the flag is the version, and an older master never receives the long
+form. The server admits 192 bytes for `scanall` alone and honors the
+threshold only as a candidate this link sent for the scanned snapshot's
+source under the attachment it had then (`hammer2_remote_prune_tid()`),
+scanning whole otherwise, so the master's side does not rest on the
+slave's guard. Under an honored threshold the scan feeds a range record,
+an indirect blockref with `bytes` 0, never resolved. The client takes one
+only under the threshold its own request carried, below it, unresolved
+and inside the request's range, raises its ordering bound past the
+record's whole range so a key inside it is refused, and counts it; an
+older client never sends a threshold, so never receives one.
 
 Every reply frame names its call and its place in it. The request
 carries an eight-byte `tag` from a per-connection counter, each feed
