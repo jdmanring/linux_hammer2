@@ -507,7 +507,7 @@ hammer2_remote_feed(struct hammer2_remote_req *req, hammer2_chain_t *chain,
  */
 static void
 hammer2_remote_close(struct hammer2_remote_req *req, uint32_t error, int eof,
-    hammer2_key_t rkey, hammer2_tid_t tid)
+    hammer2_key_t rkey, hammer2_tid_t tid, hammer2_tid_t gen)
 {
 	kdmsg_msg_t *msg;
 	uint32_t cmd = DMSG_HM2_FEED | DMSGF_REPLY | DMSGF_DELETE;
@@ -522,6 +522,10 @@ hammer2_remote_close(struct hammer2_remote_req *req, uint32_t error, int eof,
 	memcpy(msg->any.hm2_feed.tag, req->req.tag, sizeof(req->req.tag));
 	if (eof)
 		msg->any.hm2_feed.flags = DMSG_HM2_FEEDF_EOF;
+	if (gen != 0) {		/* a generation is a flush's tid, never 0 */
+		msg->any.hm2_feed.gen = gen;
+		msg->any.hm2_feed.flags |= DMSG_HM2_FEEDF_GEN;
+	}
 	kdmsg_msg_write(msg);
 }
 
@@ -589,12 +593,15 @@ hammer2_remote_reserved_name(const char *name)
  * the transaction id on the closing frame.  SNAPDEL finds the link's entry
  * by the cluster id the request names and deletes by the name the entry
  * records.  Returns the final error, with *chainp the chain to feed, held
- * and unlocked, and *tidp the id.
+ * and unlocked, *tidp the id and *genp the candidate the closing frame
+ * carries, 0 for none.
  */
 static uint32_t
 hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
-    int clindex, hammer2_chain_t **chainp, hammer2_tid_t *tidp)
+    int clindex, hammer2_chain_t **chainp, hammer2_tid_t *tidp,
+    hammer2_tid_t *genp)
 {
+	struct hammer2_snapgen sg = { 0 };	/* XXX Linux: lever 2, item 6 */
 	hammer2_dev_t *hmp = req->hmp;
 	struct hammer2_remote *rm = hmp->remote;
 	struct hammer2_remote_snap *snap, *n;
@@ -605,6 +612,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 
 	*chainp = NULL;
 	*tidp = 0;
+	*genp = 0;
 
 	if (req->idx == DMSG_HM2_SNAPDEL_IDX) {
 		/*
@@ -689,7 +697,13 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	strscpy(snap->name, name, sizeof(snap->name));
 	error = hammer2_pfs_snapshot(pmp, clindex, name,
 	    HAMMER2_PFSSNAP_PMPSYNC | HAMMER2_PFSSNAP_MNTLOCKED,
-	    tidp, &spmp, NULL);
+	    tidp, &spmp, &sg);
+	/*
+	 * XXX Linux: the master's capture and every leg ran on its own
+	 * device; a refused candidate is never sent, so the slave adopts only
+	 * what this side would have (doc/SYNC_DESIGN.md, item 6).
+	 */
+	*genp = (error == 0 && sg.veto == 0) ? sg.gen : 0;
 	if (error || spmp == NULL || spmp->iroot == NULL) {
 		kfree(snap);
 		kprintf("syncsnap: snapshot %s for a peer error %d\n", name,
@@ -846,7 +860,7 @@ hammer2_remote_serve(struct work_struct *work)
 	hammer2_xop_t *xop = NULL;
 	hammer2_chain_t *parent = NULL, *chain = NULL;
 	hammer2_xop_fifo_t *fifo;
-	hammer2_tid_t tid = 0;
+	hammer2_tid_t tid = 0, gen = 0;
 	unsigned long t0 = jiffies;
 	uint32_t error = 0;
 	const char *why = NULL;
@@ -878,7 +892,8 @@ hammer2_remote_serve(struct work_struct *work)
 	}
 	if (desc == NULL) {
 		/* the snapshot commands: one chain or none, then the end */
-		error = hammer2_remote_snapshot(req, pmp, clindex, &chain, &tid);
+		error = hammer2_remote_snapshot(req, pmp, clindex, &chain, &tid,
+		    &gen);
 		if (chain) {
 			hammer2_remote_feed(req, chain, 0);
 			hammer2_chain_drop(chain);
@@ -1038,7 +1053,7 @@ out:
 	else
 		hammer2_remote_close(req, eof ? error : 0, eof,
 		    (xop && req->idx == 1) ? xop->xop_readdir.rkey :
-		    HAMMER2_KEY_MAX, tid);
+		    HAMMER2_KEY_MAX, tid, gen);
 
 	if (xop) {
 		hammer2_xop_retire(&xop->head, 1U << clindex);
@@ -1157,6 +1172,7 @@ struct hammer2_rcall {
 	int			eof;		/* the element fed its end */
 	hammer2_key_t		rkey;		/* a readdir's, from the end; 0 none */
 	hammer2_tid_t		tid;		/* a snapshot's, from the end */
+	hammer2_tid_t		gen;		/* its candidate, 0 none (Linux) */
 	uint32_t		error;		/* HAMMER2_ERROR_* of the end */
 };
 
@@ -1461,6 +1477,8 @@ hammer2_rcall_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
 				call->eof = 1;
 			call->rkey = msg->any.hm2_feed.rkey;
 			call->tid = msg->any.hm2_feed.tid;
+			if (msg->any.hm2_feed.flags & DMSG_HM2_FEEDF_GEN)
+				call->gen = msg->any.hm2_feed.gen;
 			/* the peer's own, for hammer2_remote_end() to judge */
 			if (call->error == 0)
 				call->error = msg->any.hm2_feed.error;
@@ -2305,7 +2323,8 @@ struct hammer2_rcand {
  */
 int
 hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
-    const char *name, hammer2_tid_t *tidp, hammer2_pfs_t **spmpp)
+    const char *name, hammer2_tid_t *tidp, hammer2_pfs_t **spmpp,
+    hammer2_tid_t *genp)
 {
 	const hammer2_inode_data_t *ripdata;
 	hammer2_inode_data_t *local;
@@ -2313,7 +2332,7 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 	struct hammer2_rcall *call;
 	struct hammer2_rframe *f;
 	hammer2_chain_t *chain = NULL;
-	hammer2_tid_t tid = 0;
+	hammer2_tid_t tid = 0, gen = 0;
 	struct uuid clid;
 	unsigned long deadline;
 	char want[HAMMER2_INODE_MAXNAME];
@@ -2322,6 +2341,8 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 
 	if (tidp)
 		*tidp = 0;
+	if (genp)
+		*genp = 0;
 	if (spmpp)
 		*spmpp = NULL;
 	if (pmp->iroot == NULL || len == 0 || len >= HAMMER2_INODE_MAXNAME)
@@ -2377,6 +2398,8 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 	if (error == HAMMER2_ERROR_EOF)
 		error = call->error;
 	tid = call->tid;
+	/* XXX Linux: lever 2, a candidate only from a clean end (item 6) */
+	gen = call->error == 0 ? call->gen : 0;
 	hammer2_rcall_end(call);
 	if (chain == NULL) {
 		hammer2_remote_dev_drop(cdev);
@@ -2421,12 +2444,14 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 		*spmpp = chain->pmp;
 	if (tidp)
 		*tidp = tid;
+	if (genp)
+		*genp = gen;
 	hammer2_chain_unlock(chain);
 	hammer2_chain_drop(chain);
 	hammer2_remote_dev_drop(cdev);
 	if (hammer2_debug & 0x8000)
-		kprintf("syncsnap: remote snapshot %s tid %016llx\n", name,
-		    (long long)tid);
+		kprintf("syncsnap: remote snapshot %s tid %016llx gen %016llx\n",
+		    name, (long long)tid, (long long)gen);
 
 	return (0);
 }

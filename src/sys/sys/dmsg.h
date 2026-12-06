@@ -606,12 +606,20 @@ struct dmsg_hm2_feed {
 	uint64_t	rkey;		/* a readdir's next key, closing frame */
 	uint64_t	tid;		/* a snapshot's transaction id, closing frame */
 	uint8_t		tag[8];		/* the request's */
-	uint8_t		reserved[24];
+	uint64_t	gen;		/* a snapshot's candidate, with FEEDF_GEN */
+	uint8_t		reserved[16];
 };
 
 typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
 
 #define DMSG_HM2_FEEDF_EOF	0x00000001	/* the element fed its end, error is its */
+/*
+ * XXX Linux: lever 2 (doc/SYNC_DESIGN.md, the amendment's item 6).  gen is
+ * the master's flush generation at the snapshot's cut, sent only when every
+ * leg of the master's capture passed.  A peer that predates the field sends
+ * neither, a message being allocated zeroed, and its slave never prunes.
+ */
+#define DMSG_HM2_FEEDF_GEN	0x00000002
 
 #define DMSG_HM2_XOP_BASE	0x010
 #define DMSG_HM2_XOP_COUNT	21
