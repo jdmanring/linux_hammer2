@@ -222,6 +222,11 @@ if [ "${1:-}" = "--selftest" ]; then
 	# Built from the format: no kept run has printed either yet.
 	sample 'f|eligible' '[  120.100000] syncsnap: prune clindex 1 eligible veto 0000 gen 000000000000005d last 0000000000000049'
 	sample 'f|unpruned' '[  190.100000] syncsnap: prune clindex 1 unpruned veto 0030 gen 0000000000000061 last 000000000000005d'
+	# Built from the format: lever 2's skip, which no kept run has printed.
+	sample 'f' '[  300.000000] syncsnap: pruning clindex 1 below 000000000000005d'
+	sample 'f|snapshot' '[  322.000000] syncsnap: ranges clindex 1 snapshot fed 196 skipped 196 total 196'
+	sample 'f|live' '[  330.000000] syncsnap: ranges clindex 1 live fed 0 skipped 0 total 196'
+	sample 'f' '[  322.100000] syncsnap: range 8000000000000000/62 against 8000000000000000/63, scan ended'
 	sample 'f' '[  160.200000] syncsnap: hook 3 clindex 1'
 	sample 'f' '[  130.000000] syncsnap: stale slot flushed for CL.h2sync-tgt status 00000000'
 	sample 'f' '[  160.300000] syncsnap: veto writer 1 held'
@@ -271,6 +276,10 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'syncsnap: pass clindex' 1
 	pat g 'syncsnap: prune clindex' 2
 	pat g 'syncsnap: prune clindex .* eligible ' 1
+	pat g 'syncsnap: pruning clindex' 1
+	pat a 'syncsnap: ranges clindex' 2
+	pat a 'syncsnap: ranges clindex .* snapshot ' 1
+	pat a 'syncsnap: ranges clindex .* live ' 1
 	pat g 'syncsnap: hook ' 1
 	pat g 'syncsnap: stale slot flushed' 1
 	pat g 'syncsnap: hook 5 clindex' 0
@@ -696,9 +705,29 @@ H2SNAP=${H2_SYNC_SNAPSHOT:-1}
 # file with its own bytes until a pass reads eligible and verifies.
 # H2_NOFRONT=0 is its control: the frontend writes the slave, so the timed
 # pass copies nothing.
+# H2_PRUNE=1 loads the module with sync_prune=1, lever 2's skip (the
+# amendment's items 7 and 8): an eligible snapshot pass skips each subtree
+# of the snapshot no flush has touched since the last verified pass, and
+# every pass prints the range records returned while it ran.
+# H2_FROZEN_CHANGE is the frozen shape's change, named as H2_PASS_SHAPE
+# names the others': one (the default), few, spread, delete, rename or
+# bulk.
 WALKS=${H2_SYNC_WALKS:-1}
 SHAPE=${H2_PASS_SHAPE:-one}
 NOFRONT=${H2_NOFRONT:-1}
+PRUNE=${H2_PRUNE:-0}
+FCHANGE=${H2_FROZEN_CHANGE:-one}
+case $PRUNE in 0|1) ;; *)
+	echo "cluster: COULD-NOT-RUN: H2_PRUNE is 0 or 1" >&2; exit 2 ;;
+esac
+case $FCHANGE in one|few|spread|delete|rename|bulk) ;; *)
+	echo "cluster: COULD-NOT-RUN: H2_FROZEN_CHANGE is one, few, spread, delete, rename or bulk" >&2; exit 2 ;;
+esac
+if [ "$FCHANGE" != one ] && [ "$SHAPE" != frozen ]; then
+	echo "cluster: COULD-NOT-RUN: H2_FROZEN_CHANGE needs H2_PASS_SHAPE=frozen" >&2; exit 2
+fi
+# The change a tree run writes: the shape's own, or the frozen shape's.
+CHG=$SHAPE; [ "$SHAPE" = frozen ] && CHG=$FCHANGE
 case $WALKS in 0|1|alt) ;; *)
 	echo "cluster: COULD-NOT-RUN: H2_SYNC_WALKS is 0, 1 or alt" >&2; exit 2 ;;
 esac
@@ -717,13 +746,13 @@ fi
 # Every change but bulk writes file f<change> of directory d<change>, or
 # of 8 or 100 directories, and rename moves it into d<change + 1>, so each
 # must already exist: a smaller tree turns a rewrite into a new file.
-if [ "$TREE" != 0 ] && [ "$SHAPE" != bulk ] && [ $(( TREE % TREE_FAN )) = 0 ] &&
+if [ "$TREE" != 0 ] && [ "$CHG" != bulk ] && [ $(( TREE % TREE_FAN )) = 0 ] &&
     { [ $(( TREE / TREE_FAN )) -le "$PASS_CHANGES" ] || [ "$TREE_FAN" -le $(( PASS_CHANGES + 1 )) ]; }; then
-	echo "cluster: COULD-NOT-RUN: H2_PASS_SHAPE=$SHAPE over $PASS_CHANGES change(s) needs more than $PASS_CHANGES file(s) a directory and more than $(( PASS_CHANGES + 1 )) directories" >&2; exit 2
+	echo "cluster: COULD-NOT-RUN: H2_PASS_SHAPE=$SHAPE ($CHG) over $PASS_CHANGES change(s) needs more than $PASS_CHANGES file(s) a directory and more than $(( PASS_CHANGES + 1 )) directories" >&2; exit 2
 fi
-if [ "$TREE" != 0 ] && { { [ "$SHAPE" = spread ] && [ "$TREE_FAN" -lt 100 ]; } ||
-    { [ "$SHAPE" = few ] && [ "$TREE_FAN" -lt 8 ]; } ||
-    { [ "$SHAPE" = bulk ] && [ $(( TREE / TREE_FAN )) -lt $(( (4000 + TREE_FAN - 1) / TREE_FAN )) ]; }; }; then
+if [ "$TREE" != 0 ] && { { [ "$CHG" = spread ] && [ "$TREE_FAN" -lt 100 ]; } ||
+    { [ "$CHG" = few ] && [ "$TREE_FAN" -lt 8 ]; } ||
+    { [ "$CHG" = bulk ] && [ $(( TREE / TREE_FAN )) -lt $(( (4000 + TREE_FAN - 1) / TREE_FAN )) ]; }; }; then
 	echo "cluster: COULD-NOT-RUN: H2_PASS_SHAPE=few needs 8 directories, spread 100 and bulk 4000 files" >&2; exit 2
 fi
 # The tree arm times the snapshot pass by its begin and end lines, which
@@ -999,6 +1028,16 @@ finish() {
 	echo "snap-target-prints $(kl | awk '/syncsnap: snapshot [^ ]*\.h2sync-tgt blockset (equal|stale)/ { p = 1 } /syncsnap: target/ { if ($NF == "taken" && p) n++; p = 0 } END { print n + 0 }')"
 	echo "snap-verify-rounds $(kl | grep 'syncsnap: verified' | sed 's/.*rounds //' | sort -n | tail -1)"
 	echo "snap-last-idle $(kl | grep 'syncsnap: idle clindex' | tail -1 | sed 's/.*master //')"
+	# Lever 2's scope over the whole run (the amendment's item 8): the
+	# ranges lines every pass prints, the records fed to live and idle
+	# stamp passes and to snapshot passes, the largest module-wide total
+	# a line carried; then the passes that set a threshold.
+	echo "ranges-run $(kl | awk '
+		/syncsnap: ranges clindex .* live / { for (i = 1; i < NF; i++) if ($i == "fed") lf += $(i + 1) }
+		/syncsnap: ranges clindex .* snapshot / { for (i = 1; i < NF; i++) if ($i == "fed") sf += $(i + 1) }
+		/syncsnap: ranges clindex/ { n++; for (i = 1; i < NF; i++) if ($i == "total" && $(i + 1) + 0 > m) m = $(i + 1) + 0 }
+		END { print n + 0, lf + 0, sf + 0, m + 0 }')"
+	echo "pruning-lines $(klog 'syncsnap: pruning clindex')"
 	# 1a over the whole run: the root's stamps taken alone, and the scans
 	# begun past key 0 that run to the last key, which only a resumed
 	# segment does; a narrowed scan (1b) ends at its own key and is
@@ -1133,10 +1172,12 @@ sh /tmp/kmsg-stream.sh --started $K
 trap 'kill $KPID 2>/dev/null' EXIT
 echo "mounts-before $(( $(mount 2>/dev/null | grep -c ' type hammer2') ))"
 w0=$H2WALKS; [ "$w0" = alt ] && w0=1
+pr=; [ "$H2PRUNE" = 1 ] && pr=sync_prune=1	# a module without it loads as it did
 { echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# an earlier run's leaks are its own
-insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 || { echo "insmod failed"; exit 1; }
+insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 $pr || { echo "insmod failed"; exit 1; }
 echo "sync-snapshot $(cat /sys/module/hammer2/parameters/sync_snapshot)"
 echo "sync-walks $(cat /sys/module/hammer2/parameters/sync_walks 2>/dev/null || echo absent)"
+echo "sync-prune $(cat /sys/module/hammer2/parameters/sync_prune 2>/dev/null || echo absent)"
 mkdir -p /mnt/h2m /mnt/h2s /mnt/h2c /mnt/h2l
 kl() { sh /tmp/kmsg-stream.sh --read $K; }	# every read waits for the reader first
 klog() { kl | grep -c "$1"; }
@@ -1307,7 +1348,17 @@ if [ "$TREE" != 0 ]; then
 		fz1=$(cat /sys/module/hammer2/parameters/sync_freeze)
 		nt=$(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod' /tmp/h2ps; true; } || echo unread)
 		echo "$H2_NOFRONT" > /sys/module/hammer2/parameters/sync_slave_nofront
-		printf '%s.%s %0600d\n' $c $c $c > /mnt/h2c/t/d$c/f$c
+		case $FCHANGE in
+		one) printf '%s.%s %0600d\n' $c $c $c > /mnt/h2c/t/d$c/f$c ;;
+		few) d=0; while [ $d -lt 8 ]; do printf '%s.%s %0600d\n' $c $d $c > /mnt/h2c/t/d$d/f$c; d=$((d + 1)); done ;;
+		spread) d=0; while [ $d -lt 100 ]; do printf '%s.%s %0600d\n' $c $d $c > /mnt/h2c/t/d$d/f$c; d=$((d + 1)); done ;;
+		delete) rm /mnt/h2c/t/d$c/f$c ;;
+		rename) mv /mnt/h2c/t/d$c/f$c /mnt/h2c/t/d$((c + 1))/r$c ;;
+		bulk) d=0; while [ $d -lt $TREE_FAN ]; do
+			f=0; while [ $f -lt $(( (4000 + TREE_FAN - 1) / TREE_FAN )) ]; do
+				printf '%s.%s %0600d\n' $c $f $c > /mnt/h2c/t/d$d/f$f; f=$((f + 1)); done
+			d=$((d + 1)); done ;;
+		esac
 		sync
 		timeout 600 umount /mnt/h2c
 		echo "change-$c-frozen $fz0 $fz1 $(cat /sys/module/hammer2/parameters/sync_freeze) $nt $(( $(klog 'syncsnap: begin clindex') - b0 )) $(cat /sys/module/hammer2/parameters/sync_slave_nofront)"
@@ -1385,6 +1436,10 @@ if [ "$TREE" != 0 ]; then
 			echo "change-$c-prune $(kl | tail -n +$((l0 + 1)) | awk '/syncsnap: prune clindex/ { p = $0; sub(/.*syncsnap: prune clindex [0-9]* /, "", p); gsub(/ /, "_", p); print p; f = 1; exit } END { if (!f) print "none" }')"
 			echo "change-$c-acted $(kl | tail -n +$((l0 + 1)) | awk '/syncsnap: verify clindex .* round 1 / { a = $0; sub(/.* acted /, "", a); sub(/ .*/, "", a); print a; f = 1; exit } END { if (!f) print "none" }')"
 			echo "change-$c-stale-slot $(kl | tail -n +$((l0 + 1)) | grep -c 'syncsnap: stale slot flushed')"
+			# Lever 2's skip in the timed pass: its pruning line, and the
+			# records its rounds were fed and its slave cursor skipped.
+			echo "change-$c-pruning $(kl | tail -n +$((l0 + 1)) | awk '/syncsnap: end clindex/ { exit } /syncsnap: pruning clindex/ { n++ } END { print n + 0 }')"
+			echo "change-$c-ranges $(kl | tail -n +$((l0 + 1)) | awk '/syncsnap: end clindex/ { exit } /syncsnap: ranges clindex .* snapshot / { for (i = 1; i < NF; i++) { if ($i == "fed") f += $(i + 1); if ($i == "skipped") s += $(i + 1) } } END { print f + 0, s + 0 }')"
 			echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
 		fi
 		[ -n "$knob" ] && echo "change-$c-knob-left $(cat /sys/module/hammer2/parameters/$knob)"
@@ -2059,8 +2114,9 @@ KPID=$!
 sh /tmp/kmsg-stream.sh --started $K
 trap 'kill $KPID 2>/dev/null' EXIT
 w0=$H2WALKS; [ "$w0" = alt ] && w0=1
+pr=; [ "$H2PRUNE" = 1 ] && pr=sync_prune=1
 { echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# an earlier run's leaks are its own
-insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 || { echo "insmod failed"; exit 1; }
+insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 $pr || { echo "insmod failed"; exit 1; }
 kl() { sh /tmp/kmsg-stream.sh --read $K; }	# every read waits for the reader first
 klog() { kl | grep -c "$1"; }
 passes() { echo $(( $(klog "sync_slaves pfs $1") + $(klog 'syncsnap: idle clindex') - $(klog 'syncsnap: idlestamp') )); }
@@ -2120,7 +2176,7 @@ fingerprint() {	# image
 cc -static -O2 -I"$(dirname "$0")/../src/sys/fs/hammer2" -o "$W/h2ioctl" \
     "$(dirname "$0")/../test/hammer2-ioctl-exercise.c" >/dev/null 2>&1 || : > "$W/h2ioctl"
 scp -q "$KO" "$GUEST_SSH:/tmp/hammer2.ko" && scp -q "$W/guest.sh" "$W/tail.sh" "$W/h2ioctl" "$(dirname "$0")/kmsg-stream.sh" "$GUEST_SSH:/tmp/" || { echo "cluster: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
-GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK H2_NOFRONT=$NOFRONT TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
+GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK H2_NOFRONT=$NOFRONT H2PRUNE=$PRUNE FCHANGE=$FCHANGE TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
 if [ "${H2_CRASH:-0}" = 1 ]; then
 	# 6. The crash. The guest half runs to its armed line, the guest is
 	# destroyed under it (a power cut, so the session ends with it), both
@@ -2349,6 +2405,28 @@ while [ $c -le "$PASS_CHANGES" ]; do
 			check "change $c: the timed pass is eligible and carries the change" $? "prune ${p:-none}, round 1 acted ${a:-none}"
 		else
 			[ "${a:-x}" = 0 ]; check "control: with the frontend writing the slave, the timed pass copies nothing" $? "prune ${p:-none}, round 1 acted ${a:-none}"
+		fi
+		# Lever 2's skip in the timed pass. Under sync_prune the eligible
+		# pass sets its threshold; a change of one file or a few leaves
+		# most of the snapshot below it, so the source feeds records and
+		# the slave skips them, and a one-file change's largest root scan
+		# stays under a tenth of the tree, where an unpruned one walks it
+		# whole. spread and bulk touch most of the root index and are read.
+		np=$(val change-$c-pruning); set -- $(val change-$c-ranges)
+		rf=${1:-}; rs=${2:-}; ls=$(val change-$c-pass | awk '{ print $7 }')
+		echo "  raw   change $c: ${np:-none} pruning line(s), ${rf:-none} range record(s) fed, ${rs:-none} skipped, largest scan ${ls:-none} iterations"
+		if [ "$PRUNE" = 1 ]; then
+			[ "${np:-x}" = 1 ]; check "change $c: the eligible pass prunes" $? "${np:-none} pruning line(s), prune ${p:-none}"
+			case $FCHANGE in one|few|delete|rename)
+				[ "${rf:-0}" -ge 1 ] 2>/dev/null && [ "${rs:-0}" -ge 1 ] 2>/dev/null
+				check "change $c: the source feeds range records and the slave skips them" $? "${rf:-none} fed, ${rs:-none} skipped" ;;
+			esac
+			case $FCHANGE in one|delete|rename)
+				[ "${ls:-x}" -le $(( TREE / 10 )) ] 2>/dev/null
+				check "change $c: the pruned root scan stays under a tenth of the tree" $? "${ls:-none} iterations against $TREE files" ;;
+			esac
+		else
+			[ "${np:-x}" = 0 ] && [ "${rf:-x}" = 0 ]; check "change $c: without sync_prune the pass skips nothing" $? "${np:-none} pruning line(s), ${rf:-none} fed"
 		fi
 	else
 	a=$(val change-$c-threads-down); [ "${a:-1}" = 0 ]; check "change $c: the slave element leaves while the master is written" $? "${a:-none} thread(s)"
@@ -2675,7 +2753,26 @@ fi
 # H2_SYNC_SNAPSHOT=0 holds by construction, since only the snapshot pass
 # sets the list's walks. A crash run's klog is its restarted guest's.
 a=$(val sync-snapshot); b=$(val sync-walks); w0=$WALKS; [ "$w0" = alt ] && w0=1
-[ "${a:-x}" = "$H2SNAP" ] && [ "${b:-x}" = "$w0" ]; check "the module runs with the parameters asked for" $? "sync_snapshot ${a:-none} of $H2SNAP, sync_walks ${b:-none} of $w0"
+pv=$(val sync-prune)
+[ "${a:-x}" = "$H2SNAP" ] && [ "${b:-x}" = "$w0" ] && { [ "${pv:-x}" = "$PRUNE" ] || { [ "$PRUNE" = 0 ] && [ "${pv:-x}" = absent ]; }; }
+check "the module runs with the parameters asked for" $? "sync_snapshot ${a:-none} of $H2SNAP, sync_walks ${b:-none} of $w0, sync_prune ${pv:-none} of $PRUNE"
+# Lever 2's scope (the amendment's item 8): every pass prints the range
+# records returned while it ran, and only a snapshot pass under sync_prune
+# may move the count. A module from before the skip prints none and has no
+# sync_prune, and is read. Under sync_prune every eligible pass sets its
+# threshold; without it, or without the snapshot pass, nothing is fed.
+set -- $(val ranges-run); pl=$(val pruning-lines); el=$(val snap-prune-eligible)
+if [ "${pv:-absent}" = absent ]; then
+	echo "  raw   lever 2's skip: a module without sync_prune, ${1:-none} ranges line(s)"
+else
+	[ "${1:-0}" -ge 1 ] 2>/dev/null && [ "${2:-x}" = 0 ]; check "no live or idle stamp pass returns a range record" $? "${2:-none} fed to live passes, ${3:-none} to snapshot passes, over ${1:-none} ranges line(s)"
+	if [ "$PRUNE" = 1 ] && [ "$H2SNAP" = 1 ]; then
+		[ "${pl:-x}" = "${el:-0}" ]; check "every eligible pass prunes" $? "${pl:-none} pruning line(s), ${el:-none} eligible"
+		echo "  read  lever 2's skip over the run: ${3:-none} range record(s) fed to snapshot passes, module total ${4:-none}"
+	else
+		[ "${3:-x}" = 0 ] && [ "${4:-x}" = 0 ] && [ "${pl:-x}" = 0 ]; check "without sync_prune and the snapshot pass no pass returns a range record" $? "${3:-none} fed to snapshot passes, total ${4:-none}, ${pl:-none} pruning line(s)"
+	fi
+fi
 set -- $(val walks-run)
 echo "  read  1a over the run: ${1:-none} stamp(s) alone, ${2:-none} resumed segment(s), ${3:-none} START_SCAN line(s) without end and beg, ${4:-none} narrowed scan(s)"
 if [ "$SHAPE" = frozen ] && [ "$NOFRONT" = 0 ]; then
@@ -2809,7 +2906,7 @@ nd=$(grep -c '^data ' "$W/fp.master")
 # fingerprint's expected count is the set's 35, bigdir's NBIG, bigdir2's NBIG2 and
 # the marked set's 20 (20 made, 10 deleted and 10 new during the pass).
 want_files=$((35 + NBIG + NBIG2 + 20)); [ "$TREE" = 0 ] || want_files=$TREE
-[ "$SHAPE" = delete ] && want_files=$((TREE - PASS_CHANGES))
+[ "$CHG" = delete ] && want_files=$((TREE - PASS_CHANGES))
 [ "$nm" = "$want_files" ] && [ "$nd" -gt 0 ]; check "the master's PFS holds the $want_files files, by its own media" $? "$nm file entries, $nd data blocks"
 cmp -s "$W/fp.master" "$W/fp.slave"; check "the slave's PFS matches the master's entry for entry and block for block" $? "$ns file entries; $(diff "$W/fp.master" "$W/fp.slave" | grep -c '^[<>]') lines differ of $(wc -l < "$W/fp.master")"
 # A snapshot copies its element's root from pfs_iroot_blocksets[], a slot
