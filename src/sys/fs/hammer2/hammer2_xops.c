@@ -908,8 +908,6 @@ hammer2_xop_scanall(hammer2_xop_t *arg, void *scratch, int clindex)
 	/* Assert required flags. */
 	KKASSERT(xop->resolve_flags & HAMMER2_RESOLVE_SHARED);
 	KKASSERT(xop->lookup_flags & HAMMER2_LOOKUP_SHARED);
-	/* XXX Linux: lever 2 does not prune scanall */
-	xop->lookup_flags &= ~HAMMER2_LOOKUP_PRUNE;
 
 	/*
 	 * The inode's chain is the iterator.  If we cannot acquire it our
@@ -935,15 +933,19 @@ hammer2_xop_scanall(hammer2_xop_t *arg, void *scratch, int clindex)
 	/*
 	 * Generic scan of exact records.  Note that indirect blocks are
 	 * automatically recursed and will not be returned.
+	 *
+	 * XXX Linux: unless lever 2's threshold is set, when an indirect block
+	 * below it is fed as a range record; see hammer2_chain_lookup_core().
+	 * Zero is the carried scan.
 	 */
-	chain = hammer2_chain_lookup(&parent, &key_next, xop->key_beg,
-	    xop->key_end, &error, xop->lookup_flags);
+	chain = hammer2_chain_lookup_prune(&parent, &key_next, xop->key_beg,
+	    xop->key_end, &error, xop->lookup_flags, xop->prune_tid);
 	while (chain) {
 		error = hammer2_xop_feed(&xop->head, chain, clindex, 0);
 		if (error)
 			goto break2;
-		chain = hammer2_chain_next(&parent, chain, &key_next,
-		    xop->key_end, &error, xop->lookup_flags);
+		chain = hammer2_chain_next_prune(&parent, chain, &key_next,
+		    xop->key_end, &error, xop->lookup_flags, xop->prune_tid);
 	}
 break2:
 	if (chain) {

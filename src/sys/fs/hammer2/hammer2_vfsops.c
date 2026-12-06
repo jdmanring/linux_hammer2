@@ -205,6 +205,15 @@ module_param_named(sync_snapshot, hammer2_sync_snapshot, int, 0644);
 int hammer2_sync_walks = 1;
 module_param_named(sync_walks, hammer2_sync_walks, int, 0644);
 /*
+ * XXX Linux: lever 2.  One lets a snapshot pass whose candidate is eligible
+ * skip every indirect block of the snapshot whose mirror_tid is below the
+ * last verified generation; zero, the default until the kept target is
+ * built, is the unpruned pass.  Read once a pass.  See doc/SYNC_DESIGN.md,
+ * "Skipping unchanged subtrees".
+ */
+int hammer2_sync_prune;
+module_param_named(sync_prune, hammer2_sync_prune, int, 0644);
+/*
  * Linux: the HM2 XOP API server's bound on a wait for the peer: the window
  * continuation a request stops at, and the try for hammer2_mntlk a request
  * starts with.  See hammer2_remote.c; the client's bound of the design note

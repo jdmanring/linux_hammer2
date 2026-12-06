@@ -145,6 +145,15 @@ typedef struct hammer2_deferred_list {
 	int			root_unclean;
 	int			root_cont;
 	hammer2_key_t		root_last;
+	/*
+	 * XXX Linux: lever 2's threshold for this pass's source scans, set by
+	 * hammer2_sync_pass_snap() for an eligible pass under sync_prune and 0
+	 * on every other pass; see hammer2_chain_lookup_core().  range_skips
+	 * counts the times this pass's slave cursor was moved past a record.
+	 * Reset per pass.
+	 */
+	hammer2_tid_t		prune_tid;
+	int			range_skips;
 } hammer2_deferred_list_t;
 
 
@@ -795,6 +804,7 @@ hammer2_sync_pass(hammer2_thread_t *thr, hammer2_pfs_t *snap_pmp,
 	int k, nk;		/* XXX Linux: see hammer2_deferred_list.narrow */
 	int stop;
 	hammer2_key_t kbeg, klast;
+	int ranges0;		/* XXX Linux: hammer2_prune_ranges at the start */
 
 	if (hammer2_debug & 0x8000)
 		kprintf("sync_slaves pfs %s clindex %d\n",
@@ -805,6 +815,8 @@ hammer2_sync_pass(hammer2_thread_t *thr, hammer2_pfs_t *snap_pmp,
 	list->failed = 0;	/* XXX Linux */
 	list->acted = 0;	/* XXX Linux */
 	list->kept = 0;		/* XXX Linux */
+	list->range_skips = 0;	/* XXX Linux */
+	ranges0 = READ_ONCE(hammer2_prune_ranges);
 	/*
 	 * XXX Linux: a rescan set that overflowed asks this pass to compare
 	 * every inode, and an entry this pass notes is the next one's; see
@@ -997,6 +1009,17 @@ next_key:	/* XXX Linux: 1b */
 	if (ferror && error == 0)
 		error = ferror;
 
+	/*
+	 * XXX Linux: lever 2's scope (doc/SYNC_DESIGN.md, the amendment's item
+	 * 8), printed by every pass of every kind: the range records returned
+	 * module-wide while it ran, which only a pruned snapshot pass may
+	 * move, and the times its own slave cursor skipped one.
+	 */
+	if (hammer2_debug & 0x8000)
+		kprintf("syncsnap: ranges clindex %d %s fed %d skipped %d "
+		    "total %d\n", thr->clindex, snap_pmp ? "snapshot" : "live",
+		    READ_ONCE(hammer2_prune_ranges) - ranges0,
+		    list->range_skips, READ_ONCE(hammer2_prune_ranges));
 	return (error);
 }
 
@@ -1551,6 +1574,19 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	narrowed = 0;
 	detached = 0;
 	cn0 = hammer2_sync_narrow_cn(thr, &gen0);
+	/*
+	 * XXX Linux: lever 2.  An eligible pass under sync_prune skips, in
+	 * every round, each subtree of the snapshot not flushed since the
+	 * generation the last verified pass adopted: that pass compared it,
+	 * and the slave holds what it held (doc/SYNC_DESIGN.md, "The prune
+	 * predicate and its proof").
+	 */
+	list->prune_tid = 0;
+	if (READ_ONCE(hammer2_sync_prune) && sg.veto == 0 && thr->last_gen != 0)
+		list->prune_tid = thr->last_gen;
+	if (list->prune_tid && (hammer2_debug & 0x8000))
+		kprintf("syncsnap: pruning clindex %d below %016llx\n", idx,
+		    (unsigned long long)list->prune_tid);
 	for (round = 1;; ++round) {
 		/*
 		 * Every round scans the root whatever its tid, see
@@ -1589,6 +1625,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			    idx, round + 1, why);
 	}
 	list->narrow = 0;
+	list->prune_tid = 0;	/* XXX Linux: lever 2, this pass's alone */
 	verified = (error == 0 && list->acted == 0 && list->failed == 0);
 	/*
 	 * XXX Linux: 1b.  A narrowed verification stands only if no slot was
@@ -2296,6 +2333,12 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			    HAMMER2_LOOKUP_NODIRECT |
 			    HAMMER2_LOOKUP_ALWAYS;
 	/*
+	 * XXX Linux: lever 2, on a snapshot pass's source scan alone
+	 * (doc/SYNC_DESIGN.md, the amendment's item 8).  A source behind a
+	 * connection scans whole: the request carries no threshold.
+	 */
+	xop->prune_tid = snap ? list->prune_tid : 0;
+	/*
 	 * XXX Linux: the storage functions run inline to their end inside
 	 * the start (hammer2_admin.c), so the start's time is the feed's,
 	 * printed with the root scan's line below.
@@ -2373,6 +2416,9 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 		int advance_local = 0;
 		int advance_xop = 0;
 		int dodefer = 0;
+		int range;		/* XXX Linux: lever 2, see the range arm */
+		hammer2_key_t skip_beg = 0;	/* XXX Linux: and where it goes on */
+		int skip_local = 0;	/* XXX Linux */
 		hammer2_chain_t *focus;
 
 		++iters;
@@ -2436,6 +2482,12 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 		}
 		if (focus)	/* XXX Linux: the source's last key, for the sweep */
 			lastsrc = focus->bref.key;
+		/*
+		 * XXX Linux: lever 2's range record, the one indirect block a
+		 * source scan feeds; see hammer2_chain_lookup_core().
+		 */
+		range = (focus != NULL &&
+		    focus->bref.type == HAMMER2_BREF_TYPE_INDIRECT);
 		acted = list->acted;	/* XXX Linux: see list->narrow */
 		kact = (n < 0 && chain) ? chain->bref.key :
 		    (focus ? focus->bref.key : 0);
@@ -2460,7 +2512,8 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 		{
 			uint64_t kh = (focus ? focus->bref.key :
 			    (chain ? chain->bref.key : 0));
-			if (kh > 0x8000000000000000ULL && kh != 0xffffffffffffffffULL) {
+			if (!range &&	/* XXX Linux: lever 2, not a key */
+			    kh > 0x8000000000000000ULL && kh != 0xffffffffffffffffULL) {
 				if (n < 0)
 					atomic_add_int(&h2dbg_file_nlt, 1);
 				else if (n == 0)
@@ -2619,6 +2672,50 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 							      &chain, 0, idx);
 				atomic_add_int(&h2dbg_act_destroy, 1);
 				++list->acted;	/* XXX Linux */
+			}
+		} else if (range) {
+			/*
+			 * XXX Linux: lever 2's slave half (doc/SYNC_DESIGN.md,
+			 * "Slave half").  The source fed one record for a subtree
+			 * no flush has touched since the last verified pass
+			 * compared it, so the slave's keys inside it are what
+			 * that pass left and none is compared, replaced or swept:
+			 * the local cursor is moved past the range in one lookup.
+			 * A local key past the range, or none, moves the source
+			 * on.  A key below it took the arm above.  A local chain
+			 * that overlaps the range without lying inside it cannot
+			 * come of two trees holding the same keys, since a leaf's
+			 * range is smaller than an indirect block's; the scan ends
+			 * failed rather than guess.
+			 */
+			hammer2_key_t r_last, c_last;
+
+			r_last = focus->bref.key +
+			    ((hammer2_key_t)1 << focus->bref.keybits) - 1;
+			nerror = 0;
+			if (chain == NULL || n > 0) {
+				advance_xop = 1;
+			} else {
+				c_last = (chain->bref.keybits >= 64) ?
+				    HAMMER2_KEY_MAX : chain->bref.key +
+				    ((hammer2_key_t)1 << chain->bref.keybits) - 1;
+				if (chain->bref.key < focus->bref.key ||
+				    c_last > r_last) {
+					kprintf("syncsnap: range %016llx/%d against "
+					    "%016llx/%d, scan ended\n",
+					    (long long)focus->bref.key,
+					    focus->bref.keybits,
+					    (long long)chain->bref.key,
+					    chain->bref.keybits);
+					list->failed = 1;
+					++nfail;
+					merror = HAMMER2_ERROR_EIO;
+					exit_reason = 5;
+					break;
+				}
+				skip_local = 1;
+				skip_beg = r_last + 1;	/* 0 past the key space */
+				++list->range_skips;
 			}
 		} else if (n == 0 && snap &&
 			   chain->bref.modify_tid > focus->bref.modify_tid) {
@@ -2915,6 +3012,17 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 						   HAMMER2_LOOKUP_SHARED |
 						   HAMMER2_LOOKUP_NODIRECT |
 						   HAMMER2_LOOKUP_NODATA);
+		}
+		if (skip_local) {	/* XXX Linux: lever 2, see the range arm */
+			hammer2_chain_unlock(chain);
+			hammer2_chain_drop(chain);
+			chain = NULL;
+			if (skip_beg != 0 && skip_beg <= end)
+				chain = hammer2_chain_lookup(&parent, &key_next,
+				    skip_beg, end, &serror,
+				    HAMMER2_LOOKUP_SHARED |
+				    HAMMER2_LOOKUP_NODIRECT |
+				    HAMMER2_LOOKUP_NODATA);
 		}
 	}
 	t_end = ktime_get_ns();

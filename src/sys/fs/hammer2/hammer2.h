@@ -374,8 +374,6 @@ struct hammer2_chain {
  */
 #define HAMMER2_LOOKUP_NODATA		0x00000002	/* data left NULL */
 #define HAMMER2_LOOKUP_NODIRECT		0x00000004	/* no offset=0 DD */
-/* XXX Linux: lever 2 of doc/SYNC_DESIGN.md, the prune predicate below */
-#define HAMMER2_LOOKUP_PRUNE		0x00000400	/* skip below-threshold subtrees */
 #define HAMMER2_LOOKUP_SHARED		0x00000100
 #define HAMMER2_LOOKUP_MATCHIND		0x00000200	/* return all chains */
 #define HAMMER2_LOOKUP_ALWAYS		0x00000800	/* resolve data */
@@ -766,6 +764,7 @@ struct hammer2_xop_scanall {
 	hammer2_key_t		key_end;	/* inclusive */
 	int			resolve_flags;
 	int			lookup_flags;
+	hammer2_tid_t		prune_tid;	/* XXX Linux: lever 2, 0 off */
 };
 
 struct hammer2_xop_lookup {
@@ -1351,6 +1350,7 @@ extern hammer2_lk_t hammer2_mntlk;
 extern int hammer2_debug;
 extern int hammer2_sync_snapshot;	/* XXX Linux: see hammer2_synchro.c */
 extern int hammer2_sync_walks;		/* XXX Linux: see hammer2_synchro.c */
+extern int hammer2_sync_prune;		/* XXX Linux: see hammer2_synchro.c */
 extern int hammer2_remote_timeout_ms;	/* Linux: see hammer2_remote.c */
 extern unsigned int hammer2_cluster_tls_timeout_ms; /* Linux: see hammer2_iocom.c */
 extern int hammer2_cluster_tls_required;	/* Linux: see hammer2_iocom.c */
@@ -1533,6 +1533,12 @@ hammer2_chain_t *hammer2_chain_lookup(hammer2_chain_t **, hammer2_key_t *,
     hammer2_key_t, hammer2_key_t, int *, int);
 hammer2_chain_t *hammer2_chain_next(hammer2_chain_t **, hammer2_chain_t *,
     hammer2_key_t *, hammer2_key_t, int *, int);
+/* XXX Linux: lever 2's skip, see hammer2_chain_lookup_core() */
+hammer2_chain_t *hammer2_chain_lookup_prune(hammer2_chain_t **, hammer2_key_t *,
+    hammer2_key_t, hammer2_key_t, int *, int, hammer2_tid_t);
+hammer2_chain_t *hammer2_chain_next_prune(hammer2_chain_t **, hammer2_chain_t *,
+    hammer2_key_t *, hammer2_key_t, int *, int, hammer2_tid_t);
+extern int hammer2_prune_ranges;	/* XXX Linux */
 int hammer2_chain_scan(hammer2_chain_t *, hammer2_chain_t **,
     hammer2_blockref_t *, int *, int);
 int hammer2_chain_create(hammer2_chain_t **, hammer2_chain_t **,

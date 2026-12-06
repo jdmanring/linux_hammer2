@@ -2367,16 +2367,26 @@ hammer2_chain_repchange(hammer2_chain_t *parent, hammer2_chain_t *chain)
  *	  HAMMER2_LOOKUP_ALWAYS to force resolution (but be careful w/
  *	  BREF_TYPE_DATA as the device buffer can alias the logical file
  *	  buffer).
+ *
+ * XXX Linux: the carried lookup's body, with lever 2's threshold
+ * (doc/SYNC_DESIGN.md, the amendment's item 7).  hammer2_chain_lookup()
+ * passes 0 and is upstream's.  With a non-zero prune_tid an indirect block
+ * whose mirror_tid is below it is not recursed into: it is locked without
+ * its data and returned as a range record, the way LOOKUP_MATCHIND returns
+ * one, with *key_nextp past its range.  Only hammer2_xop_scanall() passes
+ * one, on a snapshot pass.
  */
-hammer2_chain_t *
-hammer2_chain_lookup(hammer2_chain_t **parentp, hammer2_key_t *key_nextp,
-    hammer2_key_t key_beg, hammer2_key_t key_end, int *errorp, int flags)
+static hammer2_chain_t *
+hammer2_chain_lookup_core(hammer2_chain_t **parentp, hammer2_key_t *key_nextp,
+    hammer2_key_t key_beg, hammer2_key_t key_end, int *errorp, int flags,
+    hammer2_tid_t prune_tid)
 {
 	hammer2_chain_t *chain, *parent;
 	hammer2_blockref_t bsave, *base, *bref;
 	hammer2_key_t scan_beg, scan_end;
 	int how_always = HAMMER2_RESOLVE_ALWAYS;
 	int how_maybe = HAMMER2_RESOLVE_MAYBE;
+	int how_ind;	/* XXX Linux: an indirect block's lock, see below */
 	int how, generation, count = 0, maxloops = 300000;
 
 	if (flags & HAMMER2_LOOKUP_ALWAYS) {
@@ -2563,12 +2573,23 @@ again:
 
 	/* Selected from blockref or in-memory chain. */
 	bsave = *bref;
+	/*
+	 * XXX Linux: an indirect block below the threshold is returned whole,
+	 * so its data is never read.  bsave is the bref the decision below
+	 * reads, and the bcmp after the lock refuses a chain that has changed
+	 * from it: a chain modified since has its mirror_tid raised.
+	 */
+	how_ind = how_maybe;
+	if (prune_tid != 0 && bsave.type == HAMMER2_BREF_TYPE_INDIRECT &&
+	    bsave.mirror_tid < prune_tid)
+		how_ind = HAMMER2_RESOLVE_NEVER |
+		    (how_maybe & HAMMER2_RESOLVE_SHARED);
 	if (chain == NULL) {
 		hammer2_spin_unex(&parent->core.spin);
 		if (bsave.type == HAMMER2_BREF_TYPE_INDIRECT ||
 		    bsave.type == HAMMER2_BREF_TYPE_FREEMAP_NODE)
 			chain = hammer2_chain_get(parent, generation, &bsave,
-			    how_maybe);
+			    how_ind);	/* XXX Linux: how_maybe */
 		else
 			chain = hammer2_chain_get(parent, generation, &bsave,
 			    how);
@@ -2583,7 +2604,7 @@ again:
 		 */
 		if (bsave.type == HAMMER2_BREF_TYPE_INDIRECT ||
 		    bsave.type == HAMMER2_BREF_TYPE_FREEMAP_NODE)
-			hammer2_chain_lock(chain, how_maybe);
+			hammer2_chain_lock(chain, how_ind); /* XXX Linux: how_maybe */
 		else
 			hammer2_chain_lock(chain, how);
 		KKASSERT(chain->parent == parent);
@@ -2637,6 +2658,20 @@ again:
 	 */
 	if (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT ||
 	    chain->bref.type == HAMMER2_BREF_TYPE_FREEMAP_NODE) {
+		/*
+		 * XXX Linux: lever 2's range record, the same test as the
+		 * lock's above on the same bref.  Nothing below the block has
+		 * been flushed since the generation the threshold names.
+		 */
+		if (prune_tid != 0 &&
+		    chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
+		    chain->bref.mirror_tid < prune_tid) {
+			scan_end = chain->bref.key +
+			    ((hammer2_key_t)1 << chain->bref.keybits) - 1;
+			*key_nextp = scan_end + 1;
+			atomic_add_int(&hammer2_prune_ranges, 1);
+			goto done;
+		}
 		hammer2_chain_unlock(parent);
 		hammer2_chain_drop(parent);
 		*parentp = parent = chain;
@@ -2654,6 +2689,31 @@ done:
 	return (chain);
 }
 
+hammer2_chain_t *
+hammer2_chain_lookup(hammer2_chain_t **parentp, hammer2_key_t *key_nextp,
+    hammer2_key_t key_beg, hammer2_key_t key_end, int *errorp, int flags)
+{
+	return (hammer2_chain_lookup_core(parentp, key_nextp, key_beg, key_end,
+	    errorp, flags, 0));
+}
+
+/*
+ * XXX Linux: lever 2's lookup, see hammer2_chain_lookup_core().  The range
+ * records it has returned are counted module-wide, for the assertion that
+ * no pass but a pruned snapshot pass returns one (doc/SYNC_DESIGN.md, the
+ * amendment's item 8).
+ */
+int hammer2_prune_ranges;
+
+hammer2_chain_t *
+hammer2_chain_lookup_prune(hammer2_chain_t **parentp, hammer2_key_t *key_nextp,
+    hammer2_key_t key_beg, hammer2_key_t key_end, int *errorp, int flags,
+    hammer2_tid_t prune_tid)
+{
+	return (hammer2_chain_lookup_core(parentp, key_nextp, key_beg, key_end,
+	    errorp, flags, prune_tid));
+}
+
 /*
  * After having issued a lookup we can iterate all matching keys.
  *
@@ -2669,10 +2729,15 @@ done:
  *
  * parent must be locked on entry and remains locked throughout.  chain's
  * lock status must match flags.  Chain is always at least referenced.
+ *
+ * XXX Linux: the carried body with lever 2's threshold passed through to
+ * the lookup it ends in; a range record steps on by its own key range, as
+ * any chain does.  See hammer2_chain_lookup_core().
  */
-hammer2_chain_t *
-hammer2_chain_next(hammer2_chain_t **parentp, hammer2_chain_t *chain,
-    hammer2_key_t *key_nextp, hammer2_key_t key_end, int *errorp, int flags)
+static hammer2_chain_t *
+hammer2_chain_next_core(hammer2_chain_t **parentp, hammer2_chain_t *chain,
+    hammer2_key_t *key_nextp, hammer2_key_t key_end, int *errorp, int flags,
+    hammer2_tid_t prune_tid)
 {
 	hammer2_chain_t *parent;
 	hammer2_key_t key_beg;
@@ -2725,8 +2790,26 @@ hammer2_chain_next(hammer2_chain_t **parentp, hammer2_chain_t *chain,
 	}
 
 	/* And execute. */
-	return (hammer2_chain_lookup(parentp, key_nextp, key_beg, key_end,
-	    errorp, flags));
+	return (hammer2_chain_lookup_core(parentp, key_nextp, key_beg, key_end,
+	    errorp, flags, prune_tid));	/* XXX Linux: hammer2_chain_lookup() */
+}
+
+hammer2_chain_t *
+hammer2_chain_next(hammer2_chain_t **parentp, hammer2_chain_t *chain,
+    hammer2_key_t *key_nextp, hammer2_key_t key_end, int *errorp, int flags)
+{
+	return (hammer2_chain_next_core(parentp, chain, key_nextp, key_end,
+	    errorp, flags, 0));
+}
+
+/* XXX Linux: lever 2's next, see hammer2_chain_lookup_core() */
+hammer2_chain_t *
+hammer2_chain_next_prune(hammer2_chain_t **parentp, hammer2_chain_t *chain,
+    hammer2_key_t *key_nextp, hammer2_key_t key_end, int *errorp, int flags,
+    hammer2_tid_t prune_tid)
+{
+	return (hammer2_chain_next_core(parentp, chain, key_nextp, key_end,
+	    errorp, flags, prune_tid));
 }
 
 /*
