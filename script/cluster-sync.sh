@@ -1638,8 +1638,10 @@ if [ "$H2_VETO_HOOK" != 0 ]; then
 	echo "veto-hook-left $(cat /sys/module/hammer2/parameters/sync_veto_hook)"
 	echo "veto-hook-lines $(klog 'syncsnap: hook ')"
 	# The last prune line before the phase, the hook line, the first
-	# prune line after it and the one after that, and how many prune
-	# lines fell inside a writer's hold.
+	# prune line after it and the one after that, how many prune lines
+	# fell inside a writer's hold and how many passes began inside it,
+	# and the seconds from the hold's release to the first prune line
+	# after it, about how long a pass begun inside the hold waited there.
 	kl | awk '
 		{ l = $0; sub(/^\[[^]]*\] /, "", l) }
 		/h2probe: veto hook begin/ { b = 1; next }
@@ -1647,10 +1649,13 @@ if [ "$H2_VETO_HOOK" != 0 ]; then
 		!b && /syncsnap: prune clindex/ { before = l; next }
 		!b || e { next }
 		/syncsnap: hook / { hk = l; next }
+		hk != "" && p == "" && /syncsnap: snapshot .* blockset stale/ { hst++; next }
 		/syncsnap: veto writer .* held/ { hold = 1; next }
-		/syncsnap: veto writer .* released/ { hold = 0; next }
+		/syncsnap: veto writer .* released/ { hold = 0; rel = t(); next }
+		hold && /syncsnap: begin clindex/ { begun++; next }
 		/syncsnap: prune clindex/ {
 			if (hold) held++
+			else if (begun && !held && rel != "" && after == "") after = t() - rel
 			if (hk != "" && p == "") p = l
 			else if (p != "" && nx == "") nx = l
 		}
@@ -1660,7 +1665,11 @@ if [ "$H2_VETO_HOOK" != 0 ]; then
 			print "veto-hook-prune " (p == "" ? "none" : p)
 			print "veto-hook-next " (nx == "" ? "none" : nx)
 			print "veto-hook-held " held + 0
-		}'
+			print "veto-hook-begun " begun + 0
+			print "veto-hook-stale " hst + 0
+			print "veto-hook-after-release " (after == "" ? "none" : sprintf("%.3f", after))
+		}
+		function t() { s = $0; sub(/^\[ */, "", s); sub(/\].*/, "", s); return s + 0 }'
 	# What the phase wrote goes, so the run's counts of the master's
 	# files read as without it.
 	rm -f /mnt/h2c/vh0 /mnt/h2c/vh1 /mnt/h2c/hook/w0; rmdir /mnt/h2c/hook; sync
@@ -2573,9 +2582,14 @@ if [ "$VETO_HOOK" != 0 ]; then
 	case $hb in *" last 0000000000000000"|none|"")
 		cnr="${cnr:+$cnr; }no generation stood before hook $VETO_HOOK: ${hb:-none}" ;; esac
 	[ "$(val veto-hook-left)" = 0 ] && [ "$(val veto-hook-lines)" = 1 ]; check "sync_veto_hook $VETO_HOOK is spent once" $? "knob left $(val veto-hook-left), $(val veto-hook-lines) hook line(s): $(val veto-hook-line)"
+	# Hook 1's writer is held across the capture, so the capture must
+	# fall inside the hold; hook 2's needs only a pass begun inside it,
+	# since that pass's sync may wait the hold out.
 	case $VETO_HOOK in
-	1|2)	h=$(val veto-hook-held)
+	1)	h=$(val veto-hook-held)
 		[ "${h:-0}" -ge 1 ] 2>/dev/null || cnr="${cnr:+$cnr; }no capture inside the writer's hold" ;;
+	2)	h=$(val veto-hook-begun)
+		[ "${h:-0}" -ge 1 ] 2>/dev/null || cnr="${cnr:+$cnr; }no pass began inside the writer's hold" ;;
 	esac
 	case $VETO_HOOK in
 	1)	case $hp in *" eligible veto 0000 "*) r=0 ;; *) r=1 ;; esac
@@ -2585,11 +2599,12 @@ if [ "$VETO_HOOK" != 0 ]; then
 	5)	ln=$(val veto-latch | awk '{print $1}'); lk=$(val veto-latch | awk '{print $2}'); lf=$(val veto-latch | awk '{print $3}')
 		[ "${lf:-0}" -ge 1 ] 2>/dev/null && [ "$lf" -le 2 ] && [ $(( ln - lf + 1 )) = "$lk" ]
 		check "the latch refuses from the hook's flush to the run's end" $? "${ln:-no} capture(s) from the hook, ${lk:-no} latched, the first ${lf:-none}" ;;
-	6)	vbit "$hp" 0x80 && unpruned "$hp"; check "the slot leg refuses a copy of a slot no flush refreshed" $? "$hp" ;;
+	6)	vbit "$hp" 0x80 && unpruned "$hp" && [ "$(val veto-hook-stale)" = 1 ]
+		check "the slot leg refuses a copy of a slot no flush refreshed" $? "$hp, $(val veto-hook-stale) stale copy print(s) in its capture" ;;
 	7)	case $hp in *" last 0000000000000000") r=0 ;; *) r=1 ;; esac
 		check "the guard drops the generation when the source slot is attached again" $r "$hp" ;;
 	esac
-	echo "  raw   veto hook $VETO_HOOK: before $hb; hooked $hp; next $(val veto-hook-next); inside a hold $(val veto-hook-held)"
+	echo "  raw   veto hook $VETO_HOOK: before $hb; hooked $hp; next $(val veto-hook-next); inside a hold $(val veto-hook-held) capture(s), $(val veto-hook-begun) pass(es) begun, first prune line $(val veto-hook-after-release) s after the release"
 fi
 m=$(val kept-left-modified); b=$(val interflush-left)
 if [ "$INTERFLUSH" = 2 ]; then
@@ -2675,6 +2690,9 @@ cmp -s "$W/fp.master" "$W/fp.slave"; check "the slave's PFS matches the master's
 # pass and neither a source print nor an errored target's can stand in for
 # a taken target's.
 be=$(val snap-blockset-equal); bs=$(val snap-blockset-stale); bw=0; [ "$H2SNAP" = 1 ] && bw=1
+# H2_VETO_HOOK=6 makes one copy stale on purpose, inside its capture;
+# that one is its check's, and any other still fails this one.
+[ "$VETO_HOOK" = 6 ] && [ -n "$bs" ] && bs=$(( bs - $(val veto-hook-stale) ))
 tt=$(val snap-target-taken); tp=$(val snap-target-prints)
 [ "${bs:-1}" = 0 ] && [ $(( ${be:-0} + ${bs:-0} )) -ge $bw ] && [ "${tp:-0}" = "${tt:-1}" ]; check "every snapshot copies its element's root as last flushed" $? "equal ${be:-unread}, stale ${bs:-unread}, targets taken ${tt:-unread}, ${tp:-unread} of them with their own print"
 # The thread's per-pass snapshot must be gone from both devices after a clean
