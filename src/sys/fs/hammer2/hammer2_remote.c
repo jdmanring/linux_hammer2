@@ -53,7 +53,7 @@ struct hammer2_remote {
 	unsigned long		ping_sent;	/* jiffies of the ping awaiting its answer, 0 none */
 	struct list_head	snaps;		/* snapshots taken for this link, rm->lock */
 	/*
-	 * XXX Linux: lever 2, the candidates this link sent, newest first, so
+	 * Linux: lever 2, the candidates this link sent, newest first, so
 	 * a threshold is honored only as one of them (doc/SYNC_DESIGN.md,
 	 * item 6): the slave's guard is not trusted for the master's side.
 	 */
@@ -491,7 +491,7 @@ hammer2_remote_feed(struct hammer2_remote_req *req, hammer2_chain_t *chain,
 	uint32_t cmd = DMSG_HM2_FEED | DMSGF_REPLY;
 	size_t abytes;
 	/*
-	 * XXX Linux: lever 2.  An indirect block in a scanall's feed is a
+	 * Linux: lever 2.  An indirect block in a scanall's feed is a
 	 * range record, which a scan returns only under a threshold and never
 	 * resolved: it goes as a NODATA data chain does, its blockref alone,
 	 * since reading it would undo the skip.
@@ -628,7 +628,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
     int clindex, hammer2_chain_t **chainp, hammer2_tid_t *tidp,
     hammer2_tid_t *genp)
 {
-	struct hammer2_snapgen sg = { 0 };	/* XXX Linux: lever 2, item 6 */
+	struct hammer2_snapgen sg = { 0 };	/* Linux: lever 2, item 6 */
 	hammer2_dev_t *hmp = req->hmp;
 	struct hammer2_remote *rm = hmp->remote;
 	struct hammer2_remote_snap *snap, *n;
@@ -733,7 +733,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	}
 	snap->clid = spmp->pfs_clid;	/* before the root is fed */
 	/*
-	 * XXX Linux: lever 2, item 6.  The master's capture and every leg
+	 * Linux: lever 2, item 6.  The master's capture and every leg
 	 * ran on its own device; a refused candidate is never sent, so the
 	 * slave adopts only what this side would have.  What is sent is kept,
 	 * with the source and its attachment read under hammer2_mntlk as the
@@ -764,7 +764,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 }
 
 /*
- * XXX Linux: lever 2 (doc/SYNC_DESIGN.md, item 6).  The threshold a scanall
+ * Linux: lever 2 (doc/SYNC_DESIGN.md, item 6).  The threshold a scanall
  * asks for, honored only as a candidate this link sent for the source of
  * the snapshot scanned, under the attachment that source had for this
  * snapshot too, and not past this snapshot's own candidate; anything else
@@ -1639,7 +1639,7 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 		*errorp = HAMMER2_ERROR_ENOTCONN;
 		return (NULL);
 	}
-	/* XXX Linux: lever 2, the long form only with a threshold */
+	/* Linux: lever 2, the long form only with a threshold */
 	msg = kdmsg_msg_alloc(&rc->lhmp->iocom.state0,
 	    (prune_tid ? DMSG_HM2_XOPP(idx) : DMSG_HM2_XOP(idx)) | DMSGF_CREATE,
 	    hammer2_rcall_reply, call);
@@ -2001,7 +2001,7 @@ hammer2_remote_in_range(int idx, const struct hammer2_rframe *f,
 		if (bref->key > key_end || last < key_beg)
 			return (0);
 		/*
-		 * XXX Linux: lever 2.  A range record only under a threshold
+		 * Linux: lever 2.  A range record only under a threshold
 		 * this request carried, below it, and unresolved; a peer that
 		 * feeds one otherwise would have the slave skip keys it never
 		 * compared.
@@ -2084,7 +2084,7 @@ hammer2_remote_proxy(hammer2_dev_t *cdev, hammer2_pfs_t *pmp,
 		bref.data_off = radix;
 	} else if (f->error == 0 && bref.type == HAMMER2_BREF_TYPE_INDIRECT) {
 		/*
-		 * XXX Linux: lever 2, a range record, which the merge reads
+		 * Linux: lever 2, a range record, which the merge reads
 		 * for its key range alone: its size, no block to load.
 		 */
 		if (radix < HAMMER2_RADIX_MIN || radix > HAMMER2_PBUFRADIX)
@@ -2141,7 +2141,7 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 	struct hammer2_rcall *call;
 	struct hammer2_rframe *f;
 	hammer2_key_t key_beg = 0, key_end = 0;
-	hammer2_tid_t prune_tid = 0;	/* XXX Linux: lever 2 */
+	hammer2_tid_t prune_tid = 0;	/* Linux: lever 2 */
 	uint32_t lookup_flags = 0;
 	unsigned long deadline, t0 = jiffies;
 	const char *name = NULL;
@@ -2190,7 +2190,7 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 		key_end = x->xop_scanall.key_end;
 		lookup_flags = x->xop_scanall.lookup_flags &
 		    HAMMER2_REMOTE_LOOKUPF;
-		prune_tid = x->xop_scanall.prune_tid;	/* XXX Linux */
+		prune_tid = x->xop_scanall.prune_tid;	/* Linux */
 		break;
 	case 7:			/* lookup */
 		key_beg = x->xop_lookup.lhc;
@@ -2272,14 +2272,14 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 			break;
 		}
 		/*
-		 * XXX Linux: past a range record, past its whole range, so a
+		 * Linux: past a range record, past its whole range, so a
 		 * key the peer feeds inside a range it skipped is refused.
 		 */
 		maxkey = f->bref.type == HAMMER2_BREF_TYPE_INDIRECT ?
 		    (f->bref.key | (((hammer2_key_t)1 << f->bref.keybits) - 1)) :
 		    f->bref.key;
 		/*
-		 * XXX Linux: counted on the slave's host as received, the
+		 * Linux: counted on the slave's host as received, the
 		 * master's lookup having counted it on its own (item 8), so
 		 * the pass's ranges line reads what it was fed either way.
 		 */
@@ -2525,7 +2525,7 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 	if (error == HAMMER2_ERROR_EOF)
 		error = call->error;
 	tid = call->tid;
-	/* XXX Linux: lever 2, a candidate only from a clean end (item 6) */
+	/* Linux: lever 2, a candidate only from a clean end (item 6) */
 	gen = call->error == 0 ? call->gen : 0;
 	hammer2_rcall_end(call);
 	if (chain == NULL) {
