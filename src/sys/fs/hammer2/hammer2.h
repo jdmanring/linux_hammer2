@@ -1284,6 +1284,9 @@ struct hammer2_pfs {
 	hammer2_dev_t		*force_local;	/* only if 'local' mount */
 	hammer2_dev_t		*pfs_hmps[HAMMER2_MAXCLUSTER];
 	uint64_t		pfs_attach[HAMMER2_MAXCLUSTER]; /* XXX Linux: see hammer2_attach_seq */
+#if defined(HAMMER2_LOCKDEBUG)
+	struct task_struct	*nofront_exempt; /* Linux: sync_slave_nofront */
+#endif
 	char			*pfs_names[HAMMER2_MAXCLUSTER];
 	uint8_t			pfs_types[HAMMER2_MAXCLUSTER];
 	uint8_t			pfs_nmasters;	/* masters in this cluster */
@@ -1396,6 +1399,7 @@ extern int hammer2_sync_interflush;	/* Linux */
 extern int hammer2_sync_assert_cn;	/* Linux */
 extern int hammer2_sync_narrow_alter;	/* Linux */
 extern int hammer2_sync_veto_hook;	/* Linux */
+extern int hammer2_sync_slave_nofront;	/* Linux */
 int hammer2_veto_hook_take(int, int, int);	/* Linux */
 void hammer2_veto_hook_writer(int);	/* Linux */
 extern unsigned int hammer2_xop_reruns;	/* Linux */
@@ -1754,6 +1758,7 @@ void hammer2_primary_sync_thread(void *);
 int hammer2_sync_snap_cleanup(hammer2_thread_t *);	/* XXX Linux */
 void hammer2_sync_root_meta_copy(hammer2_inode_meta_t *,
     const hammer2_inode_meta_t *);			/* XXX Linux */
+void hammer2_sync_setflush(hammer2_chain_t *);		/* XXX Linux */
 
 /* hammer2_msgops.c */
 int hammer2_msg_dbg_rcvmsg(kdmsg_msg_t *);

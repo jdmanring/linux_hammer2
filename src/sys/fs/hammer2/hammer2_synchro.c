@@ -463,7 +463,6 @@ hammer2_sync_defer_done(hammer2_deferred_list_t *list,
 	list->done = defer;
 }
 
-static void hammer2_sync_setflush(hammer2_chain_t *);
 
 /*
  * XXX Linux: re-flag the path from each kept slave inode chain to the volume
@@ -565,7 +564,7 @@ static int h2dbg_setflush_inode_tail;	/* XXX Linux */
 static int h2dbg_setflush_walks;	/* XXX Linux */
 static int h2dbg_setflush_inode_tail;	/* XXX Linux */
 
-static void
+void
 hammer2_sync_setflush(hammer2_chain_t *chain)
 {
 	hammer2_chain_t *parent;

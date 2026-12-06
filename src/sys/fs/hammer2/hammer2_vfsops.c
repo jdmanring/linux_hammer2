@@ -377,6 +377,77 @@ module_param_named(sync_narrow_alter, hammer2_sync_narrow_alter, int, 0644);
 int hammer2_sync_veto_hook;
 module_param_named(sync_veto_hook, hammer2_sync_veto_hook, int, 0644);
 /*
+ * XXX Linux: lever 2's pruned-pass shape (doc/SYNC_DESIGN.md, the
+ * amendment's item 5, candidate (i)).  Nonzero keeps an XOP allocated
+ * HAMMER2_XOP_MODIFYING off every SLAVE element, so a change made
+ * through the cluster PFS reaches a slave only by the synchronization
+ * pass; hammer2_xop_start_except() has the one exemption.  Debug build
+ * only.
+ */
+int hammer2_sync_slave_nofront;
+module_param_named(sync_slave_nofront, hammer2_sync_slave_nofront, int, 0644);
+
+/*
+ * XXX Linux: 1 freezes and 0 unfreezes every synchronization thread of
+ * every PFS, under hammer2_mntlk as hammer2_pfsfree_scan() freezes them;
+ * a write returns once each thread has answered.  A read is the count
+ * frozen.  The pruned-pass shape holds a thread across a change and an
+ * unmount with it.  A device teardown unfreezes its PFS's threads.  Debug
+ * build only.
+ */
+static int
+hammer2_sync_freeze_set(const char *val, const struct kernel_param *kp)
+{
+	hammer2_pfs_t *pmp;
+	bool on;
+	int i, error;
+
+	error = kstrtobool(val, &on);
+	if (error)
+		return (error);
+	hammer2_lk_ex(&hammer2_mntlk);
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+			if (pmp->pfs_hmps[i] == NULL)
+				continue;
+			if (on)
+				hammer2_thr_freeze_async(&pmp->sync_thrs[i]);
+			else
+				hammer2_thr_unfreeze(&pmp->sync_thrs[i]);
+		}
+		for (i = 0; on && i < HAMMER2_MAXCLUSTER; ++i)
+			if (pmp->pfs_hmps[i])
+				hammer2_thr_freeze(&pmp->sync_thrs[i]);
+	}
+	hammer2_lk_unlock(&hammer2_mntlk);
+
+	return (0);
+}
+
+static int
+hammer2_sync_freeze_get(char *buf, const struct kernel_param *kp)
+{
+	hammer2_pfs_t *pmp;
+	int i, n = 0;
+
+	hammer2_lk_ex(&hammer2_mntlk);
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry)
+		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i)
+			if (pmp->sync_thrs[i].td &&
+			    (READ_ONCE(pmp->sync_thrs[i].flags) &
+			    HAMMER2_THREAD_FROZEN))
+				++n;
+	hammer2_lk_unlock(&hammer2_mntlk);
+
+	return (sysfs_emit(buf, "%d\n", n));
+}
+
+static const struct kernel_param_ops hammer2_sync_freeze_ops = {
+	.set = hammer2_sync_freeze_set,
+	.get = hammer2_sync_freeze_get,
+};
+module_param_cb(sync_freeze, &hammer2_sync_freeze_ops, NULL, 0644);
+/*
  * XXX Linux: 1 or 2 collapses the synchronization insert's indirect parent
  * into its own at the insert's second or first release of it, as the
  * flusher can, and clears itself once one is done.  Debug build only.
