@@ -1063,11 +1063,25 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	 */
 	if (hammer2_dev_is_conn(hmp) && (flags & HAMMER2_PFSSNAP_PMPSYNC) &&
 	    !HAMMER2_CTL_NOSNAPROUTE) {
-		/* XXX Linux: no remote candidate until the wire carries one */
-		if (sg)
-			sg->veto |= HAMMER2_SNAPGEN_REMOTE;
-		return (hammer2_remote_snapshot_take(pmp, clindex, name, mtidp,
-		    pmpp));
+		/*
+		 * XXX Linux: lever 2, item 6.  The master captured and ran
+		 * every leg on its own device and sent a candidate only if all
+		 * passed; none, an older peer's answer or a failed call, leaves
+		 * the remote veto, so such a source never prunes.
+		 */
+		hammer2_tid_t rgen = 0;
+
+		error = hammer2_remote_snapshot_take(pmp, clindex, name, mtidp,
+		    pmpp, &rgen);
+		if (sg) {
+			if (error == 0 && rgen != 0) {
+				sg->gen = rgen;
+				sg->veto = 0;
+			} else {
+				sg->veto |= HAMMER2_SNAPGEN_REMOTE;
+			}
+		}
+		return (error);
 	}
 	if (hammer2_dev_is_conn(hmp))	/* XXX Linux */
 		return (EOPNOTSUPP);

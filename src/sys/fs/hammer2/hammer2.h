@@ -1794,7 +1794,7 @@ void hammer2_remote_detach_pmp(hammer2_pfs_t *);
 int hammer2_remote_xop(hammer2_xop_head_t *, int);
 int hammer2_remote_fetch(hammer2_dev_t *, hammer2_off_t, int, char **);
 int hammer2_remote_snapshot_take(hammer2_pfs_t *, int, const char *,
-    hammer2_tid_t *, hammer2_pfs_t **);
+    hammer2_tid_t *, hammer2_pfs_t **, hammer2_tid_t *);
 int hammer2_remote_snapshot_del(hammer2_dev_t *, const struct uuid *,
     const char *);
 int hammer2_remote_has_slot(hammer2_pfs_t *);
