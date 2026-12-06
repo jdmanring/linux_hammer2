@@ -934,6 +934,14 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		 *	 out dirty chains and buffers.
 		 *
 		 *	 This may not help bulkfree though. XXX
+		 *
+		 * XXX Linux: lever 2's skip depends on this modify raising the
+		 * parent's mirror_tid for every child flushed into it, so an
+		 * indirect block below a pass's threshold has nothing beneath
+		 * it flushed since (doc/SYNC_DESIGN.md, the amendment's item
+		 * 7).  A modify that fails here skips the update, and the
+		 * flush's error sets the device's latch, which refuses every
+		 * pruned pass after it (item 1).
 		 */
 		save_error = hammer2_chain_modify(parent, 0, 0, 0);
 		if (save_error) {
