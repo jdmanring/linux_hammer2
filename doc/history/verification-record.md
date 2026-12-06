@@ -30981,3 +30981,173 @@ guest").
 - The sampler's five-a-second period puts 8 or 9 samples in a pass of
   this size; a pass under 0.2 s reads void, by design.
 - Not reviewed: a harness change, read with the next change to `src/`.
+
+## Lever 2's candidate is captured, adopted and printed, 2026-12-05
+
+The pass's second lever (`doc/SYNC_DESIGN.md`, the amendment of
+2026-11-01) is to prune subtrees the last verified snapshot already
+compared, below a generation every element verified. N8a builds the
+candidate and prunes nothing. N8a.1 is the capture (`b516b034`, and
+`e14ecd8f`, which reads the latch with `READ_ONCE()`), rebased onto
+the step-7a tip. N8a.2 is the
+generation's adoption and the pass's line (`ffcff35f`). N8a.3 is the
+leg controls (`136ddc80`).
+
+### The capture on a guest
+
+No guest had read N8a.1 before. `n8a1.sh e14ecd8f` (`p7-notes/lever2/`,
+expectations in its header, `n8a1.log`), `cluster-sync.sh` default with
+`H2_LOCKDEBUG=1`, 2026-12-05, both arms as the header expected:
+
+| arm | exit | `lever2: snapshot` lines | source captures by mask |
+|---|---|---|---|
+| `h2debug-7.3tls` | 0, 61 checks | 35: 16 target, 19 source | 0000 x 9, 0030 x 10 |
+| `h2kasan-7.3tls` | 0, 61 checks | 111: 54 target, 57 source | 0000 x 9, 0030 x 48 |
+
+In both, the two reads at one point agreed and the cut's generation
+equalled the end's on every line; no capture set COUNT with the
+instrument's dirty count at 0 or left it clear with the count above 0;
+none read NOCUT without an error or SLOT without COUNT and QUEUE; no
+kernel report. 0030 is QUEUE and COUNT together, the bigdir write's
+frontend (178 to 280 s on the debug arm) leaving inodes queued and
+chains modified at every cut. No leg fired alone, and LATCH, SLOT,
+POINTS and READS did not fire.
+
+### The adoption and its line
+
+`ffcff35f`: every element a PFS gains at the local join or a remote
+registration draws an attachment instance from one module-wide counter;
+the pass reads its source slot's and its own under `hammer2_mntlk` at
+the capture, drops the generation it holds if either moved, and prints
+`syncsnap: prune clindex N eligible|unpruned veto V gen G last L`. A
+verified pass adopts its candidate only when no leg refused it, both
+slots are as captured and the pass was not narrowed, which is stricter
+than item 2: a narrowed pass compared the inodes it was told of. A
+thread's start zeroes the generation.
+
+`n8a2.sh ffcff35f` (expectations in its header, `n8a2.log`), the same
+shape. The script works out an eligible count from the same log's
+other lines (a pass whose mask is 0000, in a thread where an earlier
+0000 pass verified unnarrowed) and compares it with the kernel's:
+
+| arm | exit | prune lines | source captures by mask | eligible, kernel | eligible, worked out |
+|---|---|---|---|---|---|
+| `h2debug-7.3tls` | 0, 62 checks | 20 | 0000 x 8, 0030 x 12 | 2 | 2 |
+| `h2kasan-7.3tls` | 0, 62 checks | 55 | 0000 x 8, 0030 x 47 | 2 | 2 |
+
+In both, one prune line per source capture; no eligible line with a
+mask or with `last` 0, no unpruned 0000 line with a `last`; no narrowed
+pass; the capture's readings as in N8a.1; no kernel report. Laid over
+N8a.1's two logs the same rule works out 3 each; the count is the run's
+own, since a frontend write racing a pass moves it.
+
+### The leg controls
+
+`136ddc80`: a debug-build parameter, `sync_veto_hook`, takes item 10's
+hooks as values 1 to 7, each spent once and logged as `syncsnap: hook`.
+1 and 2 hold a create 20 s in `hammer2_inode_create_normal()`, before
+and after its new inode's modify; 3 puts the PFS root back on the sideq
+after the snapshot's sync; 4 modifies the source device's volume chain;
+5 has the device's next flush set the latch; 6 overwrites the slot at
+the copy with the last verified pass's blockset and puts it back; 7
+draws the source slot's attachment instance again. `cluster-sync.sh
+H2_VETO_HOOK=n` arms one after phase 3, once a generation stands, and
+judges the capture that spent it. Five control modules were built from
+the same commit with one leg, or the guard, removed
+(`ko/hammer2-ctl-<leg>-136ddc80-debug.ko`, `n8a3_ctl.py`).
+
+`n8a3.sh` (expectations in its header, `n8a3.log`), 2026-12-05/06. A
+first launch at `136ddc80` was stopped after hook 1: the phase left
+three files on the master, and the run's count of the master's files
+failed on them (`3ca71382` removes them; kept as
+`superseded/void-files-left-*`). Read whole at `3ca71382`:
+
+| arm | exit | the hooked capture | the capture after |
+|---|---|---|---|
+| hook 1, debug | 0, 64 checks | eligible, 0000, inside the hold | eligible |
+| hook 2, debug | 2 | eligible, 0000, after the hold | eligible |
+| hook 3, debug and KASAN | 0, 64 | unpruned, 0010 | eligible |
+| hook 4, debug | 0, 64 | unpruned, 0020 | eligible |
+| hook 5, debug and KASAN | 0, 64 | unpruned, 0040 | 0040, and every capture to the run's end |
+| hook 6, debug and KASAN | 1, the run's stale-copy check | unpruned, 0080 | eligible |
+| hook 7, debug and KASAN | 0, 64 | unpruned, 0000, `last 0` | eligible, the generation adopted again |
+| control 3, 4, 5, 7 | 1, 1 of 64, the leg's own check | eligible, 0000 | eligible |
+| control 6 | 1, 2 of 64: the slot check and the stale-copy check | eligible, 0000 | eligible |
+
+No kernel report in any arm; QEMU cores 0 before and after.
+
+Hook 2 voided by design of its premise, and what it read refutes item
+10's first bullet. The pass that began during the hold (171.18 s,
+held from 167.09 s) waited in the snapshot's sync on the held inode,
+flushed it after the release (187.566 s), and took its capture 10 ms
+later with no leg set. A writer stalls a pass for as long as it holds
+its new inode; it cannot make the cut miss its change. Hook 6's own
+reading was as expected, and the run's check that no snapshot copies a
+stale slot counted the hook's one stale copy. `af4bc38e` takes hook 2's
+premise from a pass begun inside the hold and sets hook 6's copy aside
+from the run's count, counting it inside the hooked capture instead.
+`n8a3b.sh af4bc38e` (`n8a3b.log`) reran the four arms those touch:
+
+| arm | exit | reading |
+|---|---|---|
+| hook 2, debug | 0, 63 checks | 1 pass begun inside the hold, 0 captures inside it; the pass began 4.7 s into the hold, its capture 10 ms after the release read 0000, its prune line 0.019 s after |
+| hook 6, debug | 0, 64 | unpruned, 0080, 1 stale copy print inside the capture, none elsewhere |
+| control 6, debug | 1, 1 of 64, the slot check | eligible, 0000, with the 1 stale print |
+| hook 6, KASAN | 0, 64 | unpruned, 0080 |
+
+No kernel report; cores 0; the guests end on `h2debug-7.3tls` and off.
+
+Hook 7 moves the instance as a detach and a join would without the
+device changing; no shape in the tree reaches the guard with a
+generation standing (a remote source is vetoed on every pass, a
+connection's slot runs no thread, a local element leaves only with the
+cluster unmounted).
+
+
+### At the tip
+
+`n8a-final.sh af4bc38e` (expectations in its header, `n8a-final.log`),
+2026-12-06, every arm as expected:
+
+| arm | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `test-fixtures.sh` | exit 0, 0 failures | exit 0, 0 failures |
+| `test-enospc.sh` | exit 0, 0 failures, 0 kernel warnings | the same |
+| `cluster-sync.sh` default, no `H2_LOCKDEBUG` | exit 0, 62 checks; 15 source captures, 15 prune lines, 2 eligible | exit 0, 62 checks; 40, 40, 2 |
+
+Without the flag the run prints no instrument and no hook line, and no
+kernel report. `host-instruments.sh af4bc38e` (`host-instruments-af4bc38e.out`,
+in a second worktree at the same commit): W=1 0 warnings on the four
+trees with `HAMMER2_LOCKDEBUG`, with and without `HAMMER2_INVARIANTS`;
+the analyzer's 16 candidates and smatch's 59 the same rows as step 6's
+at `f9f7af91`; the compile database 24 entries. The analyzer and smatch
+build without `HAMMER2_LOCKDEBUG`, so of these only W=1 compiles the
+hooks. The sixteen host gates exit 0 at `af4bc38e`
+(`host-gates-af4bc38e.out`). QEMU cores 0 before and after.
+
+### Review
+
+N8a.1 and N8a.2: round 1 (`role:reviewer`) returned SIGN-OFF with no
+finding and was wrong at the lines in three places
+(`review-n8a-round1-dispositions.md`). The `!narrowed` condition and the
+counter's comment on the super-root's slot came after it and were not
+reviewed again. N8a.3: round 1 (`role:reviewer`) returned FIX-FIRST with four findings,
+each wrong at its lines (`review-n8a3-round1-dispositions.md`); round 2
+(`slot:opus`, the same brief) returned SIGN-OFF with no finding, its
+quoted lines matching the commit, and did not trace whether a check
+fails with its leg removed, which the controls above read. The two
+harness commits after it (`3ca71382`, `af4bc38e`) were not reviewed.
+
+### Left open
+
+- Nothing prunes; N8b is the predicate.
+- The guard's only driver is hook 7, an instance drawn again without the
+  device changing; it holds a generation across nothing a real detach
+  does to the slot's device.
+- Hooks 1 and 2 have no control by design: the first is the hook that
+  must move no leg, the second is read and not judged.
+- A create holding its new inode stalls a pass's snapshot sync for as
+  long as it holds it (15 to 16 s under the hook); the cut is not wrong,
+  the pass is late.
+- The analyzer and smatch do not read the hooks (above).
+- Not reviewed: `3ca71382` and `af4bc38e`, harness only.
