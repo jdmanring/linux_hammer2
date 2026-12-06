@@ -369,7 +369,7 @@ the walk with the scan on one file: one more `return (x);`. No category is
 new.
 
 1,656 to 1,659 with the first audit round's fixes to the seek: the walk's
-depth argument, `hammer2_xops.c:1659`, is a continuation-line indent; the
+depth argument, `hammer2_xops.c:1661`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
 `EINTR` at `hammer2_vnops.c:1869`, which is the module's errno convention
@@ -544,6 +544,14 @@ returns one more `return (x);`. No category is new.
 alone compiles: `hammer2_sync_setflush()` gains a `hammer2.h`
 prototype with its argument unnamed, and the `sync_freeze` parameter's
 set and get handlers each return `return (x);`. No category is new.
+
+1,717 to 1,743 with lever 2's skip: the pruning lookup and next are
+declared in `hammer2.h` with their seven arguments unnamed (fourteen
+rows), those two prototypes and the four definitions in
+`hammer2_chain.c` continue their argument lists on lines indented by
+four spaces (ten), and the `syncsnap: ranges` line and the line for a
+range a slave chain overlaps each split their format across two lines
+(two). No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
