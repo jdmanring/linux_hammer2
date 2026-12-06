@@ -8,7 +8,9 @@
  *
  * IT COVERS THE READ-ONLY SUBSET AND NOTHING ELSE. The fixtures are
  * mounted read-only, on purpose, so snapshot create, PFS create and
- * delete, growfs and bulkfree cannot run here and stay hand-verified.
+ * delete, growfs and bulkfree cannot run here and stay hand-verified,
+ * except one snapshot create under -s, which script/cluster-sync.sh runs
+ * on a writable volume for what the module takes from its flags.
  * The gate's summary says so rather than letting "the ioctls are gated"
  * stand for all of them.
  *
@@ -68,6 +70,25 @@ main(int argc, char **argv)
 	memset(&pfs, 0, sizeof(pfs));
 	memset(&ino, 0, sizeof(ino));
 
+	/*
+	 * -s <mount> <label> <flags>: one snapshot of the PFS mounted at
+	 * <mount> under <label>, the request's pfs_flags as given, printed
+	 * as "snapshot <result>".  The flags are the caller's, and the
+	 * module must take NOSYNC alone from them: hammer2_pfs_snapshot()
+	 * reads the synchronization thread's bits from the same word.
+	 * script/cluster-sync.sh runs it on a writable volume.
+	 */
+	if (argc == 5 && strcmp(argv[1], "-s") == 0) {
+		fd = open(argv[2], O_RDONLY | O_DIRECTORY);
+		if (fd < 0) {
+			fprintf(stderr, "open %s: %s\n", argv[2], strerror(errno));
+			return (2);
+		}
+		snprintf(pfs.name, sizeof(pfs.name), "%s", argv[3]);
+		pfs.pfs_flags = (uint32_t)strtoul(argv[4], NULL, 0);
+		say("snapshot", ioctl(fd, HAMMER2IOC_PFS_SNAPSHOT, &pfs));
+		return (0);
+	}
 	if (argc > 1 && strcmp(argv[1], "-u") == 0) {
 		unpriv = 1;
 		argc--; argv++;

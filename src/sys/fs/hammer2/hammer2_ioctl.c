@@ -898,8 +898,14 @@ hammer2_ioctl_pfs_snapshot(hammer2_inode_t *ip, void *data)
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
 
-	return (hammer2_pfs_snapshot(ip->pmp, 0, pfs->name, pfs->pfs_flags,
-	    NULL, NULL, NULL));
+	/*
+	 * XXX Linux: the caller's flags are its own, NOSYNC alone.  Passed
+	 * whole they reached the synchronization thread's bits beside it in
+	 * hammer2_pfs_snapshot(), and MNTLOCKED from user space registered
+	 * the snapshot without hammer2_mntlk.
+	 */
+	return (hammer2_pfs_snapshot(ip->pmp, 0, pfs->name,
+	    pfs->pfs_flags & HAMMER2_PFSFLAGS_NOSYNC, NULL, NULL, NULL));
 }
 
 /*
