@@ -1175,6 +1175,20 @@ source before it was applied, and no lever-2 code precedes it.
    verified arm under item 2, and never one the master's legs refused,
    since a refused one is never sent.
 
+   As built (N8c, held for review): the server's snapshot call now passes
+   a capture, so the master's legs run for a peer, and the client clears
+   `HAMMER2_SNAPGEN_REMOTE` only for a candidate taken from a clean end.
+   The threshold goes back in a second request structure on the scan's
+   `CREATE` alone, and the master honors it only as a candidate it sent
+   on that link for the same source and attachment
+   (`doc/CLUSTER_PROTOCOL_DESIGN.md`, "Lever 2 over the wire"). Three
+   departures from archive c: the range record is an indirect blockref
+   in the existing feed rather than a feed type of its own, behind the
+   threshold rather than a version; the request is a second structure
+   rather than a grown one, since the command encodes the size and a
+   grown `dmsg_hm2_xop` would make every request one an older master
+   refuses; and the candidate flag is the version.
+
 7. *The shape of the skip.* Replaces "a lookup flag carrying the prune
    threshold into the carried lookup" in "Where a skip lives".
    `hammer2_chain_lookup()` takes no XOP (`hammer2_chain.c:2693`). The
