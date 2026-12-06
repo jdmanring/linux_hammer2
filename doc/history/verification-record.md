@@ -31151,3 +31151,112 @@ harness commits after it (`3ca71382`, `af4bc38e`) were not reviewed.
   the pass is late.
 - The analyzer and smatch do not read the hooks (above).
 - Not reviewed: `3ca71382` and `af4bc38e`, harness only.
+
+## A slave kept stale with its thread alive, and the snapshot ioctl's flags, 2026-12-06
+
+N8a left lever 2 a candidate and nothing to read it on: no shape held a
+generation and then gave the thread's next pass something to copy, since
+a write through the cluster reaches the slave through the frontend and
+the pass then finds the two elements equal. N8a.5 (the amendment's item
+5, `doc/SYNC_DESIGN.md`) builds that shape. `36fdad12` adds two
+`HAMMER2_LOCKDEBUG` parameters: `sync_slave_nofront` leaves a SLAVE
+element out of a modifying XOP's element set, except the `VOLHDR` flush
+the snapshot's own sync starts on the thread, and `sync_freeze` freezes
+every sync thread under `hammer2_mntlk` and reads back how many it
+froze. The target call flushes a stale slot right after the element's
+root chain resolves and prints `syncsnap: stale slot flushed`.
+`cluster-sync.sh H2_PASS_SHAPE=frozen` rewrites one file with its own
+bytes until a pass reads eligible and verifies, then for each change
+freezes the threads, writes one file with the frontend kept off the
+slave, unmounts the cluster PFS and times the pass after the unfreeze.
+`H2_NOFRONT=0` is the control, the frontend writing the slave.
+`095c24b2` runs a write's skipped elements anyway when every element is
+a SLAVE, since a strategy write completes its folio only inside an
+element's run.
+
+### The snapshot ioctl took its caller's flags whole
+
+Review round 1 found it. `hammer2_ioctl_pfs_snapshot()` passed the
+request's `pfs_flags` into `hammer2_pfs_snapshot()`, whose flags word
+also carries `HAMMER2_PFSSNAP_PMPSYNC` and `HAMMER2_PFSSNAP_MNTLOCKED`.
+With `MNTLOCKED` from user space the function skipped
+`hammer2_mntlk` and called `hammer2_pfsalloc()` unlocked, the race
+1.0.113 closed for the ioctl; `PMPSYNC` switched the sync to
+`hammer2_vfs_sync_pmp()` and copied the source root's fields. The
+ioctl needs `CAP_SYS_ADMIN`, so a root-only defect. It dates from the
+two bits' arrival (`7a9528a9`, `8eea1022`); upstream has no internal
+bits in that word. `ac4f626d` masks the request's flags to
+`HAMMER2_PFSFLAGS_NOSYNC` (an `XXX`, 849). Every tree run of
+`cluster-sync.sh` now snapshots its cluster PFS, root at 0700, through
+`test/hammer2-ioctl-exercise.c -s` with `PMPSYNC` set in the request,
+and checks the snapshot's root reads 0755. The control is the module
+built from `885a6044`, before the mask
+(`ko/hammer2-ctl-snapflags-885a6044-debug.ko`, sha256
+`a559dcf07c76df1c...`).
+
+### Readings
+
+`n8a5.sh 5d9ed0d3` (`p7-notes/lever2/`, expectations in its header,
+`n8a5.log`), 2026-12-06, 100,000 files on `h2debug-7.3tls` and 10,000
+on `h2kasan-7.3tls`, three changes each, `H2_LOCKDEBUG=1`:
+
+| arm | exit | reading |
+|---|---|---|
+| frozen, debug | 0, 53 checks | a generation after 1 rewrite; each change eligible, veto 0000, `last` nonzero, round 1 acted 2, stale slot flushed 0; 22.8 to 23.6 s a pass in 2 rounds, 101,003 iterations a scan |
+| frozen, KASAN | 0, 52 | the same, round 1 acted 2, 5.3 s a pass, 10,103 iterations |
+| control, debug | 1, 4 of 53 | round 1 acted 0 on all three changes, one round a pass, 12.3 to 12.4 s; the four failures were the walk checks (below) |
+| snapshot flags control, debug | 1, 2 of 49 | the flags check (snapshot root 700) and the file count (below) |
+
+The control's four failures were the harness's. Its passes act on
+nothing, so round 1 ends them and no root rescan is replaced, which the
+checks that a pass replaces its root rescan required. The flags
+control's second failure was its tree: `H2_PASS_TREE=1000` at the
+default fanout of 1000 is one file a directory, so each change wrote a
+new file where it meant to rewrite one, and the master held 1003.
+`1287227f` reads the walk checks and does not judge them under the
+control, and refuses with could-not-run a tree with no more files a
+directory than changes, or no more directories than one past them.
+`n8a5b.sh b5b2e5da` (`n8a5b.log`) reran the three tree arms on debug:
+
+| arm | exit | reading |
+|---|---|---|
+| frozen | 0, 53 checks | each change eligible, veto 0000, round 1 acted 2, stale slot flushed 0; 22.5 to 22.7 s a pass in 2 rounds |
+| control | 0, 50 | each change round 1 acted 0, one round a pass, 12.0 to 12.1 s; the walk lines read, 1 scan from key 0, 0 resumed, 0 alone |
+| snapshot flags control, 1000 files in 100 directories | 1, 1 of 50 | the flags check alone: ioctl 0, snapshot root 700 |
+
+No kernel report; cores 0; the guests end on `h2debug-7.3tls` and off.
+The acted counts are the reading: with the frontend kept off the slave,
+round 1 of the timed pass found the change and copied it (2, the file
+and its path); with the frontend writing the slave it found nothing.
+
+The rest of `n8a5.log`, the increment protocol at `5d9ed0d3`, read as
+its header: `test-fixtures.sh` and `test-enospc.sh` exit 0 with 0
+failures and 0 kernel warnings on both builds, `cluster-sync.sh`
+default exit 0 at 62 checks on both. No kernel report in any arm; QEMU
+cores 0 before and after.
+
+`host-instruments-5d9ed0d3.out` (a second worktree at the same commit):
+W=1 0 warnings on the four trees with `HAMMER2_LOCKDEBUG`, with and
+without `HAMMER2_INVARIANTS`; the analyzer's 16 candidates and smatch's
+59 the same rows as at `f9f7af91`; the compile database 24 entries.
+
+### Review
+
+Round 1 (`role:reviewer`, over `94fef239..885a6044`) returned FIX-FIRST
+(`review-n8a5-round1-dispositions.md`). Applied: the snapshot flags
+(above) and a write with no element to run under the knob. Refused at
+their lines: F1 (`sync_freeze` walks every PFS that can hold a thread),
+F2 (withdrawn in the report), F5 (the thread count compares like with
+like), F6 (the stale-slot count is read, not predicted), F7 (the
+citation is in the plan archive, not a tracked document), F8 (the
+freeze wait under the lock is `hammer2_pfsfree_scan()`'s). The fixes
+after round 1, `ac4f626d`, `095c24b2` and the harness commits, were not
+reviewed again.
+
+### Left open
+
+- Nothing prunes yet; N8b is the predicate. This shape is what N8b's
+  pruned pass is read on.
+- No run drives `095c24b2`'s fallback: the shape's cluster has a MASTER.
+- The control's passes end in round 1, so under it the walk readings are
+  printed and not judged.
