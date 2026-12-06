@@ -1073,7 +1073,7 @@ source before it was applied, and no lever-2 code precedes it.
    and reads that no thread is left (`cluster-sync.sh:1239-1240`), so
    each timed pass is a new thread's first pass and item 4 resets it,
    and a slave element left attached is written directly by the
-   frontend (`cluster-sync.sh:1674-1678`), so a pass finds nothing to
+   frontend (`cluster-sync.sh:1686-1690`), so a pass finds nothing to
    copy. The shape built for the local rates is the plan's candidate
    (i): a `HAMMER2_LOCKDEBUG` knob under which an XOP allocated with
    `HAMMER2_XOP_MODIFYING` skips every element whose `pfs_types[]` is
@@ -1243,9 +1243,13 @@ source before it was applied, and no lever-2 code precedes it.
     under the same spin. A seventh value draws the source slot's
     attachment instance again, as a detach and a join would without the
     device changing, which drives item 4's guard: no shape in the tree
-    reaches it with a generation standing. That the writer held after
-    its modify fires the queue leg is a candidate: the snapshot's sync
-    may wait on the held inode's lock and flush it before the cut.
+    reaches it with a generation standing. The writer held after its
+    modify does not fire the queue leg, against the first bullet: the
+    pass that began during the hold waited in the snapshot's sync on the
+    held inode, 16.4 s, flushed it, and read 0000 at a cut 10 ms after
+    the hold ended (2026-12-05, `h2debug-7.3tls`). A writer can stall a
+    pass for as long as it holds its new inode; it cannot make a cut
+    miss its change.
 
 The other paragraphs of this section are the design of 2026-10-30,
 corrected where an item above names them.
