@@ -1021,6 +1021,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	int dirty_s = 0, dirty_t = 0, dirty_e = 0;
 	unsigned int rootq0 = 0, rootq1 = 0;
 	int lever2 = (hammer2_debug & 0x8000) != 0;
+	int eq, ferror;
 	char vbuf[8];
 #endif
 
@@ -1077,9 +1078,15 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	if (flags & HAMMER2_PFSFLAGS_NOSYNC) {
 		hammer2_trans_init(pmp, 0);
 	} else {
-		if (flags & HAMMER2_PFSSNAP_PMPSYNC)	/* Linux */
+		if (flags & HAMMER2_PFSSNAP_PMPSYNC) {	/* Linux */
+#if defined(HAMMER2_LOCKDEBUG)
+			WRITE_ONCE(pmp->nofront_exempt, current);
+#endif
 			hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
-		else
+#if defined(HAMMER2_LOCKDEBUG)
+			WRITE_ONCE(pmp->nofront_exempt, NULL);
+#endif
+		} else
 			hammer2_sync(pmp->mp, MNT_WAIT);
 #if defined(HAMMER2_LOCKDEBUG)
 		/*
@@ -1162,6 +1169,38 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		return (ENOENT);
 	}
 	hmp = chain->hmp;
+#if defined(HAMMER2_LOCKDEBUG)
+	/*
+	 * Linux: lever 2's equality test on the target call
+	 * (doc/SYNC_DESIGN.md, the amendment's item 5).  A slave root left
+	 * dirty since the pass's last flush is flushed here, inside the
+	 * body's own flush transaction (a second would wait on this one for
+	 * good), and the slot taken from it, so the target copies a flushed
+	 * root.  Only the PFS root and its chain are held, as in
+	 * hammer2_sync_flush().
+	 */
+	if (sg == NULL && (flags & HAMMER2_PFSSNAP_PMPSYNC) &&
+	    READ_ONCE(hammer2_sync_slave_nofront)) {
+		hammer2_spin_sh(&pmp->blockset_spin);
+		eq = bcmp(&pmp->pfs_iroot_blocksets[clindex],
+		    &chain->data->ipdata.u.blockset,
+		    sizeof(chain->data->ipdata.u.blockset)) == 0;
+		hammer2_spin_unsh(&pmp->blockset_spin);
+		if (!eq) {
+			hammer2_sync_setflush(chain);
+			ferror = hammer2_flush(chain, HAMMER2_FLUSH_TOP |
+			    HAMMER2_FLUSH_ALL | HAMMER2_FLUSH_FSSYNC);
+			kprintf("syncsnap: stale slot flushed for %s status %08x\n",
+			    name, ferror);
+			if (ferror == 0) {
+				hammer2_spin_ex(&pmp->blockset_spin);
+				pmp->pfs_iroot_blocksets[clindex] =
+				    chain->data->ipdata.u.blockset;
+				hammer2_spin_unex(&pmp->blockset_spin);
+			}
+		}
+	}
+#endif
 
 	/*
 	 * Create the snapshot directory under the super-root.

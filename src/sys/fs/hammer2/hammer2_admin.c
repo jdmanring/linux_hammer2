@@ -661,9 +661,24 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 */
 	hammer2_spin_sh(&ip1->cluster_spin);
 	for (i = 0; i < ip1->cluster.nchains &&
-	    i < xop->cluster.nchains; ++i)	/* FIFOs exist to here */
+	    i < xop->cluster.nchains; ++i) {	/* FIFOs exist to here */
+#if defined(HAMMER2_LOCKDEBUG)
+		/*
+		 * Linux: sync_slave_nofront.  The one write it lets through
+		 * is the PFS root's VOLHDR flush in the sync a snapshot body
+		 * runs on its thread, without which the slave device's
+		 * volume header would sit dirty in the next cut's count.
+		 */
+		if (READ_ONCE(hammer2_sync_slave_nofront) &&
+		    (xop->flags & HAMMER2_XOP_MODIFYING) &&
+		    ip1->pmp->pfs_types[i] == HAMMER2_PFSTYPE_SLAVE &&
+		    !((xop->flags & HAMMER2_XOP_VOLHDR) &&
+		    READ_ONCE(ip1->pmp->nofront_exempt) == current))
+			continue;
+#endif
 		if (i != notidx && ip1->cluster.array[i].chain)
 			atomic_set_32(&xop->chk_mask, 1U << i);
+	}
 	/*
 	 * An element added since hammer2_xop_alloc() has no FIFO and is not
 	 * run.  Membership grows after mount when an element joins a

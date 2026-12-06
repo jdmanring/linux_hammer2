@@ -223,6 +223,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample 'f|eligible' '[  120.100000] syncsnap: prune clindex 1 eligible veto 0000 gen 000000000000005d last 0000000000000049'
 	sample 'f|unpruned' '[  190.100000] syncsnap: prune clindex 1 unpruned veto 0030 gen 0000000000000061 last 000000000000005d'
 	sample 'f' '[  160.200000] syncsnap: hook 3 clindex 1'
+	sample 'f' '[  130.000000] syncsnap: stale slot flushed for CL.h2sync-tgt status 00000000'
 	sample 'f' '[  160.300000] syncsnap: veto writer 1 held'
 	sample 'f' '[  180.300000] syncsnap: veto writer 1 released'
 	sample h '[  160.100000] h2probe: veto hook begin'
@@ -271,6 +272,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'syncsnap: prune clindex' 2
 	pat g 'syncsnap: prune clindex .* eligible ' 1
 	pat g 'syncsnap: hook ' 1
+	pat g 'syncsnap: stale slot flushed' 1
 	pat g 'syncsnap: hook 5 clindex' 0
 	pat g 'syncsnap: veto writer .* held' 1
 	pat g 'syncsnap: veto writer .* released' 1
@@ -309,7 +311,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	# A display filter for the crash run's last lines: begin, stale, three
 	# target lines, pass, verify, verified, unverified, newer clindex,
 	# newer inode, end.
-	pat E 'syncsnap: (begin|stale|target|pass|verify|verified|unverified|newer|end)' 13
+	pat E 'syncsnap: (begin|stale|target|pass|verify|verified|unverified|newer|end)' 14
 	pat g 'h2probe: bigdir write start' 1
 	pat g 'h2probe: bigdir write end' 1
 	pat a 'START_SCAN' 1
@@ -685,15 +687,30 @@ H2SNAP=${H2_SYNC_SNAPSHOT:-1}
 # one file in each of 100 directories (spread), one file removed (delete)
 # or moved to the next directory (rename), or 4000 files, more than the
 # 1001 deferrals that stop a root scan in each of the three verify rounds
-# (bulk).
+# (bulk). frozen is lever 2's pruned-pass shape (doc/SYNC_DESIGN.md, the
+# amendment's item 5): the slave element stays attached and its thread
+# alive, the thread is frozen (sync_freeze) across a one-file change made
+# through the cluster PFS with the frontend kept off the slave
+# (sync_slave_nofront) and across that PFS's unmount, and the pass after
+# the unfreeze is timed. A generation is adopted first, by rewriting one
+# file with its own bytes until a pass reads eligible and verifies.
+# H2_NOFRONT=0 is its control: the frontend writes the slave, so the timed
+# pass copies nothing.
 WALKS=${H2_SYNC_WALKS:-1}
 SHAPE=${H2_PASS_SHAPE:-one}
+NOFRONT=${H2_NOFRONT:-1}
 case $WALKS in 0|1|alt) ;; *)
 	echo "cluster: COULD-NOT-RUN: H2_SYNC_WALKS is 0, 1 or alt" >&2; exit 2 ;;
 esac
-case $SHAPE in one|few|spread|delete|rename|bulk) ;; *)
-	echo "cluster: COULD-NOT-RUN: H2_PASS_SHAPE is one, few, spread, delete, rename or bulk" >&2; exit 2 ;;
+case $SHAPE in one|few|spread|delete|rename|bulk|frozen) ;; *)
+	echo "cluster: COULD-NOT-RUN: H2_PASS_SHAPE is one, few, spread, delete, rename, bulk or frozen" >&2; exit 2 ;;
 esac
+case $NOFRONT in 0|1) ;; *)
+	echo "cluster: COULD-NOT-RUN: H2_NOFRONT is 0 or 1" >&2; exit 2 ;;
+esac
+if [ "$SHAPE" = frozen ] && { [ "$LOCKDEBUG" != 1 ] && [ -z "${H2_KO:-}" ]; }; then
+	echo "cluster: COULD-NOT-RUN: H2_PASS_SHAPE=frozen needs H2_LOCKDEBUG=1 (or an H2_KO built with it)" >&2; exit 2
+fi
 if { [ "$WALKS" = alt ] || [ "$SHAPE" != one ]; } && [ "$TREE" = 0 ]; then
 	echo "cluster: COULD-NOT-RUN: H2_SYNC_WALKS=alt and H2_PASS_SHAPE need H2_PASS_TREE" >&2; exit 2
 fi
@@ -1234,8 +1251,43 @@ if [ "$TREE" != 0 ]; then
 		echo 1 > /sys/module/hammer2/parameters/sync_assert_cn
 	fi
 	echo "assert-cn $(cat /sys/module/hammer2/parameters/sync_assert_cn 2>/dev/null || echo absent)"
+	if [ "$SHAPE" = frozen ]; then
+		for k in sync_freeze sync_slave_nofront; do
+			[ -e /sys/module/hammer2/parameters/$k ] || {
+				echo "cluster: COULD-NOT-RUN: no $k knob; the module needs H2_LOCKDEBUG=1" >&2; exit 2; }
+		done
+		# A generation stands once a pass reads eligible and verifies;
+		# the first verified pass with no leg set adopts, the next
+		# reads it. The file is rewritten with the bytes it holds.
+		g=0; gp=none; gw=none
+		while [ $g -lt 8 ]; do
+			g=$((g + 1)); lg=$(kl | wc -l); eg=$(klog 'syncsnap: end clindex')
+			printf '%s.%s %0600d\n' 0 0 0 > /mnt/h2c/t/d0/f0
+			sync
+			n=0; until [ "$(klog 'syncsnap: end clindex')" -gt "$eg" ] || [ $n -ge 120 ]; do sleep 1; n=$((n + 1)); done
+			gp=$(kl | tail -n +$((lg + 1)) | awk '/syncsnap: prune clindex/ { p = $0; sub(/.*syncsnap: prune clindex [0-9]* /, "", p); gsub(/ /, "_", p); print p; f = 1; exit } END { if (!f) print "none" }')
+			gw=$(bracket $lg | awk '{ print $5 }')
+			case "$gp" in eligible_*) [ "$gw" = verified ] && break ;; esac
+		done
+		echo "frozen-gen $g ${gp:-none} ${gw:-none}"
+	fi
 	c=1
 	while [ $c -le "$PASS_CHANGES" ]; do
+		if [ "$SHAPE" = frozen ]; then
+		# Both device mounts stay up: a device's teardown would unfreeze
+		# the thread, which the count before the unfreeze reads.
+		[ $c = 1 ] || mount -t hammer2 /dev/vdb@CL /mnt/h2c || { echo "cluster remount failed"; exit 1; }
+		fz0=$(cat /sys/module/hammer2/parameters/sync_freeze)
+		b0=$(klog 'syncsnap: begin clindex')
+		echo 1 > /sys/module/hammer2/parameters/sync_freeze
+		fz1=$(cat /sys/module/hammer2/parameters/sync_freeze)
+		nt=$(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod' /tmp/h2ps; true; } || echo unread)
+		echo "$H2_NOFRONT" > /sys/module/hammer2/parameters/sync_slave_nofront
+		printf '%s.%s %0600d\n' $c $c $c > /mnt/h2c/t/d$c/f$c
+		sync
+		timeout 600 umount /mnt/h2c
+		echo "change-$c-frozen $fz0 $fz1 $(cat /sys/module/hammer2/parameters/sync_freeze) $nt $(( $(klog 'syncsnap: begin clindex') - b0 )) $(cat /sys/module/hammer2/parameters/sync_slave_nofront)"
+		else
 		timeout 600 umount /mnt/h2c; timeout 600 umount /mnt/h2s
 		echo "change-$c-threads-down $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 		mount -t hammer2 /dev/vdb@CL /mnt/h2c || { echo "master-alone mount failed"; exit 1; }
@@ -1254,6 +1306,7 @@ if [ "$TREE" != 0 ]; then
 		esac
 		sync
 		timeout 600 umount /mnt/h2c
+		fi
 		l0=$(kl | wc -l); e0=$(klog 'syncsnap: end clindex')
 		# N3.5's memory reading: the FIFO's peak across the pass. The
 		# sampler starts here, before the slave's remount below starts
@@ -1282,7 +1335,11 @@ if [ "$TREE" != 0 ]; then
 				echo "cluster: COULD-NOT-RUN: no $knob knob; the module needs H2_LOCKDEBUG=1" >&2; exit 2; }
 			echo 1 > /sys/module/hammer2/parameters/$knob
 		fi
-		mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
+		if [ "$SHAPE" = frozen ]; then
+			echo 0 > /sys/module/hammer2/parameters/sync_freeze
+		else
+			mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
+		fi
 		n=0
 		until [ "$(klog 'syncsnap: end clindex')" -gt "$e0" ] || [ $n -ge "$TREE_SECS" ]; do sleep 1; n=$((n + 1)); done
 		kill "$mempid" 2>/dev/null
@@ -1300,6 +1357,12 @@ if [ "$TREE" != 0 ]; then
 		echo "change-$c-mem-window-samples $(kl | tail -n +$((l0 + 1)) | grep -c 'h2mem: ')"
 		{ echo "change $c baseline $mem0"; kl | tail -n +$((l0 + 1)) | grep 'h2mem: '; } >> /tmp/h2cluster.mem
 		echo "change-$c-pass $(bracket $l0)"
+		if [ "$SHAPE" = frozen ]; then
+			echo "change-$c-prune $(kl | tail -n +$((l0 + 1)) | awk '/syncsnap: prune clindex/ { p = $0; sub(/.*syncsnap: prune clindex [0-9]* /, "", p); gsub(/ /, "_", p); print p; f = 1; exit } END { if (!f) print "none" }')"
+			echo "change-$c-acted $(kl | tail -n +$((l0 + 1)) | awk '/syncsnap: verify clindex .* round 1 / { a = $0; sub(/.* acted /, "", a); sub(/ .*/, "", a); print a; f = 1; exit } END { if (!f) print "none" }')"
+			echo "change-$c-stale-slot $(kl | tail -n +$((l0 + 1)) | grep -c 'syncsnap: stale slot flushed')"
+			echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
+		fi
 		[ -n "$knob" ] && echo "change-$c-knob-left $(cat /sys/module/hammer2/parameters/$knob)"
 		echo "change-$c-rescan-all $(kl | tail -n +$((l0 + 1)) | grep -c 'syncthr: rescan all')"
 		echo "change-$c-root-scans $(kl | tail -n +$((l0 + 1)) | awk '/syncsnap: verify clindex .* round 1 / { exit } /sync_slaves error/ { n++ } END { print n + 0 }')"
@@ -2028,7 +2091,7 @@ fingerprint() {	# image
 # The guest half loads /tmp/hammer2.ko by name, so a module given under
 # another name through H2_KO is copied to that name.
 scp -q "$KO" "$GUEST_SSH:/tmp/hammer2.ko" && scp -q "$W/guest.sh" "$W/tail.sh" "$(dirname "$0")/kmsg-stream.sh" "$GUEST_SSH:/tmp/" || { echo "cluster: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
-GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
+GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK H2_NOFRONT=$NOFRONT TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
 if [ "${H2_CRASH:-0}" = 1 ]; then
 	# 6. The crash. The guest half runs to its armed line, the guest is
 	# destroyed under it (a power cut, so the session ends with it), both
@@ -2226,10 +2289,34 @@ echo "  raw   tree files=$(val tree-files) write-s=$(val tree-write-seconds) set
 a=$(val cluster-thread); [ "${a:-0}" = 1 ]; check "the SLAVE in a cluster starts one thread" $? "${a:-0}"
 a=$(val tree-files); [ "${a:-0}" = "$TREE" ]; check "the tree holds its $TREE files" $? "${a:-none} in $(val tree-write-seconds) s by $TREE_WRITERS writer(s)"
 a=$(val tree-settle-idles); [ "${a:-0}" -ge 2 ] 2>/dev/null; check "the thread is idle on the tree before the change" $? "${a:-none} idle pass(es) after $(val tree-settle-seconds) s"
+if [ "$SHAPE" = frozen ]; then
+	set -- $(val frozen-gen)
+	case "${2:-none} ${3:-none}" in eligible_*" verified") ;; *)
+		cnr="${cnr:+$cnr; }no generation stood before the freeze: ${2:-none} ${3:-none} after ${1:-none} rewrite(s)" ;;
+	esac
+	echo "  raw   frozen: a generation after ${1:-none} rewrite(s), ${2:-none}, ${3:-none}"
+fi
 c=1
 while [ $c -le "$PASS_CHANGES" ]; do
 	memline $c
+	if [ "$SHAPE" = frozen ]; then
+		# Every sync thread frozen before the write and still frozen
+		# after the cluster's unmount, no pass begun in between, the
+		# knob as asked; then the timed pass's own prune line.
+		set -- $(val change-$c-frozen)
+		[ "${1:-x}" = 0 ] && [ "${4:-0}" -ge 1 ] 2>/dev/null && [ "${2:-x}" = "$4" ] && [ "${3:-x}" = "$4" ] && [ "${5:-x}" = 0 ] && [ "${6:-x}" = "$NOFRONT" ]
+		check "change $c: every thread is frozen across the change and the unmount, no pass begun" $? "frozen ${1:-none} before, ${2:-none} after the freeze, ${3:-none} before the unfreeze, of ${4:-none} thread(s); ${5:-none} pass(es) begun; nofront ${6:-none}"
+		p=$(val change-$c-prune); a=$(val change-$c-acted)
+		echo "  raw   change $c: prune ${p:-none}, round 1 acted ${a:-none}, stale slot flushed $(val change-$c-stale-slot)"
+		if [ "$NOFRONT" = 1 ]; then
+			case "$p" in eligible_*) [ "${a:-0}" -ge 1 ] 2>/dev/null ;; *) false ;; esac
+			check "change $c: the timed pass is eligible and carries the change" $? "prune ${p:-none}, round 1 acted ${a:-none}"
+		else
+			[ "${a:-x}" = 0 ]; check "control: with the frontend writing the slave, the timed pass copies nothing" $? "prune ${p:-none}, round 1 acted ${a:-none}"
+		fi
+	else
 	a=$(val change-$c-threads-down); [ "${a:-1}" = 0 ]; check "change $c: the slave element leaves while the master is written" $? "${a:-none} thread(s)"
+	fi
 	set -- $(val change-$c-pass)
 	if [ $c = 2 ] && [ "$FAIL_STAMP" = 1 ]; then
 		a=$(val change-$c-stamp-failed); [ "${a:-0}" = 1 ]; check "change 2: the PFS root's stamp fails once on demand" $? "${a:-none} failure(s), knob left at $(val change-$c-knob-left)"
