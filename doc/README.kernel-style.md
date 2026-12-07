@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:2794`), the same form checkpatch reads at
+(`hammer2_remote.c:2946`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -552,6 +552,13 @@ rows), those two prototypes and the four definitions in
 four spaces (ten), and the `syncsnap: ranges` line and the line for a
 range a slave chain overlaps each split their format across two lines
 (two). No category is new.
+
+1,743 to 1,747 with lever 2 over the wire: the candidate's
+out-parameter is added to `hammer2_remote_snapshot_take()`'s prototype
+in `hammer2.h` unnamed (one row), and to that function's and
+`hammer2_remote_snapshot()`'s definitions on a new line indented by
+four spaces (two); `hammer2_remote_prune_tid()` returns with
+`return (x);` (one). No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
