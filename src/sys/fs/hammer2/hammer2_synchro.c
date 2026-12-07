@@ -2335,7 +2335,9 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 	/*
 	 * XXX Linux: lever 2, on a snapshot pass's source scan alone
 	 * (doc/SYNC_DESIGN.md, the amendment's item 8).  A source behind a
-	 * connection scans whole: the request carries no threshold.
+	 * connection gets the threshold in the long scan request, which
+	 * its master honors only as a candidate it sent on that link
+	 * (doc/CLUSTER_PROTOCOL_DESIGN.md, "Lever 2 over the wire").
 	 */
 	xop->prune_tid = snap ? list->prune_tid : 0;
 	/*
