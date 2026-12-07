@@ -1769,8 +1769,10 @@ Stage 3.1's section 10 (archive `plan-archive-to-8c1fe46.md:2405-2414`) lists ei
 answer, where it is decided, and the reading that shows it:
 
 1. **The counter raise.** The mount seeds `pmp->modify_tid` from the
-   root's `modify_tid` plus one (`hammer2_vfsops.c:2252-2253`) and
-   nothing raises it after. Under the lease only one member issues tids
+   root's `modify_tid` plus one (`hammer2_vfsops.c:2252-2253`), and at
+   this tree nothing raises it after; since 3.2.1 each element's attach
+   raises it past the root's block table as well, by compare-and-swap,
+   which rule 1 below reuses. Under the lease only one member issues tids
    at a time: a replica's frontend writes nothing (section 4) and the
    pass stamps the replica from the source where it replaces. So the
    raise is needed once, by the member that wins, before its first

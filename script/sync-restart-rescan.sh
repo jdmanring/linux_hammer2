@@ -43,7 +43,7 @@
 #            alone verifies the pass that kept the key; the module without
 #            the transaction id's seed at the elements' attach, CL being
 #            mounted in neither phase 3 nor 4, cuts below every key, keeps
-#            the key on every pass and never verifies.
+#            the key on every pass and verifies none in the phase's wait.
 #
 # Every run also reads, after the last unload: no h2 thread left, every
 # rmmod 0, and no WARNING, BUG, KASAN, Oops, lockdep, cut here or "left"
