@@ -316,6 +316,23 @@
 # with no verdict of verified, and a later pass must bring the slave level
 # with the master all the same; a pass that took the block beneath the
 # directory would leave a data block on B's media the master's has not.
+# H2_WIRE_RETYPE=2, under H2_WIRE_PRUNE=1, does the same to the first range
+# record a pruned pass is fed: refused, that pass unverified, and the pass
+# after it unpruned, its last generation gone with the link it was bound to.
+#
+# H2_WIRE_PRUNE=1 runs lever 2 over the wire under H2_WIRE_PASS=1: A's fill
+# gains the 5000-file bulk, so its inode index holds indirect blocks a later
+# pass leaves unchanged, and B's sync_prune is set before any pass.  The
+# first pass is unpruned with no generation; the more pass prunes below the
+# candidate A sent, A feeds range records and B skips every one, and the
+# media compare as on any pass.  The other values are its controls, one a
+# run: veto builds A with HAMMER2_LOCKDEBUG and arms its sync_veto_hook 3
+# before the more set, so A's own queue leg refuses that snapshot's
+# candidate and B's pass reads the remote veto; forged
+# needs H2_WIRE_KO_B, a module whose long scan request asks one above the
+# generation it holds, which A must refuse and scan whole; oldmaster needs
+# H2_WIRE_KO_A and oldslave H2_WIRE_KO_B, each built before the wire carried
+# the candidate, and neither pair prunes.
 #
 # H2_WIRE_TLS=1 runs the link over kernel TLS with a pre-shared key, stage
 # 5 of the cluster note: the relay copies bytes (h2loop --raw 1), which it
@@ -388,6 +405,7 @@ JOIN=${H2_WIRE_JOIN:-0}
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
+PRUNE=${H2_WIRE_PRUNE:-0}
 SNAPROOT=${H2_WIRE_SNAPROOT:-0}
 TLS=${H2_WIRE_TLS:-0}; RAW=${H2_WIRE_RAW:-0}; TLSWRONG=${H2_WIRE_TLS_WRONG:-0}
 # H2_WIRE_CUT=disconnect ends the link inside the pass: the relay closes
@@ -457,7 +475,13 @@ case $DEPTH in ''|*[!0-9]*) echo "wire: COULD-NOT-RUN: H2_WIRE_CUT_DEPTH is an i
 [ "$POWER" = 0 ] || [ -z "$CUTAT" ] || { echo "wire: COULD-NOT-RUN: a power cut is placed by H2_WIRE_CUT_DEPTH, not H2_WIRE_CUT_AT" >&2; exit 2; }
 [ -z "$CUT" ] || [ "$POWER" = 1 ] || [ -n "$CUTAT" ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_CUT needs H2_WIRE_CUT_AT" >&2; exit 2; }
 [ -n "$CUT" ] || [ -z "$CUTAT" ] || [ "$CUTAT" -ge 1000000 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_CUT_AT without H2_WIRE_CUT only traces, at 1000000" >&2; exit 2; }
-case $RETYPE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_RETYPE is 1" >&2; exit 2;; esac
+case $RETYPE in 0|1|2) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_RETYPE is 1 or 2" >&2; exit 2;; esac
+case $PRUNE in 0|1|veto|forged|oldmaster|oldslave) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_PRUNE is 1, veto, forged, oldmaster or oldslave" >&2; exit 2;; esac
+[ "$RETYPE" != 2 ] || [ "$PRUNE" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_RETYPE=2 rides H2_WIRE_PRUNE=1" >&2; exit 2; }
+[ "$PRUNE" = 0 ] || { [ -z "$CUT" ] && [ "${WALKS:-1}" = 1 ]; } || { echo "wire: COULD-NOT-RUN: H2_WIRE_PRUNE runs without a cut and with sync_walks 1" >&2; exit 2; }
+case $PRUNE in forged|oldslave) [ -n "${H2_WIRE_KO_B:-}" ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_PRUNE=$PRUNE needs H2_WIRE_KO_B" >&2; exit 2; };; esac
+[ "$PRUNE" != oldmaster ] || [ -n "${H2_WIRE_KO_A:-}" ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_PRUNE=oldmaster needs H2_WIRE_KO_A" >&2; exit 2; }
+[ "$PRUNE" != veto ] || [ -z "${H2_WIRE_KO_A:-}" ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_PRUNE=veto builds A itself" >&2; exit 2; }
 case $SNAPROOT in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SNAPROOT is 1" >&2; exit 2;; esac
 for c in "$TLS" "$RAW" "$TLSWRONG"; do
 	case $c in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_TLS, H2_WIRE_RAW and H2_WIRE_TLS_WRONG are 1" >&2; exit 2;; esac
@@ -499,6 +523,7 @@ for c in "$REKEY" "$STRIP" "$DIRENT" "$REFUSE"; do [ "$c" = 1 ] && nctl=$((nctl 
 [ "$FREEHOLD" = 0 ] || nctl=$((nctl + 1))
 [ "$JOIN" = 0 ] || nctl=$((nctl + 1))
 [ "$RETYPE" = 0 ] || nctl=$((nctl + 1))
+case $PRUNE in 0|1) ;; *) nctl=$((nctl + 1));; esac
 [ "$SNAPROOT" = 0 ] || nctl=$((nctl + 1))
 [ -z "$CUT" ] || nctl=$((nctl + 1))
 for c in "$ROGATE" "$PASSREFUSE" "$SNAPROUTE" "$SNAPDEL" "$SRCGATE" "$ADMIT" "$CONNWAIT"; do [ "$c" = 0 ] || nctl=$((nctl + 1)); done
@@ -512,9 +537,9 @@ if [ "$RAW" = 1 ]; then
 	[ "$TLSWRONG" = 0 ] || [ "$PASS" = 0 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_TLS_WRONG leaves no link for H2_WIRE_PASS" >&2; exit 2; }
 fi
 # the two snapshot controls, the stale element and the retype run under the pass
-{ [ "$SNAPROUTE" = control ] || [ "$SNAPDEL" != 0 ] || [ "$STALE" = 1 ] || [ "$RETYPE" = 1 ] || [ "$SNAPROOT" = 1 ] || [ -n "$CUT" ] || [ "$SNAPHOLD" != 0 ] || [ "$JOIN" = 1 ]; } && PASS=1
+{ [ "$SNAPROUTE" = control ] || [ "$SNAPDEL" != 0 ] || [ "$STALE" = 1 ] || [ "$RETYPE" != 0 ] || [ "$PRUNE" != 0 ] || [ "$SNAPROOT" = 1 ] || [ -n "$CUT" ] || [ "$SNAPHOLD" != 0 ] || [ "$JOIN" = 1 ]; } && PASS=1
 # the pass the retype or the cut fails ends unverified, once
-UNV=$RETYPE; [ -z "$CUT" ] || UNV=1
+UNV=$([ "$RETYPE" = 0 ] && echo 0 || echo 1); [ -z "$CUT" ] || UNV=1
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 # H2_REPEAT=n runs the cell n times, each on guests booted for it, as
 # test-enospc.sh does: KASAN reports once per boot and lockdep turns itself
@@ -557,7 +582,7 @@ FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/ha
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 # a power cut's reads cross 5311 files over the wire, warm and cold; the
 # bound scales on a KASAN tree, as cluster-sync.sh's does
-RUNSECS=300; [ "$POWER" = 1 ] || [ "$SEEKTIME" = 1 ] && RUNSECS=900
+RUNSECS=300; [ "$POWER" = 1 ] || [ "$SEEKTIME" = 1 ] || [ "$PRUNE" != 0 ] && RUNSECS=900
 grep -qx 'CONFIG_KASAN=y' "$KDIR/.config" 2>/dev/null && RUNSECS=$((RUNSECS * 4))
 RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
@@ -623,6 +648,7 @@ fi
 [ "$SLOTHOLD" = control ] && BFLAGS="HAMMER2_LOCKDEBUG=1 HAMMER2_NOSLOTGRACE=1"
 [ "$SNAPHOLD" = 0 ] || BFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$FREEHOLD" = 0 ] || BFLAGS=HAMMER2_LOCKDEBUG=1
+[ "$PRUNE" != veto ] || AFLAGS=HAMMER2_LOCKDEBUG=1
 # H2_WIRE_KO_A and H2_WIRE_KO_B load a prebuilt module on that side in place
 # of the build, for a scratch-build control; each is named by its sha256 in
 # the header, and a side given one builds nothing.
@@ -959,6 +985,34 @@ cat > "$W/walks.sh" <<'GUEST'
 # walks <n>: B's sync_walks, read once a pass, so set before any pass
 echo "$1" > /sys/module/hammer2/parameters/sync_walks
 echo "sync-walks $(cat /sys/module/hammer2/parameters/sync_walks 2>/dev/null)"
+GUEST
+cat > "$W/prune.sh" <<'GUEST'
+# prune slave|master|hook|read: lever 2 over the wire.  slave sets B's
+# sync_prune before any pass (it taints the kernel U, by design); master
+# adds A's pass lines (0x8000) to its debug; hook arms A's
+# sync_veto_hook 3, the queue leg its next snapshot for a peer spends;
+# read counts the lines a run is judged on
+P=/sys/module/hammer2/parameters
+case $1 in
+slave)	echo 1 > $P/sync_prune || { echo "wire: COULD-NOT-RUN: the module has no sync_prune" >&2; exit 2; }
+	echo "sync-prune $(cat $P/sync_prune)";;
+master)	echo $(( $(cat $P/debug) | 32768 )) > $P/debug; echo "master-debug $(cat $P/debug)";;
+hook)	echo 3 > $P/sync_veto_hook || { echo "wire: COULD-NOT-RUN: the module has no sync_veto_hook" >&2; exit 2; }
+	echo "hook-armed $(cat $P/sync_veto_hook)";;
+read)	echo "prune-$(sh /tmp/kmsg-stream.sh --end $K)"
+	echo "prune-lines $(klog 'syncsnap: prune clindex')"
+	echo "prune-eligible $(klog 'syncsnap: prune clindex .* eligible ')"
+	echo "prune-pruning $(klog 'syncsnap: pruning clindex')"
+	echo "prune-first $(kl | grep -m1 'syncsnap: prune clindex' | sed 's/.*syncsnap: prune clindex [0-9]* //')"
+	# HAMMER2_SNAPGEN_REMOTE is 0x0002, the last hex digit's second bit
+	echo "prune-remote $(kl | grep 'syncsnap: prune clindex' | grep -c ' veto [0-9a-f][0-9a-f][0-9a-f][2367abef] ')"
+	# the pass after the first unverified one, under the range retype
+	echo "prune-after-unverified $(kl | sed -n '/syncsnap: unverified clindex/,$p' | grep -m1 'syncsnap: prune clindex' | sed 's/.*syncsnap: prune clindex [0-9]* //')"
+	kl | grep 'syncsnap: ranges clindex' | awk '{ for (i = 1; i < NF; i++) { if ($i == "fed") f = $(i + 1); if ($i == "skipped") k = $(i + 1) } if ($0 ~ / snapshot fed /) { sf += f; sk += k } else lf += f } END { printf "ranges-snap-fed %d\nranges-snap-skipped %d\nranges-live-fed %d\n", sf, sk, lf }'
+	echo "ranges-lines $(klog 'syncsnap: ranges clindex')"
+	echo "peer-refused $(klog 'syncsnap: peer threshold .* refused')"
+	echo "hook-taken $(klog 'syncsnap: hook 3 clindex')";;
+esac
 GUEST
 cat > "$W/ro.sh" <<'GUEST'
 # ro: B's SLAVE CL mounted read-only beside its read-write ROOT, once the
@@ -1894,7 +1948,7 @@ down)
 esac
 GUEST
 to_scripts() {	# to_scripts <ssh>
-	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/refuse.sh" "$W/refuse2.sh" "$W/refusecut.sh" "$W/join.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
+	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/prune.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/refuse.sh" "$W/refuse2.sh" "$W/refusecut.sh" "$W/join.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
 		echo "wire: COULD-NOT-RUN: copy to $1 failed" >&2; exit 2; }
 }
 to_scripts "$SA"
@@ -1927,7 +1981,8 @@ clid=$(val A clid)
 [ -n "$clid" ] || { echo "wire: COULD-NOT-RUN: A's CL has no cluster id" >&2; guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
 phase B setup.sh slave "$clid" $([ "$PASSREFUSE" = control ] && echo 0 || echo 1) || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
 [ -z "$WALKS" ] || phase B walks.sh "$WALKS"
-phase A fill.sh $([ "$POWER" = 1 ] && echo bulk) $([ "$SEEKTIME" = 1 ] && echo seektime)
+[ "$PRUNE" = 0 ] || { phase B prune.sh slave && phase A prune.sh master; } || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
+phase A fill.sh $({ [ "$POWER" = 1 ] || [ "$PRUNE" != 0 ]; } && echo bulk) $([ "$SEEKTIME" = 1 ] && echo seektime)
 phase B lone.sh
 if [ "$TLS" = 1 ]; then
 	# the payload lives in these variables and the ssh pipes alone
@@ -2024,7 +2079,9 @@ fault_wait() {
 		phase B cut.sh wait && { [ "$PROTO" = 0 ] || phase B cut.sh hm2; } && phase A cut.sh peer &&
 		{ [ "$CUT" = control ] || { phase A redial.sh && phase A cut.sh peer after && phase B cut.sh redial &&
 		    phase B pass.sh 1 && phase B cut.sh resumed && phase A fill.sh more && phase B pass.sh more "$(val B pass-snap-deleted)"; }; }; fi;;
-	full)	phase B pass.sh $((RETYPE + 1)) && phase A fill.sh more && phase B pass.sh more "$(val B pass-snap-deleted)" &&
+	full)	phase B pass.sh $([ "$RETYPE" = 1 ] && echo 2 || echo 1) && { [ "$PRUNE" != veto ] || phase A prune.sh hook; } &&
+		phase A fill.sh more && phase B pass.sh more "$(val B pass-snap-deleted)" &&
+		{ [ "$PRUNE" = 0 ] || { phase B prune.sh read && phase A prune.sh read; }; } &&
 		{ [ "$STALE" = 0 ] || { phase B stale.sh down && phase A redial.sh && phase B stale.sh up && phase A fill.sh stale; }; };;
 	first)	phase B pass.sh first;;
 	power)	phase B cut.sh go && phase B cut.sh arm "$(val B cut-update-base)" "$DEPTH" && power_cut &&
@@ -2484,6 +2541,29 @@ if [ "$RETYPE" = 1 ]; then
 	rt=$(grep -c ' retype ' "$FIXDIR/wire-run-$stamp.trace" 2>/dev/null)
 	[ "$(num "$rt" 0)" = 1 ] && [ "$(num "$(val B log-not-proxy)" 0)" = 1 ] && [ "$(num "$(val B log-not-proxy-scanall)" 0)" = 1 ] && [ "$(num "$(val B log-scanall-notconn)" 0)" -ge 1 ] && [ "$(num "$(val B log-peer-sent)" 1)" = 0 ] && [ "$(num "$(val B pass-snap-unverified)" 0)" = 1 ]; check "control: a directory entry a scanall feeds as a data block passes the CRCs and B's pass refuses it" $? "retype lines $(num "$rt" 0), not-proxy $(val B log-not-proxy) of which scanall $(val B log-not-proxy-scanall), scanall ended ENOTCONN $(val B log-scanall-notconn), peer-sent $(val B log-peer-sent), unverified passes $(val B pass-snap-unverified) ($(val B pass-unverified-first)), pass errors $(val B pass-errors) and $(val B pass-sync-errors)"
 fi
+if [ "$RETYPE" = 2 ]; then
+	rt=$(grep -c ' retype ' "$FIXDIR/wire-run-$stamp.trace" 2>/dev/null)
+	[ "$(num "$rt" 0)" = 1 ] && [ "$(num "$(val B log-not-proxy-scanall)" 0)" = 1 ] && [ "$(num "$(val B log-scanall-notconn)" 0)" -ge 1 ] && [ "$(num "$(val B more-snap-unverified)" 0)" = 1 ]; check "control: a range record a pruned scan feeds as a data block passes the CRCs and B's pass refuses it" $? "retype lines $(num "$rt" 0), scanall not-proxy $(val B log-not-proxy-scanall), scanall ended ENOTCONN $(val B log-scanall-notconn), unverified passes $(val B more-snap-unverified)"
+	case "$(val B prune-after-unverified)" in "unpruned "*" last 0000000000000000") true;; *) false;; esac; check "control: the pass after the refused one is unpruned, its last generation reset with the link" $? "$(val B prune-after-unverified)"
+fi
+if [ "$PRUNE" != 0 ]; then
+	pl=$(num "$(val B prune-lines)" 0); pe=$(num "$(val B prune-eligible)" 0); pp=$(num "$(val B prune-pruning)" 0)
+	rf=$(num "$(val B ranges-snap-fed)" -1); rk=$(num "$(val B ranges-snap-skipped)" -2); rl=$(num "$(val B ranges-live-fed)" 1)
+	pr=$(num "$(val A peer-refused)" -1); pm=$(num "$(val B prune-remote)" -1)
+	pd="prune lines $pl, eligible $pe, pruning $pp, remote veto $pm; ranges fed $rf skipped $rk on snapshot passes, $rl on live; A refused $pr threshold(s); first: $(val B prune-first)"
+	[ "$(val B sync-prune)" = 1 ] && [ "$pl" -ge 2 ] && [ "$rl" = 0 ]; check "prune: B runs with sync_prune set, every snapshot pass prints its prune line and no live pass is fed a range" $? "$pd"
+	case "$(val B prune-first)" in "unpruned "*" last 0000000000000000") true;; *) false;; esac; check "prune: the first pass is unpruned, with no generation adopted" $? "$(val B prune-first)"
+	case $PRUNE in
+	1)	[ "$pe" -ge 1 ] && [ "$pp" = "$pe" ] && [ "$rf" -gt 0 ] && [ "$rf" = "$rk" ] && [ "$pr" = 0 ]
+		check "prune: the more pass prunes below the candidate A sent, A feeds range records and B skips every one" $? "$pd";;
+	veto)	[ "$(num "$(val A hook-taken)" 0)" = 1 ] && [ "$pm" -ge 1 ]
+		check "prune: A's queue leg refuses the hooked snapshot's candidate, and B's pass reads the remote veto" $? "hook taken $(val A hook-taken); $pd";;
+	forged)	[ "$pp" -ge 1 ] && [ "$pr" -ge 1 ] && [ "$rf" = 0 ]
+		check "prune: A refuses a threshold it never sent and scans whole, feeding no range" $? "$pd";;
+	old*)	[ "$pp" = 0 ] && [ "$rf" = 0 ]
+		check "prune: a pair with one side built before the wire carried the candidate prunes nothing" $? "$pd";;
+	esac
+fi
 if [ "$SNAPROOT" = 1 ]; then
 	rn=$(grep -c ' rename-snaproot ' "$FIXDIR/wire-run-$stamp.trace" 2>/dev/null)
 	[ "$(num "$rn" 0)" = 1 ] && [ "$(num "$(val B pass-snap-notwant)" 0)" = 1 ] && [ "$(num "$(val B pass-snap-einval)" 0)" = 1 ] && [ "$(num "$(val B pass-snap-verified)" 0)" -ge 1 ]; check "control: a SNAPSHOT's root fed under another name, its CRCs and check good, is refused by B's name test and a later pass verifies" $? "rename lines $(num "$rn" 0), fed-a-root lines $(val B pass-snap-notwant), snapshot EINVAL lines $(val B pass-snap-einval), passes verified $(val B pass-snap-verified)"
@@ -2632,7 +2712,7 @@ if [ "$STALL" != 0 ]; then
 	st=$(grep -c ' stall ' "$FIXDIR/wire-run-$stamp.trace" 2>/dev/null)
 	[ "$(num "$st" 0)" = 1 ] && [ "$(num "$(val B remote-timeout-ms)" 0)" = 2000 ] && [ "$(num "$(val B find-notconn)" 0)" -ge 1 ] && [ "$(num "$(val B log-readdir-timedout)" 0)" -ge 1 ] && [ "$(num "$(val B readdir-timedout-ms)" 0)" -ge 2000 ]; check "control: a reply held past B's bound ends the call with the master unreachable" $? "stall lines $(num "$st" 0) for $STALL ms, bound $(val B remote-timeout-ms) ms, shortest timed-out readdir $(val B readdir-timedout-ms) ms, listing not connected $(val B find-notconn), readdir ended ETIMEDOUT $(val B log-readdir-timedout), B listed $(val B files) of $nfa"
 fi
-[ "$REKEY" = 1 ] || [ "$STRIP" = 1 ] || [ "$DIRENT" = 1 ] || [ "$RETYPE" = 1 ] || [ "$LINKLOST" = 1 ] || [ "$PROTO" = 1 ] || { [ "$(num "$(val B log-not-proxy)" 1)" = 0 ] && [ "$(num "$(val B log-peer-sent)" 1)" = 0 ]; check "remote: no feed refused as a proxy, no protocol error" $? "not-proxy $(val B log-not-proxy), peer-sent $(val B log-peer-sent), $(val B remote-xops) remote XOPs, $(val B refetches) refetches"; }
+[ "$REKEY" = 1 ] || [ "$STRIP" = 1 ] || [ "$DIRENT" = 1 ] || [ "$RETYPE" != 0 ] || [ "$LINKLOST" = 1 ] || [ "$PROTO" = 1 ] || { [ "$(num "$(val B log-not-proxy)" 1)" = 0 ] && [ "$(num "$(val B log-peer-sent)" 1)" = 0 ]; check "remote: no feed refused as a proxy, no protocol error" $? "not-proxy $(val B log-not-proxy), peer-sent $(val B log-peer-sent), $(val B remote-xops) remote XOPs, $(val B refetches) refetches"; }
 if [ "$ROGATE" = control ]; then
 	[ "$(num "$(val B rw-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B log-mount-refused)" 1)" = 0 ]; check "control: with the read-only gate off a read-write mount of B's CL is taken beside the remote master" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"
 else

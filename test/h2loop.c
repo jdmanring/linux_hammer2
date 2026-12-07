@@ -61,7 +61,9 @@
  * one of B's scanall requests the type of a data block and signs the
  * frame again, a feed every CRC passes and the shape the slave's pass
  * must refuse beneath a directory, since the pass inserts what it is fed
- * beneath the inode it scanned.
+ * beneath the inode it scanned.  --retype-scan 2 does the same to the
+ * first range record (an indirect block fed unresolved under a prune
+ * threshold), which beneath a directory is no entry either.
  * --refuse-nresolve 1 answers the first nresolve with kern_dmsg's own
  * refusal, the LNK_ERROR a server sends when it cannot take a request,
  * and drops the rest of the real answer; the receiving kernel must read
@@ -244,7 +246,7 @@ usage(void)
 	    "              [--partition-at K --partition-len N] [--disconnect-at K]\n"
 	    "              [--corrupt-at K] [--rekey-data 1] [--strip-data 1]\n"
 	    "              [--bare-dirent 1]\n"
-	    "              [--refuse-nresolve 1] [--retype-scan 1] [--stall-ms MS]\n"
+	    "              [--refuse-nresolve 1] [--retype-scan 1|2] [--stall-ms MS]\n"
 	    "              [--end-readdir 1|2|3] [--cut-on-scan K]\n"
 	    "              [--cut-fault disconnect|trail|loss|dup|reorder|late|withdraw]\n"
 	    "              [--silence-on NAME] [--rename-snapdel NAME]\n"
@@ -310,7 +312,7 @@ validate(void)
 	    opt.bare_dirent < 0 || opt.bare_dirent > 1 ||
 	    opt.strip_data < 0 || opt.strip_data > 1 ||
 	    opt.refuse_nresolve < 0 || opt.refuse_nresolve > 1 ||
-	    opt.retype_scan < 0 || opt.retype_scan > 1 ||
+	    opt.retype_scan < 0 || opt.retype_scan > 2 ||
 	    opt.stall_ms < 0 || opt.stall_ms > 600000 ||
 	    opt.end_readdir < 0 || opt.end_readdir > 3 || opt.cut_on_scan < -1 ||
 	    (strcmp(opt.cut_fault, "disconnect") && strcmp(opt.cut_fault, "trail") &&
@@ -959,7 +961,8 @@ static uint64_t scan_msgid;	/* B's scanall request it watches, 0 none */
 /*
  * B's scanall request (DMSG_HM2_XOP(6), sys/sys/dmsg.h) is remembered by
  * its msgid on its opening frame, and the first feed from A answering it
- * with a directory entry (type 4) becomes a data block (type 3) with the
+ * with a directory entry (type 4), or under --retype-scan 2 an indirect
+ * block (type 2), becomes a data block (type 3) with the
  * header signed again, key, bytes and aux untouched.  An answer that ends
  * at its DELETE with no entry fed releases the msgid, so the next scanall
  * is watched: the kernel reuses a msgid once its state is freed.
@@ -981,7 +984,7 @@ retype_scan(const struct side *from, struct frame *f)
 	if (c & 0x40000000U)
 		scan_msgid = 0;
 	if ((c & 0x00FFFF00U) != 0x00203000U || f->ext_len < 128 ||
-	    f->ext[0] != 4)
+	    f->ext[0] != (opt.retype_scan == 2 ? 2 : 4))
 		return (0);
 	f->ext[0] = 3;
 	resign(f);

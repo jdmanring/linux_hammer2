@@ -722,6 +722,15 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	if (snap == NULL)
 		return (HAMMER2_ERROR_ENOSPC);
 	strscpy(snap->name, name, sizeof(snap->name));
+#if defined(HAMMER2_LOCKDEBUG)
+	/*
+	 * Linux: item 10's queue and count hooks for a peer's snapshot, so
+	 * a run can make the master's own legs refuse the candidate it
+	 * would otherwise send.
+	 */
+	sg.hook = hammer2_veto_hook_take(HAMMER2_VETO_HOOK_QUEUE,
+	    HAMMER2_VETO_HOOK_COUNT, clindex);
+#endif
 	error = hammer2_pfs_snapshot(pmp, clindex, name,
 	    HAMMER2_PFSSNAP_PMPSYNC | HAMMER2_PFSSNAP_MNTLOCKED,
 	    tidp, &spmp, &sg);
