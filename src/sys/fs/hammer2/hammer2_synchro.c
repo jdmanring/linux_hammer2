@@ -1641,7 +1641,14 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	}
 	list->narrow = 0;
 	list->prune_tid = 0;	/* XXX Linux: lever 2, this pass's alone */
-	verified = (error == 0 && list->acted == 0 && list->failed == 0);
+	/*
+	 * XXX Linux: and kept nothing.  A kept key is one the slave holds and
+	 * the snapshot does not, so a round that kept one and acted on
+	 * nothing else is the verdict newer below, not a slave equal to the
+	 * snapshot (doc/SYNC_DESIGN.md, "Verify is the pass re-run").
+	 */
+	verified = (error == 0 && list->acted == 0 && list->failed == 0 &&
+	    list->kept == 0);
 	/*
 	 * XXX Linux: 1b.  A narrowed verification stands only if no slot was
 	 * detached since the pass began: a detach opens the read-write gates,
