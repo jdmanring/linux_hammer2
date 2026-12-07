@@ -1073,10 +1073,10 @@ source before it was applied, and no lever-2 code precedes it.
    a mismatch there is read first as a finding about those two legs.
    No shape that
    times a pass does: the tree arm unmounts both mounts on every change
-   and reads that no thread is left (`cluster-sync.sh:1402-1403`), so
+   and reads that no thread is left (`cluster-sync.sh:1405-1406`), so
    each timed pass is a new thread's first pass and item 4 resets it,
    and a slave element left attached is written directly by the
-   frontend (`cluster-sync.sh:1956-1960`), so a pass finds nothing to
+   frontend (`cluster-sync.sh:1959-1963`), so a pass finds nothing to
    copy. The shape built for the local rates is the plan's candidate
    (i): a `HAMMER2_LOCKDEBUG` knob under which an XOP allocated with
    `HAMMER2_XOP_MODIFYING` skips every element whose `pfs_types[]` is
