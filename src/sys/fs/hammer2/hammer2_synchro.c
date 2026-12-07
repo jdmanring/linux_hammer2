@@ -1519,6 +1519,21 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 				kprintf("syncsnap: target %s %s\n", tname,
 				    derror ? "kept" : "taken");
 			/*
+			 * XXX Linux: a kept target is a slave holding the writes
+			 * of a pass that did not verify, found by a thread that
+			 * did not run it.  That pass's rescan set, the inodes
+			 * whose tids it left equal to the master's over a kept
+			 * or failed key (hammer2_thread.rescan), went with the
+			 * thread, so this pass compares every inode once.
+			 * Measured on be419379: a key the master punched, kept
+			 * by the first pass after a restart, survived a second
+			 * restart under an inode reading the master's tid, and
+			 * the pass after it verified with the stale block in
+			 * place.
+			 */
+			if (derror == EEXIST)
+				thr->rescan_all = 1;
+			/*
 			 * The snapshot's flush stops at its inode, so a taken
 			 * target is followed by the sync, which writes each
 			 * device's header and waits: both names are on the media
