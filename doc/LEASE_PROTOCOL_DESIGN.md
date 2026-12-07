@@ -465,8 +465,10 @@ Why each comparison is sound on this tree:
   no root tid (C8), no tid the pass re-stamps (C9).
 
 **A holder's restart is a term change.** A holder that remounts seeds
-`pmp->modify_tid` from its root's tid plus one
-(`hammer2_vfsops.c:2252-2253`), which can be below a cut it handed out
+`pmp->modify_tid` past the newest tid its media holds (at this tree
+from the root inode's own tid, `hammer2_vfsops.c:2252-2253`, which lags
+the tids below it; since C2's 3.2.1 from the root's block table at each
+element's attach as well), which can be below a cut it handed out
 before the crash, since a cut consumes a tid and its stamp on the root
 inode (`hammer2_ioctl.c:1169-1174`) is in memory until a later flush.
 Section 4 already has the term read before the first write after a
@@ -1318,13 +1320,24 @@ Why that removes H's stray writes and nothing else:
   at the same tid by coincidence, H's is at or above C_w and is
   replaced by rule 2.
 
-A third member that was a replica in T needs neither rule: it holds a
-cut of H's and no write of its own, every tid it holds is below W's
-counter, and the ordinary compare is sound for it.
+A third member that was a replica in T needs rule 2 too, whenever its
+last pass of T did not finish. That pass copied chains of a snapshot of
+H's later than C_w, carrying H's tids above C_w, and rule 1 raises W's
+counter above W's own tree and not above theirs, so W can write the
+same key at the same tid and the leaf compare advances past it with H's
+bytes left on the replica. And an inode that pass left at its source's
+tid over a kept or failed key reads equal to W's (the C2 reading,
+the record's entry "A restarted slave kept a key under an inode that read as its master's"). So the first verified pass of every member in
+a new term runs rule 2 at the new holder's C_w with every inode
+compared (the pass's rescan-all), the demoted holder's being one case
+of it. A replica whose last pass of T verified at C_w or earlier holds
+only H's tids at or below its cut, and the rule then changes nothing
+for it but the cost of one full compare.
 
 A holder re-elected after its own restart needs neither rule either: it
-is the line. Its counter reseeds from its root's tid plus one
-(`hammer2_vfsops.c:2252-2253`), above every tid on its media, and what
+is the line. Its counter reseeds past every tid on its media (since
+3.2.1, from the root's block table at the attach; at this tree from the
+root's own tid, `hammer2_vfsops.c:2252-2253`, which lags them), and what
 it lost in the crash is on no member, since a snapshot serves only what
 its sync wrote.
 
@@ -1344,9 +1357,13 @@ is believed, each a cell with a control:
 - that the stamps the pass's own insert and destroy arms leave on a
   replica, at mtid 0 today (C2, `CLUSTER_PROTOCOL_DESIGN.md:1534-1537`),
   cannot make a chain of W's compare equal to a stray one of H's in
-  H's demotion pass. The election leans on that pass, so C2's fix,
-  section 10's first obligation, comes before rule 2 is believed, not
-  after;
+  H's demotion pass. Read in
+  the record's entry "A restarted slave kept a key under an inode that read as its master's": the leaves carry
+  the source's tid already, and what the zero stamps leave is an inode
+  reading equal over keys it does not share, which the every-inode
+  compare of each member's first pass in the new term answers; that
+  rescan-all is built for the stage-2 case first, as 3.2.1, before rule
+  2 is believed;
 - that the compare reaches a stalled writer's leaf: a transaction of H's
   begun before the cut and landing after it, its inode's tid on H
   against the same inode's on W, so the inode compare at
@@ -1916,7 +1933,11 @@ Two answers, as the archive frames them, and a third:
   overwrites the live element to equal the target, verifies, and leaves
   the element at the recorded cut. No root swap, no new primitive; its
   cost is one pass at promotion, unpruned since the generation of the
-  last verified pass belongs to the old holder's term.
+  last verified pass belongs to the old holder's term, and comparing
+  every inode: the unfinished pass replaced inode meta at tid 0 and the
+  flush raised inodes to their newest copied child, so an inode can
+  read equal to the target's while holding the later snapshot's meta
+  and keys (the record's entry "A restarted slave kept a key under an inode that read as its master's").
 
 Lean: P3, run between the grant and the first write: under M3
 (section 4) the read-write mount's wait covers it, before the counter
@@ -2308,7 +2329,7 @@ something else and is redone.
 
 | # | the archive's | under the leans | moved by |
 |---|---|---|---|
-| 1 | C2: insert and destroy carry the source's tid | stands | |
+| 1 | C2: insert and destroy carry the source's tid | replaced: leaves already carry the source's tid and an inode's is withheld until its subtree is clean, so stamping at insert or destroy is the early stamp upstream's 0 prevents. What C2 threatens is an inode reading equal over a kept or failed key once the rescan set is gone; a kept target at a pass's start makes that pass compare every inode (reproduced on `be419379`: a punched block kept on the slave after a restart, and the pass verified). The tid fingerprint reading stands for leaves and inodes, indirect blocks excluded | C2 reading |
 | 2 | `update_tid` stamped on verification, C8 and C9 answered | replaced: the verifying pass writes the record's `cut` (with `data_term` and `held`) into the term row, outside the tree, so C8 and C9 do not arise; `update_tid` stays unwritten with the reason recorded. Control kept in kind: the cut written before verification, and an unverified replica then reads level. Returns as written if L1 is ruled | 3 (L2) |
 | 3 | the durable term, persisted before the grant's answer | stands, in the `copyinfo` rows of the cluster ((a1)), with `REMOTE_ADD` keeping the lease bytes and `REMOTE_DEL` of a cluster's last row refused while a term is held | 2, 12 |
 | 4 | lease commands, authorization, `link_verifier`, abandoned states, counter raise, handover | changes: lease commands only on a keyed link (A1) with a debug knob for the plaintext relay cells; one vote per member by `pfs_fsid`; `link_verifier` deferred with its trigger; the counter raise moves to 8 (it belongs to promotion) | 12, 10 |
