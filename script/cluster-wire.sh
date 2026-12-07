@@ -317,15 +317,20 @@
 # with the master all the same; a pass that took the block beneath the
 # directory would leave a data block on B's media the master's has not.
 # H2_WIRE_RETYPE=2, under H2_WIRE_PRUNE=1, does the same to the first range
-# record a pruned pass is fed: refused, that pass unverified, and the pass
-# after it unpruned, its last generation gone with the link it was bound to.
+# record a pruned pass is fed, the more pass's: refused, which ends that
+# call and not the link, as every refused feed does; that pass unverified
+# and adopting nothing, and the pass after it pruning again below the
+# generation the first pass adopted, and verifying.
 #
 # H2_WIRE_PRUNE=1 runs lever 2 over the wire under H2_WIRE_PASS=1: A's fill
 # gains the 5000-file bulk, so its inode index holds indirect blocks a later
 # pass leaves unchanged, and B's sync_prune is set before any pass.  The
-# first pass is unpruned with no generation; the more pass prunes below the
-# candidate A sent, A feeds range records and B skips every one, and the
-# media compare as on any pass.  The other values are its controls, one a
+# first pass is unpruned with no generation.  B then waits for its idle
+# stamp, the live pass a verified snapshot pass brings, before the more
+# set is written, so that a snapshot pass and not the stamp carries it;
+# the more pass prunes below the candidate A sent, A feeds range records
+# and B skips every one while carrying the set, and the media compare as
+# on any pass.  The other values are its controls, one a
 # run: veto builds A with HAMMER2_LOCKDEBUG and arms its sync_veto_hook 3
 # before the more set, so A's own queue leg refuses that snapshot's
 # candidate and B's pass reads the remote veto; forged
@@ -539,7 +544,9 @@ fi
 # the two snapshot controls, the stale element and the retype run under the pass
 { [ "$SNAPROUTE" = control ] || [ "$SNAPDEL" != 0 ] || [ "$STALE" = 1 ] || [ "$RETYPE" != 0 ] || [ "$PRUNE" != 0 ] || [ "$SNAPROOT" = 1 ] || [ -n "$CUT" ] || [ "$SNAPHOLD" != 0 ] || [ "$JOIN" = 1 ]; } && PASS=1
 # the pass the retype or the cut fails ends unverified, once
-UNV=$([ "$RETYPE" = 0 ] && echo 0 || echo 1); [ -z "$CUT" ] || UNV=1
+UNV=$([ "$RETYPE" = 1 ] && echo 1 || echo 0); [ -z "$CUT" ] || UNV=1
+# By the more pass's read: RETYPE=2 refuses the more pass, not the first.
+UNVM=$UNV; [ "$RETYPE" != 2 ] || UNVM=1
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 # H2_REPEAT=n runs the cell n times, each on guests booted for it, as
 # test-enospc.sh does: KASAN reports once per boot and lockdep turns itself
@@ -987,16 +994,28 @@ echo "$1" > /sys/module/hammer2/parameters/sync_walks
 echo "sync-walks $(cat /sys/module/hammer2/parameters/sync_walks 2>/dev/null)"
 GUEST
 cat > "$W/prune.sh" <<'GUEST'
-# prune slave|master|hook|read: lever 2 over the wire.  slave sets B's
-# sync_prune before any pass (it taints the kernel U, by design); master
-# adds A's pass lines (0x8000) to its debug; hook arms A's
-# sync_veto_hook 3, the queue leg its next snapshot for a peer spends;
-# read counts the lines a run is judged on
+# prune slave|master|idle|hook|read: lever 2 over the wire.  slave sets
+# B's sync_prune before any pass (it taints the kernel U, by design);
+# master adds A's pass lines (0x8000) to its debug; idle waits on B for
+# the idle stamp, see below; hook arms A's sync_veto_hook 3, the queue leg
+# its next snapshot for a peer spends; read counts the lines a run is
+# judged on
 P=/sys/module/hammer2/parameters
 case $1 in
 slave)	echo 1 > $P/sync_prune || { echo "wire: COULD-NOT-RUN: the module has no sync_prune" >&2; exit 2; }
 	echo "sync-prune $(cat $P/sync_prune)";;
 master)	echo $(( $(cat $P/debug) | 32768 )) > $P/debug; echo "master-debug $(cat $P/debug)";;
+idle)	# A snapshot pass stamps the slave's root with the snapshot's tid,
+	# so the first poll after it runs the live pass that brings the root
+	# to the live tid (doc/SYNC_DESIGN.md, "The idle stamp pass stays").
+	# A set written on the master while that pass runs is copied by it,
+	# and the pruned pass after it then has nothing to carry.  An idle
+	# line reading the two roots equal is the stamp done; the marker
+	# after it bounds the passes the more set is judged on.
+	li=$(kl | wc -l); n=0
+	until kl | tail -n +$((li + 1)) | awk '/syncsnap: idle clindex/ { for (i = 1; i <= NF; i++) { if ($i == "master") m = $(i + 1); if ($i == "slave") v = $(i + 1) } if (m == v) { f = 1; exit } } END { exit !f }' || [ $n -ge 60 ]; do sleep 1; n=$((n + 1)); done
+	echo "h2probe: prune idle stamp done" > /dev/kmsg
+	echo "prune-idle-wait $n";;
 hook)	echo 3 > $P/sync_veto_hook || { echo "wire: COULD-NOT-RUN: the module has no sync_veto_hook" >&2; exit 2; }
 	echo "hook-armed $(cat $P/sync_veto_hook)";;
 read)	echo "prune-$(sh /tmp/kmsg-stream.sh --end $K)"
@@ -1010,6 +1029,9 @@ read)	echo "prune-$(sh /tmp/kmsg-stream.sh --end $K)"
 	echo "prune-after-unverified $(kl | sed -n '/syncsnap: unverified clindex/,$p' | grep -m1 'syncsnap: prune clindex' | sed 's/.*syncsnap: prune clindex [0-9]* //')"
 	kl | grep 'syncsnap: ranges clindex' | awk '{ for (i = 1; i < NF; i++) { if ($i == "fed") f = $(i + 1); if ($i == "skipped") k = $(i + 1) } if ($0 ~ / snapshot fed /) { sf += f; sk += k } else lf += f } END { printf "ranges-snap-fed %d\nranges-snap-skipped %d\nranges-live-fed %d\n", sf, sk, lf }'
 	echo "ranges-lines $(klog 'syncsnap: ranges clindex')"
+	# round 1 of each snapshot pass after the idle stamp, summed
+	echo "prune-more-acted $(kl | sed -n '/h2probe: prune idle stamp done/,$p' | grep 'syncsnap: verify clindex [0-9]* round 1 acted' | awk '{ for (i = 1; i < NF; i++) if ($i == "acted") a += $(i + 1) } END { print a + 0 }')"
+	echo "prune-more-passes $(kl | sed -n '/h2probe: prune idle stamp done/,$p' | grep -c 'syncsnap: begin clindex')"
 	echo "peer-refused $(klog 'syncsnap: peer threshold .* refused')"
 	echo "hook-taken $(klog 'syncsnap: hook 3 clindex')";;
 esac
@@ -1066,8 +1088,10 @@ if [ "${1:-}" = first ]; then
 fi
 if [ "${1:-}" = more ]; then
 	# the first pass's own count, handed in: one read here, after the
-	# fill, would already count a later pass that ended before it
-	d0=${2:-$(klog 'syncsnap: remote delete .* error 00000000')}; n=0
+	# fill, would already count a later pass that ended before it; the
+	# third argument is how many pass ends to wait past it, 2 when the
+	# more pass is refused and the next carries the set
+	d0=${2:-$(klog 'syncsnap: remote delete .* error 00000000')}; ne=${3:-1}; n=0
 	until [ "$(hammer2 -v show /dev/vdb 2>/dev/null | grep -c 'filename "m[0-9]')" -ge 5 ] || [ $n -ge 180 ]; do sleep 2; n=$((n + 2)); done
 	echo "more-wait-seconds $n"
 	# a pass's target on this device holds them too, counted beside them
@@ -1077,7 +1101,7 @@ if [ "${1:-}" = more ]; then
 	# which snapshot was counted, and when on this guest's klog clock
 	echo "more-media-snapnames $(printf '%s\n' "$ms" | grep -o 'filename "CL\.h2sync-[a-z]*' | sed 's/filename "//' | tr '\n' ' ')"
 	echo "more-media-uptime $(cut -d' ' -f1 /proc/uptime)"
-	n=0; until [ "$(klog 'syncsnap: remote delete .* error 00000000')" -gt "$d0" ] || [ $n -ge 120 ]; do sleep 1; n=$((n + 1)); done
+	n=0; until [ "$(klog 'syncsnap: remote delete .* error 00000000')" -ge $((d0 + ne)) ] || [ $n -ge 120 ]; do sleep 1; n=$((n + 1)); done
 	echo "more-end-seconds $n"
 	echo "more-snap-deleted $(( $(klog 'syncsnap: remote delete .* error 00000000') - d0 ))"
 	echo "more-snap-verified $(klog 'syncsnap: verified clindex')"
@@ -2079,8 +2103,9 @@ fault_wait() {
 		phase B cut.sh wait && { [ "$PROTO" = 0 ] || phase B cut.sh hm2; } && phase A cut.sh peer &&
 		{ [ "$CUT" = control ] || { phase A redial.sh && phase A cut.sh peer after && phase B cut.sh redial &&
 		    phase B pass.sh 1 && phase B cut.sh resumed && phase A fill.sh more && phase B pass.sh more "$(val B pass-snap-deleted)"; }; }; fi;;
-	full)	phase B pass.sh $([ "$RETYPE" = 1 ] && echo 2 || echo 1) && { [ "$PRUNE" != veto ] || phase A prune.sh hook; } &&
-		phase A fill.sh more && phase B pass.sh more "$(val B pass-snap-deleted)" &&
+	full)	phase B pass.sh $([ "$RETYPE" = 1 ] && echo 2 || echo 1) && { [ "$PRUNE" = 0 ] || phase B prune.sh idle; } &&
+		{ [ "$PRUNE" != veto ] || phase A prune.sh hook; } &&
+		phase A fill.sh more && phase B pass.sh more "$(val B pass-snap-deleted)" $([ "$RETYPE" = 2 ] && echo 2 || echo 1) &&
 		{ [ "$PRUNE" = 0 ] || { phase B prune.sh read && phase A prune.sh read; }; } &&
 		{ [ "$STALE" = 0 ] || { phase B stale.sh down && phase A redial.sh && phase B stale.sh up && phase A fill.sh stale; }; };;
 	first)	phase B pass.sh first;;
@@ -2299,7 +2324,7 @@ if [ "$PASS" = 1 ] && [ "$SNAPROUTE" = 0 ] && [ -z "$CUT" ]; then
 	# Incremental convergence: a set written on the master after the first
 	# pass reaches the slave's media by a later pass, which also verifies
 	# and deletes its snapshot; the digests read after include the set.
-	[ "$(num "$(val A more-media-files)" 0)" = $(( 5 * (1 + $(num "$(val A more-media-snaps)" 0)) )) ] && [ "$(num "$(val B more-media-files)" 0)" = $(( 5 * (1 + $(num "$(val B more-media-snaps)" 0)) )) ] && [ "$(num "$(val B more-snap-deleted)" 0)" -ge 1 ] && [ "$(num "$(val B more-snap-unverified)" 1)" = "$UNV" ] && [ "$(num "$(val B more-snap-verified)" 0)" -gt "$(num "$(val B pass-snap-verified)" 0)" ] && [ "$(num "$(val B more-snap-idle-taken)" 9)" -le 1 ] && [ "$(num "$(val B more-snap-idle-passes)" 0)" -ge 1 ]; check "pass: five files written on the master after the first pass reach the slave's media by a later pass, and a quiet master is then passed idle" $? "A $(val A more-media-files) on its media beside $(val A more-media-snaps) snapshot(s), B $(val B more-media-files) beside $(val B more-media-snaps) after $(val B more-wait-seconds) s, passes verified $(val B pass-snap-verified) then $(val B more-snap-verified), snapshots deleted $(val B more-snap-deleted) more, then $(val B more-snap-idle-taken) taken in 12 s with $(val B more-snap-idle-passes) idle passes"
+	[ "$(num "$(val A more-media-files)" 0)" = $(( 5 * (1 + $(num "$(val A more-media-snaps)" 0)) )) ] && [ "$(num "$(val B more-media-files)" 0)" = $(( 5 * (1 + $(num "$(val B more-media-snaps)" 0)) )) ] && [ "$(num "$(val B more-snap-deleted)" 0)" -ge 1 ] && [ "$(num "$(val B more-snap-unverified)" 1)" = "$UNVM" ] && [ "$(num "$(val B more-snap-verified)" 0)" -gt "$(num "$(val B pass-snap-verified)" 0)" ] && [ "$(num "$(val B more-snap-idle-taken)" 9)" -le 1 ] && [ "$(num "$(val B more-snap-idle-passes)" 0)" -ge 1 ]; check "pass: five files written on the master after the first pass reach the slave's media by a later pass, and a quiet master is then passed idle" $? "A $(val A more-media-files) on its media beside $(val A more-media-snaps) snapshot(s), B $(val B more-media-files) beside $(val B more-media-snaps) after $(val B more-wait-seconds) s, passes verified $(val B pass-snap-verified) then $(val B more-snap-verified), snapshots deleted $(val B more-snap-deleted) more, then $(val B more-snap-idle-taken) taken in 12 s with $(val B more-snap-idle-passes) idle passes"
 	# Neither image holds a snapshot of the pass at the end: the source on
 	# the master's, deleted at B's request, and the target on the slave's,
 	# deleted when a pass verified; a lost link's leftovers would show as
@@ -2544,7 +2569,8 @@ fi
 if [ "$RETYPE" = 2 ]; then
 	rt=$(grep -c ' retype ' "$FIXDIR/wire-run-$stamp.trace" 2>/dev/null)
 	[ "$(num "$rt" 0)" = 1 ] && [ "$(num "$(val B log-not-proxy-scanall)" 0)" = 1 ] && [ "$(num "$(val B log-scanall-notconn)" 0)" -ge 1 ] && [ "$(num "$(val B more-snap-unverified)" 0)" = 1 ]; check "control: a range record a pruned scan feeds as a data block passes the CRCs and B's pass refuses it" $? "retype lines $(num "$rt" 0), scanall not-proxy $(val B log-not-proxy-scanall), scanall ended ENOTCONN $(val B log-scanall-notconn), unverified passes $(val B more-snap-unverified)"
-	case "$(val B prune-after-unverified)" in "unpruned "*" last 0000000000000000") true;; *) false;; esac; check "control: the pass after the refused one is unpruned, its last generation reset with the link" $? "$(val B prune-after-unverified)"
+	g1=$(val B prune-first); g1=${g1#* gen }; g1=${g1%% *}
+	case "$(val B prune-after-unverified)" in "eligible "*" last ${g1:-none}") true;; *) false;; esac; check "control: the refusal ends the call and not the link, and the pass after it prunes again below the first pass's generation" $? "$(val B prune-after-unverified); first pass's gen ${g1:-unread}"
 fi
 if [ "$PRUNE" != 0 ]; then
 	pl=$(num "$(val B prune-lines)" 0); pe=$(num "$(val B prune-eligible)" 0); pp=$(num "$(val B prune-pruning)" 0)
@@ -2553,6 +2579,11 @@ if [ "$PRUNE" != 0 ]; then
 	pd="prune lines $pl, eligible $pe, pruning $pp, remote veto $pm; ranges fed $rf skipped $rk on snapshot passes, $rl on live; A refused $pr threshold(s); first: $(val B prune-first)"
 	[ "$(val B sync-prune)" = 1 ] && [ "$pl" -ge 2 ] && [ "$rl" = 0 ]; check "prune: B runs with sync_prune set, every snapshot pass prints its prune line and no live pass is fed a range" $? "$pd"
 	case "$(val B prune-first)" in "unpruned "*" last 0000000000000000") true;; *) false;; esac; check "prune: the first pass is unpruned, with no generation adopted" $? "$(val B prune-first)"
+	# The premise of the next: the live pass the first pass's stamp brings
+	# had run before the more set was written, so a snapshot pass carries it.
+	[ "$(num "$(val B prune-idle-wait)" 60)" -lt 60 ]; check "prune: B's idle stamp ran before the more set was written" $? "roots equal after $(val B prune-idle-wait) s of a 60 s bound"
+	# Five files and their directory, at least one key each.
+	[ "$(num "$(val B prune-more-acted)" 0)" -ge 5 ]; check "prune: the snapshot passes after it carry the more set, at least one key a file" $? "round 1 acted $(val B prune-more-acted) over $(val B prune-more-passes) pass(es) begun after the stamp"
 	case $PRUNE in
 	1)	[ "$pe" -ge 1 ] && [ "$pp" = "$pe" ] && [ "$rf" -gt 0 ] && [ "$rf" = "$rk" ] && [ "$pr" = 0 ]
 		check "prune: the more pass prunes below the candidate A sent, A feeds range records and B skips every one" $? "$pd";;
@@ -2885,7 +2916,12 @@ fi
 lr=$(val B lockdep-remote)
 # Every inode lives under the PFS root, so an inode is at 1 (the root) or
 # 2, a dirent at 2 or 3 and data at 3; any other class is a wrong level.
-lbad=$(printf '%s\n' $lr | grep -v -x -E 'h2ch_remote_(inode/[12]|dirent/[23]|data/3)' | tr '\n' ' ')
+# Under H2_WIRE_PRUNE an indirect block is also fed, unresolved, as a
+# range record, one level below its parent at whatever depth the pruned
+# scan met it, which this check does not predict: below the root's.
+lok='inode/[12]|dirent/[23]|data/3'
+[ "$PRUNE" = 0 ] || lok="$lok|indirect/[2-9]"
+lbad=$(printf '%s\n' $lr | grep -v -x -E "h2ch_remote_($lok)" | tr '\n' ' ')
 case "$lr" in *h2ch_remote_inode/1*h2ch_remote_inode/2*) [ -z "$lbad" ];; *) false;; esac; check "remote: B classes its proxies apart, at their level on the peer" $? "${lr:-unread}${lbad:+; wrong level: $lbad}"
 fi
 fi
