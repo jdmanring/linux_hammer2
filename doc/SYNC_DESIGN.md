@@ -1236,6 +1236,13 @@ source before it was applied, and no lever-2 code precedes it.
    cannot produce one, since a leaf's range is smaller than any indirect
    block's. `sync_prune` (`hammer2_vfsops.c:216`) sets the threshold to
    the thread's last verified generation on an eligible pass only.
+   Left open: the skip's relookup (`hammer2_synchro.c:3023`) writes
+   `serror` and nothing reads it, as with the carried
+   `hammer2_chain_next()` beside it (`:3011`, under upstream's
+   `XXX serror / merror rollup` at `:2062`). A slave lookup error after
+   a skip reads as the slave's scan ending, and the source's remaining
+   keys go to the insert arm. It is fixed with the carried call's case,
+   not alone.
 
 8. *Scope, cited.* Replaces the uncited "Scope" paragraph's assertion.
    The threshold is set only on the snapshot pass's source scan, where
