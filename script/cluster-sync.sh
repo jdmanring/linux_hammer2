@@ -423,16 +423,21 @@ if [ "${1:-}" = "--selftest" ]; then
 		esac
 	done
 	# The marked-set void: short of the depth, at it, past it, a value
-	# that is not a number, and no line at all. Only the two that reach
-	# the depth may print nothing.
-	for v in 1001:short 11000:at 11012:past x:short missing:short; do
+	# that is not a number, and no line at all; then at the depth with
+	# the backlog begun after an unverified pass, and with no line saying
+	# which. Only the two that reach the depth after a verified pass may
+	# print nothing.
+	for v in 1001:1:short 11000:1:at 11012:1:past x:1:short missing:1:short 11012:0:unverified 11012:missing:unverified; do
+		d=${v%%:*} p=${v#*:}; p=${p%:*}
 		: > "$W/out"
-		[ "${v%:*}" = missing ] || echo "interrupt-stop-copied ${v%:*} wanted 11000 after 3 s" > "$W/out"
+		[ "$d" = missing ] || echo "interrupt-stop-copied $d wanted 11000 after 3 s" > "$W/out"
+		[ "$p" = missing ] || echo "prebacklog-verified $p after 4 s" >> "$W/out"
 		l=$(markvoid)
-		case ${v#*:}:$l in
+		case ${v##*:}:$l in
 		short:*"before the pass reached the marked set") ;;
+		unverified:*"after a pass that did not verify"*) ;;
 		at:|past:) ;;
-		*) bad "markvoid with ${v%:*} gave: ${l:-nothing}" ;;
+		*) bad "markvoid with $d and prebacklog $p gave: ${l:-nothing}" ;;
 		esac
 	done
 	# The memory samples inside a pass, over a log with the guest's kl
@@ -2020,6 +2025,17 @@ echo "write-destroys $(kl | sed -n '/h2probe: bigdir write start/,/h2probe: bigd
 # UNMOUNTED cluster pmp, whose thread then copies at its own rate; `umount
 # /mnt/h2s` in that state is a device teardown, which freezes the thread
 # between deferrals: a real stop.
+#
+# The backlog starts from a slave a pass verified. A pass that kept a key ends
+# newer and leaves its target, and the thread restarted below then finds the
+# target and compares every inode once; the depth below counts update lines,
+# and that pass's re-stamps read as the backlog's copy. MEASURED 2026-12-07:
+# the write's last pass ended newer keeping 152 keys, 151 of them older than
+# its snapshot, and the backlog's pass ran rescan-all: its 11012 counted
+# updates named inodes 0x400 to 0x330a, all made by the first write (whose
+# keys reach 0x5263), so the stop came short of the marked set unseen.
+i=0; until [ "$(kl | grep -E 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' | tail -1 | grep -c 'syncsnap: verified')" = 1 ] || [ $i -ge 120 ]; do sleep 1; i=$((i + 1)); done
+echo "prebacklog-verified $(kl | grep -E 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' | tail -1 | grep -c 'syncsnap: verified') after $i s"
 u1=$(klog 'syncthr: update inode')
 timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s
 echo "backlog-threads-down $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
@@ -2484,8 +2500,11 @@ keptabsent() {
 # this prints why; a stop at or past the depth prints nothing.
 markvoid() {
 	mc=$(val interrupt-stop-copied | awk '{print $1}'); mw=$(val interrupt-stop-copied | awk '{print $3}')
-	[ "${mc:-0}" -ge "${mw:-1}" ] 2>/dev/null ||
-	    echo "the stop came ${mc:-no} update(s) past the mutation of ${mw:-no} wanted, before the pass reached the marked set"
+	if ! [ "${mc:-0}" -ge "${mw:-1}" ] 2>/dev/null; then
+		echo "the stop came ${mc:-no} update(s) past the mutation of ${mw:-no} wanted, before the pass reached the marked set"
+	elif [ "$(val prebacklog-verified | awk '{print $1}')" != 1 ]; then
+		echo "the backlog began after a pass that did not verify ($(val prebacklog-verified)), so its pass compared every inode and the depth counts its re-stamps"
+	fi
 }
 if [ "$TREE" != 0 ]; then
 # The tree arm's reading is each changed pass's time against the cadence,
@@ -2779,6 +2798,7 @@ ms=$(val interrupt-umount-ms); [ "${ms:-0}" -gt 0 ] 2>/dev/null; check "the devi
 d=$(val interrupt-didbreak); [ "${d:-0}" -ge 1 ] 2>/dev/null; check "the thread reads the stop between deferrals" $? "${d:-none} didbreak"
 tb=$(val interrupt-threads-before); a=$(val interrupt-threads); [ "${tb:-0}" = 1 ] && [ "${a:-1}" = 0 ]; check "the device teardown stops the thread" $? "threads ${tb:-none} to ${a:-none}"
 mvoid=$(markvoid)	# empty unless the stop came short of the depth
+echo "  read  the backlog began after a verified pass: $(val prebacklog-verified)"
 if [ "$H2SNAP" = 1 ]; then
 	a=$(val pass-src-listed); [ "${a:-0}" -ge 1 ] 2>/dev/null; check "the source snapshot is a listed PFS on the master's device while the pass runs" $? "${a:-none} .h2sync-src listed"
 	a=$(val pass-tgt-listed); [ "${a:-0}" -ge 1 ] 2>/dev/null; check "the target snapshot is a listed PFS on the slave's device while the pass runs" $? "${a:-none} .h2sync-tgt listed"
