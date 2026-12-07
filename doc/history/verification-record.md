@@ -31522,3 +31522,129 @@ the reading that the check sees the pass.
   N8b's; both are read later.
 - `syncsnap: ranges` counts module-wide; a run with two sync threads
   passing at once can read another's records in a live line, toward FAIL.
+
+## A slave prunes against a master across the link, 2026-12-07
+
+N8b pruned a pass whose source is a local master. A remote source never
+pruned: the slave set the remote veto on every snapshot it asked a master
+for, since the wire carried no candidate, and a remote scan had no room
+for a threshold, so it scanned whole. N8c carries both across the link
+(`doc/SYNC_DESIGN.md`, the lever-2 amendment's item 6 as built, and
+`doc/CLUSTER_PROTOCOL_DESIGN.md`'s remote scan).
+
+`26af888e`: the server runs the master's capture for a peer's snapshot as
+the local pass does and sends the generation on the reply's closing frame,
+eight reserved bytes under `DMSG_HM2_FEEDF_GEN`, only when every leg
+passed. The slave takes it only from a clean end and clears its remote
+veto only then; a master that predates the field sends zeroed bytes and
+no flag, and its slave keeps the veto. `d22a6764`: a scanall goes as a
+192-byte request carrying the threshold, sent only as the transaction's
+`CREATE` and only when the slave holds a candidate, so a master that
+never sent one never receives the long form. The server admits it for
+scanall alone and honors the threshold only as a candidate this link sent
+for the scanned snapshot's source under the same attachment, scanning
+whole and saying why otherwise; range records travel as their blockref
+alone. The client takes an indirect block only under the threshold its
+request carried, below it and unresolved, moves its ordering check past
+the record's whole range and counts each record received. `f596bd2e`,
+`d1ed0343`, `8650d392` and `59ca916e` bring the two design documents to
+the build, with four departures from the archive's cut listed in
+`doc/SYNC_DESIGN.md`; `07a31dd7` and `ee0bdff9` move 174 citations, the
+origin rows and the `XXX` table (881 and 801). `b5111aa6` adds
+`cluster-wire.sh H2_WIRE_PRUNE=1|veto|forged|oldmaster|oldslave` and
+`H2_WIRE_RETYPE=2`, and gives the debug build's server snapshot the queue
+and count hooks.
+
+### Readings
+
+`n8c.sh ee0bdff9 b5111aa6` (`p7-notes/lever2/`, expectations in its
+header, `n8c.log`), 2026-12-07, on `h2debug-7.3tls` on both guests:
+
+| arm | exit | reading |
+|---|---|---|
+| `pass` (`H2_WIRE_PASS=1`) | 0, 44 checks | as at 1.0.121; the server's capture runs on every peer snapshot |
+| `prune` | 0, 49 checks | first pass unpruned, `last 0`; B's idle stamp with the two roots equal after 7 s of a 60 s bound, before the more set; the pass after it eligible and pruning (1 of 1), round 1 acted 17, its second round narrowed (7 scans for 7 keys); 42 range records fed and 42 skipped on snapshot passes, 0 on live; A refused 0 thresholds; proxy classes inode 1 and 2, dirent 2 and 3, data 3, indirect 2 |
+| `retype` (`H2_WIRE_RETYPE=2`) | 0, 50 checks | one retyped record, refused as not a proxy, the scanall ended `ENOTCONN`, one unverified pass; the pass after it `eligible ... gen 0x18 last 0x13`, the first pass's generation, acting on 17 keys over two passes after the stamp |
+| `veto` (A's queue leg hooked) | 0, 49 checks | hook taken once; B's prune lines 2, eligible 0, remote veto 1; ranges 0 |
+| `forged` (B's module sends a threshold A never sent) | 0, 49 checks | B pruning 1; A refused 14 thresholds and scanned whole; ranges fed 0; the slave's media the master's, 5,311 entries, 0 lines differ |
+| `oldmaster` (A at `36cfc5c4`) | 0, 49 checks | prune lines 2, eligible 0, pruning 0, remote veto 2, the first `unpruned veto 0003 gen 0`; ranges 0 |
+| `oldslave` (B at `36cfc5c4`) | 0, 49 checks | the same as `oldmaster`: eligible 0, pruning 0, remote veto 2, ranges 0, A refused 0 |
+
+`test-fixtures.sh` and `test-enospc.sh` exit 0 on the debug build (2G
+filled, 0 failures). On `h2kasan-7.3tls` on both guests, `pass` exit 0
+at 44 checks (first pass verified with one snapshot taken and deleted,
+the five later files on both media, 11 idle passes and no snapshot in
+12 s), `prune` exit 0 at 49 checks with the debug build's readings (the
+idle stamp's roots equal after 1 s, then a pruned pass acting on 17
+keys, 42 range records fed and 42 skipped, 0 thresholds refused, the
+same proxy classes), and `test-fixtures.sh` and `test-enospc.sh` exit 0.
+No run in the batch printed a kernel report or a core.
+
+`retype` on KASAN exited 1 at 20 of 50, and is no reading of N8c. The
+master could not read its own volume back after writing it, two seconds
+before the link existed: ten `hammer2_chain_testcheck: failed` lines on
+indirect blocks of one directory written in the run, `EIO` to
+`sha256sum` and `find`, and its snapshots for the peer then failed in
+the allocator, so every check downstream failed with them. The image,
+kept, is clean on the host (`fsck_hammer2` rc 0, every inode and dirent
+present). The reads that failed follow a userland `hammer2 show` of the
+mounted device; the candidate and its rate (1 of 358 kernel logs kept
+since 2026-11-20) are in `p7-notes/lever2/n8c-retype-kasan-reading.md`,
+and it is the next increment. The arm was run again alone, twice, at the same tip
+(`n8c-r2.sh`, `n8c-r2.log`): exit 0 at 50 checks both times, A's log
+holding no check failure and its media count 300, one retyped record
+refused as not a proxy, the scanall ended `ENOTCONN`, one unverified
+pass, and the pass after it eligible with `last 0x13`, the first pass's
+generation, as on the debug build.
+
+The first batch, at `b5111aa6` (`n8c-b5111aa6.log`), was stopped after
+three arms. `pass` exit 0, 44 checks. `prune` and `retype` failed on the
+harness, not the driver. A verified snapshot pass leaves the slave's root
+at the snapshot's tid, so the next poll runs the idle stamp, the live
+pass that brings the root to the live tid; the arm wrote the more set on
+the master while it ran, and that live pass copied it (B's log,
+`fixtures/wire-run-20261206-232912-b.klog`: the stamp at 57.50 s, a root
+scan ending `acted 26270` at 58.42 s, inode updates and inserts to
+60.08 s), so the pruned pass after it acted on nothing and the arm could
+not fail on a range record over a changed subtree. Under `RETYPE=2` the
+refused pass is the more pass, so the first pass's unverified count the
+check expected was the wrong one; and the proxy class check knew no range
+record. A refused range record ends its call and not the link, as every
+refused feed has since 1.0.58, so the pass after it prunes below the
+first pass's generation, where the archive had the link end. `f898f1c9`
+has B wait for an idle line reading the two roots equal before the hook
+and the more set, checks that the passes after it act on at least five
+keys, and reads the retype control as above; `src/` and `test/` are the
+same at both tips, and the forged module was built at `b5111aa6`.
+
+### Review
+
+The design and code had three rounds before the batch. Round 1
+(`role:reviewer`, SIGN-OFF, no finding) was set aside as thin: it named
+functions and quoted no line, and missed the 13 `XXX` marks added to
+`hammer2_remote.c`, the port's own file, which the inventory gate failed
+on (`d1ed0343`). Round 2 (`slot:opus`, FIX-FIRST) found the skip sound
+against an older, newer or hostile peer in each direction it built; its
+findings were applied before the rebase onto N8b's close. Round 3
+(`slot:opus`, SIGN-OFF) held at the two lines it quoted and was wrong at
+two others; it is recorded as no finding against the code, not an
+independent audit of the merge loop or of `b5111aa6`
+(`review-n8c-round3-dispositions.md`). The harness change after it,
+`f898f1c9`, is controlled by the batch and not reviewed.
+
+### Left open
+
+- The merge's relookup past a range record writes `serror` and nothing
+  reads it, as with the carried `hammer2_chain_next()` beside it under
+  upstream's `XXX` on the rollup (`doc/SYNC_DESIGN.md`, item 7).
+- Two remote slaves of one cluster share the source and the attachment
+  the master matches a threshold on (item 6).
+- The idle stamp the first batch met is a live pass with no target from
+  a source whose flushed root is unchanged but whose memory is not; a
+  cut inside it leaves the slave mixed with no rollback point. Not
+  driven. The lease note takes it up for the replica's pass.
+- `sync_prune` stays 0 by default and taints when set, until N8d's
+  periodic unpruned round and detection line exist.
+- A master's own reads failing their check after a userland read of
+  its mounted device, the KASAN `retype` run above: a candidate, the
+  next increment, instrumented before any fix.
