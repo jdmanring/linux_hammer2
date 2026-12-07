@@ -31648,3 +31648,75 @@ independent audit of the merge loop or of `b5111aa6`
 - A master's own reads failing their check after a userland read of
   its mounted device, the KASAN `retype` run above: a candidate, the
   next increment, instrumented before any fix.
+
+## The pass's three open items, read against the tree, 2026-12-07
+
+Step 7c of the plan named three items of the synchronization pass as
+open on record. Each was read against the tree and the kept kernel logs
+under `linux_hammer2-data/`. None needs a change to `src/`: one cannot
+be reached on the default pass but through a window stated below, and
+the record had already closed the other two in entries the plan's
+pointers came before. The instruments and their outputs are under
+`p7-notes/step7c/`.
+
+**An end of scan that is not an end.** `hammer2_xop_scanall()` and
+`hammer2_xop_readdir()` feed a clean end when `hammer2_inode_chain()`
+returns no chain for the element (`hammer2_xops.c:919`, `:176`), where
+`hammer2_xop_ipcluster()` and the other XOPs that test the parent fail
+`EIO` (`:146`). DragonFly's and the three BSD ports' scanall end the same
+way. The 2026-10-15 entry "Where the scanall fix hung, read from its
+stack" closed on this clean end as "proven and unfixed", the producer of
+the sweep that destroyed keys the master held. What was proven there was
+the sweep; the clean end as its producer was never seen. No kept log
+holds the print: 0 of 1,982 kernel logs, 581 of them with a snapshot
+pass (`nullparent_scan.out`), the matcher shown first to take both of
+`hprintf()`'s formats and to refuse `sync_setflush`'s "(NULL parent)"
+line. The entry's inference that the path "was taken at least once" read
+a count of 0 on both sides of the change it measured.
+
+Read from the code, the default pass does not reach it. An XOP's start
+skips an element whose chain is NULL, under the inode's cluster spin
+(`hammer2_admin.c:668`). A remote element is detached by clearing its
+root chain and typing its slot NONE under that spin
+(`hammer2_remote.c:2892`, `:2895`), and registration sets the two
+together (`:2849`). `hammer2_cluster_check()` counts masters by the
+slot's type (`hammer2_cluster.c:203`, `:214`), so a NULL fed for a
+detached slot counts no master and the collect returns `ENOTCONN`
+(`:377`), not an end, and a live pass that meets it at its root call's
+first collect fails before any scan (`hammer2_synchro.c:2198`). A
+snapshot pass scans the snapshot's own PFS, whose inodes come from its
+own scans, and a remote source's snapshot is never detached
+(`hammer2_remote.c:3057`, `:3125`). In 482 of 499 kept B logs of
+`cluster-wire.sh` with a detach, the lines from the first detach to the
+next registration hold 0 such prints; 193 of them hold a `noquorum`
+pass and three a root scan, each scan with `sweep 0` and `destroyed 0`
+(`detach_after.out`).
+
+The window left is a slot detached and registered again at the same
+index between an element's storage function and the collect, which run
+inline in one call; the link's end and the registration each take a
+work item and `hammer2_mntlk`. The clean end stays upstream's, since a
+carried line changes only with a run that fails without the change.
+Trigger: a NULL-parent print in any kept log, which the scan reads, or
+the next change to the start's NULL-slot skip, the detach or the
+registration.
+
+**The teardown scrap.** Closed by `f353909`, "The pass-end flush lost
+the copy", 2026-11-12. Since that date, by file time, 570 of 605 kept
+logs hold the scrap summary and none is nonzero, with no per-chain scrap
+line: `cluster-run` 111, `dmsg-run` 22, `quorum-run` 27, `wire-run` 227
+of 233. Before it, 42 of 1,377 hold the summary, which `65c7c7c` added
+on 2026-11-11, and 5 are nonzero (`scrap_scan.out`,
+`scrap_by_prefix.out`). **Correction.** The 2026-11-30 entry on the
+unmount's leak warning calls the scrap "the teardown item an earlier
+entry left intermittent and not fixed" and, of the scrap and the one
+inode left, says "neither is closed". It missed the 11-12 entry. Its 18
+`cluster-dmsg.sh` logs with "29 chain left" date from 2026-10-20 to
+2026-10-25, before the fix. The inode left in three logs of 2026-11-03
+stays unread.
+
+**The marked set absent after a second-round stop.** Read on 2026-11-11
+in "The teardown scrap counted whole": the stops came before the pass
+reached the set, so `mark-old=0` read no copy, not a lost one, and
+`84ba99a` and `9619c28` make that reading could-not-run. The plan named
+the lines of the 2026-11-09 entry that this one corrects.
