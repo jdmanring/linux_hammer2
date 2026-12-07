@@ -641,7 +641,9 @@ gave, which stage 3's flush over the wire replaces.
 A master that cannot read its own media is unreachable for that read,
 which fails closed. What a peer that lies about a key is believed is the
 security model's question, admission now and authentication in stage 5,
-and not this one. The `scanall` shape guards the slave's pass, which the
+and not this one. Lever 2's range record concentrates that power: one
+record at a low key, below the threshold, makes the slave skip every key
+it covers, where a forged leaf misleads it about one key. The `scanall` shape guards the slave's pass, which the
 wire run drives under `H2_WIRE_PASS=1`, and `H2_WIRE_RETYPE=1` reads it
 since 2026-10-26: the relay turns the first directory entry the master
 feeds to one of the slave's scans into a data block and signs the frame

@@ -1030,7 +1030,7 @@ source before it was applied, and no lever-2 code precedes it.
 3. *Which caller captures.* Adds what the 2026-10-30 text left out.
    `hammer2_pfs_snapshot()` has four callers: the user ioctl
    (`hammer2_ioctl.c:907`), the server for a remote slave
-   (`hammer2_remote.c:690`), and the thread's source and target calls
+   (`hammer2_remote.c:725`), and the thread's source and target calls
    (`hammer2_synchro.c:1445, 1512`). It gains an out-parameter beside
    `mtidp` for the candidate and its validity; the ioctl and the target
    call pass NULL and capture nothing, so a target call, which reads
@@ -1161,15 +1161,15 @@ source before it was applied, and no lever-2 code precedes it.
 
 6. *The remote veto.* Replaces "travels on the snapshot reply's closing
    frame", which named no field. Over the wire the capture and every
-   leg run in the master's server call (`hammer2_remote.c:690`), on the
+   leg run in the master's server call (`hammer2_remote.c:725`), on the
    master's device. The snapshot reply's closing frame, `dmsg_hm2_feed`
-   (`src/sys/sys/dmsg.h:599-610`), whose `tid` already carries the
+   (`src/sys/sys/dmsg.h:615-627`), whose `tid` already carries the
    snapshot's transaction id (1.0.49), carries the candidate in eight
-   bytes taken from `reserved[24]` and a new flag `DMSG_HM2_FEEDF_GEN`
+   bytes taken from `reserved[24]` (now `gen`) and a new flag `DMSG_HM2_FEEDF_GEN`
    in `flags`, set only when the candidate is valid as item 2 defines
    it. A peer that predates the field sends zeroed reserved bytes and
    no flag, since a message is allocated zeroed
-   (`hammer2/kern_dmsg.c:1838-1839`),
+   (`hammer2/kern_dmsg.c:1846-1847`),
    so the slave adopts nothing and never prunes; the request needs no
    version for this field. The slave adopts the candidate in its own
    verified arm under item 2, and never one the master's legs refused,
@@ -1187,7 +1187,16 @@ source before it was applied, and no lever-2 code precedes it.
    threshold rather than a version; the request is a second structure
    rather than a grown one, since the command encodes the size and a
    grown `dmsg_hm2_xop` would make every request one an older master
-   refuses; and the candidate flag is the version.
+   refuses; and the candidate flag is the version. Not yet taken: archive
+   c's readings, `cluster-wire.sh H2_WIRE_PASS=1` on both kernels with a
+   pruned pass after one verified pass, the CUT cells over the frame
+   relay, and the controls (a retyped range record refused, a held
+   writer's veto, a cut and redialed link). The master records its
+   candidates per device and matches a threshold by source cluster id and
+   attachment, so two slaves that are elements of one cluster, which
+   share both, could each have the other's candidate honored; the shape
+   has one slave, and a second is out of this design's scope until a
+   cluster with two remote slaves is built.
 
 7. *The shape of the skip.* Replaces "a lookup flag carrying the prune
    threshold into the carried lookup" in "Where a skip lives".
