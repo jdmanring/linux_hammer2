@@ -1726,9 +1726,9 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		    idx, round, list->acted);
 	} else if (error == 0 && list->kept) {
 		/*
-		 * The slave is ahead of the snapshot; nothing failed.  Not a
-		 * pass that ran out of rounds, and read apart from one.  The
-		 * target stands, and no unmount deletes it.
+		 * The slave holds a key the snapshot lacks; nothing failed.
+		 * Not a pass that ran out of rounds, and read apart from one.
+		 * The target stands, and no unmount deletes it.
 		 */
 		thr->tgt_left = 0;
 		if (hammer2_debug & 0x8000)
