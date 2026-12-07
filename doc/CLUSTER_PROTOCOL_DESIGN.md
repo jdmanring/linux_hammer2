@@ -715,7 +715,7 @@ in progress", the element counted in progress
 `H2_WIRE_END=lost` the relay sets the closing frames' byte count
 instead, a closing feed carrying a chain, a shape the protocol gives no
 meaning; the slave does not take it and ends the link at that frame
-(`hammer2_remote.c:1498-1499`, `:1586-1592`), as it does for any frame it
+(`hammer2_remote.c:1507-1508`, `:1595-1601`), as it does for any frame it
 cannot take, so no later frame is fed past the key the lost one held,
 and the second call's request never reaches the wire, ending `ENOTCONN`
 at the slave with no frame; the listing fails not connected, the first
@@ -2058,18 +2058,18 @@ mount-failure paths before `hammer2_iocom_init()`
 (`:1763`, `:1872`, `:1884`). For a successful attempt, in this order, the work takes `hammer2_mntlk`
 by try-lock in a loop that sleeps 10 ms and leaves when no attempt is
 hooked on the device, as the server's lookup does
-(`hammer2_remote.c:888-898`); claims the attempt; waits on its
+(`hammer2_remote.c:897-907`); claims the attempt; waits on its
 completion, signaled already for a plaintext attempt; calls the quiesce
 with the lock held; and drops the lock. As built,
 `hammer2_remote_conn_end()` lost its `final` argument, which had meant
 both "closed" and "held", and neither takes nor drops the lock, since
 both callers of the quiesce hold it, `hammer2_iocom_uninit()` and this
-work (`hammer2_remote.c:3082-3093`). Claiming before
+work (`hammer2_remote.c:3091-3102`). Claiming before
 the quiesce means a teardown that unhooks the attempt first leaves the
 old link alone. The rest of the tail takes no `hammer2_mntlk`: a server
-request leaves its try-lock loop once the state is not open (`:888-890`)
+request leaves its try-lock loop once the state is not open (`:897-899`)
 and the quiesce has flushed their queue, and registration, the other
-taker (`:3037`), is disabled in `conn_end` (`:3107-3108`) until
+taker (`:3046`), is disabled in `conn_end` (`:3116-3117`) until
 `hammer2_remote_connected()` enables it again. The intake returns once
 the request is submitted or, in plaintext, once the work is queued, so a
 return from `RECLUSTER` no longer means `LNK_CONN` is queued. The
@@ -2390,8 +2390,8 @@ The rules, audited before any code:
    nothing; each refusal is a named line before any handshake is
    requested. `h2service` binds, in either role, the cluster id of the
    row it dials to each key it passes: in `cluster-wire.sh` A holds the
-   key as server (`:1939`) and B as client (`:1940`), each dialing for
-   the one cluster id its row names (`:1944-1945`). The binding stays with the intake and off the media:
+   key as server (`:2018`) and B as client (`:2019`), each dialing for
+   the one cluster id its row names (`:2023-2024`). The binding stays with the intake and off the media:
    `copyinfo`'s reserved bytes are the lease note's to assign.
 3. **On a TLS link the bound set limits both directions.** Each end
    announces only a PFS whose cluster id its record binds, and sends
@@ -2415,14 +2415,14 @@ The rules, audited before any code:
    `hammer2_remote_admitted()`, in `hammer2_remote_pfs()`. An unmounted
    PFS is served only as a snapshot this link took, found in `rm->snaps`
    by the cluster id its entry now records (`spmp->pfs_clid`, written at
-   the entry's insert, `hammer2_remote.c:747`, before the root is fed,
+   the entry's insert, `hammer2_remote.c:756`, before the root is fed,
    and read under `rm->lock`); a snapshot carries a cluster id of its own
    that no row names. The name no longer admits anything to serving.
    Registration also requires the row's `remote_pfs_type` to be MASTER,
    so a peer bound to X whose PFS is a SLAVE cannot register as X's
    master where the row says otherwise. Every harness that reaches the
    server adds the row first: `cluster-dmsg.sh`'s HM2 arms add none today
-   and gain one, and `cluster-wire.sh`'s rows (`:839`, `:1586`) pass
+   and gain one, and `cluster-wire.sh`'s rows (`:872`, `:1664`) pass
    no `--type` and take `h2service`'s default, MASTER
    (`test/h2service.c:196-197`).
 5. **The server names a peer's snapshot.** SNAPSHOT is served only from
@@ -2444,7 +2444,7 @@ The rules, audited before any code:
    (`hammer2_ioctl.c:1288`). The lines naming what each deleted stay as
    they are (`hammer2_remote.c:711`, `hammer2_synchro.c:1424`, under
    `hammer2_debug` `0x8000`), unlimited, since `cluster-wire.sh` counts
-   them exactly (`:1352`). A PFS of that name of any other subtype is
+   them exactly (`:1430`). A PFS of that name of any other subtype is
    kept, and the SNAPSHOT, or the local pass, is refused with a line
    through the rate-limited `hprintf`, as rule 3's are, since the local
    pass retries every cadence and a peer chooses how many SNAPSHOTs it
@@ -2453,13 +2453,13 @@ The rules, audited before any code:
    finds its entry by the cluster id the request names and deletes by
    the name the entry records, ignoring the peer's. The client still
    sends its own name, so the request's shape is unchanged; its check of
-   the fed root (`hammer2_remote.c:2538-2545`) compares the root's name
+   the fed root (`hammer2_remote.c:2547-2554`) compares the root's name
    exactly with `<label>.h2sync-peer`, the label being the `peer_label`
    of the master's span, where today it compares the name it sent, and
    its local proxy on the connection device keeps `.h2sync-src`. The
    suffix test splits in two: `.h2sync-src` for the local pass and the
    client's proxy, `.h2sync-peer` for a server's snapshot. The mount
-   gate (`hammer2_remote_is_source()`, `:2939`, called at
+   gate (`hammer2_remote_is_source()`, `:2948`, called at
    `hammer2_vfsops.c:2210`) refuses both, so neither is ever mounted;
    `pfs-create` and the snapshot ioctl (`hammer2_ioctl.c:504`, `:884`)
    refuse a name ending in either (XXX). What remains is a PFS with such
@@ -2697,7 +2697,7 @@ link's own snapshot served without a row.
 
 **Controls**, each read on `h2debug-7.3tls` and `h2kasan-7.3tls`. Every
 relay mode but one parses frames (`relay_pair()` reads each through
-`frame_read()`, `test/h2loop.c:1734`, which checks the magic at `:494`),
+`frame_read()`, `test/h2loop.c:1737`, which checks the magic at `:496`),
 so a TLS stream through the frame relay ends at its first record as a
 torn frame; the controls that cross the relay run through `--raw 1`,
 which copies bytes (`relay_pair_raw()`) and refuses every frame knob. Two need an agent other than
