@@ -233,7 +233,7 @@ kernel and under four writers at once. 0.9.20 closed the closure
 verification: the fixed
 build copied 1978 store paths and 205871 files with four writers, kept
 lockdep enabled from the first mount through garbage collection and
-unload, and passed Linux and DragonFly checks. The driver is at 1.0.128
+unload, and passed Linux and DragonFly checks. The driver is at 1.0.129
 in `CHANGELOG.md`. The shipped module mounts
 DragonFly-written media read-write: every write operation is carried
 and read back by DragonFly, the crash matrix recovered every cell on
@@ -293,7 +293,8 @@ narrowed on the release build (1.0.71) and 11.3 s on the release build
 with TLS (1.0.72), against 32.7 to 33.0 s carried (1.0.60) and above the
 thread's 5.12 s cadence. Skipping unchanged subtrees, the second lever,
 is designed in `doc/SYNC_DESIGN.md` and built behind the `sync_prune`
-module parameter, off by default until the periodic unpruned round and
+module parameter, against a local master and, since 1.0.129, a master
+across the link, off by default until the periodic unpruned round and
 its detection line exist.
 
 The work past 1.0 follows the completion plan under "Beyond 1.0", in its
