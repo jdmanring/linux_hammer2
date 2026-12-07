@@ -31260,3 +31260,265 @@ reviewed again.
 - No run drives `095c24b2`'s fallback: the shape's cluster has a MASTER.
 - The control's passes end in round 1, so under it the walk readings are
   printed and not judged.
+
+## A snapshot pass skips what has not changed since the last verified one, 2026-12-06
+
+N8a.5 left the frozen shape, a pass with something to copy after a
+generation stood, and nothing pruned on it. N8b is the predicate and the
+slave half (`doc/SYNC_DESIGN.md`, the lever-2 amendment's items 7 and 8 as
+built). `9ddeb30c` gives the carried lookup a threshold:
+`hammer2_chain_lookup_core()` and `hammer2_chain_next_core()` are the
+carried bodies with a `prune_tid` argument, and `hammer2_chain_lookup()`
+and `hammer2_chain_next()` pass 0, with which both prune tests are dead.
+`_lookup_prune()` and `_next_prune()` pass the threshold: an indirect
+block whose `mirror_tid` is below it is returned unresolved as a range
+record, the way `LOOKUP_MATCHIND` returns one, and the cursor moves past
+its key range. Only a snapshot pass's source scan carries a threshold,
+the `last_gen` the thread adopted from its last verified pass, and only
+when `sync_prune` is set (default 0) and the pass's veto reads 0000. The
+merge's range arm moves the slave cursor past the range in one lookup; a
+slave chain that straddles a range's edge fails the scan closed (exit
+reason 5, `EIO`, no stamp). Each pass prints `syncsnap: ranges` with the
+records fed module-wide while it ran and its own slave skips.
+`cluster-sync.sh` gains `H2_PRUNE` and `H2_FROZEN_CHANGE` (`16e36afa`,
+`33d4c7fa`), whose loads passed `sync_prune=$H2PRUNE` until `d96f3e46`
+(below).
+
+The pass depends on the flush restamping each parent a child is flushed
+into: the skip reads `mirror_tid`, which `hammer2_chain_modify()` sets
+(`hammer2_chain.c:1706`), at the flush's call of it
+(`hammer2_flush.c:946`), under the `XXX` naming the dependence (`2ba04ee8`).
+
+### Readings
+
+`n8b.sh 5a56c667` (`p7-notes/lever2/`, expectations in its header,
+`n8b.log`), 2026-12-06. Pruned arms on `h2debug-7.3tls`, 100,000 files,
+`H2_LOCKDEBUG=1`, three changes each:
+
+| arm | exit | reading, per timed pass |
+|---|---|---|
+| `prune-one` | 0, 64 checks | 87 to 98 ms; largest root scan 374 iterations; 244 records fed and skipped; round 1 acted 2 |
+| `prune-few` | 0, 61 checks | 135 to 281 ms; 376 iterations; 118 records; acted 16 |
+| `prune-delete` | 0, 64 checks | 97 to 397 ms; 374 to 376 iterations; 247 records; acted 3 |
+| `prune-rename` | 0, 64 checks | 114 to 126 ms; 376 to 502 iterations; 246 to 248 records; acted 5 |
+| `prune-spread` | 0, 58 checks | 1,218 to 1,247 ms; 5,668 to 5,920 iterations; 158 to 162 records; acted 200 |
+| `prune-bulk` | 0, 58 checks | 19,962 to 20,401 ms; 73,787 iterations over five root scan segments; 802 fed, 432 skipped; acted 8,000 |
+| `noprune` | 0, 58 checks | 25,558 to 26,212 ms; 101,003 iterations; no pruning line, 0 records |
+
+In every pruned arm the pruning lines equal the eligible prune lines, 5
+of 5, so no eligible pass went unpruned and no unpruned pass pruned. A
+pass after one file changed of 100,000 takes 0.33 to 0.38% of the
+unpruned pass's time; one after 4,000 changed across the tree takes
+76 to 80% of it. Those are the snapshot passes. A quiet period after them
+still costs one idle stamp, the live pass that brings the slave's root to
+the live tid, which reads in-memory chains and is never pruned
+(`doc/SYNC_DESIGN.md`, "The idle stamp pass stays" and lever 2's Scope):
+on `prune-one`'s run, 5.7 s after its first pruned pass and 13.9 s after
+the last (`n8b-prune-one-debug-5a56c667.klog`, 94.9 to 100.6 s and 127.2
+to 141.1 s).
+
+The first eligible pass of every pruned run, at threshold `0x13`, fed 0:
+that threshold is the first snapshot's, taken before the tree was
+written, so every block's `mirror_tid` is above it. Past it, the records a round
+feeds depend on the change and on the run: 122 to 125 a round for one
+file changed, removed or moved, 59 or 60 for one file in each of 8
+directories, 79 to 81 for 100 directories, 216 for 4,000 files, 25 on
+the KASAN arm's 10,000. The control, a one-file change on `prune-one`'s
+shape, fed 60 a round, half of `prune-one`'s 122. The candidate is the
+master's index layout, which the concurrent writers build differently on
+each run; it is not refuted and was not read further.
+
+Records fed equal records skipped in every arm but `prune-bulk` (fed
+2,544, skipped 1,434). There each pass's round 1 ran as four root scan
+segments, three ended by the scan's cap (`root scan capped, resume`,
+exit 3) and printed fed 586 skipped 216; round 2 ran uncapped and printed
+216 and 216. A scan's storage function runs to its end inside the start
+(`hammer2_synchro.c:2342`), so a capped segment returns range records for
+the whole remaining key space, the merge takes them only to the cap, and
+the resumed segment returns the rest again. `fed` counts records the
+lookup returned, `skipped` the merge's skips; they are equal whenever no
+segment was cut short. The cost is that every resume regenerates the
+scan's tail: four segments a round at 4,000 changed files.
+
+The control, the range arm's skip replaced with a destroy
+(`ko/hammer2-ctl-nosuppress-9ddeb30c-debug.ko`, sha256
+`63598f95f4494f6d...`), exit 1 with 7 of 64 failing. Its first pass that
+fed ranges destroyed 100,873 slave chains inside 60 ranges. The idle test
+then read the slave's root behind the master's, and an unpruned live pass
+began rebuilding the slave, its root scan capped and deferred 24 times
+at about 1,000 inodes a resume, still running at the unmount with 24,156
+of 101,005 inodes back. The header expected the fingerprint and content
+checks to fail alone; the idle, tid and per-change skip checks failed on
+the same cause (`p7-notes/lever2/n8b-ctl-nosuppress-reading.md`).
+
+Scope, the default shape: `hook1` and `hook2` (`H2_LOCKDEBUG=1`,
+`H2_VETO_HOOK=1` or 2) exit 0, 66 and 65 checks, pruning lines equal to eligible (5 of 5, 4 of 4), and 0
+range records fed in either run: the default shape's PFS root index holds
+no indirect block below the generation, so the skip never fired and the
+hooks read nothing about it (the follow-up review's round 2,
+`review-n8b-hooks-round2-dispositions.md`). `n8b-hooks.sh 7f679ea6`, with
+`d96f3e46`'s harness, writes 4,000 files first under `H2_PRUNE=1` and a
+LOCKDEBUG module, keeping the frontend off the slave so only the pass
+copies them, and reads each device's copy of the PFS by `hammer2 -v show`
+after the pass that follows the hooked one. `hook1-bulk` exit 0, 68
+checks: the two passes after the hook fed and skipped 122 records, and
+the slave's media holds the bulk, the held writer's `w0`, and `vh0` with
+its data, as the master's does. `syncprune-bulk` (no hook) exit 0, 66
+checks, 124 fed and skipped, `vh0` equal and `w0` on neither. `hook2-bulk`
+read could-not-run three times and was not read with the skip firing.
+Its premise, a snapshot pass begun inside the writer's 20 s hold, lost a
+race each time: the phase's change inside the hold had not reached the
+flushed blockset when the thread looked, so the idle test took the idle
+stamp path, ran the live pass, and the thread waited the hold out with no
+pass begun (`n8bh-hook2-bulk-void-reading.md`). Its judged check, the
+slave holding `w0` and `vh0` as the master does, passed in all three
+runs, and the premise was read without the bulk in `hook2` above, where
+the skip fed nothing. `f009d140` makes the phase wait for an idle line
+reading the two roots equal before it arms a hook. That moved the first
+idle stamp out of the hold and did not settle the premise. `hook1-bulk`
+at that tip read as at `7f679ea6` (exit 0, 68 checks, 120 records fed and
+skipped, the slave holding the bulk, `w0` and `vh0`); `src/` is the same
+at both. The control is the tip with `n8b-ctl-norestamp.diff`, a flush
+that leaves an indirect parent's `mirror_tid` as it was
+(`ko/hammer2-ctl-norestamp-7f679ea6-debug.ko`, sha256
+`5fc92d5646f64923...`; its `hammer2_chain_modify()` 0xbc7 bytes against
+0xbbc built without the edit). `hook1-bulk-ctl` exit 1 with 1 of 68
+failing, the slave without `w0` after the pass that follows the hooked
+one. `frozen-ctl` (frozen, 100,000 files, one change) exit 1 with 7 of 65
+failing: each timed pass fed one record covering the tree, skipped it and
+acted 0, and its checks on carrying the change and on the root rescan's
+shape failed. The header named the fingerprint check, which passed: after
+the third timed pass the idle test read the slave's root behind and the
+unpruned live pass replaced the three inodes before the closing
+comparison (`n8bh-frozen-ctl-reading.md`).
+
+`snap0` (`H2_SYNC_SNAPSHOT=0`): exit 0, 52 checks, 59 ranges lines all live with fed 0 and total 0, no pruning
+line. `crash` (`H2_CRASH=1`): exit 0, 53 checks, both media consistent as the
+cut left them (`fsck_hammer2` 0 and 0), and after the restart one prune
+line, unpruned with `last` 0, and no range record. The archive asks each
+arm's pruned count read above zero (b, "an arm whose passes are all
+unpruned is a fake pass"); this one's is 0, and the batch header asked
+only that pruning lines equal eligible, which is weaker. Not driven, with
+the reason: the generation a pruned pass trusts lives in the thread's
+memory alone, so a power cut cannot carry it across a restart whatever
+the code does, and no arm or control could fail on that. What a cut can
+leave is a slave's media mid-pass, which this arm reads, and the restart
+reads it unpruned by construction. A cut timed inside a pruned pass
+(about 90 ms on the frozen shape) would read the same media property.
+
+Increment protocol at `5a56c667`, `sync_prune` 0: `test-fixtures.sh`
+exit 0 on both kernels (its one `hammer2_chain_testcheck: failed` line is
+the corrupt fixture's, which the gate reads for); `test-enospc.sh` exit 0
+on both, 2 GiB filled, 0 failures, warnings 0, the live-mount checks
+(seek 139, dedup 3, fallocate 23, fiemap 19, handles 9) 0 failed;
+`cluster-sync.sh` default 64 checks, 0 failed, on both, every ranges line
+fed 0, prune lines 16 and 43 with 3 and 2 eligible and 0 pruning, which
+is what the parameter at 0 asks. Again at `7f679ea6` (`n8b-hooks.sh`):
+`test-fixtures.sh` and `test-enospc.sh` exit 0 on both kernels,
+`cluster-sync.sh` default 65 checks, 0 failed, 0 pruning lines, and on
+KASAN `syncprune-bulk-kasan` exit 0, 66 checks, 122 records fed and
+skipped, no kernel report.
+
+`sync_prune` is declared with `module_param_named_unsafe()` (`d96f3e46`):
+until the periodic unpruned round exists, a slave key altered inside a
+pruned range is compared only by an unpruned pass, which nothing
+schedules, so setting the parameter logs that it is dangerous and adds
+`TAINT_USER` (`kernel/params.c:102-115`, lockdep left on). Any set
+taints, a 0 included, by a load argument or by its sysfs file
+(`param_attr_store()`, `:590`), so `cluster-sync.sh` writes it only under
+`H2_PRUNE=1`, through the sysfs file after the load, which keeps the load
+line in the form `test-inventory.sh` reads beside the kmemleak clear.
+Read: one taint line on every load under `H2_PRUNE=1` (`hook1-bulk`, its
+control, `frozen-ctl`, `hook2-bulk`, `syncprune-bulk`) and none on
+`sync-debug`, which leaves the parameter unwritten.
+
+KASAN, the carried lookup changed: `prune-one-kasan` (10,000 files) exit
+0, 63 checks, a pruned pass 124 to 127 ms, 50 records fed and skipped a
+pass, largest scan 180 iterations against the header's ceiling of 1,000,
+round 1 acted 2, pruning lines 5 of 5 eligible; `storm.sh` 24 cycles over
+8 files, 0 failures. The quick group's first half (`quick-a-kasan`) exit
+1: 61 of 316 executed, generic/338 failed on `_check_dmesg` alone, its
+kept dmesg holding `BUG: MAX_LOCKDEP_ENTRIES too low!` in `udev-worker`
+reading a dm device 86 minutes into the boot, with no hammer2 frame
+(`n8b-quick-a-kasan-reading.md`). The KASAN tree is built with
+`CONFIG_LOCKDEP_BITS=15` where the debug tree has 17, the rebuild of
+2026-10-17 it never got. Alone on a fresh boot (`n8b-hooks.sh`'s
+`g338-kasan`) generic/338 passed, exit 0 in 73 s. On a fresh KASAN boot
+with no module loaded, `/proc/lockdep_stats` reads
+18,216 direct dependencies against a maximum of 32,768 (`LOCKDEP_BITS=15`;
+the debug tree's 17 gives 131,072), so 86 minutes of the quick group's
+boot filled the rest. Owed after N8b: the KASAN trees rebuilt with the
+debug tree's two lockdep sizes. The second half (`quick-b-kasan`) exit 1:
+60 of 314 executed, generic/676 stopped by the harness's per-test limit of 900 s (`script/xfstests.sh:61`), its
+first run on the KASAN build, with a clean log and the ring whole
+(`n8b-quick-b-kasan-reading.md`). Alone at the tip it passed in 874 s on
+KASAN (`g676-kasan`, the limit raised to 3600 s) and 374 s on the debug
+build (`g676-debug`), inside the 371 to 428 s of the 13 debug readings
+on record, so the lookup change did not slow it: a slow test against a
+limit sized for the debug build, not a hang.
+
+No kernel report in any arm; QEMU cores 0 before and after; the guests
+end on `h2debug-7.3tls` and off.
+
+`host-instruments-5a56c667.out` and, at the final source,
+`host-instruments-f009d140.out` (a second worktree at each commit): W=1
+0 warnings on the four trees with `HAMMER2_LOCKDEBUG`, with and without
+`HAMMER2_INVARIANTS`; the analyzer's 16 candidates and smatch's 59 the
+same rows as at `5d9ed0d3`; the compile database 24 entries.
+
+The default path's cost, read in the code rather than timed, since the
+change is a few instructions a call (`codegen-lookup-cfc71ab5-5a56c667.out`,
+the release-tls build at the base and the tip): `hammer2_chain_lookup()`
+and `hammer2_chain_next()` become 17-byte wrappers that push 0 as the
+seventh argument and call the static core, and the cores are 155 and 9
+bytes larger than the carried bodies (1,704 against 1,549, 364 against
+355), the prune tests a compare of that argument per test. A lookup costs
+microseconds (the cold stat's 13 us, step 5), so no fleet timing could
+resolve a few cycles, and none was taken.
+
+### Review
+
+Round 1 (`role:reviewer`, over `cfc71ab5..9b16a050`) returned SIGN-OFF
+with no findings (`review-n8b-round1-dispositions.md`). One item was
+wrong at its line (the `pr=` text `33d4c7fa` had removed). Its question,
+whether a module-wide counter can read another thread's records, holds
+as a reading of the code and not for the shapes the harness runs, and is
+stated in item 8. The `XXX` at the flush's restamp, found by the author
+while the round ran, and its citations (`2ba04ee8`, `5a56c667`) were not
+reviewed.
+
+The hook follow-up (`d96f3e46`, `7f679ea6`) had two rounds. Round 1
+(`role:reviewer`) returned SIGN-OFF and was set aside: it read the main
+checkout, which held none of the change, and answered neither of its
+questions (`review-n8b-hooks-round1-dispositions.md`). Round 2
+(`slot:opus`) returned FIX-FIRST, read at its lines; its first defect
+held and was the one that mattered: the frontend wrote the bulk, `vh0` and
+`w0` to the slave's joined element, so the media check read the frontend's
+copy and not the pass's. The phase now keeps the frontend off the slave
+and refuses a run where that did not take; the other three were fixed or
+folded into the documents commit (`review-n8b-hooks-round2-dispositions.md`).
+Two changes after round 2 are unreviewed, each read by a gate: the
+parameter's comment rewrapped under 80 columns, and `sync_prune` written
+through sysfs after the load, made when the inventory gate's kmemleak rule
+failed the load line that carried it (selftest 69, 81, 127, 0 failures).
+No third round: the control arm failing on the slave-holds check alone is
+the reading that the check sees the pass.
+
+### Left open
+
+- A slave key altered inside a pruned range is not detected until N8d's
+  K-th round; its control is N8d's.
+- The skip depends on the flush raising each parent's `mirror_tid` when a
+  child is flushed into it (the modify at `hammer2_flush.c:946`, under its
+  `XXX`). The control shows a flush that does not makes a pruned pass miss
+  a change, which only the idle test's unpruned live pass repaired in both
+  control arms; nothing but that mark guards a later change to the flush.
+- Hook 2 with the skip firing: three runs could not read its premise
+  (above); the race is the phase's, and a shape whose change reaches the
+  flushed blockset before the hold is the next reading of it.
+- `xfstests.sh`'s per-test limit of 900 s is 26 s above generic/676's time
+  alone on KASAN, and the quick group's boot exceeds it; and 676 takes six
+  minutes on the debug build for 4,000 directory entries. Neither is
+  N8b's; both are read later.
+- `syncsnap: ranges` counts module-wide; a run with two sync threads
+  passing at once can read another's records in a live line, toward FAIL.
