@@ -608,6 +608,23 @@ hammer2_voldata_modify(hammer2_dev_t *hmp)
 		hmp->vchain.bref.mirror_tid = hmp->voldata.mirror_tid + 1;
 }
 
+/*
+ * Linux: raise the PFS's transaction id past tid, never lower it.  The
+ * id is also taken by hammer2_trans_sub() without a lock, so a store
+ * could undo an id already issued.
+ */
+static void
+hammer2_pfs_raise_tid(hammer2_pfs_t *pmp, hammer2_tid_t tid)
+{
+	hammer2_tid_t cur;
+
+	do {
+		cur = READ_ONCE(pmp->modify_tid);
+		if (cur > tid)
+			return;
+	} while (!atomic_cmpset_64(&pmp->modify_tid, cur, tid + 1));
+}
+
 hammer2_pfs_t *
 hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
     hammer2_dev_t *force_local)
@@ -740,6 +757,19 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		hammer2_spin_ex(&pmp->blockset_spin);
 		pmp->pfs_iroot_blocksets[j] = chain->data->ipdata.u.blockset;
 		hammer2_spin_unex(&pmp->blockset_spin);
+		/*
+		 * XXX Linux: the mount seeds the PFS's transaction id, but a
+		 * synchronization thread runs on an element whose PFS is not
+		 * mounted and takes its snapshot's cut from that id, which
+		 * left unseeded sits below every key the element holds.  The
+		 * root's own modify_tid lags the tids below it on media, on
+		 * DragonFly's images too, while the entries of its block
+		 * table carry the newest, so all five are read.
+		 */
+		hammer2_pfs_raise_tid(pmp, chain->bref.modify_tid);
+		for (i = 0; i < HAMMER2_SET_COUNT; ++i)
+			hammer2_pfs_raise_tid(pmp, chain->data->ipdata.u.
+			    blockset.blockref[i].modify_tid);
 
 		/*
 		 * If the PFS is already mounted we must account
@@ -2249,8 +2279,8 @@ next_hmp:
 			hammer2_xop_pdata(&ixop->head);
 			if (pmp->inode_tid < HAMMER2_INODE_START)
 				pmp->inode_tid = HAMMER2_INODE_START;
-			pmp->modify_tid =
-			    ixop->head.cluster.focus->bref.modify_tid + 1;
+			hammer2_pfs_raise_tid(pmp,	/* Linux */
+			    ixop->head.cluster.focus->bref.modify_tid);
 			debug_hprintf("PFS nextino %016llx mod %016llx\n",
 			    (long long)pmp->inode_tid,
 			    (long long)pmp->modify_tid);
