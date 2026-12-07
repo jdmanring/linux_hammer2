@@ -230,7 +230,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample 'f' '[  160.200000] syncsnap: hook 3 clindex 1'
 	sample 'f' '[  130.000000] syncsnap: stale slot flushed for CL.h2sync-tgt status 00000000'
 	sample 'f' '[  160.300000] syncsnap: veto writer 1 held'
-	# Built from kernel/params.c's format: sync_prune set at load.
+	# Built from kernel/params.c's format: sync_prune set.
 	sample k '[   27.990000] Setting dangerous option sync_prune - tainting kernel'
 	sample 'f' '[  180.300000] syncsnap: veto writer 1 released'
 	sample h '[  160.100000] h2probe: veto hook begin'
@@ -1827,6 +1827,16 @@ if [ "$H2_VETO_HOOK" != 0 ] || [ "$HOOKBULK" != 0 ]; then
 			[ "$bg" = eligible_verified ] && break
 		done
 		echo "hook-bulk-gen $g $bg"
+		# The idle stamp next. A snapshot pass stamps the slave's root
+		# with the snapshot's tid, so the first quiet cadence after the
+		# generation runs the live pass to bring it to the live one
+		# (doc/SYNC_DESIGN.md, "The idle stamp pass stays"). A hook armed
+		# before it met that pass inside its hold: the thread then waited
+		# the held writer out and began no snapshot pass inside the hold.
+		# An idle line reading the two roots equal is the stamp done.
+		li=$(kl | wc -l); n=0
+		until kl | tail -n +$((li + 1)) | awk '/syncsnap: idle clindex/ { for (i = 1; i <= NF; i++) { if ($i == "master") m = $(i + 1); if ($i == "slave") v = $(i + 1) } if (m == v) { f = 1; exit } } END { exit !f }' || [ $n -ge 60 ]; do sleep 1; n=$((n + 1)); done
+		echo "hook-bulk-idle $n"
 	fi
 	pr0=$(klog 'syncsnap: prune clindex')
 	echo "h2probe: veto hook begin" > /dev/kmsg
@@ -2949,7 +2959,7 @@ if [ "$VETO_HOOK" != 0 ]; then
 fi
 # sync_prune is an unsafe parameter until the periodic unpruned round
 # exists: setting it taints the kernel, and leaving it unset must not.
-[ "$(val prune-taint)" = "$PRUNE" ]; check "sync_prune taints the kernel when set at load, and only then" $? "H2_PRUNE $PRUNE, $(val prune-taint) taint line(s)"
+[ "$(val prune-taint)" = "$PRUNE" ]; check "sync_prune taints the kernel when set, and only then" $? "H2_PRUNE $PRUNE, $(val prune-taint) taint line(s)"
 # Phase 3b under HOOKBULK: the skip fired in the two passes after the hook
 # (else the reading is void), and the slave's media holds what the
 # master's does of the phase's files. The master's reading is the reader's
@@ -2959,6 +2969,7 @@ if [ "$HOOKBULK" != 0 ]; then
 	[ "$(val hook-bulk-nofront)" = 1 ] || cnr="${cnr:+$cnr; }the frontend was not kept off the slave for the phase (sync_slave_nofront $(val hook-bulk-nofront))"
 	set -- $(val hook-bulk-gen)
 	[ "${2:-none}" = eligible_verified ] || cnr="${cnr:+$cnr; }no pass begun after the bulk read eligible and verified (${2:-none} after ${1:-no} tries)"
+	[ "$(val hook-bulk-idle)" -lt 60 ] 2>/dev/null || cnr="${cnr:+$cnr; }no idle line read the two roots equal within 60 s of the generation, before the hook ($(val hook-bulk-idle))"
 	set -- $(val hook-bulk-ranges); hf=${1:-0}; hs=${2:-0}; hn=${3:-0}
 	[ "$hf" -ge 1 ] 2>/dev/null || cnr="${cnr:+$cnr; }the skip did not fire in the passes after the hook: fed ${1:-none}, skipped ${2:-none}, ${3:-no} ranges line(s), $(val hook-bulk-pruning) pruning line(s)"
 	set -- $(val hook-bulk-media-vdb); mb=${2:-0}; mw=${3:-none}; mv=${4:-none}; md=${5:-none}
@@ -2969,7 +2980,7 @@ if [ "$HOOKBULK" != 0 ]; then
 	fi
 	[ "$sb" = "$mb" ] && [ "$sw" = "$mw" ] && [ "$sv" = "$mv" ] && [ "$sd" = "$md" ]
 	check "with the skip on, the slave holds the hooked pass's change and the held writer's file as the master does" $? "master: $mb bulk, w0 $mw, vh0 $mv $md; slave: $sb bulk, w0 $sw, vh0 $sv $sd"
-	echo "  raw   hook bulk: tries and generation pass $(val hook-bulk-gen); passes after the hook fed $hf skipped $hs over $hn ranges line(s), $(val hook-bulk-pruning) pruning line(s); next pass ended $(val hook-bulk-next-end-seconds) s after its prune line"
+	echo "  raw   hook bulk: tries and generation pass $(val hook-bulk-gen), roots equal after $(val hook-bulk-idle) s; passes after the hook fed $hf skipped $hs over $hn ranges line(s), $(val hook-bulk-pruning) pruning line(s); next pass ended $(val hook-bulk-next-end-seconds) s after its prune line"
 fi
 m=$(val kept-left-modified); b=$(val interflush-left)
 if [ "$INTERFLUSH" = 2 ]; then
