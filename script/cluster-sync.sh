@@ -1074,6 +1074,9 @@ finish() {
 	# counted fourth, and a START_SCAN without its end and beg fields
 	# third, as neither.
 	echo "walks-run $(kl | awk '/root stamp without a rescan/ { s++ } /START_SCAN/ { if ($(NF - 1) != "beg" || $(NF - 3) != "end") m++; else if ($(NF - 2) !~ /^f+$/) n++; else if ($NF ~ /^0+$/) f++; else r++ } END { print s + 0, r + 0, m + 0, n + 0 }')"
+	# The passes asked to compare every inode, which keep the carried
+	# rescan; under H2_CRASH=1 the restarted thread's first pass is one.
+	echo "rescan-all-run $(klog 'syncthr: rescan all')"
 	# The master device's free blocks at the end and after two bulkfree
 	# scans (a delete frees nothing until the second, script/bulkfree.sh),
 	# beside the count at the first mount: every snapshot pass creates and
@@ -2895,7 +2898,8 @@ fi
 # with the snapshot pass and sync_walks 1 the root's rescan is replaced at
 # least once, and with either off it never is, which under
 # H2_SYNC_SNAPSHOT=0 holds by construction, since only the snapshot pass
-# sets the list's walks. A crash run's klog is its restarted guest's.
+# sets the list's walks. A crash run's klog is its restarted guest's,
+# whose first pass compares every inode and is read on its own below.
 a=$(val sync-snapshot); b=$(val sync-walks); w0=$WALKS; [ "$w0" = alt ] && w0=1
 pv=$(val sync-prune)
 [ "${a:-x}" = "$H2SNAP" ] && [ "${b:-x}" = "$w0" ] && { [ "${pv:-x}" = "$PRUNE" ] || { [ "$PRUNE" = 0 ] && [ "${pv:-x}" = absent ]; }; }
@@ -2921,6 +2925,18 @@ set -- $(val walks-run)
 echo "  read  1a over the run: ${1:-none} stamp(s) alone, ${2:-none} resumed segment(s), ${3:-none} START_SCAN line(s) without end and beg, ${4:-none} narrowed scan(s)"
 if [ "$SHAPE" = frozen ] && [ "$NOFRONT" = 0 ]; then
 	[ "${3:-1}" = 0 ]; check "every root scan's start key is read" $? "${3:-none} without end and beg; the control's passes act on nothing, so none replaces a rescan"
+elif [ "$H2SNAP" = 1 ] && [ "$w0" = 1 ] && [ "${H2_CRASH:-0}" = 1 ]; then
+	# The restarted thread's first pass finds the target the cut left,
+	# compares every inode and so keeps the carried rescan (1a is not
+	# taken with rescan_now set, doc/SYNC_DESIGN.md); a pass after it that
+	# reaches the deferral cap may take 1a, so 1a is read here and judged
+	# by the default shape. The line prints under debug 0x8000 only.
+	a=$(val rescan-all-run)
+	if [ $(( H2DEBUG & 0x8000 )) = 0 ]; then
+		cnr="${cnr:+$cnr; }the restarted pass's rescan is unread without debug 0x8000"
+	else
+		[ "${3:-1}" = 0 ] && [ "${a:-0}" -ge 1 ] 2>/dev/null; check "the restarted pass compares every inode, so its root keeps the carried rescan" $? "${a:-none} rescan-all line(s); 1a ${1:-none} alone, ${2:-none} resumed"
+	fi
 elif [ "$H2SNAP" = 1 ] && [ "$w0" = 1 ]; then
 	[ "${3:-1}" = 0 ] && [ $(( ${1:-0} + ${2:-0} )) -ge 1 ]; check "a snapshot pass replaces its root rescan" $? "${1:-none} alone, ${2:-none} resumed"
 else
