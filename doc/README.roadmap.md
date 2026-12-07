@@ -292,8 +292,9 @@ A snapshot pass for one changed file on a million-file tree reads 12.7 s
 narrowed on the release build (1.0.71) and 11.3 s on the release build
 with TLS (1.0.72), against 32.7 to 33.0 s carried (1.0.60) and above the
 thread's 5.12 s cadence. Skipping unchanged subtrees, the second lever,
-is designed and audited in `doc/SYNC_DESIGN.md`, and its prune predicate
-is not written.
+is designed in `doc/SYNC_DESIGN.md` and built behind the `sync_prune`
+module parameter, off by default until the periodic unpruned round and
+its detection line exist.
 
 The work past 1.0 follows the completion plan under "Beyond 1.0", in its
 dependency order. P0 to P6 are closed on the Linux reading and P7 at

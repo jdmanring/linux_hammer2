@@ -1807,9 +1807,32 @@ has no reader here, a lone SLAVE label being refused at mount. A pass
 whose target snapshot fails does not run, since the next pass would
 otherwise snapshot the half-written slave as the last known-good one.
 
-**What the snapshot pass is not.** It is not a remote protocol: both
-devices are attached to one host, as every reading of the carried
-thread has been. It is not two-master convergence: the source element
+**Skipping what has not changed.** A snapshot pass compares the whole
+snapshot with the slave whatever changed, which on a large tree costs
+more than the thread's cadence. Behind the `sync_prune` module
+parameter, off by default, a pass whose source capture reads eligible
+skips every indirect block of the snapshot whose `mirror_tid` is below
+the generation the thread's last verified pass adopted: that pass
+compared it, and the slave holds what it held (`doc/SYNC_DESIGN.md`,
+"Skipping unchanged subtrees" and its amendment). The carried lookup
+takes the threshold through a static core that its two entry points
+share, marked `XXX`, upstream's callers passing 0 and getting the
+carried body; the slave's side moves its cursor past each skipped range
+in one lookup. The parameter stays off until the periodic unpruned round
+and the line that detects a slave key altered inside a pruned range are
+built: set before then, such a key is compared only by an unpruned pass,
+which nothing yet schedules. It is declared with
+`module_param_named_unsafe()`, so setting it, at load or through sysfs,
+logs that it is dangerous and taints the kernel (`TAINT_USER`, lockdep
+left on), which is the kernel's own mark for an option known to be
+unsafe. A source
+behind a connection scans whole, since the wire carries neither the
+generation nor the threshold yet.
+
+**What the snapshot pass is not.** It is not a protocol of its own: a
+source on another host takes the snapshot on its own device and serves
+it over the link (`doc/CLUSTER_PROTOCOL_DESIGN.md`, the client side),
+and the pass is the same from there on. It is not two-master convergence: the source element
 is the one the root's quorum focus names, and without one the live pass
 runs and copies nothing. And it is not a reader of the slave: the
 cluster mount serves reads from the master, and a slave element's
