@@ -230,6 +230,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample 'f' '[  160.200000] syncsnap: hook 3 clindex 1'
 	sample 'f' '[  130.000000] syncsnap: stale slot flushed for CL.h2sync-tgt status 00000000'
 	sample 'f' '[  160.300000] syncsnap: veto writer 1 held'
+	# Built from kernel/params.c's format: sync_prune set at load.
+	sample k '[   27.990000] Setting dangerous option sync_prune - tainting kernel'
 	sample 'f' '[  180.300000] syncsnap: veto writer 1 released'
 	sample h '[  160.100000] h2probe: veto hook begin'
 	sample h '[  200.100000] h2probe: veto hook end'
@@ -281,6 +283,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'syncsnap: ranges clindex .* snapshot ' 1
 	pat a 'syncsnap: ranges clindex .* live ' 1
 	pat g 'syncsnap: hook ' 1
+	pat g 'Setting dangerous option sync_prune' 1
 	pat g 'syncsnap: stale slot flushed' 1
 	pat g 'syncsnap: hook 5 clindex' 0
 	pat g 'syncsnap: veto writer .* held' 1
@@ -356,7 +359,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	nk "'^stream '"; nk 'whole'	# kmsg-stream.sh --end's verdict, in this run's output
 	nk "'^h2nod'"; nk "'^h2nod-CL'"; nk "'^h2nod-LONE'"; nk "'^hammer2'"; nk "' type hammer2'"; nk '" type hammer2"'	# ps, lsmod, mount
 	nk "'h2sync-src'"; nk "'h2sync-tgt'"; nk 'CLflags'	# pfs-list
-	nk "'blockref ('"; nk "'^data '"; nk "'^dirent \"q[0-9]*\" '"; nk "'([0-9]* inode, [0-9]* indirect, [0-9]* data, [0-9]* dirent)'"	# show and fsck
+	nk "'blockref ('"; nk "'^data '"; nk "'^dirent \"q[0-9]*\" '"; nk "'^dirent \"b[0-9]*\" '"; nk "'([0-9]* inode, [0-9]* indirect, [0-9]* data, [0-9]* dirent)'"	# show and fsck
 	nk "'filename \"CL\"'"; nk "'filename \"CL.h2sync-src\"'"; nk "'filename \"CL.h2sync-tgt\"'"; nk "'filename \"m[0-9]\"\$'"; nk "'filename \"new[0-9]\"\$'"
 	nk '/^ *data\.[0-9]/'; nk '/^ *dirent\.[0-9]/'; nk '/^ *(indirect|empty)\.[0-9]/'; nk '/^ *inode\.[0-9]/'
 	nk '/^ *} \(inode\.[0-9]*, "CL"\)/'; nk '/filename "CL"$/'; nk '/filename "[^"]*\.h2sync-(src|tgt)"$/'; nk '/xxh=/'; nk '/mod=/'
@@ -792,6 +795,28 @@ if [ "$VETO_HOOK" != 0 ] && { [ "$TREE" != 0 ] || [ $(( H2DEBUG & 0x8000 )) = 0 
 	echo "cluster: COULD-NOT-RUN: H2_VETO_HOOK needs the default shape (H2_PASS_TREE unset), H2_DEBUG with 0x8000, and H2_LOCKDEBUG=1 or an H2_KO built with it" >&2
 	exit 2
 fi
+# H2_HOOK_BULK files are written before phase 3b under H2_PRUNE=1 on the
+# default shape (4000 unless set; 0 skips them), so the PFS root's index
+# holds indirect blocks below the generation the hooked pass trusts. The
+# default shape's small index holds none, and without them the skip never
+# fires: n8b.sh at 5a56c667 fed 0 range records in hook1, hook2 and
+# syncprune. A run whose two passes after the hook are fed none is void.
+# The phase keeps the frontend off the slave through sync_slave_nofront,
+# so it needs a module built with H2_LOCKDEBUG=1, and defaults to 0
+# without one.
+HOOKBULK=${H2_HOOK_BULK:-}
+if [ -z "$HOOKBULK" ]; then
+	HOOKBULK=0
+	[ "$PRUNE" = 1 ] && [ "$TREE" = 0 ] && [ "${H2_CRASH:-0}" = 0 ] &&
+	    { [ "$LOCKDEBUG" = 1 ] || [ -n "${H2_KO:-}" ]; } && HOOKBULK=4000
+fi
+case $HOOKBULK in *[!0-9]*|'')
+	echo "cluster: COULD-NOT-RUN: H2_HOOK_BULK is a count" >&2; exit 2 ;;
+esac
+if [ "$HOOKBULK" != 0 ] && { [ "$PRUNE" != 1 ] || [ "$TREE" != 0 ] || [ "${H2_CRASH:-0}" != 0 ] || [ $(( H2DEBUG & 0x8000 )) = 0 ] || { [ "$LOCKDEBUG" != 1 ] && [ -z "${H2_KO:-}" ]; }; }; then
+	echo "cluster: COULD-NOT-RUN: H2_HOOK_BULK needs H2_PRUNE=1, the default shape, no H2_CRASH, H2_DEBUG with 0x8000, and H2_LOCKDEBUG=1 or an H2_KO built with it" >&2
+	exit 2
+fi
 case $INTERFLUSH in 0|1|2) ;; *)
 	echo "cluster: COULD-NOT-RUN: H2_INTERFLUSH is 0, 1 or 2" >&2; exit 2 ;;
 esac
@@ -1172,16 +1197,22 @@ sh /tmp/kmsg-stream.sh --started $K
 trap 'kill $KPID 2>/dev/null' EXIT
 echo "mounts-before $(( $(mount 2>/dev/null | grep -c ' type hammer2') ))"
 w0=$H2WALKS; [ "$w0" = alt ] && w0=1
-# A module without sync_prune loads with the kernel's "unknown parameter
-# 'sync_prune' ignored" line (kernel/module/main.c, unknown_module_param_cb).
+# sync_prune is written only under H2_PRUNE=1, after the load and before
+# any mount: it is an unsafe parameter, and any set taints, a 0 included,
+# by its sysfs file as by a load argument (kernel/params.c,
+# param_attr_store and param_check_unsafe).  The load line keeps the form
+# test-inventory.sh reads beside the kmemleak clear.  A module without the
+# parameter has no file to write, and the sync-prune check then fails.
 { echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# an earlier run's leaks are its own
-insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 sync_prune=$H2PRUNE || { echo "insmod failed"; exit 1; }
+insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 || { echo "insmod failed"; exit 1; }
+if [ "$H2PRUNE" = 1 ]; then echo 1 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"; fi
 echo "sync-snapshot $(cat /sys/module/hammer2/parameters/sync_snapshot)"
 echo "sync-walks $(cat /sys/module/hammer2/parameters/sync_walks 2>/dev/null || echo absent)"
 echo "sync-prune $(cat /sys/module/hammer2/parameters/sync_prune 2>/dev/null || echo absent)"
 mkdir -p /mnt/h2m /mnt/h2s /mnt/h2c /mnt/h2l
 kl() { sh /tmp/kmsg-stream.sh --read $K; }	# every read waits for the reader first
 klog() { kl | grep -c "$1"; }
+echo "prune-taint $(klog 'Setting dangerous option sync_prune')"
 # A mount the guest cannot drop leaves its volume held, and the next unmount
 # then blocks instead of returning. Counted on every phase so a wedged guest
 # is visible in the probe output rather than only in the final failure.
@@ -1756,14 +1787,53 @@ echo "pass-errors $(klog 'hammer2_sync_slaves: error')"
 # are held 20 s in a create under hook/, and the change is made in the
 # root while the hold lasts, with its sync in the background, since the
 # held inode can keep that sync waiting.
-if [ "$H2_VETO_HOOK" != 0 ]; then
-	[ -e /sys/module/hammer2/parameters/sync_veto_hook ] || {
+# Under HOOKBULK (H2_PRUNE=1 on the default shape) the phase runs with or
+# without a hook. Its files go into hookbulk/ first, and a pass begun after
+# them must read eligible and verify, so the generation it adopts
+# postdates them and the passes after the hook have subtrees to skip. The
+# pass after the hooked one is waited out, both devices are synced, and
+# each device's copy of CL is read by `hammer2 -v show`: the slave must
+# hold the change vh0 and the held writer's w0 as the master does, which
+# is the pass after each hook still copying the key with the skip on.
+if [ "$H2_VETO_HOOK" != 0 ] || [ "$HOOKBULK" != 0 ]; then
+	[ "$H2_VETO_HOOK" = 0 ] || [ -e /sys/module/hammer2/parameters/sync_veto_hook ] || {
 		echo "cluster: COULD-NOT-RUN: no sync_veto_hook knob; the module needs H2_LOCKDEBUG=1" >&2; exit 2; }
 	mkdir /mnt/h2c/hook; sync
+	if [ "$HOOKBULK" != 0 ]; then
+		# The slave's element is joined, so the frontend would write
+		# every file below to it and the media check would read the
+		# frontend's copy. With the frontend kept off the slave, only
+		# the pass writes it, as in the frozen shape.
+		[ -e /sys/module/hammer2/parameters/sync_slave_nofront ] || {
+			echo "cluster: COULD-NOT-RUN: no sync_slave_nofront knob; H2_HOOK_BULK needs H2_LOCKDEBUG=1" >&2; exit 2; }
+		echo 1 > /sys/module/hammer2/parameters/sync_slave_nofront
+		echo "hook-bulk-nofront $(cat /sys/module/hammer2/parameters/sync_slave_nofront)"
+		mkdir /mnt/h2c/hookbulk
+		seq -f '/mnt/h2c/hookbulk/b%g' 1 "$HOOKBULK" | xargs touch
+		sync
+		g=0; bg=none
+		while [ $g -lt 8 ]; do
+			g=$((g + 1)); lg=$(kl | wc -l); eg=$(klog 'syncsnap: end clindex')
+			printf 'tick\n' > /mnt/h2c/hookbulk/tick; sync
+			n=0; until [ "$(klog 'syncsnap: end clindex')" -gt "$eg" ] || [ $n -ge 120 ]; do sleep 1; n=$((n + 1)); done
+			# Only a pass begun after the files counts.
+			bg=$(kl | tail -n +$((lg + 1)) | awk '
+				/syncsnap: begin clindex/ { b = 1; p = "none"; w = "none"; next }
+				!b { next }
+				/syncsnap: prune clindex/ && p == "none" { p = $0; sub(/.*syncsnap: prune clindex [0-9]* /, "", p); sub(/ .*/, "", p) }
+				/syncsnap: (verified|newer|unverified|interrupted|detached) clindex/ && w == "none" { w = $0; sub(/.*syncsnap: /, "", w); sub(/ .*/, "", w) }
+				/syncsnap: end clindex/ { last = p "_" w; b = 0; if (last == "eligible_verified") exit }
+				END { print (last == "" ? "none" : last) }')
+			[ "$bg" = eligible_verified ] && break
+		done
+		echo "hook-bulk-gen $g $bg"
+	fi
 	pr0=$(klog 'syncsnap: prune clindex')
 	echo "h2probe: veto hook begin" > /dev/kmsg
-	echo "$H2_VETO_HOOK" > /sys/module/hammer2/parameters/sync_veto_hook
+	[ "$H2_VETO_HOOK" = 0 ] || echo "$H2_VETO_HOOK" > /sys/module/hammer2/parameters/sync_veto_hook
 	case $H2_VETO_HOOK in
+	0)
+		head -c 5003 /dev/urandom > /mnt/h2c/vh0; sync ;;
 	1|2)
 		touch /mnt/h2c/hook/w0 & wpid=$!
 		n=0; until [ "$(klog 'syncsnap: veto writer .* held')" -ge 1 ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
@@ -1777,8 +1847,14 @@ if [ "$H2_VETO_HOOK" != 0 ]; then
 	pr1=$(klog 'syncsnap: prune clindex')
 	head -c 7001 /dev/urandom > /mnt/h2c/vh1; sync
 	n=0; until [ $(( $(klog 'syncsnap: prune clindex') - pr1 )) -ge 1 ] || [ $n -ge 60 ]; do sleep 1; n=$((n + 1)); done
+	if [ "$HOOKBULK" != 0 ]; then
+		# The pass that printed the prune line after pr1 ends before the
+		# marker, so its ranges line is inside it and its copy on the slave.
+		n=0; until [ "$(kl | awk -v k=$((pr1 + 1)) '/syncsnap: prune clindex/ { if (++p == k) on = 1; next } on && /syncsnap: end clindex/ { e = 1; exit } END { print e + 0 }')" = 1 ] || [ $n -ge 120 ]; do sleep 1; n=$((n + 1)); done
+		echo "hook-bulk-next-end-seconds $n"
+	fi
 	echo "h2probe: veto hook end" > /dev/kmsg
-	echo "veto-hook-left $(cat /sys/module/hammer2/parameters/sync_veto_hook)"
+	echo "veto-hook-left $(cat /sys/module/hammer2/parameters/sync_veto_hook 2>/dev/null)"
 	echo "veto-hook-lines $(klog 'syncsnap: hook ')"
 	# The last prune line before the phase, the hook line, the first
 	# prune line after it and the one after that, how many prune lines
@@ -1813,9 +1889,46 @@ if [ "$H2_VETO_HOOK" != 0 ]; then
 			print "veto-hook-after-release " (after == "" ? "none" : sprintf("%.3f", after))
 		}
 		function t() { s = $0; sub(/^\[ */, "", s); sub(/\].*/, "", s); return s + 0 }'
+	if [ "$HOOKBULK" != 0 ]; then
+		# Range records fed and skipped, and pruning lines, between the
+		# markers: the hooked pass and the one after it.
+		kl | awk '
+			/h2probe: veto hook begin/ { b = 1; next }
+			/h2probe: veto hook end/ { exit }
+			!b { next }
+			/syncsnap: pruning clindex/ { pn++ }
+			/syncsnap: ranges clindex .* snapshot / { n++; for (i = 1; i < NF; i++) { if ($i == "fed") f += $(i + 1); if ($i == "skipped") s += $(i + 1) } }
+			END { print "hook-bulk-ranges " f + 0, s + 0, n + 0; print "hook-bulk-pruning " pn + 0 }'
+		# Each device's copy of CL as its media holds it after a sync:
+		# the bulk's entries (the reading is current only if the slave
+		# holds them), w0's and vh0's inode numbers, vh0's data blocks.
+		sync
+		for d in vdb vdc; do
+			hammer2 -v show /dev/$d 2>/dev/null | awk '
+			/filename "CL"$/ && !on && !past { on = 1; next }
+			on && /^ *} \(inode\.[0-9]*, "CL"\)/ { on = 0; past = 1; next }
+			!on { next }
+			/^ *inode\.[0-9]/ { mode = "inode"; next }
+			/^ *dirent\.[0-9]/ { mode = "dirent"; name = ""; next }
+			/^ *data\.[0-9]/ { mode = "data"; key = $3; next }
+			/^ *(indirect|empty)\.[0-9]/ { mode = ""; next }
+			mode == "dirent" && $1 == "filename" { name = $2 }
+			mode == "dirent" && $1 == "inum" { print "dirent", name, $2 }
+			mode == "inode" && $1 == "inum" { inum = $2 }
+			mode == "data" && /xxh=/ { sub(/.*xxh=/, ""); print "data", inum, key, $1 }' > /tmp/h2hb.$d
+			nb=$(grep -c '^dirent "b[0-9]*" ' /tmp/h2hb.$d)
+			iw=$(awk '$1 == "dirent" && $2 == "\"w0\"" { print $3 }' /tmp/h2hb.$d)
+			iv=$(awk '$1 == "dirent" && $2 == "\"vh0\"" { print $3 }' /tmp/h2hb.$d)
+			dv=$(awk -v i="$iv" '$1 == "data" && $2 == i { printf "%s%s:%s", c, $3, $4; c = "," }' /tmp/h2hb.$d)
+			echo "hook-bulk-media-$d $(wc -l < /tmp/h2hb.$d) $nb ${iw:-none} ${iv:-none} ${dv:-none}"
+		done
+		echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
+	fi
 	# What the phase wrote goes, so the run's counts of the master's
 	# files read as without it.
-	rm -f /mnt/h2c/vh0 /mnt/h2c/vh1 /mnt/h2c/hook/w0; rmdir /mnt/h2c/hook; sync
+	rm -f /mnt/h2c/vh0 /mnt/h2c/vh1 /mnt/h2c/hook/w0; rmdir /mnt/h2c/hook
+	[ "$HOOKBULK" = 0 ] || rm -rf /mnt/h2c/hookbulk
+	sync
 fi
 
 # 4. Interrupt a synchronization pass and resume it. A stop is read at the
@@ -2116,7 +2229,8 @@ sh /tmp/kmsg-stream.sh --started $K
 trap 'kill $KPID 2>/dev/null' EXIT
 w0=$H2WALKS; [ "$w0" = alt ] && w0=1
 { echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# an earlier run's leaks are its own
-insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 sync_prune=$H2PRUNE || { echo "insmod failed"; exit 1; }
+insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 || { echo "insmod failed"; exit 1; }
+if [ "$H2PRUNE" = 1 ]; then echo 1 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"; fi
 kl() { sh /tmp/kmsg-stream.sh --read $K; }	# every read waits for the reader first
 klog() { kl | grep -c "$1"; }
 passes() { echo $(( $(klog "sync_slaves pfs $1") + $(klog 'syncsnap: idle clindex') - $(klog 'syncsnap: idlestamp') )); }
@@ -2176,7 +2290,7 @@ fingerprint() {	# image
 cc -static -O2 -I"$(dirname "$0")/../src/sys/fs/hammer2" -o "$W/h2ioctl" \
     "$(dirname "$0")/../test/hammer2-ioctl-exercise.c" >/dev/null 2>&1 || : > "$W/h2ioctl"
 scp -q "$KO" "$GUEST_SSH:/tmp/hammer2.ko" && scp -q "$W/guest.sh" "$W/tail.sh" "$W/h2ioctl" "$(dirname "$0")/kmsg-stream.sh" "$GUEST_SSH:/tmp/" || { echo "cluster: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
-GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK H2_NOFRONT=$NOFRONT H2PRUNE=$PRUNE FCHANGE=$FCHANGE TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
+GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK HOOKBULK=$HOOKBULK H2_NOFRONT=$NOFRONT H2PRUNE=$PRUNE FCHANGE=$FCHANGE TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
 if [ "${H2_CRASH:-0}" = 1 ]; then
 	# 6. The crash. The guest half runs to its armed line, the guest is
 	# destroyed under it (a power cut, so the session ends with it), both
@@ -2832,6 +2946,30 @@ if [ "$VETO_HOOK" != 0 ]; then
 		check "the guard drops the generation when the source slot is attached again" $r "$hp" ;;
 	esac
 	echo "  raw   veto hook $VETO_HOOK: before $hb; hooked $hp; next $(val veto-hook-next); inside a hold $(val veto-hook-held) capture(s), $(val veto-hook-begun) pass(es) begun, first prune line $(val veto-hook-after-release) s after the release"
+fi
+# sync_prune is an unsafe parameter until the periodic unpruned round
+# exists: setting it taints the kernel, and leaving it unset must not.
+[ "$(val prune-taint)" = "$PRUNE" ]; check "sync_prune taints the kernel when set at load, and only then" $? "H2_PRUNE $PRUNE, $(val prune-taint) taint line(s)"
+# Phase 3b under HOOKBULK: the skip fired in the two passes after the hook
+# (else the reading is void), and the slave's media holds what the
+# master's does of the phase's files. The master's reading is the reader's
+# premise; the slave short of it fails, a reader that is not current
+# included, since that direction is investigated and not passed.
+if [ "$HOOKBULK" != 0 ]; then
+	[ "$(val hook-bulk-nofront)" = 1 ] || cnr="${cnr:+$cnr; }the frontend was not kept off the slave for the phase (sync_slave_nofront $(val hook-bulk-nofront))"
+	set -- $(val hook-bulk-gen)
+	[ "${2:-none}" = eligible_verified ] || cnr="${cnr:+$cnr; }no pass begun after the bulk read eligible and verified (${2:-none} after ${1:-no} tries)"
+	set -- $(val hook-bulk-ranges); hf=${1:-0}; hs=${2:-0}; hn=${3:-0}
+	[ "$hf" -ge 1 ] 2>/dev/null || cnr="${cnr:+$cnr; }the skip did not fire in the passes after the hook: fed ${1:-none}, skipped ${2:-none}, ${3:-no} ranges line(s), $(val hook-bulk-pruning) pruning line(s)"
+	set -- $(val hook-bulk-media-vdb); mb=${2:-0}; mw=${3:-none}; mv=${4:-none}; md=${5:-none}
+	set -- $(val hook-bulk-media-vdc); sb=${2:-0}; sw=${3:-none}; sv=${4:-none}; sd=${5:-none}
+	ww=none; [ "$VETO_HOOK" = 1 ] || [ "$VETO_HOOK" = 2 ] && ww=any
+	if [ "$mb" != "$HOOKBULK" ] || [ "$mv" = none ] || [ "$md" = none ] || { [ "$ww" = any ] && [ "$mw" = none ]; }; then
+		cnr="${cnr:+$cnr; }the master's media does not hold the phase's files: $mb of $HOOKBULK bulk, w0 $mw, vh0 $mv $md"
+	fi
+	[ "$sb" = "$mb" ] && [ "$sw" = "$mw" ] && [ "$sv" = "$mv" ] && [ "$sd" = "$md" ]
+	check "with the skip on, the slave holds the hooked pass's change and the held writer's file as the master does" $? "master: $mb bulk, w0 $mw, vh0 $mv $md; slave: $sb bulk, w0 $sw, vh0 $sv $sd"
+	echo "  raw   hook bulk: tries and generation pass $(val hook-bulk-gen); passes after the hook fed $hf skipped $hs over $hn ranges line(s), $(val hook-bulk-pruning) pruning line(s); next pass ended $(val hook-bulk-next-end-seconds) s after its prune line"
 fi
 m=$(val kept-left-modified); b=$(val interflush-left)
 if [ "$INTERFLUSH" = 2 ]; then

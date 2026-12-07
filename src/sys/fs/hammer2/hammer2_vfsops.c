@@ -207,12 +207,14 @@ module_param_named(sync_walks, hammer2_sync_walks, int, 0644);
 /*
  * XXX Linux: lever 2.  One lets a snapshot pass whose candidate is eligible
  * skip every indirect block of the snapshot whose mirror_tid is below the
- * last verified generation; zero, the default until the kept target is
- * built, is the unpruned pass.  Read once a pass.  See doc/SYNC_DESIGN.md,
- * "Skipping unchanged subtrees".
+ * last verified generation; zero, the default, is the unpruned pass.  Read
+ * once a pass.  Unsafe until the periodic unpruned round exists: a slave key
+ * altered inside a range a pruned pass skips is seen only by an unpruned
+ * pass, which nothing yet schedules, so setting it taints the kernel.  See
+ * doc/SYNC_DESIGN.md, "Skipping unchanged subtrees".
  */
 int hammer2_sync_prune;
-module_param_named(sync_prune, hammer2_sync_prune, int, 0644);
+module_param_named_unsafe(sync_prune, hammer2_sync_prune, int, 0644);
 /*
  * Linux: the HM2 XOP API server's bound on a wait for the peer: the window
  * continuation a request stops at, and the try for hammer2_mntlk a request
