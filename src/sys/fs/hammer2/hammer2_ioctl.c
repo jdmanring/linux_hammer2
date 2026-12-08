@@ -1520,6 +1520,22 @@ hammer2_ioctl_inode_set(hammer2_inode_t *ip, void *data)
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
 
+	/*
+	 * XXX Linux: refuse an algorithm the write path has no arm for.  The
+	 * bytes were stored as given, and a later write took the default arm:
+	 * an unknown check algorithm hpanic()s in hammer2_chain_setcheck(),
+	 * an unknown compression method is printed and the block written
+	 * uncompressed.  The level a compression byte carries is clamped
+	 * where it is used, so only the method is read here.
+	 */
+	if ((ino->flags & HAMMER2IOC_INODE_FLAG_CHECK) &&
+	    HAMMER2_DEC_ALGO(ino->ip_data.meta.check_algo) >
+	    HAMMER2_CHECK_FREEMAP)
+		return (EINVAL);
+	if ((ino->flags & HAMMER2IOC_INODE_FLAG_COMP) &&
+	    HAMMER2_DEC_ALGO(ino->ip_data.meta.comp_algo) > HAMMER2_COMP_ZLIB)
+		return (EINVAL);
+
 	hammer2_trans_init(ip->pmp, 0);
 	hammer2_inode_lock(ip, 0);
 
