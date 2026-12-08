@@ -86,11 +86,19 @@ typedef struct hammer2_deferred_list {
 	/*
 	 * XXX Linux: the keys this pass kept because the slave's copy was
 	 * newer than the snapshot's, the frontend having written the slave
-	 * element after the snapshot was taken.  A pass that kept one cannot
-	 * verify against this snapshot and need not try again: the next
-	 * snapshot holds what the slave holds.  Reset per pass.
+	 * element after the snapshot was taken.  No later round of this
+	 * pass replaces them, so the rounds stop.  Reset per pass.
 	 */
 	int			kept;
+	/*
+	 * XXX Linux: of those, the slave keys the snapshot lacks, kept by the
+	 * cut rule.  Only these stop a verdict of verified: a key the cut
+	 * keeps is absent from the snapshot, while a key kept as newer is
+	 * present in both, and its tid can be the slave's flush raising an
+	 * inode to its newest child over a master inode that lags its own
+	 * children on media, which no later snapshot changes.  Reset per pass.
+	 */
+	int			kept_cut;
 	/*
 	 * XXX Linux: the entries this pass has scanned, kept until the
 	 * pass-end flush with their slave inode chains referenced.  A
@@ -815,6 +823,7 @@ hammer2_sync_pass(hammer2_thread_t *thr, hammer2_pfs_t *snap_pmp,
 	list->failed = 0;	/* XXX Linux */
 	list->acted = 0;	/* XXX Linux */
 	list->kept = 0;		/* XXX Linux */
+	list->kept_cut = 0;	/* XXX Linux */
 	list->range_skips = 0;	/* XXX Linux */
 	ranges0 = READ_ONCE(hammer2_prune_ranges);
 	/*
@@ -1642,13 +1651,15 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	list->narrow = 0;
 	list->prune_tid = 0;	/* XXX Linux: lever 2, this pass's alone */
 	/*
-	 * XXX Linux: and kept nothing.  A kept key is one the slave holds and
-	 * the snapshot does not, so a round that kept one and acted on
-	 * nothing else is the verdict newer below, not a slave equal to the
-	 * snapshot (doc/SYNC_DESIGN.md, "Verify is the pass re-run").
+	 * XXX Linux: and kept no key the snapshot lacks.  Such a key is one the
+	 * slave holds and the snapshot does not, so a round that kept one and
+	 * acted on nothing else is the verdict newer below, not a slave equal
+	 * to the snapshot.  A key kept as newer does not stop it; see
+	 * hammer2_deferred_list.kept_cut (doc/SYNC_DESIGN.md, "Verify is the
+	 * pass re-run").
 	 */
 	verified = (error == 0 && list->acted == 0 && list->failed == 0 &&
-	    list->kept == 0);
+	    list->kept_cut == 0);
 	/*
 	 * XXX Linux: 1b.  A narrowed verification stands only if no slot was
 	 * detached since the pass began: a detach opens the read-write gates,
@@ -2663,6 +2674,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 				 */
 				atomic_add_int(&h2dbg_newer_kept, 1);
 				++list->kept;	/* XXX Linux */
+				++list->kept_cut;	/* XXX Linux */
 				if (snap && (hammer2_debug & 0x8000)) /* XXX Linux */
 					kprintf("syncsnap: kept absent %016llx/%d "
 					    "tid %016llx cut %016llx focus %016llx\n",
