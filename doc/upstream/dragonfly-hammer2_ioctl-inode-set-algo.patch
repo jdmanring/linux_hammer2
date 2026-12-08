@@ -1,0 +1,25 @@
+--- a/sys/vfs/hammer2/hammer2_ioctl.c
++++ b/sys/vfs/hammer2/hammer2_ioctl.c
+@@ -990,6 +990,22 @@
+ {
+ 	hammer2_ioc_inode_t *ino = data;
+ 
++	/*
++	 * Refuse an algorithm the write path has no arm for.  Stored as
++	 * given, an unknown check algorithm leaves every block written
++	 * under it without a check, reported at each write and each read,
++	 * where the reads pass; and an unknown compression method is
++	 * reported and the block written uncompressed.  The level a
++	 * compression byte carries is clamped where it is used.
++	 */
++	if ((ino->flags & HAMMER2IOC_INODE_FLAG_CHECK) &&
++	    HAMMER2_DEC_ALGO(ino->ip_data.meta.check_algo) >
++	    HAMMER2_CHECK_FREEMAP)
++		return (EINVAL);
++	if ((ino->flags & HAMMER2IOC_INODE_FLAG_COMP) &&
++	    HAMMER2_DEC_ALGO(ino->ip_data.meta.comp_algo) > HAMMER2_COMP_ZLIB)
++		return (EINVAL);
++
+ 	hammer2_trans_init(ip->pmp, 0);
+ 	hammer2_inode_lock(ip, 0);
+ 
