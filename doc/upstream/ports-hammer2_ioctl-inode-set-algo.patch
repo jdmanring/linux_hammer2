@@ -1,0 +1,25 @@
+--- a/src/sys/fs/hammer2/hammer2_ioctl.c
++++ b/src/sys/fs/hammer2/hammer2_ioctl.c
+@@ -598,6 +598,22 @@
+ 	if (hammer2_is_rdonly(ip->pmp->mp))
+ 		return (EROFS);
+ 
++	/*
++	 * Refuse an algorithm the write path has no arm for.  Stored as
++	 * given, an unknown check algorithm reaches the panic in
++	 * hammer2_chain_setcheck() at the next write, and an unknown
++	 * compression method is reported and the block written
++	 * uncompressed.  The level a compression byte carries is clamped
++	 * where it is used.
++	 */
++	if ((ino->flags & HAMMER2IOC_INODE_FLAG_CHECK) &&
++	    HAMMER2_DEC_ALGO(ino->ip_data.meta.check_algo) >
++	    HAMMER2_CHECK_FREEMAP)
++		return (EINVAL);
++	if ((ino->flags & HAMMER2IOC_INODE_FLAG_COMP) &&
++	    HAMMER2_DEC_ALGO(ino->ip_data.meta.comp_algo) > HAMMER2_COMP_ZLIB)
++		return (EINVAL);
++
+ 	hammer2_trans_init(ip->pmp, 0);
+ 	hammer2_inode_lock(ip, 0);
+ 
