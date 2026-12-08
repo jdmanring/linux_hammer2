@@ -84,10 +84,10 @@ typedef struct hammer2_deferred_list {
 	 */
 	int			acted;
 	/*
-	 * XXX Linux: the keys this pass kept because the slave's copy was
-	 * newer than the snapshot's, the frontend having written the slave
-	 * element after the snapshot was taken.  No later round of this
-	 * pass replaces them, so the rounds stop.  Reset per pass.
+	 * XXX Linux: the keys this pass kept: a slave key the source lacks,
+	 * kept by the cut rule (kept_cut, below), or on a snapshot pass a
+	 * slave chain or inode newer than the snapshot's.  No later round
+	 * of this pass replaces them, so the rounds stop.  Reset per pass.
 	 */
 	int			kept;
 	/*
@@ -1737,9 +1737,9 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		    idx, round, list->acted);
 	} else if (error == 0 && list->kept) {
 		/*
-		 * The slave holds a key the snapshot lacks; nothing failed.
-		 * Not a pass that ran out of rounds, and read apart from one.
-		 * The target stands, and no unmount deletes it.
+		 * Unverified, the rounds ended on a kept key: one the cut kept,
+		 * or one kept as newer in a round that acted or failed.  Read
+		 * apart from one out of rounds; no unmount deletes the target.
 		 */
 		thr->tgt_left = 0;
 		if (hammer2_debug & 0x8000)
@@ -2306,15 +2306,15 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			}
 			/*
 			 * XXX Linux: on a snapshot pass an inode the frontend
-			 * wrote after the snapshot was taken is ahead of it.  A
-			 * scan would keep each newer key and put back each one
-			 * the frontend deleted, since the insert arm has nothing
-			 * to compare a missing key against; the inode is left to
-			 * the next snapshot, which holds what the slave holds,
-			 * and counted as kept so the pass reads `newer`.  The
-			 * same rule the kept-newer arms apply to a key, one
-			 * level up.  The root is not tested: its snapshot tid is
-			 * a fresh one on another counter.
+			 * wrote after the snapshot was taken is ahead of it, as
+			 * is one the slave's flush raised over a master inode
+			 * lagging its children.  A scan would keep each newer
+			 * key and put back each one the frontend deleted, the
+			 * insert arm having nothing to compare a missing key
+			 * against; the inode is skipped and counted as kept,
+			 * which ends the rounds and not the verdict (kept_cut).
+			 * The root is not tested: its snapshot tid is a fresh
+			 * one on another counter.
 			 */
 			if (snap && !isroot && chain && slave_tid > sync_tid) {
 				want_update = 0;
@@ -2758,12 +2758,12 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			/*
 			 * XXX Linux: the slave's chain is newer than the
 			 * snapshot's: the frontend wrote it after the snapshot
-			 * was taken, or while its flush ran, and the next
-			 * snapshot will hold the same.  Replacing it would put
-			 * the older copy back for a pass, measured 2026-10-18 as
-			 * 98 replacements for 5 rewritten files.  Kept, both
-			 * cursors advance, and EINPROGRESS puts the inode on
-			 * the rescan set as the kept-absent arm above does.
+			 * was taken or while its flush ran, or the slave's
+			 * flush raised it over a master chain lagging its
+			 * children.  Replacing it would put the older copy
+			 * back for a pass (98 replacements for 5 rewritten
+			 * files, 2026-10-18).  Kept, both cursors advance,
+			 * and EINPROGRESS puts the inode on the rescan set.
 			 */
 			atomic_add_int(&h2dbg_newer_kept, 1);
 			++list->kept;	/* XXX Linux */

@@ -486,10 +486,10 @@ above the pass driver and in the ledger of `doc/README.status.md`.
 level.** A pass that acted is run again with the root pushed onto the
 thread's rescan set, so the tid gate cannot pass it, until a round acts
 on nothing or three have run; a pass whose last round acted on nothing
-and failed nothing is verified. A round that keeps a key as newer than
-the snapshot ends the rounds with the verdict `newer`: the frontend
-wrote the slave element after the snapshot was taken, and the next
-snapshot holds what the slave holds. A re-run that compared every inode
+and failed nothing is verified, unless it kept a slave key the snapshot
+lacks, which ends it `newer`. A round that keeps any key ends the
+rounds, since no later round against that snapshot replaces it; a key
+kept as newer alone does not stop the verdict (see below). A re-run that compared every inode
 would have deferred and re-stamped the whole slave tree per round; the
 root-level compare by tid is what the rescan set already makes sound.
 
