@@ -59,6 +59,9 @@ virsh start $GUEST >/dev/null 2>&1
 i=0; until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 5; i=$((i+1)); [ $i -ge 60 ] && { echo "COULD-NOT-RUN: no ssh"; down; exit 2; }; done
 kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
 [ "$kr" = "$vm" ] || { echo "COULD-NOT-RUN: the module is for $vm, $GUEST runs $kr"; down; exit 2; }
+# One lockdep report turns lockdep off until the next boot.
+dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
+[ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; down; exit 2; }
 virsh attach-disk $GUEST "$IA" vdb --targetbus virtio >/dev/null 2>&1 ||
     { echo "COULD-NOT-RUN: attach"; down; exit 2; }
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$X" "$GUEST_SSH:/tmp/h2ioctl" ||
@@ -82,8 +85,8 @@ umount /mnt/h2a; echo "umount $?"
 mount -t hammer2 /dev/vdb@ROOT /mnt/h2a && sha256sum -c /tmp/h2sums >/dev/null 2>&1; echo "sums after remount $?"
 umount /mnt/h2a 2>/dev/null
 rmmod hammer2; echo "rmmod $?"
+test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "lines: unknown-comp $(dmesg | grep -c 'unknown compression method') bad-check $(dmesg | grep -c 'bad check type')"
-dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
 REMOTE
 down
