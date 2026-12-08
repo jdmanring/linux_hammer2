@@ -631,6 +631,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 {
 	hammer2_pfs_t *pmp = NULL;
 	hammer2_inode_t *iroot;
+	hammer2_blockref_t *bset;	/* Linux */
 	int i, j, fresh;
 
 	/*
@@ -767,9 +768,9 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		 * table carry the newest, so all five are read.
 		 */
 		hammer2_pfs_raise_tid(pmp, chain->bref.modify_tid);
+		bset = chain->data->ipdata.u.blockset.blockref;
 		for (i = 0; i < HAMMER2_SET_COUNT; ++i)
-			hammer2_pfs_raise_tid(pmp, chain->data->ipdata.u.
-			    blockset.blockref[i].modify_tid);
+			hammer2_pfs_raise_tid(pmp, bset[i].modify_tid);
 
 		/*
 		 * If the PFS is already mounted we must account
