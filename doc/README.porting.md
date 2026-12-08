@@ -1725,11 +1725,15 @@ lock refused is deleted by the next pass or the unmount.
 with the root pushed onto the thread's rescan set, so the tid gate
 cannot pass it, until a round acts on nothing or three have run; the
 pass is verified when its last round acted on nothing and failed
-nothing. A round that kept a key as newer than the snapshot ends the
-rounds with the verdict `newer`: a frontend write on the mounted cluster
-lands on both elements at once, so a pass whose snapshot predates one
-finds the slave ahead of it, and the next snapshot holds what the slave
-holds. A kept key is not a failed copy: nothing is retried for it, its
+nothing and kept no key the snapshot lacks. A round that kept a key as
+newer than the snapshot ends the rounds: a frontend write on the mounted
+cluster lands on both elements at once, so a pass whose snapshot
+predates one finds the slave ahead of it, and the next snapshot holds
+what the slave holds. Such a key does not stop the verdict, since a
+slave inode also reads newer when its own flush raised it to its newest
+child over a master inode that lags its children on media, which no
+later snapshot changes; a key the cut rule kept, absent from the
+snapshot, ends the pass `newer`. A kept key is not a failed copy: nothing is retried for it, its
 inode goes on the rescan set for the next pass, and no stamp is withheld,
 where a refused copy withholds every stamp of the rest of the pass and
 ends it after one deferral drain. Treating the two alike was measured on
