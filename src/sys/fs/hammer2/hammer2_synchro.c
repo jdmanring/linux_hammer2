@@ -847,11 +847,11 @@ hammer2_sync_pass(hammer2_thread_t *thr, hammer2_pfs_t *snap_pmp,
 	 * XXX Linux: 1a of doc/SYNC_DESIGN.md.  On a snapshot pass the root
 	 * rescan after the drain is replaced: a root scan that reached the end
 	 * of both key spaces is followed by the root's stamp alone, and one
-	 * the deferral cap stopped is resumed from the lowest key neither
-	 * cursor compared.  The live pass, whose master moves between the
-	 * calls, and a pass comparing every inode keep the carried rescan.
+	 * the deferral cap stopped, rescan_now or not, is resumed from the
+	 * lowest key neither cursor compared.  The live pass, whose master
+	 * moves between the calls, keeps the carried rescan.
 	 */
-	walks = (snap_pmp != NULL && list->walks && !thr->rescan_now);
+	walks = (snap_pmp != NULL && list->walks);
 	/*
 	 * XXX Linux: 1b, see hammer2_deferred_list.narrow.  A narrowed round
 	 * runs the root's scan once per key the round before it acted on,
