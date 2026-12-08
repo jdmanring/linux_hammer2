@@ -603,8 +603,8 @@ since a scan that deferred returns `EAGAIN` (`:3109-3110`) and the
 stamp is taken only by a scan that did not (`:3120`). On a snapshot
 pass whose root scan ended at the end of both key spaces (`exit` 1;
 `exit` 2 is the source scan's error, `:2475-2478`), with nothing failed
-and `rescan_now` clear, the second job is the only one: every root key
-the scan found unequal was replaced, inserted, destroyed or deferred,
+and `rescan_now` set or not, the second job is the only one: every root
+key the scan found unequal was replaced, inserted, destroyed or deferred,
 and every deferred inode was scanned and stamped by its own call, or
 left unstamped as newer than the snapshot (`:2319-2325`, `:2340`),
 before the drain removed it. A key the scan found equal is either still
@@ -635,9 +635,11 @@ Resuming is scoped to snapshot passes: on the live pass, and with
 `sync_snapshot` 0, the master moves between the segments, and a resumed
 segment would stamp the root with a tid newer than the one the first
 segment compared against, so the live pass keeps the carried rescan.
-With `rescan_now` set the carried rescan never ended (the second defect
-above, fixed at 1.0.65 by a watermark of the root keys it deferred), and
-1a is not taken then either, since that pass compares every inode. Expected: two walks a one-file
+With `rescan_now` set a segment defers each root inode it reaches
+(`:2819-2823`); the carried rescan reached the same set from key 0 past a
+watermark of the keys it deferred (1.0.65), walking every key below each
+cap again, and kept that pass until the record's "A restarted pass
+resumes its capped root scan". Expected: two walks a one-file
 pass where the carried pass takes three.
 
 **1b, the second verify round.** Before each round the snapshot root is
