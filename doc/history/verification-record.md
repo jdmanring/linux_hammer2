@@ -31948,3 +31948,91 @@ a verified pass, which the batch's 1 after 0 s refutes. Round 3 (`slot:opus`, th
   indirect block or inode the same way. Both were so at `ee0bdff9`.
   Read from the code, not driven. Trigger: the lease's replica pass,
   which has no live pass behind it (the lease note's section 11).
+
+## The inode-set ioctl stored an algorithm the write path has no arm for, 2026-12-08
+
+`HAMMER2IOC_INODE_SET` copied the caller's check and compression bytes
+into the inode as given, and the next write switched on them. A check
+algorithm past `HAMMER2_CHECK_FREEMAP` took the `default:` of
+`hammer2_chain_setcheck()`, which is `hpanic()`: in this port that marks
+the module's devices in error, so every mount on the machine stops
+writing (`hammer2_os.h`, the comment above the macro). A compression
+method past `HAMMER2_COMP_ZLIB` took the `default:` of the write's
+compression switch, which prints `unknown compression method` and
+writes the block uncompressed. The ioctl needs `CAP_SYS_ADMIN`, so a
+root-only defect; `hammer2 setcheck` and `setcomp` accept only known
+names, so the bytes arrive through the ioctl alone. Plan step 9 carried
+it as the one ioctl outside 6a's seven.
+
+`d8cd3181` refuses either with `EINVAL` before the transaction opens
+(an `XXX`, 888). The level a compression byte carries is not read,
+since the write path clamps it. `a7647911` adds `-a <file> check|comp
+<value>` to `test/hammer2-ioctl-exercise.c` and
+`script/inode-set-algo.sh`, which sets zlib at level 9 and SHA192 on
+two files, then method 9 and algorithm 9 on two more, each before
+256 KiB is written, the one that can put the module in error last. Its
+checks are the refusal's, so the module `a7647911` builds is the
+control. `deb472a5` reads `debug_locks` and the ring's start marker
+before the script counts anything, after the inventory gate refused the
+first form.
+
+DragonFly's head and Kusumi's three ports store both bytes as given;
+the consequence differs, and `doc/upstream/README-provenance.md` reads
+each tree at its head: the ports' check arm panics, DragonFly's prints
+and its read passes, so a block written under such a byte there carries
+no check. `b8f3078f` stages the refusal for both.
+
+### Readings
+
+`guest.sh b8f3078f` (`p8-notes/inodeset/`, expectations in its header,
+`guest.log`), modules `ko-ctl-a7647911-{debug,kasan}.ko` (sha256
+`6ff243ca632b58a9...`, `b68f878dc5130713...`), `ko-fix-d8cd3181-debug.ko`
+(`9712f35d94270d8d...`) and `ko-fix-df7b8cb5-kasan.ko`
+(`c1ef76ea9a42263f...`), `src/` identical at the three fix commits:
+
+| arm | exit | reading |
+|---|---|---|
+| control, debug | 1, 4 of 11 | both sets 0; 4 `unknown compression method` lines and 4 `bad check type`; the write after check-bad and the volume's sync both 1; one warning, the device-in-error `WARN_ONCE` |
+| fix, debug | 0, 11 and the log check | both sets -22; no line; every write synced; sums equal after the remount; no warning, BUG, KASAN or lockdep line |
+| control, KASAN | 1, 4 of 11 | as on debug |
+| fix, KASAN | 0, 11 and the log check | as on debug, no KASAN line |
+
+The control's four failures are the refusal's four checks and no
+other; the three files written before check-bad read back equal after
+its remount. Built from
+the tip, `test-fixtures.sh` read 11 images with 0 failures and
+`test-enospc.sh` filled 2 GiB with 0 failures on both builds. QEMU cores
+0 before and after; the guest ends on `h2debug-7.3tls` and off.
+
+`host-instruments-b8f3078f.out`: W=1 0 warnings on the four trees with
+`HAMMER2_LOCKDEBUG`, with and without `HAMMER2_INVARIANTS`; the analyzer's 16 candidates and smatch's
+59 the same rows as at `2ba82d34`; the compile database 24 entries.
+
+### Review
+
+Round 1 (`role:reviewer`, over `02aa491a..b8f3078f`, brief
+`review-round1-brief.md`) returned SIGN-OFF. It enumerated every switch
+on the two bytes (`hammer2_strategy.c`, `hammer2_chain.c`,
+`hammer2_remote.c`, `hammer2_vnops.c`) and found no admitted value
+without a write or read arm and no refused value with one; it read the
+refusal as placed before the transaction and per flag, and the control's
+failures as the refusal's. It did not fetch the upstream heads the
+staging names. Its one observation, read at its line and kept below:
+`hammer2_remote_feed_ok()` has no arm for `HAMMER2_CHECK_FREEMAP`.
+
+### Left open
+
+- A volume DragonFly wrote under such a byte is not refused here. Its
+  ioctl stores the byte in the inode and its write arm prints and
+  continues, so both reach the media: a write here to such an inode
+  takes `hammer2_chain_setcheck()`'s `default:`, and a read of such a
+  block `hammer2_chain_testcheck()`'s, both `hpanic()`. No fixture
+  carries either.
+- `hammer2_remote_feed_ok()` refuses a block whose check is
+  `HAMMER2_CHECK_FREEMAP` (`hammer2_remote.c`, the switch at its head),
+  though its comment admits any method `hammer2_chain_testcheck()` knows
+  and that function has the arm. The refusal here admits it, as the
+  format and the local paths do, so a file set to it writes blocks a
+  peer's feed refuses. Not driven; the trigger is the next change to
+  that function or a cluster arm that sets a file's check.
+- The patches under `doc/upstream/` have not been compiled on a BSD.
