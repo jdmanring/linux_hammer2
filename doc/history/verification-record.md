@@ -31720,3 +31720,231 @@ in "The teardown scrap counted whole": the stops came before the pass
 reached the set, so `mark-old=0` read no copy, not a lost one, and
 `84ba99a` and `9619c28` make that reading could-not-run. The plan named
 the lines of the 2026-11-09 entry that this one corrects.
+
+## A restarted slave kept a key under an inode that read as its master's, 2026-12-07
+
+Stage 3.2.1 of the plan, C2 in the archive, asked that the pass's insert
+and destroy arms carry the source's tid, read by a tid fingerprint of
+replica against source. Read at `be419379` (`p8-notes/c2/design.md`), the
+leaf arms already carry it, an inode takes its source's tid only after a
+clean scan of its subtree, which is upstream's rule, and a destroy has no
+source chain whose tid it could carry. Stamping an inode at insert or a
+parent at destroy is the early stamp upstream's 0 prevents, so the
+archive's form is not built (the lease note's section 16, row 1).
+
+What the reading found instead is reachable on stage 2's pass. The flush
+raises a parent to its newest child's tid (`hammer2_flush.c:901-903`,
+`:956-957`), so a scan that kept a slave key under an inode, and copied
+a newer child beside it, leaves the inode reading equal to the master's
+over a key the master lacks. The thread's rescan set
+(`hammer2.h:1194-1199`) makes its next pass look again, and lives in
+memory: a module reload or a teardown of the PFS loses it, and every
+pass after that reads the two inodes equal and skips the subtree.
+`script/sync-restart-rescan.sh` (`e9ea3f17`) drives it on one guest: a
+master `CL` and a slave `CL` on two volumes, a file of four 64 KiB
+blocks, a verified pass; with the slave unmounted, the file's second
+block is punched and its fourth rewritten on the master; the module is
+loaded for one pass, which keeps the punched block (its cut is 0 after a
+thread start), and unloaded; then loaded again. On `be419379` the second
+load's pass read the file's inode equal at `0x192` on both volumes,
+verified in one round and left key `0x10000` on the slave
+(`final-restart-base-debug-f047fb64.out`).
+
+Three changes, each a reading of its own:
+
+- `44d2e47c`: a target snapshot found kept at a pass's start
+  (`hammer2_synchro.c:1543-1544`) marks a slave holding the writes of a
+  pass that did not verify, so that pass starts as rescan-all and
+  compares every inode once. No new state and no format change.
+- `6c714862`: the verdict read the rounds' acted and failed counts and
+  not the kept one, so a round that kept a key and acted on nothing else
+  printed verified, deleted the target and gave the idle test the
+  snapshot's root. `verified` required `list->kept == 0`, and such a
+  pass ended newer, as `doc/SYNC_DESIGN.md` already said it did;
+  `a2b54a71`, below, narrows the count to the keys the snapshot lacks
+  (`:1661-1662`).
+- `ffdeca06`: the PFS's transaction id was seeded only by a mount of
+  that PFS. A synchronization thread runs on a cluster the device's
+  mount allocated and nobody mounted, and its snapshot pass takes its
+  cut from that id, so after a reload the cut stayed at 0, below every
+  key, and the slave key was kept on every pass. Each element attached
+  in `hammer2_pfsalloc()` now raises the id past its root's `modify_tid`
+  and past each entry of the root's block table
+  (`hammer2_vfsops.c:770-773`), by compare-and-swap, since
+  `hammer2_trans_sub()` takes the id without a lock, and the mount's
+  seed is the same raise (`:2283-2284`). The root's own tid is not
+  enough: on media it lags the tids below it, a root at `0x4` over an
+  indirect block at `0x192` in this run's images
+  (`show-restart-rescan-{a,b}-base-arm.txt`) and a PFS root at
+  `0x14cc9` over indirect blocks at `0x7eed8`, `0x7b23d` and `0x7abf5`
+  on an image DragonFly 6.4 wrote (`root-tid-media.out`).
+
+The order of the three came from the trials (`trial1.sh`, `trial2.sh`,
+expectations in their headers). With the rescan alone (`ko-fix1only`)
+the restarted pass compared every inode, kept the block at cut 0 and
+verified with it in place. With both verdict changes and no seed
+(`ko-fix2`) 44 passes in the phase's wait ended newer and none verified:
+the first cut was 0 and each later one rose by five, the thread's own
+transactions, so every cut stayed below the key's tid `0x109`, and the
+key was kept on each. In this phase the cut would have passed the key
+about a dozen passes later, so `ffdeca06`'s "the slave never verifies"
+overstates it here; on a volume whose tids run to millions it holds in
+practice. The seed answers it. With all three
+(`ko-fix3`, `42191e3f40811bf5`) phase 4 reads one rescan-all, a first
+pass that keeps the key at cut 0 and ends newer, a pass 5 s later whose
+first round acts on one key and whose second acts on none, verified,
+and no key `0x10000` on the slave. `55f34974` corrects the newer arm's
+comment and leaves the module byte-identical.
+
+The verdict change moves `cluster-sync.sh`. In trial 2 its default run
+failed the marked-set check alone: the write's last pass now ended
+newer rather than verified, the backlog's first pass ran rescan-all, and
+the stop came before the pass reached the set, so the slave's media held
+neither the deleted nor the written files. `a1e1ceb2` has the backlog
+phase wait up to 120 s for the newest verdict to read verified, prints
+the wait, and makes the marked-set check could-not-run when none
+arrives, with two selftest cases a mutant fails. Under `H2_CRASH=1` the
+restarted thread's first pass finds the target the cut left and, by
+`44d2e47c`, compares every inode; `doc/SYNC_DESIGN.md` takes 1a only
+with `rescan_now` clear, so that pass keeps the carried root rescan, and
+the check that a snapshot pass replaces its root rescan failed on the
+shape: 0 stamps alone, 0 resumed segments, and 43 root scans from key 0
+in the one capped pass (`fixtures/cluster-run-20261207-141955.klog`).
+`89ab4dc7` checks instead that the restarted pass is asked to compare
+every inode and reads 1a there; the default shape still judges 1a.
+
+That failure was one of a class: the first batch ran the default shapes
+alone, and C2 moves what the others read. A second batch at `de0041ee`
+(`class.sh`, `class.log`) ran the crash shape with its control, the
+lever-2 shapes and the narrowed rounds locally, and `cluster-wire.sh`'s
+three N8c arms. The local arms passed. The wire arms failed, four runs of
+four on both builds, every one on a slave that never verified: in the
+prune arm on the debug build 23 passes ended newer, each having kept
+directory inode `0x535` as newer than its snapshot
+(`fixtures/wire-run-20261207-210122-b.klog`). The two volumes after the
+KASAN prune arm (`wire-dir-tids/`, `hammer2 -v show`) hold the same 5000
+entries under that directory on both, every leaf at the same tid; the
+master's inode reads `0x5d07` over an indirect block and an entry at
+`0x5d0f`, and the slave's reads `0x5d0f`. The slave's own flush raised
+its copy of the inode to its newest child (`hammer2_flush.c:956-957`),
+and the master's inode lags its children on media as its PFS root does,
+so the kept-as-newer arm (`hammer2_synchro.c:2756-2757`), written for a
+frontend write the next snapshot holds, kept a key no snapshot changes.
+At `ee0bdff9` the same shape kept that inode once, verified, and the
+idle stamp's live pass replaced it. `a2b54a71` counts only the cut
+rule's keeps, a key the snapshot lacks, toward the verdict; a key kept
+as newer still ends the rounds, and no longer stops a pass verifying.
+The restarted slave's block is kept by the cut rule, so the C2 readings
+stand. Four comments in `hammer2_synchro.c` and one passage of
+`doc/SYNC_DESIGN.md` still read the rule before the narrowing, among
+them that the inode-level keep makes a pass read `newer` and that the
+frontend is the only writer of a newer slave chain; `73dba756` rewrites
+them line for line, and the module builds byte-identical at
+`2ba82d34` and at it on the debug and KASAN trees, plain and with
+`HAMMER2_LOCKDEBUG` (`comment-identical.out`).
+
+The style gate had failed since `ffdeca06`, which split one dereference
+over two lines, and was not read at that commit; it was found when the
+narrowing ran it, and `8c93a126` reads the block table through a local.
+
+### Readings
+
+`final.sh f047fb64` (`p8-notes/c2/`, expectations in its header,
+`final.log`), 2026-12-07, `src/` as at `55f34974`, on `h2debug-7.3tls`
+on both guests:
+
+| arm | exit | reading |
+|---|---|---|
+| `sync-restart-rescan.sh`, the tip (`42191e3f40811bf5`) | 0, 9 checks | phase 3 the file's inode `0x193` on both volumes, key `0x10000` on the slave; phase 4 the target kept, one rescan-all, 2 verdicts, 1 newer then 1 verified, the key gone; the log clean |
+| the same, `be419379` (`aa15946c59808b23`) | 1, 3 of 9 | phase 4 verified in one round with 0 rescan-all and the key on the slave: "compared every inode once", "ended newer", "the punched block is gone" failing, as expected |
+| the same, both verdict changes and no seed (`011c57d2c611c0ce`) | 1, 2 of 9 | 43 verdicts, 43 newer, 0 verified, one rescan-all, cuts from 0 to `0xd0` against the key's `0x109`, the key on the slave: "a pass verified" and "the punched block is gone" failing, as expected |
+| `cluster-sync.sh` | 0, 65 checks | the backlog began after a verified pass, 1 after 0 s; 1a 5 stamps alone and 12 resumed segments |
+| `cluster-sync.sh H2_CRASH=1` | 1, 1 of 54 | the 1a check alone, read above; the restarted pass's target kept and its rescan-all line printed |
+| `cluster-quorum.sh` | 0, 24 checks | two `MASTER` elements, each attach raising the one PFS's id |
+| `cluster-wire.sh H2_WIRE_PASS=1` | 0, 44 checks | a remote element attached through the registration's `hammer2_pfsalloc()` |
+| `xfstests.sh`, the quick group in two halves | 0 each | 61 of 316 and 61 of 315 executed, none failed |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 each | 2G filled, 0 failures |
+
+On `h2kasan-7.3tls` on both guests: `sync-restart-rescan.sh` on the tip's
+KASAN module (`cba5fbefbd623dfb`) exit 0 at 9 checks with the log clean,
+and on `be419379`'s (`3bca9166e7c20cdc`) exit 1 on the same three checks
+as on debug; `cluster-sync.sh` exit 0 at 65, no KASAN or UBSAN report;
+`cluster-wire.sh H2_WIRE_PASS=1` exit 0 at 44; `test-fixtures.sh` and
+`test-enospc.sh` exit 0. No run of the batch left a core.
+
+`class.sh de0041ee` (`class.log`), 2026-12-08, `src/` as at `55f34974`,
+on `h2debug-7.3tls` but the last two rows:
+
+| arm | exit | reading |
+|---|---|---|
+| `cluster-sync.sh H2_CRASH=1` | 0, 54 checks | the restarted pass's rescan-all line 1; 1a 0 alone, 0 resumed |
+| the same, `be419379` | 1, 1 of 54 | the new check alone: 0 rescan-all lines; 1a 1 alone, 20 resumed, as expected |
+| the same, `H2_PRUNE=1` | 0, 54 checks | rescan-all 1; 1 prune line, 0 eligible, since the one capped pass follows a restart |
+| `cluster-sync.sh H2_PRUNE=1` | 0, 65 checks | 13 prune lines, 3 eligible, 3 pruning; 1a 5 alone, 11 resumed |
+| frozen shape, plain, one change, a delete | 0 each, 59, 65, 65 checks | every check |
+| the narrowed rounds (`H2_SYNC_NARROW=1`, four changes) | 0, 61 checks | 2 narrowed scans, 2 stamps alone |
+| `cluster-wire.sh H2_WIRE_PRUNE=1`, `=1 H2_WIRE_RETYPE=2`, `=veto` | 1 each, 7 of 49, 9 of 50, 6 of 49 | B verified 0 passes; the failures are the checks that need a verified pass, or a pruned one, which needs a verified pass before it, read above |
+| `h2kasan-7.3tls`: frozen shape, one change, pruned | 0, 64 checks | every check |
+| `h2kasan-7.3tls`: `cluster-wire.sh H2_WIRE_PRUNE=1` | 1, 7 of 49 | as on debug, 25 passes kept the inode as newer |
+
+`final2.sh 2ba82d34` (`final2.log`), 2026-12-08, `src/` as at
+`2ba82d34`, expectations in its header, on `h2debug-7.3tls`:
+
+| arm | exit | reading |
+|---|---|---|
+| `sync-restart-rescan.sh` (`5be75e0c6f6367c5`) | 0, 9 checks | phase 3 the file's inode `0x193` on both volumes, key `0x10000` on the slave kept absent at cut 0; phase 4 the target kept, one rescan-all, a pass kept the key and ended newer, a pass 5 s later acted on 1 key and verified in 2 rounds, the key gone |
+| `cluster-sync.sh`, `H2_CRASH=1`, the same with `H2_PRUNE=1`, `H2_PRUNE=1` | 0 each, 65, 54, 54, 65 checks | as at `de0041ee`: the backlog after a verified pass, 1 after 0 s; the restarted pass's rescan-all line 1 and 1a 0 alone in both crash arms; 13 prune lines, 3 eligible, 3 pruning |
+| `cluster-quorum.sh`, `cluster-wire.sh H2_WIRE_PASS=1` | 0 each, 24, 44 checks | every check |
+| frozen shape plain, one change, a delete; the narrowed rounds | 0 each, 59, 65, 65, 61 checks | each change eligible and pruning; 2 narrowed scans and 2 stamps alone, change for change as at `de0041ee` |
+| `cluster-wire.sh H2_WIRE_PRUNE=1`, `=1 H2_WIRE_RETYPE=2`, `=veto` | 0 each, 49, 50, 49 checks | as at `ee0bdff9`: B's idle stamp 6 s, round 1 acted 17, 42 range records fed and 42 skipped; the retyped record ending its scanall `ENOTCONN`, 1 pass unverified and the pass after it pruning below the first pass's generation; the hook taken, remote veto 1. In each B log one `kept newer` line for directory `0x535`, slave tid over source tid (`0x51e0` over `0x51d7` in the prune arm's), 2 verified passes and no `newer` verdict (`fixtures/wire-run-20261207-225234-b.klog`, `-225608-b`, `-230008-b`) |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 each | 11 images, the corrupt file refused; 2G filled, 0 failures |
+
+On `h2kasan-7.3tls`: `sync-restart-rescan.sh` (`b294d62818e760d7`)
+exit 0 at 9 checks with phase 4 as on debug; `cluster-sync.sh` exit 0
+at 65, the backlog 1 after 3 s; the frozen shape with one change exit
+0 at 64; `cluster-wire.sh H2_WIRE_PASS=1` and `H2_WIRE_PRUNE=1` exit 0
+at 44 and 49, the prune arm acting on 17 keys with 42 range records fed
+and skipped; `test-fixtures.sh` exit 0; `test-enospc.sh` exit 0, 2G filled with 0 failures and 0 kernel warnings after its marker. Every
+harness's report check read 0 KASAN, UBSAN, lockdep or warning lines,
+and no run left a QEMU core.
+
+The instruments at `2ba82d34` (`host-instruments-2ba82d34.out`): `W=1`
+no warning on eight builds, four with `HAMMER2_INVARIANTS`, the
+analyzer's 16 and smatch's 59 candidates the same sets as at
+`f009d140`, the compile database 24 entries.
+
+### Review
+
+Round 1 (`role:reviewer`) was set aside as thin. Round 2 (`slot:opus`,
+FIX-FIRST) had its findings read at their lines
+(`review-c2-round2-dispositions.md`): five applied, among them the kept
+DragonFly figures and the narrowing of "never verifies" to the phase's
+43 passes; four refused, among them that the backlog wait could not see
+a verified pass, which the batch's 1 after 0 s refutes. Round 3 (`slot:opus`, the last) returned SIGN-OFF naming four lines, two of them wrong, and answered none of the brief's questions by line; it was set aside as thin (`review-c2-round3-dispositions.md`). Its first question, every arm that keeps a key or skips an inode as newer, is answered there by the author, not by an audit: three arms, of which the cut rule's alone blocks a verdict since `a2b54a71`.
+
+### Left open
+
+- The restarted pass's rescan is the carried one. In the crash shape's
+  one capped pass it ran 43 root scans from key 0, 82.5 s from its
+  begin to its end against 22.0 s at `44a377bf`, where the same pass
+  resumed 20 segments (`fixtures/cluster-run-20261118-143730.klog`).
+  Whether 1a's resume is sound with `rescan_now` set is unread; the
+  design excludes it. Trigger: a restart's pass timed on the lease's
+  replica, or N8d's periodic unpruned round, which compares every inode
+  too.
+- Each such pass re-stamps every inode, a write of each inode block once
+  per restart after an unfinished pass, and never after a verified one.
+- A rollback at promotion and a member's first pass in a new term trust
+  an equal inode tid the same way; both go to the lease's promotion and
+  term code (3.2.8), as the lease note's sections 7 and 11 now say.
+- The inode-level keep (`hammer2_synchro.c:2319-2321`) skips a slave inode
+  newer than its snapshot whole, rescan-all included, and the mechanism
+  above makes a slave inode newer without a frontend write. A stale key
+  under such an inode is then not compared by a snapshot pass, and a
+  pass over it can verify, and with `sync_prune` adopt its generation
+  (`:1689-1692`), so a pruned pass after it skips the range too; the
+  idle stamp's live pass, which takes neither keep, compares it after.
+  The key-level newer arm (`:2756-2757`) skips what lies under a kept
+  indirect block or inode the same way. Both were so at `ee0bdff9`.
+  Read from the code, not driven. Trigger: the lease's replica pass,
+  which has no live pass behind it (the lease note's section 11).
