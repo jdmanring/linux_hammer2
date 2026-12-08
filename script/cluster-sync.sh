@@ -247,6 +247,9 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample 'f' '[ 1054.347917] syncsnap: unmount deleted CL.h2sync-src error 0'
 	sample 'f' '[ 1286.780555] syncsnap: narrow alter destroyed 0000000000002b74 error 0'
 	sample 'f' '[   49.829250] syncthr: rescan all clindex 1'
+	sample 'f' '[  144.678985] syncsnap: root scan capped, resume 000000000000b414 end 0'
+	# Built from the format: a cap with neither cursor holding a key.
+	sample 'f' '[  144.700000] syncsnap: root scan capped, resume ffffffffffffffff end 1'
 	sample 'f' '[  886.179769] hammer2: hammer2_unmount_scrap: scrapping unflushed indirect 8000000000000000/62 flags 00046102'
 	# Built from the format: the lead hprintf prints under HAMMER2_INVARIANTS,
 	# which no kept run has printed.
@@ -330,6 +333,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'root stamp without a rescan' 1
 	pat a 'sync_slaves error' 1
 	pat a 'syncsnap: begin' 1
+	pat a 'syncsnap: end' 1
+	pat a 'root scan capped, resume .* end 0 *$' 1
 	pat a 'syncsnap: begin clindex' 1
 	pat a 'syncsnap: pass clindex' 1
 	pat a 'syncsnap: target' 3
@@ -1074,9 +1079,20 @@ finish() {
 	# counted fourth, and a START_SCAN without its end and beg fields
 	# third, as neither.
 	echo "walks-run $(kl | awk '/root stamp without a rescan/ { s++ } /START_SCAN/ { if ($(NF - 1) != "beg" || $(NF - 3) != "end") m++; else if ($(NF - 2) !~ /^f+$/) n++; else if ($NF ~ /^0+$/) f++; else r++ } END { print s + 0, r + 0, m + 0, n + 0 }')"
-	# The passes asked to compare every inode, which keep the carried
-	# rescan; under H2_CRASH=1 the restarted thread's first pass is one.
+	# The passes asked to compare every inode, whose capped root scans
+	# resume; under H2_CRASH=1 the restarted thread's first pass is one.
 	echo "rescan-all-run $(klog 'syncthr: rescan all')"
+	# The first such pass's root scans: the caps that left a key to
+	# compare, and the segments begun past key 0 that run to the last key.
+	# A pass that resumes each capped scan prints as many of the second as
+	# of the first; the carried rescan starts each again from key 0.
+	echo "restart-walks $(kl | awk '
+		/syncsnap: begin/ { w = 0; c = 0; r = 0 }
+		/syncthr: rescan all/ { w = 1 }
+		w && /root scan capped, resume .* end 0 *$/ { c++ }
+		w && /START_SCAN/ && $(NF - 1) == "beg" && $(NF - 3) == "end" && $(NF - 2) ~ /^f+$/ && $NF !~ /^0+$/ { r++ }
+		w && /syncsnap: end/ { print c, r; p = 1; exit }
+		END { if (!p) print "none none" }')"
 	# The master device's free blocks at the end and after two bulkfree
 	# scans (a delete frees nothing until the second, script/bulkfree.sh),
 	# beside the count at the first mount: every snapshot pass creates and
@@ -2610,10 +2626,9 @@ while [ $c -le "$PASS_CHANGES" ]; do
 	fi
 	echo "  read  change $c: ${4:-none} ms against 5120 (snapshot and target ${1:-none}, verify ${2:-none} in ${6:-none} round(s), delete ${3:-none}), largest scan ${7:-none} iterations"
 	# 1a's own reading: a pass under sync_walks 0 takes no stamp alone
-	# and resumes no scan, and one under 1 takes one or the other, unless
-	# the change's knob asked it to compare every inode, which keeps the
-	# carried rescan. A run that never took 1a's path proves nothing
-	# about it, whatever it verified.
+	# and resumes no scan, and one under 1 takes one or the other, the
+	# pass the knob asks to compare every inode as well. A run that never
+	# took 1a's path proves nothing about it, whatever it verified.
 	# Under 1 each round makes one scan from key 0, its resumed segments
 	# and stamp replacing the rescans, so the count from key 0 is the
 	# rounds'; a build that resumed and then rescanned from 0 as well
@@ -2643,17 +2658,18 @@ while [ $c -le "$PASS_CHANGES" ]; do
 		# written the slave, so round 1 ends the pass and nothing is
 		# replaced; read, not judged.
 		echo "  read  change $c: the control's pass, ${1:-none} from key 0, ${2:-none} resumed, ${3:-none} alone"
-	elif [ "$w" = 1 ] && ! { [ $c = 1 ] && [ "$FORCE_RESCAN" = 1 ]; }; then
+	elif [ "$w" = 1 ]; then
 		[ $(( ${2:-0} + ${3:-0} )) -ge 1 ] && [ "${1:-x}" = "$(( ${rounds:-0} - ${nrounds:-0} ))" ]; check "change $c: the pass replaces the root rescan, one scan from key 0 a round not narrowed" $? "${1:-none} from key 0 in ${rounds:-none} round(s), ${nrounds:-none} narrowed, ${2:-none} resumed, ${3:-none} alone"
 		# The design's reading: a one-file change's rounds after the
 		# first are narrowed, each scan a key round 1 acted on, and a
 		# change of more root keys than the set holds keeps the carried
 		# round and says why: spread by the set's size, bulk by the cap
-		# that stops its first round, which narrow_ok tests first.
-		if [ "$NARROW" = 1 ] && { [ "$SHAPE" = one ] || [ "$SHAPE" = few ]; } && [ "${rounds:-0}" -ge 2 ] 2>/dev/null; then
+		# that stops its first round, which narrow_ok tests first. A pass
+		# asked to compare every inode narrows no round (rescan all).
+		if [ "$NARROW" = 1 ] && { [ "$SHAPE" = one ] || [ "$SHAPE" = few ]; } && [ "${rounds:-0}" -ge 2 ] 2>/dev/null && ! { [ $c = 1 ] && [ "$FORCE_RESCAN" = 1 ]; }; then
 			if [ "$SHAPE" = few ]; then kmin=8; else kmin=1; fi
 			[ "${nrounds:-0}" = $(( rounds - 1 )) ] && [ "${nscans:-0}" -ge $(( kmin * (rounds - 1) )) ]; check "change $c: every round after the first is narrowed" $? "${nrounds:-none} of $(( rounds - 1 )), ${nscans:-none} narrowed scan(s), carried for ${why:-nothing}"
-		elif [ "$NARROW" = 1 ] && { [ "$SHAPE" = spread ] || [ "$SHAPE" = bulk ]; } && [ "${rounds:-0}" -ge 2 ] 2>/dev/null; then
+		elif [ "$NARROW" = 1 ] && { [ "$SHAPE" = spread ] || [ "$SHAPE" = bulk ]; } && [ "${rounds:-0}" -ge 2 ] 2>/dev/null && ! { [ $c = 1 ] && [ "$FORCE_RESCAN" = 1 ]; }; then
 			# spread's round 1 runs whole and overflows the set; bulk's is
 			# stopped by the deferral cap, which is tested first
 			if [ "$SHAPE" = spread ]; then wy=keys_over; else wy=root_unclean; fi
@@ -2926,16 +2942,17 @@ echo "  read  1a over the run: ${1:-none} stamp(s) alone, ${2:-none} resumed seg
 if [ "$SHAPE" = frozen ] && [ "$NOFRONT" = 0 ]; then
 	[ "${3:-1}" = 0 ]; check "every root scan's start key is read" $? "${3:-none} without end and beg; the control's passes act on nothing, so none replaces a rescan"
 elif [ "$H2SNAP" = 1 ] && [ "$w0" = 1 ] && [ "${H2_CRASH:-0}" = 1 ]; then
-	# The restarted thread's first pass finds the target the cut left,
-	# compares every inode and so keeps the carried rescan (1a is not
-	# taken with rescan_now set, doc/SYNC_DESIGN.md); a pass after it that
-	# reaches the deferral cap may take 1a, so 1a is read here and judged
-	# by the default shape. The line prints under debug 0x8000 only.
+	# The restarted thread's first pass finds the target the cut left and
+	# compares every inode; its root scan, capped by the set the cut left
+	# behind, resumes each segment rather than starting again from key 0
+	# (1a under rescan_now, doc/SYNC_DESIGN.md). The lines print under
+	# debug 0x8000 only.
 	a=$(val rescan-all-run)
+	rw=$(val restart-walks); rwc=${rw%% *}; rwr=${rw##* }
 	if [ $(( H2DEBUG & 0x8000 )) = 0 ]; then
 		cnr="${cnr:+$cnr; }the restarted pass's rescan is unread without debug 0x8000"
 	else
-		[ "${3:-1}" = 0 ] && [ "${a:-0}" -ge 1 ] 2>/dev/null; check "the restarted pass compares every inode, so its root keeps the carried rescan" $? "${a:-none} rescan-all line(s); 1a ${1:-none} alone, ${2:-none} resumed"
+		[ "${3:-1}" = 0 ] && [ "${a:-0}" -ge 1 ] 2>/dev/null && [ "${rwc:-0}" -ge 1 ] 2>/dev/null && [ "${rwr:-x}" = "${rwc:-y}" ]; check "the restarted pass compares every inode and resumes each capped root scan" $? "${a:-none} rescan-all line(s); its root scan capped ${rwc:-none} time(s) short of the end, ${rwr:-none} segment(s) resumed"
 	fi
 elif [ "$H2SNAP" = 1 ] && [ "$w0" = 1 ]; then
 	[ "${3:-1}" = 0 ] && [ $(( ${1:-0} + ${2:-0} )) -ge 1 ]; check "a snapshot pass replaces its root rescan" $? "${1:-none} alone, ${2:-none} resumed"
