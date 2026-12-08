@@ -560,6 +560,10 @@ in `hammer2.h` unnamed (one row), and to that function's and
 four spaces (two); `hammer2_remote_prune_tid()` returns with
 `return (x);` (one). No category is new.
 
+1,747 to 1,749 with the inode-set ioctl's refusal of an unknown check
+algorithm or compression method: two `return (EINVAL);`, the errno
+positive inside the module as everywhere else in it. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
