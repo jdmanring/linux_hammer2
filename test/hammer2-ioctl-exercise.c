@@ -89,6 +89,36 @@ main(int argc, char **argv)
 		say("snapshot", ioctl(fd, HAMMER2IOC_PFS_SNAPSHOT, &pfs));
 		return (0);
 	}
+	/*
+	 * -a <file> check|comp <value>: one INODE_SET of <file>'s check or
+	 * compression algorithm to <value>, the byte stored as given, printed
+	 * as "inode-set-<field> <result>".  The write path has an arm for
+	 * each algorithm the format defines and a default for any other, so
+	 * the module must refuse a value no arm takes before storing it.
+	 * script/inode-set-algo.sh runs it on a writable volume.
+	 */
+	if (argc == 5 && strcmp(argv[1], "-a") == 0) {
+		fd = open(argv[2], O_RDONLY);
+		if (fd < 0) {
+			fprintf(stderr, "open %s: %s\n", argv[2], strerror(errno));
+			return (2);
+		}
+		if (strcmp(argv[3], "check") == 0) {
+			ino.flags = HAMMER2IOC_INODE_FLAG_CHECK;
+			ino.ip_data.meta.check_algo =
+			    (uint8_t)strtoul(argv[4], NULL, 0);
+			say("inode-set-check", ioctl(fd, HAMMER2IOC_INODE_SET, &ino));
+		} else if (strcmp(argv[3], "comp") == 0) {
+			ino.flags = HAMMER2IOC_INODE_FLAG_COMP;
+			ino.ip_data.meta.comp_algo =
+			    (uint8_t)strtoul(argv[4], NULL, 0);
+			say("inode-set-comp", ioctl(fd, HAMMER2IOC_INODE_SET, &ino));
+		} else {
+			fprintf(stderr, "-a: check or comp, not %s\n", argv[3]);
+			return (2);
+		}
+		return (0);
+	}
 	if (argc > 1 && strcmp(argv[1], "-u") == 0) {
 		unpriv = 1;
 		argc--; argv++;
