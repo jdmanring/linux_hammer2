@@ -29,9 +29,10 @@
 # the mount read-only, every writing ioctl is issued once on a request it
 # would take on a healthy device: REMOTE_ADD, _DEL and _REP, PFS_CREATE,
 # PFS_DELETE of PREPFS, PFS_SNAPSHOT, INODE_SET, BULKFREE_SCAN and GROWFS.
-# Each answers EIO, as every VFS writer does on a device in error; the
-# control (8af43490) answers 0 to ADD, DEL, REP, PFS_CREATE and GROWFS,
-# each a success for a change no volume header will carry. The table is
+# Each answers EIO, as every VFS writer does on a device in error. The
+# control, a module of 8af43490's source, answers 0 to all nine, each a
+# success for a change no volume header will carry, and its DEL leaves
+# row "pre" deleted in memory (err-pre-row 1 where 0). The table is
 # healed, the volume unmounted and mounted again in the same module load,
 # and the media read: row "pre" and PREPFS present, ERRPFS and ERRSNAP
 # absent. HAMMER2IOC_DESTROY is built only with HAMMER2_INVARIANTS and is
