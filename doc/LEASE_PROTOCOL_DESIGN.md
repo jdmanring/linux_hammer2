@@ -1,6 +1,7 @@
 # The lease protocol: one writer per PFS, replicated by the pass
 
-Status: ruled, nothing built. Each section states the archive's
+Status: ruled; 3.2.2 built (the section "As built" at the end), the
+rest not. Each section states the archive's
 obligation (stage 3.1 of the plan archived as
 `p7-notes/plan-archive-to-8c1fe46.md`), what the tree does today at the
 lines cited, the alternatives where a choice exists with a precedent for
@@ -2479,3 +2480,29 @@ detection is a safety check there and not only a cleanliness one.
   msg.c in the state code"), which the forwarder reproduces.
 
 <!-- citations end -->
+
+## As built
+
+3.2.2, section 16's row 2 with row 3's ioctl rules. The record takes
+`reserved08`'s bytes 0x0C to 0x1F of each `copyinfo` row
+(`hammer2_disk.h:523-526`): `lease_term`, `lease_data_term`,
+`lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
+pass on a replica whose slot is not a connection writes (term, not held,
+its cut) into every row of its own device naming the cluster
+(`hammer2_synchro.c:1706`, `hammer2_lease_record_level()`), and the next
+volume header carries it; an unverified pass writes nothing, and
+`update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
+cluster's record over userland's bytes and refuses `EBUSY` over another
+cluster's last row while that row holds a term; `REMOTE_DEL` refuses the
+last row the same way (`hammer2_ioctl.c:193`,
+`hammer2_ioctl_remote_holds_term()`). The add over another cluster's row
+is a fourth rule, found building the three: without it that add is a
+delete with no refusal.
+
+Read on two volumes by `cluster-wire.sh` under `H2_WIRE_PASS=1`: as many
+level lines as verified passes, and B's row on the media carrying the
+last cut while A's carries none; a module without the record fails that
+check alone. DragonFly 6.4 checks and mounts a volume carrying the cut,
+and refuses one with a byte of it changed. No term is granted yet, so
+`lease_term` reads 0 everywhere and neither `EBUSY` can fire; their
+readings come with 3.2.3, the term written on grant.
