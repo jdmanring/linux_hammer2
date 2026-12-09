@@ -4153,6 +4153,29 @@ hammer2_devvp_sync(hammer2_dev_t *hmp, hammer2_devvp_t *e)
 	return (err);
 }
 
+/*
+ * Linux: a cache flush of the volume step failed, before the volume
+ * header ("before") or after it ("after"), so the device goes in error
+ * as for a failed write.  The flush before orders everything the header
+ * names, so the caller writes no header over its failure; the flush
+ * after is what makes the header durable.  Either error reaches only the
+ * sync that issued it: blkdev_issue_flush() sets no error sequence on
+ * the mapping, so another PFS of the device, whose change that header
+ * carried, would read nothing.  A failed header write needs no call
+ * here, since it is in the mapping's sequence, which the next
+ * hammer2_devvp_sync() on the device reads and marks by.  The mark is
+ * read by every later sync on the device and by hammer2_pfs_in_error().
+ * XFS shuts down rather than write its log over a data-device flush that
+ * failed (xlog_write_iclog()).  error is the core's positive errno.
+ */
+void
+hammer2_dev_flush_failed(hammer2_dev_t *hmp, const char *when, int error)
+{
+	pr_err(KBUILD_MODNAME ": %pg: the cache flush %s the volume header failed (%d), nothing more is committed to this volume\n",
+	    file_bdev(hmp->bdev_file), when, -error);
+	WRITE_ONCE(hmp->wrerror, 1);
+}
+
 int
 hammer2_vfs_sync_devs(hammer2_pfs_t *pmp)
 {
