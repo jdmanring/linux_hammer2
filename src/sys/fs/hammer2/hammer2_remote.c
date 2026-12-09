@@ -2732,6 +2732,56 @@ hammer2_lease_record_level(hammer2_dev_t *hmp, const struct uuid *clid,
 }
 
 /*
+ * Linux: grant term for pmp's cluster on this member (section 2, the
+ * write order): refused unless above every term this member's rows
+ * record, written into each of those rows on its own device, and
+ * committed by the PFS's sync, whose second stage writes a volume header
+ * and flushes the device cache after it.  The caller may answer only on
+ * 0: the sync returns no error of its own, so a header write or cache
+ * flush that failed is read from the PFS's error sequence, sampled
+ * before the sync, beside the device test.  ENOENT with no row naming
+ * the cluster, EALREADY for a term not above the record's, EIO when the
+ * commit failed.  A failed commit leaves the term in memory, where the
+ * next header that is written carries it; the term never moves down, so
+ * no grant below it can follow.  Called under hammer2_mntlk.
+ */
+int
+hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
+{
+	hammer2_volconf_t rec, *v;
+	hammer2_dev_t *hmp;
+	errseq_t since;
+	int i, n;
+
+	hmp = hammer2_pfs_first_bdev(pmp);
+	if (hmp == NULL)
+		return (ENOENT);
+	hammer2_voldata_lock(hmp);
+	n = hammer2_lease_read_locked(hmp, &pmp->pfs_clid, &rec);
+	if (n == 0 || term <= rec.lease_term) {
+		hammer2_voldata_unlock(hmp);
+		return (n ? EALREADY : ENOENT);
+	}
+	hammer2_voldata_modify(hmp);
+	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
+		v = &hmp->voldata.copyinfo[i];
+		if (v->copyid != 0 &&
+		    bcmp(&v->pfs_clid, &pmp->pfs_clid, sizeof(v->pfs_clid)) == 0)
+			v->lease_term = term;
+	}
+	hammer2_voldata_unlock(hmp);
+
+	since = errseq_sample(&pmp->fsync_err);
+	hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
+#if defined(HAMMER2_LOCKDEBUG)
+	HAMMER2_DEBUG_HOLD(hammer2_lease_persist_hold_ms, "lease persist");
+#endif
+	if (errseq_check(&pmp->fsync_err, since) || hammer2_pfs_in_error(pmp))
+		return (EIO);
+	return (0);
+}
+
+/*
  * The peer PFS's root, by one ipcluster request for inode 1, checked
  * against the span that named it.  Holds only the connection; the proxy is
  * left referenced and unlocked in c->chain, with what the registration

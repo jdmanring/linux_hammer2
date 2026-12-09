@@ -311,6 +311,57 @@ module_param_named(snapdel_hold_ms, hammer2_snapdel_hold_ms, uint, 0644);
  */
 unsigned int hammer2_cdevfree_hold_ms;
 module_param_named(cdevfree_hold_ms, hammer2_cdevfree_hold_ms, uint, 0644);
+/*
+ * Linux: a hold in hammer2_lease_grant() after the term's commit and
+ * before the answer is decided, the placement the lease note's
+ * fail_lease_at=persist names (doc/LEASE_PROTOCOL_DESIGN.md, section
+ * 13): a power cut inside it leaves the term on the media and no answer.
+ * Debug build only; zero holds nothing.
+ */
+unsigned int hammer2_lease_persist_hold_ms;
+module_param_named(lease_persist_hold_ms, hammer2_lease_persist_hold_ms, uint,
+    0644);
+
+/*
+ * Linux: "<label> <term>" grants term for the mounted PFS of that label,
+ * as a lease request will (hammer2_lease_grant()); the write fails with
+ * the grant's error, and the result prints.  The trigger until the lease
+ * commands exist, not a protocol.  Debug build only.
+ */
+static int
+hammer2_lease_grant_set(const char *val, const struct kernel_param *kp)
+{
+	hammer2_pfs_t *pmp;
+	char label[HAMMER2_INODE_MAXNAME];
+	unsigned int term;
+	int i, error = ENOENT;
+
+	if (sscanf(val, "%255s %u", label, &term) != 2 || term == 0)
+		return (-EINVAL);
+	hammer2_lk_ex(&hammer2_mntlk);
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+		if (pmp->mp == NULL)
+			continue;
+		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i)
+			if (pmp->pfs_names[i] &&
+			    strcmp(pmp->pfs_names[i], label) == 0)
+				break;
+		if (i == HAMMER2_MAXCLUSTER)
+			continue;
+		error = hammer2_lease_grant(pmp, term);
+		break;
+	}
+	hammer2_lk_unlock(&hammer2_mntlk);
+	pr_info("hammer2: lease grant %s term %u error %d\n", label, term,
+	    error);
+
+	return (-error);
+}
+
+static const struct kernel_param_ops hammer2_lease_grant_ops = {
+	.set = hammer2_lease_grant_set,
+};
+module_param_cb(lease_grant, &hammer2_lease_grant_ops, NULL, 0200);
 
 /*
  * Linux: the hold behind every *_hold_ms parameter, so a test can aim
