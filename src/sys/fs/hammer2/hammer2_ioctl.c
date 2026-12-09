@@ -189,6 +189,7 @@ static int
 hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 {
 	hammer2_ioc_remote_t *remote = data;
+	hammer2_volconf_t rec;	/* XXX Linux: the lease record */
 	hammer2_pfs_t *pmp = ip->pmp;
 	hammer2_dev_t *hmp;
 	int copyid = remote->copyid;
@@ -223,6 +224,19 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 			goto failed;
 		}
 	}
+	/*
+	 * XXX Linux: the lease record is the volume's, not userland's
+	 * (doc/LEASE_PROTOCOL_DESIGN.md, section 12): a row takes the
+	 * record its cluster's rows already carry, which keeps it over a
+	 * row of the cluster written again and gives it to a second row, and
+	 * userland's bytes for it are ignored.  A cluster with no row here
+	 * starts at zero.
+	 */
+	hammer2_lease_read_locked(hmp, &remote->copy1.pfs_clid, &rec);
+	remote->copy1.lease_term = rec.lease_term;
+	remote->copy1.lease_data_term = rec.lease_data_term;
+	remote->copy1.lease_flags = rec.lease_flags;
+	remote->copy1.lease_cut = rec.lease_cut;
 	hammer2_voldata_modify(hmp);
 	remote->copy1.copyid = copyid;
 	hmp->voldata.copyinfo[copyid] = remote->copy1;
@@ -239,6 +253,7 @@ static int
 hammer2_ioctl_remote_del(hammer2_inode_t *ip, void *data)
 {
 	hammer2_ioc_remote_t *remote = data;
+	hammer2_volconf_t rec;	/* XXX Linux: the lease record */
 	hammer2_pfs_t *pmp = ip->pmp;
 	hammer2_dev_t *hmp;
 	int copyid = remote->copyid;
@@ -273,6 +288,17 @@ hammer2_ioctl_remote_del(hammer2_inode_t *ip, void *data)
 	} else if (hmp->voldata.copyinfo[copyid].copyid == 0) {
 		/* XXX Linux: an empty row is not there, as by path above */
 		error = ENOENT;
+		goto failed;
+	}
+	/*
+	 * XXX Linux: the last row of a cluster this member has granted a
+	 * term in carries the term away, and an add would bring it back as
+	 * zero, a term this member could grant twice (section 12).
+	 */
+	if (hammer2_lease_read_locked(hmp,
+	    &hmp->voldata.copyinfo[copyid].pfs_clid, &rec) == 1 &&
+	    rec.lease_term) {
+		error = EBUSY;
 		goto failed;
 	}
 	hammer2_voldata_modify(hmp);

@@ -2656,6 +2656,82 @@ hammer2_remote_admitted(hammer2_dev_t *hmp, const struct uuid *clid, int type)
 }
 
 /*
+ * Linux: the lease record of a cluster on this volume, kept in every
+ * copyinfo[] row naming the cluster, section 2's (a1) of
+ * doc/LEASE_PROTOCOL_DESIGN.md.  Read into rec as the highest term over
+ * those rows and the highest level, (data_term, held, cut) compared in
+ * that order (section 3); the rows carry the same record unless a write
+ * was cut between two of them.  Returns how many rows name the cluster,
+ * and leaves rec zero when none does.  The volume data lock is held.
+ */
+int
+hammer2_lease_read_locked(hammer2_dev_t *hmp, const struct uuid *clid,
+    hammer2_volconf_t *rec)
+{
+	hammer2_volconf_t *v;
+	uint32_t held, rheld;
+	int i, n = 0;
+
+	bzero(rec, sizeof(*rec));
+	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
+		v = &hmp->voldata.copyinfo[i];
+		if (v->copyid == 0 ||
+		    bcmp(&v->pfs_clid, clid, sizeof(*clid)) != 0)
+			continue;
+		++n;
+		if (v->lease_term > rec->lease_term)
+			rec->lease_term = v->lease_term;
+		held = v->lease_flags & HAMMER2_LEASEF_HELD;
+		rheld = rec->lease_flags & HAMMER2_LEASEF_HELD;
+		if (v->lease_data_term > rec->lease_data_term ||
+		    (v->lease_data_term == rec->lease_data_term &&
+		    (held > rheld || (held == rheld &&
+		    v->lease_cut > rec->lease_cut)))) {
+			rec->lease_data_term = v->lease_data_term;
+			rec->lease_flags = v->lease_flags;
+			rec->lease_cut = v->lease_cut;
+		}
+	}
+	return (n);
+}
+
+/*
+ * Linux: a replica's pass verified against the cut it took: its level is
+ * now (term, not held, cut), written into every row naming the cluster
+ * (section 3, the record's table, and L2).  Called after the verdict,
+ * never before it, so a header carrying the cut carries a tree the pass
+ * finished; the next volume header writes it, and a term change
+ * announces nothing to the peer (section 2, the row on the wire), so no
+ * hammer2_volconf_update() here.  ENOENT when no row names the cluster,
+ * a cluster on local devices alone.
+ */
+int
+hammer2_lease_record_level(hammer2_dev_t *hmp, const struct uuid *clid,
+    uint64_t cut)
+{
+	hammer2_volconf_t rec, *v;
+	int i, n;
+
+	hammer2_voldata_lock(hmp);
+	n = hammer2_lease_read_locked(hmp, clid, &rec);
+	if (n) {
+		hammer2_voldata_modify(hmp);
+		for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
+			v = &hmp->voldata.copyinfo[i];
+			if (v->copyid == 0 ||
+			    bcmp(&v->pfs_clid, clid, sizeof(*clid)) != 0)
+				continue;
+			v->lease_data_term = rec.lease_term;
+			v->lease_flags &= ~HAMMER2_LEASEF_HELD;
+			v->lease_cut = cut;
+		}
+	}
+	hammer2_voldata_unlock(hmp);
+
+	return (n ? 0 : ENOENT);
+}
+
+/*
  * The peer PFS's root, by one ipcluster request for inode 1, checked
  * against the span that named it.  Holds only the connection; the proxy is
  * left referenced and unlocked in c->chain, with what the registration
