@@ -75,6 +75,22 @@
 # host: term 3 with no answer given. The control, a module whose hold
 # comes before the commit, leaves term 0. The guest's log is not read.
 #
+# H2_FLUSH_FAIL=1 runs only the failed cache flush, through the debug
+# build's fail_cache_flush, which fails the volume step's flush before the
+# volume header (1) or after it (2) once. Three volumes, each PFS ROOT:
+# on the first, row "lease" committed at term 0, then term 3 granted with
+# flush 1 failing in the grant's own sync; on the second and third, row
+# "pre" and PFS PREPFS made, synced and PREPFS mounted, row "lease" added
+# on ROOT (REMOTE_ADD syncs nothing), and PREPFS synced with flush 2 and
+# flush 1 failing. Either failure marks the device: the grant answers EIO
+# and a later write is refused; ROOT's own sync answers EIO, though the
+# failure was its sibling's; and a failed flush 1 writes no header, so
+# the media keeps term 0 on the first volume and no row "lease" on the
+# third. The second's header was written before its failed flush and
+# carries the row. The control, a module of 99e48e7b's source, marks
+# nothing, admits the write, answers 0 to both ROOT syncs, and leaves
+# term 3 and row "lease" on the media.
+#
 # Then the module is unloaded, and fsck_hammer2 reads both images on the
 # host. H2_KO names a module for the guest's kernel; H2_DM_FLAKEY names a
 # dm-flakey.ko for it, which no guest kernel here builds. Needs the fleet;
@@ -87,7 +103,8 @@ export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
 command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
 GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 FIX=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
-IR=$FIX/ioctl-remote.img IE=$FIX/ioctl-remote-err.img
+IR=$FIX/ioctl-remote.img IE=$FIX/ioctl-remote-err.img IF=$FIX/ioctl-remote-flush.img
+FF=${H2_FLUSH_FAIL:-0}
 NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2}
 FSCK=${H2_FSCK:-$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2}
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
@@ -122,6 +139,7 @@ media() {	# description, image, row path, term ("" for no such row)
 }
 down() {
 	virsh detach-disk $GUEST "$IE" >/dev/null 2>&1
+	[ "$FF" = 1 ] && virsh detach-disk $GUEST "$IF" >/dev/null 2>&1
 	virsh detach-disk $GUEST vdb >/dev/null 2>&1
 	virsh shutdown $GUEST >/dev/null 2>&1
 	i=0; while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 2; i=$((i+1)); done
@@ -129,6 +147,10 @@ down() {
 }
 rm -f "$IR" "$IE"; truncate -s 1G "$IR" "$IE" && "$NEWFS" -L ROOT "$IR" >/dev/null 2>&1 &&
     "$NEWFS" -L ROOT "$IE" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
+if [ "$FF" = 1 ]; then
+	rm -f "$IF"; truncate -s 1G "$IF" && "$NEWFS" -L ROOT "$IF" >/dev/null 2>&1 ||
+	    { echo "COULD-NOT-RUN: newfs"; exit 2; }
+fi
 [ -x "$FSCK" ] || { echo "COULD-NOT-RUN: no fsck_hammer2 at $FSCK"; exit 2; }
 [ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
 virsh start $GUEST >/dev/null 2>&1
@@ -144,6 +166,8 @@ dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/
 virsh attach-disk $GUEST "$IR" vdb --targetbus virtio --serial h2iorem >/dev/null 2>&1 &&
     virsh attach-disk $GUEST "$IE" vdc --targetbus virtio --serial h2ioerr >/dev/null 2>&1 ||
     { echo "COULD-NOT-RUN: attach"; down; exit 2; }
+[ "$FF" = 1 ] && { virsh attach-disk $GUEST "$IF" vdd --targetbus virtio --serial h2ioflush >/dev/null 2>&1 ||
+    { echo "COULD-NOT-RUN: attach"; down; exit 2; }; }
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$FL" "$GUEST_SSH:/tmp/dm-flakey.ko" &&
     scp -q "$X" "$GUEST_SSH:/tmp/h2remote" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 echo "ioctl-remote: module $(sha256sum "$KO" | cut -c1-16) on $kr"
@@ -178,6 +202,87 @@ CUT
 	[ $fs = 0 ] && echo "  ok    fsck_hammer2 reads the image clean" ||
 	    { echo "  FAIL  fsck_hammer2 reads the image clean: exit $fs"; echo "$fo" | tail -5 | sed 's/^/        /'; nf=$((nf + 1)); }
 	echo "ioctl-remote: cut: $nc check(s), $nf failed"
+	[ $nf = 0 ] || exit 1
+	exit 0
+fi
+if [ "$FF" = 1 ]; then
+	timeout 180 $SSH "$GUEST_SSH" sh <<"FLUSH" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+dmesg -C; echo h2ring-start > /dev/kmsg
+insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
+[ -e /sys/module/hammer2/parameters/fail_cache_flush ] || { echo "no fail_cache_flush"; exit 9; }
+grant() {
+	echo "ROOT $1" > /sys/module/hammer2/parameters/lease_grant 2>/dev/null
+	e=$(dmesg | sed -n "s/.*hammer2: lease grant ROOT term $1 error \([0-9]*\)\$/\1/p" | tail -1)
+	case "$e" in "") e=none ;; 0) ;; *) e=-$e ;; esac
+	echo "case grant-$2 $e"
+}
+marks() { dmesg | grep -c 'nothing more is committed'; }
+fails() { dmesg | grep -c "cache flush $1 failed"; }
+chmod 755 /tmp/h2remote; mkdir -p /mnt/f1 /mnt/f2 /mnt/f3 /mnt/p2 /mnt/p3
+i=0; until { [ -b /dev/disk/by-id/virtio-h2iorem ] && [ -b /dev/disk/by-id/virtio-h2ioerr ] && [ -b /dev/disk/by-id/virtio-h2ioflush ]; } || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+d=$(readlink -f /dev/disk/by-id/virtio-h2iorem)
+[ -b "$d" ] && mount -t hammer2 $d@ROOT /mnt/f1 || { echo "mount failed"; exit 9; }
+/tmp/h2remote leaseadd /mnt/f1 >/dev/null; echo "ff1-leaseadd exit $?"
+sync -f /mnt/f1; echo "case ff1-sync0 $?"
+m0=$(marks); f0=$(fails 1)
+echo 1 > /sys/module/hammer2/parameters/fail_cache_flush
+grant 3 ff1
+echo "case ff1-fired $(( $(fails 1) - f0 ))"
+echo "case ff1-marked $(( $(marks) - m0 ))"
+echo y 2>/dev/null > /mnt/f1/y; echo "case ff1-write $?"
+umount /mnt/f1; echo "case ff1-umount $?"
+for n in 2 3; do
+	case $n in 2) s=h2ioerr k=2 ;; 3) s=h2ioflush k=1 ;; esac
+	d=$(readlink -f /dev/disk/by-id/virtio-$s)
+	[ -b "$d" ] && mount -t hammer2 $d@ROOT /mnt/f$n || { echo "mount failed"; exit 9; }
+	/tmp/h2remote errsetup /mnt/f$n >/dev/null; echo "ff$n-errsetup exit $?"
+	sync -f /mnt/f$n; echo "case ff$n-sync0 $?"
+	mount -t hammer2 $d@PREPFS /mnt/p$n || { echo "mount failed"; exit 9; }
+	/tmp/h2remote leaseadd /mnt/f$n >/dev/null; echo "ff$n-leaseadd exit $?"
+	m0=$(marks); f0=$(fails $k)
+	echo $k > /sys/module/hammer2/parameters/fail_cache_flush
+	sync -f /mnt/p$n 2>/dev/null; echo "case ff$n-sibling-sync $?"
+	echo "case ff$n-fired $(( $(fails $k) - f0 ))"
+	echo "case ff$n-marked $(( $(marks) - m0 ))"
+	sync -f /mnt/f$n 2>/dev/null; echo "case ff$n-root-sync $?"
+	umount /mnt/p$n && umount /mnt/f$n; echo "case ff$n-umount $?"
+done
+rmmod hammer2; echo "rmmod $?"
+test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") ubsan $(dmesg | grep -c "UBSAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here") left $(dmesg | grep -c " left$")"
+FLUSH
+	down
+	v=$(grep -E 'guest (insmod failed|mount failed|no fail_cache_flush)$' "$T") && {
+		echo "ioctl-remote: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
+	for n in 1 2 3; do
+		# A row never added would read as the fix's "no row lease".
+		want "row lease was added on volume $n" "^  guest ff$n-leaseadd exit 0\$"
+		[ $n = 1 ] || want "row pre and PREPFS were made on volume $n" "^  guest ff$n-errsetup exit 0\$"
+		is ff$n-sync0 0
+		is ff$n-fired 1
+		is ff$n-marked 1
+		is ff$n-umount 0
+	done
+	is grant-ff1 -5
+	is ff1-write 1
+	media "the failed grant left term 0 on the media" "$IR" lease 0
+	for n in 2 3; do
+		is ff$n-sibling-sync 1
+		is ff$n-root-sync 1
+	done
+	media "the header before the failed flush 2 carries row lease" "$IE" lease 0
+	media "the failed flush 1 left no row lease on the media" "$IF" lease ""
+	want "rmmod returned 0" '^  guest rmmod 0$'
+	for i in "$IR" "$IE" "$IF"; do
+		fo=$("$FSCK" "$i" 2>&1); fs=$?; nc=$((nc + 1))
+		[ $fs = 0 ] && echo "  ok    fsck_hammer2 reads $(basename "$i") clean" ||
+		    { echo "  FAIL  fsck_hammer2 reads $(basename "$i") clean: exit $fs"; echo "$fo" | tail -5 | sed 's/^/        /'; nf=$((nf + 1)); }
+	done
+	grep -q 'ring whole' "$T" && ! grep -q 'ring COULD-NOT-READ' "$T" || {
+		echo "ioctl-remote: COULD-NOT-READ: the guest's kernel ring lost its start marker" >&2; exit 2; }
+	want "no warning, BUG, KASAN, UBSAN, oops, lockdep, cut-here or left line in the log" \
+	    '^  guest log: warn 0 bug 0 kasan 0 ubsan 0 oops 0 circular 0 cut 0 left 0$'
+	echo "ioctl-remote: flush: $nc check(s), $nf failed"
 	[ $nf = 0 ] || exit 1
 	exit 0
 fi
