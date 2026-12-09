@@ -1803,6 +1803,10 @@ int hammer2_remote_reserved_name(const char *);
 void hammer2_remote_block_freed(hammer2_dev_t *, int);
 void hammer2_remote_dev_ref(hammer2_dev_t *);
 void hammer2_remote_dev_drop(hammer2_dev_t *);
+int hammer2_lease_read_locked(hammer2_dev_t *, const struct uuid *,
+	    hammer2_volconf_t *);
+int hammer2_lease_record_level(hammer2_dev_t *, const struct uuid *,
+	    uint64_t);
 
 /*
  * Linux: a connection device holds a remote element's proxy chains and no

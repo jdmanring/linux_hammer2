@@ -512,13 +512,26 @@ struct hammer2_volconf {
 	uint8_t error;		/* 06	 last operational error */
 	uint8_t priority;	/* 07	 priority and round-robin flag */
 	uint8_t remote_pfs_type;/* 08	 probed direct remote PFS type */
-	uint8_t reserved08[23];	/* 09-1F */
+	/*
+	 * XXX Linux: reserved08[23] carries the lease record of the row's
+	 * cluster, the same in every row naming that cluster on this volume
+	 * (doc/LEASE_PROTOCOL_DESIGN.md, sections 2 and 3).  A tree that
+	 * does not know it reads reserved bytes, and DragonFly's tools
+	 * write them as zero.
+	 */
+	uint8_t reserved09[3];	/* 09-0B */
+	uint32_t lease_term;	/* 0C	 highest term this member granted */
+	uint32_t lease_data_term;/* 10	 term the tree was last written or verified in */
+	uint32_t lease_flags;	/* 14	 HAMMER2_LEASEF_* */
+	uint64_t lease_cut;	/* 18-1F holder's tid at the last verified cut */
 	struct uuid pfs_clid;	/* 20-2F copy target must match this uuid; XXX uuid_t */
 	uint8_t label[16];	/* 30-3F import/export label */
 	uint8_t path[64];	/* 40-7F target specification string or key */
 } __packed;
 
 typedef struct hammer2_volconf hammer2_volconf_t;
+
+#define HAMMER2_LEASEF_HELD	0x00000001	/* XXX Linux: wrote data_term */
 
 #define DMSG_VOLF_ENABLED	0x0001
 #define DMSG_VOLF_INPROG	0x0002
@@ -1293,5 +1306,11 @@ _Static_assert(sizeof(struct hammer2_inode_data) == HAMMER2_INODE_BYTES,
     "struct hammer2_inode_data size != HAMMER2_INODE_BYTES");
 _Static_assert(sizeof(struct hammer2_volume_data) == HAMMER2_VOLUME_BYTES,
     "struct hammer2_volume_data size != HAMMER2_VOLUME_BYTES");
+/* Linux: the lease record's offsets, which userland tools read by number */
+_Static_assert(sizeof(struct hammer2_volconf) == 128,
+    "struct hammer2_volconf size != 128");
+_Static_assert(__builtin_offsetof(struct hammer2_volconf, lease_term) == 0x0C &&
+    __builtin_offsetof(struct hammer2_volconf, lease_cut) == 0x18,
+    "the lease record moved inside struct hammer2_volconf");
 
 #endif /* !_FS_HAMMER2_DISK_H_ */

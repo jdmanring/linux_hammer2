@@ -1696,6 +1696,21 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 
 	if (verified) {
 		/*
+		 * XXX Linux: the replica's level, (term, not held, this cut),
+		 * into the cluster's rows on its own device, after the verdict
+		 * and before anything commits (doc/LEASE_PROTOCOL_DESIGN.md,
+		 * section 3, L2).  A cluster on local devices has no row and
+		 * records nothing.
+		 */
+		if (!hammer2_pfs_slot_is_conn(pmp, idx)) {
+			derror = hammer2_lease_record_level(pmp->pfs_hmps[idx],
+			    &pmp->pfs_clid, root_tid);
+			if (hammer2_debug & 0x8000)
+				kprintf("syncsnap: level clindex %d cut %016llx "
+				    "error %d\n", idx, (unsigned long long)root_tid,
+				    derror);
+		}
+		/*
 		 * What the snapshot held is what the slave holds; the next
 		 * idle test reads against it.  The snapshot PFS was registered
 		 * from its root's data by hammer2_pfsalloc(), and nothing else
