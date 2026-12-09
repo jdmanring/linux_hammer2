@@ -378,6 +378,24 @@ hammer2_debug_hold(unsigned int ms, const char *what)
 	schedule_timeout_uninterruptible(msecs_to_jiffies(ms));
 	pr_info("hammer2: %s hold ended\n", what);
 }
+/*
+ * Linux: the volume step's next cache flush at site 1, before the volume
+ * header, or site 2, after it, answers EIO although the device flushed,
+ * which is all a filesystem sees of a flush that failed.  Cleared when it
+ * fires.  Debug build only; zero fails nothing.
+ */
+static int hammer2_fail_cache_flush;
+module_param_named(fail_cache_flush, hammer2_fail_cache_flush, int, 0644);
+
+int
+hammer2_debug_cache_flush(int site)
+{
+	if (READ_ONCE(hammer2_fail_cache_flush) != site ||
+	    cmpxchg(&hammer2_fail_cache_flush, site, 0) != site)
+		return (0);
+	pr_info("hammer2: cache flush %d failed by fail_cache_flush\n", site);
+	return (EIO);
+}
 static int hammer2_debug_syncs;
 /*
  * XXX Linux: the freemap allocator refuses every allocation past this

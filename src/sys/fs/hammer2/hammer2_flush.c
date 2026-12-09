@@ -1345,6 +1345,8 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		 * call, so this follows those two ports rather than this one.
 		 */
 		fsync_error = hammer2_dev_cache_flush(hmp->bdev_file);
+		if (fsync_error == 0)	/* Linux */
+			fsync_error = HAMMER2_DEBUG_CACHE_FLUSH(1);
 
 		/*
 		 * Then we can safely flush the version of the
@@ -1404,6 +1406,8 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 			if (vol_error == 0)	/* Linux */
 				vol_error = hammer2_dev_cache_flush(
 				    hmp->bdev_file);
+			if (vol_error == 0)	/* Linux */
+				vol_error = HAMMER2_DEBUG_CACHE_FLUSH(2);
 		}
 		hmp->volhdrno = j;
 		if (vol_error)

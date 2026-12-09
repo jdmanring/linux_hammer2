@@ -1410,11 +1410,14 @@ void hammer2_debug_hold(unsigned int, const char *);	/* Linux */
 #define HAMMER2_DEBUG_HOLD(ms, what)	hammer2_debug_hold(READ_ONCE(ms), (what))
 void hammer2_debug_slot_hold(const struct hammer2_dev *, int);	/* Linux */
 #define HAMMER2_DEBUG_SLOT_HOLD(hmp, i)	hammer2_debug_slot_hold((hmp), (i))
+int hammer2_debug_cache_flush(int);	/* Linux */
+#define HAMMER2_DEBUG_CACHE_FLUSH(site)	hammer2_debug_cache_flush(site)
 #define HAMMER2_XOP_RERUN()	\
 	__atomic_fetch_add(&hammer2_xop_reruns, 1, __ATOMIC_RELAXED)	/* Linux */
 #else
 #define HAMMER2_DEBUG_HOLD(ms, what)	((void)0)	/* Linux */
 #define HAMMER2_DEBUG_SLOT_HOLD(hmp, i)	((void)0)	/* Linux */
+#define HAMMER2_DEBUG_CACHE_FLUSH(site)	0	/* Linux */
 #define HAMMER2_XOP_RERUN()	((void)0)	/* Linux */
 #endif
 #if defined(HAMMER2_LOCKDEBUG) && defined(CONFIG_LOCKDEP)
