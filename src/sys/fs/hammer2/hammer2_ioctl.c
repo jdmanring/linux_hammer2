@@ -183,6 +183,24 @@ hammer2_ioctl_remote_check(hammer2_volconf_t *copy)
 }
 
 /*
+ * XXX Linux: whether row copyid, in use, is the last row of a cluster this
+ * member has granted a term in.  Removing such a row carries the term
+ * away, and an add would bring it back as zero, a term this member could
+ * grant twice (doc/LEASE_PROTOCOL_DESIGN.md, section 12).  The caller
+ * holds the volume data lock.
+ */
+static int
+hammer2_ioctl_remote_holds_term(hammer2_dev_t *hmp, int copyid)
+{
+	hammer2_volconf_t *v = &hmp->voldata.copyinfo[copyid];
+	hammer2_volconf_t rec;
+
+	return (v->copyid != 0 &&
+	    hammer2_lease_read_locked(hmp, &v->pfs_clid, &rec) == 1 &&
+	    rec.lease_term != 0);
+}
+
+/*
  * Add new remote entry
  */
 static int
@@ -230,8 +248,15 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 	 * record its cluster's rows already carry, which keeps it over a
 	 * row of the cluster written again and gives it to a second row, and
 	 * userland's bytes for it are ignored.  A cluster with no row here
-	 * starts at zero.
+	 * starts at zero.  A row written over another cluster's row deletes
+	 * that row, and is refused as its delete would be.
 	 */
+	if (bcmp(&hmp->voldata.copyinfo[copyid].pfs_clid,
+	    &remote->copy1.pfs_clid, sizeof(remote->copy1.pfs_clid)) != 0 &&
+	    hammer2_ioctl_remote_holds_term(hmp, copyid)) {
+		error = EBUSY;
+		goto failed;
+	}
 	hammer2_lease_read_locked(hmp, &remote->copy1.pfs_clid, &rec);
 	remote->copy1.lease_term = rec.lease_term;
 	remote->copy1.lease_data_term = rec.lease_data_term;
@@ -253,7 +278,6 @@ static int
 hammer2_ioctl_remote_del(hammer2_inode_t *ip, void *data)
 {
 	hammer2_ioc_remote_t *remote = data;
-	hammer2_volconf_t rec;	/* XXX Linux: the lease record */
 	hammer2_pfs_t *pmp = ip->pmp;
 	hammer2_dev_t *hmp;
 	int copyid = remote->copyid;
@@ -290,14 +314,7 @@ hammer2_ioctl_remote_del(hammer2_inode_t *ip, void *data)
 		error = ENOENT;
 		goto failed;
 	}
-	/*
-	 * XXX Linux: the last row of a cluster this member has granted a
-	 * term in carries the term away, and an add would bring it back as
-	 * zero, a term this member could grant twice (section 12).
-	 */
-	if (hammer2_lease_read_locked(hmp,
-	    &hmp->voldata.copyinfo[copyid].pfs_clid, &rec) == 1 &&
-	    rec.lease_term) {
+	if (hammer2_ioctl_remote_holds_term(hmp, copyid)) {	/* XXX Linux */
 		error = EBUSY;
 		goto failed;
 	}

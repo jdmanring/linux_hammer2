@@ -18,6 +18,14 @@
 #   the control rewrites the empty row and answers 0.
 #   REP on a read-only device answers EROFS; the control marks the volume
 #   data modified and answers 0.
+#   A row's lease bytes are the volume's (doc/LEASE_PROTOCOL_DESIGN.md,
+#   section 12): ADD of a row whose cluster has no row here stores zero
+#   whatever userland sends, and ADD over that row keeps the zero. A
+#   module of b26a96ee's source stores userland's term and cut
+#   (add-lease-bytes-ignored 1 where 0). The two refusals that keep a
+#   granted term, DEL of a cluster's last row and ADD over it for another
+#   cluster, answer EBUSY only while a term is nonzero, which nothing sets
+#   before the grant is built, so neither has a case here.
 #
 # SCAN finding nextid under the volume data lock has no case: it fails
 # only against an ADD or DEL racing the walk, and is read from code.
@@ -155,6 +163,9 @@ is add-copyid-255 -22
 is add-type-unknown -22
 is add-flags-unknown -22
 is rows-after-refusals 0
+is add-lease-bytes-ignored 0
+is del-lease-row 0
+is rows-after-lease 0
 is add-unterminated 0
 is add-auto-copyid-in-range 0
 is add-unterminated-reads-terminated 0
