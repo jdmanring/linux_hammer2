@@ -132,6 +132,35 @@ run_rw(void)
 	    DMSG_VOLF_CONN_RR, &r));
 	say("rows-after-refusals", rows());
 
+	/*
+	 * The lease bytes are the volume's (doc/LEASE_PROTOCOL_DESIGN.md,
+	 * section 12): a row of a cluster with no row here starts at zero,
+	 * and an add over it keeps what it holds, whatever userland sends.
+	 */
+	memset(&r, 0, sizeof(r));
+	r.copyid = -1;
+	r.fd = -1;
+	snprintf((char *)r.copy1.path, sizeof(r.copy1.path), "lease");
+	r.copy1.remote_pfs_type = HAMMER2_PFSTYPE_MASTER;
+	r.copy1.lease_term = 7;
+	r.copy1.lease_data_term = 7;
+	r.copy1.lease_flags = HAMMER2_LEASEF_HELD;
+	r.copy1.lease_cut = 0x1234;
+	rc = req(HAMMER2IOC_REMOTE_ADD, &r);
+	id = r.copy1.copyid;
+	n = rc == 0 && scan(id, &r) == 0 && r.copy1.lease_term == 0 &&
+	    r.copy1.lease_data_term == 0 && r.copy1.lease_flags == 0 &&
+	    r.copy1.lease_cut == 0;
+	r.copyid = id;
+	r.fd = -1;
+	r.copy1.lease_term = 9;
+	r.copy1.lease_cut = 0x5678;
+	rc = req(HAMMER2IOC_REMOTE_ADD, &r);
+	say("add-lease-bytes-ignored", n && rc == 0 && scan(id, &r) == 0 &&
+	    r.copy1.lease_term == 0 && r.copy1.lease_cut == 0 ? 0 : 1);
+	say("del-lease-row", del(id, NULL));
+	say("rows-after-lease", rows());
+
 	/* label and path filled to their last byte, no terminator */
 	memset(&r, 0, sizeof(r));
 	r.copyid = -1;
