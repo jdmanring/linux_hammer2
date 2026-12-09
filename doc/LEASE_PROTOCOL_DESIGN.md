@@ -1,6 +1,6 @@
 # The lease protocol: one writer per PFS, replicated by the pass
 
-Status: ruled; 3.2.2 built (the section "As built" at the end), the
+Status: ruled; 3.2.2 and 3.2.3 built (the section "As built" at the end), the
 rest not. Each section states the archive's
 obligation (stage 3.1 of the plan archived as
 `p7-notes/plan-archive-to-8c1fe46.md`), what the tree does today at the
@@ -2503,6 +2503,33 @@ Read on two volumes by `cluster-wire.sh` under `H2_WIRE_PASS=1`: as many
 level lines as verified passes, and B's row on the media carrying the
 last cut while A's carries none; a module without the record fails that
 check alone. DragonFly 6.4 checks and mounts a volume carrying the cut,
-and refuses one with a byte of it changed. No term is granted yet, so
-`lease_term` reads 0 everywhere and neither `EBUSY` can fire; their
-readings come with 3.2.3, the term written on grant.
+and refuses one with a byte of it changed. No term was granted at
+3.2.2, so `lease_term` read 0 everywhere and neither `EBUSY` could
+fire.
+
+3.2.3, row 3: the term written on grant, in section 2's write order.
+`hammer2_lease_grant()` (`hammer2_remote.c:2749`), under the volume data
+lock, answers `ENOENT` when no row of the PFS's device names its
+cluster and `EALREADY` for a term not above the record's, writes the
+term into every row naming the cluster, then commits it by the PFS
+sync, whose second stage writes a volume header and flushes the device
+cache after it. Since that sync returns no error of its own, the answer
+reads the PFS's error sequence, sampled before the sync, beside the
+device test; either withholds it with `EIO`. A withheld term stays in
+memory, so the next header written carries it and this member then
+refuses it; that refusal is safe, since a term only rises. Until row 4's
+lease commands exist the grant is reached from the debug build's
+`lease_grant` parameter, `"<label> <term>"`, which takes `hammer2_mntlk`
+as the synchronization pass does around its own PFS sync;
+`lease_persist_hold_ms` holds between the commit and the answer, the
+placement section 13's `fail_lease_at=persist` names.
+
+Read by `script/ioctl-remote.sh`: both `EBUSY` refusals keep the row
+and its term, a second row of the cluster takes the term from the
+record, and the header on the media carries it; a grant whose header
+write failed under `dm-flakey` answers `EIO` with the device unmarked,
+so the error sequence alone withheld it; and with the guest destroyed
+inside the hold (`H2_LEASE_CUT=1`) the media carries the term with no
+answer given, which are section 2's two proofs. Each has a module that
+fails it: the last-row test answering no, the error sequence unread,
+and the hold placed before the commit.

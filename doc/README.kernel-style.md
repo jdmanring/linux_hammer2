@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:3031`), the same form checkpatch reads at
+(`hammer2_remote.c:3081`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -576,6 +576,12 @@ is new.
 debug print in `hammer2_synchro.c`, all in the tree's BSD style:
 unnamed prototype arguments, continuation lines indented by spaces,
 a split format string and `return (x);`. No category is new.
+
+1,773 to 1,780 with the lease grant in `hammer2_remote.c`, its
+prototype in `hammer2.h` and its debug-build parameter in
+`hammer2_vfsops.c`: two unnamed prototype arguments, one continuation
+line indented by spaces, two `return (x);`, and an `EIO` and an `ENOENT`
+returned positive inside the module. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
