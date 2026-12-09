@@ -583,6 +583,12 @@ prototype in `hammer2.h` and its debug-build parameter in
 line indented by spaces, two `return (x);`, and two `EIO`, an `ENOENT`
 and an `EROFS` returned positive inside the module. No category is new.
 
+1,782 to 1,787 with the debug build's `fail_cache_flush` in
+`hammer2_vfsops.c` and `hammer2_dev_flush_failed()`, which marks the
+device on a failed cache flush, with their prototypes in `hammer2.h`:
+three unnamed prototype arguments, one `return (x);`, and one `EIO`
+returned positive inside the module. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

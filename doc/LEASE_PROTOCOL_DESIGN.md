@@ -2521,12 +2521,12 @@ device test; either withholds it with `EIO`. A header write that fails
 in any sync on the device, another PFS's included, is in the block
 device's own error sequence (`mark_buffer_write_io_error()`), which
 the grant's sync reads before its header step and marks the device by
-(`hammer2_devvp_sync()`). A failed cache flush reaches no sequence, so
-one in another PFS's sync, or in this PFS's own sync between the
-term's write and the sample, is not read, and the grant can answer 0
-over a header still in a volatile cache; `fsync` on a sibling PFS has
-the same gap. Open, for an increment of its own with a debug knob
-that fails the flush. A withheld term stays in
+(`hammer2_devvp_sync()`). A failed cache flush reaches no sequence, and
+since 1.0.137 marks the device instead (`hammer2_dev_flush_failed()`),
+so one in another PFS's sync, or in this PFS's own sync between the
+term's write and the sample, withholds the answer through the device
+test, as it fails an `fsync` on a sibling PFS; one before the header
+also leaves the header unwritten. A withheld term stays in
 memory, so the next header written carries it and this member then
 refuses it; that refusal is safe, since a term only rises. Until row 4's
 lease commands exist the grant is reached from the debug build's

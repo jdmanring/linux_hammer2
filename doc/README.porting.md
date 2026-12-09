@@ -631,12 +631,16 @@ outside `->sync_fs` found it, went on accepting writes until its own
 next sync. The mark is per device where `hpanic`'s flag is the module's:
 a second volume mounted beside the failed one goes on writing, and the
 failed one, unmounted and mounted again in the same module load, reads
-its last commit and takes writes. Two limits are known and not driven. A
-cache flush that fails ahead of the header is reported and marks
-nothing, and the header is written after it, as upstream has it. And the
-mark does not tell a data block's device write from a metadata block's:
-either stops the volume, where only the second has to, which is the
-`DEFER` beside `hammer2_devvp_sync()`. A data block the allocator could
+its last commit and takes writes. A failed cache flush in the volume
+step marks the device too (`hammer2_dev_flush_failed()`), the one before
+the header or the one after it, since `blkdev_issue_flush()` sets no
+error sequence that another PFS of the device could read; and where the
+flush before the header failed, no header is written over it. Upstream
+writes the header after a failed flush and returns the flush's status
+(`doc/upstream/`, the flush patches). One limit is known and not driven:
+the mark does not tell a data block's device write from a metadata
+block's, and either stops the volume, where only the second has to, which is
+the `DEFER` beside `hammer2_devvp_sync()`. A data block the allocator could
 not place never reaches the device and is its file's error alone.
 
 Concurrent callers share a commit (`hammer2_fsync_commit()`). Each takes
