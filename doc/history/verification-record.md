@@ -32614,7 +32614,7 @@ add copies the cluster's record over userland's bytes under the same
 lock (`hammer2_ioctl.c:258-262`). Reading it raised a second shape, a
 header carrying the term written and failed by another PFS's sync. A
 per-device count of failed headers was built for it and withdrawn
-unpushed (`superseded/hdrcount-10a49953/`) when its trial voided on its
+unpushed (`superseded/hdrcount/`) when its trial voided on its
 own premise: the sibling's sync had already marked the device from the
 earlier failed header, which is in the block device mapping's error
 sequence (`mark_buffer_write_io_error()`, `fs/buffer.c:1022-1030` at the
