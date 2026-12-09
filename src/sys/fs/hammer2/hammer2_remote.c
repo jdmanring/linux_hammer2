@@ -2739,9 +2739,11 @@ hammer2_lease_record_level(hammer2_dev_t *hmp, const struct uuid *clid,
  * and flushes the device cache after it.  The caller may answer only on
  * 0: the sync returns no error of its own, so a header write or cache
  * flush that failed is read from the PFS's error sequence, sampled
- * before the sync, beside the device test.  ENOENT with no row naming
- * the cluster, EALREADY for a term not above the record's, EIO when the
- * commit failed.  A failed commit leaves the term in memory, where the
+ * before the sync, beside the device test.  EROFS on a device opened
+ * read-only and EIO on one already in error, neither of which can commit
+ * it, as REMOTE_ADD refuses both; ENOENT with no row naming the cluster,
+ * EALREADY for a term not above the record's, EIO when the commit
+ * failed.  A failed commit leaves the term in memory, where the
  * next header that is written carries it; the term never moves down, so
  * no grant below it can follow.  Called under hammer2_mntlk.
  */
@@ -2756,6 +2758,10 @@ hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
 	hmp = hammer2_pfs_first_bdev(pmp);
 	if (hmp == NULL)
 		return (ENOENT);
+	if (hmp->rdonly)
+		return (EROFS);
+	if (hammer2_dev_in_error(hmp))
+		return (EIO);
 	hammer2_voldata_lock(hmp);
 	n = hammer2_lease_read_locked(hmp, &pmp->pfs_clid, &rec);
 	if (n == 0 || term <= rec.lease_term) {
