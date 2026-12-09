@@ -767,3 +767,42 @@ from code there, and reproduced on this port, whose two sites were
 upstream's test, count and set until this fix. `bugs.dragonflybsd.org`
 was not searched, for the proof-of-work reason above, so the defect is
 not claimed unreported.
+
+## hammer2_ioctl-inode-set-algo
+
+`dragonfly-hammer2_ioctl-inode-set-algo.patch` and
+`ports-hammer2_ioctl-inode-set-algo.patch`.
+
+`hammer2_ioctl_inode_set()` stores the caller's check and compression
+bytes as given, and the next write switches on them. A check algorithm
+past `HAMMER2_CHECK_FREEMAP` takes the `default:` arm of
+`hammer2_chain_setcheck()`, and a compression method past
+`HAMMER2_COMP_ZLIB` takes the `default:` of the write's compression
+switch. The patches refuse both with `EINVAL` before the transaction
+opens. The level a compression byte carries is not read, since the write
+path clamps it.
+
+The consequence differs between the trees, read from each at the head
+below. In Kusumi's ports the check arm is `hpanic()`, a panic, in
+`src/sys/fs/hammer2/hammer2_chain.c` on the write and in
+`hammer2_chain_testcheck()` on a read (`:4651` and `:4703` in FreeBSD and
+OpenBSD, `:4670` and `:4722` in NetBSD); this port's `hpanic()` marks
+its devices in error instead (`script/inode-set-algo.sh`). In DragonFly
+the two arms print and the read's returns a pass, so every block written
+under such a byte carries no check and reads back unverified, with a
+line each time. A volume DragonFly wrote that way puts a port into its
+check arm on the first read of such a block. An unknown compression
+method is printed and the block written uncompressed in all four.
+
+Still present at head on 2026-12-08, read through the forge API:
+DragonFly `984534808845` stores both bytes in
+`hammer2_ioctl_inode_set()` at `sys/vfs/hammer2/hammer2_ioctl.c:989`,
+unchanged since `c5cc81fefa16` (2026-05-28); Kusumi's FreeBSD, NetBSD
+and OpenBSD heads (`3df307f7db`, `64095c3947`, `a3747df966`) at
+`src/sys/fs/hammer2/hammer2_ioctl.c:594`, `:615` and `:612`, the same
+body in all three. The ports patch applies to all three and the DragonFly patch to
+its head. Neither has been compiled on a BSD. `hammer2 setcheck` and
+`hammer2 setcomp` accept only known names, so the bytes are reachable
+through the ioctl by a root caller and not through the utility.
+`bugs.dragonflybsd.org` was not searched, for the proof-of-work reason
+above, so it is not claimed unreported.
