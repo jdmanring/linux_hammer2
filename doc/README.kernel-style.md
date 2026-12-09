@@ -568,6 +568,9 @@ positive inside the module as everywhere else in it. No category is new.
 `return (EROFS);`, as `REMOTE_ADD` and `_DEL` already answer. No category
 is new.
 
+1,750 to 1,760 with the writing ioctls' refusal of a device in error: ten
+`return (EIO);`, one beside each read-only refusal. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
