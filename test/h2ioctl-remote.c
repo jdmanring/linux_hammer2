@@ -381,6 +381,8 @@ run_err(const char *file)
 	say("err-del", del(-1, "pre"));
 	say("err-rep", rep(1));
 	say("err-pre-row", pre_row());
+	/* What memory holds after the grant refused on the marked device. */
+	say("err-pre-term", term_of("pre"));
 	say("err-rows", rows());
 	say("err-pfs-create", pfsreq(HAMMER2IOC_PFS_CREATE, "ERRPFS", 0));
 	say("err-pfs-delete", pfsreq(HAMMER2IOC_PFS_DELETE, "PREPFS", 0));
