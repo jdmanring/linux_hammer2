@@ -1390,6 +1390,7 @@ extern unsigned int hammer2_pfsalloc_walk_hold_ms;	/* Linux */
 extern unsigned int hammer2_snapshot_hold_ms;	/* Linux */
 extern unsigned int hammer2_snapdel_hold_ms;	/* Linux */
 extern unsigned int hammer2_cdevfree_hold_ms;	/* Linux */
+extern unsigned int hammer2_lease_persist_hold_ms;	/* Linux */
 extern int hammer2_alloc_count;		/* Linux */
 extern int hammer2_fail_alloc_count;	/* Linux */
 extern int hammer2_sync_force_rescan;	/* Linux */
@@ -1807,6 +1808,7 @@ int hammer2_lease_read_locked(hammer2_dev_t *, const struct uuid *,
 	    hammer2_volconf_t *);
 int hammer2_lease_record_level(hammer2_dev_t *, const struct uuid *,
 	    uint64_t);
+int hammer2_lease_grant(hammer2_pfs_t *, uint32_t);
 
 /*
  * Linux: a connection device holds a remote element's proxy chains and no
