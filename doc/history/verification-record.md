@@ -32036,3 +32036,146 @@ staging names. Its one observation, read at its line and kept below:
   peer's feed refuses. Not driven; the trigger is the next change to
   that function or a cluster arm that sets a file's check.
 - The patches under `doc/upstream/` have not been compiled on a BSD.
+
+## A restarted pass resumes its capped root scan, 2026-12-08
+
+C2 (1.0.130) left the restarted pass's cost open. The first snapshot pass
+after a thread start that finds a kept target runs with `rescan_now` set,
+and `walks` excluded such a pass from 1a, so each time the deferral cap
+stopped its root scan it began again from key 0: the k-th scan walks
+k x 1001 keys before deferring the next thousand. The exclusion's reason
+in `doc/SYNC_DESIGN.md` was that the pass compares every inode; that
+names what the pass does with a root inode it reaches (defers it
+whatever its tid), not which keys a segment reaches, and a resumed
+segment starts at the lowest key neither cursor compared, so each root
+key is still reached once.
+
+### The measurement
+
+`rr1.sh` (`p8-notes/restart-rescan/`, expectations in its header,
+`rr1.log`, `result.md`), `cluster-sync.sh H2_CRASH=1` at `H2_NBIG2`
+20000, 40000 and 80000 on `h2debug-7.3tls`, alternating the module of
+`02aa491a` with a prototype that drops `!thr->rescan_now` from `walks`
+and changes nothing else (`proto.diff`). Every run exit 0 at 54 checks.
+The restarted pass, read from each kept klog by `rr-read.py`:
+
+| files | pass, 02aa491a | pass, prototype | keys walked, 02aa491a | keys walked, prototype | rounds |
+|---|---|---|---|---|---|
+| 20000 | 83.7 s | 49.4 s | 941,012 | 80,128 | 2, 2 |
+| 40000 | 143.0 s | 91.0 s | 1,201,579 | 120,128 | 3, 2 |
+| 80000 | 374.2 s | 232.6 s | 3,128,214 | 200,128 | 3, 2 |
+
+At 40000 and 80000 the carried form's round 1 ended on `syncsnap: scan
+parent ... deleted, scan ended`, the handled collapse its repeated walks
+meet on a slave being restructured, and a third round verified; no
+prototype run printed that line. Both forms acted on the same totals.
+In every run the slave matched the master entry for entry and block for
+block, and `fsck_hammer2` read both images clean. The header predicted
+the prototype would fail the harness's restart check; it passed,
+because that check read only the rescan-all line and the START_SCAN
+fields, which both forms print.
+
+### The change
+
+`8ace04f6` narrows that check to the restarted pass's own window: the
+caps that left a key to compare must equal the segments begun past key 0,
+and be nonzero. Over the six kept runs the module of `02aa491a` reads
+40 and 0, 59 and 14, 99 and 24, and the prototype 40 and 40, 59 and 59,
+99 and 99. It also holds the tree arm's `H2_FORCE_RESCAN` change to the
+check that a snapshot pass replaces its root rescan, from which it was
+exempt for the same reason. The module of `02aa491a` under this harness
+is the control. `d6ef0acf` drops `!thr->rescan_now` from `walks`
+(`hammer2_synchro.c:854`, a port line already marked) and rewrites the
+design note's two sentences; `099ce8d5` the testing row and six moved
+script citations.
+
+### Readings
+
+`final.sh`, `rerun.sh` and `rerun2.sh`, each at `099ce8d5` (expectations
+in each header, `final.log`, `rerun.log`, `rerun2.log`), tip modules `ko-tip-099ce8d5-{debug,kasan}.ko`
+(sha256 `5a151dcde8aa04d8...`, `42e34c9a62aaf339...`) for
+`sync-restart-rescan.sh`:
+
+| arm | build | exit | checks | the restarted pass, caps and resumed |
+|---|---|---|---|---|
+| crash, control | debug | 1 | 54, 1 failed: the restart check alone | 40 and 0 |
+| crash | debug | 0 | 54 | 39 and 39 |
+| crash with `H2_PRUNE=1` | debug | 0 | 54 | 39 and 39 |
+| `H2_FORCE_RESCAN`, control | debug | 1 | 53, 1 failed: change 1 alone, 13 scans from key 0 in 2 rounds, 0 resumed, 0 alone | |
+| `H2_FORCE_RESCAN` | debug | 0 | 53; change 1: 2 from key 0, 10 resumed, 1 alone | |
+| `sync-restart-rescan.sh` | debug | 0 | | |
+| default | debug | 0 | 65 | |
+| `test-fixtures.sh`, `test-enospc.sh` | debug | 0, 0 | 0 failures each | |
+| crash, final.sh | KASAN | 1 | 54, 2 failed: the two cut-name checks | 40 and 40 |
+| crash, rerun.sh twice | KASAN | 2, 2 | 53 judged, 0 failed; one void each | 40 and 40, 40 and 40 |
+| crash, rerun2.sh | KASAN | 0 | 54 | 39 and 39 |
+| `H2_FORCE_RESCAN` | KASAN | 0 | 53; change 1: 2 from key 0, 10 resumed, 1 alone | |
+| `sync-restart-rescan.sh` | KASAN | 0 | | |
+| default | KASAN | 0 | 65 | |
+| `test-fixtures.sh`, `test-enospc.sh` | KASAN | 0, 0 | 0 failures each | |
+
+No run printed a kernel warning, lockdep, KASAN or UBSAN report, and the
+host's QEMU core count stayed 0. The control rows are the harness of
+`8ace04f6` over the module of `02aa491a` (worktree `scratch/rescan-ctl`).
+final.sh's control crash run was ended by a SIGTERM after its build
+(exit 143, `final-crash-ctl-099ce8d5.out`), cause unread and the guest
+not reached; rerun.sh's is the one read. Each control fails on its own
+check alone.
+
+final.sh's KASAN crash run failed the two checks that read the cut's
+snapshot names on the host: the target on the slave's media at the cut
+and listed before the mount, the source on the master's. The restarted
+pass found both and deleted the source (`fixtures/cluster-run-20261208-040140.klog`),
+and its thread ran at clindex 0 where every other kept run reads 1. In
+rerun.sh's two KASAN runs both checks passed, 1 on the media, 1 kept, 1
+listed. Each of those two voided one check, that an unmount of a lone
+SLAVE right after a pass stops its thread at once: the unmount waited
+1,276 ms and 4,596 ms with its stack at 1 s in `blkdev_issue_flush()`
+under `hammer2_vfs_sync_pmp()`, which the harness's rule of `5702d1de`
+reads as the host device's flush and not the stop. rerun2.sh's KASAN run
+judged every check, that one at 976 ms.
+
+Instruments at `099ce8d5` (`host-instruments-099ce8d5.out`): W=1 0 on
+the four trees, with `HAMMER2_INVARIANTS=1` and without; the analyzer 16
+and smatch 59 candidates, the same rows as at `b8f3078f` after line
+numbers are normalized; the compile database 24 entries. The host gates
+(inventory, citations, history, doc-prose, posix, checkpatch, syntax
+130 and 0) passed at `099ce8d5`, and the harness selftest read 71
+samples and 83 patterns with 0 failures.
+
+This answers the open item the C2 entry left ("Whether 1a's resume is
+sound with `rescan_now` set is unread"): a resumed segment reaches each
+root key once, and the slave matched the master at every size above.
+
+The branch is merged with 1.0.131 rather than rebased onto it, since the
+outputs above name `099ce8d5`. The merge adds the inode-set refusal in
+`hammer2_ioctl.c` and its harness, which share no line with this change;
+the readings are of `099ce8d5`, and the pre-push hook builds the merged
+module.
+
+### Review
+
+One round, role:reviewer, over `02aa491a..099ce8d5`, SIGN-OFF
+(`review-round1.md`, recovered from the agent's handback, and
+`review-round1-dispositions.md`). Its reading of the scan held at the
+lines: a round that is not narrowed begins at `HAMMER2_KEY_MIN`, and
+`rescan_upto` gates deferral, not comparison. Its two findings needed no
+change. It cited the control at 40 caps and 0 resumed before any control
+crash run had completed; rerun.sh's later read exactly that, but the
+report did not read it, and it did not read the raw klogs of `rr1.sh` or
+run the gates.
+
+### Left open
+
+- The prototype's own pass grows faster than linear (1.1, 1.4, 2.2 s a
+  segment at 40, 60 and 100 segments, each acting about 2,400 keys), the
+  same in both forms: the insert into a growing directory, unread.
+- `cluster-sync.sh` names its two volumes `/dev/vdb` and `/dev/vdc` in the
+  guest by the order libvirt attaches them, not by serial, the class the
+  harness `sync-elem-delete.sh` fixed in `1653efa8`. A swap of the two
+  would put each element's writes on the other's image, which fits the
+  KASAN run's clindex 0 and the two name checks it failed, and nothing
+  else on record tells it apart; of the 24 kept runs that judge the
+  target's name check, that run is the one that failed it. Trigger: the
+  next change to the harness's disk attach, with
+  `inc18/cluster-wire-serial-diagnostic.patch`.
