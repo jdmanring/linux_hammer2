@@ -564,6 +564,10 @@ four spaces (two); `hammer2_remote_prune_tid()` returns with
 algorithm or compression method: two `return (EINVAL);`, the errno
 positive inside the module as everywhere else in it. No category is new.
 
+1,749 to 1,750 with `REMOTE_REP`'s refusal on a read-only device: one
+`return (EROFS);`, as `REMOTE_ADD` and `_DEL` already answer. No category
+is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
