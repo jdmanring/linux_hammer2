@@ -1390,7 +1390,7 @@ rather than from the design document alone.
   and the check returns `EDEADLK` also for a key some masters hold and the
   rest do not (decision C).
 - **C8. PFS roots are stamped from each host's super-root counter at
-  creation** (`hammer2_ioctl.c:600-601`, `:608`), and a mount-time repair of
+  creation** (`hammer2_ioctl.c:601`, `:608`), and a mount-time repair of
   a mis-flagged root re-stamps its `mirror_tid` on one host, keeping
   `modify_tid` (`hammer2_vfsops.c:2560-2561`), so two roots of one
   cluster differ on `modify_tid` and `mirror_tid` from birth, and a
