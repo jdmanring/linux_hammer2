@@ -6,6 +6,13 @@
  * volume with no rows: `rw` on a read-write mount, then `ro` after a
  * read-only remount.
  *
+ * On a second volume it drives every writing ioctl on a device in error:
+ * `errsetup` adds row "pre" and PFS PREPFS before the device fails, `err`
+ * issues each writer once with arguments it would take on a healthy
+ * device, and `errafter`, after a remount, reads what the media kept.
+ * HAMMER2IOC_DESTROY is not among them: it is built only with
+ * HAMMER2_INVARIANTS and answers EOPNOTSUPP otherwise.
+ *
  * Output is one `case <name> <value>` line per case, value being 0 for
  * success or the negated errno, as test/hammer2-ioctl-exercise.c prints,
  * except the few cases that report a count or a yes (0) or no (1). The
@@ -181,6 +188,107 @@ run_rw(void)
 	    -errno : 0);
 }
 
+/* A PFS request carrying a label and fresh identifiers. */
+static int
+pfsreq(unsigned long cmd, const char *name, uint32_t flags)
+{
+	hammer2_ioc_pfs_t pfs;
+	int ufd;
+
+	memset(&pfs, 0, sizeof(pfs));
+	snprintf(pfs.name, sizeof(pfs.name), "%s", name);
+	pfs.pfs_type = HAMMER2_PFSTYPE_MASTER;
+	pfs.pfs_flags = flags;
+	ufd = open("/dev/urandom", O_RDONLY);
+	if (ufd < 0 || read(ufd, &pfs.pfs_fsid, sizeof(pfs.pfs_fsid)) !=
+	    sizeof(pfs.pfs_fsid) || read(ufd, &pfs.pfs_clid,
+	    sizeof(pfs.pfs_clid)) != sizeof(pfs.pfs_clid))
+		return (-EBADE);
+	close(ufd);
+	return (ioctl(fd, cmd, &pfs) < 0 ? -errno : 0);
+}
+
+/* Whether copyid 1 holds row "pre": 0 yes, 1 no. */
+static int
+pre_row(void)
+{
+	hammer2_ioc_remote_t r;
+
+	return (scan(1, &r) == 0 &&
+	    strcmp((char *)r.copy1.path, "pre") == 0 ? 0 : 1);
+}
+
+static void
+run_errsetup(void)
+{
+	hammer2_ioc_remote_t r;
+
+	say("setup-add-pre", add(-1, "pre", HAMMER2_PFSTYPE_MASTER, 0, &r));
+	say("setup-pre-row", pre_row());
+	say("setup-pfs-create", pfsreq(HAMMER2IOC_PFS_CREATE, "PREPFS", 0));
+}
+
+/* The device is in error: every writer, each on a valid request. */
+static void
+run_err(const char *file)
+{
+	hammer2_ioc_remote_t r;
+	hammer2_ioc_inode_t ino;
+	hammer2_ioc_bulkfree_t bfi;
+	hammer2_ioc_growfs_t grow;
+	int ffd;
+
+	say("err-add", add(-1, "err", HAMMER2_PFSTYPE_MASTER, 0, &r));
+	say("err-del", del(-1, "pre"));
+	say("err-rep", rep(1));
+	say("err-pre-row", pre_row());
+	say("err-rows", rows());
+	say("err-pfs-create", pfsreq(HAMMER2IOC_PFS_CREATE, "ERRPFS", 0));
+	say("err-pfs-delete", pfsreq(HAMMER2IOC_PFS_DELETE, "PREPFS", 0));
+	say("err-snapshot", pfsreq(HAMMER2IOC_PFS_SNAPSHOT, "ERRSNAP",
+	    HAMMER2_PFSFLAGS_NOSYNC));
+	ffd = open(file, O_RDONLY);
+	memset(&ino, 0, sizeof(ino));
+	if (ffd < 0 || ioctl(ffd, HAMMER2IOC_INODE_GET, &ino) < 0) {
+		say("err-inode-get", -errno);
+	} else {
+		say("err-inode-get", 0);
+		ino.flags = HAMMER2IOC_INODE_FLAG_COMP;	/* the value it holds */
+		say("err-inode-set", ioctl(ffd, HAMMER2IOC_INODE_SET, &ino) < 0 ?
+		    -errno : 0);
+	}
+	if (ffd >= 0)
+		close(ffd);
+	memset(&bfi, 0, sizeof(bfi));
+	bfi.size = 8 * 1024 * 1024;
+	say("err-bulkfree", ioctl(fd, HAMMER2IOC_BULKFREE_SCAN, &bfi) < 0 ?
+	    -errno : 0);
+	memset(&grow, 0, sizeof(grow));
+	say("err-growfs", ioctl(fd, HAMMER2IOC_GROWFS, &grow) < 0 ?
+	    -errno : 0);
+	say("err-growfs-modified", grow.modified);
+}
+
+/* After a remount: what the media holds. */
+static void
+run_errafter(void)
+{
+	hammer2_ioc_pfs_t pfs;
+	const char *names[] = { "PREPFS", "ERRPFS", "ERRSNAP" };
+	char label[32];
+	int i;
+
+	say("after-pre-row", pre_row());
+	say("after-rows", rows());
+	for (i = 0; i < 3; i++) {
+		memset(&pfs, 0, sizeof(pfs));
+		snprintf(pfs.name, sizeof(pfs.name), "%s", names[i]);
+		snprintf(label, sizeof(label), "after-lookup-%s", names[i]);
+		say(label, ioctl(fd, HAMMER2IOC_PFS_LOOKUP, &pfs) < 0 ?
+		    -errno : 0);
+	}
+}
+
 static void
 run_ro(void)
 {
@@ -196,8 +304,11 @@ run_ro(void)
 int
 main(int argc, char **argv)
 {
-	if (argc != 3 || (strcmp(argv[1], "rw") && strcmp(argv[1], "ro"))) {
-		fprintf(stderr, "usage: h2ioctl-remote rw|ro <mount>\n");
+	if (!(argc == 3 && (!strcmp(argv[1], "rw") || !strcmp(argv[1], "ro") ||
+	    !strcmp(argv[1], "errsetup") || !strcmp(argv[1], "errafter"))) &&
+	    !(argc == 4 && !strcmp(argv[1], "err"))) {
+		fprintf(stderr, "usage: h2ioctl-remote rw|ro|errsetup|errafter "
+		    "<mount>, h2ioctl-remote err <mount> <file>\n");
 		return (2);
 	}
 	fd = open(argv[2], O_RDONLY);
@@ -207,8 +318,14 @@ main(int argc, char **argv)
 	}
 	if (!strcmp(argv[1], "rw"))
 		run_rw();
-	else
+	else if (!strcmp(argv[1], "ro"))
 		run_ro();
+	else if (!strcmp(argv[1], "errsetup"))
+		run_errsetup();
+	else if (!strcmp(argv[1], "err"))
+		run_err(argv[3]);
+	else
+		run_errafter();
 	close(fd);
 	return (0);
 }
