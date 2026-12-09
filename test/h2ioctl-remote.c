@@ -13,6 +13,9 @@
  * HAMMER2IOC_DESTROY is not among them: it is built only with
  * HAMMER2_INVARIANTS and answers EOPNOTSUPP otherwise.
  *
+ * `leaseadd` and `lease` drive the rows a granted term lives in, around
+ * a grant the script makes between them.
+ *
  * Output is one `case <name> <value>` line per case, value being 0 for
  * success or the negated errno, as test/hammer2-ioctl-exercise.c prints,
  * except the few cases that report a count or a yes (0) or no (1). The
@@ -250,12 +253,116 @@ pre_row(void)
 	    strcmp((char *)r.copy1.path, "pre") == 0 ? 0 : 1);
 }
 
+/* The cluster id of the PFS labelled name; 0 or the negated errno. */
+static int
+clid_of(const char *name, struct uuid *clid)
+{
+	hammer2_ioc_pfs_t pfs;
+
+	memset(&pfs, 0, sizeof(pfs));
+	snprintf(pfs.name, sizeof(pfs.name), "%s", name);
+	if (ioctl(fd, HAMMER2IOC_PFS_LOOKUP, &pfs) < 0)
+		return (-errno);
+	*clid = pfs.pfs_clid;
+	return (0);
+}
+
+/* A MASTER row at copyid (-1 picks) naming cluster clid. */
+static int
+addc(int copyid, const char *path, const struct uuid *clid,
+    hammer2_ioc_remote_t *r)
+{
+	memset(r, 0, sizeof(*r));
+	r->copyid = copyid;
+	r->fd = -1;
+	snprintf((char *)r->copy1.path, sizeof(r->copy1.path), "%s", path);
+	r->copy1.remote_pfs_type = HAMMER2_PFSTYPE_MASTER;
+	r->copy1.pfs_clid = *clid;
+	return (req(HAMMER2IOC_REMOTE_ADD, r));
+}
+
+/* The copyid of the row holding path, or -1. */
+static int
+find(const char *path)
+{
+	hammer2_ioc_remote_t r;
+	int id = 0;
+
+	while (id >= 0) {
+		if (scan(id, &r) != 0)
+			return (-1);
+		if (r.copy1.copyid != 0 &&
+		    strcmp((char *)r.copy1.path, path) == 0)
+			return (r.copy1.copyid);
+		id = r.nextid;
+	}
+	return (-1);
+}
+
+/* Row path's lease term, or -1 when no row holds path. */
+static int
+term_of(const char *path)
+{
+	hammer2_ioc_remote_t r;
+	int id = find(path);
+
+	return (id > 0 && scan(id, &r) == 0 ? (int)r.copy1.lease_term : -1);
+}
+
+/*
+ * The grant's rows (doc/LEASE_PROTOCOL_DESIGN.md, sections 2 and 12),
+ * on a volume whose PFS ROOT is mounted.  `leaseadd` makes row "lease"
+ * naming ROOT's cluster; the script then grants a term through the debug
+ * build's lease_grant parameter, and `lease` drives the refusals that
+ * keep the granted term.
+ */
+static void
+run_leaseadd(void)
+{
+	hammer2_ioc_remote_t r;
+	struct uuid c;
+
+	say("lease-clid", clid_of("ROOT", &c));
+	say("lease-add", addc(-1, "lease", &c, &r));
+	say("lease-add-term", term_of("lease"));
+}
+
+static void
+run_lease(void)
+{
+	hammer2_ioc_remote_t r;
+	struct uuid c, o;
+	int id;
+
+	say("lease-clid-again", clid_of("ROOT", &c));
+	say("lease-row-term", term_of("lease"));
+	/* The cluster's last row carries the term away: refused. */
+	say("lease-del-last", del(-1, "lease"));
+	say("lease-row-after-del", term_of("lease"));
+	/* Another cluster written over it deletes it: refused alike. */
+	memset(&o, 0x5a, sizeof(o));
+	id = find("lease");
+	say("lease-add-other-over", addc(id, "lease", &o, &r));
+	say("lease-row-clid-kept", scan(id, &r) == 0 &&
+	    memcmp(&r.copy1.pfs_clid, &c, sizeof(c)) == 0 ? 0 : 1);
+	/* A second row of the cluster takes the record, term and all. */
+	say("lease-add-second", addc(-1, "lease2", &c, &r));
+	say("lease-second-term", term_of("lease2"));
+	/* Not the last row: deleted; then the last again: refused. */
+	say("lease-del-second", del(-1, "lease2"));
+	say("lease-del-last-again", del(-1, "lease"));
+	say("lease-row-final-term", term_of("lease"));
+}
+
 static void
 run_errsetup(void)
 {
 	hammer2_ioc_remote_t r;
+	struct uuid c;
 
-	say("setup-add-pre", add(-1, "pre", HAMMER2_PFSTYPE_MASTER, 0, &r));
+	/* Row "pre" names ROOT's cluster, so the script can grant on it. */
+	say("setup-clid", clid_of("ROOT", &c));
+	say("setup-add-pre", addc(-1, "pre", &c, &r));
 	say("setup-pre-row", pre_row());
 	say("setup-pfs-create", pfsreq(HAMMER2IOC_PFS_CREATE, "PREPFS", 0));
 }
@@ -311,6 +418,7 @@ run_errafter(void)
 	int i;
 
 	say("after-pre-row", pre_row());
+	say("after-pre-term", term_of("pre"));
 	say("after-rows", rows());
 	for (i = 0; i < 3; i++) {
 		memset(&pfs, 0, sizeof(pfs));
@@ -337,10 +445,12 @@ int
 main(int argc, char **argv)
 {
 	if (!(argc == 3 && (!strcmp(argv[1], "rw") || !strcmp(argv[1], "ro") ||
-	    !strcmp(argv[1], "errsetup") || !strcmp(argv[1], "errafter"))) &&
+	    !strcmp(argv[1], "errsetup") || !strcmp(argv[1], "errafter") ||
+	    !strcmp(argv[1], "leaseadd") || !strcmp(argv[1], "lease"))) &&
 	    !(argc == 4 && !strcmp(argv[1], "err"))) {
-		fprintf(stderr, "usage: h2ioctl-remote rw|ro|errsetup|errafter "
-		    "<mount>, h2ioctl-remote err <mount> <file>\n");
+		fprintf(stderr, "usage: h2ioctl-remote rw|ro|errsetup|errafter|"
+		    "leaseadd|lease <mount>, h2ioctl-remote err <mount> "
+		    "<file>\n");
 		return (2);
 	}
 	fd = open(argv[2], O_RDONLY);
@@ -356,6 +466,10 @@ main(int argc, char **argv)
 		run_errsetup();
 	else if (!strcmp(argv[1], "err"))
 		run_err(argv[3]);
+	else if (!strcmp(argv[1], "leaseadd"))
+		run_leaseadd();
+	else if (!strcmp(argv[1], "lease"))
+		run_lease();
 	else
 		run_errafter();
 	close(fd);
