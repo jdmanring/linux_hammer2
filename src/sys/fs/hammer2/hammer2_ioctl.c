@@ -143,15 +143,18 @@ hammer2_ioctl_remote_scan(hammer2_inode_t *ip, void *data)
 
 	hammer2_voldata_lock(hmp);
 	remote->copy1 = hmp->voldata.copyinfo[copyid];
-	hammer2_voldata_unlock(hmp);
 
 	/*
 	 * Adjust nextid (GET only)
+	 *
+	 * XXX Linux: under the volume data lock; upstream reads copyinfo[]
+	 * after the unlock, beside an ADD or DEL that writes it.
 	 */
 	while (++copyid < HAMMER2_COPYID_COUNT &&
 	       hmp->voldata.copyinfo[copyid].copyid == 0) {
 		;
 	}
+	hammer2_voldata_unlock(hmp);
 	if (copyid == HAMMER2_COPYID_COUNT)
 		remote->nextid = -1;
 	else
@@ -194,7 +197,12 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 	hmp = hammer2_pfs_first_bdev(pmp);	/* XXX Linux: was pfs_hmps[0] */
 	if (hmp == NULL)
 		return (EINVAL);
-	if (copyid >= HAMMER2_COPYID_COUNT)
+	/*
+	 * XXX Linux: copyids 0 and 255 are reserved (hammer2_disk.h, beside
+	 * copyinfo[]): 0 is an empty slot and 255 the local media.  Upstream
+	 * stores a row under either, and its pick below reaches 255.
+	 */
+	if (copyid == 0 || copyid >= HAMMER2_COPYID_COUNT - 1)
 		return (EINVAL);
 	if (hammer2_ioctl_remote_check(&remote->copy1))	/* XXX Linux */
 		return (EINVAL);
@@ -203,11 +211,12 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 
 	hammer2_voldata_lock(hmp);
 	if (copyid < 0) {
-		for (copyid = 1; copyid < HAMMER2_COPYID_COUNT; ++copyid) {
+		/* XXX Linux: to 254, was HAMMER2_COPYID_COUNT */
+		for (copyid = 1; copyid < HAMMER2_COPYID_COUNT - 1; ++copyid) {
 			if (hmp->voldata.copyinfo[copyid].copyid == 0)
 				break;
 		}
-		if (copyid == HAMMER2_COPYID_COUNT) {
+		if (copyid == HAMMER2_COPYID_COUNT - 1) {
 			error = ENOSPC;
 			goto failed;
 		}
@@ -236,14 +245,16 @@ hammer2_ioctl_remote_del(hammer2_inode_t *ip, void *data)
 	hmp = hammer2_pfs_first_bdev(pmp);	/* XXX Linux: was pfs_hmps[0] */
 	if (hmp == NULL)
 		return (EINVAL);
-	if (copyid >= HAMMER2_COPYID_COUNT)
+	/* XXX Linux: 0 and 255 are reserved, as in the ADD above */
+	if (copyid == 0 || copyid >= HAMMER2_COPYID_COUNT - 1)
 		return (EINVAL);
 	if (hmp->rdonly)	/* XXX Linux */
 		return (EROFS);
 	remote->copy1.path[sizeof(remote->copy1.path) - 1] = 0;
 	hammer2_voldata_lock(hmp);
 	if (copyid < 0) {
-		for (copyid = 1; copyid < HAMMER2_COPYID_COUNT; ++copyid) {
+		/* XXX Linux: to 254, was HAMMER2_COPYID_COUNT */
+		for (copyid = 1; copyid < HAMMER2_COPYID_COUNT - 1; ++copyid) {
 			if (hmp->voldata.copyinfo[copyid].copyid == 0)
 				continue;
 			if (strcmp(remote->copy1.path,
@@ -251,10 +262,14 @@ hammer2_ioctl_remote_del(hammer2_inode_t *ip, void *data)
 				break;
 			}
 		}
-		if (copyid == HAMMER2_COPYID_COUNT) {
+		if (copyid == HAMMER2_COPYID_COUNT - 1) {
 			error = ENOENT;
 			goto failed;
 		}
+	} else if (hmp->voldata.copyinfo[copyid].copyid == 0) {
+		/* XXX Linux: an empty row is not there, as by path above */
+		error = ENOENT;
+		goto failed;
 	}
 	hammer2_voldata_modify(hmp);
 	hmp->voldata.copyinfo[copyid].copyid = 0;
@@ -279,6 +294,8 @@ hammer2_ioctl_remote_rep(hammer2_inode_t *ip, void *data)
 		return (EINVAL);
 	if (copyid < 0 || copyid >= HAMMER2_COPYID_COUNT)
 		return (EINVAL);
+	if (hmp->rdonly)	/* XXX Linux: as ADD and DEL */
+		return (EROFS);
 
 	hammer2_voldata_lock(hmp);
 	hammer2_voldata_modify(hmp);
