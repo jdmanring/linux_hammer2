@@ -22,10 +22,20 @@
 #   section 12): ADD of a row whose cluster has no row here stores zero
 #   whatever userland sends, and ADD over that row keeps the zero. A
 #   module of b26a96ee's source stores userland's term and cut
-#   (add-lease-bytes-ignored 1 where 0). The two refusals that keep a
-#   granted term, DEL of a cluster's last row and ADD over it for another
-#   cluster, answer EBUSY only while a term is nonzero, which nothing sets
-#   before the grant is built, so neither has a case here.
+#   (add-lease-bytes-ignored 1 where 0).
+#
+# Then the volume is mounted read-write again for the grant (section 2,
+# the write order), reached through the debug build's lease_grant
+# parameter; a module built without HAMMER2_LOCKDEBUG has none, and the
+# run is COULD-NOT-RUN. A grant with no row naming PFS ROOT's cluster
+# answers ENOENT; row "lease" is added, term 3 is granted, and 3 again
+# and 2 answer EALREADY. The two refusals that keep a granted term, DEL
+# of the cluster's last row and ADD over it for another cluster, answer
+# EBUSY and leave the row as it was; a second row of the cluster takes
+# term 3 from the record, and its delete, not the last, is taken. The
+# header on the media then carries row "lease" at term 3. The control
+# for the two refusals is a module whose last-row test answers no
+# (0 where -16, each).
 #
 # SCAN finding nextid under the volume data lock has no case: it fails
 # only against an ADD or DEL racing the walk, and is read from code.
@@ -46,6 +56,23 @@
 # absent. HAMMER2IOC_DESTROY is built only with HAMMER2_INVARIANTS and is
 # not driven. A run whose fsync did not fail, or whose mount was already
 # read-only, has not put the device in error and is COULD-NOT-RUN.
+#
+# Row "pre" names PFS ROOT's cluster, and term 2 is granted while the
+# device is healthy. Right after the swap to error_writes, with nothing
+# dirty, term 3 is granted: the volume header write fails, the device is
+# not yet marked, and the grant answers EIO from the PFS's error sequence
+# alone. The control, a module that does not read that sequence, answers
+# 0. After the heal and remount the media's term is 2, the last
+# committed, since the failed fsync after it marked the device and the
+# unmount wrote no header; term 3, never answered, is then granted and
+# is on the media at the end.
+#
+# H2_LEASE_CUT=1 runs only the power-cut cell (section 13,
+# fail_lease_at=persist): row "lease" committed at term 0, the grant of
+# term 3 held by lease_persist_hold_ms after its commit and before its
+# answer, the guest destroyed inside the hold, and the media read on the
+# host: term 3 with no answer given. The control, a module whose hold
+# comes before the commit, leaves term 0. The guest's log is not read.
 #
 # Then the module is unloaded, and fsck_hammer2 reads both images on the
 # host. H2_KO names a module for the guest's kernel; H2_DM_FLAKEY names a
@@ -77,6 +104,15 @@ want() {	# description, extended regex that a line of the run must match
 is() {	# case name, value
 	want "$1 answers $2" "^  guest case $1 $2\$"
 }
+mterm() {	# image, row path: that row's lease term in the media's header
+	"$(dirname "$0")/h2-voldata.py" "$1" 2>/dev/null |
+	    sed -n "s/^row .* term \([0-9]*\) data_term .* path $2\$/\1/p"
+}
+media() {	# description, image, row path, term
+	v=$(mterm "$2" "$3"); nc=$((nc + 1))
+	[ "$v" = "$4" ] && echo "  ok    $1" ||
+	    { echo "  FAIL  $1: term '${v:-no row}' where $4"; nf=$((nf + 1)); }
+}
 down() {
 	virsh detach-disk $GUEST "$IE" >/dev/null 2>&1
 	virsh detach-disk $GUEST vdb >/dev/null 2>&1
@@ -104,9 +140,52 @@ virsh attach-disk $GUEST "$IR" vdb --targetbus virtio --serial h2iorem >/dev/nul
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$FL" "$GUEST_SSH:/tmp/dm-flakey.ko" &&
     scp -q "$X" "$GUEST_SSH:/tmp/h2remote" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 echo "ioctl-remote: module $(sha256sum "$KO" | cut -c1-16) on $kr"
+if [ "${H2_LEASE_CUT:-0}" = 1 ]; then
+	timeout 120 $SSH "$GUEST_SSH" sh <<"CUT" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
+[ -e /sys/module/hammer2/parameters/lease_grant ] || { echo "no lease_grant"; exit 9; }
+chmod 755 /tmp/h2remote; mkdir -p /mnt/h2r
+i=0; until [ -b /dev/disk/by-id/virtio-h2iorem ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+r=$(readlink -f /dev/disk/by-id/virtio-h2iorem)
+[ -b "$r" ] && mount -t hammer2 $r@ROOT /mnt/h2r || { echo "mount failed"; exit 9; }
+/tmp/h2remote leaseadd /mnt/h2r; echo "leaseadd exit $?"
+sync -f /mnt/h2r; echo "cut-sync $?"
+echo 120000 > /sys/module/hammer2/parameters/lease_persist_hold_ms
+setsid sh -c 'echo "ROOT 3" > /sys/module/hammer2/parameters/lease_grant' </dev/null >/dev/null 2>&1 &
+i=0; until dmesg | grep -q "hammer2: lease persist held" || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+dmesg | grep -q "hammer2: lease persist held" && echo "cut held" || echo "cut not held"
+echo "cut answers $(dmesg | grep -c 'hammer2: lease grant ROOT term 3')"
+CUT
+	virsh destroy $GUEST >/dev/null 2>&1
+	down
+	v=$(grep -E 'guest (insmod failed|mount failed|no lease_grant)$' "$T") && {
+		echo "ioctl-remote: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
+	want "row lease was added" '^  guest leaseadd exit 0$'
+	is lease-add 0
+	is lease-add-term 0
+	want "the row was committed before the grant" '^  guest cut-sync 0$'
+	want "the grant reached its hold after the commit" '^  guest cut held$'
+	want "no answer left before the cut" '^  guest cut answers 0$'
+	media "the media carries term 3 after the cut" "$IR" lease 3
+	fo=$("$FSCK" "$IR" 2>&1); fs=$?; nc=$((nc + 1))
+	[ $fs = 0 ] && echo "  ok    fsck_hammer2 reads the image clean" ||
+	    { echo "  FAIL  fsck_hammer2 reads the image clean: exit $fs"; echo "$fo" | tail -5 | sed 's/^/        /'; nf=$((nf + 1)); }
+	echo "ioctl-remote: cut: $nc check(s), $nf failed"
+	[ $nf = 0 ] || exit 1
+	exit 0
+fi
 timeout 300 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
 dmesg -C; echo h2ring-start > /dev/kmsg
 modprobe dm_mod; insmod /tmp/dm-flakey.ko; insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
+[ -e /sys/module/hammer2/parameters/lease_grant ] || { echo "no lease_grant"; exit 9; }
+# A grant of term $1 to PFS ROOT, printed as case grant-$2 with the
+# module's answer negated, as the exerciser prints an errno.
+grant() {
+	echo "ROOT $1" > /sys/module/hammer2/parameters/lease_grant 2>/dev/null
+	e=$(dmesg | sed -n "s/.*hammer2: lease grant ROOT term $1 error \([0-9]*\)\$/\1/p" | tail -1)
+	case "$e" in "") e=none ;; 0) ;; *) e=-$e ;; esac
+	echo "case grant-$2 $e"
+}
 chmod 755 /tmp/h2remote; mkdir -p /mnt/h2r
 # By serial: the guest names hot-added disks in its own order, so the
 # target names given to virsh are not the guest's /dev names.
@@ -119,6 +198,14 @@ umount /mnt/h2r; echo "umount $?"
 mount -t hammer2 -o ro $r@ROOT /mnt/h2r || { echo "mount failed"; exit 9; }
 /tmp/h2remote ro /mnt/h2r; echo "ro exit $?"
 umount /mnt/h2r; echo "umount ro $?"
+mount -t hammer2 $r@ROOT /mnt/h2r || { echo "mount failed"; exit 9; }
+grant 2 norow
+/tmp/h2remote leaseadd /mnt/h2r; echo "leaseadd exit $?"
+grant 3 first
+grant 3 again
+grant 2 lower
+/tmp/h2remote lease /mnt/h2r; echo "lease exit $?"
+umount /mnt/h2r; echo "umount lease $?"
 i=0; until [ -b /dev/disk/by-id/virtio-h2ioerr ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
 d=$(readlink -f /dev/disk/by-id/virtio-h2ioerr); sz=$(blockdev --getsz $d)
 ok="0 $sz flakey $d 0 180 0"; bad="0 $sz flakey $d 0 0 180 1 error_writes"
@@ -126,8 +213,10 @@ dmsetup create h2ie --table "$ok" || { echo "dmsetup failed"; exit 9; }
 swap() { dmsetup suspend --nolockfs h2ie && dmsetup load h2ie --table "$1" && dmsetup resume h2ie; echo "swap $2 $?"; }
 mkdir -p /mnt/h2e; mount -t hammer2 /dev/mapper/h2ie@ROOT /mnt/h2e || { echo "mount failed"; exit 9; }
 /tmp/h2remote errsetup /mnt/h2e; echo "errsetup exit $?"
+grant 2 healthy
 echo x > /mnt/h2e/f; sync -f /mnt/h2e; echo "pre-sync $?"
 swap "$bad" bad
+grant 3 bad
 dd if=/dev/urandom of=/mnt/h2e/g bs=64k count=4 conv=fsync 2>/dev/null; echo "fsync-on-bad $?"
 echo "write-failed-lines $(dmesg | grep -c 'a write failed')"
 awk '$2 == "/mnt/h2e" {print "mount-opts " $4}' /proc/mounts
@@ -136,6 +225,7 @@ swap "$ok" heal
 umount /mnt/h2e; echo "umount err $?"
 mount -t hammer2 /dev/mapper/h2ie@ROOT /mnt/h2e || { echo "mount failed"; exit 9; }
 /tmp/h2remote errafter /mnt/h2e; echo "errafter exit $?"
+grant 3 healed
 umount /mnt/h2e; echo "umount after $?"
 dmsetup remove h2ie; echo "dmsetup remove $?"
 rmmod hammer2; echo "rmmod $?"
@@ -143,7 +233,7 @@ test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-s
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") ubsan $(dmesg | grep -c "UBSAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here") left $(dmesg | grep -c " left$")"
 REMOTE
 down
-v=$(grep -E 'guest (insmod failed|mount failed|dmsetup failed)$' "$T") && {
+v=$(grep -E 'guest (insmod failed|mount failed|dmsetup failed|no lease_grant)$' "$T") && {
 	echo "ioctl-remote: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
 v=$(grep -E '^  guest (fsync-on-bad 0|write-failed-lines 0|mount-opts ro)' "$T") ||
     grep -Eq '^  guest mount-opts rw' "$T" || v="no mount-opts line"
@@ -192,11 +282,36 @@ is ro-rows 252
 is ro-add -30
 is ro-del -30
 is ro-rep -30
+is grant-norow -2
+want "the exerciser added the lease row" '^  guest leaseadd exit 0$'
+is lease-clid 0
+is lease-add 0
+is lease-add-term 0
+is grant-first 0
+is grant-again -114
+is grant-lower -114
+want "the exerciser ran on the granted rows" '^  guest lease exit 0$'
+is lease-clid-again 0
+is lease-row-term 3
+is lease-del-last -16
+is lease-row-after-del 3
+is lease-add-other-over -16
+is lease-row-clid-kept 0
+is lease-add-second 0
+is lease-second-term 3
+is lease-del-second 0
+is lease-del-last-again -16
+is lease-row-final-term 3
+media "the media carries row lease at term 3" "$IR" lease 3
+media "the media carries no row lease2" "$IR" lease2 ""
 want "the device-in-error volume was set up" '^  guest errsetup exit 0$'
+is setup-clid 0
 is setup-add-pre 0
 is setup-pre-row 0
 is setup-pfs-create 0
+is grant-healthy 0
 want "the setup was synced before the device failed" '^  guest pre-sync 0$'
+is grant-bad -5
 want "the exerciser ran on the device in error" '^  guest err exit 0$'
 is err-add -5
 is err-del -5
@@ -213,10 +328,13 @@ is err-growfs -5
 is err-growfs-modified 0
 want "the exerciser ran after the remount" '^  guest errafter exit 0$'
 is after-pre-row 0
+is after-pre-term 2
 is after-rows 1
 is after-lookup-PREPFS 0
 is after-lookup-ERRPFS -2
 is after-lookup-ERRSNAP -2
+is grant-healed 0
+media "the device-in-error volume's media carries row pre at term 3" "$IE" pre 3
 want "rmmod returned 0" '^  guest rmmod 0$'
 [ $fs = 0 ]; r=$?; nc=$((nc + 1))
 [ $r = 0 ] && echo "  ok    fsck_hammer2 reads the image clean" ||
