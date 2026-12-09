@@ -32179,3 +32179,94 @@ run the gates.
   target's name check, that run is the one that failed it. Trigger: the
   next change to the harness's disk attach, with
   `inc18/cluster-wire-serial-diagnostic.patch`.
+
+## The copyinfo ioctls stored rows under the copyids the format reserves, 2026-12-09
+
+Stage 6a's first item (P8's criterion 5) decides each field of the
+`copyinfo[]` ioctls against upstream's bodies. The port already
+terminated a row's strings, checked its type and flags and refused ADD
+and DEL on a read-only device; the per-field reading at `190d668e`
+(`p8-notes/ioctl6a/decisions.md`, against DragonFly's
+`sys/vfs/hammer2/hammer2_ioctl.c:244-380` in the clone at `250a8b4928`)
+found four answers that contradict the format or the lock. `hammer2_disk.h`
+reserves copyid 0 for an empty row and 255 for the local media, and every
+reader of `copyinfo[]` takes a row of copyid 0 as absent
+(`hammer2_iocom.c:413`, `hammer2_remote_admitted()`). `REMOTE_ADD` stored
+a row under an explicit 0, a header write for a row nothing reads, or
+under 255, and its pick for copyid -1 ran to 255; `REMOTE_DEL` took
+either, and a delete of an empty row rewrote it and answered 0.
+`REMOTE_REP` marked the volume data modified on a read-only device.
+`REMOTE_SCAN` walked `copyinfo[]` for the next row after letting go of
+the volume data lock, beside an ADD or DEL writing it. Each ioctl needs
+`CAP_SYS_ADMIN`. DragonFly's utility and `test/h2service.c` add and
+delete with copyid -1 and scan from 0 or 1, so no caller depends on the
+old answers.
+
+`9d97ec9c` adds `test/h2ioctl-remote.c` and `script/ioctl-remote.sh`: 37
+requests on a volume with no rows, read-write and then remounted
+read-only, each answer checked against a value the script holds, then
+`fsck_hammer2` on the image and the guest's log. Its module, upstream's
+bodies, is the control. `017319cc` refuses copyids 0 and 255 on ADD and
+DEL with `EINVAL`, stops the pick at 254 with `ENOSPC`, answers `ENOENT`
+for an empty row, `EROFS` for REP on a read-only device, and finds the
+next row under the lock: seven `XXX` lines (895), checkpatch 1,750.
+`9d653c9b` corrects one check's label. The archive placed the exerciser
+in an arm of `cluster-dmsg.sh`; it has a script of its own, as the
+inode-set refusal does, since it needs one volume and no link.
+
+### Readings
+
+`final.sh 9d653c9b` (`p8-notes/ioctl6a/`, expectations in its header,
+`final.log`), modules `ko-tip-9d653c9b-{debug,kasan}.ko` (sha256
+`25bb41ea57b0d82a...`, `18dc2f6f5bc6872e...`, built at `017319cc`, whose
+`src/` is the tip's) and `ko-ctl-9d97ec9c-{debug,kasan}.ko`
+(`321be7ce2b0c8ec1...`, `d261ee2596db51ae...`):
+
+| arm | build | exit | reading |
+|---|---|---|---|
+| control | debug | 1, 10 of 42 | add at copyids 0 and 255 answered 0; 1 row after the refusals and after the unterminated row's delete; the fill stopped at 255 rows; delete at 0 and 255 and of an empty row answered 0; REP on the read-only mount 0 |
+| tip | debug | 0, 42 | every case its value; fsck clean; no kernel report |
+| `cluster-dmsg.sh` at the tip | debug | 0, 88 | |
+| `test-fixtures.sh`, `test-enospc.sh` | debug | 0, 0 | 0 failures each |
+| control | KASAN | 1, 10 of 42 | the same ten values |
+| tip | KASAN | 0, 42 | as on debug, no KASAN or UBSAN line |
+| `test-fixtures.sh`, `test-enospc.sh` | KASAN | 0, 0 | 0 failures each |
+
+The control's failures are the ten the header named and no other: its
+other values equal the tip's, including the 254 rows the fill took (its
+row 255 was taken by the explicit add) and the 252 left after the
+deletes (its delete at 255 cleared that row), read again on the
+read-only mount. Both modules leave the image `fsck_hammer2` clean and
+the log without a kernel report. `cluster-dmsg.sh` adds and deletes rows
+by path through `test/h2service.c` on the tip's module. QEMU cores 0
+before and after; the guest ends on `h2debug-7.3tls` and off.
+
+`host-instruments-017319cc.out`: W=1 0 warnings on the four trees with
+`HAMMER2_LOCKDEBUG`, with and without `HAMMER2_INVARIANTS`; the
+analyzer's 16 candidates and smatch's 59 the same rows as at
+`099ce8d5`; the compile database 24 entries.
+
+### Review
+
+Round 1 (`role:reviewer`, over `190d668e..017319cc`, brief
+`review-round1-brief.md`, report `review-round1.md` recovered from the
+agent's handback, dispositions beside it) returned SIGN-OFF. Its reading
+of the bodies, the lock scope and the callers held at the lines. Its
+arithmetic for the pick's bound was one off and its account of the
+control's row counts wrong in three places, since the exerciser counts a
+row by its copyid field and the control's row stored under 0 carries 0;
+the control's ten differences in `final.sh`'s header stand. It noted
+that REP, like ADD and DEL, tests the device's read-only flag rather
+than the super block's; kept, since a row is a write of the device's
+header.
+
+### Left open
+
+- `REMOTE_SCAN`'s walk under the lock has no case that fails without it:
+  it needs an ADD or DEL racing the walk, which item 3 of 6a (the races)
+  drives.
+- The refusals are not staged for upstream. DragonFly's head and the
+  three ports were not read for them; the trigger is 6a's last item, the
+  rows, where each ioctl's departures are listed together.
+- 6a's items 2 to 6 stand as the archive writes them, with item 2's
+  out-of-range cases for these four ioctls now in this script.
