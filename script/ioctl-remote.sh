@@ -217,6 +217,7 @@ grant 2 healthy
 echo x > /mnt/h2e/f; sync -f /mnt/h2e; echo "pre-sync $?"
 swap "$bad" bad
 grant 3 bad
+echo "write-failed-at-grant $(dmesg | grep -c 'a write failed')"
 dd if=/dev/urandom of=/mnt/h2e/g bs=64k count=4 conv=fsync 2>/dev/null; echo "fsync-on-bad $?"
 echo "write-failed-lines $(dmesg | grep -c 'a write failed')"
 awk '$2 == "/mnt/h2e" {print "mount-opts " $4}' /proc/mounts
@@ -312,6 +313,7 @@ is setup-pfs-create 0
 is grant-healthy 0
 want "the setup was synced before the device failed" '^  guest pre-sync 0$'
 is grant-bad -5
+want "the failed grant marked no device, so the error sequence alone answered" '^  guest write-failed-at-grant 0$'
 want "the exerciser ran on the device in error" '^  guest err exit 0$'
 is err-add -5
 is err-del -5
