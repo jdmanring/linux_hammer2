@@ -32489,3 +32489,179 @@ range is not independently signed off.
   skipped (`SYNC_DESIGN.md`'s `hammer2_ioctl.c:1357`, moved by hand);
   the gate's carry-by-number pairing hit a third time
   (`p7-notes/lever2/citations-carry-by-number.md`).
+
+## A grant commits the cluster's term before it answers, 2026-12-09
+
+Stage 3.2's third step as the lease note re-cut it
+(`doc/LEASE_PROTOCOL_DESIGN.md`, section 16, row 3; section 2's write
+order, section 13's `fail_lease_at=persist`). The term lives in the
+cluster's `copyinfo` rows, where 3.2.2 put the record.
+
+`d8ef009a` adds `hammer2_lease_grant()` to `hammer2_remote.c`. Under the
+volume data lock it answers `ENOENT` when no row of the PFS's device
+names its cluster and `EALREADY` for a term not above the record's,
+writes the term into every row naming the cluster, and commits it by the
+PFS sync, whose second stage writes a volume header and flushes the
+device cache after it. The sync returns no error of its own, so the
+answer reads the PFS's error sequence, sampled before the sync, beside
+the device test, and either withholds it with `EIO`. The debug build's
+`lease_grant` parameter (`"<label> <term>"`) reaches it until row 4's
+lease commands exist, under `hammer2_mntlk`, which the synchronization
+pass already holds across its own PFS sync (`hammer2_synchro.c:1455`
+into `hammer2_ioctl.c:1177`); `lease_persist_hold_ms` holds between
+the commit and the answer. `2aa7ebc4` refuses a device opened read-only
+(`EROFS`) and one already in error (`EIO`) before anything is written,
+as `REMOTE_ADD` does: the trial's control below shows a grant without
+the first refusal writing a volume header to a volume mounted read-only.
+No `XXX` line (the grant is the port's own file and the parameter its
+own debug block); checkpatch 1,773 to 1,782, no new category.
+
+The harness is `script/ioctl-remote.sh` with `test/h2ioctl-remote.c`'s
+modes `leaseadd` and `lease` (`8636b6d1`, `456654f8`, `1729e286`,
+`88b9c116`). On the read-write volume: a grant with no row of PFS
+ROOT's cluster, then row "lease" added, term 3 granted and 3 and 2
+granted again; `REMOTE_DEL` of the cluster's last row and `REMOTE_ADD` of
+another cluster over it; a second row of the cluster, its term and its
+delete; the volume remounted read-only and term 4 granted; the header on
+the media read by `script/h2-voldata.py`. On the dm-flakey volume row
+"pre" names ROOT's cluster, term 2 is granted while healthy, and term 3
+right after the swap to `error_writes` with nothing dirty, so the header
+write is the first write to fail; the count of failed-write lines right
+after it shows the device unmarked, which leaves the error sequence the
+only check that saw it. A failed `fsync` then marks the device, and
+term 4 is granted on it (`86170fef`): the device refusal changes no
+answer, since a grant that reached the sync would answer `EIO` from the
+device test too, so the exerciser reads the row's term from memory
+(`REMOTE_SCAN`), 3 where the refusal held and 4 where the grant wrote.
+After the heal and remount the row's term is read, term 3 granted, and
+the media read. `H2_LEASE_CUT=1` commits row
+"lease" at term 0, sets `lease_persist_hold_ms`, grants term 3 from a
+detached writer, waits for the hold's line, and the host destroys the
+guest inside it and reads the media. The grant's cases need the debug
+build; a module without `lease_grant` is could-not-run.
+
+### Readings
+
+The trial before the review (`p8-notes/lease2/trial.sh 0086d190`,
+`trial.log`), on `h2debug-7.3tls`, modules from `ko.sh` (`ko.out`), all
+`HAMMER2_LOCKDEBUG`, the controls `mutant.py` on the tip with each diff
+kept in `ko/`:
+
+| run | module | exit | reading |
+|---|---|---|---|
+| prev | `734a37f0`'s source, sha256 `adc0b935e1e0955e` | 2 | no `lease_grant`: could-not-run |
+| tip | `6d9a33babfff8844` | 0, 101 of 101 | `ENOENT` with no row; 3 granted, 3 and 2 `EALREADY`; both `EBUSY` with the row at term 3 and its cluster; the second row term 3; `EROFS` on the read-only mount; the media's row "lease" at 3; on the flakey volume 2 granted, 3 `EIO` with 0 failed-write lines, the row at 2 after the remount, 3 granted, the media's row "pre" at 3; log clean |
+| nobusy | last-row test answering no, `f0751c087ae6c814` | 1, 8 of 101 | both `EBUSY` read 0, the row gone, the second row at 0, the media's row "lease" absent |
+| nosample | error sequence unread, `4f3de63c9d5228be` | 1, 1 of 101 | `grant-bad` 0 where -5 |
+| norofs | read-only refusal removed, `60f84054066ca033` | 1, 2 of 101 | the grant to the read-only mount answered 0 and the media carries term 4 |
+| cut-tip | the tip, `H2_LEASE_CUT=1` | 0, 8 of 8 | held, no answer line, the media's row "lease" at term 3, fsck clean |
+| cut-hold | hold before the commit, `b51515fefeb5c427` | 1, 1 of 8 | the media's row at term 0 |
+
+The first trial (`void/trial-456654f8-media-unread.log`) read every
+media check as "no row": the header reader is not executable
+in the tree and its call discarded the error, so the term checks failed
+on a reader that never ran and the absent-row check passed on one.
+`1729e286` runs it through `python3` and fails a read that finds no
+row. The guest-side cases of that trial read as the later ones.
+
+DragonFly 6.4 reads the flakey volume of the `f4a8d7d4` trial
+(`dfly-read.sh`, `dfly-read-f4a8d7d4.out`; `src/` there `d8ef009a`'s,
+before the two refusals, which change no byte on the media): row 1 at
+term 3; `fsck_hammer2` exits 0, `mount_hammer2 -o ro @ROOT` succeeds and
+`pfs-list` names `ROOT` and `PREPFS`. The control, byte 0x108C (row 1's
+`lease_term`) complemented with no check code refreshed: fsck reads
+"volume header crc mismatch" and exits 1, and the mount is refused. P8's
+sixth criterion asks this reading before the code writing the term is
+pushed.
+
+The batch (`final.sh 55113e64`, expectations in its header,
+`final.log`), on `h2debug-7.3tls` then `h2kasan-7.3tls`; tree
+`scratch/lease2`, `src/` as `2aa7ebc4`; the modules above and their KASAN
+builds (`ko-tip-kasan.ko` `05c78417c1a10cf4`, `ko-nobusy-kasan.ko`
+`4b0bb230dfb46c73`, `ko-nosample-kasan.ko` `9e8739a6226aba02`,
+`ko-norofs-kasan.ko` `6c313736aeb76093`, `ko-holdfirst-kasan.ko`
+`ff2fc883166097d4`, `ko-prev-kasan.ko` `c2bc446bbc16e3bf`). Every run that
+reads the guest's log read no warning, BUG, KASAN, UBSAN, oops or lockdep
+line; no core.
+
+| arm | build | exit | reading |
+|---|---|---|---|
+| prev | debug, KASAN | 2, 2 | no `lease_grant` |
+| remote | debug, KASAN | 0, 0 | 101 of 101 |
+| nobusy | debug, KASAN | 1, 1 | 8 of 101 each, the same eight as the trial |
+| nosample | debug, KASAN | 1, 1 | `grant-bad` 0 where -5, alone |
+| norofs | debug, KASAN | 1, 1 | `grant-ro` 0 where -30, the media's row "lease" at 4 where 3 |
+| cut | debug, KASAN | 0, 0 | 8 of 8 |
+| cut-hold | debug, KASAN | 1, 1 | the media's row at 0 where 3, alone |
+| fixtures | debug, KASAN | 0, 0 | 11 images, 0 failures |
+| enospc | debug, KASAN | 0, 0 | filled 2G, 0 failures |
+
+Instruments at `0086d190` (`host-instruments-0086d190.out`; `src/` as
+`2aa7ebc4`): W=1 rc 0 and no warning line on the four 7.3 trees with
+`HAMMER2_LOCKDEBUG`, again with `HAMMER2_INVARIANTS`; the analyzer's 16
+and smatch's 59 candidates the same rows as at `7a65dd7d`; the compile
+database 24 entries. The sixteen host gates at `0086d190` 0 but
+checkpatch, which counted the two refusals before `55113e64`.
+
+Review. Round 1 (`role:reviewer`, `734a37f0..0086d190`) returned
+SIGN-OFF with no line it had read; set aside, with the author's reading
+of its questions in `review-lease2-round1-dispositions.md`. Round 2
+(`slot:opus`, `734a37f0..55113e64`, `review-lease2-round2.md`) returned
+FIX-FIRST, each finding read at its line
+(`review-lease2-round2-dispositions.md`). Its first, that a `REMOTE_ADD`
+racing the grant writes term 0 over the raised one, does not hold: the
+add copies the cluster's record over userland's bytes under the same
+lock (`hammer2_ioctl.c:258-262`). Reading it raised a second shape, a
+header carrying the term written and failed by another PFS's sync. A
+per-device count of failed headers was built for it and withdrawn
+unpushed (`superseded/hdrcount-10a49953/`) when its trial voided on its
+own premise: the sibling's sync had already marked the device from the
+earlier failed header, which is in the block device mapping's error
+sequence (`mark_buffer_write_io_error()`, `fs/buffer.c:1022-1030` at the
+kernel of record) and read by `hammer2_devvp_sync()`, which the grant's
+own sync runs before its header step. Its second, that the refusal on a
+device in error had no run, holds and is the arm above. Its third, that
+the read-only test should be the mount's, is refused: the note rules
+that a member writes its device, term included, under a read-only mount
+(its header table, section 4). Its fourth and most of its fifth are
+refused at their lines; the checkpatch baseline gained the comment its
+move to 1,782 lacked. No round 3: round 2 changed no line under `src/`.
+The arm added after it is a reading, not an audited one.
+
+After round 2 (`final2.sh 86170fef`, expectations in its header,
+`final2.log`), the arms that pass through the changed phase, on
+`h2debug-7.3tls` then `h2kasan-7.3tls`, `src/` as `2aa7ebc4`. The tip
+and the four controls rebuilt hash as the modules `final.sh` read; the
+new control is `nomarkref`, the device refusal removed
+(`ko-nomarkref-debug.ko` `4e4c41c915613506`, `ko-nomarkref-kasan.ko`
+`7636be088dcc60ea`). No kernel report in any run's log and no core.
+
+| arm | build | exit | reading |
+|---|---|---|---|
+| remote | debug, KASAN | 0, 0 | 103 of 103: `grant-marked` -5, `err-pre-term` 3 |
+| nobusy | debug, KASAN | 1, 1 | 8 of 103, the same eight |
+| nosample | debug, KASAN | 1, 1 | `grant-bad` 0 where -5, alone |
+| norofs | debug, KASAN | 1, 1 | `grant-ro` 0, the media's row "lease" at 4 where 3 |
+| nomarkref | debug, KASAN | 1, 1 | `err-pre-term` 4 where 3, alone; `grant-marked` still -5 |
+
+### Left open
+
+- Who asks for the grant and over what link (row 4: keyed links, one
+  vote per `pfs_fsid`), and the read-write mount's wait for it (row 5).
+  The parameter is the trigger until then.
+- The rows written are those on the PFS's first local device
+  (`hammer2_pfs_first_bdev()`), as the record functions of 3.2.2 write;
+  a member with its element on two local devices keeps its record on the
+  first and loses it with that device, which the note now states.
+- A cache flush that fails after a header write reaches no error
+  sequence: `blkdev_issue_flush()` returns its error and the mapping is
+  untouched. One in another PFS's sync, or in this PFS's sync between
+  the term's write and the sample, leaves the grant able to answer 0
+  over a header still in a volatile cache, and `fsync` on a sibling PFS
+  has the same gap. From reading; no dm target in the harness fails a
+  flush without the writes before it. Its own increment, with a debug
+  knob failing `hammer2_dev_cache_flush()` as the driver.
+- A withheld term stays in memory; the next header written carries it,
+  and the member then refuses that term. Refusing is the safe direction,
+  and the flakey arm reads the other case, a device marked after the
+  failure, whose unmount writes no header.
