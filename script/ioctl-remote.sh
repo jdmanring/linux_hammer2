@@ -59,11 +59,18 @@
 # read-only, has not put the device in error and is COULD-NOT-RUN.
 #
 # Row "pre" names PFS ROOT's cluster, and term 2 is granted while the
-# device is healthy. Right after the swap to error_writes, with nothing
-# dirty, term 3 is granted: the volume header write fails, the device is
-# not yet marked, and the grant answers EIO from the PFS's error sequence
-# alone. The control, a module that does not read that sequence, answers
-# 0. After the heal and remount the media's term is 2, the last
+# device is healthy. Then the table is swapped to one that fails the
+# volume header's block alone, dm's error target over the first 64 KiB
+# and the rest linear; the error target is sent no cache flush, so the
+# flushes succeed. With nothing dirty, term 3 is granted: the header
+# write fails, the device is not yet marked, and the grant answers EIO
+# from the PFS's error sequence alone. The control, a module that does
+# not read that sequence, answers 0. Under error_writes the empty flush
+# bio fails too (flakey_map()), so the cache flush ahead of the header
+# would fail first and mark the device (hammer2_dev_flush_failed()),
+# and the sequence would not be the only check that saw it; a cache
+# flush failed at the grant is counted and must be 0. The table then
+# goes to error_writes for the fsync that follows. After the heal and remount the media's term is 2, the last
 # committed, since the failed fsync after it marked the device and the
 # unmount wrote no header; term 3, never answered, is then granted and
 # is on the media at the end.
@@ -324,15 +331,19 @@ umount /mnt/h2r; echo "umount lease ro $?"
 i=0; until [ -b /dev/disk/by-id/virtio-h2ioerr ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
 d=$(readlink -f /dev/disk/by-id/virtio-h2ioerr); sz=$(blockdev --getsz $d)
 ok="0 $sz flakey $d 0 180 0"; bad="0 $sz flakey $d 0 0 180 1 error_writes"
+hdr="0 128 error
+128 $((sz - 128)) linear $d 128"
 dmsetup create h2ie --table "$ok" || { echo "dmsetup failed"; exit 9; }
-swap() { dmsetup suspend --nolockfs h2ie && dmsetup load h2ie --table "$1" && dmsetup resume h2ie; echo "swap $2 $?"; }
+swap() { dmsetup suspend --nolockfs h2ie && printf '%s\n' "$1" | dmsetup load h2ie && dmsetup resume h2ie; echo "swap $2 $?"; }
 mkdir -p /mnt/h2e; mount -t hammer2 /dev/mapper/h2ie@ROOT /mnt/h2e || { echo "mount failed"; exit 9; }
 /tmp/h2remote errsetup /mnt/h2e; echo "errsetup exit $?"
 grant 2 healthy
 echo x > /mnt/h2e/f; sync -f /mnt/h2e; echo "pre-sync $?"
-swap "$bad" bad
+swap "$hdr" hdr
 grant 3 bad
 echo "write-failed-at-grant $(dmesg | grep -c 'a write failed')"
+echo "flush-failed-at-grant $(dmesg | grep -c 'the cache flush')"
+swap "$bad" bad
 dd if=/dev/urandom of=/mnt/h2e/g bs=64k count=4 conv=fsync 2>/dev/null; echo "fsync-on-bad $?"
 echo "write-failed-lines $(dmesg | grep -c 'a write failed')"
 awk '$2 == "/mnt/h2e" {print "mount-opts " $4}' /proc/mounts
@@ -432,7 +443,10 @@ is setup-pfs-create 0
 is grant-healthy 0
 want "the setup was synced before the device failed" '^  guest pre-sync 0$'
 is grant-bad -5
+want "the table failing the header alone was loaded" '^  guest swap hdr 0$'
 want "the failed grant marked no device, so the error sequence alone answered" '^  guest write-failed-at-grant 0$'
+want "no cache flush failed at the grant, so the header write was the failure" '^  guest flush-failed-at-grant 0$'
+want "the error_writes table was loaded for the fsync" '^  guest swap bad 0$'
 is grant-marked -5
 want "the exerciser ran on the device in error" '^  guest err exit 0$'
 is err-add -5
