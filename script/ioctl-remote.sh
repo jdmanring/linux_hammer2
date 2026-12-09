@@ -129,7 +129,7 @@ is ro-rows 252
 is ro-add -30
 is ro-del -30
 is ro-rep -30
-want "the unmounts and rmmod returned 0" '^  guest rmmod 0$'
+want "rmmod returned 0" '^  guest rmmod 0$'
 [ $fs = 0 ]; r=$?; nc=$((nc + 1))
 [ $r = 0 ] && echo "  ok    fsck_hammer2 reads the image clean" ||
     { echo "  FAIL  fsck_hammer2 reads the image clean: exit $fs"; echo "$fo" | tail -5 | sed 's/^/        /'; nf=$((nf + 1)); }
