@@ -1347,6 +1347,10 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		fsync_error = hammer2_dev_cache_flush(hmp->bdev_file);
 		if (fsync_error == 0)	/* Linux */
 			fsync_error = HAMMER2_DEBUG_CACHE_FLUSH(1);
+		if (fsync_error) {	/* XXX Linux: no header over it */
+			hammer2_dev_flush_failed(hmp, "before", fsync_error);
+			goto volhdr_done;
+		}
 
 		/*
 		 * Then we can safely flush the version of the
@@ -1403,16 +1407,21 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 			vol_error = -filemap_write_and_wait_range(
 			    hmp->bdev_file->f_mapping, blkoff,
 			    blkoff + HAMMER2_VOLUME_BYTES - 1);
-			if (vol_error == 0)	/* Linux */
+			if (vol_error == 0) {	/* Linux */
 				vol_error = hammer2_dev_cache_flush(
 				    hmp->bdev_file);
-			if (vol_error == 0)	/* Linux */
-				vol_error = HAMMER2_DEBUG_CACHE_FLUSH(2);
+				if (vol_error == 0)
+					vol_error = HAMMER2_DEBUG_CACHE_FLUSH(2);
+				if (vol_error)
+					hammer2_dev_flush_failed(hmp, "after",
+					    vol_error);
+			}
 		}
 		hmp->volhdrno = j;
 		if (vol_error)
 			fsync_error = vol_error;
 	}
+volhdr_done:	/* XXX Linux */
 	if (flush_error)
 		total_error = flush_error;
 	if (fsync_error)

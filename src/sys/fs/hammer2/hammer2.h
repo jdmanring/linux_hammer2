@@ -1864,6 +1864,7 @@ int hammer2_sync(struct super_block *, int);
 int hammer2_vfs_sync_pmp(hammer2_pfs_t *, int);
 int hammer2_vfs_sync_devs(hammer2_pfs_t *);	/* Linux */
 int hammer2_devvp_sync(hammer2_dev_t *, hammer2_devvp_t *);	/* Linux */
+void hammer2_dev_flush_failed(hammer2_dev_t *, const char *, int);	/* Linux */
 int hammer2_sync_error(hammer2_pfs_t *, hammer2_inode_t *, int);	/* Linux */
 void hammer2_voldata_lock(hammer2_dev_t *);
 void hammer2_voldata_unlock(hammer2_dev_t *);
