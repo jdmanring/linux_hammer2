@@ -32270,3 +32270,105 @@ header.
   rows, where each ioctl's departures are listed together.
 - 6a's items 2 to 6 stand as the archive writes them, with item 2's
   out-of-range cases for these four ioctls now in this script.
+
+## The writing ioctls answered success on a device in error, 2026-12-09
+
+Stage 6a's third item reads the ioctls against a device in error. Since
+`469888ee` a failed device write marks the device (`hmp->wrerror`,
+`hammer2_devvp_sync()`), no volume header is written after it, and every
+VFS writer answers `EIO` (`hammer2_pfs_in_error()`, `hammer2_vnops.c`).
+The ioctl bodies carried their read-only refusals and no in-error one,
+neither for the mark nor for the module flag `hpanic` sets. A probe at
+`8af43490` (`p8-notes/ioctl6a/err-probe.sh`, output
+`err-probe-debug-8af43490.out`; the first attempt is kept as
+`-void-shell-exit.out`) put a volume's device in error under dm-flakey
+`error_writes` with a failed fsync and read `REMOTE_ADD`, `_DEL` and
+`_REP` and `pfs-create` answering 0; after a heal and a remount in the
+same module load the rows and PFS list were the last commit's and
+`fsck_hammer2` read the image clean. Each 0 was a success for a change
+no header would carry. The state is the port's own: the three BSD ports
+define `hpanic` as `panic()` (their `hammer2_os.h`), and DragonFly's
+`hammer2_ioctl.c` tests neither read-only nor error state in these
+bodies, so there is no refusal to follow and nothing to stage.
+
+`84a29c51` extends `script/ioctl-remote.sh` and `test/h2ioctl-remote.c`
+with a second volume under a dm-flakey table (`H2_DM_FLAKEY`, now
+required): row "pre" and PFS `PREPFS` made and synced, a fsync under
+`error_writes` that fails, then each writing ioctl once on a request a
+healthy device takes, before any syncfs turns the mount read-only; a
+heal, a remount in the same load, and the media read. A run whose fsync
+did not fail, that logged no failed write, or whose mount had gone
+read-only is could-not-run. `d092a964` adds the refusal beside each of
+the ten read-only refusals: the three `copyinfo[]` bodies test
+`hammer2_dev_in_error(hmp)` of the volume's device, as their read-only
+test reads `hmp->rdonly`; `PFS_CREATE`, `_DELETE`, `_SNAPSHOT`,
+`INODE_SET`, `BULKFREE_SCAN`, `DESTROY` and `GROWFS` test
+`hammer2_pfs_in_error(ip->pmp)`. Each line is marked `/* Linux */`, as
+the VFS writers' are; the `XXX` count is unchanged, checkpatch moves
+1,750 to 1,760, ten `return (EIO);`. `DESTROY` is compiled only under
+`HAMMER2_INVARIANTS` and is not driven. A debug trial at `84a29c51`'s
+tree read the control's nine writers at 0 and its "pre" check passing
+on a deleted row, which keeps its strings with its copyid cleared;
+`4dd19548` reads the copyid. `07c04fe7` and `3b8f9c11` are documents and
+the baseline, and `6e3b6bdb` the harness's disks by serial (below).
+
+### Readings
+
+`final.sh 3b8f9c11` (`p8-notes/ioerr/`, expectations in its header,
+`final.log`), the tree `scratch/ioerr`, modules
+`ko-tip-d092a964-{debug,kasan}.ko` (sha256 `f0dd8e7ec638622d...`,
+`5a5e32b64e826807...`; `src/` unchanged after `d092a964`) and the
+control `ko-ctl-84a29c51-{debug,kasan}.ko` (`775c35d1088c5e0d...`,
+`8ce52dacfc0d23ae...`, `8af43490`'s source). On KASAN both harness arms
+failed on the harness: the guest named the two hot-added disks in the
+other order, the read-write and read-only phases ran on the
+device-in-error volume, and its phase found 252 rows where it had made
+one (`setup-pre-row` 1 on both modules; the refusals themselves read -5
+on the tip and 0 on the control). `6e3b6bdb` mounts both volumes by
+serial, and `final2.sh 6e3b6bdb` (`final2.log`) ran the four harness
+arms again; their `final.sh` outputs are superseded.
+
+| arm | build | exit | reading |
+|---|---|---|---|
+| control | debug | 1, 10 of 68 | each of the nine writers answered 0 on the device in error; row "pre" deleted in memory; after the remount the media at its last commit, both images fsck clean, no kernel report |
+| tip | debug | 0, 68 | each writer `EIO`; "pre" and `PREPFS` kept, `ERRPFS` and `ERRSNAP` absent after the remount |
+| `fsync-errseq.sh` | debug | 0, 47 | |
+| `cluster-dmsg.sh` | debug | 0, 88 | |
+| `test-fixtures.sh`, `test-enospc.sh` | debug | 0, 0 | 0 failures each |
+| control | KASAN | 1, 10 of 68 | the same ten values (`final2.sh`) |
+| tip | KASAN | 0, 68 | as on debug, no KASAN or UBSAN line (`final2.sh`) |
+| `fsync-errseq.sh` | KASAN | 0, 47 | |
+| `test-fixtures.sh`, `test-enospc.sh` | KASAN | 0, 0 | 0 failures each |
+
+The control's ten failures are the ones `final.sh`'s header named and no
+other; its media readings equal the tip's, since no header is written on
+a device in error whatever the ioctl answers. QEMU cores 0 before and
+after; the guest ends on `h2debug-7.3tls` and off.
+
+`host-instruments-3b8f9c11.out`: W=1 0 warnings on the four trees with
+`HAMMER2_LOCKDEBUG`, with and without `HAMMER2_INVARIANTS`; the
+analyzer's 16 candidates and smatch's 59 the same rows as at
+`017319cc`; the compile database 24 entries. The syntax and shim gates
+pass at `3b8f9c11`.
+
+### Review
+
+Round 1 (`role:reviewer`, over `8af43490..3b8f9c11`, dispositions in
+`p8-notes/ioerr/review-round1-dispositions.md`) returned FIX-FIRST on
+two findings. One, a premise check said to pass a run that did not put
+the device in error, is contradicted by the report's own reading of the
+check and names no input; the other was never stated, the report ending
+inside its documents question, which the author read at the lines. Its
+reading of coverage, predicates, lock placement and the requests held.
+It noted the VFS writers test the error before the read-only flag and
+the ioctls after it; kept, since the read-only refusals are upstream's
+and either answer refuses before a write. No change followed. The
+documents question is the author's reading, not an independent one. `6e3b6bdb`, the
+harness's disks by serial, came after the round and is not reviewed;
+its reading is `final2.sh`'s four arms.
+
+### Left open
+
+- `DESTROY`'s refusal has no run; it exists only in an invariants build.
+- 6a items 3 (the races against unmount), 4 (32-bit callers), 5 (KMSAN)
+  and 6 (the rows) remain, then Track R.
