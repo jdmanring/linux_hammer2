@@ -208,6 +208,8 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 		return (EINVAL);
 	if (hmp->rdonly)	/* XXX Linux: a row is a volume header write */
 		return (EROFS);
+	if (hammer2_dev_in_error(hmp))	/* Linux */
+		return (EIO);
 
 	hammer2_voldata_lock(hmp);
 	if (copyid < 0) {
@@ -250,6 +252,8 @@ hammer2_ioctl_remote_del(hammer2_inode_t *ip, void *data)
 		return (EINVAL);
 	if (hmp->rdonly)	/* XXX Linux */
 		return (EROFS);
+	if (hammer2_dev_in_error(hmp))	/* Linux */
+		return (EIO);
 	remote->copy1.path[sizeof(remote->copy1.path) - 1] = 0;
 	hammer2_voldata_lock(hmp);
 	if (copyid < 0) {
@@ -296,6 +300,8 @@ hammer2_ioctl_remote_rep(hammer2_inode_t *ip, void *data)
 		return (EINVAL);
 	if (hmp->rdonly)	/* XXX Linux: as ADD and DEL */
 		return (EROFS);
+	if (hammer2_dev_in_error(hmp))	/* Linux */
+		return (EIO);
 
 	hammer2_voldata_lock(hmp);
 	hammer2_voldata_modify(hmp);
@@ -541,6 +547,8 @@ hammer2_ioctl_pfs_create(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+		return (EIO);
 
 	/*
 	 * XXX Linux: hammer2_pfsalloc() below walks and inserts into
@@ -695,6 +703,8 @@ hammer2_ioctl_pfs_delete(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+		return (EIO);
 
 	return (hammer2_pfs_delete_byname(hmp, pfs->name, 0));
 }
@@ -914,6 +924,8 @@ hammer2_ioctl_pfs_snapshot(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+		return (EIO);
 
 	/*
 	 * XXX Linux: the caller's flags are its own, NOSYNC alone.  Passed
@@ -1536,6 +1548,8 @@ hammer2_ioctl_inode_set(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+		return (EIO);
 
 	/*
 	 * XXX Linux: refuse an algorithm the write path has no arm for.  The
@@ -1672,6 +1686,8 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+		return (EIO);
 
 	/*
 	 * Bulkfree has to be serialized to guarantee at least one sync
@@ -1751,6 +1767,8 @@ hammer2_ioctl_destroy(hammer2_inode_t *ip, void *data)
 		return (EROFS);
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+		return (EIO);
 
 	switch (iocd->cmd) {
 	case HAMMER2_DELETE_FILE:
@@ -1837,6 +1855,8 @@ hammer2_ioctl_growfs(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
+	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+		return (EIO);
 
 	if (hmp->nvolumes > 1) {
 		hprintf("growfs currently unsupported with multiple volumes\n");
