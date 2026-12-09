@@ -577,11 +577,11 @@ debug print in `hammer2_synchro.c`, all in the tree's BSD style:
 unnamed prototype arguments, continuation lines indented by spaces,
 a split format string and `return (x);`. No category is new.
 
-1,773 to 1,780 with the lease grant in `hammer2_remote.c`, its
+1,773 to 1,782 with the lease grant in `hammer2_remote.c`, its
 prototype in `hammer2.h` and its debug-build parameter in
 `hammer2_vfsops.c`: two unnamed prototype arguments, one continuation
-line indented by spaces, two `return (x);`, and an `EIO` and an `ENOENT`
-returned positive inside the module. No category is new.
+line indented by spaces, two `return (x);`, and two `EIO`, an `ENOENT`
+and an `EROFS` returned positive inside the module. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
