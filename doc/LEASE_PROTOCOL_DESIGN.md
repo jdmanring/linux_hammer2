@@ -2517,22 +2517,38 @@ term into every row naming the cluster, then commits it by the PFS
 sync, whose second stage writes a volume header and flushes the device
 cache after it. Since that sync returns no error of its own, the answer
 reads the PFS's error sequence, sampled before the sync, beside the
-device test; either withholds it with `EIO`. A withheld term stays in
+device test; either withholds it with `EIO`. A header write that fails
+in any sync on the device, another PFS's included, is in the block
+device's own error sequence (`mark_buffer_write_io_error()`), which
+the grant's sync reads before its header step and marks the device by
+(`hammer2_devvp_sync()`). A failed cache flush reaches no sequence, so
+one in another PFS's sync, or in this PFS's own sync between the
+term's write and the sample, is not read, and the grant can answer 0
+over a header still in a volatile cache; `fsync` on a sibling PFS has
+the same gap. Open, for an increment of its own with a debug knob
+that fails the flush. A withheld term stays in
 memory, so the next header written carries it and this member then
 refuses it; that refusal is safe, since a term only rises. Until row 4's
 lease commands exist the grant is reached from the debug build's
 `lease_grant` parameter, `"<label> <term>"`, which takes `hammer2_mntlk`
 as the synchronization pass does around its own PFS sync;
 `lease_persist_hold_ms` holds between the commit and the answer, the
-placement section 13's `fail_lease_at=persist` names.
+placement section 13's `fail_lease_at=persist` names. The record
+lives in the rows, and the rows on the PFS's first local device
+(`hammer2_pfs_first_bdev()`, as every `copyinfo` ioctl reads them), so a
+member whose PFS spans two local devices keeps its record on the first
+and loses it with that device; a lease with such a member needs the
+record on each.
 
 Read by `script/ioctl-remote.sh`: both `EBUSY` refusals keep the row
 and its term, a grant to the volume mounted read-only answers `EROFS`, a second row of the cluster takes the term from the
 record, and the header on the media carries it; a grant whose header
 write failed under `dm-flakey` answers `EIO` with the device unmarked,
-so the error sequence alone withheld it; and with the guest destroyed
+so the error sequence alone withheld it; a grant on the device once a
+write marked it answers `EIO` with the row's term in memory unmoved;
+and with the guest destroyed
 inside the hold (`H2_LEASE_CUT=1`) the media carries the term with no
 answer given, which are section 2's two proofs. Each has a module that
 fails it: the last-row test answering no, the read-only refusal
-removed, the error sequence unread, and the hold placed before the
-commit.
+removed, the error sequence unread, the refusal on a marked device
+removed, and the hold placed before the commit.
