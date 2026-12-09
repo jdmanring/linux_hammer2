@@ -32665,3 +32665,131 @@ new control is `nomarkref`, the device refusal removed
   and the member then refuses that term. Refusing is the safe direction,
   and the flakey arm reads the other case, a device marked after the
   failure, whose unmount writes no header.
+
+## A failed cache flush in the volume step, 2026-12-09
+
+The volume step of `hammer2_xop_inode_flush()` flushes the device's
+cache before it writes the volume header, so that what the header names
+is on stable media, and since 1.0.102 again after it. In the four
+upstream trees and in this one at `969ff2dd`, a failure of the first is
+kept in `fsync_error` and the header is written anyway, the status
+replaced only if the header write fails (DragonFly's
+`hammer2_flush.c:1497`, `:1524`, `:1526-1527` at `fb8679654455`; the
+fetched files are in the working notes,
+`flushfail/upstream-fetch-20261209.out`). Neither failure reaches
+anything but the sync that issued it: `blkdev_issue_flush()` sets no
+error sequence on the mapping, so another PFS of the device, whose change
+that header carried, syncs with status 0. The lease note left that gap
+open for an increment with a knob that fails the flush.
+
+`99e48e7b` is the knob: `fail_cache_flush`, in the debug build only,
+fails the flush before the header (1) or after it (2) once, with a line
+saying so. `b0cc6e09` is the change: either failure calls
+`hammer2_dev_flush_failed()`, which marks the device as
+`hammer2_devvp_sync()` does for a failed write and names the device and
+which flush failed, and a failure of the first jumps past the header
+write, leaving `VOLUMESYNC` set and the header rotation where it was.
+A failed header write is left as it was, in the mapping's error
+sequence, which the next `hammer2_devvp_sync()` on the device reads and
+marks by. A first form of the change marked on a failed header write
+too; it was narrowed before any harness ran, since it moved when an
+established path takes effect with no failure that needed it, and its
+probe outputs are kept apart (`flushfail/superseded/`). Two `XXX`
+lines, 902 to 904; checkpatch 1,782 to 1,787, no new category.
+DragonFly and ports patches that skip the header are staged under
+`doc/upstream/` with their provenance.
+
+### Readings
+
+First a probe outside the tree (`flushfail/probe.sh`), three fresh
+1 GiB volumes in one boot: A1 grants term 3 with flush 1 failing in the
+grant's own sync; A2 and A3 add row "lease" on ROOT unsynced and sync a
+mounted sibling PFS with flush 2 and flush 1 failing. Its expectations
+were written before the first control run and rewritten once after it
+(`flushfail/readings.md`): the control's next sync of ROOT after A1
+answered `EIO` where the header said 0, the grant's error being unseen
+in ROOT's sb sequence and `errseq_sample()` handing an unseen error to
+the next opener (`lib/errseq.c:124-132`); and the boot-wide count of the
+knob's lines was made per arm. The fix's second sync after A1 answered
+0 where the rewritten header said 1: the first sync in error sets
+`SB_RDONLY` and `sync_filesystem()` returns 0 for a read-only
+superblock (`fs/sync.c:43`), so the header was corrected before the
+KASAN runs, and the mark is what A1 tests.
+
+| arm, reading | control `99e48e7b` | fix |
+|---|---|---|
+| A1 grant, device marked | `EIO`, 0 | `EIO`, 1 |
+| A1 media: row "lease" | term 3 | term 0 |
+| A1 write after the grant | admitted | `EIO` |
+| A2 sibling sync, marked, ROOT's sync | 1, 0, 0 | 1, 1, 1 |
+| A3 sibling sync, marked, ROOT's sync | 1, 0, 0 | 1, 1, 1 |
+| A3 media | row "lease" at term 0, 2 rows | no row "lease", 1 row |
+
+The same on `h2debug-7.3tls` and `h2kasan-7.3tls`
+(`probe-control2-99e48e7b-debug.out`, `probe-control-99e48e7b-kasan.out`;
+the fix's column is the change's first form, which also marked on a
+failed header write, an unpushed commit squashed since, its outputs in
+`flushfail/superseded/`; the harness below runs `b0cc6e09`). `fsck_hammer2`
+clean on every image, no kernel report.
+
+Then the harness, `script/ioctl-remote.sh` with `H2_FLUSH_FAIL=1`
+(`1b6dae1e`), the probe's three arms as 31 checks, and the batch
+(`flushfail/final.sh` at `f218cdcf`, expectations in its header):
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| flush arm, fix | 31 of 31 | 31 of 31 |
+| flush arm, control `99e48e7b` | exit 1, the 8 named | exit 1, the 8 named |
+| `fsync-errseq.sh` | 47 of 47 | 47 of 47 |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures | 0 failures |
+| `ioctl-remote.sh`, full | could not run | could not run |
+
+The control's eight: no mark on any of the three volumes, the write
+after the grant admitted, ROOT's two syncs 0, term 3 on the first
+volume's media and row "lease" on the third's.
+
+The full run was could-not-run on both kernels, which is a finding
+about the harness and about the 1.0.136 entry above. Its failing-device
+step swapped dm-flakey to `error_writes` and granted term 3, and the
+entry reads that grant's `EIO` as the header write failing with the
+device unmarked, the PFS's error sequence the only check that saw it.
+`error_writes` fails the empty flush bio as well: `flakey_map()` errors
+every write-direction bio, and flakey takes flushes
+(`num_flush_bios = 1`). So the first write to fail there was the cache
+flush ahead of the header, whose status reached the sequence through
+the flush's return; the header write after it failed too. With the
+change the flush marks the device, the later fsync finds the device
+already in error and prints no failed-write line, and the guard that
+asks for one refused the run. `db40c39e` loads, for the grant, a table
+failing the header's block alone (dm's `error` target over the first
+64 KiB, which is sent no flush, `num_flush_bios` 0, the rest linear),
+checks that no cache flush failed at the grant, and then loads
+`error_writes` for the fsync. Rerun (`flushfail/final2.sh` at
+`db40c39e`): 106 of 106 on both kernels, and the control with the
+sequence unread (`ko-nosample`, lease2's mutation applied to
+`b0cc6e09`) fails `grant-bad` alone, 0 where `EIO`, on both. The flush
+arm, `fsync-errseq.sh`, fixtures and enospc were not rerun: `src/` and
+`test/` are `b0cc6e09`'s in both batches.
+
+Host side at `f218cdcf`: W=1 0 lines with and without invariants on
+the four trees, analyzer 16 and smatch 59 the same rows as at
+`0086d190`, compile database 24, sixteen host gates 0
+(`flushfail/host-*-f218cdcf.out`).
+
+Review: one round (role:reviewer) returned SIGN-OFF without a finding
+and was set aside, since it claimed harness readings on KASAN that did
+not exist yet and named no caller for the question that asked for the
+callers. The author's reading of the code questions is
+`flushfail/review-flushfail-round1-dispositions.md`: one site asks for
+the volume step (`hammer2_vfs_sync_pmp()`'s stage 2), every route to it
+is a PFS sync, and `VOLUMESYNC` left set is outside the flush mask the
+unmount tests. This change is not independently audited.
+
+### Left open
+
+An unmount whose own final sync loses the flush is not driven; it goes
+through `->sync_fs`, the route the harness's syncs take. The mark does
+not tell a lost data block from a lost metadata block, as for a failed
+write. Upstream has no device-in-error state, so its patches withhold
+the header and leave the retry to the next flush; whether that is
+enough there is upstream's to say.
