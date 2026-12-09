@@ -1188,7 +1188,7 @@ becomes writable only under the protocol a later note settles.
 **The slave's pass over a remote master takes its source from the
 master.** The default pass snapshots its source on the source element's
 device (`hammer2_synchro.c:1432`, `:1454`), and `hammer2_pfs_snapshot()`
-takes `hmp` from `pfs_hmps[clindex]` (`hammer2_ioctl.c:1069`): on the
+takes `hmp` from `pfs_hmps[clindex]` (`hammer2_ioctl.c:1081`): on the
 connection device, where a create is refused, that would be at best a
 pass that copies nothing and at worst its assertion that the modify
 succeeded. So two commands past the 21 descriptors, built 2026-10-26,
@@ -1221,7 +1221,7 @@ reads after that no run has driven. A second pass per source is the
 trigger for a name that carries the requester, the slave's `pfs_fsid`,
 and this note is where that decision is recorded. On the slave, `hammer2_pfs_snapshot()` routes an element on a
 connection device to `hammer2_remote_snapshot_take()`
-(`hammer2_ioctl.c:1081-1092`), which registers the fed root as the local
+(`hammer2_ioctl.c:1093-1104`), which registers the fed root as the local
 snapshot is registered, by `hammer2_pfsalloc()` under the lock the thread
 holds, a PFS of its own by the snapshot's fresh cluster id with the
 proxy as its one element, so the pass reads it through the carried XOPs
@@ -1231,7 +1231,7 @@ subtype snapshot, since a peer could feed any inode. The thread deletes
 it as it deletes the local one, by name on the snapshot's own device
 (`hammer2_synchro.c:1785`), where `hammer2_pfs_delete_byname()` frees
 the PFS here and sends `SNAPDEL` by the snapshot's cluster id
-(`hammer2_ioctl.c:871`) instead of unlinking under a super-root; a delete
+(`hammer2_ioctl.c:881`) instead of unlinking under a super-root; a delete
 the lock refuses is the next pass's to make, or the unmount's cleanup's,
 and both find the snapshot's device by its cluster id since the
 element's slot may no longer name the link. A link that ends leaves the thread's snapshot PFS to the
@@ -1390,7 +1390,7 @@ rather than from the design document alone.
   and the check returns `EDEADLK` also for a key some masters hold and the
   rest do not (decision C).
 - **C8. PFS roots are stamped from each host's super-root counter at
-  creation** (`hammer2_ioctl.c:592-593`, `:600`), and a mount-time repair of
+  creation** (`hammer2_ioctl.c:600-601`, `:608`), and a mount-time repair of
   a mis-flagged root re-stamps its `mirror_tid` on one host, keeping
   `modify_tid` (`hammer2_vfsops.c:2560-2561`), so two roots of one
   cluster differ on `modify_tid` and `mirror_tid` from birth, and a
@@ -1399,7 +1399,7 @@ rather than from the design document alone.
 - **C9. The slave's pass re-stamps an inode copy at the replace with the
   master's propagated tid** (`hammer2_synchro.c:2239`, `:3175`, `:3693`),
   and it snapshots its source on the source element's own device
-  (`:1432`, `:1454`; `hammer2_ioctl.c:1009`), which for a remote source is
+  (`:1432`, `:1454`; `hammer2_ioctl.c:1021`), which for a remote source is
   the master's, taken at the pass's request by the snapshot command.
 - **C10. A span carries no status update** (the only `LNK_SPAN` arms
   are `CREATE` and `DELETE`, `hammer2_iocom.c:427`, `:468`), so a
@@ -1946,7 +1946,7 @@ ignored as `cluster_fd=` is, and `RECLUSTER` is the intake for a device
 already mounted. The security table's "or the `copyinfo` row says so" is
 not built in stage 5: a row flag is a change of media meaning, and the
 row's reserved bytes are the lease note's (stage 3.1) to assign, since
-`REMOTE_ADD` copies a whole row from userland (`hammer2_ioctl.c:226`).
+`REMOTE_ADD` copies a whole row from userland (`hammer2_ioctl.c:228`).
 What stage 5 enforces instead is a module parameter,
 `cluster_tls_required`: set, an intake asking for no TLS is refused the
 same way, `EINVAL` from the ioctl and a named line with no link from the
@@ -2349,7 +2349,7 @@ The rules, audited before any code:
    this end's `LNK_CONN`, `:396-420`) belongs to one connection.
    `hammer2_volconf_update()` is also called from `REMOTE_ADD` and
    `REMOTE_DEL`, which hold the volume lock and not `hammer2_mntlk`
-   (`hammer2_ioctl.c:212-229`, `:254-278`), so it reads `conn_state` and
+   (`hammer2_ioctl.c:214-231`, `:258-282`), so it reads `conn_state` and
    the record, filters, allocates and queues the frame within one hold
    of `msglk`, through `kdmsg_msg_write_locked()` made extern (XXX
    Linux), since `kdmsg_msg_write()` takes `msglk` itself
@@ -2441,7 +2441,7 @@ The rules, audited before any code:
    deletes an unmounted PFS of the name only when its root's
    `pfs_subtype` is SNAPSHOT (the root's `meta`, copied at
    `hammer2_vfsops.c:702`), as every snapshot this code makes is
-   (`hammer2_ioctl.c:1305`). The lines naming what each deleted stay as
+   (`hammer2_ioctl.c:1317`). The lines naming what each deleted stay as
    they are (`hammer2_remote.c:711`, `hammer2_synchro.c:1433`, under
    `hammer2_debug` `0x8000`), unlimited, since `cluster-wire.sh` counts
    them exactly (`:1430`). A PFS of that name of any other subtype is
@@ -2461,13 +2461,13 @@ The rules, audited before any code:
    client's proxy, `.h2sync-peer` for a server's snapshot. The mount
    gate (`hammer2_remote_is_source()`, `:2948`, called at
    `hammer2_vfsops.c:2241`) refuses both, so neither is ever mounted;
-   `pfs-create` and the snapshot ioctl (`hammer2_ioctl.c:521`, `:901`)
+   `pfs-create` and the snapshot ioctl (`hammer2_ioctl.c:527`, `:911`)
    refuse a name ending in either (XXX). What remains is a PFS with such
    a name made before this change, or on the same media by DragonFly's
    or a BSD port's utility, which no ioctl here can refuse. It is never
    mounted here, and if its subtype is SNAPSHOT, which `hammer2
    snapshot` gives and `pfs-create` can be asked for
-   (`hammer2_ioctl.c:605`), the next stale delete of its name deletes
+   (`hammer2_ioctl.c:613`), the next stale delete of its name deletes
    it. Version skew: a client older than this change compares the fed
    root with the name it sent, so every remote pass it runs fails at
    that check with its line, and the snapshot goes at the link's end;
@@ -2633,7 +2633,7 @@ below.
   removed, the decoy is deleted. So behind rule 4 the scope check is
   redundant for an unmounted PFS. It stays for a mounted one: SNAPDEL
   naming CL's cluster id prints the not-ours line, and with the scope
-  removed the delete fails `EBUSY` (`hammer2_ioctl.c:763`) and CL is
+  removed the delete fails `EBUSY` (`hammer2_ioctl.c:773`) and CL is
   kept.
 - `pfs-create` and the snapshot ioctl of `a.h2sync-src` and of
   `a.h2sync-peer`: each refused. Removed: each made.
@@ -2787,9 +2787,9 @@ peer with no `.none` and no key; the stage 2 read-only mount off must land
 a write on the slave alone; the pass's refusal under `hmp->rdonly` off
 must write a `CL`-alone volume silently, read by its fingerprint; the
 snapshot command's
-routing at `hammer2_ioctl.c:1081` off must make the wire pass's snapshot
+routing at `hammer2_ioctl.c:1093` off must make the wire pass's snapshot
 reach the connection device and read `EOPNOTSUPP` on every attempt, the
-refusal at `:1104`, never a fault in the body below it; the master's limit
+refusal at `:1116`, never a fault in the body below it; the master's limit
 of `SNAPDEL` to the link's own snapshots off must delete a snapshot the
 link never took; the callback that reads the peer's `LNK_CONN` installed
 where upstream installs it, with the reconnect held a second after the
@@ -2823,7 +2823,7 @@ callback first a span read in the hold ran the registration and its
 first HM2 frame reached the peer ahead of the announcement, which the
 peer reads as a `PROTO_1` connection and ends; in `hammer2_ioctl.c`, the snapshot of a remote
 master's element routed to that master and any other snapshot on a
-connection device refused with `EOPNOTSUPP` (`:1081`, `:1104`); in
+connection device refused with `EOPNOTSUPP` (`:1093`, `:1116`); in
 `hammer2_synchro.c`, the remote element's blockset taken from the
 master's answer (`:1286`) and a remote master's snapshot counted as a
 source (`:1344`), the pass's refusal on a device opened read-only

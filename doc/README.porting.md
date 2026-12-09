@@ -565,7 +565,11 @@ super-root failing its check code. `hammer2_devvp_sync()` now marks the
 device when a write to it fails (`hmp->wrerror`), whichever flush found
 it. `hammer2_dev_in_error()` reads that mark beside the module's flag,
 and `hammer2_pfs_in_error()` reads it for each device the PFS has an
-element on, at every place the flag was read. That read looks at
+element on, at every place the flag was read. The ten writing ioctls
+read neither, and on a device in error `REMOTE_ADD`, `_DEL` and `_REP`,
+the PFS create and growfs answered success for a change no header would
+carry; each of the ten now answers `EIO` beside its read-only refusal,
+`script/ioctl-remote.sh` the run that reads them. That read looks at
 devices the PFS does not own. A local device stays while the PFS is
 mounted, since each element's device carries a mount count from it. A
 remote element's does not: its slot empties when its link ends with the
