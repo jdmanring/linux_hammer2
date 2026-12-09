@@ -2508,8 +2508,10 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:2749`), under the volume data
-lock, answers `ENOENT` when no row of the PFS's device names its
+`hammer2_lease_grant()` (`hammer2_remote.c:2751`) refuses a device
+opened read-only with `EROFS` and one already in error with `EIO`, as
+`REMOTE_ADD` does, since neither can commit a term; under the volume
+data lock it answers `ENOENT` when no row of the PFS's device names its
 cluster and `EALREADY` for a term not above the record's, writes the
 term into every row naming the cluster, then commits it by the PFS
 sync, whose second stage writes a volume header and flushes the device
@@ -2525,11 +2527,12 @@ as the synchronization pass does around its own PFS sync;
 placement section 13's `fail_lease_at=persist` names.
 
 Read by `script/ioctl-remote.sh`: both `EBUSY` refusals keep the row
-and its term, a second row of the cluster takes the term from the
+and its term, a grant to the volume mounted read-only answers `EROFS`, a second row of the cluster takes the term from the
 record, and the header on the media carries it; a grant whose header
 write failed under `dm-flakey` answers `EIO` with the device unmarked,
 so the error sequence alone withheld it; and with the guest destroyed
 inside the hold (`H2_LEASE_CUT=1`) the media carries the term with no
 answer given, which are section 2's two proofs. Each has a module that
-fails it: the last-row test answering no, the error sequence unread,
-and the hold placed before the commit.
+fails it: the last-row test answering no, the read-only refusal
+removed, the error sequence unread, and the hold placed before the
+commit.
