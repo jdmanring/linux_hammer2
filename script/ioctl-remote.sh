@@ -90,7 +90,7 @@ done
 # One lockdep report turns lockdep off until the next boot.
 dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
 [ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; down; exit 2; }
-virsh attach-disk $GUEST "$IR" vdb --targetbus virtio >/dev/null 2>&1 &&
+virsh attach-disk $GUEST "$IR" vdb --targetbus virtio --serial h2iorem >/dev/null 2>&1 &&
     virsh attach-disk $GUEST "$IE" vdc --targetbus virtio --serial h2ioerr >/dev/null 2>&1 ||
     { echo "COULD-NOT-RUN: attach"; down; exit 2; }
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$FL" "$GUEST_SSH:/tmp/dm-flakey.ko" &&
@@ -100,10 +100,15 @@ timeout 300 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a 
 dmesg -C; echo h2ring-start > /dev/kmsg
 modprobe dm_mod; insmod /tmp/dm-flakey.ko; insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
 chmod 755 /tmp/h2remote; mkdir -p /mnt/h2r
-mount -t hammer2 /dev/vdb@ROOT /mnt/h2r || { echo "mount failed"; exit 9; }
+# By serial: the guest names hot-added disks in its own order, so the
+# target names given to virsh are not the guest's /dev names.
+i=0; until { [ -b /dev/disk/by-id/virtio-h2iorem ] && [ -b /dev/disk/by-id/virtio-h2ioerr ]; } || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+r=$(readlink -f /dev/disk/by-id/virtio-h2iorem)
+[ -b "$r" ] || { echo "mount failed"; exit 9; }
+mount -t hammer2 $r@ROOT /mnt/h2r || { echo "mount failed"; exit 9; }
 /tmp/h2remote rw /mnt/h2r; echo "rw exit $?"
 umount /mnt/h2r; echo "umount $?"
-mount -t hammer2 -o ro /dev/vdb@ROOT /mnt/h2r || { echo "mount failed"; exit 9; }
+mount -t hammer2 -o ro $r@ROOT /mnt/h2r || { echo "mount failed"; exit 9; }
 /tmp/h2remote ro /mnt/h2r; echo "ro exit $?"
 umount /mnt/h2r; echo "umount ro $?"
 i=0; until [ -b /dev/disk/by-id/virtio-h2ioerr ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
