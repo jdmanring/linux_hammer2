@@ -107,12 +107,12 @@ has been read back by DragonFly and the other way round
   (`doc/SECURITY_MODEL.md`). Before 1.0.116 the sync after one failed
   writeback committed a volume header naming the blocks the device never
   took, and the volume did not mount again; no run here has tried to
-  recover a volume an older module left that way. Still open: a cache
-  flush that fails ahead of the volume header does not hold the header
-  back, as upstream has it.
+  recover a volume an older module left that way. A failed cache flush
+  puts the device in error the same way since 1.0.137, and one ahead of
+  the volume header holds the header back, where upstream writes it.
 - **Writes through a cluster with a remote master**: refused; such a
-  PFS mounts read-only until P8's lease protocol, whose design note is
-  not yet written.
+  PFS mounts read-only until P8's lease protocol is built; its design
+  note is written and ruled (`doc/LEASE_PROTOCOL_DESIGN.md`).
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
