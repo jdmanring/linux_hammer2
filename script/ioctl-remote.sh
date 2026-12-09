@@ -104,14 +104,20 @@ want() {	# description, extended regex that a line of the run must match
 is() {	# case name, value
 	want "$1 answers $2" "^  guest case $1 $2\$"
 }
-mterm() {	# image, row path: that row's lease term in the media's header
-	"$(dirname "$0")/h2-voldata.py" "$1" 2>/dev/null |
-	    sed -n "s/^row .* term \([0-9]*\) data_term .* path $2\$/\1/p"
-}
-media() {	# description, image, row path, term
-	v=$(mterm "$2" "$3"); nc=$((nc + 1))
-	[ "$v" = "$4" ] && echo "  ok    $1" ||
-	    { echo "  FAIL  $1: term '${v:-no row}' where $4"; nf=$((nf + 1)); }
+media() {	# description, image, row path, term ("" for no such row)
+	o=$(python3 -I "$(dirname "$0")/h2-voldata.py" "$2" 2>&1); ms=$?
+	v=$(printf '%s\n' "$o" | sed -n "s/^row .* term \([0-9]*\) data_term .* path $3\$/\1/p")
+	nr=$(printf '%s\n' "$o" | grep -c '^row ')
+	nc=$((nc + 1))
+	# A header that did not read, or read with no row, is no answer:
+	# every image here carries a row, and "no such row" is a claim.
+	if [ $ms != 0 ] || [ "$nr" = 0 ]; then
+		echo "  FAIL  $1: the header read no row (exit $ms): $(printf '%s' "$o" | tail -1)"; nf=$((nf + 1))
+	elif [ "$v" = "$4" ]; then
+		echo "  ok    $1"
+	else
+		echo "  FAIL  $1: term '${v:-no row}' where '${4:-no row}'"; nf=$((nf + 1))
+	fi
 }
 down() {
 	virsh detach-disk $GUEST "$IE" >/dev/null 2>&1
