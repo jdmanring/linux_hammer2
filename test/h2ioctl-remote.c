@@ -208,13 +208,16 @@ pfsreq(unsigned long cmd, const char *name, uint32_t flags)
 	return (ioctl(fd, cmd, &pfs) < 0 ? -errno : 0);
 }
 
-/* Whether copyid 1 holds row "pre": 0 yes, 1 no. */
+/*
+ * Whether copyid 1 holds row "pre": 0 yes, 1 no.  A deleted row keeps its
+ * strings and has its copyid cleared, so the copyid is read too.
+ */
 static int
 pre_row(void)
 {
 	hammer2_ioc_remote_t r;
 
-	return (scan(1, &r) == 0 &&
+	return (scan(1, &r) == 0 && r.copy1.copyid == 1 &&
 	    strcmp((char *)r.copy1.path, "pre") == 0 ? 0 : 1);
 }
 
