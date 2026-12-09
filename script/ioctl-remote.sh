@@ -32,10 +32,11 @@
 # and 2 answer EALREADY. The two refusals that keep a granted term, DEL
 # of the cluster's last row and ADD over it for another cluster, answer
 # EBUSY and leave the row as it was; a second row of the cluster takes
-# term 3 from the record, and its delete, not the last, is taken. The
-# header on the media then carries row "lease" at term 3. The control
-# for the two refusals is a module whose last-row test answers no
-# (0 where -16, each).
+# term 3 from the record, and its delete, not the last, is taken.
+# Mounted read-only, a grant of term 4 answers EROFS, and the header on
+# the media then carries row "lease" at term 3. The control for the two
+# refusals is a module whose last-row test answers no (0 where -16,
+# each); for the read-only one, a module without it.
 #
 # SCAN finding nextid under the volume data lock has no case: it fails
 # only against an ADD or DEL racing the walk, and is read from code.
@@ -212,6 +213,9 @@ grant 3 again
 grant 2 lower
 /tmp/h2remote lease /mnt/h2r; echo "lease exit $?"
 umount /mnt/h2r; echo "umount lease $?"
+mount -t hammer2 -o ro $r@ROOT /mnt/h2r || { echo "mount failed"; exit 9; }
+grant 4 ro
+umount /mnt/h2r; echo "umount lease ro $?"
 i=0; until [ -b /dev/disk/by-id/virtio-h2ioerr ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
 d=$(readlink -f /dev/disk/by-id/virtio-h2ioerr); sz=$(blockdev --getsz $d)
 ok="0 $sz flakey $d 0 180 0"; bad="0 $sz flakey $d 0 0 180 1 error_writes"
@@ -309,6 +313,7 @@ is lease-second-term 3
 is lease-del-second 0
 is lease-del-last-again -16
 is lease-row-final-term 3
+is grant-ro -30
 media "the media carries row lease at term 3" "$IR" lease 3
 media "the media carries no row lease2" "$IR" lease2 ""
 want "the device-in-error volume was set up" '^  guest errsetup exit 0$'
