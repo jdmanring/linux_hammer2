@@ -32372,3 +32372,120 @@ its reading is `final2.sh`'s four arms.
 - `DESTROY`'s refusal has no run; it exists only in an invariants build.
 - 6a items 3 (the races against unmount), 4 (32-bit callers), 5 (KMSAN)
   and 6 (the rows) remain, then Track R.
+
+## A verified pass records the replica's level in the cluster's rows, 2026-12-09
+
+Stage 3.2's second step as the lease note re-cut it
+(`doc/LEASE_PROTOCOL_DESIGN.md`, section 16, row 2, with row 3's ioctl
+rules, which section 2 requires in the same commit as the first record
+written). Ruled at the checkpoint: the record lives in the cluster's
+`copyinfo` rows, (a1), and a verifying pass writes the record's cut,
+with `data_term` and `held`, so `update_tid` stays unwritten.
+
+`ebc9ca6c` splits `reserved08[23]` of `struct hammer2_volconf` into
+`reserved09[3]` and four fields at 0x0C to 0x1F (`lease_term`,
+`lease_data_term`, `lease_flags` with `HAMMER2_LEASEF_HELD`,
+`lease_cut`), with static assertions on the row's size and each offset.
+`hammer2_lease_read_locked()` returns the number of rows naming a
+cluster and the record they carry: the largest term, and the largest
+level compared as (`data_term`, held, cut). `hammer2_lease_record_level()`
+writes (term, not held, cut) into every such row under the volume data
+lock, and `ENOENT` when there is none. `hammer2_sync_pass_snap()` calls
+it in its verified arm for a slot that is not a connection, with the
+snapshot root's tid as the cut, and prints `syncsnap: level` under debug
+bit 0x8000; the next volume header carries it. `REMOTE_ADD` takes the
+cluster's record over userland's bytes; `REMOTE_DEL` of a cluster's last
+row answers `EBUSY` while that row's term is nonzero. `7a65dd7d` adds a
+fourth rule the note's three missed: an add into a slot holding another
+cluster's row deletes that row, so it is refused the same way, through
+`hammer2_ioctl_remote_holds_term()`, which the delete now shares. Seven
+`XXX` lines in the three carried files (`hammer2_disk.h` 8,
+`hammer2_ioctl.c` 81, `hammer2_synchro.c` 227; 902 in all); checkpatch
+1,760 to 1,773, no new category. `f932abbc` is the documents.
+
+`1f86ff47` gives `script/h2-voldata.py` each row's record and
+`cluster-wire.sh` one check in the block every pass arm reads but the
+cut and snapshot-route arms (`H2_WIRE_PASS=1`, the retype, prune and
+veto arms among them): as many level
+lines in B's kernel log as verified passes, B's rows on the media
+carrying the last cut, A's (which runs no pass) carrying zero. `7a65dd7d`
+gives `test/h2ioctl-remote.c` the case `add-lease-bytes-ignored`: a row
+of a cluster with no row here, added with userland's term 7 and cut
+0x1234, reads zero, and an add over it with term 9 reads zero again.
+
+### Readings
+
+The debug trial before the documents (`p8-notes/lease1/trial.sh
+ebc9ca6c`, `trial.log`): the control module `ko-ctl-1f86ff47-debug.ko`
+(sha256 `207d58b82fc1ae88...`, `b26a96ee`'s source) on both guests failed
+the lease check alone, 1 of 45 (level lines 0, verified 2, B's row
+without a cut); the tip read 45 of 45, level lines 2 of 2 verified, B's
+row carrying cut `0x794` and A's zero.
+
+DragonFly 6.4 reads that tip's B volume (`dfly-read.sh`,
+`dfly-read-ebc9ca6c.out`), kept as `wire-b-tip-ebc9ca6c.img`: one header
+copy, the volume being 2 GiB, carrying the cut. Its `fsck_hammer2`
+checks every header's CRCs and exits 0; `mount_hammer2 -o ro` of
+`@ROOT` succeeds and `pfs-list` names `CL`. The control, the same image
+with byte 0x1098 (the row's cut, low byte) complemented: fsck reads
+"volume header crc mismatch", exits 1, and the mount is refused. The
+term itself is not yet on any volume; P8's sixth criterion reads it
+again when it is.
+
+The batch (`final.sh f932abbc`, expectations in its header, `final.log`;
+the first launch is kept under `void/`, its labels taken from the last
+exit status and its first wire run could-not-run on a guest that did not
+answer ssh, left unread since the harness had shut it down). Tree
+`scratch/lease1`, `src/` as `7a65dd7d`; modules (`ko.sh`, `ko.out`) the
+control `ko-ctl-1f86ff47-{debug,kasan}.ko` (`207d58b82fc1ae88...`,
+`f21955b22dd56f0c...`), the mutant `ko-mut-7a65dd7d-*.ko`
+(`d41a4e4caeae2e45...`, `40eaa209444d4427...`; `mutant.py`, the level
+written whatever the verdict, section 16 row 2's placement control) and
+the tip `ko-tip-f932abbc-*.ko` (`4bd9104236e918e7...`,
+`44398f122b96d459...`) for `ioctl-remote.sh`. Every arm with no kernel
+report and no core.
+
+| arm | build | exit | reading |
+|---|---|---|---|
+| wire-ctl | debug, KASAN | 1, 1 of 45 each | the lease check alone: level lines 0, verified 2, B's row without a cut |
+| wire | debug, KASAN | 0, 45 | level lines 2 of 2 verified, B's row cut `0x794`, A's zero |
+| retype-mut | debug, KASAN | 1, 1 of 45 each | the lease check alone: level lines 3, verified 2, the refused pass's level written |
+| retype | debug, KASAN | 0, 45 | level lines 2 of 2 verified with one pass refused, cut `0x798` |
+| prune, retype2, veto | debug | 0 at 50, 51, 50 | the lease check ok in each, pruned passes recording as unpruned ones |
+| remote-ctl | debug, KASAN | 1, 1 of 71 each | `add-lease-bytes-ignored` 1 where 0 |
+| remote | debug, KASAN | 0, 71 | |
+| dmsg | debug | 0, 88 | |
+| sync | debug, KASAN | 0, 65 each | the local cluster records nothing, having no row |
+| fixtures, enospc | debug, KASAN | 0 | enospc filled 2G, 0 failures |
+
+Instruments at `7a65dd7d` (`host-instruments.sh`, in `scratch/lease1-mut`
+with its `src/` restored, `host-instruments-7a65dd7d.out`): W=1 0 warning
+or error lines on the four trees with and without `HAMMER2_INVARIANTS`;
+the analyzer's 16 and smatch's 59 candidates the same rows as at
+`3b8f9c11`; the compile database 24 entries.
+
+Review round 1 (role:reviewer) ended twice without a report; its last
+working notes are `review-lease1-round1.md`, with no verdict. Its locking
+and lifetime questions were read by the author at their lines, and one
+gap it named is taken below (`review-lease1-round1-dispositions.md`). The
+range is not independently signed off.
+
+### Left open
+
+- Neither `EBUSY` refusal can fire: nothing grants a term, so every
+  row's term is 0. Their readings come with 3.2.3, the term written on
+  grant, each with the note's control (an add, delete, add that would
+  reset the term).
+- The add's copy of a nonzero record has no reading: the exerciser's
+  case reads a cluster with no row, which a module zeroing userland's
+  bytes would also pass. Read in 3.2.3, where a granted term makes the
+  record nonzero (review round 1, finding 4).
+- A cluster on local devices alone has no row and records nothing
+  (`ENOENT`); the lease is for clusters with remote members, and the
+  note's (a1) assumes every member holds a row naming the cluster
+  (section 2, "One thing (a1) assumes").
+- The remap tool skips a citation whose sentence says "upstream's" as
+  an upstream citation, and the citation gate did not flag one so
+  skipped (`SYNC_DESIGN.md`'s `hammer2_ioctl.c:1357`, moved by hand);
+  the gate's carry-by-number pairing hit a third time
+  (`p7-notes/lever2/citations-carry-by-number.md`).
