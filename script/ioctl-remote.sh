@@ -231,6 +231,9 @@ echo "write-failed-at-grant $(dmesg | grep -c 'a write failed')"
 dd if=/dev/urandom of=/mnt/h2e/g bs=64k count=4 conv=fsync 2>/dev/null; echo "fsync-on-bad $?"
 echo "write-failed-lines $(dmesg | grep -c 'a write failed')"
 awk '$2 == "/mnt/h2e" {print "mount-opts " $4}' /proc/mounts
+# Refused before it writes: the exerciser reads the row's term from
+# memory, which a grant that reached the sync would have moved to 4.
+grant 4 marked
 /tmp/h2remote err /mnt/h2e /mnt/h2e/f; echo "err exit $?"
 swap "$ok" heal
 umount /mnt/h2e; echo "umount err $?"
@@ -325,11 +328,13 @@ is grant-healthy 0
 want "the setup was synced before the device failed" '^  guest pre-sync 0$'
 is grant-bad -5
 want "the failed grant marked no device, so the error sequence alone answered" '^  guest write-failed-at-grant 0$'
+is grant-marked -5
 want "the exerciser ran on the device in error" '^  guest err exit 0$'
 is err-add -5
 is err-del -5
 is err-rep -5
 is err-pre-row 0
+is err-pre-term 3
 is err-rows 1
 is err-pfs-create -5
 is err-pfs-delete -5
