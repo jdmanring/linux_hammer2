@@ -29,7 +29,11 @@ uses, and a second one after it, which DragonFly does not, so the header
 is on stable media when the commit returns. A device or virtual disk
 that acknowledges a cache flush without making the data durable can lose
 the last committed transaction on power loss, as with any filesystem that
-commits through a header.
+commits through a header. A cache flush that fails puts the device in
+error as a failed write does: the media stays at its last commit,
+writes on the device are refused with `EIO`, the next sync of each PFS
+answers `EIO` and turns its mount read-only, and no header is written
+over a failed flush, where DragonFly writes it and returns the error.
 
 `fsync` commits: after flushing the file's data and the inode's chains it
 runs the same PFS sync `syncfs(2)` runs, through the volume header and

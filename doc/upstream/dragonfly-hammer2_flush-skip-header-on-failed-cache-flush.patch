@@ -1,0 +1,26 @@
+--- a/sys/vfs/hammer2/hammer2_flush.c
++++ b/sys/vfs/hammer2/hammer2_flush.c
+@@ -1501,6 +1501,15 @@
+ 		 * Then we can safely flush the version of the
+ 		 * volume header synchronized by the flush code.
+ 		 */
++		if (fsync_error) {
++			/*
++			 * The cache flush failed, so a block the flush code
++			 * wrote may not be on stable media, and a header
++			 * written now could name it.  Leave the header, and
++			 * VOLUMESYNC, to a later flush.
++			 */
++			goto volhdr_done;
++		}
+ 		j = hmp->volhdrno + 1;
+ 		if (j < 0)
+ 			j = 0;
+@@ -1526,6 +1535,7 @@
+ 		if (vol_error)
+ 			fsync_error = vol_error;
+ 	}
++volhdr_done:
+ 	if (flush_error)
+ 		total_error = flush_error;
+ 	if (fsync_error)

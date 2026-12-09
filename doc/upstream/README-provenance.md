@@ -806,3 +806,42 @@ its head. Neither has been compiled on a BSD. `hammer2 setcheck` and
 through the ioctl by a root caller and not through the utility.
 `bugs.dragonflybsd.org` was not searched, for the proof-of-work reason
 above, so it is not claimed unreported.
+
+## hammer2_flush-skip-header-on-failed-cache-flush
+
+`dragonfly-hammer2_flush-skip-header-on-failed-cache-flush.patch` and
+`ports-hammer2_flush-skip-header-on-failed-cache-flush.patch`.
+
+`hammer2_xop_inode_flush()` flushes the device's cache before it writes
+the volume header, so that everything the header names is on stable
+media first. When that flush fails, the four trees keep its status in
+`fsync_error` and write the header anyway, replacing the status only if
+the header write fails; the caller is told, and the media has a header
+that may name blocks still in the drive's volatile cache. The patches
+skip the header when the flush failed and leave `VOLUMESYNC` set, so a
+later flush issues the cache flush again and writes the header if it
+succeeds. That is all they do. This port also puts the device in error
+on such a failure, as it does on a failed write, since a block lost from
+the cache is not rewritten here and no error sequence carries a flush's
+status to another PFS of the device; upstream has no such state, and
+whether a retry is enough there is upstream's call. The verification
+record ("A failed cache flush in the volume step") has the control and
+the fix's readings on this port.
+
+Still present at head on 2026-12-09, read through the forge API, the
+responses and the fetched files kept in the port's working notes outside
+this repository (`linux_hammer2-data/p8-notes/flushfail/upstream-fetch-20261209.out`
+and `flushfail/upstream/`): DragonFly `fb8679654455` issues the flush at
+`sys/vfs/hammer2/hammer2_flush.c:1497` and writes the header at `:1524`,
+the file unchanged since `a13468b066d0` (2023-12-21); Kusumi's FreeBSD
+head `3df307f7db9d` at `src/sys/fs/hammer2/hammer2_flush.c:1274` and
+`:1296`, and the NetBSD and OpenBSD heads (`64095c3947f2`,
+`a3747df96660`) at `:1262` and `:1284`. The DragonFly patch was generated
+from its head's file and the ports patch from FreeBSD's, each by editing
+a copy and taking the difference (`flushfail/upstream-mkpatch.py`); each
+applies with no fuzz, the ports patch to the NetBSD and OpenBSD heads at
+an offset. Neither has been compiled on a BSD. The failure was not
+reproduced on DragonFly or a port: it is read from code there, and
+driven on this port by the debug build's `fail_cache_flush`.
+`bugs.dragonflybsd.org` was not searched, for the proof-of-work reason
+above, so it is not claimed unreported.
