@@ -20,6 +20,9 @@ unmount.  This reads the media, which is the reading that outlives both.
     allocator_free  free space as the last writer left it
     allocator_beg   space in use at newfs time
     free_reserved   the reserve hammer2_vfs_enospace keeps (allocator_size/20)
+    rows            each copyinfo[] row with a nonzero copyid, with the
+                    lease record the port keeps in its reserved bytes
+                    (doc/LEASE_PROTOCOL_DESIGN.md, sections 2 and 3)
 
 The header is the 64 KiB block at the start of each 2 GiB zone
 (HAMMER2_ZONE_BYTES64), up to four copies (HAMMER2_NUM_VOLHDRS), and its
@@ -43,6 +46,35 @@ VOLHDR = 64 * 1024
 ZONE = 2 * 1024**3          # HAMMER2_ZONE_BYTES64
 NUM_VOLHDRS = 4             # HAMMER2_NUM_VOLHDRS
 MAGIC = 0x48414D3205172011  # HAMMER2_VOLUME_ID_HBO, little-endian on media
+COPYINFO = 0x1000           # copyinfo[] in struct hammer2_volume_data
+ROWS = 256                  # HAMMER2_COPYID_COUNT
+ROW = 128                   # struct hammer2_volconf
+LEASEF_HELD = 0x1           # HAMMER2_LEASEF_HELD
+
+
+def read_rows(blk):
+    """The copyinfo[] rows a header carries, with a nonzero copyid."""
+    rows = []
+    for i in range(ROWS):
+        o = COPYINFO + i * ROW
+        if o + ROW > len(blk) or blk[o] == 0:
+            continue
+        # Offsets from struct hammer2_volconf, asserted in hammer2_disk.h.
+        term, dterm, lflags, cut = struct.unpack_from("<IIIQ", blk, o + 0x0C)
+        rows.append({
+            "slot": i,
+            "copyid": blk[o],
+            "flags": struct.unpack_from("<H", blk, o + 0x04)[0],
+            "type": blk[o + 0x08],
+            "clid": blk[o + 0x20:o + 0x30].hex(),
+            "lease_term": term,
+            "lease_data_term": dterm,
+            "lease_held": 1 if lflags & LEASEF_HELD else 0,
+            "lease_cut": cut,
+            "path": blk[o + 0x40:o + 0x80].split(b"\0", 1)[0].decode(
+                "utf-8", "replace"),
+        })
+    return rows
 
 
 def read_header(path):
@@ -76,6 +108,7 @@ def read_header(path):
                     "allocator_free": afree,
                     "allocator_beg": abeg,
                     "free_reserved": asize // 20,
+                    "rows": read_rows(blk),
                 }
     return best
 
@@ -103,6 +136,12 @@ def main(argv):
     print("allocator_free %d" % h["allocator_free"])
     print("allocator_beg  %d" % h["allocator_beg"])
     print("free_reserved  %d" % h["free_reserved"])
+    for w in h["rows"]:
+        print("row %d copyid %d type %d flags %#x clid %s term %d data_term "
+              "%d held %d cut %#018x path %s"
+              % (w["slot"], w["copyid"], w["type"], w["flags"], w["clid"],
+                 w["lease_term"], w["lease_data_term"], w["lease_held"],
+                 w["lease_cut"], w["path"]))
     return 0
 
 
@@ -137,6 +176,16 @@ def selftest():
                 struct.pack_into("<Q", blk, 0x68, free)
                 struct.pack_into("<Q", blk, 0x70, 1024**2)
                 struct.pack_into("<Q", blk, 0x78, tid)
+                if z == 1:
+                    # One row in slot 3, its lease record set field by
+                    # field to values no two fields share.
+                    o = COPYINFO + 3 * ROW
+                    blk[o] = 3
+                    blk[o + 0x08] = 1
+                    struct.pack_into("<IIIQ", blk, o + 0x0C, 7, 6,
+                                     LEASEF_HELD, 0x1122334455667788)
+                    blk[o + 0x20:o + 0x30] = bytes(range(16))
+                    blk[o + 0x40:o + 0x44] = b"peer"
                 f.seek(z * ZONE)
                 f.write(blk)
         r = subprocess.run([sys.executable, "-I", __file__, good, "--json"],
@@ -152,6 +201,17 @@ def selftest():
                 bad += 1
                 print("h2-voldata-fail selftest: fields read at the wrong "
                       "offset: %s" % h)
+            w = h["rows"]
+            if len(w) != 1 or w[0]["slot"] != 3 or w[0]["copyid"] != 3 \
+                    or w[0]["lease_term"] != 7 \
+                    or w[0]["lease_data_term"] != 6 \
+                    or w[0]["lease_held"] != 1 \
+                    or w[0]["lease_cut"] != 0x1122334455667788 \
+                    or w[0]["clid"] != bytes(range(16)).hex() \
+                    or w[0]["path"] != "peer":
+                bad += 1
+                print("h2-voldata-fail selftest: the lease row read wrong: "
+                      "%s" % w)
         # The independent control: a header written by newfs_hammer2, the
         # upstream tool this repository does not own, parsed by this reader
         # alone.  Everything above writes the offsets it is about to read,
@@ -195,7 +255,8 @@ def selftest():
                                     <= h["allocator_size"]
                                     < h["volu_size"]) \
                             or h["version"] == 0 \
-                            or h["mirror_tid"] == 0:
+                            or h["mirror_tid"] == 0 \
+                            or h["rows"] != []:
                         bad += 1
                         print("h2-voldata-fail selftest: fields from "
                               "newfs_hammer2 read implausibly: %s" % h)
@@ -249,7 +310,7 @@ def selftest():
             print("h2-voldata-note selftest: no newfs_hammer2 for the "
                   "independent control, H2_NEWFS unset; the offset check "
                   "above is circular")
-    print("h2-voldata-%s selftest: 4 cases, %d failed"
+    print("h2-voldata-%s selftest: 5 cases, %d failed"
           % ("fail" if bad else "ok", bad))
     return 1 if bad else 0
 

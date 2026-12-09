@@ -390,6 +390,10 @@ END=${H2_WIRE_END:-}
 # over the link, deleted at B's request when the pass has verified; a
 # second set written on A after the first pass must reach B's media by a
 # later pass, and at the end neither image holds a snapshot of the pass.
+# Each verified pass, and no other, writes its cut into B's copyinfo[]
+# rows for the cluster as the replica's level, which
+# script/h2-voldata.py reads from B's media at the end; A's rows carry
+# none. A module older than the record fails that check.
 # H2_WIRE_WALKS=0 sets B's sync_walks to 0 under H2_WIRE_PASS=1, the
 # carried pass the levers are read against: its passes must take no stamp
 # alone, resume no scan and narrow no round. A power cut reloads B's
@@ -2315,6 +2319,20 @@ if [ "$PASS" = 1 ] && [ "$SNAPROUTE" = 0 ] && [ -z "$CUT" ]; then
 	[ "$nfa" -ge 300 ] && [ "$nfpa" = "$nfh" ] && [ "$ndata" -gt 0 ] && cmp -s "$W/fp.a" "$W/fp.b"; check "pass: the slave's CL matches the master's entry for entry and block for block on the media" $? "A $nfpa file entries and $ndata data blocks, B $nfpb; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ of $(wc -l < "$W/fp.a")"
 	fi
 	[ "$fa" = 0 ] && [ "$fb" = 0 ]; check "pass: both volumes are clean by fsck_hammer2" $? "A rc $fa, B rc $fb"
+	# The replica's level (doc/LEASE_PROTOCOL_DESIGN.md, section 3, L2):
+	# a verified pass, and only a verified one, writes its cut into every
+	# row of B's naming the cluster, and the header on B's media carries
+	# the last such cut; A, which runs no pass, carries none.
+	bk=$FIXDIR/wire-run-$stamp-b.klog
+	nlev=$(grep -c 'syncsnap: level clindex' "$bk"); nver=$(grep -c 'syncsnap: verified clindex' "$bk")
+	lcut=$(grep 'syncsnap: level clindex' "$bk" | tail -1 | sed -n 's/.* cut \([0-9a-f]\{16\}\) error 0$/\1/p')
+	python3 -I "$(dirname "$0")/h2-voldata.py" "$FIXDIR/wire-b.img" > "$W/vol.b" 2>&1; vb=$?
+	python3 -I "$(dirname "$0")/h2-voldata.py" "$FIXDIR/wire-a.img" > "$W/vol.a" 2>&1; va=$?
+	nrb=$(grep -c '^row ' "$W/vol.b"); nra=$(grep -c '^row ' "$W/vol.a")
+	okb=$(grep -c "^row .* term 0 data_term 0 held 0 cut 0x$lcut " "$W/vol.b")
+	oka=$(grep -c '^row .* term 0 data_term 0 held 0 cut 0x0000000000000000 ' "$W/vol.a")
+	cp "$W/vol.a" "$FIXDIR/wire-run-$stamp-vol-a.txt"; cp "$W/vol.b" "$FIXDIR/wire-run-$stamp-vol-b.txt"
+	[ "$vb" = 0 ] && [ "$va" = 0 ] && [ -n "$lcut" ] && [ "$nlev" = "$nver" ] && [ "$nrb" -ge 1 ] && [ "$okb" = "$nrb" ] && [ "$nra" -ge 1 ] && [ "$oka" = "$nra" ]; check "lease: each verified pass, and no other, records its cut in B's rows for the cluster, and B's media carries the last one" $? "level lines $nlev, verified $nver, last cut ${lcut:-none}; B $okb of $nrb rows carry it, A $oka of $nra rows carry none (reader exit $vb and $va)"
 	# The snapshot pass over the wire: the master took the pass's source
 	# snapshot at B's request and B read it, the pass verified against it,
 	# and B had it deleted; the fake pass, a live pass, has no snapshot
