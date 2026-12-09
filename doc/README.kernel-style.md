@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:2955`), the same form checkpatch reads at
+(`hammer2_remote.c:3031`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -570,6 +570,12 @@ is new.
 
 1,750 to 1,760 with the writing ioctls' refusal of a device in error: ten
 `return (EIO);`, one beside each read-only refusal. No category is new.
+
+1,760 to 1,773 with the lease record's two functions in
+`hammer2_remote.c`, their prototypes in `hammer2.h` and the level's
+debug print in `hammer2_synchro.c`, all in the tree's BSD style:
+unnamed prototype arguments, continuation lines indented by spaces,
+a split format string and `return (x);`. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
