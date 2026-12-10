@@ -1523,7 +1523,7 @@ with pruning on, since no run has produced one.
 refuses today, so the feed type, the client's shape test and the version
 gate move together. The generation does not fit `dmsg_hm2_xop.reserved`
 (`dmsg.h:594`, size pinned at
-`hammer2_remote.c:152-153, 386-387`, the new-type gate at `:381-383`, PROTO2
+`hammer2_remote.c:152-153, 386-387`, the new-type gate at `:380-383`, PROTO2
 gates at `:314-315, 1650, 3124`, unknown-feed refusal at `:2283-2288`);
 the request grows behind the version while `dmsg_hm2_feed` has room for
 the record (`dmsg.h:615, 626`). A remote source's generation travels on
