@@ -178,7 +178,9 @@ struct dmsg_hm2_feed {
 	uint32_t bytes, error, flags, seq;
 	uint64_t rkey, tid;
 	uint8_t tag[8];
-	uint8_t reserved[24];
+	uint64_t gen;
+	uint32_t lease;
+	uint8_t reserved[12];
 };
 _Static_assert(sizeof(struct dmsg_hm2_xop) == 128, "dmsg_hm2_xop");
 _Static_assert(sizeof(struct dmsg_hm2_feed) == 256, "dmsg_hm2_feed");
@@ -187,6 +189,9 @@ _Static_assert(sizeof(struct dmsg_hm2_feed) == 256, "dmsg_hm2_feed");
 /* SNAPSHOT and SNAPDEL follow the XOP table, DMSG_HM2_XOP_COUNT 21 */
 #define DMSG_HM2_SNAPSHOT_IDX	21
 #define DMSG_HM2_SNAPDEL_IDX	22
+/* the lease commands after them, and their answers */
+#define DMSG_HM2_LEASEREC_IDX	23
+#define DMSG_HM2_LEASETERM_IDX	24
 #define HM2_WINDOW	16	/* HAMMER2_XOPFIFO, feeds per continuation */
 #define BASE(cmd)	((cmd) & ~DMSGF_FLAGS)
 
@@ -890,6 +895,7 @@ struct hm2reply {
 	int closed;		/* the transaction's DELETE arrived */
 	int refused;		/* closed by LNK_ERROR, never served */
 	uint32_t error;		/* the close's error */
+	uint32_t lease;		/* the close's lease answer */
 	long ms;
 };
 
@@ -952,9 +958,9 @@ hm2_feed(const struct dmsg_hm2_feed *f, const uint8_t *aux, size_t auxlen,
  * after the close.  A feed frame closing the transaction is a served
  * request's final error, LNK_ERROR a refusal. */
 static int
-hm2_request(int fd, int idx, const uint8_t clid[16], uint64_t inum,
-    uint64_t key_beg, uint64_t key_end, int nmax, const char *name,
-    struct hm2ctx *c, struct hm2reply *r)
+hm2_request_aux(int fd, int idx, const uint8_t clid[16], uint64_t inum,
+    uint64_t key_beg, uint64_t key_end, int nmax, const uint8_t *aux,
+    size_t auxlen, struct hm2ctx *c, struct hm2reply *r)
 {
 	static uint64_t next_msgid = 0x4000;
 	struct dmsg_hm2_xop q;
@@ -973,7 +979,7 @@ hm2_request(int fd, int idx, const uint8_t clid[16], uint64_t inum,
 	frame_write_full(fd, DMSG_HM2_XOP(idx) | DMSGF_CREATE |
 	    (oneshot ? DMSGF_DELETE : 0), id, 0,
 	    (const uint8_t *)&q + sizeof(h), sizeof(q) - sizeof(h),
-	    (const uint8_t *)name, name ? strlen(name) : 0, 0);
+	    aux, auxlen, 0);
 	while (frame_read(fd, &h, deadline) == 1) {
 		if (h.msgid != id || !(h.cmd & DMSGF_REPLY))
 			continue;
@@ -994,9 +1000,10 @@ hm2_request(int fd, int idx, const uint8_t clid[16], uint64_t inum,
 		}
 		if (h.cmd & DMSGF_DELETE) {
 			r->closed = 1;
-			if (BASE(h.cmd) == DMSG_HM2_FEED)
+			if (BASE(h.cmd) == DMSG_HM2_FEED) {
 				r->error = ((const struct dmsg_hm2_feed *)rx.body)->error;
-			else {
+				r->lease = ((const struct dmsg_hm2_feed *)rx.body)->lease;
+			} else {
 				r->refused = 1;
 				r->error = h.error;
 			}
@@ -1007,6 +1014,16 @@ hm2_request(int fd, int idx, const uint8_t clid[16], uint64_t inum,
 	if (!oneshot)
 		frame_write(fd, DMSG_HM2_XOP(idx) | DMSGF_DELETE, id, 0);
 	return (r->closed ? 0 : -1);
+}
+
+/* The request with a name for its aux, every command's but the lease's. */
+static int
+hm2_request(int fd, int idx, const uint8_t clid[16], uint64_t inum,
+    uint64_t key_beg, uint64_t key_end, int nmax, const char *name,
+    struct hm2ctx *c, struct hm2reply *r)
+{
+	return (hm2_request_aux(fd, idx, clid, inum, key_beg, key_end, nmax,
+	    (const uint8_t *)name, name ? strlen(name) : 0, c, r));
 }
 
 /* ---- the TLS link, kernel to kernel ------------------------------------ */
@@ -1314,10 +1331,13 @@ usage(void)
 	    "       actions: conn cancel badmagic badsize badaux halfclose close"
 	    " reconnect hold refuse proto2 badcrc badcrc1 auxok auxbad spanlist"
 	    " span2on1 hm2proto1 hm2proto2 hm2root hm2readdir hm2nresolve"
-	    " hm2read hm2scanall hm2lookup hm2bmap hm2scanlhc hm2refuse hm2snap\n"
+	    " hm2read hm2scanall hm2lookup hm2bmap hm2scanlhc hm2refuse hm2snap"
+	    " hm2lease\n"
 	    "       hm2 options: [--pfs LABEL] [--inum N] [--key K] [--name S]"
 	    " [--count N] [--nmax N] [--out FILE] [--nocont 1]\n"
 	    "       hm2snap: [--clid UUID] [--snapdel 1] [--delclid UUID] [--snapself 1]\n"
+	    "       hm2lease: [--lease rec|term] [--term N] [--myterm N]"
+	    " [--spantype master|slave|none] [--recclid UUID] [--norec 1]\n"
 	    "       tls: tlslink --attach2 M2 --keyring R --admit K --key K2"
 	    " [--tls psk|none] [--port P]; tlsclient --key K [--port P];\n"
 	    "            tlslink, the server's keys: [--admit2 K] [--sbind SLOT:UUID]...,"
@@ -1337,6 +1357,11 @@ main(int argc, char **argv)
 	const char *pfs = "ROOT", *name = NULL, *out = NULL, *mnt2 = NULL;
 	const char *tlsmode = "psk", *send = "none";
 	const char *clid_opt = NULL, *delclid_opt = NULL, *bindclid_opt = NULL;
+	const char *lease_cmd = "rec", *spantype = "master", *recclid_opt = NULL;
+	uint64_t lterm = 0;
+	uint32_t myterm = 0;
+	int norec = 0;
+	struct uuid urecclid;
 	int ring = 0, admit = 0, hsaccept = 0, snapdel = 0, snapself = 0, spans = 0;
 	long linger_ms = 0;
 	struct uuid uclid, udelclid;
@@ -1380,6 +1405,12 @@ main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--spans")) spans = atoi(argv[i + 1]);
 		else if (!strcmp(argv[i], "--linger-ms")) linger_ms = atol(argv[i + 1]);
 		else if (!strcmp(argv[i], "--bindclid")) bindclid_opt = argv[i + 1];
+		else if (!strcmp(argv[i], "--lease")) lease_cmd = argv[i + 1];
+		else if (!strcmp(argv[i], "--term")) lterm = strtoull(argv[i + 1], NULL, 0);
+		else if (!strcmp(argv[i], "--myterm")) myterm = (uint32_t)strtoul(argv[i + 1], NULL, 0);
+		else if (!strcmp(argv[i], "--spantype")) spantype = argv[i + 1];
+		else if (!strcmp(argv[i], "--recclid")) recclid_opt = argv[i + 1];
+		else if (!strcmp(argv[i], "--norec")) norec = atoi(argv[i + 1]);
 		else if (!strcmp(argv[i], "--admit2")) admit2 = atoi(argv[i + 1]);
 		else if (!strcmp(argv[i], "--sbind")) {
 			char *u;
@@ -1400,8 +1431,9 @@ main(int argc, char **argv)
 	}
 	if ((clid_opt && uuid_parse_text(clid_opt, &uclid) < 0) ||
 	    (delclid_opt && uuid_parse_text(delclid_opt, &udelclid) < 0) ||
-	    (bindclid_opt && uuid_parse_text(bindclid_opt, &bind_clid[0]) < 0)) {
-		fprintf(stderr, "h2attach: --clid, --delclid and --bindclid take a uuid\n");
+	    (bindclid_opt && uuid_parse_text(bindclid_opt, &bind_clid[0]) < 0) ||
+	    (recclid_opt && uuid_parse_text(recclid_opt, &urecclid) < 0)) {
+		fprintf(stderr, "h2attach: --clid, --delclid, --bindclid and --recclid take a uuid\n");
 		return (2);
 	}
 	if (bindclid_opt)	/* the intake binds this id alone */
@@ -2150,6 +2182,51 @@ main(int argc, char **argv)
 			rc = (!eof && shell) ? 0 : 1;
 			close(mfd);
 			mfd = -1;
+		} else if (!strcmp(action, "hm2lease")) {
+			/*
+			 * The lease commands (doc/LEASE_PROTOCOL_DESIGN.md,
+			 * sections 3 and 12): a span of --spantype for the
+			 * cluster, then one LEASEREC or LEASETERM carrying this
+			 * end's record, --myterm, as its aux.  The reply's record
+			 * is the one frame fed; its answer is the close's.
+			 */
+			hammer2_volconf_t rec, rrec;
+			uint8_t body[432 - 64];
+			uint32_t e1 = 0;
+			int o3 = 0, opened = -1, isterm = !strcmp(lease_cmd, "term");
+
+			if (strcmp(spantype, "none")) {
+				span2_body(body, 31);
+				memcpy(body, clid, 16);
+				body[32] = !strcmp(spantype, "slave") ?
+				    HAMMER2_PFSTYPE_SLAVE : HAMMER2_PFSTYPE_MASTER;
+				frame_write_body(dfd, DMSG_LNK_SPAN | DMSGF_CREATE,
+				    0x3131, 0, body, sizeof(body));
+				opened = wait_frame(dfd, 0x3131, DMSGF_REPLY, &e1, &o3) &&
+				    e1 == 0 && (last_cmd & DMSGF_DELETE) == 0;
+			}
+			memset(&rec, 0, sizeof(rec));
+			memcpy(&rec.pfs_clid, recclid_opt ? (const uint8_t *)&urecclid :
+			    clid, 16);
+			rec.lease_term = myterm;
+			hm2_request_aux(dfd, isterm ? DMSG_HM2_LEASETERM_IDX :
+			    DMSG_HM2_LEASEREC_IDX, clid, 0, isterm ? lterm : 0, 0, 0,
+			    norec ? NULL : (const uint8_t *)&rec,
+			    norec ? 0 : sizeof(rec), &c, &r);
+			memcpy(&rrec, &c.bref, sizeof(rrec));
+			eof = probe_alive(dfd, settle_ms, &shell, &serr, &f);
+			printf("h2attach hm2lease: cmd=%s term=%llu myterm=%u"
+			    " spantype=%s span_open=%d closed=%d refused=%d"
+			    " error=%u answer=%u frames=%d rterm=%u rdata_term=%u"
+			    " rheld=%u rcut=%016llx eof=%d shell_reply=%d ms=%ld\n",
+			    isterm ? "term" : "rec", (unsigned long long)lterm,
+			    myterm, spantype, opened, r.closed, r.refused, r.error,
+			    r.lease, r.frames, r.frames ? rrec.lease_term : 0,
+			    r.frames ? rrec.lease_data_term : 0,
+			    r.frames ? rrec.lease_flags & HAMMER2_LEASEF_HELD : 0,
+			    r.frames ? (unsigned long long)rrec.lease_cut : 0ULL,
+			    eof, shell, r.ms);
+			rc = (r.closed && !eof && shell) ? 0 : 1;
 		} else {
 			usage();
 		}

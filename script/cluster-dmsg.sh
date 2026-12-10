@@ -57,6 +57,11 @@
 # hold, the record a reconnect's VOLCONF and spans are read against, the
 # reap's order under volconf_hold_ms, and a fresh device's first link.
 #
+# H2_DMSG_LEASE=1, with H2_DMSG_TLS=1, builds the module with
+# HAMMER2_LOCKDEBUG and runs only the lease commands' arms: h2attach asking
+# vdb over a plaintext pair, then vdc's kernel asking over the PSK link and
+# a plaintext one.  The host block below lists the arms.
+#
 # Exit 2 is COULD-NOT-RUN. Needs the guest fleet, a kernel tree at KDIR
 # matching the guest's kernel, newfs_hammer2 and hammer2 on this host,
 # and hammer2 on the guest; H2_DMSG_TLS=1 also needs tlshd supervised by
@@ -71,6 +76,12 @@ case ${H2_DMSG_HOLDS:-0}${H2_DMSG_TLS:-0} in
 00|01|11) ;;
 10) echo "dmsg: COULD-NOT-RUN: H2_DMSG_HOLDS=1 needs H2_DMSG_TLS=1" >&2; exit 2 ;;
 *) echo "dmsg: COULD-NOT-RUN: H2_DMSG_HOLDS is 0 or 1" >&2; exit 2 ;;
+esac
+case ${H2_DMSG_LEASE:-0}${H2_DMSG_TLS:-0}${H2_DMSG_HOLDS:-0} in
+000|010|011|110) ;;
+100) echo "dmsg: COULD-NOT-RUN: H2_DMSG_LEASE=1 needs H2_DMSG_TLS=1" >&2; exit 2 ;;
+111) echo "dmsg: COULD-NOT-RUN: H2_DMSG_LEASE and H2_DMSG_HOLDS are two modes; set one" >&2; exit 2 ;;
+*) echo "dmsg: COULD-NOT-RUN: H2_DMSG_LEASE is 0 or 1" >&2; exit 2 ;;
 esac
 case ${H2_DMSG_CLUSTERFD:-0}${H2_DMSG_TLS:-0} in
 00|01|10) ;;
@@ -115,8 +126,14 @@ make -s clean >/dev/null 2>&1
 # then be accepted and a reply must run past sixteen frames with no
 # continuation, and every other check must still hold.  Never install that
 # module.
-make -s KDIR="$KDIR" ${H2_CRC_CONTROL:+HAMMER2_NOCRC=1 HAMMER2_NOWINDOW=1} $([ "${H2_DMSG_HOLDS:-0}" = 1 ] && echo HAMMER2_LOCKDEBUG=1) >/dev/null 2>&1 || { echo "dmsg: COULD-NOT-RUN: module did not build against $KDIR" >&2; exit 2; }
+make -s KDIR="$KDIR" ${H2_CRC_CONTROL:+HAMMER2_NOCRC=1 HAMMER2_NOWINDOW=1} $([ "${H2_DMSG_HOLDS:-0}${H2_DMSG_LEASE:-0}" != 00 ] && echo HAMMER2_LOCKDEBUG=1) >/dev/null 2>&1 || { echo "dmsg: COULD-NOT-RUN: module did not build against $KDIR" >&2; exit 2; }
 KO=src/sys/fs/hammer2/hammer2.ko
+# H2_KO names a module loaded in place of the one built here, a control's;
+# h2attach and the rest are still built from this tree.
+if [ -n "${H2_KO:-}" ]; then
+	[ -f "$H2_KO" ] || { echo "dmsg: COULD-NOT-RUN: H2_KO names no file" >&2; exit 2; }
+	KO=$H2_KO
+fi
 cc -static -O2 -Isrc/sys/fs/hammer2 -o "$W/h2attach" test/h2attach.c 2>"$W/cc.err" || {
 	echo "dmsg: COULD-NOT-RUN: test/h2attach.c did not build:" >&2; sed 's/^/        /' "$W/cc.err" >&2; exit 2; }
 # the copyinfo[] row the server requires for each cluster it serves (stage 5.5)
@@ -463,6 +480,84 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		umount $M2; umount $M
 		echo "threads-end $(threads)"
 		tail -n +$((TL0 + 1)) $TL | sed 's/^/tlshd-log /'
+		finish
+		exit 0
+	fi
+
+	# H2_DMSG_LEASE=1: the lease commands alone, on a LOCKDEBUG module
+	# (doc/LEASE_PROTOCOL_DESIGN.md, sections 3 and 12); the host side's
+	# comment lists the arms and what each reads.
+	if [ "${H2_DMSG_LEASE:-0}" = 1 ]; then
+		PH=/sys/module/hammer2/parameters
+		[ -w $PH/lease_plaintext ] && [ -w $PH/lease_ask ] || { echo "dmsg: COULD-NOT-RUN: the module has no lease_plaintext or lease_ask; it is not a HAMMER2_LOCKDEBUG build with the lease commands" >&2; exit 2; }
+		S=/tmp/h2service
+		ML=/mnt/h2ll
+		lines() { awk -v p="$1" '{ print p "-" NR " " $0 }'; }
+		echo 10000 > $PH/remote_timeout_ms
+		hammer2 -s $M pfs-create LC >/dev/null 2>&1 || { echo "lease LC not made"; exit 1; }
+		XLC=$(hammer2 -s $M pfs-clid LC 2>/dev/null)
+		mkdir -p $ML && mount -t hammer2 /dev/vdb@LC $ML || { echo "lease LC mount failed"; exit 1; }
+		echo "lease-row $($S add $M --clid $XLC --label lc --path span:127.0.0.1:9 --type master 2>&1 | tr '\n' ' ') xlc=$XLC"
+		hl() {	# hl <arm> <h2attach args>: hm2lease on vdb's LC over a plaintext pair
+			a=$1; shift
+			out=$($A --attach $ML --action hm2lease --pfs LC --wait-ms 15000 "$@" 2>&1); echo "$a-rc $?"
+			echo "$out" | lines $a
+		}
+		lc() {	# the counts every plaintext arm is read against, after the arm
+			echo "$1-lines a1=$(klog 'HM2 lease[a-z]* refused: the link did not bind that cluster by its key') row=$(klog 'HM2 lease[a-z]* refused: no enabled MASTER row') span=$(klog 'HM2 lease[a-z]* refused: no MASTER span') norec=$(klog 'HM2 lease[a-z]* refused: no record of the asker') other=$(klog 'HM2 lease[a-z]* refused: the asker.s record names another cluster') step=$(klog 'lease term [0-9]* refused: more than 65536 above') answered=$(klog 'HM2 leaseterm [0-9]* from ')"
+		}
+
+		# P0 to P13, h2attach the asker on a plaintext pair into vdb
+		echo 0 > $PH/lease_plaintext
+		hl p0 --lease rec; lc p0
+		echo 1 > $PH/lease_plaintext
+		hl p1 --lease rec; lc p1
+		hl p2 --lease term --term 1; lc p2
+		hl p3 --lease term --term 1; lc p3
+		hl p4 --lease term --term 65538; lc p4
+		hl p5 --lease term --term 4294967296; lc p5
+		hl p6 --lease rec --myterm 4294967295; lc p6
+		hl p7 --lease term --term 65538 --myterm 65538; lc p7
+		hl p8 --lease rec --spantype slave; lc p8
+		hl p9 --lease rec --spantype none; lc p9
+		hl p10 --lease rec --norec 1; lc p10
+		hl p11 --lease rec --recclid 5a5a5a5a-0000-4000-8000-0000000000c1; lc p11
+		# the MASTER row made a SLAVE row: the new row first, since the
+		# last row naming a cluster with a granted term is not deleted
+		echo "p12-rows $($S add $M --clid $XLC --label lcs --path span:127.0.0.1:10 --type slave 2>&1 | tr '\n' ' ') del=$($S del $M --path span:127.0.0.1:9 >/dev/null 2>&1; echo $?)"
+		hl p12 --lease rec; lc p12
+		echo "p13-rows $($S add $M --clid $XLC --label lc --path span:127.0.0.1:9 --type master 2>&1 | tr '\n' ' ') del=$($S del $M --path span:127.0.0.1:10 >/dev/null 2>&1; echo $?)"
+		hl p13 --lease rec; lc p13
+
+		# K0 to K3, kernel to kernel: vdc's LC joins the cluster, the link
+		# binds it by key, and the lease_ask parameter asks
+		hammer2 -s $M2 -t MASTER -u $XLC pfs-create LC >/dev/null 2>&1 || { echo "lease vdc LC not made"; exit 1; }
+		echo "lease-row-c $($S add $M2 --clid $XLC --label lc --path span:127.0.0.1:9 --type master 2>&1 | tr '\n' ' ')"
+		ask() {	# ask <arm> <request>: the parameter's status and its line
+			n0=$(klog 'hammer2: lease ask LC ')
+			echo "$2" > $PH/lease_ask 2>/dev/null; s=$?
+			echo "$1-ask status=$s"
+			kl | grep 'hammer2: lease ask LC ' | tail -n +$((n0 + 1)) | sed "s/.*hammer2: lease ask /$1-reply /"
+		}
+		echo 0 > $PH/lease_plaintext
+		h0=$(handed)
+		arm_link k0 7961 --keyring $RING --admit $K1 --key $K1 --bindclid $XLC
+		echo "k0-wait-handed $(until_n 150 $((h0 + 2)) handed)"
+		sleep 2
+		ask k0 "LC rec"; lc k0
+		ask k1 "LC term 65539"; lc k1
+		ask k2 "LC term 4294967296"; lc k2
+		h0=$(handed)
+		arm_link k3 7962 --tls none
+		echo "k3-wait-handed $(until_n 150 $((h0 + 2)) handed)"
+		sleep 2
+		ask k3 "LC rec"; lc k3
+		echo 1 > $PH/lease_plaintext
+		ask k4 "LC rec"; lc k4
+		echo 0 > $PH/lease_plaintext
+
+		umount $ML; umount $M2; umount $M
+		echo "threads-end $(threads)"
 		finish
 		exit 0
 	fi
@@ -1035,7 +1130,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	$RUN "$GUEST_SSH" 'rm -rf /tmp/h2peer && mkdir /tmp/h2peer' && scp -q test/h2attach.c src/sys/fs/hammer2/hammer2_ioctl.h src/sys/fs/hammer2/hammer2_disk.h "$GUEST_SSH:/tmp/h2peer/" || {
 		echo "dmsg: COULD-NOT-RUN: copying the TLS peer's source to $GUEST failed" >&2; exit 2; }
 fi
-$RUN "$GUEST_SSH" "H2_DMSG_CLUSTERFD=${H2_DMSG_CLUSTERFD:-0} H2_DMSG_TLS=${H2_DMSG_TLS:-0} H2_DMSG_HOLDS=${H2_DMSG_HOLDS:-0} H2_FD_TENTHS=$FDT sh /tmp/h2dmsg.sh" > "$W/out" 2>&1
+$RUN "$GUEST_SSH" "H2_DMSG_CLUSTERFD=${H2_DMSG_CLUSTERFD:-0} H2_DMSG_TLS=${H2_DMSG_TLS:-0} H2_DMSG_HOLDS=${H2_DMSG_HOLDS:-0} H2_DMSG_LEASE=${H2_DMSG_LEASE:-0} H2_FD_TENTHS=$FDT sh /tmp/h2dmsg.sh" > "$W/out" 2>&1
 rc=$?
 if [ "$rc" = 2 ] || command grep -q "COULD-NOT-RUN" "$W/out" 2>/dev/null; then
 	command grep -m1 "COULD-NOT-RUN" "$W/out" >&2 || echo "dmsg: COULD-NOT-RUN: the guest half exited 2 without a reason" >&2
@@ -1195,6 +1290,77 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		[ "$(d e e handed)" = 2 ] && [ "$(num "$(val e-lines | sed 's/.*spanrefused=//')" -1)" = 0 ] && [ "$(d e e rxspan)" -ge 2 ]; check "e: a fresh device's first link, held after its quiesce, admits its bound spans" $? "handed +$(d e e handed), $(val e-lines), rxspan +$(d e e rxspan)"
 		final_checks
 		echo "dmsg: TLS holds, $checks check(s), $fail failed"
+		[ "$fail" -eq 0 ] || exit 1
+		exit 0
+	fi
+
+	# H2_DMSG_LEASE=1, the lease commands (doc/LEASE_PROTOCOL_DESIGN.md,
+	# sections 3 and 12; expected readings in p8-notes/lease3/ in the data
+	# tree, written before the first run).  vdb carries PFS LC and a MASTER
+	# row naming its cluster.  P0 to P13, h2attach the asker on a plaintext
+	# pair, answered with the record that follows and the closing frame's
+	# answer (0 ok, 1 stale, 2 range):
+	#   P0  lease_plaintext 0: refused NOSUPP as a link that did not bind
+	#       the cluster by key (A1); the parameter set to 1 after it
+	#   P1  rec: record 0; P2 term 1: ok, 1; P3 term 1 again: stale, 1
+	#   P4  term 65538: range with the grant's step line, record 1
+	#   P5  term 2^32: range with no step line, never truncated to 0
+	#   P6  rec carrying a record at 0xFFFFFFFF: record 65537, raised by
+	#       the step and no further (rule 3)
+	#   P7  term 65538 carrying a record at 65538: ok, 65538, the grant
+	#       decided before the raise (raised first it reads stale)
+	#   P8, P9  a SLAVE span, no span: refused, no MASTER span
+	#   P10, P11  no record, a record of another cluster: refused
+	#   P12  the MASTER row made a SLAVE row: refused, no MASTER row
+	#   P13  the MASTER row back: record 65538
+	# K0 to K4, vdc's LC joins the cluster and the kernel asks through the
+	# lease_ask parameter; on one host the two elements are one PFS, so
+	# both ends read vdb's rows, and what these read is the link:
+	#   K0  rec over the PSK link binding LC, the parameter off: 65538
+	#   K1  term 65539: ok; K2 term 2^32: range, record 65539
+	#   K3  rec over a plaintext link, the parameter off: no answer,
+	#       ENOTCONN, refused as A1; K4 the parameter on: answered
+	# The media's row for LC on vdb carries 65539 after the unmount.  The
+	# fake pass is a reply of zeros: every answered arm reads a record
+	# term the arm before it set, and the refusals are counted by line.
+	if [ "${H2_DMSG_LEASE:-0}" = 1 ]; then
+		lrp() { sed -n "s/^$1-[0-9]* h2attach hm2lease: //p" "$W/out" | head -1; }
+		lrf() { num "$(field " $(lrp $1)" $2)" -9; }
+		lcn() { num "$(field " $(val $1-lines)" $2)" -9; }
+		dl() { echo $(( $(lcn $1 $3) - $(lcn $2 $3) )); }	# dl <arm> <arm before> <count>
+		case "$(val lease-row)" in *'added copyid='*) r=0 ;; *) r=1 ;; esac; check "lease: LC's MASTER row is added on vdb" $r "$(val lease-row)"
+		[ "$(lrf p0 refused)" = 1 ] && [ "$(lrf p0 error)" = 32 ] && [ "$(lcn p0 a1)" = 1 ] && [ "$(lrf p0 shell_reply)" = 1 ]; check "p0: plaintext with lease_plaintext 0 is refused NOSUPP as A1, the link serving on" $? "$(lrp p0); $(val p0-lines)"
+		lok() {	# lok <arm> <answer> <record term>: an answered arm
+			[ "$(lrf $1 closed)" = 1 ] && [ "$(lrf $1 refused)" = 0 ] && [ "$(lrf $1 frames)" = 1 ] && [ "$(lrf $1 answer)" = "$2" ] && [ "$(lrf $1 rterm)" = "$3" ] && [ "$(lrf $1 eof)" = 0 ]
+		}
+		lok p1 0 0; check "p1: rec is answered with the record, term 0" $? "$(lrp p1)"
+		lok p2 0 1; check "p2: term 1 is granted, the record 1" $? "$(lrp p2)"
+		lok p3 1 1 && [ "$(dl p3 p2 answered)" = 1 ]; check "p3: term 1 again is stale, with the answer's line" $? "$(lrp p3); $(val p3-lines)"
+		lok p4 2 1 && [ "$(dl p4 p3 step)" = 1 ] && [ "$(dl p4 p3 answered)" = 1 ]; check "p4: term 65538 over a record of 1 is out of range, the grant's step line printed" $? "$(lrp p4); $(val p4-lines)"
+		lok p5 2 1 && [ "$(dl p5 p4 step)" = 0 ] && [ "$(dl p5 p4 answered)" = 1 ]; check "p5: a term of 2^32 is out of range before the grant, never truncated" $? "$(lrp p5); $(val p5-lines)"
+		lok p6 0 65537; check "p6: a record at 0xFFFFFFFF raises the term by the step and no further" $? "$(lrp p6)"
+		lok p7 0 65538; check "p7: a term request whose record carries that term is granted, the raise after the grant" $? "$(lrp p7)"
+		for a in p8:p7:span p9:p8:span p10:p9:norec p11:p10:other; do
+			x=${a%%:*}; y=${a#*:}; c=${y#*:}; y=${y%%:*}
+			[ "$(lrf $x refused)" = 1 ] && [ "$(lrf $x error)" = 32 ] && [ "$(dl $x $y $c)" = 1 ] && [ "$(lrf $x shell_reply)" = 1 ]; check "$x: refused NOSUPP with its $c line" $? "$(lrp $x); $(val $x-lines)"
+		done
+		case "$(val p12-rows)" in *'added copyid='*' del=0') r=0 ;; *) r=1 ;; esac
+		[ $r = 0 ] && [ "$(lrf p12 refused)" = 1 ] && [ "$(dl p12 p11 row)" = 1 ]; check "p12: with only a SLAVE row the request is refused, no MASTER row" $? "$(val p12-rows); $(lrp p12); $(val p12-lines)"
+		case "$(val p13-rows)" in *'added copyid='*' del=0') r=0 ;; *) r=1 ;; esac
+		[ $r = 0 ] && lok p13 0 65538; check "p13: the MASTER row back, the record keeps 65538" $? "$(val p13-rows); $(lrp p13)"
+		kr() { sed -n "s/^$1-reply //p" "$W/out" | head -1; }
+		kf() { printf '%s\n' "$(kr $1)" | sed -n "s/.* $2 \([0-9]*\).*/\1/p"; }
+		ks() { field " $(val $1-ask)" status; }
+		[ "$(ks k0)" = 0 ] && [ "$(kf k0 error)" = 0 ] && [ "$(kf k0 answer)" = 0 ] && [ "$(kf k0 term)" = 65538 ]; check "k0: vdc's kernel reads the record over the PSK link, lease_plaintext 0" $? "wait $(val k0-wait-handed) s; $(val k0-ask); $(kr k0)"
+		[ "$(ks k1)" = 0 ] && [ "$(kf k1 error)" = 0 ] && [ "$(kf k1 answer)" = 0 ] && [ "$(kf k1 term)" = 65539 ]; check "k1: term 65539 is granted over the PSK link" $? "$(val k1-ask); $(kr k1)"
+		[ "$(ks k2)" = 0 ] && [ "$(kf k2 answer)" = 2 ] && [ "$(kf k2 term)" = 65539 ] && [ "$(dl k2 k1 step)" = 0 ]; check "k2: a term of 2^32 is out of range over the PSK link" $? "$(val k2-ask); $(kr k2); $(val k2-lines)"
+		[ "$(ks k3)" != 0 ] && [ "$(kf k3 error)" = 107 ] && [ "$(dl k3 k2 a1)" = 1 ]; check "k3: over a plaintext link, lease_plaintext 0, the request is refused as A1 and reads as no answer" $? "wait $(val k3-wait-handed) s; $(val k3-ask); $(kr k3); $(val k3-lines)"
+		[ "$(ks k4)" = 0 ] && [ "$(kf k4 error)" = 0 ] && [ "$(kf k4 term)" = 65539 ]; check "k4: the same link answers with lease_plaintext 1" $? "$(val k4-ask); $(kr k4)"
+		o=$(python3 -I script/h2-voldata.py "$IMG" 2>&1); s=$?
+		v=$(printf '%s\n' "$o" | sed -n 's/^row .* term \([0-9]*\) data_term .* path span:127.0.0.1:9$/\1/p' | head -1)
+		[ $s = 0 ] && [ "$v" = 65539 ]; check "the media's row for LC on vdb carries the last term granted" $? "term '${v:-no row}', exit $s"
+		final_checks
+		echo "dmsg: TLS lease, $checks check(s), $fail failed"
 		[ "$fail" -eq 0 ] || exit 1
 		exit 0
 	fi
