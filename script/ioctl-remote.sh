@@ -73,7 +73,12 @@
 # goes to error_writes for the fsync that follows. After the heal and remount the media's term is 2, the last
 # committed, since the failed fsync after it marked the device and the
 # unmount wrote no header; term 3, never answered, is then granted and
-# is on the media at the end.
+# is on the media at the end. Then a grant moves the term by at most
+# 65,536 (doc/LEASE_PROTOCOL_DESIGN.md, section 3): 65540, 65,537 above
+# 3, answers ERANGE with one refusal line and leaves the record, and
+# 65539 is granted and is the media's term at the end. The control, a
+# module of d36e44cf's source, grants 65540 (0 where -34), and its media
+# then carries 65540.
 #
 # H2_LEASE_CUT=1 runs only the power-cut cell (section 13,
 # fail_lease_at=persist): row "lease" committed at term 0, the grant of
@@ -356,6 +361,9 @@ umount /mnt/h2e; echo "umount err $?"
 mount -t hammer2 /dev/mapper/h2ie@ROOT /mnt/h2e || { echo "mount failed"; exit 9; }
 /tmp/h2remote errafter /mnt/h2e; echo "errafter exit $?"
 grant 3 healed
+grant 65540 range
+echo "range-lines $(dmesg | grep -c 'lease term 65540 refused: more than 65536 above the record.s 3$')"
+grant 65539 step
 umount /mnt/h2e; echo "umount after $?"
 dmsetup remove h2ie; echo "dmsetup remove $?"
 rmmod hammer2; echo "rmmod $?"
@@ -471,7 +479,10 @@ is after-lookup-PREPFS 0
 is after-lookup-ERRPFS -2
 is after-lookup-ERRSNAP -2
 is grant-healed 0
-media "the device-in-error volume's media carries row pre at term 3" "$IE" pre 3
+is grant-range -34
+want "the refused grant printed its line once" '^  guest range-lines 1$'
+is grant-step 0
+media "the device-in-error volume's media carries row pre at term 65539" "$IE" pre 65539
 want "rmmod returned 0" '^  guest rmmod 0$'
 [ $fs = 0 ]; r=$?; nc=$((nc + 1))
 [ $r = 0 ] && echo "  ok    fsck_hammer2 reads the image clean" ||
