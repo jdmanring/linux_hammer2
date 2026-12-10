@@ -2570,7 +2570,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:2751`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:2759`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its

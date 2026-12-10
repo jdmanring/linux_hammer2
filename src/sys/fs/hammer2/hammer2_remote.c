@@ -41,6 +41,13 @@
 
 #define HAMMER2_REMOTE_NGENS	4	/* Linux: lever 2's candidates kept */
 
+/*
+ * Linux: the most a grant moves a member's term (doc/LEASE_PROTOCOL_DESIGN.md,
+ * section 3, the term a candidate asks for).  The term is 32 bits, so one
+ * grant of the largest value would leave nothing above it to grant.
+ */
+#define HAMMER2_LEASE_TERM_STEP	65536U
+
 struct hammer2_remote {
 	struct workqueue_struct	*wq;		/* ordered: one request at a time */
 	spinlock_t		lock;		/* reqq, req->window, req->cancelled, cdev */
@@ -2742,10 +2749,11 @@ hammer2_lease_record_level(hammer2_dev_t *hmp, const struct uuid *clid,
  * before the sync, beside the device test.  EROFS on a device opened
  * read-only and EIO on one already in error, neither of which can commit
  * it, as REMOTE_ADD refuses both; ENOENT with no row naming the cluster,
- * EALREADY for a term not above the record's, EIO when the commit
- * failed.  A failed commit leaves the term in memory, where the
- * next header that is written carries it; the term never moves down, so
- * no grant below it can follow.  Called under hammer2_mntlk.
+ * EALREADY for a term not above the record's, ERANGE for one more than
+ * HAMMER2_LEASE_TERM_STEP above it, EIO when the commit failed.  A failed
+ * commit leaves the term in memory, where the next header that is written
+ * carries it; the term never moves down, so no grant below it can follow.
+ * Called under hammer2_mntlk.
  */
 int
 hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
@@ -2767,6 +2775,12 @@ hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
 	if (n == 0 || term <= rec.lease_term) {
 		hammer2_voldata_unlock(hmp);
 		return (n ? EALREADY : ENOENT);
+	}
+	if ((uint64_t)term > (uint64_t)rec.lease_term + HAMMER2_LEASE_TERM_STEP) {
+		hammer2_voldata_unlock(hmp);
+		pr_warn("hammer2: lease term %u refused: more than %u above the record's %u\n",
+		    term, HAMMER2_LEASE_TERM_STEP, rec.lease_term);
+		return (ERANGE);
 	}
 	hammer2_voldata_modify(hmp);
 	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
