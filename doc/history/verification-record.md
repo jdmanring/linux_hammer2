@@ -32883,3 +32883,103 @@ The asker's half of the bound, the gather rule, rule 3 and the route that forms
 a cluster again under a new cluster id are not built and not driven;
 they are the lease commands' increment. A member wrong over and over is
 outside what the bound defends.
+
+## The lease commands, LEASEREC and LEASETERM, 2026-12-10
+
+3.2.4's second increment builds the two lease commands of section 12 of
+`doc/LEASE_PROTOCOL_DESIGN.md` on the HM2 transport (`f0890afd`):
+LEASEREC answers a member's record for a cluster and LEASETERM asks the
+member to grant a term, each request carrying the asker's record as its
+aux. The serving side, `hammer2_remote_lease()`, answers only over a link
+that bound the cluster by its key (A1; `hammer2_link_binds_key()`, new in
+`hammer2_iocom.c` beside `hammer2_link_binds()`, true only for a PSK
+record), only when the volume has an enabled MASTER row for the cluster,
+and only to a MASTER span of the cluster on that link. The span test is
+not in the note's table. Reading for the design found that the row test
+answers for the cluster and not for the link, so a peer holding the
+cluster's key over a SLAVE span would have been served without it. The
+grant is the one 1.0.136 built, with a term above `0xFFFFFFFF` refused
+before it rather than truncated. Rule 3 (the receiver raises its promise
+toward the asker's record, by at most `2^16`) runs after the grant is
+decided: a candidate grants itself before it asks, so its record carries
+the term it asks for, and a raise first would answer every election
+`STALE`. The answer travels as a wire code in a new `lease` field of the
+closing feed frame, `OK`, `STALE`, `RANGE`, `NOROW`, `RDONLY` or `EIO`,
+since errno values differ by architecture; the record travels as one
+feed frame. The asking side, `hammer2_lease_ask()`, is reached until the
+election exists from the debug build's `lease_ask` parameter, and the
+debug build's `lease_plaintext` admits a plaintext link for the relayed
+cells section 12 names. `dmsg.h` (the field, the indices and the
+codes) and `hammer2_iocom.c` are carried files, and each gains one
+`XXX` mark, 904 to 906. Checkpatch 1,789 to 1,813, no category new.
+
+Rule 3 on a reply, the gather, one vote per `pfs_fsid` and the handover
+ioctl are not built here. On one host a cluster's elements are one PFS
+(`hammer2_pfsalloc()` keys the list by cluster id), so the asker's
+record and the receiver's are the same rows and the client's raise has
+no reading; it comes with the election and the two-guest harness.
+
+### Readings
+
+`f546f36b` adds `cluster-dmsg.sh`'s `H2_DMSG_LEASE=1` mode, under
+`H2_DMSG_TLS=1`, and `test/h2attach.c`'s `hm2lease` action (expected
+readings `lease3/lease4-expected.md`, written before the first run).
+The batch (`lease3/final4.sh` at `0cbd1de5`, expectations in its
+header; `lease3/final4.log`, `final4-*-0cbd1de5.out`):
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `cluster-dmsg.sh` lease mode, tip | 25 of 25 | 25 of 25 |
+| the same, without the key and span tests | exit 1, p0, p8, p9, k3 | |
+| the same, the raise ahead of the grant | exit 1, p7 alone | |
+| the same, the raise unbounded | exit 1, the 8 named | |
+| `cluster-dmsg.sh` default | 88 of 88 | 88 of 88 |
+| `cluster-dmsg.sh` TLS | 83 of 83 | 83 of 83 |
+| `cluster-wire.sh` `H2_WIRE_PASS=1` | 45 of 45 | 45 of 45 |
+| `cluster-sync.sh` | 65 of 65 | 65 of 65 |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures | 0 failures |
+
+At the tip, on both kernels: plaintext refused while `lease_plaintext`
+is 0 and served once it is 1; term 1 granted and asked again `STALE`;
+65538 over a record of 1 `RANGE` with the grant's line, `2^32` `RANGE`
+with none; an asker's record of `0xFFFFFFFF` raising the receiver from 1
+to 65537 and no further; LEASETERM 65538 from an asker whose record held
+65538 granted; a SLAVE span, no span, no record, another cluster's
+record and a SLAVE row each refused with one line of its own; over the
+PSK link from the second volume's kernel the record read, 65539 granted
+and `2^32` `RANGE`; over a plaintext link refused (no answer, the
+parameter's write failing) and served with the knob set; `vdb`'s row on
+the media at 65539. The raise ahead of the grant answered p7 `STALE`;
+the unbounded raise took the record to 4294967295 at p6, and every later
+arm and the media read it. The controls are the tip's source with one
+change each (`lease3/mutate.py`), built by `lease3/ko4.sh` with sha256
+prefixes `9d672d8e9385d285`, `bb58616407fffe93`, `5ec3cacadf789e22`.
+No kernel report in any run, no QEMU core.
+
+Host side at `0cbd1de5`: W=1 0 lines with and without invariants on the
+four trees (`HAMMER2_LOCKDEBUG`), analyzer 16 and smatch 59 the same rows
+as at `d4d1c5c0`, compile database 24
+(`lease3/host-instruments-0cbd1de5.log`).
+
+### Review
+
+Round 1 (role:reviewer) returned SIGN-OFF citing lines that hold other
+code and leaving the controls, the interleavings and the feed's other
+readers unanswered; set aside. Its one point, the granted term's PFS
+sync running under `hammer2_mntlk`, is what every served request already
+does. Round 2 (slot:opus, the same brief) SIGN-OFF with every question
+answered at its lines, the controls read from the code as the runs show.
+Its GAP is the grant's reliance on the error sequence, which 1.0.136
+built and the note states; its NIT held: `hammer2_lease_ask()`'s comment
+said an error leaves neither output set, while the first frame's record
+is copied before the call's end is known. `d0da697f` rewords it in place,
+the module byte-identical on both debug trees
+(`lease3/review-lease4-round1-dispositions.md`).
+
+### Left open
+
+Rule 3 on a reply, the gather, one vote per `pfs_fsid`, the handover
+ioctl and the `K + 1` liveness control are the election's increment,
+with the two-guest harness `cluster-wire.sh H2_LEASE`. The A1 control
+here reads a plaintext link refused with the knob off; the knob itself is
+debug-only, so a production build has no route that admits plaintext.
