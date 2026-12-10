@@ -213,6 +213,27 @@ hammer2_link_binds(hammer2_dev_t *hmp, const struct uuid *clid)
 }
 
 /*
+ * XXX Linux: whether the link bound the cluster id by its key, which a
+ * plaintext link never does: the lease commands' admission, A1 of
+ * doc/LEASE_PROTOCOL_DESIGN.md, section 12.
+ */
+int
+hammer2_link_binds_key(hammer2_dev_t *hmp, const struct uuid *clid)
+{
+	const struct hammer2_link_rec *r = &hmp->link_rec;
+	int i, ok = 0;
+
+	hammer2_spin_ex(&hmp->link_spin);
+	if (r->mode == HAMMER2_LINK_REC_PSK) {
+		for (i = 0; i < r->nclid && !ok; ++i)
+			ok = (bcmp(&r->clid[i], clid, sizeof(*clid)) == 0);
+	}
+	hammer2_spin_unex(&hmp->link_spin);
+
+	return (ok);
+}
+
+/*
  * XXX Linux: what hammer2_cluster_reconnect() ran after its quiesce,
  * run by the work item with the quiesce done.
  */

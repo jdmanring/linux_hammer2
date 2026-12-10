@@ -623,7 +623,8 @@ struct dmsg_hm2_feed {
 	uint64_t	tid;		/* a snapshot's transaction id, closing frame */
 	uint8_t		tag[8];		/* the request's */
 	uint64_t	gen;		/* a snapshot's candidate, with FEEDF_GEN */
-	uint8_t		reserved[16];
+	uint32_t	lease;		/* a lease command's answer, closing frame */
+	uint8_t		reserved[12];
 };
 
 typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
@@ -654,9 +655,28 @@ typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
  */
 #define DMSG_HM2_SNAPSHOT_IDX	DMSG_HM2_XOP_COUNT
 #define DMSG_HM2_SNAPDEL_IDX	(DMSG_HM2_XOP_COUNT + 1)
-#define DMSG_HM2_CMD_COUNT	(DMSG_HM2_XOP_COUNT + 2)
+#define DMSG_HM2_LEASEREC_IDX	(DMSG_HM2_XOP_COUNT + 2)
+#define DMSG_HM2_LEASETERM_IDX	(DMSG_HM2_XOP_COUNT + 3)
+#define DMSG_HM2_CMD_COUNT	(DMSG_HM2_XOP_COUNT + 4)
 #define DMSG_HM2_SNAPSHOT	DMSG_HM2_XOP(DMSG_HM2_SNAPSHOT_IDX)
 #define DMSG_HM2_SNAPDEL	DMSG_HM2_XOP(DMSG_HM2_SNAPDEL_IDX)
+
+/*
+ * XXX Linux: the lease commands (doc/LEASE_PROTOCOL_DESIGN.md, sections 3
+ * and 12), in the request's shape, between two MASTERs of one cluster on a
+ * link that bound it by key.  LEASEREC reads the receiver's record;
+ * LEASETERM asks it to grant the term in key_beg.  The aux of either is the
+ * asker's record, a hammer2_volconf_t carrying the cluster id and the lease
+ * fields alone.  The reply is one feed whose bref is the receiver's record
+ * after the command, and the closing frame's lease field answers with one
+ * of the codes below, which are the wire's and not an errno.
+ */
+#define DMSG_HM2_LEASE_OK	0	/* read, or the term granted */
+#define DMSG_HM2_LEASE_STALE	1	/* the term is not above the record */
+#define DMSG_HM2_LEASE_RANGE	2	/* above the record by more than the step */
+#define DMSG_HM2_LEASE_NOROW	3	/* no row names the cluster */
+#define DMSG_HM2_LEASE_RDONLY	4	/* the receiver's device is read-only */
+#define DMSG_HM2_LEASE_EIO	5	/* its device in error, or the commit failed */
 
 /*
  * DMSG_PROTO_BLK Protocol
