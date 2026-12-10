@@ -3009,8 +3009,8 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
  * Linux: one lease command over the link of connection device cdev, the
  * asker's record mine as its aux (doc/LEASE_PROTOCOL_DESIGN.md, sections 3
  * and 12).  On 0, *theirs is the receiver's record as it answered and
- * *answer its DMSG_HM2_LEASE_* code.  Otherwise an errno with neither set:
- * a refusal, the link's end and the bound all read as no answer.  Rule 3
+ * *answer its DMSG_HM2_LEASE_* code.  Otherwise an errno, *answer unset, *theirs
+ * unread (a first frame may fill it): refusal, link end, bound.  Rule 3
  * on the reply is the caller's, under hammer2_mntlk, which this must not
  * be called under, since the server at the far end of a link within one
  * host takes it.  The caller holds a reference on cdev.
