@@ -2599,8 +2599,9 @@ fire.
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
-cluster and `EALREADY` for a term not above the record's, writes the
-term into every row naming the cluster, then commits it by the PFS
+cluster, `EALREADY` for a term not above the record's and, since
+1.0.138, `ERANGE` for one more than 65,536 above it (section 3, rule
+2), writes the term into every row naming the cluster, then commits it by the PFS
 sync, whose second stage writes a volume header and flushes the device
 cache after it. Since that sync returns no error of its own, the answer
 reads the PFS's error sequence, sampled before the sync, beside the
