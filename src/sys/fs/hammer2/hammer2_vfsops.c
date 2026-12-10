@@ -321,6 +321,14 @@ module_param_named(cdevfree_hold_ms, hammer2_cdevfree_hold_ms, uint, 0644);
 unsigned int hammer2_lease_persist_hold_ms;
 module_param_named(lease_persist_hold_ms, hammer2_lease_persist_hold_ms, uint,
     0644);
+/*
+ * Linux: a hold in hammer2_lease_elect() after the gather and before
+ * hammer2_mntlk is taken again, inside the window where the PFS can be
+ * unmounted under the election.  Debug build only; zero holds nothing.
+ */
+unsigned int hammer2_lease_elect_hold_ms;
+module_param_named(lease_elect_hold_ms, hammer2_lease_elect_hold_ms, uint,
+    0644);
 
 /*
  * Linux: the mounted PFS one of whose elements carries the label, for the
