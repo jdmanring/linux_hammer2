@@ -3209,6 +3209,9 @@ hammer2_lease_elect(const struct uuid *clid)
 	if (cdev && hammer2_lease_ask(cdev, DMSG_HM2_LEASEREC_IDX, clid, 0,
 	    &mine, &theirs, &answer) == 0)
 		nrec = 2;
+#if defined(HAMMER2_LOCKDEBUG)
+	HAMMER2_DEBUG_HOLD(hammer2_lease_elect_hold_ms, "lease elect");
+#endif
 
 	hammer2_lk_ex(&hammer2_mntlk);
 	pmp = hammer2_lease_elect_pfs(clid, was);
