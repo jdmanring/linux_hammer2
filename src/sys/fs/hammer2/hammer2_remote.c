@@ -2803,6 +2803,51 @@ hammer2_lease_set_term_locked(hammer2_dev_t *hmp, const struct uuid *clid,
 }
 
 /*
+ * Linux: this member took term: (data_term term, held) into every row of
+ * the device naming the cluster, under the volume data lock (section 3,
+ * the record's table).  The cut is a replica's and is left as it is.
+ */
+static void
+hammer2_lease_set_held_locked(hammer2_dev_t *hmp, const struct uuid *clid,
+    uint32_t term)
+{
+	hammer2_volconf_t *v;
+	int i;
+
+	hammer2_voldata_modify(hmp);
+	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
+		v = &hmp->voldata.copyinfo[i];
+		if (v->copyid != 0 &&
+		    bcmp(&v->pfs_clid, clid, sizeof(v->pfs_clid)) == 0) {
+			v->lease_data_term = term;
+			v->lease_flags |= HAMMER2_LEASEF_HELD;
+		}
+	}
+}
+
+/*
+ * Linux: commit what the rows now hold by the PFS's sync, whose second
+ * stage writes a volume header and flushes the device cache after it.
+ * The sync returns no error of its own, so a header write or cache flush
+ * that failed is read from the PFS's error sequence, sampled before the
+ * sync, beside the device test: EIO for either.
+ */
+static int
+hammer2_lease_commit(hammer2_pfs_t *pmp)
+{
+	errseq_t since;
+
+	since = errseq_sample(&pmp->fsync_err);
+	hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
+#if defined(HAMMER2_LOCKDEBUG)
+	HAMMER2_DEBUG_HOLD(hammer2_lease_persist_hold_ms, "lease persist");
+#endif
+	if (errseq_check(&pmp->fsync_err, since) || hammer2_pfs_in_error(pmp))
+		return (EIO);
+	return (0);
+}
+
+/*
  * Linux: grant term for pmp's cluster on this member (section 2, the
  * write order): refused unless above every term this member's rows
  * record, written into each of those rows on its own device, and
@@ -2824,7 +2869,6 @@ hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
 {
 	hammer2_volconf_t rec;
 	hammer2_dev_t *hmp;
-	errseq_t since;
 	int n;
 
 	hmp = hammer2_pfs_first_bdev(pmp);
@@ -2849,14 +2893,7 @@ hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
 	hammer2_lease_set_term_locked(hmp, &pmp->pfs_clid, term);
 	hammer2_voldata_unlock(hmp);
 
-	since = errseq_sample(&pmp->fsync_err);
-	hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
-#if defined(HAMMER2_LOCKDEBUG)
-	HAMMER2_DEBUG_HOLD(hammer2_lease_persist_hold_ms, "lease persist");
-#endif
-	if (errseq_check(&pmp->fsync_err, since) || hammer2_pfs_in_error(pmp))
-		return (EIO);
-	return (0);
+	return (hammer2_lease_commit(pmp));
 }
 
 /*
@@ -2907,11 +2944,12 @@ hammer2_lease_record(hammer2_pfs_t *pmp, hammer2_volconf_t *rec)
 
 /*
  * Linux: whether a span on this link announces a MASTER of the cluster,
- * its label copied out for the lines that name the asker.
+ * its label copied out for the lines that name the asker and, when fsid is
+ * not NULL, the element's pfs_fsid as the span announced it.
  */
 static int
 hammer2_remote_span_master(hammer2_dev_t *hmp, const struct uuid *clid,
-    char *label, size_t len)
+    char *label, size_t len, struct uuid *fsid)
 {
 	struct hammer2_span *span;
 	int found = 0;
@@ -2921,6 +2959,8 @@ hammer2_remote_span_master(hammer2_dev_t *hmp, const struct uuid *clid,
 		if (span->pfs_type == HAMMER2_PFSTYPE_MASTER &&
 		    bcmp(&span->peer_id, clid, sizeof(*clid)) == 0) {
 			strscpy(label, span->peer_label, len);
+			if (fsid)
+				*fsid = span->pfs_id;
 			found = 1;
 			break;
 		}
@@ -2983,7 +3023,8 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 	if (!hammer2_remote_admitted(hmp, &pmp->pfs_clid,
 	    HAMMER2_PFSTYPE_MASTER))
 		return ("no enabled MASTER row for that cluster");
-	if (!hammer2_remote_span_master(hmp, &pmp->pfs_clid, peer, sizeof(peer)))
+	if (!hammer2_remote_span_master(hmp, &pmp->pfs_clid, peer, sizeof(peer),
+	    NULL))
 		return ("no MASTER span of that cluster on the link");
 	if (req->aux.aux_data == NULL || req->aux.aux_size != sizeof(asker))
 		return ("no record of the asker's");
@@ -3044,6 +3085,210 @@ hammer2_lease_ask(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	hammer2_rcall_end(call);
 
 	return (hammer2_error_to_errno(error));
+}
+
+/*
+ * Linux: which of two members leads by section 3's compare: data_term,
+ * then held, then cut, then the lower pfs_fsid.  Positive when a leads.
+ */
+static int
+hammer2_lease_cmp(const hammer2_volconf_t *a, const struct uuid *afsid,
+    const hammer2_volconf_t *b, const struct uuid *bfsid)
+{
+	uint32_t ah = a->lease_flags & HAMMER2_LEASEF_HELD;
+	uint32_t bh = b->lease_flags & HAMMER2_LEASEF_HELD;
+
+	if (a->lease_data_term != b->lease_data_term)
+		return (a->lease_data_term > b->lease_data_term ? 1 : -1);
+	if (ah != bh)
+		return (ah > bh ? 1 : -1);
+	if (a->lease_cut != b->lease_cut)
+		return (a->lease_cut > b->lease_cut ? 1 : -1);
+	return (-memcmp(afsid, bfsid, sizeof(*afsid)));
+}
+
+/*
+ * Linux: the enabled MASTER rows of the cluster on this device, the
+ * members besides this one.  The volume data lock is held.
+ */
+static int
+hammer2_lease_members_locked(hammer2_dev_t *hmp, const struct uuid *clid)
+{
+	hammer2_volconf_t *v;
+	int i, n = 0;
+
+	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
+		v = &hmp->voldata.copyinfo[i];
+		if (v->copyid && (v->flags & DMSG_VOLF_ENABLED) &&
+		    v->remote_pfs_type == HAMMER2_PFSTYPE_MASTER &&
+		    bcmp(&v->pfs_clid, clid, sizeof(*clid)) == 0)
+			++n;
+	}
+	return (n);
+}
+
+/*
+ * Linux: the mounted PFS of the cluster on this host, one at most since
+ * hammer2_pfsalloc() keys the list by cluster id; when was is not NULL,
+ * only if it is still that one.  Under hammer2_mntlk.
+ */
+static hammer2_pfs_t *
+hammer2_lease_elect_pfs(const struct uuid *clid, hammer2_pfs_t *was)
+{
+	hammer2_pfs_t *pmp;
+
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+		if (pmp->mp && pmp->iroot &&
+		    bcmp(&pmp->pfs_clid, clid, sizeof(*clid)) == 0)
+			return (was == NULL || pmp == was ? pmp : NULL);
+	}
+	return (NULL);
+}
+
+/*
+ * Linux: an election for the mounted PFS of the cluster, section 3 of
+ * doc/LEASE_PROTOCOL_DESIGN.md with two masters: one link, one vote.
+ * The members are this one and the cluster's enabled MASTER rows on its
+ * first local device; the peer is the MASTER span of the cluster on that
+ * device's link.  Gather the peer's record (LEASEREC) and raise toward it
+ * (rule 3); with fewer than a majority's records ask for nothing (rule
+ * 1); if the peer leads by the compare, ask for nothing; else take one
+ * past the highest term, grant it here (rule 2 bounds it), ask the peer
+ * (LEASETERM, rule 3 on the reply), and with a majority's grants write
+ * (data_term T, held) and commit it by the grant's route.  The link is
+ * asked with hammer2_mntlk released and the PFS found again after each
+ * ask; one election per PFS at a time, EBUSY otherwise.  Returns 0 when
+ * this member was elected, EAGAIN when it was not, else an errno.
+ */
+int
+hammer2_lease_elect(const struct uuid *clid)
+{
+	hammer2_volconf_t mine, theirs;
+	hammer2_pfs_t *pmp, *was;
+	hammer2_dev_t *hmp, *cdev = NULL;
+	struct hammer2_remote *rm;
+	struct uuid myfsid, peerfsid;
+	char peer[HAMMER2_INODE_MAXNAME];
+	const char *why = "elected";
+	uint32_t answer = 0;
+	uint64_t want = 0;
+	int error, members, nrec = 1, votes = 0;
+
+	peer[0] = 0;
+	hammer2_lk_ex(&hammer2_mntlk);
+	was = pmp = hammer2_lease_elect_pfs(clid, NULL);
+	hmp = pmp ? hammer2_pfs_first_bdev(pmp) : NULL;
+	if (hmp == NULL || pmp->iroot == NULL) {
+		hammer2_lk_unlock(&hammer2_mntlk);
+		return (ENOENT);
+	}
+	if (pmp->lease_electing) {
+		hammer2_lk_unlock(&hammer2_mntlk);
+		return (EBUSY);
+	}
+	pmp->lease_electing = 1;
+	myfsid = pmp->iroot->meta.pfs_fsid;
+	hammer2_voldata_lock(hmp);
+	members = 1 + hammer2_lease_members_locked(hmp, clid);
+	hammer2_voldata_unlock(hmp);
+	hammer2_lease_record(pmp, &mine);
+	rm = hmp->remote;
+	if (rm && members > 1 &&
+	    hammer2_remote_span_master(hmp, clid, peer, sizeof(peer),
+	    &peerfsid)) {
+		spin_lock(&rm->lock);
+		if (rm->state == HAMMER2_REMOTE_OPEN && rm->cdev) {
+			cdev = rm->cdev;
+			hammer2_remote_dev_ref(cdev);
+		}
+		spin_unlock(&rm->lock);
+	}
+	hammer2_lk_unlock(&hammer2_mntlk);
+
+	/* the gather, without the lock */
+	if (cdev && hammer2_lease_ask(cdev, DMSG_HM2_LEASEREC_IDX, clid, 0,
+	    &mine, &theirs, &answer) == 0)
+		nrec = 2;
+
+	hammer2_lk_ex(&hammer2_mntlk);
+	pmp = hammer2_lease_elect_pfs(clid, was);
+	if (pmp == NULL) {
+		error = ENOENT;
+		why = "the PFS went away";
+		goto unlocked;
+	}
+	if (nrec == 2)
+		hammer2_lease_promise(pmp, theirs.lease_term);
+	hammer2_lease_record(pmp, &mine);
+	if (nrec * 2 <= members) {
+		error = EAGAIN;
+		why = "fewer than a majority's records";
+		goto out;
+	}
+	if (nrec == 2 && hammer2_lease_cmp(&theirs, &peerfsid, &mine,
+	    &myfsid) > 0) {
+		error = EAGAIN;
+		why = "another member leads";
+		goto out;
+	}
+	want = (uint64_t)max(mine.lease_term,
+	    nrec == 2 ? theirs.lease_term : 0) + 1;
+	error = want > 0xFFFFFFFFULL ? ERANGE :
+	    hammer2_lease_grant(pmp, (uint32_t)want);
+	if (error) {
+		why = "this member's own grant was refused";
+		goto out;
+	}
+	votes = 1;
+	hammer2_lease_record(pmp, &mine);
+	hammer2_lk_unlock(&hammer2_mntlk);
+
+	/* the request, without the lock */
+	if (members > 1 && cdev &&
+	    hammer2_lease_ask(cdev, DMSG_HM2_LEASETERM_IDX, clid, want, &mine,
+	    &theirs, &answer) == 0) {
+		nrec = 3;	/* a reply to the request */
+		if (answer == DMSG_HM2_LEASE_OK)
+			++votes;
+	}
+
+	hammer2_lk_ex(&hammer2_mntlk);
+	pmp = hammer2_lease_elect_pfs(clid, was);
+	if (pmp == NULL) {
+		error = ENOENT;
+		why = "the PFS went away";
+		goto unlocked;
+	}
+	if (nrec == 3)
+		hammer2_lease_promise(pmp, theirs.lease_term);
+	hmp = hammer2_pfs_first_bdev(pmp);
+	if (hmp == NULL) {
+		error = ENOENT;
+		why = "the PFS has no local device";
+	} else if (votes * 2 <= members) {
+		error = EAGAIN;
+		why = "no majority granted the term";
+	} else {
+		hammer2_voldata_lock(hmp);
+		hammer2_lease_set_held_locked(hmp, clid, (uint32_t)want);
+		hammer2_voldata_unlock(hmp);
+		error = hammer2_lease_commit(pmp);
+		if (error)
+			why = "the held record was not committed";
+	}
+out:
+	hammer2_lease_record(pmp, &mine);
+	pmp->lease_electing = 0;
+	hammer2_lk_unlock(&hammer2_mntlk);
+unlocked:
+	if (cdev)
+		hammer2_remote_dev_drop(cdev);
+	pr_info("hammer2: lease elect %pUl: %s, error %d, term %llu, members %d, records %d, votes %d, peer %s, record term %u data_term %u held %u\n",
+	    clid, why, error, (unsigned long long)want, members,
+	    nrec > 1 ? 2 : 1, votes, peer[0] ? peer : "none", mine.lease_term,
+	    mine.lease_data_term, mine.lease_flags & HAMMER2_LEASEF_HELD);
+
+	return (error);
 }
 
 #if defined(HAMMER2_LOCKDEBUG)

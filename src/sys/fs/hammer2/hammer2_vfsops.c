@@ -403,6 +403,36 @@ static const struct kernel_param_ops hammer2_lease_ask_ops = {
 module_param_cb(lease_ask, &hammer2_lease_ask_ops, NULL, 0200);
 
 /*
+ * Linux: "<label>" runs an election for the cluster of the mounted PFS of
+ * that label (hammer2_lease_elect()), whose line prints the outcome; the write fails
+ * with its errno, EAGAIN when this member was not elected.  The trigger
+ * until a read-write mount asks for a term.  Debug build only.
+ */
+static int
+hammer2_lease_elect_set(const char *val, const struct kernel_param *kp)
+{
+	char label[HAMMER2_INODE_MAXNAME];
+	hammer2_pfs_t *pmp;
+	struct uuid clid;
+
+	if (sscanf(val, "%255s", label) != 1)
+		return (-EINVAL);
+	hammer2_lk_ex(&hammer2_mntlk);
+	pmp = hammer2_pfs_bylabel(label);
+	if (pmp)
+		clid = pmp->pfs_clid;
+	hammer2_lk_unlock(&hammer2_mntlk);
+	if (pmp == NULL)
+		return (-ENOENT);
+	return (-hammer2_lease_elect(&clid));
+}
+
+static const struct kernel_param_ops hammer2_lease_elect_ops = {
+	.set = hammer2_lease_elect_set,
+};
+module_param_cb(lease_elect, &hammer2_lease_elect_ops, NULL, 0200);
+
+/*
  * Linux: the lease commands served on a plaintext link, which A1 refuses
  * (doc/LEASE_PROTOCOL_DESIGN.md, section 12), so a harness playing the
  * peer over a socketpair reaches the commands' bodies.  Debug build only.
