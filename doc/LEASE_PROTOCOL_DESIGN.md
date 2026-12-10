@@ -597,9 +597,10 @@ corrupted record, a tool) and not a forger. A member wrong over and over
 is outside what this protocol defends, as every crash-fault protocol
 leaves it.
 
-Three rules. The grant's half of rule 2 is built (1.0.138); the rest is
-3.2.4's lease commands, whose requests carry the asker's record and
-whose replies carry the receiver's.
+Three rules. The grant's half of rule 2 is built (1.0.138), rule 3 on a
+request with 3.2.4's lease commands (1.0.139), whose requests carry the
+asker's record and whose replies carry the receiver's, and rule 1, rule
+2 at the asker and rule 3 on a reply with the election (1.0.140).
 
 1. **No term moves in an election until the candidate holds a
    majority's records.** The compare above already needs a majority's
@@ -609,7 +610,10 @@ whose replies carry the receiver's.
    each attempt would burn one per retry, and with two masters and one
    down for days, the member that comes back would be thousands of terms
    behind. This is the shape of Raft's pre-vote (Ongaro's thesis, section
-   9.6).
+   9.6). The rule governs the term the candidate creates and asks for. A
+   raise by rule 3 toward a record the gather read is not one: it creates
+   no term, only moves the promise toward a term already granted
+   elsewhere, and is bounded by K.
 2. **A grant moves the record by at most K = 2^16.** A request for `T`
    is granted only for `R < T <= R + K`, with `R` the record, and is
    refused with `ERANGE` past it; the grant prints the term and the
@@ -657,18 +661,25 @@ row's 23 reserved bytes. Neither answers the jump, only exhaustion.
 
 Controls. Built: `R + K + 1` refused with the record unchanged on the
 media, `R + K` granted, and with the comparison removed the reading
-above (`ioctl-remote.sh`, 1.0.138). In 3.2.4: a candidate with its one
-peer down sends no request over many attempts, its record unchanged on
-the media, and with the gather removed its record climbs; two members
-set K + 1 apart and an election between them, which rule 3 lets
-complete in two rounds and which fails on `ERANGE` with rule 3 removed;
-a record at `0xFFFFFFFF` read by a member at 0 raises it to K and no
-further.
+above (`ioctl-remote.sh`, 1.0.138). A record at `0xFFFFFFFF` read in a
+lease frame raises the reader by K and no further
+(`cluster-dmsg.sh H2_DMSG_LEASE=1`, 1.0.139). The election's, in
+`cluster-wire.sh H2_LEASE=down|gap` (1.0.140): a candidate whose one peer
+is down sends no request over three attempts and its record is unchanged
+on the media, and with the majority test removed its record climbs one a
+try; two members set K + 1 apart and an election between them, which
+rule 3 on the gather's reply completes in one round (the candidate raised
+by K, its own grant then 2 above that) and which is refused `ERANGE` on
+its own grant with that raise removed.
 
 ### Still to read
 
 Nothing further for this section before the audit; its cells are in
-section 13.
+section 13. One case the election as built (1.0.140) does not reach: two
+elements of one cluster on one host. They are one PFS
+(`hammer2_pfsalloc()` keys the list by cluster id) and one vote, while
+the members are counted from the rows of its first local device. Stage 4
+reads it with the three-master harness.
 
 ## 4. The holder's mount and the replicas'
 
@@ -2595,7 +2606,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:2823`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:2868`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -2680,12 +2691,62 @@ and the receiver's record.
 The asking side is `hammer2_lease_ask()`, which sends on a connection
 device's link and returns the receiver's record and answer; a refusal,
 the link's end and the bound (`remote_timeout_ms`) each read as no
-answer. Rule 3 on a reply is not built here. With two volumes on one
-host a cluster's elements are one PFS, since `hammer2_pfsalloc()` keys
-the list by cluster id, so the asker's record and the receiver's are the
-same rows and a raise on the reply has no reading on one guest; it comes
-with the election and the two-guest harness in the next increment. Until
-then the asker is the debug build's `lease_ask` parameter,
-`"<label> rec"` or `"<label> term <n>"`, which takes a reference on the
-link's device under `hammer2_mntlk` and asks with the lock released,
-since on one host the server at the far end takes it.
+answer. Rule 3 on a reply is the election's, below. With two volumes on
+one host a cluster's elements are one PFS, since `hammer2_pfsalloc()`
+keys the list by cluster id, so the asker's record and the receiver's
+are the same rows and a raise on the reply has no reading on one guest,
+which is why the election is read on two. One command alone is asked by
+the debug build's `lease_ask` parameter, `"<label> rec"` or
+`"<label> term <n>"`, which takes a reference on the link's device under
+`hammer2_mntlk` and asks with the lock released, since on one host the
+server at the far end takes it.
+
+3.2.4's election, the rest of row 4: `hammer2_lease_elect()` runs one
+election for the mounted PFS of a cluster with two masters, one link and
+one vote per link. Section 12 counts one vote per `pfs_fsid`; with two
+masters on two hosts the link and the element are one, and the count by
+`pfs_fsid` comes with stage 4's third master, where a member can reach a
+candidate by two routes. Under `hammer2_mntlk` it finds the PFS by cluster id, refuses
+`EBUSY` while another election of that PFS runs, counts the members
+(this one and the cluster's enabled MASTER rows on its first local
+device), and takes a reference on that device's link when the link is
+open and carries a MASTER span of the cluster. With the lock released it
+gathers the peer's record by LEASEREC. With the lock again, and the PFS
+found again by the election's own ticket (`ENOENT`, with the flag
+cleared and the lock released, if it was unmounted meanwhile), it applies rule 3 to the reply,
+refuses with fewer than a majority's records (rule 1, `EAGAIN`), and
+stops with `EAGAIN` when the peer leads by the compare, whose last key is
+the lower `pfs_fsid` as the peer's span announced it. Otherwise it takes
+one past the higher of the two terms, refused `ERANGE` above
+`0xFFFFFFFF` (rule 2 at the asker), grants that to itself through
+`hammer2_lease_grant()`, asks the peer by LEASETERM with the lock
+released, applies rule 3 to that reply, and with a majority's grants
+writes `(data_term T, held)` into the rows and commits them by the
+grant's own route (`hammer2_lease_commit()`, which the grant shares). A
+term granted by this member alone stays, and the next election raises
+past it, and so does a held write whose commit failed: it stays in
+memory and the next header written carries it, since a record never
+moves down. One line reports each election: the outcome and its errno, the
+term asked, the members, records and votes, the peer and the record
+after. The trigger is the debug build's `lease_elect` parameter, the
+PFS's label, until section 7's demotion and a mount that waits for a
+holder call it. `held` is cleared only by a demotion pass in a later
+term, which is not built, so a holder stays held across its own later
+elections.
+
+Read by `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` on two guests,
+B's CL a MASTER of A's cluster id, both mounted read-only before the
+dial, since a PFS mounted read-write is not registered as a remote
+element (the stage-2 gate), with no snapshot pass; each device stays
+read-write by its ROOT mount, so a grant commits. `elect`: the member with the higher `pfs_fsid` answers
+that the other leads, which then takes term 1 with its grant, is answered
+again that the other leads, now held, and takes term 2; the media carry
+both records. `down`: with the link hung up, three elections are refused
+by rule 1 and the record is unchanged on the media. `gap`: one member
+raised to K + 1 by two grants, the other elected at K + 2 in one round.
+`gone`: an election held after its gather by the debug build's
+`lease_elect_hold_ms`, its PFS unmounted in the hold; the election ends
+with `ENOENT`, the PFS mounts again, and the next election elects. Each
+has a module that fails it: the tie-break reversed, the majority test
+removed, rule 3 on the election's replies removed, and for `gone` the
+election before its fix, which returned holding `hammer2_mntlk`.
