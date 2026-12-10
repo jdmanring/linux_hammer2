@@ -1324,7 +1324,7 @@ struct hammer2_pfs {
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
 	uint64_t		fsync_done;	/* Linux: tickets the last commit covered */
 	errseq_t		fsync_err;	/* Linux: write errors as ->fsync reads them */
-	int			lease_electing;	/* Linux: an election runs, under hammer2_mntlk */
+	unsigned int		lease_electing;	/* Linux: the running election's ticket, under hammer2_mntlk */
 	/* note: inumhash not applicable to spmp */
 	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
 };

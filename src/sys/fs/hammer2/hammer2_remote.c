@@ -3128,20 +3128,46 @@ hammer2_lease_members_locked(hammer2_dev_t *hmp, const struct uuid *clid)
 }
 
 /*
- * Linux: the mounted PFS of the cluster on this host, one at most since
- * hammer2_pfsalloc() keys the list by cluster id; when was is not NULL,
- * only if it is still that one.  Under hammer2_mntlk.
+ * Linux: the PFS of the cluster on this host, one at most since
+ * hammer2_pfsalloc() keys the list by cluster id.  With ticket 0 only a
+ * mounted one; else the one whose election holds that ticket, mounted or
+ * not, since an unmounted PFS stays listed while its device is mounted
+ * and keeps the flag.  A PFS allocated since has the flag clear.  Under
+ * hammer2_mntlk.
  */
 static hammer2_pfs_t *
-hammer2_lease_elect_pfs(const struct uuid *clid, hammer2_pfs_t *was)
+hammer2_lease_elect_pfs(const struct uuid *clid, unsigned int ticket)
 {
 	hammer2_pfs_t *pmp;
 
 	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
-		if (pmp->mp && pmp->iroot &&
-		    bcmp(&pmp->pfs_clid, clid, sizeof(*clid)) == 0)
-			return (was == NULL || pmp == was ? pmp : NULL);
+		if (bcmp(&pmp->pfs_clid, clid, sizeof(*clid)) != 0)
+			continue;
+		if (ticket ? pmp->lease_electing == ticket :
+		    pmp->mp && pmp->iroot)
+			return (pmp);
 	}
+	return (NULL);
+}
+
+/*
+ * Linux: the election's PFS found again by its ticket after the lock is
+ * retaken; one that is listed and no longer mounted has its flag cleared.
+ * Returns with hammer2_mntlk held when the PFS is still mounted, else
+ * released.
+ */
+static hammer2_pfs_t *
+hammer2_lease_elect_again(const struct uuid *clid, unsigned int ticket)
+{
+	hammer2_pfs_t *pmp;
+
+	hammer2_lk_ex(&hammer2_mntlk);
+	pmp = hammer2_lease_elect_pfs(clid, ticket);
+	if (pmp && pmp->mp && pmp->iroot)
+		return (pmp);
+	if (pmp)
+		pmp->lease_electing = 0;
+	hammer2_lk_unlock(&hammer2_mntlk);
 	return (NULL);
 }
 
@@ -3156,15 +3182,17 @@ hammer2_lease_elect_pfs(const struct uuid *clid, hammer2_pfs_t *was)
  * past the highest term, grant it here (rule 2 bounds it), ask the peer
  * (LEASETERM, rule 3 on the reply), and with a majority's grants write
  * (data_term T, held) and commit it by the grant's route.  The link is
- * asked with hammer2_mntlk released and the PFS found again after each
- * ask; one election per PFS at a time, EBUSY otherwise.  Returns 0 when
+ * asked with hammer2_mntlk released and the PFS found again by the
+ * election's ticket after each ask, ENOENT once it is unmounted; one
+ * election per PFS at a time, EBUSY otherwise.  Returns 0 when
  * this member was elected, EAGAIN when it was not, else an errno.
  */
 int
 hammer2_lease_elect(const struct uuid *clid)
 {
 	hammer2_volconf_t mine, theirs;
-	hammer2_pfs_t *pmp, *was;
+	static unsigned int hammer2_lease_tickets;
+	hammer2_pfs_t *pmp;
 	hammer2_dev_t *hmp, *cdev = NULL;
 	struct hammer2_remote *rm;
 	struct uuid myfsid, peerfsid;
@@ -3172,11 +3200,12 @@ hammer2_lease_elect(const struct uuid *clid)
 	const char *why = "elected";
 	uint32_t answer = 0;
 	uint64_t want = 0;
+	unsigned int ticket;
 	int error, members, nrec = 1, votes = 0;
 
 	peer[0] = 0;
 	hammer2_lk_ex(&hammer2_mntlk);
-	was = pmp = hammer2_lease_elect_pfs(clid, NULL);
+	pmp = hammer2_lease_elect_pfs(clid, 0);
 	hmp = pmp ? hammer2_pfs_first_bdev(pmp) : NULL;
 	if (hmp == NULL || pmp->iroot == NULL) {
 		hammer2_lk_unlock(&hammer2_mntlk);
@@ -3186,7 +3215,10 @@ hammer2_lease_elect(const struct uuid *clid)
 		hammer2_lk_unlock(&hammer2_mntlk);
 		return (EBUSY);
 	}
-	pmp->lease_electing = 1;
+	do {
+		ticket = ++hammer2_lease_tickets;
+	} while (ticket == 0);
+	pmp->lease_electing = ticket;
 	myfsid = pmp->iroot->meta.pfs_fsid;
 	hammer2_voldata_lock(hmp);
 	members = 1 + hammer2_lease_members_locked(hmp, clid);
@@ -3213,8 +3245,7 @@ hammer2_lease_elect(const struct uuid *clid)
 	HAMMER2_DEBUG_HOLD(hammer2_lease_elect_hold_ms, "lease elect");
 #endif
 
-	hammer2_lk_ex(&hammer2_mntlk);
-	pmp = hammer2_lease_elect_pfs(clid, was);
+	pmp = hammer2_lease_elect_again(clid, ticket);
 	if (pmp == NULL) {
 		error = ENOENT;
 		why = "the PFS went away";
@@ -3255,8 +3286,7 @@ hammer2_lease_elect(const struct uuid *clid)
 			++votes;
 	}
 
-	hammer2_lk_ex(&hammer2_mntlk);
-	pmp = hammer2_lease_elect_pfs(clid, was);
+	pmp = hammer2_lease_elect_again(clid, ticket);
 	if (pmp == NULL) {
 		error = ENOENT;
 		why = "the PFS went away";
