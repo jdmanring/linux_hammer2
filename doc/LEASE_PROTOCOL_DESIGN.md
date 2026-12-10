@@ -1,7 +1,7 @@
 # The lease protocol: one writer per PFS, replicated by the pass
 
-Status: ruled; 3.2.2 and 3.2.3 built (the section "As built" at the end), the
-rest not. Each section states the archive's
+Status: ruled; 3.2.2, 3.2.3 and 3.2.4's lease commands built (the section
+"As built" at the end), the rest not. Each section states the archive's
 obligation (stage 3.1 of the plan archived as
 `p7-notes/plan-archive-to-8c1fe46.md`), what the tree does today at the
 lines cited, the alternatives where a choice exists with a precedent for
@@ -2595,7 +2595,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:2759`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:2823`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -2640,3 +2640,52 @@ answer given, which are section 2's two proofs. Each has a module that
 fails it: the last-row test answering no, the read-only refusal
 removed, the error sequence unread, the refusal on a marked device
 removed, and the hold placed before the commit.
+
+3.2.4's lease commands, part of section 16's row 4: LEASEREC reads a
+member's record and LEASETERM asks it for a term, both in the HM2 space
+after the snapshot commands (`DMSG_HM2_LEASEREC_IDX`,
+`DMSG_HM2_LEASETERM_IDX`). A request is the 128-byte `dmsg_hm2_xop` with
+the cluster in `pfs_clid`, the term in `key_beg`, and the asker's record,
+a whole `hammer2_volconf_t` with the cluster id set, as its aux. The
+reply is one feed frame whose `bref` bytes are the receiver's record
+after the command, then the closing frame, whose new `lease` field
+carries the answer. The answer is a wire code and not an errno, since
+errno values differ by architecture: `DMSG_HM2_LEASE_OK` 0, `STALE` 1,
+`RANGE` 2, `NOROW` 3, `RDONLY` 4 and `EIO` 5, for the grant's 0,
+`EALREADY`, `ERANGE`, `ENOENT`, `EROFS` and `EIO`. A refused request is
+closed with `DMSG_ERR_NOSUPP` and a line naming the reason, as every
+unserved command is.
+
+`hammer2_remote_lease()` serves both under `hammer2_mntlk`, with the PFS
+found and admitted by `hammer2_remote_pfs()`. Its tests, in order: the
+link bound the cluster by its key (`hammer2_link_binds_key()`, true only
+for a PSK record binding the id), which is A1, with the debug build's
+`lease_plaintext` parameter admitting a plaintext link as the knob
+section 12 names; an enabled MASTER row for the cluster
+(`hammer2_remote_admitted()`); a MASTER span of the cluster on the link;
+a record of exactly 128 bytes naming the same cluster. The row test
+answers for the cluster and not for the link, so without the span test
+a peer holding the cluster's key over a SLAVE span would be served;
+section 12's table names the row alone, and the span test is the
+addition. LEASETERM grants through `hammer2_lease_grant()`, a term above
+`0xFFFFFFFF` answered `RANGE` before it rather than truncated to 32
+bits. Rule 3 (`hammer2_lease_promise()`) is applied after the grant is
+decided, never before: a candidate grants itself before it asks, so the
+record it sends carries the term it asks for, and a raise ahead of the
+grant would answer every election `STALE`. The raise skips a device
+opened read-only or in error and persists nothing of its own. A
+LEASETERM answered anything but `OK` prints the term, the asker's label
+and the receiver's record.
+
+The asking side is `hammer2_lease_ask()`, which sends on a connection
+device's link and returns the receiver's record and answer; a refusal,
+the link's end and the bound (`remote_timeout_ms`) each read as no
+answer. Rule 3 on a reply is not built here. With two volumes on one
+host a cluster's elements are one PFS, since `hammer2_pfsalloc()` keys
+the list by cluster id, so the asker's record and the receiver's are the
+same rows and a raise on the reply has no reading on one guest; it comes
+with the election and the two-guest harness in the next increment. Until
+then the asker is the debug build's `lease_ask` parameter,
+`"<label> rec"` or `"<label> term <n>"`, which takes a reference on the
+link's device under `hammer2_mntlk` and asks with the lock released,
+since on one host the server at the far end takes it.

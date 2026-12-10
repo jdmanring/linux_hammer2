@@ -423,6 +423,11 @@
 # 1,787 to 1,789: the lease grant's bound on how far a term may move:
 # one `return (x);` and one ERANGE returned positive, ERANGE new to the
 # positive-errno category. See README.kernel-style.md.
+# 1,789 to 1,813: the lease commands, LEASEREC and LEASETERM, and the
+# key-bound link test they ask: twelve unnamed prototype arguments in
+# hammer2.h, seven continuation lines indented by spaces and five
+# `return (x);` in hammer2_remote.c and hammer2_iocom.c. No category is
+# new. See README.kernel-style.md.
 25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -448,12 +453,12 @@
 1 do not initialise statics to 0
 25 do not use assignment in if condition
 3 else is not generally useful after a break or return
-568 function definition argument 'X' should also have an identifier name
+580 function definition argument 'X' should also have an identifier name
 17 plain inline is preferred over __inline
 4 please, no space before tabs
-276 please, no spaces at the start of a line
+283 please, no spaces at the start of a line
 90 quoted string split across lines
-420 return is not a function, parentheses are not required
+425 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 4 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)

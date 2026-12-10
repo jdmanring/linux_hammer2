@@ -61,7 +61,10 @@ has been read back by DragonFly and the other way round
   enabled `copyinfo` row for its cluster id, and an unmounted one only as
   a snapshot the same link took; a peer's snapshot is named by the
   server, one per source per link, and a stale one is deleted only if it
-  is itself a snapshot. A TLS key is bound to cluster ids at the intake,
+  is itself a snapshot. The two lease commands write a term into the
+  cluster's rows, served only over a link that bound the cluster by its
+  key to a MASTER span with an enabled MASTER row. A TLS key is bound to
+  cluster ids at the intake,
   and the link refuses spans, registrations and requests outside that
   set. A revoked key is refused at its next handshake, but a link already
   up stays up until the volume is unmounted; removing or disabling the
