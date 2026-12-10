@@ -32793,3 +32793,93 @@ not tell a lost data block from a lost metadata block, as for a failed
 write. Upstream has no device-in-error state, so its patches withhold
 the header and leave the retry to the next flush; whether that is
 enough there is upstream's to say.
+
+## A lease grant that moves the term by at most 65,536, 2026-12-09
+
+The grant 3.2.3 built (`hammer2_lease_grant()`, 1.0.136) refuses a term
+not above the cluster's record and writes any larger one. The term is 32
+bits in the row, so one grant of `0xFFFFFFFF` leaves a member nothing it
+can grant. Driven before any change on the module of `d36e44cf`'s source
+through the debug build's `lease_grant` parameter
+(`lease3/gap.sh`, expectations in its header, output
+`lease3/gap-d36e44cf.out`, `h2debug-7.3tls`): row "lease" added, the
+grant of 4294967295 answered 0, a second grant of it, one of 5 and one
+of 7 after a remount each `EALREADY`, and the header on the media carried
+term 4294967295; no kernel report. With two masters the majority is
+both, and the row holding a term can be neither deleted nor overwritten
+while it does, so nothing online would let the cluster elect again.
+
+`fbbdc9e5` adds to section 3 of `doc/LEASE_PROTOCOL_DESIGN.md` the two
+rules the lease commands will follow: no term moves in an election until
+the candidate holds a majority's records, and a grant, or a term an
+asker learns, moves the record by at most `2^16`, refused with `ERANGE`
+and computed without a wrap. Reading for it found that the note had not
+said what a failed election attempt leaves: a candidate that raised its
+own term per attempt would, with two masters and one down for days,
+leave the returning member past any fixed bound. `b38d4cf1` builds the
+grant's half: `HAMMER2_LEASE_TERM_STEP`, a refusal with a printed line
+naming the term and the record. The asker's half and the gather are the
+lease commands' own (3.2.4's next increment). No `XXX` line (the file is
+the port's); checkpatch 1,787 to 1,789, `ERANGE` new to the
+positive-errno category. Review round 1 found that the two rules
+alone let two members of one majority drift apart through crashes with
+nobody wrong: a candidate that persists its own grant and dies before
+the other member persists leaves the pair one apart, and past `2^16`
+the member behind refuses every request it must grant, which with two
+masters ends elections. `ceab6bb3` adds a third rule to the note: a
+member raises its promise toward a higher record it reads in a lease
+frame, by at most `2^16` a frame, so a gather resets a pair in contact
+and a member away catches up `2^16` a frame. That rule is the lease
+commands' to build; nothing here runs it.
+
+### Readings
+
+`d4d1c5c0` adds the cases to `script/ioctl-remote.sh`'s device-in-error
+volume, after its healed grant of 3: 65540 must answer `ERANGE` with one
+refusal line, 65539 is granted and is the media's term at the end. The
+batch (`lease3/final.sh` at `d4d1c5c0`, expectations in its header):
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `ioctl-remote.sh`, fix | 109 of 109 | 109 of 109 |
+| the same, control (`d36e44cf`'s source) | exit 1, the 4 named | exit 1, the 4 named |
+| `H2_FLUSH_FAIL=1`, fix | 31 of 31 | 31 of 31 |
+| `H2_LEASE_CUT=1`, fix | 8 of 8 | 8 of 8 |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures | 0 failures |
+
+The control's four: 65540 granted (0 where `ERANGE`), no refusal line,
+65539 then `EALREADY` since the record was 65540, and the media at 65540.
+No kernel report in any run, no QEMU core (`lease3/final.log`,
+`final-*-d4d1c5c0.out`; modules `ko-d4d1c5c0-*.ko`, sha256 prefixes
+`6465b4825c82a395` and `1527cc544b21c6cc`, the control's from
+`flushfail/ko/`).
+
+Host side at `d4d1c5c0`: W=1 0 lines with and without invariants on the four
+trees, analyzer 16 and smatch 59 the same rows as at `f218cdcf`, compile
+database 24, sixteen host gates 0 (`lease3/host-*-d4d1c5c0.out`).
+
+Review: round 1 (slot:opus) FIX-FIRST: the drift above held and was
+answered by rule 3; the cost paragraph's claim for two masters and the
+note's present tense for unbuilt refusals held and were rewritten; a
+citation of the snapshot entry's cluster id store, one statement off
+since before this change, was corrected; the refusal-line count, the
+control's commit and the citations said to be missed were refuted at
+the runs and at the pinned regions
+(`lease3/review-bound-round1-dispositions.md`). Round 2 (slot:opus)
+SIGN-OFF with one omission applied (`519dc2ca`), and thin on whether the
+three rules can still stop elections: it gave no sequence and no
+argument, so rule 3's liveness rests on the author's reading in section
+3 until the lease commands drive the `K + 1` control
+(`lease3/review-bound-round2-dispositions.md`).
+
+`43305967` generates the compile database from a `HAMMER2_LOCKDEBUG`
+build in the pre-push check: from the plain build about 1,300 lines of
+debug knobs and holds were outside it, and the semantic index answered
+that the grant had no caller.
+
+### Left open
+
+The asker's half of the bound, the gather rule, rule 3 and the route that forms
+a cluster again under a new cluster id are not built and not driven;
+they are the lease commands' increment. A member wrong over and over is
+outside what the bound defends.
