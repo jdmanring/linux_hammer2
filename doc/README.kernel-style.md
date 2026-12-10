@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:3101`), the same form checkpatch reads at
+(`hammer2_remote.c:3399`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -593,6 +593,12 @@ returned positive inside the module. No category is new.
 a term, in `hammer2_remote.c`: one `return (x);` and one `ERANGE`
 returned positive inside the module, the first `ERANGE` the
 positive-errno category counts.
+
+1,789 to 1,813 with the lease commands, LEASEREC and LEASETERM, in
+`hammer2_remote.c`, and `hammer2_link_binds_key()` in
+`hammer2_iocom.c`: twelve unnamed arguments in the new prototypes in
+`hammer2.h`, seven continuation lines indented by spaces, and five
+`return (x);`. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
