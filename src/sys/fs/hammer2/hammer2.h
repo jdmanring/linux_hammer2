@@ -1324,6 +1324,7 @@ struct hammer2_pfs {
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
 	uint64_t		fsync_done;	/* Linux: tickets the last commit covered */
 	errseq_t		fsync_err;	/* Linux: write errors as ->fsync reads them */
+	int			lease_electing;	/* Linux: an election runs, under hammer2_mntlk */
 	/* note: inumhash not applicable to spmp */
 	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
 };
@@ -1815,6 +1816,7 @@ int hammer2_lease_record_level(hammer2_dev_t *, const struct uuid *,
 	    uint64_t);
 int hammer2_lease_grant(hammer2_pfs_t *, uint32_t);
 void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
+int hammer2_lease_elect(const struct uuid *);
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,
 	    const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
 #if defined(HAMMER2_LOCKDEBUG)
