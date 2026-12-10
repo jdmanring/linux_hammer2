@@ -294,6 +294,32 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
+# H2_LEASE=elect|down|gap|gone runs an election of section 3 of
+# doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
+# the lease commands are served only on a link whose key binds the cluster
+# (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
+# before the dial (a PFS mounted read-write is not registered as a remote
+# element, the stage-2 gate; each device stays read-write by its ROOT, so
+# the grant can commit), each side's row names the other, and neither runs
+# a snapshot pass
+# (sync_snapshot=0), whose verified verdict would write a cut into the rows
+# the compare reads. Both modules are built with HAMMER2_LOCKDEBUG for the
+# lease_elect and lease_grant parameters. The compare's last key is the
+# lower raw pfs_fsid, so each side's is read and the lower called L, the
+# higher H; the conversion from the utility's string is checked by the
+# cluster id's, which the rows on each image hold raw. elect: H, L, H, L,
+# where H answers that another member leads and L takes terms 1 and 2.
+# down: the relay hangs the pair up and B is refused three times by rule
+# 1, its record unchanged. gap: H's record raised to K + 1 by two grants,
+# then L elected at K + 2 in one round by rule 3 on the gather's reply.
+# gone: L's election held after its gather (lease_elect_hold_ms), its CL
+# unmounted in the hold, the election ending with ENOENT; then the CL
+# mounts again, which waits on hammer2_mntlk, and L elects at term 1, which
+# an election flag left set would refuse with EBUSY. Each cell's control is a module built without the rule it reads, handed
+# in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
+# images after the unmounts. Expected readings and the controls are in
+# p8-notes/lease5/expected.md in the data tree.
+#
 # H2_WIRE_SEEKTIME=1 times the seek a remote element serves: A writes a
 # 1 GiB file with every block written, seekdense.bin, and B asks SEEK_HOLE
 # at 0 on it three times, each through hammer2_seek_scanall(), whose DEFER
@@ -411,6 +437,7 @@ SLOTHOLD=${H2_WIRE_SLOTHOLD:-0}
 SNAPHOLD=${H2_WIRE_SNAPHOLD:-0}
 FREEHOLD=${H2_WIRE_FREEHOLD:-0}
 JOIN=${H2_WIRE_JOIN:-0}
+LEASE=${H2_LEASE:-0}
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -502,6 +529,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
+case $LEASE in 0) ;; elect|down|gap|gone) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is elect, down, gap or gone" >&2; exit 2;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
 case $SILENCE in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1 or control" >&2; exit 2;; esac
@@ -660,6 +688,7 @@ fi
 [ "$SNAPHOLD" = 0 ] || BFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$FREEHOLD" = 0 ] || BFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$PRUNE" != veto ] || AFLAGS=HAMMER2_LOCKDEBUG=1
+[ "$LEASE" = 0 ] || { AFLAGS=HAMMER2_LOCKDEBUG=1; BFLAGS=HAMMER2_LOCKDEBUG=1; }
 # H2_WIRE_KO_A and H2_WIRE_KO_B load a prebuilt module on that side in place
 # of the build, for a scratch-build control; each is named by its sha256 in
 # the header, and a side given one builds nothing.
@@ -818,7 +847,8 @@ AWK
 cat > "$W/setup.sh" <<'GUEST'
 # setup <type> [<clid> [<sync_snapshot> [<decoy>]]]: load, mount ROOT,
 # create CL, and on a master a snapshot of ROOT named <decoy>, or with
-# srcgate count the two PFSs newfs made, print CL's id
+# srcgate count the two PFSs newfs made, print CL's id; bmaster is B's
+# volume with CL a MASTER of <clid>, H2_LEASE's second member
 if lsmod 2>/dev/null | grep -q '^hammer2' || mount 2>/dev/null | grep -q ' type hammer2'; then
 	echo "wire: COULD-NOT-RUN: the guest still has hammer2 loaded or mounted" >&2; exit 2
 fi
@@ -850,6 +880,8 @@ if [ "$1" = master ]; then
 	srcgate) echo "srcgate-pfs $(hammer2 -s $R pfs-list 2>/dev/null | grep -cE 'ZZ\.h2sync-(src|peer)')";;
 	*) hammer2 snapshot $R "$4" >/dev/null 2>&1; echo "decoy-rc $?";;
 	esac
+elif [ "$1" = bmaster ]; then
+	hammer2 -s $R -t MASTER -u "$2" pfs-create CL >/dev/null 2>&1 || { echo "second master pfs-create failed"; exit 1; }
 else
 	hammer2 -s $R -t SLAVE -u "$2" pfs-create CL >/dev/null 2>&1 || { echo "slave pfs-create failed"; exit 1; }
 fi
@@ -1256,6 +1288,78 @@ if ps -eo comm= > /tmp/h2ps2 && test -s /tmp/h2ps2; then
 else
 	echo "join-threads-clm-after unread"
 fi
+GUEST
+cat > "$W/lease.sh" <<'GUEST'
+# lease <step> [args]: H2_LEASE's steps on this guest. mount: CL mounted
+# read-only, its cluster and private ids as the utility prints them;
+# elect <tag>: one election, the shell's status (0 elected, 1 refused,
+# the errno being the line's) and the one line it printed; grant <term>:
+# lease_grant on CL; base: the detach count before the relay hangs the
+# pair up; cut <base>: that detach seen; gone: an election held after its
+# gather, CL unmounted in the hold, then mounted again in the background
+# with its status read under a bound, since a lock the election kept
+# leaves the mount waiting; lines: the servers' refusals and the bound's,
+# read at the end
+P=/sys/module/hammer2/parameters
+E='hammer2: lease elect '
+# an election's line, its cluster id after E; the hold's lines carry none
+EL='hammer2: lease elect [0-9a-f-]*: '
+D='remote element CL at clindex 1 detached'
+H='hammer2: lease elect held '
+eline() {	# eline <tag> <count before>: the election's line after that count
+	n=0; until [ "$(klog "$EL")" -gt "$2" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$1-lines $(( $(klog "$EL") - $2 ))"
+	l=$(kl | grep "$EL" | tail -n +$(($2 + 1)) | head -1)
+	echo "$1-clid $(printf '%s\n' "$l" | sed -n "s/.*$E\([^:]*\): .*/\1/p")"
+	echo "$1-line $(printf '%s\n' "$l" | sed -n "s/.*$E[^:]*: //p")"
+}
+case $1 in
+mount)
+	[ -w $P/lease_elect ] && [ -w $P/lease_grant ] && [ -w $P/lease_elect_hold_ms ] || { echo "wire: COULD-NOT-RUN: the module has no lease_elect, lease_grant or lease_elect_hold_ms; it is not a HAMMER2_LOCKDEBUG build with the election"; exit 2; }
+	mkdir -p $C
+	mountpoint -q $C || mount -t hammer2 -o ro /dev/vdb@CL $C; echo "lease-mount-rc $?"
+	echo "lease-mount-ro $(awk -v c=$C '$2 == c { print ($4 ~ /^ro(,|$)/) ? 1 : 0 }' /proc/mounts)"
+	echo "lease-clid $(hammer2 -s $R pfs-clid CL 2>/dev/null)"
+	echo "lease-fsid $(hammer2 -s $R pfs-fsid CL 2>/dev/null)"
+	echo "lease-sync-snapshot $(cat $P/sync_snapshot)"
+	;;
+elect)
+	n0=$(klog "$EL")
+	echo CL > $P/lease_elect 2>/dev/null; echo "$2-rc $?"
+	eline "$2" "$n0"
+	;;
+gone)
+	rm -f /tmp/h2gone-rc /tmp/h2gone-mount
+	h0=$(klog "$H"); n0=$(klog "$EL")
+	echo 5000 > $P/lease_elect_hold_ms
+	( echo CL > $P/lease_elect 2>/dev/null; echo $? > /tmp/h2gone-rc ) > /dev/null 2>&1 &
+	n=0; until [ "$(klog "$H")" -gt "$h0" ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "gone-held $(( $(klog "$H") - h0 ))"
+	umount $C; echo "gone-umount-rc $?"
+	wait
+	echo 0 > $P/lease_elect_hold_ms
+	echo "gone-rc $(cat /tmp/h2gone-rc 2>/dev/null || echo unread)"
+	eline gone "$n0"
+	( mount -t hammer2 -o ro /dev/vdb@CL $C; echo $? > /tmp/h2gone-mount ) > /dev/null 2>&1 &
+	n=0; until [ -s /tmp/h2gone-mount ] || [ $n -ge 60 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "gone-remount-rc $(cat /tmp/h2gone-mount 2>/dev/null || echo waiting)"
+	;;
+grant)
+	echo "CL $2" > $P/lease_grant 2>/dev/null; echo "grant-$2-rc $?"
+	echo "grant-$2-line $(klog1 "hammer2: lease grant CL term $2 error 0")"
+	;;
+base)
+	echo "lease-detach-base $(klog "$D")"
+	;;
+cut)
+	n=0; until [ "$(klog "$D")" -gt "$2" ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n + 1)); done
+	echo "lease-detached $(( $(klog "$D") - $2 ))"
+	;;
+lines)
+	echo "lease-refused $(klog 'HM2 lease[a-z]* refused')"
+	echo "lease-bound $(klog 'refused: more than')"
+	;;
+esac
 GUEST
 cat > "$W/redial.sh" <<'GUEST'
 # redial: A dials again by the row already on its ROOT, once the link B's
@@ -1976,7 +2080,7 @@ down)
 esac
 GUEST
 to_scripts() {	# to_scripts <ssh>
-	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/prune.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/refuse.sh" "$W/refuse2.sh" "$W/refusecut.sh" "$W/join.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
+	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/prune.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/refuse.sh" "$W/refuse2.sh" "$W/refusecut.sh" "$W/join.sh" "$W/lease.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
 		echo "wire: COULD-NOT-RUN: copy to $1 failed" >&2; exit 2; }
 }
 to_scripts "$SA"
@@ -2003,15 +2107,20 @@ nval() {	# nval <A|B> <name>: how many lines carry it, with or without a value
 }
 : > "$W/out"
 adecoy=; [ "$SNAPDEL" = 0 ] || adecoy=ZZ.decoy-snap; [ "$SRCGATE" = 0 ] || adecoy=srcgate	# one control a run
-phase A setup.sh master 0 1 $adecoy || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
+phase A setup.sh master 0 $([ "$LEASE" = 0 ] && echo 1 || echo 0) $adecoy || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
 [ "$SRCGATE" = 0 ] || phase A srcgate.sh
 clid=$(val A clid)
 [ -n "$clid" ] || { echo "wire: COULD-NOT-RUN: A's CL has no cluster id" >&2; guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
-phase B setup.sh slave "$clid" $([ "$PASSREFUSE" = control ] && echo 0 || echo 1) || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
+phase B setup.sh $([ "$LEASE" = 0 ] && echo slave || echo bmaster) "$clid" $({ [ "$PASSREFUSE" = control ] || [ "$LEASE" != 0 ]; } && echo 0 || echo 1) || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
 [ -z "$WALKS" ] || phase B walks.sh "$WALKS"
 [ "$PRUNE" = 0 ] || { phase B prune.sh slave && phase A prune.sh master; } || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
-phase A fill.sh $({ [ "$POWER" = 1 ] || [ "$PRUNE" != 0 ]; } && echo bulk) $([ "$SEEKTIME" = 1 ] && echo seektime)
-phase B lone.sh
+# H2_LEASE: no tree on A and no lone mount, B's CL being a MASTER
+[ "$LEASE" != 0 ] || phase A fill.sh $({ [ "$POWER" = 1 ] || [ "$PRUNE" != 0 ]; } && echo bulk) $([ "$SEEKTIME" = 1 ] && echo seektime)
+[ "$LEASE" != 0 ] || phase B lone.sh
+# H2_LEASE: both CLs mounted before the dial, so each side's registration
+# reads the other's root; an unmounted PFS's root is refused, and the
+# span is then left monitored with no element registered
+[ "$LEASE" = 0 ] || { phase A lease.sh mount; phase B lease.sh mount; }
 if [ "$TLS" = 1 ]; then
 	# the payload lives in these variables and the ssh pipes alone
 	PSK=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n'); PSKB=$PSK
@@ -2025,12 +2134,14 @@ if [ "$TLS" = 1 ]; then
 fi
 [ "$RAW" = 0 ] || { phase A tls.sh cap "$PORT"; phase B tls.sh cap "$PORT"; }
 phase A dial.sh "$clid" "$HOST_ADDR" "$PORT" rw
-phase B dial.sh "$clid" "$HOST_ADDR" "$PORT" $([ "$PASS" = 1 ] && [ -z "$CUT" ] && echo rw || echo ro) $([ "$ADMIT" = 0 ] || echo noadmit) $([ "$LINKDEV" = 1 ] && echo linkdev)
+phase B dial.sh "$clid" "$HOST_ADDR" "$PORT" $({ [ "$LEASE" != 0 ] || { [ "$PASS" = 1 ] && [ -z "$CUT" ]; }; } && echo rw || echo ro) $([ "$ADMIT" = 0 ] || echo noadmit) $([ "$LINKDEV" = 1 ] && echo linkdev)
 [ "$TLS" = 0 ] || { phase A tls.sh wait; phase B tls.sh wait; }
 sleep 3
-phase A link.sh "$clid" 3	# A sees B's SLAVE CL
+BT=3; [ "$LEASE" = 0 ] || BT=6	# B's CL a SLAVE, or under H2_LEASE a MASTER
+phase A link.sh "$clid" $BT	# A sees B's CL
 phase B link.sh "$clid" 6	# B sees A's MASTER CL
 phase B reg.sh
+[ "$LEASE" = 0 ] || phase A reg.sh	# and A of B's, both being masters
 if [ "$SNAPROUTE" = control ] || [ "$PASSREFUSE" = control ]; then PASSES=first
 elif [ "$PASS" = 1 ]; then PASSES=full; else PASSES=none; fi
 [ -n "$CUT" ] && PASSES=cut
@@ -2100,7 +2211,7 @@ fault_wait() {
 # Then where the cut fell, and A's snapshot before any dial; the cell dials
 # A and then B, and the resumed pass is read as a plain one is.
 # a wrong key leaves no link, so nothing is read over one
-[ "$TLSWRONG" = 1 ] || { phase B ro.sh && case $PASSES in
+[ "$TLSWRONG" = 1 ] || [ "$LEASE" != 0 ] || { phase B ro.sh && case $PASSES in
 	cut)	phase B cut.sh go && { [ "$PROTO" = 0 ] || fault_wait; } &&
 		if [ "$SEQ" = control ]; then phase B cut.sh up && phase B cut.sh hm2
 		elif [ "$CLOSEWAIT" = control ]; then phase B cut.sh oops; else
@@ -2126,8 +2237,39 @@ fault_wait() {
 		phase A fill.sh more && phase B pass.sh more "$(val B pass-snap-deleted)";;
 	*)	true;;
 esac && [ "$CUT" != control ] && [ "$SEQ" != control ] && [ "$CLOSEWAIT" != control ] && phase B read.sh "$STALL" "${END:-0}" "$SILENCE" "$([ "$ROGATE" = 0 ] && echo 0 || echo rogate)" "$DETACHWRITE"; }
-# what crossed, read with the link still up, so kTLS's counts are the link's
+# what crossed, read with the link still up, so kTLS's counts are the link's;
+# under H2_LEASE before the cells, since down ends the link
 [ "$RAW" = 0 ] || { phase A tls.sh stat; phase B tls.sh stat; }
+# H2_LEASE: H and L named by raw pfs_fsid, then the cell.
+# rawid turns the utility's uuid string into the bytes the kernel compares:
+# its first three fields byte-reversed, the rest as printed.
+rawid() {
+	printf '%s\n' "$1" | tr 'A-F' 'a-f' | awk -F- 'NF == 5 && length($1) == 8 && length($2) == 4 && length($3) == 4 && length($4) == 4 && length($5) == 12 {
+		r = ""; for (i = 7; i >= 1; i -= 2) r = r substr($1, i, 2)
+		print r substr($2, 3, 2) substr($2, 1, 2) substr($3, 3, 2) substr($3, 1, 2) $4 $5 }'
+}
+LH=; LL=
+if [ "$LEASE" != 0 ]; then
+	{
+		fa=$(rawid "$(val A lease-fsid)"); fb=$(rawid "$(val B lease-fsid)")
+		if [ -n "$fa" ] && [ -n "$fb" ] && [ "$fa" != "$fb" ]; then
+			LL=$(awk -v a="$fa" -v b="$fb" 'BEGIN { print (a "" < b "") ? "A" : "B" }')
+			LH=A; [ "$LL" = A ] && LH=B
+		fi
+		echo "H lease-low ${LL:-unread} high ${LH:-unread}" >> "$W/out"
+		[ -n "$LL" ]; } && case $LEASE in
+	elect)	phase $LH lease.sh elect h1 && phase $LL lease.sh elect l1 &&
+		    phase $LH lease.sh elect h2 && phase $LL lease.sh elect l2;;
+	down)	phase B lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase B lease.sh cut "$(num "$(val B lease-detach-base)" 0)" &&
+		    phase B lease.sh elect d1 && phase B lease.sh elect d2 && phase B lease.sh elect d3;;
+	gap)	phase $LH lease.sh grant 65536 && phase $LH lease.sh grant 65537 &&
+		    phase $LL lease.sh elect g1;;
+	gone)	phase $LL lease.sh gone && [ "$(val $LL gone-remount-rc)" = 0 ] &&
+		    phase $LL lease.sh elect gone2;;
+	esac
+	phase A lease.sh lines; phase B lease.sh lines
+fi
 # a faulted B unmounts nothing; guest_off forces it under its bound
 # H2_WIRE_JOIN: a local MASTER joins once the pass's reads are taken
 [ "$JOIN" = 0 ] || phase B join.sh "$clid"
@@ -2142,7 +2284,7 @@ esac && [ "$CUT" != control ] && [ "$SEQ" != control ] && [ "$CLOSEWAIT" != cont
 # B's down.sh, which vouches for its stream, does not run in that control
 [ "$CLOSEWAIT" = control ] && echo "B $($RUN "$SB" 'sh /tmp/kmsg-stream.sh --end /tmp/h2wire.klog' 2>/dev/null)" >> "$W/out"
 sleep 2
-phase A link.sh "$clid" 3	# after B's unmount: its spans deleted
+phase A link.sh "$clid" $BT	# after B's unmount: its spans deleted
 phase A down.sh
 [ "$TLS" = 0 ] || { phase A tls.sh down; phase B tls.sh down; }
 # the raw pair's counts print once both ends are gone, which A's unmount
@@ -2172,16 +2314,18 @@ guest_off "$GB" "$SB"
 # so is a guest whose final stream line is missing. A verdict a guest reads
 # mid-run carries a prefix (srcgate-, restart-, cut-precut-), so whole is
 # judged on the last two words. One case is not the stream's: a guest that
-# stopped answering after its kernel reported a fault. What was kept of its
-# log holds the report, which is the subject's failure and exits 1; read as
-# could-not-read it would hide a fault behind a status that asks for a rerun.
+# stopped answering, or whose unmount hung, after its kernel reported a
+# fault, a lock taken back to user space or a task blocked past the
+# hung-task bound. What was kept of its log holds the report, which is the
+# subject's failure and exits 1; read as could-not-read it would hide a
+# fault behind a status that asks for a rerun.
 sw=$(command grep -E '^[ABH] ([a-z]+-)*stream ' "$W/out" | command grep -vE '[ -]stream whole$' | head -1)
 [ -z "$sw" ] && command grep -qx 'A stream whole' "$W/out" && command grep -qx 'B stream whole' "$W/out" || {
 	if [ -z "$sw" ]; then
 		for g in a b; do
-			br=$(command grep -m1 -E 'BUG: (KASAN|unable to handle|kernel NULL)|Oops: |general protection fault' "$FIXDIR/wire-run-$stamp-$g.klog" 2>/dev/null)
+			br=$(command grep -m1 -E 'BUG: (KASAN|unable to handle|kernel NULL)|Oops: |general protection fault|WARNING: lock held when returning to user space|INFO: task .* blocked for more than' "$FIXDIR/wire-run-$stamp-$g.klog" 2>/dev/null)
 			[ -z "$br" ] || {
-				echo "  FAIL  guest $g stopped answering after a kernel report: $br"
+				echo "  FAIL  guest $g stopped answering or its teardown hung after a kernel report: $br"
 				echo "wire: ended early, 1 failed; the run's other checks were not read"
 				exit 1; }
 		done
@@ -2249,6 +2393,58 @@ fi
 [ "$(num "$(val A span-cl-label)" 9)" = "$slv" ] && { [ "$slv" = 0 ] || [ "$(num "$(val A span-cl)" 9)" = 1 ]; } && [ "$(num "$(val B span-cl-label)" 0)" = 1 ] && [ "$(num "$(val B span-cl)" 0)" = 1 ]; check "link: each sees the other's CL span by the shared cluster id and the peer's type" $? "A sees SLAVE $(val A span-cl) of $slv ($(val A span-cl-label) by label), B sees MASTER $(val B span-cl) ($(val B span-cl-label) by label)"
 [ "$(num "$(val A log-conn-terminated)" 1)" = 0 ] && [ "$(num "$(val B log-conn-terminated)" 1)" = 0 ]; check "link: the connection outlives the VOLCONF frames" $? "terminated A $(val A log-conn-terminated), B $(val B log-conn-terminated)"
 [ "$(num "$(val A threads)" 0)" = 2 ] && [ "$(num "$(val B threads)" 0)" = 2 ]; check "link: one pair of message threads on each guest" $? "A $(val A threads), B $(val B threads)"
+# H2_LEASE: the election's readings, then the run's common tail; the
+# slave-mode checks between are not this mode's (expected readings in
+# p8-notes/lease5/expected.md in the data tree)
+if [ "$LEASE" != 0 ]; then
+	ca=$(val A lease-clid); cb=$(val B lease-clid); rc=$(rawid "$ca")
+	python3 -I "$(dirname "$0")/h2-voldata.py" "$FIXDIR/wire-a.img" > "$W/vol.a" 2>&1; va=$?
+	python3 -I "$(dirname "$0")/h2-voldata.py" "$FIXDIR/wire-b.img" > "$W/vol.b" 2>&1; vb=$?
+	cp "$W/vol.a" "$FIXDIR/wire-run-$stamp-vol-a.txt"; cp "$W/vol.b" "$FIXDIR/wire-run-$stamp-vol-b.txt"
+	"$FSCK" "$FIXDIR/wire-a.img" > "$W/fsck.a" 2>&1; fa=$?; "$FSCK" "$FIXDIR/wire-b.img" > "$W/fsck.b" 2>&1; fb=$?
+	lrows() { [ -n "$rc" ] && grep "^row .* clid $rc " "$W/vol.$(printf %s "$1" | tr AB ab)"; }
+	nra=$(lrows A | grep -c .); nrb=$(lrows B | grep -c .)
+	[ "$va" = 0 ] && [ "$vb" = 0 ] && [ -n "$ca" ] && [ "$ca" = "$cb" ] && [ -n "$rc" ] && [ "$nra" -ge 1 ] && [ "$nrb" -ge 1 ]; check "lease: both CLs carry A's cluster id, and its raw form names a row on each image" $? "A ${ca:-unread}, B ${cb:-unread}, raw ${rc:-unread}, rows A $nra B $nrb (reader exit $va and $vb)"
+	[ "$(num "$(val A log-registered)" 0)" = 1 ] && [ "$(num "$(val B log-registered)" 0)" = 1 ] && [ "$(num "$(val A log-nmasters)" 0)" = 2 ] && [ "$(num "$(val B log-nmasters)" 0)" = 2 ]; check "lease: each side registers the other's CL at clindex 1 and counts two masters" $? "A registered $(val A log-registered), pfs_nmasters $(val A log-nmasters); B registered $(val B log-registered), pfs_nmasters $(val B log-nmasters)"
+	[ "$(num "$(val A lease-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B lease-mount-rc)" 1)" = 0 ] && [ "$(val A lease-mount-ro)" = 1 ] && [ "$(val B lease-mount-ro)" = 1 ] && [ "$(val A lease-sync-snapshot)" = 0 ] && [ "$(val B lease-sync-snapshot)" = 0 ] && [ -n "$LL" ]; check "lease: both CLs mounted read-only with no snapshot pass, the members ordered by raw pfs_fsid" $? "mount rc A $(val A lease-mount-rc), B $(val B lease-mount-rc); read-only A $(val A lease-mount-ro), B $(val B lease-mount-ro); sync_snapshot A $(val A lease-sync-snapshot), B $(val B lease-sync-snapshot); fsid A $(val A lease-fsid), B $(val B lease-fsid); $(val H lease-low)"
+	# el <side> <tag> <rc> <pattern>: one election, its status, one line,
+	# the line's cluster id the utility's, its text the pattern
+	el() {
+		[ -n "$1" ] && [ "$(val $1 $2-rc)" = "$3" ] && [ "$(val $1 $2-lines)" = 1 ] && [ "$(val $1 $2-clid)" = "$ca" ] &&
+		    case "$(val $1 $2-line)" in $4) true;; *) false;; esac
+	}
+	lr() { echo "${1:-?} rc $(val "$1" $2-rc), $(val "$1" $2-lines) line(s), cluster $(val "$1" $2-clid): $(val "$1" $2-line)"; }
+	# rec <side> <term> <data_term> <held>: every row of the cluster on that image
+	rec() { n=$(lrows "$1" | grep -c .); k=$(lrows "$1" | grep -c " term $2 data_term $3 held $4 cut 0x0000000000000000 "); [ -n "$1" ] && [ "$n" -ge 1 ] && [ "$k" = "$n" ]; }
+	rr() { echo "${1:-?}: $(lrows "$1" | sed 's/.* term \([0-9]*\) data_term \([0-9]*\) held \([0-9]*\) cut \(0x[0-9a-f]*\) .*/term \1 data_term \2 held \3 cut \4/' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"; }
+	case $LEASE in
+	elect)
+		el "$LH" h1 1 "another member leads, error 11, term 0, members 2, records 2, votes 0, peer CL, record term 0 data_term 0 held 0"; check "elect: H, first, gathers L's record and answers that another member leads, the tie going to the lower pfs_fsid" $? "$(lr "$LH" h1)"
+		el "$LL" l1 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1"; check "elect: L elects itself at term 1 with H's grant" $? "$(lr "$LL" l1)"
+		el "$LH" h2 1 "another member leads, error 11, term 0, members 2, records 2, votes 0, peer CL, record term 1 data_term 0 held 0"; check "elect: H again answers that L, now held, leads, its record at L's term" $? "$(lr "$LH" h2)"
+		el "$LL" l2 0 "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1"; check "elect: L's second election takes term 2" $? "$(lr "$LL" l2)"
+		rec "$LL" 2 2 1 && rec "$LH" 2 0 0; check "elect: the media carry L at term 2 held and H at term 2 not held, every row cut 0" $? "L $(rr "$LL") H $(rr "$LH")";;
+	down)
+		[ "$(num "$(val B lease-detached)" 0)" -ge 1 ]; check "down: B's element of A detached once the relay hung the pair up" $? "detach lines after the hang-up $(val B lease-detached)"
+		for t in d1 d2 d3; do
+			el B $t 1 "fewer than a majority's records, error 11, term 0, members 2, records 1, votes 0, peer *, record term 0 data_term 0 held 0"; check "down: $t is refused by rule 1 with no term moved" $? "$(lr B $t)"
+		done
+		rec B 0 0 0 && rec A 0 0 0; check "down: both media keep the record at term 0, not held, cut 0" $? "$(rr B) $(rr A)";;
+	gap)
+		[ "$(val "$LH" grant-65536-rc)" = 0 ] && [ "$(num "$(val "$LH" grant-65536-line)" 0)" = 1 ] && [ "$(val "$LH" grant-65537-rc)" = 0 ] && [ "$(num "$(val "$LH" grant-65537-line)" 0)" = 1 ]; check "gap: H's record raised to K + 1 by two grants of at most K" $? "${LH:-?} rc $(val "$LH" grant-65536-rc) and $(val "$LH" grant-65537-rc), lines $(val "$LH" grant-65536-line) and $(val "$LH" grant-65537-line)"
+		el "$LL" g1 0 "elected, error 0, term 65538, members 2, records 2, votes 2, peer CL, record term 65538 data_term 65538 held 1"; check "gap: L, at 0, elects at K + 2 in one round, rule 3 raising it on the gather's reply" $? "$(lr "$LL" g1)"
+		rec "$LL" 65538 65538 1 && rec "$LH" 65538 0 0; check "gap: the media carry L at term 65538 held and H at 65538 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
+	gone)
+		[ "$(val "$LL" gone-held)" = 1 ] && [ "$(val "$LL" gone-umount-rc)" = 0 ]; check "gone: L's election held after its gather, and its CL unmounted in the hold" $? "${LL:-?} hold lines $(val "$LL" gone-held), unmount rc $(val "$LL" gone-umount-rc)"
+		el "$LL" gone 1 "the PFS went away, error 2, term 0, members 2, records 2, votes 0, peer CL, record term 0 data_term 0 held 0"; check "gone: the held election ends with ENOENT, its PFS gone" $? "$(lr "$LL" gone)"
+		[ "$(val "$LL" gone-remount-rc)" = 0 ]; check "gone: L's CL mounts again, so the election let hammer2_mntlk go" $? "${LL:-?} remount $(val "$LL" gone-remount-rc)"
+		el "$LL" gone2 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1"; check "gone: L elects at term 1 on the remounted CL, the first election's flag cleared" $? "$(lr "$LL" gone2)"
+		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "gone: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
+	esac
+	[ "$(num "$(val A lease-refused)" 1)" = 0 ] && [ "$(num "$(val B lease-refused)" 1)" = 0 ] && [ "$(num "$(val A lease-bound)" 1)" = 0 ] && [ "$(num "$(val B lease-bound)" 1)" = 0 ]; check "lease: neither server refused a lease command and the bound refused no term" $? "refusals A $(val A lease-refused), B $(val B lease-refused); bound lines A $(val A lease-bound), B $(val B lease-bound)"
+	[ "$fa" = 0 ] && [ "$fb" = 0 ]; check "lease: both volumes are clean by fsck_hammer2" $? "A rc $fa, B rc $fb"
+fi
+if [ "$LEASE" = 0 ]; then
 # under STALE B's device is unmounted twice, each time with A's spans held,
 # and under the cut's disconnect B holds them over two links
 nlk=$((STALE + 1)); case $CUT in disconnect|master|loss|dup|reorder|trail|late|withdraw) nlk=2;; esac
@@ -2943,6 +3139,7 @@ lbad=$(printf '%s\n' $lr | grep -v -x -E "h2ch_remote_($lok)" | tr '\n' ' ')
 case "$lr" in *h2ch_remote_inode/1*h2ch_remote_inode/2*) [ -z "$lbad" ];; *) false;; esac; check "remote: B classes its proxies apart, at their level on the peer" $? "${lr:-unread}${lbad:+; wrong level: $lbad}"
 fi
 fi
+fi	# H2_LEASE
 # The raw relay: each guest's capture of the relay's port and, under TLS,
 # what its intake and tlshd say of the link. A plaintext link through the
 # raw relay is the control, whose captures hold the dmsg header.
