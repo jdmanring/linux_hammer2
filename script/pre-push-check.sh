@@ -201,9 +201,13 @@ done
 # a caller search returned nothing where grep found three. The generator
 # reads the .cmd files a module build leaves, and build-check.sh above is
 # the build on this machine, so the database is remade here, where it can
-# be no older than the module it describes.
+# be no older than the module it describes. It is generated from a build
+# with HAMMER2_LOCKDEBUG, a strict superset of the plain one (the guards
+# have no #ifndef arm): from the plain build the index cannot see the
+# 1,300 lines of debug knobs and holds, and a knob's caller reads as none.
 if [ -n "${KDIR:-}" ] && ls src/sys/fs/hammer2/.*.cmd >/dev/null 2>&1; then
-	make -s compile_commands.json || \
+	{ make -s -j8 HAMMER2_LOCKDEBUG=1 >/dev/null 2>&1 &&
+	    make -s compile_commands.json; } || \
 		echo "pre-push: compile_commands.json was not regenerated" >&2
 fi
 
