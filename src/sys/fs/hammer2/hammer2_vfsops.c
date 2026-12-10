@@ -323,10 +323,31 @@ module_param_named(lease_persist_hold_ms, hammer2_lease_persist_hold_ms, uint,
     0644);
 
 /*
+ * Linux: the mounted PFS one of whose elements carries the label, for the
+ * lease parameters below.  Under hammer2_mntlk.  Debug build only.
+ */
+hammer2_pfs_t *
+hammer2_pfs_bylabel(const char *label)
+{
+	hammer2_pfs_t *pmp;
+	int i;
+
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+		if (pmp->mp == NULL)
+			continue;
+		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i)
+			if (pmp->pfs_names[i] &&
+			    strcmp(pmp->pfs_names[i], label) == 0)
+				return (pmp);
+	}
+	return (NULL);
+}
+
+/*
  * Linux: "<label> <term>" grants term for the mounted PFS of that label,
- * as a lease request will (hammer2_lease_grant()); the write fails with
- * the grant's error, and the result prints.  The trigger until the lease
- * commands exist, not a protocol.  Debug build only.
+ * as a lease request does (hammer2_lease_grant()); the write fails with
+ * the grant's error, and the result prints.  A trigger, not a protocol.
+ * Debug build only.
  */
 static int
 hammer2_lease_grant_set(const char *val, const struct kernel_param *kp)
@@ -334,23 +355,14 @@ hammer2_lease_grant_set(const char *val, const struct kernel_param *kp)
 	hammer2_pfs_t *pmp;
 	char label[HAMMER2_INODE_MAXNAME];
 	unsigned int term;
-	int i, error = ENOENT;
+	int error = ENOENT;
 
 	if (sscanf(val, "%255s %u", label, &term) != 2 || term == 0)
 		return (-EINVAL);
 	hammer2_lk_ex(&hammer2_mntlk);
-	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
-		if (pmp->mp == NULL)
-			continue;
-		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i)
-			if (pmp->pfs_names[i] &&
-			    strcmp(pmp->pfs_names[i], label) == 0)
-				break;
-		if (i == HAMMER2_MAXCLUSTER)
-			continue;
+	pmp = hammer2_pfs_bylabel(label);
+	if (pmp)
 		error = hammer2_lease_grant(pmp, term);
-		break;
-	}
 	hammer2_lk_unlock(&hammer2_mntlk);
 	pr_info("hammer2: lease grant %s term %u error %d\n", label, term,
 	    error);
@@ -362,6 +374,41 @@ static const struct kernel_param_ops hammer2_lease_grant_ops = {
 	.set = hammer2_lease_grant_set,
 };
 module_param_cb(lease_grant, &hammer2_lease_grant_ops, NULL, 0200);
+
+/*
+ * Linux: "<label> rec" or "<label> term <n>" sends that lease command for
+ * the mounted PFS of that label over the link of its first local device
+ * (hammer2_lease_ask_label()); the write fails with the transport's errno,
+ * and the reply prints.  The trigger until the election exists.  Debug
+ * build only.
+ */
+static int
+hammer2_lease_ask_set(const char *val, const struct kernel_param *kp)
+{
+	char label[HAMMER2_INODE_MAXNAME], cmd[8];
+	unsigned long long term = 0;
+	int n;
+
+	n = sscanf(val, "%255s %7s %llu", label, cmd, &term);
+	if (n == 2 && strcmp(cmd, "rec") == 0)
+		return (-hammer2_lease_ask_label(label, 0, 0));
+	if (n == 3 && strcmp(cmd, "term") == 0)
+		return (-hammer2_lease_ask_label(label, 1, term));
+	return (-EINVAL);
+}
+
+static const struct kernel_param_ops hammer2_lease_ask_ops = {
+	.set = hammer2_lease_ask_set,
+};
+module_param_cb(lease_ask, &hammer2_lease_ask_ops, NULL, 0200);
+
+/*
+ * Linux: the lease commands served on a plaintext link, which A1 refuses
+ * (doc/LEASE_PROTOCOL_DESIGN.md, section 12), so a harness playing the
+ * peer over a socketpair reaches the commands' bodies.  Debug build only.
+ */
+int hammer2_lease_plaintext;
+module_param_named(lease_plaintext, hammer2_lease_plaintext, int, 0644);
 
 /*
  * Linux: the hold behind every *_hold_ms parameter, so a test can aim

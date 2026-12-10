@@ -1391,6 +1391,7 @@ extern unsigned int hammer2_snapshot_hold_ms;	/* Linux */
 extern unsigned int hammer2_snapdel_hold_ms;	/* Linux */
 extern unsigned int hammer2_cdevfree_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_persist_hold_ms;	/* Linux */
+extern int hammer2_lease_plaintext;	/* Linux */
 extern int hammer2_alloc_count;		/* Linux */
 extern int hammer2_fail_alloc_count;	/* Linux */
 extern int hammer2_sync_force_rescan;	/* Linux */
@@ -1790,6 +1791,7 @@ void hammer2_remote_quiesce(hammer2_dev_t *, int);
 void hammer2_remote_resume(hammer2_dev_t *);
 void hammer2_remote_swap(hammer2_dev_t *);
 int hammer2_link_binds(hammer2_dev_t *, const struct uuid *);
+int hammer2_link_binds_key(hammer2_dev_t *, const struct uuid *);
 void hammer2_remote_connected(hammer2_dev_t *);
 void hammer2_remote_uninit(hammer2_dev_t *);
 int hammer2_remote_rcvmsg(kdmsg_msg_t *);
@@ -1812,6 +1814,13 @@ int hammer2_lease_read_locked(hammer2_dev_t *, const struct uuid *,
 int hammer2_lease_record_level(hammer2_dev_t *, const struct uuid *,
 	    uint64_t);
 int hammer2_lease_grant(hammer2_pfs_t *, uint32_t);
+void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
+int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,
+	    const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
+#if defined(HAMMER2_LOCKDEBUG)
+int hammer2_lease_ask_label(const char *, int, uint64_t);
+hammer2_pfs_t *hammer2_pfs_bylabel(const char *);
+#endif
 
 /*
  * Linux: a connection device holds a remote element's proxy chains and no

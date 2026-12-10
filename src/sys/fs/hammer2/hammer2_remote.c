@@ -112,6 +112,7 @@ struct hammer2_remote_req {
 	uint64_t		nbytes;		/* data sent in those feeds */
 	unsigned long		deadline;	/* the whole request's bound */
 	hammer2_tid_t		prune_tid;	/* Linux: a scanall's, long form */
+	uint32_t		lease;		/* Linux: a lease command's answer */
 };
 
 /*
@@ -152,6 +153,8 @@ _Static_assert(sizeof(hammer2_blockref_t) ==
 _Static_assert(sizeof(dmsg_hm2_feed_t) == 256, "a feed frame's size");
 _Static_assert(sizeof(dmsg_hm2_xop_t) == 128, "a request frame's size");
 _Static_assert(sizeof(dmsg_hm2_xopp_t) == 192, "a pruned scan's request size");
+_Static_assert(sizeof(hammer2_volconf_t) ==
+    sizeof(((dmsg_hm2_feed_t *)0)->bref), "a lease reply carries one record");
 
 static const char *
 hammer2_remote_cmd_name(int idx)
@@ -160,6 +163,10 @@ hammer2_remote_cmd_name(int idx)
 		return ("snapshot");
 	if (idx == DMSG_HM2_SNAPDEL_IDX)
 		return ("snapdel");
+	if (idx == DMSG_HM2_LEASEREC_IDX)
+		return ("leaserec");
+	if (idx == DMSG_HM2_LEASETERM_IDX)
+		return ("leaseterm");
 	return (hammer2_remote_descs[idx]->id);
 }
 
@@ -168,6 +175,8 @@ static void hammer2_remote_reconcile(struct work_struct *);
 static void hammer2_remote_keepalive(struct work_struct *);
 static void hammer2_remote_conn_end(struct hammer2_remote *);
 static int hammer2_remote_admitted(hammer2_dev_t *, const struct uuid *, int);
+static const char *hammer2_remote_lease(struct hammer2_remote_req *,
+    hammer2_pfs_t *);
 
 void
 hammer2_remote_init(hammer2_dev_t *hmp)
@@ -560,6 +569,28 @@ hammer2_remote_close(struct hammer2_remote_req *req, uint32_t error, int eof,
 		msg->any.hm2_feed.gen = gen;
 		msg->any.hm2_feed.flags |= DMSG_HM2_FEEDF_GEN;
 	}
+	msg->any.hm2_feed.lease = req->lease;	/* Linux: 0 but for a lease command */
+	kdmsg_msg_write(msg);
+}
+
+/*
+ * Linux: a lease command's one reply frame, a record in the blockref's
+ * place with no bytes, counted as a feed so the closing frame's count
+ * covers it (doc/LEASE_PROTOCOL_DESIGN.md, section 12).
+ */
+static void
+hammer2_remote_feed_row(struct hammer2_remote_req *req,
+    const hammer2_volconf_t *row)
+{
+	kdmsg_msg_t *msg;
+	uint32_t cmd = DMSG_HM2_FEED | DMSGF_REPLY;
+
+	if ((req->state->txcmd & DMSGF_CREATE) == 0)
+		cmd |= DMSGF_CREATE;
+	msg = kdmsg_msg_alloc(req->state, cmd, NULL, NULL);
+	memcpy(msg->any.hm2_feed.bref, row, sizeof(*row));
+	msg->any.hm2_feed.seq = req->nsent++;
+	memcpy(msg->any.hm2_feed.tag, req->req.tag, sizeof(req->req.tag));
 	kdmsg_msg_write(msg);
 }
 
@@ -994,6 +1025,17 @@ hammer2_remote_serve(struct work_struct *work)
 		refused = 1;
 		goto out;
 	}
+	if (desc == NULL && req->idx >= DMSG_HM2_LEASEREC_IDX) {
+		/* Linux: the lease commands, one record, then the answer */
+		why = hammer2_remote_lease(req, pmp);
+		if (why) {
+			pr_warn_ratelimited("hammer2: HM2 %s refused: %s\n",
+			    hammer2_remote_cmd_name(req->idx), why);
+			refused = 1;
+		}
+		fed = req->nsent;
+		goto out;
+	}
 	if (desc == NULL) {
 		/* the snapshot commands: one chain or none, then the end */
 		error = hammer2_remote_snapshot(req, pmp, clindex, &chain, &tid,
@@ -1279,6 +1321,7 @@ struct hammer2_rcall {
 	hammer2_tid_t		tid;		/* a snapshot's, from the end */
 	hammer2_tid_t		gen;		/* its candidate, 0 none (Linux) */
 	uint32_t		error;		/* HAMMER2_ERROR_* of the end */
+	uint32_t		lease;		/* a lease command's answer (Linux) */
 };
 
 /* A connection block freed by the DIO layer, for the balance above. */
@@ -1584,6 +1627,7 @@ hammer2_rcall_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
 			call->tid = msg->any.hm2_feed.tid;
 			if (msg->any.hm2_feed.flags & DMSG_HM2_FEEDF_GEN)
 				call->gen = msg->any.hm2_feed.gen;
+			call->lease = msg->any.hm2_feed.lease;
 			/* the peer's own, for hammer2_remote_end() to judge */
 			if (call->error == 0)
 				call->error = msg->any.hm2_feed.error;
@@ -2739,6 +2783,26 @@ hammer2_lease_record_level(hammer2_dev_t *hmp, const struct uuid *clid,
 }
 
 /*
+ * Linux: term into every row of the device naming the cluster, under the
+ * volume data lock, for the grant and the promise below.
+ */
+static void
+hammer2_lease_set_term_locked(hammer2_dev_t *hmp, const struct uuid *clid,
+    uint32_t term)
+{
+	hammer2_volconf_t *v;
+	int i;
+
+	hammer2_voldata_modify(hmp);
+	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
+		v = &hmp->voldata.copyinfo[i];
+		if (v->copyid != 0 &&
+		    bcmp(&v->pfs_clid, clid, sizeof(v->pfs_clid)) == 0)
+			v->lease_term = term;
+	}
+}
+
+/*
  * Linux: grant term for pmp's cluster on this member (section 2, the
  * write order): refused unless above every term this member's rows
  * record, written into each of those rows on its own device, and
@@ -2758,10 +2822,10 @@ hammer2_lease_record_level(hammer2_dev_t *hmp, const struct uuid *clid,
 int
 hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
 {
-	hammer2_volconf_t rec, *v;
+	hammer2_volconf_t rec;
 	hammer2_dev_t *hmp;
 	errseq_t since;
-	int i, n;
+	int n;
 
 	hmp = hammer2_pfs_first_bdev(pmp);
 	if (hmp == NULL)
@@ -2782,13 +2846,7 @@ hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
 		    term, HAMMER2_LEASE_TERM_STEP, rec.lease_term);
 		return (ERANGE);
 	}
-	hammer2_voldata_modify(hmp);
-	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
-		v = &hmp->voldata.copyinfo[i];
-		if (v->copyid != 0 &&
-		    bcmp(&v->pfs_clid, &pmp->pfs_clid, sizeof(v->pfs_clid)) == 0)
-			v->lease_term = term;
-	}
+	hammer2_lease_set_term_locked(hmp, &pmp->pfs_clid, term);
 	hammer2_voldata_unlock(hmp);
 
 	since = errseq_sample(&pmp->fsync_err);
@@ -2800,6 +2858,246 @@ hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
 		return (EIO);
 	return (0);
 }
+
+/*
+ * Linux: section 3's rule 3.  A record read in a lease frame whose term is
+ * above this member's raises the member's term to the smaller of that term
+ * and its own plus HAMMER2_LEASE_TERM_STEP, in every row naming the
+ * cluster.  A promise, not a vote: nothing waits on its commit, the next
+ * volume header carries it, and one lost in a crash is harmless, since it
+ * only refuses lower terms.  Skipped on a device opened read-only or in
+ * error, where the grant refuses every term.  Called under hammer2_mntlk.
+ */
+void
+hammer2_lease_promise(hammer2_pfs_t *pmp, uint32_t seen)
+{
+	hammer2_volconf_t rec;
+	hammer2_dev_t *hmp;
+
+	hmp = hammer2_pfs_first_bdev(pmp);
+	if (hmp == NULL || hmp->rdonly || hammer2_dev_in_error(hmp))
+		return;
+	hammer2_voldata_lock(hmp);
+	if (hammer2_lease_read_locked(hmp, &pmp->pfs_clid, &rec) &&
+	    seen > rec.lease_term) {
+		hammer2_lease_set_term_locked(hmp, &pmp->pfs_clid,
+		    (uint32_t)min_t(uint64_t, seen,
+		    (uint64_t)rec.lease_term + HAMMER2_LEASE_TERM_STEP));
+	}
+	hammer2_voldata_unlock(hmp);
+}
+
+/*
+ * Linux: this member's record for the PFS's cluster as a lease frame
+ * carries it, the cluster id and the lease fields of a hammer2_volconf_t.
+ */
+static void
+hammer2_lease_record(hammer2_pfs_t *pmp, hammer2_volconf_t *rec)
+{
+	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
+
+	bzero(rec, sizeof(*rec));
+	if (hmp) {
+		hammer2_voldata_lock(hmp);
+		hammer2_lease_read_locked(hmp, &pmp->pfs_clid, rec);
+		hammer2_voldata_unlock(hmp);
+	}
+	rec->pfs_clid = pmp->pfs_clid;
+}
+
+/*
+ * Linux: whether a span on this link announces a MASTER of the cluster,
+ * its label copied out for the lines that name the asker.
+ */
+static int
+hammer2_remote_span_master(hammer2_dev_t *hmp, const struct uuid *clid,
+    char *label, size_t len)
+{
+	struct hammer2_span *span;
+	int found = 0;
+
+	hammer2_spin_ex(&hmp->span_spin);
+	TAILQ_FOREACH(span, &hmp->spanq, entry) {
+		if (span->pfs_type == HAMMER2_PFSTYPE_MASTER &&
+		    bcmp(&span->peer_id, clid, sizeof(*clid)) == 0) {
+			strscpy(label, span->peer_label, len);
+			found = 1;
+			break;
+		}
+	}
+	hammer2_spin_unex(&hmp->span_spin);
+
+	return (found);
+}
+
+static uint32_t
+hammer2_lease_answer(int error)
+{
+	switch (error) {
+	case 0:
+		return (DMSG_HM2_LEASE_OK);
+	case EALREADY:
+		return (DMSG_HM2_LEASE_STALE);
+	case ERANGE:
+		return (DMSG_HM2_LEASE_RANGE);
+	case ENOENT:
+		return (DMSG_HM2_LEASE_NOROW);
+	case EROFS:
+		return (DMSG_HM2_LEASE_RDONLY);
+	default:
+		return (DMSG_HM2_LEASE_EIO);
+	}
+}
+
+/*
+ * Linux: the lease commands, under hammer2_mntlk with the PFS found and
+ * admitted by hammer2_remote_pfs() (doc/LEASE_PROTOCOL_DESIGN.md, sections
+ * 3 and 12).  Served only on a link that bound the cluster by its key, A1
+ * (a debug build's lease_plaintext admits a plaintext link), from a peer
+ * this volume's rows admit as a MASTER and whose span on this link is one:
+ * the row test is the cluster's and not the link's, so the span keeps out
+ * a SLAVE that holds the cluster's key.  The asker's record is the aux.
+ * Rule 3 raises this member's term toward it after a term request's grant
+ * is decided, never before: a candidate grants itself before it asks, so
+ * its record carries the term it asks for, and a raise ahead of the grant
+ * would answer every election stale.  A term above 32 bits is out of range,
+ * never truncated (rule 2).  The reply is this member's record after the
+ * command, fed as one frame, and the answer rides the closing frame.
+ * Returns why the request is refused, or NULL when it was answered.
+ */
+static const char *
+hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
+{
+	hammer2_dev_t *hmp = req->hmp;
+	hammer2_volconf_t asker, rec;
+	char peer[HAMMER2_INODE_MAXNAME];
+	uint64_t term = req->req.key_beg;
+	int error = 0;
+
+	if (!hammer2_link_binds_key(hmp, &pmp->pfs_clid)
+#if defined(HAMMER2_LOCKDEBUG)
+	    && !READ_ONCE(hammer2_lease_plaintext)
+#endif
+	    )
+		return ("the link did not bind that cluster by its key");
+	if (!hammer2_remote_admitted(hmp, &pmp->pfs_clid,
+	    HAMMER2_PFSTYPE_MASTER))
+		return ("no enabled MASTER row for that cluster");
+	if (!hammer2_remote_span_master(hmp, &pmp->pfs_clid, peer, sizeof(peer)))
+		return ("no MASTER span of that cluster on the link");
+	if (req->aux.aux_data == NULL || req->aux.aux_size != sizeof(asker))
+		return ("no record of the asker's");
+	memcpy(&asker, req->aux.aux_data, sizeof(asker));
+	if (bcmp(&asker.pfs_clid, &pmp->pfs_clid, sizeof(asker.pfs_clid)))
+		return ("the asker's record names another cluster");
+
+	if (req->idx == DMSG_HM2_LEASETERM_IDX)
+		error = term > 0xFFFFFFFFULL ? ERANGE :
+		    hammer2_lease_grant(pmp, (uint32_t)term);
+	hammer2_lease_promise(pmp, asker.lease_term);
+	hammer2_lease_record(pmp, &rec);
+	req->lease = hammer2_lease_answer(error);
+	if (req->idx == DMSG_HM2_LEASETERM_IDX && error)
+		pr_info_ratelimited("hammer2: HM2 leaseterm %llu from %s answered %u, record %u\n",
+		    (unsigned long long)term, peer, req->lease, rec.lease_term);
+	hammer2_remote_feed_row(req, &rec);
+
+	return (NULL);
+}
+
+/*
+ * Linux: one lease command over the link of connection device cdev, the
+ * asker's record mine as its aux (doc/LEASE_PROTOCOL_DESIGN.md, sections 3
+ * and 12).  On 0, *theirs is the receiver's record as it answered and
+ * *answer its DMSG_HM2_LEASE_* code.  Otherwise an errno with neither set:
+ * a refusal, the link's end and the bound all read as no answer.  Rule 3
+ * on the reply is the caller's, under hammer2_mntlk, which this must not
+ * be called under, since the server at the far end of a link within one
+ * host takes it.  The caller holds a reference on cdev.
+ */
+int
+hammer2_lease_ask(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
+    uint64_t term, const hammer2_volconf_t *mine, hammer2_volconf_t *theirs,
+    uint32_t *answer)
+{
+	struct hammer2_rcall *call;
+	struct hammer2_rframe *f;
+	unsigned long deadline;
+	int error, nrow = 0;
+
+	deadline = jiffies + msecs_to_jiffies(hammer2_remote_timeout_ms);
+	call = hammer2_rcall_start(cdev, idx, clid, 0, term, 0, 0, 0,
+	    (const char *)mine, sizeof(*mine), 0, &error);
+	if (call == NULL)
+		return (hammer2_error_to_errno(error));
+	while ((error = hammer2_rcall_next(call, deadline, &f)) == 0) {
+		if (nrow++ == 0)
+			memcpy(theirs, &f->bref, sizeof(*theirs));
+		hammer2_rframe_free_on(cdev->rconn, f);
+	}
+	if (error == HAMMER2_ERROR_EOF)
+		error = call->error;
+	if (error == 0 && nrow != 1)
+		error = HAMMER2_ERROR_EIO;	/* no record, or more than one */
+	if (error == 0)
+		*answer = call->lease;
+	hammer2_rcall_end(call);
+
+	return (hammer2_error_to_errno(error));
+}
+
+#if defined(HAMMER2_LOCKDEBUG)
+/*
+ * Linux: the lease_ask parameter's body, the trigger until the election
+ * exists: one command for the mounted PFS of that label over the link of
+ * its first local device, sent with hammer2_mntlk released, and the reply
+ * printed.  Rule 3 on the reply is the election's, increment 3 of
+ * 3.2.4, and is not applied here.  Debug build only.
+ */
+int
+hammer2_lease_ask_label(const char *label, int term_cmd, uint64_t term)
+{
+	hammer2_volconf_t mine, theirs;
+	hammer2_pfs_t *pmp;
+	hammer2_dev_t *hmp, *cdev = NULL;
+	struct hammer2_remote *rm;
+	struct uuid clid;
+	uint32_t answer = 0;
+	int error = ENOENT;
+
+	bzero(&theirs, sizeof(theirs));
+	hammer2_lk_ex(&hammer2_mntlk);
+	pmp = hammer2_pfs_bylabel(label);
+	hmp = pmp ? hammer2_pfs_first_bdev(pmp) : NULL;
+	if (hmp) {
+		clid = pmp->pfs_clid;
+		hammer2_lease_record(pmp, &mine);
+		rm = hmp->remote;
+		if (rm) {
+			spin_lock(&rm->lock);
+			if (rm->state == HAMMER2_REMOTE_OPEN && rm->cdev) {
+				cdev = rm->cdev;
+				hammer2_remote_dev_ref(cdev);
+			}
+			spin_unlock(&rm->lock);
+		}
+		error = cdev ? 0 : ENOTCONN;
+	}
+	hammer2_lk_unlock(&hammer2_mntlk);
+	if (cdev) {
+		error = hammer2_lease_ask(cdev, term_cmd ? DMSG_HM2_LEASETERM_IDX :
+		    DMSG_HM2_LEASEREC_IDX, &clid, term, &mine, &theirs, &answer);
+		hammer2_remote_dev_drop(cdev);
+	}
+	pr_info("hammer2: lease ask %s %s %llu error %d answer %u term %u data_term %u held %u cut %016llx\n",
+	    label, term_cmd ? "term" : "rec", (unsigned long long)term, error,
+	    answer, theirs.lease_term, theirs.lease_data_term,
+	    theirs.lease_flags & HAMMER2_LEASEF_HELD,
+	    (unsigned long long)theirs.lease_cut);
+
+	return (error);
+}
+#endif
 
 /*
  * The peer PFS's root, by one ipcluster request for inode 1, checked
