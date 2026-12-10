@@ -590,13 +590,16 @@ driven on the module of 1.0.137 through the debug knob, that grant
 answered 0, every grant after it `EALREADY`, after a remount as well,
 and the media kept the term. With two masters the majority is both, and
 since the row that holds a term cannot be deleted or overwritten while
-it does (section 12), nothing online resets it. The sender is a member,
-since A1 keeps every lease command off a link that did not bind the
-cluster by key, so the case is a member wrong once (a bug, a corrupted
-record, a tool) and not a forger. A member wrong over and over is outside
-what this protocol defends, as every crash-fault protocol leaves it.
+it does (section 12), nothing online resets it. The sender will be a
+member, since A1 is to keep every lease command off a link that did not
+bind the cluster by key, so the case is a member wrong once (a bug, a
+corrupted record, a tool) and not a forger. A member wrong over and over
+is outside what this protocol defends, as every crash-fault protocol
+leaves it.
 
-Two rules:
+Three rules. The grant's half of rule 2 is built (1.0.138); the rest is
+3.2.4's lease commands, whose requests carry the asker's record and
+whose replies carry the receiver's.
 
 1. **No term moves in an election until the candidate holds a
    majority's records.** The compare above already needs a majority's
@@ -605,40 +608,62 @@ Two rules:
    for nothing. Without this rule a candidate that raised its own term on
    each attempt would burn one per retry, and with two masters and one
    down for days, the member that comes back would be thousands of terms
-   behind. With it, a member lags only by the elections that reached a
-   majority without it, plus one term per election cut between persist
-   and answer (section 13). This is the shape of Raft's pre-vote (Ongaro's
-   thesis, section 9.6).
+   behind. This is the shape of Raft's pre-vote (Ongaro's thesis, section
+   9.6).
 2. **A grant moves the record by at most K = 2^16.** A request for `T`
    is granted only for `R < T <= R + K`, with `R` the record, and is
-   refused with `ERANGE` and a line naming the asker and both terms. The
-   asker applies the same bound, so a wrong value stops at the first
-   member that reads it and never becomes a request: a gathered record
-   or higher-term answer (section 7) more than K above the asker's own
-   record is refused and not counted. The requested term is computed
-   in 64 bits, and one above `0xFFFFFFFF` is `EOVERFLOW`, never a wrap
-   to 0. Using up the term space then takes 65,536 such faults. Legitimate
-   traffic reaches `2^32` only after `2^32` elections.
+   refused with `ERANGE` past it; the grant prints the term and the
+   record, and the command that carried the request names the asker. The
+   requested term is computed and carried in 64 bits, and one above
+   `0xFFFFFFFF` is refused, never wrapped to 0.
+3. **A member raises its promise toward a higher term it reads, by at
+   most K per frame.** A record carried in a lease frame from an
+   admitted member of the cluster, request or reply, whose term is above
+   the reader's own raises the reader's term to the smaller of that term
+   and its own plus K. It is a promise, not a vote: the member grants
+   nothing by it, only refuses lower terms from then on, so losing it in
+   a crash before the next header is harmless and nothing waits on its
+   commit. The term a request asks for is never adopted, only the record
+   beside it, or the receiver would read its own grant as already made.
+   This is Raft's rule that a server seeing a higher term takes it, with
+   the bound applied.
 
-The cost, stated: a member that legitimately lags by more than K
-refuses every request. The cluster elects without it if the others are
-a majority, and the member returns by forming the cluster again under a
-new cluster id. The term space is per cluster id, since a cluster with
-no row on a member starts at zero. The candidate route uses existing
-operations: a snapshot of the holder's element, which is made a MASTER
-with a fresh cluster id; a `pfs-create` of a MASTER naming that id on
-each other member; rows; and the pass. 3.2.4 drives that route once
-before this note calls it the recovery. The alternatives weighed and
-not taken are serial-number comparison (RFC 1982) and a 64-bit term.
-Serial-number comparison changes every comparison 3.2.3 pushed. A 64-bit
-term does not fit the row's 23 reserved bytes. Neither answers the
-jump, only exhaustion.
+Why rule 3 is needed: rules 1 and 2 alone let two members of one
+majority drift apart with nobody wrong. A candidate that persists its
+own grant and dies before the other member persists leaves the pair one
+apart; with nothing else, each such crash adds one, and after K of them
+the member behind refuses every request it must grant, which with two
+masters ends elections. Under rule 3 every gather resets the pair: each
+side reads the other's record and raises to it, so two members in
+contact are never more than the crashes since their last frame apart.
+A member out of contact for more than K elections, which needs three
+masters electing without it, catches up by K per frame it receives, so
+ceil(lag / K) rounds and no operator. A single wrong value moves every
+member it reaches by at most K, and using up the term space takes
+65,536 wrong frames, the looping fault this protocol does not defend
+against. Legitimate traffic reaches `2^32` only after `2^32` elections.
 
-Controls, in 3.2.4: `R + K + 1` refused with the record unchanged on the
+At that ceiling, or after a looping fault, a member has no term left,
+and the cluster is formed again under a new cluster id: the term space
+is per cluster id, since a cluster with no row on a member starts at
+zero. The candidate route uses existing operations: a snapshot of the
+holder's element, which is made a MASTER with a fresh cluster id; a
+`pfs-create` of a MASTER naming that id on each other member; rows; and
+the pass. 3.2.4 drives that route once before this note calls it the
+recovery. The alternatives weighed and not taken are serial-number
+comparison (RFC 1982) and a 64-bit term. Serial-number comparison
+changes every comparison 3.2.3 pushed. A 64-bit term does not fit the
+row's 23 reserved bytes. Neither answers the jump, only exhaustion.
+
+Controls. Built: `R + K + 1` refused with the record unchanged on the
 media, `R + K` granted, and with the comparison removed the reading
-above; a gathered record at `0xFFFFFFFF` sends no request; a candidate
-with its one peer down sends no request over many attempts, its record
-unchanged on the media, and with the gather removed its record climbs.
+above (`ioctl-remote.sh`, 1.0.138). In 3.2.4: a candidate with its one
+peer down sends no request over many attempts, its record unchanged on
+the media, and with the gather removed its record climbs; two members
+set K + 1 apart and an election between them, which rule 3 lets
+complete in two rounds and which fails on `ERANGE` with rule 3 removed;
+a record at `0xFFFFFFFF` read by a member at 0 raises it to K and no
+further.
 
 ### Still to read
 
@@ -2085,7 +2110,7 @@ first row).
 | grant | a voter | the same link test, for the request this member sent; one grant per member counted, the member named by its element's `pfs_fsid` as the link bound it, so two links to one member never make two votes |
 | `VERIFIED` (section 6) | a replica | the same link test; the term in it equals the holder's; its cut is at or above the commit it answers |
 | ping payload and reply (section 8) | a replica, and the holder's answer | the same link test; a renewal counts only for the term it names |
-| higher-term answer (section 7) | a member whose term is above the asker's, to a ping or a term request | the same link test; carries the holder's election record `(term, cut)`, which is the C_w a demoted holder's pass needs; a term more than K above the asker's record is refused and not counted (section 3) |
+| higher-term answer (section 7) | a member whose term is above the asker's, to a ping or a term request | the same link test; carries the holder's election record `(term, cut)`, which is the C_w a demoted holder's pass needs; the asker raises its own term toward it by at most K (section 3, rule 3) |
 
 A SLAVE's span registers no slot and is admitted only to the read set
 plus the two snapshot commands (the authorization row of the security
@@ -2397,7 +2422,7 @@ something else and is redone.
 | 1 | C2: insert and destroy carry the source's tid | replaced: leaves already carry the source's tid and an inode's is withheld until its subtree is clean, so stamping at insert or destroy is the early stamp upstream's 0 prevents. What C2 threatens is an inode reading equal over a kept or failed key once the rescan set is gone; a kept target at a pass's start makes that pass compare every inode (reproduced on `be419379`: a punched block kept on the slave after a restart, and the pass verified). The tid fingerprint reading stands for leaves and inodes, indirect blocks excluded | C2 reading |
 | 2 | `update_tid` stamped on verification, C8 and C9 answered | replaced: the verifying pass writes the record's `cut` (with `data_term` and `held`) into the term row, outside the tree, so C8 and C9 do not arise; `update_tid` stays unwritten with the reason recorded. Control kept in kind: the cut written before verification, and an unverified replica then reads level. Returns as written if L1 is ruled | 3 (L2) |
 | 3 | the durable term, persisted before the grant's answer | stands, in the `copyinfo` rows of the cluster ((a1)), with `REMOTE_ADD` keeping the lease bytes and `REMOTE_DEL` of a cluster's last row refused while a term is held | 2, 12 |
-| 4 | lease commands, authorization, `link_verifier`, abandoned states, counter raise, handover | changes: lease commands only on a keyed link (A1) with a debug knob for the plaintext relay cells; one vote per member by `pfs_fsid`; `link_verifier` deferred with its trigger; the counter raise moves to 8 (it belongs to promotion); the gather before any term moves and the step bound K at the grant and the asker | 12, 10, 3 |
+| 4 | lease commands, authorization, `link_verifier`, abandoned states, counter raise, handover | changes: lease commands only on a keyed link (A1) with a debug knob for the plaintext relay cells; one vote per member by `pfs_fsid`; `link_verifier` deferred with its trigger; the counter raise moves to 8 (it belongs to promotion); the gather before any term moves, the step bound K at the grant, and a promise raised toward a higher record read by at most K a frame | 12, 10, 3 |
 | 4b | the loopback first | stands | |
 | 5 | holder read-write, replicas read-only, no element admitted, term read first | changes: the read-write mount asks for the term and waits for the grant within the bound (M3); the gate reads the term; three admission routes closed (registration, local join, the holder's own slot's pass); a replica's frontend reaches the holder's element alone (R1, the N8a.5 skip built in and keyed to the slot) | 4 |
 | 6 | the write-capable wire pass, late-registration thread, free-space carry | changes: the source named by the term, not elected by quorum; a thread on every clustered MASTER at mount (T2) in place of a thread started by registration; the free-space obligation reversed (F1: the holder's reserve reads a majority's least free space, carried in `VERIFIED`); the idle stamp's live pass removed on a lease PFS (I2). Control for F1: off, and a write admitted on the holder that a smaller replica's pass refuses | 5, 11 |
