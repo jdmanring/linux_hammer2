@@ -1730,6 +1730,8 @@ hammer2_free_fs_context(struct fs_context *fc)
  * a second answer to the same question that could disagree with the
  * first.  One question, one place.
  */
+static int hammer2_remount_impl(hammer2_dev_t *);	/* Linux: the replica's device */
+
 static int
 hammer2_get_tree(struct fs_context *fc)
 {
@@ -1737,6 +1739,7 @@ hammer2_get_tree(struct fs_context *fc)
 	struct super_block *sb;
 	struct inode *root_inode;
 	hammer2_dev_t *hmp = NULL, *hmp_tmp, *force_local;
+	hammer2_dev_t *mhmp = NULL;	/* Linux: a lease member's device */
 	hammer2_pfs_t *pmp = NULL, *spmp;
 	hammer2_devvp_list_t devvpl;
 	hammer2_devvp_t *e, *e_tmp;
@@ -1746,7 +1749,7 @@ hammer2_get_tree(struct fs_context *fc)
 	hammer2_xop_head_t *xop;
 	char *devstr, *label;
 	int rdonly = (fc->sb_flags & SB_RDONLY) != 0;
-	int i, error, devvp_found, lease = 0;
+	int i, error, devvp_found, lease = 0, member;
 
 	/*
 	 * XXX Linux: FreeBSD reads the device out of the "from" mount
@@ -2382,7 +2385,24 @@ next_hmp:
 	 * read-only until a grant, which detaches every remote slot
 	 * (doc/LEASE_PROTOCOL_DESIGN.md, section 4, M3).
 	 */
-	lease = !rdonly && hammer2_lease_member(pmp);
+	/*
+	 * Linux: a member's read-only mount is a replica.  Its device opens
+	 * read-write whatever this mount's flag, so the pass and the term can
+	 * write it (section 4, "What a read-write device open writes"), the
+	 * upgrade the remount makes; a device that refuses it stays
+	 * read-only and the pass says so.  pmp->rdonly and SB_RDONLY stay
+	 * set.  Its frontend reads the holder's element alone from the end of
+	 * this mount on (lease_replica, below).
+	 */
+	member = hammer2_lease_member(pmp, &mhmp);
+	lease = !rdonly && member;
+	if (rdonly && member && mhmp->rdonly) {
+		error = hammer2_remount_impl(mhmp);
+		if (error)
+			hprintf("lease replica: device left read-only, error %d\n",
+			    error);
+		error = 0;
+	}
 	if (!rdonly && !lease && hammer2_remote_has_slot(pmp) &&
 	    !HAMMER2_CTL_NOROGATE) {
 		hammer2_lk_unlock(&hammer2_mntlk);
@@ -2469,6 +2489,11 @@ next_hmp:
 		return (-ENOMEM);
 	}
 
+	/*
+	 * Linux: set after the root seed, which reads this member's own
+	 * element as any mount does; the superblock is not visible before.
+	 */
+	WRITE_ONCE(pmp->lease_replica, rdonly && member);
 	hammer2_lk_unlock(&hammer2_mntlk);
 	hstrfree(devstr);
 
@@ -3426,6 +3451,8 @@ hammer2_reconfigure(struct fs_context *fc)
 		pmp->rdonly = 1;
 		/* Linux: the holder's quorum of one ends after its last sync */
 		WRITE_ONCE(pmp->lease_holder, 0);
+		/* Linux: and a member read-only is a replica (R1) */
+		WRITE_ONCE(pmp->lease_replica, hammer2_lease_member(pmp, NULL));
 		hammer2_lk_unlock(&hammer2_mntlk);
 		return (0);
 	}
@@ -3443,7 +3470,7 @@ hammer2_reconfigure(struct fs_context *fc)
 	 * pass its test while a registration installs a slot.
 	 */
 	hammer2_lk_ex(&hammer2_mntlk);
-	lease = hammer2_lease_member(pmp);
+	lease = hammer2_lease_member(pmp, &hmp);	/* Linux: the member's device */
 	if (!lease && hammer2_remote_has_slot(pmp) && !HAMMER2_CTL_NOROGATE) {
 		hammer2_lk_unlock(&hammer2_mntlk);
 		hprintf("read-write remount refused: a remote element is registered\n");
@@ -3529,6 +3556,7 @@ hammer2_unmount_helper(struct super_block *sb, hammer2_pfs_t *pmp,
 		hammer2_unregister_sb(pmp);	/* Linux: before mp is cleared */
 		cancel_delayed_work_sync(&pmp->sync_work);	/* Linux */
 		WRITE_ONCE(pmp->lease_holder, 0);	/* Linux: after the syncs */
+		WRITE_ONCE(pmp->lease_replica, 0);
 		pmp->mp = NULL;
 		sb->s_fs_info = NULL;
 		hammer2_bdiuse_unlink(pmp);	/* Linux */

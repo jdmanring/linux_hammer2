@@ -587,6 +587,7 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	hammer2_inode_t *ip1 = xop->ip1;
 	uint32_t mask;
 	int i, withdrawn;	/* Linux: withdrawn */
+	int replica;		/* Linux: R1 */
 #if defined(HAMMER2_LOCKDEBUG)
 	uint32_t skipped = 0;	/* Linux: sync_slave_nofront */
 #endif
@@ -622,10 +623,13 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 * write that can run one element at most takes the read side: two
 	 * of them on one file then overlap, as upstream's do, and each
 	 * still waits out an XOP holding the order for write.
-	 * DEFER(a guarded read failing EIO on a PFS with a remote MASTER mounted read-write, or P8's lease step):
-	 * a peer's write runs on a local element through the server path
-	 * (hammer2_remote.c), which calls the storage function directly and
-	 * takes no order, so a local reader can meet it between elements.
+	 * DEFER(a guarded read failing EIO on a PFS with a remote MASTER mounted read-write, or a lease replica with two remote slots):
+	 * a peer writes its own element while this host's read runs two
+	 * elements, the peer's reached through its server path, which takes
+	 * none of this host's order locks, so the read can meet the write
+	 * between its elements.  A two-master lease PFS cannot: only the
+	 * holder writes, and a replica's read runs the holder's element
+	 * alone (R1, below).  A third master's slot would bring it back.
 	 */
 	withdrawn = 0;
 	if (desc->ordered && !(xop->flags & HAMMER2_XOP_ORDERED)) {
@@ -662,11 +666,29 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 * inode's, because what needs covering is the array rather than the
 	 * worker queue the upstream spin also protected.
 	 */
+	/*
+	 * Linux: a lease replica's frontend reaches the holder's element
+	 * alone (doc/LEASE_PROTOCOL_DESIGN.md, section 4, R1).  Each local
+	 * slot of the PFS is left out and marked, and the check counts
+	 * neither it nor its absence.  The PFS sync's chain sync and flush
+	 * run every element: their commits (the pass's, the term's) are the
+	 * replica's own writes.  The thread names its own slot (notidx) or
+	 * runs on a snapshot PFS, and is never marked.
+	 */
+	replica = notidx < 0 && READ_ONCE(ip1->pmp->lease_replica) &&
+	    desc != &hammer2_inode_chain_sync_desc &&
+	    desc != &hammer2_inode_flush_desc &&
+	    desc != &hammer2_inode_flush_ordered_desc;
+
 	hammer2_spin_sh(&ip1->cluster_spin);
 	for (i = 0; i < ip1->cluster.nchains &&
 	    i < xop->cluster.nchains; ++i) {	/* FIFOs exist to here */
 		if (i == notidx || ip1->cluster.array[i].chain == NULL)
 			continue;
+		if (replica && hammer2_pfs_bdev(ip1->pmp, i)) {	/* Linux: R1 */
+			xop->cluster.array[i].flags |= HAMMER2_CITEM_LEASESKIP;
+			continue;
+		}
 #if defined(HAMMER2_LOCKDEBUG)
 		/*
 		 * Linux: sync_slave_nofront.  The one write it lets through
