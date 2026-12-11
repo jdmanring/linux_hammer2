@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=elect|down|gap|gone runs an election of section 3 of
+# H2_LEASE=elect|down|gap|gone|mount|nolink|restart runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -315,7 +315,14 @@
 # gone: L's election held after its gather (lease_elect_hold_ms), its CL
 # unmounted in the hold, the election ending with ENOENT; then the CL
 # mounts again, which waits on hammer2_mntlk, and L elects at term 1, which
-# an election flag left set would refuse with EBUSY. Each cell's control is a module built without the rule it reads, handed
+# an election flag left set would refuse with EBUSY. mount: L's CL
+# remounted read-write asks for the term (section 4, M3) and is elected at
+# term 1, its element of H detached by the grant, and writes a file as the
+# holder on a quorum of one; H's remount to read-write is then refused
+# EROFS. nolink: the relay hangs the pair up and B's remount to read-write
+# is refused ENOTCONN by rule 1. restart: L elected by its remount,
+# unmounted, H refused EROFS by L's held record, then L's fresh
+# read-write mount elected at term 2, since a mount is a term change. Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -529,7 +536,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; elect|down|gap|gone) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is elect, down, gap or gone" >&2; exit 2;; esac
+case $LEASE in 0) ;; elect|down|gap|gone|mount|nolink|restart) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is elect, down, gap, gone, mount, nolink or restart" >&2; exit 2;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
 case $SILENCE in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1 or control" >&2; exit 2;; esac
@@ -1299,7 +1306,10 @@ cat > "$W/lease.sh" <<'GUEST'
 # gather, CL unmounted in the hold, then mounted again in the background
 # with its status read under a bound, since a lock the election kept
 # leaves the mount waiting; lines: the servers' refusals and the bound's,
-# read at the end
+# read at the end; rw <tag>: CL remounted read-write, the status, the
+# election's line, the mode after and the detaches the grant made;
+# rwmount <tag>: CL mounted read-write from unmounted, the same readings;
+# umount <tag>: CL unmounted; write <tag>: a file written and fsynced on CL
 P=/sys/module/hammer2/parameters
 E='hammer2: lease elect '
 # an election's line, its cluster id after E; the hold's lines carry none
@@ -1354,6 +1364,21 @@ base)
 cut)
 	n=0; until [ "$(klog "$D")" -gt "$2" ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n + 1)); done
 	echo "lease-detached $(( $(klog "$D") - $2 ))"
+	;;
+rw|rwmount)
+	n0=$(klog "$EL"); d0=$(klog 'detached: lease holder')
+	if [ "$1" = rw ]; then mount -o remount,rw $C 2> /tmp/h2rw-err; else mount -t hammer2 /dev/vdb@CL $C 2> /tmp/h2rw-err; fi
+	echo "$2-rc $?"
+	echo "$2-err $(head -1 /tmp/h2rw-err)"
+	eline "$2" "$n0"
+	echo "$2-mode $(awk -v c=$C '$2 == c { split($4, o, ","); print o[1]; f = 1 } END { if (!f) print "none" }' /proc/mounts)"
+	echo "$2-detached $(( $(klog 'detached: lease holder') - d0 ))"
+	;;
+umount)
+	umount $C; echo "$2-rc $?"
+	;;
+write)
+	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=16 conv=fsync 2> /dev/null; echo "$2-rc $?"
 	;;
 lines)
 	echo "lease-refused $(klog 'HM2 lease[a-z]* refused')"
@@ -2267,6 +2292,11 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh elect g1;;
 	gone)	phase $LL lease.sh gone && [ "$(val $LL gone-remount-rc)" = 0 ] &&
 		    phase $LL lease.sh elect gone2;;
+	mount)	phase $LL lease.sh rw lm && phase $LL lease.sh write lw && phase $LH lease.sh rw hm;;
+	nolink)	phase B lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase B lease.sh cut "$(num "$(val B lease-detach-base)" 0)" && phase B lease.sh rw bn;;
+	restart) phase $LL lease.sh rw lm && phase $LL lease.sh umount lu && phase $LH lease.sh rw hr &&
+		    phase $LL lease.sh rwmount lr && phase $LL lease.sh write lw;;
 	esac
 	phase A lease.sh lines; phase B lease.sh lines
 fi
@@ -2407,10 +2437,11 @@ if [ "$LEASE" != 0 ]; then
 	[ "$va" = 0 ] && [ "$vb" = 0 ] && [ -n "$ca" ] && [ "$ca" = "$cb" ] && [ -n "$rc" ] && [ "$nra" -ge 1 ] && [ "$nrb" -ge 1 ]; check "lease: both CLs carry A's cluster id, and its raw form names a row on each image" $? "A ${ca:-unread}, B ${cb:-unread}, raw ${rc:-unread}, rows A $nra B $nrb (reader exit $va and $vb)"
 	[ "$(num "$(val A log-registered)" 0)" = 1 ] && [ "$(num "$(val B log-registered)" 0)" = 1 ] && [ "$(num "$(val A log-nmasters)" 0)" = 2 ] && [ "$(num "$(val B log-nmasters)" 0)" = 2 ]; check "lease: each side registers the other's CL at clindex 1 and counts two masters" $? "A registered $(val A log-registered), pfs_nmasters $(val A log-nmasters); B registered $(val B log-registered), pfs_nmasters $(val B log-nmasters)"
 	[ "$(num "$(val A lease-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B lease-mount-rc)" 1)" = 0 ] && [ "$(val A lease-mount-ro)" = 1 ] && [ "$(val B lease-mount-ro)" = 1 ] && [ "$(val A lease-sync-snapshot)" = 0 ] && [ "$(val B lease-sync-snapshot)" = 0 ] && [ -n "$LL" ]; check "lease: both CLs mounted read-only with no snapshot pass, the members ordered by raw pfs_fsid" $? "mount rc A $(val A lease-mount-rc), B $(val B lease-mount-rc); read-only A $(val A lease-mount-ro), B $(val B lease-mount-ro); sync_snapshot A $(val A lease-sync-snapshot), B $(val B lease-sync-snapshot); fsid A $(val A lease-fsid), B $(val B lease-fsid); $(val H lease-low)"
-	# el <side> <tag> <rc> <pattern>: one election, its status, one line,
+	# el <side> <tag> <rc> <pattern>: one election, its status (a case
+	# pattern), one line,
 	# the line's cluster id the utility's, its text the pattern
 	el() {
-		[ -n "$1" ] && [ "$(val $1 $2-rc)" = "$3" ] && [ "$(val $1 $2-lines)" = 1 ] && [ "$(val $1 $2-clid)" = "$ca" ] &&
+		[ -n "$1" ] && case "$(val $1 $2-rc)" in $3) true;; *) false;; esac && [ "$(val $1 $2-lines)" = 1 ] && [ "$(val $1 $2-clid)" = "$ca" ] &&
 		    case "$(val $1 $2-line)" in $4) true;; *) false;; esac
 	}
 	lr() { echo "${1:-?} rc $(val "$1" $2-rc), $(val "$1" $2-lines) line(s), cluster $(val "$1" $2-clid): $(val "$1" $2-line)"; }
@@ -2419,15 +2450,15 @@ if [ "$LEASE" != 0 ]; then
 	rr() { echo "${1:-?}: $(lrows "$1" | sed 's/.* term \([0-9]*\) data_term \([0-9]*\) held \([0-9]*\) cut \(0x[0-9a-f]*\) .*/term \1 data_term \2 held \3 cut \4/' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"; }
 	case $LEASE in
 	elect)
-		el "$LH" h1 1 "another member leads, error 11, term 0, members 2, records 2, votes 0, peer CL, record term 0 data_term 0 held 0"; check "elect: H, first, gathers L's record and answers that another member leads, the tie going to the lower pfs_fsid" $? "$(lr "$LH" h1)"
+		el "$LH" h1 1 "another member leads, error 30, term 0, members 2, records 2, votes 0, peer CL, record term 0 data_term 0 held 0"; check "elect: H, first, gathers L's record and answers that another member leads, the tie going to the lower pfs_fsid" $? "$(lr "$LH" h1)"
 		el "$LL" l1 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1"; check "elect: L elects itself at term 1 with H's grant" $? "$(lr "$LL" l1)"
-		el "$LH" h2 1 "another member leads, error 11, term 0, members 2, records 2, votes 0, peer CL, record term 1 data_term 0 held 0"; check "elect: H again answers that L, now held, leads, its record at L's term" $? "$(lr "$LH" h2)"
+		el "$LH" h2 1 "another member leads, error 30, term 0, members 2, records 2, votes 0, peer CL, record term 1 data_term 0 held 0"; check "elect: H again answers that L, now held, leads, its record at L's term" $? "$(lr "$LH" h2)"
 		el "$LL" l2 0 "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1"; check "elect: L's second election takes term 2" $? "$(lr "$LL" l2)"
 		rec "$LL" 2 2 1 && rec "$LH" 2 0 0; check "elect: the media carry L at term 2 held and H at term 2 not held, every row cut 0" $? "L $(rr "$LL") H $(rr "$LH")";;
 	down)
 		[ "$(num "$(val B lease-detached)" 0)" -ge 1 ]; check "down: B's element of A detached once the relay hung the pair up" $? "detach lines after the hang-up $(val B lease-detached)"
 		for t in d1 d2 d3; do
-			el B $t 1 "fewer than a majority's records, error 11, term 0, members 2, records 1, votes 0, peer *, record term 0 data_term 0 held 0"; check "down: $t is refused by rule 1 with no term moved" $? "$(lr B $t)"
+			el B $t 1 "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer *, record term 0 data_term 0 held 0"; check "down: $t is refused by rule 1 with no term moved" $? "$(lr B $t)"
 		done
 		rec B 0 0 0 && rec A 0 0 0; check "down: both media keep the record at term 0, not held, cut 0" $? "$(rr B) $(rr A)";;
 	gap)
@@ -2440,8 +2471,28 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LL" gone-remount-rc)" = 0 ]; check "gone: L's CL mounts again, so the election let hammer2_mntlk go" $? "${LL:-?} remount $(val "$LL" gone-remount-rc)"
 		el "$LL" gone2 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1"; check "gone: L elects at term 1 on the remounted CL, the first election's flag cleared" $? "$(lr "$LL" gone2)"
 		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "gone: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
+	mount|restart)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1"; check "$LEASE: L's remount to read-write elects it at term 1" $? "$(lr "$LL" lm)"
+		[ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lm-detached)" = 1 ]; check "$LEASE: L's CL is read-write after the grant, its element of H detached by it" $? "${LL:-?} mode $(val "$LL" lm-mode), detached $(val "$LL" lm-detached)"
+		[ "$(val "$LL" lw-rc)" = 0 ]; check "$LEASE: L writes and fsyncs a file as the holder, its quorum its own element" $? "${LL:-?} rc $(val "$LL" lw-rc)"
+		if [ "$LEASE" = mount ]; then
+			el "$LH" hm '[1-9]*' "another member leads, error 30, term 0, members 2, records 2, votes 0, peer CL, record term 1 data_term 0 held 0" && [ "$(val "$LH" hm-mode)" = ro ]; check "mount: H's remount to read-write is refused EROFS, L holding the term, and H stays read-only" $? "$(lr "$LH" hm); mode $(val "$LH" hm-mode)"
+			rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "mount: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")"
+		else
+			[ "$(val "$LL" lu-rc)" = 0 ]; check "restart: L's CL unmounts" $? "${LL:-?} rc $(val "$LL" lu-rc)"
+			el "$LH" hr '[1-9]*' "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer CL, record term 1 data_term 0 held 0" && [ "$(val "$LH" hr-mode)" = ro ]; check "restart: H's remount to read-write is refused ENOTCONN by rule 1, L, unmounted, answering no lease request" $? "$(lr "$LH" hr); mode $(val "$LH" hr-mode)"
+			el "$LL" lr 0 "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" && [ "$(val "$LL" lr-mode)" = rw ]; check "restart: L's fresh read-write mount is a new term, elected at 2" $? "$(lr "$LL" lr); mode $(val "$LL" lr-mode)"
+			rec "$LL" 2 2 1 && rec "$LH" 2 0 0; check "restart: the media carry L at term 2 held and H at term 2 not held" $? "L $(rr "$LL") H $(rr "$LH")"
+		fi;;
+	nolink)
+		[ "$(num "$(val B lease-detached)" 0)" -ge 1 ]; check "nolink: B's element of A detached once the relay hung the pair up" $? "detach lines after the hang-up $(val B lease-detached)"
+		el B bn '[1-9]*' "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer *, record term 0 data_term 0 held 0" && [ "$(val B bn-mode)" = ro ] && [ "$(val B bn-detached)" = 0 ]; check "nolink: B's remount to read-write is refused ENOTCONN by rule 1, and B stays read-only" $? "$(lr B bn); mode $(val B bn-mode)"
+		rec B 0 0 0 && rec A 0 0 0; check "nolink: both media keep the record at term 0, not held, cut 0" $? "$(rr B) $(rr A)";;
 	esac
-	[ "$(num "$(val A lease-refused)" 1)" = 0 ] && [ "$(num "$(val B lease-refused)" 1)" = 0 ] && [ "$(num "$(val A lease-bound)" 1)" = 0 ] && [ "$(num "$(val B lease-bound)" 1)" = 0 ]; check "lease: neither server refused a lease command and the bound refused no term" $? "refusals A $(val A lease-refused), B $(val B lease-refused); bound lines A $(val A lease-bound), B $(val B lease-bound)"
+	# restart: L, unmounted, refuses H's gather once
+	nrf=0; [ "$LEASE" = restart ] && nrf=1
+	rfl=$(num "$(val "${LL:-A}" lease-refused)" 9); rfh=$(num "$(val "${LH:-B}" lease-refused)" 9)
+	[ "$rfl" = $nrf ] && [ "$rfh" = 0 ] && [ "$(num "$(val A lease-bound)" 1)" = 0 ] && [ "$(num "$(val B lease-bound)" 1)" = 0 ]; check "lease: the servers refused only what the cell predicts ($nrf by L) and the bound refused no term" $? "refusals L $rfl, H $rfh; bound lines A $(val A lease-bound), B $(val B lease-bound)"
 	[ "$fa" = 0 ] && [ "$fb" = 0 ]; check "lease: both volumes are clean by fsck_hammer2" $? "A rc $fa, B rc $fb"
 fi
 if [ "$LEASE" = 0 ]; then
