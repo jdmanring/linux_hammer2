@@ -3184,11 +3184,22 @@ hammer2_lease_elect_again(const struct uuid *clid, unsigned int ticket)
  * (data_term T, held) and commit it by the grant's route.  The link is
  * asked with hammer2_mntlk released and the PFS found again by the
  * election's ticket after each ask, ENOENT once it is unmounted; one
- * election per PFS at a time, EBUSY otherwise.  Returns 0 when
- * this member was elected, EAGAIN when it was not, else an errno.
+ * election per PFS at a time, EBUSY otherwise.  Returns 0 when this
+ * member was elected; EROFS when another member leads or a member that
+ * answered refused the term; ENOTCONN when no majority answered; else an
+ * errno (doc/LEASE_PROTOCOL_DESIGN.md, section 9).
+ *
+ * With HAMMER2_LEASE_ELECT_MOUNT a read-write mount or remount asks
+ * (section 4, M3).  Elected, the PFS becomes its holder in the same hold
+ * of hammer2_mntlk as the committed grant: every remote slot detached,
+ * since the holder's frontend reaches its own element alone, the term
+ * kept in pmp->lease_holder, which hammer2_cluster_check() reads as a
+ * quorum of one, and pmp->rdonly cleared.  A registration takes the same
+ * lock and refuses a PFS mounted read-write, so one either precedes the
+ * grant and is detached by it or meets the read-write mount.
  */
 int
-hammer2_lease_elect(const struct uuid *clid)
+hammer2_lease_elect(const struct uuid *clid, int flags)
 {
 	hammer2_volconf_t mine, theirs;
 	static unsigned int hammer2_lease_tickets;
@@ -3224,6 +3235,12 @@ hammer2_lease_elect(const struct uuid *clid)
 	members = 1 + hammer2_lease_members_locked(hmp, clid);
 	hammer2_voldata_unlock(hmp);
 	hammer2_lease_record(pmp, &mine);
+	if ((flags & HAMMER2_LEASE_ELECT_MOUNT) && members < 2) {
+		/* the last row went after the mount found one: retry it */
+		error = EROFS;
+		why = "no other member";
+		goto out;
+	}
 	rm = hmp->remote;
 	if (rm && members > 1 &&
 	    hammer2_remote_span_master(hmp, clid, peer, sizeof(peer),
@@ -3255,13 +3272,13 @@ hammer2_lease_elect(const struct uuid *clid)
 		hammer2_lease_promise(pmp, theirs.lease_term);
 	hammer2_lease_record(pmp, &mine);
 	if (nrec * 2 <= members) {
-		error = EAGAIN;
+		error = ENOTCONN;
 		why = "fewer than a majority's records";
 		goto out;
 	}
 	if (nrec == 2 && hammer2_lease_cmp(&theirs, &peerfsid, &mine,
 	    &myfsid) > 0) {
-		error = EAGAIN;
+		error = EROFS;
 		why = "another member leads";
 		goto out;
 	}
@@ -3299,15 +3316,30 @@ hammer2_lease_elect(const struct uuid *clid)
 		error = ENOENT;
 		why = "the PFS has no local device";
 	} else if (votes * 2 <= members) {
-		error = EAGAIN;
+		/* a member that answered refused; one that did not, unreachable */
+		error = nrec == 3 ? EROFS : ENOTCONN;
 		why = "no majority granted the term";
 	} else {
 		hammer2_voldata_lock(hmp);
 		hammer2_lease_set_held_locked(hmp, clid, (uint32_t)want);
 		hammer2_voldata_unlock(hmp);
+		/*
+		 * A mount's holder state goes in before the commit, whose PFS
+		 * sync would otherwise count a detached master as unreachable
+		 * (the quorum in hammer2_cluster_check()), and comes out if the
+		 * commit fails; pmp->rdonly is cleared only once it succeeded.
+		 */
+		if (flags & HAMMER2_LEASE_ELECT_MOUNT) {
+			hammer2_remote_detach_why(pmp, "lease holder");
+			WRITE_ONCE(pmp->lease_holder, (uint32_t)want);
+		}
 		error = hammer2_lease_commit(pmp);
-		if (error)
+		if (error) {
 			why = "the held record was not committed";
+			WRITE_ONCE(pmp->lease_holder, 0);
+		} else if (flags & HAMMER2_LEASE_ELECT_MOUNT) {
+			pmp->rdonly = 0;
+		}
 	}
 out:
 	hammer2_lease_record(pmp, &mine);
@@ -3635,8 +3667,9 @@ hammer2_remote_detach(hammer2_pfs_t *pmp, int j, const char *why)
 		hammer2_chain_drop(rchain);
 }
 
+/* Under hammer2_mntlk: every remote slot of the PFS, for that reason. */
 void
-hammer2_remote_detach_pmp(hammer2_pfs_t *pmp)
+hammer2_remote_detach_why(hammer2_pfs_t *pmp, const char *why)
 {
 	int j;
 
@@ -3644,7 +3677,32 @@ hammer2_remote_detach_pmp(hammer2_pfs_t *pmp)
 		return;
 	for (j = 0; j < HAMMER2_MAXCLUSTER; ++j)
 		if (hammer2_dev_is_conn(pmp->pfs_hmps[j]))
-			hammer2_remote_detach(pmp, j, "unmount");
+			hammer2_remote_detach(pmp, j, why);
+}
+
+void
+hammer2_remote_detach_pmp(hammer2_pfs_t *pmp)
+{
+	hammer2_remote_detach_why(pmp, "unmount");
+}
+
+/*
+ * Linux: under hammer2_mntlk, whether a PFS is a lease member: its
+ * cluster has an enabled MASTER row on its first local device, the
+ * election's own count of the other members (section 4, M3).
+ */
+int
+hammer2_lease_member(hammer2_pfs_t *pmp)
+{
+	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
+	int n;
+
+	if (hmp == NULL || pmp->iroot == NULL)
+		return (0);
+	hammer2_voldata_lock(hmp);
+	n = hammer2_lease_members_locked(hmp, &pmp->pfs_clid);
+	hammer2_voldata_unlock(hmp);
+	return (n > 0);
 }
 
 int

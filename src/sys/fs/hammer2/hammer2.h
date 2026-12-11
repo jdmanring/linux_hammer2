@@ -1325,6 +1325,7 @@ struct hammer2_pfs {
 	uint64_t		fsync_done;	/* Linux: tickets the last commit covered */
 	errseq_t		fsync_err;	/* Linux: write errors as ->fsync reads them */
 	unsigned int		lease_electing;	/* Linux: the running election's ticket, under hammer2_mntlk */
+	uint32_t		lease_holder;	/* Linux: the term this mount was granted, 0 if none; written under hammer2_mntlk */
 	/* note: inumhash not applicable to spmp */
 	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
 };
@@ -1799,6 +1800,7 @@ void hammer2_remote_uninit(hammer2_dev_t *);
 int hammer2_remote_rcvmsg(kdmsg_msg_t *);
 void hammer2_remote_span(hammer2_dev_t *);
 void hammer2_remote_detach_pmp(hammer2_pfs_t *);
+void hammer2_remote_detach_why(hammer2_pfs_t *, const char *);
 int hammer2_remote_xop(hammer2_xop_head_t *, int);
 int hammer2_remote_fetch(hammer2_dev_t *, hammer2_off_t, int, char **);
 int hammer2_remote_snapshot_take(hammer2_pfs_t *, int, const char *,
@@ -1817,7 +1819,9 @@ int hammer2_lease_record_level(hammer2_dev_t *, const struct uuid *,
 	    uint64_t);
 int hammer2_lease_grant(hammer2_pfs_t *, uint32_t);
 void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
-int hammer2_lease_elect(const struct uuid *);
+#define HAMMER2_LEASE_ELECT_MOUNT	0x0001	/* Linux: a read-write mount asks */
+int hammer2_lease_elect(const struct uuid *, int);
+int hammer2_lease_member(hammer2_pfs_t *);
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,
 	    const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
 #if defined(HAMMER2_LOCKDEBUG)

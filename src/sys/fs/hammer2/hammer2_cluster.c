@@ -162,6 +162,7 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 	int nquorum;
 	int umasters;
 	int xmasters;	/* XXX Linux: unreachable masters, see pass 2 */
+	int nbase;	/* XXX Linux: masters counted, see the quorum */
 	int error;
 	int i;
 
@@ -177,7 +178,15 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 	 * carries; a single-master PFS has one, and a quorum of one is the
 	 * case this port has always run.
 	 */
-	nquorum = pmp ? (int)pmp->pfs_nmasters / 2 + 1 : 0;
+	/*
+	 * XXX Linux: a lease holder's frontend reaches its own element alone,
+	 * the remote slots detached at its grant, and the term is the
+	 * majority's say (doc/LEASE_PROTOCOL_DESIGN.md, sections 4 and 9), so
+	 * its masters count as one, here and in the unreachable test below.
+	 */
+	nbase = pmp ? (READ_ONCE(pmp->lease_holder) ? 1 :
+	    (int)pmp->pfs_nmasters) : 0;
+	nquorum = pmp ? nbase / 2 + 1 : 0;
 	nflags = 0;
 	ttlmasters = 0;
 	ttlslaves = 0;
@@ -374,7 +383,7 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 		 * or cut off above, is unreachable rather than disagreeing,
 		 * and the read says so rather than "no such entry".
 		 */
-		if (xmasters > 0 || (int)pmp->pfs_nmasters > ttlmasters)
+		if (xmasters > 0 || nbase > ttlmasters)
 			return (HAMMER2_ERROR_ENOTCONN);
 		/*
 		 * XXX Linux: a key some masters hold and the rest do not,
