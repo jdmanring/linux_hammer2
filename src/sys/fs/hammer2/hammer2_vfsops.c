@@ -432,7 +432,7 @@ hammer2_lease_elect_set(const char *val, const struct kernel_param *kp)
 	hammer2_lk_unlock(&hammer2_mntlk);
 	if (pmp == NULL)
 		return (-ENOENT);
-	return (-hammer2_lease_elect(&clid));
+	return (-hammer2_lease_elect(&clid, 0));
 }
 
 static const struct kernel_param_ops hammer2_lease_elect_ops = {
@@ -1746,7 +1746,7 @@ hammer2_get_tree(struct fs_context *fc)
 	hammer2_xop_head_t *xop;
 	char *devstr, *label;
 	int rdonly = (fc->sb_flags & SB_RDONLY) != 0;
-	int i, error, devvp_found;
+	int i, error, devvp_found, lease = 0;
 
 	/*
 	 * XXX Linux: FreeBSD reads the device out of the "from" mount
@@ -2377,7 +2377,14 @@ next_hmp:
 	 * (doc/CLUSTER_PROTOCOL_DESIGN.md, the client side); the registration
 	 * holds hammer2_mntlk, which this mount holds too.
 	 */
-	if (!rdonly && hammer2_remote_has_slot(pmp) && !HAMMER2_CTL_NOROGATE) {
+	/*
+	 * Linux: a lease member's read-write mount asks for the term below,
+	 * read-only until a grant, which detaches every remote slot
+	 * (doc/LEASE_PROTOCOL_DESIGN.md, section 4, M3).
+	 */
+	lease = !rdonly && hammer2_lease_member(pmp);
+	if (!rdonly && !lease && hammer2_remote_has_slot(pmp) &&
+	    !HAMMER2_CTL_NOROGATE) {
 		hammer2_lk_unlock(&hammer2_mntlk);
 		hstrfree(devstr);
 		hprintf("read-write mount refused: a remote element is registered\n");
@@ -2401,7 +2408,7 @@ next_hmp:
 	}
 
 	/* Update readonly hmp if !rdonly. */
-	pmp->rdonly = rdonly;
+	pmp->rdonly = rdonly || lease;	/* Linux: lease, until the grant */
 
 	/*
 	 * Seed the PFS's inode and transaction ids from its root inode,
@@ -2462,10 +2469,27 @@ next_hmp:
 		return (-ENOMEM);
 	}
 
-	fc->root = dget(sb->s_root);
-	sb->s_flags |= SB_ACTIVE;
 	hammer2_lk_unlock(&hammer2_mntlk);
 	hstrfree(devstr);
+
+	/*
+	 * Linux: the lease's read-write mount asks for the term before the
+	 * superblock is visible; refused, it unmounts having written
+	 * nothing through it (section 9: EROFS, or ENOTCONN when no
+	 * majority answered).
+	 */
+	if (lease) {
+		error = hammer2_lease_elect(&pmp->pfs_clid,
+		    HAMMER2_LEASE_ELECT_MOUNT);
+		if (error) {
+			hprintf("read-write mount refused: lease %d\n", error);
+			deactivate_locked_super(sb);
+			return (-error);
+		}
+	}
+
+	fc->root = dget(sb->s_root);
+	sb->s_flags |= SB_ACTIVE;
 
 	return 0;
 }
@@ -3371,7 +3395,7 @@ hammer2_reconfigure(struct fs_context *fc)
 	struct super_block *sb = fc->root->d_sb;
 	hammer2_pfs_t *pmp = MPTOPMP(sb);
 	hammer2_dev_t *hmp;
-	int rdonly, error;
+	int rdonly, error, lease;
 
 	if (!(fc->sb_flags_mask & SB_RDONLY))
 		return (0);
@@ -3398,7 +3422,11 @@ hammer2_reconfigure(struct fs_context *fc)
 		if (error)
 			return (error);
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
+		hammer2_lk_ex(&hammer2_mntlk);
 		pmp->rdonly = 1;
+		/* Linux: the holder's quorum of one ends after its last sync */
+		WRITE_ONCE(pmp->lease_holder, 0);
+		hammer2_lk_unlock(&hammer2_mntlk);
 		return (0);
 	}
 
@@ -3415,7 +3443,8 @@ hammer2_reconfigure(struct fs_context *fc)
 	 * pass its test while a registration installs a slot.
 	 */
 	hammer2_lk_ex(&hammer2_mntlk);
-	if (hammer2_remote_has_slot(pmp) && !HAMMER2_CTL_NOROGATE) {
+	lease = hammer2_lease_member(pmp);
+	if (!lease && hammer2_remote_has_slot(pmp) && !HAMMER2_CTL_NOROGATE) {
 		hammer2_lk_unlock(&hammer2_mntlk);
 		hprintf("read-write remount refused: a remote element is registered\n");
 		return (-EROFS);
@@ -3428,10 +3457,21 @@ hammer2_reconfigure(struct fs_context *fc)
 			return (-error);	/* Linux: the VFS half */
 		}
 	}
-	pmp->rdonly = 0;
+	if (!lease) {
+		pmp->rdonly = 0;
+		hammer2_lk_unlock(&hammer2_mntlk);
+		return (0);
+	}
 	hammer2_lk_unlock(&hammer2_mntlk);
 
-	return (0);
+	/*
+	 * Linux: a lease member asks for the term (section 4, M3); the
+	 * election clears pmp->rdonly in its grant's hold of the lock.
+	 */
+	error = hammer2_lease_elect(&pmp->pfs_clid, HAMMER2_LEASE_ELECT_MOUNT);
+	if (error)
+		hprintf("read-write remount refused: lease %d\n", error);
+	return (-error);
 }
 
 static const struct fs_context_operations hammer2_context_ops = {
@@ -3488,6 +3528,7 @@ hammer2_unmount_helper(struct super_block *sb, hammer2_pfs_t *pmp,
 		KKASSERT(MPTOPMP(sb) == pmp);
 		hammer2_unregister_sb(pmp);	/* Linux: before mp is cleared */
 		cancel_delayed_work_sync(&pmp->sync_work);	/* Linux */
+		WRITE_ONCE(pmp->lease_holder, 0);	/* Linux: after the syncs */
 		pmp->mp = NULL;
 		sb->s_fs_info = NULL;
 		hammer2_bdiuse_unlink(pmp);	/* Linux */
