@@ -32983,3 +32983,181 @@ ioctl and the `K + 1` liveness control are the election's increment,
 with the two-guest harness `cluster-wire.sh H2_LEASE`. The A1 control
 here reads a plaintext link refused with the knob off; the knob itself is
 debug-only, so a production build has no route that admits plaintext.
+
+## The election on two masters, 2026-12-10
+
+3.2.4's third increment builds the election of section 3 of
+`doc/LEASE_PROTOCOL_DESIGN.md` for a cluster of two masters
+(`c1a9b325`): `hammer2_lease_elect()` in `hammer2_remote.c`, the port's
+own file. Under `hammer2_mntlk` it finds the mounted PFS by cluster id,
+refuses `EBUSY` while another election of that PFS runs, counts the
+members as itself and the cluster's enabled MASTER rows on its first
+local device, and takes a reference on that device's link when the link
+is open and carries a MASTER span of the cluster. It then alternates,
+asking with the lock released and deciding under it: LEASEREC gathers
+the peer's record, and rule 3 raises this member toward it; with fewer
+than a majority's records it asks for nothing (rule 1, `EAGAIN`); if the
+peer leads by the compare (`data_term`, `held`, `cut`, then the lower raw
+`pfs_fsid`, the peer's as its span announced it) it stops with `EAGAIN`;
+otherwise it takes one past the higher term (`ERANGE` above
+`0xFFFFFFFF`, rule 2 at the asker), grants that to itself through the
+grant 1.0.136 built, asks the peer by LEASETERM, applies rule 3 to the
+reply, and with a majority's grants writes `(data_term T, held)` into the
+rows and commits them by the grant's own route, `hammer2_lease_commit()`,
+now shared with the grant. One line reports each election. The trigger
+is the debug build's `lease_elect` parameter, the PFS's label, in
+`hammer2_vfsops.c`. No `XXX` mark moves.
+
+Code review round 1 found both "went away" arms of the first version
+returning to user space with `hammer2_mntlk` held, and the PFS, which
+stays listed while its device is mounted, keeping its election flag, so
+every later election of it answered `EBUSY`
+(`review-code-round1-dispositions.md`). `05b58d9f` adds
+`lease_elect_hold_ms`, a debug hold after the gather, as the control's
+instrument; `210403b3` makes the flag the election's own nonzero ticket,
+finds the PFS again by cluster id and ticket after each relock whether
+mounted or not, clears the flag of one no longer mounted and releases the
+lock before the `ENOENT` return. Checkpatch 1,813 to 1,824, no category
+new.
+
+The design was read before code (`p8-notes/lease5/design-reading.md`) and
+reviewed once (slot:opus, FIX-FIRST): D1, D2, D4, G1 and G4 were refused
+at their lines; D3, D5, D6, G2, G3, G5, G7 and the nits applied, among
+them one vote per link and `gap` completing in one round
+(`review-design-round1-dispositions.md`). The handover ioctl is row 8's:
+as the note writes it, it needs the frontend's shutdown (row 8), one
+acknowledgment round and its cut (row 7) and a holder that admits writes
+(row 5), and an ioctl number is an interface that outlives its first
+shape, so it is added with the first of its callers (design Q3). Until
+row 5 nothing writes under `held`, and `held` is cleared only by
+section 7's demotion pass, which is not built.
+
+### Readings
+
+`c58cb8dc` adds `cluster-wire.sh`'s `H2_LEASE=elect|down|gap|gone`, under
+`H2_WIRE_TLS=1` since the lease commands are served only on a link whose
+key binds the cluster (A1): B's CL a MASTER of A's cluster id, both
+mounted read-only before the dial, a row each way, `sync_snapshot=0` on
+both so no verified pass writes a cut into the rows the compare reads.
+The compare's last key is the raw `pfs_fsid`, so the harness reads each
+side's from the utility, converts it to the bytes the kernel compares
+(the first three fields byte-reversed, checked each run by the cluster id
+the rows on each image hold), and calls the lower L and the higher H.
+Expected readings were written before the first run
+(`p8-notes/lease5/expected.md`) and amended twice before a run, each time
+with the reason. Trial 1 mounted the CLs after the dial, so each side's
+registration read an unmounted root and nothing registered
+(`trial1-readings.md`); trial 2 mounted them read-write first, and the
+stage-2 gate refused to register a remote element beside a PFS mounted
+read-write (`remote CL monitored: its PFS is mounted read-write`). From
+trial 3 both are mounted read-only, the device staying read-write by its
+`ROOT`, and each side registers the other with `pfs_nmasters 2`.
+
+The batch (`lease5/final.sh 7520b97d`, log `final.log`, outputs
+`final-<arm>-7520b97d.out`; expectations in its header, written before
+the run), both guests on each kernel:
+
+| arm | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `H2_LEASE=elect` | exit 0, 35 checks | exit 0, 35 |
+| `H2_LEASE=down` | exit 0, 35 | exit 0, 35 |
+| `H2_LEASE=gap` | exit 0, 33 | exit 0, 33 |
+| `H2_LEASE=gone` | exit 0, 35 | exit 0, 35 |
+| tie-break reversed | exit 1, 5 failed (H 1, L 1, H 2, L 2, media) | not run |
+| majority test removed | exit 1, 4 failed (d1 to d3 each move a term, B's media at 3) | not run |
+| rule 3 on replies removed | exit 1, 3 failed (L's own grant refused `ERANGE` at 65,538, the media, the check that the bound refused no term) | not run |
+| the election before its fix | exit 1, ended on `WARNING: lock held when returning to user space` in guest A's log | not run |
+| `cluster-dmsg.sh` lease mode | exit 0, 25 | exit 0, 25 |
+| `cluster-dmsg.sh` | exit 0, 88 | exit 0, 88 |
+| `cluster-wire.sh` pass | exit 0, 45 | exit 0, 45 |
+| `cluster-wire.sh` TLS | exit 0, 41 | exit 0, 41 |
+| `cluster-sync.sh` | exit 0, 65 | exit 0, 65 |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, exit 0 | exit 0, exit 0 |
+
+No kernel warning, lockdep, KASAN or UBSAN report in any run but the
+one control whose reading it is, and no core file.
+
+In `elect` the member with the higher raw `pfs_fsid` answers first that
+the other leads; the other takes term 1 with its grant, is answered
+again that it leads, now held, and takes term 2; the images carry L at
+term 2 held and H at term 2 not held, every row's cut 0. In `down` the
+relay hangs the pair up, B's element of A detaches, and three elections
+on B are refused by rule 1 with one record, both images at term 0. In
+`gap` two grants of at most K raise H to 65,537 and L, at 0, is elected
+at 65,538 in one round, rule 3 having raised it by K on the gather's
+reply. In `gone` L's election is held after its gather, its CL unmounted
+in the hold, and the election ends `ENOENT` (`the PFS went away`); the CL
+mounts again within the bound and L is elected at term 1, the images
+carrying L at 1 held and H at 1 not held. The `cluster-wire.sh` TLS run
+reads 41 checks, the slave-mode checks among them, which the lease mode
+skips and this run shows still run; the last count recorded for that mode
+was 37, at P7, before the checks added since.
+
+Four kept headers carry `7520b97d-dirty` (the majority-test and rule-3
+controls and `cluster-wire.sh`'s pass and TLS runs, all on the debug
+kernel), and the three runs between them (the fix's control, the lease
+mode, `cluster-dmsg.sh`) print no source and ran in the same window: an
+edit to `doc/SECURITY_MODEL.md` was left in the batch's worktree while
+they ran. No harness reads that file, and the batch checked `src/`,
+`test/` and `script/` clean at its start; the edit was moved out to
+`lease5/security-model-election.diff` and goes in with this entry. Every
+header after them reads `7520b97d`.
+
+The controls are `210403b3`'s source with one change each
+(`lease3/mutate.py`): the tie-break reversed, the majority test removed,
+rule 3 on the election's replies removed; and `05b58d9f`, the hold
+without the fix, for `gone`. Each is handed to both sides, built by
+`lease5/ko5.sh` for `h2debug-7.3tls` with `HAMMER2_LOCKDEBUG`
+(`ko5/ko5-210403b3.log`: `f5fcfd0698c9fe97`, `77150b3ab4145fad`,
+`e3ce968b2efe3352`, `074bb4eca5536578`).
+
+The majority-test control read differently from its expectation once
+registration worked: each try's own grant answered `EIO` with its term on
+B's media. A probe of kprobe events on B (`probe-eio.sh`,
+`probe-eio-reading.md`) read `hammer2_inode_chain_flush()` returning
+`HAMMER2_ERROR_ENOTCONN` in each grant's sync, the cluster's quorum being
+unreachable with A's element detached, and none in the `gap` reference;
+the sync records it in the PFS's error sequence and the grant's commit
+reads that sequence. The control still fails the rule-1 checks it
+exists for. Trial 3's `gone` control read the predicted kernel lines and
+ended could-not-read on the stream its hung teardown cut short; the
+harness now reads a teardown that hung after a kernel report as exit 1,
+and trial 4 read that.
+
+Host side at `210403b3`: W=1 0 lines with and without invariants on the
+four trees (`HAMMER2_LOCKDEBUG`), analyzer 16 and smatch 59 with 0 rows
+differing from `0cbd1de5`, compile database 24
+(`lease5/host-instruments-210403b3.log`).
+
+### Review
+
+Code review round 1 (slot:opus) of `c1a9b325` returned FIX-FIRST; B1,
+the lock kept on both went-away arms, held and was fixed by `210403b3`;
+B2, B3, S1 and S4 were refused at their lines, and S2, S3 and S6 became
+note sentences (`lease5/review-code-round1-dispositions.md`). Round 2
+(role:reviewer) of `cef6ae81..7520b97d` returned SIGN-OFF; its citations
+hold at their lines, two statements are wrong (`gap` completes in one
+round; its first finding contradicts itself), and it answered the
+harness question in a sentence a cell. That question, whether each check
+can pass on wrong code and whether a check can read another run's line,
+was answered by the author at the lines and is the author's, not an
+audit (`review-code-round2-dispositions.md`). No third round: round 2
+changed nothing.
+
+### Left open
+
+The handover ioctl (row 8), the mount's wait for a holder (row 5), the
+acknowledgment round (row 7) and the demotion pass that clears `held`
+(section 7). The election is two masters' only: one link, one vote, a
+member count from the first local device's rows; stage 4's three masters
+need a vote per `pfs_fsid` and the duplicate-registration reading the
+plan puts first there, and two elements of one cluster on one host count
+as two members by rows and vote once. A control that grants on one
+member's persist and shows two holders needs a second candidate racing
+the first, which two masters cannot show (the majority is both), so it
+is stage 4's. The grant's commit reads the PFS's error sequence, which
+also carries the cluster's quorum errors, so a grant whose own device
+committed can answer `EIO` while a master is detached: conservative, and
+with two masters reached only where rule 1 is removed; it should read its
+own device's commit, triggered by stage 4's cell with one master down or
+by row 5's holder `fsync`.
