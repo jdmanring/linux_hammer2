@@ -114,8 +114,13 @@ has been read back by DragonFly and the other way round
   puts the device in error the same way since 1.0.137, and one ahead of
   the volume header holds the header back, where upstream writes it.
 - **Writes through a cluster with a remote master**: refused; such a
-  PFS mounts read-only until P8's lease protocol is built; its design
-  note is written and ruled (`doc/LEASE_PROTOCOL_DESIGN.md`).
+  PFS mounts read-only. A member of P8's lease mounted read-write runs
+  the election since 1.0.141 and, elected, detaches every remote
+  element before it writes, so it writes alone as the term's holder;
+  a refused election fails the mount with `EROFS` or `ENOTCONN`. The
+  other members' read-write mount and their copy of the holder's
+  writes are the rest of the note's row 5
+  (`doc/LEASE_PROTOCOL_DESIGN.md`, section 16).
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.

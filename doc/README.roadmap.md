@@ -44,7 +44,8 @@ wire, each reply read on both 7.3 kernels beside `stat`, `sha256sum`
 and the `hammer2` utility, and stage 2b, complete since 1.0.59, puts two
 kernels on the wire, the second reading the first's PFS as a remote
 element of its own cluster and its synchronization pass copying from
-it. A PFS with a remote master is read-only until P8's lease, and the
+it. A PFS with a remote master is read-only unless P8's lease elects it
+at its read-write mount (1.0.141), and the
 link between hosts can run over kTLS with a pre-shared key, read on one guest
 (1.0.75) and between two (1.0.78), each key held to the cluster ids it
 is bound to, and the synchronization pass read over that link since 1.0.80.

@@ -2714,8 +2714,8 @@ open and carries a MASTER span of the cluster. With the lock released it
 gathers the peer's record by LEASEREC. With the lock again, and the PFS
 found again by the election's own ticket (`ENOENT`, with the flag
 cleared and the lock released, if it was unmounted meanwhile), it applies rule 3 to the reply,
-refuses with fewer than a majority's records (rule 1, `EAGAIN`), and
-stops with `EAGAIN` when the peer leads by the compare, whose last key is
+refuses with fewer than a majority's records (rule 1, `ENOTCONN`), and
+stops with `EROFS` when the peer leads by the compare, whose last key is
 the lower `pfs_fsid` as the peer's span announced it. Otherwise it takes
 one past the higher of the two terms, refused `ERANGE` above
 `0xFFFFFFFF` (rule 2 at the asker), grants that to itself through
@@ -2728,11 +2728,55 @@ past it, and so does a held write whose commit failed: it stays in
 memory and the next header written carries it, since a record never
 moves down. One line reports each election: the outcome and its errno, the
 term asked, the members, records and votes, the peer and the record
-after. The trigger is the debug build's `lease_elect` parameter, the
-PFS's label, until section 7's demotion and a mount that waits for a
-holder call it. `held` is cleared only by a demotion pass in a later
-term, which is not built, so a holder stays held across its own later
-elections.
+after. A grant refused by the member that answered is `EROFS`, one no
+member answered `ENOTCONN` (section 9). The triggers are a read-write
+mount (below) and the debug build's `lease_elect` parameter, the PFS's
+label. `held` is cleared only by a demotion pass in a later term, which
+is not built, so a holder stays held across its own later elections.
+
+The read-write mount (1.0.141, row 5's first increment; row 5's other
+two, the replica's mount with R1 and the local join, follow). A PFS is a
+lease member when its cluster has an enabled MASTER row on its first
+local device, the election's own count. Its read-write mount holds
+`pmp->rdonly` set, and once the root dentry exists and `hammer2_mntlk`
+is released, before the superblock is visible, runs the election with a
+mount flag; refused, it unmounts having written nothing through the
+superblock. Its remount to read-write makes the device read-write if it
+is not and runs the same election. From the member's own grant on,
+the term asked is kept in `pmp->lease_holder`, which
+`hammer2_cluster_check()` reads as a count of one master, for the quorum
+and for its test of a master counted and absent: each commit is a PFS
+sync whose flush is a collect, and a slot detached at an earlier
+unmount, with `pfs_nmasters` kept, would otherwise turn the member's own
+device's commit into `ENOTCONN` (the first trial's `restart` cell, its
+term on the media and the grant refused `EIO`). Elected, in the
+election's hold of the lock and before the held commit, every remote
+slot is detached, so the holder's frontend answers from its own element;
+after the commit `pmp->rdonly` is cleared. Any refusal clears
+`lease_holder`, and a refused remount keeps its slots and so its link to
+the holder. An unmount or a remount to read-only clears `lease_holder`
+after its last sync. A refused attempt leaves the term one higher, as a
+failed election does, and `mount(8)` makes two attempts. The mount answers `EROFS` when another member leads or the member
+that answered refused, `ENOTCONN` when no majority answered, and
+`EBUSY` while another election of the PFS runs (the debug parameter's).
+Its wait is the election's two asks, each bounded by
+`hammer2_remote_timeout_ms` (10 s by default), until section 8's bound
+replaces it.
+
+Departures and windows. Section 4's route 1 also asked the registration
+to refuse while the record says held, mounted or not. Under M3 a slot
+registered into an unmounted former holder's PFS is detached by its next
+read-write mount's election before that mount writes, and a registration
+starts no thread, so the test is not built. A read in flight when the
+grant detaches a slot may answer `ENOTCONN` for it (the slot found empty
+is fed that error); only reads can be in flight, the PFS being read-only
+until the transition. A holder remounted read-only keeps no slot and its
+quorum returns to the cluster's, so its reads answer `ENOTCONN` until
+increment 2's R1 reaches the new holder's element. A lease request is
+served only for a mounted PFS, so an unmounted former holder answers no
+gather, and while it stays unmounted no other member is elected (rule
+1): safe, and live only once it mounts again or section 8's bound
+exists.
 
 Read by `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` on two guests,
 B's CL a MASTER of A's cluster id, both mounted read-only before the
@@ -2750,3 +2794,12 @@ with `ENOENT`, the PFS mounts again, and the next election elects. Each
 has a module that fails it: the tie-break reversed, the majority test
 removed, rule 3 on the election's replies removed, and for `gone` the
 election before its fix, which returned holding `hammer2_mntlk`.
+`mount`: L's remount to read-write elected at term 1, H's element
+detached, a file written and fsynced as holder, H's remount refused
+`EROFS`. `nolink`: with the link hung up B's remount refused `ENOTCONN`.
+`restart`: L elected, unmounted, H refused `ENOTCONN` since an unmounted
+PFS answers no request, and L's fresh read-write mount elected at term
+2. Their controls: the mount's election removed (B mounts read-write
+with the link down), the detach removed, the holder's quorum of one
+removed (the grant's commit answers `EIO`), and the errnos left at
+`EAGAIN`.

@@ -433,6 +433,11 @@
 # hammer2.h, three continuation lines indented by spaces, five
 # `return (x);`, and one EBUSY and one ENOENT returned positive in
 # hammer2_remote.c. No category is new. See README.kernel-style.md.
+# 1,824 to 1,826: the read-write mount that asks for the term. In
+# hammer2.h three unnamed prototype arguments are new, in
+# hammer2_lease_member() and hammer2_remote_detach_why(), and one is gone:
+# hammer2_lease_elect()'s prototype, now with a flags argument, no longer
+# draws the warning. No category is new. See README.kernel-style.md.
 25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -458,7 +463,7 @@
 1 do not initialise statics to 0
 25 do not use assignment in if condition
 3 else is not generally useful after a break or return
-581 function definition argument 'X' should also have an identifier name
+583 function definition argument 'X' should also have an identifier name
 17 plain inline is preferred over __inline
 4 please, no space before tabs
 286 please, no spaces at the start of a line
