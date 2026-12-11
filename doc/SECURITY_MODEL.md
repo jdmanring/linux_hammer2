@@ -120,7 +120,10 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   plaintext, to a MASTER span of the cluster on that link with an
   enabled MASTER row for it; a debug build's `lease_plaintext`
   parameter admits plaintext for the test harness
-  (`doc/LEASE_PROTOCOL_DESIGN.md`, section 12 and "As built"). Each
+  (`doc/LEASE_PROTOCOL_DESIGN.md`, section 12 and "As built"). The
+  election (1.0.140) serves nothing new: it asks a peer with these two
+  commands, writes only its own member's rows, and is started only by a
+  debug build's `lease_elect` parameter. Each
   request holds the host's
   global mount lock (`hammer2_mntlk`) until it is answered, since a PFS
   carries no reference count that could hold it instead: up to
