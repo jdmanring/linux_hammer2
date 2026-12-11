@@ -717,7 +717,7 @@ since 1.0.65 the remount also calls `sync_filesystem()`
 candidate is refuted on its path, with its probe kept in
 `script/test-enospc.sh`. A slot can also be detached while the link stays up, when the
 peer's span goes, and the pass's reads of its source snapshot continue
-(`hammer2_remote.c:3843-3852`); the read-write gates open while it is
+(`hammer2_remote.c:3853-3862`); the read-write gates open while it is
 detached and the slot can be registered again later, which is why the
 condition reads the detach count and not two samples of the slot.
 Another element's sync thread reaches only chains of its own element,
@@ -757,7 +757,7 @@ snapshot is taken on the peer by the peer's server
 The refusal is built by name rather than by the server's list of the
 snapshots it holds: a PFS whose name carries the pass's suffix,
 `<pfs>.h2sync-src`, is refused any mount (`hammer2_remote_is_source()`,
-`hammer2_remote.c:3738`, tested at `hammer2_vfsops.c:2402` under
+`hammer2_remote.c:3748`, tested at `hammer2_vfsops.c:2402` under
 `hammer2_mntlk`). The name covers the local pass's own source, which 1a's
 resume and 1b's narrowing also take as immutable, and a crash's leftover,
 which the next pass deletes by that name; a list would cover only a
@@ -1526,7 +1526,7 @@ refuses today, so the feed type, the client's shape test and the version
 gate move together. The generation does not fit `dmsg_hm2_xop.reserved`
 (`dmsg.h:594`, size pinned at
 `hammer2_remote.c:153-154, 395-396`, the new-type gate at `:389-392`, PROTO2
-gates at `:323-324, 1694, 3768`, unknown-feed refusal at `:2327-2332`);
+gates at `:323-324, 1694, 3778`, unknown-feed refusal at `:2327-2332`);
 the request grows behind the version while `dmsg_hm2_feed` has room for
 the record (`dmsg.h:615, 627`). A remote source's generation travels on
 the snapshot reply's closing frame from the master's device, in the

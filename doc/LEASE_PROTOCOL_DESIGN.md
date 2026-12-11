@@ -2736,8 +2736,13 @@ is not built, so a holder stays held across its own later elections.
 
 The read-write mount (1.0.141, row 5's first increment; row 5's other
 two, the replica's mount with R1 and the local join, follow). A PFS is a
-lease member when its cluster has an enabled MASTER row on its first
-local device, the election's own count. Its read-write mount holds
+lease member when its element on its first local device is a MASTER and
+its cluster has an enabled MASTER row there, the election's own count. A
+SLAVE beside a remote master, stage 2's shape, is none and keeps the
+remote-element refusal, as the failure table has it; a SLAVE is never
+asked either, since an election asks only a MASTER span. Membership is
+read from the rows, so a row must name its peer's real type: one typed
+MASTER for a SLAVE peer makes the PFS on its volume a member. Its read-write mount holds
 `pmp->rdonly` set, and once the root dentry exists and `hammer2_mntlk`
 is released, before the superblock is visible, runs the election with a
 mount flag; refused, it unmounts having written nothing through the
@@ -2802,4 +2807,8 @@ PFS answers no request, and L's fresh read-write mount elected at term
 2. Their controls: the mount's election removed (B mounts read-write
 with the link down), the detach removed, the holder's quorum of one
 removed (the grant's commit answers `EIO`), and the errnos left at
-`EAGAIN`.
+`EAGAIN`. The default shape's two read-write refusal checks read
+the member test: before it tested the element's type, B's SLAVE `CL`
+ran the election for both and failed them, and A's teardown mount, under
+a row typing B a MASTER, ran one too; A's row is typed SLAVE outside
+`H2_LEASE` since.
