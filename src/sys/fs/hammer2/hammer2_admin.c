@@ -670,7 +670,9 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 * Linux: a lease replica's frontend reaches the holder's element
 	 * alone (doc/LEASE_PROTOCOL_DESIGN.md, section 4, R1).  Each local
 	 * slot of the PFS is left out and marked, and the check counts
-	 * neither it nor its absence.  The PFS sync's chain sync and flush
+	 * neither it nor its absence, whether or not the inode holds a chain
+	 * there: one first resolved through the holder holds none, and a slot
+	 * unmarked would count in progress.  The PFS sync's chain sync and flush
 	 * run every element: their commits (the pass's, the term's) are the
 	 * replica's own writes.  The thread names its own slot (notidx) or
 	 * runs on a snapshot PFS, and is never marked.
@@ -683,12 +685,12 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	hammer2_spin_sh(&ip1->cluster_spin);
 	for (i = 0; i < ip1->cluster.nchains &&
 	    i < xop->cluster.nchains; ++i) {	/* FIFOs exist to here */
-		if (i == notidx || ip1->cluster.array[i].chain == NULL)
-			continue;
 		if (replica && hammer2_pfs_bdev(ip1->pmp, i)) {	/* Linux: R1 */
 			xop->cluster.array[i].flags |= HAMMER2_CITEM_LEASESKIP;
 			continue;
 		}
+		if (i == notidx || ip1->cluster.array[i].chain == NULL)
+			continue;
 #if defined(HAMMER2_LOCKDEBUG)
 		/*
 		 * Linux: sync_slave_nofront.  The one write it lets through
