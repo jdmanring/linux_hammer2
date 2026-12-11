@@ -331,7 +331,7 @@
 # B's ROOT unmounted before the dial, so B's CL mounted read-only is its
 # device's first mount and a member's, which opens the device read-write;
 # a grant of term 1 there commits through the replica's own element, and
-# the mount stays read-only to a writer; then ROOT and the CL are mounted
+# the mount stays read-only to a change of its root; then ROOT and the CL are mounted
 # as the setup left them, and the dial adds no second row. Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
@@ -1330,7 +1330,8 @@ cat > "$W/lease.sh" <<'GUEST'
 # its digest; read <tag> <name>: file <name> read on CL, its status, the
 # error's first line and its digest; mount rodev <clid> <host> <port>: the
 # row added on ROOT, then the device's first mount is CL read-only, a grant
-# of term 1 there, a write refused, then ROOT and CL as the setup had them
+# of term 1 there, a change to its root refused, then ROOT and CL as the
+# setup had them
 P=/sys/module/hammer2/parameters
 E='hammer2: lease elect '
 # an election's line, its cluster id after E; the hold's lines carry none
@@ -1359,8 +1360,10 @@ mount)
 		g0=$(klog 'hammer2: lease grant CL term 1 ')
 		echo "CL 1" > $P/lease_grant 2>/dev/null; echo "rodev-grant-rc $?"
 		echo "rodev-grant-line $(kl | grep 'hammer2: lease grant CL term 1 ' | tail -n +$((g0 + 1)) | head -1 | sed 's/.*hammer2: lease grant CL term 1 //')"
-		{ : > $C/rodev-probe; } 2> /tmp/h2rodev-err; echo "rodev-write-rc $?"
-		echo "rodev-write-err $(head -1 /tmp/h2rodev-err)"
+		# the root itself: a new name's lookup would answer first, and a
+		# replica with no link answers it ENOTCONN as it answers any read
+		touch $C 2> /tmp/h2rodev-err; echo "rodev-write-rc $?"
+		echo "rodev-write-err $(head -1 /tmp/h2rodev-err | sed 's/.*: //')"
 		echo "rodev-refused $(( $(klog 'sync pass refused on clindex') - r0 ))"
 		umount $C; echo "rodev-cl-umount-rc $?"
 		mount -t hammer2 /dev/vdb@ROOT $R; echo "rodev-root-mount-rc $?"
@@ -2548,7 +2551,7 @@ if [ "$LEASE" != 0 ]; then
 	rodev)
 		[ "$(val B rodev-root-umount-rc)" = 0 ] && [ "$(val B rodev-mount-rc)" = 0 ] && [ "$(val B rodev-mount-ro)" = 1 ] && [ "$(val B rodev-root-mounted)" = 0 ]; check "rodev: B's CL mounted read-only is its device's first mount, ROOT unmounted" $? "ROOT umount $(val B rodev-root-umount-rc), CL mount $(val B rodev-mount-rc) read-only $(val B rodev-mount-ro), ROOT mounted $(val B rodev-root-mounted)"
 		[ "$(val B rodev-grant-rc)" = 0 ] && [ "$(val B rodev-grant-line)" = "error 0" ]; check "rodev: a grant of term 1 on that read-only mount commits through the replica's own element" $? "rc $(val B rodev-grant-rc), line '$(val B rodev-grant-line)'"
-		[ "$(val B rodev-write-rc)" != 0 ] && [ "$(val B rodev-write-err)" = "Read-only file system" ]; check "rodev: the mount still refuses a writer EROFS" $? "write rc $(val B rodev-write-rc) err '$(val B rodev-write-err)' (pass refusals $(val B rodev-refused), no thread before the dial)"
+		[ "$(val B rodev-write-rc)" != 0 ] && [ "$(val B rodev-write-err)" = "Read-only file system" ]; check "rodev: the mount still refuses a change to its root EROFS" $? "write rc $(val B rodev-write-rc) err '$(val B rodev-write-err)' (pass refusals $(val B rodev-refused), no thread before the dial)"
 		[ "$(val B rodev-cl-umount-rc)" = 0 ] && [ "$(val B rodev-root-mount-rc)" = 0 ]; check "rodev: ROOT and the CL mounted again as the setup had them" $? "CL umount $(val B rodev-cl-umount-rc), ROOT mount $(val B rodev-root-mount-rc)"
 		rec B 1 0 0 && rec A 0 0 0; check "rodev: B's media carry term 1 not held, A's term 0" $? "$(rr B) $(rr A)";;
 	nolink)
