@@ -2392,7 +2392,9 @@ next_hmp:
 	 * upgrade the remount makes; a device that refuses it stays
 	 * read-only and the pass says so.  pmp->rdonly and SB_RDONLY stay
 	 * set.  Its frontend reads the holder's element alone from the end of
-	 * this mount on (lease_replica, below).
+	 * this mount on (lease_replica, below).  A read-only mount made before
+	 * the row that makes it a member becomes a replica at that row's add
+	 * (hammer2_lease_replica_update()).
 	 */
 	member = hammer2_lease_member(pmp, &mhmp);
 	lease = !rdonly && member;
