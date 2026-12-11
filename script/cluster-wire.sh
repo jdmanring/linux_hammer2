@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=elect|down|gap|gone|mount|nolink|restart runs an election of section 3 of
+# H2_LEASE=elect|down|gap|gone|mount|nolink|restart|replica|rodev runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -322,7 +322,17 @@
 # EROFS. nolink: the relay hangs the pair up and B's remount to read-write
 # is refused ENOTCONN by rule 1. restart: L elected by its remount,
 # unmounted, H refused EROFS by L's held record, then L's fresh
-# read-write mount elected at term 2, since a mount is a term change. Each cell's control is a module built without the rule it reads, handed
+# read-write mount elected at term 2, since a mount is a term change, and
+# its fresh mount starts a thread on its slot, which takes no pass while it
+# holds the term (route 3, counted by sync_force_rescan, which each pass
+# start lowers). replica: L elected by its remount writes two files; H,
+# read-only, reads the first through L's element alone (R1), its own
+# element never holding it, then with the link hung up reads the second
+# ENOTCONN. rodev: before the dial B's ROOT is unmounted, so B's CL
+# mounted read-only is its device's first mount, which a member's mount
+# opens read-write; a grant of term 1 there commits through the replica's
+# own element, and the mount stays read-only to a writer; then ROOT and the
+# CL are mounted as the setup left them. Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -536,7 +546,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; elect|down|gap|gone|mount|nolink|restart) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is elect, down, gap, gone, mount, nolink or restart" >&2; exit 2;; esac
+case $LEASE in 0) ;; elect|down|gap|gone|mount|nolink|restart|replica|rodev) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is elect, down, gap, gone, mount, nolink, restart, replica or rodev" >&2; exit 2;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
 case $SILENCE in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1 or control" >&2; exit 2;; esac
@@ -1313,7 +1323,12 @@ cat > "$W/lease.sh" <<'GUEST'
 # read at the end; rw <tag>: CL remounted read-write, the status, the
 # election's line, the mode after and the detaches the grant made;
 # rwmount <tag>: CL mounted read-write from unmounted, the same readings;
-# umount <tag>: CL unmounted; write <tag>: a file written and fsynced on CL
+# umount <tag>: CL unmounted; write <tag>: a file written and fsynced on CL,
+# its digest; read <tag> <name>: file <name> read on CL, its status, the
+# error's first line and its digest; passes <tag>: the passes this CL's
+# threads start in 12 s (sync_force_rescan lowered by each) and the route 3
+# skips printed; mount rodev: the device's first mount is CL read-only, a
+# grant of term 1 there, a write refused, then ROOT and CL as the setup had
 P=/sys/module/hammer2/parameters
 E='hammer2: lease elect '
 # an election's line, its cluster id after E; the hold's lines carry none
@@ -1331,6 +1346,21 @@ case $1 in
 mount)
 	[ -w $P/lease_elect ] && [ -w $P/lease_grant ] && [ -w $P/lease_elect_hold_ms ] || { echo "wire: COULD-NOT-RUN: the module has no lease_elect, lease_grant or lease_elect_hold_ms; it is not a HAMMER2_LOCKDEBUG build with the election"; exit 2; }
 	mkdir -p $C
+	if [ "$2" = rodev ]; then
+		r0=$(klog 'sync pass refused on clindex')
+		umount $R; echo "rodev-root-umount-rc $?"
+		mount -t hammer2 -o ro /dev/vdb@CL $C; echo "rodev-mount-rc $?"
+		echo "rodev-mount-ro $(awk -v c=$C '$2 == c { print ($4 ~ /^ro(,|$)/) ? 1 : 0 }' /proc/mounts)"
+		echo "rodev-root-mounted $(awk -v r=$R '$2 == r { f = 1 } END { print f ? 1 : 0 }' /proc/mounts)"
+		g0=$(klog 'hammer2: lease grant CL term 1 ')
+		echo "CL 1" > $P/lease_grant 2>/dev/null; echo "rodev-grant-rc $?"
+		echo "rodev-grant-line $(kl | grep 'hammer2: lease grant CL term 1 ' | tail -n +$((g0 + 1)) | head -1 | sed 's/.*hammer2: lease grant CL term 1 //')"
+		: > $C/rodev-probe 2> /tmp/h2rodev-err; echo "rodev-write-rc $?"
+		echo "rodev-write-err $(head -1 /tmp/h2rodev-err)"
+		echo "rodev-refused $(( $(klog 'sync pass refused on clindex') - r0 ))"
+		umount $C; echo "rodev-cl-umount-rc $?"
+		mount -t hammer2 /dev/vdb@ROOT $R; echo "rodev-root-mount-rc $?"
+	fi
 	mountpoint -q $C || mount -t hammer2 -o ro /dev/vdb@CL $C; echo "lease-mount-rc $?"
 	echo "lease-mount-ro $(awk -v c=$C '$2 == c { print ($4 ~ /^ro(,|$)/) ? 1 : 0 }' /proc/mounts)"
 	echo "lease-clid $(hammer2 -s $R pfs-clid CL 2>/dev/null)"
@@ -1383,6 +1413,22 @@ umount)
 	;;
 write)
 	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=16 conv=fsync 2> /dev/null; echo "$2-rc $?"
+	echo "$2-sum $(sha256sum < $C/lease-$2 | cut -c1-16)"
+	;;
+read)
+	cat $C/lease-$3 > /tmp/h2rd 2> /tmp/h2rd-err; echo "$2-rc $?"
+	echo "$2-err $(head -1 /tmp/h2rd-err | sed 's/.*: //')"
+	echo "$2-sum $(sha256sum < /tmp/h2rd | cut -c1-16)"
+	rm -f /tmp/h2rd /tmp/h2rd-err
+	;;
+passes)
+	[ -w $P/sync_force_rescan ] || { echo "wire: COULD-NOT-RUN: the module has no sync_force_rescan; it is not a HAMMER2_LOCKDEBUG build"; exit 2; }
+	s0=$(klog 'sync pass skipped on clindex')
+	echo 1000 > $P/sync_force_rescan
+	sleep 12
+	echo "$2-passes $(( 1000 - $(cat $P/sync_force_rescan) ))"
+	echo 0 > $P/sync_force_rescan
+	echo "$2-skipped $(( $(klog 'sync pass skipped on clindex') - s0 ))"
 	;;
 lines)
 	echo "lease-refused $(klog 'HM2 lease[a-z]* refused')"
@@ -2155,7 +2201,7 @@ phase B setup.sh $([ "$LEASE" = 0 ] && echo slave || echo bmaster) "$clid" $({ [
 # H2_LEASE: both CLs mounted before the dial, so each side's registration
 # reads the other's root; an unmounted PFS's root is refused, and the
 # span is then left monitored with no element registered
-[ "$LEASE" = 0 ] || { phase A lease.sh mount; phase B lease.sh mount; }
+[ "$LEASE" = 0 ] || { phase A lease.sh mount; phase B lease.sh mount $([ "$LEASE" = rodev ] && echo rodev); }
 if [ "$TLS" = 1 ]; then
 	# the payload lives in these variables and the ssh pipes alone
 	PSK=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n'); PSKB=$PSK
@@ -2306,7 +2352,11 @@ if [ "$LEASE" != 0 ]; then
 	nolink)	phase B lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase B lease.sh cut "$(num "$(val B lease-detach-base)" 0)" && phase B lease.sh rw bn;;
 	restart) phase $LL lease.sh rw lm && phase $LL lease.sh umount lu && phase $LH lease.sh rw hr &&
-		    phase $LL lease.sh rwmount lr && phase $LL lease.sh write lw;;
+		    phase $LL lease.sh rwmount lr && phase $LL lease.sh write lw && phase $LL lease.sh passes hp;;
+	replica) phase $LL lease.sh rw lm && phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
+		    phase $LH lease.sh read hr1 lw && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh read hr2 lw2;;
+	rodev)	true;;
 	esac
 	phase A lease.sh lines; phase B lease.sh lines
 fi
@@ -2494,7 +2544,19 @@ if [ "$LEASE" != 0 ]; then
 			el "$LH" hr '[1-9]*' "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer CL, record term 1 data_term 0 held 0" && [ "$(val "$LH" hr-mode)" = ro ]; check "restart: H's remount to read-write is refused ENOTCONN by rule 1, L, unmounted, answering no lease request" $? "$(lr "$LH" hr); mode $(val "$LH" hr-mode)"
 			el "$LL" lr 0 "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" && [ "$(val "$LL" lr-mode)" = rw ]; check "restart: L's fresh read-write mount is a new term, elected at 2" $? "$(lr "$LL" lr); mode $(val "$LL" lr-mode)"
 			rec "$LL" 2 2 1 && rec "$LH" 2 0 0; check "restart: the media carry L at term 2 held and H at term 2 not held" $? "L $(rr "$LL") H $(rr "$LH")"
+			[ "$(num "$(val "$LL" hp-skipped)" 0)" -ge 2 ] && [ "$(num "$(val "$LL" hp-passes)" 1)" = 0 ]; check "restart: L's thread, started by its fresh mount, takes no pass while it holds the term (route 3)" $? "${LL:-?} passes started $(val "$LL" hp-passes), skips printed $(val "$LL" hp-skipped) in 12 s"
 		fi;;
+	replica)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "replica: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); writes $(val "$LL" lw-rc) $(val "$LL" lw2-rc)"
+		[ "$(val "$LH" hr1-rc)" = 0 ] && [ -n "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ]; check "replica: H, read-only, reads L's first file through L's element alone, its own element never holding it (R1)" $? "${LH:-?} rc $(val "$LH" hr1-rc) err '$(val "$LH" hr1-err)' sum $(val "$LH" hr1-sum), L's $(val "$LL" lw-sum)"
+		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "Transport endpoint is not connected" ]; check "replica: with the link hung up H's element of L is detached and H's read of L's second file answers ENOTCONN" $? "${LH:-?} detached $(val "$LH" lease-detached), rc $(val "$LH" hr2-rc) err '$(val "$LH" hr2-err)'"
+		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "replica: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
+	rodev)
+		[ "$(val B rodev-root-umount-rc)" = 0 ] && [ "$(val B rodev-mount-rc)" = 0 ] && [ "$(val B rodev-mount-ro)" = 1 ] && [ "$(val B rodev-root-mounted)" = 0 ]; check "rodev: B's CL mounted read-only is its device's first mount, ROOT unmounted" $? "ROOT umount $(val B rodev-root-umount-rc), CL mount $(val B rodev-mount-rc) read-only $(val B rodev-mount-ro), ROOT mounted $(val B rodev-root-mounted)"
+		[ "$(val B rodev-grant-rc)" = 0 ] && [ "$(val B rodev-grant-line)" = "error 0" ]; check "rodev: a grant of term 1 on that read-only mount commits through the replica's own element" $? "rc $(val B rodev-grant-rc), line '$(val B rodev-grant-line)'"
+		[ "$(val B rodev-write-rc)" != 0 ] && [ "$(val B rodev-write-err)" = "Read-only file system" ]; check "rodev: the mount still refuses a writer EROFS" $? "write rc $(val B rodev-write-rc) err '$(val B rodev-write-err)' (pass refusals $(val B rodev-refused), no thread before the dial)"
+		[ "$(val B rodev-cl-umount-rc)" = 0 ] && [ "$(val B rodev-root-mount-rc)" = 0 ]; check "rodev: ROOT and the CL mounted again as the setup had them" $? "CL umount $(val B rodev-cl-umount-rc), ROOT mount $(val B rodev-root-mount-rc)"
+		rec B 1 0 0 && rec A 0 0 0; check "rodev: B's media carry term 1 not held, A's term 0" $? "$(rr B) $(rr A)";;
 	nolink)
 		[ "$(num "$(val B lease-detached)" 0)" -ge 1 ]; check "nolink: B's element of A detached once the relay hung the pair up" $? "detach lines after the hang-up $(val B lease-detached)"
 		el B bn '[1-9]*' "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer *, record term 0 data_term 0 held 0" && [ "$(val B bn-mode)" = ro ] && [ "$(val B bn-detached)" = 0 ]; check "nolink: B's remount to read-write is refused ENOTCONN by rule 1, and B stays read-only" $? "$(lr B bn); mode $(val B bn-mode)"
