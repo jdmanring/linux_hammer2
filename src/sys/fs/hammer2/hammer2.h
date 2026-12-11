@@ -1943,8 +1943,8 @@ void hammer2_xop_seek(hammer2_xop_t *, void *, int);	/* Linux */
  *
  * DEFER(a write on a PFS with a remote element): hammer2_vfs_enospace()
  * looks into each slot's device as upstream's does, with no read
- * section.  A PFS with a remote element mounts read-only, so no write
- * reaches it there.
+ * section.  A PFS with a remote element mounts read-only, and a lease
+ * holder empties its remote slots first, so no write reaches one.
  */
 static __inline int
 hammer2_dev_in_error(const hammer2_dev_t *hmp)
