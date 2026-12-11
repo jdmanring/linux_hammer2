@@ -1992,15 +1992,6 @@ hammer2_primary_sync_thread(void *arg)
 			pr_warn_ratelimited("hammer2: sync pass refused on clindex %d: device opened read-only\n",
 			    thr->clindex);
 			error = 0;
-		} else if (READ_ONCE(thr->pmp->lease_holder)) {
-			/*
-			 * Linux: the holder is the source and its own slot takes
-			 * no pass in its term (doc/LEASE_PROTOCOL_DESIGN.md,
-			 * section 4, route 3); the thread stays for a demotion.
-			 */
-			pr_info_ratelimited("hammer2: sync pass skipped on clindex %d: lease holder\n",
-			    thr->clindex);
-			error = 0;
 		} else if (hammer2_sync_snapshot)
 			error = hammer2_sync_pass_snap(thr, &list);
 		else
