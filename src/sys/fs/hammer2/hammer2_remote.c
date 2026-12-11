@@ -3697,17 +3697,27 @@ hammer2_remote_detach_pmp(hammer2_pfs_t *pmp)
 }
 
 /*
- * Linux: under hammer2_mntlk, whether a PFS is a lease member: its
- * cluster has an enabled MASTER row on its first local device, the
- * election's own count of the other members (section 4, M3).
+ * Linux: under hammer2_mntlk, whether a PFS is a lease member: its element
+ * on its first local device is a MASTER, and its cluster has an enabled
+ * MASTER row there, the election's own count of the other members
+ * (section 4, M3).  A SLAVE beside a remote master is stage 2's shape,
+ * which the lease leaves as it is: its read-write mount is refused.
  */
 int
 hammer2_lease_member(hammer2_pfs_t *pmp)
 {
-	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
-	int n;
+	hammer2_dev_t *hmp = NULL;
+	int i, n;
 
-	if (hmp == NULL || pmp->iroot == NULL)
+	if (pmp->iroot == NULL)
+		return (0);
+	for (i = 0; i < pmp->iroot->cluster.nchains; ++i) {
+		hmp = hammer2_pfs_bdev(pmp, i);
+		if (hmp && hmp->bdev_file)
+			break;
+	}
+	if (i == pmp->iroot->cluster.nchains ||
+	    pmp->pfs_types[i] != HAMMER2_PFSTYPE_MASTER)
 		return (0);
 	hammer2_voldata_lock(hmp);
 	n = hammer2_lease_members_locked(hmp, &pmp->pfs_clid);
