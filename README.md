@@ -64,7 +64,11 @@ At a glance, on a kernel of 7.3 or newer:
   KASAN builds, and P7 is closed at 1.0.84 with that reading and the
   five criteria mapped to their runs. No run yet
   of a quorum that cannot be met, and no write through a PFS with a
-  remote master, which stays read-only until P8's lease protocol
+  remote master, which stays read-only. Since 1.0.141 a member of P8's
+  lease mounted read-write first asks the other members for the term:
+  refused, the mount fails; elected, it detaches every remote element
+  and writes alone, the other members still read-only
+  (`doc/LEASE_PROTOCOL_DESIGN.md`)
 + not yet: a package, and any write to media that is not a scratch
   image
 + not built: `O_DIRECT`, which is refused by decision. What a root
