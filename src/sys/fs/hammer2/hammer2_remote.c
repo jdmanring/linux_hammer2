@@ -3192,9 +3192,10 @@ hammer2_lease_elect_again(const struct uuid *clid, unsigned int ticket)
  * With HAMMER2_LEASE_ELECT_MOUNT a read-write mount or remount asks
  * (section 4, M3).  Elected, the PFS becomes its holder in the same hold
  * of hammer2_mntlk as the committed grant: every remote slot detached,
- * since the holder's frontend reaches its own element alone, the term
- * kept in pmp->lease_holder, which hammer2_cluster_check() reads as a
- * quorum of one, and pmp->rdonly cleared.  A registration takes the same
+ * since the holder's frontend reaches its own element alone, and
+ * pmp->rdonly cleared.  pmp->lease_holder, which hammer2_cluster_check()
+ * reads as a quorum of one, is set from this member's own grant on, so
+ * its commits read its own device, and cleared on any refusal.  A registration takes the same
  * lock and refuses a PFS mounted read-write, so one either precedes the
  * grant and is detached by it or meets the read-write mount.
  */
@@ -3284,8 +3285,20 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 	}
 	want = (uint64_t)max(mine.lease_term,
 	    nrec == 2 ? theirs.lease_term : 0) + 1;
-	error = want > 0xFFFFFFFFULL ? ERANGE :
-	    hammer2_lease_grant(pmp, (uint32_t)want);
+	error = want > 0xFFFFFFFFULL ? ERANGE : 0;
+	if (error == 0 && (flags & HAMMER2_LEASE_ELECT_MOUNT)) {
+		/*
+		 * A mount's commits count this member's masters as one from
+		 * its own grant on: the PFS sync each runs is a collect, and a
+		 * master counted and absent (a slot detached at an earlier
+		 * unmount, pfs_nmasters kept) would turn its own device's
+		 * commit into ENOTCONN.  The PFS is read-only throughout, and
+		 * out undoes it on any refusal.
+		 */
+		WRITE_ONCE(pmp->lease_holder, (uint32_t)want);
+	}
+	if (error == 0)
+		error = hammer2_lease_grant(pmp, (uint32_t)want);
 	if (error) {
 		why = "this member's own grant was refused";
 		goto out;
@@ -3324,24 +3337,21 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 		hammer2_lease_set_held_locked(hmp, clid, (uint32_t)want);
 		hammer2_voldata_unlock(hmp);
 		/*
-		 * A mount's holder state goes in before the commit, whose PFS
-		 * sync would otherwise count a detached master as unreachable
-		 * (the quorum in hammer2_cluster_check()), and comes out if the
-		 * commit fails; pmp->rdonly is cleared only once it succeeded.
+		 * A mount's slots leave before the held commit, once the term
+		 * is won, so a refused remount keeps its link to the holder;
+		 * pmp->rdonly is cleared only once the commit succeeded.
 		 */
-		if (flags & HAMMER2_LEASE_ELECT_MOUNT) {
+		if (flags & HAMMER2_LEASE_ELECT_MOUNT)
 			hammer2_remote_detach_why(pmp, "lease holder");
-			WRITE_ONCE(pmp->lease_holder, (uint32_t)want);
-		}
 		error = hammer2_lease_commit(pmp);
-		if (error) {
+		if (error)
 			why = "the held record was not committed";
-			WRITE_ONCE(pmp->lease_holder, 0);
-		} else if (flags & HAMMER2_LEASE_ELECT_MOUNT) {
+		else if (flags & HAMMER2_LEASE_ELECT_MOUNT)
 			pmp->rdonly = 0;
-		}
 	}
 out:
+	if (error && (flags & HAMMER2_LEASE_ELECT_MOUNT))
+		WRITE_ONCE(pmp->lease_holder, 0);
 	hammer2_lease_record(pmp, &mine);
 	pmp->lease_electing = 0;
 	hammer2_lk_unlock(&hammer2_mntlk);

@@ -1325,7 +1325,7 @@ struct hammer2_pfs {
 	uint64_t		fsync_done;	/* Linux: tickets the last commit covered */
 	errseq_t		fsync_err;	/* Linux: write errors as ->fsync reads them */
 	unsigned int		lease_electing;	/* Linux: the running election's ticket, under hammer2_mntlk */
-	uint32_t		lease_holder;	/* Linux: the term this mount was granted, 0 if none; written under hammer2_mntlk */
+	uint32_t		lease_holder;	/* Linux: the term this mount holds or is taking, 0 if none; under hammer2_mntlk */
 	/* note: inumhash not applicable to spmp */
 	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
 };
