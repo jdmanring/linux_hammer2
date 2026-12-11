@@ -400,7 +400,9 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		echo 10000 > $PH/remote_timeout_ms
 		XB=$(hammer2 -s $M pfs-clid ROOT 2>/dev/null)
 		Y=5a5a5a5a-0000-4000-8000-0000000000a1
-		echo "hold-row $($S add $M --clid $XB --label xb --path span:127.0.0.1:1 2>&1 | tr '\n' ' ') xb=$XB y=$Y"
+		# typed SLAVE: a MASTER row naming ROOT's own cluster makes ROOT a
+		# lease member, whose read-write remount below runs an election
+		echo "hold-row $($S add $M --clid $XB --label xb --path span:127.0.0.1:1 --type slave 2>&1 | tr '\n' ' ') xb=$XB y=$Y"
 
 		# Q0 and Q1, rule 1: the old plaintext connection, PROTO_1 then
 		# PROTO_2 before the second intake, asks for a SNAPSHOT inside
@@ -764,7 +766,8 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	nr0=$(klog 'refused: no enabled copyinfo row for that cluster')
 	out=$($A --attach $M --action hm2root 2>&1); echo "s55a-norow-rc $?"; echo "s55a-norow $out"
 	sleep 1
-	echo "s55a-row $($S add $M --clid $XB --label xb --path span:127.0.0.1:1 2>&1 | tr '\n' ' ')"
+	# typed SLAVE, as hold-row: ROOT is mounted read-write after it
+	echo "s55a-row $($S add $M --clid $XB --label xb --path span:127.0.0.1:1 --type slave 2>&1 | tr '\n' ' ')"
 	out=$($A --attach $M --action hm2root 2>&1); echo "s55a-row-rc $?"; echo "s55a-served $out"
 	echo "s55a-lines norow=$(($(klog 'refused: no enabled copyinfo row for that cluster') - nr0))"
 
@@ -1011,7 +1014,10 @@ dd if=/dev/urandom of=$M/big bs=65536 count=3 2>/dev/null
 sync
 # The server serves a mounted PFS only with an enabled copyinfo[] row for
 # its cluster id (stage 5.5, rule 4); the path is never dialed here.
-echo "hm2-row $(/tmp/h2service add $M --clid "$(hammer2 -s $M pfs-clid ROOT 2>/dev/null)" --label peer --path span:127.0.0.1:1 2>&1 | tr '\n' ' ')"
+# Typed SLAVE: the admission takes a row of any type, and a MASTER row
+# naming ROOT's own cluster makes ROOT a lease member, whose read-write
+# mount runs an election (doc/LEASE_PROTOCOL_DESIGN.md, section 4).
+echo "hm2-row $(/tmp/h2service add $M --clid "$(hammer2 -s $M pfs-clid ROOT 2>/dev/null)" --label peer --path span:127.0.0.1:1 --type slave 2>&1 | tr '\n' ' ')"
 echo 3000 > /sys/module/hammer2/parameters/remote_timeout_ms 2>/dev/null
 echo "remote-timeout $(cat /sys/module/hammer2/parameters/remote_timeout_ms 2>/dev/null)"
 RI=$(stat -c %i $M); DI=$(stat -c %i $M/d); BI=$(stat -c %i $M/big)
