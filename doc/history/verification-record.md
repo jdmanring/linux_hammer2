@@ -33161,3 +33161,191 @@ committed can answer `EIO` while a master is detached: conservative, and
 with two masters reached only where rule 1 is removed; it should read its
 own device's commit, triggered by stage 4's cell with one master down or
 by row 5's holder `fsync`.
+
+## A lease member's read-write mount asks for the term, 2026-12-11
+
+Row 5's first increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
+route M3 of section 4 (`8d5577e9`). A PFS is a lease member when its
+element on its first local device is a MASTER and its cluster has an
+enabled MASTER row there. Its read-write mount, `hammer2_get_tree()`,
+keeps `pmp->rdonly` set and, once the root dentry exists and
+`hammer2_mntlk` is released, runs `hammer2_lease_elect()` with a new
+mount flag before the superblock is active; refused, the mount is torn
+down having written nothing through the superblock. Its remount to
+read-write, `hammer2_reconfigure()`, makes the device read-write and runs
+the same election. Elected, inside the election's hold of the lock and
+before the held commit, `hammer2_remote_detach_why()` detaches every
+remote slot, and `pmp->rdonly` clears after the commit. The election's
+errnos are split: `ENOTCONN` with fewer than a majority's records or no
+answer, `EROFS` when the peer leads or refused, where both were
+`EAGAIN`. A PFS that is not a member keeps the remote-element refusal.
+`XXX` 906 to 908 (two lines in `hammer2_cluster.c`), checkpatch 1,824 to
+1,826, no category new.
+
+`acb63a0d`: the first trial's `restart` cell refused L's fresh mount
+`EIO`. Its slots were detached at the unmount with `pfs_nmasters` kept at
+two, so the self-grant's commit, a PFS sync whose flush is a collect,
+read the missing master as `ENOTCONN`. `pmp->lease_holder` now holds the
+term from the member's own grant on, `hammer2_cluster_check()` counts the
+masters as one while it is set, for the quorum and for its test of a
+master counted and absent, and any refusal clears it; unmount and a
+remount to read-only clear it after their last sync. This answers
+1.0.140's open item for a mount's own grant only: a grant made to a peer,
+and the debug parameter's election, still commit against the cluster's
+quorum and can answer `EIO` with a master detached. `30a3c5d3` stops
+`down.sh`'s teardown `mount -w` under `H2_LEASE`, which had run an
+election on every lease run.
+
+`4c9e72c1`: the member test counted rows alone, so B's SLAVE `CL` in the
+stage-2 shape, whose device holds a MASTER row naming A, was a member;
+read on a default `cluster-wire.sh` run at `ea333dca` before the batch,
+both of its read-write refusal checks failed (rc 32, refusal lines 0),
+B's log holding two elections refused 107, and A's teardown mount ran
+one too under A's MASTER-typed row. The test now requires the element's
+type; `a2ef8ca8` types A's row SLAVE outside `H2_LEASE`. The same run at
+`a2ef8ca8`: 45 checks, 0 failed, no election on either guest.
+
+The row is split in three by what a cell can read
+(`p8-notes/lease6/design-reading.md`): this increment is read on the
+holder and by the replica's refusals; the replica's mount (R1 and admission
+route 3) needs reads on the replica, and route 2, the local join, a third
+disk. The design was reviewed once before code (`reviewer` on
+`slot:opus`, FIX-FIRST; `review-design-round1-dispositions.md`). Applied:
+the detach and `lease_holder` before the commit, the holder's quorum base
+of one read by the unreachable test as well as the quorum, the window an
+in-flight read has at the transition stated rather than denied, `EBUSY`
+in the note's errno row, and `EROFS` ("no other member") for a mount whose
+last row went between the member test and the election. Refused: a
+registration refusal while held (the gather decides that, slot or not),
+and a reading of `SB_ACTIVE` on these paths, which nothing makes. The
+control for the transition outside the lock was dropped, since it needs a
+hold parameter and the transition is one hold of the lock by reading.
+
+Expected readings were written before any code or run
+(`p8-notes/lease6/expected.md`) and amended five times, each before the
+run it predicts and with its reason: `restart`'s refusal of H is
+`ENOTCONN`, an unmounted former holder answering no lease request
+(amendment 1); the controls as built (2); trial 1's `restart` reading and
+its fix (3); the stage-2 shape's member test (4); `cluster-dmsg.sh`'s
+admission rows (5).
+
+### Readings
+
+`a9780321` adds `cluster-wire.sh`'s `H2_LEASE=mount|nolink|restart` under
+`H2_WIRE_TLS=1`, on 1.0.140's shape (both CLs mounted read-only before the
+dial, registered both ways, L the member with the lower raw `pfs_fsid`):
+`mount` remounts L and then H read-write and writes a 1 MiB file with
+`conv=fsync` on L; `nolink` hangs the relay up first and remounts B;
+`restart` elects L, unmounts it, remounts H, then mounts L afresh
+read-write. Trial 1 at `8d5577e9` read every cell and control as
+predicted but `restart` (`acb63a0d` above); trial 2 at `30a3c5d3` read all
+of them as predicted (`trial2.log`).
+
+The batch (`lease6/final.sh 619bbd42`, log `final.log`, outputs
+`final-<arm>-619bbd42.out`; expectations in its header, written before
+the run), both guests on each kernel:
+
+| arm | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `H2_LEASE=mount` | exit 0, 35 checks | exit 0, 35 |
+| `H2_LEASE=nolink` | exit 0, 33 | exit 0, 33 |
+| `H2_LEASE=restart` | exit 0, 37 | exit 0, 37 |
+| `H2_LEASE=elect` | exit 0, 35 | exit 0, 35 |
+| `H2_LEASE=down` | exit 0, 35 | exit 0, 35 |
+| `H2_LEASE=gap` | exit 0, 33 | exit 0, 33 |
+| `H2_LEASE=gone` | exit 0, 35 | exit 0, 35 |
+| the mount's election removed, on `nolink` | exit 1, 1 failed (B's remount succeeds, no election line, `rw`) | not run |
+| the detach removed, on `mount` | exit 1, 2 failed (`detached 0`; L's write `rc 1`) | not run |
+| the quorum of one removed, on `mount` | exit 1, 3 failed (L's line "the held record was not committed, error 5"; `ro`; write `rc 1`) | not run |
+| the errno split removed, on `mount` | exit 1, 1 failed (H refused `error 11`) | not run |
+| `cluster-dmsg.sh` lease mode | exit 0, 25 | exit 0, 25 |
+| `cluster-dmsg.sh` at `619bbd42` | exit 2, `ROOT`'s remount refused (below) | exit 2, the same |
+| `cluster-dmsg.sh` at `0c6d89a5` | exit 0, 88 | exit 0, 88 |
+| `cluster-dmsg.sh` TLS at `0c6d89a5` | exit 0, 83 | exit 0, 83 |
+| `cluster-dmsg.sh` holds at `0c6d89a5` | exit 0, 19 | exit 0, 19 |
+| `cluster-dmsg.sh` lease mode at `0c6d89a5` | exit 0, 25 | exit 0, 25 |
+| `cluster-wire.sh` pass | exit 0, 45 | exit 0, 45 |
+| `cluster-wire.sh` TLS | exit 0, 41 | exit 0, 41 |
+| `cluster-sync.sh` | exit 0, 65 | exit 0, 65 |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, exit 0 | exit 0, exit 0 |
+
+No kernel warning, lockdep, KASAN or UBSAN report in any run, no core
+file; every lease cell's two images are clean by `fsck_hammer2`.
+
+In `mount` L's remount is elected at term 1 with two votes, its CL
+`rw` with H's element detached by one `detached: lease holder` line, and
+its write and `fsync` answer 0 with its own element as the quorum; H's
+remount is refused `EROFS` (`another member leads, error 30`) and stays
+`ro`; the images carry L at term 1, `data_term` 1, held, and H at term 1,
+`data_term` 0, not held, every cut 0. In `nolink` B's remount meets one
+record and is refused `ENOTCONN` by rule 1 (`error 107, records 1`), both
+images at term 0. In `restart` L is elected at 1 and unmounted; H's
+remount is refused `ENOTCONN`, L answering no lease request while
+unmounted; L's fresh mount is elected at 2 and the images carry L at
+2/2/held and H at 2/0/not held. `mount(8)` asks twice on a refusal, so a
+refused read-write mount leaves the asker's term one higher per attempt
+(trial 1's `restart`, before `acb63a0d`, left terms 2 and 3).
+
+The controls are `4c9e72c1`'s source with one change each
+(`lease6/ko6.sh`, `ko6/ko6-4c9e72c1.log`): `noelect`
+(`3845e5c0b8b1e89a`), `nodetach` (`eea56adc72c56571`), `noquorum`
+(`156c81c0ea355c7c`) and `nosplit` (`a9bffd923babdc69`), each handed to
+both guests and built for `h2debug-7.3tls` with `HAMMER2_LOCKDEBUG`;
+`src/` is unchanged from `4c9e72c1` to the batch's tip. They ran after the
+batch, as `controls.sh 619bbd42` (`controls.log`), because `final.sh`'s
+run helper reused the loop's variable for the log stamp and skipped them;
+trial 2 had read the same four at `30a3c5d3` with the same failures.
+`nodetach`'s write, left unpredicted, answered `rc 1`; why was not read.
+`noquorum`'s grant wrote its term although it answered `EIO` (the media
+carry L at term 1 held), as 1.0.140's probe read of a grant's commit.
+
+The batch's default `cluster-dmsg.sh` run exited 2 on both kernels, the
+guest printing "fsconfig() failed: Transport endpoint is not connected"
+at the harness's read-write mount of `ROOT` after its HM2 arms, and its
+kernel log one election refused by rule 1 (`peer none`, `records 1`).
+The row those arms add names `ROOT`'s own cluster with `h2service`'s
+default type, MASTER, so `ROOT` was a lease member whose mount asked for
+a term nobody on one guest answers. The same shape was in the holds mode
+and the plain TLS mode. `0c6d89a5` types those three rows SLAVE; read and
+snapshot admission take a row of any type, and no dmsg arm registers a
+remote element (`expected.md`, amendment 5, written before the rerun).
+The rerun (`lease6/dmsg2.sh 0c6d89a5`, log `dmsg2.log`) ran the four
+modes on both kernels, each as predicted, and their kept kernel logs hold
+no election line where the two failing runs' hold one each
+(`fixtures/dmsg-run-20261211-040914.klog`, `-050123.klog`).
+
+Host side at `4c9e72c1`: W=1 0 lines with and without invariants on the
+four trees (`HAMMER2_LOCKDEBUG`), analyzer 16 and smatch 59 with 0 rows
+differing from `210403b3`, compile database 24
+(`lease6/host-instruments-4c9e72c1.log`).
+
+Citations in the documents were moved by `p8-notes/tools/remap_citations.py`
+from `f01e71e2` and again from `ea333dca`. The tool rewrote a range one of
+whose ends had gone as a reversed range (`:3452-3431`); three were found
+and written by hand, and the tool now leaves such a range whole and
+reports it. Of the 833 `:N-M` ranges in the tracked `.md` files at this
+entry's commit, none is reversed.
+
+### Review
+
+Code review round 1 (role:reviewer) of `f01e71e2..4c9e72c1` in
+`src/` returned FIX-FIRST with three findings, each refused at its lines
+(`lease6/review-code-round1-dispositions.md`): a registration between the
+detach and the clear cannot happen, since the detach, the commit and the
+clear run in one hold of `hammer2_mntlk` and registration takes that lock
+by trylock; a read-only remount cannot race a mount's election, the new
+superblock being write-locked by `alloc_super()` and a remount running
+inside `do_remount()`'s hold of `s_umount`; and no sibling under that lock
+asserts it. No second round: round 1 changed nothing.
+
+### Left open
+
+A read in flight when the grant detaches a slot may answer `ENOTCONN`;
+only reads can be in flight, the PFS being read-only until the
+transition. A holder remounted read-only keeps no slot and its quorum
+returns to the cluster's, so its reads answer `ENOTCONN` until increment
+2's R1. An unmounted former holder answers no gather, so no other member
+is elected while it stays unmounted: safe, live once section 8's bound
+exists. No run has read the mount's wait on a peer that does not answer
+(two asks, each bounded by `remote_timeout_ms`): `nolink` detaches the
+peer first and reads `peer none`.
