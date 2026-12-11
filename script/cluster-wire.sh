@@ -1346,7 +1346,7 @@ case $1 in
 mount)
 	[ -w $P/lease_elect ] && [ -w $P/lease_grant ] && [ -w $P/lease_elect_hold_ms ] || { echo "wire: COULD-NOT-RUN: the module has no lease_elect, lease_grant or lease_elect_hold_ms; it is not a HAMMER2_LOCKDEBUG build with the election"; exit 2; }
 	mkdir -p $C
-	if [ "$2" = rodev ]; then
+	if [ "${2:-}" = rodev ]; then
 		r0=$(klog 'sync pass refused on clindex')
 		umount $R; echo "rodev-root-umount-rc $?"
 		mount -t hammer2 -o ro /dev/vdb@CL $C; echo "rodev-mount-rc $?"
