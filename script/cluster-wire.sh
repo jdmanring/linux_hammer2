@@ -898,11 +898,15 @@ echo "pfs-count $(hammer2 -s $R pfs-list 2>/dev/null | awk 'NR>1' | grep -c .)"
 echo "utility $(command -v hammer2) $(hammer2 --version 2>&1 | head -1)"
 GUEST
 cat > "$W/dial.sh" <<'GUEST'
-# dial <clid> <host> <port> <ro|rw> [noadmit] [linkdev]: one admitted row,
-# then the dial; with ro the device is opened again read-only between the
-# two, so the slave's pass refuses to run and every read on B's CL is the
-# remote element's alone; with noadmit a dial is made first with no
-# marker; with linkdev the row and the link are a second volume's, vdc
+# dial <clid> <host> <port> <ro|rw> [noadmit] [linkdev] [slavepeer]: one
+# admitted row, then the dial; with ro the device is opened again read-only
+# between the two, so the slave's pass refuses to run and every read on B's
+# CL is the remote element's alone; with noadmit a dial is made first with
+# no marker; with linkdev the row and the link are a second volume's, vdc;
+# with slavepeer the row names its peer a SLAVE, as B's CL is outside
+# H2_LEASE: a MASTER row would make A's CL a lease member, whose read-write
+# mount runs an election (doc/LEASE_PROTOCOL_DESIGN.md, section 4)
+RT=; case " $* " in *" slavepeer "*) RT="--type slave";; esac
 L=$R
 case " $* " in *" linkdev "*)
 	mkdir -p /mnt/h2k
@@ -912,7 +916,7 @@ case " $* " in *" linkdev "*)
 	echo "link-pfs-count $(hammer2 -s $L pfs-list 2>/dev/null | awk 'NR>1' | grep -c .)";;
 esac
 touch /tmp/h2keys/peer.none
-/tmp/h2service add $L --clid "$1" --label peer --path "span:$2:$3" | sed 's/^/add /'
+/tmp/h2service add $L --clid "$1" --label peer --path "span:$2:$3" $RT | sed 's/^/add /'
 # REMOTE_ADD only marks the volume data modified, as upstream's does, so
 # the row is on media after the next 30 s syncer pass; a power cut sooner
 # lost A's row on the lockdep kernel.  The ro remount below flushes B's.
@@ -1794,7 +1798,8 @@ fi
 sed 's/^/restartscan /' /tmp/h2wire.scan
 rows=$(sed -n 's/^h2service: \([0-9]*\) row.*/\1/p' /tmp/h2wire.scan)
 echo "restart-rows ${rows:-none}"
-[ "${rows:-0}" -ge 1 ] || /tmp/h2service add $R --clid "$2" --label peer --path "span:$3:$4" | sed 's/^/restartadd /'
+# the master's row names B a SLAVE, as dial.sh's slavepeer does
+[ "${rows:-0}" -ge 1 ] || /tmp/h2service add $R --clid "$2" --label peer --path "span:$3:$4" $([ "$1" = master ] && echo --type slave) | sed 's/^/restartadd /'
 GUEST
 cat > "$W/link.sh" <<'GUEST'
 # link <peer clid> <peer type>: what the log and the table say of the peer
@@ -2163,7 +2168,7 @@ if [ "$TLS" = 1 ]; then
 	PSK= PSKB=
 fi
 [ "$RAW" = 0 ] || { phase A tls.sh cap "$PORT"; phase B tls.sh cap "$PORT"; }
-phase A dial.sh "$clid" "$HOST_ADDR" "$PORT" rw
+phase A dial.sh "$clid" "$HOST_ADDR" "$PORT" rw $([ "$LEASE" = 0 ] && echo slavepeer)
 phase B dial.sh "$clid" "$HOST_ADDR" "$PORT" $({ [ "$LEASE" != 0 ] || { [ "$PASS" = 1 ] && [ -z "$CUT" ]; }; } && echo rw || echo ro) $([ "$ADMIT" = 0 ] || echo noadmit) $([ "$LINKDEV" = 1 ] && echo linkdev)
 [ "$TLS" = 0 ] || { phase A tls.sh wait; phase B tls.sh wait; }
 sleep 3
