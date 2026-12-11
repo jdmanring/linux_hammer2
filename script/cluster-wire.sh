@@ -1857,7 +1857,12 @@ if mountpoint -q $C; then umount $C || echo "umount CL failed"; fi
 # device, so a read-write mount of CL is the mount path's own refusal; a
 # write on the read-only mount is the VFS's, and tests nothing of it.
 # -w: without it mount(8) retries read-only on EROFS and returns 0.
+# Under H2_LEASE (fourth argument lease) a read-write mount of a lease
+# member runs an election, which at teardown would move the record the
+# host reads from the images, so it is not made.
+if [ "${4:-0}" = lease ]; then echo "rw-mount-rc skipped"; else
 mount -w -t hammer2 /dev/vdb@CL $C 2>/dev/null; echo "rw-mount-rc $?"
+fi
 echo "log-mount-refused $(klog1 'read-write mount refused: a remote element')"
 if mountpoint -q $C; then umount $C; fi
 umount $R || echo "umount failed"
@@ -2310,12 +2315,13 @@ fi
 # refusecut: the relay hangs the pair up after the refusal, as a fault no
 # end reaches does, and nothing dials again
 [ "$SNAPHOLD" != refusecut ] || { phase B refuse.sh && phase B refusecut.sh base && kill -USR1 "$RELAY_PID" && phase B refusecut.sh down "$(num "$(val B refusecut-detach-base)" 0)"; }
-[ "$CLOSEWAIT" = control ] || phase B down.sh "$SLOTHOLD" "$SNAPHOLD" "$FREEHOLD"
+LM=0; [ "$LEASE" = 0 ] || LM=lease
+[ "$CLOSEWAIT" = control ] || phase B down.sh "$SLOTHOLD" "$SNAPHOLD" "$FREEHOLD" "$LM"
 # B's down.sh, which vouches for its stream, does not run in that control
 [ "$CLOSEWAIT" = control ] && echo "B $($RUN "$SB" 'sh /tmp/kmsg-stream.sh --end /tmp/h2wire.klog' 2>/dev/null)" >> "$W/out"
 sleep 2
 phase A link.sh "$clid" $BT	# after B's unmount: its spans deleted
-phase A down.sh
+phase A down.sh 0 0 0 "$LM"
 [ "$TLS" = 0 ] || { phase A tls.sh down; phase B tls.sh down; }
 # the raw pair's counts print once both ends are gone, which A's unmount
 # makes; the relay is not stopped before its line, 5 s at most
