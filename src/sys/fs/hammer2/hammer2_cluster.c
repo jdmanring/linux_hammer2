@@ -163,6 +163,7 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 	int umasters;
 	int xmasters;	/* XXX Linux: unreachable masters, see pass 2 */
 	int nbase;	/* XXX Linux: masters counted, see the quorum */
+	int replica;	/* Linux: an element left out by R1 */
 	int error;
 	int i;
 
@@ -184,7 +185,16 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 	 * majority's say (doc/LEASE_PROTOCOL_DESIGN.md, sections 4 and 9), so
 	 * its masters count as one, here and in the unreachable test below.
 	 */
-	nbase = pmp ? (READ_ONCE(pmp->lease_holder) ? 1 :
+	/*
+	 * Linux: and a replica's frontend XOP, its own slots left out
+	 * (hammer2_xop_start_except()), counts the holder's element as one:
+	 * the source by name (section 4, R1).
+	 */
+	replica = 0;
+	for (i = 0; i < cluster->nchains; ++i)
+		if (cluster->array[i].flags & HAMMER2_CITEM_LEASESKIP)
+			replica = 1;
+	nbase = pmp ? ((READ_ONCE(pmp->lease_holder) || replica) ? 1 :
 	    (int)pmp->pfs_nmasters) : 0;
 	nquorum = pmp ? nbase / 2 + 1 : 0;
 	nflags = 0;
@@ -201,6 +211,8 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 	for (i = 0; i < cluster->nchains; ++i) {
 		cluster->array[i].flags &= ~HAMMER2_CITEM_FEMOD;
 		cluster->array[i].flags |= HAMMER2_CITEM_INVALID;
+		if (cluster->array[i].flags & HAMMER2_CITEM_LEASESKIP)
+			continue;	/* Linux: R1, neither counted nor absent */
 
 		chain = cluster->array[i].chain;
 		error = cluster->array[i].error;
@@ -286,6 +298,8 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 			default:
 				continue;
 			}
+			if (cluster->array[i].flags & HAMMER2_CITEM_LEASESKIP)
+				continue;	/* Linux: R1 */
 
 			chain = cluster->array[i].chain;
 			error = cluster->array[i].error;

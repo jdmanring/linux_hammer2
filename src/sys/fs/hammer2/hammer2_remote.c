@@ -3346,8 +3346,11 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 		error = hammer2_lease_commit(pmp);
 		if (error)
 			why = "the held record was not committed";
-		else if (flags & HAMMER2_LEASE_ELECT_MOUNT)
+		else if (flags & HAMMER2_LEASE_ELECT_MOUNT) {
 			pmp->rdonly = 0;
+			/* Linux: a holder reads its own element (R1 ends) */
+			WRITE_ONCE(pmp->lease_replica, 0);
+		}
 	}
 out:
 	if (error && (flags & HAMMER2_LEASE_ELECT_MOUNT))
@@ -3702,9 +3705,10 @@ hammer2_remote_detach_pmp(hammer2_pfs_t *pmp)
  * MASTER row there, the election's own count of the other members
  * (section 4, M3).  A SLAVE beside a remote master is stage 2's shape,
  * which the lease leaves as it is: its read-write mount is refused.
+ * A member's device is returned in *hmpp when hmpp is not NULL.
  */
 int
-hammer2_lease_member(hammer2_pfs_t *pmp)
+hammer2_lease_member(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
 {
 	hammer2_dev_t *hmp = NULL;
 	int i, n;
@@ -3722,6 +3726,8 @@ hammer2_lease_member(hammer2_pfs_t *pmp)
 	hammer2_voldata_lock(hmp);
 	n = hammer2_lease_members_locked(hmp, &pmp->pfs_clid);
 	hammer2_voldata_unlock(hmp);
+	if (n > 0 && hmpp)
+		*hmpp = hmp;
 	return (n > 0);
 }
 

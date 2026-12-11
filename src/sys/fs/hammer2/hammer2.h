@@ -475,6 +475,7 @@ typedef struct hammer2_cluster_item hammer2_cluster_item_t;
 #define HAMMER2_CITEM_INVALID	0x00000001
 #define HAMMER2_CITEM_FEMOD	0x00000002
 #define HAMMER2_CITEM_NULL	0x00000004
+#define HAMMER2_CITEM_LEASESKIP	0x00000008	/* Linux: a replica's own slot, left out (R1) */
 
 struct hammer2_cluster {
 	hammer2_cluster_item_t	array[HAMMER2_MAXCLUSTER];
@@ -1326,6 +1327,7 @@ struct hammer2_pfs {
 	errseq_t		fsync_err;	/* Linux: write errors as ->fsync reads them */
 	unsigned int		lease_electing;	/* Linux: the running election's ticket, under hammer2_mntlk */
 	uint32_t		lease_holder;	/* Linux: the term this mount holds or is taking, 0 if none; under hammer2_mntlk */
+	uint32_t		lease_replica;	/* Linux: a lease member mounted read-only, its frontend reading the holder's element alone (R1); under hammer2_mntlk */
 	/* note: inumhash not applicable to spmp */
 	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
 };
@@ -1821,7 +1823,7 @@ int hammer2_lease_grant(hammer2_pfs_t *, uint32_t);
 void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
 #define HAMMER2_LEASE_ELECT_MOUNT	0x0001	/* Linux: a read-write mount asks */
 int hammer2_lease_elect(const struct uuid *, int);
-int hammer2_lease_member(hammer2_pfs_t *);
+int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,
 	    const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
 #if defined(HAMMER2_LOCKDEBUG)
