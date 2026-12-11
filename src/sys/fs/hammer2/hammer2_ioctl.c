@@ -268,6 +268,11 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 	hammer2_volconf_update(hmp, copyid);
 failed:
 	hammer2_voldata_unlock(hmp);
+	if (error == 0) {	/* Linux: a replica by its rows (R1) */
+		hammer2_lk_ex(&hammer2_mntlk);
+		hammer2_lease_replica_update();
+		hammer2_lk_unlock(&hammer2_mntlk);
+	}
 	return (error);
 }
 
@@ -323,6 +328,11 @@ hammer2_ioctl_remote_del(hammer2_inode_t *ip, void *data)
 	hammer2_volconf_update(hmp, copyid);
 failed:
 	hammer2_voldata_unlock(hmp);
+	if (error == 0) {	/* Linux: as the ADD above */
+		hammer2_lk_ex(&hammer2_mntlk);
+		hammer2_lease_replica_update();
+		hammer2_lk_unlock(&hammer2_mntlk);
+	}
 	return (error);
 }
 

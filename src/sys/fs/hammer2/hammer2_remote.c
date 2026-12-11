@@ -3731,6 +3731,25 @@ hammer2_lease_member(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
 	return (n > 0);
 }
 
+/*
+ * Linux: under hammer2_mntlk, after a row is added or deleted, each PFS
+ * mounted read-only is a replica again by its rows: a mount may come before
+ * the row that makes it a member, and a row may leave it a member no
+ * longer (section 4, R1).  The row's ioctl refused a read-only device, and
+ * an open device does not return to read-only, so the device of a member
+ * found here is already read-write.
+ */
+void
+hammer2_lease_replica_update(void)
+{
+	hammer2_pfs_t *pmp;
+
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry)
+		if (pmp->mp && pmp->rdonly)
+			WRITE_ONCE(pmp->lease_replica,
+			    hammer2_lease_member(pmp, NULL));
+}
+
 int
 hammer2_remote_has_slot(hammer2_pfs_t *pmp)
 {
