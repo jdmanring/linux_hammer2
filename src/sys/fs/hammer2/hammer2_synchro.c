@@ -1258,9 +1258,19 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * Elect the source element, and read its root's tid and meta for the
 	 * idle test below.
 	 */
+	/*
+	 * XXX Linux: a lease replica's source is the holder's element by
+	 * name (doc/LEASE_PROTOCOL_DESIGN.md, section 5), which against the
+	 * PFS's two masters no collect over the other slot makes a quorum.
+	 * Started with no index named, R1 leaves every local slot out, this
+	 * one with them, and the check counts the holder's root as the
+	 * quorum (hammer2_xop_start_except()).  A detached holder leaves no
+	 * chain and no source.
+	 */
 	hammer2_inode_lock(pmp->iroot, HAMMER2_RESOLVE_SHARED);
 	xop2 = hammer2_xop_alloc(pmp->iroot, HAMMER2_XOP_MODIFYING);
-	hammer2_xop_start_except(&xop2->head, &hammer2_ipcluster_desc, idx);
+	hammer2_xop_start_except(&xop2->head, &hammer2_ipcluster_desc,
+	    READ_ONCE(pmp->lease_replica) ? -1 : idx);
 	hammer2_inode_unlock(pmp->iroot);
 	error = hammer2_xop_collect(&xop2->head, 0);
 	m = -1;

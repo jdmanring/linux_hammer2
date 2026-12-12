@@ -675,7 +675,9 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 * unmarked would count in progress.  The PFS sync's chain sync and flush
 	 * run every element: their commits (the pass's, the term's) are the
 	 * replica's own writes.  The thread names its own slot (notidx) or
-	 * runs on a snapshot PFS, and is never marked.
+	 * runs on a snapshot PFS, and is never marked, but for a replica's
+	 * election of its source, which names none and is marked like a
+	 * read (hammer2_sync_pass_snap()).
 	 */
 	replica = notidx < 0 && READ_ONCE(ip1->pmp->lease_replica) &&
 	    desc != &hammer2_inode_chain_sync_desc &&
