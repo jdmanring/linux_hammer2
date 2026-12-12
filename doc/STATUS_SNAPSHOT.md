@@ -126,8 +126,11 @@ has been read back by DragonFly and the other way round
   cluster leaves that element unattached with a kernel log line,
   `pfs-create` of its cluster id answers `EBUSY`, and a member already
   holding two local masters is refused the election `EBUSY`, so its
-  read-write mount fails. The replicas' copy of the holder's writes is
-  the note's row 6 (`doc/LEASE_PROTOCOL_DESIGN.md`, section 16).
+  read-write mount fails. Since 1.0.144 each member's own slot runs
+  its sync thread, the holder's skipping every pass. The replicas'
+  copy of the holder's writes is the rest of the note's row 6
+  (`doc/LEASE_PROTOCOL_DESIGN.md`, section 16): a replica's thread
+  finds no source yet and copies nothing.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
