@@ -815,6 +815,25 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		HAMMER2_DEBUG_HOLD(hammer2_pfsalloc_hold_ms, "pfsalloc");
 	}
 
+	/*
+	 * Linux: a lease member admits no local element beside the one it
+	 * has (doc/LEASE_PROTOCOL_DESIGN.md, section 4, route 2).  Its record
+	 * and rows are its first local device's alone, so a second element
+	 * would hold rows and a record no lease decision reads.  The element
+	 * stays unattached until its device is opened again.  The member's
+	 * volume lock is taken with the joining chain held, the order
+	 * hammer2_flush_core() takes, and every caller passing a chain holds
+	 * hammer2_mntlk, as the member test requires.  A snapshot's root, the
+	 * ioctl's or a remote master's, carries a fresh cluster id, so the
+	 * walk finds no PFS for it and its callers' use of chain->pmp holds.
+	 */
+	if (pmp && chain && force_local == NULL &&
+	    hammer2_lease_member(pmp, NULL)) {
+		hprintf("lease member admits no local element: %s left unattached\n",
+		    (const char *)ripdata->filename);
+		return (pmp);
+	}
+
 	if (pmp == NULL) {
 		pmp = hmalloc(sizeof(*pmp), M_HAMMER2, M_WAITOK | M_ZERO);
 		hammer2_dbg_pmp_born(pmp);	/* Linux */
