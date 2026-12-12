@@ -2869,5 +2869,5 @@ B's `CL` mounted read-only is its device's first mount and a member's;
 a grant of term 1 commits through the replica's own element, a change
 to the mount's root is refused `EROFS`, and the media carry the term.
 Their controls: the skip removed, the check's pass over marked elements
-removed, the recompute at a row's add removed, the upgrade removed, and
-the exemption removed.
+removed, the recompute at a row's add removed, the election's clear of the
+flag removed, the upgrade removed, and the exemption removed.
