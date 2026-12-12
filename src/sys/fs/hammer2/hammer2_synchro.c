@@ -1750,6 +1750,21 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 				    derror);
 		}
 		/*
+		 * XXX Linux: a lease replica commits its own device at the
+		 * verdict (doc/LEASE_PROTOCOL_DESIGN.md, section 6, row 7).
+		 * The pass's flush writes no volume header, so the copy and the
+		 * level above reached the media only at the next sync of some
+		 * other PFS on the device.  The commit is the fsync path's,
+		 * which a replica's frontend never takes, being read-only; the
+		 * thread holds no transaction and no lock here.
+		 */
+		if (READ_ONCE(pmp->lease_replica)) {
+			derror = hammer2_fsync_commit(pmp);
+			if (hammer2_debug & 0x8000)
+				kprintf("syncsnap: commit clindex %d error %d\n",
+				    idx, derror);
+		}
+		/*
 		 * What the snapshot held is what the slave holds; the next
 		 * idle test reads against it.  The snapshot PFS was registered
 		 * from its root's data by hammer2_pfsalloc(), and nothing else

@@ -1544,7 +1544,7 @@ hammer2_vop_setattr(struct mnt_idmap *idmap, struct dentry *dentry,
  * none of its flushes' errors, which reach a covered caller through the
  * PFS's error sequence.  Returns the VFS's negative errno.
  */
-static int
+int
 hammer2_fsync_commit(hammer2_pfs_t *pmp)
 {
 	uint64_t ticket, covered;
