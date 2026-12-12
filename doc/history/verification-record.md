@@ -33349,3 +33349,141 @@ is elected while it stays unmounted: safe, live once section 8's bound
 exists. No run has read the mount's wait on a peer that does not answer
 (two asks, each bounded by `remote_timeout_ms`): `nolink` detaches the
 peer first and reads `peer none`.
+
+## A lease member's read-only mount reads the holder's element, 2026-12-11
+
+Row 5's second increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
+answer R1 of section 4 and the device upgrade D (`1ad35798`). A lease
+member mounted read-only is a replica (`pmp->lease_replica`, under
+`hammer2_mntlk`). In `hammer2_xop_start_except()` a replica's frontend XOP
+leaves out every local slot of the PFS and marks it
+`HAMMER2_CITEM_LEASESKIP`; the PFS sync's chain sync, flush and ordered
+flush are exempt, since their commits are the replica's own writes, and a
+synchronization thread's XOP (`notidx` set) is never marked.
+`hammer2_cluster_check()` counts a marked element neither present nor
+absent, in pass 1 and in pass 2, and takes a quorum base of one when any
+element is marked, so the holder's element answers alone. A replica with no
+remote slot answers `ENOTCONN`. The member's read-only mount opens its
+device read-write through `hammer2_remount_impl()`, so the pass and the
+term can write it; `pmp->rdonly` and `SB_RDONLY` stay set, and a device
+that refuses the upgrade stays read-only with a line saying so. An
+election won by a mount or a remount clears the flag, and so does unmount;
+a remount to read-only sets it from membership.
+`XXX` 908 unchanged (every new line is `/* Linux */`), checkpatch 1,826
+to 1,825: one "function definition argument" more and two "return is not a
+function" fewer: `hammer2_lease_member()`'s prototype gains an unnamed
+argument, and the two unchanged `return (error);` lines ending REMOTE_ADD
+and REMOTE_DEL no longer draw the warning now that a block precedes each.
+
+`2f5b1b35`: the second trial (`p8-notes/lease7/trial2.log`, src
+`1ad35798`) failed `replica` on its `lw` read, "Input/output error", A's
+log "no quorum possible lokey 0000000000000400": the cells mount the CLs
+read-only before the dial adds the rows that make them members, and
+membership was read only at the mount. A row comes after a mount whenever
+it is added by ioctl on a mounted PFS, so `hammer2_lease_replica_update()`
+recomputes the flag for every read-only mount after a successful
+REMOTE_ADD or REMOTE_DEL, under `hammer2_mntlk` and after the volume
+header's lock is released, the mount's order. The row ioctl refuses a
+read-only device, and an open device never returns to read-only
+(`hmp->rdonly` is written at the device's first mount and by
+`hammer2_remount_impl()` alone), so a member found there already has a
+read-write device. `ac2a6774` adds `rodev`'s row before its mount, which
+the same trial had failed with the grant refused `EROFS` and the media at
+term 0.
+
+`8d88d29d`: the design's route 3, a skip at the head of a pass while the
+member holds the term, read 0 passes and 0 skips in the second trial's
+`restart` cell. No such thread exists on two hosts: a MASTER slot's thread
+starts only in `hammer2_pfsalloc()` called with a chain while
+`pfs_nmasters` is above one, the device mount's call precedes registration
+when the count is the media's one, and a mount of a listed PFS calls it
+with no chain and returns before the thread loop. The skip is withdrawn and
+returns with the local join, row 5's third increment.
+
+`19703218`: the third trial (`trial3.log`, tree `ac2a6774`) failed
+`replica` with "Operation now in progress": the file's inode, resolved
+through the holder alone, holds no chain at the replica's local slot, the
+carried test skipped that slot before the mark, and with nothing marked
+the quorum base stayed at the cluster's two. The mark now precedes the
+carried test. `02aa4cc6` probes `rodev`'s refusal by a change to the mount
+root, since a create's lookup answers `ENOTCONN` first on a replica with no
+link.
+
+The design was reviewed once before code (`review-design-round1-
+dispositions.md`). Expected readings were written before any run and
+amended after the second and third trials, each amendment before the run
+it predicts (`p8-notes/lease7/expected.md`).
+
+### Readings
+
+The fourth trial (`trial4.log`, tree `02aa4cc6`, `h2debug-7.3tls`) read
+every cell and control as its amendment. The batch (`final.log`, tip
+`b4ba3fd4`, whose `src/`, `script/` and `test/` are `02aa4cc6`'s) on
+`h2debug-7.3tls` and `h2kasan-7.3tls`, both guests, `cluster-wire.sh`
+`H2_WIRE_TLS=1 H2_LEASE=<cell>`:
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `replica` | 34, 0 failed; B's log 0 `H2 READ` | 34, 0 failed |
+| `rodev` | 35, 0 failed | 35, 0 failed |
+| `restart` | 37, 0 failed | 37, 0 failed |
+| `mount`, `elect`, `down`, `gone` | 35 each, 0 failed | 35 each, 0 failed |
+| `gap`, `nolink` | 33 each, 0 failed | 33 each, 0 failed |
+| `replica` without the skip | exit 1, the `lw` read alone, "Input/output error" | not run |
+| without the check's pass over a marked element | exit 1, the `lw2` read alone, "Operation now in progress" | not run |
+| without the recompute at a row's add | exit 1, the `lw` read alone, "Input/output error" | not run |
+| without the election's clear | exit 1, 2 of 34: the holder's two writes (rc 1 each) and H's `lw` read, "No such file or directory" | not run |
+| `rodev` without the upgrade | exit 1, the grant ("error 30") and the media (B term 0) | not run |
+| without the exemption | exit 1, the grant alone ("error 5") | not run |
+| `cluster-dmsg.sh`: default, TLS, holds, lease | 88, 83, 19, 25, 0 failed | 88, 83, 19, 25, 0 failed |
+| `cluster-wire.sh` pass, TLS | 45, 41, 0 failed; no election line on either guest | 45, 41, 0 failed; no election line on either guest |
+| `cluster-sync.sh` | 65, 0 failed | 65, 0 failed |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures each | 0 failures each |
+
+The new control, without the election's clear, was predicted to fail first
+on the holder's writes. It did, and H's read of the file the holder never
+wrote then answers "No such file or directory", where the prediction named
+no errno. The harness records a write's status and not its error text, so
+the prediction's `ENOTCONN` for the write is unread. The remount to
+read-only's setting of the flag has no control, for the reason under Left
+open. On `h2kasan-7.3tls` every run read as on the debug kernel, with no
+KASAN report and no core file.
+
+Instruments at `02aa4cc6` (`host-instruments-02aa4cc6.log`): W=1 on four
+trees and with `HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16 and
+smatch 59 candidates, the same sets as `4c9e72c1`'s; the compile database
+24 entries.
+
+### Review
+
+Code review round 1 (`reviewer`, over `83ec8e2b..02aa4cc6`, callers from
+the LSP tool on the change's own tree with `grep` as the second route)
+returned SIGN-OFF with three cosmetic findings, none changing `src/`
+(`p8-notes/lease7/review-code-round1-dispositions.md`):
+- An XOP already started when a row is added runs with the old flag. That
+  is the tree's behavior before the change, bounded to XOPs in flight.
+- The harness prints the row add's status unchecked. A failed add fails
+  the grant and media checks.
+- The mount zeroes the upgrade's error, as D1 decided: the mount succeeds
+  read-only and the pass names the state.
+
+One of its citations is 14 lines off; the claim holds at
+`hammer2_cluster.c:400-401`. The design was reviewed once before code.
+
+### Left open
+
+- Route 3, the skip at a pass's head while the member holds the term, waits
+  for the local join, row 5's third increment.
+- A replica reads `ENOTCONN` until a holder's element is registered, a
+  holder remounted read-only included (section 4's departures); row 6, the
+  copy of the holder's writes onto the replicas, is what lets a replica
+  read its own element again.
+- A device that refuses the replica's upgrade leaves the mount read-only
+  and the pass's refusal says so; no cell drives that refusal.
+- The remount to read-only sets the flag from membership, and no cell can
+  tell it from its absence, by reading from the code: a holder remounted
+  read-only kept no slot at its grant, so with the flag its reads find no
+  element, and without it the cluster's quorum of two over one reachable
+  master refuses; both answer `ENOTCONN`. It decides once a holder's element
+  registers into a former holder again, the redial a later cell (row 6's)
+  makes.
