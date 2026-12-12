@@ -628,6 +628,11 @@ prototype in `hammer2.h` draws an unnamed argument, and the member test's
 slot, factored out as `hammer2_lease_slot()`, returns it with one
 `return (i);`. No category is new.
 
+1,828 to 1,829 with the replica's refused live pass:
+`hammer2_sync_pass_live()` returns with one `return (0);` on a lease
+replica, and its other return and the four call sites it replaces draw
+what they drew before. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
