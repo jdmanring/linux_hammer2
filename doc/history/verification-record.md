@@ -33865,3 +33865,114 @@ database 24 entries.
 - With three masters a replica registers the holder's span alone
   (section 17), so the marking still leaves one element; stage 4 reads
   that.
+
+## A lease replica runs no live pass, 2026-12-12
+
+Row 6's third increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
+section 11's I2 (`39aa57df`). Before it a replica's thread ran the live
+pass, which reads a moving source with no target and no verdict, at four
+places: the snapshot pass's no-source return, its return when the
+snapshot name is too long, its idle stamp, and the thread's own pass
+under `sync_snapshot=0`. On a replica that source is the holder's
+element, which writes throughout its term, so a live pass cut mid-way
+would leave the replica mixed with no target to roll back to (S8, S10).
+With two masters each of those passes finds no quorum and copies nothing;
+with three it could. All four now go through `hammer2_sync_pass_live()`,
+which on a replica prints `syncsnap: live pass not run on lease replica`
+under debug 0x8000 and returns 0; the debug build's `sync_lease_live`
+turns the live pass back on, the control. `568e81d6` corrects two comments
+that still said the live pass runs there, line for line, the module's
+`.text` byte-identical before and after. No `XXX` mark moves; checkpatch
+1,828 to 1,829 for the helper's one `return (0);`.
+
+The thread's only use of a pass's return is its error print
+(`hammer2_synchro.c:2050-2051`), and the three returns inside
+`hammer2_sync_pass_snap()` come before any snapshot is taken, so a refused
+pass stamps, verifies and clears nothing.
+
+`ca6292d9` adds `cluster-wire.sh H2_LEASE=idle`. L, elected by its
+remount, writes one file; H, the replica, turns its snapshot pass on,
+waits for a verified pass and the commit of L's file to its device, and
+then, with L quiet and the link up, reads three of its own idle polls:
+the root tids each compares, the idle stamps, verified and no-source
+passes, and the refusals. `07c06554` adds the I2 check and
+`H2_LEASE_LIVE=1`, the control, which sets `sync_lease_live` before the
+window; `9a2a8e40` and `7cba7f6c` correct it (Readings). `e040e863`
+changes `cluster-sync.sh`'s wait before the marked set's backlog, whose
+race voided 1.0.145's KASAN run: the wait reads the log once a poll and
+takes the newest of a pass's begin and its verdicts, so a pass begun with
+no verdict reads as running.
+
+Expected readings were written before each run
+(`p8-notes/lease11/expected.md`, with two amendments). Code review round
+1 (`reviewer`) signed off with no findings and was set aside as thin; the
+author's reading of its question on the returns, and the two comments it
+missed, are in `p8-notes/lease11/review-code-round1-dispositions.md`.
+
+### Readings
+
+The first reading, on the unchanged module (`trial1-idle-ca6292d9.out`,
+`h2debug-7.3tls`, src `b9f36bb6`), read `idle` exit 0 at 35: three idle
+polls in 14 s, the replica's root tid equal to the holder's on none (the
+last pair 0x23 against 0x22), and three idle stamps, each one remote
+`ipcluster` round trip of 1 ms and a flush that modified nothing
+(`fixtures/wire-run-20261212-082537-a.klog`). I2 was a change.
+
+Trial 2 (tree `13de97fb`) read the control exit 1 on the I2 check alone,
+idle stamps 3 and refusals 0, and `copy` and `replica` 35 each. Its
+`idle` run ended exit 1 on both idle checks with empty readings: the
+guest step tested `$3`, which only the control passes, under the guest
+script's `set -u`, and died rc 127 before its window. `9a2a8e40` reads
+`${3:-}`. Trial 3 (tree `9a2a8e40`) read `idle` exit 1 on the I2 check
+alone with idle polls 3, idle stamps 3 and refusals 3. The prediction of
+0 stamps was wrong about the kernel's print, not its behavior:
+`hammer2_sync_pass_snap()` prints `syncsnap: idlestamp` before it calls
+`hammer2_sync_pass_live()`, which then refuses with its own line, so on a
+replica each stamp is announced and refused. `7cba7f6c` requires at least
+one announced stamp and a refusal for each; the expected readings were
+amended before the batch.
+
+The batch (`final.log`, tip `ad9dbf0e`, src `568e81d6`'s, merged with
+1.0.145) on `h2debug-7.3tls` and `h2kasan-7.3tls`, both guests,
+`cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>`:
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `idle` | 36, 0 failed; stamps 3, refusals 3 | 36, 0 failed; stamps 3, refusals 3 |
+| `idle` with `H2_LEASE_LIVE=1` | exit 1, the I2 check alone; stamps 3, refusals 0 | exit 1, the I2 check alone; stamps 3, refusals 0 |
+| `copy`, `joinpre`, `replica` | 35 each, 0 failed | 35 each, 0 failed |
+| `join`, `restart` | 38 each, 0 failed | 38 each, 0 failed |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 36 each, 0 failed | 36 each, 0 failed |
+| `gap`, `nolink` | 34 each, 0 failed | 34 each, 0 failed |
+| `cluster-dmsg.sh`: default, TLS, holds, lease | 88, 83, 19, 25, 0 failed | 88, 83, 19, 25, 0 failed |
+| `cluster-wire.sh` pass, TLS | 45, 41, 0 failed | 45, 41, 0 failed |
+| `cluster-sync.sh` | 65, 0 failed | 65, 0 failed |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures each | 0 failures each |
+
+The idle polls' last root pairs were 0x20 against 0x23 on debug and 0x27
+against 0x23 on KASAN, the holder behind the replica in one and ahead in
+the other, equal on no poll in either. In `copy`, with the link hung up, the
+replica's no-source passes are refused as well (2 refusal lines on each
+kernel, each after a `noquorum` line), and its no-source check counts
+those `noquorum` lines. Both `cluster-sync.sh` runs
+read the marked set's backlog begun after a verified pass ("1 after 0 s",
+"1 after 4 s"). Of the batch's 46 runs, 44 exited 0 and the two controls
+1. None of the 74 kernel logs the batch kept holds a KASAN, UBSAN,
+WARNING, lockdep or oops line, and no core file was written.
+
+Instruments at `568e81d6` (`host-instruments-568e81d6.log`): W=1 on four
+trees, with and without `HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16
+and smatch 59 candidates, the same sets as `b9f36bb6`'s; the compile
+database 24 entries.
+
+### Left open
+
+- What I2 is for, a live pass acting from a moving source, needs three
+  masters (stage 4); with two each refused pass would have copied
+  nothing. The control shows the live pass is reached and refused, not
+  that refusing it prevents a mixed replica.
+- A replica's idle test now never ends its polls quietly: its root tid
+  differs from the holder's after every verified pass in these runs, so
+  each poll prints an announced and refused stamp. The cost is the idle
+  test and three lines under debug 0x8000 (the idle line, the stamp and
+  its refusal), every 5 s.
