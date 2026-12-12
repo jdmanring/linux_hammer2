@@ -1997,9 +1997,8 @@ hammer2_primary_sync_thread(void *arg)
 			 * Linux: the holder is the source and its own slot takes
 			 * no pass in its term (doc/LEASE_PROTOCOL_DESIGN.md,
 			 * section 4, route 3); the thread stays for a demotion.
-			 * No local element joins a member, so only a PFS root
-			 * whose pfs_nmasters on media is above one gives a
-			 * holder's own slot a thread.
+			 * A member's own slot has its thread from its mount or
+			 * its row's add (hammer2_lease_thr_start()).
 			 */
 			pr_info_ratelimited("hammer2: sync pass skipped on clindex %d: lease holder\n",
 			    thr->clindex);

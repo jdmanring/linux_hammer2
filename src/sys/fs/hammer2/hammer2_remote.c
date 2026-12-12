@@ -3724,14 +3724,14 @@ hammer2_remote_detach_pmp(hammer2_pfs_t *pmp)
  * which the lease leaves as it is: its read-write mount is refused.
  * A member's device is returned in *hmpp when hmpp is not NULL.
  */
-int
-hammer2_lease_member(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
+static int
+hammer2_lease_slot(hammer2_pfs_t *pmp)
 {
-	hammer2_dev_t *hmp = NULL;
-	int i, n;
+	hammer2_dev_t *hmp;
+	int i;
 
 	if (pmp->iroot == NULL)
-		return (0);
+		return (-1);
 	for (i = 0; i < pmp->iroot->cluster.nchains; ++i) {
 		hmp = hammer2_pfs_bdev(pmp, i);
 		if (hmp && hmp->bdev_file)
@@ -3739,7 +3739,20 @@ hammer2_lease_member(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
 	}
 	if (i == pmp->iroot->cluster.nchains ||
 	    pmp->pfs_types[i] != HAMMER2_PFSTYPE_MASTER)
+		return (-1);
+	return (i);
+}
+
+int
+hammer2_lease_member(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
+{
+	hammer2_dev_t *hmp;
+	int i, n;
+
+	i = hammer2_lease_slot(pmp);
+	if (i < 0)
 		return (0);
+	hmp = pmp->pfs_hmps[i];
 	hammer2_voldata_lock(hmp);
 	n = hammer2_lease_members_locked(hmp, &pmp->pfs_clid);
 	hammer2_voldata_unlock(hmp);
@@ -3754,17 +3767,47 @@ hammer2_lease_member(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
  * the row that makes it a member, and a row may leave it a member no
  * longer (section 4, R1).  The row's ioctl refused a read-only device, and
  * an open device does not return to read-only, so the device of a member
- * found here is already read-write.
+ * found here is already read-write, and each mounted member's own slot
+ * gets its thread.
  */
 void
 hammer2_lease_replica_update(void)
 {
 	hammer2_pfs_t *pmp;
 
-	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry)
-		if (pmp->mp && pmp->rdonly)
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+		if (pmp->mp == NULL)
+			continue;
+		if (pmp->rdonly)
 			WRITE_ONCE(pmp->lease_replica,
 			    hammer2_lease_member(pmp, NULL));
+		hammer2_lease_thr_start(pmp);
+	}
+}
+
+/*
+ * Linux: under hammer2_mntlk, a mounted lease member's own slot, the one
+ * the member test reads, gets its synchronization thread once its device
+ * is read-write (section 5, T2).  hammer2_pfsalloc()'s loop skips a MASTER
+ * while pfs_nmasters is one, which a member's root and its one local
+ * MASTER say, and registration, which raises the count, runs on a
+ * connection's work item and starts nothing.  The mount calls this after
+ * its upgrade of the device and a row's add or delete after its
+ * recompute, so a member made by a mount after its rows or by a row after
+ * its mount has the thread either way.  The unmount's freeze and the
+ * device's teardown stop it as any other (hammer2_pfsfree_scan()).
+ */
+void
+hammer2_lease_thr_start(hammer2_pfs_t *pmp)
+{
+	int i;
+
+	i = hammer2_lease_slot(pmp);
+	if (i < 0 || pmp->sync_thrs[i].td || pmp->pfs_hmps[i]->rdonly ||
+	    !hammer2_lease_member(pmp, NULL))
+		return;
+	hammer2_thr_create(&pmp->sync_thrs[i], pmp, NULL, "h2nod", i, -1,
+			   hammer2_primary_sync_thread);
 }
 
 int

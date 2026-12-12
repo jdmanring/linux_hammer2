@@ -1825,6 +1825,7 @@ void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
 int hammer2_lease_elect(const struct uuid *, int);
 int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 void hammer2_lease_replica_update(void);
+void hammer2_lease_thr_start(hammer2_pfs_t *);
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,
 	    const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
 #if defined(HAMMER2_LOCKDEBUG)
