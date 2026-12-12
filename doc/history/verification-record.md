@@ -33632,3 +33632,120 @@ round's other findings restate the design reading.
   enabled MASTER row of `ROOT`'s own cluster on one guest, would make each
   later read-write mount an election with no peer to answer, and is read
   by no run.
+
+## A lease member's own slot runs its sync thread, 2026-12-12
+
+Row 6's first increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
+section 5's T2 (`5efda92b`). A member's own slot had no thread on two
+hosts: `hammer2_pfsalloc()` starts one on a MASTER slot only while
+`pfs_nmasters` is above one, the device mount's call comes before any
+registration, and registration, which raises the count, runs on a
+connection's work item and starts none. `hammer2_lease_thr_start()` starts
+the thread on the slot the member test reads (`hammer2_lease_slot()`, the
+first local block-device slot, typed MASTER), when that slot's device is
+read-write and the PFS is a member, under `hammer2_mntlk`: at the mount,
+after its upgrade of a replica's device and its two refusals, and inside
+`hammer2_lease_replica_update()`, which REMOTE_ADD and REMOTE_DEL call
+after they let the volume lock go (`hammer2_ioctl.c:270`, `:330`). The
+design reading had put the start in `hammer2_pfsalloc()`'s loop; read at
+the code first, a read-only mount opens the device read-only inside that
+loop and upgrades it afterwards (`hammer2_vfsops.c:2418-2426`), so the loop
+would miss the member mounted after its rows, and the loop is unchanged.
+The unmount's freeze, `hammer2_pfsdealloc()` and `hammer2_pfsfree()` stop
+the thread as any other. The holder's thread skips each pass, so route 3,
+which 1.0.143 left with no shape reaching it on a healthy cluster, is
+reached on every holder. A replica's thread copies nothing yet: with two
+masters and one remote slot its collect makes no quorum until the second
+increment finds its source by the term. `XXX` 908 unchanged (the mount's
+line is `/* Linux */`), checkpatch 1,826 to 1,828: the prototype's unnamed
+argument and `hammer2_lease_slot()`'s `return (i);`.
+
+`089c9516` makes every `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE` cell read
+each `CL`'s mode, its `h2nod-CL` threads by `ps` and its route-3 skip
+lines, waiting on the kernel log for a read-write `CL`'s first skip; one
+check per cell, and `join`'s own check inverted, a holder's sync threads 1
+and skips at least 1 where 1.0.143 read 0 and 0.
+
+The design was reviewed twice before code
+(`p8-notes/lease9/review-design-round{1,2}-dispositions.md`). Round 1
+returned FIX-FIRST with twenty findings, read at their lines: the lock and
+the device's mode at each start are now named, the two starts each have a
+control placed where it executes, the skip count waits on a kernel-log
+line rather than a sleep, and F1 moves whole to row 7, after both of its
+carriers. Round 2 returned SIGN-OFF with no code quoted and was set aside.
+Expected readings were written before any run
+(`p8-notes/lease9/expected.md`), the departure from the design reading
+among them.
+
+### Readings
+
+The trial (`trial1.log`, tree `089c9516`, `h2debug-7.3tls`, both guests)
+read every cell and control as predicted: `join` 38, `joinpre` 35,
+`replica` 35, `rodev` 36, `restart` 38, `mount`, `elect`, `down`, `gone` 36,
+`gap` and `nolink` 34, 0 failed; without the mount's start (`rodev`), the
+new check alone, B with no thread; without the row's start (`replica`),
+the new check alone, no thread on either side and L read-write with no
+skip; without route 3's skip (`mount`), the new check alone, L's thread
+running with 0 skips. The holder read-write at the end logged skips in
+`join` and `mount` (7 each on A) and `replica` and `restart` (1 each on B).
+The expected reading had named a candidate, not judged by any check: a
+replica's thread, taking the no-source return each poll, might print
+`hammer2_sync_slaves: error N`. No kept kernel log of the trial holds the
+line. No kernel report and no core file.
+
+The batch (`final.log`, tip `e8aa58a1`, whose `src/` is `5efda92b`'s) on
+`h2debug-7.3tls` and `h2kasan-7.3tls`, both guests, `cluster-wire.sh`
+`H2_WIRE_TLS=1 H2_LEASE=<cell>`:
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `join`, `restart` | 38 each, 0 failed | 38 each, 0 failed |
+| `joinpre`, `replica` | 35 each, 0 failed | 35 each, 0 failed |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 36 each, 0 failed | 36 each, 0 failed |
+| `gap`, `nolink` | 34 each, 0 failed | 34 each, 0 failed |
+| `rodev` without the mount's start | exit 1, the thread check alone (rerun) | not run |
+| `replica` without the row's start | exit 1, the thread check alone | not run |
+| `mount` without route 3's skip | exit 1, the thread check alone | not run |
+| `cluster-dmsg.sh`: default, TLS, holds, lease | 88, 83, 19, 25, 0 failed | 88, 83, 19, 25, 0 failed |
+| `cluster-wire.sh` pass, TLS | 45, 41, 0 failed | 45, 41, 0 failed |
+| `cluster-sync.sh` | 65, 0 failed | 65, 0 failed |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures each | 0 failures each |
+
+The batch's first run of `rodev` without the mount's start was void:
+`artix-s6-kde` did not answer ssh in five minutes and the harness exited
+2 before any check (`final-rodev-nomountthr-e8aa58a1.out`). The guest was
+shut down by the batch before it could be read; the line appears in 5
+of the 4,132 run outputs kept in the notes since 2026-11-12, this one
+among them. The control was run again on
+its own after the batch (`rerun-ctl.log`), as the table shows. Of the
+batch's 43 runs, 40 exited 0, the two other controls 1 and the void run 2.
+None of the 66 kernel logs the batch kept holds a KASAN, UBSAN, WARNING,
+lockdep or oops line, and no core file was written.
+
+Instruments at `5efda92b` (`host-instruments-5efda92b.log`): W=1 on four
+trees, with and without `HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16
+and smatch 59 candidates, the same sets as `57701fbe`'s; the compile
+database 24 entries.
+
+### Review
+
+Code review round 1 (`reviewer`, over `20ab99f9..51c15e18`) returned
+FIX-FIRST with five findings
+(`p8-notes/lease9/review-code-inc1-round1-dispositions.md`, report beside
+it). Refuted at their lines: a lock-order inversion between the row ioctls'
+volume lock and `hammer2_mntlk` (each ioctl lets the volume lock go before
+it takes `hammer2_mntlk`, `hammer2_ioctl.c:270-272`, `:330-332`), and a
+thread outliving its PFS after a failed mount (`hammer2_pfsfree()` deletes
+every slot's thread before the free, `hammer2_vfsops.c:1198-1214`). Two
+were stated safe by the reviewer, and the fifth, a cumulative skip count
+passing without the property, was refused: the line prints only in route
+3's branch (`hammer2_synchro.c:1995-2004`), and the `noroute3` control reads 0.
+The round changed nothing, so no second round ran.
+
+### Left open
+
+- A replica's thread finds no source: its pass takes the no-source return
+  each poll until row 6's second increment finds the source by the term.
+- In `elect`, `down` and `gap` the election is the debug parameter's,
+  which sets no `lease_holder`; no `CL` is read-write there and route 3 is
+  read only in the cells whose holder mounted read-write.
