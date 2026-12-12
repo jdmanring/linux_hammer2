@@ -448,6 +448,10 @@
 # election's refusal of two local masters and pfs-create's of a member's
 # cluster id leave by their functions' own exits. No category is new.
 # See README.kernel-style.md.
+# 1,826 to 1,828: the member's own thread. hammer2_lease_thr_start()'s
+# prototype in hammer2.h draws an unnamed argument, and the member test's
+# slot, factored out as hammer2_lease_slot(), returns it with one
+# `return (i);`. No category is new. See README.kernel-style.md.
 25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -473,12 +477,12 @@
 1 do not initialise statics to 0
 25 do not use assignment in if condition
 3 else is not generally useful after a break or return
-584 function definition argument 'X' should also have an identifier name
+585 function definition argument 'X' should also have an identifier name
 17 plain inline is preferred over __inline
 4 please, no space before tabs
 286 please, no spaces at the start of a line
 90 quoted string split across lines
-429 return is not a function, parentheses are not required
+430 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 5 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)

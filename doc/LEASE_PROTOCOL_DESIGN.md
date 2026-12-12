@@ -2886,10 +2886,11 @@ hold two local masters, joined before the rows that made it one; an
 election refuses it `EBUSY` through its own exit and line, so its remount to read-write fails and it stays a replica.
 Route 3 is the test at the pass's head beside the read-only refusal: a
 holder's own slot skips its pass, with one rate-limited line. With the
-join and that election refused, a holder's own slot has a thread only
+join and that election refused, a holder's own slot had a thread only
 where a PFS root's `pfs_nmasters` on media is above one, a field nothing
 in this tree or in DragonFly's userland writes and a foreign image can
-carry.
+carry, until row 6's first increment, below, gave every member's own
+slot one.
 
 Departures. Section 4 refuses the join while the PFS holds the term; it
 is refused while the PFS is a member, held or not, since a replica's
@@ -2904,7 +2905,8 @@ disk carrying a MASTER of `CL`, made on B before B's own `CL` and copied
 for A, opened on L. `join`: L elected by its remount, then the disk's
 `ROOT` mounted: the join refused with its line, `pfs-create` of the
 cluster id refused `EBUSY`, a second election elected at term 2 on one
-local master, the holder writing, and no sync thread on it. `joinpre`:
+local master, the holder writing, and its own slot's one thread skipping
+its passes. `joinpre`:
 the disk opened on L before the dial, so its master joins before the
 rows; L registers its peer at clindex 2 among three masters and its
 remount is refused `EBUSY`. Their controls: the join's refusal removed
@@ -2912,3 +2914,26 @@ remount is refused `EBUSY`. Their controls: the join's refusal removed
 skip their passes), the create's refusal removed, and the election's
 count removed, alone (`joinpre` elected, its own slots skipping their
 passes) and with route 3's skip removed as well.
+
+The member's own thread (row 6's first increment, T2). A member's root and
+its one local MASTER count one master, so the thread loop of
+`hammer2_pfsalloc()` leaves its slot without a thread, and registration,
+which raises `pfs_nmasters`, runs on a connection's work item and starts
+none. `hammer2_lease_thr_start()` starts the thread on the slot the member
+test reads, once that slot's device is read-write, under `hammer2_mntlk`:
+at the mount, after its upgrade of a replica's device and its two
+refusals, and at a row's add or delete, beside the replica recompute. A
+member made by a mount after its rows or by a row after its mount has the
+thread either way, and the unmount's freeze and the device's teardown stop
+it as any other. Section 5 puts the start at mount; the thread loop cannot
+hold it, since a read-only mount opens the device read-only there and
+upgrades it afterwards. The holder's thread skips each pass, so route 3 is
+reached on every holder. A replica's thread copies nothing yet: with two
+masters and one remote slot its collect makes no quorum, until row 6's
+second increment finds its source by the term.
+
+Read by every `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE` cell: each `CL`'s
+own slot runs one `h2nod-CL` thread, two on L in `joinpre`, and a `CL`
+read-write, the holder, logs a skip. Its controls: the mount's start
+removed (`rodev`, whose B row is the mount step's), the row's start removed
+(`replica`), and route 3's skip removed (`mount`).
