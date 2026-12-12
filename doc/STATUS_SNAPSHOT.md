@@ -130,8 +130,9 @@ has been read back by DragonFly and the other way round
   its sync thread, the holder's skipping every pass. Since 1.0.145
   a replica's snapshot pass takes the holder's element as its source
   and copies the holder's writes to its own element; with the link
-  down it finds no source and copies nothing. The live pass
-  (`sync_snapshot=0`) copies nothing on a replica.
+  down it finds no source and copies nothing. Since 1.0.146 a
+  replica runs no live pass, its idle stamp and `sync_snapshot=0`
+  included, since its source writes throughout the holder's term.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
