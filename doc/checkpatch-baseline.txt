@@ -443,6 +443,11 @@
 # unchanged, at the ends of REMOTE_ADD and REMOTE_DEL in hammer2_ioctl.c no
 # longer draw the warning now that a block precedes each. No category is
 # new. See README.kernel-style.md.
+# 1,825 to 1,826: the local join. hammer2_pfsalloc()'s refusal of a
+# member's second element returns with one `return (pmp);`; the
+# election's refusal of two local masters and pfs-create's of a member's
+# cluster id leave by their functions' own exits. No category is new.
+# See README.kernel-style.md.
 25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -473,7 +478,7 @@
 4 please, no space before tabs
 286 please, no spaces at the start of a line
 90 quoted string split across lines
-428 return is not a function, parentheses are not required
+429 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 5 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)
