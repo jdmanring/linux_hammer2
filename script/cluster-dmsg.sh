@@ -499,6 +499,11 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		hammer2 -s $M pfs-create LC >/dev/null 2>&1 || { echo "lease LC not made"; exit 1; }
 		XLC=$(hammer2 -s $M pfs-clid LC 2>/dev/null)
 		mkdir -p $ML && mount -t hammer2 /dev/vdb@LC $ML || { echo "lease LC mount failed"; exit 1; }
+		# vdc's LC joins the cluster here, before the MASTER row below makes
+		# LC a lease member: a member admits no second local element, so a
+		# create after the row is refused EBUSY.  A member holding two local
+		# masters is refused the election and still answers the commands.
+		hammer2 -s $M2 -t MASTER -u $XLC pfs-create LC >/dev/null 2>&1 || { echo "lease vdc LC not made"; exit 1; }
 		echo "lease-row $($S add $M --clid $XLC --label lc --path span:127.0.0.1:9 --type master 2>&1 | tr '\n' ' ') xlc=$XLC"
 		hl() {	# hl <arm> <h2attach args>: hm2lease on vdb's LC over a plaintext pair
 			a=$1; shift
@@ -531,9 +536,8 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		echo "p13-rows $($S add $M --clid $XLC --label lc --path span:127.0.0.1:9 --type master 2>&1 | tr '\n' ' ') del=$($S del $M --path span:127.0.0.1:10 >/dev/null 2>&1; echo $?)"
 		hl p13 --lease rec; lc p13
 
-		# K0 to K3, kernel to kernel: vdc's LC joins the cluster, the link
-		# binds it by key, and the lease_ask parameter asks
-		hammer2 -s $M2 -t MASTER -u $XLC pfs-create LC >/dev/null 2>&1 || { echo "lease vdc LC not made"; exit 1; }
+		# K0 to K3, kernel to kernel: vdc's LC, joined before the row, is
+		# the peer, the link binds it by key, and the lease_ask parameter asks
 		echo "lease-row-c $($S add $M2 --clid $XLC --label lc --path span:127.0.0.1:9 --type master 2>&1 | tr '\n' ' ')"
 		ask() {	# ask <arm> <request>: the parameter's status and its line
 			n0=$(klog 'hammer2: lease ask LC ')
@@ -817,9 +821,12 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	echo "s55e-after listed=$(pl CL.h2sync-src)"
 
 	# CL mounted with a row, its peer name held by a MASTER PFS of
-	# subtype none; then SNAPDEL naming CL itself
+	# subtype none; then SNAPDEL naming CL itself.  The row admits the
+	# peer (the snapshot server takes a row of any type) and is a SLAVE:
+	# a MASTER row would make CL a lease member, whose cluster s55p's
+	# create of a second local element is refused EBUSY.
 	mkdir -p /mnt/h2cl; mount -t hammer2 /dev/vdb@CL /mnt/h2cl; echo "s55f-mount $?"
-	echo "s55f-row $($S add $M --clid $XCL --label cl --path span:127.0.0.1:5 2>&1 | tr '\n' ' ')"
+	echo "s55f-row $($S add $M --clid $XCL --label cl --path span:127.0.0.1:5 --type slave 2>&1 | tr '\n' ' ')"
 	sleep 1; k0=$(klog 'PFS CL.h2sync-peer kept: a stale delete takes only a snapshot')
 	hsnap s55f --pfs CL
 	echo "s55f-lines kept=$(($(klog 'PFS CL.h2sync-peer kept: a stale delete takes only a snapshot') - k0)) listed=$(pl CL.h2sync-peer)"
