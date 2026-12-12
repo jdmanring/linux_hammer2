@@ -1376,9 +1376,9 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		/*
 		 * No source to snapshot: no quorum, or the focus is this
 		 * element itself, a master with no other master to read.  The
-		 * live pass runs then, as it did before this one existed: its
-		 * own collect finds the same and copies nothing, and the pass
-		 * is counted where the harness counts passes.
+		 * live pass runs then, as before this one existed, but not on
+		 * a lease replica (hammer2_sync_pass_live()): its collect finds
+		 * the same, copies nothing, and is counted as a pass.
 		 *
 		 * XXX Linux: a remote master's device is a connection, on
 		 * which hammer2_pfs_snapshot() has the master take the
@@ -1430,11 +1430,11 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (chain == NULL || stid == mtid)
 			return (0);
 		/*
-		 * The idle stamp is the live pass: with the master idle its
-		 * root scan finds every inode's tid equal and acts on none,
-		 * and its PFSROOT arm copies the live root's fields and
-		 * stamps the slave root with the live tid.  How many of these
-		 * a quiet master costs is the `idlestamp` count.
+		 * The idle stamp is the live pass, not run on a lease replica
+		 * (hammer2_sync_pass_live()): with the master idle its root
+		 * scan finds every inode's tid equal and acts on none, and its
+		 * PFSROOT arm copies the live root's fields and stamps the
+		 * slave root with the live tid; `idlestamp` counts them.
 		 */
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: idlestamp clindex %d tid %016llx\n",
