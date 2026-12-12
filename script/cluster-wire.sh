@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=copy|elect|down|gap|gone|join|joinpre|mount|nolink|restart|replica|rodev runs an election of section 3 of
+# H2_LEASE=copy|elect|down|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -350,7 +350,11 @@
 # to H's own media, read from the device after ROOT's sync commits it (the
 # pass's flush writes no volume header on a replica); with the link hung up L writes a
 # third, and H's passes find no source, verify nothing and leave it off
-# H's media; H's rows carry its verified cut. Each cell's control is a module built without the rule it reads, handed
+# H's media; H's rows carry its verified cut. idle: L elected by its
+# remount writes one file, H's pass verifies it, and with L quiet and
+# the link up H's thread polls idle; the cell reads what each idle poll
+# compares (the replica's root tid against the holder's) and whether it
+# runs the idle stamp, section 11's I2. Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -564,7 +568,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; copy|elect|down|gap|gone|join|joinpre|mount|nolink|restart|replica|rodev) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, gap, gone, join, joinpre, mount, nolink, restart, replica or rodev" >&2; exit 2;; esac
+case $LEASE in 0) ;; copy|elect|down|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, gap, gone, idle, join, joinpre, mount, nolink, restart, replica or rodev" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1384,6 +1388,8 @@ J5='lease member admits no local element: CL left unattached'
 SK='sync pass skipped on clindex [0-9]*: lease holder'
 VF='syncsnap: verified clindex'
 NQ='syncsnap: noquorum clindex'
+IDL='syncsnap: idle clindex'
+IST='syncsnap: idlestamp clindex'
 eline() {	# eline <tag> <count before>: the election's line after that count
 	n=0; until [ "$(klog "$EL")" -gt "$2" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$1-lines $(( $(klog "$EL") - $2 ))"
@@ -1525,6 +1531,23 @@ pass)
 	sync -f $R; echo "$t-sync-rc $?"
 	hammer2 -v show /dev/vdb > /tmp/h2show 2>/dev/null
 	for f in "$@"; do echo "$t-media-$f $(grep -c "filename \"lease-$f\"" /tmp/h2show)"; done
+	;;
+idle)
+	# with the link up after a verified pass: three idle polls awaited
+	# 40 s (the thread polls every 5 s), then the idle and idle-stamp
+	# lines since, the verified and no-source passes since, and of the
+	# idle lines how many print the slave root's tid equal to the master's
+	t=$2; i0=$(klog "$IDL"); s0=$(klog "$IST"); v0=$(klog "$VF"); q0=$(klog "$NQ")
+	n=0; until [ "$(klog "$IDL")" -ge $((i0 + 3)) ] || [ $n -ge 80 ]; do sleep 0.5; n=$((n + 1)); done
+	kl | grep "$IDL" | tail -n +$((i0 + 1)) | sed -n 's/.* master \([0-9a-f]*\) slave \([0-9a-f]*\)$/\1 \2/p' > /tmp/h2idle
+	echo "$t-idle $(grep -c . /tmp/h2idle)"
+	echo "$t-wait $((n / 2))"
+	echo "$t-equal $(awk '$1 == $2' /tmp/h2idle | grep -c .)"
+	echo "$t-tids $(tail -n 1 /tmp/h2idle)"
+	echo "$t-stamps $(( $(klog "$IST") - s0 ))"
+	echo "$t-verified $(( $(klog "$VF") - v0 ))"
+	echo "$t-noquorum $(( $(klog "$NQ") - q0 ))"
+	rm -f /tmp/h2idle
 	;;
 nopass)
 	# with no source: two no-source passes after <noquorum count> awaited
@@ -2484,6 +2507,9 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh read hr1 lw && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh read hr2 lw2;;
 	rodev)	true;;
+	idle)	phase $LL lease.sh rw lm && phase $LL lease.sh write lw &&
+		    phase $LH lease.sh snap cs && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
+		    phase $LH lease.sh idle ci;;
 	copy)	phase $LL lease.sh rw lm && phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
 		    phase $LH lease.sh snap cs && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
 		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
@@ -2704,6 +2730,13 @@ if [ "$LEASE" != 0 ]; then
 		hcut=$(grep 'syncsnap: level clindex' "$hk" 2>/dev/null | tail -1 | sed -n 's/.* cut \([0-9a-f]\{16\}\) error 0$/\1/p')
 		nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 1 data_term 1 held 0 cut 0x$hcut ")
 		rec "$LL" 1 1 1 && [ -n "$hcut" ] && [ "$hcut" != 0000000000000000 ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "copy: the media carry L at term 1 held, and H at term 1, data_term 1, not held, with its last verified cut" $? "L $(rr "$LL") H $(rr "$LH"), H's last level cut ${hcut:-none}";;
+	idle)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ]; check "idle: L elected by its remount at term 1 writes a file as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc)"
+		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "idle: H's pass verifies and ROOT's sync commits L's file to H's media" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, sync rc $(val "$LH" cp-sync-rc), lw $(val "$LH" cp-media-lw)"
+		# the window is the reading's premise; what the polls do is printed,
+		# and judged once increment 3 has a prediction to hold them to
+		[ "$(num "$(val "$LH" ci-idle)" 0)" -ge 3 ]; check "idle: with L quiet and the link up H's thread polls idle three times after its pass" $? "${LH:-?} idle polls $(val "$LH" ci-idle) in $(val "$LH" ci-wait) s, slave tid equal to the master's in $(val "$LH" ci-equal), last master and slave $(val "$LH" ci-tids), idle stamps $(val "$LH" ci-stamps), verified passes $(val "$LH" ci-verified), no-source passes $(val "$LH" ci-noquorum)"
+		rec "$LL" 1 1 1; check "idle: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	rodev)
 		[ "$(val B rodev-root-umount-rc)" = 0 ] && [ "$(val B rodev-mount-rc)" = 0 ] && [ "$(val B rodev-mount-ro)" = 1 ] && [ "$(val B rodev-root-mounted)" = 0 ]; check "rodev: B's CL mounted read-only is its device's first mount, ROOT unmounted" $? "ROOT umount $(val B rodev-root-umount-rc), CL mount $(val B rodev-mount-rc) read-only $(val B rodev-mount-ro), ROOT mounted $(val B rodev-root-mounted)"
 		[ "$(val B rodev-grant-rc)" = 0 ] && [ "$(val B rodev-grant-line)" = "error 0" ]; check "rodev: a grant of term 1 on that read-only mount commits through the replica's own element" $? "rc $(val B rodev-grant-rc), line '$(val B rodev-grant-line)'"
