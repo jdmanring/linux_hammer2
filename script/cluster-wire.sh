@@ -354,7 +354,8 @@
 # remount writes one file, H's pass verifies it, and with L quiet and
 # the link up H's thread polls idle; the cell reads what each idle poll
 # compares (the replica's root tid against the holder's) and whether it
-# runs the idle stamp, section 11's I2. Each cell's control is a module built without the rule it reads, handed
+# runs the idle stamp, which I2 refuses on a replica; H2_LEASE_LIVE=1, its
+# control, turns the live pass back on at the idle step. Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -477,6 +478,7 @@ SNAPHOLD=${H2_WIRE_SNAPHOLD:-0}
 FREEHOLD=${H2_WIRE_FREEHOLD:-0}
 JOIN=${H2_WIRE_JOIN:-0}
 LEASE=${H2_LEASE:-0}
+LIVE=${H2_LEASE_LIVE:-0}	# the idle cell's control: the live pass on a replica again
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -1390,6 +1392,7 @@ VF='syncsnap: verified clindex'
 NQ='syncsnap: noquorum clindex'
 IDL='syncsnap: idle clindex'
 IST='syncsnap: idlestamp clindex'
+NLV='syncsnap: live pass not run on lease replica clindex'
 eline() {	# eline <tag> <count before>: the election's line after that count
 	n=0; until [ "$(klog "$EL")" -gt "$2" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$1-lines $(( $(klog "$EL") - $2 ))"
@@ -1537,7 +1540,10 @@ idle)
 	# 40 s (the thread polls every 5 s), then the idle and idle-stamp
 	# lines since, the verified and no-source passes since, and of the
 	# idle lines how many print the slave root's tid equal to the master's
-	t=$2; i0=$(klog "$IDL"); s0=$(klog "$IST"); v0=$(klog "$VF"); q0=$(klog "$NQ")
+	t=$2; i0=$(klog "$IDL"); s0=$(klog "$IST"); v0=$(klog "$VF"); q0=$(klog "$NQ"); l0=$(klog "$NLV")
+	# live: the control, the live pass on the replica again (debug build)
+	[ "$3" = live ] && echo 1 > $P/sync_lease_live
+	echo "$t-live $(cat $P/sync_lease_live 2>/dev/null || echo none)"
 	n=0; until [ "$(klog "$IDL")" -ge $((i0 + 3)) ] || [ $n -ge 80 ]; do sleep 0.5; n=$((n + 1)); done
 	kl | grep "$IDL" | tail -n +$((i0 + 1)) | sed -n 's/.* master \([0-9a-f]*\) slave \([0-9a-f]*\)$/\1 \2/p' > /tmp/h2idle
 	echo "$t-idle $(grep -c . /tmp/h2idle)"
@@ -1547,6 +1553,7 @@ idle)
 	echo "$t-stamps $(( $(klog "$IST") - s0 ))"
 	echo "$t-verified $(( $(klog "$VF") - v0 ))"
 	echo "$t-noquorum $(( $(klog "$NQ") - q0 ))"
+	echo "$t-notrun $(( $(klog "$NLV") - l0 ))"
 	rm -f /tmp/h2idle
 	;;
 nopass)
@@ -2509,7 +2516,7 @@ if [ "$LEASE" != 0 ]; then
 	rodev)	true;;
 	idle)	phase $LL lease.sh rw lm && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh snap cs && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    phase $LH lease.sh idle ci;;
+		    phase $LH lease.sh idle ci $([ "$LIVE" = 1 ] && echo live);;
 	copy)	phase $LL lease.sh rw lm && phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
 		    phase $LH lease.sh snap cs && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
 		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
@@ -2736,6 +2743,7 @@ if [ "$LEASE" != 0 ]; then
 		# the window is the reading's premise; what the polls do is printed,
 		# and judged once increment 3 has a prediction to hold them to
 		[ "$(num "$(val "$LH" ci-idle)" 0)" -ge 3 ]; check "idle: with L quiet and the link up H's thread polls idle three times after its pass" $? "${LH:-?} idle polls $(val "$LH" ci-idle) in $(val "$LH" ci-wait) s, slave tid equal to the master's in $(val "$LH" ci-equal), last master and slave $(val "$LH" ci-tids), idle stamps $(val "$LH" ci-stamps), verified passes $(val "$LH" ci-verified), no-source passes $(val "$LH" ci-noquorum)"
+		[ "$(num "$(val "$LH" ci-stamps)" 1)" = 0 ] && [ "$(num "$(val "$LH" ci-notrun)" 0)" -ge "$(num "$(val "$LH" ci-idle)" 1)" ]; check "idle: no idle poll on the replica runs the live pass, each one saying so (I2)" $? "${LH:-?} sync_lease_live $(val "$LH" ci-live), idle polls $(val "$LH" ci-idle), idle stamps $(val "$LH" ci-stamps), live passes not run $(val "$LH" ci-notrun)"
 		rec "$LL" 1 1 1; check "idle: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	rodev)
 		[ "$(val B rodev-root-umount-rc)" = 0 ] && [ "$(val B rodev-mount-rc)" = 0 ] && [ "$(val B rodev-mount-ro)" = 1 ] && [ "$(val B rodev-root-mounted)" = 0 ]; check "rodev: B's CL mounted read-only is its device's first mount, ROOT unmounted" $? "ROOT umount $(val B rodev-root-umount-rc), CL mount $(val B rodev-mount-rc) read-only $(val B rodev-mount-ro), ROOT mounted $(val B rodev-root-mounted)"
