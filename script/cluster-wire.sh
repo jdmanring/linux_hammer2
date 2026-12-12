@@ -1353,7 +1353,8 @@ cat > "$W/lease.sh" <<'GUEST'
 # gather, CL unmounted in the hold, then mounted again in the background
 # with its status read under a bound, since a lock the election kept
 # leaves the mount waiting; lines: the servers' refusals and the bound's,
-# read at the end; rw <tag>: CL remounted read-write, the status, the
+# read at the end, with CL's mode, its h2nod-CL threads and the holder's
+# skips, awaited 15 s on a read-write CL; rw <tag>: CL remounted read-write, the status, the
 # election's line, the mode after and the detaches the grant made;
 # rwmount <tag>: CL mounted read-write from unmounted, the same readings;
 # umount <tag>: CL unmounted; write <tag>: a file written and fsynced on CL,
@@ -1468,6 +1469,16 @@ read)
 lines)
 	echo "lease-refused $(klog 'HM2 lease[a-z]* refused')"
 	echo "lease-bound $(klog 'refused: more than')"
+	# T2: the CL's own slot has its thread after the rows or the mount; a
+	# CL read-write is the holder (only a mount's election sets it), whose
+	# thread polls every 5 s and skips each pass (route 3)
+	m=$(awk -v c=$C '$2 == c { split($4, o, ","); print o[1]; f = 1 } END { if (!f) print "none" }' /proc/mounts)
+	if [ "$m" = rw ]; then
+		n=0; until [ "$(klog "$SK")" -ge 1 ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+	fi
+	echo "lease-cl-mode $m"
+	echo "lease-skipped $(klog "$SK")"
+	echo "lease-threads-cl $(ps -eo comm= > /tmp/h2ps4 && test -s /tmp/h2ps4 && { grep -cx 'h2nod-CL' /tmp/h2ps4; true; } || echo unread)"
 	;;
 jopen)
 	n=0; until [ "$(cat /sys/block/vdc/serial 2>/dev/null)" = "$3" ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
@@ -2637,7 +2648,7 @@ if [ "$LEASE" != 0 ]; then
 	rodev)
 		[ "$(val B rodev-root-umount-rc)" = 0 ] && [ "$(val B rodev-mount-rc)" = 0 ] && [ "$(val B rodev-mount-ro)" = 1 ] && [ "$(val B rodev-root-mounted)" = 0 ]; check "rodev: B's CL mounted read-only is its device's first mount, ROOT unmounted" $? "ROOT umount $(val B rodev-root-umount-rc), CL mount $(val B rodev-mount-rc) read-only $(val B rodev-mount-ro), ROOT mounted $(val B rodev-root-mounted)"
 		[ "$(val B rodev-grant-rc)" = 0 ] && [ "$(val B rodev-grant-line)" = "error 0" ]; check "rodev: a grant of term 1 on that read-only mount commits through the replica's own element" $? "rc $(val B rodev-grant-rc), line '$(val B rodev-grant-line)'"
-		[ "$(val B rodev-write-rc)" != 0 ] && [ "$(val B rodev-write-err)" = "Read-only file system" ]; check "rodev: the mount still refuses a change to its root EROFS" $? "write rc $(val B rodev-write-rc) err '$(val B rodev-write-err)' (pass refusals $(val B rodev-refused), no thread before the dial)"
+		[ "$(val B rodev-write-rc)" != 0 ] && [ "$(val B rodev-write-err)" = "Read-only file system" ]; check "rodev: the mount still refuses a change to its root EROFS" $? "write rc $(val B rodev-write-rc) err '$(val B rodev-write-err)' (pass refusals $(val B rodev-refused))"
 		[ "$(val B rodev-cl-umount-rc)" = 0 ] && [ "$(val B rodev-root-mount-rc)" = 0 ]; check "rodev: ROOT and the CL mounted again as the setup had them" $? "CL umount $(val B rodev-cl-umount-rc), ROOT mount $(val B rodev-root-mount-rc)"
 		rec B 1 0 0 && rec A 0 0 0; check "rodev: B's media carry term 1 not held, A's term 0" $? "$(rr B) $(rr A)";;
 	nolink)
@@ -2650,7 +2661,7 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LL" jc-rc)" != 0 ] && case "$(val "$LL" jc-err)" in *[Bb]usy*) true;; *) false;; esac; check "join: a pfs-create of the cluster id on L is refused EBUSY, CL being a member's" $? "${LL:-?} rc $(val "$LL" jc-rc), '$(val "$LL" jc-err)'"
 		el "$LL" lj 0 "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1"; check "join: a second election of L, which more than one local master would refuse, elects it at term 2" $? "$(lr "$LL" lj)"
 		[ "$(val "$LL" lw-rc)" = 0 ]; check "join: L writes and fsyncs a file as the holder" $? "${LL:-?} rc $(val "$LL" lw-rc)"
-		[ "$(val "$LL" js-skipped)" = 0 ] && [ "$(val "$LL" js-syncthreads)" = 0 ] && [ "$(val "$LL" jx-rc)" = 0 ]; check "join: the holder runs no sync thread, so route 3 has no pass to skip, and the join disk unmounts" $? "${LL:-?} skips $(val "$LL" js-skipped), sync threads $(val "$LL" js-syncthreads), unmount rc $(val "$LL" jx-rc)"
+		[ "$(num "$(val "$LL" js-skipped)" 0)" -ge 1 ] && [ "$(val "$LL" js-syncthreads)" = 1 ] && [ "$(val "$LL" jx-rc)" = 0 ]; check "join: the holder runs one sync thread, its own slot's, which skips its passes (route 3), and the join disk unmounts" $? "${LL:-?} skips $(val "$LL" js-skipped), sync threads $(val "$LL" js-syncthreads), unmount rc $(val "$LL" jx-rc)"
 		rec "$LL" 2 2 1 && rec "$LH" 2 0 0; check "join: the media carry L at term 2 held and H at term 2 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	joinpre)
 		[ "$(val "$LL" jp-rc)" = 0 ] && [ "$(val "$LL" jp-refused)" = 0 ]; check "joinpre: the join disk opened on L before the dial joins its MASTER to L's CL, no member yet, with no refusal" $? "${LL:-?} mount rc $(val "$LL" jp-rc), refused joins $(val "$LL" jp-refused)"
@@ -2660,6 +2671,13 @@ if [ "$LEASE" != 0 ]; then
 		if [ "$(val "$LL" jr-mode)" = rw ]; then [ "$(num "$(val "$LL" js-skipped)" 0)" -ge 1 ]; else [ "$(val "$LL" js-skipped)" = 0 ]; fi && [ "$(val "$LL" jx-rc)" = 0 ]; check "joinpre: a holder's own slots skip their passes (route 3), a PFS holding no term skips none, and the join disk unmounts" $? "${LL:-?} mode $(val "$LL" jr-mode), skips $(val "$LL" js-skipped), sync threads $(val "$LL" js-syncthreads), unmount rc $(val "$LL" jx-rc)"
 		rec "$LL" 0 0 0 && rec "$LH" 0 0 0; check "joinpre: both media keep the record at term 0, not held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	esac
+	# T2: each CL's own slot has one thread, L's two in joinpre, where the
+	# join disk's element joined before the rows; a holder skips (route 3)
+	t2() {
+		w=1; [ "$LEASE" = joinpre ] && [ "$1" = "$LL" ] && w=2
+		[ "$(val $1 lease-threads-cl)" = $w ] && { [ "$(val $1 lease-cl-mode)" != rw ] || [ "$(num "$(val $1 lease-skipped)" 0)" -ge 1 ]; }
+	}
+	t2 A && t2 B; check "lease: each CL's own slot runs its sync thread (T2), and a CL read-write, the holder, skips its passes (route 3)" $? "A threads $(val A lease-threads-cl) mode $(val A lease-cl-mode) skips $(val A lease-skipped); B threads $(val B lease-threads-cl) mode $(val B lease-cl-mode) skips $(val B lease-skipped)"
 	# restart: L, unmounted, refuses H's gather once
 	nrf=0; [ "$LEASE" = restart ] && nrf=1
 	rfl=$(num "$(val "${LL:-A}" lease-refused)" 9); rfh=$(num "$(val "${LH:-B}" lease-refused)" 9)
