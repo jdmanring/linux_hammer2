@@ -2587,7 +2587,7 @@ detection is a safety check there and not only a cleanliness one.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:1706`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:1716`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
@@ -2937,3 +2937,20 @@ own slot runs one `h2nod-CL` thread, two on L in `joinpre`, and a `CL`
 read-write, the holder, logs a skip. Its controls: the mount's start
 removed (`rodev`, whose B row is the mount step's), the row's start removed
 (`replica`), and route 3's skip removed (`mount`).
+
+The replica's source (row 6's second increment). The snapshot pass elected
+its source by a collect over every slot but its own, which on a replica
+leaves the holder's element alone against two masters, no quorum, and
+the no-source return: the replica copied nothing. Section 5 names the
+source by the term, and the design reading for row 6 found it by a scan
+of the slots. Built instead on R1: on a replica the election's collect
+is started with no index named, so R1 leaves every local slot out, the
+thread's own with them, and the check counts the holder's root as the
+quorum (`hammer2_synchro.c:1261-1273`). A detach leaves no chain there and
+the no-source return; a redial is found at its new index by the same
+marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
+unchanged and copies nothing on a replica. Read by `cluster-wire.sh
+H2_LEASE=copy`: the replica's verified pass writes the holder's two files
+to its own device, with the link hung up its passes find no source and
+leave the holder's third write off it, and its rows carry its verified
+cut. Control: the election left naming its own slot.
