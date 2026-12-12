@@ -2084,8 +2084,14 @@ dropped from the inode cache inside its first sync interval; the
 pointer is read once with no lock, so the verdict is that instant's. A synchronization thread's pass flushes its own element
 with `FLUSH_ALL`, which raises and collapses dirty inode chains there
 outside any order, master or not: a lookup can meet that between the
-two elements' passes, which predates the order and is not read yet. A peer's write arriving through the server path
-(`hammer2_remote.c`) takes no order, which is P8's lease step.
+two elements' passes, which predates the order and is not read yet. The server path
+(`hammer2_remote.c`) runs only read descriptors, but a peer writing its own
+element takes none of this host's order locks, so a read of two
+elements, the peer's through that path, can meet the write between
+them. A PFS with a remote element refuses a read-write mount outside
+the lease; under it only the holder writes and a replica reads the
+holder's element alone (R1), so a two-master lease PFS has no such
+read. A replica with two remote slots, stage 4's, would.
 
 The lookups rerun by their target. The inode chain sync holds its
 inode's order across its elements, but a lookup holds only the directory

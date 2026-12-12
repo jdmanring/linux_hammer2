@@ -2776,8 +2776,9 @@ starts no thread, so the test is not built. A read in flight when the
 grant detaches a slot may answer `ENOTCONN` for it (the slot found empty
 is fed that error); only reads can be in flight, the PFS being read-only
 until the transition. A holder remounted read-only keeps no slot and its
-quorum returns to the cluster's, so its reads answer `ENOTCONN` until
-increment 2's R1 reaches the new holder's element. A lease request is
+quorum returns to the cluster's, so its reads answer `ENOTCONN`; as a
+replica since 1.0.142, it reaches a holder's element only once that
+element is registered again. A lease request is
 served only for a mounted PFS, so an unmounted former holder answers no
 gather, and while it stays unmounted no other member is elected (rule
 1): safe, and live only once it mounts again or section 8's bound
@@ -2812,3 +2813,61 @@ the member test: before it tested the element's type, B's SLAVE `CL`
 ran the election for both and failed them, and A's teardown mount, under
 a row typing B a MASTER, ran one too; A's row is typed SLAVE outside
 `H2_LEASE` since.
+
+The replica's mount (1.0.142, row 5's second increment). A member
+mounted read-only is a replica: `pmp->lease_replica` is set under
+`hammer2_mntlk` once the root dentry exists. Its device opens
+read-write whatever the mount's flag: when the member's device is
+read-only the mount runs the remount's upgrade (`hammer2_remount_impl()`),
+and a device that refuses it leaves the mount read-only with one line.
+`pmp->rdonly` and `SB_RDONLY` stay set, so the VFS refuses every write.
+A row is added by an ioctl on a mounted PFS, so a read-only mount can
+precede the row that makes it a member: `REMOTE_ADD` and `REMOTE_DEL`
+recompute the flag for every PFS mounted read-only
+(`hammer2_lease_replica_update()`), under `hammer2_mntlk` once the
+volume data lock is released, the order the mount takes the two in. No
+upgrade is needed there, since both ioctls refuse a read-only device and
+an open device does not return to read-only. A remount to read-only sets
+the flag from the rows; the election's success, beside `pmp->rdonly`
+cleared, and the unmount clear it.
+
+R1 as built: `hammer2_xop_start_except()` leaves each local slot of a
+replica's PFS out of every frontend XOP and marks it
+`HAMMER2_CITEM_LEASESKIP`, whether or not the inode holds a chain there,
+since an inode first resolved through the holder holds none at the
+replica's slot. The PFS sync's chain sync and its two flushes are
+exempt: their commits, the pass's and the term's, are the replica's own
+writes. The thread's XOPs name their own slot and are never marked.
+`hammer2_cluster_check()` passes over a marked element in both its
+passes and takes a base of one when any element is marked, so the
+holder's chain alone is a quorum, and a replica whose holder's slot is
+detached or was never registered reads `ENOTCONN`, never its own
+element's copy. A lookup on such a replica answers the same, so a create
+there fails `ENOTCONN` before the VFS can refuse it `EROFS`.
+
+Departures. Route 3, the holder's own slot taking no pass, is not
+built. A MASTER slot's thread starts only when `hammer2_pfsalloc()` is
+called with a chain while `pfs_nmasters` is above one; the device
+mount's call comes before registration, and a mount of a PFS still
+listed passes no chain, so on two hosts a holder's own slot has no
+thread at all. It is built with the local join, row 5's third
+increment, which starts the thread it guards. The `DEFER` above the
+order in `hammer2_xop_start_except()` is narrowed rather than retired:
+no read of a two-master lease PFS spans two elements, and a replica with
+two remote slots, stage 4's, brings the case back. Its premise as first
+written, a peer's write run on a local element through the server path,
+was never true: the server runs the read descriptors alone.
+
+Read by `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=replica|rodev`. Both
+`CL`s are mounted read-only before the dial and become replicas when
+the dial adds their rows, which every lease cell now has; `restart`,
+`mount`, `elect` and `gone` read as before. `replica`: L elected by its
+remount writes two files; H reads the first through L's element alone
+with L's digest and then, the link hung up, reads the second
+`ENOTCONN`. `rodev`: B's row added and its `ROOT` unmounted first, so
+B's `CL` mounted read-only is its device's first mount and a member's;
+a grant of term 1 commits through the replica's own element, a change
+to the mount's root is refused `EROFS`, and the media carry the term.
+Their controls: the skip removed, the check's pass over marked elements
+removed, the recompute at a row's add removed, the upgrade removed, and
+the exemption removed.

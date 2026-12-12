@@ -127,7 +127,13 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   build's `lease_elect` parameter. A member that answers can refuse that
   mount, and on two masters one that does not answer delays it by the
   election's two asks, each bounded by `remote_timeout_ms`, before it
-  fails; no run has read that wait. Each
+  fails; no run has read that wait. A read-only mount of a lease
+  member (1.0.142) opens its device read-write, the upgrade a
+  read-write remount makes, so the member's own term and pass can be
+  written: `mount -o ro` of such a PFS writes its device though the
+  mount itself refuses every write, and a device that refuses the
+  upgrade leaves the mount read-only with one line. Its reads reach
+  the holder's element alone and never its own. Each
   request holds the host's
   global mount lock (`hammer2_mntlk`) until it is answered, since a PFS
   carries no reference count that could hold it instead: up to
