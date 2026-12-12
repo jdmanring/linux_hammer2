@@ -117,9 +117,12 @@ has been read back by DragonFly and the other way round
   PFS mounts read-only. A member of P8's lease mounted read-write runs
   the election since 1.0.141 and, elected, detaches every remote
   element before it writes, so it writes alone as the term's holder;
-  a refused election fails the mount with `EROFS` or `ENOTCONN`. The
-  other members' read-write mount and their copy of the holder's
-  writes are the rest of the note's row 5
+  a refused election fails the mount with `EROFS` or `ENOTCONN`. A
+  member mounted read-only is a replica since 1.0.142: its reads reach
+  the holder's element alone and answer `ENOTCONN` with no holder
+  reachable, and its device opens read-write for its own term and pass
+  while the mount stays read-only. The replicas' copy of the holder's
+  writes is the note's row 6, after the local join that ends row 5
   (`doc/LEASE_PROTOCOL_DESIGN.md`, section 16).
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
