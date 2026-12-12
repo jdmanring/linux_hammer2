@@ -2409,7 +2409,7 @@ next_hmp:
 	 * read-write whatever this mount's flag, so the pass and the term can
 	 * write it (section 4, "What a read-write device open writes"), the
 	 * upgrade the remount makes; a device that refuses it stays
-	 * read-only and the pass says so.  pmp->rdonly and SB_RDONLY stay
+	 * read-only and its slot gets no thread.  pmp->rdonly and SB_RDONLY stay
 	 * set.  Its frontend reads the holder's element alone from the end of
 	 * this mount on (lease_replica, below).  A read-only mount made before
 	 * the row that makes it a member becomes a replica at that row's add
@@ -2447,6 +2447,8 @@ next_hmp:
 		deactivate_locked_super(sb);	/* ->kill_sb unmounts */
 		return (-EROFS);
 	}
+
+	hammer2_lease_thr_start(pmp);	/* Linux: the member's own slot */
 
 	/* Update readonly hmp if !rdonly. */
 	pmp->rdonly = rdonly || lease;	/* Linux: lease, until the grant */
