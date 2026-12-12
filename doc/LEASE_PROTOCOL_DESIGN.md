@@ -2880,10 +2880,10 @@ opened again. The member test takes the first local device's volume lock
 with the joining chain held, the order `hammer2_flush_core()` takes, and
 no volume-lock span takes a chain lock. A snapshot's root carries a fresh
 cluster id, so the walk finds no PFS for it. `pfs-create` refuses
-`EBUSY`, before its transaction, a cluster id whose mounted PFS is a
-member. A member can still hold two local masters, joined before the
-rows that made it one; an election refuses it `EBUSY` through its own
-exit and line, so its remount to read-write fails and it stays a replica.
+`EBUSY`, before its transaction, a cluster id whose listed PFS is a
+member, mounted or not, as in `hammer2_pfsalloc()`. A member can still
+hold two local masters, joined before the rows that made it one; an
+election refuses it `EBUSY` through its own exit and line, so its remount to read-write fails and it stays a replica.
 Route 3 is the test at the pass's head beside the read-only refusal: a
 holder's own slot skips its pass, with one rate-limited line. With the
 join and that election refused, a holder's own slot has a thread only
