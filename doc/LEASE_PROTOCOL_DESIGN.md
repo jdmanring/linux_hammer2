@@ -2392,7 +2392,7 @@ and the cell named must then fail on the check named and on no other.
 | the acknowledging pass writes the cut (1, 3) | the cut left with the unpruned round | the same order with the acknowledgment on a pruned pass |
 | a restart is a term change (3) | the holder resumes its term after a mount | a cut handed out before the crash compared with one after it, the older winning |
 | the gate reads the term, not the link (4) | today's predicate, a remote slot present | a replica mounted with its link down accepts a write |
-| the holder admits no element (4) | the local join's refusal off | the holder's frontend element count 2 on a read, from the printed count |
+| the holder admits no element (4) | the local join's refusal off | `join`: the refusal's line absent, and with the element joined the three checks that follow from it, the second election refused for more than one local master, threads on the holder, and the media left at the first term |
 | the holder's own slot takes no pass (4) | the pass's head test off | `noquorum` passes counted on the holder |
 | a replica's frontend reaches the holder alone (4, R1) | the skip off | a replica's read reaches two elements, from the printed count |
 | the source named by the term (5) | the quorum focus as source, three masters | the replica never passes while the other replica lags (`EINPROGRESS` counted) |
@@ -2734,8 +2734,8 @@ mount (below) and the debug build's `lease_elect` parameter, the PFS's
 label. `held` is cleared only by a demotion pass in a later term, which
 is not built, so a holder stays held across its own later elections.
 
-The read-write mount (1.0.141, row 5's first increment; row 5's other
-two, the replica's mount with R1 and the local join, follow). A PFS is a
+The read-write mount (1.0.141, row 5's first increment; the replica's
+mount with R1 and the local join are its second and third). A PFS is a
 lease member when its element on its first local device is a MASTER and
 its cluster has an enabled MASTER row there, the election's own count. A
 SLAVE beside a remote master, stage 2's shape, is none and keeps the
@@ -2851,7 +2851,7 @@ called with a chain while `pfs_nmasters` is above one; the device
 mount's call comes before registration, and a mount of a PFS still
 listed passes no chain, so on two hosts a holder's own slot has no
 thread at all. It is built with the local join, row 5's third
-increment, which starts the thread it guards. The `DEFER` above the
+increment, below, beside the refusals that keep it unreached. The `DEFER` above the
 order in `hammer2_xop_start_except()` is narrowed rather than retired:
 no read of a two-master lease PFS spans two elements, and a replica with
 two remote slots, stage 4's, brings the case back. Its premise as first
@@ -2871,3 +2871,44 @@ to the mount's root is refused `EROFS`, and the media carry the term.
 Their controls: the skip removed, the check's pass over marked elements
 removed, the recompute at a row's add removed, the election's clear of the
 flag removed, the upgrade removed, and the exemption removed.
+
+The local join (1.0.143, row 5's third increment). A lease member admits
+no second local element (route 2): once `hammer2_pfsalloc()`'s walk has
+found the PFS by cluster id, a chain that would join a member is left
+unattached with one line, and its element waits for its device to be
+opened again. The member test takes the first local device's volume lock
+with the joining chain held, the order `hammer2_flush_core()` takes, and
+no volume-lock span takes a chain lock. A snapshot's root carries a fresh
+cluster id, so the walk finds no PFS for it. `pfs-create` refuses
+`EBUSY`, before its transaction, a cluster id whose mounted PFS is a
+member. A member can still hold two local masters, joined before the
+rows that made it one; an election refuses it `EBUSY` through its own
+exit and line, so its remount to read-write fails and it stays a replica.
+Route 3 is the test at the pass's head beside the read-only refusal: a
+holder's own slot skips its pass, with one rate-limited line. With the
+join and that election refused, a holder's own slot has a thread only
+where a PFS root's `pfs_nmasters` on media is above one, a field nothing
+in this tree or in DragonFly's userland writes and a foreign image can
+carry.
+
+Departures. Section 4 refuses the join while the PFS holds the term; it
+is refused while the PFS is a member, held or not, since a replica's
+record and rows are its first device's as a holder's are. Section 4 has
+the holder's thread stay for a demotion and its pass return at once,
+which is what the skip does; the election's refusal of two local
+masters is not in section 4, and closes the shape a join before the rows
+leaves.
+
+Read by `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=join|joinpre`, with a third
+disk carrying a MASTER of `CL`, made on B before B's own `CL` and copied
+for A, opened on L. `join`: L elected by its remount, then the disk's
+`ROOT` mounted: the join refused with its line, `pfs-create` of the
+cluster id refused `EBUSY`, a second election elected at term 2 on one
+local master, the holder writing, and no sync thread on it. `joinpre`:
+the disk opened on L before the dial, so its master joins before the
+rows; L registers its peer at clindex 2 among three masters and its
+remount is refused `EBUSY`. Their controls: the join's refusal removed
+(the second election refused, the holder's slots taking threads that
+skip their passes), the create's refusal removed, and the election's
+count removed, alone (`joinpre` elected, its own slots skipping their
+passes) and with route 3's skip removed as well.

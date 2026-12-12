@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:3780`), the same form checkpatch reads at
+(`hammer2_remote.c:3797`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -617,6 +617,11 @@ prototype in `hammer2.h` gains an unnamed argument, and two
 `return (error);`, unchanged, at the ends of `REMOTE_ADD` and
 `REMOTE_DEL` in `hammer2_ioctl.c` no longer draw the warning now that a
 block precedes each. No category is new.
+
+1,825 to 1,826 with the local join: `hammer2_pfsalloc()`'s refusal of a
+member's second element returns with one `return (pmp);`, while the
+election's refusal of two local masters and pfs-create's of a member's
+cluster id leave by their functions' own exits. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
