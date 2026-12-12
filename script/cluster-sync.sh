@@ -344,6 +344,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'syncsnap: carried round clindex' 1
 	pat a 'syncsnap: narrowed clindex' 1
 	pat a 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' 5
+	pat a 'syncsnap: (begin|verified|newer|unverified|interrupted|detached) clindex' 6
 	pat a 'syncsnap: end clindex' 1
 	pat a 'sync_interflush: clindex' 1
 	pat a 'kept chain.s. left modified' 1
@@ -2053,8 +2054,12 @@ echo "write-destroys $(kl | sed -n '/h2probe: bigdir write start/,/h2probe: bigd
 # its snapshot, and the backlog's pass ran rescan-all: its 11012 counted
 # updates named inodes 0x400 to 0x330a, all made by the first write (whose
 # keys reach 0x5263), so the stop came short of the marked set unseen.
-i=0; until [ "$(kl | grep -E 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' | tail -1 | grep -c 'syncsnap: verified')" = 1 ] || [ $i -ge 120 ]; do sleep 1; i=$((i + 1)); done
-echo "prebacklog-verified $(kl | grep -E 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' | tail -1 | grep -c 'syncsnap: verified') after $i s"
+# One read per poll, and a pass begun with no verdict yet is in flight: the
+# wait and the line after it once read the log twice, and on the KASAN
+# guest a pass ended newer between the two reads (2026-12-12, 1.0.145's
+# batch), so the backlog began after it and the guard below voided the run.
+i=0; until pv=$(kl | grep -E 'syncsnap: (begin|verified|newer|unverified|interrupted|detached) clindex' | tail -1); case $pv in *'syncsnap: verified'*) true;; *) false;; esac || [ $i -ge 120 ]; do sleep 1; i=$((i + 1)); done
+echo "prebacklog-verified $(printf '%s\n' "$pv" | grep -c 'syncsnap: verified') after $i s"
 u1=$(klog 'syncthr: update inode')
 timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s
 echo "backlog-threads-down $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
