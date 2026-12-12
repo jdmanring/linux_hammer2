@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=elect|down|gap|gone|join|joinpre|mount|nolink|restart|replica|rodev runs an election of section 3 of
+# H2_LEASE=copy|elect|down|gap|gone|join|joinpre|mount|nolink|restart|replica|rodev runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -344,7 +344,12 @@
 # its MASTER joins L's CL before the rows make it a member; L registers H
 # at clindex 2 with three masters, its remount to read-write is refused
 # EBUSY with more than one local master, and none of its slots, holding no
-# term, skips a pass as a holder's. Each cell's control is a module built without the rule it reads, handed
+# term, skips a pass as a holder's. copy: L elected by its remount
+# writes two files; H, the replica, turns its snapshot pass on, and a
+# verified pass, its source the holder's element (section 5), writes both
+# to H's own media, read from the device; with the link hung up L writes a
+# third, and H's passes find no source, verify nothing and leave it off
+# H's media; H's rows carry its verified cut. Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -558,7 +563,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; elect|down|gap|gone|join|joinpre|mount|nolink|restart|replica|rodev) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is elect, down, gap, gone, join, joinpre, mount, nolink, restart, replica or rodev" >&2; exit 2;; esac
+case $LEASE in 0) ;; copy|elect|down|gap|gone|join|joinpre|mount|nolink|restart|replica|rodev) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, gap, gone, join, joinpre, mount, nolink, restart, replica or rodev" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1376,6 +1381,8 @@ D='remote element CL at clindex 1 detached'
 H='hammer2: lease elect held '
 J5='lease member admits no local element: CL left unattached'
 SK='sync pass skipped on clindex [0-9]*: lease holder'
+VF='syncsnap: verified clindex'
+NQ='syncsnap: noquorum clindex'
 eline() {	# eline <tag> <count before>: the election's line after that count
 	n=0; until [ "$(klog "$EL")" -gt "$2" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$1-lines $(( $(klog "$EL") - $2 ))"
@@ -1492,6 +1499,37 @@ jcreate)
 	hammer2 -s /mnt/h2k -t MASTER -u "$3" pfs-create CLJ > /dev/null 2> /tmp/h2jc-err; echo "$2-rc $?"
 	echo "$2-err $(grep -v '^$' /tmp/h2jc-err | head -1)"
 	rm -f /tmp/h2jc-err
+	;;
+snap)
+	# the snapshot pass turned on and its lines (0x8000), the counts before
+	echo 1 > $P/sync_snapshot; echo $(( $(cat $P/debug) | 32768 )) > $P/debug
+	echo "$2-snap $(cat $P/sync_snapshot)"
+	echo "$2-ver0 $(klog "$VF")"
+	;;
+pass)
+	# a verified pass after <count>, awaited 120 s (the thread polls every
+	# 5 s), then each named file on this guest's media, the volume read
+	# whole, so a snapshot's copy would count too
+	t=$2; v0=$3; shift 3
+	n=0; until [ "$(klog "$VF")" -gt "$v0" ] || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "$t-verified $(( $(klog "$VF") - v0 ))"
+	echo "$t-wait $((n / 2))"
+	echo "$t-ver1 $(klog "$VF")"
+	echo "$t-nq1 $(klog "$NQ")"
+	echo "$t-refused $(klog 'sync pass refused on clindex')"
+	hammer2 -v show /dev/vdb > /tmp/h2show 2>/dev/null
+	for f in "$@"; do echo "$t-media-$f $(grep -c "filename \"lease-$f\"" /tmp/h2show)"; done
+	;;
+nopass)
+	# with no source: two no-source passes after <noquorum count> awaited
+	# 30 s, then the verified passes after <verified count> and the files
+	t=$2; v0=$3; q0=$4; shift 4
+	n=0; until [ "$(klog "$NQ")" -ge $((q0 + 2)) ] || [ $n -ge 60 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "$t-noquorum $(( $(klog "$NQ") - q0 ))"
+	echo "$t-verified $(( $(klog "$VF") - v0 ))"
+	echo "$t-refused $(klog 'sync pass refused on clindex')"
+	hammer2 -v show /dev/vdb > /tmp/h2show 2>/dev/null
+	for f in "$@"; do echo "$t-media-$f $(grep -c "filename \"lease-$f\"" /tmp/h2show)"; done
 	;;
 skips)
 	# a holder's thread polls every 5 s; a PFS holding no term has none to skip
@@ -2439,6 +2477,11 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh read hr1 lw && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh read hr2 lw2;;
 	rodev)	true;;
+	copy)	phase $LL lease.sh rw lm && phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
+		    phase $LH lease.sh snap cs && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
+		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LL lease.sh write lw3 &&
+		    phase $LH lease.sh nopass cn "$(num "$(val $LH cp-ver1)" 0)" "$(num "$(val $LH cp-nq1)" 0)" lw lw2 lw3;;
 	join)	phase $LL lease.sh rw lm && phase $LL lease.sh jopen jo $([ "$LL" = A ] && echo h2wireja || echo h2wirej) &&
 		    phase $LL lease.sh jcreate jc "$clid" && phase $LL lease.sh elect lj && phase $LL lease.sh write lw &&
 		    phase $LL lease.sh skips js && phase $LL lease.sh jclose jx;;
@@ -2645,6 +2688,15 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LH" hr1-rc)" = 0 ] && [ -n "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ]; check "replica: H, read-only, reads L's first file through L's element alone, its own element never holding it (R1)" $? "${LH:-?} rc $(val "$LH" hr1-rc) err '$(val "$LH" hr1-err)' sum $(val "$LH" hr1-sum), L's $(val "$LL" lw-sum)"
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "Transport endpoint is not connected" ]; check "replica: with the link hung up H's element of L is detached and H's read of L's second file answers ENOTCONN" $? "${LH:-?} detached $(val "$LH" lease-detached), rc $(val "$LH" hr2-rc) err '$(val "$LH" hr2-err)'"
 		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "replica: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
+	copy)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "copy: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc) and $(val "$LL" lw2-rc)"
+		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw2)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-refused)" 1)" = 0 ]; check "copy: H's pass, its source the holder's element, verifies and writes L's two files to H's own media" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, on H's media lw $(val "$LH" cp-media-lw) lw2 $(val "$LH" cp-media-lw2), refusals $(val "$LH" cp-refused)"
+		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LL" lw3-rc)" = 0 ] && [ "$(num "$(val "$LH" cn-noquorum)" 0)" -ge 2 ] && [ "$(num "$(val "$LH" cn-verified)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-refused)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw3)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw)" 0)" -ge 1 ]; check "copy: with the link hung up H's passes find no source, verify nothing, refuse nothing, and L's third file stays off H's media" $? "${LH:-?} detached $(val "$LH" lease-detached), L's write rc $(val "$LL" lw3-rc), no-source passes $(val "$LH" cn-noquorum), verified $(val "$LH" cn-verified), refusals $(val "$LH" cn-refused), on H's media lw $(val "$LH" cn-media-lw) lw3 $(val "$LH" cn-media-lw3)"
+		# H's verified pass records its level: term 1, not held, its cut
+		hk=$FIXDIR/wire-run-$stamp-$(printf %s "$LH" | tr AB ab).klog
+		hcut=$(grep 'syncsnap: level clindex' "$hk" 2>/dev/null | tail -1 | sed -n 's/.* cut \([0-9a-f]\{16\}\) error 0$/\1/p')
+		nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 1 data_term 1 held 0 cut 0x$hcut ")
+		rec "$LL" 1 1 1 && [ -n "$hcut" ] && [ "$hcut" != 0000000000000000 ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "copy: the media carry L at term 1 held, and H at term 1, data_term 1, not held, with its last verified cut" $? "L $(rr "$LL") H $(rr "$LH"), H's last level cut ${hcut:-none}";;
 	rodev)
 		[ "$(val B rodev-root-umount-rc)" = 0 ] && [ "$(val B rodev-mount-rc)" = 0 ] && [ "$(val B rodev-mount-ro)" = 1 ] && [ "$(val B rodev-root-mounted)" = 0 ]; check "rodev: B's CL mounted read-only is its device's first mount, ROOT unmounted" $? "ROOT umount $(val B rodev-root-umount-rc), CL mount $(val B rodev-mount-rc) read-only $(val B rodev-mount-ro), ROOT mounted $(val B rodev-root-mounted)"
 		[ "$(val B rodev-grant-rc)" = 0 ] && [ "$(val B rodev-grant-line)" = "error 0" ]; check "rodev: a grant of term 1 on that read-only mount commits through the replica's own element" $? "rc $(val B rodev-grant-rc), line '$(val B rodev-grant-line)'"
