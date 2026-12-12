@@ -1407,6 +1407,7 @@ extern int hammer2_sync_assert_cn;	/* Linux */
 extern int hammer2_sync_narrow_alter;	/* Linux */
 extern int hammer2_sync_veto_hook;	/* Linux */
 extern int hammer2_sync_slave_nofront;	/* Linux */
+extern int hammer2_sync_lease_live;	/* Linux */
 int hammer2_veto_hook_take(int, int, int);	/* Linux */
 void hammer2_veto_hook_writer(int);	/* Linux */
 extern unsigned int hammer2_xop_reruns;	/* Linux */

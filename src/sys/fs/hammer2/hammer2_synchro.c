@@ -1230,6 +1230,35 @@ done:
 }
 #endif
 
+/*
+ * Linux: the live pass, refused on a lease replica
+ * (doc/LEASE_PROTOCOL_DESIGN.md, section 11, I2).  The live pass
+ * reads a moving source with no target and no verdict; on a replica
+ * the source is the holder's element, which writes throughout its
+ * term, so a pass cut mid-way leaves the replica mixed with nothing
+ * to roll back to (S8, S10).  With two masters its collects find no
+ * quorum and it copies nothing; with three it could.  The replica's
+ * root is stamped by the snapshot pass that verifies, and an idle
+ * source costs that pass's idle test, so nothing is lost.  The
+ * holder takes no pass in its term (route 3), so a replica is the
+ * only lease member that reaches here.
+ */
+static int
+hammer2_sync_pass_live(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
+{
+	if (READ_ONCE(thr->pmp->lease_replica)
+#if defined(HAMMER2_LOCKDEBUG)
+	    && !READ_ONCE(hammer2_sync_lease_live)
+#endif
+	    ) {
+		if (hammer2_debug & 0x8000)
+			kprintf("syncsnap: live pass not run on lease replica clindex %d\n",
+			    thr->clindex);
+		return (0);
+	}
+	return (hammer2_sync_pass(thr, NULL, list));
+}
+
 static int
 hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 {
@@ -1360,7 +1389,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: noquorum clindex %d error %d\n",
 			    idx, error);
-		return (hammer2_sync_pass(thr, NULL, list));
+		return (hammer2_sync_pass_live(thr, list));
 	}
 
 	n = snprintf(name, sizeof(name), "%s.h2sync-src",
@@ -1368,7 +1397,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	if (n < 0 || n >= (int)sizeof(name)) {
 		kprintf("syncsnap: name too long for %s, live pass\n",
 		    pmp->pfs_names[idx]);
-		return (hammer2_sync_pass(thr, NULL, list));
+		return (hammer2_sync_pass_live(thr, list));
 	}
 	snprintf(tname, sizeof(tname), "%s.h2sync-tgt", pmp->pfs_names[idx]);
 
@@ -1410,7 +1439,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: idlestamp clindex %d tid %016llx\n",
 			    idx, (long long)mtid);
-		return (hammer2_sync_pass(thr, NULL, list));
+		return (hammer2_sync_pass_live(thr, list));
 	}
 
 	/*
@@ -2016,7 +2045,7 @@ hammer2_primary_sync_thread(void *arg)
 		} else if (hammer2_sync_snapshot)
 			error = hammer2_sync_pass_snap(thr, &list);
 		else
-			error = hammer2_sync_pass(thr, NULL, &list);
+			error = hammer2_sync_pass_live(thr, &list);
 
 		if (error && error != HAMMER2_ERROR_EINPROGRESS)
 			kprintf("hammer2_sync_slaves: error %d\n", error);
