@@ -1451,6 +1451,7 @@ extern const struct inode_operations hammer2_special_iops;	/* Linux */
 extern const struct file_operations hammer2_dir_fops;	/* Linux */
 extern const struct file_operations hammer2_file_fops;	/* Linux */
 extern const struct address_space_operations hammer2_file_aops;	/* Linux */
+int hammer2_fsync_commit(hammer2_pfs_t *);	/* Linux */
 /* hammer2_export.c */
 extern const struct export_operations hammer2_export_ops;	/* Linux */
 
