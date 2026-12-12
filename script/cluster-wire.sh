@@ -1542,7 +1542,7 @@ idle)
 	# idle lines how many print the slave root's tid equal to the master's
 	t=$2; i0=$(klog "$IDL"); s0=$(klog "$IST"); v0=$(klog "$VF"); q0=$(klog "$NQ"); l0=$(klog "$NLV")
 	# live: the control, the live pass on the replica again (debug build)
-	[ "$3" = live ] && echo 1 > $P/sync_lease_live
+	[ "${3:-}" = live ] && echo 1 > $P/sync_lease_live
 	echo "$t-live $(cat $P/sync_lease_live 2>/dev/null || echo none)"
 	n=0; until [ "$(klog "$IDL")" -ge $((i0 + 3)) ] || [ $n -ge 80 ]; do sleep 0.5; n=$((n + 1)); done
 	kl | grep "$IDL" | tail -n +$((i0 + 1)) | sed -n 's/.* master \([0-9a-f]*\) slave \([0-9a-f]*\)$/\1 \2/p' > /tmp/h2idle
