@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=elect|down|gap|gone|mount|nolink|restart|replica|rodev runs an election of section 3 of
+# H2_LEASE=elect|down|gap|gone|join|joinpre|mount|nolink|restart|replica|rodev runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -332,7 +332,19 @@
 # device's first mount and a member's, which opens the device read-write;
 # a grant of term 1 there commits through the replica's own element, and
 # the mount stays read-only to a change of its root; then ROOT and the CL are mounted
-# as the setup left them, and the dial adds no second row. Each cell's control is a module built without the rule it reads, handed
+# as the setup left them, and the dial adds no second row. join and
+# joinpre read section 4's route 2: a third disk, vdc, carries a MASTER of
+# CL made on B before B's own CL, alone on its device so it joins nothing,
+# and is copied for A, since L, the guest that opens it, is known only once
+# both CLs are mounted. join: L elected by its remount, then the disk's
+# ROOT mounted on L, which opens it: the join refused with one line, a
+# pfs-create of the cluster id there refused EBUSY, a second election of L,
+# which a second local master would refuse, elected at term 2, and L
+# writing as the holder. joinpre: the disk opened on L before the dial, so
+# its MASTER joins L's CL before the rows make it a member; L registers H
+# at clindex 2 with three masters, its remount to read-write is refused
+# EBUSY with more than one local master, and none of its slots, holding no
+# term, skips a pass as a holder's. Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -546,7 +558,8 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; elect|down|gap|gone|mount|nolink|restart|replica|rodev) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is elect, down, gap, gone, mount, nolink, restart, replica or rodev" >&2; exit 2;; esac
+case $LEASE in 0) ;; elect|down|gap|gone|join|joinpre|mount|nolink|restart|replica|rodev) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is elect, down, gap, gone, join, joinpre, mount, nolink, restart, replica or rodev" >&2; exit 2;; esac
+JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
 case $SILENCE in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1 or control" >&2; exit 2;; esac
@@ -740,7 +753,8 @@ cc -std=c11 -O1 -o "$W/h2loop" test/h2loop.c 2>"$W/cc.err" || {
 guest_off "$GA" "$SA"
 guest_off "$GB" "$SB"
 GUESTS_SET=1
-for g in a b $({ [ "$LINKDEV" = 1 ] || [ "$SREFUSE" = 1 ]; } && echo k); do
+rm -f "$FIXDIR/wire-ja.img"
+for g in a b $({ [ "$LINKDEV" = 1 ] || [ "$SREFUSE" = 1 ]; } && echo k) $([ "$JDISK" = 1 ] && echo j); do
 	img=$FIXDIR/wire-$g.img
 	rm -f "$img"
 	labels=ROOT; [ "$g" = a ] && [ "$SRCGATE" != 0 ] && labels=ROOT,ZZ.h2sync-src,ZZ.h2sync-peer
@@ -766,6 +780,9 @@ attach "$GA" "$FIXDIR/wire-a.img"
 if [ "$LINKDEV" = 1 ] || [ "$SREFUSE" = 1 ]; then
 	attach "$GB" "$FIXDIR/wire-b.img" vdb more
 	attach "$GB" "$FIXDIR/wire-k.img" vdc
+elif [ "$JDISK" = 1 ]; then
+	attach "$GB" "$FIXDIR/wire-b.img" vdb more
+	attach "$GB" "$FIXDIR/wire-j.img" vdc
 else
 	attach "$GB" "$FIXDIR/wire-b.img"
 fi
@@ -865,7 +882,8 @@ cat > "$W/setup.sh" <<'GUEST'
 # setup <type> [<clid> [<sync_snapshot> [<decoy>]]]: load, mount ROOT,
 # create CL, and on a master a snapshot of ROOT named <decoy>, or with
 # srcgate count the two PFSs newfs made, print CL's id; bmaster is B's
-# volume with CL a MASTER of <clid>, H2_LEASE's second member
+# volume with CL a MASTER of <clid>, H2_LEASE's second member, and with
+# jdisk the join disk's MASTER of <clid> made before it
 if lsmod 2>/dev/null | grep -q '^hammer2' || mount 2>/dev/null | grep -q ' type hammer2'; then
 	echo "wire: COULD-NOT-RUN: the guest still has hammer2 loaded or mounted" >&2; exit 2
 fi
@@ -883,7 +901,7 @@ insmod /tmp/hammer2.ko sync_snapshot=$SNAP || { echo "insmod failed"; exit 1; }
 # the remote element's lines (0x100), and on a slave whose pass reads a
 # snapshot the pass's own (0x8000), which name the snapshot's taking,
 # verdict and deletion
-dbg=256; { [ "$1" = slave ] && [ "$SNAP" = 1 ]; } || [ -n "${4:-}" ] && dbg=$((256 + 32768))
+dbg=256; { [ "$1" = slave ] && [ "$SNAP" = 1 ]; } || { [ -n "${4:-}" ] && [ "$4" != jdisk ]; } && dbg=$((256 + 32768))
 echo $dbg > /sys/module/hammer2/parameters/debug 2>/dev/null
 echo "sync-snapshot $(cat /sys/module/hammer2/parameters/sync_snapshot 2>/dev/null)"
 mkdir -p $R $C /tmp/h2keys
@@ -898,6 +916,16 @@ if [ "$1" = master ]; then
 	*) hammer2 snapshot $R "$4" >/dev/null 2>&1; echo "decoy-rc $?";;
 	esac
 elif [ "$1" = bmaster ]; then
+	# jdisk, H2_LEASE=join|joinpre: the join disk's MASTER of <clid> made
+	# first, alone on vdc, so it joins no PFS (one master, no thread) and
+	# its unmount frees that PFS before CL exists here
+	if [ "${4:-}" = jdisk ]; then
+		[ "$(cat /sys/block/vdc/serial 2>/dev/null)" = h2wirej ] || { echo "wire: COULD-NOT-RUN: /dev/vdc is not the join disk, its serial $(cat /sys/block/vdc/serial 2>/dev/null) and not h2wirej" >&2; exit 2; }
+		mkdir -p /mnt/h2k
+		mount -t hammer2 /dev/vdc@ROOT /mnt/h2k || { echo "mount vdc failed"; exit 1; }
+		hammer2 -s /mnt/h2k -t MASTER -u "$2" pfs-create CL >/dev/null 2>&1; echo "jdisk-create-rc $?"
+		umount /mnt/h2k; echo "jdisk-umount-rc $?"
+	fi
 	hammer2 -s $R -t MASTER -u "$2" pfs-create CL >/dev/null 2>&1 || { echo "second master pfs-create failed"; exit 1; }
 else
 	hammer2 -s $R -t SLAVE -u "$2" pfs-create CL >/dev/null 2>&1 || { echo "slave pfs-create failed"; exit 1; }
@@ -1044,8 +1072,10 @@ mountpoint -q $C && umount $C
 true
 GUEST
 cat > "$W/reg.sh" <<'GUEST'
-# reg: B's kernel registered A's CL root as an element
+# reg: B's kernel registered A's CL root as an element; at clindex 2 where
+# a second local element holds 1 (H2_LEASE=joinpre)
 echo "log-registered $(klog 'remote element CL registered at clindex 1')"
+echo "log-registered2 $(klog 'remote element CL registered at clindex 2')"
 echo "log-nmasters $(kl | grep 'remote element CL registered' | tail -1 | sed 's/.*pfs_nmasters //')"
 GUEST
 cat > "$W/walks.sh" <<'GUEST'
@@ -1331,13 +1361,20 @@ cat > "$W/lease.sh" <<'GUEST'
 # error's first line and its digest; mount rodev <clid> <host> <port>: the
 # row added on ROOT, then the device's first mount is CL read-only, a grant
 # of term 1 there, a change to its root refused, then ROOT and CL as the
-# setup had them
+# setup had them; jopen <tag> <serial>: the join disk's ROOT mounted at
+# /mnt/h2k once vdc carries that serial, the status and the refused joins;
+# jcreate <tag> <clid>: a MASTER of <clid> created there, the status and
+# the utility's error; skips <tag>: on a read-write CL the holder's skip
+# line awaited 15 s, then the skips and the sync threads; jclose <tag>:
+# the join disk unmounted
 P=/sys/module/hammer2/parameters
 E='hammer2: lease elect '
 # an election's line, its cluster id after E; the hold's lines carry none
 EL='hammer2: lease elect [0-9a-f-]*: '
 D='remote element CL at clindex 1 detached'
 H='hammer2: lease elect held '
+J5='lease member admits no local element: CL left unattached'
+SK='sync pass skipped on clindex [0-9]*: lease holder'
 eline() {	# eline <tag> <count before>: the election's line after that count
 	n=0; until [ "$(klog "$EL")" -gt "$2" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$1-lines $(( $(klog "$EL") - $2 ))"
@@ -1431,6 +1468,30 @@ read)
 lines)
 	echo "lease-refused $(klog 'HM2 lease[a-z]* refused')"
 	echo "lease-bound $(klog 'refused: more than')"
+	;;
+jopen)
+	n=0; until [ "$(cat /sys/block/vdc/serial 2>/dev/null)" = "$3" ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+	[ "$(cat /sys/block/vdc/serial 2>/dev/null)" = "$3" ] || { echo "wire: COULD-NOT-RUN: /dev/vdc is not the join disk, its serial $(cat /sys/block/vdc/serial 2>/dev/null) and not $3" >&2; exit 2; }
+	j0=$(klog "$J5")
+	mkdir -p /mnt/h2k
+	mount -t hammer2 /dev/vdc@ROOT /mnt/h2k; echo "$2-rc $?"
+	echo "$2-refused $(( $(klog "$J5") - j0 ))"
+	;;
+jcreate)
+	hammer2 -s /mnt/h2k -t MASTER -u "$3" pfs-create CLJ > /dev/null 2> /tmp/h2jc-err; echo "$2-rc $?"
+	echo "$2-err $(grep -v '^$' /tmp/h2jc-err | head -1)"
+	rm -f /tmp/h2jc-err
+	;;
+skips)
+	# a holder's thread polls every 5 s; a PFS holding no term has none to skip
+	if [ "$(awk -v c=$C '$2 == c { split($4, o, ","); print o[1] }' /proc/mounts)" = rw ]; then
+		n=0; until [ "$(klog "$SK")" -ge 1 ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+	fi
+	echo "$2-skipped $(klog "$SK")"
+	echo "$2-syncthreads $(ps -eo comm= > /tmp/h2ps3 && test -s /tmp/h2ps3 && { grep -c '^h2nod' /tmp/h2ps3; true; } || echo unread)"
+	;;
+jclose)
+	umount /mnt/h2k; echo "$2-rc $?"
 	;;
 esac
 GUEST
@@ -2190,7 +2251,13 @@ phase A setup.sh master 0 $([ "$LEASE" = 0 ] && echo 1 || echo 0) $adecoy || { g
 [ "$SRCGATE" = 0 ] || phase A srcgate.sh
 clid=$(val A clid)
 [ -n "$clid" ] || { echo "wire: COULD-NOT-RUN: A's CL has no cluster id" >&2; guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
-phase B setup.sh $([ "$LEASE" = 0 ] && echo slave || echo bmaster) "$clid" $({ [ "$PASSREFUSE" = control ] || [ "$LEASE" != 0 ]; } && echo 0 || echo 1) || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
+phase B setup.sh $([ "$LEASE" = 0 ] && echo slave || echo bmaster) "$clid" $({ [ "$PASSREFUSE" = control ] || [ "$LEASE" != 0 ]; } && echo 0 || echo 1) $([ "$JDISK" = 1 ] && echo jdisk) || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
+# the join disk as B left it, unmounted, copied for A and attached there
+# unopened; only L's copy is ever mounted
+if [ "$JDISK" = 1 ]; then
+	cp --sparse=always "$FIXDIR/wire-j.img" "$FIXDIR/wire-ja.img" || { echo "wire: COULD-NOT-RUN: the join disk was not copied for A" >&2; guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
+	attach "$GA" "$FIXDIR/wire-ja.img" vdc
+fi
 [ -z "$WALKS" ] || phase B walks.sh "$WALKS"
 [ "$PRUNE" = 0 ] || { phase B prune.sh slave && phase A prune.sh master; } || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
 # H2_LEASE: no tree on A and no lone mount, B's CL being a MASTER
@@ -2200,6 +2267,27 @@ phase B setup.sh $([ "$LEASE" = 0 ] && echo slave || echo bmaster) "$clid" $({ [
 # reads the other's root; an unmounted PFS's root is refused, and the
 # span is then left monitored with no element registered
 [ "$LEASE" = 0 ] || { phase A lease.sh mount; phase B lease.sh mount $([ "$LEASE" = rodev ] && echo rodev "$clid" "$HOST_ADDR" "$PORT"); }
+# H2_LEASE: H and L named by raw pfs_fsid, read from the mounts above,
+# fixed at each CL's creation and so known before the dial.
+# rawid turns the utility's uuid string into the bytes the kernel compares:
+# its first three fields byte-reversed, the rest as printed.
+rawid() {
+	printf '%s\n' "$1" | tr 'A-F' 'a-f' | awk -F- 'NF == 5 && length($1) == 8 && length($2) == 4 && length($3) == 4 && length($4) == 4 && length($5) == 12 {
+		r = ""; for (i = 7; i >= 1; i -= 2) r = r substr($1, i, 2)
+		print r substr($2, 3, 2) substr($2, 1, 2) substr($3, 3, 2) substr($3, 1, 2) $4 $5 }'
+}
+LH=; LL=
+if [ "$LEASE" != 0 ]; then
+	fa=$(rawid "$(val A lease-fsid)"); fb=$(rawid "$(val B lease-fsid)")
+	if [ -n "$fa" ] && [ -n "$fb" ] && [ "$fa" != "$fb" ]; then
+		LL=$(awk -v a="$fa" -v b="$fb" 'BEGIN { print (a "" < b "") ? "A" : "B" }')
+		LH=A; [ "$LL" = A ] && LH=B
+	fi
+	echo "H lease-low ${LL:-unread} high ${LH:-unread}" >> "$W/out"
+fi
+# joinpre: the join disk opened on L before the rows, so its MASTER joins
+# L's CL while L is no member yet
+[ "$LEASE" != joinpre ] || [ -z "$LL" ] || phase $LL lease.sh jopen jp $([ "$LL" = A ] && echo h2wireja || echo h2wirej)
 if [ "$TLS" = 1 ]; then
 	# the payload lives in these variables and the ssh pipes alone
 	PSK=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n'); PSKB=$PSK
@@ -2319,24 +2407,9 @@ esac && [ "$CUT" != control ] && [ "$SEQ" != control ] && [ "$CLOSEWAIT" != cont
 # what crossed, read with the link still up, so kTLS's counts are the link's;
 # under H2_LEASE before the cells, since down ends the link
 [ "$RAW" = 0 ] || { phase A tls.sh stat; phase B tls.sh stat; }
-# H2_LEASE: H and L named by raw pfs_fsid, then the cell.
-# rawid turns the utility's uuid string into the bytes the kernel compares:
-# its first three fields byte-reversed, the rest as printed.
-rawid() {
-	printf '%s\n' "$1" | tr 'A-F' 'a-f' | awk -F- 'NF == 5 && length($1) == 8 && length($2) == 4 && length($3) == 4 && length($4) == 4 && length($5) == 12 {
-		r = ""; for (i = 7; i >= 1; i -= 2) r = r substr($1, i, 2)
-		print r substr($2, 3, 2) substr($2, 1, 2) substr($3, 3, 2) substr($3, 1, 2) $4 $5 }'
-}
-LH=; LL=
+# H2_LEASE: the cell, on H and L as named before the dial
 if [ "$LEASE" != 0 ]; then
-	{
-		fa=$(rawid "$(val A lease-fsid)"); fb=$(rawid "$(val B lease-fsid)")
-		if [ -n "$fa" ] && [ -n "$fb" ] && [ "$fa" != "$fb" ]; then
-			LL=$(awk -v a="$fa" -v b="$fb" 'BEGIN { print (a "" < b "") ? "A" : "B" }')
-			LH=A; [ "$LL" = A ] && LH=B
-		fi
-		echo "H lease-low ${LL:-unread} high ${LH:-unread}" >> "$W/out"
-		[ -n "$LL" ]; } && case $LEASE in
+	[ -n "$LL" ] && case $LEASE in
 	elect)	phase $LH lease.sh elect h1 && phase $LL lease.sh elect l1 &&
 		    phase $LH lease.sh elect h2 && phase $LL lease.sh elect l2;;
 	down)	phase B lease.sh base && kill -USR1 "$RELAY_PID" &&
@@ -2355,6 +2428,10 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh read hr1 lw && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh read hr2 lw2;;
 	rodev)	true;;
+	join)	phase $LL lease.sh rw lm && phase $LL lease.sh jopen jo $([ "$LL" = A ] && echo h2wireja || echo h2wirej) &&
+		    phase $LL lease.sh jcreate jc "$clid" && phase $LL lease.sh elect lj && phase $LL lease.sh write lw &&
+		    phase $LL lease.sh skips js && phase $LL lease.sh jclose jx;;
+	joinpre) phase $LL lease.sh rw jr && phase $LL lease.sh skips js && phase $LL lease.sh jclose jx;;
 	esac
 	phase A lease.sh lines; phase B lease.sh lines
 fi
@@ -2494,7 +2571,16 @@ if [ "$LEASE" != 0 ]; then
 	lrows() { [ -n "$rc" ] && grep "^row .* clid $rc " "$W/vol.$(printf %s "$1" | tr AB ab)"; }
 	nra=$(lrows A | grep -c .); nrb=$(lrows B | grep -c .)
 	[ "$va" = 0 ] && [ "$vb" = 0 ] && [ -n "$ca" ] && [ "$ca" = "$cb" ] && [ -n "$rc" ] && [ "$nra" -ge 1 ] && [ "$nrb" -ge 1 ]; check "lease: both CLs carry A's cluster id, and its raw form names a row on each image" $? "A ${ca:-unread}, B ${cb:-unread}, raw ${rc:-unread}, rows A $nra B $nrb (reader exit $va and $vb)"
-	[ "$(num "$(val A log-registered)" 0)" = 1 ] && [ "$(num "$(val B log-registered)" 0)" = 1 ] && [ "$(num "$(val A log-nmasters)" 0)" = 2 ] && [ "$(num "$(val B log-nmasters)" 0)" = 2 ]; check "lease: each side registers the other's CL at clindex 1 and counts two masters" $? "A registered $(val A log-registered), pfs_nmasters $(val A log-nmasters); B registered $(val B log-registered), pfs_nmasters $(val B log-nmasters)"
+	# joinpre: L's join disk's master holds clindex 1, so L registers H's
+	# CL at 2 among three masters
+	rg() {
+		if [ "$LEASE" = joinpre ] && [ "$1" = "$LL" ]; then
+			[ "$(num "$(val $1 log-registered)" 1)" = 0 ] && [ "$(num "$(val $1 log-registered2)" 0)" = 1 ] && [ "$(num "$(val $1 log-nmasters)" 0)" = 3 ]
+		else
+			[ "$(num "$(val $1 log-registered)" 0)" = 1 ] && [ "$(num "$(val $1 log-registered2)" 1)" = 0 ] && [ "$(num "$(val $1 log-nmasters)" 0)" = 2 ]
+		fi
+	}
+	rg A && rg B; check "lease: each side registers the other's CL at clindex 1 and counts two masters$([ "$LEASE" = joinpre ] && echo ', but L, at clindex 2 among three')" $? "A registered $(val A log-registered) at 1 and $(val A log-registered2) at 2, pfs_nmasters $(val A log-nmasters); B registered $(val B log-registered) at 1 and $(val B log-registered2) at 2, pfs_nmasters $(val B log-nmasters)"
 	[ "$(num "$(val A lease-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B lease-mount-rc)" 1)" = 0 ] && [ "$(val A lease-mount-ro)" = 1 ] && [ "$(val B lease-mount-ro)" = 1 ] && [ "$(val A lease-sync-snapshot)" = 0 ] && [ "$(val B lease-sync-snapshot)" = 0 ] && [ -n "$LL" ]; check "lease: both CLs mounted read-only with no snapshot pass, the members ordered by raw pfs_fsid" $? "mount rc A $(val A lease-mount-rc), B $(val B lease-mount-rc); read-only A $(val A lease-mount-ro), B $(val B lease-mount-ro); sync_snapshot A $(val A lease-sync-snapshot), B $(val B lease-sync-snapshot); fsid A $(val A lease-fsid), B $(val B lease-fsid); $(val H lease-low)"
 	# el <side> <tag> <rc> <pattern>: one election, its status (a case
 	# pattern), one line,
@@ -2558,6 +2644,21 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(num "$(val B lease-detached)" 0)" -ge 1 ]; check "nolink: B's element of A detached once the relay hung the pair up" $? "detach lines after the hang-up $(val B lease-detached)"
 		el B bn '[1-9]*' "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer *, record term 0 data_term 0 held 0" && [ "$(val B bn-mode)" = ro ] && [ "$(val B bn-detached)" = 0 ]; check "nolink: B's remount to read-write is refused ENOTCONN by rule 1, and B stays read-only" $? "$(lr B bn); mode $(val B bn-mode)"
 		rec B 0 0 0 && rec A 0 0 0; check "nolink: both media keep the record at term 0, not held, cut 0" $? "$(rr B) $(rr A)";;
+	join)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lm-detached)" = 1 ]; check "join: L's remount to read-write elects it at term 1, its element of H detached" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode), detached $(val "$LL" lm-detached)"
+		[ "$(val "$LL" jo-rc)" = 0 ] && [ "$(val "$LL" jo-refused)" = 1 ]; check "join: the join disk's ROOT mounts on L, the holder, and its MASTER of CL is left unattached with one line (route 2)" $? "${LL:-?} mount rc $(val "$LL" jo-rc), refused joins $(val "$LL" jo-refused)"
+		[ "$(val "$LL" jc-rc)" != 0 ] && case "$(val "$LL" jc-err)" in *[Bb]usy*) true;; *) false;; esac; check "join: a pfs-create of the cluster id on L is refused EBUSY, CL being a member's" $? "${LL:-?} rc $(val "$LL" jc-rc), '$(val "$LL" jc-err)'"
+		el "$LL" lj 0 "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1"; check "join: a second election of L, which more than one local master would refuse, elects it at term 2" $? "$(lr "$LL" lj)"
+		[ "$(val "$LL" lw-rc)" = 0 ]; check "join: L writes and fsyncs a file as the holder" $? "${LL:-?} rc $(val "$LL" lw-rc)"
+		[ "$(val "$LL" js-skipped)" = 0 ] && [ "$(val "$LL" js-syncthreads)" = 0 ] && [ "$(val "$LL" jx-rc)" = 0 ]; check "join: the holder runs no sync thread, so route 3 has no pass to skip, and the join disk unmounts" $? "${LL:-?} skips $(val "$LL" js-skipped), sync threads $(val "$LL" js-syncthreads), unmount rc $(val "$LL" jx-rc)"
+		rec "$LL" 2 2 1 && rec "$LH" 2 0 0; check "join: the media carry L at term 2 held and H at term 2 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
+	joinpre)
+		[ "$(val "$LL" jp-rc)" = 0 ] && [ "$(val "$LL" jp-refused)" = 0 ]; check "joinpre: the join disk opened on L before the dial joins its MASTER to L's CL, no member yet, with no refusal" $? "${LL:-?} mount rc $(val "$LL" jp-rc), refused joins $(val "$LL" jp-refused)"
+		el "$LL" jr '[1-9]*' "more than one local master, error 16, term 0, members 2, records 1, votes 0, peer none, record term 0 data_term 0 held 0" && [ "$(val "$LL" jr-mode)" = ro ] && [ "$(val "$LL" jr-detached)" = 0 ]; check "joinpre: L's remount to read-write is refused EBUSY, more than one local master, and L stays read-only with its link" $? "$(lr "$LL" jr); mode $(val "$LL" jr-mode), detached $(val "$LL" jr-detached)"
+		# route 3 is read only where L holds a term, which J1 forbids here;
+		# its reading is the control that turns J1 off (expected.md)
+		if [ "$(val "$LL" jr-mode)" = rw ]; then [ "$(num "$(val "$LL" js-skipped)" 0)" -ge 1 ]; else [ "$(val "$LL" js-skipped)" = 0 ]; fi && [ "$(val "$LL" jx-rc)" = 0 ]; check "joinpre: a holder's own slots skip their passes (route 3), a PFS holding no term skips none, and the join disk unmounts" $? "${LL:-?} mode $(val "$LL" jr-mode), skips $(val "$LL" js-skipped), sync threads $(val "$LL" js-syncthreads), unmount rc $(val "$LL" jx-rc)"
+		rec "$LL" 0 0 0 && rec "$LH" 0 0 0; check "joinpre: both media keep the record at term 0, not held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	esac
 	# restart: L, unmounted, refuses H's gather once
 	nrf=0; [ "$LEASE" = restart ] && nrf=1
