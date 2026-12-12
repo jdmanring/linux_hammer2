@@ -33487,3 +33487,148 @@ One of its citations is 14 lines off; the claim holds at
   master refuses; both answer `ENOTCONN`. It decides once a holder's element
   registers into a former holder again, the redial a later cell (row 6's)
   makes.
+
+## A lease member admits no second local element, 2026-12-12
+
+Row 5's third increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
+section 4's route 2 and route 3 (`57701fbe`). A lease member's record and
+rows are read from its first local device alone, so a second local element
+would hold rows and a record no lease decision reads. `hammer2_pfsalloc()`,
+once its walk has found the PFS by cluster id, leaves a chain that would
+join a member unattached with one line; the member test takes that
+member's volume lock with the joining chain held, the order
+`hammer2_flush_core()` takes. A snapshot's root carries a fresh cluster id
+(`hammer2_ioctl.c:1404`; a remote master's proxy carries the fresh id its
+master drew, `hammer2_remote.c:2500-2503`), so the walk finds no PFS for it and its callers' use of `chain->pmp` holds.
+`hammer2_ioctl_pfs_create()` refuses `EBUSY`, under the `hammer2_mntlk` it
+already takes and before its transaction, a cluster id whose listed PFS,
+mounted or not, is a member, as in `hammer2_pfsalloc()`.
+`hammer2_lease_elect()` refuses `EBUSY`, through its own exit
+and line, a member holding more than one local MASTER, the shape a join
+before the rows leaves. `hammer2_primary_sync_thread()` skips a pass on a
+holder's own slot (route 3), which only a PFS root whose `pfs_nmasters` on
+media is above one can still give a thread. `XXX` 908 unchanged (every new
+line is `/* Linux */`), checkpatch 1,825 to 1,826: one `return (pmp);`.
+
+`ca2fd57d` adds `cluster-wire.sh` `H2_LEASE=join` and `joinpre`. A third
+disk, a MASTER of `CL`'s cluster id made on B before B's own `CL`, is
+copied and attached live to L, the member the tie-break favors. `join`
+opens it after the election and reads the refused join, the refused
+create, a second election and the holder's sync threads; `joinpre` opens it
+before the dial, so L holds two local MASTERs when the rows arrive, and
+reads the election's refusal and the route-3 check. The members are named
+by `pfs_fsid` right after the lease mounts, for every lease cell, where the
+dial came first before.
+
+The design was reviewed twice before code
+(`p8-notes/lease8/review-design-round{1,2}-dispositions.md`). Round 1's
+seven findings were read at their lines; it held that route 3's
+unreachability was stated without the rules that enforce it, now written
+with the three rules and the media field a foreign image can carry, and
+that the join's lock order needed stating: a chain and then the volume
+lock, the carried core's own (`hammer2_flush.c:726`,
+`hammer2_freemap.c:746`). Round 2 returned SIGN-OFF with no line read and
+was set aside; its four questions were answered by the author. Of the
+volume lock's 23 takers none takes a lock inside its span but the volconf
+update's `msglk`, and `hammer2_thr_create()` has one caller, the thread
+loop of `hammer2_pfsalloc()`. Expected readings were written before any
+run (`p8-notes/lease8/expected.md`).
+
+### Readings
+
+The trial (`trial1.log`, tree `b3ea8e2e`, `h2debug-7.3tls`, both guests)
+read every cell and control as predicted: `join` 37 and `joinpre` 34, 0
+failed; without J5, four failed (the join attached, the second election
+refused "more than one local master, error 16", two sync threads skipping,
+the media at term 1); without J3, the create alone, its chain then left
+unattached by J5 (two refusal lines); without J1, the election and the
+media, the route-3 check passing with 13 skip lines; without J1 and the
+skip, those two and the route-3 check, skips 0 on a read-write holder. No
+kernel report in any of the twelve kernel logs.
+
+The batch (`final.log`, tip `c3cf50fa`, whose `src/` is `57701fbe`'s) on
+`h2debug-7.3tls` and `h2kasan-7.3tls`, both guests, `cluster-wire.sh`
+`H2_WIRE_TLS=1 H2_LEASE=<cell>`:
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `join`, `restart` | 37 each, 0 failed | 37 each, 0 failed |
+| `joinpre`, `replica` | 34 each, 0 failed | 34 each, 0 failed |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 35 each, 0 failed | 35 each, 0 failed |
+| `gap`, `nolink` | 33 each, 0 failed | 33 each, 0 failed |
+| `join` without J5 | exit 1, 4 of 37 | not run |
+| `join` without J3 | exit 1, the create alone | not run |
+| `joinpre` without J1 | exit 1, 2 of 34 | not run |
+| `joinpre` without J1 and route 3 | exit 1, 3 of 34 | not run |
+| `cluster-dmsg.sh` at `c3cf50fa`: default, TLS, holds, lease | 88, 0 failed; 83, 1 failed (`s55p`); 19, 0 failed; exit 2 | the same |
+| `cluster-dmsg.sh` at `20ab99f9`: default, TLS, holds, lease | 88, 83, 19, 25, 0 failed | 88, 83, 19, 25, 0 failed |
+| `cluster-wire.sh` pass, TLS | 45, 41, 0 failed | 45, 41, 0 failed |
+| `cluster-sync.sh` | 65, 0 failed | 65, 0 failed |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures each | 0 failures each |
+| `ioctl-remote.sh` at `20ab99f9` | 109, 0 failed | not run |
+
+Two `cluster-dmsg.sh` arms at `c3cf50fa` failed on shapes the harness
+built and row 5 refuses. Its TLS mode added a row for `CL`'s cluster with
+`h2service`'s default type, MASTER (`s55f`), which made `CL` a member, so
+the SLAVE of `CL` that `s55p` creates on `vdc` was refused `EBUSY` by J3
+and `s55p` failed; its lease mode created `vdc`'s `LC` after the MASTER
+row that made `vdb`'s `LC` a member, and stopped at "lease vdc LC not
+made", exit 2. The expectation had said no local harness adds a
+`copyinfo` row, a claim made by harness name rather than over the
+population of row writers, and was amended before the rerun.
+`cd303aae` types `s55f`'s row SLAVE and makes `vdc`'s `LC` before the
+row; `20ab99f9` corrects the documents, whose "mounted" PFS was wrong,
+J3 refusing any listed member as J5 does. The KASAN half read the same
+two arms the same way, as amended, and the rerun of all four modes at
+`20ab99f9` read as the table shows. The sweep over that population,
+`script/` and the `test/*.c` that issue `REMOTE_ADD`, found one writer
+more: `ioctl-remote.sh`, whose exerciser writes MASTER rows naming
+PFS `ROOT`'s own cluster (`test/h2ioctl-remote.c:279`) and which no run had
+read since 1.0.138. It was predicted to stop at the first read-write mount
+of such a `ROOT`, an election nobody on one guest answers
+(`ioctl.sh`'s header). It read 109 checks, 0 failed, as at 1.0.138. The
+prediction missed the member test's other condition: it counts enabled
+rows alone (`hammer2_remote.c:3122`), and the exerciser's rows carry flags
+0, its helper zeroing the request (`test/h2ioctl-remote.c:275`), so `ROOT`
+is never a member there, and its grant on a read-only mount answers
+`EROFS` as before (`ioctl-remote-20ab99f9.out`). On `h2kasan-7.3tls` every run read as on the debug
+kernel, with no KASAN report and no core file.
+
+Instruments at `57701fbe` (`host-instruments-57701fbe.log`):
+W=1 on four
+trees and with `HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16 and
+smatch 59 candidates, the same sets as `02aa4cc6`'s; the compile database
+24 entries.
+
+### Review
+
+Code review round 1 (`reviewer`, over `5bc10450..b3ea8e2e`) signed off the
+kernel change and returned FIX-FIRST on the harness
+(`p8-notes/lease8/review-code-round1-dispositions.md`, report beside it):
+a kernel-log count that failed would read as 0, so a refusal or skip check
+could pass without the property. Refused at its lines: a count reads
+through `kmsg-stream.sh --read`, whose wait that runs out leaves a lag
+file the stream's verdict refuses, and the host refuses a run whose stream
+is not whole before any check (`script/cluster-wire.sh:2488-2489`), exit 2.
+Its latent note, `regchain->pmp` at `hammer2_ioctl.c:1576`, needs a known
+cluster id where the snapshot draws a fresh one, and is kept below. The
+reviewer read no line of `klog` before it was locked out; the
+round's other findings restate the design reading.
+
+### Left open
+
+- Route 3 has no shape that reaches it on a healthy cluster: its reading
+  is the control that turns the election's count off. A foreign image
+  whose PFS root carries `pfs_nmasters` above one is the one route left,
+  and no harness writes that field.
+- The join disk is opened on L, the member the tie-break favors; a join
+  into the replica runs the same test and is not read separately.
+- `hammer2_pfs_snapshot()` reads `regchain->pmp` after
+  `hammer2_pfsalloc()` (`hammer2_ioctl.c:1576`), which a known cluster id
+  would leave unattached under J5; the snapshot draws a fresh one at
+  `:1404`, and the comment in `hammer2_pfsalloc()` names the dependence.
+- `ioctl-remote.sh`'s rows carry no enabled flag, so its lease cases read
+  grants and terms on a `ROOT` that is no member. Its member path, an
+  enabled MASTER row of `ROOT`'s own cluster on one guest, would make each
+  later read-write mount an election with no peer to answer, and is read
+  by no run.

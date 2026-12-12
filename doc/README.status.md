@@ -3,7 +3,7 @@ Status
 
 The driver mounts DragonFly-written HAMMER2 media read-write on Linux
 7.3 and newer, and every operation it carries has been read back by
-DragonFly itself. The tree is at 1.0.142 in `CHANGELOG.md`; the newest tag is
+DragonFly itself. The tree is at 1.0.143 in `CHANGELOG.md`; the newest tag is
 `v1.0.4`, which is the last release rather than the tree's version. The
 release shape holds: eighteen gates invoked from a `git
 archive`, thirteen run and pass, and the five that report could-not-run
@@ -44,7 +44,7 @@ by is reached and read by `script/cluster-quorum.sh`, which builds the
 `pfs_nmasters` of 2 that makes the quorum bind; a master on another host
 is read through a remote element over the transport P5 and P6 closed,
 and a slave's pass copies from it with P7's five criteria read on two
-hosts. A PFS with a remote master stays read-only unless it is a lease member whose read-write mount wins the election (1.0.141), a member mounted read-only reading the holder's element alone (1.0.142), the link runs over kernel TLS since 1.0.78 and the pass over it since
+hosts. A PFS with a remote master stays read-only unless it is a lease member whose read-write mount wins the election (1.0.141), a member mounted read-only reading the holder's element alone (1.0.142), a member admitting no second local element (1.0.143), the link runs over kernel TLS since 1.0.78 and the pass over it since
 1.0.80, P7 is closed at 1.0.84 with those readings mapped to their runs,
 and a quorum that cannot be
 met is unrun. P4, local synchronization hardening, is closed on the Linux
