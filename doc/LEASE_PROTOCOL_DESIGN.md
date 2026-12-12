@@ -2007,6 +2007,20 @@ stamp, which the verified snapshot pass already writes; a path whose
 safety rests on an idle test that was read failing is not one to make
 exact.
 
+As built, I2 removes more than the idle stamp: every live pass a
+replica's thread would run goes through `hammer2_sync_pass_live()`,
+which returns without a pass on a replica. That is the idle stamp,
+the two other returns of the snapshot pass to the live pass (no
+quorum, and a snapshot name too long), and the thread's own pass
+under `sync_snapshot=0`. Under two masters each of those copies
+nothing, its collects finding no quorum; with three it could. An idle
+source then costs the idle test alone, not a snapshot pass. In the
+`idle` cell's first reading, before I2, the replica's root tid read
+0x23 against the holder's 0x22 on every poll after the verified pass,
+equal on none, and each poll ran the live pass as an idle stamp (three
+in 14 s, each one remote round trip acting on nothing). The debug build's `sync_lease_live`
+turns the live pass back on, the cell's control.
+
 ### A replica mid-pass, elected
 
 Two answers, as the archive frames them, and a third:
@@ -2587,7 +2601,7 @@ detection is a safety check there and not only a cleanliness one.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:1716`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:1745`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
@@ -2946,7 +2960,7 @@ source by the term, and the design reading for row 6 found it by a scan
 of the slots. Built instead on R1: on a replica the election's collect
 is started with no index named, so R1 leaves every local slot out, the
 thread's own with them, and the check counts the holder's root as the
-quorum (`hammer2_synchro.c:1261-1273`). A detach leaves no chain there and
+quorum (`hammer2_synchro.c:1290-1302`). A detach leaves no chain there and
 the no-source return; a redial is found at its new index by the same
 marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
 unchanged and copies nothing on a replica. Read by `cluster-wire.sh
