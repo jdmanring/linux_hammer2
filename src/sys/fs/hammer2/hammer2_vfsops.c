@@ -551,6 +551,14 @@ module_param_named(sync_veto_hook, hammer2_sync_veto_hook, int, 0644);
  */
 int hammer2_sync_slave_nofront;
 module_param_named(sync_slave_nofront, hammer2_sync_slave_nofront, int, 0644);
+/*
+ * Linux: nonzero runs the live pass on a lease replica again, which
+ * hammer2_sync_pass_live() refuses (doc/LEASE_PROTOCOL_DESIGN.md,
+ * section 11, I2); the control's placement in the built code.  Debug
+ * build only.
+ */
+int hammer2_sync_lease_live;
+module_param_named(sync_lease_live, hammer2_sync_lease_live, int, 0644);
 
 /*
  * XXX Linux: 1 freezes and 0 unfreezes every synchronization thread of
