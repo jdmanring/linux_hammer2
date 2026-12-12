@@ -33749,3 +33749,119 @@ The round changed nothing, so no second round ran.
 - In `elect`, `down` and `gap` the election is the debug parameter's,
   which sets no `lease_holder`; no `CL` is read-write there and route 3 is
   read only in the cells whose holder mounted read-write.
+
+## A lease replica's pass copies the holder's writes, 2026-12-12
+
+Row 6's second increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
+section 5's source (`b9f36bb6`). The snapshot pass elected its source by
+an ipcluster collect over every slot but its own. On a replica that
+leaves the holder's element alone against `pfs_nmasters` 2: no quorum,
+the no-source return, and the live pass in its place, whose collects find
+the same. A replica copied nothing the holder wrote, and failed nothing either:
+1.0.144's batch read no `hammer2_sync_slaves: error` line.
+On a replica the election's collect is now started with no index named.
+R1 (1.0.142) then leaves every local slot out, the thread's own with
+them, and the cluster check counts the holder's root as the quorum
+(`hammer2_cluster.c:189-199`), which is the source by name. The design
+reading for row 6 found the source by a scan of the slots; the marking
+R1 already carries answers a detach (no chain, no source) and a redial
+(the new index answers) the same way the frontend's reads are answered,
+so no second mechanism was built. The live pass, `sync_snapshot=0`, is
+unchanged and copies nothing on a replica. `XXX` 908 to 909, checkpatch
+unchanged at 1,828.
+
+`4a72541f` adds `cluster-wire.sh H2_LEASE=copy`. L, elected by its
+remount, writes and fsyncs two files; H, the replica, turns its snapshot
+pass on (the lease cells load with `sync_snapshot=0`, since a verified
+pass writes a cut into the rows the elections compare), waits for a
+verified pass and reads both names on its own device by `hammer2 -v
+show`. The relay then hangs the pair up, L writes a third file, and H's
+passes must take the no-source return, verify nothing and leave it off
+H's device. H's rows must read term 1, data_term 1, not held, and the
+cut of its last level line. `abb0a065` commits H's device by a `sync -f`
+of ROOT before each read of its names (trial 1 below).
+
+The design was reviewed with row 6 (1.0.144's entry). Code review round 1
+(`reviewer`) returned FIX-FIRST with three findings, refuted at their
+lines and set aside as thin; round 2 (`slot:opus`) signed off with one
+gap older than this change, the blockset cached for a connection source
+since `9369d963`, and a refuted nit
+(`p8-notes/lease10/review-code-round1-dispositions.md`). Expected
+readings were written before any run (`p8-notes/lease10/expected.md`),
+the departure from the design reading among them.
+
+### Readings
+
+Trial 1 (`trial1.log`, tree `4a72541f`, `h2debug-7.3tls`, both guests)
+read `replica` 35 and `mount` 36, 0 failed, and the control without the
+change exit 1 on three of 35 as predicted: no verified pass in 120 s, the
+first file off H's device, H's rows at data_term 0 with no level line.
+`copy` exited 1 on two of 35, the pass check and the link-down check, with
+the media check passing. H's kernel log
+(`fixtures/wire-run-20261212-043944-b.klog`) holds the pass sourced at
+index 0 (`syncsnap: pass clindex 0 src 1`), 36 actions in its first verify
+round, a level line with cut 0x43 and error 0, and the verified line: the
+change did what it was for, and the harness read H's device by `hammer2
+-v show` before anything had written the volume header the copied names
+hang from. A replica's pass flush writes no volume header, which only a
+flush carrying `HAMMER2_XOP_VOLHDR` does, and the level record lives in the
+cluster's rows in that same header, so names and level reach the media at
+the next filesystem sync together. `abb0a065` makes the `pass` step read
+the names before and after a `sync -f` of ROOT and requires the sync's
+status; the expected readings were amended before the rerun (0 before the
+sync, 1 each after). Trial 2 (`trial2.log`, tree `abb0a065`) read `copy`
+exit 0 at 35 (verified after 1 s; the two files 0 and 0 before the sync, 1
+and 1 after; the third 0 with the link down; H at data_term 1 and cut 0x43,
+its level line's) and the control exit 1 on the same three of 35.
+
+The batch (`final.log`, tip `d6053b38`, whose `src/` is `b9f36bb6`'s and
+whose harness is `abb0a065`'s, merged with 1.0.144) on `h2debug-7.3tls` and
+`h2kasan-7.3tls`, both guests, `cluster-wire.sh H2_WIRE_TLS=1
+H2_LEASE=<cell>`:
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `copy` | 35, 0 failed | 35, 0 failed |
+| `join`, `restart` | 38 each, 0 failed | 38 each, 0 failed |
+| `joinpre`, `replica` | 35 each, 0 failed | 35 each, 0 failed |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 36 each, 0 failed | 36 each, 0 failed |
+| `gap`, `nolink` | 34 each, 0 failed | 34 each, 0 failed |
+| `copy` without the change | exit 1, the pass, link-down and media checks | not run |
+| `cluster-dmsg.sh`: default, TLS, holds, lease | 88, 83, 19, 25, 0 failed | 88, 83, 19, 25, 0 failed |
+| `cluster-wire.sh` pass, TLS | 45, 41, 0 failed | 45, 41, 0 failed |
+| `cluster-sync.sh` | 65, 0 failed | 65, 0 failed, rerun alone (`rerun-sync-kasan-d6053b38.out`); the batch's run void, below |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures each | 0 failures each |
+
+The batch's `cluster-sync.sh` on `h2kasan-7.3tls` was void, exit 2
+(`final-sync-kasan-d6053b38.out`): its marked-set phase read the backlog
+as begun after a pass that did not verify. The wait before the backlog
+(`script/cluster-sync.sh:2056`) took the last verdict in the kernel log as
+verified while a later pass was still running, and the line after it
+read the log again and found that pass's `newer` verdict, keeping 159
+keys, 2.7 s before the backlog's unmount
+(`fixtures/cluster-run-20261212-075836.klog`); the guard voided the run,
+as it is there to. The race is the harness's and older than this change,
+which acts only on a lease replica, and no other kept output holds the
+line. The run was repeated alone (`rerun-sync.log`), as the table shows,
+and the wait now reads the log once a poll and counts a pass begun with
+no verdict as running, a harness change that rides the next increment's
+record. Of the batch's 43 runs, 41 exited 0, the control 1 and the
+void run 2. None of the 68 kernel logs the batch kept holds a KASAN,
+UBSAN, WARNING, lockdep or oops line, and no core file was written. The
+rerun exited 0 at 65 checks in 1,096 s with its marked-set wait read
+after a verified pass ("1 after 6 s"), and its kernel log
+(`fixtures/cluster-run-20261212-082932.klog`) holds no report either.
+
+Instruments at `b9f36bb6` (`host-instruments-b9f36bb6.log`): W=1 on four
+trees, with and without `HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16
+and smatch 59 candidates, the same sets as `5efda92b`'s; the compile
+database 24 entries.
+
+### Left open
+
+- The live pass on a replica copies nothing: its master scan collects
+  over the PFS with no R1 marking. The snapshot pass is the default, and
+  the lease cells turn it off only for their row compare.
+- With three masters a replica registers the holder's span alone
+  (section 17), so the marking still leaves one element; stage 4 reads
+  that.
