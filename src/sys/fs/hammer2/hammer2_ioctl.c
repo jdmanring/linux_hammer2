@@ -584,6 +584,7 @@ hammer2_ioctl_pfs_create(hammer2_inode_t *ip, void *data)
 	hammer2_dev_t *hmp, *force_local;
 	hammer2_ioc_pfs_t *pfs = data;
 	hammer2_inode_t *nip = NULL;
+	hammer2_pfs_t *xpmp;	/* Linux */
 	hammer2_tid_t mtid;
 	int error;
 
@@ -648,6 +649,21 @@ hammer2_ioctl_pfs_create(hammer2_inode_t *ip, void *data)
 	if (pfs->pfs_subtype > HAMMER2_PFSSUBTYPE_AUTOSNAP) {	/* Linux */
 		error = EINVAL;
 		goto unlock;
+	}
+	/*
+	 * Linux: a PFS of a lease member's cluster would be an element it
+	 * refuses to attach (hammer2_pfsalloc()), so it is not written.  The
+	 * walk looks for the member, which is listed; the new PFS is not
+	 * yet (doc/LEASE_PROTOCOL_DESIGN.md, section 4, route 2).
+	 */
+	TAILQ_FOREACH(xpmp, &hammer2_pfslist, mntentry) {
+		if (xpmp->force_local == NULL &&
+		    bcmp(&xpmp->pfs_clid, &pfs->pfs_clid,
+		    sizeof(xpmp->pfs_clid)) == 0 &&
+		    hammer2_lease_member(xpmp, NULL)) {
+			error = EBUSY;
+			goto unlock;
+		}
 	}
 
 	hammer2_trans_init(hmp->spmp, HAMMER2_TRANS_ISFLUSH);

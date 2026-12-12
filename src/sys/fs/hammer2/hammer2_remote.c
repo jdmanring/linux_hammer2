@@ -3214,6 +3214,7 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 	uint64_t want = 0;
 	unsigned int ticket;
 	int error, members, nrec = 1, votes = 0;
+	int i, nlocal;
 
 	peer[0] = 0;
 	hammer2_lk_ex(&hammer2_mntlk);
@@ -3236,6 +3237,22 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 	members = 1 + hammer2_lease_members_locked(hmp, clid);
 	hammer2_voldata_unlock(hmp);
 	hammer2_lease_record(pmp, &mine);
+	/*
+	 * A member holding two local masters, joined before the rows that
+	 * made it a member, is never elected: its holder would compare its
+	 * own elements, and its record is read from the first alone (section
+	 * 4, route 2).  A connection slot has no block device and is not
+	 * counted, so a replica's holder element never refuses its failover.
+	 */
+	for (i = nlocal = 0; i < pmp->iroot->cluster.nchains; ++i)
+		if (hammer2_pfs_bdev(pmp, i) &&
+		    pmp->pfs_types[i] == HAMMER2_PFSTYPE_MASTER)
+			++nlocal;
+	if (nlocal > 1) {
+		error = EBUSY;
+		why = "more than one local master";
+		goto out;
+	}
 	if ((flags & HAMMER2_LEASE_ELECT_MOUNT) && members < 2) {
 		/* the last row went after the mount found one: retry it */
 		error = EROFS;
