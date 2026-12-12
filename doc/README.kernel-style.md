@@ -633,6 +633,10 @@ slot, factored out as `hammer2_lease_slot()`, returns it with one
 replica, and its other return and the four call sites it replaces draw
 what they drew before. No category is new.
 
+1,829 to 1,830 with the replica's commit: `hammer2_fsync_commit()`'s
+prototype, moved to `hammer2.h` for the sync thread, draws an unnamed
+argument. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

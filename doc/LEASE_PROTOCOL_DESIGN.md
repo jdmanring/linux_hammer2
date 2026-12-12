@@ -1204,6 +1204,15 @@ What it costs, and has to be read before it is recommended:
    no frontend write, so a kept chain is a demoted holder's and section
    7's.
 
+As built, row 7's first part: item 1's commit runs in the verified arm
+of `hammer2_sync_pass_snap()` on a lease replica, after the level
+record, through `hammer2_fsync_commit()`, the `fsync` path's commit,
+which the replica's read-only frontend never reaches. The `copy` cell
+reads L's files on the replica's device right after the verified pass
+and before any other sync, which the module before it did not; one
+pass's commit read 6.9 ms on the debug build, against section 1's
+estimate of 2.4 ms.
+
 ### The wire, two shapes
 
 Both add one answer command past `SNAPDEL`, `VERIFIED`: the snapshot's
