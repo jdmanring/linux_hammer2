@@ -1527,8 +1527,10 @@ pass)
 	echo "$t-ver1 $(klog "$VF")"
 	echo "$t-nq1 $(klog "$NQ")"
 	echo "$t-refused $(klog 'sync pass refused on clindex')"
-	# the pass's flush writes no volume header on a replica: the device as
-	# its header stands, then after ROOT's sync commits it
+	echo "$t-commit-ok $(klog 'syncsnap: commit clindex [0-9]* error 0')"
+	# the pass's flush writes no volume header on a replica, its own commit
+	# at the verdict does (row 7): the device as that leaves it, then after
+	# ROOT's sync
 	hammer2 -v show /dev/vdb > /tmp/h2show 2>/dev/null
 	for f in "$@"; do echo "$t-staged-$f $(grep -c "filename \"lease-$f\"" /tmp/h2show)"; done
 	sync -f $R; echo "$t-sync-rc $?"
@@ -2731,6 +2733,7 @@ if [ "$LEASE" != 0 ]; then
 	copy)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "copy: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc) and $(val "$LL" lw2-rc)"
 		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw2)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-refused)" 1)" = 0 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "copy: H's pass, its source the holder's element, verifies and writes L's two files to H's own media, committed by ROOT's sync" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, on H's media before the sync lw $(val "$LH" cp-staged-lw) lw2 $(val "$LH" cp-staged-lw2), sync rc $(val "$LH" cp-sync-rc), after lw $(val "$LH" cp-media-lw) lw2 $(val "$LH" cp-media-lw2), refusals $(val "$LH" cp-refused)"
+		[ "$(num "$(val "$LH" cp-staged-lw)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-staged-lw2)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-commit-ok)" 0)" -ge 1 ]; check "copy: H's own commit at the verdict puts L's two files on H's device before any other sync (row 7)" $? "${LH:-?} commits at error 0 $(val "$LH" cp-commit-ok), on H's device before ROOT's sync lw $(val "$LH" cp-staged-lw) lw2 $(val "$LH" cp-staged-lw2)"
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LL" lw3-rc)" = 0 ] && [ "$(num "$(val "$LH" cn-noquorum)" 0)" -ge 2 ] && [ "$(num "$(val "$LH" cn-verified)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-refused)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw3)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw)" 0)" -ge 1 ]; check "copy: with the link hung up H's passes find no source, verify nothing, refuse nothing, and L's third file stays off H's media" $? "${LH:-?} detached $(val "$LH" lease-detached), L's write rc $(val "$LL" lw3-rc), no-source passes $(val "$LH" cn-noquorum), verified $(val "$LH" cn-verified), refusals $(val "$LH" cn-refused), on H's media lw $(val "$LH" cn-media-lw) lw3 $(val "$LH" cn-media-lw3)"
 		# H's verified pass records its level: term 1, not held, its cut
 		hk=$FIXDIR/wire-run-$stamp-$(printf %s "$LH" | tr AB ab).klog
