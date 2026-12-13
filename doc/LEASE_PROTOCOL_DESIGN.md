@@ -2860,9 +2860,14 @@ R1 as built: `hammer2_xop_start_except()` leaves each local slot of a
 replica's PFS out of every frontend XOP and marks it
 `HAMMER2_CITEM_LEASESKIP`, whether or not the inode holds a chain there,
 since an inode first resolved through the holder holds none at the
-replica's slot. The PFS sync's chain sync and its two flushes are
-exempt: their commits, the pass's and the term's, are the replica's own
-writes. The thread's XOPs name their own slot and are never marked.
+replica's slot. The PFS sync's chain sync and its two flushes are the
+other way round: their commits, the pass's and the term's, are the
+replica's own writes, so they run the local slots alone and mark the
+holder's. Until row 7 they ran every element, and the chain sync of a
+modified root failed on the holder's proxy at every snapshot a
+replica's pass took, which the PFS's error sequence recorded and
+nothing read until the replica's commit did. The thread's XOPs name
+their own slot and are never marked.
 `hammer2_cluster_check()` passes over a marked element in both its
 passes and takes a base of one when any element is marked, so the
 holder's chain alone is a quorum, and a replica whose holder's slot is
