@@ -475,7 +475,7 @@ typedef struct hammer2_cluster_item hammer2_cluster_item_t;
 #define HAMMER2_CITEM_INVALID	0x00000001
 #define HAMMER2_CITEM_FEMOD	0x00000002
 #define HAMMER2_CITEM_NULL	0x00000004
-#define HAMMER2_CITEM_LEASESKIP	0x00000008	/* Linux: a replica's own slot, left out (R1) */
+#define HAMMER2_CITEM_LEASESKIP	0x00000008	/* Linux: a slot a replica left out (R1) */
 
 struct hammer2_cluster {
 	hammer2_cluster_item_t	array[HAMMER2_MAXCLUSTER];
