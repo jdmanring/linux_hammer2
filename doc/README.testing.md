@@ -1500,6 +1500,21 @@ as the comparison, and a reading names the build it ran on.
 `KERNEL_REF` and the floor do not move: the kernel of record is
 still 7.3.
 
+The six trees moved from v7.3 to the stable v7.3.8 on 2026-12-12,
+fetched from the stable repository (tag object `53df84e4`, signature
+verified against Greg Kroah-Hartman's key `647F 2865 4894 E3BD 4571
+99BE 38DB BDC8 6092 693E`), each with its own configuration as `make
+olddefconfig` left it: `SATA_INIC162X`, gone from the tree, left all
+six, and four recorded the host's newer rustc. The builds keep their
+grub names, so `h2debug-7.3tls` boots `7.3.8-tls`, and each guest
+keeps the 7.3.0 kernel and initramfs of every build beside it as
+`.7.3.0`, with its modules under `/lib/modules/7.3.0*`. A reading
+taken before then names a 7.3.0 release in its kernel line. The
+syntax gate's 7.3 and the checkpatch baseline's v7.3 checker do not
+move; a stable release is the same kernel of record. The data tree's
+`p8-notes/kernel-7.3.8/` holds the build and install scripts and
+their output.
+
 The TLS arms of `cluster-dmsg.sh` (`H2_DMSG_TLS=1`) and `cluster-wire.sh`
 (`H2_WIRE_TLS=1`) need `tlshd` on each guest, which no Artix package
 ships. Both guests carry ktls-utils 1.5.0 (GPL-2.0, tarball sha256
