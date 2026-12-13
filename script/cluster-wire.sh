@@ -1527,7 +1527,9 @@ pass)
 	echo "$t-ver1 $(klog "$VF")"
 	echo "$t-nq1 $(klog "$NQ")"
 	echo "$t-refused $(klog 'sync pass refused on clindex')"
-	echo "$t-commit-ok $(klog 'syncsnap: commit clindex [0-9]* error 0')"
+	# a pass's commit prints before its verified line: the commits at
+	# error 0 after the v0th verified line are the awaited passes' own
+	echo "$t-commit-ok $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: commit clindex [0-9]* error 0/ { c++ } END { print c + 0 }')"
 	# the pass's flush writes no volume header on a replica, its own commit
 	# at the verdict does (row 7): the device as that leaves it, then after
 	# ROOT's sync
