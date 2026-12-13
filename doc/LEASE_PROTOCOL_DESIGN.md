@@ -1208,8 +1208,13 @@ As built, row 7's first part: item 1's commit runs in the verified arm
 of `hammer2_sync_pass_snap()` on a lease replica, after the level
 record, through `hammer2_fsync_commit()`, the `fsync` path's commit,
 which the replica's read-only frontend never reaches, with
-`pmp->fsync_err` sampled before it and read after as the term write
-reads it; the first build left that read out. The `copy` cell
+`pmp->fsync_err` read on the sync thread's own cursor, as each
+descriptor reads it at `fsync`: an error recorded since the last
+verdict fails this one, and a later commit reads as success. A sample
+taken at each commit, the term write's shape, would read an error left
+unseen as new at every verdict after it, since no descriptor of a
+read-only replica advances the sequence; the first build read nothing.
+The `copy` cell
 reads L's files on the replica's device right after the verified pass
 and before any other sync, which the module before it did not; one
 pass's commit read 6.9 ms on the debug build, against section 1's
