@@ -3287,7 +3287,7 @@ int
 hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 {
 	uint32_t term = READ_ONCE(pmp->lease_holder);
-	unsigned long deadline;
+	unsigned long deadline, now;
 	long left;
 	int cl, idle;
 
@@ -3315,10 +3315,11 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 	/* the bound counts the hint's ask, so a slow link never extends it */
 	deadline = jiffies + msecs_to_jiffies(READ_ONCE(hammer2_lease_ack_ms));
 	hammer2_lease_hint(pmp);
+	now = jiffies;		/* read once: a second read can pass deadline */
 	left = wait_event_killable_timeout(pmp->lease_ack_wq,
 	    READ_ONCE(pmp->lease_acked) >= ticket ||
 	    READ_ONCE(pmp->lease_holder) != term,
-	    time_after(deadline, jiffies) ? deadline - jiffies : 1);
+	    time_after(deadline, now) ? deadline - now : 1);
 	if (READ_ONCE(pmp->lease_acked) >= ticket) {
 		if (hammer2_debug & 0x0100)
 			kprintf("lease: fsync ticket %llu acked\n",
