@@ -225,9 +225,9 @@ int hammer2_remote_timeout_ms = 10000;
 module_param_named(remote_timeout_ms, hammer2_remote_timeout_ms, int, 0644);
 /*
  * Linux: how long a lease holder's fsync waits for a replica's VERIFIED
- * before it answers ETIMEDOUT (doc/LEASE_PROTOCOL_DESIGN.md, section 6,
- * the bound).  DEFER(row 7's reading of section 1's worst row at a user's
- * tree size): 30 s is above one poll and one pass at the test cells' size.
+ * before it answers ETIMEDOUT (doc/LEASE_PROTOCOL_DESIGN.md, section 6).
+ * DEFER(section 1's worst row read at a user's tree size): 30 s is
+ * above one poll and one pass at the test cells' size.
  */
 int hammer2_lease_ack_ms = 30000;
 module_param_named(lease_ack_ms, hammer2_lease_ack_ms, int, 0644);
