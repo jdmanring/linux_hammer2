@@ -355,7 +355,7 @@
 # after H's snapshot pass is on, H's pass verifies it, and with L quiet and
 # the link up H's thread polls idle; the cell reads what each idle poll
 # compares (the replica's root tid against the holder's) and whether it runs the idle stamp, which I2 refuses on a replica, then an fsync of the unchanged file on L, which returns at once (the idle compare); H2_LEASE_LIVE=1, its
-# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past; H2_LEASE_ACKIDLE=1, idle's, skips the idle compare. mount, restart, replica and join turn the wait off (lease_ack_off). Each cell's control is a module built without the rule it reads, handed
+# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past; H2_LEASE_ACKIDLE=1, idle's, skips the idle compare; H2_LEASE_HINTOFF=1, copy's, sends L's fsync no hint. mount, restart, replica and join turn the wait off (lease_ack_off). Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -481,6 +481,7 @@ LEASE=${H2_LEASE:-0}
 LIVE=${H2_LEASE_LIVE:-0}	# the idle cell's control: the live pass on a replica again
 VSKEW=${H2_LEASE_VSKEW:-0}	# copy's control: H's VERIFIED sent with its term (1) or cut (2) one past
 ACKIDLE=${H2_LEASE_ACKIDLE:-0}	# idle's control: L's idle compare skipped, the clean fsync waits out the bound
+HINTOFF=${H2_LEASE_HINTOFF:-0}	# copy's control: L's fsync sends no hint, H's pass waits out its poll
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -1517,6 +1518,11 @@ ackoff)
 	[ -w $P/lease_ack_off ] && [ -w $P/lease_ack_idle_off ] || { echo "wire: COULD-NOT-RUN: the module has no lease_ack_off or lease_ack_idle_off; it is not a HAMMER2_LOCKDEBUG build with row 7's wait"; exit 2; }
 	echo 1 > $P/lease_ack_off; echo "lease-ack-off $(cat $P/lease_ack_off)"
 	;;
+hintoff)
+	# copy's control: the holder's fsync sends no hint (debug)
+	[ -w $P/lease_hint_off ] || { echo "wire: COULD-NOT-RUN: the module has no lease_hint_off; it predates the hint"; exit 2; }
+	echo 1 > $P/lease_hint_off; echo "lease-hint-off $(cat $P/lease_hint_off)"
+	;;
 ackms)
 	[ -w $P/lease_ack_ms ] || { echo "wire: COULD-NOT-RUN: the module has no lease_ack_ms; it predates row 7's wait"; exit 2; }
 	echo "$2" > $P/lease_ack_ms; echo "lease-ack-ms $(cat $P/lease_ack_ms)"
@@ -1537,6 +1543,9 @@ lines)
 	echo "lease-fsync-idle $(klog 'lease: fsync ticket [0-9]* idle')"
 	echo "lease-fsync-timeout $(klog 'not acknowledged in [0-9]* ms')"
 	echo "lease-fsync-ended $(klog 'ended before a replica held it')"
+	# the hint (row 7, W1'): served on the replica, unsent on the holder
+	echo "lease-hint-recv $(klog 'lease: hint from')"
+	echo "lease-hint-unsent $(klog 'lease hint not sent')"
 	# T2: the CL's own slot has its thread after the rows or the mount; a
 	# CL read-write is the holder (only a mount's election sets it), whose
 	# thread polls every 5 s and skips each pass (route 3)
@@ -2579,7 +2588,8 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh idle ci $([ "$LIVE" = 1 ] && echo live) &&
 		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh clean cf lw $([ "$ACKIDLE" = 1 ] && echo idleoff);;
-	copy)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") &&
+	copy)	{ [ "$HINTOFF" != 1 ] || phase $LL lease.sh hintoff; } &&
+		    phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") &&
 		    phase $LL lease.sh write lw && phase $LL lease.sh write lw2 && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
 		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw3 &&
@@ -2806,6 +2816,9 @@ if [ "$LEASE" != 0 ]; then
 		# its commit; with the link hung up none can, and the bound answers.
 		# One acked line at least: a pass that reads the ticket while that
 		# fsync's commit runs credits it before the wait, which prints none
+		# the hint: H's thread signalled by lw's and lw2's at least; lw3's,
+		# after the cut, may end in error before the bound
+		[ "$(num "$(val "$LH" lease-hint-recv)" 0)" -ge 2 ] && [ "$(num "$(val "$LL" lease-hint-unsent)" 9)" -le 1 ]; check "copy: each of L's fsyncs hints H's thread (row 7, W1')" $? "${LH:-?} hints served $(val "$LH" lease-hint-recv), ${LL:-?} unsent $(val "$LL" lease-hint-unsent), fsyncs in $(val "$LL" lw-ms) and $(val "$LL" lw2-ms) ms"
 		[ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ] && [ "$(num "$(val "$LL" lease-fsync-acked)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" lw-ms)" 99999)" -lt 30000 ] && [ "$(num "$(val "$LL" lw2-ms)" 99999)" -lt 30000 ]; check "copy: L's two fsyncs return 0 once H's commit is credited, within the bound (row 7, part c)" $? "${LL:-?} rc $(val "$LL" lw-rc) and $(val "$LL" lw2-rc) in $(val "$LL" lw-ms) and $(val "$LL" lw2-ms) ms, waits credited $(val "$LL" lease-fsync-acked), idle $(val "$LL" lease-fsync-idle), errors '$(val "$LL" lw-err)' '$(val "$LL" lw2-err)'"
 		[ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" lw3-rc)" != 0 ] && [ "$(val "$LL" lw3-err)" = "Connection timed out" ] && [ "$(num "$(val "$LL" lw3-ms)" 0)" -ge 10000 ] && [ "$(num "$(val "$LL" lw3-ms)" 99999)" -lt 20000 ] && [ "$(num "$(val "$LL" lease-fsync-timeout)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" lw3-own)" 0)" -ge 1 ]; check "copy: with the link hung up L's third fsync answers ETIMEDOUT at the bound, its file on L's own device (row 7, part c)" $? "${LL:-?} lease_ack_ms $(val "$LL" lease-ack-ms), rc $(val "$LL" lw3-rc) '$(val "$LL" lw3-err)' in $(val "$LL" lw3-ms) ms, timeouts $(val "$LL" lease-fsync-timeout), on L's device $(val "$LL" lw3-own)"
 		[ "$(val "$LL" ce-wchan)" = hammer2_lease_ack_wait ] && [ "$(val "$LL" ce-remount-rc)" = 0 ] && [ "$(val "$LL" ce-rc)" != 0 ] && [ "$(val "$LL" ce-err)" = "Input/output error" ] && [ "$(num "$(val "$LL" ce-ms)" 99999)" -lt 10000 ] && [ "$(num "$(val "$LL" lease-fsync-ended)" 0)" -ge 1 ]; check "copy: an fsync waiting on L when its remount to read-only ends the term answers EIO before the bound (row 7, part c)" $? "${LL:-?} fsync asleep in $(val "$LL" ce-wchan), remount rc $(val "$LL" ce-remount-rc), fsync rc $(val "$LL" ce-rc) '$(val "$LL" ce-err)' in $(val "$LL" ce-ms) ms, ended $(val "$LL" lease-fsync-ended), timeouts $(val "$LL" lease-fsync-timeout)"
