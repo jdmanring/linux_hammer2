@@ -1770,7 +1770,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (READ_ONCE(pmp->lease_replica)) {
 			int eerror;
 
-			derror = hammer2_fsync_commit(pmp);
+			derror = hammer2_fsync_commit(pmp, NULL);
 			eerror = errseq_check_and_advance(&pmp->fsync_err,
 			    &thr->commit_seen);
 			if (derror == 0)
