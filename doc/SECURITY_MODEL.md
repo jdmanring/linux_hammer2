@@ -117,7 +117,10 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   record the asker sends, at most 65,536 a request, go into the cluster's
   `copyinfo[]` rows and reach the next volume header. VERIFIED also
   raises the holder's count of acknowledged `fsync`s, credited only in
-  the term the holder holds and at the cut of a snapshot that link took. They are served
+  the term the holder holds and at the cut of a snapshot that link took,
+  and releases the holder's `fsync`s waiting on that count; a peer that
+  never sends one holds each such `fsync` for `lease_ack_ms` (30 s by
+  default), after which it answers `ETIMEDOUT`. They are served
   only over a link that bound the cluster by its key, never over
   plaintext, to a MASTER span of the cluster on that link with an
   enabled MASTER row for it; a debug build's `lease_plaintext`

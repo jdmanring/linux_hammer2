@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:3941`), the same form checkpatch reads at
+(`hammer2_remote.c:4020`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -372,7 +372,7 @@ new.
 depth argument, `hammer2_xops.c:1661`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:1869`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:1880`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -643,6 +643,11 @@ continuation lines two, their returns three `return (x);`, and the
 credit's refusal one `return (EALREADY);`. That last is the recorded
 errno convention under an errno the message had not named before, and
 the site runs: the `H2_LEASE_VSKEW` control drives it.
+
+1,839 to 1,844 with the holder's `fsync` wait: `hammer2_lease_ack_wait()`'s
+prototype draws two unnamed arguments and `hammer2_fsync_commit()`'s
+new ticket argument one, and two of the wait's returns are
+`return (x);`, the tree's BSD style in code this port wrote.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

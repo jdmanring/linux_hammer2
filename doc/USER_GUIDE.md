@@ -99,6 +99,11 @@ Replication from a master on another host exists, read-only, its pass
 read over a plaintext link and, since 1.0.80, over kTLS with a
 pre-shared key, and is driven today by the test harness
 (`script/cluster-wire.sh`); `doc/STATUS_SNAPSHOT.md` says where it stops.
+With two masters under the lease, an `fsync` on the term's holder
+returns once the other master's pass holds the write, and answers
+`ETIMEDOUT` after `lease_ack_ms` (30 s by default) while that master is
+down or unreachable; the write is on the holder's device and is copied
+at the next pass after the link returns.
 
 ## Export
 

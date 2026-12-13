@@ -1233,6 +1233,30 @@ acknowledged tickets to those read just before that snapshot's PFS
 sync; anything else is answered `STALE` and logged. Nothing waits on
 the count until the third part.
 
+As built, row 7's third part: `hammer2_vop_fsync()` keeps the ticket
+its commit took and, that commit having returned 0, waits in
+`hammer2_lease_ack_wait()` after the freeze's count ends and under no
+lock, until the acknowledged tickets reach it (0), the holder's term
+ends under it (`EIO`, recorded in `fsync_err`), the bound passes
+(`ETIMEDOUT`, unrecorded), or a fatal signal arrives (`EINTR`). The
+bound is the module parameter `lease_ack_ms`, 30000 by default, above
+one poll and one pass at the cells' sizes; section 1's worst row at a
+user's tree size is what sets it, and that reading is still owed. While
+a descriptor is open the remount to read-only is the one event that
+ends a holder's term (an unmount is refused while one is open, and the
+election writes the term only at a mount, read-only throughout), and it
+wakes the waiters. A commit that changed nothing waits for no round:
+each credit keeps the acknowledged snapshot's root blockset, and the
+holder compares its own PFS root with it. Three of this section's
+requirements are not in this part and remain row 7's: the hint (W1'),
+so a holder's `fsync` waits for the replica's next 5 s poll and its
+pass; `syncfs`, whose `->sync_fs` runs under `s_umount`, at every
+unmount and from `sync(2)`, and returns without waiting; and decision
+D's `EINVAL` for `async` and phase 1. The bound's control is a link hung
+up rather than a held pass: with `lease_ack_ms` at 10000 the `copy`
+cell's third write answers `ETIMEDOUT` in 10 to 20 s, and an `fsync`
+waiting when the holder remounts read-only answers `EIO` before it.
+
 ### The wire, two shapes
 
 Both add one answer command past `SNAPDEL`, `VERIFIED`: the snapshot's
@@ -2649,7 +2673,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:2888`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:2894`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
