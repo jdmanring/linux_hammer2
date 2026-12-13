@@ -133,6 +133,9 @@ has been read back by DragonFly and the other way round
   down it finds no source and copies nothing. Since 1.0.146 a
   replica runs no live pass, its idle stamp and `sync_snapshot=0`
   included, since its source writes throughout the holder's term.
+  Since 1.0.147 a replica commits its own device when its pass
+  verifies, so the copy reaches its volume header without waiting
+  for a later sync; it sends no acknowledgment yet.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
