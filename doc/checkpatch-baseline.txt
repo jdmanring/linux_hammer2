@@ -459,6 +459,12 @@
 # 1,829 to 1,830: the replica's commit. hammer2_fsync_commit()'s prototype,
 # now in hammer2.h for the sync thread, draws an unnamed argument. No
 # category is new. See README.kernel-style.md.
+# 1,830 to 1,839: the replica's VERIFIED. hammer2_lease_verified()'s
+# prototype draws three unnamed arguments, the credit's and the sender's
+# continuation lines two, their returns three `return (x);`, and the
+# credit's refusal one `return (EALREADY);`, the recorded positive-errno
+# convention under an errno the message had not named before; the
+# VSKEW control drives that arm. See README.kernel-style.md.
 25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -484,13 +490,14 @@
 1 do not initialise statics to 0
 25 do not use assignment in if condition
 3 else is not generally useful after a break or return
-586 function definition argument 'X' should also have an identifier name
+589 function definition argument 'X' should also have an identifier name
 17 plain inline is preferred over __inline
 4 please, no space before tabs
-286 please, no spaces at the start of a line
+288 please, no spaces at the start of a line
 90 quoted string split across lines
-431 return is not a function, parentheses are not required
+434 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
+1 return of an errno should typically be negative (ie: return -EALREADY)
 5 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)
 2 return of an errno should typically be negative (ie: return -EDOM)

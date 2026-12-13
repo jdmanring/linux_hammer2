@@ -112,10 +112,12 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   refuse a PFS name ending `.h2sync-src` or `.h2sync-peer`; a local
   pass's own stale delete also takes only a snapshot. Each snapshot
   costs space until it is deleted and the bulkfree scan has run. The
-  two lease commands, LEASEREC and LEASETERM, also write the serving
-  side's media: a granted term, and a term raised toward the record the
-  asker sends, at most 65,536 a request, go into the cluster's
-  `copyinfo[]` rows and reach the next volume header. They are served
+  three lease commands, LEASEREC, LEASETERM and VERIFIED, also write the
+  serving side's media: a granted term, and a term raised toward the
+  record the asker sends, at most 65,536 a request, go into the cluster's
+  `copyinfo[]` rows and reach the next volume header. VERIFIED also
+  raises the holder's count of acknowledged `fsync`s, credited only in
+  the term the holder holds and at the cut of a snapshot that link took. They are served
   only over a link that bound the cluster by its key, never over
   plaintext, to a MASTER span of the cluster on that link with an
   enabled MASTER row for it; a debug build's `lease_plaintext`

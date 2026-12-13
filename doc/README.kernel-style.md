@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:3847`), the same form checkpatch reads at
+(`hammer2_remote.c:3941`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -636,6 +636,13 @@ what they drew before. No category is new.
 1,829 to 1,830 with the replica's commit: `hammer2_fsync_commit()`'s
 prototype, moved to `hammer2.h` for the sync thread, draws an unnamed
 argument. No category is new.
+
+1,830 to 1,839 with the replica's `VERIFIED`: `hammer2_lease_verified()`'s
+prototype draws three unnamed arguments, the credit's and the sender's
+continuation lines two, their returns three `return (x);`, and the
+credit's refusal one `return (EALREADY);`. That last is the recorded
+errno convention under an errno the message had not named before, and
+the site runs: the `H2_LEASE_VSKEW` control drives it.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
