@@ -224,6 +224,14 @@ module_param_named_unsafe(sync_prune, hammer2_sync_prune, int, 0644);
 int hammer2_remote_timeout_ms = 10000;
 module_param_named(remote_timeout_ms, hammer2_remote_timeout_ms, int, 0644);
 /*
+ * Linux: how long a lease holder's fsync waits for a replica's VERIFIED
+ * before it answers ETIMEDOUT (doc/LEASE_PROTOCOL_DESIGN.md, section 6,
+ * the bound).  DEFER(row 7's reading of section 1's worst row at a user's
+ * tree size): 30 s is above one poll and one pass at the test cells' size.
+ */
+int hammer2_lease_ack_ms = 30000;
+module_param_named(lease_ack_ms, hammer2_lease_ack_ms, int, 0644);
+/*
  * Linux: the cluster link's TLS.  The bound on a PSK handshake, read once
  * by each intake and fixed at load, so deadlines rise in intake order, and
  * whether an intake asking for no TLS is refused.  See hammer2_iocom.c and
@@ -455,6 +463,17 @@ module_param_named(lease_plaintext, hammer2_lease_plaintext, int, 0644);
  */
 int hammer2_lease_verified_skew;
 module_param_named(lease_verified_skew, hammer2_lease_verified_skew, int, 0644);
+
+/*
+ * Linux: a lease holder's fsync not waiting for the acknowledgment at
+ * all (lease_ack_off), for the test cells whose subject is not the
+ * acknowledgment, and not crediting an unchanged tree (lease_ack_idle_off),
+ * the idle compare's control.  Debug build only.
+ */
+int hammer2_lease_ack_off;
+module_param_named(lease_ack_off, hammer2_lease_ack_off, int, 0644);
+int hammer2_lease_ack_idle_off;
+module_param_named(lease_ack_idle_off, hammer2_lease_ack_idle_off, int, 0644);
 
 /*
  * Linux: the hold behind every *_hold_ms parameter, so a test can aim
@@ -865,6 +884,8 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		hammer2_lkc_init(&pmp->trans_cv, "h2mp_tx_cv");
 		hammer2_lkc_init(&pmp->memory_cv, "h2memw");	/* Linux */
 		hammer2_lk_init(&pmp->fsync_lock, "h2mp_fsync");	/* Linux */
+		init_waitqueue_head(&pmp->lease_ack_wq);	/* Linux */
+		pmp->lease_acked_cl = -1;	/* Linux */
 		INIT_DELAYED_WORK(&pmp->sync_work, hammer2_sync_work);	/* Linux */
 		TAILQ_INIT(&pmp->syncq);
 		TAILQ_INIT(&pmp->depq);
@@ -3490,6 +3511,7 @@ hammer2_reconfigure(struct fs_context *fc)
 		pmp->rdonly = 1;
 		/* Linux: the holder's quorum of one ends after its last sync */
 		WRITE_ONCE(pmp->lease_holder, 0);
+		wake_up_all(&pmp->lease_ack_wq);	/* Linux: fsyncs see the term end */
 		/* Linux: and a member read-only is a replica (R1) */
 		WRITE_ONCE(pmp->lease_replica, hammer2_lease_member(pmp, NULL));
 		hammer2_lk_unlock(&hammer2_mntlk);

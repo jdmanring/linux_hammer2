@@ -1542,15 +1542,18 @@ hammer2_vop_setattr(struct mnt_idmap *idmap, struct dentry *dentry,
  * writers committed no faster than one.  A commit that returns an error
  * covers nothing, so each waiter then tries its own; the PFS sync returns
  * none of its flushes' errors, which reach a covered caller through the
- * PFS's error sequence.  Returns the VFS's negative errno.
+ * PFS's error sequence.  Returns the VFS's negative errno, with *ticketp,
+ * when not NULL, the ticket this call took.
  */
 int
-hammer2_fsync_commit(hammer2_pfs_t *pmp)
+hammer2_fsync_commit(hammer2_pfs_t *pmp, uint64_t *ticketp)
 {
 	uint64_t ticket, covered;
 	int error = 0;
 
 	ticket = atomic64_inc_return(&pmp->fsync_ticket);
+	if (ticketp)
+		*ticketp = ticket;
 	hammer2_lk_ex(&pmp->fsync_lock);
 	if (pmp->fsync_done < ticket) {
 		covered = atomic64_read(&pmp->fsync_ticket);
@@ -1605,6 +1608,7 @@ hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
 	struct super_block *sb = inode->i_sb;	/* Linux */
 	hammer2_inode_t *ip = VTOI(inode);
 	errseq_t since;				/* Linux */
+	uint64_t ticket = 0;			/* Linux */
 	int error1 = 0, error2;
 
 	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
@@ -1636,7 +1640,7 @@ hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
 	 * call reports is not reported to this descriptor again.
 	 */
 	if (error1 == 0) {
-		error1 = hammer2_fsync_commit(ip->pmp);
+		error1 = hammer2_fsync_commit(ip->pmp, &ticket);
 		if (error1)
 			mapping_set_error(inode->i_mapping, error1);
 	}
@@ -1651,6 +1655,13 @@ hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
 	if (error1 == 0)
 		error1 = error2;
 	sb_end_intwrite(sb);	/* Linux */
+	/*
+	 * Linux: a lease holder's commit counts once a replica holds it
+	 * (doc/LEASE_PROTOCOL_DESIGN.md, section 6), waited for outside
+	 * the freeze's count so a freeze never waits out the bound.
+	 */
+	if (error1 == 0 && ticket)
+		error1 = hammer2_lease_ack_wait(ip->pmp, ticket);
 	return (error1);
 }
 

@@ -84,6 +84,8 @@ struct hammer2_remote_snap {
 	hammer2_tid_t		gen;		/* Linux: the candidate sent, 0 none */
 	hammer2_tid_t		tid;		/* Linux: the closing frame's, a VERIFIED's cut */
 	uint64_t		ticket;		/* Linux: the source's fsync tickets its sync took */
+	hammer2_blockset_t	blockset;	/* Linux: its root's, the tree a VERIFIED holds */
+	int			cl;		/* Linux: the element it was taken of */
 };
 
 /*
@@ -792,6 +794,10 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	}
 	snap->clid = spmp->pfs_clid;	/* before the root is fed */
 	snap->tid = *tidp;		/* Linux: the cut a VERIFIED names */
+	snap->cl = clindex;
+	hammer2_spin_sh(&spmp->blockset_spin);
+	snap->blockset = spmp->pfs_iroot_blocksets[0];
+	hammer2_spin_unsh(&spmp->blockset_spin);
 	/*
 	 * Linux: lever 2, item 6.  The master's capture and every leg
 	 * ran on its own device; a refused candidate is never sent, so the
@@ -3023,8 +3029,9 @@ hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 {
 	struct hammer2_remote *rm = hmp->remote;
 	struct hammer2_remote_snap *snap;
+	hammer2_blockset_t bset;
 	uint64_t ticket = 0;
-	int found = 0;
+	int found = 0, cl = -1;
 
 	if (asker->lease_data_term != 0 &&
 	    asker->lease_data_term == pmp->lease_holder) {
@@ -3034,6 +3041,8 @@ hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 			    bcmp(&snap->src_clid, &pmp->pfs_clid,
 			    sizeof(snap->src_clid)) == 0) {
 				ticket = snap->ticket;
+				bset = snap->blockset;
+				cl = snap->cl;
 				found = 1;
 				break;
 			}
@@ -3046,8 +3055,14 @@ hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 		    (unsigned long long)asker->lease_cut, pmp->lease_holder);
 		return (EALREADY);
 	}
-	if (ticket > pmp->lease_acked)
+	if (ticket > pmp->lease_acked) {
+		hammer2_spin_ex(&pmp->blockset_spin);
+		pmp->lease_acked_blockset = bset;
+		pmp->lease_acked_cl = cl;
+		hammer2_spin_unex(&pmp->blockset_spin);
 		WRITE_ONCE(pmp->lease_acked, ticket);
+		wake_up_all(&pmp->lease_ack_wq);
+	}
 	if (hammer2_debug & 0x0100)
 		kprintf("lease: verified from %s term %u cut %016llx ticket %llu acked %llu\n",
 		    peer, asker->lease_data_term,
@@ -3186,6 +3201,70 @@ hammer2_lease_verified(hammer2_pfs_t *pmp, hammer2_dev_t *cdev,
 	hammer2_remote_dev_drop(cdev);
 
 	return (error);
+}
+
+/*
+ * Linux: a lease holder's fsync, its own commit done with the given
+ * ticket, waits until a replica's VERIFIED covers the ticket
+ * (doc/LEASE_PROTOCOL_DESIGN.md, sections 6 and 9).  Not a holder, 0
+ * at once.  A tree equal to the last acknowledged snapshot's root is held
+ * by the replica already, so a commit that changed nothing is credited
+ * with no round; the replica's idle test sends no VERIFIED.  Called under
+ * no lock and outside the freeze's count.  The term lost while waiting
+ * is -EIO, recorded in the PFS's error sequence; the bound,
+ * hammer2_lease_ack_ms, is -ETIMEDOUT, unrecorded, since the write is
+ * on this member's media and a later VERIFIED still covers it.
+ */
+int
+hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
+{
+	uint32_t term = READ_ONCE(pmp->lease_holder);
+	long left;
+	int cl, idle;
+
+	if (term == 0 || READ_ONCE(pmp->lease_acked) >= ticket)
+		return (0);
+#if defined(HAMMER2_LOCKDEBUG)
+	if (READ_ONCE(hammer2_lease_ack_off))
+		return (0);
+#endif
+	hammer2_spin_sh(&pmp->blockset_spin);
+	cl = pmp->lease_acked_cl;
+	idle = cl >= 0 && bcmp(&pmp->pfs_iroot_blocksets[cl],
+	    &pmp->lease_acked_blockset, sizeof(pmp->lease_acked_blockset)) == 0;
+	hammer2_spin_unsh(&pmp->blockset_spin);
+#if defined(HAMMER2_LOCKDEBUG)
+	if (READ_ONCE(hammer2_lease_ack_idle_off))
+		idle = 0;
+#endif
+	if (idle) {
+		if (hammer2_debug & 0x0100)
+			kprintf("lease: fsync ticket %llu idle\n",
+			    (unsigned long long)ticket);
+		return (0);
+	}
+	left = wait_event_killable_timeout(pmp->lease_ack_wq,
+	    READ_ONCE(pmp->lease_acked) >= ticket ||
+	    READ_ONCE(pmp->lease_holder) != term,
+	    msecs_to_jiffies(READ_ONCE(hammer2_lease_ack_ms)));
+	if (READ_ONCE(pmp->lease_acked) >= ticket) {
+		if (hammer2_debug & 0x0100)
+			kprintf("lease: fsync ticket %llu acked\n",
+			    (unsigned long long)ticket);
+		return (0);
+	}
+	if (READ_ONCE(pmp->lease_holder) != term) {
+		errseq_set(&pmp->fsync_err, -EIO);
+		pr_info_ratelimited("hammer2: lease fsync ticket %llu: term %u ended before a replica held it\n",
+		    (unsigned long long)ticket, term);
+		return (-EIO);
+	}
+	if (left < 0)
+		return (-EINTR);
+	pr_info_ratelimited("hammer2: lease fsync ticket %llu not acknowledged in %d ms, acked %llu\n",
+	    (unsigned long long)ticket, READ_ONCE(hammer2_lease_ack_ms),
+	    (unsigned long long)READ_ONCE(pmp->lease_acked));
+	return (-ETIMEDOUT);
 }
 
 /*

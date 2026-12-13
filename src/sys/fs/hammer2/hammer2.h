@@ -1330,6 +1330,9 @@ struct hammer2_pfs {
 	uint32_t		lease_holder;	/* Linux: the term this mount holds or is taking, 0 if none; under hammer2_mntlk */
 	uint32_t		lease_replica;	/* Linux: a lease member mounted read-only, its frontend reading the holder's element alone (R1); under hammer2_mntlk */
 	uint64_t		lease_acked;	/* Linux: the fsync tickets a replica's VERIFIED covered; written under hammer2_mntlk */
+	hammer2_blockset_t	lease_acked_blockset;	/* Linux: that snapshot's root, under blockset_spin */
+	int			lease_acked_cl;	/* Linux: the element it was taken of, -1 none; under blockset_spin */
+	wait_queue_head_t	lease_ack_wq;	/* Linux: fsyncs waiting on lease_acked or a term change */
 	/* note: inumhash not applicable to spmp */
 	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
 };
@@ -1358,6 +1361,7 @@ extern int hammer2_sync_snapshot;	/* XXX Linux: see hammer2_synchro.c */
 extern int hammer2_sync_walks;		/* XXX Linux: see hammer2_synchro.c */
 extern int hammer2_sync_prune;		/* XXX Linux: see hammer2_synchro.c */
 extern int hammer2_remote_timeout_ms;	/* Linux: see hammer2_remote.c */
+extern int hammer2_lease_ack_ms;	/* Linux */
 extern unsigned int hammer2_cluster_tls_timeout_ms; /* Linux: see hammer2_iocom.c */
 extern int hammer2_cluster_tls_required;	/* Linux: see hammer2_iocom.c */
 hammer2_dev_t *hammer2_pfs_bdev(hammer2_pfs_t *, int);	/* Linux */
@@ -1400,6 +1404,8 @@ extern unsigned int hammer2_lease_persist_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_elect_hold_ms;	/* Linux */
 extern int hammer2_lease_plaintext;	/* Linux */
 extern int hammer2_lease_verified_skew;	/* Linux */
+extern int hammer2_lease_ack_off;	/* Linux */
+extern int hammer2_lease_ack_idle_off;	/* Linux */
 extern int hammer2_alloc_count;		/* Linux */
 extern int hammer2_fail_alloc_count;	/* Linux */
 extern int hammer2_sync_force_rescan;	/* Linux */
@@ -1454,7 +1460,7 @@ extern const struct inode_operations hammer2_special_iops;	/* Linux */
 extern const struct file_operations hammer2_dir_fops;	/* Linux */
 extern const struct file_operations hammer2_file_fops;	/* Linux */
 extern const struct address_space_operations hammer2_file_aops;	/* Linux */
-int hammer2_fsync_commit(hammer2_pfs_t *);	/* Linux */
+int hammer2_fsync_commit(hammer2_pfs_t *, uint64_t *);	/* Linux */
 /* hammer2_export.c */
 extern const struct export_operations hammer2_export_ops;	/* Linux */
 
@@ -1834,6 +1840,7 @@ void hammer2_lease_thr_start(hammer2_pfs_t *);
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,
 	    const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
 int hammer2_lease_verified(hammer2_pfs_t *, hammer2_dev_t *, uint32_t *);
+int hammer2_lease_ack_wait(hammer2_pfs_t *, uint64_t);
 #if defined(HAMMER2_LOCKDEBUG)
 int hammer2_lease_ask_label(const char *, int, uint64_t);
 hammer2_pfs_t *hammer2_pfs_bylabel(const char *);
