@@ -658,7 +658,8 @@ typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
 #define DMSG_HM2_LEASEREC_IDX	(DMSG_HM2_XOP_COUNT + 2)
 #define DMSG_HM2_LEASETERM_IDX	(DMSG_HM2_XOP_COUNT + 3)
 #define DMSG_HM2_VERIFIED_IDX	(DMSG_HM2_XOP_COUNT + 4)
-#define DMSG_HM2_CMD_COUNT	(DMSG_HM2_XOP_COUNT + 5)
+#define DMSG_HM2_HINT_IDX	(DMSG_HM2_XOP_COUNT + 5)
+#define DMSG_HM2_CMD_COUNT	(DMSG_HM2_XOP_COUNT + 6)
 #define DMSG_HM2_SNAPSHOT	DMSG_HM2_XOP(DMSG_HM2_SNAPSHOT_IDX)
 #define DMSG_HM2_SNAPDEL	DMSG_HM2_XOP(DMSG_HM2_SNAPDEL_IDX)
 
@@ -668,7 +669,9 @@ typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
  * link that bound it by key.  LEASEREC reads the receiver's record;
  * LEASETERM asks it to grant the term in key_beg; VERIFIED tells the holder
  * that the asker's pass verified and committed the cut its record carries,
- * in the term its record's data_term names (section 6).  The aux of each is
+ * in the term its record's data_term names (section 6); HINT, from the
+ * holder after its fsync's commit, asks the receiver's sync thread for one
+ * more pass and is never waited on (section 6, W1').  The aux of each is
  * the asker's record, a hammer2_volconf_t carrying the cluster id and the
  * lease fields alone.  The reply is one feed whose bref is the receiver's record
  * after the command, and the closing frame's lease field answers with one
