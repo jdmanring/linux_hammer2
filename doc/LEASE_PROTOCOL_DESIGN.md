@@ -1220,6 +1220,19 @@ and before any other sync, which the module before it did not; one
 pass's commit read 6.9 ms on the debug build, against section 1's
 estimate of 2.4 ms.
 
+As built, row 7's second part: after that commit returns 0 and before
+the snapshot's delete, the replica sends `VERIFIED`, a fifth HM2
+command past the descriptors served by the lease commands' admission
+(A1, the MASTER row, the MASTER span), its aux the replica's record
+read after the level write. It carries no snapshot id: a link holds
+one snapshot entry per source, so the holder finds the entry by the
+PFS's cluster id and the record's cut, which is the tid the snapshot's
+closing frame carried, and credits it only when the record's
+`data_term` is the term the holder holds. Credit raises the PFS's
+acknowledged tickets to those read just before that snapshot's PFS
+sync; anything else is answered `STALE` and logged. Nothing waits on
+the count until the third part.
+
 ### The wire, two shapes
 
 Both add one answer command past `SNAPDEL`, `VERIFIED`: the snapshot's
@@ -2636,7 +2649,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:2875`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:2888`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
