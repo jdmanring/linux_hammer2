@@ -1778,6 +1778,24 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: commit clindex %d error %d\n",
 				    idx, derror);
+			/*
+			 * XXX Linux: the commit answered, VERIFIED to the
+			 * holder over the snapshot's own link, whose device
+			 * the pass's hold still keeps; sent before the
+			 * snapshot's delete, on one link to an ordered queue,
+			 * so the holder still has the snapshot's entry.  A
+			 * failed commit sends nothing (section 6).
+			 */
+			if (derror == 0 &&
+			    hammer2_dev_is_conn(snap_pmp->pfs_hmps[0])) {
+				uint32_t answer = 0;
+
+				derror = hammer2_lease_verified(pmp,
+				    snap_pmp->pfs_hmps[0], &answer);
+				if (hammer2_debug & 0x8000)
+					kprintf("syncsnap: acknowledged clindex %d error %d answer %u\n",
+					    idx, derror, answer);
+			}
 		}
 		/*
 		 * What the snapshot held is what the slave holds; the next

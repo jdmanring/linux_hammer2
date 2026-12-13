@@ -82,6 +82,8 @@ struct hammer2_remote_snap {
 	struct uuid		src_clid;	/* Linux: its source's, lever 2 */
 	uint64_t		src_attach;	/* Linux: its source's attachment */
 	hammer2_tid_t		gen;		/* Linux: the candidate sent, 0 none */
+	hammer2_tid_t		tid;		/* Linux: the closing frame's, a VERIFIED's cut */
+	uint64_t		ticket;		/* Linux: the source's fsync tickets its sync took */
 };
 
 /*
@@ -167,6 +169,8 @@ hammer2_remote_cmd_name(int idx)
 		return ("leaserec");
 	if (idx == DMSG_HM2_LEASETERM_IDX)
 		return ("leaseterm");
+	if (idx == DMSG_HM2_VERIFIED_IDX)
+		return ("verified");
 	return (hammer2_remote_descs[idx]->id);
 }
 
@@ -769,6 +773,14 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	sg.hook = hammer2_veto_hook_take(HAMMER2_VETO_HOOK_QUEUE,
 	    HAMMER2_VETO_HOOK_COUNT, clindex);
 #endif
+	/*
+	 * Linux: the source's fsync tickets, read before the snapshot's PFS
+	 * sync, which commits every one at or below the count, so a VERIFIED
+	 * of this snapshot credits them all (doc/LEASE_PROTOCOL_DESIGN.md,
+	 * section 6, the ticket rule).  One taken after the read is
+	 * committed and not credited: late, never wrong.
+	 */
+	snap->ticket = atomic64_read(&pmp->fsync_ticket);
 	error = hammer2_pfs_snapshot(pmp, clindex, name,
 	    HAMMER2_PFSSNAP_PMPSYNC | HAMMER2_PFSSNAP_MNTLOCKED,
 	    tidp, &spmp, &sg);
@@ -779,6 +791,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 		return (HAMMER2_ERROR_EIO);
 	}
 	snap->clid = spmp->pfs_clid;	/* before the root is fed */
+	snap->tid = *tidp;		/* Linux: the cut a VERIFIED names */
 	/*
 	 * Linux: lever 2, item 6.  The master's capture and every leg
 	 * ran on its own device; a refused candidate is never sent, so the
@@ -2997,6 +3010,54 @@ hammer2_lease_answer(int error)
 }
 
 /*
+ * Linux: a replica's VERIFIED (doc/LEASE_PROTOCOL_DESIGN.md, sections 6 and
+ * 12), under hammer2_mntlk.  Credited only in the term this mount holds,
+ * for the snapshot this link took of the PFS at the cut the asker's record
+ * carries: the PFS's acknowledged tickets rise to those that snapshot's
+ * sync took.  A link holds one snapshot per source, so the source and the
+ * cut name it.  EALREADY when nothing is credited.
+ */
+static int
+hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
+    const hammer2_volconf_t *asker, const char *peer)
+{
+	struct hammer2_remote *rm = hmp->remote;
+	struct hammer2_remote_snap *snap;
+	uint64_t ticket = 0;
+	int found = 0;
+
+	if (asker->lease_data_term != 0 &&
+	    asker->lease_data_term == pmp->lease_holder) {
+		spin_lock(&rm->lock);
+		list_for_each_entry(snap, &rm->snaps, entry) {
+			if (snap->tid == asker->lease_cut &&
+			    bcmp(&snap->src_clid, &pmp->pfs_clid,
+			    sizeof(snap->src_clid)) == 0) {
+				ticket = snap->ticket;
+				found = 1;
+				break;
+			}
+		}
+		spin_unlock(&rm->lock);
+	}
+	if (!found) {
+		pr_info_ratelimited("hammer2: lease verified from %s term %u cut %016llx not counted, holding %u\n",
+		    peer, asker->lease_data_term,
+		    (unsigned long long)asker->lease_cut, pmp->lease_holder);
+		return (EALREADY);
+	}
+	if (ticket > pmp->lease_acked)
+		WRITE_ONCE(pmp->lease_acked, ticket);
+	if (hammer2_debug & 0x0100)
+		kprintf("lease: verified from %s term %u cut %016llx ticket %llu acked %llu\n",
+		    peer, asker->lease_data_term,
+		    (unsigned long long)asker->lease_cut,
+		    (unsigned long long)ticket,
+		    (unsigned long long)pmp->lease_acked);
+	return (0);
+}
+
+/*
  * Linux: the lease commands, under hammer2_mntlk with the PFS found and
  * admitted by hammer2_remote_pfs() (doc/LEASE_PROTOCOL_DESIGN.md, sections
  * 3 and 12).  Served only on a link that bound the cluster by its key, A1
@@ -3043,6 +3104,8 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		error = term > 0xFFFFFFFFULL ? ERANGE :
 		    hammer2_lease_grant(pmp, (uint32_t)term);
 	hammer2_lease_promise(pmp, asker.lease_term);
+	if (req->idx == DMSG_HM2_VERIFIED_IDX)
+		error = hammer2_lease_credit(hmp, pmp, &asker, peer);
 	hammer2_lease_record(pmp, &rec);
 	req->lease = hammer2_lease_answer(error);
 	if (req->idx == DMSG_HM2_LEASETERM_IDX && error)
@@ -3092,6 +3155,37 @@ hammer2_lease_ask(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	hammer2_rcall_end(call);
 
 	return (hammer2_error_to_errno(error));
+}
+
+/*
+ * Linux: a lease replica's VERIFIED to its holder over the link of cdev, the
+ * snapshot's device, once its pass verified and its commit returned 0
+ * (doc/LEASE_PROTOCOL_DESIGN.md, section 6).  The record is read after the
+ * level write, so its data_term and cut are those the pass verified in.
+ * Called under no lock, as hammer2_lease_ask() requires; takes a reference
+ * of its own on cdev.  An errno, with *answer the holder's code on 0.
+ */
+int
+hammer2_lease_verified(hammer2_pfs_t *pmp, hammer2_dev_t *cdev,
+    uint32_t *answer)
+{
+	hammer2_volconf_t mine, theirs;
+	int error;
+
+	hammer2_lease_record(pmp, &mine);
+#if defined(HAMMER2_LOCKDEBUG)
+	/* Linux: the control for the holder's term and cut tests */
+	if (READ_ONCE(hammer2_lease_verified_skew) == 1)
+		mine.lease_data_term++;
+	else if (READ_ONCE(hammer2_lease_verified_skew) == 2)
+		mine.lease_cut++;
+#endif
+	hammer2_remote_dev_ref(cdev);
+	error = hammer2_lease_ask(cdev, DMSG_HM2_VERIFIED_IDX, &pmp->pfs_clid,
+	    0, &mine, &theirs, answer);
+	hammer2_remote_dev_drop(cdev);
+
+	return (error);
 }
 
 /*
