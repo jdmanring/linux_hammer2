@@ -1266,6 +1266,7 @@ typedef struct hammer2_thread	hammer2_thread_t;
 #define HAMMER2_THREAD_XOPQ		0x0080	/* work pending */
 #define HAMMER2_THREAD_STOPPED		0x0100	/* thread has stopped */
 #define HAMMER2_THREAD_UNFREEZE		0x0200	/* resume */
+#define HAMMER2_THREAD_HINT		0x0400	/* Linux: one more pass, a holder asks */
 
 struct hammer2_pfs {
 	TAILQ_ENTRY(hammer2_pfs) mntentry;	/* hammer2_pfslist */
@@ -1406,6 +1407,7 @@ extern int hammer2_lease_plaintext;	/* Linux */
 extern int hammer2_lease_verified_skew;	/* Linux */
 extern int hammer2_lease_ack_off;	/* Linux */
 extern int hammer2_lease_ack_idle_off;	/* Linux */
+extern int hammer2_lease_hint_off;	/* Linux */
 extern int hammer2_alloc_count;		/* Linux */
 extern int hammer2_fail_alloc_count;	/* Linux */
 extern int hammer2_sync_force_rescan;	/* Linux */

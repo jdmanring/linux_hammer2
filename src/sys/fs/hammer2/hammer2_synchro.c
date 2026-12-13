@@ -2062,6 +2062,16 @@ hammer2_primary_sync_thread(void *arg)
 		}
 
 		/*
+		 * Linux: a lease holder's hint, cleared before the pass it
+		 * asks for, so one landing during that pass runs one more.
+		 */
+		if (flags & HAMMER2_THREAD_HINT) {
+			nflags = flags & ~HAMMER2_THREAD_HINT;
+			atomic_cmpset_int(&thr->flags, flags, nflags);
+			continue;
+		}
+
+		/*
 		 * Synchronization scan.
 		 *
 		 * XXX Linux: one pass, live or from a snapshot of the master

@@ -476,6 +476,14 @@ int hammer2_lease_ack_idle_off;
 module_param_named(lease_ack_idle_off, hammer2_lease_ack_idle_off, int, 0644);
 
 /*
+ * Linux: a lease holder's fsync sending no hint to its replica, the hint's
+ * control: the replica's pass then waits out its 5 s poll.  Debug build
+ * only.
+ */
+int hammer2_lease_hint_off;
+module_param_named(lease_hint_off, hammer2_lease_hint_off, int, 0644);
+
+/*
  * Linux: the hold behind every *_hold_ms parameter, so a test can aim
  * a race at a named point, as XFS's xfs_errortag_delay() does under
  * XFS_DEBUG.  The start and the end print, so a harness can count the

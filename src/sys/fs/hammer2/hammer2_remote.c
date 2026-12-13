@@ -173,6 +173,8 @@ hammer2_remote_cmd_name(int idx)
 		return ("leaseterm");
 	if (idx == DMSG_HM2_VERIFIED_IDX)
 		return ("verified");
+	if (idx == DMSG_HM2_HINT_IDX)
+		return ("hint");
 	return (hammer2_remote_descs[idx]->id);
 }
 
@@ -183,6 +185,8 @@ static void hammer2_remote_conn_end(struct hammer2_remote *);
 static int hammer2_remote_admitted(hammer2_dev_t *, const struct uuid *, int);
 static const char *hammer2_remote_lease(struct hammer2_remote_req *,
     hammer2_pfs_t *);
+static int hammer2_lease_slot(hammer2_pfs_t *);
+static void hammer2_lease_hinted(hammer2_pfs_t *, const char *);
 
 void
 hammer2_remote_init(hammer2_dev_t *hmp)
@@ -3121,6 +3125,8 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 	hammer2_lease_promise(pmp, asker.lease_term);
 	if (req->idx == DMSG_HM2_VERIFIED_IDX)
 		error = hammer2_lease_credit(hmp, pmp, &asker, peer);
+	if (req->idx == DMSG_HM2_HINT_IDX)
+		hammer2_lease_hinted(pmp, peer);
 	hammer2_lease_record(pmp, &rec);
 	req->lease = hammer2_lease_answer(error);
 	if (req->idx == DMSG_HM2_LEASETERM_IDX && error)
@@ -3204,6 +3210,68 @@ hammer2_lease_verified(hammer2_pfs_t *pmp, hammer2_dev_t *cdev,
 }
 
 /*
+ * Linux: the receiving end of a holder's HINT, under hammer2_mntlk with
+ * the lease commands' admission passed: one more pass of this member's own
+ * slot thread, which clears the bit before it starts that pass, so a hint
+ * landing during a pass runs exactly one after it
+ * (doc/LEASE_PROTOCOL_DESIGN.md, section 6, W1').
+ */
+static void
+hammer2_lease_hinted(hammer2_pfs_t *pmp, const char *peer)
+{
+	int i = hammer2_lease_slot(pmp);
+
+	if (i < 0 || pmp->sync_thrs[i].td == NULL)
+		return;
+	if (hammer2_debug & 0x0100)
+		kprintf("lease: hint from %s for clindex %d\n", peer, i);
+	hammer2_thr_signal(&pmp->sync_thrs[i], HAMMER2_THREAD_HINT);
+}
+
+/*
+ * Linux: a lease holder's HINT to its replica over its member device's
+ * link, sent by the fsync that waits and not waited on beyond the ask's
+ * own bound.  Under no lock: a mounted PFS keeps its local device, and
+ * hmp->remote lives with the device's iocom; the connection device is
+ * counted for the ask, as the election's is.  A hint lost costs the
+ * replica's 5 s poll and nothing else.
+ */
+static void
+hammer2_lease_hint(hammer2_pfs_t *pmp)
+{
+	hammer2_volconf_t mine, theirs;
+	struct hammer2_remote *rm;
+	hammer2_dev_t *hmp, *cdev = NULL;
+	uint32_t answer;
+	int i, error;
+
+#if defined(HAMMER2_LOCKDEBUG)
+	if (READ_ONCE(hammer2_lease_hint_off))
+		return;
+#endif
+	i = hammer2_lease_slot(pmp);
+	hmp = i < 0 ? NULL : hammer2_pfs_bdev(pmp, i);
+	rm = hmp ? hmp->remote : NULL;
+	if (rm == NULL)
+		return;
+	spin_lock(&rm->lock);
+	if (rm->state == HAMMER2_REMOTE_OPEN && rm->cdev) {
+		cdev = rm->cdev;
+		hammer2_remote_dev_ref(cdev);
+	}
+	spin_unlock(&rm->lock);
+	if (cdev == NULL)
+		return;
+	hammer2_lease_record(pmp, &mine);
+	error = hammer2_lease_ask(cdev, DMSG_HM2_HINT_IDX, &pmp->pfs_clid, 0,
+	    &mine, &theirs, &answer);
+	hammer2_remote_dev_drop(cdev);
+	if (error)
+		pr_info_ratelimited("hammer2: lease hint not sent: error %d\n",
+		    error);
+}
+
+/*
  * Linux: a lease holder's fsync, its own commit done with the given
  * ticket, waits until a replica's VERIFIED covers the ticket
  * (doc/LEASE_PROTOCOL_DESIGN.md, sections 6 and 9).  Not a holder, 0
@@ -3219,6 +3287,7 @@ int
 hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 {
 	uint32_t term = READ_ONCE(pmp->lease_holder);
+	unsigned long deadline;
 	long left;
 	int cl, idle;
 
@@ -3243,10 +3312,13 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 			    (unsigned long long)ticket);
 		return (0);
 	}
+	/* the bound counts the hint's ask, so a slow link never extends it */
+	deadline = jiffies + msecs_to_jiffies(READ_ONCE(hammer2_lease_ack_ms));
+	hammer2_lease_hint(pmp);
 	left = wait_event_killable_timeout(pmp->lease_ack_wq,
 	    READ_ONCE(pmp->lease_acked) >= ticket ||
 	    READ_ONCE(pmp->lease_holder) != term,
-	    msecs_to_jiffies(READ_ONCE(hammer2_lease_ack_ms)));
+	    time_after(deadline, jiffies) ? deadline - jiffies : 1);
 	if (READ_ONCE(pmp->lease_acked) >= ticket) {
 		if (hammer2_debug & 0x0100)
 			kprintf("lease: fsync ticket %llu acked\n",
