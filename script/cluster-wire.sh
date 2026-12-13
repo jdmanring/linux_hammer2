@@ -2620,8 +2620,8 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh idle ci $([ "$LIVE" = 1 ] && echo live) &&
 		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh clean cf lw $([ "$ACKIDLE" = 1 ] && echo idleoff) &&
 		    { [ "$FROZEN" = 0 ] || { phase $LH lease.sh mark fm && { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 1; } &&
-		    phase $LL lease.sh frozen fz && { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 0; } &&
-		    phase $LH lease.sh since fs "$(num "$(val $LH fm-beg0)" 0)" "$(num "$(val $LH fm-ver0)" 0)"; }; };;
+		    phase $LL lease.sh frozen fz && phase $LH lease.sh since fs "$(num "$(val $LH fm-beg0)" 0)" "$(num "$(val $LH fm-ver0)" 0)" &&
+		    { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 0; }; }; };;
 	copy)	{ [ "$HINTOFF" != 1 ] || phase $LL lease.sh hintoff; } &&
 		    phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") &&
 		    phase $LL lease.sh write lw && phase $LL lease.sh write lw2 && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
@@ -2769,6 +2769,7 @@ if [ "$LEASE" != 0 ]; then
 	python3 -I "$(dirname "$0")/h2-voldata.py" "$FIXDIR/wire-b.img" > "$W/vol.b" 2>&1; vb=$?
 	cp "$W/vol.a" "$FIXDIR/wire-run-$stamp-vol-a.txt"; cp "$W/vol.b" "$FIXDIR/wire-run-$stamp-vol-b.txt"
 	"$FSCK" "$FIXDIR/wire-a.img" > "$W/fsck.a" 2>&1; fa=$?; "$FSCK" "$FIXDIR/wire-b.img" > "$W/fsck.b" 2>&1; fb=$?
+	cp "$W/fsck.a" "$FIXDIR/wire-run-$stamp-fsck-a.txt"; cp "$W/fsck.b" "$FIXDIR/wire-run-$stamp-fsck-b.txt"	# kept: a nonzero is read, not guessed
 	lrows() { [ -n "$rc" ] && grep "^row .* clid $rc " "$W/vol.$(printf %s "$1" | tr AB ab)"; }
 	nra=$(lrows A | grep -c .); nrb=$(lrows B | grep -c .)
 	[ "$va" = 0 ] && [ "$vb" = 0 ] && [ -n "$ca" ] && [ "$ca" = "$cb" ] && [ -n "$rc" ] && [ "$nra" -ge 1 ] && [ "$nrb" -ge 1 ]; check "lease: both CLs carry A's cluster id, and its raw form names a row on each image" $? "A ${ca:-unread}, B ${cb:-unread}, raw ${rc:-unread}, rows A $nra B $nrb (reader exit $va and $vb)"
@@ -2976,6 +2977,7 @@ if [ "$WRITTEN" = 1 ]; then
 	fingerprint "$FIXDIR/wire-a.img" > "$W/fp.a"; fingerprint "$FIXDIR/wire-b.img" > "$W/fp.b"
 	nfpa=$(grep -c ' FILE$' "$W/fp.a"); nfpb=$(grep -c ' FILE$' "$W/fp.b"); ndata=$(grep -c '^data ' "$W/fp.a")
 	"$FSCK" "$FIXDIR/wire-a.img" > "$W/fsck.a" 2>&1; fa=$?; "$FSCK" "$FIXDIR/wire-b.img" > "$W/fsck.b" 2>&1; fb=$?
+	cp "$W/fsck.a" "$FIXDIR/wire-run-$stamp-fsck-a.txt"; cp "$W/fsck.b" "$FIXDIR/wire-run-$stamp-fsck-b.txt"	# kept: a nonzero is read, not guessed
 	cp "$W/fp.a" "$FIXDIR/wire-run-$stamp-fp-a.txt"; cp "$W/fp.b" "$FIXDIR/wire-run-$stamp-fp-b.txt"
 fi
 if [ "$PASS" = 1 ] && [ "$SNAPROUTE" = 0 ] && [ -z "$CUT" ]; then
