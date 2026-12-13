@@ -2770,13 +2770,6 @@ if [ "$LEASE" != 0 ]; then
 	cp "$W/vol.a" "$FIXDIR/wire-run-$stamp-vol-a.txt"; cp "$W/vol.b" "$FIXDIR/wire-run-$stamp-vol-b.txt"
 	"$FSCK" "$FIXDIR/wire-a.img" > "$W/fsck.a" 2>&1; fa=$?; "$FSCK" "$FIXDIR/wire-b.img" > "$W/fsck.b" 2>&1; fb=$?
 	cp "$W/fsck.a" "$FIXDIR/wire-run-$stamp-fsck-a.txt"; cp "$W/fsck.b" "$FIXDIR/wire-run-$stamp-fsck-b.txt"	# kept: a nonzero is read, not guessed
-	fsckwhy() {	# fsckwhy <image> <rc>: on a nonzero, who holds the image, its digest, the same check again 5 s on and with -d
-		[ "$2" = 0 ] && return 0
-		{ echo "rc $2 at $(date -u +%T.%N)"; echo "holders: $(fuser "$1" 2>&1 | tr -s ' ')"; echo "sha256 $(sha256sum < "$1" | cut -c1-16)"
-		  sleep 5; "$FSCK" "$1" > /dev/null 2>&1; echo "again rc $? at $(date -u +%T.%N)"; echo "holders: $(fuser "$1" 2>&1 | tr -s ' ')"
-		  "$FSCK" -d "$1" 2>&1 | tail -n 5; echo "sha256 $(sha256sum < "$1" | cut -c1-16)"; } > "$FIXDIR/wire-run-$stamp-fsckwhy-$3.txt" 2>&1
-	}
-	fsckwhy "$FIXDIR/wire-a.img" "$fa" a; fsckwhy "$FIXDIR/wire-b.img" "$fb" b
 	lrows() { [ -n "$rc" ] && grep "^row .* clid $rc " "$W/vol.$(printf %s "$1" | tr AB ab)"; }
 	nra=$(lrows A | grep -c .); nrb=$(lrows B | grep -c .)
 	[ "$va" = 0 ] && [ "$vb" = 0 ] && [ -n "$ca" ] && [ "$ca" = "$cb" ] && [ -n "$rc" ] && [ "$nra" -ge 1 ] && [ "$nrb" -ge 1 ]; check "lease: both CLs carry A's cluster id, and its raw form names a row on each image" $? "A ${ca:-unread}, B ${cb:-unread}, raw ${rc:-unread}, rows A $nra B $nrb (reader exit $va and $vb)"
@@ -2880,10 +2873,10 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LL" cf-rc)" = 0 ] && [ "$(num "$(val "$LL" cf-ms)" 99999)" -lt 2000 ] && [ "$(num "$(val "$LL" lease-fsync-idle)" 0)" -ge 1 ]; check "idle: an fsync of L's unchanged file returns 0 at once, the replica holding that tree (row 7, part c)" $? "${LL:-?} rc $(val "$LL" cf-rc) '$(val "$LL" cf-err)' in $(val "$LL" cf-ms) ms, waits idle $(val "$LL" lease-fsync-idle), credited $(val "$LL" lease-fsync-acked), timeouts $(val "$LL" lease-fsync-timeout); first write $(val "$LL" lw-ms) ms"
 		rec "$LL" 1 1 1; check "idle: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")"
 		if [ "$FROZEN" != 0 ]; then
-			if [ "$FROZEN" = ctl ]; then fb=0; else fb=1; fi
+			if [ "$FROZEN" = ctl ]; then fzp=0; else fzp=1; fi	# not fb: that is B's fsck status
 			[ "$(val "$LL" fz-wr-rc)" = 0 ] && [ "$(val "$LL" fz-frz-cl)" = 0 ] && [ "$(val "$LL" fz-frz-root)" = 0 ] && [ "$(val "$LL" fz-thaw-root)" = 0 ] && [ "$(val "$LL" fz-thaw-cl)" = 0 ] &&
-			    { { [ "$fb" = 1 ] && [ "$(num "$(val "$LH" fs-begins)" 0)" -ge 1 ]; } || { [ "$fb" = 0 ] && [ "$(num "$(val "$LH" fs-begins)" 1)" = 0 ]; }; }
-			check "idle: L's file written, both its mounts frozen and thawed, and H's passes in the window $([ "$fb" = 1 ] && echo 'at least one' || echo 'none, its threads frozen')" $? "${LL:-?} write $(val "$LL" fz-wr-rc), freeze CL $(val "$LL" fz-frz-cl) ROOT $(val "$LL" fz-frz-root), thaw ROOT $(val "$LL" fz-thaw-root) CL $(val "$LL" fz-thaw-cl); ${LH:-?} begins $(val "$LH" fs-begins), verified $(val "$LH" fs-verified)"
+			    { { [ "$fzp" = 1 ] && [ "$(num "$(val "$LH" fs-begins)" 0)" -ge 1 ]; } || { [ "$fzp" = 0 ] && [ "$(num "$(val "$LH" fs-begins)" 1)" = 0 ]; }; }
+			check "idle: L's file written, both its mounts frozen and thawed, and H's passes in the window $([ "$fzp" = 1 ] && echo 'at least one' || echo 'none, its threads frozen')" $? "${LL:-?} write $(val "$LL" fz-wr-rc), freeze CL $(val "$LL" fz-frz-cl) ROOT $(val "$LL" fz-frz-root), thaw ROOT $(val "$LL" fz-thaw-root) CL $(val "$LL" fz-thaw-cl); ${LH:-?} begins $(val "$LH" fs-begins), verified $(val "$LH" fs-verified)"
 			[ -n "$(val "$LL" fz-h0)" ] && [ "$(val "$LL" fz-h0)" = "$(val "$LL" fz-h1)" ]; check "idle: while every mount of L's device is frozen the device does not change, though the replica polls" $? "${LL:-?} device $(val "$LL" fz-h0) then $(val "$LL" fz-h1); snapshots for a peer that failed $(val "$LL" fz-snaperr)"
 		fi;;
 	rodev)
