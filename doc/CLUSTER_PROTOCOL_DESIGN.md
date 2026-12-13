@@ -637,7 +637,7 @@ the dropped one as absent before the call's end is seen. Two ends are
 this side's own: a descriptor the element does not serve feeds
 `EOPNOTSUPP` through the allowlist, no vote, and a flush or a chain
 sync, which have no remote part in stage 2, feed a clean end, a vote of
-success no peer gave, which stage 3's flush over the wire replaces. A
+success no peer gave, until stage 3 sends each as its own command. A
 chain sync fed no vote until 1.0.148, and on a PFS whose only master is
 remote it lost the quorum at every sync of a changed root, which
 `syncfs(2)` then reported as `ENOTCONN` on a mount that wrote nothing.
