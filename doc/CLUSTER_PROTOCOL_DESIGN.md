@@ -1424,7 +1424,7 @@ rather than from the design document alone.
   (`hammer2_vnops.c:405`, `:531`, `:662`, `:873`, `:1238`, `:1436`,
   `:1716`, `:2541`, `:3462`), which a mount sets (`hammer2_vfsops.c:2499`) and only a remount
   (`:3519`, `hammer2_vfsops.c:3557`) or a lease member's grant
-  (`hammer2_remote.c:3619`) rewrites;
+  (`hammer2_remote.c:3620`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
   mapping's error (`hammer2_vnops.c:1616-1617`), and with it clear
   `fsync` syncs and flushes the inode's chain (`:1623-1628`). ext4 sets
@@ -2071,12 +2071,12 @@ with the lock held; and drops the lock. As built,
 `hammer2_remote_conn_end()` lost its `final` argument, which had meant
 both "closed" and "held", and neither takes nor drops the lock, since
 both callers of the quiesce hold it, `hammer2_iocom_uninit()` and this
-work (`hammer2_remote.c:4228-4239`). Claiming before
+work (`hammer2_remote.c:4229-4240`). Claiming before
 the quiesce means a teardown that unhooks the attempt first leaves the
 old link alone. The rest of the tail takes no `hammer2_mntlk`: a server
 request leaves its try-lock loop once the state is not open (`:958-960`)
 and the quiesce has flushed their queue, and registration, the other
-taker (`:4183`), is disabled in `conn_end` (`:4253-4254`) until
+taker (`:4184`), is disabled in `conn_end` (`:4254-4255`) until
 `hammer2_remote_connected()` enables it again. The intake returns once
 the request is submitted or, in plaintext, once the work is queued, so a
 return from `RECLUSTER` no longer means `LNK_CONN` is queued. The
@@ -2325,7 +2325,7 @@ The rules, audited before any code:
    which every span and every request is refused; a plaintext link
    records mode none, which admits as today. Every intake, plaintext
    included, reaches the descriptor swap through one path:
-   `hammer2_link_work()` (`hammer2_iocom.c:989`) calls
+   `hammer2_link_work()` (`hammer2_iocom.c:991`) calls
    `hammer2_cluster_tail()`, the one caller of `kdmsg_iocom_reconnect()`
    (`:258`). The work item stages the record on the device, and
    `kdmsg_iocom_reconnect()` installs it through a new swap hook, called
@@ -2342,9 +2342,9 @@ The rules, audited before any code:
    CONN callback calls `hammer2_remote_resume()` on every `PROTO_2`
    CREATE (`hammer2_iocom.c:410-414`), lifting QUIESCED to OPEN
    (`hammer2_remote.c:275-289`). The old peer can send such a CONN
-   between the quiesce (`hammer2_iocom.c:981`) and the reap, whether or
+   between the quiesce (`hammer2_iocom.c:983`) and the reap, whether or
    not its connection announced `PROTO_2` before, and a SNAPSHOT
-   admitted then is served after `:988` and lands in `rm->snaps` after
+   admitted then is served after `:990` and lands in `rm->snaps` after
    the conn end's drop, owned by the new link. That is a defect in
    today's quiesce, read from the code and not driven. So the same hook
    moves the queue from QUIESCED to a new state, AWAITING, under
@@ -2467,7 +2467,7 @@ The rules, audited before any code:
    its local proxy on the connection device keeps `.h2sync-src`. The
    suffix test splits in two: `.h2sync-src` for the local pass and the
    client's proxy, `.h2sync-peer` for a server's snapshot. The mount
-   gate (`hammer2_remote_is_source()`, `:4085`, called at
+   gate (`hammer2_remote_is_source()`, `:4086`, called at
    `hammer2_vfsops.c:2488`) refuses both, so neither is ever mounted;
    `pfs-create` and the snapshot ioctl (`hammer2_ioctl.c:580`, `:980`)
    refuse a name ending in either (XXX). What remains is a PFS with such
@@ -2525,7 +2525,7 @@ accepts the other's, and rule 2's refusal of an empty binding does not
 change what the arm reads. One more `HAMMER2_LOCKDEBUG` parameter,
 `volconf_hold_ms`, holds `hammer2_volconf_update()` after its alloc. One
 `HAMMER2_LOCKDEBUG` parameter serves several arms: `link_hold_ms`, a hold
-in `hammer2_link_work()` after the quiesce (`hammer2_iocom.c:981`) with
+in `hammer2_link_work()` after the quiesce (`hammer2_iocom.c:983`) with
 `hammer2_mntlk` still held, inside the window before the old reader is
 reaped. The existing build flag `HAMMER2_NOSNAPSCOPE=1`
 (`HAMMER2_CTL_NOSNAPSCOPE`, `hammer2_os.h:2101-2105`) is redefined
