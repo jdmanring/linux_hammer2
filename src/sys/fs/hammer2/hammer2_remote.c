@@ -1935,8 +1935,10 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 
 /*
  * The descriptor's index in the command table, for the descriptors a
- * remote element answers: the read set, and inode_flush, which asks
- * nothing of the peer, since the peer flushes its own element.
+ * remote element answers: the read set, and inode_flush and
+ * inode_chain_sync, which ask nothing of the peer, since the peer flushes
+ * and syncs its own element; unanswered, a chain sync on a PFS whose
+ * master is remote lost its quorum and the PFS sync recorded ENOTCONN.
  */
 #define HAMMER2_REMOTE_IDX_FLUSH	17
 
@@ -1949,7 +1951,8 @@ hammer2_remote_desc_idx(hammer2_xop_desc_t *desc)
 		if (hammer2_remote_descs[i] == desc)
 			return (i);
 	if (desc == &hammer2_inode_flush_desc ||
-	    desc == &hammer2_inode_flush_ordered_desc)
+	    desc == &hammer2_inode_flush_ordered_desc ||
+	    desc == &hammer2_inode_chain_sync_desc)
 		return (HAMMER2_REMOTE_IDX_FLUSH);
 	return (-1);
 }
