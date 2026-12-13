@@ -669,7 +669,7 @@ hold, and the carried round runs otherwise:
   the argument below needs;
 - a remote element is registered on the PFS when the pass starts and
   again when round 2 is chosen, a per-PFS count of slot detaches,
-  raised in `hammer2_remote_detach()` (`hammer2_remote.c:3767`), the
+  raised in `hammer2_remote_detach()` (`hammer2_remote.c:3846`), the
   one function that clears a slot, reads the same at both, and
   `HAMMER2_CTL_NOROGATE` is off.
 
@@ -704,27 +704,27 @@ The last is C_N, the condition that nothing but this thread writes a
 root key of the slave element between the rounds, made structural
 rather than detected. While a remote element is registered no frontend
 can write the PFS: a read-write mount and a read-write remount are
-refused (`hammer2_vfsops.c:2443-2450`, `:3513`), and a lease member's,
+refused (`hammer2_vfsops.c:2464-2471`, `:3535`), and a lease member's,
 which are not, detach every remote element before the PFS turns
-read-write (`hammer2_remote.c:3463`), the vnode operations
+read-write (`hammer2_remote.c:3542`), the vnode operations
 refuse a write on a read-only PFS (`hammer2_vnops.c:405`, `:531`,
-`:1705`), and the registration itself refuses a PFS mounted read-write
-(`hammer2_remote.c:3705-3709`). A mapping a read-write mount dirtied before a read-only remount leaves no
+`:1716`), and the registration itself refuses a PFS mounted read-write
+(`hammer2_remote.c:3784-3788`). A mapping a read-write mount dirtied before a read-only remount leaves no
 gap: the write fault stamps the inode through `->update_time`, which
-queues it (`hammer2_vnops.c:3456`), so the remount's sync walks it, and
+queues it (`hammer2_vnops.c:3467`), so the remount's sync walks it, and
 since 1.0.65 the remount also calls `sync_filesystem()`
-(`hammer2_vfsops.c:3485`), as ext4 does on that transition. The fifth
+(`hammer2_vfsops.c:3506`), as ext4 does on that transition. The fifth
 candidate is refuted on its path, with its probe kept in
 `script/test-enospc.sh`. A slot can also be detached while the link stays up, when the
 peer's span goes, and the pass's reads of its source snapshot continue
-(`hammer2_remote.c:4039-4048`); the read-write gates open while it is
+(`hammer2_remote.c:4118-4127`); the read-write gates open while it is
 detached and the slot can be registered again later, which is why the
 condition reads the detach count and not two samples of the slot.
 Another element's sync thread reaches only chains of its own element,
 each found by its `clindex` (`hammer2_synchro.c:326`, `:2358`, `:2520`),
 and the pass's own snapshot, other threads' syncs and the remote
-server's snapshot commands (`hammer2_remote.c:138-140`) touch the slave's
-root chain (`:784`, `hammer2_ioctl.c:1267-1272`) and no root key. Under these a key round 1 found equal is still
+server's snapshot commands (`hammer2_remote.c:140-142`) touch the slave's
+root chain (`:786`, `hammer2_ioctl.c:1267-1272`) and no root key. Under these a key round 1 found equal is still
 equal: the source is the snapshot, and the thread's round-1 writes touch
 the keys it acted on and the indirect blocks and root above them, while
 a move of a key between indirect blocks keeps the leaf's bref, its
@@ -757,7 +757,7 @@ snapshot is taken on the peer by the peer's server
 The refusal is built by name rather than by the server's list of the
 snapshots it holds: a PFS whose name carries the pass's suffix,
 `<pfs>.h2sync-src`, is refused any mount (`hammer2_remote_is_source()`,
-`hammer2_remote.c:3934`, tested at `hammer2_vfsops.c:2459` under
+`hammer2_remote.c:4013`, tested at `hammer2_vfsops.c:2480` under
 `hammer2_mntlk`). The name covers the local pass's own source, which 1a's
 resume and 1b's narrowing also take as immutable, and a crash's leftover,
 which the next pass deletes by that name; a list would cover only a
@@ -866,7 +866,7 @@ change executes:
   peer's span with its link left up, but at the close of a `scanall`
   call and not at a hold between the rounds, and Linux has no
   single-element `local` mount to write the slave alone from a local
-  cluster (`hammer2_vfsops.c:1625`).
+  cluster (`hammer2_vfsops.c:1646`).
   `DEFER(3.2.7, the first increment where an acknowledgment rests on a
   narrowed pass)`: until then the local control reads the verdict's
   count on the path the wire form would reach, and 1.0.70 read the walks
@@ -946,7 +946,7 @@ source before it was applied, and no lever-2 code precedes it.
    both read inside the root chain's lock, which is the lock the flush
    holds when it refreshes the slot (`hammer2_flush.c:1194-1208`).
    Since that flush writes the slot only under `FSSYNC`, an `fsync` of
-   the PFS root directory (`hammer2_vnops.c:1623`) no longer refreshes
+   the PFS root directory (`hammer2_vnops.c:1627`) no longer refreshes
    it between the cut and the copy, and the sync whose final flush does
    cannot open its flush transaction until the snapshot closes its own.
    Before that change such an `fsync` could, and the copy then held
@@ -984,7 +984,7 @@ source before it was applied, and no lever-2 code precedes it.
      a path that modifies under an unqueued inode breaks this way and
      not the count's.
    - its inode still queued, including after an `fsync`, which leaves
-     the inode on the sideq for the syncer (`hammer2_vnops.c:1575-1577`):
+     the inode on the sideq for the syncer (`hammer2_vnops.c:1578-1580`):
      the queues see it.
    - written, `MODIFIED` cleared, with the parent's update failed: a
      parent modify that fails in the flush sets `UPDATE` on the child
@@ -994,8 +994,8 @@ source before it was applied, and no lever-2 code precedes it.
      re-flagging (`:517-532`). The chain then waits until its inode is
      next dirtied, while later syncs move the generation past its stamp,
      and the sync still returns 0, unconditionally
-     (`hammer2_vfsops.c:4275`), its errors going only to
-     `hammer2_sync_error()` (`:3826-3839`). The latch sees it: any
+     (`hammer2_vfsops.c:4297`), its errors going only to
+     `hammer2_sync_error()` (`:3848-3861`). The latch sees it: any
      `hammer2_flush()` that ends with an error for a chain of a device
      sets a flag in that device's `hammer2_dev_t`, set inside
      `hammer2_flush()` itself, since the lastdrop caller discards its
@@ -1041,7 +1041,7 @@ source before it was applied, and no lever-2 code precedes it.
 3. *Which caller captures.* Adds what the 2026-10-30 text left out.
    `hammer2_pfs_snapshot()` has four callers: the user ioctl
    (`hammer2_ioctl.c:1005`), the server for a remote slave
-   (`hammer2_remote.c:784`), and the thread's source and target calls
+   (`hammer2_remote.c:786`), and the thread's source and target calls
    (`hammer2_synchro.c:1493, 1560`). It gains an out-parameter beside
    `mtidp` for the candidate and its validity; the ioctl and the target
    call pass NULL and capture nothing, so a target call, which reads
@@ -1055,15 +1055,15 @@ source before it was applied, and no lever-2 code precedes it.
 4. *The attachment instance.* Replaces "reset whenever the source
    element changes". A module-wide 64-bit counter is drawn once for
    every element a PFS gains: at the local join
-   (`pmp->pfs_hmps[j] = chain->hmp`, `hammer2_vfsops.c:944`) and at a
-   remote registration (`hammer2_remote.c:3736`), into a per-slot field
+   (`pmp->pfs_hmps[j] = chain->hmp`, `hammer2_vfsops.c:965`) and at a
+   remote registration (`hammer2_remote.c:3815`), into a per-slot field
    beside `pfs_hmps[]`. The candidate records the source slot's and the
    slave slot's values; `last_gen` is used only while both slots still
    carry them, and is zeroed otherwise, as it is at thread start
    (beside `thr->snap_cut = 0`, `hammer2_synchro.c:1995`). A volume
    cannot be replaced under a mounted device, so an older image swapped
    in for either element, flushed past `last_gen` or not, arrives
-   through a detach (`hammer2_vfsops.c:1418`, `hammer2_remote.c:3784`)
+   through a detach (`hammer2_vfsops.c:1439`, `hammer2_remote.c:3863`)
    and a new join, and a new value. A field every attach initializes
    alike, or the `hmp` pointer, which a later allocation can reuse,
    would match across that detach. The below-`last_gen` test is kept as
@@ -1092,7 +1092,7 @@ source before it was applied, and no lever-2 code precedes it.
    `HAMMER2_XOP_MODIFYING` skips every element whose `pfs_types[]` is
    `SLAVE` when its element set is built (`hammer2_admin.c:691-728`),
    with one exception: the PFS root's own inode flush in the sync's
-   second stage, the `VOLHDR` call (`hammer2_vfsops.c:4248-4250`), runs
+   second stage, the `VOLHDR` call (`hammer2_vfsops.c:4270-4272`), runs
    on every element when the sync is the snapshot body's on the thread
    (`hammer2_ioctl.c:1203`). Without it the target call's sync would
    leave the slave device's volume header unwritten, and that dirt would
@@ -1128,13 +1128,13 @@ source before it was applied, and no lever-2 code precedes it.
    first stage on the thread drains the frontend's queued inodes
    through the insert, destroy, sync and flush XOPs
    (`hammer2_inode.c:1972, 2010, 1915, 2040`;
-   `hammer2_vfsops.c:4071-4106`), and run on the slave those would put
+   `hammer2_vfsops.c:4093-4128`), and run on the slave those would put
    a frontend change's metadata, at the master's transaction id, on a
    slave whose data the knob withheld, an inode the pass would then
    skip by its tid. Under the knob they skip the slave whoever starts
    them, and the pass copies the change, data included. Twenty-one
    allocation sites carry the flag, the strategy write
-   (`hammer2_vnops.c:3058`) among them; the reads, lookups and readdirs
+   (`hammer2_vnops.c:3069`) among them; the reads, lookups and readdirs
    still run on every element. The shape also reads both queues empty
    at every sync the thread starts while the knob is armed, so a stage
    1 that found work there is a reading, not an assumption. The shape has one slave; with two, the thread's
@@ -1172,7 +1172,7 @@ source before it was applied, and no lever-2 code precedes it.
 
 6. *The remote veto.* Replaces "travels on the snapshot reply's closing
    frame", which named no field. Over the wire the capture and every
-   leg run in the master's server call (`hammer2_remote.c:784`), on the
+   leg run in the master's server call (`hammer2_remote.c:786`), on the
    master's device. The snapshot reply's closing frame, `dmsg_hm2_feed`
    (`src/sys/sys/dmsg.h:615-628`), whose `tid` already carries the
    snapshot's transaction id (1.0.49), carries the candidate in eight
@@ -1384,14 +1384,14 @@ takes the cut (`:1199-1266`), and
 after the snapshot copy before its flush transaction closes. A pass
 prunes only when both read equal. The pre-snapshot PFS sync can itself
 move the generation (`hammer2_vfs_sync_pmp()` stage 2 flushes with
-`VOLHDR`, `hammer2_vfsops.c:4163-4250`, whose volume-root pass flushes
+`VOLHDR`, `hammer2_vfsops.c:4185-4272`, whose volume-root pass flushes
 fchain and vchain when flagged, `hammer2_flush.c:1280-1306`, executing the
 FREEMAP/VOLUME bump arms, `:710`, `:737-739`), which is why no read sits
 before it: the candidate is the post-sync generation, and any inequality
 across the snapshot window proper, from whatever flusher, runs that pass
 unpruned. The check fails closed; its cost is availability (one unpruned
 pass per syncer volume flush in-window), not correctness. Each read takes
-the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:762`, declared at `hammer2.h:1895`) and is done
+the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:781`, declared at `hammer2.h:1902`) and is done
 twice requiring equal: the FREEMAP bump runs outside that lock (taken
 only in the VOLUME arm, `hammer2_flush.c:726`), so the reads rest on the counter's
 monotonicity and double-read equality, not on exclusion. A subtree prunes only when its root's
@@ -1421,8 +1421,8 @@ What the residue veto excludes is dirt from before the cut that the sync
 left out of the copied blockset, with four legs (amendment, item 1): the
 PFS queues, the module-wide dirty-chain count, the device's flush-error
 latch and the root slot's equality. An inode the sync requeues on a failed
-vget (`hammer2_vfsops.c:3988-4014`, setting `dorestart`) or finds
-re-dirtied mid-flush (`:4047-4055`) restarts the flush (`:4133-4150`), and
+vget (`hammer2_vfsops.c:4010-4036`, setting `dorestart`) or finds
+re-dirtied mid-flush (`:4069-4077`) restarts the flush (`:4155-4172`), and
 anything still queued or requeued when the sync returns leaves observable
 residue in the PFS queues; anything dirtied with no queue entry still
 keeps the module-wide `hammer2_count_chain_modified` above zero
@@ -1528,10 +1528,11 @@ with pruning on, since no run has produced one.
 refuses today, so the feed type, the client's shape test and the version
 gate move together. The generation does not fit `dmsg_hm2_xop.reserved`
 (`dmsg.h:594`, size pinned at
-`hammer2_remote.c:155-156, 399-400`, the new-type gate at `:397-400`, PROTO2
-gates at `:327-328, 1707, 3964`, unknown-feed refusal at `:2347-2352`);
-the request grows behind the version while `dmsg_hm2_feed` has room for
-the record (`dmsg.h:615, 627`). A remote source's generation travels on
+`hammer2_remote.c:157-158, 401-402`, the new-type gate
+at `hammer2_remote.c:399-402`, PROTO2 gates at `:329-330, 1713, 4043`,
+unknown-feed refusal at `:2353-2358`); the request grows behind the
+version while `dmsg_hm2_feed` has room for the record
+(`dmsg.h:615, 627`). A remote source's generation travels on
 the snapshot reply's closing frame from the master's device, in the
 field and under the flag the amendment's item 6 names, and the
 last-verified generation is bound to the attachment instance (item 4),

@@ -135,7 +135,13 @@ has been read back by DragonFly and the other way round
   included, since its source writes throughout the holder's term.
   Since 1.0.147 a replica commits its own device when its pass
   verifies, so the copy reaches its volume header without waiting
-  for a later sync; it sends no acknowledgment yet.
+  for a later sync. Since 1.0.149 it then acknowledges the cut to the
+  holder, and the holder's `fsync` returns only once a replica holds
+  its commit: with two masters, an `fsync` on the holder answers
+  `ETIMEDOUT` after `lease_ack_ms` (30 s) while the other master is
+  down or unreachable, its write on the holder's device alone, and
+  each `fsync` waits for the replica's next 5 s poll. `syncfs` does
+  not wait yet.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
