@@ -942,9 +942,11 @@ hammer2_link_work(struct work_struct *work)
 		 * A timer armed for an earlier attempt, or spent by a work
 		 * that found nothing, is re-armed at this attempt's deadline.
 		 */
-		if (time_before(jiffies, deadline)) {
+		unsigned long now = jiffies;	/* Linux: read once */
+
+		if (time_before(now, deadline)) {
 			queue_delayed_work(system_dfl_long_wq, &hmp->link_work,
-			    deadline - jiffies);
+			    deadline - now);
 			return;
 		}
 		l = hammer2_link_claim(hmp);
@@ -1069,11 +1071,14 @@ hammer2_cluster_reconnect(hammer2_dev_t *hmp, struct file *fp,
 	l->submitted = 1;
 	status = l->status;
 	hammer2_spin_unex(&hmp->link_spin);
-	if (status != -EINPROGRESS)
+	if (status != -EINPROGRESS) {
 		mod_delayed_work(system_dfl_long_wq, &hmp->link_work, 0);
-	else
+	} else {
+		unsigned long now = jiffies;	/* Linux: read once */
+
 		queue_delayed_work(system_dfl_long_wq, &hmp->link_work,
-		    time_before(jiffies, deadline) ? deadline - jiffies : 0);
+		    time_before(now, deadline) ? deadline - now : 0);
+	}
 	hammer2_mtx_unlock(&hmp->link_mtx);
 	return (0);
 }
