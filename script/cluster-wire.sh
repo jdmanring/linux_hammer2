@@ -479,6 +479,7 @@ FREEHOLD=${H2_WIRE_FREEHOLD:-0}
 JOIN=${H2_WIRE_JOIN:-0}
 LEASE=${H2_LEASE:-0}
 LIVE=${H2_LEASE_LIVE:-0}	# the idle cell's control: the live pass on a replica again
+VSKEW=${H2_LEASE_VSKEW:-0}	# copy's control: H's VERIFIED sent with its term (1) or cut (2) one past
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -1484,7 +1485,9 @@ read)
 	rm -f /tmp/h2rd /tmp/h2rd-err
 	;;
 lines)
-	echo "lease-refused $(klog 'HM2 lease[a-z]* refused')"
+	echo "lease-refused $(( $(klog 'HM2 lease[a-z]* refused') + $(klog 'HM2 verified refused') ))"
+	echo "lease-credited $(klog 'lease: verified from')"
+	echo "lease-notcounted $(klog 'not counted, holding')"
 	echo "lease-bound $(klog 'refused: more than')"
 	# T2: the CL's own slot has its thread after the rows or the mount; a
 	# CL read-write is the holder (only a mount's election sets it), whose
@@ -1514,6 +1517,8 @@ snap)
 	# the snapshot pass turned on and its lines (0x8000), the counts before
 	echo 1 > $P/sync_snapshot; echo $(( $(cat $P/debug) | 32768 )) > $P/debug
 	echo "$2-snap $(cat $P/sync_snapshot)"
+	if [ -n "${3:-}" ]; then echo "$3" > $P/lease_verified_skew; fi
+	echo "$2-vskew $(cat $P/lease_verified_skew 2>/dev/null || echo none)"
 	echo "$2-ver0 $(klog "$VF")"
 	;;
 pass)
@@ -1530,6 +1535,10 @@ pass)
 	# a pass's commit prints before its verified line: the commits at
 	# error 0 after the v0th verified line are the awaited passes' own
 	echo "$t-commit-ok $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: commit clindex [0-9]* error 0/ { c++ } END { print c + 0 }')"
+	# the VERIFIED each commit sends, answered by the holder: 0 credited,
+	# 1 not (row 7, part b); it prints between the commit and the verdict
+	echo "$t-ack-ok $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: acknowledged clindex [0-9]* error 0 answer 0$/ { c++ } END { print c + 0 }')"
+	echo "$t-ack-stale $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: acknowledged clindex [0-9]* error 0 answer 1$/ { c++ } END { print c + 0 }')"
 	# the pass's flush writes no volume header on a replica, its own commit
 	# at the verdict does (row 7): the device as that leaves it, then after
 	# ROOT's sync
@@ -2522,7 +2531,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh snap cs && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh idle ci $([ "$LIVE" = 1 ] && echo live);;
 	copy)	phase $LL lease.sh rw lm && phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
-		    phase $LH lease.sh snap cs && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
+		    phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
 		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LL lease.sh write lw3 &&
 		    phase $LH lease.sh nopass cn "$(num "$(val $LH cp-ver1)" 0)" "$(num "$(val $LH cp-nq1)" 0)" lw lw2 lw3;;
@@ -2736,6 +2745,11 @@ if [ "$LEASE" != 0 ]; then
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "copy: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc) and $(val "$LL" lw2-rc)"
 		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw2)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-refused)" 1)" = 0 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "copy: H's pass, its source the holder's element, verifies and writes L's two files to H's own media, committed by ROOT's sync" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, on H's media before the sync lw $(val "$LH" cp-staged-lw) lw2 $(val "$LH" cp-staged-lw2), sync rc $(val "$LH" cp-sync-rc), after lw $(val "$LH" cp-media-lw) lw2 $(val "$LH" cp-media-lw2), refusals $(val "$LH" cp-refused)"
 		[ "$(num "$(val "$LH" cp-staged-lw)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-staged-lw2)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-commit-ok)" 0)" -ge 1 ]; check "copy: H's own commit at the verdict puts L's two files on H's device before any other sync (row 7)" $? "${LH:-?} commits at error 0 $(val "$LH" cp-commit-ok), on H's device before ROOT's sync lw $(val "$LH" cp-staged-lw) lw2 $(val "$LH" cp-staged-lw2)"
+		# row 7, part b: the commit's VERIFIED, credited by L at the
+		# tickets its snapshot's sync took, L's two fsyncs among them
+		lk=$FIXDIR/wire-run-$stamp-$(printf %s "$LL" | tr AB ab).klog
+		ltk=$(grep 'lease: verified from' "$lk" 2>/dev/null | head -1 | sed -n 's/.* ticket \([0-9]*\) acked .*/\1/p')
+		[ "$(num "$(val "$LH" cp-ack-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-ack-stale)" 1)" = 0 ] && [ "$(num "$ltk" 0)" -ge 2 ]; check "copy: H's VERIFIED after its commit is credited by L at the tickets of the snapshot it verified (row 7, part b)" $? "${LH:-?} answered credited $(val "$LH" cp-ack-ok) not $(val "$LH" cp-ack-stale); ${LL:-?} first credit at ticket ${ltk:-none}"
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LL" lw3-rc)" = 0 ] && [ "$(num "$(val "$LH" cn-noquorum)" 0)" -ge 2 ] && [ "$(num "$(val "$LH" cn-verified)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-refused)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw3)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw)" 0)" -ge 1 ]; check "copy: with the link hung up H's passes find no source, verify nothing, refuse nothing, and L's third file stays off H's media" $? "${LH:-?} detached $(val "$LH" lease-detached), L's write rc $(val "$LL" lw3-rc), no-source passes $(val "$LH" cn-noquorum), verified $(val "$LH" cn-verified), refusals $(val "$LH" cn-refused), on H's media lw $(val "$LH" cn-media-lw) lw3 $(val "$LH" cn-media-lw3)"
 		# H's verified pass records its level: term 1, not held, its cut
 		hk=$FIXDIR/wire-run-$stamp-$(printf %s "$LH" | tr AB ab).klog
@@ -2786,7 +2800,8 @@ if [ "$LEASE" != 0 ]; then
 	# restart: L, unmounted, refuses H's gather once
 	nrf=0; [ "$LEASE" = restart ] && nrf=1
 	rfl=$(num "$(val "${LL:-A}" lease-refused)" 9); rfh=$(num "$(val "${LH:-B}" lease-refused)" 9)
-	[ "$rfl" = $nrf ] && [ "$rfh" = 0 ] && [ "$(num "$(val A lease-bound)" 1)" = 0 ] && [ "$(num "$(val B lease-bound)" 1)" = 0 ]; check "lease: the servers refused only what the cell predicts ($nrf by L) and the bound refused no term" $? "refusals L $rfl, H $rfh; bound lines A $(val A lease-bound), B $(val B lease-bound)"
+	[ "$(num "$(val A lease-notcounted)" 1)" = 0 ] && [ "$(num "$(val B lease-notcounted)" 1)" = 0 ]; check "lease: every VERIFIED a member received was credited, none named another term or cut (row 7)" $? "not counted A $(val A lease-notcounted), B $(val B lease-notcounted); credited A $(val A lease-credited), B $(val B lease-credited)"
+	[ "$rfl" = $nrf ] && [ "$rfh" = 0 ] && [ "$(num "$(val A lease-bound)" 1)" = 0 ] && [ "$(num "$(val B lease-bound)" 1)" = 0 ]; check "lease: the servers refused only what the cell predicts ($nrf by L) and the bound refused no term" $? "refusals L $rfl, H $rfh; bound lines A $(val A lease-bound), B$(val B lease-bound)"
 	[ "$fa" = 0 ] && [ "$fb" = 0 ]; check "lease: both volumes are clean by fsck_hammer2" $? "A rc $fa, B rc $fb"
 fi
 if [ "$LEASE" = 0 ]; then
