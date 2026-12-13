@@ -34274,3 +34274,155 @@ differing from `ab65b4d4`'s; the compile database 24 entries.
   patched copy of the harness, and the batch reads "unable to fsync
   inode" from its own line summary, not from a check. Trigger: the next
   change to the wire harness's pass shape.
+
+## A lease holder's fsync waits until a replica holds the commit, 2026-12-13
+
+Row 7 of `doc/LEASE_PROTOCOL_DESIGN.md` section 16 has three parts.
+1.0.147 built the first, a replica committing its own device at its
+verdict. This entry is the other two, tested in one batch and pushed as
+one row: (b) the replica tells its holder which cut it verified and
+committed, and the holder credits the fsyncs that cut covers; (c) the
+holder's `fsync` waits for that credit, under a bound.
+
+(b), `e7e3467b`. A new lease command, `DMSG_HM2_VERIFIED_IDX`, is sent by
+the replica after its commit returns 0. Its aux is the replica's record
+read after the level write, so `lease_data_term` is the term it verified
+in and `lease_cut` the tid the server sent on the snapshot's closing
+frame. It is served by `hammer2_remote_lease()` and takes the lease
+commands' whole admission unchanged (the link bound the cluster by its
+key, an enabled MASTER row, a MASTER span on the link, the record naming
+the cluster). The holder's snapshot entry (`struct hammer2_remote_snap`)
+gains the closing frame's tid and a ticket, `fsync_ticket` read
+immediately before the PMPSYNC snapshot, whose PFS sync commits every
+fsync at or below it. Under `hammer2_mntlk` the holder credits only when
+the record's `lease_data_term` is its own term and an entry of this link
+has the PFS's source cluster id and that tid; a credit raises
+`lease_acked` to the entry's ticket and never lowers it. A ticket taken
+between the read and the sync is committed and not credited: late,
+never wrong.
+
+(c), `c7d569a4` and `2d44756e` (the parameter's `DEFER` rewrapped onto
+one line, modules byte-identical). `hammer2_fsync_commit()` hands its
+ticket out, and `hammer2_vop_fsync()` calls `hammer2_lease_ack_wait()`
+after `sb_end_intwrite()`, so a freeze never waits out the bound, and
+only when the commit returned 0. A PFS that holds no term returns at
+once, so a cluster on local devices, which never elects, is unchanged.
+Otherwise the wait first compares the holder's root blockset with the
+one the last credit stored: equal means the replica holds this tree, and
+the ticket returns 0 with no round. That is the idle case, which would
+otherwise wait out the bound, since a replica's idle test takes no
+snapshot. Then `wait_event_killable_timeout()` on `lease_ack_wq`, outside
+every lock, until the credit reaches the ticket, the term changes, or
+`lease_ack_ms` (default 30000, writable) runs out. The answers: 0;
+`EIO` when the term ends first, recorded in the PFS's `fsync_err` as
+section 9 has it; `EINTR` on a fatal signal; `ETIMEDOUT` at the bound,
+unrecorded, the write staying on the holder's own device. The credit and
+the remount to read-only wake the queue. The bound carries
+`DEFER(section 1's worst row read at a user's tree size)`: 30 s is above
+one 5 s poll and one pass at the cells' sizes and below the hung-task
+warning, and a 1M-file tree's pass is longer.
+
+Not built here, and the note's row 7 remainder: the holder's one-way
+hint (W1'), so each fsync waits for the replica's next 5 s poll and its
+pass; `syncfs` waiting on the round (`->sync_fs` runs under `s_umount`,
+at unmount and from `sync(2)`); decision D's `EINVAL` for the async and
+phase 1 shapes.
+
+`ETIMEDOUT` while the other master is down is a user-visible cost: with
+two masters, an `fsync` on the holder answers it after `lease_ack_ms`
+while the replica cannot hold the commit. It is decision 9 of the note's
+header, taken at step 8 with "`EIO` in both" kept as the alternative; the
+cost was put to the maintainer again before this push, and the ruling
+stands.
+
+Harness, `cf9cd0c8` and `f3e83489`. `cluster-wire.sh`'s lease steps print
+each write's status, time, error text and whether the file is on the
+writer's own device; new steps `clean` (a `sync` of an unchanged file),
+`ended` (an `fsync` started in the background, read asleep in
+`hammer2_lease_ack_wait` through `/proc/<pid>/wchan`, then the remount to
+read-only) and `ackms`; `ackoff` and `ackms` exit 2 on a module without
+the parameter, so a stale module cannot read as a pass. `mount`,
+`restart`, `replica` and `join` load with the debug parameter
+`lease_ack_off=1`: turning the replica's snapshot pass on there writes the
+replica's level into the rows their elections read and puts the files on
+the replica's element, which `replica`'s R1 check requires absent, so
+every expectation of theirs would move for a property they do not test.
+The acknowledgment is read where it is the subject, `copy` and `idle`.
+Documents `223a301a` and `faaabb59` (the note's as-built paragraphs for
+both parts; the testing table; `SECURITY_MODEL`, `STATUS_SNAPSHOT`,
+`CAPABILITIES_MATRIX`, `USER_GUIDE`, `PACKAGING_NOTES`; checkpatch
+1,839 to 1,844; 142 source citations remapped, `remap-c7d569a4.out`, and
+six `cluster-wire.sh` citations moved by the same tool reading the
+script, each line's text compared equal, `remap-script-f3e83489.out`).
+No `XXX` mark moves: the command, the credit and the wait are the port's
+own lease.
+
+The work dir is `p8-notes/lease13/`. Expected readings were written
+before each run (`expected-b.md`, then `expected-c.md`, which supersedes
+its counts, and the header of `final.sh`). The controls are two mutant
+modules built from `2d44756e` by `ko-c.sh` (`nosend`: the replica sends
+no VERIFIED; `nowake`: the remount does not wake the queue; diffs in
+`ko13/`), `H2_LEASE_VSKEW=1|2` (the replica's VERIFIED one term or one
+cut past) and `H2_LEASE_ACKIDLE=1` (the debug parameter
+`lease_ack_idle_off`, which skips the idle compare).
+
+Code review of (b): round 1 stopped inside a tool call with no verdict,
+recorded as incomplete, its findings read at their lines
+(`review-b-round1-dispositions.md`); round 2 FIX-FIRST on two harness findings, both held and fixed in
+`f3e83489` before any output pinned it (the credit check read the first
+credited ticket, not the largest; a lost space in a check's text;
+`review-b-round2-dispositions.md`). Round 2 changed no `src/`; no third
+round. Code review of (c), round 1 (role:reviewer, `223a301a..faaabb59`):
+FIX-FIRST on two findings, both refuted at their lines
+(`review-c-round1-dispositions.md`): a waiter holds an open file, so the
+unmount that clears the term cannot run under it; the compared blockset
+is the holder's own element's, which `hammer2_remote_pfs()` picks as the
+serving device. No `src/` change, so no second round before the batch.
+
+### Readings
+
+The batch `final.sh faaabb59` (`final.log`, 11:31Z to 13:13Z), both
+guests at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless
+named; modules `nosend` `12576e8865b95cc6`, `nowake` `4bcae682e64bf38f`
+(sha256, first 16).
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `copy` | 41 of 41; H's VERIFIED credited, largest ticket 2; `lw`, `lw2` 0 in 1,762 and 4,924 ms, 2 acked; `lw3` `ETIMEDOUT` in 10,348 ms at `lease_ack_ms` 10000, its file on L's device; the waiting `fsync` asleep in `hammer2_lease_ack_wait`, `EIO` 19 ms after the remount | 41 of 41; largest ticket 2; 0 in 5,258 and 5,067 ms; `ETIMEDOUT` in 10,311 ms; `EIO` in 67 ms |
+| `idle` | 38 of 38; the clean `fsync` 0 in 11 ms by the idle compare | 38 of 38; 21 ms |
+| `join`, `restart` | 39 of 39 each | |
+| `joinpre`, `replica` | 36 of 36 each | |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 37 of 37 each | `mount` 37 of 37 |
+| `gap`, `nolink` | 35 of 35 each | |
+| `copy` `H2_LEASE_VSKEW=1`, `=2` | exit 1 on four of 41 each: the write check (both fsyncs `ETIMEDOUT` at about 30.3 and 30.5 s), the credited-fsync check, (b)'s credit check, the common check (2 VERIFIED not counted) | |
+| `copy`, `nosend` modules | exit 1 on three of 41: the write check, the credited-fsync check, the credit check | |
+| `copy`, `nowake` modules | exit 1 on the `EIO` check alone: `EIO` in 10,206 ms, the waiter woken by the bound | |
+| `idle` `H2_LEASE_ACKIDLE=1` | exit 1 on the clean-fsync check alone: `ETIMEDOUT` in 10,375 ms, idle 0 | |
+| `cluster-dmsg.sh` plain, TLS, holds, lease | 88, 83, 19, 25 | lease 25 |
+| `cluster-wire.sh` plain, TLS (no lease) | 45, 41 | |
+| `cluster-sync.sh` | 65 | |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+
+Every run read as `expected-c.md` has it, controls included: each
+control failed on the checks named there and on no other. No core file;
+"unable to fsync inode" 0 in each of the 23 runs that keep kernel logs;
+no kernel report in the 58 logs kept (`klogscan.sh`, which reads every
+log `final-*-faaabb59.out` names for KASAN, UBSAN, WARNING, BUG, lockdep
+and leak lines). The KASAN set is the runs that reach the new code; the
+controls ran on the debug build only, since each reads a harness check
+against a module whose behavior the debug readings already show.
+
+### Instruments
+
+At `2d44756e` in `scratch/lease13-ctl` (`host-instruments-2d44756e.log`):
+W=1 on both kernel trees with and without `HAMMER2_INVARIANTS`, 0
+warnings; analyzer 16 and smatch 59 candidates, the same sets as
+`ab65b4d4`'s; the compile database 24 entries. Sixteen host gates 0 at
+`faaabb59` (`gates-faaabb59.out`).
+
+### Left open
+
+- Row 7's remainder: W1', `syncfs` waiting, decision D's `EINVAL`.
+- `lease_ack_ms`'s 30 s against a user's tree size (the `DEFER`).
+- A peer that never sends VERIFIED holds every waiting `fsync` for
+  `lease_ack_ms`; `SECURITY_MODEL.md` states it.
