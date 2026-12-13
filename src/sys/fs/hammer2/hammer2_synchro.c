@@ -1756,10 +1756,18 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * level above reached the media only at the next sync of some
 		 * other PFS on the device.  The commit is the fsync path's,
 		 * which a replica's frontend never takes, being read-only; the
-		 * thread holds no transaction and no lock here.
+		 * thread holds no transaction and no lock here.  The PFS sync
+		 * returns none of its flushes' errors, so a header write or
+		 * cache flush that failed is read from the PFS's error
+		 * sequence, sampled before the commit, as the lease's own
+		 * commit reads it.
 		 */
 		if (READ_ONCE(pmp->lease_replica)) {
+			errseq_t since = errseq_sample(&pmp->fsync_err);
+
 			derror = hammer2_fsync_commit(pmp);
+			if (derror == 0 && errseq_check(&pmp->fsync_err, since))
+				derror = -EIO;
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: commit clindex %d error %d\n",
 				    idx, derror);
