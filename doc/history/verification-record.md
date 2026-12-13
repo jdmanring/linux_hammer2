@@ -33976,3 +33976,174 @@ database 24 entries.
   each poll prints an announced and refused stamp. The cost is the idle
   test and three lines under debug 0x8000 (the idle line, the stamp and
   its refusal), every 5 s.
+
+## A lease replica commits its own device at its verdict, 2026-12-13
+
+Row 7's first part of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
+section 6's item 1. Before it a replica's verified pass left its copy,
+and the level record above it, on the device and unreachable from the
+volume header: the pass's flush writes no header, so they reached the
+media only at the next sync of some other PFS on the device. `9fee70dc`
+has the replica's thread run the `fsync` path's commit,
+`hammer2_fsync_commit()`, made public for it, in the verified arm of
+`hammer2_sync_pass_snap()` after the level record, and print `syncsnap:
+commit clindex N error E` under debug 0x8000. The replica's read-only
+frontend never reaches that commit (`hammer2_vop_fsync()` returns early
+on `pmp->rdonly`). One `XXX` mark, 909 to 910; checkpatch 1,829 to 1,830
+for the exported prototype's unnamed argument.
+
+Review found the first build reading no error of the commit:
+`hammer2_vfs_sync_pmp()` returns 0 whatever its flushes did, and their
+errors reach `pmp->fsync_err` alone, which the thread never read, so a
+failed header write would have printed error 0. `9fee70dc`'s message
+says the commit runs "with the PFS's error sequence read"; it did not.
+`c30360ce` sampled the sequence around the commit, and the first run of
+it found a defect R1 had carried since 1.0.142: a replica's chain sync
+and its two inode flushes ran every element, the holder's remote slot
+included, and the chain sync of a modified PFS root failed on the
+holder's proxy at every snapshot the pass took, printing `unable to
+fsync inode 0000000000000001` and setting the sequence. The line is
+older than the lease: 325 of the 1,730 wire-harness kernel logs kept
+under `fixtures/` hold it, 314 of them guest B's, the first on
+2026-10-26 (`wire-run-20261026-034958-b.klog`; the list with each log's
+count is `unable-fsync-klogs.txt`), so the root's chain
+sync has failed on a remote slot wherever a pass snapshotted a PFS with
+a remote element, and nothing read it until the commit did. `0dfbe79d`
+runs those three on the replica's local slots
+alone, the holder's slot left out and marked as a read leaves the local
+ones. Round 2 then found the sample's shape wrong for a replica:
+`errseq_sample()` returns 0 while the sequence holds an error nobody has
+seen, and no descriptor of a read-only replica marks one seen, so one
+failure would have failed every later commit. `ab65b4d4` keeps a cursor
+in the thread, taken at its start and advanced at each verdict, as a
+descriptor's is at `fsync(2)`.
+
+`730857e6` adds the `copy` cell's check that L's two files are on H's
+device right after the verified pass and before ROOT's sync, with a
+commit at error 0; `96f1e22b` counts only the commits of passes after
+the step's baseline. `94631ac2`'s message attributes six of its
+citations to the source fix; those six moved with `96f1e22b`'s two
+added lines.
+
+The batch is also the regression run for the guests' move from 7.3.0 to
+7.3.8 (`7019b608`; `p8-notes/kernel-7.3.8/`): all six builds booted
+7.3.8 on both guests with no kernel report, and the control modules
+were rebuilt for them (`ko12/ko12.log`).
+
+Expected readings were written before each run (`expected-a.md`, the
+headers of `trial1.sh`, `trial2.sh` and `final.sh`). Code review rounds
+1 and 2 (`slot:opus`) returned FIX-FIRST; their findings and what was
+refused at the line are in `review-a-round1-dispositions.md` and
+`review-a-round2-dispositions.md`. Round 3 (`slot:opus`, the last,
+over the tree at `fa737ab4`) found no code defect and returned
+FIX-FIRST on four documentation findings, none of which held at its
+line (`review-a-round3-dispositions.md`); its fourth asked where the
+citation counts in `c942fc29` and `fa737ab4` come from, and they are
+the remap tool's tallies, kept as `remap-94631ac2.out` (66),
+`remap-c942fc29.out` (16) and `remap-fa737ab4.out` (70). The fixes
+answering round 2 (`0dfbe79d`, `ab65b4d4`) were read by round 3; none
+after it.
+
+### Readings
+
+Trial 1 (`trial1.log`, tree `730857e6`, `h2debug-7.3tls` at 7.3.0):
+`copy` exit 0 at 36, staged 1 and 1, one commit at error 0, the level
+record to the commit 6.92 ms (`fixtures/wire-run-20261212-152649-a.klog`,
+45.373476 to 45.380396), against section 1's estimate of 2.4 ms; the
+control, the 1.0.146 module, exit 1 on the new check alone with 0, 0 and
+no commit; `idle` 36, `replica` 35, `mount` 36.
+
+Two batches were stopped by hand when the source moved under them. The
+first, at `66cbc679` on 7.3.8 (`final-stopped-66cbc679.log`), read 12 of
+the 13 debug lease cells as predicted and the control exit 1 on its
+check alone. Its `rodev` was void: four guest steps, `link.sh` and
+`reg.sh` on both guests, returned 255 with empty output while the steps
+around them ran (`final-rodev-66cbc679.out`); both guests logged the
+steps' sessions and their first reads, the host's `/tmp` had 25 GiB
+free, and the cause is unread. `rodev` read 36 at both later runs. The
+second, at `94631ac2` (`final-stopped-94631ac2.log`), read `copy` exit 1
+on the commit check: one commit at error -5, the root's chain sync
+failing on the proxy 43 ms before it, the header written
+(`fixtures/wire-run-20261212-174637-a.klog`); it is `0dfbe79d`'s
+control.
+
+Trial 2 (`trial2.log`, tree `0dfbe79d`, 7.3.8): `copy` 36 with one
+commit at error 0, `replica` 35, `rodev` 36, `idle` 36, `restart` 38,
+`mount` 36, and "unable to fsync inode" 0 on both guests in all six.
+
+The batch (`final.log`, tip `fa737ab4`, src `ab65b4d4`) on
+`h2debug-7.3tls` and `h2kasan-7.3tls` at 7.3.8, both guests,
+`cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>`:
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `copy` | 36, H's commit at error 0, L's files on H's device before ROOT's sync | 36, the same |
+| control (1.0.146 module) | exit 1 on that check alone: 0, 0, no commit | exit 1, the same |
+| `idle` | 36 | 36 |
+| `join`, `restart` | 38, 38 | 38, 38 |
+| `joinpre`, `replica` | 35, 35 | 35, 35 |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 36 each | 36 each |
+| `gap`, `nolink` | 34, 34 | 34, 34 |
+| `cluster-dmsg.sh` default, TLS, holds, lease | 88, 83, 19, 25 | 88, 83, 19, 25 |
+| `cluster-wire.sh` pass, TLS | 45, 41 | 45, 41 at the rerun |
+| `cluster-sync.sh` | 65 | 65 |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, exit 0 | exit 0, exit 0 |
+
+Every count is the run's checks with none failed unless the row says
+otherwise, and every one is the prediction in `final.sh`'s header, the
+counts of 1.0.146 for the cells this change does not reach. The control
+modules are those of `ko12/ko12.log` (debug `6750b888`, KASAN
+`5a8f54fd`). The 84 kernel logs the batch kept hold no kernel report:
+no KASAN, UBSAN, lockdep, `WARNING` or count left at unload
+(`klogscan.sh`, output `klogscan-fa737ab4.out`; its pattern counts
+three planted report lines as 3). "Unable to fsync inode" is 0 in every
+lease cell on both kernels; it is 1 in each control's replica log, the
+module before `0dfbe79d`, and 2 in guest B's log of each
+`cluster-wire.sh` pass, a PFS with a remote element and no lease, the
+open item below. No core file.
+
+The KASAN `cluster-wire.sh` run over TLS exited 1 in the batch on one
+check, the link's read of B's CL span by cluster id and type, with the
+read by label 1 (`final-wire-tls-kasan-fa737ab4.out`). The kernel held
+the span: upstream's `+RXSPAN` print is five calls, and an `elogind`
+line landed between the label and the rest
+(`fixtures/wire-run-20261212-205237-b.klog:43-45`, the shared cluster
+id and type 6 on the third line), the span table read 1 and B
+registered CL at clindex 1. The harness reads an expected 1 by cluster
+id on the label's own line, which a split can only fail
+(`cluster-wire.sh:2005-2007`). Run again alone at the same tip and
+kernels (`rerun.sh`, its expectation in the header, `rerun.log`): exit 0
+at 41, no kernel report in either log
+(`fixtures/wire-run-20261212-212534-{a,b}.klog`).
+
+Instruments at `c30360ce`, `0dfbe79d` and `ab65b4d4` on the 7.3.8 trees
+(`host-instruments-*.log`): W=1 on four trees, with and without
+`HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16 and smatch 59
+candidates, the same sets as `568e81d6`'s; the compile database 24
+entries.
+
+### Left open
+
+- The cursor's once-only report is read from `lib/errseq.c`, not
+  driven: the only failure at a replica's verdict that leaves the device
+  usable was the proxy chain sync `0dfbe79d` removed, and a failed
+  header write or cache flush puts the device in error for good.
+- The term write (`hammer2_lease_commit()`) samples the sequence at each
+  grant, the shape `ab65b4d4` left, on a member no descriptor may sync.
+  Trigger: a grant refused `EIO` on a member whose device is not in
+  error.
+- ROOT's 30 s sync can write a header inside the `copy` cell's staged
+  window. That can only let the control pass, never fail the fix; the
+  control read 0 and 0 at each of its four runs: trial 1's, the first stopped batch's and both
+  of the batch's.
+- `0dfbe79d` covers a lease replica alone. A PFS with a remote element
+  and no lease still sends the PFS sync's chain sync to the remote slot,
+  where the root's fails at each snapshot; the error reaches the PFS's
+  sequence and, through the root's mapping, the superblock's, which
+  `syncfs(2)` reads even on a read-only mount (`fs/sync.c:150-165` at
+  the kernel of record), so a descriptor opened before it would be told
+  `EIO` for a write that did not fail. Read from the code, not driven;
+  the next increment's first act is that `syncfs`.
+- `rodev`'s four 255 returns at `66cbc679` are unexplained.
+- `VERIFIED`, which this commit's result is to gate, is row 7's second
+  part.
