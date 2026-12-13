@@ -344,18 +344,18 @@
 # its MASTER joins L's CL before the rows make it a member; L registers H
 # at clindex 2 with three masters, its remount to read-write is refused
 # EBUSY with more than one local master, and none of its slots, holding no
-# term, skips a pass as a holder's. copy: L elected by its remount
-# writes two files; H, the replica, turns its snapshot pass on, and a
+# term, skips a pass as a holder's. copy: L elected by its remount; H,
+# the replica, turns its snapshot pass on; L writes two files, and a
 # verified pass, its source the holder's element (section 5), writes both
 # to H's own media, read from the device after ROOT's sync commits it (the
-# pass's flush writes no volume header on a replica); with the link hung up L writes a
-# third, and H's passes find no source, verify nothing and leave it off
-# H's media; H's rows carry its verified cut. idle: L elected by its
-# remount writes one file, H's pass verifies it, and with L quiet and
+# pass's flush writes no volume header on a replica); each fsync waits for H's credited VERIFIED; with the link hung up L writes a
+# third, whose fsync answers ETIMEDOUT at lease_ack_ms (10 s), and H's passes
+# find no source, verify nothing and leave it off H's media, and an fsync waiting when L's remount to read-only ends the term answers EIO; H's rows
+# carry its verified cut. idle: L elected by its remount writes one file
+# after H's snapshot pass is on, H's pass verifies it, and with L quiet and
 # the link up H's thread polls idle; the cell reads what each idle poll
-# compares (the replica's root tid against the holder's) and whether it
-# runs the idle stamp, which I2 refuses on a replica; H2_LEASE_LIVE=1, its
-# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past. Each cell's control is a module built without the rule it reads, handed
+# compares (the replica's root tid against the holder's) and whether it runs the idle stamp, which I2 refuses on a replica, then an fsync of the unchanged file on L, which returns at once (the idle compare); H2_LEASE_LIVE=1, its
+# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past; H2_LEASE_ACKIDLE=1, idle's, skips the idle compare. mount, restart, replica and join turn the wait off (lease_ack_off). Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -480,6 +480,7 @@ JOIN=${H2_WIRE_JOIN:-0}
 LEASE=${H2_LEASE:-0}
 LIVE=${H2_LEASE_LIVE:-0}	# the idle cell's control: the live pass on a replica again
 VSKEW=${H2_LEASE_VSKEW:-0}	# copy's control: H's VERIFIED sent with its term (1) or cut (2) one past
+ACKIDLE=${H2_LEASE_ACKIDLE:-0}	# idle's control: L's idle compare skipped, the clean fsync waits out the bound
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -1371,7 +1372,10 @@ cat > "$W/lease.sh" <<'GUEST'
 # election's line, the mode after and the detaches the grant made;
 # rwmount <tag>: CL mounted read-write from unmounted, the same readings;
 # umount <tag>: CL unmounted; write <tag>: a file written and fsynced on CL,
-# its digest; read <tag> <name>: file <name> read on CL, its status, the
+# its status, time, error, digest and names on this guest's device; clean
+# <tag> <name> [idleoff]: an fsync of that unchanged file, its status, time
+# and error; ackoff: a holder's fsync waits for no acknowledgment; ackms
+# <ms>: the wait's bound; read <tag> <name>: file <name> read on CL, its status, the
 # error's first line and its digest; mount rodev <clid> <host> <port>: the
 # row added on ROOT, then the device's first mount is CL read-only, a grant
 # of term 1 there, a change to its root refused, then ROOT and CL as the
@@ -1475,8 +1479,47 @@ umount)
 	umount $C; echo "$2-rc $?"
 	;;
 write)
-	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=16 conv=fsync 2> /dev/null; echo "$2-rc $?"
+	t0=$(date +%s%N)
+	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=16 conv=fsync 2> /tmp/h2wr-err; echo "$2-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	echo "$2-err $(grep '^dd:' /tmp/h2wr-err | head -1 | sed 's/.*: //')"
 	echo "$2-sum $(sha256sum < $C/lease-$2 | cut -c1-16)"
+	# this member's own device: the commit is done before any wait (row 7)
+	echo "$2-own $(hammer2 -v show /dev/vdb 2>/dev/null | grep -c "filename \"lease-$2\"")"
+	;;
+clean)
+	# clean <tag> <name>: an fsync of an unchanged file, its status, error
+	# and time; idleoff: the debug build's idle compare skipped (control)
+	if [ "${4:-}" = idleoff ]; then echo 1 > $P/lease_ack_idle_off || exit 2; fi
+	t0=$(date +%s%N)
+	sync "$C/lease-$3" 2> /tmp/h2cl-err; echo "$2-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	echo "$2-err $(head -1 /tmp/h2cl-err | sed 's/.*: //')"
+	;;
+ended)
+	# ended <tag> <name>: an fsync of that file through a read-only
+	# descriptor, waiting for a credit no replica can send, and the
+	# remount to read-only that ends the term under it: its status,
+	# error and time, and the remount's status
+	# remount once the fsync sleeps in the wait, read from its wchan: a
+	# remount first would make the fsync a read-only mount's, 0 at once
+	t0=$(date +%s%N)
+	sync "$C/lease-$3" 2> /tmp/h2end-err & sp=$!
+	n=0; until grep -q lease_ack_wait /proc/$sp/wchan 2>/dev/null || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$2-wchan $(cat /proc/$sp/wchan 2>/dev/null || echo gone)"
+	mount -o remount,ro $C; echo "$2-remount-rc $?"
+	wait $sp; echo "$2-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	echo "$2-err $(head -1 /tmp/h2end-err | sed 's/.*: //')"
+	;;
+ackoff)
+	# the cells whose subject is not the acknowledgment: no wait (debug)
+	[ -w $P/lease_ack_off ] && [ -w $P/lease_ack_idle_off ] || { echo "wire: COULD-NOT-RUN: the module has no lease_ack_off or lease_ack_idle_off; it is not a HAMMER2_LOCKDEBUG build with row 7's wait"; exit 2; }
+	echo 1 > $P/lease_ack_off; echo "lease-ack-off $(cat $P/lease_ack_off)"
+	;;
+ackms)
+	[ -w $P/lease_ack_ms ] || { echo "wire: COULD-NOT-RUN: the module has no lease_ack_ms; it predates row 7's wait"; exit 2; }
+	echo "$2" > $P/lease_ack_ms; echo "lease-ack-ms $(cat $P/lease_ack_ms)"
 	;;
 read)
 	cat $C/lease-$3 > /tmp/h2rd 2> /tmp/h2rd-err; echo "$2-rc $?"
@@ -1489,6 +1532,11 @@ lines)
 	echo "lease-credited $(klog 'lease: verified from')"
 	echo "lease-notcounted $(klog 'not counted, holding')"
 	echo "lease-bound $(klog 'refused: more than')"
+	# the holder's fsync waits (row 7, part c): credited, idle, out of time
+	echo "lease-fsync-acked $(klog 'lease: fsync ticket [0-9]* acked')"
+	echo "lease-fsync-idle $(klog 'lease: fsync ticket [0-9]* idle')"
+	echo "lease-fsync-timeout $(klog 'not acknowledged in [0-9]* ms')"
+	echo "lease-fsync-ended $(klog 'ended before a replica held it')"
 	# T2: the CL's own slot has its thread after the rows or the mount; a
 	# CL read-write is the holder (only a mount's election sets it), whose
 	# thread polls every 5 s and skips each pass (route 3)
@@ -2518,24 +2566,26 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh elect g1;;
 	gone)	phase $LL lease.sh gone && [ "$(val $LL gone-remount-rc)" = 0 ] &&
 		    phase $LL lease.sh elect gone2;;
-	mount)	phase $LL lease.sh rw lm && phase $LL lease.sh write lw && phase $LH lease.sh rw hm;;
+	mount)	phase $LL lease.sh ackoff && phase $LL lease.sh rw lm && phase $LL lease.sh write lw && phase $LH lease.sh rw hm;;
 	nolink)	phase B lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase B lease.sh cut "$(num "$(val B lease-detach-base)" 0)" && phase B lease.sh rw bn;;
-	restart) phase $LL lease.sh rw lm && phase $LL lease.sh umount lu && phase $LH lease.sh rw hr &&
+	restart) phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh umount lu && phase $LH lease.sh rw hr &&
 		    phase $LL lease.sh rwmount lr && phase $LL lease.sh write lw;;
-	replica) phase $LL lease.sh rw lm && phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
+	replica) phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
 		    phase $LH lease.sh read hr1 lw && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh read hr2 lw2;;
 	rodev)	true;;
-	idle)	phase $LL lease.sh rw lm && phase $LL lease.sh write lw &&
-		    phase $LH lease.sh snap cs && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    phase $LH lease.sh idle ci $([ "$LIVE" = 1 ] && echo live);;
-	copy)	phase $LL lease.sh rw lm && phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
-		    phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
+	idle)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
+		    phase $LH lease.sh idle ci $([ "$LIVE" = 1 ] && echo live) &&
+		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh clean cf lw $([ "$ACKIDLE" = 1 ] && echo idleoff);;
+	copy)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") &&
+		    phase $LL lease.sh write lw && phase $LL lease.sh write lw2 && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
 		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
-		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LL lease.sh write lw3 &&
-		    phase $LH lease.sh nopass cn "$(num "$(val $LH cp-ver1)" 0)" "$(num "$(val $LH cp-nq1)" 0)" lw lw2 lw3;;
-	join)	phase $LL lease.sh rw lm && phase $LL lease.sh jopen jo $([ "$LL" = A ] && echo h2wireja || echo h2wirej) &&
+		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw3 &&
+		    phase $LH lease.sh nopass cn "$(num "$(val $LH cp-ver1)" 0)" "$(num "$(val $LH cp-nq1)" 0)" lw lw2 lw3 &&
+		    phase $LL lease.sh ended ce lw3;;
+	join)	phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh jopen jo $([ "$LL" = A ] && echo h2wireja || echo h2wirej) &&
 		    phase $LL lease.sh jcreate jc "$clid" && phase $LL lease.sh elect lj && phase $LL lease.sh write lw &&
 		    phase $LL lease.sh skips js && phase $LL lease.sh jclose jx;;
 	joinpre) phase $LL lease.sh rw jr && phase $LL lease.sh skips js && phase $LL lease.sh jclose jx;;
@@ -2746,11 +2796,20 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw2)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-refused)" 1)" = 0 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "copy: H's pass, its source the holder's element, verifies and writes L's two files to H's own media, committed by ROOT's sync" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, on H's media before the sync lw $(val "$LH" cp-staged-lw) lw2 $(val "$LH" cp-staged-lw2), sync rc $(val "$LH" cp-sync-rc), after lw $(val "$LH" cp-media-lw) lw2 $(val "$LH" cp-media-lw2), refusals $(val "$LH" cp-refused)"
 		[ "$(num "$(val "$LH" cp-staged-lw)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-staged-lw2)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-commit-ok)" 0)" -ge 1 ]; check "copy: H's own commit at the verdict puts L's two files on H's device before any other sync (row 7)" $? "${LH:-?} commits at error 0 $(val "$LH" cp-commit-ok), on H's device before ROOT's sync lw $(val "$LH" cp-staged-lw) lw2 $(val "$LH" cp-staged-lw2)"
 		# row 7, part b: the commit's VERIFIED, credited by L at the
-		# tickets its snapshot's sync took, L's two fsyncs among them
+		# tickets its snapshot's sync took, L's two fsyncs among them; the
+		# snapshot pass is on before L writes, so a pass before the first
+		# write may credit a lower ticket, and the largest is read
 		lk=$FIXDIR/wire-run-$stamp-$(printf %s "$LL" | tr AB ab).klog
-		ltk=$(grep 'lease: verified from' "$lk" 2>/dev/null | head -1 | sed -n 's/.* ticket \([0-9]*\) acked .*/\1/p')
-		[ "$(num "$(val "$LH" cp-ack-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-ack-stale)" 1)" = 0 ] && [ "$(num "$ltk" 0)" -ge 2 ]; check "copy: H's VERIFIED after its commit is credited by L at the tickets of the snapshot it verified (row 7, part b)" $? "${LH:-?} answered credited $(val "$LH" cp-ack-ok) not $(val "$LH" cp-ack-stale); ${LL:-?} first credit at ticket ${ltk:-none}"
-		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LL" lw3-rc)" = 0 ] && [ "$(num "$(val "$LH" cn-noquorum)" 0)" -ge 2 ] && [ "$(num "$(val "$LH" cn-verified)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-refused)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw3)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw)" 0)" -ge 1 ]; check "copy: with the link hung up H's passes find no source, verify nothing, refuse nothing, and L's third file stays off H's media" $? "${LH:-?} detached $(val "$LH" lease-detached), L's write rc $(val "$LL" lw3-rc), no-source passes $(val "$LH" cn-noquorum), verified $(val "$LH" cn-verified), refusals $(val "$LH" cn-refused), on H's media lw $(val "$LH" cn-media-lw) lw3 $(val "$LH" cn-media-lw3)"
+		ltk=$(grep 'lease: verified from' "$lk" 2>/dev/null | sed -n 's/.* ticket \([0-9]*\) acked .*/\1/p' | sort -n | tail -1)
+		[ "$(num "$(val "$LH" cp-ack-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-ack-stale)" 1)" = 0 ] && [ "$(num "$ltk" 0)" -ge 2 ]; check "copy: H's VERIFIED after its commit is credited by L at the tickets of the snapshot it verified (row 7, part b)" $? "${LH:-?} answered credited $(val "$LH" cp-ack-ok) not $(val "$LH" cp-ack-stale); ${LL:-?} largest credit at ticket ${ltk:-none}"
+		# row 7, part c: each fsync of the holder returns once a replica holds
+		# its commit; with the link hung up none can, and the bound answers.
+		# One acked line at least: a pass that reads the ticket while that
+		# fsync's commit runs credits it before the wait, which prints none
+		[ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ] && [ "$(num "$(val "$LL" lease-fsync-acked)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" lw-ms)" 99999)" -lt 30000 ] && [ "$(num "$(val "$LL" lw2-ms)" 99999)" -lt 30000 ]; check "copy: L's two fsyncs return 0 once H's commit is credited, within the bound (row 7, part c)" $? "${LL:-?} rc $(val "$LL" lw-rc) and $(val "$LL" lw2-rc) in $(val "$LL" lw-ms) and $(val "$LL" lw2-ms) ms, waits credited $(val "$LL" lease-fsync-acked), idle $(val "$LL" lease-fsync-idle), errors '$(val "$LL" lw-err)' '$(val "$LL" lw2-err)'"
+		[ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" lw3-rc)" != 0 ] && [ "$(val "$LL" lw3-err)" = "Connection timed out" ] && [ "$(num "$(val "$LL" lw3-ms)" 0)" -ge 10000 ] && [ "$(num "$(val "$LL" lw3-ms)" 99999)" -lt 20000 ] && [ "$(num "$(val "$LL" lease-fsync-timeout)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" lw3-own)" 0)" -ge 1 ]; check "copy: with the link hung up L's third fsync answers ETIMEDOUT at the bound, its file on L's own device (row 7, part c)" $? "${LL:-?} lease_ack_ms $(val "$LL" lease-ack-ms), rc $(val "$LL" lw3-rc) '$(val "$LL" lw3-err)' in $(val "$LL" lw3-ms) ms, timeouts $(val "$LL" lease-fsync-timeout), on L's device $(val "$LL" lw3-own)"
+		[ "$(val "$LL" ce-wchan)" = hammer2_lease_ack_wait ] && [ "$(val "$LL" ce-remount-rc)" = 0 ] && [ "$(val "$LL" ce-rc)" != 0 ] && [ "$(val "$LL" ce-err)" = "Input/output error" ] && [ "$(num "$(val "$LL" ce-ms)" 99999)" -lt 10000 ] && [ "$(num "$(val "$LL" lease-fsync-ended)" 0)" -ge 1 ]; check "copy: an fsync waiting on L when its remount to read-only ends the term answers EIO before the bound (row 7, part c)" $? "${LL:-?} fsync asleep in $(val "$LL" ce-wchan), remount rc $(val "$LL" ce-remount-rc), fsync rc $(val "$LL" ce-rc) '$(val "$LL" ce-err)' in $(val "$LL" ce-ms) ms, ended $(val "$LL" lease-fsync-ended), timeouts $(val "$LL" lease-fsync-timeout)"
+		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cn-noquorum)" 0)" -ge 2 ] && [ "$(num "$(val "$LH" cn-verified)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-refused)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw3)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw)" 0)" -ge 1 ]; check "copy: with the link hung up H's passes find no source, verify nothing, refuse nothing, and L's third file stays off H's media" $? "${LH:-?} detached $(val "$LH" lease-detached), no-source passes $(val "$LH" cn-noquorum), verified $(val "$LH" cn-verified), refusals $(val "$LH" cn-refused), on H's media lw $(val "$LH" cn-media-lw) lw3 $(val "$LH" cn-media-lw3)"
 		# H's verified pass records its level: term 1, not held, its cut
 		hk=$FIXDIR/wire-run-$stamp-$(printf %s "$LH" | tr AB ab).klog
 		hcut=$(grep 'syncsnap: level clindex' "$hk" 2>/dev/null | tail -1 | sed -n 's/.* cut \([0-9a-f]\{16\}\) error 0$/\1/p')
@@ -2763,6 +2822,7 @@ if [ "$LEASE" != 0 ]; then
 		# and judged once increment 3 has a prediction to hold them to
 		[ "$(num "$(val "$LH" ci-idle)" 0)" -ge 3 ]; check "idle: with L quiet and the link up H's thread polls idle three times after its pass" $? "${LH:-?} idle polls $(val "$LH" ci-idle) in $(val "$LH" ci-wait) s, slave tid equal to the master's in $(val "$LH" ci-equal), last master and slave $(val "$LH" ci-tids), idle stamps $(val "$LH" ci-stamps), verified passes $(val "$LH" ci-verified), no-source passes $(val "$LH" ci-noquorum)"
 		[ "$(num "$(val "$LH" ci-stamps)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" ci-notrun)" 0)" -ge "$(num "$(val "$LH" ci-stamps)" 1)" ]; check "idle: each idle stamp the replica's polls announce is refused, no live pass run (I2)" $? "${LH:-?} sync_lease_live $(val "$LH" ci-live), idle polls $(val "$LH" ci-idle), idle stamps $(val "$LH" ci-stamps), live passes not run $(val "$LH" ci-notrun)"
+		[ "$(val "$LL" cf-rc)" = 0 ] && [ "$(num "$(val "$LL" cf-ms)" 99999)" -lt 2000 ] && [ "$(num "$(val "$LL" lease-fsync-idle)" 0)" -ge 1 ]; check "idle: an fsync of L's unchanged file returns 0 at once, the replica holding that tree (row 7, part c)" $? "${LL:-?} rc $(val "$LL" cf-rc) '$(val "$LL" cf-err)' in $(val "$LL" cf-ms) ms, waits idle $(val "$LL" lease-fsync-idle), credited $(val "$LL" lease-fsync-acked), timeouts $(val "$LL" lease-fsync-timeout); first write $(val "$LL" lw-ms) ms"
 		rec "$LL" 1 1 1; check "idle: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	rodev)
 		[ "$(val B rodev-root-umount-rc)" = 0 ] && [ "$(val B rodev-mount-rc)" = 0 ] && [ "$(val B rodev-mount-ro)" = 1 ] && [ "$(val B rodev-root-mounted)" = 0 ]; check "rodev: B's CL mounted read-only is its device's first mount, ROOT unmounted" $? "ROOT umount $(val B rodev-root-umount-rc), CL mount $(val B rodev-mount-rc) read-only $(val B rodev-mount-ro), ROOT mounted $(val B rodev-root-mounted)"
@@ -2801,7 +2861,7 @@ if [ "$LEASE" != 0 ]; then
 	nrf=0; [ "$LEASE" = restart ] && nrf=1
 	rfl=$(num "$(val "${LL:-A}" lease-refused)" 9); rfh=$(num "$(val "${LH:-B}" lease-refused)" 9)
 	[ "$(num "$(val A lease-notcounted)" 1)" = 0 ] && [ "$(num "$(val B lease-notcounted)" 1)" = 0 ]; check "lease: every VERIFIED a member received was credited, none named another term or cut (row 7)" $? "not counted A $(val A lease-notcounted), B $(val B lease-notcounted); credited A $(val A lease-credited), B $(val B lease-credited)"
-	[ "$rfl" = $nrf ] && [ "$rfh" = 0 ] && [ "$(num "$(val A lease-bound)" 1)" = 0 ] && [ "$(num "$(val B lease-bound)" 1)" = 0 ]; check "lease: the servers refused only what the cell predicts ($nrf by L) and the bound refused no term" $? "refusals L $rfl, H $rfh; bound lines A $(val A lease-bound), B$(val B lease-bound)"
+	[ "$rfl" = $nrf ] && [ "$rfh" = 0 ] && [ "$(num "$(val A lease-bound)" 1)" = 0 ] && [ "$(num "$(val B lease-bound)" 1)" = 0 ]; check "lease: the servers refused only what the cell predicts ($nrf by L) and the bound refused no term" $? "refusals L $rfl, H $rfh; bound lines A $(val A lease-bound), B $(val B lease-bound)"
 	[ "$fa" = 0 ] && [ "$fb" = 0 ]; check "lease: both volumes are clean by fsck_hammer2" $? "A rc $fa, B rc $fb"
 fi
 if [ "$LEASE" = 0 ]; then
