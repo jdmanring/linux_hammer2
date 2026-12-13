@@ -34147,3 +34147,130 @@ entries.
 - `rodev`'s four 255 returns at `66cbc679` are unexplained.
 - `VERIFIED`, which this commit's result is to gate, is row 7's second
   part.
+
+## A remote slot's chain sync feeds a clean end, 2026-12-13
+
+1.0.147's record left one item open from its commit's first run: on a
+PFS with a remote MASTER and no lease, the PFS sync's chain sync of a
+modified root went to the remote slot, and "unable to fsync inode
+0000000000000001" stood in 325 of the 1,730 kept wire-harness kernel
+logs. The transport had no arm for the chain sync:
+`hammer2_remote_desc_idx()` returned -1 for
+`hammer2_inode_chain_sync_desc`, so `hammer2_remote_xop()` took its
+default arm and fed `hammer2_remote_end(HAMMER2_ERROR_EOPNOTSUPP)`,
+which reads as an unreachable master and maps to
+`HAMMER2_ERROR_ENOTCONN`. With the only master remote, the cluster's
+check lost its quorum and the chain sync returned `ENOTCONN`.
+`hammer2_vfs_sync_pmp()` hands that to `hammer2_sync_error()`, which
+calls `mapping_set_error()` on the root's mapping, and that sets the
+superblock's `s_wb_err` as well (`include/linux/pagemap.h` at the kernel
+of record). `syncfs(2)` returns `errseq_check_and_advance()` on that
+sequence against the descriptor's own sample, so a descriptor on the
+read-only mount, which wrote nothing, was told `ENOTCONN`.
+
+`c4d997e9` gives the chain sync the inode flush's arm: a clean end, a
+vote of success no peer gave, under the flush's existing
+`DEFER(stage 3: a flush over the wire)`. Stage 2's remote element is
+read-only and holds nothing for a chain sync to write. Review round 1
+found that under the flush's index the chain sync would have been sent
+as a flush once stage 3 sends one, where `CLUSTER_PROTOCOL_DESIGN.md`'s
+command table gives it its own command, 14 (the flush is 17);
+`e14b62ab` gives it that index and the same arm, so it answers exactly
+as `c4d997e9` did. The probe pair below ran at `c4d997e9`; the batch at
+`e14b62ab`'s source. No `XXX` mark moves: the arm is the port's own
+transport. Documents `57a6eadb`, `e2d13d40` and `17e53909` (the note,
+the status page's DEFER row, the origin row's line count; 18 citations
+remapped at each source commit, `remap-c4d997e9.out`, `remap-idx.out`).
+
+1.0.147's open item predicted `EIO` at the `syncfs`; the reading is
+`ENOTCONN`, for the reason above, and `expected.md` carries the
+misprediction as written before the run.
+
+The work dir is `p8-notes/syncfs/`. Expected readings were written
+before each run (`expected.md`, the headers of `final.sh` and the probe
+scripts). The probe runs `cluster-wire.sh H2_WIRE_PASS=1` (plaintext, no
+lease) from a frozen copy patched by `mkprobe.py`, then by
+`mkprobe2.py`, which adds a kprobe and a kretprobe on
+`hammer2_inode_chain_sync` on guest B (`arm.sh`, `read.sh`), and
+`sync -f /mnt/h2c` twice on B after its second pass.
+
+Two attempts were not readings and are kept under their own names. The
+first kprobe pair was void: tracefs was not mounted on guest B, so both
+arms failed (`pair-void-notracefs.log`); `arm.sh` now mounts it. The
+second could not run: a runaway process elsewhere on the host filled
+`/tmp` and both module builds failed, after which the host was rebooted
+(`pair-couldnotrun-diskfull.log`); the run worktree's build was cleaned
+before the third, since a build cut off by a full disk can leave
+truncated objects `make` takes as current. After the reboot `git fsck`
+in the main repository named four unreadable commits reachable only
+through a stale commit-graph; every ref and reflog walked clean without
+it, and the graph was rebuilt (the old one is kept in
+`linux_hammer2-data/git-graph-backup-20261213/`).
+
+Code review round 1 (role:reviewer) returned FIX-FIRST: finding 3 held
+and is `e14b62ab`; the rest were refused at their lines
+(`review-round1-dispositions.md`). Round 2 (role:reviewer, over
+`5aafc020..e2d13d40`) found the code and the account true and two
+sentences of prose left stale by `e14b62ab`, fixed in `17e53909`
+(`review-round2-dispositions.md`). Round 2 changed no `src/`; no third
+round.
+
+### Readings
+
+The probe on `h2debug-7.3tls` at 7.3.8:
+
+| run | `5aafc020` (1.0.147) | `c4d997e9` |
+|---|---|---|
+| first probe (`run.log`, `run-fix.log`) | harness 45 of 45; first `sync -f` rc 1, "Transport endpoint is not connected"; second rc 0; "unable to fsync inode" 1 at the probe, 2 in B's log | 45 of 45; both rc 0; 0 and 0 |
+| kprobe pair (`pair.log`) | arm rc 0; chain sync calls 8, returns 8, nonzero 1 (`ret=524288`, `HAMMER2_ERROR_ENOTCONN`, returning to `hammer2_vfs_sync_pmp+0x227`); first `sync -f` rc 1, second 0; prints 1 at the probe, 2 in B's log (`fixtures/wire-run-20261213-001436-b.klog`, the second at the unmount's sync) | arm rc 0; calls 8, returns 8, nonzero 0; both rc 0; prints 0 at the probe and in both logs (`fixtures/wire-run-20261213-001744`) |
+
+The first probe's fix reading, rc 0 with no print, has the shape of a run
+in which no chain sync reached the remote slot at all, so it said
+nothing on its own; the kprobe pair counts the same eight chain syncs in
+both runs, so the fix's zero is a reading.
+
+The KASAN pair, the batch's last two runs on `h2kasan-7.3tls`, both at
+45 checks: the module of `5aafc020` read the first `sync -f` rc 1,
+"Transport endpoint is not connected", the second rc 0, chain sync calls
+8, returns 8, nonzero 1 (`ret=524288`), "unable to fsync inode" 1 at the
+probe and 2 in B's log (`fixtures/wire-run-20261213-031643-b.klog`);
+`e14b62ab`'s read both rc 0, calls 8, returns 8, nonzero 0, and 0 and 0
+(`fixtures/wire-run-20261213-032239`).
+
+The batch at `e2d13d40` (`final.sh`, `final.log`), each run's checks with
+none failed:
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| lease cells `idle`, `copy`, `join`, `joinpre`, `replica`, `rodev`, `restart`, `mount`, `elect`, `down`, `gap`, `gone`, `nolink` | 36, 36, 38, 35, 35, 36, 38, 36, 36, 36 (the rerun below), 34, 36, 34 | 36, 36, 38, 35, 35, 36, 38, 36, 36, 36, 34, 36, 34 |
+| `cluster-dmsg.sh` default, TLS, holds, lease | 88, 83, 19, 25 | 88, 83, 19, 25 |
+| `cluster-wire.sh` pass, TLS | 45, 41; on B 2 verified passes and 0 "unable to fsync inode" (2 at 1.0.147) | 45, 41; on B 2 and 0 |
+| `cluster-sync.sh` | 65 | 65 |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, exit 0 | exit 0, exit 0 |
+
+Every count is the prediction in `final.sh`'s header. The debug `down`
+run could not run in the batch: guest A answered no ssh within five
+minutes of its boot, before any harness step (exit 2,
+`final-down-e2d13d40.out`), and the next cell booted it at once. Run
+again alone after the batch (`rerun.sh`, its expectation in the header,
+`rerun.log`): exit 0 at 36, no kernel report and no "unable to fsync inode" line in either log (`fixtures/wire-run-20261213-032950-{a,b}.klog`). The 78 kernel logs the batch kept hold no
+kernel report and no "unable to fsync inode" line (`klogscan.sh`,
+`klogscan-e2d13d40.out`). No core file.
+
+Instruments at `c4d997e9` and `e14b62ab` on the 7.3.8 trees
+(`host-instruments-*.log`): W=1 on four trees, with and without
+`HAMMER2_INVARIANTS`, 0 warning lines; W=1 with `HAMMER2_LOCKDEBUG` 0
+(`w1-lockdebug-idx.out`); analyzer 16 and smatch 59 candidates, 0 rows
+differing from `ab65b4d4`'s; the compile database 24 entries.
+
+### Left open
+
+- The clean end is a vote no peer gave, for the chain sync as for the
+  flush. It is right while the remote element is read-only and holds
+  nothing a chain sync writes; stage 3, where a write reaches the peer,
+  sends each as its own command (14 and 17) and takes each end as the
+  peer's.
+- No check reads `syncfs` on a PFS with a remote element: the probe is a
+  patched copy of the harness, and the batch reads "unable to fsync
+  inode" from its own line summary, not from a check. Trigger: the next
+  change to the wire harness's pass shape.
