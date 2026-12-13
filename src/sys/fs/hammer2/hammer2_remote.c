@@ -1939,7 +1939,9 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
  * inode_chain_sync, which ask nothing of the peer, since the peer flushes
  * and syncs its own element; unanswered, a chain sync on a PFS whose
  * master is remote lost its quorum and the PFS sync recorded ENOTCONN.
+ * Each keeps its own command, so stage 3 can send one without the other.
  */
+#define HAMMER2_REMOTE_IDX_CHAIN_SYNC	14
 #define HAMMER2_REMOTE_IDX_FLUSH	17
 
 static int
@@ -1951,9 +1953,10 @@ hammer2_remote_desc_idx(hammer2_xop_desc_t *desc)
 		if (hammer2_remote_descs[i] == desc)
 			return (i);
 	if (desc == &hammer2_inode_flush_desc ||
-	    desc == &hammer2_inode_flush_ordered_desc ||
-	    desc == &hammer2_inode_chain_sync_desc)
+	    desc == &hammer2_inode_flush_ordered_desc)
 		return (HAMMER2_REMOTE_IDX_FLUSH);
+	if (desc == &hammer2_inode_chain_sync_desc)
+		return (HAMMER2_REMOTE_IDX_CHAIN_SYNC);
 	return (-1);
 }
 
@@ -2264,6 +2267,7 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 	case 20:		/* bmap, whose offset stays the local element's */
 		key_beg = x->xop_bmap.lbn;
 		break;
+	case HAMMER2_REMOTE_IDX_CHAIN_SYNC:	/* a write at stage 3 as well */
 	case HAMMER2_REMOTE_IDX_FLUSH:
 		/* DEFER(stage 3: a flush over the wire): a vote no peer gave */
 		hammer2_xop_feed(xop, NULL, clindex, 0);
