@@ -355,7 +355,7 @@
 # after H's snapshot pass is on, H's pass verifies it, and with L quiet and
 # the link up H's thread polls idle; the cell reads what each idle poll
 # compares (the replica's root tid against the holder's) and whether it runs the idle stamp, which I2 refuses on a replica, then an fsync of the unchanged file on L, which returns at once (the idle compare); H2_LEASE_LIVE=1, its
-# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past; H2_LEASE_ACKIDLE=1, idle's, skips the idle compare; H2_LEASE_HINTOFF=1, copy's, sends L's fsync no hint. mount, restart, replica and join turn the wait off (lease_ack_off). Each cell's control is a module built without the rule it reads, handed
+# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past; H2_LEASE_ACKIDLE=1, idle's, skips the idle compare; H2_LEASE_HINTOFF=1, copy's, sends L's fsync no hint; H2_LEASE_FROZEN=1, idle's, then freezes both of L's mounts and hashes its device across three of H's polls, and H2_LEASE_FROZEN=ctl does so with H's sync threads frozen, its control. mount, restart, replica and join turn the wait off (lease_ack_off). Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -482,6 +482,8 @@ LIVE=${H2_LEASE_LIVE:-0}	# the idle cell's control: the live pass on a replica a
 VSKEW=${H2_LEASE_VSKEW:-0}	# copy's control: H's VERIFIED sent with its term (1) or cut (2) one past
 ACKIDLE=${H2_LEASE_ACKIDLE:-0}	# idle's control: L's idle compare skipped, the clean fsync waits out the bound
 HINTOFF=${H2_LEASE_HINTOFF:-0}	# copy's control: L's fsync sends no hint, H's pass waits out its poll
+FROZEN=${H2_LEASE_FROZEN:-0}	# idle's: L's device hashed with both its mounts frozen; ctl, H's threads frozen too
+case $FROZEN in 0|1|ctl) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_FROZEN is 0, 1 or ctl" >&2; exit 2;; esac
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -1522,6 +1524,35 @@ hintoff)
 	# copy's control: the holder's fsync sends no hint (debug)
 	[ -w $P/lease_hint_off ] || { echo "wire: COULD-NOT-RUN: the module has no lease_hint_off; it predates the hint"; exit 2; }
 	echo 1 > $P/lease_hint_off; echo "lease-hint-off $(cat $P/lease_hint_off)"
+	;;
+frozen)
+	# frozen <tag>: a file written without fsync, so the replica's next
+	# poll finds the root changed, then CL and ROOT frozen, every mount of
+	# this device; the device hashed through its page cache, which the
+	# module's writes reach first, before and after 15 s (three of the
+	# replica's polls), then ROOT and CL thawed
+	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=4 2> /dev/null; echo "$2-wr-rc $?"
+	fsfreeze -f $C; echo "$2-frz-cl $?"
+	fsfreeze -f $R; echo "$2-frz-root $?"
+	echo "$2-h0 $(sha256sum < /dev/vdb | cut -c1-16)"
+	sleep 15
+	echo "$2-h1 $(sha256sum < /dev/vdb | cut -c1-16)"
+	fsfreeze -u $R; echo "$2-thaw-root $?"
+	fsfreeze -u $C; echo "$2-thaw-cl $?"
+	echo "$2-snaperr $(klog 'for a peer error')"
+	;;
+mark)
+	echo "$2-beg0 $(klog 'syncsnap: begin clindex')"
+	echo "$2-ver0 $(klog "$VF")"
+	;;
+since)
+	echo "$2-begins $(( $(klog 'syncsnap: begin clindex') - $3 ))"
+	echo "$2-verified $(( $(klog "$VF") - $4 ))"
+	;;
+thrfreeze)
+	# the frozen probe's control: every sync thread frozen (1) or thawed (0)
+	[ -w $P/sync_freeze ] || { echo "wire: COULD-NOT-RUN: the module has no sync_freeze; it is not a HAMMER2_LOCKDEBUG build"; exit 2; }
+	echo "$2" > $P/sync_freeze; echo "thr-freeze $(cat $P/sync_freeze)"
 	;;
 ackms)
 	[ -w $P/lease_ack_ms ] || { echo "wire: COULD-NOT-RUN: the module has no lease_ack_ms; it predates row 7's wait"; exit 2; }
@@ -2587,7 +2618,10 @@ if [ "$LEASE" != 0 ]; then
 	idle)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh idle ci $([ "$LIVE" = 1 ] && echo live) &&
-		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh clean cf lw $([ "$ACKIDLE" = 1 ] && echo idleoff);;
+		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh clean cf lw $([ "$ACKIDLE" = 1 ] && echo idleoff) &&
+		    { [ "$FROZEN" = 0 ] || { phase $LH lease.sh mark fm && { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 1; } &&
+		    phase $LL lease.sh frozen fz && { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 0; } &&
+		    phase $LH lease.sh since fs "$(num "$(val $LH fm-beg0)" 0)" "$(num "$(val $LH fm-ver0)" 0)"; }; };;
 	copy)	{ [ "$HINTOFF" != 1 ] || phase $LL lease.sh hintoff; } &&
 		    phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") &&
 		    phase $LL lease.sh write lw && phase $LL lease.sh write lw2 && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
@@ -2836,7 +2870,14 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(num "$(val "$LH" ci-idle)" 0)" -ge 3 ]; check "idle: with L quiet and the link up H's thread polls idle three times after its pass" $? "${LH:-?} idle polls $(val "$LH" ci-idle) in $(val "$LH" ci-wait) s, slave tid equal to the master's in $(val "$LH" ci-equal), last master and slave $(val "$LH" ci-tids), idle stamps $(val "$LH" ci-stamps), verified passes $(val "$LH" ci-verified), no-source passes $(val "$LH" ci-noquorum)"
 		[ "$(num "$(val "$LH" ci-stamps)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" ci-notrun)" 0)" -ge "$(num "$(val "$LH" ci-stamps)" 1)" ]; check "idle: each idle stamp the replica's polls announce is refused, no live pass run (I2)" $? "${LH:-?} sync_lease_live $(val "$LH" ci-live), idle polls $(val "$LH" ci-idle), idle stamps $(val "$LH" ci-stamps), live passes not run $(val "$LH" ci-notrun)"
 		[ "$(val "$LL" cf-rc)" = 0 ] && [ "$(num "$(val "$LL" cf-ms)" 99999)" -lt 2000 ] && [ "$(num "$(val "$LL" lease-fsync-idle)" 0)" -ge 1 ]; check "idle: an fsync of L's unchanged file returns 0 at once, the replica holding that tree (row 7, part c)" $? "${LL:-?} rc $(val "$LL" cf-rc) '$(val "$LL" cf-err)' in $(val "$LL" cf-ms) ms, waits idle $(val "$LL" lease-fsync-idle), credited $(val "$LL" lease-fsync-acked), timeouts $(val "$LL" lease-fsync-timeout); first write $(val "$LL" lw-ms) ms"
-		rec "$LL" 1 1 1; check "idle: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")";;
+		rec "$LL" 1 1 1; check "idle: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")"
+		if [ "$FROZEN" != 0 ]; then
+			if [ "$FROZEN" = ctl ]; then fb=0; else fb=1; fi
+			[ "$(val "$LL" fz-wr-rc)" = 0 ] && [ "$(val "$LL" fz-frz-cl)" = 0 ] && [ "$(val "$LL" fz-frz-root)" = 0 ] && [ "$(val "$LL" fz-thaw-root)" = 0 ] && [ "$(val "$LL" fz-thaw-cl)" = 0 ] &&
+			    { { [ "$fb" = 1 ] && [ "$(num "$(val "$LH" fs-begins)" 0)" -ge 1 ]; } || { [ "$fb" = 0 ] && [ "$(num "$(val "$LH" fs-begins)" 1)" = 0 ]; }; }
+			check "idle: L's file written, both its mounts frozen and thawed, and H's passes in the window $([ "$fb" = 1 ] && echo 'at least one' || echo 'none, its threads frozen')" $? "${LL:-?} write $(val "$LL" fz-wr-rc), freeze CL $(val "$LL" fz-frz-cl) ROOT $(val "$LL" fz-frz-root), thaw ROOT $(val "$LL" fz-thaw-root) CL $(val "$LL" fz-thaw-cl); ${LH:-?} begins $(val "$LH" fs-begins), verified $(val "$LH" fs-verified)"
+			[ -n "$(val "$LL" fz-h0)" ] && [ "$(val "$LL" fz-h0)" = "$(val "$LL" fz-h1)" ]; check "idle: while every mount of L's device is frozen the device does not change, though the replica polls" $? "${LL:-?} device $(val "$LL" fz-h0) then $(val "$LL" fz-h1); snapshots for a peer that failed $(val "$LL" fz-snaperr)"
+		fi;;
 	rodev)
 		[ "$(val B rodev-root-umount-rc)" = 0 ] && [ "$(val B rodev-mount-rc)" = 0 ] && [ "$(val B rodev-mount-ro)" = 1 ] && [ "$(val B rodev-root-mounted)" = 0 ]; check "rodev: B's CL mounted read-only is its device's first mount, ROOT unmounted" $? "ROOT umount $(val B rodev-root-umount-rc), CL mount $(val B rodev-mount-rc) read-only $(val B rodev-mount-ro), ROOT mounted $(val B rodev-root-mounted)"
 		[ "$(val B rodev-grant-rc)" = 0 ] && [ "$(val B rodev-grant-line)" = "error 0" ]; check "rodev: a grant of term 1 on that read-only mount commits through the replica's own element" $? "rc $(val B rodev-grant-rc), line '$(val B rodev-grant-line)'"
