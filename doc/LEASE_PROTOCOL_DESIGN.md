@@ -1271,8 +1271,8 @@ spends the bound and never extends it; a hint that fails (the link down,
 `ENOTCONN`) costs the replica's 5 s poll. Taking the route through the
 lease commands rather than a frame on the open `LNK_CONN` keeps the
 carried receive path and its admission unchanged. On the `copy` cell the
-holder's two `fsync`s returned in 151 and 115 ms on the debug build,
-against 1,650 and 4,938 ms with the debug build's `lease_hint_off` set.
+holder's two `fsync`s returned in 137 and 76 ms on the debug build,
+against 1,713 and 4,930 ms with the debug build's `lease_hint_off` set.
 
 ### The wire, two shapes
 

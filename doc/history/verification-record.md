@@ -34426,3 +34426,128 @@ warnings; analyzer 16 and smatch 59 candidates, the same sets as
 - `lease_ack_ms`'s 30 s against a user's tree size (the `DEFER`).
 - A peer that never sends VERIFIED holds every waiting `fsync` for
   `lease_ack_ms`; `SECURITY_MODEL.md` states it.
+
+## A lease holder's fsync wakes its replica's pass, 2026-12-13
+
+1.0.149's holder `fsync` waited for the replica's acknowledgment, and on
+the `copy` cell its two credited `fsync`s took 1,762 and 4,924 ms on the
+debug build: the replica's 5 s poll before its next pass, plus the pass.
+Section 6 of `doc/LEASE_PROTOCOL_DESIGN.md` rules the wake a one-way hint
+from the holder with the poll behind it (W1'). This entry builds it.
+
+`9543f387`, with `8a6bbfa6` below. A new lease command, `DMSG_HM2_HINT_IDX`, the index after
+`VERIFIED`, is sent by the holder's `fsync` after its commit and before
+its wait, through `hammer2_lease_ask()` on its member device's link. The
+connection device is counted for the ask (`hammer2_remote_dev_ref()`
+under the link's lock while it is open), as the election's is, and the
+open file pins the superblock, so the member device and its
+`hmp->remote` live across it. The server serves it under the lease
+commands' whole admission and signals the receiver's own slot thread
+with a new bit, `HAMMER2_THREAD_HINT`. The thread clears the bit before
+the pass it asks for, so a hint landing during a pass runs exactly one
+more, since every bit change fails the loop's last compare-and-set
+before its 5 s sleep, and any number of hints run one pass at a time.
+The wait's deadline is taken before the send, so the ask on a slow link
+spends `lease_ack_ms` and never extends it. A failed send costs the
+poll. The debug parameter `lease_hint_off` sends none, the control. No
+`XXX` mark moves: the bit's arm is marked `Linux` in the carried loop,
+the command is the port's own.
+
+This departs from section 6's sketch, a one-way frame on the open
+`LNK_CONN` with a marked arm in the carried `hammer2_rcvdmsg()`: the
+lease commands' route keeps the carried receive path and its admission
+unchanged, at the cost of a reply nobody waits for. The design review
+(role:reviewer, `design-reading.md`, dispositions
+`review-design-round1-dispositions.md`) asked how a hint queued on a work
+item would survive teardown; the build sends from `fsync` itself and has
+no work item. It also asked that `syncfs` not wait under `s_umount` on
+every path that calls `->sync_fs`, which reshapes the next push, and that
+F1's free-space figures live in per-PFS fields; both are their own
+pushes. Decision D's `EINVAL` is moved out of row 7's remainder in the
+note (`160b0ee1`): until a second acknowledgment mode exists it has no
+flag to test, as section 6 already reads it.
+
+Harness `539d9b52` and `a139a9b0`: the copy cell reads H's `lease: hint
+from` lines and L's unsent hints, and `H2_LEASE_HINTOFF=1` sets
+`lease_hint_off` on L. Trial 1 at `539d9b52` failed copy on that check
+alone: the expectation allowed one unsent hint after the cut and missed
+the `ended` step's `fsync`, which also runs after it; both asks ended at
+once with `ENOTCONN` in L's log, and `a139a9b0` allows two
+(`expected-hint.md`, amended before any later run). Documents `8851bd90`
+(the note's as-built paragraph, the testing row, `SECURITY_MODEL`,
+`STATUS_SNAPSHOT`, `CAPABILITIES_MATRIX`, `USER_GUIDE`,
+`PACKAGING_NOTES`, origin rows, 182 source citations remapped from
+`f3a92f32`, `remap-9543f387.out`, one bare citation the tool left at
+`SYNC_DESIGN.md:1257` moved by hand, and seven `cluster-wire.sh`
+citations moved with each line's text compared,
+`remap-script-a139a9b0.out`).
+
+Code review round 1 (role:reviewer, `f3a92f32..8851bd90`) returned
+FIX-FIRST; one finding held: the wait's timeout read `jiffies` twice, and
+a preemption between the compare and the subtraction could wrap the
+difference into an unbounded wait. `8a6bbfa6` reads it once. The class,
+swept by `- jiffies` over `src/`, had two siblings in the link's dial
+timer (`hammer2_iocom.c`), where a wrapped delay would have armed the
+timer for about `ULONG_MAX` jiffies so a pending link attempt never timed
+out; `eb1b6852` reads it once there too, and `5e6b7774` follows the
+documents. No run can drive a preemption between two adjacent reads;
+these are read, not measured. The other findings were refuted at their
+lines (`review-code-round1-dispositions.md`). Round 2 over
+`8851bd90..5e6b7774` signed off, thin (eight tool calls), its claims the
+ones the author read at the lines.
+
+### Readings
+
+Batch `final.sh 5e6b7774` (`final.log`, from 15:13:49Z), the module
+built at that tip, guests on 7.3.8; each run's output beside it as
+`final-<run>-5e6b7774.out`.
+
+| run | build | checks | result |
+|---|---|---|---|
+| copy | debug | 42 | 0 failed; hints served 2, unsent 2; fsyncs 137 and 76 ms; ETIMEDOUT at 10,259 ms (`lease_ack_ms` 10000); EIO on the ended term in 19 ms |
+| idle | debug | 38 | 0 failed; clean fsync 11 ms, idle 1 |
+| join, joinpre, replica, rodev, restart | debug | 39, 36, 36, 37, 39 | 0 failed |
+| mount, elect, down, gap, gone, nolink | debug | 37, 37, 37, 35, 37, 35 | 0 failed |
+| copy, `H2_LEASE_HINTOFF=1` (control) | debug | 42 | 1 failed, the hint check alone: served 0, fsyncs 1,713 and 4,930 ms |
+| copy, `vskew1`, `vskew2` (1.0.149's controls) | debug | 42 | 4 failed each, 1.0.149's four checks; the hint check passes |
+| copy, `nosend` module (control) | debug | 42 | 3 failed, 1.0.149's three |
+| copy, `nowake` module (control) | debug | 42 | 1 failed, the EIO check alone (EIO at 10,092 ms, the bound) |
+| idle, `ackidle` (control) | debug | 38 | 1 failed, the clean-fsync check alone (ETIMEDOUT at 10,412 ms) |
+| `cluster-dmsg.sh` plain, TLS, holds, lease | debug | 88, 83, 19, 25 | 0 failed |
+| `cluster-wire.sh` plain, TLS | debug | 45, 41 | 0 failed |
+| `cluster-sync.sh` | debug | 65 | 0 failed |
+| `test-fixtures.sh`, `test-enospc.sh` | debug | | 0 failures each |
+| copy | KASAN | 42 | 0 failed; hints served 2, unsent 2; fsyncs 193 and 158 ms; ETIMEDOUT at 10,478 ms; EIO in 73 ms |
+| idle, mount | KASAN | 38, 37 | 0 failed; clean fsync 24 ms |
+| `cluster-dmsg.sh` lease | KASAN | 25 | 0 failed |
+| `test-fixtures.sh`, `test-enospc.sh` | KASAN | | 0 failures each |
+
+The `nosend` and `nowake` modules are 1.0.149's two mutations rebuilt on
+`eb1b6852` (`ko-c.sh`, `ko-c-eb1b6852.log`; sha256 prefixes
+`ac526f71b6ef1a45`, `401c506ac9c3ba19`); the source has not changed
+since.
+
+The two unsent hints in each copy run are the third `fsync`, after the
+link is hung up, and the `ended` step's, both after the cut; each ask
+ends at once with `ENOTCONN` in L's log, and the wait then reads its own
+bound or the term's end. Every run's QEMU core count is 0 before and
+after. The kernel logs the batch kept, 60 of them, hold no kernel report
+line and no `unable to fsync inode` (`klogscan.sh`,
+`klogscan-5e6b7774.out`). Trial 1's figures (151 and 115 ms) had gone
+into the note and `STATUS_SNAPSHOT` before the batch; both now carry the
+batch's.
+
+### Instruments
+
+At `eb1b6852`, the last `src/` commit (`host-instruments-eb1b6852.log`):
+W=1 on the four trees, plain and with `HAMMER2_INVARIANTS=1`, 0 warning
+lines; the analyzer's 16 and smatch's 59 candidates, 0 differing from
+`2d44756e`'s once line numbers are normalized; the compile database 24
+entries. The syntax gate 130/0 and checkpatch unchanged at the
+baseline.
+
+### Left open
+
+- Row 7's remainder: `syncfs` waiting, on `syncfs(2)` and `sync(2)` only
+  (not the unmount, the freeze or the port's own syncer), and F1.
+- `lease_ack_ms`'s 30 s against a user's tree size (the `DEFER`).
