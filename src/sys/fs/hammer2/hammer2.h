@@ -1329,6 +1329,7 @@ struct hammer2_pfs {
 	unsigned int		lease_electing;	/* Linux: the running election's ticket, under hammer2_mntlk */
 	uint32_t		lease_holder;	/* Linux: the term this mount holds or is taking, 0 if none; under hammer2_mntlk */
 	uint32_t		lease_replica;	/* Linux: a lease member mounted read-only, its frontend reading the holder's element alone (R1); under hammer2_mntlk */
+	uint64_t		lease_acked;	/* Linux: the fsync tickets a replica's VERIFIED covered; written under hammer2_mntlk */
 	/* note: inumhash not applicable to spmp */
 	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
 };
@@ -1398,6 +1399,7 @@ extern unsigned int hammer2_cdevfree_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_persist_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_elect_hold_ms;	/* Linux */
 extern int hammer2_lease_plaintext;	/* Linux */
+extern int hammer2_lease_verified_skew;	/* Linux */
 extern int hammer2_alloc_count;		/* Linux */
 extern int hammer2_fail_alloc_count;	/* Linux */
 extern int hammer2_sync_force_rescan;	/* Linux */
@@ -1831,6 +1833,7 @@ void hammer2_lease_replica_update(void);
 void hammer2_lease_thr_start(hammer2_pfs_t *);
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,
 	    const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
+int hammer2_lease_verified(hammer2_pfs_t *, hammer2_dev_t *, uint32_t *);
 #if defined(HAMMER2_LOCKDEBUG)
 int hammer2_lease_ask_label(const char *, int, uint64_t);
 hammer2_pfs_t *hammer2_pfs_bylabel(const char *);

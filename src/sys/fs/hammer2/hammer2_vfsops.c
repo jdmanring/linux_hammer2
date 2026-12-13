@@ -449,6 +449,14 @@ int hammer2_lease_plaintext;
 module_param_named(lease_plaintext, hammer2_lease_plaintext, int, 0644);
 
 /*
+ * Linux: a lease replica's VERIFIED sent with its term (1) or its cut (2)
+ * one past what its pass verified, so a run can show the holder credits
+ * neither (doc/LEASE_PROTOCOL_DESIGN.md, section 12).  Debug build only.
+ */
+int hammer2_lease_verified_skew;
+module_param_named(lease_verified_skew, hammer2_lease_verified_skew, int, 0644);
+
+/*
  * Linux: the hold behind every *_hold_ms parameter, so a test can aim
  * a race at a named point, as XFS's xfs_errortag_delay() does under
  * XFS_DEBUG.  The start and the end print, so a harness can count the
