@@ -1247,12 +1247,12 @@ ends a holder's term (an unmount is refused while one is open, and the
 election writes the term only at a mount, read-only throughout), and it
 wakes the waiters. A commit that changed nothing waits for no round:
 each credit keeps the acknowledged snapshot's root blockset, and the
-holder compares its own PFS root with it. Three of this section's
+holder compares its own PFS root with it. Two of this section's
 requirements are not in this part and remain row 7's: the hint (W1'),
 so a holder's `fsync` waits for the replica's next 5 s poll and its
-pass; `syncfs`, whose `->sync_fs` runs under `s_umount`, at every
-unmount and from `sync(2)`, and returns without waiting; and decision
-D's `EINVAL` for `async` and phase 1. The bound's control is a link hung
+pass, and `syncfs`, whose `->sync_fs` runs under `s_umount` and returns
+without waiting. Decision D's `EINVAL` waits for a second acknowledgment
+mode, since until one exists it has no flag to test. The bound's control is a link hung
 up rather than a held pass: with `lease_ack_ms` at 10000 the `copy`
 cell's third write answers `ETIMEDOUT` in 10 to 20 s, and an `fsync`
 waiting when the holder remounts read-only answers `EIO` before it.
