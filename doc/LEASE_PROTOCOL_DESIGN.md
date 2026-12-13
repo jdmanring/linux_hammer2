@@ -1257,6 +1257,23 @@ up rather than a held pass: with `lease_ack_ms` at 10000 the `copy`
 cell's third write answers `ETIMEDOUT` in 10 to 20 s, and an `fsync`
 waiting when the holder remounts read-only answers `EIO` before it.
 
+As built, the hint (W1'), as a lease command and not the one-way frame
+sketched above: `HINT`, the index after `VERIFIED`, sent by the holder's
+`fsync` after its commit and before its wait, from its member device's
+link, the connection device counted for the ask as the election's is,
+and served by `hammer2_remote_lease()` under the lease commands'
+admission. The server signals the receiver's own slot thread with a new
+bit, which the thread clears before the pass it asks for, so a hint
+landing during a pass runs exactly one more and any number of hints run
+one pass at a time. The ask's reply is not waited on beyond its own
+bound, and the wait's deadline is taken before the send, so a slow link
+spends the bound and never extends it; a hint that fails (the link down,
+`ENOTCONN`) costs the replica's 5 s poll. Taking the route through the
+lease commands rather than a frame on the open `LNK_CONN` keeps the
+carried receive path and its admission unchanged. On the `copy` cell the
+holder's two `fsync`s returned in 151 and 115 ms on the debug build,
+against 1,650 and 4,938 ms with the debug build's `lease_hint_off` set.
+
 ### The wire, two shapes
 
 Both add one answer command past `SNAPDEL`, `VERIFIED`: the snapshot's
@@ -2673,7 +2690,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:2894`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:2898`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its

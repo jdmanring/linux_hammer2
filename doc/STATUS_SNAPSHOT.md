@@ -139,9 +139,10 @@ has been read back by DragonFly and the other way round
   holder, and the holder's `fsync` returns only once a replica holds
   its commit: with two masters, an `fsync` on the holder answers
   `ETIMEDOUT` after `lease_ack_ms` (30 s) while the other master is
-  down or unreachable, its write on the holder's device alone, and
-  each `fsync` waits for the replica's next 5 s poll. `syncfs` does
-  not wait yet.
+  down or unreachable, its write on the holder's device alone. Since
+  1.0.150 the holder's `fsync` wakes the replica's pass rather than
+  waiting for its 5 s poll (115 to 151 ms on the debug build, against
+  1.7 to 4.9 s before). `syncfs` does not wait yet.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
