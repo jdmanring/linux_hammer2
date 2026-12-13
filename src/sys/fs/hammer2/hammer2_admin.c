@@ -587,7 +587,7 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	hammer2_inode_t *ip1 = xop->ip1;
 	uint32_t mask;
 	int i, withdrawn;	/* Linux: withdrawn */
-	int replica;		/* Linux: R1 */
+	int replica, own;	/* Linux: R1 */
 #if defined(HAMMER2_LOCKDEBUG)
 	uint32_t skipped = 0;	/* Linux: sync_slave_nofront */
 #endif
@@ -673,21 +673,25 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 * neither it nor its absence, whether or not the inode holds a chain
 	 * there: one first resolved through the holder holds none, and a slot
 	 * unmarked would count in progress.  The PFS sync's chain sync and flush
-	 * run every element: their commits (the pass's, the term's) are the
-	 * replica's own writes.  The thread names its own slot (notidx) or
-	 * runs on a snapshot PFS, and is never marked, but for a replica's
-	 * election of its source, which names none and is marked like a
-	 * read (hammer2_sync_pass_snap()).
+	 * are the other way round: their commits (the pass's, the term's) are
+	 * the replica's own writes, so they run the local slots alone, and the
+	 * holder's element is left out and marked; run there, the chain sync
+	 * of a modified root failed on the proxy and set the PFS's error
+	 * sequence at every snapshot the pass took.  The thread names its own
+	 * slot (notidx) or runs on a snapshot PFS, and is never marked, but for
+	 * a replica's election of its source, which names none and is marked
+	 * like a read (hammer2_sync_pass_snap()).
 	 */
-	replica = notidx < 0 && READ_ONCE(ip1->pmp->lease_replica) &&
-	    desc != &hammer2_inode_chain_sync_desc &&
-	    desc != &hammer2_inode_flush_desc &&
-	    desc != &hammer2_inode_flush_ordered_desc;
+	replica = notidx < 0 && READ_ONCE(ip1->pmp->lease_replica);
+	own = replica && (desc == &hammer2_inode_chain_sync_desc ||
+	    desc == &hammer2_inode_flush_desc ||
+	    desc == &hammer2_inode_flush_ordered_desc);
 
 	hammer2_spin_sh(&ip1->cluster_spin);
 	for (i = 0; i < ip1->cluster.nchains &&
 	    i < xop->cluster.nchains; ++i) {	/* FIFOs exist to here */
-		if (replica && hammer2_pfs_bdev(ip1->pmp, i)) {	/* Linux: R1 */
+		if (replica && (own ? hammer2_pfs_bdev(ip1->pmp, i) == NULL :
+		    hammer2_pfs_bdev(ip1->pmp, i) != NULL)) {	/* Linux: R1 */
 			xop->cluster.array[i].flags |= HAMMER2_CITEM_LEASESKIP;
 			continue;
 		}
