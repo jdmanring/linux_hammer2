@@ -47,7 +47,8 @@ bounds a request's wait for the peer, `cluster_tls_timeout_ms` (10000,
 fixed at load) bounds a handshake, and `cluster_tls_required` (0)
 refuses an intake that asks for no TLS when set to 1. A fourth,
 `lease_ack_ms` (30000, writable), bounds a lease holder's `fsync`
-waiting for a replica to hold its commit.
+waiting for a replica to hold its commit; the ask that wakes the
+replica's pass is inside that bound.
 
 ## Root on HAMMER2
 
