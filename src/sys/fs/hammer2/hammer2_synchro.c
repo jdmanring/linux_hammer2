@@ -1759,15 +1759,22 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * thread holds no transaction and no lock here.  The PFS sync
 		 * returns none of its flushes' errors, so a header write or
 		 * cache flush that failed is read from the PFS's error
-		 * sequence, sampled before the commit, as the lease's own
-		 * commit reads it.
+		 * sequence, on the thread's own cursor, as a descriptor reads
+		 * it at fsync(2): an error recorded since the last verdict
+		 * fails this one, and once read it fails no later commit,
+		 * which copies and commits again.  No descriptor of a
+		 * read-only replica advances the sequence, so a sample taken
+		 * here would read an error left unseen as new at every
+		 * verdict after it.
 		 */
 		if (READ_ONCE(pmp->lease_replica)) {
-			errseq_t since = errseq_sample(&pmp->fsync_err);
+			int eerror;
 
 			derror = hammer2_fsync_commit(pmp);
-			if (derror == 0 && errseq_check(&pmp->fsync_err, since))
-				derror = -EIO;
+			eerror = errseq_check_and_advance(&pmp->fsync_err,
+			    &thr->commit_seen);
+			if (derror == 0)
+				derror = eerror;
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: commit clindex %d error %d\n",
 				    idx, derror);
@@ -1973,6 +1980,7 @@ hammer2_primary_sync_thread(void *arg)
 	bzero(&thr->last_meta, sizeof(thr->last_meta));
 	thr->tgt_valid = 0;
 	thr->tgt_left = 0;
+	thr->commit_seen = errseq_sample(&thr->pmp->fsync_err);	/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)
 	thr->dbg_nverified = 0;		/* Linux */
 #endif

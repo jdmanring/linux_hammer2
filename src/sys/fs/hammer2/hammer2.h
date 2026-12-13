@@ -1168,6 +1168,7 @@ struct hammer2_thread {
 	hammer2_tid_t		last_gen;
 	uint64_t		last_att_src;
 	uint64_t		last_att_slv;
+	errseq_t		commit_seen;	/* Linux: a lease replica's commit's cursor on pmp->fsync_err */
 #if defined(HAMMER2_LOCKDEBUG)
 	int			dbg_nverified;	/* Linux: verified snapshot passes, the instrument's */
 #endif
