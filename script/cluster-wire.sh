@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=copy|elect|down|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev runs an election of section 3 of
+# H2_LEASE=copy|elect|down|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev|syncfs runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -576,7 +576,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; copy|elect|down|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, gap, gone, idle, join, joinpre, mount, nolink, restart, replica or rodev" >&2; exit 2;; esac
+case $LEASE in 0) ;; copy|elect|down|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev|syncfs) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, gap, gone, idle, join, joinpre, mount, nolink, restart, replica, rodev or syncfs" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1499,6 +1499,39 @@ clean)
 	sync "$C/lease-$3" 2> /tmp/h2cl-err; echo "$2-rc $?"
 	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
 	echo "$2-err $(head -1 /tmp/h2cl-err | sed 's/.*: //')"
+	;;
+sfsync)
+	# sfsync <tag> [race]: a file written with no fsync, then syncfs(2) of
+	# CL: its status, time and error; with race, four writers each fsync a
+	# file of their own in the background meanwhile, and their failures
+	ps=
+	if [ "${3:-}" = race ]; then
+		for i in 1 2 3 4; do dd if=/dev/urandom of=$C/lease-$2-w$i bs=64k count=8 conv=fsync 2> /dev/null & ps="$ps $!"; done
+	fi
+	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=8 2> /dev/null
+	t0=$(date +%s%N); sync -f $C 2> /tmp/h2sf-err; echo "$2-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	echo "$2-err $(head -1 /tmp/h2sf-err | sed 's/.*: //')"
+	w=0; for q in $ps; do wait $q || w=$((w + 1)); done; echo "$2-wfail $w"
+	;;
+onmedia)
+	# onmedia <tag> <name>: whether this member's own device names the file
+	echo "$2-media $(hammer2 -v show /dev/vdb 2>/dev/null | grep -c "filename \"lease-$3\"")"
+	;;
+sffrz)
+	# sffrz <tag>: syncfs(2) of CL while CL is frozen
+	fsfreeze -f $C; echo "$2-frz $?"
+	t0=$(date +%s%N); sync -f $C 2> /tmp/h2sf-err; echo "$2-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	fsfreeze -u $C; echo "$2-thaw $?"
+	;;
+sfumt)
+	# sfumt <tag>: a file written with no fsync, CL unmounted, timed, then
+	# mounted read-only again
+	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=8 2> /dev/null
+	t0=$(date +%s%N); umount $C; echo "$2-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	mount -t hammer2 -o ro /dev/vdb@CL $C; echo "$2-mount $?"
 	;;
 ended)
 	# ended <tag> <name>: an fsync of that file through a read-only
@@ -2662,6 +2695,11 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh since fs "$(num "$(val $LH fm-beg0)" 0)" "$(num "$(val $LH fm-ver0)" 0)" &&
 		    { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 0; } &&
 		    phase $LH lease.sh waitver fw "$(num "$(val $LH fm-ver0)" 0)"; }; };;
+	syncfs)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh ackms 10000 &&
+		    phase $LL lease.sh sfsync sa race && phase $LH lease.sh onmedia sam sa &&
+		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
+		    phase $LL lease.sh sfsync sb && phase $LL lease.sh sffrz sf && phase $LL lease.sh sfumt su;;
 	copy)	{ [ "$HINTOFF" != 1 ] || phase $LL lease.sh hintoff; } &&
 		    phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") &&
 		    phase $LL lease.sh write lw && phase $LL lease.sh write lw2 && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
@@ -2876,6 +2914,13 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LH" hr1-rc)" = 0 ] && [ -n "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ]; check "replica: H, read-only, reads L's first file through L's element alone, its own element never holding it (R1)" $? "${LH:-?} rc $(val "$LH" hr1-rc) err '$(val "$LH" hr1-err)' sum $(val "$LH" hr1-sum), L's $(val "$LL" lw-sum)"
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "Transport endpoint is not connected" ]; check "replica: with the link hung up H's element of L is detached and H's read of L's second file answers ENOTCONN" $? "${LH:-?} detached $(val "$LH" lease-detached), rc $(val "$LH" hr2-rc) err '$(val "$LH" hr2-err)'"
 		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "replica: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
+	syncfs)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ]; check "syncfs: L elected by its remount at term 1" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode)"
+		[ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" sa-rc)" = 0 ] && [ "$(num "$(val "$LL" sa-wfail)" 1)" = 0 ] && [ "$(num "$(val "$LL" sa-ms)" 99999)" -lt 10000 ] && [ "$(num "$(val "$LH" sam-media)" 0)" -ge 1 ]; check "syncfs: a syncfs of L beside four fsync writers returns 0 within the bound, its file on H's device" $? "${LL:-?} rc $(val "$LL" sa-rc) '$(val "$LL" sa-err)' in $(val "$LL" sa-ms) ms, writers failed $(val "$LL" sa-wfail); ${LH:-?} names the file $(val "$LH" sam-media)"
+		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LL" sb-rc)" != 0 ] && [ "$(val "$LL" sb-err)" = "Connection timed out" ] && [ "$(num "$(val "$LL" sb-ms)" 0)" -ge 10000 ] && [ "$(num "$(val "$LL" sb-ms)" 99999)" -lt 12000 ]; check "syncfs: with the link hung up a syncfs of L answers ETIMEDOUT at the bound" $? "${LH:-?} detached $(val "$LH" lease-detached); ${LL:-?} rc $(val "$LL" sb-rc) '$(val "$LL" sb-err)' in $(val "$LL" sb-ms) ms"
+		[ "$(val "$LL" sf-frz)" = 0 ] && [ "$(val "$LL" sf-rc)" = 0 ] && [ "$(num "$(val "$LL" sf-ms)" 99999)" -lt 2000 ] && [ "$(val "$LL" sf-thaw)" = 0 ]; check "syncfs: a syncfs of frozen L returns 0 at once, the link hung up" $? "${LL:-?} freeze $(val "$LL" sf-frz), rc $(val "$LL" sf-rc) in $(val "$LL" sf-ms) ms, thaw $(val "$LL" sf-thaw)"
+		[ "$(val "$LL" su-rc)" = 0 ] && [ "$(num "$(val "$LL" su-ms)" 99999)" -lt 5000 ] && [ "$(val "$LL" su-mount)" = 0 ]; check "syncfs: an unmount of L with a file to write and the link hung up does not wait" $? "${LL:-?} rc $(val "$LL" su-rc) in $(val "$LL" su-ms) ms, mounted read-only again $(val "$LL" su-mount)"
+		;;
 	copy)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "copy: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc) and $(val "$LL" lw2-rc)"
 		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw2)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-refused)" 1)" = 0 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "copy: H's pass, its source the holder's element, verifies and writes L's two files to H's own media, committed by ROOT's sync" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, on H's media before the sync lw $(val "$LH" cp-staged-lw) lw2 $(val "$LH" cp-staged-lw2), sync rc $(val "$LH" cp-sync-rc), after lw $(val "$LH" cp-media-lw) lw2 $(val "$LH" cp-media-lw2), refusals $(val "$LH" cp-refused)"
