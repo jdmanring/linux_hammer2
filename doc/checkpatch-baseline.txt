@@ -469,6 +469,12 @@
 # prototype draws two unnamed arguments and hammer2_fsync_commit()'s new
 # ticket argument one, and two of the wait's returns `return (x);`. See
 # README.kernel-style.md.
+# 1,844 to 1,850: the device gate for a frozen PFS. hammer2_pfs_wbegin()
+# and hammer2_pfs_wend() prototypes draw three unnamed arguments, the
+# ioctl gate's continuation line one, the returns one `return (x);` and
+# two `return (EBUSY);` in the recorded positive-errno convention, both
+# driven by the frozen cell; the thread's braces moved one hit out. See
+# README.kernel-style.md.
 25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -487,22 +493,22 @@
 10 Prefer using 'X' to using 'X', this function's name, in a string
 1 Statements terminations use 1 semicolon
 2 Using vsprintf specifier 'X' potentially exposes the kernel memory layout, if you don'X'%p'.
-8 braces {} are not necessary for single statement blocks
+7 braces {} are not necessary for single statement blocks
 1 break is not useful after a return
 4 code indent should use tabs where possible
 85 do not add new typedefs
 1 do not initialise statics to 0
 25 do not use assignment in if condition
 3 else is not generally useful after a break or return
-592 function definition argument 'X' should also have an identifier name
+595 function definition argument 'X' should also have an identifier name
 17 plain inline is preferred over __inline
 4 please, no space before tabs
-288 please, no spaces at the start of a line
+289 please, no spaces at the start of a line
 90 quoted string split across lines
-436 return is not a function, parentheses are not required
+437 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 1 return of an errno should typically be negative (ie: return -EALREADY)
-5 return of an errno should typically be negative (ie: return -EBUSY)
+7 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)
 2 return of an errno should typically be negative (ie: return -EDOM)
 3 return of an errno should typically be negative (ie: return -EEXIST)
