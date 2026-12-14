@@ -1549,6 +1549,9 @@ frozen)
 	hammer2 snapshot $R "fz-$2" > /tmp/h2fz-ioc 2>&1 & ip=$!
 	n=0; while kill -0 $ip 2> /dev/null && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
 	if kill -0 $ip 2> /dev/null; then echo "$2-ioc-done 0"; else echo "$2-ioc-done 1"; fi
+	# the passes begun here while CL still freezes the device; one begun
+	# after the thaw below is not the window's
+	echo "$2-begw $(klog 'syncsnap: begin clindex')"
 	fsfreeze -u $C; echo "$2-thaw-cl $?"
 	wait $ip; echo "$2-ioc-rc $?"
 	echo "$2-ioc-err $(head -1 /tmp/h2fz-ioc | sed 's/.*: //')"
@@ -2903,9 +2906,14 @@ if [ "$LEASE" != 0 ]; then
 			# fzp, not fb: that is B's fsck status. FG froze its mounts.
 			if [ "$FROZEN" = replica ]; then FG=$LH; else FG=$LL; fi
 			case $FROZEN in ctl) fzp=0;; replica) fzp=2;; *) fzp=1;; esac
+			# The frozen replica counts its own passes before its CL thaw:
+			# since runs after it, and a pass begun in between is not the
+			# window's (a 5 s pass tick, 0.14 s after the thaw, in a run
+			# of 514f038d).
+			if [ "$fzp" = 2 ]; then fzb=$(( $(num "$(val "$LH" fz-begw)" 99999) - $(num "$(val "$LH" fm-beg0)" 0) )); else fzb=$(val "$LH" fs-begins); fi
 			[ "$(val "$FG" fz-wr-rc)" = 0 ] && [ "$(val "$FG" fz-frz-cl)" = 0 ] && [ "$(val "$FG" fz-frz-root)" = 0 ] && [ "$(val "$FG" fz-thaw-root)" = 0 ] && [ "$(val "$FG" fz-thaw-cl)" = 0 ] &&
-			    { { [ "$fzp" = 1 ] && [ "$(num "$(val "$LH" fs-begins)" 0)" -ge 1 ]; } || { [ "$fzp" != 1 ] && [ "$(num "$(val "$LH" fs-begins)" 1)" = 0 ]; }; }
-			check "idle: a file written on L, every mount of ${FG:-?}'s device frozen and thawed, and H's passes begun in the window $(case $fzp in 1) echo 'at least one';; 0) echo 'none, its threads frozen';; *) echo 'none, its device frozen';; esac)" $? "${LL:-?} write $(val "$FG" fz-wr-rc), ${FG:-?} freeze CL $(val "$FG" fz-frz-cl) ROOT $(val "$FG" fz-frz-root), thaw ROOT $(val "$FG" fz-thaw-root) CL $(val "$FG" fz-thaw-cl); ${LH:-?} begins $(val "$LH" fs-begins), verified $(val "$LH" fs-verified)"
+			    { { [ "$fzp" = 1 ] && [ "$(num "$(val "$LH" fs-begins)" 0)" -ge 1 ]; } || { [ "$fzp" != 1 ] && [ "$(num "$fzb" 1)" = 0 ]; }; }
+			check "idle: a file written on L, every mount of ${FG:-?}'s device frozen and thawed, and H's passes begun in the window $(case $fzp in 1) echo 'at least one';; 0) echo 'none, its threads frozen';; *) echo 'none, its device frozen';; esac)" $? "${LL:-?} write $(val "$FG" fz-wr-rc), ${FG:-?} freeze CL $(val "$FG" fz-frz-cl) ROOT $(val "$FG" fz-frz-root), thaw ROOT $(val "$FG" fz-thaw-root) CL $(val "$FG" fz-thaw-cl); ${LH:-?} begins $fzb, verified $(val "$LH" fs-verified)"
 			[ -n "$(val "$FG" fz-h0)" ] && [ "$(val "$FG" fz-h0)" = "$(val "$FG" fz-h1)" ]; check "idle: while every mount of ${FG:-?}'s device is frozen the device does not change, though the replica polls" $? "${FG:-?} device $(val "$FG" fz-h0) then $(val "$FG" fz-h1); refusals for a frozen device $(val "$FG" fz-refused); snapshots for a peer that failed $(val "$FG" fz-snaperr)"
 			if [ "$fzp" != 0 ]; then
 				[ "$(num "$(val "$FG" fz-refused)" 0)" -ge 1 ]; check "idle: the module refuses its own writes to the frozen device at least once ($([ "$fzp" = 1 ] && echo "the holder's service of the replica's poll" || echo "the replica's pass"))" $? "${FG:-?} refusals $(val "$FG" fz-refused)"
