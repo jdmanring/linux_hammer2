@@ -355,7 +355,7 @@
 # after H's snapshot pass is on, H's pass verifies it, and with L quiet and
 # the link up H's thread polls idle; the cell reads what each idle poll
 # compares (the replica's root tid against the holder's) and whether it runs the idle stamp, which I2 refuses on a replica, then an fsync of the unchanged file on L, which returns at once (the idle compare); H2_LEASE_LIVE=1, its
-# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past; H2_LEASE_ACKIDLE=1, idle's, skips the idle compare; H2_LEASE_HINTOFF=1, copy's, sends L's fsync no hint; H2_LEASE_FROZEN=1, idle's, then freezes both of L's mounts and hashes its device across three of H's polls, and H2_LEASE_FROZEN=ctl does so with H's sync threads frozen, its control. mount, restart, replica and join turn the wait off (lease_ack_off). Each cell's control is a module built without the rule it reads, handed
+# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past; H2_LEASE_ACKIDLE=1, idle's, skips the idle compare; H2_LEASE_HINTOFF=1, copy's, sends L's fsync no hint; H2_LEASE_FROZEN=1, idle's, then freezes both of L's mounts and hashes its device across three of H's polls, and H2_LEASE_FROZEN=ctl does so with H's sync threads frozen, its control; H2_LEASE_FROZEN=replica freezes H's mounts instead, L's file written first. mount, restart, replica and join turn the wait off (lease_ack_off). Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -482,8 +482,8 @@ LIVE=${H2_LEASE_LIVE:-0}	# the idle cell's control: the live pass on a replica a
 VSKEW=${H2_LEASE_VSKEW:-0}	# copy's control: H's VERIFIED sent with its term (1) or cut (2) one past
 ACKIDLE=${H2_LEASE_ACKIDLE:-0}	# idle's control: L's idle compare skipped, the clean fsync waits out the bound
 HINTOFF=${H2_LEASE_HINTOFF:-0}	# copy's control: L's fsync sends no hint, H's pass waits out its poll
-FROZEN=${H2_LEASE_FROZEN:-0}	# idle's: L's device hashed with both its mounts frozen; ctl, H's threads frozen too
-case $FROZEN in 0|1|ctl) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_FROZEN is 0, 1 or ctl" >&2; exit 2;; esac
+FROZEN=${H2_LEASE_FROZEN:-0}	# idle's: L's device hashed with both its mounts frozen; ctl, H's threads frozen too; replica, H's mounts frozen instead
+case $FROZEN in 0|1|ctl|replica) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_FROZEN is 0, 1, ctl or replica" >&2; exit 2;; esac
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -1530,16 +1530,40 @@ frozen)
 	# poll finds the root changed, then CL and ROOT frozen, every mount of
 	# this device; the device hashed through its page cache, which the
 	# module's writes reach first, before and after 15 s (three of the
-	# replica's polls), then ROOT and CL thawed
-	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=4 2> /dev/null; echo "$2-wr-rc $?"
+	# replica's polls), then ROOT thawed; a snapshot ioctl on ROOT with
+	# CL still frozen on the same device, given 5 s before CL is thawed;
+	# the module's refusals for a frozen device counted over the step.
+	# frozen <tag> nowrite on a replica, whose file the holder wrote.
+	f0=$(klog 'a device of the PFS is frozen')
+	if [ "${3:-}" != nowrite ]; then
+		dd if=/dev/urandom of=$C/lease-$2 bs=64k count=4 2> /dev/null; echo "$2-wr-rc $?"
+	else
+		echo "$2-wr-rc 0"
+	fi
 	fsfreeze -f $C; echo "$2-frz-cl $?"
 	fsfreeze -f $R; echo "$2-frz-root $?"
 	echo "$2-h0 $(sha256sum < /dev/vdb | cut -c1-16)"
 	sleep 15
 	echo "$2-h1 $(sha256sum < /dev/vdb | cut -c1-16)"
 	fsfreeze -u $R; echo "$2-thaw-root $?"
+	hammer2 snapshot $R "fz-$2" > /tmp/h2fz-ioc 2>&1 & ip=$!
+	n=0; while kill -0 $ip 2> /dev/null && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+	if kill -0 $ip 2> /dev/null; then echo "$2-ioc-done 0"; else echo "$2-ioc-done 1"; fi
 	fsfreeze -u $C; echo "$2-thaw-cl $?"
+	wait $ip; echo "$2-ioc-rc $?"
+	echo "$2-ioc-err $(head -1 /tmp/h2fz-ioc | sed 's/.*: //')"
+	rm -f /tmp/h2fz-ioc
+	echo "$2-refused $(( $(klog 'a device of the PFS is frozen') - f0 ))"
 	echo "$2-snaperr $(klog 'for a peer error')"
+	;;
+dirty)
+	# dirty <tag>: a file written without fsync, for a replica's pass
+	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=4 2> /dev/null; echo "$2-wr-rc $?"
+	;;
+waitver)
+	# waitver <tag> <base>: a verified pass past base, up to 30 s
+	n=0; until [ "$(klog "$VF")" -gt "$3" ] || [ $n -ge 150 ]; do sleep 0.2; n=$((n + 1)); done
+	echo "$2-after $(( $(klog "$VF") - $3 ))"
 	;;
 mark)
 	echo "$2-beg0 $(klog 'syncsnap: begin clindex')"
@@ -2620,8 +2644,10 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh idle ci $([ "$LIVE" = 1 ] && echo live) &&
 		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh clean cf lw $([ "$ACKIDLE" = 1 ] && echo idleoff) &&
 		    { [ "$FROZEN" = 0 ] || { phase $LH lease.sh mark fm && { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 1; } &&
-		    phase $LL lease.sh frozen fz && phase $LH lease.sh since fs "$(num "$(val $LH fm-beg0)" 0)" "$(num "$(val $LH fm-ver0)" 0)" &&
-		    { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 0; }; }; };;
+		    if [ "$FROZEN" = replica ]; then phase $LL lease.sh dirty fz && phase $LH lease.sh frozen fz nowrite; else phase $LL lease.sh frozen fz; fi &&
+		    phase $LH lease.sh since fs "$(num "$(val $LH fm-beg0)" 0)" "$(num "$(val $LH fm-ver0)" 0)" &&
+		    { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 0; } &&
+		    phase $LH lease.sh waitver fw "$(( $(num "$(val $LH fm-ver0)" 0) + $(num "$(val $LH fs-verified)" 0) ))"; }; };;
 	copy)	{ [ "$HINTOFF" != 1 ] || phase $LL lease.sh hintoff; } &&
 		    phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") &&
 		    phase $LL lease.sh write lw && phase $LL lease.sh write lw2 && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
@@ -2873,11 +2899,18 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LL" cf-rc)" = 0 ] && [ "$(num "$(val "$LL" cf-ms)" 99999)" -lt 2000 ] && [ "$(num "$(val "$LL" lease-fsync-idle)" 0)" -ge 1 ]; check "idle: an fsync of L's unchanged file returns 0 at once, the replica holding that tree (row 7, part c)" $? "${LL:-?} rc $(val "$LL" cf-rc) '$(val "$LL" cf-err)' in $(val "$LL" cf-ms) ms, waits idle $(val "$LL" lease-fsync-idle), credited $(val "$LL" lease-fsync-acked), timeouts $(val "$LL" lease-fsync-timeout); first write $(val "$LL" lw-ms) ms"
 		rec "$LL" 1 1 1; check "idle: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")"
 		if [ "$FROZEN" != 0 ]; then
-			if [ "$FROZEN" = ctl ]; then fzp=0; else fzp=1; fi	# not fb: that is B's fsck status
-			[ "$(val "$LL" fz-wr-rc)" = 0 ] && [ "$(val "$LL" fz-frz-cl)" = 0 ] && [ "$(val "$LL" fz-frz-root)" = 0 ] && [ "$(val "$LL" fz-thaw-root)" = 0 ] && [ "$(val "$LL" fz-thaw-cl)" = 0 ] &&
-			    { { [ "$fzp" = 1 ] && [ "$(num "$(val "$LH" fs-begins)" 0)" -ge 1 ]; } || { [ "$fzp" = 0 ] && [ "$(num "$(val "$LH" fs-begins)" 1)" = 0 ]; }; }
-			check "idle: L's file written, both its mounts frozen and thawed, and H's passes in the window $([ "$fzp" = 1 ] && echo 'at least one' || echo 'none, its threads frozen')" $? "${LL:-?} write $(val "$LL" fz-wr-rc), freeze CL $(val "$LL" fz-frz-cl) ROOT $(val "$LL" fz-frz-root), thaw ROOT $(val "$LL" fz-thaw-root) CL $(val "$LL" fz-thaw-cl); ${LH:-?} begins $(val "$LH" fs-begins), verified $(val "$LH" fs-verified)"
-			[ -n "$(val "$LL" fz-h0)" ] && [ "$(val "$LL" fz-h0)" = "$(val "$LL" fz-h1)" ]; check "idle: while every mount of L's device is frozen the device does not change, though the replica polls" $? "${LL:-?} device $(val "$LL" fz-h0) then $(val "$LL" fz-h1); snapshots for a peer that failed $(val "$LL" fz-snaperr)"
+			# fzp, not fb: that is B's fsck status. FG froze its mounts.
+			if [ "$FROZEN" = replica ]; then FG=$LH; else FG=$LL; fi
+			case $FROZEN in ctl) fzp=0;; replica) fzp=2;; *) fzp=1;; esac
+			[ "$(val "$FG" fz-wr-rc)" = 0 ] && [ "$(val "$FG" fz-frz-cl)" = 0 ] && [ "$(val "$FG" fz-frz-root)" = 0 ] && [ "$(val "$FG" fz-thaw-root)" = 0 ] && [ "$(val "$FG" fz-thaw-cl)" = 0 ] &&
+			    { { [ "$fzp" = 1 ] && [ "$(num "$(val "$LH" fs-begins)" 0)" -ge 1 ]; } || { [ "$fzp" != 1 ] && [ "$(num "$(val "$LH" fs-begins)" 1)" = 0 ]; }; }
+			check "idle: a file written on L, every mount of ${FG:-?}'s device frozen and thawed, and H's passes begun in the window $(case $fzp in 1) echo 'at least one';; 0) echo 'none, its threads frozen';; *) echo 'none, its device frozen';; esac)" $? "${LL:-?} write $(val "$FG" fz-wr-rc), ${FG:-?} freeze CL $(val "$FG" fz-frz-cl) ROOT $(val "$FG" fz-frz-root), thaw ROOT $(val "$FG" fz-thaw-root) CL $(val "$FG" fz-thaw-cl); ${LH:-?} begins $(val "$LH" fs-begins), verified $(val "$LH" fs-verified)"
+			[ -n "$(val "$FG" fz-h0)" ] && [ "$(val "$FG" fz-h0)" = "$(val "$FG" fz-h1)" ]; check "idle: while every mount of ${FG:-?}'s device is frozen the device does not change, though the replica polls" $? "${FG:-?} device $(val "$FG" fz-h0) then $(val "$FG" fz-h1); refusals for a frozen device $(val "$FG" fz-refused); snapshots for a peer that failed $(val "$FG" fz-snaperr)"
+			if [ "$fzp" != 0 ]; then
+				[ "$(num "$(val "$FG" fz-refused)" 0)" -ge 1 ]; check "idle: the module refuses its own writes to the frozen device at least once ($([ "$fzp" = 1 ] && echo "the holder's service of the replica's poll" || echo "the replica's pass"))" $? "${FG:-?} refusals $(val "$FG" fz-refused)"
+				[ "$(val "$FG" fz-ioc-done)" = 1 ] && [ "$(val "$FG" fz-ioc-rc)" != 0 ] && case "$(val "$FG" fz-ioc-err)" in *[Bb]usy*) true;; *) false;; esac; check "idle: a snapshot ioctl on ${FG:-?}'s thawed ROOT, CL frozen on its device, is refused busy at once" $? "${FG:-?} done in 5 s $(val "$FG" fz-ioc-done), rc $(val "$FG" fz-ioc-rc), '$(val "$FG" fz-ioc-err)'"
+				[ "$(num "$(val "$LH" fw-after)" 0)" -ge 1 ]; check "idle: after the thaw H's pass verifies again" $? "${LH:-?} verified after the thaw $(val "$LH" fw-after)"
+			fi
 		fi;;
 	rodev)
 		[ "$(val B rodev-root-umount-rc)" = 0 ] && [ "$(val B rodev-mount-rc)" = 0 ] && [ "$(val B rodev-mount-ro)" = 1 ] && [ "$(val B rodev-root-mounted)" = 0 ]; check "rodev: B's CL mounted read-only is its device's first mount, ROOT unmounted" $? "ROOT umount $(val B rodev-root-umount-rc), CL mount $(val B rodev-mount-rc) read-only $(val B rodev-mount-ro), ROOT mounted $(val B rodev-root-mounted)"
