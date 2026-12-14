@@ -34800,3 +34800,115 @@ Nothing from this change. The frozen arm cannot show the fix: on a
 frozen device 1.0.151's gate refuses the ioctl before `bulklk`, which is
 why the cycle was read only on its control, and why the new arm runs the
 ioctl with nothing frozen.
+
+## A lease holder's syncfs waits for its round, 2026-12-14
+
+Row 7's remainder in the lease note: since 1.0.149 a holder's `fsync`
+returns once a replica holds its commit, and `syncfs(2)` returned after
+the local commit alone. `syncfs` reaches `->sync_fs` with `wait` set, and
+so do an unmount's sync, a freeze's, `sync(2)`'s second call, suspend
+and `emergency_sync()`, and the module's own syncs: the syncer's work,
+the read-only remount that ends a holder's term, and `hammer2_sync()`
+under the ioctls. The design (`p8-notes/lease14/design-syncfs.md`)
+was reviewed in three rounds, each FIX-FIRST and every finding applied;
+round 2 found that the remount's own sync would wait on the round its
+remount ends and fail it, that a frozen filesystem's sync would wait, and
+that a waiting sync holds `s_umount` shared against an unmount for the
+bound. Round 3's fixes were left to the code review.
+
+`80d6bf6f` splits `hammer2_sync_fs()`: the body commits through
+`hammer2_fsync_commit()` when `wait` is set, as `fsync` does, and hands
+back the ticket that commit took; the caller waits on it in
+`hammer2_lease_ack_wait()`, with the same bound and errnos as `fsync`,
+only while `s_active` is nonzero and the superblock reads
+`SB_UNFROZEN`. An unmount syncs after `s_active` has reached 0
+(`fs/super.c:556`, `:702`), and a freeze syncs once `SB_FREEZE_PAGEFAULT`
+is set (`:2245`, `:2249`), so neither waits. The module's own three
+callers go through `hammer2_sync_filesystem()`, a `/* Linux */` copy of
+the kernel of record's `sync_filesystem()` whose `->sync_fs` calls run
+the body and never wait. `sync(2)`, suspend and `emergency_sync()` wait
+on a holder as `syncfs` does, their errno discarded, which the design
+accepted as an NFS client's commit is.
+
+Harness `86148ed9`: `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=syncfs`, L the
+holder, H the replica, `lease_ack_ms` 10000. L's `syncfs` beside four
+`fsync` writers must return 0 within the bound with its file named on H's
+device; with the link hung up it must answer `ETIMEDOUT` in 10 to 12 s;
+on a frozen `CL` it must return 0 in under 2 s; an unmount with a file to
+write must finish in under 5 s, and `CL` is mounted read-only again.
+Expected readings in `p8-notes/lease17/expected.md`, written before the
+trial, with four controls, each a module with one mutation
+(`ko.py`): the wait removed, the `s_active` test removed, the frozen
+test removed, and the remount's sync put back on `sync_filesystem()`.
+Trial 1 at `86148ed9` (`trial1.log`, debug) read them, with two
+amendments recorded beside them before the batch: the `nofrozen` control
+failed its check through the freeze itself, `freeze_super()`'s own sync
+waiting the bound and failing the freeze, and the `remount` control
+failed the hint count as well as the `ended` check, its own remount's
+waiting sync sending a third hint with the link hung up. Documents
+`3801d59f` (84 citations remapped from `8691fbeb`,
+`remap-8691fbeb.out`, one rewritten by hand and six harness citations
+moved with each line's text compared at base and tip; the origin row;
+the lease note's as-built paragraph and its section 9 sentence on
+`sync(2)`; the porting note; the testing row; the capabilities,
+security, user guide and status snapshot sentences) and `662d1eb3`
+(checkpatch 1,850 to 1,852, two `return (x);`).
+
+### Readings
+
+The batch `final.sh 662d1eb3` (`final.log`, 15:55Z to 18:20Z), both guests
+at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless named;
+control modules of `86148ed9` built by `ko.py` (sha256, first 16, in
+`ko17.out` and `ko17-kasan.out`), the tip's LOCKDEBUG module
+`ee461a2369f375d0` for `ioctl-remote`.
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `syncfs` | 37 of 37: beside the writers 138 ms, the file on H; `ETIMEDOUT` at 10,023 ms; frozen 6 ms; the unmount 26 ms | 37 of 37: 329 ms; 10,043 ms; 22 ms; 64 ms |
+| `syncfs`, `nowait` | exit 1 on the `ETIMEDOUT` check alone, 0 in 13 ms | the same, 0 in 34 ms |
+| `syncfs`, `noactive` | exit 1 on the unmount check alone, 10,349 ms | the same, 10,330 ms |
+| `syncfs`, `nofrozen` | exit 1 on the frozen check alone: the freeze answered 1 and the `syncfs` after it 1 in 10,241 ms | the same |
+| `copy` | 42 of 42 | 42 of 42 |
+| `copy`, `remount` | exit 1 on the `ended` check (remount refused, the `fsync` `ETIMEDOUT`) and the hint count, 3 unsent | the same two |
+| `snapioc`, `frozen`, `frozen-replica` | 39, 43, 43 | 39, 43, 43 |
+| `idle` | 38 | 38 |
+| `join`, `restart` | 39 of 39 each | |
+| `joinpre`, `replica` | 36 of 36 each | |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 37 of 37 each | `mount` 37 of 37 |
+| `gap`, `nolink` | 35 of 35 each | |
+| `cluster-dmsg.sh` plain, TLS, holds, lease | 88, 83, 19, 25 | lease 25 |
+| `cluster-wire.sh` plain, TLS (no lease) | 45, 41 | |
+| `cluster-sync.sh` | 65 | |
+| `ioctl-remote.sh` | 109 of 109 | |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+
+Every run read as the batch's header has it, the two controls with
+their amendments from trial 1. No core file; no kernel report and
+"unable to fsync inode" 0 in all 80 logs the batch kept
+(`klogscan-final-662d1eb3.out`). `frozen` on debug took 257 s against
+1.0.152's 170 s with no wait in its steps: guest B's first log line came
+95 s after its boot against 24 s (`fixtures/wire-run-20261214-081637-b.klog`).
+
+### Review and instruments
+
+Code review round 1 (role:reviewer, over `8691fbeb..86148ed9`, brief
+`review-code-round1-brief.md`) returned SIGN-OFF with no blocking finding
+after one resume; its claims were read at their lines by the author
+(`review-code-round1-dispositions.md`): the unmount and freeze lines
+above, and the wait arm's lock order under `s_umount` (`fsync_lock` then
+the PFS sync's flush transaction, with `hammer2_vop_fsync()` ending its
+own transaction before the commit). It said itself that its one clangd
+reference query was not repeated to a stable count and that it read the
+controls by their mutations; the trial and the batch ran them. One
+round: nothing in `src/` came from it. W=1 0 on the four trees with and
+without `HAMMER2_INVARIANTS`, analyzer 16 and smatch 59 with 0 differing
+from 1.0.152's sets, compile database 24
+(`host-instruments-662d1eb3.log`). `src/` has not moved since `80d6bf6f`.
+
+### Left open
+
+`hammer2_sync_filesystem()` copies a kernel function and must follow it
+when the kernel of record moves; no gate compares the two. The bound's
+default (`lease_ack_ms`, 30 s) is still not read against section 1's
+worst row at a user's tree size, which now also bounds a `sync(2)` and a
+suspend on a holder whose replica is gone.
