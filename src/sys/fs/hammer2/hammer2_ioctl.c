@@ -1184,6 +1184,17 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	if (hammer2_dev_is_conn(hmp))	/* XXX Linux */
 		return (EOPNOTSUPP);
 
+	/*
+	 * XXX Linux: the ioctl's sync runs ahead of bulklk.  hammer2_sync()
+	 * takes s_umount, a remount holds s_umount while it takes
+	 * hammer2_mntlk, and the server's snapshot for a peer holds
+	 * hammer2_mntlk while it takes bulklk, so the sync under bulklk
+	 * closed a cycle.  bulklk holds off no frontend writer, so a write
+	 * landing after the sync is the snapshot's or not as it was before.
+	 */
+	if ((flags & (HAMMER2_PFSFLAGS_NOSYNC | HAMMER2_PFSSNAP_PMPSYNC)) == 0)
+		hammer2_sync(pmp->mp, MNT_WAIT);
+
 	hammer2_lk_ex(&hmp->bulklk);
 
 	/*
@@ -1204,8 +1215,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 #if defined(HAMMER2_LOCKDEBUG)
 			WRITE_ONCE(pmp->nofront_exempt, NULL);
 #endif
-		} else
-			hammer2_sync(pmp->mp, MNT_WAIT);
+		}	/* XXX Linux: else hammer2_sync(), above bulklk */
 #if defined(HAMMER2_LOCKDEBUG)
 		/*
 		 * Linux: item 10's queue and count legs, each alone: the
