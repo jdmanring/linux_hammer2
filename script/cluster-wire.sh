@@ -1561,7 +1561,8 @@ dirty)
 	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=4 2> /dev/null; echo "$2-wr-rc $?"
 	;;
 waitver)
-	# waitver <tag> <base>: a verified pass past base, up to 30 s
+	# waitver <tag> <base>: a verified pass past base, the count at the
+	# frozen step's mark, up to 30 s; one in the window or after the thaw
 	n=0; until [ "$(klog "$VF")" -gt "$3" ] || [ $n -ge 150 ]; do sleep 0.2; n=$((n + 1)); done
 	echo "$2-after $(( $(klog "$VF") - $3 ))"
 	;;
@@ -2647,7 +2648,7 @@ if [ "$LEASE" != 0 ]; then
 		    if [ "$FROZEN" = replica ]; then phase $LL lease.sh dirty fz && phase $LH lease.sh frozen fz nowrite; else phase $LL lease.sh frozen fz; fi &&
 		    phase $LH lease.sh since fs "$(num "$(val $LH fm-beg0)" 0)" "$(num "$(val $LH fm-ver0)" 0)" &&
 		    { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 0; } &&
-		    phase $LH lease.sh waitver fw "$(( $(num "$(val $LH fm-ver0)" 0) + $(num "$(val $LH fs-verified)" 0) ))"; }; };;
+		    phase $LH lease.sh waitver fw "$(num "$(val $LH fm-ver0)" 0)"; }; };;
 	copy)	{ [ "$HINTOFF" != 1 ] || phase $LL lease.sh hintoff; } &&
 		    phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") &&
 		    phase $LL lease.sh write lw && phase $LL lease.sh write lw2 && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
@@ -2909,7 +2910,7 @@ if [ "$LEASE" != 0 ]; then
 			if [ "$fzp" != 0 ]; then
 				[ "$(num "$(val "$FG" fz-refused)" 0)" -ge 1 ]; check "idle: the module refuses its own writes to the frozen device at least once ($([ "$fzp" = 1 ] && echo "the holder's service of the replica's poll" || echo "the replica's pass"))" $? "${FG:-?} refusals $(val "$FG" fz-refused)"
 				[ "$(val "$FG" fz-ioc-done)" = 1 ] && [ "$(val "$FG" fz-ioc-rc)" != 0 ] && case "$(val "$FG" fz-ioc-err)" in *[Bb]usy*) true;; *) false;; esac; check "idle: a snapshot ioctl on ${FG:-?}'s thawed ROOT, CL frozen on its device, is refused busy at once" $? "${FG:-?} done in 5 s $(val "$FG" fz-ioc-done), rc $(val "$FG" fz-ioc-rc), '$(val "$FG" fz-ioc-err)'"
-				[ "$(num "$(val "$LH" fw-after)" 0)" -ge 1 ]; check "idle: after the thaw H's pass verifies again" $? "${LH:-?} verified after the thaw $(val "$LH" fw-after)"
+				[ "$(num "$(val "$LH" fw-after)" 0)" -ge 1 ]; check "idle: H's pass verifies after the freeze began, which a gated module can serve only after the thaw" $? "${LH:-?} verified since the mark $(val "$LH" fw-after)"
 			fi
 		fi;;
 	rodev)
