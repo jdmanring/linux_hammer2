@@ -143,7 +143,9 @@ has been read back by DragonFly and the other way round
   down or unreachable, its write on the holder's device alone. Since
   1.0.150 the holder's `fsync` wakes the replica's pass rather than
   waiting for its 5 s poll (76 and 137 ms on the debug build, against
-  1.7 to 4.9 s before). `syncfs` does not wait yet.
+  1.7 to 4.9 s before). Since 1.0.153 `syncfs` on the holder waits
+  for the same round, and so does `sync(2)`'s second call; an unmount
+  and a freeze do not, nor do the module's own syncs.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.

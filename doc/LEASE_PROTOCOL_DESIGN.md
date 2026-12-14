@@ -1274,6 +1274,28 @@ carried receive path and its admission unchanged. On the `copy` cell the
 holder's two `fsync`s returned in 137 and 76 ms on the debug build,
 against 1,713 and 4,930 ms with the debug build's `lease_hint_off` set.
 
+As built, `syncfs` (1.0.153): `hammer2_sync_fs()` with `wait` set commits
+through `hammer2_fsync_commit()`, as `fsync` does, keeps the ticket that
+commit took and waits on it in `hammer2_lease_ack_wait()` with the same
+bound and errnos, but only while the superblock is active and not
+frozen. Both exceptions are the kernel's own callers of `->sync_fs`
+under conditions where a wait would be wrong: an unmount's sync runs
+after `s_active` has reached 0 (`fs/super.c:556`, `:702`), so an
+unmount with the replica gone does not wait out the bound, and a
+freeze sets `SB_FREEZE_PAGEFAULT` before its sync (`:2245`, `:2249`),
+so a freeze, and a `syncfs` on a frozen filesystem, return at once.
+Without the frozen test the freeze itself waited the bound and failed.
+The port's own callers, the syncer's work, the read-only remount and
+`hammer2_sync()` under the ioctls, go through `hammer2_sync_filesystem()`,
+a copy of the kernel of record's `sync_filesystem()` whose `->sync_fs`
+calls never wait: the remount ends the term, and a sync that waited
+there would wait on the round its own remount ends, and fail it.
+`sync(2)`, suspend and `emergency_sync()` reach `->sync_fs` with `wait`
+and wait on a holder as `syncfs` does, their errno discarded; this is
+accepted, as an NFS client's commit is. Its control is the link hung up,
+as `fsync`'s: the `syncfs` cell's second `syncfs` answers `ETIMEDOUT` at
+the bound.
+
 ### The wire, two shapes
 
 Both add one answer command past `SNAPDEL`, `VERIFIED`: the snapshot's
@@ -1919,8 +1941,9 @@ the non-lease shapes, two local masters with no row among them
   `fsync` does: the state is the PFS's, so it is a test of its own
   beside the device test the function has today
   (`hammer2_pfs_in_error()`, `hammer2_vfsops.c:4103-4104`), which the
-  shutdown state does not set. `sync(2)` discards both calls' values
-  and is unaffected.
+  shutdown state does not set. `sync(2)` discards both calls' values;
+  as built its second call waits on a holder's round as `syncfs` does
+  (section 6).
 - `sync_file_range(2)` starts and waits on writeback and calls no
   `->fsync`; it promises nothing about durability on any filesystem and
   is left alone.

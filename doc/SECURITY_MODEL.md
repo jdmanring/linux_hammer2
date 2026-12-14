@@ -119,8 +119,10 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   raises the holder's count of acknowledged `fsync`s, credited only in
   the term the holder holds and at the cut of a snapshot that link took,
   and releases the holder's `fsync`s waiting on that count; a peer that
-  never sends one holds each such `fsync` for `lease_ack_ms` (30 s by
-  default), after which it answers `ETIMEDOUT`. The fourth, HINT, sent by
+  never sends one holds each such `fsync`, and since 1.0.153 each
+  `syncfs` and `sync(2)`, for `lease_ack_ms` (30 s by default), after
+  which `fsync` and `syncfs` answer `ETIMEDOUT` (`sync(2)` reports no
+  error). The fourth, HINT, sent by
   the holder after each such `fsync`'s commit, writes nothing and asks the
   receiver's synchronization thread for one more pass, which the thread
   runs one at a time whatever the number of hints. They are served

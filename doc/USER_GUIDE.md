@@ -103,7 +103,8 @@ With two masters under the lease, an `fsync` on the term's holder
 returns once the other master's pass holds the write, and answers
 `ETIMEDOUT` after `lease_ack_ms` (30 s by default) while that master is
 down or unreachable; the write is on the holder's device and is copied
-at the next pass after the link returns. Each such `fsync` wakes the
+at the next pass after the link returns. `syncfs` and `sync(2)` wait the
+same way since 1.0.153; an unmount and a freeze do not. Each such `fsync` wakes the
 other master's pass, so on a healthy link it costs one pass of the
 changed files and one round trip.
 

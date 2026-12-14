@@ -552,6 +552,20 @@ when one holder failed and others froze (`fs_bdev_freeze()`): the
 guarantee is for every holder whose freeze succeeded. A mount of another
 PFS on a frozen device, and the election it runs, are not gated.
 
+On a lease holder `->sync_fs` with `wait` set waits for a replica's
+acknowledgment as `fsync` does, and the kernel calls it from places
+where that wait would be wrong. It waits only while `s_active` is
+nonzero and the superblock reads unfrozen, since an unmount syncs after
+`s_active` reaches 0 and a freeze syncs once `SB_FREEZE_PAGEFAULT` is
+set (`fs/super.c`). The module's own syncs, the syncer's work, the
+read-only remount and `hammer2_sync()`, call
+`hammer2_sync_filesystem()`, a copy of the kernel of record's
+`sync_filesystem()` that calls `->sync_fs` through a body that never
+waits: the remount ends the holder's term, and a sync that waited there
+would wait on a round its own remount ends. The copy is `/* Linux */`,
+has no upstream counterpart, and must follow `sync_filesystem()` when
+the kernel of record moves.
+
 What each descriptor hears is measured against ext4 on one dm target
 (`fsync-errseq.sh`; the record, "fsync answered EPERM, hid the error
 from syncfs, and a failed write left a volume that did not mount"). Where
