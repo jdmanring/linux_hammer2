@@ -34707,3 +34707,96 @@ own increment, next.
 Left open: no `cluster-sync.sh` arm freezes a slave; the replica arm here
 drives the thread's refusal on a lease replica, and the gate sits ahead
 of every pass the thread runs.
+
+## The snapshot ioctl syncs before it takes the device's bulk lock, 2026-12-14
+
+1.0.151's control holder read a lockdep cycle through the snapshot ioctl
+(`fixtures/wire-run-20261213-182227-a.klog`, `p8-notes/lease15/snapshot-ioctl-cycle.md`).
+`hammer2_pfs_snapshot()` took the device's `bulklk` and then, from the
+ioctl, `hammer2_sync()`, which takes the superblock's `s_umount`; a
+remount holds `s_umount` while `hammer2_reconfigure()` takes
+`hammer2_mntlk`; the dmsg server's snapshot for a peer holds
+`hammer2_mntlk` while it takes `bulklk`. Three tasks meeting there
+deadlock. Upstream syncs under `bulklk` too, but its sync takes no lock a
+remount holds, so the inversion is the port's.
+
+`9521dd49` moves the ioctl's `hammer2_sync()` above `hammer2_lk_ex(&hmp->bulklk)`,
+under the same test (neither `NOSYNC` nor `PMPSYNC`), and marks both the
+new call and the old else-arm `XXX`. `bulklk` holds off no frontend writer,
+so a write landing between the sync and the flush transaction is in the
+snapshot or not as it already was between the sync and
+`hammer2_trans_init()`; two snapshot ioctls now sync side by side, as two
+`sync(2)` calls do. Not `hammer2_vfs_sync_pmp()` under the lock: that
+skips the page cache writeback `sync_filesystem()` does first, and a file
+written and not yet written back would be missing from the snapshot. The
+class, every `hammer2_sync()` and `sync_filesystem()` caller at the tip:
+growfs (`hammer2_ioctl.c:2049`) holds none of the three locks, the sync
+work (`hammer2_vfsops.c:3204`) takes `s_umount` by a try and never waits,
+the read-only remount (`:3594`) is already under `s_umount` and holds no
+port lock, and `hammer2_sync()` itself (`:4564`); the snapshot's was the
+one site.
+
+Harness `d808a2fd`: `H2_LEASE_SNAPIOC=1` adds a guest step `iocsnap` to
+the idle cell after the clean `fsync`, a snapshot ioctl on the holder L's
+`ROOT` after L has remounted its `CL` read-write and served the replica's
+polls, so the three edges form in one boot; the check reads the ioctl's
+status 0 and the snapshot listed. Documents `7f5d7dff` (17 citations
+remapped from `2aa29a26`, `remap-2aa29a26.out`, one more and seven
+harness citations by hand with each line's text compared at base and tip;
+the origin row, the `XXX` count 81 to 83 for `hammer2_ioctl.c` and 911 to
+913 in all; the porting note's paragraph) and `8691fbeb` (the testing
+row). Expected readings in `p8-notes/lease16/expected.md`, written before
+the trial. Trial 1 at `d808a2fd` (`trial1.log`) read them: the control
+exit 1 on the holder's kernel report alone, the cycle naming
+`h2dev_bulk`, `s_umount_key#43` and `h2_mnt`
+(`fixtures/wire-run-20261214-011001-b.klog`) with the ioctl itself rc 0
+and listed; the fix 39 of 39 twice; the frozen arm 43 of 43.
+
+### Readings
+
+The batch `final.sh 8691fbeb` (`final.log`, 09:25Z to 11:24Z), both guests
+at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless named;
+control modules of `2aa29a26` (1.0.151) `a08ebc67b535ba9c` debug and
+`e5656c142fc0db56` KASAN, `9521dd49`'s LOCKDEBUG module `c114dc1e5698e661`
+for `ioctl-remote` (sha256, first 16).
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `snapioc-ctl`, 1.0.151 module | exit 1 on the holder's kernel report alone, the cycle through `h2dev_bulk`, `s_umount` and `h2_mnt`; the ioctl rc 0, listed | exit 1 on the holder's kernel report alone, the same cycle; the ioctl rc 0, listed |
+| `snapioc` | 39 of 39, the ioctl rc 0, listed, no lockdep line | 39 of 39 |
+| `frozen`, `frozen-replica` | 43, 43 | 43, 43 |
+| `copy`, `idle` | 42, 38 | 42, 38 |
+| `join`, `restart` | 39 of 39 each | |
+| `joinpre`, `replica` | 36 of 36 each | |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 37 of 37 each | `mount` 37 of 37 |
+| `gap`, `nolink` | 35 of 35 each | |
+| `cluster-dmsg.sh` plain, TLS, holds, lease | 88, 83, 19, 25 | lease 25 |
+| `cluster-wire.sh` plain, TLS (no lease) | 45, 41 | |
+| `cluster-sync.sh` | 65 | |
+| `ioctl-remote.sh` | 109 of 109 | |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+
+Every run read as the batch's header has it. No core file; "unable to
+fsync inode" 0 in every kept log; of the 64 logs the batch kept, a
+kernel report in the two control holders alone, each the cycle
+(`klogscan-final-8691fbeb.out`), and none on a holder running the fix.
+
+### Review and instruments
+
+Code review round 1 (role:reviewer, brief `review-code-round1-brief.md`,
+over `2aa29a26..8691fbeb`) returned SIGN-OFF with no finding; its claims
+were read at their lines by the author (`review-code-round1-dispositions.md`):
+`bulklk` serializes snapshots only, the ioctl enters the snapshot with no
+port lock, and the sync under the ioctl's write reference keeps the order
+1.0.151 had. It did not weigh the cost of a sync no longer serialized by
+`bulklk`, stated above. One round: nothing in `src/` came from it.
+W=1 0 on the four trees with and without `HAMMER2_INVARIANTS`, analyzer 16
+and smatch 59 with 0 differing from 1.0.151's sets, compile database 24
+(`host-instruments-9521dd49.log`). `src/` has not moved since `9521dd49`.
+
+### Left open
+
+Nothing from this change. The frozen arm cannot show the fix: on a
+frozen device 1.0.151's gate refuses the ioctl before `bulklk`, which is
+why the cycle was read only on its control, and why the new arm runs the
+ioctl with nothing frozen.
