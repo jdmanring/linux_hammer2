@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:4093`), the same form checkpatch reads at
+(`hammer2_remote.c:4121`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -372,7 +372,7 @@ new.
 depth argument, `hammer2_xops.c:1661`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:1880`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:1933`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -648,6 +648,14 @@ the site runs: the `H2_LEASE_VSKEW` control drives it.
 prototype draws two unnamed arguments and `hammer2_fsync_commit()`'s
 new ticket argument one, and two of the wait's returns are
 `return (x);`, the tree's BSD style in code this port wrote.
+
+1,844 to 1,850 with the device gate for a frozen PFS: the prototypes of
+`hammer2_pfs_wbegin()` and `hammer2_pfs_wend()` draw three unnamed
+arguments, `hammer2_ioctl_wbegin()`'s continuation line one, the gate's
+returns one `return (x);` and two `return (EBUSY);`, the
+recorded errno convention, each driven by the frozen cell (the ioctl
+refused busy). The sync thread's pass, put in braces under the gate,
+takes one hit out of `braces {} are not necessary`. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

@@ -2690,7 +2690,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:2898`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:2910`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -2747,7 +2747,10 @@ after the command, then the closing frame, whose new `lease` field
 carries the answer. The answer is a wire code and not an errno, since
 errno values differ by architecture: `DMSG_HM2_LEASE_OK` 0, `STALE` 1,
 `RANGE` 2, `NOROW` 3, `RDONLY` 4 and `EIO` 5, for the grant's 0,
-`EALREADY`, `ERANGE`, `ENOENT`, `EROFS` and `EIO`. A refused request is
+`EALREADY`, `ERANGE`, `ENOENT`, `EROFS` and `EIO`. `BUSY` 6 answers any
+lease command on a member a mount of whose device is frozen, with the
+record fed and nothing granted, promised or credited; the election reads
+it as no answer, as it reads a member it cannot reach. A refused request is
 closed with `DMSG_ERR_NOSUPP` and a line naming the reason, as every
 unserved command is.
 

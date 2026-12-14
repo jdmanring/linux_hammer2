@@ -527,6 +527,31 @@ directory operation tables carry for nothing else, samples it into the file's `p
 `fsync` checks and advances that sample under `f_lock`, the lock
 `file_check_and_advance_wb_err()` takes for the mapping's cursor.
 
+A freeze holds out the writers the VFS knows. The port has others that
+write a device with no `sb_start_write()`: the cluster server's snapshot,
+delete and lease commands, the sync thread's pass and the writing
+ioctls. A device's mounts are several superblocks, any one of which a
+freeze (`fsfreeze(8)`, or a device freeze reaching every registered
+superblock) may hold while the others stay thawed. Each such writer
+counts itself in on every local device of its PFS, then reads the frozen
+state of every mounted PFS with an element there, under `hammer2_mntlk`,
+and refuses if one reads frozen (`hammer2_pfs_wbegin()`);
+`hammer2_freeze_fs()` waits until none is counted on its own devices.
+The count comes before the read, so a freeze either sees the writer or
+is seen by it. Writers refuse and never sleep on the gate: the server
+answers `EAGAIN` for a snapshot or delete and `BUSY` for a lease command,
+the thread tries its pass again a twentieth of a second later, the ioctl
+returns `EBUSY`. An ioctl on a read-write mount also takes
+`sb_start_write_trylock()` on its own superblock, since its snapshot,
+growfs and bulkfree paths take that superblock's `s_umount`
+(`hammer2_sync()`), which the freezer holds while `->freeze_fs` waits.
+A superblock mounted read-only is frozen with no call into the module
+(`freeze_super()` in `fs/super.c`), so a writer counted in just before
+such a freeze is not waited for, and a device freeze reports success
+when one holder failed and others froze (`fs_bdev_freeze()`): the
+guarantee is for every holder whose freeze succeeded. A mount of another
+PFS on a frozen device, and the election it runs, are not gated.
+
 What each descriptor hears is measured against ext4 on one dm target
 (`fsync-errseq.sh`; the record, "fsync answered EPERM, hid the error
 from syncfs, and a failed write left a volume that did not mount"). Where
