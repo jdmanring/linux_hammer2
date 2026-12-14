@@ -52,7 +52,8 @@ thread (1.0.144), a replica's pass copying the holder's writes
 (1.0.145), a replica running no live pass (1.0.146), a replica
 committing its own device at its verdict (1.0.147), the holder's
 `fsync` returning once a replica holds its commit (1.0.149) and
-waking the replica's pass (1.0.150), and the
+waking the replica's pass (1.0.150), with `syncfs` waiting the same
+way (1.0.153), and the
 link between hosts can run over kTLS with a pre-shared key, read on one guest
 (1.0.75) and between two (1.0.78), each key held to the cluster ids it
 is bound to, and the synchronization pass read over that link since 1.0.80.
@@ -241,7 +242,7 @@ kernel and under four writers at once. 0.9.20 closed the closure
 verification: the fixed
 build copied 1978 store paths and 205871 files with four writers, kept
 lockdep enabled from the first mount through garbage collection and
-unload, and passed Linux and DragonFly checks. The driver is at 1.0.152
+unload, and passed Linux and DragonFly checks. The driver is at 1.0.153
 in `CHANGELOG.md`. The shipped module mounts
 DragonFly-written media read-write: every write operation is carried
 and read back by DragonFly, the crash matrix recovered every cell on
