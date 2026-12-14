@@ -3448,7 +3448,7 @@ hammer2_pfs_wbegin(hammer2_pfs_t *pmp, hammer2_dev_t **wg)
 		if (wg[i])
 			atomic_inc(&wg[i]->wr_inflight);
 	}
-	smp_mb__after_atomic();
+	smp_mb__after_atomic();	/* the counts before the frozen reads */
 	TAILQ_FOREACH(p, &hammer2_pfslist, mntentry) {
 		sb = p->mp;
 		if (sb == NULL ||
