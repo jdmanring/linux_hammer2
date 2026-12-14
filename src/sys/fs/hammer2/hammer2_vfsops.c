@@ -54,6 +54,7 @@ static int hammer2_fixup_pfses(hammer2_dev_t *);
 static void hammer2_update_pmps(hammer2_dev_t *);
 static void hammer2_mount_helper(struct super_block *, hammer2_pfs_t *);
 static int hammer2_sync_fs(struct super_block *, int);	/* Linux */
+static int hammer2_sync_filesystem(struct super_block *);	/* Linux */
 static void hammer2_sync_work(struct work_struct *);	/* Linux */
 #define HAMMER2_SYNC_INTERVAL	(30 * HZ)	/* Linux: DragonFly's syncer period */
 static void hammer2_unmount_helper(struct super_block *, hammer2_pfs_t *,
@@ -3201,7 +3202,7 @@ hammer2_sync_work(struct work_struct *work)
 	struct super_block *sb = pmp->mp;
 
 	if (sb && !pmp->rdonly && down_read_trylock(&sb->s_umount)) {
-		sync_filesystem(sb);
+		hammer2_sync_filesystem(sb);
 		up_read(&sb->s_umount);
 	}
 	if (pmp->mp)
@@ -3591,7 +3592,7 @@ hammer2_reconfigure(struct fs_context *fc)
 		 * does not queue it.  SB_RDONLY is applied after this
 		 * returns, so the sync is not skipped as a read-only one.
 		 */
-		error = sync_filesystem(sb);	/* Linux */
+		error = hammer2_sync_filesystem(sb);	/* Linux */
 		if (error)
 			return (error);
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
@@ -4507,12 +4508,18 @@ hammer2_vfs_sync_devs(hammer2_pfs_t *pmp)
 }
 
 /*
- * Linux: ->sync_fs.  The VFS calls this after writing back every inode,
- * so the syncq walk above is what remains: the chains, the PFS root and
- * the volume header, in that order, and then the devices beneath them.
+ * Linux: the body ->sync_fs ran before it waited on a lease.  The VFS
+ * calls ->sync_fs after writing back every inode, so the syncq walk above
+ * is what remains: the chains, the PFS root and the volume header, in that
+ * order, and then the devices beneath them.  With wait it is the commit
+ * fsync(2) shares (hammer2_fsync_commit()), whose ticket, taken here after
+ * sync_inodes_sb() wrote every inode back, it returns through *ticketp
+ * when that is not NULL.  It takes no hammer2_mntlk: ->sync_fs runs under
+ * s_umount, a remount holds s_umount while it takes hammer2_mntlk, and a
+ * wait after a body that took it would close that cycle for the bound.
  */
 static int
-hammer2_sync_fs(struct super_block *sb, int wait)
+hammer2_sync_fs_body(struct super_block *sb, int wait, uint64_t *ticketp)
 {
 	hammer2_dev_t *hmp;
 	int i, error = 0;
@@ -4528,10 +4535,14 @@ hammer2_sync_fs(struct super_block *sb, int wait)
 #endif
 	/* A device in error writes nothing more, and says so here. */
 	if (!hammer2_pfs_in_error(MPTOPMP(sb))) {
-		error = hammer2_vfs_sync_pmp(MPTOPMP(sb),
-		    wait ? MNT_WAIT : MNT_NOWAIT);
-		if (error == 0)
-			error = -hammer2_vfs_sync_devs(MPTOPMP(sb));
+		if (wait) {
+			error = hammer2_fsync_commit(MPTOPMP(sb), ticketp);
+		} else {
+			error = hammer2_vfs_sync_pmp(MPTOPMP(sb), MNT_NOWAIT);
+			if (error == 0)
+				error = -hammer2_vfs_sync_devs(MPTOPMP(sb));
+			error = hammer2_vfs_errno(error);
+		}
 	}
 	if (hammer2_pfs_in_error(MPTOPMP(sb))) {
 		/* Each device in error; hammer2_io_discard() asks which. */
@@ -4544,7 +4555,61 @@ hammer2_sync_fs(struct super_block *sb, int wait)
 		sb->s_flags |= SB_RDONLY;
 		return (-EIO);
 	}
-	return (hammer2_vfs_errno(error));
+	return (error);
+}
+
+/*
+ * Linux: ->sync_fs.  A lease holder's syncfs(2) and sync(2) wait, after
+ * the commit, until a replica holds it, as its fsync(2) does
+ * (doc/LEASE_PROTOCOL_DESIGN.md, section 6), with the same bound and
+ * errnos.  Two callers with wait set do not: the unmount, whose
+ * superblock has no active reference left and which discards the error,
+ * and the freeze, which asks for a still local image and whose
+ * acknowledgment would need the replica's snapshot to write this volume.
+ * They are told apart by the state the VFS sets, not by the caller.  A
+ * waiting caller holds s_umount shared, so an unmount, freeze or remount
+ * queued behind it waits up to the bound.
+ */
+static int
+hammer2_sync_fs(struct super_block *sb, int wait)
+{
+	uint64_t ticket = 0;
+	int error;
+
+	error = hammer2_sync_fs_body(sb, wait, &ticket);
+	if (error == 0 && wait && ticket && atomic_read(&sb->s_active) &&
+	    READ_ONCE(sb->s_writers.frozen) == SB_UNFROZEN)
+		error = hammer2_lease_ack_wait(MPTOPMP(sb), ticket);
+	return (error);
+}
+
+/*
+ * Linux: sync_filesystem() (fs/sync.c) for the port's own callers, step
+ * for step, calling the body above where it calls ->sync_fs: the syncer,
+ * hammer2_sync() and the read-write to read-only remount must not wait on
+ * a peer, and through ->sync_fs they would.  It never calls
+ * sync_filesystem() or ->sync_fs, which would bring the wait back.
+ */
+static int
+hammer2_sync_filesystem(struct super_block *sb)
+{
+	int error;
+
+	WARN_ON(!rwsem_is_locked(&sb->s_umount));
+	if (sb_rdonly(sb))
+		return (0);
+	writeback_inodes_sb(sb, WB_REASON_SYNC);
+	error = hammer2_sync_fs_body(sb, 0, NULL);
+	if (error)
+		return (error);
+	error = sync_blockdev_nowait(sb->s_bdev);
+	if (error)
+		return (error);
+	sync_inodes_sb(sb);
+	error = hammer2_sync_fs_body(sb, 1, NULL);
+	if (error)
+		return (error);
+	return (sync_blockdev(sb->s_bdev));
 }
 
 /*
@@ -4561,7 +4626,7 @@ hammer2_sync(struct super_block *sb, int waitfor __maybe_unused)
 	int error;
 
 	down_read(&sb->s_umount);
-	error = sync_filesystem(sb);
+	error = hammer2_sync_filesystem(sb);
 	up_read(&sb->s_umount);
 
 	return (-error);
