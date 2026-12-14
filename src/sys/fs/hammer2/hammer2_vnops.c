@@ -983,7 +983,7 @@ const struct inode_operations hammer2_dir_iops = {
  * Linux: the ten commands that write, each of which refuses a read-only
  * mount, refuse a frozen one with EBUSY rather than sleep.  A read-write
  * mount's own freeze is waited on through sb_start_write(), as a writer
- * the VFS knows, since the snapshot, growfs and bulkfree paths take its
+ * the VFS knows, since the snapshot and growfs paths take its
  * s_umount (hammer2_sync()); a freeze of any other PFS on its devices
  * through the device gate (hammer2_pfs_wbegin()), taken under
  * hammer2_mntlk before any other port lock.  0 for any other command.

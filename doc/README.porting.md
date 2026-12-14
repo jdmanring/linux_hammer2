@@ -542,8 +542,8 @@ is seen by it. Writers refuse and never sleep on the gate: the server
 answers `EAGAIN` for a snapshot or delete and `BUSY` for a lease command,
 the thread tries its pass again a twentieth of a second later, the ioctl
 returns `EBUSY`. An ioctl on a read-write mount also takes
-`sb_start_write_trylock()` on its own superblock, since its snapshot,
-growfs and bulkfree paths take that superblock's `s_umount`
+`sb_start_write_trylock()` on its own superblock, since its snapshot
+and growfs paths take that superblock's `s_umount`
 (`hammer2_sync()`), which the freezer holds while `->freeze_fs` waits.
 A superblock mounted read-only is frozen with no call into the module
 (`freeze_super()` in `fs/super.c`), so a writer counted in just before
