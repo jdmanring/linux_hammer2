@@ -657,6 +657,12 @@ recorded errno convention, each driven by the frozen cell (the ioctl
 refused busy). The sync thread's pass, put in braces under the gate,
 takes one hit out of `braces {} are not necessary`. No category is new.
 
+1,850 to 1,852 with the holder's `syncfs` wait: `hammer2_sync_fs()`
+splits into a body and a caller that waits, and
+`hammer2_sync_filesystem()` copies `sync_filesystem()` for the module's
+own syncs; their returns add two `return (x);`, the tree's BSD style in
+code this port wrote. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
