@@ -1981,7 +1981,9 @@ hammer2_primary_sync_thread(void *arg)
 {
 	hammer2_thread_t *thr = arg;
 	hammer2_deferred_list_t list;
+	hammer2_dev_t *wg[HAMMER2_MAXCLUSTER];	/* Linux */
 	int error;
+	int busy = 0;	/* Linux */
 	uint32_t flags;
 	uint32_t nflags;
 
@@ -2101,10 +2103,34 @@ hammer2_primary_sync_thread(void *arg)
 			pr_info_ratelimited("hammer2: sync pass skipped on clindex %d: lease holder\n",
 			    thr->clindex);
 			error = 0;
-		} else if (hammer2_sync_snapshot)
-			error = hammer2_sync_pass_snap(thr, &list);
-		else
-			error = hammer2_sync_pass_live(thr, &list);
+		} else if (!hammer2_lk_tryex(&hammer2_mntlk)) {
+			/*
+			 * Linux: the device gate's walk below needs the lock,
+			 * which a thread an unmount waits on must not sleep on;
+			 * the pass is tried again shortly, not at the poll.
+			 */
+			busy = 1;
+			error = 0;
+		} else {
+			/*
+			 * Linux: the pass writes its target and a local
+			 * source, which a freeze of any PFS mounted on either
+			 * refuses (hammer2_pfs_wbegin()).
+			 */
+			error = hammer2_pfs_wbegin(thr->pmp, wg);
+			hammer2_lk_unlock(&hammer2_mntlk);
+			if (error) {
+				pr_info_ratelimited("hammer2: sync pass refused on clindex %d: a device of the PFS is frozen\n",
+				    thr->clindex);
+				error = 0;
+			} else {
+				if (hammer2_sync_snapshot)
+					error = hammer2_sync_pass_snap(thr, &list);
+				else
+					error = hammer2_sync_pass_live(thr, &list);
+				hammer2_pfs_wend(wg);
+			}
+		}
 
 		if (error && error != HAMMER2_ERROR_EINPROGRESS)
 			kprintf("hammer2_sync_slaves: error %d\n", error);
@@ -2115,8 +2141,10 @@ hammer2_primary_sync_thread(void *arg)
 		nflags = flags | HAMMER2_THREAD_WAITING;
 		/* XXX Linux: tsleep_interlock(), see hammer2_os.h */
 		if (atomic_cmpset_int(&thr->flags, flags, nflags)) {
-			tsleep_word(&thr->flags, nflags, 0, "h2idle", hz * 5);
+			tsleep_word(&thr->flags, nflags, 0, "h2idle",
+			    busy ? hz / 20 + 1 : hz * 5);	/* Linux: busy */
 		}
+		busy = 0;
 	}
 	thr->td = NULL;
 	hammer2_thr_signal(thr, HAMMER2_THREAD_STOPPED);
