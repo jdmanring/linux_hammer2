@@ -61,7 +61,8 @@ has been read back by DragonFly and the other way round
   enabled `copyinfo` row for its cluster id, and an unmounted one only as
   a snapshot the same link took; a peer's snapshot is named by the
   server, one per source per link, and a stale one is deleted only if it
-  is itself a snapshot. The three lease commands write a term into the
+  is itself a snapshot. Neither command, nor any lease command, writes a
+  device any mount of which is frozen. The three lease commands write a term into the
   cluster's rows, served only over a link that bound the cluster by its
   key to a MASTER span with an enabled MASTER row. A TLS key is bound to
   cluster ids at the intake,
