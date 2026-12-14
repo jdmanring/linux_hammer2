@@ -1723,7 +1723,13 @@ thread sleeping in that read would hang the unmount. The thread's
 snapshot flushes through `hammer2_vfs_sync_pmp()`, the PFS flush, under
 a flag of the helper, which also lets a pass run on a cluster whose
 devices are mounted and whose cluster is not; the helper's refusal of an
-unmounted PFS stays for the ioctl.
+unmounted PFS stays for the ioctl. The ioctl's sync runs ahead of the
+device's `bulklk`, where upstream syncs under it: a remount holds
+`s_umount` while it takes `hammer2_mntlk`, and the server's snapshot for
+a peer holds `hammer2_mntlk` while it takes `bulklk`, so the sync under
+`bulklk` closed a cycle lockdep reported on a lease holder. `bulklk`
+holds off no frontend writer, so a write landing between the sync and
+the flush transaction is in the snapshot or not as it was before.
 
 **The idle test.** A pass is skipped while the master's flushed root
 blockset and the fourteen root fields the PFSROOT arm copies equal the
