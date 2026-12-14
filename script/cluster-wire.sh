@@ -355,7 +355,7 @@
 # after H's snapshot pass is on, H's pass verifies it, and with L quiet and
 # the link up H's thread polls idle; the cell reads what each idle poll
 # compares (the replica's root tid against the holder's) and whether it runs the idle stamp, which I2 refuses on a replica, then an fsync of the unchanged file on L, which returns at once (the idle compare); H2_LEASE_LIVE=1, its
-# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past; H2_LEASE_ACKIDLE=1, idle's, skips the idle compare; H2_LEASE_HINTOFF=1, copy's, sends L's fsync no hint; H2_LEASE_FROZEN=1, idle's, then freezes both of L's mounts and hashes its device across three of H's polls, and H2_LEASE_FROZEN=ctl does so with H's sync threads frozen, its control; H2_LEASE_FROZEN=replica freezes H's mounts instead, L's file written first. mount, restart, replica and join turn the wait off (lease_ack_off). Each cell's control is a module built without the rule it reads, handed
+# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past; H2_LEASE_ACKIDLE=1, idle's, skips the idle compare; H2_LEASE_HINTOFF=1, copy's, sends L's fsync no hint; H2_LEASE_FROZEN=1, idle's, then freezes both of L's mounts and hashes its device across three of H's polls, and H2_LEASE_FROZEN=ctl does so with H's sync threads frozen, its control; H2_LEASE_FROZEN=replica freezes H's mounts instead, L's file written first; H2_LEASE_SNAPIOC=1, idle's, runs a snapshot ioctl on L's ROOT with nothing frozen, the remount and the server's snapshot for H's poll already taken, so lockdep has seen every edge of the cycle the ioctl's sync under bulklk closed. mount, restart, replica and join turn the wait off (lease_ack_off). Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -484,6 +484,7 @@ ACKIDLE=${H2_LEASE_ACKIDLE:-0}	# idle's control: L's idle compare skipped, the c
 HINTOFF=${H2_LEASE_HINTOFF:-0}	# copy's control: L's fsync sends no hint, H's pass waits out its poll
 FROZEN=${H2_LEASE_FROZEN:-0}	# idle's: L's device hashed with both its mounts frozen; ctl, H's threads frozen too; replica, H's mounts frozen instead
 case $FROZEN in 0|1|ctl|replica) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_FROZEN is 0, 1, ctl or replica" >&2; exit 2;; esac
+SNAPIOC=${H2_LEASE_SNAPIOC:-0}	# idle's: a snapshot ioctl on L's ROOT, nothing frozen, after a remount and the replica's polls
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
 RETYPE=${H2_WIRE_RETYPE:-0}
@@ -1524,6 +1525,14 @@ hintoff)
 	# copy's control: the holder's fsync sends no hint (debug)
 	[ -w $P/lease_hint_off ] || { echo "wire: COULD-NOT-RUN: the module has no lease_hint_off; it predates the hint"; exit 2; }
 	echo 1 > $P/lease_hint_off; echo "lease-hint-off $(cat $P/lease_hint_off)"
+	;;
+iocsnap)
+	# iocsnap <tag>: a snapshot ioctl on ROOT, nothing frozen; its rc,
+	# whether the snapshot is listed after it, and how long it took
+	t0=$(date +%s%N); hammer2 snapshot $R "$2-snap" > /tmp/h2si-ioc 2>&1; echo "$2-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	echo "$2-err $(head -1 /tmp/h2si-ioc | sed 's/.*: //')"; rm -f /tmp/h2si-ioc
+	echo "$2-listed $(hammer2 -s $R pfs-list 2>/dev/null | grep -c "$2-snap")"
 	;;
 frozen)
 	# frozen <tag>: a file written without fsync, so the replica's next
@@ -2647,6 +2656,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh idle ci $([ "$LIVE" = 1 ] && echo live) &&
 		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh clean cf lw $([ "$ACKIDLE" = 1 ] && echo idleoff) &&
+		    { [ "$SNAPIOC" = 0 ] || phase $LL lease.sh iocsnap si; } &&
 		    { [ "$FROZEN" = 0 ] || { phase $LH lease.sh mark fm && { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 1; } &&
 		    if [ "$FROZEN" = replica ]; then phase $LL lease.sh dirty fz && phase $LH lease.sh frozen fz nowrite; else phase $LL lease.sh frozen fz; fi &&
 		    phase $LH lease.sh since fs "$(num "$(val $LH fm-beg0)" 0)" "$(num "$(val $LH fm-ver0)" 0)" &&
@@ -2902,6 +2912,9 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(num "$(val "$LH" ci-stamps)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" ci-notrun)" 0)" -ge "$(num "$(val "$LH" ci-stamps)" 1)" ]; check "idle: each idle stamp the replica's polls announce is refused, no live pass run (I2)" $? "${LH:-?} sync_lease_live $(val "$LH" ci-live), idle polls $(val "$LH" ci-idle), idle stamps $(val "$LH" ci-stamps), live passes not run $(val "$LH" ci-notrun)"
 		[ "$(val "$LL" cf-rc)" = 0 ] && [ "$(num "$(val "$LL" cf-ms)" 99999)" -lt 2000 ] && [ "$(num "$(val "$LL" lease-fsync-idle)" 0)" -ge 1 ]; check "idle: an fsync of L's unchanged file returns 0 at once, the replica holding that tree (row 7, part c)" $? "${LL:-?} rc $(val "$LL" cf-rc) '$(val "$LL" cf-err)' in $(val "$LL" cf-ms) ms, waits idle $(val "$LL" lease-fsync-idle), credited $(val "$LL" lease-fsync-acked), timeouts $(val "$LL" lease-fsync-timeout); first write $(val "$LL" lw-ms) ms"
 		rec "$LL" 1 1 1; check "idle: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")"
+		if [ "$SNAPIOC" != 0 ]; then
+			[ "$(val "$LL" si-rc)" = 0 ] && [ "$(num "$(val "$LL" si-listed)" 0)" -ge 1 ]; check "idle: a snapshot ioctl on L's ROOT, nothing frozen, returns 0 and its snapshot is listed (the lock cycle is the common report check's)" $? "${LL:-?} rc $(val "$LL" si-rc) '$(val "$LL" si-err)' in $(val "$LL" si-ms) ms, listed $(val "$LL" si-listed)"
+		fi
 		if [ "$FROZEN" != 0 ]; then
 			# fzp, not fb: that is B's fsck status. FG froze its mounts.
 			if [ "$FROZEN" = replica ]; then FG=$LH; else FG=$LL; fi
