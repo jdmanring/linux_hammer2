@@ -34551,3 +34551,159 @@ baseline.
 - Row 7's remainder: `syncfs` waiting, on `syncfs(2)` and `sync(2)` only
   (not the unmount, the freeze or the port's own syncer), and F1.
 - `lease_ack_ms`'s 30 s against a user's tree size (the `DEFER`).
+
+## A frozen device refuses the port's own writers, 2026-12-14
+
+A lease replica's poll wrote its holder's device while every mount of that
+device on the holder was frozen. The idle cell with `H2_LEASE_FROZEN=1`
+(`7e133049`) writes a file on the holder L, freezes `CL` and then `ROOT`,
+hashes `/dev/vdb` through the device's page cache before and after 15 s of
+the replica H's polls, and thaws. On the 1.0.150 module the hashes
+differed in four runs of four (`7e133049`, `44708eae` twice, `0ed4ea9f`),
+L's log serving `H2 SERVE snapshot` and its `snapdel` inside the window,
+while the control, H's sync threads frozen across L's freeze
+(`H2_LEASE_FROZEN=ctl`), held the device still (40 of 40 at `44708eae`).
+The snapshot service reaches `hammer2_pfs_snapshot()` with `PMPSYNC` and
+its delete from a dmsg work item, and nothing on that path takes
+`sb_start_write()`; a freeze holds out only the writers the VFS knows.
+Two harness defects were read on the way: the control's count was taken
+after H's threads thawed (`44708eae` reads it before), and the frozen
+check's flag was named `fb`, B's fsck status, so three frozen runs read a
+false fsck failure on a clean image (`2f1fd4ba`).
+
+`b909aabd`, with `33a14a7b` (the barrier's comment). The port's writers
+outside the VFS are four: the dmsg server's snapshot and delete, every
+lease command (the grant writes the record, the promise raises it in the
+voldata), the sync thread's pass, and the ten writing ioctls. Each now
+counts itself in on every local device of its PFS and then, under
+`hammer2_mntlk`, reads the frozen state of every mounted PFS with an
+element there (`hammer2_pfs_wbegin()`), refusing if one reads frozen; a
+device's mounts are several superblocks, and a freeze of any one, or a
+device freeze reaching every registered one (`fs_bdev_freeze()`), holds
+the device. `hammer2_freeze_fs()` waits until no writer is counted on its
+local devices. The count is taken before the read, with
+`smp_mb__after_atomic()` between, and the freezer's `smp_mb()` sits before
+its read of the counts, so a freeze either sees a writer or is seen by
+it. Writers never sleep on the gate: the server answers
+`HAMMER2_ERROR_EAGAIN` for a snapshot or delete, ahead of
+`hammer2_remote_snapshot()`, and a new wire code `DMSG_HM2_LEASE_BUSY` (6)
+for a lease command, with the record fed and nothing granted, promised or
+credited, which the election reads as no answer; the thread takes the
+lock by a try, as it must (an unmount holds it while it stops the
+thread), and a failed try retries the pass after a twentieth of a second
+rather than the 5 s poll; an ioctl returns `EBUSY`. An ioctl on a
+read-write mount also takes `sb_start_write_trylock()` on its own
+superblock: its snapshot and growfs paths take that
+superblock's `s_umount` in `hammer2_sync()`, which the freezer holds while
+`->freeze_fs` waits, so a writer counted in on its own superblock would
+deadlock the freeze; the write reference makes the freezer wait for it at
+`SB_FREEZE_WRITE` with `s_umount` released.
+
+This departs from the design's final shape (`design-frozen.md`, three
+review rounds, each FIX-FIRST) in one place: no per-device freeze count
+raised by `->freeze_fs`. A read-write superblock reads frozen from
+`SB_FREEZE_WRITE` on, before `->freeze_fs`, so the count added nothing the
+read does not see, and a read-only one is frozen with no call into the
+module (`freeze_super()`), which is why the read is needed at all. Stated
+limits: a writer counted in just before a read-only superblock's freeze is
+not waited for; a device freeze reports success when one holder failed and
+others froze, so the guarantee is for every holder whose freeze
+succeeded; a mount of another PFS on a frozen device, and the election it
+runs, are not gated.
+
+Harness `fab31864` and `514f038d`: the frozen step counts the module's
+refusal lines for a frozen device, runs a snapshot ioctl on the thawed
+`ROOT` while `CL` stays frozen on the same device, and waits for a
+verified pass on H; `H2_LEASE_FROZEN=replica` freezes H's two mounts
+instead, so the refusal is the replica's own pass and the ioctl reads a
+read-only superblock's freeze (H's `CL` is the replica, mounted
+read-only). Trial 1 at `fab31864` (`trial1.log`) read the predictions but
+two: the after-thaw check failed on the fix and both controls alike, since
+the gated replica verified after the thaw and before the window's count
+was read (`514f038d` counts from the mark; the device check already shows
+nothing came in the window), and the control on the holder read a lockdep
+cycle through the snapshot ioctl, below. Documents `ae12ecdc`: the porting
+note's paragraph on the gate, the capabilities row, the lease note's
+answer codes, the testing row, origin rows, 158 source citations remapped
+from `73c5eadf` (`remap-73c5eadf.out`) and eight by hand with each line's
+text compared at base and tip, the checkpatch baseline 1,844 to 1,850.
+
+### Readings
+
+The batch `final.sh 514f038d` (`final.log`, 02:31Z to 04:33Z), both
+guests at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless
+named; control modules of `2f1fd4ba` (1.0.150's source) `03215a20e5758d00`
+debug and `3a7a5ecc6d32639d` KASAN, the fix's `7c9c7772ea200e08` (sha256,
+first 16). Then `rerun.sh 25b73699` (`rerun.log`), the frozen arms on the
+harness fix below and `ioctl-remote`.
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `frozen` (holder) | 43 of 43; device unchanged, the server refused 3 polls (`fed no root` 3 on the replica), the ioctl `EBUSY` at once, a verified pass after the thaw; rerun 43 of 43 | 43 of 43; 4 refused; rerun 43 of 43 |
+| `frozen-replica` | exit 1 on the window's pass count alone (below); rerun 43 of 43 twice, 0 passes begun in the window, 4 refusals | 43 of 43 (the old count); rerun 43 of 43, 0 begun, 4 refusals |
+| `frozen-ctl`, 1.0.150 module | exit 1 on four of 43: the device changed, 0 refusals, the snapshot ioctl created `fz-fz`, and the holder's lockdep report (the cycle below) | the same four |
+| `frozen-replica-ctl`, 1.0.150 module | exit 1 on four of 43: a pass begun in the window, the device changed, 0 refusals, the ioctl's snapshot created; rerun the same four, the count now read before the thaw | |
+| `copy`, `idle` | 42, 38 | 42, 38 |
+| `join`, `restart` | 39 of 39 each | |
+| `joinpre`, `replica` | 36 of 36 each | |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 37 of 37 each | `mount` 37 of 37 |
+| `gap`, `nolink` | 35 of 35 each | |
+| `cluster-dmsg.sh` plain, TLS, holds, lease | 88, 83, 19, 25 | lease 25 |
+| `cluster-wire.sh` plain, TLS (no lease) | 45, 41 | |
+| `cluster-sync.sh` | 65 | |
+| `ioctl-remote.sh` | could not run in the batch (below); rerun 109 of 109 | |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+
+Every run read as `expected-frozen.md` has it, but two, neither a
+reading of the module. `frozen-replica` on debug failed the window's pass
+count with the device unchanged and 3 refusals: the count was read by the
+step after the frozen one, once the replica's `CL` was thawed, and the
+replica's next 5 s pass began 0.14 s after the frozen step's session ended
+(`fixtures/wire-run-20261213-183719-a.klog:225`); trial 1 and the KASAN run
+passed by the tick falling the other way. `0352dcb7` has the frozen step
+print its own count before the `CL` thaw, and `25b73699` moves six
+`cluster-wire.sh` citations, one of them stale since `514f038d`, whose
+citation gate I had not run. `ioctl-remote` exited 2 before any run: its
+`dm-flakey.ko` was built for 7.3.0-tls and the guests run 7.3.8; it was
+rebuilt from the 7.3.8 tree's own source
+(`p8-notes/ioctl6a/dm-7.3.8/linux-7.3-tls/`). The rerun's source check
+names `01cefa51`, a comment commit whose module equals the batch's (48
+sections compared, 0 differing; `module-identical-01cefa51.out`, and the
+check shown able to fail, 35 differing, in `module-identical-control.out`).
+No core file; "unable to fsync inode" 0 in every run that keeps a log; of
+the 62 logs the batch kept, a kernel report in the two control holders
+alone, each the snapshot ioctl's lockdep cycle (`klogscan-final-514f038d.out`),
+and none in the rerun's 12 (`klogscan-rerun-25b73699.out`). Left as it is in the harness: the holder
+arm's "at least one" counts the replica's passes begun after the thaw too,
+which could pass a replica whose thread stalled the whole window and woke
+within a second of the thaw.
+
+### Review and instruments
+
+Code review round 1 (role:reviewer, brief `review-code-round1-brief.md`)
+returned SIGN-OFF, set aside as thin
+(`review-code-round1-dispositions.md`): it did not walk the ioctl's own
+`s_umount`, which the code answers with the write reference, and called
+the harness arms clean while trial 1 was reading the after-thaw defect;
+the author's reading of the lock order is in the dispositions.
+W=1 0 on the four trees with and without `HAMMER2_INVARIANTS`, analyzer 16
+and smatch 59 with 0 differing from 1.0.150's sets, compile database 24
+(`host-instruments-33a14a7b.log`). `src/` moved after `33a14a7b` only in
+`01cefa51`, a comment and the porting note, whose module equals it.
+
+### Left open
+
+Found, not acted on here: a lockdep cycle through the snapshot ioctl,
+read on the control holder (`fixtures/wire-run-20261213-182227-a.klog`).
+`hammer2_pfs_snapshot()` takes the device's `bulklk` and then, from the
+ioctl, `hammer2_sync()`'s `s_umount`; a remount takes `s_umount` and then
+`hammer2_mntlk`; the server's snapshot for a peer takes `hammer2_mntlk`
+and then `bulklk`. Three tasks meeting deadlock; upstream's sync under
+`bulklk` takes no lock a remount holds, so the inversion is the port's
+(`p8-notes/lease15/snapshot-ioctl-cycle.md`). The gate refuses that ioctl
+on a frozen device before `bulklk`, so it does not reach it there. Its
+own increment, next.
+
+Left open: no `cluster-sync.sh` arm freezes a slave; the replica arm here
+drives the thread's refusal on a lease replica, and the gate sits ahead
+of every pass the thread runs.
