@@ -1048,6 +1048,8 @@ struct hammer2_link_rec {
 struct hammer2_dev {
 	TAILQ_ENTRY(hammer2_dev) mntentry;	/* hammer2_mntlist */
 	int			wrerror;	/* Linux: a write to a volume failed, no header after it */
+	atomic_t		wr_inflight;	/* Linux: port writers outside the VFS, hammer2_pfs_wbegin() */
+	wait_queue_head_t	wr_wq;		/* Linux: ->freeze_fs waits on wr_inflight */
 	hammer2_devvp_list_t	devvp_list;	/* list of devices including *bdev_file */
 	hammer2_io_hash_t	iohash[HAMMER2_IOHASH_SIZE];
 	/*
@@ -1367,6 +1369,8 @@ extern unsigned int hammer2_cluster_tls_timeout_ms; /* Linux: see hammer2_iocom.
 extern int hammer2_cluster_tls_required;	/* Linux: see hammer2_iocom.c */
 hammer2_dev_t *hammer2_pfs_bdev(hammer2_pfs_t *, int);	/* Linux */
 hammer2_dev_t *hammer2_pfs_first_bdev(hammer2_pfs_t *);	/* Linux */
+int hammer2_pfs_wbegin(hammer2_pfs_t *, hammer2_dev_t **);	/* Linux */
+void hammer2_pfs_wend(hammer2_dev_t **);	/* Linux */
 extern int hammer2_io_buf_only;		/* Linux */
 extern int hammer2_cluster_meta_read;
 extern int hammer2_cluster_data_read;

@@ -979,12 +979,59 @@ const struct inode_operations hammer2_dir_iops = {
  * FreeBSD port checks nothing, and a snapshot or a PFS deletion is not
  * an operation to hand to every user with a file open.
  */
+/*
+ * Linux: the ten commands that write, each of which refuses a read-only
+ * mount, refuse a frozen one with EBUSY rather than sleep.  A read-write
+ * mount's own freeze is waited on through sb_start_write(), as a writer
+ * the VFS knows, since the snapshot, growfs and bulkfree paths take its
+ * s_umount (hammer2_sync()); a freeze of any other PFS on its devices
+ * through the device gate (hammer2_pfs_wbegin()), taken under
+ * hammer2_mntlk before any other port lock.  0 for any other command.
+ */
+static int
+hammer2_ioctl_wbegin(struct file *file, unsigned int cmd, hammer2_dev_t **wg,
+    int *started)
+{
+	struct super_block *sb = file_inode(file)->i_sb;
+	int error;
+
+	switch (cmd) {
+	case HAMMER2IOC_REMOTE_ADD:
+	case HAMMER2IOC_REMOTE_DEL:
+	case HAMMER2IOC_REMOTE_REP:
+	case HAMMER2IOC_PFS_CREATE:
+	case HAMMER2IOC_PFS_DELETE:
+	case HAMMER2IOC_PFS_SNAPSHOT:
+	case HAMMER2IOC_INODE_SET:
+	case HAMMER2IOC_BULKFREE_SCAN:
+	case HAMMER2IOC_DESTROY:
+	case HAMMER2IOC_GROWFS:
+		break;
+	default:
+		return (0);
+	}
+	if (!sb_rdonly(sb)) {
+		if (!sb_start_write_trylock(sb))
+			return (EBUSY);
+		*started = 1;
+	}
+	hammer2_lk_ex(&hammer2_mntlk);
+	error = hammer2_pfs_wbegin(MPTOPMP(sb), wg);
+	hammer2_lk_unlock(&hammer2_mntlk);
+	if (error && *started) {
+		sb_end_write(sb);
+		*started = 0;
+	}
+	return (error);
+}
+
 static long
 hammer2_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
+	hammer2_dev_t *wg[HAMMER2_MAXCLUSTER] = { NULL };
 	void *data;
 	unsigned int size = _IOC_SIZE(cmd);
-	int error;
+	int error, started = 0;
 
 	if (_IOC_TYPE(cmd) != 'h')
 		return (-ENOTTY);
@@ -1006,8 +1053,14 @@ hammer2_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		kfree(data);
 		return (-EFAULT);
 	}
-	error = hammer2_ioctl_impl(file_inode(file), cmd, data, file->f_flags,
-	    file->f_cred);
+	error = hammer2_ioctl_wbegin(file, cmd, wg, &started);
+	if (error == 0) {
+		error = hammer2_ioctl_impl(file_inode(file), cmd, data,
+		    file->f_flags, file->f_cred);
+		hammer2_pfs_wend(wg);
+		if (started)
+			sb_end_write(file_inode(file)->i_sb);
+	}
 	if (error == 0 && (_IOC_DIR(cmd) & _IOC_READ) &&
 	    copy_to_user((void __user *)arg, data, size))
 		error = EFAULT;

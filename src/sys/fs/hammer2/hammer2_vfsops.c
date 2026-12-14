@@ -2024,6 +2024,7 @@ next_hmp:
 
 		TAILQ_INSERT_TAIL(&hammer2_mntlist, hmp, mntentry);
 		hammer2_mtx_init(&hmp->iohash_lock, "h2dev_iohash");
+		init_waitqueue_head(&hmp->wr_wq);	/* Linux */
 		hammer2_io_hash_init(hmp);
 
 		hammer2_lk_init(&hmp->vollk, "h2dev_vol");
@@ -3394,12 +3395,91 @@ hammer2_statfs(struct dentry *dentry, struct kstatfs *buf)
  * and `test/hammer2-fiemap.c` measures it, with every blocking call in a
  * child so the thaw is always reached, which is the structure the
  * withdrawn test lacked.
+ *
+ * The port has writers the freeze cannot see besides the syncer: the
+ * dmsg server's snapshot, delete and lease commands, the sync thread's
+ * pass and the writing ioctls write a device with no sb_start_write(),
+ * and a device's mounts are several superblocks, any of which a freeze
+ * may hold.  Each such writer counts itself in on every local device of
+ * its PFS (hammer2_pfs_wbegin()), and this vop waits until no writer is
+ * counted on any local device of its own.  A writer counted in after
+ * this superblock reads frozen refuses instead.  A superblock mounted
+ * read-only is frozen with no call here (freeze_super() in fs/super.c),
+ * so a writer counted in before such a freeze is not waited for.
  */
 static int
 hammer2_freeze_fs(struct super_block *sb)
 {
-	cancel_delayed_work_sync(&MPTOPMP(sb)->sync_work);	/* Linux */
+	hammer2_pfs_t *pmp = MPTOPMP(sb);
+	hammer2_dev_t *hmp;
+	int i;
+
+	cancel_delayed_work_sync(&pmp->sync_work);	/* Linux */
+	smp_mb();	/* Linux: frozen stored before the counts are read */
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+		hmp = hammer2_pfs_bdev(pmp, i);
+		if (hmp)
+			wait_event(hmp->wr_wq,
+			    atomic_read(&hmp->wr_inflight) == 0);
+	}
 	return (0);
+}
+
+/*
+ * Linux: a writer outside the VFS counts itself in on every local device
+ * of pmp, its devices recorded in wg[HAMMER2_MAXCLUSTER], then refuses
+ * with EBUSY if any mounted PFS with an element on one of them reads
+ * frozen.  The count comes first and the frozen read after it, so a
+ * freeze either sees the count in hammer2_freeze_fs() or is seen here.
+ * Called under hammer2_mntlk, which keeps each pmp->mp read here alive
+ * (the unmount clears it under the lock).  The writer never sleeps here.
+ * hammer2_pfs_wend() counts it out.
+ */
+int
+hammer2_pfs_wbegin(hammer2_pfs_t *pmp, hammer2_dev_t **wg)
+{
+	struct super_block *sb;
+	hammer2_pfs_t *p;
+	hammer2_dev_t *hmp;
+	int i, j, frozen = 0;
+
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+		wg[i] = hammer2_pfs_bdev(pmp, i);
+		if (wg[i])
+			atomic_inc(&wg[i]->wr_inflight);
+	}
+	smp_mb__after_atomic();
+	TAILQ_FOREACH(p, &hammer2_pfslist, mntentry) {
+		sb = p->mp;
+		if (sb == NULL ||
+		    READ_ONCE(sb->s_writers.frozen) == SB_UNFROZEN)
+			continue;
+		for (j = 0; j < HAMMER2_MAXCLUSTER && !frozen; ++j) {
+			hmp = hammer2_pfs_bdev(p, j);
+			for (i = 0; hmp && i < HAMMER2_MAXCLUSTER; ++i)
+				if (wg[i] == hmp)
+					frozen = 1;
+		}
+		if (frozen)
+			break;
+	}
+	if (frozen) {
+		hammer2_pfs_wend(wg);
+		return (EBUSY);
+	}
+	return (0);
+}
+
+void
+hammer2_pfs_wend(hammer2_dev_t **wg)
+{
+	int i;
+
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+		if (wg[i] && atomic_dec_and_test(&wg[i]->wr_inflight))
+			wake_up_all(&wg[i]->wr_wq);
+		wg[i] = NULL;
+	}
 }
 
 static int

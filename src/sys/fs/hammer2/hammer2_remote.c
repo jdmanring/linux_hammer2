@@ -1019,6 +1019,7 @@ hammer2_remote_serve(struct work_struct *work)
 	hammer2_chain_t *parent = NULL, *chain = NULL;
 	hammer2_xop_fifo_t *fifo;
 	hammer2_tid_t tid = 0, gen = 0;
+	hammer2_dev_t *wg[HAMMER2_MAXCLUSTER];	/* Linux */
 	unsigned long t0 = jiffies;
 	uint32_t error = 0;
 	const char *why = NULL;
@@ -1060,7 +1061,17 @@ hammer2_remote_serve(struct work_struct *work)
 		goto out;
 	}
 	if (desc == NULL) {
-		/* the snapshot commands: one chain or none, then the end */
+		/*
+		 * the snapshot commands: one chain or none, then the end.
+		 * Linux: both write the device, which a freeze of any PFS
+		 * mounted on it refuses (hammer2_pfs_wbegin()).
+		 */
+		if (hammer2_pfs_wbegin(pmp, wg)) {
+			pr_info_ratelimited("hammer2: HM2 %s refused: a device of the PFS is frozen\n",
+			    hammer2_remote_cmd_name(req->idx));
+			error = HAMMER2_ERROR_EAGAIN;
+			goto out;
+		}
 		error = hammer2_remote_snapshot(req, pmp, clindex, &chain, &tid,
 		    &gen);
 		if (chain) {
@@ -1069,6 +1080,7 @@ hammer2_remote_serve(struct work_struct *work)
 			chain = NULL;
 			fed = 1;
 		}
+		hammer2_pfs_wend(wg);
 		goto out;
 	}
 
@@ -3096,6 +3108,7 @@ static const char *
 hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 {
 	hammer2_dev_t *hmp = req->hmp;
+	hammer2_dev_t *wg[HAMMER2_MAXCLUSTER];	/* Linux */
 	hammer2_volconf_t asker, rec;
 	char peer[HAMMER2_INODE_MAXNAME];
 	uint64_t term = req->req.key_beg;
@@ -3119,6 +3132,19 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 	if (bcmp(&asker.pfs_clid, &pmp->pfs_clid, sizeof(asker.pfs_clid)))
 		return ("the asker's record names another cluster");
 
+	/*
+	 * Linux: the grant and the promise write the device's voldata,
+	 * which a freeze of any PFS mounted on it refuses
+	 * (hammer2_pfs_wbegin()); the asker reads busy beside the record.
+	 */
+	if (hammer2_pfs_wbegin(pmp, wg)) {
+		pr_info_ratelimited("hammer2: HM2 %s from %s answered busy: a device of the PFS is frozen\n",
+		    hammer2_remote_cmd_name(req->idx), peer);
+		hammer2_lease_record(pmp, &rec);
+		req->lease = DMSG_HM2_LEASE_BUSY;
+		hammer2_remote_feed_row(req, &rec);
+		return (NULL);
+	}
 	if (req->idx == DMSG_HM2_LEASETERM_IDX)
 		error = term > 0xFFFFFFFFULL ? ERANGE :
 		    hammer2_lease_grant(pmp, (uint32_t)term);
@@ -3127,6 +3153,7 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		error = hammer2_lease_credit(hmp, pmp, &asker, peer);
 	if (req->idx == DMSG_HM2_HINT_IDX)
 		hammer2_lease_hinted(pmp, peer);
+	hammer2_pfs_wend(wg);
 	hammer2_lease_record(pmp, &rec);
 	req->lease = hammer2_lease_answer(error);
 	if (req->idx == DMSG_HM2_LEASETERM_IDX && error)
@@ -3580,7 +3607,8 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 	/* the request, without the lock */
 	if (members > 1 && cdev &&
 	    hammer2_lease_ask(cdev, DMSG_HM2_LEASETERM_IDX, clid, want, &mine,
-	    &theirs, &answer) == 0) {
+	    &theirs, &answer) == 0 && answer != DMSG_HM2_LEASE_BUSY) {
+		/* Linux: a frozen member's busy is no answer, as unreachable */
 		nrec = 3;	/* a reply to the request */
 		if (answer == DMSG_HM2_LEASE_OK)
 			++votes;
