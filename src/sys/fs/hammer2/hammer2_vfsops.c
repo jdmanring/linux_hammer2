@@ -3073,6 +3073,8 @@ hammer2_vfs_enospace(hammer2_inode_t *ip, loff_t bytes, const struct cred *cred)
 			if (free_reserved < hmp->free_reserved)
 				free_reserved = hmp->free_reserved;
 		}
+		/* Linux: a lease holder's replica, which is no element (F1) */
+		hammer2_lease_enospace(pmp, &free_nominal, &free_reserved);
 		/* SMP races ok */
 		pmp->free_reserved = free_reserved;
 		pmp->free_nominal = free_nominal;

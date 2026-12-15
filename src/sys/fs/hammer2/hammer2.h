@@ -1336,6 +1336,9 @@ struct hammer2_pfs {
 	hammer2_blockset_t	lease_acked_blockset;	/* Linux: that snapshot's root, under blockset_spin */
 	int			lease_acked_cl;	/* Linux: the element it was taken of, -1 none; under blockset_spin */
 	wait_queue_head_t	lease_ack_wq;	/* Linux: fsyncs waiting on lease_acked or a term change */
+	int64_t			lease_fdelta;	/* Linux: F1, the holder's free less the replica's at the last credited cut; under blockset_spin */
+	hammer2_off_t		lease_freserved;	/* Linux: F1, the replica's reserve then, 0 none; under blockset_spin */
+	uint32_t		lease_fterm;	/* Linux: F1, the term that credit was in; under blockset_spin */
 	/* note: inumhash not applicable to spmp */
 	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
 };
@@ -1844,8 +1847,9 @@ int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 void hammer2_lease_replica_update(void);
 void hammer2_lease_thr_start(hammer2_pfs_t *);
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,
-	    const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
+	    uint64_t, const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
 int hammer2_lease_verified(hammer2_pfs_t *, hammer2_dev_t *, uint32_t *);
+void hammer2_lease_enospace(hammer2_pfs_t *, hammer2_off_t *, hammer2_off_t *);
 int hammer2_lease_ack_wait(hammer2_pfs_t *, uint64_t);
 #if defined(HAMMER2_LOCKDEBUG)
 int hammer2_lease_ask_label(const char *, int, uint64_t);
