@@ -122,7 +122,11 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   never sends one holds each such `fsync`, and since 1.0.153 each
   `syncfs` and `sync(2)`, for `lease_ack_ms` (30 s by default), after
   which `fsync` and `syncfs` answer `ETIMEDOUT` (`sync(2)` reports no
-  error). The fourth, HINT, sent by
+  error). Since 1.0.154 VERIFIED also carries the replica's free and
+  reserved bytes, which the holder's reserve reads while the link is
+  up: a peer that sends a small figure has the holder refuse writes
+  `ENOSPC`, which adds nothing to what withholding VERIFIED does to its
+  `fsync`s. The fourth, HINT, sent by
   the holder after each such `fsync`'s commit, writes nothing and asks the
   receiver's synchronization thread for one more pass, which the thread
   runs one at a time whatever the number of hints. They are served

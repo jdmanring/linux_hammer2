@@ -479,6 +479,15 @@
 # hammer2_sync_fs() and hammer2_sync_filesystem() replace one body with
 # three, `return is not a function` 437 -> 439, the tree's BSD style in
 # code this port wrote. See README.kernel-style.md.
+# 1,852 to 1,858: the holder's reserve reading its replica's room (F1).
+# hammer2_lease_enospace() and hammer2_lease_ask()'s key_end add four
+# unnamed prototype arguments (595 -> 599), and the credit's and the
+# helper's definitions two KNF continuation lines (289 -> 291), the tree's
+# BSD style in code this port wrote. See README.kernel-style.md.
+# 1,858 to 1,861: a promoted write's commit without the lease's wait.
+# hammer2_fsync_file() takes the vop's body, whose new prototype and the
+# write path's call add two KNF continuation lines (291 -> 293), and the
+# vop that waits on its ticket one `return (x);` (439 -> 440).
 25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -504,12 +513,12 @@
 1 do not initialise statics to 0
 25 do not use assignment in if condition
 3 else is not generally useful after a break or return
-595 function definition argument 'X' should also have an identifier name
+599 function definition argument 'X' should also have an identifier name
 17 plain inline is preferred over __inline
 4 please, no space before tabs
-289 please, no spaces at the start of a line
+293 please, no spaces at the start of a line
 90 quoted string split across lines
-439 return is not a function, parentheses are not required
+440 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 1 return of an errno should typically be negative (ie: return -EALREADY)
 7 return of an errno should typically be negative (ie: return -EBUSY)

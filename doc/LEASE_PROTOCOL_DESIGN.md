@@ -1021,6 +1021,45 @@ its free and reserved bytes go in the same payload, so "fresh" means
 "renewed", which is "reachable", and a figure ages out only with the
 link's silence.
 
+As built, F1: a replica's `VERIFIED` carries its device's
+`allocator_free` and `free_reserved` in the request's `key_beg` and
+`key_end`, which only `LEASETERM` reads otherwise. The holder records
+its own device's `allocator_free` when it takes the snapshot for a peer,
+after that snapshot's PFS sync, and a credited `VERIFIED` keeps the
+difference between the two (how much less room the replica had for the
+same tree at that cut), the replica's reserve and the term.
+`hammer2_vfs_enospace()` folds them into the least free space and the
+largest reserve it already takes over the holder's own elements
+(`hammer2_lease_enospace()`): the difference comes off the holder's free
+space, so bytes the holder flushes after the cut are charged before the
+next `VERIFIED`, which a figure compared absolutely would admit a second
+time. A `VERIFIED` with a reserve of 0, an older replica's, carries no
+figure.
+A write the holder promotes to a data-sync near the reserve, which is
+the filesystem's choice and not the caller's, commits without the
+section 6 wait: the reserve does not need the round, and section 9's
+`ETIMEDOUT` belongs to the caller's `fsync`, `syncfs` and `O_DSYNC`
+alone.
+
+Departure: freshness is the link and not the renewal. A figure holds
+while its term is held and the lease slot's link can carry a request,
+read by the call's own test (`hammer2_rconn_dead()`), and the ping of
+row 8c, not built, becomes a refresh of the figure and not what keeps it.
+The test is that and not the remote state alone: a holder whose relay
+hung up kept the state open until a reconnect, while the call's test
+refused its hint `ENOTCONN` at once: `hammer2_lease_hint()` sends only
+past its test of an open state and a connection, and in the `copy`
+cell's holder log of 1.0.153's batch
+(`fixtures/wire-run-20261214-080804-a.klog`) it printed `error 107` twice
+after the hang-up.
+One figure is kept, the `(k - 1)`-th largest with two masters; a third
+member needs one each (`DEFER(stage 4's third member)`). `statfs` still
+reports the holder's first device, so `df` on the holder shows room the
+gate refuses, as it does for a local two-master cluster; it moves with
+the next change to `hammer2_statfs()`. A member that sends a small
+figure makes the holder refuse writes with `ENOSPC`, which adds nothing
+to what an admitted member can do by withholding `VERIFIED`.
+
 ### Still to read
 
 - What the replica's pass leaves on a full device. The term record
@@ -2226,7 +2265,7 @@ first row).
 |---|---|---|
 | term request (election, handover, M3's mount) | a candidate MASTER | the link bound the cluster id by its key (stage 5.5), the peer's span is a MASTER of that cluster with an enabled row naming it MASTER (`hammer2_remote_admitted()`), and the request's term is above the receiver's by at most K, else `ERANGE` (section 3, the term a candidate asks for) |
 | grant | a voter | the same link test, for the request this member sent; one grant per member counted, the member named by its element's `pfs_fsid` as the link bound it, so two links to one member never make two votes |
-| `VERIFIED` (section 6) | a replica | the same link test; the term in it equals the holder's; its cut is at or above the commit it answers |
+| `VERIFIED` (section 6) | a replica | the same link test; the term in it equals the holder's; its cut is at or above the commit it answers; its free-space figure (section 5, F1) is the member's claim, and a small one refuses the holder's writes `ENOSPC`, no more than withholding the message stops its `fsync`s |
 | ping payload and reply (section 8) | a replica, and the holder's answer | the same link test; a renewal counts only for the term it names |
 | higher-term answer (section 7) | a member whose term is above the asker's, to a ping or a term request | the same link test; carries the holder's election record `(term, cut)`, which is the C_w a demoted holder's pass needs; the asker raises its own term toward it by at most K (section 3, rule 3) |
 
@@ -2713,7 +2752,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:2910`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:2929`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its

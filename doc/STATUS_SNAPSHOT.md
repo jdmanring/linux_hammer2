@@ -145,7 +145,15 @@ has been read back by DragonFly and the other way round
   waiting for its 5 s poll (76 and 137 ms on the debug build, against
   1.7 to 4.9 s before). Since 1.0.153 `syncfs` on the holder waits
   for the same round, and so does `sync(2)`'s second call; an unmount
-  and a freeze do not, nor do the module's own syncs.
+  and a freeze do not, nor do the module's own syncs. Since 1.0.154
+  the holder refuses a write `ENOSPC` once the replica's device, as its
+  last acknowledgment reported it, has no room for it, and judges by
+  its own space while the link is down; `df` on the holder still shows
+  its own device. A write near the reserve commits without waiting
+  for the replica, so `ETIMEDOUT` comes only from a call that asks for
+  durability (`fsync`, `fdatasync`, `msync`, `syncfs`, an `O_SYNC` or
+  `O_DSYNC` write), and an unmount no longer faults when a PFS's last
+  sync on that device failed for want of space.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.

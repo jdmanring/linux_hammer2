@@ -104,7 +104,14 @@ returns once the other master's pass holds the write, and answers
 `ETIMEDOUT` after `lease_ack_ms` (30 s by default) while that master is
 down or unreachable; the write is on the holder's device and is copied
 at the next pass after the link returns. `syncfs` and `sync(2)` wait the
-same way since 1.0.153; an unmount and a freeze do not. Each such `fsync` wakes the
+same way since 1.0.153; an unmount and a freeze do not. Since 1.0.154 the
+holder refuses a write `ENOSPC` once the other master's device, as its
+last acknowledgment reported it, has no room for it; with the link down
+it judges by its own space, and `df` on the holder shows its own device
+either way. A write near the reserve does not wait for the other
+master: `ETIMEDOUT` comes only from a call that asks for durability
+(`fsync`, `fdatasync`, `msync`, `syncfs`, an `O_SYNC` or `O_DSYNC`
+write). Each such `fsync` wakes the
 other master's pass, so on a healthy link it costs one pass of the
 changed files and one round trip.
 

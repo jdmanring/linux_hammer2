@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:4121`), the same form checkpatch reads at
+(`hammer2_remote.c:4221`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -372,7 +372,7 @@ new.
 depth argument, `hammer2_xops.c:1661`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:1933`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:1961`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -662,6 +662,19 @@ splits into a body and a caller that waits, and
 `hammer2_sync_filesystem()` copies `sync_filesystem()` for the module's
 own syncs; their returns add two `return (x);`, the tree's BSD style in
 code this port wrote. No category is new.
+
+1,852 to 1,858 with the holder's reserve reading its replica's room
+(F1): the new `hammer2_lease_enospace()` and the `key_end` argument of
+`hammer2_lease_ask()` add four unnamed prototype arguments, and the
+credit's longer signature and the helper's add two continuation lines
+indented four spaces, KNF as the rest of the port's definitions. No
+category is new.
+
+1,858 to 1,861 with a promoted write's commit run without a lease
+holder's wait: `hammer2_fsync_file()` takes the vop's body, its
+prototype and the write path's call add two continuation lines, and
+the vop left to wait on the ticket one `return (x);`. No category is
+new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
