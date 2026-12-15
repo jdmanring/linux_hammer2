@@ -87,6 +87,8 @@ static int hammer2_vop_setattr(struct mnt_idmap *, struct dentry *,
     struct iattr *);
 static int hammer2_zero_tail(struct inode *, loff_t);	/* Linux */
 static int hammer2_vop_fsync(struct file *, loff_t, loff_t, int);
+static int hammer2_fsync_file(struct file *, loff_t, loff_t,
+    uint64_t *);	/* Linux */
 
 /*
  * Resolve one name in a directory.
@@ -1283,8 +1285,10 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 {
 	struct inode *inode = file_inode(iocb->ki_filp);
 	hammer2_inode_t *ip = VTOI(inode);
+	uint64_t ticket;
 	loff_t dirty;
 	ssize_t ret;
+	int promoted = 0;
 
 	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
 		return (-EIO);
@@ -1297,7 +1301,12 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	 * it returns, so the strategy allocates the blocks now and the
 	 * free count the refusal reads stays current.  Without it the page
 	 * cache accepted 511 files of a fill the free count saw nothing of
-	 * until the flush, and 37 of them were lost.
+	 * until the flush, and 37 of them were lost.  The data-sync is
+	 * this filesystem's, so it is fsync's commit without a lease
+	 * holder's wait for a replica: a plain write answering ETIMEDOUT,
+	 * and the wait held inside the write's freeze count, are the
+	 * caller's O_DSYNC only.  The holder's committed bytes are charged
+	 * against the replica's last figure (hammer2_lease_enospace()).
 	 */
 	/*
 	 * XXX Linux: the free count moves when a block is allocated, and
@@ -1313,7 +1322,7 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	case 2:
 		return (-ENOSPC);
 	case 1:
-		iocb->ki_flags |= IOCB_DSYNC;
+		promoted = !iocb_is_dsync(iocb);
 		break;
 	default:
 		break;
@@ -1336,7 +1345,10 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	if (ret > 0)
 		ret = __generic_file_write_iter(iocb, from);
 	inode_unlock(inode);
-	if (ret > 0)
+	if (ret > 0 && promoted)
+		ret = hammer2_fsync_file(iocb->ki_filp, iocb->ki_pos - ret,
+		    iocb->ki_pos - 1, &ticket) ?: ret;
+	else if (ret > 0)
 		ret = generic_write_sync(iocb, ret);
 	hammer2_trans_done(ip->pmp, HAMMER2_TRANS_SIDEQ);
 	return (ret);
@@ -1652,18 +1664,22 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp, uint64_t *ticketp)
  * is not run again until the inode changes.  The two calls return the core's
  * codes, which upstream's VFS takes as they are; HAMMER2_ERROR_EIO is 1,
  * and negated alone it left as EPERM.
+ *
+ * Linux: this is the vop's body, with *ticketp the commit's ticket or 0;
+ * hammer2_vop_fsync() below waits on it, the write path's promotion
+ * under twice the reserve does not.
  */
 static int
-hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
-    int datasync __maybe_unused)
+hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
+    uint64_t *ticketp)
 {
 	struct inode *inode = file_inode(file);
 	struct super_block *sb = inode->i_sb;	/* Linux */
 	hammer2_inode_t *ip = VTOI(inode);
 	errseq_t since;				/* Linux */
-	uint64_t ticket = 0;			/* Linux */
 	int error1 = 0, error2;
 
+	*ticketp = 0;				/* Linux */
 	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
 		return (-EIO);
 	if (ip->pmp->rdonly)
@@ -1693,7 +1709,7 @@ hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
 	 * call reports is not reported to this descriptor again.
 	 */
 	if (error1 == 0) {
-		error1 = hammer2_fsync_commit(ip->pmp, &ticket);
+		error1 = hammer2_fsync_commit(ip->pmp, ticketp);
 		if (error1)
 			mapping_set_error(inode->i_mapping, error1);
 	}
@@ -1708,14 +1724,26 @@ hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
 	if (error1 == 0)
 		error1 = error2;
 	sb_end_intwrite(sb);	/* Linux */
-	/*
-	 * Linux: a lease holder's commit counts once a replica holds it
-	 * (doc/LEASE_PROTOCOL_DESIGN.md, section 6), waited for outside
-	 * the freeze's count so a freeze never waits out the bound.
-	 */
-	if (error1 == 0 && ticket)
-		error1 = hammer2_lease_ack_wait(ip->pmp, ticket);
 	return (error1);
+}
+
+/*
+ * Linux: a lease holder's commit counts once a replica holds it
+ * (doc/LEASE_PROTOCOL_DESIGN.md, section 6), waited for outside
+ * the freeze's count so a freeze never waits out the bound.
+ */
+static int
+hammer2_vop_fsync(struct file *file, loff_t start, loff_t end,
+    int datasync __maybe_unused)
+{
+	uint64_t ticket;
+	int error;
+
+	error = hammer2_fsync_file(file, start, end, &ticket);
+	if (error == 0 && ticket)
+		error = hammer2_lease_ack_wait(VTOI(file_inode(file))->pmp,
+		    ticket);
+	return (error);
 }
 
 /*
