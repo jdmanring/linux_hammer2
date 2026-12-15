@@ -34912,3 +34912,191 @@ when the kernel of record moves; no gate compares the two. The bound's
 default (`lease_ack_ms`, 30 s) is still not read against section 1's
 worst row at a user's tree size, which now also bounds a `sync(2)` and a
 suspend on a holder whose replica is gone.
+
+## A lease holder's reserve reads its replica's room, 2026-12-15
+
+F1 in the lease note (section 5, section 16's row 6 and row 7's
+"VERIFIED naming ... free space"). A lease holder registers no element
+for its replica, so `hammer2_vfs_enospace()`, which takes the least free
+space and the largest reserve over a PFS's master elements, counted the
+holder's own device alone. A write the replica could not store was
+admitted; the replica's pass then failed `ENOSPC`, sent no `VERIFIED`, and
+the holder's `fsync` answered `ETIMEDOUT` after `lease_ack_ms`. The design
+and its expected readings (`p8-notes/lease18/design-reading.md`) were
+written before any run and reviewed once (FIX-FIRST; dispositions in
+`review-design-round1-dispositions.md`).
+
+`994058c6`: a replica's `VERIFIED` carries its device's `allocator_free`
+in the request's `key_beg` and `free_reserved` in `key_end`, which only
+`LEASETERM` reads otherwise. The holder records its own device's
+`allocator_free` after the PMPSYNC snapshot it takes for the peer, and a
+credited `VERIFIED` keeps the difference between the two, the replica's
+reserve and the term. `hammer2_lease_enospace()`, one `/* Linux */` call
+after the carried loop, takes the difference off the holder's free space
+and raises the reserve to the replica's, so bytes the holder commits
+after the cut are charged before the next `VERIFIED`. A reserve of 0, an
+older replica's, carries no figure. `d0867d0e`: the figure holds only
+while the lease slot's link can carry a request, read by the call's own
+test (`hammer2_rconn_dead()`, factored out of `hammer2_rcall_start()`),
+since a relay hang-up leaves the remote state open until a reconnect.
+
+Harness `24a53b10`: `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=full`, L the
+holder and H the replica, H's `ROOT` filled to `H2_LEASE_KEEP` (128) MiB
+above its reserve after L's election, L's `fsync` of 1 MiB credited with
+H's figure, then one arm of `H2_LEASE_FULL`: `full`, `flushed`,
+`oldpeer`, `nolink`, `late`.
+
+### What trial 1 found
+
+Trial 1 at `24a53b10` (`trial1.log`, debug) read `oldpeer`, `nolink` and
+the three controls as predicted, and three failures:
+
+- `full` failed the relay's header check alone: 8 matches of the dmsg
+  header's four bytes in 14,549,523,889 bytes of TLS traffic, which
+  chance puts at 3.4. `90cb86fc` bounds the count at four times chance
+  plus 8 each way; the kept plaintext runs read 2,908 and 1,862 headers
+  in 11 MB against a bound of 8.
+- `flushed` failed both its checks, and the cause was in the tree.
+  Within twice the reserve the write path sets `IOCB_DSYNC` (upstream's
+  case 1, so the strategy allocates at once), and on a holder that
+  data-sync reached `hammer2_vop_fsync()`'s wait for a replica round:
+  with H frozen the write itself answered `ETIMEDOUT` at 29 MiB, H's room
+  less twice its reserve. The same wait made `full` take 122 s, 142
+  credits and 14.5 GB through the relay for a 168 MiB fill, one round per
+  write, and it ran inside the write's freeze count. `4785467a` splits
+  the vop: `hammer2_fsync_file()` is its body and returns the commit's
+  ticket, `hammer2_vop_fsync()` waits on it, and the promotion calls the
+  body alone. A caller's own `O_DSYNC` or `O_SYNC` write still waits.
+- `late` read every media check clean and failed on A's kernel report:
+  the unmount's sync of a PFS faulted in `hammer2_flush_core+0x45f` on an
+  inode chain (key 0x401, flags 0x000c6142) that still named a PFS the
+  same teardown had freed after its last sync failed `ENOSPC`
+  (`fixtures/wire-run-20261214-233833-a.klog`). Two earlier fixes cleared
+  the PFS root chain's `pmp` and the chains of every inode still hashed;
+  an evicted inode's chain the flush could not finish is neither.
+  `c5362a17` (`hammer2_pfs_unbind_chains()`, `XXX`) clears the `pmp` of
+  every chain in memory under the root before the root is dropped.
+
+Both fixes and their controls were written into the design reading before
+trial 2. Trial 2 at `c5362a17` (`trial2.log`, debug) read every arm and
+control as predicted: `full` refused at the same 168 MiB in 1,919 ms with
+3 credits and 178 MB through the relay; `flushed` W1 whole, W2 refused
+after 66 MiB; `late` clean, with 8 failed flushes and 9 PFS frees at B's
+unmount; the module of `7705bd00` faults at the same address in `late`,
+so the fault predates F1.
+
+Documents `10f80fd9` (citations remapped from `7705bd00`, `90cb86fc` and
+`4785467a`, `remap-*.out`, one rewritten by hand and seven harness
+citations moved with each line's text compared; origin rows; XXX table
+914; checkpatch 1,852 to 1,861 with its reasons; the lease note's as-built
+and departure paragraphs and its section 12 row; the porting note; the
+testing row; the operator pages).
+
+### Readings
+
+The batch `final.sh c5362a17` (`final.log`, 08:27Z to 11:36Z), both
+guests at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless
+named, F1's arms under `H2_LEASE=full H2_LEASE_FULL=<arm>`; control
+modules built by `ko.py` (sha256, first 16, in `final.log`), the tip's
+LOCKDEBUG module `5942d83a060c2903` for `ioctl-remote`. In the table L is
+the holder, H the replica, whichever guest each was.
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `full` | 37 of 37: refused `ENOSPC` at 168 MiB (cap 179) in 1,833 ms, 3 credits, the `fsync` 0 in 1,687 ms, 178 MB through the relay | 37 of 37: 168 MiB in 3,916 ms, 4 credits, 0 in 10,774 ms, 338 MB |
+| `flushed` | 37 of 37: W1 102 MiB, its `fsync` `ETIMEDOUT` (11,134 ms in all); W2 refused after 66 MiB | 37 of 37: 12,537 ms; 66 MiB |
+| `oldpeer` | 36 of 36: 512 MiB admitted | 36 of 36 |
+| `nolink` | 37 of 37 (its harness output overwritten, below) | 37 of 37: H detached, the hint refused, 512 MiB admitted |
+| `late` | 38 of 38: 256 MiB admitted on a 59 MiB room, `ETIMEDOUT` in 11,094 ms, H verified 0 and kept its target, both images clean; no failed flush at either unmount | 38 of 38, 11,952 ms; no failed flush |
+| `full`, module of `7705bd00` | exit 1 on the two subject checks: 512 MiB admitted, the `fsync` `ETIMEDOUT` in 122,080 ms | the same, 125,893 ms |
+| `flushed`, `absolute` | exit 1 on W2's check alone: 102 MiB admitted | the same |
+| `nolink`, `nolinktest` | exit 1 on its check alone: refused `ENOSPC` at 167 MiB | the same |
+| `flushed`, `promotewait` | exit 1 on both `flushed` checks: W1's write `ETIMEDOUT` at 29 MiB in 20,693 ms, W2 1 MiB | the same, 20,972 ms |
+| `late`, `nounbind` | exit 0, void: no failed flush at either unmount | exit 0, void, the same |
+| `syncfs`, `copy`, `snapioc` | 37, 42, 39 | 37, 42, 39 |
+| `frozen`, `frozen-replica`, `idle` | 43, 43, 38 | 43, 43, 38 |
+| `join`, `restart` | 39 each | |
+| `joinpre`, `replica` | 36 each | |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 37 each | `mount` 37 |
+| `gap`, `nolink` (the lease cell) | 35 each | |
+| `cluster-dmsg.sh` plain, TLS, holds, lease | 88, 83, 19, 25 | lease 25 |
+| `cluster-wire.sh` plain, TLS (no lease) | 45, 41 | |
+| `cluster-sync.sh` | 65 | |
+| `ioctl-remote.sh` | 109 of 109 | |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+
+Every row is its run's harness line in `final.log`, which read as the
+batch's header but two. The `nounbind` controls of `late` were void on
+both kernels: neither unmount logged a flush that failed `ENOSPC`, so the
+fault had nothing to reach, and the batch's `late` at the tip is void in
+the same way (no failed flush on either kernel). Over the eight `late`
+runs of the increment the replica's unmount logged 9, 9, 9 and 8 failed
+flushes (trial 1's tip, trial 2's `nounbind`, base and tip) and 0 in the
+batch's four: whether the replica's pass leaves dirty chains for the
+unmount is timing, and a run without them reads nothing about
+`c5362a17`. And the F1 `nolink` arm on debug and the lease cell of the
+same name both wrote `final-nolink-c5362a17.out`, so the arm's harness
+output is the cell's; its `final.log` line (37 of 37) stands, and its
+klogs are `fixtures/wire-run-20261215-003806-{a,b}.klog`. `klogscan.sh`
+read the 102 klogs the batch's outputs name with 0 kernel reports and 0
+"unable to fsync inode"; the two `nolink` klogs it could not reach read 0
+by the same pattern.
+
+The unmount fault is driven on purpose by
+`p8-notes/lease18/unbind-probe.sh`, one guest, one 1 GiB volume: PFS `X`
+and then `Y` made by `pfs-create`, a 1 MiB file written to `X`,
+`fail_alloc_after` 16, `X`, `Y` and `ROOT` unmounted in that order. The
+budget lets the file's chains be allocated and refuses their parent, so
+`X`'s sync fails and the last unmount's `hammer2_pfsfree_scan()` frees
+`X` with an inode chain still carrying `UPDATE`, then syncs `Y`, after
+`X` on the PFS list. A first form with `X` alone and every allocation
+refused was void twice (`unbind-nounbind-debug-4.out`,
+`unbind-tip-debug-5.out`): its failures came before the file's chains
+existed, and no PFS synced after `X`'s free. The budget is the first of a
+sweep (`unbind-v2-nounbind-debug-n16.out`), where the module without the
+walk printed "inode chain 0000000000000400/0 holds freed pmp" and faulted
+at `hammer2_flush_core+0x45f` on the freed PFS's address plus 0x1e18,
+trial 1's instruction and offset.
+
+`unbind-runs.sh` then ran the probe at budget 16 six times on each
+kernel (`unbind-runs.log`, `unbind-v2-*-r<n>.out`, 11:46Z to 11:57Z).
+Every run's premise was the same, 10 failed flushes before the last
+unmount. The module without the walk (twice per kernel) and the module
+of `7705bd00` (once per kernel) printed "holds freed pmp" and faulted in
+every run: on debug a page fault at `hammer2_flush_core+0x45f`, on KASAN
+"vmalloc-out-of-bounds in hammer2_flush_core" (the PFS is vmalloc'd), and
+`rmmod` then refused the module as in use. The tip (three runs per
+kernel) printed no such line and no report, freed all five PFS, read
+"0 inode, 0 chain, 0 modified, 0 dio" at the device's last unmount, and
+unloaded.
+
+### Review and instruments
+
+Code review round 1 (role:reviewer, over `7705bd00..c5362a17`, brief
+`review-code-round1-brief.md`) returned FIX-FIRST on one finding, which
+the author refused at its lines with the other three
+(`review-code-round1-dispositions.md`): `hammer2_pfs_bdev()` hands out a
+local device only, which a mounted PFS keeps, and every caller of
+`hammer2_vfs_enospace()` is a frontend path of a mounted PFS. The review
+ran on trial 2 alone; nothing in `src/` came from it, and no second round
+was dispatched. W=1 0 on the four trees with and without
+`HAMMER2_INVARIANTS`, analyzer 16 and smatch 59 with 0 differing from
+1.0.153's sets, compile database 24 (`host-instruments-c5362a17.log`).
+`src/` has not moved since `c5362a17`.
+
+### Left open
+
+- The figure is one per holder: a third member needs one each
+  (`DEFER(stage 4's third member)`). `statfs` reports the holder's own
+  device.
+- The comment above `hammer2_lease_slot()` describes
+  `hammer2_lease_member()`'s contract, "under hammer2_mntlk", while the
+  helper is called unlocked from frontend paths; it moves with the next
+  change to that function.
+- Near the reserve every write runs fsync's whole PFS commit, since the
+  promotion goes through it (1.0.102), where upstream's case 1 writes the
+  file's buffers alone. No run reads what a fill there costs per write on
+  any member.
+- The unmount fault's driver is a note's script, not a fleet script: no
+  gate or harness runs it. It moves under `script/` with the next change
+  to `hammer2_pfsfree_scan()`.
