@@ -86,6 +86,7 @@ struct hammer2_remote_snap {
 	uint64_t		ticket;		/* Linux: the source's fsync tickets its sync took */
 	hammer2_blockset_t	blockset;	/* Linux: its root's, the tree a VERIFIED holds */
 	int			cl;		/* Linux: the element it was taken of */
+	hammer2_off_t		hfree;		/* Linux: F1, that element's device's free after the sync */
 };
 
 /*
@@ -799,6 +800,8 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	snap->clid = spmp->pfs_clid;	/* before the root is fed */
 	snap->tid = *tidp;		/* Linux: the cut a VERIFIED names */
 	snap->cl = clindex;
+	/* Linux: F1, the free space the replica's figure is compared with */
+	snap->hfree = hmp->voldata.allocator_free;
 	hammer2_spin_sh(&spmp->blockset_spin);
 	snap->blockset = spmp->pfs_iroot_blocksets[0];
 	hammer2_spin_unsh(&spmp->blockset_spin);
@@ -3041,11 +3044,13 @@ hammer2_lease_answer(int error)
  */
 static int
 hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
-    const hammer2_volconf_t *asker, const char *peer)
+    const hammer2_volconf_t *asker, const char *peer, hammer2_off_t rfree,
+    hammer2_off_t rreserved)
 {
 	struct hammer2_remote *rm = hmp->remote;
 	struct hammer2_remote_snap *snap;
 	hammer2_blockset_t bset;
+	hammer2_off_t hfree = 0;
 	uint64_t ticket = 0;
 	int found = 0, cl = -1;
 
@@ -3059,6 +3064,7 @@ hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 				ticket = snap->ticket;
 				bset = snap->blockset;
 				cl = snap->cl;
+				hfree = snap->hfree;
 				found = 1;
 				break;
 			}
@@ -3070,6 +3076,18 @@ hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 		    peer, asker->lease_data_term,
 		    (unsigned long long)asker->lease_cut, pmp->lease_holder);
 		return (EALREADY);
+	}
+	/*
+	 * Linux: F1 (section 5).  The replica's room against the holder's for
+	 * the same tree, the cut this credit names; a reserve of 0 is an older
+	 * replica's VERIFIED, which carries no figure.
+	 */
+	if (rreserved != 0) {
+		hammer2_spin_ex(&pmp->blockset_spin);
+		pmp->lease_fdelta = (int64_t)(hfree - rfree);
+		pmp->lease_freserved = rreserved;
+		pmp->lease_fterm = asker->lease_data_term;
+		hammer2_spin_unex(&pmp->blockset_spin);
 	}
 	if (ticket > pmp->lease_acked) {
 		hammer2_spin_ex(&pmp->blockset_spin);
@@ -3150,7 +3168,8 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		    hammer2_lease_grant(pmp, (uint32_t)term);
 	hammer2_lease_promise(pmp, asker.lease_term);
 	if (req->idx == DMSG_HM2_VERIFIED_IDX)
-		error = hammer2_lease_credit(hmp, pmp, &asker, peer);
+		error = hammer2_lease_credit(hmp, pmp, &asker, peer,
+		    req->req.key_beg, req->req.key_end);
 	if (req->idx == DMSG_HM2_HINT_IDX)
 		hammer2_lease_hinted(pmp, peer);
 	hammer2_pfs_wend(wg);
@@ -3176,8 +3195,8 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
  */
 int
 hammer2_lease_ask(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
-    uint64_t term, const hammer2_volconf_t *mine, hammer2_volconf_t *theirs,
-    uint32_t *answer)
+    uint64_t term, uint64_t key_end, const hammer2_volconf_t *mine,
+    hammer2_volconf_t *theirs, uint32_t *answer)
 {
 	struct hammer2_rcall *call;
 	struct hammer2_rframe *f;
@@ -3185,7 +3204,7 @@ hammer2_lease_ask(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	int error, nrow = 0;
 
 	deadline = jiffies + msecs_to_jiffies(hammer2_remote_timeout_ms);
-	call = hammer2_rcall_start(cdev, idx, clid, 0, term, 0, 0, 0,
+	call = hammer2_rcall_start(cdev, idx, clid, 0, term, key_end, 0, 0,
 	    (const char *)mine, sizeof(*mine), 0, &error);
 	if (call == NULL)
 		return (hammer2_error_to_errno(error));
@@ -3210,6 +3229,8 @@ hammer2_lease_ask(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
  * snapshot's device, once its pass verified and its commit returned 0
  * (doc/LEASE_PROTOCOL_DESIGN.md, section 6).  The record is read after the
  * level write, so its data_term and cut are those the pass verified in.
+ * Its device's free and reserved bytes ride key_beg and key_end, F1: the
+ * holder's reserve reads them (section 5).
  * Called under no lock, as hammer2_lease_ask() requires; takes a reference
  * of its own on cdev.  An errno, with *answer the holder's code on 0.
  */
@@ -3218,8 +3239,16 @@ hammer2_lease_verified(hammer2_pfs_t *pmp, hammer2_dev_t *cdev,
     uint32_t *answer)
 {
 	hammer2_volconf_t mine, theirs;
-	int error;
+	hammer2_dev_t *hmp;
+	hammer2_off_t free = 0, reserved = 0;
+	int error, i;
 
+	i = hammer2_lease_slot(pmp);
+	hmp = i < 0 ? NULL : hammer2_pfs_bdev(pmp, i);
+	if (hmp) {
+		free = hmp->voldata.allocator_free;	/* SMP races ok */
+		reserved = hmp->free_reserved;
+	}
 	hammer2_lease_record(pmp, &mine);
 #if defined(HAMMER2_LOCKDEBUG)
 	/* Linux: the control for the holder's term and cut tests */
@@ -3227,10 +3256,12 @@ hammer2_lease_verified(hammer2_pfs_t *pmp, hammer2_dev_t *cdev,
 		mine.lease_data_term++;
 	else if (READ_ONCE(hammer2_lease_verified_skew) == 2)
 		mine.lease_cut++;
+	else if (READ_ONCE(hammer2_lease_verified_skew) == 3)
+		reserved = 0;	/* an older replica's: no figure (F1) */
 #endif
 	hammer2_remote_dev_ref(cdev);
 	error = hammer2_lease_ask(cdev, DMSG_HM2_VERIFIED_IDX, &pmp->pfs_clid,
-	    0, &mine, &theirs, answer);
+	    free, reserved, &mine, &theirs, answer);
 	hammer2_remote_dev_drop(cdev);
 
 	return (error);
@@ -3291,11 +3322,57 @@ hammer2_lease_hint(hammer2_pfs_t *pmp)
 		return;
 	hammer2_lease_record(pmp, &mine);
 	error = hammer2_lease_ask(cdev, DMSG_HM2_HINT_IDX, &pmp->pfs_clid, 0,
-	    &mine, &theirs, &answer);
+	    0, &mine, &theirs, &answer);
 	hammer2_remote_dev_drop(cdev);
 	if (error)
 		pr_info_ratelimited("hammer2: lease hint not sent: error %d\n",
 		    error);
+}
+
+/*
+ * Linux: F1 (doc/LEASE_PROTOCOL_DESIGN.md, section 5).  A lease holder's
+ * reserve, the least free and largest reserve over its own elements as
+ * hammer2_vfs_enospace() reads them, also reads its replica's room: its free
+ * space less the replica's shortfall against it at the last credited cut,
+ * and the replica's reserve.  So a write the replica cannot store is refused
+ * here, and bytes the holder flushes after that cut are charged without a
+ * new VERIFIED.  The figure holds while its term is held and the member
+ * device's link is open, which is reachability; with none, the holder's own
+ * space alone, since a silent replica is not a full disk.  SMP races ok, as
+ * the caller's.  DEFER(stage 4's third member): one figure per member, the
+ * (k - 1)-th largest of the fresh ones.
+ */
+void
+hammer2_lease_enospace(hammer2_pfs_t *pmp, hammer2_off_t *nominal,
+    hammer2_off_t *reserved)
+{
+	uint32_t term = READ_ONCE(pmp->lease_holder), fterm;
+	struct hammer2_remote *rm;
+	hammer2_off_t res;
+	hammer2_dev_t *hmp;
+	int64_t delta;
+	int i;
+
+	if (term == 0)
+		return;
+	hammer2_spin_sh(&pmp->blockset_spin);
+	delta = pmp->lease_fdelta;
+	res = pmp->lease_freserved;
+	fterm = pmp->lease_fterm;
+	hammer2_spin_unsh(&pmp->blockset_spin);
+	if (res == 0 || fterm != term)
+		return;
+	i = hammer2_lease_slot(pmp);
+	hmp = i < 0 ? NULL : hammer2_pfs_bdev(pmp, i);
+	rm = hmp ? hmp->remote : NULL;
+	if (rm == NULL || READ_ONCE(rm->state) != HAMMER2_REMOTE_OPEN ||
+	    READ_ONCE(rm->cdev) == NULL)
+		return;
+	if (delta > 0)
+		*nominal = *nominal > (hammer2_off_t)delta ?
+		    *nominal - delta : 0;
+	if (*reserved < res)
+		*reserved = res;
 }
 
 /*
@@ -3554,7 +3631,7 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 
 	/* the gather, without the lock */
 	if (cdev && hammer2_lease_ask(cdev, DMSG_HM2_LEASEREC_IDX, clid, 0,
-	    &mine, &theirs, &answer) == 0)
+	    0, &mine, &theirs, &answer) == 0)
 		nrec = 2;
 #if defined(HAMMER2_LOCKDEBUG)
 	HAMMER2_DEBUG_HOLD(hammer2_lease_elect_hold_ms, "lease elect");
@@ -3606,8 +3683,8 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 
 	/* the request, without the lock */
 	if (members > 1 && cdev &&
-	    hammer2_lease_ask(cdev, DMSG_HM2_LEASETERM_IDX, clid, want, &mine,
-	    &theirs, &answer) == 0 && answer != DMSG_HM2_LEASE_BUSY) {
+	    hammer2_lease_ask(cdev, DMSG_HM2_LEASETERM_IDX, clid, want, 0,
+	    &mine, &theirs, &answer) == 0 && answer != DMSG_HM2_LEASE_BUSY) {
 		/* Linux: a frozen member's busy is no answer, as unreachable */
 		nrec = 3;	/* a reply to the request */
 		if (answer == DMSG_HM2_LEASE_OK)
@@ -3707,7 +3784,7 @@ hammer2_lease_ask_label(const char *label, int term_cmd, uint64_t term)
 	hammer2_lk_unlock(&hammer2_mntlk);
 	if (cdev) {
 		error = hammer2_lease_ask(cdev, term_cmd ? DMSG_HM2_LEASETERM_IDX :
-		    DMSG_HM2_LEASEREC_IDX, &clid, term, &mine, &theirs, &answer);
+		    DMSG_HM2_LEASEREC_IDX, &clid, term, 0, &mine, &theirs, &answer);
 		hammer2_remote_dev_drop(cdev);
 	}
 	pr_info("hammer2: lease ask %s %s %llu error %d answer %u term %u data_term %u held %u cut %016llx\n",
