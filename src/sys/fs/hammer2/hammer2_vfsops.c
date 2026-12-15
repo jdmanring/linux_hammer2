@@ -1328,6 +1328,42 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 	}
 }
 
+/*
+ * XXX Linux: a chain under a PFS root that the PFS's last sync could not
+ * flush stays in the device's tree after the PFS is freed, naming it, and
+ * the next flush of that device reads the freed PFS through it.  Measured
+ * on a lease replica's full device: an inode chain the flush left with
+ * UPDATE, its inode evicted, so the inode hash hammer2_pfsfree() walks no
+ * longer reached it, faulted the unmount's sync of the next PFS.  Every
+ * chain in memory under the root stops naming the PFS; a NULL pmp is the
+ * state the chain code expects of a chain no PFS owns.  The parent's spin
+ * is let go around the recursion, each child held by a reference, as
+ * hammer2_unmount_scrap() does.
+ */
+static void
+hammer2_pfs_unbind_chains(hammer2_chain_t *parent, hammer2_pfs_t *pmp)
+{
+	hammer2_chain_t *chain, *next;
+
+	if (parent->pmp == pmp)
+		WRITE_ONCE(parent->pmp, NULL);
+	hammer2_spin_ex(&parent->core.spin);
+	chain = RB_MIN(hammer2_chain_tree, &parent->core.rbtree);
+	if (chain)
+		hammer2_chain_ref(chain);
+	hammer2_spin_unex(&parent->core.spin);
+	while (chain) {
+		hammer2_pfs_unbind_chains(chain, pmp);
+		hammer2_spin_ex(&parent->core.spin);
+		next = RB_NEXT(hammer2_chain_tree, &parent->core.rbtree, chain);
+		if (next)
+			hammer2_chain_ref(next);
+		hammer2_spin_unex(&parent->core.spin);
+		hammer2_chain_drop(chain);
+		chain = next;
+	}
+}
+
 void
 hammer2_pfsfree_scan(hammer2_dev_t *hmp, int which)
 {
@@ -1438,8 +1474,9 @@ again:
 				 * pmp is a state the chain code expects: it
 				 * is what a super-root chain carries, and
 				 * every read of chain->pmp tests it first.
+				 * The chains under it too (just above).
 				 */
-				rchain->pmp = NULL;
+				hammer2_pfs_unbind_chains(rchain, pmp);
 				hammer2_chain_drop(rchain);
 				/* focus hint */
 				if (iroot->cluster.focus == rchain)
