@@ -566,6 +566,28 @@ would wait on a round its own remount ends. The copy is `/* Linux */`,
 has no upstream counterpart, and must follow `sync_filesystem()` when
 the kernel of record moves.
 
+A lease holder's reserve reads its replica's room. Upstream's
+`hammer2_vfs_enospace()` takes the least free space and the largest
+reserve over the PFS's master elements, and a holder registers no
+element for its replica, so it counted its own device alone and admitted
+writes the replica's pass then failed to store. One `/* Linux */` call
+after that loop, `hammer2_lease_enospace()`, folds in the figure the
+replica's last credited `VERIFIED` carried, as the difference between
+the two devices' free space at that cut, while the link can carry a
+request. The difference, and not the replica's free space as reported,
+is what charges the bytes the holder flushes between two
+acknowledgments.
+
+The write path's promotion within twice the reserve (upstream's case 1,
+`IOCB_DSYNC` here) used to reach a lease holder's wait for a replica
+round through `->fsync`, so a plain `write(2)` could answer `ETIMEDOUT`,
+the wait ran inside the write's freeze count, and a fill near the
+reserve cost a round per write: 168 MiB took 122 s and moved 14.5 GB
+over the link. The promotion needs the strategy to allocate now and no
+more, so it runs fsync's commit (`hammer2_fsync_file()`) and does not
+wait; the difference above charges what it commits. A caller's own
+`O_DSYNC` or `O_SYNC` write still waits.
+
 What each descriptor hears is measured against ext4 on one dm target
 (`fsync-errseq.sh`; the record, "fsync answered EPERM, hid the error
 from syncfs, and a failed write left a volume that did not mount"). Where
