@@ -1062,13 +1062,13 @@ to what an admitted member can do by withholding `VERIFIED`.
 
 ### Still to read
 
-- What the replica's pass leaves on a full device. The term record
-  needs no allocation, since the volume header is written in place
-  (section 2), and the target snapshot was taken before the pass wrote,
-  so both survive; what the pass's own failure path does on a full
-  volume has been read only on the local pass (`test-enospc.sh` reads
-  the frontend), and is the reading of 3.2.6's cell, with the replica on
-  the smaller volume.
+- What the replica's pass leaves on a full device, over many rounds.
+  One round is read (1.0.154, F1's `late` arm): the pass fails
+  unverified, keeps its target, sends no `VERIFIED`, both images check
+  clean, and an unmount whose last sync failed no longer leaves a chain
+  naming the freed PFS. A failure path met round after round, with the
+  replica on the smaller volume, is the reading of 3.2.6's cell; the
+  term record needs no allocation (section 2).
 
 ## 6. What an `fsync` on the holder waits for
 
