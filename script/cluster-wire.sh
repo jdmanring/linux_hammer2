@@ -3864,7 +3864,13 @@ if [ "$RAW" = 1 ]; then
 		# crosses: A's side may read 0.
 		[ "$rba" -gt 0 ] && [ "$mab" = 0 ] && [ "$mba" = 0 ]; check "relay: B's ClientHello crosses the raw relay and no dmsg header either way" $? "a>b $rab bytes, b>a $rba, headers $mab and $mba, trace wire-run-$stamp.trace"
 	elif [ "$TLS" = 1 ]; then
-		[ "$rab" -gt 0 ] && [ "$rba" -gt 0 ] && [ "$mab" = 0 ] && [ "$mba" = 0 ]; check "relay: bytes cross both ways through the raw relay and no dmsg header among them" $? "a>b $rab bytes, b>a $rba, headers $mab and $mba, trace wire-run-$stamp.trace"
+		# The match is four bytes at any offset, which ciphertext hits by
+		# chance once in 2^32 bytes: H2_LEASE=full moves 14.5 GB a>b and
+		# read 8. A plaintext link carries a header per message, hundreds
+		# of thousands at that volume, so the bound is four times chance
+		# plus 8 each way, and the control below still reads at least 8.
+		hab=$((rab / 1073741824 + 8)) hba=$((rba / 1073741824 + 8))
+		[ "$rab" -gt 0 ] && [ "$rba" -gt 0 ] && [ "$(num "$mab" 999999999)" -le "$hab" ] && [ "$(num "$mba" 999999999)" -le "$hba" ]; check "relay: bytes cross both ways through the raw relay and no dmsg header among them beyond chance" $? "a>b $rab bytes, b>a $rba, headers $mab and $mba (bounds $hab and $hba), trace wire-run-$stamp.trace"
 	else
 		[ "$rab" -gt 0 ] && [ "$rba" -gt 0 ] && [ "$(num "$mab" 0)" -ge 8 ] && [ "$(num "$mba" 0)" -ge 8 ]; check "control: the raw relay counts the dmsg header in a plaintext link's bytes both ways" $? "a>b $rab bytes, b>a $rba, headers $mab and $mba, trace wire-run-$stamp.trace"
 	fi
