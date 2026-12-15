@@ -1695,6 +1695,25 @@ hammer2_rcall_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
 }
 
 /*
+ * Linux: whether no request can be sent on the link, which is the call's
+ * test under rc->mtx and F1's freshness test without it.  A link whose
+ * reader has exited is dead before the quiesce marks it: the writer,
+ * draining toward its exit, fails a new state only at its next half-second
+ * tick (kern_dmsg.c), and the remote state stays open until a reconnect or
+ * the device's teardown.  rc->lhmp is the device carrying the link, which
+ * outlives the connection.
+ */
+static int
+hammer2_rconn_dead(struct hammer2_rconn *rc)
+{
+	hammer2_dev_t *lhmp = READ_ONCE(rc->lhmp);
+
+	return (READ_ONCE(rc->dead) || lhmp == NULL ||
+	    (READ_ONCE(lhmp->iocom.flags) & KDMSG_IOCOMF_PROTO2) == 0 ||
+	    (READ_ONCE(lhmp->iocom.flags) & KDMSG_IOCOMF_EXITNOACC));
+}
+
+/*
  * Send one request: the XOP at descriptor index idx, under the inode inum
  * of the PFS whose cluster id is clid.  Returns the call, or NULL with
  * *errorp set when the link is gone.
@@ -1722,15 +1741,12 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	INIT_LIST_HEAD(&call->frames);
 
 	/*
-	 * A link whose reader has exited is dead before the quiesce marks it:
-	 * the writer, draining toward its exit, fails a new state only at its
-	 * next half-second tick (kern_dmsg.c), so a pass sending one request
-	 * per deferred directory would wait that long on each.
+	 * A link whose reader has exited is refused here and not at the
+	 * writer's next tick, so a pass sending one request per deferred
+	 * directory does not wait half a second on each.
 	 */
 	mutex_lock(&rc->mtx);
-	if (rc->dead || rc->lhmp == NULL ||
-	    (rc->lhmp->iocom.flags & KDMSG_IOCOMF_PROTO2) == 0 ||
-	    (READ_ONCE(rc->lhmp->iocom.flags) & KDMSG_IOCOMF_EXITNOACC)) {
+	if (hammer2_rconn_dead(rc)) {
 		mutex_unlock(&rc->mtx);
 		kfree(call);
 		hammer2_remote_dev_drop(cdev);
@@ -3337,7 +3353,8 @@ hammer2_lease_hint(hammer2_pfs_t *pmp)
  * and the replica's reserve.  So a write the replica cannot store is refused
  * here, and bytes the holder flushes after that cut are charged without a
  * new VERIFIED.  The figure holds while its term is held and the member
- * device's link is open, which is reachability; with none, the holder's own
+ * device's link could carry a request (hammer2_rconn_dead(), the call's own
+ * test), which is reachability; with none, the holder's own
  * space alone, since a silent replica is not a full disk.  SMP races ok, as
  * the caller's.  DEFER(stage 4's third member): one figure per member, the
  * (k - 1)-th largest of the fresh ones.
@@ -3351,7 +3368,7 @@ hammer2_lease_enospace(hammer2_pfs_t *pmp, hammer2_off_t *nominal,
 	hammer2_off_t res;
 	hammer2_dev_t *hmp;
 	int64_t delta;
-	int i;
+	int i, live;
 
 	if (term == 0)
 		return;
@@ -3365,8 +3382,14 @@ hammer2_lease_enospace(hammer2_pfs_t *pmp, hammer2_off_t *nominal,
 	i = hammer2_lease_slot(pmp);
 	hmp = i < 0 ? NULL : hammer2_pfs_bdev(pmp, i);
 	rm = hmp ? hmp->remote : NULL;
-	if (rm == NULL || READ_ONCE(rm->state) != HAMMER2_REMOTE_OPEN ||
-	    READ_ONCE(rm->cdev) == NULL)
+	if (rm == NULL)
+		return;
+	/* the connection lives while rm->cdev names it, under rm->lock */
+	spin_lock(&rm->lock);
+	live = rm->state == HAMMER2_REMOTE_OPEN && rm->cdev &&
+	    !hammer2_rconn_dead(rm->cdev->rconn);
+	spin_unlock(&rm->lock);
+	if (!live)
 		return;
 	if (delta > 0)
 		*nominal = *nominal > (hammer2_off_t)delta ?
