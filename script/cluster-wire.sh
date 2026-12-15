@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=copy|elect|down|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev|syncfs runs an election of section 3 of
+# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev|syncfs runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -484,6 +484,21 @@ ACKIDLE=${H2_LEASE_ACKIDLE:-0}	# idle's control: L's idle compare skipped, the c
 HINTOFF=${H2_LEASE_HINTOFF:-0}	# copy's control: L's fsync sends no hint, H's pass waits out its poll
 FROZEN=${H2_LEASE_FROZEN:-0}	# idle's: L's device hashed with both its mounts frozen; ctl, H's threads frozen too; replica, H's mounts frozen instead
 case $FROZEN in 0|1|ctl|replica) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_FROZEN is 0, 1, ctl or replica" >&2; exit 2;; esac
+# H2_LEASE=full, F1 (doc/LEASE_PROTOCOL_DESIGN.md, section 5): the holder's
+# reserve reads the replica's room. H's ROOT is filled until H's device has
+# H2_LEASE_KEEP MiB (128) above its reserve, then L's fsync of 1 MiB is
+# credited with H's figure, then the arm H2_LEASE_FULL: full (L writes 512
+# MiB, refused ENOSPC past H's room, its fsync 0), flushed (H's threads
+# frozen, L writes 60% of H's room with dd's fsync, which answers ETIMEDOUT
+# once committed, then as much again, refused partway), oldpeer (H's
+# VERIFIED sends reserve 0, L's 512 MiB admitted), nolink (the relay hung
+# up after the credit, L's 512 MiB admitted), late (the credit first, then
+# H filled to 64 MiB, L's 256 MiB admitted and its fsync ETIMEDOUT, H's
+# pass unverified with its target kept). Expected readings in
+# p8-notes/lease18/design-reading.md in the data tree.
+FULL=${H2_LEASE_FULL:-full}
+case $FULL in full|flushed|oldpeer|nolink|late) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_FULL is full, flushed, oldpeer, nolink or late" >&2; exit 2;; esac
+FKEEP=${H2_LEASE_KEEP:-128}
 SNAPIOC=${H2_LEASE_SNAPIOC:-0}	# idle's: a snapshot ioctl on L's ROOT, nothing frozen, after a remount and the replica's polls
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
@@ -576,7 +591,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; copy|elect|down|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev|syncfs) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, gap, gone, idle, join, joinpre, mount, nolink, restart, replica, rodev or syncfs" >&2; exit 2;; esac
+case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev|syncfs) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, mount, nolink, restart, replica, rodev or syncfs" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1627,6 +1642,45 @@ thrfreeze)
 ackms)
 	[ -w $P/lease_ack_ms ] || { echo "wire: COULD-NOT-RUN: the module has no lease_ack_ms; it predates row 7's wait"; exit 2; }
 	echo "$2" > $P/lease_ack_ms; echo "lease-ack-ms $(cat $P/lease_ack_ms)"
+	;;
+room)
+	# room <tag>: this device's MiB above its reserve and the reserve,
+	# read through ROOT's statfs (f_bfree is allocator_free; the reserve
+	# is a twentieth of the allocator's size, hammer2_get_tree())
+	set -- "$2" $(stat -f -c '%S %b %f' $R)
+	echo "$1-res $(( $3 * $2 / 20 / 1048576 ))"
+	echo "$1-room $(( ($4 * $2 - $3 * $2 / 20) / 1048576 ))"
+	;;
+fill)
+	# fill <tag> <MiB>: random bytes written to ROOT until this device has
+	# <MiB> above its reserve, then ROOT synced; the room after
+	set -- "$2" "$3" $(stat -f -c '%S %b %f' $R)
+	n=$(( ($5 * $3 - $4 * $3 / 20) / 1048576 - $2 ))
+	echo "$1-mib $n"
+	if [ "$n" -gt 0 ]; then dd if=/dev/urandom of=$R/f1fill-$1 bs=1M count=$n 2> /tmp/h2fill-err; echo "$1-rc $?"; else echo "$1-rc 0"; fi
+	sync -f $R; echo "$1-sync $?"
+	set -- "$1" $(stat -f -c '%S %b %f' $R)
+	echo "$1-room $(( ($4 * $2 - $3 * $2 / 20) / 1048576 ))"
+	;;
+big)
+	# big <tag> <MiB> [fsync|ddfsync]: random bytes written to CL in MiB
+	# blocks, dd's status, time, error and the MiB the file holds; fsync,
+	# then an fsync of it, its status, time and error; ddfsync, dd's own
+	c=; [ "${4:-}" = ddfsync ] && c=conv=fsync
+	t0=$(date +%s%N)
+	dd if=/dev/urandom of=$C/lease-$2 bs=1M count=$3 $c 2> /tmp/h2big-err; echo "$2-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	echo "$2-err $(grep '^dd:' /tmp/h2big-err | head -1 | sed 's/.*: //')"
+	echo "$2-mib $(( $(stat -c %s $C/lease-$2 2>/dev/null || echo 0) / 1048576 ))"
+	if [ "${4:-}" = fsync ]; then
+		t0=$(date +%s%N); sync "$C/lease-$2" 2> /tmp/h2big-err; echo "$2-fs-rc $?"
+		echo "$2-fs-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+		echo "$2-fs-err $(head -1 /tmp/h2big-err | sed 's/.*: //')"
+	fi
+	;;
+tgt)
+	# tgt <tag>: whether the pass's target snapshot is listed on ROOT
+	echo "$2-listed $(hammer2 -s $R pfs-list 2>/dev/null | grep -c 'CL\.h2sync-tgt')"
 	;;
 read)
 	cat $C/lease-$3 > /tmp/h2rd 2> /tmp/h2rd-err; echo "$2-rc $?"
@@ -2700,6 +2754,23 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
 		    phase $LL lease.sh sfsync sb && phase $LL lease.sh sffrz sf && phase $LL lease.sh sfumt su;;
+	full)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$FULL" = oldpeer ] && echo 3) &&
+		    phase $LL lease.sh ackms "$([ "$FULL" = full ] && echo 120000 || echo 10000)" &&
+		    { [ "$FULL" = late ] || phase $LH lease.sh fill ff "$FKEEP"; } &&
+		    phase $LL lease.sh write lw && phase $LH lease.sh room fr && phase $LH lease.sh mark fm &&
+		    case $FULL in
+		    full)	phase $LL lease.sh big fb 512 fsync;;
+		    oldpeer) phase $LL lease.sh big fb 512;;
+		    flushed) FW=$(( ( $(num "$(val $LH fr-room)" 0) + $(num "$(val $LH fr-res)" 0) / 2 ) * 6 / 10 )) &&
+			    phase $LH lease.sh thrfreeze 1 && phase $LL lease.sh big w1 "$FW" ddfsync &&
+			    phase $LL lease.sh big w2 "$FW"; phase $LH lease.sh thrfreeze 0;;
+		    nolink) phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+			    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
+			    phase $LL lease.sh write lx && phase $LL lease.sh big fb 512;;
+		    late)	phase $LH lease.sh fill ff 64 && phase $LH lease.sh mark fm2 &&
+			    phase $LL lease.sh big fb 256 fsync && phase $LH lease.sh tgt ft &&
+			    phase $LH lease.sh since fs "$(num "$(val $LH fm2-beg0)" 0)" "$(num "$(val $LH fm2-ver0)" 0)";;
+		    esac;;
 	copy)	{ [ "$HINTOFF" != 1 ] || phase $LL lease.sh hintoff; } &&
 		    phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") &&
 		    phase $LL lease.sh write lw && phase $LL lease.sh write lw2 && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
@@ -2921,6 +2992,33 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LL" sf-frz)" = 0 ] && [ "$(val "$LL" sf-rc)" = 0 ] && [ "$(num "$(val "$LL" sf-ms)" 99999)" -lt 2000 ] && [ "$(val "$LL" sf-thaw)" = 0 ]; check "syncfs: a syncfs of frozen L returns 0 at once, the link hung up" $? "${LL:-?} freeze $(val "$LL" sf-frz), rc $(val "$LL" sf-rc) in $(val "$LL" sf-ms) ms, thaw $(val "$LL" sf-thaw)"
 		[ "$(val "$LL" su-rc)" = 0 ] && [ "$(num "$(val "$LL" su-ms)" 99999)" -lt 5000 ] && [ "$(val "$LL" su-mount)" = 0 ]; check "syncfs: an unmount of L with a file to write and the link hung up does not wait" $? "${LL:-?} rc $(val "$LL" su-rc) in $(val "$LL" su-ms) ms, mounted read-only again $(val "$LL" su-mount)"
 		;;
+	full)
+		# F1: L, the holder, reads H's room once H's VERIFIED is credited
+		fr=$(num "$(val "$LH" fr-room)" 0); fq=$(num "$(val "$LH" fr-res)" 0); fcap=$((fr + fq / 2 + 8))
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LL" lease-credited)" 0)" -ge 1 ]; check "full: L elected at term 1, and its fsync of 1 MiB credited by H's VERIFIED" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc) in $(val "$LL" lw-ms) ms; credits $(val "$LL" lease-credited)"
+		[ "$FULL" = late ] || { [ "$(val "$LH" ff-rc)" = 0 ] && [ "$(val "$LH" ff-sync)" = 0 ] && [ "$fr" -ge $((FKEEP - 16)) ] && [ "$fr" -le $((FKEEP + 16)) ]; }; check "full: H's ROOT filled until H's device has about $FKEEP MiB above its reserve" $? "${LH:-?} fill $(val "$LH" ff-mib) MiB rc $(val "$LH" ff-rc) sync $(val "$LH" ff-sync); room ${fr} MiB, reserve ${fq} MiB"
+		case $FULL in
+		full)
+			[ "$(val "$LL" fb-rc)" != 0 ] && [ "$(val "$LL" fb-err)" = "No space left on device" ] && [ "$(num "$(val "$LL" fb-mib)" 999)" -le "$fcap" ]; check "full: L's 512 MiB write is refused ENOSPC within H's room above half its reserve (F1)" $? "${LL:-?} rc $(val "$LL" fb-rc) '$(val "$LL" fb-err)', $(val "$LL" fb-mib) MiB written in $(val "$LL" fb-ms) ms, cap ${fcap} MiB"
+			[ "$(val "$LL" fb-fs-rc)" = 0 ]; check "full: L's fsync of what was admitted returns 0, H holding it" $? "${LL:-?} rc $(val "$LL" fb-fs-rc) '$(val "$LL" fb-fs-err)' in $(val "$LL" fb-fs-ms) ms; credits $(val "$LL" lease-credited)";;
+		oldpeer)
+			[ "$(val "$LH" cs-vskew)" = 3 ] && [ "$(val "$LL" fb-rc)" = 0 ] && [ "$(num "$(val "$LL" fb-mib)" 0)" = 512 ]; check "oldpeer: H's VERIFIED carries no figure, and L admits all 512 MiB by its own room" $? "${LH:-?} skew $(val "$LH" cs-vskew); ${LL:-?} rc $(val "$LL" fb-rc) '$(val "$LL" fb-err)', $(val "$LL" fb-mib) MiB";;
+		flushed)
+			fw=$(( (fr + fq / 2) * 6 / 10 ))
+			[ "$(val "$LL" w1-rc)" != 0 ] && [ "$(val "$LL" w1-err)" = "Connection timed out" ] && [ "$(num "$(val "$LL" w1-mib)" 0)" = "$fw" ]; check "flushed: with H's threads frozen L's first ${fw} MiB is committed and its fsync answers ETIMEDOUT" $? "${LL:-?} rc $(val "$LL" w1-rc) '$(val "$LL" w1-err)', $(val "$LL" w1-mib) MiB in $(val "$LL" w1-ms) ms"
+			[ "$(val "$LL" w2-rc)" != 0 ] && [ "$(val "$LL" w2-err)" = "No space left on device" ] && [ "$(num "$(val "$LL" w2-mib)" 999)" -lt "$fw" ]; check "flushed: L's second ${fw} MiB is refused partway, the first charged against H's room with no new VERIFIED" $? "${LL:-?} rc $(val "$LL" w2-rc) '$(val "$LL" w2-err)', $(val "$LL" w2-mib) MiB";;
+		nolink)
+			[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" lease-hint-unsent)" 0)" -ge 1 ]; check "nolink: the relay hung up, H detached, and L's next hint refused by the dead link" $? "${LH:-?} detached $(val "$LH" lease-detached); ${LL:-?} hints unsent $(val "$LL" lease-hint-unsent), lx rc $(val "$LL" lx-rc) '$(val "$LL" lx-err)'"
+			[ "$(val "$LL" fb-rc)" = 0 ] && [ "$(num "$(val "$LL" fb-mib)" 0)" = 512 ]; check "nolink: with no link L admits all 512 MiB by its own room, a silent replica not a full disk" $? "${LL:-?} rc $(val "$LL" fb-rc) '$(val "$LL" fb-err)', $(val "$LL" fb-mib) MiB";;
+		late)
+			[ "$(val "$LH" ff-rc)" = 0 ] && [ "$(num "$(val "$LH" ff-room)" 999)" -le 80 ] && [ "$(val "$LL" fb-rc)" = 0 ] && [ "$(num "$(val "$LL" fb-mib)" 0)" = 256 ]; check "late: H filled to about 64 MiB after the credit, and L admits its 256 MiB on the older figure" $? "${LH:-?} room $(val "$LH" ff-room) MiB; ${LL:-?} rc $(val "$LL" fb-rc) '$(val "$LL" fb-err)', $(val "$LL" fb-mib) MiB"
+			[ "$(val "$LL" fb-fs-rc)" != 0 ] && [ "$(val "$LL" fb-fs-err)" = "Connection timed out" ] && [ "$(num "$(val "$LH" fs-verified)" 1)" = 0 ] && [ "$(num "$(val "$LH" ft-listed)" 0)" = 1 ]; check "late: L's fsync answers ETIMEDOUT, H's passes verify nothing, and H's target snapshot stays (F2's residual)" $? "${LL:-?} rc $(val "$LL" fb-fs-rc) '$(val "$LL" fb-fs-err)' in $(val "$LL" fb-fs-ms) ms; ${LH:-?} begins $(val "$LH" fs-begins), verified $(val "$LH" fs-verified), target listed $(val "$LH" ft-listed)"
+			hk=$FIXDIR/wire-run-$stamp-$(printf %s "$LH" | tr AB ab).klog
+			hcut=$(grep 'syncsnap: level clindex' "$hk" 2>/dev/null | tail -1 | sed -n 's/.* cut \([0-9a-f]\{16\}\) error 0$/\1/p')
+			nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 1 data_term 1 held 0 cut 0x$hcut ")
+			[ "$fb" = 0 ] && [ "$fa" = 0 ] && [ -n "$hcut" ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "late: both images check clean, and H's rows carry its last verified term and cut" $? "fsck A $fa B $fb; H $(rr "$LH"), H's last level cut ${hcut:-none}";;
+		esac
+		rec "$LL" 1 1 1; check "full: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	copy)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "copy: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc) and $(val "$LL" lw2-rc)"
 		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw2)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-refused)" 1)" = 0 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "copy: H's pass, its source the holder's element, verifies and writes L's two files to H's own media, committed by ROOT's sync" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, on H's media before the sync lw $(val "$LH" cp-staged-lw) lw2 $(val "$LH" cp-staged-lw2), sync rc $(val "$LH" cp-sync-rc), after lw $(val "$LH" cp-media-lw) lw2 $(val "$LH" cp-media-lw2), refusals $(val "$LH" cp-refused)"
