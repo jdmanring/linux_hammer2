@@ -341,6 +341,17 @@ hammer2_rcvdmsg(kdmsg_msg_t *msg)
 			kprintf("HAMMER2 DBG: %s\n", msg->aux_data);
 		}
 		break;
+	case DMSG_LNK_PING | DMSGF_CREATE | DMSGF_DELETE:
+		/*
+		 * XXX Linux: a lease replica's renewal carries its record
+		 * (doc/LEASE_PROTOCOL_DESIGN.md, section 8); any other ping
+		 * is answered as the default arm answers it.
+		 */
+		if (msg->aux_data && msg->aux_size == sizeof(hammer2_volconf_t))
+			return (hammer2_lease_renew_serve(
+			    msg->state->iocom->handle, msg));
+		kdmsg_msg_reply(msg, DMSG_ERR_NOSUPP);
+		break;
 	default:
 		/*
 		 * Unsupported message received.  We only need to
