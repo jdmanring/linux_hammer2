@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:4520`), the same form checkpatch reads at
+(`hammer2_remote.c:4668`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -682,6 +682,12 @@ declarations of `hammer2_lease_holder_set()` and
 new functions four `return (x);`, and the reply record's static
 assertion one continuation line indented four spaces, KNF as the rest of
 the port's definitions. No category is new.
+
+1,871 to 1,874 with the lease holder's bound (row 8c, part b): the age
+a lapse line prints and the refusal arm of the replica's renewal callback
+add two `return (x);`, and the debug build's `lease_renew_hold_ms` one
+continuation line indented four spaces, as the lease parameters declared
+beside it. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
