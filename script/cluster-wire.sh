@@ -512,8 +512,13 @@ case $FULL in full|flushed|oldpeer|nolink|late) ;; *) echo "wire: COULD-NOT-RUN:
 # replica's next renewal held 13 s by lease_renew_hold_ms, so L's bound
 # passes on a live link: one lapse line, the held renewal and those after
 # it refused, no anchor after the lapse, no renewal recorded after the
-# first refusal. Expected readings in p8-notes/lease19/design-reading-b.md.
+# first refusal. H2_LEASE_LAPSE=grant sets the hold, 30 s, before L's
+# remount instead, so L's only anchor is its grant's: L lapses 10 to 11 s
+# after asking and refuses H's first renewal. Expected readings in
+# p8-notes/lease19/design-reading-b.md.
 FKEEP=${H2_LEASE_KEEP:-128}
+LAPSE=${H2_LEASE_LAPSE:-renewal}	# lapse's: the hold after renewals (renewal) or before the grant (grant)
+case $LAPSE in renewal|grant) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_LAPSE is renewal or grant" >&2; exit 2;; esac
 SNAPIOC=${H2_LEASE_SNAPIOC:-0}	# idle's: a snapshot ioctl on L's ROOT, nothing frozen, after a remount and the replica's polls
 STALE=${H2_WIRE_STALE:-0}
 SEEKTIME=${H2_WIRE_SEEKTIME:-0}
@@ -2788,8 +2793,13 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh renew r2 && phase $LH lease.sh renew r2 && sleep 10 &&
 		    phase $LL lease.sh renew r3 && phase $LH lease.sh renew r3 &&
 		    phase $LL lease.sh lapsew lw;;
-	lapse)	phase $LL lease.sh rw lm && sleep 30 && phase $LL lease.sh renew r1 &&
-		    phase $LH lease.sh rhold 13000 rh && sleep 22 &&
+	lapse)	if [ "$LAPSE" = grant ]; then
+			phase $LH lease.sh rhold 30000 rh && phase $LL lease.sh rw lm &&
+			    phase $LL lease.sh renew r1 && sleep 40
+		else
+			phase $LL lease.sh rw lm && sleep 30 && phase $LL lease.sh renew r1 &&
+			    phase $LH lease.sh rhold 13000 rh && sleep 22
+		fi &&
 		    phase $LL lease.sh renew r2 && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)";;
 	nolink)	phase B lease.sh base && kill -USR1 "$RELAY_PID" &&
@@ -3058,8 +3068,12 @@ if [ "$LEASE" != 0 ]; then
 	lapse)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ]; check "lapse: L's remount to read-write elects it at term 1" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode)"
 		f1=$(num "$(val "$LL" r1-from)" 0)
-		[ "$f1" -ge 10 ] && [ "$(val "$LH" rh-rc)" = 0 ]; check "lapse: L anchored at least 10 renewals before H's renewal was held" $? "${LL:-?} anchored $f1; hold rc $(val "$LH" rh-rc)"
-		lapsed_ok "$LL"; check "lapse: L's bound passes once, announced by its work 10 to 11 s after its newest majority renewal" $? "$(lapsed_show "$LL")"
+		if [ "$LAPSE" = grant ]; then
+			[ "$f1" = 0 ] && [ "$(num "$(val "$LL" lease-renew-age)" 1)" = 0 ] && [ "$(val "$LH" rh-rc)" = 0 ]; check "lapse: H's renewal held from before the election, so L's only anchor is its grant's" $? "${LL:-?} anchored $f1 by its election, aged $(val "$LL" lease-renew-age) in all; hold rc $(val "$LH" rh-rc)"
+		else
+			[ "$f1" -ge 10 ] && [ "$(val "$LH" rh-rc)" = 0 ]; check "lapse: L anchored at least 10 renewals before H's renewal was held" $? "${LL:-?} anchored $f1; hold rc $(val "$LH" rh-rc)"
+		fi
+		lapsed_ok "$LL"; check "lapse: L's bound passes once, announced by its work 10 to 11 s after its newest majority anchor" $? "$(lapsed_show "$LL")"
 		[ "$(num "$(val "$LL" lease-aged-after)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-refused-serve)" 0)" -ge 1 ]; check "lapse: after the bound L anchors nothing and refuses H's renewals" $? "${LL:-?} anchored after the lapse $(val "$LL" lease-aged-after), refused $(val "$LL" lease-refused-serve)"
 		[ "$(num "$(val "$LH" lease-refused-by)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" lease-renewed-after)" 1)" = 0 ]; check "lapse: H records the refusal and no renewal after it" $? "${LH:-?} refused $(val "$LH" lease-refused-by), renewed after the first refusal $(val "$LH" lease-renewed-after)"
 		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "lapse: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
