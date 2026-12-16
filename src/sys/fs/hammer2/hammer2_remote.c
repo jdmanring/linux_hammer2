@@ -3250,6 +3250,8 @@ hammer2_lease_renew_serve(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
 		 * past it, or after it, is no renewal (section 8's heal is
 		 * "inside the bound").  Before the first anchor until is 0 and
 		 * a member's renewal anchors as any other.
+		 * DEFER(row 8's shutdown state): a holder whose device is in
+		 * error serves to its bound; section 14 has it refuse at once.
 		 */
 		if (!c->lapsed && c->until && !time_before(now, c->until)) {
 			c->lapsed = lapsed = 1;
