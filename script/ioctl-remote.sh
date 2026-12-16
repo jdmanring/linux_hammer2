@@ -360,6 +360,13 @@ swap "$ok" heal
 umount /mnt/h2e; echo "umount err $?"
 mount -t hammer2 /dev/mapper/h2ie@ROOT /mnt/h2e || { echo "mount failed"; exit 9; }
 /tmp/h2remote errafter /mnt/h2e; echo "errafter exit $?"
+# The remount's setup anchors a promise from the term the media name (the
+# voter's wait, W): a grant inside W is refused, then made once the
+# milliseconds the refusal named have passed.
+grant 3 promised
+echo "promised-lines $(dmesg | grep -c 'lease term 3 refused: promised by the device.s setup for ')"
+pm=$(dmesg | sed -n 's/.*lease term 3 refused: promised by the device.s setup for \([0-9]*\) ms more$/\1/p' | tail -1)
+sleep $(( ${pm:-0} / 1000 + 1 ))
 grant 3 healed
 grant 65540 range
 echo "range-lines $(dmesg | grep -c 'lease term 65540 refused: more than 65536 above the record.s 3$')"
@@ -478,6 +485,8 @@ is after-rows 1
 is after-lookup-PREPFS 0
 is after-lookup-ERRPFS -2
 is after-lookup-ERRSNAP -2
+is grant-promised -11
+want "the remount's setup promise refused that grant once" '^  guest promised-lines 1$'
 is grant-healed 0
 is grant-range -34
 want "the refused grant printed its line once" '^  guest range-lines 1$'
