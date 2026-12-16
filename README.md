@@ -3,7 +3,7 @@ Linux [HAMMER2](https://gitweb.dragonflybsd.org/dragonfly.git/blob/HEAD:/sys/vfs
 
 [![CI](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](COPYRIGHT)
-[![Status](https://img.shields.io/badge/status-1.0.155-blue.svg)](doc/README.status.md)
+[![Status](https://img.shields.io/badge/status-1.0.156-blue.svg)](doc/README.status.md)
 [![Kernel](https://img.shields.io/badge/linux-7.3%2B-informational.svg)](doc/README.status.md)
 
 A port of DragonFly BSD's HAMMER2 file system to the Linux kernel.
@@ -78,7 +78,8 @@ At a glance, on a kernel of 7.3 or newer:
   its hint waking the replica's pass since 1.0.150, and `syncfs`
   waiting the same way since 1.0.153, and the holder's reserve
   reading the replica's room since 1.0.154, and a replica renewing
-  the holder's lease on a ping of its own since 1.0.155
+  the holder's lease on a ping of its own since 1.0.155, with the
+  holder refusing renewals past its bound since 1.0.156
   (`doc/LEASE_PROTOCOL_DESIGN.md`)
 + not yet: a package, and any write to media that is not a scratch
   image
@@ -116,7 +117,7 @@ it.
 
 The version is a position on the roadmap, not a release: the first two
 numbers name the milestone reached and the third counts point releases
-inside it. The tree is at 1.0.155, and [CHANGELOG.md](CHANGELOG.md) pins
+inside it. The tree is at 1.0.156, and [CHANGELOG.md](CHANGELOG.md) pins
 every row to the commits that delivered it and the runs that verified
 it.
 
