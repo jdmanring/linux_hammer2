@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev|syncfs runs an election of section 3 of
+# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|mount|nolink|renew|restart|replica|rodev|syncfs runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -498,6 +498,15 @@ case $FROZEN in 0|1|ctl|replica) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_FROZE
 # p8-notes/lease18/design-reading.md in the data tree.
 FULL=${H2_LEASE_FULL:-full}
 case $FULL in full|flushed|oldpeer|nolink|late) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_FULL is full, flushed, oldpeer, nolink or late" >&2; exit 2;; esac
+# H2_LEASE=renew, the renewal (doc/LEASE_PROTOCOL_DESIGN.md, section 8):
+# L's remount elects it, the link is held 30 s while H, the replica, sends
+# its record every L/4, then the relay hangs the pair up and 10 s more are
+# read. The holder's anchor ages and the replica's renewals are counted at
+# the hang-up and after. Controls: H2_WIRE_KO_A/B, one side's module
+# without the renewal (no renewal either way, the link up until the
+# hang-up), or with the holder's anchor write removed (ages never read).
+# Expected readings in p8-notes/lease19/design-reading-a.md in the data
+# tree.
 FKEEP=${H2_LEASE_KEEP:-128}
 SNAPIOC=${H2_LEASE_SNAPIOC:-0}	# idle's: a snapshot ioctl on L's ROOT, nothing frozen, after a remount and the replica's polls
 STALE=${H2_WIRE_STALE:-0}
@@ -591,7 +600,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|mount|nolink|restart|replica|rodev|syncfs) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, mount, nolink, restart, replica, rodev or syncfs" >&2; exit 2;; esac
+case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|mount|nolink|renew|restart|replica|rodev|syncfs) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, mount, nolink, renew, restart, replica, rodev or syncfs" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1485,6 +1494,12 @@ cut)
 	n=0; until [ "$(klog "$D")" -gt "$2" ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n + 1)); done
 	echo "lease-detached $(( $(klog "$D") - $2 ))"
 	;;
+renew)
+	# renew <tag>: the renewals so far, anchored here as the holder and
+	# recorded here as the replica (row 8c, part a)
+	echo "$2-from $(klog 'lease: renewal from serial')"
+	echo "$2-by $(klog 'lease: renewed by serial')"
+	;;
 rw|rwmount)
 	n0=$(klog "$EL"); d0=$(klog 'detached: lease holder')
 	if [ "$1" = rw ]; then mount -o remount,rw $C 2> /tmp/h2rw-err; else mount -t hammer2 /dev/vdb@CL $C 2> /tmp/h2rw-err; fi
@@ -1701,6 +1716,15 @@ lines)
 	# the hint (row 7, W1'): served on the replica, unsent on the holder
 	echo "lease-hint-recv $(klog 'lease: hint from')"
 	echo "lease-hint-unsent $(klog 'lease hint not sent')"
+	# the renewal (row 8c, part a): the holder's anchors by their age, the
+	# replica's renewals by what each pong carried
+	echo "lease-renew-age $(klog 'lease: renewal from serial [0-9-]* term [0-9]*, age ')"
+	echo "lease-renew-other $(klog 'lease: renewal from serial .*, not a member')"
+	echo "lease-renew-unset $(klog 'lease: renewal from serial .*, anchor unset')"
+	echo "lease-renew-agemax $(kl | sed -n 's/.*lease: renewal from serial .*, age \([0-9]*\) ms$/\1/p' | sort -n | tail -1)"
+	echo "lease-renewed $(klog 'lease: renewed by serial')"
+	echo "lease-renewed-odd $(kl | grep 'lease: renewed by serial' | grep -vc 'state serving, L 10000 ms, ')"
+	echo "lease-renewed-skew $(kl | sed -n 's/.*lease: renewed by serial \([0-9-]*\) .*, granted on serial \([0-9-]*\)$/\1 \2/p' | awk '$1 != $2' | grep -c .)"
 	# T2: the CL's own slot has its thread after the rows or the mount; a
 	# CL read-write is the holder (only a mount's election sets it), whose
 	# thread polls every 5 s and skips each pass (route 3)
@@ -2731,6 +2755,12 @@ if [ "$LEASE" != 0 ]; then
 	gone)	phase $LL lease.sh gone && [ "$(val $LL gone-remount-rc)" = 0 ] &&
 		    phase $LL lease.sh elect gone2;;
 	mount)	phase $LL lease.sh ackoff && phase $LL lease.sh rw lm && phase $LL lease.sh write lw && phase $LH lease.sh rw hm;;
+	renew)	phase $LL lease.sh rw lm && sleep 30 &&
+		    phase $LL lease.sh renew r1 && phase $LH lease.sh renew r1 &&
+		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
+		    phase $LL lease.sh renew r2 && phase $LH lease.sh renew r2 && sleep 10 &&
+		    phase $LL lease.sh renew r3 && phase $LH lease.sh renew r3;;
 	nolink)	phase B lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase B lease.sh cut "$(num "$(val B lease-detach-base)" 0)" && phase B lease.sh rw bn;;
 	restart) phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh umount lu && phase $LH lease.sh rw hr &&
@@ -2980,6 +3010,14 @@ if [ "$LEASE" != 0 ]; then
 			el "$LL" lr 0 "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" && [ "$(val "$LL" lr-mode)" = rw ]; check "restart: L's fresh read-write mount is a new term, elected at 2" $? "$(lr "$LL" lr); mode $(val "$LL" lr-mode)"
 			rec "$LL" 2 2 1 && rec "$LH" 2 0 0; check "restart: the media carry L at term 2 held and H at term 2 not held" $? "L $(rr "$LL") H $(rr "$LH")"
 		fi;;
+	renew)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ]; check "renew: L's remount to read-write elects it at term 1" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode)"
+		ra=$(num "$(val "$LL" lease-renew-age)" 0); amax=$(num "$(val "$LL" lease-renew-agemax)" 99999)
+		[ "$ra" -ge 10 ] && [ "$amax" -lt 3750 ] && [ "$(num "$(val "$LL" lease-renew-other)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-renew-unset)" 1)" = 0 ]; check "renew: L anchors H's renewals as a member's, at least 10 aged, each under 3.75 s after the last" $? "${LL:-?} aged $ra, largest age ${amax} ms, not a member $(val "$LL" lease-renew-other), anchor unset $(val "$LL" lease-renew-unset)"
+		f1=$(num "$(val "$LL" r1-from)" 0); b1=$(num "$(val "$LH" r1-by)" 0)
+		[ "$b1" -ge 10 ] && [ $((f1 - b1)) -le 1 ] && [ $((b1 - f1)) -le 1 ] && [ "$(num "$(val "$LH" lease-renewed-odd)" 1)" = 0 ] && [ "$(num "$(val "$LH" lease-renewed-skew)" 1)" = 0 ]; check "renew: H records as many renewals as L anchored, within one, each a serving pong of L 10000 ms on the link H granted on" $? "${LL:-?} anchored $f1, ${LH:-?} renewed $b1 by the hang-up; other pongs $(val "$LH" lease-renewed-odd), other serial $(val "$LH" lease-renewed-skew)"
+		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ -n "$(val "$LL" r2-from)" ] && [ "$(val "$LL" r3-from)" = "$(val "$LL" r2-from)" ] && [ -n "$(val "$LH" r2-by)" ] && [ "$(val "$LH" r3-by)" = "$(val "$LH" r2-by)" ]; check "renew: with the link hung up no renewal follows on either side" $? "${LH:-?} detached $(val "$LH" lease-detached); ${LL:-?} anchored $(val "$LL" r2-from) then $(val "$LL" r3-from), ${LH:-?} renewed $(val "$LH" r2-by) then $(val "$LH" r3-by)"
+		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "renew: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	replica)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "replica: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); writes $(val "$LL" lw-rc) $(val "$LL" lw2-rc)"
 		[ "$(val "$LH" hr1-rc)" = 0 ] && [ -n "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ]; check "replica: H, read-only, reads L's first file through L's element alone, its own element never holding it (R1)" $? "${LH:-?} rc $(val "$LH" hr1-rc) err '$(val "$LH" hr1-err)' sum $(val "$LH" hr1-sum), L's $(val "$LL" lw-sum)"
