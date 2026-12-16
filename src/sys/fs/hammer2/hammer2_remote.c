@@ -3186,7 +3186,7 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 		return;
 	if (c) {
 		list_del_rcu(&c->entry);
-		RCU_INIT_POINTER(pmp->lease_clock, NULL);
+		pmp->lease_clock = NULL;
 		/*
 		 * Stops the work and refuses a late serve's queueing; RCU
 		 * readers are the grace period's.
@@ -3209,7 +3209,7 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 	c->lease = msecs_to_jiffies(READ_ONCE(hammer2_remote_timeout_ms));
 	c->serial[0] = serial;
 	c->nmembers = 1;
-	rcu_assign_pointer(pmp->lease_clock, c);
+	pmp->lease_clock = c;
 	list_add_rcu(&c->entry, &hammer2_lease_clocks);
 }
 
