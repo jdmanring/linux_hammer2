@@ -153,7 +153,10 @@ has been read back by DragonFly and the other way round
   for the replica, so `ETIMEDOUT` comes only from a call that asks for
   durability (`fsync`, `fdatasync`, `msync`, `syncfs`, an `O_SYNC` or
   `O_DSYNC` write), and an unmount no longer faults when a PFS's last
-  sync on that device failed for want of space.
+  sync on that device failed for want of space. Since 1.0.155 a
+  replica renews the holder's term on its own ping every quarter of
+  `remote_timeout_ms`, and the holder answers with its term and notes
+  when each renewal arrived; nothing yet acts on those times.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.

@@ -35100,3 +35100,166 @@ was dispatched. W=1 0 on the four trees with and without
 - The unmount fault's driver is a note's script, not a fleet script: no
   gate or harness runs it. It moves under `script/` with the next change
   to `hammer2_pfsfree_scan()`.
+
+## A lease replica renews its holder's lease on a ping of its own, 2026-12-16
+
+Row 8c of the lease note's section 16, part (a): the exchange that times
+the lease and the anchors it sets, with nothing enforced. Part (b) is the
+holder's bound and refusing state, part (c) the replica's wait `W`. The
+design and its expected readings (`p8-notes/lease19/design-reading-a.md`)
+were written before any code and reviewed twice on `slot:opus`, both
+rounds FIX-FIRST: round 1's twelve findings all held and were applied;
+of round 2's, B1 and S1 to S4 held as gaps in the reading's text, B2 and
+B3 were refuted at their lines and S5 went to part (c)
+(`review-design-a-round{1,2}-dispositions.md`).
+
+The clock rate was read first (`p8-notes/lease19/rho.py`,
+`rho-59f4eeb2.out`, 60 minutes, 61 samples a guest, 0 dropped): guest A's
+`jiffies` ran 27.56 ppm slow of the host, B's 27.93 ppm, A against B
++0.59 ppm, HZ 999.97. Both guests read one host clock through
+`kvm-clock`, so the reading bounds this fleet and nothing else; `ρ` in
+the note stays at the 500 ppm a slewed clock is allowed.
+
+`349d76ff`: a replica's work item, armed beside the keepalive at
+`hammer2_remote_resume()` and `hammer2_remote_connected()` and disabled
+at the link's end, sends a `LNK_PING` transaction every `L/4` carrying
+its lease record, `L` being `remote_timeout_ms` as the holder read it
+when the term was taken. It finds its lease PFS under a try of
+`hammer2_mntlk`, since the link's end runs under that lock and waits for
+the item. `hammer2_rcvdmsg()` passes a record-sized ping to
+`hammer2_lease_renew_serve()` (`XXX`) and answers any other with
+`DMSG_ERR_NOSUPP` as before. The holder keeps a renewal clock per term,
+published by `hammer2_lease_holder_set()`, now the one writer of
+`pmp->lease_holder` at its four sites, and on a renewal from a member's
+key serial sets that member's anchor to `jiffies` under the clock's
+lock. The answer is `REPLY|DELETE`, with `CREATE` where the state has
+none, which the message core otherwise refuses as a reused state.
+
+### What trial 1 found
+
+Trial 1 at `a83bd0d5` (`trial1.log`, debug) read the holder anchoring 11
+renewals and the replica recording none: the answer carried the
+holder's record as the election published it, before the grant writes
+the term, so every answer named term 0 and the replica's callback, which
+takes only an answer naming its own term, refused all of them. The
+answer's buffer was also allocated at its length while the message core
+sends, checksums and frees the 64-byte aligned length, 48 bytes past the
+allocation. `5d4c7f68` sends a 32-byte answer naming the cluster, the
+term and `L` from the clock and allocates both buffers at the aligned
+length, as every other auxiliary sender in the tree already did.
+
+Trial 2 at `5d4c7f68` (`trial2.log`; the run was made at the same tree
+before the commit's message was reworded, its outputs renamed with the
+new hash) read every run as its header: `renew` 37 of 37, the holder
+anchoring 12 (11 aged, 1 first) and the replica recording 12; both
+`oldpeer` directions and `noanchor` failing their own checks alone;
+`mount` 37 of 37.
+
+Harness `a83bd0d5`, `f2734538`: `cluster-wire.sh H2_WIRE_TLS=1
+H2_LEASE=renew`, L elected by its remount, the link held 30 s, the
+relay's hang-up, 10 s more. Five checks: the election; L anchors at
+least 10 aged renewals from H's serial, each under 3.75 s; H records as
+many serving answers of `L` 10,000 ms within one, on the serial it
+granted on; renewals counted before the hang-up and none after on
+either side; the media. Controls: each side alone on the module of
+`59f4eeb2`, which sends and answers no renewal, and both sides without
+the holder's anchor write.
+
+Documents `0095c247`: the lease note's section 8 as built, with the
+reading of the clock rate; the testing row; origin rows; the `XXX`
+table 915; the DEFER ledger row for `DEFER(a second lease cluster on one
+link)`; checkpatch 1,861 to 1,871 with its reasons; 76 citations
+remapped from `59f4eeb2` and `a83bd0d5`, and seven harness citations
+moved by hand with each line's text compared.
+
+### Readings
+
+The batch `final.sh 0095c247` (`final.log`, 08:40Z to 11:46Z), both guests at
+7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless named, F1's
+arms under `H2_LEASE=full H2_LEASE_FULL=<arm>`; control modules built by
+`ko.py` (sha256, first 16, in `final.log`), the tip's LOCKDEBUG module
+`acfef06711fab671` for `ioctl-remote`. L is the holder and H the replica,
+whichever guest each was.
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `renew` | 37 of 37: B, the holder, anchored 12 renewals from A (11 aged, the longest 2,560 ms), A recorded 12 | 37 of 37: B anchored 13 (12 aged, 2,564 ms), A recorded 13 |
+| `renew`, B on the module of `59f4eeb2` | exit 1 on the anchor, count and hang-up checks: B, the old module, held; no renewal line on either side | the same three: A held, the old module the replica |
+| `renew`, A on that module | exit 1 on the same three: B held, A the old replica | the same three: B held |
+| `renew`, both without the anchor write | exit 1 on the anchor check alone: A held, 12 renewals "anchor unset", B recorded 12 | the same: B held, 12 unset, A recorded 12 |
+| `full`, `flushed`, `oldpeer`, `nolink`, `late` | 37, 37, 36, 37, 38 | 37, 37, 36, 37, 38 |
+| `syncfs`, `copy`, `snapioc` | 37, 42, 39 | 37, 42, 39 |
+| `frozen`, `frozen-replica`, `idle` | 43, 43, 38 | 43, 43, 38 |
+| `join`, `restart` | 39 each | |
+| `joinpre`, `replica` | 36 each | |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 37 each | `mount` 37 |
+| `gap`, `nolink` (the lease cell) | 35 each | |
+| `cluster-dmsg.sh` plain, TLS, holds, lease | 88, 83, 19, 25 | lease 25 |
+| `cluster-wire.sh` plain, TLS (no lease) | 45, 41 | |
+| `cluster-sync.sh` | 65 | |
+| `ioctl-remote.sh` | 109 of 109 | |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+
+Every row is its run's harness line in `final.log`, and every run read
+as the batch's header. Which guest holds is the harness's choice, the
+lower of the two lease fsids, and it fell differently on the two kernels:
+on debug the old module held in `oldpeer-b` and was the replica in
+`oldpeer-a`, on KASAN it was the replica in both. Each shape fails the
+same three checks, since no renewal crosses the link either way.
+
+`syncfs` read 0 renewal lines on debug and passed: L's grant came at
+38.4 s and the hang-up detached H's element at 39.74 s
+(`fixtures/wire-run-20261216-010850-b.klog:263`), 1.3 s, under one `L/4`
+tick of 2.5 s. The renewal counts in the other cells follow how long each
+holds the link, and only `renew` judges them. The F1 `nolink` arm and
+the lease cell of the same name both wrote `final-nolink-0095c247.out`,
+as in 1.0.154's batch, so the arm's harness output is the cell's; its
+`final.log` line (37 of 37) stands. Part (b)'s batch names F1's arms
+`full-<arm>`. `klogscan.sh` read the 98 klogs the batch's outputs name
+with 0 kernel reports and 0 "unable to fsync inode"
+(`klogscan-final-0095c247.out`); no core file was written.
+
+### Review and instruments
+
+Code review round 1 (`slot:opus`, over `59f4eeb2..5d4c7f68` as it stood
+before its message was reworded, the same tree, brief
+`review-code-a-round1-brief.md`)
+returned a report opening FIX-FIRST and ending SIGN-OFF, saved as it
+came. Of its four findings one held: the hang-up check asked only that
+the count taken after the hang-up be non-empty, and a count of 0 is, so
+it passed on a pair that never renewed. `f2734538` requires renewals
+before the hang-up; replayed on trial 2's counts it fails both
+`oldpeer` runs and passes the tip and `noanchor`. The other three were
+refused at their lines (`review-code-a-round1-dispositions.md`):
+`hammer2_lease_holder_set()` keys on the term because the serial is the
+key's, not the connection's; an unbound link's answer names nothing;
+and the keepalive control is never built for a lease cell. Nothing in
+`src/` came from the review, and no second code round was dispatched.
+W=1 0 on the four trees with and without `HAMMER2_INVARIANTS`, analyzer
+16 and smatch 59 with 0 differing from 1.0.154's sets, compile database
+24 (`host-instruments-0095c247.log`). `src/` has not moved since
+`5d4c7f68`.
+
+The reverts gate failed on the fix's first message, which stated the
+defect in none of its reason words and omitted that trial 1 found it;
+the commit was reworded before any push and its two descendants
+replayed, trees identical (old tip kept as branch `lease19-pre-reword`).
+
+### Left open
+
+- Nothing is enforced: the anchors are logged. Part (b) builds the
+  holder's bound on them and part (c) the replica's wait.
+- The hang-up check's second half, no renewal after the hang-up, has no
+  run that fails it: the work item stops re-arming once the link reads
+  `KILLRX` or loses PROTO2, so removing its disable alone still reads 0.
+- A lease cell under `H2_WIRE_SILENCE=control` builds without the
+  control's flag and says nothing, since the lease cells replace the
+  build flags (`cluster-wire.sh` at the lease build line); the
+  combination is refused with the next change to those flags.
+- One lease cluster per link (`DEFER(a second lease cluster on one
+  link)`).
+- `linux_hammer2-data/ctl/`, which this record names by path 56 times as
+  the trees controls were built from, is kept in `ctl-keep/`: a diff of
+  every modified tree against its base, its index, the HEADs off `main`
+  as `refs/archive/ctl/*` or verified bundles, and the loose files. Its
+  47 registered worktrees were removed on 2026-12-16.
