@@ -3081,7 +3081,8 @@ hammer2_lease_until_locked(struct hammer2_lease_clock *c)
 	int i, j, n, need = (c->nmembers + 1) / 2;
 
 	for (i = 0; i < c->nmembers; ++i) {
-		if ((a = c->anchor[i]) == 0)
+		a = c->anchor[i];
+		if (a == 0)
 			continue;
 		for (j = n = 0; j < c->nmembers; ++j)
 			if (c->anchor[j] && !time_before(c->anchor[j], a))
@@ -3186,8 +3187,10 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 	if (c) {
 		list_del_rcu(&c->entry);
 		RCU_INIT_POINTER(pmp->lease_clock, NULL);
-		/* stops the work and refuses a late serve's queueing; RCU
-		 * readers are the grace period's */
+		/*
+		 * Stops the work and refuses a late serve's queueing; RCU
+		 * readers are the grace period's.
+		 */
 		disable_delayed_work_sync(&c->lapse);
 		kfree_rcu(c, rcu);
 	}
