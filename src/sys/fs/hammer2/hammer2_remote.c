@@ -3026,10 +3026,11 @@ hammer2_lease_record(hammer2_pfs_t *pmp, hammer2_volconf_t *rec)
  * hammer2_mntlk (an unmount holds it across hammer2_iocom_uninit(), which
  * waits for that thread), from a clock published outside the PFS list under
  * RCU.  The holder anchors a renewal per member, a member being the key
- * serial of a link whose grant its election counted; nothing reads the
- * anchors yet.  The reply's aux is the pong, which reaches no media: the
- * term and state come from the clock, not from the holder's record, which
- * the election publishes before its grant writes the term.
+ * serial of a link whose grant its election counted, and the anchors give
+ * the holder's bound: the anchor completing a majority counting the holder,
+ * plus L.  The reply's aux is the pong, which reaches no media: the term
+ * and state come from the clock, not from the holder's record, which the
+ * election publishes before its grant writes the term.
  */
 #define HAMMER2_LEASE_PONG_NONE		0	/* this host holds no such term */
 #define HAMMER2_LEASE_PONG_SERVING	1
@@ -3052,14 +3053,109 @@ struct hammer2_lease_clock {
 	struct uuid		clid;
 	uint32_t		term;
 	unsigned long		lease;		/* L in jiffies, fixed at the term */
-	spinlock_t		lock;		/* anchor[], others */
-	int			nmembers;
+	spinlock_t		lock;		/* anchor[], until, lapsed, others */
+	int			nmembers;	/* the members the election counted */
 	int			serial[HAMMER2_MAXCLUSTER];
 	unsigned long		anchor[HAMMER2_MAXCLUSTER];	/* 0 none */
+	unsigned long		until;		/* the bound, 0 before an anchor */
+	int			lapsed;		/* the bound passed: never again */
 	unsigned long		others;		/* renewals from no member */
+	struct delayed_work	lapse;		/* announces the bound's passing */
 };
 
 static LIST_HEAD(hammer2_lease_clocks);	/* written under hammer2_mntlk */
+
+/*
+ * Linux: the holder's bound, under c->lock.  With n members counted and the
+ * holder, a majority is k = (n + 1) / 2 + 1, so the lease rests on the k - 1
+ * newest anchors and h_m is the oldest of them; until stays 0 while fewer
+ * than k - 1 anchors are set.  The work only announces: every test of the
+ * lease compares jiffies with until, since a timer fires at or after its
+ * expiry, the unsafe side (row 8's entries will test it the same way).  L
+ * is under half the jiffies range.
+ */
+static void
+hammer2_lease_until_locked(struct hammer2_lease_clock *c)
+{
+	unsigned long a, hm = 0;
+	int i, j, n, need = (c->nmembers + 1) / 2;
+
+	for (i = 0; i < c->nmembers; ++i) {
+		if ((a = c->anchor[i]) == 0)
+			continue;
+		for (j = n = 0; j < c->nmembers; ++j)
+			if (c->anchor[j] && !time_before(c->anchor[j], a))
+				++n;
+		if (n >= need && (hm == 0 || time_after(a, hm)))
+			hm = a;
+	}
+	c->until = hm ? (hm + c->lease) | 1 : 0;
+	if (c->until)
+		mod_delayed_work(system_dfl_wq, &c->lapse,
+		    time_after(c->until, jiffies) ? c->until - jiffies : 0);
+}
+
+/* Linux: the newest majority anchor's age at the bound, for the line */
+static unsigned int
+hammer2_lease_lapsed_ms(struct hammer2_lease_clock *c, unsigned long now)
+{
+	return (jiffies_to_msecs(now - (c->until - c->lease)));
+}
+
+/*
+ * Linux: the bound's announcement.  It takes c->lock alone and prints
+ * through printk, so hammer2_lease_holder_set() may wait for it holding
+ * hammer2_mntlk.
+ */
+static void
+hammer2_lease_lapse_work(struct work_struct *work)
+{
+	struct hammer2_lease_clock *c = container_of(to_delayed_work(work),
+	    struct hammer2_lease_clock, lapse);
+	unsigned long now = jiffies;
+	unsigned int ms;
+
+	spin_lock(&c->lock);
+	if (c->lapsed || c->until == 0) {
+		spin_unlock(&c->lock);
+		return;
+	}
+	if (time_before(now, c->until)) {
+		mod_delayed_work(system_dfl_wq, &c->lapse, c->until - now);
+		spin_unlock(&c->lock);
+		return;
+	}
+	c->lapsed = 1;
+	ms = hammer2_lease_lapsed_ms(c, now);
+	spin_unlock(&c->lock);
+	kprintf("lease: term %u lapsed, L %u ms, newest majority renewal %u ms before\n",
+	    c->term, jiffies_to_msecs(c->lease), ms);
+}
+
+/*
+ * Linux: a grant is a renewal.  Under hammer2_mntlk once the term is won,
+ * the granting member's anchor is the moment the request was sent, before
+ * the grant; a renewal that arrived before this ran is later and is kept.
+ */
+static void
+hammer2_lease_granted(hammer2_pfs_t *pmp, int serial, unsigned long asked)
+{
+	struct hammer2_lease_clock *c = pmp->lease_clock;
+	int i;
+
+	if (c == NULL)
+		return;
+	spin_lock(&c->lock);
+	for (i = 0; i < c->nmembers; ++i) {
+		if (c->serial[i] != serial || c->lapsed)
+			continue;
+		if (c->anchor[i] == 0 || time_before(c->anchor[i], asked)) {
+			c->anchor[i] = asked;
+			hammer2_lease_until_locked(c);
+		}
+	}
+	spin_unlock(&c->lock);
+}
 
 static int
 hammer2_link_serial(hammer2_dev_t *hmp)
@@ -3089,7 +3185,10 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 		return;
 	if (c) {
 		list_del_rcu(&c->entry);
-		pmp->lease_clock = NULL;
+		RCU_INIT_POINTER(pmp->lease_clock, NULL);
+		/* stops the work and refuses a late serve's queueing; RCU
+		 * readers are the grace period's */
+		disable_delayed_work_sync(&c->lapse);
 		kfree_rcu(c, rcu);
 	}
 	if (term == 0)
@@ -3101,12 +3200,13 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 		return;
 	}
 	spin_lock_init(&c->lock);
+	INIT_DELAYED_WORK(&c->lapse, hammer2_lease_lapse_work);
 	c->clid = pmp->pfs_clid;
 	c->term = term;
 	c->lease = msecs_to_jiffies(READ_ONCE(hammer2_remote_timeout_ms));
 	c->serial[0] = serial;
 	c->nmembers = 1;
-	pmp->lease_clock = c;
+	rcu_assign_pointer(pmp->lease_clock, c);
 	list_add_rcu(&c->entry, &hammer2_lease_clocks);
 }
 
@@ -3127,7 +3227,8 @@ hammer2_lease_renew_serve(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
 	kdmsg_msg_t *rmsg;
 	unsigned long prev = 0, set = 0, now = jiffies | 1;
 	uint32_t cmd = DMSG_LNK_PING | DMSGF_REPLY | DMSGF_DELETE;
-	int binds, serial, i, member = -1, found = 0;
+	int binds, serial, i, member = -1, found = 0, refused = 0, lapsed = 0;
+	unsigned int age = 0, since = 0;
 
 	memcpy(&rec, msg->aux_data, sizeof(rec));
 	clid = rec.pfs_clid;		/* rec is packed */
@@ -3144,27 +3245,48 @@ hammer2_lease_renew_serve(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
 			continue;
 		found = 1;
 		spin_lock(&c->lock);
+		/*
+		 * The bound is tested before any anchor moves: a renewal at or
+		 * past it, or after it, is no renewal (section 8's heal is
+		 * "inside the bound").  Before the first anchor until is 0 and
+		 * a member's renewal anchors as any other.
+		 */
+		if (!c->lapsed && c->until && !time_before(now, c->until)) {
+			c->lapsed = lapsed = 1;
+			age = hammer2_lease_lapsed_ms(c, now);
+		}
+		refused = c->lapsed;
+		if (refused)
+			since = jiffies_to_msecs(now - c->until);
 		for (i = 0; i < c->nmembers; ++i)
 			if (c->serial[i] == serial)
 				member = i;
-		if (member >= 0) {
+		if (member >= 0 && !refused) {
 			prev = c->anchor[member];
 			c->anchor[member] = now;
 			set = c->anchor[member];
-		} else {
+			hammer2_lease_until_locked(c);
+		} else if (member < 0) {
 			++c->others;
 		}
 		spin_unlock(&c->lock);
 		pong.clid = c->clid;
 		pong.term = c->term;
-		pong.state = HAMMER2_LEASE_PONG_SERVING;
+		pong.state = refused ? HAMMER2_LEASE_PONG_REFUSING :
+		    HAMMER2_LEASE_PONG_SERVING;
 		pong.lease_ms = jiffies_to_msecs(c->lease);
 		break;
 	}
 	rcu_read_unlock();
 
+	if (lapsed)
+		kprintf("lease: term %u lapsed by serve, L %u ms, newest majority renewal %u ms before\n",
+		    rec.lease_term, pong.lease_ms, age);
 	if (found && (hammer2_debug & 0x0100)) {
-		if (member < 0)
+		if (refused)
+			kprintf("lease: renewal from serial %d term %u, refused, lapsed %u ms\n",
+			    serial, rec.lease_term, since);
+		else if (member < 0)
 			kprintf("lease: renewal from serial %d term %u, not a member\n",
 			    serial, rec.lease_term);
 		else if (set != now || prev == 0)
@@ -3209,6 +3331,17 @@ hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 		return (0);
 	memcpy(&pong, msg->aux_data, sizeof(pong));
 	spin_lock(&rm->lock);
+	if (rm->lease_ok && pong.state == HAMMER2_LEASE_PONG_REFUSING &&
+	    pong.term == rm->lease_rec.lease_term &&
+	    !bcmp(&pong.clid, &rm->lease_rec.pfs_clid, sizeof(pong.clid))) {
+		/* a refusal is no renewal: nothing is anchored */
+		serial = rm->lease_serial;
+		spin_unlock(&rm->lock);
+		if (hammer2_debug & 0x0100)
+			kprintf("lease: refused by serial %d term %u\n", serial,
+			    pong.term);
+		return (0);
+	}
 	if (!rm->lease_ok || pong.state != HAMMER2_LEASE_PONG_SERVING ||
 	    pong.term != rm->lease_rec.lease_term ||
 	    bcmp(&pong.clid, &rm->lease_rec.pfs_clid, sizeof(pong.clid))) {
@@ -3282,6 +3415,11 @@ hammer2_lease_renew_work(struct work_struct *work)
 	rec = rm->lease_rec;
 	period = rm->lease_period;
 	spin_unlock(&rm->lock);
+#if defined(HAMMER2_LOCKDEBUG)
+	if (ok)
+		hammer2_debug_hold(xchg(&hammer2_lease_renew_hold_ms, 0),
+		    "lease renew");
+#endif
 	if (ok) {
 		msg = kdmsg_msg_alloc(&iocom->state0,
 		    DMSG_LNK_PING | DMSGF_CREATE | DMSGF_DELETE,
@@ -3889,6 +4027,7 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 	const char *why = "elected";
 	uint32_t answer = 0;
 	uint64_t want = 0;
+	unsigned long asked = 0;
 	unsigned int ticket;
 	int error, members, nrec = 1, votes = 0;
 	int i, nlocal;
@@ -4003,7 +4142,8 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 	hammer2_lease_record(pmp, &mine);
 	hammer2_lk_unlock(&hammer2_mntlk);
 
-	/* the request, without the lock */
+	/* the request, without the lock; a grant is a renewal from here */
+	asked = jiffies | 1;
 	if (members > 1 && cdev &&
 	    hammer2_lease_ask(cdev, DMSG_HM2_LEASETERM_IDX, clid, want, 0,
 	    &mine, &theirs, &answer) == 0 && answer != DMSG_HM2_LEASE_BUSY) {
@@ -4044,6 +4184,9 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 		if (error)
 			why = "the held record was not committed";
 		else if (flags & HAMMER2_LEASE_ELECT_MOUNT) {
+			if (nrec == 3 && answer == DMSG_HM2_LEASE_OK)
+				hammer2_lease_granted(pmp,
+				    hammer2_link_serial(hmp), asked);
 			pmp->rdonly = 0;
 			/* Linux: a holder reads its own element (R1 ends) */
 			WRITE_ONCE(pmp->lease_replica, 0);

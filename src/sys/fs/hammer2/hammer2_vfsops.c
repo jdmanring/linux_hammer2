@@ -338,6 +338,14 @@ module_param_named(lease_persist_hold_ms, hammer2_lease_persist_hold_ms, uint,
 unsigned int hammer2_lease_elect_hold_ms;
 module_param_named(lease_elect_hold_ms, hammer2_lease_elect_hold_ms, uint,
     0644);
+/*
+ * Linux: the replica's next renewal tick sleeps this long before it sends,
+ * once, so the holder's bound passes on a live link.  Debug build only;
+ * zero holds nothing.
+ */
+unsigned int hammer2_lease_renew_hold_ms;
+module_param_named(lease_renew_hold_ms, hammer2_lease_renew_hold_ms, uint,
+    0644);
 
 /*
  * Linux: the mounted PFS one of whose elements carries the label, for the
