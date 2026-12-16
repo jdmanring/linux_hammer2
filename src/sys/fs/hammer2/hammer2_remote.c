@@ -70,6 +70,22 @@ struct hammer2_remote {
 	int			lease_granted;	/* rm->lock: the replica's granting link's key */
 	unsigned long		lease_period;	/* rm->lock: L/4 from the last pong, 0 none */
 	unsigned long		lease_r;	/* rm->lock: the last renewal's anchor, 0 none */
+	/*
+	 * Linux: the voter's promise (section 8): no term above promise_term
+	 * of promise_clid is granted before promise_w has passed since
+	 * promise_at.  A renewal and a grant this member served set it, and a
+	 * link's end leaves it; it goes with the device.  The device's setup
+	 * is a promise for any term (opened), since a renewal before a reload
+	 * is forgotten.
+	 */
+	struct uuid		promise_clid;	/* rm->lock */
+	uint32_t		promise_term;	/* rm->lock */
+	int			promise_kind;	/* rm->lock: HAMMER2_LEASE_PROMISE_* */
+	unsigned long		promise_at;	/* rm->lock: 0 none */
+	unsigned long		promise_w;	/* rm->lock */
+	unsigned long		opened;		/* the device's setup, never 0 */
+	unsigned long		opened_w;
+	uint32_t		opened_term;	/* the highest term on its media then */
 	struct list_head	snaps;		/* snapshots taken for this link, rm->lock */
 	/*
 	 * Linux: lever 2, the candidates this link sent, newest first, so
@@ -201,11 +217,13 @@ static const char *hammer2_remote_lease(struct hammer2_remote_req *,
     hammer2_pfs_t *);
 static int hammer2_lease_slot(hammer2_pfs_t *);
 static void hammer2_lease_hinted(hammer2_pfs_t *, const char *);
+static unsigned long hammer2_lease_wait(unsigned int);
 
 void
 hammer2_remote_init(hammer2_dev_t *hmp)
 {
 	struct hammer2_remote *rm;
+	int i;
 
 	rm = kzalloc_obj(*rm);
 	if (rm) {
@@ -223,6 +241,19 @@ hammer2_remote_init(hammer2_dev_t *hmp)
 		INIT_DELAYED_WORK(&rm->pingwork, hammer2_remote_keepalive);
 		INIT_DELAYED_WORK(&rm->leasework, hammer2_lease_renew_work);
 		INIT_LIST_HEAD(&rm->snaps);
+		rm->opened = jiffies | 1;
+		rm->opened_w = hammer2_lease_wait(
+		    READ_ONCE(hammer2_remote_timeout_ms));
+		hammer2_voldata_lock(hmp);
+		for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i)
+			if (hmp->voldata.copyinfo[i].copyid &&
+			    hmp->voldata.copyinfo[i].lease_term > rm->opened_term)
+				rm->opened_term =
+				    hmp->voldata.copyinfo[i].lease_term;
+		hammer2_voldata_unlock(hmp);
+		if (hammer2_debug & 0x0100)
+			kprintf("lease: promise from the device's setup, term %u, W %u ms\n",
+			    rm->opened_term, jiffies_to_msecs(rm->opened_w));
 	} else {
 		hprintf("no HM2 server for this device: out of memory\n");
 	}
@@ -2925,6 +2956,105 @@ hammer2_lease_commit(hammer2_pfs_t *pmp)
 }
 
 /*
+ * Linux: the voter's wait W (doc/LEASE_PROTOCOL_DESIGN.md, section 8):
+ * W >= L (1 + rho) / (1 - rho), rho the clock rate bound of 500 ppm, and a
+ * jiffy for the truncation, so a promise outlasts any lease anchored no
+ * earlier than it on a clock within rho.
+ */
+#define HAMMER2_LEASE_PROMISE_RENEWAL	1
+#define HAMMER2_LEASE_PROMISE_GRANT	2
+
+static unsigned long
+hammer2_lease_wait(unsigned int lease_ms)
+{
+	return (msecs_to_jiffies(DIV_ROUND_UP_ULL((uint64_t)lease_ms * 1000500,
+	    999500)) + 1);
+}
+
+/* Linux: a promise anchored now, under rm->lock; the newest replaces it */
+static void
+hammer2_lease_promise_locked(struct hammer2_remote *rm,
+    const struct uuid *clid, uint32_t term, int kind, unsigned long w,
+    unsigned long now)
+{
+	rm->promise_clid = *clid;
+	rm->promise_term = term;
+	rm->promise_kind = kind;
+	rm->promise_w = w;
+	rm->promise_at = now;
+}
+
+/*
+ * Linux: the milliseconds a promise of this member still holds against a
+ * grant of term, 0 when none does, and which promise.  Every local device
+ * of the PFS is read, since a renewal is anchored on the device whose link
+ * carried it.  The device's setup holds only when its media named a term
+ * then: with two masters every term this member renewed it granted, and
+ * the grant answers only after its commit, so the media names it, and a
+ * term granted after the setup is under the promises above.
+ * DEFER(stage 4: a renewal of a term this member only promised): with
+ * three masters the setup's promise holds whatever the record.
+ * DEFER(row 8's handover): a holder that lets go tells no voter, so a
+ * clean unmount's successor waits W.
+ */
+static unsigned int
+hammer2_lease_promised(hammer2_pfs_t *pmp, uint32_t term, const char **why)
+{
+	struct hammer2_remote *rm;
+	hammer2_dev_t *hmp;
+	unsigned long now = jiffies, end, left = 0;
+	int i;
+
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+		hmp = hammer2_pfs_bdev(pmp, i);
+		rm = hmp ? hmp->remote : NULL;
+		if (rm == NULL)
+			continue;
+		spin_lock(&rm->lock);
+		if (rm->promise_at && term > rm->promise_term &&
+		    !bcmp(&rm->promise_clid, &pmp->pfs_clid,
+		    sizeof(rm->promise_clid))) {
+			end = rm->promise_at + rm->promise_w;
+			if (time_before(now, end) && end - now > left) {
+				left = end - now;
+				*why = rm->promise_kind ==
+				    HAMMER2_LEASE_PROMISE_RENEWAL ?
+				    "a renewal" : "a grant";
+			}
+		}
+		end = rm->opened + rm->opened_w;
+		if (rm->opened_term && time_before(now, end) &&
+		    end - now > left) {
+			left = end - now;
+			*why = "the device's setup";
+		}
+		spin_unlock(&rm->lock);
+	}
+	return (left ? max(jiffies_to_msecs(left), 1U) : 0);
+}
+
+/*
+ * Linux: a grant this member served is its promise to that term's holder
+ * (section 8, "a grant is a renewal"), on the device the test reads.
+ * Under hammer2_mntlk.
+ */
+static void
+hammer2_lease_promise_granted(hammer2_pfs_t *pmp, uint32_t term)
+{
+	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
+	struct hammer2_remote *rm = hmp ? hmp->remote : NULL;
+
+	if (rm == NULL)
+		return;
+	spin_lock(&rm->lock);
+	hammer2_lease_promise_locked(rm, &pmp->pfs_clid, term,
+	    HAMMER2_LEASE_PROMISE_GRANT,
+	    hammer2_lease_wait(READ_ONCE(hammer2_remote_timeout_ms)),
+	    jiffies | 1);
+	spin_unlock(&rm->lock);
+}
+
+/*
  * Linux: grant term for pmp's cluster on this member (section 2, the
  * write order): refused unless above every term this member's rows
  * record, written into each of those rows on its own device, and
@@ -2936,7 +3066,8 @@ hammer2_lease_commit(hammer2_pfs_t *pmp)
  * read-only and EIO on one already in error, neither of which can commit
  * it, as REMOTE_ADD refuses both; ENOENT with no row naming the cluster,
  * EALREADY for a term not above the record's, ERANGE for one more than
- * HAMMER2_LEASE_TERM_STEP above it, EIO when the commit failed.  A failed
+ * HAMMER2_LEASE_TERM_STEP above it, EAGAIN while a promise of this member
+ * holds (section 8, W), EIO when the commit failed.  A failed
  * commit leaves the term in memory, where the next header that is written
  * carries it; the term never moves down, so no grant below it can follow.
  * Called under hammer2_mntlk.
@@ -2946,6 +3077,8 @@ hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
 {
 	hammer2_volconf_t rec;
 	hammer2_dev_t *hmp;
+	const char *why = NULL;
+	unsigned int left;
 	int n;
 
 	hmp = hammer2_pfs_first_bdev(pmp);
@@ -2966,6 +3099,13 @@ hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
 		pr_warn("hammer2: lease term %u refused: more than %u above the record's %u\n",
 		    term, HAMMER2_LEASE_TERM_STEP, rec.lease_term);
 		return (ERANGE);
+	}
+	left = hammer2_lease_promised(pmp, term, &why);
+	if (left) {
+		hammer2_voldata_unlock(hmp);
+		pr_info("hammer2: lease term %u refused: promised by %s for %u ms more\n",
+		    term, why, left);
+		return (EAGAIN);
 	}
 	hammer2_lease_set_term_locked(hmp, &pmp->pfs_clid, term);
 	hammer2_voldata_unlock(hmp);
@@ -3328,6 +3468,7 @@ hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 {
 	struct hammer2_remote *rm = state->any.any;
 	struct hammer2_lease_pong pong;
+	struct uuid clid;
 	unsigned long prev, now = jiffies | 1;
 	int serial, granted;
 
@@ -3356,6 +3497,10 @@ hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 	prev = rm->lease_r;
 	rm->lease_r = now;
 	rm->lease_period = msecs_to_jiffies(pong.lease_ms) / 4;
+	clid = pong.clid;	/* pong is packed */
+	hammer2_lease_promise_locked(rm, &clid, pong.term,
+	    HAMMER2_LEASE_PROMISE_RENEWAL, hammer2_lease_wait(pong.lease_ms),
+	    now);
 	serial = rm->lease_serial;
 	granted = rm->lease_granted;
 	spin_unlock(&rm->lock);
@@ -3479,6 +3624,8 @@ hammer2_lease_answer(int error)
 		return (DMSG_HM2_LEASE_STALE);
 	case ERANGE:
 		return (DMSG_HM2_LEASE_RANGE);
+	case EAGAIN:
+		return (DMSG_HM2_LEASE_PROMISED);
 	case ENOENT:
 		return (DMSG_HM2_LEASE_NOROW);
 	case EROFS:
@@ -3561,6 +3708,36 @@ hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 }
 
 /*
+ * Linux: a holder asked for a later term (section 8, C4): while this
+ * member holds a term whose bound has not passed on its own clock, a served
+ * grant above it is refused EAGAIN, since its own lease is the old one a
+ * new holder must not overlap.  Before the first anchor the bound is unset
+ * and the term is held.  A candidate's grant to itself does not come here.
+ * Under hammer2_mntlk, which every writer of pmp->lease_clock holds.
+ */
+static int
+hammer2_lease_holding(hammer2_pfs_t *pmp, uint32_t term)
+{
+	struct hammer2_lease_clock *c = pmp->lease_clock;
+	unsigned long now = jiffies, left = 0;
+	uint32_t held;
+
+	if (c == NULL || term <= c->term)
+		return (0);
+	spin_lock(&c->lock);
+	if (!c->lapsed)
+		left = c->until == 0 ? c->lease :
+		    time_before(now, c->until) ? c->until - now : 0;
+	held = c->term;
+	spin_unlock(&c->lock);
+	if (left == 0)
+		return (0);
+	pr_info("hammer2: lease term %u refused: this member holds term %u for %u ms more\n",
+	    term, held, max(jiffies_to_msecs(left), 1U));
+	return (EAGAIN);
+}
+
+/*
  * Linux: the lease commands, under hammer2_mntlk with the PFS found and
  * admitted by hammer2_remote_pfs() (doc/LEASE_PROTOCOL_DESIGN.md, sections
  * 3 and 12).  Served only on a link that bound the cluster by its key, A1
@@ -3619,9 +3796,13 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 	}
 	if (req->idx == DMSG_HM2_LEASETERM_IDX)
 		error = term > 0xFFFFFFFFULL ? ERANGE :
-		    hammer2_lease_grant(pmp, (uint32_t)term);
+		    hammer2_lease_holding(pmp, (uint32_t)term);
 	if (req->idx == DMSG_HM2_LEASETERM_IDX && error == 0)
+		error = hammer2_lease_grant(pmp, (uint32_t)term);
+	if (req->idx == DMSG_HM2_LEASETERM_IDX && error == 0) {
 		WRITE_ONCE(pmp->lease_granted, hammer2_link_serial(hmp));
+		hammer2_lease_promise_granted(pmp, (uint32_t)term);
+	}
 	hammer2_lease_promise(pmp, asker.lease_term);
 	if (req->idx == DMSG_HM2_VERIFIED_IDX)
 		error = hammer2_lease_credit(hmp, pmp, &asker, peer,
@@ -4006,8 +4187,9 @@ hammer2_lease_elect_again(const struct uuid *clid, unsigned int ticket)
  * election's ticket after each ask, ENOENT once it is unmounted; one
  * election per PFS at a time, EBUSY otherwise.  Returns 0 when this
  * member was elected; EROFS when another member leads or a member that
- * answered refused the term; ENOTCONN when no majority answered; else an
- * errno (doc/LEASE_PROTOCOL_DESIGN.md, section 9).
+ * answered refused the term; EAGAIN when a promise refused it, here or at
+ * the member asked; ENOTCONN when no majority answered; else an errno
+ * (doc/LEASE_PROTOCOL_DESIGN.md, section 9).
  *
  * With HAMMER2_LEASE_ELECT_MOUNT a read-write mount or remount asks
  * (section 4, M3).  Elected, the PFS becomes its holder in the same hold
@@ -4019,8 +4201,8 @@ hammer2_lease_elect_again(const struct uuid *clid, unsigned int ticket)
  * lock and refuses a PFS mounted read-write, so one either precedes the
  * grant and is detached by it or meets the read-write mount.
  */
-int
-hammer2_lease_elect(const struct uuid *clid, int flags)
+static int
+hammer2_lease_elect_once(const struct uuid *clid, int flags)
 {
 	hammer2_volconf_t mine, theirs;
 	static unsigned int hammer2_lease_tickets;
@@ -4170,6 +4352,10 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 	if (hmp == NULL) {
 		error = ENOENT;
 		why = "the PFS has no local device";
+	} else if (votes * 2 <= members && nrec == 3 &&
+	    answer == DMSG_HM2_LEASE_PROMISED) {
+		error = EAGAIN;
+		why = "a member's promise holds";
 	} else if (votes * 2 <= members) {
 		/* a member that answered refused; one that did not, unreachable */
 		error = nrec == 3 ? EROFS : ENOTCONN;
@@ -4212,6 +4398,32 @@ unlocked:
 	    mine.lease_data_term, mine.lease_flags & HAMMER2_LEASEF_HELD);
 
 	return (error);
+}
+
+/*
+ * Linux: an election a promise refused (section 8, W) waits, with no lock
+ * held, for W scaled once more by the rate bound, since the promise was
+ * anchored on another clock no later than the refusal, and asks once more;
+ * a second refusal is the caller's.  W is this member's from its own L,
+ * the voter's being the same until the parameter differs between members
+ * (section 8's open item).  A signal ends the wait with EINTR.
+ */
+int
+hammer2_lease_elect(const struct uuid *clid, int flags)
+{
+	unsigned int ms;
+	int error;
+
+	error = hammer2_lease_elect_once(clid, flags);
+	if (error != EAGAIN)
+		return (error);
+	ms = jiffies_to_msecs(hammer2_lease_wait(jiffies_to_msecs(
+	    hammer2_lease_wait(READ_ONCE(hammer2_remote_timeout_ms)))));
+	pr_info("hammer2: lease elect %pUl: a promise holds, waiting %u ms\n",
+	    clid, ms);
+	if (msleep_interruptible(ms))
+		return (EINTR);
+	return (hammer2_lease_elect_once(clid, flags));
 }
 
 #if defined(HAMMER2_LOCKDEBUG)
