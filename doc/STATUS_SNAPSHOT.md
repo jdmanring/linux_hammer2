@@ -160,7 +160,13 @@ has been read back by DragonFly and the other way round
   renewal once `remote_timeout_ms` (10 s) has passed since the newest,
   the term's grant counting as the first; it still reads and writes
   past that bound until the shutdown state of the lease note's section
-  7 is built.
+  7 is built. Since 1.0.157 a member that renewed or granted a term
+  grants no later term for a little over that bound (10.012 s by
+  default), nor for that long after its device is opened on media that
+  name a term, so a holder that unmounts or remounts read-only and
+  mounts read-write again at once waits about 10 s in the mount before
+  it is elected, and gets `EAGAIN` if a member still refuses after the
+  wait.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
