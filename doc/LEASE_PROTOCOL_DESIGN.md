@@ -1811,18 +1811,29 @@ clocks are compared, only durations on one clock.
   moment it sent the request, before any grant, and each voter anchors
   its promise at the moment it sends its grant.
 
-`L` is `remote_timeout_ms` (10 s), so two renewals fall in one lease at
-the keepalive's half-bound period. The keepalive's own end of the link
-after a silent bound then falls within one bound of the replica's
-promise running out, though not at the same instant: `W` exceeds `L` by
-the rate factor, and the replica waits that much longer than the
-holder before it grants.
+`L` is `remote_timeout_ms` (10 s) as the holder reads it when it takes
+the term, fixed for the term and carried in every renewal's reply, so a
+later change of the parameter moves neither side's arithmetic. A replica
+renews every `L/4` from a work item of its own that never waits for the
+last answer: on the keepalive, which keeps one ping outstanding, a reply
+queued behind feed frames held back the next renewal by as much. The
+keepalive's own end of a silent link falls within one bound of the
+replica's promise running out, though not at the same instant: `W`
+exceeds `L` by the rate factor, and the replica waits that much longer
+than the holder before it grants.
 
-What it adds to the tree: a payload on `LNK_PING` and its reply (the
-carried kernel refuses a one-way `PING`, C15, so the transaction shape
-stays), a per-replica anchor on the holder, and the shutdown test on
-the holder's frontend entries (section 7). No new message, no new link,
-no change on a link with no lease.
+What it adds to the tree: a payload on `LNK_PING` and a reply-only one
+on its answer, 32 bytes naming the cluster, the term and `L` from the
+holder's renewal clock (the election publishes the clock before its
+grant writes the term, so the record itself would name term 0), which
+adds `CREATE` where its state has none (the carried
+kernel refuses a one-way `PING`, C15, and a reply without `CREATE` on a
+state that never sent one), an anchor on the holder per member by the
+key serial its election counted, and the shutdown test on the holder's
+frontend entries (section 7). No new message, no new link, no change on
+a link with no lease. Row 8c's part (a) builds the exchange and the
+anchors and enforces nothing; part (b) is the holder's bound and part
+(c) the replica's wait.
 
 ### Which clock
 
@@ -1842,7 +1853,11 @@ rate bound, and the note says what each does:
 
 ρ is a constant with a reading: the drift between the two guests'
 `jiffies` over an hour of the fleet's own load, read before a value is
-chosen, beside the 500 ppm slew limit.
+chosen, beside the 500 ppm slew limit. Read over an hour with one vCPU of
+each guest busy: they ran 27.56 and 27.93 ppm slow against the host and
+0.59 ppm apart, HZ 1000 on both (the run is kept as `lease19/rho-59f4eeb2.out` in
+the data tree). The guests take their clock from one host, so the
+reading bounds nothing between two machines, and ρ is the slew limit.
 
 ### With two masters
 
@@ -2752,7 +2767,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:2929`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:2945`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
