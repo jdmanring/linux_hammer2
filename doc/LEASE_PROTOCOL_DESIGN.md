@@ -1855,6 +1855,37 @@ held 13 s on a live link, or with `H2_LEASE_LAPSE=grant` held 30 s
 from before the remount that elects the holder, so the grant's anchor
 is the only one.
 
+As built, part (c): the voter's promise lives on its device (`struct
+hammer2_remote`), beside the renewal it records, survives the link's end
+and dies with the device. Three things anchor it: a serving reply to the
+replica's renewal, with `W` from the reply's `L`; a `LEASETERM` this
+member served and granted, with `W` from its own `remote_timeout_ms`;
+and the device's setup, when the media named a term then, since a voter
+whose device was closed and opened again inside `W` of a renewal has lost
+that anchor. `W` is `L (1 + ρ) / (1 - ρ)` rounded up to a jiffy, 10,012
+ms at the default. `hammer2_lease_grant()` tests it for every caller (the
+served request, the candidate's grant to itself, the debug path): a term
+above the promise's for the same cluster, inside `W` of its anchor, is
+refused `EAGAIN` and answered on the wire as `DMSG_HM2_LEASE_PROMISED`. A
+holder also refuses a served grant above the term it holds while its own
+bound runs. A candidate that a member answered "promised" sleeps `W`
+scaled once more by the rate bound, holding no lock, and asks once more;
+a second refusal is its caller's `EAGAIN`. Its first asking committed its
+own next term, so the asking after the wait takes the term after that.
+No asker is exempt: the key serial a renewal records is the cluster's
+pre-shared identity, one for every member (`hammer2_link_stage()` in
+`hammer2_iocom.c`). With two masters `W` is not what keeps one
+holder, since a candidate needs the holder's own grant and the holder
+refuses it; there it costs a re-election, a holder that lets its term go
+and asks again inside `W` of its last renewal or grant waiting it out
+(the `elect`, `restart` and `join` cells). The cell is `cluster-wire.sh
+H2_LEASE=wait`: the renewal shape for 30 s, then the holder's remount
+read-only and read-write, the voter's refusal and grant read on its own
+clock; `H2_LEASE_WAIT=open` closes and opens the voter's device between
+the two, so its promise is the setup's. Not built: a handover that lets a
+voter drop the promise when the holder lets go (row 8), and a setup's
+promise for a term the member only promised (stage 4).
+
 ### Which clock
 
 `jiffies` in the guest, as the keepalive uses. Two things can break the
@@ -1907,7 +1938,18 @@ reads durations on one clock and compares no two.
 - Whether `remote_timeout_ms` changed at run time (it is `0644`) can
   shorten `W` below the holder's `L`: the two sides read it at different
   moments, so the note fixes `L` per term at the grant and carries it in
-  the grant.
+  the grant. As built, a renewal's promise takes `L` from the reply, but a
+  grant's and the setup's take the voter's own parameter, and the
+  candidate's wait its own: equal until the parameter differs between
+  members.
+- A renewal in flight when a voter grants (stage 4): the holder anchors
+  at `h` when the ping arrives, and the voter's promise starts only at
+  `r` when the reply does. A voter that grants a third member's term
+  between the two has promised nothing yet, and the holder counts the
+  renewal toward its bound. With two masters the holder refuses the grant
+  itself; with three the voter must refuse while a renewal of its own is
+  outstanding, or the holder must not count a reply whose ping preceded
+  a grant it cannot see.
 
 ## 9. What each mount answers when it cannot write
 
@@ -1931,7 +1973,7 @@ its bound in the shutdown state with `EIO` for reads, writes and
 | holder, in its term | `async` or phase 1 asked for | `EINVAL` | decision D, as taken |
 | holder, shutdown (term lost, section 7, or the lease's bound passed, section 8) | every entry of decision C's list, reads included | `EIO` | `CLUSTER_PROTOCOL_DESIGN.md:1790-1800`; ext4 `fs/ext4/file.c:136`, XFS `fs/xfs/xfs_file.c:321` |
 | holder, shutdown | `fsync` | `EIO`, never 0, recorded in the PFS's `fsync_err` (`hammer2.h:1326`) so every descriptor reads it once | ext4 `fs/ext4/fsync.c:134`, XFS `fs/xfs/xfs_file.c:137-142` |
-| a read-write mount asking for the term (M3) | the mount, or a remount to read-write | `EROFS` when a majority answers that another member holds it; `ENOTCONN` when no majority answers within the bound | below |
+| a read-write mount asking for the term (M3) | the mount, or a remount to read-write | `EROFS` when a majority answers that another member holds it; `ENOTCONN` when no majority answers within the bound; while a member's promise holds (section 8, `W`), a wait of up to `W` with no lock held and one more asking, then `EAGAIN` | below |
 | replica (pass alone, R1) | `open` for write, `mmap` shared writable, every modifying call | `EROFS`, from the VFS: the mount is read-only from the start | `may_open()` and `mnt_want_write()` on a read-only mount |
 | replica | a read the page cache cannot serve | served from the holder's element; `ENOTCONN` while the link is down | the stage-2 shape, `hammer2_cluster.c:378` |
 | replica | `fsync` | 0: nothing on a read-only mount was dirtied by its frontend | `hammer2_vnops.c:1612-1613`, which returns before the descriptor's error check (`:1643-1645`); a mount read-only from the start records no writeback error, and a remount to read-only after one is C12's case, where that early return would hide it (a candidate for C12, not a lease change) |
@@ -2787,7 +2829,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:2945`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3076`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -3093,8 +3135,10 @@ Read by `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=join|joinpre`, with a third
 disk carrying a MASTER of `CL`, made on B before B's own `CL` and copied
 for A, opened on L. `join`: L elected by its remount, then the disk's
 `ROOT` mounted: the join refused with its line, `pfs-create` of the
-cluster id refused `EBUSY`, a second election elected at term 2 on one
-local master, the holder writing, and its own slot's one thread skipping
+cluster id refused `EBUSY`, a second election elected on one local
+master (at term 2 through the debug parameter until section 8's `W`, at
+term 3 by a read-only and a read-write remount and one wait since), the
+holder writing, and its own slot's one thread skipping
 its passes. `joinpre`:
 the disk opened on L before the dial, so its master joins before the
 rows; L registers its peer at clindex 2 among three masters and its
