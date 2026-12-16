@@ -488,6 +488,12 @@
 # hammer2_fsync_file() takes the vop's body, whose new prototype and the
 # write path's call add two KNF continuation lines (291 -> 293), and the
 # vop that waits on its ticket one `return (x);` (439 -> 440).
+# 1,861 to 1,871: the lease renewal (row 8c, part a). The declarations of
+# hammer2_lease_holder_set() and hammer2_lease_renew_serve() add five
+# unnamed prototype arguments (599 -> 604), the new functions four
+# `return (x);` (440 -> 444), and the reply record's static assertion one
+# KNF continuation line (293 -> 294), the tree's BSD style in code this
+# port wrote. See README.kernel-style.md.
 25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -513,12 +519,12 @@
 1 do not initialise statics to 0
 25 do not use assignment in if condition
 3 else is not generally useful after a break or return
-599 function definition argument 'X' should also have an identifier name
+604 function definition argument 'X' should also have an identifier name
 17 plain inline is preferred over __inline
 4 please, no space before tabs
-293 please, no spaces at the start of a line
+294 please, no spaces at the start of a line
 90 quoted string split across lines
-440 return is not a function, parentheses are not required
+444 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 1 return of an errno should typically be negative (ie: return -EALREADY)
 7 return of an errno should typically be negative (ie: return -EBUSY)

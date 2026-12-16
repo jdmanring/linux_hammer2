@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:4221`), the same form checkpatch reads at
+(`hammer2_remote.c:4520`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -675,6 +675,13 @@ holder's wait: `hammer2_fsync_file()` takes the vop's body, its
 prototype and the write path's call add two continuation lines, and
 the vop left to wait on the ticket one `return (x);`. No category is
 new.
+
+1,861 to 1,871 with the lease renewal (row 8c, part a): the
+declarations of `hammer2_lease_holder_set()` and
+`hammer2_lease_renew_serve()` add five unnamed prototype arguments, the
+new functions four `return (x);`, and the reply record's static
+assertion one continuation line indented four spaces, KNF as the rest of
+the port's definitions. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
