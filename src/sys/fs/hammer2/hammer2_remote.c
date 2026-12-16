@@ -3027,20 +3027,23 @@ hammer2_lease_record(hammer2_pfs_t *pmp, hammer2_volconf_t *rec)
  * waits for that thread), from a clock published outside the PFS list under
  * RCU.  The holder anchors a renewal per member, a member being the key
  * serial of a link whose grant its election counted; nothing reads the
- * anchors yet.  The reply's aux is the pong, which reaches no media.
+ * anchors yet.  The reply's aux is the pong, which reaches no media: the
+ * term and state come from the clock, not from the holder's record, which
+ * the election publishes before its grant writes the term.
  */
 #define HAMMER2_LEASE_PONG_NONE		0	/* this host holds no such term */
 #define HAMMER2_LEASE_PONG_SERVING	1
 #define HAMMER2_LEASE_PONG_REFUSING	2	/* it holds it and cannot persist */
 
 struct hammer2_lease_pong {
-	hammer2_volconf_t	rec;		/* the holder's record at the grant */
+	struct uuid		clid;		/* the cluster */
+	uint32_t		term;		/* the term this host holds */
 	uint32_t		state;		/* HAMMER2_LEASE_PONG_* */
 	uint32_t		lease_ms;	/* the term's L */
-	uint32_t		reserved[2];
+	uint32_t		reserved;
 } __packed;
 
-_Static_assert(sizeof(struct hammer2_lease_pong) == 144,
+_Static_assert(sizeof(struct hammer2_lease_pong) == 32,
     "hammer2_lease_pong is a wire format");
 
 struct hammer2_lease_clock {
@@ -3049,7 +3052,6 @@ struct hammer2_lease_clock {
 	struct uuid		clid;
 	uint32_t		term;
 	unsigned long		lease;		/* L in jiffies, fixed at the term */
-	hammer2_volconf_t	rec;		/* the holder's record then */
 	spinlock_t		lock;		/* anchor[], others */
 	int			nmembers;
 	int			serial[HAMMER2_MAXCLUSTER];
@@ -3102,7 +3104,6 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 	c->clid = pmp->pfs_clid;
 	c->term = term;
 	c->lease = msecs_to_jiffies(READ_ONCE(hammer2_remote_timeout_ms));
-	hammer2_lease_record(pmp, &c->rec);
 	c->serial[0] = serial;
 	c->nmembers = 1;
 	pmp->lease_clock = c;
@@ -3154,7 +3155,8 @@ hammer2_lease_renew_serve(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
 			++c->others;
 		}
 		spin_unlock(&c->lock);
-		pong.rec = c->rec;
+		pong.clid = c->clid;
+		pong.term = c->term;
 		pong.state = HAMMER2_LEASE_PONG_SERVING;
 		pong.lease_ms = jiffies_to_msecs(c->lease);
 		break;
@@ -3178,7 +3180,9 @@ hammer2_lease_renew_serve(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
 	if ((msg->state->txcmd & DMSGF_CREATE) == 0)
 		cmd |= DMSGF_CREATE;	/* else the state reads as reused */
 	rmsg = kdmsg_msg_alloc(msg->state, cmd, NULL, NULL);
-	rmsg->aux_data = hmalloc(sizeof(pong), hmp->mmsg, M_WAITOK | M_ZERO);
+	/* the writer sends and the free sizes the aligned length */
+	rmsg->aux_data = hmalloc(DMSG_DOALIGN(sizeof(pong)), hmp->mmsg,
+	    M_WAITOK | M_ZERO);
 	memcpy(rmsg->aux_data, &pong, sizeof(pong));
 	rmsg->aux_size = sizeof(pong);
 	rmsg->flags |= KDMSG_FLAG_AUXALLOC;
@@ -3206,9 +3210,8 @@ hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 	memcpy(&pong, msg->aux_data, sizeof(pong));
 	spin_lock(&rm->lock);
 	if (!rm->lease_ok || pong.state != HAMMER2_LEASE_PONG_SERVING ||
-	    pong.rec.lease_term != rm->lease_rec.lease_term ||
-	    bcmp(&pong.rec.pfs_clid, &rm->lease_rec.pfs_clid,
-	    sizeof(pong.rec.pfs_clid))) {
+	    pong.term != rm->lease_rec.lease_term ||
+	    bcmp(&pong.clid, &rm->lease_rec.pfs_clid, sizeof(pong.clid))) {
 		spin_unlock(&rm->lock);
 		return (0);
 	}
@@ -3220,7 +3223,7 @@ hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 	spin_unlock(&rm->lock);
 	if (hammer2_debug & 0x0100)
 		kprintf("lease: renewed by serial %d term %u state serving, L %u ms, %s %u ms, granted on serial %d\n",
-		    serial, pong.rec.lease_term, pong.lease_ms,
+		    serial, pong.term, pong.lease_ms,
 		    prev ? "age" : "first", prev ? jiffies_to_msecs(now - prev) : 0,
 		    granted);
 	return (0);
@@ -3283,8 +3286,8 @@ hammer2_lease_renew_work(struct work_struct *work)
 		msg = kdmsg_msg_alloc(&iocom->state0,
 		    DMSG_LNK_PING | DMSGF_CREATE | DMSGF_DELETE,
 		    hammer2_lease_renew_pong, rm);
-		msg->aux_data = hmalloc(sizeof(rec), rm->hmp->mmsg,
-		    M_WAITOK | M_ZERO);
+		msg->aux_data = hmalloc(DMSG_DOALIGN(sizeof(rec)),
+		    rm->hmp->mmsg, M_WAITOK | M_ZERO);
 		memcpy(msg->aux_data, &rec, sizeof(rec));
 		msg->aux_size = sizeof(rec);
 		msg->flags |= KDMSG_FLAG_AUXALLOC;
