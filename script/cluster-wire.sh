@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|mount|nolink|renew|restart|replica|rodev|syncfs runs an election of section 3 of
+# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|renew|restart|replica|rodev|syncfs runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -506,7 +506,13 @@ case $FULL in full|flushed|oldpeer|nolink|late) ;; *) echo "wire: COULD-NOT-RUN:
 # without the renewal (no renewal either way, the link up until the
 # hang-up), or with the holder's anchor write removed (ages never read).
 # Expected readings in p8-notes/lease19/design-reading-a.md in the data
-# tree.
+# tree. Since part (b) the holder lapses 10 s after its newest renewal,
+# announced once by its work item, and renew waits for that line.
+# H2_LEASE=lapse, the holder's bound (part b): renew's start, then the
+# replica's next renewal held 13 s by lease_renew_hold_ms, so L's bound
+# passes on a live link: one lapse line, the held renewal and those after
+# it refused, no anchor after the lapse, no renewal recorded after the
+# first refusal. Expected readings in p8-notes/lease19/design-reading-b.md.
 FKEEP=${H2_LEASE_KEEP:-128}
 SNAPIOC=${H2_LEASE_SNAPIOC:-0}	# idle's: a snapshot ioctl on L's ROOT, nothing frozen, after a remount and the replica's polls
 STALE=${H2_WIRE_STALE:-0}
@@ -600,7 +606,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|mount|nolink|renew|restart|replica|rodev|syncfs) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, mount, nolink, renew, restart, replica, rodev or syncfs" >&2; exit 2;; esac
+case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|renew|restart|replica|rodev|syncfs) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, renew, restart, replica, rodev or syncfs" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1500,6 +1506,16 @@ renew)
 	echo "$2-from $(klog 'lease: renewal from serial')"
 	echo "$2-by $(klog 'lease: renewed by serial')"
 	;;
+rhold)
+	# rhold <ms> <tag>: the replica's next renewal held once (part b)
+	echo "$2" > /sys/module/hammer2/parameters/lease_renew_hold_ms
+	echo "$3-rc $?"
+	;;
+lapsew)
+	# lapsew <tag>: the holder's lapse line, waited for up to 15 s
+	n=0; until [ "$(klog 'lease: term [0-9]* lapsed')" -ge 1 ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$2-lapsed $(klog 'lease: term [0-9]* lapsed')"
+	;;
 rw|rwmount)
 	n0=$(klog "$EL"); d0=$(klog 'detached: lease holder')
 	if [ "$1" = rw ]; then mount -o remount,rw $C 2> /tmp/h2rw-err; else mount -t hammer2 /dev/vdb@CL $C 2> /tmp/h2rw-err; fi
@@ -1725,6 +1741,16 @@ lines)
 	echo "lease-renewed $(klog 'lease: renewed by serial')"
 	echo "lease-renewed-odd $(kl | grep 'lease: renewed by serial' | grep -vc 'state serving, L 10000 ms, ')"
 	echo "lease-renewed-skew $(kl | sed -n 's/.*lease: renewed by serial \([0-9-]*\) .*, granted on serial \([0-9-]*\)$/\1 \2/p' | awk '$1 != $2' | grep -c .)"
+	# the bound (part b): the lapse lines, by the work or by the serve, the
+	# newest majority anchor's age in the first, the refusals on both sides,
+	# and in klog order what followed the lapse and the first refusal
+	echo "lease-lapsed $(klog 'lease: term [0-9]* lapsed')"
+	echo "lease-lapsed-serve $(klog 'lease: term [0-9]* lapsed by serve')"
+	echo "lease-lapsed-ms $(kl | sed -n 's/.*lease: term [0-9]* lapsed.*newest majority renewal \([0-9]*\) ms before$/\1/p' | head -1)"
+	echo "lease-refused-serve $(klog 'lease: renewal from serial .*, refused, lapsed')"
+	echo "lease-refused-by $(klog 'lease: refused by serial')"
+	echo "lease-aged-after $(kl | awk '/lease: term [0-9]* lapsed/ { l = 1 } l && /lease: renewal from serial .*, age / { n++ } END { print n + 0 }')"
+	echo "lease-renewed-after $(kl | awk '/lease: refused by serial/ { l = 1 } l && /lease: renewed by serial/ { n++ } END { print n + 0 }')"
 	# T2: the CL's own slot has its thread after the rows or the mount; a
 	# CL read-write is the holder (only a mount's election sets it), whose
 	# thread polls every 5 s and skips each pass (route 3)
@@ -2760,7 +2786,12 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
 		    phase $LL lease.sh renew r2 && phase $LH lease.sh renew r2 && sleep 10 &&
-		    phase $LL lease.sh renew r3 && phase $LH lease.sh renew r3;;
+		    phase $LL lease.sh renew r3 && phase $LH lease.sh renew r3 &&
+		    phase $LL lease.sh lapsew lw;;
+	lapse)	phase $LL lease.sh rw lm && sleep 30 && phase $LL lease.sh renew r1 &&
+		    phase $LH lease.sh rhold 13000 rh && sleep 22 &&
+		    phase $LL lease.sh renew r2 && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)";;
 	nolink)	phase B lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase B lease.sh cut "$(num "$(val B lease-detach-base)" 0)" && phase B lease.sh rw bn;;
 	restart) phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh umount lu && phase $LH lease.sh rw hr &&
@@ -2971,6 +3002,10 @@ if [ "$LEASE" != 0 ]; then
 		    case "$(val $1 $2-line)" in $4) true;; *) false;; esac
 	}
 	lr() { echo "${1:-?} rc $(val "$1" $2-rc), $(val "$1" $2-lines) line(s), cluster $(val "$1" $2-clid): $(val "$1" $2-line)"; }
+	# the bound's line (part b): one, by the work, its newest majority anchor
+	# 10 to 11 s old, the timer wheel's level for a 10 s delay being 512 ms
+	lapsed_ok() { lm=$(num "$(val "$1" lease-lapsed-ms)" 0); [ "$(num "$(val "$1" lease-lapsed)" 0)" = 1 ] && [ "$(num "$(val "$1" lease-lapsed-serve)" 1)" = 0 ] && [ "$lm" -ge 10000 ] && [ "$lm" -lt 11000 ]; }
+	lapsed_show() { echo "${1:-?} lapse lines $(val "$1" lease-lapsed), by serve $(val "$1" lease-lapsed-serve), newest majority renewal $(val "$1" lease-lapsed-ms) ms before"; }
 	# rec <side> <term> <data_term> <held>: every row of the cluster on that image
 	rec() { n=$(lrows "$1" | grep -c .); k=$(lrows "$1" | grep -c " term $2 data_term $3 held $4 cut 0x0000000000000000 "); [ -n "$1" ] && [ "$n" -ge 1 ] && [ "$k" = "$n" ]; }
 	rr() { echo "${1:-?}: $(lrows "$1" | sed 's/.* term \([0-9]*\) data_term \([0-9]*\) held \([0-9]*\) cut \(0x[0-9a-f]*\) .*/term \1 data_term \2 held \3 cut \4/' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"; }
@@ -3018,7 +3053,16 @@ if [ "$LEASE" != 0 ]; then
 		[ "$b1" -ge 10 ] && [ $((f1 - b1)) -le 1 ] && [ $((b1 - f1)) -le 1 ] && [ "$(num "$(val "$LH" lease-renewed-odd)" 1)" = 0 ] && [ "$(num "$(val "$LH" lease-renewed-skew)" 1)" = 0 ]; check "renew: H records as many renewals as L anchored, within one, each a serving pong of L 10000 ms on the link H granted on" $? "${LL:-?} anchored $f1, ${LH:-?} renewed $b1 by the hang-up; other pongs $(val "$LH" lease-renewed-odd), other serial $(val "$LH" lease-renewed-skew)"
 		f2=$(num "$(val "$LL" r2-from)" 0); b2=$(num "$(val "$LH" r2-by)" 0)
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$b1" -ge 1 ] && [ "$f2" -ge "$f1" ] && [ "$b2" -ge "$b1" ] && [ "$(val "$LL" r3-from)" = "$f2" ] && [ "$(val "$LH" r3-by)" = "$b2" ]; check "renew: renewals counted before the hang-up, and with the link hung up none follows on either side" $? "${LH:-?} detached $(val "$LH" lease-detached); ${LL:-?} anchored $(val "$LL" r2-from) then $(val "$LL" r3-from), ${LH:-?} renewed $(val "$LH" r2-by) then $(val "$LH" r3-by)"
+		lapsed_ok "$LL" && [ "$(num "$(val "$LL" lease-refused-serve)" 1)" = 0 ] && [ "$(num "$(val "$LH" lease-refused-by)" 1)" = 0 ]; check "renew: L's bound passes once after the hang-up, announced by its work 10 to 11 s after its newest majority renewal, and no renewal was refused" $? "$(lapsed_show "$LL"); refused on L $(val "$LL" lease-refused-serve), on H $(val "$LH" lease-refused-by)"
 		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "renew: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
+	lapse)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ]; check "lapse: L's remount to read-write elects it at term 1" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode)"
+		f1=$(num "$(val "$LL" r1-from)" 0)
+		[ "$f1" -ge 10 ] && [ "$(val "$LH" rh-rc)" = 0 ]; check "lapse: L anchored at least 10 renewals before H's renewal was held" $? "${LL:-?} anchored $f1; hold rc $(val "$LH" rh-rc)"
+		lapsed_ok "$LL"; check "lapse: L's bound passes once, announced by its work 10 to 11 s after its newest majority renewal" $? "$(lapsed_show "$LL")"
+		[ "$(num "$(val "$LL" lease-aged-after)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-refused-serve)" 0)" -ge 1 ]; check "lapse: after the bound L anchors nothing and refuses H's renewals" $? "${LL:-?} anchored after the lapse $(val "$LL" lease-aged-after), refused $(val "$LL" lease-refused-serve)"
+		[ "$(num "$(val "$LH" lease-refused-by)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" lease-renewed-after)" 1)" = 0 ]; check "lapse: H records the refusal and no renewal after it" $? "${LH:-?} refused $(val "$LH" lease-refused-by), renewed after the first refusal $(val "$LH" lease-renewed-after)"
+		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "lapse: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	replica)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "replica: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); writes $(val "$LL" lw-rc) $(val "$LL" lw2-rc)"
 		[ "$(val "$LH" hr1-rc)" = 0 ] && [ -n "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ]; check "replica: H, read-only, reads L's first file through L's element alone, its own element never holding it (R1)" $? "${LH:-?} rc $(val "$LH" hr1-rc) err '$(val "$LH" hr1-err)' sum $(val "$LH" hr1-sum), L's $(val "$LL" lw-sum)"
