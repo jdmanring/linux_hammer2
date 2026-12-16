@@ -35263,3 +35263,169 @@ replayed, trees identical (old tip kept as branch `lease19-pre-reword`).
   every modified tree against its base, its index, the HEADs off `main`
   as `refs/archive/ctl/*` or verified bundles, and the loose files. Its
   47 registered worktrees were removed on 2026-12-16.
+
+## A lease holder refuses renewals past its bound, 2026-12-16
+
+Row 8c of the lease note's section 16, part (b): the holder's bound on
+the anchors part (a) set. Part (c) is the replica's wait `W`; the
+shutdown state that stops the holder's reads and writes at the bound is
+row 8's. The design and its expected readings
+(`p8-notes/lease19/design-reading-b.md`) were written before any code
+and reviewed once on `slot:opus`, FIX-FIRST: ten findings held, one in
+part (its deadlock premise refuted, since `printk` does not sleep), and
+the predicate's rule changed so that an unset bound serves a renewal
+(`review-design-b-round1-dispositions.md`). The section "Revised before
+the trial" records two changes the code forced on the controls, below.
+
+`dc04b709`: the holder's clock gains the bound, a lapsed flag and a
+delayed work item. `hammer2_lease_until_locked()` sets the bound `L`
+after `h_m`, the newest member anchor that `k - 1` members' anchors, its
+own included, are at or after, and arms the work for it.
+`hammer2_lease_granted()` anchors the granting member at the moment the
+election sent its term request, after the grant has committed, and only
+where no renewal anchored later. `hammer2_lease_renew_serve()` tests the
+bound before any anchor moves: at or past it the holder marks the term
+lapsed, prints the lapse "by serve", and answers refusing without moving
+an anchor, as it does for every renewal after. The work prints the lapse
+once when it runs past the bound and re-arms when a renewal moved it.
+The clock's teardown disables the work before `kfree_rcu()`. A replica
+logs a refusing answer and anchors nothing. Under `HAMMER2_LOCKDEBUG`,
+`lease_renew_hold_ms` holds the replica's next renewal once.
+`a4f05ef9` marks at the serve the refusal section 14 asks of a holder
+whose device is in error, `DEFER(row 8's shutdown state)`. `f64b2d34`
+answers two checkpatch findings in the new code. `c18b40d8` stores the
+clock pointer plainly again: `dc04b709` had written it through
+`RCU_INIT_POINTER()` and `rcu_assign_pointer()`, which sparse refuses on a
+pointer not marked `__rcu`, and the syntax gate failed. No RCU reader
+loads it: the serve walks `hammer2_lease_clocks`, whose
+`list_add_rcu()` publishes the clock. The gate was first run on this
+source after the trial, at the merge of 1.0.155.
+
+Harness `cb5700ee`, `b259947f`: `cluster-wire.sh H2_LEASE=lapse`, the
+`renew` cell's start, then H's next renewal held 13 s on a live link;
+checks the election, at least 10 anchors before the hold, one lapse
+printed by the work 10,000 to 10,999 ms after the newest anchor, no
+anchor after it and at least one refusal on L, at least one refusal and
+no renewal after it on H, and the media. `H2_LEASE_LAPSE=grant` holds
+H's renewal 30 s from before L's election instead, so the grant's anchor
+is L's only one, and its first check is no aged renewal in the whole
+run. `renew` gains the bound's check after its hang-up, 38 checks.
+
+Two controls the design named could not fail as designed. A module
+without the serve's test of the bound refuses exactly as the tip does,
+because the work sets the lapsed flag first and the serve refuses on the
+flag. The control pair is `nolapsework` (the work never armed, so only
+the serve finds the lapse) and `noserve` (that and the serve's test
+removed), whose difference is the serve's test. And `nofirst`, without
+the grant's anchor, cannot fail in the renewal mode, where the first
+renewal anchors in the grant's place; it runs in the grant mode.
+
+Which guest holds is the harness's choice, the lower of the two lease
+fsids, so the module of `59f4eeb2` may be either side: as the replica
+the holder still lapses from its grant's anchor and the bound's check
+passes, as the holder there is no clock and it fails.
+
+### Trial
+
+Trial 1 at `f64b2d34` (`trial1.log`, debug, 11:46Z to 12:14Z; reading in
+`trial1-reading.md`, 18 klogs with no kernel report) read every run as its
+header: `lapse` and `lapse-grant` 38 of 38, the lapse by the work at
+10,467 and 10,155 ms; `renew` 38 of 38, its lapse after the hang-up at
+10,245 ms; the old module failing four checks as the holder and three as
+the replica, where B's work lapsed from the grant's anchor at 10,411 ms;
+`nolapsework` failing the bound's check alone, the lapse found by the
+serve at 15,808 ms; `noserve` failing the bound's and both refusal checks
+with 15 renewals anchored; `nofirst` failing the grant's and both refusal
+checks, its held renewal logged "first"; `mount` 37 of 37. The renewal
+mode's `lapse` logged no "first" renewal: the grant's anchor was set
+before H's first renewal arrived. The trial ran before `c18b40d8`, which
+changes two stores of the clock pointer and nothing the cells read.
+
+### Readings
+
+The batch `final.sh c18b40d8` (`final.log`, 12:27Z to 16:07Z), both guests
+at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless named, F1's
+arms under `H2_LEASE=full H2_LEASE_FULL=<arm>`; control modules built by
+`ko.py` (sha256, first 16, in `final.log`), the tip's LOCKDEBUG module
+`2d23da57ed6e3345` for `ioctl-remote`. L is the holder and H the replica,
+whichever guest each was; M is the milliseconds from L's newest majority
+anchor to its lapse line, on L's clock.
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `lapse` | 38 of 38: A held, anchored 12 renewals, lapsed by its work at M 10,013, refused 3, B logged 3 refusals and no renewal after | 38 of 38: B held, 12 anchored, M 10,273 by the work, refused 4, A logged 4 |
+| `lapse`, grant mode | 38 of 38: B held, anchored no renewal, M 10,321 from the grant's anchor, refused 4, A logged 4 | 38 of 38: B held, none anchored, M 10,495, refused 5, A logged 5 |
+| `renew` | 38 of 38: A held, 12 anchored, after the hang-up M 10,397 by the work, no refusal | 38 of 38: A held, 12 anchored, M 10,257, no refusal |
+| `renew`, B on the module of `59f4eeb2` | exit 1 on the anchor, count and hang-up checks: A held and lapsed from its grant's anchor at M 10,153, B the old replica | exit 1 on those and the bound's check: B, the old module, held |
+| `renew`, A on that module | exit 1 on the anchor, count, hang-up and bound's checks: A, the old module, held | the same four: A held |
+| `lapse`, without the work's arming | exit 1 on the bound's check alone: B held, the lapse found by the serve at M 15,744, refused 3 | the same: B held, by the serve at M 15,618, refused 4 |
+| `lapse`, without the work's arming and the serve's test | exit 1 on the bound's and both refusal checks: A held, 15 anchored, no lapse line, no refusal | the same: A held, 16 anchored |
+| `lapse` grant mode, without the grant's anchor | exit 1 on the grant's, the bound's and both refusal checks: A held, its held renewal logged "first" | the same four: B held, "first" logged |
+| `full`, `flushed`, `oldpeer`, `nolink`, `late` | 37, 37, 36, 37, 38 | 37, 37, 36, 37, 38 (`late` by `rerun.sh`) |
+| `syncfs`, `copy`, `snapioc` | 37, 42, 39 | 37, 42, 39 |
+| `frozen`, `frozen-replica`, `idle` | 43, 43, 38 | 43, 43, 38 |
+| `join`, `restart` | 39 each | |
+| `joinpre`, `replica` | 36 each | |
+| `rodev`, `mount`, `elect`, `down`, `gone` | 37 each | `mount` 37 |
+| `gap`, `nolink` (the lease cell) | 35 each | |
+| `cluster-dmsg.sh` plain, TLS, holds, lease | 88, 83, 19, 25 | lease 25 |
+| `cluster-wire.sh` plain, TLS (no lease) | 45, 41 | |
+| `cluster-sync.sh` | 65 | |
+| `ioctl-remote.sh` | 109 of 109 | |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+
+Every row is its run's harness line in `final.log`, and every run read
+as the batch's header but one: KASAN's `full-late` exited 2, guest A not
+answering ssh in five minutes (host load 1.56), and was rerun alone with
+the same module (`rerun.sh`, `rerun.log`): 38 of 38, its two klogs with no kernel report (`rerun.log`, 16:18Z). Guest A's NetworkManager log (`nmread.out`) holds starts at 07:10 and 07:26 on the guest clock and none between, where the void run's boot fell, so that boot never reached NetworkManager: not the carrier miss on record, and its cause is unread, since no console was kept. Which guest holds is
+the lower lease fsid and fell differently by run and kernel, so the two
+old-module runs read the old module as the replica once (debug's B side)
+and as the holder three times; the header's expectation is written per
+role, three checks for an old replica and four for an old holder, and each
+run read its role's. On KASAN no run read the old module as the replica;
+debug's did. A lapse line in `renew-oldpeer-b` on debug and in the grant
+mode's control without the grant's anchor (M 10,259) is the new holder's
+work after the hang-up, which those checks do not judge.
+`klogscan.sh` read the 114 klogs the batch's 57 cluster outputs name with
+0 kernel reports and 0 "unable to fsync inode"
+(`klogscan-final-c18b40d8.out`); the fixtures, full-volume and
+`ioctl-remote` runs count kernel reports in their own checks, all 0; no
+core file was written.
+
+### Review and instruments
+
+Code review round 1 (`role:reviewer`, over `0095c247..f64b2d34`, brief
+`review-code-b-round1-brief.md`) returned SIGN-OFF citing no line and
+misdescribing the serve's RCU readers; it was set aside and the author
+read its five questions at the lines (`review-code-b-round1-dispositions.md`).
+Round 2 (`slot:opus`, the same brief) returned FIX-FIRST with seven
+findings, none of which moved `src/` (`review-code-b-round2-dispositions.md`):
+the teardown use-after-free, the anchor moving backward and the formula
+disagreement were refuted at their lines and in `kernel/workqueue.c`
+(an executing work item is in the pool's busy hash before it leaves the
+worklist, both under the pool lock); the race between the work's and the
+serve's lapse lines is by design and no cell's shape lets the serve
+reach the bound first; the acknowledgment path past the bound and the
+one-member clock went to Left open.
+W=1 0 on the four trees with and without `HAMMER2_INVARIANTS`, analyzer
+16 and smatch 59 with 0 differing from 1.0.155's sets, compile database
+24 (`host-instruments-c18b40d8.log`). Checkpatch 1,871 to 1,874: two
+`return (x);` and one continuation line in the debug build's parameter,
+as its neighbors (`README.kernel-style.md`).
+
+### Left open
+
+- The holder still reads and writes past its bound, and its `fsync`
+  still waits on and credits a replica's `VERIFIED`. Row 8's shutdown
+  state is what stops both (section 7), and with it the refusal at once
+  of a holder whose device is in error (`DEFER(row 8's shutdown state)`).
+- The clock counts the one member the two-master election counted;
+  three masters are stage 4, and the bound's rule for `k - 1` anchors is
+  written for them but read with one.
+- The replica's wait `W` before it grants a later term is part (c).
+- `nofirst`'s bound check reads before or after L's lapse after the
+  hang-up, by the teardown's length; it is named in the header as not
+  that control's reading and is not judged.
+- No run pairs 1.0.155 with 1.0.156. The wire format is part (a)'s and a
+  1.0.155 holder has no bound to refuse by, so such a pair should read as
+  part (a)'s `renew` does; nothing has read it.
