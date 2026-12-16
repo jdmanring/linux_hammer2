@@ -684,6 +684,7 @@ typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
 #define DMSG_HM2_LEASE_RDONLY	4	/* the receiver's device is read-only */
 #define DMSG_HM2_LEASE_EIO	5	/* its device in error, or the commit failed */
 #define DMSG_HM2_LEASE_BUSY	6	/* a mount on its device is frozen; nothing written */
+#define DMSG_HM2_LEASE_PROMISED	7	/* a promise of the receiver's holds (W) */
 
 /*
  * DMSG_PROTO_BLK Protocol

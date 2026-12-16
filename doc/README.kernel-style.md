@@ -689,6 +689,12 @@ add two `return (x);`, and the debug build's `lease_renew_hold_ms` one
 continuation line indented four spaces, as the lease parameters declared
 beside it. No category is new.
 
+1,874 to 1,882 with the voter's wait (row 8c, part c): two new
+definitions' continuation lines indented four spaces, three `return (x);`
+in the wait, the promise's test and the holder's refusal, two `EAGAIN`
+and one `EINTR` returned positive by the module's errno convention, which
+the VFS boundary negates. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
