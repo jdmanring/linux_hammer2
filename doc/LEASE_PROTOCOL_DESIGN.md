@@ -1835,6 +1835,26 @@ a link with no lease. Row 8c's part (a) builds the exchange and the
 anchors and enforces nothing; part (b) is the holder's bound and part
 (c) the replica's wait.
 
+As built, part (b): the holder's lease ends `L` after `h_m`, the newest
+member anchor that `k - 1` members' anchors, its own included, are at
+or after (with two masters the replica's). The first anchor is the moment the election
+sent its term request, set once the grant has committed and only where
+no renewal anchored later, so a renewal that beat the grant's answer is
+kept. The holder's serve tests the bound before it moves an anchor: a
+renewal at or past it is answered refusing, anchors nothing, and every
+renewal after it in the term is refused the same way; the replica logs
+the refusal and anchors nothing. A delayed work item prints the lapse
+once. At a 10 s delay the timer wheel can run it up to 512 jiffies late,
+so the line is an announcement, and the serve compares `jiffies` with
+the bound itself. Not built here: the shutdown state that stops the
+holder's reads and writes at the bound (section 7, row 8), the refusal
+at once of a holder whose device is in error (section 14, marked
+`DEFER(row 8's shutdown state)` at the serve), and `W` (part c). The
+cell is `cluster-wire.sh H2_LEASE=lapse`: the replica's next renewal
+held 13 s on a live link, or with `H2_LEASE_LAPSE=grant` held 30 s
+from before the remount that elects the holder, so the grant's anchor
+is the only one.
+
 ### Which clock
 
 `jiffies` in the guest, as the keepalive uses. Two things can break the

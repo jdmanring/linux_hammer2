@@ -494,6 +494,11 @@
 # `return (x);` (440 -> 444), and the reply record's static assertion one
 # KNF continuation line (293 -> 294), the tree's BSD style in code this
 # port wrote. See README.kernel-style.md.
+# 1,871 to 1,874: the lease holder's bound (row 8c, part b). The age a
+# lapse line prints and the renewal callback's refusal arm add two
+# `return (x);` (444 -> 446), and the debug build's renewal hold parameter
+# one KNF continuation line (294 -> 295), as the lease parameters beside
+# it. See README.kernel-style.md.
 25 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -522,9 +527,9 @@
 604 function definition argument 'X' should also have an identifier name
 17 plain inline is preferred over __inline
 4 please, no space before tabs
-294 please, no spaces at the start of a line
+295 please, no spaces at the start of a line
 90 quoted string split across lines
-444 return is not a function, parentheses are not required
+446 return is not a function, parentheses are not required
 4 return of an errno should typically be negative (ie: return -EAGAIN)
 1 return of an errno should typically be negative (ie: return -EALREADY)
 7 return of an errno should typically be negative (ie: return -EBUSY)
