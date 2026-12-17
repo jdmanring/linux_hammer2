@@ -334,9 +334,16 @@ hammer2_sync_slave_chain(hammer2_thread_t *thr, hammer2_key_t inum,
 	    HAMMER2_LOOKUP_ALWAYS, parentp, &chain);
 	if (chain && (error || (pin && chain != pin))) {
 		if (pin && chain != pin) {
+			hammer2_inode_t *hip = hammer2_inode_lookup(pmp, inum);
+
 			kprintf("syncsnap: inum %016llx slave chain %p "
-			    "is not the deferred %p\n",
-			    (long long)inum, chain, pin);
+			    "is not the deferred %p flags %08x/%08x "
+			    "tid %016llx/%016llx held %d\n",
+			    (long long)inum, chain, pin, chain->flags,
+			    pin->flags, (long long)chain->bref.modify_tid,
+			    (long long)pin->bref.modify_tid, hip != NULL);
+			if (hip)
+				hammer2_inode_drop(hip);
 		}
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
