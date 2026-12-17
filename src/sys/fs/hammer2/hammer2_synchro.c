@@ -414,8 +414,12 @@ hammer2_sync_root_meta_copy(hammer2_inode_meta_t *dst,
 	dst->inode_quota = src->inode_quota;
 }
 
-/* XXX Linux: whether the fields above differ between two root metas. */
-static int
+/*
+ * XXX Linux: whether the fields above differ between two root metas.  Out
+ * of line, since its copy would otherwise sit on hammer2_sync_pass_snap()'s
+ * frame.
+ */
+static noinline int
 hammer2_sync_root_meta_differs(const hammer2_inode_meta_t *a,
     const hammer2_inode_meta_t *b)
 {
@@ -1387,19 +1391,27 @@ hammer2_sync_pass_live(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
  * PFS's cluster (term and recorded cut), zero when the element is a
  * connection's or no row names the cluster.  The voldata lock is the one
  * hammer2_lease_record_level() takes at the verdict; the pass holds no
- * chain lock where this is called.
+ * chain lock where this is called.  Kept out of line so the row is not
+ * on hammer2_sync_pass_snap()'s frame, which a KASAN build otherwise
+ * takes past CONFIG_FRAME_WARN.
  */
-static void
-hammer2_sync_lease_rec(hammer2_pfs_t *pmp, int idx, hammer2_volconf_t *rec)
+static noinline void
+hammer2_sync_lease_rec(hammer2_pfs_t *pmp, int idx, uint32_t *term,
+    uint64_t *cut)
 {
 	hammer2_dev_t *hmp = pmp->pfs_hmps[idx];
+	hammer2_volconf_t rec;
 
-	bzero(rec, sizeof(*rec));
+	*term = 0;
+	*cut = 0;
 	if (hmp == NULL || hammer2_dev_is_conn(hmp))
 		return;
+	bzero(&rec, sizeof(rec));
 	hammer2_voldata_lock(hmp);
-	hammer2_lease_read_locked(hmp, &pmp->pfs_clid, rec);
+	hammer2_lease_read_locked(hmp, &pmp->pfs_clid, &rec);
 	hammer2_voldata_unlock(hmp);
+	*term = rec.lease_term;
+	*cut = rec.lease_cut;
 }
 
 static int
@@ -1423,7 +1435,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	int cn0, narrowed, detached;	/* XXX Linux: 1b */
 	int audit, auditing, whole, limit, diff;	/* XXX Linux: N8d */
 	int replica, credit;			/* XXX Linux: 7b */
-	hammer2_volconf_t lrec;			/* XXX Linux: 7b */
+	uint32_t lterm;				/* XXX Linux: 7b, and lcut */
+	uint64_t lcut;
 	unsigned int fs0, fd0, fs1;
 	unsigned int gen0, gen;
 	const char *why;
@@ -1821,12 +1834,13 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * among them.
 	 */
 	replica = READ_ONCE(pmp->lease_replica);
-	bzero(&lrec, sizeof(lrec));
+	lterm = 0;
+	lcut = 0;
 	if (replica)
-		hammer2_sync_lease_rec(pmp, idx, &lrec);
+		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut);
 	if (READ_ONCE(hammer2_sync_prune) && sg.veto == 0 && thr->last_gen != 0) {
 		if (READ_ONCE(hammer2_sync_prune_missed) || thr->rescan_all ||
-		    (replica && thr->whole_term != (uint64_t)lrec.lease_term + 1)) {
+		    (replica && thr->whole_term != (uint64_t)lterm + 1)) {
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: prune off clindex %d: %s\n", idx,
 				    thr->rescan_all ? "rescan all" :
@@ -1887,7 +1901,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 					pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept absent %d after %d pruned verifications; pruning disabled, recorded cut %016llx\n",
 					    idx, list->acted, list->kept_cut,
 					    thr->pruned_since,
-					    (unsigned long long)lrec.lease_cut);
+					    (unsigned long long)lcut);
 				else
 					pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept absent %d after %d pruned verifications; pruning disabled\n",
 					    idx, list->acted, list->kept_cut,
@@ -2018,7 +2032,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (credit && !hammer2_pfs_slot_is_conn(pmp, idx)) {
 			derror = hammer2_lease_record_level(pmp->pfs_hmps[idx],
 			    &pmp->pfs_clid, root_tid,
-			    whole ? NULL : &lrec.lease_term);
+			    whole ? NULL : &lterm);
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: level clindex %d cut %016llx "
 				    "error %d\n", idx, (unsigned long long)root_tid,
@@ -2120,7 +2134,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (whole) {
 			thr->pruned_since = 0;
 			if (replica)
-				thr->whole_term = (uint64_t)lrec.lease_term + 1;
+				thr->whole_term = (uint64_t)lterm + 1;
 		} else {
 			++thr->pruned_since;
 		}
