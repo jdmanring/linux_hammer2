@@ -2327,11 +2327,26 @@ echo "write-destroys $(kl | sed -n '/h2probe: bigdir write start/,/h2probe: bigd
 # wait and the line after it once read the log twice, and on the KASAN
 # guest a pass ended newer between the two reads (2026-12-12, 1.0.145's
 # batch), so the backlog began after it and the guard below voided the run.
-i=0; until pv=$(kl | grep -E 'syncsnap: (begin|verified|newer|unverified|interrupted|detached) clindex' | tail -1); case $pv in *'syncsnap: verified'*) true;; *) false;; esac || [ $i -ge 120 ]; do sleep 1; i=$((i + 1)); done
+# Under sync_prune a verification is pruned and keeps its target (N8d), so
+# the restarted thread finds it and compares every inode just the same:
+# pruning is off for the wait, the verification it waits for is of a pass
+# begun after that, which is whole and deletes the target, and pruning is
+# back on once both mounts are down and no thread runs. The interrupted
+# pass follows a thread restart, which adopts no generation, so it would
+# not have pruned either way. MEASURED 2026-12-17: an audit arm's backlog
+# began after a pruned verification and the marked set was void
+# (trial4-audit-clean-984a17e8.out).
+pb0=0
+if [ "$H2PRUNE" = 1 ]; then
+	echo 0 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"
+	pb0=$(kl | grep -c 'syncsnap: begin clindex')
+fi
+i=0; until pt=$(kl | grep -E 'syncsnap: (begin|verified|newer|unverified|interrupted|detached) clindex'); pv=$(printf '%s\n' "$pt" | tail -1); case $pv in *'syncsnap: verified'*) [ "$(printf '%s\n' "$pt" | grep -c 'syncsnap: begin')" -gt "$pb0" ];; *) false;; esac || [ $i -ge 120 ]; do sleep 1; i=$((i + 1)); done
 echo "prebacklog-verified $(printf '%s\n' "$pv" | grep -c 'syncsnap: verified') after $i s"
 u1=$(klog 'syncthr: update inode')
 timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s
 echo "backlog-threads-down $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
+if [ "$H2PRUNE" = 1 ]; then echo 1 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"; fi
 mount -t hammer2 /dev/vdb@CL /mnt/h2c || { echo "backlog master-alone mount failed"; exit 1; }
 echo "h2probe: bigdir2 write start" > /dev/kmsg
 mkdir /mnt/h2c/bigdir2
