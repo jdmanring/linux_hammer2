@@ -1564,8 +1564,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * (doc/SYNC_DESIGN.md, the amendment's item 4), read under
 	 * hammer2_mntlk as the local join writes it.  The generation stands
 	 * only while the source slot and this thread's own still carry the
-	 * attachments it was adopted under.  Nothing prunes on it yet; the
-	 * line says what a pass could.
+	 * attachments it was adopted under; the line says what the pass
+	 * does with it.
 	 */
 #if defined(HAMMER2_LOCKDEBUG)
 	/* Linux: item 10's reattach, the instance a detach and join draw */
@@ -1845,7 +1845,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * only with both slots as they were at the capture.  A narrowed pass
 	 * compared the inodes it was told of and no others, so it does not
 	 * adopt either, which is stricter than the item: the generation is
-	 * then always one a whole comparison stood behind.  Any other pass
+	 * then one a comparison of every subtree changed since the last
+	 * stood behind, a pruned pass's included.  Any other pass
 	 * keeps what it had.  The lock is not held here; a slot filled again
 	 * after this read is met by the next pass's guard, which runs before
 	 * that pass could prune.
