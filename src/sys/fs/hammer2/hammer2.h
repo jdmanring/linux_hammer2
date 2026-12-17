@@ -1656,6 +1656,8 @@ hammer2_chain_t *hammer2_inode_chain(hammer2_inode_t *, int, int);
 hammer2_chain_t *hammer2_inode_chain_and_parent(hammer2_inode_t *, int,
     hammer2_chain_t **, int);
 hammer2_inode_t *hammer2_inode_lookup(hammer2_pfs_t *, hammer2_tid_t);
+int hammer2_inode_repoint_deleted(hammer2_pfs_t *, hammer2_tid_t, int,
+    hammer2_chain_t *);	/* Linux */
 void hammer2_inode_ref(hammer2_inode_t *);
 void hammer2_inode_drop(hammer2_inode_t *);
 /*

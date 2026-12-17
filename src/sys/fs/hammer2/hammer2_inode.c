@@ -1762,6 +1762,49 @@ hammer2_inode_repoint_one(hammer2_inode_t *ip, hammer2_cluster_t *cluster,
 	}
 }
 
+/*
+ * Linux: the snapshot pass's counterpart of the repoint its deferral would
+ * get from hammer2_inode_get() on a live pass.  Element idx of the inode
+ * numbered inum, if the frontend holds it in memory and its chain there is
+ * deleted, is pointed at nchain, the chain the pass put on that element's
+ * media.  A chain that is not deleted is the frontend's and is left alone.
+ * The inode lock is only tried: the caller is the synchronization thread,
+ * which holds no inode lock here, and a held lock leaves the key for the
+ * pass's next round.  Returns 0 when the element holds nchain on return,
+ * ENOENT when no inode is in memory, EAGAIN otherwise.
+ */
+int
+hammer2_inode_repoint_deleted(hammer2_pfs_t *pmp, hammer2_tid_t inum,
+    int idx, hammer2_chain_t *nchain)
+{
+	hammer2_cluster_t cluster;
+	hammer2_inode_t *ip;
+	hammer2_chain_t *ochain;
+	int error = EAGAIN;
+
+	if (nchain->flags & HAMMER2_CHAIN_DELETED)
+		return (EAGAIN);
+	ip = hammer2_inode_lookup(pmp, inum);
+	if (ip == NULL)
+		return (ENOENT);
+	if (hammer2_mtx_ex_try(&ip->lock) == 0) {
+		ochain = idx < ip->cluster.nchains ?
+		    ip->cluster.array[idx].chain : NULL;
+		if (ochain == nchain) {
+			error = 0;
+		} else if (ochain && (ochain->flags & HAMMER2_CHAIN_DELETED)) {
+			bzero(&cluster, sizeof(cluster));
+			cluster.nchains = idx + 1;
+			cluster.array[idx].chain = nchain;
+			hammer2_inode_repoint_one(ip, &cluster, idx);
+			error = 0;
+		}
+		hammer2_mtx_unlock(&ip->lock);
+	}
+	hammer2_inode_drop(ip);
+	return (error);
+}
+
 hammer2_key_t
 hammer2_inode_data_count(const hammer2_inode_t *ip)
 {

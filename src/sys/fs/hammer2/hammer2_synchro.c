@@ -307,7 +307,14 @@ hammer2_sync_rescan_note(hammer2_thread_t *thr, hammer2_key_t inum, int nfail)
  * PFS's root inode.  A chain other than the one the scan deferred means
  * the frontend replaced the inode since, inode numbers being never reused
  * on a mount, and the key is left for the next pass, as is one that is
- * gone.  Both chains return locked shared, parent first, as
+ * gone.  A deleted chain found there is not a replacement: a live pass
+ * destroyed the slave's chain while the frontend held the inode, whose
+ * cluster still holds it, and hammer2_chain_inode_find() answers from the
+ * inode first.  Upstream's deferral repoints the inode to the chain it
+ * inserted (hammer2_inode_get() with the element's index); a snapshot
+ * pass's deferral builds the snapshot's inode instead, so the element is
+ * repointed here, and without it every pass fails the key until the inode
+ * leaves memory.  Both chains return locked shared, parent first, as
  * hammer2_inode_chain_and_parent() returns them, or both NULL.  The caller
  * holds no chain of the snapshot's tree across this; see the lock classes
  * in hammer2_os.h.
@@ -319,7 +326,7 @@ hammer2_sync_slave_chain(hammer2_thread_t *thr, hammer2_key_t inum,
 {
 	hammer2_pfs_t *pmp = thr->pmp;
 	hammer2_chain_t *chain = NULL;
-	int error;
+	int error, stale = 0, retried = 0;
 
 	*parentp = NULL;
 	if (isroot) {
@@ -329,6 +336,7 @@ hammer2_sync_slave_chain(hammer2_thread_t *thr, hammer2_key_t inum,
 			list->failed = 1;
 		return (chain);
 	}
+again:
 	error = hammer2_chain_inode_find(pmp, inum, thr->clindex,
 	    HAMMER2_LOOKUP_SHARED | HAMMER2_LOOKUP_NODIRECT |
 	    HAMMER2_LOOKUP_ALWAYS, parentp, &chain);
@@ -344,10 +352,27 @@ hammer2_sync_slave_chain(hammer2_thread_t *thr, hammer2_key_t inum,
 			    (long long)pin->bref.modify_tid, hip != NULL);
 			if (hip)
 				hammer2_inode_drop(hip);
+			stale = error == 0 &&
+			    (chain->flags & HAMMER2_CHAIN_DELETED);
 		}
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
 		chain = NULL;
+		if (stale && !retried) {
+			if (*parentp) {
+				hammer2_chain_unlock(*parentp);
+				hammer2_chain_drop(*parentp);
+				*parentp = NULL;
+			}
+			retried = 1;
+			error = hammer2_inode_repoint_deleted(pmp, inum,
+			    thr->clindex, pin);
+			kprintf("syncsnap: inum %016llx slave element "
+			    "repointed to the deferred %p error %d\n",
+			    (long long)inum, pin, error);
+			if (error == 0)
+				goto again;
+		}
 	}
 	if (chain == NULL) {
 		if (*parentp) {
