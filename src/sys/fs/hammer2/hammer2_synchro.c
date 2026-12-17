@@ -1276,6 +1276,8 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
 	}
 	if (chain && READ_ONCE(hammer2_sync_prune_alter_raise)) {
 		error = hammer2_chain_modify(chain, hammer2_trans_sub(pmp), 0, 0);
+		if (error == 0)
+			hammer2_sync_setflush(chain);	/* as a copy is */
 		kprintf("syncsnap: prune alter raised %016llx in %016llx-%016llx tid %016llx error %d cached %d\n",
 		    (long long)chain->bref.key, (long long)thr->dbg_range_beg,
 		    (long long)thr->dbg_range_end,
@@ -1831,7 +1833,16 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 #endif
 			continue;
 		}
-		if (error || list->acted == 0 || list->kept ||
+		/*
+		 * XXX Linux: a round that kept a key the snapshot lacks ends
+		 * the rounds, and so does one that acted on nothing.  One that
+		 * kept a key as newer and acted runs again: a chain the slave's
+		 * flush raised over a master chain lagging its children stays
+		 * newer until the master writes it, and ending there left a
+		 * slave whose every pass acts, under a steady writer, unverified
+		 * for good.
+		 */
+		if (error || list->acted == 0 || list->kept_cut ||
 		    round >= limit)
 			break;
 		list->narrow = hammer2_sync_narrow_ok(thr, list,	/* XXX Linux */
