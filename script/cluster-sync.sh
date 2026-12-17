@@ -810,6 +810,13 @@ esac
 # below.
 PRUNEK=${H2_PRUNE_K:-}
 AUDIT=${H2_AUDIT:-0}
+# H2_ALTER_HELD=1 under H2_AUDIT=alter has the alter destroy an inode the
+# frontend holds in memory (sync_prune_alter_held), the state the live
+# pass's sweep leaves; the snapshot passes after it must still verify.
+ALTERHELD=${H2_ALTER_HELD:-0}
+case $ALTERHELD:$AUDIT in 0:*|1:alter) ;; *)
+	echo "cluster: COULD-NOT-RUN: H2_ALTER_HELD is 0, or 1 under H2_AUDIT=alter" >&2; exit 2 ;;
+esac
 case $PRUNEK in '') ;; *[!0-9]*|0)
 	echo "cluster: COULD-NOT-RUN: H2_PRUNE_K is a count of one or more" >&2; exit 2 ;;
 esac
@@ -2098,7 +2105,14 @@ if [ "$H2AUDIT" != 0 ]; then
 	echo 1 > /sys/module/hammer2/parameters/sync_slave_nofront
 	echo "h2probe: audit begin" > /dev/kmsg
 	case $H2AUDIT in
-	alter) echo 1 > /sys/module/hammer2/parameters/sync_prune_alter ;;
+	alter)
+		if [ "$H2ALTERHELD" = 1 ]; then
+			[ -e /sys/module/hammer2/parameters/sync_prune_alter_held ] || {
+				echo "cluster: COULD-NOT-RUN: no sync_prune_alter_held knob in this module" >&2; exit 2; }
+			echo 1 > /sys/module/hammer2/parameters/sync_prune_alter_held
+		fi
+		echo "audit-alter-held $(cat /sys/module/hammer2/parameters/sync_prune_alter_held 2>/dev/null || echo none)"
+		echo 1 > /sys/module/hammer2/parameters/sync_prune_alter ;;
 	raise)
 		[ -e /sys/module/hammer2/parameters/sync_prune_alter_raise ] || {
 			echo "cluster: COULD-NOT-RUN: no sync_prune_alter_raise knob in this module" >&2; exit 2; }
@@ -2195,6 +2209,7 @@ if [ "$H2AUDIT" != 0 ]; then
 	done
 	echo 0 > /sys/module/hammer2/parameters/sync_prune_alter
 	echo 0 > /sys/module/hammer2/parameters/sync_prune_alter_raise 2>/dev/null
+	echo 0 > /sys/module/hammer2/parameters/sync_prune_alter_held 2>/dev/null
 	echo 0 > /sys/module/hammer2/parameters/sync_audit_hold_ms
 	echo 0 > /sys/module/hammer2/parameters/sync_audit_early_ms 2>/dev/null
 	echo "h2probe: audit end" > /dev/kmsg
@@ -2698,7 +2713,7 @@ fingerprint() {	# image
 cc -static -O2 -I"$(dirname "$0")/../src/sys/fs/hammer2" -o "$W/h2ioctl" \
     "$(dirname "$0")/../test/hammer2-ioctl-exercise.c" >/dev/null 2>&1 || : > "$W/h2ioctl"
 scp -q "$KO" "$GUEST_SSH:/tmp/hammer2.ko" && scp -q "$W/guest.sh" "$W/tail.sh" "$W/h2ioctl" "$(dirname "$0")/kmsg-stream.sh" "$GUEST_SSH:/tmp/" || { echo "cluster: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
-GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK HOOKBULK=$HOOKBULK H2_NOFRONT=$NOFRONT H2PRUNE=$PRUNE H2PRUNEK=$PRUNEK H2AUDIT=$AUDIT FCHANGE=$FCHANGE TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
+GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK HOOKBULK=$HOOKBULK H2_NOFRONT=$NOFRONT H2PRUNE=$PRUNE H2PRUNEK=$PRUNEK H2AUDIT=$AUDIT H2ALTERHELD=$ALTERHELD FCHANGE=$FCHANGE TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
 if [ "${H2_CRASH:-0}" = 1 ]; then
 	# 6. The crash. The guest half runs to its armed line, the guest is
 	# destroyed under it (a power cut, so the session ends with it), both
@@ -3395,6 +3410,7 @@ if [ "$AUDIT" != 0 ]; then
 	set -- $(val audit-counts); apv=${1:-x}; ac=${2:-x}; avo=${3:-x}; au=${4:-x}; am=${5:-x}; aoff=${6:-x}; adn=${7:-x}
 	set -- $(val audit-after); acl=${1:-none}; aml=${2:-none}
 	set -- $(val audit-destroyed); adk=${1:-none}; ade=${2:-none}; adel=${3:-none}
+	aheld=$(val audit-alter-held)
 	set -- $(val audit-void-touch); atc=${1:-none}; atin=${2:-none}
 	aev=$(val audit-early-verdict); aein=$(val audit-early-inode); aers=$(val audit-early-restore)
 	set -- $(val audit-newer-act); ank=${1:-none}; anv=${2:-none}; anr=${3:-none}; ana=${4:-none}
@@ -3412,7 +3428,9 @@ if [ "$AUDIT" != 0 ]; then
 		check "audit: the pass after K - 1 pruned verifications audits, finds nothing the pruned rounds skipped, and deletes the target" $? "$ad"
 		fi ;;
 	alter)
-		if [ "$adn" != 0 ] || [ "$adk" = none ] || [ "$ade" != 0 ]; then
+		if [ "$ALTERHELD" = 1 ] && [ "${aheld:-none}" != 1 ]; then
+			cnr="${cnr:+$cnr; }the alter was not set to take a held inode (sync_prune_alter_held ${aheld:-unread})"
+		elif [ "$adn" != 0 ] || [ "$adk" = none ] || [ "$ade" != 0 ]; then
 			cnr="${cnr:+$cnr; }the alter destroyed nothing: inode ${adk}, error ${ade}, $adn range(s) with none"
 		elif ! [ "$adel" -ge 1 ] 2>/dev/null; then
 			# as for raise: a pass vetoed after the destroy reads as
