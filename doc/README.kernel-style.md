@@ -719,6 +719,11 @@ unnamed argument in `hammer2_lease_record_level()`'s prototype
 `ESTALE` returned positive by the module's errno convention, the class's
 first `ESTALE` row. No category is new.
 
+1,901 to 1,902 when the snapshot pass's lease row moved to an
+out-of-line helper to keep it off the pass's KASAN frame: one
+continuation line, the helper's prototype wrapped at four columns as
+the tree wraps every other. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
