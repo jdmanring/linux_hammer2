@@ -353,7 +353,10 @@
 # find no source, verify nothing and leave it off H's media, and an fsync waiting when L's remount to read-only ends the term answers EIO; H's rows
 # carry its verified cut. prune (N8d): copy's start with one file, which
 # H's unpruned pass verifies, commits and has credited; then sync_prune is
-# set on H with sync_prune_k 48, lease_ack_ms 10 s on L, and L writes a
+# set on H with sync_prune_k 48, L writes 100 small files, whose pass on H
+# compares more inodes than a narrowed round holds and so adopts its
+# generation (a narrowed verification adopts none, and on a remote slave
+# a pass over one file is narrowed), lease_ack_ms 10 s on L, and L writes a
 # second file: H's pass prunes to a verification that keeps its target
 # and neither commits nor acknowledges, and L's fsync answers ETIMEDOUT at
 # the bound; its control is a module whose acknowledgment does not wait
@@ -1776,6 +1779,14 @@ thrfreeze)
 	[ -w $P/sync_freeze ] || { echo "wire: COULD-NOT-RUN: the module has no sync_freeze; it is not a HAMMER2_LOCKDEBUG build"; exit 2; }
 	echo "$2" > $P/sync_freeze; echo "thr-freeze $(cat $P/sync_freeze)"
 	;;
+bulk)
+	# <tag> <count> small files in one directory, then one syncfs, which
+	# waits for H's credited VERIFIED as an fsync does
+	t0=$(date +%s%N); mkdir -p $C/lease-$2 && i=0
+	while [ $i -lt $3 ]; do head -c 4096 /dev/urandom > $C/lease-$2/f$i || break; i=$((i + 1)); done
+	sync -f $C; echo "$2-rc $?"; echo "$2-files $i"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	;;
 ackms)
 	[ -w $P/lease_ack_ms ] || { echo "wire: COULD-NOT-RUN: the module has no lease_ack_ms; it predates row 7's wait"; exit 2; }
 	echo "$2" > $P/lease_ack_ms; echo "lease-ack-ms $(cat $P/lease_ack_ms)"
@@ -2970,8 +2981,10 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh ended ce lw3;;
 	prune)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs &&
 		    phase $LL lease.sh write lw && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    phase $LH lease.sh pruneon pn && phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw2 &&
-		    phase $LH lease.sh pass pp "$(num "$(val $LH cp-ver1)" 0)" lw2;;
+		    phase $LH lease.sh pruneon pn && phase $LL lease.sh bulk lb 100 &&
+		    phase $LH lease.sh pass pb "$(num "$(val $LH cp-ver1)" 0)" &&
+		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw2 &&
+		    phase $LH lease.sh pass pp "$(num "$(val $LH pb-ver1)" 0)" lw2;;
 	join)	phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh jopen jo $([ "$LL" = A ] && echo h2wireja || echo h2wirej) &&
 		    phase $LL lease.sh jcreate jc "$clid" && phase $LL lease.sh ro lo && phase $LL lease.sh rw lj && phase $LL lease.sh write lw &&
 		    phase $LL lease.sh skips js && phase $LL lease.sh jclose jx;;
@@ -3274,7 +3287,7 @@ if [ "$LEASE" != 0 ]; then
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-pruned)" 1)" = 0 ] && [ "$(num "$(val "$LH" cp-commit-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-ack-ok)" 0)" -ge 1 ]
 		check "prune: L elected writes a file, and H's unpruned pass verifies, commits and is credited" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc) in $(val "$LL" lw-ms) ms; ${LH:-?} verified $(val "$LH" cp-verified), pruned $(val "$LH" cp-pruned), commits $(val "$LH" cp-commit-ok), credited $(val "$LH" cp-ack-ok)"
 		if [ "$(val "$LH" pn-prune)" != "1 48" ] || [ "$(num "$(val "$LH" pp-pruned)" 0)" = 0 ]; then
-			cnr="${cnr:+$cnr; }prune: no pass on H verified pruned (sync_prune and sync_prune_k $(val "$LH" pn-prune), pruned $(val "$LH" pp-pruned) of $(val "$LH" pp-verified) verified)"
+			VOID="${VOID:+$VOID; }prune: no pass on H verified pruned (sync_prune and sync_prune_k $(val "$LH" pn-prune); L's bulk $(val "$LL" lb-files) file(s) rc $(val "$LL" lb-rc), its pass on H verified $(val "$LH" pb-verified) and pruned $(val "$LH" pb-pruned); pruned $(val "$LH" pp-pruned) of $(val "$LH" pp-verified) verified)"
 		else
 			[ "$(num "$(val "$LH" pp-commit-ok)" 1)" = 0 ] && [ "$(num "$(val "$LH" pp-ack-ok)" 1)" = 0 ] && [ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(val "$LL" lw2-err)" = "Connection timed out" ] && [ "$(num "$(val "$LL" lw2-ms)" 0)" -ge 10000 ] && [ "$(num "$(val "$LL" lw2-ms)" 99999)" -lt 20000 ]
 			check "prune: a verification whose last round was pruned neither commits nor acknowledges, and L's fsync answers ETIMEDOUT at the bound" $? "${LH:-?} verified $(val "$LH" pp-verified), pruned $(val "$LH" pp-pruned), commits $(val "$LH" pp-commit-ok), credited $(val "$LH" pp-ack-ok); ${LL:-?} lease_ack_ms $(val "$LL" lease-ack-ms), rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)' in $(val "$LL" lw2-ms) ms"
