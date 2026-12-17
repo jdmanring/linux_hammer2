@@ -1233,7 +1233,10 @@ done:
  * XXX Linux: sync_prune_alter, see hammer2_vfsops.c.  One slave inode
  * keyed inside the first range record over inodes the root scan skipped
  * is destroyed through the scan's own helper, under a transaction of its
- * own: a difference no pruned round can see.
+ * own: a difference no pruned round can see.  An inode the frontend holds
+ * in memory is passed over, since its cluster keeps the destroyed chain
+ * for this element and hammer2_chain_inode_find() returns that chain
+ * ahead of the media's, which no skipped key could leave behind.
  */
 static void
 hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
@@ -1241,8 +1244,9 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
 {
 	hammer2_pfs_t *pmp = thr->pmp;
 	hammer2_chain_t *parent, *pparent, *chain;
+	hammer2_inode_t *ip;
 	hammer2_key_t key_next;
-	int error = 0;
+	int error = 0, cached = 0;
 
 	hammer2_trans_init(pmp, 0);
 	parent = hammer2_sync_slave_chain(thr, 0, NULL, 1, &pparent, list);
@@ -1255,21 +1259,29 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
 		chain = hammer2_chain_lookup(&parent, &key_next,
 		    thr->dbg_range_beg, thr->dbg_range_end, &error,
 		    HAMMER2_LOOKUP_NODIRECT | HAMMER2_LOOKUP_NODATA);
-	while (chain && chain->bref.type != HAMMER2_BREF_TYPE_INODE)
+	while (chain) {
+		if (chain->bref.type == HAMMER2_BREF_TYPE_INODE) {
+			ip = hammer2_inode_lookup(pmp, chain->bref.key);
+			if (ip == NULL)
+				break;
+			hammer2_inode_drop(ip);
+			++cached;
+		}
 		chain = hammer2_chain_next(&parent, chain, &key_next,
 		    thr->dbg_range_end, &error,
 		    HAMMER2_LOOKUP_NODIRECT | HAMMER2_LOOKUP_NODATA);
+	}
 	if (chain) {
 		key_next = chain->bref.key;
 		error = hammer2_sync_destroy(thr, &parent, &chain, 0,
 		    thr->clindex);
-		kprintf("syncsnap: prune alter destroyed %016llx in %016llx-%016llx error %d\n",
+		kprintf("syncsnap: prune alter destroyed %016llx in %016llx-%016llx error %d cached %d\n",
 		    (long long)key_next, (long long)thr->dbg_range_beg,
-		    (long long)thr->dbg_range_end, error);
+		    (long long)thr->dbg_range_end, error, cached);
 	} else {
-		kprintf("syncsnap: prune alter found no inode in %016llx-%016llx error %d\n",
+		kprintf("syncsnap: prune alter found no inode in %016llx-%016llx error %d cached %d\n",
 		    (long long)thr->dbg_range_beg,
-		    (long long)thr->dbg_range_end, error);
+		    (long long)thr->dbg_range_end, error, cached);
 	}
 	if (chain) {
 		hammer2_chain_unlock(chain);
