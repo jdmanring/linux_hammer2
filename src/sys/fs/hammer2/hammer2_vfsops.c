@@ -209,9 +209,10 @@ module_param_named(sync_walks, hammer2_sync_walks, int, 0644);
  * XXX Linux: lever 2.  One lets a snapshot pass whose candidate is eligible
  * skip every indirect block of the snapshot whose mirror_tid is below the
  * last verified generation; zero, the default, is the unpruned pass.  Read
- * once a pass.  Unsafe until the periodic unpruned round exists: a slave key
+ * once a pass.  Unsafe while the audit below is unruled: a slave key
  * altered inside a range a pruned pass skips is seen only by an unpruned
- * pass, which nothing yet schedules, so setting it taints the kernel.  See
+ * round, so how long it can stand is sync_prune_k passes, a default read
+ * on the fleet and not yet ruled, and setting it taints the kernel.  See
  * doc/SYNC_DESIGN.md, "Skipping unchanged subtrees".
  */
 int hammer2_sync_prune;
@@ -219,8 +220,8 @@ module_param_named_unsafe(sync_prune, hammer2_sync_prune, int, 0644);
 /*
  * XXX Linux: lever 2's audit.  A pruned verification keeps the target, and
  * every sync_prune_k-th is followed by an unpruned round on the same
- * snapshot, whose every act is a difference the pruned rounds skipped.
- * One such act, with no frontend write to the slave in the window, sets
+ * snapshot, whose every act or kept key is a difference the pruned rounds
+ * skipped.  One, with no frontend write to the slave in the window, sets
  * sync_prune_missed, prints its line and keeps every later pass unpruned
  * until it is cleared by hand.  See doc/SYNC_DESIGN.md, "Backstops and
  * S5".
@@ -611,8 +612,8 @@ module_param_named(sync_slave_nofront, hammer2_sync_slave_nofront, int, 0644);
 /*
  * XXX Linux: lever 2's audit controls.  sync_prune_alter: the next this
  * many pruned verifications are followed by one slave inode destroyed
- * inside the last range record the root scan skipped, which only an
- * unpruned round sees.  sync_audit_hold_ms: the audit round starts this
+ * inside the first range record over inodes the root scan skipped, which
+ * only an unpruned round sees.  sync_audit_hold_ms: the audit round starts this
  * long after the pruned round it follows.  Debug build only.
  */
 int hammer2_sync_prune_alter;

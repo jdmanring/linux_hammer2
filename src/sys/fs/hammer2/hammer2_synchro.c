@@ -1231,9 +1231,9 @@ done:
 
 /*
  * XXX Linux: sync_prune_alter, see hammer2_vfsops.c.  One slave inode
- * keyed inside the last range record the root scan skipped is destroyed
- * through the scan's own helper, under a transaction of its own: a
- * difference no pruned round can see.
+ * keyed inside the first range record over inodes the root scan skipped
+ * is destroyed through the scan's own helper, under a transaction of its
+ * own: a difference no pruned round can see.
  */
 static void
 hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
@@ -1331,7 +1331,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	char tname[HAMMER2_INODE_MAXNAME];
 	int idx, m, n, error, derror, round, verified, idle;
 	int cn0, narrowed, detached;	/* XXX Linux: 1b */
-	int audit, auditing, whole, limit;	/* XXX Linux: N8d */
+	int audit, auditing, whole, limit, diff;	/* XXX Linux: N8d */
 	unsigned int fs0, fd0, fs1;
 	unsigned int gen0, gen;
 	const char *why;
@@ -1755,19 +1755,25 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (auditing) {
 			/*
 			 * XXX Linux: N8d.  The snapshot did not move, so every act
-			 * of this unpruned round is a difference the pruned rounds
-			 * skipped, unless the frontend wrote the slave since the
-			 * last pruned round began or was writing it then.
+			 * of this unpruned round, and every key it keeps as newer,
+			 * is a difference the pruned rounds skipped, unless the
+			 * frontend wrote the slave since the last pruned round
+			 * began or was writing it then.  A round that failed or
+			 * erred with neither reads nothing.
 			 */
 			auditing = 0;
 			fs1 = READ_ONCE(pmp->slave_front_start);
-			if (list->acted && fs0 == fd0 && fs1 == fs0) {
+			diff = list->acted + list->kept;
+			if (diff && fs0 == fd0 && fs1 == fs0) {
 				WRITE_ONCE(hammer2_sync_prune_missed, 1);
-				pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d after %d pruned verifications; pruning disabled\n",
-				    idx, list->acted, thr->pruned_since);
-			} else if (list->acted) {
-				pr_info("hammer2: syncsnap: audit void clindex %d acted %d: the frontend wrote the slave\n",
-				    idx, list->acted);
+				pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept %d after %d pruned verifications; pruning disabled\n",
+				    idx, list->acted, list->kept, thr->pruned_since);
+			} else if (diff) {
+				pr_info("hammer2: syncsnap: audit void clindex %d acted %d kept %d: the frontend wrote the slave\n",
+				    idx, list->acted, list->kept);
+			} else if (error || list->failed) {
+				pr_info("hammer2: syncsnap: audit unread clindex %d failed %d error %d\n",
+				    idx, list->failed, error);
 			} else if (hammer2_debug & 0x8000) {
 				kprintf("syncsnap: audit clean clindex %d after %d pruned verifications\n",
 				    idx, thr->pruned_since);
@@ -1944,8 +1950,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			/* XXX Linux: N8d, the target outlives pruned verifications */
 			++thr->pruned_since;
 			if (hammer2_debug & 0x8000)
-				kprintf("syncsnap: target %s kept, pruned verifications %d\n",
-				    tname, thr->pruned_since);
+				kprintf("syncsnap: pruned verification clindex %d keeps %s, %d since taken\n",
+				    idx, tname, thr->pruned_since);
 #if defined(HAMMER2_LOCKDEBUG)
 			if (hammer2_sync_prune_alter > 0 && thr->dbg_range_set) {
 				--hammer2_sync_prune_alter;
@@ -3043,7 +3049,9 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 				skip_beg = r_last + 1;	/* 0 past the key space */
 				++list->range_skips;
 #if defined(HAMMER2_LOCKDEBUG)
-				if (isroot) {	/* Linux: sync_prune_alter's */
+				/* Linux: sync_prune_alter's, the first over inodes */
+				if (isroot && !thr->dbg_range_set &&
+				    focus->bref.key < HAMMER2_DIRHASH_VISIBLE) {
 					thr->dbg_range_beg = focus->bref.key;
 					thr->dbg_range_end = r_last;
 					thr->dbg_range_set = 1;
