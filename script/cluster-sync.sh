@@ -2105,7 +2105,18 @@ if [ "$H2AUDIT" != 0 ]; then
 		/syncsnap: pruned verification clindex/ { k = $0; sub(/ since taken.*/, "", k); sub(/.* /, "", k); if (k + 0 > m) m = k + 0 }
 		v && /syncsnap: end clindex/ { e++ }
 		END { print v + 0, e + 0, m + 0 }'; }
-	i=0; lv=none; tc=none; tin=none; sp=none; ein=none
+	i=0; lv=none; tc=none; tin=none; sp=none; ein=none; efile=none; ers=none
+	if [ "$H2AUDIT" = early ]; then
+		# The top-level entry of the largest inode number below 0x480
+		# with at most 500 entries under it, saved here to be put back
+		# once the phase ends, so the later phases count what they made.
+		# Every run's alter reads 0x400-0x47f skipped by a pruned round.
+		set -- $(for e in /mnt/h2c/*; do [ -e "$e" ] || continue; n=$(stat -c %i "$e"); [ "$n" -ge 1024 ] && [ "$n" -lt 1152 ] && [ "$(find "$e" -xdev | wc -l)" -le 500 ] && echo "$n $e"; done | sort -n | tail -1)
+		if [ $# = 2 ]; then
+			ein=$1; efile=$2
+			rm -rf /tmp/h2early.save; cp -a "$efile" /tmp/h2early.save || ein=none
+		fi
+	fi
 	while [ $i -lt $(( 2 * H2PRUNEK + 6 )) ]; do
 		i=$((i + 1)); e0=$(klog 'syncsnap: end clindex')
 		head -c 4001 /dev/urandom > /mnt/h2c/au$i; sync
@@ -2129,17 +2140,14 @@ if [ "$H2AUDIT" != 0 ]; then
 				# the inode holding a chain the slave's tree never got.
 				echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
 				if [ "$H2AUDIT" = early ]; then
-					# The lowest-numbered inode outside the phase's own
-					# files, in a range the pruned rounds skip (the
-					# alter arm's 0x400-0x47f): the slave loses a key
-					# the snapshot holds, which only the unpruned
-					# audit round reads. A create lands in the root
-					# directory, whose dirents a pruned round compares,
-					# so the round keeps it absent and no audit runs
-					# in that pass.
-					ef=$(find /mnt/h2c -xdev -type f ! -name 'au*' -exec stat -c '%i %n' {} + 2>/dev/null | sort -n | awk 'NR == 1 { print $1, $2 }')
-					ein=${ef%% *}; efile=${ef#* }
-					if [ -n "$ef" ] && [ -f "$efile" ]; then rm -f "$efile"; tc=$?; else tc=1; fi
+					# The entry saved at the phase's start, its inode in
+					# the root's range the pruned rounds skip: the slave
+					# loses a key the snapshot holds, which only the
+					# unpruned audit round reads. A create lands in a
+					# fresh range a pruned round compares, and a file
+					# deep in a directory changes the directory, which
+					# a pruned round compares too (trial 5: inode 13e9).
+					if [ "$ein" != none ] && [ -e "$efile" ]; then rm -r "$efile"; tc=$?; else tc=1; fi
 				else
 					touch /mnt/h2c/auvoid; tc=$?
 				fi
@@ -2268,7 +2276,12 @@ if [ "$H2AUDIT" != 0 ]; then
 			END { print n + 0 }')"
 	fi
 	echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
-	rm -f /mnt/h2c/au[0-9]* /mnt/h2c/auvoid
+	if [ "$H2AUDIT" = early ] && [ "$ein" != none ]; then
+		[ -e "$efile" ] || cp -a /tmp/h2early.save "$efile"; ers=$?
+		rm -rf /tmp/h2early.save
+	fi
+	echo "audit-early-restore $ers"
+	rm -f /mnt/h2c/au[0-9]* /mnt/h2c/auvoid /mnt/h2c/aunewer
 	sync
 fi
 
@@ -3364,7 +3377,7 @@ if [ "$AUDIT" != 0 ]; then
 	set -- $(val audit-after); acl=${1:-none}; aml=${2:-none}
 	set -- $(val audit-destroyed); adk=${1:-none}; ade=${2:-none}; adel=${3:-none}
 	set -- $(val audit-void-touch); atc=${1:-none}; atin=${2:-none}
-	aev=$(val audit-early-verdict); aein=$(val audit-early-inode)
+	aev=$(val audit-early-verdict); aein=$(val audit-early-inode); aers=$(val audit-early-restore)
 	set -- $(val audit-newer-act); ank=${1:-none}; anv=${2:-none}; anr=${3:-none}; ana=${4:-none}
 	set -- $(val audit-raised); ark=${1:-none}; are=${2:-none}; arn=${3:-none}; arel=${4:-none}
 	alv=$(val audit-tgt-listed); amp=$(val audit-missed-param); ar=$(val audit-restored)
@@ -3430,6 +3443,8 @@ if [ "$AUDIT" != 0 ]; then
 	void|early)
 		if [ "$atc" != 0 ] || [ "$atin" != 1 ]; then
 			cnr="${cnr:+$cnr; }the write was not made inside the $AUDIT hold: status ${atc}, inside ${atin}"
+		elif [ "$AUDIT" = early ] && [ "${aers:-none}" != 0 ]; then
+			cnr="${cnr:+$cnr; }the deleted entry was not put back: inode ${aein:-unread}, restore ${aers:-unread}"
 		elif [ "$AUDIT" = early ] && [ "${aev:-none}" != void ] && [ "${aev:-none}" != missed ]; then
 			# clean: a pruned round read the delete and copied it
 			# back; none: the pass ended without its audit. Neither
@@ -3591,7 +3606,9 @@ if [ "${ndiff:-0}" != 0 ]; then
 fi
 
 echo "cluster: $checks check(s), $fail failed"
-[ "$fail" = 0 ] || exit 1
+# A reading that did not run is said beside a failure too, which would
+# otherwise hide it (trial 5's early arm: a failed count hid its void).
+[ "$fail" = 0 ] || { [ -z "$cnr" ] || echo "  void  $cnr"; exit 1; }
 # A failure above is a finding whether or not a reading was exercised;
 # with none, a reading that exercised nothing is no pass.
 [ -z "$cnr" ] || { echo "cluster: COULD-NOT-RUN: $cnr" >&2; exit 2; }
