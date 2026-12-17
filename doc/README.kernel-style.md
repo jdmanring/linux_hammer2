@@ -700,6 +700,13 @@ the VFS boundary negates. No category is new.
 four spaces as `hammer2_sync_narrow_alter_key()`'s beside it. No category
 is new.
 
+1,883 to 1,894 with the snapshot deferral's repoint: four unnamed
+prototype arguments (`hammer2_inode_repoint_deleted()`'s declaration in
+`hammer2.h`, the tree's style), two continuation lines indented four
+spaces, two quoted strings split (the deferral's mismatch and repoint
+lines), one `return (x);`, and an `EAGAIN` and an `ENOENT` returned
+positive by the module's errno convention. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
