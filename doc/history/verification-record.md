@@ -35429,3 +35429,150 @@ as its neighbors (`README.kernel-style.md`).
 - No run pairs 1.0.155 with 1.0.156. The wire format is part (a)'s and a
   1.0.155 holder has no bound to refuse by, so such a pair should read as
   part (a)'s `renew` does; nothing has read it.
+
+## A lease voter waits W before it grants a later term, 2026-12-16
+
+Row 8c of the lease note's section 16, part (c): the wait `W` a member
+keeps before it grants a term above one it promised. Parts (a) and (b)
+gave the holder its anchors and its bound; the shutdown state that stops
+the holder at the bound is row 8's. The design and its expected readings
+(`p8-notes/lease21/design-reading-c.md`, `expected-c.md`) were written
+before any code and reviewed once on `slot:opus`
+(`review-design-c-round1-dispositions.md`).
+
+`58a99303`: `W = L (1 + ρ) / (1 - ρ)` with `ρ` 500 ppm, so
+`hammer2_lease_wait(10000)` is 10,012 jiffies at HZ 1000. The device's
+remote state (`struct hammer2_remote`, under `rm->lock`) keeps a promise:
+a renewal's serving pong anchors it with the pong's `L`, a served
+LEASETERM that granted anchors it with the voter's own
+`remote_timeout_ms`, and the device's setup anchors one from the term its
+media name, since a renewal before a reload is forgotten. A link's end
+leaves the promise; the device's free ends it.
+`hammer2_lease_grant()` refuses a term above the promise's while `W` has
+not run, for every caller (served request, self-grant, the debug path),
+with `EAGAIN`, answered on the wire as `DMSG_HM2_LEASE_PROMISED` (7). A
+served grant is also refused while this member holds a term whose bound
+has not passed; no cell reaches that refusal (Left open). An election refused by a promise sleeps `W` scaled once
+more, 10,024 ms, with no lock held, and asks once more; a second refusal
+returns `EAGAIN` and a signal `EINTR`. A refused first asking has already
+committed the candidate's own next term, so a waited election ends at
+term 3 where it had ended at term 2. Checkpatch 1,874 to 1,882.
+
+Harness `71a294f6`: `cluster-wire.sh H2_LEASE=wait`, L elected at term 1,
+H renewing it 30 s, L's read-only remount ending the term, then L's
+read-write remount; `H2_LEASE_WAIT=open` hangs the pair up and closes and
+opens H's device between, so the refusal is the setup's. Seven checks of
+its own (nine in the open arm): the remount refused, waited and elected
+at term 3; H's one refusal and its answer 7; the premise that L's first
+request reached H inside `L` of H's newest renewal (or setup); H's serve
+of term 3 at least `W` after that anchor and after the end its refusal
+named, each read on H's own clock; the media. The `elect`, `restart` and
+`join` cells now expect the wait and term 3, and `join` takes the
+production shape (L remounts read-only and read-write) in place of a
+debug election H could never grant while L renewed. `ioctl-remote.sh`
+grants term 3 at once after its remount, reads `EAGAIN` and one refusal
+by the device's setup, and grants it again after the milliseconds named.
+
+### Trial
+
+Trial 1 at `71a294f6` (`trial1.log`, debug, 18:46Z to 19:07Z) read every
+run's checks as `expected-c.md`: `wait` 39 of 39, H refusing "by a
+renewal" with 9,334 ms left and serving term 3 11,035 ms after its newest
+renewal, 1,023 ms after the refusal's end; `wait-open` 41 of 41, refused
+"by the device's setup" with 9,471 ms left, term 3 served 10,923 ms after
+the setup; the `nowait` control failing exactly its four checks and the
+`noopen` control its five, each passing the premise; `elect` 37, `restart`
+and `join` 39; `ioctl-remote` 111. One prediction missed outside the
+checks: the open arm's first request reached H 2,254 ms after its newest
+renewal, where `expected-c.md` wrote 3,000 to 8,000; the premise check's
+bound is under 10,000 and held.
+
+### Readings
+
+The batch `final.sh 42d38e11` (`final.log`, 19:12Z to 23:06Z), both guests
+at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless named, the
+wait cell's arms under `H2_LEASE=wait H2_LEASE_WAIT=<arm>`; control
+modules built by `ko.py` from `58a99303` (sha256, first 16, in
+`final.log`), the old peer the module of `59f4eeb2`. L is the holder and
+H the voter, whichever guest each was; times are on H's clock, from the
+`wtimes` lines.
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `wait` | 39 of 39: B held; A refused term 2 "by a renewal", 9,363 ms left, answered 7; L's first request 649 ms after A's newest renewal; L waited 10,024 ms, elected term 3, remount 10,438 ms; A served term 3 11,069 ms after its newest renewal, 1,056 ms after the refusal's end | 39 of 39: A held; B refused "by a renewal", 7,111 ms left; request 2,900 ms after; remount 10,452 ms; term 3 served 13,302 ms after the renewal, 3,291 ms after the end |
+| `wait`, open | 41 of 41: A held; B's setup named term 1, B refused "by the device's setup", 9,461 ms left; request 2,279 ms after B's newest renewal; remount 10,534 ms; term 3 served 11,065 ms after the setup, 1,053 ms after the end | 41 of 41: B held; A's setup term 1, refused by it, 6,979 ms left; request 7,106 ms after; remount 10,358 ms; term 3 served 13,346 ms after the setup, 3,334 ms after the end |
+| `wait`, both on `nowait` | exit 1 on its four checks: A elected term 2 at once, B served it 681 ms after its newest renewal, no refusal | the same four: B elected term 2, A served it 2,868 ms after |
+| `wait` open, both on `noopen` | exit 1 on its five: B's setup named term 0, A elected term 2, B served it 548 ms after the setup | the same five: B's setup term 0, served 1,851 ms after |
+| `elect`, `restart`, `join` | 37, 39, 39: each second election waited 10,024 ms and ended at term 3; the refusals "by a grant", 9,120, 8,628 and 8,886 ms left | 37, 39, 39: waited 10,024 ms, term 3; `elect` and `restart` "by a grant", 7,999 and 6,940 ms left, `join` "by a renewal", 8,589 ms left |
+| `renew`, B on the module of `59f4eeb2` | exit 1 on the anchor, count, hang-up and bound's checks: B, the old module, held | exit 1 on the anchor, count and hang-up checks: A held, B the old replica |
+| `renew`, A on that module | exit 1 on the anchor, count and hang-up checks: B held, A the old replica | exit 1 on those and the bound's check: A, the old module, held |
+| `lapse`, its grant mode, `renew` | 38, 38, 38 | 38, 38, 38 |
+| `full`, `flushed`, `oldpeer`, `nolink`, `late` | 37, 37, 36, 37, 38 | 37, 37, 36, 37, 38 |
+| `syncfs`, `copy`, `snapioc` | 37, 42, 39 | 37, 42, 39 |
+| `frozen`, `frozen-replica`, `idle` | 43, 43, 38 | 43, 43, 38 |
+| `joinpre`, `replica` | 36 each | |
+| `rodev`, `mount`, `down`, `gone` | 37 each | `mount` 37 |
+| `gap`, `nolink` (the lease cell) | 35 each | |
+| `cluster-dmsg.sh` plain, TLS, holds, lease | 88, 83, 19, 25 | lease 25 |
+| `cluster-wire.sh` plain, TLS (no lease) | 45, 41 | |
+| `cluster-sync.sh` | 65 | |
+| `ioctl-remote.sh` | 111 of 111: `grant 3` after the remount answered `-11` with one refusal by the device's setup, and 0 after the milliseconds it named | |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+
+Every row is its run's harness line in `final.log`, and every run read as
+the batch's header, which wrote each expectation before the run. The
+old-module rows read by role as 1.0.156's did, four checks for an old
+holder and three for an old replica, each kernel reading the old module
+as the holder once and the replica once. Six elections waited, and the
+wait was 10,024 ms in each, the figure `hammer2_lease_wait()` gives at HZ
+1000 scaled twice. `join-kasan`'s refusal was anchored by a renewal, not
+the grant its check's name says; the check asserts one refusal, one wait
+and term 3, which hold for either anchor (Left open). `klogscan.sh` read
+the 126 klogs the batch's cluster outputs name: no kernel report and no
+"unable to fsync inode" (`klogscan-42d38e11.out`). Cores 0 throughout;
+both guests shut off at the end.
+
+### Review and instruments
+
+Code review round 1 on `slot:opus` over `84b431b6..71a294f6`, before the
+batch read: FIX-FIRST with seven findings, each read at its line
+(`review-code-c-round1-dispositions.md`). Its one defect, the election's
+wait sized from jiffies used as milliseconds, is refuted at
+`hammer2_remote.c:4420-4421`, where the inner result passes through
+`jiffies_to_msecs()` (10,032 ms at HZ 250); its reading of `wtimes` is
+refuted at the awk, where `srv` is the newest serve and the setup's age
+never reads the renewal. Two held: section 9's table lacked `EINTR`, and
+the note credited the holder's refusal of a served grant with keeping one
+holder of two masters, where the gather's compare does and no cell reaches
+that refusal. Both are documents, `7a4417a4`. The setup's promise for a
+term only promised is its `DEFER`; the two check names and the empty
+milliseconds in `ioctl-remote.sh` are left. No `src/` or harness line
+moved, so no second round; the batch stands.
+W=1 0 on the four trees with and without `HAMMER2_INVARIANTS`, analyzer
+16 and smatch 59 with 0 differing from 1.0.156's sets, compile database
+24 (`host-instruments-58a99303.log`).
+
+### Left open
+
+- A renewal in flight at a voter's grant: the holder anchors at the
+  renewal's send and the voter's promise starts at its receipt, so with
+  three masters a grant between the two could give two holders. With two
+  masters the only other candidate is the replica, whose gather reads the
+  holder leading. Stage 4's.
+- A holder that keeps renewing cannot re-elect through the debug
+  `lease_elect` path, since its replica's promise never runs out; only the
+  mount path, whose read-only remount ends the clock, reaches a later term.
+- The election sleeps a whole scaled `W` from its refusal, not the
+  milliseconds the refusal names, so it asks later than it could by the
+  refusal's age (690 ms in `wait`).
+- The holder's refusal of a served grant above the term it holds (C4)
+  has no reading: no cell reaches it and none of the batch's 126 klogs
+  holds its line. With two masters the gather's compare keeps a candidate
+  from asking; the refusal is met only if that order moves inside the
+  window by a replica's verified cut. Stage 4's cells, where a majority
+  can leave the holder out, are its trigger.
+- The device's setup anchors no promise for a term the member only
+  promised (rule 3), the `DEFER(stage 4: ...)` beside it.
+- The `restart` and `join` checks name H's grant as the anchor and assert
+  the refusal's shape alone; `join-kasan` passed on a renewal's refusal.
+- The holder still reads and writes past its bound (row 8).
