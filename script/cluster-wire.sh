@@ -1957,10 +1957,12 @@ pass)
 	echo "$t-ack-stale $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: acknowledged clindex [0-9]* error 0 answer 1$/ { c++ } END { print c + 0 }')"
 	# verifications whose last round was pruned: off a lease replica they
 	# keep the target (N8d), on one they are credited and the target goes
-	# (7b); and passes a new term kept unpruned (7b, section 7)
-	echo "$t-pruned $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: pruned verification clindex/ { c++ } END { print c + 0 }')"
-	echo "$t-credited $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: pruned verification clindex [0-9]* credited, / { c++ } END { print c + 0 }')"
-	echo "$t-keeps $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: pruned verification clindex [0-9]* keeps / { c++ } END { print c + 0 }')"
+	# (7b); and passes a new term kept unpruned (7b, section 7).  The
+	# verdict's line prints after its pass's verified line, so these
+	# count from past the v0th, which is the pass before this phase's
+	echo "$t-pruned $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n > v && /syncsnap: pruned verification clindex/ { c++ } END { print c + 0 }')"
+	echo "$t-credited $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n > v && /syncsnap: pruned verification clindex [0-9]* credited, / { c++ } END { print c + 0 }')"
+	echo "$t-keeps $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n > v && /syncsnap: pruned verification clindex [0-9]* keeps / { c++ } END { print c + 0 }')"
 	echo "$t-newterm $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: prune off clindex [0-9]*: new term$/ { c++ } END { print c + 0 }')"
 	# the pass's flush writes no volume header on a replica, its own commit
 	# at the verdict does (row 7): the device as that leaves it, then after
