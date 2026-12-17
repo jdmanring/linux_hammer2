@@ -1557,6 +1557,15 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	if (sg.hook == HAMMER2_VETO_HOOK_LATCH && hmp != NULL)
 		WRITE_ONCE(hmp->dbg_latch_hook, 1);
 #endif
+	/*
+	 * XXX Linux: N8d, the audit's window opens before the source
+	 * snapshot is taken.  A frontend write to the slave after the cut
+	 * leaves a key the snapshot lacks, which a pruned round can skip
+	 * and the audit round keeps as newer: it is the frontend's, not a
+	 * skipped difference, wherever in the pass it landed.
+	 */
+	fs0 = READ_ONCE(pmp->slave_front_start);
+	fd0 = READ_ONCE(pmp->slave_front_done);
 	error = hammer2_pfs_snapshot(pmp, m, name,
 	    HAMMER2_PFSSNAP_PMPSYNC | HAMMER2_PFSSNAP_MNTLOCKED,
 	    &root_tid, &snap_pmp, &sg);
@@ -1714,7 +1723,6 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 */
 	list->prune_tid = 0;
 	audit = auditing = 0;
-	fs0 = fd0 = 0;
 	limit = HAMMER2_SYNC_VERIFY_ROUNDS;
 #if defined(HAMMER2_LOCKDEBUG)
 	thr->dbg_range_set = 0;	/* Linux: sync_prune_alter's, this pass's */
@@ -1739,6 +1747,9 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	if (list->prune_tid && (hammer2_debug & 0x8000))
 		kprintf("syncsnap: pruning clindex %d below %016llx\n", idx,
 		    (unsigned long long)list->prune_tid);
+	if (audit)	/* Linux: sync_audit_early_ms, see hammer2_vfsops.c */
+		HAMMER2_DEBUG_HOLD(hammer2_sync_audit_early_ms,
+		    "sync audit early");
 	for (round = 1;; ++round) {
 		/*
 		 * Every round scans the root whatever its tid, see
@@ -1754,10 +1765,6 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (list->narrow && (hammer2_debug & 0x8000))
 			kprintf("syncsnap: narrowed clindex %d round %d keys %d\n",
 			    idx, round, thr->nnarrow[!thr->narrow_rec]);
-		if (list->prune_tid) {	/* XXX Linux: N8d, the window's start */
-			fs0 = READ_ONCE(pmp->slave_front_start);
-			fd0 = READ_ONCE(pmp->slave_front_done);
-		}
 		error = hammer2_sync_pass(thr, snap_pmp, list);
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: verify clindex %d round %d acted %d "
@@ -1769,8 +1776,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			 * XXX Linux: N8d.  The snapshot did not move, so every act
 			 * of this unpruned round, and every key it keeps as newer,
 			 * is a difference the pruned rounds skipped, unless the
-			 * frontend wrote the slave since the last pruned round
-			 * began or was writing it then.  A round that failed or
+			 * frontend wrote the slave since the source snapshot was
+			 * taken or was writing it then.  A round that failed or
 			 * erred with neither reads nothing.
 			 */
 			auditing = 0;

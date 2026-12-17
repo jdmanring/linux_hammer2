@@ -614,12 +614,16 @@ module_param_named(sync_slave_nofront, hammer2_sync_slave_nofront, int, 0644);
  * many pruned verifications are followed by one slave inode destroyed
  * inside the first range record over inodes the root scan skipped, which
  * only an unpruned round sees.  sync_audit_hold_ms: the audit round starts this
- * long after the pruned round it follows.  Debug build only.
+ * long after the pruned round it follows.  sync_audit_early_ms: a pass due
+ * an audit starts its first pruned round this long after its snapshot.
+ * Debug build only.
  */
 int hammer2_sync_prune_alter;
 module_param_named(sync_prune_alter, hammer2_sync_prune_alter, int, 0644);
 int hammer2_sync_audit_hold_ms;
 module_param_named(sync_audit_hold_ms, hammer2_sync_audit_hold_ms, int, 0644);
+int hammer2_sync_audit_early_ms;
+module_param_named(sync_audit_early_ms, hammer2_sync_audit_early_ms, int, 0644);
 /*
  * Linux: nonzero runs the live pass on a lease replica again, which
  * hammer2_sync_pass_live() refuses (doc/LEASE_PROTOCOL_DESIGN.md,
