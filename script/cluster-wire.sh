@@ -1929,6 +1929,9 @@ vheld)
 	echo 0 > $P/sync_verdict_hold_ms
 	n=0; until kl | awk '/sync verdict hold ended/ { e = 1 } e && /syncsnap: pruned verification clindex/ { f = 1 } END { exit !f }' || [ $n -ge 120 ]; do sleep 0.5; n=$((n + 1)); done
 	echo "$t-held $(klog 'sync verdict held')"
+	# a new-term pass before the held line would mean the held pass decided
+	# its prune in the new term, after the raise, and could read no ESTALE
+	echo "$t-newterm-before $(kl | awk '/sync verdict held/ { exit } /syncsnap: prune off clindex [0-9]*: new term$/ { c++ } END { print c + 0 }')"
 	echo "$t-ended $(klog 'sync verdict hold ended')"
 	echo "$t-stale $(kl | awk '/sync verdict hold ended/ { e = 1 } e && /syncsnap: level clindex [0-9]* cut [0-9a-f]* error 116$/ { c++ } END { print c + 0 }')"
 	echo "$t-verdict $(kl | awk '/sync verdict hold ended/ { e = 1; next } e && /syncsnap: acknowledged clindex/ { a++ } e && /syncsnap: pruned verification clindex/ { v = ($0 ~ / credited, /) ? "credited" : "keeps"; exit } END { print (v == "" ? "none" : v), a + 0 }')"
@@ -3356,10 +3359,12 @@ if [ "$LEASE" != 0 ]; then
 		# 7b, code review round 2's B1: a term raised while a pruned pass
 		# on H holds before its verdict; the level written in the new term
 		# would credit a pruned pass as the new term's first verification
-		# premise: H's held pass is pruned, and L's second election, whose
-		# majority needs H's grant, ended while the hold was still on
-		if [ "$(val "$LH" pn-prune)" != "1 48 0" ] || [ "$(num "$(val "$LH" vx-held)" 0)" != 1 ] || [ "$(num "$(val "$LH" vx-early)" 1)" != 0 ] || [ "$(val "$LL" lo-rc)" != 0 ] || ! elw "$LL" lj "$PR" "$E3"; then
-			VOID="${VOID:+$VOID; }pruneraise: no term raised inside a held pruned verdict on H (prune $(val "$LH" pn-prune), hold $(val "$LH" vh-vhold) ms, held $(val "$LH" vx-held), ended before L's election returned $(val "$LH" vx-early); L's read-only rc $(val "$LL" lo-rc), $(lrw "$LL" lj))"
+		# premise: H's held pass is pruned, no new-term pass came before it
+		# (so its prune was decided in the old term), and L's second
+		# election, whose majority needs H's grant, ended while the hold
+		# was still on: the term moved between the decision and the verdict
+		if [ "$(val "$LH" pn-prune)" != "1 48 0" ] || [ "$(num "$(val "$LH" vx-held)" 0)" != 1 ] || [ "$(num "$(val "$LH" vx-early)" 1)" != 0 ] || [ "$(num "$(val "$LH" vx-newterm-before)" 1)" != 0 ] || [ "$(val "$LL" lo-rc)" != 0 ] || ! elw "$LL" lj "$PR" "$E3"; then
+			VOID="${VOID:+$VOID; }pruneraise: no term raised inside a held pruned verdict on H (prune $(val "$LH" pn-prune), hold $(val "$LH" vh-vhold) ms, held $(val "$LH" vx-held), ended before L's election returned $(val "$LH" vx-early), new-term passes before the hold $(val "$LH" vx-newterm-before); L's read-only rc $(val "$LL" lo-rc), $(lrw "$LL" lj))"
 		else
 			vv=$(val "$LH" vx-verdict); vk=${vv%% *}; va=${vv#* }
 			[ "$(num "$(val "$LH" vx-stale)" 0)" -ge 1 ] && [ "$vk" = keeps ] && [ "$va" = 0 ]
