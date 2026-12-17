@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:4880`), the same form checkpatch reads at
+(`hammer2_remote.c:4886`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -712,6 +712,12 @@ positive by the module's errno convention. No category is new.
 element), two quoted strings split (the deferral's held line), and one
 macro argument unused (a non-debug stub of the hold's knob, the tree's
 pattern for compiled-out debug calls). No category is new.
+
+1,898 to 1,901 with step 7b's term check at the level record: one
+unnamed argument in `hammer2_lease_record_level()`'s prototype
+(`hammer2.h`, the tree's style), one `return (ESTALE);`, and that
+`ESTALE` returned positive by the module's errno convention, the class's
+first `ESTALE` row. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
