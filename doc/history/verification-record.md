@@ -35576,3 +35576,387 @@ W=1 0 on the four trees with and without `HAMMER2_INVARIANTS`, analyzer
 - The `restart` and `join` checks name H's grant as the anchor and assert
   the refusal's shape alone; `join-kasan` passed on a renewal's refusal.
 - The holder still reads and writes past its bound (row 8).
+
+## Lever 2 keeps its target across pruned verifications and audits them, 2026-12-17
+
+N8d of the archive's lever 2 (`doc/SYNC_DESIGN.md`, "As built (N8d)"):
+what a pass that skipped subtrees does with its target snapshot, how the
+skips are checked, and the rule for `sync_prune_k`'s default. Lever 7b
+waits on it. The design and its expected readings
+(`p8-notes/n8d/design-reading.md`, `expected.md`) were written before any
+code and reviewed twice on `slot:opus`
+(`review-design-round{1,2}-dispositions.md`); round 1's three findings
+(the frontend window, the `whole` gate, the rule for K) are built.
+`sync_prune` stays 0 and still taints the kernel when set.
+
+`08eccd2b` and `81a35110`: a pruned verification keeps the target and
+counts `pruned_since`; the K-th such pass, once its pruned rounds verify,
+clears the prune threshold and runs one unpruned round on the same
+frozen snapshot. Every act of that round, and as built at the end every
+key it keeps that the snapshot lacks above the cut, is a difference the
+pruned rounds skipped, unless the frontend reached the slave in the
+window: `slave_front_start` and `slave_front_done` on the PFS count
+modifying XOPs dispatched to a SLAVE element in
+`hammer2_xop_start_except()`, the flushes, the chain sync and
+`hammer2_ipcluster_desc` excepted, read before the source snapshot and
+after the audit round. A difference in a whole window prints
+`hammer2: syncsnap: prune missed` at warning level and sets
+`sync_prune_missed`, after which every pass runs unpruned until the
+parameter is cleared; a broken window prints "audit void"; a round that
+only failed or erred prints "audit unread". The audited pass's later
+rounds are unpruned, so it copies what it found and verifies whole.
+Whether the last round was unpruned gates the level record, the lease
+replica's commit and VERIFIED, and the target's delete. `81a35110`
+changed the design after both review rounds, read while writing the
+harness: the first version printed an audit that only kept keys as
+clean, and `81a35110` counted every key the round kept. Review round 1
+showed that too wide (below, `0e63e489`). Checkpatch 1,882 to 1,883, the debug build's alter's KNF continuation line.
+`8f4add41` rewrites two comments; the debug module's `.text` equals
+`81a35110`'s (`text-identical-8f4add41.out`).
+
+Harness `a392636c`, `bc327b16`: `cluster-sync.sh H2_PRUNE_K`,
+`H2_AUDIT=clean|alter|void|space` (phase 3c), the end and resume
+snapshot checks read against the target the last verification kept;
+`cluster-wire.sh H2_WIRE_PRUNE` with B's `sync_prune_k` 1 and an audit
+check, and the lease cell `prune`.
+
+### Trial
+
+Trial 1 at `bc327b16` (`trial1.log`, debug, modules of `81a35110`, 01:34Z
+to 03:13Z), fourteen arms against `expected.md`. As predicted:
+`audit-clean` 67 of 67 (2 pruned verifications kept, the third pass
+audited clean, the target listed 0 at its end), `wire-prune` 51 (the
+prediction wrote 50; one clean audit over the link, none void, unread or
+missed), `syncprune` 66 (5 pruned verifications kept, K 12 not reached),
+`sync` 65, and the `noaudit` controls `audit-clean-noaudit` (exit 1 on the
+audit check alone, 12 pruned verifications kept) and `wire-prune-noaudit`
+(exit 1 on the audit check, the end snapshot check, and two the prediction
+did not name: B's level check, a pruned verification recording no cut, and
+the pass check's count of deleted snapshots). Not as predicted, each read at
+its log:
+
+- `audit-alter` exit 1. The missed line fired after 2 pruned
+  verifications and pruning was disabled, but the alter had destroyed
+  inode 0x400, which the frontend held in memory: its cluster kept the
+  destroyed chain, `hammer2_chain_inode_find()` returned it ahead of the
+  media's, and every later pass failed the restored inode ("is not the
+  deferred"), 19 unverified. `aeb2d70d` made the knob pass over an inode
+  held in memory (debug builds only). That was read then as the knob's
+  artifact, and it was not: trial 7 reached the same state with no knob
+  (below), so this arm was the first sight of a defect of the snapshot
+  pass, older than N8d.
+- `audit-void` and `audit-void-nowindow` exit 2 after phase 3c read as
+  predicted (void 1 kept 1; the control missed 1 and set the parameter):
+  the cleanup's unlink found `auvoid`'s slave chain with no parent and the
+  device went into error. The harness had let the frontend onto the slave
+  for the create and shut it out again, and `sync_slave_nofront` then
+  skipped the inode's insert into the slave's tree
+  (`hammer2_inode_chain_ins()`). The debug knob's artifact; `b1c89f88`
+  keeps the frontend on the slave.
+- `lease-prune` and `lease-prune-nowhole` passed at 33 without reaching
+  their subject: on a remote slave a pass over one file narrows, a narrowed
+  verification adopts no generation, so no pass on H pruned, and the
+  premise wrote a variable `cluster-wire.sh` does not read. `711c6a48`.
+- `syncprune-nokeep` passed at 66: its pruned verifications deleted the
+  target, but no check reads the slave between a pruned verification and
+  the next whole one. Replaced in trial 2 by `audit-clean-nokeep`.
+- `audit-space-4` and `audit-alter-noaudit` failed the marked-set check
+  with mark-old 0: a pruned verification before the backlog's unmount
+  kept its target, the mount found it by name, and the interrupted pass
+  rescanned every inode, so its stop depth counted the re-stamps and fell
+  before the set. `0ba470d5` reads that as could-not-run, as it already
+  did after a backlog begun on an unverified pass.
+
+Of the twelve commits after `81a35110`, two touched `src/` (two comments,
+and the alter, debug builds only) and seven the two harnesses; none of
+trial 1's failures was a defect of N8d's code, and the alter arm's was one
+of the module's.
+
+Trials 2 to 7 (`trial{2..7}.log`, debug, `expected.md` amended before
+each). Each step below is a control that could not reach its subject, a
+module finding, or a harness defect, and says which.
+
+- Trial 2 (`f3b7e312`, modules of `81a35110`): `audit-alter` 67/0;
+  `audit-void-nowindow` and `audit-clean-nokeep` exit 1 on their checks
+  alone (missed 1 after 2; 12 pruned verifications and no audit);
+  `audit-alter-noaudit` ran past the 600 s bound with its last unmount at
+  611 s (`714f4639` bounds a run by phase 3c's passes); the two lease
+  cells void, H's 100-file pass having verified narrowed, which adopts no
+  generation (`8beef828` sets `sync_walks` 0 on H at the pruning step).
+- Code review round 1 held twice on F2 (`review-code-round1-dispositions.md`):
+  the window opened at the last pruned round, so a frontend write after
+  the cut read as a missed prune (`342c84fa` reads it before
+  `hammer2_pfs_snapshot()`, knob `sync_audit_early_ms`, arm
+  `H2_AUDIT=early`, control `earlywin`); and a key kept as newer counted
+  as a difference (`0e63e489` counts acts plus `kept_cut`, knob
+  `sync_prune_alter_raise`, arm `H2_AUDIT=raise`, control `newerdiff`).
+- Trial 3's raise arm (`cluster-run-20261216-201823.klog`): every pass
+  after the raise read `newer` and none verified, a round that kept any
+  key having ended the rounds. Module finding: `70030391` ends the rounds
+  on a key kept absent or a round that acted on nothing, and a round that
+  kept only newer keys and acted runs again.
+- Trial 4 (modules of `70030391`): the round-loop fix read (passes after
+  the raise verify in 2 rounds); `audit-void` and `audit-alter` 67/0;
+  `audit-void-nowindow`, `audit-clean-nokeep` and `audit-alter-noaudit`
+  exit 1 on their checks alone; `lease-prune` 34/0;
+  `lease-prune-nowhole` exit 1 on two checks, commits 1 and credited 0:
+  B's VERIFIED repeated a cut already credited and was refused ("cut 2ee
+  not counted"), so L's fsync timed out, where the prediction had it
+  credited. Three controls could not reach their subject: the raise knob
+  left its chain modified, so the count leg vetoed every pass (`7c17b4db`
+  writes it through `hammer2_sync_flush()`, debug only); the early arm's
+  root create was compared by a pruned round (`1ba322e2`, then
+  `8f58f750`); and `audit-clean` read could-not-run because the backlog
+  began after a pruned verification (`5e0c9c1a`'s parent turns pruning
+  off for the backlog wait). `d1387b35` and `c7fbdb51` give the raise,
+  early, alter and clean checks a premise that their driver reached the
+  pass it names.
+- Trial 5 (modules of `7c17b4db`): `audit-raise` 67/0,
+  `audit-raise-newerdiff` exit 1 on the raise check alone (missed 1 after
+  2). `audit-raise-keptbreak` exit 0 where exit 1 was predicted: with the
+  chain flushed every pass prunes over the range, so no round kept newer
+  and acted; `4d9010fb`'s parent adds an unpruned pass after the phase
+  (`audit-newer-act`). `audit-early` deleted a file inside a directory,
+  which a pruned round compared, and its could-not-run was hidden behind
+  a count failure; `8f58f750` deletes and restores a top-level entry in
+  the skipped root range and prints `void` beside a failure.
+- Trial 6 (`711e34ee`): the raise step waited for a pass, which was the
+  idle stamp's live pass; it copied 0x411 over the raised inode, so the
+  step read void, and "every eligible pass prunes" failed on the passes
+  begun while the harness held the parameter at 0. `22d6e2f6` writes at
+  once and counts those passes.
+- Trial 7 (`6354052c`): `audit-raise` passed every raise and newer-act
+  check (clean 2 after 2; the unpruned pass kept 0x411 newer and verified
+  in 2 rounds); `audit-raise-keptbreak` exit 1 on the newer-act check
+  alone (verdict newer, rounds 1, acted 3), the control reaching its
+  subject at last. `audit-raise` and `audit-raise-newerdiff` also failed
+  "no snapshot pass ran out of verify rounds" (19 and 17 unverified), on
+  the same 918 inodes: the idle stamp's live pass, during the bigdir
+  write, swept the slave chains of files the frontend held in memory, and
+  every later snapshot pass failed them as "not the deferred" until the
+  unmount evicted them (`cluster-run-20261216-235619.klog`,
+  `cluster-run-20261217-000725.klog`; `trial7-raise-reading.md`). The
+  inode's cluster keeps the deleted chain, `hammer2_chain_inode_find()`
+  returns it ahead of the media's, and the snapshot arm's deferral, unlike
+  the live arm's and upstream's, never repoints the live inode. Trial 1's
+  alter arm had reached the same state through the knob. The check dates
+  from `3964363e`; module and N8d source are unchanged across trials 5 to
+  7, the harness's timing only moved. It is the next increment's (below).
+- `audit-early` reached could-not-run a third time in trial 7. With the
+  delete drivers spent, `f12ac81f` takes the difference from the alter and
+  makes the frontend act an unlink inside the hold; probe 1 at `f12ac81f`
+  read it could-not-run once more: the phase began with a pruned
+  verification already counted, the one before the audit fed no range
+  record (the alter's only site), and the hold fell in an audit with no
+  difference. `58177017` arms the hold once the alter's destroy is in the
+  log; the stalechain trial read the arm at last, destroy at 207.0 s, hold
+  217.3 s to 237.7 s in the next audit, verdict void with acted 3, and its
+  earlywin control missed in the same order.
+
+### Readings
+
+The batch `final.sh fefffa73` (`p8-notes/n8d/final.log`, 10:13Z to
+15:34Z), both guests at 7.3.8, `cluster-sync.sh H2_PRUNE=1 H2_LOCKDEBUG=1
+H2_PRUNE_K=3 H2_AUDIT=<arm>` unless named; control modules built by
+`ko.py` from `2c5089f8`, whose `src/` is the tip's (sha256, first 16, in
+`final.log`).
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `H2_AUDIT=clean` | 67 of 67: 3 passes, 2 pruned verifications kept, clean 1 after 2, target deleted at the verdict | |
+| `alter` | 67 of 67: 6 passes, 3 kept, missed 1 after 2, pruning disabled after it, `sync_prune_missed` 1, inode 0x411 back on the slave's `CL` | 67 of 67: 7 passes, 4 kept, missed 1 after 2, disabled after it, 0x411 back |
+| `alter`, module without the audit | | exit 1 on the alter check alone: 12 pruned verifications kept, no audit, 0x411 not back |
+| `alter` held (`H2_ALTER_HELD=1`) | 67 of 67: missed 1 after 2, inode 0x400 back; one mismatch line at 217.8 s, repointed at error 0, none after | 67 of 67: missed 1 after 2, inode 0x400 back; one mismatch line at 274.7 s, repointed at error 0, none after |
+| `alter` held, module without the repoint | exit 1 on the audit check (target listed at the verdict 1) and verify rounds (23 unverified); 82 mismatch lines, each repoint at error 11 | exit 1 on the same two: 20 unverified; 147 mismatch lines, each repoint at error 11 |
+| `void` | 67 of 67: a create in the window, void 1, clean 1 after 2, nothing disabled | |
+| `early` | 67 of 67: the unlink's pass void, clean 1 after 2, nothing disabled | |
+| `early`, window opened at each pruned round | exit 1 on the audit check alone: the unlink's pass missed, pruning disabled | |
+| `raise` | 68 of 68: 0x411 raised and kept newer, clean 2 after 2, 3 eligible passes after; the unpruned pass after the phase verified in 2 rounds | 68 of 68: clean 2 after 2, kept 1 newer, 3 eligible after; the pass after verified in 2 rounds |
+| `raise`, module counting a kept key as no difference | | exit 1 on the raise check alone: the audit read the kept key as missed and disabled pruning |
+| `raise`, module ending the rounds on a keep | | exit 1 on the newer-act check alone: verdict newer, rounds 1, acted 3 |
+| `space` at K 12, K 48 | 67, 67: held 4,096 bytes in one block after 11 and after 47 | |
+| `cluster-sync.sh`, `H2_PRUNE=1` (no audit phase) | hung in the live pass's deferral (below); rerun alone, 66 of 66, 5 pruned verifications kept, no hung task | 66 of 66: 5 pruned verifications kept, no audit (fewer than 11), no hung task |
+| `cluster-sync.sh` | 65 | 65, rerun alone (the batch's run could not run, below) |
+| `cluster-wire.sh H2_WIRE_PASS=1 H2_WIRE_PRUNE=1` | 51 | 51 |
+| `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=prune` | | 34 of 34: H's pruned verification neither commits nor acknowledges, L's fsync ETIMEDOUT at the bound |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+
+Every row is its run's harness line or its audit check's reading, from
+`final-<run>-fefffa73.out`, and every run read as the expectations
+written before the batch (`expected.md`, "Final batch" and its
+amendments), but two. `syncprune-debug` hung (below, Left open).
+`sync-kasan` could not run: my own mistaken command ran `cluster-wire.sh`
+against the live guests at 15:09Z, which attached its image as guest A's
+`vdb` in the middle of the run ("/dev/vdb@CL does not exist"); no reading
+of N8d, rerun alone at 65 of 65 with no kernel report
+(`final-sync-kasan-r2-fefffa73.out`, `fixtures/cluster-run-20261217-074825.klog`). The wrapper that ran it now refuses a
+script without a selftest branch. `klogscan.sh` read the 44 klogs the
+batch's outputs name: no kernel report and no "unable to fsync inode"
+(`klogscan-fefffa73.out`); the hang's klog and the voided run's are apart.
+Cores 0 throughout; both guests shut off at the end.
+
+### The default of `sync_prune_k`
+
+R3's rule takes the largest of 4, 12 and 48 whose kept target holds
+under a quarter of the slave's reserve, 25,060,966 bytes here. The
+readings: 5,515,264 bytes in 4,093 blocks after 3 pruned verifications
+(trial 1, K 4, harness `bc327b16`), and 4,096 bytes in one block after
+11 and again after 47 (this batch, K 12 and K 48). The prediction, trial
+1's figure extrapolated in K, missed by four orders of magnitude. The
+reading counts the blocks the target's subtree references and `CL`'s does
+not (`script/cluster-sync.sh:2193-2208`), so it is what the slave
+rewrote or freed while the target stood. That is the write load, not K,
+and the phase's load, one new 4,001-byte file a pass (`:2144`), frees
+nothing. Trial 1's larger figure is a candidate not read from its log:
+its target predated the backlog's writes, since pruning then stayed on
+through the backlog wait.
+
+So these readings do not rule the default. The module keeps 12
+(`hammer2_vfsops.c:229`), stated provisional in `doc/SYNC_DESIGN.md`;
+`sync_prune` is 0 and taints when set, so no default mount reads K. The
+default is ruled by a held-space reading under a load that rewrites and
+deletes, which `sync_prune` leaving 0 waits for
+(`p8-notes/n8d/krule-reading.md`).
+
+### Review and instruments
+
+Design review, two rounds on `slot:opus`, both FIX-FIRST, every finding
+held at its line and applied: round 1's three (the window's frontend
+writes to the slave, R1; `verified && whole` gating the replica's level,
+commit and VERIFIED, R2; the K rule, R3) and round 2's three (the audit
+round inheriting a narrowed key set, R5; a write in flight at the first
+sample, R6, the start and done counters; the K fallback, R7)
+(`p8-notes/n8d/review-design-round{1,2}-dispositions.md`). Code review,
+three rounds on `slot:opus`. Round 1 FIX-FIRST with twelve findings: F2
+held twice (the window opened too late, `342c84fa`; a key kept as newer
+counted as no difference, `0e63e489`), F1, F3, F4, F6, F7 and F10 refused
+at their lines, the rest no defect. Round 2 FIX-FIRST: F1 to F3 refused at
+their lines, Q3 already fixed by trial 4's control work. Round 3, the last,
+SIGN-OFF with two nits: the round loop's comment rewritten in `e741f82a`
+(debug and KASAN modules byte-identical to `7c17b4db`'s), the early arm's
+label left (`p8-notes/n8d/review-code-round{1,2,3}-dispositions.md`).
+
+Instruments at `fefffa73`, whose source is N8d's with the following
+entry's fix on it: W=1 with `HAMMER2_LOCKDEBUG` on the four trees, and
+with `HAMMER2_INVARIANTS`, 0 lines; the analyzer's 16 candidates and
+smatch's 59 the same sets as at `58a99303`, the 1.0.157 source; the
+compile database 24 entries (`p8-notes/stalechain/host-instruments-fefffa73.log`).
+
+### Left open
+
+The default of `sync_prune_k` (above): a held-space reading under a load
+that rewrites and deletes, before `sync_prune` leaves 0.
+
+`syncprune-debug` in the final batch hung (exit 1), in the idle stamp's
+live pass and not in a pruned one: the pass held the slave's directory
+chain and waited in `hammer2_inode_get()` for the directory's inode lock
+while a frontend create held that lock and waited for the chain from its
+XOP's slave element. It is the candidate `doc/README.status.md` carried in
+`hammer2_inode.c`'s row ("which no run has reproduced"), reproduced once,
+from a path this series does not change
+(`fixtures/cluster-hang-20261217-040713.klog`;
+`p8-notes/n8d/syncprune-debug-hang-reading.md`). The arm was rerun alone
+on the same module and read 66 of 66 with 5 pruned verifications kept and
+no hung task (`final-syncprune-debug-r2-fefffa73.out`,
+`fixtures/cluster-run-20261217-073640.klog`). The deadlock is the next increment.
+
+On KASAN the same arm read 66 of 66 with 5 pruned verifications kept and
+no hung task, so what the debug run met is a timing the arm does not
+force, not the arm.
+
+## A snapshot pass repoints an inode's slave element a live pass deleted, 2026-12-17
+
+A defect older than N8d, found by N8d's trial 7: a snapshot pass could
+fail the same inode on every round of every pass, so no pass verified
+until the inode left memory. A live pass, the idle stamp's on this
+volume and upstream's only pass, destroys a slave inode chain while the
+frontend holds that inode, whose cluster keeps the deleted chain in the
+slave's slot. The next snapshot pass inserts the inode's chain again and
+defers its subtree with the chain it inserted;
+`hammer2_sync_slave_chain()` finds the slave's chain through
+`hammer2_chain_inode_find()`, which answers from the in-memory inode
+first, gets the deleted chain, reads it as the frontend's replacement,
+and fails the key. Upstream heals the same state in its live deferral,
+which repoints the in-memory inode to the chain it inserted through
+`hammer2_inode_get()` with the element's index (DragonFly
+`hammer2_synchro.c:604`); the port's snapshot deferral builds the
+snapshot PFS's inode and never touched the live one. Trial 7's raise
+arm and its newerdiff control both reached the state on the same 918
+inodes, 0x2886 to 0x2c1b, swept by the idle stamp's live pass during
+the bigdir write (`cluster-run-20261216-235619.klog`,
+`cluster-run-20261217-000725.klog`), with 19 and 17 unverified passes.
+N8d trial 1's alter arm had reached it on inode 0x400 through the debug
+knob, and `aeb2d70d` moved the knob off held inodes, which hid it.
+
+`32318474` prints both chains' flags and tids and whether the inode is
+in memory at the mismatch. `55357710` adds `sync_prune_alter_held`
+(debug builds only), so the alter destroys an inode the frontend holds,
+and `d3a1f882` drives it from `cluster-sync.sh` as `H2_ALTER_HELD=1`.
+Probe 1 at `f12ac81f`, before any fix, read the candidate: 97 mismatch
+lines for 0x400, the found chain's flags `00002316` (`0x10`,
+`HAMMER2_CHAIN_DELETED`, set) with the inode held, the deferred chain's
+flags without it and its tid 0, and 23 unverified passes
+(`p8-notes/stalechain/probe1-alter-held-f12ac81f.out`).
+
+`2c5089f8` is the fix: a deleted chain found there is not a
+replacement. `hammer2_sync_slave_chain()` releases it and its parent,
+and `hammer2_inode_repoint_deleted()` (`hammer2_inode.c`, the port's)
+tries the in-memory inode's lock, confirms the slot still holds a
+deleted chain, repoints the slot to the deferred chain as
+`hammer2_inode_repoint_one()` does, and the lookup runs once more. A
+held lock answers `EAGAIN` and leaves the key failed for the next round,
+so the change adds no wait and no lock order. A chain that is not
+deleted is still the frontend's replacement and stays failed.
+
+Trial 1 on `h2debug-7.3tls` at harness `fefffa73`, expectations written
+first (`p8-notes/stalechain/plan.md`, "Trial 1"; `trial1.log`):
+
+| arm | module | exit | reading |
+|---|---|---|---|
+| `H2_AUDIT=alter H2_ALTER_HELD=1` | tree | 0 at 67 | 0x400 destroyed held; one mismatch line, then `repointed ... error 0`; none after; audit missed, pruning disabled; 0 unverified |
+| same | repoint replaced by `EAGAIN` | 1 | 19 unverified; 83 mismatch lines, each followed by a repoint line at error 11 |
+| `H2_AUDIT=early` | tree | 0 at 67 | N8d's early arm, below |
+| same | window opened at each pruned round | 1 | the audit check alone, verdict missed |
+
+0 kernel reports and 0 cores in the four runs. The final batch at
+`fefffa73` (the entry above) read the held alter on both kernels, 67 of
+67, one mismatch line each (217.8 s on debug, 274.7 s on KASAN), then the
+repoint at error 0 and none after; the module without the repoint exit 1
+on the audit check and the verify rounds, 23 unverified with 82 mismatch
+lines on debug and 20 with 147 on KASAN, each repoint at error 11
+(`p8-notes/n8d/final.log`).
+
+Code review, one round (`role:reviewer`, tree frozen at `fefffa73`):
+SIGN-OFF with no finding, thin on the harness. Its two claims about the
+code were read at their lines and hold: `hammer2_mtx_ex_try()` returns 0
+on success, and `hammer2_inode_repoint_one()` fills the slots up to an
+index past `nchains`. The author's reading of an unlink in flight: a
+frontend unlink on the slave element leaves the slot deleted too, the
+repoint names the chain the pass inserted, and the next pass destroys it
+once the master lacks the inode, which leaves the slot as the unlink did;
+upstream's live deferral repoints with no deleted test at all
+(`p8-notes/stalechain/review-round1-dispositions.md`).
+
+At `fefffa73` (source of `2c5089f8`, N8d's and this change together):
+W=1 with `HAMMER2_LOCKDEBUG` on the four trees, and again with
+`HAMMER2_INVARIANTS`, 0 warning or error lines; the analyzer's 16
+candidates and smatch's 59 the same sets as at `58a99303`, the 1.0.157
+source, 0 rows differing; the compile database 24 entries
+(`p8-notes/stalechain/host-instruments-fefffa73.log`).
+
+### Left open
+
+The live pass's sweep that reached the state destroyed slave inodes the
+master holds, since the master's element scan ended early under the
+bigdir write; that is upstream's sweep, and the 2026-12-07 candidate (no
+live pass on a source that is not idle) is its general form. Between the
+destroy and the next snapshot pass the frontend's slot for that element
+names a deleted chain, a window upstream has for one pass too.
+
+Reach on record: the mismatch line has printed since `3964363e`
+(2026-10-18), and 10 of the 3,716 kept kernel logs under `fixtures/`
+hold it, every one a run of 2026-12-17 under N8d's harness or this
+change's (`p8-notes/stalechain/kept-klogs-mismatch.out`). No
+default-shape run in those two months met the state. A file held open
+across a live pass's destroy of its slave chain reaches it on the
+default pass; no harness drives that shape without the debug knob.

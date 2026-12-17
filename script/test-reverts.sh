@@ -72,7 +72,10 @@ REVERT_WINDOW=${H2_REVERT_WINDOW:-25}
 # (2026-10-21), which bounds four values its parent took from the peer and
 # states the defect as the values reaching the core unchecked, a reason in a
 # word the list did not have; the gate read it as a take-back with none.
-REASON='revert|undo|back out|backed out|remov|restore|reinstate|took back|taken back|withdraw|abandon|discard|drop|no longer|unnecessar|does not work|did not work|doesn.t work|inert|wrong|fail|broke|break|hangs|hang|wedge|panic|refus|regress|instead|because|since|measured|trial|tried|attempt|no effect|had no|unchecked'
+# `disabled` is here for `0e63e489` (2026-12-17), which replaces its
+# parent's audit trigger and states the defect as the audit reading a kept
+# key as a missed prune and so disabling pruning, the same case again.
+REASON='revert|undo|back out|backed out|remov|restore|reinstate|took back|taken back|withdraw|abandon|discard|drop|no longer|unnecessar|does not work|did not work|doesn.t work|inert|wrong|fail|broke|break|hangs|hang|wedge|panic|refus|regress|instead|because|since|measured|trial|tried|attempt|no effect|had no|unchecked|disabled'
 
 scanned=0; checked=0; flagged=0; bad=0
 
