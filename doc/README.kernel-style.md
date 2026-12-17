@@ -707,6 +707,12 @@ spaces, two quoted strings split (the deferral's mismatch and repoint
 lines), one `return (x);`, and an `EAGAIN` and an `ENOENT` returned
 positive by the module's errno convention. No category is new.
 
+1,894 to 1,898 with the live deferral's try of a held inode: one
+`return (x);` (`hammer2_inode_get()`'s `NULL` for a caller naming its
+element), two quoted strings split (the deferral's held line), and one
+macro argument unused (a non-debug stub of the hold's knob, the tree's
+pattern for compiled-out debug calls). No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
