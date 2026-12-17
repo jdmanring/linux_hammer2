@@ -2102,7 +2102,7 @@ if [ "$H2AUDIT" != 0 ]; then
 		/syncsnap: pruned verification clindex/ { k = $0; sub(/ since taken.*/, "", k); sub(/.* /, "", k); if (k + 0 > m) m = k + 0 }
 		v && /syncsnap: end clindex/ { e++ }
 		END { print v + 0, e + 0, m + 0 }'; }
-	i=0; lv=none; tc=none; tin=none; sp=none
+	i=0; lv=none; tc=none; tin=none; sp=none; ein=none
 	while [ $i -lt $(( 2 * H2PRUNEK + 6 )) ]; do
 		i=$((i + 1)); e0=$(klog 'syncsnap: end clindex')
 		head -c 4001 /dev/urandom > /mnt/h2c/au$i; sync
@@ -2125,7 +2125,21 @@ if [ "$H2AUDIT" != 0 ]; then
 				# sync_slave_nofront would skip on the slave, leaving
 				# the inode holding a chain the slave's tree never got.
 				echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
-				touch /mnt/h2c/auvoid; tc=$?
+				if [ "$H2AUDIT" = early ]; then
+					# The lowest-numbered inode outside the phase's own
+					# files, in a range the pruned rounds skip (the
+					# alter arm's 0x400-0x47f): the slave loses a key
+					# the snapshot holds, which only the unpruned
+					# audit round reads. A create lands in the root
+					# directory, whose dirents a pruned round compares,
+					# so the round keeps it absent and no audit runs
+					# in that pass.
+					ef=$(find /mnt/h2c -xdev -type f ! -name 'au*' -exec stat -c '%i %n' {} + 2>/dev/null | sort -n | awk 'NR == 1 { print $1, $2 }')
+					ein=${ef%% *}; efile=${ef#* }
+					if [ -n "$ef" ] && [ -f "$efile" ]; then rm -f "$efile"; tc=$?; else tc=1; fi
+				else
+					touch /mnt/h2c/auvoid; tc=$?
+				fi
 				case $H2AUDIT in
 				void) tin=$(( 1 - $(klog 'hammer2: sync audit hold ended') )) ;;
 				early) tin=$(( 1 - $(klog 'hammer2: sync audit early hold ended') )) ;;
@@ -2162,6 +2176,7 @@ if [ "$H2AUDIT" != 0 ]; then
 	echo "audit-passes $i"
 	echo "audit-tgt-listed $lv"
 	echo "audit-void-touch $tc $tin"
+	echo "audit-early-inode $ein"
 	# pruned verifications the target had outlived, its held bytes and blocks
 	echo "audit-space $sp"
 	echo "audit-allocator $(hammer2 volhdr /dev/vdc 2>/dev/null | awk '$1 == "allocator_size" { print $2; exit }')"
@@ -2170,6 +2185,12 @@ if [ "$H2AUDIT" != 0 ]; then
 		/h2probe: audit begin/ { b = 1; next }
 		/h2probe: audit end/ { exit }
 		!b { next }
+		/hammer2: sync audit early hold ended/ { eh = 1 }
+		eh && ev == "" && /syncsnap: audit clean clindex/ { ev = "clean" }
+		eh && ev == "" && /syncsnap: audit void clindex/ { ev = "void" }
+		eh && ev == "" && /syncsnap: audit unread clindex/ { ev = "unread" }
+		eh && ev == "" && /syncsnap: prune missed clindex/ { ev = "missed" }
+		eh && ev == "" && /syncsnap: end clindex/ { ev = "none" }
 		/syncsnap: pruned verification clindex/ { pv++; next }
 		/syncsnap: prune alter destroyed/ { dk = $0; sub(/.* destroyed /, "", dk); sub(/ .*/, "", dk); de = $0; sub(/.* error /, "", de); sub(/ .*/, "", de); next }
 		/syncsnap: prune alter raised/ { rk = $0; sub(/.* raised /, "", rk); sub(/ .*/, "", rk); re = $0; sub(/.* error /, "", re); sub(/ .*/, "", re); next }
@@ -2188,6 +2209,8 @@ if [ "$H2AUDIT" != 0 ]; then
 			# the raised inode, its error, the newer keeps of the first clean
 			# audit after it, and the passes after it the capture let prune
 			print "audit-raised " (rk == "" ? "none" : rk), (re == "" ? "none" : re), (rn == "" ? "none" : rn), rel + 0
+			# the verdict printed in the pass the early hold was in, none if that pass ended first
+			print "audit-early-verdict " (ev == "" ? "none" : ev)
 		}
 		function after(  j) { for (j = 1; j < NF; j++) if ($j == "after") return $(j + 1); return "none" }'
 	if [ "$H2AUDIT" = alter ]; then
@@ -3289,6 +3312,7 @@ if [ "$AUDIT" != 0 ]; then
 	set -- $(val audit-after); acl=${1:-none}; aml=${2:-none}
 	set -- $(val audit-destroyed); adk=${1:-none}; ade=${2:-none}
 	set -- $(val audit-void-touch); atc=${1:-none}; atin=${2:-none}
+	aev=$(val audit-early-verdict); aein=$(val audit-early-inode)
 	set -- $(val audit-raised); ark=${1:-none}; are=${2:-none}; arn=${3:-none}; arel=${4:-none}
 	alv=$(val audit-tgt-listed); amp=$(val audit-missed-param); ar=$(val audit-restored)
 	ad="$(val audit-passes) pass(es), $apv pruned verification(s) kept, clean $ac after ${acl}, void $avo, unread $au, missed $am after ${aml}, disabled after it $aoff, sync_prune_missed ${amp:-unread}, target listed at the verdict ${alv:-unread}"
@@ -3328,12 +3352,17 @@ if [ "$AUDIT" != 0 ]; then
 		fi ;;
 	void|early)
 		if [ "$atc" != 0 ] || [ "$atin" != 1 ]; then
-			cnr="${cnr:+$cnr; }the create was not made inside the $AUDIT hold: touch ${atc}, inside ${atin}"
+			cnr="${cnr:+$cnr; }the write was not made inside the $AUDIT hold: status ${atc}, inside ${atin}"
+		elif [ "$AUDIT" = early ] && [ "${aev:-none}" != void ] && [ "${aev:-none}" != missed ]; then
+			# clean: a pruned round read the delete and copied it
+			# back; none: the pass ended without its audit. Neither
+			# reaches the window the arm is for.
+			cnr="${cnr:+$cnr; }the pass the delete was made in did not audit it: verdict ${aev:-unread}, inode ${aein:-unread}"
 		else
 			[ "$avo" -ge 1 ] 2>/dev/null && [ "$am" = 0 ] && [ "${amp:-x}" = 0 ]
 			s=$?	# before the branch below, whose test would replace it
 			if [ "$AUDIT" = early ]; then
-				check "audit: a create through the cluster PFS after the pass's snapshot and before its first pruned round voids the audit, which disables nothing" $s "$ad"
+				check "audit: a delete through the cluster PFS after the pass's snapshot and before its first pruned round voids the audit, which disables nothing" $s "$ad; inode $aein, verdict of its pass $aev"
 			else
 				check "audit: a create through the cluster PFS inside the audit's window voids the audit, which disables nothing" $s "$ad"
 			fi
