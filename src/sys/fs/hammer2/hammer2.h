@@ -1449,6 +1449,7 @@ extern int hammer2_sync_veto_hook;	/* Linux */
 extern int hammer2_sync_slave_nofront;	/* Linux */
 extern int hammer2_sync_prune_alter;	/* Linux */
 extern int hammer2_sync_prune_alter_raise;	/* Linux */
+extern int hammer2_sync_prune_alter_held;	/* Linux */
 extern int hammer2_sync_audit_hold_ms;	/* Linux */
 extern int hammer2_sync_audit_early_ms;	/* Linux */
 extern int hammer2_sync_lease_live;	/* Linux */

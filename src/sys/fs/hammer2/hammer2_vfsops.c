@@ -618,12 +618,17 @@ module_param_named(sync_slave_nofront, hammer2_sync_slave_nofront, int, 0644);
  * an audit starts its first pruned round this long after its snapshot.
  * sync_prune_alter_raise: the alter modifies the slave inode at a fresh
  * tid in place of destroying it, a chain newer than the snapshot's that
- * the audit must not read as a missed prune.  Debug build only.
+ * the audit must not read as a missed prune.  sync_prune_alter_held: the
+ * alter takes the first inode in the range that the frontend holds in
+ * memory, the state the live pass's sweep leaves behind.  Debug build
+ * only.
  */
 int hammer2_sync_prune_alter;
 module_param_named(sync_prune_alter, hammer2_sync_prune_alter, int, 0644);
 int hammer2_sync_prune_alter_raise;
 module_param_named(sync_prune_alter_raise, hammer2_sync_prune_alter_raise, int, 0644);
+int hammer2_sync_prune_alter_held;
+module_param_named(sync_prune_alter_held, hammer2_sync_prune_alter_held, int, 0644);
 int hammer2_sync_audit_hold_ms;
 module_param_named(sync_audit_hold_ms, hammer2_sync_audit_hold_ms, int, 0644);
 int hammer2_sync_audit_early_ms;
