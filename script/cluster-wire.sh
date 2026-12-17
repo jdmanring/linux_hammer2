@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
+# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|prune|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -351,7 +351,13 @@
 # pass's flush writes no volume header on a replica); each fsync waits for H's credited VERIFIED; with the link hung up L writes a
 # third, whose fsync answers ETIMEDOUT at lease_ack_ms (10 s), and H's passes
 # find no source, verify nothing and leave it off H's media, and an fsync waiting when L's remount to read-only ends the term answers EIO; H's rows
-# carry its verified cut. idle: L elected by its remount writes one file
+# carry its verified cut. prune (N8d): copy's start with one file, which
+# H's unpruned pass verifies, commits and has credited; then sync_prune is
+# set on H with sync_prune_k 48, lease_ack_ms 10 s on L, and L writes a
+# second file: H's pass prunes to a verification that keeps its target
+# and neither commits nor acknowledges, and L's fsync answers ETIMEDOUT at
+# the bound; its control is a module whose acknowledgment does not wait
+# for a whole verification. idle: L elected by its remount writes one file
 # after H's snapshot pass is on, H's pass verifies it, and with L quiet and
 # the link up H's thread polls idle; the cell reads what each idle poll
 # compares (the replica's root tid against the holder's) and whether it runs the idle stamp, which I2 refuses on a replica, then an fsync of the unchanged file on L, which returns at once (the idle compare); H2_LEASE_LIVE=1, its
@@ -621,7 +627,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
+case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|prune|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, prune, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1148,7 +1154,11 @@ echo "sync-walks $(cat /sys/module/hammer2/parameters/sync_walks 2>/dev/null)"
 GUEST
 cat > "$W/prune.sh" <<'GUEST'
 # prune slave|master|idle|hook|read: lever 2 over the wire.  slave sets
-# B's sync_prune before any pass (it taints the kernel U, by design);
+# B's sync_prune before any pass (it taints the kernel U, by design), and
+# its sync_prune_k to 1 where the module has it: every pass that prunes
+# to its verdict is then audited and verifies whole, so the target goes
+# as an unpruned pass's did before N8d, and the audit is read over the
+# link;
 # master adds A's pass lines (0x8000) to its debug; idle waits on B for
 # the idle stamp, see below; hook arms A's sync_veto_hook 3, the queue leg
 # its next snapshot for a peer spends; read counts the lines a run is
@@ -1156,7 +1166,9 @@ cat > "$W/prune.sh" <<'GUEST'
 P=/sys/module/hammer2/parameters
 case $1 in
 slave)	echo 1 > $P/sync_prune || { echo "wire: COULD-NOT-RUN: the module has no sync_prune" >&2; exit 2; }
-	echo "sync-prune $(cat $P/sync_prune)";;
+	[ ! -e $P/sync_prune_k ] || echo 1 > $P/sync_prune_k
+	echo "sync-prune $(cat $P/sync_prune)"
+	echo "sync-prune-k $(cat $P/sync_prune_k 2>/dev/null || echo absent)";;
 master)	echo $(( $(cat $P/debug) | 32768 )) > $P/debug; echo "master-debug $(cat $P/debug)";;
 idle)	# A snapshot pass stamps the slave's root with the snapshot's tid,
 	# so the first poll after it runs the live pass that brings the root
@@ -1186,6 +1198,9 @@ read)	echo "prune-$(sh /tmp/kmsg-stream.sh --end $K)"
 	echo "prune-more-acted $(kl | sed -n '/h2probe: prune idle stamp done/,$p' | grep 'syncsnap: verify clindex [0-9]* round 1 acted' | awk '{ for (i = 1; i < NF; i++) if ($i == "acted") a += $(i + 1) } END { print a + 0 }')"
 	echo "prune-more-passes $(kl | sed -n '/h2probe: prune idle stamp done/,$p' | grep -c 'syncsnap: begin clindex')"
 	echo "peer-refused $(klog 'syncsnap: peer threshold .* refused')"
+	# N8d: audits clean, void and unread, missed prunes, and pruned
+	# verifications that kept the target, which K 1 leaves at 0
+	echo "prune-audit $(klog 'syncsnap: audit clean clindex') $(klog 'syncsnap: audit void clindex') $(klog 'syncsnap: audit unread clindex') $(klog 'syncsnap: prune missed clindex') $(klog 'syncsnap: pruned verification clindex')"
 	echo "hook-taken $(klog 'syncsnap: hook 3 clindex')";;
 esac
 GUEST
@@ -1872,6 +1887,12 @@ snap)
 	echo "$2-vskew $(cat $P/lease_verified_skew 2>/dev/null || echo none)"
 	echo "$2-ver0 $(klog "$VF")"
 	;;
+pruneon)
+	# lever 2 on this replica (N8d): sync_prune set, the audit 48 passes
+	# off, so no audit falls inside the cell
+	echo 1 > $P/sync_prune && echo 48 > $P/sync_prune_k || { echo "wire: COULD-NOT-RUN: the module has no sync_prune_k"; exit 2; }
+	echo "$2-prune $(cat $P/sync_prune) $(cat $P/sync_prune_k)"
+	;;
 pass)
 	# a verified pass after <count>, awaited 120 s (the thread polls every
 	# 5 s), then each named file on this guest's media, the volume read
@@ -1890,6 +1911,8 @@ pass)
 	# 1 not (row 7, part b); it prints between the commit and the verdict
 	echo "$t-ack-ok $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: acknowledged clindex [0-9]* error 0 answer 0$/ { c++ } END { print c + 0 }')"
 	echo "$t-ack-stale $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: acknowledged clindex [0-9]* error 0 answer 1$/ { c++ } END { print c + 0 }')"
+	# verifications whose last round was pruned, which keep the target (N8d)
+	echo "$t-pruned $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: pruned verification clindex/ { c++ } END { print c + 0 }')"
 	# the pass's flush writes no volume header on a replica, its own commit
 	# at the verdict does (row 7): the device as that leaves it, then after
 	# ROOT's sync
@@ -2943,6 +2966,10 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw3 &&
 		    phase $LH lease.sh nopass cn "$(num "$(val $LH cp-ver1)" 0)" "$(num "$(val $LH cp-nq1)" 0)" lw lw2 lw3 &&
 		    phase $LL lease.sh ended ce lw3;;
+	prune)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs &&
+		    phase $LL lease.sh write lw && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
+		    phase $LH lease.sh pruneon pn && phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw2 &&
+		    phase $LH lease.sh pass pp "$(num "$(val $LH cp-ver1)" 0)" lw2;;
 	join)	phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh jopen jo $([ "$LL" = A ] && echo h2wireja || echo h2wirej) &&
 		    phase $LL lease.sh jcreate jc "$clid" && phase $LL lease.sh ro lo && phase $LL lease.sh rw lj && phase $LL lease.sh write lw &&
 		    phase $LL lease.sh skips js && phase $LL lease.sh jclose jx;;
@@ -3241,6 +3268,16 @@ if [ "$LEASE" != 0 ]; then
 			[ "$fb" = 0 ] && [ "$fa" = 0 ] && [ -n "$hcut" ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "late: both images check clean, and H's rows carry its last verified term and cut" $? "fsck A $fa B $fb; H $(rr "$LH"), H's last level cut ${hcut:-none}";;
 		esac
 		rec "$LL" 1 1 1; check "full: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")";;
+	prune)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-pruned)" 1)" = 0 ] && [ "$(num "$(val "$LH" cp-commit-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-ack-ok)" 0)" -ge 1 ]
+		check "prune: L elected writes a file, and H's unpruned pass verifies, commits and is credited" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc) in $(val "$LL" lw-ms) ms; ${LH:-?} verified $(val "$LH" cp-verified), pruned $(val "$LH" cp-pruned), commits $(val "$LH" cp-commit-ok), credited $(val "$LH" cp-ack-ok)"
+		if [ "$(val "$LH" pn-prune)" != "1 48" ] || [ "$(num "$(val "$LH" pp-pruned)" 0)" = 0 ]; then
+			cnr="${cnr:+$cnr; }prune: no pass on H verified pruned (sync_prune and sync_prune_k $(val "$LH" pn-prune), pruned $(val "$LH" pp-pruned) of $(val "$LH" pp-verified) verified)"
+		else
+			[ "$(num "$(val "$LH" pp-commit-ok)" 1)" = 0 ] && [ "$(num "$(val "$LH" pp-ack-ok)" 1)" = 0 ] && [ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(val "$LL" lw2-err)" = "Connection timed out" ] && [ "$(num "$(val "$LL" lw2-ms)" 0)" -ge 10000 ] && [ "$(num "$(val "$LL" lw2-ms)" 99999)" -lt 20000 ]
+			check "prune: a verification whose last round was pruned neither commits nor acknowledges, and L's fsync answers ETIMEDOUT at the bound" $? "${LH:-?} verified $(val "$LH" pp-verified), pruned $(val "$LH" pp-pruned), commits $(val "$LH" pp-commit-ok), credited $(val "$LH" pp-ack-ok); ${LL:-?} lease_ack_ms $(val "$LL" lease-ack-ms), rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)' in $(val "$LL" lw2-ms) ms"
+		fi
+		;;
 	copy)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "copy: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc) and $(val "$LL" lw2-rc)"
 		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw2)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-refused)" 1)" = 0 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "copy: H's pass, its source the holder's element, verifies and writes L's two files to H's own media, committed by ROOT's sync" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, on H's media before the sync lw $(val "$LH" cp-staged-lw) lw2 $(val "$LH" cp-staged-lw2), sync rc $(val "$LH" cp-sync-rc), after lw $(val "$LH" cp-media-lw) lw2 $(val "$LH" cp-media-lw2), refusals $(val "$LH" cp-refused)"
@@ -3696,7 +3733,10 @@ if [ "$PRUNE" != 0 ]; then
 	[ "$(num "$(val B prune-more-acted)" 0)" -ge 5 ]; check "prune: the snapshot passes after it carry the more set, at least one key a file" $? "round 1 acted $(val B prune-more-acted) over $(val B prune-more-passes) pass(es) begun after the stamp"
 	case $PRUNE in
 	1)	[ "$pe" -ge 1 ] && [ "$pp" = "$pe" ] && [ "$rf" -gt 0 ] && [ "$rf" = "$rk" ] && [ "$pr" = 0 ]
-		check "prune: the more pass prunes below the candidate A sent, A feeds range records and B skips every one" $? "$pd";;
+		check "prune: the more pass prunes below the candidate A sent, A feeds range records and B skips every one" $? "$pd"
+		set -- $(val B prune-audit)
+		[ "$(val B sync-prune-k)" = 1 ] && [ "$(num "$1" 0)" -ge 1 ] && [ "$(num "$2" 1)" = 0 ] && [ "$(num "$3" 1)" = 0 ] && [ "$(num "$4" 1)" = 0 ] && [ "$(num "$5" 1)" = 0 ]
+		check "prune: with sync_prune_k 1 every pass that prunes to its verdict is audited over the link, and no audit finds a difference" $? "sync_prune_k $(val B sync-prune-k); audits clean ${1:-none}, void ${2:-none}, unread ${3:-none}; missed ${4:-none}; pruned verifications kept ${5:-none}";;
 	veto)	[ "$(num "$(val A hook-taken)" 0)" = 1 ] && [ "$pm" -ge 1 ]
 		check "prune: A's queue leg refuses the hooked snapshot's candidate, and B's pass reads the remote veto" $? "hook taken $(val A hook-taken); $pd";;
 	forged)	[ "$pp" -ge 1 ] && [ "$pr" -ge 1 ] && [ "$rf" = 0 ]
