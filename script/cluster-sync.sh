@@ -2122,29 +2122,19 @@ if [ "$H2AUDIT" != 0 ]; then
 	early)
 		[ -e /sys/module/hammer2/parameters/sync_audit_early_ms ] || {
 			echo "cluster: COULD-NOT-RUN: no sync_audit_early_ms knob in this module" >&2; exit 2; }
-		echo 20000 > /sys/module/hammer2/parameters/sync_audit_early_ms ;;
+		echo 20000 > /sys/module/hammer2/parameters/sync_audit_early_ms
+		echo 1 > /sys/module/hammer2/parameters/sync_prune_alter ;;
 	esac
 	# whether the verdict has printed, and the passes ended since
 	ascan() { kl | awk -v a="$H2AUDIT" '
 		/h2probe: audit begin/ { b = 1; next }
 		!b { next }
 		/syncsnap: prune alter (destroyed|raised)/ { d = 1; next }
-		/syncsnap: (audit (clean|void|unread)|prune missed) clindex/ { if ((a != "alter" && a != "raise") || d) v = 1; next }
+		/syncsnap: (audit (clean|void|unread)|prune missed) clindex/ { if ((a != "alter" && a != "raise" && a != "early") || d) v = 1; next }
 		/syncsnap: pruned verification clindex/ { k = $0; sub(/ since taken.*/, "", k); sub(/.* /, "", k); if (k + 0 > m) m = k + 0 }
 		v && /syncsnap: end clindex/ { e++ }
 		END { print v + 0, e + 0, m + 0 }'; }
-	i=0; lv=none; tc=none; tin=none; sp=none; ein=none; efile=none; ers=none
-	if [ "$H2AUDIT" = early ]; then
-		# The top-level entry of the largest inode number below 0x480
-		# with at most 500 entries under it, saved here to be put back
-		# once the phase ends, so the later phases count what they made.
-		# Every run's alter reads 0x400-0x47f skipped by a pruned round.
-		set -- $(for e in /mnt/h2c/*; do [ -e "$e" ] || continue; n=$(stat -c %i "$e"); [ "$n" -ge 1024 ] && [ "$n" -lt 1152 ] && [ "$(find "$e" -xdev | wc -l)" -le 500 ] && echo "$n $e"; done | sort -n | tail -1)
-		if [ $# = 2 ]; then
-			ein=$1; efile=$2
-			rm -rf /tmp/h2early.save; cp -a "$efile" /tmp/h2early.save || ein=none
-		fi
-	fi
+	i=0; lv=none; tc=none; tin=none; sp=none
 	while [ $i -lt $(( 2 * H2PRUNEK + 6 )) ]; do
 		i=$((i + 1)); e0=$(klog 'syncsnap: end clindex')
 		head -c 4001 /dev/urandom > /mnt/h2c/au$i; sync
@@ -2168,14 +2158,19 @@ if [ "$H2AUDIT" != 0 ]; then
 				# the inode holding a chain the slave's tree never got.
 				echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
 				if [ "$H2AUDIT" = early ]; then
-					# The entry saved at the phase's start, its inode in
-					# the root's range the pruned rounds skip: the slave
-					# loses a key the snapshot holds, which only the
-					# unpruned audit round reads. A create lands in a
-					# fresh range a pruned round compares, and a file
-					# deep in a directory changes the directory, which
-					# a pruned round compares too (trial 5: inode 13e9).
-					if [ "$ein" != none ] && [ -e "$efile" ]; then rm -r "$efile"; tc=$?; else tc=1; fi
+					# A modifying XOP to the slave between the snapshot
+					# and the first pruned round; the difference the
+					# audit reads is the alter's, made by the thread and
+					# not the frontend. An unlink's dirent is a key a
+					# pruned round copies back, so its pass still
+					# reaches the audit once a round acts on nothing;
+					# a create's key is one the slave keeps above the
+					# cut, which no pruned round clears (trial 4); a
+					# file deep in a directory changes the directory,
+					# which a pruned round compares (trial 5); and a
+					# deleted top-level entry's inode was still on the
+					# slave when the audit round read it (trial 7).
+					rm /mnt/h2c/au1; tc=$?
 				else
 					touch /mnt/h2c/auvoid; tc=$?
 				fi
@@ -2254,7 +2249,6 @@ if [ "$H2AUDIT" != 0 ]; then
 	echo "audit-passes $i"
 	echo "audit-tgt-listed $lv"
 	echo "audit-void-touch $tc $tin"
-	echo "audit-early-inode $ein"
 	# pruned verifications the target had outlived, its held bytes and blocks
 	echo "audit-space $sp"
 	echo "audit-allocator $(hammer2 volhdr /dev/vdc 2>/dev/null | awk '$1 == "allocator_size" { print $2; exit }')"
@@ -2309,11 +2303,6 @@ if [ "$H2AUDIT" != 0 ]; then
 			END { print n + 0 }')"
 	fi
 	echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
-	if [ "$H2AUDIT" = early ] && [ "$ein" != none ]; then
-		[ -e "$efile" ] || cp -a /tmp/h2early.save "$efile"; ers=$?
-		rm -rf /tmp/h2early.save
-	fi
-	echo "audit-early-restore $ers"
 	rm -f /mnt/h2c/au[0-9]* /mnt/h2c/auvoid /mnt/h2c/aunewer
 	sync
 fi
@@ -3412,7 +3401,7 @@ if [ "$AUDIT" != 0 ]; then
 	set -- $(val audit-destroyed); adk=${1:-none}; ade=${2:-none}; adel=${3:-none}
 	aheld=$(val audit-alter-held)
 	set -- $(val audit-void-touch); atc=${1:-none}; atin=${2:-none}
-	aev=$(val audit-early-verdict); aein=$(val audit-early-inode); aers=$(val audit-early-restore)
+	aev=$(val audit-early-verdict)
 	set -- $(val audit-newer-act); ank=${1:-none}; anv=${2:-none}; anr=${3:-none}; ana=${4:-none}
 	set -- $(val audit-raised); ark=${1:-none}; are=${2:-none}; arn=${3:-none}; arel=${4:-none}
 	alv=$(val audit-tgt-listed); amp=$(val audit-missed-param); ar=$(val audit-restored)
@@ -3480,18 +3469,18 @@ if [ "$AUDIT" != 0 ]; then
 	void|early)
 		if [ "$atc" != 0 ] || [ "$atin" != 1 ]; then
 			cnr="${cnr:+$cnr; }the write was not made inside the $AUDIT hold: status ${atc}, inside ${atin}"
-		elif [ "$AUDIT" = early ] && [ "${aers:-none}" != 0 ]; then
-			cnr="${cnr:+$cnr; }the deleted entry was not put back: inode ${aein:-unread}, restore ${aers:-unread}"
+		elif [ "$AUDIT" = early ] && { [ "$adk" = none ] || [ "$ade" != 0 ]; }; then
+			cnr="${cnr:+$cnr; }the alter destroyed nothing ahead of the early hold: inode ${adk}, error ${ade}"
 		elif [ "$AUDIT" = early ] && [ "${aev:-none}" != void ] && [ "${aev:-none}" != missed ]; then
-			# clean: a pruned round read the delete and copied it
-			# back; none: the pass ended without its audit. Neither
-			# reaches the window the arm is for.
-			cnr="${cnr:+$cnr; }the pass the delete was made in did not audit it: verdict ${aev:-unread}, inode ${aein:-unread}"
+			# clean: the audit read no difference, so the alter's
+			# inode was not in its range; none: the pass ended
+			# without its audit. Neither reaches the window.
+			cnr="${cnr:+$cnr; }the pass the unlink was made in did not audit a difference: verdict ${aev:-unread}, alter inode ${adk}"
 		else
 			[ "$avo" -ge 1 ] 2>/dev/null && [ "$am" = 0 ] && [ "${amp:-x}" = 0 ]
 			s=$?	# before the branch below, whose test would replace it
 			if [ "$AUDIT" = early ]; then
-				check "audit: a delete through the cluster PFS after the pass's snapshot and before its first pruned round voids the audit, which disables nothing" $s "$ad; inode $aein, verdict of its pass $aev"
+				check "audit: an unlink through the cluster PFS after the pass's snapshot and before its first pruned round voids the audit of a difference it did not make, which disables nothing" $s "$ad; alter inode $adk, verdict of the unlink's pass $aev"
 			else
 				check "audit: a create through the cluster PFS inside the audit's window voids the audit, which disables nothing" $s "$ad"
 			fi
