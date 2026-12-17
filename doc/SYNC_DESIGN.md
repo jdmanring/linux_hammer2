@@ -1088,7 +1088,7 @@ source before it was applied, and no lever-2 code precedes it.
    and reads that no thread is left (`cluster-sync.sh:1513-1514`), so
    each timed pass is a new thread's first pass and item 4 resets it,
    and a slave element left attached is written directly by the
-   frontend (`cluster-sync.sh:2282-2286`), so a pass finds nothing to
+   frontend (`cluster-sync.sh:2295-2299`), so a pass finds nothing to
    copy. The shape built for the local rates is the plan's candidate
    (i): a `HAMMER2_LOCKDEBUG` knob under which an XOP allocated with
    `HAMMER2_XOP_MODIFYING` skips every element whose `pfs_types[]` is
