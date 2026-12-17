@@ -407,6 +407,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	nk '/^ *data\.[0-9]/'; nk '/^ *dirent\.[0-9]/'; nk '/^ *(indirect|empty)\.[0-9]/'; nk '/^ *inode\.[0-9]/'
 	nk '/^ *} \(inode\.[0-9]*, "CL"\)/'; nk '/filename "CL"$/'; nk '/filename "[^"]*\.h2sync-(src|tgt)"$/'; nk '/xxh=/'; nk '/mod=/'
 	nk '/^MemAvailable:/'; nk '/^Slab:/'; nk '/debug_locks:/'	# /proc/meminfo and lockdep_stats
+	nk '/filename "CL\.h2sync-tgt"$/'; nk '/^ *} \(inode\.[0-9]*, "CL\.h2sync-tgt"\)/'; nk '/^ *[a-z]+\.[0-9]+ +[0-9a-f]+ /'	# show, the target's held space
 	# The clear's marker is spelled in two pieces: test-inventory.sh allows
 	# it named only at the host's read, and this line reads nothing.
 	nk 'hammer2'; nk 'kmemleak-''cleared'; nk '.'	# kmemleak's report, this run's output, a count of domains
@@ -776,16 +777,18 @@ case $FCHANGE in one|few|spread|delete|rename|bulk) ;; *)
 esac
 # H2_PRUNE_K sets sync_prune_k under H2_PRUNE=1, the pruned verifications
 # a kept target outlives before a pass is audited (N8d); unset leaves the
-# module's default. H2_AUDIT=clean, alter or void runs phase 3c, below.
+# module's default. H2_AUDIT=clean, alter, void or space runs phase 3c,
+# below.
 PRUNEK=${H2_PRUNE_K:-}
 AUDIT=${H2_AUDIT:-0}
 case $PRUNEK in '') ;; *[!0-9]*|0)
 	echo "cluster: COULD-NOT-RUN: H2_PRUNE_K is a count of one or more" >&2; exit 2 ;;
 esac
 [ -z "$PRUNEK" ] || [ "$PRUNE" = 1 ] || { echo "cluster: COULD-NOT-RUN: H2_PRUNE_K needs H2_PRUNE=1" >&2; exit 2; }
-case $AUDIT in 0|clean|alter|void) ;; *)
-	echo "cluster: COULD-NOT-RUN: H2_AUDIT is clean, alter or void" >&2; exit 2 ;;
+case $AUDIT in 0|clean|alter|void|space) ;; *)
+	echo "cluster: COULD-NOT-RUN: H2_AUDIT is clean, alter, void or space" >&2; exit 2 ;;
 esac
+[ "$AUDIT" != space ] || [ "${PRUNEK:-0}" -ge 2 ] || { echo "cluster: COULD-NOT-RUN: H2_AUDIT=space needs H2_PRUNE_K of 2 or more" >&2; exit 2; }
 if [ "$FCHANGE" != one ] && [ "$SHAPE" != frozen ]; then
 	echo "cluster: COULD-NOT-RUN: H2_FROZEN_CHANGE needs H2_PASS_SHAPE=frozen" >&2; exit 2
 fi
@@ -2038,7 +2041,12 @@ fi
 # void arms sync_audit_hold_ms and, inside the first hold, creates one
 # file through CL with the frontend let onto the slave. The target is
 # listed when the verdict's pass has ended, and under alter the slave's CL
-# is read for the destroyed inode at the phase's end.
+# is read for the destroyed inode at the phase's end. space reads the
+# kept target's held space once K - 1 pruned verifications have kept it,
+# before the audit's pass: the bytes of every block the target's subtree
+# references and CL's does not, from the slave's media after a sync,
+# beside the volume's allocator size, a twentieth of which is the
+# reserve (hammer2_vfsops.c, free_reserved).
 if [ "$H2AUDIT" != 0 ]; then
 	[ -e /sys/module/hammer2/parameters/sync_prune_alter ] || {
 		echo "cluster: COULD-NOT-RUN: no sync_prune_alter knob; H2_AUDIT needs H2_LOCKDEBUG=1" >&2; exit 2; }
@@ -2054,9 +2062,10 @@ if [ "$H2AUDIT" != 0 ]; then
 		!b { next }
 		/syncsnap: prune alter destroyed/ { d = 1; next }
 		/syncsnap: (audit (clean|void|unread)|prune missed) clindex/ { if (a != "alter" || d) v = 1; next }
+		/syncsnap: pruned verification clindex/ { k = $0; sub(/ since taken.*/, "", k); sub(/.* /, "", k); if (k + 0 > m) m = k + 0 }
 		v && /syncsnap: end clindex/ { e++ }
-		END { print v + 0, e + 0 }'; }
-	i=0; lv=none; tc=none; tin=none
+		END { print v + 0, e + 0, m + 0 }'; }
+	i=0; lv=none; tc=none; tin=none; sp=none
 	while [ $i -lt $(( 2 * H2PRUNEK + 6 )) ]; do
 		i=$((i + 1)); e0=$(klog 'syncsnap: end clindex')
 		head -c 4001 /dev/urandom > /mnt/h2c/au$i; sync
@@ -2072,6 +2081,23 @@ if [ "$H2AUDIT" != 0 ]; then
 			sleep 0.5; n=$((n + 1))
 		done
 		set -- $(ascan)
+		if [ "$H2AUDIT" = space ] && [ "$sp" = none ] && [ "${3:-0}" -ge $((H2PRUNEK - 1)) ]; then
+			sync
+			sp="${3:-0} $(hammer2 -v show /dev/vdc 2>/dev/null | awk '
+				/filename "CL"$/ && !c && !t { c = 1; next }
+				c && /^ *} \(inode\.[0-9]*, "CL"\)/ { c = 0; next }
+				/filename "CL\.h2sync-tgt"$/ && !c && !t { t = 1; next }
+				t && /^ *} \(inode\.[0-9]*, "CL\.h2sync-tgt"\)/ { t = 0; next }
+				(c || t) && /^ *[a-z]+\.[0-9]+ +[0-9a-f]+ / { if (c) inc[$2] = 1; else ing[$2] = 1 }
+				END {
+					for (o in ing) {
+						if (o in inc) continue
+						r = ((index("0123456789abcdef", substr(o, 15, 1)) - 1) * 16 + index("0123456789abcdef", substr(o, 16, 1)) - 1) % 64
+						if (r > 0) { b += 2 ^ r; n++ }
+					}
+					printf "%.0f %d\n", b, n
+				}')"
+		fi
 		[ "$lv" = none ] && [ "${2:-0}" -ge 1 ] && lv=$(hammer2 -s /mnt/h2s pfs-list 2>/dev/null | grep -c 'h2sync-tgt')
 		[ "${2:-0}" -ge 2 ] && break
 	done
@@ -2081,6 +2107,9 @@ if [ "$H2AUDIT" != 0 ]; then
 	echo "audit-passes $i"
 	echo "audit-tgt-listed $lv"
 	echo "audit-void-touch $tc $tin"
+	# pruned verifications the target had outlived, its held bytes and blocks
+	echo "audit-space $sp"
+	echo "audit-allocator $(hammer2 volhdr /dev/vdc 2>/dev/null | awk '$1 == "allocator_size" { print $2; exit }')"
 	echo "audit-missed-param $(cat /sys/module/hammer2/parameters/sync_prune_missed)"
 	kl | awk '
 		/h2probe: audit begin/ { b = 1; next }
@@ -3199,6 +3228,18 @@ if [ "$AUDIT" != 0 ]; then
 		else
 			[ "$am" -ge 1 ] 2>/dev/null && [ "${amp:-x}" = 1 ] && [ "$aoff" -ge 1 ] 2>/dev/null && [ "${alv:-x}" = 0 ] && [ "${ar:-x}" = 1 ]
 			check "audit: an inode destroyed on the slave inside a pruned range is the audit's difference, pruning is disabled after it, and the inode is back" $? "$ad; inode $adk on the slave's CL ${ar:-unread} time(s)"
+		fi ;;
+	space)
+		# A reading, not a pass or fail: the held space against a
+		# quarter of the reserve, which R3's rule for sync_prune_k's
+		# default reads at K 4, 12 and 48.
+		set -- $(val audit-space); al=$(val audit-allocator)
+		if [ "${1:-none}" = none ] || [ -z "$al" ]; then
+			cnr="${cnr:+$cnr; }space: the held space was not read (audit-space ${1:-none}, allocator ${al:-unread})"
+		else
+			echo "  raw   space K $PRUNEK: target kept by $1 pruned verification(s) holds $2 byte(s) in $3 block(s); allocator $al, a quarter of the reserve $(( al / 80 )) byte(s)"
+			[ "$ac" -ge 1 ] 2>/dev/null && [ "$am" = 0 ] && [ "$avo" = 0 ] && [ "$au" = 0 ]
+			check "space: the target outlives K - 1 pruned verifications and the audit after them finds nothing" $? "$ad; held $2 byte(s) after $1"
 		fi ;;
 	void)
 		if [ "$atc" != 0 ] || [ "$atin" != 1 ]; then
