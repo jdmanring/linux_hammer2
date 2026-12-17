@@ -1717,9 +1717,9 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	/*
 	 * The pass, and the rounds that verify it against the same snapshot.
 	 * A round that acts on nothing ends them whether or not it failed,
-	 * and so does one that kept a key as newer than the snapshot: the
-	 * frontend wrote the slave element after the snapshot was taken, and
-	 * what it wrote is the next snapshot's to settle, not this one's.
+	 * and so does one that kept a slave key the snapshot lacks: the
+	 * frontend wrote the slave after the cut, the next snapshot's to
+	 * settle.  A key kept as newer ends nothing (see the break below).
 	 * Measured 2026-10-18: the first pass after a slave's return, whose
 	 * cut is 0 so every stale tail is kept, acted 29 then 5 then 5 over
 	 * three rounds against one snapshot, and the next snapshot settled
