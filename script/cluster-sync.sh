@@ -291,6 +291,12 @@ if [ "${1:-}" = "--selftest" ]; then
 	    bad "no early audit hold in $src/hammer2_synchro.c"
 	command grep -qF 'pr_info("hammer2: %s held %u ms' "$src"/hammer2_vfsops.c && command grep -qF 'pr_info("hammer2: %s hold ended' "$src"/hammer2_vfsops.c ||
 	    bad "no debug hold's two lines in $src/hammer2_vfsops.c"
+	sample k '[  311.000000] hammer2: sync live defer held 20000 ms'
+	sample k '[  331.000000] hammer2: sync live defer hold ended'
+	sample 'f' '[  331.100000] syncthr: inum 0000000000000405 held, deferral left for the next pass'
+	sample h '[  310.000000] h2probe: live hold begin'
+	command grep -qF 'HAMMER2_DEBUG_HOLD(hammer2_sync_live_defer_hold_ms, "sync live defer");' "$src"/hammer2_synchro.c ||
+	    bad "no live deferral hold in $src/hammer2_synchro.c"
 	sample h '[  299.000000] h2probe: audit begin'
 	sample h '[  301.100000] h2probe: audit end'
 	sample h '[  302.000000] h2probe: audit newer-act write'
@@ -380,6 +386,11 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'hammer2: sync audit hold ended' 1
 	pat g 'hammer2: sync audit early held' 1
 	pat g 'hammer2: sync audit early hold ended' 1
+	pat g 'hammer2: sync live defer held' 1
+	pat g 'hammer2: sync live defer hold ended' 1
+	pat a 'hammer2: sync live defer hold ended' 1
+	pat a 'h2probe: live hold begin' 1
+	pat a 'deferral left for the next pass' 1
 	pat a 'h2probe: audit begin' 1
 	pat a 'h2probe: audit end' 1
 	pat a 'h2probe: audit newer-act write' 1
@@ -598,6 +609,9 @@ case ${H2_AUDIT:-0}:${H2_PRUNE_K:-12} in
 0:*|*:*[!0-9]*) ;;
 *) RUNSECS=$((RUNSECS + (2 * ${H2_PRUNE_K:-12} + 6) * 10)) ;;
 esac
+# Phase 3d waits up to 120 s for the hold, 60 s for the create and 120 s
+# for the stamps to meet.
+[ "${H2_LIVE_HOLD:-0}" = 0 ] || RUNSECS=$((RUNSECS + 300))
 RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 # Release the volumes and detach them, safely.
 #
@@ -827,6 +841,17 @@ esac
 [ "$AUDIT" != space ] || [ "${PRUNEK:-0}" -ge 2 ] || { echo "cluster: COULD-NOT-RUN: H2_AUDIT=space needs H2_PRUNE_K of 2 or more" >&2; exit 2; }
 if [ "$FCHANGE" != one ] && [ "$SHAPE" != frozen ]; then
 	echo "cluster: COULD-NOT-RUN: H2_FROZEN_CHANGE needs H2_PASS_SHAPE=frozen" >&2; exit 2
+fi
+# H2_LIVE_HOLD=1: the idle stamp's live pass replaces set/ and holds its
+# slave chain locked 20 s ahead of the deferral (sync_live_defer_inum,
+# sync_live_defer_hold_ms), and a create in set/ through CL is made inside
+# the hold. The create holds set/'s inode lock while its XOP waits for the
+# slave's chain; the module before the deferral stopped waiting for a held
+# inode hangs both, and the run reads the hang.
+LIVEHOLD=${H2_LIVE_HOLD:-0}
+case $LIVEHOLD in 0|1) ;; *) echo "cluster: COULD-NOT-RUN: H2_LIVE_HOLD is 0 or 1" >&2; exit 2 ;; esac
+if [ "$LIVEHOLD" = 1 ] && { [ "$TREE" != 0 ] || [ "$H2SNAP" != 1 ] || [ "${H2_CRASH:-0}" != 0 ] || [ $(( H2DEBUG & 0x8000 )) = 0 ] || { [ "$LOCKDEBUG" != 1 ] && [ -z "${H2_KO:-}" ]; }; }; then
+	echo "cluster: COULD-NOT-RUN: H2_LIVE_HOLD needs the default shape with snapshot passes, H2_DEBUG's 0x8000 and H2_LOCKDEBUG=1 (or an H2_KO built with it)" >&2; exit 2
 fi
 # The change a tree run writes: the shape's own, or the frozen shape's.
 CHG=$SHAPE; [ "$SHAPE" = frozen ] && CHG=$FCHANGE
@@ -2315,6 +2340,52 @@ if [ "$H2AUDIT" != 0 ]; then
 	sync
 fi
 
+# 3d. The live deferral's wait for a held inode (H2_LIVE_HOLD=1). The knob
+# names set/, so the idle stamp's live pass after the change below replaces
+# it and holds its slave chain before the deferral. The create is started
+# inside the hold and waits on that chain from its own XOP while it holds
+# set/'s inode lock. Once the hold ends the pass must not wait for that
+# lock: it leaves the inode for the next pass, the create completes, and a
+# later live pass stamps the slave's root equal to the master's.
+if [ "${H2LIVEHOLD:-0}" = 1 ]; then
+	[ -e /sys/module/hammer2/parameters/sync_live_defer_hold_ms ] || {
+		echo "cluster: COULD-NOT-RUN: no sync_live_defer_hold_ms knob in this module" >&2; exit 2; }
+	echo "h2probe: live hold begin" > /dev/kmsg
+	lh0=$(klog 'hammer2: sync live defer held'); le0=$(klog 'hammer2: sync live defer hold ended')
+	stat -c %i /mnt/h2c/set > /sys/module/hammer2/parameters/sync_live_defer_inum
+	echo 20000 > /sys/module/hammer2/parameters/sync_live_defer_hold_ms
+	head -c 3001 /dev/urandom > /mnt/h2c/lhchange; sync
+	n=0
+	until [ "$(klog 'hammer2: sync live defer held')" -gt "$lh0" ] || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "livehold-reached $(( $(klog 'hammer2: sync live defer held') - lh0 ))"
+	rm -f /tmp/h2lh.done
+	if [ "$(klog 'hammer2: sync live defer held')" -gt "$lh0" ]; then
+		sleep 1
+		lin=$(( $(klog 'hammer2: sync live defer hold ended') == le0 ))
+		( touch /mnt/h2c/set/lhcreate; echo "$?" > /tmp/h2lh.done ) &
+		echo "livehold-create-inside $lin"
+		n=0; until [ -s /tmp/h2lh.done ] || [ $n -ge 120 ]; do sleep 0.5; n=$((n + 1)); done
+		# status, whether the hold had ended when the create returned,
+		# and the half-seconds waited for it after the hold began
+		echo "livehold-create $(cat /tmp/h2lh.done 2>/dev/null || echo none) $(( $(klog 'hammer2: sync live defer hold ended') > le0 )) $n"
+		n=0
+		until [ "$(kl | awk '/h2probe: live hold begin/ { b = 1; next } b && /hammer2: sync live defer hold ended/ { h = 1 } h && /syncsnap: idle clindex/ && $(NF - 2) == $NF { e = 1 } END { print e + 0 }')" = 1 ] || [ $n -ge 240 ]; do
+			sleep 0.5; n=$((n + 1))
+		done
+		echo "livehold-after $(kl | awk '
+			/h2probe: live hold begin/ { b = 1; next }
+			!b { next }
+			/hammer2: sync live defer hold ended/ { h = 1 }
+			/deferral left for the next pass/ { l++ }
+			h && /syncsnap: idle clindex/ && $(NF - 2) == $NF { e = 1 }
+			END { print l + 0, e + 0 }')"
+	fi
+	echo 0 > /sys/module/hammer2/parameters/sync_live_defer_hold_ms
+	echo 0 > /sys/module/hammer2/parameters/sync_live_defer_inum
+	rm -f /mnt/h2c/set/lhcreate /mnt/h2c/lhchange
+	sync
+fi
+
 # 4. Interrupt a synchronization pass and resume it. A stop is read at the
 # top of the thread body and between the deferred directories (hammer2_admin.c
 # hammer2_thr_break, called once from hammer2_synchro.c), so a stop arriving
@@ -2710,7 +2781,7 @@ fingerprint() {	# image
 cc -static -O2 -I"$(dirname "$0")/../src/sys/fs/hammer2" -o "$W/h2ioctl" \
     "$(dirname "$0")/../test/hammer2-ioctl-exercise.c" >/dev/null 2>&1 || : > "$W/h2ioctl"
 scp -q "$KO" "$GUEST_SSH:/tmp/hammer2.ko" && scp -q "$W/guest.sh" "$W/tail.sh" "$W/h2ioctl" "$(dirname "$0")/kmsg-stream.sh" "$GUEST_SSH:/tmp/" || { echo "cluster: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
-GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK HOOKBULK=$HOOKBULK H2_NOFRONT=$NOFRONT H2PRUNE=$PRUNE H2PRUNEK=$PRUNEK H2AUDIT=$AUDIT H2ALTERHELD=$ALTERHELD FCHANGE=$FCHANGE TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
+GUEST_ENV="H2SRCDEL=$SRCDEL H2LIVEHOLD=$LIVEHOLD H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK HOOKBULK=$HOOKBULK H2_NOFRONT=$NOFRONT H2PRUNE=$PRUNE H2PRUNEK=$PRUNEK H2AUDIT=$AUDIT H2ALTERHELD=$ALTERHELD FCHANGE=$FCHANGE TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
 if [ "${H2_CRASH:-0}" = 1 ]; then
 	# 6. The crash. The guest half runs to its armed line, the guest is
 	# destroyed under it (a power cut, so the session ends with it), both
@@ -3392,6 +3463,23 @@ fi
 # sync_prune is an unsafe parameter until the periodic unpruned round
 # exists: setting it taints the kernel, and leaving it unset must not.
 [ "$(val prune-taint)" = "$PRUNE" ]; check "sync_prune taints the kernel when set, and only then" $? "H2_PRUNE $PRUNE, $(val prune-taint) taint line(s)"
+# Phase 3d (H2_LIVE_HOLD=1): the live deferral does not wait for an inode
+# the frontend holds with the slave's chain locked. Premises: the hold
+# was reached, and the create was started inside it.
+if [ "$LIVEHOLD" = 1 ]; then
+	a=$(val livehold-reached); b=$(val livehold-create-inside)
+	if ! [ "${a:-0}" -ge 1 ] 2>/dev/null; then
+		cnr="${cnr:+$cnr; }live hold: no live pass reached set/'s deferral (${a:-none} hold line(s))"
+	elif [ "${b:-0}" != 1 ]; then
+		cnr="${cnr:+$cnr; }live hold: the create was not started inside the hold (${b:-none})"
+	else
+		set -- $(val livehold-create); lrc=${1:-none}; lend=${2:-none}; lw=${3:-none}
+		[ "$lrc" = 0 ] && [ "$lend" = 1 ]; check "live hold: a create in the held directory completes once the hold ends" $? "status $lrc, hold ended at its return $lend, $lw half-second(s) after the hold began"
+		set -- $(val livehold-after); ll=${1:-none}; lc=${2:-none}
+		[ "${ll:-0}" -ge 1 ] 2>/dev/null; check "live hold: the pass leaves the held inode for the next pass and does not wait for it" $? "$ll deferral(s) left"
+		[ "$lc" = 1 ]; check "live hold: a later live pass stamps the slave's root equal to the master's" $? "converged $lc"
+	fi
+fi
 # Phase 3c, the audit (H2_AUDIT). clean: the K-th pass after the target
 # was taken audits once its pruned rounds verify, finds nothing, and
 # deletes the target. alter: the inode destroyed on the slave inside a
