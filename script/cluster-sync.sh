@@ -294,6 +294,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample h '[  299.000000] h2probe: audit begin'
 	sample h '[  301.100000] h2probe: audit end'
 	sample h '[  302.000000] h2probe: audit newer-act write'
+	sample h '[  301.900000] h2probe: sync_prune off'
+	sample h '[  307.000000] h2probe: sync_prune on'
 	sample h '[  489.031291] h2probe: bigdir write start'
 	sample h '[  757.721149] h2probe: bigdir write end'
 	sample p '[   80.400000] h2mem: 3512345 123456'
@@ -381,6 +383,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'h2probe: audit begin' 1
 	pat a 'h2probe: audit end' 1
 	pat a 'h2probe: audit newer-act write' 1
+	pat a 'h2probe: sync_prune off' 1
+	pat a 'h2probe: sync_prune on' 1
 	pat a 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' 5
 	pat g 'h2probe: bigdir write end' 1
 	pat a 'START_SCAN' 1
@@ -1121,6 +1125,16 @@ finish() {
 	echo "snap-prune $(klog 'syncsnap: prune clindex')"
 	echo "snap-prune-eligible $(klog 'syncsnap: prune clindex .* eligible ')"
 	echo "snap-prune-off $(klog 'syncsnap: prune off clindex')"
+	# Eligible passes begun while this harness held sync_prune at 0
+	# between its two markers, which print no pruning line by design.
+	echo "snap-prune-paramoff $(kl | awk '
+		/h2probe: sync_prune off/ { w = 1; next }
+		/h2probe: sync_prune on/ { w = 0; next }
+		/syncsnap: begin clindex/ { e = 0; pr = 0; next }
+		/syncsnap: prune clindex [0-9]* eligible/ { e = 1; ww = w; next }
+		/syncsnap: pruning clindex/ { pr = 1; next }
+		/syncsnap: end clindex/ { if (e && !pr && ww) n++; e = 0; next }
+		END { print n + 0 }')"
 	# The captures after hook 5's, how many carry the latch, and the first
 	# that does: the latch holds from there to the device's next mount,
 	# which this run does not reach.
@@ -2190,14 +2204,18 @@ if [ "$H2AUDIT" != 0 ]; then
 		# file written for it in the same round; that round must not end
 		# the pass, whose next round acts on nothing and verifies. A
 		# pruned pass skips the inode's range and never reaches this.
+		# The write goes in at once, the phase having ended on a pass's
+		# end: with the master idle the next pass would be the idle
+		# stamp's live pass, which has no newer keep and copies the
+		# master's inode over the raised one (trial 6, 228 s).
+		echo "h2probe: sync_prune off" > /dev/kmsg
 		echo 0 > /sys/module/hammer2/parameters/sync_prune
-		n=0; e0=$(klog 'syncsnap: end clindex')
-		until [ "$(klog 'syncsnap: end clindex')" -gt "$e0" ] || [ $n -ge 120 ]; do sleep 0.5; n=$((n + 1)); done
 		echo "h2probe: audit newer-act write" > /dev/kmsg
 		head -c 4001 /dev/urandom > /mnt/h2c/aunewer; sync
 		n=0; e0=$(klog 'syncsnap: end clindex')
 		until [ "$(klog 'syncsnap: end clindex')" -gt "$e0" ] || [ $n -ge 120 ]; do sleep 0.5; n=$((n + 1)); done
 		echo 1 > /sys/module/hammer2/parameters/sync_prune
+		echo "h2probe: sync_prune on" > /dev/kmsg
 		rk=$(kl | awk '/syncsnap: prune alter raised/ { k = $0; sub(/.* raised /, "", k); sub(/ .*/, "", k) } END { print k }')
 		# the first pass begun after the write: whether it kept the
 		# raised inode newer, its verdict, its rounds, and the acts
@@ -2388,6 +2406,7 @@ echo "write-destroys $(kl | sed -n '/h2probe: bigdir write start/,/h2probe: bigd
 # (trial4-audit-clean-984a17e8.out).
 pb0=0
 if [ "$H2PRUNE" = 1 ]; then
+	echo "h2probe: sync_prune off" > /dev/kmsg
 	echo 0 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"
 	pb0=$(kl | grep -c 'syncsnap: begin clindex')
 fi
@@ -2396,7 +2415,7 @@ echo "prebacklog-verified $(printf '%s\n' "$pv" | grep -c 'syncsnap: verified') 
 u1=$(klog 'syncthr: update inode')
 timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s
 echo "backlog-threads-down $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
-if [ "$H2PRUNE" = 1 ]; then echo 1 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"; fi
+if [ "$H2PRUNE" = 1 ]; then echo 1 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"; echo "h2probe: sync_prune on" > /dev/kmsg; fi
 mount -t hammer2 /dev/vdb@CL /mnt/h2c || { echo "backlog master-alone mount failed"; exit 1; }
 echo "h2probe: bigdir2 write start" > /dev/kmsg
 mkdir /mnt/h2c/bigdir2
@@ -3273,13 +3292,13 @@ check "the module runs with the parameters asked for" $? "sync_snapshot ${a:-non
 # threshold; without it, or without the snapshot pass, nothing is fed.
 # A pass that prints eligible and then pruning off (prune missed, or a
 # rescan of every inode) runs unpruned and is not counted.
-set -- $(val ranges-run); pl=$(val pruning-lines); el=$(val snap-prune-eligible); po=$(val snap-prune-off)
+set -- $(val ranges-run); pl=$(val pruning-lines); el=$(val snap-prune-eligible); po=$(val snap-prune-off); pa=$(val snap-prune-paramoff)
 if [ "${pv:-absent}" = absent ]; then
 	echo "  raw   lever 2's skip: a module without sync_prune, ${1:-none} ranges line(s)"
 else
 	[ "${1:-0}" -ge 1 ] 2>/dev/null && [ "${2:-x}" = 0 ]; check "no live or idle stamp pass returns a range record" $? "${2:-none} fed to live passes, ${3:-none} to snapshot passes, over ${1:-none} ranges line(s)"
 	if [ "$PRUNE" = 1 ] && [ "$H2SNAP" = 1 ]; then
-		[ "${pl:-x}" = "$(( ${el:-0} - ${po:-0} ))" ]; check "every eligible pass prunes" $? "${pl:-none} pruning line(s), ${el:-none} eligible, ${po:-none} of them with pruning off"
+		[ "${pl:-x}" = "$(( ${el:-0} - ${po:-0} - ${pa:-0} ))" ]; check "every eligible pass prunes" $? "${pl:-none} pruning line(s), ${el:-none} eligible, ${po:-none} of them with pruning off, ${pa:-none} begun while the harness held sync_prune at 0"
 		echo "  read  lever 2's skip over the run: ${3:-none} range record(s) fed to snapshot passes, module total ${4:-none}"
 	else
 		[ "${3:-x}" = 0 ] && [ "${4:-x}" = 0 ] && [ "${pl:-x}" = 0 ]; check "without sync_prune and the snapshot pass no pass returns a range record" $? "${3:-none} fed to snapshot passes, total ${4:-none}, ${pl:-none} pruning line(s)"
