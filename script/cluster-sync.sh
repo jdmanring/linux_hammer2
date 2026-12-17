@@ -266,21 +266,22 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample k '[  953.750790] UBSAN: shift-out-of-bounds in hammer2_bulkfree.c:1222:10'
 	# N8d's lines, built from their formats: no kept run has printed them.
 	sample 'f' '[  300.100000] syncsnap: pruned verification clindex 1 keeps CL.h2sync-tgt, 2 since taken'
-	sample 'f' '[  300.200000] syncsnap: audit clean clindex 1 after 11 pruned verifications'
+	sample 'f' '[  300.200000] syncsnap: audit clean clindex 1 after 11 pruned verifications, kept newer 1'
 	sample 'f' '[  300.600000] syncsnap: prune off clindex 1: disabled'
 	sample 'f' '[  300.700000] syncsnap: prune alter destroyed 0000000000001234 in 0000000000001000-0000000000001fff error 0 cached 2'
+	sample 'f' '[  300.750000] syncsnap: prune alter raised 0000000000001234 in 0000000000001000-0000000000001fff tid 000000000000a046 error 0 cached 2'
 	sample 'f' '[  300.800000] syncsnap: prune alter found no inode in 0000000000001000-0000000000001fff error 0 cached 3'
 	# pr_warn and pr_info, which the format list does not read.
-	sample k '[  300.300000] hammer2: syncsnap: audit void clindex 1 acted 0 kept 1: the frontend wrote the slave'
+	sample k '[  300.300000] hammer2: syncsnap: audit void clindex 1 acted 0 kept absent 1: the frontend wrote the slave'
 	sample k '[  300.400000] hammer2: syncsnap: audit unread clindex 1 failed 1 error 0'
-	sample k '[  300.500000] hammer2: syncsnap: prune missed clindex 1 acted 1 kept 0 after 2 pruned verifications; pruning disabled'
+	sample k '[  300.500000] hammer2: syncsnap: prune missed clindex 1 acted 1 kept absent 0 after 2 pruned verifications; pruning disabled'
 	sample k '[  300.900000] hammer2: sync audit held 20000 ms'
 	sample k '[  301.000000] hammer2: sync audit hold ended'
 	sample k '[  299.500000] hammer2: sync audit early held 20000 ms'
 	sample k '[  299.600000] hammer2: sync audit early hold ended'
-	for f in 'pr_info("hammer2: syncsnap: audit void clindex %d acted %d kept %d: the frontend wrote the slave' \
+	for f in 'pr_info("hammer2: syncsnap: audit void clindex %d acted %d kept absent %d: the frontend wrote the slave' \
 	    'pr_info("hammer2: syncsnap: audit unread clindex %d failed %d error %d' \
-	    'pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept %d after %d pruned verifications; pruning disabled' \
+	    'pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept absent %d after %d pruned verifications; pruning disabled' \
 	    'HAMMER2_DEBUG_HOLD(hammer2_sync_audit_hold_ms, "sync audit")'; do
 		command grep -qF "$f" "$src"/hammer2_synchro.c || bad "no $f in $src/hammer2_synchro.c"
 	done
@@ -367,6 +368,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'syncsnap: prune off clindex [0-9]*: disabled' 1
 	pat g 'syncsnap: prune off clindex' 1
 	pat a 'syncsnap: prune alter destroyed' 1
+	pat a 'syncsnap: prune alter raised' 1
+	pat a 'syncsnap: prune alter (destroyed|raised)' 2
 	pat a 'syncsnap: prune alter found no inode' 1
 	pat a 'syncsnap: (audit (clean|void|unread)|prune missed) clindex' 4
 	pat g 'hammer2: sync audit held' 1
@@ -787,7 +790,8 @@ case $FCHANGE in one|few|spread|delete|rename|bulk) ;; *)
 esac
 # H2_PRUNE_K sets sync_prune_k under H2_PRUNE=1, the pruned verifications
 # a kept target outlives before a pass is audited (N8d); unset leaves the
-# module's default. H2_AUDIT=clean, alter, void, early or space runs phase 3c,
+# module's default. H2_AUDIT=clean, alter, raise, void, early or space runs
+# phase 3c,
 # below.
 PRUNEK=${H2_PRUNE_K:-}
 AUDIT=${H2_AUDIT:-0}
@@ -795,8 +799,8 @@ case $PRUNEK in '') ;; *[!0-9]*|0)
 	echo "cluster: COULD-NOT-RUN: H2_PRUNE_K is a count of one or more" >&2; exit 2 ;;
 esac
 [ -z "$PRUNEK" ] || [ "$PRUNE" = 1 ] || { echo "cluster: COULD-NOT-RUN: H2_PRUNE_K needs H2_PRUNE=1" >&2; exit 2; }
-case $AUDIT in 0|clean|alter|void|early|space) ;; *)
-	echo "cluster: COULD-NOT-RUN: H2_AUDIT is clean, alter, void, early or space" >&2; exit 2 ;;
+case $AUDIT in 0|clean|alter|raise|void|early|space) ;; *)
+	echo "cluster: COULD-NOT-RUN: H2_AUDIT is clean, alter, raise, void, early or space" >&2; exit 2 ;;
 esac
 [ "$AUDIT" != space ] || [ "${PRUNEK:-0}" -ge 2 ] || { echo "cluster: COULD-NOT-RUN: H2_AUDIT=space needs H2_PRUNE_K of 2 or more" >&2; exit 2; }
 if [ "$FCHANGE" != one ] && [ "$SHAPE" != frozen ]; then
@@ -2049,6 +2053,9 @@ fi
 # most 2K + 6 passes. alter arms sync_prune_alter first, so the next
 # pruned verification destroys one slave inode its range record covers,
 # which only the audit can see, and only a verdict after that counts;
+# raise does the same with sync_prune_alter_raise, so the inode is
+# modified at a fresh tid and kept as newer, which the audit must read
+# clean;
 # void arms sync_audit_hold_ms and, inside the first hold, creates one
 # file through CL with the frontend let onto the slave; early does the same
 # inside sync_audit_early_ms's hold, which a pass due an audit takes after
@@ -2067,6 +2074,11 @@ if [ "$H2AUDIT" != 0 ]; then
 	echo "h2probe: audit begin" > /dev/kmsg
 	case $H2AUDIT in
 	alter) echo 1 > /sys/module/hammer2/parameters/sync_prune_alter ;;
+	raise)
+		[ -e /sys/module/hammer2/parameters/sync_prune_alter_raise ] || {
+			echo "cluster: COULD-NOT-RUN: no sync_prune_alter_raise knob in this module" >&2; exit 2; }
+		echo 1 > /sys/module/hammer2/parameters/sync_prune_alter_raise
+		echo 1 > /sys/module/hammer2/parameters/sync_prune_alter ;;
 	void) echo 20000 > /sys/module/hammer2/parameters/sync_audit_hold_ms ;;
 	early)
 		[ -e /sys/module/hammer2/parameters/sync_audit_early_ms ] || {
@@ -2077,8 +2089,8 @@ if [ "$H2AUDIT" != 0 ]; then
 	ascan() { kl | awk -v a="$H2AUDIT" '
 		/h2probe: audit begin/ { b = 1; next }
 		!b { next }
-		/syncsnap: prune alter destroyed/ { d = 1; next }
-		/syncsnap: (audit (clean|void|unread)|prune missed) clindex/ { if (a != "alter" || d) v = 1; next }
+		/syncsnap: prune alter (destroyed|raised)/ { d = 1; next }
+		/syncsnap: (audit (clean|void|unread)|prune missed) clindex/ { if ((a != "alter" && a != "raise") || d) v = 1; next }
 		/syncsnap: pruned verification clindex/ { k = $0; sub(/ since taken.*/, "", k); sub(/.* /, "", k); if (k + 0 > m) m = k + 0 }
 		v && /syncsnap: end clindex/ { e++ }
 		END { print v + 0, e + 0, m + 0 }'; }
@@ -2135,6 +2147,7 @@ if [ "$H2AUDIT" != 0 ]; then
 		[ "${2:-0}" -ge 2 ] && break
 	done
 	echo 0 > /sys/module/hammer2/parameters/sync_prune_alter
+	echo 0 > /sys/module/hammer2/parameters/sync_prune_alter_raise 2>/dev/null
 	echo 0 > /sys/module/hammer2/parameters/sync_audit_hold_ms
 	echo 0 > /sys/module/hammer2/parameters/sync_audit_early_ms 2>/dev/null
 	echo "h2probe: audit end" > /dev/kmsg
@@ -2151,6 +2164,8 @@ if [ "$H2AUDIT" != 0 ]; then
 		!b { next }
 		/syncsnap: pruned verification clindex/ { pv++; next }
 		/syncsnap: prune alter destroyed/ { dk = $0; sub(/.* destroyed /, "", dk); sub(/ .*/, "", dk); de = $0; sub(/.* error /, "", de); sub(/ .*/, "", de); next }
+		/syncsnap: prune alter raised/ { rk = $0; sub(/.* raised /, "", rk); sub(/ .*/, "", rk); re = $0; sub(/.* error /, "", re); sub(/ .*/, "", re); next }
+		rk != "" && rn == "" && /syncsnap: audit clean clindex/ { rn = $0; sub(/.*, kept newer /, "", rn); sub(/ .*/, "", rn) }
 		/syncsnap: prune alter found no inode/ { dn++; next }
 		/syncsnap: audit clean clindex/ { c++; if (cl == "") cl = after(); next }
 		/syncsnap: audit void clindex/ { vo++; next }
@@ -2161,6 +2176,8 @@ if [ "$H2AUDIT" != 0 ]; then
 			print "audit-counts " pv + 0, c + 0, vo + 0, u + 0, m + 0, off + 0, dn + 0
 			print "audit-after " (cl == "" ? "none" : cl), (ml == "" ? "none" : ml)
 			print "audit-destroyed " (dk == "" ? "none" : dk), (de == "" ? "none" : de)
+			# the raised inode, its error, and the newer keeps of the first clean audit after it
+			print "audit-raised " (rk == "" ? "none" : rk), (re == "" ? "none" : re), (rn == "" ? "none" : rn)
 		}
 		function after(  j) { for (j = 1; j < NF; j++) if ($j == "after") return $(j + 1); return "none" }'
 	if [ "$H2AUDIT" = alter ]; then
@@ -3251,7 +3268,9 @@ fi
 # deletes the target. alter: the inode destroyed on the slave inside a
 # pruned range is the audit's difference, which disables pruning for the
 # passes after it, and the audited pass's own unpruned rounds put the
-# inode back. void: a create through CL inside the audit's hold voids the
+# inode back. raise: the inode modified on the slave at a fresh tid is
+# kept as newer by the audit round, which reads clean and disables
+# nothing. void: a create through CL inside the audit's hold voids the
 # audit and disables nothing. early: the same create after the pass's
 # snapshot and before its first pruned round voids it too, the window
 # opening at the snapshot.
@@ -3260,6 +3279,7 @@ if [ "$AUDIT" != 0 ]; then
 	set -- $(val audit-after); acl=${1:-none}; aml=${2:-none}
 	set -- $(val audit-destroyed); adk=${1:-none}; ade=${2:-none}
 	set -- $(val audit-void-touch); atc=${1:-none}; atin=${2:-none}
+	set -- $(val audit-raised); ark=${1:-none}; are=${2:-none}; arn=${3:-none}
 	alv=$(val audit-tgt-listed); amp=$(val audit-missed-param); ar=$(val audit-restored)
 	ad="$(val audit-passes) pass(es), $apv pruned verification(s) kept, clean $ac after ${acl}, void $avo, unread $au, missed $am after ${aml}, disabled after it $aoff, sync_prune_missed ${amp:-unread}, target listed at the verdict ${alv:-unread}"
 	case $AUDIT in
@@ -3272,6 +3292,13 @@ if [ "$AUDIT" != 0 ]; then
 		else
 			[ "$am" -ge 1 ] 2>/dev/null && [ "${amp:-x}" = 1 ] && [ "$aoff" -ge 1 ] 2>/dev/null && [ "${alv:-x}" = 0 ] && [ "${ar:-x}" = 1 ]
 			check "audit: an inode destroyed on the slave inside a pruned range is the audit's difference, pruning is disabled after it, and the inode is back" $? "$ad; inode $adk on the slave's CL ${ar:-unread} time(s)"
+		fi ;;
+	raise)
+		if [ "$ark" = none ] || [ "$are" != 0 ]; then
+			cnr="${cnr:+$cnr; }the alter raised nothing: inode ${ark}, error ${are}"
+		else
+			[ "$ac" -ge 1 ] 2>/dev/null && [ "$am" = 0 ] && [ "$avo" = 0 ] && [ "${amp:-x}" = 0 ] && [ "$arn" -ge 1 ] 2>/dev/null
+			check "audit: an inode the slave holds newer than the snapshot inside a pruned range is kept, and the audit reads it clean and disables nothing" $? "$ad; inode $ark raised, the first clean audit after it kept $arn newer"
 		fi ;;
 	space)
 		# A reading, not a pass or fail: the held space against a
