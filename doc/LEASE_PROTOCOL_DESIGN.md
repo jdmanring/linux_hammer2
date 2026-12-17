@@ -1875,8 +1875,16 @@ own next term, so the asking after the wait takes the term after that.
 No asker is exempt: the key serial a renewal records is the cluster's
 pre-shared identity, one for every member (`hammer2_link_stage()` in
 `hammer2_iocom.c`). With two masters `W` is not what keeps one
-holder, since a candidate needs the holder's own grant and the holder
-refuses it; there it costs a re-election, a holder that lets its term go
+holder, since a candidate needs the holder's own grant and the gather
+keeps it from asking (the `mount` cell's `EROFS`). Section 3's compare
+orders records by `data_term`, held, cut and `pfs_fsid`, so a candidate
+reaches a holder's refusal of a served grant only when that order moves
+between its gather and its request by something other than the holder's
+own election, whose gather of the candidate decides the same compare the
+same way: a replica's verified cut. No cell drives that and none of the part (c) batch's
+klogs holds the refusal's line: it is unread, kept for such a sequence
+and for stage 4, where a candidate's majority can leave the holder out.
+With two masters `W` costs a re-election, a holder that lets its term go
 and asks again inside `W` of its last renewal or grant waiting it out
 (the `elect`, `restart` and `join` cells). The cell is `cluster-wire.sh
 H2_LEASE=wait`: the renewal shape for 30 s, then the holder's remount
@@ -1973,7 +1981,7 @@ its bound in the shutdown state with `EIO` for reads, writes and
 | holder, in its term | `async` or phase 1 asked for | `EINVAL` | decision D, as taken |
 | holder, shutdown (term lost, section 7, or the lease's bound passed, section 8) | every entry of decision C's list, reads included | `EIO` | `CLUSTER_PROTOCOL_DESIGN.md:1790-1800`; ext4 `fs/ext4/file.c:136`, XFS `fs/xfs/xfs_file.c:321` |
 | holder, shutdown | `fsync` | `EIO`, never 0, recorded in the PFS's `fsync_err` (`hammer2.h:1326`) so every descriptor reads it once | ext4 `fs/ext4/fsync.c:134`, XFS `fs/xfs/xfs_file.c:137-142` |
-| a read-write mount asking for the term (M3) | the mount, or a remount to read-write | `EROFS` when a majority answers that another member holds it; `ENOTCONN` when no majority answers within the bound; while a member's promise holds (section 8, `W`), a wait of up to `W` with no lock held and one more asking, then `EAGAIN` | below |
+| a read-write mount asking for the term (M3) | the mount, or a remount to read-write | `EROFS` when a majority answers that another member holds it; `ENOTCONN` when no majority answers within the bound; while a member's promise holds (section 8, `W`), a wait of up to `W` with no lock held and one more asking, then `EAGAIN`; a signal during that wait ends it `EINTR`, the mount refused or the remount left read-only | below |
 | replica (pass alone, R1) | `open` for write, `mmap` shared writable, every modifying call | `EROFS`, from the VFS: the mount is read-only from the start | `may_open()` and `mnt_want_write()` on a read-only mount |
 | replica | a read the page cache cannot serve | served from the holder's element; `ENOTCONN` while the link is down | the stage-2 shape, `hammer2_cluster.c:378` |
 | replica | `fsync` | 0: nothing on a read-only mount was dirtied by its frontend | `hammer2_vnops.c:1612-1613`, which returns before the descriptor's error check (`:1643-1645`); a mount read-only from the start records no writeback error, and a remount to read-only after one is C12's case, where that early return would hide it (a candidate for C12, not a lease change) |
