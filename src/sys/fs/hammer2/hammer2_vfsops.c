@@ -616,10 +616,14 @@ module_param_named(sync_slave_nofront, hammer2_sync_slave_nofront, int, 0644);
  * only an unpruned round sees.  sync_audit_hold_ms: the audit round starts this
  * long after the pruned round it follows.  sync_audit_early_ms: a pass due
  * an audit starts its first pruned round this long after its snapshot.
- * Debug build only.
+ * sync_prune_alter_raise: the alter modifies the slave inode at a fresh
+ * tid in place of destroying it, a chain newer than the snapshot's that
+ * the audit must not read as a missed prune.  Debug build only.
  */
 int hammer2_sync_prune_alter;
 module_param_named(sync_prune_alter, hammer2_sync_prune_alter, int, 0644);
+int hammer2_sync_prune_alter_raise;
+module_param_named(sync_prune_alter_raise, hammer2_sync_prune_alter_raise, int, 0644);
 int hammer2_sync_audit_hold_ms;
 module_param_named(sync_audit_hold_ms, hammer2_sync_audit_hold_ms, int, 0644);
 int hammer2_sync_audit_early_ms;

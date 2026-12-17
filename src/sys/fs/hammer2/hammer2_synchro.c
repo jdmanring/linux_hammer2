@@ -1236,7 +1236,10 @@ done:
  * own: a difference no pruned round can see.  An inode the frontend holds
  * in memory is passed over, since its cluster keeps the destroyed chain
  * for this element and hammer2_chain_inode_find() returns that chain
- * ahead of the media's, which no skipped key could leave behind.
+ * ahead of the media's, which no skipped key could leave behind.  With
+ * sync_prune_alter_raise the inode is modified at a fresh tid instead, as
+ * the slave's flush raises a chain over a master chain lagging its
+ * children: newer than the snapshot's, and no difference a copy settles.
  */
 static void
 hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
@@ -1271,7 +1274,13 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
 		    thr->dbg_range_end, &error,
 		    HAMMER2_LOOKUP_NODIRECT | HAMMER2_LOOKUP_NODATA);
 	}
-	if (chain) {
+	if (chain && READ_ONCE(hammer2_sync_prune_alter_raise)) {
+		error = hammer2_chain_modify(chain, hammer2_trans_sub(pmp), 0, 0);
+		kprintf("syncsnap: prune alter raised %016llx in %016llx-%016llx tid %016llx error %d cached %d\n",
+		    (long long)chain->bref.key, (long long)thr->dbg_range_beg,
+		    (long long)thr->dbg_range_end,
+		    (long long)chain->bref.modify_tid, error, cached);
+	} else if (chain) {
 		key_next = chain->bref.key;
 		error = hammer2_sync_destroy(thr, &parent, &chain, 0,
 		    thr->clindex);
@@ -1774,36 +1783,44 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (auditing) {
 			/*
 			 * XXX Linux: N8d.  The snapshot did not move, so every act
-			 * of this unpruned round, and every key it keeps as newer,
-			 * is a difference the pruned rounds skipped, unless the
-			 * frontend wrote the slave since the source snapshot was
-			 * taken or was writing it then.  A round that failed or
-			 * erred with neither reads nothing.
+			 * of this unpruned round, and every key it keeps that the
+			 * snapshot lacks (kept_cut), is a difference the pruned
+			 * rounds skipped, unless the frontend wrote the slave since
+			 * the source snapshot was taken or was writing it then.  A
+			 * key kept as newer is not one: the slave's own flush
+			 * raises a chain over a master chain lagging its children,
+			 * which no write made and no copy settles, and an unpruned
+			 * round keeps it as a pruned one passes over it.  A round
+			 * that failed or erred with neither reads nothing.
 			 */
 			auditing = 0;
 			fs1 = READ_ONCE(pmp->slave_front_start);
-			diff = list->acted + list->kept;
+			diff = list->acted + list->kept_cut;
 			if (diff && fs0 == fd0 && fs1 == fs0) {
 				WRITE_ONCE(hammer2_sync_prune_missed, 1);
-				pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept %d after %d pruned verifications; pruning disabled\n",
-				    idx, list->acted, list->kept, thr->pruned_since);
+				pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept absent %d after %d pruned verifications; pruning disabled\n",
+				    idx, list->acted, list->kept_cut, thr->pruned_since);
 			} else if (diff) {
-				pr_info("hammer2: syncsnap: audit void clindex %d acted %d kept %d: the frontend wrote the slave\n",
-				    idx, list->acted, list->kept);
+				pr_info("hammer2: syncsnap: audit void clindex %d acted %d kept absent %d: the frontend wrote the slave\n",
+				    idx, list->acted, list->kept_cut);
 			} else if (error || list->failed) {
 				pr_info("hammer2: syncsnap: audit unread clindex %d failed %d error %d\n",
 				    idx, list->failed, error);
 			} else if (hammer2_debug & 0x8000) {
-				kprintf("syncsnap: audit clean clindex %d after %d pruned verifications\n",
-				    idx, thr->pruned_since);
+				kprintf("syncsnap: audit clean clindex %d after %d pruned verifications, kept newer %d\n",
+				    idx, thr->pruned_since, list->kept);
 			}
 		}
 		if (audit && list->prune_tid && error == 0 &&
-		    list->acted == 0 && list->kept == 0 && list->failed == 0) {
+		    list->acted == 0 && list->kept_cut == 0 && list->failed == 0) {
 			/*
 			 * XXX Linux: N8d, the audit round: whole, neither pruned
 			 * nor narrowed, and beside the rounds the pruned
-			 * verification took.
+			 * verification took.  It follows a pruned round that
+			 * would verify, a key kept as newer included: a chain
+			 * the slave's flush raised stays newer from pass to pass,
+			 * and requiring none would leave such a slave unaudited
+			 * and its target kept for good.
 			 */
 			list->prune_tid = 0;
 			list->narrow = 0;
