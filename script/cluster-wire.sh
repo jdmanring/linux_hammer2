@@ -1967,6 +1967,9 @@ pass)
 	sync -f $R; echo "$t-sync-rc $?"
 	hammer2 -v show /dev/vdb > /tmp/h2show 2>/dev/null
 	for f in "$@"; do echo "$t-media-$f $(grep -c "filename \"lease-$f\"" /tmp/h2show)"; done
+	# the pass's target snapshot on this device after the sync: a credited
+	# verification deletes it (7b), an uncredited one keeps it
+	echo "$t-tgt $(grep -c 'filename "CL.h2sync-tgt"' /tmp/h2show)"
 	;;
 idle)
 	# with the link up after a verified pass: three idle polls awaited
@@ -3334,8 +3337,8 @@ if [ "$LEASE" != 0 ]; then
 		else
 			# 7b, choice (b): on a lease replica a pruned verification
 			# records, commits and acknowledges, and its target goes
-			[ "$(num "$(val "$LH" pp-credited)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-keeps)" 1)" = 0 ] && [ "$(num "$(val "$LH" pp-commit-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-ack-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-staged-lw2)" 0)" -ge 1 ] && [ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" lw2-rc)" = 0 ] && [ "$(num "$(val "$LL" lw2-ms)" 99999)" -lt 10000 ]
-			check "prune: a pruned verification on the lease replica is credited, commits L's file to H's device and acknowledges it, keeping no target, and L's fsync returns 0 inside the bound (7b)" $? "${LH:-?} verified $(val "$LH" pp-verified), pruned $(val "$LH" pp-pruned), credited $(val "$LH" pp-credited), kept the target $(val "$LH" pp-keeps), commits $(val "$LH" pp-commit-ok), acknowledged $(val "$LH" pp-ack-ok), lw2 on H's device $(val "$LH" pp-staged-lw2); ${LL:-?} lease_ack_ms $(val "$LL" lease-ack-ms), rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)' in $(val "$LL" lw2-ms) ms"
+			[ "$(num "$(val "$LH" pp-credited)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-keeps)" 1)" = 0 ] && [ "$(num "$(val "$LH" pp-tgt)" 1)" = 0 ] && [ "$(num "$(val "$LH" pp-commit-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-ack-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-staged-lw2)" 0)" -ge 1 ] && [ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" lw2-rc)" = 0 ] && [ "$(num "$(val "$LL" lw2-ms)" 99999)" -lt 10000 ]
+			check "prune: a pruned verification on the lease replica is credited, commits L's file to H's device and acknowledges it, keeping no target, and L's fsync returns 0 inside the bound (7b)" $? "${LH:-?} verified $(val "$LH" pp-verified), pruned $(val "$LH" pp-pruned), credited $(val "$LH" pp-credited), kept the target $(val "$LH" pp-keeps), target on H's device $(val "$LH" pp-tgt), commits $(val "$LH" pp-commit-ok), acknowledged $(val "$LH" pp-ack-ok), lw2 on H's device $(val "$LH" pp-staged-lw2); ${LL:-?} lease_ack_ms $(val "$LL" lease-ack-ms), rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)' in $(val "$LL" lw2-ms) ms"
 			# the level the credited pass recorded is H's on its rows
 			hk=$FIXDIR/wire-run-$stamp-$(printf %s "$LH" | tr AB ab).klog
 			pcut=$(awk '/syncsnap: pruned verification clindex [0-9]* credited, / { print c; exit } /syncsnap: level clindex [0-9]* cut [0-9a-f]* error 0$/ { c = $0; sub(/.* cut /, "", c); sub(/ .*/, "", c) }' "$hk" 2>/dev/null)
