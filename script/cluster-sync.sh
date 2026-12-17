@@ -2122,9 +2122,13 @@ if [ "$H2AUDIT" != 0 ]; then
 	early)
 		[ -e /sys/module/hammer2/parameters/sync_audit_early_ms ] || {
 			echo "cluster: COULD-NOT-RUN: no sync_audit_early_ms knob in this module" >&2; exit 2; }
-		echo 20000 > /sys/module/hammer2/parameters/sync_audit_early_ms
 		echo 1 > /sys/module/hammer2/parameters/sync_prune_alter ;;
 	esac
+	# The early hold is armed once the alter has destroyed, so that it is
+	# taken by the audit that reads the destroy. Armed with the phase, it
+	# was taken by an audit due before any pruned verification that fed a
+	# range record, which is the alter's only site (probe 1 at f12ac81f).
+	ad0=$(klog 'syncsnap: prune alter destroyed'); ea=0
 	# whether the verdict has printed, and the passes ended since
 	ascan() { kl | awk -v a="$H2AUDIT" '
 		/h2probe: audit begin/ { b = 1; next }
@@ -2140,6 +2144,10 @@ if [ "$H2AUDIT" != 0 ]; then
 		head -c 4001 /dev/urandom > /mnt/h2c/au$i; sync
 		n=0
 		until [ "$(klog 'syncsnap: end clindex')" -gt "$e0" ] || [ $n -ge 240 ]; do
+			if [ "$H2AUDIT" = early ] && [ "$ea" = 0 ] &&
+			    [ "$(klog 'syncsnap: prune alter destroyed')" -gt "$ad0" ]; then
+				echo 20000 > /sys/module/hammer2/parameters/sync_audit_early_ms; ea=1
+			fi
 			# the hold the create is made inside has begun
 			held=0
 			if [ "$tc" = none ]; then
