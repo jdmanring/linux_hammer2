@@ -293,6 +293,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	    bad "no debug hold's two lines in $src/hammer2_vfsops.c"
 	sample h '[  299.000000] h2probe: audit begin'
 	sample h '[  301.100000] h2probe: audit end'
+	sample h '[  302.000000] h2probe: audit newer-act write'
 	sample h '[  489.031291] h2probe: bigdir write start'
 	sample h '[  757.721149] h2probe: bigdir write end'
 	sample p '[   80.400000] h2mem: 3512345 123456'
@@ -379,6 +380,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'hammer2: sync audit early hold ended' 1
 	pat a 'h2probe: audit begin' 1
 	pat a 'h2probe: audit end' 1
+	pat a 'h2probe: audit newer-act write' 1
+	pat a 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' 5
 	pat g 'h2probe: bigdir write end' 1
 	pat a 'START_SCAN' 1
 	pat a 'root stamp without a rescan' 1
@@ -2173,6 +2176,40 @@ if [ "$H2AUDIT" != 0 ]; then
 	echo 0 > /sys/module/hammer2/parameters/sync_audit_hold_ms
 	echo 0 > /sys/module/hammer2/parameters/sync_audit_early_ms 2>/dev/null
 	echo "h2probe: audit end" > /dev/kmsg
+	if [ "$H2AUDIT" = raise ]; then
+		# The rounds after a newer keep (70030391): with pruning off a
+		# pass compares the raised inode, keeps it newer, and copies a
+		# file written for it in the same round; that round must not end
+		# the pass, whose next round acts on nothing and verifies. A
+		# pruned pass skips the inode's range and never reaches this.
+		echo 0 > /sys/module/hammer2/parameters/sync_prune
+		n=0; e0=$(klog 'syncsnap: end clindex')
+		until [ "$(klog 'syncsnap: end clindex')" -gt "$e0" ] || [ $n -ge 120 ]; do sleep 0.5; n=$((n + 1)); done
+		echo "h2probe: audit newer-act write" > /dev/kmsg
+		head -c 4001 /dev/urandom > /mnt/h2c/aunewer; sync
+		n=0; e0=$(klog 'syncsnap: end clindex')
+		until [ "$(klog 'syncsnap: end clindex')" -gt "$e0" ] || [ $n -ge 120 ]; do sleep 0.5; n=$((n + 1)); done
+		echo 1 > /sys/module/hammer2/parameters/sync_prune
+		rk=$(kl | awk '/syncsnap: prune alter raised/ { k = $0; sub(/.* raised /, "", k); sub(/ .*/, "", k) } END { print k }')
+		# the first pass begun after the write: whether it kept the
+		# raised inode newer, its verdict, its rounds, and the acts
+		# its verdict line reports where it prints them
+		echo "audit-newer-act $(kl | awk -v k="${rk:-none}" '
+			/h2probe: audit newer-act write/ { w = 1; next }
+			!w { next }
+			/syncsnap: begin clindex/ { if (p) exit; p = 1; next }
+			!p { next }
+			index($0, "syncsnap: kept newer " k "/") { kn = 1 }
+			/syncsnap: (verified|newer|unverified|interrupted|detached) clindex/ {
+				for (j = 1; j < NF; j++) {
+					if ($j == "syncsnap:") v = $(j + 1)
+					if ($j == "rounds") r = $(j + 1)
+					if ($j == "acted") a = $(j + 1)
+				}
+			}
+			/syncsnap: end clindex/ { exit }
+			END { print kn + 0, (v == "" ? "none" : v), (r == "" ? "none" : r), (a == "" ? "none" : a) }')"
+	fi
 	echo "audit-passes $i"
 	echo "audit-tgt-listed $lv"
 	echo "audit-void-touch $tc $tin"
@@ -3328,6 +3365,7 @@ if [ "$AUDIT" != 0 ]; then
 	set -- $(val audit-destroyed); adk=${1:-none}; ade=${2:-none}; adel=${3:-none}
 	set -- $(val audit-void-touch); atc=${1:-none}; atin=${2:-none}
 	aev=$(val audit-early-verdict); aein=$(val audit-early-inode)
+	set -- $(val audit-newer-act); ank=${1:-none}; anv=${2:-none}; anr=${3:-none}; ana=${4:-none}
 	set -- $(val audit-raised); ark=${1:-none}; are=${2:-none}; arn=${3:-none}; arel=${4:-none}
 	alv=$(val audit-tgt-listed); amp=$(val audit-missed-param); ar=$(val audit-restored)
 	ad="$(val audit-passes) pass(es), $apv pruned verification(s) kept, clean $ac after ${acl}, void $avo, unread $au, missed $am after ${aml}, disabled after it $aoff, sync_prune_missed ${amp:-unread}, target listed at the verdict ${alv:-unread}"
@@ -3362,6 +3400,20 @@ if [ "$AUDIT" != 0 ]; then
 		else
 			[ "$ac" -ge 1 ] 2>/dev/null && [ "$am" = 0 ] && [ "$avo" = 0 ] && [ "${amp:-x}" = 0 ] && [ "$arn" -ge 1 ] 2>/dev/null
 			check "audit: an inode the slave holds newer than the snapshot inside a pruned range is kept, and the audit reads it clean and disables nothing" $? "$ad; inode $ark raised, the first clean audit after it kept $arn newer, $arel eligible pass(es) after it"
+		fi
+		# The unpruned pass after the phase: its round 1 kept the raised
+		# inode newer and acted, which a verdict of verified in 2 rounds
+		# or more, or newer with acts, shows; verified in 1 round means
+		# round 1 acted on nothing, and the round loop was not exercised.
+		an="unpruned pass after the phase: kept the raised inode newer ${ank}, verdict ${anv}, rounds ${anr}, acted ${ana}"
+		if [ "$ank" != 1 ]; then
+			cnr="${cnr:+$cnr; }the $an"
+		elif [ "$anv" = verified ] && [ "$anr" -ge 2 ] 2>/dev/null; then
+			check "audit: a round that keeps a key newer and acts does not end the pass, which verifies in a later round" 0 "$an"
+		elif [ "$anv" = newer ] && [ "$ana" -ge 1 ] 2>/dev/null; then
+			check "audit: a round that keeps a key newer and acts does not end the pass, which verifies in a later round" 1 "$an"
+		else
+			cnr="${cnr:+$cnr; }the $an"
 		fi ;;
 	space)
 		# A reading, not a pass or fail: the held space against a
