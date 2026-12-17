@@ -1248,11 +1248,16 @@ struct hammer2_thread {
 	int			tgt_valid;
 	int			tgt_left;
 	/*
-	 * XXX Linux: lever 2's kept target (doc/SYNC_DESIGN.md, "Backstops
-	 * and S5").  Verifications since the target was taken whose last
-	 * round was pruned; they keep it, and the sync_prune_k-th is audited.
+	 * XXX Linux: lever 2's audit (doc/SYNC_DESIGN.md, "Backstops and
+	 * S5").  Verifications since the last whose last round was unpruned
+	 * that were pruned; off a lease replica they keep the target, and the
+	 * sync_prune_k-th is audited.  whole_term is one more than the lease
+	 * term in this element's rows at its last unpruned verification, 0
+	 * for none this thread: a lease replica prunes only in that term
+	 * (doc/LEASE_PROTOCOL_DESIGN.md, section 7).
 	 */
 	int			pruned_since;
+	uint64_t		whole_term;
 	/*
 	 * XXX Linux: 1b of doc/SYNC_DESIGN.md.  The PFS-root keys a snapshot
 	 * round replaced, inserted, destroyed or deferred, recorded in the set
@@ -1454,6 +1459,7 @@ extern int hammer2_sync_audit_hold_ms;	/* Linux */
 extern int hammer2_sync_audit_early_ms;	/* Linux */
 extern int hammer2_sync_live_defer_hold_ms;	/* Linux */
 extern unsigned long long hammer2_sync_live_defer_inum;	/* Linux */
+extern int hammer2_sync_verdict_hold_ms;	/* Linux */
 extern int hammer2_sync_lease_live;	/* Linux */
 int hammer2_veto_hook_take(int, int, int);	/* Linux */
 void hammer2_veto_hook_writer(int);	/* Linux */
@@ -1869,7 +1875,7 @@ void hammer2_remote_dev_drop(hammer2_dev_t *);
 int hammer2_lease_read_locked(hammer2_dev_t *, const struct uuid *,
 	    hammer2_volconf_t *);
 int hammer2_lease_record_level(hammer2_dev_t *, const struct uuid *,
-	    uint64_t);
+	    uint64_t, const uint32_t *);
 int hammer2_lease_grant(hammer2_pfs_t *, uint32_t);
 void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
 #define HAMMER2_LEASE_ELECT_MOUNT	0x0001	/* Linux: a read-write mount asks */

@@ -645,6 +645,14 @@ module_param_named(sync_live_defer_hold_ms, hammer2_sync_live_defer_hold_ms, int
 unsigned long long hammer2_sync_live_defer_inum;
 module_param_named(sync_live_defer_inum, hammer2_sync_live_defer_inum, ullong, 0644);
 /*
+ * Linux: step 7b.  sync_verdict_hold_ms: a lease replica's pruned
+ * pass that verified waits this long before its verdict records anything,
+ * a window for a peer's frame to move the term the prune was decided
+ * under.  Debug build only.
+ */
+int hammer2_sync_verdict_hold_ms;
+module_param_named(sync_verdict_hold_ms, hammer2_sync_verdict_hold_ms, int, 0644);
+/*
  * Linux: nonzero runs the live pass on a lease replica again, which
  * hammer2_sync_pass_live() refuses (doc/LEASE_PROTOCOL_DESIGN.md,
  * section 11, I2); the control's placement in the built code.  Debug
