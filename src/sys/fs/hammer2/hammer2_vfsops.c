@@ -634,6 +634,17 @@ module_param_named(sync_audit_hold_ms, hammer2_sync_audit_hold_ms, int, 0644);
 int hammer2_sync_audit_early_ms;
 module_param_named(sync_audit_early_ms, hammer2_sync_audit_early_ms, int, 0644);
 /*
+ * Linux: the live deferral's wait for a held inode.  A live pass that
+ * meets the inode numbered sync_live_defer_inum, its tids equal, replaces
+ * it all the same and holds its slave chain locked for
+ * sync_live_defer_hold_ms before the deferral, which a frontend operation
+ * on that inode can then meet.  Spent once.  Debug build only.
+ */
+int hammer2_sync_live_defer_hold_ms;
+module_param_named(sync_live_defer_hold_ms, hammer2_sync_live_defer_hold_ms, int, 0644);
+unsigned long long hammer2_sync_live_defer_inum;
+module_param_named(sync_live_defer_inum, hammer2_sync_live_defer_inum, ullong, 0644);
+/*
  * Linux: nonzero runs the live pass on a lease replica again, which
  * hammer2_sync_pass_live() refuses (doc/LEASE_PROTOCOL_DESIGN.md,
  * section 11, I2); the control's placement in the built code.  Debug

@@ -2506,6 +2506,34 @@ static int h2dbg_act_destroy;	/* XXX Linux */
 static int h2dbg_rescan;	/* XXX Linux: scans the rescan set asked for */
 static int h2dbg_newer_kept;	/* XXX Linux: n < 0 with the chain newer, kept */
 
+#if defined(HAMMER2_LOCKDEBUG)
+/*
+ * Linux: sync_live_defer_inum and sync_live_defer_hold_ms, see
+ * hammer2_vfsops.c.  The live arm replaces the named inode although its
+ * tids are equal, and holds its slave chain locked ahead of the deferral,
+ * once.
+ */
+static int
+hammer2_sync_live_defer_forced(int snap, hammer2_chain_t *focus)
+{
+	return (!snap && focus->bref.type == HAMMER2_BREF_TYPE_INODE &&
+	    READ_ONCE(hammer2_sync_live_defer_hold_ms) != 0 &&
+	    focus->bref.key == READ_ONCE(hammer2_sync_live_defer_inum));
+}
+
+static void
+hammer2_sync_live_defer_hold(hammer2_chain_t *focus)
+{
+	if (!hammer2_sync_live_defer_forced(0, focus))
+		return;
+	HAMMER2_DEBUG_HOLD(hammer2_sync_live_defer_hold_ms, "sync live defer");
+	WRITE_ONCE(hammer2_sync_live_defer_hold_ms, 0);
+}
+#else
+#define hammer2_sync_live_defer_forced(snap, focus)	0	/* Linux */
+#define hammer2_sync_live_defer_hold(focus)	((void)0)	/* Linux */
+#endif
+
 /*
  * XXX Linux: ip is the inode scanned, this PFS's on the live path and the
  * snapshot PFS's on a snapshot pass, and the source is read through its
@@ -3177,8 +3205,10 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			advance_local = 1;
 			advance_xop = 1;
 			nerror = HAMMER2_ERROR_EINPROGRESS;
-		} else if (n == 0 && chain->bref.modify_tid !=
-				     focus->bref.modify_tid) {
+		} else if (n == 0 && (chain->bref.modify_tid !=
+				     focus->bref.modify_tid ||
+				     hammer2_sync_live_defer_forced(snap,
+				     focus))) {	/* XXX Linux */
 			atomic_add_int(&h2dbg_act_replace, 1);	/* XXX Linux */
 			++list->acted;	/* XXX Linux */
 			/*
@@ -3360,6 +3390,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			} else {
 				KKASSERT(xop->head.cluster.array[idx].chain ==
 				    NULL);
+				hammer2_sync_live_defer_hold(focus);	/* Linux */
 				xop->head.cluster.array[idx].flags =
 								HAMMER2_CITEM_INVALID;
 				xop->head.cluster.array[idx].chain = chain;
