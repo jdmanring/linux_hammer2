@@ -803,6 +803,13 @@ H2SNAP=${H2_SYNC_SNAPSHOT:-1}
 # amendment's items 7 and 8): an eligible snapshot pass skips each subtree
 # of the snapshot no flush has touched since the last verified pass, and
 # every pass prints the range records returned while it ran.
+# H2_PRUNE=cycle, in the frozen tree run only, sets sync_prune once and
+# then gives each change one of three arms before the thread is thawed,
+# both parameters being read at each pass's start: change 1, 4, ... runs
+# unpruned with the narrowed root walk (sync_prune 0, sync_walks 1), 2, 5,
+# ... pruned (1, 1), 3, 6, ... carried (0, 0), so a pruned pass follows an
+# unpruned pass that verified, and the three are timed in one boot over
+# one tree (step 7b's rates).
 # H2_FROZEN_CHANGE is the frozen shape's change, named as H2_PASS_SHAPE
 # names the others': one (the default), few, spread, delete, rename or
 # bulk.
@@ -811,9 +818,14 @@ SHAPE=${H2_PASS_SHAPE:-one}
 NOFRONT=${H2_NOFRONT:-1}
 PRUNE=${H2_PRUNE:-0}
 FCHANGE=${H2_FROZEN_CHANGE:-one}
-case $PRUNE in 0|1) ;; *)
-	echo "cluster: COULD-NOT-RUN: H2_PRUNE is 0 or 1" >&2; exit 2 ;;
+case $PRUNE in 0|1|cycle) ;; *)
+	echo "cluster: COULD-NOT-RUN: H2_PRUNE is 0, 1 or cycle" >&2; exit 2 ;;
 esac
+if [ "$PRUNE" = cycle ] && { [ "$SHAPE" != frozen ] || [ "$TREE" = 0 ] || [ "$WALKS" != 1 ] || [ -n "${H2_PRUNE_K:-}" ] || [ "${H2_AUDIT:-0}" != 0 ]; }; then
+	echo "cluster: COULD-NOT-RUN: H2_PRUNE=cycle needs H2_PASS_TREE, H2_PASS_SHAPE=frozen, sync_walks 1 and no H2_PRUNE_K or H2_AUDIT" >&2; exit 2
+fi
+# What sync_prune reads once set: cycle writes 1 before its first change.
+PV=$PRUNE; [ "$PRUNE" = cycle ] && PV=1
 case $FCHANGE in one|few|spread|delete|rename|bulk) ;; *)
 	echo "cluster: COULD-NOT-RUN: H2_FROZEN_CHANGE is one, few, spread, delete, rename or bulk" >&2; exit 2 ;;
 esac
@@ -1357,15 +1369,16 @@ sh /tmp/kmsg-stream.sh --started $K
 trap 'kill $KPID 2>/dev/null' EXIT
 echo "mounts-before $(( $(mount 2>/dev/null | grep -c ' type hammer2') ))"
 w0=$H2WALKS; [ "$w0" = alt ] && w0=1
-# sync_prune is written only under H2_PRUNE=1, after the load and before
-# any mount: it is an unsafe parameter, and any set taints, a 0 included,
+# sync_prune is written only under H2_PRUNE=1 or cycle, after the load and
+# before any mount (cycle writes it again per change, after this line's
+# count): it is an unsafe parameter, and any set taints, a 0 included,
 # by its sysfs file as by a load argument (kernel/params.c,
 # param_attr_store and param_check_unsafe).  The load line keeps the form
 # test-inventory.sh reads beside the kmemleak clear.  A module without the
 # parameter has no file to write, and the sync-prune check then fails.
 { echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# an earlier run's leaks are its own
 insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 || { echo "insmod failed"; exit 1; }
-if [ "$H2PRUNE" = 1 ]; then echo 1 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"; fi
+case $H2PRUNE in 1|cycle) echo 1 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed" ;; esac
 if [ "$H2PRUNE" = 1 ] && [ -n "$H2PRUNEK" ]; then echo "$H2PRUNEK" > /sys/module/hammer2/parameters/sync_prune_k || echo "sync-prune-k write failed"; fi
 echo "sync-snapshot $(cat /sys/module/hammer2/parameters/sync_snapshot)"
 echo "sync-walks $(cat /sys/module/hammer2/parameters/sync_walks 2>/dev/null || echo absent)"
@@ -1593,6 +1606,14 @@ if [ "$TREE" != 0 ]; then
 		# is read at the first pass of the thread it starts.
 		if [ "$H2WALKS" = alt ]; then
 			echo $((c % 2)) > /sys/module/hammer2/parameters/sync_walks
+		fi
+		if [ "$H2PRUNE" = cycle ]; then
+			case $((c % 3)) in
+			1) echo 0 > /sys/module/hammer2/parameters/sync_prune; echo 1 > /sys/module/hammer2/parameters/sync_walks ;;
+			2) echo 1 > /sys/module/hammer2/parameters/sync_prune; echo 1 > /sys/module/hammer2/parameters/sync_walks ;;
+			0) echo 0 > /sys/module/hammer2/parameters/sync_prune; echo 0 > /sys/module/hammer2/parameters/sync_walks ;;
+			esac
+			echo "change-$c-prune-set $(cat /sys/module/hammer2/parameters/sync_prune)"
 		fi
 		echo "change-$c-walks-set $(cat /sys/module/hammer2/parameters/sync_walks)"
 		knob=
@@ -3025,7 +3046,14 @@ while [ $c -le "$PASS_CHANGES" ]; do
 		np=$(val change-$c-pruning); set -- $(val change-$c-ranges)
 		rf=${1:-}; rs=${2:-}; ls=$(val change-$c-pass | awk '{ print $7 }')
 		echo "  raw   change $c: ${np:-none} pruning line(s), ${rf:-none} range record(s) fed, ${rs:-none} skipped, largest scan ${ls:-none} iterations"
-		if [ "$PRUNE" = 1 ]; then
+		# Under cycle the arm is the change's own, as the guest set it.
+		pa=$PRUNE
+		if [ "$PRUNE" = cycle ]; then
+			pa=$(val change-$c-prune-set); w=$(val change-$c-walks-set)
+			case $((c % 3)):${pa:-x}:${w:-x} in 1:0:1|2:1:1|0:0:0) true ;; *) false ;; esac
+			check "change $c: the cycle's arm is set before the thaw" $? "sync_prune ${pa:-none}, sync_walks ${w:-none} for change $c"
+		fi
+		if [ "$pa" = 1 ]; then
 			[ "${np:-x}" = 1 ]; check "change $c: the eligible pass prunes" $? "${np:-none} pruning line(s), prune ${p:-none}"
 			case $FCHANGE in one|few|delete|rename)
 				[ "${rf:-0}" -ge 1 ] 2>/dev/null && [ "${rs:-0}" -ge 1 ] 2>/dev/null
@@ -3366,7 +3394,7 @@ fi
 # whose first pass compares every inode and is read on its own below.
 a=$(val sync-snapshot); b=$(val sync-walks); w0=$WALKS; [ "$w0" = alt ] && w0=1
 pv=$(val sync-prune); pk=$(val sync-prune-k)
-[ "${a:-x}" = "$H2SNAP" ] && [ "${b:-x}" = "$w0" ] && { [ "${pv:-x}" = "$PRUNE" ] || { [ "$PRUNE" = 0 ] && [ "${pv:-x}" = absent ]; }; } && { [ -z "$PRUNEK" ] || [ "${pk:-x}" = "$PRUNEK" ]; }
+[ "${a:-x}" = "$H2SNAP" ] && [ "${b:-x}" = "$w0" ] && { [ "${pv:-x}" = "$PV" ] || { [ "$PV" = 0 ] && [ "${pv:-x}" = absent ]; }; } && { [ -z "$PRUNEK" ] || [ "${pk:-x}" = "$PRUNEK" ]; }
 check "the module runs with the parameters asked for" $? "sync_snapshot ${a:-none} of $H2SNAP, sync_walks ${b:-none} of $w0, sync_prune ${pv:-none} of $PRUNE, sync_prune_k ${pk:-none} of ${PRUNEK:-the default}"
 # Lever 2's scope (the amendment's item 8): every pass prints the range
 # records returned while it ran, and only a snapshot pass under sync_prune
@@ -3380,7 +3408,11 @@ if [ "${pv:-absent}" = absent ]; then
 	echo "  raw   lever 2's skip: a module without sync_prune, ${1:-none} ranges line(s)"
 else
 	[ "${1:-0}" -ge 1 ] 2>/dev/null && [ "${2:-x}" = 0 ]; check "no live or idle stamp pass returns a range record" $? "${2:-none} fed to live passes, ${3:-none} to snapshot passes, over ${1:-none} ranges line(s)"
-	if [ "$PRUNE" = 1 ] && [ "$H2SNAP" = 1 ]; then
+	if [ "$PRUNE" = cycle ]; then
+		# Two arms in three run with sync_prune at 0, so the run's eligible
+		# count is not the pruned count; each timed pass is judged above.
+		echo "  read  lever 2's skip under cycle: ${pl:-none} pruning line(s), ${el:-none} eligible, ${3:-none} range record(s) fed to snapshot passes"
+	elif [ "$PRUNE" = 1 ] && [ "$H2SNAP" = 1 ]; then
 		[ "${pl:-x}" = "$(( ${el:-0} - ${po:-0} - ${pa:-0} ))" ]; check "every eligible pass prunes" $? "${pl:-none} pruning line(s), ${el:-none} eligible, ${po:-none} of them with pruning off, ${pa:-none} begun while the harness held sync_prune at 0"
 		echo "  read  lever 2's skip over the run: ${3:-none} range record(s) fed to snapshot passes, module total ${4:-none}"
 	else
@@ -3462,7 +3494,7 @@ if [ "$VETO_HOOK" != 0 ]; then
 fi
 # sync_prune is an unsafe parameter until the periodic unpruned round
 # exists: setting it taints the kernel, and leaving it unset must not.
-[ "$(val prune-taint)" = "$PRUNE" ]; check "sync_prune taints the kernel when set, and only then" $? "H2_PRUNE $PRUNE, $(val prune-taint) taint line(s)"
+[ "$(val prune-taint)" = "$PV" ]; check "sync_prune taints the kernel when set, and only then" $? "H2_PRUNE $PRUNE, $(val prune-taint) taint line(s)"
 # Phase 3d (H2_LIVE_HOLD=1): the live deferral does not wait for an inode
 # the frontend holds with the slave's chain locked. Premises: the hold
 # was reached, and the create was started inside it.
