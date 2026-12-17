@@ -396,7 +396,9 @@
 #
 # H2_WIRE_PRUNE=1 runs lever 2 over the wire under H2_WIRE_PASS=1: A's fill
 # gains the 5000-file bulk, so its inode index holds indirect blocks a later
-# pass leaves unchanged, and B's sync_prune is set before any pass.  The
+# pass leaves unchanged, and B's sync_prune is set before any pass, with
+# sync_prune_k 1, so every pass that prunes to its verdict is audited
+# (N8d) and verifies whole, and at least one audit must read clean.  The
 # first pass is unpruned with no generation.  B then waits for its idle
 # stamp, the live pass a verified snapshot pass brings, before the more
 # set is written, so that a snapshot pass and not the stamp carries it;
