@@ -217,6 +217,19 @@ module_param_named(sync_walks, hammer2_sync_walks, int, 0644);
 int hammer2_sync_prune;
 module_param_named_unsafe(sync_prune, hammer2_sync_prune, int, 0644);
 /*
+ * XXX Linux: lever 2's audit.  A pruned verification keeps the target, and
+ * every sync_prune_k-th is followed by an unpruned round on the same
+ * snapshot, whose every act is a difference the pruned rounds skipped.
+ * One such act, with no frontend write to the slave in the window, sets
+ * sync_prune_missed, prints its line and keeps every later pass unpruned
+ * until it is cleared by hand.  See doc/SYNC_DESIGN.md, "Backstops and
+ * S5".
+ */
+int hammer2_sync_prune_k = 12;
+module_param_named(sync_prune_k, hammer2_sync_prune_k, int, 0644);
+int hammer2_sync_prune_missed;
+module_param_named(sync_prune_missed, hammer2_sync_prune_missed, int, 0644);
+/*
  * Linux: the HM2 XOP API server's bound on a wait for the peer: the window
  * continuation a request stops at, and the try for hammer2_mntlk a request
  * starts with.  See hammer2_remote.c; the client's bound of the design note
@@ -595,6 +608,17 @@ module_param_named(sync_veto_hook, hammer2_sync_veto_hook, int, 0644);
  */
 int hammer2_sync_slave_nofront;
 module_param_named(sync_slave_nofront, hammer2_sync_slave_nofront, int, 0644);
+/*
+ * XXX Linux: lever 2's audit controls.  sync_prune_alter: the next this
+ * many pruned verifications are followed by one slave inode destroyed
+ * inside the last range record the root scan skipped, which only an
+ * unpruned round sees.  sync_audit_hold_ms: the audit round starts this
+ * long after the pruned round it follows.  Debug build only.
+ */
+int hammer2_sync_prune_alter;
+module_param_named(sync_prune_alter, hammer2_sync_prune_alter, int, 0644);
+int hammer2_sync_audit_hold_ms;
+module_param_named(sync_audit_hold_ms, hammer2_sync_audit_hold_ms, int, 0644);
 /*
  * Linux: nonzero runs the live pass on a lease replica again, which
  * hammer2_sync_pass_live() refuses (doc/LEASE_PROTOCOL_DESIGN.md,
