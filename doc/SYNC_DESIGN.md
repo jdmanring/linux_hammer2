@@ -1534,10 +1534,14 @@ path was unreached. A pass asked to compare every inode runs unpruned
 by name: an unmount after a pruned verification leaves the target on the
 slave's media, and the next mount's first pass deletes it once it
 verifies whole. The default of `sync_prune_k` in the code, 12, is
-provisional; its rule (review of 2026-12-17, R3) is the largest of 4, 12
+provisional. Its rule (review of 2026-12-17, R3) is the largest of 4, 12
 and 48 whose kept target's held space stays under a quarter of the
-slave's reserve, else 4 with the excess stated, and the reading is in the
-verification record.
+slave's reserve, else 4 with the excess stated. The held space is what
+the slave rewrites or frees over the target's K - 1 passes, so it measures
+the write load and not K, and the harness's load, one new file a pass,
+rewrites almost nothing: the readings in the verification record do not
+rule the default. It is ruled by a reading under a load that rewrites and
+deletes, which `sync_prune` leaving 0 waits for.
 
 **The comment conflict.** Upstream says `modify_tid` "is not propagated"
 (`hammer2_flush.c:269-271`) while `hammer2_flush.c:901-903, 956-957`
