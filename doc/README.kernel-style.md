@@ -695,6 +695,11 @@ in the wait, the promise's test and the holder's refusal, two `EAGAIN`
 and one `EINTR` returned positive by the module's errno convention, which
 the VFS boundary negates. No category is new.
 
+1,882 to 1,883 with lever 2's audit (N8d): the debug build's
+`hammer2_sync_prune_alter_key()`, whose argument continuation is indented
+four spaces as `hammer2_sync_narrow_alter_key()`'s beside it. No category
+is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
