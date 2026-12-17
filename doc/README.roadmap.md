@@ -245,7 +245,7 @@ kernel and under four writers at once. 0.9.20 closed the closure
 verification: the fixed
 build copied 1978 store paths and 205871 files with four writers, kept
 lockdep enabled from the first mount through garbage collection and
-unload, and passed Linux and DragonFly checks. The driver is at 1.0.160
+unload, and passed Linux and DragonFly checks. The driver is at 1.0.161
 in `CHANGELOG.md`. The shipped module mounts
 DragonFly-written media read-write: every write operation is carried
 and read back by DragonFly, the crash matrix recovered every cell on
@@ -308,8 +308,10 @@ is designed in `doc/SYNC_DESIGN.md` and built behind the `sync_prune`
 module parameter, against a local master and, since 1.0.129, a master
 across the link, and since 1.0.158 with every K-th pruned verification
 audited by an unpruned round whose difference prints a detection line;
-off by default until the audit's interval has a default read under a
-load that rewrites and deletes.
+since 1.0.161 a lease replica's pruned verification records its cut,
+commits and acknowledges, in the term it pruned in. Off by default until
+the audit's interval has a default read under a load that rewrites and
+deletes.
 
 The work past 1.0 follows the completion plan under "Beyond 1.0", in its
 dependency order. P0 to P6 are closed on the Linux reading and P7 at
