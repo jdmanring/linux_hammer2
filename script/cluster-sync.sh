@@ -583,6 +583,13 @@ if [ "$TREE" = 0 ]; then IMGSIZE=2G; RUNSECS=600; else IMGSIZE=8G; RUNSECS=14400
 # under a longer H2_RUN_TIMEOUT, and a run without one read a write still
 # advancing as a hang. The bound follows the tree rather than each caller.
 grep -qx 'CONFIG_KASAN=y' "$KDIR/.config" 2>/dev/null && RUNSECS=$((RUNSECS * 4))
+# Phase 3c waits out up to 2K + 6 passes, about 5 s each on the default
+# shape, which took a debug run's noaudit control past 600 s (611 s, the
+# guest's last unmount done, in N8d's trial 2).
+case ${H2_AUDIT:-0}:${H2_PRUNE_K:-12} in
+0:*|*:*[!0-9]*) ;;
+*) RUNSECS=$((RUNSECS + (2 * ${H2_PRUNE_K:-12} + 6) * 10)) ;;
+esac
 RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 # Release the volumes and detach them, safely.
 #
