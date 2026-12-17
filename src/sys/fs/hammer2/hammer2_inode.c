@@ -1136,6 +1136,21 @@ again:
 			if (hammer2_mtx_ex_try(&nip->lock) != 0) {
 				int i;
 
+				/*
+				 * XXX Linux: a caller naming its element (idx >= 0,
+				 * the sync pass's live deferral) holds that
+				 * element's chain locked, and a frontend XOP holding
+				 * this inode's lock runs every element in the
+				 * frontend's own thread (hammer2_xop_start_except()),
+				 * so waiting here is a cycle.  DragonFly's frontend
+				 * returns at its masters' quorum and lets the lock
+				 * go.  The caller gets NULL and leaves the key for
+				 * its next pass.
+				 */
+				if (idx >= 0) {
+					hammer2_inode_drop(nip);
+					return (NULL);
+				}
 				for (i = 0; i < xop->cluster.nchains; ++i)
 					if (i != idx && xop->cluster.array[i].chain)
 						hammer2_chain_unhold(
