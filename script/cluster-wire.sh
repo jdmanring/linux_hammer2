@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|prune|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
+# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -632,7 +632,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|prune|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, prune, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
+case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1912,6 +1912,28 @@ pruneon)
 	    { echo "wire: COULD-NOT-RUN: the module has no sync_prune_k"; exit 2; }
 	echo "$2-prune $(cat $P/sync_prune) $(cat $P/sync_prune_k) $(cat $P/sync_walks)"
 	;;
+vhold)
+	# 7b: this replica's next pruned pass that verifies waits <ms> before
+	# its verdict (debug build), the window a term raise lands in
+	echo "$3" > $P/sync_verdict_hold_ms || { echo "wire: COULD-NOT-RUN: the module has no sync_verdict_hold_ms"; exit 2; }
+	echo "$2-vhold $(cat $P/sync_verdict_hold_ms)"
+	;;
+vheld)
+	# whether the hold had ended when this phase began (it runs after L's
+	# election, which needs this member's grant), then the hold's end
+	# awaited 120 s, the knob cleared, and after the end the level lines
+	# refused as stale and the held pass's verdict
+	t=$2
+	echo "$t-early $(klog 'sync verdict hold ended')"
+	n=0; until [ "$(klog 'sync verdict hold ended')" -ge 1 ] || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
+	echo 0 > $P/sync_verdict_hold_ms
+	n=0; until kl | awk '/sync verdict hold ended/ { e = 1 } e && /syncsnap: pruned verification clindex/ { f = 1 } END { exit !f }' || [ $n -ge 120 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "$t-held $(klog 'sync verdict held')"
+	echo "$t-ended $(klog 'sync verdict hold ended')"
+	echo "$t-stale $(kl | awk '/sync verdict hold ended/ { e = 1 } e && /syncsnap: level clindex [0-9]* cut [0-9a-f]* error 116$/ { c++ } END { print c + 0 }')"
+	echo "$t-verdict $(kl | awk '/sync verdict hold ended/ { e = 1; next } e && /syncsnap: acknowledged clindex/ { a++ } e && /syncsnap: pruned verification clindex/ { v = ($0 ~ / credited, /) ? "credited" : "keeps"; exit } END { print (v == "" ? "none" : v), a + 0 }')"
+	echo "$t-ver1 $(klog "$VF")"
+	;;
 pass)
 	# a verified pass after <count>, awaited 120 s (the thread polls every
 	# 5 s), then each named file on this guest's media, the volume read
@@ -1930,8 +1952,13 @@ pass)
 	# 1 not (row 7, part b); it prints between the commit and the verdict
 	echo "$t-ack-ok $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: acknowledged clindex [0-9]* error 0 answer 0$/ { c++ } END { print c + 0 }')"
 	echo "$t-ack-stale $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: acknowledged clindex [0-9]* error 0 answer 1$/ { c++ } END { print c + 0 }')"
-	# verifications whose last round was pruned, which keep the target (N8d)
+	# verifications whose last round was pruned: off a lease replica they
+	# keep the target (N8d), on one they are credited and the target goes
+	# (7b); and passes a new term kept unpruned (7b, section 7)
 	echo "$t-pruned $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: pruned verification clindex/ { c++ } END { print c + 0 }')"
+	echo "$t-credited $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: pruned verification clindex [0-9]* credited, / { c++ } END { print c + 0 }')"
+	echo "$t-keeps $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: pruned verification clindex [0-9]* keeps / { c++ } END { print c + 0 }')"
+	echo "$t-newterm $(kl | awk -v v="$v0" -v vf="$VF" 'index($0, vf) { n++ } n >= v && /syncsnap: prune off clindex [0-9]*: new term$/ { c++ } END { print c + 0 }')"
 	# the pass's flush writes no volume header on a replica, its own commit
 	# at the verdict does (row 7): the device as that leaves it, then after
 	# ROOT's sync
@@ -2990,7 +3017,17 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh pruneon pn && phase $LL lease.sh bulk lb 100 &&
 		    phase $LH lease.sh pass pb "$(num "$(val $LH cp-ver1)" 0)" &&
 		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw2 &&
-		    phase $LH lease.sh pass pp "$(num "$(val $LH pb-ver1)" 0)" lw2;;
+		    phase $LH lease.sh pass pp "$(num "$(val $LH pb-ver1)" 0)" lw2 &&
+		    phase $LL lease.sh ro lo && phase $LL lease.sh rw lj && phase $LL lease.sh write lw3 &&
+		    phase $LH lease.sh pass pt "$(num "$(val $LH pp-ver1)" 0)" lw3 &&
+		    phase $LL lease.sh write lw4 && phase $LH lease.sh pass pq "$(num "$(val $LH pt-ver1)" 0)" lw4;;
+	pruneraise) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs &&
+		    phase $LL lease.sh write lw && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
+		    phase $LH lease.sh pruneon pn && phase $LL lease.sh bulk lb 100 &&
+		    phase $LH lease.sh pass pb "$(num "$(val $LH cp-ver1)" 0)" &&
+		    phase $LH lease.sh vhold vh 60000 && phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw2 &&
+		    phase $LL lease.sh ro lo && phase $LL lease.sh rw lj && phase $LH lease.sh vheld vx &&
+		    phase $LL lease.sh write lw3 && phase $LH lease.sh pass px "$(num "$(val $LH vx-ver1)" 0)" lw3;;
 	join)	phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh jopen jo $([ "$LL" = A ] && echo h2wireja || echo h2wirej) &&
 		    phase $LL lease.sh jcreate jc "$clid" && phase $LL lease.sh ro lo && phase $LL lease.sh rw lj && phase $LL lease.sh write lw &&
 		    phase $LL lease.sh skips js && phase $LL lease.sh jclose jx;;
@@ -3295,8 +3332,37 @@ if [ "$LEASE" != 0 ]; then
 		if [ "$(val "$LH" pn-prune)" != "1 48 0" ] || [ "$(num "$(val "$LH" pp-pruned)" 0)" = 0 ]; then
 			VOID="${VOID:+$VOID; }prune: no pass on H verified pruned (sync_prune, sync_prune_k and sync_walks $(val "$LH" pn-prune); L's bulk $(val "$LL" lb-files) file(s) rc $(val "$LL" lb-rc), its pass on H verified $(val "$LH" pb-verified) and pruned $(val "$LH" pb-pruned); pruned $(val "$LH" pp-pruned) of $(val "$LH" pp-verified) verified)"
 		else
-			[ "$(num "$(val "$LH" pp-commit-ok)" 1)" = 0 ] && [ "$(num "$(val "$LH" pp-ack-ok)" 1)" = 0 ] && [ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(val "$LL" lw2-err)" = "Connection timed out" ] && [ "$(num "$(val "$LL" lw2-ms)" 0)" -ge 10000 ] && [ "$(num "$(val "$LL" lw2-ms)" 99999)" -lt 20000 ]
-			check "prune: a verification whose last round was pruned neither commits nor acknowledges, and L's fsync answers ETIMEDOUT at the bound" $? "${LH:-?} verified $(val "$LH" pp-verified), pruned $(val "$LH" pp-pruned), commits $(val "$LH" pp-commit-ok), credited $(val "$LH" pp-ack-ok); ${LL:-?} lease_ack_ms $(val "$LL" lease-ack-ms), rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)' in $(val "$LL" lw2-ms) ms"
+			# 7b, choice (b): on a lease replica a pruned verification
+			# records, commits and acknowledges, and its target goes
+			[ "$(num "$(val "$LH" pp-credited)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-keeps)" 1)" = 0 ] && [ "$(num "$(val "$LH" pp-commit-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-ack-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-staged-lw2)" 0)" -ge 1 ] && [ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" lw2-rc)" = 0 ] && [ "$(num "$(val "$LL" lw2-ms)" 99999)" -lt 10000 ]
+			check "prune: a pruned verification on the lease replica is credited, commits L's file to H's device and acknowledges it, keeping no target, and L's fsync returns 0 inside the bound (7b)" $? "${LH:-?} verified $(val "$LH" pp-verified), pruned $(val "$LH" pp-pruned), credited $(val "$LH" pp-credited), kept the target $(val "$LH" pp-keeps), commits $(val "$LH" pp-commit-ok), acknowledged $(val "$LH" pp-ack-ok), lw2 on H's device $(val "$LH" pp-staged-lw2); ${LL:-?} lease_ack_ms $(val "$LL" lease-ack-ms), rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)' in $(val "$LL" lw2-ms) ms"
+			# the level the credited pass recorded is H's on its rows
+			hk=$FIXDIR/wire-run-$stamp-$(printf %s "$LH" | tr AB ab).klog
+			pcut=$(awk '/syncsnap: pruned verification clindex [0-9]* credited, / { print c; exit } /syncsnap: level clindex [0-9]* cut [0-9a-f]* error 0$/ { c = $0; sub(/.* cut /, "", c); sub(/ .*/, "", c) }' "$hk" 2>/dev/null)
+			[ -n "$pcut" ] && [ "$pcut" != 0000000000000000 ]; check "prune: the credited pruned pass recorded H's level at its own cut (7b)" $? "${LH:-?} level cut before the first credited line ${pcut:-none}"
+			# a new term: L's remount to read-only and back elects it at
+			# term 3; H's first pass after runs unpruned, and the pass after
+			# that prunes and is credited again (7b, section 7)
+			[ "$(val "$LL" lo-rc)" = 0 ] && elw "$LL" lj "$PR" "$E3" && [ "$(val "$LL" lw3-rc)" = 0 ] && [ "$(num "$(val "$LH" pt-newterm)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pt-pruned)" 1)" = 0 ] && [ "$(num "$(val "$LH" pt-ack-ok)" 0)" -ge 1 ]
+			check "prune: in the term L's second election starts, H's first verified pass is unpruned and credited (7b, section 7)" $? "read-only rc $(val "$LL" lo-rc); $(lrw "$LL" lj); lw3 rc $(val "$LL" lw3-rc) in $(val "$LL" lw3-ms) ms; ${LH:-?} new-term refusals $(val "$LH" pt-newterm), verified $(val "$LH" pt-verified), pruned $(val "$LH" pt-pruned), acknowledged $(val "$LH" pt-ack-ok)"
+			[ "$(val "$LL" lw4-rc)" = 0 ] && [ "$(num "$(val "$LH" pq-credited)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pq-staged-lw4)" 0)" -ge 1 ]
+			check "prune: after an unpruned verification in the new term H prunes and is credited again" $? "lw4 rc $(val "$LL" lw4-rc) in $(val "$LL" lw4-ms) ms; ${LH:-?} pruned $(val "$LH" pq-pruned), credited $(val "$LH" pq-credited), lw4 on H's device $(val "$LH" pq-staged-lw4)"
+		fi
+		;;
+	pruneraise)
+		# 7b, code review round 2's B1: a term raised while a pruned pass
+		# on H holds before its verdict; the level written in the new term
+		# would credit a pruned pass as the new term's first verification
+		# premise: H's held pass is pruned, and L's second election, whose
+		# majority needs H's grant, ended while the hold was still on
+		if [ "$(val "$LH" pn-prune)" != "1 48 0" ] || [ "$(num "$(val "$LH" vx-held)" 0)" != 1 ] || [ "$(num "$(val "$LH" vx-early)" 1)" != 0 ] || [ "$(val "$LL" lo-rc)" != 0 ] || ! elw "$LL" lj "$PR" "$E3"; then
+			VOID="${VOID:+$VOID; }pruneraise: no term raised inside a held pruned verdict on H (prune $(val "$LH" pn-prune), hold $(val "$LH" vh-vhold) ms, held $(val "$LH" vx-held), ended before L's election returned $(val "$LH" vx-early); L's read-only rc $(val "$LL" lo-rc), $(lrw "$LL" lj))"
+		else
+			vv=$(val "$LH" vx-verdict); vk=${vv%% *}; va=${vv#* }
+			[ "$(num "$(val "$LH" vx-stale)" 0)" -ge 1 ] && [ "$vk" = keeps ] && [ "$va" = 0 ]
+			check "pruneraise: the held pruned pass whose term moved records no level (ESTALE), acknowledges nothing and keeps its target (7b, review round 2)" $? "${LH:-?} level lines refused stale $(val "$LH" vx-stale), verdict ${vk:-none}, acknowledgments before it ${va:-none}; $(lrw "$LL" lj)"
+			[ "$(num "$(val "$LH" px-newterm)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" px-pruned)" 1)" = 0 ] && [ "$(num "$(val "$LH" px-ack-ok)" 0)" -ge 1 ] && [ "$(val "$LL" lw3-rc)" = 0 ]
+			check "pruneraise: H's next verified pass, the new term's first, is unpruned and credited (section 7)" $? "${LH:-?} new-term refusals $(val "$LH" px-newterm), verified $(val "$LH" px-verified), pruned $(val "$LH" px-pruned), acknowledged $(val "$LH" px-ack-ok); lw3 rc $(val "$LL" lw3-rc) in $(val "$LL" lw3-ms) ms"
 		fi
 		;;
 	copy)
