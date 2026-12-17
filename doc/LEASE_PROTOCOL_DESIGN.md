@@ -2669,7 +2669,7 @@ something else and is redone.
 | 5 | holder read-write, replicas read-only, no element admitted, term read first | changes: the read-write mount asks for the term and waits for the grant within the bound (M3); the gate reads the term; three admission routes closed (registration, local join, the holder's own slot's pass); a replica's frontend reaches the holder's element alone (R1, the N8a.5 skip built in and keyed to the slot) | 4 |
 | 6 | the write-capable wire pass, late-registration thread, free-space carry | changes: the source named by the term, not elected by quorum; a thread on every clustered MASTER at mount (T2) in place of a thread started by registration; the free-space obligation reversed (F1: the holder's reserve reads a majority's least free space, carried in `VERIFIED`); the idle stamp's live pass removed on a lease PFS (I2). Control for F1: off, and a write admitted on the holder that a smaller replica's pass refuses | 5, 11 |
 | 7 | the acknowledgment, `fsync` signalling the thread, the bound, `EINVAL` | stands with: W1' (a one-way hint, the poll behind it); `VERIFIED` naming term, cut and free space; `ETIMEDOUT` unrecorded at the bound while the term is held, `EIO` recorded once it is lost; `syncfs` waiting on the same round when `->sync_fs` is called with `wait` | 6, 9 |
-| 7b | lever 2's S5 event; whether a pruned pass may acknowledge | stands as the decision point, with the lean that it may (section 1's (b)), the acknowledging pass then writing the cut; gated on N8d's detection line and periodic unpruned round existing | 1, 3 |
+| 7b | lever 2's S5 event; whether a pruned pass may acknowledge | stands as the decision point, with the lean that it may (section 1's (b)), the acknowledging pass then writing the cut; gated on N8d's detection line and periodic unpruned round existing. Built: a pruned verification on a lease replica is credited in the term it pruned in, the first verified pass of a term is unpruned, and the detection line names the recorded cut (`doc/SYNC_DESIGN.md`, "As built (step 7b)") | 1, 3 |
 | 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place | 7, 10, 11 |
 | 8c | none | new: the lease's time. The ping and its reply carry the term and the record, anchors on both sides, the replica's wait `W`, the holder's bound into the shutdown state. Loopback arm first, as 4b | 8 |
 | 9 | `fail_lease_at` and the harness | stands, one phase name per section 13 placement; the harness is `cluster-wire.sh H2_LEASE=<cell>` | 13 |
@@ -2677,8 +2677,8 @@ something else and is redone.
 | 11 | record, rows, matrix rows | stands | |
 
 Order: 1, 2, 3, 4, 4b, 5, 6, 7, 8c, 7b, 8, 9, 10, 11. 8c moves ahead of
-7b and 8 because both need the bound: 7b's detection lowers a stamp
-"under the term" and 8's shutdown is entered by the bound. 7b stays
+7b and 8 because both need the bound: 7b's credited pass writes a cut
+under the term, lowering nothing, and 8's shutdown is entered by the bound. 7b stays
 after N8d in any order. 7 before 8c is safe in stage 3.2 because with
 two masters the majority is both: no term changes without the holder's
 own grant, so no second holder can exist while 7 runs without a bound.
@@ -2818,7 +2818,7 @@ detection is a safety check there and not only a cleanliness one.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:1965`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2019`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
@@ -2837,7 +2837,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3076`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3082`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -3187,7 +3187,7 @@ source by the term, and the design reading for row 6 found it by a scan
 of the slots. Built instead on R1: on a replica the election's collect
 is started with no index named, so R1 leaves every local slot out, the
 thread's own with them, and the check counts the holder's root as the
-quorum (`hammer2_synchro.c:1415-1427`). A detach leaves no chain there and
+quorum (`hammer2_synchro.c:1437-1449`). A detach leaves no chain there and
 the no-source return; a redial is found at its new index by the same
 marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
 unchanged and copies nothing on a replica. Read by `cluster-wire.sh
