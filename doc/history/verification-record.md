@@ -35960,3 +35960,112 @@ change's (`p8-notes/stalechain/kept-klogs-mismatch.out`). No
 default-shape run in those two months met the state. A file held open
 across a live pass's destroy of its slave chain reaches it on the
 default pass; no harness drives that shape without the debug knob.
+
+## The live deferral leaves a held inode for the next pass, 2026-12-17
+
+A deadlock the status note carried as a candidate since stage 2b, reproduced
+for the first time by the N8d and stalechain final batch's
+`syncprune-debug` arm at `fefffa73`
+(`fixtures/cluster-hang-20261217-040713.klog`,
+`p8-notes/n8d/syncprune-debug-hang-reading.md`). The idle stamp's live pass
+replaced a directory's slave inode chain and deferred it through
+`hammer2_inode_get()` with that chain locked, and waited there for the
+directory's inode lock. A frontend create held that lock, and its XOP's
+slave element waited for the chain: hung-task reports for both at 122,
+245 and 368 s blocked, and the guest run past its timeout. Lockdep saw no cycle, the pass taking the
+inode lock at subclass 1.
+
+DragonFly has the same wait and no cycle: it queues an XOP to every
+element with a chain, slaves included (its `hammer2_admin.c:555-571`,
+clone at `250a8b4928`), runs each in that element's worker, and returns to
+the frontend at a quorum of masters (its `hammer2_cluster.c:348`,
+`:509`), which then lets the inode lock go and the pass proceeds. The port
+runs every element in the caller's thread (`hammer2_xop_start_except()`),
+so the frontend waits on the slave element with the lock held
+(`p8-notes/livedefer/design-reading.md`, which also reads the thread's
+other inode locks: none is taken with a slave chain held).
+
+`0cf4f11a`: `hammer2_inode_get()` returns no inode to a caller naming its
+element (`idx >= 0`, the live deferral alone among its callers) when the
+inode lock is held, before it releases any element's hold, and drops the
+lookup's reference. The live arm frees the deferral record, fails the key,
+which keeps the pass's root unstamped, and goes on; the next live pass
+replaces and defers the inode again. Marked `XXX` in the carried function.
+None of the three BSD ports carries the synchronization thread.
+`6b014bae` adds the driver, debug builds only: `sync_live_defer_inum`
+names an inode the live arm replaces with its tids equal, and
+`sync_live_defer_hold_ms` holds its slave chain that long before the
+deferral, once. `a80b6f45`: `cluster-sync.sh` `H2_LIVE_HOLD=1` names
+`set/`, makes a change so the idle stamp's live pass follows a snapshot
+pass, starts a create in `set/` through the cluster PFS inside the hold,
+and reads the create's return, the pass's "deferral left" line and a later
+idle line with the two roots equal.
+
+Trial 1 at `df82cada` on `h2debug-7.3tls` (7.3.8; `trial1.log`, the
+expected readings in `expected.md` written before it). `livehold` exited 0
+at 68 checks: the create in the held directory returned status 0 when the
+20,000 ms hold ended, the pass left one deferral for the next pass, and a
+later live pass stamped the slave's root equal to the master's. The
+control, `livehold-nofix` (the tip without the early return, module
+`ko/ko-a80b6f45-nofix-debug.ko`), hung past the harness's 900 s, and its
+kept log (`fixtures/cluster-hang-20261217-085504.klog`) holds the cycle in
+the held-lock list: `touch` holds the directory's inode lock and waits in
+`hammer2_chain_lock()` under `hammer2_xop_inode_create_det()` for an
+indirect chain `h2nod-CL` holds, and `h2nod-CL` waits for that inode lock
+in `hammer2_inode_get()` under `hammer2_sync_slaves()`. The prediction had
+named the batch hang's frame, `hammer2_xop_inode_mkdirent()`; the driver's
+create is a `touch`, so the frame differs and the two locks are the same.
+`default` exited 0 at 65.
+
+Final batch at `65cf484e` (the series merged with 1.0.159; `src/` equal to
+`a80b6f45`, which the script checked), `final.sh`, debug then KASAN, both
+guests at 7.3.8, expected readings written before it (`expected.md`,
+"Final batch"):
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `livehold`, the tip | 68 of 68 | 68 of 68 |
+| `livehold-nofix`, the module without the early return | exit 1: hung past 900 s, the cycle in the held-lock list | exit 1: hung past 2,700 s, the same cycle |
+| `cluster-sync.sh`, `H2_LOCKDEBUG=1` | 65 | 65 |
+| `cluster-sync.sh`, `H2_PRUNE=1` (the arm that hung in N8d's batch) | 66 | 66 |
+| `cluster-wire.sh H2_WIRE_PASS=1` | 45 | |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+
+Every run read as written but one count: the expectation gave the wire
+pass 44 "as at 1.0.157", and 1.0.157's own run read 45 with the same
+checks in the same order (`p8-notes/lease21/final-wire-42d38e11.out`), so
+the 44 was copied from an older row. On KASAN the control's hang log
+(`fixtures/cluster-hang-20261217-110933.klog`) holds the cycle at its own
+addresses: `h2nod-CL` holds the indirect chain `ffff88810c0ce890` and
+waits for the directory's inode lock `ffff888116bf1238`, which `touch`
+holds while it waits for that chain. The eight kernel logs the other runs
+kept hold no kernel report and no hung-task line
+(`p8-notes/livedefer/klogscan-65cf484e.out`; the scan counts a single-guest
+log once a side, so it prints 14). Guests ended on `h2debug-7.3tls`, no
+QEMU core.
+
+Code review, one round (`role:reviewer`, tree frozen at `a80b6f45`):
+FIX-FIRST on two findings, both refuted at their lines (the early return
+runs after `hammer2_xop_pdata()` has put the focus's dio, and before any
+element's hold is released; the slave chain is left as on every path that
+does not defer), and a knob race that is no defect. The questions it left
+unanswered (the key's retry, the other wait sites, a check satisfied
+without its subject) are read by the author in
+`p8-notes/livedefer/review-code-round1-dispositions.md`.
+
+At `df82cada` (source of `0cf4f11a`): W=1 with `HAMMER2_LOCKDEBUG` on the
+four trees, and with `HAMMER2_INVARIANTS`, 0 lines; the analyzer's 16
+candidates and smatch's 59 the same sets as at `fefffa73`, 0 rows
+differing; the compile database 24 entries
+(`p8-notes/livedefer/host-instruments-df82cada.log`). Checkpatch 1,894 to
+1,898, the four findings named in `doc/README.kernel-style.md`.
+
+### Left open
+
+A held key fails its pass and is not retried within it: a pass that
+meets one leaves the root unstamped, and the next pass defers the inode
+again, so a frontend that holds a directory's lock across many passes
+delays the slave's convergence for as long; nothing here measured that
+under load. The other `hammer2_inode_get()` callers that pass `idx < 0`
+still wait for the lock, as upstream's do, and none of them holds a slave
+chain while it waits.
