@@ -3398,6 +3398,22 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 				    idx);
 				xop->head.cluster.array[idx].chain = NULL;
 				/*
+				 * XXX Linux: a held inode is not waited for with
+				 * the slave chain locked, see hammer2_inode_get().
+				 * The key fails and the next pass defers it.
+				 */
+				if (nip == NULL) {
+					if (hammer2_debug & 0x8000)
+						kprintf("syncthr: inum %016llx "
+						    "held, deferral left for "
+						    "the next pass\n",
+						    (long long)focus->bref.key);
+					hfree(defer, M_HAMMER2, sizeof(*defer));
+					list->failed = 1;
+					++nfail;
+					goto nodefer;
+				}
+				/*
 				 * XXX Linux: the slave's chain is kept for the
 				 * pass-end flush's re-flag on this path too; see
 				 * hammer2_deferred_list.done.
@@ -3419,6 +3435,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			if (rootcall)	/* XXX Linux: see list->narrow */
 				hammer2_sync_narrow_note(thr, focus->bref.key);
 		}
+nodefer:	/* XXX Linux: see the live deferral above */
 		if (rootcall && list->acted != acted)	/* XXX Linux */
 			hammer2_sync_narrow_note(thr, kact);
 
