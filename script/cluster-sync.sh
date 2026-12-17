@@ -851,6 +851,17 @@ case $AUDIT in 0|clean|alter|raise|void|early|space) ;; *)
 	echo "cluster: COULD-NOT-RUN: H2_AUDIT is clean, alter, raise, void, early or space" >&2; exit 2 ;;
 esac
 [ "$AUDIT" != space ] || [ "${PRUNEK:-0}" -ge 2 ] || { echo "cluster: COULD-NOT-RUN: H2_AUDIT=space needs H2_PRUNE_K of 2 or more" >&2; exit 2; }
+# H2_AUDIT_CHURN=n under H2_AUDIT=space gives every pass of the phase a
+# load that rewrites and deletes (step 7b.2): n files written before the
+# frontend leaves the slave, then before each pass every one of them
+# rewritten with new bytes, the n/10 oldest removed and n/10 created, so
+# the kept target holds what such a load leaves it.
+AUDITCHURN=${H2_AUDIT_CHURN:-0}
+case $AUDITCHURN in *[!0-9]*|'')
+	echo "cluster: COULD-NOT-RUN: H2_AUDIT_CHURN is a count of files" >&2; exit 2 ;;
+esac
+[ "$AUDITCHURN" = 0 ] || { [ "$AUDIT" = space ] && [ "$AUDITCHURN" -ge 10 ]; } || {
+	echo "cluster: COULD-NOT-RUN: H2_AUDIT_CHURN needs H2_AUDIT=space and 10 files or more" >&2; exit 2; }
 if [ "$FCHANGE" != one ] && [ "$SHAPE" != frozen ]; then
 	echo "cluster: COULD-NOT-RUN: H2_FROZEN_CHANGE needs H2_PASS_SHAPE=frozen" >&2; exit 2
 fi
@@ -2148,6 +2159,15 @@ fi
 if [ "$H2AUDIT" != 0 ]; then
 	[ -e /sys/module/hammer2/parameters/sync_prune_alter ] || {
 		echo "cluster: COULD-NOT-RUN: no sync_prune_alter knob; H2_AUDIT needs H2_LOCKDEBUG=1" >&2; exit 2; }
+	# the churn's files, written while the frontend still reaches the
+	# slave, so each starts on both elements
+	cl=1; ch=$((H2AUDITCHURN + 1))
+	if [ "$H2AUDITCHURN" != 0 ]; then
+		mkdir -p /mnt/h2c/churn
+		f=1; while [ $f -le "$H2AUDITCHURN" ]; do printf '0.%s %0600d\n' $f 0 > /mnt/h2c/churn/c$f; f=$((f + 1)); done
+		sync
+	fi
+	echo "audit-churn $H2AUDITCHURN $(ls /mnt/h2c/churn 2>/dev/null | grep -c .)"
 	echo 1 > /sys/module/hammer2/parameters/sync_slave_nofront
 	echo "h2probe: audit begin" > /dev/kmsg
 	case $H2AUDIT in
@@ -2187,6 +2207,11 @@ if [ "$H2AUDIT" != 0 ]; then
 	i=0; lv=none; tc=none; tin=none; sp=none
 	while [ $i -lt $(( 2 * H2PRUNEK + 6 )) ]; do
 		i=$((i + 1)); e0=$(klog 'syncsnap: end clindex')
+		if [ "$H2AUDITCHURN" != 0 ]; then
+			f=$cl; while [ $f -lt $ch ]; do printf '%s.%s %0600d\n' $i $f $i > /mnt/h2c/churn/c$f; f=$((f + 1)); done
+			f=0; while [ $f -lt $((H2AUDITCHURN / 10)) ]; do rm -f /mnt/h2c/churn/c$cl; cl=$((cl + 1)); f=$((f + 1)); done
+			f=0; while [ $f -lt $((H2AUDITCHURN / 10)) ]; do printf '%s.%s %0600d\n' $i $ch $i > /mnt/h2c/churn/c$ch; ch=$((ch + 1)); f=$((f + 1)); done
+		fi
 		head -c 4001 /dev/urandom > /mnt/h2c/au$i; sync
 		n=0
 		until [ "$(klog 'syncsnap: end clindex')" -gt "$e0" ] || [ $n -ge 240 ]; do
@@ -2802,7 +2827,7 @@ fingerprint() {	# image
 cc -static -O2 -I"$(dirname "$0")/../src/sys/fs/hammer2" -o "$W/h2ioctl" \
     "$(dirname "$0")/../test/hammer2-ioctl-exercise.c" >/dev/null 2>&1 || : > "$W/h2ioctl"
 scp -q "$KO" "$GUEST_SSH:/tmp/hammer2.ko" && scp -q "$W/guest.sh" "$W/tail.sh" "$W/h2ioctl" "$(dirname "$0")/kmsg-stream.sh" "$GUEST_SSH:/tmp/" || { echo "cluster: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
-GUEST_ENV="H2SRCDEL=$SRCDEL H2LIVEHOLD=$LIVEHOLD H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK HOOKBULK=$HOOKBULK H2_NOFRONT=$NOFRONT H2PRUNE=$PRUNE H2PRUNEK=$PRUNEK H2AUDIT=$AUDIT H2ALTERHELD=$ALTERHELD FCHANGE=$FCHANGE TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
+GUEST_ENV="H2SRCDEL=$SRCDEL H2LIVEHOLD=$LIVEHOLD H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK HOOKBULK=$HOOKBULK H2_NOFRONT=$NOFRONT H2PRUNE=$PRUNE H2PRUNEK=$PRUNEK H2AUDIT=$AUDIT H2AUDITCHURN=$AUDITCHURN H2ALTERHELD=$ALTERHELD FCHANGE=$FCHANGE TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
 if [ "${H2_CRASH:-0}" = 1 ]; then
 	# 6. The crash. The guest half runs to its armed line, the guest is
 	# destroyed under it (a power cut, so the session ends with it), both
@@ -3586,11 +3611,13 @@ if [ "$AUDIT" != 0 ]; then
 		# A reading, not a pass or fail: the held space against a
 		# quarter of the reserve, which R3's rule for sync_prune_k's
 		# default reads at K 4, 12 and 48.
-		set -- $(val audit-space); al=$(val audit-allocator)
+		set -- $(val audit-space); al=$(val audit-allocator); chn=$(val audit-churn)
 		if [ "${1:-none}" = none ] || [ -z "$al" ]; then
 			cnr="${cnr:+$cnr; }space: the held space was not read (audit-space ${1:-none}, allocator ${al:-unread})"
+		elif [ "$AUDITCHURN" != 0 ] && [ "${chn:-none}" != "$AUDITCHURN $AUDITCHURN" ]; then
+			cnr="${cnr:+$cnr; }space: the churn's $AUDITCHURN files were not written before the phase (audit-churn ${chn:-none})"
 		else
-			echo "  raw   space K $PRUNEK: target kept by $1 pruned verification(s) holds $2 byte(s) in $3 block(s); allocator $al, a quarter of the reserve $(( al / 80 )) byte(s)"
+			echo "  raw   space K $PRUNEK churn $AUDITCHURN: target kept by $1 pruned verification(s) holds $2 byte(s) in $3 block(s); allocator $al, a quarter of the reserve $(( al / 80 )) byte(s)"
 			[ "$ac" -ge 1 ] 2>/dev/null && [ "$am" = 0 ] && [ "$avo" = 0 ] && [ "$au" = 0 ]
 			check "space: the target outlives K - 1 pruned verifications and the audit after them finds nothing" $? "$ad; held $2 byte(s) after $1"
 		fi ;;
