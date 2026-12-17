@@ -340,6 +340,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'syncsnap: unmount deleted CL.h2sync-src error 0' 1
 	pat g 'syncsnap: narrow alter destroyed [0-9a-f]* error 0$' 1
 	pat g 'syncthr: rescan all' 1
+	pat a 'syncthr: rescan all clindex' 1
 	pat g 'unmount scrapped [0-9]* chain' 1
 	pat g 'WARNING.*drivers/gpu/drm/' 1
 	pat g 'drivers/gpu/drm/' 1
@@ -2404,6 +2405,10 @@ echo "interrupt-copied $(( $(copied) - u1 ))"
 echo "interrupt-threads $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 echo "interrupt-didbreak $(( $(klog didbreak) - db0 ))"
 echo "interrupt-rounds $(kl | awk -v n="$ir0" '/syncsnap: interrupted clindex/ { if (++c > n) v = $(NF - 2) } END { print v + 0 }')"
+# whether the interrupted pass compared every inode: a target a pruned
+# verification kept on media is found by name at the mount, and that
+# pass rescans all (N8d)
+echo "interrupt-rescan-all $(kl | awk -v n="$ir0" '/syncsnap: begin clindex/ { r = 0 } /syncthr: rescan all clindex/ { r = 1 } /syncsnap: interrupted clindex/ { if (++c > n) v = r } END { print v + 0 }')"
 echo "interrupt-src-cleaned $(klog 'syncsnap: unmount deleted CL.h2sync-src error 0')"
 # The target the interrupted pass meant to keep is on the slave's media, read
 # on the device the teardown closed.
@@ -2720,6 +2725,8 @@ markvoid() {
 		echo "the stop came ${mc:-no} update(s) past the mutation of ${mw:-no} wanted, before the pass reached the marked set"
 	elif [ "$(val prebacklog-verified | awk '{print $1}')" != 1 ]; then
 		echo "the backlog began after a pass that did not verify ($(val prebacklog-verified)), so its pass compared every inode and the depth counts its re-stamps"
+	elif [ "$(val interrupt-rescan-all)" = 1 ]; then
+		echo "the interrupted pass rescanned every inode, the mount having found a target a pruned verification kept, so the depth counts its re-stamps"
 	fi
 }
 if [ "$TREE" != 0 ]; then
