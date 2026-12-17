@@ -2862,17 +2862,23 @@ hammer2_lease_read_locked(hammer2_dev_t *hmp, const struct uuid *clid,
  * finished; the next volume header writes it, and a term change
  * announces nothing to the peer (section 2, the row on the wire), so no
  * hammer2_volconf_update() here.  ENOENT when no row names the cluster,
- * a cluster on local devices alone.
+ * a cluster on local devices alone.  With term set, ESTALE and nothing
+ * written when the rows' term is no longer *term: a pruned pass credits
+ * only in the term its prune was decided in (step 7b, section 7).
  */
 int
 hammer2_lease_record_level(hammer2_dev_t *hmp, const struct uuid *clid,
-    uint64_t cut)
+    uint64_t cut, const uint32_t *term)
 {
 	hammer2_volconf_t rec, *v;
 	int i, n;
 
 	hammer2_voldata_lock(hmp);
 	n = hammer2_lease_read_locked(hmp, clid, &rec);
+	if (n && term != NULL && rec.lease_term != *term) {
+		hammer2_voldata_unlock(hmp);
+		return (ESTALE);
+	}
 	if (n) {
 		hammer2_voldata_modify(hmp);
 		for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {

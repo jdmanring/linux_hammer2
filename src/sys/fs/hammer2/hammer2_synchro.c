@@ -1382,6 +1382,26 @@ hammer2_sync_pass_live(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	return (hammer2_sync_pass(thr, NULL, list));
 }
 
+/*
+ * XXX Linux: step 7b.  The lease fields of this element's rows for the
+ * PFS's cluster (term and recorded cut), zero when the element is a
+ * connection's or no row names the cluster.  The voldata lock is the one
+ * hammer2_lease_record_level() takes at the verdict; the pass holds no
+ * chain lock where this is called.
+ */
+static void
+hammer2_sync_lease_rec(hammer2_pfs_t *pmp, int idx, hammer2_volconf_t *rec)
+{
+	hammer2_dev_t *hmp = pmp->pfs_hmps[idx];
+
+	bzero(rec, sizeof(*rec));
+	if (hmp == NULL || hammer2_dev_is_conn(hmp))
+		return;
+	hammer2_voldata_lock(hmp);
+	hammer2_lease_read_locked(hmp, &pmp->pfs_clid, rec);
+	hammer2_voldata_unlock(hmp);
+}
+
 static int
 hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 {
@@ -1402,6 +1422,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	int idx, m, n, error, derror, round, verified, idle;
 	int cn0, narrowed, detached;	/* XXX Linux: 1b */
 	int audit, auditing, whole, limit, diff;	/* XXX Linux: N8d */
+	int replica, credit;			/* XXX Linux: 7b */
+	hammer2_volconf_t lrec;			/* XXX Linux: 7b */
 	unsigned int fs0, fd0, fs1;
 	unsigned int gen0, gen;
 	const char *why;
@@ -1697,7 +1719,6 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		}
 		if (derror == 0 || derror == EEXIST) {
 			thr->tgt_valid = 1;
-			thr->pruned_since = 0;	/* XXX Linux: N8d */
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: target %s %s\n", tname,
 				    derror ? "kept" : "taken");
@@ -1791,11 +1812,26 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * was detected, runs unpruned; the pass after sync_prune_k - 1
 	 * pruned verifications is audited.
 	 */
+	/*
+	 * XXX Linux: step 7b.  A lease replica credits a pruned verification
+	 * below, so it prunes only once a verification in the term its rows
+	 * now carry was unpruned: the first verified pass of every member in a
+	 * new term compares every subtree (doc/LEASE_PROTOCOL_DESIGN.md,
+	 * section 7), a holder remounted read-only, which is a replica again,
+	 * among them.
+	 */
+	replica = READ_ONCE(pmp->lease_replica);
+	bzero(&lrec, sizeof(lrec));
+	if (replica)
+		hammer2_sync_lease_rec(pmp, idx, &lrec);
 	if (READ_ONCE(hammer2_sync_prune) && sg.veto == 0 && thr->last_gen != 0) {
-		if (READ_ONCE(hammer2_sync_prune_missed) || thr->rescan_all) {
+		if (READ_ONCE(hammer2_sync_prune_missed) || thr->rescan_all ||
+		    (replica && thr->whole_term != (uint64_t)lrec.lease_term + 1)) {
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: prune off clindex %d: %s\n", idx,
-				    thr->rescan_all ? "rescan all" : "disabled");
+				    thr->rescan_all ? "rescan all" :
+				    READ_ONCE(hammer2_sync_prune_missed) ?
+				    "disabled" : "new term");
 		} else {
 			list->prune_tid = thr->last_gen;
 			audit = thr->pruned_since + 1 >=
@@ -1847,8 +1883,15 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			diff = list->acted + list->kept_cut;
 			if (diff && fs0 == fd0 && fs1 == fs0) {
 				WRITE_ONCE(hammer2_sync_prune_missed, 1);
-				pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept absent %d after %d pruned verifications; pruning disabled\n",
-				    idx, list->acted, list->kept_cut, thr->pruned_since);
+				if (replica)	/* XXX Linux: step 7b */
+					pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept absent %d after %d pruned verifications; pruning disabled, recorded cut %016llx\n",
+					    idx, list->acted, list->kept_cut,
+					    thr->pruned_since,
+					    (unsigned long long)lrec.lease_cut);
+				else
+					pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept absent %d after %d pruned verifications; pruning disabled\n",
+					    idx, list->acted, list->kept_cut,
+					    thr->pruned_since);
 			} else if (diff) {
 				pr_info("hammer2: syncsnap: audit void clindex %d acted %d kept absent %d: the frontend wrote the slave\n",
 				    idx, list->acted, list->kept_cut);
@@ -1907,6 +1950,15 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	}
 	list->narrow = 0;
 	whole = (list->prune_tid == 0);	/* XXX Linux: N8d, the last round unpruned */
+	/*
+	 * XXX Linux: step 7b, choice (b) of doc/LEASE_PROTOCOL_DESIGN.md,
+	 * section 1.  On a lease replica a pruned verification records the
+	 * level, commits and acknowledges as an unpruned one does: every
+	 * subtree a flush touched since the adopted generation was compared
+	 * whole, the acknowledged write's among them.  Off a lease replica
+	 * only an unpruned one does.
+	 */
+	credit = whole || replica;
 	list->prune_tid = 0;	/* XXX Linux: lever 2, this pass's alone */
 	/*
 	 * XXX Linux: and kept no key the snapshot lacks.  Such a key is one the
@@ -1953,6 +2005,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		thr->last_att_slv = att_slv;
 	}
 
+	if (verified && !whole && replica)	/* Linux: see hammer2_vfsops.c */
+		HAMMER2_DEBUG_HOLD(hammer2_sync_verdict_hold_ms, "sync verdict");
 	if (verified) {
 		/*
 		 * XXX Linux: the replica's level, (term, not held, this cut),
@@ -1961,13 +2015,22 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * section 3, L2).  A cluster on local devices has no row and
 		 * records nothing.
 		 */
-		if (whole && !hammer2_pfs_slot_is_conn(pmp, idx)) {
+		if (credit && !hammer2_pfs_slot_is_conn(pmp, idx)) {
 			derror = hammer2_lease_record_level(pmp->pfs_hmps[idx],
-			    &pmp->pfs_clid, root_tid);
+			    &pmp->pfs_clid, root_tid,
+			    whole ? NULL : &lrec.lease_term);
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: level clindex %d cut %016llx "
 				    "error %d\n", idx, (unsigned long long)root_tid,
 				    derror);
+			/*
+			 * XXX Linux: step 7b.  A peer's frame raised the term
+			 * since the prune was decided: this pruned pass is
+			 * not the new term's first, unpruned one, and credits
+			 * nothing.
+			 */
+			if (derror == ESTALE)
+				credit = 0;
 		}
 		/*
 		 * XXX Linux: a lease replica commits its own device at the
@@ -1988,12 +2051,12 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * verdict after it.
 		 */
 		/*
-		 * XXX Linux: N8d.  A verification whose last round was pruned
-		 * records, commits and acknowledges nothing: the source half's
-		 * proof is not a whole comparison (doc/SYNC_DESIGN.md, "Backstops
-		 * and S5"), and the level above waits with it.
+		 * XXX Linux: N8d.  Off a lease replica a verification whose last
+		 * round was pruned records, commits and acknowledges nothing
+		 * (doc/SYNC_DESIGN.md, "Backstops and S5"); on one it does, step
+		 * 7b above.
 		 */
-		if (whole && READ_ONCE(pmp->lease_replica)) {
+		if (credit && replica) {
 			int eerror;
 
 			derror = hammer2_fsync_commit(pmp, NULL);
@@ -2041,20 +2104,43 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 #if defined(HAMMER2_LOCKDEBUG)
 		thr->dbg_nverified++;		/* Linux */
 #endif
-		if (thr->tgt_valid && !whole) {
-			/* XXX Linux: N8d, the target outlives pruned verifications */
+		/*
+		 * XXX Linux: N8d and step 7b.  The audit counts pruned
+		 * verifications since the last unpruned one whatever the target
+		 * did.  Off a lease replica a pruned verification keeps the
+		 * target; on one the level it recorded is this pass's cut, and
+		 * the target is that cut's snapshot only once retaken
+		 * (doc/LEASE_PROTOCOL_DESIGN.md, sections 3 and 11), so it is
+		 * deleted as at an unpruned verification.  The delete follows
+		 * the commit, as it always has: a crash between them leaves a
+		 * target below the recorded cut, which the next mount's pass
+		 * finds by name and answers with a rescan of everything; the
+		 * promotion's rollback (row 8) must not trust such a target.
+		 */
+		if (whole) {
+			thr->pruned_since = 0;
+			if (replica)
+				thr->whole_term = (uint64_t)lrec.lease_term + 1;
+		} else {
 			++thr->pruned_since;
-			if (hammer2_debug & 0x8000)
-				kprintf("syncsnap: pruned verification clindex %d keeps %s, %d since taken\n",
-				    idx, tname, thr->pruned_since);
+		}
+		if (!whole) {
+			if (hammer2_debug & 0x8000) {
+				if (credit)	/* XXX Linux: step 7b */
+					kprintf("syncsnap: pruned verification clindex %d credited, %d since unpruned\n",
+					    idx, thr->pruned_since);
+				else	/* XXX Linux: N8d, the target outlives it */
+					kprintf("syncsnap: pruned verification clindex %d keeps %s, %d since taken\n",
+					    idx, tname, thr->pruned_since);
+			}
 #if defined(HAMMER2_LOCKDEBUG)
 			if (hammer2_sync_prune_alter > 0 && thr->dbg_range_set) {
 				--hammer2_sync_prune_alter;
 				hammer2_sync_prune_alter_key(thr, list);
 			}
 #endif
-		} else if (thr->tgt_valid) {
-			thr->pruned_since = 0;
+		}
+		if (thr->tgt_valid && credit) {
 			derror = hammer2_pfs_delete_byname(pmp->pfs_hmps[idx],
 			    tname, HAMMER2_PFSDEL_TRYLOCK);
 			if (derror == 0 || derror == ENOENT) {
@@ -2239,6 +2325,8 @@ hammer2_primary_sync_thread(void *arg)
 	bzero(&thr->last_meta, sizeof(thr->last_meta));
 	thr->tgt_valid = 0;
 	thr->tgt_left = 0;
+	thr->pruned_since = 0;		/* XXX Linux: lever 2's audit */
+	thr->whole_term = 0;		/* XXX Linux: 7b */
 	thr->commit_seen = errseq_sample(&thr->pmp->fsync_err);	/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)
 	thr->dbg_nverified = 0;		/* Linux */
