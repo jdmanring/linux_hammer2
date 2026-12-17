@@ -1243,7 +1243,8 @@ done:
  * own: a difference no pruned round can see.  An inode the frontend holds
  * in memory is passed over, since its cluster keeps the destroyed chain
  * for this element and hammer2_chain_inode_find() returns that chain
- * ahead of the media's, which no skipped key could leave behind.  With
+ * ahead of the media's.  sync_prune_alter_held takes the first inode the
+ * frontend does hold instead, the state the live pass's sweep leaves.  With
  * sync_prune_alter_raise the inode is modified at a fresh tid instead, as
  * the slave's flush raises a chain over a master chain lagging its
  * children: newer than the snapshot's, and no difference a copy settles.
@@ -1277,9 +1278,11 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
 	while (chain) {
 		if (chain->bref.type == HAMMER2_BREF_TYPE_INODE) {
 			ip = hammer2_inode_lookup(pmp, chain->bref.key);
-			if (ip == NULL)
+			if (ip)
+				hammer2_inode_drop(ip);
+			if ((ip != NULL) ==
+			    (READ_ONCE(hammer2_sync_prune_alter_held) != 0))
 				break;
-			hammer2_inode_drop(ip);
 			++cached;
 		}
 		chain = hammer2_chain_next(&parent, chain, &key_next,
