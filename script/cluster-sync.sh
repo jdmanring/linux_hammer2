@@ -268,8 +268,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample 'f' '[  300.100000] syncsnap: pruned verification clindex 1 keeps CL.h2sync-tgt, 2 since taken'
 	sample 'f' '[  300.200000] syncsnap: audit clean clindex 1 after 11 pruned verifications'
 	sample 'f' '[  300.600000] syncsnap: prune off clindex 1: disabled'
-	sample 'f' '[  300.700000] syncsnap: prune alter destroyed 0000000000001234 in 0000000000001000-0000000000001fff error 0'
-	sample 'f' '[  300.800000] syncsnap: prune alter found no inode in 0000000000001000-0000000000001fff error 0'
+	sample 'f' '[  300.700000] syncsnap: prune alter destroyed 0000000000001234 in 0000000000001000-0000000000001fff error 0 cached 2'
+	sample 'f' '[  300.800000] syncsnap: prune alter found no inode in 0000000000001000-0000000000001fff error 0 cached 3'
 	# pr_warn and pr_info, which the format list does not read.
 	sample k '[  300.300000] hammer2: syncsnap: audit void clindex 1 acted 0 kept 1: the frontend wrote the slave'
 	sample k '[  300.400000] hammer2: syncsnap: audit unread clindex 1 failed 1 error 0'
@@ -358,6 +358,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'syncsnap: prune missed clindex' 1
 	pat g 'syncsnap: prune missed clindex' 1
 	pat a 'syncsnap: prune off clindex [0-9]*: disabled' 1
+	pat g 'syncsnap: prune off clindex' 1
 	pat a 'syncsnap: prune alter destroyed' 1
 	pat a 'syncsnap: prune alter found no inode' 1
 	pat a 'syncsnap: (audit (clean|void|unread)|prune missed) clindex' 4
@@ -1095,6 +1096,7 @@ finish() {
 	echo "snap-verified $(klog 'syncsnap: verified')"
 	echo "snap-prune $(klog 'syncsnap: prune clindex')"
 	echo "snap-prune-eligible $(klog 'syncsnap: prune clindex .* eligible ')"
+	echo "snap-prune-off $(klog 'syncsnap: prune off clindex')"
 	# The captures after hook 5's, how many carry the latch, and the first
 	# that does: the latch holds from there to the device's next mount,
 	# which this run does not reach.
@@ -2116,7 +2118,7 @@ if [ "$H2AUDIT" != 0 ]; then
 		/h2probe: audit end/ { exit }
 		!b { next }
 		/syncsnap: pruned verification clindex/ { pv++; next }
-		/syncsnap: prune alter destroyed/ { dk = $0; sub(/.* destroyed /, "", dk); sub(/ .*/, "", dk); de = $NF; next }
+		/syncsnap: prune alter destroyed/ { dk = $0; sub(/.* destroyed /, "", dk); sub(/ .*/, "", dk); de = $0; sub(/.* error /, "", de); sub(/ .*/, "", de); next }
 		/syncsnap: prune alter found no inode/ { dn++; next }
 		/syncsnap: audit clean clindex/ { c++; if (cl == "") cl = after(); next }
 		/syncsnap: audit void clindex/ { vo++; next }
@@ -3116,13 +3118,15 @@ check "the module runs with the parameters asked for" $? "sync_snapshot ${a:-non
 # may move the count. A module from before the skip prints none and has no
 # sync_prune, and is read. Under sync_prune every eligible pass sets its
 # threshold; without it, or without the snapshot pass, nothing is fed.
-set -- $(val ranges-run); pl=$(val pruning-lines); el=$(val snap-prune-eligible)
+# A pass that prints eligible and then pruning off (prune missed, or a
+# rescan of every inode) runs unpruned and is not counted.
+set -- $(val ranges-run); pl=$(val pruning-lines); el=$(val snap-prune-eligible); po=$(val snap-prune-off)
 if [ "${pv:-absent}" = absent ]; then
 	echo "  raw   lever 2's skip: a module without sync_prune, ${1:-none} ranges line(s)"
 else
 	[ "${1:-0}" -ge 1 ] 2>/dev/null && [ "${2:-x}" = 0 ]; check "no live or idle stamp pass returns a range record" $? "${2:-none} fed to live passes, ${3:-none} to snapshot passes, over ${1:-none} ranges line(s)"
 	if [ "$PRUNE" = 1 ] && [ "$H2SNAP" = 1 ]; then
-		[ "${pl:-x}" = "${el:-0}" ]; check "every eligible pass prunes" $? "${pl:-none} pruning line(s), ${el:-none} eligible"
+		[ "${pl:-x}" = "$(( ${el:-0} - ${po:-0} ))" ]; check "every eligible pass prunes" $? "${pl:-none} pruning line(s), ${el:-none} eligible, ${po:-none} of them with pruning off"
 		echo "  read  lever 2's skip over the run: ${3:-none} range record(s) fed to snapshot passes, module total ${4:-none}"
 	else
 		[ "${3:-x}" = 0 ] && [ "${4:-x}" = 0 ] && [ "${pl:-x}" = 0 ]; check "without sync_prune and the snapshot pass no pass returns a range record" $? "${3:-none} fed to snapshot passes, total ${4:-none}, ${pl:-none} pruning line(s)"
