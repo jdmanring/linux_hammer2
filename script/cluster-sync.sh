@@ -2194,7 +2194,7 @@ if [ "$H2AUDIT" != 0 ]; then
 		/syncsnap: pruned verification clindex/ { pv++; next }
 		/syncsnap: prune alter destroyed/ { dk = $0; sub(/.* destroyed /, "", dk); sub(/ .*/, "", dk); de = $0; sub(/.* error /, "", de); sub(/ .*/, "", de); next }
 		/syncsnap: prune alter raised/ { rk = $0; sub(/.* raised /, "", rk); sub(/ .*/, "", rk); re = $0; sub(/.* error /, "", re); sub(/ .*/, "", re); next }
-		rk != "" && /syncsnap: prune clindex [0-9]* eligible/ { rel++ }
+		(rk != "" || dk != "") && /syncsnap: prune clindex [0-9]* eligible/ { rel++ }
 		rk != "" && rn == "" && /syncsnap: audit clean clindex/ { rn = $0; sub(/.*, kept newer /, "", rn); sub(/ .*/, "", rn) }
 		/syncsnap: prune alter found no inode/ { dn++; next }
 		/syncsnap: audit clean clindex/ { c++; if (cl == "") cl = after(); next }
@@ -2205,7 +2205,7 @@ if [ "$H2AUDIT" != 0 ]; then
 		END {
 			print "audit-counts " pv + 0, c + 0, vo + 0, u + 0, m + 0, off + 0, dn + 0
 			print "audit-after " (cl == "" ? "none" : cl), (ml == "" ? "none" : ml)
-			print "audit-destroyed " (dk == "" ? "none" : dk), (de == "" ? "none" : de)
+			print "audit-destroyed " (dk == "" ? "none" : dk), (de == "" ? "none" : de), rel + 0
 			# the raised inode, its error, the newer keeps of the first clean
 			# audit after it, and the passes after it the capture let prune
 			print "audit-raised " (rk == "" ? "none" : rk), (re == "" ? "none" : re), (rn == "" ? "none" : rn), rel + 0
@@ -3310,7 +3310,7 @@ fi
 if [ "$AUDIT" != 0 ]; then
 	set -- $(val audit-counts); apv=${1:-x}; ac=${2:-x}; avo=${3:-x}; au=${4:-x}; am=${5:-x}; aoff=${6:-x}; adn=${7:-x}
 	set -- $(val audit-after); acl=${1:-none}; aml=${2:-none}
-	set -- $(val audit-destroyed); adk=${1:-none}; ade=${2:-none}
+	set -- $(val audit-destroyed); adk=${1:-none}; ade=${2:-none}; adel=${3:-none}
 	set -- $(val audit-void-touch); atc=${1:-none}; atin=${2:-none}
 	aev=$(val audit-early-verdict); aein=$(val audit-early-inode)
 	set -- $(val audit-raised); ark=${1:-none}; are=${2:-none}; arn=${3:-none}; arel=${4:-none}
@@ -3318,11 +3318,21 @@ if [ "$AUDIT" != 0 ]; then
 	ad="$(val audit-passes) pass(es), $apv pruned verification(s) kept, clean $ac after ${acl}, void $avo, unread $au, missed $am after ${aml}, disabled after it $aoff, sync_prune_missed ${amp:-unread}, target listed at the verdict ${alv:-unread}"
 	case $AUDIT in
 	clean)
+		if ! [ "$apv" -ge 1 ] 2>/dev/null; then
+			# A phase the capture vetoed throughout prunes nothing and
+			# so audits nothing, which is not the audit's reading.
+			cnr="${cnr:+$cnr; }no pass of the audit phase pruned: $apv pruned verification(s)"
+		else
 		[ "$ac" -ge 1 ] 2>/dev/null && [ "$avo" = 0 ] && [ "$au" = 0 ] && [ "$am" = 0 ] && [ "${amp:-x}" = 0 ] && [ "$acl" = $((PRUNEK - 1)) ] && [ "${alv:-x}" = 0 ]
-		check "audit: the pass after K - 1 pruned verifications audits, finds nothing the pruned rounds skipped, and deletes the target" $? "$ad" ;;
+		check "audit: the pass after K - 1 pruned verifications audits, finds nothing the pruned rounds skipped, and deletes the target" $? "$ad"
+		fi ;;
 	alter)
 		if [ "$adn" != 0 ] || [ "$adk" = none ] || [ "$ade" != 0 ]; then
 			cnr="${cnr:+$cnr; }the alter destroyed nothing: inode ${adk}, error ${ade}, $adn range(s) with none"
+		elif ! [ "$adel" -ge 1 ] 2>/dev/null; then
+			# as for raise: a pass vetoed after the destroy reads as
+			# the noaudit control does
+			cnr="${cnr:+$cnr; }no pass after the destroy was eligible to prune: inode ${adk}, eligible ${adel}"
 		else
 			[ "$am" -ge 1 ] 2>/dev/null && [ "${amp:-x}" = 1 ] && [ "$aoff" -ge 1 ] 2>/dev/null && [ "${alv:-x}" = 0 ] && [ "${ar:-x}" = 1 ]
 			check "audit: an inode destroyed on the slave inside a pruned range is the audit's difference, pruning is disabled after it, and the inode is back" $? "$ad; inode $adk on the slave's CL ${ar:-unread} time(s)"
