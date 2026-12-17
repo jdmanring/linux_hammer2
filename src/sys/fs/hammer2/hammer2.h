@@ -1173,6 +1173,9 @@ struct hammer2_thread {
 	errseq_t		commit_seen;	/* Linux: a lease replica's commit's cursor on pmp->fsync_err */
 #if defined(HAMMER2_LOCKDEBUG)
 	int			dbg_nverified;	/* Linux: verified snapshot passes, the instrument's */
+	hammer2_key_t		dbg_range_beg;	/* Linux: sync_prune_alter's range */
+	hammer2_key_t		dbg_range_end;
+	int			dbg_range_set;
 #endif
 	/*
 	 * XXX Linux: the inodes whose last scan kept or failed a key, which
@@ -1245,6 +1248,12 @@ struct hammer2_thread {
 	int			tgt_valid;
 	int			tgt_left;
 	/*
+	 * XXX Linux: lever 2's kept target (doc/SYNC_DESIGN.md, "Backstops
+	 * and S5").  Verifications since the target was taken whose last
+	 * round was pruned; they keep it, and the sync_prune_k-th is audited.
+	 */
+	int			pruned_since;
+	/*
 	 * XXX Linux: 1b of doc/SYNC_DESIGN.md.  The PFS-root keys a snapshot
 	 * round replaced, inserted, destroyed or deferred, recorded in the set
 	 * narrow_rec names while the next round reads the other; a round whose
@@ -1301,6 +1310,14 @@ struct hammer2_pfs {
 	 * narrowed verify round, 1b of doc/SYNC_DESIGN.md.
 	 */
 	unsigned int		remote_detaches;
+	/*
+	 * XXX Linux: modifying XOPs run on a SLAVE element of this PFS, at
+	 * their start and after their retire, flushes and chain syncs
+	 * excepted; read by the synchronization pass's audit round, which a
+	 * frontend write to the slave voids (hammer2_xop_start_except()).
+	 */
+	unsigned int		slave_front_start;
+	unsigned int		slave_front_done;
 	/*
 	 * XXX Linux: synchronization passes reading this PFS as their source
 	 * snapshot.  Raised under hammer2_mntlk by the pass that took the
@@ -1368,6 +1385,8 @@ extern int hammer2_debug;
 extern int hammer2_sync_snapshot;	/* XXX Linux: see hammer2_synchro.c */
 extern int hammer2_sync_walks;		/* XXX Linux: see hammer2_synchro.c */
 extern int hammer2_sync_prune;		/* XXX Linux: see hammer2_synchro.c */
+extern int hammer2_sync_prune_k;	/* XXX Linux */
+extern int hammer2_sync_prune_missed;	/* XXX Linux */
 extern int hammer2_remote_timeout_ms;	/* Linux: see hammer2_remote.c */
 extern int hammer2_lease_ack_ms;	/* Linux */
 extern unsigned int hammer2_cluster_tls_timeout_ms; /* Linux: see hammer2_iocom.c */
@@ -1428,6 +1447,8 @@ extern int hammer2_sync_assert_cn;	/* Linux */
 extern int hammer2_sync_narrow_alter;	/* Linux */
 extern int hammer2_sync_veto_hook;	/* Linux */
 extern int hammer2_sync_slave_nofront;	/* Linux */
+extern int hammer2_sync_prune_alter;	/* Linux */
+extern int hammer2_sync_audit_hold_ms;	/* Linux */
 extern int hammer2_sync_lease_live;	/* Linux */
 int hammer2_veto_hook_take(int, int, int);	/* Linux */
 void hammer2_veto_hook_writer(int);	/* Linux */

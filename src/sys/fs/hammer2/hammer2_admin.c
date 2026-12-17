@@ -585,6 +585,8 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
     int notidx)
 {
 	hammer2_inode_t *ip1 = xop->ip1;
+	hammer2_pfs_t *fpmp = ip1->pmp;	/* Linux: the audit's counters */
+	uint32_t front = 0;
 	uint32_t mask;
 	int i, withdrawn;	/* Linux: withdrawn */
 	int replica, own;	/* Linux: R1 */
@@ -713,6 +715,18 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 			continue;
 		}
 #endif
+		/*
+		 * Linux: a write the synchronization pass's audit counts; see
+		 * hammer2_pfs.slave_front_start.  The pass's own XOPs name its
+		 * slot and never come here.
+		 */
+		if ((xop->flags & HAMMER2_XOP_MODIFYING) &&
+		    fpmp->pfs_types[i] == HAMMER2_PFSTYPE_SLAVE &&
+		    desc != &hammer2_inode_flush_desc &&
+		    desc != &hammer2_inode_flush_ordered_desc &&
+		    desc != &hammer2_inode_chain_sync_desc &&
+		    desc != &hammer2_ipcluster_desc)
+			front |= 1U << i;
 		atomic_set_32(&xop->chk_mask, 1U << i);
 	}
 #if defined(HAMMER2_LOCKDEBUG)
@@ -750,6 +764,8 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 			msleep(READ_ONCE(hammer2_xop_gap_ms));
 #endif
 		atomic_set_32(&xop->run_mask, mask);
+		if (front & mask)	/* Linux */
+			atomic_add_int(&fpmp->slave_front_start, 1);
 
 		if (hammer2_xop_active(xop)) {
 			/* XXX Linux: a remote element runs over its connection */
@@ -760,6 +776,8 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 			hammer2_xop_feed(xop, NULL, i, ECONNABORTED);
 			hammer2_xop_retire(xop, mask);
 		}
+		if (front & mask)	/* Linux */
+			atomic_add_int(&fpmp->slave_front_done, 1);
 	}
 	if (!(xop->flags & HAMMER2_XOP_ORDERHOLD))	/* Linux */
 		hammer2_xop_order_release(xop);
