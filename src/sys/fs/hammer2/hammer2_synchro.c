@@ -1240,6 +1240,10 @@ done:
  * sync_prune_alter_raise the inode is modified at a fresh tid instead, as
  * the slave's flush raises a chain over a master chain lagging its
  * children: newer than the snapshot's, and no difference a copy settles.
+ * The raise is then written by the pass's own flush, since it models a
+ * chain the slave's flush wrote: left modified, the chain sits under no
+ * inode in memory, no later flush of the mounted element reaches it, and
+ * the capture's count leg vetoes every pass until the unmount.
  */
 static void
 hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
@@ -1248,8 +1252,9 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
 	hammer2_pfs_t *pmp = thr->pmp;
 	hammer2_chain_t *parent, *pparent, *chain;
 	hammer2_inode_t *ip;
-	hammer2_key_t key_next;
-	int error = 0, cached = 0;
+	hammer2_key_t key_next, rkey = 0;
+	hammer2_tid_t rtid = 0;
+	int error = 0, cached = 0, raised = 0;
 
 	hammer2_trans_init(pmp, 0);
 	parent = hammer2_sync_slave_chain(thr, 0, NULL, 1, &pparent, list);
@@ -1278,10 +1283,9 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
 		error = hammer2_chain_modify(chain, hammer2_trans_sub(pmp), 0, 0);
 		if (error == 0)
 			hammer2_sync_setflush(chain);	/* as a copy is */
-		kprintf("syncsnap: prune alter raised %016llx in %016llx-%016llx tid %016llx error %d cached %d\n",
-		    (long long)chain->bref.key, (long long)thr->dbg_range_beg,
-		    (long long)thr->dbg_range_end,
-		    (long long)chain->bref.modify_tid, error, cached);
+		raised = 1;
+		rkey = chain->bref.key;
+		rtid = chain->bref.modify_tid;
 	} else if (chain) {
 		key_next = chain->bref.key;
 		error = hammer2_sync_destroy(thr, &parent, &chain, 0,
@@ -1303,6 +1307,14 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
 		hammer2_chain_drop(parent);
 	}
 	hammer2_trans_done(pmp, 0);
+	if (raised) {
+		if (error == 0)
+			error = hammer2_sync_flush(thr, list);
+		kprintf("syncsnap: prune alter raised %016llx in %016llx-%016llx tid %016llx error %d cached %d\n",
+		    (long long)rkey, (long long)thr->dbg_range_beg,
+		    (long long)thr->dbg_range_end, (long long)rtid, error,
+		    cached);
+	}
 }
 #endif
 
