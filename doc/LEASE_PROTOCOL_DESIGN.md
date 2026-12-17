@@ -78,8 +78,9 @@ passes plus an unpruned one, and the exit is re-read on that figure.
 - The acknowledgment's wake is section 6's W1': a one-way hint from the
   holder that sets the flag, the 5 s poll behind it if the hint is lost.
 - A pruned pass neither acknowledges nor stamps `update_tid`
-  (`doc/SYNC_DESIGN.md:1466-1471`); that is the rule this section either
-  keeps or replaces.
+  (`doc/SYNC_DESIGN.md:1479-1481`); that is the rule this section either
+  keeps or replaces. Since 1.0.161 a lease replica's pruned verification
+  acknowledges, choice (b) as built (`doc/SYNC_DESIGN.md:1548`).
 
 ### The figures on record
 
