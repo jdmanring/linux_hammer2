@@ -598,31 +598,31 @@ root (`hammer2_synchro.c:886`), drains the inodes that scan deferred,
 and scans the root again until a root scan defers nothing. That rescan
 does two jobs. It continues a root scan that stopped at the deferral
 cap, which breaks the loop once more than 1000 deferrals are listed
-(`:3341-3377`), before either cursor advances. And it stamps the root,
-since a scan that deferred returns `EAGAIN` (`:3451-3452`) and the
-stamp is taken only by a scan that did not (`:3462`). On a snapshot
+(`:3352-3388`), before either cursor advances. And it stamps the root,
+since a scan that deferred returns `EAGAIN` (`:3462-3463`) and the
+stamp is taken only by a scan that did not (`:3473`). On a snapshot
 pass whose root scan ended at the end of both key spaces (`exit` 1;
-`exit` 2 is the source scan's error, `:2808-2811`), with nothing failed
+`exit` 2 is the source scan's error, `:2819-2822`), with nothing failed
 and `rescan_now` set or not, the second job is the only one: every root
 key the scan found unequal was replaced, inserted, destroyed or deferred,
 and every deferred inode was scanned and stamped by its own call, or
-left unstamped as newer than the snapshot (`:2652-2657`, `:2673`),
+left unstamped as newer than the snapshot (`:2663-2668`, `:2684`),
 before the drain removed it. A key the scan found equal is either still
 equal, and the rescan finds nothing, or a writer changed it after the
 scan. Then the two differ: the carried rescan would put back a key the
-writer deleted (`:3184-3189`) and keep one it wrote, where 1a stamps the
-root over both. The next pass scans the root whatever its tid (`:1770`),
+writer deleted (`:3195-3200`) and keep one it wrote, where 1a stamps the
+root over both. The next pass scans the root whatever its tid (`:1772`),
 and a change the master also took is in the next snapshot. One the
 slave took alone is settled only in part, and the same under both
-forms: a key it added is destroyed by the cut rule (`:2974`) once older
+forms: a key it added is destroyed by the cut rule (`:2985`) once older
 than the cut, but a key it rewrote is kept as newer at the key
-(`:3098-3121`) and at the inode (`:2652-2658`), with no cut test, until
+(`:3109-3132`) and at the inode (`:2663-2669`), with no cut test, until
 the master writes that key again. That is carried behavior, which 1a
 neither causes nor cures. When round 1
-acted on nothing no second round runs (`:1834`), so 1a's backstop is the
+acted on nothing no second round runs (`:1845`), so 1a's backstop is the
 next pass and not the second round. The rescan is replaced by the stamp alone: the stamp block run for the root
 with no iteration, with the first scan's count of kept and failed keys
-passed to the root's rescan note (`:3558`), which a stamp with no scan
+passed to the root's rescan note (`:3569`), which a stamp with no scan
 would otherwise clear. The carried rescan counts the root's kept keys a
 second time, so `list->kept` reads lower under 1a, and the harness's
 kept readings move with it. A scan that stopped at the cap is resumed
@@ -636,24 +636,24 @@ Resuming is scoped to snapshot passes: on the live pass, and with
 segment would stamp the root with a tid newer than the one the first
 segment compared against, so the live pass keeps the carried rescan.
 With `rescan_now` set a segment defers each root inode it reaches
-(`:3161-3165`); the carried rescan reached the same set from key 0 past a
+(`:3172-3176`); the carried rescan reached the same set from key 0 past a
 watermark of the keys it deferred (1.0.65), walking every key below each
 cap again, and kept that pass until the record's "A restarted pass
 resumes its capped root scan". Expected: two walks a one-file
 pass where the carried pass takes three.
 
 **1b, the second verify round.** Before each round the snapshot root is
-put on the rescan set (`:1770`), and the rounds end at one that acts on
-nothing (`:1834-1835`); that round, if it also kept no key the snapshot
-lacks, is what "verified" means (`:1861-1862`), and on it the target, the slave's last known-good copy, is deleted unless that round was pruned (N8d, below). A
+put on the rescan set (`:1772`), and the rounds end at one that acts on
+nothing (`:1845-1846`); that round, if it also kept no key the snapshot
+lacks, is what "verified" means (`:1872-1873`), and on it the target, the slave's last known-good copy, is deleted unless that round was pruned (N8d, below). A
 one-file pass acts in round 1 and pays a whole round 2 to show it is
 done (1.0.63, acted 2 then 0). The narrowed round compares again only
 the root keys round 1 replaced, inserted, destroyed or deferred, held in
 a set of fixed size. What it catches that round 1's own counts cannot
 was an inode stamp whose error the stamp block discarded (`nerror`,
-`:3517`), caught by that inode's root key comparing unequal again; a
+`:3528`), caught by that inode's root key comparing unequal again; a
 failed root stamp no round caught. Since 1.0.65 a failed stamp fails the
-pass (`:3529-3532`), so the narrowed round need not catch it. The
+pass (`:3540-3543`), so the narrowed round need not catch it. The
 narrowed round equals the carried one when all of these
 hold, and the carried round runs otherwise:
 
@@ -673,10 +673,10 @@ hold, and the carried round runs otherwise:
   one function that clears a slot, reads the same at both, and
   `HAMMER2_CTL_NOROGATE` is off.
 
-The count is read a third time at the verdict (`hammer2_synchro.c:1869-1875`). If it moved
+The count is read a third time at the verdict (`hammer2_synchro.c:1880-1886`). If it moved
 since the pass began, a narrowed round that acted on nothing does
 not verify: the pass ends `detached`, a print of its own beside
-`newer` and `interrupted` (`hammer2_synchro.c:2019-2047`), so a harness does not read it
+`newer` and `interrupted` (`hammer2_synchro.c:2030-2058`), so a harness does not read it
 as a pass that ran out of rounds, the target stands, and the next pass
 decides afresh. As built the choice of each round is printed under
 `hammer2_debug` 0x8000, `syncsnap: narrowed` with its key count or
@@ -690,13 +690,13 @@ the root's tid gate by the rescan set: that call takes the root off the
 set, and round 1 has already stamped the slave root with the snapshot's
 tid. Each later call, and a 1a segment resumed in a round after the
 first, which meets the same gate, is let through as going on with the
-round's walk (`list->root_cont`, `hammer2_synchro.c:2632-2634`). As first
+round's walk (`list->root_cont`, `hammer2_synchro.c:2643-2645`). As first
 built the later calls returned at the gate unscanned, so a round of two
 or more keys compared only its first; every narrowed round the fleet had
 read named one key, so nothing failed, and the review that read the code
 found it. A narrowed call is bounded to its key on both cursors, and the
 slave cursor is held to that bound after every arm
-(`hammer2_synchro.c:2799-2803`), since `hammer2_sync_destroy()`
+(`hammer2_synchro.c:2810-2814`), since `hammer2_sync_destroy()`
 repositions to `HAMMER2_KEY_MAX` and the sweep would otherwise destroy
 the slave keys past the one it was given.
 
@@ -722,7 +722,7 @@ peer's span goes, and the pass's reads of its source snapshot continue
 detached and the slot can be registered again later, which is why the
 condition reads the detach count and not two samples of the slot.
 Another element's sync thread reaches only chains of its own element,
-each found by its `clindex` (`hammer2_synchro.c:326`, `:2577`, `:2739`),
+each found by its `clindex` (`hammer2_synchro.c:326`, `:2588`, `:2750`),
 and the pass's own snapshot, other threads' syncs and the remote
 server's snapshot commands (`hammer2_remote.c:169-171`) touch the slave's
 root chain (`:838`, `hammer2_ioctl.c:1277-1282`) and no root key. Under these a key round 1 found equal is still
@@ -795,19 +795,19 @@ acknowledging pass paying the full round, no saving for the lease.
 
 **The idle stamp pass stays.** After a verified pass the next cadence
 can find the master idle and run the live pass as the idle stamp
-(`hammer2_synchro.c:1509-1518`). A shortcut taking the root's stamp without that walk was
+(`hammer2_synchro.c:1511-1520`). A shortcut taking the root's stamp without that walk was
 weighed and dropped: of 336 idle stamps in the logs kept since
 2026-10-20, 23 deferred or acted, 17 of them after a pass that verified
 while keeping keys, which "verified" allowed for any kept key until
 1.0.130; a pass that kept a key the snapshot lacks no longer verifies
-(`hammer2_synchro.c:1861-1862`), and one that kept a key as newer still
+(`hammer2_synchro.c:1872-1873`), and one that kept a key as newer still
 does, since a slave inode can read newer by its own flush's raise over a
 master inode that lags its children. On
 `fixtures/wire-run-20261026-151912-b.klog`, over the wire with
 read-write mounts refused, an idle stamp at 255.684 s replaced one key
 and deferred and scanned inode 0x534. The stamp pass is what settles
 those keys, and nothing would revisit them once the root's stamp
-equaled the master's (`hammer2_synchro.c:1506-1507`). A lease
+equaled the master's (`hammer2_synchro.c:1508-1509`). A lease
 replica runs no live pass, the idle stamp included
 (`doc/LEASE_PROTOCOL_DESIGN.md`, section 11, I2), since its source
 writes throughout the holder's term.
@@ -841,7 +841,7 @@ at the end of every arm catch it, and each control is placed where its
 change executes:
 
 - the resume, in an arm that changes 4000 inodes, more than the 1001
-  deferrals a capped segment takes (`hammer2_synchro.c:3341`) times the
+  deferrals a capped segment takes (`hammer2_synchro.c:3352`) times the
   three verify rounds (`:1076`), so the cap fires in every round, with a scratch build that drops both the resume
   and 1a's end-reached test, so the stamp is taken after a capped
   segment: each round after the first must then act again on the keys
@@ -1027,7 +1027,7 @@ source before it was applied, and no lever-2 code precedes it.
 
 2. *Adoption.* Replaces "adopted beside that arm", which left the vetoed
    pass unstated. A pass adopts its candidate (`last_gen` takes it)
-   only in the verified arm (`hammer2_synchro.c:1898`), and only when
+   only in the verified arm (`hammer2_synchro.c:1909`), and only when
    the candidate is valid: the two reads at each point agreed, the two
    points agreed, and every leg of item 1 was clear. A pass with an
    invalid candidate may still verify, unpruned, and keeps the
@@ -1044,7 +1044,7 @@ source before it was applied, and no lever-2 code precedes it.
    `hammer2_pfs_snapshot()` has four callers: the user ioctl
    (`hammer2_ioctl.c:1005`), the server for a remote slave
    (`hammer2_remote.c:838`), and the thread's source and target calls
-   (`hammer2_synchro.c:1578, 1645`). It gains an out-parameter beside
+   (`hammer2_synchro.c:1580, 1647`). It gains an out-parameter beside
    `mtidp` for the candidate and its validity; the ioctl and the target
    call pass NULL and capture nothing, so a target call, which reads
    the slave device's own unrelated generation (0x12 to 0x44 against
@@ -1062,7 +1062,7 @@ source before it was applied, and no lever-2 code precedes it.
    beside `pfs_hmps[]`. The candidate records the source slot's and the
    slave slot's values; `last_gen` is used only while both slots still
    carry them, and is zeroed otherwise, as it is at thread start
-   (beside `thr->snap_cut = 0`, `hammer2_synchro.c:2178`). A volume
+   (beside `thr->snap_cut = 0`, `hammer2_synchro.c:2189`). A volume
    cannot be replaced under a mounted device, so an older image swapped
    in for either element, flushed past `last_gen` or not, arrives
    through a detach (`hammer2_vfsops.c:1526`, `hammer2_remote.c:4723`)
@@ -1123,7 +1123,7 @@ source before it was applied, and no lever-2 code precedes it.
    from the refreshed slot, so the copy is always of a flushed root,
    never of a root the frontend dirtied after the call's sync. It
    cannot refuse the target: the thread runs no pass without one
-   (`hammer2_synchro.c:1637-1639`), which would also stop the pass-end
+   (`hammer2_synchro.c:1639-1641`), which would also stop the pass-end
    flush, the slot's other refresh. The ungated refresh of 1.0.84 is that
    answer to the stale-slot candidate in every build; track R item 6's
    third-element reading stays open. The exemption is no wider: the sync's
@@ -1140,14 +1140,14 @@ source before it was applied, and no lever-2 code precedes it.
    still run on every element. The shape also reads both queues empty
    at every sync the thread starts while the knob is armed, so a stage
    1 that found work there is a reading, not an assumption. The shape has one slave; with two, the thread's
-   election XOP (`hammer2_synchro.c:1376`), which excludes only its own
+   election XOP (`hammer2_synchro.c:1378`), which excludes only its own
    index, would meet the other, and the knob's effect there is not
    designed. An inode the frontend creates under the knob gets its
    in-memory cluster from the XOP's elements, so its slave index holds
    no chain; a snapshot pass reaches the slave by inode number
    (`hammer2_sync_slave_chain()`, `hammer2_synchro.c:316`) and is not
    affected, while the live idle stamp pass reaches it through the
-   inode (`:2577`) and finds NULL, which the ternary at `:2624-2625`
+   inode (`:2588`) and finds NULL, which the ternary at `:2635-2636`
    reads as nothing to update: a skip, not a failure. The shape
    unmounts the cluster PFS before the timed pass, which evicts those
    inodes, and one idle stamp pass after a knob change is read with the
@@ -1245,29 +1245,29 @@ source before it was applied, and no lever-2 code precedes it.
    at the recursion returns it with the key after its range
    (`:2662-2674`), and a chain modified since has its `mirror_tid`
    raised, which the bref comparison after the lock catches. The slave
-   side's arm (`hammer2_synchro.c:3045`) takes a record as the merge's
+   side's arm (`hammer2_synchro.c:3056`) takes a record as the merge's
    focus. A slave key below it has taken the carried arms; a key inside
-   it moves the slave cursor past the range in one lookup (`:3394`), so
+   it moves the slave cursor past the range in one lookup (`:3405`), so
    nothing there is compared, replaced or swept; a key past it, or none,
    moves the source on. A slave chain that overlaps a record without
    lying inside it ends the scan failed: two trees holding the same keys
    cannot produce one, since a leaf's range is smaller than any indirect
    block's. `sync_prune` (`hammer2_vfsops.c:218`) sets the threshold to
    the thread's last verified generation on an eligible pass only.
-   Left open: the skip's relookup (`hammer2_synchro.c:3399`) writes
+   Left open: the skip's relookup (`hammer2_synchro.c:3410`) writes
    `serror` and nothing reads it, as with the carried
-   `hammer2_chain_next()` beside it (`:3387`, under upstream's
-   `XXX serror / merror rollup` at `:2428`). A slave lookup error after
+   `hammer2_chain_next()` beside it (`:3398`, under upstream's
+   `XXX serror / merror rollup` at `:2439`). A slave lookup error after
    a skip reads as the slave's scan ending, and the source's remaining
    keys go to the insert arm. It is fixed with the carried call's case,
    not alone.
 
 8. *Scope, cited.* Replaces the uncited "Scope" paragraph's assertion.
    The threshold is set only on the snapshot pass's source scan, where
-   `snap` is true (`hammer2_synchro.c:2507`, the scan's inode belonging
+   `snap` is true (`hammer2_synchro.c:2518`, the scan's inode belonging
    to the snapshot PFS rather than the thread's), never on the live
    pass nor on the idle stamp pass, which is a live pass inside a
-   snapshot thread (`:1503-1518`). A count of `syncsnap: prune` lines
+   snapshot thread (`:1505-1520`). A count of `syncsnap: prune` lines
    cannot carry the assertion, since only a snapshot pass prints one
    and it reads 0 under `H2_SYNC_SNAPSHOT=0` whatever the code does.
    The variant counts every range record it returns in a module-wide
@@ -1281,7 +1281,7 @@ source before it was applied, and no lever-2 code precedes it.
 
    As built, the counter is `hammer2_prune_ranges`
    (`hammer2_chain.c:2706`), the threshold is set at
-   `hammer2_synchro.c:2708`, and every `hammer2_sync_pass()` prints
+   `hammer2_synchro.c:2719`, and every `hammer2_sync_pass()` prints
    `syncsnap: ranges clindex N live|snapshot fed F skipped S total T`
    (`:1028`), `fed` being the counter's move while it ran.
    `cluster-sync.sh` reads it on every run: no live line may be fed, and
@@ -1370,12 +1370,12 @@ below cut N, with no fixed slack bounding a stalled writer
 
 **The prune predicate and its proof.** The pass records a per-thread
 last-verified generation, sampled as a candidate around the snapshot and
-adopted only in the verified arm (`hammer2_synchro.c:1861-1862` computes
-`verified`, `:1876` sets the next pass's cut, `:1898-2011` is the verified
+adopted only in the verified arm (`hammer2_synchro.c:1872-1873` computes
+`verified`, `:1887` sets the next pass's cut, `:1909-2022` is the verified
 arm that deletes the target; the candidate is adopted beside that arm, and
-`thr->snap_cut` cannot serve because `:1876` runs on every pass, verified
+`thr->snap_cut` cannot serve because `:1887` runs on every pass, verified
 or not. Which pass adopts, and on what candidate, is the amendment's
-item 2; the generation is zeroed at thread start (beside `:2178`) and
+item 2; the generation is zeroed at thread start (beside `:2189`) and
 bound to the source's and the slave's attachment instances (item 4), and
 under the lease a term or holder change is another device and counter.
 The candidate is read from
@@ -1446,7 +1446,7 @@ not as a lever that silently never fires.
 Slave half: the slave side iterates its own key space and sweeps what
 the source lacks, so a skipped source range must reach the slave as an
 explicit record through the feed and collect, suppressing the sweep
-(`hammer2_synchro.c:2816-2835, 2924-2927, 2938-2940`) inside it. In
+(`hammer2_synchro.c:2827-2846, 2935-2938, 2949-2951`) inside it. In
 a local shape where the frontend writes the slave, the default shape's
 and not the knob's of amendment item 5, that record is also what the
 slave-side test reads: a slave key altered inside a pruned range
@@ -1470,9 +1470,9 @@ never prune. Where the threshold is set and what counts as the assertion
 under `H2_SYNC_SNAPSHOT=0` are the amendment's item 8.
 
 **Backstops and S5.** A wrong prune deletes the last known-good target
-(the verified arm deletes it, `hammer2_synchro.c:1998-2011`; the snapshot
+(the verified arm deletes it, `hammer2_synchro.c:2009-2022`; the snapshot
 carries `pfs_lsnap_tid`, `hammer2_ioctl.c:1282, 1398`; the next pass's cut
-is set at `hammer2_synchro.c:1876`), so the lever takes the target
+is set at `hammer2_synchro.c:1887`), so the lever takes the target
 lifecycle of branch K: the target is kept across pruned verifications and
 retaken at an unpruned one every K passes and on any `rescan_all`, with
 the target's staleness and held space stated; only an unpruned full round
@@ -1493,16 +1493,16 @@ then the K-th round, and the detection line and the retaken target must
 read.
 
 **As built (N8d).** A pruned verification keeps the target
-(`hammer2_synchro.c:1986-1988`), and `thr->pruned_since` counts them.
-The pass after `sync_prune_k - 1` of them is audited (`:1752`): once its
+(`hammer2_synchro.c:1997-1999`), and `thr->pruned_since` counts them.
+The pass after `sync_prune_k - 1` of them is audited (`:1754`): once its
 pruned rounds verify, it clears the threshold and the narrowing and runs
-one more round on the same frozen snapshot (`:1827`). The archive's rule,
+one more round on the same frozen snapshot (`:1829`). The archive's rule,
 any act in an unpruned pass after pruned verifications, is not what was
 built, because the master's ordinary writes since the snapshot make every
 such pass act; a round on the snapshot the pruned rounds read has nothing
 to copy unless they skipped it. Every act of the audit round, and every
 key it keeps that the snapshot lacks above the cut, is then a skipped
-difference (`:1785`), unless the frontend wrote the slave in the window.
+difference (`:1787`), unless the frontend wrote the slave in the window.
 A key kept as newer is not one: the slave's own flush raises a chain over
 a master chain lagging its children, which every round that compares it
 keeps and only the master's next write settles, so counting it read such
@@ -1514,23 +1514,23 @@ of counters on the PFS,
 dispatched to a SLAVE element (the two flushes, the chain sync and
 `hammer2_ipcluster_desc` excepted, `hammer2_admin.c:729`, `:768`, `:780`), and
 the window is whole when the two were equal before the pass took its
-source snapshot (`hammer2_synchro.c:1576`) and the first has not moved
+source snapshot (`hammer2_synchro.c:1578`) and the first has not moved
 after the audit round. A frontend write after the cut leaves the slave a
 key the snapshot lacks, which the audit round keeps wherever the pruned
 rounds reached, so the window opens at the cut and not at a round. A difference in a
 whole window prints `hammer2: syncsnap: prune missed` at warning level,
 sets `sync_prune_missed`, and every later pass runs unpruned ("prune off
-... disabled", `hammer2_synchro.c:1746`) until the parameter is cleared by hand; in a
+... disabled", `hammer2_synchro.c:1748`) until the parameter is cleared by hand; in a
 broken window it prints "audit void" and disables nothing; a round that
 only failed or erred prints "audit unread". The audited pass's later
 rounds are unpruned, so a missed difference is copied by the same pass
 and the target goes at its whole verification. Whether the last round
-was unpruned (`:1851`) gates the level record (`:1906`), a lease
-replica's commit and VERIFIED (`:1938`) and the target's delete; the
-generation's adoption (`:1893`) is unchanged. So a pruned verification
+was unpruned (`:1862`) gates the level record (`:1917`), a lease
+replica's commit and VERIFIED (`:1949`) and the target's delete; the
+generation's adoption (`:1904`) is unchanged. So a pruned verification
 acknowledges nothing, as this section requires; with `sync_prune` 0 that
 path was unreached. A pass asked to compare every inode runs unpruned
-(`:1746`), which is the first pass of a thread that finds a kept target
+(`:1748`), which is the first pass of a thread that finds a kept target
 by name: an unmount after a pruned verification leaves the target on the
 slave's media, and the next mount's first pass deletes it once it
 verifies whole. The default of `sync_prune_k` in the code, 12, is
@@ -1565,7 +1565,7 @@ applies within traversed ranges, and the destroy-in-a-narrowed-call shape
 the plan leaves undriven is driven here as the control: a destroy inside
 a would-be-pruned range must either keep the range unpruned or arrive
 through the traversed path, never vanish inside a skip. A
-segment the 1000-deferral cap stops (`hammer2_synchro.c:3341-3347`)
+segment the 1000-deferral cap stops (`hammer2_synchro.c:3352-3358`)
 resumes from the lowest key not yet compared on either cursor past the
 cap's break, on snapshot passes only (the resume consumer is gated on
 `walks` at `:980-986`, and `walks` is snapshot-only at `:846-854`); the
