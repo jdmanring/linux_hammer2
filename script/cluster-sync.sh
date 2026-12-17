@@ -264,6 +264,28 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample k '[25486.472663] BUG: KASAN: vmalloc-out-of-bounds in hammer2_chain_drop+0x147e/0x1ac0 [hammer2]'
 	sample k '[25208.475637] Oops: general protection fault, probably for non-canonical address 0xdffffc0000000000: 0000 [#1] SMP KASAN NOPTI'
 	sample k '[  953.750790] UBSAN: shift-out-of-bounds in hammer2_bulkfree.c:1222:10'
+	# N8d's lines, built from their formats: no kept run has printed them.
+	sample 'f' '[  300.100000] syncsnap: pruned verification clindex 1 keeps CL.h2sync-tgt, 2 since taken'
+	sample 'f' '[  300.200000] syncsnap: audit clean clindex 1 after 11 pruned verifications'
+	sample 'f' '[  300.600000] syncsnap: prune off clindex 1: disabled'
+	sample 'f' '[  300.700000] syncsnap: prune alter destroyed 0000000000001234 in 0000000000001000-0000000000001fff error 0'
+	sample 'f' '[  300.800000] syncsnap: prune alter found no inode in 0000000000001000-0000000000001fff error 0'
+	# pr_warn and pr_info, which the format list does not read.
+	sample k '[  300.300000] hammer2: syncsnap: audit void clindex 1 acted 0 kept 1: the frontend wrote the slave'
+	sample k '[  300.400000] hammer2: syncsnap: audit unread clindex 1 failed 1 error 0'
+	sample k '[  300.500000] hammer2: syncsnap: prune missed clindex 1 acted 1 kept 0 after 2 pruned verifications; pruning disabled'
+	sample k '[  300.900000] hammer2: sync audit held 20000 ms'
+	sample k '[  301.000000] hammer2: sync audit hold ended'
+	for f in 'pr_info("hammer2: syncsnap: audit void clindex %d acted %d kept %d: the frontend wrote the slave' \
+	    'pr_info("hammer2: syncsnap: audit unread clindex %d failed %d error %d' \
+	    'pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept %d after %d pruned verifications; pruning disabled' \
+	    'HAMMER2_DEBUG_HOLD(hammer2_sync_audit_hold_ms, "sync audit")'; do
+		command grep -qF "$f" "$src"/hammer2_synchro.c || bad "no $f in $src/hammer2_synchro.c"
+	done
+	command grep -qF 'pr_info("hammer2: %s held %u ms' "$src"/hammer2_vfsops.c && command grep -qF 'pr_info("hammer2: %s hold ended' "$src"/hammer2_vfsops.c ||
+	    bad "no debug hold's two lines in $src/hammer2_vfsops.c"
+	sample h '[  299.000000] h2probe: audit begin'
+	sample h '[  301.100000] h2probe: audit end'
 	sample h '[  489.031291] h2probe: bigdir write start'
 	sample h '[  757.721149] h2probe: bigdir write end'
 	sample p '[   80.400000] h2mem: 3512345 123456'
@@ -328,6 +350,21 @@ if [ "${1:-}" = "--selftest" ]; then
 	# newer inode, end.
 	pat E 'syncsnap: (begin|stale|target|pass|verify|verified|unverified|newer|end)' 14
 	pat g 'h2probe: bigdir write start' 1
+	pat a 'syncsnap: pruned verification clindex' 1
+	pat g 'syncsnap: pruned verification clindex' 1
+	pat a 'syncsnap: audit clean clindex' 1
+	pat a 'syncsnap: audit void clindex' 1
+	pat a 'syncsnap: audit unread clindex' 1
+	pat a 'syncsnap: prune missed clindex' 1
+	pat g 'syncsnap: prune missed clindex' 1
+	pat a 'syncsnap: prune off clindex [0-9]*: disabled' 1
+	pat a 'syncsnap: prune alter destroyed' 1
+	pat a 'syncsnap: prune alter found no inode' 1
+	pat a 'syncsnap: (audit (clean|void|unread)|prune missed) clindex' 4
+	pat g 'hammer2: sync audit held' 1
+	pat g 'hammer2: sync audit hold ended' 1
+	pat a 'h2probe: audit begin' 1
+	pat a 'h2probe: audit end' 1
 	pat g 'h2probe: bigdir write end' 1
 	pat a 'START_SCAN' 1
 	pat a 'root stamp without a rescan' 1
@@ -737,6 +774,18 @@ esac
 case $FCHANGE in one|few|spread|delete|rename|bulk) ;; *)
 	echo "cluster: COULD-NOT-RUN: H2_FROZEN_CHANGE is one, few, spread, delete, rename or bulk" >&2; exit 2 ;;
 esac
+# H2_PRUNE_K sets sync_prune_k under H2_PRUNE=1, the pruned verifications
+# a kept target outlives before a pass is audited (N8d); unset leaves the
+# module's default. H2_AUDIT=clean, alter or void runs phase 3c, below.
+PRUNEK=${H2_PRUNE_K:-}
+AUDIT=${H2_AUDIT:-0}
+case $PRUNEK in '') ;; *[!0-9]*|0)
+	echo "cluster: COULD-NOT-RUN: H2_PRUNE_K is a count of one or more" >&2; exit 2 ;;
+esac
+[ -z "$PRUNEK" ] || [ "$PRUNE" = 1 ] || { echo "cluster: COULD-NOT-RUN: H2_PRUNE_K needs H2_PRUNE=1" >&2; exit 2; }
+case $AUDIT in 0|clean|alter|void) ;; *)
+	echo "cluster: COULD-NOT-RUN: H2_AUDIT is clean, alter or void" >&2; exit 2 ;;
+esac
 if [ "$FCHANGE" != one ] && [ "$SHAPE" != frozen ]; then
 	echo "cluster: COULD-NOT-RUN: H2_FROZEN_CHANGE needs H2_PASS_SHAPE=frozen" >&2; exit 2
 fi
@@ -826,6 +875,10 @@ case $HOOKBULK in *[!0-9]*|'')
 esac
 if [ "$HOOKBULK" != 0 ] && { [ "$PRUNE" != 1 ] || [ "$TREE" != 0 ] || [ "${H2_CRASH:-0}" != 0 ] || [ $(( H2DEBUG & 0x8000 )) = 0 ] || { [ "$LOCKDEBUG" != 1 ] && [ -z "${H2_KO:-}" ]; }; }; then
 	echo "cluster: COULD-NOT-RUN: H2_HOOK_BULK needs H2_PRUNE=1, the default shape, no H2_CRASH, H2_DEBUG with 0x8000, and H2_LOCKDEBUG=1 or an H2_KO built with it" >&2
+	exit 2
+fi
+if [ "$AUDIT" != 0 ] && { [ -z "$PRUNEK" ] || [ "$TREE" != 0 ] || [ "$SHAPE" != one ] || [ "${H2_CRASH:-0}" != 0 ] || [ $(( H2DEBUG & 0x8000 )) = 0 ] || { [ "$LOCKDEBUG" != 1 ] && [ -z "${H2_KO:-}" ]; }; }; then
+	echo "cluster: COULD-NOT-RUN: H2_AUDIT needs H2_PRUNE=1 and H2_PRUNE_K, the default shape, no H2_CRASH, H2_DEBUG with 0x8000, and H2_LOCKDEBUG=1 or an H2_KO built with it" >&2
 	exit 2
 fi
 case $INTERFLUSH in 0|1|2) ;; *)
@@ -1012,6 +1065,7 @@ settle_wait() {
 	echo "resume-errors $(klog 'hammer2_sync_slaves: error')"
 	echo "resume-tgt-kept $(klog 'syncsnap: target .* kept')"
 	echo "resume-tgt-listed $(hammer2 -s /mnt/h2s pfs-list 2>/dev/null | grep -c 'h2sync-tgt')"
+	echo "resume-tgt-held $(kl | awk '/syncsnap: verified clindex/ { k = 0 } /syncsnap: pruned verification clindex/ { k = 1 } END { print k + 0 }')"
 	echo "mark-files $(ls /mnt/h2c/mark | wc -l)"
 }
 finish() {
@@ -1063,6 +1117,12 @@ finish() {
 	# cannot stand in for a taken one's
 	echo "snap-target-prints $(kl | awk '/syncsnap: snapshot [^ ]*\.h2sync-tgt blockset (equal|stale)/ { p = 1 } /syncsnap: target/ { if ($NF == "taken" && p) n++; p = 0 } END { print n + 0 }')"
 	echo "snap-verify-rounds $(kl | grep 'syncsnap: verified' | sed 's/.*rounds //' | sort -n | tail -1)"
+	# A pruned verification keeps the target (N8d), so the slave's device
+	# holds one at the end when the last verification was pruned: the
+	# state the last of the two lines leaves.
+	echo "snap-tgt-held $(kl | awk '/syncsnap: verified clindex/ { k = 0 } /syncsnap: pruned verification clindex/ { k = 1 } END { print k + 0 }')"
+	echo "prune-kept-verifications $(klog 'syncsnap: pruned verification clindex')"
+	echo "prune-missed $(klog 'syncsnap: prune missed clindex')"
 	echo "snap-last-idle $(kl | grep 'syncsnap: idle clindex' | tail -1 | sed 's/.*master //')"
 	# Lever 2's scope over the whole run (the amendment's item 8): the
 	# ranges lines every pass prints, the records fed to live and idle
@@ -1231,9 +1291,11 @@ w0=$H2WALKS; [ "$w0" = alt ] && w0=1
 { echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# an earlier run's leaks are its own
 insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 || { echo "insmod failed"; exit 1; }
 if [ "$H2PRUNE" = 1 ]; then echo 1 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"; fi
+if [ "$H2PRUNE" = 1 ] && [ -n "$H2PRUNEK" ]; then echo "$H2PRUNEK" > /sys/module/hammer2/parameters/sync_prune_k || echo "sync-prune-k write failed"; fi
 echo "sync-snapshot $(cat /sys/module/hammer2/parameters/sync_snapshot)"
 echo "sync-walks $(cat /sys/module/hammer2/parameters/sync_walks 2>/dev/null || echo absent)"
 echo "sync-prune $(cat /sys/module/hammer2/parameters/sync_prune 2>/dev/null || echo absent)"
+echo "sync-prune-k $(cat /sys/module/hammer2/parameters/sync_prune_k 2>/dev/null || echo absent)"
 mkdir -p /mnt/h2m /mnt/h2s /mnt/h2c /mnt/h2l
 kl() { sh /tmp/kmsg-stream.sh --read $K; }	# every read waits for the reader first
 klog() { kl | grep -c "$1"; }
@@ -1966,6 +2028,100 @@ if [ "$H2_VETO_HOOK" != 0 ] || [ "$HOOKBULK" != 0 ]; then
 	sync
 fi
 
+# 3c. Lever 2's audit (N8d; doc/SYNC_DESIGN.md, "Backstops and S5"),
+# H2_AUDIT under H2_PRUNE=1 and H2_PRUNE_K. With the frontend kept off the
+# slave, one file a pass is written in CL's root and the pass waited out,
+# until a pass prints its audit's verdict and one more pass has ended, at
+# most 2K + 6 passes. alter arms sync_prune_alter first, so the next
+# pruned verification destroys one slave inode its range record covers,
+# which only the audit can see, and only a verdict after that counts;
+# void arms sync_audit_hold_ms and, inside the first hold, creates one
+# file through CL with the frontend let onto the slave. The target is
+# listed when the verdict's pass has ended, and under alter the slave's CL
+# is read for the destroyed inode at the phase's end.
+if [ "$H2AUDIT" != 0 ]; then
+	[ -e /sys/module/hammer2/parameters/sync_prune_alter ] || {
+		echo "cluster: COULD-NOT-RUN: no sync_prune_alter knob; H2_AUDIT needs H2_LOCKDEBUG=1" >&2; exit 2; }
+	echo 1 > /sys/module/hammer2/parameters/sync_slave_nofront
+	echo "h2probe: audit begin" > /dev/kmsg
+	case $H2AUDIT in
+	alter) echo 1 > /sys/module/hammer2/parameters/sync_prune_alter ;;
+	void) echo 20000 > /sys/module/hammer2/parameters/sync_audit_hold_ms ;;
+	esac
+	# whether the verdict has printed, and the passes ended since
+	ascan() { kl | awk -v a="$H2AUDIT" '
+		/h2probe: audit begin/ { b = 1; next }
+		!b { next }
+		/syncsnap: prune alter destroyed/ { d = 1; next }
+		/syncsnap: (audit (clean|void|unread)|prune missed) clindex/ { if (a != "alter" || d) v = 1; next }
+		v && /syncsnap: end clindex/ { e++ }
+		END { print v + 0, e + 0 }'; }
+	i=0; lv=none; tc=none; tin=none
+	while [ $i -lt $(( 2 * H2PRUNEK + 6 )) ]; do
+		i=$((i + 1)); e0=$(klog 'syncsnap: end clindex')
+		head -c 4001 /dev/urandom > /mnt/h2c/au$i; sync
+		n=0
+		until [ "$(klog 'syncsnap: end clindex')" -gt "$e0" ] || [ $n -ge 240 ]; do
+			if [ "$H2AUDIT" = void ] && [ "$tc" = none ] && [ "$(klog 'hammer2: sync audit held')" -ge 1 ]; then
+				echo 0 > /sys/module/hammer2/parameters/sync_audit_hold_ms
+				echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
+				touch /mnt/h2c/auvoid; tc=$?
+				echo 1 > /sys/module/hammer2/parameters/sync_slave_nofront
+				tin=$(( 1 - $(klog 'hammer2: sync audit hold ended') ))
+			fi
+			sleep 0.5; n=$((n + 1))
+		done
+		set -- $(ascan)
+		[ "$lv" = none ] && [ "${2:-0}" -ge 1 ] && lv=$(hammer2 -s /mnt/h2s pfs-list 2>/dev/null | grep -c 'h2sync-tgt')
+		[ "${2:-0}" -ge 2 ] && break
+	done
+	echo 0 > /sys/module/hammer2/parameters/sync_prune_alter
+	echo 0 > /sys/module/hammer2/parameters/sync_audit_hold_ms
+	echo "h2probe: audit end" > /dev/kmsg
+	echo "audit-passes $i"
+	echo "audit-tgt-listed $lv"
+	echo "audit-void-touch $tc $tin"
+	echo "audit-missed-param $(cat /sys/module/hammer2/parameters/sync_prune_missed)"
+	kl | awk '
+		/h2probe: audit begin/ { b = 1; next }
+		/h2probe: audit end/ { exit }
+		!b { next }
+		/syncsnap: pruned verification clindex/ { pv++; next }
+		/syncsnap: prune alter destroyed/ { dk = $0; sub(/.* destroyed /, "", dk); sub(/ .*/, "", dk); de = $NF; next }
+		/syncsnap: prune alter found no inode/ { dn++; next }
+		/syncsnap: audit clean clindex/ { c++; if (cl == "") cl = after(); next }
+		/syncsnap: audit void clindex/ { vo++; next }
+		/syncsnap: audit unread clindex/ { u++; next }
+		/syncsnap: prune missed clindex/ { m++; if (ml == "") ml = after(); next }
+		m && /syncsnap: prune off clindex [0-9]*: disabled/ { off++ }
+		END {
+			print "audit-counts " pv + 0, c + 0, vo + 0, u + 0, m + 0, off + 0, dn + 0
+			print "audit-after " (cl == "" ? "none" : cl), (ml == "" ? "none" : ml)
+			print "audit-destroyed " (dk == "" ? "none" : dk), (de == "" ? "none" : de)
+		}
+		function after(  j) { for (j = 1; j < NF; j++) if ($j == "after") return $(j + 1); return "none" }'
+	if [ "$H2AUDIT" = alter ]; then
+		# The destroyed inode's number, and how many inodes of that number
+		# the slave's CL holds on its media after a sync.
+		sync
+		dk=$(kl | awk '/syncsnap: prune alter destroyed/ { k = $0; sub(/.* destroyed /, "", k); sub(/ .*/, "", k) } END { print k }')
+		echo "audit-restored $(hammer2 -v show /dev/vdc 2>/dev/null | awk -v k="$dk" '
+			BEGIN { sub(/^0*/, "", k) }
+			/filename "CL"$/ && !on && !past { on = 1; next }
+			on && /^ *} \(inode\.[0-9]*, "CL"\)/ { on = 0; past = 1; next }
+			!on { next }
+			/^ *inode\.[0-9]/ { mode = "inode"; next }
+			/^ *dirent\.[0-9]/ { mode = ""; next }
+			/^ *data\.[0-9]/ { mode = ""; next }
+			/^ *(indirect|empty)\.[0-9]/ { mode = ""; next }
+			mode == "inode" && $1 == "inum" { v = tolower($2); sub(/^0x/, "", v); sub(/^0*/, "", v); if (k != "" && v == k) n++ }
+			END { print n + 0 }')"
+	fi
+	echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
+	rm -f /mnt/h2c/au[0-9]* /mnt/h2c/auvoid
+	sync
+fi
+
 # 4. Interrupt a synchronization pass and resume it. A stop is read at the
 # top of the thread body and between the deferred directories (hammer2_admin.c
 # hammer2_thr_break, called once from hammer2_synchro.c), so a stop arriving
@@ -2281,6 +2437,7 @@ w0=$H2WALKS; [ "$w0" = alt ] && w0=1
 { echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# an earlier run's leaks are its own
 insmod /tmp/hammer2.ko debug=$H2DEBUG sync_snapshot=$H2SNAP sync_walks=$w0 || { echo "insmod failed"; exit 1; }
 if [ "$H2PRUNE" = 1 ]; then echo 1 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"; fi
+if [ "$H2PRUNE" = 1 ] && [ -n "$H2PRUNEK" ]; then echo "$H2PRUNEK" > /sys/module/hammer2/parameters/sync_prune_k || echo "sync-prune-k write failed"; fi
 kl() { sh /tmp/kmsg-stream.sh --read $K; }	# every read waits for the reader first
 klog() { kl | grep -c "$1"; }
 passes() { echo $(( $(klog "sync_slaves pfs $1") + $(klog 'syncsnap: idle clindex') - $(klog 'syncsnap: idlestamp') )); }
@@ -2340,7 +2497,7 @@ fingerprint() {	# image
 cc -static -O2 -I"$(dirname "$0")/../src/sys/fs/hammer2" -o "$W/h2ioctl" \
     "$(dirname "$0")/../test/hammer2-ioctl-exercise.c" >/dev/null 2>&1 || : > "$W/h2ioctl"
 scp -q "$KO" "$GUEST_SSH:/tmp/hammer2.ko" && scp -q "$W/guest.sh" "$W/tail.sh" "$W/h2ioctl" "$(dirname "$0")/kmsg-stream.sh" "$GUEST_SSH:/tmp/" || { echo "cluster: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
-GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK HOOKBULK=$HOOKBULK H2_NOFRONT=$NOFRONT H2PRUNE=$PRUNE FCHANGE=$FCHANGE TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
+GUEST_ENV="H2SRCDEL=$SRCDEL H2SEEKVOTE=$SEEKVOTE NBIG=$NBIG NBIG2=$NBIG2 H2_FAULT=$FAULT H2_FAULT2=${H2_FAULT2:-0} H2DEBUG=$H2DEBUG H2SNAP=$H2SNAP H2WALKS=$WALKS SHAPE=$SHAPE H2_STOP_DEPTH=$STOP_DEPTH H2_STOP_DEPTH_MS=$STOP_DEPTH_MS H2_STOP_ROUND=$STOP_ROUND H2_CRASH=${H2_CRASH:-0} H2_CRASH_DEPTH=${H2_CRASH_DEPTH:-2000} H2_RESUME_SECS=${H2_RESUME_SECS:-900} H2_FORCE_RESCAN=$FORCE_RESCAN H2_FAIL_STAMP=$FAIL_STAMP H2_NARROW=$NARROW H2_NARROW_ALTER=$NARROW_ALTER H2_COLLAPSE=$COLLAPSE H2_COLLAPSE_LATE=$COLLAPSE_LATE H2_INTERFLUSH=$INTERFLUSH H2_VETO_HOOK=$VETO_HOOK HOOKBULK=$HOOKBULK H2_NOFRONT=$NOFRONT H2PRUNE=$PRUNE H2PRUNEK=$PRUNEK H2AUDIT=$AUDIT FCHANGE=$FCHANGE TREE=$TREE TREE_FAN=$TREE_FAN TREE_WRITERS=$TREE_WRITERS PASS_CHANGES=$PASS_CHANGES TREE_SECS=${H2_TREE_SECS:-3600}"
 if [ "${H2_CRASH:-0}" = 1 ]; then
 	# 6. The crash. The guest half runs to its armed line, the guest is
 	# destroyed under it (a power cut, so the session ends with it), both
@@ -2835,7 +2992,7 @@ if [ "$H2SNAP" = 1 ]; then
 	[ "${H2_CRASH:-0}" = 1 ] || { a=$(val interrupt-src-cleaned); [ "${a:-0}" -ge 1 ] 2>/dev/null; check "the interrupted pass's source snapshot is deleted by the teardown" $? "${a:-none}" ; }
 	[ "${H2_CRASH:-0}" = 1 ] || { a=$(val interrupt-tgt-on-media); [ "${a:-0}" = 1 ]; check "the interrupted pass's target snapshot survives on the slave's media" $? "${a:-none} .h2sync-tgt root(s) on /dev/vdc" ; }
 	a=$(val resume-tgt-kept); [ "${a:-0}" -ge 1 ] 2>/dev/null; check "the resumed thread finds the kept target by name" $? "${a:-none} kept"
-	a=$(val resume-tgt-listed); [ "${a:-1}" = 0 ]; check "the target is deleted once the resumed pass verifies" $? "${a:-none} listed after the settle"
+	a=$(val resume-tgt-listed); h=$(val resume-tgt-held); [ "${a:-1}" = "${h:-0}" ]; check "the target is deleted once the resumed pass verifies, and stands again only where a pruned verification after it keeps one" $? "${a:-none} listed after the settle, ${h:-none} kept by the last verification"
 	[ "${H2_CRASH:-0}" = 1 ] || [ -z "$mvoid" ] || cnr="${cnr:+$cnr; }the marked set: $mvoid"
 	[ "${H2_CRASH:-0}" = 1 ] || [ -n "$mvoid" ] || { o=$(val interrupt-mark-old); w=$(val interrupt-mark-new); [ "${o:-0}" -ge 10 ] 2>/dev/null && [ "${w:-1}" = 0 ]; check "the interrupted pass wrote the snapshot's state of the marked set, not the live master's" $? "${o:-none} line(s) of the ten deleted files on the slave's media, ${w:-none} of the ten written; kept $(val mutate-kept)" ; }
 else
@@ -2922,9 +3079,9 @@ fi
 # sets the list's walks. A crash run's klog is its restarted guest's,
 # whose first pass compares every inode and is read on its own below.
 a=$(val sync-snapshot); b=$(val sync-walks); w0=$WALKS; [ "$w0" = alt ] && w0=1
-pv=$(val sync-prune)
-[ "${a:-x}" = "$H2SNAP" ] && [ "${b:-x}" = "$w0" ] && { [ "${pv:-x}" = "$PRUNE" ] || { [ "$PRUNE" = 0 ] && [ "${pv:-x}" = absent ]; }; }
-check "the module runs with the parameters asked for" $? "sync_snapshot ${a:-none} of $H2SNAP, sync_walks ${b:-none} of $w0, sync_prune ${pv:-none} of $PRUNE"
+pv=$(val sync-prune); pk=$(val sync-prune-k)
+[ "${a:-x}" = "$H2SNAP" ] && [ "${b:-x}" = "$w0" ] && { [ "${pv:-x}" = "$PRUNE" ] || { [ "$PRUNE" = 0 ] && [ "${pv:-x}" = absent ]; }; } && { [ -z "$PRUNEK" ] || [ "${pk:-x}" = "$PRUNEK" ]; }
+check "the module runs with the parameters asked for" $? "sync_snapshot ${a:-none} of $H2SNAP, sync_walks ${b:-none} of $w0, sync_prune ${pv:-none} of $PRUNE, sync_prune_k ${pk:-none} of ${PRUNEK:-the default}"
 # Lever 2's scope (the amendment's item 8): every pass prints the range
 # records returned while it ran, and only a snapshot pass under sync_prune
 # may move the count. A module from before the skip prints none and has no
@@ -3018,6 +3175,40 @@ fi
 # sync_prune is an unsafe parameter until the periodic unpruned round
 # exists: setting it taints the kernel, and leaving it unset must not.
 [ "$(val prune-taint)" = "$PRUNE" ]; check "sync_prune taints the kernel when set, and only then" $? "H2_PRUNE $PRUNE, $(val prune-taint) taint line(s)"
+# Phase 3c, the audit (H2_AUDIT). clean: the K-th pass after the target
+# was taken audits once its pruned rounds verify, finds nothing, and
+# deletes the target. alter: the inode destroyed on the slave inside a
+# pruned range is the audit's difference, which disables pruning for the
+# passes after it, and the audited pass's own unpruned rounds put the
+# inode back. void: a create through CL inside the audit's hold voids the
+# audit and disables nothing.
+if [ "$AUDIT" != 0 ]; then
+	set -- $(val audit-counts); apv=${1:-x}; ac=${2:-x}; avo=${3:-x}; au=${4:-x}; am=${5:-x}; aoff=${6:-x}; adn=${7:-x}
+	set -- $(val audit-after); acl=${1:-none}; aml=${2:-none}
+	set -- $(val audit-destroyed); adk=${1:-none}; ade=${2:-none}
+	set -- $(val audit-void-touch); atc=${1:-none}; atin=${2:-none}
+	alv=$(val audit-tgt-listed); amp=$(val audit-missed-param); ar=$(val audit-restored)
+	ad="$(val audit-passes) pass(es), $apv pruned verification(s) kept, clean $ac after ${acl}, void $avo, unread $au, missed $am after ${aml}, disabled after it $aoff, sync_prune_missed ${amp:-unread}, target listed at the verdict ${alv:-unread}"
+	case $AUDIT in
+	clean)
+		[ "$ac" -ge 1 ] 2>/dev/null && [ "$avo" = 0 ] && [ "$au" = 0 ] && [ "$am" = 0 ] && [ "${amp:-x}" = 0 ] && [ "$acl" = $((PRUNEK - 1)) ] && [ "${alv:-x}" = 0 ]
+		check "audit: the pass after K - 1 pruned verifications audits, finds nothing the pruned rounds skipped, and deletes the target" $? "$ad" ;;
+	alter)
+		if [ "$adn" != 0 ] || [ "$adk" = none ] || [ "$ade" != 0 ]; then
+			cnr="${cnr:+$cnr; }the alter destroyed nothing: inode ${adk}, error ${ade}, $adn range(s) with none"
+		else
+			[ "$am" -ge 1 ] 2>/dev/null && [ "${amp:-x}" = 1 ] && [ "$aoff" -ge 1 ] 2>/dev/null && [ "${alv:-x}" = 0 ] && [ "${ar:-x}" = 1 ]
+			check "audit: an inode destroyed on the slave inside a pruned range is the audit's difference, pruning is disabled after it, and the inode is back" $? "$ad; inode $adk on the slave's CL ${ar:-unread} time(s)"
+		fi ;;
+	void)
+		if [ "$atc" != 0 ] || [ "$atin" != 1 ]; then
+			cnr="${cnr:+$cnr; }the create was not made inside the audit's hold: touch ${atc}, inside ${atin}"
+		else
+			[ "$avo" -ge 1 ] 2>/dev/null && [ "$am" = 0 ] && [ "${amp:-x}" = 0 ]
+			check "audit: a create through the cluster PFS inside the audit's window voids the audit, which disables nothing" $? "$ad"
+		fi ;;
+	esac
+fi
 # Phase 3b under HOOKBULK: the skip fired in the two passes after the hook
 # (else the reading is void), and the slave's media holds what the
 # master's does of the phase's files. The master's reading is the reader's
@@ -3135,7 +3326,8 @@ tt=$(val snap-target-taken); tp=$(val snap-target-prints)
 # tried for it, and CL.h2sync-src stayed on the master, read first as the
 # volume holding twice the inodes of its PFS.
 sm=$(cat "$W/snaps.$(basename "$MASTER")" 2>/dev/null); ss=$(cat "$W/snaps.$(basename "$SLAVE")" 2>/dev/null)
-[ "${sm:-1}" = 0 ] && [ "${ss:-1}" = 0 ]; check "no synchronization snapshot is left on either device" $? "master ${sm:-unread}, slave ${ss:-unread} .h2sync-* PFS root(s)"
+th=$(val snap-tgt-held)
+[ "${sm:-1}" = 0 ] && [ "${ss:-1}" = "${th:-0}" ]; check "no synchronization snapshot is left on either device but a target the last, pruned, verification keeps" $? "master ${sm:-unread}, slave ${ss:-unread} .h2sync-* PFS root(s), ${th:-unread} kept by the last verification"
 # A fingerprint difference is only attributable while the run's images exist:
 # they are recreated at the start of every run, so the next run destroys the
 # evidence this one produced. MEASURED 2026-10-15: a run differed by 4 lines
