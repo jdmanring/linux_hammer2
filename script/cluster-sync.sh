@@ -2075,9 +2075,13 @@ if [ "$H2AUDIT" != 0 ]; then
 		until [ "$(klog 'syncsnap: end clindex')" -gt "$e0" ] || [ $n -ge 240 ]; do
 			if [ "$H2AUDIT" = void ] && [ "$tc" = none ] && [ "$(klog 'hammer2: sync audit held')" -ge 1 ]; then
 				echo 0 > /sys/module/hammer2/parameters/sync_audit_hold_ms
+				# The frontend stays on the slave from here: a new
+				# inode's chain is inserted on each element by a later
+				# modifying XOP (hammer2_inode_chain_ins()), which
+				# sync_slave_nofront would skip on the slave, leaving
+				# the inode holding a chain the slave's tree never got.
 				echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
 				touch /mnt/h2c/auvoid; tc=$?
-				echo 1 > /sys/module/hammer2/parameters/sync_slave_nofront
 				tin=$(( 1 - $(klog 'hammer2: sync audit hold ended') ))
 			fi
 			sleep 0.5; n=$((n + 1))
