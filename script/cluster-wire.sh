@@ -1687,18 +1687,22 @@ wtimes)
 	# wtimes <tag>: on the voter, its newest renewal, setup and refusal
 	# lines against its newest served LEASETERM, and its first after the
 	# newest renewal, on its own clock, in ms; a serve's start is its
-	# line's stamp less its ms field
+	# line's stamp less its ms field. The newest renewal is the newest before
+	# the last serve: a KASAN run read the next term's renewal, 0.8 s after
+	# its grant and before this read, as the voter's newest
 	kl > /tmp/h2wt
 	awk -v t="$2" '
 	function ts(s) { sub(/^\[ */, "", s); sub(/\].*/, "", s); return s * 1000 }
-	/lease: renewed by serial/ { ren = ts($0); first = 0 }
+	/lease: renewed by serial/ { nr++; rt[nr] = ts($0) }
 	/lease: promise from the device.s setup/ { set = ts($0) }
 	/hammer2: lease term [0-9]* refused: promised by / { ref = ts($0); nref++
 		why = $0; sub(/.* promised by /, "", why); sub(/ for [0-9]* ms more$/, "", why)
 		left = $0; sub(/.* for /, "", left); sub(/ ms more$/, "", left) }
 	/HM2 leaseterm [0-9]* from .* answered 7,/ { a7++ }
-	/H2 SERVE leaseterm / { ms = $0; sub(/.* ms=/, "", ms); srv = ts($0) - ms; if (!first) first = srv }
+	/H2 SERVE leaseterm / { ms = $0; sub(/.* ms=/, "", ms); srv = ts($0) - ms; ns++; sv[ns] = srv }
 	END {
+		for (i = 1; i <= nr; i++) if (!ns || rt[i] < sv[ns]) ren = rt[i]
+		for (i = 1; i <= ns; i++) if (sv[i] > ren && !first) first = sv[i]
 		printf "%s-refused %d\n%s-why %s\n%s-left %d\n%s-answered7 %d\n", t, nref, t, why == "" ? "none" : why, t, left, t, a7
 		printf "%s-request-renewal %d\n", t, ren && first ? first - ren : -1
 		printf "%s-grant-renewal %d\n", t, ren && srv ? srv - ren : -1
