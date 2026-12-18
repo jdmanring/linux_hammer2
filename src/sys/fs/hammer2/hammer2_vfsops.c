@@ -562,8 +562,11 @@ hammer2_debug_hold(unsigned int ms, const char *what)
 /*
  * Linux: the volume step's next cache flush at site 1, before the volume
  * header, or site 2, after it, answers EIO although the device flushed,
- * which is all a filesystem sees of a flush that failed.  Cleared when it
- * fires.  Debug build only; zero fails nothing.
+ * which is all a filesystem sees of a flush that failed.  Site 3 fails
+ * the volume step's chain flush instead, as a parent modify that ran out
+ * of space would: the header is skipped and nothing marks the device,
+ * which only the step's failure count shows the lease commit.  Cleared
+ * when it fires.  Debug build only; zero fails nothing.
  */
 static int hammer2_fail_cache_flush;
 module_param_named(fail_cache_flush, hammer2_fail_cache_flush, int, 0644);
