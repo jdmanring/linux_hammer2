@@ -2675,6 +2675,8 @@ next_hmp:
 	}
 
 	hammer2_lease_thr_start(pmp);	/* Linux: the member's own slot */
+	if (rdonly && member)	/* Linux: a replica's source, once more */
+		hammer2_lease_reregister(pmp);
 
 	/* Update readonly hmp if !rdonly. */
 	pmp->rdonly = rdonly || lease;	/* Linux: lease, until the grant */
@@ -3791,6 +3793,8 @@ hammer2_reconfigure(struct fs_context *fc)
 		wake_up_all(&pmp->lease_ack_wq);	/* Linux: fsyncs see the term end */
 		/* Linux: and a member read-only is a replica (R1) */
 		WRITE_ONCE(pmp->lease_replica, hammer2_lease_member(pmp, NULL));
+		if (pmp->lease_replica)	/* Linux: its source, once more */
+			hammer2_lease_reregister(pmp);
 		hammer2_lk_unlock(&hammer2_mntlk);
 		return (0);
 	}
