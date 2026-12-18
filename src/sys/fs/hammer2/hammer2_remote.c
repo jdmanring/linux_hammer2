@@ -5113,6 +5113,63 @@ hammer2_lease_thr_start(hammer2_pfs_t *pmp)
 			   hammer2_primary_sync_thread);
 }
 
+/*
+ * Linux: under hammer2_mntlk, a lease member made a replica by a mount or
+ * a remount to read-only asks its links for its cluster's spans again.
+ * Registration runs when a span arrives or a link comes up
+ * (hammer2_remote_span(), hammer2_remote_connected()) and takes only a
+ * span not yet tried, and a span tried while this PFS was the holder, or
+ * registered and then detached when it took a term, is never tried again;
+ * so the lease note's route for a demoted holder, unmount and mount again
+ * read-only (doc/LEASE_PROTOCOL_DESIGN.md, section 7), left it with no
+ * source while ROOT's link stayed up.  Every span of the PFS's cluster on
+ * a link of one of its devices that holds no slot of it is marked
+ * untried and unregistered, and that link's work item queued.  A span
+ * refused again is marked tried again, so each costs one more attempt.
+ */
+void
+hammer2_lease_reregister(hammer2_pfs_t *pmp)
+{
+	struct hammer2_remote *rm;
+	struct hammer2_span *span;
+	hammer2_dev_t *hmp, *cdev;
+	int i, j, n, open;
+
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+		hmp = pmp->pfs_hmps[i];
+		if (hmp == NULL || hammer2_dev_is_conn(hmp) ||
+		    (rm = hmp->remote) == NULL)
+			continue;
+		spin_lock(&rm->lock);
+		open = rm->state == HAMMER2_REMOTE_OPEN;
+		cdev = rm->cdev;
+		spin_unlock(&rm->lock);
+		if (!open)
+			continue;	/* the link's connect queues the work */
+		for (j = 0; cdev && j < HAMMER2_MAXCLUSTER; ++j)
+			if (pmp->pfs_hmps[j] == cdev)
+				break;
+		if (cdev && j < HAMMER2_MAXCLUSTER)
+			continue;	/* registered on this link */
+		n = 0;
+		hammer2_spin_ex(&hmp->span_spin);
+		TAILQ_FOREACH(span, &hmp->spanq, entry) {
+			if (span->tried && bcmp(&span->peer_id, &pmp->pfs_clid,
+			    sizeof(pmp->pfs_clid)) == 0) {
+				span->tried = 0;
+				span->slotted = 0;
+				++n;
+			}
+		}
+		hammer2_spin_unex(&hmp->span_spin);
+		if (n == 0)
+			continue;
+		kprintf("HAMMER2: lease replica asks %d span(s) of its cluster again\n",
+		    n);
+		mod_delayed_work(system_dfl_wq, &rm->regwork, 0);
+	}
+}
+
 int
 hammer2_remote_has_slot(hammer2_pfs_t *pmp)
 {

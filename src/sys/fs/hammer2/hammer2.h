@@ -1906,6 +1906,7 @@ int hammer2_lease_renew_serve(hammer2_dev_t *, kdmsg_msg_t *);
 int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 void hammer2_lease_replica_update(void);
 void hammer2_lease_thr_start(hammer2_pfs_t *);
+void hammer2_lease_reregister(hammer2_pfs_t *);	/* Linux */
 void hammer2_lease_p3_answer(hammer2_pfs_t *, unsigned int, int);	/* Linux */
 hammer2_tid_t hammer2_pfs_raise_tid_cut(hammer2_pfs_t *, int, hammer2_tid_t,
     hammer2_tid_t *);	/* Linux */
