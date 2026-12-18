@@ -3193,8 +3193,8 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh nopass cn "$(num "$(val $LH cp-ver1)" 0)" "$(num "$(val $LH cp-nq1)" 0)" lw lw2 lw3;;
 	promote) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    if [ "$PROMOTE" = level ]; then phase $LH lease.sh param pm sync_prune_missed 1 && phase $LH lease.sh param rh sync_level_hold_ms 60000
-		    else phase $LH lease.sh param rh sync_round_hold_ms 60000; fi &&
+		    if [ "$PROMOTE" = level ]; then phase $LH lease.sh param pm sync_prune_missed 1 && phase $LH lease.sh param rh sync_level_hold_ms 30000
+		    else phase $LH lease.sh param rh sync_round_hold_ms 30000; fi &&
 		    { [ "$PROMOTE" != long ] || phase $LH lease.sh param ph lease_p3_hold_ms 12000; } &&
 		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 &&
 		    if [ "$PROMOTE" = level ]; then phase $LH lease.sh held hd level; else phase $LH lease.sh held hd; fi &&

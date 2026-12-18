@@ -76,9 +76,14 @@
 # is on the media at the end. Then a grant moves the term by at most
 # 65,536 (doc/LEASE_PROTOCOL_DESIGN.md, section 3): 65540, 65,537 above
 # 3, answers ERANGE with one refusal line and leaves the record, and
-# 65539 is granted and is the media's term at the end. The control, a
-# module of d36e44cf's source, grants 65540 (0 where -34), and its media
-# then carries 65540.
+# 65539 is granted. The control, a module of d36e44cf's source, grants
+# 65540 (0 where -34). Last, a flush of the device's chains that fails
+# skips the volume header and marks neither the mapping's sequence nor the
+# device: a file is dirtied, every allocation past one refused through the
+# debug build's fail_alloc_after, and term 65540 granted must answer EIO,
+# the volume step having printed its flush error. The control, a module
+# whose commit does not read the volume step's count, answers 0. With the
+# refusals lifted the unmount commits 65540, the media's term at the end.
 #
 # H2_LEASE_CUT=1 runs only the power-cut cell (section 13,
 # fail_lease_at=persist): row "lease" committed at term 0, the grant of
@@ -371,6 +376,12 @@ grant 3 healed
 grant 65540 range
 echo "range-lines $(dmesg | grep -c 'lease term 65540 refused: more than 65536 above the record.s 3$')"
 grant 65539 step
+echo y > /mnt/h2e/alloc
+n0=$(dmesg | grep -c 'flush_error 0x')
+echo 1 > /sys/module/hammer2/parameters/fail_alloc_after
+grant 65540 alloc
+echo 0 > /sys/module/hammer2/parameters/fail_alloc_after
+echo "alloc-flush-lines $(( $(dmesg | grep -c 'flush_error 0x') - n0 ))"
 umount /mnt/h2e; echo "umount after $?"
 dmsetup remove h2ie; echo "dmsetup remove $?"
 rmmod hammer2; echo "rmmod $?"
@@ -491,7 +502,9 @@ is grant-healed 0
 is grant-range -34
 want "the refused grant printed its line once" '^  guest range-lines 1$'
 is grant-step 0
-media "the device-in-error volume's media carries row pre at term 65539" "$IE" pre 65539
+want "the refused allocations failed the grant's volume step" '^  guest alloc-flush-lines [1-9][0-9]*$'
+is grant-alloc -5
+media "the device-in-error volume's media carries row pre at term 65540" "$IE" pre 65540
 want "rmmod returned 0" '^  guest rmmod 0$'
 [ $fs = 0 ]; r=$?; nc=$((nc + 1))
 [ $r = 0 ] && echo "  ok    fsck_hammer2 reads the image clean" ||
