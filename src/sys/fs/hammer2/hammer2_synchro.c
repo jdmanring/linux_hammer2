@@ -1831,14 +1831,17 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * now carry was unpruned: the first verified pass of every member in a
 	 * new term compares every subtree (doc/LEASE_PROTOCOL_DESIGN.md,
 	 * section 7), a holder remounted read-only, which is a replica again,
-	 * among them.
+	 * among them.  A lease replica prunes whatever sync_prune reads, the
+	 * lease barring its frontend and the audit's interval being ruled;
+	 * sync_prune_missed set by hand keeps it unpruned.
 	 */
 	replica = READ_ONCE(pmp->lease_replica);
 	lterm = 0;
 	lcut = 0;
 	if (replica)
 		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut);
-	if (READ_ONCE(hammer2_sync_prune) && sg.veto == 0 && thr->last_gen != 0) {
+	if ((READ_ONCE(hammer2_sync_prune) || replica) && sg.veto == 0 &&
+	    thr->last_gen != 0) {
 		if (READ_ONCE(hammer2_sync_prune_missed) || thr->rescan_all ||
 		    (replica && thr->whole_term != (uint64_t)lterm + 1)) {
 			if (hammer2_debug & 0x8000)
