@@ -247,6 +247,16 @@ module_param_named(remote_timeout_ms, hammer2_remote_timeout_ms, int, 0644);
 int hammer2_lease_ack_ms = 30000;
 module_param_named(lease_ack_ms, hammer2_lease_ack_ms, int, 0644);
 /*
+ * Linux: how long a promotion waits for its rollback (P3, section 11 of
+ * doc/LEASE_PROTOCOL_DESIGN.md) before the mount or remount answers EBUSY.
+ * P3 is a full compare, 11.9 to 12.1 s at a million files on the release
+ * build, so it is bounded on its own and not by remote_timeout_ms.
+ * DEFER(section 1's worst row read at a user's tree size): 60 s is five
+ * times that compare.
+ */
+int hammer2_lease_p3_ms = 60000;
+module_param_named(lease_p3_ms, hammer2_lease_p3_ms, int, 0644);
+/*
  * Linux: the cluster link's TLS.  The bound on a PSK handshake, read once
  * by each intake and fixed at load, so deadlines rise in intake order, and
  * whether an intake asking for no TLS is refused.  See hammer2_iocom.c and
@@ -352,6 +362,21 @@ module_param_named(lease_persist_hold_ms, hammer2_lease_persist_hold_ms, uint,
 unsigned int hammer2_lease_elect_hold_ms;
 module_param_named(lease_elect_hold_ms, hammer2_lease_elect_hold_ms, uint,
     0644);
+/*
+ * Linux: a hold inside P3, after its first round, so a rollback outlasts
+ * the lease's bound (the promote-long cell).  Debug build only; zero holds
+ * nothing.
+ */
+unsigned int hammer2_lease_p3_hold_ms;
+module_param_named(lease_p3_hold_ms, hammer2_lease_p3_hold_ms, uint, 0644);
+/*
+ * Linux: a hold in the snapshot pass after a round that acted and before
+ * the next, so an election can find the element holding part of a later
+ * snapshot beside a target at the recorded cut (the promote cell).  Debug
+ * build only; zero holds nothing.
+ */
+int hammer2_sync_round_hold_ms;
+module_param_named(sync_round_hold_ms, hammer2_sync_round_hold_ms, int, 0644);
 /*
  * Linux: the replica's next renewal tick sleeps this long before it sends,
  * once, so the holder's bound passes on a live link.  Debug build only;
@@ -886,6 +911,42 @@ hammer2_pfs_raise_tid(hammer2_pfs_t *pmp, hammer2_tid_t tid)
 		if (cur > tid)
 			return;
 	} while (!atomic_cmpset_64(&pmp->modify_tid, cur, tid + 1));
+}
+
+/*
+ * Linux: rule 1 of doc/LEASE_PROTOCOL_DESIGN.md, section 7.  Before a
+ * promoted member's first write in its term its transaction id goes past
+ * the recorded cut and past every tid its element's root reads, the root's
+ * own and its block table's four, as the attach reads them above.  Returns
+ * the id before; the root's newest is put in *rootp.  Under hammer2_mntlk,
+ * with no chain lock held.
+ */
+hammer2_tid_t
+hammer2_pfs_raise_tid_cut(hammer2_pfs_t *pmp, int idx, hammer2_tid_t cut,
+    hammer2_tid_t *rootp)
+{
+	hammer2_chain_t *chain;
+	hammer2_blockref_t *bset;
+	hammer2_tid_t old, root = 0;
+	int i;
+
+	old = READ_ONCE(pmp->modify_tid);
+	hammer2_inode_lock(pmp->iroot, HAMMER2_RESOLVE_SHARED);
+	chain = hammer2_inode_chain(pmp->iroot, idx, HAMMER2_RESOLVE_ALWAYS);
+	hammer2_inode_unlock(pmp->iroot);
+	if (chain) {
+		root = chain->bref.modify_tid;
+		if (chain->data) {
+			bset = chain->data->ipdata.u.blockset.blockref;
+			for (i = 0; i < HAMMER2_SET_COUNT; ++i)
+				root = max(root, bset[i].modify_tid);
+		}
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+	}
+	hammer2_pfs_raise_tid(pmp, max(cut, root));
+	*rootp = root;
+	return (old);
 }
 
 hammer2_pfs_t *

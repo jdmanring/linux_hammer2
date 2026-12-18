@@ -1171,6 +1171,15 @@ struct hammer2_thread {
 	uint64_t		last_att_src;
 	uint64_t		last_att_slv;
 	errseq_t		commit_seen;	/* Linux: a lease replica's commit's cursor on pmp->fsync_err */
+	/*
+	 * Linux: P3, the promotion's rollback (doc/LEASE_PROTOCOL_DESIGN.md,
+	 * section 11; row 8).  While p3 is set the pass's source is the
+	 * element's own target and its compare treats an element chain at or
+	 * above p3_cut, the recorded cut, as different from its source, with
+	 * every keep arm off.  Set and cleared by hammer2_sync_pass_p3().
+	 */
+	int			p3;
+	hammer2_tid_t		p3_cut;
 #if defined(HAMMER2_LOCKDEBUG)
 	int			dbg_nverified;	/* Linux: verified snapshot passes, the instrument's */
 	hammer2_key_t		dbg_range_beg;	/* Linux: sync_prune_alter's range */
@@ -1364,6 +1373,10 @@ struct hammer2_pfs {
 	int64_t			lease_fdelta;	/* Linux: F1, the holder's free less the replica's at the last credited cut; under blockset_spin */
 	hammer2_off_t		lease_freserved;	/* Linux: F1, the replica's reserve then, 0 none; under blockset_spin */
 	uint32_t		lease_fterm;	/* Linux: F1, the term that credit was in; under blockset_spin */
+	unsigned int		lease_p3;	/* Linux: P3 asked of slot lease_p3_idx's thread by this election ticket, 0 none; under hammer2_mntlk */
+	int			lease_p3_idx;
+	unsigned int		lease_p3_done;	/* Linux: the ticket the thread last answered, released after lease_p3_verdict */
+	int			lease_p3_verdict;	/* Linux: 0 rolled back and verified, else an errno */
 	/* note: inumhash not applicable to spmp */
 	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
 };
@@ -1395,6 +1408,7 @@ extern int hammer2_sync_prune_k;	/* XXX Linux */
 extern int hammer2_sync_prune_missed;	/* XXX Linux */
 extern int hammer2_remote_timeout_ms;	/* Linux: see hammer2_remote.c */
 extern int hammer2_lease_ack_ms;	/* Linux */
+extern int hammer2_lease_p3_ms;	/* Linux */
 extern unsigned int hammer2_cluster_tls_timeout_ms; /* Linux: see hammer2_iocom.c */
 extern int hammer2_cluster_tls_required;	/* Linux: see hammer2_iocom.c */
 hammer2_dev_t *hammer2_pfs_bdev(hammer2_pfs_t *, int);	/* Linux */
@@ -1437,6 +1451,8 @@ extern unsigned int hammer2_snapdel_hold_ms;	/* Linux */
 extern unsigned int hammer2_cdevfree_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_persist_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_elect_hold_ms;	/* Linux */
+extern unsigned int hammer2_lease_p3_hold_ms;	/* Linux */
+extern int hammer2_sync_round_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_renew_hold_ms;	/* Linux */
 extern int hammer2_lease_plaintext;	/* Linux */
 extern int hammer2_lease_verified_skew;	/* Linux */
@@ -1887,6 +1903,9 @@ int hammer2_lease_renew_serve(hammer2_dev_t *, kdmsg_msg_t *);
 int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 void hammer2_lease_replica_update(void);
 void hammer2_lease_thr_start(hammer2_pfs_t *);
+void hammer2_lease_p3_answer(hammer2_pfs_t *, unsigned int, int);	/* Linux */
+hammer2_tid_t hammer2_pfs_raise_tid_cut(hammer2_pfs_t *, int, hammer2_tid_t,
+    hammer2_tid_t *);	/* Linux */
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,
 	    uint64_t, const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
 int hammer2_lease_verified(hammer2_pfs_t *, hammer2_dev_t *, uint32_t *);

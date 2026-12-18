@@ -4250,6 +4250,123 @@ hammer2_lease_elect_again(const struct uuid *clid, unsigned int ticket)
 }
 
 /*
+ * Linux: P3's answer (hammer2_sync_pass_p3()).  The thread holds no lock an
+ * unmount waits on, so it posts without hammer2_mntlk: the verdict, then
+ * the ticket it answers, then the count an election waits on, whose read is
+ * the acquire the election pairs with.
+ */
+static int hammer2_lease_slot(hammer2_pfs_t *);
+static DECLARE_WAIT_QUEUE_HEAD(hammer2_lease_p3_wq);
+static atomic_t hammer2_lease_p3_seq = ATOMIC_INIT(0);
+
+void
+hammer2_lease_p3_answer(hammer2_pfs_t *pmp, unsigned int ticket, int verdict)
+{
+	WRITE_ONCE(pmp->lease_p3_verdict, verdict);
+	/* pairs with the election's acquire: the verdict is read after it */
+	smp_store_release(&pmp->lease_p3_done, ticket);
+	/* the ticket is stored before the count the election sleeps on */
+	smp_mb__before_atomic();
+	atomic_inc(&hammer2_lease_p3_seq);
+	wake_up_all(&hammer2_lease_p3_wq);
+}
+
+/*
+ * Linux: P3 and the raise before it, in a mount's election that won its
+ * term (doc/LEASE_PROTOCOL_DESIGN.md, section 11; row 8), under
+ * hammer2_mntlk and before the held rows.  A member with a target on its
+ * element's device holds a later snapshot's chains the target lacks, or
+ * may: the element's own slot thread rolls it back to the target, which is
+ * the state at the recorded cut (hammer2_sync_pass_p3()).  The transaction
+ * id is first raised past the element root's newest, since those chains
+ * carry tids above the cut until the rollback removes them (rule 1).  The
+ * election waits for the answer with the lock released, the term won,
+ * lease_electing held and the mount read-only, and finds the PFS again by
+ * its ticket each time it wakes; the holder it set before its gather keeps
+ * every other pass off the element.  The wait is bounded by lease_p3_ms.
+ * Verified, the target is deleted under the lock retaken, which waits for a
+ * bulkfree scan or a mount and is not refused by them.  Returns 0, else an
+ * errno with *whyp set: EBUSY for the bound, a refused, unverified or
+ * targetless rollback or a stopped thread, the delete's errno, or ENOENT
+ * with *pmpp NULL and the lock released when the PFS was unmounted.
+ */
+static int
+hammer2_lease_rollback(hammer2_pfs_t **pmpp, const struct uuid *clid,
+    unsigned int ticket, const char **whyp)
+{
+	hammer2_pfs_t *pmp = *pmpp;
+	hammer2_tid_t old, root;
+	char tname[HAMMER2_INODE_MAXNAME];
+	unsigned long deadline, now;
+	int error, idx, n, seq;
+
+	idx = hammer2_lease_slot(pmp);
+	if (idx < 0)
+		return (0);
+	n = snprintf(tname, sizeof(tname), "%s.h2sync-tgt",
+	    pmp->pfs_names[idx]);
+	if (n <= 0 || n >= (int)sizeof(tname) ||
+	    hammer2_pfs_find_byname(pmp->pfs_hmps[idx], tname, NULL) == NULL)
+		return (0);
+	old = hammer2_pfs_raise_tid_cut(pmp, idx, 0, &root);
+	pr_info("hammer2: lease rollback clindex %d asked: transaction id %016llx to %016llx past the root's %016llx\n",
+	    idx, (unsigned long long)old,
+	    (unsigned long long)READ_ONCE(pmp->modify_tid),
+	    (unsigned long long)root);
+	if (pmp->sync_thrs[idx].td == NULL) {
+		*whyp = "no thread to roll the element back";
+		return (EBUSY);
+	}
+	pmp->lease_p3_idx = idx;
+	WRITE_ONCE(pmp->lease_p3, ticket);
+	hammer2_thr_signal(&pmp->sync_thrs[idx], HAMMER2_THREAD_HINT);
+	deadline = jiffies +
+	    msecs_to_jiffies(max(READ_ONCE(hammer2_lease_p3_ms), 1));
+	for (;;) {
+		/*
+		 * The count is read before the ticket, so an answer posted
+		 * after this test moves the count the wait below reads and
+		 * is not slept through.
+		 */
+		seq = atomic_read_acquire(&hammer2_lease_p3_seq);
+		/* pairs with the answer's release: its verdict is current */
+		if (smp_load_acquire(&pmp->lease_p3_done) == ticket) {
+			error = READ_ONCE(pmp->lease_p3_verdict);
+			break;
+		}
+		now = jiffies;
+		if (!time_before(now, deadline)) {
+			error = ETIMEDOUT;
+			break;
+		}
+		hammer2_lk_unlock(&hammer2_mntlk);
+		wait_event_timeout(hammer2_lease_p3_wq,
+		    atomic_read(&hammer2_lease_p3_seq) != seq, deadline - now);
+		pmp = hammer2_lease_elect_again(clid, ticket);
+		*pmpp = pmp;
+		if (pmp == NULL) {
+			*whyp = "the PFS went away";
+			return (ENOENT);
+		}
+	}
+	pmp->lease_p3 = 0;
+	if (error == 0) {
+		error = hammer2_pfs_delete_byname(pmp->pfs_hmps[idx], tname,
+		    HAMMER2_PFSDEL_LOCKED);
+		if (error == ENOENT)
+			error = 0;
+		if (error)
+			*whyp = "the rolled back element's target was not deleted";
+	} else {
+		*whyp = error == ETIMEDOUT ?
+		    "the rollback did not answer in lease_p3_ms" :
+		    "the rollback did not verify";
+		error = (error == EIO) ? EIO : EBUSY;
+	}
+	return (error);
+}
+
+/*
  * Linux: an election for the mounted PFS of the cluster, section 3 of
  * doc/LEASE_PROTOCOL_DESIGN.md with two masters: one link, one vote.
  * The members are this one and the cluster's enabled MASTER rows on its
@@ -4437,7 +4554,18 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		/* a member that answered refused; one that did not, unreachable */
 		error = nrec == 3 ? EROFS : ENOTCONN;
 		why = "no majority granted the term";
-	} else {
+	} else if (flags & HAMMER2_LEASE_ELECT_MOUNT) {
+		/* a refusal gives the term back as a failed commit's does */
+		error = hammer2_lease_rollback(&pmp, clid, ticket, &why);
+		if (pmp == NULL)
+			goto unlocked;
+		hmp = hammer2_pfs_first_bdev(pmp);	/* the lock was let go */
+		if (error == 0 && hmp == NULL) {
+			error = ENOENT;
+			why = "the PFS has no local device";
+		}
+	}
+	if (error == 0) {
 		hammer2_voldata_lock(hmp);
 		hammer2_lease_set_held_locked(hmp, clid, (uint32_t)want);
 		hammer2_voldata_unlock(hmp);
@@ -4452,6 +4580,24 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		if (error)
 			why = "the held record was not committed";
 		else if (flags & HAMMER2_LEASE_ELECT_MOUNT) {
+			hammer2_tid_t old, root;
+
+			/*
+			 * Linux: rule 1 (section 7), before the first write in
+			 * the term: past the recorded cut and the element
+			 * root's newest, as the rollback left it.
+			 */
+			hammer2_lease_record(pmp, &mine);	/* a pass's level since */
+			i = hammer2_lease_slot(pmp);
+			if (i >= 0) {
+				old = hammer2_pfs_raise_tid_cut(pmp, i,
+				    mine.lease_cut, &root);
+				pr_info("hammer2: lease term %u raise: transaction id %016llx to %016llx, cut %016llx, root %016llx\n",
+				    (uint32_t)want, (unsigned long long)old,
+				    (unsigned long long)READ_ONCE(pmp->modify_tid),
+				    (unsigned long long)mine.lease_cut,
+				    (unsigned long long)root);
+			}
 			if (nrec == 3 && answer == DMSG_HM2_LEASE_OK)
 				hammer2_lease_granted(pmp,
 				    hammer2_link_serial(hmp), asked);

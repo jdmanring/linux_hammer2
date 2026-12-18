@@ -1414,6 +1414,118 @@ hammer2_sync_lease_rec(hammer2_pfs_t *pmp, int idx, uint32_t *term,
 	*cut = rec.lease_cut;
 }
 
+/*
+ * Linux: P3, the promotion's rollback (doc/LEASE_PROTOCOL_DESIGN.md,
+ * section 11; row 8).  An election that won a term asks the member's own
+ * slot for it by the election's ticket in pmp->lease_p3, before its held
+ * rows.  The element is compared with its target, the element as it was
+ * before the last pass that did not verify and so the state at the
+ * recorded cut, and every chain the element changed at or after that cut
+ * is put back or destroyed (thr->p3, see hammer2_sync_slaves()).  The
+ * rounds are the snapshot pass's with every inode compared and nothing
+ * pruned or narrowed, until one acts on nothing.
+ *
+ * This is not hammer2_sync_pass_snap() and does not reach its verdict: it
+ * records no level, commits nothing, sends no VERIFIED, credits nothing
+ * and deletes no target.  The election does what a promotion needs after
+ * the answer, so a P3 it gave up on leaves the element as its record says
+ * and nothing else.  The thread's own pass state is reset as at its start,
+ * since the element was rewritten, the errseq cursor apart.
+ *
+ * Returns 0 when this slot has no request, else 1, with *busy set when
+ * hammer2_mntlk was not to be had.  The request is read again under that
+ * lock, so one the election withdrew first starts nothing.
+ */
+static int
+hammer2_sync_pass_p3(hammer2_thread_t *thr, hammer2_dev_t **wg,
+    hammer2_deferred_list_t *list, int *busy)
+{
+	hammer2_pfs_t *pmp = thr->pmp;
+	hammer2_pfs_t *tgt = NULL;
+	char tname[HAMMER2_INODE_MAXNAME];
+	unsigned int ticket;
+	uint32_t term;
+	uint64_t cut;
+	int error, round, n, verdict;
+
+	ticket = READ_ONCE(pmp->lease_p3);
+	if (ticket == 0 || READ_ONCE(pmp->lease_p3_idx) != thr->clindex ||
+	    READ_ONCE(pmp->lease_p3_done) == ticket)	/* this thread's own */
+		return (0);
+	if (!hammer2_lk_tryex(&hammer2_mntlk)) {
+		*busy = 1;
+		return (1);
+	}
+	if (pmp->lease_p3 != ticket) {
+		hammer2_lk_unlock(&hammer2_mntlk);
+		return (0);
+	}
+	n = snprintf(tname, sizeof(tname), "%s.h2sync-tgt",
+	    pmp->pfs_names[thr->clindex]);
+	if (n > 0 && n < (int)sizeof(tname))
+		tgt = hammer2_pfs_find_byname(pmp->pfs_hmps[thr->clindex],
+		    tname, NULL);
+	if (tgt == NULL || tgt->iroot == NULL) {
+		/*
+		 * No pass runs without its target, so an element with none is
+		 * at its recorded cut: a pass running when the election began
+		 * verified and deleted it (M1) before this request was read.
+		 */
+		hammer2_lk_unlock(&hammer2_mntlk);
+		pr_info("hammer2: lease rollback clindex %d: no target, the element is at its cut\n",
+		    thr->clindex);
+		hammer2_lease_p3_answer(pmp, ticket, 0);
+		return (1);
+	}
+	atomic_add_int(&tgt->pass_hold, 1);	/* see hammer2_pfs.pass_hold */
+	error = hammer2_pfs_wbegin(pmp, wg);
+	hammer2_lk_unlock(&hammer2_mntlk);
+	if (error) {
+		atomic_add_int(&tgt->pass_hold, -1);
+		pr_info("hammer2: lease rollback clindex %d refused: a device of the PFS is frozen\n",
+		    thr->clindex);
+		hammer2_lease_p3_answer(pmp, ticket, EBUSY);
+		return (1);
+	}
+
+	hammer2_sync_lease_rec(pmp, thr->clindex, &term, &cut);
+	thr->p3_cut = cut;
+	thr->p3 = 1;
+	list->walks = READ_ONCE(hammer2_sync_walks);	/* as a snapshot pass */
+	list->prune_tid = 0;
+	list->narrow = 0;
+	for (round = 1;; ++round) {
+		thr->rescan_all = 1;
+		hammer2_sync_rescan_note(thr, tgt->iroot->meta.inum, 1);
+		error = hammer2_sync_pass(thr, tgt, list);
+		if (hammer2_debug & 0x8000)
+			kprintf("syncsnap: rollback clindex %d round %d acted %d failed %d error %d\n",
+			    thr->clindex, round, list->acted, list->failed,
+			    error);
+		if (error || list->failed || list->acted == 0 ||
+		    round > HAMMER2_SYNC_VERIFY_ROUNDS)
+			break;
+		HAMMER2_DEBUG_HOLD(hammer2_lease_p3_hold_ms, "lease rollback");
+	}
+	thr->p3 = 0;
+	verdict = (error || list->failed) ? EIO : list->acted ? EAGAIN : 0;
+	pr_info("hammer2: lease rollback clindex %d from %s to cut %016llx term %u: rounds %d, last acted %d failed %d error %d, %s\n",
+	    thr->clindex, tname, (unsigned long long)cut, term, round,
+	    list->acted, list->failed, error,
+	    verdict ? "not verified" : "verified");
+
+	thr->snap_cut = 0;
+	thr->last_gen = 0;
+	bzero(&thr->last_blockset, sizeof(thr->last_blockset));
+	bzero(&thr->last_meta, sizeof(thr->last_meta));
+	thr->tgt_valid = 0;
+	thr->tgt_left = 0;
+	hammer2_pfs_wend(wg);
+	atomic_add_int(&tgt->pass_hold, -1);
+	hammer2_lease_p3_answer(pmp, ticket, verdict);
+	return (1);
+}
+
 static int
 hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 {
@@ -1435,6 +1547,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	int cn0, narrowed, detached;	/* XXX Linux: 1b */
 	int audit, auditing, whole, limit, diff;	/* XXX Linux: N8d */
 	int replica, credit;			/* XXX Linux: 7b */
+	int withheld;				/* Linux: M1 */
 	uint32_t lterm;				/* XXX Linux: 7b, and lcut */
 	uint64_t lcut;
 	unsigned int fs0, fd0, fs1;
@@ -1640,6 +1753,19 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	if (!hammer2_lk_tryex(&hammer2_mntlk)) {
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: busy clindex %d\n", idx);
+		return (0);
+	}
+	/*
+	 * Linux: row 8.  An election that set the holder after the loop's
+	 * skip read it takes no snapshot here: every writer of lease_holder
+	 * holds this lock, so a pass that took its target before the holder
+	 * was set has it found by the election's rollback, and one after
+	 * takes none and writes nothing of the old term onto the holder.
+	 */
+	if (READ_ONCE(pmp->lease_holder)) {
+		hammer2_lk_unlock(&hammer2_mntlk);
+		pr_info_ratelimited("hammer2: sync pass skipped on clindex %d: lease holder\n",
+		    idx);
 		return (0);
 	}
 #if defined(HAMMER2_LOCKDEBUG)
@@ -1952,6 +2078,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (error || list->acted == 0 || list->kept_cut ||
 		    round >= limit)
 			break;
+		/* Linux: the promote cell's window, see hammer2_vfsops.c */
+		HAMMER2_DEBUG_HOLD(hammer2_sync_round_hold_ms, "sync round");
 		list->narrow = hammer2_sync_narrow_ok(thr, list,	/* XXX Linux */
 		    snap_pmp->iroot->meta.inum, cn0, gen0, &why);
 		narrowed |= list->narrow;
@@ -2025,6 +2153,36 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 
 	if (verified && !whole && replica)	/* Linux: see hammer2_vfsops.c */
 		HAMMER2_DEBUG_HOLD(hammer2_sync_verdict_hold_ms, "sync verdict");
+	withheld = 0;
+	if (verified && credit && thr->tgt_valid) {
+		/*
+		 * Linux: M1, (m1') of row 8 (doc/LEASE_PROTOCOL_DESIGN.md,
+		 * section 11).  The target goes before the level is recorded,
+		 * so no header can carry this cut beside a target taken below
+		 * it, which a promotion's rollback would read as the cut and
+		 * lose this pass's copy by.  A header written between the two
+		 * carries the old cut, no target and an element already at the
+		 * new one, which understates what the member holds.  A delete
+		 * refused for the lock withholds the credit: no level, commit
+		 * or VERIFIED from this verdict, and the next pass, which
+		 * deletes the target first, verifies again: the snapshot's
+		 * root is not adopted below, so the idle test does not skip
+		 * that pass while the master is idle.
+		 */
+		derror = hammer2_pfs_delete_byname(pmp->pfs_hmps[idx], tname,
+		    HAMMER2_PFSDEL_TRYLOCK);
+		if (derror == 0 || derror == ENOENT) {
+			thr->tgt_valid = 0;
+			thr->tgt_left = 0;
+		} else {
+			thr->tgt_left = 1;
+			credit = 0;
+			withheld = 1;
+			if (hammer2_debug & 0x8000)
+				kprintf("syncsnap: delete %s error %d, credit withheld\n",
+				    tname, derror);
+		}
+	}
 	if (verified) {
 		/*
 		 * XXX Linux: the replica's level, (term, not held, this cut),
@@ -2110,12 +2268,15 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * from its root's data by hammer2_pfsalloc(), and nothing else
 		 * holds it.
 		 */
-		hammer2_spin_sh(&snap_pmp->blockset_spin);
-		thr->last_blockset = snap_pmp->pfs_iroot_blocksets[0];
-		hammer2_spin_unsh(&snap_pmp->blockset_spin);
-		hammer2_inode_lock(snap_pmp->iroot, HAMMER2_RESOLVE_SHARED);
-		thr->last_meta = snap_pmp->iroot->meta;
-		hammer2_inode_unlock(snap_pmp->iroot);
+		if (!withheld) {	/* Linux: M1, above */
+			hammer2_spin_sh(&snap_pmp->blockset_spin);
+			thr->last_blockset = snap_pmp->pfs_iroot_blocksets[0];
+			hammer2_spin_unsh(&snap_pmp->blockset_spin);
+			hammer2_inode_lock(snap_pmp->iroot,
+			    HAMMER2_RESOLVE_SHARED);
+			thr->last_meta = snap_pmp->iroot->meta;
+			hammer2_inode_unlock(snap_pmp->iroot);
+		}
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: verified clindex %d rounds %d\n",
 			    idx, round);
@@ -2129,11 +2290,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * target; on one the level it recorded is this pass's cut, and
 		 * the target is that cut's snapshot only once retaken
 		 * (doc/LEASE_PROTOCOL_DESIGN.md, sections 3 and 11), so it is
-		 * deleted as at an unpruned verification.  The delete follows
-		 * the commit, as it always has: a crash between them leaves a
-		 * target below the recorded cut, which the next mount's pass
-		 * finds by name and answers with a rescan of everything; the
-		 * promotion's rollback (row 8) must not trust such a target.
+		 * deleted as at an unpruned verification, ahead of the level
+		 * (M1, above).
 		 */
 		if (whole) {
 			thr->pruned_since = 0;
@@ -2157,19 +2315,6 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 				hammer2_sync_prune_alter_key(thr, list);
 			}
 #endif
-		}
-		if (thr->tgt_valid && credit) {
-			derror = hammer2_pfs_delete_byname(pmp->pfs_hmps[idx],
-			    tname, HAMMER2_PFSDEL_TRYLOCK);
-			if (derror == 0 || derror == ENOENT) {
-				thr->tgt_valid = 0;
-				thr->tgt_left = 0;
-			} else {
-				thr->tgt_left = 1;
-				if (hammer2_debug & 0x8000)
-					kprintf("syncsnap: delete %s error %d\n",
-					    tname, derror);
-			}
 		}
 	} else if (detached) {
 		/*
@@ -2346,6 +2491,7 @@ hammer2_primary_sync_thread(void *arg)
 	thr->pruned_since = 0;		/* XXX Linux: lever 2's audit */
 	thr->whole_term = 0;		/* XXX Linux: 7b */
 	thr->commit_seen = errseq_sample(&thr->pmp->fsync_err);	/* Linux */
+	thr->p3 = 0;			/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)
 	thr->dbg_nverified = 0;		/* Linux */
 #endif
@@ -2436,6 +2582,14 @@ hammer2_primary_sync_thread(void *arg)
 		    thr->pmp->pfs_hmps[thr->clindex]->rdonly) {
 			pr_warn_ratelimited("hammer2: sync pass refused on clindex %d: device opened read-only\n",
 			    thr->clindex);
+			error = 0;
+		} else if (hammer2_sync_pass_p3(thr, wg, &list, &busy)) {
+			/*
+			 * Linux: an election's rollback runs ahead of the
+			 * holder's skip below, since the election sets the
+			 * holder before its gather; its answer goes to the
+			 * election, not to this loop.
+			 */
 			error = 0;
 		} else if (READ_ONCE(thr->pmp->lease_holder)) {
 			/*
@@ -2841,7 +2995,15 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			 * The root is not tested: its snapshot tid is a fresh
 			 * one on another counter.
 			 */
-			if (snap && !isroot && chain && slave_tid > sync_tid) {
+			/*
+			 * Linux: P3 (hammer2_sync_pass_p3()) rolls the element
+			 * back to its target, so an inode the element changed at
+			 * or after the recorded cut is compared and never kept.
+			 */
+			if (thr->p3 && chain && slave_tid >= thr->p3_cut)
+				want_update = 1;
+			if (snap && !isroot && chain && slave_tid > sync_tid &&
+			    !thr->p3) {
 				want_update = 0;
 				++list->kept;
 				if (hammer2_debug & 0x8000)
@@ -3163,8 +3325,9 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			 * absent from this snapshot has been deleted on the
 			 * master, or was never there.
 			 */
-			if (snap ? (chain->bref.modify_tid >= thr->snap_cut) :
-			    (chain->bref.modify_tid > sync_tid)) {
+			if (!thr->p3 &&		/* Linux: P3 keeps nothing */
+			    (snap ? (chain->bref.modify_tid >= thr->snap_cut) :
+			    (chain->bref.modify_tid > sync_tid))) {
 				/*
 				 * XXX Linux: the chain was written on this element
 				 * after the master state this pass copies, so the
@@ -3287,7 +3450,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 				}
 #endif
 			}
-		} else if (n == 0 && snap &&
+		} else if (n == 0 && snap && !thr->p3 &&
 			   chain->bref.modify_tid > focus->bref.modify_tid) {
 			/*
 			 * XXX Linux: the slave's chain is newer than the
@@ -3314,7 +3477,9 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 		} else if (n == 0 && (chain->bref.modify_tid !=
 				     focus->bref.modify_tid ||
 				     hammer2_sync_live_defer_forced(snap,
-				     focus))) {	/* XXX Linux */
+				     focus) ||	/* XXX Linux */
+				     (thr->p3 &&	/* Linux: P3, see above */
+				      chain->bref.modify_tid >= thr->p3_cut))) {
 			atomic_add_int(&h2dbg_act_replace, 1);	/* XXX Linux */
 			++list->acted;	/* XXX Linux */
 			/*
