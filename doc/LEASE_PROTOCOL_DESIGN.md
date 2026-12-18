@@ -2342,7 +2342,14 @@ before it clears the mount's read-only state; a rollback timed out,
 refused or unverified answers `EBUSY` and the remount fails. A credited
 verdict deletes the target before it records its level (M1', `(m1')` of
 the design reading), and a refused delete withholds the credit, so no
-header carries a cut beside a target taken below it. With two masters
+header carries a cut beside a target taken below it. An election that
+runs between that delete and the level finds no target and asks no
+rollback; the level then reads the member as the holder, under the
+volume data lock the held record was written under, and is refused
+`ESTALE`, which withholds the pass's commit and `VERIFIED` as well. The
+first build wrote that level over the held record, a holder whose own
+media said it held nothing; the cell's `level` arm holds the pass in that
+window (`sync_level_hold_ms`). With two masters
 a replica is elected only when the holder's record is lost, a replaced
 device: the compare runs `data_term`, `held` and the cut, only a
 replica's level clears `held`, and `REMOTE_DEL` refuses a member's last
@@ -2890,7 +2897,7 @@ detection is a safety check there and not only a cleanliness one.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:2207`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2210`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
@@ -2909,7 +2916,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3082`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3089`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -3259,7 +3266,7 @@ source by the term, and the design reading for row 6 found it by a scan
 of the slots. Built instead on R1: on a replica the election's collect
 is started with no index named, so R1 leaves every local slot out, the
 thread's own with them, and the check counts the holder's root as the
-quorum (`hammer2_synchro.c:1563-1575`). A detach leaves no chain there and
+quorum (`hammer2_synchro.c:1564-1576`). A detach leaves no chain there and
 the no-source return; a redial is found at its new index by the same
 marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
 unchanged and copies nothing on a replica. Read by `cluster-wire.sh
