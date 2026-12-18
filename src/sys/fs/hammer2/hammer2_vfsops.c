@@ -3681,6 +3681,13 @@ hammer2_reconfigure(struct fs_context *fc)
 	rdonly = (fc->sb_flags & SB_RDONLY) != 0;
 	if (rdonly == pmp->rdonly)
 		return (0);
+	/*
+	 * Linux: a lease holder past its bound leaves by the unmount alone,
+	 * not as a replica in place (doc/LEASE_PROTOCOL_DESIGN.md, section
+	 * 7); ext4 refuses this change after a shutdown with the same errno.
+	 */
+	if (hammer2_lease_down(pmp))
+		return (-EROFS);
 
 	if (rdonly) {
 		/*
@@ -3810,6 +3817,7 @@ hammer2_unmount_helper(struct super_block *sb, hammer2_pfs_t *pmp,
 		hammer2_unregister_sb(pmp);	/* Linux: before mp is cleared */
 		cancel_delayed_work_sync(&pmp->sync_work);	/* Linux */
 		hammer2_lease_holder_set(pmp, 0, 0);	/* Linux: after the syncs */
+		WRITE_ONCE(pmp->lease_down, 0);
 		WRITE_ONCE(pmp->lease_replica, 0);
 		pmp->mp = NULL;
 		sb->s_fs_info = NULL;
@@ -4681,6 +4689,9 @@ hammer2_sync_fs(struct super_block *sb, int wait)
 	int error;
 
 	error = hammer2_sync_fs_body(sb, wait, &ticket);
+	/* Linux: a lease holder past its bound answers EIO, never 0 */
+	if (hammer2_lease_down(MPTOPMP(sb)))
+		return (-EIO);
 	if (error == 0 && wait && ticket && atomic_read(&sb->s_active) &&
 	    READ_ONCE(sb->s_writers.frozen) == SB_UNFROZEN)
 		error = hammer2_lease_ack_wait(MPTOPMP(sb), ticket);

@@ -224,6 +224,8 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 	int dtype, error, nmax, emitted = 0;
 	bool more;
 
+	if (hammer2_lease_down(ip->pmp))	/* Linux */
+		return (-EIO);
 	if (!dir_emit_dots(file, ctx))
 		return (0);	/* Linux: not an error, the buffer is full */
 
@@ -402,7 +404,7 @@ hammer2_vop_ncreate(struct mnt_idmap *idmap, struct inode *dir,
 	uint64_t mtime;
 	int error;
 
-	if (hammer2_pfs_in_error(dip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(dip->pmp))	/* Linux */
 		return (-EIO);
 	if (dip->pmp->rdonly || (dip->pmp->flags & HAMMER2_PMPF_EMERG))
 		return (-EROFS);
@@ -528,7 +530,7 @@ hammer2_vop_nremove(struct inode *dir, struct dentry *dentry, int isdir)
 	uint64_t mtime;
 	int error;
 
-	if (hammer2_pfs_in_error(dip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(dip->pmp))	/* Linux */
 		return (-EIO);
 	if (dip->pmp->rdonly)
 		return (-EROFS);
@@ -659,7 +661,7 @@ hammer2_vop_rename(struct mnt_idmap *idmap __maybe_unused,
 
 	if (flags & ~RENAME_NOREPLACE)
 		return (-EINVAL);
-	if (hammer2_pfs_in_error(fdip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(fdip->pmp))	/* Linux */
 		return (-EIO);
 	if (fdip->pmp->rdonly || (fdip->pmp->flags & HAMMER2_PMPF_EMERG))
 		return (-EROFS);
@@ -870,7 +872,7 @@ hammer2_vop_link(struct dentry *odentry, struct inode *dir,
 	hammer2_pfs_memory_wait(tdip->pmp);	/* Linux: hammer2_vfs_modifying() */
 	if (hammer2_vfs_enospace(tdip, 0, current_cred()) > 1)
 		return (-ENOSPC);
-	if (hammer2_pfs_in_error(tdip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(tdip->pmp))	/* Linux */
 		return (-EIO);
 	if (tdip->pmp->rdonly || (tdip->pmp->flags & HAMMER2_PMPF_EMERG))
 		return (-EROFS);
@@ -1080,6 +1082,8 @@ hammer2_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 static int
 hammer2_vop_open(struct inode *inode, struct file *file)
 {
+	if (hammer2_lease_down(VTOI(inode)->pmp))
+		return (-EIO);	/* a lease holder past its bound */
 	file->private_data = (void *)(unsigned long)
 	    errseq_sample(&VTOI(inode)->pmp->fsync_err);
 	return (0);
@@ -1290,7 +1294,7 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	ssize_t ret;
 	int promoted = 0;
 
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (-EIO);
 	if (ip->pmp->rdonly)
 		return (-EROFS);
@@ -1496,7 +1500,7 @@ hammer2_vop_setattr(struct mnt_idmap *idmap, struct dentry *dentry,
 	uint64_t ctime;
 	int error, resize;
 
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (-EIO);
 	if (ip->pmp->rdonly)
 		return (-EROFS);
@@ -1680,7 +1684,7 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	int error1 = 0, error2;
 
 	*ticketp = 0;				/* Linux */
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (-EIO);
 	if (ip->pmp->rdonly)
 		return (0);
@@ -1792,7 +1796,7 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 	loff_t bytes, dirty;
 	int r;
 
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (VM_FAULT_SIGBUS);
 	if (ip->pmp->rdonly)
 		return (VM_FAULT_SIGBUS);
@@ -1819,6 +1823,8 @@ hammer2_file_mmap_prepare(struct vm_area_desc *desc)
 {
 	int error;
 
+	if (hammer2_lease_down(VTOI(file_inode(desc->file))->pmp))
+		return (-EIO);	/* a lease holder past its bound */
 	error = generic_file_mmap_prepare(desc);
 	if (error)
 		return (error);
@@ -2495,6 +2501,8 @@ hammer2_llseek(struct file *file, loff_t offset, int whence)
 	loff_t maxbytes = inode->i_sb->s_maxbytes;
 	loff_t pos;
 
+	if (hammer2_lease_down(VTOI(inode)->pmp))
+		return (-EIO);	/* a lease holder past its bound, as XFS */
 	switch (whence) {
 	case SEEK_DATA:
 	case SEEK_HOLE:
@@ -2617,7 +2625,7 @@ hammer2_fallocate_locked(struct file *file, int mode, loff_t offset,
 		return (-EOPNOTSUPP);
 	}
 
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (-EIO);
 	if (ip->pmp->rdonly)
 		return (-EROFS);
@@ -2839,12 +2847,34 @@ hammer2_fadvise(struct file *file, loff_t offset, loff_t len, int advice)
 	return (error);
 }
 
+/*
+ * Linux: the generic reads, refused on a lease holder past its bound so it
+ * never serves cached data as current (doc/CLUSTER_PROTOCOL_DESIGN.md,
+ * decision C), as ext4's and XFS's reads are after a shutdown.
+ */
+static ssize_t
+hammer2_file_read_iter(struct kiocb *iocb, struct iov_iter *to)
+{
+	if (hammer2_lease_down(VTOI(file_inode(iocb->ki_filp))->pmp))
+		return (-EIO);
+	return (generic_file_read_iter(iocb, to));
+}
+
+static ssize_t
+hammer2_file_splice_read(struct file *in, loff_t *ppos,
+    struct pipe_inode_info *pipe, size_t len, unsigned int flags)
+{
+	if (hammer2_lease_down(VTOI(file_inode(in))->pmp))
+		return (-EIO);
+	return (filemap_splice_read(in, ppos, pipe, len, flags));
+}
+
 const struct file_operations hammer2_file_fops = {
 	.open		= hammer2_vop_open,		/* Linux */
 	.llseek		= hammer2_llseek,		/* Linux */
-	.read_iter	= generic_file_read_iter,
+	.read_iter	= hammer2_file_read_iter,	/* Linux */
 	.write_iter	= hammer2_file_write_iter,	/* Linux */
-	.splice_read	= filemap_splice_read,		/* Linux */
+	.splice_read	= hammer2_file_splice_read,	/* Linux */
 	.splice_write	= iter_file_splice_write,	/* Linux */
 	.mmap_prepare	= hammer2_file_mmap_prepare,	/* Linux */
 	.fsync		= hammer2_vop_fsync,
@@ -3102,6 +3132,13 @@ hammer2_writepages(struct address_space *mapping,
 	unsigned int i;
 	int error = 0, held, lblksize;
 
+	/*
+	 * A lease holder past its bound writes no file data: the folios stay
+	 * dirty to the unmount's eviction, as ext4 leaves them after a
+	 * shutdown, and the inode is not queued to the syncer again.
+	 */
+	if (hammer2_lease_down(ip->pmp))
+		return (-EIO);
 	while ((folio = writeback_iter(mapping, wbc, folio, &error)) != NULL) {
 		wrote = true;
 		folio_start_writeback(folio);
@@ -3332,6 +3369,8 @@ hammer2_fiemap(struct inode *inode, struct fiemap_extent_info *fieinfo,
 	bool tagged;
 	int error, ret = 0, i, j, n, nt;
 
+	if (hammer2_lease_down(VTOI(inode)->pmp))
+		return (-EIO);	/* a lease holder past its bound */
 	error = fiemap_prep(inode, fieinfo, start, &len, 0);
 	if (error)
 		return (error);
@@ -3538,7 +3577,7 @@ hammer2_vfs_update_time(struct inode *inode, enum fs_update_time type,
 #endif
 	if (flags & IOCB_NOWAIT)
 		return (-EAGAIN);
-	if (hammer2_pfs_in_error(ip->pmp))
+	if (hammer2_pfs_refuses(ip->pmp))
 		return (-EIO);
 	if (ip->pmp->rdonly)
 		return (-EROFS);
