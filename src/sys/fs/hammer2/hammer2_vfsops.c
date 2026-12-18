@@ -370,6 +370,12 @@ module_param_named(lease_elect_hold_ms, hammer2_lease_elect_hold_ms, uint,
 unsigned int hammer2_lease_p3_hold_ms;
 module_param_named(lease_p3_hold_ms, hammer2_lease_p3_hold_ms, uint, 0644);
 /*
+ * Linux: nonzero answers every lease command with a zero record, as a
+ * member whose device was replaced (the promote cell).  Debug build only.
+ */
+int hammer2_lease_rec_lost;
+module_param_named(lease_rec_lost, hammer2_lease_rec_lost, int, 0644);
+/*
  * Linux: a hold in the snapshot pass after a round that acted and before
  * the next, so an election can find the element holding part of a later
  * snapshot beside a target at the recorded cut (the promote cell).  Debug

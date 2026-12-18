@@ -3884,6 +3884,20 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		hammer2_lease_hinted(pmp, peer);
 	hammer2_pfs_wend(wg);
 	hammer2_lease_record(pmp, &rec);
+#if defined(HAMMER2_LOCKDEBUG)
+	/*
+	 * Linux: lease_rec_lost answers as a member whose device was replaced
+	 * and holds no record, which with two masters is the one shape in
+	 * which the last holder does not lead (row 8's promote cell).  The
+	 * term it grants is judged against its real record.
+	 */
+	if (READ_ONCE(hammer2_lease_rec_lost)) {
+		rec.lease_term = 0;
+		rec.lease_data_term = 0;
+		rec.lease_flags = 0;
+		rec.lease_cut = 0;
+	}
+#endif
 	req->lease = hammer2_lease_answer(error);
 	if (req->idx == DMSG_HM2_LEASETERM_IDX && error)
 		pr_info_ratelimited("hammer2: HM2 leaseterm %llu from %s answered %u, record %u\n",
