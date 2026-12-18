@@ -2006,15 +2006,16 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * XXX Linux: lever 2's adoption (doc/SYNC_DESIGN.md, the amendment's
 	 * item 2): only a verified pass, only a candidate no leg refused, and
 	 * only with both slots as they were at the capture.  A narrowed pass
-	 * compared the inodes it was told of and no others, so it does not
-	 * adopt either, which is stricter than the item: the generation is
-	 * then one a comparison of every subtree changed since the last
-	 * stood behind, a pruned pass's included.  Any other pass
-	 * keeps what it had.  The lock is not held here; a slot filled again
-	 * after this read is met by the next pass's guard, which runs before
-	 * that pass could prune.
+	 * adopts as any other: its first round compared every subtree changed
+	 * since the last generation, and its narrowed rounds stand on C_N
+	 * held with no detach to here, the claim its verdict, level and
+	 * acknowledgment rest on.  Adopting nothing there left a remote
+	 * slave, whose small passes all narrow, with no generation to prune
+	 * below.  Any other pass keeps what it had.  The lock is not held
+	 * here; a slot filled again after this read is met by the next
+	 * pass's guard, which runs before that pass could prune.
 	 */
-	if (verified && !narrowed && sg.veto == 0 &&
+	if (verified && sg.veto == 0 &&
 	    READ_ONCE(pmp->pfs_attach[m]) == att_src &&
 	    READ_ONCE(pmp->pfs_attach[idx]) == att_slv) {
 		thr->last_gen = sg.gen;
