@@ -1678,17 +1678,18 @@ term set it once a third member can win a term without this one
 at the bound (`DEFER(section 14's local media failure cell)`). The
 modifying entries refuse through `hammer2_pfs_refuses()`, the device
 mark or the state, and `open`, `mmap`, the two reads, `readdir`,
-`llseek` and `fiemap` refuse whatever the mode, as XFS refuses `open`
-(`fs/xfs/xfs_file.c:1776`) and `readdir` (`fs/xfs/xfs_dir2_readdir.c:523`)
+`llseek`, `fiemap` and `readlink` refuse whatever the mode, as XFS refuses `open`
+(`fs/xfs/xfs_file.c:1776`), `readdir` (`fs/xfs/xfs_dir2_readdir.c:523`)
+and `readlink` (`fs/xfs/xfs_symlink.c:42-43`)
 and ext4 a forced shutdown's `mmap` of either kind
 (`fs/ext4/file.c:887-890`); `stat` still answers. A mapping made before
-the latch faults nothing in after it, cached or not (`->fault` and
-`->map_pages` answer `SIGBUS` and nothing mapped), where ext4 and XFS
+the latch faults nothing in after it, cached or not (`->fault` answers
+`SIGBUS`, and `->map_pages` maps nothing so the fault reaches it), where ext4 and XFS
 leave `filemap_fault()` unguarded: a page the process already has
 mapped stays readable until it unmaps. A waiting
 `fsync` wakes at the latch, `->sync_fs` answers `EIO` after its body,
-and every remount is refused `EROFS`, as ext4 refuses one while shut
-down (`fs/ext4/super.c:6736-6740`). Item 2 departs: `writepages`
+and a remount that changes the read-only state is refused `EROFS`, as
+ext4 refuses one while shut down (`fs/ext4/super.c:6736-6740`). Item 2 departs: `writepages`
 answers `EIO` and leaves its folios dirty, as ext4's does
 (`fs/ext4/inode.c:2799`), and the unmount's eviction drops them, which
 is item 2 at the unmount rather than at the latch.
