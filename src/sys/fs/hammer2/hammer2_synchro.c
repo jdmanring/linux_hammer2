@@ -2195,6 +2195,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 				    tname, derror);
 		}
 	}
+	if (verified && credit)		/* Linux: see hammer2_vfsops.c */
+		HAMMER2_DEBUG_HOLD(hammer2_sync_level_hold_ms, "sync level");
 	if (verified) {
 		/*
 		 * XXX Linux: the replica's level, (term, not held, this cut),
