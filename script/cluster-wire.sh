@@ -539,6 +539,12 @@ WAITARM=${H2_LEASE_WAIT:-renewal}
 case $WAITARM in renewal|open) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_WAIT is renewal or open" >&2; exit 2;; esac
 FKEEP=${H2_LEASE_KEEP:-128}
 LAPSE=${H2_LEASE_LAPSE:-renewal}	# lapse's: the hold after renewals (renewal) or before the grant (grant)
+# H2_LEASE_PRUNE, prune's and pruneraise's: set (the default) writes H's
+# sync_prune 1 and sync_walks 0; default leaves both as loaded, 0 and 1,
+# and reads a lease replica pruning whatever sync_prune reads (7b), its
+# control the module of a tree before that.
+PRUNEARM=${H2_LEASE_PRUNE:-set}
+case $PRUNEARM in set|default) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_PRUNE is set or default" >&2; exit 2;; esac
 case $LAPSE in renewal|grant) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_LAPSE is renewal or grant" >&2; exit 2;; esac
 SNAPIOC=${H2_LEASE_SNAPIOC:-0}	# idle's: a snapshot ioctl on L's ROOT, nothing frozen, after a remount and the replica's polls
 STALE=${H2_WIRE_STALE:-0}
@@ -1908,8 +1914,14 @@ pruneon)
 	# generation: the bulk's pass acted on 302 keys, then 1, then
 	# verified narrowed (trial 2, wire-run-20261216-200723-b.klog), and no
 	# later pass could prune.
-	echo 1 > $P/sync_prune && echo 48 > $P/sync_prune_k && echo 0 > $P/sync_walks ||
-	    { echo "wire: COULD-NOT-RUN: the module has no sync_prune_k"; exit 2; }
+	# default: a lease replica prunes with sync_prune 0 (7b), sync_walks
+	# left at 1, so only the audit's interval is written
+	if [ "${3:-set}" = default ]; then
+		echo 48 > $P/sync_prune_k || { echo "wire: COULD-NOT-RUN: the module has no sync_prune_k"; exit 2; }
+	else
+		echo 1 > $P/sync_prune && echo 48 > $P/sync_prune_k && echo 0 > $P/sync_walks ||
+		    { echo "wire: COULD-NOT-RUN: the module has no sync_prune_k"; exit 2; }
+	fi
 	echo "$2-prune $(cat $P/sync_prune) $(cat $P/sync_prune_k) $(cat $P/sync_walks)"
 	;;
 vhold)
@@ -3022,7 +3034,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh ended ce lw3;;
 	prune)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs &&
 		    phase $LL lease.sh write lw && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    phase $LH lease.sh pruneon pn && phase $LL lease.sh bulk lb 100 &&
+		    phase $LH lease.sh pruneon pn $PRUNEARM && phase $LL lease.sh bulk lb 100 &&
 		    phase $LH lease.sh pass pb "$(num "$(val $LH cp-ver1)" 0)" &&
 		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw2 &&
 		    phase $LH lease.sh pass pp "$(num "$(val $LH pb-ver1)" 0)" lw2 &&
@@ -3031,7 +3043,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh write lw4 && phase $LH lease.sh pass pq "$(num "$(val $LH pt-ver1)" 0)" lw4;;
 	pruneraise) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs &&
 		    phase $LL lease.sh write lw && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    phase $LH lease.sh pruneon pn && phase $LL lease.sh bulk lb 100 &&
+		    phase $LH lease.sh pruneon pn $PRUNEARM && phase $LL lease.sh bulk lb 100 &&
 		    phase $LH lease.sh pass pb "$(num "$(val $LH cp-ver1)" 0)" &&
 		    phase $LH lease.sh vhold vh 60000 && phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw2 &&
 		    phase $LL lease.sh ro lo && phase $LL lease.sh rw lj && phase $LH lease.sh vheld vx &&
@@ -3337,9 +3349,14 @@ if [ "$LEASE" != 0 ]; then
 	prune)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-pruned)" 1)" = 0 ] && [ "$(num "$(val "$LH" cp-commit-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-ack-ok)" 0)" -ge 1 ]
 		check "prune: L elected writes a file, and H's unpruned pass verifies, commits and is credited" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc) in $(val "$LL" lw-ms) ms; ${LH:-?} verified $(val "$LH" cp-verified), pruned $(val "$LH" cp-pruned), commits $(val "$LH" cp-commit-ok), credited $(val "$LH" cp-ack-ok)"
-		if [ "$(val "$LH" pn-prune)" != "1 48 0" ] || [ "$(num "$(val "$LH" pp-pruned)" 0)" = 0 ]; then
+		pnw="1 48 0"; [ "$PRUNEARM" = set ] || pnw="0 48 1"
+		if [ "$(val "$LH" pn-prune)" != "$pnw" ] || { [ "$PRUNEARM" = set ] && [ "$(num "$(val "$LH" pp-pruned)" 0)" = 0 ]; }; then
 			VOID="${VOID:+$VOID; }prune: no pass on H verified pruned (sync_prune, sync_prune_k and sync_walks $(val "$LH" pn-prune); L's bulk $(val "$LL" lb-files) file(s) rc $(val "$LL" lb-rc), its pass on H verified $(val "$LH" pb-verified) and pruned $(val "$LH" pb-pruned); pruned $(val "$LH" pp-pruned) of $(val "$LH" pp-verified) verified)"
 		else
+			# 7b: with sync_prune at 0 a lease replica still prunes
+			if [ "$PRUNEARM" = default ]; then
+				[ "$(num "$(val "$LH" pp-pruned)" 0)" -ge 1 ]; check "prune: H, a lease replica, prunes with sync_prune 0 and sync_walks 1 as loaded (7b)" $? "${LH:-?} sync_prune, sync_prune_k and sync_walks $(val "$LH" pn-prune); pruned $(val "$LH" pp-pruned) of $(val "$LH" pp-verified) verified; L's bulk $(val "$LL" lb-files) file(s), its pass on H verified $(val "$LH" pb-verified)"
+			fi
 			# 7b, choice (b): on a lease replica a pruned verification
 			# records, commits and acknowledges, and its target goes
 			[ "$(num "$(val "$LH" pp-credited)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-keeps)" 1)" = 0 ] && [ "$(num "$(val "$LH" pp-tgt)" 1)" = 0 ] && [ "$(num "$(val "$LH" pp-commit-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-ack-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pp-staged-lw2)" 0)" -ge 1 ] && [ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" lw2-rc)" = 0 ] && [ "$(num "$(val "$LL" lw2-ms)" 99999)" -lt 10000 ]
@@ -3365,7 +3382,7 @@ if [ "$LEASE" != 0 ]; then
 		# (so its prune was decided in the old term), and L's second
 		# election, whose majority needs H's grant, ended while the hold
 		# was still on: the term moved between the decision and the verdict
-		if [ "$(val "$LH" pn-prune)" != "1 48 0" ] || [ "$(num "$(val "$LH" vx-held)" 0)" != 1 ] || [ "$(num "$(val "$LH" vx-early)" 1)" != 0 ] || [ "$(num "$(val "$LH" vx-newterm-before)" 1)" != 0 ] || [ "$(val "$LL" lo-rc)" != 0 ] || ! elw "$LL" lj "$PR" "$E3"; then
+		if [ "$(val "$LH" pn-prune)" != "$([ "$PRUNEARM" = set ] && echo "1 48 0" || echo "0 48 1")" ] || [ "$(num "$(val "$LH" vx-held)" 0)" != 1 ] || [ "$(num "$(val "$LH" vx-early)" 1)" != 0 ] || [ "$(num "$(val "$LH" vx-newterm-before)" 1)" != 0 ] || [ "$(val "$LL" lo-rc)" != 0 ] || ! elw "$LL" lj "$PR" "$E3"; then
 			VOID="${VOID:+$VOID; }pruneraise: no term raised inside a held pruned verdict on H (prune $(val "$LH" pn-prune), hold $(val "$LH" vh-vhold) ms, held $(val "$LH" vx-held), ended before L's election returned $(val "$LH" vx-early), new-term passes before the hold $(val "$LH" vx-newterm-before); L's read-only rc $(val "$LL" lo-rc), $(lrw "$LL" lj))"
 		else
 			vv=$(val "$LH" vx-verdict); vk=${vv%% *}; va=${vv#* }
