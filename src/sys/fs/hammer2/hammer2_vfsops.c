@@ -208,12 +208,12 @@ module_param_named(sync_walks, hammer2_sync_walks, int, 0644);
 /*
  * XXX Linux: lever 2.  One lets a snapshot pass whose candidate is eligible
  * skip every indirect block of the snapshot whose mirror_tid is below the
- * last verified generation; zero, the default, is the unpruned pass off a
- * lease replica, which prunes either way.  Read once a pass.  Unsafe off a
- * lease: a slave key altered inside a range a pruned pass skips is seen
- * only by an unpruned round, so it can stand for sync_prune_k passes, and
- * nothing but the lease bars the slave's frontend, so setting it taints
- * the kernel.  See doc/SYNC_DESIGN.md, "Skipping unchanged subtrees".
+ * last verified generation; zero is the unpruned pass off a lease replica,
+ * which prunes either way, the setting adding only its taint there.  Read
+ * once a pass.  Unsafe off a lease: a slave key altered in a skipped range
+ * is seen only by an unpruned round, so it can stand for sync_prune_k
+ * passes, and only the lease bars the slave's frontend, so it taints the
+ * kernel.  See doc/SYNC_DESIGN.md, "Skipping unchanged subtrees".
  */
 int hammer2_sync_prune;
 module_param_named_unsafe(sync_prune, hammer2_sync_prune, int, 0644);

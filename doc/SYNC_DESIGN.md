@@ -1042,7 +1042,7 @@ source before it was applied, and no lever-2 code precedes it.
    verdict, level and acknowledgment already rest on. From N8a.2 to
    1.0.162 it adopted nothing, stricter than this item, on the reading
    that a full round's generation would always follow; on a remote
-   slave, whose small passes all narrow, none did, and a lease replica
+   slave, whose small passes narrow, none did, and a lease replica
    with `sync_walks` 1 never pruned (`p8-notes/pruneon/expected.md` in
    the data tree).
 
