@@ -3193,14 +3193,18 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh nopass cn "$(num "$(val $LH cp-ver1)" 0)" "$(num "$(val $LH cp-nq1)" 0)" lw lw2 lw3;;
 	promote) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    if [ "$PROMOTE" = level ]; then phase $LH lease.sh param rh sync_level_hold_ms 30000
-		    else phase $LH lease.sh param rh sync_round_hold_ms 30000; fi &&
+		    if [ "$PROMOTE" = level ]; then phase $LH lease.sh param pm sync_prune_missed 1 && phase $LH lease.sh param rh sync_level_hold_ms 60000
+		    else phase $LH lease.sh param rh sync_round_hold_ms 60000; fi &&
 		    { [ "$PROMOTE" != long ] || phase $LH lease.sh param ph lease_p3_hold_ms 12000; } &&
 		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 &&
 		    if [ "$PROMOTE" = level ]; then phase $LH lease.sh held hd level; else phase $LH lease.sh held hd; fi &&
-		    phase $LL lease.sh ro lo && phase $LL lease.sh param rl lease_rec_lost 1 &&
+		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
+		    if [ "$LL" = A ]; then phase A lease.sh reopen lo && phase B lease.sh dial dl
+		    else phase A lease.sh dial dl && phase B lease.sh reopen lo; fi &&
+		    phase $LL lease.sh param rl lease_rec_lost 1 &&
 		    { [ "$PROMOTE" != frozen ] || phase $LH lease.sh fz fz f; } &&
-		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
+		    phase $LH lease.sh rw hp reg && phase $LH lease.sh rollback rb &&
 		    if [ "$PROMOTE" = frozen ]; then
 			phase $LH lease.sh fz fw w && phase $LH lease.sh thrfreeze 1 && phase $LH lease.sh fz fu u
 		    else
@@ -3613,7 +3617,9 @@ if [ "$LEASE" != 0 ]; then
 		rr8=$(val "$LH" rb-raise); rt=$(echo "$rr8" | cut -d' ' -f1); ro8=$(echo "$rr8" | cut -d' ' -f2); rn=$(echo "$rr8" | cut -d' ' -f3); rcut=$(echo "$rr8" | cut -d' ' -f4); rroot=$(echo "$rr8" | cut -d' ' -f5)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ -n "$hcut" ] && [ "$hcut" != 0000000000000000 ]; check "promote: L elected at term 1 writes lw, and H's verified pass copies it and records its cut" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), lw on H's media $(val "$LH" cp-media-lw), cut ${hcut:-none}"
 		[ "$(num "$(val "$LH" hd-held)" 0)" = 1 ] && { [ "$PROMOTE" = level ] || [ "$(num "$(val "$LH" hd-acted)" 0)" -ge 1 ]; } && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(val "$LL" lw2-err)" = "Connection timed out" ]; check "promote: H's next pass copies lw2 in its first round and is held there, lw2 unacknowledged on L" $? "${LH:-?} holds $(val "$LH" hd-held), the round acted $(val "$LH" hd-acted); ${LL:-?} lw2 rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)'"
-		[ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" lo-mode)" = ro ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "promote: L remounts read-only, ending its term, and answers with a lost record" $? "${LL:-?} remount rc $(val "$LL" lo-rc), mode $(val "$LL" lo-mode), lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
+		lk=$FIXDIR/wire-run-$stamp-$(printf %s "$LL" | tr AB ab).klog
+		lreg=$(grep -c 'remote element CL registered at clindex' "$lk" 2>/dev/null)
+		[ "$(val "$LL" lo-cl-umount-rc)" = 0 ] && [ "$(val "$LL" lo-root-umount-rc)" = 0 ] && [ "$(val "$LL" lo-root-mount-rc)" = 0 ] && [ "$(val "$LL" lo-cl-mount-rc)" = 0 ] && [ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LH" dl-rc)" = 0 ] && [ "$(num "$lreg" 0)" -ge 2 ] && [ "$(num "$(val "$LH" hp-reg)" 0)" -ge 1 ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "promote: L ends its term by unmount and a read-only mount (section 7), both sides dial again and register each other's CL, and L answers with a lost record" $? "${LH:-?} detached $(val "$LH" lease-detached); ${LL:-?} unmounts $(val "$LL" lo-cl-umount-rc) $(val "$LL" lo-root-umount-rc), mounts $(val "$LL" lo-root-mount-rc) $(val "$LL" lo-cl-mount-rc), dial $(val "$LL" lo-rc), registrations ${lreg:-?}; ${LH:-?} dial $(val "$LH" dl-rc), registered $(val "$LH" hp-reg); lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
 		if [ "$PROMOTE" = frozen ]; then
 			[ "$(val "$LH" fz-started)" = 1 ] && [ "$(val "$LH" fw-rc)" = 0 ] && [ "$(val "$LH" fu-rc)" = 0 ] && [ "$(num "$(val "$LH" thr-freeze)" 0)" -ge 1 ]; check "promote: H's ROOT is frozen across the remount and thawed after it, H's sync threads frozen first" $? "${LH:-?} freeze started $(val "$LH" fz-started), freeze rc $(val "$LH" fw-rc), sync threads frozen $(val "$LH" thr-freeze), thaw rc $(val "$LH" fu-rc)"
 			[ "$(val "$LH" hp-rc)" != 0 ] && [ "$(val "$LH" hp-mode)" = ro ] && [ "$(val "$LH" hp-clid)" = "$ca" ] && case "$(val "$LH" hp-last)" in "the rollback did not verify, error 16, term 2, "*) true;; *) false;; esac; check "promote: H's remount to read-write wins term 2, the refused rollback answers EBUSY, and H stays read-only" $? "${LH:-?} rc $(val "$LH" hp-rc) '$(val "$LH" hp-err)', mode $(val "$LH" hp-mode), $(val "$LH" hp-lines) line(s), last: $(val "$LH" hp-last)"
