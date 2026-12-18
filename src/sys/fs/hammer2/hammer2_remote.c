@@ -4564,6 +4564,8 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 #if defined(HAMMER2_LOCKDEBUG)
 	HAMMER2_DEBUG_HOLD(hammer2_lease_elect_hold_ms, "lease elect");
 #endif
+	HAMMER2_LEASE_FAIL_AT("prepare", max(mine.lease_term,
+	    nrec == 2 ? theirs.lease_term : 0) + 1);
 
 	pmp = hammer2_lease_elect_again(clid, ticket);
 	if (pmp == NULL) {
@@ -4610,6 +4612,7 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 	votes = 1;
 	hammer2_lease_record(pmp, &mine);
 	hammer2_lk_unlock(&hammer2_mntlk);
+	HAMMER2_LEASE_FAIL_AT("persist", want);
 
 	/* the request, without the lock; a grant is a renewal from here */
 	asked = jiffies | 1;
@@ -4621,6 +4624,8 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		if (answer == DMSG_HM2_LEASE_OK)
 			++votes;
 	}
+	if (votes * 2 > members)	/* a majority at the term, nothing held */
+		HAMMER2_LEASE_FAIL_AT("grant", want);
 
 	pmp = hammer2_lease_elect_again(clid, ticket);
 	if (pmp == NULL) {
