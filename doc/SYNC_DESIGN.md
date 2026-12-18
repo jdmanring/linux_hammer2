@@ -898,8 +898,9 @@ with its scope counter (items 7 and 8), the remote veto and the wire
 record (item 6, N8c), and the kept target with its audit and detection
 line (N8d, "Backstops and S5" below), all behind the parameter
 `sync_prune`, which is 0 by default. The parameter stays 0, and setting
-it taints the kernel (it is declared unsafe), until the audit's
-interval `sync_prune_k` has a ruled default. Under
+it taints the kernel (it is declared unsafe). The audit's interval
+`sync_prune_k` is ruled at 12, its default, on the held space read
+under a rewriting load at K 4, 12 and 48 (1.0.162). Under
 `HAMMER2_LOCKDEBUG` alone an instrument prints what the capture read on
 each snapshot (`hammer2_snap_gen()`, `hammer2_snap_queues()`,
 `hammer2_ioctl.c:1016, 1054`).** The plan review of 2026-11-01 (five rounds, served by Gemini 4
