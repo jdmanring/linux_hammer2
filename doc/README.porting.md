@@ -1892,7 +1892,7 @@ otherwise snapshot the half-written slave as the last known-good one.
 **Skipping what has not changed.** A snapshot pass compares the whole
 snapshot with the slave whatever changed, which on a large tree costs
 more than the thread's cadence. Behind the `sync_prune` module
-parameter, off by default, a pass whose source capture reads eligible
+parameter, off by default, and by default on a lease replica, a pass whose source capture reads eligible
 skips every indirect block of the snapshot whose `mirror_tid` is below
 the generation the thread's last verified pass adopted: that pass
 compared it, and the slave holds what it held (`doc/SYNC_DESIGN.md`,
@@ -1900,16 +1900,17 @@ compared it, and the slave holds what it held (`doc/SYNC_DESIGN.md`,
 takes the threshold through a static core that its two entry points
 share, marked `XXX`, upstream's callers passing 0 and getting the
 carried body; the slave's side moves its cursor past each skipped range
-in one lookup. The parameter stays off until the periodic unpruned round
-and the line that detects a slave key altered inside a pruned range are
-built: set before then, such a key is compared only by an unpruned pass,
-which nothing yet schedules. It is declared with
-`module_param_named_unsafe()`, so setting it, at load or through sysfs,
+in one lookup. A slave key altered inside a pruned range is compared by
+the unpruned round that audits every `sync_prune_k`-th pruned
+verification, whose difference prints a detection line and turns pruning
+off module-wide (1.0.158). Off a lease nothing bars the slave's
+frontend, so the parameter is declared with
+`module_param_named_unsafe()`: setting it, at load or through sysfs,
 logs that it is dangerous and taints the kernel (`TAINT_USER`, lockdep
-left on), which is the kernel's own mark for an option known to be
-unsafe. A source
-behind a connection scans whole, since the wire carries neither the
-generation nor the threshold yet.
+left on), the kernel's own mark for an option known to be unsafe. A lease
+replica takes no frontend write and prunes whatever the parameter reads
+(1.0.163). A source behind a connection sends the generation and its
+range records over the wire since 1.0.129.
 
 **What the snapshot pass is not.** It is not a protocol of its own: a
 source on another host takes the snapshot on its own device and serves

@@ -897,8 +897,9 @@ line, item 10's controls as `sync_veto_hook`, item 5's shape, the skip
 with its scope counter (items 7 and 8), the remote veto and the wire
 record (item 6, N8c), and the kept target with its audit and detection
 line (N8d, "Backstops and S5" below), all behind the parameter
-`sync_prune`, which is 0 by default. The parameter stays 0, and setting
-it taints the kernel (it is declared unsafe). The audit's interval
+`sync_prune`, which is 0 by default, and setting it taints the kernel
+(it is declared unsafe); a lease replica prunes whatever it reads, the
+lease barring the replica's frontend (1.0.163). The audit's interval
 `sync_prune_k` is ruled at 12, its default, on the held space read
 under a rewriting load at K 4, 12 and 48 (1.0.162). Under
 `HAMMER2_LOCKDEBUG` alone an instrument prints what the capture read on
@@ -1540,15 +1541,13 @@ verification is credited too, as built in step 7b below. A pass asked to
 compare every inode runs unpruned (`:1845`), which is the first pass of a thread that finds a kept target
 by name: an unmount after a pruned verification leaves the target on the
 slave's media, and the next mount's first pass deletes it once it
-verifies whole. The default of `sync_prune_k` in the code, 12, is
-provisional. Its rule (review of 2026-12-17, R3) is the largest of 4, 12
-and 48 whose kept target's held space stays under a quarter of the
-slave's reserve, else 4 with the excess stated. The held space is what
-the slave rewrites or frees over the target's K - 1 passes, so it measures
-the write load and not K, and the harness's load, one new file a pass,
-rewrites almost nothing: the readings in the verification record do not
-rule the default. It is ruled by a reading under a load that rewrites and
-deletes, which `sync_prune` leaving 0 waits for.
+verifies whole. The default of `sync_prune_k`, 12, is ruled (1.0.162).
+R3's rule (review of 2026-12-17) took the largest of 4, 12 and 48 whose
+kept target's held space stays under a quarter of the slave's reserve;
+read under a load that rewrites and deletes, the held space was 9.5 MB at
+each K, bounded by what the load changes after the target is taken and
+not by K, so K is chosen for what it does bound: how long a slave key
+altered under a pruned range stands, and the audit's cost.
 
 **As built (step 7b).** On a lease replica a pruned verification is
 credited: it records the level, commits and sends VERIFIED as an unpruned
@@ -1568,7 +1567,12 @@ pass then credits nothing. The target's delete follows the commit, so a
 crash between them leaves a target below the recorded cut; the next
 mount's first pass finds it by name and runs unpruned, and the
 promotion's rollback (row 8) must not trust such a target. Off a lease
-replica nothing changed from N8d.
+replica nothing changed from N8d. Since 1.0.163 a lease replica prunes
+with `sync_prune` 0 (`:1843`), and a verified pass whose later rounds
+were narrowed adopts its generation as an unnarrowed one does (`:2018`,
+item 2 above): with `sync_walks` at its default every small pass on a
+remote slave narrows, and before it no generation was ever adopted
+there.
 
 **The comment conflict.** Upstream says `modify_tid` "is not propagated"
 (`hammer2_flush.c:269-271`) while `hammer2_flush.c:901-903, 956-957`
