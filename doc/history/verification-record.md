@@ -36069,3 +36069,133 @@ delays the slave's convergence for as long; nothing here measured that
 under load. The other `hammer2_inode_get()` callers that pass `idx < 0`
 still wait for the lock, as upstream's do, and none of them holds a slave
 chain while it waits.
+
+## A lease replica credits a pruned verification in its term, 2026-12-17
+
+Step 7b.3 of the lease note's section 16, choice (b) of its section 1. A
+verification whose last round was pruned recorded nothing, committed
+nothing and acknowledged nothing (N8d's R2 gate, 1.0.158), so with
+`sync_prune` set a lease holder's `fsync` waited out its bound for the
+next unpruned pass on every replica. Every subtree a flush touched since
+the adopted generation is compared whole by a pruned pass, the
+acknowledged write's among them, so such a pass may acknowledge.
+
+`7fd4ed05`: on a lease replica a pruned verification records the level,
+commits and acknowledges as an unpruned one does (`credit = whole ||
+replica`), and deletes the target, since the level it recorded is this
+pass's cut and the target is that cut's snapshot only once retaken
+(design review round 1, B1). Pruning stays off on a replica until a
+verification in the term its rows carry was unpruned (`whole_term`), so
+every member's first verified pass of a new term compares every subtree
+(section 7), a holder remounted read-only among them (B2).
+`hammer2_lease_record_level()` takes the term the prune was decided
+under and, for a pruned pass, writes nothing and answers `ESTALE` when a
+peer's frame moved the rows' term since, under the same voldata lock;
+the pass then credits nothing, as off a replica (code review round 2,
+B1). Off a lease replica nothing changes from N8d: a pruned verification
+keeps its target. The debug build's `sync_verdict_hold_ms` holds a
+replica's pruned pass before its verdict so a term raise lands between
+the decision and the record. `8391017c` keeps the lease row off
+`hammer2_sync_pass_snap()`'s frame (below). `21d7b7b4`, `35d8651c`,
+`75674bd1` and `c629ca4a`: `cluster-wire.sh` reads the credit, the
+recorded cut, the target on the replica's device and the new term's
+first pass in `H2_LEASE=prune`, and `H2_LEASE=pruneraise` holds a pruned
+verdict while the holder's second election raises the term.
+`cluster-sync.sh` gains `H2_PRUNE=cycle` for 7b.1's rates, not run here.
+
+Controls, built by `p8-notes/step7b/ko.py` from the source with one
+mutation each: `wholeonly` (`credit = whole`, 1.0.158's rule), `keeptgt`
+(the target deleted only after an unpruned pass), `noterm` (no term
+gate), `anyterm` (the level record passed no term).
+
+Trial 1 at `75674bd1` (`p8-notes/step7b/trial1.log`, debug): both tip
+cells failed their new term's check alone with `pruned 1`, and the
+kernel had done what the check asks: H printed `prune off clindex 0:
+new term` and its next pass verified with no pruned-verification line
+(`fixtures/wire-run-20261217-120201-b.klog:1081`, `:1146-1149`). The pass
+phase counted the pruned, credited and keeps lines from the v0th
+verified line, and a pass prints its verdict line after its verified
+line, so the phase took the pass before it as its own (`:1035-1036`).
+`c629ca4a` counts them from past that line; laid over the kept log the
+old count reads 1 and the new 0. The same count read `pruned 2` of one
+verified in 1.0.158's lease prune cell
+(`p8-notes/n8d/final-lease-prune-kasan-fefffa73.out`), the bulk pass's
+own verdict (`fixtures/wire-run-20261217-072134-a.klog:978`) beside the
+phase's (`:1105`); that check asks for one or more, and the phase's own
+pass pruned, so its verdict stands. Trial 2 at `6a7518e7`
+(`trial2.log`) read every run as predicted (`expected-rates.md`, "7b.3
+trial 1" and its amendment): the two cells at 37 and 34, `wholeonly` on
+the credited, level-cut and next-pass checks, `keeptgt` on the credited
+check alone by the target on H's device (credited 1, kept 0: the print
+alone would have passed it), `noterm` on the new term's check alone,
+`anyterm` on the first pruneraise check alone.
+
+The instruments after trial 2 found `hammer2_sync_pass_snap()` at 2,208
+bytes on the KASAN tree's build, over `CONFIG_FRAME_WARN`'s 2,048;
+`-fstack-usage` read the function at 2,104 bytes before `7fd4ed05` and
+2,272 after, the 128-byte copyinfo row being the largest addition. `8391017c`
+keeps only the row's term and cut, read by an out-of-line helper, and
+puts the root metadata comparison out of line, which had inlined its own
+256-byte copy: 1,832 bytes on KASAN, 1,080 on debug, no warning on the
+four trees. The syntax gate does not build the KASAN tree, and no other
+tree warned.
+The controls were rebuilt at `8391017c`.
+
+Final batch at `a4be8ea0` (the series merged with 1.0.160; controls
+built at `8391017c`, whose source the script checked equal to the
+tip's), `final.sh`, debug then KASAN, both guests at 7.3.8, expected
+readings written before it (`expected-rates.md`, "7b.3 trial 2, read,
+and the final batch"):
+
+| run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+|---|---|---|
+| `H2_LEASE=prune`, the tip | 37 of 37 | 37 of 37 |
+| `H2_LEASE=pruneraise`, the tip | 34 of 34 | 34 of 34 |
+| `wholeonly` control | exit 1: credited, level cut, next pass | exit 1: the same three |
+| `keeptgt` control | exit 1: credited, by the target on H's device | |
+| `noterm` control | exit 1: the new term's check | |
+| `anyterm` control | exit 1: the first pruneraise check | exit 1: the same |
+| `cluster-sync.sh H2_AUDIT=clean` | 67 | 67 |
+| `cluster-sync.sh H2_AUDIT=raise` | 68 | |
+| `cluster-sync.sh H2_PRUNE=1`, default | 66, 65 | 66, 65 |
+| `cluster-wire.sh` prune | 51 | 51 |
+| `test-fixtures.sh`, `test-enospc.sh` | exit 0, 0 failures | exit 0, 0 failures |
+
+Every run read as written. The 38 kernel logs the runs kept hold no
+kernel report, leak line or hung-task line
+(`p8-notes/step7b/klogscan-a4be8ea0.out`; the scan reads a single-guest
+log once a side). One count differs between the kernels and decides
+nothing: in the `wholeonly` control the last write reached H's media
+before ROOT's sync on KASAN (1) and not on debug (0), the check failing
+on `credited 0` either way; the replica's 30 s sync writing a header in
+the slower run is a candidate, not read. Guests ended on
+`h2debug-7.3tls`, no QEMU core.
+
+Code review, three rounds over the source: round 1 (`role:reviewer`)
+restated the design review and was set aside; round 2 (`slot:opus`)
+FIX-FIRST, B1 (the term moving under a pruned pass) fixed by the term
+argument above, M1 (a crash between the commit and the target's delete
+leaves a target below the recorded cut, which the next mount rescans
+from) written into the comment and carried to row 8, M2 (a cut of 0
+printed off a replica) fixed; round 3 SIGN-OFF, thin, with question 2
+(an order of events where the premise holds and the term never moved)
+answered by the author and closed in `75674bd1`. `8391017c` came after
+the last round and is not reviewed; its readings are the instruments
+and this batch. Dispositions in `p8-notes/step7b/review-*`.
+
+At `a4be8ea0` (source of `8391017c`): W=1 with `HAMMER2_LOCKDEBUG` on
+the four trees, and with `HAMMER2_INVARIANTS`, 0 lines; the analyzer's
+16 candidates and smatch's 59 the same sets as at `df82cada`, 0 rows
+differing; the compile database 24 entries
+(`p8-notes/step7b/host-instruments-a4be8ea0.log`). Checkpatch 1,898 to
+1,902, named in `doc/README.kernel-style.md`.
+
+### Left open
+
+M1 above: the promotion's rollback (row 8, P3) must order the target's
+delete before the commit or compare the target's cut with the recorded
+one. A whole pass that straddles a term raise records the new term
+against the old source's cut, as at 1.0.158; row 8's demotion pass
+defines a member's first verification in a new term. `sync_prune`
+stays 0 by default and tainting; 7b.1's rates and 7b.2's ruling on
+`sync_prune_k` come next.
