@@ -1645,6 +1645,35 @@ is believed, each a cell with a control:
 - the control: rule 2 off, H cut off mid-write and returned, and a key
   H and W both wrote in the gap survives on H with H's bytes.
 
+As built by row 8's third increment, in `hammer2_sync_pass_snap()`. A
+replica whose own record says `held` asks its source slot's record by
+LEASEREC before the idle test (`hammer2_lease_source_rec()`, over the
+connection device, with no lock held) and runs no pass, with a line
+saying why, unless the source holds the term at a later data term; a
+held element runs no idle test. Under `hammer2_mntlk` it reads its
+record again and that the source slot is still the device it asked,
+applies rule 3 to the source's term, and starts the pass as
+rescan-all, which also keeps it unpruned; its rounds do not narrow.
+The first round runs with the rollback's fields at the cut the
+source's record names, C_w: a target chain at or past C_w compares as
+different whatever its tid, and the keep arms are off. The verified
+pass records the level, which clears `held`, as any replica's does.
+
+One departure from the text above: the keep arms are off in the first
+round only. A chain round 1 replaced carries the holder's tid, which
+is at or past C_w for every write of the holder's term, so a later
+round under the rule would replace it again and the pass would never
+verify; and a later round with the keep arms off would act on every
+chain this element's own flush raised past its source's, the shape
+3.2.1's wire cells read on a directory inode, every round. Round 1 has
+destroyed every key the holder lacks and replaced every chain at or
+past C_w, so the rounds after it are an ordinary replica's. A key round
+1 failed ends the pass unverified. The cell is `cluster-wire.sh`
+`H2_LEASE=demote`, with rule 2 and the registration retry each removed
+as a control, and `H2_LEASE_DEMOTE=lost` for the refusal of a holder
+that answers no later term. The stalled-writer cell in the list above
+is not part of it, so below C_w rule 2 is still a candidate.
+
 ### The shutdown state, as far as this goes
 
 Decision C fixed its acceptance list (`CLUSTER_PROTOCOL_DESIGN.md:1786-1812`): a flag of the
@@ -2204,9 +2233,17 @@ answer, where it is decided, and the reading that shows it:
    Row 8's promote cell closes the old holder's device and dials both
    sides (`cluster-wire.sh` `reopen`); a remount in place left the old
    holder renewing nothing, and the new holder's term lapsed at its
-   bound (lease23's trial 3). A demotion in place is not attempted in
-   P8; whether a mount retries registration is row 8's increment 3's
-   decision.
+   bound (lease23's trial 3). As built by row 8's third increment, a
+   lease member's read-only mount and its read-write to read-only
+   remount call `hammer2_lease_reregister()`: for each local device
+   whose link is open and holds no slot of the PFS, the cluster's
+   spans on that link are marked untried and the link's registration
+   work is queued. A peer sends its spans once, when the link comes
+   up, and an unmount on the other side withdraws none, so the spans
+   are still in the table and only their marks stood in the way. The
+   demote cell drives both routes (`H2_LEASE_DEMOTE=mount` and
+   `remount`), with the retry removed as its control. A demotion with
+   neither an unmount nor a remount is not attempted in P8.
 7. **How modifying commands serialize against the inode dependency.**
    The server takes no inode dependency, because one taken across hosts
    forms a cycle (`CLUSTER_PROTOCOL_DESIGN.md:979-991`). The lease's
@@ -2926,7 +2963,7 @@ detection is a safety check there and not only a cleanliness one.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:2242`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2333`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
@@ -3296,7 +3333,7 @@ source by the term, and the design reading for row 6 found it by a scan
 of the slots. Built instead on R1: on a replica the election's collect
 is started with no index named, so R1 leaves every local slot out, the
 thread's own with them, and the check counts the holder's root as the
-quorum (`hammer2_synchro.c:1564-1576`). A detach leaves no chain there and
+quorum (`hammer2_synchro.c:1571-1583`). A detach leaves no chain there and
 the no-source return; a redial is found at its new index by the same
 marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
 unchanged and copies nothing on a replica. Read by `cluster-wire.sh
