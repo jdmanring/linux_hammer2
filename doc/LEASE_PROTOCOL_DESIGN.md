@@ -215,6 +215,11 @@ take lever 2's proof as the safety of an acknowledged write; its cost is
 the table above, and the hint must then ask for an unpruned pass, the
 archive's obligation.
 
+As built: (b) at 1.0.161 (the credit), and since 1.0.163 a lease replica
+prunes by default, whatever `sync_prune` reads, with its narrowed
+verifications adopting their generation, without which a remote
+replica's small passes never had one to prune below.
+
 ### Readings 3.2 takes first
 
 - The unpruned pass at 1,000,000 files at the current tree on
