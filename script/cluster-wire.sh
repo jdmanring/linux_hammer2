@@ -1969,10 +1969,11 @@ param)
 	echo "$2-$3 $(cat $P/$3)"
 	;;
 held)
-	# held <tag> [what]: the replica's pass held after a round that acted
-	# (the promote cell), or by the hold named (sync level), awaited 120 s,
-	# and what its last round acted on
-	w=${3:-sync round}
+	# held <tag> [level]: the replica's pass held after a round that acted
+	# (the promote cell), or before its level (the level arm), awaited
+	# 120 s, and what its last round acted on.  One word: ssh joins the
+	# arguments with spaces, so "sync level" reached here as two.
+	w="sync ${3:-round}"
 	n=0; until [ "$(klog "hammer2: $w held")" -ge 1 ] || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
 	echo "$2-held $(klog "hammer2: $w held")"
 	echo "$2-acted $(kl | sed -n 's/.*syncsnap: verify clindex [0-9]* round [0-9]* acted \([0-9]*\) .*/\1/p' | tail -1)"
@@ -3196,7 +3197,7 @@ if [ "$LEASE" != 0 ]; then
 		    else phase $LH lease.sh param rh sync_round_hold_ms 30000; fi &&
 		    { [ "$PROMOTE" != long ] || phase $LH lease.sh param ph lease_p3_hold_ms 12000; } &&
 		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 &&
-		    if [ "$PROMOTE" = level ]; then phase $LH lease.sh held hd "sync level"; else phase $LH lease.sh held hd; fi &&
+		    if [ "$PROMOTE" = level ]; then phase $LH lease.sh held hd level; else phase $LH lease.sh held hd; fi &&
 		    phase $LL lease.sh ro lo && phase $LL lease.sh param rl lease_rec_lost 1 &&
 		    { [ "$PROMOTE" != frozen ] || phase $LH lease.sh fz fz f; } &&
 		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
