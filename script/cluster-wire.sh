@@ -355,8 +355,8 @@
 # H's unpruned pass verifies, commits and has credited; then sync_prune is
 # set on H with sync_prune_k 48, L writes 100 small files, whose pass on H
 # compares more inodes than a narrowed round holds and so adopts its
-# generation (a narrowed verification adopts none, and on a remote slave
-# a pass over one file is narrowed), lease_ack_ms 10 s on L, and L writes a
+# generation (until 1.0.163 a narrowed verification adopted none, and on a
+# remote slave a pass over one file is narrowed), lease_ack_ms 10 s on L, and L writes a
 # second file: H's pass prunes to a verification that keeps its target
 # and neither commits nor acknowledges, and L's fsync answers ETIMEDOUT at
 # the bound; its control is a module whose acknowledgment does not wait
@@ -1910,10 +1910,10 @@ pruneon)
 	# lever 2 on this replica (N8d): sync_prune set, the audit 48 passes
 	# off, so no audit falls inside the cell, and sync_walks 0. A replica's
 	# source is a remote element, so a round after one that acted on 64
-	# keys or fewer is narrowed, and a narrowed verification adopts no
-	# generation: the bulk's pass acted on 302 keys, then 1, then
-	# verified narrowed (trial 2, wire-run-20261216-200723-b.klog), and no
-	# later pass could prune.
+	# keys or fewer is narrowed, and until 1.0.163 a narrowed verification
+	# adopted no generation: the bulk's pass acted on 302 keys, then 1,
+	# then verified narrowed (trial 2, wire-run-20261216-200723-b.klog),
+	# and no later pass could prune.
 	# default: a lease replica prunes with sync_prune 0 (7b), sync_walks
 	# left at 1, so only the audit's interval is written
 	if [ "${3:-set}" = default ]; then
