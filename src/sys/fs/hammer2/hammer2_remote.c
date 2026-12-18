@@ -4018,6 +4018,54 @@ hammer2_lease_verified(hammer2_pfs_t *pmp, hammer2_dev_t *cdev,
 }
 
 /*
+ * Linux: rule 2's question (doc/LEASE_PROTOCOL_DESIGN.md, section 7; row
+ * 8), the record of the member behind slot m, asked by LEASEREC over that
+ * slot's connection device, read under the cluster spinlock and
+ * referenced.  On 0 the answer was OK, the fields are the source's record
+ * and *cdevp holds the reference, which the caller drops once it has
+ * compared the device with the slot under hammer2_mntlk; on an errno
+ * nothing is held: ENOTCONN for a slot with no connection device, EAGAIN
+ * for an answer other than OK (busy, from a frozen device).  Called under
+ * no lock, as hammer2_lease_ask() requires.
+ */
+int
+hammer2_lease_source_rec(hammer2_pfs_t *pmp, int m, hammer2_dev_t **cdevp,
+    uint32_t *term, uint32_t *data_term, int *held, uint64_t *cut)
+{
+	hammer2_volconf_t mine, theirs;
+	hammer2_dev_t *cdev = NULL;
+	uint32_t answer = 0;
+	int error;
+
+	*cdevp = NULL;
+	hammer2_spin_sh(&pmp->iroot->cluster_spin);
+	if (hammer2_dev_is_conn(pmp->pfs_hmps[m])) {
+		cdev = pmp->pfs_hmps[m];
+		hammer2_remote_dev_ref(cdev);
+	}
+	hammer2_spin_unsh(&pmp->iroot->cluster_spin);
+	if (cdev == NULL)
+		return (ENOTCONN);
+	hammer2_lease_record(pmp, &mine);
+	bzero(&theirs, sizeof(theirs));
+	error = hammer2_lease_ask(cdev, DMSG_HM2_LEASEREC_IDX, &pmp->pfs_clid,
+	    0, 0, &mine, &theirs, &answer);
+	if (error == 0 && answer != DMSG_HM2_LEASE_OK)
+		error = EAGAIN;
+	if (error) {
+		hammer2_remote_dev_drop(cdev);
+		return (error);
+	}
+	*term = theirs.lease_term;
+	*data_term = theirs.lease_data_term;
+	*held = !!(theirs.lease_flags & HAMMER2_LEASEF_HELD);
+	*cut = theirs.lease_cut;
+	*cdevp = cdev;
+
+	return (0);
+}
+
+/*
  * Linux: the receiving end of a holder's HINT, under hammer2_mntlk with
  * the lease commands' admission passed: one more pass of this member's own
  * slot thread, which clears the bit before it starts that pass, so a hint

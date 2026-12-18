@@ -1388,7 +1388,8 @@ hammer2_sync_pass_live(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 
 /*
  * XXX Linux: step 7b.  The lease fields of this element's rows for the
- * PFS's cluster (term and recorded cut), zero when the element is a
+ * PFS's cluster (term and recorded cut; and, where asked, the data term
+ * and whether the element held it), zero when the element is a
  * connection's or no row names the cluster.  The voldata lock is the one
  * hammer2_lease_record_level() takes at the verdict; the pass holds no
  * chain lock where this is called.  Kept out of line so the row is not
@@ -1397,21 +1398,23 @@ hammer2_sync_pass_live(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
  */
 static noinline void
 hammer2_sync_lease_rec(hammer2_pfs_t *pmp, int idx, uint32_t *term,
-    uint64_t *cut)
+    uint64_t *cut, uint32_t *dterm, int *held)
 {
 	hammer2_dev_t *hmp = pmp->pfs_hmps[idx];
 	hammer2_volconf_t rec;
 
-	*term = 0;
-	*cut = 0;
-	if (hmp == NULL || hammer2_dev_is_conn(hmp))
-		return;
 	bzero(&rec, sizeof(rec));
-	hammer2_voldata_lock(hmp);
-	hammer2_lease_read_locked(hmp, &pmp->pfs_clid, &rec);
-	hammer2_voldata_unlock(hmp);
+	if (hmp != NULL && !hammer2_dev_is_conn(hmp)) {
+		hammer2_voldata_lock(hmp);
+		hammer2_lease_read_locked(hmp, &pmp->pfs_clid, &rec);
+		hammer2_voldata_unlock(hmp);
+	}
 	*term = rec.lease_term;
 	*cut = rec.lease_cut;
+	if (dterm)
+		*dterm = rec.lease_data_term;
+	if (held)
+		*held = !!(rec.lease_flags & HAMMER2_LEASEF_HELD);
 }
 
 /*
@@ -1489,7 +1492,7 @@ hammer2_sync_pass_p3(hammer2_thread_t *thr, hammer2_dev_t **wg,
 		return (1);
 	}
 
-	hammer2_sync_lease_rec(pmp, thr->clindex, &term, &cut);
+	hammer2_sync_lease_rec(pmp, thr->clindex, &term, &cut, NULL, NULL);
 	thr->p3_cut = cut;
 	thr->p3 = 1;
 	list->walks = READ_ONCE(hammer2_sync_walks);	/* as a snapshot pass */
@@ -1551,6 +1554,10 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	int withheld;				/* Linux: M1 */
 	uint32_t lterm;				/* XXX Linux: 7b, and lcut */
 	uint64_t lcut;
+	hammer2_dev_t *cdev = NULL;		/* Linux: row 8, rule 2 */
+	uint32_t dterm = 0, sterm = 0, sdterm = 0;
+	uint64_t cw = 0;
+	int held = 0, sheld = 0, demote = 0;
 	unsigned int fs0, fd0, fs1;
 	unsigned int gen0, gen;
 	const char *why;
@@ -1676,14 +1683,41 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	snprintf(tname, sizeof(tname), "%s.h2sync-tgt", pmp->pfs_names[idx]);
 
 	/*
+	 * Linux: row 8, rule 2 (doc/LEASE_PROTOCOL_DESIGN.md, section 7).  A
+	 * replica whose own record says held is a demoted holder: its element
+	 * may carry writes of its term that no member verified.  Its pass runs
+	 * only against a source that holds a later term, asked here without a
+	 * lock, and compares every chain at or past that holder's cut, C_w, as
+	 * different whatever its tid.  A held element runs no idle test, since
+	 * its stray writes may sit under a root the source shares, and no pass
+	 * without such a source.  DEFER(stage 4's third member): a replica of
+	 * the old term whose last pass did not finish needs the rule as well,
+	 * and two masters have no third.
+	 */
+	if (READ_ONCE(pmp->lease_replica))
+		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut, &dterm, &held);
+	if (held) {
+		derror = hammer2_lease_source_rec(pmp, m, &cdev, &sterm,
+		    &sdterm, &sheld, &cw);
+		if (derror || !sheld || sdterm <= dterm) {
+			if (cdev)
+				hammer2_remote_dev_drop(cdev);
+			pr_info_ratelimited("hammer2: syncsnap: clindex %d held at data term %u, no later holder answered (error %d, held %d, data term %u): no pass\n",
+			    idx, dterm, derror, derror ? 0 : sheld,
+			    derror ? 0 : sdterm);
+			return (0);
+		}
+	}
+
+	/*
 	 * The idle test.  The blockset is read as the flush left it, so a
 	 * change still dirty in memory is seen one flush later, which the
 	 * snapshot's own flush then carries; the live pass compared in-memory
 	 * chains and saw it at once.
 	 */
 	hammer2_spin_sh(&pmp->blockset_spin);
-	idle = (bcmp(&pmp->pfs_iroot_blocksets[m], &thr->last_blockset,
-	    sizeof(thr->last_blockset)) == 0);
+	idle = !held && (bcmp(&pmp->pfs_iroot_blocksets[m],
+	    &thr->last_blockset, sizeof(thr->last_blockset)) == 0);
 	hammer2_spin_unsh(&pmp->blockset_spin);
 	if (idle && hammer2_sync_root_meta_differs(&mmeta, &thr->last_meta))
 		idle = 0;
@@ -1748,12 +1782,16 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	} else if (error != ENOENT) {
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: stale %s error %d\n", name, error);
+		if (cdev)		/* Linux: rule 2's, above */
+			hammer2_remote_dev_drop(cdev);
 		return (0);
 	}
 
 	if (!hammer2_lk_tryex(&hammer2_mntlk)) {
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: busy clindex %d\n", idx);
+		if (cdev)
+			hammer2_remote_dev_drop(cdev);
 		return (0);
 	}
 	/*
@@ -1765,9 +1803,35 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 */
 	if (READ_ONCE(pmp->lease_holder)) {
 		hammer2_lk_unlock(&hammer2_mntlk);
+		if (cdev)
+			hammer2_remote_dev_drop(cdev);
 		pr_info_ratelimited("hammer2: sync pass skipped on clindex %d: lease holder\n",
 		    idx);
 		return (0);
+	}
+	/*
+	 * Linux: rule 2, decided under the lock that every writer of the
+	 * slots and of the record's held flag takes: the element still held,
+	 * and the source slot still the device asked.  Rule 3 on the answer
+	 * then raises this member's term toward the holder's, so the level a
+	 * verified demotion pass records is in the holder's term.  The rule's
+	 * fields are set at the rounds; rescan all here, ahead of the prune.
+	 */
+	if (cdev) {
+		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut, &dterm, &held);
+		demote = held && sdterm > dterm && pmp->pfs_hmps[m] == cdev;
+		hammer2_remote_dev_drop(cdev);
+		cdev = NULL;
+		if (!demote) {
+			hammer2_lk_unlock(&hammer2_mntlk);
+			pr_info("hammer2: syncsnap: clindex %d demotion withdrawn: held %d data term %u, source slot %s\n",
+			    idx, held, dterm, pmp->pfs_hmps[m] ? "kept" : "gone");
+			return (0);
+		}
+		hammer2_lease_promise(pmp, sterm);
+		thr->rescan_all = 1;
+		pr_info("hammer2: syncsnap: clindex %d demoted: held at data term %u, source holds term %u data term %u cut %016llx\n",
+		    idx, dterm, sterm, sdterm, (unsigned long long)cw);
 	}
 #if defined(HAMMER2_LOCKDEBUG)
 	/* Linux: item 10's hooks a capture spends, see hammer2_vfsops.c */
@@ -1966,7 +2030,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	lterm = 0;
 	lcut = 0;
 	if (replica)
-		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut);
+		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut, NULL, NULL);
 	if ((READ_ONCE(hammer2_sync_prune) || replica) && sg.veto == 0 &&
 	    thr->last_gen != 0) {
 		if (READ_ONCE(hammer2_sync_prune_missed) || thr->rescan_all ||
@@ -1988,6 +2052,10 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	if (audit)	/* Linux: sync_audit_early_ms, see hammer2_vfsops.c */
 		HAMMER2_DEBUG_HOLD(hammer2_sync_audit_early_ms,
 		    "sync audit early");
+	if (demote) {	/* Linux: rule 2, decided above */
+		thr->p3_cut = cw;
+		thr->p3 = 1;
+	}
 	for (round = 1;; ++round) {
 		/*
 		 * Every round scans the root whatever its tid, see
@@ -2009,6 +2077,23 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			    "failed %d kept %d error %d\n",
 			    idx, round, list->acted, list->failed, list->kept,
 			    error);
+		if (thr->p3) {
+			/*
+			 * Linux: rule 2 compares at the cut, keep arms off, in
+			 * round 1 alone: a chain it replaced carries the holder's
+			 * tid, at or past C_w for every write of the holder's
+			 * term, and would differ again in every round after.
+			 * Round 1 destroyed every key the holder lacks and
+			 * replaced every chain at or past C_w, so the keep arms
+			 * of the rounds after it meet only what this element's
+			 * flush raised, as on any replica's pass.  A key it
+			 * failed ends the pass unverified, since no later round
+			 * sees that chain as different.
+			 */
+			thr->p3 = 0;
+			if (list->failed)
+				break;
+		}
 		if (auditing) {
 			/*
 			 * XXX Linux: N8d.  The snapshot did not move, so every act
@@ -2093,8 +2178,13 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			    round, idx);
 			break;
 		}
-		list->narrow = hammer2_sync_narrow_ok(thr, list,	/* XXX Linux */
-		    snap_pmp->iroot->meta.inum, cn0, gen0, &why);
+		if (demote) {		/* Linux: rule 2's rounds are whole */
+			list->narrow = 0;
+			why = "demotion";
+		} else {
+			list->narrow = hammer2_sync_narrow_ok(thr, list,	/* XXX Linux */
+			    snap_pmp->iroot->meta.inum, cn0, gen0, &why);
+		}
 		narrowed |= list->narrow;
 #if defined(HAMMER2_LOCKDEBUG)
 		if (list->narrow && hammer2_sync_narrow_alter > 0) {
@@ -2107,6 +2197,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			    idx, round + 1, why);
 	}
 	list->narrow = 0;
+	thr->p3 = 0;			/* Linux: rule 2, a loop that erred in round 1 */
 	whole = (list->prune_tid == 0);	/* XXX Linux: N8d, the last round unpruned */
 	/*
 	 * XXX Linux: step 7b, choice (b) of doc/LEASE_PROTOCOL_DESIGN.md,
