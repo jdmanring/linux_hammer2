@@ -1456,7 +1456,8 @@ hammer2_sync_pass_p3(hammer2_thread_t *thr, hammer2_dev_t **wg,
 		*busy = 1;
 		return (1);
 	}
-	if (pmp->lease_p3 != ticket) {
+	if (pmp->lease_p3 != ticket || pmp->lease_p3_idx != thr->clindex) {
+		/* both are written under the lock; the reads above are hints */
 		hammer2_lk_unlock(&hammer2_mntlk);
 		return (0);
 	}
@@ -2206,8 +2207,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * records nothing.
 		 */
 		if (credit && !hammer2_pfs_slot_is_conn(pmp, idx)) {
-			derror = hammer2_lease_record_level(pmp->pfs_hmps[idx],
-			    &pmp->pfs_clid, root_tid,
+			derror = hammer2_lease_record_level(pmp,
+			    pmp->pfs_hmps[idx], root_tid,
 			    whole ? NULL : &lterm);
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: level clindex %d cut %016llx "
@@ -2217,7 +2218,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			 * XXX Linux: step 7b.  A peer's frame raised the term
 			 * since the prune was decided: this pruned pass is
 			 * not the new term's first, unpruned one, and credits
-			 * nothing.
+			 * nothing.  Row 8: or this member took the term after
+			 * the delete above, and the pass credits nothing.
 			 */
 			if (derror == ESTALE)
 				credit = 0;
