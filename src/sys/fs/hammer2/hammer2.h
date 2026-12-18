@@ -1178,6 +1178,9 @@ struct hammer2_thread {
 	 * element's own target and its compare treats an element chain at or
 	 * above p3_cut, the recorded cut, as different from its source, with
 	 * every keep arm off.  Set and cleared by hammer2_sync_pass_p3().
+	 * Rule 2 (section 7, row 8) is the same compare against the holder,
+	 * which hammer2_sync_pass_snap() sets for a demoted holder's first
+	 * round.
 	 */
 	int			p3;
 	hammer2_tid_t		p3_cut;
@@ -1913,6 +1916,8 @@ hammer2_tid_t hammer2_pfs_raise_tid_cut(hammer2_pfs_t *, int, hammer2_tid_t,
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,
 	    uint64_t, const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
 int hammer2_lease_verified(hammer2_pfs_t *, hammer2_dev_t *, uint32_t *);
+int hammer2_lease_source_rec(hammer2_pfs_t *, int, hammer2_dev_t **,
+    uint32_t *, uint32_t *, int *, uint64_t *);	/* Linux */
 void hammer2_lease_enospace(hammer2_pfs_t *, hammer2_off_t *, hammer2_off_t *);
 int hammer2_lease_ack_wait(hammer2_pfs_t *, uint64_t);
 #if defined(HAMMER2_LOCKDEBUG)
