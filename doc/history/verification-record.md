@@ -36333,3 +36333,114 @@ so a lease holder's `fsync` is acknowledged by a pruned pass only when
 the operator sets it; on by default on a lease replica is the next
 increment. The release figure over the link and the holder's snapshot on
 release are 3.2.7's.
+
+## A lease replica prunes by default, 2026-12-18
+
+The last step of 7b in the lease note's section 16. Since 1.0.161 a lease
+replica's pruned verification is credited, but a replica pruned only with
+the unsafe `sync_prune` set, so by default a holder's `fsync` waited for
+an unpruned pass on every replica. With the audit's interval ruled
+(1.0.162), choice C2 of the step's design (`p8-notes/step7b/design-pruneack.md`)
+is built.
+
+`12c44cc2`: `hammer2_sync_pass_snap()` prunes when `sync_prune` is set or
+the PFS is a lease replica; the rest of the predicate is unchanged
+(`sync_prune_missed`, `rescan_all`, the new-term gate, `last_gen`, the
+veto), so `sync_prune_missed` set by hand keeps a replica unpruned, and
+off a lease nothing moves. The parameter's comment says so.
+
+Trial 1 at `a6fd7d3b` found that change inert with `sync_walks` at its
+default. In `prune` with `H2_LEASE_PRUNE=default` H pruned 0 of its
+verified passes, and every prune line on H read `last
+0000000000000000` (`fixtures/wire-run-20261217-182522-b.klog`): no
+generation had been adopted. Each verification was narrowed (1b), and
+since N8a.2 a narrowed verification adopted nothing, stricter than the
+amendment's item 2, on the reading that a full round's generation would
+always follow. On a remote slave a pass over a few changed files
+narrows every time, so none did. The `set` arm had escaped it by writing
+`sync_walks` 0. The trial was stopped after that run.
+
+`88d74e22`: a narrowed verification adopts as an unnarrowed one does,
+which is item 2 as the amendment wrote it. A narrowed verdict already
+stands only with C_N held and no slot detached up to the verdict (the
+1b check before the adoption), and the level record and the
+acknowledgment rest on that verdict, so the adoption claims nothing they
+do not. `241fce91`: `cluster-wire.sh` `H2_LEASE_PRUNE=default` leaves
+H's `sync_prune` and `sync_walks` as loaded, 0 and 1, in `prune` and
+`pruneraise`, and `prune` checks that H prunes. `4e7375e7` and
+`fe5ee52a` carry it into the design note's item 2, the porting note,
+the lease note and the roadmap; the porting note had also kept two
+sentences false since 1.0.129 and 1.0.158, and the design note called
+the interval provisional after 1.0.162 ruled it. `8f1661db` adds the
+status snapshot's sentence and names the lease replica in the origin
+row's account of lever 2's skip.
+
+Trial 2 at `d0c3c320` (`trial2.log`, 1.0.162 merged), every lease cell
+and the off-lease shapes on `h2debug-7.3tls` at 7.3.8: every run exit 0
+at the count `expected.md` names but the control, no kernel report,
+cores 0. `prune` with `H2_LEASE_PRUNE=default` read 38 checks, H pruning
+three of its five verified passes and each credited;
+`pruneraise-default` 34, two of four. The control
+(`ko/ko-88d74e22-nodefault-debug.ko`, the replica arm removed from the
+predicate) exited 1 on five checks: the four predicted (H prunes,
+the pruned pass credited, the level at its cut, the next term's pruned
+crediting) and the new term's first unpruned pass, whose check counts a
+refusal line only a pruning module prints; `expected.md` records the
+amendment. Pruned verifications appeared, every one credited, in eleven
+cells: besides the four `prune` shapes (10), `full-full` 2,
+`full-flushed` 2, `full-oldpeer` 1, `full-nolink` 1, `copy` 1, `frozen`
+1 and `frozen-replica` 1, each cell at the count `expected.md` names. Off a lease
+nothing moved: `wire` 45, `wire-tls` 41, `wire-prune` 51, `sync` 65,
+dmsg lease 25.
+
+The final batch (`final.sh 8f1661db`, `final.log`, 04:33:52Z to
+06:29:00Z) ran every lease cell on `h2kasan-7.3tls`, both guests, at its
+trial 2 count on debug: `prune-default` 38, `pruneraise-default` 34,
+`prune` 37, `pruneraise` 34, `lapse` 38, `renew` 38, `wait` 39, `elect`
+37, `syncfs` 37, `copy` 42, `idle` 38, `mount` 37, `full-full` 37 and
+`frozen-replica` 43, each with 0 failed. The KASAN control
+(`ko-88d74e22-nodefault-kasan.ko`, sha256 `ce6c749c7c5647df`) exited 1 on
+the same five checks as the debug control (default, credited, level
+cut, new term, pq) and no other. Off a lease nothing moved: dmsg lease
+25, `wire-prune` 51, `wire-tls` 41, `sync` 65. `test-fixtures.sh` read 11
+images and 110 ioctl results with 0 failures and `test-enospc.sh` filled
+2G with 0 failures, on both kernels. The 36 kernel logs the batch wrote
+(17 wire runs on two guests, one dmsg, one cluster) hold no `BUG:`,
+`WARNING:`, UBSAN or KASAN report and no "unable to fsync inode" line;
+cores 0 before and after.
+
+Instruments at `88d74e22` (`host-instruments-88d74e22.log`): W=1 0 on
+the four trees with and without `HAMMER2_INVARIANTS`; the analyzer's 16
+candidates and smatch's 59 the same sets as at `a4be8ea0`, compared after
+normalizing line numbers (`host-{analyze,smatch}-88d74e22.out` against
+`step7b/host-{analyze,smatch}-a4be8ea0.out`, 0 rows differing); the
+compile database 24 entries.
+
+Code review: round 1 (`role:reviewer`, `12c44cc2`) returned SIGN-OFF
+citing no line and was set aside (`review-round1-dispositions.md`).
+Round 2 (`slot:opus`, `a7910e57..88d74e22`) returned FIX-FIRST
+(`review-round2-dispositions.md`). Its three blocking findings rest on
+one premise, that a holder remounted read-only stays writable at the
+VFS; `reconfigure_super()` refuses the remount `EBUSY` while any writer
+holds the mount (`fs/super.c:1084`, `fs/namespace.c:732-760`) and stores
+`SB_RDONLY` once `hammer2_reconfigure()` returns (`fs/super.c:1107`), so
+they do not hold for a remount without `SB_FORCE`. Its reading that the
+audit's void window counts only SLAVE elements, so on a lease replica
+every audit difference is a detection, is true and intended. Two count
+and wording findings and a sharper statement of what bars a replica's
+frontend are taken in `42282e19`, comments only, the module's `.text`
+and `.rodata` equal before and after on the debug build with and
+without `HAMMER2_LOCKDEBUG`. That commit follows the batch's tree, whose
+outputs pin `8f1661db`.
+
+### Left open
+
+- An emergency remount to read-only (`SB_FORCE`, `sysrq-u`) replaces
+  the VFS's writer hold, so a descriptor already open for write
+  survives it. Its later calls are refused by the vnops' `pmp->rdonly`
+  tests, but a call past its test when the store lands, after the
+  remount's sync, can leave a dirty folio that writeback writes into
+  the replica's element, which a pruned pass skips until the audit round
+  finds it and turns pruning off module-wide. Trigger: a harness that
+  drives an emergency remount. Row 8's demotion leaves by unmount and a
+  read-only mount and does not take this path.
