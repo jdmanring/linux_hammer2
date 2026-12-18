@@ -1812,9 +1812,33 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 	return (filemap_page_mkwrite(vmf));
 }
 
+/*
+ * Linux: a mapping a lease holder made before its bound passed faults
+ * nothing in after it, cached or not (decision C: a cut-off holder never
+ * serves its data as current).  A page the process already has mapped
+ * stays readable until it unmaps, as on ext4 and XFS after a shutdown,
+ * whose fault path is filemap_fault() unguarded.  map_pages is fault-
+ * around, which maps cached folios without calling ->fault.
+ */
+static vm_fault_t
+hammer2_filemap_fault(struct vm_fault *vmf)
+{
+	if (hammer2_lease_down(VTOI(file_inode(vmf->vma->vm_file))->pmp))
+		return (VM_FAULT_SIGBUS);
+	return (filemap_fault(vmf));
+}
+
+static vm_fault_t
+hammer2_filemap_map_pages(struct vm_fault *vmf, pgoff_t start, pgoff_t end)
+{
+	if (hammer2_lease_down(VTOI(file_inode(vmf->vma->vm_file))->pmp))
+		return (0);
+	return (filemap_map_pages(vmf, start, end));
+}
+
 static const struct vm_operations_struct hammer2_file_vm_ops = {
-	.fault		= filemap_fault,
-	.map_pages	= filemap_map_pages,
+	.fault		= hammer2_filemap_fault,	/* Linux */
+	.map_pages	= hammer2_filemap_map_pages,	/* Linux */
 	.page_mkwrite	= hammer2_page_mkwrite,
 };
 
