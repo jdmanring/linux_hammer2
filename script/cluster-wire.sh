@@ -1124,8 +1124,14 @@ if [ "${1:-}" = more ]; then
 	i=0; while [ $i -lt 5 ]; do head -c 4096 /dev/urandom > $C/more/m$i; i=$((i + 1)); done
 	sync
 	# one show for both counts: a pass's source snapshot on this device
-	# holds the same five files, and is counted beside them
-	ms=$(hammer2 -v show /dev/vdb 2>/dev/null)
+	# holds the same five files, and is counted beside them; one taken
+	# before them and not yet deleted on the media is waited out, 60 s
+	n=0; while :; do
+		ms=$(hammer2 -v show /dev/vdb 2>/dev/null)
+		mf=$(printf '%s\n' "$ms" | grep -c 'filename "m[0-9]')
+		[ "$mf" = $(( 5 * (1 + $(printf '%s\n' "$ms" | grep -c 'filename "CL\.h2sync-')) )) ] || [ $n -ge 60 ] && break
+		sleep 2; n=$((n + 2))
+	done
 	echo "more-media-files $(printf '%s\n' "$ms" | grep -c 'filename "m[0-9]')"
 	echo "more-media-snaps $(printf '%s\n' "$ms" | grep -c 'filename "CL\.h2sync-')"
 	# which snapshot was counted, and when on this guest's klog clock
@@ -1296,7 +1302,16 @@ if [ "${1:-}" = more ]; then
 	# third argument is how many pass ends to wait past it, 2 when the
 	# more pass is refused and the next carries the set
 	d0=${2:-$(klog 'syncsnap: remote delete .* error 00000000')}; ne=${3:-1}; n=0
-	until [ "$(hammer2 -v show /dev/vdb 2>/dev/null | grep -c 'filename "m[0-9]')" -ge 5 ] || [ $n -ge 180 ]; do sleep 2; n=$((n + 2)); done
+	# a header written mid-pass carries the files beside a target taken
+	# before their copy and deleted at the verdict, which a non-lease
+	# pass commits only at the next sync: the wait is for the files and
+	# for each snapshot on the media to hold them too
+	mwait() {
+		ms=$(hammer2 -v show /dev/vdb 2>/dev/null)
+		mf=$(printf '%s\n' "$ms" | grep -c 'filename "m[0-9]')
+		[ "$mf" -ge 5 ] && [ "$mf" = $(( 5 * (1 + $(printf '%s\n' "$ms" | grep -c 'filename "CL\.h2sync-')) )) ]
+	}
+	until mwait || [ $n -ge 180 ]; do sleep 2; n=$((n + 2)); done
 	echo "more-wait-seconds $n"
 	# a pass's target on this device holds them too, counted beside them
 	ms=$(hammer2 -v show /dev/vdb 2>/dev/null)
