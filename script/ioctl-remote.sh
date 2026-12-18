@@ -79,11 +79,14 @@
 # 65539 is granted. The control, a module of d36e44cf's source, grants
 # 65540 (0 where -34). Last, a flush of the device's chains that fails
 # skips the volume header and marks neither the mapping's sequence nor the
-# device: a file is dirtied, every allocation past one refused through the
-# debug build's fail_alloc_after, and term 65540 granted must answer EIO,
-# the volume step having printed its flush error. The control, a module
-# whose commit does not read the volume step's count, answers 0. With the
-# refusals lifted the unmount commits 65540, the media's term at the end.
+# device: the debug build's fail_cache_flush at site 3 fails the grant's
+# chain flush as a parent modify out of space would (hammer2_flush.c), and
+# term 65540 granted must answer EIO, the volume step having printed its
+# flush error. Refused allocations do not reach it: a new inode enters
+# the tree at sync, so its insert fails first and the flush has nothing
+# to modify. The control, a module whose commit does not read the volume
+# step's count, answers 0. The unmount commits 65540, the media's term at
+# the end.
 #
 # H2_LEASE_CUT=1 runs only the power-cut cell (section 13,
 # fail_lease_at=persist): row "lease" committed at term 0, the grant of
@@ -376,11 +379,10 @@ grant 3 healed
 grant 65540 range
 echo "range-lines $(dmesg | grep -c 'lease term 65540 refused: more than 65536 above the record.s 3$')"
 grant 65539 step
-echo y > /mnt/h2e/alloc
 n0=$(dmesg | grep -c 'flush_error 0x')
-echo 1 > /sys/module/hammer2/parameters/fail_alloc_after
+echo 3 > /sys/module/hammer2/parameters/fail_cache_flush
 grant 65540 alloc
-echo 0 > /sys/module/hammer2/parameters/fail_alloc_after
+echo 0 > /sys/module/hammer2/parameters/fail_cache_flush
 echo "alloc-flush-lines $(( $(dmesg | grep -c 'flush_error 0x') - n0 ))"
 umount /mnt/h2e; echo "umount after $?"
 dmsetup remove h2ie; echo "dmsetup remove $?"
@@ -502,7 +504,7 @@ is grant-healed 0
 is grant-range -34
 want "the refused grant printed its line once" '^  guest range-lines 1$'
 is grant-step 0
-want "the refused allocations failed the grant's volume step" '^  guest alloc-flush-lines [1-9][0-9]*$'
+want "site 3 failed the grant's chain flush in the volume step" '^  guest alloc-flush-lines [1-9][0-9]*$'
 is grant-alloc -5
 media "the device-in-error volume's media carries row pre at term 65540" "$IE" pre 65540
 want "rmmod returned 0" '^  guest rmmod 0$'
