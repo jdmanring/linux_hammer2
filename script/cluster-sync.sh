@@ -2383,6 +2383,7 @@ if [ "$H2AUDIT" != 0 ]; then
 	fi
 	echo 0 > /sys/module/hammer2/parameters/sync_slave_nofront
 	rm -f /mnt/h2c/au[0-9]* /mnt/h2c/auvoid /mnt/h2c/aunewer
+	rm -rf /mnt/h2c/churn
 	sync
 fi
 
