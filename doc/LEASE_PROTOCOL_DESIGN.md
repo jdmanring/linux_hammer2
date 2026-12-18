@@ -353,9 +353,13 @@ A member grants by raising its term, then answering. On this tree:
    the device marks (`hammer2_pfs_in_error()`,
    `hammer2_vnops.c:1557-1565`), and an `fsync` caller learns of the
    failure from the descriptor's check of that sequence after it
-   (`:1648`). The term write has no descriptor, so it samples
-   `pmp->fsync_err` before step 2 and checks it after, as that line
-   does, beside the device test; either failing withholds the answer.
+   (`:1648`). The term write has no descriptor, so it samples the
+   device mapping's error sequence before step 2 and checks it after,
+   beside the device test; either failing withholds the answer. Not
+   the PFS's sequence, which also carries the cluster's errors: since
+   row 8's increment 2 a holder that detached its peer's element and
+   remounted read-only collects `ENOTCONN` from the inode flush while
+   its header is written, and that read answered a committed term `EIO`.
    Its control is a header write failed under the grant (`dm-flakey`
    `error_writes` placed as `fsync-errseq.sh` places it) and no grant
    read by the candidate.
@@ -2916,7 +2920,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3089`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3100`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -2925,9 +2929,10 @@ cluster, `EALREADY` for a term not above the record's and, since
 2), writes the term into every row naming the cluster, then commits it by the PFS
 sync, whose second stage writes a volume header and flushes the device
 cache after it. Since that sync returns no error of its own, the answer
-reads the PFS's error sequence, sampled before the sync, beside the
-device test; either withholds it with `EIO`. A header write that fails
-in any sync on the device, another PFS's included, is in the block
+reads the device's mapping error sequence, sampled before the sync,
+beside the device test; either withholds it with `EIO` (the PFS's
+sequence until row 8's increment 2, step 3 of the write order above).
+A header write that fails in any sync on the device, another PFS's included, is in the block
 device's own error sequence (`mark_buffer_write_io_error()`), which
 the grant's sync reads before its header step and marks the device by
 (`hammer2_devvp_sync()`). A failed cache flush reaches no sequence, and
