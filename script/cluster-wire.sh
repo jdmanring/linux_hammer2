@@ -550,10 +550,15 @@ FKEEP=${H2_LEASE_KEEP:-128}
 # no wait for an acknowledgment (L, the demoted holder, holds lw2, which
 # rule 2 is for, increment 3). H then holds lw, not lw2. H2_LEASE_PROMOTE=long holds the rollback 12 s past its
 # first round, longer than L, and reads that L's renewals anchored H's
-# clock during it, so H is not down at its first write. Expected readings in
+# clock during it, so H is not down at its first write. H2_LEASE_PROMOTE=frozen
+# freezes H's ROOT, a sibling PFS on CL's device, before H's remount: the
+# thread refuses the rollback, the remount answers EBUSY, H stays read-only
+# and not the holder, its record keeps data_term 1 and the target, nothing
+# is raised; H's sync threads are frozen before ROOT is thawed so no later
+# pass moves the record the image is read for. Expected readings in
 # p8-notes/lease23/expected.md.
 PROMOTE=${H2_LEASE_PROMOTE:-short}
-case $PROMOTE in short|long) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_PROMOTE is short or long" >&2; exit 2;; esac
+case $PROMOTE in short|long|frozen) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_PROMOTE is short, long or frozen" >&2; exit 2;; esac
 LAPSE=${H2_LEASE_LAPSE:-renewal}	# lapse's: the hold after renewals (renewal) or before the grant (grant)
 # H2_LEASE_PRUNE, prune's and pruneraise's: set (the default) writes H's
 # sync_prune 1 and sync_walks 0; default leaves both as loaded, 0 and 1,
@@ -1920,6 +1925,20 @@ big)
 		echo "$2-fs-err $(head -1 /tmp/h2big-err | sed 's/.*: //')"
 	fi
 	;;
+fz)
+	# fz <tag> f|w|u: ROOT frozen in the background (f), since the freeze
+	# waits in ->freeze_fs for a held pass's writers while ROOT's frozen
+	# state, set before it, already refuses the rollback; the freeze's
+	# status awaited 90 s (w); ROOT thawed (u)
+	case $3 in
+	f)	rm -f /tmp/h2fz-rc
+		setsid sh -c "fsfreeze -f $R; echo \$? > /tmp/h2fz-rc" < /dev/null > /dev/null 2>&1 &
+		echo "$2-started 1";;
+	w)	n=0; until [ -s /tmp/h2fz-rc ] || [ $n -ge 180 ]; do sleep 0.5; n=$((n + 1)); done
+		echo "$2-rc $(cat /tmp/h2fz-rc 2>/dev/null || echo none)";;
+	u)	fsfreeze -u $R; echo "$2-rc $?";;
+	esac
+	;;
 tgt)
 	# tgt <tag>: whether the pass's target snapshot is listed on ROOT
 	echo "$2-listed $(hammer2 -s $R pfs-list 2>/dev/null | grep -c 'CL\.h2sync-tgt')"
@@ -1953,6 +1972,7 @@ rollback)
 	echo "$2-verified $(klog 'lease rollback clindex .*, verified$')"
 	echo "$2-notver $(klog 'lease rollback clindex .*, not verified$')"
 	echo "$2-notarget $(klog 'lease rollback clindex [0-9]*: no target')"
+	echo "$2-refused $(klog 'lease rollback clindex [0-9]* refused: a device of the PFS is frozen')"
 	echo "$2-p3held $(klog 'hammer2: lease rollback held')"
 	echo "$2-rounds $(kl | sed -n 's/.*lease rollback clindex [0-9]* from .*: rounds \([0-9]*\),.*/\1/p' | tail -1)"
 	r=$(kl | grep 'lease term [0-9]* raise: ' | tail -1)
@@ -3159,9 +3179,14 @@ if [ "$LEASE" != 0 ]; then
 		    { [ "$PROMOTE" != long ] || phase $LH lease.sh param ph lease_p3_hold_ms 12000; } &&
 		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd &&
 		    phase $LL lease.sh ro lo && phase $LL lease.sh param rl lease_rec_lost 1 &&
+		    { [ "$PROMOTE" != frozen ] || phase $LH lease.sh fz fz f; } &&
 		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
-		    phase $LH lease.sh read hr1 lw && phase $LH lease.sh read hr2 lw2 &&
-		    phase $LH lease.sh ackoff && phase $LH lease.sh write hw;;
+		    if [ "$PROMOTE" = frozen ]; then
+			phase $LH lease.sh fz fw w && phase $LH lease.sh thrfreeze 1 && phase $LH lease.sh fz fu u
+		    else
+			phase $LH lease.sh read hr1 lw && phase $LH lease.sh read hr2 lw2 &&
+			    phase $LH lease.sh ackoff && phase $LH lease.sh write hw
+		    fi;;
 	prune)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs &&
 		    phase $LL lease.sh write lw && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh pruneon pn $PRUNEARM && phase $LL lease.sh bulk lb 100 &&
@@ -3568,15 +3593,23 @@ if [ "$LEASE" != 0 ]; then
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ -n "$hcut" ] && [ "$hcut" != 0000000000000000 ]; check "promote: L elected at term 1 writes lw, and H's verified pass copies it and records its cut" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), lw on H's media $(val "$LH" cp-media-lw), cut ${hcut:-none}"
 		[ "$(num "$(val "$LH" hd-held)" 0)" = 1 ] && [ "$(num "$(val "$LH" hd-acted)" 0)" -ge 1 ] && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(val "$LL" lw2-err)" = "Connection timed out" ]; check "promote: H's next pass copies lw2 in its first round and is held there, lw2 unacknowledged on L" $? "${LH:-?} holds $(val "$LH" hd-held), the round acted $(val "$LH" hd-acted); ${LL:-?} lw2 rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)'"
 		[ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" lo-mode)" = ro ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "promote: L remounts read-only, ending its term, and answers with a lost record" $? "${LL:-?} remount rc $(val "$LL" lo-rc), mode $(val "$LL" lo-mode), lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
-		[ "$(val "$LH" hp-rc)" = 0 ] && [ "$(val "$LH" hp-mode)" = rw ] && [ "$(val "$LH" hp-clid)" = "$ca" ] && [ "$(val "$LH" hp-last)" = "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" ]; check "promote: H's remount to read-write elects it at term 2" $? "${LH:-?} rc $(val "$LH" hp-rc), mode $(val "$LH" hp-mode), $(val "$LH" hp-lines) line(s), last: $(val "$LH" hp-last)"
-		[ "$(num "$(val "$LH" rb-asked)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-ended)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-verified)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-notver)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-notarget)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-tgt)" 1)" = 0 ]; check "promote: the election asks H's thread for the rollback, which ends the held pass, verifies, and the target is deleted" $? "${LH:-?} asked $(val "$LH" rb-asked), pass ended $(val "$LH" rb-ended), rollbacks verified $(val "$LH" rb-verified) not $(val "$LH" rb-notver), no target $(val "$LH" rb-notarget), rounds $(val "$LH" rb-rounds), target listed $(val "$LH" rb-tgt)"
-		[ "$(num "$(val "$LH" rb-raises)" 0)" = 1 ] && [ "$rt" = 2 ] && [ "$rcut" = "$hcut" ] && hgt "$rn" "$rcut" && hgt "$rn" "$rroot"; check "promote: rule 1 raises H's transaction id past its recorded cut and its element root's newest at term 2" $? "${LH:-?} raises $(val "$LH" rb-raises): term ${rt:-?}, id ${ro8:-?} to ${rn:-?}, cut ${rcut:-?} (level ${hcut:-none}), root ${rroot:-?}"
-		[ "$(val "$LH" hr1-rc)" = 0 ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "No such file or directory" ] && [ "$(val "$LH" hw-rc)" = 0 ]; check "promote: H, the holder, serves lw as L wrote it and not lw2, and writes" $? "${LH:-?} lw rc $(val "$LH" hr1-rc) sum $(val "$LH" hr1-sum) against L's $(val "$LL" lw-sum); lw2 rc $(val "$LH" hr2-rc) '$(val "$LH" hr2-err)'; write rc $(val "$LH" hw-rc) '$(val "$LH" hw-err)'"
-		if [ "$PROMOTE" = long ]; then
-			[ "$(num "$(val "$LH" rb-p3held)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-rounds)" 0)" -ge 2 ] && [ "$(num "$(val "$LH" rb-renew)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rb-down)" 1)" = 0 ]; check "promote: a rollback held 12 s, longer than L, is anchored by L's renewals and leaves H not down" $? "${LH:-?} rollback holds $(val "$LH" rb-p3held), rounds $(val "$LH" rb-rounds), renewals served while it waited $(val "$LH" rb-renew), down lines $(val "$LH" rb-down)"
-		fi
-		nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 2 data_term 2 held 1 cut 0x$hcut ")
-		[ -n "$hcut" ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "promote: H's media carry it at term 2 held, its cut the one it verified at" $? "H $(rr "$LH"), level cut ${hcut:-none}";;
+		if [ "$PROMOTE" = frozen ]; then
+			[ "$(val "$LH" fz-started)" = 1 ] && [ "$(val "$LH" fw-rc)" = 0 ] && [ "$(val "$LH" fu-rc)" = 0 ] && [ "$(num "$(val "$LH" thr-freeze)" 0)" -ge 1 ]; check "promote: H's ROOT is frozen across the remount and thawed after it, H's sync threads frozen first" $? "${LH:-?} freeze started $(val "$LH" fz-started), freeze rc $(val "$LH" fw-rc), sync threads frozen $(val "$LH" thr-freeze), thaw rc $(val "$LH" fu-rc)"
+			[ "$(val "$LH" hp-rc)" != 0 ] && [ "$(val "$LH" hp-mode)" = ro ] && [ "$(val "$LH" hp-clid)" = "$ca" ] && case "$(val "$LH" hp-last)" in "the rollback did not verify, error 16, term 2, "*) true;; *) false;; esac; check "promote: H's remount to read-write wins term 2, the refused rollback answers EBUSY, and H stays read-only" $? "${LH:-?} rc $(val "$LH" hp-rc) '$(val "$LH" hp-err)', mode $(val "$LH" hp-mode), $(val "$LH" hp-lines) line(s), last: $(val "$LH" hp-last)"
+			[ "$(num "$(val "$LH" rb-asked)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-ended)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-refused)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-verified)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-notver)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-notarget)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-tgt)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-raises)" 1)" = 0 ]; check "promote: the election asks H's thread for the rollback, which ends the held pass and is refused on the frozen device; the target is kept and nothing is raised" $? "${LH:-?} asked $(val "$LH" rb-asked), pass ended $(val "$LH" rb-ended), refused $(val "$LH" rb-refused), verified $(val "$LH" rb-verified) not $(val "$LH" rb-notver), no target $(val "$LH" rb-notarget), target listed $(val "$LH" rb-tgt), raises $(val "$LH" rb-raises)"
+			nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 2 data_term 1 held 0 cut 0x$hcut ")
+			[ -n "$hcut" ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "promote: H's media keep data_term 1, not held, and the cut it verified at; only the term it granted moved" $? "H $(rr "$LH"), level cut ${hcut:-none}"
+		else
+			[ "$(val "$LH" hp-rc)" = 0 ] && [ "$(val "$LH" hp-mode)" = rw ] && [ "$(val "$LH" hp-clid)" = "$ca" ] && [ "$(val "$LH" hp-last)" = "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" ]; check "promote: H's remount to read-write elects it at term 2" $? "${LH:-?} rc $(val "$LH" hp-rc), mode $(val "$LH" hp-mode), $(val "$LH" hp-lines) line(s), last: $(val "$LH" hp-last)"
+			[ "$(num "$(val "$LH" rb-asked)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-ended)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-verified)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-notver)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-notarget)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-tgt)" 1)" = 0 ]; check "promote: the election asks H's thread for the rollback, which ends the held pass, verifies, and the target is deleted" $? "${LH:-?} asked $(val "$LH" rb-asked), pass ended $(val "$LH" rb-ended), rollbacks verified $(val "$LH" rb-verified) not $(val "$LH" rb-notver), no target $(val "$LH" rb-notarget), rounds $(val "$LH" rb-rounds), target listed $(val "$LH" rb-tgt)"
+			[ "$(num "$(val "$LH" rb-raises)" 0)" = 1 ] && [ "$rt" = 2 ] && [ "$rcut" = "$hcut" ] && hgt "$rn" "$rcut" && hgt "$rn" "$rroot"; check "promote: rule 1 raises H's transaction id past its recorded cut and its element root's newest at term 2" $? "${LH:-?} raises $(val "$LH" rb-raises): term ${rt:-?}, id ${ro8:-?} to ${rn:-?}, cut ${rcut:-?} (level ${hcut:-none}), root ${rroot:-?}"
+			[ "$(val "$LH" hr1-rc)" = 0 ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "No such file or directory" ] && [ "$(val "$LH" hw-rc)" = 0 ]; check "promote: H, the holder, serves lw as L wrote it and not lw2, and writes" $? "${LH:-?} lw rc $(val "$LH" hr1-rc) sum $(val "$LH" hr1-sum) against L's $(val "$LL" lw-sum); lw2 rc $(val "$LH" hr2-rc) '$(val "$LH" hr2-err)'; write rc $(val "$LH" hw-rc) '$(val "$LH" hw-err)'"
+			if [ "$PROMOTE" = long ]; then
+				[ "$(num "$(val "$LH" rb-p3held)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-rounds)" 0)" -ge 2 ] && [ "$(num "$(val "$LH" rb-renew)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rb-down)" 1)" = 0 ]; check "promote: a rollback held 12 s, longer than L, is anchored by L's renewals and leaves H not down" $? "${LH:-?} rollback holds $(val "$LH" rb-p3held), rounds $(val "$LH" rb-rounds), renewals served while it waited $(val "$LH" rb-renew), down lines $(val "$LH" rb-down)"
+			fi
+			nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 2 data_term 2 held 1 cut 0x$hcut ")
+			[ -n "$hcut" ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "promote: H's media carry it at term 2 held, its cut the one it verified at" $? "H $(rr "$LH"), level cut ${hcut:-none}"
+		fi;;
 	idle)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ]; check "idle: L elected by its remount at term 1 writes a file as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc)"
 		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "idle: H's pass verifies and ROOT's sync commits L's file to H's media" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, sync rc $(val "$LH" cp-sync-rc), lw $(val "$LH" cp-media-lw)"
