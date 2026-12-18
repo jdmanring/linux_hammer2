@@ -5185,8 +5185,10 @@ hammer2_lease_reregister(hammer2_pfs_t *pmp)
 
 	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
 		hmp = pmp->pfs_hmps[i];
-		if (hmp == NULL || hammer2_dev_is_conn(hmp) ||
-		    (rm = hmp->remote) == NULL)
+		if (hmp == NULL || hammer2_dev_is_conn(hmp))
+			continue;
+		rm = hmp->remote;
+		if (rm == NULL)
 			continue;
 		spin_lock(&rm->lock);
 		open = rm->state == HAMMER2_REMOTE_OPEN;
