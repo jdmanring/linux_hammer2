@@ -521,6 +521,8 @@
 # 1,901 to 1,902: the snapshot pass's lease row read out of line.
 # Continuation lines 300 -> 301, hammer2_sync_lease_rec()'s second
 # prototype line. See README.kernel-style.md.
+# 1,937 to 1,938: the lease commit's device lookup answers ENOENT
+# positive (row 8, increment 2). See README.kernel-style.md.
 26 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -564,7 +566,7 @@
 29 return of an errno should typically be negative (ie: return -EIO)
 1 return of an errno should typically be negative (ie: return -EISDIR)
 1 return of an errno should typically be negative (ie: return -EKEYEXPIRED)
-9 return of an errno should typically be negative (ie: return -ENOENT)
+10 return of an errno should typically be negative (ie: return -ENOENT)
 5 return of an errno should typically be negative (ie: return -ENOMEM)
 2 return of an errno should typically be negative (ie: return -ENOSPC)
 3 return of an errno should typically be negative (ie: return -ENOTCONN)
