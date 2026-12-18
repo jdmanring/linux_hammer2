@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:4957`), the same form checkpatch reads at
+(`hammer2_remote.c:5117`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -735,6 +735,15 @@ convention. No category is new.
 1,913 to 1,915 with the readlink refusal on the same row: one
 `return (x);` and one continuation-line indent in `hammer2_get_link()`'s
 parameter list, the tree's style. No category is new.
+
+1,915 to 1,937 with the promotion's rollback (row 8, increment 2):
+seven unnamed arguments in the prototypes of
+`hammer2_pfs_raise_tid_cut()` and `hammer2_lease_p3_answer()`
+(`hammer2.h`, the tree's style), nine `return (x);`, four
+continuation-line indents, and an `EBUSY` and an `ENOENT` the rollback
+returns positive by the module's errno convention. Four memory barriers
+without a comment and an assignment inside an `if` were fixed at their
+lines rather than baselined. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

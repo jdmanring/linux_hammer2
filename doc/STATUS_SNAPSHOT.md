@@ -172,7 +172,11 @@ has been read back by DragonFly and the other way round
   acknowledged by a pruned pass returned in 93 and 94 ms. Since 1.0.164
   a holder past its bound refuses every read and write of the PFS with
   `EIO`, its `syncfs` too, and a remount to read-only with `EROFS`,
-  until the unmount; `stat` still answers.
+  until the unmount; `stat` still answers. Since 1.0.165 a replica
+  elected by its remount first rolls its element back to the cut it
+  last verified at, undoing what a pass it did not finish copied, and
+  the remount fails `EBUSY` when that rollback does not verify inside
+  60 s.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
