@@ -36444,3 +36444,138 @@ outputs pin `8f1661db`.
   finds it and turns pruning off module-wide. Trigger: a harness that
   drives an emergency remount. Row 8's demotion leaves by unmount and a
   read-only mount and does not take this path.
+
+## A lease holder past its bound refuses its calls until the unmount, 2026-12-18
+
+Row 8's first increment in the lease note's section 16. Since 1.0.156 a
+holder refused renewals once its bound passed, but its frontend still
+read and wrote: past the bound a replica can grant term T+1 to another
+member while the old holder keeps answering reads from a tree no
+majority now vouches for and accepting writes it can never commit. The
+lease note's section 7 and the cluster note's decision C fixed what the
+state must refuse and how, after ext4 and XFS; this increment builds it
+for the bound, the one trigger two masters can reach.
+
+`0b64c3a4`: `hammer2_lease_down()` (`hammer2_remote.c`) compares
+`jiffies` with the term's bound under the clock's lock and latches
+`pmp->lease_down` once, recording `EIO` in the PFS's `fsync_err`, waking
+the acknowledgment's waiters and printing one line; the unmount clears
+it after the holder is unset. The clock now carries its PFS, the lapse
+work calls the predicate, and `hammer2_lease_holder_set()` publishes the
+clock before the term (`smp_store_release` against the predicate's
+`smp_load_acquire`) and returns `ENOMEM` rather than leave a held term
+with no clock, which fails the election. The ten modifying vnode entries
+and seven PFS-tested ioctls refuse through `hammer2_pfs_refuses()`, the
+device mark or the state; `open`, `mmap`, `read_iter`, `splice_read` (new
+wrappers), `readdir`, `llseek`, `fiemap` and `writepages` refuse whatever
+the mode; `->sync_fs` answers `EIO` after its body, the waiting `fsync`
+wakes to `EIO`, and `hammer2_reconfigure()` refuses a remount that changes the
+read-only state `EROFS`, as ext4 does while shut down (`fs/ext4/super.c:6736-6740`). The
+three copyinfo ioctls keep their device test: they write the header's
+rows, which the demotion needs writable. A mapping made before the latch faults nothing in after it (`ba3878d2`,
+`->fault` answering `SIGBUS` and fault-around mapping nothing), where
+ext4 and XFS leave `filemap_fault()` unguarded; `writepages` leaves its folios
+dirty, as ext4's does (`fs/ext4/inode.c:2799`), and the unmount's
+eviction drops them; the note's item 2 asked for the drop at the latch.
+A majority's refusal of a renewal and a `VERIFIED` naming a later term
+are `DEFER(stage 4's third member)`: with two masters neither can
+happen without this holder's own grant. The renewal serve's deferral for
+a holder whose device is in error, which named this row as its trigger,
+names the failure matrix's media cell now (`41898d5d`).
+
+`d008a584`: the lapse cell, after its renewal phases, reads L past its
+bound through `lease.sh down`: the down line's count, a create, an `ls`
+and a `sync -f` with their errors, a `stat`'s status, a `remount,ro`'s
+status and the mount's mode from `/proc/mounts`, judged by one new
+check. Review round 1 found the readdir member reached the open
+refusal instead and the remount judged by any failure; `ff7b0142`
+starts a process before the bound that holds the directory open and a
+file mapped, and after it reads `getdents64`, the untouched mapping in
+a child, and the remount by `mount(2)`, each by its errno or signal.
+`d08cebea` and `90813c6d` carry the state into the lease note (section 7's
+as-built paragraph and section 8's), decision C, the testing row, the
+status page, the deferral ledger and the style baseline (1,902 to
+1,913, and 1,915 with the readlink refusal; no new category).
+
+Design review: one round (`slot:opus`), FIX-FIRST, seven findings, six
+held and built (the remount, the test in `->sync_fs` and the commit
+rather than the shared body, a held term with no clock, the copyinfo
+ioctls' device test stated, readdir, llseek and fiemap) and one refuted
+at its lines (ext4 `fs/ext4/file.c:887-890` and XFS `xfs_file.c:1776`
+refuse `mmap` and `open` whatever the mode);
+`p8-notes/lease22/review-design-shut-round1-dispositions.md`.
+
+Trials, on `h2debug-7.3tls`, expectations in `expected-shut.md` written
+before each. Trial 1 at `90813c6d`: `lapse` and `lapse-grant` failed the
+shutdown check on its create member alone, the harness's: `: > f 2>
+err` sets `2>` after the failing open, so the error file stayed empty
+(`4835d343` groups it). Three cells outside the prediction failed on the
+state itself, each klog holding L's down line before the failing call:
+with the link hung up L's bound passes 7.5 to 10 s after the hang-up,
+before a 10 s acknowledgment bound counted from the call, so
+`full-nolink`'s 512 MiB write, `syncfs`'s hung-link `syncfs` and
+`copy`'s third `fsync` answered `EIO` where the cells read the pre-row-8
+`ETIMEDOUT` (`d8571033` and `ae491f28` move each inside L's bound). Code
+review round 2 found `readlink` still served past the bound (below).
+Trial 2 at `ae491f28` with the readlink refusal: the three moved cells
+exit 0 (37, 42, 37), and the lapse runs failed their readlink member on
+an empty error, coreutils `readlink` printing nothing without `-v`
+(`cb2ba8c1`). Trial 3 at `cb2ba8c1`: `lapse` and `lapse-grant` exit 0
+at 39, readlink rc 1 `Input/output error`; `lapse-ctl` (noshut),
+`lapse-nofault` and `lapse-nolink` exit 1 on the shutdown check alone
+(down 0; mapped read signal 0; readlink rc 0).
+
+Code review: round 1 (`slot:opus`, `42282e19..d08cebea`) FIX-FIRST
+(`review-code-round1-dispositions.md`): the mapping's fault path open
+(held, `ba3878d2`), the lapse check's readdir and remount members
+(held, `ff7b0142`), four comments (held), ext4's `mmap` precedent
+(refuted at `fs/ext4/file.c:887-890`, lines added), and the version
+named ahead of its row (refuted: the row is this series' last commit).
+Round 2 on the fixes, `slot:opus` over `42282e19..90813c6d`,
+FIX-FIRST (`review-code-round2-dispositions.md`): a symlink's
+`->get_link` was `page_get_link()`, ungated, so a holder past its bound
+answered `readlink`, as ext4 does and XFS does not
+(`fs/xfs/xfs_symlink.c:42-43`); `26e1b841` puts `hammer2_get_link()`
+ahead of it, with the control `nolink`; the create capture, a comment,
+the note's remount scope and a hold left without its go held and
+fixed; the readahead half refused, since every way out of the cache is
+refused. Round 3, the last, over `90813c6d..ae491f28`, FIX-FIRST
+(`review-code-round3-dispositions.md`): the readlink member's empty
+error (fixed by `cb2ba8c1`, outside its range), three prose citations
+in the cluster note off by up to two lines and the testing row's F1
+figure (`afe69556`); the readlink refusal under an RCU walk refuted
+(`hammer2_get_link()` reads neither dentry nor page and does not
+sleep), the rest no change. The cap is reached; prose alone changed
+after it.
+
+Final batch at `afe69556` (`final.log`, 09:23 to 11:28Z, cores 0
+before and after every run), on `h2kasan-7.3tls` with the controls
+built from `26e1b841`: `lapse` and `lapse-grant` exit 0 at 39;
+`lapse-ctl` (noshut, down 0, create and open served), `lapse-nofault`
+and `lapse-nolink` exit 1 on the shutdown check alone; `renew` 38,
+`elect` 37, `syncfs` 37, `copy` 42, `idle` 38, `mount` 37, `down` 37,
+`full-full` 37, `full-nolink` 37, `frozen-replica` 43, the dmsg TLS
+lease mode 25, `wire-tls` 41, `cluster-sync.sh` 65, all exit 0;
+`test-fixtures.sh` and `test-enospc.sh` 0 failures on both kernels.
+Three runs failed on the harness, none on the shutdown state, each read
+from its klog before anything changed. `prune-default` failed its
+credit check: the copy window held a pruned pass after the first
+(`2862c14c` lets it). `wait` failed two checks reading the voter's
+newest renewal after its grant rather than before (`ca12a58b`).
+`wire-prune` failed its `more` reading: B's media named 5 files beside
+one snapshot, `CL.h2sync-tgt`, 6 s after the write, since the audited
+verification had deleted the target in memory and the media header
+written mid-pass still named it (`fixtures/wire-run-20261218-024805-b.klog`);
+`082711f4` waits on both sides until the files equal five per snapshot
+named. The three reran alone at `082711f4` (`rerun.log`, 11:28 to 12:00Z, cores 0 before and after every run) on both kernels: `prune-default` 38, `wait` 39 and `wire-prune` 51, all exit 0. `prune-default`'s window read verified 2, pruned 1, commits 2, credited 2 on KASAN and verified 1, pruned 0, commits 1, credited 1 on debug, so its pruned-credit member was exercised on KASAN alone in this rerun; trial 1's debug run at `90813c6d` read 3 pruned verifications over the run.
+
+Instruments at the final source `26e1b841` (`host-instruments-26e1b841.log`;
+`ba3878d2` read the same before the readlink wrapper): W=1
+0 warning or error lines over the four kernel trees, plain and with
+`HAMMER2_INVARIANTS`; the analyzer's 16 and smatch's 59 candidates the
+same sets as `88d74e22`'s, 0 rows differing after line numbers are
+normalized; the compile database 24 entries.
+
+Left open: the device-in-error refusal at once (section 14's media
+cell), the majority's refusal and the later term's `VERIFIED` as
+triggers (stage 4).
