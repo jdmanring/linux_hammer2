@@ -578,6 +578,24 @@ request. The difference, and not the replica's free space as reported,
 is what charges the bytes the holder flushes between two
 acknowledgments.
 
+A replica elected by its mount rolls its element back before it writes
+(row 8 of the lease note, section 11's P3). The rollback runs in the
+element's own sync thread, the one writer of the element a replica has,
+as a pass whose source is the element's kept target, so nothing new
+writes a cluster element and the compare is upstream's with its keep
+arms switched off. The election cannot run it itself: it holds
+`hammer2_mntlk`, which the thread takes by a try to find and hold its
+target, and a pass may be running on the element. It asks the
+thread by a ticket on the PFS and sleeps on a wait queue of its own with
+the lock let go, and finds the PFS again by cluster id and ticket when
+it wakes, since an unmount may free it meanwhile. Before asking, it
+raises the transaction id past the element root's newest, so the
+rollback's own writes carry tids above every chain the unfinished pass
+left; after the held commit it raises again past the recorded cut, rule
+1. The verified pass deletes its target before it records its level, so
+no volume header carries a cut beside a target taken below it. All of
+it is `/* Linux */`; no BSD port has the lease.
+
 The write path's promotion within twice the reserve (upstream's case 1,
 `IOCB_DSYNC` here) used to reach a lease holder's wait for a replica
 round through `->fsync`, so a plain `write(2)` could answer `ETIMEDOUT`,

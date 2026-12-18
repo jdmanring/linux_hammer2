@@ -2323,6 +2323,33 @@ the pass's first write and the target's name reaching the media, which
 `:1520-1531` says the sync after the target's creation prevents): such a
 member is not a candidate.
 
+As built by row 8's second increment (1.0.165). A mount's election that
+won its term, where the element's device lists `<label>.h2sync-tgt`,
+calls `hammer2_lease_rollback()` before the held rows: it raises the
+transaction id past the element root's newest, sets the PFS's rollback
+ticket and slot, signals the slot's thread and waits on a queue of its
+own with `hammer2_mntlk` let go, bounded by `lease_p3_ms` (60 s), finding
+the PFS again by cluster id and ticket at each wake. The thread's
+`hammer2_sync_pass_p3()` runs ahead of the holder's skip: it names the
+target directly, which settles this section's first item to read, and
+runs `hammer2_sync_pass()` rounds from it with every keep arm off, an
+inode the element changed at or past the recorded cut compared, and a
+key at or past the cut replaced, until a round acts on nothing. A pass
+already running on that slot ends at its next round. Verified, the
+election deletes the target under the lock, writes held, commits, and
+raises the id past the larger of the recorded cut and the root (rule 1)
+before it clears the mount's read-only state; a rollback timed out,
+refused or unverified answers `EBUSY` and the remount fails. A credited
+verdict deletes the target before it records its level (M1', `(m1')` of
+the design reading), and a refused delete withholds the credit, so no
+header carries a cut beside a target taken below it. With two masters
+a replica is elected only when the holder's record is lost, a replaced
+device: the compare runs `data_term`, `held` and the cut, only a
+replica's level clears `held`, and `REMOTE_DEL` refuses a member's last
+row while it holds a term. The cell models the replaced device with the
+debug build's `lease_rec_lost`, which answers each lease command with a
+zero record.
+
 ### On media after a crash
 
 What a crash mid-pass leaves depends on whether the pass's writes reach
@@ -2354,7 +2381,8 @@ cases.
   with the element as its target: the source pick (`hammer2_synchro.c:1249-1265`) elects
   a slot of the cluster, so P3 needs a source named directly, which is
   section 5's change (the source named by the term) in another form.
-  P3's cell cannot run before that change lands.
+  Settled at 1.0.165: `hammer2_sync_pass_p3()` finds the target by name
+  and passes it to `hammer2_sync_pass()` as the source.
 - The idle stamp's acting, at the line: the N8c reading names the
   effect and not the window; the window is the source's blockset read
   (`hammer2_synchro.c:1362-1365`) against the live pass's own collect.
@@ -2714,7 +2742,7 @@ something else and is redone.
 | 6 | the write-capable wire pass, late-registration thread, free-space carry | changes: the source named by the term, not elected by quorum; a thread on every clustered MASTER at mount (T2) in place of a thread started by registration; the free-space obligation reversed (F1: the holder's reserve reads a majority's least free space, carried in `VERIFIED`); the idle stamp's live pass removed on a lease PFS (I2). Control for F1: off, and a write admitted on the holder that a smaller replica's pass refuses | 5, 11 |
 | 7 | the acknowledgment, `fsync` signalling the thread, the bound, `EINVAL` | stands with: W1' (a one-way hint, the poll behind it); `VERIFIED` naming term, cut and free space; `ETIMEDOUT` unrecorded at the bound while the term is held, `EIO` recorded once it is lost; `syncfs` waiting on the same round when `->sync_fs` is called with `wait` | 6, 9 |
 | 7b | lever 2's S5 event; whether a pruned pass may acknowledge | stands as the decision point, with the lean that it may (section 1's (b)), the acknowledging pass then writing the cut; gated on N8d's detection line and periodic unpruned round existing. Built: a pruned verification on a lease replica is credited in the term it pruned in, the first verified pass of a term is unpruned, and the detection line names the recorded cut (`doc/SYNC_DESIGN.md`, "As built (step 7b)") | 1, 3 |
-| 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place | 7, 10, 11 |
+| 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place. Built: the shutdown state at the bound (1.0.164); P3 and rule 1's raise in the promotion path (1.0.165) | 7, 10, 11 |
 | 8c | none | new: the lease's time. The ping and its reply carry the term and the record, anchors on both sides, the replica's wait `W`, the holder's bound into the shutdown state. Loopback arm first, as 4b | 8 |
 | 9 | `fail_lease_at` and the harness | stands, one phase name per section 13 placement; the harness is `cluster-wire.sh H2_LEASE=<cell>` | 13 |
 | 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c and the healthy cell's SLAVE arm (section 14) | 13, 14 |
@@ -2862,7 +2890,7 @@ detection is a safety check there and not only a cleanliness one.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:2037`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2207`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
@@ -3231,7 +3259,7 @@ source by the term, and the design reading for row 6 found it by a scan
 of the slots. Built instead on R1: on a replica the election's collect
 is started with no index named, so R1 leaves every local slot out, the
 thread's own with them, and the check counts the holder's root as the
-quorum (`hammer2_synchro.c:1450-1462`). A detach leaves no chain there and
+quorum (`hammer2_synchro.c:1563-1575`). A detach leaves no chain there and
 the no-source return; a redial is found at its new index by the same
 marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
 unchanged and copies nothing on a replica. Read by `cluster-wire.sh
