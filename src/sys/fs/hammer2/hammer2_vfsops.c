@@ -560,6 +560,34 @@ hammer2_debug_hold(unsigned int ms, const char *what)
 	pr_info("hammer2: %s hold ended\n", what);
 }
 /*
+ * Linux: the lease note's fail_lease_at (doc/LEASE_PROTOCOL_DESIGN.md,
+ * section 13).  An election reaching the phase the parameter names,
+ * prepare (the gather done, nothing granted), persist (this member's own
+ * grant committed, the request not sent) or grant (a majority's grants
+ * counted, nothing held), prints the phase and the term it asks, clears
+ * the parameter and holds 120 s with no lock held, so the host can cut
+ * the guest's power there.  Debug build only; empty fails nothing.
+ */
+static char hammer2_fail_lease_at[16];
+module_param_string(fail_lease_at, hammer2_fail_lease_at,
+    sizeof(hammer2_fail_lease_at), 0644);
+
+void
+hammer2_lease_fail_at(const char *phase, uint32_t want)
+{
+	int hit;
+
+	kernel_param_lock(THIS_MODULE);
+	hit = sysfs_streq(hammer2_fail_lease_at, phase);
+	if (hit)
+		hammer2_fail_lease_at[0] = 0;
+	kernel_param_unlock(THIS_MODULE);
+	if (!hit)
+		return;
+	pr_info("hammer2: lease fail_lease_at %s: term %u\n", phase, want);
+	hammer2_debug_hold(120000, "lease fail_lease_at");
+}
+/*
  * Linux: the volume step's next cache flush at site 1, before the volume
  * header, or site 2, after it, answers EIO although the device flushed,
  * which is all a filesystem sees of a flush that failed.  Site 3 fails
