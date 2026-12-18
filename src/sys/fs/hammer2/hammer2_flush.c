@@ -1304,6 +1304,8 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 	}
 	hammer2_chain_unlock(&hmp->vchain);
 	hammer2_chain_drop(&hmp->vchain);
+	if (HAMMER2_DEBUG_CACHE_FLUSH(3))	/* Linux: a failed chain flush */
+		flush_error |= HAMMER2_ERROR_EIO;
 
 	/*
 	 * We can't safely flush the volume header until we have
