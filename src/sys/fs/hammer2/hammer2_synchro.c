@@ -2198,6 +2198,38 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	}
 	if (verified && credit)		/* Linux: see hammer2_vfsops.c */
 		HAMMER2_DEBUG_HOLD(hammer2_sync_level_hold_ms, "sync level");
+	if (verified && credit && hammer2_dev_is_conn(snap_pmp->pfs_hmps[0])) {
+		/*
+		 * XXX Linux: row 8.  A copy from another host carries the
+		 * source's inode numbers, which this PFS's allocator never
+		 * sees (a local cluster shares one allocator): it is set
+		 * from the root's pfs_inum at mount and written back over that
+		 * field by the flush (hammer2_flush.c).  A replica promoted to
+		 * holder then allocated a number the pass had copied, and its
+		 * create failed EEXIST ("backend unable to insert inum").  The
+		 * snapshot's root names the source's next number when it was
+		 * taken, above every inode it holds, so the allocator is raised
+		 * to it before the level and the commit, whose flush writes it
+		 * to this root.
+		 */
+		hammer2_tid_t cur, want, old;
+
+		hammer2_inode_lock(snap_pmp->iroot, HAMMER2_RESOLVE_SHARED);
+		want = snap_pmp->iroot->meta.pfs_inum;
+		hammer2_inode_unlock(snap_pmp->iroot);
+		cur = READ_ONCE(pmp->inode_tid);
+		while (cur < want) {
+			old = cmpxchg64(&pmp->inode_tid, cur, want);
+			if (old == cur) {
+				if (hammer2_debug & 0x8000)
+					kprintf("syncsnap: inode numbers clindex %d from %016llx to %016llx\n",
+					    idx, (unsigned long long)cur,
+					    (unsigned long long)want);
+				break;
+			}
+			cur = old;
+		}
+	}
 	if (verified) {
 		/*
 		 * XXX Linux: the replica's level, (term, not held, this cut),
