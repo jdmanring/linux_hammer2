@@ -555,10 +555,14 @@ FKEEP=${H2_LEASE_KEEP:-128}
 # thread refuses the rollback, the remount answers EBUSY, H stays read-only
 # and not the holder, its record keeps data_term 1 and the target, nothing
 # is raised; H's sync threads are frozen before ROOT is thawed so no later
-# pass moves the record the image is read for. Expected readings in
-# p8-notes/lease23/expected.md.
+# pass moves the record the image is read for. H2_LEASE_PROMOTE=level holds
+# H's pass that copied lw2 30 s after it verified and deleted its target and
+# before its level (sync_level_hold_ms), so H's election finds no target,
+# asks no rollback and takes term 2 held inside the hold; the level the pass
+# then records must not overwrite the held record. H serves lw and lw2, both
+# verified, and writes. Expected readings in p8-notes/lease23/expected.md.
 PROMOTE=${H2_LEASE_PROMOTE:-short}
-case $PROMOTE in short|long|frozen) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_PROMOTE is short, long or frozen" >&2; exit 2;; esac
+case $PROMOTE in short|long|frozen|level) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_PROMOTE is short, long, frozen or level" >&2; exit 2;; esac
 LAPSE=${H2_LEASE_LAPSE:-renewal}	# lapse's: the hold after renewals (renewal) or before the grant (grant)
 # H2_LEASE_PRUNE, prune's and pruneraise's: set (the default) writes H's
 # sync_prune 1 and sync_walks 0; default leaves both as loaded, 0 and 1,
@@ -1939,6 +1943,16 @@ fz)
 	u)	fsfreeze -u $R; echo "$2-rc $?";;
 	esac
 	;;
+level)
+	# level <tag>: the level hold's end awaited 60 s, then the level line
+	# the held pass printed after it, its cut and error
+	n=0; until [ "$(klog 'hammer2: sync level hold ended')" -ge 1 ] || [ $n -ge 120 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "$2-ended $(klog 'hammer2: sync level hold ended')"
+	n=0; until kl | sed -n '/hammer2: sync level hold ended/,$p' | grep -q 'syncsnap: level clindex' || [ $n -ge 20 ]; do sleep 0.5; n=$((n + 1)); done
+	l=$(kl | sed -n '/hammer2: sync level hold ended/,$p' | grep 'syncsnap: level clindex' | head -1)
+	echo "$2-cut $(printf '%s\n' "$l" | sed -n 's/.* cut \([0-9a-f]*\) error [0-9]*$/\1/p')"
+	echo "$2-error $(printf '%s\n' "$l" | sed -n 's/.* error \([0-9]*\)$/\1/p')"
+	;;
 tgt)
 	# tgt <tag>: whether the pass's target snapshot is listed on ROOT
 	echo "$2-listed $(hammer2 -s $R pfs-list 2>/dev/null | grep -c 'CL\.h2sync-tgt')"
@@ -1955,10 +1969,12 @@ param)
 	echo "$2-$3 $(cat $P/$3)"
 	;;
 held)
-	# held <tag>: the replica's pass held after a round that acted (the
-	# promote cell), awaited 120 s, and what that round acted on
-	n=0; until [ "$(klog 'hammer2: sync round held')" -ge 1 ] || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
-	echo "$2-held $(klog 'hammer2: sync round held')"
+	# held <tag> [what]: the replica's pass held after a round that acted
+	# (the promote cell), or by the hold named (sync level), awaited 120 s,
+	# and what its last round acted on
+	w=${3:-sync round}
+	n=0; until [ "$(klog "hammer2: $w held")" -ge 1 ] || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "$2-held $(klog "hammer2: $w held")"
 	echo "$2-acted $(kl | sed -n 's/.*syncsnap: verify clindex [0-9]* round [0-9]* acted \([0-9]*\) .*/\1/p' | tail -1)"
 	;;
 rollback)
@@ -1967,6 +1983,7 @@ rollback)
 	# hold's lines, the raise's figures in hex, the down lines, the
 	# renewals the holder served while it waited, and the target on ROOT
 	echo 0 > $P/sync_round_hold_ms 2>/dev/null; echo 0 > $P/lease_p3_hold_ms 2>/dev/null
+	echo 0 > $P/sync_level_hold_ms 2>/dev/null
 	echo "$2-asked $(klog 'lease rollback clindex [0-9]* asked')"
 	echo "$2-ended $(klog 'syncsnap: pass ended at round [0-9]* clindex [0-9]*: a rollback is asked')"
 	echo "$2-verified $(klog 'lease rollback clindex .*, verified$')"
@@ -3175,15 +3192,18 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh nopass cn "$(num "$(val $LH cp-ver1)" 0)" "$(num "$(val $LH cp-nq1)" 0)" lw lw2 lw3;;
 	promote) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    phase $LH lease.sh param rh sync_round_hold_ms 30000 &&
+		    if [ "$PROMOTE" = level ]; then phase $LH lease.sh param rh sync_level_hold_ms 30000
+		    else phase $LH lease.sh param rh sync_round_hold_ms 30000; fi &&
 		    { [ "$PROMOTE" != long ] || phase $LH lease.sh param ph lease_p3_hold_ms 12000; } &&
-		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd &&
+		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 &&
+		    if [ "$PROMOTE" = level ]; then phase $LH lease.sh held hd "sync level"; else phase $LH lease.sh held hd; fi &&
 		    phase $LL lease.sh ro lo && phase $LL lease.sh param rl lease_rec_lost 1 &&
 		    { [ "$PROMOTE" != frozen ] || phase $LH lease.sh fz fz f; } &&
 		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
 		    if [ "$PROMOTE" = frozen ]; then
 			phase $LH lease.sh fz fw w && phase $LH lease.sh thrfreeze 1 && phase $LH lease.sh fz fu u
 		    else
+			{ [ "$PROMOTE" != level ] || phase $LH lease.sh level lv; } &&
 			phase $LH lease.sh read hr1 lw && phase $LH lease.sh read hr2 lw2 &&
 			    phase $LH lease.sh ackoff && phase $LH lease.sh write hw
 		    fi;;
@@ -3591,7 +3611,7 @@ if [ "$LEASE" != 0 ]; then
 		hcut=$(grep 'syncsnap: level clindex' "$hk" 2>/dev/null | grep ' error 0$' | tail -1 | sed -n 's/.* cut \([0-9a-f]\{16\}\) error 0$/\1/p')
 		rr8=$(val "$LH" rb-raise); rt=$(echo "$rr8" | cut -d' ' -f1); ro8=$(echo "$rr8" | cut -d' ' -f2); rn=$(echo "$rr8" | cut -d' ' -f3); rcut=$(echo "$rr8" | cut -d' ' -f4); rroot=$(echo "$rr8" | cut -d' ' -f5)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ -n "$hcut" ] && [ "$hcut" != 0000000000000000 ]; check "promote: L elected at term 1 writes lw, and H's verified pass copies it and records its cut" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), lw on H's media $(val "$LH" cp-media-lw), cut ${hcut:-none}"
-		[ "$(num "$(val "$LH" hd-held)" 0)" = 1 ] && [ "$(num "$(val "$LH" hd-acted)" 0)" -ge 1 ] && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(val "$LL" lw2-err)" = "Connection timed out" ]; check "promote: H's next pass copies lw2 in its first round and is held there, lw2 unacknowledged on L" $? "${LH:-?} holds $(val "$LH" hd-held), the round acted $(val "$LH" hd-acted); ${LL:-?} lw2 rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)'"
+		[ "$(num "$(val "$LH" hd-held)" 0)" = 1 ] && { [ "$PROMOTE" = level ] || [ "$(num "$(val "$LH" hd-acted)" 0)" -ge 1 ]; } && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(val "$LL" lw2-err)" = "Connection timed out" ]; check "promote: H's next pass copies lw2 in its first round and is held there, lw2 unacknowledged on L" $? "${LH:-?} holds $(val "$LH" hd-held), the round acted $(val "$LH" hd-acted); ${LL:-?} lw2 rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)'"
 		[ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" lo-mode)" = ro ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "promote: L remounts read-only, ending its term, and answers with a lost record" $? "${LL:-?} remount rc $(val "$LL" lo-rc), mode $(val "$LL" lo-mode), lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
 		if [ "$PROMOTE" = frozen ]; then
 			[ "$(val "$LH" fz-started)" = 1 ] && [ "$(val "$LH" fw-rc)" = 0 ] && [ "$(val "$LH" fu-rc)" = 0 ] && [ "$(num "$(val "$LH" thr-freeze)" 0)" -ge 1 ]; check "promote: H's ROOT is frozen across the remount and thawed after it, H's sync threads frozen first" $? "${LH:-?} freeze started $(val "$LH" fz-started), freeze rc $(val "$LH" fw-rc), sync threads frozen $(val "$LH" thr-freeze), thaw rc $(val "$LH" fu-rc)"
@@ -3599,6 +3619,13 @@ if [ "$LEASE" != 0 ]; then
 			[ "$(num "$(val "$LH" rb-asked)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-ended)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-refused)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-verified)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-notver)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-notarget)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-tgt)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-raises)" 1)" = 0 ]; check "promote: the election asks H's thread for the rollback, which ends the held pass and is refused on the frozen device; the target is kept and nothing is raised" $? "${LH:-?} asked $(val "$LH" rb-asked), pass ended $(val "$LH" rb-ended), refused $(val "$LH" rb-refused), verified $(val "$LH" rb-verified) not $(val "$LH" rb-notver), no target $(val "$LH" rb-notarget), target listed $(val "$LH" rb-tgt), raises $(val "$LH" rb-raises)"
 			nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 2 data_term 1 held 0 cut 0x$hcut ")
 			[ -n "$hcut" ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "promote: H's media keep data_term 1, not held, and the cut it verified at; only the term it granted moved" $? "H $(rr "$LH"), level cut ${hcut:-none}"
+		elif [ "$PROMOTE" = level ]; then
+			[ "$(val "$LH" hp-rc)" = 0 ] && [ "$(val "$LH" hp-mode)" = rw ] && [ "$(val "$LH" hp-clid)" = "$ca" ] && [ "$(val "$LH" hp-last)" = "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" ]; check "promote: H's remount to read-write elects it at term 2 inside the level hold" $? "${LH:-?} rc $(val "$LH" hp-rc), mode $(val "$LH" hp-mode), $(val "$LH" hp-lines) line(s), last: $(val "$LH" hp-last)"
+			[ "$(num "$(val "$LH" rb-asked)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-notarget)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-tgt)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-raises)" 0)" = 1 ] && [ "$rt" = 2 ] && [ "$rcut" = "$hcut" ] && hgt "$rn" "$rcut" && hgt "$rn" "$rroot"; check "promote: the held pass deleted its target, so the election asks no rollback, and rule 1 raises past the recorded cut and the root" $? "${LH:-?} asked $(val "$LH" rb-asked), no target $(val "$LH" rb-notarget), target listed $(val "$LH" rb-tgt), raises $(val "$LH" rb-raises): term ${rt:-?}, id ${ro8:-?} to ${rn:-?}, cut ${rcut:-?} (level ${hcut:-none}), root ${rroot:-?}"
+			[ "$(num "$(val "$LH" lv-ended)" 0)" = 1 ] && [ "$(val "$LH" lv-error)" = 116 ]; check "promote: the held pass's level, read after the election took the term, is refused ESTALE" $? "${LH:-?} level hold ended $(val "$LH" lv-ended), level cut $(val "$LH" lv-cut) error $(val "$LH" lv-error)"
+			[ "$(val "$LH" hr1-rc)" = 0 ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr2-rc)" = 0 ] && [ "$(val "$LH" hr2-sum)" = "$(val "$LL" lw2-sum)" ] && [ "$(val "$LH" hw-rc)" = 0 ]; check "promote: H, the holder, serves lw and lw2 as the verified pass copied them, and writes" $? "${LH:-?} lw rc $(val "$LH" hr1-rc) sum $(val "$LH" hr1-sum) against L's $(val "$LL" lw-sum); lw2 rc $(val "$LH" hr2-rc) sum $(val "$LH" hr2-sum) against L's $(val "$LL" lw2-sum); write rc $(val "$LH" hw-rc) '$(val "$LH" hw-err)'"
+			nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 2 data_term 2 held 1 cut 0x$hcut ")
+			[ -n "$hcut" ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "promote: H's media carry it at term 2 held at the cut recorded before the election, not the held pass's level" $? "H $(rr "$LH"), level cut ${hcut:-none}"
 		else
 			[ "$(val "$LH" hp-rc)" = 0 ] && [ "$(val "$LH" hp-mode)" = rw ] && [ "$(val "$LH" hp-clid)" = "$ca" ] && [ "$(val "$LH" hp-last)" = "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" ]; check "promote: H's remount to read-write elects it at term 2" $? "${LH:-?} rc $(val "$LH" hp-rc), mode $(val "$LH" hp-mode), $(val "$LH" hp-lines) line(s), last: $(val "$LH" hp-last)"
 			[ "$(num "$(val "$LH" rb-asked)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-ended)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-verified)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-notver)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-notarget)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-tgt)" 1)" = 0 ]; check "promote: the election asks H's thread for the rollback, which ends the held pass, verifies, and the target is deleted" $? "${LH:-?} asked $(val "$LH" rb-asked), pass ended $(val "$LH" rb-ended), rollbacks verified $(val "$LH" rb-verified) not $(val "$LH" rb-notver), no target $(val "$LH" rb-notarget), rounds $(val "$LH" rb-rounds), target listed $(val "$LH" rb-tgt)"
