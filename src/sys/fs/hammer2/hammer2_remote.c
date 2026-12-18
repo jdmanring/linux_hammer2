@@ -3338,6 +3338,7 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 	struct hammer2_lease_clock *c = pmp->lease_clock;
 
 	if (c && c->term == term) {
+		/* pairs with the acquire in hammer2_lease_down() */
 		smp_store_release(&pmp->lease_holder, term);
 		return (0);
 	}
@@ -3370,6 +3371,7 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 	c->pmp = pmp;
 	WRITE_ONCE(pmp->lease_clock, c);
 	list_add_rcu(&c->entry, &hammer2_lease_clocks);
+	/* the clock first: pairs with the acquire in hammer2_lease_down() */
 	smp_store_release(&pmp->lease_holder, term);
 	return (0);
 }
@@ -3400,6 +3402,7 @@ hammer2_lease_down(hammer2_pfs_t *pmp)
 
 	if (READ_ONCE(pmp->lease_down))
 		return (1);
+	/* pairs with hammer2_lease_holder_set()'s release: its clock is set */
 	term = smp_load_acquire(&pmp->lease_holder);
 	if (term == 0)
 		return (0);
@@ -3460,8 +3463,8 @@ hammer2_lease_renew_serve(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
 		 * past it, or after it, is no renewal (section 8's heal is
 		 * "inside the bound").  Before the first anchor until is 0 and
 		 * a member's renewal anchors as any other.
-		 * DEFER(row 8's shutdown state): a holder whose device is in
-		 * error serves to its bound; section 14 has it refuse at once.
+		 * DEFER(section 14's local media failure cell): a holder whose
+		 * device is in error serves to its bound; section 14 refuses.
 		 */
 		if (!c->lapsed && c->until && !time_before(now, c->until)) {
 			c->lapsed = lapsed = 1;
