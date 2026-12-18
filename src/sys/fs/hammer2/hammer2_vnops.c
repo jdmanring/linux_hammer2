@@ -3638,9 +3638,22 @@ const struct inode_operations hammer2_file_iops = {
  * over the same ->read_folio a regular file uses, so the symlink carries
  * the file mapping and the inode is marked nohighmem, which
  * page_get_link() asserts.
+ *
+ * Linux: a lease holder past its bound answers EIO, as XFS's readlink does
+ * after a shutdown, ahead of page_get_link(), which serves a cached page
+ * without ->read_folio.
  */
+static const char *
+hammer2_get_link(struct dentry *dentry, struct inode *inode,
+    struct delayed_call *done)
+{
+	if (hammer2_lease_down(VTOI(inode)->pmp))
+		return (ERR_PTR(-EIO));
+	return (page_get_link(dentry, inode, done));
+}
+
 const struct inode_operations hammer2_symlink_iops = {
-	.get_link	= page_get_link,
+	.get_link	= hammer2_get_link,		/* Linux */
 	.getattr	= hammer2_getattr,		/* Linux */
 	.update_time	= hammer2_vfs_update_time,	/* Linux */
 	.setattr	= hammer2_vop_setattr,

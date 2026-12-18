@@ -2045,9 +2045,9 @@ hammer2_pfs_in_error(const hammer2_pfs_t *pmp)
  * sync thread and the syncer read hammer2_pfs_in_error() alone, since the
  * shutdown state leaves their writes to the demotion (doc/
  * LEASE_PROTOCOL_DESIGN.md, section 7); so do the commits under fsync and
- * syncfs (hammer2_fsync_commit(), hammer2_sync_fs_body()), which a holder
- * past its bound never reaches: hammer2_fsync_file() and hammer2_sync_fs()
- * answer EIO first.
+ * syncfs (hammer2_fsync_commit(), hammer2_sync_fs_body()).  A holder past
+ * its bound never reaches the first, hammer2_fsync_file() answering EIO
+ * ahead of it; hammer2_sync_fs() runs the second and answers EIO after.
  */
 static __inline int
 hammer2_pfs_refuses(hammer2_pfs_t *pmp)
