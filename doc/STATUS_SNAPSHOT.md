@@ -176,7 +176,9 @@ has been read back by DragonFly and the other way round
   elected by its remount first rolls its element back to the cut it
   last verified at, undoing what a pass it did not finish copied, and
   the remount fails `EBUSY` when that rollback does not verify inside
-  60 s.
+  60 s; a replica's verified pass from another host raises its inode
+  allocator past the inodes it copied, so the promoted holder's first
+  create takes a number no copied inode holds.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
