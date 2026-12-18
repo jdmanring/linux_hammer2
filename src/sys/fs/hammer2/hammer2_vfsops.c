@@ -370,6 +370,13 @@ module_param_named(lease_elect_hold_ms, hammer2_lease_elect_hold_ms, uint,
 unsigned int hammer2_lease_p3_hold_ms;
 module_param_named(lease_p3_hold_ms, hammer2_lease_p3_hold_ms, uint, 0644);
 /*
+ * Linux: a hold in a verified pass between its target's delete and its
+ * level, so an election can take the term there (the promote cell's level
+ * arm).  Debug build only; zero holds nothing.
+ */
+unsigned int hammer2_sync_level_hold_ms;
+module_param_named(sync_level_hold_ms, hammer2_sync_level_hold_ms, uint, 0644);
+/*
  * Linux: nonzero answers every lease command with a zero record, as a
  * member whose device was replaced (the promote cell).  Debug build only.
  */
