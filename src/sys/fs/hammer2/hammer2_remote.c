@@ -2948,22 +2948,33 @@ hammer2_lease_set_held_locked(hammer2_dev_t *hmp, const struct uuid *clid,
 
 /*
  * Linux: commit what the rows now hold by the PFS's sync, whose second
- * stage writes a volume header and flushes the device cache after it.
- * The sync returns no error of its own, so a header write or cache flush
- * that failed is read from the PFS's error sequence, sampled before the
- * sync, beside the device test: EIO for either.
+ * stage writes the device's volume header and flushes its cache after
+ * it.  The rows are the device's, so the commit reads the device: a
+ * header or block write that failed is in its mapping's error sequence,
+ * sampled before the sync, and a failed cache flush or earlier write
+ * marks it (hammer2_dev_in_error()).  Not the PFS's sequence, which also
+ * carries the cluster's errors: with an element of the cluster detached
+ * the inode flush collects ENOTCONN while this header is written, and a
+ * committed term read as failed refused a vote.  Under hammer2_mntlk,
+ * which keeps the device.
  */
 static int
 hammer2_lease_commit(hammer2_pfs_t *pmp)
 {
+	struct address_space *mapping;
+	hammer2_dev_t *hmp;
 	errseq_t since;
 
-	since = errseq_sample(&pmp->fsync_err);
+	hmp = hammer2_pfs_first_bdev(pmp);
+	if (hmp == NULL)
+		return (ENOENT);
+	mapping = hmp->bdev_file->f_mapping;
+	since = errseq_sample(&mapping->wb_err);
 	hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
 #if defined(HAMMER2_LOCKDEBUG)
 	HAMMER2_DEBUG_HOLD(hammer2_lease_persist_hold_ms, "lease persist");
 #endif
-	if (errseq_check(&pmp->fsync_err, since) || hammer2_pfs_in_error(pmp))
+	if (errseq_check(&mapping->wb_err, since) || hammer2_dev_in_error(hmp))
 		return (EIO);
 	return (0);
 }
@@ -3074,15 +3085,15 @@ hammer2_lease_promise_granted(hammer2_pfs_t *pmp, uint32_t term)
  * committed by the PFS's sync, whose second stage writes a volume header
  * and flushes the device cache after it.  The caller may answer only on
  * 0: the sync returns no error of its own, so a header write or cache
- * flush that failed is read from the PFS's error sequence, sampled
- * before the sync, beside the device test.  EROFS on a device opened
- * read-only and EIO on one already in error, neither of which can commit
- * it, as REMOTE_ADD refuses both; ENOENT with no row naming the cluster,
- * EALREADY for a term not above the record's, ERANGE for one more than
- * HAMMER2_LEASE_TERM_STEP above it, EAGAIN while a promise of this member
- * holds (section 8, W), EIO when the commit failed.  A failed
- * commit leaves the term in memory, where the next header that is written
- * carries it; the term never moves down, so no grant below it can follow.
+ * flush that failed is read from the device (hammer2_lease_commit()).
+ * EROFS on a device opened read-only and EIO on one already in error,
+ * neither of which can commit it, as REMOTE_ADD refuses both; ENOENT
+ * with no row naming the cluster, EALREADY for a term not above the
+ * record's, ERANGE for one more than HAMMER2_LEASE_TERM_STEP above it,
+ * EAGAIN while a promise of this member holds (section 8, W), EIO when
+ * the commit failed.  A failed commit leaves the term in memory, where
+ * the next header that is written carries it; the term never moves down,
+ * so no grant below it can follow.
  * Called under hammer2_mntlk.
  */
 int
