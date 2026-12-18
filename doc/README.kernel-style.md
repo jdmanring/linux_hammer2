@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:5143`), the same form checkpatch reads at
+(`hammer2_remote.c:5250`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -748,6 +748,15 @@ lines rather than baselined. No category is new.
 1,937 to 1,938 when the lease commit came to read its own device: the
 device's lookup answers `ENOENT` positive by the module's errno
 convention when the PFS has no local device. No category is new.
+
+1,938 to 1,953 with rule 2's demotion and the registration retry. Four
+more `return (x);`, two in `hammer2_lease_source_rec()` and two in the
+demotion's arms of `hammer2_sync_pass_snap()`; two more continuation
+lines net (three added, in `hammer2_lease_source_rec()`, its prototype
+and `hammer2_sync_lease_rec()`, and one gone); eight unnamed prototype
+arguments, in the two new declarations in `hammer2.h`; and one
+`ENOTCONN` answered positive by the module's errno convention, for a
+source slot with no connection device. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
