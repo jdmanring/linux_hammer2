@@ -3280,6 +3280,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh bulk lb 100 && phase $LL lease.sh write lw3 &&
 		    phase $LL lease.sh param rl lease_rec_lost 1 && phase $LL lease.sh mark dv &&
 		    phase $LL lease.sh cro lo $([ "$DEMOTE" = remount ] && echo remount) &&
+		    phase $LL lease.sh snap ls &&
 		    { [ "$DEMOTE" != lost ] || phase $LH lease.sh param hl lease_rec_lost 1; } &&
 		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
 		    phase $LH lease.sh read hr2 lw2 && phase $LH lease.sh ackoff &&
