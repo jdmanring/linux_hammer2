@@ -309,9 +309,11 @@ module parameter, against a local master and, since 1.0.129, a master
 across the link, and since 1.0.158 with every K-th pruned verification
 audited by an unpruned round whose difference prints a detection line;
 since 1.0.161 a lease replica's pruned verification records its cut,
-commits and acknowledges, in the term it pruned in. Off by default until
-the audit's interval has a default read under a load that rewrites and
-deletes.
+commits and acknowledges, in the term it pruned in. On the release build
+a pruned pass for one changed file reads 11 to 13 ms at 100,000 and
+1,000,000 files, and the audit's interval stays 12, read under a load
+that rewrites and deletes (1.0.162). Off by default, and next on by
+default on a lease replica.
 
 The work past 1.0 follows the completion plan under "Beyond 1.0", in its
 dependency order. P0 to P6 are closed on the Linux reading and P7 at
