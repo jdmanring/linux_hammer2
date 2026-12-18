@@ -355,8 +355,12 @@ A member grants by raising its term, then answering. On this tree:
    failure from the descriptor's check of that sequence after it
    (`:1648`). The term write has no descriptor, so it samples the
    device mapping's error sequence before step 2 and checks it after,
-   beside the device test; either failing withholds the answer. Not
-   the PFS's sequence, which also carries the cluster's errors: since
+   beside the device test; either failing withholds the answer. A
+   flush of the device's chains that fails (an allocation refused on a
+   full volume) skips the header and marks neither, so the volume step
+   counts its own failures on the device (`volflush_errors`, in
+   `hammer2_xop_inode_flush()`) and a count that moved across step 2
+   withholds the answer too. Not the PFS's sequence, which also carries the cluster's errors: since
    row 8's increment 2 a holder that detached its peer's element and
    remounted read-only collects `ENOTCONN` from the inode flush while
    its header is written, and that read answered a committed term `EIO`.
@@ -1524,6 +1528,17 @@ below C_w, nor at any tid its tree holds, ever. What the unfinished
 pass left is H's data of a cut past C_w, none of it acknowledged
 through W, and it stays on the line as unacknowledged writes do; the
 demotion pass below compares it on H like any chain at or above C_w.
+
+The PFS's inode allocator is the second counter W must start above. It
+is set from the root's `pfs_inum` at mount and written back over that
+field by every flush, and a pass from another host copies H's inodes
+with their numbers without moving it, so W's first create took a number
+it had copied and failed `EEXIST` (row 8's promote cell, the first run
+of a promoted holder's write). A verified pass from a remote source
+raises the allocator to the snapshot root's `pfs_inum`, which the
+snapshot sets above every inode it holds, before its level and commit,
+so the number reaches W's media with the cut it verified. A local
+cluster shares one allocator and is left alone.
 
 **Rule 2, the demotion pass trusts tid equality only below the cut.** A
 member whose record says `held` in a term older than its source's is a
