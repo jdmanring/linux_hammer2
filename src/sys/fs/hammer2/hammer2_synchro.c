@@ -1831,9 +1831,9 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * now carry was unpruned: the first verified pass of every member in a
 	 * new term compares every subtree (doc/LEASE_PROTOCOL_DESIGN.md,
 	 * section 7), a holder remounted read-only, which is a replica again,
-	 * among them.  A lease replica prunes whatever sync_prune reads, the
-	 * lease barring its frontend and the audit's interval being ruled;
-	 * sync_prune_missed set by hand keeps it unpruned.
+	 * among them.  A lease replica prunes whatever sync_prune reads, its
+	 * mount read-only at the VFS barring its frontend and the audit's
+	 * interval being ruled; sync_prune_missed set by hand keeps it unpruned.
 	 */
 	replica = READ_ONCE(pmp->lease_replica);
 	lterm = 0;
@@ -2010,7 +2010,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * since the last generation, and its narrowed rounds stand on C_N
 	 * held with no detach to here, the claim its verdict, level and
 	 * acknowledgment rest on.  Adopting nothing there left a remote
-	 * slave, whose small passes all narrow, with no generation to prune
+	 * slave, whose small passes narrow, with no generation to prune
 	 * below.  Any other pass keeps what it had.  The lock is not held
 	 * here; a slot filled again after this read is met by the next
 	 * pass's guard, which runs before that pass could prune.
