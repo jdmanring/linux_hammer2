@@ -3387,7 +3387,10 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
  * done.  Once read the state stays until the unmount clears it: the
  * remount to read-only is refused (hammer2_reconfigure()), so the mount
  * leaves by the unmount alone, and the syncer's and the sync thread's own
- * writes go on, for the demotion pass to replace.
+ * writes go on, for the demotion pass to replace.  The serve refuses on
+ * c->lapsed, which it sets at the first renewal past until and which no
+ * anchor clears, so a refused renewal implies this reads down.  It takes
+ * c->lock, so a caller holding it latches from its own read instead.
  * DEFER(stage 4's third member): a renewal refused by a majority and a
  * VERIFIED naming a later term set the same state; with two masters
  * neither comes before the bound, since another member's term needs this

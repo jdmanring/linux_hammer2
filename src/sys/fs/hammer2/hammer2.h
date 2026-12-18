@@ -1355,7 +1355,7 @@ struct hammer2_pfs {
 	uint32_t		lease_holder;	/* Linux: the term this mount holds or is taking, 0 if none; under hammer2_mntlk */
 	uint32_t		lease_replica;	/* Linux: a lease member mounted read-only, its frontend reading the holder's element alone (R1); under hammer2_mntlk */
 	struct hammer2_lease_clock *lease_clock;	/* Linux: the holder's renewal anchors, published for the reader thread and the frontend; under hammer2_mntlk */
-	int			lease_down;	/* Linux: the holder's shutdown state, set once its bound passed and cleared at the unmount */
+	int			lease_down;	/* Linux: the holder's shutdown state, set once by cmpxchg when its bound passed, without hammer2_mntlk, and cleared at the unmount */
 	int			lease_granted;	/* Linux: the key serial of the link this member last granted a term on */
 	uint64_t		lease_acked;	/* Linux: the fsync tickets a replica's VERIFIED covered; written under hammer2_mntlk */
 	hammer2_blockset_t	lease_acked_blockset;	/* Linux: that snapshot's root, under blockset_spin */
@@ -2044,7 +2044,10 @@ hammer2_pfs_in_error(const hammer2_pfs_t *pmp)
  * PFS in error or a lease holder past its bound (hammer2_lease_down()).  The
  * sync thread and the syncer read hammer2_pfs_in_error() alone, since the
  * shutdown state leaves their writes to the demotion (doc/
- * LEASE_PROTOCOL_DESIGN.md, section 7).
+ * LEASE_PROTOCOL_DESIGN.md, section 7); so do the commits under fsync and
+ * syncfs (hammer2_fsync_commit(), hammer2_sync_fs_body()), which a holder
+ * past its bound never reaches: hammer2_fsync_file() and hammer2_sync_fs()
+ * answer EIO first.
  */
 static __inline int
 hammer2_pfs_refuses(hammer2_pfs_t *pmp)
