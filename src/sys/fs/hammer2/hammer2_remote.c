@@ -2952,11 +2952,16 @@ hammer2_lease_set_held_locked(hammer2_dev_t *hmp, const struct uuid *clid,
  * it.  The rows are the device's, so the commit reads the device: a
  * header or block write that failed is in its mapping's error sequence,
  * sampled before the sync, and a failed cache flush or earlier write
- * marks it (hammer2_dev_in_error()).  Not the PFS's sequence, which also
- * carries the cluster's errors: with an element of the cluster detached
- * the inode flush collects ENOTCONN while this header is written, and a
- * committed term read as failed refused a vote.  Under hammer2_mntlk,
- * which keeps the device.
+ * marks it (hammer2_dev_in_error()).  A flush of this device's chains
+ * that failed skips the header and marks neither, so the volume step
+ * counts its own failures (volflush_errors, hammer2_xop_inode_flush()),
+ * and a count that moved across the sync fails the commit as well; a
+ * failure of another PFS's sync on the device inside the window fails it
+ * too, which refuses a vote and never promises one.  Not the PFS's
+ * sequence, which also carries the cluster's errors: with an element of
+ * the cluster detached the inode flush collects ENOTCONN while this
+ * header is written, and a committed term read as failed refused a
+ * vote.  Under hammer2_mntlk, which keeps the device.
  */
 static int
 hammer2_lease_commit(hammer2_pfs_t *pmp)
@@ -2964,17 +2969,20 @@ hammer2_lease_commit(hammer2_pfs_t *pmp)
 	struct address_space *mapping;
 	hammer2_dev_t *hmp;
 	errseq_t since;
+	u_int failed;
 
 	hmp = hammer2_pfs_first_bdev(pmp);
 	if (hmp == NULL)
 		return (ENOENT);
 	mapping = hmp->bdev_file->f_mapping;
 	since = errseq_sample(&mapping->wb_err);
+	failed = READ_ONCE(hmp->volflush_errors);
 	hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
 #if defined(HAMMER2_LOCKDEBUG)
 	HAMMER2_DEBUG_HOLD(hammer2_lease_persist_hold_ms, "lease persist");
 #endif
-	if (errseq_check(&mapping->wb_err, since) || hammer2_dev_in_error(hmp))
+	if (errseq_check(&mapping->wb_err, since) || hammer2_dev_in_error(hmp) ||
+	    READ_ONCE(hmp->volflush_errors) != failed)
 		return (EIO);
 	return (0);
 }
