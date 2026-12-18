@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=copy|demote|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
+# H2_LEASE=copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -580,6 +580,24 @@ case $PROMOTE in short|long|frozen|level) ;; *) echo "wire: COULD-NOT-RUN: H2_LE
 # readings in p8-notes/lease24/expected.md.
 DEMOTE=${H2_LEASE_DEMOTE:-mount}
 case $DEMOTE in mount|remount|lost) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_DEMOTE is mount, remount or lost" >&2; exit 2;; esac
+# H2_LEASE=elcut, row 9 (doc/LEASE_PROTOCOL_DESIGN.md, section 13): L,
+# elected at term 1, its file copied by H's pass and its CL remounted
+# read-only, remounts it read-write with fail_lease_at=$H2_LEASE_ELCUT, so
+# its election holds at prepare (gathered, nothing granted), persist (its
+# own grant committed, nothing asked) or grant (a majority's grants
+# counted, nothing held). The host destroys L's guest there and reads its
+# image; H, its link hung up, is refused a read-write remount for want of
+# a majority's records; L boots again on what the cut left, its key
+# provisioned again as at setup, both redial over TLS, L reads H's record
+# by a LEASEREC and remounts read-write, which takes the next term.
+# H2_LEASE_ELCUT=alone: L's election held after its gather
+# (lease_elect_hold_ms) while the relay hangs the pair up, so L's own grant
+# is the only one: refused ENOTCONN, its term persisted alone, nothing
+# held. L is the candidate, not H: H's gather finds L held at the data term
+# H holds, which leads (hammer2_lease_cmp()), so H's election ends at
+# prepare. Expected readings in p8-notes/lease25/expected.md.
+ELCUT=${H2_LEASE_ELCUT:-prepare}
+case $ELCUT in prepare|persist|grant|alone) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_ELCUT is prepare, persist, grant or alone" >&2; exit 2;; esac
 LAPSE=${H2_LEASE_LAPSE:-renewal}	# lapse's: the hold after renewals (renewal) or before the grant (grant)
 # H2_LEASE_PRUNE, prune's and pruneraise's: set (the default) writes H's
 # sync_prune 1 and sync_walks 0; default leaves both as loaded, 0 and 1,
@@ -680,7 +698,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; copy|demote|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, demote, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
+case $LEASE in 0) ;; copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, demote, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1744,6 +1762,79 @@ demoted)
 	echo "$t-ack $(grep 'syncsnap: acknowledged clindex' /tmp/h2dm | tail -1 | sed 's/.* error //')"
 	echo "$t-closed $(grep -c 'syncsnap: verified clindex' /tmp/h2dm)"
 	rm -f /tmp/h2dm
+	;;
+failat)
+	# failat <tag> <phase>: fail_lease_at set and CL remounted read-write by
+	# a process of its own, whose election holds at the phase for the host's
+	# power cut; the phase's line awaited 150 s, a promise's wait coming
+	# first in grant
+	[ -w $P/fail_lease_at ] || { echo "wire: COULD-NOT-RUN: the module has no fail_lease_at; it predates row 9"; exit 2; }
+	f0=$(klog "lease fail_lease_at $3: term"); n0=$(klog "$EL")
+	echo "$2-debug $(cat $P/debug)"
+	echo "$3" > $P/fail_lease_at; echo "$2-set $(cat $P/fail_lease_at)"
+	setsid -f sh -c "mount -o remount,rw $C" < /dev/null > /dev/null 2>&1
+	n=0; until [ "$(klog "lease fail_lease_at $3: term")" -gt "$f0" ] || [ $n -ge 1500 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$2-lines $(( $(klog "lease fail_lease_at $3: term") - f0 ))"
+	echo "$2-term $(kl | grep "lease fail_lease_at $3: term" | tail -1 | sed 's/.*: term //')"
+	echo "$2-held $(klog 'lease fail_lease_at held ')"
+	echo "$2-elections $(( $(klog "$EL") - n0 ))"
+	;;
+served)
+	# served <tag>: the LEASETERM requests this member served, and those it
+	# refused (rate limited, so at least that many)
+	echo "$2-serves $(klog 'H2 SERVE leaseterm ')"
+	echo "$2-refusals $(klog 'HM2 leaseterm [0-9]* from .* answered')"
+	;;
+boot)
+	# boot <tag> <debug>: the guest a power cut stopped, booted again as
+	# setup.sh and lease.sh mount left a lease member: the stream, the
+	# module with no snapshot pass and the debug bits it had, ROOT
+	# read-write and CL read-only on what the cut left, the TLS dial's
+	# marker; the device's setup promise and the term it names
+	pkill -f 'dmesg -w' 2>/dev/null; sh /tmp/kmsg-stream.sh --stop
+	setsid -f sh -c 'exec sh /tmp/kmsg-stream.sh --start > /tmp/h2wire.klog 2>&1'
+	sh /tmp/kmsg-stream.sh --started /tmp/h2wire.klog
+	echo "h2wire cut gap end" > /dev/kmsg
+	echo "$2-serial $(cat /sys/block/vdb/serial 2>/dev/null)"
+	{ echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# the boot's own objects are not the module's
+	insmod /tmp/hammer2.ko sync_snapshot=0 || { echo "insmod failed"; exit 1; }
+	echo "$3" > $P/debug 2>/dev/null; echo "$2-debug $(cat $P/debug)"
+	mkdir -p $R $C /tmp/h2keys; touch /tmp/h2keys/peer.pub
+	s0=$(klog "$SU")
+	mount -t hammer2 /dev/vdb@ROOT $R; echo "$2-root-rc $?"
+	mount -t hammer2 -o ro /dev/vdb@CL $C; echo "$2-cl-rc $?"
+	echo "$2-setup $(( $(klog "$SU") - s0 ))"
+	echo "$2-setup-term $(kl | grep "$SU" | tail -1 | sed -n 's/.*setup, term \([0-9]*\), .*/\1/p')"
+	;;
+askrec)
+	# askrec <tag>: once the redial's registration is in (15 s past the
+	# count dial saved), the peer's record by a LEASEREC this member sends
+	# (lease_ask): the line's fields
+	g0=$(cat /tmp/h2reg0 2>/dev/null || echo 0)
+	n=0; until [ "$(klog "$RG")" -gt "$g0" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$2-reg $(( $(klog "$RG") - g0 ))"
+	a0=$(klog 'hammer2: lease ask CL rec ')
+	echo "CL rec" > $P/lease_ask 2>/dev/null; echo "$2-rc $?"
+	echo "$2-line $(kl | grep 'hammer2: lease ask CL rec ' | tail -n +$((a0 + 1)) | head -1 | sed 's/.*hammer2: lease ask CL rec 0 //')"
+	;;
+bgrw)
+	# bgrw <tag>: CL remounted read-write by a process of its own, its
+	# status kept; the election's hold line (lease_elect_hold_ms, set
+	# before) awaited 15 s
+	rm -f /tmp/h2bgrw-rc /tmp/h2bgrw-err; klog "$EL" > /tmp/h2bgrw-n0; h0=$(klog "$H")
+	setsid -f sh -c "mount -o remount,rw $C 2> /tmp/h2bgrw-err; echo \$? > /tmp/h2bgrw-rc" < /dev/null > /dev/null 2>&1
+	n=0; until [ "$(klog "$H")" -gt "$h0" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$2-held $(( $(klog "$H") - h0 ))"
+	;;
+bgwait)
+	# bgwait <tag>: bgrw's mount awaited 60 s: its status, the election's
+	# line and CL's mode
+	n=0; until [ -s /tmp/h2bgrw-rc ] || [ $n -ge 600 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$2-rc $(cat /tmp/h2bgrw-rc 2>/dev/null || echo waiting)"
+	echo "$2-err $(head -1 /tmp/h2bgrw-err 2>/dev/null)"
+	eline "$2" "$(cat /tmp/h2bgrw-n0 2>/dev/null || echo 0)"
+	echo "$2-mode $(awk -v c=$C '$2 == c { split($4, o, ","); print o[1]; f = 1 } END { if (!f) print "none" }' /proc/mounts)"
+	rm -f /tmp/h2bgrw-rc /tmp/h2bgrw-err /tmp/h2bgrw-n0
 	;;
 ro)
 	# ro <tag>: CL remounted read-only, which ends a holder's term and its
@@ -3055,7 +3146,7 @@ if [ "$TLS" = 1 ]; then
 	phase B tls.sh check
 	echo "$PSK" | { phase A tls.sh key server "$TLSID"; } || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
 	echo "$PSKB" | { phase B tls.sh key client "$TLSID"; } || { guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
-	PSK= PSKB=
+	{ [ "$LEASE" = elcut ] && [ "$ELCUT" != alone ]; } || { PSK= PSKB=; }
 fi
 [ "$RAW" = 0 ] || { phase A tls.sh cap "$PORT"; phase B tls.sh cap "$PORT"; }
 phase A dial.sh "$clid" "$HOST_ADDR" "$PORT" rw $([ "$LEASE" = 0 ] && echo slavepeer)
@@ -3107,6 +3198,42 @@ power_on() {
 	$VIRSH domblklist "$cg" --inactive 2>/dev/null | grep -qw vdb || $VIRSH attach-disk "$cg" "$ci" vdb --targetbus virtio --config >/dev/null 2>&1 &&
 	    $VIRSH start "$cg" >/dev/null 2>&1 || { echo "wire: COULD-NOT-RUN: $cg did not start again on $ci" >&2; guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
 	wait_ssh "$cg" "$cs"; to_guest "$cg" "$cs"; to_scripts "$cs"
+}
+# H2_LEASE=elcut's cut of L: its log kept up to the cut, its guest
+# destroyed with no sync, its image's rows and fsck read while it is down;
+# then the guest booted again on what the cut left with its key provisioned
+# again as the setup did, since a booted guest has lost its keyring and
+# would otherwise redial in plaintext
+ecg=; ecs=; ecl=
+elcut_cut() {
+	case $LL in A) ecg=$GA ecs=$SA ecl=a;; *) ecg=$GB ecs=$SB ecl=b;; esac
+	pcv=$($RUN "$ecs" 'sh /tmp/kmsg-stream.sh --end /tmp/h2wire.klog' 2>/dev/null)
+	case "$pcv" in "stream "*) ;; *) pcv="stream COULD-NOT-READ: no verdict from $ecs" ;; esac
+	scp -q "$ecs:/tmp/h2wire.klog" "$FIXDIR/wire-run-$stamp-$ecl-precut.klog" 2>/dev/null ||
+		pcv="stream COULD-NOT-READ: the precut klog was not copied from $ecs"
+	echo "H ec-precut-$pcv" >> "$W/out"
+	$VIRSH destroy "$ecg" >/dev/null 2>&1 || { echo "wire: COULD-NOT-RUN: $ecg did not stop" >&2; guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
+	ecv=$FIXDIR/wire-run-$stamp-vol-cut.txt
+	python3 -I "$(dirname "$0")/h2-voldata.py" "$FIXDIR/wire-$ecl.img" > "$ecv" 2>&1; echo "H ec-vol-rc $?" >> "$W/out"
+	"$FSCK" "$FIXDIR/wire-$ecl.img" > "$FIXDIR/wire-run-$stamp-fsck-cut.txt" 2>&1; echo "H ec-fsck-rc $?" >> "$W/out"
+	ecr=$(rawid "$(val A lease-clid)")
+	{ echo "H ec-rows $(grep "^row .* clid $ecr " "$ecv" | sed 's/.* term \([0-9]*\) data_term \([0-9]*\) held \([0-9]*\) cut \(0x[0-9a-f]*\) .*/term \1 data_term \2 held \3 cut \4/' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
+	  echo "H ec-precut-warnings $(grep -v 'MAX_LOCKDEP_ENTRIES too low' "$FIXDIR/wire-run-$stamp-$ecl-precut.klog" 2>/dev/null | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive|enqueued on deprecated workqueue')"; } >> "$W/out"
+}
+elcut_boot() {
+	if $VIRSH domblklist "$ecg" --inactive 2>/dev/null | grep -qw vdb; then
+		$VIRSH start "$ecg" >/dev/null 2>&1 || { echo "wire: COULD-NOT-RUN: $ecg did not start again on its cut image" >&2; guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2; }
+	else
+		attach "$ecg" "$FIXDIR/wire-$ecl.img"
+	fi
+	wait_ssh "$ecg" "$ecs"; to_guest "$ecg" "$ecs"; to_scripts "$ecs"
+	# tlshd is a service of the boot, up some seconds after ssh
+	n=0; until $SSH "$ecs" 'pgrep -x tlshd' >/dev/null 2>&1 || [ $n -ge 60 ]; do sleep 1; n=$((n + 1)); done
+	phase $LL lease.sh boot lb "$(val $LL fa-debug)" && phase $LL tls.sh check &&
+	if [ "$LL" = A ]; then echo "$PSK" | { phase A tls.sh key server "$TLSID"; }
+	else echo "$PSKB" | { phase B tls.sh key client "$TLSID"; }; fi
+	rc=$?; PSK= PSKB=
+	return $rc
 }
 # A protocol cell's fault: the relay's line for it, a mark in B's log at
 # once, then 10 s, or 60 s for late's next scanall call, for B's own end
@@ -3287,6 +3414,22 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh demoted dm "$(num "$(val $LL dv-ver0)" 0)" &&
 		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh mark dq && phase $LL lease.sh waitver dw "$(( $(num "$(val $LL dq-ver0)" 0) + 1 ))" &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; };;
+	elcut)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && phase $LL lease.sh ro lo &&
+		    if [ "$ELCUT" = alone ]; then
+			phase $LL lease.sh param eh lease_elect_hold_ms 8000 && phase $LL lease.sh bgrw ra &&
+			    kill -USR1 "$RELAY_PID" && phase $LL lease.sh bgwait ra &&
+			    phase $LL lease.sh param eh0 lease_elect_hold_ms 0
+		    else
+			phase $LH lease.sh served sm && phase $LL lease.sh failat fa "$ELCUT" && elcut_cut &&
+			    phase $LH lease.sh served sv && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+			    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh rw hn &&
+			    elcut_boot &&
+			    if [ "$LL" = A ]; then phase A lease.sh dial dl && phase B lease.sh dial dh
+			    else phase A lease.sh dial dh && phase B lease.sh dial dl; fi &&
+			    phase $LL tls.sh wait && phase $LL tls.sh stat &&
+			    phase $LL lease.sh askrec ar && phase $LL lease.sh rw lr
+		    fi;;
 	prune)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs &&
 		    phase $LL lease.sh write lw && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh pruneon pn $PRUNEARM && phase $LL lease.sh bulk lb 100 &&
@@ -3763,6 +3906,32 @@ if [ "$LEASE" != 0 ]; then
 			[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nfh" 0)" -ge 3 ] && [ "$(num "$ndh" 0)" -gt 0 ] && [ "$nlb" = 0 ] && [ "$nlw2" = 0 ] && cmp -s "$fpl" "$fph"; check "demote: L's CL is H's entry for entry and block for block on the media, lw3 H's, and both images clean" $? "H $nfh file entries and $ndh data blocks; L lb entries $nlb, lw2 entries $nlw2; $fpdiff lines differ; fsck A rc $fa B rc $fb"
 			n=$(lrows "$LL" | grep -c .); k=$(lrows "$LL" | grep -c " term 2 data_term 2 held 0 cut ")
 			[ "$n" -ge 1 ] && [ "$k" = "$n" ] && rec_h=$(lrows "$LH" | grep -c " term 2 data_term 2 held 1 cut 0x$hcut ") && [ "$rec_h" -ge 1 ]; check "demote: L's media carry data_term 2, not held; H's term 2 held at its cut" $? "L $(rr "$LL") H $(rr "$LH")"
+		fi;;
+	elcut)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" lo-mode)" = ro ]; check "elcut: L elected at term 1 writes lw, H's pass verifies it, and L's CL goes read-only" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified); remount rc $(val "$LL" lo-rc), mode $(val "$LL" lo-mode)"
+		if [ "$ELCUT" = alone ]; then
+			[ "$(val "$LL" eh-lease_elect_hold_ms)" = 8000 ] && [ "$(num "$(val "$LL" ra-held)" 0)" = 1 ]; check "elcut: L's read-write remount holds after its gather, and the relay hangs the pair up in the hold" $? "${LL:-?} hold set $(val "$LL" eh-lease_elect_hold_ms), hold lines $(val "$LL" ra-held)"
+			[ "$(val "$LL" ra-mode)" = ro ] && el "$LL" ra '[1-9]*' "no majority granted the term, error 107, term 2, members 2, records 2, votes 1, peer CL, record term 2 data_term 1 held 1"; check "elcut: its own grant the only one, L's term 2 is refused ENOTCONN and its CL stays read-only" $? "$(lr "$LL" ra); mode $(val "$LL" ra-mode); '$(val "$LL" ra-err)'"
+			n=$(lrows "$LH" | grep -c .)
+			rec "$LL" 2 1 1 && [ "$n" -ge 1 ] && [ "$(lrows "$LH" | grep -c ' term 1 data_term 1 held 0 ')" = "$n" ]; check "elcut: L's media keep term 2 persisted alone, data term 1 held, and H's stay at term 1" $? "L $(rr "$LL") H $(rr "$LH")"
+		else
+			ecv=$FIXDIR/wire-run-$stamp-vol-cut.txt
+			ecrec() { n=$(grep -c "^row .* clid $ecr " "$ecv" 2>/dev/null); k=$(grep -c "^row .* clid $ecr .* term $1 data_term $2 held $3 cut 0x0000000000000000 " "$ecv" 2>/dev/null); [ "$(num "$n" 0)" -ge 1 ] && [ "$k" = "$n" ]; }
+			w=$(num "$(val "$LL" fa-term)" 0)
+			[ "$(val "$LL" fa-set)" = "$ELCUT" ] && [ "$(num "$(val "$LL" fa-lines)" 0)" = 1 ] && [ "$(num "$(val "$LL" fa-held)" 0)" = 1 ] && { [ "$w" = 2 ] || { [ "$ELCUT" = grant ] && [ "$w" = 3 ]; }; } && [ "$(val H ec-precut-stream)" = whole ] && [ "$(num "$(val H ec-precut-warnings)" 1)" = 0 ]; check "elcut: L's read-write remount stops at $ELCUT asking term 2$([ "$ELCUT" = grant ] && echo ', or 3 after a promise'), and its log to the cut is whole with no kernel report" $? "${LL:-?} fail_lease_at '$(val "$LL" fa-set)', lines $(val "$LL" fa-lines), holds $(val "$LL" fa-held), term $(val "$LL" fa-term), election lines before it $(val "$LL" fa-elections); stream $(val H ec-precut-stream), reports $(val H ec-precut-warnings)"
+			case $ELCUT in prepare) lt=1;; *) lt=$w;; esac
+			[ "$(val H ec-vol-rc)" = 0 ] && [ "$(num "$(val H ec-fsck-rc)" 1)" = 0 ] && ecrec "$lt" 1 1; check "elcut: L's image, read with its guest destroyed, is clean and carries term $lt, data term 1 held" $? "rows $(val H ec-rows) reader rc $(val H ec-vol-rc), fsck rc $(val H ec-fsck-rc)"
+			sd=$(( $(num "$(val "$LH" sv-serves)" 0) - $(num "$(val "$LH" sm-serves)" 0) ))
+			if [ "$ELCUT" = grant ]; then [ "$sd" -ge 1 ]; else [ "$sd" = 0 ]; fi; check "elcut: H served $([ "$ELCUT" = grant ] && echo "L's request for term $w" || echo 'no LEASETERM') before the cut" $? "${LH:-?} LEASETERM served $sd, refused $(( $(num "$(val "$LH" sv-refusals)" 0) - $(num "$(val "$LH" sm-refusals)" 0) ))"
+			ht=1; [ "$ELCUT" != grant ] || ht=$w
+			[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LH" hn-mode)" = ro ] && el "$LH" hn '[1-9]*' "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer *, record term $ht data_term 1 held 0"; check "elcut: with L down and its link hung up, H's read-write remount is refused ENOTCONN for want of a majority's records" $? "${LH:-?} detached $(val "$LH" lease-detached); $(lr "$LH" hn); mode $(val "$LH" hn-mode)"
+			[ "$(val "$LL" lb-serial)" = "h2wire$ecl" ] && [ "$(val "$LL" lb-root-rc)" = 0 ] && [ "$(val "$LL" lb-cl-rc)" = 0 ] && [ "$(num "$(val "$LL" lb-setup)" 0)" = 1 ] && [ "$(val "$LL" lb-setup-term)" = "$lt" ]; check "elcut: L boots again on its cut image and mounts ROOT and CL, its device's setup naming term $lt" $? "${LL:-?} serial $(val "$LL" lb-serial), ROOT rc $(val "$LL" lb-root-rc), CL rc $(val "$LL" lb-cl-rc), setup lines $(val "$LL" lb-setup) at term $(val "$LL" lb-setup-term)"
+			[ "$(num "$(val "$LL" tls-handed)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" tls-refused)" 1)" = 0 ] && [ "$(num "$(val "$LL" tls-hs-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" tls-hs-failed)" 1)" = 0 ] && [ "$(num "$(val "$LL" ar-reg)" 0)" = 1 ]; check "elcut: L's key provisioned again, its redial is handed over TLS and registers H's CL" $? "${LL:-?} handed $(val "$LL" tls-handed), refused $(val "$LL" tls-refused), handshakes ok $(val "$LL" tls-hs-ok) failed $(val "$LL" tls-hs-failed), registrations $(val "$LL" ar-reg)"
+			[ "$(val "$LL" ar-rc)" = 0 ] && case "$(val "$LL" ar-line)" in "error 0 answer "*" term $ht data_term 1 held 0 cut "*) true;; *) false;; esac; check "elcut: H's record, read by L's LEASEREC, is at term $ht, data term 1, not held" $? "${LL:-?} rc $(val "$LL" ar-rc): $(val "$LL" ar-line)"
+			case $ELCUT in prepare) rt=2;; persist) rt=3;; *) rt=$((w + 1));; esac
+			[ "$(val "$LL" lr-rc)" = 0 ] && [ "$(val "$LL" lr-mode)" = rw ] && [ "$(val "$LL" lr-last)" = "elected, error 0, term $rt, members 2, records 2, votes 2, peer CL, record term $rt data_term $rt held 1" ]; check "elcut: L's read-write remount elects it at term $rt, past every term a member persisted" $? "$(lrw "$LL" lr); mode $(val "$LL" lr-mode)"
+			n=$(lrows "$LH" | grep -c .)
+			rec "$LL" "$rt" "$rt" 1 && [ "$n" -ge 1 ] && [ "$(lrows "$LH" | grep -c -E " term $rt data_term (1|$rt) held 0 ")" = "$n" ]; check "elcut: the media carry L at term $rt held and H at term $rt not held" $? "L $(rr "$LL") H $(rr "$LH")"
 		fi;;
 	idle)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ]; check "idle: L elected by its remount at term 1 writes a file as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc)"
@@ -4550,6 +4719,7 @@ for sd in A B; do
 	bw=0; tw=0; [ "$sd" = B ] && [ "$PASS" = 1 ] && [ "$SNAPROUTE" != control ] && { bw=1; tw=$(num "$(val B snap-targets-taken)" 1); }
 	[ "$bs" = 0 ] && [ $((be + bs)) -ge "$bw" ] && [ "$(num "$(val $sd snap-target-prints)" 0)" -ge "$tw" ]; check "$sd: every snapshot copies its element's root as last flushed" $? "equal $(val $sd snap-blockset-equal), stale $(val $sd snap-blockset-stale), targets taken $(val $sd snap-targets-taken), $(val $sd snap-target-prints) of them with their own print$( [ "$bw" = 0 ] && echo ', none required: only the slave under the pass is held to a print')"
 	case "$CUT$sd" in masterA|slaveB) cw=2;; *) cw=1;; esac	# a power-cut guest loads twice, once per boot
+	{ [ "$LEASE" = elcut ] && [ "$ELCUT" != alone ] && [ "$sd" = "$LL" ]; } && cw=2	# so does elcut's cut L
 	c=$(grep "^$sd " "$W/out" | grep -o kmemleak-cleared | wc -l); k=$(val $sd kmemleak); m=$(nval $sd kmemleak)	# counted by occurrence, so a second marker glued to a line or beside the first on one line is a second clear
 	u=$(val $sd kmemleak-unloaded); n=$(nval $sd kmemleak-unloaded); r=$(nval $sd kmemleak-unloaded-range)
 	[ "$c" = "$cw" ] && [ "$k" = 0 ] && [ "$m" = 1 ] && [ "$n" = 1 ] && [ "$r" = 1 ] && [ "${u:-1}" = 0 ]; check "$sd: kmemleak finds nothing of hammer2's" $? "cleared $c time(s), $k printed $m time(s), after the unload ${u:-unread}, printed $n time(s) after $r range line(s)"

@@ -1136,9 +1136,10 @@ rm -rf "$orph_tmp"
 # first's, on its own line, glued to a line printed without its newline
 # or beside the first on one line, fails the run with or without an
 # unload and a reload around it; the guarded load lines
-# counted, one, and two in cluster-sync.sh (GUEST and GUESTB), whose
-# crash run boots the guest twice, and in cluster-wire.sh (its guest
-# setup and restart.sh), whose power cuts boot one guest twice, so a second clear and load whose
+# counted, one, two in cluster-sync.sh (GUEST and GUESTB), whose crash
+# run boots the guest twice, and three in cluster-wire.sh (its guest
+# setup, restart.sh and lease.sh's boot), whose power cuts boot one
+# guest twice, by restart.sh or by H2_LEASE=elcut's boot, so a second clear and load whose
 # marker never reaches the `.out` (inside a group, a function, an `exec`
 # or a pipe that redirects or filters their output) is read by the load
 # line it adds; the reading before the unload once, its
@@ -1281,7 +1282,7 @@ leak_fecho='echo "kmemleak $(grep -c hammer2 /sys/kernel/debug/kmemleak)"'
 	fail=$((fail + 1)); }
 leak_rule() {	# leak_rule <harness>: prints why it fails the rule, nothing when it passes
 	lf=$1
-	case $lf in */cluster-sync.sh|*/cluster-wire.sh) nwant=2 ;; *) nwant=1 ;; esac
+	case $lf in */cluster-wire.sh) nwant=3 ;; */cluster-sync.sh) nwant=2 ;; *) nwant=1 ;; esac
 	why=$(awk -v fclear="$leak_fclear" -v nwant="$nwant" '
 		NR == FNR { forms[$0] = 1; next }
 		/^[ \t]*#/ && /\/kmemleak([^-_.a-zA-Z0-9]|$)/ {
