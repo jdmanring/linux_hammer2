@@ -56,7 +56,9 @@ waking the replica's pass (1.0.150), with `syncfs` waiting the same
 way (1.0.153), the holder's reserve reading the replica's room
 (1.0.154), a replica renewing the holder's lease on a ping of its
 own (1.0.155), the holder refusing renewals past its bound (1.0.156), a voter
-waiting W before it grants a later term (1.0.157), and the
+waiting W before it grants a later term (1.0.157), a replica's pruned
+verification credited (1.0.161), a replica pruning by default
+(1.0.163) and a holder past its bound refusing its calls (1.0.164), and the
 link between hosts can run over kTLS with a pre-shared key, read on one guest
 (1.0.75) and between two (1.0.78), each key held to the cluster ids it
 is bound to, and the synchronization pass read over that link since 1.0.80.
@@ -245,7 +247,7 @@ kernel and under four writers at once. 0.9.20 closed the closure
 verification: the fixed
 build copied 1978 store paths and 205871 files with four writers, kept
 lockdep enabled from the first mount through garbage collection and
-unload, and passed Linux and DragonFly checks. The driver is at 1.0.162
+unload, and passed Linux and DragonFly checks. The driver is at 1.0.163
 in `CHANGELOG.md`. The shipped module mounts
 DragonFly-written media read-write: every write operation is carried
 and read back by DragonFly, the crash matrix recovered every cell on
