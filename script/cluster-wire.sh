@@ -3479,7 +3479,11 @@ if [ "$LEASE" != 0 ]; then
 		esac
 		rec "$LL" 1 1 1; check "full: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	prune)
-		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-pruned)" 1)" = 0 ] && [ "$(num "$(val "$LH" cp-commit-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-ack-ok)" 0)" -ge 1 ]
+		# the window opens at the snapshot's switch, so its first
+		# verification is the thread's first and unpruned; a pass after it
+		# may prune, which the KASAN build's slower write lets into the
+		# window (lease22's final batch, wire-run-20261218-015133)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-pruned)" 9)" -lt "$(num "$(val "$LH" cp-verified)" 0)" ] && [ "$(num "$(val "$LH" cp-commit-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-ack-ok)" 0)" -ge 1 ]
 		check "prune: L elected writes a file, and H's unpruned pass verifies, commits and is credited" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc) in $(val "$LL" lw-ms) ms; ${LH:-?} verified $(val "$LH" cp-verified), pruned $(val "$LH" cp-pruned), commits $(val "$LH" cp-commit-ok), credited $(val "$LH" cp-ack-ok)"
 		pnw="1 48 0"; [ "$PRUNEARM" = set ] || pnw="0 48 1"
 		if [ "$(val "$LH" pn-prune)" != "$pnw" ] || { [ "$PRUNEARM" = set ] && [ "$(num "$(val "$LH" pp-pruned)" 0)" = 0 ]; }; then
