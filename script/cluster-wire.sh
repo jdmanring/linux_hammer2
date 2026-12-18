@@ -1575,10 +1575,46 @@ lapsew)
 	n=0; until [ "$(klog 'lease: term [0-9]* lapsed')" -ge 1 ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$2-lapsed $(klog 'lease: term [0-9]* lapsed')"
 	;;
+hold)
+	# hold <tag>: before the bound, a process holding CL's directory open
+	# and a file of it mapped, never touched, that waits for down's go and
+	# then reads the directory by getdents64 and the mapping in a child,
+	# and asks for the remount read-only by mount(2): the readdir and the
+	# fault refusals, which an open made after the bound never reaches
+	rm -f /tmp/h2hold.ready /tmp/h2hold.go /tmp/h2hold.out
+	python3 - $C > /tmp/h2hold.out 2>&1 <<'PY' &
+import ctypes, errno, mmap, os, sys, time
+c = sys.argv[1]
+d = os.open(c, os.O_RDONLY | os.O_DIRECTORY)
+p = os.path.join(c, "lease-hold")
+with open(p, "wb") as f:
+    f.write(b"h" * 65536)
+m = mmap.mmap(os.open(p, os.O_RDONLY), 65536, mmap.MAP_SHARED, mmap.PROT_READ)
+open("/tmp/h2hold.ready", "w").close()
+n = 0
+while not os.path.exists("/tmp/h2hold.go") and n < 1500:
+    time.sleep(0.1); n += 1
+libc = ctypes.CDLL(None, use_errno=True)
+buf = ctypes.create_string_buffer(4096)
+r = libc.syscall(217, d, buf, 4096)
+print("getdents", "ok" if r >= 0 else errno.errorcode.get(ctypes.get_errno(), "?"))
+k = os.fork()
+if k == 0:
+    m[0]; os._exit(0)
+st = os.waitpid(k, 0)[1]
+print("mapsig", os.WTERMSIG(st) if os.WIFSIGNALED(st) else 0)
+r = libc.mount(None, c.encode(), None, ctypes.c_ulong(32 | 1), None)
+print("remount", "ok" if r == 0 else errno.errorcode.get(ctypes.get_errno(), "?"))
+PY
+	echo $! > /tmp/h2hold.pid
+	n=0; until [ -f /tmp/h2hold.ready ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$2-ready $([ -f /tmp/h2hold.ready ] && echo 1 || echo 0)"
+	;;
 down)
 	# down <tag>: a holder past its bound (row 8): its down line, then a
-	# create, a readdir and a syncfs of CL with their errors, a stat, and
-	# a remount to read-only with CL's mode after it
+	# create, an open of CL's directory and a syncfs of CL with their
+	# errors, a stat, then hold's process: its getdents64, its mapping's
+	# read and its remount read-only by errno, with CL's mode after them
 	echo "$2-down $(klog 'lease term [0-9]* down: its bound passed')"
 	: > $C/lease-$2-new 2> /tmp/h2dn-err; echo "$2-create-rc $?"
 	echo "$2-create-err $(head -1 /tmp/h2dn-err | sed 's/.*: //')"
@@ -1587,9 +1623,15 @@ down)
 	sync -f $C 2> /tmp/h2dn-err; echo "$2-sf-rc $?"
 	echo "$2-sf-err $(head -1 /tmp/h2dn-err | sed 's/.*: //')"
 	stat $C > /dev/null 2>&1; echo "$2-stat-rc $?"
-	mount -o remount,ro $C 2> /dev/null; echo "$2-ro-rc $?"
+	: > /tmp/h2hold.go
+	h=$(cat /tmp/h2hold.pid 2>/dev/null)
+	n=0; while [ -n "$h" ] && kill -0 "$h" 2>/dev/null && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+	[ -z "$h" ] || kill "$h" 2>/dev/null
+	echo "$2-getdents $(sed -n 's/^getdents //p' /tmp/h2hold.out)"
+	echo "$2-mapsig $(sed -n 's/^mapsig //p' /tmp/h2hold.out)"
+	echo "$2-remount $(sed -n 's/^remount //p' /tmp/h2hold.out)"
 	echo "$2-mode $(awk -v c=$C '$2 == c { split($4, o, ","); print o[1] }' /proc/mounts)"
-	rm -f /tmp/h2dn-err
+	rm -f /tmp/h2dn-err /tmp/h2hold.ready /tmp/h2hold.go /tmp/h2hold.pid
 	;;
 rw|rwmount)
 	# rw <tag> reg: first the registration the dial step's redial makes,
@@ -2993,10 +3035,10 @@ if [ "$LEASE" != 0 ]; then
 		    else phase $LL lease.sh rw lw; fi &&
 		    phase $LH lease.sh wtimes wt;;
 	lapse)	if [ "$LAPSE" = grant ]; then
-			phase $LH lease.sh rhold 30000 rh && phase $LL lease.sh rw lm &&
+			phase $LH lease.sh rhold 30000 rh && phase $LL lease.sh rw lm && phase $LL lease.sh hold lh &&
 			    phase $LL lease.sh renew r1 && sleep 40
 		else
-			phase $LL lease.sh rw lm && sleep 30 && phase $LL lease.sh renew r1 &&
+			phase $LL lease.sh rw lm && phase $LL lease.sh hold lh && sleep 30 && phase $LL lease.sh renew r1 &&
 			    phase $LH lease.sh rhold 13000 rh && sleep 22
 		fi &&
 		    phase $LL lease.sh renew r2 && phase $LL lease.sh lapsew lw && phase $LL lease.sh down ld &&
@@ -3324,10 +3366,11 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(num "$(val "$LL" lease-aged-after)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-refused-serve)" 0)" -ge 1 ]; check "lapse: after the bound L anchors nothing and refuses H's renewals" $? "${LL:-?} anchored after the lapse $(val "$LL" lease-aged-after), refused $(val "$LL" lease-refused-serve)"
 		[ "$(num "$(val "$LH" lease-refused-by)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" lease-renewed-after)" 1)" = 0 ]; check "lapse: H records the refusal and no renewal after it" $? "${LH:-?} refused $(val "$LH" lease-refused-by), renewed after the first refusal $(val "$LH" lease-renewed-after)"
 		# row 8: past its bound L is down, every read and write refused
-		[ "$(val "$LL" ld-down)" = 1 ] && [ "$(val "$LL" ld-create-err)" = "Input/output error" ] &&
+		[ "$(val "$LL" lh-ready)" = 1 ] && [ "$(val "$LL" ld-down)" = 1 ] && [ "$(val "$LL" ld-create-err)" = "Input/output error" ] &&
 		    [ "$(val "$LL" ld-ls-err)" = "Input/output error" ] && [ "$(val "$LL" ld-sf-err)" = "Input/output error" ] &&
-		    [ "$(val "$LL" ld-stat-rc)" = 0 ] && [ "$(val "$LL" ld-ro-rc)" != 0 ] && [ "$(val "$LL" ld-mode)" = rw ]
-		check "lapse: past its bound L prints its down line once, refuses a create, a readdir and a syncfs EIO and its remount to read-only, and still answers a stat (row 8)" $? "${LL:-?} down $(val "$LL" ld-down); create rc $(val "$LL" ld-create-rc) '$(val "$LL" ld-create-err)'; ls rc $(val "$LL" ld-ls-rc) '$(val "$LL" ld-ls-err)'; syncfs rc $(val "$LL" ld-sf-rc) '$(val "$LL" ld-sf-err)'; stat rc $(val "$LL" ld-stat-rc); remount rc $(val "$LL" ld-ro-rc), mode $(val "$LL" ld-mode)"
+		    [ "$(val "$LL" ld-stat-rc)" = 0 ] && [ "$(val "$LL" ld-getdents)" = EIO ] && [ "$(val "$LL" ld-mapsig)" = 7 ] &&
+		    [ "$(val "$LL" ld-remount)" = EROFS ] && [ "$(val "$LL" ld-mode)" = rw ]
+		check "lapse: past its bound L prints its down line once, refuses a create, an open, a syncfs, a getdents and a mapped read of a descriptor and a mapping made before it, and its remount to read-only, and still answers a stat (row 8)" $? "${LL:-?} hold ready $(val "$LL" lh-ready); down $(val "$LL" ld-down); create rc $(val "$LL" ld-create-rc) '$(val "$LL" ld-create-err)'; open rc $(val "$LL" ld-ls-rc) '$(val "$LL" ld-ls-err)'; syncfs rc $(val "$LL" ld-sf-rc) '$(val "$LL" ld-sf-err)'; stat rc $(val "$LL" ld-stat-rc); getdents $(val "$LL" ld-getdents); mapped read signal $(val "$LL" ld-mapsig); remount $(val "$LL" ld-remount), mode $(val "$LL" ld-mode)"
 		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "lapse: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	replica)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "replica: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); writes $(val "$LL" lw-rc) $(val "$LL" lw2-rc)"
