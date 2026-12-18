@@ -732,6 +732,10 @@ prototype and one `__inline` on `hammer2_pfs_refuses()` beside the
 `hammer2_lease_holder_set()` now returns positive by the module's errno
 convention. No category is new.
 
+1,913 to 1,915 with the readlink refusal on the same row: one
+`return (x);` and one continuation-line indent in `hammer2_get_link()`'s
+parameter list, the tree's style. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
