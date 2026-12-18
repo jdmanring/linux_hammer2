@@ -2864,18 +2864,25 @@ hammer2_lease_read_locked(hammer2_dev_t *hmp, const struct uuid *clid,
  * hammer2_volconf_update() here.  ENOENT when no row names the cluster,
  * a cluster on local devices alone.  With term set, ESTALE and nothing
  * written when the rows' term is no longer *term: a pruned pass credits
- * only in the term its prune was decided in (step 7b, section 7).
+ * only in the term its prune was decided in (step 7b, section 7).  ESTALE
+ * as well once this member holds the term: an election that found the
+ * target already deleted by this pass took the term while the pass was
+ * between the delete and here, and its held record is not a replica's
+ * level.  The election sets the holder before it writes the held record
+ * under this lock, so a level written after that record reads the holder.
  */
 int
-hammer2_lease_record_level(hammer2_dev_t *hmp, const struct uuid *clid,
+hammer2_lease_record_level(hammer2_pfs_t *pmp, hammer2_dev_t *hmp,
     uint64_t cut, const uint32_t *term)
 {
+	const struct uuid *clid = &pmp->pfs_clid;
 	hammer2_volconf_t rec, *v;
 	int i, n;
 
 	hammer2_voldata_lock(hmp);
 	n = hammer2_lease_read_locked(hmp, clid, &rec);
-	if (n && term != NULL && rec.lease_term != *term) {
+	if (n && ((term != NULL && rec.lease_term != *term) ||
+	    READ_ONCE(pmp->lease_holder))) {
 		hammer2_voldata_unlock(hmp);
 		return (ESTALE);
 	}

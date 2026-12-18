@@ -1893,7 +1893,7 @@ void hammer2_remote_dev_ref(hammer2_dev_t *);
 void hammer2_remote_dev_drop(hammer2_dev_t *);
 int hammer2_lease_read_locked(hammer2_dev_t *, const struct uuid *,
 	    hammer2_volconf_t *);
-int hammer2_lease_record_level(hammer2_dev_t *, const struct uuid *,
+int hammer2_lease_record_level(hammer2_pfs_t *, hammer2_dev_t *,
 	    uint64_t, const uint32_t *);
 int hammer2_lease_grant(hammer2_pfs_t *, uint32_t);
 void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
