@@ -166,7 +166,12 @@ has been read back by DragonFly and the other way round
   name a term, so a holder that unmounts or remounts read-only and
   mounts read-write again at once waits about 10 s in the mount before
   it is elected, and gets `EAGAIN` if a member still refuses after the
-  wait.
+  wait. Since 1.0.161 a replica's pruned verification, one that
+  compared only the subtrees changed since its last verified one, is
+  credited and acknowledged as an unpruned one is, and since 1.0.163 a
+  replica prunes whatever `sync_prune` reads; the first verified pass
+  of each term runs unpruned. On the debug build the holder's `fsync`
+  acknowledged by a pruned pass returned in 93 and 94 ms.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
