@@ -2179,9 +2179,19 @@ answer, where it is decided, and the reading that shows it:
    now, is detached at the grant, since the holder admits no element
    (section 4); the detach is the existing one under `hammer2_mntlk`.
    On the old holder: it is in the shutdown state, and the default of
-   section 7 is unmount and mount again read-only as a replica, which
-   registers the new holder's element through the ordinary
-   registration. A demotion in place is not attempted in P8.
+   section 7 is unmount and mount again read-only as a replica. The
+   new holder's element registers only once the link is dialed again:
+   the registration work runs when a span arrives or the link comes up
+   (`hammer2_remote_span()`, `hammer2_remote_connected()`) and takes
+   only spans not yet tried (`hammer2_remote_reconcile()`), so a mount
+   after its spans were tried, or a remount to read-only in place, gets
+   none.
+   Row 8's promote cell closes the old holder's device and dials both
+   sides (`cluster-wire.sh` `reopen`); a remount in place left the old
+   holder renewing nothing, and the new holder's term lapsed at its
+   bound (lease23's trial 3). A demotion in place is not attempted in
+   P8; whether a mount retries registration is row 8's increment 3's
+   decision.
 7. **How modifying commands serialize against the inode dependency.**
    The server takes no inode dependency, because one taken across hosts
    forms a cycle (`CLUSTER_PROTOCOL_DESIGN.md:979-991`). The lease's
