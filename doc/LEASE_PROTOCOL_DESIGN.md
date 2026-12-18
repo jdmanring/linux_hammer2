@@ -1668,6 +1668,25 @@ open; the default is the second, the one ext4 and XFS take after a
 shutdown, with the cost stated: descriptors held by processes on H are
 dead until they reopen.
 
+As built by row 8's first increment (1.0.164), for the bound alone:
+`hammer2_lease_down()` compares `jiffies` with the term's bound under
+the clock's lock and latches `pmp->lease_down` once, recording `EIO`
+in the PFS's `fsync_err` and printing one line; the unmount clears
+it. A renewal refused by a majority and a `VERIFIED` naming a later
+term set it once a third member can win a term without this one
+(`DEFER(stage 4's third member)`), and a device in error sets it only
+at the bound (`DEFER(section 14's local media failure cell)`). The
+modifying entries refuse through `hammer2_pfs_refuses()`, the device
+mark or the state, and `open`, `mmap`, the two reads, `readdir`,
+`llseek` and `fiemap` refuse whatever the mode, as XFS refuses `open`
+and `readdir` and ext4 every `mmap`; `stat` still answers. A waiting
+`fsync` wakes at the latch, `->sync_fs` answers `EIO` after its body,
+and every remount is refused `EROFS`, as ext4 refuses one while shut
+down (`fs/ext4/super.c:6736-6740`). Item 2 departs: `writepages`
+answers `EIO` and leaves its folios dirty, as ext4's does
+(`fs/ext4/inode.c:2799`), and the unmount's eviction drops them, which
+is item 2 at the unmount rather than at the latch.
+
 ### The keep arms, at `ee0bdff9`
 
 Three, all on the snapshot pass alone, all there because stage 2's
@@ -1864,10 +1883,10 @@ renewal after it in the term is refused the same way; the replica logs
 the refusal and anchors nothing. A delayed work item prints the lapse
 once. At a 10 s delay the timer wheel can run it up to 512 jiffies late,
 so the line is an announcement, and the serve compares `jiffies` with
-the bound itself. Not built here: the shutdown state that stops the
-holder's reads and writes at the bound (section 7, row 8), the refusal
-at once of a holder whose device is in error (section 14, marked
-`DEFER(row 8's shutdown state)` at the serve), and `W` (part c). The
+the bound itself. The shutdown state at the bound came with row 8
+(1.0.164, section 7); not built is the refusal at once of a holder
+whose device is in error (section 14, marked `DEFER(section 14's local
+media failure cell)` at the serve); `W` is part c's. The
 cell is `cluster-wire.sh H2_LEASE=lapse`: the replica's next renewal
 held 13 s on a live link, or with `H2_LEASE_LAPSE=grant` held 30 s
 from before the remount that elects the holder, so the grant's anchor

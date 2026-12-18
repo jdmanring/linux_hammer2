@@ -158,9 +158,7 @@ has been read back by DragonFly and the other way round
   `remote_timeout_ms`, and the holder answers with its term and notes
   when each renewal arrived. Since 1.0.156 the holder refuses every
   renewal once `remote_timeout_ms` (10 s) has passed since the newest,
-  the term's grant counting as the first; it still reads and writes
-  past that bound until the shutdown state of the lease note's section
-  7 is built. Since 1.0.157 a member that renewed or granted a term
+  the term's grant counting as the first. Since 1.0.157 a member that renewed or granted a term
   grants no later term for a little over that bound (10.012 s by
   default), nor for that long after its device is opened on media that
   name a term, so a holder that unmounts or remounts read-only and
@@ -171,7 +169,10 @@ has been read back by DragonFly and the other way round
   credited and acknowledged as an unpruned one is, and since 1.0.163 a
   replica prunes whatever `sync_prune` reads; the first verified pass
   of each term runs unpruned. On the debug build the holder's `fsync`
-  acknowledged by a pruned pass returned in 93 and 94 ms.
+  acknowledged by a pruned pass returned in 93 and 94 ms. Since 1.0.164
+  a holder past its bound refuses every read and write of the PFS with
+  `EIO`, its `syncfs` too, and a remount to read-only with `EROFS`,
+  until the unmount; `stat` still answers.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
