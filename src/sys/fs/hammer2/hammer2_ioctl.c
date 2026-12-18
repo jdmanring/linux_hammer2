@@ -601,7 +601,7 @@ hammer2_ioctl_pfs_create(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (EIO);
 
 	/*
@@ -772,7 +772,7 @@ hammer2_ioctl_pfs_delete(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (EIO);
 
 	return (hammer2_pfs_delete_byname(hmp, pfs->name, 0));
@@ -993,7 +993,7 @@ hammer2_ioctl_pfs_snapshot(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (EIO);
 
 	/*
@@ -1627,7 +1627,7 @@ hammer2_ioctl_inode_set(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (EIO);
 
 	/*
@@ -1765,7 +1765,7 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (EIO);
 
 	/*
@@ -1846,7 +1846,7 @@ hammer2_ioctl_destroy(hammer2_inode_t *ip, void *data)
 		return (EROFS);
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (EIO);
 
 	switch (iocd->cmd) {
@@ -1934,7 +1934,7 @@ hammer2_ioctl_growfs(hammer2_inode_t *ip, void *data)
 
 	if (hammer2_is_rdonly(ip->pmp->mp))
 		return (EROFS);
-	if (hammer2_pfs_in_error(ip->pmp))	/* Linux */
+	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (EIO);
 
 	if (hmp->nvolumes > 1) {

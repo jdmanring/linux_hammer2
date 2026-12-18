@@ -3207,6 +3207,7 @@ struct hammer2_lease_clock {
 	int			lapsed;		/* the bound passed: never again */
 	unsigned long		others;		/* renewals from no member */
 	struct delayed_work	lapse;		/* announces the bound's passing */
+	hammer2_pfs_t		*pmp;		/* the holder's, while published */
 };
 
 static LIST_HEAD(hammer2_lease_clocks);	/* written under hammer2_mntlk */
@@ -3250,9 +3251,10 @@ hammer2_lease_lapsed_ms(struct hammer2_lease_clock *c, unsigned long now)
 }
 
 /*
- * Linux: the bound's announcement.  It takes c->lock alone and prints
- * through printk, so hammer2_lease_holder_set() may wait for it holding
- * hammer2_mntlk.
+ * Linux: the bound's announcement.  It takes c->lock alone, prints through
+ * printk and sets the PFS's shutdown state, which takes no other lock, so
+ * hammer2_lease_holder_set() may wait for it holding hammer2_mntlk; that
+ * wait is also what keeps c->pmp valid here.
  */
 static void
 hammer2_lease_lapse_work(struct work_struct *work)
@@ -3262,8 +3264,10 @@ hammer2_lease_lapse_work(struct work_struct *work)
 	unsigned long now = jiffies;
 	unsigned int ms;
 
+	int first;
+
 	spin_lock(&c->lock);
-	if (c->lapsed || c->until == 0) {
+	if (c->until == 0) {
 		spin_unlock(&c->lock);
 		return;
 	}
@@ -3272,11 +3276,15 @@ hammer2_lease_lapse_work(struct work_struct *work)
 		spin_unlock(&c->lock);
 		return;
 	}
+	first = !c->lapsed;
 	c->lapsed = 1;
 	ms = hammer2_lease_lapsed_ms(c, now);
 	spin_unlock(&c->lock);
-	kprintf("lease: term %u lapsed, L %u ms, newest majority renewal %u ms before\n",
-	    c->term, jiffies_to_msecs(c->lease), ms);
+	if (first)
+		kprintf("lease: term %u lapsed, L %u ms, newest majority renewal %u ms before\n",
+		    c->term, jiffies_to_msecs(c->lease), ms);
+	/* a serve may have set lapsed first; the frontend is told here */
+	hammer2_lease_down(c->pmp);
 }
 
 /*
@@ -3319,20 +3327,24 @@ hammer2_link_serial(hammer2_dev_t *hmp)
  * Linux: pmp->lease_holder's one writer, under hammer2_mntlk.  A term
  * publishes the holder's clock, 0 unpublishes it; serial is the key of the
  * link to the member the election counted, the one other member with two
- * masters.  Without memory there is no clock and no renewal is anchored,
- * which in (b) lapses the lease: the safe side.
+ * masters.  The clock is published before the term, so a term read with
+ * acquire has its clock (hammer2_lease_down()); without memory for it no
+ * term is taken and ENOMEM is returned, since a held term with no clock
+ * would never lapse.
  */
-void
+int
 hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 {
 	struct hammer2_lease_clock *c = pmp->lease_clock;
 
-	WRITE_ONCE(pmp->lease_holder, term);
-	if (c && c->term == term)
-		return;
+	if (c && c->term == term) {
+		smp_store_release(&pmp->lease_holder, term);
+		return (0);
+	}
+	WRITE_ONCE(pmp->lease_holder, 0);
 	if (c) {
 		list_del_rcu(&c->entry);
-		pmp->lease_clock = NULL;
+		WRITE_ONCE(pmp->lease_clock, NULL);
 		/*
 		 * Stops the work and refuses a late serve's queueing; RCU
 		 * readers are the grace period's.
@@ -3341,12 +3353,12 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 		kfree_rcu(c, rcu);
 	}
 	if (term == 0)
-		return;
+		return (0);
 	c = kzalloc_obj(*c);
 	if (c == NULL) {
-		hprintf("lease: term %u keeps no renewal clock: out of memory\n",
+		hprintf("lease: term %u not taken: no memory for its renewal clock\n",
 		    term);
-		return;
+		return (ENOMEM);
 	}
 	spin_lock_init(&c->lock);
 	INIT_DELAYED_WORK(&c->lapse, hammer2_lease_lapse_work);
@@ -3355,8 +3367,57 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 	c->lease = msecs_to_jiffies(READ_ONCE(hammer2_remote_timeout_ms));
 	c->serial[0] = serial;
 	c->nmembers = 1;
-	pmp->lease_clock = c;
+	c->pmp = pmp;
+	WRITE_ONCE(pmp->lease_clock, c);
 	list_add_rcu(&c->entry, &hammer2_lease_clocks);
+	smp_store_release(&pmp->lease_holder, term);
+	return (0);
+}
+
+/*
+ * Linux: the holder's shutdown state (doc/LEASE_PROTOCOL_DESIGN.md, section
+ * 7, and section 9's errnos).  A term whose bound has passed on this
+ * member's clock is lost: the frontend's entries refuse EIO, reads among
+ * them, and the PFS's error sequence records EIO once, so every descriptor's
+ * next fsync reads it and none reads 0.  The bound is compared with jiffies
+ * here, as every test of the lease reads it, not left to the work's later
+ * run, and under c->lock, so a renewal that moved it is never read half
+ * done.  Once read the state stays until the unmount clears it: the
+ * remount to read-only is refused (hammer2_reconfigure()), so the mount
+ * leaves by the unmount alone, and the syncer's and the sync thread's own
+ * writes go on, for the demotion pass to replace.
+ * DEFER(stage 4's third member): a renewal refused by a majority and a
+ * VERIFIED naming a later term set the same state; with two masters
+ * neither comes before the bound, since another member's term needs this
+ * one's grant, which hammer2_lease_holding() gives only past it.
+ */
+int
+hammer2_lease_down(hammer2_pfs_t *pmp)
+{
+	struct hammer2_lease_clock *c;
+	uint32_t term;
+	int down = 0;
+
+	if (READ_ONCE(pmp->lease_down))
+		return (1);
+	term = smp_load_acquire(&pmp->lease_holder);
+	if (term == 0)
+		return (0);
+	rcu_read_lock();
+	c = READ_ONCE(pmp->lease_clock);
+	if (c && c->term == term) {
+		spin_lock(&c->lock);
+		down = c->until && !time_before(jiffies, c->until);
+		spin_unlock(&c->lock);
+	}
+	rcu_read_unlock();
+	if (down && cmpxchg(&pmp->lease_down, 0, 1) == 0) {
+		errseq_set(&pmp->fsync_err, -EIO);
+		pr_warn("hammer2: lease term %u down: its bound passed, every read and write of the PFS refused until the unmount\n",
+		    term);
+		wake_up_all(&pmp->lease_ack_wq);
+	}
+	return (down);
 }
 
 /*
@@ -4072,7 +4133,8 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 	now = jiffies;		/* read once: a second read can pass deadline */
 	left = wait_event_killable_timeout(pmp->lease_ack_wq,
 	    READ_ONCE(pmp->lease_acked) >= ticket ||
-	    READ_ONCE(pmp->lease_holder) != term,
+	    READ_ONCE(pmp->lease_holder) != term ||
+	    READ_ONCE(pmp->lease_down),
 	    time_after(deadline, now) ? deadline - now : 1);
 	if (READ_ONCE(pmp->lease_acked) >= ticket) {
 		if (hammer2_debug & 0x0100)
@@ -4080,6 +4142,9 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 			    (unsigned long long)ticket);
 		return (0);
 	}
+	/* a replica holds no commit of it, and the term is lost */
+	if (hammer2_lease_down(pmp))
+		return (-EIO);
 	if (READ_ONCE(pmp->lease_holder) != term) {
 		errseq_set(&pmp->fsync_err, -EIO);
 		pr_info_ratelimited("hammer2: lease fsync ticket %llu: term %u ended before a replica held it\n",
@@ -4322,7 +4387,7 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		 * out undoes it on any refusal.  The member counted besides
 		 * this one is the peer on hmp's link, by the key it proved.
 		 */
-		hammer2_lease_holder_set(pmp, (uint32_t)want,
+		error = hammer2_lease_holder_set(pmp, (uint32_t)want,
 		    cdev ? hammer2_link_serial(hmp) : 0);
 	}
 	if (error == 0)

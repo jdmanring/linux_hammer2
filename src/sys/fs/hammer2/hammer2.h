@@ -1354,7 +1354,8 @@ struct hammer2_pfs {
 	unsigned int		lease_electing;	/* Linux: the running election's ticket, under hammer2_mntlk */
 	uint32_t		lease_holder;	/* Linux: the term this mount holds or is taking, 0 if none; under hammer2_mntlk */
 	uint32_t		lease_replica;	/* Linux: a lease member mounted read-only, its frontend reading the holder's element alone (R1); under hammer2_mntlk */
-	struct hammer2_lease_clock *lease_clock;	/* Linux: the holder's renewal anchors, published for the reader thread; under hammer2_mntlk */
+	struct hammer2_lease_clock *lease_clock;	/* Linux: the holder's renewal anchors, published for the reader thread and the frontend; under hammer2_mntlk */
+	int			lease_down;	/* Linux: the holder's shutdown state, set once its bound passed and cleared at the unmount */
 	int			lease_granted;	/* Linux: the key serial of the link this member last granted a term on */
 	uint64_t		lease_acked;	/* Linux: the fsync tickets a replica's VERIFIED covered; written under hammer2_mntlk */
 	hammer2_blockset_t	lease_acked_blockset;	/* Linux: that snapshot's root, under blockset_spin */
@@ -1880,7 +1881,8 @@ int hammer2_lease_grant(hammer2_pfs_t *, uint32_t);
 void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
 #define HAMMER2_LEASE_ELECT_MOUNT	0x0001	/* Linux: a read-write mount asks */
 int hammer2_lease_elect(const struct uuid *, int);
-void hammer2_lease_holder_set(hammer2_pfs_t *, uint32_t, int);
+int hammer2_lease_holder_set(hammer2_pfs_t *, uint32_t, int);
+int hammer2_lease_down(hammer2_pfs_t *);
 int hammer2_lease_renew_serve(hammer2_dev_t *, kdmsg_msg_t *);
 int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 void hammer2_lease_replica_update(void);
@@ -2035,6 +2037,19 @@ hammer2_pfs_in_error(const hammer2_pfs_t *pmp)
 	}
 	rcu_read_unlock();
 	return (r);
+}
+
+/*
+ * Linux: what the frontend's modifying entries refuse EIO, a device of the
+ * PFS in error or a lease holder past its bound (hammer2_lease_down()).  The
+ * sync thread and the syncer read hammer2_pfs_in_error() alone, since the
+ * shutdown state leaves their writes to the demotion (doc/
+ * LEASE_PROTOCOL_DESIGN.md, section 7).
+ */
+static __inline int
+hammer2_pfs_refuses(hammer2_pfs_t *pmp)
+{
+	return (hammer2_pfs_in_error(pmp) || hammer2_lease_down(pmp));
 }
 
 static __inline int
