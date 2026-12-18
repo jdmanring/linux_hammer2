@@ -1101,6 +1101,7 @@ struct hammer2_dev {
 	hammer2_lk_t		vollk;		/* lockmgr lock */
 	hammer2_lk_t		bulklk;		/* bulkfree operation lock */
 	u_int			flush_failed;	/* XXX Linux: lever 2's latch */
+	u_int			volflush_errors; /* XXX Linux: volume steps that failed */
 #if defined(HAMMER2_LOCKDEBUG)
 	u_int			dbg_latch_hook;	/* Linux: sync_veto_hook 5 */
 #endif
