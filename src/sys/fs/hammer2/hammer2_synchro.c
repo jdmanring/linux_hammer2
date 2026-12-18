@@ -2080,6 +2080,18 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			break;
 		/* Linux: the promote cell's window, see hammer2_vfsops.c */
 		HAMMER2_DEBUG_HOLD(hammer2_sync_round_hold_ms, "sync round");
+		/*
+		 * Linux: row 8.  An election that won asked this slot for its
+		 * rollback: the pass ends here, unverified since its last round
+		 * acted, and its target stands for the rollback, which undoes
+		 * what a further round would copy.
+		 */
+		if (READ_ONCE(pmp->lease_p3) &&
+		    READ_ONCE(pmp->lease_p3_idx) == idx) {
+			pr_info("hammer2: syncsnap: pass ended at round %d clindex %d: a rollback is asked\n",
+			    round, idx);
+			break;
+		}
 		list->narrow = hammer2_sync_narrow_ok(thr, list,	/* XXX Linux */
 		    snap_pmp->iroot->meta.inum, cn0, gen0, &why);
 		narrowed |= list->narrow;

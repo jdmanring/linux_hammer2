@@ -1452,6 +1452,7 @@ extern unsigned int hammer2_cdevfree_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_persist_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_elect_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_p3_hold_ms;	/* Linux */
+extern int hammer2_lease_rec_lost;	/* Linux */
 extern int hammer2_sync_round_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_renew_hold_ms;	/* Linux */
 extern int hammer2_lease_plaintext;	/* Linux */
