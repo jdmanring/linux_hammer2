@@ -2652,9 +2652,9 @@ each guest's captured log. The fault placement column names the knob.
 | cell | topology, fault and its placement | final logical tree | authoritative set | transaction state | errno | recovery path | stage |
 |---|---|---|---|---|---|---|---|
 | healthy (`2_master_matrix`, `3_master_matrix`) | none; a writer with `fsync` on H, then a planned handover to one R | every acknowledged write on a majority's media, compared by fingerprint and `fsck_hammer2` | H and every R at H's term, then the new holder's | each `fsync` 0 after its majority | none | none; H's demotion pass acts on nothing below the root (section 3, the handover) | 3.2, 4 |
-| A dies during prepare | H dies inside a handover before any member persisted the new term (`fail_lease_at=prepare`) | H's line at T | the members at T; no T+1 anywhere | the handover never happened; acknowledged writes of T stand | the handover's caller `ENOTCONN` | H returns at T, or an election raises past T | 3.2 |
-| A dies after prepare | the new term persisted on one member, short of a majority (`fail_lease_at=persist`) | H's line at T | members at T; one member's `term` is T+1 with no holder | no holder of T+1; nothing acknowledged in it | the handover's caller `ENOTCONN` | the next election raises past T+1 (section 2: a term no holder was told of) | 3.2 |
-| A dies before commit | the new holder dies after a majority persisted T+1, before the grant's acknowledgment (`fail_lease_at=grant`) | the line as of the last cut verified in T | the majority at T+1, no holder alive | nothing acknowledged in T+1 | writes on the dead holder's host never happened; mounts `ENOTCONN` until a majority answers | election at T+2 by level (section 3) | 3.2 |
+| A dies during prepare | L, term T's holder after a read-only remount, runs the election its read-write remount starts and loses power after its gather, before any member persisted T+1 (`fail_lease_at=prepare`) | H's line at T | both members at T; no T+1 anywhere; L's record still held at data term T | nothing asked; acknowledged writes of T stand | H's read-write remount `ENOTCONN` (fewer than a majority's records) while L is down | L boots, registers, and its read-write remount is elected at T+1 | 3.2 |
+| A dies after prepare | L's own grant of T+1 committed on L alone, short of a majority (`fail_lease_at=persist`) | H's line at T | H at T; L's `term` T+1 with no holder, data term T, held | no holder of T+1; nothing acknowledged in it | H's remount `ENOTCONN` as above | L's next election raises past T+1 (section 2: a term no holder was told of) | 3.2 |
+| A dies before commit | L counted a majority's grants of T+1 and loses power before it sets HELD and commits (`fail_lease_at=grant`) | the line as of the last cut verified in T | both members at T+1, no holder alive; L's data term still T | nothing acknowledged in T+1 | H's mounts `ENOTCONN` until L answers | L's election at T+2 (section 3) | 3.2 |
 | A dies after commit acknowledgment | power cut of H after an acknowledged `fsync` | with two masters the write is on R's media and reachable from its header, since R's `VERIFIED` follows its commit (section 6, item 1); with three on the R that acknowledged | two: none writable until H returns (majority is both); three: the acknowledging R wins at T+1 after W | the acknowledged write committed | two: R's mount `ENOTCONN` for a term; three: none after the grant | two: H returns, rejoins by level; three: H rejoins as a replica (`stale_rejoin`) | 3.2 (two), 4 (three) |
 | B loses connectivity to A | relay silence on H's link (`H2_WIRE_SILENCE=1`), a writer running through it | writes before the silence acknowledged where a majority verified; writes after it only on H | two: H until its bound, then none; three: H keeps its lease only if the other R still renews | `fsync` past the bound unacknowledged | H's `fsync` `ETIMEDOUT` while the term is held, then `EIO` in the shutdown state, reads `EIO` | heal: a renewal inside the bound resumes; after it H demotes and rejoins | 3.2 |
 | A/B partition while C reachable to one side | three masters, a row removed on one side as the control (which must fork) | the majority side's line | the side with two members | the lone side's unacknowledged writes discarded at rejoin | lone side `EIO` after its bound; mounts `ENOTCONN` | the lone side rejoins as a replica and does not regain write on heal | 4 |
@@ -2719,10 +2719,26 @@ at its line when this section is written up.
 | ENOSPC during repair | 3.2.6, the same under a demotion pass |
 | power cut after volume-header write attempt | 3.2.3, a cut between a term's persist and its answer (section 2's write order), plus the local `crash-matrix.sh` cells |
 
+### The election cut, as built
+
+`fail_lease_at=<phase>` is a `HAMMER2_LOCKDEBUG` parameter naming
+`prepare`, `persist` or `grant`. The next election to reach that phase
+prints its term, clears the parameter and holds 120 s, and the harness
+(`cluster-wire.sh H2_LEASE=elcut`, `H2_LEASE_ELCUT=<phase>`) cuts the
+candidate's power inside the hold, boots it again with its TLS key and
+dials, and reads both images on the host before the recovery. The
+candidate is L, not H as this section first had it: H's gather finds L's
+record held at the same data term, which `hammer2_lease_cmp()` ranks
+first, so H's election ends "another member leads" after its gather and
+never reaches persist. `grant` fires only once a majority's grants are
+counted, so an attempt a promise refuses leaves it set for the retry.
+The control is `H2_LEASE_ELCUT=alone`: L's election held after its gather
+(`lease_elect_hold_ms`) while the relay hangs the pair up, so L's own
+grant is the only one and the remount is refused "no majority granted
+the term"; the module without the majority test elects L at one vote.
+
 ### Still to do
 
-- `fail_lease_at=<phase>` is a knob to build in 3.2.1, under
-  `HAMMER2_LOCKDEBUG`, with one value per row's placement.
 - C11 to read at its line.
 - The SLAVE row of section 14, ruled into P8: its cell is 3.2's healthy
   cell with a SLAVE added.
