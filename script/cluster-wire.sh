@@ -1629,7 +1629,7 @@ down)
 	sync -f $C 2> /tmp/h2dn-err; echo "$2-sf-rc $?"
 	echo "$2-sf-err $(head -1 /tmp/h2dn-err | sed 's/.*: //')"
 	stat $C > /dev/null 2>&1; echo "$2-stat-rc $?"
-	readlink $C/lease-link > /dev/null 2> /tmp/h2dn-err; echo "$2-rl-rc $?"
+	readlink -v $C/lease-link > /dev/null 2> /tmp/h2dn-err; echo "$2-rl-rc $?"
 	echo "$2-rl-err $(head -1 /tmp/h2dn-err | sed 's/.*: //')"
 	: > /tmp/h2hold.go
 	h=$(cat /tmp/h2hold.pid 2>/dev/null)
