@@ -94,12 +94,19 @@ rounds narrowed by lever 1 (branch N).
 | pruned, one change (`prune-one`) | 87 to 98 ms | not run | `h2debug-7.3tls`, N8b |
 | pruned, 200 files spread (`prune-spread`) | 1.22 to 1.25 s | not run | `h2debug-7.3tls`, N8b |
 | pruned, 8,000 of 100,000 changed (`prune-bulk`) | 20.0 to 20.4 s | not run | `h2debug-7.3tls`, N8b |
+| unpruned, two full rounds (local elements, no C_N) | 1.67 to 1.70 s | 23.6 to 24.3 s | `h2release-7.3tls`, 7b.1 at `a4be8ea0` |
+| one full round of the root walk | 0.84 to 0.85 s | 11.9 to 12.1 s | as above |
+| pruned, one change | 11 ms | 11 to 13 ms | as above |
+| carried | 2.45 to 2.47 s | 34.8 to 34.9 s | as above |
 
 The two unpruned figures at 100,000 files differ thirtyfold across build
 and harness (26 s on the debug build under `cluster-sync.sh`'s frozen
 shape, 0.83 s on the release build at 1.0.72), so the pruned figures
-above compare only with the debug row beside them, and the release
-pruned figure is not yet read. What the pass costs is three walks of the root's inode index
+above compare only with the debug row beside them. The release rows of
+7b.1 (record, "Lever 2's rates on the release build, and the audit's
+interval") read the walk's full round where 1.0.72 read it; two local
+elements have no C_N, so their unpruned pass walks two full rounds,
+where a replica, whose element is remote, narrows its second. What the pass costs is three walks of the root's inode index
 (`doc/SYNC_DESIGN.md:565-570`); a pruned pass skips the subtrees the
 last verified pass compared and nothing changed since.
 
@@ -186,9 +193,12 @@ halves with different proofs:
   under a pruned range; it replaces `SYNC_DESIGN.md`'s rule that a
   pruned pass neither acknowledges nor stamps, outright.
 
-Latency under (b), from the debug figures: about 0.1 s for one change
-at 100,000 files, against 26 s unpruned on the same build. The release
-figure is 3.2.7's first reading.
+Latency under (b): one change's pruned pass reads 11 to 13 ms at
+100,000 and 1,000,000 files on the release build (7b.1), against about
+0.1 s on the debug build. Over the link on release it is 3.2.7's
+reading; on the debug build a pruned pass over the link took 1.14 s at
+the wire cell's tree size, against 19.9 s for the unpruned one before
+it.
 
 **(c) Bound the round** (section 6's (iv)): either of the above, with
 the bound's errno when the round overruns and a per-mount option that
@@ -208,12 +218,14 @@ archive's obligation.
 ### Readings 3.2 takes first
 
 - The unpruned pass at 1,000,000 files at the current tree on
-  `h2release-7.3tls` (the 1.0.72 figure is twenty-odd `src/` increments
-  old).
+  `h2release-7.3tls`: read at 7b.1, one full round 11.9 to 12.1 s,
+  1.0.72's figure.
 - The pruned pass for one change at 100,000 and 1,000,000 files on the
-  release build.
-- The holder's snapshot cost alone (item 3): the snapshot ioctl's sync
-  and flush transaction, timed on the holder with the replica idle.
+  release build: read at 7b.1, 11 to 13 ms.
+- The holder's snapshot cost alone (item 3): read on the debug build
+  only, the holder serving a replica's snapshot request in 9 to 16 ms at
+  the wire cells' tree size (`H2 SERVE snapshot`, 1.0.161's batch); on
+  release it is 3.2.7's.
 
 ## 2. Where the term is recorded
 

@@ -898,8 +898,9 @@ with its scope counter (items 7 and 8), the remote veto and the wire
 record (item 6, N8c), and the kept target with its audit and detection
 line (N8d, "Backstops and S5" below), all behind the parameter
 `sync_prune`, which is 0 by default. The parameter stays 0, and setting
-it taints the kernel (it is declared unsafe), until the audit's
-interval `sync_prune_k` has a ruled default. Under
+it taints the kernel (it is declared unsafe). The audit's interval
+`sync_prune_k` is ruled at 12, its default, on the held space read
+under a rewriting load at K 4, 12 and 48 (1.0.162). Under
 `HAMMER2_LOCKDEBUG` alone an instrument prints what the capture read on
 each snapshot (`hammer2_snap_gen()`, `hammer2_snap_queues()`,
 `hammer2_ioctl.c:1016, 1054`).** The plan review of 2026-11-01 (five rounds, served by Gemini 4
@@ -1089,10 +1090,10 @@ source before it was applied, and no lever-2 code precedes it.
    a mismatch there is read first as a finding about those two legs.
    No shape that
    times a pass does: the tree arm unmounts both mounts on every change
-   and reads that no thread is left (`cluster-sync.sh:1572-1573`), so
+   and reads that no thread is left (`cluster-sync.sh:1583-1584`), so
    each timed pass is a new thread's first pass and item 4 resets it,
    and a slave element left attached is written directly by the
-   frontend (`cluster-sync.sh:2417-2421`), so a pass finds nothing to
+   frontend (`cluster-sync.sh:2443-2447`), so a pass finds nothing to
    copy. The shape built for the local rates is the plan's candidate
    (i): a `HAMMER2_LOCKDEBUG` knob under which an XOP allocated with
    `HAMMER2_XOP_MODIFYING` skips every element whose `pfs_types[]` is

@@ -36199,3 +36199,137 @@ against the old source's cut, as at 1.0.158; row 8's demotion pass
 defines a member's first verification in a new term. `sync_prune`
 stays 0 by default and tainting; 7b.1's rates and 7b.2's ruling on
 `sync_prune_k` come next.
+
+## Lever 2's rates on the release build, and the audit's interval, 2026-12-18
+
+Steps 7b.1 and 7b.2 of the lease note's section 16: the pass's three
+arms timed in one boot per tree size on the current tree, and the held
+space of the target the audit keeps, read under a load that rewrites and
+deletes, for the default of `sync_prune_k`. No `src/` change.
+
+`cluster-sync.sh` `H2_PRUNE=cycle` (`21d7b7b4`, in the tree at
+`a4be8ea0`) gives each change of the frozen shape one arm before the
+thread is thawed: unpruned with the root walk (`sync_prune` 0,
+`sync_walks` 1), pruned (1, 1) and carried (0, 0), so a pruned pass
+follows an unpruned one that verified and adopted its generation.
+`d45cfd75` adds `H2_AUDIT_CHURN=n` to the space audit: n files written
+before the phase, then every pass rewrites the live ones, removes the
+oldest tenth and creates a tenth. `e521759f` removes the churn's files at
+the phase's end; at `d45cfd75` they stayed on the master, and each churn
+run failed the master's file count alone (44,055 against 40,055).
+Driver `p8-notes/step7b/rates.sh a4be8ea0` and `space.sh`, expectations
+written first in `expected-rates.md`.
+
+### The rates, `h2release-7.3tls` at 7.3.8, both guests
+
+The module carries `HAMMER2_LOCKDEBUG`, which the frozen shape needs
+(`sync_freeze`). Pass time from the harness's bracket
+(`p8-notes/step7b/rates-*-a4be8ea0.out`, "read change N" lines):
+
+| tree | unpruned, root walk | pruned | carried |
+|---|---|---|---|
+| 100,000 files (`rates-100k`, 94 checks, 0 failed) | 1697, 1672 ms | 11, 11 ms | 2450, 2474 ms |
+| 1,000,000 files (`rates-1m`, 94 checks, 0 failed) | 24325, 23597 ms | 11, 13 ms | 34889, 34827 ms |
+
+Each pruned pass printed its pruning line, acted on the change's 2 keys
+in round 1, and its largest root scan read 376 iterations at 100,000
+and 386 and 512 at 1,000,000, where every unpruned pass's read 101,003
+and 1,001,003. At 100,000 no kept-absent line or sweep destroy shows a
+source key passed over (0 in 986 kept-absent lines). `sync_prune`
+tainted the kernel once per run, as built.
+
+The unpruned arm missed its expectation, 0.7 to 1.2 s at 100,000 and 9
+to 14 s at 1,000,000, by about twice. The miss is the expectation's.
+1b's narrowed second round needs C_N (`hammer2_sync_narrow_ok()`,
+`hammer2_sync_narrow_cn()`): a registered remote element, or the debug
+knob `sync_assert_cn` that `H2_SYNC_NARROW=1` sets, which 1.0.72's runs
+set and these did not. Two local elements have no C_N, so every
+unpruned pass here walked two full rounds ("carried for no_C_N" in each
+change's check). The full round itself, first verify line to second
+(`expected-rates.md`, "Reading of the narrowed miss"): 12.121, 12.047,
+12.060 and 11.938 s at 1,000,000
+(`fixtures/cluster-run-20261217-154746.klog`) against 1.0.72's 12.051
+and 11.725 (`cluster-run-20261030-002559.klog`); 0.851, 0.844 and 0.853
+s at 100,000 against 0.868 and 0.869. The walk's cost has not moved
+since 1.0.72. A lease replica's element is remote, C_N holds there, and
+its unpruned pass is one full round plus a narrowed one, which is the
+1.0.72 figure.
+
+`detach-100k` (shape `one`, the plain module, no `H2_PRUNE`, 52
+checks, 0 failed): 1654, 1631 and 1758 ms, within 10% of the frozen
+arm, so the debug knobs cost nothing these runs can see.
+
+Memory, from the sampler's lines inside each pass (five a second): at
+1,000,000 the unpruned and carried passes raised slab from about 170 MB
+to 666 to 668 MB, about 500 MB above the baseline; at 100,000 by 42 to
+46 MB. A pruned pass of 11 ms took no sample (the run's memory line
+reads void), so the pruned arm has no memory reading; the expectation of
+samples inside every bracket did not allow for a pass shorter than the
+sampling interval.
+
+Not read here: the release figure of a pruned pass over the link, and
+the holder's snapshot on release. On the debug build, from the final
+batch of 1.0.161 (`fixtures/wire-run-20261217-140131-{a,b}.klog`,
+`cluster-wire.sh` prune): the holder served the replica's snapshot
+request in 10 and 16 ms (`H2 SERVE snapshot ... ms=`), 9 to 16 ms
+across five in the lease prune cell (`wire-run-20261217-130642-a.klog`);
+the pruned pass over the link took 1.14 s from its begin to its end
+line, the unpruned one before it 19.9 s, at the cell's tree size; the
+link's round trip read 461 us. Those are 3.2.7's readings on release.
+
+### The held space, `h2debug-7.3tls`, K 4, 12 and 48
+
+`cluster-sync.sh H2_LOCKDEBUG=1 H2_PRUNE=1 H2_PRUNE_K=<k> H2_AUDIT=space
+H2_AUDIT_CHURN=4000`: the bytes of every block the kept target's
+subtree references and CL's does not, read from the slave's media after
+K - 1 pruned verifications have kept it, beside a quarter of the
+reserve (`p8-notes/step7b/space-*.out`, "raw space"):
+
+| run | held bytes | blocks | verdict |
+|---|---|---|---|
+| K 4, churn 4000, `d45cfd75` | 9,536,512 | 8,086 | 67 checks, the master's file count failed alone (above) |
+| K 12, churn 4000, `d45cfd75` | 9,524,224 | 8,083 | as K 4 |
+| K 48, churn 4000, `d45cfd75` | 9,536,512 | 8,086 | as K 4 |
+| K 12, churn 4000, `e521759f` | 9,532,416 | 8,085 | 67 checks, 0 failed |
+| K 12, no churn, `d45cfd75` | 4,096 | 1 | 67 checks, 0 failed |
+
+A quarter of the reserve is 25,060,966 bytes on this volume. The three
+churn readings sit within 0.2% of each other: the held space is the
+target's copy of what the load rewrote, and a load that rewrites its
+whole set every pass reaches that bound at the first pass after the
+target is taken, whatever K is. Without the load the target holds one
+block, the 4,096 bytes N8d read (`n8d/krule-reading.md`).
+
+### The default of `sync_prune_k`
+
+R3's rule (N8d design round 1) takes the largest K in {4, 12, 48} whose
+held space stays under a quarter of the reserve. Read literally on these
+runs it takes 48, but the rule assumed the held space grows with K, and
+the reading shows it does not for this load: what the target holds is
+bounded by the data the load changes after the target was taken, which
+no K bounds. A load that changes a different slice each pass grows it
+until the whole changed set is held, so a smaller K holds less only
+under such a load and only until the set is covered. What K does bound
+is how long a slave key altered under a pruned range can stand before
+an audit reads it, K passes, and what the audit costs, one full round
+every K passes: at 1,000,000 files about 12 s of walk every K passes, 1
+s a pass at K 12 and 0.25 s at 48, against 11 to 13 ms for a pruned
+pass. Ruled: K stays 12, so a missed prune stands at most twelve passes,
+about a minute at the 5.12 s cadence, and the audit costs under a tenth
+of an unpruned pass's time averaged over its interval at that size. No
+`src/` change. A load whose changed set outgrows a quarter of the
+reserve holds that much under every K; the reserve check in the space
+audit reads it as such a load, not as a wrong K.
+
+No kernel report line and no "unable to fsync inode" in the eight kept
+kernel logs of these runs (`p8-notes/step7b/klogscan-7b12.out`), cores
+0, guests end on `h2debug-7.3tls`. `src/` is unchanged since `a4be8ea0`, so its
+instruments stand.
+
+### Left open
+
+A lease replica's pruning: `sync_prune` stays 0 and tainting everywhere,
+so a lease holder's `fsync` is acknowledged by a pruned pass only when
+the operator sets it; on by default on a lease replica is the next
+increment. The release figure over the link and the holder's snapshot on
+release are 3.2.7's.
