@@ -3187,11 +3187,11 @@ power_cut() {
 	  echo "H cut-precut-hm2 $(grep -c 'hammer2: HM2 ' "$FIXDIR/wire-run-$stamp-$cl-precut.klog" 2>/dev/null)"
 	  echo "H cut-precut-warnings $(grep -v 'MAX_LOCKDEP_ENTRIES too low' "$FIXDIR/wire-run-$stamp-$cl-precut.klog" 2>/dev/null | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive|enqueued on deprecated workqueue')"; } >> "$W/out"
 }
-# DEFER(the first power-cut cell run over TLS): a rebooted
-# guest has lost its keyring, and neither this nor restart.sh provisions
-# its key again or dials with /run/h2tls/args, so a power cut under
-# H2_WIRE_TLS=1 would redial in plaintext; the raw relay refuses every
-# cut today, which leaves the path unreachable.
+# DEFER(a relay cut admitted under TLS): a rebooted guest has
+# lost its keyring, and neither this nor restart.sh provisions its key
+# again or dials with /run/h2tls/args as elcut_boot() does, so such a cut
+# would redial in plaintext; the raw relay refuses every H2_WIRE_CUT
+# today, which leaves the path unreachable.
 power_on() {
 	kill "$RELAY_PID" 2>/dev/null; wait "$RELAY_PID" 2>/dev/null; RELAY_PID=
 	relay_start "$FIXDIR/wire-run-$stamp-2.trace"
