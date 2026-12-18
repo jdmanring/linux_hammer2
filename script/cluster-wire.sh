@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
+# H2_LEASE=copy|demote|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -563,6 +563,23 @@ FKEEP=${H2_LEASE_KEEP:-128}
 # verified, and writes. Expected readings in p8-notes/lease23/expected.md.
 PROMOTE=${H2_LEASE_PROMOTE:-short}
 case $PROMOTE in short|long|frozen|level) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_PROMOTE is short, long, frozen or level" >&2; exit 2;; esac
+# H2_LEASE=demote, the demoted holder's first pass (row 8, increment 3,
+# rule 2): as promote's short arm to H's held pass, which copies lw2; L
+# then writes 100 files (lb) and lw3, which no pass copies, and ends its
+# term by unmounting CL and mounting it read-only with ROOT and the link
+# left up (H2_LEASE_DEMOTE=remount: a remount to read-only), so L's CL
+# gets H's element only from the mount's registration retry. H's remount
+# to read-write elects it at term 2 (L answers with a lost record) and
+# rolls its element back, then H writes hw and its own lw3. L, a replica
+# whose record says held at data term 1, asks H's record, finds term 2
+# held, and its pass replaces every chain at or past H's cut: L's CL is
+# then H's entry for entry and block for block on the media, lb and lw2
+# gone, lw3 H's, and L's rows at data term 2, not held.
+# H2_LEASE_DEMOTE=lost sets H's lease_rec_lost before its election, so H
+# answers L's ask with no record: L runs no pass and keeps held. Expected
+# readings in p8-notes/lease24/expected.md.
+DEMOTE=${H2_LEASE_DEMOTE:-mount}
+case $DEMOTE in mount|remount|lost) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_DEMOTE is mount, remount or lost" >&2; exit 2;; esac
 LAPSE=${H2_LEASE_LAPSE:-renewal}	# lapse's: the hold after renewals (renewal) or before the grant (grant)
 # H2_LEASE_PRUNE, prune's and pruneraise's: set (the default) writes H's
 # sync_prune 1 and sync_walks 0; default leaves both as loaded, 0 and 1,
@@ -663,7 +680,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
+case $LEASE in 0) ;; copy|demote|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, demote, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1503,6 +1520,8 @@ IDL='syncsnap: idle clindex'
 IST='syncsnap: idlestamp clindex'
 NLV='syncsnap: live pass not run on lease replica clindex'
 RG='remote element CL registered at clindex 1'
+RT='lease replica asks [0-9]* span(s) of its cluster again'
+DM='syncsnap: clindex [0-9]* demoted: '
 SU='lease: promise from the device.s setup'
 redial() {	# redial <tag>: dial.sh's dial again once the link's threads are gone
 	n=0; until [ "$(threads)" = 0 ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
@@ -1683,6 +1702,48 @@ rw|rwmount)
 	eline "$2" "$n0"
 	echo "$2-mode $(awk -v c=$C '$2 == c { split($4, o, ","); print o[1]; f = 1 } END { if (!f) print "none" }' /proc/mounts)"
 	echo "$2-detached $(( $(klog 'detached: lease holder') - d0 ))"
+	;;
+cro)
+	# cro <tag> [remount]: CL to read-only with ROOT and the link left up,
+	# by unmount and mount (section 7's route) or by a remount; then the
+	# registration retry's line and the registration it makes, awaited 15 s
+	g0=$(klog "$RG"); r0=$(klog "$RT")
+	if [ "${3:-}" = remount ]; then
+		mount -o remount,ro $C 2> /tmp/h2cro-err; echo "$2-rc $?"
+	else
+		umount $C 2> /tmp/h2cro-err; echo "$2-umount-rc $?"
+		mount -t hammer2 -o ro /dev/vdb@CL $C 2>> /tmp/h2cro-err; echo "$2-rc $?"
+	fi
+	echo "$2-err $(head -1 /tmp/h2cro-err)"
+	echo "$2-mode $(awk -v c=$C '$2 == c { split($4, o, ","); print o[1]; f = 1 } END { if (!f) print "none" }' /proc/mounts)"
+	n=0; until [ "$(klog "$RG")" -gt "$g0" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$2-asks $(( $(klog "$RT") - r0 ))"
+	echo "$2-reg $(( $(klog "$RG") - g0 ))"
+	rm -f /tmp/h2cro-err
+	;;
+demoted)
+	# demoted <tag> <verified count>: the demotion's line awaited 120 s,
+	# then a verified pass past the count awaited 120 s; the refusals and
+	# withdrawals, the demotion pass's rounds (its verify lines from the
+	# demotion's line to its verified line), its level and its VERIFIED's
+	# answer
+	t=$2; v0=$3
+	n=0; until [ "$(klog "$DM")" -ge 1 ] || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "$t-demoted $(klog "$DM")"
+	echo "$t-line $(kl | grep "$DM" | tail -1 | sed 's/.*demoted: //')"
+	echo "$t-refused $(klog 'held at data term [0-9]*, no later holder answered')"
+	echo "$t-refusal $(kl | grep 'no later holder answered' | tail -1 | sed 's/.*clindex [0-9]* //')"
+	echo "$t-withdrawn $(klog 'demotion withdrawn')"
+	n=0; until [ "$(klog "$VF")" -gt "$v0" ] || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "$t-verified $(( $(klog "$VF") - v0 ))"
+	kl | awk 'index($0, "demoted: ") { a = 1; next } a && /syncsnap: (verify|level|acknowledged) clindex/ { print } a && /syncsnap: verified clindex/ { print; exit }' > /tmp/h2dm
+	echo "$t-rounds $(grep -c 'syncsnap: verify clindex' /tmp/h2dm)"
+	echo "$t-r1 $(grep 'syncsnap: verify clindex' /tmp/h2dm | head -1 | sed 's/.* round 1 //')"
+	echo "$t-rlast $(grep 'syncsnap: verify clindex' /tmp/h2dm | tail -1 | sed 's/.* round [0-9]* //')"
+	echo "$t-level $(grep 'syncsnap: level clindex' /tmp/h2dm | tail -1 | sed 's/.* error //')"
+	echo "$t-ack $(grep 'syncsnap: acknowledged clindex' /tmp/h2dm | tail -1 | sed 's/.* error //')"
+	echo "$t-closed $(grep -c 'syncsnap: verified clindex' /tmp/h2dm)"
+	rm -f /tmp/h2dm
 	;;
 ro)
 	# ro <tag>: CL remounted read-only, which ends a holder's term and its
@@ -3212,6 +3273,20 @@ if [ "$LEASE" != 0 ]; then
 			phase $LH lease.sh read hr1 lw && phase $LH lease.sh read hr2 lw2 &&
 			    phase $LH lease.sh ackoff && phase $LH lease.sh write hw
 		    fi;;
+	demote)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
+		    phase $LH lease.sh param rh sync_round_hold_ms 30000 &&
+		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd &&
+		    phase $LL lease.sh bulk lb 100 && phase $LL lease.sh write lw3 &&
+		    phase $LL lease.sh param rl lease_rec_lost 1 && phase $LL lease.sh mark dv &&
+		    phase $LL lease.sh cro lo $([ "$DEMOTE" = remount ] && echo remount) &&
+		    { [ "$DEMOTE" != lost ] || phase $LH lease.sh param hl lease_rec_lost 1; } &&
+		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
+		    phase $LH lease.sh read hr2 lw2 && phase $LH lease.sh ackoff &&
+		    phase $LH lease.sh write hw && phase $LH lease.sh write lw3 &&
+		    phase $LL lease.sh demoted dm "$(num "$(val $LL dv-ver0)" 0)" &&
+		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh mark dq && phase $LL lease.sh waitver dw "$(( $(num "$(val $LL dq-ver0)" 0) + 1 ))" &&
+		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; };;
 	prune)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs &&
 		    phase $LL lease.sh write lw && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh pruneon pn $PRUNEARM && phase $LL lease.sh bulk lb 100 &&
@@ -3359,6 +3434,28 @@ fi
 [ "$(num "$(val A span-cl-label)" 9)" = "$slv" ] && { [ "$slv" = 0 ] || [ "$(num "$(val A span-cl)" 9)" = 1 ]; } && [ "$(num "$(val B span-cl-label)" 0)" = 1 ] && [ "$(num "$(val B span-cl)" 0)" = 1 ]; check "link: each sees the other's CL span by the shared cluster id and the peer's type" $? "A sees SLAVE $(val A span-cl) of $slv ($(val A span-cl-label) by label), B sees MASTER $(val B span-cl) ($(val B span-cl-label) by label)"
 [ "$(num "$(val A log-conn-terminated)" 1)" = 0 ] && [ "$(num "$(val B log-conn-terminated)" 1)" = 0 ]; check "link: the connection outlives the VOLCONF frames" $? "terminated A $(val A log-conn-terminated), B $(val B log-conn-terminated)"
 [ "$(num "$(val A threads)" 0)" = 2 ] && [ "$(num "$(val B threads)" 0)" = 2 ]; check "link: one pair of message threads on each guest" $? "A $(val A threads), B $(val B threads)"
+# An image's CL, read with the guests down, entry for entry and block for
+# block, as cluster-sync.sh reads its two volumes: the pass's and the
+# demote cell's comparison of the two CLs. Inode check codes are left
+# out, as there: a slave does not share its master's stamps.
+fingerprint() {	# image
+	"$HAMMER2" -v show "$1" 2>/dev/null | awk '
+	/filename "CL"$/ && !on && !past { on = 1; next }
+	on && /^ *} \(inode\.[0-9]*, "CL"\)/ { on = 0; past = 1; next }
+	!on { next }
+	/^ *inode\.[0-9]/ { mode = "inode"; next }
+	/^ *dirent\.[0-9]/ { mode = "dirent"; name = ""; next }
+	/^ *data\.[0-9]/ { mode = "data"; key = $3; next }
+	/^ *(indirect|empty)\.[0-9]/ { mode = ""; next }
+	mode == "dirent" && $1 == "filename" { name = $2 }
+	mode == "dirent" && $1 == "inum" { dinum = $2 }
+	mode == "dirent" && $1 == "type" { print "dirent", name, dinum, $2 }
+	mode == "inode" && $1 == "inum" { inum = $2 }
+	mode == "inode" && $1 == "type" { itype = $2 }
+	mode == "inode" && $1 == "size" { print "inode", inum, itype, $2 }
+	mode == "data" && /xxh=/ { sub(/.*xxh=/, ""); print "data", inum, key, $1 }
+	' | LC_ALL=C sort
+}
 # H2_LEASE: the election's readings, then the run's common tail; the
 # slave-mode checks between are not this mode's (expected readings in
 # p8-notes/lease5/expected.md in the data tree)
@@ -3644,6 +3741,29 @@ if [ "$LEASE" != 0 ]; then
 			nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 2 data_term 2 held 1 cut 0x$hcut ")
 			[ -n "$hcut" ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "promote: H's media carry it at term 2 held, its cut the one it verified at" $? "H $(rr "$LH"), level cut ${hcut:-none}"
 		fi;;
+	demote)
+		hk=$FIXDIR/wire-run-$stamp-$(printf %s "$LH" | tr AB ab).klog
+		hcut=$(grep 'syncsnap: level clindex' "$hk" 2>/dev/null | grep ' error 0$' | tail -1 | sed -n 's/.* cut \([0-9a-f]\{16\}\) error 0$/\1/p')
+		fingerprint "$FIXDIR/wire-a.img" > "$W/fp.a"; fingerprint "$FIXDIR/wire-b.img" > "$W/fp.b"
+		cp "$W/fp.a" "$FIXDIR/wire-run-$stamp-fp-a.txt"; cp "$W/fp.b" "$FIXDIR/wire-run-$stamp-fp-b.txt"
+		fpl=$W/fp.$(printf %s "$LL" | tr AB ab); fph=$W/fp.$(printf %s "$LH" | tr AB ab)
+		nfh=$(grep -c ' FILE$' "$fph" 2>/dev/null); ndh=$(grep -c '^data ' "$fph" 2>/dev/null)
+		nlb=$(grep -c '^dirent "lease-lb" ' "$fpl" 2>/dev/null); nlw2=$(grep -c '^dirent "lease-lw2" ' "$fpl" 2>/dev/null)
+		fpdiff=$(diff "$fpl" "$fph" 2>/dev/null | grep -c '^[<>]')
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ -n "$hcut" ] && [ "$hcut" != 0000000000000000 ]; check "demote: L elected at term 1 writes lw, and H's verified pass copies it and records its cut" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), cut ${hcut:-none}"
+		[ "$(num "$(val "$LH" hd-held)" 0)" = 1 ] && [ "$(num "$(val "$LH" hd-acted)" 0)" -ge 1 ] && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(num "$(val "$LL" lb-files)" 0)" = 100 ] && [ "$(val "$LL" lw3-rc)" != 0 ] && [ "$(num "$(val "$LL" lw3-own)" 0)" -ge 1 ]; check "demote: H's pass is held after copying lw2, and L writes 100 files and lw3 that no pass copies, none acknowledged" $? "${LH:-?} holds $(val "$LH" hd-held), acted $(val "$LH" hd-acted); ${LL:-?} lw2 rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)', lb $(val "$LL" lb-files) files rc $(val "$LL" lb-rc), lw3 rc $(val "$LL" lw3-rc) '$(val "$LL" lw3-err)' on L's device $(val "$LL" lw3-own)"
+		[ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" lo-mode)" = ro ] && { [ "$DEMOTE" = remount ] || [ "$(val "$LL" lo-umount-rc)" = 0 ]; } && [ "$(num "$(val "$LL" lo-asks)" 0)" = 1 ] && [ "$(num "$(val "$LL" lo-reg)" 0)" = 1 ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "demote: L ends its term by $([ "$DEMOTE" = remount ] && echo 'a remount' || echo 'unmount and mount') read-only with the link up, asks its link for H's span again and registers H's CL" $? "${LL:-?} unmount rc $(val "$LL" lo-umount-rc), rc $(val "$LL" lo-rc) '$(val "$LL" lo-err)', mode $(val "$LL" lo-mode), retry lines $(val "$LL" lo-asks), registrations $(val "$LL" lo-reg); lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
+		[ "$(val "$LH" hp-rc)" = 0 ] && [ "$(val "$LH" hp-mode)" = rw ] && [ "$(val "$LH" hp-last)" = "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" ] && [ "$(num "$(val "$LH" rb-verified)" 0)" = 1 ] && [ "$(val "$LH" hr2-err)" = "No such file or directory" ] && [ "$(val "$LH" hw-rc)" = 0 ] && [ "$(val "$LH" lw3-rc)" = 0 ]; check "demote: H's remount elects it at term 2, its rollback drops lw2, and it writes hw and its own lw3" $? "${LH:-?} rc $(val "$LH" hp-rc), mode $(val "$LH" hp-mode), last: $(val "$LH" hp-last); rollbacks verified $(val "$LH" rb-verified); lw2 '$(val "$LH" hr2-err)'; hw rc $(val "$LH" hw-rc) '$(val "$LH" hw-err)', lw3 rc $(val "$LH" lw3-rc) '$(val "$LH" lw3-err)'"
+		if [ "$DEMOTE" = lost ]; then
+			[ "$(val "$LH" hl-lease_rec_lost)" = 1 ] && [ "$(num "$(val "$LL" dm-demoted)" 1)" = 0 ] && [ "$(num "$(val "$LL" dm-refused)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dm-verified)" 1)" = 0 ]; check "demote: with H answering no record L finds no later holder, runs no pass and verifies nothing" $? "${LH:-?} lease_rec_lost $(val "$LH" hl-lease_rec_lost); ${LL:-?} demotions $(val "$LL" dm-demoted), refusals $(val "$LL" dm-refused) (last: $(val "$LL" dm-refusal)), verified $(val "$LL" dm-verified)"
+			rec "$LL" 2 1 1 || rec "$LL" 1 1 1; check "demote: L's media keep data_term 1 held" $? "L $(rr "$LL")"
+		else
+			[ "$(num "$(val "$LL" dm-demoted)" 0)" = 1 ] && case "$(val "$LL" dm-line)" in "held at data term 1, source holds term 2 data term 2 cut $hcut") true;; *) false;; esac && [ "$(num "$(val "$LL" dm-withdrawn)" 1)" = 0 ] && [ "$(num "$(val "$LL" dm-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dm-closed)" 0)" = 1 ] && case "$(val "$LL" dm-r1)" in "acted 0 "*) false;; "acted "*" failed 0 "*) true;; *) false;; esac && [ "$(val "$LL" dm-level)" = 0 ] && [ "$(val "$LL" dm-ack)" = "0 answer 0" ]; check "demote: L's pass reads H's term 2 held, demotes at H's cut, acts in its first round, verifies, records its level and is credited" $? "${LL:-?} demotions $(val "$LL" dm-demoted): $(val "$LL" dm-line); withdrawn $(val "$LL" dm-withdrawn), refusals before $(val "$LL" dm-refused); verified $(val "$LL" dm-verified), rounds $(val "$LL" dm-rounds), round 1 $(val "$LL" dm-r1), last $(val "$LL" dm-rlast), level error $(val "$LL" dm-level), acknowledged error $(val "$LL" dm-ack); H's cut ${hcut:-none}"
+			[ "$(num "$(val "$LL" dw-after)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-media-lw2)" 1)" = 0 ] && [ "$(num "$(val "$LL" dp-media-lb)" 1)" = 0 ] && [ "$(num "$(val "$LL" dp-media-lw3)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-media-hw)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-media-lw)" 0)" -ge 1 ]; check "demote: L's passes after H's writes verify, and L's media hold lw, lw3 and hw, and neither lw2 nor lb" $? "${LL:-?} verified $(val "$LL" dw-after) then $(val "$LL" dp-verified); on L's media lw $(val "$LL" dp-media-lw) lw2 $(val "$LL" dp-media-lw2) lb $(val "$LL" dp-media-lb) lw3 $(val "$LL" dp-media-lw3) hw $(val "$LL" dp-media-hw)"
+			[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nfh" 0)" -ge 3 ] && [ "$(num "$ndh" 0)" -gt 0 ] && [ "$nlb" = 0 ] && [ "$nlw2" = 0 ] && cmp -s "$fpl" "$fph"; check "demote: L's CL is H's entry for entry and block for block on the media, lw3 H's, and both images clean" $? "H $nfh file entries and $ndh data blocks; L lb entries $nlb, lw2 entries $nlw2; $fpdiff lines differ; fsck A rc $fa B rc $fb"
+			n=$(lrows "$LL" | grep -c .); k=$(lrows "$LL" | grep -c " term 2 data_term 2 held 0 cut ")
+			[ "$n" -ge 1 ] && [ "$k" = "$n" ] && rec_h=$(lrows "$LH" | grep -c " term 2 data_term 2 held 1 cut 0x$hcut ") && [ "$rec_h" -ge 1 ]; check "demote: L's media carry data_term 2, not held; H's term 2 held at its cut" $? "L $(rr "$LL") H $(rr "$LH")"
+		fi;;
 	idle)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ]; check "idle: L elected by its remount at term 1 writes a file as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc)"
 		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "idle: H's pass verifies and ROOT's sync commits L's file to H's media" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, sync rc $(val "$LH" cp-sync-rc), lw $(val "$LH" cp-media-lw)"
@@ -3747,28 +3867,8 @@ LINKLOST=0; { [ "$END" = lost ] || [ "$WINDOW" = 1 ] || [ "$CUT" = control ] || 
 # The pass wrote B under the pass and under the pass-refusal control,
 # whose live pass writes B's read-only device.
 WRITTEN=0; { { [ "$PASS" = 1 ] && [ "$SNAPROUTE" = 0 ]; } || [ "$PASSREFUSE" = control ]; } && WRITTEN=1
-# Both images read here with the guests down: the slave's CL against
-# the master's entry for entry and block for block, as cluster-sync.sh
-# reads its two volumes, and both clean by fsck. Inode check codes are
-# left out, as there: a slave does not share its master's stamps.
-fingerprint() {	# image
-	"$HAMMER2" -v show "$1" 2>/dev/null | awk '
-	/filename "CL"$/ && !on && !past { on = 1; next }
-	on && /^ *} \(inode\.[0-9]*, "CL"\)/ { on = 0; past = 1; next }
-	!on { next }
-	/^ *inode\.[0-9]/ { mode = "inode"; next }
-	/^ *dirent\.[0-9]/ { mode = "dirent"; name = ""; next }
-	/^ *data\.[0-9]/ { mode = "data"; key = $3; next }
-	/^ *(indirect|empty)\.[0-9]/ { mode = ""; next }
-	mode == "dirent" && $1 == "filename" { name = $2 }
-	mode == "dirent" && $1 == "inum" { dinum = $2 }
-	mode == "dirent" && $1 == "type" { print "dirent", name, dinum, $2 }
-	mode == "inode" && $1 == "inum" { inum = $2 }
-	mode == "inode" && $1 == "type" { itype = $2 }
-	mode == "inode" && $1 == "size" { print "inode", inum, itype, $2 }
-	mode == "data" && /xxh=/ { sub(/.*xxh=/, ""); print "data", inum, key, $1 }
-	' | LC_ALL=C sort
-}
+# Both images read with the guests down (fingerprint(), above), and both
+# clean by fsck.
 if [ "$WRITTEN" = 1 ]; then
 	fingerprint "$FIXDIR/wire-a.img" > "$W/fp.a"; fingerprint "$FIXDIR/wire-b.img" > "$W/fp.b"
 	nfpa=$(grep -c ' FILE$' "$W/fp.a"); nfpb=$(grep -c ' FILE$' "$W/fp.b"); ndata=$(grep -c '^data ' "$W/fp.a")
