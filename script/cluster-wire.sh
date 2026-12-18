@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
+# H2_LEASE=copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -538,6 +538,22 @@ case $FULL in full|flushed|oldpeer|nolink|late) ;; *) echo "wire: COULD-NOT-RUN:
 WAITARM=${H2_LEASE_WAIT:-renewal}
 case $WAITARM in renewal|open) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_WAIT is renewal or open" >&2; exit 2;; esac
 FKEEP=${H2_LEASE_KEEP:-128}
+# H2_LEASE=promote, the promotion's rollback (row 8, increment 2): L
+# elected writes lw, credited by H's verified pass (cut C); H's next pass
+# is held 30 s after its first round, which copies L's lw2 (unacknowledged:
+# L's bound on the acknowledgment is 1 s), so H's element holds lw2 beside
+# a target at C; L remounts read-only and answers every lease command with
+# a lost record (lease_rec_lost), a replaced device, the one shape in which
+# a replica leads with two masters; H's remount to read-write elects it at
+# term 2, ends the held pass at its round, rolls the element back to the
+# target, raises its transaction id past C and the root, and writes, with
+# no wait for an acknowledgment (L, the demoted holder, holds lw2, which
+# rule 2 is for, increment 3). H then holds lw, not lw2. H2_LEASE_PROMOTE=long holds the rollback 12 s past its
+# first round, longer than L, and reads that L's renewals anchored H's
+# clock during it, so H is not down at its first write. Expected readings in
+# p8-notes/lease23/expected.md.
+PROMOTE=${H2_LEASE_PROMOTE:-short}
+case $PROMOTE in short|long) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_PROMOTE is short or long" >&2; exit 2;; esac
 LAPSE=${H2_LEASE_LAPSE:-renewal}	# lapse's: the hold after renewals (renewal) or before the grant (grant)
 # H2_LEASE_PRUNE, prune's and pruneraise's: set (the default) writes H's
 # sync_prune 1 and sync_walks 0; default leaves both as loaded, 0 and 1,
@@ -638,7 +654,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
+case $LEASE in 0) ;; copy|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1910,6 +1926,38 @@ read)
 	echo "$2-sum $(sha256sum < /tmp/h2rd | cut -c1-16)"
 	rm -f /tmp/h2rd /tmp/h2rd-err
 	;;
+param)
+	# param <tag> <name> <value>: a module parameter set, read back
+	echo "$4" > $P/$3 || { echo "wire: COULD-NOT-RUN: the module has no $3; it is not a HAMMER2_LOCKDEBUG build"; exit 2; }
+	echo "$2-$3 $(cat $P/$3)"
+	;;
+held)
+	# held <tag>: the replica's pass held after a round that acted (the
+	# promote cell), awaited 120 s, and what that round acted on
+	n=0; until [ "$(klog 'hammer2: sync round held')" -ge 1 ] || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "$2-held $(klog 'hammer2: sync round held')"
+	echo "$2-acted $(kl | sed -n 's/.*syncsnap: verify clindex [0-9]* round [0-9]* acted \([0-9]*\) .*/\1/p' | tail -1)"
+	;;
+rollback)
+	# rollback <tag>: after a promotion, the election's rollback and the
+	# raise (row 8): the request, the pass it ended, the verdict, the
+	# hold's lines, the raise's figures in hex, the down lines, the
+	# renewals the holder served while it waited, and the target on ROOT
+	echo 0 > $P/sync_round_hold_ms 2>/dev/null; echo 0 > $P/lease_p3_hold_ms 2>/dev/null
+	echo "$2-asked $(klog 'lease rollback clindex [0-9]* asked')"
+	echo "$2-ended $(klog 'syncsnap: pass ended at round [0-9]* clindex [0-9]*: a rollback is asked')"
+	echo "$2-verified $(klog 'lease rollback clindex .*, verified$')"
+	echo "$2-notver $(klog 'lease rollback clindex .*, not verified$')"
+	echo "$2-notarget $(klog 'lease rollback clindex [0-9]*: no target')"
+	echo "$2-p3held $(klog 'hammer2: lease rollback held')"
+	echo "$2-rounds $(kl | sed -n 's/.*lease rollback clindex [0-9]* from .*: rounds \([0-9]*\),.*/\1/p' | tail -1)"
+	r=$(kl | grep 'lease term [0-9]* raise: ' | tail -1)
+	echo "$2-raises $(klog 'lease term [0-9]* raise: ')"
+	echo "$2-raise $(printf '%s\n' "$r" | sed -n 's/.*lease term \([0-9]*\) raise: transaction id \([0-9a-f]*\) to \([0-9a-f]*\), cut \([0-9a-f]*\), root \([0-9a-f]*\)$/\1 \2 \3 \4 \5/p')"
+	echo "$2-down $(klog 'lease term [0-9]* down: its bound passed')"
+	echo "$2-renew $(kl | awk '/lease rollback clindex [0-9]* asked/ { a = 1 } a && /lease rollback clindex .* from / { exit } a && /lease: renewal from serial / { n++ } END { print n + 0 }')"
+	echo "$2-tgt $(hammer2 -s $R pfs-list 2>/dev/null | grep -c 'CL\.h2sync-tgt')"
+	;;
 lines)
 	echo "lease-refused $(( $(klog 'HM2 lease[a-z]* refused') + $(klog 'HM2 verified refused') ))"
 	echo "lease-credited $(klog 'lease: verified from')"
@@ -3101,6 +3149,15 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LL lease.sh ackms 3000 ck && phase $LL lease.sh write lw3 &&
 		    phase $LL lease.sh ended ce lw3 &&
 		    phase $LH lease.sh nopass cn "$(num "$(val $LH cp-ver1)" 0)" "$(num "$(val $LH cp-nq1)" 0)" lw lw2 lw3;;
+	promote) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
+		    phase $LH lease.sh param rh sync_round_hold_ms 30000 &&
+		    { [ "$PROMOTE" != long ] || phase $LH lease.sh param ph lease_p3_hold_ms 12000; } &&
+		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd &&
+		    phase $LL lease.sh ro lo && phase $LL lease.sh param rl lease_rec_lost 1 &&
+		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
+		    phase $LH lease.sh read hr1 lw && phase $LH lease.sh read hr2 lw2 &&
+		    phase $LH lease.sh ackoff && phase $LH lease.sh write hw;;
 	prune)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs &&
 		    phase $LL lease.sh write lw && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh pruneon pn $PRUNEARM && phase $LL lease.sh bulk lb 100 &&
@@ -3494,6 +3551,24 @@ if [ "$LEASE" != 0 ]; then
 		hcut=$(grep 'syncsnap: level clindex' "$hk" 2>/dev/null | tail -1 | sed -n 's/.* cut \([0-9a-f]\{16\}\) error 0$/\1/p')
 		nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 1 data_term 1 held 0 cut 0x$hcut ")
 		rec "$LL" 1 1 1 && [ -n "$hcut" ] && [ "$hcut" != 0000000000000000 ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "copy: the media carry L at term 1 held, and H at term 1, data_term 1, not held, with its last verified cut" $? "L $(rr "$LL") H $(rr "$LH"), H's last level cut ${hcut:-none}";;
+	promote)
+		# hgt <a> <b>: a above b, both 16 hex digits, so the order is the text's
+		hgt() { [ ${#1} = 16 ] && [ ${#2} = 16 ] && [ "$1" != "$2" ] && printf '%s\n%s\n' "$2" "$1" | LC_ALL=C sort -c 2>/dev/null; }
+		hk=$FIXDIR/wire-run-$stamp-$(printf %s "$LH" | tr AB ab).klog
+		hcut=$(grep 'syncsnap: level clindex' "$hk" 2>/dev/null | grep ' error 0$' | tail -1 | sed -n 's/.* cut \([0-9a-f]\{16\}\) error 0$/\1/p')
+		rr8=$(val "$LH" rb-raise); rt=$(echo "$rr8" | cut -d' ' -f1); ro8=$(echo "$rr8" | cut -d' ' -f2); rn=$(echo "$rr8" | cut -d' ' -f3); rcut=$(echo "$rr8" | cut -d' ' -f4); rroot=$(echo "$rr8" | cut -d' ' -f5)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ -n "$hcut" ] && [ "$hcut" != 0000000000000000 ]; check "promote: L elected at term 1 writes lw, and H's verified pass copies it and records its cut" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), lw on H's media $(val "$LH" cp-media-lw), cut ${hcut:-none}"
+		[ "$(num "$(val "$LH" hd-held)" 0)" = 1 ] && [ "$(num "$(val "$LH" hd-acted)" 0)" -ge 1 ] && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(val "$LL" lw2-err)" = "Connection timed out" ]; check "promote: H's next pass copies lw2 in its first round and is held there, lw2 unacknowledged on L" $? "${LH:-?} holds $(val "$LH" hd-held), the round acted $(val "$LH" hd-acted); ${LL:-?} lw2 rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)'"
+		[ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" lo-mode)" = ro ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "promote: L remounts read-only, ending its term, and answers with a lost record" $? "${LL:-?} remount rc $(val "$LL" lo-rc), mode $(val "$LL" lo-mode), lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
+		[ "$(val "$LH" hp-rc)" = 0 ] && [ "$(val "$LH" hp-mode)" = rw ] && [ "$(val "$LH" hp-clid)" = "$ca" ] && [ "$(val "$LH" hp-last)" = "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" ]; check "promote: H's remount to read-write elects it at term 2" $? "${LH:-?} rc $(val "$LH" hp-rc), mode $(val "$LH" hp-mode), $(val "$LH" hp-lines) line(s), last: $(val "$LH" hp-last)"
+		[ "$(num "$(val "$LH" rb-asked)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-ended)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-verified)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-notver)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-notarget)" 1)" = 0 ] && [ "$(num "$(val "$LH" rb-tgt)" 1)" = 0 ]; check "promote: the election asks H's thread for the rollback, which ends the held pass, verifies, and the target is deleted" $? "${LH:-?} asked $(val "$LH" rb-asked), pass ended $(val "$LH" rb-ended), rollbacks verified $(val "$LH" rb-verified) not $(val "$LH" rb-notver), no target $(val "$LH" rb-notarget), rounds $(val "$LH" rb-rounds), target listed $(val "$LH" rb-tgt)"
+		[ "$(num "$(val "$LH" rb-raises)" 0)" = 1 ] && [ "$rt" = 2 ] && [ "$rcut" = "$hcut" ] && hgt "$rn" "$rcut" && hgt "$rn" "$rroot"; check "promote: rule 1 raises H's transaction id past its recorded cut and its element root's newest at term 2" $? "${LH:-?} raises $(val "$LH" rb-raises): term ${rt:-?}, id ${ro8:-?} to ${rn:-?}, cut ${rcut:-?} (level ${hcut:-none}), root ${rroot:-?}"
+		[ "$(val "$LH" hr1-rc)" = 0 ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "No such file or directory" ] && [ "$(val "$LH" hw-rc)" = 0 ]; check "promote: H, the holder, serves lw as L wrote it and not lw2, and writes" $? "${LH:-?} lw rc $(val "$LH" hr1-rc) sum $(val "$LH" hr1-sum) against L's $(val "$LL" lw-sum); lw2 rc $(val "$LH" hr2-rc) '$(val "$LH" hr2-err)'; write rc $(val "$LH" hw-rc) '$(val "$LH" hw-err)'"
+		if [ "$PROMOTE" = long ]; then
+			[ "$(num "$(val "$LH" rb-p3held)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-rounds)" 0)" -ge 2 ] && [ "$(num "$(val "$LH" rb-renew)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rb-down)" 1)" = 0 ]; check "promote: a rollback held 12 s, longer than L, is anchored by L's renewals and leaves H not down" $? "${LH:-?} rollback holds $(val "$LH" rb-p3held), rounds $(val "$LH" rb-rounds), renewals served while it waited $(val "$LH" rb-renew), down lines $(val "$LH" rb-down)"
+		fi
+		nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 2 data_term 2 held 1 cut 0x$hcut ")
+		[ -n "$hcut" ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "promote: H's media carry it at term 2 held, its cut the one it verified at" $? "H $(rr "$LH"), level cut ${hcut:-none}";;
 	idle)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ]; check "idle: L elected by its remount at term 1 writes a file as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc)"
 		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "idle: H's pass verifies and ROOT's sync commits L's file to H's media" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, sync rc $(val "$LH" cp-sync-rc), lw $(val "$LH" cp-media-lw)"
