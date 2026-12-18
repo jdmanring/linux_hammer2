@@ -82,7 +82,8 @@ At a glance, on a kernel of 7.3 or newer:
   holder refusing renewals past its bound since 1.0.156, and a voter
   waiting W before it grants a later term since 1.0.157, and a
   replica's pruned verification credited since 1.0.161, a replica
-  pruning by default since 1.0.163 (`doc/LEASE_PROTOCOL_DESIGN.md`)
+  pruning by default since 1.0.163, and a holder past its bound
+  refusing its calls since 1.0.164 (`doc/LEASE_PROTOCOL_DESIGN.md`)
 + not yet: a package, and any write to media that is not a scratch
   image
 + not built: `O_DIRECT`, which is refused by decision. What a root

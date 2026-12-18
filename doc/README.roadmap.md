@@ -57,8 +57,8 @@ way (1.0.153), the holder's reserve reading the replica's room
 (1.0.154), a replica renewing the holder's lease on a ping of its
 own (1.0.155), the holder refusing renewals past its bound (1.0.156), a voter
 waiting W before it grants a later term (1.0.157), a replica's pruned
-verification credited (1.0.161) and a replica pruning by default
-(1.0.163), and the
+verification credited (1.0.161), a replica pruning by default
+(1.0.163) and a holder past its bound refusing its calls (1.0.164), and the
 link between hosts can run over kTLS with a pre-shared key, read on one guest
 (1.0.75) and between two (1.0.78), each key held to the cluster ids it
 is bound to, and the synchronization pass read over that link since 1.0.80.
