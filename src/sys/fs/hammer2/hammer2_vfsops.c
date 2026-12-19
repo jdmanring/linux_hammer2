@@ -566,7 +566,12 @@ hammer2_debug_hold(unsigned int ms, const char *what)
  * grant committed, the request not sent) or grant (a majority's grants
  * counted, nothing held), prints the phase and the term it asks, clears
  * the parameter and holds 120 s with no lock held, so the host can cut
- * the guest's power there.  Debug build only; empty fails nothing.
+ * the guest's power there.  Debug build only; empty fails nothing.  No
+ * lock is taken, since the kernel holds the module's parameter lock
+ * across a parameter's store and lease_elect's store runs an election:
+ * taking it here deadlocked every election that parameter started.  The
+ * read is unlocked as xop_gap_desc's is, and the clear is one exchange
+ * of the first byte, the word the parameter's single writer stores.
  */
 static char hammer2_fail_lease_at[16];
 module_param_string(fail_lease_at, hammer2_fail_lease_at,
@@ -575,14 +580,8 @@ module_param_string(fail_lease_at, hammer2_fail_lease_at,
 void
 hammer2_lease_fail_at(const char *phase, uint32_t want)
 {
-	int hit;
-
-	kernel_param_lock(THIS_MODULE);
-	hit = sysfs_streq(hammer2_fail_lease_at, phase);
-	if (hit)
-		hammer2_fail_lease_at[0] = 0;
-	kernel_param_unlock(THIS_MODULE);
-	if (!hit)
+	if (!sysfs_streq(hammer2_fail_lease_at, phase) ||
+	    xchg(&hammer2_fail_lease_at[0], 0) == 0)
 		return;
 	pr_info("hammer2: lease fail_lease_at %s: term %u\n", phase, want);
 	hammer2_debug_hold(120000, "lease fail_lease_at");
