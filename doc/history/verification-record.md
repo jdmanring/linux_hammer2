@@ -36444,3 +36444,352 @@ outputs pin `8f1661db`.
   finds it and turns pruning off module-wide. Trigger: a harness that
   drives an emergency remount. Row 8's demotion leaves by unmount and a
   read-only mount and does not take this path.
+
+## A lease holder past its bound refuses its calls until the unmount, 2026-12-18
+
+Row 8's first increment in the lease note's section 16. Since 1.0.156 a
+holder refused renewals once its bound passed, but its frontend still
+read and wrote: past the bound a replica can grant term T+1 to another
+member while the old holder keeps answering reads from a tree no
+majority now vouches for and accepting writes it can never commit. The
+lease note's section 7 and the cluster note's decision C fixed what the
+state must refuse and how, after ext4 and XFS; this increment builds it
+for the bound, the one trigger two masters can reach.
+
+`0b64c3a4`: `hammer2_lease_down()` (`hammer2_remote.c`) compares
+`jiffies` with the term's bound under the clock's lock and latches
+`pmp->lease_down` once, recording `EIO` in the PFS's `fsync_err`, waking
+the acknowledgment's waiters and printing one line; the unmount clears
+it after the holder is unset. The clock now carries its PFS, the lapse
+work calls the predicate, and `hammer2_lease_holder_set()` publishes the
+clock before the term (`smp_store_release` against the predicate's
+`smp_load_acquire`) and returns `ENOMEM` rather than leave a held term
+with no clock, which fails the election. The ten modifying vnode entries
+and seven PFS-tested ioctls refuse through `hammer2_pfs_refuses()`, the
+device mark or the state; `open`, `mmap`, `read_iter`, `splice_read` (new
+wrappers), `readdir`, `llseek`, `fiemap` and `writepages` refuse whatever
+the mode; `->sync_fs` answers `EIO` after its body, the waiting `fsync`
+wakes to `EIO`, and `hammer2_reconfigure()` refuses a remount that changes the
+read-only state `EROFS`, as ext4 does while shut down (`fs/ext4/super.c:6736-6740`). The
+three copyinfo ioctls keep their device test: they write the header's
+rows, which the demotion needs writable. A mapping made before the latch faults nothing in after it (`ba3878d2`,
+`->fault` answering `SIGBUS` and fault-around mapping nothing), where
+ext4 and XFS leave `filemap_fault()` unguarded; `writepages` leaves its folios
+dirty, as ext4's does (`fs/ext4/inode.c:2799`), and the unmount's
+eviction drops them; the note's item 2 asked for the drop at the latch.
+A majority's refusal of a renewal and a `VERIFIED` naming a later term
+are `DEFER(stage 4's third member)`: with two masters neither can
+happen without this holder's own grant. The renewal serve's deferral for
+a holder whose device is in error, which named this row as its trigger,
+names the failure matrix's media cell now (`41898d5d`).
+
+`d008a584`: the lapse cell, after its renewal phases, reads L past its
+bound through `lease.sh down`: the down line's count, a create, an `ls`
+and a `sync -f` with their errors, a `stat`'s status, a `remount,ro`'s
+status and the mount's mode from `/proc/mounts`, judged by one new
+check. Review round 1 found the readdir member reached the open
+refusal instead and the remount judged by any failure; `ff7b0142`
+starts a process before the bound that holds the directory open and a
+file mapped, and after it reads `getdents64`, the untouched mapping in
+a child, and the remount by `mount(2)`, each by its errno or signal.
+`d08cebea` and `90813c6d` carry the state into the lease note (section 7's
+as-built paragraph and section 8's), decision C, the testing row, the
+status page, the deferral ledger and the style baseline (1,902 to
+1,913, and 1,915 with the readlink refusal; no new category).
+
+Design review: one round (`slot:opus`), FIX-FIRST, seven findings, six
+held and built (the remount, the test in `->sync_fs` and the commit
+rather than the shared body, a held term with no clock, the copyinfo
+ioctls' device test stated, readdir, llseek and fiemap) and one refuted
+at its lines (ext4 `fs/ext4/file.c:887-890` and XFS `xfs_file.c:1776`
+refuse `mmap` and `open` whatever the mode);
+`p8-notes/lease22/review-design-shut-round1-dispositions.md`.
+
+Trials, on `h2debug-7.3tls`, expectations in `expected-shut.md` written
+before each. Trial 1 at `90813c6d`: `lapse` and `lapse-grant` failed the
+shutdown check on its create member alone, the harness's: `: > f 2>
+err` sets `2>` after the failing open, so the error file stayed empty
+(`4835d343` groups it). Three cells outside the prediction failed on the
+state itself, each klog holding L's down line before the failing call:
+with the link hung up L's bound passes 7.5 to 10 s after the hang-up,
+before a 10 s acknowledgment bound counted from the call, so
+`full-nolink`'s 512 MiB write, `syncfs`'s hung-link `syncfs` and
+`copy`'s third `fsync` answered `EIO` where the cells read the pre-row-8
+`ETIMEDOUT` (`d8571033` and `ae491f28` move each inside L's bound). Code
+review round 2 found `readlink` still served past the bound (below).
+Trial 2 at `ae491f28` with the readlink refusal: the three moved cells
+exit 0 (37, 42, 37), and the lapse runs failed their readlink member on
+an empty error, coreutils `readlink` printing nothing without `-v`
+(`cb2ba8c1`). Trial 3 at `cb2ba8c1`: `lapse` and `lapse-grant` exit 0
+at 39, readlink rc 1 `Input/output error`; `lapse-ctl` (noshut),
+`lapse-nofault` and `lapse-nolink` exit 1 on the shutdown check alone
+(down 0; mapped read signal 0; readlink rc 0).
+
+Code review: round 1 (`slot:opus`, `42282e19..d08cebea`) FIX-FIRST
+(`review-code-round1-dispositions.md`): the mapping's fault path open
+(held, `ba3878d2`), the lapse check's readdir and remount members
+(held, `ff7b0142`), four comments (held), ext4's `mmap` precedent
+(refuted at `fs/ext4/file.c:887-890`, lines added), and the version
+named ahead of its row (refuted: the row is this series' last commit).
+Round 2 on the fixes, `slot:opus` over `42282e19..90813c6d`,
+FIX-FIRST (`review-code-round2-dispositions.md`): a symlink's
+`->get_link` was `page_get_link()`, ungated, so a holder past its bound
+answered `readlink`, as ext4 does and XFS does not
+(`fs/xfs/xfs_symlink.c:42-43`); `26e1b841` puts `hammer2_get_link()`
+ahead of it, with the control `nolink`; the create capture, a comment,
+the note's remount scope and a hold left without its go held and
+fixed; the readahead half refused, since every way out of the cache is
+refused. Round 3, the last, over `90813c6d..ae491f28`, FIX-FIRST
+(`review-code-round3-dispositions.md`): the readlink member's empty
+error (fixed by `cb2ba8c1`, outside its range), three prose citations
+in the cluster note off by up to two lines and the testing row's F1
+figure (`afe69556`); the readlink refusal under an RCU walk refuted
+(`hammer2_get_link()` reads neither dentry nor page and does not
+sleep), the rest no change. The cap is reached; prose alone changed
+after it.
+
+Final batch at `afe69556` (`final.log`, 09:23 to 11:28Z, cores 0
+before and after every run), on `h2kasan-7.3tls` with the controls
+built from `26e1b841`: `lapse` and `lapse-grant` exit 0 at 39;
+`lapse-ctl` (noshut, down 0, create and open served), `lapse-nofault`
+and `lapse-nolink` exit 1 on the shutdown check alone; `renew` 38,
+`elect` 37, `syncfs` 37, `copy` 42, `idle` 38, `mount` 37, `down` 37,
+`full-full` 37, `full-nolink` 37, `frozen-replica` 43, the dmsg TLS
+lease mode 25, `wire-tls` 41, `cluster-sync.sh` 65, all exit 0;
+`test-fixtures.sh` and `test-enospc.sh` 0 failures on both kernels.
+Three runs failed on the harness, none on the shutdown state, each read
+from its klog before anything changed. `prune-default` failed its
+credit check: the copy window held a pruned pass after the first
+(`2862c14c` lets it). `wait` failed two checks reading the voter's
+newest renewal after its grant rather than before (`ca12a58b`).
+`wire-prune` failed its `more` reading: B's media named 5 files beside
+one snapshot, `CL.h2sync-tgt`, 6 s after the write, since the audited
+verification had deleted the target in memory and the media header
+written mid-pass still named it (`fixtures/wire-run-20261218-024805-b.klog`);
+`082711f4` waits on both sides until the files equal five per snapshot
+named. The three reran alone at `082711f4` (`rerun.log`, 11:28 to 12:00Z, cores 0 before and after every run) on both kernels: `prune-default` 38, `wait` 39 and `wire-prune` 51, all exit 0. `prune-default`'s window read verified 2, pruned 1, commits 2, credited 2 on KASAN and verified 1, pruned 0, commits 1, credited 1 on debug, so its pruned-credit member was exercised on KASAN alone in this rerun; trial 1's debug run at `90813c6d` read 3 pruned verifications over the run.
+
+Instruments at the final source `26e1b841` (`host-instruments-26e1b841.log`;
+`ba3878d2` read the same before the readlink wrapper): W=1
+0 warning or error lines over the four kernel trees, plain and with
+`HAMMER2_INVARIANTS`; the analyzer's 16 and smatch's 59 candidates the
+same sets as `88d74e22`'s, 0 rows differing after line numbers are
+normalized; the compile database 24 entries.
+
+Left open: the device-in-error refusal at once (section 14's media
+cell), the majority's refusal and the later term's `VERIFIED` as
+triggers (stage 4).
+
+## A promoted lease member rolls back to its cut before its first write, 2026-12-18
+
+Row 8's second increment in the lease note's section 16: P3, rule 1's
+raise and M1'. A member elected while its element held part of a later
+pass beside the target that pass took served that partial copy as its
+tree. The election wrote its held rows, committed and cleared `rdonly`
+with no rollback to the recorded cut and no raise of the transaction id
+past it, and a crash between a verdict's commit and its target's delete
+left a target below the recorded cut.
+
+`76541eeb`: a mount's election that won its term asks the element's own
+slot thread for P3 when a target is on the device
+(`hammer2_lease_rollback()`, `hammer2_remote.c`), waits with
+`hammer2_mntlk` released and bounded by `lease_p3_ms`, deletes the target
+and only then writes the held rows; any refusal gives the term back and
+answers the mount `EBUSY`. P3 is a function of its own in the thread,
+`hammer2_sync_pass_p3()`: rounds of the snapshot compare with the target
+as source, every inode compared, an element chain at or above the cut
+treated as different and the three keep arms off. It reaches no verdict,
+so it records, commits, acknowledges and credits nothing. The
+transaction id is raised past the element root's newest before P3 and
+past the cut and the root after the commit (`hammer2_pfs_raise_tid_cut()`).
+A verified pass deletes its target before recording its level (M1'), a
+delete refused for the lock withholds the credit, and a pass that finds
+the holder set under the lock takes no snapshot. `43eea5ce` ends a pass
+of the old term at its next round once a rollback is asked of its slot,
+and adds the debug knob `lease_rec_lost` (every lease command answered
+with a zero record), the one two-master shape in which a replica leads
+and its rollback runs. `8c7273ea` is the promote cell
+(`H2_LEASE_PROMOTE=short|long`); `2db3ac2e` the documents.
+
+Code review round 1 found a race the design had not: a verified pass
+deletes its target under a try of `hammer2_mntlk`, then records its
+level with no lock held. An election on the same member in that window
+found no target, skipped the rollback, wrote the held record and raised;
+the level written after it cleared `HELD` and set the data term, so the
+holder's media said it held nothing. `67763947` puts a debug hold
+(`sync_level_hold_ms`) between the delete and the level, `8724c7a9` the
+arm `H2_LEASE_PROMOTE=level` that elects across it, and `025f306e` the
+fix: `hammer2_lease_record_level()` answers `ESTALE` while the member's
+`lease_holder` is set, read under the volume data lock, after the
+election's release store of the holder; `ESTALE` withholds the credit.
+The same commit rechecks P3's slot and ticket under the lock. Round 1's
+promised freeze control is `35995531`, `H2_LEASE_PROMOTE=frozen`: a
+freeze of the element's mount waiting in `hammer2_freeze_fs()` while a
+pass holds `wr_inflight`, so P3's `hammer2_pfs_wbegin()` refuses and the
+remount answers `EBUSY`. `c00c66f8` carries both into the documents (216
+citations remapped from `35995531`, 9 by hand; origin rows).
+
+Design review: three rounds (`slot:opus`), each FIX-FIRST
+(`review-design-round{1,2,3}-dispositions.md`), the cap. Held and built:
+P3 asked by a flag of its own ahead of the holder skip, the wait bounded
+by its own parameter, P3 a function off the verdict's path, the four
+effects of a replica verdict assigned to the election. Refuted at their
+lines: the remount's unmount running through P3 (`s_umount` held for
+writing, `fs/namespace.c:3523`, `fs/super.c:584-586`) and moving the
+holder after P3 (the grant's commit needs it first). Code review round 1
+(`slot:opus`, over `cb2ba8c1..76541eeb`) FIX-FIRST
+(`review-code-round1-dispositions.md`): the level race held and fixed,
+the slot recheck held in part, a NULL label refuted
+(`hammer2_pfsalloc()` sets it, `hammer2_vfsops.c:1112` at `025f306e`), one no change. Round 2
+over the fix and the two arms returned SIGN-OFF with no line cited and a
+premise the code refutes (that `hammer2_mntlk` is held across the
+election); it is set aside (`review-code-round2-dispositions.md`), and the
+fix's review is stated here as thin. No third round: `src/` changed once
+after round 1.
+
+Trial 2 at `025f306e` on debug (`trial2.log`, predictions in
+`expected.md` "Amended before trial 2"; trial 1, pinned before `src/`
+moved, never ran, so this was the promote cell's first reading) ran
+every promote arm to exit 1 on one refusal: L, term 1's holder remounted
+read-only, answered H's request for term 2 with `EIO`
+(`wire-run-20261218-040436-b.klog`, "HM2 leaseterm 2 from CL answered
+5"), so H's election read "no majority granted the term, error 30 ...
+votes 1" and no check after it could pass. The seven lease cells that
+elect read their last counts (elect 37, mount 37, restart 39, copy 42,
+idle 38, down 37, lapse 39) with no rollback asked. `probe-eio.sh` (lease5's kprobe events and
+the grant's return) read the grant's sync collect `ENOTCONN` (524288)
+from `hammer2_inode_chain_flush()` and the grant return 5, every device
+writeback return 0 (`probe-eio-reading.md`), and L's volume dump carried
+term 2 all the same: a committed term answered as failed. The commit
+read the PFS's error sequence, which also carries the cluster's quorum
+errors, and with CL's element detached when L took term 1 the inode flush
+over the cluster no longer reached quorum. This is lease5's Left open
+item, whose trigger a holder's commit named. `1672def1`: the commit reads
+the device whose voldata holds the rows, its mapping's error sequence
+sampled across the sync and `hammer2_dev_in_error()`. The same trial read
+a harness defect in the level arm: `phase` runs its script over ssh,
+which joined "sync level" into two words, so the hold phase waited 120 s
+for a line nothing prints (`6468b9f1`, one word).
+
+Trial 3 at `6468b9f1` on debug (`trial3.log`, `expected.md` "Amended
+before trial 3") read the fix: no grant answered 5 in any klog, and in
+the short arm L's rollback was asked, its held pass ended and verified,
+and H raised its counter. The arms still failed past that, on H's own
+term: its clock anchored at the ask (51.9 s) and its election came at
+69.8 s, after the 30 s round hold, so the term read lapsed at the
+election itself ("L 10000 ms, newest majority renewal 17941 ms before",
+`trial3-bound-reading.md`) and H answered `EIO` to its reads and write
+(short 1 of 40 checks, long 2 of 41, level 1 of 40). L, remounted
+read-only in place, had detached CL's element at H's takeover of term 1
+and never registered it again (`trial3-bound-reading.md`): registration
+runs when a span arrives or the link comes up, and takes only spans not
+yet tried, so L renewed nothing and ran no pass. The frozen arm passed at
+39 as predicted (rollback refused, no raise on H). The noheld control
+could not reach its subject: the held pass pruned, so the term arm
+refused its level before the holder test (`level-estale` 1 with the
+mutation), and the run is void as a control. nop3 failed its two
+predicted checks and route 3's skip count on A (0), read again in
+trial 4. The seven electing cells read their trial 2 counts (elect 37,
+mount 37, restart 39, copy 42, idle 38, down 37, lapse 39). `20b65547`
+ends L's term the way section 7's route needs and the wait cell's open
+arm already did: the relay hangs the pair up, L's device is closed and
+opened again with CL read-only, both sides dial, and H's remount waits
+for the registration; the holds go to 60 s, and the level arm keeps
+H's passes unpruned so the held pass reaches the holder test. The note's
+section 12 said the remount registers; `0bb9ec28` corrects it.
+
+Trial 4 at `34b88c17` on debug (`trial4.log`, "Amended before trial
+4") read the route working: in every arm L registered H's CL again
+after the reopen (`remote element CL registered` twice on each side)
+and renewed H's term (19 to 24 renewals on H), the short arm's rollback
+was asked, ended and verified, the level arm's held pass was refused
+`ESTALE` after the election, the noheld control reached its subject (the
+level written with error 0, H's record without `held` and its media at
+cut 0x43), and frozen passed at 39. Every arm that reached H's write
+failed it `EEXIST`, the backend reporting "unable to insert inum
+0000000000000400": the promoted holder's inode allocator stood where its
+read-only mount had set it, below the inodes its passes had copied from
+L, and the flush writes that value back over the root's `pfs_inum`. No
+earlier cell wrote on a promoted holder. `9f9f98a2` raises the
+allocator, at each verified pass from a remote source, to the snapshot
+root's `pfs_inum`, which the snapshot sets above every inode it holds,
+before the level and the commit. The long arm failed on its own timing:
+the 60 s round hold ended 64 s after it began and the rollback's 12 s
+hold then passed `lease_p3_ms`, 60 s from the ask; the holds went back
+to 30 s (`6b91a766`), the ask having come 13.5 s into the hold. Code
+review round 3, the last (`review-code-round3.md`, dispositions beside
+it), found that `1672def1` had dropped the flush errors the PFS's
+sequence carried: a failed flush of the device's chains skips the
+header and marks neither the mapping nor the device, so a grant could
+answer 0 for a term no header carried. `dd2a4685` counts the volume
+step's failures on the device, and `ioctl-remote.sh` drives it with
+allocations refused under a grant (`6b91a766`).
+
+Trial 5 at `72d5a37b` on debug (`trial5.log`, "Amended before trial
+5") read the promotion whole: short 40, long 41, frozen 39 and level 40
+checks, every one exit 0, H's create answering 0 and a `syncsnap:
+inode numbers` line on H in each arm that verified; the controls failed
+their own checks alone, noheld 3 of 40 (the raise's cut, the level, the
+media), nop3 2 of 40 (no rollback asked, H serving lw2) and noinum 1 of
+40 (H's create `EEXIST`, no raise line). Its new ioctl-remote case was
+void on both modules: the refused allocations failed the new inode's
+insert, which this port runs at sync (`hammer2_inode_chain_ins()`), and
+the flush then modified nothing, so no volume step failed and the grant
+answered 0 for a header that was written. `a4cbed76` gives
+`fail_cache_flush` a third site that fails the volume step's chain flush
+as a parent modify out of space would (`hammer2_flush.c`, the parent
+modify that answers `ENOSPC`), and `8baa9e27` drives the case through
+it.
+
+Trial 6 at `68e453d9` (`trial6.log`, "Amended before trial 6"; a
+first attempt was could-not-run on fixture disks a stopped batch had
+left in both guests' stored definitions, kept under `void/`):
+ioctl-remote with the tip module exit 0 at 113 checks, the grant over
+the failed chain flush answering `EIO` (`grant-alloc` -5, one volume
+step flush error in its window) and the device-in-error image's media at
+term 65540, both images clean to `fsck_hammer2`; the control without the
+count exit 1 on `grant-alloc` alone, 0 where -5, its premise line
+present.
+
+Final batch at `68e453d9` (`final.log`, 14:48 to 17:46Z, cores 0 before
+and after every run), with the controls built from `a4cbed76`:
+`h2debug-7.3tls` ran the 17 electing and off-lease shapes trial 6 did
+not (elect 37, mount 37, restart 39, copy 42, idle 38, down 37, lapse
+39, renew 38, wait 39, syncfs 37, lapse-grant 39, prune-default 38,
+full-full 37, frozen-replica 43, the dmsg TLS lease mode 25, `wire-tls`
+41 and `cluster-sync.sh` 65, all exit 0) and `test-fixtures.sh` and
+`test-enospc.sh` 0 failures. `h2kasan-7.3tls` ran the four promote arms
+(short 40, long 41, frozen 39, level 40, all exit 0) and their three
+controls, each exit 1 on its own checks alone: `noheld` 3 of 40 (the
+raise, the level the election took, the media at the cut before the
+election), `nop3` 2 of 40 (no rollback asked, H serving lw2) and `noinum`
+1 of 40 (H's create `EEXIST`), then the same 17 cells at their debug
+counts, fixtures and enospc 0. The 37 wire klogs held 0 kernel report
+lines, and the dmsg lease run 0 by its own check; `answered 5` 0 in all.
+
+Instruments at the final source `a4cbed76`
+(`host-instruments-a4cbed76.log`): W=1 0 warning or error lines over the
+four kernel trees, plain and with `HAMMER2_INVARIANTS`; the analyzer's 16
+and smatch's 59 candidates the same sets as `26e1b841`'s; the compile
+database 24 entries. The two fixes after code review round 3, the last,
+are unaudited.
+
+Left open: the crash between a verdict's commit and its target's delete
+(M1) is closed by the order and not driven, since no cell cuts a guest
+between the two; the first write after a promotion is read by the cell's
+file reads, not by a media dump of the element. A demoted holder registers the new holder's element only after a
+redial: registration runs when a span arrives or the link comes up and
+takes only untried spans, so the lease note's own route (unmount, mount
+read-only) leaves it with no source while the link stays up on ROOT's
+row; the promote cell redials, and row 8's increment 3 builds a retry
+(`p8-notes/lease24/design-reading.md`, its last section). The new
+holder's clock is anchored at its ask, so a promotion whose rollback
+outlasts L with no voter renewing it is down at its election (trial
+3); the anchor stays at the ask, since anchoring at the commit would
+hold past the voter's promise. A failed sync of another PFS on the
+device inside a grant's window fails the grant (the count is the
+device's); no cell drives it. The natural route to the count, a parent
+modify out of space in the flush, is not driven either: the knob's third
+site stands in for it. The PFS root's own flush return,
+discarded at the top of the flush XOP, is upstream's shape and does not
+bear on the rows.
