@@ -2833,7 +2833,7 @@ something else and is redone.
 | 7b | lever 2's S5 event; whether a pruned pass may acknowledge | stands as the decision point, with the lean that it may (section 1's (b)), the acknowledging pass then writing the cut; gated on N8d's detection line and periodic unpruned round existing. Built: a pruned verification on a lease replica is credited in the term it pruned in, the first verified pass of a term is unpruned, and the detection line names the recorded cut (`doc/SYNC_DESIGN.md`, "As built (step 7b)") | 1, 3 |
 | 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place. Built: the shutdown state at the bound (1.0.164); P3 and rule 1's raise in the promotion path (1.0.165); rule 2 and the retry (1.0.166) | 7, 10, 11 |
 | 8c | none | new: the lease's time. The ping and its reply carry the term and the record, anchors on both sides, the replica's wait `W`, the holder's bound into the shutdown state. Loopback arm first, as 4b | 8 |
-| 9 | `fail_lease_at` and the harness | stands, one phase name per section 13 placement; the harness is `cluster-wire.sh H2_LEASE=<cell>` | 13 |
+| 9 | `fail_lease_at` and the harness | stands, one phase name per section 13 placement; the harness is `cluster-wire.sh H2_LEASE=<cell>`; `fail_lease_at` and the elcut cell at the election (1.0.167) | 13 |
 | 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c and the healthy cell's SLAVE arm (section 14) | 13, 14 |
 | 11 | record, rows, matrix rows | stands | |
 
