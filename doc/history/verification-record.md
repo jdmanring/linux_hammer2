@@ -36912,3 +36912,153 @@ holder's cut even where this element's copy equals the holder's, so a
 large stray set costs a full replace. The third member's replica of an
 older term whose last pass did not finish needs rule 2 too
 (`DEFER(stage 4's third member)` beside the shutdown state's deferrals).
+
+---
+
+## The election cut, and the candidate recovering past it, 2026-12-19
+
+Row 9 of the lease note's section 16: `fail_lease_at`, the
+`HAMMER2_LOCKDEBUG` parameter that holds an election at a named phase
+of the lease's three-commit order so that a power cut lands there.
+
+`a2a8b0ac`: `hammer2_lease_fail_at()` (`hammer2_vfsops.c`), three
+phases named by `fail_lease_at`: after the gather (`prepare`), after
+the candidate's own grant is committed and the lock let go (`persist`),
+and after a peer's answer is counted when the grants make a majority
+(`grant`). At the named phase the election prints the phase and the
+term it was asked for, clears the parameter
+and holds 120 s with no lock held, so a host can cut the guest's power
+there; the grant phase fires only when a majority's grants are counted
+(`votes * 2 > members`), so an attempt a promise refused leaves the
+parameter set for the retry. The knob compiles to nothing without
+`HAMMER2_LOCKDEBUG`. `09d72a8a` is the cell: `cluster-wire.sh
+H2_LEASE=elcut`, `H2_LEASE_ELCUT=prepare|persist|grant|alone`, which
+cuts the candidate's power inside the hold (its image is compared on
+the host), boots it again with its TLS key, dials, and reads both
+images, the recovery's term, the survivor's refusal and the final
+media. The candidate is L, the last term's holder remounting read-write,
+not H as the design first had it: H's gather finds L's record held at
+the same data term, which `hammer2_lease_cmp()` ranks first, so H
+never reaches persist. `alone` holds L's election after its gather while
+the relay hangs the pair up; L's remount is refused `no majority granted
+the term`, and the `nomajority` control module (the majority test
+removed) elects L on its own grant. `45140172` the documents (lease
+note section 13 as built, the testing table, origin rows, style
+baseline), `2f648a20` and `d4f72605` the harness: `elcut` named among
+the lease cells, and the cut image's rows read with awk and H's record
+as its rule 3 raised it.
+
+Design review round 1 (`slot:opus`, SIGN-OFF with five gaps and three
+nits): GAP 1 (a TLS power cut refused by the harness) and GAP 5 (the
+control's relay hold) applied, the harness not `src/`; GAP 3 (the
+persist row's data term) refuted at the level's write; the rest applied
+in the note. No round 2. Code review round 1 (`role:reviewer`): the
+report was thin and misread where `hammer2_mntlk` is held, so it was
+set aside and the author's reading of its questions recorded at
+`45140172` (`review-code-round1-dispositions.md`); the hold keeps the
+election flag and the remount's own lock only, and at each phase the
+media is the row's. One harness change rode the batch.
+
+Trials on `h2debug-7.3tls`. Trial 1 (`trial1.log`, `09d72a8a`): two
+harness defects, no `src/` change: `ecrec`'s grep consumed the one
+space between `clid <id>` and `term` so the cut image's row never
+matched, rewritten with awk; and persist's LEASEREC check expected H's
+record at term 1, when serving L's ask H applies rule 3 to the asker's
+record and raises its own from the cut image's term 2 (`d4f72605`
+expects `$lt`). Trial 2 (`trial2.log`, `d4f72605`): every arm as
+predicted. `elcut-prepare`, `elcut-persist`, `elcut-grant` exit 0 at 42
+checks (failed terms 2, 2, 3; L's image after the cut at term 1, 2, 3,
+data term 1 held; recovery elected at 2, 3, 4; media L 2/2, 3/3, 4/4
+held); `elcut-alone` exit 0 at 36; `elcut-alone-nomajority` exit 1 on
+its two control checks alone (elected at term 2 with votes 1, mode rw;
+L's media `term 2 data_term 2 held 1`).
+
+Batch 1 (`final-batch1-stopped-cd14145f.log`, log of `final.sh cd14145f`)
+was stopped by hand after `elect` exit 1 with 9 failed: the five elcut
+arms and `mount` and `restart` read as trial 2 (prepare, persist, grant
+42/0, alone 36/0, alone-nomajority exit 1 with two failed, mount 37/0,
+restart 39/0). `elect` failed on guest A's klog
+`wire-run-20261219-075146-a.klog`: `WARNING: possible recursive locking
+detected` at `hammer2_lease_fail_at+0x1e`, from
+`hammer2_lease_elect_once` <- `hammer2_lease_elect` <-
+`hammer2_lease_elect_set` <- `param_attr_store`. The `lease_elect`
+sysfs store holds the module's `param_lock` across the election, and
+`hammer2_lease_fail_at()` took `kernel_param_lock(THIS_MODULE)` on
+every phase; the first `echo CL > lease_elect` stuck in D state, the
+harness's `lease.sh` and `down.sh` timed out (rc 124), no core. The
+elcut cell starts its election from a remount, so it never met the
+lock. Fix `a6a04049`: `hammer2_lease_fail_at()` reads the string
+unlocked as `xop_gap_desc` is read and clears it with one `xchg` of the
+first byte, a NUL, leaving the string empty; `0ad3e9df` the citation
+remap (83 rewrites, `hammer2_vfsops.c` 5467 to 5466 in the origin row)
+and `c26e4a5b` the comment reword (module identical at `0ad3e9df` and
+`c26e4a5b`: sha256 `cd01dca9ee136e92…`, `.text` identical,
+`comment-identical.out`). Control modules rebuilt at `a6a04049`
+(`ko/ko-a6a04049-nomajority-{debug,kasan}.ko`, sha256
+`42c638a94dd71d3b`, `a3ae240166470c5f`).
+
+Batch 2 (`final2.log`, `final.sh 0ad3e9df`, starting 17:09:33Z, done
+18:55:22Z) on `h2debug-7.3tls` then `h2kasan-7.3tls`. Debug half, every
+arm as predicted: elcut prepare, persist, grant 42/0, alone 36/0,
+alone-nomajority exit 1 on its two checks; elect 37/0 (146 s, where
+batch 1 hung); mount 37, restart 39, down 37, wait 39, join 39, lease
+(TLS dmsg) 25/0, fixtures and enospc (filled 2G, 0 failures) exit 0.
+KASAN half: elcut prepare, persist, grant 42/0, alone 36/0,
+alone-nomajority exit 1 on two; elect 37, restart 39, down 37, join 39,
+lease 25/0, fixtures, enospc exit 0. Two KASAN arms were not readings:
+`mount-kasan` exit 2 `COULD-NOT-RUN: artix-s6-kde did not answer ssh in
+5 minutes`, the guest's boot stretching under host load 14.6 (two
+module builds of the comment-only commit and other projects' work ran
+beside the batch), and `wait-kasan` exit 1 on two checks because H's
+device `vdb` answered the pre-header cache flush with EIO at 124.239 s
+inside its grant of term 3 (`the cache flush before the volume header
+failed (-5)`, `wire-run-20261219-103854-a.klog`): the device-in-error
+mark of 1.0.137 did what it was built to do, H answered LEASETERM 3
+EIO and L ended `no majority granted the term`; the same instant L's
+monitor of H's root logged `hammer2_chain_testcheck: failed` and `its
+root reads 00000002`, and A's klog one `clocksource: Watchdog remote
+CPU 1 read timed out`. Both rerun alone on the quiet host
+(`rerun-kasan.sh 0ad3e9df`, `rerun-kasan.log`, load 1 to 4): mount-kasan
+exit 0 at 37 (232 s), wait-kasan exit 0 at 39 (271 s), klogs
+`wire-run-20261219-111757` and `-112148`, 0 reports and 0 flush-failed
+lines, module sha256 `4c739e1f69e02e70`, both guests shut off, cores 0.
+No kernel report line in any of batch 2's klogs (0 in 54), no core.
+
+Instruments at `a6a04049` (`host-instruments-a6a04049.log`): W=1 with
+`HAMMER2_LOCKDEBUG` on the four kernel trees, plain and with
+`HAMMER2_INVARIANTS`, rc 0 with 0 warning or error lines in all eight
+builds; the analyzer's 16 candidates and smatch's 59 the same normalized
+sets as `abb636db`'s (`lease24/host-analyze-abb636db.out`,
+`lease24/host-smatch-abb636db.out`, differing 0); the compile database
+24 entries. The comment-only commit `c26e4a5b` builds the identical
+module on `linux-7.3-tls` with `HAMMER2_LOCKDEBUG=1` (sha256
+`cd01dca9ee136e92…`, `.text` identical, `comment-identical.out`); the
+citation gate's one rewrite is at `0ad3e9df` and the gates at
+`c26e4a5b` read 0 for citations, checkpatch (1,956 hits, baseline),
+inventory, doc-prose and history.
+
+The fix's review (`role:reviewer`, over `cd14145f..0ad3e9df`,
+`review-fix-round1.md`, dispositions `review-fix-round1-dispositions.md`):
+FIX-FIRST with two DEFECTs, two GAPs and two NITs. DEFECT 1 (the `xchg`
+clear leaves the parameter `repare`) was refuted at its line: the first
+byte becomes NUL, so the string reads empty, as the locked clear left
+it. DEFECT 2 (the unlocked compare races a concurrent store's memcpy)
+holds as a race and is accepted for a debug knob whose worst case is a
+hold at the wrong phase or none, the read being `xop_gap_desc`'s own
+pattern; no cell writes the parameter while an election reads it. The
+wording NIT ("the word the single writer stores") was applied in
+`c26e4a5b`. No behaviour change, so no second round.
+
+Left open: the clear puts a NUL in the first byte of the parameter and
+leaves the other bytes of the array as they were, so the string reads
+empty to every reader (`%s`, `sysfs_streq()`) but a hexdump of the
+parameter keeps the tail; the unlocked read races a concurrent store,
+accepted for a debug knob (review dispositions); `lease_ack_ms` at a
+user's tree size is still unread; the `wait-kasan` EIO came from the
+host's storage and was not reproduced (the arm passed on rerun).
+
+Instruments at `a2a8b0ac` (`host-instruments-a2a8b0ac.log`): W=1 0
+warning or error lines over the four kernel trees, plain and with
+`HAMMER2_INVARIANTS`; the analyzer's 16 and smatch's 59 candidates the
+same sets as `abb636db`'s; the compile database 24 entries. The
+harness fixes after trial 1 and the docs commit are unaudited.
