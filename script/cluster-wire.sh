@@ -3286,7 +3286,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh read hr2 lw2 && phase $LH lease.sh ackoff &&
 		    phase $LH lease.sh write hw && phase $LH lease.sh write lw3 &&
 		    phase $LL lease.sh demoted dm "$(num "$(val $LL dv-ver0)" 0)" &&
-		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh mark dq && phase $LL lease.sh waitver dw "$(( $(num "$(val $LL dq-ver0)" 0) + 1 ))" &&
+		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh mark dq && phase $LL lease.sh waitver dw "$(num "$(val $LL dq-ver0)" 0)" &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; };;
 	prune)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs &&
 		    phase $LL lease.sh write lw && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
