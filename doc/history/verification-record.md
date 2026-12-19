@@ -36793,3 +36793,122 @@ modify out of space in the flush, is not driven either: the knob's third
 site stands in for it. The PFS root's own flush return,
 discarded at the top of the flush XOP, is upstream's shape and does not
 bear on the rows.
+## A demoted lease holder replaces what it wrote past the new holder's cut, 2026-12-18
+
+Row 8's third increment in the lease note's section 16: rule 2 and the
+registration retry. A lease holder whose term ended by unmount and a
+read-only mount became an ordinary replica whose record still said
+`held`, and its element could carry writes of its old term that no member
+verified. Its pass ran as any replica's: on a fresh thread the cut was 0,
+so the cut rule kept every key the new holder lacked and a key it had
+rewritten above the holder's tid was kept as newer. The stray writes
+stayed, and the level the pass recorded cleared `held` over them. And a
+demoted holder mounted read-only in place got no element of the new
+holder at all: registration ran only when a span arrived or a link came
+up, took a span only once, and every span was already tried.
+
+`cd939345`: rule 2, in `hammer2_sync_pass_snap()`
+(`hammer2_synchro.c`). A replica whose own record says `held` asks its
+source slot's link `LEASEREC` before the pass takes `hammer2_mntlk`,
+holding a reference on the connection device; under the lock, with the
+record still held and the slot still that device, an answer showing a
+later held term makes the pass a demotion (`DMSG_HM2_LEASE_OK` alone):
+rule 3 raises this member's term toward the holder's, `rescan_all` is set,
+and round 1 compares every chain at or past the holder's cut `C_w` as
+different, keep arms off, as the promotion's rollback does against its
+target. Round 1 alone, since a replaced chain carries the holder's tid
+and would differ again; a key round 1 fails ends the pass unverified,
+and rounds after it are an ordinary replica's, none pruned or narrowed.
+A held element skips the idle test and runs no pass without an answer
+showing a later holder (a refusal line, rate limited). `fd326c34`: the
+retry, `hammer2_lease_reregister()`: a read-only mount of a lease member
+and a remount of one to read-only mark untried every span of the PFS's
+cluster on an open link of a local device that holds no slot of it,
+under `hammer2_mntlk`, and queue the link's registration work; a span
+refused again is marked tried again. `98ee73e0` reads the link outside
+its test. `93452d61` is the demote cell (`H2_LEASE=demote`,
+`H2_LEASE_DEMOTE=mount|remount|lost`); `abb636db` the documents (origin
+rows, the lease note's section 7 "As built" and section 10 item 6,
+testing row, the style baseline 1,938 to 1,953).
+
+Design review: two rounds (`slot:opus`), round 1 FIX-FIRST
+(`review-design-round1-dispositions.md`), round 2 FIX-FIRST with five
+findings held and applied (`review-design-round2-dispositions.md`): the
+round loop breaks on `thr->p3 && list->failed` (a round 1 that failed a
+key ran round 2 with the rule off and verified), the decision on
+`DMSG_HM2_LEASE_OK` alone, the source slot's device referenced under
+`cluster_spin` and compared under the lock, `rescan_all` set at the
+decision ahead of the prune decision, the idle test skipped on a held
+element. No third design round. Code review round 1 (`slot:opus`, over
+`68e453d9..abb636db`) read the report FIX-FIRST with no finding held at
+its lines (`review-code-round1-dispositions.md`): the data-term gate
+refuted (`hammer2_lease_set_held_locked()` writes `lease_data_term =
+term`), the unlocked `hmp->remote` refuted (both callers hold
+`hammer2_mntlk`, the link's end runs under it), the `hcut` read refuted
+by the record and by the run. No `src/` change after it.
+
+Trials, on `h2debug-7.3tls` (expectations `expected.md`). Trial 1 was
+dropped before it ran: it would have run `93452d61`, whose `src/` differs
+from the tip by `98ee73e0`. The final batch at `abb636db` stopped at its
+first arm, `demote-mount`, exit 1, four failed on one harness cause: L's
+klog after its read-only mount and re-registration (1 at 52.45 s) has
+zero `syncsnap` lines for 490 s and no "lease holder" skip, so L's thread
+ran `hammer2_sync_pass_live()`, which a lease replica refuses silently
+(I2). Lease mode loads `sync_snapshot=0` on both guests and the demote
+cell turned the snapshot pass on for H only (`lease.sh snap cs`). `3cba39be`
+adds `phase $LL lease.sh snap ls` after L's read-only mount. With that
+the first arm ran to 7 of 8 checks and failed check 6 on a second harness
+defect: `dq-ver0` (the verified count at `mark dq`) already includes the
+demotion's verified pass, and `waitver` awaited `dq-ver0 + 1`, a third
+verified line that never comes (`dw-after 0` where the next pass verified
+5.6 s later, `dp-verified 1`). `2adb2515` waits past `dq-ver0`. No `src/`
+change in either.
+
+The final batch at harness `2adb2515` (`final3.log`, 03:51 to 08:29Z,
+cores 0 before and after every run) ran both kernels, controls
+`ko/ko-abb636db-{nodemote,noretry}-{debug,kasan}.ko`. On
+`h2debug-7.3tls`: `demote-mount` 40/0, `demote-remount` 40/0,
+`demote-lost` 38/0; `demote-nodemote` exit 1 with four failed (checks 5
+to 8); `demote-noretry` exit 1 with five failed (3, 5, 6, 7, 8; check 4
+passed, H's down line printing at 129.8 s against the rollback's 124.7 s,
+a timing the prediction missed); `promote-short` 40, `promote-long` 41,
+`promote-frozen` 39, `promote-level` 40; then the 18 lease cells at
+their counts (elect 37, mount 37, restart 39, copy 42, idle 38, down 37,
+lapse 39, renew 38, wait 39, syncfs 37, prune 37, pruneraise 34, join 39,
+lapse-grant 39, prune-default 38, full-full 37, frozen-replica 43; the
+dmsg TLS lease mode 25), and `wire-tls` 41 and `cluster-sync.sh` 65,
+`test-fixtures.sh` and `test-enospc.sh` 0 failures. On `h2kasan-7.3tls`:
+the same demote arms at 40, 40, 38, exit 0; `nodemote` exit 1 with four
+failed; `noretry` exit 1 with seven: checks 3 to 8 (check 4 too, H elected
+at 151.857 s and lapsed at once, `hw` and `lw3` EIO) and the global
+VERIFIED-credit check (H's held pass verified at cut `0x43` and
+sent its VERIFIED to L, read-only since `cro lo`, which holds no term:
+`not counted, holding 0`); the four promote arms at 40, 41, 39, 40; the
+19 lease cells at their counts; fixtures and enospc 0. The one arm not as
+predicted, `full-full-kasan` exit 1, was a defect of the acknowledgment
+wait from 1.0.149, not of this series (`found-ack-idle.md`): ticket 143's
+commit changed nothing beyond the tree the pass at cut `0xce5` holds, but
+`hammer2_lease_ack_wait()` evaluates its idle compare once at entry and
+the credit for ticket 142 that landed mid-wait did not wake it; the
+function is identical at `38d3afb7` and `84a43eb4`. No change for it
+is in this series; its fix is the next increment's (re-evaluate the
+idle compare on every wake, `found-ack-idle.md`). No kernel report line
+in the batch's 108 klogs, no core.
+
+Instruments at the final source `98ee73e0` (`host-instruments-abb636db.log`;
+`98ee73e0` moves one condition, read at the same output): W=1 0 warning
+or error lines over the four kernel trees, plain and with
+`HAMMER2_INVARIANTS`; the analyzer's 16 and smatch's 59 candidates the
+same sets as `a4cbed76`'s; the compile database 24 entries. The fixes
+after code review round 1 are unaudited, and the two harness fixes after
+it.
+
+Left open: the retry fires at a read-only mount of a lease member and at a
+remount to read-only, not at a link that comes up while the mount is
+already up (`hammer2_remote_connected()`); a holder demoted by a bind of
+its own row with the link never down gets a source from the span's own
+arrival then. A demotion pass's round 1 acts on every key at or past the
+holder's cut even where this element's copy equals the holder's, so a
+large stray set costs a full replace. The third member's replica of an
+older term whose last pass did not finish needs rule 2 too
+(`DEFER(stage 4's third member)` beside the shutdown state's deferrals).
