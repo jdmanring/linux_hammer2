@@ -37047,7 +37047,7 @@ holds as a race and is accepted for a debug knob whose worst case is a
 hold at the wrong phase or none, the read being `xop_gap_desc`'s own
 pattern; no cell writes the parameter while an election reads it. The
 wording NIT ("the word the single writer stores") was applied in
-`c26e4a5b`. No behaviour change, so no second round.
+`c26e4a5b`. No change in the module's behavior, so no second round.
 
 Left open: the clear puts a NUL in the first byte of the parameter and
 leaves the other bytes of the array as they were, so the string reads
