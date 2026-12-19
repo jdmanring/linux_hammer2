@@ -570,8 +570,8 @@ hammer2_debug_hold(unsigned int ms, const char *what)
  * lock is taken, since the kernel holds the module's parameter lock
  * across a parameter's store and lease_elect's store runs an election:
  * taking it here deadlocked every election that parameter started.  The
- * read is unlocked as xop_gap_desc's is, and the clear is one exchange
- * of the first byte, the word the parameter's single writer stores.
+ * read is unlocked as xop_gap_desc's is, and the clear puts a NUL in
+ * the first byte, leaving the string empty as the locked clear did.
  */
 static char hammer2_fail_lease_at[16];
 module_param_string(fail_lease_at, hammer2_fail_lease_at,
