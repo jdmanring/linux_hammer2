@@ -33,7 +33,7 @@ Which file answers which question.
 | How is the module packaged (DKMS, module order, initramfs)? | `PACKAGING_NOTES.md` |
 | What performance should an operator expect, and how was it measured? | `PERFORMANCE.md` |
 | How is a clean machine taken from stock Linux plus QEMU to green gates? | `REPRODUCIBILITY.md` |
-| What is the release and tag policy? | `RELEASE_POLICY.md` |
+| What does a release promise, and which are tagged? | `RELEASE_POLICY.md` |
 | How does work found here go back to DragonFly and the BSD ports? | `UPSTREAM_ENGAGEMENT.md` |
 | What is the style gate's baseline count? | `checkpatch-baseline.txt` |
 | What did the lockdep report of the full-volume defect look like? | `enospc-lockdep.txt` |

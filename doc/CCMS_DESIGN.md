@@ -637,7 +637,7 @@ stops at a design note of its own under the same rule.
   and the origin table in `doc/README.status.md`.
 - The state model's invariants S6, S7 and the scenario list, from
   `proposals/hammer2-completion-handoff/HAMMER2_CLUSTER_STATE_MODEL.md`.
-- The roadmap's rules and the P3 row, in `doc/README.roadmap.md`.
+- The roadmap's rules and its P3 entry, in `doc/README.roadmap.md`.
 
 An earlier version of this note said `ccms_lock_get()` and
 `ccms_lock_put()` had no definition in any revision, which was wrong:

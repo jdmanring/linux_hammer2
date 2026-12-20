@@ -199,7 +199,7 @@ remote. The 2015 status table lists "Network blk device - operational"
   second local device with the master changed under it, interrupted,
   with allocations refused in its insert, replace and destroy arms
   (`H2_FAULT`, `H2_FAULT2`), 22 checks 0 failed on the debug and KASAN
-  kernels by `script/cluster-sync.sh` as the roadmap's P4 row records it,
+  kernels by `script/cluster-sync.sh` as the roadmap's P4 entry records,
   the record also holding readings at 23 after a check was added;
   `doc/history/verification-record.md` holds the P4 entries.
 - The two-MASTER local shape, `hammer2_cluster_check()` deciding between

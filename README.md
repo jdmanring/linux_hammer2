@@ -354,7 +354,7 @@ including what each gate cannot catch.
 | [doc/PACKAGING_NOTES.md](doc/PACKAGING_NOTES.md) | what a package or an initramfs needs to carry |
 | [doc/PERFORMANCE.md](doc/PERFORMANCE.md) | dated rate readings, each with the run that holds it |
 | [doc/REPRODUCIBILITY.md](doc/REPRODUCIBILITY.md) | stock Linux plus QEMU to green gates |
-| [doc/RELEASE_POLICY.md](doc/RELEASE_POLICY.md) | what the version number means, and which points are tagged |
+| [doc/RELEASE_POLICY.md](doc/RELEASE_POLICY.md) | what the version number means, what a release promises, and which points are tagged |
 | [doc/UPSTREAM_ENGAGEMENT.md](doc/UPSTREAM_ENGAGEMENT.md) | how drafts for DragonFly and the BSD ports are kept and filed |
 | [doc/ROOTFS_MILESTONES.md](doc/ROOTFS_MILESTONES.md) | what a root filesystem needs, and where each need stands |
 
