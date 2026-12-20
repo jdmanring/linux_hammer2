@@ -4241,6 +4241,8 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 		idle_ok = 0;
 #endif
 	idle = hammer2_lease_acked_root(pmp, &seen);
+	if (seen >= ticket)	/* a credit landed since the test above */
+		return (0);
 	if (idle_ok && idle) {
 		if (hammer2_debug & 0x0100)
 			kprintf("lease: fsync ticket %llu idle\n",
@@ -4282,7 +4284,8 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 		}
 		if (left < 0)
 			return (-EINTR);
-		if (left == 0)
+		/* a wake at or past the deadline ends the wait, never re-arms it */
+		if (left == 0 || !time_after(deadline, jiffies))
 			break;
 	}
 	pr_info_ratelimited("hammer2: lease fsync ticket %llu not acknowledged in %d ms, acked %llu\n",

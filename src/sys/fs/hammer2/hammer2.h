@@ -1370,7 +1370,7 @@ struct hammer2_pfs {
 	struct hammer2_lease_clock *lease_clock;	/* Linux: the holder's renewal anchors, published for the reader thread and the frontend; under hammer2_mntlk */
 	int			lease_down;	/* Linux: the holder's shutdown state, set once by cmpxchg when its bound passed, without hammer2_mntlk, and cleared at the unmount */
 	int			lease_granted;	/* Linux: the key serial of the link this member last granted a term on */
-	uint64_t		lease_acked;	/* Linux: the fsync tickets a replica's VERIFIED covered; written under hammer2_mntlk */
+	uint64_t		lease_acked;	/* Linux: the fsync tickets a replica's VERIFIED covered; written under hammer2_mntlk and blockset_spin, with its root */
 	hammer2_blockset_t	lease_acked_blockset;	/* Linux: that snapshot's root, under blockset_spin */
 	int			lease_acked_cl;	/* Linux: the element it was taken of, -1 none; under blockset_spin */
 	wait_queue_head_t	lease_ack_wq;	/* Linux: fsyncs waiting on lease_acked or a term change */
