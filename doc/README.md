@@ -11,8 +11,11 @@ Which file answers which question.
 | How is each gate run, what does it need, what does a fleet script measure? | `README.testing.md` |
 | Why was a port decision taken the way it was? | `README.porting.md` |
 | What did Dillon design, and where does this port stand against each part of it? | `DESIGN.md` |
-| How is the DragonFly source carried, and where is the shim boundary? | `ARCHITECTURE.md` |
+| How is the DragonFly source carried, where is the shim boundary, and which symbols does a first reading start from? | `ARCHITECTURE.md` |
 | What does the DIO layer do on Linux, and which sizes are the format's? | `IO_MODEL.md` |
+| How does the synchronization pass copy a master to a slave, and what did each of its changes measure? | `SYNC_DESIGN.md` |
+| How is an element on another host reached, what does the wire carry, and what may a peer ask for? | `CLUSTER_PROTOCOL_DESIGN.md` |
+| How do two masters share one writer, and which parts of that are built? | `LEASE_PROTOCOL_DESIGN.md` |
 | What was the cache coherency protocol, and what would completing it have to prove? | `CCMS_DESIGN.md` |
 | Where does each CCMS claim come from, and what does the original actually say? | `CCMS_REFERENCE.md` |
 | What are the CCMS thread lock's transitions, with pre- and postconditions? | `CCMS_TRANSITIONS.md` |
@@ -21,14 +24,17 @@ Which file answers which question.
 | Why BSD style in a Linux tree, and what would a mainline submission change? | `README.kernel-style.md` |
 | How is the carried core kept in step with upstream after a release? | `README.maintenance.md` |
 | Where did each file under `src/` come from, and is it a byte-for-byte carry? | `provenance.csv` |
-| What do the DIO layer, lock order, and cluster stages look like at a glance? | `ARCHITECTURE.md` (diagrams), `IO_MODEL.md` (DIO detail) |
+| What does the stack look like at a glance, from the VFS to the block layer? | `ARCHITECTURE.md` (the diagram), `IO_MODEL.md` (DIO detail) |
 | What is the short current status (one page, no history)? | `STATUS_SNAPSHOT.md` |
+| How is a volume made, mounted, snapshotted, replicated and checked? | `USER_GUIDE.md` |
+| What does a root filesystem need from the driver, and where does each need stand? | `ROOTFS_MILESTONES.md` |
 | What can an operator enable today, and what are the limits? | `CAPABILITIES_MATRIX.md` |
 | What does the port guarantee against corruption, and how does clustering authenticate? | `SECURITY_MODEL.md` |
 | How is the module packaged (DKMS, module order, initramfs)? | `PACKAGING_NOTES.md` |
 | What performance should an operator expect, and how was it measured? | `PERFORMANCE.md` |
 | How is a clean machine taken from stock Linux plus QEMU to green gates? | `REPRODUCIBILITY.md` |
-| What is the release and tag policy, and where does upstream engagement stand? | `RELEASE_POLICY.md` |
+| What is the release and tag policy? | `RELEASE_POLICY.md` |
+| How does work found here go back to DragonFly and the BSD ports? | `UPSTREAM_ENGAGEMENT.md` |
 | What is the style gate's baseline count? | `checkpatch-baseline.txt` |
 | What did the lockdep report of the full-volume defect look like? | `enospc-lockdep.txt` |
 | What was measured, when, with what, and what did it find? | `history/verification-record.md` |

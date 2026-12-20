@@ -95,16 +95,49 @@ the next pass.
 A master changed while the slave is mounted reaches the slave's media
 at the slave's unmount.
 
-Replication from a master on another host exists, read-only, its pass
-read over a plaintext link and, since 1.0.80, over kTLS with a
-pre-shared key, and is driven today by the test harness
-(`script/cluster-wire.sh`); `doc/STATUS_SNAPSHOT.md` says where it stops.
-With two masters under the lease, an `fsync` on the term's holder
-returns once the other master's pass holds the write, and answers
-`ETIMEDOUT` after `lease_ack_ms` (30 s by default) while that master is
-down or unreachable; the write is on the holder's device and is copied
-at the next pass after the link returns. `syncfs` and `sync(2)` wait the
-same way since 1.0.153; an unmount and a freeze do not. Since 1.0.154 the
+Replication from a master on another host exists, its pass read over a
+plaintext link and, since 1.0.80, over kTLS with a pre-shared key, and
+is driven today by the test harness (`script/cluster-wire.sh`);
+`doc/STATUS_SNAPSHOT.md` says where it stops. A PFS with a master on
+another host and no lease mounts read-only.
+
+Two masters on two hosts can share one writer under the lease
+(`doc/LEASE_PROTOCOL_DESIGN.md`); three are not built. The mount flag
+picks the role. A member mounted read-write asks the other for the
+term: granted, it is the term's holder and the only writer; refused,
+the mount fails `EROFS`, and unanswered, `ENOTCONN`. A member that
+asks again right after its own last term waits about 10 s in the mount
+first, and fails `EAGAIN` only if the other still refuses then. A
+member mounted read-only is a replica: its pass copies the holder's
+writes to its own device, and its reads are answered by the holder and
+fail `ENOTCONN` when the holder cannot be reached. Neither master takes
+a term without the other's grant, so with one host lost nothing is
+written until it returns.
+
+An `fsync` on the holder returns once the other master's pass holds the
+write. It answers `ETIMEDOUT` after `lease_ack_ms` (30 s by default)
+when no pass has verified the write by then while the other master
+still answers; the write is on the holder's device and a later pass
+copies it. The other master renews the holder's term every quarter of
+`remote_timeout_ms` (10 s by default). When no renewal has arrived for
+`remote_timeout_ms`, the other master down or the link cut, the term is
+lost: a waiting `fsync` wakes to `EIO`, and since 1.0.164 every read
+and write of the PFS answers `EIO` until it is unmounted, `stat` still
+answering.
+
+The roles change by mounting. A replica remounted read-write asks for
+the next term and, elected with a pass unfinished on its device, first
+rolls its element back to the last pass it verified (1.0.165); the
+remount fails `EBUSY` if that rollback does not verify within
+`lease_p3_ms` (60 s by default). A former holder
+mounted read-only becomes a replica, and its first pass replaces what
+it wrote past the new holder's starting point with the new holder's
+tree (1.0.166). A write the old holder took that no pass on the other
+master had verified is therefore discarded when the term changes
+hands.
+
+`syncfs` and `sync(2)` wait the
+same way as `fsync` since 1.0.153; an unmount and a freeze do not. Since 1.0.154 the
 holder refuses a write `ENOSPC` once the other master's device, as its
 last acknowledgment reported it, has no room for it; with the link down
 it judges by its own space, and `df` on the holder shows its own device

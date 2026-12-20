@@ -53,7 +53,14 @@ document lists) drive libvirt guests over ssh as root:
 
 - `H2_GUEST` names the libvirt domain and `H2_GUEST_SSH` its ssh target
   (`cluster-wire.sh` takes `H2_GUEST_A`, `H2_GUEST_B` and their `_SSH`
-  variables for its two guests).
+  variables for its two guests). `H2_LIBVIRT_URI` is the connection
+  `virsh` is given, `qemu:///system` unless set.
+- `cluster-wire.sh` runs its relay, `test/h2loop.c`, on the host:
+  `H2_HOST_ADDR` (192.168.122.1) is the address the guests dial and
+  `H2_RELAY_PORT` (4800) the port it listens on. `H2_WIRE_SEED` (11)
+  seeds the relay's choices, so a run repeats, and `H2_WIRE_DELAY`,
+  `H2_WIRE_LOSS` and `H2_WIRE_DUP`, unset by default, are handed to
+  the relay as its `--delay-max`, `--loss` and `--dup`.
 - `H2_FIXTURE_START=1` lets a gate start a guest that is off;
   `H2_FIXTURE_DIR` is where images and kept reports go.
 - Each script builds the module itself against `KDIR`, which must be the

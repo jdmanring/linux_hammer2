@@ -63,27 +63,20 @@ At a glance, on a kernel of 7.3 or newer:
   at 1.0.80, the images equal and both volumes clean on the debug and
   KASAN builds, and P7 is closed at 1.0.84 with that reading and the
   five criteria mapped to their runs. No run yet
-  of a quorum that cannot be met, and no write through a PFS with a
-  remote master, which stays read-only. Since 1.0.141 a member of P8's
-  lease mounted read-write first asks the other members for the term:
-  refused, the mount fails; elected, it detaches every remote element
-  and writes alone, the other members still read-only and, since
-  1.0.142, reading the holder's element alone, and since 1.0.143 a
-  member admits no second local element, and since 1.0.144 each
-  member's own slot runs its sync thread, and since 1.0.145 a
-  replica's pass copies the holder's writes, and since 1.0.146 a
-  replica runs no live pass, and since 1.0.147 a replica commits
-  its own device when its pass verifies, and since 1.0.149 the
-  holder's `fsync` returns once a replica holds its commit,
-  its hint waking the replica's pass since 1.0.150, and `syncfs`
-  waiting the same way since 1.0.153, and the holder's reserve
-  reading the replica's room since 1.0.154, and a replica renewing
-  the holder's lease on a ping of its own since 1.0.155, with the
-  holder refusing renewals past its bound since 1.0.156, and a voter
-  waiting W before it grants a later term since 1.0.157, and a
-  replica's pruned verification credited since 1.0.161, a replica
-  pruning by default since 1.0.163, and a holder past its bound
-  refusing its calls since 1.0.164 (`doc/LEASE_PROTOCOL_DESIGN.md`)
+  of a quorum that cannot be met. A PFS with a master on another host
+  mounts read-only unless its masters share P8's lease, built for two
+  masters since 1.0.141 (`doc/LEASE_PROTOCOL_DESIGN.md`). Under it the
+  member mounted read-write asks the other for the term and, elected,
+  writes alone; the member mounted read-only is its replica, whose pass
+  copies the holder's writes and commits them to its own device; the
+  holder's `fsync` returns once the replica holds the write; the
+  replica renews the holder's term, and a holder that goes 10 s without
+  a renewal refuses its reads and writes until it is unmounted; and the
+  two change roles by remounting, the new holder first undoing a pass
+  it had not finished and the old one replacing what it wrote past the
+  new holder's start (1.0.165, 1.0.166). `doc/STATUS_SNAPSHOT.md` has each
+  behavior with the version that brought it and the errno it answers.
+  Three masters are not built
 + not yet: a package, and any write to media that is not a scratch
   image
 + not built: `O_DIRECT`, which is refused by decision. What a root

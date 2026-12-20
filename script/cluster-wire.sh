@@ -349,7 +349,7 @@
 # verified pass, its source the holder's element (section 5), writes both
 # to H's own media, read from the device after ROOT's sync commits it (the
 # pass's flush writes no volume header on a replica); each fsync waits for H's credited VERIFIED; with the link hung up L writes a
-# third, whose fsync answers ETIMEDOUT at lease_ack_ms (10 s), and H's passes
+# third, whose fsync answers ETIMEDOUT at the 3 s the cell sets lease_ack_ms to (inside the holder's 10 s bound), and H's passes
 # find no source, verify nothing and leave it off H's media, and an fsync waiting when L's remount to read-only ends the term answers EIO; H's rows
 # carry its verified cut. prune (N8d): copy's start with one file, which
 # H's unpruned pass verifies, commits and has credited; then sync_prune is

@@ -122,7 +122,14 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   never sends one holds each such `fsync`, and since 1.0.153 each
   `syncfs` and `sync(2)`, for `lease_ack_ms` (30 s by default), after
   which `fsync` and `syncfs` answer `ETIMEDOUT` (`sync(2)` reports no
-  error). Since 1.0.154 VERIFIED also carries the replica's free and
+  error). Since 1.0.155 the replica's own ping renews the holder's
+  term, counted only over a link that bound the cluster by its key and
+  only from a key serial the election counted, and since 1.0.164 a holder with no
+  renewal for `remote_timeout_ms` (10 s) answers `EIO` to every read
+  and write of the PFS until it is unmounted. So a peer that stops
+  renewing, or whoever can cut the link for that long, takes the
+  holder's PFS out of service, where withholding VERIFIED times out
+  only the calls that wait for it. Since 1.0.154 VERIFIED also carries the replica's free and
   reserved bytes, which the holder's reserve reads while the link is
   up: a peer that sends a small figure has the holder refuse writes
   `ENOSPC`, which adds nothing to what withholding VERIFIED does to its
@@ -144,7 +151,14 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   build's `lease_elect` parameter. A member that answers can refuse that
   mount, and on two masters one that does not answer delays it by the
   election's two asks, each bounded by `remote_timeout_ms`, before it
-  fails; no run has read that wait. A read-only mount of a lease
+  fails; no run has read that wait. A member elected with an unfinished
+  pass on its device rolls its element back to its recorded cut before
+  it writes (1.0.165), and a former holder mounted read-only replaces
+  what it wrote past the cut a peer's LEASEREC answer names, once that
+  answer shows a later held term (1.0.166): a peer holding the
+  cluster's key that answers with such a record has that member discard
+  those writes, which is the protocol's demotion and as far as a
+  member's word reaches. A read-only mount of a lease
   member (1.0.142) opens its device read-write, the upgrade a
   read-write remount makes, so the member's own term and pass can be
   written: `mount -o ro` of such a PFS writes its device though the
@@ -166,7 +180,7 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   (`hammer2_volconf_update()`), so a peer learns every cluster peer the
   host is configured to dial. No kernel reads that message, but
   DragonFly's `hammer2 service` dials each row it receives. A PFS with a
-  remote master mounts read-only.
+  remote master and no lease mounts read-only.
 - **TLS, with a pre-shared key**: an intake can ask for a PSK handshake through
   the kernel's handshake upcall (`cluster_tls=psk`, or `RECLUSTER`'s TLS
   inputs), with `tlshd` holding the keys and the kernel only their

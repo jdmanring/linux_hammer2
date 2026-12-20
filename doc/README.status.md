@@ -44,7 +44,7 @@ by is reached and read by `script/cluster-quorum.sh`, which builds the
 `pfs_nmasters` of 2 that makes the quorum bind; a master on another host
 is read through a remote element over the transport P5 and P6 closed,
 and a slave's pass copies from it with P7's five criteria read on two
-hosts. A PFS with a remote master stays read-only unless it is a lease member whose read-write mount wins the election (1.0.141), a member mounted read-only reading the holder's element alone (1.0.142), a member admitting no second local element (1.0.143), each member's own slot running its sync thread (1.0.144), a replica's pass copying the holder's writes (1.0.145), a replica running no live pass (1.0.146), a replica committing its own device at its verdict (1.0.147), the holder's `fsync` returning once a replica holds its commit (1.0.149) and waking the replica's pass (1.0.150), `syncfs` waiting the same way (1.0.153), the holder's reserve reading the replica's room (1.0.154), a replica renewing the holder's lease on a ping of its own (1.0.155), the holder refusing renewals past its bound (1.0.156), a voter waiting W before it grants a later term (1.0.157), the link runs over kernel TLS since 1.0.78 and the pass over it since
+hosts. A PFS with a remote master stays read-only unless its masters share P8's lease, built for two masters between 1.0.141 and 1.0.166: one member writes as the term's holder and the other, mounted read-only, is its replica (`doc/STATUS_SNAPSHOT.md` has what each does and answers, `doc/LEASE_PROTOCOL_DESIGN.md` the design and what is not built). The link runs over kernel TLS since 1.0.78 and the pass over it since
 1.0.80, P7 is closed at 1.0.84 with those readings mapped to their runs,
 and a quorum that cannot be
 met is unrun. P4, local synchronization hardening, is closed on the Linux
@@ -416,6 +416,16 @@ against the source is the same shape as an empty one.
 The middle column is the marker as it is spelled in the source, because
 that is what the gate matches on: a reworded trigger in either place is a
 failure rather than a drift.
+
+A second marker is older and no gate reads it. A comment beginning
+`ponytail:` marks code that is deliberately simpler than it could be,
+and names the ceiling of the simple form and the measurement that would
+justify the fuller one: the chain lock's single wait queue is one, to be
+split by kind if the lock ever shows in a profile. Where a `DEFER` says
+a thing is not built, a `ponytail:` says it is built plainly.
+`git grep -n 'ponytail:' src` lists them. No table here repeats them,
+since a table nothing checks against the source is what the paragraph
+above warns about.
 
 Lifted 2026-09-07: `DEFER(every hpanic site has an error its caller
 propagates)`, at `hpanic` in `hammer2_os.h`. Its trigger was the

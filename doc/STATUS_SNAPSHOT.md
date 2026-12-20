@@ -139,8 +139,11 @@ has been read back by DragonFly and the other way round
   for a later sync. Since 1.0.149 it then acknowledges the cut to the
   holder, and the holder's `fsync` returns only once a replica holds
   its commit: with two masters, an `fsync` on the holder answers
-  `ETIMEDOUT` after `lease_ack_ms` (30 s) while the other master is
-  down or unreachable, its write on the holder's device alone. Since
+  `ETIMEDOUT` after `lease_ack_ms` (30 s) when no pass on the other
+  master has verified it by then, its write on the holder's device
+  alone. Since 1.0.164 that is the answer only while the other master
+  still renews the term; with that master down or unreachable the term
+  ends first, as below. Since
   1.0.150 the holder's `fsync` wakes the replica's pass rather than
   waiting for its 5 s poll (76 and 137 ms on the debug build, against
   1.7 to 4.9 s before). Since 1.0.153 `syncfs` on the holder waits
@@ -172,13 +175,25 @@ has been read back by DragonFly and the other way round
   acknowledged by a pruned pass returned in 93 and 94 ms. Since 1.0.164
   a holder past its bound refuses every read and write of the PFS with
   `EIO`, its `syncfs` too, and a remount to read-only with `EROFS`,
-  until the unmount; `stat` still answers. Since 1.0.165 a replica
+  until the unmount; `stat` still answers. The bound is
+  `remote_timeout_ms` after the newest renewal, and a replica renews
+  every quarter of it, so the other master down, or the link cut, ends
+  the holder's term between three quarters of `remote_timeout_ms` and
+  all of it later: an `fsync` waiting then wakes to `EIO`, and the PFS
+  reads and writes nothing until it is unmounted. With two masters neither takes
+  a term without the other's grant, so a lost host stops writes until
+  it returns. Since 1.0.165 a replica
   elected by its remount first rolls its element back to the cut it
   last verified at, undoing what a pass it did not finish copied, and
   the remount fails `EBUSY` when that rollback does not verify inside
   60 s; a replica's verified pass from another host raises its inode
   allocator past the inodes it copied, so the promoted holder's first
-  create takes a number no copied inode holds.
+  create takes a number no copied inode holds. Since 1.0.166 a former
+  holder mounted or remounted read-only is a replica of the new holder:
+  it registers with the new holder again, an element whose record
+  still says it held a term runs no pass until the new holder's record
+  has answered, and its first pass then replaces whatever it wrote past
+  the new holder's cut with the new holder's tree.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.

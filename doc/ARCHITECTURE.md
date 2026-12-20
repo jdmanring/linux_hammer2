@@ -62,6 +62,35 @@ on them. The message core reads and writes its socket through the
 shim's wrappers over `kernel_read()` and `kernel_write()`, not through
 `hammer2_io`.
 
+The lease that lets one of two masters write
+(`doc/LEASE_PROTOCOL_DESIGN.md`) has no file of its own. Its commands,
+its election and its clock are in `hammer2_remote.c`, the replica's
+side of it is the synchronization pass in `hammer2_synchro.c`, and the
+VFS half calls in at three places: the mount and the remount ask for
+the term, `fsync` and `syncfs` wait for a replica, and the entries that
+read or write test whether the term was lost.
+
+## Where a first reading starts
+
+The module is some fifty thousand lines and most calls pass through a
+few symbols. The table names them by what a reader is looking for.
+The names are checked against the source by hand when this page is
+edited and by no gate, so trust a `git grep` over this table when the
+two disagree.
+
+| looking for | start at | in |
+|---|---|---|
+| the block tree: one node, its lookup and its copy-on-write | `hammer2_chain_t`; `hammer2_chain_lookup()`, `hammer2_chain_modify()`, `hammer2_chain_create()` | `hammer2.h`, `hammer2_chain.c` |
+| an inode, and its chain on each element of a cluster | `hammer2_inode_t`; `hammer2_inode_get()`, `hammer2_inode_chain()` | `hammer2.h`, `hammer2_inode.c` |
+| a PFS in memory, one per cluster id whatever the number of devices holding an element of it | `hammer2_pfs_t`; `hammer2_pfsalloc()` | `hammer2.h`, `hammer2_vfsops.c` |
+| a device, and the mount that opens it | `hammer2_dev_t`; `hammer2_get_tree()`, `hammer2_open_devvp()` | `hammer2.h`, `hammer2_vfsops.c`, `hammer2_ondisk.c` |
+| one operation run on every element and its answers collected | `hammer2_xop_alloc()`, `hammer2_xop_start()`, `hammer2_xop_feed()`, `hammer2_xop_collect()`, `hammer2_xop_retire()`; the quorum that judges the answers, `hammer2_cluster_check()` | `hammer2_admin.c`, `hammer2_cluster.c`; the backends are `hammer2_xops.c` |
+| a commit | `hammer2_vfs_sync_pmp()`, whose flush operation, `hammer2_xop_inode_flush()`, runs `hammer2_flush()`; `fsync` reaches it from `hammer2_vop_fsync()` | `hammer2_vfsops.c`, `hammer2_flush.c`, `hammer2_vnops.c` |
+| a block's bytes meeting Linux memory | `hammer2_io_getblk()`, `hammer2_io_putblk()` | `hammer2_io.c` |
+| the pass that copies a master to a slave | `hammer2_primary_sync_thread()`, the thread; `hammer2_sync_pass_snap()`, one pass against a snapshot of the master; `hammer2_sync_slaves()`, the compare and copy of one inode | `hammer2_synchro.c` |
+| an element on another host | `hammer2_remote_xop()` sends an operation to the peer and feeds its answer to the quorum; `hammer2_remote_rcvmsg()` is where the reader thread hands over a frame the peer sent | `hammer2_remote.c` |
+| the lease | `hammer2_lease_elect()`, called by `hammer2_get_tree()` and `hammer2_reconfigure()`; `hammer2_lease_grant()`, the voter's answer; `hammer2_lease_ack_wait()`, called by `hammer2_vop_fsync()` and `hammer2_sync_fs()`; `hammer2_lease_down()`, the test for a lost term | `hammer2_remote.c` |
+
 ## The rule the whole port turns on
 
 The filesystem core is DragonFly's and is kept readable as DragonFly's. The
