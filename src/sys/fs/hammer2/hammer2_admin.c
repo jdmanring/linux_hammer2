@@ -564,21 +564,21 @@ xop_storage_func(hammer2_xop_head_t *xop, hammer2_inode_t *ip, void *scratch,
  * README.porting.md records as the FreeBSD port's choice and this one's,
  * so there is no pool to partition and no thread to exclude: the storage
  * function runs in the caller for each element but the excepted one, and
- * the routing is the whole of what the three callers in synchro.c need.
+ * the routing is the whole of what the callers in synchro.c need.
  *
  * What is NOT carried is the worker pool, and nothing here pretends
- * otherwise.  The three callers in synchro.c start an ipcluster or scanall
- * XOP for the elements other than their own, which is how a master reads
+ * otherwise.  The callers in synchro.c start an ipcluster or scanall XOP
+ * for the elements other than their own, which is how a master reads
  * what a slave holds; the synchronous port answers that by running each of
  * them here.  A pool would let them overlap, and the port does not overlap
  * XOPs except strategy ones, which is the choice already recorded.
  *
- * Every other XOP arrives through hammer2_xop_start(), which is this
- * function with a notidx of -1, as it is upstream.  The port had two
- * copies of the element selection instead, and they drifted: the one here
- * read the inode's cluster with no spin held and ran every element the
- * inode claimed, including one allocated after the XOP and so without a
- * FIFO to feed.
+ * hammer2_writepages() calls this with the debug build's write_except,
+ * -1 otherwise.  Every other XOP arrives through hammer2_xop_start(),
+ * which is this function with a notidx of -1, as it is upstream.  The
+ * port had two copies of the element selection, and they drifted: the one
+ * here read the inode's cluster with no spin held and ran every element
+ * the inode claimed, including one allocated after the XOP, with no FIFO.
  */
 void
 hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,

@@ -211,8 +211,8 @@ hammer2_lk_ex(hammer2_lk_t *p)
 }
 
 /*
- * Linux: the try form, for the one taker that must not block on
- * hammer2_mntlk: the synchronization thread, which an unmount stops while
+ * Linux: the try form, for the takers that must not block on hammer2_mntlk:
+ * the module's own threads and work items, which an unmount stops while
  * holding that lock.  Nonzero on success, as down_write_trylock() is.
  */
 static inline int
