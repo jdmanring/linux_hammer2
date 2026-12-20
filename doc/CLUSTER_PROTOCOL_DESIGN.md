@@ -1424,7 +1424,7 @@ rather than from the design document alone.
   (`hammer2_vnops.c:409`, `:535`, `:666`, `:877`, `:1299`, `:1505`,
   `:1801`, `:2654`, `:3606`), which a mount sets (`hammer2_vfsops.c:2709`) and only a remount
   (`:3817`, `hammer2_vfsops.c:3857`) or a lease member's grant
-  (`hammer2_remote.c:4735`) rewrites;
+  (`hammer2_remote.c:4738`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
   mapping's error (`hammer2_vnops.c:1689-1690`), and with it clear
   `fsync` syncs and flushes the inode's chain (`:1696-1701`). ext4 sets
@@ -2071,12 +2071,12 @@ with the lock held; and drops the lock. As built,
 `hammer2_remote_conn_end()` lost its `final` argument, which had meant
 both "closed" and "held", and neither takes nor drops the lock, since
 both callers of the quiesce hold it, `hammer2_iocom_uninit()` and this
-work (`hammer2_remote.c:5429-5440`). Claiming before
+work (`hammer2_remote.c:5432-5443`). Claiming before
 the quiesce means a teardown that unhooks the attempt first leaves the
 old link alone. The rest of the tail takes no `hammer2_mntlk`: a server
 request leaves its try-lock loop once the state is not open (`:1008-1010`)
 and the quiesce has flushed their queue, and registration, the other
-taker (`:5384`), is disabled in `conn_end` (`:5454-5455`) until
+taker (`:5387`), is disabled in `conn_end` (`:5457-5458`) until
 `hammer2_remote_connected()` enables it again. The intake returns once
 the request is submitted or, in plaintext, once the work is queued, so a
 return from `RECLUSTER` no longer means `LNK_CONN` is queued. The
@@ -2467,7 +2467,7 @@ The rules, audited before any code:
    its local proxy on the connection device keeps `.h2sync-src`. The
    suffix test splits in two: `.h2sync-src` for the local pass and the
    client's proxy, `.h2sync-peer` for a server's snapshot. The mount
-   gate (`hammer2_remote_is_source()`, `:5286`, called at
+   gate (`hammer2_remote_is_source()`, `:5289`, called at
    `hammer2_vfsops.c:2696`) refuses both, so neither is ever mounted;
    `pfs-create` and the snapshot ioctl (`hammer2_ioctl.c:580`, `:980`)
    refuse a name ending in either (XXX). What remains is a PFS with such
