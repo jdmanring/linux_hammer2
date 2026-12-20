@@ -921,6 +921,80 @@ was `/mnt/storage/hammer2-fixtures` on the backup drive, chosen without
 a decision from the owner, and older entries in the verification record
 name that path as it was.
 
+## The variables no other section names
+
+A script reads a setting as `${H2_NAME:-default}`, and the section on
+each script names the ones that steer a run. The rest say where an
+image goes, how large a volume is, which label it is formatted with and
+which tool is run. They are listed here so that a name met in a script
+has a page to be found on. The default is the value the variable has
+when unset, and `$FIXDIR` stands for `H2_FIXTURE_DIR`.
+
+| script | variable | default | what it sets |
+|---|---|---|---|
+| `bulkfree.sh` | `H2_BF_IMAGE` | `$FIXDIR/bulkfree.img` | the volume's image |
+| `bulkfree.sh` | `H2_BF_ROOT` | `ROOT` | the label the volume is formatted with and mounted by, on both guests |
+| `ccms-lockdep.sh` | `H2_CCMS_LOCKTEST_SECS` | 60 | seconds between the module's load and the reading of lockdep's report, which is how long the two threads run |
+| `cluster-sync.sh` | `H2_STOP_DEPTH_MS` | 240000 | milliseconds of wall time the stop under `H2_STOP_DEPTH` waits for its copy depth |
+| `cluster-wire.sh` | `H2_GUEST_A_SSH`, `H2_GUEST_B_SSH` | `root@192.168.122.16`, `root@192.168.122.64` | the ssh address of each guest, beside the libvirt names in `H2_GUEST_A` and `H2_GUEST_B` |
+| `crash-matrix.sh` | `H2_CRASH_LABEL` | `CRASH` | the label the base volume is formatted with |
+| `cut-flush.sh` | `H2_CUT_BASE` | `$FIXDIR/f5.img` | the image each run copies and hands to DragonFly to write; the script exits 2 without it |
+| `cut-flush.sh` | `H2_CUT_LABEL` | `DFLY` | the label that image is mounted by |
+| `cut-flush.sh`, `throughput.sh` | `H2_SHOW` | `hammer2` on the path, else the build under `~/Projects/hammer2-utils-upstream` | the `hammer2` binary whose `show` reads the image |
+| `dfly-enospc.sh` | `H2_WRITERS` | 4 | concurrent writers of the fill |
+| `dfly-enospc.sh`, `test-enospc.sh` | `H2_ENOSPC_SIZE` | `2G` | the filled volume's size; in `test-enospc.sh` the three volumes of the shared reserve's arm stay at 2 GiB, since its margins are computed for that |
+| `f4-roundtrip.sh` | `H2_F4_IMAGE` | `$FIXDIR/f4-roundtrip.img` | the volume's image |
+| `f4-roundtrip.sh` | `H2_F4_LABEL` | `LINUX` | the label it is formatted with |
+| `fuzz-mount.sh` | `H2_FUZZ_SEED` | `$FIXDIR/fz-seed.img` | the image each mutation starts from; the script exits 2 without it |
+| `fuzz-mount.sh` | `H2_FUZZ_LABEL` | `FUZZ` | the label the seed is mounted by |
+| `fuzz-mount.sh` | `H2_FUZZ_WORK` | `/var/tmp/hammer2-fuzz` | the host directory holding the image being mutated and the guest's script |
+| `fuzz-mount.sh` | `H2_FUZZ_LOG` | `fuzz-<seed>.log` under `H2_FUZZ_WORK` | the run's log |
+| `h2-dangling.py` | `H2_DANGLING_NAMES` | empty | names, comma separated, whose entries are printed with their inode number and whether that inode is present |
+| `latency.sh` | `H2_LAT_IMAGE`, `H2_LAT_EXT4`, `H2_LAT_BTRFS` | `latency.img`, `latency-ext4.img` and `latency-btrfs.img` under `$FIXDIR` | the three images compared |
+| `latency.sh` | `H2_LAT_OPS` | 2000 | operations in each pass |
+| `latency.sh`, `nix-closure.sh`, `throughput.sh` | `H2_LAT_MODARGS`, `H2_NC_MODARGS`, `H2_TP_MODARGS` | empty | module parameters for the guest's `insmod`, as `H2_TREE_MODARGS` is for `million-tree.sh` |
+| `million-tree.sh` | `H2_TREE_IMAGE` | `$FIXDIR/million-tree.img` | the volume's image |
+| `million-tree.sh` | `H2_TREE_SIZE` | `8G` | its size |
+| `nfsd-export.sh` | `H2_NFSD_LOG` | `$FIXDIR/nfsd-export.log` | where the guest's output is kept, since the capability row cites its decode counts |
+| `nix-closure.sh` | `H2_MKEROFS` | `mkfs.erofs` on the path | the erofs builder; without one the erofs reference is skipped and the run says so |
+| `nix-closure.sh` | `H2_NC_SIZE` | `48G` | the size of the HAMMER2 volume and of the ext4 reference |
+| `pfs-domains.sh` | `H2_PFS_IMAGE` | `$FIXDIR/pfs-domains.img` | the volume's image |
+| `pfs-domains.sh` | `H2_PFS_ROOT` | `ROOT` | the label the volume is formatted with |
+| `root-boot.sh` | `H2_QEMU` | `qemu-system-x86_64` | the emulator that boots the kernel on the image |
+| `root-boot.sh` | `H2_ROOT_SIZE` | `4G` | the root volume's size |
+| `smatch.sh` | `H2_SMATCH` | `~/Projects/smatch/smatch` | the smatch binary; the script exits 2 without one |
+| `storm.sh` | `H2_STORM_SIZE` | `8G` | the volume's size, from which a cycle's write budget is worked out |
+| `storm.sh` | `H2_STORM_FILES` | 8 | files in the set the writers and readers share |
+| `storm.sh` | `H2_STORM_BOUND` | each cycle at its ceiling, a fifth again, and ten minutes | seconds after which the run is called hung |
+| `sync-empty-base.sh` | `H2_N` | 4000 | files of 4 KiB written to the master |
+| `sync-empty-base.sh` | `H2_VIRSH` | `virsh --connect qemu:///system` | the whole virsh command, where the other fleet scripts take the URI alone in `H2_LIBVIRT_URI` |
+| `sync-root-entry.sh` | `H2_ROOT_MODES` | `1 0` | the `rootsync_mode` values of the window arm, each on a volume of its own, three at most |
+| `sync-root-entry.sh` | `H2_ROOT_KINDS` | `create unlink rename link`, or `fsync create` under the `snapfsync` arm | the churners run |
+| `sync-root-entry.sh` | `H2_ROOT_ROUNDS` | 20 | snapshots taken for each kind |
+| `sync-root-entry.sh` | `H2_ROOT_GAP` | 5000 | microseconds between a churner's operations; 0, with the `link` kind and more rounds, keeps a frontend queued on the root's lock whenever the sync holds it |
+| `sync-root-entry.sh` | `H2_ROOT_FREE` | unset | written to `rootsync_free` when set; unset leaves the module's own value |
+| `sync-root-entry.sh` | `H2_ROOT_MSPECS` | `1:8 1:0 0` | the measure arm's settings, each a mode or a mode and a `rootsync_free` |
+| `test-provenance.sh` | `H2_PROVENANCE_CSV`, `H2_SRC_DIR` | `doc/provenance.csv`, `src` | the table and the tree the gate reads; its selftest points both at a fixture |
+| `throughput.sh` | `H2_TP_IMAGE`, `H2_TP_EXT4`, `H2_TP_BTRFS` | `throughput.img`, `throughput-ext4.img` and `throughput-btrfs.img` under `$FIXDIR` | the three images written |
+| `throughput.sh` | `H2_TP_RACE_ROUNDS` | 4000 | rounds of the mapped-write race run against the mounted volume: a shared mapping of one block faulted while writeback runs on the same file |
+| `xfstests.sh` | `H2_XFSTESTS_TESTS` | the command line | the tests to run, for a group such as `-g quick` |
+
+Some names of the same shape are not settings. `H2_LAT_COPY`,
+`H2_NC_COPY`, `H2_TP_COPY` and `H2_TREE_COPY` hold the path of the copy
+a script makes of itself and runs from, so that an edit to the file
+during a run cannot reach the shell reading it, and `H2_TREE_SRC`
+carries the repository's root across that step. `H2_FD_TENTHS` and
+`H2_NARROW` are handed by a script's host half to its guest half.
+`H2_MOUNTS` and `H2_SEEK_NOTE` are constants a script defines for its
+own use. `H2_GNUTLS` is a compile-time define: `cluster-dmsg.sh` builds
+`test/h2attach.c` with it for the TLS peer. `H2_SUPER_MAGIC` is the
+filesystem's magic number in the seek and fiemap exercisers.
+
+No gate compares this table with the scripts. The line in
+`doc/REPRODUCIBILITY.md` that prints a script's variables with their
+defaults reads the script itself, and is the authority where the two
+differ.
+
 ## What a harness leaves on a guest
 
 A fleet script runs as root on a guest and keeps its module, probes,

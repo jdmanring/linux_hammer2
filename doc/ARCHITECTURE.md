@@ -80,15 +80,17 @@ two disagree.
 
 | looking for | start at | in |
 |---|---|---|
-| the block tree: one node, its lookup and its copy-on-write | `hammer2_chain_t`; `hammer2_chain_lookup()`, `hammer2_chain_modify()`, `hammer2_chain_create()` | `hammer2.h`, `hammer2_chain.c` |
-| the integer types a signature is written in, and the media structures they index | `hammer2_tid_t`, a transaction id, `hammer2_off_t`, a media offset, and `hammer2_key_t`, a key, are each a `uint64_t`; the low six bits of a block reference's `data_off` hold the block's size as a power of two. `hammer2_blockref_t` is one pointer of the tree. `struct hammer2_volume_data` is the volume header, 64 KiB, kept in up to four copies | `hammer2_disk.h` |
-| holding a chain, an inode or a transaction across a call | `hammer2_chain_ref()` and `hammer2_chain_drop()` count a chain; `hammer2_chain_lock()` and `hammer2_chain_unlock()` lock it, and the lock's `HAMMER2_RESOLVE_*` argument says whether its block is read in. An inode has the same four as `hammer2_inode_ref()`, `_drop()`, `_lock()` and `_unlock()`. `hammer2_trans_init()` and `hammer2_trans_done()` bracket any operation that modifies | `hammer2_chain.c`, `hammer2_inode.c`, `hammer2_flush.c` |
+| the block tree: one node, its lookup and its copy-on-write | `hammer2_chain_t`; `hammer2_chain_lookup()`, `hammer2_chain_modify()`, `hammer2_chain_create()`, and `hammer2_chain_create_indirect()`, which gives a full parent the indirect block its next child needs | `hammer2.h`, `hammer2_chain.c` |
+| the integer types a signature is written in, and the media structures they index | `hammer2_tid_t`, a transaction id, `hammer2_off_t`, a media offset, and `hammer2_key_t`, a key, are each a `uint64_t`; the low six bits of a block reference's `data_off` hold the block's size as a power of two. `hammer2_blockref_t` is one pointer of the tree. `hammer2_inode_meta_t` is the first 256 bytes of an inode on media, the fields `stat` and the ioctls report. `struct hammer2_volume_data` is the volume header, 64 KiB, kept in up to four copies | `hammer2_disk.h` |
+| holding a chain, an inode or a transaction across a call | `hammer2_chain_ref()` and `hammer2_chain_drop()` count a chain; `hammer2_chain_lock()` and `hammer2_chain_unlock()` lock it, and the lock's `HAMMER2_RESOLVE_*` argument says whether its block is read in. An inode has the same four as `hammer2_inode_ref()`, `hammer2_inode_drop()`, `hammer2_inode_lock()` and `hammer2_inode_unlock()`. `hammer2_trans_init()` and `hammer2_trans_done()` bracket any operation that modifies | `hammer2_chain.c`, `hammer2_inode.c`, `hammer2_flush.c` |
 | an inode, and its chain on each element of a cluster | `hammer2_inode_t`; `hammer2_inode_get()`, `hammer2_inode_chain()` | `hammer2.h`, `hammer2_inode.c` |
 | a PFS in memory, one per cluster id whatever the number of devices holding an element of it | `hammer2_pfs_t`; `hammer2_pfsalloc()` | `hammer2.h`, `hammer2_vfsops.c` |
-| a device, and the mount that opens it | `hammer2_dev_t`; `hammer2_get_tree()`, `hammer2_open_devvp()` | `hammer2.h`, `hammer2_vfsops.c`, `hammer2_ondisk.c` |
-| one operation run on every element and its answers collected | `hammer2_xop_head_t`, which every operation's structure begins with, and `hammer2_thread_t`, which holds an element's index and the queue of operations waiting for it; `hammer2_xop_alloc()`, `hammer2_xop_start()`, `hammer2_xop_feed()`, `hammer2_xop_collect()`, `hammer2_xop_retire()`; the quorum that judges the answers, `hammer2_cluster_check()` | `hammer2_admin.c`, `hammer2_cluster.c`; the backends are `hammer2_xops.c` |
+| a PFS made, snapshotted or deleted on the media | `hammer2_ioctl_pfs_create()`; `hammer2_pfs_snapshot()`, which the snapshot ioctl, the synchronization pass and a peer's request all reach; `hammer2_pfs_delete_byname()` | `hammer2_ioctl.c` |
+| a device, and the mount that opens it | `hammer2_dev_t`; `hammer2_get_tree()`, `hammer2_open_devvp()`; `hammer2_unmount_helper()` takes a mount off its PFS and lets go of the devices behind it, at an unmount and for a mount that failed part way | `hammer2.h`, `hammer2_vfsops.c`, `hammer2_ondisk.c` |
+| one operation run on every element and its answers collected | `hammer2_xop_head_t`, which every operation's structure begins with, `hammer2_xop_t`, the union of those structures, and `hammer2_thread_t`, which holds an element's index and the queue of operations waiting for it; `hammer2_xop_alloc()`, `hammer2_xop_start()`, `hammer2_xop_feed()`, `hammer2_xop_collect()`, `hammer2_xop_retire()`; the quorum that judges the answers, `hammer2_cluster_check()` | `hammer2_admin.c`, `hammer2_cluster.c`; the backends are `hammer2_xops.c` |
 | a commit | `hammer2_vfs_sync_pmp()`, whose flush operation, `hammer2_xop_inode_flush()`, runs `hammer2_flush()`; `fsync` reaches it from `hammer2_vop_fsync()` | `hammer2_vfsops.c`, `hammer2_flush.c`, `hammer2_vnops.c` |
-| a block's bytes meeting Linux memory | `hammer2_io_getblk()`, `hammer2_io_putblk()` | `hammer2_io.c` |
+| a block's bytes meeting Linux memory | `hammer2_io_t`, one 64 KiB buffer of a device; `hammer2_io_getblk()`, `hammer2_io_putblk()` | `hammer2.h`, `hammer2_io.c` |
+| memory, and what an error is inside the module | `hmalloc()` and `hfree()` are the core's allocator over `kvmalloc()`. The core returns `HAMMER2_ERROR_*` bits, `hammer2_error_to_errno()` turns them into a positive errno, and the entry the VFS calls negates it | `hammer2_os.h`, `hammer2.h` |
 | the pass that copies a master to a slave | `hammer2_primary_sync_thread()`, the thread; `hammer2_sync_pass_snap()`, one pass against a snapshot of the master; `hammer2_sync_slaves()`, the compare and copy of one inode | `hammer2_synchro.c` |
 | an element on another host | `hammer2_remote_xop()` sends an operation to the peer and feeds its answer to the quorum; `hammer2_remote_rcvmsg()` is where the reader thread hands over a frame the peer sent | `hammer2_remote.c` |
 | the lease | `hammer2_lease_elect()`, called by `hammer2_get_tree()` and `hammer2_reconfigure()`, whose one attempt is `hammer2_lease_elect_once()`; `hammer2_lease_grant()`, the voter's answer; `hammer2_lease_ack_wait()`, called by `hammer2_vop_fsync()` and `hammer2_sync_fs()`; `hammer2_lease_down()`, the test for a lost term | `hammer2_remote.c` |
@@ -190,7 +192,9 @@ small file reached. The shared side does not recurse under an exclusive
 hold, on DragonFly either.
 
 `hammer2_spin_*` is a `rw_semaphore`, not a `spinlock_t`, as FreeBSD's
-`sx(9)` mapping sleeps too. An audit of the acquire sites found none
+`sx(9)` mapping sleeps too. Its calls are `hammer2_spin_ex()` and
+`hammer2_spin_unex()`, and `hammer2_spin_sh()` and `hammer2_spin_unsh()`
+for the shared side. An audit of the acquire sites found none
 under an I/O completion; `script/hammer2-spin-audit.py` is the tool, and
 no gate runs it over the tree, so a site added since is unaudited.
 
@@ -240,7 +244,17 @@ module built:
 `HAMMER2_CONNWAIT` and `HAMMER2_CLOSEWAIT`, two delays, and negative
 controls such as `HAMMER2_FOLIO_CONTROL` and the `HAMMER2_NO*` set,
 each of which takes back a check so that a harness can show the check
-is what passes it.
+is what passes it. Some of the `HAMMER2_NO*` flags reach the code as a
+`HAMMER2_CTL_` constant of the same name, 1 or 0, defined in
+`hammer2_os.h`, so that the refusal each takes back stays one
+condition in the code; the rest are tested where they act.
+
+Two switches are set by no make variable. `HAMMER2_FOLIO_SAMPLE` is
+defined in `hammer2.h` when the kernel has lockdep or KASAN, and
+compiles the write path's sample: each block hashed before and after
+the core reads it, and a difference counted in the read-only parameter
+`folio_changed`. `HAMMER2_SCAN_DEBUG` is DragonFly's, around counters
+in `hammer2_flush.c`, and nothing here defines it.
 
 ## The mount, and what is deliberately not `get_tree_bdev()`
 

@@ -108,7 +108,7 @@ given a meaning no document asks for:
 
 | ioctl | what it does here | upstream |
 |---|---|---|
-| `HAMMER2IOC_REMOTE_SCAN`, `_ADD`, `_DEL` | read, write and clear one `copyinfo[]` row of the volume header, the row's strings terminated and its type and flags checked before the header takes it; copyids 0 and 255, which the format reserves for an empty row and the local media, refused with `EINVAL`, the add's pick stopping at 254 with `ENOSPC`, and a delete of an empty row answered `ENOENT`; a written row goes to the peer as `LNK_HAMMER2_VOLCONF` | `sys/vfs/hammer2/hammer2_ioctl.c:244-353` |
+| `HAMMER2IOC_REMOTE_SCAN`, `HAMMER2IOC_REMOTE_ADD`, `HAMMER2IOC_REMOTE_DEL` | read, write and clear one `copyinfo[]` row of the volume header, the row's strings terminated and its type and flags checked before the header takes it; copyids 0 and 255, which the format reserves for an empty row and the local media, refused with `EINVAL`, the add's pick stopping at 254 with `ENOSPC`, and a delete of an empty row answered `ENOENT`; a written row goes to the peer as `LNK_HAMMER2_VOLCONF` | `sys/vfs/hammer2/hammer2_ioctl.c:244-353` |
 | `HAMMER2IOC_REMOTE_REP` | marks the volume header modified and returns 0, or `EROFS` on a read-only device | `sys/vfs/hammer2/hammer2_ioctl.c:359-377` |
 | `HAMMER2IOC_SOCKET_GET` | `EOPNOTSUPP` | `sys/vfs/hammer2/hammer2_ioctl.c:383-386` |
 | `HAMMER2IOC_SOCKET_SET` | takes and releases the volume header lock and returns 0 | `sys/vfs/hammer2/hammer2_ioctl.c:392-408` |
@@ -152,14 +152,14 @@ not repeated. No gate compares these rows with the dispatch.
 |---|---|---|---|
 | `VERSION_GET` | the utility's open of any path | returns the volume header's version | `test/hammer2-ioctl-exercise.c` |
 | `INODE_GET` | `stat`, `printinode`, and `setcomp` and `setcheck` before they set | returns the inode's metadata as the media holds it | `test/hammer2-ioctl-exercise.c`, `test/h2ioctl-remote.c` |
-| `INODE_SET` | `setcomp`, `setcheck`, `clrcheck` | writes: the fields its `HAMMER2IOC_INODE_FLAG_*` bits select, which are the check algorithm, the compression algorithm, the two quotas and the copies count; a check or compression method the format does not name is refused with `EINVAL` | `script/inode-set-algo.sh`, both files above |
+| `INODE_SET` | `setcomp`, `setcheck`, `clrcheck` | writes: the fields the bits of `ino->flags` select, `HAMMER2IOC_INODE_FLAG_CHECK` the check algorithm, `HAMMER2IOC_INODE_FLAG_COMP` the compression algorithm, `HAMMER2IOC_INODE_FLAG_IQUOTA` and `HAMMER2IOC_INODE_FLAG_DQUOTA` the inode and data quotas and `HAMMER2IOC_INODE_FLAG_COPIES` the copies count; a check or compression method the format does not name is refused with `EINVAL` | `script/inode-set-algo.sh`, both files above |
 | `PFS_GET` | `pfs-list`, `snapshot` | reads one PFS under the super-root, by key or as the next after a key | `test/hammer2-ioctl-exercise.c`; the scripts that run `pfs-list` |
 | `PFS_LOOKUP` | `pfs-clid`, `pfs-fsid`, `pfs-delete` | finds a PFS by name | `test/h2attach.c`, `test/h2ioctl-remote.c` |
 | `PFS_CREATE` | `pfs-create` | writes: creates a PFS under the super-root | `test/h2ioctl-remote.c`; the scripts that run `pfs-create` |
 | `PFS_DELETE` | `pfs-delete` | writes: destroys a PFS under the super-root | `test/h2ioctl-remote.c`; the scripts that run `pfs-delete` |
 | `PFS_SNAPSHOT` | `snapshot`, `snapshot-debug` | writes: the Snapshot row above | both exercisers; the scripts that run `snapshot` |
 | `BULKFREE_SCAN` | `bulkfree` | writes: syncs every PFS on the device, then runs one bulkfree pass | both exercisers; `script/bulkfree.sh` |
-| `DESTROY` | `destroy`, `destroy-inum` | writes: deletes a directory entry by name or an inode by number without an unlink's checks | `script/ioctl-remote.sh`, `test/h2ioctl-remote.c` |
+| `DESTROY` | `destroy`, `destroy-inum` | writes: deletes a directory entry by name or an inode by number without an unlink's checks, on a `HAMMER2_INVARIANTS` build, and is `EOPNOTSUPP` on any other | nothing in this tree |
 | `GROWFS` | `growfs` | writes: grows the filesystem to the size of its partition and syncs | `test/h2ioctl-remote.c` |
 | `EMERG_MODE` | `emergency-mode-enable`, `emergency-mode-disable` | sets or clears emergency mode on the PFS and on each local device under it | `script/cluster-wire.sh`, through the directive |
 | `DEBUG_DUMP` | `dumpchain` | prints the inode's chains to the kernel log on a `HAMMER2_INVARIANTS` build, and is `EOPNOTSUPP` on any other | nothing in this tree |

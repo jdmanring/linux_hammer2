@@ -79,9 +79,10 @@ document lists) drive libvirt guests over ssh as root:
   the FreeBSD port on a guest named by `H2_FBSD_GUEST` and `H2_FBSD_SSH`;
   `doc/README.roadmap.md`'s guests table lists what each milestone
   needs.
-- A script takes more `H2_*` variables than this page or the testing
-  document names: where its images go, how large they are, the labels
-  it formats with. Nearly all are read as `${H2_NAME:-default}`, so
+- A script takes more `H2_*` variables than this page names: where its
+  images go, how large they are, the labels it formats with.
+  `doc/README.testing.md` lists them under "The variables no other
+  section names". Nearly all are read as `${H2_NAME:-default}`, so
   one line prints a script's variables with the value each has when
   unset:
 
