@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
+# H2_LEASE=ackidle|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -364,7 +364,7 @@
 # after H's snapshot pass is on, H's pass verifies it, and with L quiet and
 # the link up H's thread polls idle; the cell reads what each idle poll
 # compares (the replica's root tid against the holder's) and whether it runs the idle stamp, which I2 refuses on a replica, then an fsync of the unchanged file on L, which returns at once (the idle compare); H2_LEASE_LIVE=1, its
-# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past; H2_LEASE_ACKIDLE=1, idle's, skips the idle compare; H2_LEASE_HINTOFF=1, copy's, sends L's fsync no hint; H2_LEASE_FROZEN=1, idle's, then freezes both of L's mounts and hashes its device across three of H's polls, and H2_LEASE_FROZEN=ctl does so with H's sync threads frozen, its control; H2_LEASE_FROZEN=replica freezes H's mounts instead, L's file written first; H2_LEASE_SNAPIOC=1, idle's, runs a snapshot ioctl on L's ROOT with nothing frozen, the remount and the server's snapshot for H's poll already taken, so lockdep has seen every edge of the cycle the ioctl's sync under bulklk closed. mount, restart, replica and join turn the wait off (lease_ack_off). Each cell's control is a module built without the rule it reads, handed
+# control, turns the live pass back on at the idle step; H2_LEASE_VSKEW=1 or 2, copy's, sends H's VERIFIED with its term or cut one past; H2_LEASE_ACKIDLE=1, idle's, skips the idle compare; H2_LEASE_HINTOFF=1, copy's, sends L's fsync no hint; H2_LEASE_FROZEN=1, idle's, then freezes both of L's mounts and hashes its device across three of H's polls, and H2_LEASE_FROZEN=ctl does so with H's sync threads frozen, its control; H2_LEASE_FROZEN=replica freezes H's mounts instead, L's file written first; H2_LEASE_SNAPIOC=1, idle's, runs a snapshot ioctl on L's ROOT with nothing frozen, the remount and the server's snapshot for H's poll already taken, so lockdep has seen every edge of the cycle the ioctl's sync under bulklk closed. ackidle: after idle's first verified pass H holds its next one 15 s before its level (sync_level_hold_ms); L fsyncs a new file (T1), and once H's pass for it is held, fsyncs that unchanged file again (T2), which sleeps in the acknowledgment wait; the credit for T1 lands below T2's ticket, and T2 must answer 0 by the idle compare read again after the credit, not ETIMEDOUT at L's 30 s bound; H2_LEASE_ACKIDLE=1 is its control too, and a module without the re-read handed in as both H2_WIRE_KO_A and H2_WIRE_KO_B the other (p8-notes/lease27/expected.md in the data tree). mount, restart, replica and join turn the wait off (lease_ack_off). Each cell's control is a module built without the rule it reads, handed
 # in as H2_WIRE_KO_A and H2_WIRE_KO_B. The records are read from both
 # images after the unmounts. Expected readings and the controls are in
 # p8-notes/lease5/expected.md in the data tree.
@@ -698,7 +698,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is copy, demote, elcut, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
+case $LEASE in 0) ;; ackidle|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is ackidle, copy, demote, elcut, elect, down, full, gap, gone, idle, join, joinpre, lapse, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1913,6 +1913,47 @@ write)
 	echo "$2-sum $(sha256sum < $C/lease-$2 | cut -c1-16)"
 	# this member's own device: the commit is done before any wait (row 7)
 	echo "$2-own $(hammer2 -v show /dev/vdb 2>/dev/null | grep -c "filename \"lease-$2\"")"
+	;;
+bgw)
+	# bgw <tag> <name>: T1 of the ackidle cell, a file written and fsynced
+	# in the background, its status and time left in /tmp/h2bg-<tag>
+	echo "h2probe: ackidle $2 begin" > /dev/kmsg
+	rm -f /tmp/h2bg-$2 /tmp/h2bg-$2.err
+	setsid sh -c "t0=\$(date +%s%N); dd if=/dev/urandom of=$C/lease-$3 bs=64k count=16 conv=fsync 2> /tmp/h2bg-$2.err; r=\$?; echo \"\$r \$(( (\$(date +%s%N) - t0) / 1000000 ))\" > /tmp/h2bg-$2" < /dev/null > /dev/null 2>&1 &
+	echo "$2-started 1"
+	;;
+t2)
+	# t2 <tag> <name>: T2, an fsync of that unchanged file in the background,
+	# awaited until it sleeps in the acknowledgment wait (its wchan), and
+	# whether an idle line printed for it before then; status and time are
+	# left in /tmp/h2bg-<tag>
+	echo "h2probe: ackidle $2 begin" > /dev/kmsg
+	rm -f /tmp/h2bg-$2 /tmp/h2bg-$2.err /tmp/h2bg-$2.pid
+	setsid sh -c "t0=\$(date +%s%N); sync $C/lease-$3 2> /tmp/h2bg-$2.err & echo \$! > /tmp/h2bg-$2.pid; wait \$!; r=\$?; echo \"\$r \$(( (\$(date +%s%N) - t0) / 1000000 ))\" > /tmp/h2bg-$2" < /dev/null > /dev/null 2>&1 &
+	n=0; until { [ -s /tmp/h2bg-$2.pid ] && grep -q lease_ack_wait /proc/$(cat /tmp/h2bg-$2.pid)/wchan 2>/dev/null; } || [ -s /tmp/h2bg-$2 ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$2-wchan $(cat /proc/$(cat /tmp/h2bg-$2.pid 2>/dev/null || echo 0)/wchan 2>/dev/null || echo gone)"
+	echo "$2-idle-early $(kl | sed -n "/h2probe: ackidle $2 begin/,\$p" | grep -c 'lease: fsync ticket [0-9]* idle')"
+	;;
+twait)
+	# twait <tag> <t1> <t2>: both background fsyncs awaited 60 s, each one's
+	# status, time and error, and since T2's mark the tickets of the acked,
+	# idle and timed-out lines and of each credit
+	n=0; until { [ -s /tmp/h2bg-$3 ] && [ -s /tmp/h2bg-$4 ]; } || [ $n -ge 120 ]; do sleep 0.5; n=$((n + 1)); done
+	for t in $3 $4; do
+		echo "$2-$t-rc $(cut -d' ' -f1 /tmp/h2bg-$t 2>/dev/null || echo none)"
+		echo "$2-$t-ms $(cut -d' ' -f2 /tmp/h2bg-$t 2>/dev/null || echo none)"
+		echo "$2-$t-err $(head -1 /tmp/h2bg-$t.err 2>/dev/null | sed 's/.*: //')"
+	done
+	kl | sed -n "/h2probe: ackidle $4 begin/,\$p" > /tmp/h2ai
+	echo "$2-acked $(sed -n 's/.*lease: fsync ticket \([0-9]*\) acked$/\1/p' /tmp/h2ai | tr '\n' ' ')"
+	echo "$2-idle $(sed -n 's/.*lease: fsync ticket \([0-9]*\) idle$/\1/p' /tmp/h2ai | tr '\n' ' ')"
+	echo "$2-tout $(sed -n 's/.*lease fsync ticket \([0-9]*\) not acknowledged in .*/\1/p' /tmp/h2ai | tr '\n' ' ')"
+	echo "$2-credits $(sed -n 's/.*lease: verified from .* ticket \([0-9]*\) acked [0-9]*$/\1/p' /tmp/h2ai | tr '\n' ' ')"
+	rm -f /tmp/h2ai
+	;;
+heldend)
+	# heldend <tag>: how many level holds have ended, read on H while T2 waits
+	echo "$2-ended $(klog 'hammer2: sync level hold ended')"
 	;;
 clean)
 	# clean <tag> <name>: an fsync of an unchanged file, its status, error
@@ -3365,6 +3406,14 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh since fs "$(num "$(val $LH fm-beg0)" 0)" "$(num "$(val $LH fm-ver0)" 0)" &&
 		    { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 0; } &&
 		    phase $LH lease.sh waitver fw "$(num "$(val $LH fm-ver0)" 0)"; }; };;
+	ackidle) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
+		    phase $LH lease.sh param rh sync_level_hold_ms 15000 && phase $LL lease.sh ackms 30000 &&
+		    { [ "$ACKIDLE" != 1 ] || phase $LL lease.sh param ai lease_ack_idle_off 1; } &&
+		    phase $LL lease.sh bgw t1 ai && phase $LH lease.sh held hd level &&
+		    phase $LL lease.sh t2 t2 ai && phase $LH lease.sh heldend he &&
+		    phase $LL lease.sh twait tw t1 t2 && phase $LH lease.sh level lv &&
+		    phase $LH lease.sh param rz sync_level_hold_ms 0;;
 	syncfs)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh ackms 10000 &&
 		    phase $LL lease.sh sfsync sa race && phase $LH lease.sh onmedia sam sa &&
 		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
@@ -3953,6 +4002,23 @@ if [ "$LEASE" != 0 ]; then
 			n=$(lrows "$LH" | grep -c .)
 			rec "$LL" "$rt" "$rt" 1 && [ "$n" -ge 1 ] && [ "$(lrows "$LH" | grep -c -E " term $rt data_term (1|$rt) held 0 ")" = "$n" ]; check "elcut: the media carry L at term $rt held and H at term $rt not held" $? "L $(rr "$LL") H $(rr "$LH")"
 		fi;;
+	ackidle)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] &&
+		    [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ]; check "ackidle: L elected at term 1 writes a file and H's pass verifies it, so a credited root exists" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), lw $(val "$LH" cp-media-lw)"
+		# the premise: H's pass for T1 held before its level, and T2 asleep in
+		# the wait before that hold ended, not answered idle at entry
+		[ "$(num "$(val "$LH" hd-held)" 0)" -ge 1 ] && case "$(val "$LL" t2-wchan)" in *lease_ack_wait*) true;; *) false;; esac &&
+		    [ "$(num "$(val "$LL" t2-idle-early)" 1)" = 0 ] && [ "$(num "$(val "$LH" he-ended)" 1)" = 0 ]; check "ackidle: H's pass for T1 is held before its level, and T2 sleeps in the acknowledgment wait before the hold ends" $? "${LH:-?} holds $(val "$LH" hd-held), ended while T2 waited $(val "$LH" he-ended); ${LL:-?} T2 wchan $(val "$LL" t2-wchan), idle at entry $(val "$LL" t2-idle-early)"
+		# T1's ticket from its acked line, T2's from its idle or timeout line:
+		# one credit after T2 began, T1's, below T2's ticket
+		at1=$(set -- $(val "$LL" tw-acked); echo "${1:-none}")
+		at2=$(set -- $(val "$LL" tw-idle) $(val "$LL" tw-tout); echo "${1:-none}")
+		[ "$(val "$LL" tw-t1-rc)" = 0 ] && [ "$(echo $(val "$LL" tw-credits))" = "$at1" ] && [ "$(num "$at1" 0)" -ge 1 ] && [ "$(num "$at2" 0)" -gt "$(num "$at1" 0)" ] &&
+		    [ "$(num "$(val "$LH" lv-ended)" 0)" -ge 1 ] && [ "$(val "$LH" lv-error)" = 0 ]; check "ackidle: the one credit after T2 began is T1's, whose ticket is below T2's, and T1 returns 0" $? "${LL:-?} T1 rc $(val "$LL" tw-t1-rc) in $(val "$LL" tw-t1-ms) ms, credits since T2 '$(val "$LL" tw-credits)', T1 ticket $at1, T2 ticket $at2; ${LH:-?} hold ended $(val "$LH" lv-ended), level error $(val "$LH" lv-error)"
+		# the subject: T2 answered by the idle compare read again after the
+		# credit, well inside L's 30 s bound, and not by a timeout
+		[ "$(val "$LL" tw-t2-rc)" = 0 ] && [ -n "$(val "$LL" tw-idle)" ] && [ -z "$(val "$LL" tw-tout)" ] && [ "$(num "$(val "$LL" tw-t2-ms)" 99999)" -lt 25000 ]; check "ackidle: T2, an fsync of the unchanged file, returns 0 by the idle compare after T1's credit, not ETIMEDOUT at the bound" $? "${LL:-?} T2 rc $(val "$LL" tw-t2-rc) '$(val "$LL" tw-t2-err)' in $(val "$LL" tw-t2-ms) ms, idle tickets '$(val "$LL" tw-idle)', timed out '$(val "$LL" tw-tout)', bound $(val "$LL" lease-ack-ms) ms, idle compare off $(val "$LL" ai-lease_ack_idle_off)"
+		rec "$LL" 1 1 1; check "ackidle: the media carry L at term 1 held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	idle)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ]; check "idle: L elected by its remount at term 1 writes a file as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc)"
 		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "idle: H's pass verifies and ROOT's sync commits L's file to H's media" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, sync rc $(val "$LH" cp-sync-rc), lw $(val "$LH" cp-media-lw)"
