@@ -3793,8 +3793,8 @@ hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 		hammer2_spin_ex(&pmp->blockset_spin);
 		pmp->lease_acked_blockset = bset;
 		pmp->lease_acked_cl = cl;
+		WRITE_ONCE(pmp->lease_acked, ticket);	/* with its root */
 		hammer2_spin_unex(&pmp->blockset_spin);
-		WRITE_ONCE(pmp->lease_acked, ticket);
 		wake_up_all(&pmp->lease_ack_wq);
 	}
 	if (hammer2_debug & 0x0100)
@@ -4181,41 +4181,67 @@ hammer2_lease_enospace(hammer2_pfs_t *pmp, hammer2_off_t *nominal,
 }
 
 /*
+ * Linux: the newest credited ticket, stored to *seen, and whether the
+ * holder's root equals the root that credit's snapshot copied.  Both are
+ * read under one shared hold of blockset_spin, inside which
+ * hammer2_lease_credit() stores the ticket with its root, so the pair is
+ * one credit's.  Called with the task running, never from a wait
+ * condition: the shared side can sleep.
+ */
+static bool
+hammer2_lease_acked_root(hammer2_pfs_t *pmp, uint64_t *seen)
+{
+	int cl;
+
+	hammer2_spin_sh(&pmp->blockset_spin);
+	*seen = READ_ONCE(pmp->lease_acked);
+	cl = pmp->lease_acked_cl;
+	if (cl >= 0 &&
+	    bcmp(&pmp->pfs_iroot_blocksets[cl], &pmp->lease_acked_blockset,
+	    sizeof(pmp->lease_acked_blockset)) != 0)
+		cl = -1;
+	hammer2_spin_unsh(&pmp->blockset_spin);
+	return (cl >= 0);
+}
+
+/*
  * Linux: a lease holder's fsync, its own commit done with the given
  * ticket, waits until a replica's VERIFIED covers the ticket
  * (doc/LEASE_PROTOCOL_DESIGN.md, sections 6 and 9).  Not a holder, 0
  * at once.  A tree equal to the last acknowledged snapshot's root is held
  * by the replica already, so a commit that changed nothing is credited
- * with no round; the replica's idle test sends no VERIFIED.  Called under
- * no lock and outside the freeze's count.  The term lost while waiting
- * is -EIO, recorded in the PFS's error sequence; the bound,
- * hammer2_lease_ack_ms, is -ETIMEDOUT, unrecorded, since the write is
- * on this member's media and a later VERIFIED still covers it.
+ * with no round; the replica's idle test sends no VERIFIED.  That compare
+ * is read again after every credit, not only at entry: a credit for a
+ * lower ticket of the same tree satisfies it while the ticket's own number
+ * still trails, and read once the wait ran to its bound and answered
+ * ETIMEDOUT for a tree the replica held.  The wait sleeps on the credited
+ * ticket moving and compares with the task running, since the compare
+ * takes blockset_spin.  Called under no lock and outside the freeze's
+ * count.  The term lost while waiting is -EIO, recorded in the PFS's
+ * error sequence; the bound, hammer2_lease_ack_ms, is -ETIMEDOUT,
+ * unrecorded, since the write is on this member's media and a later
+ * VERIFIED still covers it.
  */
 int
 hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 {
 	uint32_t term = READ_ONCE(pmp->lease_holder);
 	unsigned long deadline, now;
+	uint64_t seen;
 	long left;
-	int cl, idle;
+	bool idle;
+	int idle_ok = 1;
 
 	if (term == 0 || READ_ONCE(pmp->lease_acked) >= ticket)
 		return (0);
 #if defined(HAMMER2_LOCKDEBUG)
 	if (READ_ONCE(hammer2_lease_ack_off))
 		return (0);
-#endif
-	hammer2_spin_sh(&pmp->blockset_spin);
-	cl = pmp->lease_acked_cl;
-	idle = cl >= 0 && bcmp(&pmp->pfs_iroot_blocksets[cl],
-	    &pmp->lease_acked_blockset, sizeof(pmp->lease_acked_blockset)) == 0;
-	hammer2_spin_unsh(&pmp->blockset_spin);
-#if defined(HAMMER2_LOCKDEBUG)
 	if (READ_ONCE(hammer2_lease_ack_idle_off))
-		idle = 0;
+		idle_ok = 0;
 #endif
-	if (idle) {
+	idle = hammer2_lease_acked_root(pmp, &seen);
+	if (idle_ok && idle) {
 		if (hammer2_debug & 0x0100)
 			kprintf("lease: fsync ticket %llu idle\n",
 			    (unsigned long long)ticket);
@@ -4224,29 +4250,41 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 	/* the bound counts the hint's ask, so a slow link never extends it */
 	deadline = jiffies + msecs_to_jiffies(READ_ONCE(hammer2_lease_ack_ms));
 	hammer2_lease_hint(pmp);
-	now = jiffies;		/* read once: a second read can pass deadline */
-	left = wait_event_killable_timeout(pmp->lease_ack_wq,
-	    READ_ONCE(pmp->lease_acked) >= ticket ||
-	    READ_ONCE(pmp->lease_holder) != term ||
-	    READ_ONCE(pmp->lease_down),
-	    time_after(deadline, now) ? deadline - now : 1);
-	if (READ_ONCE(pmp->lease_acked) >= ticket) {
-		if (hammer2_debug & 0x0100)
-			kprintf("lease: fsync ticket %llu acked\n",
-			    (unsigned long long)ticket);
-		return (0);
+	for (;;) {
+		now = jiffies;	/* read once: a second read can pass deadline */
+		left = wait_event_killable_timeout(pmp->lease_ack_wq,
+		    READ_ONCE(pmp->lease_acked) >= ticket ||
+		    READ_ONCE(pmp->lease_acked) != seen ||
+		    READ_ONCE(pmp->lease_holder) != term ||
+		    READ_ONCE(pmp->lease_down),
+		    time_after(deadline, now) ? deadline - now : 1);
+		idle = hammer2_lease_acked_root(pmp, &seen);
+		if (seen >= ticket) {
+			if (hammer2_debug & 0x0100)
+				kprintf("lease: fsync ticket %llu acked\n",
+				    (unsigned long long)ticket);
+			return (0);
+		}
+		/* a replica holds no commit of it, and the term is lost */
+		if (hammer2_lease_down(pmp))
+			return (-EIO);
+		if (READ_ONCE(pmp->lease_holder) != term) {
+			errseq_set(&pmp->fsync_err, -EIO);
+			pr_info_ratelimited("hammer2: lease fsync ticket %llu: term %u ended before a replica held it\n",
+			    (unsigned long long)ticket, term);
+			return (-EIO);
+		}
+		if (idle_ok && idle) {
+			if (hammer2_debug & 0x0100)
+				kprintf("lease: fsync ticket %llu idle\n",
+				    (unsigned long long)ticket);
+			return (0);
+		}
+		if (left < 0)
+			return (-EINTR);
+		if (left == 0)
+			break;
 	}
-	/* a replica holds no commit of it, and the term is lost */
-	if (hammer2_lease_down(pmp))
-		return (-EIO);
-	if (READ_ONCE(pmp->lease_holder) != term) {
-		errseq_set(&pmp->fsync_err, -EIO);
-		pr_info_ratelimited("hammer2: lease fsync ticket %llu: term %u ended before a replica held it\n",
-		    (unsigned long long)ticket, term);
-		return (-EIO);
-	}
-	if (left < 0)
-		return (-EINTR);
 	pr_info_ratelimited("hammer2: lease fsync ticket %llu not acknowledged in %d ms, acked %llu\n",
 	    (unsigned long long)ticket, READ_ONCE(hammer2_lease_ack_ms),
 	    (unsigned long long)READ_ONCE(pmp->lease_acked));
