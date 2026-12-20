@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:5255`), the same form checkpatch reads at
+(`hammer2_remote.c:5293`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -763,6 +763,10 @@ arguments, `phase` and `want`, in the empty `HAMMER2_LEASE_FAIL_AT()`
 that a build without `HAMMER2_LOCKDEBUG` gets, as the other debug-only
 macros there have, and one continuation line, the parameter's
 declaration in `hammer2_vfsops.c`. No category is new.
+
+1,956 to 1,957 when a lease holder's `fsync` came to read its idle
+compare again after each credit. One more `return (x);`, in
+`hammer2_lease_acked_root()`, the tree's BSD style. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

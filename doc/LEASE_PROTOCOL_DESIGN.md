@@ -1322,7 +1322,9 @@ ends a holder's term (an unmount is refused while one is open, and the
 election writes the term only at a mount, read-only throughout), and it
 wakes the waiters. A commit that changed nothing waits for no round:
 each credit keeps the acknowledged snapshot's root blockset, and the
-holder compares its own PFS root with it. Two of this section's
+holder compares its own PFS root with it, at entry and again after every
+credit that does not cover its ticket, since a credit for a lower ticket
+of the same tree can land while it waits. Two of this section's
 requirements are not in this part and remain row 7's: the hint (W1'),
 so a holder's `fsync` waits for the replica's next 5 s poll and its
 pass, and `syncfs`, whose `->sync_fs` runs under `s_umount` and returns

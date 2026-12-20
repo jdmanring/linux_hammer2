@@ -526,6 +526,8 @@
 # 1,938 to 1,953: rule 2's demotion and the registration retry (row 8,
 # increment 3): four return (x);, two continuation lines, eight unnamed
 # prototype arguments and one positive ENOTCONN. See README.kernel-style.md.
+# 1,956 to 1,957: the idle compare read again after each credit, one
+# return (x); in hammer2_lease_acked_root(). See README.kernel-style.md.
 28 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -556,7 +558,7 @@
 4 please, no space before tabs
 310 please, no spaces at the start of a line
 94 quoted string split across lines
-473 return is not a function, parentheses are not required
+474 return is not a function, parentheses are not required
 7 return of an errno should typically be negative (ie: return -EAGAIN)
 1 return of an errno should typically be negative (ie: return -EALREADY)
 8 return of an errno should typically be negative (ie: return -EBUSY)
