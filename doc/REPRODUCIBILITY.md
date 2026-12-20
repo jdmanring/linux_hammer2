@@ -79,6 +79,17 @@ document lists) drive libvirt guests over ssh as root:
   the FreeBSD port on a guest named by `H2_FBSD_GUEST` and `H2_FBSD_SSH`;
   `doc/README.roadmap.md`'s guests table lists what each milestone
   needs.
+- A script takes more `H2_*` variables than this page or the testing
+  document names: where its images go, how large they are, the labels
+  it formats with. Nearly all are read as `${H2_NAME:-default}`, so
+  one line prints a script's variables with the value each has when
+  unset:
+
+```sh
+grep -o 'H2_[A-Z0-9_]*:-[^}]*' script/latency.sh | sort -u
+```
+
+The two fleet gates, each starting its guest if it is off:
 
 ```sh
 H2_FIXTURE_START=1 KDIR=/path/to/linux-7.3 bash script/test-fixtures.sh

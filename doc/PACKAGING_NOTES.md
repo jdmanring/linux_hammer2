@@ -52,6 +52,42 @@ replica's pass is inside that bound. A fifth, `lease_p3_ms` (60000,
 writable), bounds the rollback a replica runs before it takes a term
 at its remount.
 
+## Module parameters
+
+A loaded module's parameters are under
+`/sys/module/hammer2/parameters/`, and `modprobe` and `insmod` take them
+as `name=value`. A parameter is one value for every mount on the
+machine. The link's and the lease's are in "Userland" above. The
+synchronization pass's, `sync_snapshot` and `sync_prune_k` among them,
+are in `doc/SYNC_DESIGN.md`, the I/O layer's `io_buf_only` and
+`io_large_folios` in `doc/IO_MODEL.md`, and the read-only counters and
+`nofs_scope` in `doc/README.testing.md` and `doc/README.status.md`.
+
+The ones below are carried. All but `debug` are tunables the FreeBSD
+port exports under its `vfs.hammer2` sysctl tree, and DragonFly exports
+the same ones but `limit_scan_depth`; `debug` is DragonFly's. Each
+keeps its name less the prefix and its default there, and is writable
+while a volume is mounted. The comment above their declarations in
+`hammer2_vfsops.c` says why the read-only half of that tree, the
+allocation counters, is not exported this way.
+
+| parameter | default | what reads it |
+|---|---|---|
+| `cluster_meta_read`, `cluster_data_read` | 1, 4 | `hammer2_io_readahead()`, as the read-ahead hint for a metadata block and for a data block; a value below 1 turns read-ahead off for that kind of block |
+| `dedup_enable` | 1 | `hammer2_dedup_record()` and `hammer2_dedup_lookup()`; 0 stops the write path from looking for an identical block |
+| `always_compress` | 0 | `hammer2_compress_and_write()`; nonzero tries to compress every block of a file with compression set, past the heuristic that skips most attempts on a file whose blocks have not been shrinking |
+| `dio_limit` | 256 | `hammer2_io_putblk()`, as the count of free buffers a device keeps cached before it cleans them out; read as no less than 256 and no more than 1048576 |
+| `bulkfree_tps` | 5000 | `h2_bulkfree_callback()`, as the chains a bulkfree scan visits in a second before it sleeps the rest of that second |
+| `limit_scan_depth` | 0 | `hammer2_bulkfree_scan()`, as the depth past which the scan defers a subtree once its list of deferred chains is a quarter of `limit_saved_chains` |
+| `limit_saved_chains` | set at load | `hammer2_bulkfree_scan()`, as the length of that list at which the scan logs that it is backing off; `hammer2_init_limits()` sets it from the machine's memory when the module loads, over a value given on the command line |
+| `debug` | 0 | the core's debug prints, as a bit mask |
+
+A build with a test flag (`doc/ARCHITECTURE.md`, "Build knobs") adds
+the fault and probe parameters the fleet scripts of
+`doc/README.testing.md` set and read, and they are not listed here. No
+gate compares this section with the source:
+`ls /sys/module/hammer2/parameters` on a loaded module is the list.
+
 ## Root on HAMMER2
 
 `script/root-boot.sh` boots a kernel whose root filesystem is a HAMMER2

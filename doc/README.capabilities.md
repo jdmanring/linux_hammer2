@@ -24,8 +24,10 @@ kernel of record moved to 7.3.0-rc4 on 2026-09-26, to 7.3.0-rc5 on
 2026-09-29 and to the 7.3 release on 2026-10-19; the rows below still
 name rc1 where that is where the measurement was taken, since a reading
 records the build it ran on, and a row moves only when a reading moves
-it. The writing ioctls are a hand run on 2026-09-05 and not a gate, since the
-fixture gate's images are read-only; the fill, the round trip, the
+it. The writing ioctls were a hand run on 2026-09-05 for these rows and
+are still not a gate, since the fixture gate's images are read-only,
+and what issues each of them now is in the last table of this page; the
+fill, the round trip, the
 closure and the PFS roots are fleet runs named in `README.testing.md`.
 
 | capability | level | what backs the row | what would move it |
@@ -126,4 +128,41 @@ So the answer to "is every upstream ioctl implemented" is no, by that one
 name, and the answer to "is anything missing that a consumer would
 expect" is the same name. Both statements are here so neither has to be
 inferred.
+
+### Each command, and what issues it
+
+`hammer2_ioctl()` in `hammer2_vnops.c` is the entry. It copies the
+argument in by the size in the command word, asks for `CAP_SYS_ADMIN`
+on every command but `VERSION_GET` and `INODE_GET`, and hands the
+command to `hammer2_ioctl_impl()` in `hammer2_ioctl.c`, whose handlers
+are named `hammer2_ioctl_` and the command in lower case. DragonFly
+leaves `BULKFREE_SCAN` open to any user and the FreeBSD port checks no
+command; the comment above the entry has the reasoning. The commands
+marked "writes" refuse a read-only mount with `EROFS`, a device in
+error with `EIO`, and a frozen filesystem with `EBUSY` where a VFS
+write would sleep.
+
+The directive column is DragonFly's `hammer2(8)` at `250a8b4`
+(`sbin/hammer2`). The last column is what issues the command in this
+tree: a file under `test/` that names it, or a script that runs the
+directive. The seven cluster commands are in the table above and are
+not repeated. No gate compares these rows with the dispatch.
+
+| command | directive | what it does here | issued here by |
+|---|---|---|---|
+| `VERSION_GET` | the utility's open of any path | returns the volume header's version | `test/hammer2-ioctl-exercise.c` |
+| `INODE_GET` | `stat`, `printinode`, and `setcomp` and `setcheck` before they set | returns the inode's metadata as the media holds it | `test/hammer2-ioctl-exercise.c`, `test/h2ioctl-remote.c` |
+| `INODE_SET` | `setcomp`, `setcheck`, `clrcheck` | writes: the fields its `HAMMER2IOC_INODE_FLAG_*` bits select, which are the check algorithm, the compression algorithm, the two quotas and the copies count; a check or compression method the format does not name is refused with `EINVAL` | `script/inode-set-algo.sh`, both files above |
+| `PFS_GET` | `pfs-list`, `snapshot` | reads one PFS under the super-root, by key or as the next after a key | `test/hammer2-ioctl-exercise.c`; the scripts that run `pfs-list` |
+| `PFS_LOOKUP` | `pfs-clid`, `pfs-fsid`, `pfs-delete` | finds a PFS by name | `test/h2attach.c`, `test/h2ioctl-remote.c` |
+| `PFS_CREATE` | `pfs-create` | writes: creates a PFS under the super-root | `test/h2ioctl-remote.c`; the scripts that run `pfs-create` |
+| `PFS_DELETE` | `pfs-delete` | writes: destroys a PFS under the super-root | `test/h2ioctl-remote.c`; the scripts that run `pfs-delete` |
+| `PFS_SNAPSHOT` | `snapshot`, `snapshot-debug` | writes: the Snapshot row above | both exercisers; the scripts that run `snapshot` |
+| `BULKFREE_SCAN` | `bulkfree` | writes: syncs every PFS on the device, then runs one bulkfree pass | both exercisers; `script/bulkfree.sh` |
+| `DESTROY` | `destroy`, `destroy-inum` | writes: deletes a directory entry by name or an inode by number without an unlink's checks | `script/ioctl-remote.sh`, `test/h2ioctl-remote.c` |
+| `GROWFS` | `growfs` | writes: grows the filesystem to the size of its partition and syncs | `test/h2ioctl-remote.c` |
+| `EMERG_MODE` | `emergency-mode-enable`, `emergency-mode-disable` | sets or clears emergency mode on the PFS and on each local device under it | `script/cluster-wire.sh`, through the directive |
+| `DEBUG_DUMP` | `dumpchain` | prints the inode's chains to the kernel log on a `HAMMER2_INVARIANTS` build, and is `EOPNOTSUPP` on any other | nothing in this tree |
+| `VOLUME_LIST` | `volume-list` | lists the filesystem's volumes into an array the caller points at | `script/pfs-domains.sh`, through the directive |
+| `VOLUME_LIST2` | none | the same list in one fixed structure, with no pointer to follow | `test/hammer2-ioctl-exercise.c` |
 

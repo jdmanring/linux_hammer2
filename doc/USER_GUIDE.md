@@ -64,7 +64,9 @@ sudo hammer2 setcomp lz4 /mnt/logs      # or zlib, autozero, none
 ```
 
 Deduplication is on by default: the write path looks for an identical
-block before it allocates a new one.
+block before it allocates a new one. The module parameter
+`dedup_enable=0` turns it off for every mount
+(`doc/PACKAGING_NOTES.md`, "Module parameters").
 
 ## Replication between two local volumes
 
