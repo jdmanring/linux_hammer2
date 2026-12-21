@@ -50,6 +50,7 @@ COPYINFO = 0x1000           # copyinfo[] in struct hammer2_volume_data
 ROWS = 256                  # HAMMER2_COPYID_COUNT
 ROW = 128                   # struct hammer2_volconf
 LEASEF_HELD = 0x1           # HAMMER2_LEASEF_HELD
+LEASEF_RELEASED = 0x2       # HAMMER2_LEASEF_RELEASED
 
 
 def read_rows(blk):
@@ -70,6 +71,7 @@ def read_rows(blk):
             "lease_term": term,
             "lease_data_term": dterm,
             "lease_held": 1 if lflags & LEASEF_HELD else 0,
+            "lease_released": 1 if lflags & LEASEF_RELEASED else 0,
             "lease_cut": cut,
             "path": blk[o + 0x40:o + 0x80].split(b"\0", 1)[0].decode(
                 "utf-8", "replace"),
@@ -138,10 +140,10 @@ def main(argv):
     print("free_reserved  %d" % h["free_reserved"])
     for w in h["rows"]:
         print("row %d copyid %d type %d flags %#x clid %s term %d data_term "
-              "%d held %d cut %#018x path %s"
+              "%d held %d cut %#018x released %d path %s"
               % (w["slot"], w["copyid"], w["type"], w["flags"], w["clid"],
                  w["lease_term"], w["lease_data_term"], w["lease_held"],
-                 w["lease_cut"], w["path"]))
+                 w["lease_cut"], w["lease_released"], w["path"]))
     return 0
 
 
@@ -183,7 +185,8 @@ def selftest():
                     blk[o] = 3
                     blk[o + 0x08] = 1
                     struct.pack_into("<IIIQ", blk, o + 0x0C, 7, 6,
-                                     LEASEF_HELD, 0x1122334455667788)
+                                     LEASEF_HELD | LEASEF_RELEASED,
+                                     0x1122334455667788)
                     blk[o + 0x20:o + 0x30] = bytes(range(16))
                     blk[o + 0x40:o + 0x44] = b"peer"
                 f.seek(z * ZONE)
@@ -206,6 +209,7 @@ def selftest():
                     or w[0]["lease_term"] != 7 \
                     or w[0]["lease_data_term"] != 6 \
                     or w[0]["lease_held"] != 1 \
+                    or w[0]["lease_released"] != 1 \
                     or w[0]["lease_cut"] != 0x1122334455667788 \
                     or w[0]["clid"] != bytes(range(16)).hex() \
                     or w[0]["path"] != "peer":

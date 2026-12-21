@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|quiet|relink|renew|restart|replica|rodev|rootattr|syncfs|wait runs an election of section 3 of
+# H2_LEASE=ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|healthy|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|quiet|relink|renew|restart|replica|rodev|rootattr|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -593,9 +593,9 @@ case $DEMOTE in mount|remount|lost) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_DE
 # H2_LEASE_ELCUT=alone: L's election held after its gather
 # (lease_elect_hold_ms) while the relay hangs the pair up, so L's own grant
 # is the only one: refused ENOTCONN, its term persisted alone, nothing
-# held. L is the candidate, not H: H's gather finds L held at the data term
-# H holds, which leads (hammer2_lease_cmp()), so H's election ends at
-# prepare. Expected readings in p8-notes/lease25/expected.md.
+# held. L is the candidate and not H, whose refusal is for want of L's
+# record alone: L's remount read-only released its term, the replica
+# having verified lw. Expected readings in p8-notes/lease25/expected.md.
 ELCUT=${H2_LEASE_ELCUT:-prepare}
 case $ELCUT in prepare|persist|grant|alone) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_ELCUT is prepare, persist, grant or alone" >&2; exit 2;; esac
 # H2_LEASE=ackcut, row 10 (doc/LEASE_PROTOCOL_DESIGN.md, section 13, "A
@@ -633,6 +633,19 @@ case $ELCUT in prepare|persist|grant|alone) ;; *) echo "wire: COULD-NOT-RUN: H2_
 # control, whose images differ by lw2.  Expected readings in
 # p8-notes/lease29/expected.md.
 CLIENTCUT=${H2_LEASE_CLIENTCUT:-thaw}
+# H2_LEASE=healthy, section 13's healthy cell with two masters: L, elected
+# at term 1, writes 100 files with an fsync each and a syncfs, and is
+# remounted read-only, which releases its term at the cut H verified; H is
+# elected at term 2 at once, no promise waited for, and L's demotion pass
+# acts on nothing below the root. H writes 100 in its turn, each fsync
+# waiting for L, and hands the term back the same way; L, at term 3,
+# writes 10 and releases again, so its image carries a released record.
+# H2_LEASE_HEALTHY=behind: H's threads frozen, L writes one more file with
+# no sync before its remount: the term ends held and H is refused EROFS.
+# H thawed, L is elected again, syncs, releases, and H is elected.
+# Expected readings in p8-notes/lease32/expected.md.
+HEALTHY=${H2_LEASE_HEALTHY:-tree}
+case $HEALTHY in tree|behind) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_HEALTHY is tree or behind" >&2; exit 2;; esac
 case $CLIENTCUT in thaw|held) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_CLIENTCUT is thaw or held" >&2; exit 2;; esac
 # H2_LEASE=relink, section 13's "transport reconnect during
 # synchronization" and section 14's reconnection: L, elected at term 1
@@ -768,7 +781,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|quiet|relink|renew|restart|replica|rodev|rootattr|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is ackcut, ackidle, copy, demote, elcut, elect, down, full, gap, gone, idle, join, joinpre, lapse, mediaerr, mount, nolink, promote, prune, pruneraise, quiet, relink, renew, restart, replica, rodev, rootattr, syncfs or wait" >&2; exit 2;; esac
+case $LEASE in 0) ;; ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|healthy|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|quiet|relink|renew|restart|replica|rodev|rootattr|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is ackcut, ackidle, copy, demote, elcut, elect, down, full, gap, gone, idle, join, joinpre, lapse, mediaerr, mount, nolink, promote, prune, pruneraise, quiet, relink, renew, restart, replica, rodev, rootattr, syncfs or wait" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1599,7 +1612,8 @@ cat > "$W/lease.sh" <<'GUEST'
 # its status, time, error, digest and names on this guest's device; clean
 # <tag> <name> [idleoff]: an fsync of that unchanged file, its status, time
 # and error; ackoff: a holder's fsync waits for no acknowledgment; ackms
-# <ms>: the wait's bound; read <tag> <name>: file <name> read on CL, its status, the
+# <ms>: the wait's bound; acks <tag> <count>: that many files, an fsync
+# each, the ones answered 0 counted, then a syncfs; read <tag> <name>: file <name> read on CL, its status, the
 # error's first line and its digest; mount rodev <clid> <host> <port>: the
 # row added on ROOT, then the device's first mount is CL read-only, a grant
 # of term 1 there, a change to its root refused, then ROOT and CL as the
@@ -1818,6 +1832,7 @@ cro)
 		mount -t hammer2 -o ro /dev/vdb@CL $C 2>> /tmp/h2cro-err; echo "$2-rc $?"
 	fi
 	echo "$2-err $(head -1 /tmp/h2cro-err)"
+	echo "$2-end $(kl | grep 'lease term [0-9]* \(released\|ended held\)' | tail -1 | sed 's/.*lease term/term/')"
 	echo "$2-mode $(awk -v c=$C '$2 == c { split($4, o, ","); print o[1]; f = 1 } END { if (!f) print "none" }' /proc/mounts)"
 	n=0; until [ "$(klog "$RG")" -gt "$g0" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$2-asks $(( $(klog "$RT") - r0 ))"
@@ -2225,6 +2240,14 @@ bulk)
 	while [ $i -lt $3 ]; do head -c 4096 /dev/urandom > $C/lease-$2/f$i || break; i=$((i + 1)); done
 	sync -f $C; echo "$t-rc $?"; echo "$t-files $i"
 	echo "$t-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	;;
+acks)
+	# acks <tag> <count>: files in one directory, an fsync each, every
+	# return counted, then a syncfs
+	mkdir -p $C/lease-$2; i=0; ok=0
+	while [ $i -lt $3 ]; do dd if=/dev/urandom of=$C/lease-$2/f$i bs=4096 count=1 conv=fsync 2> /tmp/h2acks-err && ok=$((ok + 1)); i=$((i + 1)); done
+	echo "$2-ok $ok"; echo "$2-err $(grep '^dd:' /tmp/h2acks-err | head -1 | sed 's/.*: //')"
+	sync -f $C; echo "$2-sync-rc $?"
 	;;
 ackms)
 	# ackms <ms> [tag]: the acknowledgment's bound; a tag names a second
@@ -3621,6 +3644,22 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh demoted dm "$(num "$(val $LL dv-ver0)" 0)" &&
 		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh mark dq && phase $LL lease.sh waitver dw "$(num "$(val $LL dq-ver0)" 0)" &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; };;
+	healthy)
+		phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
+		    phase $LL lease.sh ackms 60000 && phase $LH lease.sh ackms 60000 && phase $LL lease.sh snap ls &&
+		    if [ "$HEALTHY" = behind ]; then
+			phase $LL lease.sh acks wa 10 && phase $LH lease.sh thrfreeze 1 && phase $LL lease.sh dirty bw &&
+			    phase $LL lease.sh cro lx remount && phase $LH lease.sh rw hx && phase $LH lease.sh thrfreeze 0 &&
+			    phase $LL lease.sh rw lr && phase $LL lease.sh acks wc 10
+		    else phase $LL lease.sh acks wa 100; fi &&
+		    hs=$(date +%s%N) && phase $LL lease.sh cro lo remount && phase $LH lease.sh rw hp &&
+		    echo "H hs-ms $(( ($(date +%s%N) - hs) / 1000000 ))" >> "$W/out" &&
+		    phase $LL lease.sh demoted dm "$(num "$(val $LL ls-ver0)" 0)" && phase $LH lease.sh acks wb 100 &&
+		    { [ "$HEALTHY" = behind ] || { hs=$(date +%s%N) && phase $LH lease.sh cro ho remount && phase $LL lease.sh rw lr &&
+			echo "L hs-ms $(( ($(date +%s%N) - hs) / 1000000 ))" >> "$W/out" &&
+			phase $LH lease.sh demoted dn "$(num "$(val $LH cp-ver1)" 0)" &&
+			phase $LL lease.sh acks wc 10 && phase $LL lease.sh cro lz remount; }; };;
 	ackcut)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && phase $LL lease.sh ackms 10000 &&
 		    phase $LL lease.sh write lw2 && phase $LH lease.sh onmedia acm lw2 &&
@@ -3929,6 +3968,9 @@ if [ "$LEASE" != 0 ]; then
 	lapsed_show() { echo "${1:-?} lapse lines $(val "$1" lease-lapsed), by serve $(val "$1" lease-lapsed-serve), newest majority renewal $(val "$1" lease-lapsed-ms) ms before"; }
 	# rec <side> <term> <data_term> <held>: every row of the cluster on that image
 	rec() { n=$(lrows "$1" | grep -c .); k=$(lrows "$1" | grep -c " term $2 data_term $3 held $4 cut 0x0000000000000000 "); [ -n "$1" ] && [ "$n" -ge 1 ] && [ "$k" = "$n" ]; }
+	# reca: rec whatever the cut, which a remount read-only writes where it
+	# releases the term
+	reca() { n=$(lrows "$1" | grep -c .); k=$(lrows "$1" | grep -c " term $2 data_term $3 held $4 cut "); [ -n "$1" ] && [ "$n" -ge 1 ] && [ "$k" = "$n" ]; }
 	rr() { echo "${1:-?}: $(lrows "$1" | sed 's/.* term \([0-9]*\) data_term \([0-9]*\) held \([0-9]*\) cut \(0x[0-9a-f]*\) .*/term \1 data_term \2 held \3 cut \4/' | sort | uniq -c | tr -s ' ' | tr '\n' ';')"; }
 	case $LEASE in
 	elect)
@@ -4188,6 +4230,54 @@ if [ "$LEASE" != 0 ]; then
 			n=$(lrows "$LL" | grep -c .); k=$(lrows "$LL" | grep -c " term 2 data_term 2 held 0 cut ")
 			[ "$n" -ge 1 ] && [ "$k" = "$n" ] && rec_h=$(lrows "$LH" | grep -c " term 2 data_term 2 held 1 cut 0x$hcut ") && [ "$rec_h" -ge 1 ]; check "demote: L's media carry data_term 2, not held; H's term 2 held at its cut" $? "L $(rr "$LL") H $(rr "$LH")"
 		fi;;
+	healthy)
+		hk() { echo "$FIXDIR/wire-run-$stamp-$(printf %s "$1" | tr AB ab).klog"; }
+		# hand <from> <tag> <to> <tag> <term>: the release's line, its cut one
+		# the taker's level recorded, and the taker elected with no wait
+		hand() {
+			hcut=$(val "$1" $2-end | sed -n 's/.* cut \([0-9a-f]\{16\}\), error 0$/\1/p')
+			[ "$(val "$1" $2-rc)" = 0 ] && [ "$(val "$1" $2-mode)" = ro ] && [ "$(val "$1" $2-end)" = "term $5 released at data_term $5 cut $hcut, error 0" ] &&
+			    [ -n "$hcut" ] && [ "$hcut" != 0000000000000000 ] && grep 'syncsnap: level clindex' "$(hk "$3")" | grep -q " cut $hcut error 0$" &&
+			    [ "$(val "$3" $4-rc)" = 0 ] && [ "$(val "$3" $4-mode)" = rw ] && [ "$(val "$3" $4-lines)" = 1 ] &&
+			    [ "$(val "$3" $4-last)" = "elected, error 0, term $(($5 + 1)), members 2, records 2, votes 2, peer CL, record term $(($5 + 1)) data_term $(($5 + 1)) held 1" ]
+		}
+		handw() { echo "${1:-?} rc $(val "$1" $2-rc) mode $(val "$1" $2-mode): $(val "$1" $2-end); $(lrw "$3" $4), mode $(val "$3" $4-mode)"; }
+		quick() { [ "$(num "$(val "$1" $2-waited)" 1)" = 0 ] && [ "$(num "$(val "$1" $2-ms)" 9999)" -lt 5000 ] && [ "$(num "$(val "$3" hs-ms)" 99999)" -lt 10000 ]; }
+		# still <side> <tag>: the demotion pass acted on the root at the most
+		still() { case "$(val "$1" $2-r1)" in "acted 0 failed 0 "*|"acted 1 failed 0 "*) true;; *) false;; esac && [ "$(val "$1" $2-demoted)" = 1 ] && [ "$(num "$(val "$1" $2-verified)" 0)" -ge 1 ] && [ "$(val "$1" $2-ack)" = "0 answer 0" ]; }
+		stillw() { echo "${1:-?} demotions $(val "$1" $2-demoted): $(val "$1" $2-line); round 1 $(val "$1" $2-r1), verified $(val "$1" $2-verified), acknowledged error $(val "$1" $2-ack)"; }
+		acked() { [ "$(val "$1" $2-ok)" = $3 ] && [ "$(val "$1" $2-sync-rc)" = 0 ]; }
+		ackedw() { echo "${1:-?} $2 $(val "$1" $2-ok) of $3 '$(val "$1" $2-err)', syncfs rc $(val "$1" $2-sync-rc)"; }
+		fingerprint "$FIXDIR/wire-a.img" > "$W/fp.a"; fingerprint "$FIXDIR/wire-b.img" > "$W/fp.b"
+		cp "$W/fp.a" "$FIXDIR/wire-run-$stamp-fp-a.txt"; cp "$W/fp.b" "$FIXDIR/wire-run-$stamp-fp-b.txt"
+		nf=$(grep -c ' FILE$' "$W/fp.$(printf %s "$LH" | tr AB ab)" 2>/dev/null)
+		wn=100 want=211 t1=1; [ "$HEALTHY" = tree ] || { wn=10 want=122; }
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && acked "$LL" wa $wn; check "healthy: L elected at term 1 has each of $wn fsyncs and its syncfs answered 0" $? "$(lr "$LL" lm); $(ackedw "$LL" wa $wn)"
+		if [ "$HEALTHY" = behind ]; then
+			[ "$(val "$LL" lx-rc)" = 0 ] && [ "$(val "$LL" lx-end)" = "term 1 ended held, error 0: this member alone may be elected next" ]; check "healthy: with a file no replica holds L's remount read-only ends its term held" $? "${LL:-?} rc $(val "$LL" lx-rc): $(val "$LL" lx-end)"
+			[ "$(num "$(val "$LH" hx-rc)" 0)" != 0 ] && [ "$(val "$LH" hx-mode)" = ro ] && case "$(val "$LH" hx-last)" in "another member leads, error 30, "*) true;; *) false;; esac; check "healthy: H's remount to read-write is refused EROFS, L leading" $? "$(lrw "$LH" hx); mode $(val "$LH" hx-mode) '$(val "$LH" hx-err)'"
+			t1=$(val "$LL" lr-last | sed -n 's/^elected, error 0, term \([0-9]*\), .*/\1/p')
+			[ "$(val "$LL" lr-rc)" = 0 ] && [ "$(num "$t1" 0)" -ge 2 ] && acked "$LL" wc 10; check "healthy: L is elected again and, H thawed, has its fsyncs and syncfs answered 0" $? "$(lrw "$LL" lr); $(ackedw "$LL" wc 10)"
+			t1=$(num "$t1" 0)
+		fi
+		hand "$LL" lo "$LH" hp $t1; check "healthy: L's remount read-only releases its term at a cut H's level recorded, and H is elected at the next" $? "$(handw "$LL" lo "$LH" hp)"
+		quick "$LH" hp H; check "healthy: H's election waits for no promise, asked inside W of L's last renewal" $? "${LH:-?} waits $(val "$LH" hp-waited), $(val "$LH" hp-ms) ms; both remounts in $(val H hs-ms) ms"
+		still "$LL" dm; check "healthy: L's demotion pass acts on nothing below the root, verifies and is credited" $? "$(stillw "$LL" dm)"
+		acked "$LH" wb 100; check "healthy: H has each of its 100 fsyncs and its syncfs answered 0" $? "$(ackedw "$LH" wb 100)"
+		t2=$((t1 + 1))
+		if [ "$HEALTHY" = tree ]; then
+			hand "$LH" ho "$LL" lr 2; check "healthy: H hands the term back and L is elected at term 3" $? "$(handw "$LH" ho "$LL" lr)"
+			quick "$LL" lr L; check "healthy: L's election waits for no promise, asked inside W of H's last renewal" $? "${LL:-?} waits $(val "$LL" lr-waited), $(val "$LL" lr-ms) ms; both remounts in $(val L hs-ms) ms"
+			still "$LH" dn; check "healthy: H's demotion pass acts on nothing below the root, verifies and is credited" $? "$(stillw "$LH" dn)"
+			acked "$LL" wc 10; check "healthy: L has its 10 fsyncs and its syncfs answered 0 at term 3" $? "$(ackedw "$LL" wc 10)"
+			lcut=$(val "$LL" lz-end | sed -n 's/^term 3 released at data_term 3 cut \([0-9a-f]\{16\}\), error 0$/\1/p')
+			n=$(lrows "$LL" | grep -c .); k=$(lrows "$LL" | grep -c " term 3 data_term 3 held 1 cut 0x$lcut released 1 "); m=$(lrows "$LH" | grep -c " term 3 data_term 3 held 0 cut 0x$lcut released 0 ")
+			[ -n "$lcut" ] && [ "$n" -ge 1 ] && [ "$k" = "$n" ] && [ "$m" -ge 1 ]; check "healthy: the media carry L's term 3 released at the cut H's rows carry not held" $? "$(val "$LL" lz-end); L $(rr "$LL") released on $k of $n rows; H $(rr "$LH")"
+		else
+			n=$(lrows "$LH" | grep -c .); k=$(lrows "$LH" | grep " term $t2 data_term $t2 held 1 " | grep -c " released 0 "); m=$(lrows "$LL" | grep " term $t2 data_term $t2 held 0 " | grep -c " released 0 ")
+			[ "$n" -ge 1 ] && [ "$k" = "$n" ] && [ "$m" -ge 1 ]; check "healthy: the media carry H's term held and L's record demoted, neither released" $? "H $(rr "$LH") L $(rr "$LL")"
+		fi
+		[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nf" 0)" = "$want" ] && cmp -s "$W/fp.a" "$W/fp.b"; check "healthy: the two images hold one CL of $want file entries, entry for entry and block for block, both clean" $? "H $nf entries; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb";;
 	ackcut)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ]; check "ackcut: L elected at term 1 writes lw and H's pass verifies it onto H's media" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), media lw $(val "$LH" cp-media-lw)"
 		[ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" lw2-rc)" = 0 ] && [ "$(num "$(val "$LL" lw2-own)" 0)" = 1 ]; check "ackcut: L's fsync of lw2 under a 10 s bound returns 0, its own device naming it" $? "${LL:-?} bound $(val "$LL" lease-ack-ms), rc $(val "$LL" lw2-rc) after $(val "$LL" lw2-ms) ms '$(val "$LL" lw2-err)', own $(val "$LL" lw2-own)"
@@ -4256,12 +4346,12 @@ if [ "$LEASE" != 0 ]; then
 			[ "$(val "$LL" eh-lease_elect_hold_ms)" = 8000 ] && [ "$(num "$(val "$LL" ra-held)" 0)" = 1 ]; check "elcut: L's read-write remount holds after its gather, and the relay hangs the pair up in the hold" $? "${LL:-?} hold set $(val "$LL" eh-lease_elect_hold_ms), hold lines $(val "$LL" ra-held)"
 			[ "$(val "$LL" ra-mode)" = ro ] && el "$LL" ra '[1-9]*' "no majority granted the term, error 107, term 2, members 2, records 2, votes 1, peer CL, record term 2 data_term 1 held 1"; check "elcut: its own grant the only one, L's term 2 is refused ENOTCONN and its CL stays read-only" $? "$(lr "$LL" ra); mode $(val "$LL" ra-mode); '$(val "$LL" ra-err)'"
 			n=$(lrows "$LH" | grep -c .)
-			rec "$LL" 2 1 1 && [ "$n" -ge 1 ] && [ "$(lrows "$LH" | grep -c ' term 1 data_term 1 held 0 ')" = "$n" ]; check "elcut: L's media keep term 2 persisted alone, data term 1 held, and H's stay at term 1" $? "L $(rr "$LL") H $(rr "$LH")"
+			reca "$LL" 2 1 1 && [ "$n" -ge 1 ] && [ "$(lrows "$LH" | grep -c ' term 1 data_term 1 held 0 ')" = "$n" ]; check "elcut: L's media keep term 2 persisted alone, data term 1 held, and H's stay at term 1" $? "L $(rr "$LL") H $(rr "$LH")"
 		else
 			ecv=$FIXDIR/wire-run-$stamp-vol-cut.txt
 			# awk, not grep: the row line holds one space between "clid <id>" and "term", so the
 			# grep form's ".* " never matched it (trial 1, all three cut arms)
-			ecrec() { n=$(awk -v c="$ecr" '$1 == "row" && index($0, " clid " c " ") { n++ } END { print n + 0 }' "$ecv" 2>/dev/null); k=$(awk -v c="$ecr" -v t="$1" -v d="$2" -v h="$3" '$1 == "row" && index($0, " clid " c " ") && index($0, " term " t " data_term " d " held " h " cut 0x0000000000000000 ") { n++ } END { print n + 0 }' "$ecv" 2>/dev/null); [ "$(num "$n" 0)" -ge 1 ] && [ "$k" = "$n" ]; }
+			ecrec() { n=$(awk -v c="$ecr" '$1 == "row" && index($0, " clid " c " ") { n++ } END { print n + 0 }' "$ecv" 2>/dev/null); k=$(awk -v c="$ecr" -v t="$1" -v d="$2" -v h="$3" '$1 == "row" && index($0, " clid " c " ") && index($0, " term " t " data_term " d " held " h " cut ") { n++ } END { print n + 0 }' "$ecv" 2>/dev/null); [ "$(num "$n" 0)" -ge 1 ] && [ "$k" = "$n" ]; }
 			w=$(num "$(val "$LL" fa-term)" 0)
 			[ "$(val "$LL" fa-set)" = "$ELCUT" ] && [ "$(num "$(val "$LL" fa-lines)" 0)" = 1 ] && [ "$(num "$(val "$LL" fa-held)" 0)" = 1 ] && { [ "$w" = 2 ] || { [ "$ELCUT" = grant ] && [ "$w" = 3 ]; }; } && [ "$(val H ec-precut-stream)" = whole ] && [ "$(num "$(val H ec-precut-warnings)" 1)" = 0 ]; check "elcut: L's read-write remount stops at $ELCUT asking term 2$([ "$ELCUT" = grant ] && echo ', or 3 after a promise'), and its log to the cut is whole with no kernel report" $? "${LL:-?} fail_lease_at '$(val "$LL" fa-set)', lines $(val "$LL" fa-lines), holds $(val "$LL" fa-held), term $(val "$LL" fa-term), election lines before it $(val "$LL" fa-elections); stream $(val H ec-precut-stream), reports $(val H ec-precut-warnings)"
 			case $ELCUT in prepare) lt=1;; *) lt=$w;; esac
@@ -4278,7 +4368,7 @@ if [ "$LEASE" != 0 ]; then
 			case $ELCUT in prepare) rt=2;; persist) rt=3;; *) rt=$((w + 1));; esac
 			[ "$(val "$LL" lr-rc)" = 0 ] && [ "$(val "$LL" lr-mode)" = rw ] && [ "$(val "$LL" lr-last)" = "elected, error 0, term $rt, members 2, records 2, votes 2, peer CL, record term $rt data_term $rt held 1" ]; check "elcut: L's read-write remount elects it at term $rt, past every term a member persisted" $? "$(lrw "$LL" lr); mode $(val "$LL" lr-mode)"
 			n=$(lrows "$LH" | grep -c .)
-			rec "$LL" "$rt" "$rt" 1 && [ "$n" -ge 1 ] && [ "$(lrows "$LH" | grep -c -E " term $rt data_term (1|$rt) held 0 ")" = "$n" ]; check "elcut: the media carry L at term $rt held and H at term $rt not held" $? "L $(rr "$LL") H $(rr "$LH")"
+			reca "$LL" "$rt" "$rt" 1 && [ "$n" -ge 1 ] && [ "$(lrows "$LH" | grep -c -E " term $rt data_term (1|$rt) held 0 ")" = "$n" ]; check "elcut: the media carry L at term $rt held and H at term $rt not held" $? "L $(rr "$LL") H $(rr "$LH")"
 		fi;;
 	ackidle)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] &&
