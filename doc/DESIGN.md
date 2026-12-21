@@ -166,8 +166,8 @@ grows, against the literal `U32_MAX` where the FreeBSD port uses
 guards keep `set_nlink()` from truncating the 64-bit media count. The 64 KiB
 block is the format's, and on Linux a 64 KiB device buffer needs the block
 layer to hold a 64 KiB folio: `doc/IO_MODEL.md` describes the mechanism, and
-`doc/README.roadmap.md` records 6.15 as the hard floor it sets for a second
-kernel tier.
+`doc/README.roadmap.md` records 6.15 as the hard floor it sets for the
+longterm-kernel shims planned once development is complete.
 
 ## Copy-on-write and the volume headers
 

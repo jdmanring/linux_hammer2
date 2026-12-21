@@ -211,10 +211,11 @@ than about a shared bug.
   kernels are not blocked by anything deeper: measured from below, 6.18
   needed two compatibility conditionals in September and seven in
   October, as the port took up what 6.19 to 7.3 added, and 6.15 is where
-  the block layer first holds a 64 KiB folio. The ruling keeps the kernel
-  of record as the floor, and backward compatibility, if it is ever
-  provided, goes to 6.18 alone, the one longterm kernel in that range,
-  revisited after 1.0.0; `doc/README.roadmap.md` records the list
+  the block layer first holds a 64 KiB folio. While development
+  continues the kernel of record is the only kernel supported. Once it is
+  complete, the module gains compatibility shims for the last few
+  longterm kernels, and that is all the backward compatibility it will
+  carry; `doc/README.roadmap.md` records the ruling and the list
 
 + kernel headers for the running kernel
 
