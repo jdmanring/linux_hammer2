@@ -417,9 +417,9 @@ hammer2_sync_root_meta_copy(hammer2_inode_meta_t *dst,
 /*
  * XXX Linux: whether the fields above differ between two root metas.  Out
  * of line, since its copy would otherwise sit on hammer2_sync_pass_snap()'s
- * frame.
+ * frame; a lease holder asks it of its root and its replica's.
  */
-static noinline int
+noinline int
 hammer2_sync_root_meta_differs(const hammer2_inode_meta_t *a,
     const hammer2_inode_meta_t *b)
 {

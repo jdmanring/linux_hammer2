@@ -113,6 +113,7 @@ struct hammer2_remote_snap {
 	hammer2_tid_t		tid;		/* Linux: the closing frame's, a VERIFIED's cut */
 	uint64_t		ticket;		/* Linux: the source's fsync tickets its sync took */
 	hammer2_blockset_t	blockset;	/* Linux: its root's, the tree a VERIFIED holds */
+	hammer2_inode_meta_t	meta;		/* Linux: its root's own fields, which no blockset names */
 	int			cl;		/* Linux: the element it was taken of */
 	hammer2_off_t		hfree;		/* Linux: F1, that element's device's free after the sync */
 };
@@ -852,6 +853,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	hammer2_spin_sh(&spmp->blockset_spin);
 	snap->blockset = spmp->pfs_iroot_blocksets[0];
 	hammer2_spin_unsh(&spmp->blockset_spin);
+	snap->meta = spmp->iroot->meta;	/* Linux: as the slave's pass reads it */
 	/*
 	 * Linux: lever 2, item 6.  The master's capture and every leg
 	 * ran on its own device; a refused candidate is never sent, so the
@@ -3776,6 +3778,7 @@ hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 	struct hammer2_remote *rm = hmp->remote;
 	struct hammer2_remote_snap *snap;
 	hammer2_blockset_t bset;
+	hammer2_inode_meta_t meta;	/* Linux */
 	hammer2_off_t hfree = 0;
 	uint64_t ticket = 0;
 	int found = 0, cl = -1;
@@ -3789,6 +3792,7 @@ hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 			    sizeof(snap->src_clid)) == 0) {
 				ticket = snap->ticket;
 				bset = snap->blockset;
+				meta = snap->meta;
 				cl = snap->cl;
 				hfree = snap->hfree;
 				found = 1;
@@ -3818,6 +3822,7 @@ hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 	if (ticket > pmp->lease_acked) {
 		hammer2_spin_ex(&pmp->blockset_spin);
 		pmp->lease_acked_blockset = bset;
+		pmp->lease_acked_meta = meta;
 		pmp->lease_acked_cl = cl;
 		WRITE_ONCE(pmp->lease_acked, ticket);	/* with its root */
 		hammer2_spin_unex(&pmp->blockset_spin);
@@ -4208,25 +4213,33 @@ hammer2_lease_enospace(hammer2_pfs_t *pmp, hammer2_off_t *nominal,
 
 /*
  * Linux: the newest credited ticket, stored to *seen, and whether the
- * holder's root equals the root that credit's snapshot copied.  Both are
- * read under one shared hold of blockset_spin, inside which
+ * holder's root equals the root that credit's snapshot copied: its
+ * blockset, which names every inode below it, and its own fields, which
+ * nothing above it names, compared as the replica's idle test compares
+ * them.  Both are read under one shared hold of blockset_spin, inside which
  * hammer2_lease_credit() stores the ticket with its root, so the pair is
- * one credit's.  Called with the task running, never from a wait
- * condition: the shared side can sleep.
+ * one credit's.  The fields are read under the root's lock, taken first; a
+ * change to them after the commit reads as a difference and waits for a
+ * round.  Called with the task running and no lock held, never from a
+ * wait condition: both locks can sleep.
  */
 static bool
 hammer2_lease_acked_root(hammer2_pfs_t *pmp, uint64_t *seen)
 {
 	int cl;
 
+	hammer2_inode_lock(pmp->iroot, HAMMER2_RESOLVE_SHARED);
 	hammer2_spin_sh(&pmp->blockset_spin);
 	*seen = READ_ONCE(pmp->lease_acked);
 	cl = pmp->lease_acked_cl;
 	if (cl >= 0 &&
-	    bcmp(&pmp->pfs_iroot_blocksets[cl], &pmp->lease_acked_blockset,
-	    sizeof(pmp->lease_acked_blockset)) != 0)
+	    (bcmp(&pmp->pfs_iroot_blocksets[cl], &pmp->lease_acked_blockset,
+	    sizeof(pmp->lease_acked_blockset)) != 0 ||
+	    hammer2_sync_root_meta_differs(&pmp->iroot->meta,
+	    &pmp->lease_acked_meta)))
 		cl = -1;
 	hammer2_spin_unsh(&pmp->blockset_spin);
+	hammer2_inode_unlock(pmp->iroot);
 	return (cl >= 0);
 }
 

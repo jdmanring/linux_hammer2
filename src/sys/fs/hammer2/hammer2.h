@@ -1372,6 +1372,7 @@ struct hammer2_pfs {
 	int			lease_granted;	/* Linux: the key serial of the link this member last granted a term on */
 	uint64_t		lease_acked;	/* Linux: the fsync tickets a replica's VERIFIED covered; written under hammer2_mntlk and blockset_spin, with its root */
 	hammer2_blockset_t	lease_acked_blockset;	/* Linux: that snapshot's root, under blockset_spin */
+	hammer2_inode_meta_t	lease_acked_meta;	/* Linux: and that root's own fields, under blockset_spin */
 	int			lease_acked_cl;	/* Linux: the element it was taken of, -1 none; under blockset_spin */
 	wait_queue_head_t	lease_ack_wq;	/* Linux: fsyncs waiting on lease_acked or a term change */
 	int64_t			lease_fdelta;	/* Linux: F1, the holder's free less the replica's at the last credited cut; under blockset_spin */
@@ -1859,6 +1860,8 @@ int hammer2_sync_snap_cleanup(hammer2_thread_t *);	/* XXX Linux */
 void hammer2_sync_root_meta_copy(hammer2_inode_meta_t *,
     const hammer2_inode_meta_t *);			/* XXX Linux */
 void hammer2_sync_setflush(hammer2_chain_t *);		/* XXX Linux */
+int hammer2_sync_root_meta_differs(const hammer2_inode_meta_t *,
+    const hammer2_inode_meta_t *);	/* Linux */
 
 /* hammer2_msgops.c */
 int hammer2_msg_dbg_rcvmsg(kdmsg_msg_t *);
