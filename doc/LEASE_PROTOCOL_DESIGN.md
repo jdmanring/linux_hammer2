@@ -2749,11 +2749,30 @@ The control is `H2_LEASE_ELCUT=alone`: L's election held after its gather
 grant is the only one and the remount is refused "no majority granted
 the term"; the module without the majority test elects L at one vote.
 
+### The acknowledgment cut, as built
+
+`cluster-wire.sh H2_LEASE=ackcut` is the row "A dies after commit
+acknowledgment" with two masters. In the harness's names L is the holder
+(the table's H) and H the replica (the table's R). L, elected at term 1,
+writes a file whose `fsync` returns under a 10 s bound once H's
+`VERIFIED` is credited; H's own device is read at that return, L's guest
+is destroyed with no remount between, and H's device is read again while
+L is down: the file is named both times. H alone is refused a
+read-write remount for want of a majority's records, and L, booted on
+what the cut left with its TLS key provisioned again, reads H's record
+and is elected at term 2, with both devices naming the file. The
+control is the module whose replica does not commit at its verdict
+(section 6, item 1): L's `fsync` still returns 0, and H's device names
+the file neither at the return nor with L down.
+
 ### Still to do
 
 - C11 to read at its line.
-- The SLAVE row of section 14, ruled into P8: its cell is 3.2's healthy
-  cell with a SLAVE added.
+- The SLAVE row of section 14, ruled into P8, moves to stage 4: since
+  1.0.143 a lease member admits no second local element of its cluster
+  (`hammer2_pfsalloc()`) and the PFS-create ioctl refuses a listed
+  member's cluster before its transaction, so a SLAVE of the cluster
+  needs a host that is no member, which only stage 4's third guest is.
 
 ## 14. The handoff's "must distinguish" list
 
@@ -2846,7 +2865,7 @@ something else and is redone.
 | 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place. Built: the shutdown state at the bound (1.0.164); P3 and rule 1's raise in the promotion path (1.0.165); rule 2 and the retry (1.0.166) | 7, 10, 11 |
 | 8c | none | new: the lease's time. The ping and its reply carry the term and the record, anchors on both sides, the replica's wait `W`, the holder's bound into the shutdown state. Loopback arm first, as 4b. Built: the renewal (1.0.155), the holder's bound (1.0.156), the voter's wait (1.0.157) | 8 |
 | 9 | `fail_lease_at` and the harness | stands, one phase name per section 13 placement; the harness is `cluster-wire.sh H2_LEASE=<cell>`; `fail_lease_at` and the elcut cell at the election (1.0.167) | 13 |
-| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c and the healthy cell's SLAVE arm (section 14) | 13, 14 |
+| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170) | 13, 14 |
 | 11 | record, rows, matrix rows | stands | |
 
 Order: 1, 2, 3, 4, 4b, 5, 6, 7, 8c, 7b, 8, 9, 10, 11. 8c moves ahead of
@@ -2867,7 +2886,9 @@ terminates each member's TLS and is stated inside the trust base; if H3,
 the stage is re-estimated from the single-`iocom` change and its readers
 before it starts. The three-master cells of section 13 replace the
 archive's list where they differ (the A/B/C cell's two shapes, the
-promoted mid-pass replica of section 11).
+promoted mid-pass replica of section 11). The healthy cell's SLAVE arm
+(section 14) runs here, on the third guest, since a lease member admits
+no SLAVE of its own cluster beside its MASTER.
 
 ### What the checkpoint ruled
 
