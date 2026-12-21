@@ -37337,7 +37337,17 @@ moved too (`__cond_resched` and `preempt_model_none` are among the 91),
 which changes nothing here: the guests' trees were `CONFIG_PREEMPT` at
 7.3 and are at 7.4, where `cond_resched()` was and is a no-op.
 
-Left open: `test/stub/` transcribes kernel definitions "at v7.3"; the shim
-gate compares stub with shim and not with the kernel, and the 7.4 build
-compiling is what says the shim still fits. The 7.3 builds stay installed
-on both guests.
+The sixteen host gates at the record's commit `5550384c`
+(`p8-notes/k74/host-gates-5550384c.out`) read one failure the move had
+made: `test-shim.sh` failed both compile checks on the `#error`, since
+`test/stub/linux/version.h` still defined `LINUX_VERSION_CODE` as 7.3.0.
+The gates run before the batch had not included it. `6a4e22e2` moves the
+stub to 7.4; the gate then reads 6 checks and 0 failed, and the 7.3 stub
+in the same tree 2 failed. The stub's other transcriptions name v7.3;
+each was read against the 7.4 headers, and every definition holds. Eleven
+of the twenty headers are byte-identical, and in the rest the only cited lines
+that moved are `fget()` and `fput()`, to `file.h:68` and `:20`, and
+`prepare_to_wait_event()` to `wait.h:1222`.
+
+Left open: the 7.3 builds stay installed on both guests, for repeating an
+older reading only.
