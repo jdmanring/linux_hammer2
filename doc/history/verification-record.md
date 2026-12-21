@@ -37195,3 +37195,149 @@ unmount is refused while a descriptor is open. Trigger: a path that
 changes a holder's term while one of its descriptors can be in the wait
 (a forced or lazy unmount, or an election on a read-write mount).
 `lease_ack_ms` at a user's tree size is still unread.
+
+## The kernel of record moves to Linux 7.4, 2026-12-21
+
+7.4 was released on 2026-12-20: tag object `bff023e2`, commit
+`87b69755`, its signature verified against Linus Torvalds's key `ABAF 11C6
+5A29 70B1 30AB E3C4 79BE 3E43 0041 1886` (`p8-notes/kernel-7.4/verify-tag-v7.4.out`).
+kernel.org's release table read the next day lists 7.4 as mainline, 7.3.10
+as stable and 6.18.70 as the newest longterm
+(`p8-notes/k74/kernel-org-releases-20261221.txt`). 7.3 had been taken as the
+floor on the expectation that it would be the next longterm series, which
+it did not become, and `doc/RELEASE_POLICY.md` moves the floor with the
+pin. 7.3 is still a stable series, so the move leaves 7.3 kernels on
+1.0.168, the last version that builds there, which takes no fixes;
+`1c4dd400` says so in the README, the release policy, the packaging notes
+and the user guide, and corrects the drops table, which still named 7.3
+as the kernel the `#error` refuses below.
+
+A build of the tree at `e0f556b5` against 7.4 failed with 13 errors, every
+one in `hammer2_vnops.c`'s operation tables
+(`p8-notes/k74/build-7.4-e0f556b5.log`): 7.4's VFS passes the idmap to
+inode operations as `const struct mnt_idmap *` (the series merged at
+`0f30047dc8`). `20fc0ba0` adds the qualifier to the twelve declarations
+that take one (ten in `hammer2_vnops.c`, `hammer2_inode_create_normal()`
+in `hammer2_inode.c` and its prototype in `hammer2.h`), moves the `#error`
+in `hammer2_os.h` and `KERNEL_REF` in `test-syntax.sh` to 7.4, and points
+CI's checker fetch and the style baseline's header at v7.4. `cd28fb8d`
+makes `analyze.sh`, `cocci.sh`, `latency.sh` and `pre-push-check.sh` read
+the version from `KERNEL_REF` instead of spelling 7.3; `latency.sh` had
+also skipped its tree check whenever the host ran a 7.3 kernel, which
+this host does. `03ccb590` fixes `cd28fb8d`'s own `latency.sh` line, which
+read the pin beside the private copy the script re-executes from under
+`/tmp` and so would have refused every tree. `40266f72` moves the
+documents.
+
+Host readings at `cd28fb8d`: the syntax gate 130 checks and 0 failed
+against 7.4.0 (`p8-notes/k74/syntax-first.out`), and a build against the
+7.3 tree stops at the `#error` naming 7.4 (`floor-control-7.3.out`). The
+v7.3 checker on `main` and on this tree and the v7.4 checker on this tree
+each report 63 rows and 1,957 hits (`checkpatch-three-readings.out`), so
+the baseline changed only its header; the gate passes with the v7.4 checker
+by its `sha256` and reports could-not-run with the v7.3 one. Controls of
+the script checks (`controls.out`, `controls.sh`, at `40266f72` with
+`03ccb590`'s change in the working tree): `analyze.sh` and `cocci.sh` on
+the 7.3 tree exit 2 naming 7.4; `latency.sh` exits 2 on the 7.3 tree, and on
+a tree whose Makefile reads 7.4 passes the check and stops at the module
+build, where `cd28fb8d`'s form refuses that tree as "not , the kernel of
+record". Instruments at `cd28fb8d` (`host-instruments-cd28fb8d.log`): W=1
+on the four 7.4 trees, plain and with `HAMMER2_INVARIANTS`, 0 warning or
+error lines; the analyzer's 16 candidates the same normalized set as
+`15638aa2`'s; smatch 15 rows against 59, the 44 gone all one 7.3 header's
+assertion (`include/net/neighbour.h`, `container_of()`) and the module's 15
+unchanged (`smatch-compare-cd28fb8d.out`); the compile database 24 entries.
+
+The guest kernels (`p8-notes/kernel-7.4/`): six trees,
+`~/kernels/linux-7.4` with its `-release`, `-kasan`, `-tls`, `-release-tls`
+and `-kasan-tls` siblings, each at `v7.4` and configured from its 7.3.8
+twin by `make olddefconfig`, which moved 90 to 92 lines in each and none of
+the debug, KASAN, lockdep table, TLS or handshake options (`config-*.diff`,
+`build.out`). All six were installed on both guests beside the 7.3 builds,
+the guest's copy hashing as the host's, and each booted once with 0 report
+lines in its log and lockdep on in the debug and KASAN builds
+(`install-A.out`, `install-B.out`).
+
+What else 7.4 changed under the port. A survey of the v7.3..v7.4 history
+against the 344 symbols the module imports and the 65 kernel headers it
+includes (`p8-notes/k74/changelog-survey.md`, `role:architect`) found no
+other break, and that none of the names 7.4 removes is used here; it did
+not read behavior behind an unchanged signature. The author read the
+commits on the files the port's I/O, sync, freeze, error and TLS paths go
+through (`survey-author-read.md`). Five meet the port and none needs a
+change: `94defd41d8` makes `errseq_check_and_advance()` retry a lost
+`cmpxchg`, which the port calls for the PFS's `fsync_err`
+(`hammer2_synchro.c:2378`) and the device mapping
+(`hammer2_vfsops.c:4668`); `9645b27aa1` drops the holder's claim when a
+write open by path is refused read-only, the path
+`fs_bdev_file_open_by_path()` takes (`hammer2_ondisk.c:111`);
+`55a0c91000` keeps the fraction of a stamp at the superblock's time limits,
+and the port's lower limit is 0; `e01f7ddcb1` reads `->private` for the
+folio's private flag, and the port keeps no private state in a folio; and
+the large-folio truncate fixes (`ad27479793` and four beside it) reach the
+port's file mappings through `truncate_setsize()`. `fs/sync.c` is the same
+in 7.4 as in 7.3.8, so `hammer2_sync_filesystem()` still follows
+`sync_filesystem()` line for line.
+
+Trial at `cd28fb8d` on `h2debug-7.4tls`, both guests (`trial.log`,
+`trial.sh`): fixtures and enospc exit 0, `cluster-wire.sh` TLS 41/0, the
+`elect` cell 37/0, `cluster-dmsg.sh` TLS 83/0, `cluster-sync.sh` 65/0,
+cores 0, each 1.0.168's reading on 7.3.8.
+
+The batch at `cd28fb8d` (`batch.sh`, `batch.log`, outputs
+`batch-*-cd28fb8d.out`, 13:41Z to 17:47Z), expectations written first in
+`expected.md`. On `h2debug-7.4tls`, both guests: the lease cells ackidle,
+elect, mount, down, syncfs, prune and full-full 37, idle, renew and
+prune-default 38, restart, lapse, wait, join and lapse-grant 39, copy 42,
+pruneraise 34, frozen-replica 43, each 0 failed; `cluster-dmsg.sh` default
+88, TLS 83, holds 19, lease 25; `cluster-wire.sh` default 36, raw 37, pass
+45, TLS 41; `cluster-sync.sh` 65 and `H2_CRASH=1` 54; `cluster-quorum.sh`
+24; `fsync-errseq.sh` 47; `hpanic-contain.sh` knob 2, 0 and 3 and the
+acceptance control; `fuzz-mount.sh` seed 1, 50 images, 40 mounted, 10
+refused, 0 faulted; `pfs-domains.sh`, `bulkfree.sh`, `sync-empty-base.sh`
+18, `sync-root-entry.sh`, `pfs-create-race.sh` plain and with
+`H2_SNAP_RACE=1`, `sync-elem-delete.sh`, `ioctl-remote.sh` 113 (its newest
+reading's count), fixtures and enospc, every one exit 0 with 0 failed. On
+`h2kasan-7.4tls`: every lease cell at its debug count, dmsg TLS 83 and
+lease 25, wire TLS 41, sync 65, errseq 47, fuzz as on debug, fixtures and
+enospc exit 0. Each harness's own kernel-report check read clean, and
+cores 0 throughout. The expectation for `fuzz-mount.sh` misquoted the
+record ("4 mounted, 1 refused"); the batch read the record's own figure,
+and `expected.md` says so.
+
+Four runs were void, by the batch driver: its `run` shut both guests off
+before every harness, and `seek-matrix.sh`, `storm.sh`, `xfstests.sh` and
+`sync-io-fault.sh` start no guest, so each exited 2 before a check.
+`rerun.sh` (`rerun.log`, `rerun-*-cd28fb8d.out`) started guest A on the
+build each needs, expectations amended first: `seek-matrix.sh` 31 probe
+checks, 0 failed, its count at N10.7; `storm.sh` one cycle over 8 files,
+0 failed, the default's one cycle as every default run since 1.0.102;
+the quick group 122 run of 631, failed none, the ring whole and 0 report
+lines; `sync-io-fault.sh` on `h2kasan-7.4tls` 10 checks, 0 failed.
+
+Nothing 7.4 adds is taken up, and nothing the port works around goes
+away. Read at the code, the survey's five candidates each answer a
+problem the port does not have. `readahead_folio_last()` (`ffbdf157ec`)
+walks one readahead window from its tail, so erofs can stop chaining
+folios through `folio->private`; `hammer2_readahead()` groups a window's
+folios by block, front to back, in a `folio_batch`, and keeps nothing in
+`folio->private`. The port has no SRCU, so atomic SRCU has nothing to
+replace. Per-VMA locking left no fallback in the fault path to drop: no
+file under `src/` names a VMA lock or `FAULT_FLAG_VMA_LOCK`. io_uring's
+DMA-BUF block I/O and iomap's bounce buffering belong to I/O paths the
+port does not use. Counted by population (`p8-notes/k74/exports.sh`,
+`exports-03ccb590.out`): 7.4 exports 109 symbols 7.3 did not and drops
+91; the tree names none of the 109 and `src/` none of the 91, against
+247 exports `src/` names counted the same way. The two exports the port
+works around are still absent: `tls_alert_send()`, so a malformed
+handshake record still ends the link without an alert
+(`hammer2_os.h:1661`), and `ktime_get_coarse_real_ts64_mg()`, so every
+stamp still comes from `hammer2_update_time()`. The preemption models
+moved too (`__cond_resched` and `preempt_model_none` are among the 91),
+which changes nothing here: the guests' trees were `CONFIG_PREEMPT` at
+7.3 and are at 7.4, where `cond_resched()` was and is a no-op.
+
+Left open: `test/stub/` transcribes kernel definitions "at v7.3"; the shim
+gate compares stub with shim and not with the kernel, and the 7.4 build
+compiling is what says the shim still fits. The 7.3 builds stay installed
+on both guests.
