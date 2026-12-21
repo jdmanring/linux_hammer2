@@ -4673,6 +4673,7 @@ hammer2_devvp_sync(hammer2_dev_t *hmp, hammer2_devvp_t *e)
 		pr_err(KBUILD_MODNAME ": %s: a write failed (%d), nothing more is committed to this volume\n",
 		    e->path, err);
 		WRITE_ONCE(hmp->wrerror, 1);
+		hammer2_lease_dev_error(hmp);
 	}
 	return (err);
 }
@@ -4698,6 +4699,37 @@ hammer2_dev_flush_failed(hammer2_dev_t *hmp, const char *when, int error)
 	pr_err(KBUILD_MODNAME ": %pg: the cache flush %s the volume header failed (%d), nothing more is committed to this volume\n",
 	    file_bdev(hmp->bdev_file), when, -error);
 	WRITE_ONCE(hmp->wrerror, 1);
+	hammer2_lease_dev_error(hmp);
+}
+
+/*
+ * Linux: sync a PFS and say whether one device of it committed, EIO when
+ * it did not.  hammer2_vfs_sync_pmp() returns 0 whatever happened.  A
+ * header or block write that failed is in the device mapping's error
+ * sequence, sampled before the sync, and a failed cache flush or earlier
+ * write marks the device (hammer2_dev_in_error()).  A flush of its chains
+ * that failed skips the header and marks neither, so the volume step
+ * counts its own failures (volflush_errors, hammer2_xop_inode_flush()),
+ * and a count that moved across the sync fails the commit as well; a
+ * failure of another PFS's sync on the device inside the window fails it
+ * too, which refuses a vote or a snapshot and never promises one.  Not the
+ * PFS's sequence, which also carries the cluster's errors: with an element
+ * detached the inode flush collects ENOTCONN while this header is written,
+ * and a committed term read as failed refused a vote.  The caller keeps
+ * hmp.
+ */
+int
+hammer2_vfs_sync_dev(hammer2_pfs_t *pmp, hammer2_dev_t *hmp)
+{
+	struct address_space *mapping = hmp->bdev_file->f_mapping;
+	errseq_t since = errseq_sample(&mapping->wb_err);
+	u_int failed = READ_ONCE(hmp->volflush_errors);
+
+	hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
+	if (errseq_check(&mapping->wb_err, since) || hammer2_dev_in_error(hmp) ||
+	    READ_ONCE(hmp->volflush_errors) != failed)
+		return (EIO);
+	return (0);
 }
 
 int

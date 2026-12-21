@@ -1428,7 +1428,7 @@ volhdr_done:	/* XXX Linux */
 		total_error = flush_error;
 	if (fsync_error)
 		total_error = hammer2_errno_to_error(fsync_error);
-	if (total_error)	/* Linux: hammer2_lease_commit() reads it */
+	if (total_error)	/* Linux: hammer2_vfs_sync_dev() reads it */
 		atomic_add_int(&hmp->volflush_errors, 1);
 
 	/* spmp trans */

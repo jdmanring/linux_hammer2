@@ -1909,6 +1909,7 @@ void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
 int hammer2_lease_elect(const struct uuid *, int);
 int hammer2_lease_holder_set(hammer2_pfs_t *, uint32_t, int);
 int hammer2_lease_down(hammer2_pfs_t *);
+void hammer2_lease_dev_error(const hammer2_dev_t *);
 int hammer2_lease_renew_serve(hammer2_dev_t *, kdmsg_msg_t *);
 int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 void hammer2_lease_replica_update(void);
@@ -1978,6 +1979,7 @@ void hammer2_pfsfree(hammer2_pfs_t *);
 void hammer2_pfsfree_scan(hammer2_dev_t *, int);
 int hammer2_sync(struct super_block *, int);
 int hammer2_vfs_sync_pmp(hammer2_pfs_t *, int);
+int hammer2_vfs_sync_dev(hammer2_pfs_t *, hammer2_dev_t *);
 int hammer2_vfs_sync_devs(hammer2_pfs_t *);	/* Linux */
 int hammer2_devvp_sync(hammer2_dev_t *, hammer2_devvp_t *);	/* Linux */
 void hammer2_dev_flush_failed(hammer2_dev_t *, const char *, int);	/* Linux */

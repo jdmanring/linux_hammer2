@@ -1211,10 +1211,22 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 #if defined(HAMMER2_LOCKDEBUG)
 			WRITE_ONCE(pmp->nofront_exempt, current);
 #endif
-			hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
+			error = hammer2_vfs_sync_dev(pmp, hmp);
 #if defined(HAMMER2_LOCKDEBUG)
 			WRITE_ONCE(pmp->nofront_exempt, NULL);
 #endif
+			/*
+			 * Linux: the pass copies what the snapshot holds and a
+			 * lease replica commits it, so a snapshot of a state
+			 * this device did not commit puts the copy ahead of its
+			 * source's media, whose next mount issues transaction
+			 * ids the copy holds.  The target's own, taken with no
+			 * sg, is what the pass runs over and is not refused.
+			 */
+			if (error && sg) {
+				hammer2_lk_unlock(&hmp->bulklk);
+				return (error);
+			}
 		}	/* XXX Linux: else hammer2_sync(), above bulklk */
 #if defined(HAMMER2_LOCKDEBUG)
 		/*

@@ -2947,44 +2947,23 @@ hammer2_lease_set_held_locked(hammer2_dev_t *hmp, const struct uuid *clid,
 }
 
 /*
- * Linux: commit what the rows now hold by the PFS's sync, whose second
- * stage writes the device's volume header and flushes its cache after
- * it.  The rows are the device's, so the commit reads the device: a
- * header or block write that failed is in its mapping's error sequence,
- * sampled before the sync, and a failed cache flush or earlier write
- * marks it (hammer2_dev_in_error()).  A flush of this device's chains
- * that failed skips the header and marks neither, so the volume step
- * counts its own failures (volflush_errors, hammer2_xop_inode_flush()),
- * and a count that moved across the sync fails the commit as well; a
- * failure of another PFS's sync on the device inside the window fails it
- * too, which refuses a vote and never promises one.  Not the PFS's
- * sequence, which also carries the cluster's errors: with an element of
- * the cluster detached the inode flush collects ENOTCONN while this
- * header is written, and a committed term read as failed refused a
- * vote.  Under hammer2_mntlk, which keeps the device.
+ * Linux: commit what the rows now hold, on the device whose rows they
+ * are (hammer2_vfs_sync_dev()).  Under hammer2_mntlk, which keeps it.
  */
 static int
 hammer2_lease_commit(hammer2_pfs_t *pmp)
 {
-	struct address_space *mapping;
 	hammer2_dev_t *hmp;
-	errseq_t since;
-	u_int failed;
+	int error;
 
 	hmp = hammer2_pfs_first_bdev(pmp);
 	if (hmp == NULL)
 		return (ENOENT);
-	mapping = hmp->bdev_file->f_mapping;
-	since = errseq_sample(&mapping->wb_err);
-	failed = READ_ONCE(hmp->volflush_errors);
-	hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
+	error = hammer2_vfs_sync_dev(pmp, hmp);
 #if defined(HAMMER2_LOCKDEBUG)
 	HAMMER2_DEBUG_HOLD(hammer2_lease_persist_hold_ms, "lease persist");
 #endif
-	if (errseq_check(&mapping->wb_err, since) || hammer2_dev_in_error(hmp) ||
-	    READ_ONCE(hmp->volflush_errors) != failed)
-		return (EIO);
-	return (0);
+	return (error);
 }
 
 /*
@@ -3231,6 +3210,7 @@ struct hammer2_lease_clock {
 	unsigned long		anchor[HAMMER2_MAXCLUSTER];	/* 0 none */
 	unsigned long		until;		/* the bound, 0 before an anchor */
 	int			lapsed;		/* the bound passed: never again */
+	const hammer2_dev_t	*hmp;		/* the term's device, compared and never read */
 	unsigned long		others;		/* renewals from no member */
 	struct delayed_work	lapse;		/* announces the bound's passing */
 	hammer2_pfs_t		*pmp;		/* the holder's, while published */
@@ -3311,6 +3291,49 @@ hammer2_lease_lapse_work(struct work_struct *work)
 		    c->term, jiffies_to_msecs(c->lease), ms);
 	/* a serve may have set lapsed first; the frontend is told here */
 	hammer2_lease_down(c->pmp);
+}
+
+/*
+ * Linux: a holder whose device is in error (doc/LEASE_PROTOCOL_DESIGN.md,
+ * section 14, "local media failure") can persist neither a term nor a
+ * commit, so its bound passes now: the next renewal is refused, and the
+ * work sets the shutdown state.  Under c->lock; until is never after
+ * jiffies here, and never 0.
+ */
+static int
+hammer2_lease_stop_locked(struct hammer2_lease_clock *c)
+{
+	if (c->lapsed)
+		return (0);
+	c->lapsed = 1;
+	c->until = (jiffies - 1) | 1;
+	mod_delayed_work(system_dfl_wq, &c->lapse, 0);
+	return (1);
+}
+
+/*
+ * Linux: called where a device is marked in error, by the sync that read
+ * the failure.  A mark made before the term is published fails that
+ * term's own commit instead (hammer2_vfs_sync_dev()).
+ */
+void
+hammer2_lease_dev_error(const hammer2_dev_t *hmp)
+{
+	struct hammer2_lease_clock *c;
+	int stopped;
+
+	rcu_read_lock();
+	list_for_each_entry_rcu(c, &hammer2_lease_clocks, entry) {
+		if (c->hmp != hmp)
+			continue;
+		spin_lock(&c->lock);
+		stopped = hammer2_lease_stop_locked(c);
+		spin_unlock(&c->lock);
+		if (stopped)
+			pr_warn("hammer2: lease term %u stopped: its device is in error\n",
+			    c->term);
+	}
+	rcu_read_unlock();
 }
 
 /*
@@ -3395,6 +3418,7 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int serial)
 	c->serial[0] = serial;
 	c->nmembers = 1;
 	c->pmp = pmp;
+	c->hmp = hammer2_pfs_first_bdev(pmp);
 	WRITE_ONCE(pmp->lease_clock, c);
 	list_add_rcu(&c->entry, &hammer2_lease_clocks);
 	/* the clock first: pairs with the acquire in hammer2_lease_down() */
@@ -3491,10 +3515,12 @@ hammer2_lease_renew_serve(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
 		 * The bound is tested before any anchor moves: a renewal at or
 		 * past it, or after it, is no renewal (section 8's heal is
 		 * "inside the bound").  Before the first anchor until is 0 and
-		 * a member's renewal anchors as any other.
-		 * DEFER(section 14's local media failure cell): a holder whose
-		 * device is in error serves to its bound; section 14 refuses.
+		 * a member's renewal anchors as any other.  A device in error
+		 * stopped the clock where it was marked; hpanic() marks them
+		 * all, from any context, and is read here.
 		 */
+		if (READ_ONCE(hammer2_device_error))
+			hammer2_lease_stop_locked(c);
 		if (!c->lapsed && c->until && !time_before(now, c->until)) {
 			c->lapsed = lapsed = 1;
 			age = hammer2_lease_lapsed_ms(c, now);
