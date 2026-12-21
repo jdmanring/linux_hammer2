@@ -1,6 +1,6 @@
 # Every gate, on every push and pull request.
 #
-# The syntax gate needs the kernel of record, 7.3, which is the module's
+# The syntax gate needs the kernel of record, 7.4, which is the module's
 # floor. A hosted runner has no such headers, so that gate reports exit 2,
 # could-not-run, and this job records it as a skip and never as a pass.
 # The repository gates are POSIX sh over grep, sed and git and run on any
@@ -35,7 +35,7 @@ jobs:
         run: |
           # The baseline records this file's sha256, so the gate identifies
           # the checker by content rather than by what anyone says it is.
-          # v7.3 because the checker should be the one shipping with the
+          # v7.4 because the checker should be the one shipping with the
           # kernel this tree compiles against, which is also its floor.
           #
           # A failed fetch is retried, and one that fails for good leaves
@@ -44,7 +44,7 @@ jobs:
           # gate refused by its sha256 under a message about a deviation
           # set that had moved.
           curl -fsSL --retry 5 --retry-all-errors -o /tmp/checkpatch.pl \
-            https://raw.githubusercontent.com/torvalds/linux/v7.3/scripts/checkpatch.pl ||
+            https://raw.githubusercontent.com/torvalds/linux/v7.4/scripts/checkpatch.pl ||
             { rm -f /tmp/checkpatch.pl; echo "::warning::checkpatch.pl was not fetched"; }
           echo "CHECKPATCH=/tmp/checkpatch.pl" >> "$GITHUB_ENV"
 

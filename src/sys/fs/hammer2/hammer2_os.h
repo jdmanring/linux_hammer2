@@ -78,9 +78,9 @@
  * 6.15 cost a day for a kernel nobody here runs; doc/README.porting.md
  * records the move.
  */
-#define LINUX_HAMMER2_FLOOR	KERNEL_VERSION(7, 3, 0)
+#define LINUX_HAMMER2_FLOOR	KERNEL_VERSION(7, 4, 0)
 #if LINUX_VERSION_CODE < LINUX_HAMMER2_FLOOR
-#error "HAMMER2 requires Linux 7.3 or newer"
+#error "HAMMER2 requires Linux 7.4 or newer"
 #endif
 
 #define print_backtrace()	dump_stack()

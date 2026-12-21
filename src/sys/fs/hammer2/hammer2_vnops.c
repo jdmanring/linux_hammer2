@@ -83,7 +83,7 @@
 #define HAMMER2_DIRENT64_MIN \
 	ALIGN(offsetof(struct linux_dirent64, d_name) + 2, sizeof(u64))
 
-static int hammer2_vop_setattr(struct mnt_idmap *, struct dentry *,
+static int hammer2_vop_setattr(const struct mnt_idmap *, struct dentry *,
     struct iattr *);
 static int hammer2_zero_tail(struct inode *, loff_t);	/* Linux */
 static int hammer2_vop_fsync(struct file *, loff_t, loff_t, int);
@@ -394,7 +394,7 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
  * unlocked as upstream has it there.
  */
 static int
-hammer2_vop_ncreate(struct mnt_idmap *idmap, struct inode *dir,
+hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
     struct dentry *dentry, umode_t mode, dev_t rdev, const char *target)
 {
 	hammer2_inode_t *dip = VTOI(dir), *nip;
@@ -476,7 +476,7 @@ hammer2_vop_ncreate(struct mnt_idmap *idmap, struct inode *dir,
 }
 
 static int
-hammer2_vop_create(struct mnt_idmap *idmap, struct inode *dir,
+hammer2_vop_create(const struct mnt_idmap *idmap, struct inode *dir,
     struct dentry *dentry, umode_t mode)
 {
 	return (hammer2_vop_ncreate(idmap, dir, dentry, mode | S_IFREG, 0,
@@ -484,14 +484,14 @@ hammer2_vop_create(struct mnt_idmap *idmap, struct inode *dir,
 }
 
 static int
-hammer2_vop_mknod(struct mnt_idmap *idmap, struct inode *dir,
+hammer2_vop_mknod(const struct mnt_idmap *idmap, struct inode *dir,
     struct dentry *dentry, umode_t mode, dev_t rdev)
 {
 	return (hammer2_vop_ncreate(idmap, dir, dentry, mode, rdev, NULL));
 }
 
 static struct dentry *
-hammer2_vop_mkdir(struct mnt_idmap *idmap, struct inode *dir,
+hammer2_vop_mkdir(const struct mnt_idmap *idmap, struct inode *dir,
     struct dentry *dentry, umode_t mode)
 {
 	int error;
@@ -502,7 +502,7 @@ hammer2_vop_mkdir(struct mnt_idmap *idmap, struct inode *dir,
 }
 
 static int
-hammer2_vop_symlink(struct mnt_idmap *idmap, struct inode *dir,
+hammer2_vop_symlink(const struct mnt_idmap *idmap, struct inode *dir,
     struct dentry *dentry, const char *target)
 {
 	return (hammer2_vop_ncreate(idmap, dir, dentry, S_IFLNK | 0777, 0,
@@ -641,7 +641,7 @@ hammer2_vop_rmdir(struct inode *dir, struct dentry *dentry)
  * name operations upstream has no XOP for.
  */
 static int
-hammer2_vop_rename(struct mnt_idmap *idmap __maybe_unused,
+hammer2_vop_rename(const struct mnt_idmap *idmap __maybe_unused,
     struct inode *fdir, struct dentry *fdentry, struct inode *tdir,
     struct dentry *tdentry, unsigned int flags)
 {
@@ -930,7 +930,7 @@ hammer2_vop_link(struct dentry *odentry, struct inode *dir,
  * (-Wundefined-internal) and in gcc ("used but never defined"), which
  * script/test-syntax.sh does not suppress, so it is declared here.
  */
-static int hammer2_getattr(struct mnt_idmap *, const struct path *,
+static int hammer2_getattr(const struct mnt_idmap *, const struct path *,
 	struct kstat *, u32, unsigned int);
 static int hammer2_vfs_update_time(struct inode *, enum fs_update_time,
 	unsigned int);
@@ -1491,7 +1491,7 @@ hammer2_extend_file(hammer2_inode_t *ip, hammer2_key_t nsize)
  * transaction closes, for the reason upstream gives at its done label.
  */
 static int
-hammer2_vop_setattr(struct mnt_idmap *idmap, struct dentry *dentry,
+hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
     struct iattr *attr)
 {
 	struct inode *inode = d_inode(dentry);
@@ -3528,7 +3528,7 @@ out:
  * assignment in hammer2_igetv() stays for the inode's first reader.
  */
 static int
-hammer2_getattr(struct mnt_idmap *idmap, const struct path *path,
+hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 	struct kstat *stat, u32 request_mask __maybe_unused,
 	unsigned int flags)
 {

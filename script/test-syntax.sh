@@ -173,7 +173,7 @@ treepatched() { # dir -> "yes" or "no"
 	[ -n "$ev" ] && echo yes || echo no
 }
 
-KERNEL_REF=7.3
+KERNEL_REF=7.4
 want=${H2_KERNEL_REF:-$KERNEL_REF}
 
 # The default has to find the kernel of record, not the one the host happens

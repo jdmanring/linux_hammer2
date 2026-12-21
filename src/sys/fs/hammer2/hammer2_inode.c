@@ -1431,7 +1431,7 @@ hammer2_ifmt_to_vtype(umode_t mode)	/* Linux */
  */
 hammer2_inode_t *
 hammer2_inode_create_normal(hammer2_inode_t *pip, umode_t mode, dev_t rdev,
-    struct mnt_idmap *idmap, hammer2_key_t inum, int *errorp)
+    const struct mnt_idmap *idmap, hammer2_key_t inum, int *errorp)
 {
 	hammer2_xop_create_t *xop;
 	hammer2_inode_t *dip, *nip;

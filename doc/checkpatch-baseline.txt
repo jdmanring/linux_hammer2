@@ -1,4 +1,7 @@
-# checkpatch.pl from linux v7.3
+# checkpatch.pl from linux v7.4
+# Moved to the v7.4 checker with the kernel of record on 2026-12-21: on
+# this tree the v7.3 and v7.4 checkers give the same 63 rows and 1,957
+# hits, so only the two header lines changed.
 # Byte-identical to the v7.3-rc1 copy this baseline was first recorded against
 # (same sha256), so the counts below did not move when the kernel of record
 # advanced from rc1 to rc4, to rc5 and to the 7.3 release. Line 1 above is what the gate
@@ -70,7 +73,7 @@
 # helper, one in the scan's guard for an inode with no element chain, and
 # one existing freemap return that moved into braces; see
 # doc/README.kernel-style.md.
-# sha256 2553cc1a601e70522e03fbce633d4e79fa5936f7f56a66de1899b7ddd247820a
+# sha256 b319d9f58cd625f093e08aaa79b3cbef9949706bf665b797dc506c3c84f35e58
 # 1280 -> 1372 on 2026-10-16 when the message core was carried: kern_dmsg.c,
 # hammer2_iocom.c and hammer2_msgops.c, 2655 lines of DragonFly's sys/kern and
 # vfs/hammer2 for 92 hits, plus the LNK_VOLCONF section carried back into

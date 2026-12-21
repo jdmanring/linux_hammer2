@@ -1715,7 +1715,7 @@ hammer2_inode_t *hammer2_inode_create_pfs(hammer2_pfs_t *, const char *,
  * the caller's identity, so those are the arguments here.
  */
 hammer2_inode_t *hammer2_inode_create_normal(hammer2_inode_t *, umode_t, dev_t,
-    struct mnt_idmap *, hammer2_key_t, int *);
+    const struct mnt_idmap *, hammer2_key_t, int *);
 int hammer2_dirent_create(hammer2_inode_t *, const char *, size_t,
     hammer2_key_t, uint8_t);
 hammer2_key_t hammer2_inode_data_count(const hammer2_inode_t *);
