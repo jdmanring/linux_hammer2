@@ -101,7 +101,8 @@ command -v virsh >/dev/null 2>&1 || { echo "latency: COULD-NOT-RUN: no virsh" >&
 [ -f "$KDIR/Makefile" ] || { echo "latency: COULD-NOT-RUN: KDIR=$KDIR is not a build tree" >&2; exit 2; }
 # The tree is KERNEL_REF's version, read where it is pinned. The host's
 # own release used to excuse the check, and the host is not the guest.
-ref=$(sed -n 's/^KERNEL_REF=//p' "$(dirname "$0")/test-syntax.sh")
+# The path is the tree's: $0 is the private copy, outside it.
+ref=$(sed -n 's/^KERNEL_REF=//p' script/test-syntax.sh)
 [ "$(sed -n 's/^VERSION = //p' "$KDIR/Makefile").$(sed -n 's/^PATCHLEVEL = //p' "$KDIR/Makefile")" = "$ref" ] || {
 	echo "latency: COULD-NOT-RUN: KDIR=$KDIR is not $ref, the kernel of record;" >&2
 	echo "          point KDIR at the guest's kernel tree" >&2; exit 2; }
