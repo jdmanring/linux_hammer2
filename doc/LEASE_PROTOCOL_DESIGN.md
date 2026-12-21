@@ -66,7 +66,7 @@ remapped.
 | 12 | which links carry lease commands | only a link that bound the cluster by key (A1) | plaintext under the `.none` marker (A2) |
 | 12 | replay protection | deferred in the security table, trigger "a lease command admitted on a link that did not bind its cluster by key" | built in 3.2.4 |
 | 13 | the lease harness's form | `cluster-wire.sh H2_LEASE=<cell>`, which already carries the two guests, the relay, the keyed links and the log stream every cell reads | a new `script/cluster-lease.sh` |
-| 14 | a SLAVE beside a lease cluster | in P8: 3.2's healthy cell with a SLAVE added, read through one handover | out of P8, with the slave's source rule stated |
+| 14 | a SLAVE beside a lease cluster | in P8: the healthy cell with a SLAVE added, read through one handover; at stage 4, which has the host that is no member (section 13) | out of P8, with the slave's source rule stated |
 | 17 | three members on one interface | a hub, inside the trust base (H1) | one connection per peer (H3) |
 
 ## 1. What the pass costs, and what an acknowledged `fsync` would wait
@@ -2789,7 +2789,7 @@ cell map as section 13 confirms or corrects it.
 | quorum loss | no majority: the holder enters the shutdown state at its bound, a replica holds no term and grants nothing it cannot, writes and acknowledgments stop | `quorum_loss`, all but one master gone; 3.2 (two), 4 (three) |
 | stale master | a demoted holder or a replica restored from an older image: it never wins (section 3's record), its source is the term's holder, and its own writes are overwritten by the demotion pass (section 7) | `stale_rejoin` and "master storage stale but reachable"; 3.2 and 4 |
 | soft-master operation | a local read under lost quorum that may present stale data as current | out of P8: Dillon's soft-master mode, which the cluster note sets outside P8's modes (`CLUSTER_PROTOCOL_DESIGN.md:1749-1752`); a lease PFS answers `EIO` in the shutdown state (section 9) |
-| synchronized slave | a SLAVE beside a lease cluster: its source is the term's holder by the same rule as a replica's (section 5), never a quorum focus, and it answers nothing in the election | 3.2's healthy cell with a SLAVE added, read through one handover |
+| synchronized slave | a SLAVE beside a lease cluster: its source is the term's holder by the same rule as a replica's (section 5), never a quorum focus, and it answers nothing in the election | the healthy cell with a SLAVE added, read through one handover, at stage 4 (section 13, "Still to do") |
 | snapshot and autosnap state | a snapshot is a local single-MASTER PFS with no row and no thread (`hammer2_vfsops.c:806-809`), so it is outside the lease; the pass's own `.h2sync-*` snapshots are the pass's | out of P8: snapshots of a lease PFS are not replicated, and autosnap is DragonFly's userland; the pass's snapshots are read by every pass cell already |
 | reconnection | a redial inside the lease's bound keeps the term (the renewal resumes on the new connection); one after it finds the holder in the shutdown state | "transport reconnect during synchronization", re-read with the write-capable replica pass; 3.2 |
 | reintegration | a stale master rejoins as a replica of the current holder and becomes level by the pass, which is the lease's form of Dillon's "a final synchronization pass ... with quorum operations blocked" (`DILLON_HAMMER2_DESIGN_2015.md:628-681`); concurrent masters reintegrating each other is P9's | `stale_rejoin`; 3.2 and 4 |

@@ -76,7 +76,7 @@ the line its work moves.
 |---|---|---|---|
 | 1 | P7 closed | met at 1.0.84 | nothing; the closing audit reads it again |
 | 2 | the lease note audited, its choices ruled | in part: `LEASE_PROTOCOL_DESIGN.md` is written and every choice ruled on 2026-12-07, the alternative kept beside each; its three audit rounds each ended with findings, so no round signed it off | the note as built read to sign-off in the closing audit |
-| 3 | the failure matrix under the lease, two masters and three, debug and KASAN | open: the lease note's section 13 states each cell; the two-master election's power cut is the one read so far (`fail_lease_at`, 1.0.167) | section 16 row 10, the two-master cells with the lease-expiry cell and the SLAVE arm of section 14; stage 4, three masters |
+| 3 | the failure matrix under the lease, two masters and three, debug and KASAN | open: the lease note's section 13 states each cell; two power cuts with two masters are read, the election's (`fail_lease_at`, 1.0.167) and the holder's right after an acknowledged `fsync` (1.0.170) | the rest of section 16 row 10, the two-master cells with the lease-expiry cell; stage 4, three masters, with the SLAVE arm of section 14 |
 | 4 | every security-table row answered in code or deferred with a trigger | in part: the table in `CLUSTER_PROTOCOL_DESIGN.md` ("The security model") has an answer for every row, and replay protection is deferred with its trigger in the lease note's section 12 | each answer mapped to the code and the run that shows it |
 | 5 | the seven cluster ioctls validated | in part: field ranges and the reserved copyids (1.0.133), a device in error refused (1.0.134), a row's lease bytes kept by `REMOTE_ADD` (1.0.136) | requests racing an unmount and a remount; the 32-bit caller served or refused by statement (open decisions); stage 6b below |
 | 6 | an on-disk change named as an extension, DragonFly reading it, `fsck_hammer2` clean | in part: the term lives in the cluster's `copyinfo` rows, named with its compatibility plan in the lease note's section 2 before its code, and DragonFly 6.4 checks and mounts a volume carrying a granted term (1.0.136) | `script/f4-roundtrip.sh` on such a volume, the instrument the criterion names |
@@ -90,7 +90,8 @@ the line its work moves.
    credit so the wait meets one.
 2. Section 16 row 10: the two-master cells as section 13 writes them,
    each with its expected result written before its first run and a
-   control placed where its mechanism executes.
+   control placed where its mechanism executes. The first, the holder
+   cut right after an acknowledged `fsync`, is read (1.0.170).
 3. In that row's fleet waits: stage 6a's races (`REMOTE_ADD` and
    `REMOTE_DEL` looped against unmount and remount), and the
    synchronization pass's error paths not yet driven by a fault knob.
