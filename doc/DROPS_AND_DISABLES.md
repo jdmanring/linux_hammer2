@@ -66,7 +66,7 @@ to make, and it is not made.
 | `->fallocate` | none | Linux-only, marked in place | implemented, differently |
 | `->direct_IO` | none; `IO_DIRECT` means semi-synchronous | none; the open is refused with `EINVAL` | unavailable-with-reason: DragonFly has no direct path either, and the two systems differ in what they do with the flag |
 | 32-bit and HIGHMEM | supported | refused by a `static_assert` | unavailable-with-reason: `hammer2_io_data()` hands the core a pointer it holds across sleeps |
-| kernels older than 7.3 | supported | refused by an `#error` | unavailable-with-reason: the floor is the kernel of record and moves with the pin |
+| kernels older than 7.4 | supported | refused by an `#error` | unavailable-with-reason: the floor is the kernel of record and moves with the pin |
 
 ## What is not a drop
 

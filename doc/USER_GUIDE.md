@@ -8,6 +8,9 @@ port is not yet recommended for data you cannot restore.
 
 ## Build, load, format, mount
 
+The module builds on Linux 7.4 or newer and refuses an older kernel at
+compile time; 1.0.168 is the last version that builds on 7.3.
+
 ```sh
 make && sudo make install
 sudo modprobe hammer2

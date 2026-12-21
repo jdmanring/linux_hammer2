@@ -94,7 +94,7 @@
  * outlived its mount would not point at freed memory, it would keep the
  * memory alive and the callbacks would skip it as inactive.
  *
- * This call is one of the two things that put the version floor at 7.3.
+ * This call is one of the two things that kept the floor at 7.3 until 7.4.
  * Measured against the trees themselves: 7.2.0 declares fs_holder_ops in
  * blkdev.h and neither helper, and a compile there fails here with an
  * implicit declaration; 7.3.0-rc1 declares the helpers in fs/super.h,

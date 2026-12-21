@@ -67,7 +67,9 @@ its own text and names what moved.
 - **The kernel.** The floor is the kernel of record, enforced by an
   `#error` in `hammer2_os.h`. It moves only when the kernel of record
   moves, in a row that says so, and the tree never carries code for two
-  kernels at once.
+  kernels at once. A kernel the floor leaves keeps the last row that
+  built on it, and that row takes no fixes (below): 7.3's is 1.0.168,
+  since 1.0.169 moved the floor to 7.4.
 
 ## Which releases get fixes
 

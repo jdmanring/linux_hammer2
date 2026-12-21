@@ -7,7 +7,9 @@ by this repository; `make install` and `make uninstall` (README.md,
 ## Kernel
 
 The module builds against the kernel of record, 7.4, and refuses an
-older one at compile time (`hammer2_os.h`). It imports `crc32c`, `xxh64`,
+older one at compile time (`hammer2_os.h`). 1.0.168 is the last version
+that builds against 7.3, and it takes no fixes (`RELEASE_POLICY.md`), so
+a package for a 7.3 kernel pins 1.0.168. It imports `crc32c`, `xxh64`,
 SHA-256, LZ4 and zlib from the kernel's libraries (`nm -u hammer2.ko`),
 so the kernel needs `CONFIG_CRC32`, `CONFIG_XXHASH`,
 `CONFIG_CRYPTO_LIB_SHA256`, `CONFIG_LZ4_COMPRESS`,

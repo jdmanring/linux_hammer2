@@ -196,16 +196,18 @@ than about a shared bug.
   `KERNEL_REF` and refuses to report a pass against anything else, and
   the two move together when a release ships. There is no conditional
   compilation on the kernel version in the tree. 7.4 shipped on
-  2026-12-20 and the pin followed it the next day; 7.3 had been chosen
-  on the expectation that it would be the next longterm series, and
-  kernel.org's table lists it as an ordinary stable one, so the move
-  strands no supported kernel. What 7.4 changed for the port is one
-  signature, the `const struct mnt_idmap *` its inode operations take;
-  `doc/history/verification-record.md` has the reading of the 7.3 to
-  7.4 changes against the paths the port calls. Two older VFS changes
-  sit below the floor and keep it above 7.2: the shared block device
-  open that lets several PFSes on one device be mounted, and the
-  `create` operation's signature, both from 7.3. Older
+  2026-12-20 and the floor moved to it in 1.0.169. **1.0.168 is the last
+  version that builds against 7.3**, and under `doc/RELEASE_POLICY.md`
+  it takes no fixes: a 7.3 kernel, still an ordinary stable series on
+  kernel.org, runs 1.0.168 or moves to 7.4. 7.3 had been chosen on the
+  expectation that it would be the next longterm series, which kernel.org
+  never listed it as. What 7.4 changed for the port is one signature, the
+  `const struct mnt_idmap *` its inode operations take, and nothing 7.4
+  adds is taken up; `doc/history/verification-record.md` has the reading
+  of the 7.3 to 7.4 changes against the paths the port calls. Below 7.3,
+  two VFS changes block the build as well: the shared block device open
+  that lets several PFSes on one device be mounted, and the `create`
+  operation's signature. Older
   kernels are not blocked by anything deeper: measured from below, 6.18
   needed two compatibility conditionals in September and seven in
   October, as the port took up what 6.19 to 7.3 added, and 6.15 is where
