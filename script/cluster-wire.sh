@@ -3053,7 +3053,19 @@ cnr() { echo "wire: COULD-NOT-RUN: $*"; exit 2; }
 tstat() { v=$(awk -v k=$1 '$1 == k { print $2 }' /proc/net/tls_stat 2>/dev/null); echo "${v:--1}"; }
 TD=/run/h2tls
 tlog() { t0=$(cat $TD/tl0 2>/dev/null); case $t0 in ''|*[!0-9]*) t0=0;; esac; tail -n +$(( t0 + 1 )) $TL | grep -cE "Handshake (with .*|request) $1"; }
-ccount() { od -An -v -tx1 $TD/cap.pcap 2>/dev/null | tr '\n' ' ' | tr -s ' ' | grep -o " $1" | wc -l; }
+# Byte-aligned matches inside one packet, over the bytes tcpdump -x prints
+# from the IP header on. The file is not read whole: each packet's record
+# header holds its capture time in microseconds, and a packet taken at
+# .018482 s reads "32 48 00 00" there. A capture tcpdump cannot read is
+# "unread", which every check reading the count fails on.
+ccount() {
+	tcpdump -nn -x -r $TD/cap.pcap > $TD/cap.hex 2>/dev/null || { echo unread; return; }
+	awk -v p="$(echo "$1" | tr -d ' ')" '
+		function n(s,  i, k, c) { c = 0; k = 1; while ((i = index(substr(s, k), p)) > 0) { if ((k + i) % 2 == 0) c++; k += i } return c }
+		$1 ~ /^0x[0-9a-f]+:$/ { for (j = 2; j <= NF; j++) s = s $j; next }
+		{ t += n(s); s = "" }
+		END { print t + n(s) }' $TD/cap.hex
+}
 case $1 in
 check)
 	up=

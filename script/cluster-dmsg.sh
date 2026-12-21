@@ -371,8 +371,19 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		n=0; until grep -q listening /tmp/h2tls-$1.err 2>/dev/null; do sleep 0.1; n=$((n + 1)); [ $n -gt 50 ] && break; done
 	}
 	cap_stop() { sleep 0.5; kill $CPID 2>/dev/null; wait $CPID 2>/dev/null; }
-	cap_count() {	# cap_count <port> <bytes>: byte-aligned occurrences in the capture
-		od -An -v -tx1 /tmp/h2tls-$1.pcap | tr '\n' ' ' | tr -s ' ' | grep -o " $2" | wc -l
+	# cap_count <port> <bytes>: byte-aligned occurrences inside one packet,
+	# over the bytes tcpdump -x prints from the IP header on. The file is
+	# not read whole: each packet's record header holds its capture time in
+	# microseconds, and a packet taken at .018482 s reads "32 48 00 00"
+	# there. A capture tcpdump cannot read is "unread", which both checks
+	# reading the count fail on.
+	cap_count() {
+		tcpdump -nn -x -r /tmp/h2tls-$1.pcap > /tmp/h2tls-$1.hex 2>/dev/null || { echo unread; return; }
+		awk -v p="$(echo "$2" | tr -d ' ')" '
+			function n(s,  i, k, c) { c = 0; k = 1; while ((i = index(substr(s, k), p)) > 0) { if ((k + i) % 2 == 0) c++; k += i } return c }
+			$1 ~ /^0x[0-9a-f]+:$/ { for (j = 2; j <= NF; j++) s = s $j; next }
+			{ t += n(s); s = "" }
+			END { print t + n(s) }' /tmp/h2tls-$1.hex
 	}
 	arm_link() {	# arm_link <arm> <port> <h2attach args>
 		a=$1; p=$2; shift 2
