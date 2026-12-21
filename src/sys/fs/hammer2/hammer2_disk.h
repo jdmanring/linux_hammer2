@@ -532,6 +532,7 @@ struct hammer2_volconf {
 typedef struct hammer2_volconf hammer2_volconf_t;
 
 #define HAMMER2_LEASEF_HELD	0x00000001	/* XXX Linux: wrote data_term */
+#define HAMMER2_LEASEF_RELEASED	0x00000002	/* XXX Linux: held, and its tree is a replica's at the cut */
 
 #define DMSG_VOLF_ENABLED	0x0001
 #define DMSG_VOLF_INPROG	0x0002

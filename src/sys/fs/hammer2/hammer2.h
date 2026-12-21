@@ -1374,6 +1374,8 @@ struct hammer2_pfs {
 	uint64_t		lease_acked;	/* Linux: the fsync tickets a replica's VERIFIED covered; written under hammer2_mntlk and blockset_spin, with its root */
 	hammer2_blockset_t	lease_acked_blockset;	/* Linux: that snapshot's root, under blockset_spin */
 	hammer2_inode_meta_t	lease_acked_meta;	/* Linux: and that root's own fields, under blockset_spin */
+	uint32_t		lease_acked_term;	/* Linux: the term and cut of that credit, a release's record; under blockset_spin */
+	uint64_t		lease_acked_cut;
 	int			lease_acked_cl;	/* Linux: the element it was taken of, -1 none; under blockset_spin */
 	wait_queue_head_t	lease_ack_wq;	/* Linux: fsyncs waiting on lease_acked or a term change */
 	int64_t			lease_fdelta;	/* Linux: F1, the holder's free less the replica's at the last credited cut; under blockset_spin */
@@ -1913,6 +1915,7 @@ void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
 int hammer2_lease_elect(const struct uuid *, int);
 int hammer2_lease_holder_set(hammer2_pfs_t *, uint32_t, int);
 int hammer2_lease_down(hammer2_pfs_t *);
+void hammer2_lease_release(hammer2_pfs_t *);	/* Linux */
 void hammer2_lease_dev_error(const hammer2_dev_t *);
 int hammer2_lease_renew_serve(hammer2_dev_t *, kdmsg_msg_t *);
 int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);

@@ -2896,7 +2896,8 @@ hammer2_lease_record_level(hammer2_pfs_t *pmp, hammer2_dev_t *hmp,
 			    bcmp(&v->pfs_clid, clid, sizeof(*clid)) != 0)
 				continue;
 			v->lease_data_term = rec.lease_term;
-			v->lease_flags &= ~HAMMER2_LEASEF_HELD;
+			v->lease_flags &= ~(HAMMER2_LEASEF_HELD |
+			    HAMMER2_LEASEF_RELEASED);
 			v->lease_cut = cut;
 		}
 	}
@@ -2944,6 +2945,7 @@ hammer2_lease_set_held_locked(hammer2_dev_t *hmp, const struct uuid *clid,
 		    bcmp(&v->pfs_clid, clid, sizeof(v->pfs_clid)) == 0) {
 			v->lease_data_term = term;
 			v->lease_flags |= HAMMER2_LEASEF_HELD;
+			v->lease_flags &= ~HAMMER2_LEASEF_RELEASED;
 		}
 	}
 }
@@ -3007,8 +3009,8 @@ hammer2_lease_promise_locked(struct hammer2_remote *rm,
  * term granted after the setup is under the promises above.
  * DEFER(stage 4: a renewal of a term this member only promised): with
  * three masters the setup's promise holds whatever the record.
- * DEFER(row 8's handover): a holder that lets go tells no voter, so a
- * clean unmount's successor waits W.
+ * A holder that let its term go cleanly ends the promise made to it
+ * (hammer2_lease_promise_end()).
  */
 static unsigned int
 hammer2_lease_promised(hammer2_pfs_t *pmp, uint32_t term, const char **why)
@@ -3065,6 +3067,36 @@ hammer2_lease_promise_granted(hammer2_pfs_t *pmp, uint32_t term)
 	    hammer2_lease_wait(READ_ONCE(hammer2_remote_timeout_ms)),
 	    jiffies | 1);
 	spin_unlock(&rm->lock);
+}
+
+/*
+ * Linux: the other member's record reads released, so it holds no term at or
+ * below the one it carries: it wrote the record under hammer2_mntlk as it let
+ * the term go, and a later term of its own needs this member's grant.  What
+ * this member promised it protects nothing now, and its own election need
+ * not wait W.  The setup's promise stands: it names no cluster.  Under
+ * hammer2_mntlk.  DEFER(stage 4's third member): a promise names no member,
+ * and with two masters it was made to that one.
+ */
+static void
+hammer2_lease_promise_end(hammer2_pfs_t *pmp, uint32_t term)
+{
+	struct hammer2_remote *rm;
+	hammer2_dev_t *hmp;
+	int i;
+
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+		hmp = hammer2_pfs_bdev(pmp, i);
+		rm = hmp ? hmp->remote : NULL;
+		if (rm == NULL)
+			continue;
+		spin_lock(&rm->lock);
+		if (rm->promise_term <= term &&
+		    !bcmp(&rm->promise_clid, &pmp->pfs_clid,
+		    sizeof(rm->promise_clid)))
+			rm->promise_at = 0;
+		spin_unlock(&rm->lock);
+	}
 }
 
 /*
@@ -3819,10 +3851,12 @@ hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 		pmp->lease_fterm = asker->lease_data_term;
 		hammer2_spin_unex(&pmp->blockset_spin);
 	}
-	if (ticket > pmp->lease_acked) {
+	if (ticket >= pmp->lease_acked) {	/* equal: a tree no fsync asked for */
 		hammer2_spin_ex(&pmp->blockset_spin);
 		pmp->lease_acked_blockset = bset;
 		pmp->lease_acked_meta = meta;
+		pmp->lease_acked_term = asker->lease_data_term;
+		pmp->lease_acked_cut = asker->lease_cut;
 		pmp->lease_acked_cl = cl;
 		WRITE_ONCE(pmp->lease_acked, ticket);	/* with its root */
 		hammer2_spin_unex(&pmp->blockset_spin);
@@ -4221,8 +4255,8 @@ hammer2_lease_enospace(hammer2_pfs_t *pmp, hammer2_off_t *nominal,
  * hammer2_lease_credit() stores the ticket with its root, so the pair is
  * one credit's.  The fields are read under the root's lock, taken first; a
  * change to them after the commit reads as a difference and waits for a
- * round.  Called with the task running and no lock held, never from a
- * wait condition: both locks can sleep.
+ * round.  Called with the task running and no lock taken after
+ * hammer2_mntlk held, never from a wait condition: both locks can sleep.
  */
 static bool
 hammer2_lease_acked_root(hammer2_pfs_t *pmp, uint64_t *seen)
@@ -4335,15 +4369,73 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 }
 
 /*
+ * Linux: the planned handover (doc/LEASE_PROTOCOL_DESIGN.md, section 3).  A
+ * holder's remount read-only lets its term go: where its element is the tree
+ * of the last credited VERIFIED, its rows say so, the term and cut that
+ * credit named and the released flag beside held, and the replica at that
+ * cut may be elected.  Where it is not, the rows stay held, since only this
+ * element has the rest.  A release that does not commit is true all the
+ * same: the media then say held, which refuses more.  The sync here comes
+ * before the compare, so the root compared is the one the media name, and no
+ * write can follow it: the VFS admits none and pmp->rdonly is set.  Under
+ * hammer2_mntlk, before the holder's quorum of one is given up, which the
+ * commits need; the serve takes the same lock, so no member reads the record
+ * of a term still held.
+ */
+void
+hammer2_lease_release(hammer2_pfs_t *pmp)
+{
+	const struct uuid *clid = &pmp->pfs_clid;
+	uint32_t term = pmp->lease_holder, dterm;
+	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
+	hammer2_volconf_t *v;
+	uint64_t cut, seen;
+	int i, error;
+
+	if (term == 0 || hmp == NULL)
+		return;
+	error = hammer2_lease_commit(pmp);
+	if (error || hammer2_lease_down(pmp) ||
+	    !hammer2_lease_acked_root(pmp, &seen)) {
+		pr_info("hammer2: lease term %u ended held, error %d: this member alone may be elected next\n",
+		    term, error);
+		return;
+	}
+	hammer2_spin_sh(&pmp->blockset_spin);
+	dterm = pmp->lease_acked_term;
+	cut = pmp->lease_acked_cut;
+	hammer2_spin_unsh(&pmp->blockset_spin);
+
+	hammer2_voldata_lock(hmp);
+	hammer2_voldata_modify(hmp);
+	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
+		v = &hmp->voldata.copyinfo[i];
+		if (v->copyid == 0 ||
+		    bcmp(&v->pfs_clid, clid, sizeof(*clid)) != 0)
+			continue;
+		v->lease_data_term = dterm;
+		v->lease_flags |= HAMMER2_LEASEF_HELD | HAMMER2_LEASEF_RELEASED;
+		v->lease_cut = cut;
+	}
+	hammer2_voldata_unlock(hmp);
+	error = hammer2_lease_commit(pmp);
+	pr_info("hammer2: lease term %u released at data_term %u cut %016llx, error %d\n",
+	    term, dterm, (unsigned long long)cut, error);
+}
+
+/*
  * Linux: which of two members leads by section 3's compare: data_term,
  * then held, then cut, then the lower pfs_fsid.  Positive when a leads.
+ * A released record is not held.  0 at one nonzero cut, where both hold one
+ * tree and whichever is asked to mount read-write may take the term.
  */
 static int
 hammer2_lease_cmp(const hammer2_volconf_t *a, const struct uuid *afsid,
     const hammer2_volconf_t *b, const struct uuid *bfsid)
 {
-	uint32_t ah = a->lease_flags & HAMMER2_LEASEF_HELD;
-	uint32_t bh = b->lease_flags & HAMMER2_LEASEF_HELD;
+	const uint32_t f = HAMMER2_LEASEF_HELD | HAMMER2_LEASEF_RELEASED;
+	int ah = (a->lease_flags & f) == HAMMER2_LEASEF_HELD;
+	int bh = (b->lease_flags & f) == HAMMER2_LEASEF_HELD;
 
 	if (a->lease_data_term != b->lease_data_term)
 		return (a->lease_data_term > b->lease_data_term ? 1 : -1);
@@ -4351,6 +4443,8 @@ hammer2_lease_cmp(const hammer2_volconf_t *a, const struct uuid *afsid,
 		return (ah > bh ? 1 : -1);
 	if (a->lease_cut != b->lease_cut)
 		return (a->lease_cut > b->lease_cut ? 1 : -1);
+	if (a->lease_cut != 0)
+		return (0);
 	return (-memcmp(afsid, bfsid, sizeof(*afsid)));
 }
 
@@ -4656,6 +4750,8 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 	}
 	if (nrec == 2)
 		hammer2_lease_promise(pmp, theirs.lease_term);
+	if (nrec == 2 && (theirs.lease_flags & HAMMER2_LEASEF_RELEASED))
+		hammer2_lease_promise_end(pmp, theirs.lease_term);
 	hammer2_lease_record(pmp, &mine);
 	if (nrec * 2 <= members) {
 		error = ENOTCONN;

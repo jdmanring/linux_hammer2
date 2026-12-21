@@ -3815,6 +3815,7 @@ hammer2_reconfigure(struct fs_context *fc)
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
 		hammer2_lk_ex(&hammer2_mntlk);
 		pmp->rdonly = 1;
+		hammer2_lease_release(pmp);	/* Linux: the handover's record */
 		/* Linux: the holder's quorum of one ends after its last sync */
 		hammer2_lease_holder_set(pmp, 0, 0);
 		wake_up_all(&pmp->lease_ack_wq);	/* Linux: fsyncs see the term end */
