@@ -614,6 +614,45 @@ act on nothing. That is the cell's expected reading: a planned handover
 whose demotion pass acts below the root means a write reached H's media
 past the shutdown, which is a defect in the state and not in the pass.
 
+As built (1.0.173) there is no ioctl and no frame. The holder's remount
+to read-only already ends its term, and all that kept the replica from
+the next one was the holder's record, still held. `hammer2_lease_release()`
+runs in that remount, after the PFS's last sync and with no write left to
+come. It compares the element's root with the root of the last snapshot a
+credited `VERIFIED` named, by the test `fsync` uses
+(`hammer2_lease_acked_root()`). Equal, the element is the tree the replica
+holds at that term and cut, so every row takes the two and a second flag,
+`HAMMER2_LEASEF_RELEASED`, and is committed before the term is given up.
+Different, or with the device in error or the bound passed, the rows stay
+held: this member has writes no other has, and it alone may lead. The
+kernel log says which.
+
+- **The flag stands beside `held` and does not replace it.** The compare
+  reads a released record as not held. Everything else that reads `held`
+  goes on as before: such an element takes no pass until another member
+  holds a later term, and that pass is rule 2's demotion. A module that
+  predates the flag reads the record as held and refuses more, never
+  less.
+- **`data_term` may go down.** A member elected at T+1 that wrote nothing
+  and lets go releases at the term its last credit was in. Its tree is
+  that term's tree, and `lease_term` keeps T+1.
+- **A tie at one nonzero cut is no one's.** Both members hold one tree, so
+  the one asked to mount read-write is elected, whatever the `pfs_fsid`.
+  The `pfs_fsid` decides where no pass has ever verified. Both asked at
+  once may both be refused, since each has granted itself the term the
+  other asks for; one asked again is elected.
+- **The voter's wait ends with the term.** The candidate promised the old
+  holder's term `W` from its last renewal (section 8). A gathered record
+  that reads released was written as that term ended, under the lock the
+  answer to the gather takes, so the candidate drops the promise.
+- **An unmount releases nothing.** A member that is not mounted has no
+  vote, so with two masters nothing could follow it. The writer moves by
+  a remount: `doc/USER_GUIDE.md` has the steps.
+
+A `VERIFIED` lost on the wire leaves the replica's cut above the one the
+holder releases at. The replica leads then, on the same tree, and the
+member that let go is refused until the replica has held a term.
+
 ### The term a candidate asks for, and how far a grant may move
 
 Added after the checkpoint, before 3.2.4, from
@@ -1328,7 +1367,7 @@ of the same tree can land while it waits. The root's own fields (its mode,
 owner, times and quotas) are in no blockset, where every other inode's
 are in its parent's, so a credit keeps those beside the blockset and the
 compare reads both, by the function the replica's idle test uses; before
-1.0.174 it read the blockset alone, and a change of the root's mode was
+1.0.172 it read the blockset alone, and a change of the root's mode was
 acknowledged up to one poll before the replica held it. Two of this section's
 requirements are not in this part and remain row 7's: the hint (W1'),
 so a holder's `fsync` waits for the replica's next 5 s poll and its
@@ -1356,7 +1395,7 @@ carried receive path and its admission unchanged. On the `copy` cell the
 holder's two `fsync`s returned in 137 and 76 ms on the debug build,
 against 1,713 and 4,930 ms with the debug build's `lease_hint_off` set.
 
-A hinted pass takes no idle test (1.0.174). Until then a replica whose
+A hinted pass takes no idle test (1.0.172). Until then a replica whose
 source root equaled the one it last verified slept on, and a holder
 whose own compare could not answer waited out its bound for a tree the
 replica held, at every call until something was written. Three routes
@@ -2013,9 +2052,10 @@ and asks again inside `W` of its last renewal or grant waiting it out
 H2_LEASE=wait`: the renewal shape for 30 s, then the holder's remount
 read-only and read-write, the voter's refusal and grant read on its own
 clock; `H2_LEASE_WAIT=open` closes and opens the voter's device between
-the two, so its promise is the setup's. Not built: a handover that lets a
-voter drop the promise when the holder lets go (row 8), and a setup's
-promise for a term the member only promised (stage 4).
+the two, so its promise is the setup's. A candidate whose gather reads
+the other member's term released drops its promise (section 3, the
+handover). Not built: a setup's promise for a term the member only
+promised (stage 4).
 
 ### Which clock
 
@@ -2524,7 +2564,7 @@ first row).
 
 | command | sent by | accepted when |
 |---|---|---|
-| term request (election, handover, M3's mount) | a candidate MASTER | the link bound the cluster id by its key (stage 5.5), the peer's span is a MASTER of that cluster with an enabled row naming it MASTER (`hammer2_remote_admitted()`), and the request's term is above the receiver's by at most K, else `ERANGE` (section 3, the term a candidate asks for) |
+| term request (election, M3's mount) | a candidate MASTER | the link bound the cluster id by its key (stage 5.5), the peer's span is a MASTER of that cluster with an enabled row naming it MASTER (`hammer2_remote_admitted()`), and the request's term is above the receiver's by at most K, else `ERANGE` (section 3, the term a candidate asks for) |
 | grant | a voter | the same link test, for the request this member sent; one grant per member counted, the member named by its element's `pfs_fsid` as the link bound it, so two links to one member never make two votes |
 | `VERIFIED` (section 6) | a replica | the same link test; the term in it equals the holder's; its cut is at or above the commit it answers; its free-space figure (section 5, F1) is the member's claim, and a small one refuses the holder's writes `ENOSPC`, no more than withholding the message stops its `fsync`s |
 | ping payload and reply (section 8) | a replica, and the holder's answer | the same link test; a renewal counts only for the term it names |
@@ -2825,6 +2865,27 @@ the bound as the next one over the old link would have.
 `H2_LEASE_RELINK=late` is the control: the bound at its default 10 s and
 the dial 15 s after the hang-up, so the term lapses under the `fsync`.
 
+### The planned handover, as built
+
+`cluster-wire.sh H2_LEASE=healthy` is the healthy row with two masters.
+The holder makes 100 files with an `fsync` each and a `syncfs`, every one
+answered 0, and is remounted read-only; its term is released at a cut the
+replica's level line carries. The other member is remounted read-write
+inside `W` of the last renewal and is elected at the next term with no
+wait. The first pass on the member that let go is the demotion's and acts
+on nothing below the root. The new holder makes 100 files in its turn and
+hands the term back the same way, and the last release is read from the
+media. Both images then hold one tree.
+
+`H2_LEASE_HEALTHY=behind` freezes the replica's threads and writes one
+more file with no sync before the remount. The term ends held and the
+other member is refused `EROFS`. Thawed, the first member takes a term
+again, syncs, and hands over.
+
+The controls are modules with one thing taken out: the release, the end
+of the promise, and the release's compare, which under `behind` hands the
+term to a member without the file.
+
 ### Still to do
 
 - C11 to read at its line.
@@ -2950,16 +3011,16 @@ something else and is redone.
 | 1 | C2: insert and destroy carry the source's tid | replaced: leaves already carry the source's tid and an inode's is withheld until its subtree is clean, so stamping at insert or destroy is the early stamp upstream's 0 prevents. What C2 threatens is an inode reading equal over a kept or failed key once the rescan set is gone; a kept target at a pass's start makes that pass compare every inode (reproduced on `be419379`: a punched block kept on the slave after a restart, and the pass verified). The tid fingerprint reading stands for leaves and inodes, indirect blocks excluded. Built: the pass changed as this row says, at 3.2.1 (1.0.130) | C2 reading |
 | 2 | `update_tid` stamped on verification, C8 and C9 answered | replaced: the verifying pass writes the record's `cut` (with `data_term` and `held`) into the term row, outside the tree, so C8 and C9 do not arise; `update_tid` stays unwritten with the reason recorded. Control kept in kind: the cut written before verification, and an unverified replica then reads level. Returns as written if L1 is ruled. Built: 1.0.135 | 3 (L2) |
 | 3 | the durable term, persisted before the grant's answer | stands, in the `copyinfo` rows of the cluster ((a1)), with `REMOTE_ADD` keeping the lease bytes and `REMOTE_DEL` of a cluster's last row refused while a term is held. Built: 1.0.136, and a failed cache flush counted as a failed write under it (1.0.137) | 2, 12 |
-| 4 | lease commands, authorization, `link_verifier`, abandoned states, counter raise, handover | changes: lease commands only on a keyed link (A1) with a debug knob for the plaintext relay cells; one vote per member by `pfs_fsid`; `link_verifier` deferred with its trigger; the counter raise moves to 8 (it belongs to promotion); the gather before any term moves, the step bound K at the grant, and a promise raised toward a higher record read by at most K a frame. Built: the grant's bound (1.0.138), LEASEREC and LEASETERM (1.0.139), the election (1.0.140); the handover is not built | 12, 10, 3 |
+| 4 | lease commands, authorization, `link_verifier`, abandoned states, counter raise, handover | changes: lease commands only on a keyed link (A1) with a debug knob for the plaintext relay cells; one vote per member by `pfs_fsid`; `link_verifier` deferred with its trigger; the counter raise moves to 8 (it belongs to promotion); the gather before any term moves, the step bound K at the grant, and a promise raised toward a higher record read by at most K a frame. Built: the grant's bound (1.0.138), LEASEREC and LEASETERM (1.0.139), the election (1.0.140); the handover is a remount and no command (row 8) | 12, 10, 3 |
 | 4b | the loopback first | stands; built as `cluster-dmsg.sh`'s lease mode, on one guest (1.0.139) | |
 | 5 | holder read-write, replicas read-only, no element admitted, term read first | changes: the read-write mount asks for the term and waits for the grant within the bound (M3); the gate reads the term; three admission routes closed (registration, local join, the holder's own slot's pass); a replica's frontend reaches the holder's element alone (R1, the N8a.5 skip built in and keyed to the slot). Built: the read-write mount's election (1.0.141), the replica's mount (1.0.142), the local join refused (1.0.143) | 4 |
 | 6 | the write-capable wire pass, late-registration thread, free-space carry | changes: the source named by the term, not elected by quorum; a thread on every clustered MASTER at mount (T2) in place of a thread started by registration; the free-space obligation reversed (F1: the holder's reserve reads a majority's least free space, carried in `VERIFIED`); the idle stamp's live pass removed on a lease PFS (I2). Control for F1: off, and a write admitted on the holder that a smaller replica's pass refuses. Built: T2 (1.0.144), the source named by the term (1.0.145), I2 (1.0.146), F1 (1.0.154) | 5, 11 |
 | 7 | the acknowledgment, `fsync` signalling the thread, the bound, `EINVAL` | stands with: W1' (a one-way hint, the poll behind it); `VERIFIED` naming term, cut and free space; `ETIMEDOUT` unrecorded at the bound while the term is held, `EIO` recorded once it is lost; `syncfs` waiting on the same round when `->sync_fs` is called with `wait`. Built: the replica's commit at its verdict (1.0.147), the acknowledgment and its bound (1.0.149), the hint (1.0.150), `syncfs` (1.0.153); `EINVAL` waits for a second acknowledgment mode (section 6) | 6, 9 |
 | 7b | lever 2's S5 event; whether a pruned pass may acknowledge | stands as the decision point, with the lean that it may (section 1's (b)), the acknowledging pass then writing the cut; gated on N8d's detection line and periodic unpruned round existing. Built (1.0.161, and pruning by default at 1.0.163): a pruned verification on a lease replica is credited in the term it pruned in, the first verified pass of a term is unpruned, and the detection line names the recorded cut (`doc/SYNC_DESIGN.md`, "As built (step 7b)") | 1, 3 |
-| 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place. Built: the shutdown state at the bound (1.0.164); P3 and rule 1's raise in the promotion path (1.0.165); rule 2 and the retry (1.0.166) | 7, 10, 11 |
+| 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place. Built: the shutdown state at the bound (1.0.164); P3 and rule 1's raise in the promotion path (1.0.165); rule 2 and the retry (1.0.166); the release a remount to read-only makes, for the planned handover (1.0.173) | 7, 10, 11 |
 | 8c | none | new: the lease's time. The ping and its reply carry the term and the record, anchors on both sides, the replica's wait `W`, the holder's bound into the shutdown state. Loopback arm first, as 4b. Built: the renewal (1.0.155), the holder's bound (1.0.156), the voter's wait (1.0.157) | 8 |
 | 9 | `fail_lease_at` and the harness | stands, one phase name per section 13 placement; the harness is `cluster-wire.sh H2_LEASE=<cell>`; `fail_lease_at` and the elcut cell at the election (1.0.167) | 13 |
-| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171), the client's cut (1.0.172), the reconnect (1.0.173) | 13, 14 |
+| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171), the client's cut and the reconnect (1.0.172), the planned handover (1.0.173) | 13, 14 |
 | 11 | record, rows, matrix rows | stands | |
 
 Order: 1, 2, 3, 4, 4b, 5, 6, 7, 8c, 7b, 8, 9, 10, 11. 8c moves ahead of

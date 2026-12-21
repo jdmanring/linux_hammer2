@@ -134,6 +134,23 @@ answering. A write the holder's own device fails ends the term the same
 way and at once (1.0.171); the other master keeps the last state the
 holder committed, and takes no term until the holder is mounted again.
 
+To move the writer to the other master, with both mounted:
+
+```sh
+# on the writer's host, once the applications are stopped
+sudo sync -f /mnt && sudo mount -o remount,ro /mnt
+# on the other host
+sudo mount -o remount,rw /mnt
+```
+
+The remount to read-only hands the term over where the other master holds
+everything written, which the `sync -f` waited for; the kernel log then
+says `released`, and the other master is elected at once. If something
+wrote between the two commands the log says `ended held`, and the other
+master's remount fails `EROFS`: remount the first read-write and take the
+steps again. Use a remount and not an unmount, since an unmounted member
+cannot grant the next term.
+
 The roles change by mounting. A replica remounted read-write asks for
 the next term and, elected with a pass unfinished on its device, first
 rolls its element back to the last pass it verified (1.0.165); the
