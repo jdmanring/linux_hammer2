@@ -1328,7 +1328,7 @@ of the same tree can land while it waits. The root's own fields (its mode,
 owner, times and quotas) are in no blockset, where every other inode's
 are in its parent's, so a credit keeps those beside the blockset and the
 compare reads both, by the function the replica's idle test uses; before
-1.0.174 it read the blockset alone, and a change of the root's mode was
+1.0.172 it read the blockset alone, and a change of the root's mode was
 acknowledged up to one poll before the replica held it. Two of this section's
 requirements are not in this part and remain row 7's: the hint (W1'),
 so a holder's `fsync` waits for the replica's next 5 s poll and its
@@ -1356,7 +1356,7 @@ carried receive path and its admission unchanged. On the `copy` cell the
 holder's two `fsync`s returned in 137 and 76 ms on the debug build,
 against 1,713 and 4,930 ms with the debug build's `lease_hint_off` set.
 
-A hinted pass takes no idle test (1.0.174). Until then a replica whose
+A hinted pass takes no idle test (1.0.172). Until then a replica whose
 source root equaled the one it last verified slept on, and a holder
 whose own compare could not answer waited out its bound for a tree the
 replica held, at every call until something was written. Three routes
@@ -2959,7 +2959,7 @@ something else and is redone.
 | 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place. Built: the shutdown state at the bound (1.0.164); P3 and rule 1's raise in the promotion path (1.0.165); rule 2 and the retry (1.0.166) | 7, 10, 11 |
 | 8c | none | new: the lease's time. The ping and its reply carry the term and the record, anchors on both sides, the replica's wait `W`, the holder's bound into the shutdown state. Loopback arm first, as 4b. Built: the renewal (1.0.155), the holder's bound (1.0.156), the voter's wait (1.0.157) | 8 |
 | 9 | `fail_lease_at` and the harness | stands, one phase name per section 13 placement; the harness is `cluster-wire.sh H2_LEASE=<cell>`; `fail_lease_at` and the elcut cell at the election (1.0.167) | 13 |
-| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171), the client's cut (1.0.172), the reconnect (1.0.173) | 13, 14 |
+| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171), the client's cut and the reconnect (1.0.172) | 13, 14 |
 | 11 | record, rows, matrix rows | stands | |
 
 Order: 1, 2, 3, 4, 4b, 5, 6, 7, 8c, 7b, 8, 9, 10, 11. 8c moves ahead of
