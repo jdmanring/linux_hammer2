@@ -2766,6 +2766,28 @@ control is the module whose replica does not commit at its verdict
 (section 6, item 1): L's `fsync` still returns 0, and H's device names
 the file neither at the return nor with L down.
 
+### The client's cut, as built
+
+`cluster-wire.sh H2_LEASE=clientcut` is the row "client disappears during
+a transaction". Nothing forwards a write (section 10, item 5), so the
+client is the holder's own host and its loss is the holder's. The
+replica's sync threads are frozen (`sync_freeze`, debug build), which
+keeps what the holder commits off the replica until the cut. The holder
+writes one file with an `fsync` and another with none, and its guest is
+destroyed while the `fsync` still waits: the first is on the holder's
+media, committed there before the wait began, and on no other; the second
+is on neither unless the holder's 30 s sync ran in between. The holder
+boots again as the acknowledgment cut's does and is elected at term 2,
+since its record is held and the replica's, at the same data term, is
+not (section 3), and the threads are thawed.
+
+Neither write was acknowledged, so the row allows each to be there or
+not. What the cell asks is that the two images end holding one tree, and
+that it is the one the cut left on the holder: an unacknowledged write
+the holder had committed survives, because the holder leads the next
+election. `H2_LEASE_CLIENTCUT=held` is the control, the threads left
+frozen after the return, and its images differ by the first file.
+
 ### Still to do
 
 - C11 to read at its line.
@@ -2900,7 +2922,7 @@ something else and is redone.
 | 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place. Built: the shutdown state at the bound (1.0.164); P3 and rule 1's raise in the promotion path (1.0.165); rule 2 and the retry (1.0.166) | 7, 10, 11 |
 | 8c | none | new: the lease's time. The ping and its reply carry the term and the record, anchors on both sides, the replica's wait `W`, the holder's bound into the shutdown state. Loopback arm first, as 4b. Built: the renewal (1.0.155), the holder's bound (1.0.156), the voter's wait (1.0.157) | 8 |
 | 9 | `fail_lease_at` and the harness | stands, one phase name per section 13 placement; the harness is `cluster-wire.sh H2_LEASE=<cell>`; `fail_lease_at` and the elcut cell at the election (1.0.167) | 13 |
-| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171) | 13, 14 |
+| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171), the client's cut (1.0.172) | 13, 14 |
 | 11 | record, rows, matrix rows | stands | |
 
 Order: 1, 2, 3, 4, 4b, 5, 6, 7, 8c, 7b, 8, 9, 10, 11. 8c moves ahead of
