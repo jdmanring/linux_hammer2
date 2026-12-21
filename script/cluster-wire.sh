@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|relink|renew|restart|replica|rodev|rootattr|syncfs|wait runs an election of section 3 of
+# H2_LEASE=ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|quiet|relink|renew|restart|replica|rodev|rootattr|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -656,6 +656,15 @@ case $RELINK in inside|late) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_RELINK is
 # The control is the module whose wait compares the root's blockset alone,
 # whose first syncfs returns 0.  Expected readings in
 # p8-notes/lease31/expected.md.
+# H2_LEASE=quiet, a holder's syncfs of a tree H holds and has never been
+# asked about: L writes a file with no fsync, its 30 s sync commits it, and
+# H's pass verifies and acknowledges it under no fsync's ticket.  The
+# syncfs then has nothing to write and must return 0, by the pass its hint
+# asks of a replica that reads an equal root.  Then CL is unmounted on L
+# and mounted again read-write, a holder that has seen no VERIFIED, and its
+# syncfs must return 0 as well.  The control is the module whose hinted
+# pass still takes the idle test: both time out.  Expected readings in
+# p8-notes/lease31/expected.md.
 # the cells that destroy L's guest and boot it again: its key is kept for
 # elcut_boot(), and it loads the module twice
 LCUT=0; case $LEASE in ackcut|clientcut|mediaerr) LCUT=1;; elcut) [ "$ELCUT" = alone ] || LCUT=1;; esac
@@ -759,7 +768,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|relink|renew|restart|replica|rodev|rootattr|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is ackcut, ackidle, copy, demote, elcut, elect, down, full, gap, gone, idle, join, joinpre, lapse, mediaerr, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
+case $LEASE in 0) ;; ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|quiet|relink|renew|restart|replica|rodev|rootattr|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is ackcut, ackidle, copy, demote, elcut, elect, down, full, gap, gone, idle, join, joinpre, lapse, mediaerr, mount, nolink, promote, prune, pruneraise, quiet, relink, renew, restart, replica, rodev, rootattr, syncfs or wait" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1998,15 +2007,20 @@ inflight)
 	echo "$2-returned $([ -s /tmp/h2bg-$3 ] && echo 1 || echo 0)"
 	;;
 rattr)
-	# rattr <tag> <mode>: the mode of CL's root changed, nothing below it,
-	# then syncfs(2): its status, time, error, and the waits that called
-	# the tree held already
+	# rattr <tag> <mode>|-: the mode of CL's root changed, nothing below it
+	# (- changes nothing), then syncfs(2): its status, time, error, and the
+	# waits that called the tree held already
 	i0=$(klog 'lease: fsync ticket [0-9]* idle')
-	chmod "$3" $C; echo "$2-chmod-rc $?"
+	[ "$3" = - ] || { chmod "$3" $C; echo "$2-chmod-rc $?"; }
 	t0=$(date +%s%N); sync -f $C 2> /tmp/h2ra-err; echo "$2-rc $?"
 	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
 	echo "$2-err $(head -1 /tmp/h2ra-err | sed 's/.*: //')"; rm -f /tmp/h2ra-err
 	echo "$2-idle $(( $(klog 'lease: fsync ticket [0-9]* idle') - i0 ))"
+	;;
+credits)
+	# credits <tag>: the credits L has counted and the newest one's ticket
+	echo "$2-n $(klog 'lease: verified from .* ticket [0-9]* acked [0-9]*$')"
+	echo "$2-ticket $(kl | sed -n 's/.*lease: verified from .* ticket \([0-9]*\) acked [0-9]*$/\1/p' | tail -1)"
 	;;
 rmode)
 	# rmode <tag>: the mode of CL's root as this member's own device has it
@@ -2071,8 +2085,9 @@ heldend)
 	;;
 clean)
 	# clean <tag> <name>: an fsync of an unchanged file, its status, error
-	# and time; idleoff: the debug build's idle compare skipped (control)
-	if [ "${4:-}" = idleoff ]; then echo 1 > $P/lease_ack_idle_off || exit 2; fi
+	# and time; idleoff: the debug build's idle compare skipped and no hint
+	# sent, since a hinted replica runs a pass and answers it (control)
+	if [ "${4:-}" = idleoff ]; then echo 1 > $P/lease_ack_idle_off && echo 1 > $P/lease_hint_off || exit 2; fi
 	t0=$(date +%s%N)
 	sync "$C/lease-$3" 2> /tmp/h2cl-err; echo "$2-rc $?"
 	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
@@ -3537,6 +3552,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh param rh sync_level_hold_ms 15000 && phase $LL lease.sh ackms 30000 &&
 		    { [ "$ACKIDLE" != 1 ] || phase $LL lease.sh param ai lease_ack_idle_off 1; } &&
 		    phase $LL lease.sh bgw t1 ai && phase $LH lease.sh held hd level &&
+		    { [ "$ACKIDLE" != 1 ] || phase $LL lease.sh hintoff; } &&
 		    phase $LL lease.sh t2 t2 ai && phase $LH lease.sh heldend he &&
 		    phase $LL lease.sh twait tw t1 t2 && phase $LH lease.sh level lv &&
 		    phase $LH lease.sh param rz sync_level_hold_ms 0;;
@@ -3649,6 +3665,10 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh rattr ra 711 && phase $LL lease.sh rmode la && phase $LH lease.sh rmode ha &&
 		    phase $LH lease.sh thrfreeze 0 && phase $LL lease.sh ackms 10000 rb &&
 		    phase $LL lease.sh rattr rb 750 && phase $LH lease.sh rmode hb;;
+	quiet)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh dirty qw &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" qw && phase $LL lease.sh credits qc &&
+		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh rattr qa - &&
+		    phase $LL lease.sh umount lu && phase $LL lease.sh rwmount lr && phase $LL lease.sh rattr qb -;;
 	mediaerr) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh mark me && phase $LL lease.sh param fe fail_cache_flush 1 &&
@@ -4210,6 +4230,11 @@ if [ "$LEASE" != 0 ]; then
 		# the subject: 0 only for what the replica holds
 		[ "$(num "$(val "$LL" ra-rc)" 0)" != 0 ] && [ "$(val "$LL" ra-err)" = "Connection timed out" ] && [ "$(val "$LL" ra-idle)" = 0 ]; check "rootattr: L's syncfs of a root mode H does not hold is not answered 0" $? "${LL:-?} rc $(val "$LL" ra-rc) after $(val "$LL" ra-ms) ms '$(val "$LL" ra-err)', called idle $(val "$LL" ra-idle)"
 		[ "$(val "$LL" rb-rc)" = 0 ] && [ "$(val "$LH" hb-mode)" = 750 ]; check "rootattr: with the threads thawed the next change is acknowledged, and is on H's device at the return" $? "${LL:-?} rc $(val "$LL" rb-rc) after $(val "$LL" rb-ms) ms '$(val "$LL" rb-err)'; H's mode $(val "$LH" hb-mode)";;
+	quiet)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" qw-wr-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-qw)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" qc-n)" 0)" -ge 1 ] && [ "$(val "$LL" qc-ticket)" = 0 ]; check "quiet: L elected at term 1 writes a file with no fsync, and H verifies it under ticket 0" $? "$(lr "$LL" lm); write rc $(val "$LL" qw-wr-rc); ${LH:-?} verified $(val "$LH" cp-verified), media $(val "$LH" cp-media-qw); ${LL:-?} credits $(val "$LL" qc-n), newest ticket $(val "$LL" qc-ticket)"
+		# the subject: H holds the tree, so the wait has something to end it
+		[ "$(val "$LL" qa-rc)" = 0 ]; check "quiet: L's syncfs of the tree H holds returns 0" $? "${LL:-?} rc $(val "$LL" qa-rc) after $(val "$LL" qa-ms) ms '$(val "$LL" qa-err)', called idle $(val "$LL" qa-idle)"
+		[ "$(val "$LL" lu-rc)" = 0 ] && [ "$(val "$LL" lr-rc)" = 0 ] && [ "$(val "$LL" lr-mode)" = rw ] && [ "$(val "$LL" qb-rc)" = 0 ]; check "quiet: CL mounted again read-write on L, its first syncfs returns 0 with nothing written" $? "${LL:-?} umount rc $(val "$LL" lu-rc); $(lrw "$LL" lr); mode $(val "$LL" lr-mode); rc $(val "$LL" qb-rc) after $(val "$LL" qb-ms) ms '$(val "$LL" qb-err)', called idle $(val "$LL" qb-idle)";;
 	mediaerr)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ]; check "mediaerr: L elected at term 1 writes lw and H's pass verifies it onto H's media" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), media lw $(val "$LH" cp-media-lw)"
 		[ "$(val "$LL" fe-fail_cache_flush)" = 1 ] && [ "$(val "$LL" ff-fail_cache_flush)" = 0 ] && [ "$(num "$(val "$LL" ld-files)" 0)" -ge 1 ] && [ "$(val "$LL" ld-rc)" != 0 ] && [ "$(num "$(grep -c 'the cache flush before the volume header failed' "$FIXDIR/wire-run-$stamp-$ecl-precut.klog" 2>/dev/null)" 0)" = 1 ] && [ "$(num "$(val "$LL" mld-media)" 1)" = 0 ]; check "mediaerr: L's syncfs of ld meets the failed flush and answers an error, its device in error and not naming ld" $? "${LL:-?} knob $(val "$LL" fe-fail_cache_flush), $(val "$LL" ld-files) files, rc $(val "$LL" ld-rc) after $(val "$LL" ld-ms) ms, on L's media $(val "$LL" mld-media)"
@@ -4263,11 +4288,12 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(num "$(val "$LH" hd-held)" 0)" -ge 1 ] && case "$(val "$LL" t2-wchan)" in *lease_ack_wait*) true;; *) false;; esac &&
 		    [ "$(num "$(val "$LL" t2-idle-early)" 1)" = 0 ] && [ "$(num "$(val "$LH" he-ended)" 1)" = 0 ]; check "ackidle: H's pass for T1 is held before its level, and T2 sleeps in the acknowledgment wait before the hold ends" $? "${LH:-?} holds $(val "$LH" hd-held), ended while T2 waited $(val "$LH" he-ended); ${LL:-?} T2 wchan $(val "$LL" t2-wchan), idle at entry $(val "$LL" t2-idle-early)"
 		# T1's ticket from its acked line, T2's from its idle or timeout line:
-		# one credit after T2 began, T1's, below T2's ticket
+		# the first credit after T2 began is T1's, below T2's ticket; the
+		# pass T2's hint asked for may add its own by this read
 		at1=$(set -- $(val "$LL" tw-acked); echo "${1:-none}")
 		at2=$(set -- $(val "$LL" tw-idle) $(val "$LL" tw-tout); echo "${1:-none}")
-		[ "$(val "$LL" tw-t1-rc)" = 0 ] && [ "$(echo $(val "$LL" tw-credits))" = "$at1" ] && [ "$(num "$at1" 0)" -ge 1 ] && [ "$(num "$at2" 0)" -gt "$(num "$at1" 0)" ] &&
-		    [ "$(num "$(val "$LH" lv-ended)" 0)" -ge 1 ] && [ "$(val "$LH" lv-error)" = 0 ]; check "ackidle: the one credit after T2 began is T1's, whose ticket is below T2's, and T1 returns 0" $? "${LL:-?} T1 rc $(val "$LL" tw-t1-rc) in $(val "$LL" tw-t1-ms) ms, credits since T2 '$(val "$LL" tw-credits)', T1 ticket $at1, T2 ticket $at2; ${LH:-?} hold ended $(val "$LH" lv-ended), level error $(val "$LH" lv-error)"
+		[ "$(val "$LL" tw-t1-rc)" = 0 ] && [ "$(set -- $(val "$LL" tw-credits); echo "${1:-}")" = "$at1" ] && [ "$(num "$at1" 0)" -ge 1 ] && [ "$(num "$at2" 0)" -gt "$(num "$at1" 0)" ] &&
+		    [ "$(num "$(val "$LH" lv-ended)" 0)" -ge 1 ] && [ "$(val "$LH" lv-error)" = 0 ]; check "ackidle: the first credit after T2 began is T1's, whose ticket is below T2's, and T1 returns 0" $? "${LL:-?} T1 rc $(val "$LL" tw-t1-rc) in $(val "$LL" tw-t1-ms) ms, credits since T2 '$(val "$LL" tw-credits)', T1 ticket $at1, T2 ticket $at2; ${LH:-?} hold ended $(val "$LH" lv-ended), level error $(val "$LH" lv-error)"
 		# the subject: T2 answered by the idle compare read again after the
 		# credit, well inside L's 30 s bound, and not by a timeout
 		[ "$(val "$LL" tw-t2-rc)" = 0 ] && [ -n "$(val "$LL" tw-idle)" ] && [ -z "$(val "$LL" tw-tout)" ] && [ "$(num "$(val "$LL" tw-t2-ms)" 99999)" -lt 25000 ]; check "ackidle: T2, an fsync of the unchanged file, returns 0 by the idle compare after T1's credit, not ETIMEDOUT at the bound" $? "${LL:-?} T2 rc $(val "$LL" tw-t2-rc) '$(val "$LL" tw-t2-err)' in $(val "$LL" tw-t2-ms) ms, idle tickets '$(val "$LL" tw-idle)', timed out '$(val "$LL" tw-tout)', bound $(val "$LL" lease-ack-ms) ms, idle compare off $(val "$LL" ai-lease_ack_idle_off)"
