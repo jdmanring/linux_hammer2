@@ -1356,6 +1356,19 @@ carried receive path and its admission unchanged. On the `copy` cell the
 holder's two `fsync`s returned in 137 and 76 ms on the debug build,
 against 1,713 and 4,930 ms with the debug build's `lease_hint_off` set.
 
+A hinted pass takes no idle test (1.0.174). Until then a replica whose
+source root equaled the one it last verified slept on, and a holder
+whose own compare could not answer waited out its bound for a tree the
+replica held, at every call until something was written. Three routes
+lead there: the holder's 30 s sync commits a write no `fsync` asked for,
+and the pass that copies it credits no newer ticket, so the holder keeps
+no root for it; the holder's mount is replaced and has seen no
+`VERIFIED`; and a `VERIFIED` or the commit before it is lost. The hint
+stays with the thread until its `VERIFIED` is answered, and such a pass
+is pruned to nothing. A lost hint therefore costs the poll, and the
+bound where the tree is one the replica calls unchanged; the next call
+sends another. The cell is `cluster-wire.sh H2_LEASE=quiet`.
+
 As built, `syncfs` (1.0.153): `hammer2_sync_fs()` with `wait` set commits
 through `hammer2_fsync_commit()`, as `fsync` does, keeps the ticket that
 commit took and waits on it in `hammer2_lease_ack_wait()` with the same
@@ -3093,7 +3106,7 @@ detection is a safety check there and not only a cleanliness one.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:2333`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2340`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
