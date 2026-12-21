@@ -614,6 +614,8 @@ case $ELCUT in prepare|persist|grant|alone) ;; *) echo "wire: COULD-NOT-RUN: H2_
 # (fail_cache_flush, before the volume header), so L's device is in error
 # and its media never name the directory.  H's own device is read after its
 # next pass, or 120 s without one: it must not name what L's cannot commit.
+# L's term stops at the failure and not at its bound: its next read answers
+# EIO, and H's renewals are refused over a link that is up.
 # L's guest is destroyed and booted again as ackcut's is, elected at term
 # 2, and writes the same names with other bytes; H's pass verifies, and the
 # two images must then hold one CL, entry for entry and block for block.
@@ -3532,7 +3534,7 @@ if [ "$LEASE" != 0 ]; then
 	mediaerr) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh mark me && phase $LL lease.sh param fe fail_cache_flush 1 &&
-		    phase $LL lease.sh bulk ld 100 && phase $LL lease.sh param ff fail_cache_flush 0 &&
+		    phase $LL lease.sh bulk ld 100 && phase $LL lease.sh read er lw && phase $LL lease.sh param ff fail_cache_flush 0 &&
 		    phase $LH lease.sh pass mp "$(num "$(val $LH me-ver0)" 0)" ld && phase $LL lease.sh onmedia mld ld &&
 		    phase $LL lease.sh dbg fa && elcut_cut &&
 		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
@@ -4057,6 +4059,9 @@ if [ "$LEASE" != 0 ]; then
 	mediaerr)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ]; check "mediaerr: L elected at term 1 writes lw and H's pass verifies it onto H's media" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), media lw $(val "$LH" cp-media-lw)"
 		[ "$(val "$LL" fe-fail_cache_flush)" = 1 ] && [ "$(val "$LL" ff-fail_cache_flush)" = 0 ] && [ "$(num "$(val "$LL" ld-files)" 0)" -ge 1 ] && [ "$(val "$LL" ld-rc)" != 0 ] && [ "$(num "$(grep -c 'the cache flush before the volume header failed' "$FIXDIR/wire-run-$stamp-$ecl-precut.klog" 2>/dev/null)" 0)" = 1 ] && [ "$(num "$(val "$LL" mld-media)" 1)" = 0 ]; check "mediaerr: L's syncfs of ld meets the failed flush and answers an error, its device in error and not naming ld" $? "${LL:-?} knob $(val "$LL" fe-fail_cache_flush), $(val "$LL" ld-files) files, rc $(val "$LL" ld-rc) after $(val "$LL" ld-ms) ms, on L's media $(val "$LL" mld-media)"
+		pk=$FIXDIR/wire-run-$stamp-$ecl-precut.klog
+		es=$(grep -c 'lease term 1 stopped: its device is in error' "$pk" 2>/dev/null); el0=$(grep -c 'lease: term 1 lapsed' "$pk" 2>/dev/null)
+		[ "$(val "$LL" er-rc)" != 0 ] && [ "$(val "$LL" er-err)" = "Input/output error" ] && [ "$(num "$es" 0)" = 1 ] && [ "$(num "$el0" 1)" = 0 ] && [ "$(num "$(val "$LH" lease-refused-by)" 0)" -ge 1 ]; check "mediaerr: L's term stops at the failure, its read of lw answering EIO, and H's renewals are refused on the live link" $? "${LL:-?} read rc $(val "$LL" er-rc) '$(val "$LL" er-err)', stopped lines ${es:-none}, lapsed ${el0:-none}; ${LH:-?} refused by $(val "$LH" lease-refused-by)"
 		# the subject: H's device names nothing L's cannot commit
 		[ -n "$(val "$LH" mp-media-ld)" ] && [ "$(num "$(val "$LH" mp-staged-ld)" 1)" = 0 ] && [ "$(num "$(val "$LH" mp-media-ld)" 1)" = 0 ]; check "mediaerr: H's own device does not name ld while L's device is in error" $? "${LH:-?} verified $(val "$LH" mp-verified) in $(val "$LH" mp-wait) s, commits $(val "$LH" mp-commit-ok), ld staged $(val "$LH" mp-staged-ld), after ROOT's sync $(val "$LH" mp-media-ld); refusals $(val "$LH" mp-refused)"
 		ecv=$FIXDIR/wire-run-$stamp-vol-cut.txt
