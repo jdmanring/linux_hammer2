@@ -41,7 +41,9 @@ The gates are `script/test-*.sh`, listed with what each proves in
 VMs. Every write operation, from a byte written to a directory renamed,
 has been read back by DragonFly and the other way round
 (`script/f4-roundtrip.sh`); the cluster's writes have not.
-`doc/history/verification-record.md` holds the readings.
+`doc/history/verification-record.md` holds the readings. Since 1.0.169
+the module builds on Linux 7.4 or newer and every reading is taken on
+7.4 kernels; 1.0.168 is the last version that builds on 7.3.
 
 ## Known limits
 
