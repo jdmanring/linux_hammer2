@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
+# H2_LEASE=ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|relink|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -634,6 +634,19 @@ case $ELCUT in prepare|persist|grant|alone) ;; *) echo "wire: COULD-NOT-RUN: H2_
 # p8-notes/lease29/expected.md.
 CLIENTCUT=${H2_LEASE_CLIENTCUT:-thaw}
 case $CLIENTCUT in thaw|held) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_CLIENTCUT is thaw or held" >&2; exit 2;; esac
+# H2_LEASE=relink, section 13's "transport reconnect during
+# synchronization" and section 14's reconnection: L, elected at term 1
+# with a bound of 30 s (remote_timeout_ms), its first file verified by H's
+# pass, writes lw2 with an fsync that waits; H's pass is held after the
+# round that copied it (sync_round_hold_ms), the relay hangs the pair up
+# in the hold and both ends dial again over TLS.  The held pass must end
+# unverified with its target standing, the next one find that target and
+# verify, and L's fsync return 0 in term 1, its renewals going on over
+# the new link.  H2_LEASE_RELINK=late leaves L's bound at 10 s and dials
+# 15 s after the hang-up: the control, whose term lapses under the fsync.
+# Expected readings in p8-notes/lease30/expected.md.
+RELINK=${H2_LEASE_RELINK:-inside}
+case $RELINK in inside|late) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_RELINK is inside or late" >&2; exit 2;; esac
 # the cells that destroy L's guest and boot it again: its key is kept for
 # elcut_boot(), and it loads the module twice
 LCUT=0; case $LEASE in ackcut|clientcut|mediaerr) LCUT=1;; elcut) [ "$ELCUT" = alone ] || LCUT=1;; esac
@@ -737,7 +750,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is ackcut, ackidle, copy, demote, elcut, elect, down, full, gap, gone, idle, join, joinpre, lapse, mediaerr, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
+case $LEASE in 0) ;; ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|relink|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is ackcut, ackidle, copy, demote, elcut, elect, down, full, gap, gone, idle, join, joinpre, lapse, mediaerr, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1974,6 +1987,30 @@ inflight)
 	echo "$2-own $(hammer2 -v show /dev/vdb 2>/dev/null | grep -c "filename \"lease-$4\"")"
 	dd if=/dev/urandom of=$C/lease-$5 bs=64k count=4 2> /dev/null; echo "$2-wr-rc $?"
 	echo "$2-returned $([ -s /tmp/h2bg-$3 ] && echo 1 || echo 0)"
+	;;
+bgdone)
+	# bgdone <tag> <t1>: bgw's fsync awaited 90 s: its status, time, error
+	n=0; until [ -s /tmp/h2bg-$3 ] || [ $n -ge 180 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "$2-rc $(cut -d' ' -f1 /tmp/h2bg-$3 2>/dev/null || echo none)"
+	echo "$2-ms $(cut -d' ' -f2 /tmp/h2bg-$3 2>/dev/null || echo none)"
+	echo "$2-err $(head -1 /tmp/h2bg-$3.err 2>/dev/null | sed 's/.*: //')"
+	;;
+relinked)
+	# relinked <tag>: in klog order from the round hold on: the hang-up's
+	# detach inside the hold, the held pass's end, then the target the next
+	# pass found and its verified line; and that no pass verified between
+	kl | awk '/hammer2: sync round held/ { a = 1; next }
+	    !a { next }
+	    /remote element CL at clindex 1 detached/ && !e { d++ }
+	    /hammer2: sync round hold ended/ { e = 1 }
+	    /syncsnap: (unverified|detached) clindex/ { x++ }
+	    /syncsnap: verified clindex/ { if (!x) early++; else if (k) v++ }
+	    x && /syncsnap: target CL.h2sync-tgt kept/ { k++ }
+	    x && !k && /syncsnap: target CL.h2sync-tgt taken/ { t++ }
+	    END { print d + 0, x + 0, early + 0, k + 0, t + 0, v + 0 }' > /tmp/h2rl
+	read d x early k t v < /tmp/h2rl; rm -f /tmp/h2rl
+	echo "$2-inhold $d"; echo "$2-ended $x"; echo "$2-early $early"
+	echo "$2-kept $k"; echo "$2-taken $t"; echo "$2-verified $v"
 	;;
 t2)
 	# t2 <tag> <name>: T2, an fsync of that unchanged file in the background,
@@ -3309,11 +3346,10 @@ power_cut() {
 	  echo "H cut-precut-hm2 $(grep -c 'hammer2: HM2 ' "$FIXDIR/wire-run-$stamp-$cl-precut.klog" 2>/dev/null)"
 	  echo "H cut-precut-warnings $(grep -v 'MAX_LOCKDEP_ENTRIES too low' "$FIXDIR/wire-run-$stamp-$cl-precut.klog" 2>/dev/null | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive|enqueued on deprecated workqueue')"; } >> "$W/out"
 }
-# DEFER(a relay cut admitted under TLS): a rebooted guest has
-# lost its keyring, and neither this nor restart.sh provisions its key
-# again or dials with /run/h2tls/args as elcut_boot() does, so such a cut
-# would redial in plaintext; the raw relay refuses every H2_WIRE_CUT
-# today, which leaves the path unreachable.
+# For the plaintext link alone: a rebooted guest has lost its keyring, and
+# neither this nor restart.sh provisions its key again, so the raw relay
+# refuses every H2_WIRE_CUT.  Under TLS the lease cells cut instead, a
+# guest through elcut_boot() and the link by relink's hang-up.
 power_on() {
 	kill "$RELAY_PID" 2>/dev/null; wait "$RELAY_PID" 2>/dev/null; RELAY_PID=
 	relay_start "$FIXDIR/wire-run-$stamp-2.trace"
@@ -3571,6 +3607,18 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh askrec ar && phase $LL lease.sh rw lr && phase $LH lease.sh mark cm &&
 		    { [ "$CLIENTCUT" = held ] || phase $LH lease.sh thrfreeze 0; } &&
 		    phase $LH lease.sh pass cq "$(num "$(val $LH cm-ver0)" 0)" lw2 lu;;
+	relink)	{ [ "$RELINK" = late ] || phase $LL lease.sh param rt remote_timeout_ms 30000; } &&
+		    phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && phase $LL lease.sh ackms 60000 &&
+		    phase $LH lease.sh mark rm && phase $LH lease.sh param rh sync_round_hold_ms 5000 &&
+		    phase $LL lease.sh bgw t1 lw2 && phase $LH lease.sh held rl &&
+		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
+		    { [ "$RELINK" = inside ] || sleep 15; } &&
+		    phase A lease.sh dial da && phase B lease.sh dial db &&
+		    phase $LH lease.sh param rz sync_round_hold_ms 0 &&
+		    phase $LL lease.sh bgdone bd t1 &&
+		    phase $LH lease.sh pass rp "$(num "$(val $LH rm-ver0)" 0)" lw2 && phase $LH lease.sh relinked rk;;
 	mediaerr) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh mark me && phase $LL lease.sh param fe fail_cache_flush 1 &&
@@ -4113,6 +4161,19 @@ if [ "$LEASE" != 0 ]; then
 		fpl=$W/fp.$(printf %s "$LL" | tr AB ab); fph=$W/fp.$(printf %s "$LH" | tr AB ab)
 		nfl=$(grep -c ' FILE$' "$fpl" 2>/dev/null); nfh=$(grep -c ' FILE$' "$fph" 2>/dev/null); ndl=$(grep -c '^data ' "$fpl" 2>/dev/null)
 		[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nfl" 0)" = $((2 + $(num "$(val H cc-lu)" 9))) ] && [ "$(num "$ndl" 0)" -ge 32 ] && cmp -s "$fpl" "$fph"; check "clientcut: both images carry CL as L's cut left it, entry for entry and block for block, and are clean" $? "L $nfl file entries and $ndl data blocks, H $nfh entries; $(diff "$fpl" "$fph" 2>/dev/null | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb";;
+	relink)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ]; check "relink: L elected at term 1 writes lw and H's pass verifies it onto H's media" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), media lw $(val "$LH" cp-media-lw)"
+		[ "$(num "$(val "$LH" rl-held)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rl-acted)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rk-inhold)" 0)" -ge 1 ]; check "relink: the pair is hung up while H's pass is held after a round that acted" $? "${LH:-?} held $(val "$LH" rl-held) after acting on $(val "$LH" rl-acted), detaches $(val "$LH" lease-detached), inside the hold $(val "$LH" rk-inhold)"
+		[ "$(val A da-rc)" = 0 ] && [ "$(val B db-rc)" = 0 ] && [ "$(num "$(val "$LL" tls-refused)" 0)" = 0 ]; check "relink: both ends dial again over TLS" $? "A rc $(val A da-rc), threads left $(val A da-threads); B rc $(val B db-rc), threads left $(val B db-threads)"
+		[ "$(num "$(val "$LH" rk-ended)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rk-early)" 1)" = 0 ] && [ "$(num "$(val "$LH" rk-kept)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rk-taken)" 1)" = 0 ]; check "relink: the held pass ends unverified, and the next one finds its target standing" $? "${LH:-?} ended unverified $(val "$LH" rk-ended), verified before that $(val "$LH" rk-early), target then kept $(val "$LH" rk-kept) taken $(val "$LH" rk-taken)"
+		# the subject: the redial inside the bound keeps the term
+		[ "$(val "$LL" bd-rc)" = 0 ] && [ "$(num "$(val "$LL" lease-lapsed)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-refused-serve)" 1)" = 0 ]; check "relink: L's fsync of lw2 returns 0 in term 1, which never lapses" $? "${LL:-?} rc $(val "$LL" bd-rc) after $(val "$LL" bd-ms) ms '$(val "$LL" bd-err)'; lapsed $(val "$LL" lease-lapsed) at $(val "$LL" lease-lapsed-ms) ms, renewals refused $(val "$LL" lease-refused-serve), oldest renewal aged $(val "$LL" lease-renew-agemax) ms"
+		n=$(lrows "$LH" | grep -c .)
+		[ "$(num "$(val "$LH" rk-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rp-media-lw2)" 0)" -ge 1 ] && rec "$LL" 1 1 1 && [ "$n" -ge 1 ] && [ "$(lrows "$LH" | grep -c ' term 1 data_term 1 held 0 ')" = "$n" ]; check "relink: H's next pass verifies lw2 onto its media, both still at term 1" $? "${LH:-?} verified $(val "$LH" rk-verified), media lw2 $(val "$LH" rp-media-lw2); L $(rr "$LL") H $(rr "$LH")"
+		fingerprint "$FIXDIR/wire-a.img" > "$W/fp.a"; fingerprint "$FIXDIR/wire-b.img" > "$W/fp.b"
+		cp "$W/fp.a" "$FIXDIR/wire-run-$stamp-fp-a.txt"; cp "$W/fp.b" "$FIXDIR/wire-run-$stamp-fp-b.txt"
+		nfl=$(grep -c ' FILE$' "$W/fp.a" 2>/dev/null); nfh=$(grep -c ' FILE$' "$W/fp.b" 2>/dev/null)
+		[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nfl" 0)" = 2 ] && cmp -s "$W/fp.a" "$W/fp.b"; check "relink: the two images hold one CL, entry for entry and block for block, and are clean" $? "A $nfl file entries, B $nfh; $(diff "$W/fp.a" "$W/fp.b" 2>/dev/null | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb";;
 	mediaerr)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ]; check "mediaerr: L elected at term 1 writes lw and H's pass verifies it onto H's media" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), media lw $(val "$LH" cp-media-lw)"
 		[ "$(val "$LL" fe-fail_cache_flush)" = 1 ] && [ "$(val "$LL" ff-fail_cache_flush)" = 0 ] && [ "$(num "$(val "$LL" ld-files)" 0)" -ge 1 ] && [ "$(val "$LL" ld-rc)" != 0 ] && [ "$(num "$(grep -c 'the cache flush before the volume header failed' "$FIXDIR/wire-run-$stamp-$ecl-precut.klog" 2>/dev/null)" 0)" = 1 ] && [ "$(num "$(val "$LL" mld-media)" 1)" = 0 ]; check "mediaerr: L's syncfs of ld meets the failed flush and answers an error, its device in error and not naming ld" $? "${LL:-?} knob $(val "$LL" fe-fail_cache_flush), $(val "$LL" ld-files) files, rc $(val "$LL" ld-rc) after $(val "$LL" ld-ms) ms, on L's media $(val "$LL" mld-media)"
