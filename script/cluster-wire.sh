@@ -294,7 +294,7 @@
 # thread on every counted slot runs two h2nod-CL threads and refuses
 # clindex 1; it is the control, handed in as H2_WIRE_KO_B.
 #
-# H2_LEASE=ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|relink|renew|restart|replica|rodev|syncfs|wait runs an election of section 3 of
+# H2_LEASE=ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|relink|renew|restart|replica|rodev|rootattr|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
 # the lease commands are served only on a link whose key binds the cluster
 # (A1). B's CL is a MASTER of A's cluster id, both are mounted read-only
@@ -647,6 +647,15 @@ case $CLIENTCUT in thaw|held) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_CLIENTCU
 # Expected readings in p8-notes/lease30/expected.md.
 RELINK=${H2_LEASE_RELINK:-inside}
 case $RELINK in inside|late) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_RELINK is inside or late" >&2; exit 2;; esac
+# H2_LEASE=rootattr, section 6's claim for the one inode no parent's
+# blockset names: L, elected at term 1, its first file verified by H's
+# pass, has H's sync threads frozen and changes the mode of CL's own root,
+# nothing below it.  The syncfs after that must wait for H and time out at
+# a 3 s bound, since H's device still names the old mode; with the threads
+# thawed a second change is acknowledged and on H's device at the return.
+# The control is the module whose wait compares the root's blockset alone,
+# whose first syncfs returns 0.  Expected readings in
+# p8-notes/lease31/expected.md.
 # the cells that destroy L's guest and boot it again: its key is kept for
 # elcut_boot(), and it loads the module twice
 LCUT=0; case $LEASE in ackcut|clientcut|mediaerr) LCUT=1;; elcut) [ "$ELCUT" = alone ] || LCUT=1;; esac
@@ -750,7 +759,7 @@ case $SNAPHOLD in 0|redial|unmount|refuse|refusecut) ;; *) echo "wire: COULD-NOT
 SREFUSE=0; case $SNAPHOLD in refuse|refusecut) SREFUSE=1;; esac
 case $FREEHOLD in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_FREEHOLD is 1" >&2; exit 2;; esac
 case $JOIN in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_JOIN is 1" >&2; exit 2;; esac
-case $LEASE in 0) ;; ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|relink|renew|restart|replica|rodev|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is ackcut, ackidle, copy, demote, elcut, elect, down, full, gap, gone, idle, join, joinpre, lapse, mediaerr, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
+case $LEASE in 0) ;; ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|idle|join|joinpre|lapse|mediaerr|mount|nolink|promote|prune|pruneraise|relink|renew|restart|replica|rodev|rootattr|syncfs|wait) [ "$TLS" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE rides H2_WIRE_TLS=1, the link A1 serves the lease commands on" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_LEASE is ackcut, ackidle, copy, demote, elcut, elect, down, full, gap, gone, idle, join, joinpre, lapse, mediaerr, mount, nolink, promote, prune, pruneraise, renew, restart, replica, rodev, syncfs or wait" >&2; exit 2;; esac
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
@@ -1987,6 +1996,21 @@ inflight)
 	echo "$2-own $(hammer2 -v show /dev/vdb 2>/dev/null | grep -c "filename \"lease-$4\"")"
 	dd if=/dev/urandom of=$C/lease-$5 bs=64k count=4 2> /dev/null; echo "$2-wr-rc $?"
 	echo "$2-returned $([ -s /tmp/h2bg-$3 ] && echo 1 || echo 0)"
+	;;
+rattr)
+	# rattr <tag> <mode>: the mode of CL's root changed, nothing below it,
+	# then syncfs(2): its status, time, error, and the waits that called
+	# the tree held already
+	i0=$(klog 'lease: fsync ticket [0-9]* idle')
+	chmod "$3" $C; echo "$2-chmod-rc $?"
+	t0=$(date +%s%N); sync -f $C 2> /tmp/h2ra-err; echo "$2-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	echo "$2-err $(head -1 /tmp/h2ra-err | sed 's/.*: //')"; rm -f /tmp/h2ra-err
+	echo "$2-idle $(( $(klog 'lease: fsync ticket [0-9]* idle') - i0 ))"
+	;;
+rmode)
+	# rmode <tag>: the mode of CL's root as this member's own device has it
+	echo "$2-mode $(hammer2 -v show /dev/vdb 2>/dev/null | awk '/filename "CL"$/ { f = 1 } f && $1 == "mode" { print $2; exit }')"
 	;;
 bgdone)
 	# bgdone <tag> <t1>: bgw's fsync awaited 90 s: its status, time, error
@@ -3619,6 +3643,12 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh param rz sync_round_hold_ms 0 &&
 		    phase $LL lease.sh bgdone bd t1 &&
 		    phase $LH lease.sh pass rp "$(num "$(val $LH rm-ver0)" 0)" lw2 && phase $LH lease.sh relinked rk;;
+	rootattr) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && phase $LH lease.sh rmode r0 &&
+		    phase $LL lease.sh ackms 3000 && phase $LH lease.sh thrfreeze 1 &&
+		    phase $LL lease.sh rattr ra 711 && phase $LL lease.sh rmode la && phase $LH lease.sh rmode ha &&
+		    phase $LH lease.sh thrfreeze 0 && phase $LL lease.sh ackms 10000 rb &&
+		    phase $LL lease.sh rattr rb 750 && phase $LH lease.sh rmode hb;;
 	mediaerr) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh mark me && phase $LL lease.sh param fe fail_cache_flush 1 &&
@@ -4174,6 +4204,12 @@ if [ "$LEASE" != 0 ]; then
 		cp "$W/fp.a" "$FIXDIR/wire-run-$stamp-fp-a.txt"; cp "$W/fp.b" "$FIXDIR/wire-run-$stamp-fp-b.txt"
 		nfl=$(grep -c ' FILE$' "$W/fp.a" 2>/dev/null); nfh=$(grep -c ' FILE$' "$W/fp.b" 2>/dev/null)
 		[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nfl" 0)" = 2 ] && cmp -s "$W/fp.a" "$W/fp.b"; check "relink: the two images hold one CL, entry for entry and block for block, and are clean" $? "A $nfl file entries, B $nfh; $(diff "$W/fp.a" "$W/fp.b" 2>/dev/null | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb";;
+	rootattr)
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ -n "$(val "$LH" r0-mode)" ] && [ "$(val "$LH" r0-mode)" != 711 ]; check "rootattr: L elected at term 1 writes lw, H's pass verifies it, and H's device names CL's first mode" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), mode $(val "$LH" r0-mode)"
+		[ "$(num "$(val "$LH" thr-freeze)" 0)" -ge 1 ] && [ "$(val "$LL" ra-chmod-rc)" = 0 ] && [ "$(val "$LL" la-mode)" = 711 ] && [ "$(val "$LH" ha-mode)" = "$(val "$LH" r0-mode)" ]; check "rootattr: with H's threads frozen L's device takes the root's new mode and H's keeps the old" $? "${LH:-?} threads frozen $(val "$LH" thr-freeze); chmod rc $(val "$LL" ra-chmod-rc), L's mode $(val "$LL" la-mode), H's $(val "$LH" ha-mode)"
+		# the subject: 0 only for what the replica holds
+		[ "$(num "$(val "$LL" ra-rc)" 0)" != 0 ] && [ "$(val "$LL" ra-err)" = "Connection timed out" ] && [ "$(val "$LL" ra-idle)" = 0 ]; check "rootattr: L's syncfs of a root mode H does not hold is not answered 0" $? "${LL:-?} rc $(val "$LL" ra-rc) after $(val "$LL" ra-ms) ms '$(val "$LL" ra-err)', called idle $(val "$LL" ra-idle)"
+		[ "$(val "$LL" rb-rc)" = 0 ] && [ "$(val "$LH" hb-mode)" = 750 ]; check "rootattr: with the threads thawed the next change is acknowledged, and is on H's device at the return" $? "${LL:-?} rc $(val "$LL" rb-rc) after $(val "$LL" rb-ms) ms '$(val "$LL" rb-err)'; H's mode $(val "$LH" hb-mode)";;
 	mediaerr)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ]; check "mediaerr: L elected at term 1 writes lw and H's pass verifies it onto H's media" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), media lw $(val "$LH" cp-media-lw)"
 		[ "$(val "$LL" fe-fail_cache_flush)" = 1 ] && [ "$(val "$LL" ff-fail_cache_flush)" = 0 ] && [ "$(num "$(val "$LL" ld-files)" 0)" -ge 1 ] && [ "$(val "$LL" ld-rc)" != 0 ] && [ "$(num "$(grep -c 'the cache flush before the volume header failed' "$FIXDIR/wire-run-$stamp-$ecl-precut.klog" 2>/dev/null)" 0)" = 1 ] && [ "$(num "$(val "$LL" mld-media)" 1)" = 0 ]; check "mediaerr: L's syncfs of ld meets the failed flush and answers an error, its device in error and not naming ld" $? "${LL:-?} knob $(val "$LL" fe-fail_cache_flush), $(val "$LL" ld-files) files, rc $(val "$LL" ld-rc) after $(val "$LL" ld-ms) ms, on L's media $(val "$LL" mld-media)"
