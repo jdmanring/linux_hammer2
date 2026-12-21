@@ -54,7 +54,7 @@ braced one when the refusal gained its count, and checkpatch counts the
 same statement differently there. None is convertible on its own.
 
 
-Counts below are what `checkpatch.pl` from linux **v7.3** reports, which is
+Counts below are what `checkpatch.pl` from linux **v7.4** reports, which is
 the version `doc/checkpatch-baseline.txt` names in its first line and the
 version CI fetches. Its second line records that checker's `sha256`, which
 is the identity the file answers for itself: a version read off the tree a
@@ -883,6 +883,12 @@ from v7.3-rc4 to v7.3-rc5 on 2026-09-29 was the same kind again: those two
 tags carry the same checker as each other, so once more only the baseline's
 name line changed and the count stayed at 1145, where the milestones below
 had left it.
+
+The move from v7.3 to v7.4 with the kernel of record on 2026-12-21 changed
+the checker, a different file with its own `sha256`, and not what it reads
+in this tree: run over the same tree, the v7.3 and v7.4 checkers report the
+same 63 rows and 1,957 hits, so the baseline's two header lines changed and
+nothing under them.
 
 1118 to 1120 when the debug build gained its list of every chain and
 the print of what is left at the unload: one BSD continuation indent on

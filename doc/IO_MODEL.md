@@ -6,7 +6,7 @@ Nothing here is designed: it is a
 reading of the current tree and of the kernel headers the gate compiles
 against, with the version of record stated so it can be re-measured.
 
-Kernel of record: 7.3, pinned as `KERNEL_REF` in `script/test-syntax.sh`,
+Kernel of record: 7.4, pinned as `KERNEL_REF` in `script/test-syntax.sh`,
 which refuses any other tree rather than reporting a pass against it. The
 kernel expressions quoted below were read at 7.1.9 on 2026-08-26 and are
 cited by expression rather than by line for that reason: the expressions do
@@ -249,7 +249,7 @@ strategy would meet the same format.
 | `hammer2_io.c:82` | the `BLK_MAX_BLOCK_SIZE` static assert |
 | `hammer2_io.c:96-105` | `hammer2_io_index()` assuming the mapping's minimum folio order |
 | `hammer2_io.c:148` | `hammer2_io_folio_check()`, which fails the I/O when a folio is shorter than the physical buffer |
-| `hammer2_os.h:71-83` | the version floor, 7.3, the kernel of record |
+| `hammer2_os.h:71-83` | the version floor, 7.4, the kernel of record |
 | `test/contract/ctl-shrink-ceiling.h` | the control that shrinks the ceiling |
 
 `HAMMER2_LIMIT_DIRTY_INODES` in `hammer2.h` is 65536 and is neither: it
@@ -267,7 +267,8 @@ in one is precision no instrument backs, and a sibling repository's
 `blkdev.h` citation carried a line matching neither the tag it named nor the
 one before it. Read against the 7.1.9 headers on 2026-08-26, every kernel
 expression named here resolves. At 7.3 the lines differ and the
-expressions do not.
+expressions do not. At 7.4 every kernel name quoted here is still
+defined; the expressions around them were not read again.
 
 ## Why the bootstrap choice needs THP
 

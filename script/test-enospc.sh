@@ -584,7 +584,7 @@ fi
 ssh "$GUEST_SSH" 'test -e /proc/lockdep_stats' 2>/dev/null; s=$?
 if [ "$s" != 0 ]; then
 	if [ "$s" = 1 ]; then
-		echo "enospc: COULD-NOT-RUN: $guest_rel has no lockdep; boot h2debug-7.3" >&2
+		echo "enospc: COULD-NOT-RUN: $guest_rel has no lockdep; boot h2debug-7.4" >&2
 	else
 		echo "enospc: COULD-NOT-RUN: could not ask $GUEST for lockdep, ssh status $s" >&2
 	fi

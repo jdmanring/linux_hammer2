@@ -54,7 +54,7 @@
 # inodes: a slot a root fsync left behind would fail it.
 #
 # H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's
-# kernel, and H2_BOOT (h2debug-7.3tls, h2kasan-7.3tls), when set, the
+# kernel, and H2_BOOT (h2debug-7.4tls, h2kasan-7.4tls), when set, the
 # kernel the guest must have booted. Needs the fleet; exits 2 without it,
 # 1 on a failed check.
 set -u

@@ -1963,7 +1963,7 @@ again:
  * attributed; cluster-quorum.sh holds the writer to three times the
  * seek's rule, a check of its own.  The split's reading is taken on the HAMMER2_LOCKDEBUG
  * module H2_QUORUM_SPLIT needs.
- * DEFER(H2_WIRE_SEEKTIME's 1 GiB SEEK_HOLE above 2.5 s on h2debug-7.3tls, a PFS with a remote element mounted read-write, cluster-quorum.sh's two-master 16 GiB SEEK_HOLE above 50 ms on h2release-7.3tls with or without H2_QUORUM_SPLIT, or a third MASTER in cluster-quorum.sh):
+ * DEFER(H2_WIRE_SEEKTIME's 1 GiB SEEK_HOLE above 2.5 s on h2debug-7.4tls, a PFS with a remote element mounted read-write, cluster-quorum.sh's two-master 16 GiB SEEK_HOLE above 50 ms on h2release-7.4tls with or without H2_QUORUM_SPLIT, or a third MASTER in cluster-quorum.sh):
  * a seek request the cluster transport carries would let a remote element
  * walk, and a quorum over the elements' blockref lists would let masters
  * that disagree walk rather than scan.

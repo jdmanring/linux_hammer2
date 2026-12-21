@@ -2677,7 +2677,7 @@ each guest's captured log. The fault placement column names the knob.
 | client reconnects after MESI expiration | none in P8 | | | | | the deferral row under decision D with its trigger | 7 (row) |
 | transport reconnect during synchronization | a redial during a pass (`H2_WIRE_CUT=disconnect`) | unchanged; the pass resumes or reruns | unchanged | the pass's target kept until a verified pass | none inside the bound | the redial renews; the pass reruns | 3.2 |
 
-Each cell also runs on `h2kasan-7.3tls`, with a control placed at its
+Each cell also runs on `h2kasan-7.4tls`, with a control placed at its
 mechanism (section 15).
 
 ### The lease messages under the network faults

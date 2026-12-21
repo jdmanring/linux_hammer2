@@ -21,7 +21,8 @@ and unsafe, possible but not acceptable for transactional use.
 Measured on `artix-s6-kde` at 7.3.0-rc1 against the build the
 0.9.0 row of `CHANGELOG.md` pins, unless a row says otherwise. The
 kernel of record moved to 7.3.0-rc4 on 2026-09-26, to 7.3.0-rc5 on
-2026-09-29 and to the 7.3 release on 2026-10-19; the rows below still
+2026-09-29, to the 7.3 release on 2026-10-19 and to 7.4 on 2026-12-21;
+the rows below still
 name rc1 where that is where the measurement was taken, since a reading
 records the build it ran on, and a row moves only when a reading moves
 it. The writing ioctls were a hand run on 2026-09-05 for these rows and

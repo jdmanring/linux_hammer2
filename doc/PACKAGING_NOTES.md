@@ -6,7 +6,7 @@ by this repository; `make install` and `make uninstall` (README.md,
 
 ## Kernel
 
-The module builds against the kernel of record, 7.3, and refuses an
+The module builds against the kernel of record, 7.4, and refuses an
 older one at compile time (`hammer2_os.h`). It imports `crc32c`, `xxh64`,
 SHA-256, LZ4 and zlib from the kernel's libraries (`nm -u hammer2.ko`),
 so the kernel needs `CONFIG_CRC32`, `CONFIG_XXHASH`,
@@ -22,7 +22,7 @@ one, and none has been built. The kernels this port is tested on are
 `modprobe hammer2` loads them first, and `insmod` does not.
 
 The link's TLS options need more. `CONFIG_NET_HANDSHAKE` has no prompt
-of its own in 7.3: the kernel turns it on only with `SUNRPC`, `NVME_TCP`
+of its own in 7.4, as in 7.3: the kernel turns it on only with `SUNRPC`, `NVME_TCP`
 or `NVME_TARGET_TCP`, and without it the module builds, loads and
 refuses `cluster_tls=psk` with `EOPNOTSUPP` (`hammer2_iocom.c`). The
 kernels the TLS link is tested on also carry `CONFIG_TLS` and the AEADs

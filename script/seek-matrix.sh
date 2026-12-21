@@ -87,7 +87,7 @@
 #                   many microseconds. Both rules are opt-in: the debug
 #                   kernel reads about 90 ms and 81 us at 16 GiB, so no
 #                   default bound holds on every build. A rate, so run it
-#                   on h2release-7.3tls.
+#                   on h2release-7.4tls.
 #   H2_SEEK_COLD=1  a SEEK_HOLE at 0 across a dense file of
 #                   H2_SEEK_DENSE_MB (64 by default) with nothing in
 #                   memory, H2_REPEAT times (5 by default): before each,
@@ -106,7 +106,7 @@
 #                   timed alone and beside a SEEK_HOLE loop, H2_REPEAT
 #                   times (3 by default); median and worst of each, and a
 #                   run whose seek loop began after the first write fails. A
-#                   rate, so h2release-7.3tls too. H2_SEEK_CONTEND=gap
+#                   rate, so h2release-7.4tls too. H2_SEEK_CONTEND=gap
 #                   puts a hole of the same size before the data and loops
 #                   SEEK_DATA at 0 instead, so each seek crosses the hole
 #                   into the data while the writes wait.

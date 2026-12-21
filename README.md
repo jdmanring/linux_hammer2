@@ -4,7 +4,7 @@ Linux [HAMMER2](https://gitweb.dragonflybsd.org/dragonfly.git/blob/HEAD:/sys/vfs
 [![CI](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](COPYRIGHT)
 [![Status](https://img.shields.io/badge/status-1.0.168-blue.svg)](doc/README.status.md)
-[![Kernel](https://img.shields.io/badge/linux-7.3%2B-informational.svg)](doc/README.status.md)
+[![Kernel](https://img.shields.io/badge/linux-7.4%2B-informational.svg)](doc/README.status.md)
 
 A port of DragonFly BSD's HAMMER2 file system to the Linux kernel.
 
@@ -31,7 +31,7 @@ checksums do not match. Files on it can be mapped and executed, so a
 volume can be a root filesystem, and one has booted as one: a static
 init on an otherwise empty volume, once, on a guest.
 
-At a glance, on a kernel of 7.3 or newer:
+At a glance, on a kernel of 7.4 or newer:
 
 + works: mount read-write by PFS label, read, write, mmap and exec,
   snapshots and writes into them, a filesystem across two volumes,
@@ -191,22 +191,21 @@ than about a shared bug.
 
 ## Requirements
 
-+ Linux 7.3 or newer, enforced by an `#error`. The floor is the 7.3
-  line by decision, not by accident: 7.2 is an ordinary stable series,
-  and 7.3, which shipped on 2026-10-18, is expected to be the next
-  longterm, so a floor at 7.2 would buy one cycle and charge for the
-  migration twice. The kernel of record is one
-  tree, the version `script/test-syntax.sh` pins as `KERNEL_REF` and
-  refuses to report a pass against anything else; the pin moved
-  through 7.3's release candidates to the release, because running on
-  the line and pinning the floor to it are the same decision here. There is
-  no conditional compilation on the kernel version in the tree. Two
-  things put it at 7.3, both from that release's VFS changes: the
-  shared block device open that lets several PFSes on one device be
-  mounted, and the `create` operation's signature. A build against 7.2
-  failed on exactly those on 2026-09-05, recorded in
-  `doc/history/verification-record.md`; no later 7.2 build is
-  recorded. Older
++ Linux 7.4 or newer, enforced by an `#error`. The floor is the kernel
+  of record: one tree, the version `script/test-syntax.sh` pins as
+  `KERNEL_REF` and refuses to report a pass against anything else, and
+  the two move together when a release ships. There is no conditional
+  compilation on the kernel version in the tree. 7.4 shipped on
+  2026-12-20 and the pin followed it the next day; 7.3 had been chosen
+  on the expectation that it would be the next longterm series, and
+  kernel.org's table lists it as an ordinary stable one, so the move
+  strands no supported kernel. What 7.4 changed for the port is one
+  signature, the `const struct mnt_idmap *` its inode operations take;
+  `doc/history/verification-record.md` has the reading of the 7.3 to
+  7.4 changes against the paths the port calls. Two older VFS changes
+  sit below the floor and keep it above 7.2: the shared block device
+  open that lets several PFSes on one device be mounted, and the
+  `create` operation's signature, both from 7.3. Older
   kernels are not blocked by anything deeper: measured from below, 6.18
   needed two compatibility conditionals in September and seven in
   October, as the port took up what 6.19 to 7.3 added, and 6.15 is where
@@ -241,7 +240,7 @@ than about a shared bug.
 different tree when the running kernel is not the one you mean to build
 for, which is the usual case on a development machine:
 
-        $ make KDIR=/path/to/linux-7.3/build
+        $ make KDIR=/path/to/linux-7.4/build
 
 Three build knobs, the same three the FreeBSD and NetBSD ports carry:
 `HAMMER2_INVARIANTS` turns on `KKASSERT` and `KASSERTMSG`,
@@ -363,7 +362,7 @@ including what each gate cannot catch.
 [CONTRIBUTING.md](CONTRIBUTING.md). Questions, corrections and review of
 the port decisions are as welcome as patches, and more useful at this
 stage. The most useful test right now is the one above on a
-distribution kernel at 7.3 or newer, with the kernel log from the
+distribution kernel at 7.4 or newer, with the kernel log from the
 mount and from any refusal, since every run so far has been on one
 maintainer's guests.
 

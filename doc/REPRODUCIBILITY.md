@@ -6,7 +6,7 @@ script, what each proves, and the guest kernels' configuration.
 
 ## 1. The host
 
-- A kernel build tree of the kernel of record, 7.3, the version
+- A kernel build tree of the kernel of record, 7.4, the version
   `script/test-syntax.sh` pins as `KERNEL_REF`, configured with the
   options `doc/PACKAGING_NOTES.md` lists.
 - `make`, `gcc`, `clang`, `git`, `bash`, `dash`, `busybox`, `vale`,
@@ -21,14 +21,14 @@ script, what each proves, and the guest kernels' configuration.
 ```sh
 git clone https://github.com/jdmanring/linux_hammer2.git
 cd linux_hammer2
-make KDIR=/path/to/linux-7.3
+make KDIR=/path/to/linux-7.4
 ```
 
 ## 2. The gates
 
 One script per gate, each run on its own; there is no aggregate
 runner. Most need only this machine and the prerequisites above:
-`test-syntax.sh` needs the 7.3 tree and both compilers,
+`test-syntax.sh` needs the 7.4 tree and both compilers,
 `test-checkpatch.sh` the checker its baseline names, and each reports
 COULD-NOT-RUN (exit 2) without them. Two need a guest:
 
@@ -70,7 +70,7 @@ document lists) drive libvirt guests over ssh as root:
   `dfly-enospc.sh` runs on the DragonFly guest alone.
 - The maintainer's Linux guests are Artix Linux with 4 GiB and 12 vCPUs
   each, booting debug (lockdep, kmemleak), KASAN and release builds of
-  7.3, each also built with kernel TLS; `doc/README.testing.md` records
+  7.4, each also built with kernel TLS; `doc/README.testing.md` records
   each build's configuration.
 - Several fleet scripts also drive a DragonFly 6.4.2 guest, named by
   `H2_DFLY_GUEST` and `H2_DFLY_SSH` (`f4-roundtrip.sh`, `pfs-domains.sh`,
@@ -93,8 +93,8 @@ grep -o 'H2_[A-Z0-9_]*:-[^}]*' script/latency.sh | sort -u
 The two fleet gates, each starting its guest if it is off:
 
 ```sh
-H2_FIXTURE_START=1 KDIR=/path/to/linux-7.3 bash script/test-fixtures.sh
-H2_FIXTURE_START=1 KDIR=/path/to/linux-7.3 bash script/test-enospc.sh
+H2_FIXTURE_START=1 KDIR=/path/to/linux-7.4 bash script/test-fixtures.sh
+H2_FIXTURE_START=1 KDIR=/path/to/linux-7.4 bash script/test-enospc.sh
 ```
 
 A green run reads its own report, kept under `H2_FIXTURE_DIR`, since a

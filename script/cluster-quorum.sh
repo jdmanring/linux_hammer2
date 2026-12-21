@@ -42,7 +42,7 @@ FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/ha
 IDLE=${H2_QUORUM_IDLE:-0}
 case $IDLE in ''|*[!0-9]*|0?*) echo "quorum: COULD-NOT-RUN: H2_QUORUM_IDLE is not a number of seconds without a leading zero" >&2; exit 2 ;; esac
 # H2_QUORUM_CONTEND=n prints a writer's wait beside a SEEK_HOLE loop through
-# the quorum on a dense file of n MiB, a rate, so read on h2release-7.3tls.
+# the quorum on a dense file of n MiB, a rate, so read on h2release-7.4tls.
 QCONTEND=${H2_QUORUM_CONTEND:-0}
 # H2_QUORUM_SEEKVOTE=1 builds the module with HAMMER2_LOCKDEBUG and checks
 # the seek walk on both masters against the forced scan, with the masters
@@ -1130,7 +1130,7 @@ grep -q 'ring whole' "$W/out" && ! grep -q 'ring COULD-NOT-READ' "$W/out" || rin
 # reboot, so a refusal fails here rather than reading as a clean scan. A
 # kernel built without kmemleak has no file to write either, and fails
 # the same way unless KDIR's own .config configures no kmemleak, which is
-# h2release-7.3tls under H2_QUORUM_CONTEND: there the reading is noted as
+# h2release-7.4tls under H2_QUORUM_CONTEND: there the reading is noted as
 # not taken. No value at all means the guest stopped before this point.
 kml=$(sed -n 's/^CONFIG_DEBUG_KMEMLEAK=//p' "$KDIR/.config")
 c=$(grep -o kmemleak-cleared "$W/out" | wc -l); l=$(val kmemleak); m=$(nval kmemleak); u=$(val kmemleak-unloaded); n=$(nval kmemleak-unloaded); r=$(nval kmemleak-unloaded-range)	# counted by occurrence, so a second marker glued to a line or beside the first on one line is a second clear

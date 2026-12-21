@@ -316,8 +316,8 @@ question: it reads a config symbol where the kernel offers a capability.
 a build-time assert. The block layer's own direction is to derive the
 ceiling from the maximum supported folio size rather than from a THP test,
 so "THP required" is a fact about a range of releases and not an
-architecture. The range is 6.16 through 7.3-rc1, measured by reading
-`include/linux/blkdev.h` at each tag: v6.15 defines `BLK_MAX_BLOCK_SIZE`
+architecture. The range is 6.16 through 7.4, measured by reading
+`include/linux/blkdev.h` at each tag to 7.3-rc1 and again at 7.4: v6.15 defines `BLK_MAX_BLOCK_SIZE`
 as `SZ_64K` unconditionally, and v6.16 is the first to put it behind
 `#ifdef CONFIG_TRANSPARENT_HUGEPAGE` with `PAGE_SIZE` on the other side.
 Every release the floor admits needs the option. What must never happen is silently splitting one HAMMER2
@@ -1706,7 +1706,7 @@ verification record.
 
 ## The kernel floor is the kernel of record
 
-The floor is 7.3, the same kernel `KERNEL_REF` in `script/test-syntax.sh`
+The floor is 7.4, the same kernel `KERNEL_REF` in `script/test-syntax.sh`
 pins as the kernel of record, and the two move together when a release
 ships. There is no conditional compilation on the kernel version in the
 tree: the `#error` in `hammer2_os.h` is the whole of it.
@@ -1734,8 +1734,23 @@ uses is not worth a second tree, so raise it when a newer facility is
 needed and stop carrying the range. 7.3 was at rc1 when this was written
 and at rc4 on 2026-09-26 and rc5 on 2026-09-29, the pin following each
 candidate; 7.3 shipped on 2026-10-18 and the pin followed it on
-2026-10-19. It is expected to be longterm; if kernel.org's release table
-says otherwise, that changes which release the pin names, not the rule.
+2026-10-19. It was expected to be longterm; if kernel.org's release table
+said otherwise, that would change which release the pin names, not the
+rule.
+
+It did. 7.4 shipped on 2026-12-20, and kernel.org's table the next day
+listed 7.3 as an ordinary stable series with 6.18 the newest longterm,
+so the pin moved to 7.4 on 2026-12-21 and a floor at 7.4 strands no
+kernel that a longterm series would have kept supported. The move needed
+one change in the source: 7.4's VFS takes the idmap as a
+`const struct mnt_idmap *` in every inode operation, and the twelve
+declarations the port's operation tables and its create path carry took
+the qualifier. The `#error` now names 7.4, and a build against the 7.3
+tree stops there. `hammer2_sync_filesystem()`, the copy above that
+must follow `sync_filesystem()`, needed nothing: `fs/sync.c` is the same
+in 7.4 as in the 7.3 tree the port last built against. What else 7.4
+changed under the paths the port calls is read in the verification
+record's entry for the move.
 
 What the move deleted: the second CI job that fetched, configured and
 built a 6.15 tree on every cache miss, `script/floor-symbols.py`, which
@@ -2006,11 +2021,11 @@ its focus's address the same way, and the quorum harness cannot see the
 question, since two volumes written in lockstep hold the same offsets.
 
 A remote element has no blockref array on this host, so a PFS with one
-takes the scan, under a `DEFER` with three triggers: the remote 1 GiB
+takes the scan, under a `DEFER` with two triggers for it: the remote 1 GiB
 SEEK_HOLE of `cluster-wire.sh` under `H2_WIRE_SEEKTIME=1` above 2.5 s on
-`h2debug-7.3tls`, a PFS with a remote element mounted read-write, or
-`seek_fellback` above zero in `cluster-quorum.sh`'s agreeing two-master
-run, which would mean the comparison fails on healthy media. A PFS with a
+`h2debug-7.4tls`, or a PFS with a remote element mounted read-write. The
+marker's other two clauses watch the two-master walk, and
+`doc/README.status.md`'s ledger quotes it whole. A PFS with a
 remote element is read-only today, so no writer waits behind its scan.
 
 Both hold `i_rwsem` shared for the whole call, as
