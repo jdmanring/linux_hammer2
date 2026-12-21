@@ -130,7 +130,9 @@ acknowledged. The other master renews the holder's term every quarter of
 `remote_timeout_ms`, the other master down or the link cut, the term is
 lost: a waiting `fsync` wakes to `EIO`, and since 1.0.164 every read
 and write of the PFS answers `EIO` until it is unmounted, `stat` still
-answering.
+answering. A write the holder's own device fails ends the term the same
+way and at once (1.0.171); the other master keeps the last state the
+holder committed, and takes no term until the holder is mounted again.
 
 The roles change by mounting. A replica remounted read-write asks for
 the next term and, elected with a pass unfinished on its device, first

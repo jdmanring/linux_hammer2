@@ -1734,8 +1734,9 @@ the clock's lock and latches `pmp->lease_down` once, recording `EIO`
 in the PFS's `fsync_err` and printing one line; the unmount clears
 it. A renewal refused by a majority and a `VERIFIED` naming a later
 term set it once a third member can win a term without this one
-(`DEFER(stage 4's third member)`), and a device in error sets it only
-at the bound (`DEFER(section 14's local media failure cell)`). The
+(`DEFER(stage 4's third member)`), and a device in error sets it where
+the failure is read (section 14, "The holder's media failure, as
+built"). The
 modifying entries refuse through `hammer2_pfs_refuses()`, the device
 mark or the state, and `open`, `mmap`, the two reads, `readdir`,
 `llseek`, `fiemap` and `readlink` refuse whatever the mode, as XFS refuses `open`
@@ -2794,6 +2795,40 @@ cell map as section 13 confirms or corrects it.
 | reconnection | a redial inside the lease's bound keeps the term (the renewal resumes on the new connection); one after it finds the holder in the shutdown state | "transport reconnect during synchronization", re-read with the write-capable replica pass; 3.2 |
 | reintegration | a stale master rejoins as a replica of the current holder and becomes level by the pass, which is the lease's form of Dillon's "a final synchronization pass ... with quorum operations blocked" (`DILLON_HAMMER2_DESIGN_2015.md:628-681`); concurrent masters reintegrating each other is P9's | `stale_rejoin`; 3.2 and 4 |
 
+### The holder's media failure, as built
+
+Two halves, since the failure reaches the replica by two routes.
+
+The term stops where the device is marked in error, by the sync that read
+the failed write or cache flush: `hammer2_lease_dev_error()` finds the
+clock of a term held on that device, ends its bound at that moment, and
+the lapse work sets the shutdown state. The next renewal is answered
+refusing over a link that is still up, which tells this row from a node
+failure. `hpanic()` marks every device from any context, so the serve
+reads that mark itself.
+
+A source's snapshot is served only of a state its device committed. The
+snapshot runs the PFS's sync before its cut, and `hammer2_vfs_sync_dev()`
+now says whether that sync reached the volume header; when it did not the
+snapshot is refused `EIO` and the pass has no source. Before 1.0.171 the
+result was dropped. The snapshot copies the root as last flushed in
+memory, so a holder whose header could not be written handed its replica a
+tree its own media never named, and the replica committed it. The holder,
+booted again at its last header, takes its transaction ids from there, so
+it issues ones the replica already holds. In the runs on record a pass
+between the holder's return and its first write removed what the holder
+had lost, and the media ended equal; nothing made that pass come first
+but the wait an election takes for a promise. The refusal covers a
+flush that failed without marking the device too, and a pass over a local
+or a non-lease master alike; the pass's own target snapshot is not
+refused.
+
+`cluster-wire.sh H2_LEASE=mediaerr` reads both, by a failed cache flush
+(`fail_cache_flush`) under the holder's `syncfs` of 100 files: the
+replica's device must not name them, the holder's reads answer `EIO`, and
+after the holder's guest is destroyed, booted, elected at term 2 and has
+written the same names with other bytes, the two images hold one tree.
+
 ### Still to read
 
 - The SLAVE row is the one place the lease touches stage 2's own shape;
@@ -2865,7 +2900,7 @@ something else and is redone.
 | 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place. Built: the shutdown state at the bound (1.0.164); P3 and rule 1's raise in the promotion path (1.0.165); rule 2 and the retry (1.0.166) | 7, 10, 11 |
 | 8c | none | new: the lease's time. The ping and its reply carry the term and the record, anchors on both sides, the replica's wait `W`, the holder's bound into the shutdown state. Loopback arm first, as 4b. Built: the renewal (1.0.155), the holder's bound (1.0.156), the voter's wait (1.0.157) | 8 |
 | 9 | `fail_lease_at` and the harness | stands, one phase name per section 13 placement; the harness is `cluster-wire.sh H2_LEASE=<cell>`; `fail_lease_at` and the elcut cell at the election (1.0.167) | 13 |
-| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170) | 13, 14 |
+| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171) | 13, 14 |
 | 11 | record, rows, matrix rows | stands | |
 
 Order: 1, 2, 3, 4, 4b, 5, 6, 7, 8c, 7b, 8, 9, 10, 11. 8c moves ahead of
@@ -3031,7 +3066,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3108`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3087`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its

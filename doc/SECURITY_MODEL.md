@@ -54,7 +54,9 @@ volume header. A write or an `fsync` on any PFS of that volume answers
 `EIO` from then on, a `syncfs` reports the failure once to each open
 descriptor, and the mount is read-only. The media stays at the last
 commit before the failure, and after an unmount the volume mounts from
-it and takes writes again. Before 1.0.116 the sync after a failed
+it and takes writes again. A lease holder's term ends with its device
+since 1.0.171, so its reads answer `EIO` too, and no volume in error is
+copied by a synchronization pass. Before 1.0.116 the sync after a failed
 writeback wrote a volume header naming the blocks that were lost, and
 the volume did not mount again. A failure that belongs to one file, a
 data block the allocator could not place, is reported on that file's

@@ -116,6 +116,9 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   recover a volume an older module left that way. A failed cache flush
   puts the device in error the same way since 1.0.137, and one ahead of
   the volume header holds the header back, where upstream writes it.
+  Since 1.0.171 a synchronization pass refuses a source whose device did
+  not commit, and a lease holder's term ends with its device; before it a
+  replica could copy and commit what its holder's media never held.
 - **Writes through a cluster with a remote master**: refused; such a
   PFS mounts read-only. A member of P8's lease mounted read-write runs
   the election since 1.0.141 and, elected, detaches every remote
