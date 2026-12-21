@@ -6,7 +6,7 @@
 # lines, so a report is a candidate list to triage against the origin tree
 # in doc/history/verification-record.md.
 #
-#   KDIR=~/kernels/linux-7.3 bash script/cocci.sh
+#   KDIR=~/kernels/linux-7.4 bash script/cocci.sh
 #
 # 73 of the kernel's 76 patches report through python rules, which import
 # coccilib, and the coccinelle-bin package does not install it: point
@@ -21,8 +21,10 @@ cd "$ROOT" || exit 2
 K=${KDIR:-/lib/modules/$(uname -r)/build}
 M=$ROOT/src/sys/fs/hammer2
 [ -d "$K/scripts/coccinelle" ] || { echo "cocci: COULD-NOT-RUN: KDIR=$K has no scripts/coccinelle" >&2; exit 2; }
-grep -q '^PATCHLEVEL = 3' "$K/Makefile" && grep -q '^VERSION = 7' "$K/Makefile" ||
-	{ echo "cocci: COULD-NOT-RUN: KDIR is not 7.3, the kernel of record" >&2; exit 2; }
+# The version pinned as KERNEL_REF, the one place it is written.
+ref=$(sed -n 's/^KERNEL_REF=//p' "$ROOT/script/test-syntax.sh")
+[ "$(sed -n 's/^VERSION = //p' "$K/Makefile").$(sed -n 's/^PATCHLEVEL = //p' "$K/Makefile")" = "$ref" ] ||
+	{ echo "cocci: COULD-NOT-RUN: KDIR is not $ref, the kernel of record" >&2; exit 2; }
 command -v spatch >/dev/null || { echo "cocci: COULD-NOT-RUN: no spatch" >&2; exit 2; }
 T=$(mktemp -d) || exit 2
 trap 'rm -rf "$T"' EXIT

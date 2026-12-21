@@ -134,25 +134,26 @@ fi
 # first in the list, and a guest on the release build met the same
 # fallthrough. A guest that does not answer in three seconds
 # leaves the list to decide, as before.
+# The trees are named by KERNEL_REF, read where it is pinned.
+ref=$(sed -n 's/^KERNEL_REF=//p' script/test-syntax.sh)
 if [ -z "${KDIR:-}" ]; then
 	rel=$(timeout 3 ssh -o ConnectTimeout=2 -o BatchMode=yes \
 		"${H2_GUEST_SSH:-root@192.168.122.16}" uname -r 2>/dev/null)
 	case "$rel" in
-	*-kasan-tls) d="$HOME/kernels/linux-7.3-kasan-tls"
+	*-kasan-tls) d="$HOME/kernels/linux-$ref-kasan-tls"
 		[ -d "$d" ] && { KDIR=$d; export KDIR; } ;;
-	*-release-tls) d="$HOME/kernels/linux-7.3-release-tls"
+	*-release-tls) d="$HOME/kernels/linux-$ref-release-tls"
 		[ -d "$d" ] && { KDIR=$d; export KDIR; } ;;
-	*-tls) d="$HOME/kernels/linux-7.3-tls"
+	*-tls) d="$HOME/kernels/linux-$ref-tls"
 		[ -d "$d" ] && { KDIR=$d; export KDIR; } ;;
-	*-kasan) d="$HOME/kernels/linux-7.3-kasan"
+	*-kasan) d="$HOME/kernels/linux-$ref-kasan"
 		[ -d "$d" ] && { KDIR=$d; export KDIR; } ;;
-	*-release) d="$HOME/kernels/linux-7.3-release"
+	*-release) d="$HOME/kernels/linux-$ref-release"
 		[ -d "$d" ] && { KDIR=$d; export KDIR; } ;;
 	esac
 fi
 if [ -z "${KDIR:-}" ]; then
-	for d in "$HOME/kernels/linux-7.3" "$HOME/kernels/linux-7.3-rc5" \
-		 "$HOME/kernels/linux-7.3-rc4" "$HOME/kernels/linux-7.3-rc1"; do
+	for d in "$HOME/kernels/linux-$ref"; do
 		[ -d "$d" ] && { KDIR=$d; export KDIR; break; }
 	done
 fi
@@ -176,7 +177,7 @@ fi
 # hostile audit found it by building against the plain tree. So the plain
 # tree of record is built too, when it is a different tree, and first, so
 # the build left behind is the chosen tree's.
-plain=$HOME/kernels/linux-7.3
+plain=$HOME/kernels/linux-$ref
 if [ -n "${KDIR:-}" ] && [ "$KDIR" != "$plain" ] && [ -f "$plain/Makefile" ]; then
 	run_gate script/build-check.sh "$plain"
 fi

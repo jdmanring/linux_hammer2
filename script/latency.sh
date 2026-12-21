@@ -99,13 +99,12 @@ case "$REPEAT" in ''|*[!0-9]*|0) echo "latency: COULD-NOT-RUN: H2_REPEAT must be
 
 command -v virsh >/dev/null 2>&1 || { echo "latency: COULD-NOT-RUN: no virsh" >&2; exit 2; }
 [ -f "$KDIR/Makefile" ] || { echo "latency: COULD-NOT-RUN: KDIR=$KDIR is not a build tree" >&2; exit 2; }
-case "$(uname -r)" in
-7.3*) ;;
-*) grep -q '^VERSION = 7' "$KDIR/Makefile" 2>/dev/null || :
-   grep -q '^PATCHLEVEL = 3' "$KDIR/Makefile" 2>/dev/null || {
-	echo "latency: COULD-NOT-RUN: KDIR=$KDIR is below the 7.3 floor;" >&2
-	echo "          point KDIR at the guest's kernel tree" >&2; exit 2; } ;;
-esac
+# The tree is KERNEL_REF's version, read where it is pinned. The host's
+# own release used to excuse the check, and the host is not the guest.
+ref=$(sed -n 's/^KERNEL_REF=//p' "$(dirname "$0")/test-syntax.sh")
+[ "$(sed -n 's/^VERSION = //p' "$KDIR/Makefile").$(sed -n 's/^PATCHLEVEL = //p' "$KDIR/Makefile")" = "$ref" ] || {
+	echo "latency: COULD-NOT-RUN: KDIR=$KDIR is not $ref, the kernel of record;" >&2
+	echo "          point KDIR at the guest's kernel tree" >&2; exit 2; }
 
 # The module has to be the one this tree builds, or the reading is of an
 # older port.  Built here against the kernel of record, as every fleet

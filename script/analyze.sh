@@ -7,7 +7,7 @@
 # edited, so the reading is a candidate list to triage against the
 # origin tree, and the triage is what the verification record keeps.
 #
-#   KDIR=~/kernels/linux-7.3 bash script/analyze.sh [file...]
+#   KDIR=~/kernels/linux-7.4 bash script/analyze.sh [file...]
 #
 # Exit 2 without a kernel tree or clang. The first run, 2026-09-26, is in
 # doc/history/verification-record.md with each candidate's disposition.
@@ -17,8 +17,10 @@ cd "$ROOT" || exit 2
 K=${KDIR:-/lib/modules/$(uname -r)/build}
 [ -f "$K/Makefile" ] || { echo "analyze: COULD-NOT-RUN: KDIR=$K is not a build tree" >&2; exit 2; }
 command -v clang >/dev/null || { echo "analyze: COULD-NOT-RUN: no clang" >&2; exit 2; }
-grep -q '^PATCHLEVEL = 3' "$K/Makefile" && grep -q '^VERSION = 7' "$K/Makefile" ||
-	{ echo "analyze: COULD-NOT-RUN: KDIR is not 7.3, the kernel of record" >&2; exit 2; }
+# The version pinned as KERNEL_REF, the one place it is written.
+ref=$(sed -n 's/^KERNEL_REF=//p' "$ROOT/script/test-syntax.sh")
+[ "$(sed -n 's/^VERSION = //p' "$K/Makefile").$(sed -n 's/^PATCHLEVEL = //p' "$K/Makefile")" = "$ref" ] ||
+	{ echo "analyze: COULD-NOT-RUN: KDIR is not $ref, the kernel of record" >&2; exit 2; }
 RES=$(clang -print-resource-dir)/include
 DIALECT=$(sed -n 's/^CONFIG_CC_MS_EXTENSIONS=//p' "$K/.config" | tr -d '"')
 FLAGS=(--analyze -Xanalyzer -analyzer-output=text --target=x86_64-linux-gnu -std=gnu11 $DIALECT
