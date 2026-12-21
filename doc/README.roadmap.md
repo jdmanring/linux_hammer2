@@ -17,7 +17,7 @@ its design note (`SYNC_DESIGN.md`, `CLUSTER_PROTOCOL_DESIGN.md`,
 
 ## At a glance
 
-The driver is at 1.0.169. 1.0 is met, and the work is 1.1: writes
+The driver is at 1.0.170. 1.0 is met, and the work is 1.1: writes
 through a cluster of two or three masters, under a lease one master
 holds. "What 1.1 still needs" below lists each of its criteria with what
 is left.
@@ -68,8 +68,7 @@ changelog has a row for each step.
 ## What 1.1 still needs
 
 1.1's criteria are under "1.1 Cluster writes under a lease" below. This
-is their state at 1.0.169 (1.0.169 moved the kernel floor to Linux 7.4
-and no criterion), and the row commit of each increment updates
+is their state at 1.0.170, and the row commit of each increment updates
 the line its work moves.
 
 | # | criterion, short | state | what remains |
