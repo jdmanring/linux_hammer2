@@ -37062,3 +37062,136 @@ warning or error lines over the four kernel trees, plain and with
 `HAMMER2_INVARIANTS`; the analyzer's 16 and smatch's 59 candidates the
 same sets as `abb636db`'s; the compile database 24 entries. The
 harness fixes after trial 1 and the docs commit are unaudited.
+
+## A lease fsync reads its idle compare again after each credit, 2026-12-21
+
+The defect 1.0.166's batch found on `full-full-kasan`
+(`p8-notes/lease24/found-ack-idle.md`): `hammer2_lease_ack_wait()`
+compared the holder's root with the last credited snapshot's once, at
+entry. An `fsync` whose commit changed nothing past a ticket still being
+acknowledged entered while that lower ticket was uncredited, found the
+roots different, and slept; the lower ticket's credit then made the
+roots equal but woke a wait whose condition read only its own ticket,
+so it slept to `lease_ack_ms` and answered `ETIMEDOUT` (123,685 ms in
+that arm, ticket 143 after ticket 142's credit). Present since
+`c7d569a4` (1.0.149).
+
+`f3cacfd5`: `hammer2_lease_credit()` stores `lease_acked` inside its
+exclusive hold of `blockset_spin`, beside the root and element it
+credits; `hammer2_lease_acked_root()` reads the ticket and compares the
+roots under one shared hold, so the pair is one credit's; the wait
+compares at entry as before, then loops, sleeping until `lease_acked`
+covers the ticket or moves off the value it last read, the term changes
+or `lease_down` is set, and compares again with the task running after
+each wake. A credit is the only writer of the credited root and writes
+it only when the ticket rises, so a moved `lease_acked` is the one event
+after which the compare can change its answer. `84b67697`: a wake at or
+past the deadline ends the wait rather than re-arming it for a jiffy.
+`8e5a9f68` is the cell: `cluster-wire.sh H2_LEASE=ackidle`. The
+replica's `sync_level_hold_ms` holds T1's pass before its level, so T1
+(a `dd conv=fsync` of a new file) waits uncredited; T2, a `sync` of an
+unchanged file, enters the wait while the roots still differ; the hold
+ends, T1's credit lands below T2's ticket and makes the roots equal.
+Five checks: elected and verified; T2 in the wait with no idle at entry
+before the hold ends; one credit after T2 began, T1's, below T2's ticket;
+T2 returns 0 by the idle compare in under 25 s; the media. Two controls:
+`H2_LEASE_ACKIDLE=1` (`lease_ack_idle_off`, the compare off) and the
+module of `e0f556b5`, the tree before the fix, as `H2_WIRE_KO_A` and
+`H2_WIRE_KO_B` (`ko/ko-e0f556b5-unfixed-{debug,kasan}.ko`, sha256
+`3eaf5672c04d30c3`, `e2f965d68b27d506`). `604c5a37` and `15638aa2` the
+documents (lease note section 6 as built, the testing row, the origin
+row, style baseline 1,956 to 1,957 hits, citations).
+
+The first form, written 2026-12-19 and parked uncommitted, put the
+compare inside `wait_event_killable_timeout()`'s condition. It was read
+again before any run and rewritten: the condition runs after
+`prepare_to_wait_event()` sets `TASK_KILLABLE`, and the compare's
+`down_read()` calls `might_sleep()`, which warns under
+`CONFIG_DEBUG_ATOMIC_SLEEP` (set in the KASAN trees only); and it read
+`lease_acked` outside the spin while the credit stored it after letting
+the spin go, so a waiter could pair a new ticket with an old root.
+
+Trial on `h2debug-7.3tls` (`trial1.log`, `trial1.sh 604c5a37`, which
+runs `f3cacfd5`'s wait, before the deadline fix): `ackidle` exit 0 at 37,
+T1 returning 0 in 15,310 ms and T2 by the idle compare in 14,851 ms
+(idle ticket 3, credits since T2 one, ticket 2); `ackidle-knob` exit 1
+at 37 on check 4 alone, T2 `Connection timed out` in 30,357 ms;
+`ackidle-unfixed` exit 1 at 37 on check 4 alone, 30,370 ms (the holder
+was A in that run, the lower lease fsid); `idle` 38/0 and `copy`
+42/0 (its one `not acknowledged in 3000 ms` line is the
+cell's own detach phase, `cluster-wire.sh:3443`, which bounds the third
+write at 3 s with the replica cut), the two cells whose readings pass through the rewritten wait.
+
+Code review round 1 (`slot:opus`, over `f3cacfd5`, brief without the
+author's conclusions, `review-code-round1-dispositions.md`): FIX-FIRST
+with four findings, each read at its line. The DEFECT held: a
+lower-ticket credit waking the loop at or past its deadline re-armed a
+one-jiffy wait, extending the bound by a tick a credit; fixed in
+`84b67697`. The two NITs applied (a comment naming the spin, and a
+credit covering the ticket between the entry test and the compare
+returning 0 rather than sending a needless hint). The GAP is
+pre-existing and stays open, below. The deadline fix is reasoned and
+not driven by a cell of its own: the knob control drives the loop's
+timeout exit, and a re-arm there adds at most a jiffy, below what check
+4 reads.
+
+Batch at `15638aa2` on `h2debug-7.3tls` then `h2kasan-7.3tls`
+(`final.log`, `final.sh`, 50 runs, outputs `final-<run>-15638aa2.out`,
+expectations in `expected.md`, "Final batch"). `ackidle` exit 0 at 37 on
+both kernels, T2 returning 0 by the idle compare in 14,974 ms and
+13,987 ms (idle ticket 3). The four controls exit 1 at 37 on check 4
+alone, T2 `Connection timed out` past the 30,000 ms bound: the knob in
+30,291 and 30,504 ms, the unfixed module in 30,172 and 30,489 ms. The
+lease cells read 1.0.166's counts on both kernels: `elect`, `mount`,
+`down`, `syncfs`, `prune` and `full-full` 37, `idle` and `renew` 38,
+`restart`, `lapse`, `wait`, `join` and `lapse-grant` 39, `copy` 42,
+`pruneraise` 34, `prune-default` 38, `frozen-replica` 43, each with 0
+failed; `full-full-kasan`, the arm that found the defect, 37/0. The
+dmsg lease mode 25/0, `cluster-sync.sh` 65/0, fixtures and enospc exit
+0, each on both kernels. Every wire run's two kernel logs, 84, read no
+kernel warning, lockdep or sanitizer report and nothing for kmemleak;
+cores 0.
+
+One run missed its prediction: debug `wire-tls`, 41 checks with 1 failed,
+"A's capture of the relay port holds no dmsg header" at one header in
+4,341,416 bytes. The kept capture (`fixtures/wire-run-20261220-100517-a.pcap`)
+holds it at file offset 3,890,750, inside packet 6,766's pcap record
+header: that packet was stamped at `.018482` s, and 18,482 is `32 48 00
+00` little-endian (`pcap_magic.py`). B's capture holds none, and the KASAN
+run read 41/0. The counter read the whole file, record headers with the
+packets; the 2,271 earlier readings of the check kept in the notes never
+had a packet stamped at that microsecond. `be7eb055` counts the magic
+inside the packets' bytes as `tcpdump -x` prints them, in
+`cluster-wire.sh` and in `cluster-dmsg.sh`'s sibling, and a capture
+tcpdump cannot read prints `unread`, which each check fails on. On the
+host, with a stub tcpdump printing the kept capture in `-x` form, both
+functions read 0 headers and 5,567 records under dash with gawk and under
+busybox sh and awk; a planted aligned header reads 1, a misaligned one 0
+(`ccount-host-test.out`). On the guests (`rerun.log`, `rerun.sh
+be7eb055`, src unchanged since `15638aa2`, expectations in `expected.md`,
+"Rerun after be7eb055"): `wire-tls` 41/0 on both kernels, each capture 0
+headers beside 5,567 to 5,579 application records, which also shows the
+guest's own `tcpdump -x` output parsed; the plaintext control
+`H2_WIRE_RAW=1` 37/0, each capture holding 4,174 headers and the relay
+counting 2,640 and 1,540; `cluster-dmsg.sh H2_DMSG_TLS=1` 83/0 on both
+kernels, arm 1 magic 0 beside 39 and 43 records, arm 3's plaintext control
+22 and 26 (predicted 22 on both; the KASAN run's capture carried more
+frames, 8,148 bytes against 7,154); the lease mode 25/0 on both; cores 0.
+The counter fix is not independently reviewed.
+
+Instruments at `15638aa2` (`host-instruments-15638aa2.log`): W=1 with
+`HAMMER2_LOCKDEBUG` on the four kernel trees, plain and with
+`HAMMER2_INVARIANTS`, rc 0 with 0 warning or error lines in all eight
+builds; the analyzer's 16 candidates and smatch's 59 the same normalized
+sets as `a6a04049`'s (`lease25/host-analyze-a6a04049.out`,
+`lease25/host-smatch-a6a04049.out`, differing 0); the compile database
+24 entries.
+
+Left open: `hammer2_lease_holder_set()` wakes no waiter, so the
+election's and the unmount's term writes change the wait's condition
+without a wake (the read-only remount does wake). Unreachable today: a
+read-only mount's `fsync` returns before taking a ticket, and an
+unmount is refused while a descriptor is open. Trigger: a path that
+changes a holder's term while one of its descriptors can be in the wait
+(a forced or lazy unmount, or an election on a read-write mount).
+`lease_ack_ms` at a user's tree size is still unread.
