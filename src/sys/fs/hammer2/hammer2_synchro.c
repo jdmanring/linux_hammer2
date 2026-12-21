@@ -1714,9 +1714,16 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * change still dirty in memory is seen one flush later, which the
 	 * snapshot's own flush then carries; the live pass compared in-memory
 	 * chains and saw it at once.
+	 *
+	 * Linux: a hinted pass takes no idle test.  The holder asks when its
+	 * own compare does not say this element has its tree, and an equal
+	 * root sends no VERIFIED to tell it: one the holder's syncer committed
+	 * under no fsync's ticket, one verified for a mount of the holder that
+	 * has ended, or one whose VERIFIED or commit failed.  The pass is
+	 * pruned to nothing and its VERIFIED covers the asker.
 	 */
 	hammer2_spin_sh(&pmp->blockset_spin);
-	idle = !held && (bcmp(&pmp->pfs_iroot_blocksets[m],
+	idle = !held && !thr->hinted && (bcmp(&pmp->pfs_iroot_blocksets[m],
 	    &thr->last_blockset, sizeof(thr->last_blockset)) == 0);
 	hammer2_spin_unsh(&pmp->blockset_spin);
 	if (idle && hammer2_sync_root_meta_differs(&mmeta, &thr->last_meta))
@@ -2396,6 +2403,9 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 
 				derror = hammer2_lease_verified(pmp,
 				    snap_pmp->pfs_hmps[0], &answer);
+				/* credited, or refused for good; a frozen holder is neither */
+				if (derror == 0 && answer != DMSG_HM2_LEASE_BUSY)
+					thr->hinted = 0;
 				if (hammer2_debug & 0x8000)
 					kprintf("syncsnap: acknowledged clindex %d error %d answer %u\n",
 					    idx, derror, answer);
@@ -2629,6 +2639,7 @@ hammer2_primary_sync_thread(void *arg)
 	thr->tgt_left = 0;
 	thr->pruned_since = 0;		/* XXX Linux: lever 2's audit */
 	thr->whole_term = 0;		/* XXX Linux: 7b */
+	thr->hinted = 0;		/* Linux */
 	thr->commit_seen = errseq_sample(&thr->pmp->fsync_err);	/* Linux */
 	thr->p3 = 0;			/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)
@@ -2699,7 +2710,8 @@ hammer2_primary_sync_thread(void *arg)
 		 */
 		if (flags & HAMMER2_THREAD_HINT) {
 			nflags = flags & ~HAMMER2_THREAD_HINT;
-			atomic_cmpset_int(&thr->flags, flags, nflags);
+			if (atomic_cmpset_int(&thr->flags, flags, nflags))
+				thr->hinted = 1;	/* until answered */
 			continue;
 		}
 

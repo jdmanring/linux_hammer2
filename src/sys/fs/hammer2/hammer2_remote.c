@@ -4121,7 +4121,8 @@ hammer2_lease_hinted(hammer2_pfs_t *pmp, const char *peer)
  * own bound.  Under no lock: a mounted PFS keeps its local device, and
  * hmp->remote lives with the device's iocom; the connection device is
  * counted for the ask, as the election's is.  A hint lost costs the
- * replica's 5 s poll and nothing else.
+ * replica's 5 s poll, and the caller's bound where the replica's idle
+ * test calls the tree unchanged, since only a hinted pass answers for it.
  */
 static void
 hammer2_lease_hint(hammer2_pfs_t *pmp)

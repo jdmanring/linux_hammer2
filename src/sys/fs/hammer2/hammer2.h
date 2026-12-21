@@ -1250,6 +1250,7 @@ struct hammer2_thread {
 	 */
 	hammer2_blockset_t	last_blockset;
 	hammer2_inode_meta_t	last_meta;
+	int		hinted;		/* Linux: a lease holder waits on an answer to its hint */
 	/*
 	 * XXX Linux: the target snapshot, <name>.h2sync-tgt on this element's
 	 * device: the slave as it was before the first pass after a verified
