@@ -17,7 +17,7 @@ its design note (`SYNC_DESIGN.md`, `CLUSTER_PROTOCOL_DESIGN.md`,
 
 ## At a glance
 
-The driver is at 1.0.167. 1.0 is met, and the work is 1.1: writes
+The driver is at 1.0.168. 1.0 is met, and the work is 1.1: writes
 through a cluster of two or three masters, under a lease one master
 holds. "What 1.1 still needs" below lists each of its criteria with what
 is left.
@@ -68,7 +68,7 @@ changelog has a row for each step.
 ## What 1.1 still needs
 
 1.1's criteria are under "1.1 Cluster writes under a lease" below. This
-is their state at 1.0.167, and the row commit of each increment updates
+is their state at 1.0.168, and the row commit of each increment updates
 the line its work moves.
 
 | # | criterion, short | state | what remains |
@@ -83,11 +83,10 @@ the line its work moves.
 
 ### The order from here
 
-1. The acknowledgment wait's idle compare. `hammer2_lease_ack_wait()`
-   reads it once on entry, so a credit that lands during the wait does
-   not wake it; found by 1.0.166's batch and recorded there. The fix
-   reads it on every wake, with a driver that holds a replica's credit
-   so the wait meets one.
+1. Done at 1.0.168: the acknowledgment wait reads its idle compare
+   again after each credit that does not cover its ticket, driven by
+   `cluster-wire.sh` `H2_LEASE=ackidle`, which holds a replica's
+   credit so the wait meets one.
 2. Section 16 row 10: the two-master cells as section 13 writes them,
    each with its expected result written before its first run and a
    control placed where its mechanism executes.

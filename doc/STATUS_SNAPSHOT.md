@@ -193,7 +193,10 @@ has been read back by DragonFly and the other way round
   it registers with the new holder again, an element whose record
   still says it held a term runs no pass until the new holder's record
   has answered, and its first pass then replaces whatever it wrote past
-  the new holder's cut with the new holder's tree.
+  the new holder's cut with the new holder's tree. Since 1.0.168 an
+  `fsync` whose commit changed nothing past a ticket still being
+  acknowledged returns when that ticket's credit lands, where before
+  it slept to `lease_ack_ms` and answered `ETIMEDOUT`.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.

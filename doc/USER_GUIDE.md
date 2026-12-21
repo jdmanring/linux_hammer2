@@ -120,7 +120,9 @@ An `fsync` on the holder returns once the other master's pass holds the
 write. It answers `ETIMEDOUT` after `lease_ack_ms` (30 s by default)
 when no pass has verified the write by then while the other master
 still answers; the write is on the holder's device and a later pass
-copies it. The other master renews the holder's term every quarter of
+copies it. An `fsync` whose commit changes nothing past what the other
+master's last verified pass holds returns once that pass is
+acknowledged. The other master renews the holder's term every quarter of
 `remote_timeout_ms` (10 s by default). When no renewal has arrived for
 `remote_timeout_ms`, the other master down or the link cut, the term is
 lost: a waiting `fsync` wakes to `EIO`, and since 1.0.164 every read
