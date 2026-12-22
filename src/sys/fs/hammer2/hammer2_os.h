@@ -1117,7 +1117,7 @@ hammer2_spin_destroy(hammer2_spin_t *p __always_unused)
 #define M_TEMP		((void *)0)
 /*
  * The message zone is the one token that must not be NULL: upstream's
- * hammer2_iocom_uninit() reads hmp->iocom.mmsg as "was the iocom
+ * hammer2_iocom_uninit() reads its iocom's mmsg as "was the iocom
  * initialized", and a NULL here would make every unmount skip it.
  */
 #define M_HAMMER2_MSG	((void *)1)

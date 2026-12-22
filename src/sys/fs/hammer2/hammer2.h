@@ -1045,6 +1045,47 @@ struct hammer2_link_rec {
 	struct uuid		clid[HAMMER2_LINK_TLS_MAXBIND];
 };
 
+/*
+ * XXX Linux: one connection to one other member.  Upstream's device has one
+ * iocom, whose other end is a daemon that meshes; here the other end is the
+ * member itself, so a device has one of these per member it is linked to
+ * (doc/LEASE_PROTOCOL_DESIGN.md, section 17).  The key a link proved names
+ * its entry, a plaintext link being the key 0 (hammer2_link_peer()).  The
+ * entries are set up with the device's iocom and go with it.
+ */
+#define HAMMER2_MAXPEERS	(HAMMER2_MAXCLUSTER - 1)
+
+typedef struct hammer2_peer {
+	struct hammer2_dev	*hmp;
+	kdmsg_iocom_t		iocom;		/* handle is this entry */
+	struct hammer2_span_list spanq;		/* the peer's PROTO_2 spans */
+	int			nspans;		/* entries on spanq */
+	hammer2_spin_t		span_spin;	/* spanq, nspans */
+	struct hammer2_remote	*remote;	/* the HM2 XOP API server */
+	struct hammer2_link_rec	link_rec;	/* hmp->link_spin: what the link proved */
+	struct hammer2_link_rec	link_next;	/* staged for the swap */
+} hammer2_peer_t;
+
+/*
+ * Linux: the voter's promise (doc/LEASE_PROTOCOL_DESIGN.md, section 8): no
+ * term above term of clid is granted before w has passed since at.  A
+ * renewal and a grant this member served set it, whichever link carried
+ * them, and a link's end leaves it; it goes with the device.  The device's
+ * setup is a promise for any term (opened), since a renewal before a reload
+ * is forgotten.
+ */
+struct hammer2_promise {
+	spinlock_t		lock;		/* every field */
+	struct uuid		clid;
+	uint32_t		term;
+	int			kind;		/* HAMMER2_LEASE_PROMISE_* */
+	unsigned long		at;		/* 0 none */
+	unsigned long		w;
+	unsigned long		opened;		/* the device's setup, never 0 */
+	unsigned long		opened_w;
+	uint32_t		opened_term;	/* the highest term on its media then */
+};
+
 struct hammer2_dev {
 	TAILQ_ENTRY(hammer2_dev) mntentry;	/* hammer2_mntlist */
 	int			wrerror;	/* Linux: a write to a volume failed, no header after it */
@@ -1068,16 +1109,12 @@ struct hammer2_dev {
 	 */
 	hammer2_mtx_t		iohash_lock;	/* XXX Linux: one for the device */
 	struct malloc_type	*mmsg;
-	kdmsg_iocom_t		iocom;		/* volume-level dmsg interface */
-	struct hammer2_span_list spanq;	/* XXX Linux: the peer's PROTO_2 spans */
-	int			nspans;		/* XXX Linux: entries on spanq */
-	hammer2_spin_t		span_spin;	/* XXX Linux: spanq, nspans */
-	struct hammer2_remote	*remote;	/* XXX Linux: the HM2 XOP API server */
+	hammer2_peer_t		peers[HAMMER2_MAXPEERS]; /* XXX Linux: was iocom */
+	struct hammer2_promise	promise;	/* Linux: the voter's */
 	struct hammer2_rconn	*rconn;		/* XXX Linux: set on a connection device */
-	struct hammer2_link	*link;		/* XXX Linux: the pending link attempt */
-	struct hammer2_link_rec	link_rec;	/* XXX Linux: what the link proved */
-	struct hammer2_link_rec	link_next;	/* XXX Linux: staged for the swap */
-	hammer2_spin_t		link_spin;	/* XXX Linux: link and its fields */
+	struct list_head	links;		/* XXX Linux: the pending link attempts */
+	int			nlinks;		/* XXX Linux: entries on links */
+	hammer2_spin_t		link_spin;	/* XXX Linux: links, each attempt's fields */
 	hammer2_mtx_t		link_mtx;	/* XXX Linux: intakes and teardown */
 	struct delayed_work	link_work;	/* XXX Linux: runs the reconnect tail */
 	hammer2_pfs_t		*spmp;		/* super-root pmp for transactions */
@@ -1881,16 +1918,17 @@ void hammer2_volconf_update(hammer2_dev_t *, int);
 /*
  * hammer2_remote.c (Linux: the HM2 XOP API server, doc/CLUSTER_PROTOCOL_DESIGN.md)
  */
-void hammer2_remote_init(hammer2_dev_t *);
-void hammer2_remote_quiesce(hammer2_dev_t *, int);
-void hammer2_remote_resume(hammer2_dev_t *);
-void hammer2_remote_swap(hammer2_dev_t *);
-int hammer2_link_binds(hammer2_dev_t *, const struct uuid *);
-int hammer2_link_binds_key(hammer2_dev_t *, const struct uuid *);
-void hammer2_remote_connected(hammer2_dev_t *);
-void hammer2_remote_uninit(hammer2_dev_t *);
+void hammer2_lease_setup(hammer2_dev_t *);	/* Linux */
+void hammer2_remote_init(hammer2_peer_t *);
+void hammer2_remote_quiesce(hammer2_peer_t *, int);
+void hammer2_remote_resume(hammer2_peer_t *);
+void hammer2_remote_swap(hammer2_peer_t *);
+int hammer2_link_binds(hammer2_peer_t *, const struct uuid *);
+int hammer2_link_binds_key(hammer2_peer_t *, const struct uuid *);
+void hammer2_remote_connected(hammer2_peer_t *);
+void hammer2_remote_uninit(hammer2_peer_t *);
 int hammer2_remote_rcvmsg(kdmsg_msg_t *);
-void hammer2_remote_span(hammer2_dev_t *);
+void hammer2_remote_span(hammer2_peer_t *);
 void hammer2_remote_detach_pmp(hammer2_pfs_t *);
 void hammer2_remote_detach_why(hammer2_pfs_t *, const char *);
 int hammer2_remote_xop(hammer2_xop_head_t *, int);
@@ -1917,7 +1955,7 @@ int hammer2_lease_holder_set(hammer2_pfs_t *, uint32_t, int);
 int hammer2_lease_down(hammer2_pfs_t *);
 void hammer2_lease_release(hammer2_pfs_t *);	/* Linux */
 void hammer2_lease_dev_error(const hammer2_dev_t *);
-int hammer2_lease_renew_serve(hammer2_dev_t *, kdmsg_msg_t *);
+int hammer2_lease_renew_serve(hammer2_peer_t *, kdmsg_msg_t *);
 int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 void hammer2_lease_replica_update(void);
 void hammer2_lease_thr_start(hammer2_pfs_t *);

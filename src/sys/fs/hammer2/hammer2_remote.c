@@ -54,6 +54,7 @@ struct hammer2_remote {
 	struct list_head	reqq;		/* queued or running */
 	int			state;		/* HAMMER2_REMOTE_* */
 	hammer2_dev_t		*hmp;		/* the device this connection is on */
+	hammer2_peer_t		*peer;		/* the connection */
 	hammer2_dev_t		*cdev;		/* the connection device, the client side */
 	struct delayed_work	regwork;	/* registration and detach */
 	struct delayed_work	pingwork;	/* the keepalive */
@@ -70,22 +71,6 @@ struct hammer2_remote {
 	int			lease_granted;	/* rm->lock: the replica's granting link's key */
 	unsigned long		lease_period;	/* rm->lock: L/4 from the last pong, 0 none */
 	unsigned long		lease_r;	/* rm->lock: the last renewal's anchor, 0 none */
-	/*
-	 * Linux: the voter's promise (section 8): no term above promise_term
-	 * of promise_clid is granted before promise_w has passed since
-	 * promise_at.  A renewal and a grant this member served set it, and a
-	 * link's end leaves it; it goes with the device.  The device's setup
-	 * is a promise for any term (opened), since a renewal before a reload
-	 * is forgotten.
-	 */
-	struct uuid		promise_clid;	/* rm->lock */
-	uint32_t		promise_term;	/* rm->lock */
-	int			promise_kind;	/* rm->lock: HAMMER2_LEASE_PROMISE_* */
-	unsigned long		promise_at;	/* rm->lock: 0 none */
-	unsigned long		promise_w;	/* rm->lock */
-	unsigned long		opened;		/* the device's setup, never 0 */
-	unsigned long		opened_w;
-	uint32_t		opened_term;	/* the highest term on its media then */
 	struct list_head	snaps;		/* snapshots taken for this link, rm->lock */
 	/*
 	 * Linux: lever 2, the candidates this link sent, newest first, so
@@ -135,6 +120,7 @@ struct hammer2_remote_req {
 	struct work_struct	work;
 	struct list_head	entry;
 	hammer2_dev_t		*hmp;
+	struct hammer2_remote	*rm;		/* the connection it came on */
 	kdmsg_state_t		*state;		/* held by our open reply direction */
 	dmsg_hm2_xop_t		req;		/* the request frame, header included */
 	kdmsg_data_t		aux;		/* the name, detached from the frame */
@@ -220,11 +206,37 @@ static int hammer2_lease_slot(hammer2_pfs_t *);
 static void hammer2_lease_hinted(hammer2_pfs_t *, const char *);
 static unsigned long hammer2_lease_wait(unsigned int);
 
+/*
+ * Linux: the device's setup is a promise for any term (section 8), made
+ * before the device has a link.
+ */
 void
-hammer2_remote_init(hammer2_dev_t *hmp)
+hammer2_lease_setup(hammer2_dev_t *hmp)
+{
+	struct hammer2_promise *p = &hmp->promise;
+	uint32_t term = 0;
+	int i;
+
+	hammer2_voldata_lock(hmp);
+	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i)
+		if (hmp->voldata.copyinfo[i].copyid &&
+		    hmp->voldata.copyinfo[i].lease_term > term)
+			term = hmp->voldata.copyinfo[i].lease_term;
+	hammer2_voldata_unlock(hmp);
+	spin_lock(&p->lock);
+	p->opened = jiffies | 1;
+	p->opened_w = hammer2_lease_wait(READ_ONCE(hammer2_remote_timeout_ms));
+	p->opened_term = term;
+	spin_unlock(&p->lock);
+	if (hammer2_debug & 0x0100)
+		kprintf("lease: promise from the device's setup, term %u, W %u ms\n",
+		    term, jiffies_to_msecs(p->opened_w));
+}
+
+void
+hammer2_remote_init(hammer2_peer_t *peer)
 {
 	struct hammer2_remote *rm;
-	int i;
 
 	rm = kzalloc_obj(*rm);
 	if (rm) {
@@ -237,28 +249,16 @@ hammer2_remote_init(hammer2_dev_t *hmp)
 	if (rm) {
 		spin_lock_init(&rm->lock);
 		INIT_LIST_HEAD(&rm->reqq);
-		rm->hmp = hmp;
+		rm->hmp = peer->hmp;
+		rm->peer = peer;
 		INIT_DELAYED_WORK(&rm->regwork, hammer2_remote_reconcile);
 		INIT_DELAYED_WORK(&rm->pingwork, hammer2_remote_keepalive);
 		INIT_DELAYED_WORK(&rm->leasework, hammer2_lease_renew_work);
 		INIT_LIST_HEAD(&rm->snaps);
-		rm->opened = jiffies | 1;
-		rm->opened_w = hammer2_lease_wait(
-		    READ_ONCE(hammer2_remote_timeout_ms));
-		hammer2_voldata_lock(hmp);
-		for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i)
-			if (hmp->voldata.copyinfo[i].copyid &&
-			    hmp->voldata.copyinfo[i].lease_term > rm->opened_term)
-				rm->opened_term =
-				    hmp->voldata.copyinfo[i].lease_term;
-		hammer2_voldata_unlock(hmp);
-		if (hammer2_debug & 0x0100)
-			kprintf("lease: promise from the device's setup, term %u, W %u ms\n",
-			    rm->opened_term, jiffies_to_msecs(rm->opened_w));
 	} else {
 		hprintf("no HM2 server for this device: out of memory\n");
 	}
-	hmp->remote = rm;
+	peer->remote = rm;
 }
 
 /*
@@ -278,9 +278,9 @@ hammer2_remote_init(hammer2_dev_t *hmp)
  * nothing.  The caller holds hammer2_mntlk.
  */
 void
-hammer2_remote_quiesce(hammer2_dev_t *hmp, int final)
+hammer2_remote_quiesce(hammer2_peer_t *peer, int final)
 {
-	struct hammer2_remote *rm = hmp->remote;
+	struct hammer2_remote *rm = peer->remote;
 	struct hammer2_remote_req *req;
 
 	if (rm == NULL)
@@ -300,9 +300,9 @@ hammer2_remote_quiesce(hammer2_dev_t *hmp, int final)
  * connection's announcement lifts.  A teardown's CLOSED is left alone.
  */
 void
-hammer2_remote_swap(hammer2_dev_t *hmp)
+hammer2_remote_swap(hammer2_peer_t *peer)
 {
-	struct hammer2_remote *rm = hmp->remote;
+	struct hammer2_remote *rm = peer->remote;
 
 	if (rm == NULL)
 		return;
@@ -319,9 +319,9 @@ hammer2_remote_swap(hammer2_dev_t *hmp)
  * between the quiesce and the swap admits nothing.
  */
 void
-hammer2_remote_resume(hammer2_dev_t *hmp)
+hammer2_remote_resume(hammer2_peer_t *peer)
 {
-	struct hammer2_remote *rm = hmp->remote;
+	struct hammer2_remote *rm = peer->remote;
 
 	if (rm == NULL)
 		return;
@@ -370,12 +370,23 @@ hammer2_remote_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 	return (0);
 }
 
+/* End a link by its reader's own path, as a reconnect does. */
+static void
+hammer2_remote_hangup(kdmsg_iocom_t *iocom)
+{
+	lockmgr(&iocom->msglk, LK_EXCLUSIVE);
+	atomic_set_int(&iocom->msg_ctl, KDMSG_CLUSTERCTL_KILLRX);
+	if (iocom->msg_fp)
+		fp_shutdown(iocom->msg_fp, SHUT_RDWR);
+	lockmgr(&iocom->msglk, LK_RELEASE);
+}
+
 static void
 hammer2_remote_keepalive(struct work_struct *work)
 {
 	struct hammer2_remote *rm = container_of(to_delayed_work(work),
 	    struct hammer2_remote, pingwork);
-	kdmsg_iocom_t *iocom = &rm->hmp->iocom;
+	kdmsg_iocom_t *iocom = &rm->peer->iocom;
 	kdmsg_msg_t *msg;
 	unsigned long sent, bound = msecs_to_jiffies(hammer2_remote_timeout_ms);
 
@@ -395,11 +406,7 @@ hammer2_remote_keepalive(struct work_struct *work)
 	} else if (time_after_eq(jiffies, sent + bound)) {
 		pr_warn("hammer2: HM2 peer silent for %u ms, ending the link\n",
 		    jiffies_to_msecs(jiffies - sent));
-		lockmgr(&iocom->msglk, LK_EXCLUSIVE);
-		atomic_set_int(&iocom->msg_ctl, KDMSG_CLUSTERCTL_KILLRX);
-		if (iocom->msg_fp)
-			fp_shutdown(iocom->msg_fp, SHUT_RDWR);
-		lockmgr(&iocom->msglk, LK_RELEASE);
+		hammer2_remote_hangup(iocom);
 		return;
 	}
 	mod_delayed_work(system_dfl_wq, &rm->pingwork, max(bound / 2, 1UL));
@@ -407,12 +414,12 @@ hammer2_remote_keepalive(struct work_struct *work)
 
 /*
  * After kdmsg_iocom_uninit(): no reader can deliver a frame, so nothing
- * reads hmp->remote once it is freed.
+ * reads peer->remote once it is freed.
  */
 void
-hammer2_remote_uninit(hammer2_dev_t *hmp)
+hammer2_remote_uninit(hammer2_peer_t *peer)
 {
-	struct hammer2_remote *rm = hmp->remote;
+	struct hammer2_remote *rm = peer->remote;
 
 	if (rm == NULL)
 		return;
@@ -420,7 +427,7 @@ hammer2_remote_uninit(hammer2_dev_t *hmp)
 	destroy_workqueue(rm->wq);
 	WARN_ON(!list_empty(&rm->reqq));
 	kfree(rm);
-	hmp->remote = NULL;
+	peer->remote = NULL;
 }
 
 /*
@@ -432,8 +439,8 @@ hammer2_remote_uninit(hammer2_dev_t *hmp)
 int
 hammer2_remote_rcvmsg(kdmsg_msg_t *msg)
 {
-	hammer2_dev_t *hmp = msg->state->iocom->handle;
-	struct hammer2_remote *rm = hmp->remote;
+	hammer2_peer_t *peer = msg->state->iocom->handle;
+	struct hammer2_remote *rm = peer->remote;
 	struct hammer2_remote_req *req;
 	kdmsg_state_t *state = msg->state;
 	uint32_t cmd = msg->any.head.cmd;
@@ -465,7 +472,8 @@ hammer2_remote_rcvmsg(kdmsg_msg_t *msg)
 			kdmsg_msg_reply(msg, DMSG_ERR_NOSUPP);
 			return (0);
 		}
-		req->hmp = hmp;
+		req->hmp = peer->hmp;
+		req->rm = rm;
 		req->state = state;
 		req->idx = idx;
 		req->window = HAMMER2_XOPFIFO;
@@ -665,7 +673,7 @@ static int
 hammer2_remote_window(struct hammer2_remote_req *req, int fed)
 {
 #ifndef HAMMER2_NOWINDOW
-	struct hammer2_remote *rm = req->hmp->remote;
+	struct hammer2_remote *rm = req->rm;
 	long left = (long)(req->deadline - jiffies);
 
 	if (left > 0)
@@ -691,6 +699,21 @@ hammer2_remote_suffixed(const char *name, const char *suffix)
 	len = strlen(name);
 	return (len > slen && len < HAMMER2_INODE_MAXNAME &&
 	    strcmp(name + len - slen, suffix) == 0);
+}
+
+/*
+ * The snapshot a server keeps for the peer of its connection idx, a name of
+ * its own per connection, since taking one deletes the stale one of its
+ * name.  The first connection's carries no number.
+ */
+static int
+hammer2_remote_peer_name(char *name, size_t len, const char *label, int idx)
+{
+	if (idx == 0)
+		return (snprintf(name, len, "%s%s", label,
+		    HAMMER2_REMOTE_PEER_SUFFIX));
+	return (snprintf(name, len, "%s.%d%s", label, idx,
+	    HAMMER2_REMOTE_PEER_SUFFIX));
 }
 
 /*
@@ -727,7 +750,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 {
 	struct hammer2_snapgen sg = { 0 };	/* Linux: lever 2, item 6 */
 	hammer2_dev_t *hmp = req->hmp;
-	struct hammer2_remote *rm = hmp->remote;
+	struct hammer2_remote *rm = req->rm;
 	struct hammer2_remote_snap *snap, *n;
 	hammer2_pfs_t *spmp = NULL;
 	const char *label = pmp->pfs_names[clindex];
@@ -797,7 +820,8 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 		    strlen(label));
 		return (HAMMER2_ERROR_EINVAL);
 	}
-	snprintf(name, sizeof(name), "%s%s", label, HAMMER2_REMOTE_PEER_SUFFIX);
+	hammer2_remote_peer_name(name, sizeof(name), label,
+	    (int)(rm->peer - hmp->peers));
 
 	error = hammer2_pfs_delete_byname(hmp, name,
 	    HAMMER2_PFSDEL_LOCKED | HAMMER2_PFSDEL_SNAPONLY);
@@ -896,7 +920,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 static hammer2_tid_t
 hammer2_remote_prune_tid(struct hammer2_remote_req *req, hammer2_pfs_t *spmp)
 {
-	struct hammer2_remote *rm = req->hmp->remote;
+	struct hammer2_remote *rm = req->rm;
 	struct hammer2_remote_snap *snap;
 	hammer2_tid_t t = req->prune_tid, ok = 0;
 	const char *why = "no snapshot this link took";
@@ -1001,7 +1025,7 @@ hammer2_remote_pfs(struct hammer2_remote_req *req, int *clindexp,
     uint32_t *errorp, const char **whyp)
 {
 	hammer2_dev_t *hmp = req->hmp;
-	struct hammer2_remote *rm = hmp->remote;
+	struct hammer2_remote *rm = req->rm;
 	hammer2_pfs_t *pmp;
 	int i;
 
@@ -1040,7 +1064,7 @@ hammer2_remote_pfs(struct hammer2_remote_req *req, int *clindexp,
 		if (!hammer2_remote_snap_taken(rm, &pmp->pfs_clid)) {
 			if (pmp->mp == NULL)
 				break;
-			if (!hammer2_link_binds(hmp, &pmp->pfs_clid)) {
+			if (!hammer2_link_binds(rm->peer, &pmp->pfs_clid)) {
 				*whyp = "the link did not prove that cluster";
 				break;
 			}
@@ -1061,8 +1085,7 @@ hammer2_remote_serve(struct work_struct *work)
 {
 	struct hammer2_remote_req *req =
 	    container_of(work, struct hammer2_remote_req, work);
-	hammer2_dev_t *hmp = req->hmp;
-	struct hammer2_remote *rm = hmp->remote;
+	struct hammer2_remote *rm = req->rm;
 	hammer2_xop_desc_t *desc = hammer2_remote_descs[req->idx];
 	kdmsg_state_t *state = req->state;
 	hammer2_pfs_t *pmp = NULL;
@@ -1326,8 +1349,8 @@ out:
  */
 struct hammer2_rconn {
 	hammer2_dev_t		*cdev;		/* the device this is */
-	struct mutex		mtx;		/* dead, lhmp, every call */
-	hammer2_dev_t		*lhmp;		/* the device carrying the link */
+	struct mutex		mtx;		/* dead, lpeer, every call */
+	hammer2_peer_t		*lpeer;		/* the connection carrying the link */
 	int			dead;		/* the link has ended */
 	uint64_t		ntag;		/* the last call's tag */
 	refcount_t		refs;		/* the link's, each chain's, each user's */
@@ -1482,7 +1505,7 @@ hammer2_remote_dev_drop(hammer2_dev_t *cdev)
 }
 
 static hammer2_dev_t *
-hammer2_remote_dev_alloc(hammer2_dev_t *lhmp)
+hammer2_remote_dev_alloc(hammer2_peer_t *lpeer)
 {
 	hammer2_dev_t *cdev;
 	struct hammer2_rconn *rc;
@@ -1495,7 +1518,7 @@ hammer2_remote_dev_alloc(hammer2_dev_t *lhmp)
 		return (NULL);
 	}
 	rc->cdev = cdev;
-	rc->lhmp = lhmp;
+	rc->lpeer = lpeer;
 	mutex_init(&rc->mtx);
 	refcount_set(&rc->refs, 1);	/* the link's */
 	init_waitqueue_head(&rc->waitq);
@@ -1526,7 +1549,7 @@ hammer2_remote_dev_kill(hammer2_dev_t *cdev)
 
 	mutex_lock(&rc->mtx);
 	rc->dead = 1;
-	rc->lhmp = NULL;
+	rc->lpeer = NULL;
 	mutex_unlock(&rc->mtx);
 	wake_up_all(&rc->waitq);
 }
@@ -1749,17 +1772,17 @@ hammer2_rcall_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
  * reader has exited is dead before the quiesce marks it: the writer,
  * draining toward its exit, fails a new state only at its next half-second
  * tick (kern_dmsg.c), and the remote state stays open until a reconnect or
- * the device's teardown.  rc->lhmp is the device carrying the link, which
- * outlives the connection.
+ * the device's teardown.  rc->lpeer is the entry of the device carrying the
+ * link, which outlives the connection.
  */
 static int
 hammer2_rconn_dead(struct hammer2_rconn *rc)
 {
-	hammer2_dev_t *lhmp = READ_ONCE(rc->lhmp);
+	hammer2_peer_t *lpeer = READ_ONCE(rc->lpeer);
 
-	return (READ_ONCE(rc->dead) || lhmp == NULL ||
-	    (READ_ONCE(lhmp->iocom.flags) & KDMSG_IOCOMF_PROTO2) == 0 ||
-	    (READ_ONCE(lhmp->iocom.flags) & KDMSG_IOCOMF_EXITNOACC));
+	return (READ_ONCE(rc->dead) || lpeer == NULL ||
+	    (READ_ONCE(lpeer->iocom.flags) & KDMSG_IOCOMF_PROTO2) == 0 ||
+	    (READ_ONCE(lpeer->iocom.flags) & KDMSG_IOCOMF_EXITNOACC));
 }
 
 /*
@@ -1803,7 +1826,7 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 		return (NULL);
 	}
 	/* Linux: lever 2, the long form only with a threshold */
-	msg = kdmsg_msg_alloc(&rc->lhmp->iocom.state0,
+	msg = kdmsg_msg_alloc(&rc->lpeer->iocom.state0,
 	    (prune_tid ? DMSG_HM2_XOPP(idx) : DMSG_HM2_XOP(idx)) | DMSGF_CREATE,
 	    hammer2_rcall_reply, call);
 	call->state = msg->state;
@@ -1818,7 +1841,7 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	if (prune_tid)
 		msg->any.hm2_xopp.prune_tid = prune_tid;
 	if (name && name_len) {
-		msg->aux_data = hmalloc(DMSG_DOALIGN(name_len), rc->lhmp->mmsg,
+		msg->aux_data = hmalloc(DMSG_DOALIGN(name_len), rc->lpeer->hmp->mmsg,
 		    M_WAITOK | M_ZERO);
 		memcpy(msg->aux_data, name, name_len);
 		msg->aux_size = name_len;
@@ -2634,7 +2657,7 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 	unsigned long deadline;
 	char want[HAMMER2_INODE_MAXNAME];
 	size_t len = strlen(name), wlen;
-	int error;
+	int error, i;
 
 	if (tidp)
 		*tidp = 0;
@@ -2652,14 +2675,13 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 	 * receipt, so the length test cannot fire; the assert holds that, and
 	 * the test refuses a name from any other source rather than cut it.
 	 */
-	static_assert(DMSG_LABEL_SIZE - 1 + sizeof(HAMMER2_REMOTE_PEER_SUFFIX) <=
+	static_assert(DMSG_LABEL_SIZE + 1 + sizeof(HAMMER2_REMOTE_PEER_SUFFIX) <=
 	    HAMMER2_INODE_MAXNAME,
 	    "a span's label and the peer suffix no longer fit an inode name");
 	if (pmp->pfs_names[clindex] == NULL ||
-	    snprintf(want, sizeof(want), "%s%s", pmp->pfs_names[clindex],
-	    HAMMER2_REMOTE_PEER_SUFFIX) >= (int)sizeof(want))
+	    hammer2_remote_peer_name(want, sizeof(want),
+	    pmp->pfs_names[clindex], HAMMER2_MAXPEERS - 1) >= (int)sizeof(want))
 		return (EINVAL);
-	wlen = strlen(want);
 	hammer2_spin_sh(&pmp->iroot->cluster_spin);
 	if (hammer2_dev_is_conn(pmp->pfs_hmps[clindex])) {
 		cdev = pmp->pfs_hmps[clindex];
@@ -2709,10 +2731,16 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 	if (chain->error == 0 && chain->data) {
 		ripdata = &chain->data->ipdata;
 		if (ripdata->meta.pfs_type == HAMMER2_PFSTYPE_MASTER &&
-		    ripdata->meta.pfs_subtype == HAMMER2_PFSSUBTYPE_SNAPSHOT &&
-		    ripdata->meta.name_len == wlen &&
-		    memcmp(ripdata->filename, want, wlen) == 0)
-			error = 0;
+		    ripdata->meta.pfs_subtype == HAMMER2_PFSSUBTYPE_SNAPSHOT) {
+			/* under the name of whichever connection we are there */
+			for (i = 0; i < HAMMER2_MAXPEERS && error; ++i) {
+				wlen = hammer2_remote_peer_name(want,
+				    sizeof(want), pmp->pfs_names[clindex], i);
+				if (ripdata->meta.name_len == wlen &&
+				    memcmp(ripdata->filename, want, wlen) == 0)
+					error = 0;
+			}
+		}
 	}
 	local = error ? NULL : kmalloc(sizeof(*local), GFP_KERNEL);
 	if (local == NULL) {
@@ -2986,17 +3014,17 @@ hammer2_lease_wait(unsigned int lease_ms)
 	    999500)) + 1);
 }
 
-/* Linux: a promise anchored now, under rm->lock; the newest replaces it */
+/* Linux: a promise anchored now, under its lock; the newest replaces it */
 static void
-hammer2_lease_promise_locked(struct hammer2_remote *rm,
+hammer2_lease_promise_locked(struct hammer2_promise *p,
     const struct uuid *clid, uint32_t term, int kind, unsigned long w,
     unsigned long now)
 {
-	rm->promise_clid = *clid;
-	rm->promise_term = term;
-	rm->promise_kind = kind;
-	rm->promise_w = w;
-	rm->promise_at = now;
+	p->clid = *clid;
+	p->term = term;
+	p->kind = kind;
+	p->w = w;
+	p->at = now;
 }
 
 /*
@@ -3015,35 +3043,35 @@ hammer2_lease_promise_locked(struct hammer2_remote *rm,
 static unsigned int
 hammer2_lease_promised(hammer2_pfs_t *pmp, uint32_t term, const char **why)
 {
-	struct hammer2_remote *rm;
+	struct hammer2_promise *p;
 	hammer2_dev_t *hmp;
 	unsigned long now = jiffies, end, left = 0;
 	int i;
 
 	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
 		hmp = hammer2_pfs_bdev(pmp, i);
-		rm = hmp ? hmp->remote : NULL;
-		if (rm == NULL)
+		if (hmp == NULL)
 			continue;
-		spin_lock(&rm->lock);
-		if (rm->promise_at && term > rm->promise_term &&
-		    !bcmp(&rm->promise_clid, &pmp->pfs_clid,
-		    sizeof(rm->promise_clid))) {
-			end = rm->promise_at + rm->promise_w;
+		p = &hmp->promise;
+		spin_lock(&p->lock);
+		if (p->at && term > p->term &&
+		    !bcmp(&p->clid, &pmp->pfs_clid,
+		    sizeof(p->clid))) {
+			end = p->at + p->w;
 			if (time_before(now, end) && end - now > left) {
 				left = end - now;
-				*why = rm->promise_kind ==
+				*why = p->kind ==
 				    HAMMER2_LEASE_PROMISE_RENEWAL ?
 				    "a renewal" : "a grant";
 			}
 		}
-		end = rm->opened + rm->opened_w;
-		if (rm->opened_term && time_before(now, end) &&
+		end = p->opened + p->opened_w;
+		if (p->opened_term && time_before(now, end) &&
 		    end - now > left) {
 			left = end - now;
 			*why = "the device's setup";
 		}
-		spin_unlock(&rm->lock);
+		spin_unlock(&p->lock);
 	}
 	return (left ? max(jiffies_to_msecs(left), 1U) : 0);
 }
@@ -3057,16 +3085,15 @@ static void
 hammer2_lease_promise_granted(hammer2_pfs_t *pmp, uint32_t term)
 {
 	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
-	struct hammer2_remote *rm = hmp ? hmp->remote : NULL;
 
-	if (rm == NULL)
+	if (hmp == NULL)
 		return;
-	spin_lock(&rm->lock);
-	hammer2_lease_promise_locked(rm, &pmp->pfs_clid, term,
+	spin_lock(&hmp->promise.lock);
+	hammer2_lease_promise_locked(&hmp->promise, &pmp->pfs_clid, term,
 	    HAMMER2_LEASE_PROMISE_GRANT,
 	    hammer2_lease_wait(READ_ONCE(hammer2_remote_timeout_ms)),
 	    jiffies | 1);
-	spin_unlock(&rm->lock);
+	spin_unlock(&hmp->promise.lock);
 }
 
 /*
@@ -3081,21 +3108,21 @@ hammer2_lease_promise_granted(hammer2_pfs_t *pmp, uint32_t term)
 static void
 hammer2_lease_promise_end(hammer2_pfs_t *pmp, uint32_t term)
 {
-	struct hammer2_remote *rm;
+	struct hammer2_promise *p;
 	hammer2_dev_t *hmp;
 	int i;
 
 	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
 		hmp = hammer2_pfs_bdev(pmp, i);
-		rm = hmp ? hmp->remote : NULL;
-		if (rm == NULL)
+		if (hmp == NULL)
 			continue;
-		spin_lock(&rm->lock);
-		if (rm->promise_term <= term &&
-		    !bcmp(&rm->promise_clid, &pmp->pfs_clid,
-		    sizeof(rm->promise_clid)))
-			rm->promise_at = 0;
-		spin_unlock(&rm->lock);
+		p = &hmp->promise;
+		spin_lock(&p->lock);
+		if (p->term <= term &&
+		    !bcmp(&p->clid, &pmp->pfs_clid,
+		    sizeof(p->clid)))
+			p->at = 0;
+		spin_unlock(&p->lock);
 	}
 }
 
@@ -3396,13 +3423,13 @@ hammer2_lease_granted(hammer2_pfs_t *pmp, int serial, unsigned long asked)
 }
 
 static int
-hammer2_link_serial(hammer2_dev_t *hmp)
+hammer2_link_serial(hammer2_peer_t *peer)
 {
 	int serial;
 
-	hammer2_spin_sh(&hmp->link_spin);
-	serial = hmp->link_rec.serial;
-	hammer2_spin_unsh(&hmp->link_spin);
+	hammer2_spin_sh(&peer->hmp->link_spin);
+	serial = peer->link_rec.serial;
+	hammer2_spin_unsh(&peer->hmp->link_spin);
 	return (serial);
 }
 
@@ -3518,7 +3545,7 @@ hammer2_lease_down(hammer2_pfs_t *pmp)
  * the pong: a nonzero error reads as a refusal of the transaction.
  */
 int
-hammer2_lease_renew_serve(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
+hammer2_lease_renew_serve(hammer2_peer_t *peer, kdmsg_msg_t *msg)
 {
 	struct hammer2_lease_pong pong;
 	struct hammer2_lease_clock *c;
@@ -3532,11 +3559,11 @@ hammer2_lease_renew_serve(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
 
 	memcpy(&rec, msg->aux_data, sizeof(rec));
 	clid = rec.pfs_clid;		/* rec is packed */
-	binds = hammer2_link_binds_key(hmp, &clid);
+	binds = hammer2_link_binds_key(peer, &clid);
 #if defined(HAMMER2_LOCKDEBUG)
 	binds = binds || READ_ONCE(hammer2_lease_plaintext);
 #endif
-	serial = hammer2_link_serial(hmp);
+	serial = hammer2_link_serial(peer);
 	bzero(&pong, sizeof(pong));
 	rcu_read_lock();
 	list_for_each_entry_rcu(c, &hammer2_lease_clocks, entry) {
@@ -3607,7 +3634,7 @@ hammer2_lease_renew_serve(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
 		cmd |= DMSGF_CREATE;	/* else the state reads as reused */
 	rmsg = kdmsg_msg_alloc(msg->state, cmd, NULL, NULL);
 	/* the writer sends and the free sizes the aligned length */
-	rmsg->aux_data = hmalloc(DMSG_DOALIGN(sizeof(pong)), hmp->mmsg,
+	rmsg->aux_data = hmalloc(DMSG_DOALIGN(sizeof(pong)), peer->hmp->mmsg,
 	    M_WAITOK | M_ZERO);
 	memcpy(rmsg->aux_data, &pong, sizeof(pong));
 	rmsg->aux_size = sizeof(pong);
@@ -3657,9 +3684,11 @@ hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 	rm->lease_r = now;
 	rm->lease_period = msecs_to_jiffies(pong.lease_ms) / 4;
 	clid = pong.clid;	/* pong is packed */
-	hammer2_lease_promise_locked(rm, &clid, pong.term,
+	spin_lock(&rm->hmp->promise.lock);
+	hammer2_lease_promise_locked(&rm->hmp->promise, &clid, pong.term,
 	    HAMMER2_LEASE_PROMISE_RENEWAL, hammer2_lease_wait(pong.lease_ms),
 	    now);
+	spin_unlock(&rm->hmp->promise.lock);
 	serial = rm->lease_serial;
 	granted = rm->lease_granted;
 	spin_unlock(&rm->lock);
@@ -3683,7 +3712,7 @@ hammer2_lease_renew_work(struct work_struct *work)
 {
 	struct hammer2_remote *rm = container_of(to_delayed_work(work),
 	    struct hammer2_remote, leasework);
-	kdmsg_iocom_t *iocom = &rm->hmp->iocom;
+	kdmsg_iocom_t *iocom = &rm->peer->iocom;
 	hammer2_volconf_t rec;
 	hammer2_pfs_t *pmp, *found = NULL;
 	hammer2_dev_t *cdev;
@@ -3694,7 +3723,7 @@ hammer2_lease_renew_work(struct work_struct *work)
 	if ((iocom->flags & KDMSG_IOCOMF_PROTO2) == 0 ||
 	    (iocom->msg_ctl & KDMSG_CLUSTERCTL_KILLRX))
 		return;
-	serial = hammer2_link_serial(rm->hmp);
+	serial = hammer2_link_serial(rm->peer);
 	if (hammer2_lk_tryex(&hammer2_mntlk)) {
 		spin_lock(&rm->lock);
 		cdev = rm->cdev;
@@ -3751,26 +3780,53 @@ hammer2_lease_renew_work(struct work_struct *work)
  * not NULL, the element's pfs_fsid as the span announced it.
  */
 static int
-hammer2_remote_span_master(hammer2_dev_t *hmp, const struct uuid *clid,
+hammer2_remote_span_master(hammer2_peer_t *peer, const struct uuid *clid,
     char *label, size_t len, struct uuid *fsid)
 {
 	struct hammer2_span *span;
 	int found = 0;
 
-	hammer2_spin_ex(&hmp->span_spin);
-	TAILQ_FOREACH(span, &hmp->spanq, entry) {
+	hammer2_spin_ex(&peer->span_spin);
+	TAILQ_FOREACH(span, &peer->spanq, entry) {
 		if (span->pfs_type == HAMMER2_PFSTYPE_MASTER &&
 		    bcmp(&span->peer_id, clid, sizeof(*clid)) == 0) {
-			strscpy(label, span->peer_label, len);
+			if (label)
+				strscpy(label, span->peer_label, len);
 			if (fsid)
 				*fsid = span->pfs_id;
 			found = 1;
 			break;
 		}
 	}
-	hammer2_spin_unex(&hmp->span_spin);
+	hammer2_spin_unex(&peer->span_spin);
 
 	return (found);
+}
+
+/*
+ * Linux: the open connection of a device whose peer announces a MASTER of
+ * the cluster, or any open one with clid NULL.  NULL with none.  An entry
+ * lives with its device.  DEFER(stage 4's third member): the first found is
+ * the one other member of two masters.
+ */
+static hammer2_peer_t *
+hammer2_lease_peer(hammer2_dev_t *hmp, const struct uuid *clid)
+{
+	struct hammer2_remote *rm;
+	int i, open;
+
+	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
+		rm = hmp->peers[i].remote;
+		if (rm == NULL)
+			continue;
+		spin_lock(&rm->lock);
+		open = rm->state == HAMMER2_REMOTE_OPEN && rm->cdev;
+		spin_unlock(&rm->lock);
+		if (open && (clid == NULL || hammer2_remote_span_master(
+		    &hmp->peers[i], clid, NULL, 0, NULL)))
+			return (&hmp->peers[i]);
+	}
+	return (NULL);
 }
 
 static uint32_t
@@ -3803,11 +3859,10 @@ hammer2_lease_answer(int error)
  * cut name it.  EALREADY when nothing is credited.
  */
 static int
-hammer2_lease_credit(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
+hammer2_lease_credit(struct hammer2_remote *rm, hammer2_pfs_t *pmp,
     const hammer2_volconf_t *asker, const char *peer, hammer2_off_t rfree,
     hammer2_off_t rreserved)
 {
-	struct hammer2_remote *rm = hmp->remote;
 	struct hammer2_remote_snap *snap;
 	hammer2_blockset_t bset;
 	hammer2_inode_meta_t meta;	/* Linux */
@@ -3920,24 +3975,24 @@ hammer2_lease_holding(hammer2_pfs_t *pmp, uint32_t term)
 static const char *
 hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 {
-	hammer2_dev_t *hmp = req->hmp;
+	hammer2_peer_t *link = req->rm->peer;
 	hammer2_dev_t *wg[HAMMER2_MAXCLUSTER];	/* Linux */
 	hammer2_volconf_t asker, rec;
 	char peer[HAMMER2_INODE_MAXNAME];
 	uint64_t term = req->req.key_beg;
 	int error = 0;
 
-	if (!hammer2_link_binds_key(hmp, &pmp->pfs_clid)
+	if (!hammer2_link_binds_key(link, &pmp->pfs_clid)
 #if defined(HAMMER2_LOCKDEBUG)
 	    && !READ_ONCE(hammer2_lease_plaintext)
 #endif
 	    )
 		return ("the link did not bind that cluster by its key");
-	if (!hammer2_remote_admitted(hmp, &pmp->pfs_clid,
+	if (!hammer2_remote_admitted(req->hmp, &pmp->pfs_clid,
 	    HAMMER2_PFSTYPE_MASTER))
 		return ("no enabled MASTER row for that cluster");
-	if (!hammer2_remote_span_master(hmp, &pmp->pfs_clid, peer, sizeof(peer),
-	    NULL))
+	if (!hammer2_remote_span_master(link, &pmp->pfs_clid, peer,
+	    sizeof(peer), NULL))
 		return ("no MASTER span of that cluster on the link");
 	if (req->aux.aux_data == NULL || req->aux.aux_size != sizeof(asker))
 		return ("no record of the asker's");
@@ -3964,12 +4019,12 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 	if (req->idx == DMSG_HM2_LEASETERM_IDX && error == 0)
 		error = hammer2_lease_grant(pmp, (uint32_t)term);
 	if (req->idx == DMSG_HM2_LEASETERM_IDX && error == 0) {
-		WRITE_ONCE(pmp->lease_granted, hammer2_link_serial(hmp));
+		WRITE_ONCE(pmp->lease_granted, hammer2_link_serial(link));
 		hammer2_lease_promise_granted(pmp, (uint32_t)term);
 	}
 	hammer2_lease_promise(pmp, asker.lease_term);
 	if (req->idx == DMSG_HM2_VERIFIED_IDX)
-		error = hammer2_lease_credit(hmp, pmp, &asker, peer,
+		error = hammer2_lease_credit(req->rm, pmp, &asker, peer,
 		    req->req.key_beg, req->req.key_end);
 	if (req->idx == DMSG_HM2_HINT_IDX)
 		hammer2_lease_hinted(pmp, peer);
@@ -4153,7 +4208,7 @@ hammer2_lease_hinted(hammer2_pfs_t *pmp, const char *peer)
  * Linux: a lease holder's HINT to its replica over its member device's
  * link, sent by the fsync that waits and not waited on beyond the ask's
  * own bound.  Under no lock: a mounted PFS keeps its local device, and
- * hmp->remote lives with the device's iocom; the connection device is
+ * its connections live with it; the connection device is
  * counted for the ask, as the election's is.  A hint lost costs the
  * replica's 5 s poll, and the caller's bound where the replica's idle
  * test calls the tree unchanged, since only a hinted pass answers for it.
@@ -4164,6 +4219,7 @@ hammer2_lease_hint(hammer2_pfs_t *pmp)
 	hammer2_volconf_t mine, theirs;
 	struct hammer2_remote *rm;
 	hammer2_dev_t *hmp, *cdev = NULL;
+	hammer2_peer_t *peer;
 	uint32_t answer;
 	int i, error;
 
@@ -4173,9 +4229,10 @@ hammer2_lease_hint(hammer2_pfs_t *pmp)
 #endif
 	i = hammer2_lease_slot(pmp);
 	hmp = i < 0 ? NULL : hammer2_pfs_bdev(pmp, i);
-	rm = hmp ? hmp->remote : NULL;
-	if (rm == NULL)
+	peer = hmp ? hammer2_lease_peer(hmp, &pmp->pfs_clid) : NULL;
+	if (peer == NULL)
 		return;
+	rm = peer->remote;
 	spin_lock(&rm->lock);
 	if (rm->state == HAMMER2_REMOTE_OPEN && rm->cdev) {
 		cdev = rm->cdev;
@@ -4215,6 +4272,7 @@ hammer2_lease_enospace(hammer2_pfs_t *pmp, hammer2_off_t *nominal,
 	struct hammer2_remote *rm;
 	hammer2_off_t res;
 	hammer2_dev_t *hmp;
+	hammer2_peer_t *peer;
 	int64_t delta;
 	int i, live;
 
@@ -4229,9 +4287,10 @@ hammer2_lease_enospace(hammer2_pfs_t *pmp, hammer2_off_t *nominal,
 		return;
 	i = hammer2_lease_slot(pmp);
 	hmp = i < 0 ? NULL : hammer2_pfs_bdev(pmp, i);
-	rm = hmp ? hmp->remote : NULL;
-	if (rm == NULL)
+	peer = hmp ? hammer2_lease_peer(hmp, &pmp->pfs_clid) : NULL;
+	if (peer == NULL)
 		return;
+	rm = peer->remote;
 	/* the connection lives while rm->cdev names it, under rm->lock */
 	spin_lock(&rm->lock);
 	live = rm->state == HAMMER2_REMOTE_OPEN && rm->cdev &&
@@ -4670,6 +4729,7 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 	hammer2_pfs_t *pmp;
 	hammer2_dev_t *hmp, *cdev = NULL;
 	struct hammer2_remote *rm;
+	hammer2_peer_t *link;
 	struct uuid myfsid, peerfsid;
 	char peer[HAMMER2_INODE_MAXNAME];
 	const char *why = "elected";
@@ -4723,10 +4783,10 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		why = "no other member";
 		goto out;
 	}
-	rm = hmp->remote;
-	if (rm && members > 1 &&
-	    hammer2_remote_span_master(hmp, clid, peer, sizeof(peer),
+	link = members > 1 ? hammer2_lease_peer(hmp, clid) : NULL;
+	if (link && hammer2_remote_span_master(link, clid, peer, sizeof(peer),
 	    &peerfsid)) {
+		rm = link->remote;
 		spin_lock(&rm->lock);
 		if (rm->state == HAMMER2_REMOTE_OPEN && rm->cdev) {
 			cdev = rm->cdev;
@@ -4782,7 +4842,7 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		 * this one is the peer on hmp's link, by the key it proved.
 		 */
 		error = hammer2_lease_holder_set(pmp, (uint32_t)want,
-		    cdev ? hammer2_link_serial(hmp) : 0);
+		    cdev ? hammer2_link_serial(link) : 0);
 	}
 	if (error == 0)
 		error = hammer2_lease_grant(pmp, (uint32_t)want);
@@ -4874,7 +4934,7 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 			}
 			if (nrec == 3 && answer == DMSG_HM2_LEASE_OK)
 				hammer2_lease_granted(pmp,
-				    hammer2_link_serial(hmp), asked);
+				    hammer2_link_serial(link), asked);
 			pmp->rdonly = 0;
 			/* Linux: a holder reads its own element (R1 ends) */
 			WRITE_ONCE(pmp->lease_replica, 0);
@@ -4938,6 +4998,7 @@ hammer2_lease_ask_label(const char *label, int term_cmd, uint64_t term)
 	hammer2_pfs_t *pmp;
 	hammer2_dev_t *hmp, *cdev = NULL;
 	struct hammer2_remote *rm;
+	hammer2_peer_t *link;
 	struct uuid clid;
 	uint32_t answer = 0;
 	int error = ENOENT;
@@ -4949,8 +5010,9 @@ hammer2_lease_ask_label(const char *label, int term_cmd, uint64_t term)
 	if (hmp) {
 		clid = pmp->pfs_clid;
 		hammer2_lease_record(pmp, &mine);
-		rm = hmp->remote;
-		if (rm) {
+		link = hammer2_lease_peer(hmp, NULL);
+		if (link) {
+			rm = link->remote;
 			spin_lock(&rm->lock);
 			if (rm->state == HAMMER2_REMOTE_OPEN && rm->cdev) {
 				cdev = rm->cdev;
@@ -5039,13 +5101,13 @@ hammer2_remote_root(hammer2_dev_t *cdev, struct hammer2_rcand *c)
 }
 
 static void
-hammer2_remote_span_mark(hammer2_dev_t *hmp, struct hammer2_rcand *c,
+hammer2_remote_span_mark(hammer2_peer_t *peer, struct hammer2_rcand *c,
     int slotted)
 {
 	struct hammer2_span *span;
 
-	hammer2_spin_ex(&hmp->span_spin);
-	TAILQ_FOREACH(span, &hmp->spanq, entry) {
+	hammer2_spin_ex(&peer->span_spin);
+	TAILQ_FOREACH(span, &peer->spanq, entry) {
 		if (span->state == c->state &&
 		    bcmp(&span->peer_id, &c->peer_id, sizeof(c->peer_id)) == 0) {
 			span->tried = 1;
@@ -5053,27 +5115,27 @@ hammer2_remote_span_mark(hammer2_dev_t *hmp, struct hammer2_rcand *c,
 			break;
 		}
 	}
-	hammer2_spin_unex(&hmp->span_spin);
+	hammer2_spin_unex(&peer->span_spin);
 }
 
 /*
  * Whether a span of this link is registered for the cluster id.
  */
 static int
-hammer2_remote_slotted(hammer2_dev_t *hmp, const struct uuid *clid)
+hammer2_remote_slotted(hammer2_peer_t *peer, const struct uuid *clid)
 {
 	struct hammer2_span *span;
 	int found = 0;
 
-	hammer2_spin_ex(&hmp->span_spin);
-	TAILQ_FOREACH(span, &hmp->spanq, entry) {
+	hammer2_spin_ex(&peer->span_spin);
+	TAILQ_FOREACH(span, &peer->spanq, entry) {
 		if (span->slotted &&
 		    bcmp(&span->peer_id, clid, sizeof(*clid)) == 0) {
 			found = 1;
 			break;
 		}
 	}
-	hammer2_spin_unex(&hmp->span_spin);
+	hammer2_spin_unex(&peer->span_spin);
 
 	return (found);
 }
@@ -5106,7 +5168,7 @@ hammer2_remote_local_elm(hammer2_pfs_t *pmp)
  * queued, still unregistered.
  */
 static int
-hammer2_remote_register(hammer2_dev_t *hmp, hammer2_dev_t *cdev,
+hammer2_remote_register(hammer2_peer_t *peer, hammer2_dev_t *cdev,
     struct hammer2_rcand *c)
 {
 	hammer2_pfs_t *pmp;
@@ -5115,8 +5177,8 @@ hammer2_remote_register(hammer2_dev_t *hmp, hammer2_dev_t *cdev,
 	char *name;
 	int found = 0, dead, count, i, j;
 
-	hammer2_spin_ex(&hmp->span_spin);
-	TAILQ_FOREACH(span, &hmp->spanq, entry) {
+	hammer2_spin_ex(&peer->span_spin);
+	TAILQ_FOREACH(span, &peer->spanq, entry) {
 		if (span->state == c->state && !span->tried &&
 		    bcmp(&span->peer_id, &c->peer_id, sizeof(c->peer_id)) == 0) {
 			span->tried = 1;
@@ -5124,7 +5186,7 @@ hammer2_remote_register(hammer2_dev_t *hmp, hammer2_dev_t *cdev,
 			break;
 		}
 	}
-	hammer2_spin_unex(&hmp->span_spin);
+	hammer2_spin_unex(&peer->span_spin);
 	if (!found)
 		return (ENOENT);
 
@@ -5184,7 +5246,7 @@ hammer2_remote_register(hammer2_dev_t *hmp, hammer2_dev_t *cdev,
 		pmp->pfs_nmasters = count;
 	hammer2_mtx_unlock(&iroot->lock);
 
-	hammer2_remote_span_mark(hmp, c, 1);
+	hammer2_remote_span_mark(peer, c, 1);
 	kprintf("HAMMER2: remote element %s registered at clindex %d, pfs_nmasters %d\n",
 	    c->name, j, pmp->pfs_nmasters);
 
@@ -5366,14 +5428,17 @@ hammer2_lease_reregister(hammer2_pfs_t *pmp)
 {
 	struct hammer2_remote *rm;
 	struct hammer2_span *span;
+	hammer2_peer_t *peer;
 	hammer2_dev_t *hmp, *cdev;
-	int i, j, n, open;
+	int i, j, k, n, open;
 
-	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+	for (k = 0; k < HAMMER2_MAXCLUSTER * HAMMER2_MAXPEERS; ++k) {
+		i = k / HAMMER2_MAXPEERS;
 		hmp = pmp->pfs_hmps[i];
 		if (hmp == NULL || hammer2_dev_is_conn(hmp))
 			continue;
-		rm = hmp->remote;
+		peer = &hmp->peers[k % HAMMER2_MAXPEERS];
+		rm = peer->remote;
 		if (rm == NULL)
 			continue;
 		spin_lock(&rm->lock);
@@ -5388,8 +5453,8 @@ hammer2_lease_reregister(hammer2_pfs_t *pmp)
 		if (cdev && j < HAMMER2_MAXCLUSTER)
 			continue;	/* registered on this link */
 		n = 0;
-		hammer2_spin_ex(&hmp->span_spin);
-		TAILQ_FOREACH(span, &hmp->spanq, entry) {
+		hammer2_spin_ex(&peer->span_spin);
+		TAILQ_FOREACH(span, &peer->spanq, entry) {
 			if (span->tried && bcmp(&span->peer_id, &pmp->pfs_clid,
 			    sizeof(pmp->pfs_clid)) == 0) {
 				span->tried = 0;
@@ -5397,7 +5462,7 @@ hammer2_lease_reregister(hammer2_pfs_t *pmp)
 				++n;
 			}
 		}
-		hammer2_spin_unex(&hmp->span_spin);
+		hammer2_spin_unex(&peer->span_spin);
 		if (n == 0)
 			continue;
 		kprintf("HAMMER2: lease replica asks %d span(s) of its cluster again\n",
@@ -5437,6 +5502,47 @@ hammer2_remote_is_source(hammer2_pfs_t *pmp)
 }
 
 /*
+ * Linux: whether another connection of this device has the candidate's
+ * element registered: one member reached by two links with two keys, which
+ * counted twice would make a master too many (doc/LEASE_PROTOCOL_DESIGN.md,
+ * section 12).  The newer link is the one its member dialed with the key it
+ * has now, after a reboot or a change of key, and nothing else ends the old
+ * one, so that is hung up here and the candidate waits for its spans to go.
+ * Under hammer2_mntlk.
+ */
+static int
+hammer2_remote_twice(hammer2_peer_t *self, const struct hammer2_rcand *c)
+{
+	struct hammer2_span *span;
+	hammer2_peer_t *peer;
+	int i, found, n = 0;
+
+	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
+		peer = &self->hmp->peers[i];
+		if (peer == self)
+			continue;
+		found = 0;
+		hammer2_spin_ex(&peer->span_spin);
+		TAILQ_FOREACH(span, &peer->spanq, entry) {
+			if (span->slotted &&
+			    !bcmp(&span->peer_id, &c->peer_id,
+			    sizeof(c->peer_id)) &&
+			    !bcmp(&span->pfs_id, &c->pfs_id,
+			    sizeof(c->pfs_id)))
+				found = 1;
+		}
+		hammer2_spin_unex(&peer->span_spin);
+		if (found == 0)
+			continue;
+		pr_info("hammer2: remote %s came on a newer link, ending the one it is registered on\n",
+		    c->name);
+		hammer2_remote_hangup(&peer->iocom);
+		++n;
+	}
+	return (n);
+}
+
+/*
  * The work item.  Candidates are the masters' spans not yet tried; each
  * root is fetched holding only the connection, then hammer2_mntlk is tried
  * and, when refused, the item requeues after a delay rather than wait,
@@ -5450,13 +5556,14 @@ hammer2_remote_reconcile(struct work_struct *work)
 	struct hammer2_remote *rm = container_of(to_delayed_work(work),
 	    struct hammer2_remote, regwork);
 	hammer2_dev_t *hmp = rm->hmp, *cdev, *ncdev = NULL;
+	hammer2_peer_t *peer = rm->peer;
 	struct hammer2_rcand *cand;
 	struct hammer2_span *span;
 	hammer2_pfs_t *pmp;
 	unsigned long delay = 0;
 	int n = 0, i, j, requeue = 0, error;
 
-	if ((hmp->iocom.flags & KDMSG_IOCOMF_PROTO2) == 0)
+	if ((peer->iocom.flags & KDMSG_IOCOMF_PROTO2) == 0)
 		return;
 	cand = kcalloc(HAMMER2_REMOTE_NCAND, sizeof(*cand), GFP_KERNEL);
 	if (cand == NULL)
@@ -5469,7 +5576,7 @@ hammer2_remote_reconcile(struct work_struct *work)
 		hammer2_remote_dev_ref(cdev);
 	spin_unlock(&rm->lock);
 	if (cdev == NULL) {
-		ncdev = hammer2_remote_dev_alloc(hmp);
+		ncdev = hammer2_remote_dev_alloc(peer);
 		spin_lock(&rm->lock);
 		if (ncdev && rm->state == HAMMER2_REMOTE_OPEN &&
 		    rm->cdev == NULL) {
@@ -5486,8 +5593,8 @@ hammer2_remote_reconcile(struct work_struct *work)
 	if (cdev == NULL)
 		goto out;
 
-	hammer2_spin_ex(&hmp->span_spin);
-	TAILQ_FOREACH(span, &hmp->spanq, entry) {
+	hammer2_spin_ex(&peer->span_spin);
+	TAILQ_FOREACH(span, &peer->spanq, entry) {
 		if (span->tried || span->pfs_type != HAMMER2_PFSTYPE_MASTER)
 			continue;
 		if (n == HAMMER2_REMOTE_NCAND) {
@@ -5501,26 +5608,26 @@ hammer2_remote_reconcile(struct work_struct *work)
 		strscpy(cand[n].name, span->peer_label, sizeof(cand[n].name));
 		++n;
 	}
-	hammer2_spin_unex(&hmp->span_spin);
+	hammer2_spin_unex(&peer->span_spin);
 
 	for (i = 0; i < n; ++i) {
 		if (!hammer2_remote_admitted(hmp, &cand[i].peer_id, HAMMER2_PFSTYPE_MASTER)) {
 			kprintf("HAMMER2: remote %s monitored: no enabled MASTER copyinfo row for its cluster\n",
 			    cand[i].name);
-			hammer2_remote_span_mark(hmp, &cand[i], 0);
+			hammer2_remote_span_mark(peer, &cand[i], 0);
 			continue;
 		}
-		if (!hammer2_link_binds(hmp, &cand[i].peer_id)) {
+		if (!hammer2_link_binds(peer, &cand[i].peer_id)) {
 			kprintf("HAMMER2: remote %s monitored: the link did not prove its cluster\n",
 			    cand[i].name);
-			hammer2_remote_span_mark(hmp, &cand[i], 0);
+			hammer2_remote_span_mark(peer, &cand[i], 0);
 			continue;
 		}
 		error = hammer2_remote_root(cdev, &cand[i]);
 		if (error) {
 			kprintf("HAMMER2: remote %s monitored: its root reads %08x\n",
 			    cand[i].name, error);
-			hammer2_remote_span_mark(hmp, &cand[i], 0);
+			hammer2_remote_span_mark(peer, &cand[i], 0);
 		}
 	}
 
@@ -5530,8 +5637,13 @@ hammer2_remote_reconcile(struct work_struct *work)
 		goto drop;
 	}
 	for (i = 0; i < n; ++i)
-		if (cand[i].chain)
-			hammer2_remote_register(hmp, cdev, &cand[i]);
+		if (cand[i].chain == NULL)
+			;
+		else if (hammer2_remote_twice(peer, &cand[i])) {
+			requeue = 1;
+			delay = HZ / 2;
+		} else
+			hammer2_remote_register(peer, cdev, &cand[i]);
 	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
 		if (pmp->iroot == NULL)
 			continue;
@@ -5540,7 +5652,7 @@ hammer2_remote_reconcile(struct work_struct *work)
 			continue;
 		for (j = 0; j < HAMMER2_MAXCLUSTER; ++j)
 			if (pmp->pfs_hmps[j] == cdev &&
-			    !hammer2_remote_slotted(hmp, &pmp->pfs_clid))
+			    !hammer2_remote_slotted(peer, &pmp->pfs_clid))
 				hammer2_remote_detach(pmp, j, "span deleted");
 	}
 	hammer2_lk_unlock(&hammer2_mntlk);
@@ -5561,9 +5673,9 @@ out:
  * simulates, when the item is disabled and this queues nothing.
  */
 void
-hammer2_remote_span(hammer2_dev_t *hmp)
+hammer2_remote_span(hammer2_peer_t *peer)
 {
-	struct hammer2_remote *rm = hmp->remote;
+	struct hammer2_remote *rm = peer->remote;
 
 	if (rm)
 		mod_delayed_work(system_dfl_wq, &rm->regwork, 0);
@@ -5620,12 +5732,12 @@ hammer2_remote_conn_end(struct hammer2_remote *rm)
 	hammer2_remote_snaps_drop(rm);
 	if (cdev)
 		hammer2_remote_dev_drop(cdev);	/* the link's reference */
-	hammer2_spin_ex(&rm->hmp->span_spin);
-	TAILQ_FOREACH(span, &rm->hmp->spanq, entry) {
+	hammer2_spin_ex(&rm->peer->span_spin);
+	TAILQ_FOREACH(span, &rm->peer->spanq, entry) {
 		span->tried = 1;	/* the old link's, whose DELETEs follow */
 		span->slotted = 0;
 	}
-	hammer2_spin_unex(&rm->hmp->span_spin);
+	hammer2_spin_unex(&rm->peer->span_spin);
 }
 
 /*
@@ -5640,16 +5752,16 @@ hammer2_remote_conn_end(struct hammer2_remote *rm)
  * after the enable sees it.
  */
 void
-hammer2_remote_connected(hammer2_dev_t *hmp)
+hammer2_remote_connected(hammer2_peer_t *peer)
 {
-	struct hammer2_remote *rm = hmp->remote;
+	struct hammer2_remote *rm = peer->remote;
 
 	if (rm == NULL)
 		return;
 	enable_delayed_work(&rm->regwork);
 	enable_delayed_work(&rm->pingwork);
 	enable_delayed_work(&rm->leasework);
-	if (hmp->iocom.flags & KDMSG_IOCOMF_PROTO2) {
+	if (peer->iocom.flags & KDMSG_IOCOMF_PROTO2) {
 		mod_delayed_work(system_dfl_wq, &rm->regwork, 0);
 #ifndef HAMMER2_NOKEEPALIVE
 		mod_delayed_work(system_dfl_wq, &rm->pingwork,

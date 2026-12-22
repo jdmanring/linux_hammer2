@@ -39,7 +39,7 @@ static void hammer2_autodmsg(kdmsg_msg_t *msg);
 static int hammer2_lnk_span_reply(kdmsg_state_t *state, kdmsg_msg_t *msg);
 static void hammer2_link_teardown(hammer2_dev_t *hmp);	/* XXX Linux */
 static void hammer2_link_work(struct work_struct *work);	/* XXX Linux */
-static void hammer2_cluster_tail(hammer2_dev_t *hmp, struct file *fp);	/* XXX Linux */
+static void hammer2_cluster_tail(hammer2_peer_t *peer, struct file *fp);	/* XXX Linux */
 
 /*
  * XXX Linux: the span table, one entry per open DMSG_SPAN_PROTO_2
@@ -48,25 +48,25 @@ static void hammer2_cluster_tail(hammer2_dev_t *hmp, struct file *fp);	/* XXX Li
  * entry is found by its state, so kern_dmsg's fields are not borrowed.
  */
 static void
-hammer2_span_dump(hammer2_dev_t *hmp)
+hammer2_span_dump(hammer2_peer_t *peer)
 {
 	struct hammer2_span *span;
 
 	if ((hammer2_debug & 0x0100) == 0)
 		return;
-	hammer2_spin_ex(&hmp->span_spin);
-	kprintf("H2 SPANTAB %d\n", hmp->nspans);
-	TAILQ_FOREACH(span, &hmp->spanq, entry) {
+	hammer2_spin_ex(&peer->span_spin);
+	kprintf("H2 SPANTAB %d\n", peer->nspans);
+	TAILQ_FOREACH(span, &peer->spanq, entry) {
 		kprintf("H2 SPAN type=%d label=%s pfs=", span->pfs_type,
 			span->pfs_label);
 		printf_uuid(&span->pfs_id);
 		kprintf("\n");
 	}
-	hammer2_spin_unex(&hmp->span_spin);
+	hammer2_spin_unex(&peer->span_spin);
 }
 
 static int
-hammer2_span_add(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
+hammer2_span_add(hammer2_peer_t *peer, kdmsg_msg_t *msg)
 {
 	struct hammer2_span *span;
 
@@ -76,12 +76,12 @@ hammer2_span_add(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
 	 * transaction; rate-limited, since the peer chooses how many it sends.
 	 * Stage 5.5 of the cluster note.
 	 */
-	if (!hammer2_link_binds(hmp, &msg->any.lnk_span.peer_id)) {
+	if (!hammer2_link_binds(peer, &msg->any.lnk_span.peer_id)) {
 		hprintf("cluster link refused a span of cluster %pUl, which the link did not prove\n",
 		    &msg->any.lnk_span.peer_id);
 		return (0);
 	}
-	span = hmalloc(sizeof(*span), hmp->mmsg, M_WAITOK | M_ZERO);
+	span = hmalloc(sizeof(*span), peer->hmp->mmsg, M_WAITOK | M_ZERO);
 	span->state = msg->state;
 	span->peer_id = msg->any.lnk_span.peer_id;
 	span->pfs_id = msg->any.lnk_span.pfs_id;
@@ -92,84 +92,99 @@ hammer2_span_add(hammer2_dev_t *hmp, kdmsg_msg_t *msg)
 	DMSG_TERMINATE_STRING(msg->any.lnk_span.peer_label);
 	bcopy(msg->any.lnk_span.peer_label, span->peer_label,
 	      sizeof(span->peer_label));
-	hammer2_spin_ex(&hmp->span_spin);
-	TAILQ_INSERT_TAIL(&hmp->spanq, span, entry);
-	++hmp->nspans;
-	hammer2_spin_unex(&hmp->span_spin);
-	hammer2_span_dump(hmp);
-	hammer2_remote_span(hmp);	/* a master's span may register */
+	hammer2_spin_ex(&peer->span_spin);
+	TAILQ_INSERT_TAIL(&peer->spanq, span, entry);
+	++peer->nspans;
+	hammer2_spin_unex(&peer->span_spin);
+	hammer2_span_dump(peer);
+	hammer2_remote_span(peer);	/* a master's span may register */
 	return (1);
 }
 
 static void
-hammer2_span_del(hammer2_dev_t *hmp, kdmsg_state_t *state)
+hammer2_span_del(hammer2_peer_t *peer, kdmsg_state_t *state)
 {
 	struct hammer2_span *span;
 	int slotted;
 
-	hammer2_spin_ex(&hmp->span_spin);
-	TAILQ_FOREACH(span, &hmp->spanq, entry) {
+	hammer2_spin_ex(&peer->span_spin);
+	TAILQ_FOREACH(span, &peer->spanq, entry) {
 		if (span->state == state)
 			break;
 	}
 	if (span == NULL) {
-		hammer2_spin_unex(&hmp->span_spin);
+		hammer2_spin_unex(&peer->span_spin);
 		return;
 	}
-	TAILQ_REMOVE(&hmp->spanq, span, entry);
-	--hmp->nspans;
+	TAILQ_REMOVE(&peer->spanq, span, entry);
+	--peer->nspans;
 	slotted = span->slotted;
-	hammer2_spin_unex(&hmp->span_spin);
-	hfree(span, hmp->mmsg, sizeof(*span));
-	hammer2_span_dump(hmp);
+	hammer2_spin_unex(&peer->span_spin);
+	hfree(span, peer->hmp->mmsg, sizeof(*span));
+	hammer2_span_dump(peer);
 	if (slotted)
-		hammer2_remote_span(hmp);	/* its element leaves */
+		hammer2_remote_span(peer);	/* its element leaves */
 }
 
 void
 hammer2_iocom_init(hammer2_dev_t *hmp)
 {
-	/*
-	 * Automatic LNK_CONN
-	 * Automatic LNK_SPAN handling
-	 * No automatic LNK_SPAN generation (we generate multiple spans
-	 *				     ourselves).
-	 */
-	kdmsg_iocom_init(&hmp->iocom, hmp,
-			 KDMSG_IOCOMF_AUTOCONN |
-			 KDMSG_IOCOMF_AUTORXSPAN,
-			 hmp->mmsg, hammer2_rcvdmsg);
-	TAILQ_INIT(&hmp->spanq);	/* XXX Linux */
-	hmp->nspans = 0;		/* XXX Linux: the span table */
-	hammer2_spin_init(&hmp->span_spin, "h2span");	/* XXX Linux */
-	hammer2_remote_init(hmp);	/* XXX Linux: the HM2 XOP API server */
+	hammer2_peer_t *peer;
+	int i;
+
+	hammer2_lease_setup(hmp);	/* Linux: before any link */
+	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
+		peer = &hmp->peers[i];
+		peer->hmp = hmp;
+		/*
+		 * Automatic LNK_CONN
+		 * Automatic LNK_SPAN handling
+		 * No automatic LNK_SPAN generation (we generate multiple spans
+		 *				     ourselves).
+		 */
+		kdmsg_iocom_init(&peer->iocom, peer,
+				 KDMSG_IOCOMF_AUTOCONN |
+				 KDMSG_IOCOMF_AUTORXSPAN,
+				 hmp->mmsg, hammer2_rcvdmsg);
+		TAILQ_INIT(&peer->spanq);	/* XXX Linux */
+		peer->nspans = 0;	/* XXX Linux: the span table */
+		hammer2_spin_init(&peer->span_spin, "h2span");	/* XXX Linux */
+		hammer2_remote_init(peer);	/* XXX Linux: the HM2 XOP API server */
+	}
 }
 
 void
 hammer2_iocom_uninit(hammer2_dev_t *hmp)
 {
 	struct hammer2_span *span;
+	hammer2_peer_t *peer;
+	int i;
 
 	/* XXX chain depend deadlck? */
 	hammer2_mtx_ex(&hmp->link_mtx);	/* XXX Linux: no attempt left */
 	hammer2_link_teardown(hmp);
 	hammer2_mtx_unlock(&hmp->link_mtx);
-	hammer2_remote_quiesce(hmp, 1);	/* XXX Linux: no request admitted or left */
-	if (hmp->iocom.mmsg)
-		kdmsg_iocom_uninit(&hmp->iocom);
-	hammer2_remote_uninit(hmp);	/* XXX Linux: after the reader is gone */
-	/*
-	 * XXX Linux: the teardown above delivers a simulated DELETE for
-	 * every open span on the writer thread, which empties the table
-	 * through hammer2_span_del(); both threads are gone when it
-	 * returns, so this sweep runs unlocked and finds nothing unless
-	 * the teardown missed an entry, which the line names.
-	 */
-	if (hmp->nspans)
-		kprintf("HAMMER2: %d span(s) left after the connection closed\n",
-			hmp->nspans);
-	while ((span = TAILQ_FIRST(&hmp->spanq)) != NULL)
-		hammer2_span_del(hmp, span->state);
+	/* XXX Linux: no request admitted or left on any connection */
+	for (i = 0; i < HAMMER2_MAXPEERS; ++i)
+		hammer2_remote_quiesce(&hmp->peers[i], 1);
+	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
+		peer = &hmp->peers[i];
+		if (peer->iocom.mmsg)
+			kdmsg_iocom_uninit(&peer->iocom);
+		hammer2_remote_uninit(peer);	/* XXX Linux: after the reader is gone */
+		/*
+		 * XXX Linux: the teardown above delivers a simulated DELETE
+		 * for every open span on the writer thread, which empties the
+		 * table through hammer2_span_del(); both threads are gone when
+		 * it returns, so this sweep runs unlocked and finds nothing
+		 * unless the teardown missed an entry, which the line names.
+		 */
+		if (peer->nspans)
+			kprintf("HAMMER2: %d span(s) left after the connection closed\n",
+				peer->nspans);
+		while ((span = TAILQ_FIRST(&peer->spanq)) != NULL)
+			hammer2_span_del(peer, span->state);
+	}
 }
 
 /*
@@ -181,12 +196,12 @@ hammer2_iocom_uninit(hammer2_dev_t *hmp)
 static void
 hammer2_link_swap(kdmsg_iocom_t *iocom)
 {
-	hammer2_dev_t *hmp = iocom->handle;
+	hammer2_peer_t *peer = iocom->handle;
 
-	hammer2_remote_swap(hmp);
-	hammer2_spin_ex(&hmp->link_spin);
-	hmp->link_rec = hmp->link_next;
-	hammer2_spin_unex(&hmp->link_spin);
+	hammer2_remote_swap(peer);
+	hammer2_spin_ex(&peer->hmp->link_spin);
+	peer->link_rec = peer->link_next;
+	hammer2_spin_unex(&peer->hmp->link_spin);
 }
 
 /*
@@ -195,19 +210,19 @@ hammer2_link_swap(kdmsg_iocom_t *iocom)
  * anything.  Stage 5.5 of the cluster note.
  */
 int
-hammer2_link_binds(hammer2_dev_t *hmp, const struct uuid *clid)
+hammer2_link_binds(hammer2_peer_t *peer, const struct uuid *clid)
 {
-	const struct hammer2_link_rec *r = &hmp->link_rec;
+	const struct hammer2_link_rec *r = &peer->link_rec;
 	int i, ok = 0;
 
-	hammer2_spin_ex(&hmp->link_spin);
+	hammer2_spin_ex(&peer->hmp->link_spin);
 	if (r->mode == HAMMER2_LINK_REC_PLAIN)
 		ok = 1;
 	else if (r->mode == HAMMER2_LINK_REC_PSK) {
 		for (i = 0; i < r->nclid && !ok; ++i)
 			ok = (bcmp(&r->clid[i], clid, sizeof(*clid)) == 0);
 	}
-	hammer2_spin_unex(&hmp->link_spin);
+	hammer2_spin_unex(&peer->hmp->link_spin);
 
 	return (ok);
 }
@@ -218,17 +233,17 @@ hammer2_link_binds(hammer2_dev_t *hmp, const struct uuid *clid)
  * doc/LEASE_PROTOCOL_DESIGN.md, section 12.
  */
 int
-hammer2_link_binds_key(hammer2_dev_t *hmp, const struct uuid *clid)
+hammer2_link_binds_key(hammer2_peer_t *peer, const struct uuid *clid)
 {
-	const struct hammer2_link_rec *r = &hmp->link_rec;
+	const struct hammer2_link_rec *r = &peer->link_rec;
 	int i, ok = 0;
 
-	hammer2_spin_ex(&hmp->link_spin);
+	hammer2_spin_ex(&peer->hmp->link_spin);
 	if (r->mode == HAMMER2_LINK_REC_PSK) {
 		for (i = 0; i < r->nclid && !ok; ++i)
 			ok = (bcmp(&r->clid[i], clid, sizeof(*clid)) == 0);
 	}
-	hammer2_spin_unex(&hmp->link_spin);
+	hammer2_spin_unex(&peer->hmp->link_spin);
 
 	return (ok);
 }
@@ -238,8 +253,10 @@ hammer2_link_binds_key(hammer2_dev_t *hmp, const struct uuid *clid)
  * run by the work item with the quiesce done.
  */
 static void
-hammer2_cluster_tail(hammer2_dev_t *hmp, struct file *fp)
+hammer2_cluster_tail(hammer2_peer_t *peer, struct file *fp)
 {
+	char name[16];	/* XXX Linux: a thread name's length */
+
 	/*
 	 * Closes old comm descriptor, kills threads, cleans up
 	 * states, then installs the new descriptor and creates
@@ -253,9 +270,15 @@ hammer2_cluster_tail(hammer2_dev_t *hmp, struct file *fp)
 	 * below, where its callback only monitors.  Seen once in a wire run:
 	 * the link up and every span closed.
 	 */
-	hmp->iocom.auto_callback = HAMMER2_CTL_NOCONNFIX ? NULL : hammer2_autodmsg;
-	hmp->iocom.swap_callback = hammer2_link_swap;	/* XXX Linux */
-	kdmsg_iocom_reconnect(&hmp->iocom, fp, "hammer2");
+	peer->iocom.auto_callback = HAMMER2_CTL_NOCONNFIX ? NULL : hammer2_autodmsg;
+	peer->iocom.swap_callback = hammer2_link_swap;	/* XXX Linux */
+	/* XXX Linux: the first entry keeps upstream's thread names */
+	if (peer == peer->hmp->peers)
+		ksnprintf(name, sizeof(name), "hammer2");
+	else
+		ksnprintf(name, sizeof(name), "hammer2.%d",
+		    (int)(peer - peer->hmp->peers));
+	kdmsg_iocom_reconnect(&peer->iocom, fp, name);
 	hammer2_ctl_connwait();	/* XXX Linux: the control's window, else nothing */
 
 	/*
@@ -268,30 +291,30 @@ hammer2_cluster_tail(hammer2_dev_t *hmp, struct file *fp)
 	 * AUTOTXSPAN, but we do use AUTORXSPAN so kdmsg tracks received
 	 * LNK_SPANs, and we simply monitor those messages.
 	 */
-	bzero(&hmp->iocom.auto_lnk_conn.peer_id,
-	      sizeof(hmp->iocom.auto_lnk_conn.peer_id));
-	/* hmp->iocom.auto_lnk_conn.peer_id = hmp->voldata.fsid; */
+	bzero(&peer->iocom.auto_lnk_conn.peer_id,
+	      sizeof(peer->iocom.auto_lnk_conn.peer_id));
+	/* peer->iocom.auto_lnk_conn.peer_id = hmp->voldata.fsid; */
 	/*
 	 * XXX Linux: the kernel speaks the HM2 XOP API since stage 2 of
 	 * doc/CLUSTER_PROTOCOL_DESIGN.md, so its LNK_CONN and its spans say
 	 * so; libdmsg reads neither field, a DragonFly kernel closes the span.
 	 */
-	hmp->iocom.auto_lnk_conn.proto_version = DMSG_SPAN_PROTO_2;
+	peer->iocom.auto_lnk_conn.proto_version = DMSG_SPAN_PROTO_2;
 #if 0
-	hmp->iocom.auto_lnk_conn.peer_type = hmp->voldata.peer_type;
+	peer->iocom.auto_lnk_conn.peer_type = hmp->voldata.peer_type;
 #endif
-	hmp->iocom.auto_lnk_conn.peer_type = DMSG_PEER_HAMMER2;
+	peer->iocom.auto_lnk_conn.peer_type = DMSG_PEER_HAMMER2;
 
 	/*
 	 * We just want to receive LNK_SPANs related to HAMMER2 matching
 	 * peer_id.
 	 */
-	hmp->iocom.auto_lnk_conn.peer_mask = 1LLU << DMSG_PEER_HAMMER2;
+	peer->iocom.auto_lnk_conn.peer_mask = 1LLU << DMSG_PEER_HAMMER2;
 
 #if 0
 	switch (ipdata->meta.pfs_type) {
 	case DMSG_PFSTYPE_CLIENT:
-		hmp->iocom.auto_lnk_conn.peer_mask &=
+		peer->iocom.auto_lnk_conn.peer_mask &=
 				~(1LLU << DMSG_PFSTYPE_CLIENT);
 		break;
 	default:
@@ -299,14 +322,14 @@ hammer2_cluster_tail(hammer2_dev_t *hmp, struct file *fp)
 	}
 #endif
 
-	bzero(&hmp->iocom.auto_lnk_conn.peer_label,
-	      sizeof(hmp->iocom.auto_lnk_conn.peer_label));
-	ksnprintf(hmp->iocom.auto_lnk_conn.peer_label,
-		  sizeof(hmp->iocom.auto_lnk_conn.peer_label),
+	bzero(&peer->iocom.auto_lnk_conn.peer_label,
+	      sizeof(peer->iocom.auto_lnk_conn.peer_label));
+	ksnprintf(peer->iocom.auto_lnk_conn.peer_label,
+		  sizeof(peer->iocom.auto_lnk_conn.peer_label),
 		  "%s/%s",
 		  init_utsname()->nodename, "hammer2-mount"); /* XXX Linux */
-	kdmsg_iocom_autoinitiate(&hmp->iocom, hammer2_autodmsg);
-	hammer2_remote_connected(hmp);	/* XXX Linux: after our LNK_CONN */
+	kdmsg_iocom_autoinitiate(&peer->iocom, hammer2_autodmsg);
+	hammer2_remote_connected(peer);	/* XXX Linux: after our LNK_CONN */
 	hprintf_each("cluster link handed to the message threads\n");	/* XXX Linux */
 }
 
@@ -392,12 +415,14 @@ hammer2_rcvdmsg(kdmsg_msg_t *msg)
  * instead of hammer2_chain's + direct I/O.  A high level XOP API is employed
  * to retain integrity across operations such as rename()s.
  */
-static void hammer2_update_spans(hammer2_dev_t *hmp, kdmsg_state_t *state);
+static void hammer2_update_spans(hammer2_peer_t *peer, kdmsg_state_t *state);
+static void hammer2_volconf_send(hammer2_peer_t *peer, int index);	/* XXX Linux */
 
 static void
 hammer2_autodmsg(kdmsg_msg_t *msg)
 {
-	hammer2_dev_t *hmp = msg->state->iocom->handle;
+	hammer2_peer_t *peer = msg->state->iocom->handle;	/* XXX Linux */
+	hammer2_dev_t *hmp = peer->hmp;
 	int copyid;
 
 	switch(msg->tcmd) {
@@ -422,7 +447,7 @@ hammer2_autodmsg(kdmsg_msg_t *msg)
 		    msg->any.lnk_conn.proto_version == DMSG_SPAN_PROTO_2) {
 			msg->state->iocom->flags |= KDMSG_IOCOMF_PROTO2;
 			kprintf("HAMMER2: peer speaks DMSG_SPAN_PROTO_2\n");
-			hammer2_remote_resume(hmp);	/* XXX Linux: lifts AWAITING */
+			hammer2_remote_resume(peer);	/* XXX Linux: lifts AWAITING */
 		}
 		break;
 	case DMSG_LNK_CONN | DMSGF_CREATE | DMSGF_REPLY:
@@ -443,13 +468,13 @@ hammer2_autodmsg(kdmsg_msg_t *msg)
 			copyid = 0;
 			while (copyid < HAMMER2_COPYID_COUNT) {
 				if (hmp->voldata.copyinfo[copyid].copyid)
-					hammer2_volconf_update(hmp, copyid);
+					hammer2_volconf_send(peer, copyid);
 				++copyid;
 			}
 			hammer2_voldata_unlock(hmp);
 
 			kprintf("HAMMER2: INITIATE SPANs\n");
-			hammer2_update_spans(hmp, msg->state);
+			hammer2_update_spans(peer, msg->state);
 		}
 		if ((msg->any.head.cmd & DMSGF_DELETE) &&
 		    msg->state && (msg->state->txcmd & DMSGF_DELETE) == 0) {
@@ -491,7 +516,7 @@ hammer2_autodmsg(kdmsg_msg_t *msg)
 			kprintf(" type=%d\n", msg->any.lnk_span.pfs_type);
 		}
 		if (msg->any.lnk_span.proto_version == DMSG_SPAN_PROTO_2 &&
-		    !hammer2_span_add(hmp, msg)) {	/* XXX Linux */
+		    !hammer2_span_add(peer, msg)) {	/* XXX Linux */
 			kdmsg_msg_reply(msg, DMSG_ERR_NOSUPP);
 			break;
 		}
@@ -503,7 +528,7 @@ hammer2_autodmsg(kdmsg_msg_t *msg)
 		 */
 		if (hammer2_debug & 0x0100)
 			kprintf("H2 -RXSPAN\n");
-		hammer2_span_del(hmp, msg->state);	/* XXX Linux */
+		hammer2_span_del(peer, msg->state);	/* XXX Linux */
 		break;
 	default:
 		break;
@@ -514,7 +539,7 @@ hammer2_autodmsg(kdmsg_msg_t *msg)
  * Update LNK_SPAN state
  */
 static void
-hammer2_update_spans(hammer2_dev_t *hmp, kdmsg_state_t *state)
+hammer2_update_spans(hammer2_peer_t *peer, kdmsg_state_t *state)
 {
 	const hammer2_inode_data_t *ripdata;
 	hammer2_chain_t *parent;
@@ -531,7 +556,7 @@ hammer2_update_spans(hammer2_dev_t *hmp, kdmsg_state_t *state)
 	 * cluster->pmp will incorrectly point to spmp and must be fixed
 	 * up later on.
 	 */
-	spmp = hmp->spmp;
+	spmp = peer->hmp->spmp;
 	hammer2_inode_lock(spmp->iroot, 0);
 	error = 0;
 
@@ -558,10 +583,10 @@ hammer2_update_spans(hammer2_dev_t *hmp, kdmsg_state_t *state)
 		kprintf("UPDATE SPANS: %s\n", ripdata->filename);
 #endif
 		/* XXX Linux: only the cluster ids the link proved */
-		if (!hammer2_link_binds(hmp, &ripdata->meta.pfs_clid))
+		if (!hammer2_link_binds(peer, &ripdata->meta.pfs_clid))
 			goto next;
 
-		rmsg = kdmsg_msg_alloc(&hmp->iocom.state0,
+		rmsg = kdmsg_msg_alloc(&peer->iocom.state0,
 				       DMSG_LNK_SPAN | DMSGF_CREATE,
 				       hammer2_lnk_span_reply, NULL);
 		rmsg->any.lnk_span.peer_id = ripdata->meta.pfs_clid;
@@ -610,9 +635,10 @@ hammer2_lnk_span_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
  * Volume configuration updates are passed onto the userland service
  * daemon via the open LNK_CONN transaction.
  */
-void
-hammer2_volconf_update(hammer2_dev_t *hmp, int index)
+static void
+hammer2_volconf_send(hammer2_peer_t *peer, int index)
 {
+	hammer2_dev_t *hmp = peer->hmp;
 	kdmsg_msg_t *msg;
 
 	/* XXX interlock against connection state termination */
@@ -624,12 +650,12 @@ hammer2_volconf_update(hammer2_dev_t *hmp, int index)
 	 * all.  A PSK link sends only the rows of cluster ids it proved.
 	 * Stage 5.5 of the cluster note.
 	 */
-	lockmgr(&hmp->iocom.msglk, LK_EXCLUSIVE);
-	kprintf("volconf update %p\n", hmp->iocom.conn_state);
-	if (hmp->iocom.conn_state &&
-	    hammer2_link_binds(hmp, &hmp->voldata.copyinfo[index].pfs_clid)) {
+	lockmgr(&peer->iocom.msglk, LK_EXCLUSIVE);
+	kprintf("volconf update %p\n", peer->iocom.conn_state);
+	if (peer->iocom.conn_state &&
+	    hammer2_link_binds(peer, &hmp->voldata.copyinfo[index].pfs_clid)) {
 		kprintf("TRANSMIT VOLCONF VIA OPEN CONN TRANSACTION\n");
-		msg = kdmsg_msg_alloc(hmp->iocom.conn_state,
+		msg = kdmsg_msg_alloc(peer->iocom.conn_state,
 				      DMSG_LNK_HAMMER2_VOLCONF,
 				      NULL, NULL);
 		H2_LNK_VOLCONF(msg)->copy = hmp->voldata.copyinfo[index];
@@ -645,14 +671,24 @@ hammer2_volconf_update(hammer2_dev_t *hmp, int index)
 		if (msg->state->flags & KDMSG_STATE_DYING)
 			kprintf("hammer2: volconf queued on a dying circuit\n");
 #endif
-		kdmsg_msg_write_locked(&hmp->iocom, msg);
+		kdmsg_msg_write_locked(&peer->iocom, msg);
 	}
-	lockmgr(&hmp->iocom.msglk, LK_RELEASE);
+	lockmgr(&peer->iocom.msglk, LK_RELEASE);
+}
+
+/* XXX Linux: a changed row, on every connection */
+void
+hammer2_volconf_update(hammer2_dev_t *hmp, int index)
+{
+	int i;
+
+	for (i = 0; i < HAMMER2_MAXPEERS; ++i)
+		hammer2_volconf_send(&hmp->peers[i], index);
 }
 
 /*
  * XXX Linux: a link attempt.  Every intake, RECLUSTER and the mount's
- * cluster_fd=, hooks one on the device and ends in the device's work item,
+ * cluster_fd=, hooks one on the device's list and ends in its work item,
  * which runs the reconnect tail below; the mount holds hammer2_mntlk across
  * its intake and the tail's quiesce needs that lock, so the tail cannot run
  * on the intake's thread.  Whoever unhooks the attempt under link_spin
@@ -666,6 +702,7 @@ hammer2_volconf_update(hammer2_dev_t *hmp, int index)
  * TLS link section, is the design.
  */
 struct hammer2_link {
+	struct list_head	entry;		/* hmp->links while hooked */
 	hammer2_dev_t		*hmp;
 	struct file		*fp;
 	struct hammer2_link_tls	tls;		/* the intake's inputs */
@@ -673,6 +710,7 @@ struct hammer2_link {
 	key_serial_t		peerid;		/* the key the peer proved */
 	int			status;		/* the handshake's, negative */
 	int			submitted;
+	int			hooked;
 	struct completion	done;
 };
 
@@ -784,25 +822,47 @@ hammer2_link_admitted(const struct hammer2_link *l)
  * cluster ids are those the intake bound to that key.
  */
 static void
-hammer2_link_stage(hammer2_dev_t *hmp, const struct hammer2_link *l)
+hammer2_link_proved(const struct hammer2_link *l, struct hammer2_link_rec *r)
 {
-	struct hammer2_link_rec r;
 	int i;
 
-	memset(&r, 0, sizeof(r));
-	r.mode = HAMMER2_LINK_REC_PLAIN;
+	memset(r, 0, sizeof(*r));
+	r->mode = HAMMER2_LINK_REC_PLAIN;
 	if (hammer2_link_psk(l)) {
-		r.mode = HAMMER2_LINK_REC_PSK;
-		r.serial = (l->tls.role == HAMMER2_LINK_TLS_SERVER) ?
+		r->mode = HAMMER2_LINK_REC_PSK;
+		r->serial = (l->tls.role == HAMMER2_LINK_TLS_SERVER) ?
 		    l->peerid : l->tls.keys[0];
 		for (i = 0; i < l->tls.nbind; ++i) {
-			if (l->tls.keys[l->tls.bind[i].slot] == r.serial)
-				r.clid[r.nclid++] = l->tls.bind[i].clid;
+			if (l->tls.keys[l->tls.bind[i].slot] == r->serial)
+				r->clid[r->nclid++] = l->tls.bind[i].clid;
 		}
 	}
-	hammer2_spin_ex(&hmp->link_spin);
-	hmp->link_next = r;
-	hammer2_spin_unex(&hmp->link_spin);
+}
+
+/*
+ * The connection a completed link takes: the one its key names, whose old
+ * link it replaces, else the first that carries none.  A plaintext link is
+ * the key 0, so it replaces a plaintext link alone.  NULL when seven other
+ * members are linked.  Only the device's one work item installs a record or
+ * starts a connection, so the choice holds until its tail has run.
+ */
+static hammer2_peer_t *
+hammer2_link_peer(hammer2_dev_t *hmp, const struct hammer2_link_rec *r)
+{
+	hammer2_peer_t *peer, *idle = NULL;
+	int i;
+
+	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
+		peer = &hmp->peers[i];
+		if (peer->link_rec.mode == r->mode &&
+		    peer->link_rec.serial == r->serial)
+			return (peer);
+		if (idle == NULL && (peer->link_rec.mode ==
+		    HAMMER2_LINK_REC_NOTHING ||
+		    (READ_ONCE(peer->iocom.flags) & KDMSG_IOCOMF_EXITNOACC)))
+			idle = peer;
+	}
+	return (idle);
 }
 
 /*
@@ -872,23 +932,65 @@ hammer2_link_devinit(hammer2_dev_t *hmp)
 {
 	hammer2_spin_init(&hmp->link_spin, "h2link");
 	hammer2_mtx_init(&hmp->link_mtx, "h2linkm");
+	INIT_LIST_HEAD(&hmp->links);
+	spin_lock_init(&hmp->promise.lock);
 	INIT_DELAYED_WORK(&hmp->link_work, hammer2_link_work);
 }
 
-/* Unhook the device's attempt if it is submitted; the caller owns it. */
-static struct hammer2_link *
-hammer2_link_claim(hammer2_dev_t *hmp)
+/* Under link_spin: an intake hooks its attempt, which nothing refuses. */
+static void
+hammer2_link_hook(hammer2_dev_t *hmp, struct hammer2_link *l)
 {
-	struct hammer2_link *l;
+	l->hooked = 1;
+	list_add_tail(&l->entry, &hmp->links);
+	++hmp->nlinks;
+}
+
+/* Unhook a submitted attempt; the caller owns it unless a teardown does. */
+static int
+hammer2_link_claim(hammer2_dev_t *hmp, struct hammer2_link *l)
+{
+	int ok;
 
 	hammer2_spin_ex(&hmp->link_spin);
-	l = hmp->link;
-	if (l != NULL && l->submitted)
-		hmp->link = NULL;
-	else
-		l = NULL;
+	ok = l->hooked;
+	if (ok) {
+		l->hooked = 0;
+		list_del(&l->entry);
+		--hmp->nlinks;
+	}
 	hammer2_spin_unex(&hmp->link_spin);
-	return (l);
+	return (ok);
+}
+
+/*
+ * The first submitted attempt whose handshake is over or out of time, still
+ * hooked, its status copied out; NULL with the jiffies to the next deadline
+ * in *waitp, 0 with none pending.  The attempt stays valid through the
+ * work, since a teardown frees none before the work has returned.
+ */
+static struct hammer2_link *
+hammer2_link_ready(hammer2_dev_t *hmp, int *statusp, unsigned long *waitp)
+{
+	struct hammer2_link *l, *found = NULL;
+	unsigned long now = jiffies;
+
+	*waitp = 0;
+	hammer2_spin_ex(&hmp->link_spin);
+	list_for_each_entry(l, &hmp->links, entry) {
+		if (!l->submitted)
+			continue;
+		if (l->status == -EINPROGRESS && time_before(now, l->deadline)) {
+			if (*waitp == 0 || l->deadline - now < *waitp)
+				*waitp = l->deadline - now;
+			continue;
+		}
+		*statusp = l->status;
+		found = l;
+		break;
+	}
+	hammer2_spin_unex(&hmp->link_spin);
+	return (found);
 }
 
 /* End an owned attempt that will not become the link. */
@@ -905,102 +1007,101 @@ hammer2_link_end(struct hammer2_link *l, const char *why)
 }
 
 /*
- * The teardown, under link_mtx: an intake that finds an attempt hooked,
- * and hammer2_iocom_uninit() before its quiesce, which holds hammer2_mntlk.
- * A work in its try-lock loop finds nothing hooked once this unhooks and
- * returns, and a work past its claim holds hammer2_mntlk only through the
- * quiesce, so the cancel below never waits on the caller's own lock.
+ * The device's teardown of its attempts, under link_mtx, from
+ * hammer2_iocom_uninit() before its quiesce, which holds hammer2_mntlk.
+ * The work in its try-lock loop finds its attempt unhooked and returns, and
+ * a work past its claim holds hammer2_mntlk only through the quiesce, so
+ * the cancel below never waits on the caller's own lock.
  */
 static void
 hammer2_link_teardown(hammer2_dev_t *hmp)
 {
-	struct hammer2_link *l;
+	struct hammer2_link *l, *n;
+	LIST_HEAD(left);
 
 	hammer2_spin_ex(&hmp->link_spin);
-	l = hmp->link;
-	hmp->link = NULL;
+	list_for_each_entry(l, &hmp->links, entry)
+		l->hooked = 0;
+	list_splice_init(&hmp->links, &left);
+	hmp->nlinks = 0;
 	hammer2_spin_unex(&hmp->link_spin);
-	if (l != NULL) {
+	list_for_each_entry(l, &left, entry) {
 		hammer2_link_cancel(l);
 		wait_for_completion(&l->done);
 	}
 	cancel_delayed_work_sync(&hmp->link_work);
-	if (l != NULL)
+	list_for_each_entry_safe(l, n, &left, entry)
 		hammer2_link_end(l, NULL);
 }
 
+/*
+ * One work item for every attempt of the device, so no two of them quiesce
+ * or start a connection at once, and two that proved one key replace each
+ * other in turn.
+ */
 static void
 hammer2_link_work(struct work_struct *work)
 {
 	hammer2_dev_t *hmp = container_of(to_delayed_work(work),
 	    hammer2_dev_t, link_work);
+	struct hammer2_link_rec rec;
 	struct hammer2_link *l;
-	unsigned long deadline = 0;
-	int status = 0, submitted = 0, admitted = 1;
+	hammer2_peer_t *peer;
+	unsigned long wait;
+	int status;
 
-	hammer2_spin_ex(&hmp->link_spin);
-	if (hmp->link != NULL) {
-		status = hmp->link->status;
-		submitted = hmp->link->submitted;
-		deadline = hmp->link->deadline;
-		admitted = hammer2_link_admitted(hmp->link);
-	}
-	hammer2_spin_unex(&hmp->link_spin);
-	if (!submitted)
-		return;
-	if (status == -EINPROGRESS) {
-		/*
-		 * A timer armed for an earlier attempt, or spent by a work
-		 * that found nothing, is re-armed at this attempt's deadline.
-		 */
-		unsigned long now = jiffies;	/* Linux: read once */
-
-		if (time_before(now, deadline)) {
+again:
+	l = hammer2_link_ready(hmp, &status, &wait);
+	if (l == NULL) {
+		if (wait)
 			queue_delayed_work(system_dfl_long_wq, &hmp->link_work,
-			    deadline - now);
-			return;
-		}
-		l = hammer2_link_claim(hmp);
-		if (l != NULL) {
+			    wait);
+		return;
+	}
+	if (status == -EINPROGRESS) {
+		if (hammer2_link_claim(hmp, l)) {
 			hammer2_link_cancel(l);
 			hammer2_link_end(l, "the handshake timed out");
 		}
-		return;
+		goto again;
 	}
-	if (status != 0 || !admitted) {
-		l = hammer2_link_claim(hmp);
-		if (l != NULL)
+	if (status != 0 || !hammer2_link_admitted(l)) {
+		if (hammer2_link_claim(hmp, l))
 			hammer2_link_end(l, status != 0 ?
 			    "the handshake failed" :
 			    "the peer's key is not one the intake admits");
-		return;
+		goto again;
 	}
 	while (!hammer2_lk_tryex(&hammer2_mntlk)) {
-		if (READ_ONCE(hmp->link) == NULL)
+		if (!READ_ONCE(l->hooked))
 			return;
 		schedule_timeout_uninterruptible(msecs_to_jiffies(10));
 	}
-	l = hammer2_link_claim(hmp);
-	if (l == NULL) {
+	if (!hammer2_link_claim(hmp, l)) {
 		hammer2_lk_unlock(&hammer2_mntlk);
-		return;
-	}
-	if (l->status != 0) {
-		hammer2_lk_unlock(&hammer2_mntlk);
-		hammer2_link_end(l, "the handshake failed");
 		return;
 	}
 	wait_for_completion(&l->done);
-	hammer2_remote_quiesce(hmp, 0);	/* the old connection's requests */
+	hammer2_link_proved(l, &rec);
+	peer = hammer2_link_peer(hmp, &rec);
+	if (peer == NULL) {
+		hammer2_lk_unlock(&hammer2_mntlk);
+		hammer2_link_end(l, "no connection left for another member");
+		goto again;
+	}
+	hammer2_remote_quiesce(peer, 0);	/* the old connection's requests */
 	/*
 	 * Linux: stage 5.5's controls, a hold after the quiesce with
 	 * hammer2_mntlk held and the old connection still up.
 	 */
 	HAMMER2_DEBUG_HOLD(hammer2_link_hold_ms, "cluster link");
-	hammer2_link_stage(hmp, l);	/* installed at the swap */
+	hammer2_spin_ex(&hmp->link_spin);
+	peer->link_next = rec;		/* installed at the swap */
+	hammer2_spin_unex(&hmp->link_spin);
 	hammer2_lk_unlock(&hammer2_mntlk);
-	hammer2_cluster_tail(hmp, l->fp);	/* kdmsg owns the file now */
+	hammer2_cluster_tail(peer, l->fp);	/* kdmsg owns the file now */
 	kfree(l);
+	goto again;
 }
 
 /*
@@ -1038,13 +1139,24 @@ hammer2_cluster_reconnect(hammer2_dev_t *hmp, struct file *fp,
 	l->status = -EINPROGRESS;
 	init_completion(&l->done);
 	hammer2_mtx_ex(&hmp->link_mtx);
-	hammer2_link_teardown(hmp);
+	hammer2_spin_ex(&hmp->link_spin);
+	if (hmp->nlinks >= HAMMER2_MAXPEERS)
+		error = EBUSY;
+	hammer2_spin_unex(&hmp->link_spin);
+	if (error) {
+		hammer2_mtx_unlock(&hmp->link_mtx);
+		hprintf_each("cluster link refused: %d handshakes pending\n",
+		    HAMMER2_MAXPEERS);
+		fdrop(fp);
+		kfree(l);
+		return (error);
+	}
 	if (!hammer2_link_psk(l)) {
 		complete_all(&l->done);	/* no handshake to wait for */
 		hammer2_spin_ex(&hmp->link_spin);
 		l->status = 0;
 		l->submitted = 1;
-		hmp->link = l;
+		hammer2_link_hook(hmp, l);
 		hammer2_spin_unex(&hmp->link_spin);
 		mod_delayed_work(system_dfl_long_wq, &hmp->link_work, 0);
 		hammer2_mtx_unlock(&hmp->link_mtx);
@@ -1062,14 +1174,12 @@ hammer2_cluster_reconnect(hammer2_dev_t *hmp, struct file *fp,
 	    msecs_to_jiffies(READ_ONCE(hammer2_cluster_tls_timeout_ms));
 	l->deadline = deadline;
 	hammer2_spin_ex(&hmp->link_spin);
-	hmp->link = l;
+	hammer2_link_hook(hmp, l);
 	hammer2_spin_unex(&hmp->link_spin);
 	error = hammer2_link_submit(l);
 	if (error) {
 		/* Done is never called; nothing else ever saw it hooked. */
-		hammer2_spin_ex(&hmp->link_spin);
-		hmp->link = NULL;
-		hammer2_spin_unex(&hmp->link_spin);
+		hammer2_link_claim(hmp, l);
 		hammer2_mtx_unlock(&hmp->link_mtx);
 		hprintf_each("cluster link refused: the handshake was not submitted (%d)\n",
 		    error);
