@@ -651,9 +651,9 @@ hammer2_volconf_send(hammer2_peer_t *peer, int index)
 	 * Stage 5.5 of the cluster note.
 	 */
 	lockmgr(&peer->iocom.msglk, LK_EXCLUSIVE);
-	kprintf("volconf update %p\n", peer->iocom.conn_state);
 	if (peer->iocom.conn_state &&
 	    hammer2_link_binds(peer, &hmp->voldata.copyinfo[index].pfs_clid)) {
+		kprintf("volconf update %p\n", peer->iocom.conn_state);
 		kprintf("TRANSMIT VOLCONF VIA OPEN CONN TRANSACTION\n");
 		msg = kdmsg_msg_alloc(peer->iocom.conn_state,
 				      DMSG_LNK_HAMMER2_VOLCONF,
