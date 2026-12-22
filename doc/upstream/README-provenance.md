@@ -876,3 +876,12 @@ state holds was not read, so what is claimed for upstream is the second
 abort and not a hang. No BSD port carries the file.
 `bugs.dragonflybsd.org` was not searched, for the proof-of-work reason
 above, so it is not claimed unreported.
+
+## hammer2_vnops-removal-on-a-full-volume
+
+`ports-hammer2_vnops-removal-on-a-full-volume.md`, a question and not a
+patch. The BSD ports refuse a removal at the threshold root's own writes
+stop at, where DragonFly refuses none, and a comment there names
+DragonFly's commit, so the difference is a choice. The note says what
+follows from it on a volume root has filled, what was read on this port,
+and at which heads the lines were read on 2026-12-22.
