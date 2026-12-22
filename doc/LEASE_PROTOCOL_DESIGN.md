@@ -3254,8 +3254,9 @@ otherwise delete the snapshot the first is reading. The number stands
 behind the suffix, where no PFS's own name can run into it. A crash
 leaves the snapshot under its number, and the replica's next link may be
 another, so a request deletes every number of its label that no link
-records. The lease itself is
-as it was: it asks, renews with and is acknowledged by one other member,
+records. An ended link's record is dropped by the same request, since a
+member that moved to a new key never uses the old entry again. The lease
+itself is as it was: it asks, renews with and is acknowledged by one other member,
 and each place that takes the first says so in a `DEFER` naming the
 third member.
 
@@ -3297,7 +3298,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3200`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3210`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
