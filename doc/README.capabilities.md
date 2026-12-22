@@ -125,6 +125,18 @@ by running the scan on its own thread; it is not a missing operation, it
 is a missing convenience, and the difference matters when sizing a port
 against upstream.
 
+A 32-bit process on a 64-bit kernel is refused: the port sets
+`.unlocked_ioctl` and no `.compat_ioctl`, so every command answers it
+`ENOTTY`, read on a guest with one program built both ways. The structures
+hold a pointer in one place, `hammer2_ioc_volume_list`, whose translation
+would be written for no known caller.
+DEFER(a consumer with a 32-bit userland): `.compat_ioctl`, that structure
+translated and the others' layouts compared under `-m32`.
+
+A mount remounted read-only still takes the row commands. They ask the
+device, which stays open read-write until its last mount is gone, and not
+the mount; a volume first mounted read-only answers `EROFS`.
+
 So the answer to "is every upstream ioctl implemented" is no, by that one
 name, and the answer to "is anything missing that a consumer would
 expect" is the same name. Both statements are here so neither has to be

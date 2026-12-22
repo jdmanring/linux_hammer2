@@ -3340,7 +3340,10 @@ A third member breaks eight things two could not show, and each has a rule:
    does so only while its rows still name that term, since a member that has
    itself taken a later one keeps the old entry, and only where the promise
    is a grant's: a term a member raised itself to and merely renewed is on
-   no media, and a crash would let it vote in that term twice.
+   no media, and a crash would let it vote in that term twice. A grant
+   renewed by the member it was made to stays a grant. With two members the
+   voter renews the candidate from the moment it granted, so by the second
+   asking the promise has always been a renewal's as well.
 7. An old source renewed. A voter that grants detaches the holder it was
    renewing, since that member may be a candidate for the same term and
    would take the promise over with its next pong. Rule 6 then still
@@ -3449,7 +3452,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3334`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3339`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
