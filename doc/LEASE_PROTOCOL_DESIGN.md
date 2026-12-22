@@ -2829,7 +2829,7 @@ to nobody.
 | repair source fails during repair | the new holder lost during a demotion pass: two masters, no writer until it returns; three, the next election excludes the demoted member (not level), 4 |
 | volume removed during background sync | 3.2.6, the archive's assignment |
 | ENOSPC during sync | section 5's F1 with a replica filled under the holder: `H2_LEASE=full`, and its `late` arm for the figure that came too early, 3.2 |
-| ENOSPC during repair | the demotion pass on a device 32 MiB above its reserve, its source 256 MiB ahead (`H2_LEASE_DEMOTE=full`): no pass verifies and no level is recorded until the room is back, 3.2 |
+| ENOSPC during repair | the demotion pass on a device 32 MiB above its reserve, its source 256 MiB ahead (`H2_LEASE_DEMOTE=full`): no pass should verify and no level be recorded until the room is back, 3.2. The cell fails: the pass takes the device's reserve too, and nothing there commits afterwards |
 | power cut after volume-header write attempt | 3.2.3, a cut between a term's persist and its answer (section 2's write order), plus the local `crash-matrix.sh` cells |
 
 ### The election cut, as built
