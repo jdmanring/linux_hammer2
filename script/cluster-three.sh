@@ -63,6 +63,12 @@
 #             vote, it copies each holder in turn through a handover, lets
 #             go of one whose term lapsed while the link to it stayed up,
 #             and finds the next.
+#   member    a member leaves and comes back. The holder deletes its row with
+#             the link up, which moves nothing in the term; it unmounts with
+#             both peers silent, inside the bound; no term is granted while
+#             the other two count differently, and one is once both rows are
+#             gone; the last row's delete is refused. Then rows on every
+#             device, its links last, and it is elected.
 #
 # H2_THREE_KO loads a prebuilt HAMMER2_LOCKDEBUG module on all three in
 # place of the build, which is how a control runs. The controls, each a
@@ -94,7 +100,7 @@ RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
-case $CELL:$CTL in handover:0|lost:0|minority:0|quorum:[01]|missed:0|vote:0|slave:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
+case $CELL:$CTL in handover:0|lost:0|minority:0|quorum:[01]|missed:0|vote:0|slave:0|member:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
 cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 sshof() { case $1 in A) echo "$SA";; B) echo "$SB";; C) echo "$SC";; esac; }
 domof() { case $1 in A) echo "$GA";; B) echo "$GB";; C) echo "$GC";; esac; }
@@ -150,7 +156,10 @@ cat > "$W/three.sh" <<'GUEST'
 # over <tag> <name>: the one block of a file written and fsynced, tid <tag>
 # <name>: that block's transaction id and check code on this member's media,
 # and the blocks its passes found with their source's id and not its content;
-# big <tag> <MiB>: a file of random bytes and its fsync
+# big <tag> <MiB>: a file of random bytes and its fsync; del <tag> <peer>: the
+# row that dials it deleted, the rows left, the links and elements ended
+# meanwhile; leave <tag>: CL and ROOT unmounted, the time and the link
+# threads left; back <tag>: mounted again as lease.sh boot mounts them
 P=/sys/module/hammer2/parameters
 RG='remote element CL registered at clindex 1'
 IDL='syncsnap: idle clindex'
@@ -277,6 +286,23 @@ tid)
 	d && i == want && match($0, /mod=[0-9a-f]+/) { t = substr($0, RSTART + 4, RLENGTH - 4) }
 	d && i == want && match($0, /xxh=[0-9a-f]+/) { print t, substr($0, RSTART + 4, RLENGTH - 4); exit }')"
 	echo "$2-twice $(klog 'syncsnap: one tid, two contents')"
+	;;
+del)
+	e0=$(klog 'ending the link\|remote element CL at clindex 1 detached'); h0=$(threads)
+	/tmp/h2service del $R --copyid "$(cat /tmp/h2three.id-$3)" > /tmp/h2three.del 2>&1; echo "$2-rc $?"
+	echo "$2-err $(sed -n 's/^h2service: REMOTE_DEL: //p' /tmp/h2three.del)"
+	echo "$2-rows $(/tmp/h2service scan $R | sed -n 's/^h2service: \([0-9]*\) row(s)$/\1/p')"
+	sleep 2; echo "$2-ended $(( $(klog 'ending the link\|remote element CL at clindex 1 detached') - e0 + h0 - $(threads) ))"
+	;;
+leave)
+	t0=$(date +%s%N)
+	umount $C; echo "$2-cl-rc $?"; umount $R; echo "$2-root-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
+	echo "$2-threads $(threads)"; echo "$2-shut $(klog 'shitcanning unresponsive pipe')"
+	;;
+back)
+	mount -t hammer2 /dev/vdb@ROOT $R; echo "$2-root-rc $?"
+	mount -t hammer2 -o ro /dev/vdb@CL $C; echo "$2-cl-rc $?"
 	;;
 big)
 	t0=$(date +%s%N)
@@ -544,6 +570,25 @@ steps_slave() {
 	phase C lease.sh served cs
 	H=$N FT=3
 }
+steps_member() {
+	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
+	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N")
+	phase $P three.sh del dl p$O; phase $O three.sh seen dl; phase $P three.sh lat la 20 60
+	for g in $N $O; do phase $g three.sh has h2 la; done
+	relaysig STOP $P $O; relaysig STOP $N $O
+	phase $O three.sh leave lv
+	relaysig CONT $P $O; relaysig CONT $N $O
+	phase $P lease.sh ro lo; phase $N lease.sh rw nh
+	phase $N three.sh del dn p$O; phase $N lease.sh rw nn; phase $N lease.sh write wn; phase $P three.sh has h3 wn
+	phase $P three.sh del dx p$N; phase $N lease.sh write wm; phase $P three.sh has h4 wm
+	phase $P three.sh row p$O "$clid" "$HOST_ADDR" "$(portof $P$O)"; phase $N three.sh row p$O "$clid" "$HOST_ADDR" "$(portof $N$O)"
+	phase $O three.sh back bo; link d1 $P $O; link d1 $N $O
+	phase $O three.sh has h5 wm; phase $N lease.sh write wr; for g in $P $O; do phase $g three.sh has h6 wr; done
+	phase $N lease.sh ro l2; phase $O lease.sh rw on; phase $O lease.sh write wo
+	for g in $P $N; do phase $g three.sh has h7 wo; done
+	H=$O FT=3
+}
 steps_handover() {
 	# 1
 	phase $P lease.sh rw lm && phase $P lease.sh write w1 &&
@@ -701,6 +746,17 @@ checks_slave() {
 	is $N ln-lapsed 1 && is C cg-gone 1; check "lapse: the SLAVE lets its idle source go once the holder's term has lapsed, its own link to it still up" $? "lapses $(val $N ln-lapsed), let go $(val C cg-gone) after $(val C cg-wait) s"
 	won $N n3 3 2 2 && got $P h5 && got C h5; check "lapse: elected again at term 3, the holder is found by both others and its file copied" $? "$(el $N n3); $(gotw $P h5); $(gotw C h5)"
 	want=25 what="the holders' five and the 20 fsynced"
+}
+checks_member() {
+	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
+	is $P dl-rc 0 && is $P dl-rows 1 && is $P dl-ended 0 && is $O dl-silent0 0 && lat $P la 20 && is $P la-ended 0 && got $N h2 && got $O h2; check "delete: the holder deletes a member's row with the link up; the link and the term stay, and its fsyncs reach both" $? "rc $(val $P dl-rc), rows left $(val $P dl-rows), links or elements ended $(val $P dl-ended); $(latw $P la); $(gotw $N h2); $(gotw $O h2)"
+	is $O lv-cl-rc 0 && is $O lv-root-rc 0 && [ "$(num "$(val $O lv-ms)" 99999)" -le 25000 ] && is $O lv-threads 0; check "leave: that member unmounts with both peers silent, inside two links' bound of 10 s each and with no link thread left" $? "rc $(val $O lv-cl-rc) and $(val $O lv-root-rc) in $(val $O lv-ms) ms, threads $(val $O lv-threads), links shut by the bound $(val $O lv-shut)"
+	is $P lo-rc 0 && lost $N nh "no majority would grant a term" 30 2 "term 1 data_term 1 held 0"; check "half: with one device counting two members and the other three, no term is granted and none has moved" $? "$(el $N nh)"
+	is $N dn-rc 0 && is $N dn-rows 1; r=$?; m=2; [ $r = 0 ] && won $N nn 2 2 2 && is $N wn-rc 0 && got $P h3; r=$?; m=3; check "two: with both rows deleted that member is elected by two of two, and its fsync is answered" $r "$(el $N nn); $(wrote $N wn); $(gotw $P h3)"
+	is $P dx-rc 1 && is $P dx-err "Device or resource busy" && is $P dx-rows 1 && is $P dx-ended 0 && is $N wm-rc 0 && got $P h4; check "last row: its delete is refused, and the member goes on copying" $? "rc $(val $P dx-rc) '$(val $P dx-err)', rows $(val $P dx-rows), ended $(val $P dx-ended); $(wrote $N wm); $(gotw $P h4)"
+	is $O bo-root-rc 0 && is $O bo-cl-rc 0 && got $O h5 && is $N wr-rc 0 && got $P h6 && got $O h6; check "return: with a row on every device and its links last, the member copies what it missed and what follows" $? "$(gotw $O h5); $(wrote $N wr); $(gotw $P h6); $(gotw $O h6)"
+	is $N l2-rc 0 && is $O on-rc 0 && is $O on-mode rw && case $(val $O on-last) in "elected, error 0, term 3, members 3, records 3, votes "[23]", peer CL, record term 3 data_term 3 held 1") ;; *) false;; esac && is $O wo-rc 0 && got $P h7 && got $N h7; check "return: it is elected at term 3 among three, and both others copy its file" $? "$(el $O on); $(wrote $O wo); $(gotw $P h7); $(gotw $N h7)"
+	want=25 what="w1, wn, wm, wr, wo and the 20 fsynced"
 }
 checks_handover() {
 ge $Q s1-reg 1 && ge $S s1-reg 1 && got $Q h1 && got $S h1; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
