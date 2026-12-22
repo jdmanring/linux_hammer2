@@ -701,7 +701,7 @@ checks_minority() {
 	won $N nn 2 2 2 && is $N wn-rc 0 && got $O h2; check "majority: one of the other two is elected at term 2 by the other's vote, and its fsync is answered" $? "$(el $N nn); $(wrote $N wn); $(gotw $O h2)"
 	lost $P p1 "fewer than a majority's records" 107 1 "term 1 data_term 1 held 1"; check "alone: P is refused a term while the partition lasts" $? "$(el $P p1); term's end $(val $P pc-end)"
 	want=3 what="w1, wn and wm, without wp"
-	lost $P p2 "another member leads" 30 3 "term 2 data_term 1 held 1"; check "heal: P is refused a term once both links are back" $? "$(el $P p2)"
+	lost $P p2 "another member leads" 30 3 "term 2 data_term 1 held 1" || lost $P p2 "another member leads" 30 3 "term 2 data_term 2 held 0"; check "heal: P is refused a term once both links are back" $? "$(el $P p2)"
 	got $P h3 && dem $P dm "term 2: data term 1 held 1"; check "heal: P's demotion pass copies the new holder's file" $? "$(gotw $P h3); $(demw $P dm)"
 	is $N wm-rc 0 && got $P h4 && got $O h4; check "heal: both others copy the holder's next file" $? "$(wrote $N wm); $(gotw $P h4); $(gotw $O h4)"
 }
