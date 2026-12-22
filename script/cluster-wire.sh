@@ -612,9 +612,9 @@ case $DEMOTE in mount|remount|lost|cut|full) ;; *) echo "wire: COULD-NOT-RUN: H2
 # a majority's records; L boots again on what the cut left, its key
 # provisioned again as at setup, both redial over TLS, L reads H's record
 # by a LEASEREC and remounts read-write, which takes the next term.
-# H2_LEASE_ELCUT=alone: L's election held after its gather
-# (lease_elect_hold_ms) while the relay hangs the pair up, so L's own grant
-# is the only one: refused ENOTCONN, its term persisted alone, nothing
+# H2_LEASE_ELCUT=alone: once H's promise to L has run out (W, 10.012 s from
+# its last renewal), L's election is held after its gather while the relay
+# hangs the pair up: L's own grant alone, ENOTCONN, its term persisted and none
 # held. L is the candidate and not H, whose refusal is for want of L's
 # record alone: L's remount read-only released its term, the replica
 # having verified lw. Expected readings in p8-notes/lease25/expected.md.
@@ -4014,7 +4014,7 @@ if [ "$LEASE" != 0 ]; then
 	elcut)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && phase $LL lease.sh ro lo &&
 		    if [ "$ELCUT" = alone ]; then
-			phase $LL lease.sh param eh lease_elect_hold_ms 8000 && phase $LL lease.sh bgrw ra &&
+			sleep 12 && phase $LL lease.sh param eh lease_elect_hold_ms 8000 && phase $LL lease.sh bgrw ra &&
 			    kill -USR1 "$RELAY_PID" && phase $LL lease.sh bgwait ra &&
 			    phase $LL lease.sh param eh0 lease_elect_hold_ms 0
 		    else
