@@ -69,7 +69,7 @@ command -v virsh >/dev/null 2>&1 || { echo "pfs: COULD-NOT-RUN: no virsh" >&2; e
 for g in "$GUEST" "$DFLY"; do
 	$VIRSH domstate "$g" >/dev/null 2>&1 || { echo "pfs: COULD-NOT-RUN: no guest $g" >&2; exit 2; }
 done
-[ -z "$($VIRSH list --name | tr -d ' \n')" ] || {
+[ -z "$($VIRSH list --name | if [ "${H2_FIXTURE_SHARE:-0}" = 1 ]; then grep -Fx -e "$GUEST" -e "$DFLY"; else cat; fi | tr -d ' \n')" ] || {
 	echo "pfs: COULD-NOT-RUN: a guest is running: $($VIRSH list --name | tr '\n' ' ')" >&2; exit 2; }
 
 make -s clean >/dev/null 2>&1
