@@ -2896,6 +2896,24 @@ The controls are modules with one thing taken out: the release, the end
 of the promise, and the release's compare, which under `behind` hands the
 term to a member without the file.
 
+### The outage and the stale writer, as built
+
+`cluster-wire.sh H2_LEASE=outage` is `quorum_loss` with its return. L
+makes files with an `fsync` each, one after another, and H's guest loses
+power under them. Every file whose `fsync` answered 0 is on H's cut
+image; the first `fsync` after the cut answers `EIO` when L's bound
+passes, and none answers 0 again. H, booted alone, is refused a
+read-write remount. L, its device closed and opened, is elected by its
+level, and the file no one acknowledged stays on L and is carried to H.
+The control runs the same with `fsync`s that wait for no replica.
+
+`H2_LEASE=stale` is C5's reading. A process on L keeps an acknowledged
+file open and writes it, with no `fsync`, across the hang-up and L's
+bound, so its inode is modified when the term ends. The 30 s sync then
+writes it on L's device with the term down, which nothing stops. H is
+elected at term 2, and L's demotion pass leaves the file as H has it, so
+the two images hold one tree. The control is rule 2's.
+
 ### Still to do
 
 - C11 to read at its line.
@@ -3030,7 +3048,7 @@ something else and is redone.
 | 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place. Built: the shutdown state at the bound (1.0.164); P3 and rule 1's raise in the promotion path (1.0.165); rule 2 and the retry (1.0.166); the release a remount to read-only makes, for the planned handover (1.0.173) | 7, 10, 11 |
 | 8c | none | new: the lease's time. The ping and its reply carry the term and the record, anchors on both sides, the replica's wait `W`, the holder's bound into the shutdown state. Loopback arm first, as 4b. Built: the renewal (1.0.155), the holder's bound (1.0.156), the voter's wait (1.0.157) | 8 |
 | 9 | `fail_lease_at` and the harness | stands, one phase name per section 13 placement; the harness is `cluster-wire.sh H2_LEASE=<cell>`; `fail_lease_at` and the elcut cell at the election (1.0.167) | 13 |
-| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171), the client's cut and the reconnect (1.0.172), the planned handover (1.0.173) | 13, 14 |
+| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171), the client's cut and the reconnect (1.0.172), the planned handover (1.0.173), the outage and the stale writer (with stage 4's first increment) | 13, 14 |
 | 11 | record, rows, matrix rows | stands | |
 
 Order: 1, 2, 3, 4, 4b, 5, 6, 7, 8c, 7b, 8, 9, 10, 11. 8c moves ahead of
