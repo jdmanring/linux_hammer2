@@ -5514,7 +5514,8 @@ hammer2_remote_is_source(hammer2_pfs_t *pmp)
  * section 12).  The newer link is the one its member dialed with the key it
  * has now, after a reboot or a change of key, and nothing else ends the old
  * one, so that is hung up here and the candidate waits for its spans to go.
- * Under hammer2_mntlk.
+ * A link that proved no key for the cluster ends none that did: -1.  Under
+ * hammer2_mntlk.
  */
 static int
 hammer2_remote_twice(hammer2_peer_t *self, const struct hammer2_rcand *c)
@@ -5540,6 +5541,12 @@ hammer2_remote_twice(hammer2_peer_t *self, const struct hammer2_rcand *c)
 		hammer2_spin_unex(&peer->span_spin);
 		if (found == 0)
 			continue;
+		if (hammer2_link_binds_key(peer, &c->peer_id) &&
+		    !hammer2_link_binds_key(self, &c->peer_id)) {
+			kprintf("HAMMER2: remote %s monitored: a keyed link has it registered\n",
+			    c->name);
+			return (-1);
+		}
 		pr_info("hammer2: remote %s came on a newer link, ending the one it is registered on\n",
 		    c->name);
 		hammer2_remote_hangup(&peer->iocom);
@@ -5642,14 +5649,18 @@ hammer2_remote_reconcile(struct work_struct *work)
 		delay = msecs_to_jiffies(100);
 		goto drop;
 	}
-	for (i = 0; i < n; ++i)
+	for (i = 0; i < n; ++i) {
 		if (cand[i].chain == NULL)
-			;
-		else if (hammer2_remote_twice(peer, &cand[i])) {
+			continue;
+		error = hammer2_remote_twice(peer, &cand[i]);
+		if (error > 0) {
 			requeue = 1;
 			delay = HZ / 2;
-		} else
+		} else if (error < 0)
+			hammer2_remote_span_mark(peer, &cand[i], 0);
+		else
 			hammer2_remote_register(peer, cdev, &cand[i]);
+	}
 	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
 		if (pmp->iroot == NULL)
 			continue;
