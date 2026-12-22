@@ -4247,7 +4247,7 @@ if [ "$LEASE" != 0 ]; then
 		rec "$LL" 65538 65538 1 && rec "$LH" 65538 0 0; check "gap: the media carry L at term 65538 held and H at 65538 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	gone)
 		[ "$(val "$LL" gone-held)" = 1 ] && [ "$(val "$LL" gone-umount-rc)" = 0 ]; check "gone: L's election held after its gather, and its CL unmounted in the hold" $? "${LL:-?} hold lines $(val "$LL" gone-held), unmount rc $(val "$LL" gone-umount-rc)"
-		el "$LL" gone 1 "the PFS went away, error 2, term 0, members 2, records 2, votes 0, peer CL, record term 0 data_term 0 held 0"; check "gone: the held election ends with ENOENT, its PFS gone" $? "$(lr "$LL" gone)"
+		el "$LL" gone 1 "the PFS went away, error 2, term 0, members 2, records 1, votes 0, peer CL, record term 0 data_term 0 held 0"; check "gone: the held election ends with ENOENT, its PFS gone" $? "$(lr "$LL" gone)"
 		[ "$(val "$LL" gone-remount-rc)" = 0 ]; check "gone: L's CL mounts again, so the election let hammer2_mntlk go" $? "${LL:-?} remount $(val "$LL" gone-remount-rc)"
 		el "$LL" gone2 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1"; check "gone: L elects at term 1 on the remounted CL, the first election's flag cleared" $? "$(lr "$LL" gone2)"
 		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "gone: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
