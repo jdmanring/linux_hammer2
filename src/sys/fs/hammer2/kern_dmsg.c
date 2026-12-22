@@ -1469,6 +1469,12 @@ kdmsg_state_abort(kdmsg_state_t *state)
 			    state, msg->any.head.cmd);
 		/* circuit not initialized */
 		lockmgr(&state->iocom->msglk, LK_RELEASE);
+#if defined(HAMMER2_LOCKDEBUG)
+		/* XXX Linux: see hammer2_dmsg_abort_hold_ms */
+		if ((state->icmd & DMSGF_PROTOS) == DMSG_PROTO_HM2)
+			hammer2_debug_hold(xchg(&hammer2_dmsg_abort_hold_ms, 0),
+			    "dmsg abort");
+#endif
 		kdmsg_msg_receive_handling(msg);
 		lockmgr(&state->iocom->msglk, LK_EXCLUSIVE);
 		msg = NULL;

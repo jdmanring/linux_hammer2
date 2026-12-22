@@ -408,6 +408,15 @@ module_param_named(sync_round_hold_ms, hammer2_sync_round_hold_ms, int, 0644);
 unsigned int hammer2_lease_renew_hold_ms;
 module_param_named(lease_renew_hold_ms, hammer2_lease_renew_hold_ms, uint,
     0644);
+/*
+ * Linux: the next abort of an HM2 transaction sleeps this long, once, after
+ * the state is marked and before its simulated reply is handled, so the
+ * thread that owns the call can write to it in between.  Debug build only;
+ * zero holds nothing.
+ */
+unsigned int hammer2_dmsg_abort_hold_ms;
+module_param_named(dmsg_abort_hold_ms, hammer2_dmsg_abort_hold_ms, uint,
+    0644);
 
 /*
  * Linux: the mounted PFS one of whose elements carries the label, for the

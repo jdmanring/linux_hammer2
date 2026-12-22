@@ -1528,6 +1528,7 @@ extern unsigned int hammer2_sync_level_hold_ms;	/* Linux */
 extern int hammer2_lease_rec_lost;	/* Linux */
 extern int hammer2_sync_round_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_renew_hold_ms;	/* Linux */
+extern unsigned int hammer2_dmsg_abort_hold_ms;	/* Linux */
 extern int hammer2_lease_plaintext;	/* Linux */
 extern int hammer2_lease_verified_skew;	/* Linux */
 extern int hammer2_lease_ack_off;	/* Linux */
