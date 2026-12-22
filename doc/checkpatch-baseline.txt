@@ -553,36 +553,36 @@
 4 code indent should use tabs where possible
 86 do not add new typedefs
 1 do not initialise statics to 0
-25 do not use assignment in if condition
+26 do not use assignment in if condition
 3 else is not generally useful after a break or return
-632 function definition argument 'X' should also have an identifier name
+635 function definition argument 'X' should also have an identifier name
 18 plain inline is preferred over __inline
 4 please, no space before tabs
-311 please, no spaces at the start of a line
+324 please, no spaces at the start of a line
 94 quoted string split across lines
-478 return is not a function, parentheses are not required
+489 return is not a function, parentheses are not required
 7 return of an errno should typically be negative (ie: return -EAGAIN)
-1 return of an errno should typically be negative (ie: return -EALREADY)
-8 return of an errno should typically be negative (ie: return -EBUSY)
+2 return of an errno should typically be negative (ie: return -EALREADY)
+7 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)
 2 return of an errno should typically be negative (ie: return -EDOM)
-3 return of an errno should typically be negative (ie: return -EEXIST)
+4 return of an errno should typically be negative (ie: return -EEXIST)
 1 return of an errno should typically be negative (ie: return -EINPROGRESS)
 3 return of an errno should typically be negative (ie: return -EINTR)
 73 return of an errno should typically be negative (ie: return -EINVAL)
-29 return of an errno should typically be negative (ie: return -EIO)
+30 return of an errno should typically be negative (ie: return -EIO)
 1 return of an errno should typically be negative (ie: return -EISDIR)
 1 return of an errno should typically be negative (ie: return -EKEYEXPIRED)
-10 return of an errno should typically be negative (ie: return -ENOENT)
-5 return of an errno should typically be negative (ie: return -ENOMEM)
-2 return of an errno should typically be negative (ie: return -ENOSPC)
+11 return of an errno should typically be negative (ie: return -ENOENT)
+6 return of an errno should typically be negative (ie: return -ENOMEM)
+3 return of an errno should typically be negative (ie: return -ENOSPC)
 4 return of an errno should typically be negative (ie: return -ENOTCONN)
 1 return of an errno should typically be negative (ie: return -ENOTDIR)
 1 return of an errno should typically be negative (ie: return -ENOTEMPTY)
 8 return of an errno should typically be negative (ie: return -EOPNOTSUPP)
 2 return of an errno should typically be negative (ie: return -EPROTO)
 1 return of an errno should typically be negative (ie: return -ERANGE)
-14 return of an errno should typically be negative (ie: return -EROFS)
+15 return of an errno should typically be negative (ie: return -EROFS)
 1 return of an errno should typically be negative (ie: return -ESRCH)
 1 return of an errno should typically be negative (ie: return -ESTALE)
 1 return of an errno should typically be negative (ie: return -ETIMEDOUT)
