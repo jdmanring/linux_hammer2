@@ -37655,3 +37655,97 @@ Left open: the holder keeps its last credit across terms, so a replica
 whose media was replaced between two terms is taken to hold an unchanged
 tree. It is read from the code, not driven, and changed in the next
 version, whose record needs the credit's term as well.
+
+## A lease term is handed over by two remounts, 2026-12-22
+
+Sections 3, 7 and 13 of the lease note: the planned handover, and the
+healthy cell of row 10 with two masters.
+
+Before this a holder remounted read-only kept its record held, so the
+other member could take the term only after the promise it had made to the
+holder's last renewal ran out, and only by the rule for a lost holder.
+`4a3138a9` has a clean remount read-only release the term: if the
+replica's last credited pass holds the tree the remount committed, the
+holder writes its record as released at that pass's cut, and a member that
+was promised to it is let go. Where the replica is behind, the term ends
+held as before and the other member is refused. `4d0882a3` has an
+`fsync`'s compare take a credit of its own term alone, the defect the
+entry above left open: a replica whose media was replaced between two
+terms was taken to hold an unchanged tree. It was found by review, no run
+drives it, and `quiet`'s second half reads that the first `syncfs` of a
+new term now waits for one pass and still answers 0.
+
+`26f45364` is the cell, `cluster-wire.sh H2_LEASE=healthy`, its expected
+readings written before a run (`p8-notes/lease32/expected.md`). One
+hundred files with an `fsync` each on the first holder, a handover, one
+hundred on the second, a handover back; then both images are compared by
+fingerprint. The arm `behind` writes one more file with the replica's
+threads frozen, and the handover must be refused until they run.
+
+The batch is `p8-notes/lease32/all.log` at `f43ab6dd`, on `h2debug-7.4tls`
+and `h2kasan-7.4tls`; the runs it had to repeat are `rerun.log` at
+`05f5b049`, whose driver is the same.
+
+| run | debug | KASAN |
+|---|---|---|
+| `healthy` | 43, 0 failed | 43, 0 failed |
+| `healthy`, arm `behind` | 42, 0 failed | 42, 0 failed |
+| `healthy`, a remount that releases nothing | 8 of 43 failed | 8 of 43 failed |
+| `healthy`, the voter's promise kept | 4 of 43 failed | 4 of 43 failed |
+| `behind`, the release made without its compare | 8 of 42 failed | 8 of 42 failed |
+| `elcut` at `prepare`, `persist`, `alone` | 42, 42, 36, 0 failed | the same |
+| `elcut` at `grant` | 42, 0 failed, repeated | 42, 0 failed |
+| `mediaerr` | 42, 0 failed, repeated | 42, 0 failed |
+| `quiet` | 35, 0 failed | 35, 0 failed, repeated |
+| `promote` | 40, 0 failed | 40, 0 failed, repeated |
+| `copy`, `syncfs`, `ackidle`, `elect`, `wait`, `join` | 42, 37, 37, 37, 39, 39, 0 failed | the same |
+| `prune`, `pruneraise`, `demote`, `ackcut` | 37, 34, 40, 41, 0 failed | the same |
+| `cluster-sync.sh` | 65, 0 failed | the same |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures each | the same |
+
+Each control failed on the checks written for it before the run.
+
+Four runs were repeated and none for the driver. On debug `elcut-grant`
+made no reading, a guest not answering within five minutes of its start,
+and `mediaerr` failed 10 of 42 with its fault never met: the harness armed
+the failing flush, waited, and another commit took it (`8149e2fa` arms it
+in the step that writes). On KASAN `quiet` failed 1 of 35, a file verified
+under ticket 1 where the check wanted ticket 0, and `promote` 3 of 40, the
+second member elected at term 3 where the checks named term 2, its first
+asking having met the promise the reopened device made at its setup. `05f5b049` waits that promise out and
+takes any ticket, and both passed on both kernels.
+
+No kernel report line in any of the 116 klogs the runs kept, no core.
+
+The batch was started three times, twice for a check that did not allow
+for what the driver does by rule. At `837c80fc` `healthy` failed 1 of 43,
+the demotion's pass: the harness waited for one more verified pass than a
+count taken too early and read the log before the pass had ended, which
+acted on 0 keys. `505d75e4` waits for the verified line that follows the
+demotion's own. At `df4293c3` `behind` failed 1 of 42, the common check
+that every `VERIFIED` is credited: the thawed replica verified a pass
+while the first holder held no term, and a member with no term counts
+none. `f43ab6dd` allows that line on that member in that arm. `src/` was
+`4d0882a3`'s throughout.
+
+Code review round 1 (`slot:opus`) returned FIX-FIRST with six findings;
+read at their lines none changed the source
+(`review-round1-dispositions.md`), so there was no second round. `W=1` on
+four 7.4 trees with and without `HAMMER2_INVARIANTS` prints nothing, and
+the analyzer and smatch name the 16 and 15 candidates they named at
+`cd28fb8d` (`host-instruments-4d0882a3.log`).
+
+The sixteen host gates were run at this entry's commit and the pre-push
+check before the push (`p8-notes/lease32/host-gates-*.out`,
+`push-*.out`).
+
+Left open:
+
+- A forced remount read-only (`sysrq-u`) skips the kernel's count of
+  open writers. A write in flight then can reach the media beside the
+  released record, and the demotion pass drops it. No `fsync` has
+  answered for it. The kernel gives no filesystem more than that on this
+  path, and nothing is added for it here.
+- A release whose commit fails leaves the record held on the media. It
+  is read from the code; `mediaerr` drives a failed commit at another
+  site.
