@@ -1112,7 +1112,7 @@ relay_start() {	# relay_start <trace>: a relay on the port, its output appended
 	    $([ "$LEASE" = relink ] && case $RELINK in replay|flip) echo --raw-fault "$RELINK";; esac) \
 	    --trace "$1" >> "$W/relay.out" 2>&1 &
 	RELAY_PID=$!
-	sleep 0.5
+	rn=0; until [ "$(grep -c "relay listening" "$W/relay.out")" -gt "$n0" ] || [ $rn -ge 100 ]; do sleep 0.1; rn=$((rn + 1)); done
 	[ "$(grep -c "relay listening" "$W/relay.out")" -gt "$n0" ] || { echo "wire: COULD-NOT-RUN: the relay did not listen on $PORT" >&2; cat "$W/relay.out" >&2; exit 2; }
 }
 relay_start "$FIXDIR/wire-run-$stamp.trace"
@@ -4061,7 +4061,7 @@ fi
 if [ "$SNAPHOLD" = newkey ]; then
 	"$W/h2loop" --relay $((PORT + 100)) --seed "$SEED" --raw 1 --trace "$FIXDIR/wire-run-$stamp-2.trace" > "$W/relay2.out" 2>&1 &
 	RELAY2_PID=$!
-	sleep 0.5
+	rn=0; until grep -q 'relay listening' "$W/relay2.out" || [ $rn -ge 100 ]; do sleep 0.1; rn=$((rn + 1)); done
 	grep -q 'relay listening' "$W/relay2.out" || { echo "wire: COULD-NOT-RUN: the second relay did not listen on $((PORT + 100))" >&2; exit 2; }
 	PSK2=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
 	TLSID2=hammer2-psk-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
