@@ -2197,6 +2197,7 @@ main(int argc, char **argv)
 
 			if (strcmp(spantype, "none")) {
 				span2_body(body, 31);
+				memset(body + 16, 0, 4);	/* wins the tie on ids, LC's being random */
 				memcpy(body, clid, 16);
 				body[32] = !strcmp(spantype, "slave") ?
 				    HAMMER2_PFSTYPE_SLAVE : HAMMER2_PFSTYPE_MASTER;
