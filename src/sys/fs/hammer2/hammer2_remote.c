@@ -1187,6 +1187,7 @@ hammer2_remote_serve(struct work_struct *work)
 	hammer2_chain_t *parent = NULL, *chain = NULL;
 	hammer2_xop_fifo_t *fifo;
 	hammer2_tid_t tid = 0, gen = 0;
+	hammer2_key_t rkey;
 	hammer2_dev_t *wg[HAMMER2_MAXCLUSTER];	/* Linux */
 	unsigned long t0 = jiffies;
 	uint32_t error = 0;
@@ -1285,6 +1286,15 @@ hammer2_remote_serve(struct work_struct *work)
 	 * data, as the slave's own source scans run.
 	 */
 	xop = hammer2_xop_alloc(ip, HAMMER2_XOP_STRATEGY);
+	/*
+	 * run_mask and chk_mask as hammer2_xop_start_except() sets them for
+	 * one element, ahead of every way out: the retires below free nothing
+	 * without the first, and chk_mask is the set of FIFOs they drain, so
+	 * without it every chain an early end leaves keeps its reference.
+	 */
+	xop->head.desc = desc;
+	atomic_set_32(&xop->head.chk_mask, 1U << clindex);
+	atomic_set_32(&xop->head.run_mask, 1U << clindex);
 	switch (req->idx) {
 	case 1:
 		xop->xop_readdir.lkey = req->req.key_beg;
@@ -1328,14 +1338,6 @@ hammer2_remote_serve(struct work_struct *work)
 	default:
 		break;
 	}
-	/*
-	 * run_mask and chk_mask as hammer2_xop_start_except() sets them for
-	 * one element: chk_mask is the set of FIFOs the retire drains, so
-	 * without it every chain an early end leaves keeps its reference.
-	 */
-	xop->head.desc = desc;
-	atomic_set_32(&xop->head.chk_mask, 1U << clindex);
-	atomic_set_32(&xop->head.run_mask, 1U << clindex);
 	desc->storage_func(xop, NULL, clindex);
 
 	/*
@@ -1377,6 +1379,17 @@ out:
 		hammer2_chain_unlock(parent);
 		hammer2_chain_drop(parent);
 	}
+	/*
+	 * Linux: the XOP and the inode go before the lock does, since the
+	 * snapshot's PFS they name can be freed by whoever takes it next.
+	 */
+	rkey = (xop && req->idx == 1) ? xop->xop_readdir.rkey : HAMMER2_KEY_MAX;
+	if (xop) {
+		hammer2_xop_retire(&xop->head, 1U << clindex);
+		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
+	}
+	if (ip)
+		hammer2_inode_drop(ip);
 	if (pmp)
 		hammer2_lk_unlock(&hammer2_mntlk);
 	if (hammer2_debug & 0x0100)
@@ -1401,16 +1414,7 @@ out:
 	if (refused)
 		kdmsg_state_reply(state, DMSG_ERR_NOSUPP);
 	else
-		hammer2_remote_close(req, eof ? error : 0, eof,
-		    (xop && req->idx == 1) ? xop->xop_readdir.rkey :
-		    HAMMER2_KEY_MAX, tid, gen);
-
-	if (xop) {
-		hammer2_xop_retire(&xop->head, 1U << clindex);
-		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
-	}
-	if (ip)
-		hammer2_inode_drop(ip);
+		hammer2_remote_close(req, eof ? error : 0, eof, rkey, tid, gen);
 	kdmsg_free_aux_data(&req->aux);
 	kfree(req);
 }

@@ -583,7 +583,7 @@ case $PROMOTE in short|long|frozen|level) ;; *) echo "wire: COULD-NOT-RUN: H2_LE
 # left up (H2_LEASE_DEMOTE=remount: a remount to read-only), so L's CL
 # gets H's element only from the mount's registration retry. H's remount
 # to read-write elects it at term 2 (L answers with a lost record) and
-# rolls its element back, then H writes its own lw3, and hw later. L, a replica
+# rolls its element back, then H writes its own lw3, and hw, acknowledged. L, a replica
 # whose record says held at data term 1, asks H's record, finds term 2
 # held, and its pass replaces every chain at or past H's cut: L's CL is
 # then H's entry for entry and block for block on the media, lb and lw2
@@ -703,8 +703,10 @@ case $RELINK in inside|late) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_RELINK is
 # H2_LEASE=stale, "stale master reconnects" for the carried inode sync
 # (C5): a process on L holds lw open and writes it, with no fsync, across
 # the hang-up of the link and L's bound, so its inode is modified when the
-# term ends and the 30 s sync writes it on L's device after that.  H is
-# elected at term 2 (L answers with a lost record), and L's demotion pass
+# term ends and the 30 s sync writes it on L's device after that.  H's
+# thread stands still from its first copy to its election, or a pass between
+# the new link and the election copies L's tree as it is then.  H is
+# elected at a later term (L answers with a lost record), and L's demotion pass
 # must leave lw as H has it.  Its control is demote's, the module without
 # rule 2.  Expected readings of both in p8-notes/stage4/expected.md.
 OUTAGE=${H2_LEASE_OUTAGE:-wait}
@@ -3836,7 +3838,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
 		    phase $LH lease.sh read hr2 lw2 && phase $LH lease.sh ackoff &&
 		    phase $LH lease.sh write lw3 && phase $LL lease.sh demoted dm "$(num "$(val $LL dv-ver0)" 0)" &&
-		    phase $LL lease.sh mark dq && phase $LH lease.sh write hw &&
+		    phase $LL lease.sh mark dq && phase $LH lease.sh param ak lease_ack_off $([ "$DEMOTE" = lost ] && echo 1 || echo 0) && phase $LH lease.sh write hw &&
 		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh waitver dw "$(num "$(val $LL dq-ver0)" 0)" &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; };;
 	healthy)
@@ -3887,7 +3889,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh dbg fa && phase $LL lease.sh bgacks wo 10 && elcut_cut "$LH" &&
 		    { "$HAMMER2" -v show "$FIXDIR/wire-$ecl.img" > "$W/show.ou" 2>/dev/null; echo "H ou-show-rc $?" >> "$W/out"; } &&
 		    phase $LL lease.sh bgacksend oe wo && phase $LL lease.sh lapsew lp && kill -USR1 "$RELAY_PID" &&
-		    elcut_boot && phase $LH lease.sh rw hn &&
+		    elcut_boot && phase $LH lease.sh snap hs && phase $LH lease.sh rw hn &&
 		    if [ "$LL" = A ]; then phase A lease.sh reopen lo && phase B lease.sh dial dl
 		    else phase A lease.sh dial dl && phase B lease.sh reopen lo; fi &&
 		    phase $LH tls.sh wait && phase $LH tls.sh stat &&
@@ -3895,7 +3897,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh write lw2 && phase $LH lease.sh pass oq "$(num "$(val $LH hm-ver0)" 0)" lw lw2;;
 	stale)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    phase $LL lease.sh stalew sw lw &&
+		    phase $LH lease.sh thrfreeze 1 && phase $LL lease.sh stalew sw lw &&
 		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
 		    phase $LL lease.sh lapsew lp && phase $LL lease.sh stalem sm lw &&
@@ -3903,7 +3905,7 @@ if [ "$LEASE" != 0 ]; then
 		    if [ "$LL" = A ]; then phase A lease.sh reopen lo && phase B lease.sh dial dl
 		    else phase A lease.sh dial dl && phase B lease.sh reopen lo; fi &&
 		    phase $LL lease.sh param rl lease_rec_lost 1 &&
-		    phase $LH lease.sh rw hp reg && phase $LH lease.sh read hr1 lw && phase $LH lease.sh ackoff &&
+		    phase $LH lease.sh rw hp reg && phase $LH lease.sh thrfreeze 0 && phase $LH lease.sh read hr1 lw && phase $LH lease.sh ackoff &&
 		    phase $LL lease.sh demoted dm "$(num "$(val $LL dv-ver0)" 0)" &&
 		    phase $LL lease.sh mark dq && phase $LH lease.sh write hw &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw hw;;
@@ -4199,6 +4201,13 @@ if [ "$LEASE" != 0 ]; then
 		    case "$(val $1 $2-last)" in $4) true;; *) false;; esac
 	}
 	lrw() { echo "$(lr "$1" $2); waits $(val "$1" $2-waited) of $(val "$1" $2-waitms) ms; last: $(val "$1" $2-last)"; }
+	# laterterm <side> <tag>: t, the term a later election won: a refusal after
+	# the candidate's own grant was committed raises the term again, one by
+	# its own device does not, so 2, or up to one more for each wait
+	laterterm() {
+		t=$(val "$1" $2-last | sed -n 's/^elected, error 0, term \([0-9][0-9]*\), .*/\1/p'); t=${t:-2}
+		[ "$t" -ge 2 ] && [ "$t" -le $((2 + $(num "$(val "$1" $2-waited)" 0))) ] || t=2
+	}
 	PR="a member's promise holds, error 11, term 0, members 2, records 2, votes 0, peer CL, *"
 	E2="elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1"
 	# the bound's line (part b): one, by the work, its newest majority anchor
@@ -4566,7 +4575,8 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LL" sw-ready)" = 1 ] && [ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" lp-lapsed)" 0)" = 1 ] && [ "$(num "$(val "$LL" sm-writes)" 0)" -ge 50 ] && [ "$(val "$LL" sm-err)" = EIO ]; check "stale: a process on L writes lw across the hang-up until L's bound answers it EIO" $? "${LL:-?} writes $(val "$LL" sm-writes) then $(val "$LL" sm-err), lapse lines $(val "$LL" lp-lapsed); ${LH:-?} detached $(val "$LH" lease-detached)"
 		# the premise: the inode was modified at the bound, and written later
 		[ -n "$(val "$LL" sm-before)" ] && [ "$(val "$LL" sm-before)" != "$(val "$LL" sm-size)" ] && [ "$(val "$LL" sm-after)" = "$(val "$LL" sm-size)" ] && [ "$(num "$(val "$LL" sm-down)" 0)" -ge 1 ] && [ "$(val "$LL" sm-closed)" = 1 ]; check "stale: the carried sync writes that inode on L's device after the term is down" $? "${LL:-?} last size $(val "$LL" sm-size); on the device $(val "$LL" sm-before) at the bound, $(val "$LL" sm-after) after $(val "$LL" sm-wait) s; down lines $(val "$LL" sm-down)"
-		[ "$(val "$LL" lo-cl-umount-rc)" = 0 ] && [ "$(val "$LH" hp-rc)" = 0 ] && [ "$(val "$LH" hp-mode)" = rw ] && [ "$(val "$LH" hp-last)" = "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" ] && [ "$(val "$LH" hr1-rc)" = 0 ] && [ "$(val "$LH" hw-rc)" = 0 ]; check "stale: H is elected at term 2, reads lw and writes hw" $? "${LL:-?} unmount rc $(val "$LL" lo-cl-umount-rc); $(lrw "$LH" hp); lw rc $(val "$LH" hr1-rc), hw rc $(val "$LH" hw-rc) '$(val "$LH" hw-err)'"
+		laterterm "$LH" hp
+		[ "$(val "$LL" lo-cl-umount-rc)" = 0 ] && [ "$(val "$LH" hp-rc)" = 0 ] && [ "$(val "$LH" hp-mode)" = rw ] && [ "$(val "$LH" hp-last)" = "elected, error 0, term $t, members 2, records 2, votes 2, peer CL, record term $t data_term $t held 1" ] && [ "$(val "$LH" hr1-rc)" = 0 ] && [ "$(val "$LH" hw-rc)" = 0 ]; check "stale: H is elected at term $t, reads lw and writes hw" $? "${LL:-?} unmount rc $(val "$LL" lo-cl-umount-rc); $(lrw "$LH" hp); lw rc $(val "$LH" hr1-rc), hw rc $(val "$LH" hw-rc) '$(val "$LH" hw-err)'"
 		[ "$(num "$(val "$LL" dm-demoted)" 0)" = 1 ] && [ "$(num "$(val "$LL" dm-verified)" 0)" -ge 1 ] && case "$(val "$LL" dm-r1)" in "acted 0 "*) false;; "acted "*" failed 0 "*) true;; *) false;; esac && [ "$(num "$(val "$LL" dp-verified)" 0)" -ge 1 ]; check "stale: L's pass demotes it, acts in its first round and verifies, as does the pass after H's write" $? "${LL:-?} demotions $(val "$LL" dm-demoted): $(val "$LL" dm-line); round 1 $(val "$LL" dm-r1), verified $(val "$LL" dm-verified) then $(val "$LL" dp-verified)"
 		# the subject: nothing of the stale writes is left
 		fingerprint "$FIXDIR/wire-a.img" > "$W/fp.a"; fingerprint "$FIXDIR/wire-b.img" > "$W/fp.b"
@@ -4726,8 +4736,8 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val $1 lease-threads-cl)" = $w ] && { [ "$(val $1 lease-cl-mode)" != rw ] || [ "$(num "$(val $1 lease-skipped)" 0)" -ge 1 ]; }
 	}
 	t2 A && t2 B; check "lease: each CL's own slot runs its sync thread (T2), and a CL read-write, the holder, skips its passes (route 3)" $? "A threads $(val A lease-threads-cl) mode $(val A lease-cl-mode) skips $(val A lease-skipped); B threads $(val B lease-threads-cl) mode $(val B lease-cl-mode) skips $(val B lease-skipped)"
-	# restart: L, unmounted, refuses H's gather once; behind: H thawed verifies while L holds no term, and L counts none of it
-	nrf=0; [ "$LEASE" = restart ] && nrf=1; ncl=0; [ "$LEASE-$HEALTHY" = healthy-behind ] && ncl=$(num "$(val "${LL:-A}" lease-noterm)" 0)
+	# restart: L, unmounted, refuses H's gather once; behind, outage, stale: H verifies while L holds no term, and L counts none of it
+	nrf=0; [ "$LEASE" = restart ] && nrf=1; ncl=0; case $LEASE-$HEALTHY in healthy-behind|outage-*|stale-*) true;; *) false;; esac && ncl=$(num "$(val "${LL:-A}" lease-noterm)" 0)
 	rfl=$(num "$(val "${LL:-A}" lease-refused)" 9); rfh=$(num "$(val "${LH:-B}" lease-refused)" 9)
 	[ "$(num "$(val "${LL:-A}" lease-notcounted)" 9)" = "$ncl" ] && [ "$(num "$(val "${LH:-B}" lease-notcounted)" 9)" = 0 ]; check "lease: every VERIFIED a member received was credited, none named another term or cut (row 7), but those L had while it held no term ($ncl)" $? "not counted A $(val A lease-notcounted), B $(val B lease-notcounted); credited A $(val A lease-credited), B $(val B lease-credited)"
 	[ "$rfl" = $nrf ] && [ "$rfh" = 0 ] && [ "$(num "$(val A lease-bound)" 1)" = 0 ] && [ "$(num "$(val B lease-bound)" 1)" = 0 ]; check "lease: the servers refused only what the cell predicts ($nrf by L) and the bound refused no term" $? "refusals L $rfl, H $rfh; bound lines A $(val A lease-bound), B $(val B lease-bound)"

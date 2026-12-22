@@ -1133,6 +1133,7 @@ hm2 hm2scanlhc --action hm2scanlhc --inum $DI --key 0x${k:-0}
 echo "hm2scanlhc-f7 $(grep -c '^ent .* name=f7$' /tmp/hm2scanlhc.out)"
 hm2 hm2nresolve --action hm2nresolve --inum $DI --name f7
 hm2 hm2nresolve-missing --action hm2nresolve --inum $DI --name nosuch
+hm2 hm2nresolve-noname --action hm2nresolve --inum $DI
 hm2 hm2read --action hm2read --inum $BI --count 3 --out /tmp/hm2read.bin
 echo "hm2read-sha $(sha256sum /tmp/hm2read.bin 2>/dev/null | cut -d' ' -f1)"
 hm2 hm2scanall --action hm2scanall --inum $BI
@@ -1724,6 +1725,8 @@ m=$(val hm2nresolve)
 [ "$(num "$(field "$m" found)" 0)" = 1 ] && [ "$(num "$(field "$m" inum)" 0)" = "$(num "$(val f7-inum)" -1)" ] && [ "$(num "$(field "$m" size)" -1)" = "$(num "$(val f7-size)" -2)" ]; check "stage 2a: nresolve returns the inode stat names, at its size" $? "inum $(field "$m" inum) vs $(val f7-inum), size $(field "$m" size) vs $(val f7-size)"
 m=$(val hm2nresolve-missing)
 [ "$(num "$(field "$m" found)" 1)" = 0 ] && [ "$(num "$(field "$m" closed)" 0)" = 1 ] && [ "$(num "$(field "$m" refused)" 1)" = 0 ]; check "stage 2a: a name that does not exist is served as no chain, not refused" $? "found $(field "$m" found), closed $(field "$m" closed), refused $(field "$m" refused), error $(field "$m" error)"
+m=$(val hm2nresolve-noname)
+[ "$(num "$(field "$m" found)" 1)" = 0 ] && [ "$(num "$(field "$m" closed)" 0)" = 1 ] && [ "$(num "$(field "$m" error)" 0)" = 16384 ]; check "stage 2a: nresolve with no name answers EINVAL (0x4000)" $? "found $(field "$m" found), closed $(field "$m" closed), error $(field "$m" error)"
 m=$(val hm2read)
 [ "$(num "$(field "$m" datas)" 0)" = 3 ] && [ "$(num "$(field "$m" comp_none)" 0)" = 3 ] && [ "$(num "$(field "$m" full)" 0)" = 3 ] && [ -n "$(val hm2read-sha)" ] && [ "$(val hm2read-sha)" = "$(val big-sha)" ]; check "stage 2a: three strategy reads return the file's blocks, their digest the file's" $? "$(field "$m" datas) blocks, uncompressed $(field "$m" comp_none), full $(field "$m" full), sha $(val hm2read-sha | cut -c1-12) vs $(val big-sha | cut -c1-12)"
 m=$(val hm2scanall)
@@ -1736,7 +1739,7 @@ m=$(val hm2bmap)
 [ -n "$off1" ] && [ "$(val show-off1)" = "$off1" ]; check "stage 2a: the hammer2 utility reads that block at the same offset on the media" $? "show $(val show-off1) vs wire $off1, from the line \"$(val show-line)\""
 m=$(val hm2refuse)
 [ "$(num "$(field "$m" mod_refused)" 0)" = 1 ] && [ "$(num "$(field "$m" mod_error)" 0)" = 32 ] && [ "$(num "$(field "$m" nopfs_refused)" 0)" = 1 ] && [ "$(num "$(field "$m" nopfs_error)" 0)" = 32 ] && [ "$(num "$(field "$m" oneshot_refused)" 0)" = 1 ] && [ "$(num "$(field "$m" oneshot_error)" 0)" = 32 ] && [ "$(num "$(field "$m" noino_closed)" 0)" = 1 ] && [ "$(num "$(field "$m" noino_refused)" 1)" = 0 ] && [ "$(num "$(field "$m" noino_error)" 0)" != 0 ] && [ "$(num "$(field "$m" noino_frames)" 1)" = 0 ] && [ "$(num "$(field "$m" eof)" 1)" = 0 ] && [ "$(num "$(field "$m" shell_reply)" 0)" = 1 ]; check "stage 2a: a modifying command, an unknown cluster and a one-shot request are refused NOSUPP, an unknown inode is served as an error, and the connection outlives all four" $? "modifying $(field "$m" mod_refused)/$(field "$m" mod_error), cluster $(field "$m" nopfs_refused)/$(field "$m" nopfs_error), one-shot $(field "$m" oneshot_refused)/$(field "$m" oneshot_error), inode error $(field "$m" noino_error) with $(field "$m" noino_frames) frame(s), eof $(field "$m" eof), shell_reply $(field "$m" shell_reply)"
-[ "$(num "$(val log-serve)" 0)" = 14 ] && [ "$(num "$(val log-refused)" 0)" = 1 ] && [ "$(num "$(val log-oneshot)" 0)" = 1 ] && [ "$(num "$(val log-nopfs)" 0)" = 1 ]; check "stage 2a: the log names the fourteen served requests, the one command refusal, the one one-shot refusal and the one cluster refusal" $? "$(val log-serve) served, $(val log-refused) command refusal(s), $(val log-oneshot) one-shot refusal(s), $(val log-nopfs) cluster refusal(s)"
+[ "$(num "$(val log-serve)" 0)" = 15 ] && [ "$(num "$(val log-refused)" 0)" = 1 ] && [ "$(num "$(val log-oneshot)" 0)" = 1 ] && [ "$(num "$(val log-nopfs)" 0)" = 1 ]; check "stage 2a: the log names the fifteen served requests, the one command refusal, the one one-shot refusal and the one cluster refusal" $? "$(val log-serve) served, $(val log-refused) command refusal(s), $(val log-oneshot) one-shot refusal(s), $(val log-nopfs) cluster refusal(s)"
 for act in hm2root hm2readdir hm2nowindow hm2scanlhc hm2nresolve hm2nresolve-missing hm2read hm2scanall hm2lookup hm2bmap hm2refuse; do
 	[ "$(num "$(val $act-threads)" 9)" = 0 ]; check "stage 2a: $act leaves no thread" $? "$(val $act-threads)"
 done
