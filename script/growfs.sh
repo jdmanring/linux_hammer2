@@ -3,17 +3,21 @@
 # again. HAMMER2IOC_GROWFS moves the sizes in the volume header, clears a
 # header copy the volume grows over, and syncs.
 #
-# Two volumes of 1 GiB on 4 GiB disks, one of format version 1 and one of
-# version 2, each mounted at ROOT, given a file, grown to its disk with
-# "hammer2 growfs", and given 1.5 GiB more, which does not fit in the old
-# size. Each is then unmounted, mounted, and its files compared with their
-# hashes; the host runs fsck_hammer2 on the image.
+# Two volumes of 1 GiB on 9 GiB disks, so that the growth takes in all three
+# spare header copies, one of format version 1 and one of version 2. Each is
+# mounted at ROOT, given a file, grown to its disk with "hammer2 growfs", and
+# given 1.5 GiB more, which does not fit in the old size. It is then
+# unmounted, mounted, and its files compared with their hashes; the host runs
+# fsck_hammer2 on the image.
 #
-# A version 1 header keeps 0 in total_size, and the mount refuses one that
-# does not (hammer2_verify_volumes_1()). The control is a module that adds
-# the growth there whatever the version: the version 1 volume does not mount
-# again, and the version 2 one does. H2_KO names a module for the guest's
-# kernel. Needs the fleet; exits 2 without it, 1 on a failed check.
+# Two controls, each a module without one half of the fix. One clears the
+# header copies through the DIO layer, which knows no volume past the old
+# size: the first growth puts the module's devices in error and nothing after
+# it is written on either volume. The other adds the growth to total_size whatever the version: a
+# version 1 header keeps 0 there and the mount refuses one that does not
+# (hammer2_verify_volumes_1()), so that volume does not mount again and the
+# version 2 one does. H2_KO names a module for the guest's kernel. Needs the
+# fleet; exits 2 without it, 1 on a failed check.
 set -u
 KO=${H2_KO:-}
 [ -n "$KO" ] && [ -f "$KO" ] || { echo "COULD-NOT-RUN: H2_KO names no module"; exit 2; }
@@ -41,7 +45,7 @@ down() {
 }
 for v in 1 2; do
 	eval "i=\$I$v"; rm -f "$i"
-	truncate -s 4G "$i" && "$NEWFS" -V $v -s 1G -L ROOT "$i" >/dev/null 2>&1 ||
+	truncate -s 9G "$i" && "$NEWFS" -V $v -s 1G -L ROOT "$i" >/dev/null 2>&1 ||
 	    { echo "COULD-NOT-RUN: newfs, version $v"; exit 2; }
 done
 [ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
@@ -83,6 +87,7 @@ for v in 1 2; do
 done
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+dmesg | grep -E "growfs|illegal base|must be 0|cut here|WARNING:|BUG:" | head -n 40 | sed "s/^/klog /"
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
 REMOTE
 down
@@ -90,7 +95,7 @@ v=$(grep -E 'guest (insmod failed|mount failed|no disks)$' "$T") && {
 	echo "growfs: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
 for v in 1 2; do
 	eval "i=\$I$v"
-	want "version $v: grown from at most 1024 MiB to over 3000" "guest v$v growfs 0 size ([0-9]{3}|10[0-2][0-9]) to [34][0-9]{3}\$"
+	want "version $v: grown from at most 1024 MiB to over 8000" "guest v$v growfs 0 size ([0-9]{3}|10[0-2][0-9]) to [89][0-9]{3}\$"
 	want "version $v: 1.5 GiB more is written and synced" "guest v$v beyond write 0 syncfs 0\$"
 	want "version $v: it mounts again" "guest v$v mount-again 0\$"
 	want "version $v: the files read back equal" "guest v$v sums 0\$"

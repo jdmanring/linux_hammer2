@@ -1940,7 +1940,7 @@ hammer2_ioctl_growfs(hammer2_inode_t *ip, void *data)
 	hammer2_dev_t *hmp;
 	hammer2_off_t size, delta;
 	hammer2_tid_t mtid;
-	hammer2_io_t *dio;	/* XXX Linux: was struct buf, GEOM consumer, daddr_t */
+	struct folio *folio;	/* XXX Linux: was struct buf, GEOM consumer, daddr_t */
 	int i, error;
 
 	hmp = ip->pmp->pfs_hmps[0];
@@ -2009,20 +2009,32 @@ hammer2_ioctl_growfs(hammer2_inode_t *ip, void *data)
 			break;
 		hprintf("growfs - clear volhdr %d\n", i);
 		/*
-		 * XXX Linux: FreeBSD zeroes the zone through bread(9) and
-		 * bwrite(9) on the device vnode.  The DIO layer is the one
-		 * path to the device here, and hammer2_io_new() hands back a
-		 * zeroed buffer for exactly this block.
+		 * XXX Linux: upstream's bread() and bwrite() on the device, as
+		 * hammer2_xop_inode_flush() writes a header here.  Not the DIO
+		 * layer: the copy lies past the end of the volume until the
+		 * sizes below move, and hammer2_io_alloc() refuses it.
 		 */
-		error = hammer2_io_new(hmp, HAMMER2_BREF_TYPE_VOLUME,
-		    i * HAMMER2_ZONE_BYTES64, HAMMER2_VOLUME_BYTES, &dio);
-		if (error) {
-			hprintf("I/O error %d\n", error);
+		folio = read_mapping_folio(hmp->bdev_file->f_mapping,
+		    (i * HAMMER2_ZONE_BYTES64) >> PAGE_SHIFT, hmp->bdev_file);
+		if (IS_ERR(folio)) {
+			hprintf("I/O error %d\n", (int)-PTR_ERR(folio));
 			return (EINVAL);
 		}
-		error = hammer2_io_bwrite(&dio);
+		if (WARN_ON_ONCE(folio_size(folio) < HAMMER2_VOLUME_BYTES)) {
+			folio_put(folio);
+			return (EIO);
+		}
+		folio_lock(folio);
+		folio_zero_range(folio, offset_in_folio(folio,
+		    i * HAMMER2_ZONE_BYTES64), HAMMER2_VOLUME_BYTES);
+		folio_mark_dirty(folio);
+		folio_unlock(folio);
+		folio_put(folio);
+		error = filemap_write_and_wait_range(hmp->bdev_file->f_mapping,
+		    i * HAMMER2_ZONE_BYTES64,
+		    i * HAMMER2_ZONE_BYTES64 + HAMMER2_VOLUME_BYTES - 1);
 		if (error) {
-			hprintf("I/O error %d\n", error);
+			hprintf("I/O error %d\n", -error);
 			return (EINVAL);
 		}
 	}

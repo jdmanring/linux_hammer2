@@ -539,6 +539,8 @@
 # hammer2_remove_refused(). See README.kernel-style.md.
 # 2,019 to 2,020: the pass's test for room gives a device back first, so its
 # return (0); stands alone. See README.kernel-style.md.
+# 2,020 to 2,022: growfs refuses a folio smaller than a header copy, one
+# return (EIO); in two rows. See README.kernel-style.md.
 30 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -569,7 +571,7 @@
 4 please, no space before tabs
 329 please, no spaces at the start of a line
 94 quoted string split across lines
-494 return is not a function, parentheses are not required
+495 return is not a function, parentheses are not required
 7 return of an errno should typically be negative (ie: return -EAGAIN)
 2 return of an errno should typically be negative (ie: return -EALREADY)
 7 return of an errno should typically be negative (ie: return -EBUSY)
@@ -579,7 +581,7 @@
 1 return of an errno should typically be negative (ie: return -EINPROGRESS)
 3 return of an errno should typically be negative (ie: return -EINTR)
 73 return of an errno should typically be negative (ie: return -EINVAL)
-30 return of an errno should typically be negative (ie: return -EIO)
+31 return of an errno should typically be negative (ie: return -EIO)
 1 return of an errno should typically be negative (ie: return -EISDIR)
 1 return of an errno should typically be negative (ie: return -EKEYEXPIRED)
 11 return of an errno should typically be negative (ie: return -ENOENT)
