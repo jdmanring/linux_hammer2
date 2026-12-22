@@ -1841,7 +1841,7 @@ cro)
 	;;
 demoted)
 	# demoted <tag> <verified count>: the demotion's line awaited 120 s,
-	# then a verified pass past the count awaited 120 s; the refusals and
+	# then the verified pass after that line, 120 s; the refusals and
 	# withdrawals, the demotion pass's rounds (its verify lines from the
 	# demotion's line to its verified line), its level and its VERIFIED's
 	# answer
@@ -1852,7 +1852,7 @@ demoted)
 	echo "$t-refused $(klog 'held at data term [0-9]*, no later holder answered')"
 	echo "$t-refusal $(kl | grep 'no later holder answered' | tail -1 | sed 's/.*clindex [0-9]* //')"
 	echo "$t-withdrawn $(klog 'demotion withdrawn')"
-	n=0; until [ "$(klog "$VF")" -gt "$v0" ] || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
+	n=0; until kl | awk 'index($0, "demoted: ") { a = 1 } a && /syncsnap: verified clindex/ { f = 1 } END { exit !f }' || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
 	echo "$t-verified $(( $(klog "$VF") - v0 ))"
 	kl | awk 'index($0, "demoted: ") { a = 1; next } a && /syncsnap: (verify|level|acknowledged) clindex/ { print } a && /syncsnap: verified clindex/ { print; exit }' > /tmp/h2dm
 	echo "$t-rounds $(grep -c 'syncsnap: verify clindex' /tmp/h2dm)"
