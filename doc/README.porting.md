@@ -389,6 +389,22 @@ counts modified chains, marked `XXX` where they sit in carried files.
 The limits derive from physical memory as the saved-chain limit does,
 since Linux has no `desiredvnodes`, with upstream's clamps.
 
+The reserve's test is DragonFly's at each of the eight but the remove.
+DragonFly compiled it out of its removals; the BSD ports compile it in, and
+this port had it from FreeBSD's. A volume root had filled then took no
+removal from anybody, and emergency mode, which refuses every other change
+of a name so that removals can go on, was refused as well, the test coming
+first. `hammer2_remove_refused()` stops a removal at a quarter of the
+reserve, half of what no write enters, and not at all in emergency mode. It
+is not DragonFly's answer either: a removal writes metadata, and the flush
+that commits it needs what is left.
+
+The synchronization pass had no test at all, here or upstream, and filled a
+device smaller than its master's to the last block. `hammer2_sync_noroom()`
+stops its copies at six sixteenths of the reserve, under root's own eight,
+and its start at five, so that a pass failing every five seconds does not
+take the rest a few blocks at a time.
+
 ## The device layer
 
 `hammer2_ondisk.c` landed on 2026-08-26 and is the first file where the OS

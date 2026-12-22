@@ -2841,7 +2841,7 @@ to nobody.
 | repair source fails during repair | the new holder lost during a demotion pass: two masters, no writer until it returns; three, the next election excludes the demoted member (not level), 4 |
 | volume removed during background sync | 3.2.6, the archive's assignment |
 | ENOSPC during sync | section 5's F1 with a replica filled under the holder: `H2_LEASE=full`, and its `late` arm for the figure that came too early, 3.2 |
-| ENOSPC during repair | the demotion pass on a device 32 MiB above its reserve, its source 256 MiB ahead (`H2_LEASE_DEMOTE=full`): no pass verifies and no level is recorded until the room is back, 3.2 |
+| ENOSPC during repair | the demotion pass on a device 32 MiB above its reserve, its source 256 MiB ahead (`H2_LEASE_DEMOTE=full`): the pass stops short of its own reserve, none verifies and no level is recorded until ROOT's filler is removed and freed, 3.2 |
 | power cut after volume-header write attempt | 3.2.3, a cut between a term's persist and its answer (section 2's write order), plus the local `crash-matrix.sh` cells |
 
 ### The election cut, as built
@@ -3467,7 +3467,7 @@ record. The model is not the code.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:2418`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2452`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
@@ -3839,7 +3839,7 @@ source by the term, and the design reading for row 6 found it by a scan
 of the slots. Built instead on R1: on a replica the election's collect
 is started with no index named, so R1 leaves every local slot out, the
 thread's own with them, and the check counts the holder's root as the
-quorum (`hammer2_synchro.c:1575-1587`). A detach leaves no chain there and
+quorum (`hammer2_synchro.c:1607-1619`). A detach leaves no chain there and
 the no-source return; a redial is found at its new index by the same
 marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
 unchanged and copies nothing on a replica. Read by `cluster-wire.sh

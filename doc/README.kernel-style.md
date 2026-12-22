@@ -372,7 +372,7 @@ new.
 depth argument, `hammer2_xops.c:1661`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:1991`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:2013`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -809,6 +809,9 @@ BSD-style return of `hammer2_lease_now()`. No category is new.
 2,017 to 2,018 with the hold on a transaction's abort: the debug build's
 `dmsg_abort_hold_ms`, one continuation line indented four spaces, as the
 parameters declared beside it. No category is new.
+
+2,018 to 2,019 when a removal came to have its own test of the reserve: the
+one BSD-style return of `hammer2_remove_refused()`. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

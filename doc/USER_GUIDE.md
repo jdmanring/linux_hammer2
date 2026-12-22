@@ -57,6 +57,23 @@ returns its space only after the bulkfree scan has run twice:
 sudo hammer2 -s /mnt bulkfree /mnt
 ```
 
+## A full volume
+
+A twentieth of the volume is kept back. An ordinary user's writes are
+refused `ENOSPC` when only that is left, and root's when half of it is.
+Files can still be removed then, by anybody who may remove them, until a
+quarter of it is left. Removing a file frees nothing by itself: run the
+bulkfree scan twice, as after a snapshot's removal. If even removals are
+refused, `hammer2 emergency-mode-enable /mnt` lets them through until
+`hammer2 emergency-mode-disable /mnt`. In that mode blocks are written over in
+place, so a power loss can damage the volume. Use it for the removals and
+nothing else.
+
+A copy kept by the cluster code, a SLAVE or the second master, stops being
+brought up to date when its own device is that full, and the kernel log says
+so (`sync: clindex 0 has ... MiB free of a reserve of ...`). It catches up by
+itself once there is room.
+
 ## Compression and deduplication
 
 Compression is set per directory and applies to what is written below

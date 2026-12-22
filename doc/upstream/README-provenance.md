@@ -860,8 +860,8 @@ window, a caller giving up on it with a `DELETE` among them, meets the
 same flags and runs a second abort itself: the state's callback runs on
 the writing thread, under whatever locks that thread holds. In this port
 the callback takes the mutex its caller holds, and the thread waits for
-itself. The patch keeps the deferred abort to the message that carries
-`DMSGF_CREATE`.
+itself. The patch keeps the deferred abort to the message that made the
+state, which carries `DMSGF_CREATE` without `DMSGF_REPLY`.
 
 Still present at DragonFly's head `6389efeed219` on 2026-12-22, read
 through the forge API, the file kept in the port's working notes outside

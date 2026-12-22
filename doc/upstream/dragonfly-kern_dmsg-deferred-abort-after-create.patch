@@ -8,20 +8,21 @@
  
  	if ((state = msg->state) == NULL) {
  		kdmsg_msg_free(msg);
-@@ -1737,8 +1738,16 @@
+@@ -1737,8 +1738,17 @@
  
  	/*
  	 * Deferred abort after transmission.
 +	 *
-+	 * Only the CREATE has an abort deferred to it, for a state that was
-+	 * still NEW.  At any later message the abort is running on another
++	 * Only the message that made the state has an abort deferred to it,
++	 * the state being NEW until then; a first reply carries CREATE too
++	 * and is not that message.  At any later message the abort is running on another
 +	 * thread, between its two holds of msglk, or the recursion that
 +	 * marked the state DYING has yet to reach it, and a second one here
 +	 * would run the state's callback on the thread writing the message,
 +	 * under whatever locks that thread holds.
  	 */
 -	if ((state->flags & (KDMSG_STATE_ABORTING | KDMSG_STATE_DYING)) &&
-+	if ((cmd & DMSGF_CREATE) &&
++	if ((cmd & (DMSGF_CREATE | DMSGF_REPLY)) == DMSGF_CREATE &&
 +	    (state->flags & (KDMSG_STATE_ABORTING | KDMSG_STATE_DYING)) &&
  	    (state->rxcmd & DMSGF_DELETE) == 0) {
  		kdio_printf(iocom, 5,
