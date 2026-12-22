@@ -718,7 +718,7 @@ in progress", the element counted in progress
 `H2_WIRE_END=lost` the relay sets the closing frames' byte count
 instead, a closing feed carrying a chain, a shape the protocol gives no
 meaning; the slave does not take it and ends the link at that frame
-(`hammer2_remote.c:1729-1730`, `:1818-1824`), as it does for any frame it
+(`hammer2_remote.c:1733-1734`, `:1822-1828`), as it does for any frame it
 cannot take, so no later frame is fed past the key the lost one held,
 and the second call's request never reaches the wire, ending `ENOTCONN`
 at the slave with no frame; the listing fails not connected, the first
@@ -1424,7 +1424,7 @@ rather than from the design document alone.
   (`hammer2_vnops.c:409`, `:535`, `:666`, `:877`, `:1299`, `:1505`,
   `:1801`, `:2654`, `:3606`), which a mount sets (`hammer2_vfsops.c:2719`) and only a remount
   (`:3827`, `hammer2_vfsops.c:3868`) or a lease member's grant
-  (`hammer2_remote.c:5004`) rewrites;
+  (`hammer2_remote.c:5008`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
   mapping's error (`hammer2_vnops.c:1689-1690`), and with it clear
   `fsync` syncs and flushes the inode's chain (`:1696-1701`). ext4 sets
@@ -2071,12 +2071,12 @@ with the lock held; and drops the lock. As built,
 `hammer2_remote_conn_end()` lost its `final` argument, which had meant
 both "closed" and "held", and neither takes nor drops the lock, since
 both callers of the quiesce hold it, `hammer2_iocom_uninit()` and this
-work (`hammer2_remote.c:5785-5796`). Claiming before
+work (`hammer2_remote.c:5789-5800`). Claiming before
 the quiesce means a teardown that unhooks the attempt first leaves the
 old link alone. The rest of the tail takes no `hammer2_mntlk`: a server
 request leaves its try-lock loop once the state is not open (`:1096-1098`)
 and the quiesce has flushed their queue, and registration, the other
-taker (`:5723`), is disabled in `conn_end` (`:5811-5812`) until
+taker (`:5727`), is disabled in `conn_end` (`:5815-5816`) until
 `hammer2_remote_connected()` enables it again. The intake returns once
 the request is submitted or, in plaintext, once the work is queued, so a
 return from `RECLUSTER` no longer means `LNK_CONN` is queued. The
@@ -2461,13 +2461,13 @@ The rules, audited before any code:
    finds its entry by the cluster id the request names and deletes by
    the name the entry records, ignoring the peer's. The client still
    sends its own name, so the request's shape is unchanged; its check of
-   the fed root (`hammer2_remote.c:2792-2805`) compares the root's name
+   the fed root (`hammer2_remote.c:2796-2809`) compares the root's name
    exactly with `<label>.h2sync-peer`, the label being the `peer_label`
    of the master's span, where today it compares the name it sent, and
    its local proxy on the connection device keeps `.h2sync-src`. The
    suffix test splits in two: `.h2sync-src` for the local pass and the
    client's proxy, `.h2sync-peer` for a server's snapshot. The mount
-   gate (`hammer2_remote_is_source()`, `:5576`, called at
+   gate (`hammer2_remote_is_source()`, `:5580`, called at
    `hammer2_vfsops.c:2706`) refuses both, so neither is ever mounted;
    `pfs-create` and the snapshot ioctl (`hammer2_ioctl.c:580`, `:980`)
    refuse a name ending in either (XXX). What remains is a PFS with such
