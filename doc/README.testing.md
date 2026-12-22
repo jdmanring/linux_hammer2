@@ -1524,16 +1524,12 @@ Run one guest at a time. Each holds 4 GiB, both together are most of what
 this machine has spare, and the two halves of the test never overlap:
 DragonFly writes, then is shut down, then Linux reads.
 
-The Linux guest's kernel is plain mainline 7.3 at the candidate the
-kernel of record names, built on the host and copied into the guest by
-hand: 7.3.0-rc1 from `~/kernels/linux-7.3-rc1` until 2026-09-26, then
-7.3.0-rc4 from `~/kernels/linux-7.3-rc4`, 7.3.0-rc5 from
-`~/kernels/linux-7.3-rc5` since 2026-09-29, and 7.3.0 from
-`~/kernels/linux-7.3`, the tree `KDIR` names, since 2026-10-19.
-All stay installed and the grub default chooses between them, so a
-reading in `doc/history/verification-record.md` taken on that guest
-names the build it ran on, and one dated before 2026-09-26 was taken on
-rc1. Its configuration is the tarball's default plus the
+The Linux guests run plain mainline at the kernel of record, built on
+the host from `~/kernels/linux-7.4` and copied in. Earlier builds, from
+7.3.0-rc1 on, stay installed beside it and the grub default chooses, so
+a reading in `doc/history/verification-record.md` names the build it ran
+on; one dated before 2026-09-26 was taken on 7.3.0-rc1. The
+configuration is the tarball's default plus the
 debug and instrument options the port's readings depend on:
 `PROVE_LOCKING` with `DEBUG_RWSEMS`, `PROVE_RCU`, `DEBUG_KMEMLEAK`,
 `BLK_DEV_IO_TRACE`, DWARF 5 debug information so `addr2line` resolves
@@ -1545,17 +1541,11 @@ configuration changes the guest every reading after it is taken on, so
 it is recorded here and the build number `uname -v` prints is recorded
 beside the readings it first appears in.
 
-A second build of the same source sits beside it in the guest since
-2026-09-07, the release build: `7.3.0-rc1-release` from
-`~/kernels/linux-7.3-rc1-release`, `7.3.0-rc4-release` from
-`~/kernels/linux-7.3-rc4-release` since 2026-09-26, and
-`7.3.0-rc5-release` from `~/kernels/linux-7.3-rc5-release` since
-2026-09-29, and `7.3.0-release` from `~/kernels/linux-7.3-release` since
-2026-10-19, the same
+A second build of the same source sits beside it in the guest, the
+release build from `~/kernels/linux-7.4-release`: the same
 configuration with every debug option off, chosen at boot by the grub
-default, which `setkernel.sh` on the guest rewrites. A third build,
-`7.3.0-rc5-kasan` from `~/kernels/linux-7.3-rc5-kasan`, and `7.3.0-kasan`
-from `~/kernels/linux-7.3-kasan` since 2026-10-19, sits beside
+default, which `setkernel-7.4.sh` on the guest rewrites. A third build,
+from `~/kernels/linux-7.4-kasan`, sits beside
 them: the debug configuration plus `KASAN` inline with
 `KASAN_VMALLOC`, `UBSAN` with the bounds, shift, bool and enum checks,
 `DEBUG_ATOMIC_SLEEP`, `DEBUG_LIST`, `DEBUG_VM`, `DEBUG_OBJECTS` and the
@@ -1583,36 +1573,19 @@ defect run stays on the debug kernel; a rate is taken on the release
 one and says so. The release build has no function tracer, so the
 `read_folio` count that gate prints reads as unavailable there.
 
-Three TLS builds sit beside them since 2026-10-29: `7.3.0-tls` from
-`~/kernels/linux-7.3-tls`, `7.3.0-release-tls` from
-`~/kernels/linux-7.3-release-tls`, and `7.3.0-kasan-tls` from
-`~/kernels/linux-7.3-kasan-tls`, each its plain twin's configuration plus
-`TLS`, `CRYPTO_GCM`, and `NVME_TCP` with `NET_HANDSHAKE`, and since
-2026-11-02 `CRYPTO_CHACHA20POLY1305` and `CRYPTO_CCM` as well, the other
+Three TLS builds sit beside them, from `~/kernels/linux-7.4-tls`,
+`-release-tls` and `-kasan-tls`, each its plain twin's configuration plus
+`TLS`, `CRYPTO_GCM`, `NVME_TCP` with `NET_HANDSHAKE`, and
+`CRYPTO_CHACHA20POLY1305` and `CRYPTO_CCM`, the other
 AEADs kTLS installs: `tlshd` offers every cipher its headers define
 without asking the running kernel, so a build without one completed a
-handshake on ChaCha20-Poly1305 and then failed to install it. The
-recipe is `~/kernels/build-7.3-tls.sh`. They are chosen at
-boot by `setkernel-7.3tls.sh` under the grub names `h2debug-7.3tls`,
-`h2release-7.3tls` and `h2kasan-7.3tls`. The old three stay installed
-as the comparison, and a reading names the build it ran on.
-`KERNEL_REF` and the floor do not move: the kernel of record is
-still 7.3.
+handshake on ChaCha20-Poly1305 and then failed to install it. They are
+chosen at boot by `setkernel-7.4tls.sh` under the grub names
+`h2debug-7.4tls`, `h2release-7.4tls` and `h2kasan-7.4tls`.
 
-The six trees moved from v7.3 to the stable v7.3.8 on 2026-12-12,
-fetched from the stable repository (tag object `53df84e4`, signature
-verified against Greg Kroah-Hartman's key `647F 2865 4894 E3BD 4571
-99BE 38DB BDC8 6092 693E`), each with its own configuration as `make
-olddefconfig` left it: `SATA_INIC162X`, gone from the tree, left all
-six, and four recorded the host's newer rustc. The builds keep their
-grub names, so `h2debug-7.3tls` boots `7.3.8-tls`, and each guest
-keeps the 7.3.0 kernel and initramfs of every build beside it as
-`.7.3.0`, with its modules under `/lib/modules/7.3.0*`. A reading
-taken before then names a 7.3.0 release in its kernel line. The
-syntax gate's 7.3 and the checkpatch baseline's v7.3 checker do not
-move; a stable release is the same kernel of record. The data tree's
-`p8-notes/kernel-7.3.8/` holds the build and install scripts and
-their output.
+A reading taken between 2026-12-12 and 2026-12-21 names v7.3.8, the
+stable release the six 7.3 trees moved to; `p8-notes/kernel-7.3.8/` in the
+data tree holds that move's scripts and output.
 
 The kernel of record moved to 7.4 on 2026-12-21, the day after its
 release. Six trees sit beside the 7.3 ones, `~/kernels/linux-7.4` and its

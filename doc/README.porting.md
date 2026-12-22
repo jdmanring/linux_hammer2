@@ -1491,12 +1491,12 @@ socketpair handed in. A Linux pipe is one-directional, and `kern_dmsg.c` reads a
 descriptor, where DragonFly's pipe carries both directions. A Linux pipe
 also has no shutdown: a kernel thread blocked in `pipe_read()` leaves when
 data arrives, when the last writer closes, or when a signal is pending
-(`fs/pipe.c:463` in the kernel of record, waiting on `pipe_readable()` at
-`:305-311`), and the daemon holds the write end while `kthread_stop()`
+(`fs/pipe.c:420` in the kernel of record, waiting on `pipe_readable()` at
+`:262-268`), and the daemon holds the write end while `kthread_stop()`
 sends no signal. A stream socket's reader leaves when
-`RCV_SHUTDOWN` is set (`net/unix/af_unix.c:2731`, the exit test in
+`RCV_SHUTDOWN` is set (`net/unix/af_unix.c:2747`, the exit test in
 `unix_stream_data_wait()`), which `unix_shutdown()` sets and then wakes through
-`sk_state_change()` (`net/unix/af_unix.c:3219-3224`), reached from the kernel by
+`sk_state_change()` (`net/unix/af_unix.c:3234-3240`), reached from the kernel by
 `kernel_sock_shutdown()`.
 
 The alternative, `allow_signal()` plus `send_sig()` on the reader thread, as
@@ -1636,8 +1636,8 @@ truncated to the microsecond the format stores
 through `current_time()` and `inode_set_ctime_current()`, and in the
 kernel of record those return the later of the coarse clock and a global
 floor that any multigrain filesystem on the machine raises when it needs
-a fine-grained stamp (`fs/inode.c:2430`,
-`kernel/time/timekeeping.c:2728`); ext4, xfs, btrfs and tmpfs all raise
+a fine-grained stamp (`fs/inode.c:2452`,
+`kernel/time/timekeeping.c:2741`); ext4, xfs, btrfs and tmpfs all raise
 it. So a stamp the kernel takes can be ahead of one the module takes a
 moment later, which put a rename's ctime before a write's mtime, and the
 reader that would make the two agree, `ktime_get_coarse_real_ts64_mg()`,

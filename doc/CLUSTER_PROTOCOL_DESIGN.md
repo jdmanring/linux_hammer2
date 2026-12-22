@@ -474,7 +474,7 @@ is untried and detaches what has lost its span, so a run that finds the
 work already done does nothing.
 The device's free flushes nothing; the connection's teardown disables
 the item, delayed work, with `disable_delayed_work_sync()`
-(`kernel/workqueue.c:4729` in the kernel of record), since
+(`kernel/workqueue.c:4934` in the kernel of record), since
 `cancel_delayed_work_sync()` re-enables the work on return and refuses a
 requeue only while it runs, and the teardown loses
 nothing by it because it detaches every remote slot itself. The
@@ -1172,7 +1172,7 @@ B's `ROOT` read-write before its `CL`, as `cluster-sync.sh` mounts
 `ROOT` today. A `CL` mounted alone opens its device read-only, and the
 port's bios do not consult the file's mode (`hammer2_ondisk.c:1029-1037`;
 the block layer tests the device's own read-only flag and not the open
-mode, `block/blk-core.c:566-583`, so a writable disk opened read-only
+mode, `block/blk-core.c:565-582`, so a writable disk opened read-only
 draws no warning at all), so a pass on it
 would write silently to a volume whose mount-time recovery never ran
 (`hammer2_vfsops.c:2450`); the pass therefore refuses to run while
@@ -1429,7 +1429,7 @@ rather than from the design document alone.
   mapping's error (`hammer2_vnops.c:1689-1690`), and with it clear
   `fsync` syncs and flushes the inode's chain (`:1696-1701`). ext4 sets
   no `SB_RDONLY` at run time for this reason, keeping its own flag
-  (`fs/ext4/super.c:742-749`); the port's one run-time flip sits inside
+  (`fs/ext4/super.c:794-801`); the port's one run-time flip sits inside
   `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:4850`).
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
@@ -1792,7 +1792,7 @@ design in an earlier round of this note and each was refuted on its
 line, so this note records them as the facts the write half has to
 answer. Linux has the mechanism those facts leave room for, and it is
 not a flag on the superblock: a shutdown state of the kind ext4 and XFS
-keep (`EXT4_IOC_SHUTDOWN`, `XFS_IOC_GOINGDOWN`, `fs/ext4/ioctl.c:858-868`,
+keep (`EXT4_IOC_SHUTDOWN`, `XFS_IOC_GOINGDOWN`, `fs/ext4/ioctl.c:868-878`,
 `fs/xfs/xfs_fsops.c:451-475`), a flag of the port's own tested where
 those two test theirs: every VOP that modifies, since the port's
 create, unlink, rename, link, setattr, fallocate and time update modify
@@ -1800,10 +1800,10 @@ local chains before the collect (C6), `open` and `mmap` (row 8 made the
 reads the port's own wrappers, `hammer2_vnops.c:2899`, and the mmap hook
 on the kernel of record is `.mmap_prepare`, `:2903`, both refused
 whatever the mode, as ext4 refuses), `write_iter`, `page_mkwrite`, `writepages`,
-and the reads, which both refuse after a shutdown (`fs/ext4/file.c:136`, `fs/xfs/xfs_file.c:321`)
+and the reads, which both refuse after a shutdown (`fs/ext4/file.c:138`, `fs/xfs/xfs_file.c:277`)
 so that a cut-off holder never serves cached data as current; `fsync`
 never returns 0 after the shutdown, as neither does (`fs/ext4/fsync.c:134`
-returns `EIO`; `fs/xfs/xfs_file.c:137-142` returns the writeback's error
+returns `EIO`; `fs/xfs/xfs_file.c:95-100` returns the writeback's error
 or `EIO`), and never the mapping's error alone, since a mapping
 written locally before the loss is clean and would answer 0 for a write
 no majority holds. The entries are in `hammer2_vnops.c` and
@@ -1891,7 +1891,7 @@ functionality is exposed. Each item, and where the answer lives:
 
 Kernel TLS reaches the link through the handshake upcall, and the upcall
 fixes most of the shape. The citations in this section to `net/`,
-`include/net/`, `kernel/` and `drivers/` are to `~/kernels/linux-7.3`;
+`include/net/`, `kernel/` and `drivers/` are to `~/kernels/linux-7.4`;
 those to `src/tlshd/` are to ktls-utils 1.5.0 (GPL-2.0, the release of
 2026-09-23), whose tarball, sha256
 `221631ac1c10578a9cd03c45ace5f73491688661486b90969634dcda6511ac69`, sits
@@ -1940,7 +1940,7 @@ connected stream socket, `hammer2_os.h:1934-1951`, and the submit any
 socket with a file, `net/handshake/request.c:258-267`, so an `AF_UNIX`
 pair would fail only when `tlshd` installed kernel TLS); a socket already
 carrying an upper-layer protocol (`inet_csk_has_ulp()`,
-`include/net/inet_connection_sock.h:346-349`); a client with other than
+`include/net/inet_connection_sock.h:348-351`); a client with other than
 one key serial; a server with no keyring serial or no key serial. A
 refusal, or any error the submit returns (`ESRCH` when no `tlshd` is
 listening, `net/handshake/netlink.c:47-49`, among them), is
@@ -1963,7 +1963,7 @@ version: `NET_HANDSHAKE` is a hidden boolean set only when SUNRPC or an
 NVMe TCP driver is configured (`net/Kconfig:94-97`), and of the trees
 here only the three `-tls` builds set it. The intake tests it with
 `IS_ENABLED()` before any handshake call, as `nvme-tcp` tests its own
-TLS option (`drivers/nvme/host/tcp.c:242, 253`), so the module links on
+TLS option (`drivers/nvme/host/tcp.c:284, 295`), so the module links on
 a kernel without it, and there a PSK request is refused with
 `EOPNOTSUPP` and one named line, and a plaintext intake works as before.
 
@@ -2014,7 +2014,7 @@ and every verified certificate reports the same value, `UINT_MAX`,
 whatever its subject (`src/tlshd/server.c:378`), so the kernel could
 refuse the first but could learn only membership of the trust store's
 authority, never which peer, and nfsd reads it no further
-(`net/sunrpc/svcsock.c:468-469`). Both sides check against `tlshd`'s
+(`net/sunrpc/svcsock.c:429-430`). Both sides check against `tlshd`'s
 configured trust store or, with none, the system's
 (`src/tlshd/client.c:62-67`, `src/tlshd/server.c:291-296`), which the
 kernel cannot see. And an x509 client must pass the name the server's
@@ -2055,7 +2055,7 @@ link's work item, read on the committed tree" has the runs. The work item is a
 delayed work of the device, on `system_dfl_long_wq`
 (`include/linux/workqueue.h:476`), since its wait for the lock can
 outlast a bulkfree run; `system_unbound_wq` is deprecated in 7.3 and
-warns on first use (`kernel/workqueue.c:2333-2336, 8229`), and the
+warns on first use (`kernel/workqueue.c:2433-2436, 8481`), and the
 device's `rm->wq` is flushed by the quiesce (`hammer2_remote.c:318`).
 The work, the device's spinlock and its mutex (both below) are
 initialized with the device once its volumes are read, before the first
@@ -2184,8 +2184,8 @@ line and runs `h2service` again; a supervisor that redials is the
 production daemon's, which this plan leaves out of scope. The bound is
 the kernel's own, `cluster_tls_timeout_ms` (10000), as sunrpc and
 NVMe-TCP each wait on their own timeout of ten seconds and then cancel
-(`net/sunrpc/xprtsock.c:197, 2650-2665`, `drivers/nvme/host/tcp.c:50,
-1811-1819`). It is read-only once the module is loaded, so deadlines,
+(`net/sunrpc/xprtsock.c:197, 2652-2666`, `drivers/nvme/host/tcp.c:52,
+2065-2080`). It is read-only once the module is loaded, so deadlines,
 copied while the intake holds the device's mutex, rise in intake order,
 and a timer still pending for an earlier attempt expires no later than a
 new attempt's deadline, where the re-arm takes over. The same value goes
@@ -2198,14 +2198,14 @@ reporting.
 
 **The reader on a TLS link** reads data through `kernel_read()` as
 before and reads a record that is not data the way sunrpc does
-(`net/sunrpc/xprtsock.c:420-431`, `xs_sock_recvmsg()` falling to
+(`net/sunrpc/xprtsock.c:417-434`, `xs_sock_recvmsg()` falling to
 `xs_sock_recv_cmsg()`). Given no control buffer, kTLS leaves such a
-record queued (`net/tls/tls_sw.c:1901`) and returns `EIO`
-(`net/tls/tls_sw.c:1598-1615`), so on that errno, and only on a socket
+record queued (`net/tls/tls_sw.c:1935-1941`) and returns `EIO`
+(`net/tls/tls_sw.c:1634-1649`), so on that errno, and only on a socket
 with kTLS's receive context in a module built with the handshake
 upcall, `fp_read()` reads the queued record again through
 `sock_recvmsg()` with a control buffer, which `process_rx_list()`
-(`net/tls/tls_sw.c:1635`) serves from the queue without blocking, until
+(`net/tls/tls_sw.c:1671`) serves from the queue without blocking, until
 `MSG_EOR` ends it, and dispatches on its type
 (`hammer2_fp_tlsrec()` in `hammer2_os.h`): an alert of two bytes ends
 the link with a named line unless it is `close_notify` or
@@ -2217,9 +2217,9 @@ message rides behind a ticket unread (GnuTLS writes each handshake
 message in a record of its own, and a record of two, or of part of one,
 ends the link, a `DEFER` with that trigger); the header is gathered
 across reads, and a read that returns nothing ends the link; KeyUpdate sets
-`key_update_pending` as it is decrypted (`net/tls/tls_sw.c:1551-1555`),
+`key_update_pending` as it is decrypted (`net/tls/tls_sw.c:1573-1576`),
 after which every read returns `-EKEYEXPIRED`
-(`net/tls/tls_sw.c:1104-1105`), and since nothing rekeys after the
+(`net/tls/tls_sw.c:1123-1124`), and since nothing rekeys after the
 handshake the link ends at that record with a named line; any other
 handshake message, any other record type and a malformed record end it
 with a line. RFC 8446 section 5 also asks for an `unexpected_message`

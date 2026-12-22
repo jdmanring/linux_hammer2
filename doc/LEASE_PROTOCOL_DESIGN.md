@@ -797,7 +797,7 @@ test reads the term. Demotion is section 7's shutdown state, a flag of
 the PFS's own: a read-only state set at run time stops no writer that
 already holds a descriptor (C12, `CLUSTER_PROTOCOL_DESIGN.md:1413-1425`),
 and ext4 sets no `SB_RDONLY` from its error path for the lock reasons
-its comment gives (`fs/ext4/super.c:742-747` at the kernel of record).
+its comment gives (`fs/ext4/super.c:794-799` at the kernel of record).
 This tree's one run-time flip departs from that: a device in error sets
 `SB_RDONLY` from `->sync_fs` (`hammer2_vfsops.c:4118`), and `fsync`
 answers `EIO` there by its device test, which precedes the `rdonly`
@@ -938,8 +938,8 @@ is the order the archive asks for.
 
 A read-only mount stores no time either. The VFS asks for no atime on a
 read-only superblock (`IS_NOATIME()` covers `SB_RDONLY`,
-`include/linux/fs.h:2143` at the kernel of record, tested in
-`atime_needs_update()`, `fs/inode.c:2280`), and the port's
+`include/linux/fs.h:2152` at the kernel of record, tested in
+`atime_needs_update()`, `fs/inode.c:2288`), and the port's
 `->update_time`, the one path that would store one under
 `HAMMER2_ATIME`, refuses `EROFS` on `pmp->rdonly`
 (`hammer2_vnops.c:3451-3452`). The tid the mount seeds
@@ -1810,19 +1810,19 @@ built"). The
 modifying entries refuse through `hammer2_pfs_refuses()`, the device
 mark or the state, and `open`, `mmap`, the two reads, `readdir`,
 `llseek`, `fiemap` and `readlink` refuse whatever the mode, as XFS refuses `open`
-(`fs/xfs/xfs_file.c:1776`), `readdir` (`fs/xfs/xfs_dir2_readdir.c:523`)
+(`fs/xfs/xfs_file.c:1831`), `readdir` (`fs/xfs/xfs_dir2_readdir.c:523`)
 and `readlink` (`fs/xfs/xfs_symlink.c:42-43`)
 and ext4 a forced shutdown's `mmap` of either kind
-(`fs/ext4/file.c:887-890`); `stat` still answers. A mapping made before
+(`fs/ext4/file.c:912-915`); `stat` still answers. A mapping made before
 the latch faults nothing in after it, cached or not (`->fault` answers
 `SIGBUS`, and `->map_pages` maps nothing so the fault reaches it), where ext4 and XFS
 leave `filemap_fault()` unguarded: a page the process already has
 mapped stays readable until it unmaps. A waiting
 `fsync` wakes at the latch, `->sync_fs` answers `EIO` after its body,
 and a remount that changes the read-only state is refused `EROFS`, as
-ext4 refuses one while shut down (`fs/ext4/super.c:6736-6740`). Item 2 departs: `writepages`
+ext4 refuses one while shut down (`fs/ext4/super.c:6822-6826`). Item 2 departs: `writepages`
 answers `EIO` and leaves its folios dirty, as ext4's does
-(`fs/ext4/inode.c:2799`), and the unmount's eviction drops them, which
+(`fs/ext4/inode.c:3012`), and the unmount's eviction drops them, which
 is item 2 at the unmount rather than at the latch.
 
 ### The keep arms, at `ee0bdff9`
@@ -2156,8 +2156,8 @@ its bound in the shutdown state with `EIO` for reads, writes and
 | holder, in its term | writes and reads | as an unclustered PFS | its frontend reaches its own element alone (section 4) |
 | holder, in its term | `fsync`, `fdatasync`, `syncfs` (below) | 0 once a majority counting itself has verified at or above the commit's cut; else at the bound `ETIMEDOUT`, not recorded | below |
 | holder, in its term | `async` or phase 1 asked for | `EINVAL` | decision D, as taken |
-| holder, shutdown (term lost, section 7, or the lease's bound passed, section 8) | every entry of decision C's list, reads included | `EIO` | `CLUSTER_PROTOCOL_DESIGN.md:1790-1800`; ext4 `fs/ext4/file.c:136`, XFS `fs/xfs/xfs_file.c:321` |
-| holder, shutdown | `fsync` | `EIO`, never 0, recorded in the PFS's `fsync_err` (`hammer2.h:1326`) so every descriptor reads it once | ext4 `fs/ext4/fsync.c:134`, XFS `fs/xfs/xfs_file.c:137-142` |
+| holder, shutdown (term lost, section 7, or the lease's bound passed, section 8) | every entry of decision C's list, reads included | `EIO` | `CLUSTER_PROTOCOL_DESIGN.md:1790-1800`; ext4 `fs/ext4/file.c:138`, XFS `fs/xfs/xfs_file.c:277` |
+| holder, shutdown | `fsync` | `EIO`, never 0, recorded in the PFS's `fsync_err` (`hammer2.h:1326`) so every descriptor reads it once | ext4 `fs/ext4/fsync.c:134`, XFS `fs/xfs/xfs_file.c:95-100` |
 | a read-write mount asking for the term (M3) | the mount, or a remount to read-write | `EROFS` when a majority answers that another member holds it; `ENOTCONN` when no majority answers within the bound; while a member's promise holds (section 8, `W`), a wait of up to `W` with no lock held and one more asking, then `EAGAIN`; a signal during that wait ends it `EINTR`, the mount refused or the remount left read-only | below |
 | replica (pass alone, R1) | `open` for write, `mmap` shared writable, every modifying call | `EROFS`, from the VFS: the mount is read-only from the start | `may_open()` and `mnt_want_write()` on a read-only mount |
 | replica | a read the page cache cannot serve | served from the holder's element; `ENOTCONN` while the link is down | the stage-2 shape, `hammer2_cluster.c:378` |
@@ -2178,8 +2178,8 @@ should say which:
   timeout the caller may retry, and it is not recorded: recording it
   would make a later successful round report a failure it does not have.
   Precedent: an NFS soft mount with `softerr` returns `ETIMEDOUT` when
-  the server does not answer in time (`net/sunrpc/clnt.c:2580-2583`).
-  NFS treats that error as fatal to the pages (`fs/nfs/internal.h:952`)
+  the server does not answer in time (`net/sunrpc/clnt.c:2646-2647`).
+  NFS treats that error as fatal to the pages (`fs/nfs/internal.h:970`)
   because it drops them; this port keeps them, which is why it is not
   recorded here.
 - **The term is lost.** The holder is in the shutdown state (section 7),
