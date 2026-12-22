@@ -282,7 +282,7 @@
 # connection's name, must delete the one left under the first's. The
 # controls are two modules: B's whose registration detaches no other slot
 # counts two masters, and A's which deletes no other connection's snapshot
-# leaves CL.h2sync-peer on its media.
+# leaves CL.h2sync-peer on its media until A unmounts.
 #
 # H2_WIRE_FREEHOLD=1 reads the unmount that leaves nothing mounted against
 # a connection device not yet freed. The device's free runs on the module's
@@ -1559,6 +1559,7 @@ held)
 	echo "newkey-held $(klog 'hammer2: snapshot delete held')";;
 dial)
 	echo 1 > $P/$2 || { echo "wire: COULD-NOT-RUN: the module has no $2" >&2; exit 2; }
+	[ "$2" != snaps_leave ] || echo $(( $(cat $P/debug) | 32768 )) > $P/debug	# the next snapshot's name
 	TA=$(cat /run/h2tls/args2 2>/dev/null)
 	printf '%s\n' "$TA" | grep -qxE -e '--tls-role server --tls-keyring [0-9]+ --tls-key [0-9]+|--tls-role client --tls-key [0-9]+' || {
 		echo "wire: COULD-NOT-RUN: /run/h2tls/args2 holds an unexpected dial argument" >&2; exit 2; }
@@ -5341,7 +5342,8 @@ elif [ "$SNAPHOLD" = refusecut ]; then
 elif [ "$SNAPHOLD" = newkey ]; then
 	# The first is the premise: both dials taken inside the pass's wait, the
 	# element's second registration there too, the first link ended for it
-	# and its snapshot kept on A.  The other two are the subjects.
+	# and its snapshot kept on A when the next one is taken.  The other two
+	# are the subjects.
 	[ "$(val B snaphold-armed)" = 30000 ] && [ "$(num "$(val B newkey-held)" 0)" -ge 1 ] && [ "$(num "$(val A newkey-dial-rc)" 1)" = 0 ] && [ "$(num "$(val B newkey-dial-rc)" 1)" = 0 ] && [ "$(num "$(val B newkey-registered)" 0)" = 2 ] && [ "$(val B newkey-in-hold)" = 1 ] && [ "$(num "$(val B newkey-ended)" 0)" -ge 1 ] && [ "$(num "$(val A newkey-kept)" 0)" = 1 ]
 	check "newkey: the member's second link takes its element inside the pass's wait, the first is ended, and A keeps the snapshot that one held" $? "held $(val B newkey-held), dials A rc $(val A newkey-dial-rc) B rc $(val B newkey-dial-rc), registrations $(val B newkey-registered), inside the wait $(val B newkey-in-hold), first link ended for it $(val B newkey-ended), snapshots kept $(val A newkey-kept)"
 	[ "$(val B newkey-line)" = "clindex 1, pfs_nmasters 1" ] && [ "$(num "$(val B newkey-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B newkey-read-rc)" 1)" = 0 ] && [ "$(num "$(val B newkey-files)" 0)" = "$nfh" ]
