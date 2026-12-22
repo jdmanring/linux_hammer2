@@ -380,7 +380,7 @@ for p in AB AC BC; do
 	"$W/h2loop" --relay "$(portof $p)" --seed "$SEED" --raw 1 --trace "$FIXDIR/three-run-$stamp-$p.trace" > "$W/relay.$p" 2>&1 &
 	eval "R_$p=$!"; PIDS="$PIDS $!"
 done
-sleep 0.5
+rn=0; until [ "$(grep -l 'relay listening' "$W/relay.AB" "$W/relay.AC" "$W/relay.BC" | wc -l)" = 3 ] || [ $rn -ge 100 ]; do sleep 0.1; rn=$((rn + 1)); done
 for p in AB AC BC; do grep -q 'relay listening' "$W/relay.$p" || { cat "$W/relay.$p" >&2; cnr "the relay did not listen on $(portof $p)"; }; done
 relaysig() {	# relaysig <signal> <side> <side>
 	case $2$3 in AB|BA) p=$R_AB;; AC|CA) p=$R_AC;; BC|CB) p=$R_BC;; esac
