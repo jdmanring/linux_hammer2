@@ -1615,17 +1615,17 @@ cat > "$W/refuse.sh" <<'GUEST'
 # hammer2_pfsalloc() past the wait's end, so the delete's try at the lock
 # is refused by a holder that is no unmount; then no wait stays armed
 P=/sys/module/hammer2/parameters
-n=0; until [ "$(klog 'hammer2: snapshot delete held')" -ge 1 ] || [ $n -ge 600 ]; do sleep 0.2; n=$((n + 1)); done
+rm -f /tmp/h2wire.refuse-rc; n=0; until [ "$(klog 'hammer2: snapshot delete held')" -ge 1 ] || [ $n -ge 600 ]; do sleep 0.2; n=$((n + 1)); done
 echo "refuse-wait-ticks $n"
 e0=$(klog 'syncsnap: end clindex')
 mkdir -p /mnt/h2k
 echo 6000 > $P/pfsalloc_hold_ms || { echo "wire: COULD-NOT-RUN: the module has no pfsalloc_hold_ms" >&2; exit 2; }
-mount -t hammer2 -o ro /dev/vdc@ROOT /mnt/h2k > /tmp/h2wire.refuse 2>&1 &
+{ mount -t hammer2 -o ro /dev/vdc@ROOT /mnt/h2k; echo $? > /tmp/h2wire.refuse-rc; } < /dev/null > /tmp/h2wire.refuse 2>&1 &
 mp=$!
 n=0; until [ "$(klog 'hammer2: pfsalloc held')" -ge 1 ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
 echo 0 > $P/pfsalloc_hold_ms; echo 0 > $P/snapdel_hold_ms
-wait $mp; echo "refuse-mount-rc $?"
-umount /mnt/h2k || echo "refuse umount failed"
+# "cut" is back at the refusal with the lock still held, ahead of the next poll
+[ "${1:-}" = cut ] || { wait $mp; echo "refuse-mount-rc $(cat /tmp/h2wire.refuse-rc)"; umount /mnt/h2k || echo "refuse umount failed"; }
 n=0; until [ "$(klog 'syncsnap: end clindex')" -gt "$e0" ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n + 1)); done
 echo "refuse-held $(klog 'hammer2: pfsalloc held')"
 echo "refuse-refused $(klog 'syncsnap: delete CL.h2sync-src error 11')"
@@ -1652,7 +1652,7 @@ D='remote element CL at clindex 1 detached'
 if [ "$1" = base ]; then
 	echo "refusecut-detach-base $(klog "$D")"
 	exit 0
-fi
+fi; n=0; until [ -s /tmp/h2wire.refuse-rc ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n + 1)); done; echo "refuse-mount-rc $(cat /tmp/h2wire.refuse-rc)"; umount /mnt/h2k || echo "refuse umount failed"
 n=0; until [ "$(klog "$D")" -gt "$2" ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n + 1)); done
 echo "refusecut-detached $(( $(klog "$D") - $2 ))"
 q0=$(klog 'syncsnap: noquorum clindex')
@@ -4077,7 +4077,7 @@ fi
 [ "$SNAPHOLD" != refuse ] || { phase B refuse.sh && phase A fill.sh hold2 && phase B refuse2.sh "$(num "$(val B refuse-snaps)" 0)" "$(num "$(val B refuse-ends)" 0)"; }
 # refusecut: the relay hangs the pair up after the refusal, as a fault no
 # end reaches does, and nothing dials again
-[ "$SNAPHOLD" != refusecut ] || { phase B refuse.sh && phase B refusecut.sh base && kill -USR1 "$RELAY_PID" && phase B refusecut.sh down "$(num "$(val B refusecut-detach-base)" 0)"; }
+[ "$SNAPHOLD" != refusecut ] || { phase B refusecut.sh base && phase B refuse.sh cut && kill -USR1 "$RELAY_PID" && phase B refusecut.sh down "$(num "$(val B refusecut-detach-base)" 0)"; }
 LM=0; [ "$LEASE" = 0 ] || LM=lease
 [ "$CLOSEWAIT" = control ] || phase B down.sh "$SLOTHOLD" "$([ "$SNAPHOLD" = newkey ] && echo 0 || echo "$SNAPHOLD")" "$FREEHOLD" "$LM"
 # B's down.sh, which vouches for its stream, does not run in that control
