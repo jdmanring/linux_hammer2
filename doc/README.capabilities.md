@@ -173,7 +173,7 @@ not repeated. No gate compares these rows with the dispatch.
 | `PFS_SNAPSHOT` | `snapshot`, `snapshot-debug` | writes: the Snapshot row above | both exercisers; the scripts that run `snapshot` |
 | `BULKFREE_SCAN` | `bulkfree` | writes: syncs every PFS on the device, then runs one bulkfree pass | both exercisers; `script/bulkfree.sh` |
 | `DESTROY` | `destroy`, `destroy-inum` | writes: deletes a directory entry by name or an inode by number without an unlink's checks, on a `HAMMER2_INVARIANTS` build, and is `EOPNOTSUPP` on any other | nothing in this tree |
-| `GROWFS` | `growfs` | writes: grows the filesystem to the size of its partition and syncs | `test/h2ioctl-remote.c` |
+| `GROWFS` | `growfs` | writes: grows the filesystem to the size of its partition and syncs | `script/growfs.sh`; a device in error, `test/h2ioctl-remote.c` |
 | `EMERG_MODE` | `emergency-mode-enable`, `emergency-mode-disable` | sets or clears emergency mode on the PFS and on each local device under it | `script/cluster-wire.sh`, through the directive |
 | `DEBUG_DUMP` | `dumpchain` | prints the inode's chains to the kernel log on a `HAMMER2_INVARIANTS` build, and is `EOPNOTSUPP` on any other | nothing in this tree |
 | `VOLUME_LIST` | `volume-list` | lists the filesystem's volumes into an array the caller points at | `script/pfs-domains.sh`, through the directive |

@@ -36,6 +36,19 @@ Upstream head content was read through the forge API rather than from
 the local DragonFly clone, which is a shallow clone with one commit and
 no history to search.
 
+## Read again on 2026-12-22
+
+DragonFly had moved for the first time in the files these patches touch:
+fifteen commits to `sys/vfs/hammer2` between 2026-12-09 and 2026-12-15,
+most of them for clusters.
+Three make a change staged here and retire its patch, named in their
+sections. The seventeen DragonFly patches left apply to the files at its
+head, `6389efeed219`, one of them after the names in it were brought up to
+date. That they apply says the lines are still there and nothing about
+whether the defects are. What else the fifteen hold, and what this port
+takes, is in `doc/README.status.md` under the origin table. The three ports
+are where they were, v1.2.13.
+
 ## hammer2_chain-create-keep-caller-chain
 
 `dragonfly-hammer2_chain-create-keep-caller-chain.patch` and
@@ -63,8 +76,10 @@ release is not specific to anything and is present in all four trees.
 
 ## hammer2_chain-repchange-release-reptrack-spin
 
-`dragonfly-hammer2_chain-repchange-release-reptrack-spin.patch` and
-`ports-hammer2_chain-repchange-release-reptrack-spin.patch`.
+`ports-hammer2_chain-repchange-release-reptrack-spin.patch`. DragonFly made
+the same change in `db2e91aaa90d` on 2026-12-11, without having been sent
+this one, after a cluster filling a new SLAVE panicked in it (its issue
+3353), so its patch is retired. The three ports stand as read below.
 
 `hammer2_chain_repchange()` takes `reptrack->spin`, links the reptrack
 into the parent, and returns without releasing it. Every pass through the
@@ -83,8 +98,8 @@ spin is taken on the line above and the only other release of a
 `reptrack->spin` in the tree is a different local structure in
 `hammer2_chain_repparent()`.
 
-Still present at DragonFly head: `hammer2_chain.c:2328` is followed by
-the two other unlocks and not by this one.
+Present at DragonFly's head when this was written: `hammer2_chain.c:2328`
+was followed by the two other unlocks and not by this one.
 
 ## hammer2_vfsops-fixup_pfses-continue-loop
 
@@ -397,8 +412,9 @@ Not searched for on the tracker.
 
 ## hammer2_synchro-replace-resize-to-focus
 
-`dragonfly-hammer2_synchro-replace-resize-to-focus.patch`, DragonFly only:
-none of the three BSD ports carries `hammer2_synchro.c`. In
+Retired: DragonFly made the same change in `8c2cea395a7f`, 2026-12-15 on
+its master, without having been sent this one, and none of the three BSD
+ports carries `hammer2_synchro.c`. The entry stays for its readings. In
 `hammer2_sync_replace()`, when the slave's chain and the master's focus
 differ in size, the resize takes `hammer2_getradix(chain->bytes)`, the
 slave's own size, so the chain is "resized" to what it already is and the
@@ -430,9 +446,10 @@ patch leaves where it found it.
 
 ## hammer2_xops-chain-sync-keep-pfs-identity
 
-`dragonfly-hammer2_xops-chain-sync-keep-pfs-identity.patch` and
-`ports-hammer2_xops-chain-sync-keep-pfs-identity.patch`, the second
-applying to all three BSD ports. `hammer2_xop_inode_chain_sync()` writes
+`ports-hammer2_xops-chain-sync-keep-pfs-identity.patch`, applying to all
+three BSD ports. DragonFly made the same change in `66c239177576`,
+2026-12-15 on its master, keeping the same four fields, without having
+been sent this one, so its patch is retired. `hammer2_xop_inode_chain_sync()` writes
 the inode's in-core meta into the chain of every cluster element with one
 assignment, `parent->data->ipdata.meta = xop->meta`. For a PFS root inode
 that meta is the focus element's, so the sync gives every other element
@@ -766,7 +783,9 @@ three having that call. Neither has been compiled on a BSD. The collision was no
 from code there, and reproduced on this port, whose two sites were
 upstream's test, count and set until this fix. `bugs.dragonflybsd.org`
 was not searched, for the proof-of-work reason above, so the defect is
-not claimed unreported.
+not claimed unreported. On 2026-12-22 the DragonFly patch was taken
+again against `6389efeed219`: two context lines and one it adds name the
+volume's `modify_tid`, which DragonFly renamed that month.
 
 ## hammer2_ioctl-inode-set-algo
 
