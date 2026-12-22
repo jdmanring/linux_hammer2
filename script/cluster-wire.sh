@@ -1563,7 +1563,7 @@ GUEST
 cat > "$W/newkey.sh" <<'GUEST'
 # newkey held: B, the pass waiting before its delete, whose second wait is
 # then disarmed
-# newkey dial <knob> <clid> <host> <port> [slavepeer]: the gap <knob> holds
+# newkey dial <knob> <clid> <host> <port> [slavepeer]: its row replaced by one of <port>, since a row is a member; the gap <knob> holds
 # open, a row naming the second relay, and the dial by the second key
 # newkey up: B, the element on the second link, its gap closed again, and
 # the counts before A's fourth set
@@ -1581,7 +1581,7 @@ dial)
 	TA=$(cat /run/h2tls/args2 2>/dev/null)
 	printf '%s\n' "$TA" | grep -qxE -e '--tls-role server --tls-keyring [0-9]+ --tls-key [0-9]+|--tls-role client --tls-key [0-9]+' || {
 		echo "wire: COULD-NOT-RUN: /run/h2tls/args2 holds an unexpected dial argument" >&2; exit 2; }
-	id=$(/tmp/h2service add $R --clid "$3" --label peer --path "span:$4:$5" $([ "${6:-}" = slavepeer ] && echo --type slave) | sed -n 's/.*added copyid=//p')
+	id=$(/tmp/h2service add $R --clid "$3" --label peer --path "span:$4:$5" $([ "${6:-}" = slavepeer ] && echo --type slave) | sed -n 's/.*added copyid=//p'); /tmp/h2service del $R --path "span:$4:$(($5 - 100))" > /dev/null || { echo "wire: COULD-NOT-RUN: the member's first row was not replaced" >&2; exit 2; }
 	/tmp/h2service dial $R --keys /tmp/h2keys --copyid "${id:-0}" $TA > /tmp/h2wire.dial6 2>&1; echo "newkey-dial-rc $?"
 	sed 's/^/newkeydial /' /tmp/h2wire.dial6;;
 up)

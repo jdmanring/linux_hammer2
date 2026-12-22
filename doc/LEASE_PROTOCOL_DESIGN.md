@@ -2983,7 +2983,13 @@ SLAVE up. The term lapses, the SLAVE lets the idle source go, and it finds
 the holder of the next term once the masters are linked again.
 
 A master older than this change refuses the question, and a follower beside
-only such masters copies nothing.
+only such masters copies nothing. So does one whose rows name a single plain
+master twice, once for each of two addresses: the rows are the count of
+masters, that master belongs to no lease and says so, and its log has "no
+enabled MASTER row for that cluster". A master that moves to another address
+has its row replaced, the new one added and then the old one deleted, which
+leaves the link that is up alone. Taking such an answer for a plain master's
+would let a SLAVE follow one that was removed from a lease.
 
 ## 14. The handoff's "must distinguish" list
 
