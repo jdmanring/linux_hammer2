@@ -601,7 +601,7 @@ case $PROMOTE in short|long|frozen|level) ;; *) echo "wire: COULD-NOT-RUN: H2_LE
 # and "ENOSPC during repair", the repair being this pass. cut holds L's
 # demotion pass after its first round and cuts L's power there: L, booted
 # and dialed again, must demote again at the same cut and end as above. H's
-# term outlives the boot by a bound of ten minutes (remote_timeout_ms).
+# term outlives the boot by a bound of ten minutes (remote_timeout_ms), set when H's promise to L is over, since it sizes the election's wait too.
 # full leaves L's device 32 MiB above its reserve and has H write 256 MiB
 # with L's threads frozen, before L's pass: no pass may verify and L's record must keep data_term 1
 # held; with ROOT's filler removed and freed by two bulkfree scans the
@@ -3907,7 +3907,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh snap ls &&
 		    { [ "$DEMOTE" != lost ] || phase $LH lease.sh param hl lease_rec_lost 1; } &&
 		    case $DEMOTE in
-		    cut)	phase $LL lease.sh param dh sync_round_hold_ms 120000 && phase $LH lease.sh param hb remote_timeout_ms 600000;;
+		    cut)	phase $LL lease.sh param dh sync_round_hold_ms 120000 && sleep 12 && phase $LH lease.sh param hb remote_timeout_ms 600000;;
 		    full)	phase $LL lease.sh thrfreeze 1;;
 		    *)	true;;
 		    esac &&
