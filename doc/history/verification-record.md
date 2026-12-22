@@ -37451,3 +37451,207 @@ write and its `fsync`, the return after a lost majority, the stale
 master's writer across its demotion, the writer through a lapse, and the
 transport reconnect under TLS that retires `DEFER(a relay cut admitted
 under TLS)`).
+
+## A replica committed what its holder's device had not, 2026-12-21
+
+Section 14 of the lease note, "local media failure", row 10's second
+cell. Found while designing the next cell of section 13: whether a
+replica can hold more than its holder's media.
+
+`hammer2_pfs_snapshot()` runs the PFS's sync before the snapshot's cut
+and dropped the result, which `hammer2_vfs_sync_pmp()` returns as 0
+whatever happened. The snapshot copies the root as last flushed in
+memory. On a device in error no volume header is written, so a source in
+that state handed the pass a tree its own media do not name.
+
+`318c1612` is the cell, `cluster-wire.sh H2_LEASE=mediaerr`, run first on
+the module as it was. L, elected at term 1, writes 100 files whose
+`syncfs` meets a failed cache flush ahead of the header
+(`fail_cache_flush` 1). Expected readings were written before the run
+(`p8-notes/lease28/expected.md`). Two runs on `h2debug-7.4tls`, L on
+guest B and then on guest A (`probe1.log`): L's `syncfs` answered an error and
+its device named none of the files; H verified a pass in 3 s, committed
+it, and its device named them. 2 of 41 checks failed in each, that one
+and the check that every `VERIFIED` was credited, L answering this one
+"not counted".
+
+One prediction was wrong. The two images were expected to differ at the
+end, L having written the same names again with other bytes after its
+reboot. They held one tree in both runs. In the first run's log H's
+first pass after the redial, against L at transaction id 0x23, acted on
+102 keys and removed what L had lost, while L waited 10,024 ms on a
+promise before its term. L's ids do restart below what H verified (its
+next id at term 2 was 0x28, H having verified at 0x2ed), so a write on L
+ahead of that pass would meet them; no run has driven that order, and no
+lasting difference is claimed.
+
+`6fb9cb24` is the change. The test the lease's own commit applied to its
+device (the mapping's error sequence, the device's mark, the count of
+failed volume steps) is now `hammer2_vfs_sync_dev()`, and a source's
+snapshot, a peer's or the local pass's, is refused `EIO` when it fails.
+The pass's own target snapshot is not refused. The holder also served
+renewals to its bound with its device in error, a deferral of 1.0.156's;
+marking a device in error now ends the bound of a term held on it
+(`hammer2_lease_dev_error()`), so the next renewal is refused over a link
+that is up and the shutdown state is set at once. The deferral leaves
+the ledger. `fd66b614` adds the stop to the cell and `18decfad` is the
+documents.
+
+Trial 1 at `6fb9cb24` on `h2debug-7.4tls` (`trial1.log`): 42 checks, 0
+failed; L stopped at one line, H's renewals were refused 50 times, every
+snapshot request was answered with an error, and H verified nothing in
+120 s and named none of the files. The cells that share the code read as before:
+`lapse` 39, `copy` 42 and `ackcut` 41 checks, 0 failed. Two controls, each the tip less one
+line (`p8-notes/lease28/ko.py`): `nosnap`, the refusal removed, failed 2 of 42, the replica's
+device naming the files and the uncredited `VERIFIED`;
+`nostop`, the mark stopping no term, failed 1, the holder's next
+read answering 0 with no stop line and no renewal refused.
+
+The batch ran at `18decfad` on both 7.4 kernels (`final.log`, `rerun.log`,
+`final3.log`, `rerun3.log` in `p8-notes/lease28/`), against the table in
+`expected.md`:
+
+| run | `h2debug-7.4tls` | `h2kasan-7.4tls` |
+|---|---|---|
+| `mediaerr` | 42, 0 failed | 42, 0 failed (`rerun.log`) |
+| `mediaerr`, control `nosnap` | 2 of 42 failed | 2 of 42 failed |
+| `mediaerr`, control `nostop` | 1 of 42 failed (`rerun.log`) | 1 of 42 failed |
+| `lapse`, `ackcut`, `copy`, `syncfs`, `promote` | 39, 41, 42, 37, 40, 0 failed | the same |
+| `demote` | 40, 0 failed | 40, 0 failed at `ed6c1280` (`rerun3.log`), below |
+| `cluster-wire.sh`, TLS | 41, 0 failed | 41, 0 failed |
+| `cluster-sync.sh` | 65, 0 failed | 65, 0 failed at `ed6c1280` (`rerun3.log`), below |
+| `fsync-errseq.sh`, `ioctl-remote.sh` | exit 0; 113, 0 failed | the same |
+| `hpanic-contain.sh`, knobs 2 and 3 | 6, 10, 0 failed | the same |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures each | the same |
+
+Each control failed on its own checks alone. Three runs made no reading
+and were repeated: `nostop` on debug and `mediaerr` on KASAN when a guest
+did not come up inside five minutes, and `test-fixtures.sh` when another
+guest, a clone being made, held its precondition.
+
+`demote` on KASAN failed 1 of 40 at `18decfad`, "L's passes after H's
+writes verify". The harness read the count it measures from after the
+pass over H's write had already been credited; both passes are in the
+klog and the media compared equal. `ed6c1280` has H write after the
+count is read, and the cell reads 40, 0 failed on both kernels there.
+
+`cluster-sync.sh` on KASAN failed 4 of 65 at `18decfad`, one cause: the
+stop came after the copy had ended. The unmount of the source's PFS,
+which the harness runs before the slave's, took 10.9 s and returned as
+the copy ended (`cluster-run-20261221-172342.klog`), where 54 kept runs
+before it took 0.94 s at most. Nothing in this change is on that path.
+Repeated alone the run read 65, 0 failed, that unmount 1.26 s. A
+candidate for the wait, not shown: `hammer2_mtx` lets a running task take
+a released lock ahead of a woken waiter without limit, where DragonFly's
+hands it over; read alone, a waiter sat through up to 14 holds. The
+reading and a bound for it are the next `src/` change after the
+handover's (`p8-notes/umount-wait/README.md`).
+
+None of the 55 kernel logs the runs kept holds a KASAN, UBSAN, WARNING,
+lockdep or hung-task line, and no core file was written.
+
+Review round 1 (`role:reviewer`, SIGN-OFF) was wrong at three of its
+statements about locks and callers, so its seven questions were answered
+again at their lines by the author
+(`review-round1-dispositions.md`); nothing in the source changed. `W=1` on
+four 7.4 trees with and without `HAMMER2_INVARIANTS` prints nothing, and
+the analyzer and smatch name the 16 and 15 candidates they named at
+`cd28fb8d` (`host-instruments-18decfad.log`).
+
+The sixteen host gates were run at this entry's commit and the pre-push
+check before the push (`p8-notes/lease28/host-gates-*.out`,
+`push-*.out`).
+
+Left open: a write on the returned holder ahead of its replica's first
+pass, above; and a pass over a master with `sync_snapshot` 0, the live
+pass upstream runs, reads the master's memory by design and is not
+covered.
+
+## A holder's acknowledgment and the tree its replica holds, 2026-12-22
+
+Sections 6 and 13 of the lease note. Two defects in how a holder decides
+that its replica has a tree already, both since 1.0.149 and both found by
+reading what the compare and the credit store, for the planned handover;
+and two cells of row 10, the client's cut and the reconnect inside a
+pass, which needed no change under `src/`.
+
+A holder's `fsync` or `syncfs` that changed nothing is answered without a
+round when its root equals the root the last credited `VERIFIED` copied.
+The compare read the root's blockset alone. A blockset names every inode
+below it and not the root's own mode, owner, times and quotas, so a
+`chmod` of the PFS's root was acknowledged before the replica's next poll,
+up to 5 s early. `dbf8de89` keeps those fields beside the blockset and
+compares both, by the function the replica's idle test uses.
+
+The other direction waited for nothing. A tree committed by the holder's
+30 s sync is copied by a pass that credits no newer ticket, and the
+holder kept no root for it. The next `syncfs` asked the replica for a
+pass, the replica found its source unchanged and sent nothing, and the
+call ran to its bound and answered `ETIMEDOUT` for a tree the replica
+held, on every call until something was written. `4ad9d822` has a pass the
+holder asked for skip the idle test: it is pruned to nothing and its
+`VERIFIED` answers the caller.
+
+Each has a cell written with its control before a run
+(`p8-notes/lease31/expected.md`). `rootattr` freezes the replica's sync
+threads and changes the mode of the PFS's root: `syncfs` must time out at a
+3 s bound. `quiet` lets the 30 s sync carry a file and then calls `syncfs`
+with nothing to write, and again after the holder's mount is replaced:
+both must answer 0.
+
+`clientcut` (`db9c1dd2`) is section 13's client gone in the middle of a
+transaction: the holder's guest is destroyed while an `fsync` waits for a
+frozen replica. `relink` (`943cc721`) hangs the link up inside a replica's
+pass and dials it again.
+
+The batch ran on the second guest pair on both 7.4 kernels, against the
+table in `expected.md` (`all.log`, `all3.log`, `all4.log`, `all5.log`, `all6.log` in
+`p8-notes/lease31/`; `src/` is `4ad9d822`'s throughout):
+
+| run | `h2debug-7.4tls` | `h2kasan-7.4tls` |
+|---|---|---|
+| `rootattr`, `quiet` | 36, 35, 0 failed (`all.log`) | the same |
+| `clientcut`, `relink` | 41 (`all3.log`), 39, 0 failed | the same |
+| `rootattr`, control `f0d7ad89` | 2 of 36 failed | 2 of 36 failed |
+| `quiet`, control `dbf8de89` | 2 of 35 failed | 2 of 35 failed |
+| `clientcut` with the replica held past the cut | 2 of 41 failed | 2 of 41 failed |
+| `relink` with the link back too late | 1 of 39 failed | 1 of 39 failed |
+| `ackidle`, `syncfs`, `copy`, `idle`, `renew` | 37, 37, 42, 38, 38, 0 failed | the same |
+| `ackcut`, `mediaerr`, `elcut`, `prune`, `promote` | 41, 42, 42, 37, 40, 0 failed | the same |
+| `demote` | 40, 0 failed | the same |
+| `ackidle`, `idle`, with the compare skipped and no hint | 1 of 37, 1 of 38 failed | the same |
+| `cluster-sync.sh` | 65, 0 failed | the same |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures each | the same |
+
+Each control failed on the checks written for it before the run.
+
+Three cells were repeated. On debug `clientcut` made no reading the first
+time, a guest not answering within five minutes of its start. `relink`
+failed 2 of 39 in `all3.log`: the check counted a line the driver prints
+only where a new thread finds an old target, and here one thread goes on;
+the kept log shows the pass after the cut verified and the file on the
+replica's media. `55cbf1cc` counts the passes begun instead. `demote`
+failed 1 of 40 on both kernels in `all4.log` on the harness's own count, as in the entry
+above. With that corrected (`all5.log`) it read 40 of 40 on debug and
+failed one on KASAN: a pass already under way verified between the
+harness's mark and the write it was to carry, and the media were read one
+pass early; the kept logs show the next pass carry the file, and the
+media equal at the end. `c2315a48` has the write wait for the replica, and
+`all6.log` is the cell on both kernels at that harness.
+
+No kernel report line in any of the 106 klogs the runs kept, no core.
+
+Code review (`slot:opus`) returned FIX-FIRST; its findings were read at
+their lines (`review-code-round1-dispositions.md`). One holds, the credit
+kept across terms below, and led to no change here; the rest were refuted
+or refused, so there was no second round. `W=1` on the 7.4 trees prints
+nothing, and the analyzer and smatch name the 16 and 15 candidates they
+named before (`host-instruments-fe879bab.log`).
+
+The sixteen host gates were run at this entry's commit and the pre-push
+check before the push (`p8-notes/lease31/host-*.out`, `push-*.out`).
+
+Left open: the holder keeps its last credit across terms, so a replica
+whose media was replaced between two terms is taken to hold an unchanged
+tree. It is read from the code, not driven, and changed in the next
+version, whose record needs the credit's term as well.
