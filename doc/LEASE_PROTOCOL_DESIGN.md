@@ -2827,11 +2827,11 @@ to nobody.
 | source changes during sync | every pass cell (the snapshot is the immutable source); the idle stamp's live pass is the exception (section 11), read by a 3.2 cell with a writer during the idle test |
 | sync interrupted during metadata copy | a replica cut mid-pass, then promoted: section 11's rollback, 3.2 (two masters with a handover) and 4 |
 | sync interrupted during data copy | the same with the cut inside the data phase |
-| repair interrupted | the demotion pass cut mid-way, placed as `cluster-sync.sh`'s `H2_CRASH=1` places a power cut, at the pass's Nth inode by its own count: the member stays demoted with its target, the next pass reruns, 3.2 |
+| repair interrupted | the demotion pass held after its first round and its host's power cut there (`H2_LEASE_DEMOTE=cut`): the record still says the older term, held, so the first pass after the boot demotes again at the same cut, 3.2 |
 | repair source fails during repair | the new holder lost during a demotion pass: two masters, no writer until it returns; three, the next election excludes the demoted member (not level), 4 |
 | volume removed during background sync | 3.2.6, the archive's assignment |
-| ENOSPC during sync | 3.2.6, section 5's F1 with a smaller replica |
-| ENOSPC during repair | 3.2.6, the same under a demotion pass |
+| ENOSPC during sync | section 5's F1 with a replica filled under the holder: `H2_LEASE=full`, and its `late` arm for the figure that came too early, 3.2 |
+| ENOSPC during repair | the demotion pass on a device 32 MiB above its reserve, its source 256 MiB ahead (`H2_LEASE_DEMOTE=full`): no pass verifies and no level is recorded until the room is back, 3.2 |
 | power cut after volume-header write attempt | 3.2.3, a cut between a term's persist and its answer (section 2's write order), plus the local `crash-matrix.sh` cells |
 
 ### The election cut, as built

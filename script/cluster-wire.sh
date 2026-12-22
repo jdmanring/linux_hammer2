@@ -591,8 +591,17 @@ case $PROMOTE in short|long|frozen|level) ;; *) echo "wire: COULD-NOT-RUN: H2_LE
 # H2_LEASE_DEMOTE=lost sets H's lease_rec_lost before its election, so H
 # answers L's ask with no record: L runs no pass and keeps held. Expected
 # readings in p8-notes/lease24/expected.md.
+# H2_LEASE_DEMOTE=cut and =full are the state model's "repair interrupted"
+# and "ENOSPC during repair", the repair being this pass. cut holds L's
+# demotion pass after its first round and cuts L's power there: L, booted
+# and dialed again, must demote again at the same cut and end as above. H's
+# term outlives the boot by a bound of ten minutes (remote_timeout_ms).
+# full leaves L's device 32 MiB above its reserve and has H write 256 MiB
+# before L's pass: no pass may verify and L's record must keep data_term 1
+# held; with ROOT's filler removed and freed by two bulkfree scans the
+# next pass verifies and L ends as above.
 DEMOTE=${H2_LEASE_DEMOTE:-mount}
-case $DEMOTE in mount|remount|lost) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_DEMOTE is mount, remount or lost" >&2; exit 2;; esac
+case $DEMOTE in mount|remount|lost|cut|full) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_DEMOTE is mount, remount, lost, cut or full" >&2; exit 2;; esac
 # H2_LEASE=elcut, row 9 (doc/LEASE_PROTOCOL_DESIGN.md, section 13): L,
 # elected at term 1, its file copied by H's pass and its CL remounted
 # read-only, remounts it read-write with fail_lease_at=$H2_LEASE_ELCUT, so
@@ -719,7 +728,7 @@ OUTAGE=${H2_LEASE_OUTAGE:-wait}
 case $OUTAGE in wait|ackoff) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_OUTAGE is wait or ackoff" >&2; exit 2;; esac
 # the cells that destroy a guest, L's or outage's H, and boot it again: its
 # key is kept for elcut_boot(), and it loads the module twice
-LCUT=0; case $LEASE in ackcut|clientcut|mediaerr|outage) LCUT=1;; elcut) [ "$ELCUT" = alone ] || LCUT=1;; esac
+LCUT=0; case $LEASE in ackcut|clientcut|mediaerr|outage) LCUT=1;; elcut) [ "$ELCUT" = alone ] || LCUT=1;; demote) [ "$DEMOTE" != cut ] || LCUT=1;; esac
 LAPSE=${H2_LEASE_LAPSE:-renewal}	# lapse's: the hold after renewals (renewal) or before the grant (grant)
 # H2_LEASE_PRUNE, prune's and pruneraise's: set (the default) writes H's
 # sync_prune 1 and sync_walks 0; default leaves both as loaded, 0 and 1,
@@ -2459,6 +2468,25 @@ ackms)
 	[ -w $P/lease_ack_ms ] || { echo "wire: COULD-NOT-RUN: the module has no lease_ack_ms; it predates row 7's wait"; exit 2; }
 	echo "$2" > $P/lease_ack_ms; echo "${3:-lease}-ack-ms $(cat $P/lease_ack_ms)"
 	;;
+nospace)
+	# nospace <tag> <verified count>: three passes after the demotion's line
+	# ended unverified, awaited 180 s, the last of them's figures, what
+	# verified since, and the target on ROOT
+	n=0; until [ "$(kl | awk 'index($0, "demoted: ") { a = 1 } a && /syncsnap: unverified clindex/ { n++ } END { print n + 0 }')" -ge 3 ] || [ $n -ge 360 ]; do sleep 0.5; n=$((n + 1)); done
+	echo "$2-unverified $(kl | awk 'index($0, "demoted: ") { a = 1 } a && /syncsnap: unverified clindex/ { n++ } END { print n + 0 }')"
+	echo "$2-last $(kl | grep 'syncsnap: unverified clindex' | tail -1 | sed 's/.*unverified clindex [0-9]* //')"
+	echo "$2-verified $(( $(klog "$VF") - $3 ))"
+	echo "$2-levels $(kl | awk 'index($0, "demoted: ") { a = 1 } a && /syncsnap: level clindex/ { n++ } END { print n + 0 }')"
+	;;
+unfill)
+	# unfill <tag> <fill's tag>: ROOT's filler removed and its blocks freed,
+	# by two bulkfree scans; the room after
+	rm $R/f1fill-$3; echo "$2-rm-rc $?"; sync -f $R
+	hammer2 -s $R bulkfree $R > /tmp/h2bf 2>&1; echo "$2-bf1-rc $?"
+	hammer2 -s $R bulkfree $R > /tmp/h2bf 2>&1; echo "$2-bf2-rc $?"
+	set -- "$2" $(stat -f -c '%S %b %f' $R)
+	echo "$1-room $(( ($4 * $2 - $3 * $2 / 20) / 1048576 ))"
+	;;
 room)
 	# room <tag>: this device's MiB above its reserve and the reserve,
 	# read through ROOT's statfs (f_bfree is allocator_free; the reserve
@@ -3854,9 +3882,25 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh cro lo $([ "$DEMOTE" = remount ] && echo remount) &&
 		    phase $LL lease.sh snap ls &&
 		    { [ "$DEMOTE" != lost ] || phase $LH lease.sh param hl lease_rec_lost 1; } &&
+		    case $DEMOTE in
+		    cut)	phase $LL lease.sh param dh sync_round_hold_ms 120000 && phase $LH lease.sh param hb remote_timeout_ms 600000;;
+		    full)	phase $LL lease.sh fill lf 32;;
+		    *)	true;;
+		    esac &&
 		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
 		    phase $LH lease.sh read hr2 lw2 && phase $LH lease.sh ackoff &&
-		    phase $LH lease.sh write lw3 && phase $LL lease.sh demoted dm "$(num "$(val $LL dv-ver0)" 0)" &&
+		    phase $LH lease.sh write lw3 &&
+		    case $DEMOTE in
+		    cut)	phase $LL lease.sh held hc && phase $LL lease.sh dbg fa && elcut_cut &&
+			phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+			phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && elcut_boot &&
+			phase A lease.sh dial da && phase B lease.sh dial db &&
+			phase $LL tls.sh wait && phase $LL tls.sh stat && phase $LL lease.sh snap lb2;;
+		    full)	phase $LH lease.sh big hb 256 && phase $LL lease.sh nospace ns "$(num "$(val $LL dv-ver0)" 0)" &&
+			phase $LL lease.sh unfill lu lf;;
+		    *)	true;;
+		    esac &&
+		    phase $LL lease.sh demoted dm "$([ "$DEMOTE" = cut ] && echo 0 || num "$(val $LL dv-ver0)" 0)" &&
 		    phase $LL lease.sh mark dq && phase $LH lease.sh param ak lease_ack_off $([ "$DEMOTE" = lost ] && echo 1 || echo 0) && phase $LH lease.sh write hw &&
 		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh waitver dw "$(num "$(val $LL dq-ver0)" 0)" &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; };;
@@ -4493,7 +4537,20 @@ if [ "$LEASE" != 0 ]; then
 			[ "$(val "$LH" hl-lease_rec_lost)" = 1 ] && [ "$(num "$(val "$LL" dm-demoted)" 1)" = 0 ] && [ "$(num "$(val "$LL" dm-refused)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dm-verified)" 1)" = 0 ]; check "demote: with H answering no record L finds no later holder, runs no pass and verifies nothing" $? "${LH:-?} lease_rec_lost $(val "$LH" hl-lease_rec_lost); ${LL:-?} demotions $(val "$LL" dm-demoted), refusals $(val "$LL" dm-refused) (last: $(val "$LL" dm-refusal)), verified $(val "$LL" dm-verified)"
 			rec "$LL" 2 1 1 || rec "$LL" 1 1 1; check "demote: L's media keep data_term 1 held" $? "L $(rr "$LL")"
 		else
-			[ "$(num "$(val "$LL" dm-demoted)" 0)" = 1 ] && case "$(val "$LL" dm-line)" in "held at data term 1, source holds term 2 data term 2 cut $hcut") true;; *) false;; esac && [ "$(num "$(val "$LL" dm-withdrawn)" 1)" = 0 ] && [ "$(num "$(val "$LL" dm-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dm-closed)" 0)" = 1 ] && case "$(val "$LL" dm-r1)" in "acted 0 "*) false;; "acted "*" failed 0 "*) true;; *) false;; esac && [ "$(val "$LL" dm-level)" = 0 ] && [ "$(val "$LL" dm-ack)" = "0 answer 0" ]; check "demote: L's pass reads H's term 2 held, demotes at H's cut, acts in its first round, verifies, records its level and is credited" $? "${LL:-?} demotions $(val "$LL" dm-demoted): $(val "$LL" dm-line); withdrawn $(val "$LL" dm-withdrawn), refusals before $(val "$LL" dm-refused); verified $(val "$LL" dm-verified), rounds $(val "$LL" dm-rounds), round 1 $(val "$LL" dm-r1), last $(val "$LL" dm-rlast), level error $(val "$LL" dm-level), acknowledged error $(val "$LL" dm-ack); H's cut ${hcut:-none}"
+			case $DEMOTE in
+			cut)
+				pk=$FIXDIR/wire-run-$stamp-$ecl-precut.klog; pd=$(grep -c 'syncsnap: clindex [0-9]* demoted: ' "$pk" 2>/dev/null)
+				[ "$(num "$(val "$LL" hc-held)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" hc-acted)" 0)" -ge 1 ] && [ "$(num "$pd" 0)" = 1 ] && [ "$(val H ec-precut-stream)" = whole ] && [ "$(num "$(val H ec-precut-warnings)" 1)" = 0 ]; check "demote-cut: L's power is cut inside its demotion pass, after a round that acted" $? "${LL:-?} holds $(val "$LL" hc-held), acted $(val "$LL" hc-acted), demotion lines before the cut $pd; stream $(val H ec-precut-stream), warnings $(val H ec-precut-warnings)"
+				[ "$(val H ec-vol-rc)" = 0 ] && [ "$(num "$(val H ec-fsck-rc)" 1)" = 0 ] && case "$(val H ec-rows)" in *" data_term 2 "*) false;; *" data_term 1 held 1 "*) true;; *) false;; esac; check "demote-cut: L's image at the cut is clean and its record still says data_term 1 held" $? "rows $(val H ec-rows), reader rc $(val H ec-vol-rc), fsck rc $(val H ec-fsck-rc)"
+				[ "$(val A da-rc)" = 0 ] && [ "$(val B db-rc)" = 0 ] && [ "$(val "$LL" lb-root-rc)" = 0 ] && [ "$(val "$LL" lb-cl-rc)" = 0 ]; check "demote-cut: L boots, mounts ROOT and CL on what the cut left, and both ends dial" $? "${LL:-?} ROOT rc $(val "$LL" lb-root-rc), CL rc $(val "$LL" lb-cl-rc); dials A $(val A da-rc) B $(val B db-rc)";;
+			full)
+				[ "$(num "$(val "$LL" lf-room)" 999)" -le 48 ] && [ "$(val "$LH" hb-rc)" = 0 ] && [ "$(num "$(val "$LH" hb-mib)" 0)" = 256 ]; check "demote-full: L's device is left about 32 MiB above its reserve and H writes 256 MiB" $? "${LL:-?} room $(val "$LL" lf-room) MiB; ${LH:-?} rc $(val "$LH" hb-rc) '$(val "$LH" hb-err)', $(val "$LH" hb-mib) MiB"
+				[ "$(num "$(val "$LL" ns-unverified)" 0)" -ge 3 ] && [ "$(num "$(val "$LL" ns-verified)" 1)" = 0 ] && [ "$(num "$(val "$LL" ns-levels)" 1)" = 0 ]; check "demote-full: L's demotion passes find no room, verify nothing and record no level" $? "${LL:-?} unverified $(val "$LL" ns-unverified) (last: $(val "$LL" ns-last)), verified $(val "$LL" ns-verified), levels $(val "$LL" ns-levels)"
+				[ "$(val "$LL" lu-rm-rc)" = 0 ] && [ "$(val "$LL" lu-bf1-rc)" = 0 ] && [ "$(val "$LL" lu-bf2-rc)" = 0 ] && [ "$(num "$(val "$LL" lu-room)" 0)" -ge 300 ]; check "demote-full: ROOT's filler is removed and two bulkfree scans give the room back" $? "${LL:-?} rm rc $(val "$LL" lu-rm-rc), bulkfree rc $(val "$LL" lu-bf1-rc) and $(val "$LL" lu-bf2-rc), room $(val "$LL" lu-room) MiB";;
+			esac
+			# a full device fails rounds, and each pass after it demotes again
+			dml=$(num "$(val "$LL" dm-demoted)" 0)
+			if [ "$DEMOTE" = full ]; then [ "$dml" -ge 2 ]; else [ "$dml" = 1 ]; fi && case "$(val "$LL" dm-line)" in "held at data term 1, source holds term 2 data term 2 cut $hcut") true;; *) false;; esac && [ "$(num "$(val "$LL" dm-withdrawn)" 1)" = 0 ] && [ "$(num "$(val "$LL" dm-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dm-closed)" 0)" = 1 ] && { [ "$DEMOTE" = full ] || case "$(val "$LL" dm-r1)" in "acted 0 "*) false;; "acted "*" failed 0 "*) true;; *) false;; esac; } && [ "$(val "$LL" dm-level)" = 0 ] && [ "$(val "$LL" dm-ack)" = "0 answer 0" ]; check "demote: L's pass reads H's term 2 held, demotes at H's cut, acts in its first round, verifies, records its level and is credited" $? "${LL:-?} demotions $(val "$LL" dm-demoted): $(val "$LL" dm-line); withdrawn $(val "$LL" dm-withdrawn), refusals before $(val "$LL" dm-refused); verified $(val "$LL" dm-verified), rounds $(val "$LL" dm-rounds), round 1 $(val "$LL" dm-r1), last $(val "$LL" dm-rlast), level error $(val "$LL" dm-level), acknowledged error $(val "$LL" dm-ack); H's cut ${hcut:-none}"
 			[ "$(num "$(val "$LL" dw-after)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-media-lw2)" 1)" = 0 ] && [ "$(num "$(val "$LL" dp-media-lb)" 1)" = 0 ] && [ "$(num "$(val "$LL" dp-media-lw3)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-media-hw)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-media-lw)" 0)" -ge 1 ]; check "demote: L's passes after H's writes verify, and L's media hold lw, lw3 and hw, and neither lw2 nor lb" $? "${LL:-?} verified $(val "$LL" dw-after) then $(val "$LL" dp-verified); on L's media lw $(val "$LL" dp-media-lw) lw2 $(val "$LL" dp-media-lw2) lb $(val "$LL" dp-media-lb) lw3 $(val "$LL" dp-media-lw3) hw $(val "$LL" dp-media-hw)"
 			[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nfh" 0)" -ge 3 ] && [ "$(num "$ndh" 0)" -gt 0 ] && [ "$nlb" = 0 ] && [ "$nlw2" = 0 ] && cmp -s "$fpl" "$fph"; check "demote: L's CL is H's entry for entry and block for block on the media, lw3 H's, and both images clean" $? "H $nfh file entries and $ndh data blocks; L lb entries $nlb, lw2 entries $nlw2; $fpdiff lines differ; fsck A rc $fa B rc $fb"
 			n=$(lrows "$LL" | grep -c .); k=$(lrows "$LL" | grep -c " term 2 data_term 2 held 0 cut ")
