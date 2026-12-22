@@ -3152,6 +3152,9 @@ hammer2_lease_promise_find(struct hammer2_promises *ps,
  * newest replaces the cluster's, and an older term never does: a renewal's
  * answer read after this member granted a later term would let the promise
  * to that term's holder go (section 8).  EALREADY then, ENOSPC with no entry.
+ * A grant renewed by the member it was made to stays one: a candidate's clock
+ * answers renewals from its first round on, and one that asks the term again
+ * after a long rollback has been renewed by then.
  */
 static int
 hammer2_lease_promise_locked(struct hammer2_promises *ps,
@@ -3164,6 +3167,9 @@ hammer2_lease_promise_locked(struct hammer2_promises *ps,
 		return (ENOSPC);
 	if (term < p->term)
 		return (EALREADY);
+	p->granted = kind == HAMMER2_LEASE_PROMISE_GRANT ||
+	    (p->granted && p->term == term &&
+	    !bcmp(&p->fsid, fsid, sizeof(p->fsid)));
 	p->fsid = *fsid;
 	p->term = term;
 	p->kind = kind;
@@ -3275,8 +3281,7 @@ hammer2_lease_regrant(hammer2_pfs_t *pmp, const struct uuid *fsid,
 		return (0);
 	spin_lock(&hmp->promise.lock);
 	p = hammer2_lease_promise_find(&hmp->promise, &pmp->pfs_clid, 0);
-	same = p && p->at && p->term == term &&
-	    p->kind == HAMMER2_LEASE_PROMISE_GRANT &&
+	same = p && p->at && p->term == term && p->granted &&
 	    !bcmp(&p->fsid, fsid, sizeof(p->fsid));
 	spin_unlock(&hmp->promise.lock);
 	return (same);
@@ -4547,7 +4552,7 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		 * released; the asker is the next, once it says it holds.
 		 * The old source may be a candidate for this very term:
 		 * renewed from here it would take over the promise just
-		 * made, which only the grant's kind would then tell apart.
+		 * made, which only its being a grant would then tell apart.
 		 */
 		if (READ_ONCE(pmp->lease_replica) && members > 2) {
 			hammer2_remote_detach_why(pmp, "a later term granted");
@@ -6311,8 +6316,7 @@ hammer2_remote_lease_cand(struct hammer2_rcand *c)
 		p = hammer2_lease_promise_find(&hmp->promise, &pmp->pfs_clid,
 		    0);
 		c->granted = p && p->at && time_before(jiffies, p->at + p->w) &&
-		    p->kind == HAMMER2_LEASE_PROMISE_GRANT &&
-		    !bcmp(&p->fsid, &c->pfs_id, sizeof(p->fsid));
+		    p->granted && !bcmp(&p->fsid, &c->pfs_id, sizeof(p->fsid));
 		spin_unlock(&hmp->promise.lock);
 		return;
 	}

@@ -1080,6 +1080,7 @@ struct hammer2_promise {
 	struct uuid		fsid;		/* the holder's element */
 	uint32_t		term;		/* never lowered */
 	int			kind;		/* HAMMER2_LEASE_PROMISE_*, 0 unused */
+	int			granted;	/* this member granted term to fsid */
 	unsigned long		at;		/* 0 none */
 	unsigned long		w;
 };
