@@ -4556,12 +4556,12 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 	}
 	/*
 	 * Linux: among three or more members a question raises nothing, nor
-	 * does a request a promise refused: the term asked for was won by
-	 * nobody, and a member raised to it could no longer renew the holder
-	 * that promise is to.
+	 * does a request refused for a promise or for a record that leads: the
+	 * term was won by nobody, and a member raised to it no longer renews.
+	 * One too far above this record still raises it.
 	 */
 	if (members <= 2 || (req->idx != DMSG_HM2_LEASEREC_IDX &&
-	    error != EAGAIN))
+	    error != EAGAIN && error != EALREADY))
 		hammer2_lease_promise(pmp, asker.lease_term);
 	if (req->idx == DMSG_HM2_VERIFIED_IDX)
 		error = hammer2_lease_credit(req->rm, pmp, &asker, &fsid,

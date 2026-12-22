@@ -3370,8 +3370,10 @@ holder alone (section 7).
 
 Among two, a question carries the asker's term and raises the member asked
 (section 3, rule 3). Among three or more it raises nothing, nor does a
-request a promise refused: the term asked for may have been won by nobody,
-and a member raised to it could no longer renew the holder it follows. A
+request refused for a promise or for a record that leads the asker's: the
+term may have been won by nobody, and a member raised to it could no longer
+renew the holder it follows. One refused for asking too far above still
+raises, which is how a member that lags catches up. A
 member that did grant such a term finds no source until a later term is
 won, and the log says so.
 
