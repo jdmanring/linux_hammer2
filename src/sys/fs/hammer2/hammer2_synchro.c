@@ -1367,8 +1367,8 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
  * room as well, so a pass copies what was admitted down to six.  Under that
  * it still carries removals and changes other than data, to four, where
  * removals by hand stop (hammer2_remove_refused()), and under five it does
- * not start.  A rollback is let through: it puts back what the element held.
- * SMP races ok.
+ * not start.  A rollback puts back what was admitted once, so all of it goes
+ * down to four; what it replaced is a bulkfree's to return.  SMP races ok.
  */
 static int
 hammer2_sync_noroom(hammer2_thread_t *thr, int sixteenths)
@@ -1376,10 +1376,10 @@ hammer2_sync_noroom(hammer2_thread_t *thr, int sixteenths)
 	hammer2_dev_t *hmp = thr->pmp->pfs_hmps[thr->clindex];
 	hammer2_off_t free;
 
-	if (hmp == NULL || thr->p3 == 2)
+	if (hmp == NULL)
 		return (0);
 	free = hmp->voldata.allocator_free;
-	if (free >= hmp->free_reserved / 16 * sixteenths)
+	if (free >= hmp->free_reserved / 16 * (thr->p3 == 2 ? 4 : sixteenths))
 		return (0);
 	pr_warn_ratelimited("hammer2: sync: clindex %d has %llu MiB free of a reserve of %llu MiB: %s until there is room\n",
 	    thr->clindex, (unsigned long long)free >> 20,
