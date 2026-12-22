@@ -3315,9 +3315,9 @@ hammer2_vfs_enospace(hammer2_inode_t *ip, loff_t bytes, const struct cred *cred)
 	hammer2_dev_t *hmp;
 	hammer2_pfs_t *pmp = ip->pmp;
 	hammer2_off_t free_reserved, free_nominal;
-	int i;
+	int i = smp_load_acquire(&pmp->free_ticks);	/* Linux: before free_* */
 
-	if (pmp->free_ticks == 0 || pmp->free_ticks != getticks()) {
+	if (i == 0 || i != getticks()) {
 		free_reserved = HAMMER2_SEGSIZE;
 		free_nominal = 0x7FFFFFFFFFFFFFFFLLU;
 		for (i = 0; i < pmp->iroot->cluster.nchains; ++i) {
@@ -3337,7 +3337,7 @@ hammer2_vfs_enospace(hammer2_inode_t *ip, loff_t bytes, const struct cred *cred)
 		/* SMP races ok */
 		pmp->free_reserved = free_reserved;
 		pmp->free_nominal = free_nominal;
-		pmp->free_ticks = getticks();
+		smp_store_release(&pmp->free_ticks, getticks());	/* Linux: after free_* */
 	} else {
 		free_reserved = pmp->free_reserved;
 		free_nominal = pmp->free_nominal;
