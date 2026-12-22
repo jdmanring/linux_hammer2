@@ -2331,6 +2331,12 @@ ended)
 	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
 	echo "$2-err $(head -1 /tmp/h2end-err | sed 's/.*: //')"
 	;;
+precut)
+	# precut <tag>: this guest's stream ended and its reports counted, by
+	# down.sh's own list, before a harness takes its power
+	v=$(sh /tmp/kmsg-stream.sh --end $K); echo "$2-log ${v#stream }"
+	echo "$2-warnings $(kl | grep -v 'MAX_LOCKDEP_ENTRIES too low' | grep -c -E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive|enqueued on deprecated workqueue')"
+	;;
 ackoff)
 	# the cells whose subject is not the acknowledgment: no wait (debug)
 	[ -w $P/lease_ack_off ] && [ -w $P/lease_ack_idle_off ] || { echo "wire: COULD-NOT-RUN: the module has no lease_ack_off or lease_ack_idle_off; it is not a HAMMER2_LOCKDEBUG build with row 7's wait"; exit 2; }
