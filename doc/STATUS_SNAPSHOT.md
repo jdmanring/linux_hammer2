@@ -210,7 +210,10 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   it slept to `lease_ack_ms` and answered `ETIMEDOUT`. Since 1.0.172 a
   change of the PFS root's own mode, owner or times waits for the
   replica as any other does, and a `syncfs` with nothing to write is
-  answered for a tree the holder's 30 s sync committed.
+  answered for a tree the holder's 30 s sync committed. Since 1.0.173
+  a clean remount read-only hands the term over at once where the
+  replica's last credited pass holds the holder's tree, and the other
+  member is refused `EROFS` where it does not.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Swap files**: not supported; the port has no `->swap_activate`.
