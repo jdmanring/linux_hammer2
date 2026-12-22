@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:5336`), the same form checkpatch reads at
+(`hammer2_remote.c:5436`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -777,6 +777,10 @@ of `hammer2_vfs_sync_dev()` and `hammer2_lease_dev_error()`, and two more
 fields. Two unnamed prototype arguments and one continuation indent, in
 the declaration of `hammer2_sync_root_meta_differs()`, which the holder
 now shares with the replica's pass. No category is new.
+
+1,965 to 1,966 when a lease holder's clean remount read-only came to
+release its term: the unnamed argument of `hammer2_lease_release()`'s
+prototype. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

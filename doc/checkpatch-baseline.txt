@@ -555,7 +555,7 @@
 1 do not initialise statics to 0
 25 do not use assignment in if condition
 3 else is not generally useful after a break or return
-630 function definition argument 'X' should also have an identifier name
+631 function definition argument 'X' should also have an identifier name
 18 plain inline is preferred over __inline
 4 please, no space before tabs
 311 please, no spaces at the start of a line

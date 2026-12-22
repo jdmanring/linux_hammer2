@@ -1368,7 +1368,12 @@ owner, times and quotas) are in no blockset, where every other inode's
 are in its parent's, so a credit keeps those beside the blockset and the
 compare reads both, by the function the replica's idle test uses; before
 1.0.172 it read the blockset alone, and a change of the root's mode was
-acknowledged up to one poll before the replica held it. Two of this section's
+acknowledged up to one poll before the replica held it. Since 1.0.173 the
+compare takes a credit of the term the `fsync` runs in and no other. The
+PFS keeps its last credit while its device is open, so a term taken after
+the replica's media was replaced would have answered an unchanged tree
+from the media that is gone. The first `fsync` or `syncfs` of a term
+therefore waits for one round. Two of this section's
 requirements are not in this part and remain row 7's: the hint (W1'),
 so a holder's `fsync` waits for the replica's next 5 s poll and its
 pass, and `syncfs`, whose `->sync_fs` runs under `s_umount` and returns
@@ -3186,7 +3191,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3089`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3121`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
