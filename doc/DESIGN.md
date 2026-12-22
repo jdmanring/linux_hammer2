@@ -131,7 +131,7 @@ state from that record, and the rest agree with
 | Network msg core | operational | carried since 1.0.33 (P6): `kern_dmsg.c`, `hammer2_iocom.c` and `hammer2_msgops.c`, behind `HAMMER2IOC_RECLUSTER` and the `cluster_fd=` mount option |
 | Network blk device | operational | not built: `sys/dmsg.h` carries the `BLK` message definitions and no client or server of them is carried; a master on another host is reached by a chain-level protocol instead (`doc/SYNC_DESIGN.md`, the ruling of 2026-10-19; `doc/CLUSTER_PROTOCOL_DESIGN.md`) |
 | Error handling | under development | `hpanic()` prints, marks the module in error and returns, so every mount on the machine stops writing where the BSD ports panic; under `HAMMER2_INVARIANTS` it is `BUG()` (`hammer2_os.h`; `script/hpanic-contain.sh` reads what a device in error keeps off the media). A device write that fails marks that device and no other, every PFS on it refuses writes, and nothing more is committed there until it is mounted again (`hammer2_devvp_sync()`; `script/fsync-errseq.sh`) |
-| Quorum Protocol | under development | the local quorum `hammer2_cluster_check()` decides between two MASTERs is read by `script/cluster-quorum.sh`; across hosts it is P8's lease, built for two masters since 1.0.141 (`doc/LEASE_PROTOCOL_DESIGN.md`), and a PFS with a remote master and no lease is read-only |
+| Quorum Protocol | under development | the local quorum `hammer2_cluster_check()` decides between two MASTERs is read by `script/cluster-quorum.sh`; across hosts it is P8's lease, built for two masters since 1.0.141 and for up to eight since 1.0.175 (`doc/LEASE_PROTOCOL_DESIGN.md`), and a PFS with a remote master and no lease is read-only |
 | Synchronization | under development | `hammer2_synchro.c` carried since 0.9.61 and extended: a pass reads a snapshot of the master and keeps a snapshot of the slave until it verifies, locally and from a master on another host (P4 and P7 closed) |
 | Transaction replay | not specced | none; P9 |
 | Cache coherency | not specced | nothing is granted; `doc/CCMS_DESIGN.md` is the P3 note, and MESI over the wire is deferred by P8's decision D |
@@ -1515,7 +1515,7 @@ Not built across hosts as upstream sketches it.
 `doc/CLUSTER_PROTOCOL_DESIGN.md` records the constraints the carried
 core puts on a cross-host commit and four decisions: one writer per PFS
 under a durable lease, which `doc/LEASE_PROTOCOL_DESIGN.md` designs and
-which is built for two masters since 1.0.141; the
+which is built for up to eight masters (1.0.175); the
 membership from the volume header's `copyinfo[]` rows; `ENOTCONN` for a
 read no quorum can answer; and the phase-2 acknowledgment alone, so none
 of the four mount modes listed here exists. Without the lease, a PFS with a

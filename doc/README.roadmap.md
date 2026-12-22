@@ -62,8 +62,8 @@ replica and commits the holder's writes to its own device, and the
 holder's `fsync` and `syncfs` return once a majority of the masters
 holds the commit. The term is renewed,
 bounded and waited out, a holder past its bound refuses its calls, and
-the two change roles by remounting. That is stage 3.2 of the lease note
-through row 9 of its section 16, built from 1.0.130 to 1.0.167; the
+the two change roles by remounting. That is stages 3.2 and 4 of the
+lease note, its section 16's table, built from 1.0.130 on; the
 changelog has a row for each step.
 
 ## What 1.1 still needs
@@ -712,8 +712,8 @@ Each closed on its exit criteria, with the readings in
   puts two kernels on the wire and runs the pass over the remote element,
   with the reply path's own faults and a silent peer each ending the link
   with its own line; stage 3.0 measured the pass before the lease was
-  designed. Stage 3.2, the lease on two masters, is built through row 9
-  of the lease note's section 16. The stage-by-stage account with every
+  designed. Stage 3.2, the lease on two masters, and stage 4, the lease
+  on up to eight, are the lease note's section 16. The stage-by-stage account with every
   run id is the cluster note's and the record's; this file carried a copy
   of it until `ddd1f078`.
 
