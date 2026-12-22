@@ -3132,10 +3132,18 @@ hammer2_mount_helper(struct super_block *sb, hammer2_pfs_t *pmp)
 {
 	hammer2_cluster_t *cluster;
 	hammer2_chain_t *rchain;
+	errseq_t stale = 0;	/* Linux */
 	int i;
 
 	sb->s_fs_info = pmp;
 	pmp->mp = sb;
+	/*
+	 * Linux: an error of an earlier mount that no fsync read is not this
+	 * one's: the PFS outlives its unmount while its device is mounted,
+	 * where the superblock and its own sequence do not.  Marked as read
+	 * and not cleared, since a replica's commit holds a cursor on it.
+	 */
+	errseq_check_and_advance(&pmp->fsync_err, &stale);
 #if defined(HAMMER2_LOCKDEBUG)
 	if (hammer2_debug_hpanic == 1)
 		hpanic("debug_hpanic is 1, so this mount stops here");

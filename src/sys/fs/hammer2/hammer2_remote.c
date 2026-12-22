@@ -77,7 +77,12 @@ struct hammer2_remote {
 	uint32_t		lease_tokterm;	/* rm->lock: and its term */
 	int			lease_miss;	/* rm->lock: pongs since one that served our term */
 	struct work_struct	hintwork;	/* a holder's HINT, waited on by no fsync */
-	hammer2_volconf_t	hint_rec;	/* rm->lock: its record */
+	/*
+	 * rm->lock: its record.  DEFER(two lease holders on one device): the
+	 * second's replaces the first's before the item runs, and the first's
+	 * fsync waits for its replica's own poll.
+	 */
+	hammer2_volconf_t	hint_rec;
 	struct list_head	snaps;		/* snapshots taken for this link, rm->lock */
 	/*
 	 * Linux: lever 2, the candidates this link sent, newest first, so
@@ -3237,17 +3242,26 @@ hammer2_lease_promise_granted(hammer2_pfs_t *pmp, const struct uuid *fsid,
  * Linux: whether this member's promise is the asker's own for exactly this
  * term: one asked again, its first answer lost or its lease used up by a
  * rollback, is granted again, since no other member can hold a grant of the
- * term from here.  Under hammer2_mntlk.
+ * term from here.  The rows must still name that term: a later one this
+ * member took itself leaves no promise, and the entry of the one before
+ * it would grant a term this member has gone past.  Under hammer2_mntlk.
  */
 static int
 hammer2_lease_regrant(hammer2_pfs_t *pmp, const struct uuid *fsid,
     uint64_t term)
 {
 	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
+	hammer2_volconf_t rec;
 	struct hammer2_promise *p;
 	int same;
 
 	if (hmp == NULL || hmp->rdonly || hammer2_dev_in_error(hmp))
+		return (0);
+	hammer2_voldata_lock(hmp);
+	same = hammer2_lease_read_locked(hmp, &pmp->pfs_clid, &rec) &&
+	    rec.lease_term == term;
+	hammer2_voldata_unlock(hmp);
+	if (!same)
 		return (0);
 	spin_lock(&hmp->promise.lock);
 	p = hammer2_lease_promise_find(&hmp->promise, &pmp->pfs_clid, 0);
@@ -3395,6 +3409,57 @@ hammer2_lease_record(hammer2_pfs_t *pmp, hammer2_volconf_t *rec)
 	if (READ_ONCE(pmp->lease_holder))
 		rec->lease_flags &= ~HAMMER2_LEASEF_RELEASED;
 	rec->pfs_clid = pmp->pfs_clid;
+}
+
+/*
+ * Linux: the record a lease command is answered and judged by.  On a debug
+ * build lease_rec_lost makes it one of a member whose device was replaced
+ * and holds no record, which with two masters is the one shape in which the
+ * last holder does not lead (row 8's promote cell).  The term it grants is
+ * judged against its real one.
+ */
+static void
+hammer2_lease_record_served(hammer2_pfs_t *pmp, hammer2_volconf_t *rec)
+{
+	hammer2_lease_record(pmp, rec);
+#if defined(HAMMER2_LOCKDEBUG)
+	if (READ_ONCE(hammer2_lease_rec_lost)) {
+		rec->lease_term = 0;
+		rec->lease_data_term = 0;
+		rec->lease_flags = 0;
+		rec->lease_cut = 0;
+	}
+#endif
+}
+
+/*
+ * Linux: this member takes a term itself, so no renewal of an earlier one
+ * may leave it: an answer on its way would else be brought back by a tick
+ * that could not take hammer2_mntlk and so sends the record found last,
+ * and the old holder would count a member that has granted past it.  The
+ * tick that takes the lock next reads the rows again.  Under hammer2_mntlk,
+ * before the grant.
+ */
+static void
+hammer2_lease_renew_stop(hammer2_pfs_t *pmp)
+{
+	struct hammer2_remote *rm;
+	hammer2_dev_t *hmp;
+	int i, j;
+
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+		hmp = hammer2_pfs_bdev(pmp, i);
+		for (j = 0; hmp && j < HAMMER2_MAXPEERS; ++j) {
+			rm = hmp->peers[j].remote;
+			if (rm == NULL)
+				continue;
+			spin_lock(&rm->lock);
+			if (!bcmp(&rm->lease_rec.pfs_clid, &pmp->pfs_clid,
+			    sizeof(pmp->pfs_clid)))
+				rm->lease_ok = 0;
+			spin_unlock(&rm->lock);
+		}
+	}
 }
 
 /*
@@ -3918,7 +3983,9 @@ hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 	prev = rm->lease_r;
 	rm->lease_r = now;
 	rm->lease_period = msecs_to_jiffies(pong.lease_ms) / 4;
-	first = rm->lease_token == 0 || rm->lease_tokterm != pong.term;
+	/* a holder of an older version sends none, and is not asked at once */
+	first = pong.token &&
+	    (rm->lease_token == 0 || rm->lease_tokterm != pong.term);
 	rm->lease_token = pong.token;
 	rm->lease_tokterm = pong.term;
 	rm->lease_miss = 0;
@@ -4294,6 +4361,47 @@ hammer2_lease_serving(hammer2_pfs_t *pmp, uint64_t *cutp)
 }
 
 /*
+ * Linux: which of two members leads by section 3's compare: data_term,
+ * then held, then cut, then the lower pfs_fsid.  Positive when a leads.
+ * A released record is not held.  0 at one nonzero cut, where both hold one
+ * tree and whichever is asked to mount read-write may take the term.
+ */
+static int
+hammer2_lease_cmp(const hammer2_volconf_t *a, const struct uuid *afsid,
+    const hammer2_volconf_t *b, const struct uuid *bfsid)
+{
+	const uint32_t f = HAMMER2_LEASEF_HELD | HAMMER2_LEASEF_RELEASED;
+	int ah = (a->lease_flags & f) == HAMMER2_LEASEF_HELD;
+	int bh = (b->lease_flags & f) == HAMMER2_LEASEF_HELD;
+
+	if (a->lease_data_term != b->lease_data_term)
+		return (a->lease_data_term > b->lease_data_term ? 1 : -1);
+	if (ah != bh)
+		return (ah > bh ? 1 : -1);
+	if (a->lease_cut != b->lease_cut)
+		return (a->lease_cut > b->lease_cut ? 1 : -1);
+	if (a->lease_cut != 0)
+		return (0);
+	return (-memcmp(afsid, bfsid, sizeof(*afsid)));
+}
+
+/*
+ * Linux: whether this member's record leads the asker's by section 3's
+ * compare, so that a term granted to it could lose what this member holds.
+ * Under hammer2_mntlk.
+ */
+static int
+hammer2_lease_leads(hammer2_pfs_t *pmp, const hammer2_volconf_t *asker,
+    const struct uuid *fsid)
+{
+	hammer2_volconf_t rec;
+	struct uuid myfsid = pmp->iroot->meta.pfs_fsid;
+
+	hammer2_lease_record_served(pmp, &rec);
+	return (hammer2_lease_cmp(&rec, &myfsid, asker, fsid) > 0);
+}
+
+/*
  * Linux: the lease commands, under hammer2_mntlk with the PFS found and
  * admitted by hammer2_remote_pfs() (doc/LEASE_PROTOCOL_DESIGN.md, sections
  * 3 and 12).  Served only on a link that bound the cluster by its key, A1
@@ -4304,7 +4412,10 @@ hammer2_lease_serving(hammer2_pfs_t *pmp, uint64_t *cutp)
  * Rule 3 raises this member's term toward it after a term request's grant
  * is decided, never before: a candidate grants itself before it asks, so
  * its record carries the term it asks for, and a raise ahead of the grant
- * would answer every election stale.  A term above 32 bits is out of range,
+ * would answer every election stale.  A candidate this member's own record
+ * leads is refused, by the compare it made on the records it gathered, which
+ * may have moved since (section 3; section 5.4.1 of the Raft paper puts the
+ * test at the voter for that reason).  A term above 32 bits is out of range,
  * never truncated (rule 2).  The reply is this member's record after the
  * command, fed as one frame, and the answer rides the closing frame.
  * Returns why the request is refused, or NULL when it was answered.
@@ -4319,7 +4430,7 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 	uint64_t term = req->req.key_beg, cut;
 	struct uuid fsid;
 	unsigned int left;
-	int error = 0;
+	int members, error = 0;
 
 	if (!hammer2_link_binds_key(link, &pmp->pfs_clid)
 #if defined(HAMMER2_LOCKDEBUG)
@@ -4352,6 +4463,22 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		hammer2_remote_feed_row(req, &rec);
 		return (NULL);
 	}
+	/*
+	 * Linux: a candidate says how many members it counts, 0 from a version
+	 * that knew two.  Majorities of two different counts need not meet, so
+	 * one counted otherwise here is granted nothing until the rows agree.
+	 */
+	members = hammer2_lease_nmembers(pmp, NULL);
+	if ((req->idx == DMSG_HM2_LEASETERM_IDX ||
+	    (req->idx == DMSG_HM2_LEASEREC_IDX &&
+	    term == DMSG_HM2_LEASEREC_GRANT)) &&
+	    (req->req.key_end ? req->req.key_end : 2) != members) {
+		pr_info_ratelimited("hammer2: HM2 %s from %s refused: it counts %llu members and this device's rows %d\n",
+		    hammer2_remote_cmd_name(req->idx), peer,
+		    (unsigned long long)req->req.key_end, members);
+		error = ENOENT;
+		goto answer;
+	}
 	if (req->idx == DMSG_HM2_LEASEREC_IDX &&
 	    term == DMSG_HM2_LEASEREC_GRANT)
 		error = hammer2_lease_willing(pmp, peer);
@@ -4366,6 +4493,10 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 			pr_info("hammer2: lease term %llu refused: this member holds term %u for %u ms more\n",
 			    (unsigned long long)term, pmp->lease_holder, left);
 			error = EAGAIN;
+		} else if (hammer2_lease_leads(pmp, &asker, &fsid)) {
+			pr_info("hammer2: lease term %llu refused: this member leads %s\n",
+			    (unsigned long long)term, peer);
+			error = EALREADY;
 		} else if (!hammer2_lease_regrant(pmp, &fsid, term)) {
 			error = hammer2_lease_grant(pmp, (uint32_t)term);
 		}
@@ -4380,34 +4511,28 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		 * the term no longer, its promise having run out or been
 		 * released; the asker is the next, once it says it holds.
 		 */
-		if (READ_ONCE(pmp->lease_replica) &&
-		    hammer2_lease_nmembers(pmp, NULL) > 2) {
+		if (READ_ONCE(pmp->lease_replica) && members > 2) {
 			hammer2_remote_detach_why(pmp, "a later term granted");
 			hammer2_lease_reregister(pmp, 1);
 		}
 	}
-	hammer2_lease_promise(pmp, asker.lease_term);
+	/*
+	 * Linux: among three or more members a question raises nothing, nor
+	 * does a request a promise refused: the term asked for was won by
+	 * nobody, and a member raised to it could no longer renew the holder
+	 * that promise is to.
+	 */
+	if (members <= 2 || (req->idx != DMSG_HM2_LEASEREC_IDX &&
+	    error != EAGAIN))
+		hammer2_lease_promise(pmp, asker.lease_term);
 	if (req->idx == DMSG_HM2_VERIFIED_IDX)
 		error = hammer2_lease_credit(req->rm, pmp, &asker, &fsid,
 		    peer, req->req.key_beg, req->req.key_end);
 	if (req->idx == DMSG_HM2_HINT_IDX)
 		hammer2_lease_hinted(pmp, peer);
+answer:
 	hammer2_pfs_wend(wg);
-	hammer2_lease_record(pmp, &rec);
-#if defined(HAMMER2_LOCKDEBUG)
-	/*
-	 * Linux: lease_rec_lost answers as a member whose device was replaced
-	 * and holds no record, which with two masters is the one shape in
-	 * which the last holder does not lead (row 8's promote cell).  The
-	 * term it grants is judged against its real record.
-	 */
-	if (READ_ONCE(hammer2_lease_rec_lost)) {
-		rec.lease_term = 0;
-		rec.lease_data_term = 0;
-		rec.lease_flags = 0;
-		rec.lease_cut = 0;
-	}
-#endif
+	hammer2_lease_record_served(pmp, &rec);
 	req->lease = hammer2_lease_answer(error);
 	if (req->idx == DMSG_HM2_LEASETERM_IDX && error)
 		pr_info_ratelimited("hammer2: HM2 leaseterm %llu from %s answered %u, record %u\n",
@@ -4919,31 +5044,6 @@ hammer2_lease_release(hammer2_pfs_t *pmp)
 }
 
 /*
- * Linux: which of two members leads by section 3's compare: data_term,
- * then held, then cut, then the lower pfs_fsid.  Positive when a leads.
- * A released record is not held.  0 at one nonzero cut, where both hold one
- * tree and whichever is asked to mount read-write may take the term.
- */
-static int
-hammer2_lease_cmp(const hammer2_volconf_t *a, const struct uuid *afsid,
-    const hammer2_volconf_t *b, const struct uuid *bfsid)
-{
-	const uint32_t f = HAMMER2_LEASEF_HELD | HAMMER2_LEASEF_RELEASED;
-	int ah = (a->lease_flags & f) == HAMMER2_LEASEF_HELD;
-	int bh = (b->lease_flags & f) == HAMMER2_LEASEF_HELD;
-
-	if (a->lease_data_term != b->lease_data_term)
-		return (a->lease_data_term > b->lease_data_term ? 1 : -1);
-	if (ah != bh)
-		return (ah > bh ? 1 : -1);
-	if (a->lease_cut != b->lease_cut)
-		return (a->lease_cut > b->lease_cut ? 1 : -1);
-	if (a->lease_cut != 0)
-		return (0);
-	return (-memcmp(afsid, bfsid, sizeof(*afsid)));
-}
-
-/*
  * Linux: the enabled MASTER rows of the cluster on this device, the
  * members besides this one.  The volume data lock is held.
  */
@@ -5147,15 +5247,16 @@ struct hammer2_lease_vote {
  */
 static void
 hammer2_lease_round(struct hammer2_lease_vote *v, int nv, int idx,
-    const struct uuid *clid, uint64_t key, const hammer2_volconf_t *mine,
-    unsigned long wait)
+    const struct uuid *clid, uint64_t key, int members,
+    const hammer2_volconf_t *mine, unsigned long wait)
 {
 	unsigned long deadline = jiffies + wait;
 	int i, error;
 
 	for (i = 0; i < nv; ++i) {
 		v[i].call = v[i].got == 0 ? NULL :
-		    hammer2_rcall_start(v[i].cdev, idx, clid, 0, key, 0, 0, 0,
+		    hammer2_rcall_start(v[i].cdev, idx, clid, 0, key,
+		    members, 0, 0,
 		    (const char *)mine, sizeof(*mine), 0, &error);
 		v[i].got = 0;
 	}
@@ -5308,7 +5409,7 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 	/* the gather, without the lock */
 	lease = msecs_to_jiffies(READ_ONCE(hammer2_remote_timeout_ms));
 	hammer2_lease_round(v, nv, DMSG_HM2_LEASEREC_IDX, clid,
-	    DMSG_HM2_LEASEREC_GRANT, &mine, lease);
+	    DMSG_HM2_LEASEREC_GRANT, members, &mine, lease);
 #if defined(HAMMER2_LOCKDEBUG)
 	HAMMER2_DEBUG_HOLD(hammer2_lease_elect_hold_ms, "lease elect");
 #endif
@@ -5366,8 +5467,10 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		 */
 		error = hammer2_lease_holder_set(pmp, (uint32_t)want, members);
 	}
-	if (error == 0)
+	if (error == 0) {
+		hammer2_lease_renew_stop(pmp);
 		error = hammer2_lease_grant(pmp, (uint32_t)want);
+	}
 	if (error) {
 		why = "this member's own grant was refused";
 		goto out;
@@ -5380,8 +5483,8 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 ask:
 	/* the request, without the lock; a grant is a renewal from here */
 	asked = jiffies | 1;
-	hammer2_lease_round(v, nv, DMSG_HM2_LEASETERM_IDX, clid, want, &mine,
-	    lease / max(nrec - 1, 1));
+	hammer2_lease_round(v, nv, DMSG_HM2_LEASETERM_IDX, clid, want, members,
+	    &mine, lease / max(nrec - 1, 1));
 	votes = 1 + hammer2_lease_count(v, nv, 1, &serror);
 	if (votes * 2 > members)	/* a majority at the term, nothing held */
 		HAMMER2_LEASE_FAIL_AT("grant", want);
@@ -6139,8 +6242,11 @@ hammer2_remote_lease_cand(struct hammer2_rcand *c)
 
 /*
  * Linux: whether a candidate's element holds the lease now, by its own
- * answer, in no earlier term than this member's tree was last written or
- * verified in; its record replaces this member's.  EAGAIN for one that does
+ * answer, in no earlier term than this member's rows name, since a pass
+ * from an earlier one copies nothing (hammer2_sync_pass_snap()): a member
+ * that granted a term nobody won has no source until a later one is.
+ * DEFER(a member left so in a run): the holder asks for a term above the
+ * highest it was shown.  Its record replaces this member's.  EAGAIN for one that does
  * not and that this member granted a term to: it may be on its way there.
  * Under no lock, as hammer2_lease_ask().
  */
@@ -6154,10 +6260,13 @@ hammer2_remote_lease_source(hammer2_dev_t *cdev, struct hammer2_rcand *c)
 	error = hammer2_lease_ask(cdev, DMSG_HM2_LEASEREC_IDX, &c->peer_id,
 	    DMSG_HM2_LEASEREC_HOLDS, 0, &c->rec, &theirs, &answer);
 	if (error == 0 && answer == DMSG_HM2_LEASE_OK &&
-	    theirs.lease_data_term >= c->rec.lease_data_term) {
+	    theirs.lease_data_term >= c->rec.lease_term) {
 		c->rec = theirs;
 		return (0);
 	}
+	if (error == 0 && answer == DMSG_HM2_LEASE_OK)
+		pr_info_ratelimited("hammer2: %s holds term %u, below the %u this member granted: no source until a later term is won\n",
+		    c->name, theirs.lease_data_term, c->rec.lease_term);
 	if (hammer2_debug & 0x0100)
 		kprintf("lease: %s is no source: error %d answer %u term %u data_term %u\n",
 		    c->name, error, answer, error ? 0 : theirs.lease_term,

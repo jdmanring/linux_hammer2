@@ -1223,9 +1223,12 @@ struct hammer2_thread {
 	 * every keep arm off.  Set and cleared by hammer2_sync_pass_p3().
 	 * Rule 2 (section 7, row 8) is the same compare against the holder,
 	 * which hammer2_sync_pass_snap() sets for a demoted holder's first
-	 * round.
+	 * round.  With p3_missed a term may have passed between the data
+	 * term and the source's, whose holder left the line at a cut nobody
+	 * here knows, so a leaf below p3_cut is compared by its content too.
 	 */
 	int			p3;
+	int			p3_missed;
 	hammer2_tid_t		p3_cut;
 #if defined(HAMMER2_LOCKDEBUG)
 	int			dbg_nverified;	/* Linux: verified snapshot passes, the instrument's */

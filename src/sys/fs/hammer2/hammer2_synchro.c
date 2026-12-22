@@ -1494,6 +1494,7 @@ hammer2_sync_pass_p3(hammer2_thread_t *thr, hammer2_dev_t **wg,
 
 	hammer2_sync_lease_rec(pmp, thr->clindex, &term, &cut, NULL, NULL);
 	thr->p3_cut = cut;
+	thr->p3_missed = 0;
 	thr->p3 = 1;
 	list->walks = READ_ONCE(hammer2_sync_walks);	/* as a snapshot pass */
 	list->prune_tid = 0;
@@ -2113,6 +2114,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		    "sync audit early");
 	if (demote) {	/* Linux: rule 2, decided above */
 		thr->p3_cut = cw;
+		thr->p3_missed = many && sterm > dterm + 1;
 		thr->p3 = 1;
 	}
 	for (round = 1;; ++round) {
@@ -3000,6 +3002,45 @@ hammer2_sync_live_defer_hold(hammer2_chain_t *focus)
 #endif
 
 /*
+ * Linux: whether a data block or directory entry of this element is the
+ * source's, told by what its blockref says of the content and not by its
+ * tid, for a compare that cannot rest on one: two holders' counters both
+ * start past the same cut, so each may have written the key at one tid.  A
+ * copy keeps its source's methods, so its check code is the source's too.
+ * A block with no check code cannot be told and reads as another.  An inode
+ * is not judged: a first pass stamps each from its source whole.
+ */
+static int
+hammer2_sync_leaf_same(hammer2_chain_t *chain, hammer2_chain_t *focus)
+{
+	const hammer2_blockref_t *a = &chain->bref, *b = &focus->bref;
+
+	if (b->type != HAMMER2_BREF_TYPE_DATA &&
+	    b->type != HAMMER2_BREF_TYPE_DIRENT)
+		return (1);
+	if (a->type != b->type || a->methods != b->methods ||
+	    chain->bytes != focus->bytes)
+		return (0);
+	if (b->type == HAMMER2_BREF_TYPE_DIRENT) {
+		if (bcmp(&a->embed, &b->embed, sizeof(a->embed)))
+			return (0);
+		if (chain->bytes == 0)	/* the name is in the check area */
+			return (!bcmp(&a->check, &b->check, sizeof(a->check)));
+	}
+	switch (HAMMER2_DEC_CHECK(b->methods)) {
+	case HAMMER2_CHECK_ISCSI32:
+		return (a->check.iscsi32.value == b->check.iscsi32.value);
+	case HAMMER2_CHECK_XXHASH64:
+		return (a->check.xxhash64.value == b->check.xxhash64.value);
+	case HAMMER2_CHECK_SHA192:
+		return (!bcmp(a->check.sha192.data, b->check.sha192.data,
+		    sizeof(a->check.sha192.data)));
+	default:
+		return (0);
+	}
+}
+
+/*
  * XXX Linux: ip is the inode scanned, this PFS's on the live path and the
  * snapshot PFS's on a snapshot pass, and the source is read through its
  * cluster's XOPs either way.  On a snapshot pass the slave is no element of
@@ -3684,9 +3725,19 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 				     hammer2_sync_live_defer_forced(snap,
 				     focus) ||	/* XXX Linux */
 				     (thr->p3 &&	/* Linux: P3, see above */
-				      chain->bref.modify_tid >= thr->p3_cut))) {
+				      (chain->bref.modify_tid >= thr->p3_cut ||
+				       (thr->p3_missed &&
+				        !hammer2_sync_leaf_same(chain, focus)))))) {
 			atomic_add_int(&h2dbg_act_replace, 1);	/* XXX Linux */
 			++list->acted;	/* XXX Linux */
+			if (thr->p3 && (hammer2_debug & 0x8000) &&	/* Linux */
+			    chain->bref.modify_tid == focus->bref.modify_tid &&
+			    chain->bref.modify_tid < thr->p3_cut)
+				kprintf("syncsnap: one tid, two contents %016llx/%d tid %016llx cut %016llx\n",
+				    (long long)chain->bref.key,
+				    chain->bref.type,
+				    (long long)chain->bref.modify_tid,
+				    (long long)thr->p3_cut);
 			/*
 			 * Matching key but local data or meta-data requires
 			 * updating.  If we will recurse, we still need to
