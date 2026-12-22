@@ -324,9 +324,10 @@ something this note had listed as open:
   modifying operations will have to be forwarded to the proxy."
 
 What is therefore actually open is narrower and different. The quorum
-protocol's own body is not written in any tree (the roadmap's P8), and
-the MESI layer runs under it, so the MESI layer cannot be completed
-before P8 without inventing the substrate. The administrative-rights
+protocol's own body is written in no tree of the original's, and the
+MESI layer runs under it. This port's substrate is P8's: a majority of
+the masters grants one of them the term it writes in
+(`doc/LEASE_PROTOCOL_DESIGN.md`). The administrative-rights
 policy is a knob the design explicitly leaves to administration and the
 port can defer. What is *not* open is the protocol's shape.
 
@@ -511,10 +512,11 @@ policy rather than by a clock, and it needs no bounded skew between
 machines. A lease would trade a policy decision for a timing assumption
 the port cannot measure here, which is a worse trade on this evidence.
 
-What it would have to prove if it is ever revisited: that clock
-disagreement between nodes is bounded below the lease. No instrument
-here can measure that, there being no second host, which is the same
-limit that puts alternative D's invariants out of reach. It would also
+What it would have to prove if it is ever revisited: that the rates of
+two nodes' clocks differ by less than the lease allows. When this was
+written the port had no second host to read that on; P8's lease reads it
+on two and assumes 500 parts per million
+(`doc/LEASE_PROTOCOL_DESIGN.md`, section 8). It would also
 have to prove that expiry cannot revoke a grant whose holder is alive and
 mid-write, the failure that turns a lease into data loss rather than a
 liveness fix. Fencing tokens and lease epochs are the standard pairing
@@ -526,11 +528,13 @@ rediscover them.
 What it is: record that CCMS is unavailable, name the reason, and stop.
 
 What it would have to prove: nothing, and that is the point. The state
-model's S6 and S7 are properties of a cluster, and this port has no
-second host: `cluster-sync.sh` and `cluster-quorum.sh` put both volumes
-on one machine, and the roadmap's own row for P8 says "a quorum that
-cannot be met is not" measured. A coherency layer whose invariants cannot
-be exercised is a layer whose invariants are not known to hold, and the
+model's S6 and S7 are properties of a cluster, and this port had no
+second host when this was written. It has since: `cluster-wire.sh` runs
+two and `cluster-three.sh` three, and P8 built a lease on them that
+decides which one master may write. That lease grants one mount the whole
+PFS and keeps no cache state, so S6, one exclusive owner of a cached
+object, is still held by nothing here. A coherency layer whose invariants are not
+exercised is a layer whose invariants are not known to hold, and the
 capability table's rule is that the port is never reported as providing a
 guarantee it cannot provide.
 

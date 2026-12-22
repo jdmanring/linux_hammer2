@@ -496,7 +496,10 @@ fences the holder, requires a generation the receiver can reject, or
 delays release until reconciliation. That is the pattern HAMMER2's
 "cache state ownership is shifted" sentence describes, and it is the
 evidence behind the note's position that a lease is not the mechanism
-this design needs.
+this design needs for cache state. P8's lease, which names the one
+master that may write, takes the second and third of those: a member
+refuses a term below its own, and a voter waits out the old holder's
+bound before it grants the next.
 
 ### The clock question, which the design avoids
 
