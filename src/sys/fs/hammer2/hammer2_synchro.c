@@ -1358,6 +1358,36 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
 #endif
 
 /*
+ * XXX Linux: whether the element's device is under so many sixteenths of
+ * its reserve.  Upstream's pass asks nothing: a slave whose device is
+ * smaller than its master's, or shared, was filled to the last block, the
+ * reserve with it, and then no PFS of the device could commit or remove
+ * anything, while every pass that failed there took a few blocks more.
+ * Root's writes stop at eight sixteenths, a lease holder's by its replica's
+ * room as well, so a pass copies what was admitted down to six.  Under that
+ * it still carries removals and inodes, and under five it does not start.
+ * Removals by hand stop at four (hammer2_remove_refused()).  A rollback is
+ * let through: it puts back what the element held.  SMP races ok.
+ */
+static int
+hammer2_sync_noroom(hammer2_thread_t *thr, int sixteenths)
+{
+	hammer2_dev_t *hmp = thr->pmp->pfs_hmps[thr->clindex];
+	hammer2_off_t free;
+
+	if (hmp == NULL || thr->p3)
+		return (0);
+	free = hmp->voldata.allocator_free;
+	if (free >= hmp->free_reserved / 16 * sixteenths)
+		return (0);
+	pr_warn_ratelimited("hammer2: sync: clindex %d has %llu MiB free of a reserve of %llu MiB: %s until there is room\n",
+	    thr->clindex, (unsigned long long)free >> 20,
+	    (unsigned long long)hmp->free_reserved >> 20,
+	    sixteenths > 5 ? "nothing copied" : "no pass");
+	return (1);
+}
+
+/*
  * Linux: the live pass, refused on a lease replica
  * (doc/LEASE_PROTOCOL_DESIGN.md, section 11, I2).  The live pass
  * reads a moving source with no target and no verdict; on a replica
@@ -1374,6 +1404,8 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
 static int
 hammer2_sync_pass_live(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 {
+	if (hammer2_sync_noroom(thr, 5))	/* XXX Linux */
+		return (0);
 	if ((READ_ONCE(thr->pmp->lease_replica) ||
 	    hammer2_lease_follower(thr->pmp))
 #if defined(HAMMER2_LOCKDEBUG)
@@ -1698,6 +1730,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		return (hammer2_sync_pass_live(thr, list));
 	}
 	snprintf(tname, sizeof(tname), "%s.h2sync-tgt", pmp->pfs_names[idx]);
+	if (hammer2_sync_noroom(thr, 5))	/* XXX Linux */
+		return (0);
 
 	/*
 	 * Linux: row 8, rule 2 (doc/LEASE_PROTOCOL_DESIGN.md, section 7).  A
@@ -4379,6 +4413,10 @@ hammer2_sync_insert(hammer2_thread_t *thr,
 		error = HAMMER2_ERROR_EIO;
 		goto failed;
 	}
+	if (hammer2_sync_noroom(thr, 6)) {	/* XXX Linux */
+		error = HAMMER2_ERROR_ENOSPC;
+		goto failed;
+	}
 
 	chain = NULL;
 	/*
@@ -4670,6 +4708,10 @@ hammer2_sync_replace(hammer2_thread_t *thr,
 	hammer2_chain_unlock(chain);
 	hammer2_chain_lock(chain, HAMMER2_RESOLVE_ALWAYS);
 	error = chain->error;
+	/* XXX Linux: a data block's copy only, not an inode's */
+	if (error == 0 && focus->bref.type == HAMMER2_BREF_TYPE_DATA &&
+	    hammer2_sync_noroom(thr, 6))
+		error = HAMMER2_ERROR_ENOSPC;
 	if (error == 0) {
 		const hammer2_media_data_t *data;
 
