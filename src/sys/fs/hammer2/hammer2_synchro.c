@@ -1365,9 +1365,10 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
  * anything, while every pass that failed there took a few blocks more.
  * Root's writes stop at eight sixteenths, a lease holder's by its replica's
  * room as well, so a pass copies what was admitted down to six.  Under that
- * it still carries removals and inodes, and under five it does not start.
- * Removals by hand stop at four (hammer2_remove_refused()).  A rollback is
- * let through: it puts back what the element held.  SMP races ok.
+ * it still carries removals and changes to what is there, to four, where
+ * removals by hand stop (hammer2_remove_refused()), and under five it does
+ * not start.  A rollback is let through: it puts back what the element held.
+ * SMP races ok.
  */
 static int
 hammer2_sync_noroom(hammer2_thread_t *thr, int sixteenths)
@@ -1383,7 +1384,7 @@ hammer2_sync_noroom(hammer2_thread_t *thr, int sixteenths)
 	pr_warn_ratelimited("hammer2: sync: clindex %d has %llu MiB free of a reserve of %llu MiB: %s until there is room\n",
 	    thr->clindex, (unsigned long long)free >> 20,
 	    (unsigned long long)hmp->free_reserved >> 20,
-	    sixteenths > 5 ? "nothing copied" : "no pass");
+	    sixteenths == 5 ? "no pass" : "nothing copied");
 	return (1);
 }
 
@@ -1730,8 +1731,6 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		return (hammer2_sync_pass_live(thr, list));
 	}
 	snprintf(tname, sizeof(tname), "%s.h2sync-tgt", pmp->pfs_names[idx]);
-	if (hammer2_sync_noroom(thr, 5))	/* XXX Linux */
-		return (0);
 
 	/*
 	 * Linux: row 8, rule 2 (doc/LEASE_PROTOCOL_DESIGN.md, section 7).  A
@@ -1833,6 +1832,11 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			kprintf("syncsnap: idlestamp clindex %d tid %016llx\n",
 			    idx, (long long)mtid);
 		return (hammer2_sync_pass_live(thr, list));
+	}
+	if (hammer2_sync_noroom(thr, 5)) {	/* XXX Linux */
+		if (cdev)
+			hammer2_remote_dev_drop(cdev);
+		return (0);
 	}
 
 	/*
@@ -3836,6 +3840,15 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			    !(isroot && thr->rescan_now &&
 			      focus->bref.key <= thr->rescan_upto))
 				dodefer = 1;
+		} else if (n > 0 && hammer2_sync_noroom(thr, 6)) {
+			/*
+			 * XXX Linux: refused ahead of the insert, whose helper
+			 * lets go of the local chain: a failed one leaves none,
+			 * and the scan then steps over the rest of its indirect
+			 * block, the removals that make room among it.
+			 */
+			nerror = HAMMER2_ERROR_ENOSPC;
+			advance_xop = 1;
 		} else if (n > 0) {
 			/*
 			 * Insert missing local data.
@@ -4413,10 +4426,6 @@ hammer2_sync_insert(hammer2_thread_t *thr,
 		error = HAMMER2_ERROR_EIO;
 		goto failed;
 	}
-	if (hammer2_sync_noroom(thr, 6)) {	/* XXX Linux */
-		error = HAMMER2_ERROR_ENOSPC;
-		goto failed;
-	}
 
 	chain = NULL;
 	/*
@@ -4708,9 +4717,9 @@ hammer2_sync_replace(hammer2_thread_t *thr,
 	hammer2_chain_unlock(chain);
 	hammer2_chain_lock(chain, HAMMER2_RESOLVE_ALWAYS);
 	error = chain->error;
-	/* XXX Linux: a data block's copy only, not an inode's */
-	if (error == 0 && focus->bref.type == HAMMER2_BREF_TYPE_DATA &&
-	    hammer2_sync_noroom(thr, 6))
+	/* XXX Linux: a data block's copy ahead of an inode's */
+	if (error == 0 && hammer2_sync_noroom(thr,
+	    focus->bref.type == HAMMER2_BREF_TYPE_DATA ? 6 : 4))
 		error = HAMMER2_ERROR_ENOSPC;
 	if (error == 0) {
 		const hammer2_media_data_t *data;
