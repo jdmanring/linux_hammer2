@@ -570,7 +570,7 @@ case $PROMOTE in short|long|frozen|level) ;; *) echo "wire: COULD-NOT-RUN: H2_LE
 # left up (H2_LEASE_DEMOTE=remount: a remount to read-only), so L's CL
 # gets H's element only from the mount's registration retry. H's remount
 # to read-write elects it at term 2 (L answers with a lost record) and
-# rolls its element back, then H writes hw and its own lw3. L, a replica
+# rolls its element back, then H writes its own lw3, and hw later. L, a replica
 # whose record says held at data term 1, asks H's record, finds term 2
 # held, and its pass replaces every chain at or past H's cut: L's CL is
 # then H's entry for entry and block for block on the media, lb and lw2
@@ -3617,9 +3617,9 @@ if [ "$LEASE" != 0 ]; then
 		    { [ "$DEMOTE" != lost ] || phase $LH lease.sh param hl lease_rec_lost 1; } &&
 		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
 		    phase $LH lease.sh read hr2 lw2 && phase $LH lease.sh ackoff &&
-		    phase $LH lease.sh write hw && phase $LH lease.sh write lw3 &&
-		    phase $LL lease.sh demoted dm "$(num "$(val $LL dv-ver0)" 0)" &&
-		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh mark dq && phase $LL lease.sh waitver dw "$(num "$(val $LL dq-ver0)" 0)" &&
+		    phase $LH lease.sh write lw3 && phase $LL lease.sh demoted dm "$(num "$(val $LL dv-ver0)" 0)" &&
+		    phase $LL lease.sh mark dq && phase $LH lease.sh write hw &&
+		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh waitver dw "$(num "$(val $LL dq-ver0)" 0)" &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; };;
 	ackcut)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && phase $LL lease.sh ackms 10000 &&

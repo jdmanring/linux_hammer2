@@ -37351,3 +37351,218 @@ that moved are `fget()` and `fput()`, to `file.h:68` and `:20`, and
 
 Left open: the 7.3 builds stay installed on both guests, for repeating an
 older reading only.
+
+## The lease holder cut right after an acknowledged fsync, 2026-12-21
+
+Row 10 of the lease note's section 16, its first cell: section 13's
+row "A dies after commit acknowledgment" with two masters, on the 7.4
+kernels. No `src/` change.
+
+`f787ada3` is the cell: `cluster-wire.sh H2_LEASE=ackcut`. L, elected
+at term 1, writes `lw`, which H's pass verifies onto H's media; L then
+writes `lw2` with an `fsync` under a 10 s bound, which returns once H's
+`VERIFIED` is credited. H's own device is read at that return
+(`onmedia`, `hammer2 -v show /dev/vdb`, no sync), L's guest is
+destroyed by `elcut_cut()` with no remount between, and H's device is
+read again with L down. H's link is then hung up and its read-write
+remount refused; L boots on what the cut left by `elcut_boot()`, with
+its TLS key provisioned again, reads H's record, and remounts
+read-write. The cell reuses the election cut's two helpers unchanged;
+the PSK retention line and the kmemleak clear count each gained the
+cell by name, and a `dbg` phase reads the debug bits the reboot loads
+again. `bd7b860b` the documents: the lease note's section 13 gains the
+cut as built and section 16's row 10 names it; the healthy cell's SLAVE
+arm moves to stage 4: since 1.0.143 a lease member admits no
+second local element of its cluster and the PFS-create ioctl refuses a
+listed member's cluster, so a SLAVE needs a host that is no member; the
+testing row describes the cell; eight `cluster-wire.sh` citations in
+the cluster note follow the lines the cell moved.
+
+The control is the tip's module with the replica's commit at its
+verdict removed (`hammer2_synchro.c:2377`, `derror =
+hammer2_fsync_commit(pmp, NULL);` to `derror = 0;`), row 7(a)'s control
+taken at this tip (`p8-notes/lease26/ko.py`; sha256
+`68b1eaa0cdb56c73` debug, `92171e22afd6c46d` KASAN), loaded on both
+guests.
+
+Expected readings were written before the first run
+(`p8-notes/lease26/expected.md`). Trial 1 at `f787ada3` on
+`h2debug-7.4tls` (`trial1.log`): the tip 41 checks, 0 failed; `lw2`'s
+`fsync` returned 0 after 116 ms, the holder's log before the cut
+holding `fsync ticket 2 acked` credited by a `VERIFIED` from CL at cut
+0x43, the replica's log a commit line before each of its two
+acknowledgments; the replica's device named `lw2` at the return and
+with the holder down. The wait is short because the holder's hint sends
+the replica into its pass at once. The control: 1 of 41 failed, the
+subject check alone (`at the return 0, with L down 0`). `elcut prepare`
+42, 0 failed.
+
+The batch, `final.sh` at `bd7b860b` on `h2debug-7.4tls` and then
+`h2kasan-7.4tls`, both guests (`p8-notes/lease26/final.log`), every arm
+as its table in `expected.md`:
+
+| arm | debug | KASAN |
+|---|---|---|
+| `ackcut` | 41, 0 failed | 41, 0 failed |
+| `ackcut`, the control | 1 of 41 failed, the subject | 1 of 41 failed, the subject |
+| `elcut` prepare, persist, grant | 42, 0 failed each | 42, 0 failed each |
+| `elcut` alone | 36, 0 failed | 36, 0 failed |
+| `copy` | 42, 0 failed | 42, 0 failed |
+| `elect` | 37, 0 failed | 37, 0 failed |
+| the TLS link alone | 41, 0 failed | 41, 0 failed |
+| `test-fixtures.sh` | exit 0 | exit 0 |
+| `test-enospc.sh` | 0 failures | 0 failures |
+
+The control read 0 at the return and 0 with the holder down on both
+kernels. No core, and no kernel report in the 50 kernel logs the wire
+runs kept. `44db90ec`, after the batch, moves the SLAVE arm to stage 4 in
+two places of the lease note `bd7b860b` had missed and brings the
+roadmap's criterion 3 with it; it touches documents alone.
+
+What the subject check reads, and its limit. The control prints the
+same commit line as the tip, since the print follows the call and not
+its effect, so the replica's log cannot tell the two apart and the check
+reads the device. Without the commit the replica's header names `lw2`
+only after ROOT's next sync, on a 30 s period, so a tip missing its
+commit would pass if that sync fell between the verdict and the first
+read. Measured on the replica's clock over the six runs
+(`p8-notes/lease26/windows.py`, `windows-bd7b860b.out`), the session
+that reads the device ended 0.23 to 0.74 s after the verdict, and the
+second, with the holder down, 1.25 to 3.41 s after it. The control read
+0 at both in each of its three runs. The runs share one script and so
+nearly one phase against the syncer, which makes the three agree more
+than three independent draws would; the check is a reading at that
+phase and not a proof for every phase.
+
+Review round 1 (`role:reviewer`, SIGN-OFF, no findings): its question
+on the subject check argued that the replica's sync cannot make the
+file reachable, which is wrong, since that sync writes the header the
+pass's flush did not; taken as the limit above
+(`review-round1-dispositions.md`). The rest held at its lines. No
+second round: the review changed nothing.
+
+The sixteen host gates were run at this entry's commit and the pre-push
+check before the push (`p8-notes/lease26/host-gates-*.out`,
+`push-*.out`).
+
+Left open: the remaining two-master cells of section 13 (the healthy
+cell with a writer across a change of holder, the client cut between a
+write and its `fsync`, the return after a lost majority, the stale
+master's writer across its demotion, the writer through a lapse, and the
+transport reconnect under TLS that retires `DEFER(a relay cut admitted
+under TLS)`).
+
+## A replica committed what its holder's device had not, 2026-12-21
+
+Section 14 of the lease note, "local media failure", row 10's second
+cell. Found while designing the next cell of section 13: whether a
+replica can hold more than its holder's media.
+
+`hammer2_pfs_snapshot()` runs the PFS's sync before the snapshot's cut
+and dropped the result, which `hammer2_vfs_sync_pmp()` returns as 0
+whatever happened. The snapshot copies the root as last flushed in
+memory. On a device in error no volume header is written, so a source in
+that state handed the pass a tree its own media do not name.
+
+`318c1612` is the cell, `cluster-wire.sh H2_LEASE=mediaerr`, run first on
+the module as it was. L, elected at term 1, writes 100 files whose
+`syncfs` meets a failed cache flush ahead of the header
+(`fail_cache_flush` 1). Expected readings were written before the run
+(`p8-notes/lease28/expected.md`). Two runs on `h2debug-7.4tls`, L on
+guest B and then on guest A (`probe1.log`): L's `syncfs` answered an error and
+its device named none of the files; H verified a pass in 3 s, committed
+it, and its device named them. 2 of 41 checks failed in each, that one
+and the check that every `VERIFIED` was credited, L answering this one
+"not counted".
+
+One prediction was wrong. The two images were expected to differ at the
+end, L having written the same names again with other bytes after its
+reboot. They held one tree in both runs. In the first run's log H's
+first pass after the redial, against L at transaction id 0x23, acted on
+102 keys and removed what L had lost, while L waited 10,024 ms on a
+promise before its term. L's ids do restart below what H verified (its
+next id at term 2 was 0x28, H having verified at 0x2ed), so a write on L
+ahead of that pass would meet them; no run has driven that order, and no
+lasting difference is claimed.
+
+`6fb9cb24` is the change. The test the lease's own commit applied to its
+device (the mapping's error sequence, the device's mark, the count of
+failed volume steps) is now `hammer2_vfs_sync_dev()`, and a source's
+snapshot, a peer's or the local pass's, is refused `EIO` when it fails.
+The pass's own target snapshot is not refused. The holder also served
+renewals to its bound with its device in error, a deferral of 1.0.156's;
+marking a device in error now ends the bound of a term held on it
+(`hammer2_lease_dev_error()`), so the next renewal is refused over a link
+that is up and the shutdown state is set at once. The deferral leaves
+the ledger. `fd66b614` adds the stop to the cell and `18decfad` is the
+documents.
+
+Trial 1 at `6fb9cb24` on `h2debug-7.4tls` (`trial1.log`): 42 checks, 0
+failed; L stopped at one line, H's renewals were refused 50 times, every
+snapshot request was answered with an error, and H verified nothing in
+120 s and named none of the files. The cells that share the code read as before:
+`lapse` 39, `copy` 42 and `ackcut` 41 checks, 0 failed. Two controls, each the tip less one
+line (`p8-notes/lease28/ko.py`): `nosnap`, the refusal removed, failed 2 of 42, the replica's
+device naming the files and the uncredited `VERIFIED`;
+`nostop`, the mark stopping no term, failed 1, the holder's next
+read answering 0 with no stop line and no renewal refused.
+
+The batch ran at `18decfad` on both 7.4 kernels (`final.log`, `rerun.log`,
+`final3.log`, `rerun3.log` in `p8-notes/lease28/`), against the table in
+`expected.md`:
+
+| run | `h2debug-7.4tls` | `h2kasan-7.4tls` |
+|---|---|---|
+| `mediaerr` | 42, 0 failed | 42, 0 failed (`rerun.log`) |
+| `mediaerr`, control `nosnap` | 2 of 42 failed | 2 of 42 failed |
+| `mediaerr`, control `nostop` | 1 of 42 failed (`rerun.log`) | 1 of 42 failed |
+| `lapse`, `ackcut`, `copy`, `syncfs`, `promote` | 39, 41, 42, 37, 40, 0 failed | the same |
+| `demote` | 40, 0 failed | 40, 0 failed at `ed6c1280` (`rerun3.log`), below |
+| `cluster-wire.sh`, TLS | 41, 0 failed | 41, 0 failed |
+| `cluster-sync.sh` | 65, 0 failed | 65, 0 failed at `ed6c1280` (`rerun3.log`), below |
+| `fsync-errseq.sh`, `ioctl-remote.sh` | exit 0; 113, 0 failed | the same |
+| `hpanic-contain.sh`, knobs 2 and 3 | 6, 10, 0 failed | the same |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures each | the same |
+
+Each control failed on its own checks alone. Three runs made no reading
+and were repeated: `nostop` on debug and `mediaerr` on KASAN when a guest
+did not come up inside five minutes, and `test-fixtures.sh` when another
+guest, a clone being made, held its precondition.
+
+`demote` on KASAN failed 1 of 40 at `18decfad`, "L's passes after H's
+writes verify". The harness read the count it measures from after the
+pass over H's write had already been credited; both passes are in the
+klog and the media compared equal. `ed6c1280` has H write after the
+count is read, and the cell reads 40, 0 failed on both kernels there.
+
+`cluster-sync.sh` on KASAN failed 4 of 65 at `18decfad`, one cause: the
+stop came after the copy had ended. The unmount of the source's PFS,
+which the harness runs before the slave's, took 10.9 s and returned as
+the copy ended (`cluster-run-20261221-172342.klog`), where 54 kept runs
+before it took 0.94 s at most. Nothing in this change is on that path.
+Repeated alone the run read 65, 0 failed, that unmount 1.26 s. A
+candidate for the wait, not shown: `hammer2_mtx` lets a running task take
+a released lock ahead of a woken waiter without limit, where DragonFly's
+hands it over; read alone, a waiter sat through up to 14 holds. The
+reading and a bound for it are the next `src/` change after the
+handover's (`p8-notes/umount-wait/README.md`).
+
+None of the 55 kernel logs the runs kept holds a KASAN, UBSAN, WARNING,
+lockdep or hung-task line, and no core file was written.
+
+Review round 1 (`role:reviewer`, SIGN-OFF) was wrong at three of its
+statements about locks and callers, so its seven questions were answered
+again at their lines by the author
+(`review-round1-dispositions.md`); nothing in the source changed. `W=1` on
+four 7.4 trees with and without `HAMMER2_INVARIANTS` prints nothing, and
+the analyzer and smatch name the 16 and 15 candidates they named at
+`cd28fb8d` (`host-instruments-18decfad.log`).
+
+The sixteen host gates were run at this entry's commit and the pre-push
+check before the push (`p8-notes/lease28/host-gates-*.out`,
+`push-*.out`).
+
+Left open: a write on the returned holder ahead of its replica's first
+pass, above; and a pass over a master with `sync_snapshot` 0, the live
+pass upstream runs, reads the master's memory by design and is not
+covered.
