@@ -988,7 +988,7 @@ hammer2_chain_lock(hammer2_chain_t *chain, int how)
 	 * If we already have a valid data pointer no further action is
 	 * necessary.
 	 */
-	if (chain->data)
+	if (smp_load_acquire(&chain->data))	/* XXX Linux: before ->error */
 		return (0);
 
 	/*
@@ -1035,7 +1035,7 @@ hammer2_chain_load_data(hammer2_chain_t *chain)
 	 * Degenerate case, data already present, or chain has no media
 	 * reference to load.
 	 */
-	if (chain->data)
+	if (smp_load_acquire(&chain->data))	/* XXX Linux */
 		return;
 	if ((chain->bref.data_off & ~HAMMER2_OFF_MASK_RADIX) == 0)
 		return;
@@ -1138,7 +1138,7 @@ again:
 	case HAMMER2_BREF_TYPE_FREEMAP_NODE:
 	default:
 		/* Point data at the device buffer and leave dio intact. */
-		chain->data = (void *)bdata;
+		smp_store_release(&chain->data, (void *)bdata);	/* XXX Linux: after ->error */
 		break;
 	}
 done:

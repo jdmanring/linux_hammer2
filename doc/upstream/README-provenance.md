@@ -885,3 +885,12 @@ stop at, where DragonFly refuses none, and a comment there names
 DragonFly's commit, so the difference is a choice. The note says what
 follows from it on a volume root has filled, what was read on this port,
 and at which heads the lines were read on 2026-12-22.
+
+## hammer2_chain-data-pointer-publish
+
+`ports-hammer2_chain-data-pointer-publish.md`, a note and not a patch. A
+chain's data pointer is stored after the check code's verdict with nothing to
+keep the order, and a second shared holder takes the pointer as leave to use
+the block. Harmless on amd64, where DragonFly runs. The note says what the
+race detector showed on this port, what is argued from code, and at which
+heads the lines were read on 2026-12-22.
