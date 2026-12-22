@@ -845,3 +845,34 @@ reproduced on DragonFly or a port: it is read from code there, and
 driven on this port by the debug build's `fail_cache_flush`.
 `bugs.dragonflybsd.org` was not searched, for the proof-of-work reason
 above, so it is not claimed unreported.
+
+## kern_dmsg-deferred-abort-after-create
+
+`dragonfly-kern_dmsg-deferred-abort-after-create.patch`.
+
+`kdmsg_state_abort()` on a state still `NEW` only marks it, and
+`kdmsg_state_cleanuptx()` finishes the abort once the state's `CREATE` has
+been transmitted. The test there asks whether the state is `ABORTING` or
+`DYING` and not whether the message just written was the `CREATE`. An
+abort of any other state drops `msglk` between marking it and handling its
+simulated reply, and a thread that writes to the transaction in that
+window, a caller giving up on it with a `DELETE` among them, meets the
+same flags and runs a second abort itself: the state's callback runs on
+the writing thread, under whatever locks that thread holds. In this port
+the callback takes the mutex its caller holds, and the thread waits for
+itself. The patch keeps the deferred abort to the message that carries
+`DMSGF_CREATE`.
+
+Still present at DragonFly's head `6389efeed219` on 2026-12-22, read
+through the forge API, the file kept in the port's working notes outside
+this repository (`linux_hammer2-data/p8-notes/aborthold/upstream/`): the
+test is at `sys/kern/kern_dmsg.c:1741`. The two commits the file has taken
+since this port imported it, `bcbcc84a901c` and `7a91466016b0`, do not
+touch the function. The patch was generated from the head's file by
+editing a copy and taking the difference, and applies to it with no fuzz.
+It has not been compiled on DragonFly and the failure was not reproduced
+there: whether a callback in DragonFly takes a lock that a writer of its
+state holds was not read, so what is claimed for upstream is the second
+abort and not a hang. No BSD port carries the file.
+`bugs.dragonflybsd.org` was not searched, for the proof-of-work reason
+above, so it is not claimed unreported.

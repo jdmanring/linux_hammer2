@@ -532,6 +532,9 @@
 # return (x); in hammer2_lease_acked_root(). See README.kernel-style.md.
 # 2,016 to 2,017: the lease's clock, one return (x); in
 # hammer2_lease_now(). See README.kernel-style.md.
+# 2,017 to 2,018: `no spaces at the start of a line` 328 -> 329, the
+# continuation of dmsg_abort_hold_ms's module_param_named().  A debug
+# build's parameter, indented as the others.
 30 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -560,7 +563,7 @@
 637 function definition argument 'X' should also have an identifier name
 18 plain inline is preferred over __inline
 4 please, no space before tabs
-328 please, no spaces at the start of a line
+329 please, no spaces at the start of a line
 94 quoted string split across lines
 492 return is not a function, parentheses are not required
 7 return of an errno should typically be negative (ie: return -EAGAIN)

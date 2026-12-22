@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:6256`), the same form checkpatch reads at
+(`hammer2_remote.c:6261`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -805,6 +805,10 @@ new.
 
 2,016 to 2,017 when the lease came to read the boot clock: the one
 BSD-style return of `hammer2_lease_now()`. No category is new.
+
+2,017 to 2,018 with the hold on a transaction's abort: the debug build's
+`dmsg_abort_hold_ms`, one continuation line indented four spaces, as the
+parameters declared beside it. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
