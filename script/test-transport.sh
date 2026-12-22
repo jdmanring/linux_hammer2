@@ -250,15 +250,52 @@ relay_stop
 check "raw: control, the frame relay refuses the same bytes and delivers none" \
 	"$rc" = 0 -a ! -s "$T/gotf" -a "$(grep -c '^A magic t=' "$T/frame.trace")" = 1
 
+# The two knobs that act on bytes.  --delay-max holds each read and passes
+# none before an earlier one, so forty numbered writes arrive late and in
+# order; --raw-fault acts at SIGUSR2 on the next read that is one whole TLS
+# record of application data, and on nothing before it.
+relay late --seed 7 --raw 1 --delay-max 60
+exec 3<>"/dev/tcp/127.0.0.1/$P" 4<>"/dev/tcp/127.0.0.1/$P"
+i=0
+while [ $i -lt 40 ]; do printf 'chunk%03d\n' $i >&3; i=$((i + 1)); sleep 0.002; done
+exec 3>&-
+timeout 10 cat <&4 >"$T/gotlate"; rc=$?
+exec 4>&-
+relay_stop
+i=0; while [ $i -lt 40 ]; do printf 'chunk%03d\n' $i; i=$((i + 1)); done >"$T/late"
+check "raw: under --delay-max every byte arrives, in order, before the EOF" \
+	"$rc" = 0 -a "$(cmp -s "$T/late" "$T/gotlate"; echo $?)" = 0
+relay fault --seed 7 --raw 1 --raw-fault replay
+exec 3<>"/dev/tcp/127.0.0.1/$P" 4<>"/dev/tcp/127.0.0.1/$P"
+rec='\027\003\003\000\004abcd'
+printf "$rec" >&3; timeout 5 head -c 9 <&4 >"$T/r1"
+kill -USR2 "$RPID"; sleep 0.2
+printf 'no record' >&3; timeout 5 head -c 9 <&4 >"$T/r2"
+printf "$rec" >&3; timeout 5 head -c 18 <&4 >"$T/r3"
+printf "$rec" >&3; exec 3>&-; timeout 5 cat <&4 >"$T/r4"
+exec 4>&-; relay_stop
+printf "$rec" >"$T/rec"; printf 'no record' >"$T/norec"; cat "$T/rec" "$T/rec" >"$T/rec2"
+check "raw: --raw-fault replay sends one record twice, once, after the signal" \
+	"$(cmp -s "$T/rec" "$T/r1" && cmp -s "$T/norec" "$T/r2" && cmp -s "$T/rec2" "$T/r3" && cmp -s "$T/rec" "$T/r4"; echo $?)" = 0 \
+	-a "$(grep -c ' replay record n=9 ' "$T/fault.trace")" = 1
+relay flip --seed 7 --raw 1 --raw-fault flip
+exec 3<>"/dev/tcp/127.0.0.1/$P" 4<>"/dev/tcp/127.0.0.1/$P"
+kill -USR2 "$RPID"; sleep 0.2
+printf "$rec" >&3; timeout 5 head -c 9 <&4 >"$T/f1"
+exec 3>&- 4>&-; relay_stop
+printf '\027\003\003\000\004abce' >"$T/recf"
+check "raw: --raw-fault flip changes one bit of one record" \
+	"$(cmp -s "$T/recf" "$T/f1"; echo $?)" = 0 -a "$(grep -c ' flip record n=9 ' "$T/flip.trace")" = 1
+
 # Each frame knob beside --raw 1 is refused before the relay listens,
 # read with literal argument vectors; the harness's own vector, every knob
 # at its default, is accepted.
 refused=0 listened=0
-for knob in "--delay-max 1" "--loss 0.1" "--dup 0.1" "--partition-at 0" \
+for knob in "--loss 0.1" "--dup 0.1" "--partition-at 0" \
     "--partition-len 1" "--disconnect-at 5" "--corrupt-at 1" "--rekey-data 1" \
     "--strip-data 1" "--bare-dirent 1" "--refuse-nresolve 1" "--retype-scan 1" "--stall-ms 10" \
     "--end-readdir 1" "--silence-on x" "--rename-snapdel x" "--rename-snaproot x" \
-    "--cut-on-scan 0" "--cut-fault trail"; do
+    "--cut-on-scan 0" "--cut-fault trail" "--raw-fault drop"; do
 	# shellcheck disable=SC2086	# the knob is two words on purpose
 	timeout 5 "$T/h2loop" --relay 1 --raw 1 $knob >"$T/knob.out" 2>&1; rc=$?
 	# port 1 fails to bind for a user, also exit 2, so the refusal is
@@ -270,6 +307,9 @@ check "raw: each of 19 frame knobs refused by usage, exit 2, before binding" \
 	"$refused" = 19 -a "$listened" = 0
 timeout 5 "$T/h2loop" --raw 1 >"$T/knob.out" 2>&1; rc=$?
 check "raw: refused without --relay"         "$rc" = 2
+timeout 5 "$T/h2loop" --relay 1 --raw-fault flip >"$T/knob.out" 2>&1; rc=$?
+check "raw: --raw-fault refused without --raw 1" \
+	"$rc" = 2 -a "$(grep -c '^usage: h2loop' "$T/knob.out")" = 1
 timeout 5 "$T/h2loop" --relay 1 --raw 2 >"$T/knob.out" 2>&1; rc=$?
 check "raw: refused at a value other than 0 or 1" "$rc" = 2
 relay vector --seed 7 --rekey-data 0 --strip-data 0 --bare-dirent 0 --refuse-nresolve 0 \

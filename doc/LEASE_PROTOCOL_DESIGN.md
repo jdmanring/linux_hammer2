@@ -2779,6 +2779,23 @@ with `h2loop`'s existing knobs where they exist:
 | replayed | under TLS (section 12, A1) a replayed record fails its integrity check | the link ends; nothing counted |
 | delivered after a peer restart | a restarted holder asks for a new term (section 3), so a frame naming its old term is refused by its term | S2 |
 
+As built, the table splits by who can produce the fault. The link is
+one TCP connection under TLS, so a packet the network loses, repeats or
+reorders reaches the reader late and in order, and nothing else about
+it reaches the reader. `H2_WIRE_DELAY=<ms>` beside `H2_WIRE_TLS=1` makes
+that lateness: the relay holds each read up to that long and passes none
+before an earlier one. A record repeated or altered on the way fails its
+integrity check and ends the link, which `H2_LEASE_RELINK=replay` and
+`=flip` drive with one record each, read by the kernel's own count of
+records it could not decrypt; the rest of that cell is the hang-up's. A
+frame that is well formed and says the wrong thing can come only from
+the peer itself: `cluster-dmsg.sh`'s lease mode asks for a granted term
+again, for one out of range and with a record far ahead, from a program
+that speaks the protocol. A `VERIFIED` that comes twice credits nothing
+new: `hammer2_lease_credit()` keeps one slot per `pfs_fsid`, and the
+second carries the ticket the slot already holds, or finds the snapshot
+gone and is not counted. A link that ends is `relink`'s and `outage`'s.
+
 ### C5, C6 and C11, measured absent
 
 C5 (the carried inode sync writing a demoted holder's inode back whole),

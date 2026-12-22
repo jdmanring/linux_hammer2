@@ -670,9 +670,15 @@ case $CLIENTCUT in thaw|held) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_CLIENTCU
 # verify, and L's fsync return 0 in term 1, its renewals going on over
 # the new link.  H2_LEASE_RELINK=late leaves L's bound at 10 s and dials
 # 15 s after the hang-up: the control, whose term lapses under the fsync.
+# =replay and =flip end the link by the bytes and not by a hang-up: the
+# relay sends one TLS record twice, or one with a bit changed, and the
+# end that reads it must fail the record (TlsDecryptError in
+# /proc/net/tls_stat, one on the two guests) and end the link, with every
+# other reading the hang-up's.  H2_WIRE_DELAY=<ms> beside H2_WIRE_TLS=1
+# holds each read of the relay up to that long, in order, under any cell.
 # Expected readings in p8-notes/lease30/expected.md.
 RELINK=${H2_LEASE_RELINK:-inside}
-case $RELINK in inside|late) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_RELINK is inside or late" >&2; exit 2;; esac
+case $RELINK in inside|late|replay|flip) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_RELINK is inside, late, replay or flip" >&2; exit 2;; esac
 # H2_LEASE=rootattr, section 6's claim for the one inode no parent's
 # blockset names: L, elected at term 1, its first file verified by H's
 # pass, has H's sync threads frozen and changes the mode of CL's own root,
@@ -852,10 +858,10 @@ case $PRUNE in 0|1) ;; *) nctl=$((nctl + 1));; esac
 for c in "$ROGATE" "$PASSREFUSE" "$SNAPROUTE" "$SNAPDEL" "$SRCGATE" "$ADMIT" "$CONNWAIT"; do [ "$c" = 0 ] || nctl=$((nctl + 1)); done
 [ "$nctl" -le 1 ] || { echo "wire: COULD-NOT-RUN: one control per run" >&2; exit 2; }
 # The raw relay acts on no frame, so a control that needs one is refused
-# beside it; the pass is not a relay control, and a wrong key leaves no
+# beside it (H2_WIRE_DELAY holds bytes there, and frames elsewhere); the pass is not a relay control, and a wrong key leaves no
 # link to pass over.
 if [ "$RAW" = 1 ]; then
-	[ "$((nctl - $([ "$PASS" = 1 ] && echo 1 || echo 0)))" = 0 ] && [ -z "${H2_WIRE_DELAY:-}${H2_WIRE_LOSS:-}${H2_WIRE_DUP:-}$CUTAT" ] && [ "$SEQ" = 0 ] || {
+	[ "$((nctl - $([ "$PASS" = 1 ] && echo 1 || echo 0)))" = 0 ] && [ -z "${H2_WIRE_LOSS:-}${H2_WIRE_DUP:-}$CUTAT" ] && [ "$SEQ" = 0 ] || {
 		echo "wire: COULD-NOT-RUN: H2_WIRE_TLS and H2_WIRE_RAW run alone or under H2_WIRE_PASS=1" >&2; exit 2; }
 	[ "$TLSWRONG" = 0 ] || [ "$PASS" = 0 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_TLS_WRONG leaves no link for H2_WIRE_PASS" >&2; exit 2; }
 fi
@@ -1094,6 +1100,7 @@ relay_start() {	# relay_start <trace>: a relay on the port, its output appended
 	    --rename-snaproot "$([ "$SNAPROOT" = 0 ] || echo ZZ.h2sync-peer)" \
 	    ${CUTAT:+--cut-on-scan "$CUTAT" --cut-fault "$FAULT"} \
 	    $([ "$RAW" = 1 ] && echo --raw 1) \
+	    $([ "$LEASE" = relink ] && case $RELINK in replay|flip) echo --raw-fault "$RELINK";; esac) \
 	    --trace "$1" >> "$W/relay.out" 2>&1 &
 	RELAY_PID=$!
 	sleep 0.5
@@ -2232,6 +2239,10 @@ bgdone)
 	echo "$2-rc $(cut -d' ' -f1 /tmp/h2bg-$3 2>/dev/null || echo none)"
 	echo "$2-ms $(cut -d' ' -f2 /tmp/h2bg-$3 2>/dev/null || echo none)"
 	echo "$2-err $(head -1 /tmp/h2bg-$3.err 2>/dev/null | sed 's/.*: //')"
+	;;
+decrypt)
+	# decrypt <tag>: the records this guest's kernel TLS failed to decrypt
+	echo "$2-dec $(awk '$1 == "TlsDecryptError" { print $2; f = 1 } END { if (!f) print "unread" }' /proc/net/tls_stat 2>/dev/null)"
 	;;
 relinked)
 	# relinked <tag>: in klog order from the round hold on: the hang-up's
@@ -3922,13 +3933,15 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && phase $LL lease.sh ackms 60000 &&
 		    phase $LH lease.sh mark rm && phase $LH lease.sh param rh sync_round_hold_ms 5000 &&
 		    phase $LL lease.sh bgw t1 lw2 && phase $LH lease.sh held rl &&
-		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase A lease.sh decrypt d0 && phase B lease.sh decrypt d0 &&
+		    phase $LH lease.sh base && case $RELINK in replay|flip) kill -USR2 "$RELAY_PID";; *) kill -USR1 "$RELAY_PID";; esac &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
-		    { [ "$RELINK" = inside ] || sleep 15; } &&
+		    { [ "$RELINK" != late ] || sleep 15; } &&
 		    phase A lease.sh dial da && phase B lease.sh dial db &&
 		    phase $LH lease.sh param rz sync_round_hold_ms 0 &&
 		    phase $LL lease.sh bgdone bd t1 &&
-		    phase $LH lease.sh pass rp "$(num "$(val $LH rm-ver0)" 0)" lw2 && phase $LH lease.sh relinked rk;;
+		    phase $LH lease.sh pass rp "$(num "$(val $LH rm-ver0)" 0)" lw2 && phase $LH lease.sh relinked rk &&
+		    phase A lease.sh decrypt d1 && phase B lease.sh decrypt d1;;
 	rootattr) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && phase $LH lease.sh rmode r0 &&
 		    phase $LL lease.sh ackms 3000 && phase $LH lease.sh thrfreeze 1 &&
@@ -4598,6 +4611,10 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(num "$(val "$LH" rl-held)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rl-acted)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rk-inhold)" 0)" -ge 1 ]; check "relink: the pair is hung up while H's pass is held after a round that acted" $? "${LH:-?} held $(val "$LH" rl-held) after acting on $(val "$LH" rl-acted), detaches $(val "$LH" lease-detached), inside the hold $(val "$LH" rk-inhold)"
 		[ "$(val A da-rc)" = 0 ] && [ "$(val B db-rc)" = 0 ] && [ "$(num "$(val "$LL" tls-refused)" 0)" = 0 ]; check "relink: both ends dial again over TLS" $? "A rc $(val A da-rc), threads left $(val A da-threads); B rc $(val B db-rc), threads left $(val B db-threads)"
 		[ "$(num "$(val "$LH" rk-ended)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rk-early)" 1)" = 0 ] && [ "$(num "$(val "$LH" rk-begun)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rk-taken)" 1)" = 0 ]; check "relink: the held pass ends unverified, and the next one finds its target standing" $? "${LH:-?} ended unverified $(val "$LH" rk-ended), verified before that $(val "$LH" rk-early), passes begun since $(val "$LH" rk-begun), targets the first of them took $(val "$LH" rk-taken)"
+		case $RELINK in replay|flip) want=1;; *) want=0;; esac
+		dec=$(( $(num "$(val A d1-dec)" 99) - $(num "$(val A d0-dec)" 0) + $(num "$(val B d1-dec)" 99) - $(num "$(val B d0-dec)" 0) ))
+		nrf=$(grep -c " $RELINK record n=" "$FIXDIR/wire-run-$stamp.trace" 2>/dev/null)
+		[ "$dec" = $want ] && [ "$(num "$nrf" 0)" = $want ]; check "relink: records that failed to decrypt on the two guests, $want, and records the relay altered or repeated, $want" $? "A $(val A d0-dec) to $(val A d1-dec), B $(val B d0-dec) to $(val B d1-dec); relay $RELINK $nrf"
 		# the subject: the redial inside the bound keeps the term
 		[ "$(val "$LL" bd-rc)" = 0 ] && [ "$(num "$(val "$LL" lease-lapsed)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-refused-serve)" 1)" = 0 ]; check "relink: L's fsync of lw2 returns 0 in term 1, which never lapses" $? "${LL:-?} rc $(val "$LL" bd-rc) after $(val "$LL" bd-ms) ms '$(val "$LL" bd-err)'; lapsed $(val "$LL" lease-lapsed) at $(val "$LL" lease-lapsed-ms) ms, renewals refused $(val "$LL" lease-refused-serve), oldest renewal aged $(val "$LL" lease-renew-agemax) ms"
 		n=$(lrows "$LH" | grep -c .)

@@ -231,8 +231,9 @@ static struct {
 	long cut_on_scan;	/* the scanall call from which the link is cut */
 	const char *cut_fault;	/* what the cut does: disconnect or trail */
 	int raw;		/* the relay copies bytes and parses no frame */
+	const char *raw_fault;	/* what SIGUSR2 does to one TLS record under --raw */
 } opt ={ 1, 100, 4096, 0, 0.0, 0.0, -1, -1, -1, -1, NULL, NULL, 0, -1, 0, 0, 0, 0,
-    0, 0, 0, 0, NULL, NULL, NULL, -1, "disconnect", 0 };
+    0, 0, 0, 0, NULL, NULL, NULL, -1, "disconnect", 0, "none" };
 
 static void
 usage(void)
@@ -251,7 +252,8 @@ usage(void)
 	    "              [--cut-fault disconnect|trail|loss|dup|reorder|late|withdraw]\n"
 	    "              [--silence-on NAME] [--rename-snapdel NAME]\n"
 	    "              [--rename-snaproot NAME] [--trace FILE]\n"
-	    "       h2loop --relay PORT --raw 1 [--seed N] [--trace FILE]\n");
+	    "       h2loop --relay PORT --raw 1 [--seed N] [--delay-max MS]\n"
+	    "              [--raw-fault replay|flip] [--trace FILE]\n");
 	exit(2);
 }
 
@@ -294,6 +296,7 @@ parse_args(int argc, char **argv)
 		else if (!strcmp(a, "--cut-on-scan")) opt.cut_on_scan = atol(v);
 		else if (!strcmp(a, "--cut-fault")) opt.cut_fault = v;
 		else if (!strcmp(a, "--raw")) opt.raw = atoi(v);
+		else if (!strcmp(a, "--raw-fault")) opt.raw_fault = v;
 		else usage();
 	}
 	validate();
@@ -322,9 +325,12 @@ validate(void)
 		usage();
 	/* --raw parses no frame, so a knob that acts on one would be
 	 * accepted and do nothing; the harness passes every knob, so only a
-	 * value off its default is refused. */
+	 * value off its default is refused.  --delay-max acts on bytes. */
+	if ((strcmp(opt.raw_fault, "none") && (!opt.raw ||
+	    (strcmp(opt.raw_fault, "replay") && strcmp(opt.raw_fault, "flip")))))
+		usage();
 	if (opt.raw < 0 || opt.raw > 1 || (opt.raw && (opt.relay == 0 ||
-	    opt.delay_max != 0 || opt.loss != 0 || opt.dup != 0 ||
+	    opt.loss != 0 || opt.dup != 0 ||
 	    opt.partition_at != -1 || opt.partition_len != 0 ||
 	    opt.disconnect_at != -1 || opt.corrupt_at != -1 ||
 	    opt.rekey_data || opt.strip_data || opt.bare_dirent ||
@@ -1681,6 +1687,16 @@ on_usr1(int sig)
 	hangup = 1;
 }
 
+/* SIGUSR2 arms --raw-fault for the next read that is one whole TLS record. */
+static volatile sig_atomic_t fault_armed;
+
+static void
+on_usr2(int sig)
+{
+	(void)sig;
+	fault_armed = 1;
+}
+
 /* One pair, from both connected to both gone or the scripted disconnect.
  * Returns the frame index after the pair. */
 static long
@@ -1775,10 +1791,20 @@ relay_pair(struct side *a, struct side *b, long i)
 /* --raw: one direction's bytes, and the dmsg header magic as it sits on
  * the wire (0x4832 then the zero reserved02, bytes 32 48 00 00) counted at
  * any offset through a window that carries across reads. */
+struct rawchunk {
+	struct rawchunk *next;
+	long due;
+	size_t n;
+	uint8_t b[];
+};
+
 struct rawdir {
 	long bytes, magic;
 	uint32_t win;
 	int seen;
+	struct rawchunk *q, **tail;	/* read and not yet written, in order */
+	long last_due;
+	int shut;			/* the reader's EOF passed on */
 };
 
 static void
@@ -1794,24 +1820,77 @@ raw_count(struct rawdir *d, const uint8_t *p, ssize_t n)
 	d->bytes += n;
 }
 
+static int
+raw_queue(struct rawdir *d, const uint8_t *p, size_t n, long due)
+{
+	struct rawchunk *c = malloc(sizeof(*c) + n);
+
+	if (c == NULL)
+		return (-1);
+	c->next = NULL;
+	c->due = d->last_due = due;
+	c->n = n;
+	memcpy(c->b, p, n);
+	if (d->q == NULL)
+		d->tail = &d->q;
+	*d->tail = c;
+	d->tail = &c->next;
+	return (0);
+}
+
+/* Is the read exactly one TLS 1.3 record of application data? */
+static int
+raw_is_record(const uint8_t *p, ssize_t n)
+{
+	return (n > 5 && p[0] == 0x17 && p[1] == 3 && p[2] == 3 &&
+	    ((p[3] << 8) | p[4]) == n - 5);
+}
+
 /* One pair under --raw: bytes copied as they come until both ends are
  * gone.  An EOF half-shuts the far side, as relay_pair() does, so the
- * other direction carries on; a write the far side refuses ends both. */
+ * other direction carries on; a write the far side refuses ends both.
+ * --delay-max holds each read up to that many milliseconds and never
+ * passes one read before an earlier one of its direction: a TCP stream
+ * turns a lost, repeated or reordered packet into lateness, so lateness
+ * is what a bad network looks like from here. */
 static void
 relay_pair_raw(struct side *a, struct side *b, struct rawdir *dir)
 {
 	struct side *sides[2] = { a, b };
 	static uint8_t buf[65536];
+	struct rawchunk *c;
+	int k;
 
 	for (;;) {
 		struct pollfd pfd[2];
-		int k;
+		long now = now_ms();
+		int wait = -1;
 
 		for (k = 0; k < 2; k++) {
+			struct side *to = sides[1 - k];
+			struct rawdir *d = &dir[k];
+
+			while ((c = d->q) != NULL && c->due <= now) {
+				if (write_all(to->fd, c->b, c->n) != 0) {
+					trace(">%s write error t=%ld\n", to->name, now);
+					fflush(tracef);
+					ct.lost++;
+					goto out;
+				}
+				d->q = c->next;
+				free(c);
+			}
+			if (d->q != NULL && (wait < 0 || d->q->due - now < wait))
+				wait = (int)(d->q->due - now);
+			if (sides[k]->eof && d->q == NULL && !d->shut) {
+				d->shut = 1;
+				shutdown(to->fd, SHUT_WR);
+			}
 			pfd[k].fd = sides[k]->eof ? -1 : sides[k]->fd;
 			pfd[k].events = POLLIN;
+			pfd[k].revents = 0;
 		}
-		if (pfd[0].fd < 0 && pfd[1].fd < 0)
+		if (dir[0].shut && dir[1].shut)
 			break;
 		if (hangup) {
 			hangup = 0;
@@ -1819,14 +1898,17 @@ relay_pair_raw(struct side *a, struct side *b, struct rawdir *dir)
 			ct.disconnects++;
 			break;
 		}
-		if (poll(pfd, 2, -1) < 0) {
+		if (poll(pfd, 2, wait) < 0) {
 			if (errno == EINTR)
 				continue;
 			perror("poll");
 			break;
 		}
 		for (k = 0; k < 2; k++) {
-			struct side *from = sides[k], *to = sides[1 - k];
+			struct side *from = sides[k];
+			struct rawdir *d = &dir[k];
+			int twice = 0;
+			long due;
 			ssize_t n;
 
 			if (pfd[k].fd < 0 ||
@@ -1836,13 +1918,27 @@ relay_pair_raw(struct side *a, struct side *b, struct rawdir *dir)
 			if (n < 0 && errno == EINTR)
 				continue;
 			if (n > 0) {
-				raw_count(&dir[k], buf, n);
-				if (write_all(to->fd, buf, (size_t)n) == 0)
-					continue;
-				trace(">%s write error t=%ld\n", to->name, now_ms());
-				fflush(tracef);
-				ct.lost++;
-				goto out;
+				raw_count(d, buf, n);
+				if (fault_armed && raw_is_record(buf, n)) {
+					fault_armed = 0;
+					if (!strcmp(opt.raw_fault, "flip"))
+						buf[n - 1] ^= 1;
+					else
+						twice = 1;
+					trace("%s>%s %s record n=%zd t=%ld\n", from->name,
+					    sides[1 - k]->name, opt.raw_fault, n, now_ms());
+					fflush(tracef);
+				}
+				due = now_ms() + (opt.delay_max ?
+				    (long)(rng() % (opt.delay_max + 1)) : 0);
+				if (due < d->last_due)
+					due = d->last_due;
+				if (raw_queue(d, buf, (size_t)n, due) < 0 ||
+				    (twice && raw_queue(d, buf, (size_t)n, due) < 0)) {
+					perror("malloc");
+					goto out;
+				}
+				continue;
 			}
 			trace("%s %s t=%ld\n", from->name, n == 0 ? "eof" : "error",
 			    now_ms());
@@ -1852,10 +1948,14 @@ relay_pair_raw(struct side *a, struct side *b, struct rawdir *dir)
 				ct.eof++;
 			else
 				ct.rejected++;
-			shutdown(to->fd, SHUT_WR);
 		}
 	}
 out:
+	for (k = 0; k < 2; k++)
+		while ((c = dir[k].q) != NULL) {
+			dir[k].q = c->next;
+			free(c);
+		}
 	side_close(a);
 	side_close(b);
 }
@@ -1868,8 +1968,11 @@ relay(void)
 	int lfd, one = 1;
 	long i = 0;
 	struct sigaction sa = { .sa_handler = on_usr1, .sa_flags = SA_RESTART };
+	struct sigaction sa2 = { .sa_handler = on_usr2, .sa_flags = SA_RESTART };
 
 	sigaction(SIGUSR1, &sa, NULL);	/* poll still returns EINTR */
+	if (strcmp(opt.raw_fault, "none"))
+		sigaction(SIGUSR2, &sa2, NULL);
 	rng_state = opt.seed | 1;
 	lfd = socket(AF_INET, SOCK_STREAM, 0);
 	if (lfd < 0) {
