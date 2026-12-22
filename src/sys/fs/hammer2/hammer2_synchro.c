@@ -1376,7 +1376,7 @@ hammer2_sync_noroom(hammer2_thread_t *thr, int sixteenths)
 	hammer2_dev_t *hmp = thr->pmp->pfs_hmps[thr->clindex];
 	hammer2_off_t free;
 
-	if (hmp == NULL || thr->p3)
+	if (hmp == NULL || thr->p3 == 2)
 		return (0);
 	free = hmp->voldata.allocator_free;
 	if (free >= hmp->free_reserved / 16 * sixteenths)
@@ -1530,7 +1530,7 @@ hammer2_sync_pass_p3(hammer2_thread_t *thr, hammer2_dev_t **wg,
 	hammer2_sync_lease_rec(pmp, thr->clindex, &term, &cut, NULL, NULL);
 	thr->p3_cut = cut;
 	thr->p3_missed = 0;
-	thr->p3 = 1;
+	thr->p3 = 2;
 	list->walks = READ_ONCE(hammer2_sync_walks);	/* as a snapshot pass */
 	list->prune_tid = 0;
 	list->narrow = 0;

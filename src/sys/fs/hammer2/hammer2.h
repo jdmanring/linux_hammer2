@@ -1228,7 +1228,7 @@ struct hammer2_thread {
 	 * term and the source's, whose holder left the line at a cut nobody
 	 * here knows, so a leaf below p3_cut is compared by its content too.
 	 */
-	int			p3;
+	int			p3;		/* 2 a rollback, 1 rule 2 */
 	int			p3_missed;
 	hammer2_tid_t		p3_cut;
 #if defined(HAMMER2_LOCKDEBUG)
