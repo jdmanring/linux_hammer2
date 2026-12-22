@@ -2044,7 +2044,12 @@ hammer2_ioctl_growfs(hammer2_inode_t *ip, void *data)
 	 *	 multi-volume filesystem.
 	 */
 	hmp->voldata.volu_size = grow->size;
-	hmp->voldata.total_size += delta;
+	/*
+	 * XXX Linux: DragonFly's 24a9bebad.  A version 1 volume keeps 0 here,
+	 * and hammer2_verify_volumes_1() refuses to mount one that does not.
+	 */
+	if (hmp->voldata.version >= HAMMER2_VOL_VERSION_MULTI_VOLUMES)
+		hmp->voldata.total_size += delta;
 	hmp->voldata.allocator_size += delta;
 	hmp->voldata.allocator_free += delta;
 	hmp->total_size += delta;
