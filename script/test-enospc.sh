@@ -489,12 +489,12 @@ else
 	make KDIR="$KDIR" >/dev/null 2>&1 || {
 		echo "enospc: FAIL: the module does not build against $KDIR"; exit 1; }
 fi
-KO=src/sys/fs/hammer2/hammer2.ko
+KO=${H2_KO:-src/sys/fs/hammer2/hammer2.ko}	# H2_KO: a module built elsewhere, the control
 # What the module was built from, printed with the readings: a sighting
 # on a run that cannot be tied to a source state cannot be dated against
 # a fix, and one was not.
 built=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
-[ -z "$(git status --porcelain -- src 2>/dev/null)" ] || built="$built-dirty"
+[ -z "$(git status --porcelain -- src 2>/dev/null)" ] || built="$built-dirty"; [ -z "${H2_KO:-}" ] || built="given $H2_KO"
 [ -f "$KO" ] || { echo "enospc: FAIL: $KO was not produced"; exit 1; }
 
 rm -f "$IMG"
