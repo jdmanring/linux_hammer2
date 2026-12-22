@@ -476,6 +476,7 @@ check "hammer2_vnops.c: invariants off"     pass src/sys/fs/hammer2/hammer2_vnop
 # The debug build's blocks, which the fleet's build was the only compiler
 # of: every .c carrying HAMMER2_LOCKDEBUG is compiled with it here, and a
 # file that gains a block with no line below fails the population check.
+check "kern_dmsg.c: lockdebug"        pass src/sys/fs/hammer2/kern_dmsg.c -DHAMMER2_LOCKDEBUG -DHAMMER2_INVARIANTS $CARRIED
 check "hammer2_admin.c: lockdebug"    pass src/sys/fs/hammer2/hammer2_admin.c -DHAMMER2_LOCKDEBUG -DHAMMER2_INVARIANTS $CARRIED
 check "hammer2_chain.c: lockdebug"    pass src/sys/fs/hammer2/hammer2_chain.c -DHAMMER2_LOCKDEBUG -DHAMMER2_INVARIANTS $CARRIED
 check "hammer2_flush.c: lockdebug"    pass src/sys/fs/hammer2/hammer2_flush.c -DHAMMER2_LOCKDEBUG -DHAMMER2_INVARIANTS $CARRIED
