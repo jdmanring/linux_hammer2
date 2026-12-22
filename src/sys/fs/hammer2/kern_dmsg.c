@@ -1722,6 +1722,7 @@ kdmsg_state_cleanuptx(kdmsg_msg_t *msg)
 {
 	kdmsg_iocom_t *iocom = msg->state->iocom;
 	kdmsg_state_t *state;
+	uint32_t cmd = msg->any.head.cmd;	/* XXX Linux: outlives msg */
 
 	if ((state = msg->state) == NULL) {
 		kdmsg_msg_free(msg);
@@ -1788,8 +1789,16 @@ kdmsg_state_cleanuptx(kdmsg_msg_t *msg)
 
 	/*
 	 * Deferred abort after transmission.
+	 *
+	 * XXX Linux: after the CREATE only.  An abort is deferred for a state
+	 * still NEW, which its CREATE ends.  At any later message the abort
+	 * is running on another thread, between its two holds of msglk, or
+	 * the recursion that marked the state DYING has yet to reach it, and
+	 * a second one here would run the state's callback on this thread,
+	 * under whatever locks the writer of the message holds.
 	 */
-	if ((state->flags & (KDMSG_STATE_ABORTING | KDMSG_STATE_DYING)) &&
+	if ((cmd & DMSGF_CREATE) &&
+	    (state->flags & (KDMSG_STATE_ABORTING | KDMSG_STATE_DYING)) &&
 	    (state->rxcmd & DMSGF_DELETE) == 0) {
 		kdio_printf(iocom, 5,
 			    "kdmsg_state_cleanuptx: state=%p "

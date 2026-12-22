@@ -1963,8 +1963,13 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 		msg->aux_size = name_len;
 		msg->flags |= KDMSG_FLAG_AUXALLOC;
 	}
-	kdmsg_msg_write(msg);
 	mutex_unlock(&rc->mtx);
+	/*
+	 * Not under the mutex: on a link that is ending, the write of a CREATE
+	 * runs the reply callback on this thread, which takes it.  The state
+	 * keeps the link's writer and its iocom from here to the callback.
+	 */
+	kdmsg_msg_write(msg);
 
 	return (call);
 }
