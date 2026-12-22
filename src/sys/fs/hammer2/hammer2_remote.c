@@ -231,6 +231,21 @@ static void hammer2_lease_hinted(hammer2_pfs_t *, const char *);
 static unsigned long hammer2_lease_wait(unsigned int);
 
 /*
+ * Linux: the lease's clock, in jiffies' unit so the bounds compare as
+ * jiffies do.  The kernel's jiffies stop while the system is suspended and
+ * the other members' do not: a holder that slept past its bound would wake
+ * with the rest of its lease before it and serve beside the holder elected
+ * meanwhile.  The boot clock counts the sleep.  Work is still queued on the
+ * timer wheel and runs late after one, which only an announcement may do.
+ * A virtual machine its host paused has no clock that says so.
+ */
+static unsigned long
+hammer2_lease_now(void)
+{
+	return (nsecs_to_jiffies(ktime_get_coarse_boottime_ns()));
+}
+
+/*
  * Linux: the device's setup is a promise for any term (section 8), made
  * before the device has a link.
  */
@@ -248,7 +263,7 @@ hammer2_lease_setup(hammer2_dev_t *hmp)
 			term = hmp->voldata.copyinfo[i].lease_term;
 	hammer2_voldata_unlock(hmp);
 	spin_lock(&p->lock);
-	p->opened = jiffies | 1;
+	p->opened = hammer2_lease_now() | 1;
 	p->opened_w = hammer2_lease_wait(READ_ONCE(hammer2_remote_timeout_ms));
 	p->opened_term = term;
 	spin_unlock(&p->lock);
@@ -3137,7 +3152,7 @@ hammer2_lease_promise_find(struct hammer2_promises *ps,
 		if (p->kind && !bcmp(&p->clid, clid, sizeof(p->clid)))
 			return (p);
 		if (p->kind == 0 || p->at == 0 ||
-		    time_after_eq(jiffies, p->at + p->w))
+		    time_after_eq(hammer2_lease_now(), p->at + p->w))
 			old = p;
 	}
 	if (!make || old == NULL)
@@ -3198,7 +3213,7 @@ hammer2_lease_promised(hammer2_pfs_t *pmp, uint32_t term, int members,
 	struct hammer2_promises *ps;
 	struct hammer2_promise *p;
 	hammer2_dev_t *hmp;
-	unsigned long now = jiffies, end, left = 0;
+	unsigned long now = hammer2_lease_now(), end, left = 0;
 	int i;
 
 	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
@@ -3246,7 +3261,7 @@ hammer2_lease_promise_granted(hammer2_pfs_t *pmp, const struct uuid *fsid,
 	error = hammer2_lease_promise_locked(&hmp->promise, &pmp->pfs_clid,
 	    fsid, term, HAMMER2_LEASE_PROMISE_GRANT,
 	    hammer2_lease_wait(READ_ONCE(hammer2_remote_timeout_ms)),
-	    jiffies | 1);
+	    hammer2_lease_now() | 1);
 	spin_unlock(&hmp->promise.lock);
 	return (error);
 }
@@ -3550,14 +3565,14 @@ static LIST_HEAD(hammer2_lease_clocks);	/* written under hammer2_mntlk */
  * k = n / 2 + 1 with the holder, so the lease rests on the need = k - 1
  * newest anchors and h_m is the oldest of them; until stays 0 while fewer
  * than need anchors are set.  The work only announces: every test of the
- * lease compares jiffies with until, since a timer fires at or after its
+ * lease compares its clock with until, since a timer fires at or after its
  * expiry, the unsafe side (row 8's entries will test it the same way).  L
  * is under half the jiffies range.
  */
 static void
 hammer2_lease_until_locked(struct hammer2_lease_clock *c)
 {
-	unsigned long a, hm = 0;
+	unsigned long a, hm = 0, now = hammer2_lease_now();
 	int i, j, n;
 
 	for (i = 0; i < c->nmembers; ++i) {
@@ -3573,7 +3588,7 @@ hammer2_lease_until_locked(struct hammer2_lease_clock *c)
 	c->until = hm ? (hm + c->lease) | 1 : 0;
 	if (c->until)
 		mod_delayed_work(system_dfl_wq, &c->lapse,
-		    time_after(c->until, jiffies) ? c->until - jiffies : 0);
+		    time_after(c->until, now) ? c->until - now : 0);
 }
 
 /* Linux: the newest majority anchor's age at the bound, for the line */
@@ -3594,7 +3609,7 @@ hammer2_lease_lapse_work(struct work_struct *work)
 {
 	struct hammer2_lease_clock *c = container_of(to_delayed_work(work),
 	    struct hammer2_lease_clock, lapse);
-	unsigned long now = jiffies;
+	unsigned long now = hammer2_lease_now();
 	unsigned int ms;
 
 	int first;
@@ -3625,7 +3640,7 @@ hammer2_lease_lapse_work(struct work_struct *work)
  * section 14, "local media failure") can persist neither a term nor a
  * commit, so its bound passes now: the next renewal is refused, and the
  * work sets the shutdown state.  Under c->lock; until is never after
- * jiffies here, and never 0.
+ * the clock here, and never 0.
  */
 static int
 hammer2_lease_stop_locked(struct hammer2_lease_clock *c)
@@ -3633,7 +3648,7 @@ hammer2_lease_stop_locked(struct hammer2_lease_clock *c)
 	if (c->lapsed)
 		return (0);
 	c->lapsed = 1;
-	c->until = (jiffies - 1) | 1;
+	c->until = (hammer2_lease_now() - 1) | 1;
 	mod_delayed_work(system_dfl_wq, &c->lapse, 0);
 	return (1);
 }
@@ -3779,7 +3794,7 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int members)
  * 7, and section 9's errnos).  A term whose bound has passed on this
  * member's clock is lost: the frontend's entries refuse EIO, reads among
  * them, and the PFS's error sequence records EIO once, so every descriptor's
- * next fsync reads it and none reads 0.  The bound is compared with jiffies
+ * next fsync reads it and none reads 0.  The bound is compared with the clock
  * here, as every test of the lease reads it, not left to the work's later
  * run, and under c->lock, so a renewal that moved it is never read half
  * done.  Once read the state stays until the unmount clears it: the
@@ -3810,7 +3825,7 @@ hammer2_lease_down(hammer2_pfs_t *pmp)
 	c = READ_ONCE(pmp->lease_clock);
 	if (c && c->term == term) {
 		spin_lock(&c->lock);
-		down = c->until && !time_before(jiffies, c->until);
+		down = c->until && !time_before(hammer2_lease_now(), c->until);
 		spin_unlock(&c->lock);
 	}
 	rcu_read_unlock();
@@ -3839,7 +3854,7 @@ hammer2_lease_renew_serve(hammer2_peer_t *peer, kdmsg_msg_t *msg)
 	hammer2_volconf_t rec;
 	struct uuid clid, fsid;
 	kdmsg_msg_t *rmsg;
-	unsigned long prev = 0, back, now = jiffies | 1;
+	unsigned long prev = 0, back, now = hammer2_lease_now() | 1;
 	uint32_t cmd = DMSG_LNK_PING | DMSGF_REPLY | DMSGF_DELETE, token;
 	int binds, serial, member = -1, found = 0, refused = 0, lapsed = 0;
 	int renewed = 0;
@@ -3855,7 +3870,7 @@ hammer2_lease_renew_serve(hammer2_peer_t *peer, kdmsg_msg_t *msg)
 	    &fsid);
 	serial = hammer2_link_serial(peer);
 	token = hammer2_lease_echo(&rec);
-	/* the token is the low half of a jiffies of this clock's life */
+	/* the token is the low half of a time of this clock's life */
 	back = token ? (uint32_t)((uint32_t)now - token) : ULONG_MAX;
 	bzero(&pong, sizeof(pong));
 	rcu_read_lock();
@@ -3958,7 +3973,7 @@ hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 	struct hammer2_remote *rm = state->any.any;
 	struct hammer2_lease_pong pong;
 	struct uuid clid;
-	unsigned long prev, now = jiffies | 1;
+	unsigned long prev, now = hammer2_lease_now() | 1;
 	int serial, granted, first, error;
 
 	if ((msg->any.head.cmd & DMSGF_REPLY) == 0 || msg->aux_data == NULL ||
@@ -4319,7 +4334,7 @@ static unsigned int
 hammer2_lease_holding(hammer2_pfs_t *pmp, uint32_t term)
 {
 	struct hammer2_lease_clock *c = pmp->lease_clock;
-	unsigned long now = jiffies, left = 0;
+	unsigned long now = hammer2_lease_now(), left = 0;
 
 	if (c == NULL || term <= c->term)
 		return (0);
@@ -5526,7 +5541,7 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 
 ask:
 	/* the request, without the lock; a grant is a renewal from here */
-	asked = jiffies | 1;
+	asked = hammer2_lease_now() | 1;
 	hammer2_lease_round(v, nv, DMSG_HM2_LEASETERM_IDX, clid, want, members,
 	    &mine, lease / max(nrec - 1, 1));
 	votes = 1 + hammer2_lease_count(v, nv, 1, &serror);
@@ -5560,12 +5575,14 @@ ask:
 			error = ENOENT;
 			why = "the PFS has no local device";
 		}
-		if (error == 0 && time_after(jiffies, asked + lease / 2)) {
+		if (error == 0 &&
+		    time_after(hammer2_lease_now(), asked + lease / 2)) {
 			again = 1;
 			hammer2_lease_record(pmp, &mine);
 			hammer2_lk_unlock(&hammer2_mntlk);
 			pr_info("hammer2: lease term %u asked again: its rollback took %u ms\n",
-			    (uint32_t)want, jiffies_to_msecs(jiffies - asked));
+			    (uint32_t)want,
+			    jiffies_to_msecs(hammer2_lease_now() - asked));
 			goto ask;
 		}
 	}
@@ -6315,8 +6332,9 @@ hammer2_remote_lease_cand(struct hammer2_rcand *c)
 		spin_lock(&hmp->promise.lock);
 		p = hammer2_lease_promise_find(&hmp->promise, &pmp->pfs_clid,
 		    0);
-		c->granted = p && p->at && time_before(jiffies, p->at + p->w) &&
-		    p->granted && !bcmp(&p->fsid, &c->pfs_id, sizeof(p->fsid));
+		c->granted = p && p->at &&
+		    time_before(hammer2_lease_now(), p->at + p->w) && p->granted &&
+		    !bcmp(&p->fsid, &c->pfs_id, sizeof(p->fsid));
 		spin_unlock(&hmp->promise.lock);
 		return;
 	}
