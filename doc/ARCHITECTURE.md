@@ -62,7 +62,7 @@ on them. The message core reads and writes its socket through the
 shim's wrappers over `kernel_read()` and `kernel_write()`, not through
 `hammer2_io`.
 
-The lease that lets one of two masters write
+The lease that lets one of a cluster's masters write
 (`doc/LEASE_PROTOCOL_DESIGN.md`) has no file of its own. Its commands,
 its election and its clock are in `hammer2_remote.c`, the replica's
 side of it is the synchronization pass in `hammer2_synchro.c`, and the

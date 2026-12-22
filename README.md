@@ -65,18 +65,19 @@ At a glance, on a kernel of 7.4 or newer:
   five criteria mapped to their runs. No run yet
   of a quorum that cannot be met. A PFS with a master on another host
   mounts read-only unless its masters share P8's lease, built for two
-  masters since 1.0.141 (`doc/LEASE_PROTOCOL_DESIGN.md`). Under it the
-  member mounted read-write asks the other for the term and, elected,
-  writes alone; the member mounted read-only is its replica, whose pass
-  copies the holder's writes and commits them to its own device; the
-  holder's `fsync` returns once the replica holds the write; the
-  replica renews the holder's term, and a holder that goes 10 s without
+  masters since 1.0.141 and for up to eight since 1.0.175
+  (`doc/LEASE_PROTOCOL_DESIGN.md`), two and three being what the runs
+  read. Under it the member mounted read-write asks the others for the
+  term and, elected by a majority, writes alone; a member mounted
+  read-only is its replica, whose pass copies the holder's writes and
+  commits them to its own device; the holder's `fsync` returns once a
+  majority of the masters holds the write; the replicas renew the
+  holder's term, and a holder that goes 10 s without
   a renewal refuses its reads and writes until it is unmounted; and the
   two change roles by remounting, the new holder first undoing a pass
   it had not finished and the old one replacing what it wrote past the
   new holder's start (1.0.165, 1.0.166). `doc/STATUS_SNAPSHOT.md` has each
-  behavior with the version that brought it and the errno it answers.
-  Three masters are not built
+  behavior with the version that brought it and the errno it answers
 + not yet: a package, and any write to media that is not a scratch
   image
 + not built: `O_DIRECT`, which is refused by decision. What a root

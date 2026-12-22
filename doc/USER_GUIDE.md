@@ -106,18 +106,25 @@ is driven today by the test harness (`script/cluster-wire.sh`);
 `doc/STATUS_SNAPSHOT.md` says where it stops. A PFS with a master on
 another host and no lease mounts read-only.
 
-Two masters on two hosts can share one writer under the lease
-(`doc/LEASE_PROTOCOL_DESIGN.md`); three are not built. The mount flag
-picks the role. A member mounted read-write asks the other for the
-term: granted, it is the term's holder and the only writer; refused,
-the mount fails `EROFS`, and unanswered, `ENOTCONN`. A member that
-asks again right after its own last term waits about 10 s in the mount
-first, and fails `EAGAIN` only if the other still refuses then. A
+Masters on different hosts can share one writer under the lease
+(`doc/LEASE_PROTOCOL_DESIGN.md`), up to eight since 1.0.175, with a link
+and a key between every two; two and three are what the runs read. The
+mount flag picks the role. A member mounted read-write asks the others
+for the term: granted by a majority, itself counted, it is the term's
+holder and the only writer; refused, the mount fails `EROFS`, and
+unanswered, `ENOTCONN`. A member that asks again right after its own
+last term waits about 10 s in the mount first, and fails `EAGAIN` only
+if it is still refused then. A
 member mounted read-only is a replica: its pass copies the holder's
 writes to its own device, and its reads are answered by the holder and
-fail `ENOTCONN` when the holder cannot be reached. Neither master takes
-a term without the other's grant, so with one host lost nothing is
-written until it returns.
+fail `ENOTCONN` when the holder cannot be reached. Of two masters
+neither takes a term without the other's grant, so with one host lost
+nothing is written until it returns. Three are the fewest that go on
+writing with one cut off.
+
+The rest of this section says it for two masters. With more, "the other
+master" is as many others as make a majority with the holder: one of two
+others with three masters.
 
 An `fsync` on the holder returns once the other master's pass holds the
 write. It answers `ETIMEDOUT` after `lease_ack_ms` (30 s by default)

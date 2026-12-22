@@ -187,7 +187,13 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   all of it later: an `fsync` waiting then wakes to `EIO`, and the PFS
   reads and writes nothing until it is unmounted. With two masters neither takes
   a term without the other's grant, so a lost host stops writes until
-  it returns. Since 1.0.165 a replica
+  it returns. Since 1.0.175 the lease counts majorities of up to
+  eight masters: with three, one of them cut off or silent stops
+  neither the term's renewal nor an `fsync`, a member that a majority
+  would refuse is refused before any term moves, and a replica copies
+  only from a member that says it holds the term. Two and three masters
+  are what the runs read, and a host powered off among three is not yet
+  among them. Since 1.0.165 a replica
   elected by its remount first rolls its element back to the cut it
   last verified at, undoing what a pass it did not finish copied, and
   the remount fails `EBUSY` when that rollback does not verify inside

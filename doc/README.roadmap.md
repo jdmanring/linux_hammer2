@@ -56,10 +56,11 @@ in step with its master. Across hosts a slave copies a master through a
 remote element over the message core, on a link that runs over kernel
 TLS with a pre-shared key (P7, closed at 1.0.84). A PFS with a remote
 master is read-only unless its masters share P8's lease, which is built
-for two masters: the member mounted read-write holds the term and
-writes alone, the member mounted read-only is its replica and commits
-the holder's writes to its own device, and the holder's `fsync` and
-`syncfs` return once the replica holds the commit. The term is renewed,
+for any number of masters up to eight: the member mounted read-write
+holds the term and writes alone, a member mounted read-only is its
+replica and commits the holder's writes to its own device, and the
+holder's `fsync` and `syncfs` return once a majority of the masters
+holds the commit. The term is renewed,
 bounded and waited out, a holder past its bound refuses its calls, and
 the two change roles by remounting. That is stage 3.2 of the lease note
 through row 9 of its section 16, built from 1.0.130 to 1.0.167; the

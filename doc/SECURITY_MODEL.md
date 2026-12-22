@@ -158,7 +158,7 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   commands, writes only its own member's rows, and is started by a
   read-write mount or remount of a lease member (1.0.141) or a debug
   build's `lease_elect` parameter. A member that answers can refuse that
-  mount, and on two masters one that does not answer delays it by the
+  mount, and one that does not answer delays it by the
   election's two asks, each bounded by `remote_timeout_ms`, before it
   fails; no run has read that wait. A member elected with an unfinished
   pass on its device rolls its element back to its recorded cut before

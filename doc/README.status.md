@@ -44,7 +44,7 @@ by is reached and read by `script/cluster-quorum.sh`, which builds the
 `pfs_nmasters` of 2 that makes the quorum bind; a master on another host
 is read through a remote element over the transport P5 and P6 closed,
 and a slave's pass copies from it with P7's five criteria read on two
-hosts. A PFS with a remote master stays read-only unless its masters share P8's lease, built for two masters between 1.0.141 and 1.0.166: one member writes as the term's holder and the other, mounted read-only, is its replica (`doc/STATUS_SNAPSHOT.md` has what each does and answers, `doc/LEASE_PROTOCOL_DESIGN.md` the design and what is not built). The link runs over kernel TLS since 1.0.78 and the pass over it since
+hosts. A PFS with a remote master stays read-only unless its masters share P8's lease, built for two masters between 1.0.141 and 1.0.166 and for more in 1.0.175: one member writes as the term's holder and each other, mounted read-only, is its replica (`doc/STATUS_SNAPSHOT.md` has what each does and answers, `doc/LEASE_PROTOCOL_DESIGN.md` the design and what is not built). The link runs over kernel TLS since 1.0.78 and the pass over it since
 1.0.80, P7 is closed at 1.0.84 with those readings mapped to their runs,
 and a quorum that cannot be
 met is unrun. P4, local synchronization hardening, is closed on the Linux
