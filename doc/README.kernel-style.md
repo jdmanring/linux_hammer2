@@ -803,6 +803,9 @@ macro's empty form, one assignment in a condition in the function behind
 it, and one continuation line counted twice for its spaces. No category is
 new.
 
+2,016 to 2,017 when the lease came to read the boot clock: the one
+BSD-style return of `hammer2_lease_now()`. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

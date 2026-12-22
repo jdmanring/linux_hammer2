@@ -46,6 +46,10 @@
 #   minority  the holder is cut off from both others, which elect one of
 #             themselves; it is refused alone and after the heal, and rejoins
 #             as a replica.
+#   suspend   the holder's machine is suspended to memory and the other two
+#             elect one of themselves. Woken, it must find its bound passed
+#             before it answers a read; then as minority's heal. The guest
+#             needs <suspend-to-mem enabled='yes'/> in its definition.
 #   quorum    both others lose power under the holder's fsyncs, one after the
 #             other. The first returns on an image taken before the writes and
 #             is refused; the holder is elected with its vote and overwrites
@@ -100,7 +104,7 @@ RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
-case $CELL:$CTL in handover:0|lost:0|minority:0|quorum:[01]|missed:0|vote:0|slave:0|member:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
+case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
 cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 sshof() { case $1 in A) echo "$SA";; B) echo "$SB";; C) echo "$SC";; esac; }
 domof() { case $1 in A) echo "$GA";; B) echo "$GB";; C) echo "$GC";; esac; }
@@ -150,7 +154,9 @@ cat > "$W/three.sh" <<'GUEST'
 # of a term's end; own <tag> <name>: a file awaited 20 s on this member's own
 # media; more <tag> <writer> <n>: n more fsyncs of lease.sh bgacks answered 0,
 # awaited 60 s; frz <tag> and thw <tag>: ROOT synced and frozen, so the host
-# can copy the volume, and thawed; left <tag>: elements gone since their member held no term;
+# can copy the volume, and thawed; zzz <tag> <name>: suspended to memory, and
+# at once on waking that file read and another made; woke <tag>: how each was
+# answered, and the clocks' account of the sleep; left <tag>: elements gone since their member held no term;
 # gone <tag> <n>: a SLAVE's idle sources let go for the same past the nth,
 # awaited 40 s;
 # over <tag> <name>: the one block of a file written and fsynced, tid <tag>
@@ -207,6 +213,26 @@ frz)
 	;;
 thw)
 	fsfreeze -u $R; echo "$2-thw $?"
+	;;
+zzz)
+	grep -q deep /sys/power/mem_sleep || { echo "three: COULD-NOT-RUN: this guest has no suspend to memory"; exit 2; }
+	echo deep > /sys/power/mem_sleep; rm -f /tmp/h2three.woke
+	cat > /tmp/h2three-zzz.sh <<-EOF
+	clocks() { python3 -c 'import time; print(int(time.clock_gettime(time.CLOCK_BOOTTIME) - time.clock_gettime(time.CLOCK_MONOTONIC)))'; }
+	c0=\$(clocks); sleep 1
+	echo mem > /sys/power/state; src=\$?
+	cat $C/lease-$3 > /dev/null 2> /tmp/h2three.rerr; rrc=\$?
+	touch $C/lease-$2 2> /tmp/h2three.werr; wrc=\$?
+	{ echo "$2-slept-rc \$src"; echo "$2-slept \$((\$(clocks) - c0))"
+	  echo "$2-read \$rrc \$(sed 's/.*: //' /tmp/h2three.rerr | head -1)"
+	  echo "$2-make \$wrc \$(sed 's/.*: //' /tmp/h2three.werr | head -1)"; } > /tmp/h2three.tmp
+	mv /tmp/h2three.tmp /tmp/h2three.woke
+	EOF
+	setsid sh /tmp/h2three-zzz.sh > /dev/null 2>&1 < /dev/null &
+	;;
+woke)
+	n=0; until [ -s /tmp/h2three.woke ] || [ $n -ge 120 ]; do sleep 0.5; n=$((n + 1)); done
+	cat /tmp/h2three.woke
 	;;
 dial)
 	/tmp/h2service dial $R --keys /tmp/h2keys --copyid "$(cat /tmp/h2three.id-$3)" $(cat $D/args-$3) > /tmp/h2three.dial 2>&1; echo "$2-$3-rc $?"
@@ -497,6 +523,21 @@ steps_minority() {
 	phase $P lease.sh rw p2; phase $P three.sh has h3 wn; phase $P three.sh left dm
 	phase $N lease.sh write wm; for g in $P $O; do phase $g three.sh has h4 wm; done
 }
+steps_suspend() {
+	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
+	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N"); d=$(domof $P)
+	phase $P three.sh zzz zz w1
+	n=0; until [ "$($VIRSH domstate "$d")" = pmsuspended ]; do sleep 1; n=$((n + 1)); [ $n -le 60 ] || cnr "$d did not suspend in a minute"; done
+	phase $N lease.sh rw nn; phase $N lease.sh write wn; phase $O three.sh has h2 wn
+	$VIRSH dompmwakeup "$d" > /dev/null 2>&1 || cnr "$d did not wake"
+	n=0; until timeout 10 $SSH "$(sshof $P)" true 2>/dev/null; do sleep 1; n=$((n + 1)); [ $n -le 60 ] || cnr "$d did not answer ssh a minute after waking"; done
+	phase $P three.sh woke zz; phase $P lease.sh lapsew lp; phase $P lease.sh cro pc
+	H=$N FT=2
+	link d1 $P $N; link d1 $P $O
+	phase $P lease.sh rw p2; phase $P three.sh has h3 wn; phase $P three.sh left dm
+	phase $N lease.sh write wm; for g in $P $O; do phase $g three.sh has h4 wm; done
+}
 steps_quorum() {
 	phase $P lease.sh rw lm; phase $P lease.sh write w1
 	O=$Q N=$S
@@ -698,6 +739,16 @@ checks_minority() {
 	won $N nn 2 2 2 && is $N wn-rc 0 && got $O h2; check "majority: one of the other two is elected at term 2 by the other's vote, and its fsync is answered" $? "$(el $N nn); $(wrote $N wn); $(gotw $O h2)"
 	lost $P p1 "fewer than a majority's records" 107 1 "term 1 data_term 1 held 1"; check "alone: P is refused a term while the partition lasts" $? "$(el $P p1); term's end $(val $P pc-end)"
 	want=3 what="w1, wn and wm, without wp"
+	lost $P p2 "another member leads" 30 3 "term 2 data_term 1 held 1"; check "heal: P is refused a term once both links are back" $? "$(el $P p2)"
+	got $P h3 && dem $P dm "term 2: data term 1 held 1"; check "heal: P's demotion pass copies the new holder's file" $? "$(gotw $P h3); $(demw $P dm)"
+	is $N wm-rc 0 && got $P h4 && got $O h4; check "heal: both others copy the holder's next file" $? "$(wrote $N wm); $(gotw $P h4); $(gotw $O h4)"
+}
+checks_suspend() {
+	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
+	won $N nn 2 2 2 && is $N wn-rc 0 && got $O h2; check "asleep: with P suspended one of the other two is elected at term 2 by the other's vote, and its fsync is answered" $? "$(el $N nn); $(wrote $N wn); $(gotw $O h2)"
+	is $P zz-slept-rc 0 && ge $P zz-slept 11; check "asleep: P slept past its bound by its boot clock, which its monotonic clock did not count" $? "suspend rc $(val $P zz-slept-rc), $(val $P zz-slept) s"
+	is $P zz-read "1 Input/output error" && is $P zz-make "1 Input/output error" && is $P lp-lapsed 1; check "woken: P's first read and its first create answer EIO, its term's bound passed in its sleep" $? "read $(val $P zz-read), create $(val $P zz-make), lapses $(val $P lp-lapsed)"
+	want=3 what="w1, wn and wm, without P's of its waking"
 	lost $P p2 "another member leads" 30 3 "term 2 data_term 1 held 1"; check "heal: P is refused a term once both links are back" $? "$(el $P p2)"
 	got $P h3 && dem $P dm "term 2: data term 1 held 1"; check "heal: P's demotion pass copies the new holder's file" $? "$(gotw $P h3); $(demw $P dm)"
 	is $N wm-rc 0 && got $P h4 && got $O h4; check "heal: both others copy the holder's next file" $? "$(wrote $N wm); $(gotw $P h4); $(gotw $O h4)"

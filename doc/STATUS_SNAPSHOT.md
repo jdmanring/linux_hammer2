@@ -224,3 +224,8 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   been run on either side.
 - **Media**: every write so far has been to a scratch image on a guest;
   nothing is packaged.
+- **Who has run it, and on what**: every reading is this project's own, on
+  virtual machines of one host. A power cut there is a virtual machine
+  killed or a device-mapper target dropping writes. No run has cut power
+  to a physical disk or controller, and nobody outside the project has
+  repeated a reading; `doc/REPRODUCIBILITY.md` says how to.

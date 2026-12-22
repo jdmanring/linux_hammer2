@@ -1798,7 +1798,7 @@ shutdown, with the cost stated: descriptors held by processes on H are
 dead until they reopen.
 
 As built by row 8's first increment (1.0.164), for the bound alone:
-`hammer2_lease_down()` compares `jiffies` with the term's bound under
+`hammer2_lease_down()` compares its clock with the term's bound under
 the clock's lock and latches `pmp->lease_down` once, recording `EIO`
 in the PFS's `fsync_err` and printing one line; the unmount clears
 it. Nothing sooner sets it, among any number of members: a later term
@@ -2020,7 +2020,7 @@ renewal at or past it is answered refusing, anchors nothing, and every
 renewal after it in the term is refused the same way; the replica logs
 the refusal and anchors nothing. A delayed work item prints the lapse
 once. At a 10 s delay the timer wheel can run it up to 512 jiffies late,
-so the line is an announcement, and the serve compares `jiffies` with
+so the line is an announcement, and the serve compares its clock with
 the bound itself. The shutdown state at the bound came with row 8
 (1.0.164, section 7), and the refusal at once of a holder whose device
 is in error with 1.0.171 (section 14); `W` is part c's. The
@@ -2074,19 +2074,31 @@ members, as built").
 
 ### Which clock
 
-`jiffies` in the guest, as the keepalive uses. Two things can break the
-rate bound, and the note says what each does:
+The boot clock, `ktime_get_coarse_boottime_ns()` in `jiffies`' unit
+(`hammer2_lease_now()`). The keepalive and every wait on a peer stay on
+`jiffies`. Three things can break the rate bound, and the note says what
+each does:
 
-- **A clock step.** `jiffies` and `CLOCK_MONOTONIC` are not stepped by
-  `settimeofday`; NTP slews `CLOCK_MONOTONIC` within 500 ppm, which is
-  inside any ρ worth choosing. `CLOCK_REALTIME` is never used.
-- **A paused holder.** A holder whose process (or whole guest) stops
-  between its lease test and its read serves one stale read after it
-  resumes; a test before each entry narrows the window to that one
-  operation and cannot close it. This is the known limit of a lease
-  without a fencing token on the reader's side, and for writes the term
-  is that token. The note states it rather than claim a bound it does
-  not have.
+- **A clock step.** `CLOCK_BOOTTIME` is not stepped by `settimeofday`,
+  and NTP slews it within 500 ppm, which is inside any ρ worth choosing.
+  `CLOCK_REALTIME` is never used.
+- **A suspend.** `jiffies` and `CLOCK_MONOTONIC` stop while the system is
+  suspended to memory or disk, and the other members' clocks do not. The
+  lease ran on `jiffies` before this version, so a holder of three that
+  slept past `W` woke with the rest of its lease before it and answered
+  reads for up to `L` beside the holder the other two had elected. No
+  `fsync` it answered 0 could be lost by that, since the acknowledgment
+  still took a majority. `CLOCK_BOOTTIME` counts the sleep, so the first
+  entry after it reads the bound passed. The cell is `cluster-three.sh
+  H2_THREE=suspend`.
+- **A paused holder.** A holder's process that stops between its lease
+  test and its read serves one stale read after it resumes; a test before
+  each entry narrows the window to that one operation and cannot close
+  it. A virtual machine its host pauses, or restores from a saved state,
+  has no clock that counts the pause, so it can answer reads for the rest
+  of its lease. This is the known limit of a lease without a fencing
+  token on the reader's side, and for writes the term is that token. The
+  note states it rather than claim a bound it does not have.
 
 ρ is a constant with a reading: the drift between the two guests'
 `jiffies` over an hour of the fleet's own load, read before a value is

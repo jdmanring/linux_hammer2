@@ -530,6 +530,8 @@
 # prototype arguments and one positive ENOTCONN. See README.kernel-style.md.
 # 1,956 to 1,957: the idle compare read again after each credit, one
 # return (x); in hammer2_lease_acked_root(). See README.kernel-style.md.
+# 2,016 to 2,017: the lease's clock, one return (x); in
+# hammer2_lease_now(). See README.kernel-style.md.
 30 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 2 Avoid unnecessary line continuations
@@ -560,7 +562,7 @@
 4 please, no space before tabs
 328 please, no spaces at the start of a line
 94 quoted string split across lines
-491 return is not a function, parentheses are not required
+492 return is not a function, parentheses are not required
 7 return of an errno should typically be negative (ie: return -EAGAIN)
 2 return of an errno should typically be negative (ie: return -EALREADY)
 7 return of an errno should typically be negative (ie: return -EBUSY)

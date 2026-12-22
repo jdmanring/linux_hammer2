@@ -150,6 +150,14 @@ answering. A write the holder's own device fails ends the term the same
 way and at once (1.0.171); the other master keeps the last state the
 holder committed, and takes no term until the holder is mounted again.
 
+A holder that is suspended loses its term the same way: the lease counts
+the time asleep, so it wakes to `EIO` if it slept past the bound. A
+virtual machine paused or restored by its host cannot tell. Among three
+or more masters such a holder can answer reads with old data for up to
+the rest of its ten seconds after it resumes, beside a holder elected
+meanwhile. Its `fsync` still waits for a majority. Unmount before pausing
+a machine that holds a lease.
+
 To move the writer to the other master, with both mounted:
 
 ```sh
