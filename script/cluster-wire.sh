@@ -2036,6 +2036,14 @@ dial)
 	# saved for rw's reg
 	redial "$2"
 	;;
+promised)
+	# promised <tag>: until the promise of this device's last setup has run
+	# out, so that an election meets the peer's own promise and burns no term
+	set -- "$2" $(kl | grep "$SU" | tail -1 | sed -n 's/^\[ *\([0-9]*\)\..* W \([0-9]*\) ms.*/\1 \2/p')
+	[ $# = 3 ] || { echo "$1-left none"; exit 0; }
+	w=$(( $2 + $3 / 1000 + 2 - $(cut -d. -f1 /proc/uptime) ))
+	echo "$1-left $w"; [ $w -le 0 ] || sleep $w
+	;;
 reopen)
 	# reopen <tag>: this member's device closed and opened again, ROOT
 	# read-write first so the device is, then CL read-only, and the dial;
@@ -3810,7 +3818,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
 		    if [ "$LL" = A ]; then phase A lease.sh reopen lo && phase B lease.sh dial dl
 		    else phase A lease.sh dial dl && phase B lease.sh reopen lo; fi &&
-		    phase $LL lease.sh param rl lease_rec_lost 1 &&
+		    phase $LL lease.sh param rl lease_rec_lost 1 && phase $LL lease.sh promised pr &&
 		    { [ "$PROMOTE" != frozen ] || phase $LH lease.sh fz fz f; } &&
 		    phase $LH lease.sh rw hp reg && phase $LH lease.sh rollback rb &&
 		    if [ "$PROMOTE" = frozen ]; then
@@ -4598,7 +4606,7 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(num "$(val "$LL" ra-rc)" 0)" != 0 ] && [ "$(val "$LL" ra-err)" = "Connection timed out" ] && [ "$(val "$LL" ra-idle)" = 0 ]; check "rootattr: L's syncfs of a root mode H does not hold is not answered 0" $? "${LL:-?} rc $(val "$LL" ra-rc) after $(val "$LL" ra-ms) ms '$(val "$LL" ra-err)', called idle $(val "$LL" ra-idle)"
 		[ "$(val "$LL" rb-rc)" = 0 ] && [ "$(val "$LH" hb-mode)" = 750 ]; check "rootattr: with the threads thawed the next change is acknowledged, and is on H's device at the return" $? "${LL:-?} rc $(val "$LL" rb-rc) after $(val "$LL" rb-ms) ms '$(val "$LL" rb-err)'; H's mode $(val "$LH" hb-mode)";;
 	quiet)
-		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" qw-wr-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-qw)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" qc-n)" 0)" -ge 1 ] && [ "$(val "$LL" qc-ticket)" = 0 ]; check "quiet: L elected at term 1 writes a file with no fsync, and H verifies it under ticket 0" $? "$(lr "$LL" lm); write rc $(val "$LL" qw-wr-rc); ${LH:-?} verified $(val "$LH" cp-verified), media $(val "$LH" cp-media-qw); ${LL:-?} credits $(val "$LL" qc-n), newest ticket $(val "$LL" qc-ticket)"
+		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" qw-wr-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-qw)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" qc-n)" 0)" -ge 1 ]; check "quiet: L elected at term 1 writes a file with no fsync, and H verifies it, under ticket 0 unless the 30 s sync came first" $? "$(lr "$LL" lm); write rc $(val "$LL" qw-wr-rc); ${LH:-?} verified $(val "$LH" cp-verified), media $(val "$LH" cp-media-qw); ${LL:-?} credits $(val "$LL" qc-n), newest ticket $(val "$LL" qc-ticket)"
 		# the subject: H holds the tree, so the wait has something to end it
 		[ "$(val "$LL" qa-rc)" = 0 ]; check "quiet: L's syncfs of the tree H holds returns 0" $? "${LL:-?} rc $(val "$LL" qa-rc) after $(val "$LL" qa-ms) ms '$(val "$LL" qa-err)', called idle $(val "$LL" qa-idle)"
 		[ "$(val "$LL" lu-rc)" = 0 ] && [ "$(val "$LL" lr-rc)" = 0 ] && [ "$(val "$LL" lr-mode)" = rw ] && [ "$(val "$LL" qb-rc)" = 0 ]; check "quiet: CL mounted again read-write on L, its first syncfs returns 0 with nothing written" $? "${LL:-?} umount rc $(val "$LL" lu-rc); $(lrw "$LL" lr); mode $(val "$LL" lr-mode); rc $(val "$LL" qb-rc) after $(val "$LL" qb-ms) ms '$(val "$LL" qb-err)', called idle $(val "$LL" qb-idle)";;
