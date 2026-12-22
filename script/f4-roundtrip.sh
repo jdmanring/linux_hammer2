@@ -9,6 +9,14 @@
 # both sides comes from the writer, so neither reader is compared against
 # itself.
 #
+# H2_F4_TERM=1 puts a cluster row carrying a lease term on the volume first:
+# Linux adds a row naming the PFS's own cluster and commits term 3 to it
+# (the debug build's lease_grant, so the module is built with
+# HAMMER2_LOCKDEBUG=1), and the host reads that row from the image after
+# each of the three turns. DragonFly knows no such record; it must mount,
+# check, write and fsck the volume as it does any other and leave the
+# record as it found it. The fresh image is read first and must hold no row.
+#
 # It boots each guest in turn, one at a time, and shuts each down.
 # EXIT 2 IS COULD-NOT-RUN AND IS NEVER A PASS, as in test-fixtures.sh.
 set -u
@@ -16,7 +24,8 @@ cd "$(dirname "$0")/.." || exit 2
 
 FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
 IMG=${H2_F4_IMAGE:-$FIXDIR/f4-roundtrip.img}
-LABEL=${H2_F4_LABEL:-LINUX}
+TERM3=${H2_F4_TERM:-0}
+LABEL=${H2_F4_LABEL:-LINUX}; [ "$TERM3" = 1 ] && LABEL=ROOT	# the row's writer names ROOT
 GUEST=${H2_GUEST:-artix-s6-kde}
 GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 DFLY=${H2_DFLY_GUEST:-dragonflybsd642}
@@ -67,19 +76,33 @@ command -v virsh >/dev/null 2>&1 || { echo "f4: COULD-NOT-RUN: no virsh" >&2; ex
 for g in "$GUEST" "$DFLY"; do
 	$VIRSH domstate "$g" >/dev/null 2>&1 || { echo "f4: COULD-NOT-RUN: no guest $g" >&2; exit 2; }
 done
-[ -z "$($VIRSH list --name | tr -d ' \n')" ] || {
-	echo "f4: COULD-NOT-RUN: a guest is running: $($VIRSH list --name | tr '\n' ' ')" >&2; exit 2; }
+for g in "$GUEST" "$DFLY"; do
+	[ "$($VIRSH domstate "$g")" = "shut off" ] || { echo "f4: COULD-NOT-RUN: $g is running" >&2; exit 2; }
+done
 
 make -s clean >/dev/null 2>&1
-make -s KDIR="$KDIR" >/dev/null 2>&1 || {
+ld=; [ "$TERM3" = 1 ] && ld=HAMMER2_LOCKDEBUG=1
+make -s KDIR="$KDIR" $ld >/dev/null 2>&1 || {
 	echo "f4: COULD-NOT-RUN: module did not build against $KDIR" >&2; exit 2; }
 KO=src/sys/fs/hammer2/hammer2.ko
+: > "$W/h2remote"
+[ "$TERM3" != 1 ] || cc -static -O2 -Isrc/sys/fs/hammer2 -o "$W/h2remote" test/h2ioctl-remote.c >/dev/null 2>&1 || {
+	echo "f4: COULD-NOT-RUN: the row's writer did not build" >&2; exit 2; }
 
 rm -f "$IMG"
 truncate -s 2G "$IMG" && "$NEWFS" -L "$LABEL" "$IMG" >/dev/null 2>&1 || {
 	echo "f4: COULD-NOT-RUN: newfs_hammer2 failed on $IMG" >&2; exit 2; }
 
 fail=0; ringcnr=
+term_is() {	# term_is <when> <term, or empty for no row>
+	[ "$TERM3" = 1 ] || return 0
+	o=$(python3 -I script/h2-voldata.py "$IMG" 2>&1) || {
+		echo "  FAIL  $1: the header did not read: $(printf '%s\n' "$o" | tail -1)"; fail=$((fail + 1)); return 0; }
+	v=$(printf '%s\n' "$o" | sed -n 's/^row .* term \([0-9]*\) data_term .* path lease$/\1/p')
+	[ "$v" = "$2" ] && echo "  ok    $1: the row's term is '${2:-no row}'" || {
+		echo "  FAIL  $1: the row's term is '${v:-no row}' where '${2:-no row}'"; fail=$((fail + 1)); }
+}
+term_is "as formatted" ""
 boot() {	# boot <guest> <ssh>; the image is attached first
 	$VIRSH attach-disk "$1" "$IMG" vdb --targetbus virtio --config >/dev/null 2>&1
 	$VIRSH start "$1" >/dev/null 2>&1 || { echo "  COULD-NOT-RUN  $1 did not start"; return 1; }
@@ -110,7 +133,12 @@ printf 'x%.0s' \$(seq 1 3000) > tree/sub/compressible; ln -s ../hello tree/sub/l
 i=0; while [ \$i -lt 300 ]; do echo \$i > tree/sub/f\$i; i=\$((i+1)); done
 find tree -type f | sort | xargs md5sum > /tmp/linux.md5; cp /tmp/linux.md5 tree/linux.md5
 echo "written \$(find tree -type f | wc -l) files"
-cd /; sync; umount /mnt/f4 || exit 1
+cd /; sync
+if [ $TERM3 = 1 ]; then
+	chmod 755 /tmp/h2remote; /tmp/h2remote leaseadd /mnt/f4 || { echo "no row"; exit 1; }
+	sync -f /mnt/f4; echo "$LABEL 3" > /sys/module/hammer2/parameters/lease_grant; echo "grant \$?"
+fi
+umount /mnt/f4 || exit 1
 mount -t hammer2 -o ro \$dev@$LABEL /mnt/f4 || exit 1
 cd /mnt/f4 && md5sum -c --quiet tree/linux.md5 && echo "linux re-read: all match"; cd /; umount /mnt/f4
 rmmod hammer2
@@ -118,7 +146,7 @@ test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-s
 echo "debug_locks \$(awk '/debug_locks:/{print \$2}' /proc/lockdep_stats)"; echo "kmsg lines \$(dmesg | wc -l)"; dmesg | grep -c -i 'WARNING\|BUG\|UBSAN\|Oops\|hung task' | sed 's/^/reports /'
 GUEST
 boot "$GUEST" "$GUEST_SSH" || { down "$GUEST" "$GUEST_SSH"; exit 2; }
-scp -q -o ConnectTimeout=5 "$KO" "$W/linux-write.sh" "$GUEST_SSH:/tmp/" || { echo "f4: COULD-NOT-RUN: scp failed" >&2; down "$GUEST" "$GUEST_SSH"; exit 2; }
+scp -q -o ConnectTimeout=5 "$KO" "$W/linux-write.sh" "$W/h2remote" "$GUEST_SSH:/tmp/" || { echo "f4: COULD-NOT-RUN: scp failed" >&2; down "$GUEST" "$GUEST_SSH"; exit 2; }
 out=$($RUN "$GUEST_SSH" 'sh /tmp/linux-write.sh' 2>&1)
 [ $? = 124 ] && { echo "  FAIL  the guest hung: the run exceeded ${H2_RUN_TIMEOUT:-$RUNSECS}s"; fail=$((fail + 1)); }
 printf '%s\n' "$out" | sed 's/^/  linux   /'
@@ -130,6 +158,7 @@ printf '%s\n' "$out" | grep -q 'ring whole' && ! printf '%s\n' "$out" | grep -q 
 down "$GUEST" "$GUEST_SSH"
 "$FSCK" "$IMG" >/dev/null 2>&1 && echo "  ok    host fsck_hammer2 after linux" || { echo "  FAIL  host fsck_hammer2 after linux"; fail=$((fail + 1)); }
 fsck_control "$IMG" || fail=$((fail + 1))
+term_is "after linux" 3
 
 # 2. DragonFly checks and writes. Its manifest is written off the volume
 # and copied in, as Linux's is: the shell creates a redirect's file while
@@ -158,6 +187,7 @@ printf '%s\n' "$out" | grep -q "checked [1-9][0-9]* files, 0 mismatches" || fail
 printf '%s\n' "$out" | grep -q "symlink followed" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q "dragonfly fsck clean" || fail=$((fail + 1))
 down "$DFLY" "$DFLY_SSH"
+term_is "after dragonfly" 3
 
 # 3. Linux reads DragonFly's.
 cat > "$W/linux-read.sh" <<GUEST
@@ -185,6 +215,7 @@ printf '%s\n' "$out" | grep -q "^kmsg lines [1-9]" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q "^reports 0$" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q 'ring whole' && ! printf '%s\n' "$out" | grep -q 'ring COULD-NOT-READ' || ringcnr="$ringcnr linux-read"
 down "$GUEST" "$GUEST_SSH"
+term_is "after the last read" 3
 
 make -s clean >/dev/null 2>&1
 echo "f4: both directions on $IMG, $fail failure(s)"

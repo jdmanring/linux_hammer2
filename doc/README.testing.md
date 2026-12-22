@@ -953,6 +953,7 @@ when unset, and `$FIXDIR` stands for `H2_FIXTURE_DIR`.
 | `dfly-enospc.sh`, `test-enospc.sh` | `H2_ENOSPC_SIZE` | `2G` | the filled volume's size; in `test-enospc.sh` the three volumes of the shared reserve's arm stay at 2 GiB, since its margins are computed for that |
 | `f4-roundtrip.sh` | `H2_F4_IMAGE` | `$FIXDIR/f4-roundtrip.img` | the volume's image |
 | `f4-roundtrip.sh` | `H2_F4_LABEL` | `LINUX` | the label it is formatted with |
+| `f4-roundtrip.sh` | `H2_F4_TERM` | `0` | 1 puts a cluster row carrying lease term 3 on the volume and reads it from the image after each turn; builds the module with `HAMMER2_LOCKDEBUG=1` |
 | `fuzz-mount.sh` | `H2_FUZZ_SEED` | `$FIXDIR/fz-seed.img` | the image each mutation starts from; the script exits 2 without it |
 | `fuzz-mount.sh` | `H2_FUZZ_LABEL` | `FUZZ` | the label the seed is mounted by |
 | `fuzz-mount.sh` | `H2_FUZZ_WORK` | `/var/tmp/hammer2-fuzz` | the host directory holding the image being mutated and the guest's script |
@@ -1798,9 +1799,12 @@ module, boots the Linux guest to write a tree and its manifest, boots
 the DragonFly guest to check that manifest and write a tree of its own,
 and boots the Linux guest again to check DragonFly's manifest and what
 is left of its own. Every checksum is the writer's, so neither reader
-is compared against itself. It refuses to run beside a running guest,
-exits 2 without both guests, the tools or a kernel tree, and shuts each
-guest down when its turn is over. `KDIR` names the kernel tree, and
+is compared against itself. It exits 2 when either guest is running or
+missing, or without the tools or a kernel tree, and shuts each
+guest down when its turn is over. `H2_F4_TERM=1` puts a cluster row
+carrying lease term 3 on the volume in the first turn, on PFS `ROOT`, and
+reads that row from the image after each turn: DragonFly has to use the
+volume as any other and leave the record as it found it. `KDIR` names the kernel tree, and
 `H2_NEWFS` and `H2_FSCK` name the tools when they are not on `PATH`.
 
 `script/cut-flush.sh SECONDS` is the interrupted-flush fixture: DragonFly
