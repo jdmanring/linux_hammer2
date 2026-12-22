@@ -1117,7 +1117,7 @@ alone.
 Departure: freshness is the link and not the renewal. A figure holds
 while its term is held and the lease slot's link can carry a request,
 read by the call's own test (`hammer2_rconn_dead()`), and the ping of
-row 8c, not built, becomes a refresh of the figure and not what keeps it.
+row 8c renews the term and carries no figure.
 The test is that and not the remote state alone: a holder whose relay
 hung up kept the state open until a reconnect, while the call's test
 refused its hint `ENOTCONN` at once: `hammer2_lease_hint()` sends only
@@ -2022,9 +2022,8 @@ the refusal and anchors nothing. A delayed work item prints the lapse
 once. At a 10 s delay the timer wheel can run it up to 512 jiffies late,
 so the line is an announcement, and the serve compares `jiffies` with
 the bound itself. The shutdown state at the bound came with row 8
-(1.0.164, section 7); not built is the refusal at once of a holder
-whose device is in error (section 14, marked `DEFER(section 14's local
-media failure cell)` at the serve); `W` is part c's. The
+(1.0.164, section 7), and the refusal at once of a holder whose device
+is in error with 1.0.171 (section 14); `W` is part c's. The
 cell is `cluster-wire.sh H2_LEASE=lapse`: the replica's next renewal
 held 13 s on a live link, or with `H2_LEASE_LAPSE=grant` held 30 s
 from before the remount that elects the holder, so the grant's anchor
@@ -2491,7 +2490,8 @@ already running on that slot ends at its next round. Verified, the
 election deletes the target under the lock, writes held, commits, and
 raises the id past the larger of the recorded cut and the root (rule 1)
 before it clears the mount's read-only state; a rollback timed out,
-refused or unverified answers `EBUSY` and the remount fails. A credited
+refused or unverified answers `EBUSY` (`EIO` where the device failed)
+and the remount fails. A credited
 verdict deletes the target before it records its level (M1', `(m1')` of
 the design reading), and a refused delete withholds the credit, so no
 header carries a cut beside a target taken below it. An election that
@@ -3604,8 +3604,8 @@ term asked, the members, records and votes, the peer and the record
 after. A grant refused by the member that answered is `EROFS`, one no
 member answered `ENOTCONN` (section 9). The triggers are a read-write
 mount (below) and the debug build's `lease_elect` parameter, the PFS's
-label. `held` is cleared only by a demotion pass in a later term, which
-is not built, so a holder stays held across its own later elections.
+label. `held` is cleared only by a verified pass in a later term
+(section 7), so a holder stays held across its own later elections.
 
 The read-write mount (1.0.141, row 5's first increment; the replica's
 mount with R1 and the local join are its second and third). A PFS is a
