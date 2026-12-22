@@ -214,6 +214,7 @@ static int hammer2_remote_span_master(hammer2_peer_t *, const struct uuid *,
     char *, size_t, struct uuid *);
 static void hammer2_remote_detach(hammer2_pfs_t *, int, const char *);
 static void hammer2_remote_conn_end(struct hammer2_remote *);
+static void hammer2_remote_snaps_drop(struct hammer2_remote *);
 static int hammer2_remote_admitted(hammer2_dev_t *, const struct uuid *, int);
 static const char *hammer2_remote_lease(struct hammer2_remote_req *,
     hammer2_pfs_t *);
@@ -755,7 +756,10 @@ hammer2_remote_reserved_name(const char *name)
  * Linux: a crash leaves a snapshot under the number its connection had, and
  * the peer's next link may be another, whose own stale delete does not name
  * it.  Any number of this label but idx that no link records is deleted.
- * Under hammer2_mntlk, by which every link's record is written.
+ * A link that has ended still records what it took until its connection is
+ * used again, which a peer that moved to another never does, so such a
+ * link's record is dropped here once none of its requests is left to read a
+ * snapshot.  Under hammer2_mntlk, by which every link's record is written.
  */
 static void
 hammer2_remote_snaps_stale(hammer2_dev_t *hmp, const char *label, int idx)
@@ -763,12 +767,18 @@ hammer2_remote_snaps_stale(hammer2_dev_t *hmp, const char *label, int idx)
 	struct hammer2_remote_snap *snap;
 	struct hammer2_remote *rm;
 	char name[HAMMER2_INODE_MAXNAME];
-	int i, held, error;
+	int i, held, ended, error;
 
 	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
 		rm = hmp->peers[i].remote;
 		if (i == idx || rm == NULL)
 			continue;
+		spin_lock(&rm->lock);
+		ended = (READ_ONCE(hmp->peers[i].iocom.flags) &
+		    KDMSG_IOCOMF_EXITNOACC) && list_empty(&rm->reqq);
+		spin_unlock(&rm->lock);
+		if (ended)
+			hammer2_remote_snaps_drop(rm);
 		hammer2_remote_peer_name(name, sizeof(name), label, i);
 		held = 0;
 		spin_lock(&rm->lock);
