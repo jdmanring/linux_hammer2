@@ -78,7 +78,7 @@ the line its work moves.
 | 2 | the lease note audited, its choices ruled | in part: `LEASE_PROTOCOL_DESIGN.md` is written and every choice ruled on 2026-12-07, the alternative kept beside each; its three audit rounds each ended with findings, so no round signed it off | the note as built read to sign-off in the closing audit |
 | 3 | the failure matrix under the lease, two masters and three, debug and KASAN | open: the lease note's section 13 states each cell; two power cuts with two masters are read, the election's (`fail_lease_at`, 1.0.167) and the holder's right after an acknowledged `fsync` (1.0.170); the holder's media failure (1.0.171), the client cut before its `fsync` returns and the link lost inside a replica's pass (1.0.172) and the healthy cell's planned handover (1.0.173) are read | the rest of section 16 row 10, the two-master cells with the lease-expiry cell; stage 4, three masters, with the SLAVE arm of section 14 |
 | 4 | every security-table row answered in code or deferred with a trigger | in part: the table in `CLUSTER_PROTOCOL_DESIGN.md` ("The security model") has an answer for every row, and replay protection is deferred with its trigger in the lease note's section 12 | each answer mapped to the code and the run that shows it |
-| 5 | the seven cluster ioctls validated | field ranges and the reserved copyids (1.0.133), a device in error refused (1.0.134), a row's lease bytes kept by `REMOTE_ADD` (1.0.136), requests racing a remount, an unmount and a sibling PFS, and the 32-bit caller refused by statement (1.0.175) | stage 6b below |
+| 5 | the seven cluster ioctls validated | field ranges and the reserved copyids (1.0.133), a device in error refused (1.0.134), a row's lease bytes kept by `REMOTE_ADD` (1.0.136), requests racing a remount, an unmount and a sibling PFS, the 32-bit caller refused by statement, and stage 6b below (1.0.175) | each item mapped to its run |
 | 6 | an on-disk change named as an extension, DragonFly reading it, `fsck_hammer2` clean | in part: the term lives in the cluster's `copyinfo` rows, named with its compatibility plan in the lease note's section 2 before its code, and DragonFly 6.4 checks and mounts a volume carrying a granted term (1.0.136) | `script/f4-roundtrip.sh` on such a volume, the instrument the criterion names |
 | 7 | record, gates, the 1.1.0 row, the closing audit | open | the last step below |
 
@@ -97,20 +97,21 @@ the line its work moves.
    its `fsync` returns and the link lost inside a pass read as section
    13 has them (1.0.172). The planned handover
    by two remounts is the healthy cell (1.0.173).
-3. In that row's fleet waits: stage 6a's races (`REMOTE_ADD` and
-   `REMOTE_DEL` looped against unmount and remount), and the
-   synchronization pass's error paths not yet driven by a fault knob.
+3. Stage 6a's races, done at 1.0.175: `ioctl-race.sh` loops the row
+   commands against an unmount and a remount. The demotion's pass is cut
+   by a power loss and starved of room in the same increment
+   (`H2_LEASE_DEMOTE`).
 4. Section 16 row 11: the record, the rows, the matrix rows.
 5. Stage 4, three masters. A device holds one connection per other
    member, with no forwarder between them (the lease note, section 17,
    "The ruling, taken again"). Three increments: the connections, read
    between two hosts with the lease unchanged; the lease over N members;
    the three-member failure matrix.
-6. Stage 6b, the ioctls against the lease: a `REMOTE_DEL` while
-   connected read as the membership change decision B defines, on both
-   hosts; the daemon dialing from a row; an unmount with a remote
-   element live and with its peer silent, returning within the
-   keepalive's bound with no thread left.
+6. Stage 6b, the ioctls against the lease, done at 1.0.175: the `member`
+   cell of `cluster-three.sh` deletes a row while its link is up, unmounts
+   a member with both peers silent and reads the time that takes, and is
+   refused the delete of a cluster's last row. Every harness dials from a
+   row through `test/h2service.c`.
 7. The close: every criterion above mapped to its runs, the documents
    swept by last-edit date, the 1.1.0 row, the `v1.1.0` tag, and a
    hostile audit of the closure claim.
