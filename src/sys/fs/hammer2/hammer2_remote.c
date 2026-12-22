@@ -3251,7 +3251,10 @@ hammer2_lease_promise_granted(hammer2_pfs_t *pmp, const struct uuid *fsid,
  * rollback, is granted again, since no other member can hold a grant of the
  * term from here.  The rows must still name that term: a later one this
  * member took itself leaves no promise, and the entry of the one before
- * it would grant a term this member has gone past.  Under hammer2_mntlk.
+ * it would grant a term this member has gone past.  And the promise must be
+ * a grant's: a candidate's clock answers renewals before it has won, and a
+ * term this member raised itself to and only renewed is on no media, so a
+ * crash would let it vote in that term twice.  Under hammer2_mntlk.
  */
 static int
 hammer2_lease_regrant(hammer2_pfs_t *pmp, const struct uuid *fsid,
@@ -3273,6 +3276,7 @@ hammer2_lease_regrant(hammer2_pfs_t *pmp, const struct uuid *fsid,
 	spin_lock(&hmp->promise.lock);
 	p = hammer2_lease_promise_find(&hmp->promise, &pmp->pfs_clid, 0);
 	same = p && p->at && p->term == term &&
+	    p->kind == HAMMER2_LEASE_PROMISE_GRANT &&
 	    !bcmp(&p->fsid, fsid, sizeof(p->fsid));
 	spin_unlock(&hmp->promise.lock);
 	return (same);
@@ -4541,6 +4545,9 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		 * Linux: among three or more members this one's source holds
 		 * the term no longer, its promise having run out or been
 		 * released; the asker is the next, once it says it holds.
+		 * The old source may be a candidate for this very term:
+		 * renewed from here it would take over the promise just
+		 * made, and be granted the term beside the asker.
 		 */
 		if (READ_ONCE(pmp->lease_replica) && members > 2) {
 			hammer2_remote_detach_why(pmp, "a later term granted");

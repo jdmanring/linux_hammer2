@@ -1002,6 +1002,31 @@ hammer2_pfs_raise_tid_cut(hammer2_pfs_t *pmp, int idx, hammer2_tid_t cut,
 	return (old);
 }
 
+#if defined(HAMMER2_LOCKDEBUG)
+/*
+ * Linux: the next file block written goes out at this transaction id, and
+ * the PFS's own goes past it: two holders that each wrote one block at one
+ * tid, which their counters reach by chance (section 7, rule 2).  Cleared
+ * when it fires.  Debug build only.
+ */
+static unsigned long hammer2_write_tid_next;
+module_param_named(write_tid_next, hammer2_write_tid_next, ulong, 0644);
+
+void
+hammer2_debug_write_tid(hammer2_pfs_t *pmp, hammer2_tid_t *tidp)
+{
+	unsigned long tid;
+
+	if (READ_ONCE(hammer2_write_tid_next) == 0 ||
+	    (tid = xchg(&hammer2_write_tid_next, 0)) == 0)
+		return;
+	pr_info("hammer2: a block's transaction id %016llx set to %016lx by write_tid_next\n",
+	    (unsigned long long)*tidp, tid);
+	*tidp = tid;
+	hammer2_pfs_raise_tid(pmp, tid);
+}
+#endif
+
 hammer2_pfs_t *
 hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
     hammer2_dev_t *force_local)

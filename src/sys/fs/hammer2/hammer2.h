@@ -1562,6 +1562,8 @@ void hammer2_debug_slot_hold(const struct hammer2_dev *, int);	/* Linux */
 #define HAMMER2_DEBUG_SLOT_HOLD(hmp, i)	hammer2_debug_slot_hold((hmp), (i))
 int hammer2_debug_cache_flush(int);	/* Linux */
 #define HAMMER2_DEBUG_CACHE_FLUSH(site)	hammer2_debug_cache_flush(site)
+void hammer2_debug_write_tid(struct hammer2_pfs *, hammer2_tid_t *);	/* Linux */
+#define HAMMER2_DEBUG_WRITE_TID(pmp, tidp)	hammer2_debug_write_tid((pmp), (tidp))
 void hammer2_lease_fail_at(const char *, uint32_t);	/* Linux */
 #define HAMMER2_LEASE_FAIL_AT(phase, want)	\
 	hammer2_lease_fail_at((phase), (uint32_t)(want))	/* Linux */
@@ -1571,6 +1573,7 @@ void hammer2_lease_fail_at(const char *, uint32_t);	/* Linux */
 #define HAMMER2_DEBUG_HOLD(ms, what)	((void)0)	/* Linux */
 #define HAMMER2_DEBUG_SLOT_HOLD(hmp, i)	((void)0)	/* Linux */
 #define HAMMER2_DEBUG_CACHE_FLUSH(site)	0	/* Linux */
+#define HAMMER2_DEBUG_WRITE_TID(pmp, tidp)	((void)0)	/* Linux */
 #define HAMMER2_LEASE_FAIL_AT(phase, want)	((void)0)	/* Linux */
 #define HAMMER2_XOP_RERUN()	((void)0)	/* Linux */
 #endif

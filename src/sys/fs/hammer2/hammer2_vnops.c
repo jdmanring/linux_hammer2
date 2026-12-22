@@ -3210,6 +3210,7 @@ hammer2_writepages(struct address_space *mapping,
 		hammer2_trans_init(ip->pmp, HAMMER2_TRANS_BUFCACHE);
 		xop = hammer2_xop_alloc(ip, HAMMER2_XOP_MODIFYING |
 		    HAMMER2_XOP_STRATEGY | (held ? HAMMER2_XOP_ORDERED : 0));
+		HAMMER2_DEBUG_WRITE_TID(ip->pmp, &xop->head.mtid);
 		xop->folio = folio;
 		xop->siblings = &siblings;
 		xop->block = block;

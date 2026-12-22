@@ -45,12 +45,20 @@
 #             source to a second power cut and finishes from the third holder.
 #   minority  the holder is cut off from both others, which elect one of
 #             themselves; it is refused alone and after the heal, and rejoins
-#             as a replica. H2_THREE_CONTROL=1 deletes its rows instead, and
-#             the tree must fork.
+#             as a replica.
 #   quorum    both others lose power under the holder's fsyncs, one after the
 #             other. The first returns on an image taken before the writes and
 #             is refused; the holder is elected with its vote and overwrites
 #             it. H2_THREE_CONTROL=1 lets the holder's fsyncs wait for no one.
+#   missed    the holder writes a block no member copies and is cut off; the
+#             next holder writes the same block at the same transaction id,
+#             the third member copies it and is elected in turn. The first
+#             comes back two terms later: its demotion pass must take the
+#             block, whose id is the source's and whose content is not.
+#   vote      a candidate is held between its gather and its request while the
+#             old holder is elected again, has an fsync acknowledged by the
+#             third member and lets the term go. Both refuse the candidate,
+#             whose records are older than theirs.
 #   slave     C holds a SLAVE of the cluster: no member, never asked for a
 #             vote, it copies each holder in turn through a handover, lets
 #             go of one whose term lapsed while the link to it stayed up,
@@ -86,7 +94,7 @@ RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
-case $CELL:$CTL in handover:0|lost:0|minority:[01]|quorum:[01]|slave:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
+case $CELL:$CTL in handover:0|lost:0|minority:0|quorum:[01]|missed:0|vote:0|slave:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
 cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 sshof() { case $1 in A) echo "$SA";; B) echo "$SB";; C) echo "$SC";; esac; }
 domof() { case $1 in A) echo "$GA";; B) echo "$GB";; C) echo "$GC";; esac; }
@@ -124,8 +132,7 @@ cat > "$W/three.sh" <<'GUEST'
 # tls.sh key made, its dial arguments under the peer's name; first <peer>:
 # tls.sh key's own arguments kept under that name; row <peer> <clid> <host>
 # <port> [slave]: the row that dials it, of a MASTER or a SLAVE; rid <peer>
-# <copyid>: that row's id on a guest booted again; unrow <peer>: the row
-# deleted; dial <tag> <peer>: that row dialed;
+# <copyid>: that row's id on a guest booted again; dial <tag> <peer>: that row dialed;
 # up <tag>: the links handed in since the last up, awaited 15 s; src <tag> <n>: the holder's element registered for
 # the nth time, awaited 60 s; seen <tag>: links ended as silent so far, and
 # silent <tag> <n>: the nth awaited 40 s; lat <tag> <count> <secs>: fsyncs of
@@ -140,6 +147,9 @@ cat > "$W/three.sh" <<'GUEST'
 # can copy the volume, and thawed; left <tag>: elements gone since their member held no term;
 # gone <tag> <n>: a SLAVE's idle sources let go for the same past the nth,
 # awaited 40 s;
+# over <tag> <name>: the one block of a file written and fsynced, tid <tag>
+# <name>: that block's transaction id and check code on this member's media,
+# and the blocks its passes found with their source's id and not its content;
 # big <tag> <MiB>: a file of random bytes and its fsync
 P=/sys/module/hammer2/parameters
 RG='remote element CL registered at clindex 1'
@@ -169,9 +179,6 @@ row)
 	;;
 rid)
 	mkdir -p /tmp/h2keys; touch /tmp/h2keys/$2.pub; echo "$3" > /tmp/h2three.id-$2; echo "rid-$2 $3"
-	;;
-unrow)
-	/tmp/h2service del $R --copyid "$(cat /tmp/h2three.id-$2)" > /dev/null; echo "unrow-$2-rc $?"
 	;;
 own)
 	n=0; f=0
@@ -253,6 +260,23 @@ gone)
 	;;
 gather)
 	echo "$2-gathers $(klog 'lease gather by .*: no term granted for .*, promised by a renewal')"
+	;;
+over)
+	t0=$(date +%s%N)
+	dd if=/dev/urandom of=$C/lease-$3 bs=64k count=1 conv=notrunc,fsync 2> /tmp/h2three.err; echo "$2-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"; echo "$2-err $(grep '^dd:' /tmp/h2three.err | head -1 | sed 's/.*: //')"
+	;;
+tid)
+	echo "$2-tid $(hammer2 -v show /dev/vdb 2>/dev/null | awk -v want="$(printf %x "$(stat -c %i $C/lease-$3)")" '
+	/filename "CL"$/ && !on && !past { on = 1; next }
+	on && /^ *} \(inode\.[0-9]*, "CL"\)/ { exit }
+	!on { next }
+	/^ *(inode|dirent|indirect|empty)\.[0-9]/ { d = 0 }
+	/^ *data\.[0-9]/ { d = 1 }
+	!d && $1 == "inum" { i = $2; sub(/^0x0*/, "", i) }
+	d && i == want && match($0, /mod=[0-9a-f]+/) { t = substr($0, RSTART + 4, RLENGTH - 4) }
+	d && i == want && match($0, /xxh=[0-9a-f]+/) { print t, substr($0, RSTART + 4, RLENGTH - 4); exit }')"
+	echo "$2-twice $(klog 'syncsnap: one tid, two contents')"
 	;;
 big)
 	t0=$(date +%s%N)
@@ -442,13 +466,7 @@ steps_minority() {
 	phase $N lease.sh rw nn; phase $N lease.sh write wn; phase $O three.sh has h2 wn
 	phase $P lease.sh cro pc; phase $P lease.sh rw p1
 	H=$N FT=2
-	if [ $CTL = 1 ]; then
-		phase $P three.sh unrow p$N; phase $P three.sh unrow p$O
-		phase $P lease.sh reopen pf	# the cluster's master count ends with the device
-		phase $P lease.sh rw p2; phase $P lease.sh write wf
-	fi
 	relaysig CONT $P $N; relaysig CONT $P $O; sleep 1
-	[ $CTL = 0 ] || return 0
 	link d1 $P $N; link d1 $P $O
 	phase $P lease.sh rw p2; phase $P three.sh has h3 wn; phase $P three.sh left dm
 	phase $N lease.sh write wm; for g in $P $O; do phase $g three.sh has h4 wm; done
@@ -473,9 +491,43 @@ steps_quorum() {
 	phase $N three.sh has h3 w2
 	H=$P FT=2
 }
+steps_missed() {
+	phase $P lease.sh rw lm; phase $P lease.sh write w1; phase $P three.sh over ow mb
+	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 mb; phase $g three.sh cut c2; done
+	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N")
+	relaysig STOP $P $N; relaysig STOP $P $O
+	phase $P three.sh over os mb; phase $P lease.sh lapsew lp; phase $P three.sh tid pt mb
+	X=$(val $P pt-tid); X=${X%% *}; [ -n "$X" ] || cnr "the stray's transaction id is unread"
+	phase $N lease.sh rw nn; phase $N lease.sh param wt write_tid_next $((0x$X)); phase $N three.sh over on mb
+	phase $N three.sh tid nt mb; phase $N lease.sh write wn; phase $O three.sh has h2 wn
+	phase $N lease.sh ro lo; phase $O lease.sh rw oo; phase $O three.sh tid ot mb
+	phase $P lease.sh cro pc
+	relaysig CONT $P $N; relaysig CONT $P $O; sleep 1
+	link d1 $P $N; link d1 $P $O
+	phase $O lease.sh write wo; for g in $P $N; do phase $g three.sh has h3 wo; done
+	phase $P three.sh tid pf mb; phase $P three.sh left dm
+	H=$O FT=3
+}
+steps_vote() {
+	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
+	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N")
+	phase $P lease.sh ro lo; phase $N lease.sh thrfreeze 1
+	phase $N lease.sh param eh lease_elect_hold_ms 45000; phase $N lease.sh bgrw bw
+	phase $N lease.sh param e0 lease_elect_hold_ms 0
+	phase $P lease.sh rw p2; phase $P lease.sh write wa; phase $O lease.sh onmedia am wa; phase $P lease.sh ro l2
+	phase $N lease.sh bgwait bw
+	phase $P lease.sh rw p3; phase $N lease.sh thrfreeze 0; phase $P lease.sh write w4
+	for g in $N $O; do phase $g three.sh has h2 w4; done
+	H=$P FT=4
+}
 steps_slave() {
 	N=$Q O=C
-	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	# two masters copy each other before the first term, so either's cut
+	# may be the higher, and that one leads whatever its pfs_fsid
+	phase $P lease.sh rw lm
+	case $(val $P lm-last) in *"another member leads"*) P=$N N=$(other "$P" C); phase $P lease.sh rw lm;; esac
+	phase $P lease.sh write w1
 	for g in $N C; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; done
 	phase $P three.sh lat la 20 60; phase $P lease.sh write w3
 	for g in $N C; do phase $g three.sh has h2 w3; done
@@ -601,10 +653,6 @@ checks_minority() {
 	won $N nn 2 2 2 && is $N wn-rc 0 && got $O h2; check "majority: one of the other two is elected at term 2 by the other's vote, and its fsync is answered" $? "$(el $N nn); $(wrote $N wn); $(gotw $O h2)"
 	lost $P p1 "fewer than a majority's records" 107 1 "term 1 data_term 1 held 1"; check "alone: P is refused a term while the partition lasts" $? "$(el $P p1); term's end $(val $P pc-end)"
 	want=3 what="w1, wn and wm, without wp"
-	if [ $CTL = 1 ]; then
-		is $P p2-rc 0 && is $P p2-mode rw && is $P wf-rc 0; check "fork: P without its rows is mounted read-write and written" $? "P rc $(val $P p2-rc) mode $(val $P p2-mode); $(wrote $P wf)"
-		return
-	fi
 	lost $P p2 "another member leads" 30 3 "term 2 data_term 1 held 1"; check "heal: P is refused a term once both links are back" $? "$(el $P p2)"
 	got $P h3 && dem $P dm "term 2: data term 1 held 1"; check "heal: P's demotion pass copies the new holder's file" $? "$(gotw $P h3); $(demw $P dm)"
 	is $N wm-rc 0 && got $P h4 && got $O h4; check "heal: both others copy the holder's next file" $? "$(wrote $N wm); $(gotw $P h4); $(gotw $O h4)"
@@ -622,6 +670,26 @@ checks_quorum() {
 	won $P p2 2 2 2 && is $P w2-rc 0 && got $O h2; check "return: P is elected at term 2 by that member's vote, and its pass brings the old volume level" $? "$(el $P p2); $(wrote $P w2); $(gotw $O h2)"
 	got $N h3; check "return: the member cut last boots and copies what it missed" $? "$(gotw $N h3)"
 	want=$((nok + 3)) what="w1, w2, the $nok answered and the one that was not"
+}
+checks_missed() {
+	copied $Q $S && is $P ow-rc 0; check "source: both others register the holder and copy its first files" $? "$(gotw $Q h1); $(gotw $S h1)"
+	xt=$(val $P pt-tid) nt=$(val $N nt-tid) ot=$(val $O ot-tid) pf=$(val $P pf-tid)
+	[ "$(num "$(val $P os-rc)" 0)" != 0 ] && is $P os-err "Input/output error" && is $P lp-lapsed 1 && [ -n "$xt" ]; check "stray: P, cut from both others, writes the block again and has its fsync answered EIO at its bound" $? "$(wrote $P os), lapses $(val $P lp-lapsed); block $xt"
+	won $N nn 2 2 2 && is $N on-rc 0 && [ "${nt%% *}" = "${xt%% *}" ] && [ "${nt##* }" != "${xt##* }" ]; check "one tid: the next holder writes the block at the stray's transaction id, with other bytes, and its fsync is answered" $? "$(el $N nn); $(wrote $N on); block $nt"
+	got $O h2 && [ "$ot" = "$nt" ] && won $O oo 3 2 2; check "elect: the third member holds that block and is elected at term 3" $? "$(gotw $O h2); block $ot; $(el $O oo)"
+	got $P h3 && dem $P dm "term 3: data term 1 held 1"; check "rejoin: P's demotion pass copies the holder's file" $? "$(gotw $P h3); $(demw $P dm)"
+	[ -n "$pf" ] && [ "$pf" = "$ot" ] && is $P pf-twice 1; check "missed: the pass took the block whose transaction id its source shared" $? "P's block $pf, the holder's $ot; found by content $(val $P pf-twice)"
+	got $N h3; check "rejoin: the second holder copies it too" $? "$(gotw $N h3)"
+	want=4 what="w1, mb, wn and wo"
+}
+checks_vote() {
+	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
+	is $N bw-held 1 && is $P lo-rc 0; check "gather: with the term let go, a member is held after its gather" $? "$N held $(val $N bw-held)"
+	won $P p2 2 3 3 && is $P wa-rc 0 && ge $O am-media 1 && is $P l2-rc 0; check "ack: in that hold P is elected again, its fsync is answered by the third member, and it lets the term go" $? "$(el $P p2); $(wrote $P wa), on $O's media $(val $O am-media)"
+	[ "$(num "$(val $N bw-rc)" 0)" != 0 ] && is $N bw-mode ro && case $(val $N bw-last) in "no majority granted the term, error 30, term 3, members 3, records 3, votes 1, peer "*", record term 3 data_term 1 held 0") ;; *) false;; esac; check "vote: both members refuse the held candidate, whose records theirs lead" $? "$(el $N bw)"
+	won $P p3 4 3 3 && is $P w4-rc 0; check "elect: P is elected at term 4 and its fsync is answered" $? "$(el $P p3); $(wrote $P w4)"
+	got $N h2 && got $O h2; check "rejoin: both others copy it" $? "$(gotw $N h2); $(gotw $O h2)"
+	want=3 what="w1, wa and w4"
 }
 checks_slave() {
 	copied $N C; check "source: the other master and the SLAVE copy the holder's first file" $? "$(gotw $N h1); $(gotw C h1)"
