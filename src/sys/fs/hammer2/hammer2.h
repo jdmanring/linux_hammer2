@@ -1983,6 +1983,7 @@ void hammer2_lease_dev_error(const hammer2_dev_t *);
 int hammer2_lease_renew_serve(hammer2_peer_t *, kdmsg_msg_t *);
 int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 int hammer2_lease_nmembers(hammer2_pfs_t *, hammer2_dev_t **);
+int hammer2_lease_follower(hammer2_pfs_t *);
 void hammer2_lease_replica_update(void);
 void hammer2_lease_thr_start(hammer2_pfs_t *);
 void hammer2_lease_reregister(hammer2_pfs_t *, int);	/* Linux */
@@ -1992,7 +1993,7 @@ hammer2_tid_t hammer2_pfs_raise_tid_cut(hammer2_pfs_t *, int, hammer2_tid_t,
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,
 	    uint64_t, const hammer2_volconf_t *, hammer2_volconf_t *, uint32_t *);
 int hammer2_lease_verified(hammer2_pfs_t *, hammer2_dev_t *, uint32_t *);
-int hammer2_lease_source_rec(hammer2_pfs_t *, int, hammer2_dev_t **,
+int hammer2_lease_source_rec(hammer2_pfs_t *, int, uint64_t, hammer2_dev_t **,
     uint32_t *, uint32_t *, int *, uint64_t *);	/* Linux */
 void hammer2_lease_enospace(hammer2_pfs_t *, hammer2_off_t *, hammer2_off_t *);
 int hammer2_lease_ack_wait(hammer2_pfs_t *, uint64_t);

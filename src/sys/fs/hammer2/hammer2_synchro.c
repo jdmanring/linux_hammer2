@@ -1368,12 +1368,14 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
  * root is stamped by the snapshot pass that verifies, and an idle
  * source costs that pass's idle test, so nothing is lost.  The
  * holder takes no pass in its term (route 3), so a replica is the
- * only lease member that reaches here.
+ * only lease member that reaches here.  A SLAVE beside a lease runs none
+ * for the same reason: nothing of a live pass says what term it read.
  */
 static int
 hammer2_sync_pass_live(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 {
-	if (READ_ONCE(thr->pmp->lease_replica)
+	if ((READ_ONCE(thr->pmp->lease_replica) ||
+	    hammer2_lease_follower(thr->pmp))
 #if defined(HAMMER2_LOCKDEBUG)
 	    && !READ_ONCE(hammer2_sync_lease_live)
 #endif
@@ -1558,6 +1560,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	uint32_t dterm = 0, sterm = 0, sdterm = 0;
 	uint64_t cw = 0;
 	int held = 0, sheld = 0, demote = 0, many = 0;
+	int follow = hammer2_lease_follower(pmp);	/* Linux */
 	unsigned int fs0, fd0, fs1;
 	unsigned int gen0, gen;
 	const char *why;
@@ -1674,11 +1677,11 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * Linux: a lease replica among three or more members asks its
 		 * links which of them holds the term, at each poll until one
 		 * does; with two the one other member is registered whatever
-		 * it holds.
+		 * it holds.  A SLAVE beside a lease asks as they do.
 		 */
-		if (READ_ONCE(pmp->lease_replica) &&
+		if ((follow || READ_ONCE(pmp->lease_replica)) &&
 		    hammer2_lk_tryex(&hammer2_mntlk)) {
-			if (hammer2_lease_nmembers(pmp, NULL) > 2 &&
+			if ((follow || hammer2_lease_nmembers(pmp, NULL) > 2) &&
 			    !hammer2_remote_has_slot(pmp))
 				hammer2_lease_reregister(pmp, 1);
 			hammer2_lk_unlock(&hammer2_mntlk);
@@ -1706,14 +1709,15 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * without such a source.  Among three or more members the replica of
 	 * an old term whose last pass did not finish has strays as well, so
 	 * every member's first pass in a term runs the rule, and the source's
-	 * term and C_w come with its snapshot instead, below.
+	 * term and C_w come with its snapshot instead, below.  A SLAVE beside
+	 * a lease has the same strays from the same source and is among them.
 	 */
-	if (READ_ONCE(pmp->lease_replica)) {
-		many = hammer2_lease_nmembers(pmp, NULL) > 2;
+	if (follow || READ_ONCE(pmp->lease_replica)) {
+		many = follow || hammer2_lease_nmembers(pmp, NULL) > 2;
 		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut, &dterm, &held);
 	}
 	if (held && !many) {
-		derror = hammer2_lease_source_rec(pmp, m, &cdev, &sterm,
+		derror = hammer2_lease_source_rec(pmp, m, 0, &cdev, &sterm,
 		    &sdterm, &sheld, &cw);
 		if (derror || !sheld || sdterm <= dterm) {
 			if (cdev)
@@ -1761,6 +1765,26 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			kprintf("syncsnap: idle clindex %d master %016llx "
 			    "slave %016llx\n",
 			    idx, (long long)mtid, (long long)stid);
+		/*
+		 * Linux: a replica learns from its renewals that its source
+		 * holds the term no longer.  A SLAVE beside a lease sends none,
+		 * and an old holder's root never changes again, so an idle
+		 * source is asked at each poll, and let go when it says no.
+		 */
+		if (follow) {
+			derror = hammer2_lease_source_rec(pmp, m,
+			    DMSG_HM2_LEASEREC_HOLDS, &cdev, &sterm, &sdterm,
+			    &sheld, &cw);
+			if (derror == EAGAIN &&
+			    hammer2_lk_tryex(&hammer2_mntlk)) {
+				hammer2_remote_detach_why(pmp,
+				    "it does not hold the lease");
+				hammer2_lk_unlock(&hammer2_mntlk);
+			}
+			if (derror)
+				return (0);
+			hammer2_remote_dev_drop(cdev);
+		}
 		if (chain == NULL || stid == mtid)
 			return (0);
 		/*

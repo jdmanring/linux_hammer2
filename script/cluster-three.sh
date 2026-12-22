@@ -52,7 +52,9 @@
 #             is refused; the holder is elected with its vote and overwrites
 #             it. H2_THREE_CONTROL=1 lets the holder's fsyncs wait for no one.
 #   slave     C holds a SLAVE of the cluster: no member, never asked for a
-#             vote, it copies each holder in turn through a handover.
+#             vote, it copies each holder in turn through a handover, lets
+#             go of one whose term lapsed while the link to it stayed up,
+#             and finds the next.
 #
 # H2_THREE_KO loads a prebuilt HAMMER2_LOCKDEBUG module on all three in
 # place of the build, which is how a control runs. The controls, each a
@@ -136,11 +138,14 @@ cat > "$W/three.sh" <<'GUEST'
 # media; more <tag> <writer> <n>: n more fsyncs of lease.sh bgacks answered 0,
 # awaited 60 s; frz <tag> and thw <tag>: ROOT synced and frozen, so the host
 # can copy the volume, and thawed; left <tag>: elements gone since their member held no term;
+# gone <tag> <n>: a SLAVE's idle sources let go for the same past the nth,
+# awaited 40 s;
 # big <tag> <MiB>: a file of random bytes and its fsync
 P=/sys/module/hammer2/parameters
 RG='remote element CL registered at clindex 1'
 IDL='syncsnap: idle clindex'
 SI='HM2 peer silent for'
+GN='detached: it does not hold the lease'
 HD='cluster link handed to the message threads'
 D=/run/h2tls
 case $1 in
@@ -237,9 +242,14 @@ ended)
 	;;
 left)
 	echo "$2-left $(klog "detached: it does not hold this member's term")"
+	echo "$2-idle $(klog "$GN")"
 	echo "$2-nopass $(kl | grep 'source holds term 0, ' | grep -c 'no pass, delete error 0')"
 	echo "$2-first $(klog 'first pass in term')"
 	echo "$2-first-line $(kl | grep 'first pass in term' | tail -1 | sed 's/.*first pass in //')"
+	;;
+gone)
+	n=0; until [ "$(klog "$GN")" -gt "$3" ] || [ $n -ge 200 ]; do sleep 0.2; n=$((n + 1)); done
+	echo "$2-gone $(( $(klog "$GN") - $3 ))"; echo "$2-wait $((n / 5))"
 	;;
 gather)
 	echo "$2-gathers $(klog 'lease gather by .*: no term granted for .*, promised by a renewal')"
@@ -473,8 +483,14 @@ steps_slave() {
 	phase $N lease.sh write w4
 	phase $P three.sh has h3 w4; phase C three.sh has h3 w4
 	phase $N lease.sh write w5; for g in $P C; do phase $g three.sh has h4 w5; done
-	phase C three.sh left cl; phase C lease.sh served cs
-	H=$N FT=2
+	phase C three.sh left cl
+	# the holder cut from the other member alone, C's link to it up and idle
+	relaysig STOP $P $N; phase $N lease.sh lapsew ln; phase C three.sh gone cg "$(val C cl-idle)"
+	relaysig CONT $P $N; sleep 1; link d1 $P $N
+	phase $N lease.sh cro nc; phase $N lease.sh rw n3; phase $N lease.sh write w6
+	for g in $P C; do phase $g three.sh has h5 w6; done
+	phase C lease.sh served cs
+	H=$N FT=3
 }
 steps_handover() {
 	# 1
@@ -548,8 +564,9 @@ klc() { command grep -c "$2" "$FIXDIR/three-run-$stamp-$(low "$1").klog"; }
 echo "hammer2 lease over three masters, $GA, $GB and $GC ($ko_rel), source $SRC_REV, module $KO_SUM${H2_THREE_KO:+ given}, run three-run-$stamp, cell $CELL$([ $CTL = 0 ] || echo ' control'): P $P, N $N, O $O, then holder $H${T:+, third $T}"
 r=0; for g in A B C; do for h in A B C; do [ $g = $h ] || { is $g row-p$h-rc 0 && is $g d0-p$h-rc 0 && is $g d0-p$h-handed 1; } || r=1; done; done
 check "links: each member's two rows are written and dialed, and each TLS link is handed to the message threads" $r "$(for g in A B C; do for h in A B C; do [ $g = $h ] || printf '%s to %s rc %s handed %s; ' $g $h "$(val $g d0-p$h-rc)" "$(val $g d0-p$h-handed)"; done; done)"
-r=0; for g in A B C; do is $g up-reg0 0 || r=1; done
-check "source: with no holder no member registers another" $r "registrations A $(val A up-reg0) B $(val B up-reg0) C $(val C up-reg0)"
+# two members register each other whatever either holds
+r=0; for g in A B C; do w=0; [ "$MEM" = "A B C" ] || case $g in A|B) w=1;; esac; is $g up-reg0 $w || r=1; done
+check "source: with no holder only two members of two register each other" $r "registrations A $(val A up-reg0) B $(val B up-reg0) C $(val C up-reg0)"
 m=$(echo $MEM | wc -w)
 won() { is "$1" $2-rc 0 && is "$1" $2-mode rw && is "$1" $2-last "elected, error 0, term $3, members $m, records $4, votes $5, peer CL, record term $3 data_term $3 held 1"; }
 lost() { [ "$(num "$(val "$1" $2-rc)" 0)" != 0 ] && is "$1" $2-mode ro && case $(val "$1" $2-last) in "$3, error $4, term 0, members $m, records $5, votes 0, peer "*", record $6") ;; *) false;; esac; }
@@ -611,9 +628,11 @@ checks_slave() {
 	lat $P la 20 && got $N h2 && got C h2; check "ack: P's 20 fsyncs are answered 0, and both others hold its last file" $? "$(latw $P la); $(gotw $N h2); $(gotw C h2)"
 	is $P lo-rc 0 && won $N nn 2 2 2 && is $N nn-waited 0; check "handover: the other master is elected at term 2 by P's vote alone, the SLAVE no member" $? "$(val $P lo-end); $(el $N nn)"
 	is C cs-serves 0; check "SLAVE: no candidate asked it for a term" $? "LEASETERM served $(val C cs-serves)"
-	got C h3 && got C h4; check "SLAVE: it copies the new holder's files" $? "$(gotw C h3); $(gotw C h4); sources left $(val C cl-left), passes refused $(val C cl-nopass)"
+	got C h3 && got C h4; check "SLAVE: it copies the new holder's files" $? "$(gotw C h3); $(gotw C h4); sources left $(val C cl-left) and idle $(val C cl-idle), passes refused $(val C cl-nopass)"
 	got $P h3 && got $P h4; check "handover: the old holder copies them" $? "$(gotw $P h3); $(gotw $P h4)"
-	want=24 what="the holders' four and the 20 fsynced"
+	is $N ln-lapsed 1 && is C cg-gone 1; check "lapse: the SLAVE lets its idle source go once the holder's term has lapsed, its own link to it still up" $? "lapses $(val $N ln-lapsed), let go $(val C cg-gone) after $(val C cg-wait) s"
+	won $N n3 3 2 2 && got $P h5 && got C h5; check "lapse: elected again at term 3, the holder is found by both others and its file copied" $? "$(el $N n3); $(gotw $P h5); $(gotw C h5)"
+	want=25 what="the holders' five and the 20 fsynced"
 }
 checks_handover() {
 ge $Q s1-reg 1 && ge $S s1-reg 1 && got $Q h1 && got $S h1; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
