@@ -608,7 +608,36 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		echo "arm4-driven 0"
 	fi
 
-	# arm 3, the plaintext control for the capture: both links replaced
+	remount_both() {	# both volumes again, with no link
+		umount $M2; umount $M
+		mount -t hammer2 /dev/vdb@ROOT $M && mount -t hammer2 /dev/vdc@ROOT $M2 || { echo "$1 remount failed"; exit 1; }
+	}
+
+	# arms 20 to 23, a connection per key: a second link beside arm 1's by
+	# a second key, that link alone dialed again, two dials started
+	# together by two more keys, and a plaintext link beside them all
+	I7=hammer2-psk-$(hex 4); P7=$(hex 32); K7=$(mkkey $I7 $P7 $RING)
+	I8=hammer2-psk-$(hex 4); P8=$(hex 32); K8=$(mkkey $I8 $P8 $RING)
+	I9=hammer2-psk-$(hex 4); P9=$(hex 32); K9=$(mkkey $I9 $P9 $RING)
+	echo "arm20-keys $(rdback $K7 $P7) $(rdback $K8 $P8) $(rdback $K9 $P9)"
+	snap arm20
+	arm_link arm20 7960 --keyring $RING --admit $K7 --key $K7
+	echo "arm20-wait-handed $(until_n 150 $((h0 + 2)) handed)"; sleep 8; after arm20
+	snap arm21
+	arm_link arm21 7959 --keyring $RING --admit $K7 --key $K7
+	echo "arm21-wait-handed $(until_n 150 $((h0 + 2)) handed)"; sleep 8; after arm21
+	snap arm22
+	$A --attach $M --attach2 $M2 --action tlslink --port 7958 --keyring $RING --admit $K8 --key $K8 > /tmp/h2tls-arm22a.out 2>&1 & A8=$!
+	$A --attach $M --attach2 $M2 --action tlslink --port 7957 --keyring $RING --admit $K9 --key $K9 > /tmp/h2tls-arm22b.out 2>&1 & A9=$!
+	wait $A8; echo "arm22a-rc $?"; wait $A9; echo "arm22b-rc $?"
+	echo "arm22-wait-handed $(until_n 150 $((h0 + 4)) handed)"; sleep 8; after arm22
+	snap arm23
+	arm_link arm23 7956 --tls none
+	echo "arm23-wait-handed $(until_n 150 $((h0 + 2)) handed)"; sleep 8; after arm23
+	remount_both arm23
+	echo "arm23-threads-gone $(threads)"
+
+	# arm 3, the plaintext control for the capture
 	snap arm3; cap_start 7995
 	arm_link arm3 7995 --tls none
 	echo "arm3-wait-handed $(until_n 150 $((h0 + 2)) handed)"
@@ -616,6 +645,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	sleep 2; after arm3; cap_stop
 	echo "arm3-capture magic=$(cap_count 7995 '32 48 00 00') tlsapp=$(cap_count 7995 '17 03 03') bytes=$(stat -c %s /tmp/h2tls-7995.pcap)"
 
+	remount_both arm3
 	# arms 10 to 14, the reader on a TLS link: the kernel the client on vdb
 	# with K1, the GnuTLS peer the server, one record each on a live link
 	tpeer() {	# tpeer <arm> <record> <port>
@@ -680,6 +710,16 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	sleep 1; after arm7; client_end arm7
 	echo "arm7-cancels $(cancels)"
 	kl | grep 'cluster link refused: the handshake timed out' | tail -n +$((to0 + 1)) | sed 's/^/arm7-line /'
+
+	# arm 24, eight intakes no agent serves
+	to0=$(refused 'the handshake timed out'); pids=
+	for i in 1 2 3 4 5 6 7 8; do
+		$A --attach $M --action tlsclient --key $K1 --port $((7940 + i)) --hold-max-ms 25000 > /tmp/h2tls-arm24-$i.out 2>&1 & pids="$pids $!"
+		n=0; until grep -q 'errno=' /tmp/h2tls-arm24-$i.out 2>/dev/null; do sleep 0.1; n=$((n + 1)); [ $n -gt 50 ] && break; done
+	done
+	until_n 250 $((to0 + 7)) refused 'the handshake timed out' >/dev/null
+	wait $pids
+	echo "arm24 taken=$(cat /tmp/h2tls-arm24-*.out | grep -c 'errno=0\b') busy=$(cat /tmp/h2tls-arm24-*.out | grep -c 'errno=16\b') timedout=$(($(refused 'the handshake timed out') - to0))"
 
 	# arm 8, an unmount under a pending request
 	: > $T/trace; snap arm8; to0=$(refused 'the handshake timed out'); late0=$to0
@@ -752,6 +792,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	sleep 8; after s55rev
 	echo "s55rev-keyfail $(($(tlog_any 'Key has been revoked') - kf0))"
 
+	remount_both s55rev
 	# the TLS peer bound to XB: a row for XB typed SLAVE and one for Z;
 	# a MASTER span for XB and one for an unbound id; a row for W added
 	# and deleted while the link lingers
@@ -1420,8 +1461,18 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		[ "$(d arm4 arm4 handed)" = 1 ]; check "arm 4: the client end, whose handshake succeeded, is handed" $? "$(d arm4 arm4 handed)"
 	fi
 
+	# arms 20 to 23, a connection per key.  The module before the split
+	# is the control: its second link replaces the first, so arm 20 reads
+	# four threads however many were up.
+	t0=$(num "$(field " $(val arm20-before)" threads)" -1)
+	[ "$t0" -ge 4 ] && [ "$(d arm20 arm20 handed)" = 2 ] && [ "$(a arm20 threads)" = $((t0 + 4)) ] && [ "$(d arm20 arm20 silent)" = 0 ] && [ "$(d arm20 arm20 terminated)" = 0 ]; check "arm 20: a link by a second key stands beside the first" $? "keys $(val arm20-keys); handed $(d arm20 arm20 handed), threads $t0 to $(a arm20 threads), peer-silent $(d arm20 arm20 silent), terminated $(d arm20 arm20 terminated)"
+	[ "$(d arm21 arm21 handed)" = 2 ] && [ "$(a arm21 threads)" = $((t0 + 4)) ] && [ "$(d arm21 arm21 silent)" = 0 ]; check "arm 21: a redial by that key replaces its own link alone" $? "handed $(d arm21 arm21 handed), threads $(a arm21 threads), peer-silent $(d arm21 arm21 silent)"
+	[ "$(d arm22 arm22 handed)" = 4 ] && [ "$(a arm22 threads)" = $((t0 + 12)) ] && [ "$(d arm22 arm22 refused)" = 0 ]; check "arm 22: two dials started together both link, neither ending the other's handshake" $? "rc $(val arm22a-rc) $(val arm22b-rc), handed $(d arm22 arm22 handed), refused $(d arm22 arm22 refused), threads $(a arm22 threads)"
+	[ "$(d arm23 arm23 handed)" = 2 ] && [ "$(a arm23 threads)" = $((t0 + 16)) ] && [ "$(val arm23-threads-gone)" = 0 ]; check "arm 23: a plaintext link ends no keyed one, and the unmounts end them all" $? "handed $(d arm23 arm23 handed), threads $(a arm23 threads), after the unmounts $(val arm23-threads-gone)"
+	[ "$(num "$(field " $(val arm24)" taken)" -1)" = 7 ] && [ "$(num "$(field " $(val arm24)" busy)" -1)" = 1 ] && [ "$(num "$(field " $(val arm24)" timedout)" -1)" = 7 ]; check "arm 24: seven handshakes wait together, an eighth is refused, and each of the seven runs out its own bound" $? "$(val arm24)"
+
 	r=$(val arm3); c=$(val arm3-capture)
-	[ "$(field "$r" server)" = 0 ] && [ "$(field "$r" client)" = 0 ] && [ "$(d arm3 arm3 handed)" = 2 ] && [ "$(a arm3 threads)" = 4 ]; check "arm 3: the plaintext control replaces both links" $? "$r, handed $(d arm3 arm3 handed), threads $(a arm3 threads)"
+	[ "$(field "$r" server)" = 0 ] && [ "$(field "$r" client)" = 0 ] && [ "$(d arm3 arm3 handed)" = 2 ] && [ "$(a arm3 threads)" = 4 ]; check "arm 3: the plaintext control is linked at both ends" $? "$r, handed $(d arm3 arm3 handed), threads $(a arm3 threads)"
 	[ "$(num "$(field " $c" magic)" 0)" -ge 2 ]; check "arm 3: the plaintext capture holds the frame magic, so the reading in arm 1 can see it" $? "$c"
 	[ "$(a arm3 tx)" = 0 ] && [ "$(a arm3 rx)" = 0 ]; check "arm 3: kTLS is released with the TLS sockets" $? "TlsCurrTxSw $(a arm3 tx), TlsCurrRxSw $(a arm3 rx)"
 
