@@ -65,8 +65,7 @@ document lists) drive libvirt guests over ssh as root:
   `H2_FIXTURE_DIR` is where images and kept reports go.
 - Each script builds the module itself against `KDIR`, which must be the
   tree of the kernel the guest booted, and copies it in. Two do not:
-  `hpanic-contain.sh` takes a built module in `H2_KO` and names its
-  guest itself, reading neither `H2_GUEST` variable, and
+  `hpanic-contain.sh` takes a built module in `H2_KO`, and
   `dfly-enospc.sh` runs on the DragonFly guest alone.
 - The maintainer's Linux guests are Artix Linux with 4 GiB and 12 vCPUs
   each, booting debug (lockdep, kmemleak), KASAN and release builds of

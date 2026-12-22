@@ -130,10 +130,10 @@ fi
 timeout 60 rmmod hammer2 2>/dev/null; r=" rmmod=$?"
 g=$(test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ)
 h=$(dmesg | grep -c "device in error, see")
-w=$(dmesg | grep -v "device in error" | grep -c -i "WARNING\|BUG\|UBSAN\|Oops\|hung task\|panic\|lockdep\|circular")
+w=$(dmesg | grep -v "device in error" | grep -c "WARNING\|BUG\|UBSAN\|Oops\|blocked for more than\|panic\|lockdep\|circular")
 insmod /tmp/hammer2.ko 2>/dev/null; r="$r insmod=$?"
 echo "$v $g hpanic=$h$r warn=$w"
-[ "$w" -gt 0 ] && dmesg | grep -v "device in error" | grep -i -A12 "WARNING\|BUG\|Oops\|hung task\|panic\|circular" | head -40
+[ "$w" -gt 0 ] && dmesg | grep -v "device in error" | grep -A12 "WARNING\|BUG\|UBSAN\|Oops\|blocked for more than\|panic\|lockdep\|circular" | head -40
 exit 0
 GUEST
 sed -i "s/@LABEL/@$LABEL/; s/@WRITE/$WRITE/" "$WORK/one.sh"
