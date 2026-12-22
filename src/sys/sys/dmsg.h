@@ -624,7 +624,8 @@ struct dmsg_hm2_feed {
 	uint8_t		tag[8];		/* the request's */
 	uint64_t	gen;		/* a snapshot's candidate, with FEEDF_GEN */
 	uint32_t	lease;		/* a lease command's answer, closing frame */
-	uint8_t		reserved[12];
+	uint32_t	hterm;		/* a snapshot's source's held term, 0 none, closing frame */
+	uint64_t	hcut;		/* and the cut it was elected at */
 };
 
 typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
@@ -666,7 +667,9 @@ typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
 /*
  * XXX Linux: the lease commands (doc/LEASE_PROTOCOL_DESIGN.md, sections 3
  * and 12), in the request's shape, between two MASTERs of one cluster on a
- * link that bound it by key.  LEASEREC reads the receiver's record;
+ * link that bound it by key.  LEASEREC reads the receiver's record, and
+ * key_beg asks beside it whether the receiver would grant a term now or
+ * holds one inside its bound;
  * LEASETERM asks it to grant the term in key_beg; VERIFIED tells the holder
  * that the asker's pass verified and committed the cut its record carries,
  * in the term its record's data_term names (section 6); HINT, from the
@@ -677,8 +680,12 @@ typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
  * after the command, and the closing frame's lease field answers with one
  * of the codes below, which are the wire's and not an errno.
  */
+#define DMSG_HM2_LEASEREC_READ	0	/* key_beg: the record alone */
+#define DMSG_HM2_LEASEREC_GRANT	1	/* would grant a later term now, else PROMISED */
+#define DMSG_HM2_LEASEREC_HOLDS	2	/* holds its data_term now, else STALE */
+
 #define DMSG_HM2_LEASE_OK	0	/* read, the term granted, or credited */
-#define DMSG_HM2_LEASE_STALE	1	/* the term is not above the record, or not credited */
+#define DMSG_HM2_LEASE_STALE	1	/* the term is not above the record, not credited, or not held */
 #define DMSG_HM2_LEASE_RANGE	2	/* above the record by more than the step */
 #define DMSG_HM2_LEASE_NOROW	3	/* no row names the cluster */
 #define DMSG_HM2_LEASE_RDONLY	4	/* the receiver's device is read-only */

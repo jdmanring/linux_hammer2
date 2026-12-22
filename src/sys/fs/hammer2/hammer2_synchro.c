@@ -1557,7 +1557,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	hammer2_dev_t *cdev = NULL;		/* Linux: row 8, rule 2 */
 	uint32_t dterm = 0, sterm = 0, sdterm = 0;
 	uint64_t cw = 0;
-	int held = 0, sheld = 0, demote = 0;
+	int held = 0, sheld = 0, demote = 0, many = 0;
 	unsigned int fs0, fd0, fs1;
 	unsigned int gen0, gen;
 	const char *why;
@@ -1670,6 +1670,19 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: noquorum clindex %d error %d\n",
 			    idx, error);
+		/*
+		 * Linux: a lease replica among three or more members asks its
+		 * links which of them holds the term, at each poll until one
+		 * does; with two the one other member is registered whatever
+		 * it holds.
+		 */
+		if (READ_ONCE(pmp->lease_replica) &&
+		    hammer2_lk_tryex(&hammer2_mntlk)) {
+			if (hammer2_lease_nmembers(pmp, NULL) > 2 &&
+			    !hammer2_remote_has_slot(pmp))
+				hammer2_lease_reregister(pmp, 1);
+			hammer2_lk_unlock(&hammer2_mntlk);
+		}
 		return (hammer2_sync_pass_live(thr, list));
 	}
 
@@ -1690,13 +1703,16 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * lock, and compares every chain at or past that holder's cut, C_w, as
 	 * different whatever its tid.  A held element runs no idle test, since
 	 * its stray writes may sit under a root the source shares, and no pass
-	 * without such a source.  DEFER(stage 4's third member): a replica of
-	 * the old term whose last pass did not finish needs the rule as well,
-	 * and two masters have no third.
+	 * without such a source.  Among three or more members the replica of
+	 * an old term whose last pass did not finish has strays as well, so
+	 * every member's first pass in a term runs the rule, and the source's
+	 * term and C_w come with its snapshot instead, below.
 	 */
-	if (READ_ONCE(pmp->lease_replica))
+	if (READ_ONCE(pmp->lease_replica)) {
+		many = hammer2_lease_nmembers(pmp, NULL) > 2;
 		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut, &dterm, &held);
-	if (held) {
+	}
+	if (held && !many) {
 		derror = hammer2_lease_source_rec(pmp, m, &cdev, &sterm,
 		    &sdterm, &sheld, &cw);
 		if (derror || !sheld || sdterm <= dterm) {
@@ -1720,11 +1736,14 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * root sends no VERIFIED to tell it: one the holder's syncer committed
 	 * under no fsync's ticket, one verified for a mount of the holder that
 	 * has ended, or one whose VERIFIED or commit failed.  The pass is
-	 * pruned to nothing and its VERIFIED covers the asker.
+	 * pruned to nothing and its VERIFIED covers the asker.  Nor does the
+	 * first pass of a term among three or more members: the root compared
+	 * was another source's.
 	 */
 	hammer2_spin_sh(&pmp->blockset_spin);
-	idle = !held && !thr->hinted && (bcmp(&pmp->pfs_iroot_blocksets[m],
-	    &thr->last_blockset, sizeof(thr->last_blockset)) == 0);
+	idle = !held && !(many && dterm < lterm) && !thr->hinted &&
+	    (bcmp(&pmp->pfs_iroot_blocksets[m], &thr->last_blockset,
+	    sizeof(thr->last_blockset)) == 0);
 	hammer2_spin_unsh(&pmp->blockset_spin);
 	if (idle && hammer2_sync_root_meta_differs(&mmeta, &thr->last_meta))
 		idle = 0;
@@ -1864,6 +1883,39 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		hammer2_lk_unlock(&hammer2_mntlk);
 		kprintf("syncsnap: snapshot %s error %d\n", name, error);
 		return (0);
+	}
+	/*
+	 * Linux: among three or more members the source is whoever said it
+	 * held the term when it was registered, and may hold it no longer.
+	 * Its snapshot says what it held as it was taken: this member's level
+	 * is recorded in that term alone, so one held no more, or older than
+	 * the rows' own, copies nothing, and its slot goes, for the poll to
+	 * ask every link again.  A term above the rows' data term makes this
+	 * the first pass in it, which runs rule 2 against the cut that holder
+	 * was elected at.
+	 */
+	if (many) {
+		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut, &dterm, &held);
+		if (sg.hterm == 0 || sg.hterm < lterm ||
+		    (held && sg.hterm <= dterm)) {
+			derror = hammer2_pfs_delete_byname(pmp->pfs_hmps[m],
+			    name, HAMMER2_PFSDEL_LOCKED);
+			hammer2_remote_detach_why(pmp,
+			    "it does not hold this member's term");
+			hammer2_lk_unlock(&hammer2_mntlk);
+			pr_info("hammer2: syncsnap: clindex %d: source holds term %u, this member's %u, data term %u held %d: no pass, delete error %d\n",
+			    idx, sg.hterm, lterm, dterm, held, derror);
+			return (0);
+		}
+		hammer2_lease_promise(pmp, sg.hterm);
+		sterm = sg.hterm;
+		if (sterm > dterm) {
+			demote = 1;
+			cw = sg.hcut;
+			thr->rescan_all = 1;
+			pr_info("hammer2: syncsnap: clindex %d first pass in term %u: data term %u held %d, source elected at cut %016llx\n",
+			    idx, sterm, dterm, held, (unsigned long long)cw);
+		}
 	}
 	/*
 	 * XXX Linux: held from here to this pass's own delete of it, see
@@ -2339,7 +2391,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (credit && !hammer2_pfs_slot_is_conn(pmp, idx)) {
 			derror = hammer2_lease_record_level(pmp,
 			    pmp->pfs_hmps[idx], root_tid,
-			    whole ? NULL : &lterm);
+			    many ? &sterm : whole ? NULL : &lterm);
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: level clindex %d cut %016llx "
 				    "error %d\n", idx, (unsigned long long)root_tid,
@@ -2350,6 +2402,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			 * not the new term's first, unpruned one, and credits
 			 * nothing.  Row 8: or this member took the term after
 			 * the delete above, and the pass credits nothing.
+			 * Among three or more members, the rows' term is no
+			 * longer the one the source held at the snapshot.
 			 */
 			if (derror == ESTALE)
 				credit = 0;

@@ -1063,7 +1063,6 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		hammer2_lkc_init(&pmp->memory_cv, "h2memw");	/* Linux */
 		hammer2_lk_init(&pmp->fsync_lock, "h2mp_fsync");	/* Linux */
 		init_waitqueue_head(&pmp->lease_ack_wq);	/* Linux */
-		pmp->lease_acked_cl = -1;	/* Linux */
 		INIT_DELAYED_WORK(&pmp->sync_work, hammer2_sync_work);	/* Linux */
 		TAILQ_INIT(&pmp->syncq);
 		TAILQ_INIT(&pmp->depq);
@@ -2703,7 +2702,7 @@ next_hmp:
 
 	hammer2_lease_thr_start(pmp);	/* Linux: the member's own slot */
 	if (rdonly && member)	/* Linux: a replica's source, once more */
-		hammer2_lease_reregister(pmp);
+		hammer2_lease_reregister(pmp, 0);
 
 	/* Update readonly hmp if !rdonly. */
 	pmp->rdonly = rdonly || lease;	/* Linux: lease, until the grant */
@@ -3822,7 +3821,7 @@ hammer2_reconfigure(struct fs_context *fc)
 		/* Linux: and a member read-only is a replica (R1) */
 		WRITE_ONCE(pmp->lease_replica, hammer2_lease_member(pmp, NULL));
 		if (pmp->lease_replica)	/* Linux: its source, once more */
-			hammer2_lease_reregister(pmp);
+			hammer2_lease_reregister(pmp, 0);
 		hammer2_lk_unlock(&hammer2_mntlk);
 		return (0);
 	}

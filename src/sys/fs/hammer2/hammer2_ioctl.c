@@ -1130,6 +1130,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 #endif
 
 	if (sg) {		/* Linux */
+		sg->hterm = 0;
 		sg->gen = 0;
 		sg->veto = veto;
 	}
@@ -1167,13 +1168,15 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		 * passed; none, an older peer's answer or a failed call, leaves
 		 * the remote veto, so such a source never prunes.
 		 */
-		hammer2_tid_t rgen = 0;
+		struct hammer2_snapgen rsg = { 0 };
 
 		error = hammer2_remote_snapshot_take(pmp, clindex, name, mtidp,
-		    pmpp, &rgen);
+		    pmpp, &rsg);
 		if (sg) {
-			if (error == 0 && rgen != 0) {
-				sg->gen = rgen;
+			sg->hterm = rsg.hterm;	/* Linux: the lease's source */
+			sg->hcut = rsg.hcut;
+			if (error == 0 && rsg.gen != 0) {
+				sg->gen = rsg.gen;
 				sg->veto = 0;
 			} else {
 				sg->veto |= HAMMER2_SNAPGEN_REMOTE;

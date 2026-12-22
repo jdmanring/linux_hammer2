@@ -1067,20 +1067,26 @@ typedef struct hammer2_peer {
 } hammer2_peer_t;
 
 /*
- * Linux: the voter's promise (doc/LEASE_PROTOCOL_DESIGN.md, section 8): no
- * term above term of clid is granted before w has passed since at.  A
- * renewal and a grant this member served set it, whichever link carried
- * them, and a link's end leaves it; it goes with the device.  The device's
- * setup is a promise for any term (opened), since a renewal before a reload
- * is forgotten.
+ * Linux: the voter's promises (doc/LEASE_PROTOCOL_DESIGN.md, section 8),
+ * one a cluster: no term above term of clid is granted before w has passed
+ * since at.  A renewal and a grant this member served set it, whichever
+ * link carried them, and a link's end leaves it; it goes with the device.
+ * It names the member it was made to, whose released record alone ends it.
+ * The device's setup is a promise for any term (opened), since a renewal
+ * before a reload is forgotten.
  */
 struct hammer2_promise {
-	spinlock_t		lock;		/* every field */
 	struct uuid		clid;
-	uint32_t		term;
-	int			kind;		/* HAMMER2_LEASE_PROMISE_* */
+	struct uuid		fsid;		/* the holder's element */
+	uint32_t		term;		/* never lowered */
+	int			kind;		/* HAMMER2_LEASE_PROMISE_*, 0 unused */
 	unsigned long		at;		/* 0 none */
 	unsigned long		w;
+};
+
+struct hammer2_promises {
+	spinlock_t		lock;		/* every field */
+	struct hammer2_promise	p[HAMMER2_MAXPEERS];
 	unsigned long		opened;		/* the device's setup, never 0 */
 	unsigned long		opened_w;
 	uint32_t		opened_term;	/* the highest term on its media then */
@@ -1110,7 +1116,7 @@ struct hammer2_dev {
 	hammer2_mtx_t		iohash_lock;	/* XXX Linux: one for the device */
 	struct malloc_type	*mmsg;
 	hammer2_peer_t		peers[HAMMER2_MAXPEERS]; /* XXX Linux: was iocom */
-	struct hammer2_promise	promise;	/* Linux: the voter's */
+	struct hammer2_promises	promise;	/* Linux: the voter's */
 	struct hammer2_rconn	*rconn;		/* XXX Linux: set on a connection device */
 	struct list_head	links;		/* XXX Linux: the pending link attempts */
 	int			nlinks;		/* XXX Linux: entries on links */
@@ -1335,6 +1341,26 @@ typedef struct hammer2_thread	hammer2_thread_t;
 #define HAMMER2_THREAD_UNFREEZE		0x0200	/* resume */
 #define HAMMER2_THREAD_HINT		0x0400	/* Linux: one more pass, a holder asks */
 
+/*
+ * Linux: a lease holder's newest credit from one other member, named by its
+ * element's pfs_fsid (doc/LEASE_PROTOCOL_DESIGN.md, sections 5 and 6): the
+ * fsync tickets the verified snapshot's sync took, the term and cut the
+ * member recorded, and the snapshot's root, its blockset and the fields no
+ * blockset names; and F1, that member's room against the holder's then.
+ */
+struct hammer2_lease_ack {
+	struct uuid		fsid;
+	uint32_t		term;		/* 0 an unused entry */
+	int			cl;		/* the element the snapshot was of */
+	uint64_t		ticket;
+	uint64_t		cut;
+	hammer2_blockset_t	blockset;
+	hammer2_inode_meta_t	meta;
+	int64_t			fdelta;		/* the holder's free less the member's */
+	hammer2_off_t		freserved;	/* the member's reserve, 0 no figure */
+	uint32_t		fterm;		/* the term that figure came in */
+};
+
 struct hammer2_pfs {
 	TAILQ_ENTRY(hammer2_pfs) mntentry;	/* hammer2_pfslist */
 	hammer2_ipdep_list_t	*ipdep_lists;	/* inode dependencies for XOP */
@@ -1408,16 +1434,11 @@ struct hammer2_pfs {
 	struct hammer2_lease_clock *lease_clock;	/* Linux: the holder's renewal anchors, published for the reader thread and the frontend; under hammer2_mntlk */
 	int			lease_down;	/* Linux: the holder's shutdown state, set once by cmpxchg when its bound passed, without hammer2_mntlk, and cleared at the unmount */
 	int			lease_granted;	/* Linux: the key serial of the link this member last granted a term on */
-	uint64_t		lease_acked;	/* Linux: the fsync tickets a replica's VERIFIED covered; written under hammer2_mntlk and blockset_spin, with its root */
-	hammer2_blockset_t	lease_acked_blockset;	/* Linux: that snapshot's root, under blockset_spin */
-	hammer2_inode_meta_t	lease_acked_meta;	/* Linux: and that root's own fields, under blockset_spin */
-	uint32_t		lease_acked_term;	/* Linux: the term and cut of that credit, a release's record; under blockset_spin */
-	uint64_t		lease_acked_cut;
-	int			lease_acked_cl;	/* Linux: the element it was taken of, -1 none; under blockset_spin */
-	wait_queue_head_t	lease_ack_wq;	/* Linux: fsyncs waiting on lease_acked or a term change */
-	int64_t			lease_fdelta;	/* Linux: F1, the holder's free less the replica's at the last credited cut; under blockset_spin */
-	hammer2_off_t		lease_freserved;	/* Linux: F1, the replica's reserve then, 0 none; under blockset_spin */
-	uint32_t		lease_fterm;	/* Linux: F1, the term that credit was in; under blockset_spin */
+	int			lease_need;	/* Linux: how many other members' credits and renewals the term rests on; under hammer2_mntlk */
+	uint64_t		lease_acked;	/* Linux: the fsync tickets lease_need members' VERIFIED cover; written under hammer2_mntlk and blockset_spin */
+	uint32_t		lease_ack_seq;	/* Linux: moves with every credit; as lease_acked */
+	struct hammer2_lease_ack lease_acks[HAMMER2_MAXPEERS];	/* Linux: under blockset_spin */
+	wait_queue_head_t	lease_ack_wq;	/* Linux: fsyncs waiting on a credit or a term change */
 	unsigned int		lease_p3;	/* Linux: P3 asked of slot lease_p3_idx's thread by this election ticket, 0 none; under hammer2_mntlk */
 	int			lease_p3_idx;
 	unsigned int		lease_p3_done;	/* Linux: the ticket the thread last answered, released after lease_p3_verdict */
@@ -1830,6 +1851,8 @@ int hammer2_ioctl_impl(struct inode *, unsigned int, void *, int,
 struct hammer2_snapgen {
 	hammer2_tid_t	gen;
 	u_int		veto;
+	uint32_t	hterm;	/* Linux: a remote source's held term, 0 none */
+	uint64_t	hcut;	/* Linux: and the cut it was elected at */
 #if defined(HAMMER2_LOCKDEBUG)
 	int		hook;	/* Linux: the sync_veto_hook the pass took */
 	const hammer2_blockset_t *stale;	/* Linux: the last verified copy */
@@ -1934,7 +1957,7 @@ void hammer2_remote_detach_why(hammer2_pfs_t *, const char *);
 int hammer2_remote_xop(hammer2_xop_head_t *, int);
 int hammer2_remote_fetch(hammer2_dev_t *, hammer2_off_t, int, char **);
 int hammer2_remote_snapshot_take(hammer2_pfs_t *, int, const char *,
-    hammer2_tid_t *, hammer2_pfs_t **, hammer2_tid_t *);
+    hammer2_tid_t *, hammer2_pfs_t **, struct hammer2_snapgen *);
 int hammer2_remote_snapshot_del(hammer2_dev_t *, const struct uuid *,
     const char *);
 int hammer2_remote_has_slot(hammer2_pfs_t *);
@@ -1957,9 +1980,10 @@ void hammer2_lease_release(hammer2_pfs_t *);	/* Linux */
 void hammer2_lease_dev_error(const hammer2_dev_t *);
 int hammer2_lease_renew_serve(hammer2_peer_t *, kdmsg_msg_t *);
 int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
+int hammer2_lease_nmembers(hammer2_pfs_t *, hammer2_dev_t **);
 void hammer2_lease_replica_update(void);
 void hammer2_lease_thr_start(hammer2_pfs_t *);
-void hammer2_lease_reregister(hammer2_pfs_t *);	/* Linux */
+void hammer2_lease_reregister(hammer2_pfs_t *, int);	/* Linux */
 void hammer2_lease_p3_answer(hammer2_pfs_t *, unsigned int, int);	/* Linux */
 hammer2_tid_t hammer2_pfs_raise_tid_cut(hammer2_pfs_t *, int, hammer2_tid_t,
     hammer2_tid_t *);	/* Linux */
