@@ -510,6 +510,28 @@ hammer2_vop_symlink(const struct mnt_idmap *idmap, struct inode *dir,
 }
 
 /*
+ * XXX Linux: whether a removal is refused for want of room.  DragonFly has
+ * the reserve's test compiled out of its removals ("allow removals, except
+ * user to also bulkfree"); the BSD ports compile it in, at the threshold
+ * root's own writes stop at, so a volume root filled takes no removal and
+ * keeps every file it has.  A removal copies metadata and frees nothing
+ * until the bulkfree scan, and the flush that commits it needs room too, so
+ * it is let into the half of the reserve no write enters and stopped at
+ * half of that.  In emergency mode, which is there for removals and refuses
+ * every other change of a name, nothing stops it here.
+ */
+static int
+hammer2_remove_refused(hammer2_inode_t *dip)
+{
+	hammer2_pfs_t *pmp = dip->pmp;
+
+	if (pmp->flags & HAMMER2_PMPF_EMERG)
+		return (0);
+	return (hammer2_vfs_enospace(dip, 0, current_cred()) > 1 &&
+	    (int64_t)pmp->free_nominal < (int64_t)pmp->free_reserved / 4);
+}
+
+/*
  * Remove a name, which is upstream's hammer2_remove() and hammer2_rmdir()
  * with isdir telling them apart, as the unlink XOP already does.  The
  * XOP finds the entry by name and deletes it; hammer2_inode_get() on its
@@ -535,7 +557,7 @@ hammer2_vop_nremove(struct inode *dir, struct dentry *dentry, int isdir)
 	if (dip->pmp->rdonly)
 		return (-EROFS);
 	hammer2_pfs_memory_wait(dip->pmp);	/* Linux: hammer2_vfs_modifying() */
-	if (hammer2_vfs_enospace(dip, 0, current_cred()) > 1)
+	if (hammer2_remove_refused(dip))	/* XXX Linux */
 		return (-ENOSPC);
 
 	hammer2_trans_init(dip->pmp, 0);
