@@ -1790,14 +1790,15 @@ kdmsg_state_cleanuptx(kdmsg_msg_t *msg)
 	/*
 	 * Deferred abort after transmission.
 	 *
-	 * XXX Linux: after the CREATE only.  An abort is deferred for a state
-	 * still NEW, which its CREATE ends.  At any later message the abort
+	 * XXX Linux: after the CREATE only, which a first reply's CREATE is
+	 * not.  An abort is deferred for a state still NEW, which the message
+	 * that made the state ends.  At any later message the abort
 	 * is running on another thread, between its two holds of msglk, or
 	 * the recursion that marked the state DYING has yet to reach it, and
 	 * a second one here would run the state's callback on this thread,
 	 * under whatever locks the writer of the message holds.
 	 */
-	if ((cmd & DMSGF_CREATE) &&
+	if ((cmd & (DMSGF_CREATE | DMSGF_REPLY)) == DMSGF_CREATE &&
 	    (state->flags & (KDMSG_STATE_ABORTING | KDMSG_STATE_DYING)) &&
 	    (state->rxcmd & DMSGF_DELETE) == 0) {
 		kdio_printf(iocom, 5,
