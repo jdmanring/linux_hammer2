@@ -1367,7 +1367,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	# answer (0 ok, 1 stale, 2 range):
 	#   P0  lease_plaintext 0: refused NOSUPP as a link that did not bind
 	#       the cluster by key (A1); the parameter set to 1 after it
-	#   P1  rec: record 0; P2 term 1: ok, 1; P3 term 1 again: stale, 1
+	#   P1  rec: record 0; P2 term 1: ok, 1; P3 term 1 again, the same member: ok, 1
 	#   P4  term 65538: range with the grant's step line, record 1
 	#   P5  term 2^32: range with no step line, never truncated to 0
 	#   P6  rec carrying a record at 0xFFFFFFFF: record 65537, raised by
@@ -1400,7 +1400,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		}
 		lok p1 0 0; check "p1: rec is answered with the record, term 0" $? "$(lrp p1)"
 		lok p2 0 1; check "p2: term 1 is granted, the record 1" $? "$(lrp p2)"
-		lok p3 1 1 && [ "$(dl p3 p2 answered)" = 1 ]; check "p3: term 1 again is stale, with the answer's line" $? "$(lrp p3); $(val p3-lines)"
+		lok p3 0 1 && [ "$(dl p3 p2 answered)" = 0 ]; check "p3: term 1 again is granted again to the member it was granted to, no refusal's line" $? "$(lrp p3); $(val p3-lines)"
 		lok p4 2 1 && [ "$(dl p4 p3 step)" = 1 ] && [ "$(dl p4 p3 answered)" = 1 ]; check "p4: term 65538 over a record of 1 is out of range, the grant's step line printed" $? "$(lrp p4); $(val p4-lines)"
 		lok p5 2 1 && [ "$(dl p5 p4 step)" = 0 ] && [ "$(dl p5 p4 answered)" = 1 ]; check "p5: a term of 2^32 is out of range before the grant, never truncated" $? "$(lrp p5); $(val p5-lines)"
 		lok p6 0 65537; check "p6: a record at 0xFFFFFFFF raises the term by the step and no further" $? "$(lrp p6)"

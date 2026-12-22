@@ -1984,10 +1984,10 @@ reopen)
 	redial "$2"
 	;;
 wtimes)
-	# wtimes <tag>: on the voter, its newest renewal, setup and refusal
-	# lines against its newest served LEASETERM, and its first after the
-	# newest renewal, on its own clock, in ms; a serve's start is its
-	# line's stamp less its ms field. The newest renewal is the newest before
+	# wtimes <tag>: on the voter, its newest renewal, setup and refused
+	# gather against its newest served LEASETERM, on its own clock, in ms;
+	# a serve's start is its line's stamp less its ms field. The newest
+	# renewal is the newest before
 	# the last serve: a KASAN run read the next term's renewal, 0.8 s after
 	# its grant and before this read, as the voter's newest
 	kl > /tmp/h2wt
@@ -1995,14 +1995,14 @@ wtimes)
 	function ts(s) { sub(/^\[ */, "", s); sub(/\].*/, "", s); return s * 1000 }
 	/lease: renewed by serial/ { nr++; rt[nr] = ts($0) }
 	/lease: promise from the device.s setup/ { set = ts($0) }
-	/hammer2: lease term [0-9]* refused: promised by / { ref = ts($0); nref++
-		why = $0; sub(/.* promised by /, "", why); sub(/ for [0-9]* ms more$/, "", why)
-		left = $0; sub(/.* for /, "", left); sub(/ ms more$/, "", left) }
+	/hammer2: lease gather by .*, promised by / { ref = ts($0); nref++
+		why = $0; sub(/.* promised by /, "", why)
+		left = $0; sub(/.* term granted for /, "", left); sub(/ ms more.*$/, "", left) }
 	/HM2 leaseterm [0-9]* from .* answered 7,/ { a7++ }
 	/H2 SERVE leaseterm / { ms = $0; sub(/.* ms=/, "", ms); srv = ts($0) - ms; ns++; sv[ns] = srv }
 	END {
 		for (i = 1; i <= nr; i++) if (!ns || rt[i] < sv[ns]) ren = rt[i]
-		for (i = 1; i <= ns; i++) if (sv[i] > ren && !first) first = sv[i]
+		if (ref > ren) first = ref
 		printf "%s-refused %d\n%s-why %s\n%s-left %d\n%s-answered7 %d\n", t, nref, t, why == "" ? "none" : why, t, left, t, a7
 		printf "%s-request-renewal %d\n", t, ren && first ? first - ren : -1
 		printf "%s-grant-renewal %d\n", t, ren && srv ? srv - ren : -1
@@ -2489,7 +2489,7 @@ lines)
 	# replica's renewals by what each pong carried
 	echo "lease-renew-age $(klog 'lease: renewal from serial [0-9-]* term [0-9]*, age ')"
 	echo "lease-renew-other $(klog 'lease: renewal from serial .*, not a member')"
-	echo "lease-renew-unset $(klog 'lease: renewal from serial .*, anchor unset')"
+	echo "lease-renew-unset $(klog 'lease: renewal from serial .*, no anchor: an old token')"
 	echo "lease-renew-agemax $(kl | sed -n 's/.*lease: renewal from serial .*, age \([0-9]*\) ms$/\1/p' | sort -n | tail -1)"
 	echo "lease-renewed $(klog 'lease: renewed by serial')"
 	echo "lease-renewed-odd $(kl | grep 'lease: renewed by serial' | grep -vc 'state serving, L 10000 ms, ')"
@@ -4098,8 +4098,8 @@ if [ "$LEASE" != 0 ]; then
 		    case "$(val $1 $2-last)" in $4) true;; *) false;; esac
 	}
 	lrw() { echo "$(lr "$1" $2); waits $(val "$1" $2-waited) of $(val "$1" $2-waitms) ms; last: $(val "$1" $2-last)"; }
-	PR="a member's promise holds, error 11, term 2, members 2, records 2, votes 1, peer CL, *"
-	E3="elected, error 0, term 3, members 2, records 2, votes 2, peer CL, record term 3 data_term 3 held 1"
+	PR="a member's promise holds, error 11, term 0, members 2, records 2, votes 0, peer CL, *"
+	E2="elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1"
 	# the bound's line (part b): one, by the work, its newest majority anchor
 	# 10 to 11 s old, the timer wheel's level for a 10 s delay being 512 ms
 	lapsed_ok() { lm=$(num "$(val "$1" lease-lapsed-ms)" 0); [ "$(num "$(val "$1" lease-lapsed)" 0)" = 1 ] && [ "$(num "$(val "$1" lease-lapsed-serve)" 1)" = 0 ] && [ "$lm" -ge 10000 ] && [ "$lm" -lt 11000 ]; }
@@ -4115,8 +4115,8 @@ if [ "$LEASE" != 0 ]; then
 		el "$LH" h1 1 "another member leads, error 30, term 0, members 2, records 2, votes 0, peer CL, record term 0 data_term 0 held 0"; check "elect: H, first, gathers L's record and answers that another member leads, the tie going to the lower pfs_fsid" $? "$(lr "$LH" h1)"
 		el "$LL" l1 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1"; check "elect: L elects itself at term 1 with H's grant" $? "$(lr "$LL" l1)"
 		el "$LH" h2 1 "another member leads, error 30, term 0, members 2, records 2, votes 0, peer CL, record term 1 data_term 0 held 0"; check "elect: H again answers that L, now held, leads, its record at L's term" $? "$(lr "$LH" h2)"
-		elw "$LL" l2 "$PR" "$E3"; check "elect: L's second election, inside W of H's grant of term 1, is refused by H's promise, waits and takes term 3" $? "$(lrw "$LL" l2)"
-		rec "$LL" 3 3 1 && rec "$LH" 3 0 0; check "elect: the media carry L at term 3 held and H at term 3 not held, every row cut 0" $? "L $(rr "$LL") H $(rr "$LH")";;
+		elw "$LL" l2 "$PR" "$E2"; check "elect: L's second election, inside W of H's grant of term 1, is refused by H's promise with no term moved, waits and takes term 2" $? "$(lrw "$LL" l2)"
+		rec "$LL" 2 2 1 && rec "$LH" 2 0 0; check "elect: the media carry L at term 2 held and H at term 2 not held, every row cut 0" $? "L $(rr "$LL") H $(rr "$LH")";;
 	down)
 		[ "$(num "$(val B lease-detached)" 0)" -ge 1 ]; check "down: B's element of A detached once the relay hung the pair up" $? "detach lines after the hang-up $(val B lease-detached)"
 		for t in d1 d2 d3; do
@@ -4143,13 +4143,13 @@ if [ "$LEASE" != 0 ]; then
 		else
 			[ "$(val "$LL" lu-rc)" = 0 ]; check "restart: L's CL unmounts" $? "${LL:-?} rc $(val "$LL" lu-rc)"
 			el "$LH" hr '[1-9]*' "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer CL, record term 1 data_term 0 held 0" && [ "$(val "$LH" hr-mode)" = ro ]; check "restart: H's remount to read-write is refused ENOTCONN by rule 1, L, unmounted, answering no lease request" $? "$(lr "$LH" hr); mode $(val "$LH" hr-mode)"
-			elw "$LL" lr "$PR" "$E3" && [ "$(val "$LL" lr-mode)" = rw ]; check "restart: L's fresh read-write mount, inside W of H's grant of term 1, waits out H's promise and is elected at term 3" $? "$(lrw "$LL" lr); mode $(val "$LL" lr-mode)"
-			rec "$LL" 3 3 1 && rec "$LH" 3 0 0; check "restart: the media carry L at term 3 held and H at term 3 not held" $? "L $(rr "$LL") H $(rr "$LH")"
+			elw "$LL" lr "$PR" "$E2" && [ "$(val "$LL" lr-mode)" = rw ]; check "restart: L's fresh read-write mount, inside W of H's grant of term 1, waits out H's promise and is elected at term 2" $? "$(lrw "$LL" lr); mode $(val "$LL" lr-mode)"
+			rec "$LL" 2 2 1 && rec "$LH" 2 0 0; check "restart: the media carry L at term 2 held and H at term 2 not held" $? "L $(rr "$LL") H $(rr "$LH")"
 		fi;;
 	renew)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ]; check "renew: L's remount to read-write elects it at term 1" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode)"
 		ra=$(num "$(val "$LL" lease-renew-age)" 0); amax=$(num "$(val "$LL" lease-renew-agemax)" 99999)
-		[ "$ra" -ge 10 ] && [ "$amax" -lt 3750 ] && [ "$(num "$(val "$LL" lease-renew-other)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-renew-unset)" 1)" = 0 ]; check "renew: L anchors H's renewals as a member's, at least 10 aged, each under 3.75 s after the last" $? "${LL:-?} aged $ra, largest age ${amax} ms, not a member $(val "$LL" lease-renew-other), anchor unset $(val "$LL" lease-renew-unset)"
+		[ "$ra" -ge 10 ] && [ "$amax" -lt 3750 ] && [ "$(num "$(val "$LL" lease-renew-other)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-renew-unset)" 1)" = 0 ]; check "renew: L anchors H's renewals as a member's, at least 10 aged, each under 3.75 s after the last" $? "${LL:-?} aged $ra, largest age ${amax} ms, not a member $(val "$LL" lease-renew-other), an old token $(val "$LL" lease-renew-unset)"
 		f1=$(num "$(val "$LL" r1-from)" 0); b1=$(num "$(val "$LH" r1-by)" 0)
 		[ "$b1" -ge 10 ] && [ $((f1 - b1)) -le 1 ] && [ $((b1 - f1)) -le 1 ] && [ "$(num "$(val "$LH" lease-renewed-odd)" 1)" = 0 ] && [ "$(num "$(val "$LH" lease-renewed-skew)" 1)" = 0 ]; check "renew: H records as many renewals as L anchored, within one, each a serving pong of L 10000 ms on the link H granted on" $? "${LL:-?} anchored $f1, ${LH:-?} renewed $b1 by the hang-up; other pongs $(val "$LH" lease-renewed-odd), other serial $(val "$LH" lease-renewed-skew)"
 		f2=$(num "$(val "$LL" r2-from)" 0); b2=$(num "$(val "$LH" r2-by)" 0)
@@ -4169,13 +4169,13 @@ if [ "$LEASE" != 0 ]; then
 		else
 			why="a renewal" since=$(num "$(val "$LH" wt-grant-renewal)" -1) sn="its newest renewal"
 		fi
-		elw "$LL" lw "$PR" "$E3" && [ "$(val "$LL" lw-mode)" = rw ]; check "wait: L's read-write remount is refused by H's promise, waits and is elected at term 3" $? "$(lrw "$LL" lw); $(val "$LL" lw-ms) ms; mode $(val "$LL" lw-mode)"
-		[ "$(val "$LH" wt-refused)" = 1 ] && [ "$(val "$LH" wt-why)" = "$why" ] && [ "$(val "$LH" wt-answered7)" = 1 ]; check "wait: H refuses term 2 once, promised by $why, and answers PROMISED" $? "${LH:-?} refusals $(val "$LH" wt-refused) by $(val "$LH" wt-why), $(val "$LH" wt-left) ms left; answered PROMISED $(val "$LH" wt-answered7)"
+		elw "$LL" lw "$PR" "$E2" && [ "$(val "$LL" lw-mode)" = rw ]; check "wait: L's read-write remount is refused by H's promise, waits and is elected at term 2" $? "$(lrw "$LL" lw); $(val "$LL" lw-ms) ms; mode $(val "$LL" lw-mode)"
+		[ "$(val "$LH" wt-refused)" = 1 ] && [ "$(val "$LH" wt-why)" = "$why" ] && [ "$(val "$LH" wt-answered7)" = 0 ]; check "wait: H refuses the gather once, promised by $why, and is asked for no term" $? "${LH:-?} refusals $(val "$LH" wt-refused) by $(val "$LH" wt-why), $(val "$LH" wt-left) ms left; terms refused PROMISED $(val "$LH" wt-answered7)"
 		rf=$(num "$(val "$LH" wt-request-renewal)" -1)
-		[ "$rf" -ge 0 ] && [ "$rf" -lt 10000 ]; check "wait: L's request for term 2 reached H inside L of H's newest renewal, where a grant would give two holders" $? "${LH:-?} first LEASETERM served $rf ms after its newest renewal"
+		[ "$rf" -ge 0 ] && [ "$rf" -lt 10000 ]; check "wait: L's gather reached H inside L of H's newest renewal, where a grant would give two holders" $? "${LH:-?} the gather refused $rf ms after its newest renewal"
 		ge=$(num "$(val "$LH" wt-grant-end)" -9999)
-		[ "$since" -ge 10010 ] && [ "$ge" -ge -1 ]; check "wait: H grants term 3 at least W after $sn on its own clock, at or after the end its refusal named" $? "${LH:-?} serve of term 3 began $since ms after $sn, $ge ms after the refusal's end"
-		rec "$LL" 3 3 1 && rec "$LH" 3 0 0; check "wait: the media carry L at term 3 held and H at term 3 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
+		[ "$since" -ge 10010 ] && [ "$ge" -ge -1 ]; check "wait: H grants term 2 at least W after $sn on its own clock, at or after the end its refusal named" $? "${LH:-?} serve of term 2 began $since ms after $sn, $ge ms after the refusal's end"
+		rec "$LL" 2 2 1 && rec "$LH" 2 0 0; check "wait: the media carry L at term 2 held and H at term 2 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	lapse)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ]; check "lapse: L's remount to read-write elects it at term 1" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode)"
 		f1=$(num "$(val "$LL" r1-from)" 0)
@@ -4257,9 +4257,9 @@ if [ "$LEASE" != 0 ]; then
 			pcut=$(awk '/syncsnap: pruned verification clindex [0-9]* credited, / { print c; exit } /syncsnap: level clindex [0-9]* cut [0-9a-f]* error 0$/ { c = $0; sub(/.* cut /, "", c); sub(/ .*/, "", c) }' "$hk" 2>/dev/null)
 			[ -n "$pcut" ] && [ "$pcut" != 0000000000000000 ]; check "prune: the credited pruned pass recorded H's level at its own cut (7b)" $? "${LH:-?} level cut before the first credited line ${pcut:-none}"
 			# a new term: L's remount to read-only and back elects it at
-			# term 3; H's first pass after runs unpruned, and the pass after
+			# term 2; H's first pass after runs unpruned, and the pass after
 			# that prunes and is credited again (7b, section 7)
-			[ "$(val "$LL" lo-rc)" = 0 ] && elw "$LL" lj "$PR" "$E3" && [ "$(val "$LL" lw3-rc)" = 0 ] && [ "$(num "$(val "$LH" pt-newterm)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pt-pruned)" 1)" = 0 ] && [ "$(num "$(val "$LH" pt-ack-ok)" 0)" -ge 1 ]
+			[ "$(val "$LL" lo-rc)" = 0 ] && elw "$LL" lj "$PR" "$E2" && [ "$(val "$LL" lw3-rc)" = 0 ] && [ "$(num "$(val "$LH" pt-newterm)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pt-pruned)" 1)" = 0 ] && [ "$(num "$(val "$LH" pt-ack-ok)" 0)" -ge 1 ]
 			check "prune: in the term L's second election starts, H's first verified pass is unpruned and credited (7b, section 7)" $? "read-only rc $(val "$LL" lo-rc); $(lrw "$LL" lj); lw3 rc $(val "$LL" lw3-rc) in $(val "$LL" lw3-ms) ms; ${LH:-?} new-term refusals $(val "$LH" pt-newterm), verified $(val "$LH" pt-verified), pruned $(val "$LH" pt-pruned), acknowledged $(val "$LH" pt-ack-ok)"
 			[ "$(val "$LL" lw4-rc)" = 0 ] && [ "$(num "$(val "$LH" pq-credited)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" pq-staged-lw4)" 0)" -ge 1 ]
 			check "prune: after an unpruned verification in the new term H prunes and is credited again" $? "lw4 rc $(val "$LL" lw4-rc) in $(val "$LL" lw4-ms) ms; ${LH:-?} pruned $(val "$LH" pq-pruned), credited $(val "$LH" pq-credited), lw4 on H's device $(val "$LH" pq-staged-lw4)"
@@ -4273,7 +4273,7 @@ if [ "$LEASE" != 0 ]; then
 		# (so its prune was decided in the old term), and L's second
 		# election, whose majority needs H's grant, ended while the hold
 		# was still on: the term moved between the decision and the verdict
-		if [ "$(val "$LH" pn-prune)" != "$([ "$PRUNEARM" = set ] && echo "1 48 0" || echo "0 48 1")" ] || [ "$(num "$(val "$LH" vx-held)" 0)" != 1 ] || [ "$(num "$(val "$LH" vx-early)" 1)" != 0 ] || [ "$(num "$(val "$LH" vx-newterm-before)" 1)" != 0 ] || [ "$(val "$LL" lo-rc)" != 0 ] || ! elw "$LL" lj "$PR" "$E3"; then
+		if [ "$(val "$LH" pn-prune)" != "$([ "$PRUNEARM" = set ] && echo "1 48 0" || echo "0 48 1")" ] || [ "$(num "$(val "$LH" vx-held)" 0)" != 1 ] || [ "$(num "$(val "$LH" vx-early)" 1)" != 0 ] || [ "$(num "$(val "$LH" vx-newterm-before)" 1)" != 0 ] || [ "$(val "$LL" lo-rc)" != 0 ] || ! elw "$LL" lj "$PR" "$E2"; then
 			VOID="${VOID:+$VOID; }pruneraise: no term raised inside a held pruned verdict on H (prune $(val "$LH" pn-prune), hold $(val "$LH" vh-vhold) ms, held $(val "$LH" vx-held), ended before L's election returned $(val "$LH" vx-early), new-term passes before the hold $(val "$LH" vx-newterm-before); L's read-only rc $(val "$LL" lo-rc), $(lrw "$LL" lj))"
 		else
 			vv=$(val "$LH" vx-verdict); vk=${vv%% *}; va=${vv#* }
@@ -4453,7 +4453,7 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val H ec-precut-stream)" = whole ] && [ "$(num "$(val H ec-precut-warnings)" 1)" = 0 ] && [ "$(val H ec-vol-rc)" = 0 ] && [ "$(num "$(val H ec-fsck-rc)" 1)" = 0 ] && [ "$(num "$n" 0)" -ge 1 ] && [ "$k" = "$n" ]; check "outage: H's log to the cut is whole with no kernel report, and its image is clean at term 1, not held" $? "stream $(val H ec-precut-stream), reports $(val H ec-precut-warnings); rows $(val H ec-rows) reader rc $(val H ec-vol-rc), fsck rc $(val H ec-fsck-rc)"
 		[ "$(val "$LH" lb-serial)" = "h2wire$ecl" ] && [ "$(val "$LH" lb-root-rc)" = 0 ] && [ "$(val "$LH" lb-cl-rc)" = 0 ] && [ "$(val "$LH" hn-mode)" = ro ] && el "$LH" hn '[1-9]*' "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer *, record term 1 data_term 1 held 0"; check "outage: H boots on its cut image and, alone, is refused a read-write remount ENOTCONN" $? "${LH:-?} serial $(val "$LH" lb-serial), ROOT rc $(val "$LH" lb-root-rc), CL rc $(val "$LH" lb-cl-rc); $(lr "$LH" hn); mode $(val "$LH" hn-mode)"
 		# H's device was set up at its boot, so its promise can hold L once
-		t=$((2 + $(num "$(val "$LL" lr-waited)" 0)))
+		t=2	# a refused gather moves no term, however often it waits
 		[ "$(val "$LL" lo-cl-umount-rc)" = 0 ] && [ "$(val "$LL" lo-cl-mount-rc)" = 0 ] && [ "$(num "$(val "$LH" tls-handed)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" tls-hs-failed)" 1)" = 0 ] && [ "$(val "$LL" lr-rc)" = 0 ] && [ "$(val "$LL" lr-mode)" = rw ] && [ "$(val "$LL" lr-last)" = "elected, error 0, term $t, members 2, records 2, votes 2, peer CL, record term $t data_term $t held 1" ]; check "outage: L closes and opens its device, H dials again, and L is elected at term $t" $? "${LL:-?} unmount rc $(val "$LL" lo-cl-umount-rc), mount rc $(val "$LL" lo-cl-mount-rc); ${LH:-?} handed $(val "$LH" tls-handed), handshakes failed $(val "$LH" tls-hs-failed); $(lrw "$LL" lr)"
 		[ "$(val "$LL" lw2-rc)" = 0 ] && [ "$(num "$(val "$LH" oq-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" oq-media-lw2)" 0)" -ge 1 ]; check "outage: L's fsync at term $t is acknowledged, H's media holding lw2" $? "${LL:-?} rc $(val "$LL" lw2-rc) after $(val "$LL" lw2-ms) ms '$(val "$LL" lw2-err)'; ${LH:-?} verified $(val "$LH" oq-verified), media lw2 $(val "$LH" oq-media-lw2)"
 		fingerprint "$FIXDIR/wire-a.img" > "$W/fp.a"; fingerprint "$FIXDIR/wire-b.img" > "$W/fp.b"
@@ -4606,10 +4606,10 @@ if [ "$LEASE" != 0 ]; then
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lm-detached)" = 1 ]; check "join: L's remount to read-write elects it at term 1, its element of H detached" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode), detached $(val "$LL" lm-detached)"
 		[ "$(val "$LL" jo-rc)" = 0 ] && [ "$(val "$LL" jo-refused)" = 1 ]; check "join: the join disk's ROOT mounts on L, the holder, and its MASTER of CL is left unattached with one line (route 2)" $? "${LL:-?} mount rc $(val "$LL" jo-rc), refused joins $(val "$LL" jo-refused)"
 		[ "$(val "$LL" jc-rc)" != 0 ] && case "$(val "$LL" jc-err)" in *[Bb]usy*) true;; *) false;; esac; check "join: a pfs-create of the cluster id on L is refused EBUSY, CL being a member's" $? "${LL:-?} rc $(val "$LL" jc-rc), '$(val "$LL" jc-err)'"
-		[ "$(val "$LL" lo-rc)" = 0 ] && elw "$LL" lj "$PR" "$E3" && [ "$(val "$LL" lj-mode)" = rw ]; check "join: L's read-only then read-write remount, a second election that more than one local master would refuse, waits out H's promise and is elected at term 3" $? "read-only rc $(val "$LL" lo-rc); $(lrw "$LL" lj); mode $(val "$LL" lj-mode)"
+		[ "$(val "$LL" lo-rc)" = 0 ] && elw "$LL" lj "$PR" "$E2" && [ "$(val "$LL" lj-mode)" = rw ]; check "join: L's read-only then read-write remount, a second election that more than one local master would refuse, waits out H's promise and is elected at term 2" $? "read-only rc $(val "$LL" lo-rc); $(lrw "$LL" lj); mode $(val "$LL" lj-mode)"
 		[ "$(val "$LL" lw-rc)" = 0 ]; check "join: L writes and fsyncs a file as the holder" $? "${LL:-?} rc $(val "$LL" lw-rc)"
 		[ "$(num "$(val "$LL" js-skipped)" 0)" -ge 1 ] && [ "$(val "$LL" js-syncthreads)" = 1 ] && [ "$(val "$LL" jx-rc)" = 0 ]; check "join: the holder runs one sync thread, its own slot's, which skips its passes (route 3), and the join disk unmounts" $? "${LL:-?} skips $(val "$LL" js-skipped), sync threads $(val "$LL" js-syncthreads), unmount rc $(val "$LL" jx-rc)"
-		rec "$LL" 3 3 1 && rec "$LH" 3 0 0; check "join: the media carry L at term 3 held and H at term 3 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
+		rec "$LL" 2 2 1 && rec "$LH" 2 0 0; check "join: the media carry L at term 2 held and H at term 2 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	joinpre)
 		[ "$(val "$LL" jp-rc)" = 0 ] && [ "$(val "$LL" jp-refused)" = 0 ]; check "joinpre: the join disk opened on L before the dial joins its MASTER to L's CL, no member yet, with no refusal" $? "${LL:-?} mount rc $(val "$LL" jp-rc), refused joins $(val "$LL" jp-refused)"
 		el "$LL" jr '[1-9]*' "more than one local master, error 16, term 0, members 2, records 1, votes 0, peer none, record term 0 data_term 0 held 0" && [ "$(val "$LL" jr-mode)" = ro ] && [ "$(val "$LL" jr-detached)" = 0 ]; check "joinpre: L's remount to read-write is refused EBUSY, more than one local master, and L stays read-only with its link" $? "$(lr "$LL" jr); mode $(val "$LL" jr-mode), detached $(val "$LL" jr-detached)"
