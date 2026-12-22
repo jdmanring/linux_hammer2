@@ -2475,7 +2475,7 @@ rollback)
 lines)
 	echo "lease-refused $(( $(klog 'HM2 lease[a-z]* refused') + $(klog 'HM2 verified refused') ))"
 	echo "lease-credited $(klog 'lease: verified from')"
-	echo "lease-notcounted $(klog 'not counted, holding')"
+	echo "lease-notcounted $(klog 'not counted, holding')"; echo "lease-noterm $(klog 'not counted, holding 0')"
 	echo "lease-bound $(klog 'refused: more than')"
 	# the holder's fsync waits (row 7, part c): credited, idle, out of time
 	echo "lease-fsync-acked $(klog 'lease: fsync ticket [0-9]* acked')"
@@ -4625,10 +4625,10 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val $1 lease-threads-cl)" = $w ] && { [ "$(val $1 lease-cl-mode)" != rw ] || [ "$(num "$(val $1 lease-skipped)" 0)" -ge 1 ]; }
 	}
 	t2 A && t2 B; check "lease: each CL's own slot runs its sync thread (T2), and a CL read-write, the holder, skips its passes (route 3)" $? "A threads $(val A lease-threads-cl) mode $(val A lease-cl-mode) skips $(val A lease-skipped); B threads $(val B lease-threads-cl) mode $(val B lease-cl-mode) skips $(val B lease-skipped)"
-	# restart: L, unmounted, refuses H's gather once
-	nrf=0; [ "$LEASE" = restart ] && nrf=1
+	# restart: L, unmounted, refuses H's gather once; behind: H thawed verifies while L holds no term, and L counts none of it
+	nrf=0; [ "$LEASE" = restart ] && nrf=1; ncl=0; [ "$LEASE-$HEALTHY" = healthy-behind ] && ncl=$(num "$(val "${LL:-A}" lease-noterm)" 0)
 	rfl=$(num "$(val "${LL:-A}" lease-refused)" 9); rfh=$(num "$(val "${LH:-B}" lease-refused)" 9)
-	[ "$(num "$(val A lease-notcounted)" 1)" = 0 ] && [ "$(num "$(val B lease-notcounted)" 1)" = 0 ]; check "lease: every VERIFIED a member received was credited, none named another term or cut (row 7)" $? "not counted A $(val A lease-notcounted), B $(val B lease-notcounted); credited A $(val A lease-credited), B $(val B lease-credited)"
+	[ "$(num "$(val "${LL:-A}" lease-notcounted)" 9)" = "$ncl" ] && [ "$(num "$(val "${LH:-B}" lease-notcounted)" 9)" = 0 ]; check "lease: every VERIFIED a member received was credited, none named another term or cut (row 7), but those L had while it held no term ($ncl)" $? "not counted A $(val A lease-notcounted), B $(val B lease-notcounted); credited A $(val A lease-credited), B $(val B lease-credited)"
 	[ "$rfl" = $nrf ] && [ "$rfh" = 0 ] && [ "$(num "$(val A lease-bound)" 1)" = 0 ] && [ "$(num "$(val B lease-bound)" 1)" = 0 ]; check "lease: the servers refused only what the cell predicts ($nrf by L) and the bound refused no term" $? "refusals L $rfl, H $rfh; bound lines A $(val A lease-bound), B $(val B lease-bound)"
 	[ "$fa" = 0 ] && [ "$fb" = 0 ]; check "lease: both volumes are clean by fsck_hammer2" $? "A rc $fa, B rc $fb"
 fi
