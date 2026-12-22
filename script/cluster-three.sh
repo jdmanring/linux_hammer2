@@ -49,7 +49,7 @@
 #   suspend   the holder's machine is suspended to memory and the other two
 #             elect one of themselves. Woken, it must find its bound passed
 #             before it answers a read; then as minority's heal. The guest
-#             needs <suspend-to-mem enabled='yes'/> in its definition.
+#             needs <suspend-to-mem enabled='yes'/> and no watchdog that resets.
 #   quorum    both others lose power under the holder's fsyncs, one after the
 #             other. The first returns on an image taken before the writes and
 #             is refused; the holder is elected with its vote and overwrites
@@ -527,7 +527,7 @@ steps_suspend() {
 	phase $P lease.sh rw lm; phase $P lease.sh write w1
 	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
 	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N"); d=$(domof $P)
-	phase $P three.sh zzz zz w1
+	case $($VIRSH dumpxml "$d") in *"<watchdog model='itco' action='reset'"*) cnr "$d has a watchdog that resets it after a wake; define it with action='none'";; esac; phase $P three.sh zzz zz w1
 	n=0; until [ "$($VIRSH domstate "$d")" = pmsuspended ]; do sleep 1; n=$((n + 1)); [ $n -le 60 ] || cnr "$d did not suspend in a minute"; done
 	phase $N lease.sh rw nn; phase $N lease.sh write wn; phase $O three.sh has h2 wn
 	$VIRSH dompmwakeup "$d" > /dev/null 2>&1 || cnr "$d did not wake"
