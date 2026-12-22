@@ -217,7 +217,10 @@ sh /tmp/kmsg-stream.sh --started $K
 trap 'kill $KPID 2>/dev/null' EXIT
 kl() { sh /tmp/kmsg-stream.sh --read $K; }	# every read waits for the reader first
 klog() { kl | grep -c "$1"; }
-threads() { ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^hammer2-msg' /tmp/h2ps; true; } || echo unread; }
+threads() { ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^hammer2\(\.[0-9]\)\{0,1\}-msg' /tmp/h2ps; true; } || echo unread; }
+# the message threads of connection entry <n>, by pid; entry 0's name has
+# no number
+tids() { ps -eo pid=,comm= | awk -v e="$([ "$1" = 0 ] || echo ".$1")" 'index($2, "hammer2" e "-msg") == 1 { print $1 }' | sort | tr '\n' ' '; }
 A=/tmp/h2attach
 M=/mnt/h2d
 { echo scan > /sys/kernel/debug/kmemleak && echo scan > /sys/kernel/debug/kmemleak && echo clear > /sys/kernel/debug/kmemleak; } 2>/dev/null; echo "kmemleak-cleared"	# an earlier run's leaks are its own
@@ -623,13 +626,18 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	snap arm20
 	arm_link arm20 7960 --keyring $RING --admit $K7 --key $K7
 	echo "arm20-wait-handed $(until_n 150 $((h0 + 2)) handed)"; sleep 8; after arm20
-	snap arm21
+	snap arm21; echo "arm21-first0 $(tids 0)"; echo "arm21-second0 $(tids 1)"
 	arm_link arm21 7959 --keyring $RING --admit $K7 --key $K7
 	echo "arm21-wait-handed $(until_n 150 $((h0 + 2)) handed)"; sleep 8; after arm21
-	snap arm22
+	echo "arm21-first1 $(tids 0)"; echo "arm21-second1 $(tids 1)"
+	# the agent is stopped while both dials hand in, so all four requests
+	# are pending together, and none has completed when it goes on
+	snap arm22; TLPIDS=$(pgrep -x tlshd); kill -STOP $TLPIDS
 	$A --attach $M --attach2 $M2 --action tlslink --port 7958 --keyring $RING --admit $K8 --key $K8 > /tmp/h2tls-arm22a.out 2>&1 & A8=$!
 	$A --attach $M --attach2 $M2 --action tlslink --port 7957 --keyring $RING --admit $K9 --key $K9 > /tmp/h2tls-arm22b.out 2>&1 & A9=$!
 	wait $A8; echo "arm22a-rc $?"; wait $A9; echo "arm22b-rc $?"
+	echo "arm22-pending handed=$(($(handed) - h0)) refused=$(($(refused) - r0)) stopped=$(for p in $TLPIDS; do ps -o stat= -p $p; done | grep -c '^T')"
+	kill -CONT $TLPIDS
 	echo "arm22-wait-handed $(until_n 150 $((h0 + 4)) handed)"; sleep 8; after arm22
 	snap arm23
 	arm_link arm23 7956 --tls none
@@ -716,10 +724,11 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	for i in 1 2 3 4 5 6 7 8; do
 		$A --attach $M --action tlsclient --key $K1 --port $((7940 + i)) --hold-max-ms 25000 > /tmp/h2tls-arm24-$i.out 2>&1 & pids="$pids $!"
 		n=0; until grep -q 'errno=' /tmp/h2tls-arm24-$i.out 2>/dev/null; do sleep 0.1; n=$((n + 1)); [ $n -gt 50 ] && break; done
+		sleep 0.5	# deadlines apart, so one that ends them all is seen
 	done
 	until_n 250 $((to0 + 7)) refused 'the handshake timed out' >/dev/null
 	wait $pids
-	echo "arm24 taken=$(cat /tmp/h2tls-arm24-*.out | grep -c 'errno=0\b') busy=$(cat /tmp/h2tls-arm24-*.out | grep -c 'errno=16\b') timedout=$(($(refused 'the handshake timed out') - to0))"
+	echo "arm24 taken=$(cat /tmp/h2tls-arm24-*.out | grep -c 'errno=0\b') busy=$(cat /tmp/h2tls-arm24-*.out | grep -c 'errno=16\b') timedout=$(($(refused 'the handshake timed out') - to0)) ended=$(sed -n 's/.*eof=1 .*ms=//p' /tmp/h2tls-arm24-[1-7].out | grep -c .) shortest=$(sed -n 's/.*eof=1 .*ms=//p' /tmp/h2tls-arm24-[1-7].out | sort -n | head -n 1)"
 
 	# arm 8, an unmount under a pending request
 	: > $T/trace; snap arm8; to0=$(refused 'the handshake timed out'); late0=$to0
@@ -1466,10 +1475,10 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	# four threads however many were up.
 	t0=$(num "$(field " $(val arm20-before)" threads)" -1)
 	[ "$t0" -ge 4 ] && [ "$(d arm20 arm20 handed)" = 2 ] && [ "$(a arm20 threads)" = $((t0 + 4)) ] && [ "$(d arm20 arm20 silent)" = 0 ] && [ "$(d arm20 arm20 terminated)" = 0 ]; check "arm 20: a link by a second key stands beside the first" $? "keys $(val arm20-keys); handed $(d arm20 arm20 handed), threads $t0 to $(a arm20 threads), peer-silent $(d arm20 arm20 silent), terminated $(d arm20 arm20 terminated)"
-	[ "$(d arm21 arm21 handed)" = 2 ] && [ "$(a arm21 threads)" = $((t0 + 4)) ] && [ "$(d arm21 arm21 silent)" = 0 ]; check "arm 21: a redial by that key replaces its own link alone" $? "handed $(d arm21 arm21 handed), threads $(a arm21 threads), peer-silent $(d arm21 arm21 silent)"
-	[ "$(d arm22 arm22 handed)" = 4 ] && [ "$(a arm22 threads)" = $((t0 + 12)) ] && [ "$(d arm22 arm22 refused)" = 0 ]; check "arm 22: two dials started together both link, neither ending the other's handshake" $? "rc $(val arm22a-rc) $(val arm22b-rc), handed $(d arm22 arm22 handed), refused $(d arm22 arm22 refused), threads $(a arm22 threads)"
+	[ "$(d arm21 arm21 handed)" = 2 ] && [ "$(a arm21 threads)" = $((t0 + 4)) ] && [ "$(d arm21 arm21 silent)" = 0 ] && [ -n "$(val arm21-first0)" ] && [ "$(val arm21-first0)" = "$(val arm21-first1)" ] && [ "$(val arm21-second0 | wc -w)" = 4 ] && [ "$(val arm21-second1 | wc -w)" = 4 ] && [ "$(printf '%s\n' $(val arm21-second0) $(val arm21-second1) | sort | uniq -d | grep -c .)" = 0 ]; check "arm 21: a redial by that key replaces its own link alone" $? "first entry's threads $(val arm21-first0)then $(val arm21-first1); second's $(val arm21-second0)then $(val arm21-second1); handed $(d arm21 arm21 handed), threads $(a arm21 threads), peer-silent $(d arm21 arm21 silent)"
+	[ "$(d arm22 arm22 handed)" = 4 ] && [ "$(a arm22 threads)" = $((t0 + 12)) ] && [ "$(d arm22 arm22 refused)" = 0 ] && case "$(val arm22-pending)" in "handed=0 refused=0 stopped="[1-9]*) true;; *) false;; esac; check "arm 22: two dials pending together both link, neither ending the other's handshake" $? "while the agent stood still $(val arm22-pending); rc $(val arm22a-rc) $(val arm22b-rc), handed $(d arm22 arm22 handed), refused $(d arm22 arm22 refused), threads $(a arm22 threads)"
 	[ "$(d arm23 arm23 handed)" = 2 ] && [ "$(a arm23 threads)" = $((t0 + 16)) ] && [ "$(val arm23-threads-gone)" = 0 ]; check "arm 23: a plaintext link ends no keyed one, and the unmounts end them all" $? "handed $(d arm23 arm23 handed), threads $(a arm23 threads), after the unmounts $(val arm23-threads-gone)"
-	[ "$(num "$(field " $(val arm24)" taken)" -1)" = 7 ] && [ "$(num "$(field " $(val arm24)" busy)" -1)" = 1 ] && [ "$(num "$(field " $(val arm24)" timedout)" -1)" = 7 ]; check "arm 24: seven handshakes wait together, an eighth is refused, and each of the seven runs out its own bound" $? "$(val arm24)"
+	[ "$(num "$(field " $(val arm24)" taken)" -1)" = 7 ] && [ "$(num "$(field " $(val arm24)" busy)" -1)" = 1 ] && [ "$(num "$(field " $(val arm24)" timedout)" -1)" = 7 ] && [ "$(num "$(field " $(val arm24)" ended)" -1)" = 7 ] && [ "$(num "$(field " $(val arm24)" shortest)" 0)" -ge $(( $(num "$(val tls-timeout-ms)" 10000) - 250 )) ]; check "arm 24: seven handshakes wait together, an eighth is refused, and each of the seven runs out its own bound" $? "$(val arm24)"
 
 	r=$(val arm3); c=$(val arm3-capture)
 	[ "$(field "$r" server)" = 0 ] && [ "$(field "$r" client)" = 0 ] && [ "$(d arm3 arm3 handed)" = 2 ] && [ "$(a arm3 threads)" = 4 ]; check "arm 3: the plaintext control is linked at both ends" $? "$r, handed $(d arm3 arm3 handed), threads $(a arm3 threads)"
