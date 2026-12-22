@@ -2035,20 +2035,20 @@ bgdone)
 	;;
 relinked)
 	# relinked <tag>: in klog order from the round hold on: the hang-up's
-	# detach inside the hold, the held pass's end, then the target the next
-	# pass found and its verified line; and that no pass verified between
+	# detach inside the hold, the held pass's end, then the passes begun and
+	# the targets taken after it (a standing one prints no line) and verified
 	kl | awk '/hammer2: sync round held/ { a = 1; next }
 	    !a { next }
 	    /remote element CL at clindex 1 detached/ && !e { d++ }
 	    /hammer2: sync round hold ended/ { e = 1 }
 	    /syncsnap: (unverified|detached) clindex/ { x++ }
 	    /syncsnap: verified clindex/ { if (!x) early++; else if (k) v++ }
-	    x && /syncsnap: target CL.h2sync-tgt kept/ { k++ }
-	    x && !k && /syncsnap: target CL.h2sync-tgt taken/ { t++ }
+	    x && /syncsnap: begin clindex/ { k++ }
+	    x && k == 1 && /syncsnap: target CL.h2sync-tgt taken/ { t++ }
 	    END { print d + 0, x + 0, early + 0, k + 0, t + 0, v + 0 }' > /tmp/h2rl
 	read d x early k t v < /tmp/h2rl; rm -f /tmp/h2rl
 	echo "$2-inhold $d"; echo "$2-ended $x"; echo "$2-early $early"
-	echo "$2-kept $k"; echo "$2-taken $t"; echo "$2-verified $v"
+	echo "$2-begun $k"; echo "$2-taken $t"; echo "$2-verified $v"
 	;;
 t2)
 	# t2 <tag> <name>: T2, an fsync of that unchanged file in the background,
@@ -4215,7 +4215,7 @@ if [ "$LEASE" != 0 ]; then
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ]; check "relink: L elected at term 1 writes lw and H's pass verifies it onto H's media" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), media lw $(val "$LH" cp-media-lw)"
 		[ "$(num "$(val "$LH" rl-held)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rl-acted)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rk-inhold)" 0)" -ge 1 ]; check "relink: the pair is hung up while H's pass is held after a round that acted" $? "${LH:-?} held $(val "$LH" rl-held) after acting on $(val "$LH" rl-acted), detaches $(val "$LH" lease-detached), inside the hold $(val "$LH" rk-inhold)"
 		[ "$(val A da-rc)" = 0 ] && [ "$(val B db-rc)" = 0 ] && [ "$(num "$(val "$LL" tls-refused)" 0)" = 0 ]; check "relink: both ends dial again over TLS" $? "A rc $(val A da-rc), threads left $(val A da-threads); B rc $(val B db-rc), threads left $(val B db-threads)"
-		[ "$(num "$(val "$LH" rk-ended)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rk-early)" 1)" = 0 ] && [ "$(num "$(val "$LH" rk-kept)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rk-taken)" 1)" = 0 ]; check "relink: the held pass ends unverified, and the next one finds its target standing" $? "${LH:-?} ended unverified $(val "$LH" rk-ended), verified before that $(val "$LH" rk-early), target then kept $(val "$LH" rk-kept) taken $(val "$LH" rk-taken)"
+		[ "$(num "$(val "$LH" rk-ended)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rk-early)" 1)" = 0 ] && [ "$(num "$(val "$LH" rk-begun)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rk-taken)" 1)" = 0 ]; check "relink: the held pass ends unverified, and the next one finds its target standing" $? "${LH:-?} ended unverified $(val "$LH" rk-ended), verified before that $(val "$LH" rk-early), passes begun since $(val "$LH" rk-begun), targets the first of them took $(val "$LH" rk-taken)"
 		# the subject: the redial inside the bound keeps the term
 		[ "$(val "$LL" bd-rc)" = 0 ] && [ "$(num "$(val "$LL" lease-lapsed)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-refused-serve)" 1)" = 0 ]; check "relink: L's fsync of lw2 returns 0 in term 1, which never lapses" $? "${LL:-?} rc $(val "$LL" bd-rc) after $(val "$LL" bd-ms) ms '$(val "$LL" bd-err)'; lapsed $(val "$LL" lease-lapsed) at $(val "$LL" lease-lapsed-ms) ms, renewals refused $(val "$LL" lease-refused-serve), oldest renewal aged $(val "$LL" lease-renew-agemax) ms"
 		n=$(lrows "$LH" | grep -c .)
