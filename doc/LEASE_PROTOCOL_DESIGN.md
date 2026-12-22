@@ -1,10 +1,9 @@
 # The lease protocol: one writer per PFS, replicated by the pass
 
-Status: ruled, and built for two masters through row 9 of section 16's
-table, whose rows name the version that built each (1.0.130 to
-1.0.167). Not built: row 10's two-master cells, row 11's closing
-record, and stage 4, three masters. What was built is recorded in two
-places: the section "As built" at the end covers rows 2 to 5 and the
+Status: ruled, and built for two masters and for up to eight: the rows
+of section 16's table name the version that built each (1.0.130 to
+1.0.175), and its row 11, the closing record, is 1.1.0's. What was built
+is recorded in two places: the section "As built" at the end covers rows 2 to 5 and the
 first two increments of row 6, and everything later is recorded in the
 section it belongs to, in a paragraph that begins "As built" or under a
 heading that ends "as built". A
@@ -24,11 +23,10 @@ header and sections 1 to 6; sections 7 to 17), each round FIX-FIRST.
 Every finding was read at the line it named and either applied or
 refused with the line that refutes it. The fixes from the third round
 were not audited again, since three rounds is the limit for one
-artifact. Two properties the note leans on have no reading on record
-and are stated where they are used: the demotion pass reaching a
-stalled writer's leaf (section 7, so rule 2 is a candidate until that
-cell runs), and every latency figure for an acknowledged `fsync`
-(section 1, read first in 3.2).
+artifact. Two properties the note leaned on had no reading then and have
+one now: the demotion pass reaching a stalled writer's leaf (section 7;
+the `demote` cell at 1.0.166 and the `stale` cell at 1.0.174), and what an
+acknowledged `fsync` costs (section 1; `PERFORMANCE.md`).
 
 This note designs decision A's shape 5 (`doc/CLUSTER_PROTOCOL_DESIGN.md`,
 "One writer per PFS under a lease, replicated by P7's pass"): per PFS
@@ -3110,7 +3108,7 @@ something else and is redone.
 | 8 | shutdown state and demotion, three commits | stands, plus: the rollback by a pass from the target at promotion (P3) and the counter raise to the cut, both in the promotion path; demotion leaves by unmount and a read-only mount, not in place. Built: the shutdown state at the bound (1.0.164); P3 and rule 1's raise in the promotion path (1.0.165); rule 2 and the retry (1.0.166); the release a remount to read-only makes, for the planned handover (1.0.173) | 7, 10, 11 |
 | 8c | none | new: the lease's time. The ping and its reply carry the term and the record, anchors on both sides, the replica's wait `W`, the holder's bound into the shutdown state. Loopback arm first, as 4b. Built: the renewal (1.0.155), the holder's bound (1.0.156), the voter's wait (1.0.157) | 8 |
 | 9 | `fail_lease_at` and the harness | stands, one phase name per section 13 placement; the harness is `cluster-wire.sh H2_LEASE=<cell>`; `fail_lease_at` and the elcut cell at the election (1.0.167) | 13 |
-| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171), the client's cut and the reconnect (1.0.172), the planned handover (1.0.173), the outage and the stale writer (with stage 4's first increment) | 13, 14 |
+| 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171), the client's cut and the reconnect (1.0.172), the planned handover (1.0.173), the outage and the stale writer (1.0.174, with stage 4's first increment), a late link, a record repeated or altered, and the demotion pass cut and starved (1.0.175) | 13, 14 |
 | 11 | record, rows, matrix rows | stands | |
 
 Order: 1, 2, 3, 4, 4b, 5, 6, 7, 8c, 7b, 8, 9, 10, 11. 8c moves ahead of
@@ -3128,7 +3126,8 @@ check. Section 17's ruling, taken again, replaces the hub with one
 connection per peer, and the stage is three increments: the connection
 per peer read between two hosts, with the lease unchanged; the lease
 over N members, read on three guests by `cluster-three.sh`; the
-three-member failure matrix. The duplicate check
+three-member failure matrix. Built: the first at 1.0.174, the other two at
+1.0.175. The duplicate check
 stands as a safety check, since votes and acknowledgments are counted
 per member.
 
