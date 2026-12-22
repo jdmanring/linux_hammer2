@@ -96,10 +96,11 @@ the line its work moves.
    `REMOTE_DEL` looped against unmount and remount), and the
    synchronization pass's error paths not yet driven by a fault knob.
 4. Section 16 row 11: the record, the rows, the matrix rows.
-5. Stage 4, three masters. The hub is read on two guests, with its
-   check for a duplicate registration, before the third guest is cloned,
-   since votes and acknowledgments are counted per member (the lease
-   note, sections 16 and 17).
+5. Stage 4, three masters. A device holds one connection per other
+   member, with no forwarder between them (the lease note, section 17,
+   "The ruling, taken again"). Three increments: the connections, read
+   between two hosts with the lease unchanged; the lease over N members;
+   the three-member failure matrix.
 6. Stage 6b, the ioctls against the lease: a `REMOTE_DEL` while
    connected read as the membership change decision B defines, on both
    hosts; the daemon dialing from a row; an unmount with a remote

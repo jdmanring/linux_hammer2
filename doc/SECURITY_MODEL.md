@@ -93,7 +93,13 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   userland service connects is admitted to every cluster the device has
   a row for; the test harness's `test/h2service.c` chooses whom to
   connect by a marker file. Run a plaintext cluster only between hosts on
-  a network you control.
+  a network you control. A device holds up to seven links at once, one
+  per key, and all plaintext links count as one: a new plaintext link
+  replaces a plaintext one, and neither ends a keyed link nor takes over
+  an element a keyed link has registered. Which element a span stands for
+  is the peer's word: a peer whose key binds the cluster can announce
+  another member's element and take its place here, so a key admits its
+  holder to the whole cluster and not to one element of it.
 - **What a connected peer can do**: the server serves a PFS whose
   cluster id a peer names, under the admission above. On a plaintext
   link the device announces every PFS present when the peer answers the
@@ -103,8 +109,9 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   outside the descriptor table do write the serving side's media,
   whatever the peer's span type. SNAPSHOT is served only from an
   admitted source that is mounted and is a MASTER element. The server
-  names the snapshot itself, `<source label>.h2sync-peer`, so a link
-  holds at most one per source PFS. A source label of 128 bytes or more
+  names the snapshot itself, `<source label>.h2sync-peer`, with the
+  connection's number before the suffix on every connection but the
+  first, so a link holds at most one per source PFS. A source label of 128 bytes or more
   is refused. Before taking it the server deletes an unmounted PFS of
   that name only if it is itself a snapshot; one of any other kind is
   kept and the command refused. SNAPDEL deletes only a snapshot the same
@@ -213,9 +220,10 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   next handshake, but a link already up stays up, since TLS
   authenticates once per connection, and an intake that fails leaves the
   old link and its record running, an older and broader binding
-  included when the new intake would have narrowed it. Unmounting the
-  volume ends such a link, or
-  removing the cluster's row stops its service at the next request, at
+  included when the new intake would have narrowed it. An intake that
+  succeeds under another key leaves the old key's link up too, unless the
+  peer's element is registered here and comes on the new link, which then
+  ends the old. Unmounting the volume ends such a link, or removing the cluster's row stops its service at the next request, at
   the cost of every peer of that cluster. The
   `cluster_tls_required` module parameter (0 by default) refuses a
   plaintext intake when set to 1. Not built: x509 certificates, deferred

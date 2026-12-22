@@ -67,7 +67,7 @@ remapped.
 | 12 | replay protection | deferred in the security table, trigger "a lease command admitted on a link that did not bind its cluster by key" | built in 3.2.4 |
 | 13 | the lease harness's form | `cluster-wire.sh H2_LEASE=<cell>`, which already carries the two guests, the relay, the keyed links and the log stream every cell reads | a new `script/cluster-lease.sh` |
 | 14 | a SLAVE beside a lease cluster | in P8: the healthy cell with a SLAVE added, read through one handover; at stage 4, which has the host that is no member (section 13) | out of P8, with the slave's source rule stated |
-| 17 | three members on one interface | a hub, inside the trust base (H1) | one connection per peer (H3) |
+| 17 | three members on one interface | one connection per peer (H3), ruled first as H1 and taken again at stage 4 ("The ruling, taken again") | a hub, inside the trust base (H1) |
 
 ## 1. What the pass costs, and what an acknowledged `fsync` would wait
 
@@ -2039,9 +2039,10 @@ bound runs. A candidate that a member answered "promised" sleeps `W`
 scaled once more by the rate bound, holding no lock, and asks once more;
 a second refusal is its caller's `EAGAIN`. Its first asking committed its
 own next term, so the asking after the wait takes the term after that.
-No asker is exempt: the key serial a renewal records is the cluster's
-pre-shared identity, one for every member (`hammer2_link_stage()` in
-`hammer2_iocom.c`). With two masters `W` is not what keeps one
+No asker is exempt: the serial a renewal records is the key of the pair
+the link joins (`hammer2_link_stage()` in `hammer2_iocom.c`), so it names
+the replica that renewed and not the holder it renewed with, and a voter
+cannot tell from it that the asker is that holder. With two masters `W` is not what keeps one
 holder, since a candidate needs the holder's own grant and the gather
 keeps it from asking (the `mount` cell's `EROFS`). Section 3's compare
 orders records by `data_term`, held, cut and `pfs_fsid`, so a candidate
@@ -2606,7 +2607,7 @@ A1 every lease command in those cells is refused. Two ways through: a
 `HAMMER2_LOCKDEBUG` knob admitting lease commands on a plaintext link,
 which the A1 control then also reads (refused with the knob off); or a
 relay that terminates TLS, which is section 17's H1 hub. The knob is the
-smaller and is what 3.2 needs before stage 4's hub exists.
+smaller and is what was built.
 
 ### Replay
 
@@ -2680,7 +2681,11 @@ is one peer member. A vote or acknowledgment is then counted once per
 key serial, and the span's `pfs_fsid` that registered on that link is
 checked against it, so a member reached by two links with two keys (a
 misconfiguration the key rule forbids) shows as two serials with one
-`pfs_fsid` and is refused rather than counted twice. Under H1's hub
+`pfs_fsid` and is refused rather than counted twice.
+
+What follows is the rule H1 would have needed, kept with the
+alternative; under one connection per peer the paragraph above stands
+alone. Under H1's hub
 (section 17) every span reaches the holder on the hub's one link, so the
 serial names the hub and no member. The kernel then counts by
 `pfs_fsid` alone, one vote per `pfs_fsid` whatever path brought it
@@ -2992,7 +2997,7 @@ and the cell named must then fail on the check named and on no other.
 | lease commands only on a keyed link (12, A1) | the accept predicate's plaintext arm mutated to admit, with the harness's plaintext knob off (the knob and the control must not be one switch) | a grant forged by `h2loop`'s frame rewrite is counted |
 | a lease payload checked by its handler (12, state model's frame classes) | the handler's range test removed | a term or cut rewritten by `h2loop` and the frame signed again, passing every CRC, is acted on |
 | one vote per member (12, 17) | votes counted per link | one member's two links elect a holder alone with three masters |
-| the hub binds `pfs_fsid` to a key (12, 17, H1) | the hub's binding off | one element offered on two hub connections with two keys reaches the holder twice |
+| one element on two links (12, 17, H3) | the device keeps both links | one element on two connections with two keys is counted twice |
 | `REMOTE_ADD` keeps the lease bytes (12) | the whole row copied | the term reads userland's value |
 | a new row takes the cluster's term (12) | the new row keeps userland's zero | add a second row, delete the first, and the term reads 0 |
 | `REMOTE_DEL` refused while a term is held (12) | the delete allowed | add, delete, add resets the term to 0 and the member grants a term it promised |
@@ -3038,13 +3043,15 @@ Stage 4's three masters do not start before 8c.
 
 ### Stage 4, three masters
 
-Its first item (the hub on two guests with the duplicate-registration
-check, before the third guest is cloned) stands, with section 17's
-addition: the duplicate check is a safety check, since votes and
-acknowledgments are counted per member. If H1 is ruled, the hub
-terminates each member's TLS and is stated inside the trust base; if H3,
-the stage is re-estimated from the single-`iocom` change and its readers
-before it starts. The three-master cells of section 13 replace the
+Its first item was the hub on two guests with the duplicate-registration
+check. Section 17's ruling, taken again, replaces the hub with one
+connection per peer, and the stage is three increments: the connection
+per peer read between two hosts, with the lease unchanged; the lease
+over N members; the three-member failure matrix. The duplicate check
+stands as a safety check, since votes and acknowledgments are counted
+per member.
+
+The three-master cells of section 13 replace the
 archive's list where they differ (the A/B/C cell's two shapes, the
 promoted mid-pass replica of section 11). The healthy cell's SLAVE arm
 (section 14) runs here, on the third guest, since a lease member admits
@@ -3055,7 +3062,7 @@ no SLAVE of its own cluster beside its MASTER.
 Every lean, as the header's table lists: the term and level in the rows
 (2, 3); M3 (4); `ETIMEDOUT` while the term is held (9); a pruned pass
 that acknowledges (1, 7b); A1 with the replay row deferred (12); H1
-(17); the SLAVE beside a lease cluster in P8 (14). So the table above,
+(17), since replaced by H3; the SLAVE beside a lease cluster in P8 (14). So the table above,
 reviewed in the note's three audit rounds, is stage 3.2 and stage 4 as
 built, in the order written, and the archive's text for both is read
 through it.
@@ -3145,15 +3152,79 @@ cost is the stage-4 estimate's largest unknown. H2 is listed so the
 checkpoint sees that the trust question has a third answer, not as a
 recommendation.
 
+### The ruling, taken again
+
+H1 was ruled over H3 because H3 "changes the carried core at the single
+`iocom` and at every reader of it". That cost had not been counted.
+Counted before stage 4 began, it is this. The carried message core,
+`kern_dmsg.c`, needs no edit: it holds the device only as an opaque
+`handle`, and every thread, state tree and queue hangs off the
+`kdmsg_iocom_t` it is given. What assumed one connection was
+`hammer2_iocom.c` and 36 functions of `hammer2_remote.c`, both the
+port's own files.
+
+H1 needs most of the same split. Under a hub one link carries two
+replicas, so the renewal record, the ping and the snapshot list become
+per member and are found by circuit. H1 then adds what H3 does not need:
+every request sent under its span's transaction, a liveness per member
+that the hub's own answer cannot stand in for, an identity other than
+the link's key wherever a vote or a renewal is counted, and a forwarder
+of N peers that ends TLS and is a test tool by its own text, so that no
+three-member cluster could be run by a user. H3 keeps section 12's one
+key, one vote, one link as it is, keeps every link's TLS end to end, and
+is run by the dialer that ships.
+
+So H3 is ruled: one connection per other member, no forwarder, nothing
+between two members in the trust base.
+
 ### Duplicate registration
 
-Through a hub a member can see one node's span more than once (two
-paths, or a reconnect before the old span's delete). The kernel
+A member can see one node's span more than once: two links to it by two
+keys, or a reconnect before the old span's delete (and, through a hub,
+two paths). The kernel
 detects it by `pfs_fsid` (stage 4.2). For the lease the same identity
 counts votes and acknowledgments (section 12: one per member), so the
 detection is a safety check there and not only a cleanliness one.
 
-### Still to read
+### One connection per peer, as built
+
+A device holds `HAMMER2_MAXPEERS` entries, 7, the most elements a
+cluster has less the member itself. An entry (`hammer2_peer_t`) is one
+connection: its `kdmsg_iocom_t`, the spans its peer announced, the
+remote state and the record of what the link proved. The mount hands
+entry 0 to what it sets up, and an entry lives as long as its device.
+
+The key a handshake proved names the peer. `hammer2_link_peer()` gives a
+new link the entry whose last link proved the same key, so a redial
+replaces that peer's link and no other; with none it takes the first
+entry with no link, and with every entry in use the intake is refused
+with a line. A plaintext link proved nothing, so all plaintext links are
+one peer and replace each other, and none ends a keyed one.
+
+Several handshakes run at once. An intake used to cancel the one
+pending, so two members dialing a third together would each have ended
+the other's; it now cancels nothing, up to `HAMMER2_MAXPEERS` attempts
+wait on the device, one more is refused `EBUSY`, and each runs out its
+own deadline. One work item walks them, and swaps a descriptor in under
+`hammer2_mntlk`, one at a time.
+
+One element reached by two links is one member
+(`hammer2_remote_twice()`): when a second link announces the cluster id
+and `pfs_fsid` of an element registered through another, the older link
+is hung up and the element registers through the newer. That is also how
+a member that changes its key moves over, since its old link would
+otherwise stay up beside the new one for as long as both hosts did.
+
+The promise a voter makes moved from the link to the device, since a
+voter promises a term and not a link. The snapshot a holder keeps for a
+replica carries the entry in its name after the first
+(`<label>.<n>.h2sync-peer`), since a second replica's request would
+otherwise delete the snapshot the first is reading. The lease itself is
+as it was: it asks, renews with and is acknowledged by one other member,
+and each place that takes the first says so in a `DEFER` naming the
+third member.
+
+### Still to read, under a hub alone
 
 - Whether `kern_dmsg.c`'s circuit code, carried and unexercised by the
   port (every HM2 call today rides the connection's own transactions),
@@ -3191,7 +3262,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3121`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3149`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its

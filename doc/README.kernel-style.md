@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:5436`), the same form checkpatch reads at
+(`hammer2_remote.c:5507`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -781,6 +781,10 @@ now shares with the replica's pass. No category is new.
 1,965 to 1,966 when a lease holder's clean remount read-only came to
 release its term: the unnamed argument of `hammer2_lease_release()`'s
 prototype. No category is new.
+
+1,966 to 1,970 when a device came to hold one connection per other
+member: the `hammer2_peer_t` typedef beside the core's own, an unnamed
+prototype argument and two BSD-style returns. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
