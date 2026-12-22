@@ -984,6 +984,19 @@ out=$(ssh "$GUEST_SSH" '
 	sed -n "s/: FAILED\$//p" /tmp/fill.check | while read -r f; do
 		echo "damaged $f $(stat -c %s "$f" 2>/dev/null || echo missing)"
 	done
+	# Half the files removed from the full volume, by whoever filled it.
+	# A removal is let into the half of the reserve no write enters, so
+	# none is refused, and what is left reads back whole from the media.
+	awk "NR % 2 && /fill/ { print \$2 }" /tmp/fill.sums > /tmp/fill.gone
+	awk "!(NR % 2 && /fill/)" /tmp/fill.sums > /tmp/fill.left
+	rmn=0; rmmsg=
+	while read -r f; do
+		msg=$($as rm "$f" 2>&1) && rmn=$((rmn + 1)) || rmmsg=$msg
+	done < /tmp/fill.gone
+	msg=$(sync -f /mnt/h2enospc 2>&1); st=$?
+	echo 3 > /proc/sys/vm/drop_caches
+	sha256sum -c /tmp/fill.left > /tmp/fill.check 2>/dev/null
+	echo "removed $rmn of $(wc -l < /tmp/fill.gone), syncfs $st, left intact $(grep -c ": OK$" /tmp/fill.check) of $(wc -l < /tmp/fill.left) : ${rmmsg:-none refused}"
 	# The capture is NOT stopped here. Reading the log does not require
 	# stopping it, and stopping it closed the window before the unmount,
 	# so every message the unmount produces was invisible: the counters
@@ -1334,6 +1347,16 @@ t=$(printf '%s\n' "$out" | sed -n 's/^files intact [0-9]* of \([0-9]*\), damaged
 	  printf '%s\n' "$out" | sed -n 's/^files intact /        /p'
 	  fail=$((fail + 1)); }
 fi
+
+# A full volume takes removals. Files root filled it with could not be
+# removed by anybody while the reserve stopped a removal where it stops
+# root's writes.
+r=$(printf '%s\n' "$out" | sed -n 's/^removed \([0-9]* of [0-9]*\), syncfs 0, left intact \([0-9]* of [0-9]*\) : .*/\1 \2/p')
+set -- $r
+[ $# = 6 ] && [ "$1" -gt 0 ] && [ "$1" = "$3" ] && [ "$4" -gt 0 ] && [ "$4" = "$6" ] ||
+	{ echo "  FAIL  the full volume refused a removal, or did not keep the files beside the ones removed:"
+	  printf '%s\n' "$out" | sed -n 's/^removed /        &/p'
+	  fail=$((fail + 1)); }
 
 # lockdep has to be alive going into the sync or its silence afterwards
 # would mean nothing. This is the control for the instrument, not a
