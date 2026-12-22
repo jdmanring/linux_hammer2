@@ -2233,11 +2233,13 @@ thrfreeze)
 	echo "$2" > $P/sync_freeze; echo "thr-freeze $(cat $P/sync_freeze)"
 	;;
 bulk)
-	# <name> <count> [tag] small files in one directory, then one syncfs,
+	# <name> <count> [tag] [knob] small files in one directory, then one syncfs,
 	# which waits for H's credited VERIFIED as an fsync does; a tag names a
-	# second writing of the same files
+	# second writing of the same files.  A knob is a parameter set to 1 right
+	# before the syncfs: set in a phase ahead, the 30 s sync can spend it
 	t=${4:-$2}; t0=$(date +%s%N); mkdir -p $C/lease-$2 && i=0
 	while [ $i -lt $3 ]; do head -c 4096 /dev/urandom > $C/lease-$2/f$i || break; i=$((i + 1)); done
+	[ -z "${5:-}" ] || { echo 1 > $P/$5 || { echo "wire: COULD-NOT-RUN: the module has no $5; it is not a HAMMER2_LOCKDEBUG build"; exit 2; }; echo "$t-$5 1"; }
 	sync -f $C; echo "$t-rc $?"; echo "$t-files $i"
 	echo "$t-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
 	;;
@@ -3710,8 +3712,8 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh umount lu && phase $LL lease.sh rwmount lr && phase $LL lease.sh rattr qb -;;
 	mediaerr) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    phase $LH lease.sh mark me && phase $LL lease.sh param fe fail_cache_flush 1 &&
-		    phase $LL lease.sh bulk ld 100 && phase $LL lease.sh read er lw && phase $LL lease.sh param ff fail_cache_flush 0 &&
+		    phase $LH lease.sh mark me && phase $LL lease.sh bulk ld 100 ld fail_cache_flush &&
+		    phase $LL lease.sh read er lw && phase $LL lease.sh param ff fail_cache_flush 0 &&
 		    phase $LH lease.sh pass mp "$(num "$(val $LH me-ver0)" 0)" ld && phase $LL lease.sh onmedia mld ld &&
 		    phase $LL lease.sh dbg fa && elcut_cut &&
 		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
@@ -4327,7 +4329,7 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LL" lu-rc)" = 0 ] && [ "$(val "$LL" lr-rc)" = 0 ] && [ "$(val "$LL" lr-mode)" = rw ] && [ "$(val "$LL" qb-rc)" = 0 ]; check "quiet: CL mounted again read-write on L, its first syncfs returns 0 with nothing written" $? "${LL:-?} umount rc $(val "$LL" lu-rc); $(lrw "$LL" lr); mode $(val "$LL" lr-mode); rc $(val "$LL" qb-rc) after $(val "$LL" qb-ms) ms '$(val "$LL" qb-err)', called idle $(val "$LL" qb-idle)";;
 	mediaerr)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ]; check "mediaerr: L elected at term 1 writes lw and H's pass verifies it onto H's media" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), media lw $(val "$LH" cp-media-lw)"
-		[ "$(val "$LL" fe-fail_cache_flush)" = 1 ] && [ "$(val "$LL" ff-fail_cache_flush)" = 0 ] && [ "$(num "$(val "$LL" ld-files)" 0)" -ge 1 ] && [ "$(val "$LL" ld-rc)" != 0 ] && [ "$(num "$(grep -c 'the cache flush before the volume header failed' "$FIXDIR/wire-run-$stamp-$ecl-precut.klog" 2>/dev/null)" 0)" = 1 ] && [ "$(num "$(val "$LL" mld-media)" 1)" = 0 ]; check "mediaerr: L's syncfs of ld meets the failed flush and answers an error, its device in error and not naming ld" $? "${LL:-?} knob $(val "$LL" fe-fail_cache_flush), $(val "$LL" ld-files) files, rc $(val "$LL" ld-rc) after $(val "$LL" ld-ms) ms, on L's media $(val "$LL" mld-media)"
+		[ "$(val "$LL" ld-fail_cache_flush)" = 1 ] && [ "$(val "$LL" ff-fail_cache_flush)" = 0 ] && [ "$(num "$(val "$LL" ld-files)" 0)" -ge 1 ] && [ "$(val "$LL" ld-rc)" != 0 ] && [ "$(num "$(grep -c 'the cache flush before the volume header failed' "$FIXDIR/wire-run-$stamp-$ecl-precut.klog" 2>/dev/null)" 0)" = 1 ] && [ "$(num "$(val "$LL" mld-media)" 1)" = 0 ]; check "mediaerr: L's syncfs of ld meets the failed flush and answers an error, its device in error and not naming ld" $? "${LL:-?} knob $(val "$LL" fe-fail_cache_flush), $(val "$LL" ld-files) files, rc $(val "$LL" ld-rc) after $(val "$LL" ld-ms) ms, on L's media $(val "$LL" mld-media)"
 		pk=$FIXDIR/wire-run-$stamp-$ecl-precut.klog
 		es=$(grep -c 'lease term 1 stopped: its device is in error' "$pk" 2>/dev/null); el0=$(grep -c 'lease: term 1 lapsed' "$pk" 2>/dev/null)
 		[ "$(val "$LL" er-rc)" != 0 ] && [ "$(val "$LL" er-err)" = "Input/output error" ] && [ "$(num "$es" 0)" = 1 ] && [ "$(num "$el0" 1)" = 0 ] && [ "$(num "$(val "$LH" lease-refused-by)" 0)" -ge 1 ]; check "mediaerr: L's term stops at the failure, its read of lw answering EIO, and H's renewals are refused on the live link" $? "${LL:-?} read rc $(val "$LL" er-rc) '$(val "$LL" er-err)', stopped lines ${es:-none}, lapsed ${el0:-none}; ${LH:-?} refused by $(val "$LH" lease-refused-by)"
