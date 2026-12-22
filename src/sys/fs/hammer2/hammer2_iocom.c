@@ -1048,7 +1048,7 @@ hammer2_link_work(struct work_struct *work)
 	struct hammer2_link *l;
 	hammer2_peer_t *peer;
 	unsigned long wait;
-	int status;
+	int i, status;
 
 again:
 	l = hammer2_link_ready(hmp, &status, &wait);
@@ -1090,6 +1090,11 @@ again:
 		goto again;
 	}
 	hammer2_remote_quiesce(peer, 0);	/* the old connection's requests */
+	/* and what an ended link of any other entry left: its snapshots */
+	for (i = 0; i < HAMMER2_MAXPEERS; ++i)
+		if (&hmp->peers[i] != peer && (READ_ONCE(
+		    hmp->peers[i].iocom.flags) & KDMSG_IOCOMF_EXITNOACC))
+			hammer2_remote_quiesce(&hmp->peers[i], 0);
 	/*
 	 * Linux: stage 5.5's controls, a hold after the quiesce with
 	 * hammer2_mntlk held and the old connection still up.

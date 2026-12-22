@@ -56,6 +56,7 @@ struct hammer2_remote {
 	hammer2_dev_t		*hmp;		/* the device this connection is on */
 	hammer2_peer_t		*peer;		/* the connection */
 	hammer2_dev_t		*cdev;		/* the connection device, the client side */
+	int			parked;		/* the three items below are disabled */
 	struct delayed_work	regwork;	/* registration and detach */
 	struct delayed_work	pingwork;	/* the keepalive */
 	unsigned long		ping_sent;	/* jiffies of the ping awaiting its answer, 0 none */
@@ -3805,14 +3806,15 @@ hammer2_remote_span_master(hammer2_peer_t *peer, const struct uuid *clid,
 
 /*
  * Linux: the open connection of a device whose peer announces a MASTER of
- * the cluster, or any open one with clid NULL.  NULL with none.  An entry
- * lives with its device.  DEFER(stage 4's third member): the first found is
+ * the cluster, or with clid NULL the last one open.  NULL with none.  An
+ * entry lives with its device.  DEFER(stage 4's third member): the first found is
  * the one other member of two masters.
  */
 static hammer2_peer_t *
 hammer2_lease_peer(hammer2_dev_t *hmp, const struct uuid *clid)
 {
 	struct hammer2_remote *rm;
+	hammer2_peer_t *last = NULL;
 	int i, open;
 
 	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
@@ -3822,11 +3824,15 @@ hammer2_lease_peer(hammer2_dev_t *hmp, const struct uuid *clid)
 		spin_lock(&rm->lock);
 		open = rm->state == HAMMER2_REMOTE_OPEN && rm->cdev;
 		spin_unlock(&rm->lock);
-		if (open && (clid == NULL || hammer2_remote_span_master(
-		    &hmp->peers[i], clid, NULL, 0, NULL)))
+		if (!open)
+			continue;
+		if (clid == NULL)
+			last = &hmp->peers[i];
+		else if (hammer2_remote_span_master(&hmp->peers[i], clid, NULL,
+		    0, NULL))
 			return (&hmp->peers[i]);
 	}
-	return (NULL);
+	return (last);
 }
 
 static uint32_t
@@ -5706,9 +5712,12 @@ hammer2_remote_conn_end(struct hammer2_remote *rm)
 	spin_unlock(&rm->lock);
 	if (cdev)
 		hammer2_remote_dev_kill(cdev);
-	disable_delayed_work_sync(&rm->regwork);
-	disable_delayed_work_sync(&rm->pingwork);
-	disable_delayed_work_sync(&rm->leasework);
+	if (!rm->parked) {	/* a disable is counted: one per enable */
+		disable_delayed_work_sync(&rm->regwork);
+		disable_delayed_work_sync(&rm->pingwork);
+		disable_delayed_work_sync(&rm->leasework);
+		rm->parked = 1;
+	}
 	spin_lock(&rm->lock);
 	rm->lease_ok = 0;	/* Linux: the next link renews from its own tick */
 	rm->lease_period = 0;
@@ -5758,6 +5767,7 @@ hammer2_remote_connected(hammer2_peer_t *peer)
 
 	if (rm == NULL)
 		return;
+	rm->parked = 0;
 	enable_delayed_work(&rm->regwork);
 	enable_delayed_work(&rm->pingwork);
 	enable_delayed_work(&rm->leasework);
