@@ -2814,8 +2814,8 @@ by a cell that would show it if it arose: C5 by `stale_rejoin` with a
 writer holding a descriptor across the demotion, its inode left
 `MODIFIED` when H's bound ran out and the state was set, so the carried
 sync writes it on H after the state, while H is cut off; the reading, after H returns and its
-demotion pass verifies, is that inode on H equal to W's, C6 by the healthy cell
-with the frontend's element count printed (one on a lease mount). C11 does
+demotion pass verifies, is that inode on H equal to W's, C6 by the `replica`
+cell, whose reader finds no element left once L's is detached. C11 does
 not arise: `hammer2_xop_inode_create()` reads the parent of the host that
 runs it, and no peer can ask for it, since a modifying descriptor is served
 to nobody.
