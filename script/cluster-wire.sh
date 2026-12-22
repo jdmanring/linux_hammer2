@@ -3875,7 +3875,7 @@ if [ "$LEASE" != 0 ]; then
 		    fi;;
 	demote)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    phase $LH lease.sh param rh sync_round_hold_ms 30000 &&
+		    phase $LH lease.sh param rh sync_round_hold_ms $([ "$DEMOTE" = cut ] && echo 45000 || echo 30000) &&
 		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd &&
 		    phase $LL lease.sh bulk lb 100 && phase $LL lease.sh write lw3 &&
 		    phase $LL lease.sh param rl lease_rec_lost 1 && phase $LL lease.sh mark dv &&
