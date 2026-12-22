@@ -1089,10 +1089,10 @@ than the bound (section 1: 11.3 s at a million files against `L`'s
 10 s) sends no `VERIFIED` inside it, so a replica alive and working
 would age out of the set and the holder would admit by its own space
 the writes that replica cannot store. Section 8's renewal is the
-replica's `LNK_PING`, sent every half bound and carrying its record;
-its free and reserved bytes go in the same payload, so "fresh" means
-"renewed", which is "reachable", and a figure ages out only with the
-link's silence.
+replica's `LNK_PING`, sent every half bound here and every quarter as
+built, and carrying its record; its free and reserved bytes go in the
+same payload, so "fresh" means "renewed", which is "reachable", and a
+figure ages out only with the link's silence.
 
 As built, F1: a replica's `VERIFIED` carries its device's
 `allocator_free` and `free_reserved` in the request's `key_beg` and
