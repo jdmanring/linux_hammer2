@@ -3231,13 +3231,30 @@ One element reached by two links is one member
 and `pfs_fsid` of an element registered through another, the older link
 is hung up and the element registers through the newer. That is also how
 a member that changes its key moves over, since its old link would
-otherwise stay up beside the new one for as long as both hosts did.
+otherwise stay up beside the new one for as long as both hosts did. The
+old link's slot is let go by that link's own work item, which a busy
+`hammer2_mntlk` puts off, so a registration first detaches every slot
+whose link has no span registered for the cluster. Without that the one
+master is counted twice, and the count is never lowered: a slave would
+want two masters and answer `ENOTCONN` until its volume is unmounted.
+
+Two consequences are the operator's. Each end picks the link to hang up
+by the order its own registrations ran in, so two links dialed within a
+moment of each other can each be ended by one end, and nothing in the
+kernel dials again: the dialer brings one back. And a lease replica that
+comes back under a new key is a new voter to the holder, which counts no
+renewal of the old one, so the term runs out at its bound. A key is
+changed with the holder unmounted.
 
 The promise a voter makes moved from the link to the device, since a
 voter promises a term and not a link. The snapshot a holder keeps for a
 replica carries the entry in its name after the first
-(`<label>.<n>.h2sync-peer`), since a second replica's request would
-otherwise delete the snapshot the first is reading. The lease itself is
+(`<label>.h2sync-peer<n>`), since a second replica's request would
+otherwise delete the snapshot the first is reading. The number stands
+behind the suffix, where no PFS's own name can run into it. A crash
+leaves the snapshot under its number, and the replica's next link may be
+another, so a request deletes every number of its label that no link
+records. The lease itself is
 as it was: it asks, renews with and is acknowledged by one other member,
 and each place that takes the first says so in a `DEFER` naming the
 third member.
@@ -3280,7 +3297,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3149`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3200`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its

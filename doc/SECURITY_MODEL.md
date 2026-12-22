@@ -110,7 +110,7 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   whatever the peer's span type. SNAPSHOT is served only from an
   admitted source that is mounted and is a MASTER element. The server
   names the snapshot itself, `<source label>.h2sync-peer`, with the
-  connection's number before the suffix on every connection but the
+  connection's number after the suffix on every connection but the
   first, so a link holds at most one per source PFS. A source label of 128 bytes or more
   is refused. Before taking it the server deletes an unmounted PFS of
   that name only if it is itself a snapshot; one of any other kind is
