@@ -143,7 +143,7 @@ mount -t hammer2 -o ro \$dev@$LABEL /mnt/f4 || exit 1
 cd /mnt/f4 && md5sum -c --quiet tree/linux.md5 && echo "linux re-read: all match"; cd /; umount /mnt/f4
 rmmod hammer2
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "debug_locks \$(awk '/debug_locks:/{print \$2}' /proc/lockdep_stats)"; echo "kmsg lines \$(dmesg | wc -l)"; dmesg | grep -c -i 'WARNING\|BUG\|UBSAN\|Oops\|hung task' | sed 's/^/reports /'
+echo "debug_locks \$(awk '/debug_locks:/{print \$2}' /proc/lockdep_stats)"; echo "kmsg lines \$(dmesg | wc -l)"; dmesg | grep 'WARNING\|BUG\|UBSAN\|Oops\|blocked for more than'; dmesg | grep -c 'WARNING\|BUG\|UBSAN\|Oops\|blocked for more than' | sed 's/^/reports /'
 GUEST
 boot "$GUEST" "$GUEST_SSH" || { down "$GUEST" "$GUEST_SSH"; exit 2; }
 scp -q -o ConnectTimeout=5 "$KO" "$W/linux-write.sh" "$W/h2remote" "$GUEST_SSH:/tmp/" || { echo "f4: COULD-NOT-RUN: scp failed" >&2; down "$GUEST" "$GUEST_SSH"; exit 2; }
@@ -201,7 +201,7 @@ sed '/sub\/f0\$/d;/sub\/f1\$/d' tree/linux.md5 | md5sum -c --quiet && echo "linu
 cd /; umount /mnt/f4
 rmmod hammer2
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "debug_locks \$(awk '/debug_locks:/{print \$2}' /proc/lockdep_stats)"; echo "kmsg lines \$(dmesg | wc -l)"; dmesg | grep -c -i 'WARNING\|BUG\|UBSAN\|Oops\|hung task' | sed 's/^/reports /'
+echo "debug_locks \$(awk '/debug_locks:/{print \$2}' /proc/lockdep_stats)"; echo "kmsg lines \$(dmesg | wc -l)"; dmesg | grep 'WARNING\|BUG\|UBSAN\|Oops\|blocked for more than'; dmesg | grep -c 'WARNING\|BUG\|UBSAN\|Oops\|blocked for more than' | sed 's/^/reports /'
 GUEST
 boot "$GUEST" "$GUEST_SSH" || { down "$GUEST" "$GUEST_SSH"; exit 2; }
 scp -q -o ConnectTimeout=5 "$KO" "$W/linux-read.sh" "$GUEST_SSH:/tmp/" || { echo "f4: COULD-NOT-RUN: scp failed" >&2; down "$GUEST" "$GUEST_SSH"; exit 2; }

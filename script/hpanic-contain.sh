@@ -18,7 +18,7 @@ KO=${H2_KO:-}
 [ -n "$KO" ] && [ -f "$KO" ] || { echo "COULD-NOT-RUN: H2_KO names no module"; exit 2; }
 export LIBVIRT_DEFAULT_URI=qemu:///system
 command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
-GUEST=artix-s6-kde; GUEST_SSH=root@192.168.122.16
+GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 IMG=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}/hpanic.img
 NEWFS=$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2
 FSCK=$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2
