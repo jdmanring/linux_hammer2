@@ -148,7 +148,9 @@ scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
   runs one at a time whatever the number of hints. They are served
   only over a link that bound the cluster by its key, never over
   plaintext, to a MASTER span of the cluster on that link with an
-  enabled MASTER row for it; a debug build's `lease_plaintext`
+  enabled MASTER row for it. A SLAVE span on such a link is answered one
+  question, whether this member holds the term, which writes nothing and
+  tells it what its snapshot's reply does. A debug build's `lease_plaintext`
   parameter admits plaintext for the test harness
   (`doc/LEASE_PROTOCOL_DESIGN.md`, section 12 and "As built"). No
   snapshot command and no lease command writes a device any mount of

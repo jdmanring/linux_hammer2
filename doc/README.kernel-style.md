@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:6058`), the same form checkpatch reads at
+(`hammer2_remote.c:6120`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -792,6 +792,10 @@ arguments, the tree's BSD style, one assignment in a condition, and six
 errnos net answered positive by the module's convention, `ENOENT`,
 `EALREADY`, `EEXIST`, `EIO`, `ENOMEM`, `ENOSPC` and `EROFS` one more each
 and `EBUSY` one fewer. No category is new.
+
+2,004 to 2,011 when a SLAVE beside a lease came to follow its holder:
+two unnamed prototype arguments, three continuation indents and two
+BSD-style returns. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

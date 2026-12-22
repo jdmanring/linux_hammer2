@@ -2581,8 +2581,12 @@ first row).
 
 A SLAVE's span registers no slot and is admitted only to the read set
 plus the two snapshot commands (the authorization row of the security
-table); the lease commands join no SLAVE's set, so a slave's lease frame
-is answered `DMSG_ERR_NOSUPP` as every unserved command is today.
+table), and to one question of the lease's: whether the member it asks
+holds the term now (`LEASEREC` with `key_beg` 2). A SLAVE beside a lease
+has to find the holder, and the answer is what the closing frame of its own
+snapshot already carries. It is given over a link that bound the cluster by
+its key, and the asker's record moves no term. Every other lease command
+from a SLAVE's span is refused.
 
 ### Plaintext links
 
@@ -2917,14 +2921,46 @@ writes it on L's device with the term down, which nothing stops. H is
 elected at term 2, and L's demotion pass leaves the file as H has it, so
 the two images hold one tree. The control is rule 2's.
 
+### The SLAVE beside a lease, as built
+
+A lease member admits no second local element of its cluster
+(`hammer2_pfsalloc()`), and the PFS-create ioctl refuses a listed member's
+cluster before its transaction, so a SLAVE of the cluster needs a host that
+is no member. `cluster-three.sh H2_THREE=slave` puts one on the third guest
+beside a lease of two masters.
+
+`hammer2_lease_follower()` is the test: the PFS's local element is a SLAVE
+and its device's rows name two or more masters. Before it, the SLAVE
+registered every master it was sent. Two masters agree on no root while one
+of them leads, so its pass found no quorum and copied nothing for as long as
+the cluster ran.
+
+A follower takes its source by the rule of a replica among three members
+("The lease over N members, as built"). It asks each master whether it holds the term
+and registers the one that does. Its pass copies only from a snapshot whose
+taker held a term no older than its own rows'. The first pass in a term runs
+rule 2 at the cut that holder was elected at, since a follower may have
+copied from the old holder what no majority acknowledged. It runs no live
+pass.
+
+It differs from a replica in what it sends. It renews nothing, so no pong
+tells it that its source's term has ended, and an old holder's root never
+changes again. An idle follower therefore asks its source at every poll and
+lets it go when it holds no more. It grants nothing, sends no `VERIFIED` and
+is sent no hint, so it is up to one poll behind the holder, and it commits
+its own device only when that device syncs.
+
+The cell copies from the first holder, through a planned handover to the
+second, then cuts the second from the other master with its link to the
+SLAVE up. The term lapses, the SLAVE lets the idle source go, and it finds
+the holder of the next term once the masters are linked again.
+
+A master older than this change refuses the question, and a follower beside
+only such masters copies nothing.
+
 ### Still to do
 
 - C11 to read at its line.
-- The SLAVE row of section 14, ruled into P8, moves to stage 4: since
-  1.0.143 a lease member admits no second local element of its cluster
-  (`hammer2_pfsalloc()`) and the PFS-create ioctl refuses a listed
-  member's cluster before its transaction, so a SLAVE of the cluster
-  needs a host that is no member, which only stage 4's third guest is.
 
 ## 14. The handoff's "must distinguish" list
 
@@ -2941,7 +2977,7 @@ cell map as section 13 confirms or corrects it.
 | quorum loss | no majority: the holder enters the shutdown state at its bound, a replica holds no term and grants nothing it cannot, writes and acknowledgments stop | `quorum_loss`, all but one master gone; 3.2 (two), 4 (three) |
 | stale master | a demoted holder or a replica restored from an older image: it never wins (section 3's record), its source is the term's holder, and its own writes are overwritten by the demotion pass (section 7) | `stale_rejoin` and "master storage stale but reachable"; 3.2 and 4 |
 | soft-master operation | a local read under lost quorum that may present stale data as current | out of P8: Dillon's soft-master mode, which the cluster note sets outside P8's modes (`CLUSTER_PROTOCOL_DESIGN.md:1749-1752`); a lease PFS answers `EIO` in the shutdown state (section 9) |
-| synchronized slave | a SLAVE beside a lease cluster: its source is the term's holder by the same rule as a replica's (section 5), never a quorum focus, and it answers nothing in the election | the healthy cell with a SLAVE added, read through one handover, at stage 4 (section 13, "Still to do") |
+| synchronized slave | a SLAVE beside a lease cluster: its source is the term's holder by the same rule as a replica's (section 5), never a quorum focus, and it answers nothing in the election | a SLAVE on a host that is no member, read through one handover and one lapse, at stage 4 (section 13, "The SLAVE beside a lease, as built") |
 | snapshot and autosnap state | a snapshot is a local single-MASTER PFS with no row and no thread (`hammer2_vfsops.c:806-809`), so it is outside the lease; the pass's own `.h2sync-*` snapshots are the pass's | out of P8: snapshots of a lease PFS are not replicated, and autosnap is DragonFly's userland; the pass's snapshots are read by every pass cell already |
 | reconnection | a redial inside the lease's bound keeps the term (the renewal resumes on the new connection); one after it finds the holder in the shutdown state | "transport reconnect during synchronization", re-read with the write-capable replica pass; 3.2 |
 | reintegration | a stale master rejoins as a replica of the current holder and becomes level by the pass, which is the lease's form of Dillon's "a final synchronization pass ... with quorum operations blocked" (`DILLON_HAMMER2_DESIGN_2015.md:628-681`); concurrent masters reintegrating each other is P9's | `stale_rejoin`; 3.2 and 4 |
@@ -2979,12 +3015,6 @@ refused.
 replica's device must not name them, the holder's reads answer `EIO`, and
 after the holder's guest is destroyed, booted, elected at term 2 and has
 written the same names with other bytes, the two images hold one tree.
-
-### Still to read
-
-- The SLAVE row is the one place the lease touches stage 2's own shape;
-  with it in P8, section 5's term-named source has to reach the slave's
-  thread too.
 
 ## 15. One negative control per mechanism
 
@@ -3349,7 +3379,7 @@ broke one. The model is not the code; the readings are the record's.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:2392`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2416`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
@@ -3368,7 +3398,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3309`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3312`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -3444,7 +3474,8 @@ a record of exactly 128 bytes naming the same cluster. The row test
 answers for the cluster and not for the link, so without the span test
 a peer holding the cluster's key over a SLAVE span would be served;
 section 12's table names the row alone, and the span test is the
-addition. LEASETERM grants through `hammer2_lease_grant()`, a term above
+addition. A SLAVE span is answered one question since, whether this member
+holds the term, ahead of anything that writes. LEASETERM grants through `hammer2_lease_grant()`, a term above
 `0xFFFFFFFF` answered `RANGE` before it rather than truncated to 32
 bits. Rule 3 (`hammer2_lease_promise()`) is applied after the grant is
 decided, never before: a candidate grants itself before it asks, so the
@@ -3504,7 +3535,8 @@ The read-write mount (1.0.141, row 5's first increment; the replica's
 mount with R1 and the local join are its second and third). A PFS is a
 lease member when its element on its first local device is a MASTER and
 its cluster has an enabled MASTER row there, the election's own count. A
-SLAVE beside a remote master, stage 2's shape, is none and keeps the
+SLAVE is none, beside one remote master, stage 2's shape, or beside a lease
+of several (section 13), and keeps the
 remote-element refusal, as the failure table has it; a SLAVE is never
 asked either, since an election asks only a MASTER span. Membership is
 read from the rows, so a row must name its peer's real type: one typed
@@ -3719,7 +3751,7 @@ source by the term, and the design reading for row 6 found it by a scan
 of the slots. Built instead on R1: on a replica the election's collect
 is started with no index named, so R1 leaves every local slot out, the
 thread's own with them, and the check counts the holder's root as the
-quorum (`hammer2_synchro.c:1571-1583`). A detach leaves no chain there and
+quorum (`hammer2_synchro.c:1574-1586`). A detach leaves no chain there and
 the no-source return; a redial is found at its new index by the same
 marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
 unchanged and copies nothing on a replica. Read by `cluster-wire.sh
