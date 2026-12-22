@@ -1127,8 +1127,9 @@ past its test of an open state and a connection, and in the `copy`
 cell's holder log of 1.0.153's batch
 (`fixtures/wire-run-20261214-080804-a.klog`) it printed `error 107` twice
 after the hang-up.
-One figure is kept, the `(k - 1)`-th largest with two masters; a third
-member needs one each (`DEFER(stage 4's third member)`). `statfs` still
+One figure is kept a member, and the one read is the `(k - 1)`-th largest
+among the members whose link can carry a request; a member with no figure
+in this term counts as having the holder's own room. `statfs` still
 reports the holder's first device, so `df` on the holder shows room the
 gate refuses, as it does for a local two-master cluster; it moves with
 the next change to `hammer2_statfs()`. A member that sends a small
@@ -1794,9 +1795,10 @@ As built by row 8's first increment (1.0.164), for the bound alone:
 `hammer2_lease_down()` compares `jiffies` with the term's bound under
 the clock's lock and latches `pmp->lease_down` once, recording `EIO`
 in the PFS's `fsync_err` and printing one line; the unmount clears
-it. A renewal refused by a majority and a `VERIFIED` naming a later
-term set it once a third member can win a term without this one
-(`DEFER(stage 4's third member)`), and a device in error sets it where
+it. Nothing sooner sets it, among any number of members: a later term
+needs the grants of a majority, each given only once that member's
+promise to this holder ran out, so the renewals the bound rests on have
+stopped before another term is won. A device in error sets it where
 the failure is read (section 14, "The holder's media failure, as
 built"). The
 modifying entries refuse through `hammer2_pfs_refuses()`, the device
@@ -2060,8 +2062,10 @@ read-only and read-write, the voter's refusal and grant read on its own
 clock; `H2_LEASE_WAIT=open` closes and opens the voter's device between
 the two, so its promise is the setup's. A candidate whose gather reads
 the other member's term released drops its promise (section 3, the
-handover). Not built: a setup's promise for a term the member only
-promised (stage 4).
+handover). Among three or more members a setup's promise holds whatever
+term the media name, since such a member can have renewed a term it only
+promised and lost that in a crash (section 17, "The lease over N
+members, as built").
 
 ### Which clock
 
@@ -2093,7 +2097,7 @@ The majority is both, so a replica alone never elects: when the holder
 is cut off, no new holder exists, and the bound only decides when the
 holder stops serving. Writes stop at once (no `VERIFIED` can arrive),
 reads at the bound. The three-master case is the one where `W` matters,
-and its cell is stage 4's.
+and `cluster-three.sh` reads it.
 
 ### The cell
 
@@ -2119,14 +2123,13 @@ reads durations on one clock and compares no two.
   grant's and the setup's take the voter's own parameter, and the
   candidate's wait its own: equal until the parameter differs between
   members.
-- A renewal in flight when a voter grants (stage 4): the holder anchors
-  at `h` when the ping arrives, and the voter's promise starts only at
-  `r` when the reply does. A voter that grants a third member's term
-  between the two has promised nothing yet, and the holder counts the
-  renewal toward its bound. With two masters the holder refuses the grant
-  itself; with three the voter must refuse while a renewal of its own is
-  outstanding, or the holder must not count a reply whose ping preceded
-  a grant it cannot see.
+
+Settled since: a renewal in flight when a voter grants. The holder used to
+anchor at `h`, when the ping arrived, and the voter's promise started at
+`r`, when the reply did, so a voter could grant a third member's term
+between the two with the holder counting that renewal. The holder now
+anchors once a later ping shows the reply arrived (section 17, "The lease
+over N members, as built").
 
 ## 9. What each mount answers when it cannot write
 
@@ -3065,7 +3068,8 @@ Its first item was the hub on two guests with the duplicate-registration
 check. Section 17's ruling, taken again, replaces the hub with one
 connection per peer, and the stage is three increments: the connection
 per peer read between two hosts, with the lease unchanged; the lease
-over N members; the three-member failure matrix. The duplicate check
+over N members, read on three guests by `cluster-three.sh`; the
+three-member failure matrix. The duplicate check
 stands as a safety check, since votes and acknowledgments are counted
 per member.
 
@@ -3237,10 +3241,77 @@ The promise a voter makes moved from the link to the device, since a
 voter promises a term and not a link. The snapshot a holder keeps for a
 replica carries the entry in its name after the first
 (`<label>.<n>.h2sync-peer`), since a second replica's request would
-otherwise delete the snapshot the first is reading. The lease itself is
-as it was: it asks, renews with and is acknowledged by one other member,
-and each place that takes the first says so in a `DEFER` naming the
-third member.
+otherwise delete the snapshot the first is reading.
+
+### The lease over N members, as built
+
+n is the cluster's enabled MASTER rows and this member, a majority is
+`n / 2 + 1`, and the holder's need is one less, the other members its term
+rests on. A member is the `pfs_fsid` its span announces, never a link or a
+key, so one reached by two links has one vote, one renewal and one credit.
+
+A third member breaks four things two could not show, and each has a rule:
+
+1. A renewal counted before its sender knew. A voter's promise to the
+   holder starts when the pong arrives, and the holder anchored when the
+   ping did, so in between the voter could grant another member's term with
+   the holder still counting it. The pong now carries a token, the holder's
+   own `jiffies` at the ping, and the next ping carries the last token its
+   sender got; the holder anchors at the moment that token names, which the
+   sender's promise outlasts. The bound falls one renewal period (`L / 4`)
+   earlier after a cut than it did. A replica answers a first token at
+   once, so the first anchor is not a period late.
+2. A promise names no member. A record that read released ended any promise,
+   whoever it was made to. A promise now carries the `pfs_fsid` it was
+   made to, only that member's released record ends it, and a member that is
+   electing or holds answers its record without the released flag, or a
+   voter that has just granted it would drop that grant's promise.
+3. An older renewal over a newer grant. A pong for term T that arrives after
+   the member granted T+1 used to move the promise back to T. A promise's
+   term now never goes down, and a pong for a lower one is dropped.
+4. A candidate that burns a term. One cut from the holder alone could gather
+   a majority, grant itself T+1 and be refused, and its record, above the
+   holder's, could then neither follow nor renew it. A gather now asks beside
+   each record whether that member would grant now (`LEASEREC` with
+   `key_beg` 1), and without a majority willing the answer is `EAGAIN` and no
+   term has moved. This is Raft's pre-vote (Ongaro's thesis, section 9.6).
+
+The replica's source is the holder, and with three members the other
+element on a link need not be it. A replica registers the member that
+answers it holds the term now (`LEASEREC` with `key_beg` 2), in no earlier
+term than its own tree's, and asks every link again at each poll while it
+has none. A holder may let its term go between two passes, so a snapshot's
+reply also carries the term its source held as it was taken and that
+holder's `C_w`, both read under the hold of `hammer2_mntlk` that took it. A
+pass from a source that holds nothing, or an older term than the replica's
+rows, copies nothing and drops the element. The level is recorded only
+while the rows still name that term, and the first pass in a term runs rule
+2 at `C_w` with every inode compared, on every member and not the demoted
+holder alone (section 7).
+
+The holder counts credits by member: an `fsync` is answered when `need`
+members' `VERIFIED` cover its ticket, the idle compare and the planned
+release want the same tree from `need` of them, and a release claims the
+latest cut among those. The hint leaves from a work item a link, since a
+silent member's request runs to its bound and the others' acknowledgment
+must not wait behind it.
+
+A planned handover needs no wait: the member that released is a voter, and
+with the candidate it makes a majority of three. The third member, whose
+promise to the old holder stands for up to `W`, refuses and is not needed.
+If the releasing host goes away before the election, the candidate waits
+that promise out.
+
+A cluster grows one member at a time: majorities of n and n + 1 members
+intersect and those of n and n + 2 need not. Nothing enforces it, since a
+row is written on each device by its own operator command.
+
+The rules were run before the code in a model of one-way delays, clocks at
+rates within ρ, crashes, restarts and cuts of single links, asking that no
+two members are inside their bounds at once and that every acknowledged
+write is in each later holder's tree. No run broke either with every rule
+in, and each of rules 1 to 3 and of the source's term, taken out alone,
+broke one. The model is not the code; the readings are the record's.
 
 ### Still to read, under a hub alone
 
@@ -3536,8 +3607,8 @@ listed passes no chain, so on two hosts a holder's own slot has no
 thread at all. It is built with the local join, row 5's third
 increment, below, beside the refusals that keep it unreached. The `DEFER` above the
 order in `hammer2_xop_start_except()` is narrowed rather than retired:
-no read of a two-master lease PFS spans two elements, and a replica with
-two remote slots, stage 4's, brings the case back. Its premise as first
+no read of a lease PFS spans two elements, since a replica registers one
+source however many masters there are. Its premise as first
 written, a peer's write run on a local element through the server path,
 was never true: the server runs the read descriptors alone.
 

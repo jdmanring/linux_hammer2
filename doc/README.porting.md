@@ -2194,8 +2194,8 @@ element takes none of this host's order locks, so a read of two
 elements, the peer's through that path, can meet the write between
 them. A PFS with a remote element refuses a read-write mount outside
 the lease; under it only the holder writes and a replica reads the
-holder's element alone (R1), so a two-master lease PFS has no such
-read. A replica with two remote slots, stage 4's, would.
+holder's element alone (R1), the one remote element it registers however
+many masters there are, so a lease PFS has no such read.
 
 The lookups rerun by their target. The inode chain sync holds its
 inode's order across its elements, but a lookup holds only the directory

@@ -625,13 +625,13 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 * write that can run one element at most takes the read side: two
 	 * of them on one file then overlap, as upstream's do, and each
 	 * still waits out an XOP holding the order for write.
-	 * DEFER(a guarded read failing EIO on a PFS with a remote MASTER mounted read-write, or a lease replica with two remote slots):
+	 * DEFER(a guarded read failing EIO on a PFS with a remote MASTER mounted read-write):
 	 * a peer writes its own element while this host's read runs two
 	 * elements, the peer's reached through its server path, which takes
 	 * none of this host's order locks, so the read can meet the write
-	 * between its elements.  A two-master lease PFS cannot: only the
-	 * holder writes, and a replica's read runs the holder's element
-	 * alone (R1, below).  A third master's slot would bring it back.
+	 * between its elements.  A lease PFS cannot: only the holder writes,
+	 * and a replica's read runs the one remote element it registers, its
+	 * source's (R1, below), however many masters there are.
 	 */
 	withdrawn = 0;
 	if (desc->ordered && !(xop->flags & HAMMER2_XOP_ORDERED)) {
