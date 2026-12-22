@@ -2396,9 +2396,9 @@ The rules, audited before any code:
    intake that binds no cluster id at all, whose link would admit
    nothing; each refusal is a named line before any handshake is
    requested. `h2service` binds, in either role, the cluster id of the
-   row it dials to each key it passes: `cluster-wire.sh` (`:3572-3573`)
+   row it dials to each key it passes: `cluster-wire.sh` (`:3583-3584`)
    has A hold the key as server and B as client, each dialing for
-   the one cluster id its row names (`:3577-3578`). The binding stays with the intake and off the media:
+   the one cluster id its row names (`:3588-3589`). The binding stays with the intake and off the media:
    `copyinfo`'s reserved bytes are the lease note's to assign.
 3. **On a TLS link the bound set limits both directions.** Each end
    announces only a PFS whose cluster id its record binds, and sends
@@ -2429,7 +2429,7 @@ The rules, audited before any code:
    so a peer bound to X whose PFS is a SLAVE cannot register as X's
    master where the row says otherwise. Every harness that reaches the
    server adds the row first: `cluster-dmsg.sh`'s HM2 arms add none today
-   and gain one, and `cluster-wire.sh`'s rows (`:1217`, `:3158`) take
+   and gain one, and `cluster-wire.sh`'s rows (`:1224`, `:3169`) take
    `h2service`'s default, MASTER (`test/h2service.c:196-197`), but for
    A's outside `H2_LEASE`, typed SLAVE as B's `CL` is, since a MASTER row
    makes A's `CL` a lease member.
@@ -2452,7 +2452,7 @@ The rules, audited before any code:
    (`hammer2_ioctl.c:1411`). The lines naming what each deleted stay as
    they are (`hammer2_remote.c:908`, `hammer2_synchro.c:1831`, under
    `hammer2_debug` `0x8000`), unlimited, since `cluster-wire.sh` counts
-   them exactly (`:2920-2921`). A PFS of that name of any other subtype is
+   them exactly (`:2931-2932`). A PFS of that name of any other subtype is
    kept, and the SNAPSHOT, or the local pass, is refused with a line
    through the rate-limited `hprintf`, as rule 3's are, since the local
    pass retries every cadence and a peer chooses how many SNAPSHOTs it
@@ -2707,7 +2707,7 @@ link's own snapshot served without a row.
 
 **Controls**, each read on `h2debug-7.3tls` and `h2kasan-7.3tls`. Every
 relay mode but one parses frames (`relay_pair()` reads each through
-`frame_read()`, `test/h2loop.c:1737`, which checks the magic at `:496`),
+`frame_read()`, `test/h2loop.c:1753`, which checks the magic at `:502`),
 so a TLS stream through the frame relay ends at its first record as a
 torn frame; the controls that cross the relay run through `--raw 1`,
 which copies bytes (`relay_pair_raw()`) and refuses every frame knob. Two need an agent other than
