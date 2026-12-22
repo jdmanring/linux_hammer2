@@ -1353,8 +1353,8 @@ true
 GUEST
 cat > "$W/reg.sh" <<'GUEST'
 # reg: B's kernel registered A's CL root as an element; at clindex 2 where
-# a second local element holds 1 (H2_LEASE=joinpre)
-echo "log-registered $(klog 'remote element CL registered at clindex 1')"
+# a second local element holds 1 (H2_LEASE=joinpre).  reg <ms>: a link that late has its row's round trips to make first
+n=0; until [ "${1:-0}" = 0 ] || [ "$(klog 'remote element CL registered at')" -ge 1 ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n + 1)); done; echo "log-registered $(klog 'remote element CL registered at clindex 1')"
 echo "log-registered2 $(klog 'remote element CL registered at clindex 2')"
 echo "log-nmasters $(kl | grep 'remote element CL registered' | tail -1 | sed 's/.*pfs_nmasters //')"
 GUEST
@@ -3620,8 +3620,8 @@ sleep 3
 BT=3; [ "$LEASE" = 0 ] || BT=6	# B's CL a SLAVE, or under H2_LEASE a MASTER
 phase A link.sh "$clid" $BT	# A sees B's CL
 phase B link.sh "$clid" 6	# B sees A's MASTER CL
-phase B reg.sh
-[ "$LEASE" = 0 ] || phase A reg.sh	# and A of B's, both being masters
+phase B reg.sh "${H2_WIRE_DELAY:-0}"
+[ "$LEASE" = 0 ] || phase A reg.sh "${H2_WIRE_DELAY:-0}"	# and A of B's, both being masters
 if [ "$SNAPROUTE" = control ] || [ "$PASSREFUSE" = control ]; then PASSES=first
 elif [ "$PASS" = 1 ]; then PASSES=full; else PASSES=none; fi
 [ -n "$CUT" ] && PASSES=cut
@@ -4323,8 +4323,8 @@ if [ "$LEASE" != 0 ]; then
 		fi;;
 	renew)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ]; check "renew: L's remount to read-write elects it at term 1" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode)"
-		ra=$(num "$(val "$LL" lease-renew-age)" 0); amax=$(num "$(val "$LL" lease-renew-agemax)" 99999)
-		[ "$ra" -ge 10 ] && [ "$amax" -lt 3750 ] && [ "$(num "$(val "$LL" lease-renew-other)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-renew-unset)" 9)" -le 1 ]; check "renew: L anchors H's renewals as a member's, at least 10 aged, each under 3.75 s after the last, and at most the first tick's moves nothing, its token taken in the anchor's own millisecond" $? "${LL:-?} aged $ra, largest age ${amax} ms, not a member $(val "$LL" lease-renew-other), an old token $(val "$LL" lease-renew-unset)"
+		ra=$(num "$(val "$LL" lease-renew-age)" 0); amax=$(num "$(val "$LL" lease-renew-agemax)" 99999); ma="10 3750 1"; [ "${H2_WIRE_DELAY:-0}" -lt 1000 ] || ma="6 $((5000 + H2_WIRE_DELAY)) 4"; set -- $ma	# a token later than the next tick costs that renewal
+		[ "$ra" -ge "$1" ] && [ "$amax" -lt "$2" ] && [ "$(num "$(val "$LL" lease-renew-other)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-renew-unset)" 9)" -le "$3" ]; check "renew: L anchors H's renewals as a member's, at least $1 aged, each under $2 ms after the last, and at most $3 moving nothing, a token taken in the anchor's own millisecond" $? "${LL:-?} aged $ra, largest age ${amax} ms, not a member $(val "$LL" lease-renew-other), an old token $(val "$LL" lease-renew-unset)"
 		f1=$(num "$(val "$LL" r1-from)" 0); b1=$(num "$(val "$LH" r1-by)" 0)
 		[ "$b1" -ge 10 ] && [ $((f1 - b1)) -le 1 ] && [ $((b1 - f1)) -le 1 ] && [ "$(num "$(val "$LH" lease-renewed-odd)" 1)" = 0 ] && [ "$(num "$(val "$LH" lease-renewed-skew)" 1)" = 0 ]; check "renew: H records as many renewals as L anchored, within one, each a serving pong of L 10000 ms on the link H granted on" $? "${LL:-?} anchored $f1, ${LH:-?} renewed $b1 by the hang-up; other pongs $(val "$LH" lease-renewed-odd), other serial $(val "$LH" lease-renewed-skew)"
 		f2=$(num "$(val "$LL" r2-from)" 0); b2=$(num "$(val "$LH" r2-by)" 0)
