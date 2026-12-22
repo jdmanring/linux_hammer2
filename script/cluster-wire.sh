@@ -3825,9 +3825,9 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh param rz sync_level_hold_ms 0;;
 	syncfs)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh ackms 10000 &&
 		    phase $LL lease.sh sfsync sa race && phase $LH lease.sh onmedia sam sa &&
-		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
-		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
-		    phase $LL lease.sh ackms 3000 sk && phase $LL lease.sh sfsync sb && phase $LL lease.sh sffrz sf && phase $LL lease.sh sfumt su;;
+		    phase $LH lease.sh base && phase $LL lease.sh ackms 3000 sk && kill -USR1 "$RELAY_PID" &&
+		    phase $LL lease.sh sfsync sb && phase $LL lease.sh sffrz sf &&
+		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LL lease.sh sfumt su;;
 	full)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$FULL" = oldpeer ] && echo 3) &&
 		    phase $LL lease.sh ackms "$([ "$FULL" = full ] && echo 120000 || echo 10000)" &&
 		    { [ "$FULL" = late ] || phase $LH lease.sh fill ff "$FKEEP"; } &&
@@ -3848,9 +3848,9 @@ if [ "$LEASE" != 0 ]; then
 	copy)	{ [ "$HINTOFF" != 1 ] || phase $LL lease.sh hintoff; } &&
 		    phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$VSKEW" != 0 ] && echo "$VSKEW") &&
 		    phase $LL lease.sh write lw && phase $LL lease.sh write lw2 && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw lw2 &&
-		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
-		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LL lease.sh ackms 3000 ck && phase $LL lease.sh write lw3 &&
+		    phase $LH lease.sh base && phase $LL lease.sh ackms 3000 ck && kill -USR1 "$RELAY_PID" && phase $LL lease.sh write lw3 &&
 		    phase $LL lease.sh ended ce lw3 &&
+		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" &&
 		    phase $LH lease.sh nopass cn "$(num "$(val $LH cp-ver1)" 0)" "$(num "$(val $LH cp-nq1)" 0)" lw lw2 lw3;;
 	promote) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&

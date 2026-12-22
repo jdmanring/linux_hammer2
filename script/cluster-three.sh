@@ -549,10 +549,10 @@ steps_vote() {
 }
 steps_slave() {
 	N=$Q O=C
-	# two masters copy each other before the first term, so either's cut
-	# may be the higher, and that one leads whatever its pfs_fsid
+	# two masters copy each other before the first term, and while they do
+	# the one that leads changes at every pass: no pass runs until P holds
 	phase $P lease.sh rw lm
-	case $(val $P lm-last) in *"another member leads"*) P=$N N=$(other "$P" C); phase $P lease.sh rw lm;; esac
+	for g in A B C; do phase $g lease.sh snap cs; done
 	phase $P lease.sh write w1
 	for g in $N C; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; done
 	phase $P three.sh lat la 20 60; phase $P lease.sh write w3
@@ -629,7 +629,7 @@ steps_handover() {
 	phase $H three.sh big fb 256; phase $P three.sh has h8 fb
 }
 shows() { for g in A B C; do $RUN "$(sshof $g)" 'hammer2 -v show /dev/vdb' > "$W/show.$g" 2>/dev/null; done; }
-for g in A B C; do phase $g three.sh seen up; phase $g lease.sh snap cs; phase $g lease.sh ackms 60000; done
+for g in A B C; do phase $g three.sh seen up; [ $CELL = slave ] || phase $g lease.sh snap cs; phase $g lease.sh ackms 60000; done
 FT=2; steps_$CELL
 [ $CELL = handover ] || shows
 DN=; for g in A B C; do [ $g = "$H" ] || DN="$DN $g"; done	# the holder goes last
