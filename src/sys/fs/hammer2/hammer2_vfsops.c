@@ -336,6 +336,16 @@ module_param_named(snapshot_hold_ms, hammer2_snapshot_hold_ms, uint, 0644);
 unsigned int hammer2_snapdel_hold_ms;
 module_param_named(snapdel_hold_ms, hammer2_snapdel_hold_ms, uint, 0644);
 /*
+ * Linux: detach_late, while set, has a link's work item leave a slot whose
+ * span has gone, as a busy hammer2_mntlk does.  snaps_leave has a link's
+ * end forget the snapshots it held for its peer and delete none, as a
+ * crash does.  Debug build only.
+ */
+int hammer2_detach_late;
+module_param_named(detach_late, hammer2_detach_late, int, 0644);
+int hammer2_snaps_leave;
+module_param_named(snaps_leave, hammer2_snaps_leave, int, 0644);
+/*
  * Linux: a hold at the start of hammer2_remote_dev_free(), the queued
  * free of a connection device, before it frees the device's DIOs.  The
  * unmount that leaves nothing mounted reads the allocation counts, and

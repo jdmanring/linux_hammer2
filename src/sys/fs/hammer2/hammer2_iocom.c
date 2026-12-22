@@ -1123,7 +1123,7 @@ hammer2_cluster_reconnect(hammer2_dev_t *hmp, struct file *fp,
 {
 	static const struct hammer2_link_tls none;
 	struct hammer2_link *l;
-	unsigned long deadline;
+	unsigned long wait;
 	int error, status;
 
 	if (tls == NULL)
@@ -1171,13 +1171,11 @@ hammer2_cluster_reconnect(hammer2_dev_t *hmp, struct file *fp,
 	/*
 	 * PSK.  The attempt's file is the caller's reference the submit
 	 * requires for its duration, and nothing drops it before the attempt
-	 * is marked submitted, since a teardown takes link_mtx.  The deadline
-	 * is copied first: once the attempt is marked submitted the work may
-	 * free it.
+	 * is marked submitted, since a teardown takes link_mtx.  Once it is,
+	 * the work may free it.
 	 */
-	deadline = jiffies +
+	l->deadline = jiffies +
 	    msecs_to_jiffies(READ_ONCE(hammer2_cluster_tls_timeout_ms));
-	l->deadline = deadline;
 	hammer2_spin_ex(&hmp->link_spin);
 	hammer2_link_hook(hmp, l);
 	hammer2_spin_unex(&hmp->link_spin);
@@ -1195,16 +1193,12 @@ hammer2_cluster_reconnect(hammer2_dev_t *hmp, struct file *fp,
 	}
 	hammer2_spin_ex(&hmp->link_spin);
 	l->submitted = 1;
-	status = l->status;
 	hammer2_spin_unex(&hmp->link_spin);
-	if (status != -EINPROGRESS) {
+	/* the earliest deadline of all: the work may be about to queue for it */
+	if (hammer2_link_ready(hmp, &status, &wait))
 		mod_delayed_work(system_dfl_long_wq, &hmp->link_work, 0);
-	} else {
-		unsigned long now = jiffies;	/* Linux: read once */
-
-		queue_delayed_work(system_dfl_long_wq, &hmp->link_work,
-		    time_before(now, deadline) ? deadline - now : 0);
-	}
+	else if (wait)
+		queue_delayed_work(system_dfl_long_wq, &hmp->link_work, wait);
 	hammer2_mtx_unlock(&hmp->link_mtx);
 	return (0);
 }

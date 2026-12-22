@@ -58,7 +58,7 @@ hammer2_syntax_check_all(void)
 	(void)hammer2_mtx_refs(&mtx);
 	(void)hammer2_mtx_upgrade_try(&mtx);
 	(void)hammer2_mtx_islocked(&mtx);
-	(void)hammer2_mtx_ex_grab(&mtx);
+	(void)hammer2_mtx_ex_grab(&mtx, 0);
 	(void)hammer2_mtx_sh_grab(&mtx, 1);
 	__hammer2_mtx_ex_wait(&mtx);
 	hammer2_mtx_wake(&mtx);

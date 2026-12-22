@@ -18,4 +18,5 @@ long schedule_timeout_interruptible(long timeout);
 long schedule_timeout_uninterruptible(long timeout);
 int signal_pending(struct task_struct *p);
 #include <linux/atomic.h>
+void schedule(void);
 #endif

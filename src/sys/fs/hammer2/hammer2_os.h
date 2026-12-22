@@ -48,6 +48,7 @@
 #include <linux/lockdep.h>
 #include <linux/atomic.h>
 #include <linux/wait.h>
+#include <linux/jiffies.h>	/* Linux: the exclusive waiter's patience */
 #include <linux/wait_bit.h>	/* Linux: tsleep and wakeup, on the var pool */
 #include <linux/sched.h>
 #include <linux/sched/signal.h>
@@ -399,6 +400,14 @@ typedef struct task_struct *thread_t;
  * Exclusive requests have priority over shared ones, as there: a shared
  * acquire waits while an exclusive request is queued.  FreeBSD's sx and
  * NetBSD's rwlock give their ports the same promises natively.
+ * mtx_chain_link_ex() there hands the released lock to the longest queued
+ * exclusive request.  Here a running task may take it ahead of a waiter
+ * being woken, which concurrent creators need: refusing it from a waiter's
+ * first loss on halved eight creators' rate.  A waiter still refused after
+ * HAMMER2_MTX_PATIENCE sets hungry, and until it has the lock no other new
+ * exclusive request takes it, the wait the kernel's rwsem allows before its
+ * handoff (RWSEM_WAIT_TIMEOUT).  Without it a task that lets go and asks at
+ * once could keep a queued one out for as long as it ran.
  *
  * Waiters of both kinds sleep on the one queue and are all woken at the
  * last release of either kind, each re-testing the word; the queue is
@@ -415,10 +424,12 @@ typedef struct task_struct *thread_t;
  */
 #define HAMMER2_MTX_EXCLUSIVE	0x80000000u	/* DragonFly: MTX_EXCLUSIVE */
 #define HAMMER2_MTX_MASK	0x0FFFFFFFu	/* DragonFly: MTX_MASK */
+#define HAMMER2_MTX_PATIENCE	DIV_ROUND_UP(HZ, 250)	/* Linux: 4 ms */
 
 struct hammer2_mtx {
 	atomic_t lock;			/* DragonFly's mtx_lock */
 	atomic_t exwait;		/* queued exclusive requests, MTX_EXWANTED */
+	atomic_t hungry;		/* those out of patience */
 	struct task_struct *owner;	/* exclusive holder, or NULL */
 	wait_queue_head_t wq;
 	unsigned int level;		/* lockdep nesting level, see below */
@@ -652,12 +663,19 @@ hammer2_mtx_wake(hammer2_mtx_t *p)
 		wake_up_all(&p->wq);
 }
 
-/* 0 -> EXCLUSIVE | 1, the only way in for an exclusive request. */
+/*
+ * 0 -> EXCLUSIVE | 1, the way in for an exclusive request but an upgrade's.
+ * It leaves a free lock to a hungry waiter, which the release that freed it
+ * has woken.  A sleeper refused here is on the queue before it reads hungry,
+ * and hungry falls before the hungry waiter's release, which wakes it.
+ */
 static inline int
-hammer2_mtx_ex_grab(hammer2_mtx_t *p)
+hammer2_mtx_ex_grab(hammer2_mtx_t *p, int hungry)
 {
 	int c = 0;
 
+	if (!hungry && atomic_read(&p->hungry))
+		return (0);
 	return (atomic_try_cmpxchg_acquire(&p->lock, &c,
 	    HAMMER2_MTX_EXCLUSIVE | 1));
 }
@@ -687,9 +705,26 @@ hammer2_mtx_sh_grab(hammer2_mtx_t *p, int quick)
 static inline void
 __hammer2_mtx_ex_wait(hammer2_mtx_t *p)
 {
+	unsigned long until = jiffies + HAMMER2_MTX_PATIENCE;
+	DEFINE_WAIT(wait);
+	int hungry = 0;
+
 	might_sleep();
 	atomic_inc(&p->exwait);
-	wait_event(p->wq, hammer2_mtx_ex_grab(p));
+	for (;;) {
+		prepare_to_wait(&p->wq, &wait, TASK_UNINTERRUPTIBLE);
+		if (hammer2_mtx_ex_grab(p, hungry))
+			break;
+		if (!hungry && time_after(jiffies, until)) {
+			hungry = 1;
+			atomic_inc(&p->hungry);
+			continue;	/* it may be free, refused to all but these */
+		}
+		schedule();
+	}
+	finish_wait(&p->wq, &wait);
+	if (hungry)
+		atomic_dec(&p->hungry);
 	atomic_dec(&p->exwait);
 }
 
@@ -723,7 +758,7 @@ hammer2_mtx_ex_nested(hammer2_mtx_t *p, unsigned int subclass)
 	if (hammer2_mtx_ex_recurse(p))
 		return;
 	hammer2_mtx_acquire(p, subclass, 0);
-	if (!hammer2_mtx_ex_grab(p))
+	if (!hammer2_mtx_ex_grab(p, 0))
 		__hammer2_mtx_ex_wait(p);
 	WRITE_ONCE(p->owner, current);
 	hammer2_nofs_enter();
@@ -751,7 +786,7 @@ hammer2_mtx_ex_waits(hammer2_mtx_t *p, unsigned long *waits)
 		return;
 	hammer2_mtx_acquire(p, 0, 0);
 	__atomic_fetch_add(waits + 1, 1, __ATOMIC_RELAXED);
-	if (!hammer2_mtx_ex_grab(p)) {
+	if (!hammer2_mtx_ex_grab(p, 0)) {
 		__atomic_fetch_add(waits, 1, __ATOMIC_RELAXED);
 		__hammer2_mtx_ex_wait(p);
 	}
@@ -775,7 +810,7 @@ static inline void
 hammer2_mtx_ex_fresh(hammer2_mtx_t *p)
 {
 	hammer2_mtx_acquire(p, 0, 1);
-	if (WARN_ON_ONCE(!hammer2_mtx_ex_grab(p)))
+	if (WARN_ON_ONCE(!hammer2_mtx_ex_grab(p, 0)))
 		__hammer2_mtx_ex_wait(p);
 	WRITE_ONCE(p->owner, current);
 	hammer2_nofs_enter();
@@ -795,7 +830,7 @@ static inline void
 hammer2_mtx_ex_unordered(hammer2_mtx_t *p)
 {
 	hammer2_mtx_acquire(p, 0, 1);
-	if (!hammer2_mtx_ex_grab(p))
+	if (!hammer2_mtx_ex_grab(p, 0))
 		__hammer2_mtx_ex_wait(p);
 	WRITE_ONCE(p->owner, current);
 	hammer2_nofs_enter();
@@ -865,7 +900,7 @@ hammer2_mtx_ex_try(hammer2_mtx_t *p)
 {
 	if (hammer2_mtx_ex_recurse(p))
 		return (0);
-	if (!hammer2_mtx_ex_grab(p))
+	if (!hammer2_mtx_ex_grab(p, 0))
 		return (1);
 	hammer2_mtx_acquire(p, 0, 1);
 	WRITE_ONCE(p->owner, current);

@@ -153,7 +153,13 @@ its own word and nothing is beside it: the exclusive holder's re-lock
 adds one to the count (`__mtx_lock_ex`), a shared holder's re-lock adds
 one past any queued exclusive request (`mtx_lock_sh_again`), and the
 upgrade is the compare and swap of `_mtx_upgrade_try`. Exclusive
-requests have priority over shared ones, as there. A lock initialized
+requests have priority over shared ones, as there. One thing is not
+DragonFly's. Its `mtx` hands the lock to the first waiter in its link
+list, and a shim whose releaser only wakes its waiters lets a task that
+releases and asks again take the lock from each of them for as long as
+it runs. A waiter refused for 4 ms, the bound the kernel's own
+`rw_semaphore` uses (`RWSEM_WAIT_TIMEOUT`), marks the lock, and new
+exclusive requests then leave it to the marked waiters. A lock initialized
 with `hammer2_mtx_init()` that recurses warns once and is admitted,
 where `sx` without `SX_RECURSE` would panic; the alternative is the
 hang. The shared side does not recurse under an exclusive hold, on
@@ -920,7 +926,7 @@ verbatim. This port follows both.
 |---|---|
 | `hammer2_compat.h:94` | `KKASSERT`, `BUG_ON` under `HAMMER2_INVARIANTS`, nothing without |
 | `hammer2_compat.h:96` | `KASSERTMSG`, `pr_emerg` and `BUG()` under the same knob |
-| `hammer2_os.h:172` | `hpanic`, `pr_emerg`, the device-in-error mark and a `WARN_ONCE`, then a return; `hammer2_os.h:166` is the `HAMMER2_INVARIANTS` form, which is `BUG()` after the mark |
+| `hammer2_os.h:173` | `hpanic`, `pr_emerg`, the device-in-error mark and a `WARN_ONCE`, then a return; `hammer2_os.h:167` is the `HAMMER2_INVARIANTS` form, which is `BUG()` after the mark |
 
 Measured 2026-08-26: eight `BUG_ON` and four `panic()` sites under `src/`.
 On 2026-09-05 the two `panic()` macros became `BUG()` and none remain.

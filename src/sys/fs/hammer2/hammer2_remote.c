@@ -715,6 +715,10 @@ hammer2_remote_suffixed(const char *name, const char *suffix)
 	if (name == NULL)
 		return (0);
 	len = strlen(name);
+	/* the peer's snapshot carries its connection's number after it */
+	if (len && name[len - 1] >= '1' && name[len - 1] < '0' + HAMMER2_MAXPEERS)
+		return (len - 1 > slen && len < HAMMER2_INODE_MAXNAME &&
+		    strncmp(name + len - 1 - slen, suffix, slen) == 0);
 	return (len > slen && len < HAMMER2_INODE_MAXNAME &&
 	    strcmp(name + len - slen, suffix) == 0);
 }
@@ -722,7 +726,8 @@ hammer2_remote_suffixed(const char *name, const char *suffix)
 /*
  * The snapshot a server keeps for the peer of its connection idx, a name of
  * its own per connection, since taking one deletes the stale one of its
- * name.  The first connection's carries no number.
+ * name.  The first connection's carries no number, and the others' is last,
+ * where no label can end in it.
  */
 static int
 hammer2_remote_peer_name(char *name, size_t len, const char *label, int idx)
@@ -730,8 +735,8 @@ hammer2_remote_peer_name(char *name, size_t len, const char *label, int idx)
 	if (idx == 0)
 		return (snprintf(name, len, "%s%s", label,
 		    HAMMER2_REMOTE_PEER_SUFFIX));
-	return (snprintf(name, len, "%s.%d%s", label, idx,
-	    HAMMER2_REMOTE_PEER_SUFFIX));
+	return (snprintf(name, len, "%s%s%d", label,
+	    HAMMER2_REMOTE_PEER_SUFFIX, idx));
 }
 
 /*
@@ -744,6 +749,41 @@ hammer2_remote_reserved_name(const char *name)
 {
 	return (hammer2_remote_suffixed(name, HAMMER2_REMOTE_SNAP_SUFFIX) ||
 	    hammer2_remote_suffixed(name, HAMMER2_REMOTE_PEER_SUFFIX));
+}
+
+/*
+ * Linux: a crash leaves a snapshot under the number its connection had, and
+ * the peer's next link may be another, whose own stale delete does not name
+ * it.  Any number of this label but idx that no link records is deleted.
+ * Under hammer2_mntlk, by which every link's record is written.
+ */
+static void
+hammer2_remote_snaps_stale(hammer2_dev_t *hmp, const char *label, int idx)
+{
+	struct hammer2_remote_snap *snap;
+	struct hammer2_remote *rm;
+	char name[HAMMER2_INODE_MAXNAME];
+	int i, held, error;
+
+	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
+		rm = hmp->peers[i].remote;
+		if (i == idx || rm == NULL)
+			continue;
+		hammer2_remote_peer_name(name, sizeof(name), label, i);
+		held = 0;
+		spin_lock(&rm->lock);
+		list_for_each_entry(snap, &rm->snaps, entry)
+			if (strcmp(snap->name, name) == 0)
+				held = 1;
+		spin_unlock(&rm->lock);
+		if (held)
+			continue;
+		error = hammer2_pfs_delete_byname(hmp, name,
+		    HAMMER2_PFSDEL_LOCKED | HAMMER2_PFSDEL_SNAPONLY);
+		if (error != ENOENT)
+			kprintf("syncsnap: %s, which no link holds, deleted for a peer, error %d\n",
+			    name, error);
+	}
 }
 
 /*
@@ -848,6 +888,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 		    HAMMER2_ERROR_EIO);
 	if (error == 0 && (hammer2_debug & 0x8000))
 		kprintf("syncsnap: stale %s deleted for a peer\n", name);
+	hammer2_remote_snaps_stale(hmp, label, (int)(rm->peer - hmp->peers));
 	spin_lock(&rm->lock);
 	list_for_each_entry_safe(snap, n, &rm->snaps, entry) {
 		if (strcmp(snap->name, name) == 0) {
@@ -999,6 +1040,15 @@ hammer2_remote_snaps_drop(struct hammer2_remote *rm)
 	memset(rm->gens, 0, sizeof(rm->gens));	/* Linux: the link's alone */
 	spin_unlock(&rm->lock);
 	list_for_each_entry_safe(snap, n, &left, entry) {
+#if defined(HAMMER2_LOCKDEBUG)
+		if (READ_ONCE(hammer2_snaps_leave)) {	/* as a crash does */
+			kprintf("HAMMER2: snapshot %s left by the link kept\n",
+			    snap->name);
+			list_del(&snap->entry);
+			kfree(snap);
+			continue;
+		}
+#endif
 		error = hammer2_pfs_delete_byname(rm->hmp, snap->name,
 		    HAMMER2_PFSDEL_LOCKED);
 		kprintf("HAMMER2: snapshot %s left by the link deleted, error %d\n",
@@ -2705,7 +2755,7 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 	 * receipt, so the length test cannot fire; the assert holds that, and
 	 * the test refuses a name from any other source rather than cut it.
 	 */
-	static_assert(DMSG_LABEL_SIZE + 1 + sizeof(HAMMER2_REMOTE_PEER_SUFFIX) <=
+	static_assert(DMSG_LABEL_SIZE + sizeof(HAMMER2_REMOTE_PEER_SUFFIX) <=
 	    HAMMER2_INODE_MAXNAME,
 	    "a span's label and the peer suffix no longer fit an inode name");
 	if (pmp->pfs_names[clindex] == NULL ||
@@ -2766,8 +2816,8 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 		ripdata = &chain->data->ipdata;
 		if (ripdata->meta.pfs_type == HAMMER2_PFSTYPE_MASTER &&
 		    ripdata->meta.pfs_subtype == HAMMER2_PFSSUBTYPE_SNAPSHOT) {
-			/* under the name of whichever connection we are there */
-			for (i = 0; i < HAMMER2_MAXPEERS && error; ++i) {
+			/* any connection's name, the unnumbered last for the line below */
+			for (i = HAMMER2_MAXPEERS - 1; i >= 0 && error; --i) {
 				wlen = hammer2_remote_peer_name(want,
 				    sizeof(want), pmp->pfs_names[clindex], i);
 				if (ripdata->meta.name_len == wlen &&
@@ -5627,6 +5677,7 @@ static int
 hammer2_remote_register(hammer2_peer_t *peer, hammer2_dev_t *cdev,
     struct hammer2_rcand *c)
 {
+	hammer2_peer_t *lpeer;
 	hammer2_pfs_t *pmp;
 	hammer2_inode_t *iroot;
 	struct hammer2_span *span;
@@ -5679,6 +5730,21 @@ hammer2_remote_register(hammer2_peer_t *peer, hammer2_dev_t *cdev,
 	for (j = 0; j < HAMMER2_MAXCLUSTER; ++j)
 		if (pmp->pfs_hmps[j] == cdev)
 			return (EEXIST);
+	/*
+	 * Linux: a slot of another link whose span has gone waits for that
+	 * link's work item, which a busy hammer2_mntlk puts off.  The member it
+	 * stood for may be this one, over a newer link, and the two counted
+	 * together would leave pfs_nmasters, which nothing lowers, one high.
+	 */
+	for (j = 0; j < HAMMER2_MAXCLUSTER; ++j) {
+		if (pmp->pfs_hmps[j] == NULL ||
+		    !hammer2_dev_is_conn(pmp->pfs_hmps[j]))
+			continue;
+		lpeer = READ_ONCE(pmp->pfs_hmps[j]->rconn->lpeer);
+		if (lpeer == NULL ||
+		    !hammer2_remote_slotted(lpeer, &pmp->pfs_clid))
+			hammer2_remote_detach(pmp, j, "span deleted");
+	}
 
 	iroot = pmp->iroot;
 	name = hstrdup(c->name);
@@ -6224,8 +6290,16 @@ hammer2_remote_reconcile(struct work_struct *work)
 			continue;
 		for (j = 0; j < HAMMER2_MAXCLUSTER; ++j)
 			if (pmp->pfs_hmps[j] == cdev &&
-			    !hammer2_remote_slotted(peer, &pmp->pfs_clid))
+			    !hammer2_remote_slotted(peer, &pmp->pfs_clid)) {
+#if defined(HAMMER2_LOCKDEBUG)
+				if (READ_ONCE(hammer2_detach_late)) {
+					requeue = 1;
+					delay = HZ / 10;
+					continue;
+				}
+#endif
 				hammer2_remote_detach(pmp, j, "span deleted");
+			}
 	}
 	hammer2_lk_unlock(&hammer2_mntlk);
 	if (kick)	/* Linux: a replica's first renewal, which tries the lock */
