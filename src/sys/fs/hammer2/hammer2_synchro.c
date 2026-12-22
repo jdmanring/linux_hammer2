@@ -1365,7 +1365,7 @@ hammer2_sync_prune_alter_key(hammer2_thread_t *thr,
  * anything, while every pass that failed there took a few blocks more.
  * Root's writes stop at eight sixteenths, a lease holder's by its replica's
  * room as well, so a pass copies what was admitted down to six.  Under that
- * it still carries removals and changes to what is there, to four, where
+ * it still carries removals and changes other than data, to four, where
  * removals by hand stop (hammer2_remove_refused()), and under five it does
  * not start.  A rollback is let through: it puts back what the element held.
  * SMP races ok.
