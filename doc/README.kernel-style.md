@@ -813,6 +813,9 @@ parameters declared beside it. No category is new.
 2,018 to 2,019 when a removal came to have its own test of the reserve: the
 one BSD-style return of `hammer2_remove_refused()`. No category is new.
 
+2,019 to 2,020 with the pass's test for room behind its idle test, where it
+gives a device back before its BSD-style return. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

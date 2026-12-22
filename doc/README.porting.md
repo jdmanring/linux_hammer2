@@ -401,9 +401,10 @@ that commits it needs what is left.
 
 The synchronization pass had no test at all, here or upstream, and filled a
 device smaller than its master's to the last block. `hammer2_sync_noroom()`
-stops its copies at six sixteenths of the reserve, under root's own eight,
-and its start at five, so that a pass failing every five seconds does not
-take the rest a few blocks at a time.
+stops new keys and data at six sixteenths of the reserve, under root's own
+eight, any other copy at four, and the start of a pass at five, so that a
+pass failing every five seconds does not take the rest a few blocks at a
+time.
 
 ## The device layer
 

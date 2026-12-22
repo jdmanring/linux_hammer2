@@ -71,8 +71,10 @@ nothing else.
 
 A copy kept by the cluster code, a SLAVE or the second master, stops being
 brought up to date when its own device is that full, and the kernel log says
-so (`sync: clindex 0 has ... MiB free of a reserve of ...`). It catches up by
-itself once there is room.
+so (`sync: clindex 0 has ... MiB free of a reserve of ...`). Files removed from
+the original are not removed from the copy while it stands still, so make the
+room on the copy's own device: run the bulkfree scan twice there, and remove
+what other filesystems on it can spare. It then catches up by itself.
 
 ## Compression and deduplication
 
