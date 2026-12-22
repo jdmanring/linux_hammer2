@@ -603,7 +603,7 @@ case $PROMOTE in short|long|frozen|level) ;; *) echo "wire: COULD-NOT-RUN: H2_LE
 # and dialed again, must demote again at the same cut and end as above. H's
 # term outlives the boot by a bound of ten minutes (remote_timeout_ms).
 # full leaves L's device 32 MiB above its reserve and has H write 256 MiB
-# before L's pass: no pass may verify and L's record must keep data_term 1
+# with L's threads frozen, before L's pass: no pass may verify and L's record must keep data_term 1
 # held; with ROOT's filler removed and freed by two bulkfree scans the
 # next pass verifies and L ends as above.
 DEMOTE=${H2_LEASE_DEMOTE:-mount}
@@ -3898,7 +3898,7 @@ if [ "$LEASE" != 0 ]; then
 			    phase $LH lease.sh ackoff && phase $LH lease.sh write hw
 		    fi;;
 	demote)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
-		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && { [ "$DEMOTE" != full ] || phase $LL lease.sh fill lf 32; } &&
 		    phase $LH lease.sh param rh sync_round_hold_ms 30000 &&
 		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd &&
 		    phase $LL lease.sh bulk lb 100 && phase $LL lease.sh write lw3 &&
@@ -3908,7 +3908,7 @@ if [ "$LEASE" != 0 ]; then
 		    { [ "$DEMOTE" != lost ] || phase $LH lease.sh param hl lease_rec_lost 1; } &&
 		    case $DEMOTE in
 		    cut)	phase $LL lease.sh param dh sync_round_hold_ms 120000 && phase $LH lease.sh param hb remote_timeout_ms 600000;;
-		    full)	phase $LL lease.sh fill lf 32;;
+		    full)	phase $LL lease.sh thrfreeze 1;;
 		    *)	true;;
 		    esac &&
 		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
@@ -3920,7 +3920,7 @@ if [ "$LEASE" != 0 ]; then
 			phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && elcut_boot &&
 			phase A lease.sh dial da && phase B lease.sh dial db &&
 			phase $LL tls.sh wait && phase $LL tls.sh stat && phase $LL lease.sh snap lb2;;
-		    full)	phase $LH lease.sh big hb 256 && phase $LL lease.sh nospace ns "$(num "$(val $LL dv-ver0)" 0)" &&
+		    full)	phase $LH lease.sh big hb 256 && phase $LL lease.sh thrfreeze 0 && phase $LL lease.sh nospace ns "$(num "$(val $LL dv-ver0)" 0)" &&
 			phase $LL lease.sh unfill lu lf;;
 		    *)	true;;
 		    esac &&
