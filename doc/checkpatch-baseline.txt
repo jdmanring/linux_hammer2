@@ -555,12 +555,12 @@
 1 do not initialise statics to 0
 26 do not use assignment in if condition
 3 else is not generally useful after a break or return
-635 function definition argument 'X' should also have an identifier name
+637 function definition argument 'X' should also have an identifier name
 18 plain inline is preferred over __inline
 4 please, no space before tabs
-324 please, no spaces at the start of a line
+327 please, no spaces at the start of a line
 94 quoted string split across lines
-489 return is not a function, parentheses are not required
+491 return is not a function, parentheses are not required
 7 return of an errno should typically be negative (ie: return -EAGAIN)
 2 return of an errno should typically be negative (ie: return -EALREADY)
 7 return of an errno should typically be negative (ie: return -EBUSY)

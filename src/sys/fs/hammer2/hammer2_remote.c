@@ -215,6 +215,8 @@ static void hammer2_lease_renew_work(struct work_struct *);
 static void hammer2_lease_hint_work(struct work_struct *);
 static uint32_t hammer2_lease_serving(hammer2_pfs_t *, uint64_t *);
 static int hammer2_lease_members_locked(hammer2_dev_t *, const struct uuid *);
+static int hammer2_remote_span_typed(hammer2_peer_t *, const struct uuid *,
+    uint8_t, char *, size_t, struct uuid *);
 static int hammer2_remote_span_master(hammer2_peer_t *, const struct uuid *,
     char *, size_t, struct uuid *);
 static void hammer2_remote_detach(hammer2_pfs_t *, int, const char *);
@@ -223,6 +225,7 @@ static void hammer2_remote_snaps_drop(struct hammer2_remote *);
 static int hammer2_remote_admitted(hammer2_dev_t *, const struct uuid *, int);
 static const char *hammer2_remote_lease(struct hammer2_remote_req *,
     hammer2_pfs_t *);
+static int hammer2_lease_local(hammer2_pfs_t *, uint8_t);
 static int hammer2_lease_slot(hammer2_pfs_t *);
 static void hammer2_lease_hinted(hammer2_pfs_t *, const char *);
 static unsigned long hammer2_lease_wait(unsigned int);
@@ -4107,12 +4110,20 @@ static int
 hammer2_remote_span_master(hammer2_peer_t *peer, const struct uuid *clid,
     char *label, size_t len, struct uuid *fsid)
 {
+	return (hammer2_remote_span_typed(peer, clid, HAMMER2_PFSTYPE_MASTER,
+	    label, len, fsid));
+}
+
+static int
+hammer2_remote_span_typed(hammer2_peer_t *peer, const struct uuid *clid,
+    uint8_t type, char *label, size_t len, struct uuid *fsid)
+{
 	struct hammer2_span *span;
 	int found = 0;
 
 	hammer2_spin_ex(&peer->span_spin);
 	TAILQ_FOREACH(span, &peer->spanq, entry) {
-		if (span->pfs_type == HAMMER2_PFSTYPE_MASTER &&
+		if (span->pfs_type == type &&
 		    bcmp(&span->peer_id, clid, sizeof(*clid)) == 0) {
 			if (label)
 				strscpy(label, span->peer_label, len);
@@ -4416,7 +4427,10 @@ hammer2_lease_leads(hammer2_pfs_t *pmp, const hammer2_volconf_t *asker,
  * leads is refused, by the compare it made on the records it gathered, which
  * may have moved since (section 3; section 5.4.1 of the Raft paper puts the
  * test at the voter for that reason).  A term above 32 bits is out of range,
- * never truncated (rule 2).  The reply is this member's record after the
+ * never truncated (rule 2).  One question is a SLAVE's too, whether this
+ * member holds the lease: it follows the holder (hammer2_lease_follower())
+ * and is told what the closing frame of its snapshot tells it, and its
+ * record moves nothing here.  The reply is this member's record after the
  * command, fed as one frame, and the answer rides the closing frame.
  * Returns why the request is refused, or NULL when it was answered.
  */
@@ -4430,7 +4444,7 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 	uint64_t term = req->req.key_beg, cut;
 	struct uuid fsid;
 	unsigned int left;
-	int members, error = 0;
+	int members, error = 0, slave = 0;
 
 	if (!hammer2_link_binds_key(link, &pmp->pfs_clid)
 #if defined(HAMMER2_LOCKDEBUG)
@@ -4442,13 +4456,26 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 	    HAMMER2_PFSTYPE_MASTER))
 		return ("no enabled MASTER row for that cluster");
 	if (!hammer2_remote_span_master(link, &pmp->pfs_clid, peer,
-	    sizeof(peer), &fsid))
-		return ("no MASTER span of that cluster on the link");
+	    sizeof(peer), &fsid)) {
+		slave = req->idx == DMSG_HM2_LEASEREC_IDX &&
+		    term == DMSG_HM2_LEASEREC_HOLDS &&
+		    hammer2_remote_span_typed(link, &pmp->pfs_clid,
+		    HAMMER2_PFSTYPE_SLAVE, peer, sizeof(peer), &fsid);
+		if (!slave)
+			return ("no MASTER span of that cluster on the link");
+	}
 	if (req->aux.aux_data == NULL || req->aux.aux_size != sizeof(asker))
 		return ("no record of the asker's");
 	memcpy(&asker, req->aux.aux_data, sizeof(asker));
 	if (bcmp(&asker.pfs_clid, &pmp->pfs_clid, sizeof(asker.pfs_clid)))
 		return ("the asker's record names another cluster");
+	if (slave) {
+		req->lease = hammer2_lease_answer(
+		    hammer2_lease_serving(pmp, &cut) ? 0 : EALREADY);
+		hammer2_lease_record(pmp, &rec);
+		hammer2_remote_feed_row(req, &rec);
+		return (NULL);
+	}
 
 	/*
 	 * Linux: the grant and the promise write the device's voldata,
@@ -4640,18 +4667,20 @@ hammer2_lease_verified(hammer2_pfs_t *pmp, hammer2_dev_t *cdev,
 
 /*
  * Linux: rule 2's question (doc/LEASE_PROTOCOL_DESIGN.md, section 7; row
- * 8), the record of the member behind slot m, asked by LEASEREC over that
- * slot's connection device, read under the cluster spinlock and
- * referenced.  On 0 the answer was OK, the fields are the source's record
+ * 8), the record of the member behind slot m, asked by LEASEREC in the
+ * given form, 0 or DMSG_HM2_LEASEREC_HOLDS, over that slot's connection
+ * device, read under the cluster spinlock and referenced.  On 0 the answer was OK, the fields are the source's record
  * and *cdevp holds the reference, which the caller drops once it has
  * compared the device with the slot under hammer2_mntlk; on an errno
  * nothing is held: ENOTCONN for a slot with no connection device, EAGAIN
- * for an answer other than OK (busy, from a frozen device).  Called under
+ * for an answer other than OK (busy, from a frozen device, or in the HOLDS
+ * form one that holds no term).  Called under
  * no lock, as hammer2_lease_ask() requires.
  */
 int
-hammer2_lease_source_rec(hammer2_pfs_t *pmp, int m, hammer2_dev_t **cdevp,
-    uint32_t *term, uint32_t *data_term, int *held, uint64_t *cut)
+hammer2_lease_source_rec(hammer2_pfs_t *pmp, int m, uint64_t form,
+    hammer2_dev_t **cdevp, uint32_t *term, uint32_t *data_term, int *held,
+    uint64_t *cut)
 {
 	hammer2_volconf_t mine, theirs;
 	hammer2_dev_t *cdev = NULL;
@@ -4670,7 +4699,7 @@ hammer2_lease_source_rec(hammer2_pfs_t *pmp, int m, hammer2_dev_t **cdevp,
 	hammer2_lease_record(pmp, &mine);
 	bzero(&theirs, sizeof(theirs));
 	error = hammer2_lease_ask(cdev, DMSG_HM2_LEASEREC_IDX, &pmp->pfs_clid,
-	    0, 0, &mine, &theirs, &answer);
+	    form, 0, &mine, &theirs, &answer);
 	if (error == 0 && answer != DMSG_HM2_LEASE_OK)
 		error = EAGAIN;
 	if (error) {
@@ -5113,7 +5142,6 @@ hammer2_lease_elect_again(const struct uuid *clid, unsigned int ticket)
  * the ticket it answers, then the count an election waits on, whose read is
  * the acquire the election pairs with.
  */
-static int hammer2_lease_slot(hammer2_pfs_t *);
 static DECLARE_WAIT_QUEUE_HEAD(hammer2_lease_p3_wq);
 static atomic_t hammer2_lease_p3_seq = ATOMIC_INIT(0);
 
@@ -5971,6 +5999,13 @@ hammer2_remote_detach_pmp(hammer2_pfs_t *pmp)
 static int
 hammer2_lease_slot(hammer2_pfs_t *pmp)
 {
+	return (hammer2_lease_local(pmp, HAMMER2_PFSTYPE_MASTER));
+}
+
+/* Linux: the slot of the PFS's first local element, if it has that type. */
+static int
+hammer2_lease_local(hammer2_pfs_t *pmp, uint8_t type)
+{
 	hammer2_dev_t *hmp;
 	int i;
 
@@ -5982,9 +6017,36 @@ hammer2_lease_slot(hammer2_pfs_t *pmp)
 			break;
 	}
 	if (i == pmp->iroot->cluster.nchains ||
-	    pmp->pfs_types[i] != HAMMER2_PFSTYPE_MASTER)
+	    pmp->pfs_types[i] != type)
 		return (-1);
 	return (i);
+}
+
+/*
+ * Linux: whether the PFS is a SLAVE beside a lease cluster: its element
+ * here is a SLAVE and its device's rows name two or more masters, which are
+ * members of one lease by their own rows.  It is no member.  Its one source
+ * is the term's holder by the same rule as a replica's among three or more
+ * members (section 5): of its masters only the one that says it holds the
+ * term is registered, and a pass copies only from a snapshot taken by the
+ * holder of a term no older than its rows'.  It records its level, and
+ * votes, renews and acknowledges nothing.  Beside one master it is stage 2's
+ * shape, and nothing here reaches it.
+ */
+int
+hammer2_lease_follower(hammer2_pfs_t *pmp)
+{
+	hammer2_dev_t *hmp;
+	int i, n;
+
+	i = hammer2_lease_local(pmp, HAMMER2_PFSTYPE_SLAVE);
+	if (i < 0)
+		return (0);
+	hmp = pmp->pfs_hmps[i];
+	hammer2_voldata_lock(hmp);
+	n = hammer2_lease_members_locked(hmp, &pmp->pfs_clid);
+	hammer2_voldata_unlock(hmp);
+	return (n > 1);
 }
 
 int
@@ -6211,8 +6273,9 @@ hammer2_remote_twice(hammer2_peer_t *self, const struct hammer2_rcand *c)
 
 /*
  * Linux: under hammer2_mntlk, whether a candidate is another element of a
- * lease of three or more members, of which only the holder's is registered,
- * with this member's record and whether its promise is to that element.
+ * lease of three or more members, or of any lease this PFS follows as a
+ * SLAVE, of which only the holder's is registered, with this element's
+ * record and whether its promise is to that element.
  */
 static void
 hammer2_remote_lease_cand(struct hammer2_rcand *c)
@@ -6225,10 +6288,14 @@ hammer2_remote_lease_cand(struct hammer2_rcand *c)
 		if (pmp->iroot == NULL || !hammer2_remote_local_elm(pmp) ||
 		    bcmp(&pmp->pfs_clid, &c->peer_id, sizeof(c->peer_id)))
 			continue;
-		if (hammer2_lease_nmembers(pmp, &hmp) <= 2)
+		hmp = NULL;
+		if (hammer2_lease_nmembers(pmp, &hmp) <= 2 &&
+		    !hammer2_lease_follower(pmp))
 			return;
 		c->lease = 1;
 		hammer2_lease_record(pmp, &c->rec);
+		if (hmp == NULL)	/* a SLAVE promises nothing */
+			return;
 		spin_lock(&hmp->promise.lock);
 		p = hammer2_lease_promise_find(&hmp->promise, &pmp->pfs_clid,
 		    0);
