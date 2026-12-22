@@ -2788,8 +2788,10 @@ writer holding a descriptor across the demotion, its inode left
 `MODIFIED` when H's bound ran out and the state was set, so the carried
 sync writes it on H after the state, while H is cut off; the reading, after H returns and its
 demotion pass verifies, is that inode on H equal to W's, C6 by the healthy cell
-with the frontend's element count printed (one on a lease mount), C11
-at its line when this section is written up.
+with the frontend's element count printed (one on a lease mount). C11 does
+not arise: `hammer2_xop_inode_create()` reads the parent of the host that
+runs it, and no peer can ask for it, since a modifying descriptor is served
+to nobody.
 
 ### The state model's required scenarios
 
@@ -2965,10 +2967,6 @@ the holder of the next term once the masters are linked again.
 
 A master older than this change refuses the question, and a follower beside
 only such masters copies nothing.
-
-### Still to do
-
-- C11 to read at its line.
 
 ## 14. The handoff's "must distinguish" list
 
