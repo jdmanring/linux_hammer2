@@ -4255,11 +4255,13 @@ hammer2_lease_enospace(hammer2_pfs_t *pmp, hammer2_off_t *nominal,
  * hammer2_lease_credit() stores the ticket with its root, so the pair is
  * one credit's.  The fields are read under the root's lock, taken first; a
  * change to them after the commit reads as a difference and waits for a
- * round.  Called with the task running and no lock taken after
+ * round.  A term other than 0 takes that term's credit alone: a replica
+ * that verified this tree for an earlier term may have had its media
+ * replaced since.  Called with the task running and no lock taken after
  * hammer2_mntlk held, never from a wait condition: both locks can sleep.
  */
 static bool
-hammer2_lease_acked_root(hammer2_pfs_t *pmp, uint64_t *seen)
+hammer2_lease_acked_root(hammer2_pfs_t *pmp, uint32_t term, uint64_t *seen)
 {
 	int cl;
 
@@ -4267,6 +4269,8 @@ hammer2_lease_acked_root(hammer2_pfs_t *pmp, uint64_t *seen)
 	hammer2_spin_sh(&pmp->blockset_spin);
 	*seen = READ_ONCE(pmp->lease_acked);
 	cl = pmp->lease_acked_cl;
+	if (term && pmp->lease_acked_term != term)
+		cl = -1;
 	if (cl >= 0 &&
 	    (bcmp(&pmp->pfs_iroot_blocksets[cl], &pmp->lease_acked_blockset,
 	    sizeof(pmp->lease_acked_blockset)) != 0 ||
@@ -4314,7 +4318,7 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 	if (READ_ONCE(hammer2_lease_ack_idle_off))
 		idle_ok = 0;
 #endif
-	idle = hammer2_lease_acked_root(pmp, &seen);
+	idle = hammer2_lease_acked_root(pmp, term, &seen);
 	if (seen >= ticket)	/* a credit landed since the test above */
 		return (0);
 	if (idle_ok && idle) {
@@ -4334,7 +4338,7 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 		    READ_ONCE(pmp->lease_holder) != term ||
 		    READ_ONCE(pmp->lease_down),
 		    time_after(deadline, now) ? deadline - now : 1);
-		idle = hammer2_lease_acked_root(pmp, &seen);
+		idle = hammer2_lease_acked_root(pmp, term, &seen);
 		if (seen >= ticket) {
 			if (hammer2_debug & 0x0100)
 				kprintf("lease: fsync ticket %llu acked\n",
@@ -4396,7 +4400,7 @@ hammer2_lease_release(hammer2_pfs_t *pmp)
 		return;
 	error = hammer2_lease_commit(pmp);
 	if (error || hammer2_lease_down(pmp) ||
-	    !hammer2_lease_acked_root(pmp, &seen)) {
+	    !hammer2_lease_acked_root(pmp, 0, &seen)) {
 		pr_info("hammer2: lease term %u ended held, error %d: this member alone may be elected next\n",
 		    term, error);
 		return;
