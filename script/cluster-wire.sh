@@ -4722,8 +4722,8 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val $1 lease-threads-cl)" = $w ] && { [ "$(val $1 lease-cl-mode)" != rw ] || [ "$(num "$(val $1 lease-skipped)" 0)" -ge 1 ]; }
 	}
 	t2 A && t2 B; check "lease: each CL's own slot runs its sync thread (T2), and a CL read-write, the holder, skips its passes (route 3)" $? "A threads $(val A lease-threads-cl) mode $(val A lease-cl-mode) skips $(val A lease-skipped); B threads $(val B lease-threads-cl) mode $(val B lease-cl-mode) skips $(val B lease-skipped)"
-	# restart: L, unmounted, refuses H's gather once; behind: H thawed verifies while L holds no term, and L counts none of it
-	nrf=0; [ "$LEASE" = restart ] && nrf=1; ncl=0; [ "$LEASE-$HEALTHY" = healthy-behind ] && ncl=$(num "$(val "${LL:-A}" lease-noterm)" 0)
+	# restart: L, unmounted, refuses H's gather once; behind, outage, stale: H verifies while L holds no term, and L counts none of it
+	nrf=0; [ "$LEASE" = restart ] && nrf=1; ncl=0; case $LEASE-$HEALTHY in healthy-behind|outage-*|stale-*) true;; *) false;; esac && ncl=$(num "$(val "${LL:-A}" lease-noterm)" 0)
 	rfl=$(num "$(val "${LL:-A}" lease-refused)" 9); rfh=$(num "$(val "${LH:-B}" lease-refused)" 9)
 	[ "$(num "$(val "${LL:-A}" lease-notcounted)" 9)" = "$ncl" ] && [ "$(num "$(val "${LH:-B}" lease-notcounted)" 9)" = 0 ]; check "lease: every VERIFIED a member received was credited, none named another term or cut (row 7), but those L had while it held no term ($ncl)" $? "not counted A $(val A lease-notcounted), B $(val B lease-notcounted); credited A $(val A lease-credited), B $(val B lease-credited)"
 	[ "$rfl" = $nrf ] && [ "$rfh" = 0 ] && [ "$(num "$(val A lease-bound)" 1)" = 0 ] && [ "$(num "$(val B lease-bound)" 1)" = 0 ]; check "lease: the servers refused only what the cell predicts ($nrf by L) and the bound refused no term" $? "refusals L $rfl, H $rfh; bound lines A $(val A lease-bound), B $(val B lease-bound)"
