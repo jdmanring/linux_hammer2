@@ -109,6 +109,7 @@ needs it. These are the ones no row names; the comment above each in
 | `snaps_leave` | the same cell, on the serving side | while set, a link's end forgets the snapshots it took for its peer without deleting them, as a crash does |
 | `slot_hold_ms` | `cluster-wire.sh`, `H2_WIRE_SLOTHOLD` | a busy wait between a frontend's read of a remote element's slot and its look at the device, so the end of a link can be aimed between the two |
 | `lease_verified_skew` | `cluster-wire.sh`'s lease cells | a replica's VERIFIED sent with its term (1) or its cut (2) one past what its pass verified, so a run can show the holder credits neither |
+| `write_tid_next` | `cluster-three.sh`, `H2_THREE=missed` | the next file block written goes out at this transaction id, so two holders write one block at one id with different bytes; clears itself |
 | `lease_ack_idle_off` | `cluster-wire.sh`'s lease cells | a holder's `fsync` does not credit an unchanged tree, the control of the idle compare |
 | `rootsync_syncs`, `rootsync_restarts`, `rootsync_root_restarts`, `rootsync_root_max`, `rootsync_hold_ns`, `rootsync_hold_max_ns` | `sync-root-entry.sh` | counters, not knobs: syncs, stage 1 restarts, the restarts the root caused and the most in one sync, and the hold's total and longest time; the script writes 0 to each before a run |
 

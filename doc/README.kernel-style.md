@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:6120`), the same form checkpatch reads at
+(`hammer2_remote.c:6234`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -796,6 +796,12 @@ and `EBUSY` one fewer. No category is new.
 2,004 to 2,011 when a SLAVE beside a lease came to follow its holder:
 two unnamed prototype arguments, three continuation indents and two
 BSD-style returns. No category is new.
+
+2,011 to 2,016 when a voter came to compare its own record and a pass to
+compare content after a missed term: the two unused arguments of a debug
+macro's empty form, one assignment in a condition in the function behind
+it, and one continuation line counted twice for its spaces. No category is
+new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

@@ -1742,7 +1742,15 @@ verify; and a later round with the keep arms off would act on every
 chain this element's own flush raised past its source's, the shape
 3.2.1's wire cells read on a directory inode, every round. Round 1 has
 destroyed every key the holder lacks and replaced every chain at or
-past C_w, so the rounds after it are an ordinary replica's. A key round
+past C_w, so the rounds after it are an ordinary replica's.
+Among three members C_w is the fork point of a member that was in the term
+before. One that missed a whole term left the line at an earlier cut, and
+between the two cuts its strays and the holders' writes may share a tid
+below C_w. Its first pass therefore also compares, at an equal tid, what
+the two blockrefs say of a data block or a directory entry (method, size,
+check code, or the entry itself) and copies on a difference; a block
+stored without a check code is copied. An inode needs no such test, a
+first pass stamping each from its source whole. A key round
 1 failed ends the pass unverified. The cell is `cluster-wire.sh`
 `H2_LEASE=demote`, with rule 2 and the registration retry each removed
 as a control, and `H2_LEASE_DEMOTE=lost` for the refusal of a holder
@@ -3297,7 +3305,7 @@ n is the cluster's enabled MASTER rows and this member, a majority is
 rests on. A member is the `pfs_fsid` its span announces, never a link or a
 key, so one reached by two links has one vote, one renewal and one credit.
 
-A third member breaks four things two could not show, and each has a rule:
+A third member breaks eight things two could not show, and each has a rule:
 
 1. A renewal counted before its sender knew. A voter's promise to the
    holder starts when the pong arrives, and the holder anchored when the
@@ -3322,6 +3330,30 @@ A third member breaks four things two could not show, and each has a rule:
    each record whether that member would grant now (`LEASEREC` with
    `key_beg` 1), and without a majority willing the answer is `EAGAIN` and no
    term has moved. This is Raft's pre-vote (Ongaro's thesis, section 9.6).
+5. A record that moved between the gather and the request. The candidate
+   made the only compare, on records it had read. Held up after its gather,
+   it could ask for T+1 while the old holder was elected again, had an
+   `fsync` acknowledged by the third member and let the term go, and both
+   would have granted a tree without that write. The voter now compares its
+   own record with the one in the request and refuses a candidate it leads,
+   which is where Raft puts the test (section 5.4.1 of the paper).
+6. A grant repeated. A candidate whose rollback outran its bound asks for
+   its term again, and a voter repeated any grant its promise named. It now
+   does so only while its rows still name that term, since a member that has
+   itself taken a later one keeps the old entry, and only where the promise
+   is a grant's: a term a member raised itself to and merely renewed is on
+   no media, and a crash would let it vote in that term twice.
+7. An old source renewed. A voter that grants detaches the holder it was
+   renewing, since that member may be a candidate for the same term and
+   would take the promise over with its next pong. Rule 6 then still
+   refuses it the term, so either rule is enough; and a candidate stops
+   its own renewals before it grants itself, so that an answer on its way
+   is not carried back to the holder it is leaving.
+8. A count of members that differs. A row names a cluster and not a member,
+   so a member whose rows are not yet written, or already gone, still
+   answers on its link. The candidate states the number it counts in
+   `key_end`, and a voter whose rows say another number grants nothing.
+   Zero, from a version before the count was sent, reads as two.
 
 The replica's source is the holder, and with three members the other
 element on a link need not be it. A replica registers the member that
@@ -3335,6 +3367,13 @@ rows, copies nothing and drops the element. The level is recorded only
 while the rows still name that term, and the first pass in a term runs rule
 2 at `C_w` with every inode compared, on every member and not the demoted
 holder alone (section 7).
+
+Among two, a question carries the asker's term and raises the member asked
+(section 3, rule 3). Among three or more it raises nothing, nor does a
+request a promise refused: the term asked for may have been won by nobody,
+and a member raised to it could no longer renew the holder it follows. A
+member that did grant such a term finds no source until a later term is
+won, and the log says so.
 
 The holder counts credits by member: an `fsync` is answered when `need`
 members' `VERIFIED` cover its ticket, the idle compare and the planned
@@ -3350,15 +3389,27 @@ If the releasing host goes away before the election, the candidate waits
 that promise out.
 
 A cluster grows one member at a time: majorities of n and n + 1 members
-intersect and those of n and n + 2 need not. Nothing enforces it, since a
-row is written on each device by its own operator command.
+intersect and those of n and n + 2 need not. A row is written on each
+device by its own operator command, so the order is the operator's, and
+rule 8 refuses an election while two devices disagree. To add a member,
+write the rows on every device, the new one's included, and link the new
+member last. To remove one, end its links first and delete its rows after.
+
+Every member runs one version. The rules above are in frames an older
+module sends zeros in, and a holder that gets no token in its replica's
+pings never moves its bound, so a pair upgraded one host at a time loses
+its writer `L` after the upgraded host takes the term. Unmount the cluster
+on both, load the module on both, and mount.
 
 The rules were run before the code in a model of one-way delays, clocks at
 rates within ρ, crashes, restarts and cuts of single links, asking that no
 two members are inside their bounds at once and that every acknowledged
-write is in each later holder's tree. No run broke either with every rule
-in, and each of rules 1 to 3 and of the source's term, taken out alone,
-broke one. The model is not the code; the readings are the record's.
+write is in each later holder's tree. Rules 5 to 8 came from a review of
+the code and from the model given what the review found missing in it: a
+delay between the gather and the request, the second asking, and what a
+crash forgets. No run broke either property with every rule in; which rules
+broke one when taken out alone, and which no run reached, is in the
+record. The model is not the code.
 
 ### Still to read, under a hub alone
 
@@ -3379,7 +3430,7 @@ broke one. The model is not the code; the readings are the record's.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:2416`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2418`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
@@ -3398,7 +3449,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3312`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3334`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -3751,7 +3802,7 @@ source by the term, and the design reading for row 6 found it by a scan
 of the slots. Built instead on R1: on a replica the election's collect
 is started with no index named, so R1 leaves every local slot out, the
 thread's own with them, and the check counts the holder's root as the
-quorum (`hammer2_synchro.c:1574-1586`). A detach leaves no chain there and
+quorum (`hammer2_synchro.c:1575-1587`). A detach leaves no chain there and
 the no-source return; a redial is found at its new index by the same
 marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
 unchanged and copies nothing on a replica. Read by `cluster-wire.sh

@@ -126,6 +126,15 @@ The rest of this section says it for two masters. With more, "the other
 master" is as many others as make a majority with the holder: one of two
 others with three masters.
 
+Every member runs one version of the driver: unmount the cluster on all
+of them, load the new module on all of them, then mount. A pair upgraded
+one host at a time loses its writer ten seconds after the new module's
+host takes the term. To add a member, write the rows on every device
+first, the new one's included, and dial the new member's links last; to
+take one out, end its links first and delete its rows after. While two
+devices disagree on the number of members no election between them is
+won.
+
 An `fsync` on the holder returns once the other master's pass holds the
 write. It answers `ETIMEDOUT` after `lease_ack_ms` (30 s by default)
 when no pass has verified the write by then while the other master

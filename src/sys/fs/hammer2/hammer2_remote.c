@@ -4547,7 +4547,7 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		 * released; the asker is the next, once it says it holds.
 		 * The old source may be a candidate for this very term:
 		 * renewed from here it would take over the promise just
-		 * made, and be granted the term beside the asker.
+		 * made, which only the grant's kind would then tell apart.
 		 */
 		if (READ_ONCE(pmp->lease_replica) && members > 2) {
 			hammer2_remote_detach_why(pmp, "a later term granted");
