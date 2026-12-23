@@ -3557,7 +3557,7 @@ element on a link need not be it. A replica registers the member that
 answers it holds the term now (`LEASEREC` with `key_beg` 2), in no earlier
 term than the highest this member's own rows name, and while it has none
 asks every link again at each poll, and once as it lets go of a source
-whose term went. A holder's first hint often comes ahead of its slot, and
+whose term went, in a pass, at a renewal or, for a SLAVE, in its idle test. A holder's first hint often comes ahead of its slot, and
 is what shows the old source to hold nothing; a registration that finds a
 hint not yet answered runs the pass it asked for. Up to 1.0.181 both were
 left to the thread's poll, and a member copied nothing from a new holder
@@ -3775,7 +3775,7 @@ record. The model is not the code.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:2605`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2606`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
