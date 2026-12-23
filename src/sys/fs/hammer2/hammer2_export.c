@@ -72,7 +72,7 @@ _Static_assert(sizeof(struct hammer2_fid_parent) == 24,
  * hammer2_inode_get() returns: the cached path takes its own lock with
  * hammer2_inode_lock() and drops the lookup's reference, as the FreeBSD
  * port's hammer2_vget() does, and the lookup path is already in that state.
- * NULL with the errno in *errorp.
+ * NULL with ESTALE in *errorp, or with why no peer answered.
  */
 static hammer2_inode_t *
 hammer2_vget(hammer2_pfs_t *pmp, hammer2_tid_t inum, int *errorp)
@@ -107,7 +107,8 @@ hammer2_vget(hammer2_pfs_t *pmp, hammer2_tid_t inum, int *errorp)
 		if (error != ENOENT)
 			hprintf("fh lookup inum %016llx failed: %d\n",
 			    (long long)inum, error);
-		*errorp = error;
+		if (error == ENOTCONN || error == ETIMEDOUT)
+			*errorp = error;
 		ip = NULL;
 	}
 	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
@@ -169,8 +170,7 @@ again:
 	} else {
 		ip = hammer2_vget(pmp, inum, &error);
 		if (ip == NULL)
-			return (hammer2_fh_error(error == ENOTCONN ||
-			    error == ETIMEDOUT ? error : ESTALE));
+			return (hammer2_fh_error(error));
 	}
 	if (ip->meta.inum != inum) {
 		/*

@@ -1558,8 +1558,9 @@ struct hammer2_rconn {
 	 * Where a frame's block goes, counted at each hand-over so the
 	 * device's free can print the balance: copied from the frame, freed
 	 * with its frame, stashed on a handle, a stash replaced by a newer
-	 * feed, a stash taken by a load, a fetched block dropped for a dio
-	 * filled meanwhile, a block freed with its dio, a stash freed here.
+	 * feed or not needed, one taken by a load, a fetched block dropped
+	 * for a dio filled meanwhile, a block freed with its dio, a stash
+	 * freed here.
 	 */
 	atomic_t		nb_copied, nb_framed, nb_stashed, nb_replaced,
 				nb_taken, nb_dropped, nb_diofreed, nb_devfreed;
@@ -1589,7 +1590,7 @@ struct hammer2_rhandle {
 	uint64_t		check;		/* and a hash of its check code or data */
 	char			*stash;		/* the fed block, until loaded */
 	int			stash_bytes;
-	unsigned int		feeds;		/* fed and not loaded since, hlock */
+	unsigned int		feeds;		/* proxies about to load it, hlock */
 	struct hammer2_rhandle	*next;		/* the next of one hash, hlock */
 	uint8_t			methods;	/* the fed bref's, which decodes it */
 };
@@ -2305,7 +2306,7 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 	old = h->stash;		/* the same bytes, for a load not made yet */
 	h->stash = f->data;
 	h->stash_bytes = f->bytes;
-	h->feeds = old ? h->feeds + 1 : 1;
+	++h->feeds;		/* until hammer2_rhandle_loaded() */
 	spin_unlock(&rc->hlock);
 	f->data = NULL;
 	atomic_inc(&rc->nb_stashed);
@@ -2315,6 +2316,23 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 	}
 
 	return (h->id);
+}
+
+/* A fed proxy has loaded its block, and the last one frees what is left. */
+static void
+hammer2_rhandle_loaded(struct hammer2_rconn *rc, uint32_t id)
+{
+	struct hammer2_rhandle *h = xa_load(&rc->byid, id);
+	char *old = NULL;
+
+	spin_lock(&rc->hlock);
+	if (--h->feeds == 0)
+		swap(old, h->stash);
+	spin_unlock(&rc->hlock);
+	if (old) {
+		atomic_inc(&rc->nb_replaced);
+		kvfree(old);
+	}
 }
 
 /*
@@ -2496,7 +2514,7 @@ hammer2_remote_proxy(hammer2_dev_t *cdev, hammer2_pfs_t *pmp,
 	hammer2_blockref_t bref = f->bref;
 	hammer2_chain_t *chain;
 	int radix = (int)(bref.data_off & HAMMER2_OFF_MASK_RADIX);
-	uint32_t id;
+	uint32_t id = 0;
 
 	switch (bref.type) {
 	case HAMMER2_BREF_TYPE_INODE:
@@ -2547,16 +2565,17 @@ hammer2_remote_proxy(hammer2_dev_t *cdev, hammer2_pfs_t *pmp,
 		bref.data_off = 0;	/* embedded in the blockref */
 	}
 	chain = hammer2_chain_alloc(cdev, pmp, &bref);
-	if (chain == NULL)
-		return (NULL);
-	hammer2_chain_lockdep_remote(&chain->lock, level);
-	if (f->error == 0 && f->bytes)
+	if (chain)
+		hammer2_chain_lockdep_remote(&chain->lock, level);
+	if (chain && id)
 		hammer2_chain_lock(chain, HAMMER2_RESOLVE_ALWAYS |
 		    HAMMER2_RESOLVE_SHARED);
-	else
+	else if (chain)
 		hammer2_chain_lock(chain, HAMMER2_RESOLVE_NEVER |
 		    HAMMER2_RESOLVE_SHARED);
-	if (f->error)
+	if (id)
+		hammer2_rhandle_loaded(cdev->rconn, id);
+	if (chain && f->error)
 		chain->error = f->error;
 
 	return (chain);
@@ -2805,7 +2824,7 @@ done:
 
 /*
  * hammer2_io_getblk_conn()'s fetch, with no lock held: the stash the feed
- * left, a copy of it while another feed's load is to come, or the peer's
+ * left, a copy of it while another proxy is to load it, or the peer's
  * chain again by the handle.  The refetch takes the
  * block the peer has now, so a chain the peer has moved on reads its
  * current content, as a local chain does under another thread, checked as
@@ -2830,18 +2849,19 @@ hammer2_remote_fetch(hammer2_dev_t *cdev, hammer2_off_t lbase, int lsize,
 	    ~HAMMER2_OFF_MASK_RADIX) >> HAMMER2_PBUFRADIX));
 	if (h == NULL)
 		return (EIO);
-	if (READ_ONCE(h->feeds) > 1)
-		copy = kvmalloc(lsize, GFP_NOFS);
 	spin_lock(&rc->hlock);
+	while (h->stash && h->feeds > 1 && copy == NULL) {
+		spin_unlock(&rc->hlock);
+		copy = kvmalloc(lsize, GFP_NOFS | __GFP_NOFAIL);
+		spin_lock(&rc->hlock);
+	}
 	buf = h->stash;
-	if (buf && h->feeds > 1 && copy && h->stash_bytes == lsize) {
-		--h->feeds;
+	if (buf && h->feeds > 1 && h->stash_bytes == lsize) {
 		buf = memcpy(copy, buf, lsize);
 		copy = NULL;
 		atomic_inc(&rc->nb_copied);
 	} else {
 		h->stash = NULL;
-		h->feeds = 0;
 	}
 	spin_unlock(&rc->hlock);
 	kvfree(copy);
@@ -4740,14 +4760,14 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		goto answer;
 	}
 	/*
-	 * Linux: a candidate names its bound, 0 from a version that did not.
-	 * This member's promise, and its wait after a restart, which knows no
-	 * holder's bound, are sized by its own, so one shorter than a holder's
-	 * would vote again before that holder's bound had passed.
+	 * Linux: a candidate names its bound.  This member's promise, and its
+	 * wait after a restart, which knows no holder's bound, are sized by its
+	 * own, so one shorter than a holder's would vote again before that
+	 * holder's bound had passed.
 	 */
 	if ((req->idx == DMSG_HM2_LEASETERM_IDX ||
 	    (req->idx == DMSG_HM2_LEASEREC_IDX &&
-	    term == DMSG_HM2_LEASEREC_GRANT)) && req->req.nmax &&
+	    term == DMSG_HM2_LEASEREC_GRANT)) &&
 	    req->req.nmax != READ_ONCE(hammer2_remote_timeout_ms)) {
 		pr_info_ratelimited("hammer2: HM2 %s from %s refused: its remote_timeout_ms is %d and this member's %d\n",
 		    hammer2_remote_cmd_name(req->idx), peer, req->req.nmax,
@@ -4849,8 +4869,8 @@ hammer2_lease_reply(hammer2_dev_t *cdev, struct hammer2_rcall *call,
 
 /*
  * Linux: one lease command over the link of connection device cdev, the
- * asker's record mine as its aux (doc/LEASE_PROTOCOL_DESIGN.md, sections 3
- * and 12).  On 0, *theirs is the receiver's record as it answered and
+ * asker's record mine as its aux and its bound beside it
+ * (doc/LEASE_PROTOCOL_DESIGN.md, sections 3 and 12).  On 0, *theirs is the receiver's record as it answered and
  * *answer its DMSG_HM2_LEASE_* code.  Otherwise an errno, *answer unset, *theirs
  * unread (a first frame may fill it): refusal, link end, bound.  Rule 3
  * on the reply is the caller's, under hammer2_mntlk, which this must not
@@ -4867,8 +4887,8 @@ hammer2_lease_ask(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	int error;
 
 	deadline = jiffies + msecs_to_jiffies(hammer2_remote_timeout_ms);
-	call = hammer2_rcall_start(cdev, idx, clid, 0, term, key_end, 0, 0,
-	    (const char *)mine, sizeof(*mine), 0, &error);
+	call = hammer2_rcall_start(cdev, idx, clid, 0, term, key_end, 0,
+	    hammer2_remote_timeout_ms, (const char *)mine, sizeof(*mine), 0, &error);
 	if (call == NULL)
 		return (hammer2_error_to_errno(error));
 	return (hammer2_lease_reply(cdev, call, deadline, theirs, answer));

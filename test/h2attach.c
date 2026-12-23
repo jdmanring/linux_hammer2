@@ -2211,7 +2211,8 @@ main(int argc, char **argv)
 			    clid, 16);
 			rec.lease_term = myterm;
 			hm2_request_aux(dfd, isterm ? DMSG_HM2_LEASETERM_IDX :
-			    DMSG_HM2_LEASEREC_IDX, clid, 0, isterm ? lterm : 0, 0, 0,
+			    DMSG_HM2_LEASEREC_IDX, clid, 0, isterm ? lterm : 0, 0,
+			    10000,	/* the bound asked for, remote_timeout_ms */
 			    norec ? NULL : (const uint8_t *)&rec,
 			    norec ? 0 : sizeof(rec), &c, &r);
 			memcpy(&rrec, &c.bref, sizeof(rrec));

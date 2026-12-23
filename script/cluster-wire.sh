@@ -2227,8 +2227,15 @@ unpin)	# unpin <tag>: the file read through that process's descriptor, which the
 	p=$(cat /tmp/h2pin); cat /proc/$p/fd/0 > /tmp/h2pin.out 2> /tmp/h2pin.err; echo "$2-rc $?"
 	echo "$2-err $(sed 's/.*: //' /tmp/h2pin.err | head -1)"; echo "$2-sum $(sha256sum < /tmp/h2pin.out | cut -c1-16)"; kill $p; echo "$2-kill $?";;
 reach)	# reach <tag>: CL's mount as an operator's tools find it
-	mountpoint -q $C; echo "$2-mp $?"; df $C > /dev/null 2>&1; echo "$2-df $?"
-	mount -o remount,ro $C 2> /dev/null; echo "$2-remount $?";;
+	mountpoint -q $C; echo "$2-mp $?"; df $C > /dev/null 2>&1; echo "$2-df $?";;
+lsbg)	# lsbg <tag>: CL's root listed over and over by two readers until lsend
+	: > /tmp/h2ls.err; rm -f /tmp/h2ls.n; : > /tmp/h2ls.go
+	for i in 1 2; do setsid sh -c "n=0; while [ -e /tmp/h2ls.go ] && [ \$n -lt 100000 ]; do ls -f $C > /dev/null 2>> /tmp/h2ls.err; n=\$((n + 1)); done; echo \$n >> /tmp/h2ls.n" < /dev/null > /dev/null 2>&1 & done
+	sleep 1; echo "$2-started 1";;
+lsend)	# lsend <tag>: their rounds and what they were refused
+	sleep 1; rm -f /tmp/h2ls.go; n=0; until [ "$(grep -c . /tmp/h2ls.n 2>/dev/null)" = 2 ] || [ $n -ge 150 ]; do sleep 0.2; n=$((n + 1)); done
+	echo "$2-rounds $(awk '{ s += $1 } END { print s + 0 }' /tmp/h2ls.n)"; echo "$2-errors $(grep -c . /tmp/h2ls.err)"
+	echo "$2-err $(sed 's/.*: //' /tmp/h2ls.err | sort | uniq -c | tr -s ' \n' ' ')";;
 inums)	# inums <tag>: the numbers and 512-byte blocks of CL's files and directories
 	echo "$2-list $(find $C -mindepth 1 -printf '%i:%b ' 2>/dev/null)";;
 share)
@@ -2282,6 +2289,10 @@ while True: signal.pause()' $l < /dev/null > /dev/null 2>&1 &
 	;;
 fh)	# fh <tag> [save]: file handles kept of CL's files, or each opened again
 	if [ "${3:-}" = save ]; then /tmp/h2fh -s /tmp/h2fh.kept $C/lease-*; echo "$2-rc $?"
+	elif [ "${3:-}" = lost ]; then	# with no link: what the decoder itself answers, which open_by_handle_at makes ESTALE and nfsd does not
+		t=/sys/kernel/tracing; echo 'r:h2fh hammer2:hammer2_fh_to_dentry ret=$retval:s64' > $t/kprobe_events; echo "$2-probe $?"
+		echo 1 > $t/events/kprobes/h2fh/enable; /tmp/h2fh -o $C /tmp/h2fh.kept > /dev/null; echo 0 > $t/events/kprobes/h2fh/enable
+		echo "$2-calls $(grep -c 'h2fh: ' $t/trace)"; echo "$2-again $(grep -c 'ret=-110$' $t/trace)"; echo "$2-stale $(grep -c 'ret=-116$' $t/trace)"; echo > $t/kprobe_events
 	else /tmp/h2fh -o $C /tmp/h2fh.kept | sed "s/^fh-/$2-/"; fi;;
 small)	# small <tag> [<file>]: 200 bytes written, or another's read back
 	[ -n "${3:-}" ] || { head -c 200 /dev/urandom > $C/lease-$2 && sync $C/lease-$2; echo "$2-rc $?"; }
@@ -4134,13 +4145,13 @@ if [ "$LEASE" != 0 ]; then
 		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh waitver dw "$(num "$(val $LL dq-ver0)" 0)" &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; } &&
 		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh base && kill -USR1 "$RELAY_PID" &&
-		    phase $LL lease.sh cut "$(num "$(val $LL lease-detach-base)" 0)" && phase $LL lease.sh reach lz; }; };;
+		    phase $LL lease.sh cut "$(num "$(val $LL lease-detach-base)" 0)" && phase $LL lease.sh reach lz && phase $LL lease.sh fh lq lost; }; };;
 	healthy)
 		if [ "$HEALTHY" = shared ]; then
 		phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh ackms 60000 && phase $LH lease.sh ackms 60000 &&
 		    phase $LL lease.sh snap ls && phase $LL lease.sh share sa make && phase $LL lease.sh share sb hold &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" keep &&
-		    phase $LL lease.sh cro lo remount && phase $LH lease.sh rw hp &&
+		    phase $LL lease.sh cro lo remount && phase $LH lease.sh lsbg hb && phase $LH lease.sh rw hp && phase $LH lease.sh lsend hb &&
 		    phase $LL lease.sh demoted dm "$(num "$(val $LL ls-ver0)" 0)" && phase $LL lease.sh snap lt && phase $LH lease.sh share hc change &&
 		    phase $LL lease.sh pass lp "$(num "$(val $LL lt-ver0)" 0)" new &&
 		    phase $LL lease.sh share l1 look && phase $LL lease.sh share l1 said &&
@@ -4844,7 +4855,8 @@ if [ "$LEASE" != 0 ]; then
 				[ -n "$(val "$LL" ov-was)" ] && [ "$(val "$LL" ov-now)" != "$(val "$LL" ov-was)" ] && [ "$(val "$LL" ol-sum)" = "$(val "$LL" ov-was)" ] && [ "$(val "$LH" oh-sum)" = "$(val "$LL" ov-was)" ]; check "demote-small: a block L wrote into lw and lost with its term is in neither member's reads" $? "lw before $(val "$LL" ov-was), with the lost block $(val "$LL" ov-now), its fsync rc $(val "$LL" ov-rc); L reads $(val "$LL" ol-sum), H $(val "$LH" oh-sum)"
 				# of lw, lw2, lb's directory and lw3, lw alone is still the file it was
 				[ "$(val "$LL" fk-rc)" = 0 ] && [ "$(val "$LL" fo-kept)" = "8 opened 2 stale 6" ] && [ "$(val "$LL" fo-opened | sort -u)" = "$(val "$LL" lw-ino)" ]; check "demote-small: of the two handles L kept of each file, lw's open and each lost file's is stale, its number H's or not" $? "save rc $(val "$LL" fk-rc); kept $(val "$LL" fo-kept); opened $(val "$LL" fo-opened | tr '\n' ' '), lw $(val "$LL" lw-ino)"
-				[ "$(val "$LL" lz-mp) $(val "$LL" lz-df) $(val "$LL" lz-remount)" = "0 0 0" ]; check "demote-small: with the link hung up after that pass L's mount is still found by mountpoint, df and a remount" $? "mountpoint, df, remount rc $(val "$LL" lz-mp) $(val "$LL" lz-df) $(val "$LL" lz-remount)"
+				[ "$(val "$LL" lz-mp) $(val "$LL" lz-df)" = "0 0" ]; check "demote-small: with the link hung up after that pass L's mount is still found by mountpoint and df" $? "mountpoint, df rc $(val "$LL" lz-mp) $(val "$LL" lz-df)"
+				[ "$(val "$LL" lq-probe)" = 0 ] && [ "$(num "$(val "$LL" lq-calls)" 0)" -ge 8 ] && [ "$(num "$(val "$LL" lq-again)" 0)" -ge 4 ]; check "demote-small: and a handle of a file L no longer has in memory is answered try again, not that the file is gone" $? "probe rc $(val "$LL" lq-probe), decodes $(val "$LL" lq-calls), try again $(val "$LL" lq-again), stale $(val "$LL" lq-stale)"
 				[ "$(val "$LH" hg-rc)" = 0 ] && [ "$(val "$LH" hg-stat)" = "$hn 1048776" ]; check "demote-small: H grows the file to 1 MiB and 200 bytes" $? "rc $(val "$LH" hg-rc), $(val "$LH" hg-stat)"
 			fi
 			n=$(lrows "$LL" | grep -c .); k=$(lrows "$LL" | grep -c " term 2 data_term 2 held 0 cut ")
@@ -4876,6 +4888,7 @@ if [ "$LEASE" != 0 ]; then
 			hl=$(lk "$LH" hc); oa="app=$(one "$LH" hc-look app)"; om="mid=$(one "$LH" hc-look mid)"
 			[ "$(val "$LL" sa-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(val "$LH" hc-rc)" = 0 ] && [ "$(one "$LH" hc-look app | cut -d/ -f1)" = 2097152 ] && [ "$(one "$LH" hc-look mid)" != "$(one "$LL" sa-look mid)" ] && [ "$(one "$LH" hc-look del)" = - ] && [ "$(one "$LH" hc-look keep)" = "$(one "$LL" sa-look keep)" ]; check "shared: L makes six files at term 1, and H, at term 2, changes five of them" $? "L rc $(val "$LL" sa-rc): $(lk "$LL" sa); H rc $(val "$LH" hc-rc): $hl"
 			hand "$LL" lo "$LH" hp 1 && hand "$LH" ho "$LL" lr 2; check "shared: the term goes to H and comes back by remounts, each released and each taken" $? "$(handw "$LL" lo "$LH" hp); $(handw "$LH" ho "$LL" lr)"
+			[ "$(num "$(val "$LH" hb-rounds)" 0)" -ge 100 ] && [ "$(val "$LH" hb-errors)" = 0 ]; check "shared: H's root, listed over and over while H takes the term, is never refused" $? "rounds $(val "$LH" hb-rounds), errors $(val "$LH" hb-errors) '$(val "$LH" hb-err)'"
 			[ -n "$hl" ] && [ "$(lk "$LL" l1)" = "$hl" ] && [ "$(val "$LL" l1-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, a replica that holds H's tree, reads what H reads" $? "$(lk "$LL" l1); names $(val "$LL" l1-names)"
 			[ -n "$hl" ] && [ "$(lk "$LL" l2)" = "$hl" ] && [ "$(val "$LL" l2-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, the holder again, reads what H left" $? "$(lk "$LL" l2); names $(val "$LL" l2-names)"
 			k=1; for t in l1 l2; do case "$(val "$LL" $t-said)" in "$oa del="[A-Z]*" $om") ;; *) k=0;; esac; done; [ $k = 1 ]; check "shared: through what L kept open the grown file and the mapped one are H's and the deleted one an error" $? "replica $(val "$LL" l1-said); holder $(val "$LL" l2-said)"

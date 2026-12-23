@@ -589,7 +589,7 @@ struct dmsg_hm2_xop {
 	uint64_t	key_end;	/* rkey or key_end */
 	uint32_t	resolve_flags;
 	uint32_t	lookup_flags;
-	int32_t		nmax;		/* a readdir's entries, a scan's bytes */
+	int32_t		nmax;		/* a readdir's entries, a scan's bytes, a candidate's bound in ms */
 	uint8_t		tag[8];		/* the call's, echoed by its reply */
 	uint32_t	reserved;	/* 128 bytes, the size the command encodes */
 };

@@ -77,7 +77,13 @@
 #             gone, a voter whose remote_timeout_ms differs granting none
 #             before; the last row's delete is refused. Then rows on every
 #             device, its links last, and it is elected. Two rows more on
-#             its own device then raise what its fsync waits for.
+#             its own device then raise what its fsync waits for, and a
+#             snapshot of the holder's tree, whose cluster id is its own, is
+#             mounted read-write and written with no term.
+#   midpass   the holder's power is cut while both others are held inside the
+#             pass that copies its last file. The one elected has the file on
+#             its media in part and no pass verified it, so its election rolls
+#             its tree back to the last pass that did before it serves a read.
 #   prepare   the holder lets its term go and asks for the next, and its
 #   persist   power is cut at that phase of the election: every record read
 #   grant     and nothing granted, its own grant on its media and nothing
@@ -121,7 +127,7 @@ RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
-case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|prepare:0|persist:0|grant:0|client:[01]|stale:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
+case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
 cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 sshof() { case $1 in A) echo "$SA";; B) echo "$SB";; C) echo "$SC";; esac; }
 domof() { case $1 in A) echo "$GA";; B) echo "$GB";; C) echo "$GC";; esac; }
@@ -336,6 +342,14 @@ del)
 	echo "$2-err $(sed -n 's/^h2service: REMOTE_DEL: //p' /tmp/h2three.del)"
 	echo "$2-rows $(/tmp/h2service scan $R | sed -n 's/^h2service: \([0-9]*\) row(s)$/\1/p')"
 	sleep 2; echo "$2-ended $(( $(klog 'ending the link\|remote element CL at clindex 1 detached') - e0 + h0 - $(threads) ))"
+	;;
+way)	# way <tag> <file>: a snapshot of CL, a PFS of a cluster id of its own, written
+	e0=$(klog 'hammer2: lease elect'); mkdir -p /mnt/h2out
+	hammer2 snapshot $C OUT > /dev/null 2>&1; r=$?; mount -t hammer2 /dev/vdb@OUT /mnt/h2out; r="$r $?"
+	echo "$2-sum $(sha256sum < /mnt/h2out/lease-$3 | cut -c1-16)"
+	dd if=/dev/urandom of=/mnt/h2out/way bs=64k count=4 conv=fsync 2> /dev/null; r="$r $?"; sync -f /mnt/h2out; r="$r $?"
+	umount /mnt/h2out; r="$r $?"; hammer2 -s $R pfs-delete OUT > /dev/null 2>&1; echo "$2-rc $r $?"
+	echo "$2-elects $(( $(klog 'hammer2: lease elect') - e0 ))"
 	;;
 leave)
 	t0=$(date +%s%N)
@@ -702,7 +716,23 @@ steps_member() {
 	phase $N lease.sh thrfreeze 0; phase $O lease.sh ackms 60000 xb; phase $O lease.sh write wy
 	for g in $P $N; do phase $g three.sh has h8 wy; done
 	phase $O three.sh del ex px; phase $O three.sh del ey py
+	phase $O three.sh way wy2 wo
 	H=$O FT=3
+}
+steps_midpass() {
+	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
+	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N")
+	for g in $N $O; do phase $g lease.sh param rh sync_round_hold_ms 60000; done
+	phase $P lease.sh bgw bu w2
+	for g in $N $O; do phase $g lease.sh held hd; phase $g lease.sh param rz sync_round_hold_ms 0; done
+	phase $P three.sh own ou w2; pcut $P c1
+	phase $N lease.sh rw nn; phase $N lease.sh rollback rb
+	phase $N lease.sh read n1 w1; phase $N lease.sh read n2 w2
+	phase $N lease.sh write wn; phase $O three.sh has h2 wn
+	boot $P bp; link d1 $P $N; link d1 $P $O
+	phase $P three.sh has h3 wn
+	H=$N FT=2
 }
 steps_handover() {
 	# 1
@@ -918,7 +948,17 @@ checks_member() {
 	is $N wl-rc 0 && is $N l2-rc 0 && is $O on-rc 0 && is $O on-mode rw && case $(val $O on-last) in "elected, error 0, term 3, members 3, records 3, votes "[23]", peer CL, record term 3 data_term 3 held 1") ;; *) false;; esac && is $O wo-rc 0 && got $P h7 && got $N h7; check "return: it is elected at term 3 among three, and both others copy its file" $? "$(el $O on); $(wrote $O wo); $(gotw $P h7); $(gotw $N h7)"
 	is $P lt-remote_timeout_ms 5000 && lost $N nt "no majority would grant a term" 30 2 "term 1 data_term 1 held 0"; check "bound: a member whose remote_timeout_ms is not the candidate's grants it no term" $? "$(el $N nt)"
 	is $O row-px-rc 0 && is $O row-py-rc 0 && is $O wx-err "Connection timed out" && [ "$(num "$(val $O wx-ms)" 0)" -ge 5000 ] && is $O wy-rc 0 && got $P h8 && got $N h8 && is $O ex-rc 0 && is $O ey-rc 0; check "added: with two rows more in its term one member's copy no longer answers the holder's fsync, and two do" $? "$(wrote $O wx); $(wrote $O wy); $(gotw $P h8); $(gotw $N h8); dels $(val $O ex-rc) $(val $O ey-rc)"
+	is $O wy2-rc "0 0 0 0 0 0" && [ "$(val $O wy2-elects)" = 0 ] && [ -n "$(val $O wy2-sum)" ] && is $O wy2-sum "$(val $O wo-sum)"; check "way out: a snapshot of the holder's tree mounts read-write, reads wo and takes a write, with no term asked for" $? "snapshot, mount, write, sync, unmount, delete rc $(val $O wy2-rc); elections $(val $O wy2-elects); sum $(val $O wy2-sum), wo's $(val $O wo-sum)"
 	want=29 what="w1, wq, wn, wm, wr, wl, wo, wx, wy and the 20 fsynced"
+}
+checks_midpass() {
+	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
+	r=0; for g in $N $O; do ge $g hd-held 1 && ge $g hd-acted 1 || r=1; done; [ $r = 0 ] && ge $P ou-media 1; check "cut: both others were held inside the pass that copies w2, which P's own media had, when P's power was cut" $? "$N held $(val $N hd-held) acted $(val $N hd-acted); $O held $(val $O hd-held) acted $(val $O hd-acted); own $(val $P ou-media)"
+	won $N nn 2 2 2; check "elect: with P down N is elected at term 2 by the other's vote" $? "$(el $N nn)"
+	is $N rb-asked 1 && is $N rb-ended 1 && is $N rb-verified 1 && is $N rb-notver 0 && is $N rb-tgt 0; check "rollback: the election ends N's held pass, and its tree is put back to the last verified one before the term is held" $? "asked $(val $N rb-asked), pass ended $(val $N rb-ended), verified $(val $N rb-verified) not $(val $N rb-notver), target left $(val $N rb-tgt)"
+	is $N n1-rc 0 && [ -n "$(val $P w1-sum)" ] && is $N n1-sum "$(val $P w1-sum)" && [ "$(num "$(val $N n2-rc)" 0)" != 0 ] && is $N n2-err "No such file or directory"; check "read: N serves w1 as P wrote it and nothing of w2" $? "w1 rc $(val $N n1-rc) sum $(val $N n1-sum), P's $(val $P w1-sum); w2 rc $(val $N n2-rc) '$(val $N n2-err)' sum $(val $N n2-sum)"
+	is $N wn-rc 0 && got $O h2 && got $P h3; check "return: N's fsync is answered and both others hold its file" $? "$(wrote $N wn); $(gotw $O h2); $(gotw $P h3)"
+	want=2 what="w1 and wn, w2 given up"
 }
 checks_handover() {
 ge $Q s1-reg 1 && ge $S s1-reg 1 && got $Q h1 && got $S h1; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
