@@ -389,7 +389,7 @@ phase() {	# phase <side> <script> [args]: run it on that guest, keep its output
 		cp "$W/out" "$FIXDIR/three-run-$stamp.out"
 		cnr "$side $script $* ended rc=$rc"
 	fi
-	[ "$rc" = 0 ] || { echo "three: $side $script $* ended rc=$rc:" >&2; sed 's/^/  guest: /' "$W/$side.out" >&2; }
+	[ "$rc" = 0 ] || { echo "three: $side $script $* ended rc=$rc:" >&2; sed 's/^/  guest: /' "$W/$side.out" >&2; }; [ -s "$W/$side.out" ] || echo "three: $side $script $* printed nothing" >&2
 	return $rc
 }
 val() { sed -n "s/^$1 $2 //p" "$W/out" | head -1; }

@@ -3572,7 +3572,7 @@ phase() {	# phase <A|B> <script> [args]: run it on that guest, keep its output
 		command grep -m1 "COULD-NOT-RUN" "$W/$side-$script.out" >&2 || echo "wire: COULD-NOT-RUN: $side $script exited 2 without a reason" >&2
 		guest_off "$GA" "$SA"; guest_off "$GB" "$SB"; exit 2
 	fi
-	[ "$rc" = 0 ] || { echo "wire: $side $script ended rc=$rc:" >&2; sed 's/^/  guest: /' "$W/$side-$script.out" >&2; }
+	[ "$rc" = 0 ] || { echo "wire: $side $script ended rc=$rc:" >&2; sed 's/^/  guest: /' "$W/$side-$script.out" >&2; }; [ -s "$W/$side-$script.out" ] || echo "wire: $side $script printed nothing" >&2
 	return $rc
 }
 val() {	# val <A|B> <name>
