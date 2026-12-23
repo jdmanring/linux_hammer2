@@ -50,7 +50,7 @@ VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
 NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2}
 FSCK=${H2_FSCK:-$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2}
-KO=src/sys/fs/hammer2/hammer2.ko
+KO=${H2_KO:-src/sys/fs/hammer2/hammer2.ko}	# H2_KO: a module built elsewhere, a control's
 
 case $SECS in ''|*[!0-9]*) echo "storm: COULD-NOT-RUN: H2_STORM_SECS is not a number" >&2; exit 2 ;; esac
 case $CYCLES in ''|0|*[!0-9]*) echo "storm: COULD-NOT-RUN: H2_STORM_CYCLES is not a positive number" >&2; exit 2 ;; esac
@@ -79,7 +79,7 @@ echo "storm: a cycle may spend $BUDGET B of $VOL B, $WRITES cell writes at $PERO
 [ -d "$FIXDIR" ] || { echo "storm: COULD-NOT-RUN: no $FIXDIR" >&2; exit 2; }
 [ -f "$KDIR/Makefile" ] || { echo "storm: COULD-NOT-RUN: KDIR=$KDIR is not a kernel tree" >&2; exit 2; }
 command -v virsh >/dev/null 2>&1 || { echo "storm: COULD-NOT-RUN: no virsh" >&2; exit 2; }
-make KDIR="$KDIR" >/dev/null 2>&1 || { echo "storm: FAIL: the module does not build against $KDIR"; exit 1; }
+[ -n "${H2_KO:-}" ] || make KDIR="$KDIR" >/dev/null 2>&1 || { echo "storm: FAIL: the module does not build against $KDIR"; exit 1; }
 W=$(mktemp -d) || exit 2
 trap 'rm -rf "$W"' EXIT
 cc -static -O2 -o "$W/storm" test/hammer2-storm.c 2>/dev/null || {

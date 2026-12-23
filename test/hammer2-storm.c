@@ -75,9 +75,10 @@
 #define MAXF	16
 #define MAGIC	0x48325354u	/* "H2ST" */
 
-enum { R_MAP, R_FSYNC, R_FDATA, R_READ, R_MAPREAD, NROLES };
+enum { R_MAP, R_FSYNC, R_FDATA, R_READ, R_MAPREAD, R_CHMOD, NROLES };
 static const char *rname[NROLES] = {
-	"mapwrite", "write-fsync", "fdatasync-batch", "read", "mapread" };
+	"mapwrite", "write-fsync", "fdatasync-batch", "read", "mapread",
+	"chmod" };
 
 struct hdr {
 	uint32_t magic, file, cell, writer;
@@ -318,6 +319,14 @@ worker(int role, int id, time_t end)
 			if (fdatasync(fd))
 				fail("fdatasync failed", f, c);
 			break;
+		/*
+		 * A change to an inode a sync has queued waits for it with a
+		 * flag set on the inode, and the others read it meanwhile.
+		 */
+		case R_CHMOD:
+			if (fchmod(fd, 0600 | (rnd(&s) & 077)))
+				fail("fchmod failed", f, c);
+			break;
 		case R_READ:
 		case R_MAPREAD: {
 			const unsigned char *src = b;
@@ -453,7 +462,7 @@ selftest(void)
 int
 main(int argc, char **argv)
 {
-	int per[NROLES] = { 2, 2, 1, 2, 1 };
+	int per[NROLES] = { 2, 2, 1, 2, 1, 2 };
 	unsigned char b[CELL];
 	long checks = 0, failures;
 	pid_t pids[64];
