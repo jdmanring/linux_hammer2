@@ -630,8 +630,12 @@ case $PROMOTE in short|long|frozen|level) ;; *) echo "wire: COULD-NOT-RUN: H2_LE
 # with L's threads frozen, before L's pass: no pass may verify and L's record must keep data_term 1
 # held; with ROOT's filler removed and freed by two bulkfree scans the
 # next pass verifies and L ends as above.
+# small is remount's with one more file: H's first after its election, hs,
+# 200 bytes and so embedded in its inode, takes the number of a file with
+# blocks that L lost. L's pass puts the one inode in place of the other, L
+# reads hs, and H then grows it to 1 MiB, which L's next pass copies.
 DEMOTE=${H2_LEASE_DEMOTE:-mount}
-case $DEMOTE in mount|remount|lost|cut|full) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_DEMOTE is mount, remount, lost, cut or full" >&2; exit 2;; esac
+case $DEMOTE in mount|remount|lost|cut|full|small) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_DEMOTE is mount, remount, lost, cut, full or small" >&2; exit 2;; esac
 # H2_LEASE=elcut, row 9 (doc/LEASE_PROTOCOL_DESIGN.md, section 13): L,
 # elected at term 1, its file copied by H's pass and its CL remounted
 # read-only, remounts it read-write with fail_lease_at=$H2_LEASE_ELCUT, so
@@ -2165,6 +2169,15 @@ wtimes)
 umount)
 	umount $C; echo "$2-rc $?"
 	;;
+inums)	# inums <tag>: the numbers and 512-byte blocks of CL's files
+	echo "$2-list $(find $C -type f -printf '%i:%b ' 2>/dev/null)";;
+small)	# small <tag> [<file>]: 200 bytes written, or another's read back
+	[ -n "${3:-}" ] || { head -c 200 /dev/urandom > $C/lease-$2 && sync $C/lease-$2; echo "$2-rc $?"; }
+	f=$C/lease-${3:-$2}; echo "$2-stat $(stat -c '%i %s %b' "$f" 2>&1)"
+	echo "$2-sum $(sha256sum < "$f" | cut -c1-16)";;
+grow)	# grow <tag> <file>: 1 MiB appended
+	dd if=/dev/urandom of=$C/lease-$3 bs=64k count=16 oflag=append conv=notrunc,fsync 2> /tmp/h2wr-err; echo "$2-rc $?"
+	echo "$2-stat $(stat -c '%i %s' $C/lease-$3 2>&1)";;
 write)
 	t0=$(date +%s%N)
 	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=16 conv=fsync 2> /tmp/h2wr-err; echo "$2-rc $?"
@@ -3968,8 +3981,9 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh param rh sync_round_hold_ms $([ "$DEMOTE" = cut ] && echo 45000 || echo 30000) &&
 		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd &&
 		    phase $LL lease.sh bulk lb 100 && phase $LL lease.sh write lw3 &&
+		    { [ "$DEMOTE" != small ] || phase $LL lease.sh inums li; } &&
 		    phase $LL lease.sh param rl lease_rec_lost 1 && phase $LL lease.sh mark dv &&
-		    phase $LL lease.sh cro lo $([ "$DEMOTE" = remount ] && echo remount) &&
+		    phase $LL lease.sh cro lo $(case $DEMOTE in remount|small) echo remount;; esac) &&
 		    phase $LL lease.sh snap ls &&
 		    { [ "$DEMOTE" != lost ] || phase $LH lease.sh param hl lease_rec_lost 1; } &&
 		    case $DEMOTE in
@@ -3979,6 +3993,7 @@ if [ "$LEASE" != 0 ]; then
 		    esac &&
 		    phase $LH lease.sh rw hp && phase $LH lease.sh rollback rb &&
 		    phase $LH lease.sh read hr2 lw2 && phase $LH lease.sh ackoff &&
+		    { [ "$DEMOTE" != small ] || phase $LH lease.sh small hs; } &&
 		    phase $LH lease.sh write lw3 &&
 		    case $DEMOTE in
 		    cut)	phase $LL lease.sh held hc && phase $LL lease.sh dbg fa && elcut_cut &&
@@ -3991,7 +4006,8 @@ if [ "$LEASE" != 0 ]; then
 		    *)	true;;
 		    esac &&
 		    phase $LL lease.sh demoted dm "$([ "$DEMOTE" = cut ] && echo 0 || num "$(val $LL dv-ver0)" 0)" &&
-		    phase $LL lease.sh mark dq && phase $LH lease.sh param ak lease_ack_off $([ "$DEMOTE" = lost ] && echo 1 || echo 0) && phase $LH lease.sh write hw &&
+		    phase $LL lease.sh mark dq && phase $LH lease.sh param ak lease_ack_off $([ "$DEMOTE" = lost ] && echo 1 || echo 0) &&
+		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh small ls hs && phase $LH lease.sh grow hg hs; }; } && phase $LH lease.sh write hw &&
 		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh waitver dw "$(num "$(val $LL dq-ver0)" 0)" &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; };;
 	healthy)
@@ -4637,7 +4653,7 @@ if [ "$LEASE" != 0 ]; then
 		fpdiff=$(diff "$fpl" "$fph" 2>/dev/null | grep -c '^[<>]')
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ -n "$hcut" ] && [ "$hcut" != 0000000000000000 ]; check "demote: L elected at term 1 writes lw, and H's verified pass copies it and records its cut" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), cut ${hcut:-none}"
 		[ "$(num "$(val "$LH" hd-held)" 0)" = 1 ] && [ "$(num "$(val "$LH" hd-acted)" 0)" -ge 1 ] && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(num "$(val "$LL" lb-files)" 0)" = 100 ] && [ "$(val "$LL" lw3-rc)" != 0 ] && [ "$(num "$(val "$LL" lw3-own)" 0)" -ge 1 ]; check "demote: H's pass is held after copying lw2, and L writes 100 files and lw3 that no pass copies, none acknowledged" $? "${LH:-?} holds $(val "$LH" hd-held), acted $(val "$LH" hd-acted); ${LL:-?} lw2 rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)', lb $(val "$LL" lb-files) files rc $(val "$LL" lb-rc), lw3 rc $(val "$LL" lw3-rc) '$(val "$LL" lw3-err)' on L's device $(val "$LL" lw3-own)"
-		[ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" lo-mode)" = ro ] && { [ "$DEMOTE" = remount ] || [ "$(val "$LL" lo-umount-rc)" = 0 ]; } && [ "$(num "$(val "$LL" lo-asks)" 0)" = 1 ] && [ "$(num "$(val "$LL" lo-reg)" 0)" = 1 ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "demote: L ends its term by $([ "$DEMOTE" = remount ] && echo 'a remount' || echo 'unmount and mount') read-only with the link up, asks its link for H's span again and registers H's CL" $? "${LL:-?} unmount rc $(val "$LL" lo-umount-rc), rc $(val "$LL" lo-rc) '$(val "$LL" lo-err)', mode $(val "$LL" lo-mode), retry lines $(val "$LL" lo-asks), registrations $(val "$LL" lo-reg); lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
+		[ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" lo-mode)" = ro ] && { [ "$DEMOTE" = remount ] || [ "$DEMOTE" = small ] || [ "$(val "$LL" lo-umount-rc)" = 0 ]; } && [ "$(num "$(val "$LL" lo-asks)" 0)" = 1 ] && [ "$(num "$(val "$LL" lo-reg)" 0)" = 1 ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "demote: L ends its term by $([ "$DEMOTE" = remount ] && echo 'a remount' || echo 'unmount and mount') read-only with the link up, asks its link for H's span again and registers H's CL" $? "${LL:-?} unmount rc $(val "$LL" lo-umount-rc), rc $(val "$LL" lo-rc) '$(val "$LL" lo-err)', mode $(val "$LL" lo-mode), retry lines $(val "$LL" lo-asks), registrations $(val "$LL" lo-reg); lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
 		[ "$(val "$LH" hp-rc)" = 0 ] && [ "$(val "$LH" hp-mode)" = rw ] && [ "$(val "$LH" hp-last)" = "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" ] && [ "$(num "$(val "$LH" rb-verified)" 0)" = 1 ] && [ "$(val "$LH" hr2-err)" = "No such file or directory" ] && [ "$(val "$LH" hw-rc)" = 0 ] && [ "$(val "$LH" lw3-rc)" = 0 ]; check "demote: H's remount elects it at term 2, its rollback drops lw2, and it writes hw and its own lw3" $? "${LH:-?} rc $(val "$LH" hp-rc), mode $(val "$LH" hp-mode), last: $(val "$LH" hp-last); rollbacks verified $(val "$LH" rb-verified); lw2 '$(val "$LH" hr2-err)'; hw rc $(val "$LH" hw-rc) '$(val "$LH" hw-err)', lw3 rc $(val "$LH" lw3-rc) '$(val "$LH" lw3-err)'"
 		if [ "$DEMOTE" = lost ]; then
 			[ "$(val "$LH" hl-lease_rec_lost)" = 1 ] && [ "$(num "$(val "$LL" dm-demoted)" 1)" = 0 ] && [ "$(num "$(val "$LL" dm-refused)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dm-verified)" 1)" = 0 ]; check "demote: with H answering no record L finds no later holder, runs no pass and verifies nothing" $? "${LH:-?} lease_rec_lost $(val "$LH" hl-lease_rec_lost); ${LL:-?} demotions $(val "$LL" dm-demoted), refusals $(val "$LL" dm-refused) (last: $(val "$LL" dm-refusal)), verified $(val "$LL" dm-verified)"
@@ -4659,6 +4675,13 @@ if [ "$LEASE" != 0 ]; then
 			if [ "$DEMOTE" = full ]; then [ "$dml" -ge 2 ]; else [ "$dml" = 1 ]; fi && case "$(val "$LL" dm-line)" in "held at data term 1, source holds term 2 data term 2 cut $hcut") true;; *) false;; esac && [ "$(num "$(val "$LL" dm-withdrawn)" 1)" = 0 ] && [ "$(num "$(val "$LL" dm-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dm-closed)" 0)" = 1 ] && { [ "$DEMOTE" = full ] || case "$(val "$LL" dm-r1)" in "acted 0 "*) false;; "acted "*" failed 0 "*) true;; *) false;; esac; } && [ "$(val "$LL" dm-level)" = 0 ] && [ "$(val "$LL" dm-ack)" = "0 answer 0" ]; check "demote: L's pass reads H's term 2 held, demotes at H's cut, acts in its first round, verifies, records its level and is credited" $? "${LL:-?} demotions $(val "$LL" dm-demoted): $(val "$LL" dm-line); withdrawn $(val "$LL" dm-withdrawn), refusals before $(val "$LL" dm-refused); verified $(val "$LL" dm-verified), rounds $(val "$LL" dm-rounds), round 1 $(val "$LL" dm-r1), last $(val "$LL" dm-rlast), level error $(val "$LL" dm-level), acknowledged error $(val "$LL" dm-ack); H's cut ${hcut:-none}"
 			[ "$(num "$(val "$LL" dw-after)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-media-lw2)" 1)" = 0 ] && [ "$(num "$(val "$LL" dp-media-lb)" 1)" = 0 ] && [ "$(num "$(val "$LL" dp-media-lw3)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-media-hw)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dp-media-lw)" 0)" -ge 1 ]; check "demote: L's passes after H's writes verify, and L's media hold lw, lw3 and hw, and neither lw2 nor lb" $? "${LL:-?} verified $(val "$LL" dw-after) then $(val "$LL" dp-verified); on L's media lw $(val "$LL" dp-media-lw) lw2 $(val "$LL" dp-media-lw2) lb $(val "$LL" dp-media-lb) lw3 $(val "$LL" dp-media-lw3) hw $(val "$LL" dp-media-hw)"
 			[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nfh" 0)" -ge 3 ] && [ "$(num "$ndh" 0)" -gt 0 ] && [ "$nlb" = 0 ] && [ "$nlw2" = 0 ] && cmp -s "$fpl" "$fph"; check "demote: L's CL is H's entry for entry and block for block on the media, lw3 H's, and both images clean" $? "H $nfh file entries and $ndh data blocks; L lb entries $nlb, lw2 entries $nlw2; $fpdiff lines differ; fsck A rc $fa B rc $fb"
+			if [ "$DEMOTE" = small ]; then
+				hn=$(val "$LH" hs-stat); hn=${hn%% *}
+				lb=$(val "$LL" li-list | tr ' ' '\n' | sed -n "s/^${hn:-none}:\([0-9]*\)$/\1/p")
+				[ "$(val "$LH" hs-rc)" = 0 ] && [ "$(num "$lb" 0)" -gt 0 ]; check "demote-small: H's 200-byte file takes the number of a file with blocks that L lost, the premise" $? "${LH:-?} hs rc $(val "$LH" hs-rc), $(val "$LH" hs-stat); ${LL:-?} blocks of inode ${hn:-none} before: ${lb:-none}"
+				[ -n "$(val "$LH" hs-sum)" ] && [ "$(val "$LH" hs-sum)" = "$(val "$LL" ls-sum)" ] && [ "$(val "$LH" hs-stat)" = "$(val "$LL" ls-stat)" ]; check "demote-small: L reads the file as H wrote it, its size and its blocks with it" $? "H $(val "$LH" hs-stat) $(val "$LH" hs-sum); L $(val "$LL" ls-stat) $(val "$LL" ls-sum)"
+				[ "$(val "$LH" hg-rc)" = 0 ] && [ "$(val "$LH" hg-stat)" = "$hn 1048776" ]; check "demote-small: H grows the file to 1 MiB and 200 bytes" $? "rc $(val "$LH" hg-rc), $(val "$LH" hg-stat)"
+			fi
 			n=$(lrows "$LL" | grep -c .); k=$(lrows "$LL" | grep -c " term 2 data_term 2 held 0 cut ")
 			[ "$n" -ge 1 ] && [ "$k" = "$n" ] && rec_h=$(lrows "$LH" | grep -c " term 2 data_term 2 held 1 cut 0x$hcut ") && [ "$rec_h" -ge 1 ]; check "demote: L's media carry data_term 2, not held; H's term 2 held at its cut" $? "L $(rr "$LL") H $(rr "$LH")"
 		fi;;
