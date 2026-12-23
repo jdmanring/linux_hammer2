@@ -113,6 +113,8 @@ struct hammer2_remote_snap {
 	hammer2_inode_meta_t	meta;		/* Linux: its root's own fields, which no blockset names */
 	int			cl;		/* Linux: the element it was taken of */
 	hammer2_off_t		hfree;		/* Linux: F1, that element's device's free after the sync */
+	uint32_t		data_term;	/* Linux: its source's record's */
+	int			used;		/* Linux: the peer has asked for it by its id */
 };
 
 /*
@@ -213,6 +215,7 @@ static void hammer2_remote_reconcile(struct work_struct *);
 static void hammer2_remote_keepalive(struct work_struct *);
 static void hammer2_lease_renew_work(struct work_struct *);
 static void hammer2_lease_hint_work(struct work_struct *);
+static void hammer2_lease_record(hammer2_pfs_t *, hammer2_volconf_t *);
 static uint32_t hammer2_lease_serving(hammer2_pfs_t *, uint64_t *);
 static int hammer2_lease_members_locked(hammer2_dev_t *, const struct uuid *);
 static int hammer2_remote_span_typed(hammer2_peer_t *, const struct uuid *,
@@ -848,6 +851,8 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	hammer2_pfs_t *spmp = NULL;
 	const char *label = pmp->pfs_names[clindex];
 	char name[HAMMER2_INODE_MAXNAME];
+	hammer2_volconf_t rec;
+	struct uuid clid;
 	int error, taken = 0;
 
 	*chainp = NULL;
@@ -915,6 +920,47 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	}
 	hammer2_remote_peer_name(name, sizeof(name), label,
 	    (int)(rm->peer - hmp->peers));
+	hammer2_lease_record(pmp, &rec);
+
+	/*
+	 * Linux: the sync below runs for as long as this host has dirty data
+	 * to write, and a peer that gave up on it leaves a snapshot it never
+	 * heard of.  Its next request takes that one: taking another would
+	 * sync what was written since, which under a steady writer lasts as
+	 * long, and no request would ever be answered in time.  Nothing the
+	 * peer holds is newer, this being the last one taken for it, unless
+	 * the element's data term has moved.
+	 */
+	spin_lock(&rm->lock);
+	list_for_each_entry(snap, &rm->snaps, entry) {
+		if (snap->used || strcmp(snap->name, name) != 0 ||
+		    snap->data_term != rec.lease_data_term ||
+		    snap->src_attach != pmp->pfs_attach[clindex] ||
+		    bcmp(&snap->src_clid, &pmp->pfs_clid,
+		    sizeof(snap->src_clid)) != 0)
+			continue;
+		clid = snap->clid;
+		*tidp = snap->tid;
+		*genp = snap->gen;
+		taken = 1;
+		break;
+	}
+	spin_unlock(&rm->lock);
+	if (taken) {
+		TAILQ_FOREACH(spmp, &hammer2_pfslist, mntentry)
+			if (spmp->iroot != NULL && bcmp(&spmp->pfs_clid, &clid,
+			    sizeof(clid)) == 0)
+				break;
+		if (spmp != NULL) {
+			if (hammer2_debug & 0x8000)
+				kprintf("syncsnap: snapshot %s, late for its request, answers the next\n",
+				    name);
+			req->hterm = hammer2_lease_serving(pmp, &req->hcut);
+			goto feed;
+		}
+		*tidp = 0;
+		*genp = 0;
+	}
 
 	error = hammer2_pfs_delete_byname(hmp, name,
 	    HAMMER2_PFSDEL_LOCKED | HAMMER2_PFSDEL_SNAPONLY);
@@ -970,6 +1016,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	 * (doc/LEASE_PROTOCOL_DESIGN.md, section 7).
 	 */
 	req->hterm = hammer2_lease_serving(pmp, &req->hcut);
+	snap->data_term = rec.lease_data_term;
 	snap->clid = spmp->pfs_clid;	/* before the root is fed */
 	snap->tid = *tidp;		/* Linux: the cut a VERIFIED names */
 	snap->cl = clindex;
@@ -1000,6 +1047,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 		rm->gens[0].gen = snap->gen;
 	}
 	spin_unlock(&rm->lock);
+feed:
 	*chainp = hammer2_inode_chain(spmp->iroot, 0, HAMMER2_RESOLVE_ALWAYS);
 	if (*chainp == NULL)
 		return (HAMMER2_ERROR_EIO);
@@ -1095,7 +1143,8 @@ hammer2_remote_snaps_drop(struct hammer2_remote *rm)
 
 /*
  * Whether this link took the snapshot of a cluster id, by the id its entry
- * recorded at the insert, under rm->lock.
+ * recorded at the insert, under rm->lock.  A request by the id says the peer
+ * has the snapshot.
  */
 static int
 hammer2_remote_snap_taken(struct hammer2_remote *rm, const struct uuid *clid)
@@ -1106,6 +1155,7 @@ hammer2_remote_snap_taken(struct hammer2_remote *rm, const struct uuid *clid)
 	spin_lock(&rm->lock);
 	list_for_each_entry(snap, &rm->snaps, entry) {
 		if (bcmp(&snap->clid, clid, sizeof(*clid)) == 0) {
+			snap->used = 1;
 			taken = 1;
 			break;
 		}
@@ -2824,6 +2874,10 @@ struct hammer2_rcand {
  * inode.  The wait is the
  * request's bound, under the lock as the local snapshot's sync and flush
  * are.  Errnos, as hammer2_pfs_snapshot() returns them.
+ *
+ * The master's sync of what it holds dirty runs inside the bound.  One that
+ * outlasts it fails the pass, and the next pass is answered with the snapshot
+ * that sync ended in (hammer2_remote_snapshot()).
  */
 int
 hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,

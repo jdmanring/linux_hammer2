@@ -589,7 +589,7 @@ struct dmsg_hm2_xop {
 	uint64_t	key_end;	/* rkey or key_end */
 	uint32_t	resolve_flags;
 	uint32_t	lookup_flags;
-	int32_t		nmax;
+	int32_t		nmax;		/* a readdir's entries, a scan's bytes */
 	uint8_t		tag[8];		/* the call's, echoed by its reply */
 	uint32_t	reserved;	/* 128 bytes, the size the command encodes */
 };
@@ -619,7 +619,7 @@ struct dmsg_hm2_feed {
 	uint32_t	error;
 	uint32_t	flags;		/* DMSG_HM2_FEEDF_* on the closing frame */
 	uint32_t	seq;		/* feeds sent before this frame */
-	uint64_t	rkey;		/* a readdir's next key, closing frame */
+	uint64_t	rkey;		/* a readdir's next key, a scan's last, closing frame */
 	uint64_t	tid;		/* a snapshot's transaction id, closing frame */
 	uint8_t		tag[8];		/* the request's */
 	uint64_t	gen;		/* a snapshot's candidate, with FEEDF_GEN */

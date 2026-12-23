@@ -240,7 +240,8 @@ a scan of leaves feeds them, which with the hash range check bounds a
 a peer past any of these is refused like a frame that is not a proxy.
 The server holds a peer's `nmax` to between 1 and 255, the frontend's
 own bound, since a count of 0 or less would never stop its scan. A
-`scanall` has no count but its range: the seek and the extent map on a
+`scanall` that sets no limit has no count but its range (the pass's own
+limit is under "The client side"): the seek and the extent map on a
 cluster with a remote element (`hammer2_seek_scanall()`) bound theirs to
 a chunk of key space, at most 1024 blocks after a chunk holding data, and
 ask `NODATA`, so over the wire each block is a frame carrying a blockref
@@ -1019,7 +1020,11 @@ bound plus the storage function's own run, which the deadline does not
 interrupt: for a read, a length the peer chooses by the inode it names;
 for a snapshot command, the PFS flush and any stale snapshot's delete,
 whose length the host's dirty state sets and whose timing the peer
-chooses (neither measured), during which a mount, unmount, pfs-delete or bulkfree on
+chooses (over the kept guest logs of 2026-12-23, 14,437 snapshot requests with a
+median of 16 ms, three over five seconds and the longest 10,039 ms), and one
+that outlasts the peer's bound is kept and answers its next request, since
+1.0.182, where it had been deleted and taken again and a source with as much
+to write each time could never answer inside the bound; during which a mount, unmount, pfs-delete or bulkfree on
 the host waits and the synchronization thread's try-lock fails and its
 pass is skipped to its next cadence; the bound is the host's protection
 against that peer, and stage 2b's measured default is what sets it. A
@@ -1074,10 +1079,25 @@ unreachable on every pass and copies only the keys fed before it. On
 the relay with no delay a 255-entry `readdir` took 19 to 21 ms on the
 debug kernel (`wire-run-20261021-040812`'s `H2 REMOTE` lines), about
 12000 entries a second, so the bound fails a single reply near 120000
-entries at that rate and far fewer on a slower link. That
-is a constraint on the write-capable pass of stage 3, which must either
-raise the bound with the size it asks for or ask in pieces, and stage
-2b's read-only pass never reaches it. A timed-out element feeds `HAMMER2_ERROR_ETIMEDOUT`
+entries at that rate and far fewer on a slower link. The pass therefore
+asks in pieces, since 1.0.182. Its `scanall` carries a limit in the
+request's `nmax`, 4 MiB with a chain counted as 16 KiB at the least, so
+64 blocks or 256 entries; the storage function stops past it and lowers
+the XOP's `key_end` to the last key it covered; the closing frame's
+`rkey` carries that key; and the pass compares both sides up to it and
+asks again from the key after. Each request has the whole bound to
+itself, so a file of any length copies over a link that carries 4 MiB
+inside it. Neither host holds more than a piece of a file for one scan,
+where a scan to the end had held every block of it. The client takes the
+key only from a clean end after at least one feed and not below the last
+key fed: a slave destroys what it holds under the key and was not fed,
+so a lower one is a scan that contradicts itself and reads as `EIO`. A
+peer that knows no limit feeds the whole range and closes with
+`HAMMER2_KEY_MAX`, which reads as a scan that ended. Until 1.0.182 the
+obligation stood here as a sentence and nothing tracked it. A lease
+replica that needed more than ten seconds for one file began it again on
+every pass, never verified, and every `fsync` on the holder answered
+`ETIMEDOUT`; no data was lost. A timed-out element feeds `HAMMER2_ERROR_ETIMEDOUT`
 (`hammer2.h:324`), which the errno map returns as `ETIMEDOUT`
 (`:2217-2218`), and retires normally; a connection that closes fails every
 request pending on it at once with the same code. The aborted path at
