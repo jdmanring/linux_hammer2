@@ -153,7 +153,8 @@ Every member runs one version of the driver: unmount the cluster on all
 of them, load the new module on all of them, then mount. A pair upgraded
 one host at a time loses its writer ten seconds after the new module's
 host takes the term. Every member also runs one `remote_timeout_ms`: a
-member with another value grants no term.
+member with another value grants no term. Change it with the cluster
+unmounted on every host, since a term keeps the value it was won with.
 
 Change the members one at a time, and finish one change before the next:
 
@@ -161,8 +162,9 @@ Change the members one at a time, and finish one change before the next:
   the new member's included, then dial the new member's links. Wait for
   an `fsync` on the writer that returns 0 and for the new member's kernel
   log to say its pass verified.
-- To take one out of three or more, end its links, and see an `fsync` on
-  the writer return 0 without it. On its own host turn its rows into no master's
+- To take one out of three or more, end its links, write a new file on
+  the writer and see its `fsync` return 0. An `fsync` with nothing new to
+  commit is no test: the member's own earlier answer can satisfy it. On its own host turn its rows into no master's
   (`h2service add MNT --copyid N --type none`, with the row's cluster id,
   label and path), which takes its vote away for good. Delete its rows on
   the hosts that stay and revoke its keys there.

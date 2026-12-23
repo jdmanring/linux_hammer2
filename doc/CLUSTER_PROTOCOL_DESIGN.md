@@ -597,7 +597,7 @@ the file's own inode, which the core's lookup returns for every key of
 a direct-data file, for a read only at offset 0 since the read
 completion refuses an inode anywhere else (`hammer2_strategy.c:461-464`);
 an errored inode is taken as the file's, since its frame carries no
-number to check; a refetched block whose
+number to check; a refetched block of another version than the proxy's, or whose
 compression and check methods differ from the blockref the proxy keeps,
 which the consumer decodes it under, or a refetched inode of another
 number; and a feed of an inode or data block with neither bytes nor an
@@ -827,21 +827,24 @@ has for "the block when the page cache had no folio for it", holds it,
 served by `hammer2_io_data()`. `hammer2_io_putblk()` frees `buf` at the
 dio's last drop (`hammer2_io.c:863-879`), so a proxy kept past its XOP
 (the retire's ccache, `ip->cluster` through `hammer2_inode_repoint()`,
-the registered root) has no data, and **every later load refetches**: the
+the registered root) has no data, and **a later load refetches**: the
 device's read looks the handle up and issues one request under the
 bound. The refetch fills the block and nothing else: the proxy keeps the
 blockref it was fed, and a load after the first does not test the check
 code again (`hammer2_chain.c:1115-1119` tests it only while
-`HAMMER2_CHAIN_TESTEDGOOD` is clear), so a block the peer has rewritten
-since reads its current content under the old blockref, as a local
-chain read under another thread reads what that thread has made it. A
+`HAMMER2_CHAIN_TESTEDGOOD` is clear). Until 1.0.182 a block the peer had
+rewritten since was taken for the old one, and another proxy that found it
+under the handle tested it against the old check code and failed a healthy
+block; now the handle's own version is taken and no other. A
 handle the peer no longer resolves reads `EIO` through the path
-`load_data` already has (`hammer2_chain.c:1079-1085`) and the element is
-errored, never a fault; the next XOP feeds a fresh proxy. The count
-varies between runs of one module: two runs of the wire harness on the
-debug kernel with the module built from `1eae1d3`'s source (sha256
-`8b22d977871bbec1`), kept as `wire-run-20261021-005246` and `-013044`,
-read 1 and 0 refetches, each in 879 remote XOPs.
+`load_data` already has (`hammer2_chain.c:1079-1085`).
+
+No operation is meant to need one. The carried `hammer2_inode_get()` gives
+up the block it has read while it waits for the inode's lock, which costs a
+local volume nothing; here it was a round trip, and with the link gone in
+between the caller read through a chain with no data. Since 1.0.182 it holds
+the block to its return. `H2_LEASE=replica` had 27 to 50 refetches a run
+before that and its check now wants none.
 
 **The round trip holds no dio lock and no hash lock.**
 `hammer2_io_alloc()` runs under `iohash_lock` exclusive and

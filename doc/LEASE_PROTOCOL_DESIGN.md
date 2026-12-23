@@ -2155,7 +2155,11 @@ reads durations on one clock and compares no two.
   candidate's wait its own. A voter with a shorter one than the holder's
   would vote again before the holder's bound had passed, so since 1.0.182
   a candidate names its own beside its request and a voter that has
-  another grants nothing: every member runs one `remote_timeout_ms`.
+  another grants nothing: every member runs one `remote_timeout_ms`. The
+  test is against the candidate's and not against the holder's of the term
+  before, so a value lowered on every member under a term leaves a setup's
+  promise shorter than that term's bound. It is changed with the cluster
+  unmounted on every member.
 
 Settled since: a renewal in flight when a voter grants. The holder used to
 anchor at `h`, when the ping arrived, and the voter's promise started at
@@ -3538,8 +3542,11 @@ So the steps are the operator's, one member at a time:
    member's included, and link the new member last. Before the next
    change, wait for an `fsync` on the holder that returns 0 and for the
    new member's log to say it verified.
-2. To take one out of three or more: see an `fsync` return 0 with that
-   member's links ended, so that a majority without it holds everything. On its own
+2. To take one out of three or more: with that member's links ended, write
+   a new file and see its `fsync` return 0, so that a majority without the
+   member holds everything. The new file is what makes it a test: an
+   `fsync` of an unchanged tree is answered by the credits that tree has,
+   the member's own among them. On its own
    device turn its rows into no master's (`remote_pfs_type` `NONE`, one
    `REMOTE_ADD` a row), which ends its vote. Delete its row on every
    device that stays, and revoke its keys there. For a member that is lost

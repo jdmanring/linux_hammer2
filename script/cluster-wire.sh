@@ -2212,6 +2212,9 @@ crowd)	# crowd <tag> <s>: for <s> seconds two readers of that file's page beside
 	done
 	wait; echo "$2-reads $(awk '{ s += $1 } END { print s + 0 }' /tmp/h2crowd.n)"; echo "$2-errors $(grep -c . /tmp/h2crowd.err)"
 	echo "$2-err $(sed 's/.*: //' /tmp/h2crowd.err | sort | uniq -c | tr -s ' \n' ' ')"; echo "$2-badcheck $(( $(klog 'testcheck: failed') - b0 ))";;
+asked)	# asked <tag>: the operations sent to the holder so far, and the blocks asked for again
+	echo "$2-remote $(klog 'H2 REMOTE ')"; echo "$2-refetches $(klog 'H2 REFETCH')"
+	;;
 live)	# live <tag> <s> [<dir>]: for <s> seconds, the root and those files, or <dir>, read cold through the holder
 	n=0; : > /tmp/h2live.err; e=$(($(date +%s) + $3))
 	while [ $(date +%s) -lt $e ]; do
@@ -4037,7 +4040,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh rwmount lr && phase $LL lease.sh write lw;;
 	replica) phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
 		    phase $LH lease.sh read hr1 lw && phase $LL lease.sh bglive lb && phase $LH lease.sh live hv 10 && phase $LL lease.sh bgend lb && phase $LL lease.sh pending lp && phase $LH lease.sh live hw 4 live-d &&
-		    phase $LL lease.sh churn lx 14 && phase $LH lease.sh param hy rload_hold_ms 50 && phase $LH lease.sh crowd hx 10 && phase $LH lease.sh param hz rload_hold_ms 0 && phase $LL lease.sh bgend lx &&
+		    phase $LL lease.sh churn lx 14 && phase $LH lease.sh param hy rload_hold_ms 50 && phase $LH lease.sh crowd hx 10 && phase $LH lease.sh param hz rload_hold_ms 0 && phase $LL lease.sh bgend lx && phase $LH lease.sh asked hr &&
 		    phase $LH lease.sh snap ce && phase $LH lease.sh waitver he "$(num "$(val $LH ce-ver0)" 0)" &&
 		    phase $LL lease.sh read le early && phase $LH lease.sh read he early && phase A lease.sh unpin ea && phase B lease.sh unpin eb && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh read hr2 lw2;;
@@ -4643,6 +4646,7 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(num "$(val "$LL" lx-writes)" 0)" -ge 200 ] && [ "$(num "$(val "$LH" hx-reads)" 0)" -ge 50 ] && [ "$(val "$LH" hy-rload_hold_ms)" = 50 ] && [ "$(val "$LH" hx-errors)" = 0 ] && [ "$(val "$LH" hx-badcheck)" = 0 ]; check "replica: two readers and two lookups at once of a file L writes over with no flush read no error and no refused block" $? "writes $(val "$LL" lx-writes); reads $(val "$LH" hx-reads), errors $(val "$LH" hx-errors) '$(val "$LH" hx-err)', blocks refused $(val "$LH" hx-badcheck)"
 		es=$(val "$LL" early-sum); [ -n "$es" ] && [ "$(val "$LH" early-sum)" != "$es" ] && [ "$(val "$LL" le-sum)" = "$es" ] && [ "$(val "$LH" he-rc)" = 0 ] && [ "$(val "$LH" he-sum)" = "$es" ]; check "replica: a name H had open before the row made it a member is L's file of that name after a pass" $? "made rc $(val "$LL" early-rc) $(val "$LH" early-rc); L's $es, H's own $(val "$LH" early-sum); L reads $(val "$LL" le-sum); H rc $(val "$LH" he-rc) err '$(val "$LH" he-err)' sum $(val "$LH" he-sum)"
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "Transport endpoint is not connected" ]; check "replica: with the link hung up H's element of L is detached and H's read of L's second file answers ENOTCONN" $? "${LH:-?} detached $(val "$LH" lease-detached), rc $(val "$LH" hr2-rc) err '$(val "$LH" hr2-err)'"
+		[ "$(num "$(val "$LH" hr-remote)" 0)" -ge 100 ] && [ "$(val "$LH" hr-refetches)" = 0 ]; check "replica: H asks L for no block a second time" $? "$(val "$LH" hr-refetches) of $(val "$LH" hr-remote) remote operations"
 		rec "$LL" 1 1 1 && reca "$LH" 1 1 0; check "replica: the media carry L at term 1 held and H at term 1 not held, its level the pass's" $? "L $(rr "$LL") H $(rr "$LH")";;
 	syncfs)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ]; check "syncfs: L elected by its remount at term 1" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode)"
