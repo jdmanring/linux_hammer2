@@ -2,8 +2,8 @@
 # F4, both directions, on a volume formatted here.
 # A tree written by this port, mounted and verified on DragonFly, then the
 # reverse. The image is formatted on the host by hammer2-utils' newfs_hammer2
-# so nothing on it is DragonFly's until DragonFly's turn: Linux writes a tree
-# and its manifest, DragonFly checks the manifest, writes a tree of its own
+# so nothing on it is DragonFly's until DragonFly's turn: Linux writes a tree,
+# one file of it under zlib, and its manifest, DragonFly checks the manifest, writes a tree of its own
 # with a manifest, moves one of Linux's files and removes another, and Linux
 # checks DragonFly's manifest and what is left of its own. Every checksum on
 # both sides comes from the writer, so neither reader is compared against
@@ -25,6 +25,7 @@ VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
 NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2")}
 FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2")}
+HAMMER2=${H2_HAMMER2:-$(command -v hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/hammer2")}
 W=$(mktemp -d) || exit 2
 # The long runs are bounded from this side. A guest whose task hangs, on a
 # hung mount or a wedged unmount, keeps sshd answering and the ssh open,
@@ -62,13 +63,15 @@ trap 'rm -rf "$W"' EXIT
 command -v virsh >/dev/null 2>&1 || { echo "f4: COULD-NOT-RUN: no virsh" >&2; exit 2; }
 [ -x "$NEWFS" ] || { echo "f4: COULD-NOT-RUN: no newfs_hammer2 (H2_NEWFS)" >&2; exit 2; }
 [ -x "$FSCK" ] || { echo "f4: COULD-NOT-RUN: no fsck_hammer2 (H2_FSCK)" >&2; exit 2; }
+[ -x "$HAMMER2" ] || { echo "f4: COULD-NOT-RUN: no hammer2 (H2_HAMMER2)" >&2; exit 2; }
 [ -d "$FIXDIR" ] || { echo "f4: COULD-NOT-RUN: no $FIXDIR" >&2; exit 2; }
 [ -d "$KDIR" ] || { echo "f4: COULD-NOT-RUN: no kernel tree at $KDIR" >&2; exit 2; }
 for g in "$GUEST" "$DFLY"; do
 	$VIRSH domstate "$g" >/dev/null 2>&1 || { echo "f4: COULD-NOT-RUN: no guest $g" >&2; exit 2; }
 done
-[ -z "$($VIRSH list --name | tr -d ' \n')" ] || {
-	echo "f4: COULD-NOT-RUN: a guest is running: $($VIRSH list --name | tr '\n' ' ')" >&2; exit 2; }
+for g in "$GUEST" "$DFLY"; do
+	[ "$($VIRSH domstate "$g")" = "shut off" ] || { echo "f4: COULD-NOT-RUN: $g is running" >&2; exit 2; }
+done
 
 make -s clean >/dev/null 2>&1
 make -s KDIR="$KDIR" >/dev/null 2>&1 || {
@@ -107,6 +110,8 @@ cd /mnt/f4
 mkdir -p tree/sub; echo "made on linux" > tree/hello
 head -c 200000 /dev/urandom > tree/rand200k; head -c 1000000 /dev/zero > tree/zeros1m
 printf 'x%.0s' \$(seq 1 3000) > tree/sub/compressible; ln -s ../hello tree/sub/link; ln tree/hello tree/hard
+mkdir tree/zlib; chmod 755 /tmp/hammer2; /tmp/hammer2 setcomp zlib tree/zlib; seq 1 60000 > tree/zlib/text; sync -f .
+echo "zlib \$(/tmp/hammer2 stat tree/zlib/text | grep -c zlib) size \$(stat -c %s tree/zlib/text) kept \$((\$(stat -c %b tree/zlib/text) * 512))"
 i=0; while [ \$i -lt 300 ]; do echo \$i > tree/sub/f\$i; i=\$((i+1)); done
 find tree -type f | sort | xargs md5sum > /tmp/linux.md5; cp /tmp/linux.md5 tree/linux.md5
 echo "written \$(find tree -type f | wc -l) files"
@@ -118,11 +123,13 @@ test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-s
 echo "debug_locks \$(awk '/debug_locks:/{print \$2}' /proc/lockdep_stats)"; echo "kmsg lines \$(dmesg | wc -l)"; dmesg | grep -c -i 'WARNING\|BUG\|UBSAN\|Oops\|hung task' | sed 's/^/reports /'
 GUEST
 boot "$GUEST" "$GUEST_SSH" || { down "$GUEST" "$GUEST_SSH"; exit 2; }
-scp -q -o ConnectTimeout=5 "$KO" "$W/linux-write.sh" "$GUEST_SSH:/tmp/" || { echo "f4: COULD-NOT-RUN: scp failed" >&2; down "$GUEST" "$GUEST_SSH"; exit 2; }
+scp -q -o ConnectTimeout=5 "$KO" "$W/linux-write.sh" "$HAMMER2" "$GUEST_SSH:/tmp/" || { echo "f4: COULD-NOT-RUN: scp failed" >&2; down "$GUEST" "$GUEST_SSH"; exit 2; }
 out=$($RUN "$GUEST_SSH" 'sh /tmp/linux-write.sh' 2>&1)
 [ $? = 124 ] && { echo "  FAIL  the guest hung: the run exceeded ${H2_RUN_TIMEOUT:-$RUNSECS}s"; fail=$((fail + 1)); }
 printf '%s\n' "$out" | sed 's/^/  linux   /'
 printf '%s\n' "$out" | grep -q "linux re-read: all match" || fail=$((fail + 1))
+printf '%s\n' "$out" | awk '/^zlib /{ok = $2 > 0 && $6 > 0 && $6 < $4} END{exit !ok}' && echo "  ok    a file stored under zlib is on the volume, smaller than its size" || {
+	echo "  FAIL  no file on the volume is stored under zlib"; fail=$((fail + 1)); }
 printf '%s\n' "$out" | grep -q "^debug_locks 1$" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q "^kmsg lines [1-9]" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q "^reports 0$" || fail=$((fail + 1))

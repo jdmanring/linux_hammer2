@@ -56,7 +56,7 @@ move with the probe.
 | script | does |
 |---|---|
 | `fuzz-mount.sh` | puts mutated images through the mount path and, with `H2_FUZZ_WRITE=1`, the write path |
-| `f4-roundtrip.sh` | writes a tree here and checks it on DragonFly, then the other way |
+| `f4-roundtrip.sh` | writes a tree here, one file of it under zlib, and checks it on DragonFly, then the other way |
 | `cut-flush.sh` | cuts DragonFly off mid-write and mounts the result here |
 | `crash-matrix.sh` | runs the crash matrix, a killed writer, a panic, a power cut, a torn header and a power cut inside the port's own flush, against the FreeBSD port and this one |
 | `root-boot.sh` | boots a kernel whose root filesystem is a HAMMER2 volume, with the mapping and exec checks that let it be one |
