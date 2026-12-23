@@ -242,6 +242,36 @@ hammer2_ioctl_remote_held(const struct uuid *clid)
 }
 
 /*
+ * Linux: whether the cluster's MASTER on this device has files, as the row
+ * that makes it a member is written: they came from no holder, so its
+ * record starts above a blank member's and no pass replaces them
+ * (hammer2_disk.h, HAMMER2_LEASE_CUT_OWN).  At a later row a member's
+ * first pass may have copied some.  hammer2_lease_joins_writer() refused
+ * a PFS mounted read-write, so the root is as its last flush left it, or
+ * as the mount of its device read it.  Under hammer2_mntlk.
+ */
+static int
+hammer2_lease_owns_files(hammer2_dev_t *hmp, const struct uuid *clid)
+{
+	hammer2_pfs_t *pmp;
+	int i, j;
+
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+		if (pmp->iroot == NULL ||
+		    bcmp(&pmp->pfs_clid, clid, sizeof(*clid)) != 0)
+			continue;
+		i = hammer2_lease_slot(pmp);
+		if (i < 0 || pmp->pfs_hmps[i] != hmp)
+			continue;
+		for (j = 0; j < HAMMER2_SET_COUNT; ++j)
+			if (pmp->pfs_iroot_blocksets[i].blockref[j].type !=
+			    HAMMER2_BREF_TYPE_EMPTY)
+				return (1);
+	}
+	return (0);
+}
+
+/*
  * Add new remote entry
  */
 static int
@@ -328,6 +358,11 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 	remote->copy1.lease_data_term = rec.lease_data_term;
 	remote->copy1.lease_flags = rec.lease_flags;
 	remote->copy1.lease_cut = rec.lease_cut;
+	if (remote->copy1.remote_pfs_type == HAMMER2_PFSTYPE_MASTER &&
+	    hammer2_lease_members_locked(hmp, &clid) == 0 &&
+	    rec.lease_term == 0 && rec.lease_data_term == 0 &&
+	    rec.lease_cut == 0 && hammer2_lease_owns_files(hmp, &clid))
+		remote->copy1.lease_cut = HAMMER2_LEASE_CUT_OWN;
 	hammer2_voldata_modify(hmp);
 	remote->copy1.copyid = copyid;
 	hmp->voldata.copyinfo[copyid] = remote->copy1;

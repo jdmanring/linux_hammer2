@@ -951,7 +951,7 @@ when unset, and `$FIXDIR` stands for `H2_FIXTURE_DIR`.
 | `ccms-lockdep.sh` | `H2_CCMS_LOCKTEST_SECS` | 60 | seconds between the module's load and the reading of lockdep's report, which is how long the two threads run |
 | `cluster-sync.sh` | `H2_STOP_DEPTH_MS` | 240000 | milliseconds of wall time the stop under `H2_STOP_DEPTH` waits for its copy depth |
 | `cluster-three.sh` | `H2_GUEST_C`, `H2_GUEST_C_SSH` | `artix-s6-h2g`, `root@192.168.122.72` | the third guest; `H2_GUEST_A` and `H2_GUEST_B` default to `artix-s6-h2e` and `artix-s6-h2f` there, and `H2_RELAY_PORT` (4811) is the first of three consecutive ports |
-| `cluster-three.sh` | `H2_THREE` | `handover` | the cell: `handover`, `lost`, `minority`, `suspend`, `quorum`, `missed`, `vote`, `slave`, `member`, `leave`, `replace`, `midpass`, `prepare`, `persist`, `grant`, `client` or `stale`, each on fresh volumes and boots; the script's header says what each does |
+| `cluster-three.sh` | `H2_THREE` | `handover` | the cell: `handover`, `lost`, `minority`, `suspend`, `quorum`, `missed`, `vote`, `slave`, `member`, `leave`, `replace`, `form`, `midpass`, `prepare`, `persist`, `grant`, `client` or `stale`, each on fresh volumes and boots; the script's header says what each does |
 | `cluster-three.sh` | `H2_THREE_CONTROL` | `0` | `1` runs the control built into `quorum` (an `fsync` that waits for no one) or `client` (the other two stay frozen); refused for the other cells |
 | `cluster-three.sh` | `H2_THREE_KO` | unset | a prebuilt `HAMMER2_LOCKDEBUG` module loaded on all three guests in place of the build |
 | `cluster-wire.sh` | `H2_GUEST_A_SSH`, `H2_GUEST_B_SSH` | `root@192.168.122.16`, `root@192.168.122.64` | the ssh address of each guest, beside the libvirt names in `H2_GUEST_A` and `H2_GUEST_B` |

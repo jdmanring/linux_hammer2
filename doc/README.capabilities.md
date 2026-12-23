@@ -78,7 +78,7 @@ that model, and a consumer maps this table to its own.
 | Replication | limited | a PFS made with a master's cluster id is a copy that a thread brings level every five seconds, from a snapshot of the master, on a second device of this host or on another host. See "Copies and clusters" | as that section says |
 | IncrementalReplication | limited | a pass writes what changed and skips an idle master. `script/cluster-sync.sh`, `script/cluster-wire.sh` with `H2_WIRE_PASS=1` | it reads more than it writes: outside the lease each pass compares every inode once, 11.3 s for one changed file of a million on 7.3 (`doc/PERFORMANCE.md`), until `sync_prune=1` |
 | RemoteCheckpoint | unavailable | the snapshots a pass takes are its own and are deleted when it verifies | a copy cannot be snapshotted by hand on its own host: it mounts read-only, and `snapshot` on a read-only mount is `EROFS` |
-| CacheCoherence | unavailable | no host is granted cache state, and nothing recalls any: one member of a cluster writes, and what another keeps in memory is asked for again after each pass it verifies and at a promotion (1.0.182). The CCMS lock is carried and nothing calls it (`doc/CCMS_DESIGN.md`). `script/cluster-wire.sh` with `H2_LEASE_HEALTHY=shared` | a replica's read can be older than the holder's last write |
+| CacheCoherence | unavailable | no host is granted cache state, and nothing recalls any: one member of a cluster writes, and what another keeps in memory is asked for again after each pass it verifies and at a promotion (1.0.182). The CCMS lock is carried and nothing calls it (`doc/CCMS_DESIGN.md`). `script/cluster-wire.sh` with `H2_LEASE_HEALTHY=shared` | a replica's read can be older than the holder's last write, or show one that a change of term discards |
 | ConcurrentSnapshot | unavailable | a snapshot covers one PFS; several are several moments | stop the writers first for one moment across them; a freeze does not serve, since a snapshot is refused while its volume is frozen |
 | SnapshotDelete | native | `hammer2 pfs-delete`; refused with `EBUSY` for a mounted PFS. `script/pfs-domains.sh` | the space returns after two `bulkfree` passes |
 | SnapshotRetentionHold | unavailable | nothing marks a snapshot as kept | a consumer keeps its own list |
@@ -234,7 +234,7 @@ some other way.
 
 The link is TCP, in the clear or under kernel TLS with a pre-shared key.
 No daemon is shipped: `test/h2service.c` makes the connection for the test
-scripts and is not meant for use. In the clear the kernel checks no
+scripts and, with nothing else to do it, for an operator. In the clear the kernel checks no
 identity, so whoever the service connects is admitted.
 
 The lease (`doc/LEASE_PROTOCOL_DESIGN.md`) gives up to eight masters one
@@ -259,7 +259,9 @@ read in a model alone.
   first (`doc/USER_GUIDE.md`, "Replication between two local volumes").
 - The writer moves by two remounts: the holder to `ro`, then the other to
   `rw`. The second is refused `EROFS` where the replica does not hold the
-  last tree the writer wrote; let a pass finish and try again. It is
+  last tree the writer wrote; let a pass finish and try again. In a cluster
+  with no term yet it means that another member brought files of its own,
+  and that one is mounted read-write first (1.0.182). It is
   `ENOTCONN` where too few hosts answer, `EAGAIN` where a promise
   to the last writer still stands after a wait of about ten seconds, and
   `EBUSY` where another election or a rollback is not over.

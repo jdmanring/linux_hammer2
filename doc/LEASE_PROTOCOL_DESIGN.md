@@ -639,7 +639,9 @@ kernel log says which.
   that term's tree, and `lease_term` keeps T+1.
 - **A tie at one nonzero cut is no one's.** Both members hold one tree, so
   the one asked to mount read-write is elected, whatever the `pfs_fsid`.
-  The `pfs_fsid` decides where no pass has ever verified. Both asked at
+  The `pfs_fsid` decides between blank members, where no pass has ever
+  verified. One that had files before its first row leads them ("Leaving
+  and replacing, as built"). Both asked at
   once may both be refused, since each has granted itself the term the
   other asks for; one asked again is elected.
 - **The voter's wait ends with the term.** The candidate promised the old
@@ -2040,7 +2042,8 @@ is the only one.
 As built, part (c): the voter's promise lives on its device (`struct
 hammer2_promises`), survives the link's end and dies with the device. Three things anchor it: a serving reply to the
 replica's renewal, with `W` from the reply's `L`; a `LEASETERM` this
-member served and granted, with `W` from its own `remote_timeout_ms`;
+member served and granted, with `W` from the `remote_timeout_ms` the
+candidate named, which is its own (section 8);
 and the device's setup, when the media named a term then, since a voter
 whose device was closed and opened again inside `W` of a renewal has lost
 that anchor. `W` is `L (1 + ρ) / (1 - ρ)` rounded up to a jiffy, 10,012
@@ -2150,8 +2153,8 @@ reads durations on one clock and compares no two.
 - Whether `remote_timeout_ms` changed at run time (it is `0644`) can
   shorten `W` below the holder's `L`: the two sides read it at different
   moments, so the note fixes `L` per term at the grant and carries it in
-  the grant. As built, a renewal's promise takes `L` from the reply, but a
-  grant's and the setup's take the voter's own parameter, and the
+  the grant. As built, a renewal's promise takes `L` from the reply, a grant's
+  the candidate's value, the setup's the voter's own parameter, and the
   candidate's wait its own. A voter with a shorter one than the holder's
   would vote again before the holder's bound had passed, so since 1.0.182
   a candidate names its own beside its request and a voter that has
@@ -3151,8 +3154,10 @@ something else and is redone.
 ### Still to do
 
 Nothing. Which controls are a knob and which a scratch build is in
-`doc/README.testing.md`, a row a control. Four rows of the table above
-could not run as written, and stand as follows:
+`doc/README.testing.md`, a row a control. The row of the cut that the
+acknowledging pass writes is read by `H2_THREE=lost`, where the pass that
+acknowledged was a pruned one and its cut decides the election. Four rows
+of the table above could not run as written, and stand as follows:
 
 - A restart is a term change: no mechanism to take out. A mount starts
   with no term in memory and a writer exists only by an election; the
@@ -3515,6 +3520,18 @@ delete was refused before it):
 - A device whose PFS is mounted read-write with no lease refuses a first
   MASTER row for its cluster, `EBUSY`: that mount would be a second
   writer.
+- A PFS that has files as the row that makes it a member is written had
+  them from no holder. That row records it, a cut of 1 beside a data term
+  of 0 (`HAMMER2_LEASE_CUT_OWN`), which no pass writes, since a verified
+  one records the holder's term. So this member leads every blank one, is
+  the one elected first, and is copied. Before 1.0.182 the lower `pfs_fsid` was
+  elected whatever the trees held, and the first pass of a member that
+  had files deleted them under a blank holder's. Two members that each
+  brought files lead each other: neither is elected and neither is
+  copied, since which tree is the cluster's is the operator's to say.
+  Beside a holder, a member that brought files is never copied over
+  (`H2_THREE=form`). A row added later records nothing, since the member's
+  first pass may have begun.
 - The last row of a cluster that has a term is not deleted, `EBUSY`: the
   term would go with it, and a row added later could grant it twice. The
   last MASTER row is not deleted beside another type's either, nor turned
@@ -3553,9 +3570,13 @@ So the steps are the operator's, one member at a time:
 
 1. To add: write the rows on every device, the holder's first and the new
    member's included, and link the new member last. Before the next
-   change, wait for an `fsync` on the holder that returns 0 and for the
-   new member's log to say it verified.
-2. To take one out of three or more: with that member's links ended, write
+   change, wait for the new member's log to say that it holds the term's
+   tree, a line printed at the first commit of a term with no debug bit
+   set. An `fsync` on the holder shows nothing of it among three or more:
+   an older member may have answered.
+2. To take one out of three or more: with that member's links ended, by an
+   unmount of its volume, since neither a row's delete nor a key's end one
+   that is up, write
    a new file and see its `fsync` return 0, so that a majority without the
    member holds everything. The new file is what makes it a test: an
    `fsync` of an unchanged tree is answered by the credits that tree has,
@@ -3571,8 +3592,11 @@ So the steps are the operator's, one member at a time:
    last, which is not deleted. Replacing it needs neither. Every
    acknowledged write is on the one that stays and each majority of two
    has that one in it, so a blank member under the row as it stands forms
-   none without it. The one that stays lets its term go first and is
-   elected again by the blank member's vote, whose record leads nothing.
+   none without it. The old member's link ends first, or its vote and its
+   `VERIFIED` stand in for the blank one's. The one that stays is mounted
+   read-only and is elected again by the blank member's vote, whose record
+   leads nothing. One whose term lapsed refuses the remount and is
+   unmounted first.
 
 A member that left keeps its tree and is a cluster of one. A read-only
 mount reads its own element. A read-write mount elects it alone, at a term
@@ -3581,9 +3605,11 @@ election puts an unfinished pass back as any other does, and its `fsync`
 waits for nobody. It does not come back: the term and the record it writes
 alone may lead the cluster's, and would put its tree over writes the
 others acknowledged. To serve that cluster again, its PFS is deleted, its
-rows after it, and a blank one is added as a new member. A last survivor takes the same way out
-when the others are lost for good, which is the operator's word that they
-are: two members told so of each other are two writers of two trees. The
+rows after it, and a blank one is added as a new member. Of a last
+survivor that is the only copy, so it keeps the cluster and takes new
+members instead (step 4), or leaves and goes on alone, and a cluster made
+later is made around a snapshot of it. That the others are lost is the
+operator's word: two members told so of each other are two writers of two trees. The
 holder leaves from a read-only mount, and its last MASTER row is not
 turned, `EBUSY`, while the PFS holds a term. A peer's renewal is admitted by the link's
 key and not by a row, so a holder that left would keep its term, and no
@@ -3881,7 +3907,7 @@ harness's `H2_LEASE_HEALTHY=shared` cell read the consequence on the
 1.0.181 driver: a member took the term back and appended at the length a
 file had before the other holder grew it, over acknowledged bytes.
 
-Each PFS in a cluster has a generation (`cache_gen`). Three things move
+Each PFS in a cluster has a generation (`cache_gen`). Four things move
 it: a verified pass whose source is behind a link, before its
 acknowledgment is sent; a live pass that changed something while the PFS
 has a remote slot; and a promotion. A dentry and an inode carry the

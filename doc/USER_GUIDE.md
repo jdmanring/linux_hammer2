@@ -151,34 +151,51 @@ Write a cluster's first rows before its PFS is mounted. One mounted
 read-write refuses the row that would make it a member, `EBUSY`, since it
 writes under no term; one mounted read-only takes it.
 
+To make a cluster around a PFS that has files, write that host's rows
+while the others are blank, and make that host the first writer. The
+kernel records that the files came from no other member: the blank ones
+are refused the first term, `EROFS`, and copy the tree once its host is
+elected. Bring files on one host alone. Two hosts that each have some
+elect neither and copy nothing: delete the PFS of one and its rows, and
+make it again, blank. A cluster made before 1.0.182 has no such record,
+and there the first term went by the lower `pfs_fsid`.
+
 Every member runs one version of the driver: unmount the cluster on all
 of them, load the new module on all of them, then mount. A pair upgraded
 one host at a time loses its writer ten seconds after the new module's
 host takes the term. Every member also runs one `remote_timeout_ms`: a
 member with another value grants no term. Change it with the cluster
-unmounted on every host, since a term keeps the value it was won with.
+unmounted on every host, since a term keeps the value it was won with,
+and write it in `/etc/modprobe.d` on every host. Set in `/sys` alone it
+is lost at the next boot, and that host then grants no term.
 
 Change the members one at a time, and finish one change before the next:
 
 - To add one, write the rows on every device, the writer's host first and
   the new member's included, then dial the new member's links. Wait for
-  an `fsync` on the writer that returns 0 and for the new member's kernel
-  log to say its pass verified.
-- To take one out of three or more, end its links, write a new file on
+  the new member's kernel log to say `holds the tree of term N whole`. An
+  `fsync` on the writer that returns 0 does not show it, since another
+  member may have answered.
+- To take one out of three or more, end its links: on its host unmount
+  every PFS of that volume and mount it again without dialing. Deleting a
+  row or revoking a key ends no link that is up. Then write a new file on
   the writer and see its `fsync` return 0. An `fsync` with nothing new to
-  commit is no test: the member's own earlier answer can satisfy it. On its own host turn its rows into no master's
-  (`h2service add MNT --copyid N --type none`, with the row's cluster id,
-  label and path), which takes its vote away for good. Delete its rows on
+  commit is no test: the member's own earlier answer can satisfy it. On its own host turn its rows into no master's,
+  which takes its vote away for good:
+  `h2service add MNT --copyid N --type none --clid UUID --label L --path span:HOST:PORT`. Delete its rows on
   the hosts that stay and revoke its keys there.
 - To replace one of three or more, take the old one out and then add the
   new one.
 - To replace one of two, whichever was the writer, leave the row the
   other host has for it alone. The one that stays holds every
-  acknowledged write, and no majority forms without it. Mount its cluster
+  acknowledged write, and no majority forms without it. Unmount the old
+  host's volume first if it still runs: while its link is up it can answer
+  for the new one. Unmount the staying host's cluster and mount it
   read-only, revoke the old host's key there and install the new one's,
   give the new host a blank PFS of the cluster and its own row, and dial.
   Mount the staying host's cluster read-write again, which the new
-  member's vote allows, and wait for an `fsync` that returns 0.
+  member's vote allows, and wait for the new member's log to say that it
+  holds the tree.
 
 The kernel counts members and cannot tell one from another. With an old
 member's keys still good, or a blank member added before the others had
@@ -190,18 +207,27 @@ A member that has left keeps its files. Mounted read-only it reads its own
 copy; mounted read-write it is a filesystem of its own, which waits for
 nobody, and a pass it had not finished is undone first. The writer cannot
 leave as it writes: the step answers `EBUSY` until its cluster is mounted
-read-only. A member that left cannot rejoin:
-to put that host back in the cluster, delete the PFS, then its rows, and add
-a blank one as a new member.
-The same step is the way out for the last host when the others are lost
-for good. Be sure that they are: two hosts that both leave go on with two
-different copies.
+read-only. A member that left cannot rejoin. While the cluster still
+holds the tree, delete the PFS on that host, then its rows, and add a
+blank one as a new member. Never do that on a host that has the last
+copy.
 
-The last host can keep the cluster instead. Delete the rows of the lost
+When the others are lost for good, the last host keeps the cluster and
+takes new members. Delete the rows of the lost
 members on it, all but one, revoke their keys, and replace the one left
 as one of two. Then add the rest as new members. Of three or more members
 the last may lack a write that the lost ones acknowledged between them,
-and either way goes on without it.
+and goes on without it.
+
+The last host can also leave, and go on alone. Be sure that the others
+are lost: two hosts that both leave go on with two different copies. To
+give it members later, take a snapshot of its PFS, which is a cluster of
+its own, and make the new cluster around that.
+
+A member's disk put back from an older image votes on what it has
+forgotten and can elect a member that lacks an acknowledged write. After
+rolling a disk back, delete that host's PFS and rows and add it as a
+blank member.
 
 An `fsync` on the holder returns once the other master's pass holds the
 write. It answers `ETIMEDOUT` after `lease_ack_ms` (30 s by default)
@@ -253,6 +279,10 @@ it wrote past the new holder's starting point with the new holder's
 tree (1.0.166). A write the old holder took that no pass on the other
 master had verified is therefore discarded when the term changes
 hands.
+
+So a replica's read can be older than the writer's last write, and it can
+show a write that a later change of term discards. Only an `fsync` that
+returned 0 says that a write stays.
 
 What a member holds in memory follows the term since 1.0.182. A replica
 asks again for a name, a file's attributes and its pages once a pass has

@@ -1460,6 +1460,22 @@ hammer2_sync_lease_rec(hammer2_pfs_t *pmp, int idx, uint32_t *term,
 }
 
 /*
+ * Linux: a replica's first commit of a term, which an operator who adds or
+ * replaces a member waits for (doc/USER_GUIDE.md).
+ */
+static noinline void
+hammer2_sync_caught_up(hammer2_pfs_t *pmp, int idx, uint32_t before)
+{
+	uint32_t term, dterm;
+	uint64_t cut;
+
+	hammer2_sync_lease_rec(pmp, idx, &term, &cut, &dterm, NULL);
+	if (dterm != before)
+		pr_info("hammer2: %s holds the tree of term %u whole\n",
+		    pmp->pfs_names[idx], dterm);
+}
+
+/*
  * Linux: P3, the promotion's rollback (doc/LEASE_PROTOCOL_DESIGN.md,
  * section 11; row 8).  An election that won a term asks the member's own
  * slot for it by the election's ticket in pmp->lease_p3, before its held
@@ -1596,7 +1612,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	int replica, credit;			/* XXX Linux: 7b */
 	int withheld;				/* Linux: M1 */
 	uint32_t lterm;				/* XXX Linux: 7b, and lcut */
-	uint64_t lcut;
+	uint64_t lcut = 0;
 	hammer2_dev_t *cdev = NULL;		/* Linux: row 8, rule 2 */
 	uint32_t dterm = 0, sterm = 0, sdterm = 0;
 	uint64_t cw = 0;
@@ -1755,6 +1771,16 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	if (follow || READ_ONCE(pmp->lease_replica)) {
 		many = follow || hammer2_lease_nmembers(pmp, NULL) > 2;
 		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut, &dterm, &held);
+	}
+	/*
+	 * Linux: files this member had before the cluster's first term are in
+	 * no other member's tree, and the pass would delete them.
+	 */
+	if (READ_ONCE(pmp->lease_replica) && dterm == 0 && !held &&
+	    lcut == HAMMER2_LEASE_CUT_OWN) {
+		pr_info_ratelimited("hammer2: %s has files from before its cluster's first term, no pass replaces them\n",
+		    pmp->pfs_names[idx]);
+		return (0);
 	}
 	if (held && !many) {
 		derror = hammer2_lease_source_rec(pmp, m, 0, &cdev, &sterm,
@@ -2550,6 +2576,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: commit clindex %d error %d\n",
 				    idx, derror);
+			if (derror == 0)
+				hammer2_sync_caught_up(pmp, idx, dterm);
 			/*
 			 * XXX Linux: the commit answered, VERIFIED to the
 			 * holder over the snapshot's own link, whose device

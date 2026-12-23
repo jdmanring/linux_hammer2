@@ -97,6 +97,11 @@
 #             one with the acknowledged files stays read-only over several
 #             polls, reads nothing from the blank one, is then elected by its
 #             vote, and gives it the files.
+#   form      a cluster is made around a PFS that has a file, beside two blank
+#             members of which one has the lower pfs_fsid. The blank one is
+#             refused the first term, the one with the file is elected and
+#             gives it to both. Then a member is made that brings a file of
+#             its own: no pass takes it away. Blank, the member copies all.
 #   midpass   the holder's power is cut while both others are held inside the
 #             pass that copies its last file. The one elected has the file on
 #             its media in part and no pass verified it, so its election rolls
@@ -144,7 +149,7 @@ RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
-case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|leave:0|replace:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
+case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|leave:0|replace:0|form:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
 cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 sshof() { case $1 in A) echo "$SA";; B) echo "$SB";; C) echo "$SC";; esac; }
 domof() { case $1 in A) echo "$GA";; B) echo "$GB";; C) echo "$GC";; esac; }
@@ -367,6 +372,21 @@ way)	# way <tag> <file>: a snapshot of CL, a PFS of a cluster id of its own, wri
 	dd if=/dev/urandom of=/mnt/h2out/way bs=64k count=4 conv=fsync 2> /dev/null; r="$r $?"; sync -f /mnt/h2out; r="$r $?"
 	umount /mnt/h2out; r="$r $?"; hammer2 -s $R pfs-delete OUT > /dev/null 2>&1; echo "$2-rc $r $?"
 	echo "$2-elects $(( $(klog 'hammer2: lease elect') - e0 ))"
+	;;
+brings)	# brings <tag> <clid> <name> <row> ...: this host's CL made anew with no rows and written, a filesystem of its own
+	t=$2 cl=$3 f=$4; shift 4
+	umount $C; hammer2 -s $R pfs-delete CL > /dev/null 2>&1; echo "$t-delpfs $?"
+	for w; do /tmp/h2service del $R --copyid "$(cat /tmp/h2three.id-$w)" > /dev/null 2>&1; done
+	hammer2 -s $R -t MASTER -u "$cl" pfs-create CL > /dev/null 2>&1; echo "$t-create $?"
+	sync -f $R; mount -t hammer2 /dev/vdb@CL $C; echo "$t-rw $?"
+	dd if=/dev/urandom of=$C/lease-$f bs=64k count=16 conv=fsync 2> /dev/null; echo "$t-dd $?"
+	echo "$t-sum $(sha256sum < $C/lease-$f | cut -c1-16)"
+	mount -o remount,ro $C; echo "$t-ro $?"
+	echo "$t-fsid $(hammer2 -s $R pfs-fsid CL 2>/dev/null)"
+	;;
+kept)	# kept <tag> <name>: what a member that brought files still has after three polls
+	sleep 16; echo "$2-media $(hammer2 -v show /dev/vdb 2>/dev/null | grep -c "filename \"lease-$3\"")"
+	echo "$2-said $(klog 'has files from before its cluster')"
 	;;
 busy)	# busy <n>: the super-root's transaction ids moved on, as a used volume's are
 	i=0; while [ $i -lt $2 ]; do hammer2 -s $R pfs-create T > /dev/null 2>&1; hammer2 -s $R pfs-delete T > /dev/null 2>&1; i=$((i + 1)); done; echo "busy $i"
@@ -833,6 +853,26 @@ steps_replace() {
 	phase $N lease.sh write w4; for g in $P $O; do phase $g three.sh has h4 w4; done
 	H=$N FT=2
 }
+steps_form() {
+	b=0; while :; do
+		phase $S three.sh brings br$b "$clid" old p$P p$Q
+		[ "$(printf '%s\n%s\n' "$(rawid "$(val $P lease-fsid)")" "$(rawid "$(val $S br$b-fsid)")" | sort | head -1)" = "$(rawid "$(val $P lease-fsid)")" ] && break
+		b=$((b + 1)); [ $b -lt 12 ] || cnr "no pfs_fsid above P's in 12 tries"
+	done
+	for h in $P $Q; do phase $S three.sh row p$h "$clid" "$HOST_ADDR" "$(portof $S$h)"; done
+	link d1 $P $S; link d1 $Q $S
+	phase $P lease.sh rw bp; phase $S lease.sh rw lm; phase $S lease.sh read r1 old
+	for g in $P $Q; do phase $g three.sh has h1 old; done
+	phase $S lease.sh write w1; for g in $P $Q; do phase $g three.sh has h2 w1; done
+	phase $Q three.sh brings bq "$clid" mine p$P p$S
+	for h in $P $S; do phase $Q three.sh row p$h "$clid" "$HOST_ADDR" "$(portof $Q$h)"; done
+	link d1 $P $Q; link d1 $Q $S
+	phase $Q three.sh kept kq mine; phase $S lease.sh write w2; phase $P three.sh has h3 w2
+	phase $Q three.sh anew an "$clid" "$HOST_ADDR" p$P "$(portof $P$Q)" p$S "$(portof $S$Q)"
+	link d1 $P $Q; link d1 $Q $S
+	phase $S lease.sh write w3; for g in $P $Q; do phase $g three.sh has h4 w3; done
+	H=$S FT=1
+}
 steps_midpass() {
 	phase $P lease.sh rw lm; phase $P lease.sh write w1
 	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
@@ -926,7 +966,8 @@ check "source: with no holder only two members of two register each other" $r "r
 m=$(echo $MEM | wc -w)
 won() { is "$1" $2-rc 0 && is "$1" $2-mode rw && is "$1" $2-last "elected, error 0, term $3, members $m, records $4, votes $5, peer CL, record term $3 data_term $3 held 1"; }
 lost() { [ "$(num "$(val "$1" $2-rc)" 0)" != 0 ] && is "$1" $2-mode ro && case $(val "$1" $2-last) in "$3, error $4, term 0, members $m, records $5, votes 0, peer "*", record $6") ;; *) false;; esac; }
-won $P lm 1 $m $m; check "elect: P is elected at term 1 by $m votes" $? "$(el $P lm)"
+FP=$P; [ $CELL != form ] || FP=$S
+won $FP lm 1 $m $m; check "elect: $([ $CELL = form ] && echo 'the member with the file' || echo P) is elected at term 1 by $m votes" $? "$(el $FP lm)"
 cutck() {	# cutck <side> <tag> <row>: a power-cut guest's log and image
 	is $1 $2-log whole && is $1 $2-warnings 0 && shift && is H $1-klog 0 && is H $1-fsck 0 && is H $1-show 0 && is H $1-rows "$2;"
 }
@@ -941,6 +982,9 @@ checks_lost() {
 	is $P wa-rc 0 && ge $N am-media 1 && is $O am-media 0; check "ack: P's fsync of wa is answered 0 with the file on one other member's media" $? "$(wrote $P wa); on N's media $(val $N am-media), on O's $(val $O am-media)"
 	cutck $P c1 "term 1 data_term 1 held 1" && [ "$(oncut c1 lease-wa)" -ge 1 ] && [ "$(oncut c1 lease-wu)" -ge 1 ]; check "cut: P's image is clean at term 1, held, with wa and with wu, whose fsync no member had answered" $? "$(cutw $P c1); wa $(oncut c1 lease-wa) wu $(oncut c1 lease-wu), own media before it $(val $P ou-media)"
 	lost $O oo "another member leads" 30 2 "term 1 data_term 1 held 0"; check "level: the member without wa is refused, since the other leads it, and no term has moved" $? "$(el $O oo)"
+	# the credit that decides it came from a pruned pass, whose own cut leads
+	cl=$(awk '/syncsnap: begin / { c = "" } /syncsnap: level .* error 0$/ { c = $0; sub(/.* cut /, "", c); sub(/ .*/, "", c) } /pruned verification clindex [0-9]* credited/ { print "pruned", (c == "" ? "none" : c); exit } /lease elect /{ exit }' "$FIXDIR/three-run-$stamp-cut-c2.klog")
+	case $cl in "pruned 00000000"*) :;; *) false;; esac; check "ack: the pass of N that answered for wa was pruned and recorded its cut" $? "${cl:-no pruned pass before the election}"
 	won $N nn 2 2 2 && is $N ra-rc 0 && [ -n "$(val $P wa-sum)" ] && is $N ra-sum "$(val $P wa-sum)"; check "elect: the member holding wa is elected at term 2 by two votes of three and reads wa as P wrote it" $? "$(el $N nn); sum $(val $N ra-sum), P's $(val $P wa-sum)"
 	is $N wn-rc 0 && got $O h2; check "ack: the new holder's fsync is answered with P's guest down, and the third member holds the file" $? "$(wrote $N wn); $(gotw $O h2)"
 	ge $P rh-held 1 && lost $P p1 "another member leads" 30 3 "term 2 data_term 1 held 1"; check "stale: P boots and, in the middle of its demotion pass, is refused a term" $? "held $(val $P rh-held); $(el $P p1)"
@@ -1090,6 +1134,15 @@ checks_replace() {
 	m=2; won $N n3 2 2 2 && is $N r3-rc 0 && is $N r3-sum "$(val $P w1-sum)" && is $N r4-rc 0 && is $N r4-sum "$(val $P w2-sum)" && is $N w3-rc 0 && got $P h3 && is $P p2-rc 0 && is $P p2-sum "$(val $P w2-sum)"; r=$?; m=3; check "elect: N is elected by the blank member's vote, has both files whole and gives them to it" $r "$(el $N n3); w1 sum $(val $N r3-sum), P's $(val $P w1-sum); w2 sum $(val $N r4-sum), P's $(val $P w2-sum); $(wrote $N w3); $(gotw $P h3); w2 rc $(val $P p2-rc) sum $(val $P p2-sum)"
 	is $O an-create 0 && is $O an-cl 0 && is $N w4-rc 0 && got $P h4 && got $O h4; check "anew: O comes back as a blank member too and copies the holder" $? "pfs-create rc $(val $O an-create), mount rc $(val $O an-cl); $(wrote $N w4); $(gotw $P h4); $(gotw $O h4)"
 	want=4 what="w1 to w4"
+}
+checks_form() {
+	is $S br$b-create 0 && is $S br$b-rw 0 && is $S br$b-dd 0 && is $S br$b-ro 0; check "form: a member is made with a file written before its rows, and a blank one has the lower pfs_fsid" $? "try $((b + 1)): pfs-create rc $(val $S br$b-create), mount rc $(val $S br$b-rw), write rc $(val $S br$b-dd), remount rc $(val $S br$b-ro)"
+	lost $P bp "another member leads" 30 3 "term 0 data_term 0 held 0"; check "form: the blank member is refused the first term" $? "$(el $P bp)"
+	is $S r1-rc 0 && [ -n "$(val $S br$b-sum)" ] && is $S r1-sum "$(val $S br$b-sum)" && got $P h1 && got $Q h1 && is $S w1-rc 0 && got $P h2 && got $Q h2; check "form: the member with the file has it after its election and gives it to both" $? "sum $(val $S r1-sum), written $(val $S br$b-sum); $(gotw $P h1); $(gotw $Q h1); $(wrote $S w1); $(gotw $P h2); $(gotw $Q h2)"
+	c=$(klc $P 'CL holds the tree of term 1 whole'); [ "$c" = 1 ]; check "form: a member's log says once that it holds the term's tree" $? "P $c line(s)"
+	is $Q bq-create 0 && is $Q bq-dd 0 && is $Q kq-media 1 && ge $Q kq-said 1 && is $S w2-rc 0 && got $P h3; check "own: a member that brings a file of its own keeps it, and the other two go on" $? "pfs-create rc $(val $Q bq-create), write rc $(val $Q bq-dd); on media after 16 s $(val $Q kq-media), passes refused $(val $Q kq-said); $(wrote $S w2); $(gotw $P h3)"
+	is $Q an-create 0 && is $Q an-cl 0 && is $S w3-rc 0 && got $P h4 && got $Q h4; check "anew: blank, it copies the holder" $? "pfs-create rc $(val $Q an-create), mount rc $(val $Q an-cl); $(wrote $S w3); $(gotw $P h4); $(gotw $Q h4)"
+	want=4 what="old and w1 to w3"
 }
 checks_midpass() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"

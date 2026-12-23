@@ -4729,8 +4729,8 @@ if [ "$LEASE" != 0 ]; then
 			check "prune: a pruned verification on the lease replica is credited, commits L's file to H's device and acknowledges it, keeping no target, and L's fsync returns 0 inside the bound (7b)" $? "${LH:-?} verified $(val "$LH" pp-verified), pruned $(val "$LH" pp-pruned), credited $(val "$LH" pp-credited), kept the target $(val "$LH" pp-keeps), target on H's device $(val "$LH" pp-tgt), commits $(val "$LH" pp-commit-ok), acknowledged $(val "$LH" pp-ack-ok), lw2 on H's device $(val "$LH" pp-staged-lw2); ${LL:-?} lease_ack_ms $(val "$LL" lease-ack-ms), rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)' in $(val "$LL" lw2-ms) ms"
 			# the level the credited pass recorded is H's on its rows
 			hk=$FIXDIR/wire-run-$stamp-$(printf %s "$LH" | tr AB ab).klog
-			pcut=$(awk '/syncsnap: pruned verification clindex [0-9]* credited, / { print c; exit } /syncsnap: level clindex [0-9]* cut [0-9a-f]* error 0$/ { c = $0; sub(/.* cut /, "", c); sub(/ .*/, "", c) }' "$hk" 2>/dev/null)
-			[ -n "$pcut" ] && [ "$pcut" != 0000000000000000 ]; check "prune: the credited pruned pass recorded H's level at its own cut (7b)" $? "${LH:-?} level cut before the first credited line ${pcut:-none}"
+			pcut=$(awk '/syncsnap: pruned verification clindex [0-9]* credited, / { print c; exit } /syncsnap: begin clindex/ { c = "" } /syncsnap: level clindex [0-9]* cut [0-9a-f]* error 0$/ { c = $0; sub(/.* cut /, "", c); sub(/ .*/, "", c) }' "$hk" 2>/dev/null)
+			[ -n "$pcut" ] && [ "$pcut" != 0000000000000000 ]; check "prune: the credited pruned pass recorded H's level at its own cut (7b)" $? "${LH:-?} level cut inside the first credited pass ${pcut:-none}"
 			# a new term: L's remount to read-only and back elects it at
 			# term 2; H's first pass after runs unpruned, and the pass after
 			# that prunes and is credited again (7b, section 7)

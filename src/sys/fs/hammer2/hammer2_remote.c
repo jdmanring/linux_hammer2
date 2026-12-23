@@ -219,7 +219,6 @@ static void hammer2_lease_renew_work(struct work_struct *);
 static void hammer2_lease_hint_work(struct work_struct *);
 static void hammer2_lease_record(hammer2_pfs_t *, hammer2_volconf_t *);
 static uint32_t hammer2_lease_serving(hammer2_pfs_t *, uint64_t *);
-static int hammer2_lease_members_locked(hammer2_dev_t *, const struct uuid *);
 static int hammer2_remote_span_typed(hammer2_peer_t *, const struct uuid *,
     uint8_t, char *, size_t, struct uuid *);
 static int hammer2_remote_span_master(hammer2_peer_t *, const struct uuid *,
@@ -231,7 +230,6 @@ static int hammer2_remote_admitted(hammer2_dev_t *, const struct uuid *, int);
 static const char *hammer2_remote_lease(struct hammer2_remote_req *,
     hammer2_pfs_t *);
 static int hammer2_lease_local(hammer2_pfs_t *, uint8_t);
-static int hammer2_lease_slot(hammer2_pfs_t *);
 static void hammer2_lease_hinted(hammer2_pfs_t *, const char *);
 static unsigned long hammer2_lease_wait(unsigned int);
 
@@ -4667,7 +4665,9 @@ hammer2_lease_serving(hammer2_pfs_t *pmp, uint64_t *cutp)
  * Linux: which of two members leads by section 3's compare: data_term,
  * then held, then cut, then the lower pfs_fsid.  Positive when a leads.
  * A released record is not held.  0 at one nonzero cut, where both hold one
- * tree and whichever is asked to mount read-write may take the term.
+ * tree and whichever is asked to mount read-write may take the term.  Two
+ * that each brought files of their own to a cluster with no term yet hold
+ * two trees: each leads the other, and neither is elected or copied.
  */
 static int
 hammer2_lease_cmp(const hammer2_volconf_t *a, const struct uuid *afsid,
@@ -4683,6 +4683,8 @@ hammer2_lease_cmp(const hammer2_volconf_t *a, const struct uuid *afsid,
 		return (ah > bh ? 1 : -1);
 	if (a->lease_cut != b->lease_cut)
 		return (a->lease_cut > b->lease_cut ? 1 : -1);
+	if (a->lease_data_term == 0 && a->lease_cut == HAMMER2_LEASE_CUT_OWN)
+		return (1);
 	if (a->lease_cut != 0)
 		return (0);
 	return (-memcmp(afsid, bfsid, sizeof(*afsid)));
@@ -5397,7 +5399,7 @@ hammer2_lease_release(hammer2_pfs_t *pmp)
  * built").  The member set carried in the term, and a change of it granted
  * by a majority of both sets, are the upgrade.
  */
-static int
+int
 hammer2_lease_members_locked(hammer2_dev_t *hmp, const struct uuid *clid)
 {
 	hammer2_volconf_t *v;
@@ -6345,7 +6347,7 @@ hammer2_remote_detach_pmp(hammer2_pfs_t *pmp)
  * which the lease leaves as it is: its read-write mount is refused.
  * A member's device is returned in *hmpp when hmpp is not NULL.
  */
-static int
+int
 hammer2_lease_slot(hammer2_pfs_t *pmp)
 {
 	return (hammer2_lease_local(pmp, HAMMER2_PFSTYPE_MASTER));
