@@ -38613,3 +38613,10 @@ without the flag's test.
 Left open: a cached block whose writeback failed is lost when the kernel takes
 its folio back, as on every filesystem that keeps the folio at all. `fsync` has
 said so by then.
+
+The gates that boot a guest were run after the push and not before it, which
+the increment protocol asks for whenever `src/` moves; the pre-push hook skips
+both by design. At `cdff527b` `test-fixtures.sh` and `test-enospc.sh` read 0
+failures each on the debug and KASAN kernels (`p8-notes/wberr/batch-gates/`).
+The push script now refuses a changed `src/` that has no passing reading of
+both on both kernels.
