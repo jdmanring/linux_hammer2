@@ -115,9 +115,13 @@ the line its work moves.
    a member with both peers silent and reads the time that takes, and is
    refused the delete of a cluster's last row. Every harness dials from a
    row through `test/h2service.c`.
-7. The close: every criterion above mapped to its runs, the documents
-   swept by last-edit date, the 1.1.0 row, the `v1.1.0` tag, and a
-   hostile audit of the closure claim.
+7. Done at 1.0.180: the defects two outside reviews, the kernel's data-race
+   detector and a reading of DragonFly's year of commits turned up, five
+   rows from 1.0.176.
+8. The close: every criterion above mapped to its runs, the documents
+   swept by last-edit date, a hostile audit of the closure claim, the
+   maintainer's own look at the release, and only then the 1.1.0 row and
+   the `v1.1.0` tag.
 
 ## Versioning
 

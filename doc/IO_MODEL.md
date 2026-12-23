@@ -344,6 +344,12 @@ with no refusal once and with one refusal the next time, so the limit
 is the guest's memory against the folio and not the port's writeback,
 and it is a rate that falls with memory rather than a line.
 
+The retry flag is on the driver's own grabs. Another program that reads
+the block device of a mounted volume through the page cache gets folios
+of the same size without it, and can be answered `ENOMEM` on a machine
+short of whole 64 KiB pieces, with the volume unharmed: `cat /dev/vdc`
+beside `fsstress` in generic/076, once on the KASAN kernel.
+
 The refusal is gone from the write path since 2026-09-07. The read
 side always took a folio smaller than the block:
 `hammer2_xop_strategy_read()` copies from an offset inside the chain's

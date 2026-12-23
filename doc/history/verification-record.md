@@ -38158,3 +38158,369 @@ Left open:
 - Two clusters on one device share a link's one hint, so the second's
   `fsync` can make the first's wait for a poll.
 - Five members and more are read in the model alone.
+
+## The lease counts the time a system is asleep, 2026-12-22
+
+The lease's bounds were `jiffies`. Those stop while a system is suspended to
+memory or disk, and the other members' do not. A holder of three masters
+that slept past the voters' wait woke with the rest of its ten seconds in
+front of it, beside a holder the other two had elected: until they ran out
+it answered reads from its own tree and took buffered writes that its next
+demotion discards. An `fsync` it answered 0 was never at risk, since that
+takes a majority. With two masters nobody else could have been elected.
+The lease note had called the case one stale read.
+
+An outside review of the tree asked what clock the bounds used, and the
+code gave the answer. The premise was read on a guest before any code: 20 s
+suspended to memory moved `jiffies` by 1,667 and `CLOCK_MONOTONIC` by
+1.67 s, and `CLOCK_BOOTTIME` by 21.69 s (`p8-notes/suspend/probe-s3.out`).
+A suspend to idle in the same guest moved all three alike
+(`probe-s2idle.out`), so it can drive nothing here.
+
+`473588c4` reads the bounds, the renewal anchors and the voters' promises
+from the boot clock, in the unit the compares already used. A wait on a peer
+and the timer that announces a lapse stay on `jiffies`: after a sleep the
+announcement is late, and every entry that refuses compares the clock itself.
+
+`cluster-three.sh H2_THREE=suspend` puts the holder's guest to sleep past
+the wait, lets the other two elect, and wakes it from the host. 18 checks,
+0 failed, on both kernels. On a module whose bounds are `jiffies` again the
+woken holder answers its first read and its first create 0, and that check
+alone fails, on both kernels. The first KASAN runs of the two failed one check
+more: the woken holder had finished its demotion before it was asked for a
+term, and was refused it caught up where the check expected it behind. The
+cell takes either, as the partition cell did, since `765eb827`
+(`p8-notes/suspend/batch-suspend2/`, `batch-suspend-again/`).
+
+Every lease cell was then read again on the new clock, on both kernels:
+21 arms of `cluster-wire.sh H2_LEASE` on each, 0 failed
+(`p8-notes/suspend/batch-176a/`, `batch-176c/`), and seven cells of
+`cluster-three.sh` on each (`batch-176three/`), with one exception. The debug
+run of the partition cell failed its first check, since what member A printed
+in that phase did not reach the host, its status 0 and its output empty. The
+member's own kernel log holds the reads. The cell run again read 18 checks, 0
+failed (`three-minority-again`), the cause was not found, and since `de229cd6`
+a phase that prints nothing says so. The quick
+group of xfstests ran at `c290a622` on both kernels (`batch-176b/`). It failed
+none of 122 tests on the debug one and one of 122 on KASAN, generic/076, which
+reads the scratch device with `cat` beside a stress run on the mounted volume.
+The read was answered `ENOMEM`: the block layer's page cache asked for a 64 KiB
+folio and the guest had none free (`quick-kasan-076.log`). The driver has no
+part in that allocation but the block size it sets, the kernel printed nothing
+else, and the same test passed on KASAN at 1.0.128. `IO_MODEL.md` says so now.
+
+Review: one round on the source, FIX-FIRST, nothing that held
+(`p8-notes/suspend/review-round1.md` with the dispositions). It asked for the
+bound to be tested in `lookup`; `stat` and `lookup` answer past the bound by
+the note's own statement, as ext4's do under a forced shutdown.
+
+Left open: a virtual machine its host pauses has no clock that says so, and
+the window stands there. The note, the user guide and this entry say it, and
+the guide says to unmount first.
+
+## A call ended while its link was failing could hang its thread, 2026-12-22
+
+DragonFly's message core aborts a transaction in two holds of `msglk`: it
+marks the state, lets the lock go, and handles a simulated reply. A message
+written to the state in between finished in `kdmsg_state_cleanuptx()`, which
+saw the mark and ran the abort again on the writing thread. That test exists
+for one message, the `CREATE` of a state that was aborted before it had been
+sent. In this port the reply callback of a call to a remote element takes the
+call's mutex, and a call that gives up on its bound writes its `DELETE` with
+that mutex held. So a call that timed out while its link was going down
+waited for itself: the element's thread hung, and with it the unmount.
+Nothing on media was at risk, and the caller had already been answered.
+
+It was found in review, of the bound on requests a peer leaves open, and no
+run had met it: the window is the few instructions between two holds of a
+lock. `b4b5e6c2` gives a debug build a hold there (`dmsg_abort_hold_ms`), and
+`cluster-wire.sh H2_WIRE_SILENCE=abort` aims a call's 5 s bound inside it.
+
+`8ac5f18a` keeps the deferred abort to the `CREATE`, and `hammer2_rcall_start()`
+writes its `CREATE` after letting the mutex go, since that message still runs
+the callback on its writer when the link is already ending. DragonFly's head
+has the same test, and a patch for it is staged under `doc/upstream/`; whether
+a callback there takes a lock its writer holds was not read.
+
+The cell reads 37 checks, 0 failed, on both kernels. With `8ac5f18a` taken out
+lockdep reports the call's mutex taken twice by one thread, on both, and the
+replica's guest never finishes its unmount. The ordinary silence cell reads
+37, 0 on both (`p8-notes/suspend/batch-suspend2/`).
+
+Review: one round (`p8-notes/aborthold/review-round1.md`), FIX-FIRST on one
+line, which held. A server's first reply carries `CREATE` too, so it still ran
+the second abort; the test is now `CREATE` without `REPLY`.
+
+Left open: the second half, the `CREATE` written on a link already ending, has
+no arm that holds its window open. Its order is read from code.
+
+## A full volume can be emptied again, and a pass leaves the reserve alone, 2026-12-22
+
+Two defects of a full device, both found by the cell the lease note's list
+asked for, a demotion on a device with no room (the 1.0.175 entry).
+
+**Root could fill a volume nobody could then remove a file from.** A
+twentieth of the volume is kept back; a user's writes stop at all of it and
+root's at half. The test the BSD ports put in front of a removal, and this
+port with them, refused root's removal at the same half, so a volume root had
+filled took no removal at all. The way out the manual gives, emergency mode,
+was behind the same test. DragonFly has it compiled out of its removals.
+`114dad81` lets a removal on until a quarter of the reserve is left, since
+the flush that commits it needs room as well, and does not ask in emergency
+mode.
+
+**A synchronization pass took the reserve.** The pass asked nothing about
+room, here or upstream. A SLAVE or a lease replica on a smaller or shared
+device was filled to its last block; nothing on that device could commit
+afterwards, and the pass went on every five seconds. `38d9f8f5` stops new
+keys and data at six sixteenths of the reserve, below the eight at which
+root's own writes stop, and does not begin a pass under five. The log says
+so. A rollback is let through, since it puts back what the element held.
+
+Review round 1 (`slot:opus`, `room/review-round1.md`) returned FIX-FIRST. One
+finding held whole: a refused insert came back from its helper without the
+local chain, and the scan went on from the next indirect block, past the
+removals that would have made the room. `c3cbe3f5` refuses ahead of the
+helper. With it, copies of anything but data stop at four sixteenths where
+they had no floor, and an idle slave is not asked. The finding that a removal
+is tested as it starts and the flush can still run out was refused: each
+removal reads the room again, and what is not yet counted is one flush's
+parents, which the quarter is for
+(`room/review-round1-dispositions.md`). Round 2 read that commit and signed
+it off (`room/review-round2.md`).
+
+The first run of the cell then failed as at 1.0.175, 8 MiB left of a 95 MiB
+reserve. The exemption for a rollback read a flag that a demotion's first
+round sets as well, and that round does the copying. Neither review had it.
+`62160802` tells the two apart (`room/batch-room-9664e212/`, kept as the
+control).
+
+The batch at `62160802` (`room/batch-room/`), on the debug and KASAN kernels:
+
+| run | debug | KASAN |
+|---|---|---|
+| `H2_LEASE=demote H2_LEASE_DEMOTE=full` | 43 checks, 0 failed | 43, 0 |
+| `H2_LEASE=full H2_LEASE_FULL=full` | 37, 0 | 37, 0 |
+| `test-enospc.sh`, filled by root | 223 of 223 removed | 218 of 218 |
+| the same, filled by a user | 226 of 226 | 217 of 217 |
+| the same on 1.0.175's module, by root | 0 of 223, that check alone | not run |
+| `cluster-sync.sh` | 65 checks, 0 failed | 65, 0 |
+
+Every file left beside the removed ones read back whole.
+
+Left open:
+
+- A replica under five sixteenths copies nothing, removals included, so the
+  room has to be made on its own device. The user guide says how. The
+  holder's `fsync` is answered with an error meanwhile, as with any replica
+  that does not follow.
+- Any other failure of the insert helper still leaves the scan at the next
+  indirect block. The pass is unverified and runs again.
+- Emergency mode under a quarter of the reserve is read from code. Nothing
+  left in the driver takes a volume there but a flush.
+- The three BSD ports have the test in front of a removal as this port had
+  it, knowingly: a comment there names DragonFly's commit. A note for them is
+  staged under `doc/upstream/`, as a question.
+
+## The data-race detector found two orderings x86 hides, 2026-12-22
+
+The kernel's data-race detector had never been run on this driver. A guest
+kernel was built with it (`p8-notes/kcsan/build.sh`, plain aligned word writes
+taken as atomic and a race reported only where the value changed, both
+KCSAN's defaults) and ran the lease cells, the wire cut, `cluster-dmsg.sh`
+over TLS, `cluster-sync.sh`, six cycles of `storm.sh`, and `bulkfree.sh`, `seek-matrix.sh`, `sync-elem-delete.sh` and three stress tests
+of xfstests. The cluster
+runs gave four reports in the module, all in the message core or the server's
+use of it, each read at its lines (`p8-notes/kcsan/reports-pairs.txt`):
+
+- `_kdmsg_msg_alloc()` reads a state's flags outside `msglk` while the writer
+  thread sets the interlock bit. It tests one bit, which way the transaction
+  runs, set before the state can be found and never changed.
+- `kdmsg_iocom_thread_rd()` tests its stop bit in `msg_ctl` while the writer
+  sets the sleeping bit atomically. Different bits of one word.
+- The same reader against `kdmsg_msg_write_locked()`, which clears that bit.
+- `hammer2_remote_close()` and the feeds read `txcmd` to know whether the
+  reply direction has been opened, and the writer thread sets it when it takes
+  the first frame off the queue. A frame written before that carries `CREATE`
+  again. Both ends store the same value a second time, and the queue keeps the
+  order, so no frame can go without it. DragonFly's own replies read it the
+  same way, and a TODO at the head of its file says the state is deferred.
+
+None is a defect and none was changed. `storm.sh` gave far more, 156 reports at
+38 pairs of lines (`sites-storm.txt`), and the stress tests of xfstests
+(generic/013, 068 and 089) 111 at 26 (`sites-core2.txt`). Two were defects,
+neither of which x86 can show:
+
+- `hammer2_vfs_enospace()` keeps a tick's figures and stores the tick last,
+  with nothing to keep the order. On a processor that reorders stores a thread
+  could see the tick and not the figures, which on a fresh mount are zero, and
+  answer `ENOSPC` on an empty volume. `4fa51a47` stores the tick with release
+  and reads it with acquire. On x86 both compile to the plain move they
+  replace, so no run here can fail without it.
+
+- `hammer2_chain_load_data()` tests a block's check code, records a failure in
+  `chain->error` and stores `chain->data`, under a lock that may be shared.
+  A second holder takes the pointer as leave to use the block. Nothing ordered
+  the two, so where stores are reordered a block that failed its check code
+  could be used as good. The line is DragonFly's, which runs on amd64 only, and
+  the BSD ports carry it; a note for them is staged under `doc/upstream/`.
+  `08daf76a` stores with release and tests with acquire.
+  The same workloads after it reported the pair 0 times and the one above 0
+  times, among 407 reports (`batch-kcsan-after/`, `after-08daf76a.klog`).
+
+The others are the page cache's own marks and the kernel's lock internals;
+references and lock counts read before a compare-and-swap that rejects a stale
+one; thresholds that decide when to start a sync; and flag words where the
+bit tested is not the bit written. One needed more than its lines:
+`hammer2_chain_modify()` stamps a chain with the volume's transaction number
+plus one while a volume flush raises that number. A data block written then
+may carry the older stamp, which mount recovery would skip. It is not reachable
+until a later header, and the free map that header names was flushed after the
+block was allocated. A replica's pass prunes at indirect blocks and not at
+data, and those are stamped by the flush that rewrites them.
+
+A last review read both halves with the conclusions withheld
+(`p8-notes/room/review-final.md`, `review-final-dispositions.md`). It found no
+fault in the orderings, and one pass left out of the test for room, fixed in
+1.0.179.
+
+Two of the three-member cells on that kernel gave 29 reports, one of them in
+the module, the reader's stop bit already listed (`p8-notes/kcsan/sites-three.txt`).
+The rest are the virtual disk driver's and the memory manager's own.
+
+## Growing a volume had never worked past 2 GiB, 2026-12-22
+
+`doc/README.maintenance.md` asks for upstream's heads to be read before a
+tagged release. DragonFly had made eighteen commits to HAMMER2 since the last
+reading. Two fixed lines this port still carried, and the status page says what
+stands here in place of each of the others.
+
+`HAMMER2IOC_GROWFS` added the growth to `total_size` in the volume header. A
+version 1 header keeps 0 there and the mount refuses any other value, so a
+grown volume goes on working until it is next mounted, and is then refused.
+`newfs_hammer2` makes version 2 unless it is told otherwise.
+
+`hammer2_chain_lastdrop()` on a chain without a parent released the parent's
+spinlock, through a NULL pointer, when a reference arrived under it. No kept
+log here shows it.
+
+`764d194a` takes both. No run here had grown a volume: the ioctl had been
+driven only on a device in error, where it must refuse. `script/growfs.sh` was
+written to drive it, and its first run found a worse defect, the port's own
+since 0.7.0. A volume keeps a copy of its header at the start of each of its
+first four 2 GiB zones, and a growth clears the copies it takes in. The port
+cleared them through the DIO layer, with an offset that carried no size.
+`hammer2_io_alloc()` refuses that, and would have refused the offset next, a
+copy being outside the volume until the sizes move. The refusal goes to
+`hpanic()`, whose mark is the module's: `growfs` answered an error, the size
+stayed, and every write to every HAMMER2 volume on the machine was refused
+until the module was unloaded. The volume mounted again at its old size. A
+growth that stays inside a zone clears no
+copy and was not affected.
+
+`61ccf0c2` clears the copies through the block device's page cache, as the flush
+writes a header. The script grows a volume of each version from 1 GiB to 9,
+which takes in all three copies, writes 1.5 GiB past the old size, mounts it
+again and compares the files:
+
+| module | debug | KASAN |
+|---|---|---|
+| the fix (`310f391c`) | 11 checks, 0 failed | 11, 0 |
+| the copies cleared through the DIO layer (`c290a622`) | 5 of 11: both grows and both writes past the old size, and version 2's files | not run |
+| the growth added to `total_size` whatever the version | 3 of 11: version 1's second mount, its files and its `fsck_hammer2` | not run |
+
+The runs are `p8-notes/growfs/batch-growfs3/`.
+
+`fsck_hammer2` stopped on the first images: libhammer2 0.5.0 reads all four
+header copies and asserts that each it reads is a header, where DragonFly's
+`fsck_hammer2` passes over a copy with no magic. A grown volume's new copies
+are blank until the flush reaches each in turn, one a volume flush, so the
+script syncs four changes before its last unmount. The volumes were sound.
+
+The last review of 1.0.178 (`p8-notes/room/review-final.md`) found one pass
+left out of its test for room. The rollback that begins a promotion copies on
+write as any pass does, and what it replaces stays
+allocated until a bulkfree, so a large one could take the last block of the
+device. `310f391c` stops it at a quarter of the reserve.
+
+The filesystem by itself was then read at `1475d3f7`, the source of 1.0.176 to
+1.0.179 together (`p8-notes/suspend/batch-176d/`): `storm.sh`, `bulkfree.sh`,
+`hpanic-contain.sh`, `fsync-errseq.sh`, `test-enospc.sh` and the demotion of a
+full replica on both kernels, `pfs-domains.sh` on the debug one and
+`test-fixtures.sh` on KASAN, each with 0 failures. The quick group of xfstests
+ran 122 tests and failed none. Its run is marked failed for one kernel
+warning, which is the guest's display driver missing a vertical blank
+(`drm_vblank.c:1332`, kept as `quick-warning.log`).
+
+Left open: the second fix has no run that fails without it, and rests on the
+line. Nor has the rollback's stop one. A writer cannot take a device under
+half its reserve, so no run could place a rollback at the quarter; the
+`promote` cell reads that an ordinary one still verifies.
+
+DragonFly also sends a frontend's changes to masters alone since `f6121679f`,
+which this port does not take up here.
+
+## A peer could make this side keep requests for ever, 2026-12-22
+
+A request is a transaction, and its state goes once both sides have closed it.
+A client that gives a request up closes its own side and keeps the state until
+the peer's close comes. A peer that went on answering pings and held those
+closes back had the client keep every such state, and with each up to a window
+of the feeds sent to it, 1 MiB, for as long as the link stood. Nothing counted
+them. The peer is one an administrator's row admitted, and over TLS one that
+proved its key. It was found by reading, and `SECURITY_MODEL.md` had carried it
+as a candidate.
+
+`e94addeb` frees a call's queued feeds when its caller ends it, checks and
+frees any that come later, and counts on the connection the calls ended here
+and not by the peer. Past 4,096 of them the link is ended by the keepalive's own path,
+which closes them all. A call and its state are 272 bytes.
+
+The first design bounded the age of such calls, 64 of them at a whole time-out
+past the close. Its review (`p8-notes/unclosed/review-round1.md`) showed an
+honest server busy in one storage call being cut off by it, and a burst that
+never aged into notice, so the age went. The same review found the thread that
+could wait for itself, 1.0.177.
+
+A count can cut an honest server off too, only later: 4,097 callers at once, or
+80 retrying at a 2 s bound for about 100 s, each on an inode of its own since
+an inode's lookups go one at a time, against one storage call that long.
+Every call on that link is timing out by then, and the server dials again.
+
+`cluster-wire.sh H2_WIRE_UNCLOSED` has the relay hold back the closing frames
+of chosen lookups:
+
+| arm | debug | KASAN |
+|---|---|---|
+| `1`, limit 64, closes dropped | 37 checks, 0 failed | 37, 0 |
+| `late`, limit 100, closes 3 s late | 38, 0 | 38, 0 |
+| `control`, limit 4,096 | 38, 0 | 38, 0 |
+| `late` on a module without the decrement | 5 failed: the link ended at the 101st call, and the device's free warned of a count left | not run |
+
+The first debug run of `late` read nothing: lookups in one directory go one
+at a time, and 160 of them at 2 s outlast the 300 s the phase had. It has 900 s
+from `765eb827`, and that run is the one in the table (`batch-regress-kasan/`).
+
+Two of the three arms, `late` and `control`, pass on a module with no count at
+all, since what they ask is that the link stays. The first arm and the module
+without the decrement are what fail when the count is wrong.
+
+Ten cells whose calls end early or whose link ends were read again on both
+kernels, 0 failed: `copy`, `healthy`, `lapse`, `outage` and `relink` of the
+lease, the plain wire run, its pass, its silence and its cut, and
+`cluster-dmsg.sh` over TLS (`p8-notes/unclosed/batch-regress-debug/`,
+`batch-regress-kasan/`). None of their kernel logs holds the line that ends a
+link for its open requests.
+
+Reviewed twice (`p8-notes/unclosed/review-round2.md` with its dispositions).
+The second found no fault in the count, the frees or the locks, and three
+sentences claiming that a slow peer never reaches the bound, corrected.
+
+Left open, read and never produced: a request that tests its link just before
+the connection's writer thread starts to finish, and inserts its state only
+after that thread is gone, is linked to a connection nobody serves. Its caller
+returns, since the link reads as ended. Its state and its reference on the
+device stay until the end of a later link on that connection, or for good if
+there is none. `kern_dmsg.c` is DragonFly's there: `kdmsg_drain_msg()` fails a
+state's children and not the state. `DEFER(a connection device that is not
+freed at the last unmount, in any kept log)`.
