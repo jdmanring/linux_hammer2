@@ -3466,12 +3466,12 @@ hammer2_lease_promised(hammer2_pfs_t *pmp, uint32_t term, int members,
 
 /*
  * Linux: a grant this member served is its promise to that term's holder
- * (section 8, "a grant is a renewal"), on the device the test reads.
- * Under hammer2_mntlk.
+ * (section 8, "a grant is a renewal"), on the device the test reads, for the
+ * bound that candidate named.  Under hammer2_mntlk.
  */
 static int
 hammer2_lease_promise_granted(hammer2_pfs_t *pmp, const struct uuid *fsid,
-    uint32_t term)
+    uint32_t term, unsigned int lease_ms)
 {
 	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
 	int error;
@@ -3481,8 +3481,7 @@ hammer2_lease_promise_granted(hammer2_pfs_t *pmp, const struct uuid *fsid,
 	spin_lock(&hmp->promise.lock);
 	error = hammer2_lease_promise_locked(&hmp->promise, &pmp->pfs_clid,
 	    fsid, term, HAMMER2_LEASE_PROMISE_GRANT,
-	    hammer2_lease_wait(READ_ONCE(hammer2_remote_timeout_ms)),
-	    hammer2_lease_now() | 1);
+	    hammer2_lease_wait(lease_ms), hammer2_lease_now() | 1);
 	spin_unlock(&hmp->promise.lock);
 	return (error);
 }
@@ -3906,7 +3905,9 @@ hammer2_lease_dev_error(const hammer2_dev_t *hmp)
 /*
  * Linux: the anchor slot of a member, under c->lock: taken at its first
  * grant or renewal, one per element and no more than the most the rows have
- * named in the term.  -1 for one past them.
+ * named in the term.  One past them takes the slot of a member silent for the
+ * whole bound, which the bound rests on no longer: the rows name another in
+ * its place, or it takes one again itself.  -1 with none.
  */
 static int
 hammer2_lease_slot_locked(struct hammer2_lease_clock *c,
@@ -3917,11 +3918,19 @@ hammer2_lease_slot_locked(struct hammer2_lease_clock *c,
 	for (i = 0; i < c->nmembers; ++i)
 		if (!bcmp(&c->fsid[i], fsid, sizeof(*fsid)))
 			return (i);
-	if (c->nmembers == c->max)
-		return (-1);
+	if (c->nmembers == c->max) {
+		for (i = 0; i < c->nmembers; ++i)
+			if (!time_before(hammer2_lease_now(),
+			    c->anchor[i] + c->lease))
+				break;
+		if (i == c->nmembers)
+			return (-1);
+	} else {
+		++c->nmembers;
+	}
 	c->fsid[i] = *fsid;
 	c->anchor[i] = 0;
-	return (c->nmembers++);
+	return (i);
 }
 
 /*
@@ -4462,12 +4471,13 @@ hammer2_lease_answer(int error)
 /*
  * Linux: the credit entry of a member, under hammer2_mntlk: its own, or for
  * a member with none an unused one or one of an earlier term, whose member
- * the rows may name no longer.  NULL with none.
+ * the rows may name no longer, or in a full cluster the one furthest behind,
+ * which a member that is still there takes back.
  */
 static struct hammer2_lease_ack *
 hammer2_lease_ack_of(hammer2_pfs_t *pmp, const struct uuid *fsid)
 {
-	struct hammer2_lease_ack *a, *old = NULL;
+	struct hammer2_lease_ack *a, *old = NULL, *low = &pmp->lease_acks[0];
 	int i;
 
 	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
@@ -4477,8 +4487,10 @@ hammer2_lease_ack_of(hammer2_pfs_t *pmp, const struct uuid *fsid)
 		if (a->term != pmp->lease_holder && (old == NULL ||
 		    a->term < old->term))
 			old = a;
+		if (a->ticket < low->ticket)
+			low = a;
 	}
-	return (old);
+	return (old ? old : low);
 }
 
 /*
@@ -4825,7 +4837,7 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		}
 		if (error == 0)
 			error = hammer2_lease_promise_granted(pmp, &fsid,
-			    (uint32_t)term);
+			    (uint32_t)term, req->req.nmax);
 	}
 	if (req->idx == DMSG_HM2_LEASETERM_IDX && error == 0) {
 		WRITE_ONCE(pmp->lease_granted, hammer2_link_serial(link));
@@ -6526,8 +6538,11 @@ hammer2_lease_replica_update(void)
 	hammer2_pfs_t *pmp;
 
 	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
-		if (pmp->mp == NULL)
+		if (pmp->mp == NULL) {
+			/* one that has left mounts by its own element alone */
+			hammer2_lease_replica_rows(pmp);
 			continue;
+		}
 		hammer2_pfs_peer_dentries(pmp, pmp->mp);
 		if (pmp->rdonly)
 			WRITE_ONCE(pmp->lease_replica,
