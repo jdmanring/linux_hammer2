@@ -194,6 +194,26 @@ hammer2_d_revalidate(struct inode *dir, const struct qstr *name,
 	return (1);
 }
 
+/*
+ * Linux: hammer2_inode_revalidate() for a walk's end and for stat(2).  The
+ * mount's root is served from memory when the peer it is read through is
+ * gone: umount(8), df(1) and the remount that takes the dead holder's term
+ * all reach the mount through it, and it stays this mount's root whatever
+ * the peer would have said.
+ */
+static int
+hammer2_attr_revalidate(struct inode *inode)
+{
+	hammer2_inode_t *ip = VTOI(inode);
+	int error;
+
+	error = hammer2_inode_revalidate(inode, 0);
+	if ((error == ENOTCONN || error == ETIMEDOUT) && ip == ip->pmp->iroot)
+		error = 0;
+
+	return (error);
+}
+
 /* Linux: a name reached with no lookup, a mount's root or a /proc link. */
 static int
 hammer2_d_weak_revalidate(struct dentry *dentry,
@@ -202,7 +222,7 @@ hammer2_d_weak_revalidate(struct dentry *dentry,
 	int error = 0;
 
 	if (d_inode(dentry))
-		error = hammer2_inode_revalidate(d_inode(dentry), 0);
+		error = hammer2_attr_revalidate(d_inode(dentry));
 
 	return (error ? hammer2_vfs_errno(error) : 1);
 }
@@ -1940,7 +1960,7 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 	return (filemap_page_mkwrite(vmf));
 }
 
-/* Linux: a mapping's file has no data here: see the two that set each. */
+/* Linux: a mapping with no data: its file's number or its PFS's term is lost. */
 static int
 hammer2_file_gone(struct file *file)
 {
@@ -3717,7 +3737,7 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 	int error;
 
 	if (!(flags & AT_STATX_DONT_SYNC)) {	/* Linux */
-		error = hammer2_inode_revalidate(inode, 0);
+		error = hammer2_attr_revalidate(inode);
 		if (error)
 			return (hammer2_vfs_errno(error));
 	}
