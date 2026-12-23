@@ -540,6 +540,9 @@ struct hammer2_inode {
 	uint8_t			comp_heuristic;
 	int			ipdep_idx;
 	struct rw_semaphore	xop_sem;	/* Linux: the order, below */
+#ifdef CONFIG_LOCKDEP
+	hammer2_tid_t		order_tid;	/* Linux: next, when last taken */
+#endif
 	atomic_t		willneed;	/* Linux: hammer2_fadvise() */
 	struct mutex		cache_lock;	/* Linux: one hammer2_inode_revalidate() */
 	unsigned int		cache_gen;	/* Linux: the PFS's when last read */

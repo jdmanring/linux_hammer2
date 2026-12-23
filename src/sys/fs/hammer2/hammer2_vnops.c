@@ -3450,11 +3450,14 @@ hammer2_writepages(struct address_space *mapping,
 	 * bytes after a remount, and xfstests generic/610's zero range came
 	 * back.  No folio lock is held here, and no caller of writeback
 	 * holds ip->lock, which the sync's own writeback moved out from
-	 * under it for the write_end() cycle described there.
+	 * under it for the write_end() cycle described there.  It is marked
+	 * modified as well, so the sync stamps it later than every block
+	 * written here (hammer2_xop_start_except()): a replica holds a file's
+	 * pages by that tid.
 	 */
 	if (wrote) {
 		hammer2_mtx_ex(&ip->lock);
-		hammer2_inode_delayed_sideq(ip);
+		hammer2_inode_modify(ip);
 		hammer2_mtx_unlock(&ip->lock);
 	}
 	return (error);

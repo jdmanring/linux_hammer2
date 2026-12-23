@@ -1771,13 +1771,14 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	 * where the gates that would read it already run
 	 * (HAMMER2_FOLIO_SAMPLE).
 	 */
+#ifdef CONFIG_LOCKDEP
 	/* Linux: see the tid drawn in hammer2_xop_start_except() */
-	if (IS_ENABLED(CONFIG_LOCKDEP) && parent &&
-	    parent->bref.modify_tid > xop->head.mtid)
-		WARN_ONCE(1, "hammer2: inode %016llx at %016llx takes a block at %016llx\n",
-		    (unsigned long long)ip->meta.inum,
-		    (unsigned long long)parent->bref.modify_tid,
-		    (unsigned long long)xop->head.mtid);
+	WARN_ONCE(xop->head.mtid < ip->order_tid,
+	    "hammer2: inode %016llx ordered at %016llx takes a block at %016llx\n",
+	    (unsigned long long)ip->meta.inum,
+	    (unsigned long long)ip->order_tid,
+	    (unsigned long long)xop->head.mtid);
+#endif
 	if (whole)
 		before = hammer2_folio_sample(bio_data, pblksize);
 	hammer2_write_file_core(bio_data, ip, &parent, lbase, IO_ASYNC,

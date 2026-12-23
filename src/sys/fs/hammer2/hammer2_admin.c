@@ -441,8 +441,12 @@ hammer2_xop_order_take(hammer2_xop_head_t *xop)
 			xop->order[j] = xop->order[j - 1];
 		xop->order[j] = ip;
 	}
-	for (i = 0; i < n; ++i)
+	for (i = 0; i < n; ++i) {
 		down_write_nested(&xop->order[i]->xop_sem, i);
+#ifdef CONFIG_LOCKDEP
+		xop->order[i]->order_tid = READ_ONCE(xop->ip1->pmp->modify_tid);
+#endif
+	}
 	if (n > 0)
 		hammer2_nofs_enter();
 	xop->norder = n;
@@ -648,18 +652,25 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	if (withdrawn)
 		HAMMER2_XOP_WITHDRAW(1);
 	/*
-	 * XXX Linux: a block write's tid is drawn again under the order.  It
-	 * is the one ordered XOP that runs with no inode lock, so with the
-	 * allocation's the inode could be synced and flushed at a later tid
-	 * between the two, and the block then land under it at the older: the
-	 * inode's modify_tid did not move, and a pass that compares it with a
-	 * slave's took the slave's copy, without the block, for this one.  The
-	 * flush takes the order for write, so a tid drawn here is later than
-	 * that of any flush before the block; one after it raises the inode.
+	 * XXX Linux: an ordered XOP's tid is drawn again under the order.  A
+	 * block write runs with no inode lock, so with the allocation's the
+	 * inode could be synced and flushed at a later tid between the two,
+	 * and the block then land under it at the older: the inode's
+	 * modify_tid did not move, and a pass that compares it with a slave's
+	 * took the slave's copy, without the block, for this one.  The flush
+	 * takes the order for write, so a tid drawn here is later than that of
+	 * any flush before the block; one after it raises the inode.  The
+	 * other way round, an inode sync that waited out a block write stamped
+	 * the inode below the tid the write had left there.  Two block writes
+	 * of one file share the order, and either may stamp the inode past the
+	 * other's tid (it splits the inode's block table): both are in the
+	 * next flush, and the inode is stamped again at the next sync
+	 * (hammer2_writepages()).
 	 */
-	if (desc == &hammer2_strategy_write_desc) {
+	if (desc->ordered && xop->mtid) {
 		xop->mtid = hammer2_trans_sub(ip1->pmp);
-		HAMMER2_DEBUG_WRITE_TID(ip1->pmp, &xop->mtid);
+		if (desc == &hammer2_strategy_write_desc)
+			HAMMER2_DEBUG_WRITE_TID(ip1->pmp, &xop->mtid);
 	}
 	if (!(xop->flags & HAMMER2_XOP_STRATEGY))
 		hammer2_xop_testset_ipdep(ip1);
