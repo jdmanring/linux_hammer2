@@ -4041,7 +4041,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh param rh sync_round_hold_ms $([ "$DEMOTE" = cut ] && echo 45000 || echo 30000) &&
 		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd &&
 		    phase $LL lease.sh bulk lb 100 && phase $LL lease.sh write lw3 &&
-		    { [ "$DEMOTE" != small ] || phase $LL lease.sh inums li; } &&
+		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh inums li && phase $LH lease.sh read hx lw2; }; } &&
 		    phase $LL lease.sh param rl lease_rec_lost 1 && phase $LL lease.sh mark dv &&
 		    phase $LL lease.sh cro lo $(case $DEMOTE in remount|small) echo remount;; esac) &&
 		    phase $LL lease.sh snap ls &&
@@ -4766,6 +4766,9 @@ if [ "$LEASE" != 0 ]; then
 				lb=$(val "$LL" li-list | tr ' ' '\n' | sed -n "s/^${hn:-none}:\([0-9]*\)$/\1/p")
 				h3=$(val "$LH" h3-stat); l3=$(val "$LL" li-list | tr ' ' '\n' | sed -n "s/^${h3%% *}:\([0-9]*\)$/\1/p")
 				[ "$(val "$LH" hs-rc)" = 0 ] && [ "$(num "$lb" 0)" -gt 0 ] && [ -n "$l3" ]; check "demote-small: H's 200-byte file takes the number of a directory L lost, and lw3 that of a file, the premise" $? "${LH:-?} hs rc $(val "$LH" hs-rc), $(val "$LH" hs-stat); ${LL:-?} blocks of inode ${hn:-none} before: ${lb:-none}; lw3 $h3, before: ${l3:-none}"
+				# lw2 is in H's memory from here, and is what the
+				# check above reads as gone once H is elected
+				[ "$(val "$LH" hx-rc)" = 0 ] && [ -n "$(val "$LL" lw2-sum)" ] && [ "$(val "$LH" hx-sum)" = "$(val "$LL" lw2-sum)" ]; check "demote-small: H, a replica, has read lw2, which no pass verified, from L" $? "rc $(val "$LH" hx-rc) sum $(val "$LH" hx-sum), L's $(val "$LL" lw2-sum)"
 				[ -n "$(val "$LH" h3-sum)" ] && [ "$(val "$LH" h3-sum) $h3" = "$(val "$LL" l3-sum) $(val "$LL" l3-stat)" ]; check "demote-small: L reads lw3 as H wrote it, not its own of that name or number" $? "H $h3 $(val "$LH" h3-sum); L $(val "$LL" l3-stat) $(val "$LL" l3-sum)"
 				[ -n "$(val "$LH" hs-sum)" ] && [ "$(val "$LH" hs-sum)" = "$(val "$LL" ls-sum)" ] && [ "$(val "$LH" hs-stat)" = "$(val "$LL" ls-stat)" ]; check "demote-small: L reads the file as H wrote it, its size and its blocks with it" $? "H $(val "$LH" hs-stat) $(val "$LH" hs-sum); L $(val "$LL" ls-stat) $(val "$LL" ls-sum)"
 				[ "$(val "$LH" hg-rc)" = 0 ] && [ "$(val "$LH" hg-stat)" = "$hn 1048776" ]; check "demote-small: H grows the file to 1 MiB and 200 bytes" $? "rc $(val "$LH" hg-rc), $(val "$LH" hg-stat)"
