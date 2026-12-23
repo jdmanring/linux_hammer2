@@ -1840,6 +1840,27 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			    idx, (long long)mtid);
 		return (hammer2_sync_pass_live(thr, list));
 	}
+	/*
+	 * Linux: a lease replica copies the holder of a term alone.  The one
+	 * other member of two is the source whatever it holds, so it is asked:
+	 * a blank member made in a lost holder's place is no source for the
+	 * one that has every acknowledged write, and a copy of a member that
+	 * let its term go would be recorded at a cut above that member's own.
+	 * The snapshot's answer below decides, this one spares the snapshot.
+	 */
+	if (READ_ONCE(pmp->lease_replica) && !many && !held) {
+		derror = hammer2_lease_source_rec(pmp, m,
+		    DMSG_HM2_LEASEREC_HOLDS, &cdev, &sterm, &sdterm, &sheld,
+		    &cw);
+		if (derror) {
+			if (hammer2_debug & 0x8000)
+				kprintf("syncsnap: clindex %d source holds no term, error %d: no pass\n",
+				    idx, derror);
+			return (0);
+		}
+		hammer2_remote_dev_drop(cdev);
+		cdev = NULL;
+	}
 	if (hammer2_sync_noroom(thr, 5)) {	/* XXX Linux */
 		if (cdev)
 			hammer2_remote_dev_drop(cdev);
@@ -1986,6 +2007,14 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			pr_info("hammer2: syncsnap: clindex %d first pass in term %u: data term %u held %d, source elected at cut %016llx\n",
 			    idx, sterm, dterm, held, (unsigned long long)cw);
 		}
+	} else if (READ_ONCE(pmp->lease_replica) && sg.hterm == 0) {
+		/* let go since it was asked, above */
+		derror = hammer2_pfs_delete_byname(pmp->pfs_hmps[m], name,
+		    HAMMER2_PFSDEL_LOCKED);
+		hammer2_lk_unlock(&hammer2_mntlk);
+		pr_info("hammer2: syncsnap: clindex %d: source let its term go: no pass, delete error %d\n",
+		    idx, derror);
+		return (0);
 	}
 	/*
 	 * XXX Linux: held from here to this pass's own delete of it, see
