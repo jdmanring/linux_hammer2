@@ -2193,6 +2193,21 @@ bglive)	# bglive <tag>: for 15 s, files of the root appended to and synced one a
 pending) # pending <tag>: a name on the media taken from a directory and nothing
 	# synced, which leaves the directory changed in memory alone
 	mkdir -p $C/live-d && : > $C/live-d/gone && : > $C/live-d/stays && sync -f $C && rm $C/live-d/gone; echo "$2-rc $?";;
+churn)	# churn <tag> <s>: a file inside its inode written over and written back
+	# with no flush, again and again, so its block changes in place
+	head -c 200 /dev/urandom > $C/live-s && sync -f $C; rm -f /tmp/h2bg-$2
+	setsid sh -c "n=0; e=\$((\$(date +%s) + $3)); while [ \$(date +%s) -lt \$e ]; do dd if=/dev/urandom of=$C/live-s bs=200 count=1 conv=notrunc oflag=nocache 2> /dev/null || break; n=\$((n + 1)); done; echo \$n > /tmp/h2bg-$2" < /dev/null > /dev/null 2>&1 &
+	echo "$2-started 1";;
+crowd)	# crowd <tag> <s>: for <s> seconds that file read cold by four readers at once
+	: > /tmp/h2crowd.err; rm -f /tmp/h2crowd.n; e=$(($(date +%s) + $3)); b0=$(klog 'testcheck: failed')
+	for i in 1 2 3 4; do
+		(n=0; while [ $(date +%s) -lt $e ]; do
+			[ $i != 1 ] || echo 3 > /proc/sys/vm/drop_caches
+			if [ $((i % 2)) = 1 ]; then cat $C/live-s; else stat $C/live-s; fi > /dev/null 2>> /tmp/h2crowd.err; n=$((n + 1))
+		done; echo $n >> /tmp/h2crowd.n) &
+	done
+	wait; echo "$2-reads $(awk '{ s += $1 } END { print s + 0 }' /tmp/h2crowd.n)"; echo "$2-errors $(grep -c . /tmp/h2crowd.err)"
+	echo "$2-err $(sed 's/.*: //' /tmp/h2crowd.err | sort | uniq -c | tr -s ' \n' ' ')"; echo "$2-badcheck $(( $(klog 'testcheck: failed') - b0 ))";;
 live)	# live <tag> <s> [<dir>]: for <s> seconds, the root and those files, or <dir>, read cold through the holder
 	n=0; : > /tmp/h2live.err; e=$(($(date +%s) + $3))
 	while [ $(date +%s) -lt $e ]; do
@@ -4006,6 +4021,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh rwmount lr && phase $LL lease.sh write lw;;
 	replica) phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
 		    phase $LH lease.sh read hr1 lw && phase $LL lease.sh bglive lb && phase $LH lease.sh live hv 10 && phase $LL lease.sh bgend lb && phase $LL lease.sh pending lp && phase $LH lease.sh live hw 4 live-d &&
+		    phase $LL lease.sh churn lx 14 && phase $LH lease.sh crowd hx 10 && phase $LL lease.sh bgend lx &&
 		    phase $LH lease.sh snap ce && phase $LH lease.sh waitver he "$(num "$(val $LH ce-ver0)" 0)" &&
 		    phase $LL lease.sh read le early && phase $LH lease.sh read he early && phase A lease.sh unpin ea && phase B lease.sh unpin eb && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh read hr2 lw2;;
@@ -4094,7 +4110,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh snap ls &&
 		    { [ "$DEMOTE" != lost ] || phase $LH lease.sh param hl lease_rec_lost 1; } &&
 		    case $DEMOTE in
-		    cut)	phase $LL lease.sh param dh sync_round_hold_ms 120000 && sleep 12 && phase $LH lease.sh param hb remote_timeout_ms 600000;;
+		    cut)	phase $LL lease.sh param dh sync_round_hold_ms 120000 && sleep 12 && phase $LH lease.sh param hb remote_timeout_ms 600000 && phase $LL lease.sh param lb remote_timeout_ms 600000;;
 		    full)	phase $LL lease.sh thrfreeze 1;;
 		    *)	true;;
 		    esac &&
@@ -4203,8 +4219,9 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh demoted dm "$(num "$(val $LL dv-ver0)" 0)" &&
 		    phase $LL lease.sh mark dq && phase $LH lease.sh write hw &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw hw;;
-	relink)	{ [ "$RELINK" = late ] || phase $LL lease.sh param rt remote_timeout_ms 30000; } &&
-		    phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
+	relink)	# the voter's too while it is asked, which refuses another bound than its own
+		{ [ "$RELINK" = late ] || { phase $LL lease.sh param rt remote_timeout_ms 30000 && phase $LH lease.sh param ru remote_timeout_ms 30000; }; } &&
+		    phase $LL lease.sh rw lm && phase $LH lease.sh param rv remote_timeout_ms 10000 && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && phase $LL lease.sh ackms 60000 &&
 		    phase $LH lease.sh mark rm && phase $LH lease.sh param rh sync_round_hold_ms 5000 &&
 		    phase $LL lease.sh bgw t1 lw2 && phase $LH lease.sh held rl &&
@@ -4607,6 +4624,7 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LH" hr1-rc)" = 0 ] && [ -n "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ]; check "replica: H, read-only, reads L's first file through L's element alone, its own element never holding it (R1)" $? "${LH:-?} rc $(val "$LH" hr1-rc) err '$(val "$LH" hr1-err)' sum $(val "$LH" hr1-sum), L's $(val "$LL" lw-sum)"
 		[ "$(num "$(val "$LL" lb-writes)" 0)" -ge 20 ] && [ "$(num "$(val "$LH" hv-rounds)" 0)" -ge 20 ] && [ "$(val "$LH" hv-errors)" = 0 ] && [ "$(val "$LH" hv-badcheck)" = 0 ]; check "replica: while L writes and syncs, H's cold reads of the same root and files through it all succeed" $? "L wrote $(val "$LL" lb-writes); H rounds $(val "$LH" hv-rounds) errors $(val "$LH" hv-errors): $(val "$LH" hv-err); blocks refused $(val "$LH" hv-badcheck)"
 		[ "$(val "$LL" lp-rc)" = 0 ] && [ "$(num "$(val "$LH" hw-rounds)" 0)" -ge 5 ] && [ "$(val "$LH" hw-errors)" = 0 ] && [ "$(val "$LH" hw-badcheck)" = 0 ]; check "replica: H lists a directory L took a name from and has not synced" $? "L rc $(val "$LL" lp-rc); H rounds $(val "$LH" hw-rounds) errors $(val "$LH" hw-errors): $(val "$LH" hw-err); blocks refused $(val "$LH" hw-badcheck); names $(val "$LH" hw-names)"
+		[ "$(num "$(val "$LL" lx-writes)" 0)" -ge 500 ] && [ "$(num "$(val "$LH" hx-reads)" 0)" -ge 500 ] && [ "$(val "$LH" hx-errors)" = 0 ] && [ "$(val "$LH" hx-badcheck)" = 0 ]; check "replica: four readers at once of a file L writes over with no flush read no error and no refused block" $? "writes $(val "$LL" lx-writes); reads $(val "$LH" hx-reads), errors $(val "$LH" hx-errors) '$(val "$LH" hx-err)', blocks refused $(val "$LH" hx-badcheck)"
 		es=$(val "$LL" early-sum); [ -n "$es" ] && [ "$(val "$LH" early-sum)" != "$es" ] && [ "$(val "$LL" le-sum)" = "$es" ] && [ "$(val "$LH" he-rc)" = 0 ] && [ "$(val "$LH" he-sum)" = "$es" ]; check "replica: a name H had open before the row made it a member is L's file of that name after a pass" $? "made rc $(val "$LL" early-rc) $(val "$LH" early-rc); L's $es, H's own $(val "$LH" early-sum); L reads $(val "$LL" le-sum); H rc $(val "$LH" he-rc) err '$(val "$LH" he-err)' sum $(val "$LH" he-sum)"
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "Transport endpoint is not connected" ]; check "replica: with the link hung up H's element of L is detached and H's read of L's second file answers ENOTCONN" $? "${LH:-?} detached $(val "$LH" lease-detached), rc $(val "$LH" hr2-rc) err '$(val "$LH" hr2-err)'"
 		rec "$LL" 1 1 1 && reca "$LH" 1 1 0; check "replica: the media carry L at term 1 held and H at term 1 not held, its level the pass's" $? "L $(rr "$LL") H $(rr "$LH")";;
@@ -4825,7 +4843,7 @@ if [ "$LEASE" != 0 ]; then
 				[ -n "$(val "$LH" hs-sum)" ] && [ "$(val "$LH" hs-sum)" = "$(val "$LL" ls-sum)" ] && [ "$(val "$LH" hs-stat)" = "$(val "$LL" ls-stat)" ]; check "demote-small: L reads the file as H wrote it, its size and its blocks with it" $? "H $(val "$LH" hs-stat) $(val "$LH" hs-sum); L $(val "$LL" ls-stat) $(val "$LL" ls-sum)"
 				[ -n "$(val "$LL" ov-was)" ] && [ "$(val "$LL" ov-now)" != "$(val "$LL" ov-was)" ] && [ "$(val "$LL" ol-sum)" = "$(val "$LL" ov-was)" ] && [ "$(val "$LH" oh-sum)" = "$(val "$LL" ov-was)" ]; check "demote-small: a block L wrote into lw and lost with its term is in neither member's reads" $? "lw before $(val "$LL" ov-was), with the lost block $(val "$LL" ov-now), its fsync rc $(val "$LL" ov-rc); L reads $(val "$LL" ol-sum), H $(val "$LH" oh-sum)"
 				# of lw, lw2, lb's directory and lw3, lw alone is still the file it was
-				[ "$(val "$LL" fk-rc)" = 0 ] && [ "$(val "$LL" fo-kept)" = "4 opened 1 stale 3" ] && [ "$(val "$LL" fo-opened)" = "$(val "$LL" lw-ino)" ]; check "demote-small: of the file handles L kept, lw's opens and each lost file's is stale, its number H's or not" $? "save rc $(val "$LL" fk-rc); kept $(val "$LL" fo-kept); opened $(val "$LL" fo-opened | tr '\n' ' '), lw $(val "$LL" lw-ino)"
+				[ "$(val "$LL" fk-rc)" = 0 ] && [ "$(val "$LL" fo-kept)" = "8 opened 2 stale 6" ] && [ "$(val "$LL" fo-opened | sort -u)" = "$(val "$LL" lw-ino)" ]; check "demote-small: of the two handles L kept of each file, lw's open and each lost file's is stale, its number H's or not" $? "save rc $(val "$LL" fk-rc); kept $(val "$LL" fo-kept); opened $(val "$LL" fo-opened | tr '\n' ' '), lw $(val "$LL" lw-ino)"
 				[ "$(val "$LL" lz-mp) $(val "$LL" lz-df) $(val "$LL" lz-remount)" = "0 0 0" ]; check "demote-small: with the link hung up after that pass L's mount is still found by mountpoint, df and a remount" $? "mountpoint, df, remount rc $(val "$LL" lz-mp) $(val "$LL" lz-df) $(val "$LL" lz-remount)"
 				[ "$(val "$LH" hg-rc)" = 0 ] && [ "$(val "$LH" hg-stat)" = "$hn 1048776" ]; check "demote-small: H grows the file to 1 MiB and 200 bytes" $? "rc $(val "$LH" hg-rc), $(val "$LH" hg-stat)"
 			fi

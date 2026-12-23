@@ -2008,7 +2008,7 @@ int hammer2_lease_grant(hammer2_pfs_t *, uint32_t);
 void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
 #define HAMMER2_LEASE_ELECT_MOUNT	0x0001	/* Linux: a read-write mount asks */
 int hammer2_lease_elect(const struct uuid *, int);
-int hammer2_lease_holder_set(hammer2_pfs_t *, uint32_t, int);
+int hammer2_lease_holder_set(hammer2_pfs_t *, uint32_t, int, unsigned long);
 int hammer2_lease_down(hammer2_pfs_t *);
 void hammer2_lease_release(hammer2_pfs_t *);	/* Linux */
 void hammer2_lease_dev_error(const hammer2_dev_t *);
@@ -2017,6 +2017,7 @@ int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 int hammer2_lease_nmembers(hammer2_pfs_t *, hammer2_dev_t **);
 int hammer2_lease_follower(hammer2_pfs_t *);
 void hammer2_lease_replica_update(void);
+int hammer2_lease_joins_writer(hammer2_dev_t *, const hammer2_volconf_t *);
 void hammer2_pfs_peer_dentries(hammer2_pfs_t *, struct super_block *);
 void hammer2_lease_thr_start(hammer2_pfs_t *);
 void hammer2_lease_reregister(hammer2_pfs_t *, int);	/* Linux */

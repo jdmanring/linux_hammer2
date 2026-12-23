@@ -33,8 +33,11 @@
 # of the cluster's last row and ADD over it for another cluster, answer
 # EBUSY and leave the row as it was; a second row of the cluster takes
 # term 3 from the record, and its delete, not the last, is taken.
-# Mounted read-only, a grant of term 4 answers EROFS, and the header on
-# the media then carries row "lease" at term 3. The control for the two
+# The last MASTER row of the cluster is refused another type, and its delete
+# with a SLAVE's row beside it. A read-write mount is then refused: the row
+# is disabled, and a row that carries a term counts whether enabled or not.
+# Mounted read-only on a device set read-only, a grant of term 4 answers
+# EROFS, and the header on the media then carries row "lease" at term 3. The control for the two
 # refusals is a module whose last-row test answers no (0 where -16,
 # each); for the read-only one, a module without it.
 #
@@ -213,6 +216,7 @@ CUT
 		echo "ioctl-remote: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
 	want "row lease was added" '^  guest leaseadd exit 0$'
 	is lease-add 0
+	is lease-add-under-writer -16
 	is lease-add-term 0
 	want "the row was committed before the grant" '^  guest cut-sync 0$'
 	want "the grant reached its hold after the commit" '^  guest cut held$'
@@ -338,9 +342,17 @@ grant 3 again
 grant 2 lower
 /tmp/h2remote lease /mnt/h2r; echo "lease exit $?"
 umount /mnt/h2r; echo "umount lease $?"
+# Its one row is disabled and carries a term, so ROOT is a member still, and
+# with nobody to answer it is given no term to write under.
+mount -t hammer2 $r@ROOT /mnt/h2r 2> /dev/null; s=$?; echo "case lease-rw-mount $s"; [ $s != 0 ] || umount /mnt/h2r
+echo "lease-rw-lines $(dmesg | grep -c "lease elect .*: fewer than a majority's records, error 107, term 0, members 2, records 1,")"
+# A member's read-only mount opens its device read-write for the pass, so
+# the refusal is read on a device that takes no write.
+blockdev --setro $r
 mount -t hammer2 -o ro $r@ROOT /mnt/h2r || { echo "mount failed"; exit 9; }
 grant 4 ro
 umount /mnt/h2r; echo "umount lease ro $?"
+blockdev --setrw $r
 i=0; until [ -b /dev/disk/by-id/virtio-h2ioerr ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
 d=$(readlink -f /dev/disk/by-id/virtio-h2ioerr); sz=$(blockdev --getsz $d)
 ok="0 $sz flakey $d 0 180 0"; bad="0 $sz flakey $d 0 0 180 1 error_writes"
@@ -366,7 +378,7 @@ grant 4 marked
 /tmp/h2remote err /mnt/h2e /mnt/h2e/f; echo "err exit $?"
 swap "$ok" heal
 umount /mnt/h2e; echo "umount err $?"
-mount -t hammer2 /dev/mapper/h2ie@ROOT /mnt/h2e || { echo "mount failed"; exit 9; }
+mount -t hammer2 -o ro /dev/mapper/h2ie@ROOT /mnt/h2e || { echo "mount failed"; exit 9; }	# a member now
 /tmp/h2remote errafter /mnt/h2e; echo "errafter exit $?"
 # The remount's setup anchors a promise from the term the media name (the
 # voter's wait, W): a grant inside W is refused, then made once the
@@ -444,6 +456,7 @@ is grant-norow -2
 want "the exerciser added the lease row" '^  guest leaseadd exit 0$'
 is lease-clid 0
 is lease-add 0
+is lease-add-under-writer -16
 is lease-add-term 0
 is grant-first 0
 is grant-again -114
@@ -459,7 +472,13 @@ is lease-add-second 0
 is lease-second-term 3
 is lease-del-second 0
 is lease-del-last-again -16
+is lease-retype-last -16
+is lease-add-slave 0
+is lease-del-last-master -16
+is lease-del-slave 0
 is lease-row-final-term 3
+is lease-rw-mount 32
+want "the member whose one row is disabled asked for a term and got none" '^  guest lease-rw-lines 1$'
 is grant-ro -30
 media "the media carries row lease at term 3" "$IR" lease 3
 media "the media carries no row lease2" "$IR" lease2 ""

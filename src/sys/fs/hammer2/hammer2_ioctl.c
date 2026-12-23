@@ -183,21 +183,35 @@ hammer2_ioctl_remote_check(hammer2_volconf_t *copy)
 }
 
 /*
- * XXX Linux: whether row copyid, in use, is the last row of a cluster this
- * member has granted a term in.  Removing such a row carries the term
- * away, and an add would bring it back as zero, a term this member could
- * grant twice (doc/LEASE_PROTOCOL_DESIGN.md, section 12).  The caller
- * holds the volume data lock.
+ * XXX Linux: whether row copyid, in use, is the last row, or the last MASTER
+ * row, of a cluster this member has granted a term in.  Removing the last
+ * row carries the term away, and an add would bring it back as zero, a term
+ * this member could grant twice (doc/LEASE_PROTOCOL_DESIGN.md, section 12);
+ * removing the last MASTER row makes this member no member, which writes with
+ * no term.  The caller holds the volume data lock.
  */
 static int
 hammer2_ioctl_remote_holds_term(hammer2_dev_t *hmp, int copyid)
 {
 	hammer2_volconf_t *v = &hmp->voldata.copyinfo[copyid];
-	hammer2_volconf_t rec;
+	hammer2_volconf_t *o, rec;
+	int i, n;
 
-	return (v->copyid != 0 &&
-	    hammer2_lease_read_locked(hmp, &v->pfs_clid, &rec) == 1 &&
-	    rec.lease_term != 0);
+	if (v->copyid == 0)
+		return (0);
+	n = hammer2_lease_read_locked(hmp, &v->pfs_clid, &rec);
+	if (rec.lease_term == 0)
+		return (0);
+	if (n == 1 || v->remote_pfs_type != HAMMER2_PFSTYPE_MASTER)
+		return (n == 1);
+	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
+		o = &hmp->voldata.copyinfo[i];
+		if (i != copyid && o->copyid &&
+		    o->remote_pfs_type == HAMMER2_PFSTYPE_MASTER &&
+		    bcmp(&o->pfs_clid, &v->pfs_clid, sizeof(o->pfs_clid)) == 0)
+			return (0);
+	}
+	return (1);
 }
 
 /*
@@ -230,6 +244,11 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 	if (hammer2_dev_in_error(hmp))	/* Linux */
 		return (EIO);
 
+	hammer2_lk_ex(&hammer2_mntlk);	/* Linux: no mount in between */
+	if (hammer2_lease_joins_writer(hmp, &remote->copy1)) {
+		hammer2_lk_unlock(&hammer2_mntlk);
+		return (EBUSY);
+	}
 	hammer2_voldata_lock(hmp);
 	if (copyid < 0) {
 		/* XXX Linux: to 254, was HAMMER2_COPYID_COUNT */
@@ -249,10 +268,14 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 	 * row of the cluster written again and gives it to a second row, and
 	 * userland's bytes for it are ignored.  A cluster with no row here
 	 * starts at zero.  A row written over another cluster's row deletes
-	 * that row, and is refused as its delete would be.
+	 * that row, and is refused as its delete would be, and so is one
+	 * that turns a MASTER row into another type's.
 	 */
-	if (bcmp(&hmp->voldata.copyinfo[copyid].pfs_clid,
-	    &remote->copy1.pfs_clid, sizeof(remote->copy1.pfs_clid)) != 0 &&
+	if ((bcmp(&hmp->voldata.copyinfo[copyid].pfs_clid,
+	    &remote->copy1.pfs_clid, sizeof(remote->copy1.pfs_clid)) != 0 ||
+	    (hmp->voldata.copyinfo[copyid].remote_pfs_type ==
+	    HAMMER2_PFSTYPE_MASTER &&
+	    remote->copy1.remote_pfs_type != HAMMER2_PFSTYPE_MASTER)) &&
 	    hammer2_ioctl_remote_holds_term(hmp, copyid)) {
 		error = EBUSY;
 		goto failed;
@@ -268,11 +291,9 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 	hammer2_volconf_update(hmp, copyid);
 failed:
 	hammer2_voldata_unlock(hmp);
-	if (error == 0) {	/* Linux: a replica by its rows (R1) */
-		hammer2_lk_ex(&hammer2_mntlk);
+	if (error == 0)		/* Linux: a replica by its rows (R1) */
 		hammer2_lease_replica_update();
-		hammer2_lk_unlock(&hammer2_mntlk);
-	}
+	hammer2_lk_unlock(&hammer2_mntlk);
 	return (error);
 }
 

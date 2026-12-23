@@ -72,14 +72,16 @@ _Static_assert(sizeof(struct hammer2_fid_parent) == 24,
  * hammer2_inode_get() returns: the cached path takes its own lock with
  * hammer2_inode_lock() and drops the lookup's reference, as the FreeBSD
  * port's hammer2_vget() does, and the lookup path is already in that state.
+ * NULL with the errno in *errorp.
  */
 static hammer2_inode_t *
-hammer2_vget(hammer2_pfs_t *pmp, hammer2_tid_t inum)
+hammer2_vget(hammer2_pfs_t *pmp, hammer2_tid_t inum, int *errorp)
 {
 	hammer2_xop_lookup_t *xop;
 	hammer2_inode_t *ip;
 	int error;
 
+	*errorp = ESTALE;
 	ip = hammer2_inode_lookup(pmp, inum);
 	if (ip) {
 		hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
@@ -105,6 +107,7 @@ hammer2_vget(hammer2_pfs_t *pmp, hammer2_tid_t inum)
 		if (error != ENOENT)
 			hprintf("fh lookup inum %016llx failed: %d\n",
 			    (long long)inum, error);
+		*errorp = error;
 		ip = NULL;
 	}
 	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
@@ -120,7 +123,22 @@ hammer2_fh_gen(struct inode *inode)
 	uint64_t btime = ip->meta.btime;	/* as long as ip names a file */
 
 	/* the root's birth time is its element's own, not the cluster's */
-	return (ip == ip->pmp->iroot ? 0 : lower_32_bits(btime ^ (btime >> 32)));
+	if (ip == ip->pmp->iroot)
+		return (0);
+	return (lower_32_bits(btime ^ (btime >> 32)) ?: 1);	/* 0 is unchecked */
+}
+
+/*
+ * A handle no file could be read for.  A lease replica whose link is down
+ * cannot say that the file is gone: nfsd keeps ETIMEDOUT and has its client
+ * ask again, and makes every other error but ENOMEM a stale handle, on which
+ * the client drops the file (fs/nfsd/nfsfh.c, nfsd_set_fh_dentry()).
+ */
+static struct dentry *
+hammer2_fh_error(int error)
+{
+	return (ERR_PTR(error == ENOTCONN || error == ETIMEDOUT ?
+	    -ETIMEDOUT : hammer2_vfs_errno(error)));
 }
 
 /*
@@ -149,9 +167,10 @@ again:
 			return (ERR_PTR(-ESTALE));
 		hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
 	} else {
-		ip = hammer2_vget(pmp, inum);
+		ip = hammer2_vget(pmp, inum, &error);
 		if (ip == NULL)
-			return (ERR_PTR(-ESTALE));
+			return (hammer2_fh_error(error == ENOTCONN ||
+			    error == ETIMEDOUT ? error : ESTALE));
 	}
 	if (ip->meta.inum != inum) {
 		/*
@@ -203,7 +222,7 @@ again:
 	}
 	if (error) {
 		iput(inode);
-		return (ERR_PTR(hammer2_vfs_errno(error)));
+		return (hammer2_fh_error(error));
 	}
 	return (d_obtain_alias(inode));
 }

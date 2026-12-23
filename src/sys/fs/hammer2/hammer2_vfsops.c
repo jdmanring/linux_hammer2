@@ -3946,7 +3946,7 @@ hammer2_reconfigure(struct fs_context *fc)
 		WRITE_ONCE(pmp->cache_own, atomic_read(&pmp->cache_gen) + 1);
 		hammer2_lease_release(pmp);	/* Linux: the handover's record */
 		/* Linux: the holder's quorum of one ends after its last sync */
-		hammer2_lease_holder_set(pmp, 0, 0);
+		hammer2_lease_holder_set(pmp, 0, 0, 0);
 		wake_up_all(&pmp->lease_ack_wq);	/* Linux: fsyncs see the term end */
 		/* Linux: and a member read-only is a replica (R1) */
 		WRITE_ONCE(pmp->lease_replica, hammer2_lease_member(pmp, NULL));
@@ -4056,7 +4056,7 @@ hammer2_unmount_helper(struct super_block *sb, hammer2_pfs_t *pmp,
 		KKASSERT(MPTOPMP(sb) == pmp);
 		hammer2_unregister_sb(pmp);	/* Linux: before mp is cleared */
 		cancel_delayed_work_sync(&pmp->sync_work);	/* Linux */
-		hammer2_lease_holder_set(pmp, 0, 0);	/* Linux: after the syncs */
+		hammer2_lease_holder_set(pmp, 0, 0, 0);	/* Linux: after the syncs */
 		WRITE_ONCE(pmp->lease_down, 0);
 		WRITE_ONCE(pmp->lease_replica, 0);
 		pmp->mp = NULL;

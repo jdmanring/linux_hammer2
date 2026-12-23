@@ -230,19 +230,27 @@ out:
 	free(h);
 }
 
-/* A record is the file_handle and its whole buffer; see fh_alloc(). */
+/*
+ * A record is the file_handle and its whole buffer; see fh_alloc().  Two a
+ * file, its own and the one that names its parent, a subtree-checked export's.
+ */
+#ifndef AT_HANDLE_CONNECTABLE
+#define AT_HANDLE_CONNECTABLE	0x002
+#endif
+
 static int
 keep(int argc, char **argv)
 {
 	int i, id, fd = open(argv[2], O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	size_t n = sizeof(struct file_handle) + MAX_HANDLE_SZ;
 
-	for (i = 3; fd >= 0 && i < argc; i++) {
+	for (i = 6; fd >= 0 && i < 2 * argc; i++) {
 		struct file_handle *h = fh_alloc();
 
-		if (name_to_handle_at(AT_FDCWD, argv[i], h, &id, 0) != 0 ||
+		if (name_to_handle_at(AT_FDCWD, argv[i / 2], h, &id,
+		    i % 2 ? AT_HANDLE_CONNECTABLE : 0) != 0 ||
 		    write(fd, h, n) != (ssize_t)n) {
-			perror(argv[i]);
+			perror(argv[i / 2]);
 			return (1);
 		}
 		free(h);

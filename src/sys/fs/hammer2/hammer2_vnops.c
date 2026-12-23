@@ -3749,7 +3749,9 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 	int error;
 
 	if (!(flags & AT_STATX_DONT_SYNC)) {	/* Linux */
-		error = hammer2_attr_revalidate(inode);
+		error = (flags & AT_STATX_FORCE_SYNC) ?
+		    hammer2_inode_revalidate(inode, 0) :
+		    hammer2_attr_revalidate(inode);
 		if (error)
 			return (hammer2_vfs_errno(error));
 	}

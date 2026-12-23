@@ -30,6 +30,7 @@
  * closed.  The PFS a request runs on is held by hammer2_mntlk for the
  * request's duration, the lock every mount, unmount and pfs-delete takes.
  */
+#include <linux/hash.h>
 #include <linux/ratelimit.h>
 #include <linux/refcount.h>
 #include <linux/sched.h>
@@ -38,6 +39,7 @@
 #include <linux/xarray.h>
 
 #include "hammer2.h"
+#include "hammer2_xxhash.h"	/* Linux: XXH64 names a block version */
 
 #define HAMMER2_REMOTE_NGENS	4	/* Linux: lever 2's candidates kept */
 
@@ -1550,7 +1552,7 @@ struct hammer2_rconn {
 	wait_queue_head_t	waitq;		/* every call on the link */
 	spinlock_t		hlock;		/* handle stashes */
 	struct xarray		byid;		/* handle number -> handle */
-	struct xarray		byoff;		/* the peer's data_off -> handle */
+	struct xarray		byver;		/* a hash of a block version -> handle */
 	struct work_struct	free_work;
 	/*
 	 * Where a frame's block goes, counted at each hand-over so the
@@ -1566,9 +1568,11 @@ struct hammer2_rconn {
 /*
  * What the peer needs to find a proxy's chain again: an inode by number
  * through ipcluster, anything else by key beneath its inode through
- * lookup.  A handle stands for one block version, the peer's data_off,
- * which the peer's media does not reuse while the block is live, under
- * one identity: a block deduplicated under two keys has two handles.
+ * lookup.  A handle stands for one block version, the peer's data_off, which
+ * the peer's media does not reuse while the block is live, and its contents,
+ * since a block no flush has written yet changes in place there, under one
+ * identity: a block deduplicated under two keys has two handles.  Two reads
+ * of two versions so load a block each and neither tests the other's.
  *
  * ponytail: the table grows with the block versions this connection has
  * seen and is freed with the device; prune handles whose dio has left the
@@ -1581,9 +1585,12 @@ struct hammer2_rhandle {
 	struct uuid		clid;
 	uint64_t		inum;
 	hammer2_key_t		key;
+	uint64_t		off;		/* the version: the peer's data_off, */
+	uint64_t		check;		/* and a hash of its check code or data */
 	char			*stash;		/* the fed block, until loaded */
 	int			stash_bytes;
-	struct hammer2_rhandle	*next;		/* the block's next identity, hlock */
+	unsigned int		feeds;		/* fed and not loaded since, hlock */
+	struct hammer2_rhandle	*next;		/* the next of one hash, hlock */
 	uint8_t			methods;	/* the fed bref's, which decodes it */
 };
 
@@ -1671,7 +1678,7 @@ hammer2_remote_dev_free(struct work_struct *work)
 		kfree(h);
 	}
 	xa_destroy(&rc->byid);
-	xa_destroy(&rc->byoff);
+	xa_destroy(&rc->byver);
 	WARN_ON(rc->unclosed);
 	mutex_destroy(&rc->mtx);
 	if (hammer2_debug & 0x0100)
@@ -1720,7 +1727,7 @@ hammer2_remote_dev_alloc(hammer2_peer_t *lpeer)
 	init_waitqueue_head(&rc->waitq);
 	spin_lock_init(&rc->hlock);
 	xa_init_flags(&rc->byid, XA_FLAGS_ALLOC1);
-	xa_init(&rc->byoff);
+	xa_init(&rc->byver);
 	INIT_WORK(&rc->free_work, hammer2_remote_dev_free);
 	TAILQ_INIT(&cdev->devvp_list);	/* hammer2_register_sb() walks it */
 	hammer2_io_hash_init(cdev);
@@ -2193,20 +2200,21 @@ static int
 hammer2_rhandle_same(const struct hammer2_rhandle *a,
     const struct hammer2_rhandle *b)
 {
-	return (a->type == b->type && a->cmd == b->cmd && a->inum == b->inum &&
+	return (a->off == b->off && a->check == b->check &&
+	    a->type == b->type && a->cmd == b->cmd && a->inum == b->inum &&
 	    a->key == b->key && a->methods == b->methods &&
 	    bcmp(&a->clid, &b->clid, sizeof(a->clid)) == 0);
 }
 
-/* The handle of a block under one identity, or NULL. */
+/* The handle of a block version under one identity, or NULL. */
 static struct hammer2_rhandle *
-hammer2_rhandle_find(struct hammer2_rconn *rc, unsigned long off,
+hammer2_rhandle_find(struct hammer2_rconn *rc, unsigned long ver,
     const struct hammer2_rhandle *want)
 {
 	struct hammer2_rhandle *h;
 
 	spin_lock(&rc->hlock);
-	for (h = xa_load(&rc->byoff, off); h; h = h->next)
+	for (h = xa_load(&rc->byver, ver); h; h = h->next)
 		if (hammer2_rhandle_same(h, want))
 			break;
 	spin_unlock(&rc->hlock);
@@ -2224,12 +2232,21 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 {
 	struct hammer2_rconn *rc = cdev->rconn;
 	struct hammer2_rhandle *h, *nh, *xh, want = { 0 };
-	unsigned long off = (unsigned long)f->bref.data_off;
+	unsigned long ver;
 	uint32_t id;
 	char *old;
 
 	want.type = f->bref.type;
 	want.methods = f->bref.methods;
+	want.off = f->bref.data_off;
+	/* a block with no check code is told apart by its data */
+	if (HAMMER2_DEC_CHECK(f->bref.methods) == HAMMER2_CHECK_NONE ||
+	    HAMMER2_DEC_CHECK(f->bref.methods) == HAMMER2_CHECK_DISABLED)
+		want.check = XXH64(f->data, f->bytes, XXH_HAMMER2_SEED);
+	else
+		want.check = XXH64(&f->bref.check, sizeof(f->bref.check),
+		    XXH_HAMMER2_SEED);
+	ver = hash_64(want.off ^ want.check, 20);
 	want.clid = *clid;
 	want.key = f->bref.key;
 	if (f->bref.type == HAMMER2_BREF_TYPE_INODE) {
@@ -2244,9 +2261,9 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 	 * One block can be live under several identities, a deduplicated
 	 * block under two files' keys, and a refetch asks by identity, so a
 	 * feed takes the handle of its own identity.  The handles of one
-	 * block hang from the first, the one byoff holds, under hlock.
+	 * hash hang from the first, the one byver holds, under hlock.
 	 */
-	h = hammer2_rhandle_find(rc, off, &want);
+	h = hammer2_rhandle_find(rc, ver, &want);
 	if (h == NULL) {
 		nh = kzalloc_obj(*nh);
 		if (nh == NULL)
@@ -2258,14 +2275,14 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 			return (0);
 		}
 		nh->id = id;
-		xh = xa_cmpxchg(&rc->byoff, off, NULL, nh, GFP_KERNEL);
+		xh = xa_cmpxchg(&rc->byver, ver, NULL, nh, GFP_KERNEL);
 		if (xa_is_err(xh)) {
 			xa_erase(&rc->byid, id);
 			kfree(nh);
 			return (0);
 		}
 		if (xh == NULL) {
-			h = nh;			/* the block's first */
+			h = nh;			/* the hash's first */
 		} else {
 			spin_lock(&rc->hlock);
 			for (h = xh; h; h = h->next)
@@ -2285,9 +2302,10 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 		}
 	}
 	spin_lock(&rc->hlock);
-	old = h->stash;
+	old = h->stash;		/* the same bytes, for a load not made yet */
 	h->stash = f->data;
 	h->stash_bytes = f->bytes;
+	h->feeds = old ? h->feeds + 1 : 1;
 	spin_unlock(&rc->hlock);
 	f->data = NULL;
 	atomic_inc(&rc->nb_stashed);
@@ -2787,7 +2805,8 @@ done:
 
 /*
  * hammer2_io_getblk_conn()'s fetch, with no lock held: the stash the feed
- * left, or the peer's chain again by the handle.  The refetch takes the
+ * left, a copy of it while another feed's load is to come, or the peer's
+ * chain again by the handle.  The refetch takes the
  * block the peer has now, so a chain the peer has moved on reads its
  * current content, as a local chain does under another thread, checked as
  * a feed is, an inode by the number the handle asked for.  A handle
@@ -2803,7 +2822,7 @@ hammer2_remote_fetch(hammer2_dev_t *cdev, hammer2_off_t lbase, int lsize,
 	struct hammer2_rcall *call;
 	struct hammer2_rframe *f;
 	unsigned long deadline, t0 = jiffies;
-	char *buf;
+	char *buf, *copy = NULL;
 	int error;
 
 	*bufp = NULL;
@@ -2811,10 +2830,21 @@ hammer2_remote_fetch(hammer2_dev_t *cdev, hammer2_off_t lbase, int lsize,
 	    ~HAMMER2_OFF_MASK_RADIX) >> HAMMER2_PBUFRADIX));
 	if (h == NULL)
 		return (EIO);
+	if (READ_ONCE(h->feeds) > 1)
+		copy = kvmalloc(lsize, GFP_NOFS);
 	spin_lock(&rc->hlock);
 	buf = h->stash;
-	h->stash = NULL;
+	if (buf && h->feeds > 1 && copy && h->stash_bytes == lsize) {
+		--h->feeds;
+		buf = memcpy(copy, buf, lsize);
+		copy = NULL;
+		atomic_inc(&rc->nb_copied);
+	} else {
+		h->stash = NULL;
+		h->feeds = 0;
+	}
 	spin_unlock(&rc->hlock);
+	kvfree(copy);
 	if (buf) {
 		atomic_inc(&rc->nb_taken);
 		if (h->stash_bytes != lsize) {
@@ -3689,8 +3719,8 @@ struct hammer2_lease_clock {
 	uint32_t		term;
 	unsigned long		lease;		/* L in jiffies, fixed at the term */
 	spinlock_t		lock;		/* anchor[], until, lapsed, others */
-	int			need;		/* other members a majority takes */
-	int			max;		/* other members the rows name */
+	int			need;		/* other members a majority takes, never lowered */
+	int			max;		/* other members the rows name, the most so far */
 	int			nmembers;	/* those seen, by element, below */
 	struct uuid		fsid[HAMMER2_MAXPEERS];
 	unsigned long		anchor[HAMMER2_MAXPEERS];	/* 0 none */
@@ -3708,15 +3738,17 @@ static LIST_HEAD(hammer2_lease_clocks);	/* written under hammer2_mntlk */
  * Linux: the holder's bound, under c->lock.  Of n members a majority is
  * k = n / 2 + 1 with the holder, so the lease rests on the need = k - 1
  * newest anchors and h_m is the oldest of them; until stays 0 while fewer
- * than need anchors are set.  The work only announces: every test of the
- * lease compares its clock with until, since a timer fires at or after its
- * expiry, the unsafe side (row 8's entries will test it the same way).  L
- * is under half the jiffies range.
+ * than need anchors are set.  It never moves back, nor to 0: a row added in
+ * the term raises need (hammer2_lease_need_raise()), and a holder then short
+ * of anchors keeps the bound its old majority promised.  The work only
+ * announces: every test of the lease compares its clock with until, since a
+ * timer fires at or after its expiry, the unsafe side (row 8's entries will
+ * test it the same way).  L is under half the jiffies range.
  */
 static void
 hammer2_lease_until_locked(struct hammer2_lease_clock *c)
 {
-	unsigned long a, hm = 0, now = hammer2_lease_now();
+	unsigned long a, hm = 0, until, now = hammer2_lease_now();
 	int i, j, n;
 
 	for (i = 0; i < c->nmembers; ++i) {
@@ -3729,7 +3761,9 @@ hammer2_lease_until_locked(struct hammer2_lease_clock *c)
 		if (n >= c->need && (hm == 0 || time_after(a, hm)))
 			hm = a;
 	}
-	c->until = hm ? (hm + c->lease) | 1 : 0;
+	until = (hm + c->lease) | 1;
+	if (hm && (c->until == 0 || time_after(until, c->until)))
+		c->until = until;
 	if (c->until)
 		mod_delayed_work(system_dfl_wq, &c->lapse,
 		    time_after(c->until, now) ? c->until - now : 0);
@@ -3824,8 +3858,8 @@ hammer2_lease_dev_error(const hammer2_dev_t *hmp)
 
 /*
  * Linux: the anchor slot of a member, under c->lock: taken at its first
- * grant or renewal, one per element and no more than the rows named when the
- * term was won.  -1 for one past them.
+ * grant or renewal, one per element and no more than the most the rows have
+ * named in the term.  -1 for one past them.
  */
 static int
 hammer2_lease_slot_locked(struct hammer2_lease_clock *c,
@@ -3881,14 +3915,15 @@ hammer2_link_serial(hammer2_peer_t *peer)
 /*
  * Linux: pmp->lease_holder's one writer, under hammer2_mntlk.  A term
  * publishes the holder's clock, 0 unpublishes it; members is how many the
- * rows name with this one, which fixes for the term how many others a
- * majority takes.  The clock is published before the term, so a term read
- * with acquire has its clock (hammer2_lease_down()); without memory for it no
- * term is taken and ENOMEM is returned, since a held term with no clock
- * would never lapse.
+ * rows name with this one, how many others a majority takes following from
+ * it, and lease the bound the voters were asked for.  The clock is published
+ * before the term, so a term read with acquire has its clock
+ * (hammer2_lease_down()); without memory for it no term is taken and ENOMEM
+ * is returned, since a held term with no clock would never lapse.
  */
 int
-hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int members)
+hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int members,
+    unsigned long lease)
 {
 	struct hammer2_lease_clock *c = pmp->lease_clock;
 
@@ -3920,7 +3955,7 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int members)
 	INIT_DELAYED_WORK(&c->lapse, hammer2_lease_lapse_work);
 	c->clid = pmp->pfs_clid;
 	c->term = term;
-	c->lease = msecs_to_jiffies(READ_ONCE(hammer2_remote_timeout_ms));
+	c->lease = lease;
 	c->need = members / 2;
 	c->max = min(members - 1, HAMMER2_MAXPEERS);
 	WRITE_ONCE(pmp->lease_need, c->need);
@@ -3931,6 +3966,30 @@ hammer2_lease_holder_set(hammer2_pfs_t *pmp, uint32_t term, int members)
 	/* the clock first: pairs with the acquire in hammer2_lease_down() */
 	smp_store_release(&pmp->lease_holder, term);
 	return (0);
+}
+
+/*
+ * Linux: rows added in a term this member holds raise what the term rests
+ * on, for its bound and its fsync alike: a majority of the members there were
+ * need not meet a majority of those there are.  Rows deleted lower nothing
+ * before the next term.  Under hammer2_mntlk.
+ */
+static void
+hammer2_lease_need_raise(hammer2_pfs_t *pmp)
+{
+	struct hammer2_lease_clock *c = pmp->lease_clock;
+	int members = hammer2_lease_nmembers(pmp, NULL);
+
+	if (c == NULL || members - 1 <= c->max)
+		return;
+	spin_lock(&c->lock);
+	c->max = min(members - 1, HAMMER2_MAXPEERS);
+	c->need = max(c->need, members / 2);
+	spin_unlock(&c->lock);
+	if (c->need != pmp->lease_need)
+		pr_info("hammer2: lease term %u rests on %d other members, %d members named\n",
+		    c->term, c->need, members);
+	WRITE_ONCE(pmp->lease_need, c->need);
 }
 
 /*
@@ -4680,6 +4739,22 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		error = ENOENT;
 		goto answer;
 	}
+	/*
+	 * Linux: a candidate names its bound, 0 from a version that did not.
+	 * This member's promise, and its wait after a restart, which knows no
+	 * holder's bound, are sized by its own, so one shorter than a holder's
+	 * would vote again before that holder's bound had passed.
+	 */
+	if ((req->idx == DMSG_HM2_LEASETERM_IDX ||
+	    (req->idx == DMSG_HM2_LEASEREC_IDX &&
+	    term == DMSG_HM2_LEASEREC_GRANT)) && req->req.nmax &&
+	    req->req.nmax != READ_ONCE(hammer2_remote_timeout_ms)) {
+		pr_info_ratelimited("hammer2: HM2 %s from %s refused: its remote_timeout_ms is %d and this member's %d\n",
+		    hammer2_remote_cmd_name(req->idx), peer, req->req.nmax,
+		    hammer2_remote_timeout_ms);
+		error = ENOENT;
+		goto answer;
+	}
 	if (req->idx == DMSG_HM2_LEASEREC_IDX &&
 	    term == DMSG_HM2_LEASEREC_GRANT)
 		error = hammer2_lease_willing(pmp, peer);
@@ -5250,8 +5325,11 @@ hammer2_lease_release(hammer2_pfs_t *pmp)
 }
 
 /*
- * Linux: the enabled MASTER rows of the cluster on this device, the
- * members besides this one.  The volume data lock is held.
+ * Linux: the MASTER rows of the cluster on this device, the members besides
+ * this one: the enabled ones, and in a cluster this member has granted a term
+ * in the disabled ones too.  Disabling a row stops the service of its member
+ * and takes nobody out of the majority, or a member with its one row disabled
+ * would mount read-write with no term.  The volume data lock is held.
  */
 static int
 hammer2_lease_members_locked(hammer2_dev_t *hmp, const struct uuid *clid)
@@ -5261,7 +5339,8 @@ hammer2_lease_members_locked(hammer2_dev_t *hmp, const struct uuid *clid)
 
 	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
 		v = &hmp->voldata.copyinfo[i];
-		if (v->copyid && (v->flags & DMSG_VOLF_ENABLED) &&
+		if (v->copyid &&
+		    ((v->flags & DMSG_VOLF_ENABLED) || v->lease_term) &&
 		    v->remote_pfs_type == HAMMER2_PFSTYPE_MASTER &&
 		    bcmp(&v->pfs_clid, clid, sizeof(*clid)) == 0)
 			++n;
@@ -5447,12 +5526,12 @@ struct hammer2_lease_vote {
 /*
  * Linux: one round: the command sent on every link that answered the round
  * before, then the answers read one after the other under one deadline, so a
- * member gone silent costs the round its bound once.  Under no lock, as
- * hammer2_lease_ask().
+ * member gone silent costs the round its bound once.  l_ms is the bound the
+ * candidate would hold the term by.  Under no lock, as hammer2_lease_ask().
  */
 static void
 hammer2_lease_round(struct hammer2_lease_vote *v, int nv, int idx,
-    const struct uuid *clid, uint64_t key, int members,
+    const struct uuid *clid, uint64_t key, int members, int l_ms,
     const hammer2_volconf_t *mine, unsigned long wait)
 {
 	unsigned long deadline = jiffies + wait;
@@ -5461,7 +5540,7 @@ hammer2_lease_round(struct hammer2_lease_vote *v, int nv, int idx,
 	for (i = 0; i < nv; ++i) {
 		v[i].call = v[i].got == 0 ? NULL :
 		    hammer2_rcall_start(v[i].cdev, idx, clid, 0, key,
-		    members, 0, 0,
+		    members, 0, l_ms,
 		    (const char *)mine, sizeof(*mine), 0, &error);
 		v[i].got = 0;
 	}
@@ -5555,7 +5634,7 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 	unsigned long asked = 0, lease;
 	unsigned int ticket;
 	int error, serror, members, nv = 0, nrec = 1, votes = 0;
-	int i, nlocal, again = 0;
+	int i, nlocal, again = 0, l_ms;
 
 	v = kcalloc(HAMMER2_MAXPEERS, sizeof(*v), GFP_KERNEL);
 	if (v == NULL)
@@ -5612,9 +5691,10 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 	hammer2_lk_unlock(&hammer2_mntlk);
 
 	/* the gather, without the lock */
-	lease = msecs_to_jiffies(READ_ONCE(hammer2_remote_timeout_ms));
+	l_ms = READ_ONCE(hammer2_remote_timeout_ms);
+	lease = msecs_to_jiffies(l_ms);
 	hammer2_lease_round(v, nv, DMSG_HM2_LEASEREC_IDX, clid,
-	    DMSG_HM2_LEASEREC_GRANT, members, &mine, lease);
+	    DMSG_HM2_LEASEREC_GRANT, members, l_ms, &mine, lease);
 #if defined(HAMMER2_LOCKDEBUG)
 	HAMMER2_DEBUG_HOLD(hammer2_lease_elect_hold_ms, "lease elect");
 #endif
@@ -5670,7 +5750,8 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		 * commit into ENOTCONN.  The PFS is read-only throughout, and
 		 * out undoes it on any refusal.
 		 */
-		error = hammer2_lease_holder_set(pmp, (uint32_t)want, members);
+		error = hammer2_lease_holder_set(pmp, (uint32_t)want, members,
+		    lease);
 	}
 	if (error == 0) {
 		hammer2_lease_renew_stop(pmp);
@@ -5689,7 +5770,7 @@ ask:
 	/* the request, without the lock; a grant is a renewal from here */
 	asked = hammer2_lease_now() | 1;
 	hammer2_lease_round(v, nv, DMSG_HM2_LEASETERM_IDX, clid, want, members,
-	    &mine, lease / max(nrec - 1, 1));
+	    l_ms, &mine, lease / max(nrec - 1, 1));
 	votes = 1 + hammer2_lease_count(v, nv, 1, &serror);
 	if (votes * 2 > members)	/* a majority at the term, nothing held */
 		HAMMER2_LEASE_FAIL_AT("grant", want);
@@ -5732,17 +5813,15 @@ ask:
 			goto ask;
 		}
 	}
+	if (error == 0 && max(hammer2_lease_nmembers(pmp, NULL), 1) != members) {
+		/* a row came or went while the lock was let go */
+		error = EROFS;
+		why = "the rows changed during the election";
+	}
 	if (error == 0) {
 		hammer2_voldata_lock(hmp);
 		hammer2_lease_set_held_locked(hmp, clid, (uint32_t)want);
 		hammer2_voldata_unlock(hmp);
-		/*
-		 * A mount's slots leave before the held commit, once the term
-		 * is won, so a refused remount keeps its link to the holder;
-		 * pmp->rdonly is cleared only once the commit succeeded.
-		 */
-		if (flags & HAMMER2_LEASE_ELECT_MOUNT)
-			hammer2_remote_detach_why(pmp, "lease holder");
 		error = hammer2_lease_commit(pmp);
 		if (error)
 			why = "the held record was not committed";
@@ -5770,14 +5849,21 @@ ask:
 				    v[i].answer == DMSG_HM2_LEASE_OK)
 					hammer2_lease_granted(pmp, &v[i].fsid,
 					    asked);
-			pmp->rdonly = 0;
-			/* Linux: a holder reads its own element (R1 ends) */
+			/*
+			 * Linux: a holder reads its own element (R1 ends), and
+			 * a mount's slots leave once it does and not before
+			 * the commit, during which a read would have found no
+			 * element to answer it; a refused remount keeps its
+			 * link to the holder.
+			 */
 			WRITE_ONCE(pmp->lease_replica, 0);
+			hammer2_remote_detach_why(pmp, "lease holder");
+			pmp->rdonly = 0;
 		}
 	}
 out:
 	if (error && (flags & HAMMER2_LEASE_ELECT_MOUNT))
-		hammer2_lease_holder_set(pmp, 0, 0);
+		hammer2_lease_holder_set(pmp, 0, 0, 0);
 	hammer2_lease_record(pmp, &mine);
 	pmp->lease_electing = 0;
 	hammer2_lk_unlock(&hammer2_mntlk);
@@ -6235,8 +6321,9 @@ hammer2_lease_member(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
 }
 
 /*
- * Linux: how many members the cluster has, this one and its device's enabled
- * MASTER rows, 0 when this one is no member; as above.
+ * Linux: how many members the cluster has, this one and those its device's
+ * rows name (hammer2_lease_members_locked()), 0 when this one is no member; as
+ * above.
  */
 int
 hammer2_lease_nmembers(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
@@ -6338,8 +6425,38 @@ hammer2_lease_replica_update(void)
 		if (pmp->rdonly)
 			WRITE_ONCE(pmp->lease_replica,
 			    hammer2_lease_member(pmp, NULL));
+		hammer2_lease_need_raise(pmp);
 		hammer2_lease_thr_start(pmp);
 	}
+}
+
+/*
+ * Linux: under hammer2_mntlk, whether an enabled MASTER row to be added on
+ * hmp would make a member of a PFS mounted there read-write with no term,
+ * which would go on writing beside the holder the others elect.  On a holder
+ * it is one row more.
+ */
+int
+hammer2_lease_joins_writer(hammer2_dev_t *hmp, const hammer2_volconf_t *copy)
+{
+	const struct uuid clid = copy->pfs_clid;	/* copy is packed */
+	hammer2_pfs_t *pmp;
+	int i;
+
+	if (copy->remote_pfs_type != HAMMER2_PFSTYPE_MASTER ||
+	    (copy->flags & DMSG_VOLF_ENABLED) == 0)
+		return (0);
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+		if (pmp->mp == NULL || pmp->rdonly || pmp->lease_holder ||
+		    bcmp(&pmp->pfs_clid, &clid, sizeof(clid)) != 0)
+			continue;
+		i = hammer2_lease_slot(pmp);
+		if (i >= 0 && pmp->pfs_hmps[i] == hmp) {
+			hprintf("a MASTER row for a cluster written here with no lease refused: remount it read-only first\n");
+			return (1);
+		}
+	}
+	return (0);
 }
 
 /*

@@ -323,6 +323,14 @@ run_leaseadd(void)
 	struct uuid c;
 
 	say("lease-clid", clid_of("ROOT", &c));
+	/* An enabled one would make a member of ROOT, written with no lease. */
+	memset(&r, 0, sizeof(r));
+	r.copyid = r.fd = -1;
+	strcpy((char *)r.copy1.path, "writer");
+	r.copy1.remote_pfs_type = HAMMER2_PFSTYPE_MASTER;
+	r.copy1.flags = DMSG_VOLF_ENABLED;
+	r.copy1.pfs_clid = c;
+	say("lease-add-under-writer", req(HAMMER2IOC_REMOTE_ADD, &r));
 	say("lease-add", addc(-1, "lease", &c, &r));
 	say("lease-add-term", term_of("lease"));
 }
@@ -351,6 +359,20 @@ run_lease(void)
 	/* Not the last row: deleted; then the last again: refused. */
 	say("lease-del-second", del(-1, "lease2"));
 	say("lease-del-last-again", del(-1, "lease"));
+	/* The last MASTER row is the membership: another type is refused. */
+	memset(&r, 0, sizeof(r));
+	r.copyid = id;
+	r.fd = -1;
+	strcpy((char *)r.copy1.path, "lease");
+	r.copy1.remote_pfs_type = HAMMER2_PFSTYPE_SLAVE;
+	r.copy1.pfs_clid = c;
+	say("lease-retype-last", req(HAMMER2IOC_REMOTE_ADD, &r));
+	/* And a SLAVE's row beside it does not let it go. */
+	r.copyid = -1;
+	strcpy((char *)r.copy1.path, "slave");
+	say("lease-add-slave", req(HAMMER2IOC_REMOTE_ADD, &r));
+	say("lease-del-last-master", del(-1, "lease"));
+	say("lease-del-slave", del(-1, "slave"));
 	say("lease-row-final-term", term_of("lease"));
 }
 

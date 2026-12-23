@@ -74,8 +74,10 @@
 #             the link up, which moves nothing in the term; it unmounts with
 #             both peers silent, inside the bound; no term is granted while
 #             the other two count differently, and one is once both rows are
-#             gone; the last row's delete is refused. Then rows on every
-#             device, its links last, and it is elected.
+#             gone, a voter whose remote_timeout_ms differs granting none
+#             before; the last row's delete is refused. Then rows on every
+#             device, its links last, and it is elected. Two rows more on
+#             its own device then raise what its fsync waits for.
 #   prepare   the holder lets its term go and asks for the next, and its
 #   persist   power is cut at that phase of the election: every record read
 #   grant     and nothing granted, its own grant on its media and nothing
@@ -684,7 +686,9 @@ steps_member() {
 	phase $O three.sh leave lv
 	relaysig CONT $P $O; relaysig CONT $N $O
 	phase $P lease.sh ro lo; phase $N lease.sh rw nh
-	phase $N three.sh del dn p$O; phase $N lease.sh rw nn; phase $N lease.sh write wn; phase $P three.sh has h3 wn
+	phase $N three.sh del dn p$O
+	phase $P lease.sh param lt remote_timeout_ms 5000; phase $N lease.sh rw nt; phase $P lease.sh param lu remote_timeout_ms 10000
+	phase $N lease.sh rw nn; phase $N lease.sh write wn; phase $P three.sh has h3 wn
 	phase $P three.sh del dx p$N; phase $N lease.sh write wm; phase $P three.sh has h4 wm
 	phase $P three.sh row p$O "$clid" "$HOST_ADDR" "$(portof $P$O)"; phase $N three.sh row p$O "$clid" "$HOST_ADDR" "$(portof $N$O)"
 	phase $O three.sh back bo; link d1 $P $O; link d1 $N $O
@@ -692,6 +696,12 @@ steps_member() {
 	phase $P lease.sh thrfreeze 1; phase $N lease.sh write wl	# as above, for O
 	phase $N lease.sh ro l2; phase $O lease.sh rw on; phase $P lease.sh thrfreeze 0; phase $O lease.sh write wo
 	for g in $P $N; do phase $g three.sh has h7 wo; done
+	# two members more by the holder's rows alone, in its term: three of five
+	phase $O three.sh row px "$clid" "$HOST_ADDR" 1; phase $O three.sh row py "$clid" "$HOST_ADDR" 2
+	phase $N lease.sh thrfreeze 1; phase $O lease.sh ackms 5000 xa; phase $O lease.sh write wx
+	phase $N lease.sh thrfreeze 0; phase $O lease.sh ackms 60000 xb; phase $O lease.sh write wy
+	for g in $P $N; do phase $g three.sh has h8 wy; done
+	phase $O three.sh del ex px; phase $O three.sh del ey py
 	H=$O FT=3
 }
 steps_handover() {
@@ -906,7 +916,9 @@ checks_member() {
 	is $P dx-rc 1 && is $P dx-err "Device or resource busy" && is $P dx-rows 1 && is $P dx-ended 0 && is $N wm-rc 0 && got $P h4; check "last row: its delete is refused, and the member goes on copying" $? "rc $(val $P dx-rc) '$(val $P dx-err)', rows $(val $P dx-rows), ended $(val $P dx-ended); $(wrote $N wm); $(gotw $P h4)"
 	is $O bo-root-rc 0 && is $O bo-cl-rc 0 && got $O h5 && is $N wr-rc 0 && got $P h6 && got $O h6; check "return: with a row on every device and its links last, the member copies what it missed and what follows" $? "$(gotw $O h5); $(wrote $N wr); $(gotw $P h6); $(gotw $O h6)"
 	is $N wl-rc 0 && is $N l2-rc 0 && is $O on-rc 0 && is $O on-mode rw && case $(val $O on-last) in "elected, error 0, term 3, members 3, records 3, votes "[23]", peer CL, record term 3 data_term 3 held 1") ;; *) false;; esac && is $O wo-rc 0 && got $P h7 && got $N h7; check "return: it is elected at term 3 among three, and both others copy its file" $? "$(el $O on); $(wrote $O wo); $(gotw $P h7); $(gotw $N h7)"
-	want=27 what="w1, wq, wn, wm, wr, wl, wo and the 20 fsynced"
+	is $P lt-remote_timeout_ms 5000 && lost $N nt "no majority would grant a term" 30 2 "term 1 data_term 1 held 0"; check "bound: a member whose remote_timeout_ms is not the candidate's grants it no term" $? "$(el $N nt)"
+	is $O row-px-rc 0 && is $O row-py-rc 0 && is $O wx-err "Connection timed out" && [ "$(num "$(val $O wx-ms)" 0)" -ge 5000 ] && is $O wy-rc 0 && got $P h8 && got $N h8 && is $O ex-rc 0 && is $O ey-rc 0; check "added: with two rows more in its term one member's copy no longer answers the holder's fsync, and two do" $? "$(wrote $O wx); $(wrote $O wy); $(gotw $P h8); $(gotw $N h8); dels $(val $O ex-rc) $(val $O ey-rc)"
+	want=29 what="w1, wq, wn, wm, wr, wl, wo, wx, wy and the 20 fsynced"
 }
 checks_handover() {
 ge $Q s1-reg 1 && ge $S s1-reg 1 && got $Q h1 && got $S h1; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
