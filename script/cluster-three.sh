@@ -376,6 +376,14 @@ has)
 cut)
 	echo "$2-cut $(kl | sed -n 's/.*syncsnap: level clindex [0-9]* cut \([0-9a-f]\{16\}\) error 0$/\1/p' | tail -1)"
 	;;
+moved)	# from letting CM's former holder go to the next snapshot asked of a holder
+	echo "$2-moved $(kl | awk '
+		/remote element CM at .* detached: it does not hold/ || /remote snapshot CM\.h2sync-src/ {
+			match($0, /\[ *[0-9]+\.[0-9]+\]/); t = substr($0, RSTART + 1, RLENGTH - 2) * 1000
+			if (/detached/) { d = t; ms = -1 } else if (d && ms < 0) ms = t - d
+		}
+		END { printf "%d", d ? ms : -1 }')"
+	;;
 ended)
 	echo "$2-end $(kl | grep 'lease term [0-9]* \(released\|ended held\)' | tail -1 | sed 's/.*lease term/term/')"
 	;;
@@ -1138,7 +1146,7 @@ steps_two() {	# a refused move of CM ends the cell: what follows needs its write
 	phase $P lease.sh param ft sync_freeze 0 & tf=$!; phase $Q lease.sh param ft sync_freeze 0; wait $tf
 	THAW=$(($(date +%s%3N) - T0)); sleep 3
 	for g in $P $Q; do phase $g lease.sh param sz snapreq_hold_ms 0; done
-	wait $tw
+	wait $tw; phase $S three.sh moved mv
 	phase $S three.sh has h5 cb; phase $S three.sh has h6 mc; phase $Q three.sh has h5 cb; phase $P three.sh has h6 mc
 	# 3: the two writers' own link stopped
 	relaysig STOP $P $Q; phase $P three.sh silent e1 1; phase $Q three.sh silent e1 1
@@ -1415,6 +1423,7 @@ checks_two() {
 	[ "$(val $Q c4-cut)" != "$(val $S c4-cut)" ] && ge $Q m3-level 1 && mw $Q m3 $MT; check "elect: the member with the same tree at the lower cut is elected in CM, P holding CL" $? "$Q cut $(val $Q c4-cut), $S cut $(val $S c4-cut), told so $(val $Q m3-level); $(val $Q m3-last)"
 	[ "$END" != m3 ] || early
 	cg $P cb && cg $Q mc && is $P each-lapsed 0 && is $Q each-lapsed 0 && ge $P fr-sync_freeze 1 && ge $Q fr-sync_freeze 1 && is $P ft-sync_freeze 0 && is $Q ft-sync_freeze 0 && [ "${THAW:-9999}" -lt 2500 ]; check "two writers: P writes CL and Q writes CM at once, each asking for the other's tree at once, and each fsync is answered 0" $? "thawed in ${THAW:-?} ms; $(cw $P cb); $(cw $Q mc); lapses $(val $P each-lapsed) $(val $Q each-lapsed)"
+	ge $S mv-moved 0 && [ "$(num "$(val $S mv-moved)" 99999)" -lt 1500 ]; check "elect: the third member, let go by CM's former holder, copies from the new one without waiting for its 5 s poll" $? "$S after $(val $S mv-moved) ms"
 	got $S h5 && got $S h6 && got $Q h5 && got $P h6; check "two writers: each is the other's replica, and the third member has both" $? "$(gotw $S h5); $(gotw $S h6); $(gotw $Q h5); $(gotw $P h6)"
 	is $P e1-silent 1 && is $Q e1-silent 1 && cg $P cd && cg $Q md && is $P cut-lapsed 0 && is $Q cut-lapsed 0; check "cut: with no link between the two writers each writes on, answered by the third member" $? "$(cw $P cd); $(cw $Q md); lapses $(val $P cut-lapsed) $(val $Q cut-lapsed)"
 	got $S h7 && got $S h8 && got $Q h7 && got $P h8; check "return: the link is back and each copies what it missed of the other's" $? "$(gotw $S h7); $(gotw $S h8); $(gotw $Q h7); $(gotw $P h8)"

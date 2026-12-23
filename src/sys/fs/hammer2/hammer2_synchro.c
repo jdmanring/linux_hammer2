@@ -2092,6 +2092,13 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			hmp = pmp->pfs_hmps[m];
 			hammer2_remote_detach_why(pmp,
 			    "it does not hold this member's term");
+			/*
+			 * A holder elected since waits on this member, so its
+			 * links are asked now and not at the poll.  The one
+			 * let go refuses, by the test it failed here.
+			 */
+			if (sg.hterm < lterm)
+				hammer2_lease_reregister(pmp, 1);
 			derror = hammer2_pfs_delete_byname(hmp, name,
 			    HAMMER2_PFSDEL_GIVEUP);
 			pr_info("hammer2: syncsnap: clindex %d: source holds term %u, this member's %u, data term %u held %d: no pass, delete error %d\n",

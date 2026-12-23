@@ -6543,6 +6543,16 @@ hammer2_remote_register(hammer2_peer_t *peer, hammer2_dev_t *cdev,
 	kprintf("HAMMER2: remote element %s registered at clindex %d, pfs_nmasters %d\n",
 	    c->name, j, pmp->pfs_nmasters);
 
+	/*
+	 * Linux: a holder's hint that came ahead of its slot was spent on a
+	 * pass with no source, and is asked for again rather than left to the
+	 * thread's poll.
+	 */
+	i = hammer2_lease_slot(pmp);
+	if (i >= 0 && pmp->sync_thrs[i].td != NULL &&
+	    READ_ONCE(pmp->sync_thrs[i].hinted))
+		hammer2_thr_signal(&pmp->sync_thrs[i], HAMMER2_THREAD_HINT);
+
 	return (0);
 }
 
