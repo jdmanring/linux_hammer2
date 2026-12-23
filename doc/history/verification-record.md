@@ -37749,3 +37749,69 @@ Left open:
 - A release whose commit fails leaves the record held on the media. It
   is read from the code; `mediaerr` drives a failed commit at another
   site.
+
+
+## What a mounted volume answers, read whole at 1.0.173, 2026-12-22
+
+`doc/README.capabilities.md` had grown a row at a time since 0.9.0. It still
+gave 7.3.0-rc1 as the kernel it was measured on, two of its cells ran past
+four hundred words of history, and it answered for the storage model of one
+consumer and not for a Linux program: nothing said which rename flags are
+taken, whether an extended attribute is, or what a second mount of one PFS
+gets. This entry is the reading the page was rewritten from, at `da9d2e22`'s
+`src/`.
+
+The operation tables, the mount parameters, the remount, the ioctl dispatch
+and the format's limits were read at the source, and what a program may ask
+was asked of a volume. `script/capabilities.sh` (`d30fecda`) mounts one,
+makes the calls through `test/hammer2-caps.c` and compares each answer with
+its table. On `h2debug-7.4tls` 110 answers, 0 void, 0 failed, the log clean
+(`p8-notes/caps/capabilities-d30fecda.out`). The same calls on the guest's
+`tmpfs` are the reference: it takes thirteen a volume refuses, so those
+refusals are the volume's. Three answers need a loop device and overlayfs,
+which the guest kernels lack; the two modules were built for the run.
+
+The first run differed from the first table in seven answers
+(`first.out`). One name was missing from the table, three waited for the two
+modules, and three the author had read wrongly from the source: the access
+time moves in memory with a read, where the page said the modification time
+is reported, and a second mount of one PFS is refused with `EBUSY`,
+read-write or read-only, which no document had said.
+
+A first reference ran the calls on the guest's own btrfs. The shutdown ioctl
+is served there and ended the guest's root filesystem, which replayed its
+log at the next boot and scrubbed clean. The exerciser now sends that call
+to a HAMMER2 volume alone.
+
+The scripts behind the rows were not all read on 7.4 by the batch of
+1.0.169. The rest ran at `d30fecda`, on a scratch guest and the same kernel
+(`evidence.log`, `evidence2.log`, `evidence4.log`):
+
+| script | reading |
+|---|---|
+| `inode-set-algo.sh` | exit 0 |
+| `f4-roundtrip.sh`, at `7ef3f4e7` | both directions, 0 failures, one file under zlib |
+| `cut-flush.sh` | 25 s of writing cut on DragonFly and mounted here, 0 failures |
+| `pfs-domains.sh`, two volumes | 3 PFS and a snapshot on 2 volumes, by label on both systems, 0 failures |
+| `root-boot.sh` | 2 boots, 1 control, 0 failures |
+| `nfsd-export.sh` | both export modes, 12 checks, 0 failures |
+
+The three that boot DragonFly ran as a later branch's copies, which take a
+host with other guests up; the module is this tree's. `nfsd-export.sh` ran on the
+debug tree rebuilt with nfsd and an NFS client (`nfsd-kernel.sh`).
+
+A second reader compared both pages with the source and found twelve things
+to change (`review-round1.md`, `review-round1-dispositions.md`). The page had
+not said that a copy is read through its master and mounts by no other way;
+it had said that a replica can be snapshotted by hand, which its read-only
+mount refuses; and it gave `emerg` as writing in place alone, where it
+allocates first. The capability matrix claimed zlib in both directions with
+DragonFly and only one had a run, so `f4-roundtrip.sh` now stores a file under
+zlib here, reads the method and the room it takes (348,894 bytes in 188,416),
+and DragonFly checks it with the rest.
+
+Two limits the old page did not have, each read on a guest while a later
+version was in work. A growth past a 2 GiB boundary puts the module in error
+(`p8-notes/growfs/batch-growfs/`), and a volume root filled takes no remove
+(`p8-notes/room/batch-room/`, the run on 1.0.175's module). The page says
+both; the fixes are not in this version.

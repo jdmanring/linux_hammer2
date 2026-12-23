@@ -216,6 +216,15 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   member is refused `EROFS` where it does not.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
+- **Growing a volume**: a growth past 2, 4 or 6 GiB fails and stops
+  writes on every mounted HAMMER2 volume until the module is unloaded, and
+  a version 1 volume that grew is refused at its next mount
+  (`doc/README.capabilities.md`, "Growing a volume").
+- **A volume filled by root**: takes no remove, in emergency mode either.
+  One filled by a user is emptied by root.
+- **Extended attributes, ACLs, inode flags**: the format has none, and
+  file capabilities go with them. `script/capabilities.sh` reads what
+  each call answers.
 - **Swap files**: not supported; the port has no `->swap_activate`.
 - **More than one volume in one filesystem**: a filesystem formatted
   across two images mounts here by the device pair (`/dev/a:/dev/b@LABEL`)

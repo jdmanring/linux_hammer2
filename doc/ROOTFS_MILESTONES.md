@@ -14,5 +14,7 @@ readings; `doc/history/verification-record.md` holds the runs.
 | low memory | read | a Nix closure copied in and read back at 2, 4 and 8 GiB of guest memory (`doc/README.roadmap.md`, the 0.9 row); at 2 GiB, with both page-cache fallbacks in, nothing was refused and nothing lost |
 | filesystem freeze | read | `->freeze_fs` and `->unfreeze_fs` built at 0.9.38; `test/hammer2-fiemap.c` freezes and thaws a mount in `test-enospc.sh` since 0.9.39 |
 | system suspend and resume | not read | |
+| extended attributes, ACLs and file capabilities | not in the format | a program that takes its privilege from `setcap` runs without it, so an installer has to use a setuid bit instead; no distribution's file set has been read for this |
+| idmapped mounts | not served (`EINVAL`) | `script/capabilities.sh`; a service manager that asks for one has to be told not to |
 | swap files | not supported | the port has no `->swap_activate` |
 | export through `nfsd` | read | `script/nfsd-export.sh`, under both subtree modes |
