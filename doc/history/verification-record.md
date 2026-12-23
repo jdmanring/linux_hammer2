@@ -37874,7 +37874,7 @@ exclusive request. `aaf65475` has a waiter refused for 4 ms, the wait
 the kernel's rwsem allows before its handoff, mark the lock, and an
 unmarked exclusive request then leaves it alone: the same reading is 2
 holds at most. Marking at the first loss halved the rate of eight
-concurrent creators and was refused (`ab-1a35549c.out`); at 4 ms the
+concurrent creators and was refused (kept beside `ab4.out`); at 4 ms the
 medians of 1, 2, 4 and 8 creators are 0.93, 0.99, 0.95 and 1.07 of the
 lock as it was (`ab4.out`). With one creator no task waits, so 0.93 is the
 spread of the runs. Its review (FIX-FIRST) changed two comments and the
