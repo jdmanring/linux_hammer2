@@ -647,6 +647,20 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	}
 	if (withdrawn)
 		HAMMER2_XOP_WITHDRAW(1);
+	/*
+	 * XXX Linux: a block write's tid is drawn again under the order.  It
+	 * is the one ordered XOP that runs with no inode lock, so with the
+	 * allocation's the inode could be synced and flushed at a later tid
+	 * between the two, and the block then land under it at the older: the
+	 * inode's modify_tid did not move, and a pass that compares it with a
+	 * slave's took the slave's copy, without the block, for this one.  The
+	 * flush takes the order for write, so a tid drawn here is later than
+	 * that of any flush before the block and of none after it.
+	 */
+	if (desc == &hammer2_strategy_write_desc) {
+		xop->mtid = hammer2_trans_sub(ip1->pmp);
+		HAMMER2_DEBUG_WRITE_TID(ip1->pmp, &xop->mtid);
+	}
 	if (!(xop->flags & HAMMER2_XOP_STRATEGY))
 		hammer2_xop_testset_ipdep(ip1);
 	if (xop->ip2)
