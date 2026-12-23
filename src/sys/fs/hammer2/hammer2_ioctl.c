@@ -254,7 +254,7 @@ static int
 hammer2_lease_owns_files(hammer2_dev_t *hmp, const struct uuid *clid)
 {
 	hammer2_pfs_t *pmp;
-	int i, j;
+	int i, j, n = 0;
 
 	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
 		if (pmp->iroot == NULL ||
@@ -263,12 +263,13 @@ hammer2_lease_owns_files(hammer2_dev_t *hmp, const struct uuid *clid)
 		i = hammer2_lease_slot(pmp);
 		if (i < 0 || pmp->pfs_hmps[i] != hmp)
 			continue;
+		hammer2_spin_sh(&pmp->blockset_spin);
 		for (j = 0; j < HAMMER2_SET_COUNT; ++j)
-			if (pmp->pfs_iroot_blocksets[i].blockref[j].type !=
-			    HAMMER2_BREF_TYPE_EMPTY)
-				return (1);
+			n += pmp->pfs_iroot_blocksets[i].blockref[j].type !=
+			    HAMMER2_BREF_TYPE_EMPTY;
+		hammer2_spin_unsh(&pmp->blockset_spin);
 	}
-	return (0);
+	return (n != 0);
 }
 
 /*
@@ -767,12 +768,13 @@ hammer2_ioctl_pfs_create(hammer2_inode_t *ip, void *data)
 	/*
 	 * Linux: nor is one whose cluster's rows here still carry the record
 	 * of the tree that was deleted, which would put this empty one ahead
-	 * of the members that hold the cluster's.  The rows go first.
+	 * of the members that hold the cluster's, or say that it has files
+	 * no pass may replace (HAMMER2_LEASE_CUT_OWN).  The rows go first.
 	 */
 	hammer2_voldata_lock(hmp);
 	hammer2_lease_read_locked(hmp, &pfs->pfs_clid, &rec);
 	hammer2_voldata_unlock(hmp);
-	if (rec.lease_term) {
+	if (rec.lease_term || rec.lease_cut) {
 		error = EBUSY;
 		goto unlock;
 	}

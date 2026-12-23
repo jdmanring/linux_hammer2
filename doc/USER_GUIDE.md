@@ -224,10 +224,13 @@ are lost: two hosts that both leave go on with two different copies. To
 give it members later, take a snapshot of its PFS, which is a cluster of
 its own, and make the new cluster around that.
 
-A member's disk put back from an older image votes on what it has
-forgotten and can elect a member that lacks an acknowledged write. After
-rolling a disk back, delete that host's PFS and rows and add it as a
-blank member.
+Do not put a member's disk back from an older image, a virtual machine's
+snapshot included, and let it join as it is. It votes on what it has
+forgotten and can elect a member that lacks an acknowledged write. If the
+image was taken while that host was the writer, it can be elected itself,
+and its older files then replace the newer ones on every other host. After
+rolling a disk back, and before its links are dialed, delete that host's
+PFS and rows and add it as a blank member.
 
 An `fsync` on the holder returns once the other master's pass holds the
 write. It answers `ETIMEDOUT` after `lease_ack_ms` (30 s by default)

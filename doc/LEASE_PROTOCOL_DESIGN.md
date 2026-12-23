@@ -2796,7 +2796,7 @@ each guest's captured log. The fault placement column names the knob.
 | A/B partition while C reachable to one side | three masters (`H2_THREE=minority`); the control is the module without the majority test, since a row removed on one side is refused and forks nothing | the majority side's line | the side with two members | the lone side's unacknowledged writes discarded at rejoin | lone side `EIO` after its bound; mounts `ENOTCONN` | the lone side rejoins as a replica and does not regain write on heal | 4 |
 | all but one master disappear (`quorum_loss`) | every R gone | as of the last acknowledged cut | none writable | nothing acknowledged after the loss | H `EIO` once its bound passes; a surviving R holds no term | members return, election by level | 3.2 (two), 4 (three) |
 | stale master reconnects (`stale_rejoin`) | a demoted H returns after T+1 wrote | the new holder's line; the stale writes absent | the members at T+1 | the stale writes never acknowledged | the stale host's mounts `EROFS` (another holds the term) | demotion pass under section 7's rule 2, then a replica; the pass's duration printed beside the tree's size, and with two masters the new holder's first `fsync` latency beside it (section 1) | 3.2, 4 |
-| master storage stale but reachable | a guest restored from an older image (`H2_THREE=quorum`) | the current line | unchanged | unchanged | none to clients; the stale member's candidacy refused | it never wins, is never a source, is overwritten as a replica | 4 |
+| master storage stale but reachable | a guest that was a replica, restored from an older image (`H2_THREE=quorum`) | the current line | unchanged | unchanged | none to clients; the stale member's candidacy refused | it never wins, is never a source, is overwritten as a replica; an image of the last holder wins (section 17), so no disk is put back under a member | 4 |
 | client disappears during a transaction | the client is H's own host (no forwarding, section 10 item 5): a power cut between a write and its `fsync`'s acknowledgment | as of the last acknowledged cut; the unacknowledged write absent or present, both media equal after settle | as "A dies after commit acknowledgment" | the in-flight `fsync` never returned | none (the caller is gone) | as that cell | 3.2 |
 | client reconnects after MESI expiration | none in P8 | | | | | the deferral row under decision D with its trigger | 7 (row) |
 | transport reconnect during synchronization | a redial during a pass (`H2_WIRE_CUT=disconnect`) | unchanged; the pass resumes or reruns | unchanged | the pass's target kept until a verified pass | none inside the bound | the redial renews; the pass reruns | 3.2 |
@@ -3069,7 +3069,7 @@ cell map as section 13 confirms or corrects it.
 | node failure | silence on every link; the replicas cannot tell it from a partition and do not need to, since the bound treats both alike | "A dies after commit acknowledgment", the holder's guest destroyed; 3.2 with two masters, 4 with three |
 | network partition | the holder is alive and sees the silence itself: it reaches its bound and enters the shutdown state, which is what separates it from node failure, on the holder's side only | "B loses connectivity to A" (section 8's cells), reading both sides; 3.2 |
 | quorum loss | no majority: the holder enters the shutdown state at its bound, a replica holds no term and grants nothing it cannot, writes and acknowledgments stop | `quorum_loss`, all but one master gone; 3.2 (two), 4 (three) |
-| stale master | a demoted holder or a replica restored from an older image: it never wins (section 3's record), its source is the term's holder, and its own writes are overwritten by the demotion pass (section 7) | `stale_rejoin` and "master storage stale but reachable"; 3.2 and 4 |
+| stale master | a demoted holder, or a replica restored from an older image: it never wins (section 3's record), its source is the term's holder, and its own writes are overwritten by the demotion pass (section 7) | `stale_rejoin` and "master storage stale but reachable"; 3.2 and 4 |
 | soft-master operation | a local read under lost quorum that may present stale data as current | out of P8: Dillon's soft-master mode, which the cluster note sets outside P8's modes (`CLUSTER_PROTOCOL_DESIGN.md:1749-1752`); a lease PFS answers `EIO` in the shutdown state (section 9) |
 | synchronized slave | a SLAVE beside a lease cluster: its source is the term's holder by the same rule as a replica's (section 5), never a quorum focus, and it answers nothing in the election | a SLAVE on a host that is no member, read through one handover and one lapse, at stage 4 (section 13, "The SLAVE beside a lease, as built") |
 | snapshot and autosnap state | a snapshot is a local single-MASTER PFS with no row and no thread (`hammer2_vfsops.c:806-809`), so it is outside the lease; the pass's own `.h2sync-*` snapshots are the pass's | out of P8: snapshots of a lease PFS are not replicated, and autosnap is DragonFly's userland; the pass's snapshots are read by every pass cell already |
@@ -3504,9 +3504,20 @@ that promise out.
 All of it rests on two things a member's device must do. It keeps what it
 acknowledged once a cache flush returned, and its media never goes back
 in time. A member that loses either has forgotten a grant or an
-acknowledged write and votes all the same. One restored from an older
-image never wins, since the voters lead it, but its own vote can elect a
-member that lacks the write it forgot.
+acknowledged write and votes all the same. One restored from an image of
+an earlier term never wins, since the voters lead it, but its own vote can
+elect a member that lacks the write it forgot. One restored from an image
+taken while it held the cluster's last term does win: its record says held,
+which ranks above a replica's cut (section 3), and the others then copy its
+older tree over writes they acknowledged. The voters cannot tell it from a
+holder that lost its power. The cut a replica records is a transaction id
+the holder draws after the commit its snapshot copies, so a holder's own
+media may name nothing as late, and a test of the candidate's newest id
+against that cut would refuse a sound holder after a power cut. To tell the
+two apart each replica would have to record how far the holder's media had
+come at its last pass, which the record has no room for. So a disk is not
+put back under a member: the operator takes the member out and adds it
+blank (doc/USER_GUIDE.md).
 
 #### Leaving and replacing, as built
 

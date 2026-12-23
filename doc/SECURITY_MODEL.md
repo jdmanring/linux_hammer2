@@ -38,7 +38,9 @@ over a failed flush, where DragonFly writes it and returns the error.
 A lease cluster asks one thing more. A member's vote rests on its device
 remembering what it granted and what it acknowledged, so one that loses a
 flushed write, or is put back from an older image, votes on what it has
-forgotten and can elect a member that lacks an acknowledged write. Take
+forgotten and can elect a member that lacks an acknowledged write. An image
+taken while the member was the writer is worse: the member can be elected
+on it, and the others copy its older files over the newer ones. Take
 such a member out and add it as a new one.
 
 `fsync` commits: after flushing the file's data and the inode's chains it
