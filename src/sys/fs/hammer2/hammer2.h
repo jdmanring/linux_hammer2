@@ -2015,6 +2015,8 @@ void hammer2_lease_dev_error(const hammer2_dev_t *);
 int hammer2_lease_renew_serve(hammer2_peer_t *, kdmsg_msg_t *);
 int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 int hammer2_lease_nmembers(hammer2_pfs_t *, hammer2_dev_t **);
+int hammer2_lease_left_locked(hammer2_dev_t *, const struct uuid *);
+int hammer2_lease_replica_rows(hammer2_pfs_t *);
 int hammer2_lease_follower(hammer2_pfs_t *);
 void hammer2_lease_replica_update(void);
 int hammer2_lease_joins_writer(hammer2_dev_t *, const hammer2_volconf_t *);

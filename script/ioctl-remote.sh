@@ -353,6 +353,15 @@ mount -t hammer2 -o ro $r@ROOT /mnt/h2r || { echo "mount failed"; exit 9; }
 grant 4 ro
 umount /mnt/h2r; echo "umount lease ro $?"
 blockdev --setrw $r
+# The row turned into no master's: ROOT has left its cluster and is written
+# alone, in a term of its own.
+mount -t hammer2 -o ro $r@ROOT /mnt/h2r || { echo "mount failed"; exit 9; }
+/tmp/h2remote leave /mnt/h2r; echo "leave exit $?"
+umount /mnt/h2r; echo "umount leave $?"
+mount -t hammer2 $r@ROOT /mnt/h2r 2> /dev/null; echo "case leave-rw-mount $?"
+echo left > /mnt/h2r/left; sync -f /mnt/h2r; echo "case leave-sync $?"
+umount /mnt/h2r; echo "umount left $?"
+echo "leave-lines $(dmesg | grep -c "lease elect .*: elected, error 0, term 4, members 1, records 1, votes 1,")"
 i=0; until [ -b /dev/disk/by-id/virtio-h2ioerr ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
 d=$(readlink -f /dev/disk/by-id/virtio-h2ioerr); sz=$(blockdev --getsz $d)
 ok="0 $sz flakey $d 0 180 0"; bad="0 $sz flakey $d 0 0 180 1 error_writes"
@@ -479,8 +488,19 @@ is lease-del-slave 0
 is lease-row-final-term 3
 is lease-rw-mount 32
 want "the member whose one row is disabled asked for a term and got none" '^  guest lease-rw-lines 1$'
+want "the exerciser took ROOT out of its cluster" '^  guest leave exit 0$'
+is leave-clid 0
+is leave-retype 0
+is leave-term 3
+is leave-del-last -16
+is leave-add-master -16
+is leave-retype-back -16
+is leave-rows-term 3
+is leave-rw-mount 0
+is leave-sync 0
+want "a member that left is elected alone, a cluster of one" '^  guest leave-lines 1$'
 is grant-ro -30
-media "the media carries row lease at term 3" "$IR" lease 3
+media "the media carries row lease at term 4, the one the member that left was elected in" "$IR" lease 4
 media "the media carries no row lease2" "$IR" lease2 ""
 want "the device-in-error volume was set up" '^  guest errsetup exit 0$'
 is setup-clid 0

@@ -148,11 +148,36 @@ others with three masters.
 Every member runs one version of the driver: unmount the cluster on all
 of them, load the new module on all of them, then mount. A pair upgraded
 one host at a time loses its writer ten seconds after the new module's
-host takes the term. To add a member, write the rows on every device
-first, the new one's included, and dial the new member's links last; to
-take one out, end its links first and delete its rows after. While two
-devices disagree on the number of members no election between them is
-won.
+host takes the term. Every member also runs one `remote_timeout_ms`: a
+member with another value grants no term.
+
+Change the members one at a time, and finish one change before the next:
+
+- To add one, write the rows on every device, the writer's host first and
+  the new member's included, then dial the new member's links. Wait for
+  an `fsync` on the writer that returns 0 and for the new member's kernel
+  log to say its pass verified.
+- To take one out, end its links, and see an `fsync` on the writer return
+  0 without it. On its own host turn its rows into no master's
+  (`h2service add MNT --copyid N --type none`, with the row's cluster id,
+  label and path), which takes its vote away for good. Delete its rows on
+  the hosts that stay and revoke its keys there.
+- To replace one, take the old one out and then add the new one.
+
+The kernel counts members and cannot tell one from another. With an old
+member's keys still good, or a blank member added before the others had
+caught up, a majority can form that lacks an acknowledged write. While two
+devices disagree on the number of members no election between them is won.
+Disabling a row stops service to that member and does not take it out.
+
+A member that has left keeps its files. Mounted read-only it reads its own
+copy; mounted read-write it is a filesystem of its own, which waits for
+nobody, and a pass it had not finished is undone first. It cannot rejoin:
+to put that host back in the cluster, delete the PFS, then its rows, and add
+a blank one as a new member.
+The same step is the way out for the last host when the others are lost
+for good. Be sure that they are: two hosts that both leave go on with two
+different copies.
 
 An `fsync` on the holder returns once the other master's pass holds the
 write. It answers `ETIMEDOUT` after `lease_ack_ms` (30 s by default)
@@ -245,7 +270,8 @@ either `subtree_check` or `no_subtree_check`, and supports
 `name_to_handle_at(2)` and `open_by_handle_at(2)`. A handle names its
 file by number and by birth time, so one kept from a lost file, or from
 before the volume was formatted again, answers `ESTALE` and never another
-file. Handles made before 1.0.182 carry the number alone and are still
+file. The mount's root directory is the exception: its handle is accepted
+on whatever volume is mounted there. Handles made before 1.0.182 carry the number alone and are still
 accepted.
 
 ## Checking a volume

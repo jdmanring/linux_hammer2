@@ -45,7 +45,9 @@ a filesystem across volumes, and the module's own options are `emerg`,
 ten). A TLS link also needs `tlshd` from ktls-utils running on each
 host; 1.5.0 is the version tested. Three module
 parameters bear on the link: `remote_timeout_ms` (10000, writable)
-bounds a request's wait for the peer, `cluster_tls_timeout_ms` (10000,
+bounds a request's wait for the peer and is a lease's length, so every
+member of a lease cluster runs one value (a member with another grants
+no term), `cluster_tls_timeout_ms` (10000,
 fixed at load) bounds a handshake, and `cluster_tls_required` (0)
 refuses an intake that asks for no TLS when set to 1. A fourth,
 `lease_ack_ms` (30000, writable), bounds a lease holder's `fsync`

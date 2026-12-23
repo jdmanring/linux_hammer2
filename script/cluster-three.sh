@@ -80,6 +80,13 @@
 #             its own device then raise what its fsync waits for, and a
 #             snapshot of the holder's tree, whose cluster id is its own, is
 #             mounted read-write and written with no term.
+#   leave     a member held inside the pass that copies the holder's last file
+#             leaves the cluster: its rows are turned into no master's. It
+#             reads its own copy, is elected alone, puts back the unfinished
+#             pass, writes and waits for nobody, and no MASTER row brings it
+#             back. The two that stay move the lease between them, and take
+#             no vote and no byte from it. It returns as a blank member, whose
+#             PFS cannot be made before the old one's rows are deleted.
 #   midpass   the holder's power is cut while both others are held inside the
 #             pass that copies its last file. The one elected has the file on
 #             its media in part and no pass verified it, so its election rolls
@@ -127,7 +134,7 @@ RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
-case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
+case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|leave:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
 cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 sshof() { case $1 in A) echo "$SA";; B) echo "$SB";; C) echo "$SC";; esac; }
 domof() { case $1 in A) echo "$GA";; B) echo "$GB";; C) echo "$GC";; esac; }
@@ -350,6 +357,21 @@ way)	# way <tag> <file>: a snapshot of CL, a PFS of a cluster id of its own, wri
 	dd if=/dev/urandom of=/mnt/h2out/way bs=64k count=4 conv=fsync 2> /dev/null; r="$r $?"; sync -f /mnt/h2out; r="$r $?"
 	umount /mnt/h2out; r="$r $?"; hammer2 -s $R pfs-delete OUT > /dev/null 2>&1; echo "$2-rc $r $?"
 	echo "$2-elects $(( $(klog 'hammer2: lease elect') - e0 ))"
+	;;
+anew)	# anew <tag> <clid> <row> <host> <port> <row> <port>: this host's CL deleted and a blank one made
+	umount $C; hammer2 -s $R pfs-delete CL > /dev/null 2>&1; echo "$2-delpfs $?"
+	hammer2 -s $R -t MASTER -u "$3" pfs-create CL > /dev/null 2>&1; r=$?; echo "$2-early-rc $((r != 0))"
+	r=; for w in $4 $7; do /tmp/h2service del $R --copyid "$(cat /tmp/h2three.id-$w)" > /dev/null 2>&1; r="$r $?"; done; echo "$2-dels${r}"
+	hammer2 -s $R -t MASTER -u "$3" pfs-create CL > /dev/null 2>&1; echo "$2-create $?"
+	h=$5; set -- "$2" "$3" "$4" "$6" "$7" "$8"
+	for w in "$3 $4" "$5 $6"; do
+		/tmp/h2service add $R --clid "$2" --label ${w% *} --path "span:$h:${w#* }" | sed -n 's/^h2service: added copyid=//p' > /tmp/h2three.id-${w% *}
+	done
+	sync -f $R; mount -t hammer2 -o ro /dev/vdb@CL $C; echo "$1-cl $?"
+	;;
+gone)	# gone <tag> <row> <clid>: the row, of that cluster still, turned into no master's
+	/tmp/h2service add $R --copyid "$(cat /tmp/h2three.id-$3)" --clid "$4" --label $3 --path span:left:1 --type "${5:-none}" > /dev/null 2> /tmp/h2three.gone; echo "$2-rc $?"
+	echo "$2-err $(sed -n 's/^h2service: REMOTE_ADD: //p' /tmp/h2three.gone)"
 	;;
 leave)
 	t0=$(date +%s%N)
@@ -719,6 +741,30 @@ steps_member() {
 	phase $O three.sh way wy2 wo
 	H=$O FT=3
 }
+steps_leave() {
+	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; done
+	O=$Q N=$S
+	# O leaves from inside the pass that copies w2, which P and N hold
+	phase $O lease.sh param rh sync_round_hold_ms 20000
+	phase $P lease.sh write w2; phase $O lease.sh held hd; phase $O lease.sh param rz sync_round_hold_ms 0
+	phase $O three.sh gone ga p$P "$clid"; phase $O three.sh gone gb p$N "$clid"
+	phase $O lease.sh read r1 w1
+	phase $O lease.sh rw oo; phase $O lease.sh rollback rb
+	phase $O lease.sh read o1 w1; phase $O lease.sh read o2 w2; phase $O lease.sh write wo
+	phase $O three.sh gone gc p$P "$clid" master
+	for g in $P $N; do phase $g three.sh del dx p$O; done
+	# the two that stay go on, with O up beside them holding a term of its own
+	phase $P lease.sh write w3; phase $N three.sh has h3 w3
+	phase $P lease.sh ro lo; phase $N lease.sh rw nn; phase $N lease.sh write w4; phase $P three.sh has h4 w4
+	phase $P lease.sh read p4 w4; phase $P lease.sh read po wo
+	# the way back is a blank member: its PFS deleted, then its rows, then both made anew
+	phase $O three.sh anew an "$clid" p$P "$HOST_ADDR" "$(portof $P$O)" p$N "$(portof $N$O)"
+	for g in $P $N; do phase $g three.sh row p$O "$clid" "$HOST_ADDR" "$(portof $g$O)"; done
+	link d1 $P $O; link d1 $N $O
+	phase $N lease.sh write w5; for g in $P $O; do phase $g three.sh has h5 w5; done
+	H=$N FT=2
+}
 steps_midpass() {
 	phase $P lease.sh rw lm; phase $P lease.sh write w1
 	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
@@ -946,10 +992,23 @@ checks_member() {
 	is $P dx-rc 1 && is $P dx-err "Device or resource busy" && is $P dx-rows 1 && is $P dx-ended 0 && is $N wm-rc 0 && got $P h4; check "last row: its delete is refused, and the member goes on copying" $? "rc $(val $P dx-rc) '$(val $P dx-err)', rows $(val $P dx-rows), ended $(val $P dx-ended); $(wrote $N wm); $(gotw $P h4)"
 	is $O bo-root-rc 0 && is $O bo-cl-rc 0 && got $O h5 && is $N wr-rc 0 && got $P h6 && got $O h6; check "return: with a row on every device and its links last, the member copies what it missed and what follows" $? "$(gotw $O h5); $(wrote $N wr); $(gotw $P h6); $(gotw $O h6)"
 	is $N wl-rc 0 && is $N l2-rc 0 && is $O on-rc 0 && is $O on-mode rw && case $(val $O on-last) in "elected, error 0, term 3, members 3, records 3, votes "[23]", peer CL, record term 3 data_term 3 held 1") ;; *) false;; esac && is $O wo-rc 0 && got $P h7 && got $N h7; check "return: it is elected at term 3 among three, and both others copy its file" $? "$(el $O on); $(wrote $O wo); $(gotw $P h7); $(gotw $N h7)"
-	is $P lt-remote_timeout_ms 5000 && lost $N nt "no majority would grant a term" 30 2 "term 1 data_term 1 held 0"; check "bound: a member whose remote_timeout_ms is not the candidate's grants it no term" $? "$(el $N nt)"
+	m=2; is $P lt-remote_timeout_ms 5000 && lost $N nt "no majority would grant a term" 30 2 "term 1 data_term 1 held 0"; r=$?; m=3; check "bound: a member whose remote_timeout_ms is not the candidate's grants it no term" $r "$(el $N nt)"
 	is $O row-px-rc 0 && is $O row-py-rc 0 && is $O wx-err "Connection timed out" && [ "$(num "$(val $O wx-ms)" 0)" -ge 5000 ] && is $O wy-rc 0 && got $P h8 && got $N h8 && is $O ex-rc 0 && is $O ey-rc 0; check "added: with two rows more in its term one member's copy no longer answers the holder's fsync, and two do" $? "$(wrote $O wx); $(wrote $O wy); $(gotw $P h8); $(gotw $N h8); dels $(val $O ex-rc) $(val $O ey-rc)"
 	is $O wy2-rc "0 0 0 0 0 0" && [ "$(val $O wy2-elects)" = 0 ] && [ -n "$(val $O wy2-sum)" ] && is $O wy2-sum "$(val $O wo-sum)"; check "way out: a snapshot of the holder's tree mounts read-write, reads wo and takes a write, with no term asked for" $? "snapshot, mount, write, sync, unmount, delete rc $(val $O wy2-rc); elections $(val $O wy2-elects); sum $(val $O wy2-sum), wo's $(val $O wo-sum)"
 	want=29 what="w1, wq, wn, wm, wr, wl, wo, wx, wy and the 20 fsynced"
+}
+checks_leave() {
+	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
+	ge $O hd-held 1 && ge $O hd-acted 1 && is $P w2-rc 0; check "cut: O was held inside the pass that copies w2, which the others hold" $? "held $(val $O hd-held) acted $(val $O hd-acted); $(wrote $P w2)"
+	is $O ga-rc 0 && is $O gb-rc 0 && is $O r1-rc 0 && is $O r1-sum "$(val $P w1-sum)"; check "leave: O's two rows are no master's, and its read-only mount reads its own copy of w1 with no holder" $? "rc $(val $O ga-rc) $(val $O gb-rc); w1 rc $(val $O r1-rc) '$(val $O r1-err)' sum $(val $O r1-sum), P's $(val $P w1-sum)"
+	is $O oo-rc 0 && is $O oo-mode rw && is $O oo-last "elected, error 0, term 2, members 1, records 1, votes 1, peer none, record term 2 data_term 2 held 1"; check "alone: O is elected by itself, a cluster of one" $? "$(el $O oo)"
+	is $O rb-asked 1 && is $O rb-verified 1 && is $O rb-notver 0 && is $O rb-tgt 0 && is $O o1-rc 0 && is $O o1-sum "$(val $P w1-sum)" && [ "$(num "$(val $O o2-rc)" 0)" != 0 ] && is $O o2-err "No such file or directory"; check "alone: its unfinished pass is rolled back, w1 is whole and w2 is not there" $? "verified $(val $O rb-verified) not $(val $O rb-notver), target left $(val $O rb-tgt); w1 sum $(val $O o1-sum); w2 rc $(val $O o2-rc) '$(val $O o2-err)'"
+	is $O wo-rc 0 && [ "$(num "$(val $O wo-ms)" 99999)" -lt 5000 ]; check "alone: its write and fsync wait for nobody" $? "$(wrote $O wo)"
+	is $O gc-rc 1 && is $O gc-err "Device or resource busy"; check "back: a MASTER row does not bring it back" $? "rc $(val $O gc-rc) '$(val $O gc-err)'"
+	is $P w3-rc 0 && got $N h3 && m=2 && won $N nn 2 2 2; r=$?; m=3; [ $r = 0 ] && is $N w4-rc 0 && got $P h4; check "stay: the other two go on, and N is elected by P's vote and its own" $? "$(wrote $P w3); $(gotw $N h3); $(el $N nn); $(wrote $N w4); $(gotw $P h4)"
+	is $P p4-rc 0 && is $P p4-sum "$(val $N w4-sum)" && [ "$(num "$(val $P po-rc)" 0)" != 0 ] && is $P po-err "No such file or directory"; check "stay: P's source is N and never O, which holds a term of its own" $? "w4 rc $(val $P p4-rc) sum $(val $P p4-sum), N's $(val $N w4-sum); wo rc $(val $P po-rc) '$(val $P po-err)'"
+	is $O an-delpfs 0 && is $O an-early-rc 1 && is $O an-dels "0 0" && is $O an-create 0 && is $O an-cl 0 && is $N w5-rc 0 && got $P h5 && got $O h5; check "anew: O's PFS deleted, a blank one of the cluster is refused until its rows are, and as a new member it copies the holder" $? "pfs-delete rc $(val $O an-delpfs), pfs-create over the rows rc $(val $O an-early-rc), rows deleted rc $(val $O an-dels), pfs-create rc $(val $O an-create), mount rc $(val $O an-cl); $(wrote $N w5); $(gotw $P h5); $(gotw $O h5)"
+	want=5 what="w1 to w5, without wo"
 }
 checks_midpass() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"

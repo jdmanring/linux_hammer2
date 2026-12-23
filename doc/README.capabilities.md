@@ -265,6 +265,8 @@ read in a model alone.
   `EBUSY` where another election or a rollback is not over.
 - One more or one fewer master is a change made by hand, in the order that
   `doc/LEASE_PROTOCOL_DESIGN.md` gives.
+- A master can leave its cluster and be written alone, a choice it cannot
+  take back (`doc/USER_GUIDE.md`).
 
 ## The ioctl surface, against DragonFly's
 
@@ -317,7 +319,9 @@ command; the comment above the entry has the reasoning. The commands
 marked "writes" refuse a read-only mount with `EROFS`, a device in
 error with `EIO`, and a frozen filesystem with `EBUSY` where a VFS
 write would sleep. `REMOTE_ADD`, `REMOTE_DEL` and `REMOTE_REP` do too, and
-the first two answer `EBUSY` for a row that holds a lease term.
+the first two answer `EBUSY` where the change would drop the last row that
+holds a lease term of a PFS that is there, and `REMOTE_ADD` where it would make a member of a
+PFS written with no lease or of one that left its cluster.
 
 The directive column is DragonFly's `hammer2(8)` at `250a8b4`
 (`sbin/hammer2`). The last column is what issues the command in this

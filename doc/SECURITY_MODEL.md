@@ -35,6 +35,12 @@ writes on the device are refused with `EIO`, the next sync of each PFS
 answers `EIO` and turns its mount read-only, and no header is written
 over a failed flush, where DragonFly writes it and returns the error.
 
+A lease cluster asks one thing more. A member's vote rests on its device
+remembering what it granted and what it acknowledged, so one that loses a
+flushed write, or is put back from an older image, votes on what it has
+forgotten and can elect a member that lacks an acknowledged write. Take
+such a member out and add it as a new one.
+
 `fsync` commits: after flushing the file's data and the inode's chains it
 runs the same PFS sync `syncfs(2)` runs, through the volume header and
 both cache flushes, so a file `fsync` returned on survives a power cut.

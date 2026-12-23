@@ -187,20 +187,29 @@ hammer2_ioctl_remote_check(hammer2_volconf_t *copy)
  * row, of a cluster this member has granted a term in.  Removing the last
  * row carries the term away, and an add would bring it back as zero, a term
  * this member could grant twice (doc/LEASE_PROTOCOL_DESIGN.md, section 12);
- * removing the last MASTER row makes this member no member, which writes with
- * no term.  The caller holds the volume data lock.
+ * removing the last MASTER row takes this member out of the cluster, which an
+ * ADD asks for by that row's type NONE and nothing does by the way.  With
+ * the cluster's PFS deleted from this device its record is of no tree, and the
+ * rows go.  Under hammer2_mntlk, and the caller holds the volume data lock.
  */
 static int
 hammer2_ioctl_remote_holds_term(hammer2_dev_t *hmp, int copyid)
 {
 	hammer2_volconf_t *v = &hmp->voldata.copyinfo[copyid];
+	const struct uuid clid = v->pfs_clid;	/* the row is packed */
 	hammer2_volconf_t *o, rec;
+	hammer2_pfs_t *pmp;
 	int i, n;
 
 	if (v->copyid == 0)
 		return (0);
 	n = hammer2_lease_read_locked(hmp, &v->pfs_clid, &rec);
 	if (rec.lease_term == 0)
+		return (0);
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry)
+		if (bcmp(&pmp->pfs_clid, &clid, sizeof(clid)) == 0)
+			break;
+	if (pmp == NULL)
 		return (0);
 	if (n == 1 || v->remote_pfs_type != HAMMER2_PFSTYPE_MASTER)
 		return (n == 1);
@@ -222,6 +231,7 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 {
 	hammer2_ioc_remote_t *remote = data;
 	hammer2_volconf_t rec;	/* XXX Linux: the lease record */
+	struct uuid clid;	/* XXX Linux */
 	hammer2_pfs_t *pmp = ip->pmp;
 	hammer2_dev_t *hmp;
 	int copyid = remote->copyid;
@@ -269,14 +279,27 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 	 * userland's bytes for it are ignored.  A cluster with no row here
 	 * starts at zero.  A row written over another cluster's row deletes
 	 * that row, and is refused as its delete would be, and so is one
-	 * that turns a MASTER row into another type's.
+	 * that turns a MASTER row into another type's.  NONE is how a member
+	 * leaves its cluster (hammer2_lease_left_locked()).
 	 */
 	if ((bcmp(&hmp->voldata.copyinfo[copyid].pfs_clid,
 	    &remote->copy1.pfs_clid, sizeof(remote->copy1.pfs_clid)) != 0 ||
 	    (hmp->voldata.copyinfo[copyid].remote_pfs_type ==
 	    HAMMER2_PFSTYPE_MASTER &&
-	    remote->copy1.remote_pfs_type != HAMMER2_PFSTYPE_MASTER)) &&
+	    remote->copy1.remote_pfs_type != HAMMER2_PFSTYPE_MASTER &&
+	    remote->copy1.remote_pfs_type != HAMMER2_PFSTYPE_NONE)) &&
 	    hammer2_ioctl_remote_holds_term(hmp, copyid)) {
+		error = EBUSY;
+		goto failed;
+	}
+	/*
+	 * XXX Linux: a member that left does not come back.  It may have
+	 * written a term of its own since, whose number and record could lead
+	 * the cluster's and put its tree over acknowledged writes.
+	 */
+	clid = remote->copy1.pfs_clid;		/* the row is packed */
+	if (remote->copy1.remote_pfs_type == HAMMER2_PFSTYPE_MASTER &&
+	    hammer2_lease_left_locked(hmp, &clid)) {
 		error = EBUSY;
 		goto failed;
 	}
@@ -320,6 +343,7 @@ hammer2_ioctl_remote_del(hammer2_inode_t *ip, void *data)
 	if (hammer2_dev_in_error(hmp))	/* Linux */
 		return (EIO);
 	remote->copy1.path[sizeof(remote->copy1.path) - 1] = 0;
+	hammer2_lk_ex(&hammer2_mntlk);	/* Linux: as the ADD above */
 	hammer2_voldata_lock(hmp);
 	if (copyid < 0) {
 		/* XXX Linux: to 254, was HAMMER2_COPYID_COUNT */
@@ -349,11 +373,9 @@ hammer2_ioctl_remote_del(hammer2_inode_t *ip, void *data)
 	hammer2_volconf_update(hmp, copyid);
 failed:
 	hammer2_voldata_unlock(hmp);
-	if (error == 0) {	/* Linux: as the ADD above */
-		hammer2_lk_ex(&hammer2_mntlk);
+	if (error == 0)		/* Linux: as the ADD above */
 		hammer2_lease_replica_update();
-		hammer2_lk_unlock(&hammer2_mntlk);
-	}
+	hammer2_lk_unlock(&hammer2_mntlk);
 	return (error);
 }
 
@@ -606,6 +628,7 @@ hammer2_ioctl_pfs_create(hammer2_inode_t *ip, void *data)
 	hammer2_ioc_pfs_t *pfs = data;
 	hammer2_inode_t *nip = NULL;
 	hammer2_pfs_t *xpmp;	/* Linux */
+	hammer2_volconf_t rec;	/* Linux */
 	hammer2_tid_t mtid;
 	int error;
 
@@ -685,6 +708,18 @@ hammer2_ioctl_pfs_create(hammer2_inode_t *ip, void *data)
 			error = EBUSY;
 			goto unlock;
 		}
+	}
+	/*
+	 * Linux: nor is one whose cluster's rows here still carry the record
+	 * of the tree that was deleted, which would put this empty one ahead
+	 * of the members that hold the cluster's.  The rows go first.
+	 */
+	hammer2_voldata_lock(hmp);
+	hammer2_lease_read_locked(hmp, &pfs->pfs_clid, &rec);
+	hammer2_voldata_unlock(hmp);
+	if (rec.lease_term) {
+		error = EBUSY;
+		goto unlock;
 	}
 
 	hammer2_trans_init(hmp->spmp, HAMMER2_TRANS_ISFLUSH);

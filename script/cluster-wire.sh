@@ -2290,7 +2290,7 @@ while True: signal.pause()' $l < /dev/null > /dev/null 2>&1 &
 fh)	# fh <tag> [save]: file handles kept of CL's files, or each opened again
 	if [ "${3:-}" = save ]; then /tmp/h2fh -s /tmp/h2fh.kept $C/lease-*; echo "$2-rc $?"
 	elif [ "${3:-}" = lost ]; then	# with no link: what the decoder itself answers, which open_by_handle_at makes ESTALE and nfsd does not
-		t=/sys/kernel/tracing; echo 'r:h2fh hammer2:hammer2_fh_to_dentry ret=$retval:s64' > $t/kprobe_events; echo "$2-probe $?"
+		t=/sys/kernel/tracing; mountpoint -q $t || mount -t tracefs nodev $t; echo 'r:h2fh hammer2:hammer2_fh_to_dentry ret=$retval:s64' > $t/kprobe_events; echo "$2-probe $?"
 		echo 1 > $t/events/kprobes/h2fh/enable; /tmp/h2fh -o $C /tmp/h2fh.kept > /dev/null; echo 0 > $t/events/kprobes/h2fh/enable
 		echo "$2-calls $(grep -c 'h2fh: ' $t/trace)"; echo "$2-again $(grep -c 'ret=-110$' $t/trace)"; echo "$2-stale $(grep -c 'ret=-116$' $t/trace)"; echo > $t/kprobe_events
 	else /tmp/h2fh -o $C /tmp/h2fh.kept | sed "s/^fh-/$2-/"; fi;;

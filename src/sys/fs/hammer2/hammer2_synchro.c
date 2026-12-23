@@ -1399,7 +1399,8 @@ hammer2_sync_noroom(hammer2_thread_t *thr, int sixteenths)
  * root is stamped by the snapshot pass that verifies, and an idle
  * source costs that pass's idle test, so nothing is lost.  The
  * holder takes no pass in its term (route 3), so a replica is the
- * only lease member that reaches here.  A SLAVE beside a lease runs none
+ * only lease member that reaches here, with one that has left its cluster
+ * and has nobody to copy.  A SLAVE beside a lease runs none
  * for the same reason: nothing of a live pass says what term it read.
  */
 static int
@@ -1409,7 +1410,7 @@ hammer2_sync_pass_live(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 
 	if (hammer2_sync_noroom(thr, 5))	/* XXX Linux */
 		return (0);
-	if ((READ_ONCE(thr->pmp->lease_replica) ||
+	if ((hammer2_lease_member(thr->pmp, NULL) ||
 	    hammer2_lease_follower(thr->pmp))
 #if defined(HAMMER2_LOCKDEBUG)
 	    && !READ_ONCE(hammer2_sync_lease_live)

@@ -14,7 +14,8 @@
  * HAMMER2_INVARIANTS and answers EOPNOTSUPP otherwise.
  *
  * `leaseadd` and `lease` drive the rows a granted term lives in, around
- * a grant the script makes between them.
+ * a grant the script makes between them, and `leave` turns the last of them
+ * into no master's, which takes ROOT out of its cluster.
  *
  * Output is one `case <name> <value>` line per case, value being 0 for
  * success or the negated errno, as test/hammer2-ioctl-exercise.c prints,
@@ -376,6 +377,31 @@ run_lease(void)
 	say("lease-row-final-term", term_of("lease"));
 }
 
+/* `leave`: the member's last MASTER row turned into no master's. */
+static void
+run_leave(void)
+{
+	hammer2_ioc_remote_t r;
+	struct uuid c;
+
+	say("leave-clid", clid_of("ROOT", &c));
+	memset(&r, 0, sizeof(r));
+	r.copyid = find("lease");
+	r.fd = -1;
+	strcpy((char *)r.copy1.path, "lease");
+	r.copy1.remote_pfs_type = HAMMER2_PFSTYPE_NONE;
+	r.copy1.pfs_clid = c;
+	say("leave-retype", req(HAMMER2IOC_REMOTE_ADD, &r));
+	say("leave-term", term_of("lease"));
+	/* The term stays, and no MASTER row brings the member back. */
+	say("leave-del-last", del(-1, "lease"));
+	say("leave-add-master", addc(-1, "back", &c, &r));
+	r.copyid = find("lease");
+	r.copy1.remote_pfs_type = HAMMER2_PFSTYPE_MASTER;
+	say("leave-retype-back", req(HAMMER2IOC_REMOTE_ADD, &r));
+	say("leave-rows-term", term_of("lease"));
+}
+
 static void
 run_errsetup(void)
 {
@@ -470,10 +496,11 @@ main(int argc, char **argv)
 {
 	if (!(argc == 3 && (!strcmp(argv[1], "rw") || !strcmp(argv[1], "ro") ||
 	    !strcmp(argv[1], "errsetup") || !strcmp(argv[1], "errafter") ||
-	    !strcmp(argv[1], "leaseadd") || !strcmp(argv[1], "lease"))) &&
+	    !strcmp(argv[1], "leaseadd") || !strcmp(argv[1], "lease") ||
+	    !strcmp(argv[1], "leave"))) &&
 	    !(argc == 4 && !strcmp(argv[1], "err"))) {
 		fprintf(stderr, "usage: h2ioctl-remote rw|ro|errsetup|errafter|"
-		    "leaseadd|lease <mount>, h2ioctl-remote err <mount> "
+		    "leaseadd|lease|leave <mount>, h2ioctl-remote err <mount> "
 		    "<file>\n");
 		return (2);
 	}
@@ -494,6 +521,8 @@ main(int argc, char **argv)
 		run_leaseadd();
 	else if (!strcmp(argv[1], "lease"))
 		run_lease();
+	else if (!strcmp(argv[1], "leave"))
+		run_leave();
 	else
 		run_errafter();
 	close(fd);

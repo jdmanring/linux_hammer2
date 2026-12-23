@@ -2847,7 +2847,8 @@ next_hmp:
 	 * Linux: set after the root seed, which reads this member's own
 	 * element as any mount does; the superblock is not visible before.
 	 */
-	WRITE_ONCE(pmp->lease_replica, rdonly && member);
+	WRITE_ONCE(pmp->lease_replica,
+	    rdonly && hammer2_lease_replica_rows(pmp));
 	hammer2_lk_unlock(&hammer2_mntlk);
 	hstrfree(devstr);
 
@@ -3949,7 +3950,7 @@ hammer2_reconfigure(struct fs_context *fc)
 		hammer2_lease_holder_set(pmp, 0, 0, 0);
 		wake_up_all(&pmp->lease_ack_wq);	/* Linux: fsyncs see the term end */
 		/* Linux: and a member read-only is a replica (R1) */
-		WRITE_ONCE(pmp->lease_replica, hammer2_lease_member(pmp, NULL));
+		WRITE_ONCE(pmp->lease_replica, hammer2_lease_replica_rows(pmp));
 		if (pmp->lease_replica)	/* Linux: its source, once more */
 			hammer2_lease_reregister(pmp, 0);
 		hammer2_lk_unlock(&hammer2_mntlk);

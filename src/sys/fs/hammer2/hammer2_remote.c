@@ -1214,7 +1214,7 @@ hammer2_remote_pfs(struct hammer2_remote_req *req, int *clindexp,
 	hammer2_dev_t *hmp = req->hmp;
 	struct hammer2_remote *rm = req->rm;
 	hammer2_pfs_t *pmp;
-	int i;
+	int i, left;
 
 	*errorp = 0;
 	*whyp = "no mounted PFS of that cluster on this device";
@@ -1257,6 +1257,14 @@ hammer2_remote_pfs(struct hammer2_remote_req *req, int *clindexp,
 			}
 			if (!hammer2_remote_admitted(hmp, &pmp->pfs_clid, -1)) {
 				*whyp = "no enabled copyinfo row for that cluster";
+				break;
+			}
+			/* its own term would answer a replica as the holder's */
+			hammer2_voldata_lock(hmp);
+			left = hammer2_lease_left_locked(hmp, &pmp->pfs_clid);
+			hammer2_voldata_unlock(hmp);
+			if (left) {
+				*whyp = "this member has left that cluster";
 				break;
 			}
 		}
@@ -5232,7 +5240,8 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 	bool idle;
 	int idle_ok = 1;
 
-	if (term == 0 || READ_ONCE(pmp->lease_acked) >= ticket)
+	if (term == 0 || READ_ONCE(pmp->lease_acked) >= ticket ||
+	    READ_ONCE(pmp->lease_need) == 0)	/* a cluster of one */
 		return (0);
 #if defined(HAMMER2_LOCKDEBUG)
 	if (READ_ONCE(hammer2_lease_ack_off))
@@ -5350,6 +5359,12 @@ hammer2_lease_release(hammer2_pfs_t *pmp)
  * in the disabled ones too.  Disabling a row stops the service of its member
  * and takes nobody out of the majority, or a member with its one row disabled
  * would mount read-write with no term.  The volume data lock is held.
+ *
+ * DEFER(a member replaced while its cluster serves): the rows count members
+ * and name none, so which members make the majority is the operator's order
+ * of steps (doc/LEASE_PROTOCOL_DESIGN.md, "Leaving and replacing, as
+ * built").  The member set carried in the term, and a change of it granted
+ * by a majority of both sets, are the upgrade.
  */
 static int
 hammer2_lease_members_locked(hammer2_dev_t *hmp, const struct uuid *clid)
@@ -5366,6 +5381,22 @@ hammer2_lease_members_locked(hammer2_dev_t *hmp, const struct uuid *clid)
 			++n;
 	}
 	return (n);
+}
+
+/*
+ * Linux: whether this member has left the cluster: its rows name the term it
+ * granted and no other master.  A peer is served nothing of it from then on
+ * (hammer2_remote_pfs()), its vote with the rest, and it is a cluster of one,
+ * whose next read-write mount elects it alone (doc/LEASE_PROTOCOL_DESIGN.md,
+ * section 17).  The volume data lock is held.
+ */
+int
+hammer2_lease_left_locked(hammer2_dev_t *hmp, const struct uuid *clid)
+{
+	hammer2_volconf_t rec;
+
+	return (hammer2_lease_members_locked(hmp, clid) == 0 &&
+	    hammer2_lease_read_locked(hmp, clid, &rec) > 0 && rec.lease_term);
 }
 
 /*
@@ -5693,7 +5724,8 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		why = "more than one local master";
 		goto out;
 	}
-	if ((flags & HAMMER2_LEASE_ELECT_MOUNT) && members < 2) {
+	if ((flags & HAMMER2_LEASE_ELECT_MOUNT) && members < 2 &&
+	    mine.lease_term == 0) {
 		/* the last row went after the mount found one: retry it */
 		error = EROFS;
 		why = "no other member";
@@ -6160,7 +6192,8 @@ hammer2_remote_register(hammer2_peer_t *peer, hammer2_dev_t *cdev,
 	 * Linux: a slot of another link whose span has gone waits for that
 	 * link's work item, which a busy hammer2_mntlk puts off.  The member it
 	 * stood for may be this one, over a newer link, and the two counted
-	 * together would leave pfs_nmasters, which nothing lowers, one high.
+	 * together would leave pfs_nmasters one high, which only leaving the
+	 * cluster lowers (hammer2_lease_replica_rows()).
 	 */
 	for (j = 0; j < HAMMER2_MAXCLUSTER; ++j) {
 		if (pmp->pfs_hmps[j] == NULL ||
@@ -6342,8 +6375,8 @@ hammer2_lease_member(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
 
 /*
  * Linux: how many members the cluster has, this one and those its device's
- * rows name (hammer2_lease_members_locked()), 0 when this one is no member; as
- * above.
+ * rows name (hammer2_lease_members_locked()), 1 when it has left the others
+ * (hammer2_lease_left_locked()) and 0 when this one is no member; as above.
  */
 int
 hammer2_lease_nmembers(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
@@ -6357,12 +6390,32 @@ hammer2_lease_nmembers(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
 	hmp = pmp->pfs_hmps[i];
 	hammer2_voldata_lock(hmp);
 	n = hammer2_lease_members_locked(hmp, &pmp->pfs_clid);
+	if (n || hammer2_lease_left_locked(hmp, &pmp->pfs_clid))
+		++n;
 	hammer2_voldata_unlock(hmp);
-	if (n == 0)
-		return (0);
-	if (hmpp)
+	if (n && hmpp)
 		*hmpp = hmp;
-	return (n + 1);
+	return (n);
+}
+
+/*
+ * Linux: under hammer2_mntlk, whether the rows make a PFS mounted read-only
+ * a replica, which reads the holder's element.  A member that has left reads
+ * its own: no source stays registered, none can again, its masters count as
+ * one, and what it read from the holder is read again.
+ */
+int
+hammer2_lease_replica_rows(hammer2_pfs_t *pmp)
+{
+	int n = hammer2_lease_nmembers(pmp, NULL);
+
+	if (n == 1) {
+		hammer2_remote_detach_why(pmp, "its rows name no other master");
+		pmp->pfs_nmasters = 1;
+		if (READ_ONCE(pmp->lease_replica))
+			atomic_inc_return_release(&pmp->cache_gen);
+	}
+	return (n > 1);
 }
 
 /*
@@ -6444,7 +6497,7 @@ hammer2_lease_replica_update(void)
 		hammer2_pfs_peer_dentries(pmp, pmp->mp);
 		if (pmp->rdonly)
 			WRITE_ONCE(pmp->lease_replica,
-			    hammer2_lease_member(pmp, NULL));
+			    hammer2_lease_replica_rows(pmp));
 		hammer2_lease_need_raise(pmp);
 		hammer2_lease_thr_start(pmp);
 	}

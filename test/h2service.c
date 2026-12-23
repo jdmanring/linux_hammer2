@@ -27,7 +27,8 @@
  *
  *   h2service scan MNT                           the rows, one per line
  *   h2service add  MNT --clid UUID --label L --path span:HOST:PORT
- *                      [--type master|slave]     one row; prints its copyid
+ *                      [--type master|slave|none] [--copyid N]
+ *                                               one row; prints its copyid
  *   h2service del  MNT (--copyid N | --path P)
  *   h2service dial MNT [--keys DIR] [--copyid N] [--timeout-ms N]
  *                      [--tls-role server|client [--tls-keyring SERIAL]
@@ -65,7 +66,7 @@ usage(void)
 {
 	fprintf(stderr,
 	    "usage: h2service scan MNT\n"
-	    "       h2service add  MNT --clid UUID --label L --path span:HOST:PORT [--type master|slave]\n"
+	    "       h2service add  MNT --clid UUID --label L --path span:HOST:PORT [--type master|slave|none] [--copyid N]\n"
 	    "       h2service del  MNT (--copyid N | --path P)\n"
 	    "       h2service dial MNT [--keys DIR] [--copyid N] [--timeout-ms N]\n"
 	    "                     [--tls-role server|client [--tls-keyring SERIAL]\n"
@@ -170,8 +171,8 @@ cmd_scan(int mfd)
 }
 
 static int
-cmd_add(int mfd, const char *clid, const char *label, const char *path,
-    const char *type)
+cmd_add(int mfd, int copyid, const char *clid, const char *label,
+    const char *path, const char *type)
 {
 	struct hammer2_ioc_remote r;
 	struct uuid u;
@@ -179,7 +180,7 @@ cmd_add(int mfd, const char *clid, const char *label, const char *path,
 	if (clid == NULL || label == NULL || path == NULL)
 		usage();
 	memset(&r, 0, sizeof(r));
-	r.copyid = -1;
+	r.copyid = copyid;	/* -1: a free row */
 	if (uuid_parse_text(clid, &u) < 0) {
 		fprintf(stderr, "h2service: --clid %s: not a uuid\n", clid);
 		return (2);
@@ -197,6 +198,8 @@ cmd_add(int mfd, const char *clid, const char *label, const char *path,
 		r.copy1.remote_pfs_type = HAMMER2_PFSTYPE_MASTER;
 	else if (!strcmp(type, "slave"))
 		r.copy1.remote_pfs_type = HAMMER2_PFSTYPE_SLAVE;
+	else if (!strcmp(type, "none"))		/* a member leaving */
+		r.copy1.remote_pfs_type = HAMMER2_PFSTYPE_NONE;
 	else
 		usage();
 	if (ioctl(mfd, HAMMER2IOC_REMOTE_ADD, &r) < 0) {
@@ -403,7 +406,7 @@ main(int argc, char **argv)
 	if (!strcmp(cmd, "scan"))
 		rc = cmd_scan(mfd);
 	else if (!strcmp(cmd, "add"))
-		rc = cmd_add(mfd, clid, label, path, type);
+		rc = cmd_add(mfd, copyid, clid, label, path, type);
 	else if (!strcmp(cmd, "del"))
 		rc = cmd_del(mfd, copyid, path);
 	else if (!strcmp(cmd, "dial"))
