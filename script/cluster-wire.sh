@@ -636,7 +636,9 @@ case $PROMOTE in short|long|frozen|level) ;; *) echo "wire: COULD-NOT-RUN: H2_LE
 # small is remount's with one more file: H's first after its election, hs,
 # 200 bytes and so embedded in its inode, takes the number of a file with
 # blocks that L lost. L's pass puts the one inode in place of the other, L
-# reads hs, and H then grows it to 1 MiB, which L's next pass copies.
+# reads hs, and H then grows it to 1 MiB, which L's next pass copies. A
+# block L writes into lw after the last pass goes out at an id below the cut
+# (write_tid_next), as a stalled writer's would, and must be H's after it.
 DEMOTE=${H2_LEASE_DEMOTE:-mount}
 case $DEMOTE in mount|remount|lost|cut|full|small) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_DEMOTE is mount, remount, lost, cut, full or small" >&2; exit 2;; esac
 # H2_LEASE=elcut, row 9 (doc/LEASE_PROTOCOL_DESIGN.md, section 13): L,
@@ -2304,7 +2306,8 @@ over)	# over <tag> <file>: read cold, so it is in memory at its tid on the
 	# media, then 64 KiB of it written in place and fsynced
 	sync -f $C; echo 3 > /proc/sys/vm/drop_caches; echo "$2-was $(sha256sum < $C/lease-$3 | cut -c1-16)"
 	dd if=/dev/urandom of=$C/lease-$3 bs=64k count=1 seek=3 conv=notrunc,fsync 2> /tmp/h2wr-err; echo "$2-rc $?"
-	echo "$2-now $(sha256sum < $C/lease-$3 | cut -c1-16)";;
+	echo "$2-now $(sha256sum < $C/lease-$3 | cut -c1-16)"
+	echo "$2-set $(klog 'set to 0000000000000003 by write_tid_next')";;
 grow)	# grow <tag> <file>: 1 MiB appended
 	dd if=/dev/urandom of=$C/lease-$3 bs=64k count=16 oflag=append conv=notrunc,fsync 2> /tmp/h2wr-err; echo "$2-rc $?"
 	echo "$2-stat $(stat -c '%i %s' $C/lease-$3 2>&1)";;
@@ -4115,7 +4118,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && { [ "$DEMOTE" != full ] || phase $LL lease.sh fill lf 32; } &&
 		    phase $LH lease.sh param rh sync_round_hold_ms 45000 &&
 		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd &&
-		    { [ "$DEMOTE" != small ] || phase $LL lease.sh over ov lw; } &&
+		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh param wt write_tid_next 3 && phase $LL lease.sh over ov lw; }; } &&
 		    phase $LL lease.sh bulk lb 100 && phase $LL lease.sh write lw3 &&
 		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh inums li && phase $LL lease.sh fh fk save && phase $LH lease.sh read hx lw2; }; } &&
 		    phase $LL lease.sh param rl lease_rec_lost 1 && phase $LL lease.sh mark dv &&
@@ -4854,7 +4857,7 @@ if [ "$LEASE" != 0 ]; then
 				[ "$(val "$LH" hx-rc)" = 0 ] && [ -n "$(val "$LL" lw2-sum)" ] && [ "$(val "$LH" hx-sum)" = "$(val "$LL" lw2-sum)" ]; check "demote-small: H, a replica, has read lw2, which no pass verified, from L" $? "rc $(val "$LH" hx-rc) sum $(val "$LH" hx-sum), L's $(val "$LL" lw2-sum)"
 				[ -n "$(val "$LH" h3-sum)" ] && [ "$(val "$LH" h3-sum) $h3" = "$(val "$LL" l3-sum) $(val "$LL" l3-stat)" ]; check "demote-small: L reads lw3 as H wrote it, not its own of that name or number" $? "H $h3 $(val "$LH" h3-sum); L $(val "$LL" l3-stat) $(val "$LL" l3-sum)"
 				[ -n "$(val "$LH" hs-sum)" ] && [ "$(val "$LH" hs-sum)" = "$(val "$LL" ls-sum)" ] && [ "$(val "$LH" hs-stat)" = "$(val "$LL" ls-stat)" ]; check "demote-small: L reads the file as H wrote it, its size and its blocks with it" $? "H $(val "$LH" hs-stat) $(val "$LH" hs-sum); L $(val "$LL" ls-stat) $(val "$LL" ls-sum)"
-				[ -n "$(val "$LL" ov-was)" ] && [ "$(val "$LL" ov-now)" != "$(val "$LL" ov-was)" ] && [ "$(val "$LL" ol-sum)" = "$(val "$LL" ov-was)" ] && [ "$(val "$LH" oh-sum)" = "$(val "$LL" ov-was)" ]; check "demote-small: a block L wrote into lw and lost with its term is in neither member's reads" $? "lw before $(val "$LL" ov-was), with the lost block $(val "$LL" ov-now), its fsync rc $(val "$LL" ov-rc); L reads $(val "$LL" ol-sum), H $(val "$LH" oh-sum)"
+				[ -n "$(val "$LL" ov-was)" ] && [ "$(val "$LL" ov-now)" != "$(val "$LL" ov-was)" ] && [ "$(val "$LL" ol-sum)" = "$(val "$LL" ov-was)" ] && [ "$(val "$LH" oh-sum)" = "$(val "$LL" ov-was)" ] && [ "$(num "$(val "$LL" ov-set)" 0)" -ge 1 ]; check "demote-small: a block L wrote into lw at an id below H's cut, and lost with its term, is in neither member's reads" $? "ids set $(val "$LL" ov-set); lw before $(val "$LL" ov-was), with the lost block $(val "$LL" ov-now), its fsync rc $(val "$LL" ov-rc); L reads $(val "$LL" ol-sum), H $(val "$LH" oh-sum)"
 				# of lw, lw2, lb's directory and lw3, lw alone is still the file it was
 				[ "$(val "$LL" fk-rc)" = 0 ] && [ "$(val "$LL" fo-kept)" = "8 opened 2 stale 6" ] && [ "$(val "$LL" fo-opened | sort -u)" = "$(val "$LL" lw-ino)" ]; check "demote-small: of the two handles L kept of each file, lw's open and each lost file's is stale, its number H's or not" $? "save rc $(val "$LL" fk-rc); kept $(val "$LL" fo-kept); opened $(val "$LL" fo-opened | tr '\n' ' '), lw $(val "$LL" lw-ino)"
 				[ "$(val "$LL" lz-mp) $(val "$LL" lz-df)" = "0 0" ]; check "demote-small: with the link hung up after that pass L's mount is still found by mountpoint and df" $? "mountpoint, df rc $(val "$LL" lz-mp) $(val "$LL" lz-df)"

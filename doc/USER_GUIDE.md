@@ -161,12 +161,20 @@ Change the members one at a time, and finish one change before the next:
   the new member's included, then dial the new member's links. Wait for
   an `fsync` on the writer that returns 0 and for the new member's kernel
   log to say its pass verified.
-- To take one out, end its links, and see an `fsync` on the writer return
-  0 without it. On its own host turn its rows into no master's
+- To take one out of three or more, end its links, and see an `fsync` on
+  the writer return 0 without it. On its own host turn its rows into no master's
   (`h2service add MNT --copyid N --type none`, with the row's cluster id,
   label and path), which takes its vote away for good. Delete its rows on
   the hosts that stay and revoke its keys there.
-- To replace one, take the old one out and then add the new one.
+- To replace one of three or more, take the old one out and then add the
+  new one.
+- To replace one of two, whichever was the writer, leave the row the
+  other host has for it alone. The one that stays holds every
+  acknowledged write, and no majority forms without it. Mount its cluster
+  read-only, revoke the old host's key there and install the new one's,
+  give the new host a blank PFS of the cluster and its own row, and dial.
+  Mount the staying host's cluster read-write again, which the new
+  member's vote allows, and wait for an `fsync` that returns 0.
 
 The kernel counts members and cannot tell one from another. With an old
 member's keys still good, or a blank member added before the others had
@@ -176,7 +184,9 @@ Disabling a row stops service to that member and does not take it out.
 
 A member that has left keeps its files. Mounted read-only it reads its own
 copy; mounted read-write it is a filesystem of its own, which waits for
-nobody, and a pass it had not finished is undone first. It cannot rejoin:
+nobody, and a pass it had not finished is undone first. The writer cannot
+leave as it writes: the step answers `EBUSY` until its cluster is mounted
+read-only. A member that left cannot rejoin:
 to put that host back in the cluster, delete the PFS, then its rows, and add
 a blank one as a new member.
 The same step is the way out for the last host when the others are lost

@@ -1709,16 +1709,20 @@ is believed, each a cell with a control:
   compare of each member's first pass in the new term answers; that
   rescan-all is built for the stage-2 case first, as 3.2.1, before rule
   2 is believed;
-- that the compare reaches a stalled writer's leaf: a transaction of H's
-  begun before the cut and landing after it, its inode's tid on H
-  against the same inode's on W, so the inode compare at
-  `hammer2_synchro.c:2259` descends rather than skips. Its cell holds a
-  writer across the cut with the debug hold N8a.3 built
-  (`sync_veto_hook`'s writer hold) and reads the key on H after the
-  demotion pass. The same cell holds the inode sync on H after the
-  state is set: an inode whose meta the carried sync writes in a later
-  transaction carries that transaction's tid, above C_w. Until that
-  cell has run, rule 2 is a candidate;
+- that the compare reaches a stalled writer's leaf: a block of H's that
+  took its transaction id before the cut and landed after it. Settled.
+  The first pass of a member in a new term compares every inode, so no
+  inode's tid hides the leaf. At one key a different tid is a difference,
+  whichever is the later, and a key W lacks goes, the keep arms being
+  off. That leaves one tid with two contents, which below C_w takes a
+  term this member missed (the paragraph on three members below): H draws
+  an id for each operation, and W's own are at or past C_w.
+  `H2_LEASE_DEMOTE=small` writes a block of H's at an id below the cut
+  after the last pass that verified, by `write_tid_next`, and reads W's
+  bytes there on both after the demotion pass. The N8a.3 hold does not
+  make the shape: the pass's sync waits the held writer out. An inode
+  whose meta H's carried sync writes after the state is set carries that
+  sync's tid, above C_w;
 - that a demoted holder with no C_w runs no pass (the refusal above);
 - the control: rule 2 off, H cut off mid-write and returned, and a key
   H and W both wrote in the gap survives on H with H's bytes.
@@ -1757,8 +1761,7 @@ first pass stamping each from its source whole. A key round
 1 failed ends the pass unverified. The cell is `cluster-wire.sh`
 `H2_LEASE=demote`, with rule 2 and the registration retry each removed
 as a control, and `H2_LEASE_DEMOTE=lost` for the refusal of a holder
-that answers no later term. The stalled-writer cell in the list above
-is not part of it, so below C_w rule 2 is still a candidate.
+that answers no later term.
 
 ### The shutdown state, as far as this goes
 
@@ -1902,14 +1905,12 @@ share. The PFS's discard is narrower, and its two halves differ:
   H's counter above `C_w`, which rule 2 replaces, or is a transaction
   that began before the cut, the stalled writer above, which falls to
   the ordinary compare. The `MODIFIED` inodes item 2 lists are the same case, so the
-  carried `hammer2_inode_chain_sync()` stays as it is. This is a
-  candidate, and the control above is its reading: a stray write made
-  after the state is set and before the pass must be gone after it.
+  carried `hammer2_inode_chain_sync()` stays as it is. The demotion cell
+  reads both: L's 100 files and its last one, made after the last pass,
+  are gone or H's after it, and so is a block at an id below the cut.
 
 ### Still to read
 
-- The stalled writer's cell (the list above): rule 2 is a candidate
-  until it has run.
 - Settled since: C_w does not ride the higher-term answer. The ping's
   answer carries no cut; a demoted member reads the holder's by LEASEREC
   and beside each snapshot (section 17).
@@ -2119,8 +2120,8 @@ reading bounds nothing between two machines, and ρ is the slew limit.
 
 The majority is both, so a replica alone never elects: when the holder
 is cut off, no new holder exists, and the bound only decides when the
-holder stops serving. Writes stop at once (no `VERIFIED` can arrive),
-reads at the bound. The three-master case is the one where `W` matters,
+holder stops serving. No write is acknowledged from the cut on (no
+`VERIFIED` can arrive), and reads and writes are refused at the bound. The three-master case is the one where `W` matters,
 and `cluster-three.sh` reads it.
 
 ### The cell
@@ -3537,13 +3538,21 @@ So the steps are the operator's, one member at a time:
    member's included, and link the new member last. Before the next
    change, wait for an `fsync` on the holder that returns 0 and for the
    new member's log to say it verified.
-2. To take one out: see an `fsync` return 0 with that member's links
-   ended, so that a majority without it holds everything. On its own
+2. To take one out of three or more: see an `fsync` return 0 with that
+   member's links ended, so that a majority without it holds everything. On its own
    device turn its rows into no master's (`remote_pfs_type` `NONE`, one
    `REMOTE_ADD` a row), which ends its vote. Delete its row on every
    device that stays, and revoke its keys there. For a member that is lost
    or cannot be reached the keys are all that keeps it from voting.
-3. A replacement is a removal and then an addition, never one step.
+3. A replacement among three or more is a removal and then an addition,
+   never one step.
+4. Of two members neither can be taken out this way: no `fsync` returns 0
+   without it, and the row the other device has for it is that device's
+   last, which is not deleted. Replacing it needs neither. Every
+   acknowledged write is on the one that stays and each majority of two
+   has that one in it, so a blank member under the row as it stands forms
+   none without it. The one that stays lets its term go first and is
+   elected again by the blank member's vote, whose record leads nothing.
 
 A member that left keeps its tree and is a cluster of one. A read-only
 mount reads its own element. A read-write mount elects it alone, at a term
@@ -3555,9 +3564,12 @@ others acknowledged. To serve that cluster again, its PFS is deleted, its
 rows after it, and a blank one is added as a new member. A last survivor takes the same way out
 when the others are lost for good, which is the operator's word that they
 are: two members told so of each other are two writers of two trees. The
-holder leaves from a read-only mount; one that turns its rows while it
-writes loses its term at its bound, as one that lost its peers does.
-`H2_THREE=leave` reads this, with the leaving member cut inside a pass.
+holder leaves from a read-only mount, and its last MASTER row is not
+turned, `EBUSY`, while the PFS holds a term. A peer's renewal is admitted by the link's
+key and not by a row, so a holder that left would keep its term, and no
+write of it could be acknowledged again.
+`H2_THREE=leave` reads this, with the leaving member cut inside a pass, a
+holder that tries to leave, and one of two members replaced.
 
 One operation that carries the member set in the term, as Raft's joint
 configuration does (Ongaro's thesis, chapter 4), would replace the steps,
