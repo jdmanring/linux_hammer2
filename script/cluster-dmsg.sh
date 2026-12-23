@@ -467,7 +467,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		echo "s2-gap gap_ms=$gap hold_ms=$HOLD threads=$(threads) terminated=$(klog 'CONN WAS TERMINATED')"
 		echo $HOLD > $PH/volconf_hold_ms
 		vh0=$(klog 'volconf held'); dy0=$(klog 'volconf queued on a dying circuit'); h1=$(handed)
-		$S add $M --clid $XB --label xb2 --path span:127.0.0.1:8 > /tmp/h2s2-add.out 2>&1 &
+		$S add $M --clid $XB --label xb2 --path span:127.0.0.1:8 --type slave > /tmp/h2s2-add.out 2>&1 &
 		PS=$!
 		wait_n $((vh0 + 1)) 'volconf held' 100
 		echo 0 > $PH/volconf_hold_ms	# the held send keeps its own; the new link's dump is not held
