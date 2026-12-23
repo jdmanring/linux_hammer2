@@ -952,7 +952,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 			    sizeof(clid)) == 0)
 				break;
 		if (spmp != NULL) {
-			if (hammer2_debug & 0x8000)
+			if (hammer2_debug & 0x0100)
 				kprintf("syncsnap: snapshot %s, late for its request, answers the next\n",
 				    name);
 			req->hterm = hammer2_lease_serving(pmp, &req->hcut);
