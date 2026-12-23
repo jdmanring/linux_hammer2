@@ -224,6 +224,24 @@ hammer2_ioctl_remote_holds_term(hammer2_dev_t *hmp, int copyid)
 }
 
 /*
+ * Linux: whether this host holds the cluster's term, or is being elected to
+ * it.  Its peers renew a term by the link's key and not by a row, so a holder
+ * that left would keep it and wait for copies it no longer takes.  Under
+ * hammer2_mntlk.
+ */
+static int
+hammer2_ioctl_remote_held(const struct uuid *clid)
+{
+	hammer2_pfs_t *pmp;
+
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry)
+		if (pmp->lease_holder &&
+		    bcmp(&pmp->pfs_clid, clid, sizeof(*clid)) == 0)
+			return (1);
+	return (0);
+}
+
+/*
  * Add new remote entry
  */
 static int
@@ -280,14 +298,17 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 	 * starts at zero.  A row written over another cluster's row deletes
 	 * that row, and is refused as its delete would be, and so is one
 	 * that turns a MASTER row into another type's.  NONE is how a member
-	 * leaves its cluster (hammer2_lease_left_locked()).
+	 * leaves its cluster (hammer2_lease_left_locked()), the holder once
+	 * it is mounted read-only.
 	 */
+	clid = remote->copy1.pfs_clid;		/* the row is packed */
 	if ((bcmp(&hmp->voldata.copyinfo[copyid].pfs_clid,
 	    &remote->copy1.pfs_clid, sizeof(remote->copy1.pfs_clid)) != 0 ||
 	    (hmp->voldata.copyinfo[copyid].remote_pfs_type ==
 	    HAMMER2_PFSTYPE_MASTER &&
 	    remote->copy1.remote_pfs_type != HAMMER2_PFSTYPE_MASTER &&
-	    remote->copy1.remote_pfs_type != HAMMER2_PFSTYPE_NONE)) &&
+	    (remote->copy1.remote_pfs_type != HAMMER2_PFSTYPE_NONE ||
+	    hammer2_ioctl_remote_held(&clid)))) &&
 	    hammer2_ioctl_remote_holds_term(hmp, copyid)) {
 		error = EBUSY;
 		goto failed;
@@ -297,7 +318,6 @@ hammer2_ioctl_remote_add(hammer2_inode_t *ip, void *data)
 	 * written a term of its own since, whose number and record could lead
 	 * the cluster's and put its tree over acknowledged writes.
 	 */
-	clid = remote->copy1.pfs_clid;		/* the row is packed */
 	if (remote->copy1.remote_pfs_type == HAMMER2_PFSTYPE_MASTER &&
 	    hammer2_lease_left_locked(hmp, &clid)) {
 		error = EBUSY;
