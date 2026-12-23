@@ -520,7 +520,6 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		hammer2 -s $M2 -t MASTER -u $XLC pfs-create LC >/dev/null 2>&1 || { echo "lease vdc LC not made"; exit 1; }
 		# a row that makes a tree a member is refused while it is written
 		mount -o remount,ro $ML || { echo "lease LC not read-only"; exit 1; }
-		echo "lease-row $($S add $M --clid $XLC --label lc --path span:127.0.0.1:9 --type master 2>&1 | tr '\n' ' ') xlc=$XLC"
 		hl() {	# hl <arm> <h2attach args>: hm2lease on vdb's LC over a plaintext pair
 			a=$1; shift
 			out=$($A --attach $ML --action hm2lease --pfs LC --wait-ms 15000 "$@" 2>&1); echo "$a-rc $?"
@@ -531,6 +530,12 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		}
 
 		# P0 to P13, h2attach the asker on a plaintext pair into vdb
+		# P12 first, while a SLAVE row alone can name the cluster
+		echo 1 > $PH/lease_plaintext
+		echo "p12-rows $($S add $M --clid $XLC --label lcs --path span:127.0.0.1:10 --type slave 2>&1 | tr '\n' ' ')"
+		hl p12 --lease rec; lc p12
+		echo "lease-row $($S add $M --clid $XLC --label lc --path span:127.0.0.1:9 --type master 2>&1 | tr '\n' ' ') xlc=$XLC"
+		echo "p12-del $($S del $M --path span:127.0.0.1:10 >/dev/null 2>&1; echo $?)"
 		echo 0 > $PH/lease_plaintext
 		hl p0 --lease rec; lc p0
 		echo 1 > $PH/lease_plaintext
@@ -545,11 +550,8 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		hl p9 --lease rec --spantype none; lc p9
 		hl p10 --lease rec --norec 1; lc p10
 		hl p11 --lease rec --recclid 5a5a5a5a-0000-4000-8000-0000000000c1; lc p11
-		# the MASTER row made a SLAVE row: the new row first, since the
-		# last row naming a cluster with a granted term is not deleted
-		echo "p12-rows $($S add $M --clid $XLC --label lcs --path span:127.0.0.1:10 --type slave 2>&1 | tr '\n' ' ') del=$($S del $M --path span:127.0.0.1:9 >/dev/null 2>&1; echo $?)"
-		hl p12 --lease rec; lc p12
-		echo "p13-rows $($S add $M --clid $XLC --label lc --path span:127.0.0.1:9 --type master 2>&1 | tr '\n' ' ') del=$($S del $M --path span:127.0.0.1:10 >/dev/null 2>&1; echo $?)"
+		# a member's last MASTER row is not deleted, whatever it granted
+		echo "p13-rows del=$($S del $M --path span:127.0.0.1:9 >/dev/null 2>&1; echo $?)"
 		hl p13 --lease rec; lc p13
 
 		# K0 to K3, kernel to kernel: vdc's LC, joined before the row, is
@@ -1388,8 +1390,8 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	#       decided before the raise (raised first it reads stale)
 	#   P8, P9  a SLAVE span, no span: refused, no MASTER span
 	#   P10, P11  no record, a record of another cluster: refused
-	#   P12  the MASTER row made a SLAVE row: refused, no MASTER row
-	#   P13  the MASTER row back: record 65538
+	#   P12  read first, with only a SLAVE row: refused, no MASTER row
+	#   P13  the last MASTER row not deleted: record 65538
 	# K0 to K4, vdc's LC joins the cluster and the kernel asks through the
 	# lease_ask parameter; on one host the two elements are one PFS, so
 	# both ends read vdb's rows, and what these read is the link:
@@ -1421,10 +1423,9 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 			x=${a%%:*}; y=${a#*:}; c=${y#*:}; y=${y%%:*}
 			[ "$(lrf $x refused)" = 1 ] && [ "$(lrf $x error)" = 32 ] && [ "$(dl $x $y $c)" = 1 ] && [ "$(lrf $x shell_reply)" = 1 ]; check "$x: refused NOSUPP with its $c line" $? "$(lrp $x); $(val $x-lines)"
 		done
-		case "$(val p12-rows)" in *'added copyid='*' del=0') r=0 ;; *) r=1 ;; esac
-		[ $r = 0 ] && [ "$(lrf p12 refused)" = 1 ] && [ "$(dl p12 p11 row)" = 1 ]; check "p12: with only a SLAVE row the request is refused, no MASTER row" $? "$(val p12-rows); $(lrp p12); $(val p12-lines)"
-		case "$(val p13-rows)" in *'added copyid='*' del=0') r=0 ;; *) r=1 ;; esac
-		[ $r = 0 ] && lok p13 0 65538; check "p13: the MASTER row back, the record keeps 65538" $? "$(val p13-rows); $(lrp p13)"
+		case "$(val p12-rows)" in *'added copyid='*) r=0 ;; *) r=1 ;; esac
+		[ $r = 0 ] && [ "$(val p12-del)" = 0 ] && [ "$(lrf p12 refused)" = 1 ] && [ "$(lcn p12 row)" = 1 ]; check "p12: with only a SLAVE row the request is refused, no MASTER row" $? "$(val p12-rows) del $(val p12-del); $(lrp p12); $(val p12-lines)"
+		[ "$(val p13-rows)" != del=0 ] && [ -n "$(val p13-rows)" ] && lok p13 0 65538; check "p13: the last MASTER row is not deleted, the record keeps 65538" $? "$(val p13-rows); $(lrp p13)"
 		kr() { sed -n "s/^$1-reply //p" "$W/out" | head -1; }
 		kf() { printf '%s\n' "$(kr $1)" | sed -n "s/.* $2 \([0-9]*\).*/\1/p"; }
 		ks() { field " $(val $1-ask)" status; }
