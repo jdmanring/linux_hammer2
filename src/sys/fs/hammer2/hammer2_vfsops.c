@@ -238,6 +238,17 @@ module_param_named(sync_prune_missed, hammer2_sync_prune_missed, int, 0644);
  */
 int hammer2_remote_timeout_ms = 10000;
 module_param_named(remote_timeout_ms, hammer2_remote_timeout_ms, int, 0644);
+
+/*
+ * Linux: how many requests this side has ended and the peer has not may
+ * stand open on one link before it is ended (hammer2_rcall_end()).  Each
+ * is under a kilobyte, and each took a thread here its whole time-out or a
+ * call given up early, so a peer that is only slow does not reach it.
+ */
+int hammer2_remote_unclosed_max = 4096;
+#if defined(HAMMER2_LOCKDEBUG)
+module_param_named(remote_unclosed_max, hammer2_remote_unclosed_max, int, 0644);
+#endif
 /*
  * Linux: how long a lease holder's fsync waits for a replica's VERIFIED
  * before it answers ETIMEDOUT (doc/LEASE_PROTOCOL_DESIGN.md, section 6).

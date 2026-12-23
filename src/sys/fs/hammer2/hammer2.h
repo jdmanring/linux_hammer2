@@ -1477,6 +1477,7 @@ extern int hammer2_sync_prune;		/* XXX Linux: see hammer2_synchro.c */
 extern int hammer2_sync_prune_k;	/* XXX Linux */
 extern int hammer2_sync_prune_missed;	/* XXX Linux */
 extern int hammer2_remote_timeout_ms;	/* Linux: see hammer2_remote.c */
+extern int hammer2_remote_unclosed_max;	/* Linux */
 extern int hammer2_lease_ack_ms;	/* Linux */
 extern int hammer2_lease_p3_ms;	/* Linux */
 extern unsigned int hammer2_cluster_tls_timeout_ms; /* Linux: see hammer2_iocom.c */

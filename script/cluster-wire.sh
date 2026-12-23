@@ -116,6 +116,17 @@
 # holds that call's abort 8000 ms after marking it (dmsg_abort_hold_ms). The
 # call's own time-out must end it inside the hold. A module whose write to
 # such a call runs the abort again hangs there, and B's unmount with it.
+# H2_WIRE_UNCLOSED=1 reads the bound on calls the peer never closes: the
+# relay drops the closing frame of every answer to a lookup of a name
+# beginning `unclosed.`, pings and every other frame passing. Eighty such
+# lookups at once time out at B's bound of 2000 ms, B's limit being 64
+# (remote_unclosed_max), so the sixty-fifth ended must end the link by the
+# kernel's own line. H2_WIRE_UNCLOSED=late sets the limit to 100 and
+# delivers each closing frame 3000 ms late, to two such eighties one after
+# the other: the calls closed late must leave the count, the link up and its
+# files readable. H2_WIRE_UNCLOSED=control leaves the default of 4096, under
+# which eighty end nothing, and B's unmount closes them.
+#
 # H2_WIRE_DETACHWRITE=1, under H2_WIRE_SILENCE=1, then reads whether a
 # write reaches the slave element while its only master's slot is
 # detached, the first open question of doc/SYNC_DESIGN.md for 1b: B's CL
@@ -498,6 +509,7 @@ PASS=${H2_WIRE_PASS:-0}
 WALKS=${H2_WIRE_WALKS:-}
 SILENCE=${H2_WIRE_SILENCE:-0}
 DETACHWRITE=${H2_WIRE_DETACHWRITE:-0}
+UNCLOSED=${H2_WIRE_UNCLOSED:-0}
 WINDOW=${H2_WIRE_WINDOW:-0}
 ROGATE=${H2_WIRE_ROGATE:-0}; PASSREFUSE=${H2_WIRE_PASSREFUSE:-0}; SNAPROUTE=${H2_WIRE_SNAPROUTE:-0}
 SRCGATE=${H2_WIRE_SRCGATE:-0}
@@ -840,6 +852,7 @@ JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
 case $SILENCE in 0|1|control|abort) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1, control or abort" >&2; exit 2;; esac
+case $UNCLOSED in 0|1|late|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_UNCLOSED is 1, late or control" >&2; exit 2;; esac
 case $DETACHWRITE in 0) ;; 1) [ "$SILENCE" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_DETACHWRITE rides H2_WIRE_SILENCE=1" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_WIRE_DETACHWRITE is 1" >&2; exit 2;; esac
 case $WINDOW in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_WINDOW is 1 or control" >&2; exit 2;; esac
 for c in "$ROGATE" "$PASSREFUSE" "$SNAPROUTE"; do
@@ -859,6 +872,7 @@ for c in "$REKEY" "$STRIP" "$DIRENT" "$REFUSE"; do [ "$c" = 1 ] && nctl=$((nctl 
 [ -z "$END" ] || nctl=$((nctl + 1))
 [ "$PASS" = 1 ] && nctl=$((nctl + 1))
 [ "$SILENCE" = 0 ] || nctl=$((nctl + 1))
+[ "$UNCLOSED" = 0 ] || nctl=$((nctl + 1))
 [ "$WINDOW" = 0 ] || nctl=$((nctl + 1))
 [ "$LINKDEV" = 0 ] || nctl=$((nctl + 1))
 [ "$STALE" = 0 ] || nctl=$((nctl + 1))
@@ -993,7 +1007,7 @@ fi
 [ "$CLOSEWAIT" = 1 ] && BFLAGS=HAMMER2_CLOSEWAIT=1
 [ "$SLOTHOLD" = 1 ] && BFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$SLOTHOLD" = control ] && BFLAGS="HAMMER2_LOCKDEBUG=1 HAMMER2_NOSLOTGRACE=1"
-[ "$SNAPHOLD" = 0 ] && [ "$SILENCE" != abort ] || BFLAGS=HAMMER2_LOCKDEBUG=1
+[ "$SNAPHOLD$UNCLOSED" = 00 ] && [ "$SILENCE" != abort ] || BFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$SNAPHOLD" != newkey ] || AFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$FREEHOLD" = 0 ] || BFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$PRUNE" != veto ] || AFLAGS=HAMMER2_LOCKDEBUG=1
@@ -1111,6 +1125,8 @@ relay_start() {	# relay_start <trace>: a relay on the port, its output appended
 	    --refuse-nresolve "$REFUSE" --retype-scan "$RETYPE" --stall-ms "$STALL" \
 	    --end-readdir "$(case $END in aborted) echo 1;; noeof|onefed) echo 2;; lost) echo 3;; *) echo 0;; esac)" \
 	    --silence-on "$([ "$SILENCE" = 0 ] || echo keepalive-marker)" \
+	    --withhold-close "$([ "$UNCLOSED" = 0 ] || echo unclosed.)" \
+	    --withhold-ms "$([ "$UNCLOSED" = late ] && echo 3000 || echo 0)" \
 	    --rename-snapdel "$([ "$SNAPDEL" = 0 ] || echo ZZ.decoy-snap)" \
 	    --rename-snaproot "$([ "$SNAPROOT" = 0 ] || echo ZZ.h2sync-peer)" \
 	    ${CUTAT:+--cut-on-scan "$CUTAT" --cut-fault "$FAULT"} \
@@ -3154,6 +3170,23 @@ if [ "${3:-0}" != 0 ]; then
 	echo "silence-timedout-ends $(klog 'H2 REMOTE .* end=00040000')"
 	echo "silence-peer-sent $(klog 'HM2 peer sent')"
 fi
+# the calls the peer never closes: eighty lookups at once, each ended at the
+# bound, and eighty more once the first are closed where that is only late
+if [ "${6:-0}" != 0 ]; then
+	echo 2000 > $P; case $6 in 1) m=64;; late) m=100;; *) m=4096;; esac
+	echo $m > ${P%/*}/remote_unclosed_max; echo "unclosed-max $(cat ${P%/*}/remote_unclosed_max)"
+	t1=$(klog 'H2 REMOTE nresolve .* end=00040000')
+	for r in 1 $([ "$6" = late ] && echo 2); do
+		i=0; while [ $i -lt 80 ]; do stat $C/unclosed.$r.$i >/dev/null 2>&1 & i=$((i + 1)); done; wait
+		[ "$6" != late ] || sleep 5
+	done
+	sleep 2
+	echo "unclosed-timedout $(( $(klog 'H2 REMOTE nresolve .* end=00040000') - t1 ))"
+	echo "unclosed-line $(klog 'ended requests open, ending the link')"
+	echo "unclosed-detached $(klog1 'remote element CL at clindex 1 detached')"
+	echo "unclosed-files $(cd $C && find . -type f 2>/tmp/h2wire.uncerr | grep -c .)"
+	echo "unclosed-find-notconn $(grep -c 'not connected' /tmp/h2wire.uncerr)"
+fi
 # the slave written with its only master's slot detached: the gates open
 # once the element is gone, a lookup collects from no master, and CL's
 # root, held in memory since the mount, needs no lookup to be changed
@@ -3776,7 +3809,7 @@ fault_wait() {
 		{ [ "$CUT" = slave ] || phase A cut.sh peer after; } &&
 		phase A fill.sh more && phase B pass.sh more "$(val B pass-snap-deleted)";;
 	*)	true;;
-esac && [ "$CUT" != control ] && [ "$SEQ" != control ] && [ "$CLOSEWAIT" != control ] && phase B read.sh "$STALL" "${END:-0}" "$SILENCE" "$([ "$ROGATE" = 0 ] && echo 0 || echo rogate)" "$DETACHWRITE"; }
+esac && [ "$CUT" != control ] && [ "$SEQ" != control ] && [ "$CLOSEWAIT" != control ] && phase B read.sh "$STALL" "${END:-0}" "$SILENCE" "$([ "$ROGATE" = 0 ] && echo 0 || echo rogate)" "$DETACHWRITE" "$UNCLOSED"; }
 # what crossed, read with the link still up, so kTLS's counts are the link's;
 # under H2_LEASE before the cells, since down ends the link
 [ "$RAW" = 0 ] || { phase A tls.sh stat; phase B tls.sh stat; }
@@ -5352,7 +5385,7 @@ fi
 if [ "$ROGATE" = control ]; then
 	[ "$(num "$(val B rw-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B log-mount-refused)" 1)" = 0 ]; check "control: with the read-only gate off a read-write mount of B's CL is taken beside the remote master" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"
 else
-[ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SILENCE" = abort ] || [ "$SLOTHOLD" != 0 ] || [ "$SNAPHOLD" = redial ] || [ "$SNAPHOLD" = refusecut ] || { [ "$(num "$(val B rw-mount-rc)" 0)" != 0 ] && [ "$(num "$(val B log-mount-refused)" 0)" -ge 1 ]; check "remote: a read-write mount of B's CL is refused while the element is registered" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"; }
+[ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SILENCE" = abort ] || [ "$UNCLOSED" = 1 ] || [ "$SLOTHOLD" != 0 ] || [ "$SNAPHOLD" = redial ] || [ "$SNAPHOLD" = refusecut ] || { [ "$(num "$(val B rw-mount-rc)" 0)" != 0 ] && [ "$(num "$(val B log-mount-refused)" 0)" -ge 1 ]; check "remote: a read-write mount of B's CL is refused while the element is registered" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"; }
 fi
 # A PFS of either pass suffix asked for read-write on A, and what A's
 # image holds of the files written there.
@@ -5409,7 +5442,7 @@ elif [ "$CUT" = disconnect ] || [ "$CUT" = master ] || [ "$PROTO" = 1 ]; then
 	# the cut's by the span, the redial finding the slot already clear; the
 	# second link's by B's unmount
 	[ "$(num "$(val B log-detached)" 0)" = 2 ] && [ "$dw" = "span deleted connection ended" ]; check "cut: the element is detached once at the cut, by the span's deletion, and once at B's unmount" $? "$(val B log-detached), by $dw"
-elif [ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SILENCE" = abort ]; then
+elif [ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SILENCE" = abort ] || [ "$UNCLOSED" = 1 ]; then
 	[ "$(num "$(val B log-detached)" 0)" = 1 ] && [ "$dw" = "span deleted" ]; check "remote: the link's end detaches the element once, by the span's deletion" $? "$(val B log-detached), by $dw"
 elif [ "$STALE" = 1 ]; then
 	[ "$(num "$(val B stale-detached)" 0)" = 1 ] && [ "$(num "$(val B log-detached)" 0)" = 2 ] && [ "$dw" = "connection ended connection ended" ]; check "stale: each of B's two device unmounts detaches the element once, by the connection's end" $? "$(val B stale-detached) at the first, $(val B log-detached) in all, by $dw"
@@ -5525,6 +5558,18 @@ if [ "$SILENCE" != 0 ]; then
 	else
 		[ "$(num "$(val B silence-line)" 1)" = 0 ] && [ "$(num "$(val2 A keepalive-line)" 1)" = 0 ] && [ "$(num "$(val B silence-detached)" 1)" = 0 ]; check "control: with no keepalive armed the silence is seen by neither kernel and the element stays" $? "lines B $(val B silence-line), A $(val2 A keepalive-line), detached $(val B silence-detached)"
 		[ "$(num "$(val B silence-timedout-ends)" 0)" -ge 1 ] && [ "$(num "$(val B silence-find-ms)" 0)" -ge 2000 ] && [ "$(num "$(val B silence-find-notconn)" 0)" -ge 1 ]; check "control: the next listing waits out the bound, its request ending timed out, before the caller reads not connected" $? "listing \"$(val B silence-find-err)\" in $(val B silence-find-ms) ms, requests timed out $(val B silence-timedout-ends), not connected $(val B silence-find-notconn)"
+	fi
+fi
+# The calls the peer never closes. The relay's count is the premise: each
+# lookup was answered and its close kept back, so a link that ends for want
+# of an answer is the keepalive's and not this.
+if [ "$UNCLOSED" != 0 ]; then
+	wh=$(grep -c ' withhold ' "$FIXDIR/wire-run-$stamp.trace" 2>/dev/null); wh=$(num "$wh" 0); to=$(num "$(val B unclosed-timedout)" 0)
+	case $UNCLOSED in 1) m=64; [ "$wh" -gt 64 ] && [ "$to" -gt 64 ];; late) m=100; [ "$wh $to" = "160 160" ];; *) m=4096; [ "$wh $to" = "80 80" ];; esac && [ "$(val B unclosed-max)" = $m ]; check "unclosed: the lookups are answered, not closed, and ended at their bound" $? "closes withheld $wh, timed out $to, limit $(val B unclosed-max)"
+	if [ "$UNCLOSED" = 1 ]; then
+		[ "$(num "$(val B unclosed-line)" 0)" = 1 ] && [ "$(num "$(val B unclosed-detached)" 0)" -ge 1 ] && [ "$(num "$(val B unclosed-files)" 1)" = 0 ] && [ "$(num "$(val B unclosed-find-notconn)" 0)" -ge 1 ]; check "unclosed: the call past the limit ends the link once, by its line, and the element is detached" $? "line $(val B unclosed-line), detached $(val B unclosed-detached), files $(val B unclosed-files), not connected $(val B unclosed-find-notconn)"
+	else
+		[ "$(num "$(val B unclosed-line)" 1)" = 0 ] && [ "$(num "$(val B unclosed-detached)" 1)" = 0 ] && [ "$(num "$(val B unclosed-files)" 0)" -ge 1 ] && [ "$(num "$(val B unclosed-find-notconn)" 1)" = 0 ]; check "unclosed: the link stays up and serves $([ "$UNCLOSED" = late ] && echo "a peer that closes late" || echo "with eighty calls open under the default, the control")" $? "line $(val B unclosed-line), detached $(val B unclosed-detached), files $(val B unclosed-files), not connected $(val B unclosed-find-notconn)"
 	fi
 fi
 # The window: A's server sends past it, so the count either ends the link

@@ -82,9 +82,8 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   a network you control (`doc/SECURITY_MODEL.md` has the rest). Not
   built: x509 certificates, a per-connection verifier against a frame
   replayed onto another connection, and a rekey, so a KeyUpdate ends a
-  TLS link. A candidate read from the code and not driven: a peer that
-  never closes a request the client gave up on keeps that request's
-  state held until the link ends, with no bound found. A remote
+  TLS link. A peer that never closes the requests a client gave up on
+  loses its link past 4,096 of them. A remote
   element's slot gets no synchronization thread since 1.0.121; before
   it, a local MASTER joining a cluster with a registered remote master
   started one there. P7 is closed at

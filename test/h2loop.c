@@ -78,6 +78,9 @@
  * answer's closing frame on every frame both ways is dropped with the
  * sockets left open, a partition that keeps the socket, which only a
  * keepalive can see on a link with no request in flight.
+ * --withhold-close PREFIX drops the closing frame of every answer to a
+ * lookup from B of a name beginning PREFIX, a peer that pings and serves
+ * and never closes; --withhold-ms N delivers each N ms late instead.
  * --rename-snapdel NAME gives the first SNAPDEL from B the name NAME, of
  * the same length as the one B sent, and signs the frame again; the
  * server must delete nothing of NAME, a snapshot its link never took.
@@ -226,6 +229,8 @@ static struct {
 	long stall_ms;		/* the relay holds B's HM2 frames from one readdir */
 	int end_readdir;	/* the relay rewrites the readdir closes it sees, two at most */
 	const char *silence_on;	/* the name whose lookup's answer starts a silence */
+	const char *withhold_close; /* lookups of such a name get no closing frame */
+	long withhold_ms;	/* until this long after it, 0 never */
 	const char *rename_snapdel; /* the name the first SNAPDEL is given */
 	const char *rename_snaproot; /* the name the first SNAPSHOT's root is given */
 	long cut_on_scan;	/* the scanall call from which the link is cut */
@@ -233,7 +238,7 @@ static struct {
 	int raw;		/* the relay copies bytes and parses no frame */
 	const char *raw_fault;	/* what SIGUSR2 does to one TLS record under --raw */
 } opt ={ 1, 100, 4096, 0, 0.0, 0.0, -1, -1, -1, -1, NULL, NULL, 0, -1, 0, 0, 0, 0,
-    0, 0, 0, 0, NULL, NULL, NULL, -1, "disconnect", 0, "none" };
+    0, 0, 0, 0, NULL, NULL, 0, NULL, NULL, -1, "disconnect", 0, "none" };
 
 static void
 usage(void)
@@ -251,6 +256,7 @@ usage(void)
 	    "              [--end-readdir 1|2|3] [--cut-on-scan K]\n"
 	    "              [--cut-fault disconnect|trail|loss|dup|reorder|late|withdraw]\n"
 	    "              [--silence-on NAME] [--rename-snapdel NAME]\n"
+	    "              [--withhold-close PREFIX] [--withhold-ms MS]\n"
 	    "              [--rename-snaproot NAME] [--trace FILE]\n"
 	    "       h2loop --relay PORT --raw 1 [--seed N] [--delay-max MS]\n"
 	    "              [--raw-fault replay|flip] [--trace FILE]\n");
@@ -291,6 +297,8 @@ parse_args(int argc, char **argv)
 		else if (!strcmp(a, "--stall-ms")) opt.stall_ms = atol(v);
 		else if (!strcmp(a, "--end-readdir")) opt.end_readdir = atoi(v);
 		else if (!strcmp(a, "--silence-on")) opt.silence_on = *v ? v : NULL;
+		else if (!strcmp(a, "--withhold-close")) opt.withhold_close = *v ? v : NULL;
+		else if (!strcmp(a, "--withhold-ms")) opt.withhold_ms = atol(v);
 		else if (!strcmp(a, "--rename-snapdel")) opt.rename_snapdel = *v ? v : NULL;
 		else if (!strcmp(a, "--rename-snaproot")) opt.rename_snaproot = *v ? v : NULL;
 		else if (!strcmp(a, "--cut-on-scan")) opt.cut_on_scan = atol(v);
@@ -317,6 +325,7 @@ validate(void)
 	    opt.refuse_nresolve < 0 || opt.refuse_nresolve > 1 ||
 	    opt.retype_scan < 0 || opt.retype_scan > 2 ||
 	    opt.stall_ms < 0 || opt.stall_ms > 600000 ||
+	    opt.withhold_ms < 0 || opt.withhold_ms > 600000 ||
 	    opt.end_readdir < 0 || opt.end_readdir > 3 || opt.cut_on_scan < -1 ||
 	    (strcmp(opt.cut_fault, "disconnect") && strcmp(opt.cut_fault, "trail") &&
 	    strcmp(opt.cut_fault, "loss") && strcmp(opt.cut_fault, "dup") &&
@@ -335,7 +344,8 @@ validate(void)
 	    opt.disconnect_at != -1 || opt.corrupt_at != -1 ||
 	    opt.rekey_data || opt.strip_data || opt.bare_dirent ||
 	    opt.refuse_nresolve || opt.retype_scan || opt.stall_ms || opt.end_readdir ||
-	    opt.silence_on || opt.rename_snapdel || opt.rename_snaproot ||
+	    opt.silence_on || opt.withhold_close || opt.withhold_ms ||
+	    opt.rename_snapdel || opt.rename_snaproot ||
 	    opt.cut_on_scan != -1 ||
 	    strcmp(opt.cut_fault, "disconnect"))))
 		usage();
@@ -997,6 +1007,37 @@ retype_scan(const struct side *from, struct frame *f)
 	return (1);
 }
 
+static uint64_t withheld[512];	/* --withhold-close's open requests, 0 free */
+
+/*
+ * A lookup from B of a name under the prefix is remembered by its msgid
+ * until its answer's closing frame, for which 1 is returned.  The table is
+ * larger than the calls the harness opens at once; a request past it would
+ * be closed as usual, and the harness counts the withheld ones.
+ */
+static int
+withhold_close(const struct side *from, const struct frame *f)
+{
+	size_t len = strlen(opt.withhold_close);
+	uint64_t want = f->hdr.msgid;
+	int i, open = from->name[0] == 'B' &&
+	    (f->hdr.cmd & 0x00FFFF00U) == 0x00201200U &&
+	    (f->hdr.cmd & 0xA0000000U) == 0x80000000U &&
+	    f->aux && f->hdr.aux_bytes >= len &&
+	    memcmp(f->aux, opt.withhold_close, len) == 0;
+
+	if (!open && (from->name[0] != 'A' ||
+	    (f->hdr.cmd & 0x60000000U) != 0x60000000U))
+		return (0);
+	for (i = 0; i < 512; i++) {
+		if (withheld[i] == (open ? 0 : want)) {
+			withheld[i] = open ? want : 0;
+			return (!open);
+		}
+	}
+	return (0);
+}
+
 static int refused;		/* --refuse-nresolve has fired */
 static int stalled;		/* --stall-ms has fired */
 static int ended;		/* --end-readdir's rewrites so far */
@@ -1602,6 +1643,19 @@ relay_decide(struct side *from, struct side *to, struct frame *f, long i)
 		trace("%s>%s i=%ld msgid=%" PRIu64 " silence-from t=%ld\n",
 		    from->name, to->name, i, f->hdr.msgid, t);
 	}
+	if (opt.withhold_close && withhold_close(from, f)) {
+		trace("%s>%s i=%ld msgid=%" PRIu64 " withhold t=%ld ms=%ld\n",
+		    from->name, to->name, i, f->hdr.msgid, t, opt.withhold_ms);
+		if (tracef)
+			fflush(tracef);	/* counted while the relay runs */
+		if (opt.withhold_ms) {
+			side_enqueue(to, f, t + d + opt.withhold_ms);
+			return;
+		}
+		ct.dropped++;
+		frame_free(f);
+		return;
+	}
 	if (opt.cut_on_scan >= 0 && cut_scan(from, to, f, i, t + d))
 		return;
 	/* the stall holds the HM2 frames, the link's own frames pass */
@@ -1994,7 +2048,8 @@ relay(void)
 	    " corrupt-at=%ld rekey-data=%d strip-data=%d bare-dirent=%d"
 	    " refuse-nresolve=%d"
 	    " retype-scan=%d"
-	    " stall-ms=%ld end-readdir=%d silence-on=%s rename-snapdel=%s"
+	    " stall-ms=%ld end-readdir=%d silence-on=%s withhold-close=%s"
+	    " withhold-ms=%ld rename-snapdel=%s"
 	    " rename-snaproot=%s cut-on-scan=%ld cut-fault=%s\n",
 	    opt.relay, opt.raw, opt.seed,
 	    opt.delay_max, opt.loss, opt.dup, opt.partition_at, opt.partition_len,
@@ -2002,6 +2057,7 @@ relay(void)
 	    opt.bare_dirent,
 	    opt.refuse_nresolve, opt.retype_scan, opt.stall_ms, opt.end_readdir,
 	    opt.silence_on ? opt.silence_on : "-",
+	    opt.withhold_close ? opt.withhold_close : "-", opt.withhold_ms,
 	    opt.rename_snapdel ? opt.rename_snapdel : "-",
 	    opt.rename_snaproot ? opt.rename_snaproot : "-", opt.cut_on_scan,
 	    opt.cut_fault);

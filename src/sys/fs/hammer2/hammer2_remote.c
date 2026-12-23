@@ -1465,6 +1465,7 @@ struct hammer2_rconn {
 	hammer2_peer_t		*lpeer;		/* the connection carrying the link */
 	int			dead;		/* the link has ended */
 	uint64_t		ntag;		/* the last call's tag */
+	int			unclosed;	/* calls ended here and not by the peer */
 	refcount_t		refs;		/* the link's, each chain's, each user's */
 	wait_queue_head_t	waitq;		/* every call on the link */
 	spinlock_t		hlock;		/* handle stashes */
@@ -1591,6 +1592,7 @@ hammer2_remote_dev_free(struct work_struct *work)
 	}
 	xa_destroy(&rc->byid);
 	xa_destroy(&rc->byoff);
+	WARN_ON(rc->unclosed);
 	mutex_destroy(&rc->mtx);
 	if (hammer2_debug & 0x0100)
 		kprintf("H2 CDEV freed: blocks copied %d framed %d stashed %d replaced %d taken %d dropped %d diofreed %d devfreed %d\n",
@@ -1835,6 +1837,8 @@ hammer2_rcall_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
 		if ((f->error == 0 && f->bytes && f->data == NULL) || bad) {
 			lost = 1;
 			hammer2_rframe_free_on(rc, f);
+		} else if (call->txclosed) {
+			hammer2_rframe_free_on(rc, f);	/* nobody will take it */
 		} else {
 			list_add_tail(&f->entry, &call->frames);
 		}
@@ -1862,6 +1866,8 @@ hammer2_rcall_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
 			call->error = HAMMER2_ERROR_ENOTCONN;
 		}
 		call->done = 1;
+		if (call->txclosed)
+			--rc->unclosed;
 		state->any.any = NULL;
 		/* our side closes here, where the state is known to be live */
 		hammer2_rcall_close_locked(call);
@@ -2042,14 +2048,34 @@ hammer2_rcall_next(struct hammer2_rcall *call, unsigned long deadline,
 	}
 }
 
+/*
+ * The caller's end.  A call the peer has not closed is ordinary, since a
+ * frontend that goes away ends its call at once.  It keeps its state, and
+ * nothing it was sent, until the peer's DELETE.  A peer that answers its
+ * pings and withholds those would have this side keep every one, so past
+ * hammer2_remote_unclosed_max of them the link is ended, which closes them
+ * all.
+ */
 static void
 hammer2_rcall_end(struct hammer2_rcall *call)
 {
 	struct hammer2_rconn *rc = call->cdev->rconn;
+	struct hammer2_rframe *f, *n;
 
 	mutex_lock(&rc->mtx);
-	if (!call->done)
+	if (!call->done) {
 		hammer2_rcall_close_locked(call);
+		list_for_each_entry_safe(f, n, &call->frames, entry)
+			hammer2_rframe_free_on(rc, f);
+		INIT_LIST_HEAD(&call->frames);
+		if (++rc->unclosed > READ_ONCE(hammer2_remote_unclosed_max) &&
+		    !hammer2_rconn_dead(rc) &&
+		    (rc->lpeer->iocom.msg_ctl & KDMSG_CLUSTERCTL_KILLRX) == 0) {
+			pr_warn("hammer2: HM2 peer left %d ended requests open, ending the link\n",
+			    rc->unclosed);
+			hammer2_remote_hangup(&rc->lpeer->iocom);
+		}
+	}
 	mutex_unlock(&rc->mtx);
 	hammer2_rcall_put(call);
 }
