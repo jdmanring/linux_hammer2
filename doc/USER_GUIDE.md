@@ -145,6 +145,10 @@ The rest of this section says it for two masters. With more, "the other
 master" is as many others as make a majority with the holder: one of two
 others with three masters.
 
+Write a cluster's first rows before its PFS is mounted. One mounted
+read-write refuses the row that would make it a member, `EBUSY`, since it
+writes under no term; one mounted read-only takes it.
+
 Every member runs one version of the driver: unmount the cluster on all
 of them, load the new module on all of them, then mount. A pair upgraded
 one host at a time loses its writer ten seconds after the new module's
