@@ -4364,7 +4364,7 @@ hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
  * entry is made or brought up to its record.  An entry left unseen is freed.
  * Among three or more members a source that served this member's term no
  * renewal twice running, past its bound or no holder of it, is let go here,
- * and the thread's poll asks every link for the one that does
+ * and every link asked for the one that does, now and at the thread's poll
  * (hammer2_lease_reregister()).
  */
 static void
@@ -4380,6 +4380,7 @@ hammer2_lease_renew_found(struct hammer2_remote *rm, hammer2_pfs_t *pmp,
 	    hammer2_lease_nmembers(pmp, NULL) > 2) {
 		hammer2_remote_detach(pmp, slot,
 		    "it does not hold this member's term");
+		hammer2_lease_reregister(pmp, 1);
 		return;
 	}
 	if (!hammer2_remote_span_master(rm->peer, &pmp->pfs_clid, NULL, 0,

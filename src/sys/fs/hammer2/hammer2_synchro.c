@@ -1914,6 +1914,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			if (derror == EAGAIN && hammer2_sync_mntlk(thr)) {
 				hammer2_remote_detach_why(pmp,
 				    "it does not hold the lease");
+				hammer2_lease_reregister(pmp, 1);
 				hammer2_lk_unlock(&hammer2_mntlk);
 			}
 			if (derror)
