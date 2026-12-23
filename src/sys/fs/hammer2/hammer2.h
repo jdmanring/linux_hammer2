@@ -1541,6 +1541,7 @@ extern unsigned int hammer2_seek_hold_ms;	/* Linux */
 extern unsigned int hammer2_pfsalloc_hold_ms;	/* Linux */
 extern unsigned int hammer2_pfsalloc_walk_hold_ms;	/* Linux */
 extern unsigned int hammer2_snapshot_hold_ms;	/* Linux */
+extern unsigned int hammer2_snapreq_hold_ms;	/* Linux */
 extern unsigned int hammer2_snapdel_hold_ms;	/* Linux */
 extern int hammer2_detach_late;	/* Linux */
 extern int hammer2_snaps_leave;	/* Linux */
@@ -1962,6 +1963,7 @@ void hammer2_dedup_clear(hammer2_dev_t *);
 /* hammer2_synchro.c */
 void hammer2_primary_sync_thread(void *);
 int hammer2_sync_snap_cleanup(hammer2_thread_t *);	/* XXX Linux */
+int hammer2_sync_mntlk(hammer2_thread_t *);		/* Linux */
 void hammer2_sync_root_meta_copy(hammer2_inode_meta_t *,
     const hammer2_inode_meta_t *);			/* XXX Linux */
 void hammer2_sync_setflush(hammer2_chain_t *);		/* XXX Linux */
@@ -1998,7 +2000,7 @@ void hammer2_remote_detach_pmp(hammer2_pfs_t *);
 void hammer2_remote_detach_why(hammer2_pfs_t *, const char *);
 int hammer2_remote_xop(hammer2_xop_head_t *, int);
 int hammer2_remote_fetch(hammer2_dev_t *, hammer2_off_t, int, char **);
-int hammer2_remote_snapshot_take(hammer2_pfs_t *, int, const char *,
+int hammer2_remote_snapshot_take(hammer2_thread_t *, int, const char *,
     hammer2_tid_t *, hammer2_pfs_t **, struct hammer2_snapgen *);
 int hammer2_remote_snapshot_del(hammer2_dev_t *, const struct uuid *,
     const char *);

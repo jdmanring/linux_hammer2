@@ -1484,7 +1484,7 @@ hammer2_sync_caught_up(hammer2_pfs_t *pmp, int idx, uint32_t before)
  * until it has the lock, is told to stop, or a second has gone by, and one
  * refused still has its next pass at once and not at the poll.
  */
-static int
+int
 hammer2_sync_mntlk(hammer2_thread_t *thr)
 {
 	unsigned long deadline = jiffies + HZ;
@@ -1619,6 +1619,54 @@ hammer2_sync_pass_p3(hammer2_thread_t *thr, hammer2_dev_t **wg,
 	atomic_add_int(&tgt->pass_hold, -1);
 	hammer2_lease_p3_answer(pmp, ticket, verdict);
 	return (1);
+}
+
+/*
+ * Linux: the source snapshot of a pass whose source is a remote master, with
+ * hammer2_pfs_snapshot()'s results.  Called under hammer2_mntlk, which is let
+ * go while the master is asked (hammer2_remote_snapshot_take()): held again on
+ * 0, and not on an errno.  A term won or a record moved in between is another
+ * pass's to read, so the snapshot is given back.
+ */
+static noinline int
+hammer2_sync_snap_remote(hammer2_thread_t *thr, int m, const char *name,
+    hammer2_tid_t *tidp, hammer2_pfs_t **spmpp, struct hammer2_snapgen *sg)
+{
+	/*
+	 * XXX Linux: lever 2, item 6.  The master captured and ran every leg
+	 * on its own device and sent a candidate only if all passed; none, an
+	 * older peer's answer or a failed call, leaves the remote veto, so
+	 * such a source never prunes.
+	 */
+	struct hammer2_snapgen rsg = { 0 };
+	hammer2_pfs_t *pmp = thr->pmp;
+	uint64_t cut[2];
+	uint32_t term[2], dterm[2];
+	int held[2], error;
+
+	hammer2_sync_lease_rec(pmp, thr->clindex, &term[0], &cut[0], &dterm[0],
+	    &held[0]);
+	error = hammer2_remote_snapshot_take(thr, m, name, tidp, spmpp, &rsg);
+	sg->hterm = rsg.hterm;		/* the lease's source */
+	sg->hcut = rsg.hcut;
+	sg->gen = error ? 0 : rsg.gen;
+	sg->veto = sg->gen ? 0 :
+	    HAMMER2_SNAPGEN_NOCUT | HAMMER2_SNAPGEN_REMOTE;
+	if (error)
+		return (error);
+	hammer2_sync_lease_rec(pmp, thr->clindex, &term[1], &cut[1], &dterm[1],
+	    &held[1]);
+	if (READ_ONCE(pmp->lease_holder) || term[0] != term[1] ||
+	    cut[0] != cut[1] || dterm[0] != dterm[1] || held[0] != held[1]) {
+		pr_info("hammer2: syncsnap: clindex %d: the term moved while the source was asked, no pass\n",
+		    thr->clindex);
+		hammer2_pfs_delete_byname((*spmpp)->pfs_hmps[0], name,
+		    HAMMER2_PFSDEL_GIVEUP);
+		*spmpp = NULL;
+		thr->lock_busy = 1;	/* the next pass at once */
+		return (EAGAIN);
+	}
+	return (0);
 }
 
 static int
@@ -2012,11 +2060,17 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 */
 	fs0 = READ_ONCE(pmp->slave_front_start);
 	fd0 = READ_ONCE(pmp->slave_front_done);
-	error = hammer2_pfs_snapshot(pmp, m, name,
-	    HAMMER2_PFSSNAP_PMPSYNC | HAMMER2_PFSSNAP_MNTLOCKED,
-	    &root_tid, &snap_pmp, &sg);
+	if (hammer2_pfs_slot_is_conn(pmp, m) && !HAMMER2_CTL_NOSNAPROUTE) {
+		error = hammer2_sync_snap_remote(thr, m, name, &root_tid,
+		    &snap_pmp, &sg);
+	} else {
+		error = hammer2_pfs_snapshot(pmp, m, name,
+		    HAMMER2_PFSSNAP_PMPSYNC | HAMMER2_PFSSNAP_MNTLOCKED,
+		    &root_tid, &snap_pmp, &sg);
+		if (error || snap_pmp == NULL)
+			hammer2_lk_unlock(&hammer2_mntlk);
+	}
 	if (error || snap_pmp == NULL) {
-		hammer2_lk_unlock(&hammer2_mntlk);
 		kprintf("syncsnap: snapshot %s error %d\n", name, error);
 		return (0);
 	}
@@ -2034,11 +2088,12 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut, &dterm, &held);
 		if (sg.hterm == 0 || sg.hterm < lterm ||
 		    (held && sg.hterm <= dterm)) {
-			derror = hammer2_pfs_delete_byname(pmp->pfs_hmps[m],
-			    name, HAMMER2_PFSDEL_LOCKED);
+			/* the snapshot's PFS keeps the device past the slot */
+			hmp = pmp->pfs_hmps[m];
 			hammer2_remote_detach_why(pmp,
 			    "it does not hold this member's term");
-			hammer2_lk_unlock(&hammer2_mntlk);
+			derror = hammer2_pfs_delete_byname(hmp, name,
+			    HAMMER2_PFSDEL_GIVEUP);
 			pr_info("hammer2: syncsnap: clindex %d: source holds term %u, this member's %u, data term %u held %d: no pass, delete error %d\n",
 			    idx, sg.hterm, lterm, dterm, held, derror);
 			return (0);
@@ -2055,8 +2110,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	} else if (READ_ONCE(pmp->lease_replica) && sg.hterm == 0) {
 		/* let go since it was asked, above */
 		derror = hammer2_pfs_delete_byname(pmp->pfs_hmps[m], name,
-		    HAMMER2_PFSDEL_LOCKED);
-		hammer2_lk_unlock(&hammer2_mntlk);
+		    HAMMER2_PFSDEL_GIVEUP);
 		pr_info("hammer2: syncsnap: clindex %d: source let its term go: no pass, delete error %d\n",
 		    idx, derror);
 		return (0);
@@ -2164,11 +2218,10 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 				    tname, derror);
 			atomic_add_int(&snap_pmp->pass_hold, -1);
 			derror = hammer2_pfs_delete_byname(pmp->pfs_hmps[m],
-			    name, HAMMER2_PFSDEL_LOCKED);
+			    name, HAMMER2_PFSDEL_GIVEUP);
 			if (derror && (hammer2_debug & 0x8000))
 				kprintf("syncsnap: delete %s error %d\n",
 				    name, derror);
-			hammer2_lk_unlock(&hammer2_mntlk);
 			return (0);
 		}
 	}

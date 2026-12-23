@@ -2982,8 +2982,8 @@ struct hammer2_rcand {
 
 /*
  * The pass's source snapshot of a remote master, what hammer2_pfs_snapshot()
- * gives the local pass and routes here for an element on a connection
- * device (hammer2_sync_pass_snap()): the master takes it on its own device
+ * gives the local pass, for an element on a connection device
+ * (hammer2_sync_snap_remote()): the master takes it on its own device
  * at SNAPSHOT, names it <label>.h2sync-peer itself whatever name the
  * request's aux carries, deletes a stale snapshot of that name first, and
  * feeds the snapshot root with the transaction id on the closing frame.
@@ -2994,21 +2994,28 @@ struct hammer2_rcand {
  * the wire under that id as the element's do, and the master serves it
  * unmounted as a snapshot that link took.  The root is taken only as a
  * snapshot of the name the master gives it, since a peer could feed any
- * inode.  The wait is the
- * request's bound, under the lock as the local snapshot's sync and flush
- * are.  Errnos, as hammer2_pfs_snapshot() returns them.
+ * inode.  Errnos, as hammer2_pfs_snapshot() returns them.
+ *
+ * The caller's hold of hammer2_mntlk is let go for the wait and taken again
+ * for the registration.  The master serves the request under its own, so of
+ * two hosts that each copy a cluster of the other's, each asking under its
+ * lock waited for the other's until the bound failed both passes.  Returns
+ * with the lock held on 0 and without it on an errno; what the lock covers
+ * may have changed in between, and is the caller's to read again.  A
+ * snapshot not registered here is given back.
  *
  * The master's sync of what it holds dirty runs inside the bound.  One that
  * outlasts it fails the pass, and the next pass is answered with the snapshot
  * that sync ended in (hammer2_remote_snapshot()).
  */
 int
-hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
+hammer2_remote_snapshot_take(hammer2_thread_t *thr, int clindex,
     const char *name, hammer2_tid_t *tidp, hammer2_pfs_t **spmpp,
     struct hammer2_snapgen *sg)
 {
 	const hammer2_inode_data_t *ripdata;
-	hammer2_inode_data_t *local;
+	hammer2_inode_data_t *local = NULL;
+	hammer2_pfs_t *pmp = thr->pmp;
 	hammer2_dev_t *cdev = NULL;
 	struct hammer2_rcall *call;
 	struct hammer2_rframe *f;
@@ -3024,8 +3031,10 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 		*tidp = 0;
 	if (spmpp)
 		*spmpp = NULL;
-	if (pmp->iroot == NULL || len == 0 || len >= HAMMER2_INODE_MAXNAME)
+	if (pmp->iroot == NULL || len == 0 || len >= HAMMER2_INODE_MAXNAME) {
+		hammer2_lk_unlock(&hammer2_mntlk);
 		return (EINVAL);
+	}
 	/*
 	 * The server names the snapshot from the label of its element, which
 	 * is this slot's name, the master's span's peer_label (stage 5.5,
@@ -3039,16 +3048,20 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 	    "a span's label and the peer suffix no longer fit an inode name");
 	if (pmp->pfs_names[clindex] == NULL ||
 	    hammer2_remote_peer_name(want, sizeof(want),
-	    pmp->pfs_names[clindex], HAMMER2_MAXPEERS - 1) >= (int)sizeof(want))
+	    pmp->pfs_names[clindex], HAMMER2_MAXPEERS - 1) >= (int)sizeof(want)) {
+		hammer2_lk_unlock(&hammer2_mntlk);
 		return (EINVAL);
+	}
 	hammer2_spin_sh(&pmp->iroot->cluster_spin);
 	if (hammer2_dev_is_conn(pmp->pfs_hmps[clindex])) {
 		cdev = pmp->pfs_hmps[clindex];
 		hammer2_remote_dev_ref(cdev);
 	}
 	hammer2_spin_unsh(&pmp->iroot->cluster_spin);
+	hammer2_lk_unlock(&hammer2_mntlk);
 	if (cdev == NULL)
 		return (ENOTCONN);
+	HAMMER2_DEBUG_HOLD(hammer2_snapreq_hold_ms, "snapshot request");
 
 	deadline = jiffies + msecs_to_jiffies(hammer2_remote_timeout_ms);
 	call = hammer2_rcall_start(cdev, DMSG_HM2_SNAPSHOT_IDX, &pmp->pfs_clid,
@@ -3090,8 +3103,13 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 		return (error ? hammer2_error_to_errno(error) : ENOENT);
 	}
 
-	error = EINVAL;
-	if (chain->error == 0 && chain->data) {
+	if (!hammer2_sync_mntlk(thr)) {
+		error = EAGAIN;
+		goto back;
+	}
+	/* the slot's name is this device's while the slot is */
+	error = pmp->pfs_hmps[clindex] == cdev ? EINVAL : ENOTCONN;
+	if (error == EINVAL && chain->error == 0 && chain->data) {
 		ripdata = &chain->data->ipdata;
 		if (ripdata->meta.pfs_type == HAMMER2_PFSTYPE_MASTER &&
 		    ripdata->meta.pfs_subtype == HAMMER2_PFSSUBTYPE_SNAPSHOT) {
@@ -3104,16 +3122,23 @@ hammer2_remote_snapshot_take(hammer2_pfs_t *pmp, int clindex,
 					error = 0;
 			}
 		}
-	}
-	local = error ? NULL : kmalloc(sizeof(*local), GFP_KERNEL);
-	if (local == NULL) {
 		if (error)
 			kprintf("syncsnap: remote snapshot %s fed a root that is not %s\n",
 			    name, want);
+	}
+	if (error == 0) {
+		local = kmalloc(sizeof(*local), GFP_KERNEL);
+		if (local == NULL)
+			error = ENOMEM;
+	}
+	if (error) {
+		hammer2_lk_unlock(&hammer2_mntlk);
+back:
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
+		hammer2_remote_snapshot_del(cdev, &clid, name);
 		hammer2_remote_dev_drop(cdev);
-		return (error ? error : ENOMEM);
+		return (error);
 	}
 	/*
 	 * Registered as hammer2_pfs_snapshot() registers the local one, the

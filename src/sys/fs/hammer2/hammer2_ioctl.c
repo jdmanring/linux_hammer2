@@ -1280,37 +1280,11 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		return (EINVAL);
 	/*
 	 * XXX Linux: an element on a connection device is a remote master's,
-	 * which takes the snapshot on its own device at the thread's request
-	 * and serves it over the link (hammer2_remote_snapshot_take()); only
-	 * the thread's flag reaches here, the ioctl snapshotting element 0.
-	 * Anything else on a connection device is refused before the body,
+	 * which takes the snapshot itself when a pass asks it
+	 * (hammer2_remote_snapshot_take()).  It is refused before the body,
 	 * which takes locks such a device never initialized and creates under
 	 * a super-root it does not have.
 	 */
-	if (hammer2_dev_is_conn(hmp) && (flags & HAMMER2_PFSSNAP_PMPSYNC) &&
-	    !HAMMER2_CTL_NOSNAPROUTE) {
-		/*
-		 * XXX Linux: lever 2, item 6.  The master captured and ran
-		 * every leg on its own device and sent a candidate only if all
-		 * passed; none, an older peer's answer or a failed call, leaves
-		 * the remote veto, so such a source never prunes.
-		 */
-		struct hammer2_snapgen rsg = { 0 };
-
-		error = hammer2_remote_snapshot_take(pmp, clindex, name, mtidp,
-		    pmpp, &rsg);
-		if (sg) {
-			sg->hterm = rsg.hterm;	/* Linux: the lease's source */
-			sg->hcut = rsg.hcut;
-			if (error == 0 && rsg.gen != 0) {
-				sg->gen = rsg.gen;
-				sg->veto = 0;
-			} else {
-				sg->veto |= HAMMER2_SNAPGEN_REMOTE;
-			}
-		}
-		return (error);
-	}
 	if (hammer2_dev_is_conn(hmp))	/* XXX Linux */
 		return (EOPNOTSUPP);
 

@@ -1039,7 +1039,10 @@ steps_two() {	# a refused move of CM ends the cell: what follows needs its write
 	phase $P three.sh mro m2o; phase $Q three.sh mrw m3; MT=$((MT + 1))
 	is $Q m3-mode rw || { END=m3 H=$P FT=1; return; }
 	two() { phase $P three.sh wr $1 30 $2:/mnt/h2c & tp=$!; phase $Q three.sh wr $1 30 $3:/mnt/h2m; wait $tp; }
+	# held at the request, so that the two ask for each other's tree at once
+	for g in $P $Q; do phase $g lease.sh param sr snapreq_hold_ms 300; done
 	two each cb mc
+	for g in $P $Q; do phase $g lease.sh param sz snapreq_hold_ms 0; done
 	phase $S three.sh has h5 cb; phase $S three.sh has h6 mc; phase $Q three.sh has h5 cb; phase $P three.sh has h6 mc
 	# 3: the two writers' own link stopped
 	relaysig STOP $P $Q; phase $P three.sh silent e1 1; phase $Q three.sh silent e1 1
@@ -1289,7 +1292,7 @@ checks_two() {
 	got $Q h3 && got $S h3 && got $Q h4 && got $S h4; check "one holder: both others copy both" $? "CL $(gotw $Q h3); $(gotw $S h3); CM $(gotw $Q h4); $(gotw $S h4)"
 	[ "$(val $Q c4-cut)" != "$(val $S c4-cut)" ] && ge $Q m3-level 1 && mw $Q m3 $MT; check "elect: the member with the same tree at the lower cut is elected in CM, P holding CL" $? "$Q cut $(val $Q c4-cut), $S cut $(val $S c4-cut), told so $(val $Q m3-level); $(val $Q m3-last)"
 	[ "$END" != m3 ] || early
-	cg $P cb && cg $Q mc && is $P each-lapsed 0 && is $Q each-lapsed 0; check "two writers: P writes CL and Q writes CM at once, and each fsync is answered 0" $? "$(cw $P cb); $(cw $Q mc); lapses $(val $P each-lapsed) $(val $Q each-lapsed)"
+	cg $P cb && cg $Q mc && is $P each-lapsed 0 && is $Q each-lapsed 0 && is $P sr-snapreq_hold_ms 300 && is $Q sr-snapreq_hold_ms 300; check "two writers: P writes CL and Q writes CM at once, each asking for the other's tree at once, and each fsync is answered 0" $? "$(cw $P cb); $(cw $Q mc); lapses $(val $P each-lapsed) $(val $Q each-lapsed)"
 	got $S h5 && got $S h6 && got $Q h5 && got $P h6; check "two writers: each is the other's replica, and the third member has both" $? "$(gotw $S h5); $(gotw $S h6); $(gotw $Q h5); $(gotw $P h6)"
 	is $P e1-silent 1 && is $Q e1-silent 1 && cg $P cd && cg $Q md && is $P cut-lapsed 0 && is $Q cut-lapsed 0; check "cut: with no link between the two writers each writes on, answered by the third member" $? "$(cw $P cd); $(cw $Q md); lapses $(val $P cut-lapsed) $(val $Q cut-lapsed)"
 	got $S h7 && got $S h8 && got $Q h7 && got $P h8; check "return: the link is back and each copies what it missed of the other's" $? "$(gotw $S h7); $(gotw $S h8); $(gotw $Q h7); $(gotw $P h8)"

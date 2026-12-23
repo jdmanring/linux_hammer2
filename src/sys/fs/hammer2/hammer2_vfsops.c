@@ -337,6 +337,14 @@ module_param_named(pfsalloc_walk_hold_ms, hammer2_pfsalloc_walk_hold_ms,
 unsigned int hammer2_snapshot_hold_ms;
 module_param_named(snapshot_hold_ms, hammer2_snapshot_hold_ms, uint, 0644);
 /*
+ * Linux: a hold in hammer2_remote_snapshot_take() before a pass asks a
+ * remote source for its snapshot, so two hosts that each copy a cluster of
+ * the other's can be made to ask at once.  Debug build only; zero holds
+ * nothing.
+ */
+unsigned int hammer2_snapreq_hold_ms;
+module_param_named(snapreq_hold_ms, hammer2_snapreq_hold_ms, uint, 0644);
+/*
  * Linux: two holds around the delete of a snapshot on a connection
  * device.  The first is in hammer2_sync_pass_snap() before the pass
  * deletes its remote source's snapshot, so the link's end or an unmount
