@@ -404,7 +404,10 @@ device smaller than its master's to the last block. `hammer2_sync_noroom()`
 stops new keys and data at six sixteenths of the reserve, under root's own
 eight, any other copy at four, and the start of a pass at five, so that a
 pass failing every five seconds does not take the rest a few blocks at a
-time.
+time. The rollback that begins a promotion is a pass too, and goes down to
+four for everything it copies: what it puts back was admitted once, and what
+it replaces is a bulkfree's to return. One that stops there fails the
+remount with `EBUSY`, as any rollback that does not verify.
 
 ## The device layer
 

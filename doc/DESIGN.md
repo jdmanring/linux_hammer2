@@ -1515,7 +1515,7 @@ Not built across hosts as upstream sketches it.
 `doc/CLUSTER_PROTOCOL_DESIGN.md` records the constraints the carried
 core puts on a cross-host commit and four decisions: one writer per PFS
 under a durable lease, which `doc/LEASE_PROTOCOL_DESIGN.md` designs and
-which is built for up to eight masters (1.0.175); the
+which is built for two masters since 1.0.141, up to eight since 1.0.175; the
 membership from the volume header's `copyinfo[]` rows; `ENOTCONN` for a
 read no quorum can answer; and the phase-2 acknowledgment alone, so none
 of the four mount modes listed here exists. Without the lease, a PFS with a
