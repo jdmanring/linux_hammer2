@@ -1106,7 +1106,7 @@ struct hammer2_promise {
 
 struct hammer2_promises {
 	spinlock_t		lock;		/* every field */
-	struct hammer2_promise	p[HAMMER2_MAXPEERS];
+	struct hammer2_promise	p[HAMMER2_COPYID_COUNT];	/* every cluster has a row */
 	unsigned long		opened;		/* the device's setup, never 0 */
 	unsigned long		opened_w;
 	uint32_t		opened_term;	/* the highest term on its media then */

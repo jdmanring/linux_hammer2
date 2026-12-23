@@ -41,7 +41,7 @@
 #include "hammer2.h"
 #include "hammer2_xxhash.h"	/* Linux: XXH64 names a block version */
 
-#define HAMMER2_REMOTE_NGENS	4	/* Linux: lever 2's candidates kept */
+#define HAMMER2_REMOTE_NGENS	HAMMER2_COPYID_COUNT	/* Linux: lever 2's candidates kept, one a row at least */
 
 /*
  * Linux: the most a grant moves a member's term (doc/LEASE_PROTOCOL_DESIGN.md,
@@ -49,6 +49,31 @@
  * grant of the largest value would leave nothing above it to grant.
  */
 #define HAMMER2_LEASE_TERM_STEP	65536U
+
+/*
+ * Linux: one lease cluster this device replicates over a link, renewed on
+ * its own.  leasework alone adds and frees one, and the link's end with that
+ * item disabled; the fields are under rm->lock.
+ */
+struct hammer2_remote_lease {
+	struct list_head	entry;		/* rm->leases */
+	hammer2_volconf_t	rec;		/* the replica's, sent on each ping */
+	int			ok;		/* rec may be sent and its pong read */
+	int			seen;		/* leasework's: its PFS stands */
+	int			granted;	/* the replica's granting link's key */
+	unsigned long		period;		/* L/4 from the last pong, 0 none */
+	unsigned long		r;		/* the last renewal's anchor, 0 none */
+	struct uuid		fsid;		/* the peer's element, as its span names it */
+	uint32_t		token;		/* the last pong's, for the next ping, 0 none */
+	uint32_t		tokterm;	/* and its term */
+	int			miss;		/* pongs since one that served our term */
+};
+
+/* Linux: one lease cluster's HINT not sent yet, the newest record's. */
+struct hammer2_remote_hint {
+	struct list_head	entry;		/* rm->hints, rm->lock */
+	hammer2_volconf_t	rec;
+};
 
 struct hammer2_remote {
 	struct workqueue_struct	*wq;		/* ordered: one request at a time */
@@ -64,27 +89,14 @@ struct hammer2_remote {
 	unsigned long		ping_sent;	/* jiffies of the ping awaiting its answer, 0 none */
 	/*
 	 * Linux: the lease renewal (doc/LEASE_PROTOCOL_DESIGN.md, section
-	 * 8), sent by its own item and never gated on the last answer.  The
-	 * record is the replica's on this link, found again each tick.
+	 * 8), sent by its own item and never gated on the last answer, one
+	 * ping for each cluster this device replicates over the link.
 	 */
 	struct delayed_work	leasework;
-	hammer2_volconf_t	lease_rec;	/* rm->lock, valid when lease_ok */
-	int			lease_ok;	/* rm->lock */
+	struct list_head	leases;		/* rm->lock */
 	int			lease_serial;	/* rm->lock: the key this link proved */
-	int			lease_granted;	/* rm->lock: the replica's granting link's key */
-	unsigned long		lease_period;	/* rm->lock: L/4 from the last pong, 0 none */
-	unsigned long		lease_r;	/* rm->lock: the last renewal's anchor, 0 none */
-	struct uuid		lease_fsid;	/* rm->lock: the peer's element, as its span names it */
-	uint32_t		lease_token;	/* rm->lock: the last pong's, for the next ping, 0 none */
-	uint32_t		lease_tokterm;	/* rm->lock: and its term */
-	int			lease_miss;	/* rm->lock: pongs since one that served our term */
 	struct work_struct	hintwork;	/* a holder's HINT, waited on by no fsync */
-	/*
-	 * rm->lock: its record.  DEFER(two lease holders on one device): the
-	 * second's replaces the first's before the item runs, and the first's
-	 * fsync waits for its replica's own poll.
-	 */
-	hammer2_volconf_t	hint_rec;
+	struct list_head	hints;		/* rm->lock */
 	struct list_head	snaps;		/* snapshots taken for this link, rm->lock */
 	/*
 	 * Linux: lever 2, the candidates this link sent, newest first, so
@@ -218,6 +230,7 @@ static void hammer2_remote_keepalive(struct work_struct *);
 static void hammer2_lease_renew_work(struct work_struct *);
 static void hammer2_lease_hint_work(struct work_struct *);
 static void hammer2_lease_record(hammer2_pfs_t *, hammer2_volconf_t *);
+static void hammer2_lease_hints_drop(struct hammer2_remote *);
 static uint32_t hammer2_lease_serving(hammer2_pfs_t *, uint64_t *);
 static int hammer2_remote_span_typed(hammer2_peer_t *, const struct uuid *,
     uint8_t, char *, size_t, struct uuid *);
@@ -298,6 +311,8 @@ hammer2_remote_init(hammer2_peer_t *peer)
 		INIT_DELAYED_WORK(&rm->leasework, hammer2_lease_renew_work);
 		INIT_WORK(&rm->hintwork, hammer2_lease_hint_work);
 		INIT_LIST_HEAD(&rm->snaps);
+		INIT_LIST_HEAD(&rm->leases);
+		INIT_LIST_HEAD(&rm->hints);
 	} else {
 		hprintf("no HM2 server for this device: out of memory\n");
 	}
@@ -471,6 +486,7 @@ hammer2_remote_uninit(hammer2_peer_t *peer)
 	WARN_ON(rm->state != HAMMER2_REMOTE_CLOSED);
 	destroy_workqueue(rm->wq);
 	WARN_ON(!list_empty(&rm->reqq));
+	hammer2_lease_hints_drop(rm);	/* one queued since the link ended */
 	kfree(rm);
 	peer->remote = NULL;
 }
@@ -3366,7 +3382,7 @@ hammer2_lease_promise_find(struct hammer2_promises *ps,
 	struct hammer2_promise *p, *old = NULL;
 	int i;
 
-	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
+	for (i = 0; i < ARRAY_SIZE(ps->p); ++i) {
 		p = &ps->p[i];
 		if (p->kind && !bcmp(&p->clid, clid, sizeof(p->clid)))
 			return (p);
@@ -3681,6 +3697,18 @@ hammer2_lease_record_served(hammer2_pfs_t *pmp, hammer2_volconf_t *rec)
 #endif
 }
 
+/* Linux: a link's entry for a cluster, under rm->lock or on leasework. */
+static struct hammer2_remote_lease *
+hammer2_remote_lease_find(struct hammer2_remote *rm, const struct uuid *clid)
+{
+	struct hammer2_remote_lease *rl;
+
+	list_for_each_entry(rl, &rm->leases, entry)
+		if (!bcmp(&rl->rec.pfs_clid, clid, sizeof(*clid)))
+			return (rl);
+	return (NULL);
+}
+
 /*
  * Linux: this member takes a term itself, so no renewal of an earlier one
  * may leave it: an answer on its way would else be brought back by a tick
@@ -3692,6 +3720,7 @@ hammer2_lease_record_served(hammer2_pfs_t *pmp, hammer2_volconf_t *rec)
 static void
 hammer2_lease_renew_stop(hammer2_pfs_t *pmp)
 {
+	struct hammer2_remote_lease *rl;
 	struct hammer2_remote *rm;
 	hammer2_dev_t *hmp;
 	int i, j;
@@ -3703,9 +3732,9 @@ hammer2_lease_renew_stop(hammer2_pfs_t *pmp)
 			if (rm == NULL)
 				continue;
 			spin_lock(&rm->lock);
-			if (!bcmp(&rm->lease_rec.pfs_clid, &pmp->pfs_clid,
-			    sizeof(pmp->pfs_clid)))
-				rm->lease_ok = 0;
+			rl = hammer2_remote_lease_find(rm, &pmp->pfs_clid);
+			if (rl)
+				rl->ok = 0;
 			spin_unlock(&rm->lock);
 		}
 	}
@@ -4130,6 +4159,7 @@ hammer2_lease_renew_serve(hammer2_peer_t *peer, kdmsg_msg_t *msg)
 	/* the token is the low half of a time of this clock's life */
 	back = token ? (uint32_t)((uint32_t)now - token) : ULONG_MAX;
 	bzero(&pong, sizeof(pong));
+	pong.clid = rec.pfs_clid;	/* a miss is counted against its cluster */
 	rcu_read_lock();
 	list_for_each_entry_rcu(c, &hammer2_lease_clocks, entry) {
 		if (!binds || c->term != rec.lease_term ||
@@ -4168,7 +4198,6 @@ hammer2_lease_renew_serve(hammer2_peer_t *peer, kdmsg_msg_t *msg)
 			++c->others;
 		}
 		spin_unlock(&c->lock);
-		pong.clid = c->clid;
 		pong.term = c->term;
 		pong.state = refused ? HAMMER2_LEASE_PONG_REFUSING :
 		    HAMMER2_LEASE_PONG_SERVING;
@@ -4228,6 +4257,7 @@ static int
 hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 {
 	struct hammer2_remote *rm = state->any.any;
+	struct hammer2_remote_lease *rl;
 	struct hammer2_lease_pong pong;
 	struct uuid clid;
 	unsigned long prev, now = hammer2_lease_now() | 1;
@@ -4237,48 +4267,51 @@ hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 	    msg->aux_size != sizeof(pong))
 		return (0);
 	memcpy(&pong, msg->aux_data, sizeof(pong));
+	clid = pong.clid;	/* pong is packed */
 	spin_lock(&rm->lock);
-	if (rm->lease_ok && pong.state == HAMMER2_LEASE_PONG_REFUSING &&
-	    pong.term == rm->lease_rec.lease_term &&
-	    !bcmp(&pong.clid, &rm->lease_rec.pfs_clid, sizeof(pong.clid))) {
+	rl = hammer2_remote_lease_find(rm, &clid);
+	if (rl == NULL) {	/* its PFS went as the answer came */
+		spin_unlock(&rm->lock);
+		return (0);
+	}
+	if (rl->ok && pong.state == HAMMER2_LEASE_PONG_REFUSING &&
+	    pong.term == rl->rec.lease_term) {
 		/* a refusal is no renewal: nothing is anchored */
 		serial = rm->lease_serial;
-		++rm->lease_miss;
+		++rl->miss;
 		spin_unlock(&rm->lock);
 		if (hammer2_debug & 0x0100)
 			kprintf("lease: refused by serial %d term %u\n", serial,
 			    pong.term);
 		return (0);
 	}
-	if (!rm->lease_ok || pong.state != HAMMER2_LEASE_PONG_SERVING ||
-	    pong.term != rm->lease_rec.lease_term ||
-	    bcmp(&pong.clid, &rm->lease_rec.pfs_clid, sizeof(pong.clid))) {
-		++rm->lease_miss;
+	if (!rl->ok || pong.state != HAMMER2_LEASE_PONG_SERVING ||
+	    pong.term != rl->rec.lease_term) {
+		++rl->miss;
 		spin_unlock(&rm->lock);
 		return (0);
 	}
-	clid = pong.clid;	/* pong is packed */
 	spin_lock(&rm->hmp->promise.lock);
 	error = hammer2_lease_promise_locked(&rm->hmp->promise, &clid,
-	    &rm->lease_fsid, pong.term, HAMMER2_LEASE_PROMISE_RENEWAL,
+	    &rl->fsid, pong.term, HAMMER2_LEASE_PROMISE_RENEWAL,
 	    hammer2_lease_wait(pong.lease_ms), now);
 	spin_unlock(&rm->hmp->promise.lock);
 	if (error) {
-		++rm->lease_miss;
+		++rl->miss;
 		spin_unlock(&rm->lock);
 		return (0);
 	}
-	prev = rm->lease_r;
-	rm->lease_r = now;
-	rm->lease_period = msecs_to_jiffies(pong.lease_ms) / 4;
+	prev = rl->r;
+	rl->r = now;
+	rl->period = msecs_to_jiffies(pong.lease_ms) / 4;
 	/* a holder of an older version sends none, and is not asked at once */
 	first = pong.token &&
-	    (rm->lease_token == 0 || rm->lease_tokterm != pong.term);
-	rm->lease_token = pong.token;
-	rm->lease_tokterm = pong.term;
-	rm->lease_miss = 0;
+	    (rl->token == 0 || rl->tokterm != pong.term);
+	rl->token = pong.token;
+	rl->tokterm = pong.term;
+	rl->miss = 0;
 	serial = rm->lease_serial;
-	granted = rm->lease_granted;
+	granted = rl->granted;
 	spin_unlock(&rm->lock);
 	if (first)
 		mod_delayed_work(system_dfl_wq, &rm->leasework, 0);
@@ -4291,14 +4324,69 @@ hammer2_lease_renew_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 }
 
 /*
- * Linux: the replica's renewal tick.  The link's end disables this item
- * holding hammer2_mntlk, so the PFS is looked for under a try of that lock,
- * and a failed try sends the record found last.  One cluster per link:
- * DEFER(a second lease cluster on one link): the first replica found is
- * the one renewed.  Among three or more members a source that served this
- * member's term no renewal twice running, past its bound or no holder of it,
- * is let go here, and the thread's poll asks every link for the one that
- * does (hammer2_lease_reregister()).
+ * Linux: one replica found on the link by the tick, under hammer2_mntlk: its
+ * entry is made or brought up to its record.  An entry left unseen is freed.
+ * Among three or more members a source that served this member's term no
+ * renewal twice running, past its bound or no holder of it, is let go here,
+ * and the thread's poll asks every link for the one that does
+ * (hammer2_lease_reregister()).
+ */
+static void
+hammer2_lease_renew_found(struct hammer2_remote *rm, hammer2_pfs_t *pmp,
+    int slot)
+{
+	struct hammer2_remote_lease *rl, *new = NULL;
+	hammer2_volconf_t rec;
+	struct uuid fsid;
+
+	rl = hammer2_remote_lease_find(rm, &pmp->pfs_clid);
+	if (rl && READ_ONCE(rl->miss) > 1 &&
+	    hammer2_lease_nmembers(pmp, NULL) > 2) {
+		hammer2_remote_detach(pmp, slot,
+		    "it does not hold this member's term");
+		return;
+	}
+	if (!hammer2_remote_span_master(rm->peer, &pmp->pfs_clid, NULL, 0,
+	    &fsid))
+		return;			/* its span went; so will the slot */
+	hammer2_lease_record(pmp, &rec);
+	if (rl == NULL)
+		rl = new = hmalloc(sizeof(*new), rm->hmp->mmsg,
+		    M_WAITOK | M_ZERO);
+	spin_lock(&rm->lock);
+	rl->rec = rec;
+	rl->fsid = fsid;
+	rl->granted = READ_ONCE(pmp->lease_granted);
+	rl->ok = 1;
+	rl->seen = 1;
+	if (new)
+		list_add_tail(&new->entry, &rm->leases);
+	spin_unlock(&rm->lock);
+}
+
+/* Linux: the entries the tick did not see, or all of them at the link's end. */
+static void
+hammer2_lease_renew_drop(struct hammer2_remote *rm, int all)
+{
+	struct hammer2_remote_lease *rl, *next;
+	LIST_HEAD(gone);
+
+	spin_lock(&rm->lock);
+	list_for_each_entry_safe(rl, next, &rm->leases, entry) {
+		if (all || !rl->seen)
+			list_move(&rl->entry, &gone);
+		rl->seen = 0;
+	}
+	spin_unlock(&rm->lock);
+	list_for_each_entry_safe(rl, next, &gone, entry)
+		hfree(rl, rm->hmp->mmsg, sizeof(*rl));
+}
+
+/*
+ * Linux: the replica's renewal tick, for every cluster this device
+ * replicates over the link.  The link's end disables this item holding
+ * hammer2_mntlk, so the PFSs are looked for under a try of that lock, and a
+ * failed try sends the records found last.
  */
 static void
 hammer2_lease_renew_work(struct work_struct *work)
@@ -4306,71 +4394,55 @@ hammer2_lease_renew_work(struct work_struct *work)
 	struct hammer2_remote *rm = container_of(to_delayed_work(work),
 	    struct hammer2_remote, leasework);
 	kdmsg_iocom_t *iocom = &rm->peer->iocom;
+	struct hammer2_remote_lease *rl;
 	hammer2_volconf_t rec;
-	hammer2_pfs_t *pmp, *found = NULL;
+	hammer2_pfs_t *pmp;
 	hammer2_dev_t *cdev;
 	kdmsg_msg_t *msg;
-	struct uuid fsid;
-	unsigned long period;
+	unsigned long period = 0;
 	uint32_t token;
-	int j, ok, serial, miss, slot = -1;
+	int j, ok, serial;
 
 	if ((iocom->flags & KDMSG_IOCOMF_PROTO2) == 0 ||
 	    (iocom->msg_ctl & KDMSG_CLUSTERCTL_KILLRX))
 		return;
 	serial = hammer2_link_serial(rm->peer);
+	spin_lock(&rm->lock);
+	rm->lease_serial = serial;
+	spin_unlock(&rm->lock);
 	if (hammer2_lk_tryex(&hammer2_mntlk)) {
 		spin_lock(&rm->lock);
 		cdev = rm->cdev;
-		miss = rm->lease_miss;
 		spin_unlock(&rm->lock);
 		TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
-			if (found || cdev == NULL || pmp->iroot == NULL ||
+			if (cdev == NULL || pmp->iroot == NULL ||
 			    !READ_ONCE(pmp->lease_replica))
 				continue;
 			for (j = 0; j < HAMMER2_MAXCLUSTER; ++j)
-				if (pmp->pfs_hmps[j] == cdev) {
-					found = pmp;
-					slot = j;
-				}
+				if (pmp->pfs_hmps[j] == cdev)
+					break;
+			if (j < HAMMER2_MAXCLUSTER)
+				hammer2_lease_renew_found(rm, pmp, j);
 		}
-		if (found && miss > 1 &&
-		    hammer2_lease_nmembers(found, NULL) > 2) {
-			hammer2_remote_detach(found, slot,
-			    "it does not hold this member's term");
-			found = NULL;
-		}
-		if (found && !hammer2_remote_span_master(rm->peer,
-		    &found->pfs_clid, NULL, 0, &fsid))
-			found = NULL;		/* its span went; so will the slot */
-		if (found)
-			hammer2_lease_record(found, &rec);
-		spin_lock(&rm->lock);
-		rm->lease_ok = (found != NULL);
-		if (found == NULL) {
-			rm->lease_miss = 0;
-		} else {
-			rm->lease_fsid = fsid;
-			rm->lease_rec = rec;
-			rm->lease_granted = READ_ONCE(found->lease_granted);
-		}
-		spin_unlock(&rm->lock);
+		hammer2_lease_renew_drop(rm, 0);
 		hammer2_lk_unlock(&hammer2_mntlk);
 	}
-	spin_lock(&rm->lock);
-	rm->lease_serial = serial;
-	ok = rm->lease_ok;
-	rec = rm->lease_rec;
-	period = rm->lease_period;
-	token = rm->lease_tokterm == rec.lease_term ? rm->lease_token : 0;
-	spin_unlock(&rm->lock);
-	memcpy(rec.label, &token, sizeof(token));
+	/* this item alone changes the list, so it stands between two pings */
+	list_for_each_entry(rl, &rm->leases, entry) {
+		spin_lock(&rm->lock);
+		ok = rl->ok;
+		rec = rl->rec;
+		token = rl->tokterm == rec.lease_term ? rl->token : 0;
+		if (rl->period && (period == 0 || rl->period < period))
+			period = rl->period;
+		spin_unlock(&rm->lock);
+		if (!ok)
+			continue;
+		memcpy(rec.label, &token, sizeof(token));
 #if defined(HAMMER2_LOCKDEBUG)
-	if (ok)
 		hammer2_debug_hold(xchg(&hammer2_lease_renew_hold_ms, 0),
 		    "lease renew");
 #endif
-	if (ok) {
 		msg = kdmsg_msg_alloc_open(iocom,
 		    DMSG_LNK_PING | DMSGF_CREATE | DMSGF_DELETE,
 		    hammer2_lease_renew_pong, rm);
@@ -5055,8 +5127,8 @@ hammer2_lease_hinted(hammer2_pfs_t *pmp, const char *peer)
 /*
  * Linux: a lease holder's HINT over one link, from the link's own work item:
  * a member gone silent holds its ask to the bound, and the fsync that asked
- * waits for the members that answer.  The record is the last fsync's, so
- * hints asked while one is out go as one.  A hint lost costs the replica's
+ * waits for the members that answer.  A cluster's record is its last fsync's,
+ * so hints asked while one is out go as one.  A hint lost costs the replica's
  * 5 s poll, and the caller's bound where the replica's idle test calls the
  * tree unchanged, since only a hinted pass answers for it.
  */
@@ -5065,7 +5137,8 @@ hammer2_lease_hint_work(struct work_struct *work)
 {
 	struct hammer2_remote *rm = container_of(work, struct hammer2_remote,
 	    hintwork);
-	hammer2_volconf_t mine, theirs;
+	struct hammer2_remote_hint *h;
+	hammer2_volconf_t theirs;
 	struct uuid clid;
 	hammer2_dev_t *cdev;
 	uint32_t answer;
@@ -5074,16 +5147,68 @@ hammer2_lease_hint_work(struct work_struct *work)
 	cdev = hammer2_remote_cdev(rm->peer);
 	if (cdev == NULL)
 		return;
-	spin_lock(&rm->lock);
-	mine = rm->hint_rec;
-	spin_unlock(&rm->lock);
-	clid = mine.pfs_clid;		/* mine is packed */
-	error = hammer2_lease_ask(cdev, DMSG_HM2_HINT_IDX, &clid, 0, 0, &mine,
-	    &theirs, &answer);
+	for (;;) {
+		spin_lock(&rm->lock);
+		h = list_first_entry_or_null(&rm->hints,
+		    struct hammer2_remote_hint, entry);
+		if (h)
+			list_del(&h->entry);
+		spin_unlock(&rm->lock);
+		if (h == NULL)
+			break;
+		clid = h->rec.pfs_clid;		/* rec is packed */
+		error = hammer2_lease_ask(cdev, DMSG_HM2_HINT_IDX, &clid, 0, 0,
+		    &h->rec, &theirs, &answer);
+		kfree(h);
+		if (error)
+			pr_info_ratelimited("hammer2: lease hint not sent: error %d\n",
+			    error);
+	}
 	hammer2_remote_dev_drop(cdev);
-	if (error)
-		pr_info_ratelimited("hammer2: lease hint not sent: error %d\n",
-		    error);
+}
+
+/*
+ * Linux: a cluster's hint queued on a link.  One not sent yet takes the
+ * newer record; for want of memory the hint is lost, which the poll covers.
+ */
+static void
+hammer2_lease_hint_queue(struct hammer2_remote *rm,
+    const hammer2_volconf_t *mine)
+{
+	struct hammer2_remote_hint *h, *new;
+
+	new = kmalloc(sizeof(*new), GFP_NOFS);
+	spin_lock(&rm->lock);
+	list_for_each_entry(h, &rm->hints, entry) {
+		if (!bcmp(&h->rec.pfs_clid, &mine->pfs_clid,
+		    sizeof(mine->pfs_clid))) {
+			h->rec = *mine;
+			goto queued;
+		}
+	}
+	if (new) {
+		new->rec = *mine;
+		list_add_tail(&new->entry, &rm->hints);
+		new = NULL;
+	}
+queued:
+	spin_unlock(&rm->lock);
+	kfree(new);
+	queue_work(system_dfl_wq, &rm->hintwork);
+}
+
+/* Linux: the hints a link left unsent, with the item disabled. */
+static void
+hammer2_lease_hints_drop(struct hammer2_remote *rm)
+{
+	struct hammer2_remote_hint *h, *next;
+	LIST_HEAD(gone);
+
+	spin_lock(&rm->lock);
+	list_splice_init(&rm->hints, &gone);
+	spin_unlock(&rm->lock);
+	list_for_each_entry_safe(h, next, &gone, entry)
+		kfree(h);
 }
 
 /*
@@ -5113,10 +5238,7 @@ hammer2_lease_hint(hammer2_pfs_t *pmp)
 		if (rm == NULL || !hammer2_remote_span_master(&hmp->peers[i],
 		    &pmp->pfs_clid, NULL, 0, NULL))
 			continue;
-		spin_lock(&rm->lock);
-		rm->hint_rec = mine;
-		spin_unlock(&rm->lock);
-		queue_work(system_dfl_wq, &rm->hintwork);
+		hammer2_lease_hint_queue(rm, &mine);
 	}
 }
 
@@ -7046,13 +7168,8 @@ hammer2_remote_conn_end(struct hammer2_remote *rm)
 		disable_work_sync(&rm->hintwork);	/* Linux: its ask has failed */
 		rm->parked = 1;
 	}
-	spin_lock(&rm->lock);
-	rm->lease_ok = 0;	/* Linux: the next link renews from its own tick */
-	rm->lease_period = 0;
-	rm->lease_r = 0;
-	rm->lease_token = 0;
-	rm->lease_miss = 0;
-	spin_unlock(&rm->lock);
+	hammer2_lease_renew_drop(rm, 1);	/* Linux: the next link renews from its own tick */
+	hammer2_lease_hints_drop(rm);		/* Linux */
 	if (cdev) {
 		TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
 			/*
