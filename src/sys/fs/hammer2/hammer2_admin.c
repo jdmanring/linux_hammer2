@@ -655,7 +655,7 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 * inode's modify_tid did not move, and a pass that compares it with a
 	 * slave's took the slave's copy, without the block, for this one.  The
 	 * flush takes the order for write, so a tid drawn here is later than
-	 * that of any flush before the block and of none after it.
+	 * that of any flush before the block; one after it raises the inode.
 	 */
 	if (desc == &hammer2_strategy_write_desc) {
 		xop->mtid = hammer2_trans_sub(ip1->pmp);
