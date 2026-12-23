@@ -38199,8 +38199,9 @@ Every lease cell was then read again on the new clock, on both kernels:
 run of the partition cell failed its first check, since what member A printed
 in that phase did not reach the host, its status 0 and its output empty. The
 member's own kernel log holds the reads. The cell run again read 18 checks, 0
-failed (`three-minority-again`), the cause was not found, and since `de229cd6`
-a phase that prints nothing says so. The quick
+failed (`three-minority-again`), and since `de229cd6` a phase that prints
+nothing says so. The likely cause, found later, is the host's `/tmp`, full in
+those minutes (the entry of 1.0.181). The quick
 group of xfstests ran at `c290a622` on both kernels (`batch-176b/`). It failed
 none of 122 tests on the debug one and one of 122 on KASAN, generic/076, which
 reads the scratch device with `cat` beside a stress run on the mounted volume.
@@ -38591,8 +38592,13 @@ copy 42, lapse 39, outage 40, relink 40. xfstests' seek group ran 8 of its 10,
 Four runs there read nothing. Between 22:01 and 22:04 two harnesses on two
 guest pairs lost an ssh session with status 255 and no output, one in `outage`
 and one in the second form's control, and the KASAN `wire` and `wire-pass`
-could not build their module. The guests' logs are whole and clean. The cause
-is on the host and was not found. `outage` passed 40 of 40 when run again
+could not build their module. The guests' logs are whole and clean. The likely
+cause is the host's `/tmp`, memory shared with every other program there: another
+program's log has it out of space in those minutes, and in the minutes of the
+partition cell's lost output at 1.0.176. On a small full tmpfs a short phase's
+output is lost with status 0, a longer one's ssh ends 255, and the compiler
+fails (`p8-notes/close/tmp-full/`). No reading has it full in the very second of
+one of these. The batches now give each harness a directory on disk. `outage` passed 40 of 40 when run again
 (`batch-rerun/`), and on KASAN `wire`
 passed 36 of 36 and `wire-pass` 45 of 45 (`batch-rerun2/`).
 
