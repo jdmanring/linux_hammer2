@@ -4779,6 +4779,70 @@ hammer2_lease_leads(hammer2_pfs_t *pmp, const hammer2_volconf_t *asker,
 }
 
 /*
+ * Linux: whether the asker, by the record it sent, holds the tree this member
+ * released.  The release names the latest of its members' cuts, and one that
+ * copied the same tree in an earlier snapshot would be refused by that number
+ * alone, so of three members only the one that copied last could be handed
+ * the term.  Told so, the asker takes the released cut for its own
+ * (hammer2_lease_cut_level()).  Under hammer2_mntlk.
+ */
+static bool
+hammer2_lease_asker_level(hammer2_pfs_t *pmp, const hammer2_volconf_t *rec,
+    const hammer2_volconf_t *asker, const struct uuid *fsid)
+{
+	const struct hammer2_lease_ack *a;
+	int i;
+
+	if ((rec->lease_flags & HAMMER2_LEASEF_RELEASED) == 0 ||
+	    asker->lease_data_term != rec->lease_data_term ||
+	    asker->lease_cut >= rec->lease_cut)
+		return (false);
+	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
+		a = &pmp->lease_acks[i];
+		if (a->level && a->term == rec->lease_data_term &&
+		    a->cut == asker->lease_cut &&
+		    bcmp(&a->fsid, fsid, sizeof(*fsid)) == 0)
+			return (true);
+	}
+	return (false);
+}
+
+/*
+ * Linux: a member that let its term go says that this one, whose record was
+ * sent as *mine, holds the tree it released, so this one's rows take the cut
+ * of that release and the compare reads the two level.  A level recorded
+ * since the question is not touched.  Under hammer2_mntlk; the grant that
+ * follows commits it, and a cut on the media without one is as true.
+ */
+static void
+hammer2_lease_cut_level(hammer2_pfs_t *pmp, const hammer2_volconf_t *mine,
+    const hammer2_volconf_t *rec, const char *label)
+{
+	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
+	hammer2_volconf_t *v;
+	int i;
+
+	if (hmp == NULL || (rec->lease_flags & HAMMER2_LEASEF_LEVEL) == 0 ||
+	    rec->lease_data_term != mine->lease_data_term ||
+	    rec->lease_cut <= mine->lease_cut)
+		return;
+	hammer2_voldata_lock(hmp);
+	hammer2_voldata_modify(hmp);
+	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
+		v = &hmp->voldata.copyinfo[i];
+		if (v->copyid != 0 &&
+		    bcmp(&v->pfs_clid, &pmp->pfs_clid, sizeof(v->pfs_clid)) == 0 &&
+		    v->lease_data_term == mine->lease_data_term &&
+		    v->lease_cut == mine->lease_cut)
+			v->lease_cut = rec->lease_cut;
+	}
+	hammer2_voldata_unlock(hmp);
+	pr_info("hammer2: lease cut %016llx level with %016llx: %s released the tree this member holds\n",
+	    (unsigned long long)mine->lease_cut,
+	    (unsigned long long)rec->lease_cut, label);
+}
+
+/*
  * Linux: the lease commands, under hammer2_mntlk with the PFS found and
  * admitted by hammer2_remote_pfs() (doc/LEASE_PROTOCOL_DESIGN.md, sections
  * 3 and 12).  Served only on a link that bound the cluster by its key, A1
@@ -4950,6 +5014,9 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 answer:
 	hammer2_pfs_wend(wg);
 	hammer2_lease_record_served(pmp, &rec);
+	if (req->idx == DMSG_HM2_LEASEREC_IDX &&
+	    hammer2_lease_asker_level(pmp, &rec, &asker, &fsid))
+		rec.lease_flags |= HAMMER2_LEASEF_LEVEL;
 	req->lease = hammer2_lease_answer(error);
 	if (req->idx == DMSG_HM2_LEASETERM_IDX && error)
 		pr_info_ratelimited("hammer2: HM2 leaseterm %llu from %s answered %u, record %u\n",
@@ -5177,7 +5244,7 @@ hammer2_lease_hint_queue(struct hammer2_remote *rm,
 {
 	struct hammer2_remote_hint *h, *new;
 
-	new = kmalloc(sizeof(*new), GFP_NOFS);
+	new = kmalloc_obj(*new, GFP_NOFS);
 	spin_lock(&rm->lock);
 	list_for_each_entry(h, &rm->hints, entry) {
 		if (!bcmp(&h->rec.pfs_clid, &mine->pfs_clid,
@@ -5320,6 +5387,16 @@ hammer2_lease_enospace(hammer2_pfs_t *pmp, hammer2_off_t *nominal,
 	*reserved = r[need - 1].reserved;
 }
 
+/* Linux: whether a credit is of the root as it is; see below for the locks. */
+static bool
+hammer2_lease_ack_same(hammer2_pfs_t *pmp, const struct hammer2_lease_ack *a)
+{
+	return (a->term != 0 &&
+	    bcmp(&pmp->pfs_iroot_blocksets[a->cl], &a->blockset,
+	    sizeof(a->blockset)) == 0 &&
+	    !hammer2_sync_root_meta_differs(&pmp->iroot->meta, &a->meta));
+}
+
 /*
  * Linux: the credit count, stored to *seen, and whether lease_need members'
  * credits are of the holder's own root: the root each one's snapshot copied,
@@ -5332,7 +5409,8 @@ hammer2_lease_enospace(hammer2_pfs_t *pmp, hammer2_off_t *nominal,
  * other than 0 takes that term's credits alone: a replica that verified this
  * tree for an earlier term may have had its media replaced since.  *dterm
  * and *cut, where asked, are the latest level among those members, what a
- * release may claim to equal.  Called with the task running and no lock
+ * release may claim to equal.  Each member copies a snapshot of its own, so
+ * two that hold one tree hold it at two cuts.  Called with the task running and no lock
  * taken after hammer2_mntlk held, never from a wait condition: both locks
  * can sleep.
  */
@@ -5350,11 +5428,8 @@ hammer2_lease_acked_root(hammer2_pfs_t *pmp, uint32_t term, uint32_t *seen,
 	*seen = READ_ONCE(pmp->lease_ack_seq);
 	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
 		a = &pmp->lease_acks[i];
-		if (a->term == 0 || (term && a->term != term) ||
-		    bcmp(&pmp->pfs_iroot_blocksets[a->cl], &a->blockset,
-		    sizeof(a->blockset)) != 0 ||
-		    hammer2_sync_root_meta_differs(&pmp->iroot->meta,
-		    &a->meta))
+		if ((term && a->term != term) ||
+		    !hammer2_lease_ack_same(pmp, a))
 			continue;
 		++n;
 		if (a->term > t || (a->term == t && a->cut > c)) {
@@ -5508,6 +5583,14 @@ hammer2_lease_release(hammer2_pfs_t *pmp)
 		v->lease_cut = cut;
 	}
 	hammer2_voldata_unlock(hmp);
+	/* the members that hold this tree, at whatever cut: see the gather */
+	hammer2_inode_lock(pmp->iroot, HAMMER2_RESOLVE_SHARED);
+	hammer2_spin_ex(&pmp->blockset_spin);
+	for (i = 0; i < HAMMER2_MAXPEERS; ++i)
+		pmp->lease_acks[i].level = pmp->lease_acks[i].term == dterm &&
+		    hammer2_lease_ack_same(pmp, &pmp->lease_acks[i]);
+	hammer2_spin_unex(&pmp->blockset_spin);
+	hammer2_inode_unlock(pmp->iroot);
 	error = hammer2_lease_commit(pmp);
 	pr_info("hammer2: lease term %u released at data_term %u cut %016llx, error %d\n",
 	    term, dterm, (unsigned long long)cut, error);
@@ -5930,6 +6013,7 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		if (v[i].rec.lease_flags & HAMMER2_LEASEF_RELEASED)
 			hammer2_lease_promise_end(pmp, &v[i].fsid,
 			    v[i].rec.lease_term);
+		hammer2_lease_cut_level(pmp, &mine, &v[i].rec, v[i].label);
 	}
 	hammer2_lease_record(pmp, &mine);
 	if (nrec * 2 <= members) {

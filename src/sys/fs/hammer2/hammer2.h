@@ -1376,6 +1376,7 @@ struct hammer2_lease_ack {
 	struct uuid		fsid;
 	uint32_t		term;		/* 0 an unused entry */
 	int			cl;		/* the element the snapshot was of */
+	int			level;		/* the tree this member released */
 	uint64_t		ticket;
 	uint64_t		cut;
 	hammer2_blockset_t	blockset;
