@@ -85,8 +85,9 @@ trap 'rm -rf "$W"' EXIT
 cc -static -O2 -o "$W/storm" test/hammer2-storm.c 2>/dev/null || {
 	echo "storm: COULD-NOT-RUN: the exerciser did not compile" >&2; exit 2; }
 # The exerciser's own checks have to be able to fail before its pass means
-# anything.
-"$W/storm" --selftest >/dev/null || { echo "storm: FAIL: the exerciser's selftest failed"; exit 1; }
+# anything.  In memory: one case ends a run by a count of writes inside a
+# minute, which a disk under $TMPDIR may not reach.
+TMPDIR=/dev/shm "$W/storm" --selftest >/dev/null || { echo "storm: FAIL: the exerciser's selftest failed"; exit 1; }
 
 ssh -o ConnectTimeout=4 -o BatchMode=yes "$GUEST_SSH" true 2>/dev/null || {
 	echo "storm: COULD-NOT-RUN: $GUEST does not answer ssh" >&2; exit 2; }
