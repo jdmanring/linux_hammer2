@@ -186,6 +186,8 @@ hammer2_xop_alloc(hammer2_inode_t *ip, int flags)
 
 	xop->head.cluster.nchains = ip->cluster.nchains;
 	xop->head.cluster.pmp = ip->pmp;
+	/* Linux: before any element reads, see hammer2_inode_revalidate() */
+	xop->head.cache_gen = atomic_read_acquire(&ip->pmp->cache_gen);
 	hammer2_assert_cluster(&ip->cluster);
 
 	/* run_mask - Frontend associated with XOP. */

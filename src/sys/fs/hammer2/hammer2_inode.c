@@ -829,13 +829,98 @@ hammer2_vtype_to_ifmt(int vtype)	/* Linux */
 	}
 }
 
+/*
+ * Linux: the inode's attributes from ip->meta, under the inode lock, when it
+ * is made and when hammer2_inode_revalidate() has read it again.
+ */
+static void
+hammer2_vinode_attr(struct inode *inode, hammer2_inode_t *ip)
+{
+	struct timespec64 ts;
+
+	/*
+	 * XXX Linux: the rest of what hammer2_vinit() has no equivalent
+	 * for.  The BSD ports answer a stat out of the hammer2_inode_t
+	 * through VOP_GETATTR; Linux answers it out of the struct inode,
+	 * so every field a stat reports is copied here and nothing calls
+	 * back into the filesystem for it.
+	 *
+	 * i_size is set with i_size_write() rather than by assignment
+	 * because a 64-bit size is not written atomically on a 32-bit
+	 * kernel, and this module builds on one.  An inode still I_NEW has
+	 * no reader; one read again has (hammer2_inode_revalidate()).
+	 */
+	i_uid_write(inode, hammer2_inode_to_uid(ip));	/* Linux */
+	i_gid_write(inode, hammer2_inode_to_gid(ip));	/* Linux */
+	i_size_write(inode, ip->meta.size);		/* Linux */
+	/*
+	 * A clamp, not a translation.  set_nlink(0) tells the VFS the
+	 * inode is unlinked and pending eviction, which is a different
+	 * statement from the one the media makes: HAMMER2 counts links
+	 * for directories and the field is documented in hammer2_disk.h
+	 * as typically only meaningful for them.  Reading a zero through
+	 * unchanged would have the VFS discard a live file.  The port's
+	 * rule for the OS half is a warning plus recovery plus a
+	 * survivable operation, so it warns once and reports one link.
+	 */
+	if (ip->meta.nlinks == 0) {	/* Linux */
+		WARN_ONCE(1, "hammer2: inum %016llx has zero links\n",
+		    (long long)ip->meta.inum);
+		set_nlink(inode, 1);
+	} else {
+		set_nlink(inode, ip->meta.nlinks);
+	}
+
+	/*
+	 * i_blocks is what generic_fillattr() copies into stat->blocks,
+	 * and nothing else fills it, so an unset one reports every file
+	 * as occupying nothing to stat and du.  The value is upstream's
+	 * va_bytes from hammer2_getattr(), in the 512-byte units Linux
+	 * counts in rather than the bytes BSD does.
+	 */
+	if (S_ISDIR(inode->i_mode))	/* Linux */
+		inode->i_blocks = HAMMER2_INODE_BYTES >> 9;
+	else
+		inode->i_blocks = hammer2_inode_data_count(ip) >> 9;
+
+	/*
+	 * Through the accessors, not the members.  i_atime, i_mtime and
+	 * i_ctime became __i_atime and friends behind these, and the
+	 * accessors are what both ends of the supported range provide:
+	 * all three are declared in <linux/fs.h> at v6.15 and at v7.2,
+	 * read at the tags rather than recalled.
+	 */
+	hammer2_time_to_timespec(ip->meta.ctime, &ts);	/* Linux */
+	inode_set_ctime_to_ts(inode, ts);
+	hammer2_time_to_timespec(ip->meta.mtime, &ts);
+	inode_set_mtime_to_ts(inode, ts);
+	/*
+	 * Linux, and the same gate the three BSD ports carry.  HAMMER2 does
+	 * not maintain atime: DragonFly reports the mtime in its place and
+	 * has its set path under an `if 0`, marked atime not supported, and
+	 * the FreeBSD, NetBSD and OpenBSD ports default to the same
+	 * substitution, reporting the stored atime only when HAMMER2_ATIME
+	 * is defined.  The knob was defined by this port's Makefile and
+	 * read by no source file, so it turned nothing on and the stored
+	 * atime was reported unconditionally, which is a divergence from
+	 * the origin tree rather than the port's own choice.  The set path
+	 * above stays ungated, as in the three ports: a `utimes(2)` is
+	 * stored either way, and only the reading of it is gated.
+	 */
+#ifdef HAMMER2_ATIME
+	hammer2_time_to_timespec(ip->meta.atime, &ts);
+#else
+	hammer2_time_to_timespec(ip->meta.mtime, &ts);
+#endif
+	inode_set_atime_to_ts(inode, ts);
+}
+
 int
 hammer2_igetv(hammer2_inode_t *ip, int flags __maybe_unused,
     struct inode **vpp)
 {
 	struct super_block *sb;
 	struct inode *inode;
-	struct timespec64 ts;	/* Linux */
 	umode_t ifmt;
 	int vtype, ostate;
 
@@ -904,82 +989,7 @@ hammer2_igetv(hammer2_inode_t *ip, int flags __maybe_unused,
 
 	inode->i_mode = ifmt | (ip->meta.mode & 07777);
 
-	/*
-	 * XXX Linux: the rest of what hammer2_vinit() has no equivalent
-	 * for.  The BSD ports answer a stat out of the hammer2_inode_t
-	 * through VOP_GETATTR; Linux answers it out of the struct inode,
-	 * so every field a stat reports is copied here and nothing calls
-	 * back into the filesystem for it.
-	 *
-	 * i_size is set with i_size_write() rather than by assignment
-	 * because a 64-bit size is not written atomically on a 32-bit
-	 * kernel, and this module builds on one.  There is no reader to
-	 * race with yet, the inode still being I_NEW, and the helper is
-	 * what the next reader will expect to find.
-	 */
-	i_uid_write(inode, hammer2_inode_to_uid(ip));	/* Linux */
-	i_gid_write(inode, hammer2_inode_to_gid(ip));	/* Linux */
-	i_size_write(inode, ip->meta.size);		/* Linux */
-	/*
-	 * A clamp, not a translation.  set_nlink(0) tells the VFS the
-	 * inode is unlinked and pending eviction, which is a different
-	 * statement from the one the media makes: HAMMER2 counts links
-	 * for directories and the field is documented in hammer2_disk.h
-	 * as typically only meaningful for them.  Reading a zero through
-	 * unchanged would have the VFS discard a live file.  The port's
-	 * rule for the OS half is a warning plus recovery plus a
-	 * survivable operation, so it warns once and reports one link.
-	 */
-	if (ip->meta.nlinks == 0) {	/* Linux */
-		WARN_ONCE(1, "hammer2: inum %016llx has zero links\n",
-		    (long long)ip->meta.inum);
-		set_nlink(inode, 1);
-	} else {
-		set_nlink(inode, ip->meta.nlinks);
-	}
-
-	/*
-	 * i_blocks is what generic_fillattr() copies into stat->blocks,
-	 * and nothing else fills it, so an unset one reports every file
-	 * as occupying nothing to stat and du.  The value is upstream's
-	 * va_bytes from hammer2_getattr(), in the 512-byte units Linux
-	 * counts in rather than the bytes BSD does.
-	 */
-	if (S_ISDIR(inode->i_mode))	/* Linux */
-		inode->i_blocks = HAMMER2_INODE_BYTES >> 9;
-	else
-		inode->i_blocks = hammer2_inode_data_count(ip) >> 9;
-
-	/*
-	 * Through the accessors, not the members.  i_atime, i_mtime and
-	 * i_ctime became __i_atime and friends behind these, and the
-	 * accessors are what both ends of the supported range provide:
-	 * all three are declared in <linux/fs.h> at v6.15 and at v7.2,
-	 * read at the tags rather than recalled.
-	 */
-	hammer2_time_to_timespec(ip->meta.ctime, &ts);	/* Linux */
-	inode_set_ctime_to_ts(inode, ts);
-	hammer2_time_to_timespec(ip->meta.mtime, &ts);
-	inode_set_mtime_to_ts(inode, ts);
-	/*
-	 * Linux, and the same gate the three BSD ports carry.  HAMMER2 does
-	 * not maintain atime: DragonFly reports the mtime in its place and
-	 * has its set path under an `if 0`, marked atime not supported, and
-	 * the FreeBSD, NetBSD and OpenBSD ports default to the same
-	 * substitution, reporting the stored atime only when HAMMER2_ATIME
-	 * is defined.  The knob was defined by this port's Makefile and
-	 * read by no source file, so it turned nothing on and the stored
-	 * atime was reported unconditionally, which is a divergence from
-	 * the origin tree rather than the port's own choice.  The set path
-	 * above stays ungated, as in the three ports: a `utimes(2)` is
-	 * stored either way, and only the reading of it is gated.
-	 */
-#ifdef HAMMER2_ATIME
-	hammer2_time_to_timespec(ip->meta.atime, &ts);
-#else
-	hammer2_time_to_timespec(ip->meta.mtime, &ts);
-#endif
-	inode_set_atime_to_ts(inode, ts);
+	hammer2_vinode_attr(inode, ip);	/* Linux */
 
 	/*
 	 * XXX Linux: the operations tables, which have no BSD counterpart
@@ -1068,6 +1078,197 @@ hammer2_igetv(hammer2_inode_t *ip, int flags __maybe_unused,
 	*vpp = inode;
 
 	return (0);
+}
+
+/*
+ * Linux: the inode number of this one is another file's, or no file's: out of
+ * the number hash, so the next hammer2_inode_get() makes the file that has it
+ * now, and every call on what still holds this one answers ESTALE.  A lease
+ * member that lost its last writes with its term finds its lost inodes'
+ * numbers given to other files by the holder after it.
+ */
+static void
+hammer2_inode_forget(hammer2_inode_t *ip)
+{
+	hammer2_inum_hash_t *hash = inumhash(ip->pmp, ip->meta.inum);
+	hammer2_inode_t **xipp;
+
+	atomic_set_int(&ip->flags, HAMMER2_INODE_STALE);
+	hammer2_spin_ex(&hash->spin);
+	if (ip->flags & HAMMER2_INODE_ONHASH) {
+		for (xipp = &hash->base; *xipp != ip; xipp = &(*xipp)->next)
+			;
+		*xipp = ip->next;
+		ip->next = NULL;
+		atomic_clear_int(&ip->flags, HAMMER2_INODE_ONHASH);
+	}
+	hammer2_spin_unex(&hash->spin);
+}
+
+/*
+ * Linux: by number off the PFS root, the XOP left for the caller to retire
+ * after hammer2_inode_get().  A change beside the call runs it once more
+ * under the target's order (hammer2.h).  Returns a positive errno.
+ */
+int
+hammer2_inode_xop_lookup(hammer2_pfs_t *pmp, hammer2_tid_t inum,
+    hammer2_xop_lookup_t **xopp)
+{
+	hammer2_xop_lookup_t *xop;
+	hammer2_inode_t *tip = NULL;
+	bool guarded = false;
+	int error;
+
+again:
+	xop = hammer2_xop_alloc(pmp->iroot, 0);
+	xop->lhc = inum;
+	hammer2_xop_start(&xop->head, &hammer2_lookup_desc);
+	error = hammer2_xop_collect(&xop->head, 0);
+	if (error == HAMMER2_ERROR_EDEADLK && !guarded) {
+		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
+		tip = hammer2_xop_rerun_begin(pmp, inum);
+		guarded = true;
+		goto again;
+	}
+	hammer2_xop_rerun_end(tip);	/* before the target is locked */
+	*xopp = xop;
+
+	return (hammer2_error_to_errno(error));
+}
+
+/*
+ * Linux: an inode in memory read again when another host may have changed the
+ * file since.  A mount that reads through a peer, or that takes over a tree a
+ * peer wrote, has dentries, attributes and pages nothing on this host
+ * invalidates: a member that had been the holder appended at the end a file
+ * had before the next holder grew it, over that holder's acknowledged bytes.
+ *
+ * pmp->cache_gen moves at each pass that verified this host's element against
+ * a peer's and at a promotion, so an unclustered PFS's never moves and the
+ * calls below cost it one compare.  An inode whose own is older asks the
+ * element its frontend reads, by number, and keeps its pages when the inode's
+ * modify_tid, which a flush raises to its newest block's, is the one they
+ * were read at.  The generation is read before the element, so what is then
+ * in memory is no older than the last verified pass: once an fsync on the
+ * holder has returned, a member counted for it reads the file as it was
+ * synced or newer.  A peer that does not answer fails the call.
+ *
+ * With force, at a promotion, the pages go whatever the modify_tid, since
+ * they may hold writes the last holder never had acknowledged.  Without it an
+ * inode of a holder with changes of its own is left as it is.
+ *
+ * No HAMMER2 or folio lock is held by the caller.  Returns a positive errno.
+ */
+int
+hammer2_inode_revalidate(struct inode *inode, int force)
+{
+	hammer2_inode_t *nip, *ip = VTOI(inode);
+	hammer2_pfs_t *pmp = ip->pmp;
+	const hammer2_inode_meta_t *meta;
+	hammer2_xop_lookup_t *lxop;
+	hammer2_xop_ipcluster_t *ixop;
+	hammer2_xop_head_t *xop;
+	hammer2_tid_t tid = 0;
+	unsigned int gen;
+	int error, pages;
+
+	if (READ_ONCE(ip->flags) & HAMMER2_INODE_STALE)
+		return (ESTALE);
+	gen = atomic_read_acquire(&pmp->cache_gen);
+	/* pairs with the release below: the attributes and pages are this one's */
+	if (smp_load_acquire(&ip->cache_gen) == gen && !force)
+		return (0);
+
+	mutex_lock(&ip->cache_lock);
+	if (ip->cache_gen == gen && !force) {
+		mutex_unlock(&ip->cache_lock);
+		return (0);
+	}
+	if (!pmp->rdonly && !force &&
+	    ((READ_ONCE(ip->flags) & (HAMMER2_INODE_MODIFIED |
+	    HAMMER2_INODE_RESIZED | HAMMER2_INODE_DIRTYDATA |
+	    HAMMER2_INODE_CREATING | HAMMER2_INODE_ISUNLINKED)) ||
+	    mapping_tagged(inode->i_mapping, PAGECACHE_TAG_DIRTY) ||
+	    mapping_tagged(inode->i_mapping, PAGECACHE_TAG_WRITEBACK))) {
+		error = 0;
+		goto done;
+	}
+
+	if (force)
+		ip->cache_tid = 0;	/* a failure below leaves them to go */
+	if (ip == pmp->iroot) {	/* the root is no key beneath itself */
+		ixop = hammer2_xop_alloc(ip, 0);
+		xop = &ixop->head;
+		hammer2_xop_start(xop, &hammer2_ipcluster_desc);
+		error = hammer2_error_to_errno(hammer2_xop_collect(xop, 0));
+	} else {
+		error = hammer2_inode_xop_lookup(pmp, ip->meta.inum, &lxop);
+		xop = &lxop->head;
+	}
+	if (error == 0)
+		tid = xop->cluster.focus->bref.modify_tid;
+	pages = (error == 0 || error == ENOENT) &&
+	    (force || error || tid != ip->cache_tid) &&
+	    (S_ISREG(inode->i_mode) || S_ISLNK(inode->i_mode));
+	if (pages) {
+		/* held to past the size, so no page is filled between the two */
+		filemap_invalidate_lock(inode->i_mapping);
+		if (invalidate_inode_pages2(inode->i_mapping) && error == 0)
+			error = EBUSY;
+	}
+	if (error == ENOENT && ip != pmp->iroot) {
+		hammer2_inode_lock(ip, 0);
+		hammer2_inode_forget(ip);
+		hammer2_inode_unlock(ip);
+		error = ESTALE;
+	}
+	if (error == 0) {
+		if (ip == pmp->iroot) {
+			hammer2_inode_lock(ip, 0);
+			nip = ip;
+		} else {
+			nip = hammer2_inode_get(pmp, xop, -1, -1);
+		}
+		meta = &hammer2_xop_gdata(xop)->ipdata.meta;
+		if (nip != ip) {	/* another file's number by now */
+			error = ESTALE;
+		} else if (ip == pmp->iroot) {
+			/* the rest of a PFS root is this element's identity */
+			ip->meta.uid = meta->uid;
+			ip->meta.gid = meta->gid;
+			ip->meta.mode = meta->mode;
+			ip->meta.uflags = meta->uflags;
+			ip->meta.ctime = meta->ctime;
+			ip->meta.mtime = meta->mtime;
+			ip->meta.atime = meta->atime;
+			ip->meta.nlinks = meta->nlinks;
+			ip->meta.comp_algo = meta->comp_algo;
+			ip->meta.check_algo = meta->check_algo;
+		} else if (meta->nlinks == 0) {	/* removed, not reclaimed */
+			hammer2_inode_forget(ip);
+			error = ESTALE;
+		} else {
+			ip->meta = *meta;
+		}
+		hammer2_xop_pdata(xop);
+		if (error == 0) {
+			inode->i_mode = (inode->i_mode & S_IFMT) |
+			    (ip->meta.mode & 07777);
+			hammer2_vinode_attr(inode, ip);
+		}
+		hammer2_inode_unlock(nip);
+	}
+	if (pages)
+		filemap_invalidate_unlock(inode->i_mapping);
+	hammer2_xop_retire(xop, HAMMER2_XOPMASK_VOP);
+	if (error == 0)
+		ip->cache_tid = tid;
+done:
+	if (error == 0)	/* pairs with the acquire above */
+		smp_store_release(&ip->cache_gen, gen);
+	mutex_unlock(&ip->cache_lock);
+
+	return (error);
 }
 
 /*
@@ -1175,6 +1376,24 @@ again:
 			hammer2_inode_drop(nip);
 			goto again;
 		}
+		/*
+		 * Linux: the number of a file the last holder lost, given to
+		 * another by the holder after it; see hammer2_inode_forget().
+		 */
+		if (xop && idx < 0 && xop->cache_gen) {
+			int other;
+
+			iptmp = &hammer2_xop_gdata(xop)->ipdata;
+			other = iptmp->meta.type != nip->meta.type ||
+			    iptmp->meta.btime != nip->meta.btime;
+			hammer2_xop_pdata(xop);
+			if (other) {
+				hammer2_inode_forget(nip);
+				hammer2_mtx_unlock(&nip->lock);
+				hammer2_inode_drop(nip);
+				goto again;
+			}
+		}
 		if (xop) {
 			if (idx >= 0)
 				hammer2_inode_repoint_one(nip, &xop->cluster,
@@ -1199,8 +1418,11 @@ again:
 		nip->meta = nipdata->meta;
 		hammer2_xop_pdata(xop);
 		hammer2_inode_repoint(nip, &xop->cluster);
+		nip->cache_gen = xop->cache_gen;	/* Linux */
+		nip->cache_tid = xop->cluster.focus->bref.modify_tid;
 	} else {
 		nip->meta.inum = inum;
+		nip->cache_gen = atomic_read(&pmp->cache_gen);	/* Linux */
 	}
 
 	nip->pmp = pmp;
@@ -1221,6 +1443,7 @@ again:
 	hammer2_inode_lockdep_nest(&nip->lock);	/* XXX Linux: its level */
 	hammer2_mtx_init(&nip->truncate_lock, "h2ip_tr");
 	hammer2_xop_order_init(nip);	/* Linux */
+	mutex_init(&nip->cache_lock);	/* Linux */
 	hammer2_mtx_ex_fresh(&nip->lock);	/* XXX Linux: no order recorded */
 	TAILQ_INIT(&nip->depend_static.sideq);
 	/* XXX Linux: FreeBSD's cluster_init_vn() initializes the clustered

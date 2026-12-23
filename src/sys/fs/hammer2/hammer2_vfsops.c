@@ -61,6 +61,7 @@ static void hammer2_unmount_helper(struct super_block *, hammer2_pfs_t *,
     hammer2_dev_t *);
 static void hammer2_evict_inode(struct inode *);
 static const struct super_operations hammer2_sops;
+static void hammer2_lease_refresh(struct super_block *);	/* Linux */
 
 /*
  * The globals upstream keeps in this file.  Nothing in the tree defined
@@ -2816,6 +2817,7 @@ next_hmp:
 		}
 		hammer2_xop_retire(&ixop->head, HAMMER2_XOPMASK_VOP);
 	}
+	hammer2_pfs_peer_dentries(pmp, sb);	/* Linux: before the root's */
 	if (error == 0)
 		error = hammer2_igetv(pmp->iroot, 0, &root_inode);
 	hammer2_inode_unlock(pmp->iroot);
@@ -2858,12 +2860,55 @@ next_hmp:
 			deactivate_locked_super(sb);
 			return (-error);
 		}
+		hammer2_lease_refresh(sb);
 	}
 
 	fc->root = dget(sb->s_root);
 	sb->s_flags |= SB_ACTIVE;
 
 	return 0;
+}
+
+/*
+ * Linux: a member that has just taken the term, before the VFS lets a writer
+ * in: s_umount is held and SB_RDONLY still set.  What is in memory was read
+ * through the last holder or is of this member's own earlier term, and the
+ * element it writes from now on is neither.  What nothing uses goes; each
+ * inode in use, a working directory or an open file, is read again from the
+ * element, since a create or a chmod writes the whole of ip->meta back.  One
+ * the element does not hold answers ESTALE from here on; one that could not
+ * be read is read again, or refused, by the call that needs it.
+ */
+static void
+hammer2_lease_refresh(struct super_block *sb)
+{
+	struct inode *inode, *old = NULL;
+	int error, n = 0, stale = 0, failed = 0;
+
+	atomic_inc_return_release(&MPTOPMP(sb)->cache_gen);
+	shrink_dcache_sb(sb);
+	evict_inodes(sb);
+
+	spin_lock(&sb->s_inode_list_lock);
+	list_for_each_entry(inode, &sb->s_inodes, i_sb_list) {
+		if ((inode_state_read_once(inode) & I_NEW) || !igrab(inode))
+			continue;
+		spin_unlock(&sb->s_inode_list_lock);
+		iput(old);	/* the reference that kept our place */
+		old = inode;
+		error = hammer2_inode_revalidate(inode, 1);
+		++n;
+		if (error == ESTALE)
+			++stale;
+		else if (error)
+			++failed;
+		cond_resched();
+		spin_lock(&sb->s_inode_list_lock);
+	}
+	spin_unlock(&sb->s_inode_list_lock);
+	iput(old);
+	pr_info("hammer2: lease holder read %d inodes in use again: %d stale, %d failed\n",
+	    n, stale, failed);
 }
 
 struct hammer2_recovery_elm {
@@ -3945,6 +3990,8 @@ hammer2_reconfigure(struct fs_context *fc)
 	error = hammer2_lease_elect(&pmp->pfs_clid, HAMMER2_LEASE_ELECT_MOUNT);
 	if (error)
 		hprintf("read-write remount refused: lease %d\n", error);
+	else
+		hammer2_lease_refresh(sb);
 	return (-error);
 }
 

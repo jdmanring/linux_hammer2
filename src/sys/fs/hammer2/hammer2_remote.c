@@ -6234,6 +6234,39 @@ hammer2_lease_nmembers(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
 }
 
 /*
+ * Linux: under hammer2_mntlk, a PFS whose device has a row for its cluster,
+ * another host then being able to change the tree, has its cached names read
+ * again (hammer2_d_revalidate()).  The operations are the superblock's for the
+ * dentries made from here on, so those a row added to a mounted PFS finds go,
+ * but for ones in use, which keep their name to their last user.  Any other
+ * PFS is left without, since overlayfs takes a filesystem that has them for a
+ * remote one and gives up features on it.
+ */
+void
+hammer2_pfs_peer_dentries(hammer2_pfs_t *pmp, struct super_block *sb)
+{
+	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
+	hammer2_volconf_t *v;
+	int i, found = 0;
+
+	if (hmp == NULL || (sb->s_d_flags & DCACHE_OP_REVALIDATE))
+		return;
+	hammer2_voldata_lock(hmp);
+	for (i = 1; i < HAMMER2_COPYID_COUNT - 1; ++i) {
+		v = &hmp->voldata.copyinfo[i];
+		if (v->copyid && bcmp(&v->pfs_clid, &pmp->pfs_clid,
+		    sizeof(v->pfs_clid)) == 0)
+			found = 1;
+	}
+	hammer2_voldata_unlock(hmp);
+	if (!found)
+		return;
+	set_default_d_op(sb, &hammer2_dentry_ops);
+	if (sb->s_root)
+		shrink_dcache_sb(sb);
+}
+
+/*
  * Linux: under hammer2_mntlk, after a row is added or deleted, each PFS
  * mounted read-only is a replica again by its rows: a mount may come before
  * the row that makes it a member, and a row may leave it a member no
@@ -6250,6 +6283,7 @@ hammer2_lease_replica_update(void)
 	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
 		if (pmp->mp == NULL)
 			continue;
+		hammer2_pfs_peer_dentries(pmp, pmp->mp);
 		if (pmp->rdonly)
 			WRITE_ONCE(pmp->lease_replica,
 			    hammer2_lease_member(pmp, NULL));

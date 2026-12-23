@@ -71,6 +71,7 @@
 #include <linux/folio_batch.h>	/* Linux: the siblings of a split block */
 #include <linux/fiemap.h>	/* Linux: fiemap_prep, fiemap_fill_next_extent */
 #include <linux/filelock.h>	/* Linux: generic_setlease */
+#include <linux/namei.h>	/* Linux: LOOKUP_RCU */
 #include <linux/dirent.h>	/* Linux: linux_dirent64, the readdir budget */
 
 /*
@@ -91,50 +92,31 @@ static int hammer2_fsync_file(struct file *, loff_t, loff_t,
     uint64_t *);	/* Linux */
 
 /*
- * Resolve one name in a directory.
- *
- * Returns a dentry rather than an errno: d_splice_alias() attaches the
- * inode to the dentry and returns NULL in the ordinary case, and a NULL
- * inode makes the dentry negative, which is how a missing name is
- * reported.  ENOENT from the XOP is therefore not an error here, which
- * is the one place this differs in kind from upstream rather than in
- * detail.
+ * Linux: the inode a name in this directory has, referenced and locked, and
+ * the PFS's cache generation from before it was read.  Returns a positive
+ * errno, ENOENT for no such name.
  */
-static struct dentry *
-hammer2_vop_lookup(struct inode *dir, struct dentry *dentry,
-    unsigned int flags __maybe_unused)
+static int
+hammer2_nresolve(hammer2_inode_t *dip, const struct qstr *name,
+    hammer2_inode_t **ipp, unsigned int *genp)
 {
 	hammer2_xop_nresolve_t *xop;
-	hammer2_inode_t *dip = VTOI(dir), *ip, *tip = NULL;
-	struct inode *inode = NULL;
-	bool guarded = false;	/* Linux */
+	hammer2_inode_t *tip = NULL;
+	bool guarded = false;
 	int error;
 
-	/*
-	 * Strictly less, which is the bound upstream asserts at both call
-	 * sites in hammer2_inode.c: HAMMER2_INODE_MAXNAME is the size of
-	 * the on-media filename array, so a name of exactly that length
-	 * does not fit the comparison the core makes.  The VFS rejects
-	 * anything past NAME_MAX before ->lookup is reached, which is 255
-	 * and smaller again, so this guard is unreachable through a path
-	 * walk.  It is still the core's bound and is written as the core
-	 * writes it.
-	 */
-	if (dentry->d_name.len >= HAMMER2_INODE_MAXNAME)
-		return (ERR_PTR(-ENAMETOOLONG));	/* Linux: negative */
-
+	*ipp = NULL;
 	hammer2_inode_lock(dip, HAMMER2_RESOLVE_SHARED);
 again:
 	xop = hammer2_xop_alloc(dip, 0);
 	/*
-	 * The cast is the sign difference and nothing else: d_name.name is
+	 * The cast is the sign difference and nothing else: the qstr's name is
 	 * const unsigned char *, and the XOP takes the const char * that
 	 * the carried core uses throughout.  clang reports it under
 	 * -Wpointer-sign and gcc does not, which is why the syntax gate
 	 * runs both.
 	 */
-	hammer2_xop_setname(&xop->head, (const char *)dentry->d_name.name,
-	    dentry->d_name.len);	/* Linux */
+	hammer2_xop_setname(&xop->head, (const char *)name->name, name->len);
 	hammer2_xop_start(&xop->head, &hammer2_nresolve_desc);
 
 	error = hammer2_xop_collect(&xop->head, 0);
@@ -154,11 +136,119 @@ again:
 	hammer2_xop_rerun_end(tip);	/* Linux: before the target is locked */
 	error = hammer2_error_to_errno(error);
 	if (error == 0)
-		ip = hammer2_inode_get(dip->pmp, &xop->head, -1, -1);
-	else
-		ip = NULL;
+		*ipp = hammer2_inode_get(dip->pmp, &xop->head, -1, -1);
 	hammer2_inode_unlock(dip);
+	*genp = xop->head.cache_gen;
+	/*
+	 * The retire is last, as it is upstream: hammer2_inode_get() reads
+	 * the cluster this XOP owns.
+	 */
+	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
 
+	return (error);
+}
+
+/*
+ * Linux: a cached name, on a PFS whose cluster another host writes
+ * (hammer2_pfs_has_rows()).  d_time is the PFS's cache generation the name
+ * and its inode were last read at, set after both, so an equal one is the
+ * whole answer and is the only one given under RCU, where neither inode may
+ * be looked into.  See hammer2_inode_revalidate().
+ */
+static int
+hammer2_d_revalidate(struct inode *dir, const struct qstr *name,
+    struct dentry *dentry, unsigned int flags)
+{
+	hammer2_pfs_t *pmp = MPTOPMP(dentry->d_sb);
+	hammer2_inode_t *ip;
+	struct inode *inode;
+	unsigned int gen;
+	int error;
+
+	gen = atomic_read_acquire(&pmp->cache_gen);
+	if (gen == 0 || READ_ONCE(dentry->d_time) == gen)
+		return (1);
+	if (flags & LOOKUP_RCU)
+		return (-ECHILD);
+
+	error = hammer2_inode_revalidate(dir, 0);
+	if (error)
+		return (hammer2_vfs_errno(error));
+	error = hammer2_nresolve(VTOI(dir), name, &ip, &gen);
+	if (ip)
+		hammer2_inode_unlock(ip);
+	if (error && error != ENOENT)
+		return (hammer2_vfs_errno(error));
+	inode = d_inode(dentry);
+	if (ip != (inode ? VTOI(inode) : NULL))
+		return (0);
+	if (inode) {
+		error = hammer2_inode_revalidate(inode, 0);
+		if (error == ESTALE)
+			return (0);
+		if (error)
+			return (hammer2_vfs_errno(error));
+	}
+	WRITE_ONCE(dentry->d_time, gen);
+
+	return (1);
+}
+
+/* Linux: a name reached with no lookup, a mount's root or a /proc link. */
+static int
+hammer2_d_weak_revalidate(struct dentry *dentry,
+    unsigned int flags __maybe_unused)
+{
+	int error = 0;
+
+	if (d_inode(dentry))
+		error = hammer2_inode_revalidate(d_inode(dentry), 0);
+
+	return (error ? hammer2_vfs_errno(error) : 1);
+}
+
+const struct dentry_operations hammer2_dentry_ops = {
+	.d_revalidate		= hammer2_d_revalidate,
+	.d_weak_revalidate	= hammer2_d_weak_revalidate,
+};
+
+/*
+ * Resolve one name in a directory.
+ *
+ * Returns a dentry rather than an errno: d_splice_alias() attaches the
+ * inode to the dentry and returns NULL in the ordinary case, and a NULL
+ * inode makes the dentry negative, which is how a missing name is
+ * reported.  ENOENT from the XOP is therefore not an error here, which
+ * is the one place this differs in kind from upstream rather than in
+ * detail.
+ */
+static struct dentry *
+hammer2_vop_lookup(struct inode *dir, struct dentry *dentry,
+    unsigned int flags __maybe_unused)
+{
+	hammer2_inode_t *ip;
+	struct inode *inode = NULL;
+	struct dentry *alias;
+	unsigned int gen;
+	int error;
+
+	/*
+	 * Strictly less, which is the bound upstream asserts at both call
+	 * sites in hammer2_inode.c: HAMMER2_INODE_MAXNAME is the size of
+	 * the on-media filename array, so a name of exactly that length
+	 * does not fit the comparison the core makes.  The VFS rejects
+	 * anything past NAME_MAX before ->lookup is reached, which is 255
+	 * and smaller again, so this guard is unreachable through a path
+	 * walk.  It is still the core's bound and is written as the core
+	 * writes it.
+	 */
+	if (dentry->d_name.len >= HAMMER2_INODE_MAXNAME)
+		return (ERR_PTR(-ENAMETOOLONG));	/* Linux: negative */
+
+	error = hammer2_inode_revalidate(dir, 0);	/* Linux */
+	if (error)
+		return (ERR_PTR(hammer2_vfs_errno(error)));
+	error = hammer2_nresolve(VTOI(dir), &dentry->d_name, &ip, &gen);
 	if (ip) {
 		error = hammer2_igetv(ip, 0, &inode);
 		/*
@@ -170,18 +260,23 @@ again:
 		 * references, so there is no drop to make here.
 		 */
 		hammer2_inode_unlock(ip);
+		if (error == 0) {	/* Linux: one found in memory */
+			error = hammer2_inode_revalidate(inode, 0);
+			if (error) {
+				iput(inode);
+				return (ERR_PTR(hammer2_vfs_errno(error)));
+			}
+		}
 	}
-
-	/*
-	 * The retire is last, as it is upstream: hammer2_inode_get() reads
-	 * the cluster this XOP owns.
-	 */
-	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
 
 	if (error && error != ENOENT)
 		return (ERR_PTR(hammer2_vfs_errno(error)));	/* Linux */
 
-	return (d_splice_alias(inode, dentry));
+	dentry->d_time = gen;	/* Linux: hammer2_d_revalidate() */
+	alias = d_splice_alias(inode, dentry);
+	if (!IS_ERR_OR_NULL(alias))
+		WRITE_ONCE(alias->d_time, gen);
+	return (alias);
 }
 
 /*
@@ -226,6 +321,9 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 
 	if (hammer2_lease_down(ip->pmp))	/* Linux */
 		return (-EIO);
+	error = hammer2_inode_revalidate(file_inode(file), 0);	/* Linux */
+	if (error)
+		return (hammer2_vfs_errno(error));
 	if (!dir_emit_dots(file, ctx))
 		return (0);	/* Linux: not an error, the buffer is full */
 
@@ -1104,8 +1202,13 @@ hammer2_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 static int
 hammer2_vop_open(struct inode *inode, struct file *file)
 {
+	int error;
+
 	if (hammer2_lease_down(VTOI(inode)->pmp))
 		return (-EIO);	/* a lease holder past its bound */
+	error = hammer2_inode_revalidate(inode, 0);	/* Linux */
+	if (error)
+		return (hammer2_vfs_errno(error));
 	file->private_data = (void *)(unsigned long)
 	    errseq_sample(&VTOI(inode)->pmp->fsync_err);
 	return (0);
@@ -1526,6 +1629,9 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 		return (-EIO);
 	if (ip->pmp->rdonly)
 		return (-EROFS);
+	error = hammer2_inode_revalidate(inode, 0);	/* Linux */
+	if (error)
+		return (hammer2_vfs_errno(error));
 	/*
 	 * Normally disallow setattr if there is no space, unless we
 	 * are in emergency mode (might be needed to chflags -R noschg
@@ -1834,6 +1940,16 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 	return (filemap_page_mkwrite(vmf));
 }
 
+/* Linux: a mapping's file has no data here: see the two that set each. */
+static int
+hammer2_file_gone(struct file *file)
+{
+	hammer2_inode_t *ip = VTOI(file_inode(file));
+
+	return ((READ_ONCE(ip->flags) & HAMMER2_INODE_STALE) ||
+	    hammer2_lease_down(ip->pmp));
+}
+
 /*
  * Linux: a mapping a lease holder made before its bound passed faults
  * nothing in after it, cached or not (decision C: a cut-off holder never
@@ -1845,7 +1961,7 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 static vm_fault_t
 hammer2_filemap_fault(struct vm_fault *vmf)
 {
-	if (hammer2_lease_down(VTOI(file_inode(vmf->vma->vm_file))->pmp))
+	if (hammer2_file_gone(vmf->vma->vm_file))
 		return (VM_FAULT_SIGBUS);
 	return (filemap_fault(vmf));
 }
@@ -1853,7 +1969,7 @@ hammer2_filemap_fault(struct vm_fault *vmf)
 static vm_fault_t
 hammer2_filemap_map_pages(struct vm_fault *vmf, pgoff_t start, pgoff_t end)
 {
-	if (hammer2_lease_down(VTOI(file_inode(vmf->vma->vm_file))->pmp))
+	if (hammer2_file_gone(vmf->vma->vm_file))
 		return (0);
 	return (filemap_map_pages(vmf, start, end));
 }
@@ -1871,6 +1987,9 @@ hammer2_file_mmap_prepare(struct vm_area_desc *desc)
 
 	if (hammer2_lease_down(VTOI(file_inode(desc->file))->pmp))
 		return (-EIO);	/* a lease holder past its bound */
+	error = hammer2_inode_revalidate(file_inode(desc->file), 0);	/* Linux */
+	if (error)
+		return (hammer2_vfs_errno(error));
 	error = generic_file_mmap_prepare(desc);
 	if (error)
 		return (error);
@@ -2568,9 +2687,13 @@ hammer2_llseek(struct file *file, loff_t offset, int whence)
 	struct inode *inode = file->f_mapping->host;
 	loff_t maxbytes = inode->i_sb->s_maxbytes;
 	loff_t pos;
+	int error;
 
 	if (hammer2_lease_down(VTOI(inode)->pmp))
 		return (-EIO);	/* a lease holder past its bound, as XFS */
+	error = hammer2_inode_revalidate(inode, 0);	/* Linux */
+	if (error)
+		return (hammer2_vfs_errno(error));
 	switch (whence) {
 	case SEEK_DATA:
 	case SEEK_HOLE:
@@ -2923,8 +3046,13 @@ hammer2_fadvise(struct file *file, loff_t offset, loff_t len, int advice)
 static ssize_t
 hammer2_file_read_iter(struct kiocb *iocb, struct iov_iter *to)
 {
+	int error;
+
 	if (hammer2_lease_down(VTOI(file_inode(iocb->ki_filp))->pmp))
 		return (-EIO);
+	error = hammer2_inode_revalidate(file_inode(iocb->ki_filp), 0);	/* Linux */
+	if (error)
+		return (hammer2_vfs_errno(error));
 	return (generic_file_read_iter(iocb, to));
 }
 
@@ -2932,8 +3060,13 @@ static ssize_t
 hammer2_file_splice_read(struct file *in, loff_t *ppos,
     struct pipe_inode_info *pipe, size_t len, unsigned int flags)
 {
+	int error;
+
 	if (hammer2_lease_down(VTOI(file_inode(in))->pmp))
 		return (-EIO);
+	error = hammer2_inode_revalidate(file_inode(in), 0);	/* Linux */
+	if (error)
+		return (hammer2_vfs_errno(error));
 	return (filemap_splice_read(in, ppos, pipe, len, flags));
 }
 
@@ -3440,6 +3573,9 @@ hammer2_fiemap(struct inode *inode, struct fiemap_extent_info *fieinfo,
 
 	if (hammer2_lease_down(VTOI(inode)->pmp))
 		return (-EIO);	/* a lease holder past its bound */
+	error = hammer2_inode_revalidate(inode, 0);	/* Linux */
+	if (error)
+		return (hammer2_vfs_errno(error));
 	error = fiemap_prep(inode, fieinfo, start, &len, 0);
 	if (error)
 		return (error);
@@ -3578,7 +3714,13 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 {
 	struct inode *inode = d_inode(path->dentry);
 	hammer2_inode_t *ip = VTOI(inode);
+	int error;
 
+	if (!(flags & AT_STATX_DONT_SYNC)) {	/* Linux */
+		error = hammer2_inode_revalidate(inode, 0);
+		if (error)
+			return (hammer2_vfs_errno(error));
+	}
 	generic_fillattr(idmap, request_mask, inode, stat);
 
 	/*
@@ -3691,8 +3833,15 @@ static const char *
 hammer2_get_link(struct dentry *dentry, struct inode *inode,
     struct delayed_call *done)
 {
+	int error;
+
 	if (hammer2_lease_down(VTOI(inode)->pmp))
 		return (ERR_PTR(-EIO));
+	if (dentry == NULL && atomic_read(&VTOI(inode)->pmp->cache_gen))
+		return (ERR_PTR(-ECHILD));	/* RCU, where nothing may sleep */
+	error = hammer2_inode_revalidate(inode, 0);	/* Linux */
+	if (error)
+		return (ERR_PTR(hammer2_vfs_errno(error)));
 	return (page_get_link(dentry, inode, done));
 }
 

@@ -540,6 +540,9 @@ struct hammer2_inode {
 	int			ipdep_idx;
 	struct rw_semaphore	xop_sem;	/* Linux: the order, below */
 	atomic_t		willneed;	/* Linux: hammer2_fadvise() */
+	struct mutex		cache_lock;	/* Linux: one hammer2_inode_revalidate() */
+	unsigned int		cache_gen;	/* Linux: the PFS's when last read */
+	hammer2_tid_t		cache_tid;	/* Linux: the inode's its pages are of */
 };
 
 /*
@@ -621,6 +624,7 @@ struct hammer2_inode {
 #define HAMMER2_INODE_SYNCQ		0x0800	/* sync interlock, sequenced */
 #define HAMMER2_INODE_DELETING		0x1000	/* sync interlock, chain topo */
 #define HAMMER2_INODE_CREATING		0x2000	/* sync interlock, chain topo */
+#define HAMMER2_INODE_STALE		0x4000	/* Linux: see hammer2_inode_revalidate() */
 #define HAMMER2_INODE_SYNCQ_WAKEUP	0x4000	/* sync interlock wakeup */
 #define HAMMER2_INODE_SYNCQ_PASS2	0x8000	/* force retry delay */
 
@@ -716,6 +720,7 @@ struct hammer2_xop_head {
 	hammer2_inode_t		*order_ip;	/* Linux: ordered, no dependency */
 	hammer2_inode_t		*order[5];	/* Linux: xop_sem held, by address */
 	int			norder;		/* Linux */
+	unsigned int		cache_gen;	/* Linux: the PFS's at the alloc */
 };
 
 typedef struct hammer2_xop_head hammer2_xop_head_t;
@@ -1445,6 +1450,7 @@ struct hammer2_pfs {
 	uint32_t		lease_holder;	/* Linux: the term this mount holds or is taking, 0 if none; under hammer2_mntlk */
 	uint32_t		lease_replica;	/* Linux: a lease member mounted read-only, its frontend reading the holder's element alone (R1); under hammer2_mntlk */
 	struct hammer2_lease_clock *lease_clock;	/* Linux: the holder's renewal anchors, published for the reader thread and the frontend; under hammer2_mntlk */
+	atomic_t		cache_gen;	/* Linux: moves when what is in memory may be older than another host's, see hammer2_inode_revalidate() */
 	int			lease_down;	/* Linux: the holder's shutdown state, set once by cmpxchg when its bound passed, without hammer2_mntlk, and cleared at the unmount */
 	int			lease_granted;	/* Linux: the key serial of the link this member last granted a term on */
 	int			lease_need;	/* Linux: how many other members' credits and renewals the term rests on; under hammer2_mntlk */
@@ -1608,6 +1614,7 @@ extern int hammer2_always_compress;
 extern hammer2_xop_desc_t hammer2_ipcluster_desc;
 extern hammer2_xop_desc_t hammer2_readdir_desc;
 /* hammer2_vnops.c */
+extern const struct dentry_operations hammer2_dentry_ops;	/* Linux */
 extern const struct inode_operations hammer2_dir_iops;	/* Linux */
 extern const struct inode_operations hammer2_file_iops;	/* Linux */
 extern const struct inode_operations hammer2_symlink_iops;	/* Linux */
@@ -1789,6 +1796,9 @@ void hammer2_inode_drop(hammer2_inode_t *);
  * bits, which have no Linux counterpart.
  */
 int hammer2_igetv(hammer2_inode_t *, int, struct inode **);
+int hammer2_inode_revalidate(struct inode *, int);	/* Linux */
+int hammer2_inode_xop_lookup(hammer2_pfs_t *, hammer2_tid_t,
+    hammer2_xop_lookup_t **);	/* Linux */
 hammer2_inode_t *hammer2_inode_get(hammer2_pfs_t *, hammer2_xop_head_t *,
     hammer2_tid_t, int);
 hammer2_inode_t *hammer2_inode_create_pfs(hammer2_pfs_t *, const char *,
@@ -2005,6 +2015,7 @@ int hammer2_lease_member(hammer2_pfs_t *, hammer2_dev_t **);
 int hammer2_lease_nmembers(hammer2_pfs_t *, hammer2_dev_t **);
 int hammer2_lease_follower(hammer2_pfs_t *);
 void hammer2_lease_replica_update(void);
+void hammer2_pfs_peer_dentries(hammer2_pfs_t *, struct super_block *);
 void hammer2_lease_thr_start(hammer2_pfs_t *);
 void hammer2_lease_reregister(hammer2_pfs_t *, int);	/* Linux */
 void hammer2_lease_p3_answer(hammer2_pfs_t *, unsigned int, int);	/* Linux */

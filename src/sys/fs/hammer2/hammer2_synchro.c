@@ -1405,6 +1405,8 @@ hammer2_sync_noroom(hammer2_thread_t *thr, int sixteenths)
 static int
 hammer2_sync_pass_live(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 {
+	int error;
+
 	if (hammer2_sync_noroom(thr, 5))	/* XXX Linux */
 		return (0);
 	if ((READ_ONCE(thr->pmp->lease_replica) ||
@@ -1418,7 +1420,11 @@ hammer2_sync_pass_live(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			    thr->clindex);
 		return (0);
 	}
-	return (hammer2_sync_pass(thr, NULL, list));
+	error = hammer2_sync_pass(thr, NULL, list);
+	/* Linux: as at a snapshot pass's verdict, for a SLAVE beside a peer */
+	if (list->acted && hammer2_remote_has_slot(thr->pmp))
+		atomic_inc_return_release(&thr->pmp->cache_gen);
+	return (error);
 }
 
 /*
@@ -2377,6 +2383,14 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		thr->last_att_src = att_src;
 		thr->last_att_slv = att_slv;
 	}
+	/*
+	 * Linux: this element now has what the peer had at the snapshot, and
+	 * what the frontend read before it may be older; ahead of the
+	 * acknowledgment, so a file a holder's fsync returned for is read
+	 * here as it was synced (hammer2_inode_revalidate()).
+	 */
+	if (verified && hammer2_dev_is_conn(snap_pmp->pfs_hmps[0]))
+		atomic_inc_return_release(&pmp->cache_gen);
 
 	if (verified && !whole && replica)	/* Linux: see hammer2_vfsops.c */
 		HAMMER2_DEBUG_HOLD(hammer2_sync_verdict_hold_ms, "sync verdict");
