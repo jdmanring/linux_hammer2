@@ -1888,7 +1888,7 @@ fp_read(struct file *fp, void *buf, size_t nbytes, long *res, int all,
 
 #if defined(HAMMER2_LOCKDEBUG)
 extern unsigned int hammer2_send_hold_ms;	/* Linux */
-void hammer2_debug_hold(unsigned int, const char *);	/* Linux */
+void hammer2_debug_hold(unsigned int ms, const char *what);	/* Linux */
 #endif
 
 /* Linux */
