@@ -1544,5 +1544,21 @@ done
 	echo "  FAIL only $ntlsdocs document(s) read for a TLS claim, so the sweep matched far less than doc/ holds"
 	fail=$((fail + 1)); }
 
-echo "inventory: $nnames $names_from, $nc source file(s), $nh header(s), $nt test file(s), $ngates gate(s), $ndefer DEFER(s), $nxrow XXX row(s), $npatch staged file(s), $nref reference row(s), $nrep report counter(s), $nring ring reader(s), $nstream streaming harness(es), $norph continued filter(s), $nleak kmemleak scanner(s), $nops operator document(s), $ntlsdocs document(s) read for a TLS claim ($ntlsclaim claim(s), $ntlscond conditional, record ${tlsrun:-none}), $fail finding(s)"
+# Two flags of one word with one bit: HAMMER2_INODE_STALE took the value of
+# HAMMER2_INODE_SYNCQ_WAKEUP, and a healthy file answered ESTALE for as long as
+# a chmod waited on a sync.  No compiler says so, both being plain defines.
+nflags=0
+for fam in HAMMER2_INODE_ HAMMER2_CHAIN_ HAMMER2_PMPF_ HAMMER2_TRANS_; do
+	v=$(awk -v p="$fam" '$1 == "#define" && index($2, p) == 1 && $3 ~ /^0x[0-9A-Fa-f]+U?$/ {
+		sub(/U$/, "", $3); print tolower($3), $2 }' "$DIR/hammer2.h" | sort -u)
+	n=$(printf '%s\n' "$v" | command grep -c .)
+	nflags=$((nflags + n))
+	[ "$n" -ge 2 ] || { echo "  FAIL $DIR/hammer2.h: $n $fam flag(s) read, so the sweep for a shared bit matched nothing"; fail=$((fail + 1)); }
+	for x in $(printf '%s\n' "$v" | awk '{ sub(/^0x0*/, "", $1); print $1 }' | sort | uniq -d); do
+		echo "  FAIL $DIR/hammer2.h: more than one $fam flag is 0x$x: $(printf '%s\n' "$v" | awk -v x="$x" '{ a = $1; sub(/^0x0*/, "", a); if (a == x) printf "%s ", $2 }')"
+		fail=$((fail + 1))
+	done
+done
+
+echo "inventory: $nnames $names_from, $nc source file(s), $nh header(s), $nt test file(s), $ngates gate(s), $ndefer DEFER(s), $nxrow XXX row(s), $npatch staged file(s), $nref reference row(s), $nrep report counter(s), $nring ring reader(s), $nstream streaming harness(es), $norph continued filter(s), $nleak kmemleak scanner(s), $nops operator document(s), $ntlsdocs document(s) read for a TLS claim ($ntlsclaim claim(s), $ntlscond conditional, record ${tlsrun:-none}), $nflags flag(s), $fail finding(s)"
 [ "$fail" = 0 ] || exit 1
