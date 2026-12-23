@@ -546,7 +546,7 @@
 # two debug holds. See README.kernel-style.md.
 # 2,025 to 2,078: a member's reread after another host wrote, membership and
 # the files from before a term. See README.kernel-style.md.
-# 2,078 to 2,085: a renewal for each lease cluster of a link, and two
+# 2,078 to 2,087: a renewal for each lease cluster of a link, and two
 # clusters on one host. See README.kernel-style.md.
 30 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
@@ -578,7 +578,7 @@
 4 please, no space before tabs
 343 please, no spaces at the start of a line
 94 quoted string split across lines
-524 return is not a function, parentheses are not required
+526 return is not a function, parentheses are not required
 7 return of an errno should typically be negative (ie: return -EAGAIN)
 2 return of an errno should typically be negative (ie: return -EALREADY)
 8 return of an errno should typically be negative (ie: return -EBUSY)

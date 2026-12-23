@@ -3569,7 +3569,8 @@ one that copied last could take the term. The member that lets go keeps
 which credits were of the tree it released, in memory. Its answer to a
 candidate's gather says so (`HAMMER2_LEASEF_LEVEL`, never on the media),
 and the candidate takes the released cut for its own before the compare
-(`hammer2_lease_cut_level()`). Where that member was unmounted or
+(`hammer2_lease_cut_level()`), and into its rows once it granted itself
+the term (`hammer2_lease_cut_raise()`). Where that member was unmounted or
 restarted in between, the numbers decide and the later copy leads. The
 hint leaves from a work item a link, since a silent member's request runs
 to its bound and the others' acknowledgment must not wait behind it.
