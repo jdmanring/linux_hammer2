@@ -376,13 +376,15 @@ has)
 cut)
 	echo "$2-cut $(kl | sed -n 's/.*syncsnap: level clindex [0-9]* cut \([0-9a-f]\{16\}\) error 0$/\1/p' | tail -1)"
 	;;
-moved)	# from letting CM's former holder go to the next snapshot asked of a holder
-	echo "$2-moved $(kl | awk '
-		/remote element CM at .* detached: it does not hold/ || /remote snapshot CM\.h2sync-src/ {
+moved)	# from letting CM's former holder go to the next snapshot asked of a holder, and to the
+	# letting go from the last hint before it
+	kl | awk -v k="$2" '
+		/remote element CM at .* detached: it does not hold/ || /remote snapshot CM\.h2sync-src/ || /lease: hint from CM for/ {
 			match($0, /\[ *[0-9]+\.[0-9]+\]/); t = substr($0, RSTART + 1, RLENGTH - 2) * 1000
-			if (/detached/) { d = t; ms = -1 } else if (d && ms < 0) ms = t - d
+			if (/detached/) { d = t; ms = -1; w = h ? t - h : -1 } else if (/hint/) h = t
+			else if (d && ms < 0) ms = t - d
 		}
-		END { printf "%d", d ? ms : -1 }')"
+		END { printf "%s-moved %d\n%s-asked %d\n", k, d ? ms : -1, k, d ? w : -1 }'
 	;;
 ended)
 	echo "$2-end $(kl | grep 'lease term [0-9]* \(released\|ended held\)' | tail -1 | sed 's/.*lease term/term/')"
@@ -1136,6 +1138,8 @@ steps_two() {	# a refused move of CM ends the cell: what follows needs its write
 	S=$(higher c4 "$Q" "$S"); Q=$(other "$P" "$S")
 	phase $P three.sh mro m2o; phase $Q three.sh mrw m3; MT=$((MT + 1))
 	is $Q m3-mode rw || { END=m3 H=$P FT=1; return; }
+	# a write now, so a hint finds S with the former holder still its source
+	phase $Q three.sh wr m3w 1 mf:/mnt/h2m
 	two() { phase $P three.sh wr $1 30 $2:/mnt/h2c & tp=$!; phase $Q three.sh wr $1 30 $3:/mnt/h2m; wait $tp; }
 	# the two ask for each other's tree at once: their threads are frozen while both write, thawed
 	# together, and each first pass is held at its request for longer than the thaws are apart
@@ -1425,12 +1429,13 @@ checks_two() {
 	[ "$END" != m3 ] || early
 	[ "${THAW:-9999}" -lt 2500 ] || cnr "the two writers were thawed in ${THAW:-?} ms, so their requests need not have met"
 	cg $P cb && cg $Q mc && is $P each-lapsed 0 && is $Q each-lapsed 0 && ge $P fr-sync_freeze 1 && ge $Q fr-sync_freeze 1 && is $P ft-sync_freeze 0 && is $Q ft-sync_freeze 0; check "two writers: P writes CL and Q writes CM at once, each asking for the other's tree at once, and each fsync is answered 0" $? "thawed in ${THAW:-?} ms; $(cw $P cb); $(cw $Q mc); lapses $(val $P each-lapsed) $(val $Q each-lapsed)"
+	ge $S mv-asked 0 && [ "$(val $S mv-asked)" -lt 5000 ] || cnr "no hint asked $S for a pass as it let CM's former holder go: $(val $S mv-asked) ms before"
 	ge $S mv-moved 0 && [ "$(num "$(val $S mv-moved)" 99999)" -lt 1500 ]; check "elect: the third member, let go by CM's former holder, copies from the new one without waiting for its 5 s poll" $? "$S after $(val $S mv-moved) ms"
 	got $S h5 && got $S h6 && got $Q h5 && got $P h6; check "two writers: each is the other's replica, and the third member has both" $? "$(gotw $S h5); $(gotw $S h6); $(gotw $Q h5); $(gotw $P h6)"
 	is $P e1-silent 1 && is $Q e1-silent 1 && cg $P cd && cg $Q md && is $P cut-lapsed 0 && is $Q cut-lapsed 0; check "cut: with no link between the two writers each writes on, answered by the third member" $? "$(cw $P cd); $(cw $Q md); lapses $(val $P cut-lapsed) $(val $Q cut-lapsed)"
 	got $S h7 && got $S h8 && got $Q h7 && got $P h8; check "return: the link is back and each copies what it missed of the other's" $? "$(gotw $S h7); $(gotw $S h8); $(gotw $Q h7); $(gotw $P h8)"
 	want=$(( $(num "$(val $P ca-n)" 0) + $(num "$(val $P cb-n)" 0) + $(num "$(val $P cd-n)" 0) + 4 )) what="every file written"
-	wantm=$(( $(num "$(val $M1 ma-n)" 0) + $(num "$(val $P mb-n)" 0) + $(num "$(val $Q mc-n)" 0) + $(num "$(val $Q md-n)" 0) + 4 ))
+	wantm=$(( $(num "$(val $M1 ma-n)" 0) + $(num "$(val $P mb-n)" 0) + $(num "$(val $Q mf-n)" 0) + $(num "$(val $Q mc-n)" 0) + $(num "$(val $Q md-n)" 0) + 5 ))
 }
 checks_handover() {
 ge $Q s1-reg 1 && ge $S s1-reg 1 && got $Q h1 && got $S h1; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
