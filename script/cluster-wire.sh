@@ -3167,15 +3167,15 @@ echo "log-bmap-notconn $(klog 'H2 REMOTE bmap .* end=00080000')"
 # answer, so no request is in flight when the frames stop; the bound is
 # 2000 ms from here, the keepalive reading it at its next tick
 if [ "${3:-0}" != 0 ]; then
-	echo 2000 > $P
-	stat $C/keepalive-marker >/dev/null 2>/tmp/h2wire.silerr; echo "silence-stat-rc $?"
+	echo 2000 > $P; K=$C; [ "$3" != late ] || K=$C/dir1	# a lookup in the root holds the lock vdc's unmount takes to detach
+	stat $K/keepalive-marker >/dev/null 2>/tmp/h2wire.silerr; echo "silence-stat-rc $?"
 	echo "silence-stat-enoent $(grep -c 'No such file' /tmp/h2wire.silerr)"
 	case $3 in abort) H=dmsg_abort_hold_ms;; late) H=rcall_open_hold_ms;; *) H=;; esac
 	if [ -n "$H" ]; then
 		rm -f /tmp/h2wire.abrc
 		echo 5000 > $P; echo 8000 > /sys/module/hammer2/parameters/$H || { echo "wire: COULD-NOT-RUN: the module has no $H" >&2; exit 2; }
 		[ "$3" != late ] || echo 8000 > /sys/module/hammer2/parameters/rcall_write_hold_ms || { echo "wire: COULD-NOT-RUN: the module has no rcall_write_hold_ms" >&2; exit 2; }
-		setsid sh -c "stat $C/aborted-call > /dev/null 2> /tmp/h2wire.aberr; echo \$? > /tmp/h2wire.abrc" < /dev/null > /dev/null 2>&1 &
+		setsid sh -c "stat $K/aborted-call > /dev/null 2> /tmp/h2wire.aberr; echo \$? > /tmp/h2wire.abrc" < /dev/null > /dev/null 2>&1 &
 		sleep 1; exit 0
 	fi
 	t0=$(date +%s%N)
