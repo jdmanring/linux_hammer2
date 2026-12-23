@@ -2185,15 +2185,20 @@ bglive)	# bglive <tag>: for 15 s, files of the root appended to and synced one a
 	rm -f /tmp/h2bg-$2
 	setsid sh -c "n=0; e=\$((\$(date +%s) + 15)); while [ \$(date +%s) -lt \$e ]; do dd if=/dev/zero of=$C/live-\$((n % 8)) bs=4k count=1 oflag=append conv=notrunc,fsync 2> /dev/null || break; n=\$((n + 1)); done; echo \$n > /tmp/h2bg-$2" < /dev/null > /dev/null 2>&1 &
 	echo "$2-started 1";;
-live)	# live <tag>: for 10 s, the root and those files read cold through the holder
-	n=0; : > /tmp/h2live.err; e=$(($(date +%s) + 10))
+pending) # pending <tag>: a name on the media taken from a directory and nothing
+	# synced, which leaves the directory changed in memory alone
+	mkdir -p $C/live-d && : > $C/live-d/gone && : > $C/live-d/stays && sync -f $C && rm $C/live-d/gone; echo "$2-rc $?";;
+live)	# live <tag> <s> [<dir>]: for <s> seconds, the root and those files, or <dir>, read cold through the holder
+	n=0; : > /tmp/h2live.err; e=$(($(date +%s) + $3))
 	while [ $(date +%s) -lt $e ]; do
 		echo 3 > /proc/sys/vm/drop_caches
-		stat $C > /dev/null 2>> /tmp/h2live.err; cat $C/live-* > /dev/null 2>> /tmp/h2live.err; n=$((n + 1))
+		if [ -n "${4:-}" ]; then ls -l $C/$4 > /tmp/h2live.ls 2>> /tmp/h2live.err
+		else stat $C > /dev/null 2>> /tmp/h2live.err; cat $C/live-[0-9] > /dev/null 2>> /tmp/h2live.err; fi
+		n=$((n + 1))
 	done
 	echo "$2-rounds $n"; echo "$2-errors $(grep -c . /tmp/h2live.err)"
 	echo "$2-err $(sed 's/.*: //' /tmp/h2live.err | sort | uniq -c | tr -s ' \n' ' ')"
-	echo "$2-badcheck $(klog 'testcheck: failed')";;
+	echo "$2-badcheck $(klog 'testcheck: failed')"; [ -z "${4:-}" ] || echo "$2-names $(sed -n 's/.* //p' /tmp/h2live.ls | grep -c .)";;
 bgend)	# bgend <tag>: how many writes bglive made
 	n=0; until [ -s /tmp/h2bg-$2 ] || [ $n -ge 150 ]; do sleep 0.2; n=$((n + 1)); done; echo "$2-writes $(cat /tmp/h2bg-$2 2>/dev/null)";;
 reach)	# reach <tag>: CL's mount as an operator's tools find it
@@ -3985,7 +3990,7 @@ if [ "$LEASE" != 0 ]; then
 	restart) phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh umount lu && phase $LH lease.sh rw hr &&
 		    phase $LL lease.sh rwmount lr && phase $LL lease.sh write lw;;
 	replica) phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
-		    phase $LH lease.sh read hr1 lw && phase $LL lease.sh bglive lb && phase $LH lease.sh live hv && phase $LL lease.sh bgend lb && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase $LH lease.sh read hr1 lw && phase $LL lease.sh bglive lb && phase $LH lease.sh live hv 10 && phase $LL lease.sh bgend lb && phase $LL lease.sh pending lp && phase $LH lease.sh live hw 4 live-d && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh read hr2 lw2;;
 	rodev)	true;;
 	idle)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
@@ -4583,6 +4588,7 @@ if [ "$LEASE" != 0 ]; then
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "replica: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); writes $(val "$LL" lw-rc) $(val "$LL" lw2-rc)"
 		[ "$(val "$LH" hr1-rc)" = 0 ] && [ -n "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ]; check "replica: H, read-only, reads L's first file through L's element alone, its own element never holding it (R1)" $? "${LH:-?} rc $(val "$LH" hr1-rc) err '$(val "$LH" hr1-err)' sum $(val "$LH" hr1-sum), L's $(val "$LL" lw-sum)"
 		[ "$(num "$(val "$LL" lb-writes)" 0)" -ge 20 ] && [ "$(num "$(val "$LH" hv-rounds)" 0)" -ge 20 ] && [ "$(val "$LH" hv-errors)" = 0 ] && [ "$(val "$LH" hv-badcheck)" = 0 ]; check "replica: while L writes and syncs, H's cold reads of the same root and files through it all succeed" $? "L wrote $(val "$LL" lb-writes); H rounds $(val "$LH" hv-rounds) errors $(val "$LH" hv-errors): $(val "$LH" hv-err); blocks refused $(val "$LH" hv-badcheck)"
+		[ "$(val "$LL" lp-rc)" = 0 ] && [ "$(num "$(val "$LH" hw-rounds)" 0)" -ge 5 ] && [ "$(val "$LH" hw-errors)" = 0 ] && [ "$(val "$LH" hw-badcheck)" = 0 ]; check "replica: H lists a directory L took a name from and has not synced" $? "L rc $(val "$LL" lp-rc); H rounds $(val "$LH" hw-rounds) errors $(val "$LH" hw-errors): $(val "$LH" hw-err); blocks refused $(val "$LH" hw-badcheck); names $(val "$LH" hw-names)"
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "Transport endpoint is not connected" ]; check "replica: with the link hung up H's element of L is detached and H's read of L's second file answers ENOTCONN" $? "${LH:-?} detached $(val "$LH" lease-detached), rc $(val "$LH" hr2-rc) err '$(val "$LH" hr2-err)'"
 		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "replica: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	syncfs)
