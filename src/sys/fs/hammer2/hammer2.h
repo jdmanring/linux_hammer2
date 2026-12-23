@@ -464,6 +464,7 @@ typedef struct hammer2_cluster_item hammer2_cluster_item_t;
 #define HAMMER2_CLUSTER_NOSOFT	0x00008000	/* no slaves visible */
 #define HAMMER2_CLUSTER_MSYNCED	0x00010000	/* all masters synchronized */
 #define HAMMER2_CLUSTER_SSYNCED	0x00020000	/* known slaves synchronized */
+#define HAMMER2_CLUSTER_LEASEONE 0x00040000	/* Linux: a lease replica's XOP, one element decides (R1) */
 
 #define HAMMER2_CLUSTER_ANYDATA	(HAMMER2_CLUSTER_RDHARD |	\
 				 HAMMER2_CLUSTER_RDSOFT)

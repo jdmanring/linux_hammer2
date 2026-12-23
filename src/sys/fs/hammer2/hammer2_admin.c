@@ -691,6 +691,8 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	    desc == &hammer2_inode_flush_desc ||
 	    desc == &hammer2_inode_flush_ordered_desc);
 
+	if (replica)
+		xop->cluster.flags |= HAMMER2_CLUSTER_LEASEONE;
 	hammer2_spin_sh(&ip1->cluster_spin);
 	for (i = 0; i < ip1->cluster.nchains &&
 	    i < xop->cluster.nchains; ++i) {	/* FIFOs exist to here */

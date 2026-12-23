@@ -163,7 +163,7 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 	int umasters;
 	int xmasters;	/* XXX Linux: unreachable masters, see pass 2 */
 	int nbase;	/* XXX Linux: masters counted, see the quorum */
-	int replica;	/* Linux: an element left out by R1 */
+	int replica;	/* Linux: an XOP of R1 */
 	int error;
 	int i;
 
@@ -188,12 +188,12 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 	/*
 	 * Linux: and a replica's frontend XOP, its own slots left out
 	 * (hammer2_xop_start_except()), counts the holder's element as one:
-	 * the source by name (section 4, R1).
+	 * the source by name (section 4, R1).  The XOP says so and not a slot
+	 * it left out: with the source detached there is none to mark, and a
+	 * replica's sync of its own element, counted against two masters,
+	 * recorded an ENOTCONN that its first fsync as the next holder read.
 	 */
-	replica = 0;
-	for (i = 0; i < cluster->nchains; ++i)
-		if (cluster->array[i].flags & HAMMER2_CITEM_LEASESKIP)
-			replica = 1;
+	replica = cluster->flags & HAMMER2_CLUSTER_LEASEONE;
 	nbase = pmp ? ((READ_ONCE(pmp->lease_holder) || replica) ? 1 :
 	    (int)pmp->pfs_nmasters) : 0;
 	nquorum = pmp ? nbase / 2 + 1 : 0;
@@ -563,7 +563,8 @@ skip4:
 	 * requested operation and generate an error code.  The cluster is
 	 * not locked or ref'd if an error is returned.
 	 */
-	cluster->flags = (cluster->flags & HAMMER2_CLUSTER_INODE) | nflags;
+	cluster->flags = (cluster->flags & (HAMMER2_CLUSTER_INODE |
+	    HAMMER2_CLUSTER_LEASEONE)) | nflags;
 
 	return (cluster->error);
 }
