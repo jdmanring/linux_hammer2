@@ -991,6 +991,9 @@ void kdmsg_msg_free(kdmsg_msg_t *msg);
 kdmsg_msg_t *kdmsg_msg_alloc(kdmsg_state_t *state, uint32_t cmd,
 				int (*func)(kdmsg_state_t *, kdmsg_msg_t *),
 				void *data);
+kdmsg_msg_t *kdmsg_msg_alloc_open(kdmsg_iocom_t *iocom, uint32_t cmd,
+				int (*func)(kdmsg_state_t *, kdmsg_msg_t *),
+				void *data);	/* XXX Linux */
 void kdmsg_msg_write(kdmsg_msg_t *msg);
 void kdmsg_msg_write_locked(kdmsg_iocom_t *iocom, kdmsg_msg_t *msg); /* XXX Linux */
 void kdmsg_msg_reply(kdmsg_msg_t *msg, uint32_t error);

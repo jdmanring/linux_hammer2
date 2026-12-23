@@ -439,9 +439,11 @@ hammer2_remote_keepalive(struct work_struct *work)
 		rm->ping_sent = jiffies | 1;	/* never the 0 that means none */
 	spin_unlock(&rm->lock);
 	if (sent == 0) {
-		msg = kdmsg_msg_alloc(&iocom->state0,
+		msg = kdmsg_msg_alloc_open(iocom,
 		    DMSG_LNK_PING | DMSGF_CREATE | DMSGF_DELETE,
 		    hammer2_remote_pong, rm);
+		if (msg == NULL)
+			return;		/* the link ended since the test */
 		kdmsg_msg_write(msg);
 	} else if (time_after_eq(jiffies, sent + bound)) {
 		pr_warn("hammer2: HM2 peer silent for %u ms, ending the link\n",
@@ -1937,20 +1939,29 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	/*
 	 * A link whose reader has exited is refused here and not at the
 	 * writer's next tick, so a pass sending one request per deferred
-	 * directory does not wait half a second on each.
+	 * directory does not wait half a second on each.  The reader can exit
+	 * after the test, and the writer behind it, so the state is made only
+	 * where the writer will still end it.
 	 */
 	mutex_lock(&rc->mtx);
-	if (hammer2_rconn_dead(rc)) {
+	msg = NULL;
+	if (!hammer2_rconn_dead(rc)) {
+#if defined(HAMMER2_LOCKDEBUG)
+		hammer2_debug_hold(xchg(&hammer2_rcall_open_hold_ms, 0),
+		    "remote call");
+#endif
+		/* Linux: lever 2, the long form only with a threshold */
+		msg = kdmsg_msg_alloc_open(&rc->lpeer->iocom,
+		    (prune_tid ? DMSG_HM2_XOPP(idx) : DMSG_HM2_XOP(idx)) |
+		    DMSGF_CREATE, hammer2_rcall_reply, call);
+	}
+	if (msg == NULL) {
 		mutex_unlock(&rc->mtx);
 		kfree(call);
 		hammer2_remote_dev_drop(cdev);
 		*errorp = HAMMER2_ERROR_ENOTCONN;
 		return (NULL);
 	}
-	/* Linux: lever 2, the long form only with a threshold */
-	msg = kdmsg_msg_alloc(&rc->lpeer->iocom.state0,
-	    (prune_tid ? DMSG_HM2_XOPP(idx) : DMSG_HM2_XOP(idx)) | DMSGF_CREATE,
-	    hammer2_rcall_reply, call);
 	call->state = msg->state;
 	call->tag = ++rc->ntag;
 	memcpy(msg->any.hm2_xop.tag, &call->tag, sizeof(call->tag));
@@ -4145,9 +4156,11 @@ hammer2_lease_renew_work(struct work_struct *work)
 		    "lease renew");
 #endif
 	if (ok) {
-		msg = kdmsg_msg_alloc(&iocom->state0,
+		msg = kdmsg_msg_alloc_open(iocom,
 		    DMSG_LNK_PING | DMSGF_CREATE | DMSGF_DELETE,
 		    hammer2_lease_renew_pong, rm);
+		if (msg == NULL)
+			return;		/* the link ended since the test */
 		msg->aux_data = hmalloc(DMSG_DOALIGN(sizeof(rec)),
 		    rm->hmp->mmsg, M_WAITOK | M_ZERO);
 		memcpy(msg->aux_data, &rec, sizeof(rec));

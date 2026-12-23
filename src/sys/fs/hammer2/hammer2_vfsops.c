@@ -428,6 +428,14 @@ module_param_named(lease_renew_hold_ms, hammer2_lease_renew_hold_ms, uint,
 unsigned int hammer2_dmsg_abort_hold_ms;
 module_param_named(dmsg_abort_hold_ms, hammer2_dmsg_abort_hold_ms, uint,
     0644);
+/*
+ * Linux: the next request to a peer sleeps this long, once, between its test
+ * of the link and the making of its transaction, so the link can end between
+ * the two.  Debug build only; zero holds nothing.
+ */
+unsigned int hammer2_rcall_open_hold_ms;
+module_param_named(rcall_open_hold_ms, hammer2_rcall_open_hold_ms, uint,
+    0644);
 
 /*
  * Linux: the mounted PFS one of whose elements carries the label, for the

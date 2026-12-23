@@ -1938,6 +1938,28 @@ kdmsg_msg_alloc_locked(kdmsg_state_t *state, uint32_t cmd,
 	return (_kdmsg_msg_alloc(state, cmd, func, data, 1));
 }
 
+/*
+ * XXX Linux: a new transaction on state0, or NULL when the connection's
+ * writer thread has begun to exit.  The writer waits for every state in the
+ * trees before it goes, and sets EXITNOACC under msglk before it looks, so
+ * the flag tested and the state inserted under one hold of msglk leave no
+ * state behind it.  One inserted after the writer is gone has nobody to end
+ * it: kdmsg_drain_msg() fails a state's children and not the state.
+ */
+kdmsg_msg_t *
+kdmsg_msg_alloc_open(kdmsg_iocom_t *iocom, uint32_t cmd,
+		     int (*func)(kdmsg_state_t *, kdmsg_msg_t *), void *data)
+{
+	kdmsg_msg_t *msg = NULL;
+
+	lockmgr(&iocom->msglk, LK_EXCLUSIVE);
+	if ((iocom->flags & KDMSG_IOCOMF_EXITNOACC) == 0)
+		msg = kdmsg_msg_alloc_locked(&iocom->state0, cmd, func, data);
+	lockmgr(&iocom->msglk, LK_RELEASE);
+
+	return (msg);
+}
+
 void
 kdmsg_msg_free(kdmsg_msg_t *msg)
 {
