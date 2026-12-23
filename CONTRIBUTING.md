@@ -8,7 +8,8 @@ This is a port, not a new filesystem. That shapes what is useful here.
 Read a port decision and tell us it is wrong. `doc/README.porting.md`
 lists them, each with the reasoning. Several are load-bearing and only one
 person has looked at them: the sleeping locks behind `hammer2_spin_*`, the
-upgrade that cannot upgrade, the folio held for the life of `DIO_GOOD`,
+chain and inode lock with a word of its own in place of a kernel lock, the
+folio held for the life of `DIO_GOOD`,
 the positive errnos. An argument against any of those is worth more than a
 patch right now.
 

@@ -2639,7 +2639,7 @@ smaller and is what was built.
 TLS numbers its records and a replayed record fails its integrity
 check, so within a TLS link a frame cannot be replayed; a frame
 replayed onto a new connection fails the new session's keys. Under A1,
-then, replay is TLS's and `link_verifier` (the table's "not built" row)
+then, replay is TLS's and `link_verifier` (the table's deferred row)
 adds nothing to the lease. What each lease command must still carry is
 its own freshness, since a late frame from an honest peer is the
 ordinary case:
