@@ -377,14 +377,14 @@ hammer2_xop_unset_ipdep(hammer2_inode_t *ip)
 
 /*
  * Linux: a XOP that only read and has been collected lets the next one on its
- * inode start, before its frontend waits for an inode lock.  Every other
- * frontend has ip1 locked when it starts its XOP, so a lock is waited for
- * ahead of the dependency and never under it.  A lookup by number starts at the
- * PFS root with no lock of it, and a rename out of a directory into the root
- * holds the first and waits for the second, so the lookup cannot take the
- * root's either.  Waiting with the dependency held stopped a promotion for
- * good: it had read the root and waited for its lock, and a listing had that
- * lock and waited for the XOP.
+ * inode start, before its frontend waits for a lock whose holder may be
+ * waiting for that start.  A promotion had read the root and waited for its
+ * lock, a listing had that lock and waited for its XOP, and neither returned.
+ * A lookup by number starts at the PFS root with no lock of it and waits for
+ * the file's; a rename into or out of the root holds both as it starts.  The
+ * lookup cannot lock the root first: a rename locks its two directories by
+ * address, and the one looked up may be the other.  A XOP that waits for no
+ * lock its ip1's users hold has no need of this.
  */
 void
 hammer2_xop_undepend(hammer2_xop_head_t *xop)

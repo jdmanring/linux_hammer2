@@ -446,7 +446,7 @@ module_param_named(rcall_write_hold_ms, hammer2_rcall_write_hold_ms, uint,
     0644);
 /*
  * Linux: a PFS root read again sleeps this long between its XOP and the
- * root's lock (hammer2_xop_undepend()).
+ * root's lock (hammer2_xop_undepend()).  Debug build only.
  */
 unsigned int hammer2_reread_hold_ms;
 module_param_named(reread_hold_ms, hammer2_reread_hold_ms, uint, 0644);
