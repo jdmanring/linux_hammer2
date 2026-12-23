@@ -122,6 +122,12 @@
 #             record and is elected by all three, and both others take the
 #             file. A majority that goes on without such a write is lost's wu.
 #             H2_THREE_CONTROL=1 leaves the others' sync threads frozen.
+#   two       a second cluster CM of the same three hosts, over the same three
+#             links. P holds both for 30 s, writing both at once, so each other
+#             member renews two terms on one link. CM is then handed to Q, and
+#             P writes CL while Q writes CM, 30 s, each the other's replica.
+#             The link between the two writers is stopped and both write on,
+#             each answered by the third member; it returns and both catch up.
 #
 # H2_THREE_KO loads a prebuilt HAMMER2_LOCKDEBUG module on all three in
 # place of the build, which is how a control runs. The controls, each a
@@ -153,7 +159,7 @@ RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
-case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|leave:0|replace:0|form:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
+case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|leave:0|replace:0|form:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0|two:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
 cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 sshof() { case $1 in A) echo "$SA";; B) echo "$SB";; C) echo "$SC";; esac; }
 domof() { case $1 in A) echo "$GA";; B) echo "$GB";; C) echo "$GC";; esac; }
@@ -162,7 +168,7 @@ low() { printf %s "$1" | tr ABC abc; }
 guest_off() {	# guest_off <side>: unmount, unload, detach its volume
 	d=$(domof "$1")
 	[ "$($VIRSH domstate "$d" 2>/dev/null)" != running ] ||
-		timeout 45 $SSH "$(sshof "$1")" 'umount -f /mnt/h2c 2>/dev/null; umount -f /mnt/h2r 2>/dev/null; rmmod hammer2 2>/dev/null; true' >/dev/null 2>&1
+		timeout 45 $SSH "$(sshof "$1")" 'umount -f /mnt/h2m 2>/dev/null; umount -f /mnt/h2c 2>/dev/null; umount -f /mnt/h2r 2>/dev/null; rmmod hammer2 2>/dev/null; true' >/dev/null 2>&1
 	$VIRSH detach-disk "$d" vdb --live >/dev/null 2>&1
 	$VIRSH detach-disk "$d" vdb --config >/dev/null 2>&1
 }
@@ -215,6 +221,11 @@ cat > "$W/three.sh" <<'GUEST'
 # row that dials it deleted, the rows left, the links and elements ended
 # meanwhile; leave <tag>: CL and ROOT unmounted, the time and the link
 # threads left; back <tag>: mounted again as lease.sh boot mounts them
+# The second cluster's: mk [<clid>]: CM made, a MASTER of that cluster id,
+# and mounted read-only; mrw and mro <tag>: CM taken and let go by a remount;
+# wr <tag> <secs> <name:dir> ...: a writer a directory, all at once, a 4 KiB
+# file and its fsync ten times a second, then one file lease-<name>; moff:
+# CM unmounted
 P=/sys/module/hammer2/parameters
 RG='remote element CL registered at clindex 1'
 IDL='syncsnap: idle clindex'
@@ -222,6 +233,7 @@ SI='HM2 peer silent for'
 GN='detached: it does not hold the lease'
 HD='cluster link handed to the message threads'
 D=/run/h2tls
+M=/mnt/h2m
 case $1 in
 key)
 	read -r psk
@@ -284,7 +296,7 @@ woke)
 	cat /tmp/h2three.woke
 	;;
 dial)
-	/tmp/h2service dial $R --keys /tmp/h2keys --copyid "$(cat /tmp/h2three.id-$3)" $(cat $D/args-$3) > /tmp/h2three.dial 2>&1; echo "$2-$3-rc $?"
+	/tmp/h2service dial $R --keys /tmp/h2keys --copyid "$(cat /tmp/h2three.id-$3)" $(cat $D/args-$3) ${4:-} ${5:-} > /tmp/h2three.dial 2>&1; echo "$2-$3-rc $?"
 	sed 's/^/dial /' /tmp/h2three.dial
 	;;
 up)
@@ -448,6 +460,43 @@ back)
 	mount -t hammer2 /dev/vdb@ROOT $R; echo "$2-root-rc $?"
 	mount -t hammer2 -o ro /dev/vdb@CL $C; echo "$2-cl-rc $?"
 	;;
+mk)
+	hammer2 -s $R -t MASTER ${2:+-u "$2"} pfs-create CM > /dev/null 2>&1; echo "cm-create $?"
+	sync -f $R; mkdir -p $M; mount -t hammer2 -o ro /dev/vdb@CM $M; echo "cm-mount $?"
+	echo "cm-clid $(hammer2 -s $R pfs-clid CM)"; echo "cm-fsid $(hammer2 -s $R pfs-fsid CM)"
+	;;
+mrw)
+	n0=$(klog 'hammer2: lease elect'); t0=$(date +%s%N)
+	mount -o remount,rw $M 2> /tmp/h2three.err; echo "$2-rc $?"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"; echo "$2-err $(head -1 /tmp/h2three.err)"
+	n=0; until [ "$(klog 'hammer2: lease elect')" -gt "$n0" ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$2-last $(kl | grep 'hammer2: lease elect' | tail -n +$((n0 + 1)) | tail -1 | sed 's/.*lease elect [^:]*: //')"
+	echo "$2-mode $(awk -v m=$M '$2 == m { split($4, o, ","); print o[1] }' /proc/mounts)"
+	;;
+mro)
+	mount -o remount,ro $M; echo "$2-rc $?"
+	;;
+wr)
+	t=$2 s=$3; shift 3
+	for w; do
+		(	f=${w%%:*} d=${w#*:}/two-${w%%:*} i=0 ok=0 max=0 err=; end=$(($(date +%s) + s)); mkdir -p $d
+			while [ "$(date +%s)" -lt $end ]; do
+				t0=$(date +%s%N)
+				if dd if=/dev/urandom of=$d/$f-$i bs=4096 count=1 conv=fsync 2> /tmp/h2wr-$f.err; then ok=$((ok + 1)); else err=${err:-$(grep '^dd:' /tmp/h2wr-$f.err | head -1 | sed 's/.*: //')}; fi
+				ms=$(( ($(date +%s%N) - t0) / 1000000 )); [ $ms -le $max ] || max=$ms
+				i=$((i + 1)); sleep 0.1
+			done
+			dd if=/dev/urandom of=${w#*:}/lease-$f bs=4096 count=1 conv=fsync 2> /dev/null; r=$?
+			{ echo "$f-n $i"; echo "$f-ok $ok"; echo "$f-max $max"; echo "$f-err $err"; echo "$f-last $r"; } > /tmp/h2wr-$f.out
+		) &
+	done
+	wait
+	for w; do cat /tmp/h2wr-${w%%:*}.out; done
+	echo "$t-lapsed $(klog 'lease: term [0-9]* lapsed')"
+	;;
+moff)
+	umount $M; echo "cm-umount $?"
+	;;
 big)
 	t0=$(date +%s%N)
 	dd if=/dev/urandom of=$C/lease-$2 bs=1M count="$3" conv=fsync 2> /tmp/h2three.err; echo "$2-rc $?"
@@ -539,6 +588,12 @@ for g in B C; do
 	phase $g setup.sh $t "$clid" 0 || exit 2
 done
 for g in $MEM; do phase $g lease.sh mount; done
+CMB=	# the second cluster, bound to each link's key beside the dialed row's
+if [ $CELL = two ]; then
+	phase A three.sh mk; cmid=$(val A cm-clid); [ -n "$cmid" ] || cnr "A's CM has no cluster id"
+	for g in B C; do phase $g three.sh mk "$cmid"; done
+	CMB="--bind $cmid"
+fi
 for g in A B C; do phase $g tls.sh check; done
 key1() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 K_AB=$(key1); K_AC=$(key1); K_BC=$(key1); ID=hammer2-psk-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
@@ -557,6 +612,7 @@ keys() {	# keys <side>: its two pairs' keys, the first by tls.sh, which makes th
 for g in A B C; do keys $g || exit 2; done
 for g in A B C; do for h in A B C; do
 	[ $g = $h ] || phase $g three.sh row p$h "$clid" "$HOST_ADDR" "$(portof $g$h)" $([ $CELL$h != slaveC ] || echo slave)
+	[ $g = $h ] || [ $CELL != two ] || phase $g three.sh row m$h "$cmid" "$HOST_ADDR" "$(portof $g$h)"
 done; done
 # one pair at a time: each end's handshake needs the other's dial, so the
 # waits come after both
@@ -566,7 +622,7 @@ link() {	# link <tag> <side> <side>
 	case $2$3 in AB|BA) lp=AB;; AC|CA) lp=AC;; *) lp=BC;; esac
 	eval "ln=\${LN_$lp:-0}; LN_$lp=\$((\${LN_$lp:-0} + 1))"
 	[ "$(grep -c 'pair done' "$W/relay.$lp")" -ge "$ln" ] || { relaysig USR1 "$2" "$3"; sleep 1; }
-	phase "$2" three.sh dial "$1" "p$3"; phase "$3" three.sh dial "$1" "p$2"
+	phase "$2" three.sh dial "$1" "p$3" $CMB; phase "$3" three.sh dial "$1" "p$2" $CMB
 	phase "$2" three.sh up "$1-p$3"; phase "$3" three.sh up "$1-p$2"
 }
 for g in A B C; do $RUN "$(sshof $g)" 'rm -f /tmp/h2three.up'; done
@@ -954,10 +1010,38 @@ steps_handover() {
 	phase $T three.sh has h7 w5; phase $P three.sh has h7 w5
 	phase $H three.sh big fb 256; phase $P three.sh has h8 fb
 }
+steps_two() {
+	# CM's first holder is its lowest pfs_fsid, as P is CL's; then P's
+	M1=$(for g in A B C; do echo "$(rawid "$(val $g cm-fsid)") $g"; done | sort | awk 'NR == 1 { print $2 }')
+	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	phase $M1 three.sh mrw m1; phase $M1 three.sh wr m1w 1 ma:/mnt/h2m
+	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; done
+	MT=1
+	if [ $M1 != $P ]; then
+		for g in $(other $M1 $P) $P; do phase $g three.sh has h2 ma; done
+		phase $M1 three.sh mro m1o; phase $P three.sh mrw m2; MT=2
+	fi
+	# 1: both held by P
+	phase $P three.sh wr both 30 ca:/mnt/h2c mb:/mnt/h2m
+	for g in $Q $S; do phase $g three.sh has h3 ca; phase $g three.sh has h4 mb; done
+	# 2: two writers
+	phase $P three.sh mro m2o; phase $Q three.sh mrw m3; MT=$((MT + 1))
+	two() { phase $P three.sh wr $1 30 $2:/mnt/h2c & tp=$!; phase $Q three.sh wr $1 30 $3:/mnt/h2m; wait $tp; }
+	two each cb mc
+	phase $S three.sh has h5 cb; phase $S three.sh has h6 mc; phase $Q three.sh has h5 cb; phase $P three.sh has h6 mc
+	# 3: the two writers' own link stopped
+	relaysig STOP $P $Q; phase $P three.sh silent e1 1; phase $Q three.sh silent e1 1
+	two cut cd md
+	phase $S three.sh has h7 cd; phase $S three.sh has h8 md
+	relaysig CONT $P $Q; sleep 1; link d1 $P $Q
+	phase $Q three.sh has h7 cd; phase $P three.sh has h8 md
+	H=$P FT=1
+}
 shows() { for g in A B C; do $RUN "$(sshof $g)" 'hammer2 -v show /dev/vdb' > "$W/show.$g" 2>/dev/null; done; }
 for g in A B C; do phase $g three.sh seen up; [ $CELL = slave ] || phase $g lease.sh snap cs; phase $g lease.sh ackms 60000; done
 FT=2; steps_$CELL
 [ $CELL = handover ] || shows
+[ $CELL != two ] || for g in $P $S $Q; do phase $g three.sh moff; done	# CM's holder last
 DN=; for g in A B C; do [ $g = "$H" ] || DN="$DN $g"; done	# the holder goes last
 for g in $DN $H; do phase $g down.sh 0 0 0 lease; phase $g tls.sh down; done
 for g in A B C; do scp -q "$(sshof $g):/tmp/h2wire.klog" "$FIXDIR/three-run-$stamp-$(low $g).klog" 2>/dev/null; done
@@ -1181,6 +1265,23 @@ checks_midpass() {
 	is $N wn-rc 0 && got $O h2 && got $P h3; check "return: N's fsync is answered and both others hold its file" $? "$(wrote $N wn); $(gotw $O h2); $(gotw $P h3)"
 	want=2 what="w1 and wn, w2 given up"
 }
+checks_two() {
+	r=0; for g in A B C; do is $g cm-create 0 && is $g cm-mount 0 || r=1; for h in A B C; do [ $g = $h ] || is $g row-m$h-rc 0 || r=1; done; done
+	check "two: a second cluster is made of the same three hosts, its rows beside the first's" $r "create $(val A cm-create) $(val B cm-create) $(val C cm-create), mount $(val A cm-mount) $(val B cm-mount) $(val C cm-mount)"
+	cw() { echo "$1 $2: $(val $1 $2-ok) of $(val $1 $2-n) answered 0, slowest $(val $1 $2-max) ms '$(val $1 $2-err)', last rc $(val $1 $2-last)"; }
+	cg() { ge $1 $2-n 20 && [ "$(val $1 $2-ok)" = "$(val $1 $2-n)" ] && is $1 $2-last 0 && [ "$(num "$(val $1 $2-max)" 99999)" -lt 5000 ]; }
+	mw() { is $1 $2-rc 0 && is $1 $2-mode rw && case $(val $1 $2-last) in "elected, error 0, term $3, members 3, "*"record term $3 data_term $3 held 1") ;; *) false;; esac; }
+	is $M1 m1-mode rw && if [ $M1 != $P ]; then mw $M1 m1 1 && mw $P m2 2; else mw $P m1 1; fi; check "elect: P, which holds CL, is given CM's term too" $? "$M1 $(val $M1 m1-last)$([ $M1 = $P ] || echo "; $P $(val $P m2-last)")"
+	cg $P ca && cg $P mb && is $P both-lapsed 0; check "one holder: P writes both for 30 s, three times the bound, and keeps both terms" $? "$(cw $P ca); $(cw $P mb); lapses $(val $P both-lapsed)"
+	got $Q h3 && got $S h3 && got $Q h4 && got $S h4; check "one holder: both others copy both" $? "CL $(gotw $Q h3); $(gotw $S h3); CM $(gotw $Q h4); $(gotw $S h4)"
+	mw $Q m3 $MT; check "elect: Q is elected in CM as P goes on holding CL" $? "$Q $(val $Q m3-last)"
+	cg $P cb && cg $Q mc && is $P each-lapsed 0 && is $Q each-lapsed 0; check "two writers: P writes CL and Q writes CM at once, and each fsync is answered 0" $? "$(cw $P cb); $(cw $Q mc); lapses $(val $P each-lapsed) $(val $Q each-lapsed)"
+	got $S h5 && got $S h6 && got $Q h5 && got $P h6; check "two writers: each is the other's replica, and the third member has both" $? "$(gotw $S h5); $(gotw $S h6); $(gotw $Q h5); $(gotw $P h6)"
+	is $P e1-silent 1 && is $Q e1-silent 1 && cg $P cd && cg $Q md && is $P cut-lapsed 0 && is $Q cut-lapsed 0; check "cut: with no link between the two writers each writes on, answered by the third member" $? "$(cw $P cd); $(cw $Q md); lapses $(val $P cut-lapsed) $(val $Q cut-lapsed)"
+	got $S h7 && got $S h8 && got $Q h7 && got $P h8; check "return: the link is back and each copies what it missed of the other's" $? "$(gotw $S h7); $(gotw $S h8); $(gotw $Q h7); $(gotw $P h8)"
+	want=$(( $(num "$(val $P ca-n)" 0) + $(num "$(val $P cb-n)" 0) + $(num "$(val $P cd-n)" 0) + 4 )) what="every file written"
+	wantm=$(( $(num "$(val $M1 ma-n)" 0) + $(num "$(val $P mb-n)" 0) + $(num "$(val $Q mc-n)" 0) + $(num "$(val $Q md-n)" 0) + 4 ))
+}
 checks_handover() {
 ge $Q s1-reg 1 && ge $S s1-reg 1 && got $Q h1 && got $S h1; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
 lat $P la 20; check "ack: each of P's 20 fsyncs is answered 0" $? "$(latw $P la)"
@@ -1205,6 +1306,12 @@ sed -n '/^fingerprint() {/,/^}/p' script/cluster-wire.sh | sed -e '1d' -e '$d' -
 for g in A B C; do awk -f "$W/fp.awk" "$W/show.$g" 2>/dev/null | LC_ALL=C sort > "$W/fp.$g"; cp "$W/fp.$g" "$FIXDIR/three-run-$stamp-fp-$(low $g).txt"; done
 nf=$(grep -c ' FILE$' "$W/fp.A")
 [ "$nf" = "$want" ] && cmp -s "$W/fp.A" "$W/fp.B" && cmp -s "$W/fp.A" "$W/fp.C"; check "tree: the three media hold one CL of $want file entries, $what, entry for entry and block for block" $? "A $nf entries; lines differing A and B $(diff "$W/fp.A" "$W/fp.B" | grep -c '^[<>]'), A and C $(diff "$W/fp.A" "$W/fp.C" | grep -c '^[<>]')"
+if [ $CELL = two ]; then
+sed 's/"CL/"CM/g' "$W/fp.awk" > "$W/fpm.awk"
+for g in A B C; do awk -f "$W/fpm.awk" "$W/show.$g" 2>/dev/null | LC_ALL=C sort > "$W/fpm.$g"; cp "$W/fpm.$g" "$FIXDIR/three-run-$stamp-fpm-$(low $g).txt"; done
+nm=$(grep -c ' FILE$' "$W/fpm.A")
+[ "$nm" = "$wantm" ] && cmp -s "$W/fpm.A" "$W/fpm.B" && cmp -s "$W/fpm.A" "$W/fpm.C"; check "tree: the three media hold one CM of $wantm file entries, entry for entry and block for block" $? "A $nm entries; lines differing A and B $(diff "$W/fpm.A" "$W/fpm.B" | grep -c '^[<>]'), A and C $(diff "$W/fpm.A" "$W/fpm.C" | grep -c '^[<>]')"
+fi
 if [ $CELL = handover ]; then
 is $T ff-rc 0 && [ "$(num "$(val $T ff-room)" 999)" -le 80 ] && got $T h7 && got $P h7; check "room: the third member is at $(val $T ff-room) MiB above its reserve, and its figure is credited" $? "filled $(val $T ff-mib) MiB rc $(val $T ff-rc); $(gotw $T h7)"
 is $H fb-rc 0 && is $H fb-mib 256 && got $P h8; check "room: the holder still stores 256 MiB, which it and P hold (F1 by the roomiest a majority needs)" $? "$H rc $(val $H fb-rc) '$(val $H fb-err)', $(val $H fb-mib) MiB in $(val $H fb-ms) ms; $(gotw $P h8)"

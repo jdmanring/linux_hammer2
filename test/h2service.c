@@ -289,7 +289,7 @@ dial_tcp(const char *host, const char *port, int timeout_ms)
 
 static int
 cmd_dial(int mfd, const char *keys, int want, int timeout_ms,
-    const struct hammer2_link_tls *tls)
+    const struct hammer2_link_tls *tls, const char *also)
 {
 	struct hammer2_ioc_remote r;
 	struct hammer2_ioc_recluster recl;
@@ -350,6 +350,15 @@ cmd_dial(int mfd, const char *keys, int want, int timeout_ms,
 		    sizeof(recl.tls.bind[i].clid));	/* the row is packed */
 		recl.tls.nbind = i + 1;
 	}
+	/* --bind: a second cluster over the same link, on the first key */
+	if (tls->mode && also) {
+		recl.tls.bind[recl.tls.nbind].slot = 0;
+		if (uuid_parse_text(also, &recl.tls.bind[recl.tls.nbind++].clid) < 0) {
+			fprintf(stderr, "h2service: --bind %s: not a uuid\n", also);
+			close(fd);
+			return (1);
+		}
+	}
 	if (ioctl(mfd, HAMMER2IOC_RECLUSTER, &recl) < 0) {
 		fprintf(stderr, "h2service: RECLUSTER: %s\n", strerror(errno));
 		close(fd);
@@ -367,7 +376,7 @@ int
 main(int argc, char **argv)
 {
 	const char *cmd, *mnt, *clid = NULL, *label = NULL, *path = NULL;
-	const char *type = NULL, *keys = "/etc/hammer2/remote";
+	const char *type = NULL, *keys = "/etc/hammer2/remote", *also = NULL;
 	int copyid = -1, timeout_ms = 5000, mfd, rc;
 	struct hammer2_link_tls tls;
 
@@ -382,6 +391,7 @@ main(int argc, char **argv)
 		else if (!strcmp(a, "--label")) label = v;
 		else if (!strcmp(a, "--path")) path = v;
 		else if (!strcmp(a, "--type")) type = v;
+		else if (!strcmp(a, "--bind")) also = v;
 		else if (!strcmp(a, "--keys")) keys = v;
 		else if (!strcmp(a, "--copyid")) copyid = atoi(v);
 		else if (!strcmp(a, "--timeout-ms")) timeout_ms = atoi(v);
@@ -410,7 +420,7 @@ main(int argc, char **argv)
 	else if (!strcmp(cmd, "del"))
 		rc = cmd_del(mfd, copyid, path);
 	else if (!strcmp(cmd, "dial"))
-		rc = cmd_dial(mfd, keys, copyid, timeout_ms, &tls);
+		rc = cmd_dial(mfd, keys, copyid, timeout_ms, &tls, also);
 	else
 		usage();
 	close(mfd);
