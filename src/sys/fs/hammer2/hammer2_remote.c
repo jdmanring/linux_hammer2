@@ -41,7 +41,8 @@
 #include "hammer2.h"
 #include "hammer2_xxhash.h"	/* Linux: XXH64 names a block version */
 
-#define HAMMER2_REMOTE_NGENS	HAMMER2_COPYID_COUNT	/* Linux: lever 2's candidates kept, one a row at least */
+#define HAMMER2_REMOTE_CGENS	4	/* Linux: lever 2's candidates kept, a cluster */
+#define HAMMER2_REMOTE_NGENS	40	/* and a link, whose key binds ten at most */
 
 /*
  * Linux: the most a grant moves a member's term (doc/LEASE_PROTOCOL_DESIGN.md,
@@ -53,7 +54,8 @@
 /*
  * Linux: one lease cluster this device replicates over a link, renewed on
  * its own.  leasework alone adds and frees one, and the link's end with that
- * item disabled; the fields are under rm->lock.
+ * item disabled; the fields are under rm->lock, but for that item's look at
+ * the miss count.
  */
 struct hammer2_remote_lease {
 	struct list_head	entry;		/* rm->leases */
@@ -894,7 +896,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	char name[HAMMER2_INODE_MAXNAME];
 	hammer2_volconf_t rec;
 	struct uuid clid;
-	int error, taken = 0;
+	int error, taken = 0, i, kept;
 
 	*chainp = NULL;
 	*tidp = 0;
@@ -1081,8 +1083,13 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	spin_lock(&rm->lock);
 	list_add_tail(&snap->entry, &rm->snaps);
 	if (snap->gen != 0) {
-		memmove(&rm->gens[1], &rm->gens[0],
-		    sizeof(rm->gens[0]) * (HAMMER2_REMOTE_NGENS - 1));
+		/* the oldest goes: this cluster's own, once it has its share */
+		for (i = kept = 0; i < HAMMER2_REMOTE_NGENS - 1; ++i)
+			if (rm->gens[i].gen && bcmp(&rm->gens[i].src_clid,
+			    &snap->src_clid, sizeof(snap->src_clid)) == 0 &&
+			    ++kept == HAMMER2_REMOTE_CGENS)
+				break;
+		memmove(&rm->gens[1], &rm->gens[0], sizeof(rm->gens[0]) * i);
 		rm->gens[0].src_clid = snap->src_clid;
 		rm->gens[0].src_attach = snap->src_attach;
 		rm->gens[0].gen = snap->gen;
@@ -7253,7 +7260,6 @@ hammer2_remote_conn_end(struct hammer2_remote *rm)
 		rm->parked = 1;
 	}
 	hammer2_lease_renew_drop(rm, 1);	/* Linux: the next link renews from its own tick */
-	hammer2_lease_hints_drop(rm);		/* Linux */
 	if (cdev) {
 		TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
 			/*
@@ -7299,6 +7305,7 @@ hammer2_remote_connected(hammer2_peer_t *peer)
 	if (rm == NULL)
 		return;
 	rm->parked = 0;
+	hammer2_lease_hints_drop(rm);	/* Linux: the last link's, and any since */
 	enable_delayed_work(&rm->regwork);
 	enable_delayed_work(&rm->pingwork);
 	enable_delayed_work(&rm->leasework);
