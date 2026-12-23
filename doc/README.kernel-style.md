@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:6287`), the same form checkpatch reads at
+(`hammer2_remote.c:6304`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -819,6 +819,10 @@ gives a device back before its BSD-style return. No category is new.
 2,020 to 2,022 when growfs came to clear a header copy through the device's
 page cache: one `return (EIO)` for a folio smaller than a copy, which is a hit
 in two rows. No category is new.
+
+2,022 to 2,025 with a request's test of its link and its transaction made under
+one hold: the return of `kdmsg_msg_alloc_open()`, and one indented continuation
+line for each of the two debug holds that aim a run at it. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

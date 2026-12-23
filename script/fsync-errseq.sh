@@ -32,7 +32,8 @@
 #   seek    under error, after error-data: h holds one block fsync'ed and a second whose
 #           write fails, so it is in the page cache and in no tree. read(2),
 #           SEEK_DATA, SEEK_HOLE, FIEMAP and cp(1) are asked for it. ext4's
-#           answers are printed and judge nothing: it drops the page.
+#           answers are printed and judge nothing: it allocates the block
+#           before the write that fails, so its tree has one.
 #
 # Under the error target the rewrite's bytes decide which write meets the
 # device. error-484 and error-orig rewrite the bytes already there, as the

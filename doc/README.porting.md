@@ -2097,12 +2097,18 @@ read the dirty and writeback tags with `filemap_get_folios_tag()` and
 count a tagged block as data, the map as `FIEMAP_EXTENT_DELALLOC`.
 SEEK_DATA reads the tags before the tree, and SEEK_HOLE accepts a hole
 only from a tree read made after the tags called it clean, since a folio
-leaves its tags only once its block is in the tree. Two cases fall
-outside that. A write through a shared mapping takes no `i_rwsem` and
-can dirty a block between the two reads; iomap's seek leaves the same
-window. A writeback that fails leaves its folio clean with no block in
-the tree, so the seek and the map call that block a hole while read(2)
-returns the cached bytes, and fsync(2) reports the error.
+leaves its tags only once its block is in the tree. A write through a
+shared mapping takes no `i_rwsem` and can dirty a block between the two
+reads; iomap's seek leaves the same window.
+
+A writeback that fails leaves its folio clean with no block in the tree,
+and read(2) goes on returning the cached bytes until the folio goes. Up
+to 1.0.180 the seek and the map called that block a hole, and `cp`, which
+finds a file's data by SEEK_DATA, left it out of the copy and ended with
+status 0. Once a mapping has recorded a writeback error (`wb_err`) every
+folio it holds is data to both, a cached hole with them, which lseek(2)
+allows. ext4 read the same way in the same run (`script/fsync-errseq.sh`,
+`seek`): it had the block allocated when the write failed, so its tree has it.
 
 ## A key the masters disagree on
 
