@@ -1342,6 +1342,8 @@ hammer2_remote_serve(struct work_struct *work)
 		if ((req->req.lookup_flags & HAMMER2_LOOKUP_NODATA) == 0)
 			xop->xop_scanall.lookup_flags |= HAMMER2_LOOKUP_ALWAYS;
 		xop->xop_scanall.prune_tid = hammer2_remote_prune_tid(req, pmp);
+		xop->xop_scanall.limit = clamp_t(int, req->req.nmax, 0,
+		    HAMMER2_SCAN_LIMIT);
 		break;
 	case 7:
 		xop->xop_lookup.lhc = req->req.key_beg;
@@ -1400,7 +1402,8 @@ out:
 	 * Linux: the XOP and the inode go before the lock does, since the
 	 * snapshot's PFS they name can be freed by whoever takes it next.
 	 */
-	rkey = (xop && req->idx == 1) ? xop->xop_readdir.rkey : HAMMER2_KEY_MAX;
+	rkey = (xop && req->idx == 1) ? xop->xop_readdir.rkey :
+	    (xop && req->idx == 6) ? xop->xop_scanall.key_end : HAMMER2_KEY_MAX;
 	if (xop) {
 		hammer2_xop_retire(&xop->head, 1U << clindex);
 		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
@@ -2545,6 +2548,7 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 		lookup_flags = x->xop_scanall.lookup_flags &
 		    HAMMER2_REMOTE_LOOKUPF;
 		prune_tid = x->xop_scanall.prune_tid;	/* Linux */
+		nmax = x->xop_scanall.limit;		/* Linux */
 		break;
 	case 7:			/* lookup */
 		key_beg = x->xop_lookup.lhc;
@@ -2664,6 +2668,21 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 		    fed >= x->xop_readdir.nmax && call->rkey > maxkey &&
 		    call->rkey < x->xop_readdir.rkey)
 			x->xop_readdir.rkey = call->rkey;
+		/*
+		 * A scan that stopped at the limit it was given closes with
+		 * the last key it covered, which cannot lie below one it fed.
+		 * The key ends this piece, and the slave destroys what it holds
+		 * below it and was not fed, so a scan that contradicts itself
+		 * is no answer.  A peer that knows no limit closes with
+		 * HAMMER2_KEY_MAX, having fed the whole range.
+		 */
+		if (idx == 6 && nmax && call->eof && error == 0 &&
+		    call->rkey < key_end) {
+			if (fed > 0 && call->rkey >= maxkey)
+				x->xop_scanall.key_end = call->rkey;
+			else
+				error = HAMMER2_ERROR_EIO;
+		}
 		/*
 		 * A clean close with no end fed is an answer only from a
 		 * one-chain descriptor, after that chain: a readdir or a

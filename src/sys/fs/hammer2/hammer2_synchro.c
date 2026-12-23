@@ -3103,6 +3103,27 @@ hammer2_sync_leaf_same(hammer2_chain_t *chain, hammer2_chain_t *focus)
 }
 
 /*
+ * XXX Linux: the source's next key within a piece of its scan, or ENOENT at
+ * the piece's end, xop->key_end.  Past that key an element of several may
+ * have stopped where another fed on, so a key there, or a disagreement on
+ * one, belongs to the next piece, as at a readdir's rkey.
+ */
+static int
+hammer2_sync_scan_collect(hammer2_xop_scanall_t *xop, hammer2_key_t last)
+{
+	int error = hammer2_xop_collect(&xop->head, 0);
+
+	if (xop->key_end >= last)
+		return (error);
+	if (error == 0 && xop->head.cluster.focus->bref.key > xop->key_end)
+		return (HAMMER2_ERROR_ENOENT);
+	if (error == HAMMER2_ERROR_EDEADLK &&
+	    xop->head.collect_key - 1 > xop->key_end)
+		return (HAMMER2_ERROR_ENOENT);
+	return (error);
+}
+
+/*
  * XXX Linux: ip is the inode scanned, this PFS's on the live path and the
  * snapshot PFS's on a snapshot pass, and the source is read through its
  * cluster's XOPs either way.  On a snapshot pass the slave is no element of
@@ -3141,15 +3162,17 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 	u64 t_start, t_fed, t_first, t_end;	/* XXX Linux: root scan, ns */
 	int fifo;		/* XXX Linux: the FIFO's size at the scan's end */
 	int rootcall;		/* XXX Linux: see hammer2_deferred_list.walks */
-	hammer2_key_t beg;	/* XXX Linux: the scan's first key, both sides */
-	hammer2_key_t end;	/* XXX Linux: and its last, see list->root_last */
+	hammer2_key_t beg;	/* XXX Linux: the piece's first key, both sides */
+	hammer2_key_t end;	/* XXX Linux: and its last */
+	hammer2_key_t last;	/* XXX Linux: the scan's, see list->root_last */
+	int piece = 0;		/* XXX Linux: see next_piece */
 	int acted;		/* XXX Linux: list->acted before this turn's arm */
 	hammer2_key_t kact;	/* XXX Linux: the key this turn's arm acts on */
 
 	pmp = thr->pmp;
 	rootcall = (isroot && list->root_call);
 	beg = rootcall ? list->root_beg : HAMMER2_KEY_MIN;
-	end = rootcall ? list->root_last : HAMMER2_KEY_MAX;
+	last = rootcall ? list->root_last : HAMMER2_KEY_MAX;
 	/*
 	 * XXX Linux: on a snapshot pass the inode scanned belongs to the
 	 * snapshot PFS, so the two XOPs below read the snapshot's tree through
@@ -3346,6 +3369,14 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 	}
 
 	/*
+	 * XXX Linux: the source is scanned in pieces of HAMMER2_SCAN_LIMIT, one
+	 * XOP each, and the loop below runs once a piece over the keys that XOP
+	 * covered, both sides.  See hammer2_xop_scanall() for the reason.
+	 */
+	t_fed = t_first = 0;
+	t_start = ktime_get_ns();
+next_piece:
+	/*
 	 * The inode is left unlocked during the scan.  Issue a XOP
 	 * that does *not* include our cluster index to iterate
 	 * properly synchronized elements and resolve our cluster index
@@ -3354,7 +3385,8 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
 	xop = hammer2_xop_alloc(ip, HAMMER2_XOP_MODIFYING);
 	xop->key_beg = beg;	/* XXX Linux: HAMMER2_KEY_MIN, but see beg */
-	xop->key_end = end;	/* XXX Linux: HAMMER2_KEY_MAX, but see end */
+	xop->key_end = last;	/* XXX Linux: HAMMER2_KEY_MAX, but see last */
+	xop->limit = HAMMER2_SCAN_LIMIT;	/* XXX Linux */
 	xop->resolve_flags = HAMMER2_RESOLVE_SHARED |
 			     HAMMER2_RESOLVE_ALWAYS;
 	xop->lookup_flags = HAMMER2_LOOKUP_SHARED |
@@ -3371,12 +3403,13 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 	/*
 	 * XXX Linux: the storage functions run inline to their end inside
 	 * the start (hammer2_admin.c), so the start's time is the feed's,
-	 * printed with the root scan's line below.
+	 * printed with the root scan's line below, its first piece's.
 	 */
-	t_start = ktime_get_ns();
 	hammer2_xop_start_except(&xop->head, &hammer2_scanall_desc,
 				 snap ? -1 : idx);	/* XXX Linux: see above */
-	t_fed = ktime_get_ns();
+	end = xop->key_end;	/* XXX Linux: the last key every element covered */
+	if (piece == 0)
+		t_fed = ktime_get_ns();
 	if (snap) {
 		/*
 		 * XXX Linux: the slave's inode chain is found under this
@@ -3422,18 +3455,19 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 				     HAMMER2_LOOKUP_SHARED |
 				     HAMMER2_LOOKUP_NODIRECT |
 				     HAMMER2_LOOKUP_NODATA);
-	merror = hammer2_xop_collect(&xop->head, 0);
-	t_first = ktime_get_ns();
+	merror = hammer2_sync_scan_collect(xop, last);	/* XXX Linux */
+	if (piece == 0)
+		t_first = ktime_get_ns();
 	/*
 	 * XXX Linux: the root scan's line; one per deferred inode was 20000
 	 * lines a copy pass on a serial console (2026-10-18).  A resumed
-	 * scan names the key it began at.
+	 * scan names the key it began at, and the line is the first piece's.
 	 */
-	if ((hammer2_debug & 0x8000) && isroot) {
+	if ((hammer2_debug & 0x8000) && isroot && piece == 0) {
 		/* XXX Linux: %jx, which printk does not implement */
 		kprintf("START_SCAN IP=%016llx chain=%p (%016llx) end %016llx beg %016llx\n",
 			ip->meta.name_key, chain,
-			(chain ? chain->bref.key : -1), (long long)end,
+			(chain ? chain->bref.key : -1), (long long)last,
 			(long long)beg);
 	}
 
@@ -4084,7 +4118,7 @@ nodefer:	/* XXX Linux: see the live deferral above */
 		 * Advancements for iteration.
 		 */
 		if (advance_xop) {
-			merror = hammer2_xop_collect(&xop->head, 0);
+			merror = hammer2_sync_scan_collect(xop, last); /* XXX Linux */
 		}
 		if (advance_local) {
 			/* XXX Linux: the FreeBSD port's chain_next(), no key_beg */
@@ -4110,6 +4144,27 @@ nodefer:	/* XXX Linux: see the live deferral above */
 	t_end = ktime_get_ns();
 	fifo = xop->head.fifo_size;
 	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
+	/*
+	 * XXX Linux: both sides ended at the piece's last key and the scan has
+	 * more.  chain is NULL by exit 1.  A thread asked to stop ends the scan
+	 * as a failed one, or an unmount would wait out a file of any length.
+	 */
+	if (exit_reason == 1 && end < last) {
+		hammer2_chain_unlock(parent);
+		hammer2_chain_drop(parent);
+		parent = NULL;
+		if (!hammer2_thr_break(thr)) {
+			beg = end + 1;
+			++piece;
+			exit_reason = 0;
+			cond_resched();
+			goto next_piece;
+		}
+		list->failed = 1;
+		++nfail;
+		merror = HAMMER2_ERROR_EAGAIN;
+		exit_reason = 6;
+	}
 	/*
 	 * XXX Linux: the arm the file keys took, printed once per root scan.
 	 * These are cumulative and the run is read from them at the end, so a

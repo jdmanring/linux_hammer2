@@ -766,7 +766,16 @@ struct hammer2_xop_scanall {
 	int			resolve_flags;
 	int			lookup_flags;
 	hammer2_tid_t		prune_tid;	/* XXX Linux: lever 2, 0 off */
+	int			limit;	/* XXX Linux: bytes to feed, 0 for all */
 };
+
+/*
+ * Linux: what the synchronization thread asks a source for at a time, and
+ * the least a chain counts for, so 64 blocks or 256 entries.  See
+ * hammer2_xop_scanall().
+ */
+#define HAMMER2_SCAN_LIMIT	(4 * 1024 * 1024)
+#define HAMMER2_SCAN_COST	(HAMMER2_SCAN_LIMIT / 256)
 
 struct hammer2_xop_lookup {
 	hammer2_xop_head_t	head;

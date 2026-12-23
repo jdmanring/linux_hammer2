@@ -903,6 +903,8 @@ hammer2_xop_scanall(hammer2_xop_t *arg, void *scratch, int clindex)
 	hammer2_xop_scanall_t *xop = &arg->xop_scanall;
 	hammer2_chain_t *parent, *chain;
 	hammer2_key_t key_next;
+	hammer2_key_t last;	/* XXX Linux */
+	int cost = 0;		/* XXX Linux: fed so far, see the limit below */
 	int error = 0;
 
 	/* Assert required flags. */
@@ -944,6 +946,24 @@ hammer2_xop_scanall(hammer2_xop_t *arg, void *scratch, int clindex)
 		error = hammer2_xop_feed(&xop->head, chain, clindex, 0);
 		if (error)
 			goto break2;
+		/*
+		 * XXX Linux: as hammer2_xop_readdir() does, and for its
+		 * reason: nothing drains the FIFO while this feeds, so a scan
+		 * to the end holds a whole file's blocks at once, and behind a
+		 * connection it is one request, whose bound a file longer than
+		 * the link carries in that time never meets.  Past the limit
+		 * the scan stops, key_end becomes the last key it covered, and
+		 * a later element scans no further.
+		 */
+		cost += max_t(int, chain->bytes, HAMMER2_SCAN_COST);
+		if (xop->limit && cost >= xop->limit) {
+			last = chain->bref.keybits >= 64 ? HAMMER2_KEY_MAX :
+			    (chain->bref.key |
+			     (((hammer2_key_t)1 << chain->bref.keybits) - 1));
+			if (last < xop->key_end)
+				xop->key_end = last;
+			goto break2;
+		}
 		chain = hammer2_chain_next_prune(&parent, chain, &key_next,
 		    xop->key_end, &error, xop->lookup_flags, xop->prune_tid);
 	}
