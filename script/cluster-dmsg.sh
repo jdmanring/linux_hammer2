@@ -518,6 +518,8 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		# create after the row is refused EBUSY.  A member holding two local
 		# masters is refused the election and still answers the commands.
 		hammer2 -s $M2 -t MASTER -u $XLC pfs-create LC >/dev/null 2>&1 || { echo "lease vdc LC not made"; exit 1; }
+		# a row that makes a tree a member is refused while it is written
+		mount -o remount,ro $ML || { echo "lease LC not read-only"; exit 1; }
 		echo "lease-row $($S add $M --clid $XLC --label lc --path span:127.0.0.1:9 --type master 2>&1 | tr '\n' ' ') xlc=$XLC"
 		hl() {	# hl <arm> <h2attach args>: hm2lease on vdb's LC over a plaintext pair
 			a=$1; shift
