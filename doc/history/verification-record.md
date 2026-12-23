@@ -37749,3 +37749,412 @@ Left open:
 - A release whose commit fails leaves the record held on the media. It
   is read from the code; `mediaerr` drives a failed commit at another
   site.
+
+
+## What a mounted volume answers, read whole at 1.0.173, 2026-12-22
+
+`doc/README.capabilities.md` had grown a row at a time since 0.9.0. It still
+gave 7.3.0-rc1 as the kernel it was measured on, two of its cells ran past
+four hundred words of history, and it answered for the storage model of one
+consumer and not for a Linux program: nothing said which rename flags are
+taken, whether an extended attribute is, or what a second mount of one PFS
+gets. This entry is the reading the page was rewritten from, at `da9d2e22`'s
+`src/`.
+
+The operation tables, the mount parameters, the remount, the ioctl dispatch
+and the format's limits were read at the source, and what a program may ask
+was asked of a volume. `script/capabilities.sh` (`d30fecda`) mounts one,
+makes the calls through `test/hammer2-caps.c` and compares each answer with
+its table. On `h2debug-7.4tls` 110 answers, 0 void, 0 failed, the log clean
+(`p8-notes/caps/capabilities-d30fecda.out`). The same calls on the guest's
+`tmpfs` are the reference: it takes thirteen a volume refuses, so those
+refusals are the volume's. Three answers need a loop device and overlayfs,
+which the guest kernels lack; the two modules were built for the run.
+
+The first run differed from the first table in seven answers
+(`first.out`). One name was missing from the table, three waited for the two
+modules, and three the author had read wrongly from the source: the access
+time moves in memory with a read, where the page said the modification time
+is reported, and a second mount of one PFS is refused with `EBUSY`,
+read-write or read-only, which no document had said.
+
+A first reference ran the calls on the guest's own btrfs. The shutdown ioctl
+is served there and ended the guest's root filesystem, which replayed its
+log at the next boot and scrubbed clean. The exerciser now sends that call
+to a HAMMER2 volume alone.
+
+The scripts behind the rows were not all read on 7.4 by the batch of
+1.0.169. The rest ran at `d30fecda`, on a scratch guest and the same kernel
+(`evidence.log`, `evidence2.log`, `evidence4.log`):
+
+| script | reading |
+|---|---|
+| `inode-set-algo.sh` | exit 0 |
+| `f4-roundtrip.sh`, at `7ef3f4e7` | both directions, 0 failures, one file under zlib |
+| `cut-flush.sh` | 25 s of writing cut on DragonFly and mounted here, 0 failures |
+| `pfs-domains.sh`, two volumes | 3 PFS and a snapshot on 2 volumes, by label on both systems, 0 failures |
+| `root-boot.sh` | 2 boots, 1 control, 0 failures |
+| `nfsd-export.sh` | both export modes, 12 checks, 0 failures |
+
+The three that boot DragonFly ran as a later branch's copies, which take a
+host with other guests up; the module is this tree's. `nfsd-export.sh` ran on the
+debug tree rebuilt with nfsd and an NFS client (`nfsd-kernel.sh`).
+
+A second reader compared both pages with the source and found twelve things
+to change (`review-round1.md`, `review-round1-dispositions.md`). The page had
+not said that a copy is read through its master and mounts by no other way;
+it had said that a replica can be snapshotted by hand, which its read-only
+mount refuses; and it gave `emerg` as writing in place alone, where it
+allocates first. The capability matrix claimed zlib in both directions with
+DragonFly and only one had a run, so `f4-roundtrip.sh` now stores a file under
+zlib here, reads the method and the room it takes (348,894 bytes in 188,416),
+and DragonFly checks it with the rest.
+
+Two limits the old page did not have, each read on a guest while a later
+version was in work. A growth past a 2 GiB boundary puts the module in error
+(`p8-notes/growfs/batch-growfs/`), and a volume root filled takes no remove
+(`p8-notes/room/batch-room/`, the run on 1.0.175's module). The page says
+both; the fixes are not in this version.
+
+## A device holds one connection per other member, and a lock passes a waiter over at most as long as the holds before it, 2026-12-22
+
+Stage 4's first item in the lease note, the last two cells of its section
+13 with two masters, and the lock reading the 1.0.171 entry left open.
+
+**The connections.** A device had one connection, so a third member could
+reach it only through a hub inside the trust of every member's TLS. The
+note had ruled for the hub over a cost nobody had counted. Counted
+(`p8-notes/stage4/design-links.md`), the carried message core needs no
+edit and the hub needs most of the same split with a forwarder besides,
+and the ruling was taken again. `5e383a95` gives a device an entry per
+other member, seven at most, named by the key the link proved: a redial
+with that key replaces the old link, another key takes a free entry. An
+incoming link no longer cancels a handshake still pending. `cbadfcfe`
+stops a second quiesce from disabling a peer's work items twice, and
+`68b73887` keeps a plaintext link from taking over an element a keyed one
+registered.
+
+Code review round 1 (`slot:opus`) returned FIX-FIRST with ten findings,
+nine of them held at their lines and led to a change or a statement
+(`review-code-round1-dispositions.md`). The one that would have been seen:
+a member that dialed again under a second key registered through the new
+link while the old link's slot still waited for its work item, and was
+counted as two masters. The count is never lowered, so its slave answered
+`ENOTCONN` until the unmount. `c8714ac7` detaches such a slot first, and
+deletes a peer's snapshot left under another connection's number;
+`c18d95d4` sets the pending handshakes' timer from the earliest of them.
+Round 2 read the fixes and returned SIGN-OFF (`review-code-round2.md`);
+its one note, a line that also prints for a PFS that is kept, is cosmetic.
+
+The first run of the cell then failed at that tip, three checks of 53
+(`all-newkey-884eca98.out`): the peer's old snapshot stayed on the
+server's media until its unmount. An ended link's record of what it took
+goes when its entry is used again, which a member that moved to a new key
+never does, and the stale delete read the record as a link still holding
+the name. Neither review had it. `5809177e` drops an ended link's record
+at the next snapshot of the label. A review of that commit alone
+(`review-endedlink.md`) returned FIX-FIRST and its first finding held. A
+served request let the mount lock go and left the link's list before it
+retired its XOP and dropped its inode, so the snapshot's PFS could be
+freed under it. `8eb276a1` does both under the lock every delete of a PFS
+takes. It also fills in the XOP's element masks as soon as the XOP
+exists: a request refused after that, a name lookup with no name or one
+too long, freed neither the XOP nor the inode it held, and a peer could
+leave one behind with each. `cluster-dmsg.sh` sends that request and has
+a control for it; the freed PFS has no driver, the gap being a few
+instructions wide. A review of `8eb276a1` alone found no defect in it
+(`review-8eb276a1.md`, dispositions beside it).
+
+**The lock.** `hammer2_mtx` woke its waiters at a release and let whichever
+task ran first take the lock, so a task that lets go and asks again at once
+passes a waiter still waking, without limit. Read on the lock alone
+(`p8-notes/umount-wait/mtxfair/`), a waiter sat through 8 and 14 holds of
+20 ms. DragonFly's mutex hands a released lock to its longest queued
+exclusive request. `aaf65475` has a waiter refused for 4 ms, the wait
+the kernel's rwsem allows before its handoff, mark the lock, and an
+unmarked exclusive request then leaves it alone: the same reading is 2
+holds at most. Marking at the first loss halved the rate of eight
+concurrent creators and was refused (`ab-1a35549c.out`); at 4 ms the
+medians of 1, 2, 4 and 8 creators are 0.93, 0.99, 0.95 and 1.07 of the
+lock as it was (`ab4.out`). With one creator no task waits, so 0.93 is the
+spread of the runs. Its review (FIX-FIRST) changed two comments and the
+message and no code. That this is what held the 10.9 s unmount of the
+1.0.171 entry stays a candidate. A sampler of every unmount longer than a
+second ran beside the batches since (`p8-notes/umount-wait/sampler.sh`,
+`stacks-*.txt`): on the pair whose module has the old lock it met none,
+and none of its stacks elsewhere stands in the lock. The six unmounts it
+saw take four to nine seconds were waiting for a peer to close its link,
+in `kdmsg_iocom_uninit()`, which upstream bounds at ten.
+
+**The cells.** `H2_LEASE=outage` destroys the replica under a run of
+`fsync`s and reads every acknowledged file on the cut image, then the
+holder alone and its return. `H2_LEASE=stale` has an open file written
+across the holder's bound, so the 30 s sync writes it after the term is
+down, and reads the demotion pass replace it with the new holder's.
+`H2_WIRE_SNAPHOLD=newkey` is the change of key above, with a debug
+parameter for each of its two gaps. Five transport arms in
+`cluster-dmsg.sh` read several links on one mount. Expected readings were
+written first (`expected.md`).
+
+The arms were read on `src/` of `8eb276a1`, the debug and KASAN builds of 7.4
+with kernel TLS, on three pairs of guests (`all-8eb276a1-debug.log`,
+`all-8eb276a1-kasan.log`, `all-105d9a06-kasan-part.log`, `batch-174/log`):
+
+| arm | debug | KASAN | control | debug | KASAN |
+|---|---|---|---|---|---|
+| `cluster-dmsg.sh`, TLS | 88 checks | 88 | one connection a device | 7 failed | 6 |
+| the same, plaintext | 89 | 89 | the unanswered request's XOP kept | 1 | 2 |
+| the same, holds and lease | 19 and 25 | 19 and 25 | | | |
+| `newkey` | 53 | 53 | a member counted on each link | 6 | 6 |
+| | | | the other link's snapshot kept | 3 | 3 |
+| `outage` | 40 | 40 | an `fsync` answered on no one's word | 1 | 1 |
+| `stale` | 38 | 38 | no demotion | 3 | 3 |
+| `cluster-wire.sh`, plain, TLS and the pass | 36, 41, 45 | | | | |
+
+Two counts are not the ones predicted. The one-connection control was to
+fail the five arms written for it, 20 to 24, and failed them; two checks of arm
+4 on debug and one of arm 8 on KASAN failed with them, which was not traced.
+Both arms pass on the module with the split. The kept XOP was to fail one check on KASAN and
+failed two, since kmemleak runs there as well and names it. Two runs met a
+guest that did not boot and were repeated.
+
+The rest of the standing harnesses ran at the tip of the next entry, whose
+`src/` contains this one's. Its table is the regression reading of both, and
+the two versions were pushed together for that reason.
+
+`W=1` on four 7.4 trees with and without `HAMMER2_INVARIANTS` prints nothing, and
+the analyzer and smatch name the 16 and 15 candidates they named at
+`cd28fb8d` (`host-instruments-8eb276a1.log`).
+
+The sixteen host gates were run at this entry's commit and the pre-push
+check before the push (`p8-notes/stage4/host-gates-*.out`, `push-*.out`).
+
+Left open:
+
+- A device keeps one promise for all its clusters, as before this change.
+  Two clusters on one device erase each other's, and a voter may then
+  grant early. It takes a second holder to matter, which two masters do
+  not have; the lease over more than two members keeps one promise per
+  cluster.
+- Nothing in the kernel dials again when two links dialed together end
+  each other: the program that dialed does. The lease note says so.
+- A lease replica under a new key is a new voter to its holder, whose
+  term then runs out. A key is changed with the holder unmounted.
+- With several connections an unmount asks each to close in turn, and a
+  peer that does not answer is given ten seconds, upstream's bound. The
+  waits add up. Not driven past two links.
+
+## The lease runs between more than two masters, 2026-12-22
+
+Stage 4 of the lease note: its section 17, and the rows of section 13's
+failure matrix that need a third member.
+
+**The count.** With two masters a term needs both, and everything a term
+rests on is the other one. `496b44d0` counts instead: a majority of the
+cluster's enabled master rows and this member, up to eight. An `fsync` is
+answered when as many others as the majority needs hold the write, so with
+three masters one may be cut off or dead and the holder goes on. A member
+is the `pfs_fsid` its span names, whatever link or key it came by.
+
+A third member breaks things two cannot show. Section 17 lists eight with
+the rule for each. Four were found writing the design, by a model of the
+election (`p8-notes/stage4/model.py`) over one-way delays, clocks at
+different rates, crashes and cuts of single links. Four came from the code
+review and from the model given what the review had found missing in it:
+
+- the voter compares its own record with the candidate's and refuses one
+  it leads. The candidate alone made that compare, on records that could
+  move before it asked;
+- a repeated grant needs rows that still name the term, and a promise that
+  was a grant. A term a member had raised itself to and merely renewed was
+  granted from memory with nothing on its media, so a crash let it vote
+  twice in one term. The review found the first half and the model the
+  second, in 2 walks of 100,000;
+- a candidate stops renewing the old holder before it grants itself, and a
+  voter lets its old source go at a grant;
+- a candidate states how many members it counts, and a voter that counts
+  another number refuses.
+
+A member that missed a whole term may hold a block a later holder wrote
+again at the same transaction id, both counters starting past the same
+cut. Its first pass now compares what the two blockrefs say of the content
+and not the id alone.
+
+`model.py`'s last form, with every rule in, found no violation in 100,000
+walks of three members (1,452,568 terms won, 2,964,512 answered writes) and
+none in 40,000 of five. Each rule was then taken out alone, over 40,000
+walks of three:
+
+| rule out | two holders inside their bounds | an answered write lost |
+|---|---|---|
+| a renewal's bound starts at the ping's arrival | 308 | 0 |
+| a term granted again without asking what the rows and the promise say | 106 | 2 |
+| a released record ends a promise to somebody else | 13 | 0 |
+| a level recorded at a term its source does not hold | 1 | 9 |
+| the voter compares no records | 0 | 5 |
+| a renewed term granted again as if it were on the media | 0 | 2 in 100,000 |
+| a pong for an older term moves the promise back | 0 | 0 |
+| a candidate renews the old holder after granting itself | 0 | 0 |
+| a voter keeps its old source after a grant | 0 | 0 |
+
+The last three are kept on the argument and not on this table: earlier forms
+of the model, with fewer of the other rules in, broke without each
+(`model-out/final-2026-12-22.out`; `floor-n3.out` beside it, and
+`review-n-round1-dispositions.md` for the other two).
+
+**A SLAVE beside a lease** (`60458352`). A SLAVE is no member and gets no
+vote. It registered every master it was sent, had two sources and no rule
+for which one held the term, and copied nothing. It now asks each master
+whether it holds, follows the one that does, and asks again when its source
+has let the term go.
+
+**An error of an earlier mount.** The `quorum` cell's first run failed on
+an `EIO` answered to the first `fsync` after a remount. The PFS outlives its
+unmount while its device stays mounted, and its error sequence with it. A
+mount now marks what it finds there as read (`7303e907`).
+
+**The cells** are `script/cluster-three.sh`: three guests, a link and a key
+for every pair, each link through a relay of its own. `H2_THREE` picks one:
+the handover, a holder lost after an acknowledged write, a holder cut from
+both others, both others lost, a block missed a term ago, a candidate held
+between its gather and its request, and a SLAVE through a handover. Their
+expected readings were written first (`expected-three.md`,
+`expected-matrix.md`). An eighth, `member`, takes a master out of the lease
+and puts it back, by the order the note gives.
+
+**A renewed grant was no longer a grant.** The first batch, at `0e0ea799`,
+was stopped on its two-master cells: `promote` failed 4 of 40 checks and
+`demote` 6 of 40. The rule above that a repeated grant needs a grant's
+promise read the promise's kind, and a voter renews a candidate from the
+moment it granted, which made the kind a renewal's. A new holder whose
+rollback outran half its bound asked for its own term again and was refused.
+`311e98ef` keeps, beside the kind, whether the term was granted to that
+member. The model has the rule in that form and was run again
+(`model-out/sticky-2026-12-22.out`): no violation at two, three and five
+members. Review round 3 read the change and signed it off
+(`review-n-round3.md`). The stopped batch's outputs are kept
+(`batch-175-b965b8f9-stopped/`) and are the control.
+
+**A link that is late or altered.** A lease frame travels in one TLS stream,
+so what the network loses, repeats or reorders reaches the reader late and in
+order, and what it alters ends the link. `h2loop.c` can now hold each read of
+a raw stream for a time and repeat or alter one TLS record, and three cells
+use it: `healthy` at up to 40 ms a read, `renew`, `wait` and `lapse` at up to
+1.5 s, and `relink` with a record sent twice or one bit of it changed.
+
+**The demotion pass cut and starved.** Two scenarios of the handoff's list
+had no run: a power loss inside the pass that takes an old holder back to the
+cluster's tree, and that pass on a device with no room.
+`H2_LEASE_DEMOTE=cut` and `=full` drive them. The first run of `full` found
+a defect of the driver: the pass took the device's last blocks, the reserve
+with them, so nothing on that device could commit or be removed afterwards.
+The cell fails here for that reason, and the lease note's row for it says so;
+the change that keeps the reserve is a later version's.
+
+The first control for `=cut` was in the wrong place. `nodemote` takes rule 2
+out of the branch a third member's pass takes, two masters never enter it,
+and the run passed all 43 checks (`batch-175e/`). `nodemote2` takes the rule
+out where both shapes meet it: 6 of 43 failed, L never demoting
+(`batch-175f/`).
+
+**The `copyinfo` ioctls beside everything else.** `script/ioctl-race.sh` has
+four racers add, delete and scan rows for a minute while the volume is
+remounted, unmounted and mounted. The scan has taken the volume data lock
+since 1.0.133 and nothing had shown what it buys: with the lock taken out
+117,983 of 1,838,693 rows were read torn, and none with it in
+(`p8-notes/ioctl-race/`). A 32-bit caller is answered `ENOTTY`, the file
+operations having no `compat_ioctl`, and that is the decision of record. No
+KMSAN build was run: it needs a kernel of its own, and the seven ioctls copy
+in and out through one buffer allocated cleared (`hammer2_vnops.c:1052`).
+
+**The format.** `f4-roundtrip.sh` with `H2_F4_TERM=1` writes a tree here on a
+volume that carries a term, has DragonFly 6.4 mount, check and write it, and
+reads the rows here again.
+
+**The batches.** Every run is on `src/` of `6e51e047`, each kernel report
+counted. The first batch is the standing matrix with the three-member cells
+(`batch-175/`, tip `7b65845c`, 160 runs read); three more ran what its
+harness or its list had wrong, the late and altered links and the security
+controls (`batch-175c/`, `5c86b4df`; `batch-175d/`, `02049c9c`; `batch-175e/`,
+`74df5b96`). The three-member
+cells and the controls written for them:
+
+| cell | checks, 0 failed on debug and KASAN | control | failed |
+|---|---|---|---|
+| `handover` | 27 | the old holder's term not asked of a source | 1 |
+| | | a source that is any member | 3 |
+| | | a candidate that gathers nothing | 14 |
+| | | the least room of all in place of the majority's | 1 |
+| | | an `fsync` that waits for every member | 3 |
+| `minority` | 18 | one vote is enough | 6 |
+| `quorum` | 19 | the records not compared | 5 |
+| | | a cluster of three told it is one | 2 |
+| `lost` | 23 | no demotion | 2 |
+| | | the records not compared | 11 |
+| `vote` | 17 | a voter that compares nothing | 5 |
+| `missed` | 18 | the id compared and not the content | 2 |
+| `slave` | 19 | the source not asked again | 1 |
+| | | the SLAVE counted as a member | 6 |
+| `member` | 19 | the number of members not compared | 2 |
+
+With two masters every lease cell, `demote` at `=full` apart, ended at 0
+failed on both kernels, and so did the transport arms, the pass, the
+fixtures, the full-volume fill and the seven ioctls beside a minute of
+remounts. The transaction id not raised at a promotion failed one check on
+each kernel, and a second row that keeps a term of zero failed one of
+`ioctl-remote.sh`'s 113.
+
+What did not read as predicted was traced, and none of it but `=full` was the
+driver. The harness: `wire-cut` had two controls in one job; `elcut` at
+`=alone` and `newkey` were written for two members, and the first now waits a
+promise out while the second had a stale master row that made a lone master
+look like one of two; `copy`, `syncfs` and `refusecut` read a holder after its
+bound or a hold that was over, and the `slave` control's two masters asked for
+the term together; `dmsg-lease` broke a tie on a random id;
+`hpanic-contain.sh` had one pair of guests by name; `f4-roundtrip.sh` counted
+a report in any letter case; the `member` cell could elect the wrong one of
+two; a late link's window and the wait after a cut were too short; and
+`demote` at `=cut` raised the bound it was about to wait out, and then held
+the replica's pass for less than that wait. The `minority` cell expected a
+rejoined member's record from before its demotion pass, which on KASAN had
+ended 25 ms ahead of the request. Each of these was run again. The
+prediction, for three controls whose count had come from one run on an earlier
+module: any member as a source fails 3 checks and not 5, no gather 14 and not
+15, an `fsync` that waits for no one 2 and not 3. The check each is there for
+failed in every run (`expected.md`), so they were not repeated. Nor were the
+two runs on the release kernel, which has no kmemleak to read.
+
+On the release kernel an `fsync` the other master acknowledges answers in
+38.7 ms at the median with one guest as the holder and 23.9 ms with the other,
+one run beside three other pairs of guests (`doc/PERFORMANCE.md`).
+
+Code review round 1 (`slot:opus`, `review-n-round1.md`) returned FIX-FIRST
+with eight findings, all of which held at their lines
+(`review-n-round1-dispositions.md`); the SLAVE's change was reviewed on its
+own and led to none. Round 2 read the
+eight as closed and found one more: a voter that refused a candidate because
+its own record leads was still raised to the candidate's term, and with a
+promise standing would have stopped renewing the holder it follows
+(`1a8e2a22`; no run drives it, `review-n-round2-dispositions.md`).
+
+`W=1` on four 7.4 trees with and without `HAMMER2_INVARIANTS` prints nothing,
+and the analyzer and smatch name the 16 and 15 candidates they named at
+`cd28fb8d` (`host-instruments-6e51e047.log`; `src/` is unchanged since).
+
+The sixteen host gates were run at this entry's commit and the pre-push
+check before the push (`p8-notes/stage4/host-gates-*.out`, `push-*.out`).
+
+Left open:
+
+- The old holder's own promise is the voter's: a holder that lets its term go
+  and asks for the next within ten seconds of its last renewal waits them
+  out. It could be let through, since the promise protects nobody but it.
+- Two devices that agree on the number of members and not on which they are
+  can still elect two holders while a member is added or removed. The note
+  gives the order that avoids it: rows on every device first, links last.
+- A member that granted a term nobody won follows no holder until a later
+  term is won. The log says so. It needs a holder that asks for a term
+  above the highest it was shown, and no run has met it.
+- Two clusters on one device share a link's one hint, so the second's
+  `fsync` can make the first's wait for a poll.
+- Five members and more are read in the model alone.

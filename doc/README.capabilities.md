@@ -1,101 +1,275 @@
 # What HAMMER2 on Linux declares
 
-This is the port's own statement of what it provides, for anyone who
-builds above it. Each capability is declared at one of six levels
-under one rule: the port is never reported as providing a guarantee
-it cannot provide. The six levels and the capability names are the
-vocabulary of the storage model of the first distribution built on
-this port, used here because it is precise; nothing in this tree
-depends on that model, and a consumer maps from this table to its
-own. Every level below is read off a measurement in
-`doc/history/verification-record.md` on the build the row names, and a row moves only
-when a measurement moves it. Where a capability is not here, the row
-says so and says what a consumer could compose above it.
+What a mounted volume does, what it refuses and with which error, for
+anyone who builds on it or runs programs over it. The rule of the page is
+that the port is never reported as providing a guarantee it cannot
+provide: a level is read off a run, and a level moves only when a run
+moves it.
 
-The levels: native, provided directly with
-documented semantics; composed, provided through an explicit lower
-layer; emulated, implemented above the backend at a stated weaker
-cost; limited, available only under stated constraints; unavailable;
-and unsafe, possible but not acceptable for transactional use.
+The page was read whole against the tree at 1.0.173, on Linux 7.4, and its
+lease rows and Reservation again at 1.0.178. The
+answers in "What a program may ask" are compared with a mounted volume by
+`script/capabilities.sh`, which fails on any that differs. The scripts
+named in the rows are described in `doc/README.testing.md`, and a quoted
+title is a heading of `doc/history/verification-record.md`, where the run
+is. Every script named here has been run on 7.4, except where the row names
+an older kernel: "What a mounted volume answers, read whole at 1.0.173"
+lists the runs made for this page, and the entry of 1.0.169 the rest.
 
-Measured on `artix-s6-kde` at 7.3.0-rc1 against the build the
-0.9.0 row of `CHANGELOG.md` pins, unless a row says otherwise. The
-kernel of record moved to 7.3.0-rc4 on 2026-09-26, to 7.3.0-rc5 on
-2026-09-29, to the 7.3 release on 2026-10-19 and to 7.4 on 2026-12-21;
-the rows below still
-name rc1 where that is where the measurement was taken, since a reading
-records the build it ran on, and a row moves only when a reading moves
-it. The writing ioctls were a hand run on 2026-09-05 for these rows and
-are still not a gate, since the fixture gate's images are read-only,
-and what issues each of them now is in the last table of this page; the
-fill, the round trip, the
-closure and the PFS roots are fleet runs named in `README.testing.md`.
+## At a glance
 
-| capability | level | what backs the row | what would move it |
+| what | where it stands |
+|---|---|
+| Files, directories, links, device nodes, renames, mappings, execution, locks | works; a system boots and runs from a volume |
+| Snapshots, writable clones, a rollback by mounting another label | works |
+| Checksums on all data and metadata, compression, deduplication | works, and on by default |
+| `fsync`, `sync`, crash recovery | works; a cut leaves the last commit |
+| Exchange of volumes with DragonFly | works both ways |
+| NFS export, overlayfs above or below, loop images, freeze | works, with the limits in the tables below |
+| A filesystem over several devices | works when formatted so; a device cannot be added later |
+| A copy kept on a second device, or on a second host | works, limited: the copy is read through its master and is not a backup that mounts alone; no daemon is shipped for the link |
+| One writer among two or three hosts | works, limited, a development surface until 1.1.0 |
+| Filling a volume | works, as a user or as root; removes go on after writes stop. See Reservation |
+| Growing a volume | broken past a 2 GiB boundary; see "Growing a volume" before using it |
+| Extended attributes, ACLs, file capabilities, inode flags | not here; the format has no place for them |
+| `O_DIRECT`, reflink, `O_TMPFILE`, swap files, idmapped mounts | not here |
+| Quotas, encryption, a second copy of a block, online scrub or repair | not here |
+
+## Capabilities
+
+The names and the six levels are the vocabulary of the storage model of
+the first distribution built on this port. Nothing in this tree depends on
+that model, and a consumer maps this table to its own.
+
+- **native**: provided directly, with documented semantics
+- **composed**: provided through an explicit lower layer
+- **emulated**: implemented above the backend at a stated weaker cost; no
+  row uses it
+- **limited**: available under stated constraints
+- **unavailable**
+- **unsafe**: possible and not acceptable for transactional use; no row
+  uses it
+
+| capability | level | what it does, and what read it | limits |
 |---|---|---|---|
-| Snapshot | native | `HAMMER2IOC_PFS_SNAPSHOT` created `SNAP1`; the live PFS was changed and synced and the snapshot still read the old content, mounted as a filesystem of its own (status, "The ioctls, and a snapshot read back on DragonFly") | nothing; a snapshot is one PFS, see ConcurrentSnapshot |
-| WritableSnapshot | native | `pfs-domains.sh` takes a snapshot of a PFS root written here, mounts it read-write by label, changes one file in it and adds another; the live root's file reads unchanged here, and DragonFly checks the snapshot's 22 files against this side's manifest, reads the changed file apart from the live root's and finds the added file absent from the live root (status, "Verified again on `3d364be`") | nothing |
-| Clone | native | the same object as WritableSnapshot: the snapshot is a full clone of the PFS root, sharing blocks by copy on write, and the run above is the measurement | nothing |
-| Rollback | composed | nothing reverts a PFS in place; a generation rolls back by mounting another PFS by label, which `script/pfs-domains.sh` measures on both sides, and the model's boot contract chooses the label | an in-place revert is not in the format and is not planned |
-| DurableCheckpoint | composed | the snapshot ioctl and a `sync`, whose flush writes the volume header last; `script/cut-flush.sh` measured what a cut flush leaves, the newest valid header (status, "A flush cut off, and what each recovery made of it") | nothing |
-| AtomicNamespaceSwitch | unavailable | the port switches no mounted namespace; the model composes the switch at boot from mount by label (its section 27.10) | nothing on this side |
-| DurableFlush | native | `->sync_fs` carried over the core's flush, and `->fsync` running the same commit after upstream's inode flush, since DragonFly's `fsync` stops at the inode and Linux's must survive a crash (`doc/README.porting.md`, "fsync commits the PFS"); the device flush through `blkdev_issue_flush()` at the volume flush, before the header and after it; the order the flush writes in was read from the block layer (status, "The order the flush writes in"); under load, `script/storm.sh` ran write-then-`fsync`, `fdatasync` batches and mapped writes together for 800 cycles on the debug and on the KASAN build at 7.3.0-rc5, every cell whole after a remount with the cache dropped, 0 failures on both (`doc/history/verification-record.md`, "The 800-cycle soak" and "The 800-cycle KASAN soak") | nothing |
-| Deduplication | native | on by default and asked by the write path before every data block is allocated; a 4 MiB file written twice cost 64 blocks for the first copy and 2 for the second on a live mount, the data pseudo-random so no zero-elision, and `tmpfs` and `btrfs` both charge a duplicate its full price, which is what makes the reading specific to this port (`doc/history/verification-record.md`, "Deduplication, which was on by default and never run") | nothing; the heuristic table is upstream's |
-| DataChecksum | native | XXH64 on every data block, verified on read; one byte changed in a data block was refused naming the check (status, "Media altered on purpose") | nothing |
-| SparseRead | native | `SEEK_DATA` and `SEEK_HOLE` answer the whences of `lseek(2)` and `->bmap` is registered, so a tool that asks where the data is gets the offsets the media holds: `test/hammer2-seek.c` runs 144 checks on a live mount with `HAMMER2_LOCKDEBUG` and 139 without, and passes them, among them a file written and not yet synced, one written back and not yet flushed, a byte either side of a 64 KiB boundary and on it, a file shrunk and regrown, a write through a shared mapping with no `msync()`, a hole after 40 data blocks, and after every `SEEK_DATA` and `SEEK_HOLE` where the file position was left; the host's `tmpfs` passes its 124 (it has no compression phase, FIEMAP or `seek_media_only`), and before the 40-block file the guest's `tmpfs` passed its 101 and `btrfs` all but the two negative-offset `SEEK_HOLE` answers it gives as its own (1.0.85) (`doc/history/verification-record.md`, "SEEK_DATA and SEEK_HOLE: the file position, the inode lock and a scan per block", with the earlier "SEEK_DATA and SEEK_HOLE, and the block count that was not refreshed" and "SEEK_DATA on a file not yet written back called its data a hole", and for the written-back state and the counts above "A seek in the window upstream disabled FIOSEEKHOLE for"). On a PFS of several local MASTERs each master's blockref array is walked and the answer is given only where every walk agrees block for block (1.0.90), and a block the masters disagree on fails `SEEK_DATA`, `SEEK_HOLE` and FIEMAP with EIO rather than reading as a hole, as a read of it does (1.0.92), while a block a writeback has put on one master and not yet the next is answered, not failed: one held write measured at 1.0.93, and since then the call runs once more under the inode's order lock, which every change a local frontend makes to a tree holds across its elements (a synchronization thread's copy and flush, a flush of the PFS root, and a peer's write through the server path do not), so a stream of writebacks cannot fail it either: 331 calls beside one answered on the debug build and 1184 on the release build at 1.0.94, where 1.0.93's wait failed 153 of 228, each read by `script/cluster-quorum.sh` (`doc/history/verification-record.md`, "The order lock, and a flush that moved an inode's tid", "Two MASTERs walk the seek and the map, and agree or fall back to the scan", "A key the masters disagree on fails EIO" and "A write in flight is not a disagreement, and a stale slave under a partial write") | a hole is an offset no chain covers, which is the format's own answer; on several local MASTERs a disputed block fails EIO until the repair `doc/CLUSTER_PROTOCOL_DESIGN.md` describes (C12, C13) is built |
-| MetadataChecksum | native | the same check code on every blockref, inode and indirect block; a volume header failing its CRC is not mounted | nothing |
-| SelfHealing | unavailable | the inode's `ncopies` field is stored and set through the ioctl and nothing writes a second copy; a failed check is refused, not repaired. The mechanism the copies would use is now carried: a cluster may hold up to `HAMMER2_MAXCLUSTER` chains, `hammer2_cluster_check()` runs DragonFly's quorum passes over them, and `hammer2_xop_alloc()` allocates a FIFO per chain. What is missing is the writer that emits a second blockref for a block, which neither this port nor DragonFly has, the format's own comment reading "Up to 4 copies are supported. Not implemented." The two-chain state itself is reachable: a cluster is formed without `HAMMER2IOC_REMOTE_ADD` or `HAMMER2IOC_RECLUSTER`, by creating a second PFS with the first's cluster id and mounting both volumes' ROOT, which `script/cluster-sync.sh` and `script/cluster-quorum.sh` do | the write side is absent upstream too; the format's comment is DragonFly's, carried unchanged |
-| Scrub | limited | offline only: `fsck_hammer2` over the unmounted volume, run after every fleet run on the host and on DragonFly; nothing scrubs a mounted volume | an online walk verifying every check code, which no port has |
-| OnlineRepair | unavailable | nothing repairs a mounted volume | as Scrub |
-| SpaceAccounting | limited | every `statfs` field checked against its source (status, "What statfs reports"); the free count moves at allocation and at the second bulkfree pass, not at a remove, so a removed file is counted until two passes have run; `script/bulkfree.sh` measured two passes returning a removed 800 MB set to the free count, each pass under a second on a 2G volume (status, "Space a remove does not free") | nothing; this is the format's accounting |
-| MetadataAccounting | limited | `f_files` reports the inode count; data and metadata space are one pool, not the two the model's 27.5 asks a transaction to measure separately, and the reserve below is what keeps the flush's metadata allocatable | nothing on this side; the model measures headroom against the one pool |
-| Reservation | limited | `hammer2_vfs_enospace()` carried, a twentieth of the volume set at mount, refusing a create, a rename, a link, a `write(2)`, a mapped write's fault (`SIGBUS`), an attribute change outside emergency mode and an `fallocate()` that can grow the file under it; a remove is refused only under a quarter of it and never in emergency mode, where the BSD ports refuse it wherever they refuse root's writes, so root can empty a volume root filled; a synchronization pass copies no new key and no data under six sixteenths of its own device's reserve and does not start under five; a fault is judged one folio at a time on the per-CPU dirty count, which leaves out fewer than `WB_STAT_BATCH` pages per CPU, the mapping's own among them; near the threshold the verdict is judged again on the exact dirty count, whose walk is taken only there, so an admission inside the counter's error is overturned where a 128 KiB `write(2)` under the same error would be (the counter's error grows with the CPU count, see testing); the dirty count is every mounted PFS's that will allocate on the checking PFS's master devices, so two PFS on one volume are judged on each other's pages and a cluster mastered on two devices is counted on both; `script/test-enospc.sh` is a gate with ten clean fills as root and as a user, every accepted file read back whole (status, "A full volume") | one reserve, not the model's three categories; a reserve per mount would be a mount option, and no consumer has asked for one |
-| Quota | unavailable | the inode carries quota fields the ioctl reads and sets, and the core enforces none of them, on DragonFly either | upstream enforcement |
-| Compression | native | LZ4 written here and read on DragonFly (`script/f4-roundtrip.sh`); LZ4 and ZLIB written there, and by `makefs`, and read here, block counts and checksums matching (status, "Compressed blocks" and "The same tree written by makefs and by the kernel") | a ZLIB block this module writes, read on DragonFly |
-| Encryption | unavailable | the format has none | upstream |
-| MultiDevice | native | `pfs-domains.sh` with `H2_PFS_VOLUMES=2`: a filesystem formatted across two 1 GiB images, mounted here by the device pair, `volume-list` reporting 2, the first root filled with 1200 MB so the writes cross into the second volume, and DragonFly mounting the same pair, reporting 2 volumes and checking every manifest including the fill with 0 mismatches (status, "Verified again on `3d364be`") | a volume added to a mounted filesystem, which the format allows and neither side has run here |
-| FailureDomains | unavailable | one volume, no copies; the chain-and-quorum half is carried as SelfHealing records, and the writer that would place a copy on a second volume is not | as SelfHealing |
-| Replication | limited | between devices attached to one host, which is the whole of what upstream's synchronization code does without its message transport, and since 1.0.47 from a master on another host, read-only unless its masters share P8's lease, over a plaintext link or, since 1.0.80, kTLS, as the end of this cell says. `hammer2_synchro.c` is carried: a SLAVE or soft PFS whose cluster id matches a MASTER on another device gets a thread that copies the master's inodes, directory entries and data onto it every five seconds, and writes what it copied. Since 1.0.40 the thread reads each pass from a snapshot of the master element and verifies against it, skips an idle master by its flushed blockset and copied root fields, and keeps a snapshot of the slave as the last known-good copy across a failed or interrupted pass, a crash and an unmount; `script/cluster-sync.sh` reads P7's five local criteria as counts on both kernels, with the live pass behind `sync_snapshot=0` as its negative control (`doc/README.roadmap.md`, P7 under "The steps closed so far"; `doc/README.porting.md`, the snapshot section). Before that, `script/cluster-sync.sh` measured the live pass on the debug kernel: a MASTER holding 55 files written before the SLAVE existed, then a SLAVE on a second volume, then the master changed with both mounted, files removed, rewritten, added and renamed, and the slave's PFS ended identical to the master's entry for entry and block for block, every check code equal, both volumes clean by `fsck_hammer2`, nothing scrapped at unmount, no warning, lockdep report or kmemleak entry, 22 checks 0 failed on the debug kernel and on the KASAN and UBSAN kernel (`doc/history/verification-record.md`, "The slave's copies were never written" and "A slave kept in step through change"). `script/cluster-quorum.sh` then made the other shape, two MASTERs of one cluster id across two volumes, which is what the quorum code decides for: `pfs_nmasters` is 2, so the quorum is both, and each master element takes a support thread where a lone master takes none. A set written through the cluster's own mount read back after an unmount and a cache drop with every file's sum equal to the one taken before it was written, each volume's media holding all of it, and the two identical entry for entry and block for block, 22 checks 0 failed on the debug kernel and on the KASAN and UBSAN kernel at 0.9.67, the run that compares the sums (0.9.66's 20 counted them). Within that: the masters are this host's, so the quorum is over local devices; a master that changes while the slave is mounted reaches the slave's media at its unmount, since a mounted PFS's own sync stops at inode boundaries; and a slave that fails to take a chain is retried by the next pass since 2026-10-16 (P4): the pass withholds its stamps and ends after one deferral drain, measured by a refused allocation under `H2_FAULT`, where the rollup measured on 2026-10-13 had aborted the whole pass and re-walked the same early keys, 75 inode keys over 44 passes, and upstream's own fail-open there stamped the root regardless. Since 1.0.47 the master can be on another host: a slave's thread on one guest copies the master's `CL` on another through the remote element of `doc/CLUSTER_PROTOCOL_DESIGN.md`, the two images then equal entry for entry and data block for data block, and P7's five criteria read on two hosts since 1.0.56 (`doc/README.roadmap.md`, P7 under "The steps closed so far"). On that shape the link is plaintext with the peer admitted by a marker file, or kTLS with the peer admitted by a pre-shared key, and the pass was read over kTLS at 1.0.80; a PFS with a remote master is mounted read-only. A snapshot pass walks every inode the PFS indexes at least once whatever changed: between two local devices one changed file cost 32.7 to 33.0 s on a million-file tree as carried (1.0.60) and costs 12.7 s narrowed, the module's default (1.0.71), 11.3 s on the release build with TLS (1.0.72), and the same pass over the link is not yet timed | P7's closure, which maps its five criteria and the pass over kTLS to their runs; a stop forced into the pass's second round, which leaves the snapshot's state of the files the pass had marked on the slave's media once the pass has copied them, an earlier reading of them lost having been a stop before the pass reached them (`doc/history/verification-record.md`, "The teardown scrap counted whole"); a teardown that scrapped thousands of copied inodes in two runs of ten, fixed since 1.0.98, the pass-end flush having skipped them after a mounted PFS's sync took the flush transaction first, and a pass whose flush leaves a kept chain modified now failing rather than verifying ("The pass-end flush lost the copy"); a pass whose cost follows the change rather than the tree; writes through a PFS with a remote master outside P8's lease, which is built for two masters since 1.0.141 and for up to eight since 1.0.175 (`doc/LEASE_PROTOCOL_DESIGN.md`; `doc/STATUS_SNAPSHOT.md` has what each member answers); and a quorum that cannot be met, a master absent from a cluster whose quorum counts it, which no run here has made |
-| IncrementalReplication | limited | a slave on another host is brought level by passes that copy what changed: under `cluster-wire.sh H2_WIRE_PASS=1` a second set written on the master after the first pass reaches the slave's media by a later pass, the master then passed idle by its flushed blockset, 34 checks and 0 failed on both 7.3 kernels (1.0.49, `doc/history/verification-record.md`). Incremental in what it writes and not in what it reads: each snapshot pass compares every inode the PFS indexes at least once, so its cost follows the tree, 32.7 to 33.0 s for one changed file of a million between two local devices (1.0.60). The link and the read-only mount are as Replication says | the pass's cost following the change |
-| RemoteCheckpoint | unavailable | no retained point-in-time copy is kept on another host. The pass keeps a snapshot of the slave as its last known-good copy only while a pass is unverified, on the slave's own device, and deletes it when a pass verifies; the source snapshot the master takes for a pass is deleted at the pass's end or the link's | a consumer asking for a retained copy on a remote member |
-| CacheCoherence | unavailable | no cache state is granted and none is asked for. The MESI layer the plan asked to carry was never written upstream: `ccms_rstate_get()`, which was to resolve a local lock against remote grant state, assigns the requested state to the granted one under `#if 0`, and the front end that calls it, `ccms_lock_get()`, reaches through a `ccms_inode_t` no revision defines and indexes a `data_cst[]` no structure declares. The surviving thread lock has no caller in any of the four trees; 1.0.6 carried it here anyway, where it builds as `hammer2_ccms.o` with nothing calling it, so the carry is a file in the build and not a coherency capability. `doc/CCMS_DESIGN.md` is the P3 design note, with the four states, the six type flags, the three-way topology/attribute/data split and the front end's ordering and failure contract that are reproducible. The note's first version offered three grant positions for the maintainer to choose between; the design document specifies the shape instead, the cache sub-protocol running under the quorum protocol, with the masters keeping the cache state and the administrative controller able to downgrade a leaf preemptively | the quorum protocol of P8, which the cache layer runs under and which no tree has written, and the transport of P5 with the message core of P6 behind it |
-| ConcurrentSnapshot | unavailable | one PFS per snapshot ioctl; a set across PFSes is the model's transactionally coordinated class, never its atomic one | nothing on this side; the model's class is the honest claim |
-| SnapshotDelete | native | `pfs-delete` removed `SNAP1` and `NEWPFS` in the hand run; the space returns over the next two bulkfree passes | nothing |
-| SnapshotRetentionHold | unavailable | the backend keeps no hold; the model's registry does | nothing on this side |
-| GC candidates | limited | two bulkfree passes through `HAMMER2IOC_BULKFREE_SCAN` are what free removed blocks, the first staging and the second freeing, and they are a run, not a gate; `script/bulkfree.sh` measured them, 52134 blocks staged by the first and freed by the second | a scheduled pass is the consumer's; the port answers the ioctl, to a caller with `CAP_SYS_ADMIN` only (DragonFly answers any user) |
-| Health | limited | the header CRC at mount and the offline checker; no online health reading | an online reading, which no port has |
-| NFSExport | native | `export_operations` is registered (`hammer2_export.c`), so `exportfs_may_export()` is true: the table carries `fh_to_dentry`, `fh_to_parent` and `get_parent` and sets no `->open` or `->permission`, which is the whole of that predicate (include/linux/exportfs.h), so `exp_export()` no longer returns `EINVAL` for the type; the handle carries the inode number masked with `HAMMER2_DIRHASH_USERMSK`, DragonFly's `hammer2_vfs_vptofh()` encoding, under the kernel's `FILEID_INO64_GEN` types, and the reverse lookup is the FreeBSD port's `hammer2_vget()` on the carried `hammer2_lookup_desc` XOP, with `fh_to_parent` and `get_parent` so a connectable handle encodes and a directory handle reconnects. Measured through the two syscalls that drive the same table, since the acceptance predicate above is not the same thing as an export having run: `name_to_handle_at(2)` calls `encode_fh` and `open_by_handle_at(2)` calls `fh_to_dentry` and, for a directory, the reconnect path calling `get_parent`, and `test/hammer2-fh.c` opens two files by handle and each reads its own bytes and reports its own `st_ino`, opens a directory handle and lists it, refuses a handle with a bit flipped in its inode number, refuses a buffer too short for the connectable form with the size needed, sees a handle to a removed file go stale and not answer the file made after it, and opens a file by a handle taken before it was renamed, 9 checks 0 failed on the volume `test-enospc.sh` mounts (status, "a file handle, as a file is looked up by number rather than by name"). Measured over a running `nfsd`, which is the export the syscalls cannot stand in for: `script/nfsd-export.sh` serves a HAMMER2 mount to the guest itself on 127.0.0.1 and works through the client mount, under both export modes, 12 checks 0 failed, with `fsck_hammer2` clean and the kernel log clean. The run needs a kernel with `CONFIG_NFSD` and an NFS client, so `KDIR` names a tree built with both and the guest boots it; the pinned trees are untouched. The decode members are counted by the function tracer rather than assumed: `no_subtree_check` reached `fh_to_dentry` 54 times and neither of the other two, and `subtree_check` reached `fh_to_dentry` 51 and `fh_to_parent` twice, which is the member the syscall gate never reaches. The two modes are the two code paths and they answer a renamed file differently on purpose: `subtree_check` has nfsd verify the name against the parent, so a file renamed after the client took its handle answers stale, and `no_subtree_check` reads it because it never looks. ext4 under the same export answers the same stale, measured on the guest, so that is the export mode and not this port. The reconnect walk was read step by step as well: `get_parent` climbed 1026 to 1025 to 1024 to 1 and returned a dentry at every step, and the stale answer comes from the generic `exportfs_get_name`, which this port does not override and does not need to. Within that, `fh_to_parent` was registered but its decode body ran in no test before this run, and that was a property of the interface rather than a gap this tree left: `exportfs_decode_fh_raw()` reaches `fh_to_parent` only from its non-directory branch and only after `find_acceptable_alias()` fails, and the two callers differ in whether that can happen. nfsd passes `flags = 0` and `nfsd_acceptable`, which returns 0 unless the walk up from the decoded dentry reaches `exp->ex_path.dentry`, so it can refuse and the parent decode is reached on a subtree-checked export. `open_by_handle_at(2)` can refuse too: `handle_to_path()` sets `HANDLE_CHECK_SUBTREE` for any handle whose type carries `FILEID_IS_CONNECTABLE`, and `vfs_dentry_acceptable` then walks up from the decoded dentry and accepts only if the walk reaches the mount directory the handle was opened by (fs/fhandle.c). The decode goes through `d_obtain_alias`, which returns a cached dentry for the inode when one exists; the gate creates each file just before encoding it and never drops the cache, so the decode gets the create's connected dentry back and the walk accepts it at once. On a cold cache the dentry would be disconnected, the walk would reject it, no alias would exist, and the decode would fall to `fh_to_parent` (fs/exportfs/expfs.c). So it is unreachable through what that gate drives and not through the interface, which is what `script/nfsd-export.sh` is for. `exp_export`, nfsd's export admission, is the other live call site the syscalls do not reach, and the export run reaches it too. The generation field is zero and read as accept-any: HAMMER2 allocates inode numbers from `pmp->inode_tid` with `atomic_fetchadd_64()` (`hammer2_trans_newinum()`), so a number is not reused within a PFS and a stale handle resolves to ENOENT rather than to a different inode. Read off a live mount, not argued from the allocator alone: a file at inode 203029 was removed and 4,000 files made after it took 203030 through 207029, consecutive and strictly increasing, none of them the removed number, and the gate's own check removes a file and confirms the file made next does not answer its handle | a handle held across a reformat, which would reuse numbers and is what a generation derived from the PFS `fsid` would catch |
+| Snapshot | native | `hammer2 snapshot` makes a PFS holding the tree as it stood, mounted by its own label. `script/pfs-domains.sh`; "The ioctls, and a snapshot read back on DragonFly" | one PFS at a time, see ConcurrentSnapshot |
+| WritableSnapshot | native | a snapshot mounts read-write; a change in it leaves the original alone, checked on DragonFly too. `script/pfs-domains.sh` | none known |
+| Clone | native | the same object as WritableSnapshot, sharing blocks by copy on write | a whole PFS; one file is not cloned, see `FICLONE` below |
+| Rollback | composed | mount another PFS by its label. `script/pfs-domains.sh`, on both systems | nothing reverts a PFS in place, and the format has no such operation |
+| DurableCheckpoint | composed | a snapshot and a `sync`, which writes the volume header last; a cut leaves the newest valid header. `script/cut-flush.sh`; "A flush cut off, and what each recovery made of it" | none known |
+| AtomicNamespaceSwitch | unavailable | the port switches no mounted namespace | a consumer picks the label at boot |
+| DurableFlush | native | `fsync`, `fdatasync`, `msync`, `O_SYNC`, `syncfs` and `sync` return once a volume header naming the change is on the device, with a cache flush before the header and after it. DragonFly's `fsync` stops at the inode. "fsync commits the volume"; `script/storm.sh`, `script/fsync-errseq.sh` | a device that fails a write takes no more: writers get `EIO`, and the next mount starts at the last commit |
+| Deduplication | native | on by default: the write path looks for an identical block among those lately written before it allocates one. "Deduplication, which was on by default and never run" | the table is a hint and not an index, so not every duplicate is found; `dedup_enable=0` turns it off |
+| DataChecksum | native | XXH64 on every data block unless `setcheck` says otherwise, verified at each read from the device; an altered block is refused with `EIO`. `script/test-fixtures.sh`; "Media altered on purpose, and what refuses it" | under `setcheck none` a block is not checked, is written over in place until a snapshot covers it, and a block of zeros takes room |
+| MetadataChecksum | native | the same on every inode and indirect block; a volume header failing its CRC is passed over for an older copy, and a volume with none is not mounted. `script/fuzz-mount.sh` | none known |
+| SparseRead | native | `SEEK_DATA`, `SEEK_HOLE` and FIEMAP answer what the media holds, and before a sync what the file holds. `script/seek-matrix.sh`; "A seek in the window upstream disabled FIOSEEKHOLE for" | a block of zeros is stored as a hole. With two local masters, a block they disagree on fails `EIO` |
+| SelfHealing | unavailable | a failed check is refused and not repaired: no block has a second copy. The inode's `ncopies` is stored and acted on by nothing, as on DragonFly | a repair from another member of a cluster is the roadmap's P11, not built |
+| Scrub | limited | offline: `fsck_hammer2` on an unmounted volume | reading every file checks the blocks it reads; nothing walks a mounted volume |
+| OnlineRepair | unavailable | nothing repairs a mounted volume, in this port or another | |
+| SpaceAccounting | limited | `statfs` and `df` report the format's own counts. "What statfs reports, and how each number was checked" | a removed file's space returns after two `bulkfree` passes and not at the remove. `script/bulkfree.sh` |
+| MetadataAccounting | limited | `df -i` reports the inodes in use | data and metadata share one pool, and there is no count of free inodes, so `df -i` shows 0 free |
+| Reservation | limited | a twentieth of the volume is held back from ordinary users and half of that from root, so that a flush finds room. `script/test-enospc.sh` | a remove goes on until a quarter of the reserve is left, and in emergency mode past that; the BSD ports refuse it wherever root's writes are refused. A cluster's pass brings no new file or data to a device under six sixteenths of its reserve and does not start under five, so a copy on a full device stands still and says so in the log |
+| Quota | unavailable | the inode's quota fields are read and set through the ioctl and enforced by nothing, as on DragonFly; `quotactl` answers `ENOSYS` | |
+| Compression | native | LZ4 by default, or zlib, set for a directory or a file; each reads on the other system. `script/f4-roundtrip.sh`, `script/inode-set-algo.sh`; "Compressed blocks, and the fixture that was said not to exist" | no mount option; a setting reaches blocks written after it |
+| Encryption | unavailable | the format has none; put `dm-crypt` below the volume | |
+| MultiDevice | native | a filesystem formatted over up to 64 devices mounts by their list, here and on DragonFly. `script/pfs-domains.sh` with `H2_PFS_VOLUMES=2` | read with two devices; space is added up and not mirrored, so losing one loses the filesystem |
+| FailureDomains | unavailable | no block is placed on two devices | a copy of a PFS on another device is Replication |
+| Replication | limited | a PFS made with a master's cluster id is a copy that a thread brings level every five seconds, from a snapshot of the master, on a second device of this host or on another host. See "Copies and clusters" | as that section says |
+| IncrementalReplication | limited | a pass writes what changed and skips an idle master. `script/cluster-sync.sh`, `script/cluster-wire.sh` with `H2_WIRE_PASS=1` | it reads more than it writes: outside the lease each pass compares every inode once, 11.3 s for one changed file of a million on 7.3 (`doc/PERFORMANCE.md`), until `sync_prune=1` |
+| RemoteCheckpoint | unavailable | the snapshots a pass takes are its own and are deleted when it verifies | a copy cannot be snapshotted by hand on its own host: it mounts read-only, and `snapshot` on a read-only mount is `EROFS` |
+| CacheCoherence | unavailable | no host is granted cache state, and none needs it: one member of a cluster writes, and a reader gets data as its pass or its request finds it. The CCMS lock is carried and nothing calls it (`doc/CCMS_DESIGN.md`) | |
+| ConcurrentSnapshot | unavailable | a snapshot covers one PFS; several are several moments | stop the writers first for one moment across them; a freeze does not serve, since a snapshot is refused while its volume is frozen |
+| SnapshotDelete | native | `hammer2 pfs-delete`; refused with `EBUSY` for a mounted PFS. `script/pfs-domains.sh` | the space returns after two `bulkfree` passes |
+| SnapshotRetentionHold | unavailable | nothing marks a snapshot as kept | a consumer keeps its own list |
+| GC candidates | limited | two `bulkfree` passes free what removes left, the first staging and the second freeing. `script/bulkfree.sh` | nothing schedules them; the command needs `CAP_SYS_ADMIN` |
+| Health | limited | a device that failed a write is named in the kernel log and refuses further writes | no counter or query reports health |
+| NFSExport | native | a volume exports under both subtree modes, by handles that hold the inode number, which is never used twice in a PFS. `script/nfsd-export.sh`, `test/hammer2-fh.c`; "An export served by nfsd, and a renamed file under subtree_check" | a handle kept across a reformat can name another file |
 
-What the table says at a glance: the checkpoint primitives the model
-needs, snapshot, delete, durable flush and the two checksums, are
-native and measured on both sides; rollback and the durable checkpoint
-are composed from those and the mount by label; the accounting is the
-format's lazy accounting with a fixed reserve; quota and online repair
-are absent, in every port, and are declared absent rather than
-emulated. Replication and IncrementalReplication are the cluster
-capabilities here, both `limited`: between local devices, and from a
-master on another host read-only, over a plaintext link or kTLS,
-which no BSD port reaches. No row is now absent
-here and present upstream: NFS export, the one such gap, is closed at
-`native` above, and the operation DragonFly reaches through `vfs_vptofh`,
-`vfs_fhtovp` and `vfs_checkexp` is reached here through the kernel's
-`export_operations` and measured by `test/hammer2-fh.c`.
+## What a program may ask
 
-This file is the port's side of any adapter a consumer writes over
-these rows; `README.roadmap.md`'s 0.7 milestone closed on it.
+Read on one mounted volume by `script/capabilities.sh`, which runs the
+same calls on a `tmpfs` beside it, so that a refusal is known to be the
+volume's. An error is what the call returns; a program that tests for the
+feature, as `cp`, `systemd` and container engines do, meets that error and
+takes its other path.
+
+### Files and names
+
+| call | answer |
+|---|---|
+| names | 1 to 255 bytes, any but `/` and NUL, case kept and compared; longer is `ENAMETOOLONG` |
+| symbolic links | targets to 4095 bytes |
+| hard links | files, not directories (`EPERM`) |
+| FIFOs, sockets, character and block devices, the 0/0 whiteout | made and kept |
+| setgid directories | a file made in one takes its group, a directory its bit |
+| `renameat2` | plain and `RENAME_NOREPLACE`; `RENAME_EXCHANGE` and `RENAME_WHITEOUT` are `EINVAL` |
+| `O_TMPFILE` | `EOPNOTSUPP` |
+| `open` with `O_DIRECT` | `EINVAL`; `statx` reports no direct I/O alignment. Not planned (`doc/README.roadmap.md`, "Not on the roadmap") |
+
+### Attributes and times
+
+| what | answer |
+|---|---|
+| extended attributes: `user`, `trusted`, `security` | `EOPNOTSUPP`, and an empty list. File capabilities (`setcap`) and SELinux labels are therefore not kept |
+| POSIX ACLs | `EOPNOTSUPP`; mode bits are the only permissions |
+| inode flags (`chattr`, `lsattr`), project ids | `ENOTTY` |
+| modification and change times | stored in microseconds; a time before 1970 is stored as 0, and the top is past the year 500,000 |
+| access time | moves in memory as `relatime` or `noatime` says, and reads as the modification time after a remount, as on DragonFly. `make HAMMER2_ATIME=1` stores it |
+| birth time | not reported by `statx`; the format stores one, which `hammer2 printinode` prints |
+| `statfs` | type `0x48414d32`, 64 KiB blocks |
+
+### Data
+
+| call | answer |
+|---|---|
+| file size | to 2^63 - 1 bytes; a write at 1 PiB takes one block |
+| `mmap`, shared and private, `msync` | coherent with `read` and `write`; a write fault on a full volume is `SIGBUS` |
+| running programs from the volume | yes, PID 1 included. `script/root-boot.sh` |
+| `fallocate` | default, `KEEP_SIZE`, `PUNCH_HOLE`, `ZERO_RANGE` and `UNSHARE_RANGE` are taken; `COLLAPSE_RANGE`, `INSERT_RANGE` and `WRITE_ZEROES` are `EOPNOTSUPP`. An allocated range reserves nothing, since the format stores no block of zeros, so a later write into it can fail `ENOSPC` |
+| `copy_file_range`, `sendfile`, `splice` | work, by copying |
+| `FICLONE`, `FIDEDUPERANGE` | `EOPNOTSUPP`; `cp --reflink=always` fails and `--reflink=auto` copies |
+| `RWF_DSYNC`, `RWF_APPEND` | taken |
+| `RWF_NOWAIT`, `RWF_DONTCACHE`, `RWF_ATOMIC`, `MAP_SYNC` | `EOPNOTSUPP` |
+| `sync_file_range` | taken; as everywhere, it is not a durability call |
+| swap file | `swapon` answers `EINVAL` |
+
+### Locks and notice
+
+`flock`, POSIX and open-file-description locks, leases (`F_SETLEASE`) and
+`inotify` are the kernel's own and work. They hold on one host: a lock
+taken on one member of a cluster is not seen on another.
+
+### The mounted volume
+
+| what | answer |
+|---|---|
+| `fsfreeze` | freezes and thaws; a write waits meanwhile, and the commands that write answer `EBUSY` |
+| loop device over a file | works, an ext4 image written through it and checked |
+| overlayfs | as the lower layer and as the upper one, read with a file copied up and changed. With no extended attributes and no `RENAME_WHITEOUT` above it, an upper layer here is overlayfs's degraded mode, and only that copy-up has been read |
+| `fstrim` | `ENOTTY`; a removed file's space is not discarded on the device |
+| a label or a UUID by ioctl, forced shutdown, `fs-verity`, `fscrypt` | `ENOTTY` |
+| idmapped mounts | `EINVAL`, so a container engine that asks for one falls back or fails |
+| quota calls | `ENOSYS` |
+
+## Mounting
+
+The source is `<device>@LABEL`, or `<device>:<device>@LABEL` for a
+filesystem over several, and a label names a PFS. A source without a label
+asks for `DATA`, which `newfs_hammer2 -L` does not create, so the mount
+then fails.
+
+| option | what it does |
+|---|---|
+| `emerg` | writes over a block where it lies if no snapshot holds it, and over any block, a snapshot's too, once no new one can be allocated. A cut or a crash meanwhile can corrupt the volume. It holds for the device and so for every PFS on it, and only the device's first mount sets it: a later mount succeeds without it and says so in the log. `hammer2 emergency-mode-enable` sets the same on a mounted PFS's device; on that PFS it also refuses creates, links and renames with `EROFS`, and lets attribute changes and truncation through on a full volume, which the option does not |
+| `cluster_fd=`, `cluster_tls=psk`, `cluster_tls_role=`, `cluster_tls_keyring=`, `cluster_tls_key=`, `cluster_tls_clid=` | hand a connected socket, and its key, to the cluster link (`doc/PACKAGING_NOTES.md`, "Userland"). They count on the device's first mount alone, and a bad descriptor or a link that fails is a line in the log and not a failed mount; `HAMMER2IOC_RECLUSTER` gives a link to a mounted device |
+| `ro`, `noatime`, `nodev` and the kernel's other general options | as on any filesystem |
+
+An option the module does not know fails the mount. A remount applies `ro`,
+`rw` and the kernel's general options; the module's own are accepted at a
+remount and do nothing. `/proc/mounts` shows none of the module's own.
+
+- One PFS is mounted once: a second mount of it, read-write or read-only,
+  is refused `EBUSY`. Use a bind mount. Different PFS of one volume are
+  mounted side by side.
+- A remount to `ro` writes everything first and leaves the other PFS of
+  the volume as they are.
+- A remount to `rw` is refused `EROFS` where the PFS has a master on
+  another host and no lease, and runs the election where it has one.
+- A volume whose device failed is mounted again after an unmount, at its
+  last commit. The mark is the module's: after one device fails in the
+  core itself (`hpanic` in the kernel log), every HAMMER2 volume on the
+  machine refuses writes until the module is unloaded. A module built with
+  `HAMMER2_INVARIANTS` stops there with a kernel `BUG` instead.
+
+## Limits and numbers
+
+| what | value |
+|---|---|
+| volume header versions | 1 and 2 mount. 3 is DragonFly's work in progress; it mounts, and nothing here has read one |
+| devices in a filesystem | 64, from version 2 |
+| smallest volume `newfs_hammer2` makes | 1 GiB |
+| data block | 1 to 64 KiB stored, 64 KiB of file; a file of 512 bytes or less lives in its inode |
+| members of a cluster | 8 in the format, and in the lease; what each shape has been run with is in "Copies and clusters" |
+| check algorithms | none, disabled, iscsi32 (CRC-32C), xxhash64 (the default), sha192, and freemap, which the format keeps for itself |
+| compression | none, autozero, lz4 (the default), zlib at levels 6 to 9; a lower level is taken as 6 |
+| kernel | 7.4 or newer, 64-bit, with 4 KiB pages: x86-64 is the only architecture it has been built and run on. `doc/PACKAGING_NOTES.md` lists the configuration options |
+
+### Growing a volume
+
+`hammer2 growfs` is not safe to use at this version. A volume keeps copies
+of its header at 2, 4 and 6 GiB. A growth that crosses one of them fails,
+and the failure marks the module, so every mounted HAMMER2 volume refuses
+writes until the module is unloaded; the volume is then intact at its old
+size. A version 1 volume that does grow works until it is unmounted and is
+then refused at the next mount. A version 2 volume whose growth crosses none
+of them is not affected. A filesystem over several devices is refused,
+`EOPNOTSUPP`. Make the volume at its final size, or copy
+to a larger one.
+
+## Copies and clusters
+
+Three shapes work. `doc/STATUS_SNAPSHOT.md` has what each member of the
+third answers in each state, version by version, and
+`doc/SECURITY_MODEL.md` what a peer may do.
+
+| shape | who writes | read by | limits |
+|---|---|---|---|
+| a master and a slave on two devices of one host | the master's mount | `script/cluster-sync.sh` | the copy is in memory when a pass ends, and in the slave's volume header at the next sync of a PFS mounted from the slave's device, 30 s at most while one is |
+| two masters on two devices of one host, under one mount | the mount, both devices at once | `script/cluster-quorum.sh` | both must agree: a block they disagree on fails `EIO`, and nothing repairs it |
+| a copy of a master on another host, over TCP | with no lease, the master's own host; the copy mounts read-only. With the lease, whichever master holds the term | `script/cluster-wire.sh`, `script/cluster-dmsg.sh` | below |
+
+A pass that is cut off leaves the copy a mixture of old and new, and the
+next pass finishes it; until one verifies, a snapshot of the copy as it
+last verified is kept beside it. A pass can lag any amount behind a busy
+master, and no pass is promised a time.
+
+No copy is read by itself. A slave's label alone does not mount (`ENOENT`): its reads
+go through a mount that has a majority of the masters, and are `ENOTCONN`
+without one. A lease replica reads from the writer's device, and is
+`ENOTCONN` while no writer can be reached. So a copy does not keep a tree
+readable when the master's device or host is lost, and a backup is made
+some other way.
+
+The link is TCP, in the clear or under kernel TLS with a pre-shared key.
+No daemon is shipped: `test/h2service.c` makes the connection for the test
+scripts and is not meant for use. In the clear the kernel checks no
+identity, so whoever the service connects is admitted.
+
+The lease (`doc/LEASE_PROTOCOL_DESIGN.md`) gives up to eight masters one
+writer. Two and three have been run, on as many hosts; more than three are
+read in a model alone.
+
+- The member that a majority elects writes. Each other is a read-only
+  replica that copies it.
+- The writer's `fsync`, `syncfs`, `msync` and `O_SYNC` return once a
+  majority, itself among them, holds the change on its own devices.
+  `ETIMEDOUT` after `lease_ack_ms` (30 s) means that the change is on the writer's device and
+  that too few replicas have yet said they hold it.
+- The writer loses its term when no majority has answered for
+  `remote_timeout_ms` (10 s). It then answers `EIO` to reads and writes
+  until it is unmounted; a remount to `ro` is `EROFS`. With two masters,
+  neither can be elected alone, so one host lost stops reads and writes on
+  the other until it returns. With three, one host lost or cut off
+  leaves the other two working. If it was the writer, one of the two becomes
+  the writer by a remount, and reads are `ENOTCONN` until it has.
+- A term counts the time a machine sleeps: a writer suspended past its bound
+  wakes to `EIO`. A virtual machine paused by its host cannot tell, so unmount
+  first (`doc/USER_GUIDE.md`, "Replication between two local volumes").
+- The writer moves by two remounts: the holder to `ro`, then the other to
+  `rw`. The second is refused `EROFS` where the replica does not hold the
+  last tree the writer wrote; let a pass finish and try again. It is
+  `ENOTCONN` where too few hosts answer, `EAGAIN` where a promise
+  to the last writer still stands after a wait of about ten seconds, and
+  `EBUSY` where another election or a rollback is not over.
+- One more or one fewer master is a change made by hand, in the order that
+  `doc/LEASE_PROTOCOL_DESIGN.md` gives.
 
 ## The ioctl surface, against DragonFly's
 
-The rows above are capabilities; this is the interface, because a
-consumer asks both and only the second is a list. DragonFly declares 27
-`HAMMER2IOC_*` names, of which 22 are commands and 5 are the
-`HAMMER2IOC_INODE_FLAG_*` bits that `INODE_SET` reads out of
-`ino->flags` rather than dispatching. This port declares 27 names on the
-same split, 22 commands and the same 5 flag bits, and dispatches one
-command DragonFly does not have, `HAMMER2IOC_VOLUME_LIST2`. The one
-DragonFly command it does not carry is enumerated here rather than
-left to be discovered, and maps onto a row above so the two cannot
-drift apart:
+DragonFly declares 27 `HAMMER2IOC_*` names: 22 commands and the 5
+`HAMMER2IOC_INODE_FLAG_*` bits that `INODE_SET` reads out of `ino->flags`.
+This port declares 27 on the same split. It has one command DragonFly does
+not, `HAMMER2IOC_VOLUME_LIST2`, and lacks one:
 
 | ioctl | what it does upstream | covered by |
 |---|---|---|
@@ -104,32 +278,24 @@ drift apart:
 The seven cluster ioctls are carried as upstream wrote them, for stage
 2b of `doc/CLUSTER_PROTOCOL_DESIGN.md`, and three of them do upstream's
 nothing, which is recorded here with upstream's line at DragonFly
-`250a8b4` rather than
-given a meaning no document asks for:
+`250a8b4` rather than given a meaning no document asks for:
 
 | ioctl | what it does here | upstream |
 |---|---|---|
 | `HAMMER2IOC_REMOTE_SCAN`, `HAMMER2IOC_REMOTE_ADD`, `HAMMER2IOC_REMOTE_DEL` | read, write and clear one `copyinfo[]` row of the volume header, the row's strings terminated and its type and flags checked before the header takes it; copyids 0 and 255, which the format reserves for an empty row and the local media, refused with `EINVAL`, the add's pick stopping at 254 with `ENOSPC`, and a delete of an empty row answered `ENOENT`; a written row goes to the peer as `LNK_HAMMER2_VOLCONF` | `sys/vfs/hammer2/hammer2_ioctl.c:244-353` |
-| `HAMMER2IOC_REMOTE_REP` | marks the volume header modified and returns 0, or `EROFS` on a read-only device | `sys/vfs/hammer2/hammer2_ioctl.c:359-377` |
+| `HAMMER2IOC_REMOTE_REP` | marks the volume header modified and returns 0, or `EROFS` on a read-only device and `EIO` on one in error | `sys/vfs/hammer2/hammer2_ioctl.c:359-377` |
 | `HAMMER2IOC_SOCKET_GET` | `EOPNOTSUPP` | `sys/vfs/hammer2/hammer2_ioctl.c:383-386` |
 | `HAMMER2IOC_SOCKET_SET` | takes and releases the volume header lock and returns 0 | `sys/vfs/hammer2/hammer2_ioctl.c:392-408` |
 | `HAMMER2IOC_RECLUSTER` | hands a connected stream socket to the message core, the first slot on a block device chosen as the device, since a remote master's proxy can be the focus | `sys/vfs/hammer2/hammer2_ioctl.c:204-238` |
 
-What the rows drive, a remote member registered from a span and read
-through the XOP API, is the remote element of the same note, built since
-1.0.46; the Replication and IncrementalReplication rows above read it.
+A consumer that wants bulkfree without waiting runs the scan on a thread
+of its own.
 
-The one name not carried is the asynchronous form of an ioctl this port
-does carry, so a consumer that wants bulkfree without waiting composes it
-by running the scan on its own thread; it is not a missing operation, it
-is a missing convenience, and the difference matters when sizing a port
-against upstream.
-
-A 32-bit process on a 64-bit kernel is refused: the port sets
-`.unlocked_ioctl` and no `.compat_ioctl`, so every command answers it
-`ENOTTY`, read on a guest with one program built both ways. The structures
-hold a pointer in one place, `hammer2_ioc_volume_list`, whose translation
-would be written for no known caller.
+A 32-bit process on a 64-bit kernel is refused every command with
+`ENOTTY`, since the port sets `.unlocked_ioctl` and no `.compat_ioctl`;
+read on a guest with one program built both ways. The structures hold a
+pointer in one place, `hammer2_ioc_volume_list`, whose translation would be
+written for no known caller.
 DEFER(a consumer with a 32-bit userland): `.compat_ioctl`, that structure
 translated and the others' layouts compared under `-m32`.
 
@@ -137,23 +303,19 @@ A mount remounted read-only still takes the row commands. They ask the
 device, which stays open read-write until its last mount is gone, and not
 the mount; a volume first mounted read-only answers `EROFS`.
 
-So the answer to "is every upstream ioctl implemented" is no, by that one
-name, and the answer to "is anything missing that a consumer would
-expect" is the same name. Both statements are here so neither has to be
-inferred.
-
 ### Each command, and what issues it
 
 `hammer2_ioctl()` in `hammer2_vnops.c` is the entry. It copies the
 argument in by the size in the command word, asks for `CAP_SYS_ADMIN`
-on every command but `VERSION_GET` and `INODE_GET`, and hands the
+on every command but `VERSION_GET` and `INODE_GET` (`EPERM`), and hands the
 command to `hammer2_ioctl_impl()` in `hammer2_ioctl.c`, whose handlers
 are named `hammer2_ioctl_` and the command in lower case. DragonFly
 leaves `BULKFREE_SCAN` open to any user and the FreeBSD port checks no
 command; the comment above the entry has the reasoning. The commands
 marked "writes" refuse a read-only mount with `EROFS`, a device in
 error with `EIO`, and a frozen filesystem with `EBUSY` where a VFS
-write would sleep.
+write would sleep. `REMOTE_ADD`, `REMOTE_DEL` and `REMOTE_REP` do too, and
+the first two answer `EBUSY` for a row that holds a lease term.
 
 The directive column is DragonFly's `hammer2(8)` at `250a8b4`
 (`sbin/hammer2`). The last column is what issues the command in this
@@ -167,14 +329,14 @@ not repeated. No gate compares these rows with the dispatch.
 | `INODE_GET` | `stat`, `printinode`, and `setcomp` and `setcheck` before they set | returns the inode's metadata as the media holds it | `test/hammer2-ioctl-exercise.c`, `test/h2ioctl-remote.c` |
 | `INODE_SET` | `setcomp`, `setcheck`, `clrcheck` | writes: the fields the bits of `ino->flags` select, `HAMMER2IOC_INODE_FLAG_CHECK` the check algorithm, `HAMMER2IOC_INODE_FLAG_COMP` the compression algorithm, `HAMMER2IOC_INODE_FLAG_IQUOTA` and `HAMMER2IOC_INODE_FLAG_DQUOTA` the inode and data quotas and `HAMMER2IOC_INODE_FLAG_COPIES` the copies count; a check or compression method the format does not name is refused with `EINVAL` | `script/inode-set-algo.sh`, both files above |
 | `PFS_GET` | `pfs-list`, `snapshot` | reads one PFS under the super-root, by key or as the next after a key | `test/hammer2-ioctl-exercise.c`; the scripts that run `pfs-list` |
-| `PFS_LOOKUP` | `pfs-clid`, `pfs-fsid`, `pfs-delete` | finds a PFS by name | `test/h2attach.c`, `test/h2ioctl-remote.c` |
+| `PFS_LOOKUP` | `pfs-clid`, `pfs-fsid`, `pfs-delete` | finds a PFS by name | `test/h2attach.c`, `test/h2ioctl-remote.c`; the scripts that run `pfs-clid` |
 | `PFS_CREATE` | `pfs-create` | writes: creates a PFS under the super-root | `test/h2ioctl-remote.c`; the scripts that run `pfs-create` |
 | `PFS_DELETE` | `pfs-delete` | writes: destroys a PFS under the super-root | `test/h2ioctl-remote.c`; the scripts that run `pfs-delete` |
 | `PFS_SNAPSHOT` | `snapshot`, `snapshot-debug` | writes: the Snapshot row above | both exercisers; the scripts that run `snapshot` |
 | `BULKFREE_SCAN` | `bulkfree` | writes: syncs every PFS on the device, then runs one bulkfree pass | both exercisers; `script/bulkfree.sh` |
 | `DESTROY` | `destroy`, `destroy-inum` | writes: deletes a directory entry by name or an inode by number without an unlink's checks, on a `HAMMER2_INVARIANTS` build, and is `EOPNOTSUPP` on any other | nothing in this tree |
-| `GROWFS` | `growfs` | writes: grows the filesystem to the size of its partition and syncs | `test/h2ioctl-remote.c` |
-| `EMERG_MODE` | `emergency-mode-enable`, `emergency-mode-disable` | sets or clears emergency mode on the PFS and on each local device under it | `script/cluster-wire.sh`, through the directive |
+| `GROWFS` | `growfs` | writes: grows the filesystem to the size of its partition and syncs, or fails as "Growing a volume" above says | `test/h2ioctl-remote.c`, on a device in error alone |
+| `EMERG_MODE` | `emergency-mode-enable`, `emergency-mode-disable` | sets or clears emergency mode, "Mounting" above, on the PFS and on each local device under it | `script/cluster-wire.sh`, through the directive |
 | `DEBUG_DUMP` | `dumpchain` | prints the inode's chains to the kernel log on a `HAMMER2_INVARIANTS` build, and is `EOPNOTSUPP` on any other | nothing in this tree |
 | `VOLUME_LIST` | `volume-list` | lists the filesystem's volumes into an array the caller points at | `script/pfs-domains.sh`, through the directive |
 | `VOLUME_LIST2` | none | the same list in one fixed structure, with no pointer to follow | `test/hammer2-ioctl-exercise.c` |

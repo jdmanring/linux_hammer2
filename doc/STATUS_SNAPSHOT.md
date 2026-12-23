@@ -213,9 +213,18 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   answered for a tree the holder's 30 s sync committed. Since 1.0.173
   a clean remount read-only hands the term over at once where the
   replica's last credited pass holds the holder's tree, and the other
-  member is refused `EROFS` where it does not.
+  member is refused `EROFS` where it does not. Since 1.0.174 a
+  device holds one connection for each other member, seven at most,
+  named by the key its link proved.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
+- **Growing a volume**: a growth past 2, 4 or 6 GiB fails and stops
+  writes on every mounted HAMMER2 volume until the module is unloaded, and
+  a version 1 volume that grew is refused at its next mount
+  (`doc/README.capabilities.md`, "Growing a volume").
+- **Extended attributes, ACLs, inode flags**: the format has none, and
+  file capabilities go with them. `script/capabilities.sh` reads what
+  each call answers.
 - **Swap files**: not supported; the port has no `->swap_activate`.
 - **More than one volume in one filesystem**: a filesystem formatted
   across two images mounts here by the device pair (`/dev/a:/dev/b@LABEL`)
