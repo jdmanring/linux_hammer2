@@ -702,9 +702,15 @@ CLIENTCUT=${H2_LEASE_CLIENTCUT:-thaw}
 # H2_LEASE_HEALTHY=behind: H's threads frozen, L writes one more file with
 # no sync before its remount: the term ends held and H is refused EROFS.
 # H thawed, L is elected again, syncs, releases, and H is elected.
+# H2_LEASE_HEALTHY=shared: the files one holder leaves in memory and the
+# next changes. L writes six, reads them back and keeps two open; H, elected,
+# appends to one, truncates one, rewrites a block of one, renames one and
+# deletes one. L, a replica, reads what H has, by name and through the open
+# descriptors, before it takes the term back and after, and appends to the
+# file H had grown: H then reads its own bytes with L's behind them.
 # Expected readings in p8-notes/lease32/expected.md.
 HEALTHY=${H2_LEASE_HEALTHY:-tree}
-case $HEALTHY in tree|behind) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_HEALTHY is tree or behind" >&2; exit 2;; esac
+case $HEALTHY in tree|behind|shared) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_HEALTHY is tree, behind or shared" >&2; exit 2;; esac
 case $CLIENTCUT in thaw|held) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_CLIENTCUT is thaw or held" >&2; exit 2;; esac
 # H2_LEASE=relink, section 13's "transport reconnect during
 # synchronization" and section 14's reconnection: L, elected at term 1
@@ -2174,6 +2180,50 @@ umount)
 	;;
 inums)	# inums <tag>: the numbers and 512-byte blocks of CL's files
 	echo "$2-list $(find $C -type f -printf '%i:%b ' 2>/dev/null)";;
+share)
+	# share <tag> <step>: the shared cell's files; every step ends in one
+	# line of what this member reads, name=size/sum a file or name=- for none
+	l=$C/lease-
+	case $3 in
+	make)	for f in app cut mid; do head -c 1048576 /dev/urandom > ${l}$f; done
+		for f in ren del keep; do head -c 65536 /dev/urandom > ${l}$f; done
+		sync -f $C; echo "$2-rc $?";;
+	hold)	setsid python3 -c '
+import hashlib, os, signal, sys
+fd = {n: os.open(sys.argv[1] + n, os.O_RDONLY) for n in ("app", "del")}
+for n in fd: os.pread(fd[n], 1 << 22, 0)
+def say(*a):
+    w = []
+    for n in sorted(fd):
+        try:
+            z = os.fstat(fd[n]).st_size
+            w.append("%s=%d/%s" % (n, z, hashlib.sha256(os.pread(fd[n], 1 << 22, 0)).hexdigest()[:8]))
+        except OSError as e:
+            w.append("%s=%s" % (n, os.strerror(e.errno).replace(" ", "_")))
+    with open("/tmp/h2sh.tmp", "w") as f: f.write(" ".join(w))
+    os.rename("/tmp/h2sh.tmp", "/tmp/h2sh.said")
+signal.signal(signal.SIGUSR1, say)
+open("/tmp/h2sh.pid", "w").write(str(os.getpid()))
+while True: signal.pause()' $l < /dev/null > /dev/null 2>&1 &
+		n=0; until [ -s /tmp/h2sh.pid ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done;;
+	said)	rm -f /tmp/h2sh.said; kill -USR1 "$(cat /tmp/h2sh.pid)"
+		n=0; until [ -e /tmp/h2sh.said ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+		echo "$2-said $(cat /tmp/h2sh.said)"; exit 0;;
+	drop)	kill "$(cat /tmp/h2sh.pid)"; echo "$2-rc $?"; rm -f /tmp/h2sh.pid; exit 0;;
+	change)	e=0
+		head -c 1048576 /dev/urandom >> ${l}app || e=1; truncate -s 4096 ${l}cut || e=1
+		dd if=/dev/urandom of=${l}mid bs=64k count=1 seek=3 conv=notrunc 2> /dev/null || e=1
+		mv ${l}ren ${l}ner || e=1; rm ${l}del || e=1; head -c 65536 /dev/urandom > ${l}new || e=1
+		sync -f $C || e=1; echo "$2-rc $e";;
+	append)	head -c 65536 /dev/urandom > /tmp/h2sh.add; cat /tmp/h2sh.add >> ${l}app; e=$?; cp /tmp/h2sh.add ${l}add || e=1
+		sync -f $C || e=1; echo "$2-rc $e"
+		echo "$2-head $(head -c 2097152 ${l}app | sha256sum | cut -c1-8)"; echo "$2-tail $(tail -c 65536 ${l}app | sha256sum | cut -c1-8) $(sha256sum < /tmp/h2sh.add | cut -c1-8)";;
+	esac
+	w=; for f in app cut mid ren del keep ner new add; do
+		if [ -e ${l}$f ]; then w="$w $f=$(stat -c %s ${l}$f)/$(sha256sum < ${l}$f 2>/dev/null | cut -c1-8)"; else w="$w $f=-"; fi
+	done
+	echo "$2-look$w"; echo "$2-names $(ls $C | sed -n 's/^lease-//p' | sort | tr '\n' ' ')"
+	;;
 small)	# small <tag> [<file>]: 200 bytes written, or another's read back
 	[ -n "${3:-}" ] || { head -c 200 /dev/urandom > $C/lease-$2 && sync $C/lease-$2; echo "$2-rc $?"; }
 	f=$C/lease-${3:-$2}; echo "$2-stat $(stat -c '%i %s %b' "$f" 2>&1)"
@@ -4016,6 +4066,21 @@ if [ "$LEASE" != 0 ]; then
 		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh waitver dw "$(num "$(val $LL dq-ver0)" 0)" &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; };;
 	healthy)
+		if [ "$HEALTHY" = shared ]; then
+		phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh ackms 60000 && phase $LH lease.sh ackms 60000 &&
+		    phase $LL lease.sh snap ls && phase $LL lease.sh share sa make && phase $LL lease.sh share sb hold &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" keep &&
+		    phase $LL lease.sh cro lo remount && phase $LH lease.sh rw hp &&
+		    phase $LL lease.sh demoted dm "$(num "$(val $LL ls-ver0)" 0)" && phase $LL lease.sh snap lt && phase $LH lease.sh share hc change &&
+		    phase $LL lease.sh pass lp "$(num "$(val $LL lt-ver0)" 0)" new &&
+		    phase $LL lease.sh share l1 look && phase $LL lease.sh share l1 said &&
+		    phase $LH lease.sh cro ho remount && phase $LL lease.sh rw lr &&
+		    phase $LL lease.sh share l2 look && phase $LL lease.sh share l2 said &&
+		    phase $LH lease.sh demoted dn "$(num "$(val $LH cp-ver1)" 0)" && phase $LH lease.sh snap ht &&
+		    phase $LL lease.sh share l3 append && phase $LL lease.sh share l3 said && phase $LL lease.sh share l4 drop &&
+		    phase $LH lease.sh pass hq "$(num "$(val $LH ht-ver0)" 0)" add && phase $LH lease.sh share h3 look &&
+		    phase $LL lease.sh cro lz remount
+		else
 		phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LL lease.sh ackms 60000 && phase $LH lease.sh ackms 60000 && phase $LL lease.sh snap ls &&
@@ -4030,7 +4095,8 @@ if [ "$LEASE" != 0 ]; then
 		    { [ "$HEALTHY" = behind ] || { hs=$(date +%s%N) && phase $LH lease.sh cro ho remount && phase $LL lease.sh rw lr &&
 			echo "L hs-ms $(( ($(date +%s%N) - hs) / 1000000 ))" >> "$W/out" &&
 			phase $LH lease.sh demoted dn "$(num "$(val $LH cp-ver1)" 0)" &&
-			phase $LL lease.sh acks wc 10 && phase $LL lease.sh cro lz remount; }; };;
+			phase $LL lease.sh acks wc 10 && phase $LL lease.sh cro lz remount; }; }
+		fi;;
 	ackcut)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && phase $LL lease.sh ackms 10000 &&
 		    phase $LL lease.sh write lw2 && phase $LH lease.sh onmedia acm lw2 &&
@@ -4721,6 +4787,18 @@ if [ "$LEASE" != 0 ]; then
 		fingerprint "$FIXDIR/wire-a.img" > "$W/fp.a"; fingerprint "$FIXDIR/wire-b.img" > "$W/fp.b"
 		cp "$W/fp.a" "$FIXDIR/wire-run-$stamp-fp-a.txt"; cp "$W/fp.b" "$FIXDIR/wire-run-$stamp-fp-b.txt"
 		nf=$(grep -c ' FILE$' "$W/fp.$(printf %s "$LH" | tr AB ab)" 2>/dev/null)
+		if [ "$HEALTHY" = shared ]; then
+			lk() { val "$1" $2-look; }; one() { val "$1" $2 | tr ' ' '\n' | sed -n "s/^$3=//p"; }
+			hl=$(lk "$LH" hc); oa="app=$(one "$LH" hc-look app)"
+			[ "$(val "$LL" sa-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(val "$LH" hc-rc)" = 0 ] && [ "$(one "$LH" hc-look app | cut -d/ -f1)" = 2097152 ] && [ "$(one "$LH" hc-look mid)" != "$(one "$LL" sa-look mid)" ] && [ "$(one "$LH" hc-look del)" = - ] && [ "$(one "$LH" hc-look keep)" = "$(one "$LL" sa-look keep)" ]; check "shared: L makes six files at term 1, and H, at term 2, changes five of them" $? "L rc $(val "$LL" sa-rc): $(lk "$LL" sa); H rc $(val "$LH" hc-rc): $hl"
+			hand "$LL" lo "$LH" hp 1 && hand "$LH" ho "$LL" lr 2; check "shared: the term goes to H and comes back by remounts, each released and each taken" $? "$(handw "$LL" lo "$LH" hp); $(handw "$LH" ho "$LL" lr)"
+			[ -n "$hl" ] && [ "$(lk "$LL" l1)" = "$hl" ] && [ "$(val "$LL" l1-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, a replica that holds H's tree, reads what H reads" $? "$(lk "$LL" l1); names $(val "$LL" l1-names)"
+			[ -n "$hl" ] && [ "$(lk "$LL" l2)" = "$hl" ] && [ "$(val "$LL" l2-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, the holder again, reads what H left" $? "$(lk "$LL" l2); names $(val "$LL" l2-names)"
+			for k in l1 l2; do case "$(val "$LL" $k-said)" in "$oa del="[A-Z]*) ;; *) false; break;; esac; done; check "shared: through descriptors L kept open the grown file is H's and the deleted one an error" $? "replica $(val "$LL" l1-said); holder $(val "$LL" l2-said)"
+			t=$(val "$LL" l3-tail); [ "$(val "$LL" l3-rc)" = 0 ] && [ "$(one "$LL" l3-look app | cut -d/ -f1)" = 2162688 ] && [ "$(val "$LL" l3-head)" = "$(one "$LH" hc-look app | cut -d/ -f2)" ] && [ -n "$t" ] && [ "${t% *}" = "${t#* }" ]; check "shared: L's append lands behind H's acknowledged bytes and changes none of them" $? "rc $(val "$LL" l3-rc), app $(one "$LL" l3-look app); first 2 MiB $(val "$LL" l3-head), H's $(one "$LH" hc-look app | cut -d/ -f2); tail $t"
+			[ -n "$(lk "$LL" l3)" ] && [ "$(lk "$LH" h3)" = "$(lk "$LL" l3)" ] && [ "$(val "$LH" h3-names)" = "$(val "$LL" l3-names)" ]; check "shared: H, a replica in its turn, reads what L reads" $? "$(lk "$LH" h3); names $(val "$LH" h3-names)"
+			[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nf" 0)" = 7 ] && cmp -s "$W/fp.a" "$W/fp.b"; check "shared: the two images hold one CL of 7 file entries, entry for entry and block for block, both clean" $? "H $nf entries; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb"
+		else
 		wn=100 want=211 t1=1; [ "$HEALTHY" = tree ] || { wn=10 want=122; }
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && acked "$LL" wa $wn; check "healthy: L elected at term 1 has each of $wn fsyncs and its syncfs answered 0" $? "$(lr "$LL" lm); $(ackedw "$LL" wa $wn)"
 		if [ "$HEALTHY" = behind ]; then
@@ -4747,7 +4825,8 @@ if [ "$LEASE" != 0 ]; then
 			n=$(lrows "$LH" | grep -c .); k=$(lrows "$LH" | grep " term $t2 data_term $t2 held 1 " | grep -c " released 0 "); m=$(lrows "$LL" | grep " term $t2 data_term $t2 held 0 " | grep -c " released 0 ")
 			[ "$n" -ge 1 ] && [ "$k" = "$n" ] && [ "$m" -ge 1 ]; check "healthy: the media carry H's term held and L's record demoted, neither released" $? "H $(rr "$LH") L $(rr "$LL")"
 		fi
-		[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nf" 0)" = "$want" ] && cmp -s "$W/fp.a" "$W/fp.b"; check "healthy: the two images hold one CL of $want file entries, entry for entry and block for block, both clean" $? "H $nf entries; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb";;
+		[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nf" 0)" = "$want" ] && cmp -s "$W/fp.a" "$W/fp.b"; check "healthy: the two images hold one CL of $want file entries, entry for entry and block for block, both clean" $? "H $nf entries; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb"
+		fi;;
 	ackcut)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ]; check "ackcut: L elected at term 1 writes lw and H's pass verifies it onto H's media" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), media lw $(val "$LH" cp-media-lw)"
 		[ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" lw2-rc)" = 0 ] && [ "$(num "$(val "$LL" lw2-own)" 0)" = 1 ]; check "ackcut: L's fsync of lw2 under a 10 s bound returns 0, its own device naming it" $? "${LL:-?} bound $(val "$LL" lease-ack-ms), rc $(val "$LL" lw2-rc) after $(val "$LL" lw2-ms) ms '$(val "$LL" lw2-err)', own $(val "$LL" lw2-own)"
