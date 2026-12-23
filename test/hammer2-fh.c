@@ -258,20 +258,27 @@ keep(int argc, char **argv)
 	return (fd < 0 || close(fd) != 0);
 }
 
+/*
+ * The mount is reached as the working directory: with a cluster's link
+ * ended, an open of its root asks the peer and is refused, and a path walk
+ * is not.
+ */
 static int
 reopen(const char *mnt, const char *in)
 {
 	int f, kept = 0, opened = 0, stale = 0;
-	int fd = open(in, O_RDONLY), mfd = open(mnt, O_RDONLY | O_DIRECTORY);
+	int fd = open(in, O_RDONLY);
 	struct file_handle *h = fh_alloc();
 	size_t n = sizeof(*h) + MAX_HANDLE_SZ;
 	struct stat st;
 
-	if (fd < 0 || mfd < 0)
+	if (fd < 0 || chdir(mnt) != 0) {
+		perror(mnt);
 		return (2);
+	}
 	while (read(fd, h, n) == (ssize_t)n) {
 		kept++;
-		f = open_by_handle_at(mfd, h, O_RDONLY);
+		f = open_by_handle_at(AT_FDCWD, h, O_RDONLY);
 		if (f >= 0 && fstat(f, &st) == 0) {
 			printf("fh-opened %llu\n", (unsigned long long)st.st_ino);
 			opened++;

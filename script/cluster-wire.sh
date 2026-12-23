@@ -2292,7 +2292,7 @@ fh)	# fh <tag> [save]: file handles kept of CL's files, or each opened again
 	if [ "${3:-}" = save ]; then /tmp/h2fh -s /tmp/h2fh.kept $C/lease-*; echo "$2-rc $?"
 	elif [ "${3:-}" = lost ]; then	# with no link: what the decoder itself answers, which open_by_handle_at makes ESTALE and nfsd does not
 		t=/sys/kernel/tracing; mountpoint -q $t || mount -t tracefs nodev $t; echo 'r:h2fh hammer2:hammer2_fh_to_dentry ret=$retval:s64' > $t/kprobe_events; echo "$2-probe $?"
-		echo 1 > $t/events/kprobes/h2fh/enable; /tmp/h2fh -o $C /tmp/h2fh.kept > /dev/null; echo 0 > $t/events/kprobes/h2fh/enable
+		echo 1 > $t/events/kprobes/h2fh/enable; /tmp/h2fh -o $C /tmp/h2fh.kept > /dev/null; echo "$2-run $?"; echo 0 > $t/events/kprobes/h2fh/enable
 		echo "$2-calls $(grep -c 'h2fh: ' $t/trace)"; echo "$2-again $(grep -c 'ret=-110$' $t/trace)"; echo "$2-stale $(grep -c 'ret=-116$' $t/trace)"; echo > $t/kprobe_events
 	else /tmp/h2fh -o $C /tmp/h2fh.kept | sed "s/^fh-/$2-/"; fi;;
 small)	# small <tag> [<file>]: 200 bytes written, or another's read back
@@ -4857,7 +4857,7 @@ if [ "$LEASE" != 0 ]; then
 				# of lw, lw2, lb's directory and lw3, lw alone is still the file it was
 				[ "$(val "$LL" fk-rc)" = 0 ] && [ "$(val "$LL" fo-kept)" = "8 opened 2 stale 6" ] && [ "$(val "$LL" fo-opened | sort -u)" = "$(val "$LL" lw-ino)" ]; check "demote-small: of the two handles L kept of each file, lw's open and each lost file's is stale, its number H's or not" $? "save rc $(val "$LL" fk-rc); kept $(val "$LL" fo-kept); opened $(val "$LL" fo-opened | tr '\n' ' '), lw $(val "$LL" lw-ino)"
 				[ "$(val "$LL" lz-mp) $(val "$LL" lz-df)" = "0 0" ]; check "demote-small: with the link hung up after that pass L's mount is still found by mountpoint and df" $? "mountpoint, df rc $(val "$LL" lz-mp) $(val "$LL" lz-df)"
-				[ "$(val "$LL" lq-probe)" = 0 ] && [ "$(num "$(val "$LL" lq-calls)" 0)" -ge 8 ] && [ "$(num "$(val "$LL" lq-again)" 0)" -ge 4 ]; check "demote-small: and a handle of a file L no longer has in memory is answered try again, not that the file is gone" $? "probe rc $(val "$LL" lq-probe), decodes $(val "$LL" lq-calls), try again $(val "$LL" lq-again), stale $(val "$LL" lq-stale)"
+				[ "$(val "$LL" lq-probe)" = 0 ] && [ "$(num "$(val "$LL" lq-calls)" 0)" -ge 8 ] && [ "$(num "$(val "$LL" lq-again)" 0)" -ge 4 ]; check "demote-small: and a handle of a file L no longer has in memory is answered try again, not that the file is gone" $? "probe rc $(val "$LL" lq-probe), helper rc $(val "$LL" lq-run), decodes $(val "$LL" lq-calls), try again $(val "$LL" lq-again), stale $(val "$LL" lq-stale)"
 				[ "$(val "$LH" hg-rc)" = 0 ] && [ "$(val "$LH" hg-stat)" = "$hn 1048776" ]; check "demote-small: H grows the file to 1 MiB and 200 bytes" $? "rc $(val "$LH" hg-rc), $(val "$LH" hg-stat)"
 			fi
 			n=$(lrows "$LL" | grep -c .); k=$(lrows "$LL" | grep -c " term 2 data_term 2 held 0 cut ")
