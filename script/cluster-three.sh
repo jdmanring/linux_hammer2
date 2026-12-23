@@ -124,7 +124,8 @@
 #             H2_THREE_CONTROL=1 leaves the others' sync threads frozen.
 #   two       a second cluster CM of the same three hosts, over the same three
 #             links. P holds both for 30 s, writing both at once, so each other
-#             member renews two terms on one link. CM is then handed to Q, and
+#             member renews two terms on one link. CM is then handed to Q, the
+#             member whose last copy of it has the lower cut, and
 #             P writes CL while Q writes CM, 30 s, each the other's replica.
 #             The link between the two writers is stopped and both write on,
 #             each answered by the third member; it returns and both catch up.
@@ -224,8 +225,8 @@ cat > "$W/three.sh" <<'GUEST'
 # The second cluster's: mk [<clid>]: CM made, a MASTER of that cluster id,
 # and mounted read-only; mrw and mro <tag>: CM taken and let go by a remount;
 # wr <tag> <secs> <name:dir> ...: a writer a directory, all at once, a 4 KiB
-# file and its fsync ten times a second, then one file lease-<name>; moff:
-# CM unmounted
+# file and its fsync ten times a second, then one file lease-<name>; mcut
+# <tag>: the cut of the last CM snapshot copied; moff: CM unmounted
 P=/sys/module/hammer2/parameters
 RG='remote element CL registered at clindex 1'
 IDL='syncsnap: idle clindex'
@@ -471,6 +472,7 @@ mrw)
 	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"; echo "$2-err $(head -1 /tmp/h2three.err)"
 	n=0; until [ "$(klog 'hammer2: lease elect')" -gt "$n0" ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$2-last $(kl | grep 'hammer2: lease elect' | tail -n +$((n0 + 1)) | tail -1 | sed 's/.*lease elect [^:]*: //')"
+	echo "$2-level $(klog 'hammer2: lease cut .* released the tree this member holds')"
 	echo "$2-mode $(awk -v m=$M '$2 == m { split($4, o, ","); print o[1] }' /proc/mounts)"
 	;;
 mro)
@@ -493,6 +495,9 @@ wr)
 	wait
 	for w; do cat /tmp/h2wr-${w%%:*}.out; done
 	echo "$t-lapsed $(klog 'lease: term [0-9]* lapsed')"
+	;;
+mcut)
+	echo "$2-cut $(kl | sed -n 's/.*remote snapshot CM.h2sync-src tid \([0-9a-f]\{16\}\) .*/\1/p' | tail -1)"
 	;;
 moff)
 	umount $M; echo "cm-umount $?"
@@ -1024,7 +1029,10 @@ steps_two() {
 	# 1: both held by P
 	phase $P three.sh wr both 30 ca:/mnt/h2c mb:/mnt/h2m
 	for g in $Q $S; do phase $g three.sh has h3 ca; phase $g three.sh has h4 mb; done
-	# 2: two writers
+	# 2: two writers, the second the member that copied CM's last tree in
+	# the earlier snapshot, so the release names the other's cut
+	for g in $Q $S; do phase $g three.sh mcut c4; done
+	S=$(higher c4 "$Q" "$S"); Q=$(other "$P" "$S")
 	phase $P three.sh mro m2o; phase $Q three.sh mrw m3; MT=$((MT + 1))
 	two() { phase $P three.sh wr $1 30 $2:/mnt/h2c & tp=$!; phase $Q three.sh wr $1 30 $3:/mnt/h2m; wait $tp; }
 	two each cb mc
@@ -1274,7 +1282,7 @@ checks_two() {
 	is $M1 m1-mode rw && if [ $M1 != $P ]; then mw $M1 m1 1 && mw $P m2 2; else mw $P m1 1; fi; check "elect: P, which holds CL, is given CM's term too" $? "$M1 $(val $M1 m1-last)$([ $M1 = $P ] || echo "; $P $(val $P m2-last)")"
 	cg $P ca && cg $P mb && is $P both-lapsed 0; check "one holder: P writes both for 30 s, three times the bound, and keeps both terms" $? "$(cw $P ca); $(cw $P mb); lapses $(val $P both-lapsed)"
 	got $Q h3 && got $S h3 && got $Q h4 && got $S h4; check "one holder: both others copy both" $? "CL $(gotw $Q h3); $(gotw $S h3); CM $(gotw $Q h4); $(gotw $S h4)"
-	mw $Q m3 $MT; check "elect: Q is elected in CM as P goes on holding CL" $? "$Q $(val $Q m3-last)"
+	[ "$(val $Q c4-cut)" != "$(val $S c4-cut)" ] && ge $Q m3-level 1 && mw $Q m3 $MT; check "elect: the member with the same tree at the lower cut is elected in CM, P holding CL" $? "$Q cut $(val $Q c4-cut), $S cut $(val $S c4-cut), told so $(val $Q m3-level); $(val $Q m3-last)"
 	cg $P cb && cg $Q mc && is $P each-lapsed 0 && is $Q each-lapsed 0; check "two writers: P writes CL and Q writes CM at once, and each fsync is answered 0" $? "$(cw $P cb); $(cw $Q mc); lapses $(val $P each-lapsed) $(val $Q each-lapsed)"
 	got $S h5 && got $S h6 && got $Q h5 && got $P h6; check "two writers: each is the other's replica, and the third member has both" $? "$(gotw $S h5); $(gotw $S h6); $(gotw $Q h5); $(gotw $P h6)"
 	is $P e1-silent 1 && is $Q e1-silent 1 && cg $P cd && cg $Q md && is $P cut-lapsed 0 && is $Q cut-lapsed 0; check "cut: with no link between the two writers each writes on, answered by the third member" $? "$(cw $P cd); $(cw $Q md); lapses $(val $P cut-lapsed) $(val $Q cut-lapsed)"
