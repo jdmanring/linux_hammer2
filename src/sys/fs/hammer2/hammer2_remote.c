@@ -1986,6 +1986,10 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	 * runs the reply callback on this thread, which takes it.  The state
 	 * keeps the link's writer and its iocom from here to the callback.
 	 */
+#if defined(HAMMER2_LOCKDEBUG)
+	hammer2_debug_hold(xchg(&hammer2_rcall_write_hold_ms, 0),
+	    "remote call's write");
+#endif
 	kdmsg_msg_write(msg);
 
 	return (call);

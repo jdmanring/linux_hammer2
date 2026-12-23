@@ -436,6 +436,13 @@ module_param_named(dmsg_abort_hold_ms, hammer2_dmsg_abort_hold_ms, uint,
 unsigned int hammer2_rcall_open_hold_ms;
 module_param_named(rcall_open_hold_ms, hammer2_rcall_open_hold_ms, uint,
     0644);
+/*
+ * Linux: and the next to have made one sleeps this long, once, before it
+ * writes it, so the device carrying the link can be unmounted in between.
+ */
+unsigned int hammer2_rcall_write_hold_ms;
+module_param_named(rcall_write_hold_ms, hammer2_rcall_write_hold_ms, uint,
+    0644);
 
 /*
  * Linux: the mounted PFS one of whose elements carries the label, for the

@@ -1943,8 +1943,9 @@ kdmsg_msg_alloc_locked(kdmsg_state_t *state, uint32_t cmd,
  * writer thread has begun to exit.  The writer waits for every state in the
  * trees before it goes, and sets EXITNOACC under msglk before it looks, so
  * the flag tested and the state inserted under one hold of msglk leave no
- * state behind it.  One inserted after the writer is gone has nobody to end
- * it: kdmsg_drain_msg() fails a state's children and not the state.
+ * state behind it.  One inserted after the writer is gone keeps nothing
+ * waiting: kdmsg_iocom_uninit() returns with the state's owner still on its
+ * way to kdmsg_msg_write(), which then reads an iocom freed with its device.
  */
 kdmsg_msg_t *
 kdmsg_msg_alloc_open(kdmsg_iocom_t *iocom, uint32_t cmd,
