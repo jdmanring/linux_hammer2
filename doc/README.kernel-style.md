@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:6968`), the same form checkpatch reads at
+(`hammer2_remote.c:6972`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -835,7 +835,7 @@ seven continuation lines counted for their spaces, and an `EBUSY` and an
 clusters on one host asked for: four more BSD-style returns, and five
 indented continuation lines of prototypes. No category is new.
 
-2,087 to 2,094 with the snapshot request made without the mount lock: BSD-style
+2,087 to 2,096 with the snapshot request made without the mount lock: BSD-style
 returns and indented continuation lines of the new function. No category is
 new.
 

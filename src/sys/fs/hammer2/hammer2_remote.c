@@ -3002,7 +3002,10 @@ struct hammer2_rcand {
  * lock waited for the other's until the bound failed both passes.  Returns
  * with the lock held on 0 and without it on an errno; what the lock covers
  * may have changed in between, and is the caller's to read again.  A
- * snapshot not registered here is given back.
+ * snapshot that fails a check here is given back.  One whose lock was
+ * refused is left with the master, which answers the next request with it:
+ * the holder may be a delete waiting for this thread to stop, and a second
+ * wait for the peer would be spent under its lock.
  *
  * The master's sync of what it holds dirty runs inside the bound.  One that
  * outlasts it fails the pass, and the next pass is answered with the snapshot
@@ -3104,8 +3107,10 @@ hammer2_remote_snapshot_take(hammer2_thread_t *thr, int clindex,
 	}
 
 	if (!hammer2_sync_mntlk(thr)) {
-		error = EAGAIN;
-		goto back;
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+		hammer2_remote_dev_drop(cdev);
+		return (EAGAIN);
 	}
 	/* the slot's name is this device's while the slot is */
 	error = pmp->pfs_hmps[clindex] == cdev ? EINVAL : ENOTCONN;
@@ -3133,7 +3138,6 @@ hammer2_remote_snapshot_take(hammer2_thread_t *thr, int clindex,
 	}
 	if (error) {
 		hammer2_lk_unlock(&hammer2_mntlk);
-back:
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
 		hammer2_remote_snapshot_del(cdev, &clid, name);

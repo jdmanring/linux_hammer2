@@ -1069,12 +1069,16 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 	 * is freed above, and the master deletes the snapshot itself at
 	 * SNAPDEL, named by the cluster id the freed PFS carried.  The link's
 	 * loss is not this delete's failure: the master deletes what a lost
-	 * link left at the link's end.
+	 * link left at the link's end.  A caller that keeps the lock sends
+	 * nothing, since the master's service of it waits for the master's
+	 * own; what it leaves goes at the link's end or at this host's next
+	 * request.
 	 */
 	if (conn) {
 		/* Linux: see hammer2_snapdel_hold_ms */
 		HAMMER2_DEBUG_HOLD(hammer2_snapdel_hold_ms, "snapshot freed");
-		error = hammer2_remote_snapshot_del(hmp, &clid, name);
+		error = (flags & HAMMER2_PFSDEL_LOCKED) ? 0 :
+		    hammer2_remote_snapshot_del(hmp, &clid, name);
 		hammer2_remote_dev_drop(hmp);
 		return (error == ENOTCONN ? 0 : error);
 	}

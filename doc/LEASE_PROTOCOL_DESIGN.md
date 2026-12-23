@@ -3482,10 +3482,13 @@ to ask and takes it again to register the snapshot
 (`hammer2_sync_snap_remote()`). The slot, the holder and the lease record
 may have changed in between: each is read again, and a snapshot that no
 longer serves the pass is given back. The snapshot's delete goes over the
-link too, so every end of a pass sends it with the lock let go. The cell
-holds both writers' passes at the request for 300 ms
-(`snapreq_hold_ms`), which makes them ask together, and its control keeps
-the lock over the wait.
+link too, so every end of a pass sends it with the lock let go, and a
+caller that must keep the lock sends none: the master drops what is left
+at the link's end or at the next request. Two busy hosts seldom meet, since
+a pass of one cannot end while the other holds its lock. The cell freezes
+the sync threads of both writers, thaws them together and holds each first
+pass 3 s at its request (`snapreq_hold_ms`); its control keeps the lock over
+the wait.
 
 ### The lease over N members, as built
 
@@ -3786,7 +3789,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3620`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3624`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its

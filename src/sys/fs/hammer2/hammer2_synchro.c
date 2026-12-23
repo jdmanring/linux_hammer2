@@ -1658,10 +1658,10 @@ hammer2_sync_snap_remote(hammer2_thread_t *thr, int m, const char *name,
 	    &held[1]);
 	if (READ_ONCE(pmp->lease_holder) || term[0] != term[1] ||
 	    cut[0] != cut[1] || dterm[0] != dterm[1] || held[0] != held[1]) {
-		pr_info("hammer2: syncsnap: clindex %d: the term moved while the source was asked, no pass\n",
-		    thr->clindex);
-		hammer2_pfs_delete_byname((*spmpp)->pfs_hmps[0], name,
+		error = hammer2_pfs_delete_byname((*spmpp)->pfs_hmps[0], name,
 		    HAMMER2_PFSDEL_GIVEUP);
+		pr_info("hammer2: syncsnap: clindex %d: the term moved while the source was asked, no pass, delete error %d\n",
+		    thr->clindex, error);
 		*spmpp = NULL;
 		thr->lock_busy = 1;	/* the next pass at once */
 		return (EAGAIN);
@@ -1804,7 +1804,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * the same, copies nothing, and is counted as a pass.
 		 *
 		 * XXX Linux: a remote master's device is a connection, on
-		 * which hammer2_pfs_snapshot() has the master take the
+		 * which hammer2_sync_snap_remote() has the master take the
 		 * snapshot on its own device and serve it over the link
 		 * (doc/CLUSTER_PROTOCOL_DESIGN.md, the client side), so it is
 		 * a source like a local one from here on.
