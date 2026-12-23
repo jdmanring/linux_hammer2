@@ -2845,6 +2845,7 @@ hammer2_primary_sync_thread(void *arg)
 	bzero(&thr->last_meta, sizeof(thr->last_meta));
 	thr->tgt_valid = 0;
 	thr->tgt_left = 0;
+	thr->lock_busy = 0;		/* Linux */
 	thr->pruned_since = 0;		/* XXX Linux: lever 2's audit */
 	thr->whole_term = 0;		/* XXX Linux: 7b */
 	thr->hinted = 0;		/* Linux */

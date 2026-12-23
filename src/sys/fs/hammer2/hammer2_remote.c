@@ -4798,40 +4798,57 @@ hammer2_lease_asker_level(hammer2_pfs_t *pmp, const hammer2_volconf_t *rec,
     const hammer2_volconf_t *asker, const struct uuid *fsid)
 {
 	const struct hammer2_lease_ack *a;
+	bool level = false;
 	int i;
 
 	if ((rec->lease_flags & HAMMER2_LEASEF_RELEASED) == 0 ||
 	    asker->lease_data_term != rec->lease_data_term ||
 	    asker->lease_cut >= rec->lease_cut)
 		return (false);
-	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
+	hammer2_spin_sh(&pmp->blockset_spin);
+	for (i = 0; i < HAMMER2_MAXPEERS && !level; ++i) {
 		a = &pmp->lease_acks[i];
-		if (a->level && a->term == rec->lease_data_term &&
+		level = a->level && a->term == rec->lease_data_term &&
 		    a->cut == asker->lease_cut &&
-		    bcmp(&a->fsid, fsid, sizeof(*fsid)) == 0)
-			return (true);
+		    bcmp(&a->fsid, fsid, sizeof(*fsid)) == 0;
 	}
-	return (false);
+	hammer2_spin_unsh(&pmp->blockset_spin);
+	return (level);
 }
 
 /*
- * Linux: a member that let its term go says that this one, whose record was
- * sent as *mine, holds the tree it released, so this one's rows take the cut
- * of that release and the compare reads the two level.  A level recorded
- * since the question is not touched.  Under hammer2_mntlk; the grant that
- * follows commits it, and a cut on the media without one is as true.
+ * Linux: the cut of the release, when a member that let its term go says that
+ * this one, whose record was sent as *mine, holds the tree it released; else
+ * 0.  The election's compare then reads the two level.
+ */
+static uint64_t
+hammer2_lease_cut_level(const hammer2_volconf_t *mine,
+    const hammer2_volconf_t *rec, const char *label)
+{
+	if ((rec->lease_flags & HAMMER2_LEASEF_LEVEL) == 0 ||
+	    rec->lease_data_term != mine->lease_data_term ||
+	    rec->lease_cut <= mine->lease_cut)
+		return (0);
+	pr_info("hammer2: lease cut %016llx level with %016llx: %s released the tree this member holds\n",
+	    (unsigned long long)mine->lease_cut,
+	    (unsigned long long)rec->lease_cut, label);
+	return (rec->lease_cut);
+}
+
+/*
+ * Linux: this member's rows take that cut once it granted itself the term,
+ * and the held record's commit carries it.  Not before: a candidate that
+ * cannot take a term would be left with a record that leads members holding
+ * the same tree, which nobody may be there to tell.  Under hammer2_mntlk.
  */
 static void
-hammer2_lease_cut_level(hammer2_pfs_t *pmp, const hammer2_volconf_t *mine,
-    const hammer2_volconf_t *rec, const char *label)
+hammer2_lease_cut_raise(hammer2_pfs_t *pmp, uint64_t data_term, uint64_t cut)
 {
 	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
 	hammer2_volconf_t *v;
 	int i;
 
-	if (hmp == NULL || (rec->lease_flags & HAMMER2_LEASEF_LEVEL) == 0 ||
-	    rec->lease_data_term != mine->lease_data_term ||
-	    rec->lease_cut <= mine->lease_cut)
+	if (hmp == NULL)
 		return;
 	hammer2_voldata_lock(hmp);
 	hammer2_voldata_modify(hmp);
@@ -4839,14 +4856,10 @@ hammer2_lease_cut_level(hammer2_pfs_t *pmp, const hammer2_volconf_t *mine,
 		v = &hmp->voldata.copyinfo[i];
 		if (v->copyid != 0 &&
 		    bcmp(&v->pfs_clid, &pmp->pfs_clid, sizeof(v->pfs_clid)) == 0 &&
-		    v->lease_data_term == mine->lease_data_term &&
-		    v->lease_cut == mine->lease_cut)
-			v->lease_cut = rec->lease_cut;
+		    v->lease_data_term == data_term && v->lease_cut < cut)
+			v->lease_cut = cut;
 	}
 	hammer2_voldata_unlock(hmp);
-	pr_info("hammer2: lease cut %016llx level with %016llx: %s released the tree this member holds\n",
-	    (unsigned long long)mine->lease_cut,
-	    (unsigned long long)rec->lease_cut, label);
 }
 
 /*
@@ -5931,7 +5944,7 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 	struct uuid myfsid;
 	const char *why = "elected";
 	uint32_t top;
-	uint64_t want = 0;
+	uint64_t want = 0, level = 0, cut, data_term;
 	unsigned long asked = 0, lease;
 	unsigned int ticket;
 	int error, serror, members, nv = 0, nrec = 1, votes = 0;
@@ -6020,9 +6033,16 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		if (v[i].rec.lease_flags & HAMMER2_LEASEF_RELEASED)
 			hammer2_lease_promise_end(pmp, &v[i].fsid,
 			    v[i].rec.lease_term);
-		hammer2_lease_cut_level(pmp, &mine, &v[i].rec, v[i].label);
+		level = max(level, hammer2_lease_cut_level(&mine, &v[i].rec,
+		    v[i].label));
 	}
+	cut = mine.lease_cut;
+	data_term = mine.lease_data_term;
 	hammer2_lease_record(pmp, &mine);
+	if (mine.lease_cut != cut || mine.lease_data_term != data_term)
+		level = 0;	/* a pass recorded a level since the question */
+	if (level)
+		mine.lease_cut = level;
 	if (nrec * 2 <= members) {
 		error = ENOTCONN;
 		why = "fewer than a majority's records";
@@ -6065,6 +6085,8 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 		goto out;
 	}
 	votes = 1;
+	if (level)
+		hammer2_lease_cut_raise(pmp, data_term, level);
 	hammer2_lease_record(pmp, &mine);
 	hammer2_lk_unlock(&hammer2_mntlk);
 	HAMMER2_LEASE_FAIL_AT("persist", want);
