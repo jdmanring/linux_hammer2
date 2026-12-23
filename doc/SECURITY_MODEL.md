@@ -77,6 +77,10 @@ and every cluster request on the host wait, and then holds the device's
 bulkfree lock across a pass over its metadata, which delays any other
 scan. `test-fixtures.sh` reads the refusal as an unprivileged user.
 
+The immutable and append-only flags that DragonFly's `chflags` sets are
+kept in the inode and not enforced here: a file they protect on DragonFly
+is protected on this port by its mode bits alone.
+
 ## The cluster link
 
 - **Transport**: TCP carrying DragonFly's `dmsg` frames, plaintext unless

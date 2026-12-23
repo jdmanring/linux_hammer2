@@ -228,9 +228,12 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   on the roadmap").
 - **Growing a volume**: one device only; a filesystem over several is
   refused, `EOPNOTSUPP` (`doc/README.capabilities.md`, "Growing a volume").
-- **Extended attributes, ACLs, inode flags**: the format has none, and
-  file capabilities go with them. `script/capabilities.sh` reads what
-  each call answers.
+- **Extended attributes, ACLs**: the format has none, and file
+  capabilities go with them. `script/capabilities.sh` reads what each
+  call answers.
+- **File flags**: DragonFly's `chflags` sets them in the inode, and this
+  port keeps them without acting on them, so a file marked immutable
+  there can be written and removed here.
 - **Swap files**: not supported; the port has no `->swap_activate`.
 - **More than one volume in one filesystem**: a filesystem formatted
   across two images mounts here by the device pair (`/dev/a:/dev/b@LABEL`)

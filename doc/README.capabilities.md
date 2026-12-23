@@ -31,7 +31,8 @@ lists the runs made for this page, and the entry of 1.0.169 the rest.
 | One writer among two or three hosts | works, limited, a development surface until 1.1.0 |
 | Filling a volume | works, as a user or as root; removes go on after writes stop. See Reservation |
 | Growing a volume | works on one device, mounted; see "Growing a volume" |
-| Extended attributes, ACLs, file capabilities, inode flags | not here; the format has no place for them |
+| Extended attributes, ACLs, file capabilities | not here; the format has no place for them |
+| File flags (`chattr`) | not here. The format has a field, which DragonFly's `chflags` sets, and this port keeps it and does not act on it: a file marked immutable there can be written and removed here |
 | `O_DIRECT`, reflink, `O_TMPFILE`, swap files, idmapped mounts | not here |
 | Quotas, encryption, a second copy of a block, online scrub or repair | not here |
 
@@ -112,7 +113,7 @@ takes its other path.
 |---|---|
 | extended attributes: `user`, `trusted`, `security` | `EOPNOTSUPP`, and an empty list. File capabilities (`setcap`) and SELinux labels are therefore not kept |
 | POSIX ACLs | `EOPNOTSUPP`; mode bits are the only permissions |
-| inode flags (`chattr`, `lsattr`), project ids | `ENOTTY` |
+| inode flags (`chattr`, `lsattr`), project ids | `ENOTTY`; flags set on DragonFly are kept and not enforced |
 | modification and change times | stored in microseconds; a time before 1970 is stored as 0, and the top is past the year 500,000 |
 | access time | moves in memory as `relatime` or `noatime` says, and reads as the modification time after a remount, as on DragonFly. `make HAMMER2_ATIME=1` stores it |
 | birth time | not reported by `statx`; the format stores one, which `hammer2 printinode` prints |
