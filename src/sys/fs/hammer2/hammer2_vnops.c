@@ -2342,10 +2342,22 @@ hammer2_seek_tree(struct inode *inode, struct hammer2_seek_req *r)
 }
 
 /*
- * Linux: the first byte in [from, to] held by a folio tagged dirty or
- * under writeback, or -1.  Such a folio holds data the blockref tree does
- * not have yet; hammer2_seek_data_hole() says why that order of reading is
- * safe.
+ * Linux: whether the page cache can hold data the blockref tree does not: a
+ * folio dirty or under writeback, or, on a mapping whose writeback has
+ * failed once, any folio at all, since a failed one ends clean.  The error is
+ * read last: it is recorded before the folio it is about leaves its tag.
+ */
+static bool
+hammer2_seek_cached(struct address_space *mapping)
+{
+	return (mapping_tagged(mapping, PAGECACHE_TAG_DIRTY) ||
+	    mapping_tagged(mapping, PAGECACHE_TAG_WRITEBACK) ||
+	    READ_ONCE(mapping->wb_err) != 0);
+}
+
+/*
+ * Linux: the first byte in [from, to] held by such a folio, or -1.
+ * hammer2_seek_data_hole() says why that order of reading is safe.
  */
 static loff_t
 hammer2_seek_tagged(struct address_space *mapping, loff_t from, loff_t to)
@@ -2356,13 +2368,21 @@ hammer2_seek_tagged(struct address_space *mapping, loff_t from, loff_t to)
 	struct folio_batch fbatch;
 	loff_t first = -1, pos;
 	pgoff_t index;
+	unsigned int n;
 	int i;
 
-	for (i = 0; i < ARRAY_SIZE(tags); ++i) {
+	for (i = 0; i <= ARRAY_SIZE(tags); ++i) {
 		index = from >> PAGE_SHIFT;
 		folio_batch_init(&fbatch);
-		if (filemap_get_folios_tag(mapping, &index, to >> PAGE_SHIFT,
-		    tags[i], &fbatch)) {
+		if (i < ARRAY_SIZE(tags))
+			n = filemap_get_folios_tag(mapping, &index,
+			    to >> PAGE_SHIFT, tags[i], &fbatch);
+		else if (READ_ONCE(mapping->wb_err) != 0)
+			n = filemap_get_folios(mapping, &index,
+			    to >> PAGE_SHIFT, &fbatch);
+		else
+			break;
+		if (n) {
 			pos = max(folio_pos(fbatch.folios[0]), from);
 			if (first < 0 || pos < first)
 				first = pos;
@@ -2455,13 +2475,16 @@ module_param_named(seek_tag_hold_ms, hammer2_seek_tag_hold_ms, uint, 0644);
  * mapping tagged nowhere stays so under i_rwsem, and its tags are not
  * read.
  *
- * Two cases fall outside that.  A write through a shared mapping takes no
+ * A writeback that fails ends with the folio clean and its block not in the
+ * tree (hammer2_xop_strategy_write()), while read(2) still returns the cached
+ * bytes.  Called a hole, it is a block cp(1) leaves out of its copy without
+ * an error, so once a mapping has recorded a writeback error every cached
+ * block of it is data, a hole that was read into the cache with them.  The
+ * bytes last as long as the folio, as they do for read(2).
+ *
+ * One case falls outside that.  A write through a shared mapping takes no
  * i_rwsem, so a fault after the tag read can dirty a block the tree then
- * calls a hole; iomap's seek leaves the same window.  A writeback that
- * fails ends with the folio clean and its block not in the tree
- * (hammer2_xop_strategy_write()), so the seek calls that block a hole
- * while read(2) still returns the cached bytes, and fsync(2) reports the
- * error.
+ * calls a hole; iomap's seek leaves the same window.
  */
 static loff_t
 hammer2_seek_data_hole(struct file *file, loff_t offset, int whence)
@@ -2482,8 +2505,7 @@ hammer2_seek_data_hole(struct file *file, loff_t offset, int whence)
 	if (VTOI(inode)->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA)
 		return (whence == SEEK_DATA ? offset : isize);
 
-	tagged = mapping_tagged(mapping, PAGECACHE_TAG_DIRTY) ||
-	    mapping_tagged(mapping, PAGECACHE_TAG_WRITEBACK);
+	tagged = hammer2_seek_cached(mapping);
 	r.key_end = (hammer2_key_t)isize - 1;
 	if (whence == SEEK_DATA) {
 		pos = -1;
@@ -3452,13 +3474,12 @@ hammer2_fiemap(struct inode *inode, struct fiemap_extent_info *fieinfo,
 	r.max = HAMMER2_FIEMAP_REFS;
 	while (cur < end) {
 		cend = end - 1;
-		tagged = mapping_tagged(mapping, PAGECACHE_TAG_DIRTY) ||
-		    mapping_tagged(mapping, PAGECACHE_TAG_WRITEBACK);
+		tagged = hammer2_seek_cached(mapping);
 		/*
 		 * The tags are read before the tree, as SEEK_DATA reads them.
 		 * A folio leaves its tags only after its chain is in the
 		 * tree, or after a failed writeback, whose block the map
-		 * omits as the seek calls it a hole (hammer2_seek_data_hole()).
+		 * lists as the seek calls it data (hammer2_seek_data_hole()).
 		 * So a block tagged here is either in the tree read
 		 * that follows, which is the answer reported, or DELALLOC; a
 		 * tag read after the tree read could find a writeback that
