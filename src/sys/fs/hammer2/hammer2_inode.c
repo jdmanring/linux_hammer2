@@ -1323,16 +1323,21 @@ hammer2_inode_get(hammer2_pfs_t *pmp, hammer2_xop_head_t *xop,
 {
 	hammer2_inum_hash_t *hash;
 	hammer2_inode_t *nip, *xip, **xipp;
-	const hammer2_inode_data_t *iptmp, *nipdata;
+	const hammer2_inode_data_t *iptmp = NULL;
 
 	KKASSERT(xop == NULL ||
 	    hammer2_cluster_type(&xop->cluster) == HAMMER2_BREF_TYPE_INODE);
 	KKASSERT(pmp);
 
+	/*
+	 * XXX Linux: the block is held to the return.  The unhold below drops
+	 * the chain's hold of it, and what brings a block of another host's
+	 * back is a second request, which fails with the link and leaves the
+	 * chain no data to read, or answers with a later version of it.
+	 */
 	if (xop) {
 		iptmp = &hammer2_xop_gdata(xop)->ipdata;
 		inum = iptmp->meta.inum;
-		hammer2_xop_pdata(xop);
 	}
 again:
 	nip = hammer2_inode_lookup(pmp, inum);
@@ -1377,6 +1382,7 @@ again:
 				 */
 				if (idx >= 0) {
 					hammer2_inode_drop(nip);
+					hammer2_xop_pdata(xop);
 					return (NULL);
 				}
 				for (i = 0; i < xop->cluster.nchains; ++i)
@@ -1407,21 +1413,16 @@ again:
 		 * Linux: the number of a file the last holder lost, given to
 		 * another by the holder after it; see hammer2_inode_forget().
 		 */
-		if (xop && idx < 0 && xop->cache_gen) {
-			int other;
-
-			iptmp = &hammer2_xop_gdata(xop)->ipdata;
-			other = iptmp->meta.type != nip->meta.type ||
-			    iptmp->meta.btime != nip->meta.btime;
-			hammer2_xop_pdata(xop);
-			if (other) {
-				hammer2_inode_forget(nip);
-				hammer2_mtx_unlock(&nip->lock);
-				hammer2_inode_drop(nip);
-				goto again;
-			}
+		if (xop && idx < 0 && xop->cache_gen &&
+		    (iptmp->meta.type != nip->meta.type ||
+		    iptmp->meta.btime != nip->meta.btime)) {
+			hammer2_inode_forget(nip);
+			hammer2_mtx_unlock(&nip->lock);
+			hammer2_inode_drop(nip);
+			goto again;
 		}
 		if (xop) {
+			hammer2_xop_pdata(xop);
 			if (idx >= 0)
 				hammer2_inode_repoint_one(nip, &xop->cluster,
 				    idx);
@@ -1441,9 +1442,7 @@ again:
 
 	nip->cluster.pmp = pmp;
 	if (xop) {
-		nipdata = &hammer2_xop_gdata(xop)->ipdata;
-		nip->meta = nipdata->meta;
-		hammer2_xop_pdata(xop);
+		nip->meta = iptmp->meta;
 		hammer2_inode_repoint(nip, &xop->cluster);
 		nip->cache_gen = xop->cache_gen;	/* Linux */
 		nip->cache_tid = xop->cluster.focus->bref.modify_tid;
@@ -1501,6 +1500,9 @@ again:
 		atomic_set_int(&nip->flags, HAMMER2_INODE_ONHASH);
 		hammer2_spin_unex(&hash->spin);
 	}
+
+	if (xop)
+		hammer2_xop_pdata(xop);
 
 	return (nip);
 }

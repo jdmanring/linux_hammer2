@@ -2230,6 +2230,18 @@ hammer2_rhandle_find(struct hammer2_rconn *rc, unsigned long ver,
 	return (h);
 }
 
+/* What tells a block's versions apart beside its offset. */
+static uint64_t
+hammer2_rhandle_check(const hammer2_blockref_t *bref, const char *data,
+    uint32_t bytes)
+{
+	/* a block with no check code is told apart by its data */
+	if (HAMMER2_DEC_CHECK(bref->methods) == HAMMER2_CHECK_NONE ||
+	    HAMMER2_DEC_CHECK(bref->methods) == HAMMER2_CHECK_DISABLED)
+		return (XXH64(data, bytes, XXH_HAMMER2_SEED));
+	return (XXH64(&bref->check, sizeof(bref->check), XXH_HAMMER2_SEED));
+}
+
 /*
  * The handle for a fed block: the one this block version already has, or
  * a new one, with the frame's data stashed on it for the first load.
@@ -2248,13 +2260,7 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 	want.type = f->bref.type;
 	want.methods = f->bref.methods;
 	want.off = f->bref.data_off;
-	/* a block with no check code is told apart by its data */
-	if (HAMMER2_DEC_CHECK(f->bref.methods) == HAMMER2_CHECK_NONE ||
-	    HAMMER2_DEC_CHECK(f->bref.methods) == HAMMER2_CHECK_DISABLED)
-		want.check = XXH64(f->data, f->bytes, XXH_HAMMER2_SEED);
-	else
-		want.check = XXH64(&f->bref.check, sizeof(f->bref.check),
-		    XXH_HAMMER2_SEED);
+	want.check = hammer2_rhandle_check(&f->bref, f->data, f->bytes);
 	ver = hash_64(want.off ^ want.check, 20);
 	want.clid = *clid;
 	want.key = f->bref.key;
@@ -2843,11 +2849,11 @@ done:
 /*
  * hammer2_io_getblk_conn()'s fetch, with no lock held: the stash the feed
  * left, a copy of it while another proxy is to load it, or the peer's
- * chain again by the handle.  The refetch takes the
- * block the peer has now, so a chain the peer has moved on reads its
- * current content, as a local chain does under another thread, checked as
- * a feed is, an inode by the number the handle asked for.  A handle
- * the peer no longer resolves reads EIO through load_data, never a fault.
+ * chain again by the handle.  The refetch asks by
+ * identity and takes the handle's own version alone: the chain passed its
+ * check when it was fed and is not tested again, and another proxy tests what
+ * it finds here against that version's code.  A handle whose block the peer
+ * has changed or removed since reads EIO.
  * Errnos are the DIO layer's, positive.
  */
 int
@@ -2910,6 +2916,9 @@ hammer2_remote_fetch(hammer2_dev_t *cdev, hammer2_off_t lbase, int lsize,
 		    f->bref.type == h->type && f->bref.key == h->key &&
 		    f->bytes == (uint32_t)lsize &&
 		    f->bref.methods == h->methods &&
+		    f->bref.data_off == h->off &&
+		    hammer2_rhandle_check(&f->bref, f->data, f->bytes) ==
+		    h->check &&
 		    hammer2_remote_feed_ok(&f->bref, 0, f->bytes, f->data) &&
 		    (h->type != HAMMER2_BREF_TYPE_INODE ||
 		    ((hammer2_inode_data_t *)f->data)->meta.inum == h->inum)) {
