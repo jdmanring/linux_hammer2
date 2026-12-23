@@ -2119,6 +2119,45 @@ each guest busy: they ran 27.56 and 27.93 ppm slow against the host and
 the data tree). The guests take their clock from one host, so the
 reading bounds nothing between two machines, and ρ is the slew limit.
 
+### How a lost writer is stopped, beside other cluster filesystems
+
+A cluster filesystem has to answer one question when a writer goes
+silent: how is it known that the old one writes nothing more, before
+another begins? The answer depends on where the data is.
+
+| filesystem | what goes silent | what stops it | what a clock decides |
+|---|---|---|---|
+| GFS2 | a node on a shared disk | an agent outside the filesystem cuts its power or its path; if that fails the filesystem stays frozen | when to start |
+| OCFS2 | a node on a shared disk | the node resets itself once it has lost its heartbeat | the safety itself: the others go on after a time in which it must have done so |
+| CephFS | a client of storage servers | the servers refuse it (a blocklist), and the next writer waits until it has seen that list | when to start |
+| Lustre | a client of storage servers | the server drops its connection and its locks; between servers, an outside agent | when to start |
+| NFSv4 | a client of one server | the server refuses its old state | when to start |
+| HAMMER2, this lease | a master with a disk of its own | nothing has to reach it | reads only |
+
+The first two share one disk, so a node that wakes late can write over
+what the next one wrote, and something has to keep it away from the
+disk. No disk is shared here. What a silent holder still writes lands on
+its own device, below the next term, and two rules make that harmless:
+
+- **Writes rest on counting, not on time.** An `fsync` returns 0 once a
+  majority holds the write, and a term is granted by a majority. Any two
+  majorities share a member, and that member's record refuses a
+  candidate that lacks the write. A holder cut off from the majority can
+  acknowledge nothing, whatever its clock says, and its demotion replaces
+  what it wrote alone (section 7).
+- **Reads rest on the clock.** A holder answers reads from its own
+  memory, asking nobody, so only its bound stops an old answer. A machine
+  that is suspended finds the bound passed when it wakes. A virtual
+  machine its host pauses has no clock that counts the pause, and among
+  three or more masters it can answer old reads for the rest of its
+  bound (above). An agent that powers the old holder off before the
+  election would close that window; it is not needed for a write.
+
+The price is a second copy: each `fsync` waits for one, where a shared
+disk needs none. The figures for the others are their sources' and
+manual pages' at Linux 7.4 and at the heads of Ceph and Lustre on
+2026-12-23.
+
 ### With two masters
 
 The majority is both, so a replica alone never elects: when the holder
@@ -3400,6 +3439,39 @@ another, so a request deletes every number of its label that no link
 records. An ended link's record is dropped by the same request, since a
 member that moved to a new key never uses the old entry again.
 
+### Several clusters on one link, as built
+
+A key binds up to ten cluster ids, so one link carries every cluster the
+two hosts share. A pass, an election and a lease command name their
+cluster, and a promise is kept one a cluster. The renewal was not: a
+link's tick stopped at the first replica it found, so of two clusters one
+host held, every other member renewed the same one and the other's holder
+passed its bound ten seconds into its term. Since 1.0.182 the tick keeps
+an entry a cluster (`struct hammer2_remote_lease`): the record sent, the
+last answer's token, the count of answers that served no term. A member
+that finds no clock of the term asked about answers with the cluster's id
+all the same, so that the miss is counted against that cluster and lets
+go of its source alone. A holder's hint waits in a list, one a cluster.
+
+`cluster-three.sh H2_THREE=two` reads it: one host holding two clusters
+for three times the bound, then two hosts writing one each, then the same
+with the link between the two writers stopped. The control is a link that
+stops at the first cluster it finds.
+
+What the clusters of a link still share is the server's queue, which runs
+one request at a time (`hammer2_remote_init()`): a pass of one waits
+behind a request of the other's, at most a 4 MiB piece of a scan.
+
+What the clusters of a host share is the module's mount lock. Each has a
+sync thread of its own, and a pass takes `hammer2_mntlk` several times. An
+unmount holds that lock while it waits for a thread to stop, so no thread
+may sleep on it. Up to 1.0.181 a thread that found it held gave up what it
+was doing, a verified pass's credit among it, and slept to its 5 s poll.
+Two threads that met once met again at the next poll, and with two hosts
+writing the first run of this cell read an `fsync` of 21.5 s. A thread now
+tries for up to a second, gives up at once when told to stop, and after a
+refusal runs its next pass without the poll (`hammer2_sync_mntlk()`).
+
 ### The lease over N members, as built
 
 n is the cluster's MASTER rows and this member, a majority is
@@ -3491,9 +3563,16 @@ won, and the log says so.
 The holder counts credits by member: an `fsync` is answered when `need`
 members' `VERIFIED` cover its ticket, the idle compare and the planned
 release want the same tree from `need` of them, and a release claims the
-latest cut among those. The hint leaves from a work item a link, since a
-silent member's request runs to its bound and the others' acknowledgment
-must not wait behind it.
+latest cut among those. Each replica copies a snapshot of its own, so two
+that hold one tree hold it at two cuts, and by the number alone only the
+one that copied last could take the term. The member that lets go keeps
+which credits were of the tree it released, in memory. Its answer to a
+candidate's gather says so (`HAMMER2_LEASEF_LEVEL`, never on the media),
+and the candidate takes the released cut for its own before the compare
+(`hammer2_lease_cut_level()`). Where that member was unmounted or
+restarted in between, the numbers decide and the later copy leads. The
+hint leaves from a work item a link, since a silent member's request runs
+to its bound and the others' acknowledgment must not wait behind it.
 
 A planned handover needs no wait: the member that released is a voter, and
 with the candidate it makes a majority of three. The third member, whose
@@ -3672,7 +3751,7 @@ record. The model is not the code.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:2513`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2545`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
@@ -3691,7 +3770,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3572`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3595`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -4111,7 +4190,7 @@ source by the term, and the design reading for row 6 found it by a scan
 of the slots. Built instead on R1: on a replica the election's collect
 is started with no index named, so R1 leaves every local slot out, the
 thread's own with them, and the check counts the holder's root as the
-quorum (`hammer2_synchro.c:1631-1643`). A detach leaves no chain there and
+quorum (`hammer2_synchro.c:1663-1675`). A detach leaves no chain there and
 the no-source return; a redial is found at its new index by the same
 marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
 unchanged and copies nothing on a replica. Read by `cluster-wire.sh

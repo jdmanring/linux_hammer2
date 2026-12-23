@@ -270,7 +270,11 @@ says `released`, and the other master is elected at once. If something
 wrote between the two commands the log says `ended held`, and the other
 master's remount fails `EROFS`: remount the first read-write and take the
 steps again. Use a remount and not an unmount, since an unmounted member
-cannot grant the next term.
+cannot grant the next term. With three masters either of the other two can
+take it, if it has everything written. `sync -f` waits for one of them
+alone, so where the chosen host answers `EROFS`, the other has the later
+copy: remount the first read-write, run `sync -f` once more and take the
+steps again, or move the writer to the other.
 
 The roles change by mounting. A replica remounted read-write asks for
 the next term and, elected with a pass unfinished on its device, first
@@ -319,6 +323,41 @@ master: `ETIMEDOUT` comes only from a call that asks for durability
 write). Each such `fsync` wakes the
 other master's pass, so on a healthy link it costs one pass of the
 changed files and one round trip.
+
+### What a save guarantees
+
+What is still there after a loss, by what the program was told. Two and
+three count the masters of a lease; a SLAVE counts for nothing here, and
+neither does a local replica (above), whose writer waits for its own
+device alone.
+
+| the program was told | one host, no lease | two masters | three masters |
+|---|---|---|---|
+| `fsync`, `fdatasync`, `msync(MS_SYNC)`, `syncfs`, or a write under `O_SYNC` or `O_DSYNC`, returned 0 | on that host's device: a crash or a power cut keeps it, the loss of the disk does not | on both devices: the loss of either host keeps it, disk included | on two of the three devices, the writer's among them: the loss of any one host keeps it, disk included |
+| `ETIMEDOUT` | not returned | on the writer's device, the other's not known: a later `fsync` that returns 0 covers it, the loss of the writer before that may lose it | the same, until one of the two others has it |
+| `EIO` | not known to be saved: read the kernel log | the term or the device was lost: the write may be discarded when the other master takes over | the same |
+| a plain write, `rename` or `close` returned 0 and nothing was synced | in memory: a crash may lose about the last 30 s | the same, and a writer that is replaced after its loss keeps what the other had copied and no more | the same |
+| `umount` returned | on that host's device | on the writer's device; the other has what its last pass copied, so run `sync -f` first | the same |
+
+A device that acknowledges a cache flush it did not perform breaks every
+row. So does a device put back from an older image (above). The rows are
+read by power cuts and removed hosts: `script/cut-flush.sh` and the
+flakey-device tests of `script/xfstests.sh` on one host,
+`script/cluster-wire.sh` with two masters and `script/cluster-three.sh`
+with three.
+
+### Several filesystems, several writers
+
+A lease gives one PFS one writer. The same hosts can hold several
+clusters, each a PFS of its own with its own rows, term and writer, so
+two hosts can both write at the same time, each its own filesystem, and
+each is the other's replica. One link carries them all when its key is
+bound to every one's cluster id (`cluster_tls_clid`, given once for each,
+ten at most). Up to 1.0.181 a link renewed one cluster alone, and a host
+that wrote two lost one of them after `remote_timeout_ms`: on those
+versions give each cluster a link of its own. A save could also take 5 to
+20 s there while another host copied both, and a link of its own does not
+change that.
 
 ## Export
 

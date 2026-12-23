@@ -503,11 +503,12 @@ two can since 1.0.141 (`doc/LEASE_PROTOCOL_DESIGN.md`).
 ```
 
 The carried thread compares `modify_tid` per inode, and the inefficiency
-the text predicts is measured: a pass walks every inode the PFS indexes
-whatever changed, so one rewritten file on a million-file tree costs a
-pass of about 33 s (`doc/README.capabilities.md`, the Replication row).
-The indirect-block skip the text proposes is designed in
-`doc/SYNC_DESIGN.md`, "Skipping unchanged subtrees", and not built.
+the text predicts is measured: a pass that walks every inode takes 11 to
+12 s for one rewritten file on a million-file tree (`doc/PERFORMANCE.md`).
+The indirect-block skip the text proposes is built since 1.0.128
+(`doc/SYNC_DESIGN.md`, "Skipping unchanged subtrees"), and such a pass
+takes 11 to 13 ms. A lease replica runs it by default, every other copy
+with `sync_prune=1`, and every twelfth pass is checked against a full walk.
 
 ## Pending: background synchronization
 

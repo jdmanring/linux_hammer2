@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:6708`), the same form checkpatch reads at
+(`hammer2_remote.c:6921`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -830,6 +830,10 @@ term: eighteen unnamed prototype arguments, twenty-six BSD-style returns,
 seven continuation lines counted for their spaces, and an `EBUSY` and an
 `ESTALE` in the module's own sign. No category is new. A `kzalloc()` with
 `sizeof` was a new one, and is the `kzalloc_obj()` the rest of the tree uses.
+
+2,078 to 2,085 with a renewal for each lease cluster of a link and what two
+clusters on one host asked for: two more BSD-style returns, and five
+indented continuation lines of prototypes. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
