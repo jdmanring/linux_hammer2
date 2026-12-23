@@ -3528,6 +3528,13 @@ delete was refused before it):
   `EBUSY`.
 - A voter whose rows count another number of members than the candidate's
   grants nothing (rule 8).
+- A replica of two copies the other member only while that one holds a
+  term, as a replica among more does. It is registered whatever it holds,
+  and until 1.0.182 it was copied whatever it held. A blank member in a
+  lost holder's place was then the source of the one member that had the
+  acknowledged writes, and a copy of a member that had let its term go
+  was recorded at a cut above the one it let go at, so that member was
+  refused the next (`H2_THREE=replace`).
 
 What it cannot check: rows count members and name none, so two devices
 that agree on the number may mean different members. With C replaced by D
@@ -3576,7 +3583,8 @@ turned, `EBUSY`, while the PFS holds a term. A peer's renewal is admitted by the
 key and not by a row, so a holder that left would keep its term, and no
 write of it could be acknowledged again.
 `H2_THREE=leave` reads this, with the leaving member cut inside a pass, a
-holder that tries to leave, and one of two members replaced.
+holder that tries to leave, and one of two members replaced beside the
+writer; `H2_THREE=replace` has the writer itself replaced.
 
 One operation that carries the member set in the term, as Raft's joint
 configuration does (Ongaro's thesis, chapter 4), would replace the steps,

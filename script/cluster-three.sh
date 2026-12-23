@@ -92,6 +92,11 @@
 #             one's rows are deleted. It leaves once more, unmounted, reads
 #             its own copy, and is replaced in the same term, which then
 #             outlives the silence of the third.
+#   replace   one member leaves, and of the two that stay the holder's cluster
+#             is deleted and a blank member made on its host and dialed. The
+#             one with the acknowledged files stays read-only over several
+#             polls, takes nothing from the blank one, is then elected by its
+#             vote, and gives it the files.
 #   midpass   the holder's power is cut while both others are held inside the
 #             pass that copies its last file. The one elected has the file on
 #             its media in part and no pass verified it, so its election rolls
@@ -139,7 +144,7 @@ RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
-case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|leave:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
+case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|leave:0|replace:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
 cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 sshof() { case $1 in A) echo "$SA";; B) echo "$SB";; C) echo "$SC";; esac; }
 domof() { case $1 in A) echo "$GA";; B) echo "$GB";; C) echo "$GC";; esac; }
@@ -363,17 +368,25 @@ way)	# way <tag> <file>: a snapshot of CL, a PFS of a cluster id of its own, wri
 	umount /mnt/h2out; r="$r $?"; hammer2 -s $R pfs-delete OUT > /dev/null 2>&1; echo "$2-rc $r $?"
 	echo "$2-elects $(( $(klog 'hammer2: lease elect') - e0 ))"
 	;;
-anew)	# anew <tag> <clid> <host> <row> <port> ...: this host's CL deleted and a blank one made
-	t=$2 cl=$3 h=$4; shift 4
+busy)	# busy <n>: the super-root's transaction ids moved on, as a used volume's are
+	i=0; while [ $i -lt $2 ]; do hammer2 -s $R pfs-create T > /dev/null 2>&1; hammer2 -s $R pfs-delete T > /dev/null 2>&1; i=$((i + 1)); done
+	;;
+regs)
+	echo "$2-n $(klog 'remote element CL registered')"
+	;;
+anew|anewrow)	# anew <tag> <clid> <host> <row> <port> ...: this host's CL deleted and a blank one made; anewrow mounts it before its rows
+	k=$1 t=$2 cl=$3 h=$4; shift 4
+	bmount() { sync -f $R; mount -t hammer2 -o ro /dev/vdb@CL $C; echo "$t-cl $?"; }
 	umount $C; hammer2 -s $R pfs-delete CL > /dev/null 2>&1; echo "$t-delpfs $?"
 	hammer2 -s $R -t MASTER -u "$cl" pfs-create CL > /dev/null 2>&1; r=$?; echo "$t-early-rc $((r != 0))"
 	r=; for w; do case $w in p*) /tmp/h2service del $R --copyid "$(cat /tmp/h2three.id-$w)" > /dev/null 2>&1; r="$r $?";; esac; done; echo "$t-dels${r}"
 	hammer2 -s $R -t MASTER -u "$cl" pfs-create CL > /dev/null 2>&1; echo "$t-create $?"
+	[ $k = anew ] || bmount
 	for w; do
 		case $w in p*) p=$w; continue;; esac
 		/tmp/h2service add $R --clid "$cl" --label $p --path "span:$h:$w" | sed -n 's/^h2service: added copyid=//p' > /tmp/h2three.id-$p
 	done
-	sync -f $R; mount -t hammer2 -o ro /dev/vdb@CL $C; echo "$t-cl $?"
+	[ $k = anewrow ] || bmount
 	;;
 cl)	# cl <tag> on|off: CL mounted read-only, or unmounted, ROOT staying
 	if [ "$3" = on ]; then mount -t hammer2 -o ro /dev/vdb@CL $C 2> /tmp/h2three.cl; else umount $C 2> /tmp/h2three.cl; fi; echo "$2-rc $?"
@@ -771,9 +784,12 @@ steps_leave() {
 	phase $P lease.sh ro lo; phase $N lease.sh rw nn; phase $N lease.sh write w4; phase $P three.sh has h4 w4
 	phase $P lease.sh read p4 w4; phase $P lease.sh read po wo
 	# one of the two is replaced by a blank one, under the row the other has
+	# and over the link that stands, mounted before its own row; then the
+	# dial the guide ends with, by which N learns of the new PFS
 	phase $N lease.sh ro l2
-	phase $P three.sh anew pn "$clid" "$HOST_ADDR" p$N "$(portof $P$N)"
-	link d1 $P $N; phase $N lease.sh rw n3; phase $N lease.sh write w6; phase $P three.sh has h6 w6
+	phase $P three.sh anewrow pn "$clid" "$HOST_ADDR" p$N "$(portof $P$N)"
+	phase $N lease.sh rw n3; phase $N lease.sh write w6; phase $P three.sh has h6 w6
+	link d1 $P $N
 	# the way back is a blank member: its PFS deleted, then its rows, then both made anew
 	phase $O three.sh anew an "$clid" "$HOST_ADDR" p$P "$(portof $P$O)" p$N "$(portof $N$O)"
 	for g in $P $N; do phase $g three.sh row p$O "$clid" "$HOST_ADDR" "$(portof $g$O)"; done
@@ -794,6 +810,26 @@ steps_leave() {
 	relaysig CONT "$P" "$N"; sleep 1
 	link d2 "$P" "$N"; phase $P three.sh has h8 w8
 	H=$N FT=3
+}
+steps_replace() {
+	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; done
+	O=$Q N=$S
+	phase $O three.sh quit ga p$P "$clid"; phase $O three.sh quit gb p$N "$clid"
+	for g in $P $N; do phase $g three.sh del dx p$O; done
+	phase $P lease.sh write w2; phase $N three.sh has h2 w2
+	# P's cluster is lost, and a blank member made on its host
+	phase $P three.sh busy 100; phase $N three.sh regs ra
+	phase $P three.sh anew pn "$clid" "$HOST_ADDR" p$N "$(portof $P$N)"
+	link d1 $P $N; sleep 20; phase $N three.sh regs rb
+	phase $N lease.sh read r1 w1; phase $N lease.sh read r2 w2
+	phase $N lease.sh rw n3; phase $N lease.sh write w3; phase $P three.sh has h3 w3
+	phase $P lease.sh read p2 w2
+	phase $O three.sh anew an "$clid" "$HOST_ADDR" p$P "$(portof $P$O)" p$N "$(portof $N$O)"
+	for g in $P $N; do phase $g three.sh row p$O "$clid" "$HOST_ADDR" "$(portof $g$O)"; done
+	link d1 $P $O; link d1 $N $O
+	phase $N lease.sh write w4; for g in $P $O; do phase $g three.sh has h4 w4; done
+	H=$N FT=2
 }
 steps_midpass() {
 	phase $P lease.sh rw lm; phase $P lease.sh write w1
@@ -1043,6 +1079,15 @@ checks_leave() {
 	is $O cf-rc 0 && is $O gd-rc 0 && is $O ge-rc 0 && is $O co-rc 0 && is $O r5-rc 0 && is $O r5-sum "$(val $N w5-sum)"; check "unmounted: O leaves with its cluster unmounted, and mounts and reads its own copy afterward" $? "unmount rc $(val $O cf-rc), rows rc $(val $O gd-rc) $(val $O ge-rc), mount rc $(val $O co-rc) '$(val $O co-err)'; w5 rc $(val $O r5-rc) sum $(val $O r5-sum), N's $(val $N w5-sum)"
 	is $O aq-dels "0 0" && is $O aq-create 0 && is $O aq-cl 0 && is $N w7-rc 0 && got $O h7 && is $N w8-rc 0 && got $O h8 && got $P h8; check "same term: a member that came in another's place in N's term keeps that term when the third is silent past the bound" $? "rows deleted rc $(val $O aq-dels), pfs-create rc $(val $O aq-create), mount rc $(val $O aq-cl); $(wrote $N w7); $(gotw $O h7); $(wrote $N w8); $(gotw $O h8); $(gotw $P h8)"
 	want=8 what="w1 to w8, without wo"
+}
+checks_replace() {
+	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
+	is $O ga-rc 0 && is $O gb-rc 0 && is $P w2-rc 0 && got $N h2; check "two: O leaves, and the two that stay both hold w2" $? "rows rc $(val $O ga-rc) $(val $O gb-rc); $(wrote $P w2); $(gotw $N h2)"
+	is $P pn-delpfs 0 && is $P pn-early-rc 1 && is $P pn-dels 0 && is $P pn-create 0 && is $P pn-cl 0; check "blank: the holder's PFS and row are deleted and a blank member made on its host" $? "pfs-delete rc $(val $P pn-delpfs), pfs-create over the row rc $(val $P pn-early-rc), row deleted rc $(val $P pn-dels), pfs-create rc $(val $P pn-create), mount rc $(val $P pn-cl)"
+	[ "$(num "$(val $N rb-n)" 0)" -gt "$(num "$(val $N ra-n)" 999)" ] && is $N r1-rc 0 && is $N r1-sum "$(val $P w1-sum)" && is $N r2-rc 0 && is $N r2-sum "$(val $P w2-sum)"; check "keep: N registers the blank member as its source and over 20 s read-only gives up nothing to it" $? "registered $(val $N ra-n) then $(val $N rb-n) times; w1 rc $(val $N r1-rc) '$(val $N r1-err)' sum $(val $N r1-sum), P's $(val $P w1-sum); w2 rc $(val $N r2-rc) '$(val $N r2-err)' sum $(val $N r2-sum), P's $(val $P w2-sum)"
+	m=2; won $N n3 2 2 2 && is $N w3-rc 0 && got $P h3 && is $P p2-rc 0 && is $P p2-sum "$(val $N r2-sum)"; r=$?; m=3; check "elect: N is elected by the blank member's vote and gives it its files" $r "$(el $N n3); $(wrote $N w3); $(gotw $P h3); w2 rc $(val $P p2-rc) sum $(val $P p2-sum)"
+	is $O an-create 0 && is $O an-cl 0 && is $N w4-rc 0 && got $P h4 && got $O h4; check "anew: O comes back as a blank member too and copies the holder" $? "pfs-create rc $(val $O an-create), mount rc $(val $O an-cl); $(wrote $N w4); $(gotw $P h4); $(gotw $O h4)"
+	want=4 what="w1 to w4"
 }
 checks_midpass() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
