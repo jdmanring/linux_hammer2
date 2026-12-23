@@ -494,6 +494,9 @@ hammer2_xop_order_lock(hammer2_inode_t *ip)
 	if (HAMMER2_XOP_ORDER_OFF)
 		return (0);
 	down_write(&ip->xop_sem);
+#ifdef CONFIG_LOCKDEP
+	ip->order_tid = READ_ONCE(ip->pmp->modify_tid);
+#endif
 	hammer2_nofs_enter();
 	return (1);
 }

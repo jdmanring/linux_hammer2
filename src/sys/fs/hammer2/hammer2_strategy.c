@@ -1817,6 +1817,11 @@ done:
 		error = HAMMER2_ERROR_EIO;
 
 	folio = xop->folio; /* now owned by us */
+	/*
+	 * Linux: an fsync that waited for this folio alone stamps the inode
+	 * past its block; the queueing waits for hammer2_writepages()'s end.
+	 */
+	atomic_set_int(&ip->flags, HAMMER2_INODE_MODIFIED);
 	if (error == HAMMER2_ERROR_ENOENT || error == 0) {
 		folio_end_writeback(folio);	/* XXX Linux: bufdone(bp) */
 	} else {
