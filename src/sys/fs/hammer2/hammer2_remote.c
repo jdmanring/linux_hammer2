@@ -2954,7 +2954,7 @@ struct hammer2_rcand {
 	hammer2_chain_t		*chain;		/* the root proxy, referenced */
 	char			name[HAMMER2_INODE_MAXNAME + 1];
 	hammer2_blockset_t	blockset;
-	int			lease;		/* Linux: taken only as the lease's holder */
+	int			lease;		/* Linux: 1 taken as the lease's holder, 2 as no lower */
 	hammer2_volconf_t	rec;		/* Linux: this member's record, then its */
 	int			granted;	/* Linux: this member's promise is to it */
 };
@@ -6623,7 +6623,7 @@ hammer2_lease_thr_start(hammer2_pfs_t *pmp)
  * a link of one of its devices that holds no slot of it is marked
  * untried and unregistered, and that link's work item queued.  A span
  * refused again is marked tried again, so each costs one more attempt.
- * Among three or more members only the holder's is taken, so a replica
+ * A member may be refused (hammer2_remote_lease_source()), so a replica
  * with no source asks again at each poll of its thread, quietly.
  */
 void
@@ -6755,9 +6755,9 @@ hammer2_remote_twice(hammer2_peer_t *self, const struct hammer2_rcand *c)
 
 /*
  * Linux: under hammer2_mntlk, whether a candidate is another element of a
- * lease of three or more members, or of any lease this PFS follows as a
- * SLAVE, of which only the holder's is registered, with this element's
- * record and whether its promise is to that element.
+ * lease, with this element's record and whether its promise is to that
+ * element.  Of three or more members, or as a SLAVE, only the holder's is
+ * registered; of two, one that this element's record does not lead.
  */
 static void
 hammer2_remote_lease_cand(struct hammer2_rcand *c)
@@ -6765,16 +6765,20 @@ hammer2_remote_lease_cand(struct hammer2_rcand *c)
 	struct hammer2_promise *p;
 	hammer2_pfs_t *pmp;
 	hammer2_dev_t *hmp;
+	int n;
 
 	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
 		if (pmp->iroot == NULL || !hammer2_remote_local_elm(pmp) ||
 		    bcmp(&pmp->pfs_clid, &c->peer_id, sizeof(c->peer_id)))
 			continue;
 		hmp = NULL;
-		if (hammer2_lease_nmembers(pmp, &hmp) <= 2 &&
-		    !hammer2_lease_follower(pmp))
+		n = hammer2_lease_nmembers(pmp, &hmp);
+		if (hammer2_lease_follower(pmp) || n > 2)
+			c->lease = 1;
+		else if (n)
+			c->lease = 2;
+		else
 			return;
-		c->lease = 1;
 		hammer2_lease_record(pmp, &c->rec);
 		if (hmp == NULL)	/* a SLAVE promises nothing */
 			return;
@@ -6797,7 +6801,9 @@ hammer2_remote_lease_cand(struct hammer2_rcand *c)
  * DEFER(a member left so in a run): the holder asks for a term above the
  * highest it was shown.  Its record replaces this member's.  EAGAIN for one that does
  * not and that this member granted a term to: it may be on its way there.
- * Under no lock, as hammer2_lease_ask().
+ * Of two members the other need hold none, but one whose record this
+ * member's leads lacks what this one has, and would answer its reads with
+ * an older tree, or a blank one's.  Under no lock, as hammer2_lease_ask().
  */
 static int
 hammer2_remote_lease_source(hammer2_dev_t *cdev, struct hammer2_rcand *c)
@@ -6807,13 +6813,21 @@ hammer2_remote_lease_source(hammer2_dev_t *cdev, struct hammer2_rcand *c)
 	int error;
 
 	error = hammer2_lease_ask(cdev, DMSG_HM2_LEASEREC_IDX, &c->peer_id,
-	    DMSG_HM2_LEASEREC_HOLDS, 0, &c->rec, &theirs, &answer);
-	if (error == 0 && answer == DMSG_HM2_LEASE_OK &&
+	    c->lease == 2 ? 0 : DMSG_HM2_LEASEREC_HOLDS, 0, &c->rec, &theirs,
+	    &answer);
+	if (c->lease == 2) {	/* one id twice: no tie goes by it */
+		if (error == 0 && answer == DMSG_HM2_LEASE_OK &&
+		    hammer2_lease_cmp(&c->rec, &c->pfs_id, &theirs,
+		    &c->pfs_id) <= 0) {
+			c->rec = theirs;
+			return (0);
+		}
+	} else if (error == 0 && answer == DMSG_HM2_LEASE_OK &&
 	    theirs.lease_data_term >= c->rec.lease_term) {
 		c->rec = theirs;
 		return (0);
 	}
-	if (error == 0 && answer == DMSG_HM2_LEASE_OK)
+	if (c->lease == 1 && error == 0 && answer == DMSG_HM2_LEASE_OK)
 		pr_info_ratelimited("hammer2: %s holds term %u, below the %u this member granted: no source until a later term is won\n",
 		    c->name, theirs.lease_data_term, c->rec.lease_term);
 	if (hammer2_debug & 0x0100)

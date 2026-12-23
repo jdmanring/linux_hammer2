@@ -3529,12 +3529,18 @@ delete was refused before it):
 - A voter whose rows count another number of members than the candidate's
   grants nothing (rule 8).
 - A replica of two copies the other member only while that one holds a
-  term, as a replica among more does. It is registered whatever it holds,
-  and until 1.0.182 it was copied whatever it held. A blank member in a
-  lost holder's place was then the source of the one member that had the
-  acknowledged writes, and a copy of a member that had let its term go
-  was recorded at a cut above the one it let go at, so that member was
-  refused the next (`H2_THREE=replace`).
+  term, as a replica among more does, and registers it only where its own
+  record does not lead that one's: data term, held, then cut, a tie
+  registered. Two members that hold one tree go on answering each other
+  across a handover. A member that leads has no source until the other
+  has taken a term, and its reads answer `ENOTCONN`. Until 1.0.182 the
+  other member was registered and copied whatever it held. A blank member
+  in a lost holder's place was then the source of the one member that had
+  the acknowledged writes, whose reads found no such file; a member that
+  ended its term with writes of its own read the older tree; and a copy
+  of a member that had let its term go was recorded at a cut above the
+  one it let go at, so that member was refused the next
+  (`H2_THREE=replace`, `leave`).
 
 What it cannot check: rows count members and name none, so two devices
 that agree on the number may mean different members. With C replaced by D

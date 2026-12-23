@@ -1822,13 +1822,14 @@ IDL='syncsnap: idle clindex'
 IST='syncsnap: idlestamp clindex'
 NLV='syncsnap: live pass not run on lease replica clindex'
 RG='remote element CL registered at clindex 1'
+RQ="$RG\|lease: CL is no source"	# a link's answer either way
 RT='lease replica asks [0-9]* span(s) of its cluster again'
 DM='syncsnap: clindex [0-9]* demoted: '
 SU='lease: promise from the device.s setup'
 redial() {	# redial <tag>: dial.sh's dial again once the link's threads are gone
 	n=0; until [ "$(threads)" = 0 ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$1-threads $(threads)"
-	klog "$RG" > /tmp/h2reg0
+	klog "$RQ" > /tmp/h2reg0
 	/tmp/h2service dial $R --keys /tmp/h2keys $TA > /tmp/h2wire.dial4 2>&1; echo "$1-rc $?"
 }
 eline() {	# eline <tag> <count before>: the election's line after that count
@@ -1992,8 +1993,8 @@ rw|rwmount)
 	# awaited 15 s past the count it saved
 	if [ "${3:-}" = reg ]; then
 		g0=$(cat /tmp/h2reg0 2>/dev/null || echo 0)
-		n=0; until [ "$(klog "$RG")" -gt "$g0" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
-		echo "$2-reg $(( $(klog "$RG") - g0 ))"
+		n=0; until [ "$(klog "$RQ")" -gt "$g0" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+		echo "$2-reg $(( $(klog "$RQ") - g0 ))"
 	fi
 	n0=$(klog "$EL"); d0=$(klog 'detached: lease holder')
 	t0=$(date +%s%N)
@@ -2009,7 +2010,7 @@ cro)
 	# cro <tag> [remount]: CL to read-only with ROOT and the link left up,
 	# by unmount and mount (section 7's route) or by a remount; then the
 	# registration retry's line and the registration it makes, awaited 15 s
-	g0=$(klog "$RG"); r0=$(klog "$RT")
+	g0=$(klog "$RG"); q0=$(klog "$RQ"); r0=$(klog "$RT")
 	if [ "${3:-}" = remount ]; then
 		mount -o remount,ro $C 2> /tmp/h2cro-err; echo "$2-rc $?"
 	else
@@ -2019,7 +2020,7 @@ cro)
 	echo "$2-err $(head -1 /tmp/h2cro-err)"
 	echo "$2-end $(kl | grep 'lease term [0-9]* \(released\|ended held\)' | tail -1 | sed 's/.*lease term/term/')"
 	echo "$2-mode $(awk -v c=$C '$2 == c { split($4, o, ","); print o[1]; f = 1 } END { if (!f) print "none" }' /proc/mounts)"
-	n=0; until [ "$(klog "$RG")" -gt "$g0" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+	n=0; until [ "$(klog "$RQ")" -gt "$q0" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$2-asks $(( $(klog "$RT") - r0 ))"
 	echo "$2-reg $(( $(klog "$RG") - g0 ))"
 	rm -f /tmp/h2cro-err
@@ -2036,6 +2037,7 @@ demoted)
 	echo "$t-line $(kl | grep "$DM" | tail -1 | sed 's/.*demoted: //')"
 	echo "$t-refused $(klog 'held at data term [0-9]*, no later holder answered')"
 	echo "$t-refusal $(kl | grep 'no later holder answered' | tail -1 | sed 's/.*clindex [0-9]* //')"
+	echo "$t-nosrc $(klog 'lease: CL is no source')"
 	echo "$t-withdrawn $(klog 'demotion withdrawn')"
 	n=0; until kl | awk 'index($0, "demoted: ") { a = 1 } a && /syncsnap: verified clindex/ { f = 1 } END { exit !f }' || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
 	echo "$t-verified $(( $(klog "$VF") - v0 ))"
@@ -2101,8 +2103,8 @@ askrec)
 	# count dial saved), the peer's record by a LEASEREC this member sends
 	# (lease_ask): the line's fields
 	g0=$(cat /tmp/h2reg0 2>/dev/null || echo 0)
-	n=0; until [ "$(klog "$RG")" -gt "$g0" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
-	echo "$2-reg $(( $(klog "$RG") - g0 ))"
+	n=0; until [ "$(klog "$RQ")" -gt "$g0" ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done
+	echo "$2-reg $(( $(klog "$RQ") - g0 ))"
 	a0=$(klog 'hammer2: lease ask CL rec ')
 	echo "CL rec" > $P/lease_ask 2>/dev/null; echo "$2-rc $?"
 	echo "$2-line $(kl | grep 'hammer2: lease ask CL rec ' | tail -n +$((a0 + 1)) | head -1 | sed 's/.*hammer2: lease ask CL rec 0 //')"
@@ -4793,7 +4795,7 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(num "$(val "$LH" hd-held)" 0)" = 1 ] && { [ "$PROMOTE" = level ] || [ "$(num "$(val "$LH" hd-acted)" 0)" -ge 1 ]; } && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(val "$LL" lw2-err)" = "Connection timed out" ]; check "promote: H's next pass copies lw2 in its first round and is held there, lw2 unacknowledged on L" $? "${LH:-?} holds $(val "$LH" hd-held), the round acted $(val "$LH" hd-acted); ${LL:-?} lw2 rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)'"
 		lk=$FIXDIR/wire-run-$stamp-$(printf %s "$LL" | tr AB ab).klog
 		lreg=$(grep -c 'remote element CL registered at clindex' "$lk" 2>/dev/null)
-		[ "$(val "$LL" lo-cl-umount-rc)" = 0 ] && [ "$(val "$LL" lo-root-umount-rc)" = 0 ] && [ "$(val "$LL" lo-root-mount-rc)" = 0 ] && [ "$(val "$LL" lo-cl-mount-rc)" = 0 ] && [ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LH" dl-rc)" = 0 ] && [ "$(num "$lreg" 0)" -ge 2 ] && [ "$(num "$(val "$LH" hp-reg)" 0)" -ge 1 ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "promote: L ends its term by unmount and a read-only mount (section 7), both sides dial again and register each other's CL, and L answers with a lost record" $? "${LH:-?} detached $(val "$LH" lease-detached); ${LL:-?} unmounts $(val "$LL" lo-cl-umount-rc) $(val "$LL" lo-root-umount-rc), mounts $(val "$LL" lo-root-mount-rc) $(val "$LL" lo-cl-mount-rc), dial $(val "$LL" lo-rc), registrations ${lreg:-?}; ${LH:-?} dial $(val "$LH" dl-rc), registered $(val "$LH" hp-reg); lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
+		[ "$(val "$LL" lo-cl-umount-rc)" = 0 ] && [ "$(val "$LL" lo-root-umount-rc)" = 0 ] && [ "$(val "$LL" lo-root-mount-rc)" = 0 ] && [ "$(val "$LL" lo-cl-mount-rc)" = 0 ] && [ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LH" dl-rc)" = 0 ] && [ "$(num "$lreg" 0)" -ge 1 ] && [ "$(num "$(val "$LH" hp-reg)" 0)" -ge 1 ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "promote: L ends its term by unmount and a read-only mount (section 7), both sides dial again and ask each other's record, and L answers with a lost one" $? "${LH:-?} detached $(val "$LH" lease-detached); ${LL:-?} unmounts $(val "$LL" lo-cl-umount-rc) $(val "$LL" lo-root-umount-rc), mounts $(val "$LL" lo-root-mount-rc) $(val "$LL" lo-cl-mount-rc), dial $(val "$LL" lo-rc), registrations ${lreg:-?}; ${LH:-?} dial $(val "$LH" dl-rc), registered $(val "$LH" hp-reg); lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
 		if [ "$PROMOTE" = frozen ]; then
 			[ "$(val "$LH" fz-started)" = 1 ] && [ "$(val "$LH" fw-rc)" = 0 ] && [ "$(val "$LH" fu-rc)" = 0 ] && [ "$(num "$(val "$LH" thr-freeze)" 0)" -ge 1 ]; check "promote: H's ROOT is frozen across the remount and thawed after it, H's sync threads frozen first" $? "${LH:-?} freeze started $(val "$LH" fz-started), freeze rc $(val "$LH" fw-rc), sync threads frozen $(val "$LH" thr-freeze), thaw rc $(val "$LH" fu-rc)"
 			[ "$(val "$LH" hp-rc)" != 0 ] && [ "$(val "$LH" hp-mode)" = ro ] && [ "$(val "$LH" hp-clid)" = "$ca" ] && case "$(val "$LH" hp-last)" in "the rollback did not verify, error 16, term 2, "*) true;; *) false;; esac; check "promote: H's remount to read-write wins term 2, the refused rollback answers EBUSY, and H stays read-only" $? "${LH:-?} rc $(val "$LH" hp-rc) '$(val "$LH" hp-err)', mode $(val "$LH" hp-mode), $(val "$LH" hp-lines) line(s), last: $(val "$LH" hp-last)"
@@ -4829,10 +4831,10 @@ if [ "$LEASE" != 0 ]; then
 		fpdiff=$(diff "$fpl" "$fph" 2>/dev/null | grep -c '^[<>]')
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ -n "$hcut" ] && [ "$hcut" != 0000000000000000 ]; check "demote: L elected at term 1 writes lw, and H's verified pass copies it and records its cut" $? "$(lr "$LL" lm); write rc $(val "$LL" lw-rc); ${LH:-?} verified $(val "$LH" cp-verified), cut ${hcut:-none}"
 		[ "$(num "$(val "$LH" hd-held)" 0)" = 1 ] && [ "$(num "$(val "$LH" hd-acted)" 0)" -ge 1 ] && [ "$(val "$LL" lw2-rc)" != 0 ] && [ "$(num "$(val "$LL" lb-files)" 0)" = 100 ] && [ "$(val "$LL" lw3-rc)" != 0 ] && [ "$(num "$(val "$LL" lw3-own)" 0)" -ge 1 ]; check "demote: H's pass is held after copying lw2, and L writes 100 files and lw3 that no pass copies, none acknowledged" $? "${LH:-?} holds $(val "$LH" hd-held), acted $(val "$LH" hd-acted); ${LL:-?} lw2 rc $(val "$LL" lw2-rc) '$(val "$LL" lw2-err)', lb $(val "$LL" lb-files) files rc $(val "$LL" lb-rc), lw3 rc $(val "$LL" lw3-rc) '$(val "$LL" lw3-err)' on L's device $(val "$LL" lw3-own)"
-		[ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" lo-mode)" = ro ] && { [ "$DEMOTE" = remount ] || [ "$DEMOTE" = small ] || [ "$(val "$LL" lo-umount-rc)" = 0 ]; } && [ "$(num "$(val "$LL" lo-asks)" 0)" = 1 ] && [ "$(num "$(val "$LL" lo-reg)" 0)" = 1 ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "demote: L ends its term by $([ "$DEMOTE" = remount ] && echo 'a remount' || echo 'unmount and mount') read-only with the link up, asks its link for H's span again and registers H's CL" $? "${LL:-?} unmount rc $(val "$LL" lo-umount-rc), rc $(val "$LL" lo-rc) '$(val "$LL" lo-err)', mode $(val "$LL" lo-mode), retry lines $(val "$LL" lo-asks), registrations $(val "$LL" lo-reg); lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
+		[ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" lo-mode)" = ro ] && { [ "$DEMOTE" = remount ] || [ "$DEMOTE" = small ] || [ "$(val "$LL" lo-umount-rc)" = 0 ]; } && [ "$(num "$(val "$LL" lo-asks)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" lo-reg)" 1)" = 0 ] && [ "$(val "$LL" rl-lease_rec_lost)" = 1 ]; check "demote: L ends its term by $([ "$DEMOTE" = remount ] && echo 'a remount' || echo 'unmount and mount') read-only with the link up, asks its link for H's span again and takes no source that lacks its writes" $? "${LL:-?} unmount rc $(val "$LL" lo-umount-rc), rc $(val "$LL" lo-rc) '$(val "$LL" lo-err)', mode $(val "$LL" lo-mode), retry lines $(val "$LL" lo-asks), registrations $(val "$LL" lo-reg); lease_rec_lost $(val "$LL" rl-lease_rec_lost)"
 		[ "$(val "$LH" hp-rc)" = 0 ] && [ "$(val "$LH" hp-mode)" = rw ] && [ "$(val "$LH" hp-last)" = "elected, error 0, term 2, members 2, records 2, votes 2, peer CL, record term 2 data_term 2 held 1" ] && [ "$(num "$(val "$LH" rb-verified)" 0)" = 1 ] && [ "$(val "$LH" hr2-err)" = "No such file or directory" ] && [ "$(val "$LH" hw-rc)" = 0 ] && [ "$(val "$LH" lw3-rc)" = 0 ]; check "demote: H's remount elects it at term 2, its rollback drops lw2, and it writes hw and its own lw3" $? "${LH:-?} rc $(val "$LH" hp-rc), mode $(val "$LH" hp-mode), last: $(val "$LH" hp-last); rollbacks verified $(val "$LH" rb-verified); lw2 '$(val "$LH" hr2-err)'; hw rc $(val "$LH" hw-rc) '$(val "$LH" hw-err)', lw3 rc $(val "$LH" lw3-rc) '$(val "$LH" lw3-err)'"
 		if [ "$DEMOTE" = lost ]; then
-			[ "$(val "$LH" hl-lease_rec_lost)" = 1 ] && [ "$(num "$(val "$LL" dm-demoted)" 1)" = 0 ] && [ "$(num "$(val "$LL" dm-refused)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dm-verified)" 1)" = 0 ]; check "demote: with H answering no record L finds no later holder, runs no pass and verifies nothing" $? "${LH:-?} lease_rec_lost $(val "$LH" hl-lease_rec_lost); ${LL:-?} demotions $(val "$LL" dm-demoted), refusals $(val "$LL" dm-refused) (last: $(val "$LL" dm-refusal)), verified $(val "$LL" dm-verified)"
+			[ "$(val "$LH" hl-lease_rec_lost)" = 1 ] && [ "$(num "$(val "$LL" dm-demoted)" 1)" = 0 ] && [ "$(num "$(val "$LL" dm-nosrc)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" dm-verified)" 1)" = 0 ]; check "demote: with H answering no record L finds no source, runs no pass and verifies nothing" $? "${LH:-?} lease_rec_lost $(val "$LH" hl-lease_rec_lost); ${LL:-?} demotions $(val "$LL" dm-demoted), refused as a source $(val "$LL" dm-nosrc), verified $(val "$LL" dm-verified)"
 			rec "$LL" 2 1 1 || rec "$LL" 1 1 1; check "demote: L's media keep data_term 1 held" $? "L $(rr "$LL")"
 		else
 			case $DEMOTE in

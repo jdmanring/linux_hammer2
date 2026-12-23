@@ -136,7 +136,9 @@ last term waits about 10 s in the mount first, and fails `EAGAIN` only
 if it is still refused then. A
 member mounted read-only is a replica: its pass copies the holder's
 writes to its own device, and its reads are answered by the holder and
-fail `ENOTCONN` when the holder cannot be reached. Of two masters
+fail `ENOTCONN` when the holder cannot be reached. Of two members mounted
+read-only, one that has writes the other lacks answers `ENOTCONN` too,
+until one of them is mounted read-write. Of two masters
 neither takes a term without the other's grant, so with one host lost
 nothing is written until it returns. Three are the fewest that go on
 writing with one cut off.

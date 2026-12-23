@@ -1715,15 +1715,14 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			kprintf("syncsnap: noquorum clindex %d error %d\n",
 			    idx, error);
 		/*
-		 * Linux: a lease replica among three or more members asks its
-		 * links which of them holds the term, at each poll until one
-		 * does; with two the one other member is registered whatever
-		 * it holds.  A SLAVE beside a lease asks as they do.
+		 * Linux: a lease replica with no source asks its links for one
+		 * at each poll until a member may be
+		 * (hammer2_remote_lease_source()).  A SLAVE beside a lease
+		 * asks as it does.
 		 */
 		if ((follow || READ_ONCE(pmp->lease_replica)) &&
 		    hammer2_lk_tryex(&hammer2_mntlk)) {
-			if ((follow || hammer2_lease_nmembers(pmp, NULL) > 2) &&
-			    !hammer2_remote_has_slot(pmp))
+			if (!hammer2_remote_has_slot(pmp))
 				hammer2_lease_reregister(pmp, 1);
 			hammer2_lk_unlock(&hammer2_mntlk);
 		}
@@ -1842,7 +1841,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	}
 	/*
 	 * Linux: a lease replica copies the holder of a term alone.  The one
-	 * other member of two is the source whatever it holds, so it is asked:
+	 * other member of two is registered with no term held, so it is asked:
 	 * a blank member made in a lost holder's place is no source for the
 	 * one that has every acknowledged write, and a copy of a member that
 	 * let its term go would be recorded at a cut above that member's own.

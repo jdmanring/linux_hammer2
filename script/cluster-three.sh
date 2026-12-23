@@ -95,7 +95,7 @@
 #   replace   one member leaves, and of the two that stay the holder's cluster
 #             is deleted and a blank member made on its host and dialed. The
 #             one with the acknowledged files stays read-only over several
-#             polls, takes nothing from the blank one, is then elected by its
+#             polls, reads nothing from the blank one, is then elected by its
 #             vote, and gives it the files.
 #   midpass   the holder's power is cut while both others are held inside the
 #             pass that copies its last file. The one elected has the file on
@@ -369,7 +369,7 @@ way)	# way <tag> <file>: a snapshot of CL, a PFS of a cluster id of its own, wri
 	echo "$2-elects $(( $(klog 'hammer2: lease elect') - e0 ))"
 	;;
 busy)	# busy <n>: the super-root's transaction ids moved on, as a used volume's are
-	i=0; while [ $i -lt $2 ]; do hammer2 -s $R pfs-create T > /dev/null 2>&1; hammer2 -s $R pfs-delete T > /dev/null 2>&1; i=$((i + 1)); done
+	i=0; while [ $i -lt $2 ]; do hammer2 -s $R pfs-create T > /dev/null 2>&1; hammer2 -s $R pfs-delete T > /dev/null 2>&1; i=$((i + 1)); done; echo "busy $i"
 	;;
 regs)
 	echo "$2-n $(klog 'remote element CL registered')"
@@ -823,7 +823,8 @@ steps_replace() {
 	phase $P three.sh anew pn "$clid" "$HOST_ADDR" p$N "$(portof $P$N)"
 	link d1 $P $N; sleep 20; phase $N three.sh regs rb
 	phase $N lease.sh read r1 w1; phase $N lease.sh read r2 w2
-	phase $N lease.sh rw n3; phase $N lease.sh write w3; phase $P three.sh has h3 w3
+	phase $N lease.sh rw n3; phase $N lease.sh read r3 w1; phase $N lease.sh read r4 w2
+	phase $N lease.sh write w3; phase $P three.sh has h3 w3
 	phase $P lease.sh read p2 w2
 	phase $O three.sh anew an "$clid" "$HOST_ADDR" p$P "$(portof $P$O)" p$N "$(portof $N$O)"
 	for g in $P $N; do phase $g three.sh row p$O "$clid" "$HOST_ADDR" "$(portof $g$O)"; done
@@ -1084,8 +1085,8 @@ checks_replace() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
 	is $O ga-rc 0 && is $O gb-rc 0 && is $P w2-rc 0 && got $N h2; check "two: O leaves, and the two that stay both hold w2" $? "rows rc $(val $O ga-rc) $(val $O gb-rc); $(wrote $P w2); $(gotw $N h2)"
 	is $P pn-delpfs 0 && is $P pn-early-rc 1 && is $P pn-dels 0 && is $P pn-create 0 && is $P pn-cl 0; check "blank: the holder's PFS and row are deleted and a blank member made on its host" $? "pfs-delete rc $(val $P pn-delpfs), pfs-create over the row rc $(val $P pn-early-rc), row deleted rc $(val $P pn-dels), pfs-create rc $(val $P pn-create), mount rc $(val $P pn-cl)"
-	[ "$(num "$(val $N rb-n)" 0)" -gt "$(num "$(val $N ra-n)" 999)" ] && is $N r1-rc 0 && is $N r1-sum "$(val $P w1-sum)" && is $N r2-rc 0 && is $N r2-sum "$(val $P w2-sum)"; check "keep: N registers the blank member as its source and over 20 s read-only gives up nothing to it" $? "registered $(val $N ra-n) then $(val $N rb-n) times; w1 rc $(val $N r1-rc) '$(val $N r1-err)' sum $(val $N r1-sum), P's $(val $P w1-sum); w2 rc $(val $N r2-rc) '$(val $N r2-err)' sum $(val $N r2-sum), P's $(val $P w2-sum)"
-	m=2; won $N n3 2 2 2 && is $N w3-rc 0 && got $P h3 && is $P p2-rc 0 && is $P p2-sum "$(val $N r2-sum)"; r=$?; m=3; check "elect: N is elected by the blank member's vote and gives it its files" $r "$(el $N n3); $(wrote $N w3); $(gotw $P h3); w2 rc $(val $P p2-rc) sum $(val $P p2-sum)"
+	e="Transport endpoint is not connected"; [ "$(val $N rb-n)" = "$(val $N ra-n)" ] && is $N r1-err "$e" && is $N r2-err "$e"; check "keep: N takes the blank member for no source, and over 20 s read-only answers no file as absent" $? "registered $(val $N ra-n) then $(val $N rb-n) times; w1 rc $(val $N r1-rc) '$(val $N r1-err)', w2 rc $(val $N r2-rc) '$(val $N r2-err)'"
+	m=2; won $N n3 2 2 2 && is $N r3-rc 0 && is $N r3-sum "$(val $P w1-sum)" && is $N r4-rc 0 && is $N r4-sum "$(val $P w2-sum)" && is $N w3-rc 0 && got $P h3 && is $P p2-rc 0 && is $P p2-sum "$(val $P w2-sum)"; r=$?; m=3; check "elect: N is elected by the blank member's vote, has both files whole and gives them to it" $r "$(el $N n3); w1 sum $(val $N r3-sum), P's $(val $P w1-sum); w2 sum $(val $N r4-sum), P's $(val $P w2-sum); $(wrote $N w3); $(gotw $P h3); w2 rc $(val $P p2-rc) sum $(val $P p2-sum)"
 	is $O an-create 0 && is $O an-cl 0 && is $N w4-rc 0 && got $P h4 && got $O h4; check "anew: O comes back as a blank member too and copies the holder" $? "pfs-create rc $(val $O an-create), mount rc $(val $O an-cl); $(wrote $N w4); $(gotw $P h4); $(gotw $O h4)"
 	want=4 what="w1 to w4"
 }
