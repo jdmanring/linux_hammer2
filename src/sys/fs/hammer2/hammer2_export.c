@@ -11,12 +11,15 @@
  *
  * The handle carries the inode number, masked with HAMMER2_DIRHASH_USERMSK
  * as DragonFly's hammer2_vfs_vptofh() masks it, and for a connectable
- * handle the parent's.  The generation field is zero, which the kernel
- * reads as "accept any": HAMMER2 allocates inode numbers from
- * pmp->inode_tid with atomic_fetchadd_64() (hammer2_trans_newinum(),
- * hammer2_flush.c), so a number is never reused within a PFS and a handle
- * for a removed inode resolves to ENOENT rather than to a different inode.
- * A generation would only be needed to tell those two apart.
+ * handle the parent's.  HAMMER2 allocates inode numbers from pmp->inode_tid
+ * with atomic_fetchadd_64() (hammer2_trans_newinum(), hammer2_flush.c), so
+ * one writer never gives a number twice.  Two can: a lease holder elected
+ * after another died draws the numbers of the files that one made and no
+ * replica had, and a volume formatted again starts over.  The generation
+ * field is the file's birth time folded to 32 bits, which no call changes
+ * and a replica's pass copies, so such a handle answers ESTALE and not
+ * another file.  Zero, the root's and that of a handle this port made before
+ * 1.0.182, accepts any.
  *
  * The reverse lookup is the FreeBSD port's hammer2_vget()
  * (freebsd_hammer2 hammer2_vfsops.c), which is this port's closest sibling
@@ -109,8 +112,19 @@ hammer2_vget(hammer2_pfs_t *pmp, hammer2_tid_t inum)
 	return (ip);
 }
 
+/* The generation of a handle; see the file header. */
+static uint32_t
+hammer2_fh_gen(struct inode *inode)
+{
+	hammer2_inode_t *ip = VTOI(inode);
+	uint64_t btime = READ_ONCE(ip->meta.btime);
+
+	/* the root's birth time is its element's own, not the cluster's */
+	return (ip == ip->pmp->iroot ? 0 : lower_32_bits(btime ^ (btime >> 32)));
+}
+
 /*
- * A superblock and an inode number to a disconnected dentry.
+ * A superblock, an inode number and a generation to a disconnected dentry.
  *
  * Inode number 1 is the PFS root, which DragonFly's hammer2_vfs_fhtovp()
  * special-cases the same way rather than finding it through the lookup.  The
@@ -120,15 +134,15 @@ hammer2_vget(hammer2_pfs_t *pmp, hammer2_tid_t inum)
  * single unlock is the whole release.
  */
 static struct dentry *
-hammer2_get_inode(struct super_block *sb, hammer2_tid_t inum)
+hammer2_get_inode(struct super_block *sb, hammer2_tid_t inum, uint32_t gen)
 {
 	hammer2_pfs_t *pmp = MPTOPMP(sb);
 	hammer2_inode_t *ip;
 	struct inode *inode;
-	int error;
+	int error, again = 0;
 
 	inum &= HAMMER2_DIRHASH_USERMSK;
-
+again:
 	if (inum == 1) {
 		ip = pmp->iroot;
 		if (ip == NULL)
@@ -180,6 +194,13 @@ hammer2_get_inode(struct super_block *sb, hammer2_tid_t inum)
 	if (error)
 		return (ERR_PTR(hammer2_vfs_errno(error)));	/* Linux */
 	error = hammer2_inode_revalidate(inode, 0);	/* Linux: one in memory */
+	if (error == 0 && gen && gen != hammer2_fh_gen(inode))
+		error = ESTALE;
+	else if (error == ESTALE && again++ == 0) {
+		/* the one in memory was a lost file's: the number's may live */
+		iput(inode);
+		goto again;
+	}
 	if (error) {
 		iput(inode);
 		return (ERR_PTR(hammer2_vfs_errno(error)));
@@ -230,20 +251,9 @@ hammer2_encode_fh(struct inode *inode, __u32 *fh, int *max_len,
 		}
 		fhp = (void *)fh;
 		fhp->ino = inode->i_ino;
-		/*
-		 * gen and parent_gen are written as zero and the decoder
-		 * reads neither: this port compares no generation, because an
-		 * inode number is not reused within a PFS (see the file
-		 * header).  They are written as zero rather than left
-		 * uninitialised so a handle is reproducible byte for byte.
-		 * Do not put a real i_generation here without teaching
-		 * hammer2_get_inode to compare it, or the field reads as a
-		 * stale-handle check that is not made; a reformat is the case
-		 * it would catch and is named in README.capabilities.md.
-		 */
-		fhp->gen = 0;
+		fhp->gen = hammer2_fh_gen(inode);
 		fhp->parent_ino = parent->i_ino;
-		fhp->parent_gen = 0;
+		fhp->parent_gen = hammer2_fh_gen(parent);
 		*max_len = HAMMER2_FH_PARENT_LEN;
 		return (FILEID_INO64_GEN_PARENT);
 	}
@@ -252,7 +262,7 @@ hammer2_encode_fh(struct inode *inode, __u32 *fh, int *max_len,
 		return (FILEID_INVALID);
 	}
 	((struct fid *)fh)->i64.ino = inode->i_ino;
-	((struct fid *)fh)->i64.gen = 0;	/* see the parent form above */
+	((struct fid *)fh)->i64.gen = hammer2_fh_gen(inode);
 	*max_len = HAMMER2_FH_INO64_LEN;
 	return (FILEID_INO64_GEN);
 }
@@ -268,23 +278,26 @@ hammer2_fh_to_dentry(struct super_block *sb, struct fid *fid, int fh_len,
     int fh_type)
 {
 	hammer2_tid_t inum;
+	uint32_t gen;
 
 	switch (fh_type) {
 	case FILEID_INO64_GEN:
 		if (fh_len < HAMMER2_FH_INO64_LEN)
 			return (NULL);
 		inum = fid->i64.ino;
+		gen = fid->i64.gen;
 		break;
 	case FILEID_INO64_GEN_PARENT:
 		if (fh_len < HAMMER2_FH_PARENT_LEN)
 			return (NULL);
 		inum = ((struct hammer2_fid_parent *)fid->raw)->ino;
+		gen = ((struct hammer2_fid_parent *)fid->raw)->gen;
 		break;
 	default:
 		return (NULL);
 	}
 
-	return (hammer2_get_inode(sb, inum));
+	return (hammer2_get_inode(sb, inum, gen));
 }
 
 static struct dentry *
@@ -299,7 +312,8 @@ hammer2_fh_to_parent(struct super_block *sb, struct fid *fid, int fh_len,
 		return (NULL);
 	inum = ((struct hammer2_fid_parent *)fid->raw)->parent_ino;
 
-	parent = hammer2_get_inode(sb, inum);
+	parent = hammer2_get_inode(sb, inum,
+	    ((struct hammer2_fid_parent *)fid->raw)->parent_gen);
 	/*
 	 * The parent half of a handle is a number the caller supplied, and
 	 * nothing above checks it names a directory.  A handle forged with a
@@ -372,7 +386,7 @@ hammer2_get_parent(struct dentry *child)
 	if (inum == 0 || inum == self)
 		return (ERR_PTR(-ESTALE));
 
-	return (hammer2_get_inode(child->d_sb, inum));
+	return (hammer2_get_inode(child->d_sb, inum, 0));
 }
 
 const struct export_operations hammer2_export_ops = {
