@@ -1136,6 +1136,17 @@ again:
 	return (hammer2_error_to_errno(error));
 }
 
+/* Linux: changes of this host's own, in memory or on their way to media. */
+static bool
+hammer2_inode_changed(hammer2_inode_t *ip, struct inode *inode)
+{
+	return ((READ_ONCE(ip->flags) & (HAMMER2_INODE_MODIFIED |
+	    HAMMER2_INODE_RESIZED | HAMMER2_INODE_DIRTYDATA |
+	    HAMMER2_INODE_CREATING | HAMMER2_INODE_ISUNLINKED)) ||
+	    mapping_tagged(inode->i_mapping, PAGECACHE_TAG_DIRTY) ||
+	    mapping_tagged(inode->i_mapping, PAGECACHE_TAG_WRITEBACK));
+}
+
 /*
  * Linux: an inode in memory read again when another host may have changed the
  * file since.  A mount that reads through a peer, or that takes over a tree a
@@ -1154,14 +1165,23 @@ again:
  * synced or newer.  A peer that does not answer fails the call.
  *
  * With force, at a promotion, the pages go whatever the modify_tid, since
- * they may hold writes the last holder never had acknowledged.  Without it an
- * inode of a holder with changes of its own is left as it is.
+ * they may hold writes the last holder never had acknowledged, and so do those
+ * read or written before this host's own term ended (pmp->cache_own): a lost
+ * write leaves the modify_tid the pages were read at.  Without force an inode
+ * of a read-write PFS with changes of its own is left as it is, and asked
+ * about again by the next call.
+ *
+ * A page a process has mapped is not looked at by a load from it: it goes when
+ * a call that reaches here finds the file changed, as on NFS.
  *
  * No HAMMER2 or folio lock is held by the caller.  Returns a positive errno.
  */
 int
 hammer2_inode_revalidate(struct inode *inode, int force)
 {
+	/* a read-write PFS's own changes are not another host's to replace */
+	const bool own = !VTOI(inode)->pmp->rdonly && !force;
+	bool left = false;
 	hammer2_inode_t *nip, *ip = VTOI(inode);
 	hammer2_pfs_t *pmp = ip->pmp;
 	const hammer2_inode_meta_t *meta;
@@ -1184,14 +1204,9 @@ hammer2_inode_revalidate(struct inode *inode, int force)
 		mutex_unlock(&ip->cache_lock);
 		return (0);
 	}
-	if (!pmp->rdonly && !force &&
-	    ((READ_ONCE(ip->flags) & (HAMMER2_INODE_MODIFIED |
-	    HAMMER2_INODE_RESIZED | HAMMER2_INODE_DIRTYDATA |
-	    HAMMER2_INODE_CREATING | HAMMER2_INODE_ISUNLINKED)) ||
-	    mapping_tagged(inode->i_mapping, PAGECACHE_TAG_DIRTY) ||
-	    mapping_tagged(inode->i_mapping, PAGECACHE_TAG_WRITEBACK))) {
-		error = 0;
-		goto done;
+	if (own && hammer2_inode_changed(ip, inode)) {
+		mutex_unlock(&ip->cache_lock);
+		return (0);
 	}
 
 	if (force)
@@ -1208,13 +1223,16 @@ hammer2_inode_revalidate(struct inode *inode, int force)
 	if (error == 0)
 		tid = xop->cluster.focus->bref.modify_tid;
 	pages = (error == 0 || error == ENOENT) &&
-	    (force || error || tid != ip->cache_tid) &&
+	    (force || error || tid != ip->cache_tid ||
+	    (int)(ip->cache_gen - READ_ONCE(pmp->cache_own)) < 0) &&
 	    (S_ISREG(inode->i_mode) || S_ISLNK(inode->i_mode));
 	if (pages) {
 		/* held to past the size, so no page is filled between the two */
 		filemap_invalidate_lock(inode->i_mapping);
-		if (invalidate_inode_pages2(inode->i_mapping) && error == 0)
-			error = EBUSY;
+		if (invalidate_inode_pages2(inode->i_mapping) && error == 0) {
+			left = own;	/* written since the test above */
+			error = own ? 0 : EBUSY;
+		}
 	}
 	if (error == ENOENT && ip != pmp->iroot) {
 		hammer2_inode_lock(ip, 0);
@@ -1222,7 +1240,7 @@ hammer2_inode_revalidate(struct inode *inode, int force)
 		hammer2_inode_unlock(ip);
 		error = ESTALE;
 	}
-	if (error == 0) {
+	if (error == 0 && !left) {
 		if (ip == pmp->iroot) {
 			hammer2_inode_lock(ip, 0);
 			nip = ip;
@@ -1232,6 +1250,8 @@ hammer2_inode_revalidate(struct inode *inode, int force)
 		meta = &hammer2_xop_gdata(xop)->ipdata.meta;
 		if (nip != ip) {	/* another file's number by now */
 			error = ESTALE;
+		} else if (own && hammer2_inode_changed(ip, inode)) {
+			left = true;
 		} else if (ip == pmp->iroot) {
 			/* the rest of a PFS root is this element's identity */
 			ip->meta.uid = meta->uid;
@@ -1251,7 +1271,7 @@ hammer2_inode_revalidate(struct inode *inode, int force)
 			ip->meta = *meta;
 		}
 		hammer2_xop_pdata(xop);
-		if (error == 0) {
+		if (error == 0 && !left) {
 			inode->i_mode = (inode->i_mode & S_IFMT) |
 			    (ip->meta.mode & 07777);
 			hammer2_vinode_attr(inode, ip);
@@ -1261,11 +1281,11 @@ hammer2_inode_revalidate(struct inode *inode, int force)
 	if (pages)
 		filemap_invalidate_unlock(inode->i_mapping);
 	hammer2_xop_retire(xop, HAMMER2_XOPMASK_VOP);
-	if (error == 0)
+	if (error == 0 && !left) {
 		ip->cache_tid = tid;
-done:
-	if (error == 0)	/* pairs with the acquire above */
+		/* pairs with the acquire above */
 		smp_store_release(&ip->cache_gen, gen);
+	}
 	mutex_unlock(&ip->cache_lock);
 
 	return (error);

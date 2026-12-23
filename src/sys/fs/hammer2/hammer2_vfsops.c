@@ -1563,7 +1563,9 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 		hammer2_inum_hash_destroy(pmp);
 		hammer2_ipdep_destroy(pmp); /* XXX Linux: hashdestroy(9) */
 		hammer2_dbg_pmp_died(pmp);
-		hfree(pmp, M_HAMMER2, sizeof(*pmp));
+		/* XXX Linux: hfree() after a grace period, hammer2_d_revalidate() */
+		adjust_malloc_leak(-(int)sizeof(*pmp), M_HAMMER2);
+		kvfree_rcu_mightsleep(pmp);
 	}
 }
 
@@ -2817,7 +2819,10 @@ next_hmp:
 		}
 		hammer2_xop_retire(&ixop->head, HAMMER2_XOPMASK_VOP);
 	}
-	hammer2_pfs_peer_dentries(pmp, sb);	/* Linux: before the root's */
+	/* Linux: before the root's, off until a peer's row turns them on */
+	set_default_d_op(sb, &hammer2_dentry_ops);
+	sb->s_d_flags &= ~(DCACHE_OP_REVALIDATE | DCACHE_OP_WEAK_REVALIDATE);
+	hammer2_pfs_peer_dentries(pmp, sb);
 	if (error == 0)
 		error = hammer2_igetv(pmp->iroot, 0, &root_inode);
 	hammer2_inode_unlock(pmp->iroot);
@@ -3937,6 +3942,8 @@ hammer2_reconfigure(struct fs_context *fc)
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
 		hammer2_lk_ex(&hammer2_mntlk);
 		pmp->rdonly = 1;
+		/* Linux: and no page of the term is kept by the next reread */
+		WRITE_ONCE(pmp->cache_own, atomic_read(&pmp->cache_gen) + 1);
 		hammer2_lease_release(pmp);	/* Linux: the handover's record */
 		/* Linux: the holder's quorum of one ends after its last sync */
 		hammer2_lease_holder_set(pmp, 0, 0);
@@ -4053,7 +4060,7 @@ hammer2_unmount_helper(struct super_block *sb, hammer2_pfs_t *pmp,
 		WRITE_ONCE(pmp->lease_down, 0);
 		WRITE_ONCE(pmp->lease_replica, 0);
 		pmp->mp = NULL;
-		sb->s_fs_info = NULL;
+		WRITE_ONCE(sb->s_fs_info, NULL);	/* Linux: hammer2_d_revalidate() */
 		hammer2_bdiuse_unlink(pmp);	/* Linux */
 
 		/*

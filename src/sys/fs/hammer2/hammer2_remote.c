@@ -6261,17 +6261,21 @@ hammer2_lease_nmembers(hammer2_pfs_t *pmp, hammer2_dev_t **hmpp)
 /*
  * Linux: under hammer2_mntlk, a PFS whose device has a row for its cluster,
  * another host then being able to change the tree, has its cached names read
- * again (hammer2_d_revalidate()).  The operations are the superblock's for the
- * dentries made from here on, so those a row added to a mounted PFS finds go,
- * but for ones in use, which keep their name to their last user.  Any other
- * PFS is left without, since overlayfs takes a filesystem that has them for a
- * remote one and gives up features on it.
+ * again (hammer2_d_revalidate()).  Every dentry has the operations from the
+ * mount and only their flags are turned on here, the superblock's for those to
+ * come: a pointer set on a mounted superblock can reach a dentry after its
+ * flags have.  Of the ones a row added to a mounted PFS finds, those nothing
+ * uses go, a name known missing among them, and each in use is flagged.  Any
+ * other PFS is left with the flags off, since overlayfs takes a filesystem
+ * that has them for a remote one and gives up features on it.
  */
 void
 hammer2_pfs_peer_dentries(hammer2_pfs_t *pmp, struct super_block *sb)
 {
 	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
 	hammer2_volconf_t *v;
+	struct inode *inode, *old = NULL;
+	struct dentry *dentry;
 	int i, found = 0;
 
 	if (hmp == NULL || (sb->s_d_flags & DCACHE_OP_REVALIDATE))
@@ -6286,9 +6290,31 @@ hammer2_pfs_peer_dentries(hammer2_pfs_t *pmp, struct super_block *sb)
 	hammer2_voldata_unlock(hmp);
 	if (!found)
 		return;
-	set_default_d_op(sb, &hammer2_dentry_ops);
-	if (sb->s_root)
-		shrink_dcache_sb(sb);
+	sb->s_d_flags |= DCACHE_OP_REVALIDATE | DCACHE_OP_WEAK_REVALIDATE;
+	if (sb->s_root == NULL)
+		return;
+	shrink_dcache_sb(sb);
+
+	spin_lock(&sb->s_inode_list_lock);
+	list_for_each_entry(inode, &sb->s_inodes, i_sb_list) {
+		if ((inode_state_read_once(inode) & I_NEW) || !igrab(inode))
+			continue;
+		spin_unlock(&sb->s_inode_list_lock);
+		iput(old);	/* the reference that kept our place */
+		old = inode;
+		spin_lock(&inode->i_lock);
+		for_each_alias(dentry, inode) {
+			spin_lock(&dentry->d_lock);
+			dentry->d_flags |= DCACHE_OP_REVALIDATE |
+			    DCACHE_OP_WEAK_REVALIDATE;
+			spin_unlock(&dentry->d_lock);
+		}
+		spin_unlock(&inode->i_lock);
+		cond_resched();
+		spin_lock(&sb->s_inode_list_lock);
+	}
+	spin_unlock(&sb->s_inode_list_lock);
+	iput(old);
 }
 
 /*

@@ -1618,7 +1618,11 @@ static int
 hammer2_ioctl_inode_get(hammer2_inode_t *ip, void *data)
 {
 	hammer2_ioc_inode_t *ino = data;
+	int error;
 
+	error = hammer2_inode_revalidate(ip->vp, 0);	/* Linux */
+	if (error)
+		return (error);
 	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
 
 	ino->data_count = hammer2_inode_data_count(ip);

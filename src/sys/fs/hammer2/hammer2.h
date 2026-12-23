@@ -625,9 +625,9 @@ struct hammer2_inode {
 #define HAMMER2_INODE_SYNCQ		0x0800	/* sync interlock, sequenced */
 #define HAMMER2_INODE_DELETING		0x1000	/* sync interlock, chain topo */
 #define HAMMER2_INODE_CREATING		0x2000	/* sync interlock, chain topo */
-#define HAMMER2_INODE_STALE		0x4000	/* Linux: see hammer2_inode_revalidate() */
 #define HAMMER2_INODE_SYNCQ_WAKEUP	0x4000	/* sync interlock wakeup */
 #define HAMMER2_INODE_SYNCQ_PASS2	0x8000	/* force retry delay */
+#define HAMMER2_INODE_STALE		0x10000	/* Linux: see hammer2_inode_revalidate() */
 
 /*
  * Transaction management sub-structure under hammer2_pfs.
@@ -1452,6 +1452,7 @@ struct hammer2_pfs {
 	uint32_t		lease_replica;	/* Linux: a lease member mounted read-only, its frontend reading the holder's element alone (R1); under hammer2_mntlk */
 	struct hammer2_lease_clock *lease_clock;	/* Linux: the holder's renewal anchors, published for the reader thread and the frontend; under hammer2_mntlk */
 	atomic_t		cache_gen;	/* Linux: moves when what is in memory may be older than another host's, see hammer2_inode_revalidate() */
+	unsigned int		cache_own;	/* Linux: what was read before this one may be a lost term's */
 	int			lease_down;	/* Linux: the holder's shutdown state, set once by cmpxchg when its bound passed, without hammer2_mntlk, and cleared at the unmount */
 	int			lease_granted;	/* Linux: the key serial of the link this member last granted a term on */
 	int			lease_need;	/* Linux: how many other members' credits and renewals the term rests on; under hammer2_mntlk */

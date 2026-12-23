@@ -149,6 +149,17 @@ again:
 }
 
 /*
+ * Linux: a write through a descriptor, which no mount count stops.  One open
+ * across an emergency remount to read-only is refused until a remount back is
+ * done, the reread of a promotion with it (hammer2_lease_refresh()).
+ */
+static inline bool
+hammer2_rdonly(const struct inode *inode)
+{
+	return (VTOI(inode)->pmp->rdonly || sb_rdonly(inode->i_sb));
+}
+
+/*
  * Linux: a cached name, on a PFS whose cluster another host writes
  * (hammer2_pfs_peer_dentries()).  d_time is the PFS's cache generation the name
  * and its inode were last read at, set after both, so an equal one is the
@@ -159,12 +170,14 @@ static int
 hammer2_d_revalidate(struct inode *dir, const struct qstr *name,
     struct dentry *dentry, unsigned int flags)
 {
-	hammer2_pfs_t *pmp = MPTOPMP(dentry->d_sb);
+	hammer2_pfs_t *pmp = READ_ONCE(dentry->d_sb->s_fs_info);
 	hammer2_inode_t *ip;
 	struct inode *inode;
 	unsigned int gen;
 	int error;
 
+	if (pmp == NULL)	/* a walk under RCU into an unmount */
+		return (-ECHILD);
 	gen = atomic_read_acquire(&pmp->cache_gen);
 	if (gen == 0 || READ_ONCE(dentry->d_time) == gen)
 		return (1);
@@ -1441,7 +1454,7 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 
 	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (-EIO);
-	if (ip->pmp->rdonly)
+	if (hammer2_rdonly(inode))
 		return (-EROFS);
 	/*
 	 * XXX Linux: upstream's case 1, under twice the reserve, makes the
@@ -1647,7 +1660,7 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 
 	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (-EIO);
-	if (ip->pmp->rdonly)
+	if (hammer2_rdonly(inode))
 		return (-EROFS);
 	error = hammer2_inode_revalidate(inode, 0);	/* Linux */
 	if (error)
@@ -1946,7 +1959,7 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 
 	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (VM_FAULT_SIGBUS);
-	if (ip->pmp->rdonly)
+	if (hammer2_rdonly(inode))
 		return (VM_FAULT_SIGBUS);
 	hammer2_pfs_memory_wait(ip->pmp);	/* Linux: hammer2_vfs_modifying() */
 	bytes = folio_size(page_folio(vmf->page));
@@ -2838,7 +2851,7 @@ hammer2_fallocate_locked(struct file *file, int mode, loff_t offset,
 
 	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (-EIO);
-	if (ip->pmp->rdonly)
+	if (hammer2_rdonly(inode))
 		return (-EROFS);
 	/*
 	 * The same reservation check the write and setattr paths make.  A
@@ -3808,7 +3821,7 @@ hammer2_vfs_update_time(struct inode *inode, enum fs_update_time type,
 		return (-EAGAIN);
 	if (hammer2_pfs_refuses(ip->pmp))
 		return (-EIO);
-	if (ip->pmp->rdonly)
+	if (hammer2_rdonly(inode))
 		return (-EROFS);
 	hammer2_trans_init(ip->pmp, 0);
 	hammer2_mtx_ex(&ip->lock);
@@ -3854,10 +3867,10 @@ hammer2_get_link(struct dentry *dentry, struct inode *inode,
 {
 	int error;
 
+	if (dentry == NULL)	/* RCU, where VTOI(inode) may be freed; as XFS */
+		return (ERR_PTR(-ECHILD));
 	if (hammer2_lease_down(VTOI(inode)->pmp))
 		return (ERR_PTR(-EIO));
-	if (dentry == NULL && atomic_read(&VTOI(inode)->pmp->cache_gen))
-		return (ERR_PTR(-ECHILD));	/* RCU, where nothing may sleep */
 	error = hammer2_inode_revalidate(inode, 0);	/* Linux */
 	if (error)
 		return (ERR_PTR(hammer2_vfs_errno(error)));
