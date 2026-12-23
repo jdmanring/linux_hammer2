@@ -565,6 +565,7 @@ phase() {	# phase <side> <script> [args]: run it on that guest, keep its output
 	return $rc
 }
 val() { sed -n "s/^$1 $2 //p" "$W/out" | head -1; }
+is() { [ "$(val "$1" "$2")" = "$3" ]; }
 num() { case "$1" in ''|*[!0-9-]*) echo "$2";; *) echo "$1";; esac; }
 rawid() {	# the utility's uuid as the bytes the kernel compares
 	printf '%s\n' "$1" | tr 'A-F' 'a-f' | awk -F- 'NF == 5 && length($0) == 36 {
@@ -1015,7 +1016,8 @@ steps_handover() {
 	phase $T three.sh has h7 w5; phase $P three.sh has h7 w5
 	phase $H three.sh big fb 256; phase $P three.sh has h8 fb
 }
-steps_two() {
+steps_two() {	# a refused move of CM ends the cell: what follows needs its writer
+	END=
 	# CM's first holder is its lowest pfs_fsid, as P is CL's; then P's
 	M1=$(for g in A B C; do echo "$(rawid "$(val $g cm-fsid)") $g"; done | sort | awk 'NR == 1 { print $2 }')
 	phase $P lease.sh rw lm; phase $P lease.sh write w1
@@ -1025,6 +1027,7 @@ steps_two() {
 	if [ $M1 != $P ]; then
 		for g in $(other $M1 $P) $P; do phase $g three.sh has h2 ma; done
 		phase $M1 three.sh mro m1o; phase $P three.sh mrw m2; MT=2
+		is $P m2-mode rw || { END=m2 H=$P FT=1; return; }
 	fi
 	# 1: both held by P
 	phase $P three.sh wr both 30 ca:/mnt/h2c mb:/mnt/h2m
@@ -1034,6 +1037,7 @@ steps_two() {
 	for g in $Q $S; do phase $g three.sh mcut c4; done
 	S=$(higher c4 "$Q" "$S"); Q=$(other "$P" "$S")
 	phase $P three.sh mro m2o; phase $Q three.sh mrw m3; MT=$((MT + 1))
+	is $Q m3-mode rw || { END=m3 H=$P FT=1; return; }
 	two() { phase $P three.sh wr $1 30 $2:/mnt/h2c & tp=$!; phase $Q three.sh wr $1 30 $3:/mnt/h2m; wait $tp; }
 	two each cb mc
 	phase $S three.sh has h5 cb; phase $S three.sh has h6 mc; phase $Q three.sh has h5 cb; phase $P three.sh has h6 mc
@@ -1067,7 +1071,6 @@ check() {	# check <name> <0 ok / 1 fail> <reading>
 	checks=$((checks + 1))
 	if [ "$2" = 0 ]; then echo "  ok    $1: $3"; else echo "  FAIL  $1: $3"; fail=$((fail + 1)); fi
 }
-is() { [ "$(val "$1" "$2")" = "$3" ]; }
 ge() { [ "$(num "$(val "$1" "$2")" -1)" -ge "$3" ]; }
 got() { is "$1" "$2-media" 1 && ge "$1" "$2-idle" 1; }	# has's two readings
 gotw() { echo "$1 on media $(val "$1" "$2-media") after $(val "$1" "$2-wait") s, idle $(val "$1" "$2-idle")"; }
@@ -1274,15 +1277,18 @@ checks_midpass() {
 	want=2 what="w1 and wn, w2 given up"
 }
 checks_two() {
+	early() { echo "three: ended early, $fail failed; the run's other checks were not read"; exit 1; }
 	r=0; for g in A B C; do is $g cm-create 0 && is $g cm-mount 0 || r=1; for h in A B C; do [ $g = $h ] || is $g row-m$h-rc 0 || r=1; done; done
 	check "two: a second cluster is made of the same three hosts, its rows beside the first's" $r "create $(val A cm-create) $(val B cm-create) $(val C cm-create), mount $(val A cm-mount) $(val B cm-mount) $(val C cm-mount)"
 	cw() { echo "$1 $2: $(val $1 $2-ok) of $(val $1 $2-n) answered 0, slowest $(val $1 $2-max) ms '$(val $1 $2-err)', last rc $(val $1 $2-last)"; }
 	cg() { ge $1 $2-n 20 && [ "$(val $1 $2-ok)" = "$(val $1 $2-n)" ] && is $1 $2-last 0 && [ "$(num "$(val $1 $2-max)" 99999)" -lt 5000 ]; }
 	mw() { is $1 $2-rc 0 && is $1 $2-mode rw && case $(val $1 $2-last) in "elected, error 0, term $3, members 3, "*"record term $3 data_term $3 held 1") ;; *) false;; esac; }
 	is $M1 m1-mode rw && if [ $M1 != $P ]; then mw $M1 m1 1 && mw $P m2 2; else mw $P m1 1; fi; check "elect: P, which holds CL, is given CM's term too" $? "$M1 $(val $M1 m1-last)$([ $M1 = $P ] || echo "; $P $(val $P m2-last)")"
+	[ "$END" != m2 ] || early
 	cg $P ca && cg $P mb && is $P both-lapsed 0; check "one holder: P writes both for 30 s, three times the bound, and keeps both terms" $? "$(cw $P ca); $(cw $P mb); lapses $(val $P both-lapsed)"
 	got $Q h3 && got $S h3 && got $Q h4 && got $S h4; check "one holder: both others copy both" $? "CL $(gotw $Q h3); $(gotw $S h3); CM $(gotw $Q h4); $(gotw $S h4)"
 	[ "$(val $Q c4-cut)" != "$(val $S c4-cut)" ] && ge $Q m3-level 1 && mw $Q m3 $MT; check "elect: the member with the same tree at the lower cut is elected in CM, P holding CL" $? "$Q cut $(val $Q c4-cut), $S cut $(val $S c4-cut), told so $(val $Q m3-level); $(val $Q m3-last)"
+	[ "$END" != m3 ] || early
 	cg $P cb && cg $Q mc && is $P each-lapsed 0 && is $Q each-lapsed 0; check "two writers: P writes CL and Q writes CM at once, and each fsync is answered 0" $? "$(cw $P cb); $(cw $Q mc); lapses $(val $P each-lapsed) $(val $Q each-lapsed)"
 	got $S h5 && got $S h6 && got $Q h5 && got $P h6; check "two writers: each is the other's replica, and the third member has both" $? "$(gotw $S h5); $(gotw $S h6); $(gotw $Q h5); $(gotw $P h6)"
 	is $P e1-silent 1 && is $Q e1-silent 1 && cg $P cd && cg $Q md && is $P cut-lapsed 0 && is $Q cut-lapsed 0; check "cut: with no link between the two writers each writes on, answered by the third member" $? "$(cw $P cd); $(cw $Q md); lapses $(val $P cut-lapsed) $(val $Q cut-lapsed)"
