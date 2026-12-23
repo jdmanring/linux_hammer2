@@ -1060,6 +1060,8 @@ ASAN_B=$(nm -u "$KO_B" 2>/dev/null | grep -c '__asan' || true); UBSAN_B=$(nm -u 
 [ "$SLOTHOLD" != control ] || [ "${ASAN_B:-0}" -ge 1 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_SLOTHOLD=control is read by KASAN, and B's module carries no __asan import" >&2; exit 2; }
 # What was built, taken now: the tree can move before the report is written.
 SRC_REV=$(git describe --always --dirty); KO_SUM=$(sha256sum < "$KO_B" | cut -d' ' -f1); KO_A_SUM=$(sha256sum < "$KO_A" | cut -d' ' -f1)
+[ "$DEMOTE" != small ] || cc -static -O2 -o "$W/h2fh" test/hammer2-fh.c 2>"$W/cc.err" || {
+	echo "wire: COULD-NOT-RUN: test/hammer2-fh.c did not build:" >&2; sed 's/^/        /' "$W/cc.err" >&2; exit 2; }
 RELAY_SUM=$(sha256sum < test/h2loop.c | cut -d' ' -f1); WIRE_SUM=$(sha256sum < script/cluster-wire.sh | cut -d' ' -f1)
 cc -static -O2 -Isrc/sys/fs/hammer2 -o "$W/h2service" test/h2service.c 2>"$W/cc.err" &&
     cc -static -O2 -Isrc/sys/fs/hammer2 $([ "$ADMIT" = control ] && echo -DH2SERVICE_NOADMIT) -o "$W/h2service-b" test/h2service.c 2>>"$W/cc.err" || {
@@ -1134,7 +1136,8 @@ to_guest() {	# to_guest <domain> <ssh>: its module and daemon, on a boot that ca
 	case $tb in ''|*[!0-9]*) echo "wire: COULD-NOT-RUN: $g's taint is unreadable: '${tb}'" >&2; exit 2 ;; esac
 	[ $((tb & 32)) = 0 ] || {
 		echo "wire: COULD-NOT-RUN: $g's boot is tainted B (a KASAN report or a bad page), so KASAN reports no more; boot it again" >&2; exit 2; }
-	scp -q "$ko" "$s:/tmp/hammer2.ko" && scp -q "$svc" "$s:/tmp/h2service" || {
+	scp -q "$ko" "$s:/tmp/hammer2.ko" && scp -q "$svc" "$s:/tmp/h2service" &&
+	    { [ "$DEMOTE" != small ] || scp -q "$W/h2fh" "$s:/tmp/h2fh"; } || {
 		echo "wire: COULD-NOT-RUN: copy to $g failed" >&2; exit 2; }
 }
 to_guest "$GA" "$SA"
@@ -2232,6 +2235,9 @@ while True: signal.pause()' $l < /dev/null > /dev/null 2>&1 &
 	done
 	echo "$2-look$w"; echo "$2-names $(ls $C | sed -n 's/^lease-//p' | sort | tr '\n' ' ')"
 	;;
+fh)	# fh <tag> [save]: file handles kept of CL's files, or each opened again
+	if [ "${3:-}" = save ]; then /tmp/h2fh -s /tmp/h2fh.kept $C/lease-*; echo "$2-rc $?"
+	else /tmp/h2fh -o $C /tmp/h2fh.kept | sed "s/^fh-/$2-/"; fi;;
 small)	# small <tag> [<file>]: 200 bytes written, or another's read back
 	[ -n "${3:-}" ] || { head -c 200 /dev/urandom > $C/lease-$2 && sync $C/lease-$2; echo "$2-rc $?"; }
 	f=$C/lease-${3:-$2}; echo "$2-stat $(stat -c '%i %s %b' "$f" 2>&1)"
@@ -2244,7 +2250,7 @@ write)
 	dd if=/dev/urandom of=$C/lease-$2 bs=64k count=16 conv=fsync 2> /tmp/h2wr-err; echo "$2-rc $?"
 	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"
 	echo "$2-err $(grep '^dd:' /tmp/h2wr-err | head -1 | sed 's/.*: //')"
-	echo "$2-sum $(sha256sum < $C/lease-$2 | cut -c1-16)"
+	echo "$2-sum $(sha256sum < $C/lease-$2 | cut -c1-16)"; echo "$2-ino $(stat -c %i $C/lease-$2)"
 	# this member's own device: the commit is done before any wait (row 7)
 	echo "$2-own $(hammer2 -v show /dev/vdb 2>/dev/null | grep -c "filename \"lease-$2\"")"
 	;;
@@ -4044,7 +4050,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh param rh sync_round_hold_ms $([ "$DEMOTE" = cut ] && echo 45000 || echo 30000) &&
 		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd &&
 		    phase $LL lease.sh bulk lb 100 && phase $LL lease.sh write lw3 &&
-		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh inums li && phase $LH lease.sh read hx lw2; }; } &&
+		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh inums li && phase $LL lease.sh fh fk save && phase $LH lease.sh read hx lw2; }; } &&
 		    phase $LL lease.sh param rl lease_rec_lost 1 && phase $LL lease.sh mark dv &&
 		    phase $LL lease.sh cro lo $(case $DEMOTE in remount|small) echo remount;; esac) &&
 		    phase $LL lease.sh snap ls &&
@@ -4070,7 +4076,7 @@ if [ "$LEASE" != 0 ]; then
 		    esac &&
 		    phase $LL lease.sh demoted dm "$([ "$DEMOTE" = cut ] && echo 0 || num "$(val $LL dv-ver0)" 0)" &&
 		    phase $LL lease.sh mark dq && phase $LH lease.sh param ak lease_ack_off $([ "$DEMOTE" = lost ] && echo 1 || echo 0) &&
-		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh small ls hs && phase $LH lease.sh small h3 lw3 && phase $LL lease.sh small l3 lw3 && phase $LH lease.sh grow hg hs; }; } && phase $LH lease.sh write hw &&
+		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh small ls hs && phase $LH lease.sh small h3 lw3 && phase $LL lease.sh small l3 lw3 && phase $LL lease.sh fh fo && phase $LH lease.sh grow hg hs; }; } && phase $LH lease.sh write hw &&
 		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh waitver dw "$(num "$(val $LL dq-ver0)" 0)" &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; };;
 	healthy)
@@ -4775,6 +4781,8 @@ if [ "$LEASE" != 0 ]; then
 				[ "$(val "$LH" hx-rc)" = 0 ] && [ -n "$(val "$LL" lw2-sum)" ] && [ "$(val "$LH" hx-sum)" = "$(val "$LL" lw2-sum)" ]; check "demote-small: H, a replica, has read lw2, which no pass verified, from L" $? "rc $(val "$LH" hx-rc) sum $(val "$LH" hx-sum), L's $(val "$LL" lw2-sum)"
 				[ -n "$(val "$LH" h3-sum)" ] && [ "$(val "$LH" h3-sum) $h3" = "$(val "$LL" l3-sum) $(val "$LL" l3-stat)" ]; check "demote-small: L reads lw3 as H wrote it, not its own of that name or number" $? "H $h3 $(val "$LH" h3-sum); L $(val "$LL" l3-stat) $(val "$LL" l3-sum)"
 				[ -n "$(val "$LH" hs-sum)" ] && [ "$(val "$LH" hs-sum)" = "$(val "$LL" ls-sum)" ] && [ "$(val "$LH" hs-stat)" = "$(val "$LL" ls-stat)" ]; check "demote-small: L reads the file as H wrote it, its size and its blocks with it" $? "H $(val "$LH" hs-stat) $(val "$LH" hs-sum); L $(val "$LL" ls-stat) $(val "$LL" ls-sum)"
+				# of lw, lw2, lb's directory and lw3, lw alone is still the file it was
+				[ "$(val "$LL" fk-rc)" = 0 ] && [ "$(val "$LL" fo-kept)" = "4 opened 1 stale 3" ] && [ "$(val "$LL" fo-opened)" = "$(val "$LL" lw-ino)" ]; check "demote-small: of the file handles L kept, lw's opens and each lost file's is stale, its number H's or not" $? "save rc $(val "$LL" fk-rc); kept $(val "$LL" fo-kept); opened $(val "$LL" fo-opened | tr '\n' ' '), lw $(val "$LL" lw-ino)"
 				[ "$(val "$LH" hg-rc)" = 0 ] && [ "$(val "$LH" hg-stat)" = "$hn 1048776" ]; check "demote-small: H grows the file to 1 MiB and 200 bytes" $? "rc $(val "$LH" hg-rc), $(val "$LH" hg-stat)"
 			fi
 			n=$(lrows "$LL" | grep -c .); k=$(lrows "$LL" | grep -c " term 2 data_term 2 held 0 cut ")

@@ -67,6 +67,9 @@
 #             vote, it copies each holder in turn through a handover, lets
 #             go of one whose term lapsed while the link to it stayed up,
 #             and finds the next.
+#   stale     a member reads, through the link, a file no member copied, and
+#             the holder's power is cut. Elected, it must not serve the file
+#             from its memory: neither its element nor the other's holds it.
 #   member    a member leaves and comes back. The holder deletes its row with
 #             the link up, which moves nothing in the term; it unmounts with
 #             both peers silent, inside the bound; no term is granted while
@@ -116,7 +119,7 @@ RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
-case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|prepare:0|persist:0|grant:0|client:[01]) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
+case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|prepare:0|persist:0|grant:0|client:[01]|stale:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
 cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 sshof() { case $1 in A) echo "$SA";; B) echo "$SB";; C) echo "$SC";; esac; }
 domof() { case $1 in A) echo "$GA";; B) echo "$GB";; C) echo "$GC";; esac; }
@@ -619,6 +622,20 @@ steps_client() {
 	phase $P lease.sh write w3; for g in $N $O; do phase $g three.sh has h2 w3; done
 	H=$P FT=2
 }
+steps_stale() {
+	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
+	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N")
+	for g in $N $O; do phase $g lease.sh thrfreeze 1; done
+	phase $P lease.sh bgw bu w2; phase $P lease.sh inflight fl bu w2 wu
+	phase $N lease.sh read nr w2
+	pcut $P c1
+	for g in $N $O; do phase $g lease.sh thrfreeze 0; done
+	phase $N lease.sh rw nn; phase $N lease.sh read n2 w2; phase $N lease.sh write wn; phase $O three.sh has h2 wn
+	boot $P bp; link d1 $P $N; link d1 $P $O
+	phase $P three.sh has h3 wn
+	H=$N FT=2
+}
 steps_vote() {
 	phase $P lease.sh rw lm; phase $P lease.sh write w1
 	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
@@ -851,6 +868,14 @@ checks_client() {
 	won $P p2 2 3 3; check "return: P boots and is elected at term 2 by all three" $? "$(el $P p2)"
 	is $P w3-rc 0 && got $N h2 && got $O h2; check "return: P's next fsync is answered and both others hold the file" $? "$(wrote $P w3); $(gotw $N h2); $(gotw $O h2)"
 	want=$((3 + wu)) what="w1, w2 and w3$([ $wu = 0 ] || echo ', and wu, which the cut left on P')"
+}
+checks_stale() {
+	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
+	ge $P fl-own 1 && is $P fl-returned 0 && is $N nr-rc 0; check "waiting: P's fsync of w2 has not returned, and N has read the file from P" $? "P's own $(val $P fl-own), returned $(val $P fl-returned); $N read rc $(val $N nr-rc) sum $(val $N nr-sum)"
+	won $N nn 2 2 2; check "majority: with P down N is elected at term 2 by the other's vote" $? "$(el $N nn)"
+	[ "$(num "$(val $N n2-rc)" 0)" != 0 ] && is $N n2-err "No such file or directory"; check "stale: the new holder no longer has the file it read, which no member that is up holds" $? "rc $(val $N n2-rc) '$(val $N n2-err)' sum $(val $N n2-sum)"
+	is $N wn-rc 0 && got $O h2 && got $P h3; check "return: the next holder's fsync is answered and both others hold its file" $? "$(wrote $N wn); $(gotw $O h2); $(gotw $P h3)"
+	want=2 what="w1 and wn, w2 and what followed it given up"
 }
 checks_vote() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"

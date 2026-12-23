@@ -58,6 +58,11 @@
  *
  * Usage: hammer2-fh <writable-mount-dir>.  It makes its own files under the
  * directory and removes them.
+ *
+ * Two more forms carry a handle across a change of the volume under it:
+ * hammer2-fh -s <out> <file>... keeps the files' handles, and
+ * hammer2-fh -o <mount-dir> <in> opens each and prints "fh-kept <n> opened
+ * <n> stale <n>" and a "fh-opened <number>" line for each that opens.
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -225,6 +230,51 @@ out:
 	free(h);
 }
 
+/* A record is the file_handle and its whole buffer; see fh_alloc(). */
+static int
+keep(int argc, char **argv)
+{
+	int i, id, fd = open(argv[2], O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	size_t n = sizeof(struct file_handle) + MAX_HANDLE_SZ;
+
+	for (i = 3; fd >= 0 && i < argc; i++) {
+		struct file_handle *h = fh_alloc();
+
+		if (name_to_handle_at(AT_FDCWD, argv[i], h, &id, 0) != 0 ||
+		    write(fd, h, n) != (ssize_t)n) {
+			perror(argv[i]);
+			return (1);
+		}
+		free(h);
+	}
+	return (fd < 0 || close(fd) != 0);
+}
+
+static int
+reopen(const char *mnt, const char *in)
+{
+	int f, kept = 0, opened = 0, stale = 0;
+	int fd = open(in, O_RDONLY), mfd = open(mnt, O_RDONLY | O_DIRECTORY);
+	struct file_handle *h = fh_alloc();
+	size_t n = sizeof(*h) + MAX_HANDLE_SZ;
+	struct stat st;
+
+	if (fd < 0 || mfd < 0)
+		return (2);
+	while (read(fd, h, n) == (ssize_t)n) {
+		kept++;
+		f = open_by_handle_at(mfd, h, O_RDONLY);
+		if (f >= 0 && fstat(f, &st) == 0) {
+			printf("fh-opened %llu\n", (unsigned long long)st.st_ino);
+			opened++;
+			close(f);
+		} else if (f < 0 && errno == ESTALE)
+			stale++;
+	}
+	printf("fh-kept %d opened %d stale %d\n", kept, opened, stale);
+	return (0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -234,6 +284,10 @@ main(int argc, char **argv)
 	long n;
 	char path[4096];
 
+	if (argc > 3 && strcmp(argv[1], "-s") == 0)
+		return (keep(argc, argv));
+	if (argc == 4 && strcmp(argv[1], "-o") == 0)
+		return (reopen(argv[2], argv[3]));
 	if (argc < 2) {
 		fprintf(stderr, "usage: %s <mount-dir>\n", argv[0]);
 		return (2);
