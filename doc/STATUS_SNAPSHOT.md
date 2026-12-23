@@ -214,7 +214,16 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   replica's last credited pass holds the holder's tree, and the other
   member is refused `EROFS` where it does not. Since 1.0.174 a
   device holds one connection for each other member, seven at most,
-  named by the key its link proved.
+  named by the key its link proved. Since 1.0.182 a member asks again
+  for the names, attributes and pages it keeps in memory whenever a
+  pass or a term has changed the tree, where before a term handed over
+  and back could leave the holder writing at an old length over the
+  other's bytes; a file handle names a file and not only its number; a
+  file that takes longer to copy than one request may take is copied in
+  pieces, and a snapshot that came too late answers the next request,
+  where before either left every `fsync` on the holder at `ETIMEDOUT`;
+  and a replica's `stat` of a directory the holder is writing in no
+  longer answers `EIO`.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Growing a volume**: one device only; a filesystem over several is

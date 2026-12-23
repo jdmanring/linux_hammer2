@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:6304`), the same form checkpatch reads at
+(`hammer2_remote.c:6436`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -369,10 +369,10 @@ the walk with the scan on one file: one more `return (x);`. No category is
 new.
 
 1,656 to 1,659 with the first audit round's fixes to the seek: the walk's
-depth argument, `hammer2_xops.c:1661`, is a continuation-line indent; the
+depth argument, `hammer2_xops.c:1681`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:2013`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:2152`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
