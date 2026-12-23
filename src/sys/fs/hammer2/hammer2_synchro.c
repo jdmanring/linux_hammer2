@@ -4217,7 +4217,7 @@ nodefer:	/* XXX Linux: see the live deferral above */
 	/*
 	 * XXX Linux: both sides ended at the piece's last key and the scan has
 	 * more.  chain is NULL by exit 1.  A thread asked to stop ends the scan
-	 * as a failed one, or an unmount would wait out a file of any length.
+	 * interrupted, or an unmount would wait out a file of any length.
 	 */
 	if (exit_reason == 1 && end < last) {
 		hammer2_chain_unlock(parent);
@@ -4232,7 +4232,7 @@ nodefer:	/* XXX Linux: see the live deferral above */
 		}
 		list->failed = 1;
 		++nfail;
-		merror = HAMMER2_ERROR_EAGAIN;
+		merror = HAMMER2_ERROR_EINPROGRESS;
 		exit_reason = 6;
 	}
 	/*

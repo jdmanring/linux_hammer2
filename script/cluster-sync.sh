@@ -239,7 +239,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample 'f' '[  390.497355] syncsnap: kept absent 000000000001b7e0/1 tid 00000000000c4241 cut 0000000000000009 focus e47f9043743c8001'
 	sample 'f' '[  436.972415] destroy focus 0000000000000000/-1 local 0000000000020000/3 last 0000000000010000'
 	sample 'f' '[26306.449813] destroy rec 000000006c06e41c/00000000ecff1376 slave 1 4.952c5ca9c9858001'
-	sample 'f' '[  395.018300] didbreak'
+	sample 'f' '[  395.018300] didbreak'; sample 'f' '[  410.170126] filekeys n<0 4432  n==0 12714  n>0 24086  acted 227359 failed 440 last 2048 kept 440 sweep 0 iters 257 exit 6 replaced 20 destroyed 8027 rescan 57 feed_ms 8 first_ms 0 merge_ms 8 fifo 512'
 	# Built from the format: no kept run has printed either.
 	sample 'f' '[  432.000000] syncsnap: newer inode 0000000000000534'
 	sample 'f' '[  433.000000] syncsnap: reinsert 0000000000000534/1 under newer inode 0000000000000532'
@@ -331,8 +331,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'syncsnap: veto writer .* released' 1
 	pat g 'h2probe: veto hook begin' 1
 	pat g 'h2probe: veto hook end' 1
-	pat g 'filekeys' 1
-	pat s '^filekeys' 1
+	pat g 'filekeys' 2
+	pat s '^filekeys' 2
 	pat g 'syncthr: update inode' 1
 	pat g 'root stamp failed on demand' 1
 	pat g 'h2mem: ' 1
@@ -361,7 +361,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'WARNING.*drivers/gpu/drm/' 1
 	pat g 'drivers/gpu/drm/' 1
 	pat E 'WARNING|BUG:|UBSAN:|KASAN|Oops|circular locking|possible recursive' 6
-	pat g 'didbreak' 1
+	pat g 'didbreak\|iters [0-9]* exit 6 ' 2
 	# A display filter for the crash run's last lines: begin, stale, three
 	# target lines, pass, verify, verified, unverified, newer clindex,
 	# newer inode, end.
@@ -421,11 +421,11 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'syncsnap: idlestamp' 1
 	pat a 'syncsnap: kept absent ' 1
 	pat a 'syncsnap: scan parent .* deleted' 1
-	pat a '^\[[^]]*\] filekeys ' 1
+	pat a '^\[[^]]*\] filekeys ' 2
 	pat a 'destroy focus 0000000000000000\/-1 local .* last ' 1
 	# Resets the kept-absent reading: filekeys, START_SCAN, the two
 	# sync_slaves lines with a space after the name, pass, update inode.
-	pat a 'filekeys |START_SCAN|sync_slaves |syncsnap: pass |syncthr: update inode' 6
+	pat a 'filekeys |START_SCAN|sync_slaves |syncsnap: pass |syncthr: update inode' 7
 	# What else this file greps or matches, none of it the kernel log.
 	nk '"$1"'; nk '"^$1( |$)"'; nk '"$GUEST"'	# the helpers' own argument, the guest's name
 	nk "'^<'"; nk "'^>'"; nk "'^[<>]'"; nk "' FILE\$'"	# diff and file(1) output
@@ -2563,7 +2563,7 @@ echo "h2probe: bigdir2 write end" > /dev/kmsg
 timeout 60 umount /mnt/h2c
 verdicts() { echo $(( $(klog 'syncsnap: verified') + $(klog 'syncsnap: newer clindex') + $(klog 'syncsnap: unverified') )); }
 copied() { kl | grep -c 'syncthr: update inode'; }
-p0=$(passes CL); v0=$(verdicts); ins0=$(fieldc 'n>0'); k0=$(fieldc kept); ri0=$(klog 'syncsnap: reinsert'); nd0=$(klog 'syncsnap: newer inode'); r10=$(klog 'syncsnap: verify clindex 1 round 1 '); ir0=$(klog 'syncsnap: interrupted clindex'); db0=$(klog didbreak)
+p0=$(passes CL); v0=$(verdicts); ins0=$(fieldc 'n>0'); k0=$(fieldc kept); ri0=$(klog 'syncsnap: reinsert'); nd0=$(klog 'syncsnap: newer inode'); r10=$(klog 'syncsnap: verify clindex 1 round 1 '); ir0=$(klog 'syncsnap: interrupted clindex'); db0=$(klog 'didbreak\|iters [0-9]* exit 6 ')
 # Set before the slave's device returns, so the knob is read by the copy;
 # under H2_COLLAPSE_LATE=1 it is written in the stop's wait instead.
 if [ "$H2_COLLAPSE" != 0 ]; then
@@ -2694,7 +2694,9 @@ echo "interrupt-umount-ms $(( (t1 - t0) / 1000000 ))"
 sh /tmp/kmsg-stream.sh --end $K	# the counts below include the teardown's lines
 echo "interrupt-copied $(( $(copied) - u1 ))"
 echo "interrupt-threads $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
-echo "interrupt-didbreak $(( $(klog didbreak) - db0 ))"
+# didbreak is the stop read between deferrals, exit 6 the root's scan stopped
+# between two of its pieces; a stop lands on whichever the thread meets first.
+echo "interrupt-didbreak $(( $(klog 'didbreak\|iters [0-9]* exit 6 ') - db0 ))"
 echo "interrupt-rounds $(kl | awk -v n="$ir0" '/syncsnap: interrupted clindex/ { if (++c > n) v = $(NF - 2) } END { print v + 0 }')"
 # whether the interrupted pass compared every inode: a target a pruned
 # verification kept on media is found by name at the mount, and that
@@ -3316,7 +3318,7 @@ m=$(val mutate-mount-rc); [ "${m:-1}" = 0 ] && [ "$(val mutate-in-pass)" = 0 ]; 
 # pass (H2_SYNC_SNAPSHOT=0) is read by in-pass alone.
 c=$(val interrupt-stop-copied | awk '{print $1}'); r=$(val interrupt-rounds); [ "${c:-0}" -ge 1 ] 2>/dev/null && [ "$(val interrupt-in-pass)" = 0 ] && { [ "$H2SNAP" != 1 ] || [ "${r:-0}" -ge 1 ] 2>/dev/null; }; check "the stop lands inside the copy" $? "${c:-none} updates past the mutation of $(val interrupt-stop-copied | awk '{print $3}') wanted, in-pass rc $(val interrupt-in-pass)$([ "$H2SNAP" = 1 ] && echo ", interrupted in round ${r:-none}")"
 ms=$(val interrupt-umount-ms); [ "${ms:-0}" -gt 0 ] 2>/dev/null; check "the device teardown waits for the pass to reach a stop point" $? "${ms:-0} ms"
-d=$(val interrupt-didbreak); [ "${d:-0}" -ge 1 ] 2>/dev/null; check "the thread reads the stop between deferrals" $? "${d:-none} didbreak"
+d=$(val interrupt-didbreak); [ "${d:-0}" -ge 1 ] 2>/dev/null; check "the thread reads the stop between deferrals or pieces" $? "${d:-none} line(s)"
 tb=$(val interrupt-threads-before); a=$(val interrupt-threads); [ "${tb:-0}" = 1 ] && [ "${a:-1}" = 0 ]; check "the device teardown stops the thread" $? "threads ${tb:-none} to ${a:-none}"
 mvoid=$(markvoid)	# empty unless the stop came short of the depth
 echo "  read  the backlog began after a verified pass: $(val prebacklog-verified)"
