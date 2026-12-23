@@ -445,6 +445,13 @@ unsigned int hammer2_rcall_write_hold_ms;
 module_param_named(rcall_write_hold_ms, hammer2_rcall_write_hold_ms, uint,
     0644);
 /*
+ * Linux: a cluster link's writer sleeps this long before each frame, so an
+ * unmount's ten-second bound shuts the socket under it (fp_write()).  Debug
+ * build only; zero holds nothing.
+ */
+unsigned int hammer2_send_hold_ms;
+module_param_named(send_hold_ms, hammer2_send_hold_ms, uint, 0644);
+/*
  * Linux: a PFS root read again sleeps this long between its XOP and the
  * root's lock (hammer2_xop_undepend()).  Debug build only.
  */

@@ -1664,6 +1664,11 @@ hammer2_dev_cache_flush(struct file *bdev_file)
  * reported through res rather than looped, which is upstream's behaviour
  * and the caller's to handle.
  *
+ * It asks for no SIGPIPE.  A kernel thread takes no signal, but kernel TLS
+ * keeps the flags of a record it could not send and tries that record once
+ * more when the socket is closed, in whichever task drops the last
+ * reference: an unmount that had done its work was ended by the signal.
+ *
  * Only UIO_SYSSPACE is reachable: the transport moves kernel buffers, so
  * the selector is asserted rather than accepted.
  *
@@ -1881,11 +1886,18 @@ fp_read(struct file *fp, void *buf, size_t nbytes, long *res, int all,
 	return (error);
 }
 
+#if defined(HAMMER2_LOCKDEBUG)
+extern unsigned int hammer2_send_hold_ms;	/* Linux */
+void hammer2_debug_hold(unsigned int, const char *);	/* Linux */
+#endif
+
 /* Linux */
 static inline int
 fp_write(struct file *fp, const void *buf, size_t nbytes, long *res,
     int space)
 {
+	struct kvec iov = { .iov_base = (void *)buf, .iov_len = nbytes };
+	struct iov_iter iter;
 	long n;
 	int error = 0;
 
@@ -1896,7 +1908,11 @@ fp_write(struct file *fp, const void *buf, size_t nbytes, long *res,
 	if (nbytes > (size_t)LONG_MAX)
 		return (EINVAL);
 
-	n = kernel_write(fp, buf, nbytes, NULL);
+#if defined(HAMMER2_LOCKDEBUG)
+	hammer2_debug_hold(READ_ONCE(hammer2_send_hold_ms), "cluster send");
+#endif
+	iov_iter_kvec(&iter, ITER_SOURCE, &iov, 1, nbytes);
+	n = vfs_iter_write(fp, &iter, NULL, RWF_NOSIGNAL);
 	if (n < 0) {
 		error = (int)-n;	/* the core's errnos are positive */
 		n = 0;

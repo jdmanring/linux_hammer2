@@ -1491,12 +1491,16 @@ twice, for the header and then the auxiliary data. At teardown it calls
 `fp_shutdown(fp, SHUT_RDWR)` three times, two of them to unstick a reader
 blocked in a read and one from the reader's own exit to end the far side, and
 calls `fdrop()` twice. Nothing else is called. The shim
-carries `fp_read()` and `fp_write()` over `kernel_read()` and `kernel_write()`,
+carries `fp_read()` over `kernel_read()` and `fp_write()` over `vfs_iter_write()`,
 `fp_shutdown()` over `kernel_sock_shutdown()`, `fdrop()` over `fput()`, and
 `holdfp()` over `fget()`, which is where the intake below is enforced. On a
 link that runs over kTLS, `fp_read()` also reads a record that is not data
 through `sock_recvmsg()` with a control buffer, since `kernel_read()` gets
 `EIO` for one (`CLUSTER_PROTOCOL_DESIGN.md`, the reader on a TLS link).
+`fp_write()` passes `RWF_NOSIGNAL`. A kernel thread takes no signal, but kTLS
+keeps the flags of a record it could not send and tries it again when the
+socket is closed, in the task that drops the last reference. Without the flag
+that task was an `umount` whose work was done, and it exited on `SIGPIPE`.
 
 The Linux descriptor must therefore be a `SOCK_STREAM` socket, with an
 `AF_UNIX` socketpair for the loopback. `holdfp()` refuses anything else at

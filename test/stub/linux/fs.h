@@ -8,7 +8,7 @@
  * include/linux/fs.h, transcribed from v7.3 where they read:
  *
  *     extern ssize_t kernel_read(struct file *, void *, size_t, loff_t *);
- *     extern ssize_t kernel_write(struct file *, const void *, size_t, loff_t *);
+ *     ssize_t vfs_iter_write(struct file *file, struct iov_iter *iter, loff_t *ppos, rwf_t flags);
  *
  * They are the cluster transport, reached through fp_read() and
  * fp_write(), and both are EXPORT_SYMBOL at the kernel of record so a
@@ -44,7 +44,9 @@ struct file {
  * position the way ksys_read() does.
  */
 long kernel_read(struct file *file, void *buf, size_t count, loff_t *pos);
-long kernel_write(struct file *file, const void *buf, size_t count,
-    loff_t *pos);
+struct iov_iter;
+long vfs_iter_write(struct file *file, struct iov_iter *iter, loff_t *ppos,
+    int flags);
+#define RWF_NOSIGNAL		0x00000100
 
 #endif

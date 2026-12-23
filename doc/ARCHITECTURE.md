@@ -59,7 +59,7 @@ shape around it.
 `hammer2_os.h` and `hammer2_compat.h`, the shim, sit beside the stack
 rather than in it: `hammer2.h` includes them, so both halves are built
 on them. The message core reads and writes its socket through the
-shim's wrappers over `kernel_read()` and `kernel_write()`, not through
+shim's wrappers over `kernel_read()` and `vfs_iter_write()`, not through
 `hammer2_io`.
 
 The lease that lets one of a cluster's masters write

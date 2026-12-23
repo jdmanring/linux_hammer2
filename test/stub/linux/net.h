@@ -46,7 +46,7 @@ struct socket *sock_from_file(struct file *file);
 /*
  * What hammer2_fp_tlsrec() reads a kTLS record with, from v7.3:
  * struct kvec and iov_iter_kvec() (include/linux/uio.h:18-21, :293),
- * ITER_DEST (:35), struct msghdr's members it sets in their order
+ * ITER_DEST and ITER_SOURCE (:35), struct msghdr's members it sets in their order
  * (include/linux/socket.h:71-95; the stub's iov_iter is opaque storage),
  * struct cmsghdr and CMSG_SPACE (:119-139), MSG_DONTWAIT and MSG_EOR
  * (:325-326), and sock_recvmsg() (include/linux/net.h:307).
@@ -59,6 +59,7 @@ struct iov_iter {
 	unsigned long	opaque[6];
 };
 #define ITER_DEST	0
+#define ITER_SOURCE	1
 void iov_iter_kvec(struct iov_iter *i, unsigned int direction,
     const struct kvec *kvec, unsigned long nr_segs, size_t count);
 struct msghdr {

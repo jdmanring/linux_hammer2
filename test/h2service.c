@@ -18,7 +18,7 @@
  * recluster_key() fills the same way.
  *
  * The socket itself is the link.  kern_dmsg reads and writes the file it
- * is handed with kernel_read() and kernel_write(), which a TCP socket's
+ * is handed with kernel_read() and vfs_iter_write(), which a TCP socket's
  * file serves as an AF_UNIX one does, so the connected socket goes to the
  * kernel by HAMMER2IOC_RECLUSTER and this program exits; nothing pumps
  * bytes in userland, and the kernel's threads hold the socket until the

@@ -403,7 +403,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	# H2_DMSG_HOLDS=1: stage 5.5's hold arms alone, on a LOCKDEBUG module
 	if [ "${H2_DMSG_HOLDS:-0}" = 1 ]; then
 		PH=/sys/module/hammer2/parameters
-		[ -w $PH/link_hold_ms ] && [ -w $PH/volconf_hold_ms ] || { echo "dmsg: COULD-NOT-RUN: the module has no link_hold_ms or volconf_hold_ms; it is not a HAMMER2_LOCKDEBUG build" >&2; exit 2; }
+		[ -w $PH/link_hold_ms ] && [ -w $PH/volconf_hold_ms ] && [ -w $PH/send_hold_ms ] || { echo "dmsg: COULD-NOT-RUN: the module has no link_hold_ms, volconf_hold_ms or send_hold_ms; it is not a HAMMER2_LOCKDEBUG build" >&2; exit 2; }
 		S=/tmp/h2service
 		lines() { awk -v p="$1" '{ print p "-" NR " " $0 }'; }
 		lnum() { kl | awk -v s="$1" -v p="$2" 'NR > s && index($0, p) { print NR; exit }'; }	# lnum <after line> <text>: the first line past it naming it
@@ -492,8 +492,16 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		echo 0 > $PH/link_hold_ms
 		echo "e-lines spanrefused=$(($(klog 'cluster link refused a span of cluster') - sr0))"
 
+		# U, a frame written after the unmount's own bound has shut the
+		# socket: the record kernel TLS could not send is tried again as
+		# the socket is closed, in the unmount
+		uh0=$(klog 'cluster send held'); us0=$(klog shitcanning)
+		echo 12000 > $PH/send_hold_ms
+		umount $M2; ur=$?
+		echo 0 > $PH/send_hold_ms
+		umount $M; echo "u-umount $ur $?"
+		echo "u-lines held=$(($(klog 'cluster send held') - uh0)) shut=$(($(klog shitcanning) - us0))"
 		echo $((0x100)) > $PH/debug
-		umount $M2; umount $M
 		echo "threads-end $(threads)"
 		tail -n +$((TL0 + 1)) $TL | sed 's/^/tlshd-log /'
 		finish
@@ -1367,6 +1375,8 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		[ "$(num "$(field " $o" hold_end_line)" 0)" -gt "$(num "$(field " $o" intake_line)" 0)" ] && [ "$(num "$(field " $o" handed_line)" 0)" -gt "$(num "$(field " $o" hold_end_line)" 0)" ] && [ "$(num "$(field " $o" handed)" 0)" = 1 ] && [ "$(num "$(field " $o" dying)" -1)" = 0 ]; check "s2: the queued VOLCONF's hold ends before the reconnect is handed, and nothing is queued on a dying circuit" $? "$o"
 		case "$(val s2-add-rc)" in '0 '*'added copyid='*) r=0 ;; *) r=1 ;; esac; check "s2: the held REMOTE_ADD returns its row" $r "$(val s2-add-rc)"
 		[ "$(d e e handed)" = 2 ] && [ "$(num "$(val e-lines | sed 's/.*spanrefused=//')" -1)" = 0 ] && [ "$(d e e rxspan)" -ge 2 ]; check "e: a fresh device's first link, held after its quiesce, admits its bound spans" $? "handed +$(d e e handed), $(val e-lines), rxspan +$(d e e rxspan)"
+		x=$(val u-lines)
+		[ "$(val u-umount)" = "0 0" ] && [ "$(num "$(field " $x" held)" 0)" -ge 1 ] && [ "$(num "$(field " $x" shut)" 0)" -ge 1 ]; check "u: an unmount whose bound shut the socket under a frame returns 0, and is not ended by a signal as the socket is closed" $? "umount status $(val u-umount); $x"
 		final_checks
 		echo "dmsg: TLS holds, $checks check(s), $fail failed"
 		[ "$fail" -eq 0 ] || exit 1
