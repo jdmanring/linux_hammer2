@@ -234,11 +234,11 @@ changes the filesystem, not the port.
 |---|---|
 | `hammer2_disk.h:118` | `HAMMER2_ALLOC_MAX` 65536 |
 | `hammer2_disk.h:135` | `HAMMER2_PBUFSIZE` 65536 |
-| `hammer2_disk.h:1268` | `HAMMER2_VOLUME_BYTES` 65536 |
-| `hammer2_disk.h:1276` | `HAMMER2_VOLUME_ICRCVH_SIZE` 65536 - 4 |
+| `hammer2_disk.h:1269` | `HAMMER2_VOLUME_BYTES` 65536 |
+| `hammer2_disk.h:1277` | `HAMMER2_VOLUME_ICRCVH_SIZE` 65536 - 4 |
 | `hammer2_disk.h:454` | maximum radix 16, which is 64 KiB |
 | `hammer2_disk.h:236,254` | freemap leaf and node geometry in the 64 KiB slot |
-| `hammer2.h:653` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
+| `hammer2.h:656` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
 
 Bootstrap, being this port's page-cache strategy, and a different
 strategy would meet the same format.
