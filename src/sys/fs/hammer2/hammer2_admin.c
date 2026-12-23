@@ -376,6 +376,24 @@ hammer2_xop_unset_ipdep(hammer2_inode_t *ip)
 }
 
 /*
+ * Linux: a XOP that only read and has been collected lets the next one on its
+ * inode start, before its frontend waits for an inode lock.  Every other
+ * frontend has ip1 locked when it starts its XOP, so a lock is waited for
+ * ahead of the dependency and never under it.  A lookup by number starts at the
+ * PFS root with no lock of it, and a rename out of a directory into the root
+ * holds the first and waits for the second, so the lookup cannot take the
+ * root's either.  Waiting with the dependency held stopped a promotion for
+ * good: it had read the root and waited for its lock, and a listing had that
+ * lock and waited for the XOP.
+ */
+void
+hammer2_xop_undepend(hammer2_xop_head_t *xop)
+{
+	hammer2_xop_unset_ipdep(xop->ip1);
+	xop->flags |= HAMMER2_XOP_UNDEPENDED;
+}
+
+/*
  * Linux: the order (hammer2.h).  The debug build's xop_order_off, set,
  * takes nothing, which leaves a guarded rerun unprotected and is the
  * control for a test that holds an ordered XOP open.  xop_gap_ms sleeps
@@ -927,7 +945,8 @@ hammer2_xop_retire(hammer2_xop_head_t *xop, uint32_t mask)
 	/* The inode is only held at this point, simply drop it. */
 	if (xop->ip1) {
 		/* XXX Linux: strategy XOPs never took it, see hammer2_xop_start() */
-		if (!(xop->flags & HAMMER2_XOP_STRATEGY))
+		if (!(xop->flags & (HAMMER2_XOP_STRATEGY |
+		    HAMMER2_XOP_UNDEPENDED)))	/* Linux */
 			hammer2_xop_unset_ipdep(xop->ip1);
 		hammer2_inode_drop(xop->ip1);
 		xop->ip1 = NULL;

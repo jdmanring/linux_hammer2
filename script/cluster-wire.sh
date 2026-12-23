@@ -2246,7 +2246,8 @@ lsbg)	# lsbg <tag>: CL's root listed over and over by two readers until lsend
 lsend)	# lsend <tag>: their rounds and what they were refused
 	sleep 1; rm -f /tmp/h2ls.go; n=0; until [ "$(grep -c . /tmp/h2ls.n 2>/dev/null)" = 2 ] || [ $n -ge 150 ]; do sleep 0.2; n=$((n + 1)); done
 	echo "$2-rounds $(awk '{ s += $1 } END { print s + 0 }' /tmp/h2ls.n)"; echo "$2-errors $(grep -c . /tmp/h2ls.err)"
-	echo "$2-err $(sed 's/.*: //' /tmp/h2ls.err | sort | uniq -c | tr -s ' \n' ' ')";;
+	echo "$2-err $(sed 's/.*: //' /tmp/h2ls.err | sort | uniq -c | tr -s ' \n' ' ')"
+	echo "$2-reread $(klog 'root read again hold ended')";;
 inums)	# inums <tag>: the numbers and 512-byte blocks of CL's files and directories
 	echo "$2-list $(find $C -mindepth 1 -printf '%i:%b ' 2>/dev/null)";;
 share)
@@ -4163,7 +4164,8 @@ if [ "$LEASE" != 0 ]; then
 		phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh ackms 60000 && phase $LH lease.sh ackms 60000 &&
 		    phase $LL lease.sh snap ls && phase $LL lease.sh share sa make && phase $LL lease.sh share sb hold &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" keep &&
-		    phase $LL lease.sh cro lo remount && phase $LH lease.sh lsbg hb && phase $LH lease.sh rw hp && phase $LH lease.sh lsend hb &&
+		    phase $LL lease.sh cro lo remount && phase $LH lease.sh lsbg hb && phase $LH lease.sh param rw reread_hold_ms 12000 &&
+		    phase $LH lease.sh rw hp && phase $LH lease.sh param rx reread_hold_ms 0 && phase $LH lease.sh lsend hb &&
 		    phase $LL lease.sh demoted dm "$(num "$(val $LL ls-ver0)" 0)" && phase $LL lease.sh snap lt && phase $LH lease.sh share hc change &&
 		    phase $LL lease.sh pass lp "$(num "$(val $LL lt-ver0)" 0)" new &&
 		    phase $LL lease.sh share l1 look && phase $LL lease.sh share l1 said && phase $LL lease.sh unpin el &&
@@ -4516,11 +4518,13 @@ if [ "$LEASE" != 0 ]; then
 	rg() {
 		if [ "$LEASE" = joinpre ] && [ "$1" = "$LL" ]; then
 			[ "$(num "$(val $1 log-registered)" 1)" = 0 ] && [ "$(num "$(val $1 log-registered2)" 0)" = 1 ] && [ "$(num "$(val $1 log-nmasters)" 0)" = 3 ]
+		elif [ "$HEALTHY" = shared ] && [ "$1" = "$LL" ]; then	# it has a file from before its row and follows nobody yet
+			[ "$(val $1 log-registered)" = 0 ] && [ "$(val $1 log-registered2)" = 0 ]
 		else
 			[ "$(num "$(val $1 log-registered)" 0)" = 1 ] && [ "$(num "$(val $1 log-registered2)" 1)" = 0 ] && [ "$(num "$(val $1 log-nmasters)" 0)" = 2 ]
 		fi
 	}
-	rg A && rg B; check "lease: each side registers the other's CL at clindex 1 and counts two masters$([ "$LEASE" = joinpre ] && echo ', but L, at clindex 2 among three')" $? "A registered $(val A log-registered) at 1 and $(val A log-registered2) at 2, pfs_nmasters $(val A log-nmasters); B registered $(val B log-registered) at 1 and $(val B log-registered2) at 2, pfs_nmasters $(val B log-nmasters)"
+	rg A && rg B; check "lease: each side registers the other's CL at clindex 1 and counts two masters$([ "$LEASE" = joinpre ] && echo ', but L, at clindex 2 among three')$([ "$HEALTHY" = shared ] && echo ', but L, whose own files lead')" $? "A registered $(val A log-registered) at 1 and $(val A log-registered2) at 2, pfs_nmasters $(val A log-nmasters); B registered $(val B log-registered) at 1 and $(val B log-registered2) at 2, pfs_nmasters $(val B log-nmasters)"
 	[ "$(num "$(val A lease-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B lease-mount-rc)" 1)" = 0 ] && [ "$(val A lease-mount-ro)" = 1 ] && [ "$(val B lease-mount-ro)" = 1 ] && [ "$(val A lease-sync-snapshot)" = 0 ] && [ "$(val B lease-sync-snapshot)" = 0 ] && [ -n "$LL" ]; check "lease: both CLs mounted read-only with no snapshot pass, the members ordered by raw pfs_fsid" $? "mount rc A $(val A lease-mount-rc), B $(val B lease-mount-rc); read-only A $(val A lease-mount-ro), B $(val B lease-mount-ro); sync_snapshot A $(val A lease-sync-snapshot), B $(val B lease-sync-snapshot); fsid A $(val A lease-fsid), B $(val B lease-fsid); $(val H lease-low)"
 	# el <side> <tag> <rc> <pattern>: one election, its status (a case
 	# pattern), one line,
@@ -4900,7 +4904,7 @@ if [ "$LEASE" != 0 ]; then
 			hl=$(lk "$LH" hc); oa="app=$(one "$LH" hc-look app)"; om="mid=$(one "$LH" hc-look mid)"
 			[ "$(val "$LL" sa-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(val "$LH" hc-rc)" = 0 ] && [ "$(one "$LH" hc-look app | cut -d/ -f1)" = 2097152 ] && [ "$(one "$LH" hc-look mid)" != "$(one "$LL" sa-look mid)" ] && [ "$(one "$LH" hc-look del)" = - ] && [ "$(one "$LH" hc-look keep)" = "$(one "$LL" sa-look keep)" ]; check "shared: L makes six files at term 1, and H, at term 2, changes five of them" $? "L rc $(val "$LL" sa-rc): $(lk "$LL" sa); H rc $(val "$LH" hc-rc): $hl"
 			hand "$LL" lo "$LH" hp 1 && hand "$LH" ho "$LL" lr 2; check "shared: the term goes to H and comes back by remounts, each released and each taken" $? "$(handw "$LL" lo "$LH" hp); $(handw "$LH" ho "$LL" lr)"
-			[ "$(num "$(val "$LH" hb-rounds)" 0)" -ge 100 ] && [ "$(val "$LH" hb-errors)" = 0 ]; check "shared: H's root, listed over and over while H takes the term, is never refused" $? "rounds $(val "$LH" hb-rounds), errors $(val "$LH" hb-errors) '$(val "$LH" hb-err)'"
+			[ "$(num "$(val "$LH" hb-rounds)" 0)" -ge 100 ] && [ "$(val "$LH" hb-errors)" = 0 ] && [ "$(num "$(val "$LH" hb-reread)" 0)" -ge 1 ]; check "shared: H's root, listed over and over while H takes the term, is never refused, and H, 12 s between reading its root and that root's lock, takes the term all the same" $? "held $(val "$LH" hb-reread), rounds $(val "$LH" hb-rounds), errors $(val "$LH" hb-errors) '$(val "$LH" hb-err)'"
 			[ -n "$hl" ] && [ "$(lk "$LL" l1)" = "$hl" ] && [ "$(val "$LL" l1-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, a replica that holds H's tree, reads what H reads" $? "$(lk "$LL" l1); names $(val "$LL" l1-names)"
 			es=$(val "$LL" early-sum); en=$(one "$LH" hc-look early); [ "$(val "$LL" early-rc)" = 0 ] && [ ${#es} = 16 ] && [ "$(one "$LL" sa-look early)" = "4096/${es%????????}" ] && [ -n "$en" ] && [ "$en" != - ] && [ "$en" != "4096/${es%????????}" ] && [ "$(one "$LL" l1-look early)" = "$en" ]; check "shared: a name L had open before its row made it a member is, after H replaced the file, H's file of that name" $? "made rc $(val "$LL" early-rc), L's own 4096/${es%????????}; H's $en; L reads $(one "$LL" l1-look early)"
 			[ -n "$hl" ] && [ "$(lk "$LL" l2)" = "$hl" ] && [ "$(val "$LL" l2-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, the holder again, reads what H left" $? "$(lk "$LL" l2); names $(val "$LL" l2-names)"
