@@ -704,8 +704,8 @@ CLIENTCUT=${H2_LEASE_CLIENTCUT:-thaw}
 # H thawed, L is elected again, syncs, releases, and H is elected.
 # H2_LEASE_HEALTHY=shared: the files one holder leaves in memory and the
 # next changes. L writes six, reads them back and keeps two open; H, elected,
-# appends to one, truncates one, rewrites a block of one, renames one and
-# deletes one. L, a replica, reads what H has, by name and through the open
+# appends to one, truncates one, rewrites a block of one L has mapped, renames
+# one, deletes one and changes the root's mode. L, a replica, reads what H has, by name and through the open
 # descriptors, before it takes the term back and after, and appends to the
 # file H had grown: H then reads its own bytes with L's behind them.
 # Expected readings in p8-notes/lease32/expected.md.
@@ -2178,8 +2178,8 @@ wtimes)
 umount)
 	umount $C; echo "$2-rc $?"
 	;;
-inums)	# inums <tag>: the numbers and 512-byte blocks of CL's files
-	echo "$2-list $(find $C -type f -printf '%i:%b ' 2>/dev/null)";;
+inums)	# inums <tag>: the numbers and 512-byte blocks of CL's files and directories
+	echo "$2-list $(find $C -mindepth 1 -printf '%i:%b ' 2>/dev/null)";;
 share)
 	# share <tag> <step>: the shared cell's files; every step ends in one
 	# line of what this member reads, name=size/sum a file or name=- for none
@@ -2189,9 +2189,12 @@ share)
 		for f in ren del keep; do head -c 65536 /dev/urandom > ${l}$f; done
 		sync -f $C; echo "$2-rc $?";;
 	hold)	setsid python3 -c '
-import hashlib, os, signal, sys
+import hashlib, mmap, os, signal, sys
 fd = {n: os.open(sys.argv[1] + n, os.O_RDONLY) for n in ("app", "del")}
 for n in fd: os.pread(fd[n], 1 << 22, 0)
+m = os.open(sys.argv[1] + "mid", os.O_RDONLY)
+m = mmap.mmap(m, 0, prot=mmap.PROT_READ)
+bytes(m)
 def say(*a):
     w = []
     for n in sorted(fd):
@@ -2200,6 +2203,7 @@ def say(*a):
             w.append("%s=%d/%s" % (n, z, hashlib.sha256(os.pread(fd[n], 1 << 22, 0)).hexdigest()[:8]))
         except OSError as e:
             w.append("%s=%s" % (n, os.strerror(e.errno).replace(" ", "_")))
+    w.append("mid=%d/%s" % (len(m), hashlib.sha256(bytes(m)).hexdigest()[:8]))
     with open("/tmp/h2sh.tmp", "w") as f: f.write(" ".join(w))
     os.rename("/tmp/h2sh.tmp", "/tmp/h2sh.said")
 signal.signal(signal.SIGUSR1, say)
@@ -2214,12 +2218,13 @@ while True: signal.pause()' $l < /dev/null > /dev/null 2>&1 &
 		head -c 1048576 /dev/urandom >> ${l}app || e=1; truncate -s 4096 ${l}cut || e=1
 		dd if=/dev/urandom of=${l}mid bs=64k count=1 seek=3 conv=notrunc 2> /dev/null || e=1
 		mv ${l}ren ${l}ner || e=1; rm ${l}del || e=1; head -c 65536 /dev/urandom > ${l}new || e=1
+		chmod 711 $C || e=1
 		sync -f $C || e=1; echo "$2-rc $e";;
 	append)	head -c 65536 /dev/urandom > /tmp/h2sh.add; cat /tmp/h2sh.add >> ${l}app; e=$?; cp /tmp/h2sh.add ${l}add || e=1
 		sync -f $C || e=1; echo "$2-rc $e"
 		echo "$2-head $(head -c 2097152 ${l}app | sha256sum | cut -c1-8)"; echo "$2-tail $(tail -c 65536 ${l}app | sha256sum | cut -c1-8) $(sha256sum < /tmp/h2sh.add | cut -c1-8)";;
 	esac
-	w=; for f in app cut mid ren del keep ner new add; do
+	w=" root=$(stat -c %a $C)"; for f in app cut mid ren del keep ner new add; do
 		if [ -e ${l}$f ]; then w="$w $f=$(stat -c %s ${l}$f)/$(sha256sum < ${l}$f 2>/dev/null | cut -c1-8)"; else w="$w $f=-"; fi
 	done
 	echo "$2-look$w"; echo "$2-names $(ls $C | sed -n 's/^lease-//p' | sort | tr '\n' ' ')"
@@ -4062,7 +4067,7 @@ if [ "$LEASE" != 0 ]; then
 		    esac &&
 		    phase $LL lease.sh demoted dm "$([ "$DEMOTE" = cut ] && echo 0 || num "$(val $LL dv-ver0)" 0)" &&
 		    phase $LL lease.sh mark dq && phase $LH lease.sh param ak lease_ack_off $([ "$DEMOTE" = lost ] && echo 1 || echo 0) &&
-		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh small ls hs && phase $LH lease.sh grow hg hs; }; } && phase $LH lease.sh write hw &&
+		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh small ls hs && phase $LH lease.sh small h3 lw3 && phase $LL lease.sh small l3 lw3 && phase $LH lease.sh grow hg hs; }; } && phase $LH lease.sh write hw &&
 		    { [ "$DEMOTE" = lost ] || { phase $LL lease.sh waitver dw "$(num "$(val $LL dq-ver0)" 0)" &&
 		    phase $LL lease.sh pass dp "$(num "$(val $LL dq-ver0)" 0)" lw lw2 lb lw3 hw; }; };;
 	healthy)
@@ -4759,7 +4764,9 @@ if [ "$LEASE" != 0 ]; then
 			if [ "$DEMOTE" = small ]; then
 				hn=$(val "$LH" hs-stat); hn=${hn%% *}
 				lb=$(val "$LL" li-list | tr ' ' '\n' | sed -n "s/^${hn:-none}:\([0-9]*\)$/\1/p")
-				[ "$(val "$LH" hs-rc)" = 0 ] && [ "$(num "$lb" 0)" -gt 0 ]; check "demote-small: H's 200-byte file takes the number of a file with blocks that L lost, the premise" $? "${LH:-?} hs rc $(val "$LH" hs-rc), $(val "$LH" hs-stat); ${LL:-?} blocks of inode ${hn:-none} before: ${lb:-none}"
+				h3=$(val "$LH" h3-stat); l3=$(val "$LL" li-list | tr ' ' '\n' | sed -n "s/^${h3%% *}:\([0-9]*\)$/\1/p")
+				[ "$(val "$LH" hs-rc)" = 0 ] && [ "$(num "$lb" 0)" -gt 0 ] && [ -n "$l3" ]; check "demote-small: H's 200-byte file takes the number of a directory L lost, and lw3 that of a file, the premise" $? "${LH:-?} hs rc $(val "$LH" hs-rc), $(val "$LH" hs-stat); ${LL:-?} blocks of inode ${hn:-none} before: ${lb:-none}; lw3 $h3, before: ${l3:-none}"
+				[ -n "$(val "$LH" h3-sum)" ] && [ "$(val "$LH" h3-sum) $h3" = "$(val "$LL" l3-sum) $(val "$LL" l3-stat)" ]; check "demote-small: L reads lw3 as H wrote it, not its own of that name or number" $? "H $h3 $(val "$LH" h3-sum); L $(val "$LL" l3-stat) $(val "$LL" l3-sum)"
 				[ -n "$(val "$LH" hs-sum)" ] && [ "$(val "$LH" hs-sum)" = "$(val "$LL" ls-sum)" ] && [ "$(val "$LH" hs-stat)" = "$(val "$LL" ls-stat)" ]; check "demote-small: L reads the file as H wrote it, its size and its blocks with it" $? "H $(val "$LH" hs-stat) $(val "$LH" hs-sum); L $(val "$LL" ls-stat) $(val "$LL" ls-sum)"
 				[ "$(val "$LH" hg-rc)" = 0 ] && [ "$(val "$LH" hg-stat)" = "$hn 1048776" ]; check "demote-small: H grows the file to 1 MiB and 200 bytes" $? "rc $(val "$LH" hg-rc), $(val "$LH" hg-stat)"
 			fi
@@ -4789,12 +4796,12 @@ if [ "$LEASE" != 0 ]; then
 		nf=$(grep -c ' FILE$' "$W/fp.$(printf %s "$LH" | tr AB ab)" 2>/dev/null)
 		if [ "$HEALTHY" = shared ]; then
 			lk() { val "$1" $2-look; }; one() { val "$1" $2 | tr ' ' '\n' | sed -n "s/^$3=//p"; }
-			hl=$(lk "$LH" hc); oa="app=$(one "$LH" hc-look app)"
+			hl=$(lk "$LH" hc); oa="app=$(one "$LH" hc-look app)"; om="mid=$(one "$LH" hc-look mid)"
 			[ "$(val "$LL" sa-rc)" = 0 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(val "$LH" hc-rc)" = 0 ] && [ "$(one "$LH" hc-look app | cut -d/ -f1)" = 2097152 ] && [ "$(one "$LH" hc-look mid)" != "$(one "$LL" sa-look mid)" ] && [ "$(one "$LH" hc-look del)" = - ] && [ "$(one "$LH" hc-look keep)" = "$(one "$LL" sa-look keep)" ]; check "shared: L makes six files at term 1, and H, at term 2, changes five of them" $? "L rc $(val "$LL" sa-rc): $(lk "$LL" sa); H rc $(val "$LH" hc-rc): $hl"
 			hand "$LL" lo "$LH" hp 1 && hand "$LH" ho "$LL" lr 2; check "shared: the term goes to H and comes back by remounts, each released and each taken" $? "$(handw "$LL" lo "$LH" hp); $(handw "$LH" ho "$LL" lr)"
 			[ -n "$hl" ] && [ "$(lk "$LL" l1)" = "$hl" ] && [ "$(val "$LL" l1-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, a replica that holds H's tree, reads what H reads" $? "$(lk "$LL" l1); names $(val "$LL" l1-names)"
 			[ -n "$hl" ] && [ "$(lk "$LL" l2)" = "$hl" ] && [ "$(val "$LL" l2-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, the holder again, reads what H left" $? "$(lk "$LL" l2); names $(val "$LL" l2-names)"
-			for k in l1 l2; do case "$(val "$LL" $k-said)" in "$oa del="[A-Z]*) ;; *) false; break;; esac; done; check "shared: through descriptors L kept open the grown file is H's and the deleted one an error" $? "replica $(val "$LL" l1-said); holder $(val "$LL" l2-said)"
+			k=1; for t in l1 l2; do case "$(val "$LL" $t-said)" in "$oa del="[A-Z]*" $om") ;; *) k=0;; esac; done; [ $k = 1 ]; check "shared: through what L kept open the grown file and the mapped one are H's and the deleted one an error" $? "replica $(val "$LL" l1-said); holder $(val "$LL" l2-said)"
 			t=$(val "$LL" l3-tail); [ "$(val "$LL" l3-rc)" = 0 ] && [ "$(one "$LL" l3-look app | cut -d/ -f1)" = 2162688 ] && [ "$(val "$LL" l3-head)" = "$(one "$LH" hc-look app | cut -d/ -f2)" ] && [ -n "$t" ] && [ "${t% *}" = "${t#* }" ]; check "shared: L's append lands behind H's acknowledged bytes and changes none of them" $? "rc $(val "$LL" l3-rc), app $(one "$LL" l3-look app); first 2 MiB $(val "$LL" l3-head), H's $(one "$LH" hc-look app | cut -d/ -f2); tail $t"
 			[ -n "$(lk "$LL" l3)" ] && [ "$(lk "$LH" h3)" = "$(lk "$LL" l3)" ] && [ "$(val "$LH" h3-names)" = "$(val "$LL" l3-names)" ]; check "shared: H, a replica in its turn, reads what L reads" $? "$(lk "$LH" h3); names $(val "$LH" h3-names)"
 			[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nf" 0)" = 7 ] && cmp -s "$W/fp.a" "$W/fp.b"; check "shared: the two images hold one CL of 7 file entries, entry for entry and block for block, both clean" $? "H $nf entries; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb"
