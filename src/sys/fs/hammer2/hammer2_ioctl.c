@@ -992,6 +992,22 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 	hammer2_pfsdealloc(pmp, i, 1);
 
 	/*
+	 * XXX Linux: with the last local element gone the remote slots go, as
+	 * at an unmount.  Left, they kept a PFS of no element here on the
+	 * list, and the cluster's last row on this device could not be deleted
+	 * while a link stood (hammer2_ioctl_remote_holds_term()).
+	 */
+	if (!conn && pmp->iroot) {
+		for (i = 0; i < pmp->iroot->cluster.nchains; ++i) {
+			if (pmp->iroot->cluster.array[i].chain &&
+			    !hammer2_dev_is_conn(pmp->pfs_hmps[i]))
+				break;
+		}
+		if (i == pmp->iroot->cluster.nchains)
+			hammer2_remote_detach_why(pmp, "element deleted");
+	}
+
+	/*
 	 * XXX Linux: a PFS whose last element was just removed stayed on
 	 * hammer2_pfslist until its device was torn down, since only
 	 * hammer2_pfsfree_scan() frees a PFS at zero elements.  One such

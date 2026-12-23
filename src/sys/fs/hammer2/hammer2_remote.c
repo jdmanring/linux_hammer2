@@ -6279,8 +6279,8 @@ hammer2_remote_register(hammer2_peer_t *peer, hammer2_dev_t *cdev,
  * Under hammer2_mntlk: the steps hammer2_pfsfree_scan() takes for one slot
  * of a departing device, and nothing else of it.  It never frees the PFS:
  * a slot registers only on a PFS with a local element, and the departure
- * of that element's device detaches every remote slot first
- * (hammer2_pfsfree_scan()).  pfs_nmasters is kept, so a detached master is counted
+ * of that element's device, or its delete, detaches every remote slot
+ * (hammer2_pfsfree_scan(), hammer2_pfs_delete_byname()).  pfs_nmasters is kept, so a detached master is counted
  * absent and a read under the lost quorum says so.
  */
 static void
