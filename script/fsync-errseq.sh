@@ -7,7 +7,8 @@
 # reference: its column is checked first, and a run where ext4 does not
 # read as the kernel of record's ext4 does is COULD-NOT-RUN, not a result.
 #
-# Two ways to fail and three sequences, six arms, each on a fresh volume:
+# Two ways to fail and three sequences, six arms, each on a
+# fresh volume but `seek`, which takes the one before it:
 #
 #   error   dm's error target: every bio fails, reads too. xfstests'
 #           dmerror helpers load this one. The failing fsync fails on a
@@ -28,7 +29,7 @@
 #           rewritten; fail; fsync(B); heal; then fsync(A) twice,
 #           syncfs(B), syncfs(C) twice, fsync on a descriptor opened
 #           afterwards, fsync(B).
-#   seek    under error only: h holds one block fsync'ed and a second whose
+#   seek    under error, after error-data: h holds one block fsync'ed and a second whose
 #           write fails, so it is in the page cache and in no tree. read(2),
 #           SEEK_DATA, SEEK_HOLE, FIEMAP and cp(1) are asked for it. ext4's
 #           answers are printed and judge nothing: it drops the page.
@@ -91,9 +92,9 @@ want() {	# description, extended regex that a line of the run must match
 	nc=$((nc + 1))
 	grep -Eq -- "$2" "$T" && echo "  ok    $1" || { echo "  FAIL  $1"; nf=$((nf + 1)); }
 }
-# Disks: one fresh HAMMER2 volume an arm (1 to 6), the second volume (b),
+# Disks: one fresh HAMMER2 volume an arm (1 to 5), the second volume (b),
 # and one for ext4 (x), each found on the guest by its serial.
-DISKS="1 2 3 4 5 6 b x"
+DISKS="1 2 3 4 5 b x"
 down() {
 	for s in $DISKS; do virsh detach-disk $GUEST "$FIX/fsync-errseq-$s.img" >/dev/null 2>&1; done
 	virsh shutdown $GUEST >/dev/null 2>&1
@@ -135,8 +136,8 @@ dmsetup targets | grep -q '^flakey ' && dmsetup targets | grep -q '^error ' ||
     { echo "no flakey or error target"; exit 9; }
 insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
 dev() { readlink -f /dev/disk/by-id/virtio-h2es$1; }
-i=0; until [ -b "$(dev x)" ] && [ -b "$(dev b)" ] && [ -b "$(dev 6)" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
-for s in 1 2 3 4 5 6 b x; do [ -b "$(dev $s)" ] || { echo "disk $s absent"; exit 9; }; done
+i=0; until [ -b "$(dev x)" ] && [ -b "$(dev b)" ] && [ -b "$(dev 5)" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+for s in 1 2 3 4 5 b x; do [ -b "$(dev $s)" ] || { echo "disk $s absent"; exit 9; }; done
 command -v hammer2 >/dev/null 2>&1 || { echo "no hammer2 command"; exit 9; }
 mkdir -p /mnt/es /mnt/es2
 mount -t hammer2 "$(dev b)" /mnt/es2 || { echo "second volume mount failed"; exit 9; }
@@ -147,7 +148,7 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 	[ $tgt = error ] && fill=same
 	[ $seq = data ] && { seq=orig; fill=other; }
 	[ $seq = seek ] && fill=other
-	n=$((n + 1))
+	[ $seq = seek ] || n=$((n + 1))	# on error-data's volume, which goes on working
 	for fs in hammer2 ext4; do
 		d=$(dev x); [ $fs = hammer2 ] && d=$(dev $n)
 		sz=$(blockdev --getsz "$d")
