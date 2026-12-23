@@ -1730,18 +1730,6 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: noquorum clindex %d error %d\n",
 			    idx, error);
-		/*
-		 * Linux: a lease replica with no source asks its links for one
-		 * at each poll until a member may be
-		 * (hammer2_remote_lease_source()).  A SLAVE beside a lease
-		 * asks as it does.
-		 */
-		if ((follow || READ_ONCE(pmp->lease_replica)) &&
-		    hammer2_lk_tryex(&hammer2_mntlk)) {
-			if (!hammer2_remote_has_slot(pmp))
-				hammer2_lease_reregister(pmp, 1);
-			hammer2_lk_unlock(&hammer2_mntlk);
-		}
 		return (hammer2_sync_pass_live(thr, list));
 	}
 
@@ -2957,6 +2945,17 @@ hammer2_primary_sync_thread(void *arg)
 			 * refuses (hammer2_pfs_wbegin()).
 			 */
 			error = hammer2_pfs_wbegin(thr->pmp, wg);
+			/*
+			 * Linux: a lease replica with no source asks its links
+			 * for one at each poll until a member may be
+			 * (hammer2_remote_lease_source()), whether or not it
+			 * can copy one: the holder's term rests on its
+			 * renewals.  A SLAVE beside a lease asks as it does.
+			 */
+			if ((READ_ONCE(thr->pmp->lease_replica) ||
+			    hammer2_lease_follower(thr->pmp)) &&
+			    !hammer2_remote_has_slot(thr->pmp))
+				hammer2_lease_reregister(thr->pmp, 1);
 			hammer2_lk_unlock(&hammer2_mntlk);
 			if (error) {
 				pr_info_ratelimited("hammer2: sync pass refused on clindex %d: a device of the PFS is frozen\n",

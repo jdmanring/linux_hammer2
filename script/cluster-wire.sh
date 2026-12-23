@@ -595,8 +595,8 @@ FKEEP=${H2_LEASE_KEEP:-128}
 # target, raises its transaction id past C and the root, and writes, with
 # no wait for an acknowledgment (L, the demoted holder, holds lw2, which
 # rule 2 is for, increment 3). H then holds lw, not lw2. H2_LEASE_PROMOTE=long holds the rollback 12 s past its
-# first round, longer than L, and reads that L's renewals anchored H's
-# clock during it, so H is not down at its first write. H2_LEASE_PROMOTE=frozen
+# first round, longer than L, and reads that H, which L renews only once it
+# holds the term, asked for it again and is not down at its first write. H2_LEASE_PROMOTE=frozen
 # freezes H's ROOT, a sibling PFS on CL's device, before H's remount: the
 # thread refuses the rollback, the remount answers EBUSY, H stays read-only
 # and not the holder, its record keeps data_term 1 and the target, nothing
@@ -4815,7 +4815,7 @@ if [ "$LEASE" != 0 ]; then
 			[ "$(num "$(val "$LH" rb-raises)" 0)" = 1 ] && [ "$rt" = 2 ] && [ "$rcut" = "$hcut" ] && hgt "$rn" "$rcut" && hgt "$rn" "$rroot"; check "promote: rule 1 raises H's transaction id past its recorded cut and its element root's newest at term 2" $? "${LH:-?} raises $(val "$LH" rb-raises): term ${rt:-?}, id ${ro8:-?} to ${rn:-?}, cut ${rcut:-?} (level ${hcut:-none}), root ${rroot:-?}"
 			[ "$(val "$LH" hr1-rc)" = 0 ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "No such file or directory" ] && [ "$(val "$LH" hw-rc)" = 0 ]; check "promote: H, the holder, serves lw as L wrote it and not lw2, and writes" $? "${LH:-?} lw rc $(val "$LH" hr1-rc) sum $(val "$LH" hr1-sum) against L's $(val "$LL" lw-sum); lw2 rc $(val "$LH" hr2-rc) '$(val "$LH" hr2-err)'; write rc $(val "$LH" hw-rc) '$(val "$LH" hw-err)'"
 			if [ "$PROMOTE" = long ]; then
-				[ "$(num "$(val "$LH" rb-p3held)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-rounds)" 0)" -ge 2 ] && [ "$(num "$(val "$LH" rb-renew)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" rb-down)" 1)" = 0 ]; check "promote: a rollback held 12 s, longer than L, is anchored by L's renewals and leaves H not down" $? "${LH:-?} rollback holds $(val "$LH" rb-p3held), rounds $(val "$LH" rb-rounds), renewals served while it waited $(val "$LH" rb-renew), down lines $(val "$LH" rb-down)"
+				[ "$(num "$(val "$LH" rb-p3held)" 0)" = 1 ] && [ "$(num "$(val "$LH" rb-rounds)" 0)" -ge 2 ] && [ "$(grep -c 'lease term 2 asked again: its rollback took' "$hk" 2>/dev/null)" = 1 ] && [ "$(num "$(val "$LH" rb-down)" 1)" = 0 ]; check "promote: after a rollback held 12 s, longer than L, H asks for the term again and is not down" $? "${LH:-?} rollback holds $(val "$LH" rb-p3held), rounds $(val "$LH" rb-rounds), renewals served while it waited $(val "$LH" rb-renew), down lines $(val "$LH" rb-down)"
 			fi
 			nh=$(lrows "$LH" | grep -c .); kh=$(lrows "$LH" | grep -c " term 2 data_term 2 held 1 cut 0x$hcut ")
 			[ -n "$hcut" ] && [ "$nh" -ge 1 ] && [ "$kh" = "$nh" ]; check "promote: H's media carry it at term 2 held, its cut the one it verified at" $? "H $(rr "$LH"), level cut ${hcut:-none}"

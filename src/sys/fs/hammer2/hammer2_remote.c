@@ -3388,7 +3388,7 @@ hammer2_lease_promise_find(struct hammer2_promises *ps,
  * to that term's holder go (section 8).  EALREADY then, ENOSPC with no entry.
  * A grant renewed by the member it was made to stays one: a candidate's clock
  * answers renewals from its first round on, and one that asks the term again
- * after a long rollback has been renewed by then.
+ * after a long rollback may have been renewed by then.
  */
 static int
 hammer2_lease_promise_locked(struct hammer2_promises *ps,
@@ -4850,9 +4850,14 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 		 * The old source may be a candidate for this very term:
 		 * renewed from here it would take over the promise just
 		 * made, which only its being a grant would then tell apart.
+		 * A member of two whose record leads the asker's has no source
+		 * (hammer2_remote_lease_source()), and asks from here on until
+		 * the asker holds: that one's term has no other renewal.
 		 */
-		if (READ_ONCE(pmp->lease_replica) && members > 2) {
-			hammer2_remote_detach_why(pmp, "a later term granted");
+		if (READ_ONCE(pmp->lease_replica)) {
+			if (members > 2)
+				hammer2_remote_detach_why(pmp,
+				    "a later term granted");
 			hammer2_lease_reregister(pmp, 1);
 		}
 	}

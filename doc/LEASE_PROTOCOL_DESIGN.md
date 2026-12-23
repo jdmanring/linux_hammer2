@@ -3465,8 +3465,12 @@ A third member breaks eight things two could not show, and each has a rule:
 The replica's source is the holder, and with three members the other
 element on a link need not be it. A replica registers the member that
 answers it holds the term now (`LEASEREC` with `key_beg` 2), in no earlier
-term than the highest this member's own rows name, and asks every link again at each poll while it
-has none. A holder may let its term go between two passes, so a snapshot's
+term than the highest this member's own rows name, and while it has none
+asks every link again at each poll. One that has granted a term asks at
+once, and each tenth of the bound after, until the asker holds it: a
+renewal goes to a registered source alone, so of two members a candidate
+that the other one's record leads has no renewal while it rolls back. It
+asks for the term again where that took more than half the bound. A holder may let its term go between two passes, so a snapshot's
 reply also carries the term its source held as it was taken and that
 holder's `C_w`, both read under the hold of `hammer2_mntlk` that took it. A
 pass from a source that holds nothing, or an older term than the replica's

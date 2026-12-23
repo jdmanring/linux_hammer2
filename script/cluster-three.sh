@@ -392,7 +392,7 @@ busy)	# busy <n>: the super-root's transaction ids moved on, as a used volume's 
 	i=0; while [ $i -lt $2 ]; do hammer2 -s $R pfs-create T > /dev/null 2>&1; hammer2 -s $R pfs-delete T > /dev/null 2>&1; i=$((i + 1)); done; echo "busy $i"
 	;;
 regs)
-	echo "$2-n $(klog 'remote element CL registered')"
+	echo "$2-n $(klog 'remote element CL registered')"; echo "$2-hung $(klog 'detached: connection ended')"
 	;;
 anew|anewrow)	# anew <tag> <clid> <host> <row> <port> ...: this host's CL deleted and a blank one made; anewrow mounts it before its rows
 	k=$1 t=$2 cl=$3 h=$4; shift 4
@@ -838,8 +838,9 @@ steps_replace() {
 	phase $O three.sh quit ga p$P "$clid"; phase $O three.sh quit gb p$N "$clid"
 	for g in $P $N; do phase $g three.sh del dx p$O; done
 	phase $P lease.sh write w2; phase $N three.sh has h2 w2
-	# P's cluster is lost, and a blank member made on its host
+	# P's host is lost with its link, and a blank member made on it
 	phase $P three.sh busy 100; phase $N three.sh regs ra
+	relaysig USR1 $P $N; sleep 3
 	phase $P three.sh anew pn "$clid" "$HOST_ADDR" p$N "$(portof $P$N)"
 	phase $P lease.sh thrfreeze 1	# or it copies N first, and is blank no more
 	link d1 $P $N; sleep 20; phase $N three.sh regs rb
