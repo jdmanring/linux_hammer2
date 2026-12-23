@@ -543,10 +543,15 @@ case $FROZEN in 0|1|ctl|replica) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_FROZE
 # VERIFIED sends reserve 0, L's 512 MiB admitted), nolink (the relay hung
 # up after the credit, L's 512 MiB admitted), late (the credit first, then
 # H filled to 64 MiB, L's 256 MiB admitted and its fsync ETIMEDOUT, H's
-# pass unverified with its target kept). Expected readings in
+# pass unverified with its target kept), long (H not filled; L writes one
+# file of H2_LEASE_LONG MiB, 128, under H2_WIRE_DELAY, so that H's scan of
+# it needs longer than remote_timeout_ms: asked in pieces each request is
+# answered inside the bound and L's fsync returns 0). Expected readings in
 # p8-notes/lease18/design-reading.md in the data tree.
 FULL=${H2_LEASE_FULL:-full}
-case $FULL in full|flushed|oldpeer|nolink|late) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_FULL is full, flushed, oldpeer, nolink or late" >&2; exit 2;; esac
+case $FULL in full|flushed|oldpeer|nolink|late|long) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_FULL is full, flushed, oldpeer, nolink, late or long" >&2; exit 2;; esac
+LONG=${H2_LEASE_LONG:-128}
+[ "$FULL" != long ] || [ "${H2_WIRE_DELAY:-0}" -gt 0 ] || { echo "wire: COULD-NOT-RUN: H2_LEASE_FULL=long needs H2_WIRE_DELAY, or its file crosses inside the bound" >&2; exit 2; }
 # H2_LEASE=renew, the renewal (doc/LEASE_PROTOCOL_DESIGN.md, section 8):
 # L's remount elects it, the link is held 30 s while H, the replica, sends
 # its record every L/4, then the relay hangs the pair up and 10 s more are
@@ -3913,11 +3918,12 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh sfsync sb && phase $LL lease.sh sffrz sf &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LL lease.sh sfumt su;;
 	full)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs $([ "$FULL" = oldpeer ] && echo 3) &&
-		    phase $LL lease.sh ackms "$([ "$FULL" = full ] && echo 120000 || echo 10000)" &&
-		    { [ "$FULL" = late ] || phase $LH lease.sh fill ff "$FKEEP"; } &&
+		    phase $LL lease.sh ackms "$(case $FULL in full) echo 120000;; long) echo 240000;; *) echo 10000;; esac)" &&
+		    { [ "$FULL" = late ] || [ "$FULL" = long ] || phase $LH lease.sh fill ff "$FKEEP"; } &&
 		    phase $LL lease.sh write lw && phase $LH lease.sh room fr && phase $LH lease.sh mark fm &&
 		    case $FULL in
 		    full)	phase $LL lease.sh big fb 512 fsync;;
+		    long)	phase $LL lease.sh big fb "$LONG" fsync;;
 		    oldpeer) phase $LL lease.sh big fb 512;;
 		    flushed) FW=$(( ( $(num "$(val $LH fr-room)" 0) + $(num "$(val $LH fr-res)" 0) / 2 ) * 6 / 10 )) &&
 			    phase $LH lease.sh thrfreeze 1 && phase $LL lease.sh big w1 "$FW" ddfsync &&
@@ -4471,11 +4477,25 @@ if [ "$LEASE" != 0 ]; then
 		# F1: L, the holder, reads H's room once H's VERIFIED is credited
 		fr=$(num "$(val "$LH" fr-room)" 0); fq=$(num "$(val "$LH" fr-res)" 0); fcap=$((fr + fq / 2 + 8))
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(num "$(val "$LL" lease-credited)" 0)" -ge 1 ]; check "full: L elected at term 1, and its fsync of 1 MiB credited by H's VERIFIED" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc) in $(val "$LL" lw-ms) ms; credits $(val "$LL" lease-credited)"
-		[ "$FULL" = late ] || { [ "$(val "$LH" ff-rc)" = 0 ] && [ "$(val "$LH" ff-sync)" = 0 ] && [ "$fr" -ge $((FKEEP - 16)) ] && [ "$fr" -le $((FKEEP + 16)) ]; }; check "full: H's ROOT filled until H's device has about $FKEEP MiB above its reserve" $? "${LH:-?} fill $(val "$LH" ff-mib) MiB rc $(val "$LH" ff-rc) sync $(val "$LH" ff-sync); room ${fr} MiB, reserve ${fq} MiB"
+		[ "$FULL" = late ] || [ "$FULL" = long ] || { [ "$(val "$LH" ff-rc)" = 0 ] && [ "$(val "$LH" ff-sync)" = 0 ] && [ "$fr" -ge $((FKEEP - 16)) ] && [ "$fr" -le $((FKEEP + 16)) ]; }; check "full: H's ROOT filled until H's device has about $FKEEP MiB above its reserve" $? "${LH:-?} fill $(val "$LH" ff-mib) MiB rc $(val "$LH" ff-rc) sync $(val "$LH" ff-sync); room ${fr} MiB, reserve ${fq} MiB"
 		case $FULL in
 		full)
 			[ "$(val "$LL" fb-rc)" != 0 ] && [ "$(val "$LL" fb-err)" = "No space left on device" ] && [ "$(num "$(val "$LL" fb-mib)" 999)" -le "$fcap" ]; check "full: L's 512 MiB write is refused ENOSPC within H's room above half its reserve (F1)" $? "${LL:-?} rc $(val "$LL" fb-rc) '$(val "$LL" fb-err)', $(val "$LL" fb-mib) MiB written in $(val "$LL" fb-ms) ms, cap ${fcap} MiB"
 			[ "$(val "$LL" fb-fs-rc)" = 0 ]; check "full: L's fsync of what was admitted returns 0, H holding it" $? "${LL:-?} rc $(val "$LL" fb-fs-rc) '$(val "$LL" fb-fs-err)' in $(val "$LL" fb-fs-ms) ms; credits $(val "$LL" lease-credited)";;
+		long)
+			[ "$(val "$LL" fb-rc)" = 0 ] && [ "$(num "$(val "$LL" fb-mib)" 0)" = "$LONG" ] && [ "$(val "$LL" fb-fs-rc)" = 0 ]; check "long: L's fsync of a file whose blocks take longer than one request's bound to cross returns 0" $? "${LL:-?} rc $(val "$LL" fb-rc), $(val "$LL" fb-mib) MiB; fsync rc $(val "$LL" fb-fs-rc) '$(val "$LL" fb-fs-err)' in $(val "$LL" fb-fs-ms) ms"
+			# the scans L served of the inode that sent the most: how
+			# many, the longest, the largest, the errors, and the ms of
+			# the first walk of the whole file, which is the premise
+			set -- $(sed -n 's/.*H2 SERVE scanall inum=\([0-9a-f]*\) fed=[0-9]* bytes=\([0-9]*\) error=\([0-9a-f]*\).* ms=\([0-9]*\)$/\1 \2 \3 \4/p' "$FIXDIR/wire-run-$stamp-$(printf %s "$LL" | tr AB ab).klog" 2>/dev/null |
+			    awk -v file=$((LONG * 1048576)) '{ b[$1] += $2; if (w[$1] < file) { w[$1] += $2; t[$1] += $4 } n[$1]++; if ($4 > m[$1]) m[$1] = $4; if ($2 > z[$1]) z[$1] = $2; if ($3 !~ /^0+$/) e[$1]++ }
+			    END { for (i in b) if (b[i] > b[k]) k = i; if (k != "") print n[k], m[k], z[k], e[k] + 0, t[k] }')
+			[ $# = 5 ] && [ "$5" -gt 10000 ]; check "long: the file took longer than remote_timeout_ms to serve once, the premise" $? "${5:-none} ms over its first $LONG MiB served"
+			[ $# = 5 ] && [ "$1" -ge $((LONG / 5)) ] && [ "$2" -lt 10000 ] && [ "$3" -le 4259840 ] && [ "$4" = 0 ]; check "long: L served it in pieces of 4 MiB, every one inside the bound" $? "${1:-no} scan(s), the longest ${2:-none} ms, the largest ${3:-none} bytes, ${4:-none} ended in error"
+			fingerprint "$FIXDIR/wire-a.img" > "$W/fp.a"; fingerprint "$FIXDIR/wire-b.img" > "$W/fp.b"
+			cp "$W/fp.a" "$FIXDIR/wire-run-$stamp-fp-a.txt"; cp "$W/fp.b" "$FIXDIR/wire-run-$stamp-fp-b.txt"
+			nfl=$(grep -c ' FILE$' "$W/fp.a" 2>/dev/null)
+			[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nfl" 0)" = 2 ] && cmp -s "$W/fp.a" "$W/fp.b"; check "long: the two images hold one CL, entry for entry and block for block, and are clean" $? "A $nfl file entries; $(diff "$W/fp.a" "$W/fp.b" 2>/dev/null | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb";;
 		oldpeer)
 			[ "$(val "$LH" cs-vskew)" = 3 ] && [ "$(val "$LL" fb-rc)" = 0 ] && [ "$(num "$(val "$LL" fb-mib)" 0)" = 512 ]; check "oldpeer: H's VERIFIED carries no figure, and L admits all 512 MiB by its own room" $? "${LH:-?} skew $(val "$LH" cs-vskew); ${LL:-?} rc $(val "$LL" fb-rc) '$(val "$LL" fb-err)', $(val "$LL" fb-mib) MiB";;
 		flushed)
