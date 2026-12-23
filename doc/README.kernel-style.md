@@ -824,9 +824,9 @@ in two rows. No category is new.
 one hold: the return of `kdmsg_msg_alloc_open()`, and one indented continuation
 line for each of the two debug holds that aim a run at it. No category is new.
 
-2,025 to 2,077 with what a member reads again after another host wrote, the
+2,025 to 2,078 with what a member reads again after another host wrote, the
 members that join, leave and are replaced, and the files that came before a
-term: seventeen unnamed prototype arguments, twenty-six BSD-style returns,
+term: eighteen unnamed prototype arguments, twenty-six BSD-style returns,
 seven continuation lines counted for their spaces, and an `EBUSY` and an
 `ESTALE` in the module's own sign. No category is new. A `kzalloc()` with
 `sizeof` was a new one, and is the `kzalloc_obj()` the rest of the tree uses.

@@ -3941,6 +3941,17 @@ That is the only place a file read through the link and never copied can
 be found out: the rollback had nothing to undo for it, so no pass moves
 the generation (`cluster-three.sh H2_THREE=stale`).
 
+Reading an inode again takes two things a caller of the filesystem also
+takes, the inode's lock and the XOP's place in the dependency list, and
+the reread wants them in the other order: it has to have read the element
+before it knows whether there is an inode to lock. So the XOP gives its
+place up once it is collected and keeps only the chains it read
+(`hammer2_xop_undepend()`). The first form kept both and stopped a
+promotion for good, once behind an `ls` of the root and once behind the
+snapshot a replica's poll asked for, whose sync flushes the root under its
+lock. `H2_LEASE_HEALTHY=shared` holds the reread of the root there for
+longer than one poll, while two readers list it.
+
 An inode number can name another file afterwards. The allocator of the
 new holder starts past what its element holds, and the files of a dead
 term are not in it, so their numbers are drawn again. An inode in memory
