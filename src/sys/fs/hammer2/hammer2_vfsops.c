@@ -1049,7 +1049,7 @@ static unsigned long hammer2_write_tid_next;
 module_param_named(write_tid_next, hammer2_write_tid_next, ulong, 0644);
 
 void
-hammer2_debug_write_tid(hammer2_pfs_t *pmp, hammer2_tid_t *tidp)
+hammer2_debug_write_tid(hammer2_inode_t *ip, hammer2_tid_t *tidp)
 {
 	unsigned long tid;
 
@@ -1059,7 +1059,10 @@ hammer2_debug_write_tid(hammer2_pfs_t *pmp, hammer2_tid_t *tidp)
 	pr_info("hammer2: a block's transaction id %016llx set to %016lx by write_tid_next\n",
 	    (unsigned long long)*tidp, tid);
 	*tidp = tid;
-	hammer2_pfs_raise_tid(pmp, tid);
+	hammer2_pfs_raise_tid(ip->pmp, tid);
+#ifdef CONFIG_LOCKDEP
+	ip->order_tid = 0;	/* below its order on purpose */
+#endif
 }
 #endif
 

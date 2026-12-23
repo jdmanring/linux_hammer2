@@ -673,7 +673,7 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	if (desc->ordered && xop->mtid) {
 		xop->mtid = hammer2_trans_sub(ip1->pmp);
 		if (desc == &hammer2_strategy_write_desc)
-			HAMMER2_DEBUG_WRITE_TID(ip1->pmp, &xop->mtid);
+			HAMMER2_DEBUG_WRITE_TID(ip1, &xop->mtid);
 	}
 	if (!(xop->flags & HAMMER2_XOP_STRATEGY))
 		hammer2_xop_testset_ipdep(ip1);
