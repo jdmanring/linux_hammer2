@@ -369,9 +369,9 @@ anew)	# anew <tag> <clid> <row> <host> <port> <row> <port>: this host's CL delet
 	done
 	sync -f $R; mount -t hammer2 -o ro /dev/vdb@CL $C; echo "$1-cl $?"
 	;;
-gone)	# gone <tag> <row> <clid>: the row, of that cluster still, turned into no master's
-	/tmp/h2service add $R --copyid "$(cat /tmp/h2three.id-$3)" --clid "$4" --label $3 --path span:left:1 --type "${5:-none}" > /dev/null 2> /tmp/h2three.gone; echo "$2-rc $?"
-	echo "$2-err $(sed -n 's/^h2service: REMOTE_ADD: //p' /tmp/h2three.gone)"
+quit)	# quit <tag> <row> <clid>: the row, of that cluster still, turned into no master's
+	/tmp/h2service add $R --copyid "$(cat /tmp/h2three.id-$3)" --clid "$4" --label $3 --path span:left:1 --type "${5:-none}" > /dev/null 2> /tmp/h2three.quit; echo "$2-rc $?"
+	echo "$2-err $(sed -n 's/^h2service: REMOTE_ADD: //p' /tmp/h2three.quit)"
 	;;
 leave)
 	t0=$(date +%s%N)
@@ -748,11 +748,11 @@ steps_leave() {
 	# O leaves from inside the pass that copies w2, which P and N hold
 	phase $O lease.sh param rh sync_round_hold_ms 20000
 	phase $P lease.sh write w2; phase $O lease.sh held hd; phase $O lease.sh param rz sync_round_hold_ms 0
-	phase $O three.sh gone ga p$P "$clid"; phase $O three.sh gone gb p$N "$clid"
+	phase $O three.sh quit ga p$P "$clid"; phase $O three.sh quit gb p$N "$clid"
 	phase $O lease.sh read r1 w1
 	phase $O lease.sh rw oo; phase $O lease.sh rollback rb
 	phase $O lease.sh read o1 w1; phase $O lease.sh read o2 w2; phase $O lease.sh write wo
-	phase $O three.sh gone gc p$P "$clid" master
+	phase $O three.sh quit gc p$P "$clid" master
 	for g in $P $N; do phase $g three.sh del dx p$O; done
 	# the two that stay go on, with O up beside them holding a term of its own
 	phase $P lease.sh write w3; phase $N three.sh has h3 w3
