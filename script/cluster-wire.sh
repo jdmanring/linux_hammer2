@@ -2201,6 +2201,11 @@ live)	# live <tag> <s> [<dir>]: for <s> seconds, the root and those files, or <d
 	echo "$2-badcheck $(klog 'testcheck: failed')"; [ -z "${4:-}" ] || echo "$2-names $(sed -n 's/.* //p' /tmp/h2live.ls | grep -c .)";;
 bgend)	# bgend <tag>: how many writes bglive made
 	n=0; until [ -s /tmp/h2bg-$2 ] || [ $n -ge 150 ]; do sleep 0.2; n=$((n + 1)); done; echo "$2-writes $(cat /tmp/h2bg-$2 2>/dev/null)";;
+pin)	# pin <tag> <name>: a process of this guest keeps the file open
+	sleep 900 < $C/lease-$3 > /dev/null 2>&1 & echo $! > /tmp/h2pin; echo "$2-pinned $?";;
+unpin)	# unpin <tag>: the file read through that process's descriptor, which then closes
+	p=$(cat /tmp/h2pin); cat /proc/$p/fd/0 > /tmp/h2pin.out 2> /tmp/h2pin.err; echo "$2-rc $?"
+	echo "$2-err $(sed 's/.*: //' /tmp/h2pin.err | head -1)"; echo "$2-sum $(sha256sum < /tmp/h2pin.out | cut -c1-16)"; kill $p; echo "$2-kill $?";;
 reach)	# reach <tag>: CL's mount as an operator's tools find it
 	mountpoint -q $C; echo "$2-mp $?"; df $C > /dev/null 2>&1; echo "$2-df $?"
 	mount -o remount,ro $C 2> /dev/null; echo "$2-remount $?";;

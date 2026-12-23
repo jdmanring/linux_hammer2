@@ -628,10 +628,10 @@ steps_stale() {
 	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N")
 	for g in $N $O; do phase $g lease.sh thrfreeze 1; done
 	phase $P lease.sh bgw bu w2; phase $P lease.sh inflight fl bu w2 wu
-	phase $N lease.sh read nr w2
+	phase $N lease.sh read nr w2; phase $N lease.sh pin np w2
 	pcut $P c1
 	for g in $N $O; do phase $g lease.sh thrfreeze 0; done
-	phase $N lease.sh rw nn; phase $N lease.sh read n2 w2; phase $N lease.sh write wn; phase $O three.sh has h2 wn
+	phase $N lease.sh rw nn; phase $N lease.sh read n2 w2; phase $N lease.sh unpin nq; phase $N lease.sh write wn; phase $O three.sh has h2 wn
 	boot $P bp; link d1 $P $N; link d1 $P $O
 	phase $P three.sh has h3 wn
 	H=$N FT=2
@@ -873,7 +873,7 @@ checks_stale() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
 	ge $P fl-own 1 && is $P fl-returned 0 && is $N nr-rc 0; check "waiting: P's fsync of w2 has not returned, and N has read the file from P" $? "P's own $(val $P fl-own), returned $(val $P fl-returned); $N read rc $(val $N nr-rc) sum $(val $N nr-sum)"
 	won $N nn 2 2 2; check "majority: with P down N is elected at term 2 by the other's vote" $? "$(el $N nn)"
-	[ "$(num "$(val $N n2-rc)" 0)" != 0 ] && is $N n2-err "No such file or directory"; check "stale: the new holder no longer has the file it read, which no member that is up holds" $? "rc $(val $N n2-rc) '$(val $N n2-err)' sum $(val $N n2-sum)"
+	[ "$(num "$(val $N n2-rc)" 0)" != 0 ] && is $N n2-err "No such file or directory" && is $N nq-err "Stale file handle"; check "stale: the new holder no longer has the file it read and keeps open, which no member that is up holds" $? "by name rc $(val $N n2-rc) '$(val $N n2-err)' sum $(val $N n2-sum); by the descriptor rc $(val $N nq-rc) '$(val $N nq-err)' sum $(val $N nq-sum)"
 	is $N wn-rc 0 && got $O h2 && got $P h3; check "return: the next holder's fsync is answered and both others hold its file" $? "$(wrote $N wn); $(gotw $O h2); $(gotw $P h3)"
 	want=2 what="w1 and wn, w2 and what followed it given up"
 }
