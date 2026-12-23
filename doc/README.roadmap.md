@@ -17,7 +17,7 @@ its design note (`SYNC_DESIGN.md`, `CLUSTER_PROTOCOL_DESIGN.md`,
 
 ## At a glance
 
-The driver is at 1.0.173. 1.0 is met, and the work is 1.1: writes
+The driver is at 1.0.175. 1.0 is met, and the work is 1.1: writes
 through a cluster of two or three masters, under a lease one master
 holds. "What 1.1 still needs" below lists each of its criteria with what
 is left.
@@ -69,17 +69,17 @@ changelog has a row for each step.
 ## What 1.1 still needs
 
 1.1's criteria are under "1.1 Cluster writes under a lease" below. This
-is their state at 1.0.173, and the row commit of each increment updates
+is their state at 1.0.175, and the row commit of each increment updates
 the line its work moves.
 
 | # | criterion, short | state | what remains |
 |---|---|---|---|
 | 1 | P7 closed | met at 1.0.84 | nothing; the closing audit reads it again |
 | 2 | the lease note audited, its choices ruled | in part: `LEASE_PROTOCOL_DESIGN.md` is written and every choice ruled on 2026-12-07, the alternative kept beside each; its three audit rounds each ended with findings, so no round signed it off | the note as built read to sign-off in the closing audit |
-| 3 | the failure matrix under the lease, two masters and three, debug and KASAN | open: the lease note's section 13 states each cell; two power cuts with two masters are read, the election's (`fail_lease_at`, 1.0.167) and the holder's right after an acknowledged `fsync` (1.0.170); the holder's media failure (1.0.171), the client cut before its `fsync` returns and the link lost inside a replica's pass (1.0.172) and the healthy cell's planned handover (1.0.173) are read | the rest of section 16 row 10, the two-master cells with the lease-expiry cell; stage 4, three masters, with the SLAVE arm of section 14 |
+| 3 | the failure matrix under the lease, two masters and three, debug and KASAN | read, for the closing audit to map: the lease note's section 13 states each cell; two power cuts with two masters are read, the election's (`fail_lease_at`, 1.0.167) and the holder's right after an acknowledged `fsync` (1.0.170); the holder's media failure (1.0.171), the client cut before its `fsync` returns and the link lost inside a replica's pass (1.0.172), the healthy cell's planned handover (1.0.173), the replica lost under writes and the write that outlives its term (1.0.174) are read, which is every two-master cell; the cells of three masters, with a SLAVE beside them (1.0.175) | each cell mapped to its run |
 | 4 | every security-table row answered in code or deferred with a trigger | in part: the table in `CLUSTER_PROTOCOL_DESIGN.md` ("The security model") has an answer for every row, and replay protection is deferred with its trigger in the lease note's section 12 | each answer mapped to the code and the run that shows it |
 | 5 | the seven cluster ioctls validated | field ranges and the reserved copyids (1.0.133), a device in error refused (1.0.134), a row's lease bytes kept by `REMOTE_ADD` (1.0.136), requests racing a remount, an unmount and a sibling PFS, the 32-bit caller refused by statement, and stage 6b below (1.0.175) | each item mapped to its run |
-| 6 | an on-disk change named as an extension, DragonFly reading it, `fsck_hammer2` clean | in part: the term lives in the cluster's `copyinfo` rows, named with its compatibility plan in the lease note's section 2 before its code, and DragonFly 6.4 checks and mounts a volume carrying a granted term (1.0.136) | `script/f4-roundtrip.sh` on such a volume, the instrument the criterion names |
+| 6 | an on-disk change named as an extension, DragonFly reading it, `fsck_hammer2` clean | the term lives in the cluster's `copyinfo` rows, named with its compatibility plan in the lease note's section 2 before its code, DragonFly 6.4 checks and mounts a volume carrying a granted term (1.0.136), and `script/f4-roundtrip.sh` takes one there and back with `fsck_hammer2` clean (`H2_F4_TERM=1`, 1.0.175) | the closing audit reads it again |
 | 7 | record, gates, the 1.1.0 row, the closing audit | open | the last step below |
 
 ### The order from here
@@ -96,7 +96,9 @@ the line its work moves.
    what the holder had not, fixed at 1.0.171. The client cut before
    its `fsync` returns and the link lost inside a pass read as section
    13 has them (1.0.172). The planned handover
-   by two remounts is the healthy cell (1.0.173).
+   by two remounts is the healthy cell (1.0.173). The replica lost
+   under a run of `fsync`s and a write that reaches the media after its
+   writer's term are the last two (1.0.174).
 3. Stage 6a's races, done at 1.0.175: `ioctl-race.sh` loops the row
    commands against an unmount and a remount. The demotion's pass is cut
    by a power loss and starved of room in the same increment
@@ -106,7 +108,8 @@ the line its work moves.
    member, with no forwarder between them (the lease note, section 17,
    "The ruling, taken again"). Three increments: the connections, read
    between two hosts with the lease unchanged; the lease over N members;
-   the three-member failure matrix.
+   the three-member failure matrix. All three are done, the first
+   at 1.0.174 and the other two at 1.0.175.
 6. Stage 6b, the ioctls against the lease, done at 1.0.175: the `member`
    cell of `cluster-three.sh` deletes a row while its link is up, unmounts
    a member with both peers silent and reads the time that takes, and is
@@ -712,8 +715,8 @@ Each closed on its exit criteria, with the readings in
   puts two kernels on the wire and runs the pass over the remote element,
   with the reply path's own faults and a silent peer each ending the link
   with its own line; stage 3.0 measured the pass before the lease was
-  designed. Stage 3.2, the lease on two masters, is built through row 9
-  of the lease note's section 16. The stage-by-stage account with every
+  designed. Stage 3.2, the lease on two masters, and stage 4, the lease on
+  three, are built (`CHANGELOG.md`, 1.0.135 to 1.0.175). The stage-by-stage account with every
   run id is the cluster note's and the record's; this file carried a copy
   of it until `ddd1f078`.
 

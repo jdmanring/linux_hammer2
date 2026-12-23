@@ -213,7 +213,9 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   answered for a tree the holder's 30 s sync committed. Since 1.0.173
   a clean remount read-only hands the term over at once where the
   replica's last credited pass holds the holder's tree, and the other
-  member is refused `EROFS` where it does not.
+  member is refused `EROFS` where it does not. Since 1.0.174 a
+  device holds one connection for each other member, seven at most,
+  named by the key its link proved.
 - **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
   on the roadmap").
 - **Growing a volume**: a growth past 2, 4 or 6 GiB fails and stops
