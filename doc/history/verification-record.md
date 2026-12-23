@@ -38524,3 +38524,92 @@ device stay until the end of a later link on that connection, or for good if
 there is none. `kern_dmsg.c` is DragonFly's there: `kdmsg_drain_msg()` fails a
 state's children and not the state. `DEFER(a connection device that is not
 freed at the last unmount, in any kept log)`.
+
+## A failed write's copy, and a request on an ended link, 2026-12-22
+
+Two defects the entries before this one left open or had not seen as a loss
+(1.0.181). Expected readings were written first (`p8-notes/wberr/expected.md`).
+
+**A copy made after a disk error left bytes out and said it had worked.** A
+writeback that fails leaves its folio clean and its block in no tree. `read(2)`
+goes on returning the bytes, but SEEK_DATA and FIEMAP read the dirty and
+writeback tags and then the tree, and called the block a hole. `cp` finds a
+file's data by SEEK_DATA. The porting note had stated the hole since P1 and
+not what it does to a copy. `f1d3ac7a`: once a mapping has recorded a
+writeback error, every folio it holds is data to the seek and the map.
+
+`fsync-errseq.sh` gains the sequence `seek` (`batch-errseq/`):
+
+| module | debug | KASAN |
+|---|---|---|
+| tip | 56 checks, 0 failed | 56, 0 |
+| `74a28fca`, without the fix | 5 failed: SEEK_DATA, SEEK_HOLE, a copy by the two, `cp`, FIEMAP | not run |
+
+The control's `cp` ended with status 0 and a file that did not compare. ext4,
+in the same run on the same target, has the block in its tree and copies it.
+
+**A request could reach a connection freed with its device.** A request tested
+its link and then made its transaction, in two holds of the connection's lock.
+The writer thread of an ending link waits for every transaction it can see and
+goes; one made after that is not waited for. `0a028888` makes the test and the
+insertion one hold (`kdmsg_msg_alloc_open()`), for the requests and for the two
+pings, which had the same gap.
+
+The entry for 1.0.180 is wrong about what the gap costs. It says that such a
+transaction stays "for good" if no later link follows. The unmount of the
+device that carries the link closes it: `kdmsg_iocom_uninit()` writes one
+ping, and draining that fails everything under the connection. The first form
+of this entry's run showed it, passing with the fix taken out
+(`batch/late-ctl-2d2eab23.out`, and `late-ctl-kasan`). What the unmount can
+meet is a request still on its way to be written. The second form
+unmounted the link's device under a held request and proved nothing either: the
+request was a lookup in the cluster's root directory, whose lock the unmount's
+detach takes, so the unmount waited (`batch-late/`). The third form
+(`H2_WIRE_SILENCE=late` under `H2_WIRE_LINKDEV=1`) makes it in a subdirectory
+(`batch-late3/`, harness `9916c072`, the same modules):
+
+| module | debug | KASAN |
+|---|---|---|
+| tip | 38 checks, 0 failed | 38, 0 |
+| the flag's test taken out | 4 failed | 5 failed |
+
+Without the test the device's unmount returns 0 with the request still held,
+and its write then faults in `kdmsg_msg_write()` on a lock of the freed
+connection: a page fault on the debug kernel, `vmalloc-out-of-bounds in
+down_write` on KASAN. The lookup's process dies and the module cannot be
+unloaded. With it the lookup answers `ENOTCONN` and nothing is held a second
+time.
+
+Read again at `2d2eab23`, whose module differs from the tip's in one hold of the
+debug build and a comment (`batch/`), on
+the debug and the KASAN kernel, 0 failed in each: `seek-matrix.sh` 31 probe
+checks; `cluster-wire.sh` plain 36, a pass 45, silence 37, an aborted call 37, a
+cut 45, unclosed requests 37; `cluster-dmsg.sh` over TLS 88; the lease cells
+copy 42, lapse 39, outage 40, relink 40. xfstests' seek group ran 8 of its 10,
+`generic/094` and `225` not run, on the debug kernel alone.
+
+Four runs there read nothing. Between 22:01 and 22:04 two harnesses on two
+guest pairs lost an ssh session with status 255 and no output, one in `outage`
+and one in the second form's control, and the KASAN `wire` and `wire-pass`
+could not build their module. The guests' logs are whole and clean. The cause
+is on the host and was not found. `outage` passed 40 of 40 when run again
+(`batch-rerun/`), and on KASAN `wire`
+passed 36 of 36 and `wire-pass` 45 of 45 (`batch-rerun2/`).
+
+An independent review read both changes against the kernel's source, listed
+every place that makes a transaction, and found nothing blocking
+(`review-round1.md`, dispositions beside it). It names one other maker that does
+not test the flag, `hammer2_update_spans()`, which is safe because it runs on
+the link's own two threads. It had read the second form of the ended link's run
+and did not see that the unmount waited there; the control's run showed that.
+The harness changed after it, the driver did not.
+
+The third form kept a directory in the variable that names the guest's kernel
+log, which `test-inventory.sh` refused; `98dc2e0f` renames it, and the silence
+phase was read again there on the debug kernel (`batch-sd/`): silence 37 checks, an
+aborted call 37, the ended link 38, 0 failed in each, and 4 of 38 on the module
+without the flag's test.
+
+Left open: a cached block whose writeback failed is lost when the kernel takes
+its folio back, as on every filesystem that keeps the folio at all. `fsync` has
+said so by then.
