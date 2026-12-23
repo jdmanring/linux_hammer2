@@ -195,6 +195,12 @@ The same step is the way out for the last host when the others are lost
 for good. Be sure that they are: two hosts that both leave go on with two
 different copies.
 
+The last host can keep the cluster instead. Delete the rows of the lost
+members on it, all but one, revoke their keys, and replace the one left
+as one of two. Then add the rest as new members. Of three or more members
+the last may lack a write that the lost ones acknowledged between them,
+and either way goes on without it.
+
 An `fsync` on the holder returns once the other master's pass holds the
 write. It answers `ETIMEDOUT` after `lease_ack_ms` (30 s by default)
 when no pass has verified the write by then while the other master
