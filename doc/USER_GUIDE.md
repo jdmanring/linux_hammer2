@@ -205,6 +205,27 @@ tree (1.0.166). A write the old holder took that no pass on the other
 master had verified is therefore discarded when the term changes
 hands.
 
+What a member holds in memory follows the term since 1.0.182. A replica
+asks again for a name, a file's attributes and its pages once a pass has
+brought something new, and a member remounted read-write reads every file
+in use again before the remount returns. Three things follow for a
+program that keeps a file open across a handover:
+
+- a file the old holder had and the new one never received is gone, and
+  a descriptor on it answers `ESTALE`;
+- a mapping shows the new contents after the next call that names the
+  file or reads it through a descriptor, not by itself;
+- on a replica whose link is down, a file read before may answer
+  `ENOTCONN`, where the old copy would have been served from memory. The
+  mount itself stays reachable, so `umount`, `df` and the remount that
+  takes the term work.
+
+Up to 1.0.181 none of this was asked for again. A holder that gave the
+term up by a remount and took it back without an unmount between could
+append to a file at the length it had before the other master wrote, over
+bytes that master had acknowledged. On those versions unmount and mount
+again to change roles.
+
 `syncfs` and `sync(2)` wait the
 same way as `fsync` since 1.0.153; an unmount and a freeze do not. Since 1.0.154 the
 holder refuses a write `ENOSPC` once the other master's device, as its
@@ -221,7 +242,11 @@ changed files and one round trip.
 
 A mounted PFS can be exported by `nfsd` as any filesystem is, under
 either `subtree_check` or `no_subtree_check`, and supports
-`name_to_handle_at(2)` and `open_by_handle_at(2)`.
+`name_to_handle_at(2)` and `open_by_handle_at(2)`. A handle names its
+file by number and by birth time, so one kept from a lost file, or from
+before the volume was formatted again, answers `ESTALE` and never another
+file. Handles made before 1.0.182 carry the number alone and are still
+accepted.
 
 ## Checking a volume
 

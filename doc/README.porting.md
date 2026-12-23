@@ -2376,6 +2376,33 @@ wrote the PFS root's entries ahead of their inodes", and
 `script/sync-root-entry.sh` is the check. The change is staged for
 upstream in `doc/upstream/`.
 
+## What a cluster member keeps in memory is asked for again
+
+No BSD port has a second host, so none has the question: names,
+attributes and pages the kernel keeps while another host writes the tree.
+DragonFly's answer is the CCMS cache states, carried and called by
+nothing. The port's is a generation on the PFS, and
+`doc/LEASE_PROTOCOL_DESIGN.md`, "What a member keeps in memory", says
+what moves it and what follows. Three choices are Linux's.
+
+The check is made where the VFS lets a filesystem make one:
+`->d_revalidate` and `->d_weak_revalidate` for a name, and the entries of
+`->read_iter`, `->mmap`, `->getattr` and their like for an inode. A fault
+on a mapping made earlier makes none, since it holds `mmap_lock` and the
+check sends a request to another host and waits for it.
+
+The dentry operations are set on a PFS that has a peer's row, and not for
+every mount. overlayfs takes a filesystem whose dentries have
+`->d_revalidate` for a remote one and refuses it as an upper layer when it
+lacks extended attributes or a whiteout rename, as this port does; on a
+volume in no cluster it goes on without them. A row added to a mounted PFS drops its unused dentries, so the names
+read from then on have them.
+
+The mount's root is the exception to answering `ENOTCONN` for what cannot
+be asked. `umount(2)` looks the path up as a mount point and gets by, but
+`umount(8)` and `mountpoint(1)` call `stat(2)` first, and refusing that
+made a mount whose peer was gone one that could not be taken down.
+
 ## A root fsync no longer moves the slot a snapshot copies
 
 The snapshot ioctl syncs the PFS, opens its flush transaction, then

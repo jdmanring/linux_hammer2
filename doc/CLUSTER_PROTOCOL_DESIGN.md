@@ -1245,7 +1245,19 @@ device and a remote slave's over its one link would each take the
 other's live source for a stale one and delete it, and what each pass
 reads after that no run has driven. A second pass per source is the
 trigger for a name that carries the requester, the slave's `pfs_fsid`,
-and this note is where that decision is recorded. On the slave, `hammer2_pfs_snapshot()` routes an element on a
+and this note is where that decision is recorded.
+
+A snapshot can come late. The master writes out what the PFS holds before
+it takes one, inside the bound of the one request, and a master with more
+to write than that takes answers a peer that has given up. Until 1.0.182
+the peer's next request deleted the finished snapshot and began again, so
+a master with as much to write each time was never copied. The snapshot
+is kept now while the peer has asked for nothing by its id, and the next
+request of the same name, source and data term is answered with it, older
+by that much than one taken for the request. The pass is exact for the
+cut it was given, and the pass after it takes the rest.
+
+On the slave, `hammer2_pfs_snapshot()` routes an element on a
 connection device to `hammer2_remote_snapshot_take()`
 (`hammer2_ioctl.c:1163-1176`), which registers the fed root as the local
 snapshot is registered, by `hammer2_pfsalloc()` under the lock the thread
@@ -1465,6 +1477,9 @@ rather than from the design document alone.
   answer `read`, `stat` and `getattr` (`hammer2_vnops.c:3575`) with no
   XOP; only an uncached lookup and `readdir`, which is an XOP per call
   (`:217`), reach the check. "A read under quorum loss" means those.
+  Since 1.0.182 a pass that brought something new sends the cached ones
+  to the check too, once each (`doc/LEASE_PROTOCOL_DESIGN.md`, "What a
+  member keeps in memory").
 - **C15. The carried kernel answers no one-way `LNK_PING`.** The
   receive path builds its switch from `msg->state->icmd`
   (`kern_dmsg.c:1189`), which is zero on `state0`, so a bare `PING`

@@ -150,7 +150,7 @@ again:
 
 /*
  * Linux: a cached name, on a PFS whose cluster another host writes
- * (hammer2_pfs_has_rows()).  d_time is the PFS's cache generation the name
+ * (hammer2_pfs_peer_dentries()).  d_time is the PFS's cache generation the name
  * and its inode were last read at, set after both, so an equal one is the
  * whole answer and is the only one given under RCU, where neither inode may
  * be looked into.  See hammer2_inode_revalidate().

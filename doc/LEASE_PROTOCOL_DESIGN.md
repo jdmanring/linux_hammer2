@@ -2172,7 +2172,7 @@ its bound in the shutdown state with `EIO` for reads, writes and
 | holder, shutdown | `fsync` | `EIO`, never 0, recorded in the PFS's `fsync_err` (`hammer2.h:1326`) so every descriptor reads it once | ext4 `fs/ext4/fsync.c:134`, XFS `fs/xfs/xfs_file.c:95-100` |
 | a read-write mount asking for the term (M3) | the mount, or a remount to read-write | `EROFS` when a majority answers that another member holds it; `ENOTCONN` when no majority answers within the bound; while a member's promise holds (section 8, `W`), a wait of up to `W` with no lock held and one more asking, then `EAGAIN`; a signal during that wait ends it `EINTR`, the mount refused or the remount left read-only | below |
 | replica (pass alone, R1) | `open` for write, `mmap` shared writable, every modifying call | `EROFS`, from the VFS: the mount is read-only from the start | `may_open()` and `mnt_want_write()` on a read-only mount |
-| replica | a read the page cache cannot serve | served from the holder's element; `ENOTCONN` while the link is down | the stage-2 shape, `hammer2_cluster.c:378` |
+| replica | a read, a lookup, a `stat` | from memory while nothing newer has been verified, else asked of the holder's element, `ENOTCONN` while the link is down; the mount's root answers from memory then | the stage-2 shape, `hammer2_cluster.c:378`; "What a member keeps in memory" under "As built" |
 | replica | `fsync` | 0: nothing on a read-only mount was dirtied by its frontend | `hammer2_vnops.c:1612-1613`, which returns before the descriptor's error check (`:1643-1645`); a mount read-only from the start records no writeback error, and a remount to read-only after one is C12's case, where that early return would hide it (a candidate for C12, not a lease change) |
 | stage-2 shape (a SLAVE beside a remote master, no lease) | unchanged | as today; its `fsync` is the replica row's, the same early return on a mount read-only from the start | decision C |
 
@@ -2899,6 +2899,29 @@ that it is the one the cut left on the holder: an unacknowledged write
 the holder had committed survives, because the holder leads the next
 election. `H2_LEASE_CLIENTCUT=held` is the control, the threads left
 frozen after the return, and its images differ by the first file.
+
+With a third master (1.0.182, `cluster-three.sh H2_THREE=client`) both
+others are frozen, and the return is the same but for the vote: all three
+answer, and the holder leads by its record.
+
+### The candidate and a third member, as built
+
+`cluster-three.sh H2_THREE=prepare`, `persist` and `grant` cut the power
+of a candidate that has just let its own term go, at each of the three
+phases. With two masters nobody is left to elect; with three the other
+two elect one of themselves by each other's vote, at the term after the
+one the candidate asked for where that was already granted, and after the
+wait section 8 gives a promise. The candidate, booted, is refused and
+rejoins by the demotion pass.
+
+These cells found a fault that two masters could not show. A member grants
+a vote by committing its own rows, and one asked for its vote after it
+had let its old source go had no element but its own; its sync counted two
+masters of its own accord and recorded an `ENOTCONN`, which the first
+`fsync` after its own election then answered, for a file that was on its
+media and on the third member's. A frontend XOP carries the rule itself
+now (`HAMMER2_CLUSTER_LEASEONE`), where the rule had been read off a slot
+the XOP left out.
 
 ### The reconnect, as built
 
@@ -3699,6 +3722,51 @@ the member test: before it tested the element's type, B's SLAVE `CL`
 ran the election for both and failed them, and A's teardown mount, under
 a row typing B a MASTER, ran one too; A's row is typed SLAVE outside
 `H2_LEASE` since.
+
+### What a member keeps in memory
+
+A replica's names, attributes and pages come from the holder's element,
+its passes write its own element beneath them, and a holder's come from
+before it lost the term. Until 1.0.182 nothing dropped them when another
+member wrote, and the handover by remounts keeps the superblock. The
+harness's `H2_LEASE_HEALTHY=shared` cell read the consequence on the
+1.0.181 driver: a member took the term back and appended at the length a
+file had before the other holder grew it, over acknowledged bytes.
+
+Each PFS in a cluster has a generation (`cache_gen`). Three things move
+it: a verified pass whose source is behind a link, before its
+acknowledgment is sent; a live pass that changed something while the PFS
+has a remote slot; and a promotion. A dentry and an inode carry the
+generation they were read at, and one at an older generation is asked for
+again before it is used (`hammer2_inode_revalidate()`): the attributes
+are replaced, and the pages go unless the inode's `modify_tid` is the one
+they were read under. Moving it before the acknowledgment is what gives
+the order a reader needs: a write whose `fsync` has returned is seen by
+the next call on each member that acknowledged it.
+
+A promotion does not wait to be asked. Between the election and the
+return of the mount or remount, `hammer2_lease_refresh()` drops every name
+and every inode not in use and reads each one in use from the member's
+own element, which the rollback has just made the term's starting point.
+That is the only place a file read through the link and never copied can
+be found out: the rollback had nothing to undo for it, so no pass moves
+the generation (`cluster-three.sh H2_THREE=stale`).
+
+An inode number can name another file afterwards. The allocator of the
+new holder starts past what its element holds, and the files of a dead
+term are not in it, so their numbers are drawn again. An inode in memory
+whose type or birth time differs from the element's is another file: it
+is taken off the number's hash and answers `ESTALE` from then on
+(`hammer2_inode_forget()`). A file handle carries the birth time for the
+same reason (`hammer2_encode_fh()`).
+
+A PFS in no cluster pays one compare per call and has no dentry
+operations, so overlayfs does not take it for a remote filesystem.
+
+What this is not: a lease on cached state. A replica serves what its last
+verified pass allows, so a file changed on the holder and not yet
+verified here reads old, and nothing recalls it. A read that must see the
+last write is a read on the holder.
 
 The replica's mount (1.0.142, row 5's second increment). A member
 mounted read-only is a replica: `pmp->lease_replica` is set under

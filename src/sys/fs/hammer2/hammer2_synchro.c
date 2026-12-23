@@ -305,8 +305,8 @@ hammer2_sync_rescan_note(hammer2_thread_t *thr, hammer2_key_t inum, int nfail)
  * holds the snapshot's chain alone, so the slave's chain is found under
  * this element by inode number instead, and the PFS root's out of this
  * PFS's root inode.  A chain other than the one the scan deferred means
- * the frontend replaced the inode since, inode numbers being never reused
- * on a mount, and the key is left for the next pass, as is one that is
+ * the frontend replaced the inode since, or a later holder gave its number
+ * to another file, and the key is left for the next pass, as is one that is
  * gone.  A deleted chain found there is not a replacement: a live pass
  * destroyed the slave's chain while the frontend held the inode, whose
  * cluster still holds it, and hammer2_chain_inode_find() answers from the

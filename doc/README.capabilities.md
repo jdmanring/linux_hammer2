@@ -77,13 +77,13 @@ that model, and a consumer maps this table to its own.
 | Replication | limited | a PFS made with a master's cluster id is a copy that a thread brings level every five seconds, from a snapshot of the master, on a second device of this host or on another host. See "Copies and clusters" | as that section says |
 | IncrementalReplication | limited | a pass writes what changed and skips an idle master. `script/cluster-sync.sh`, `script/cluster-wire.sh` with `H2_WIRE_PASS=1` | it reads more than it writes: outside the lease each pass compares every inode once, 11.3 s for one changed file of a million on 7.3 (`doc/PERFORMANCE.md`), until `sync_prune=1` |
 | RemoteCheckpoint | unavailable | the snapshots a pass takes are its own and are deleted when it verifies | a copy cannot be snapshotted by hand on its own host: it mounts read-only, and `snapshot` on a read-only mount is `EROFS` |
-| CacheCoherence | unavailable | no host is granted cache state, and none needs it: one member of a cluster writes, and a reader gets data as its pass or its request finds it. The CCMS lock is carried and nothing calls it (`doc/CCMS_DESIGN.md`) | |
+| CacheCoherence | unavailable | no host is granted cache state, and nothing recalls any: one member of a cluster writes, and what another keeps in memory is asked for again after each pass it verifies and at a promotion (1.0.182). The CCMS lock is carried and nothing calls it (`doc/CCMS_DESIGN.md`). `script/cluster-wire.sh` with `H2_LEASE_HEALTHY=shared` | a replica's read can be older than the holder's last write |
 | ConcurrentSnapshot | unavailable | a snapshot covers one PFS; several are several moments | stop the writers first for one moment across them; a freeze does not serve, since a snapshot is refused while its volume is frozen |
 | SnapshotDelete | native | `hammer2 pfs-delete`; refused with `EBUSY` for a mounted PFS. `script/pfs-domains.sh` | the space returns after two `bulkfree` passes |
 | SnapshotRetentionHold | unavailable | nothing marks a snapshot as kept | a consumer keeps its own list |
 | GC candidates | limited | two `bulkfree` passes free what removes left, the first staging and the second freeing. `script/bulkfree.sh` | nothing schedules them; the command needs `CAP_SYS_ADMIN` |
 | Health | limited | a device that failed a write is named in the kernel log and refuses further writes | no counter or query reports health |
-| NFSExport | native | a volume exports under both subtree modes, by handles that hold the inode number, which is never used twice in a PFS. `script/nfsd-export.sh`, `test/hammer2-fh.c`; "An export served by nfsd, and a renamed file under subtree_check" | a handle kept across a reformat can name another file |
+| NFSExport | native | a volume exports under both subtree modes, by handles that hold the inode number and the file's birth time. `script/nfsd-export.sh`, `test/hammer2-fh.c`; "An export served by nfsd, and a renamed file under subtree_check" | a handle made before 1.0.182 holds the number alone, and across a reformat or a lost term can name another file |
 
 ## What a program may ask
 

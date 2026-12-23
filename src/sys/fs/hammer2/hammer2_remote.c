@@ -603,6 +603,27 @@ hammer2_remote_handle(hammer2_pfs_t *pmp, hammer2_chain_t *chain, int clindex)
 }
 
 /*
+ * Linux: the check code of a block this host has changed and not flushed.
+ * The flush sets it, and a load here goes without the test meanwhile
+ * (hammer2_chain_load_data()), which the peer cannot know: the old code
+ * beside the new bytes read there as a bad block, EIO for a stat(2) of a
+ * directory the holder was writing in.  A data block's was set with its
+ * write, and a name inside the blockref has none.
+ */
+static void
+hammer2_remote_setcheck(hammer2_blockref_t *bref, void *data, unsigned int bytes)
+{
+	hammer2_chain_t *tmp;
+
+	tmp = kzalloc(sizeof(*tmp), GFP_NOFS | __GFP_NOFAIL);
+	tmp->bref = *bref;
+	tmp->bytes = bytes;
+	hammer2_chain_setcheck(tmp, data);
+	bref->check = tmp->bref.check;
+	kfree(tmp);
+}
+
+/*
  * One reply frame: the fed chain's blockref, bytes and error, its data as
  * aux.  The chain is held, so its data is resident; it is locked shared
  * for the copy so a writer on this host cannot change the block under it.
@@ -646,6 +667,10 @@ hammer2_remote_feed(struct hammer2_remote_req *req, hammer2_chain_t *chain,
 		msg->aux_size = chain->bytes;
 		msg->flags |= KDMSG_FLAG_AUXALLOC;
 		req->nbytes += chain->bytes;
+		if ((chain->flags & HAMMER2_CHAIN_MODIFIED) &&
+		    chain->bref.type != HAMMER2_BREF_TYPE_DATA)
+			hammer2_remote_setcheck((void *)msg->any.hm2_feed.bref,
+			    msg->aux_data, chain->bytes);
 	}
 	hammer2_chain_unlock(chain);
 	kdmsg_msg_write(msg);
