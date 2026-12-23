@@ -950,9 +950,9 @@ hammer2_pfs_dev_byclid(const struct uuid *clid)
  * XXX Linux: the body of the pfs-delete ioctl, callable from the
  * synchronization thread, which deletes the snapshots it took.  The
  * caller has checked the name and the mount's writability.
- * HAMMER2_PFSDEL_TRYLOCK returns EAGAIN rather than waiting for
- * hammer2_mntlk, since an unmount holds that lock while it waits for the
- * thread to stop.
+ * With HAMMER2_PFSDEL_GIVEUP the caller has hammer2_mntlk, which that thread
+ * takes in a way of its own (hammer2_sync_mntlk()), and it is let go here
+ * before the delete's own writes.
  */
 int
 hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
@@ -971,14 +971,9 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 	 * them.  We must remove the PFS from the cluster
 	 * before we can destroy it.
 	 */
-	if (flags & HAMMER2_PFSDEL_LOCKED) {
-		/* the caller holds it; see hammer2_sync_snap_cleanup() */
-	} else if (flags & HAMMER2_PFSDEL_TRYLOCK) {
-		if (!hammer2_lk_tryex(&hammer2_mntlk))
-			return (EAGAIN);
-	} else {
+	/* the caller may hold it; see hammer2_sync_snap_cleanup() */
+	if ((flags & (HAMMER2_PFSDEL_LOCKED | HAMMER2_PFSDEL_GIVEUP)) == 0)
 		hammer2_lk_ex(&hammer2_mntlk);
-	}
 
 	pmp = hammer2_pfs_find_byname(hmp, name, &i);
 

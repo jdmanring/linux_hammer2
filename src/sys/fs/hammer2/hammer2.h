@@ -1249,6 +1249,7 @@ struct hammer2_thread {
 	 */
 	int			p3;		/* 2 a rollback, 1 rule 2 */
 	int			p3_missed;
+	int			lock_busy;	/* hammer2_mntlk not had: no poll */
 	hammer2_tid_t		p3_cut;
 #if defined(HAMMER2_LOCKDEBUG)
 	int			dbg_nverified;	/* Linux: verified snapshot passes, the instrument's */
@@ -1868,7 +1869,7 @@ int hammer2_ioctl_impl(struct inode *, unsigned int, void *, int,
  */
 #define HAMMER2_PFSSNAP_PMPSYNC		0x40000000
 #define HAMMER2_PFSSNAP_MNTLOCKED	0x20000000
-#define HAMMER2_PFSDEL_TRYLOCK		0x00000001
+#define HAMMER2_PFSDEL_GIVEUP		0x00000001	/* the caller's hold of hammer2_mntlk is let go here */
 #define HAMMER2_PFSDEL_LOCKED		0x00000002
 #define HAMMER2_PFSDEL_SNAPONLY		0x00000004	/* a stale delete: snapshots only */
 

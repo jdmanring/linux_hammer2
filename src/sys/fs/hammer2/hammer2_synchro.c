@@ -1476,6 +1476,40 @@ hammer2_sync_caught_up(hammer2_pfs_t *pmp, int idx, uint32_t before)
 }
 
 /*
+ * Linux: hammer2_mntlk for a synchronization thread.  An unmount holds the
+ * lock while it waits for the thread to stop, so the thread never sleeps on
+ * it.  A host that copies two clusters has two threads that want it several
+ * times a pass each, and one refused gave up a verified pass's credit until
+ * the next poll, 5 s in which both came round together again.  So it tries
+ * until it has the lock, is told to stop, or a second has gone by, and one
+ * refused still has its next pass at once and not at the poll.
+ */
+static int
+hammer2_sync_mntlk(hammer2_thread_t *thr)
+{
+	unsigned long deadline = jiffies + HZ;
+
+	while (!hammer2_lk_tryex(&hammer2_mntlk)) {
+		if (hammer2_thr_break(thr) || time_after(jiffies, deadline)) {
+			thr->lock_busy = 1;
+			return (0);
+		}
+		schedule_timeout_uninterruptible(msecs_to_jiffies(5));
+	}
+	return (1);
+}
+
+static int
+hammer2_sync_pfs_delete(hammer2_thread_t *thr, hammer2_dev_t *hmp,
+    const char *name, int flags)
+{
+	if (!hammer2_sync_mntlk(thr))
+		return (EAGAIN);
+	return (hammer2_pfs_delete_byname(hmp, name,
+	    flags | HAMMER2_PFSDEL_GIVEUP));
+}
+
+/*
  * Linux: P3, the promotion's rollback (doc/LEASE_PROTOCOL_DESIGN.md,
  * section 11; row 8).  An election that won a term asks the member's own
  * slot for it by the election's ticket in pmp->lease_p3, before its held
@@ -1493,13 +1527,13 @@ hammer2_sync_caught_up(hammer2_pfs_t *pmp, int idx, uint32_t before)
  * and nothing else.  The thread's own pass state is reset as at its start,
  * since the element was rewritten, the errseq cursor apart.
  *
- * Returns 0 when this slot has no request, else 1, with *busy set when
+ * Returns 0 when this slot has no request, else 1, also when
  * hammer2_mntlk was not to be had.  The request is read again under that
  * lock, so one the election withdrew first starts nothing.
  */
 static int
 hammer2_sync_pass_p3(hammer2_thread_t *thr, hammer2_dev_t **wg,
-    hammer2_deferred_list_t *list, int *busy)
+    hammer2_deferred_list_t *list)
 {
 	hammer2_pfs_t *pmp = thr->pmp;
 	hammer2_pfs_t *tgt = NULL;
@@ -1513,10 +1547,8 @@ hammer2_sync_pass_p3(hammer2_thread_t *thr, hammer2_dev_t **wg,
 	if (ticket == 0 || READ_ONCE(pmp->lease_p3_idx) != thr->clindex ||
 	    READ_ONCE(pmp->lease_p3_done) == ticket)	/* this thread's own */
 		return (0);
-	if (!hammer2_lk_tryex(&hammer2_mntlk)) {
-		*busy = 1;
+	if (!hammer2_sync_mntlk(thr))
 		return (1);
-	}
 	if (pmp->lease_p3 != ticket || pmp->lease_p3_idx != thr->clindex) {
 		/* both are written under the lock; the reads above are hints */
 		hammer2_lk_unlock(&hammer2_mntlk);
@@ -1695,17 +1727,19 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	if (thr->snap_left && pmp->pfs_names[idx] != NULL) {
 		snprintf(name, sizeof(name), "%s.h2sync-src",
 		    pmp->pfs_names[idx]);
-		if (!hammer2_lk_tryex(&hammer2_mntlk)) {
+		if (!hammer2_sync_mntlk(thr)) {
 			if (hammer2_debug & 0x8000)
 				kprintf("syncsnap: stale %s error %d\n", name,
 				    EAGAIN);
 			return (0);
 		}
 		hmp = hammer2_pfs_dev_byclid(&thr->snap_clid);
-		derror = hmp == NULL ? ENOENT :
-		    hammer2_pfs_delete_byname(hmp, name,
-		    HAMMER2_PFSDEL_LOCKED | HAMMER2_PFSDEL_SNAPONLY);
-		hammer2_lk_unlock(&hammer2_mntlk);
+		derror = ENOENT;
+		if (hmp)
+			derror = hammer2_pfs_delete_byname(hmp, name,
+			    HAMMER2_PFSDEL_GIVEUP | HAMMER2_PFSDEL_SNAPONLY);
+		else
+			hammer2_lk_unlock(&hammer2_mntlk);
 		thr->snap_left = 0;
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: stale %s deleted, left by a refused "
@@ -1829,8 +1863,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			derror = hammer2_lease_source_rec(pmp, m,
 			    DMSG_HM2_LEASEREC_HOLDS, &cdev, &sterm, &sdterm,
 			    &sheld, &cw);
-			if (derror == EAGAIN &&
-			    hammer2_lk_tryex(&hammer2_mntlk)) {
+			if (derror == EAGAIN && hammer2_sync_mntlk(thr)) {
 				hammer2_remote_detach_why(pmp,
 				    "it does not hold the lease");
 				hammer2_lk_unlock(&hammer2_mntlk);
@@ -1904,8 +1937,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	/* One read of the slot: a local source's device, or nothing. */
 	hmp = hammer2_pfs_bdev(pmp, m);
 	error = hmp == NULL ? ENOENT :
-	    hammer2_pfs_delete_byname(hmp, name,
-	    HAMMER2_PFSDEL_TRYLOCK | HAMMER2_PFSDEL_SNAPONLY);
+	    hammer2_sync_pfs_delete(thr, hmp, name, HAMMER2_PFSDEL_SNAPONLY);
 	if (error == 0) {
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: stale %s deleted\n", name);
@@ -1917,7 +1949,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		return (0);
 	}
 
-	if (!hammer2_lk_tryex(&hammer2_mntlk)) {
+	if (!hammer2_sync_mntlk(thr)) {
 		if (hammer2_debug & 0x8000)
 			kprintf("syncsnap: busy clindex %d\n", idx);
 		if (cdev)
@@ -2453,8 +2485,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * root is not adopted below, so the idle test does not skip
 		 * that pass while the master is idle.
 		 */
-		derror = hammer2_pfs_delete_byname(pmp->pfs_hmps[idx], tname,
-		    HAMMER2_PFSDEL_TRYLOCK);
+		derror = hammer2_sync_pfs_delete(thr, pmp->pfs_hmps[idx],
+		    tname, 0);
 		if (derror == 0 || derror == ENOENT) {
 			thr->tgt_valid = 0;
 			thr->tgt_left = 0;
@@ -2698,7 +2730,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 */
 	hmp = snap_pmp->pfs_hmps[0];
 	atomic_add_int(&snap_pmp->pass_hold, -1);
-	derror = hammer2_pfs_delete_byname(hmp, name, HAMMER2_PFSDEL_TRYLOCK);
+	derror = hammer2_sync_pfs_delete(thr, hmp, name, 0);
 	if (derror && (hammer2_debug & 0x8000))
 		kprintf("syncsnap: delete %s error %d\n", name, derror);
 	/*
@@ -2797,7 +2829,6 @@ hammer2_primary_sync_thread(void *arg)
 	hammer2_deferred_list_t list;
 	hammer2_dev_t *wg[HAMMER2_MAXCLUSTER];	/* Linux */
 	int error;
-	int busy = 0;	/* Linux */
 	uint32_t flags;
 	uint32_t nflags;
 
@@ -2911,7 +2942,7 @@ hammer2_primary_sync_thread(void *arg)
 			pr_warn_ratelimited("hammer2: sync pass refused on clindex %d: device opened read-only\n",
 			    thr->clindex);
 			error = 0;
-		} else if (hammer2_sync_pass_p3(thr, wg, &list, &busy)) {
+		} else if (hammer2_sync_pass_p3(thr, wg, &list)) {
 			/*
 			 * Linux: an election's rollback runs ahead of the
 			 * holder's skip below, since the election sets the
@@ -2930,13 +2961,12 @@ hammer2_primary_sync_thread(void *arg)
 			pr_info_ratelimited("hammer2: sync pass skipped on clindex %d: lease holder\n",
 			    thr->clindex);
 			error = 0;
-		} else if (!hammer2_lk_tryex(&hammer2_mntlk)) {
+		} else if (!hammer2_sync_mntlk(thr)) {
 			/*
 			 * Linux: the device gate's walk below needs the lock,
 			 * which a thread an unmount waits on must not sleep on;
 			 * the pass is tried again shortly, not at the poll.
 			 */
-			busy = 1;
 			error = 0;
 		} else {
 			/*
@@ -2980,9 +3010,9 @@ hammer2_primary_sync_thread(void *arg)
 		/* XXX Linux: tsleep_interlock(), see hammer2_os.h */
 		if (atomic_cmpset_int(&thr->flags, flags, nflags)) {
 			tsleep_word(&thr->flags, nflags, 0, "h2idle",
-			    busy ? hz / 20 + 1 : hz * 5);	/* Linux: busy */
+			    thr->lock_busy ? hz / 20 + 1 : hz * 5);	/* Linux: lock_busy */
 		}
-		busy = 0;
+		thr->lock_busy = 0;
 	}
 	thr->td = NULL;
 	hammer2_thr_signal(thr, HAMMER2_THREAD_STOPPED);
