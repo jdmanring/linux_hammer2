@@ -6544,9 +6544,13 @@ hammer2_lease_replica_update(void)
 			continue;
 		}
 		hammer2_pfs_peer_dentries(pmp, pmp->mp);
-		if (pmp->rdonly)
+		if (pmp->rdonly) {
 			WRITE_ONCE(pmp->lease_replica,
 			    hammer2_lease_replica_rows(pmp));
+			/* a source tried before this PFS was made, once more */
+			if (pmp->lease_replica && !hammer2_remote_has_slot(pmp))
+				hammer2_lease_reregister(pmp, 0);
+		}
 		hammer2_lease_need_raise(pmp);
 		hammer2_lease_thr_start(pmp);
 	}
