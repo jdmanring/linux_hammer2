@@ -1139,12 +1139,13 @@ steps_two() {	# a refused move of CM ends the cell: what follows needs its write
 	two() { phase $P three.sh wr $1 30 $2:/mnt/h2c & tp=$!; phase $Q three.sh wr $1 30 $3:/mnt/h2m; wait $tp; }
 	# the two ask for each other's tree at once: their threads are frozen while both write, thawed
 	# together, and each first pass is held at its request for longer than the thaws are apart
-	# (the freeze waits for a pass under the mount lock, so the hold is set after it)
+	# (the freeze waits for a pass under the mount lock, so the hold is set after it); the thaw is
+	# 4 s ahead of a whole ten seconds, where a control that keeps the lock has both hosts take it
 	for g in $P $Q; do phase $g lease.sh param fr sync_freeze 1; phase $g lease.sh param sr snapreq_hold_ms 3000; done
 	two each cb mc & tw=$!
-	sleep 4; T0=$(date +%s%3N)
+	sleep 4; sleep $(((16 - $(date +%s) % 10) % 10)); T0=$(date +%s%3N)
 	phase $P lease.sh param ft sync_freeze 0 & tf=$!; phase $Q lease.sh param ft sync_freeze 0; wait $tf
-	THAW=$(($(date +%s%3N) - T0)); sleep 3
+	THAW=$(($(date +%s%3N) - T0)); sleep 5
 	for g in $P $Q; do phase $g lease.sh param sz snapreq_hold_ms 0; done
 	wait $tw; phase $S three.sh moved mv
 	phase $S three.sh has h5 cb; phase $S three.sh has h6 mc; phase $Q three.sh has h5 cb; phase $P three.sh has h6 mc
@@ -1422,7 +1423,8 @@ checks_two() {
 	got $Q h3 && got $S h3 && got $Q h4 && got $S h4; check "one holder: both others copy both" $? "CL $(gotw $Q h3); $(gotw $S h3); CM $(gotw $Q h4); $(gotw $S h4)"
 	[ "$(val $Q c4-cut)" != "$(val $S c4-cut)" ] && ge $Q m3-level 1 && mw $Q m3 $MT; check "elect: the member with the same tree at the lower cut is elected in CM, P holding CL" $? "$Q cut $(val $Q c4-cut), $S cut $(val $S c4-cut), told so $(val $Q m3-level); $(val $Q m3-last)"
 	[ "$END" != m3 ] || early
-	cg $P cb && cg $Q mc && is $P each-lapsed 0 && is $Q each-lapsed 0 && ge $P fr-sync_freeze 1 && ge $Q fr-sync_freeze 1 && is $P ft-sync_freeze 0 && is $Q ft-sync_freeze 0 && [ "${THAW:-9999}" -lt 2500 ]; check "two writers: P writes CL and Q writes CM at once, each asking for the other's tree at once, and each fsync is answered 0" $? "thawed in ${THAW:-?} ms; $(cw $P cb); $(cw $Q mc); lapses $(val $P each-lapsed) $(val $Q each-lapsed)"
+	[ "${THAW:-9999}" -lt 2500 ] || cnr "the two writers were thawed in ${THAW:-?} ms, so their requests need not have met"
+	cg $P cb && cg $Q mc && is $P each-lapsed 0 && is $Q each-lapsed 0 && ge $P fr-sync_freeze 1 && ge $Q fr-sync_freeze 1 && is $P ft-sync_freeze 0 && is $Q ft-sync_freeze 0; check "two writers: P writes CL and Q writes CM at once, each asking for the other's tree at once, and each fsync is answered 0" $? "thawed in ${THAW:-?} ms; $(cw $P cb); $(cw $Q mc); lapses $(val $P each-lapsed) $(val $Q each-lapsed)"
 	ge $S mv-moved 0 && [ "$(num "$(val $S mv-moved)" 99999)" -lt 1500 ]; check "elect: the third member, let go by CM's former holder, copies from the new one without waiting for its 5 s poll" $? "$S after $(val $S mv-moved) ms"
 	got $S h5 && got $S h6 && got $Q h5 && got $P h6; check "two writers: each is the other's replica, and the third member has both" $? "$(gotw $S h5); $(gotw $S h6); $(gotw $Q h5); $(gotw $P h6)"
 	is $P e1-silent 1 && is $Q e1-silent 1 && cg $P cd && cg $Q md && is $P cut-lapsed 0 && is $Q cut-lapsed 0; check "cut: with no link between the two writers each writes on, answered by the third member" $? "$(cw $P cd); $(cw $Q md); lapses $(val $P cut-lapsed) $(val $Q cut-lapsed)"
