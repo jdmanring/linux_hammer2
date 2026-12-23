@@ -3472,6 +3472,21 @@ writing the first run of this cell read an `fsync` of 21.5 s. A thread now
 tries for up to a second, gives up at once when told to stop, and after a
 refusal runs its next pass without the poll (`hammer2_sync_mntlk()`).
 
+Nor may a thread hold the lock while it waits for another host. A master
+serves a snapshot request under its own mount lock, and up to 1.0.181 a
+pass asked under its. Two hosts that each held one lease and copied the
+other's cluster could ask at once, and then each request stood at a lock
+the other pass held, until the 10 s bound failed both. The KASAN run of
+this cell read an `fsync` of 21.6 s from it. The pass now lets the lock go
+to ask and takes it again to register the snapshot
+(`hammer2_sync_snap_remote()`). The slot, the holder and the lease record
+may have changed in between: each is read again, and a snapshot that no
+longer serves the pass is given back. The snapshot's delete goes over the
+link too, so every end of a pass sends it with the lock let go. The cell
+holds both writers' passes at the request for 300 ms
+(`snapreq_hold_ms`), which makes them ask together, and its control keeps
+the lock over the wait.
+
 ### The lease over N members, as built
 
 n is the cluster's MASTER rows and this member, a majority is
@@ -3752,7 +3767,7 @@ record. The model is not the code.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:2545`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2598`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another
@@ -3771,7 +3786,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3595`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3620`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -4191,7 +4206,7 @@ source by the term, and the design reading for row 6 found it by a scan
 of the slots. Built instead on R1: on a replica the election's collect
 is started with no index named, so R1 leaves every local slot out, the
 thread's own with them, and the check counts the holder's root as the
-quorum (`hammer2_synchro.c:1663-1675`). A detach leaves no chain there and
+quorum (`hammer2_synchro.c:1711-1723`). A detach leaves no chain there and
 the no-source return; a redial is found at its new index by the same
 marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
 unchanged and copies nothing on a replica. Read by `cluster-wire.sh

@@ -563,6 +563,7 @@
 1 Possible comma where semicolon could be used
 3 Possible repeated word: 'X'
 1 Prefer 'X' to bare use of 'X'
+1 Prefer kmalloc_obj over kmalloc with sizeof
 10 Prefer using 'X' to using 'X', this function's name, in a string
 1 Statements terminations use 1 semicolon
 2 Using vsprintf specifier 'X' potentially exposes the kernel memory layout, if you don'X'%p'.
@@ -573,13 +574,13 @@
 1 do not initialise statics to 0
 27 do not use assignment in if condition
 3 else is not generally useful after a break or return
-655 function definition argument 'X' should also have an identifier name
+656 function definition argument 'X' should also have an identifier name
 18 plain inline is preferred over __inline
 4 please, no space before tabs
-343 please, no spaces at the start of a line
+344 please, no spaces at the start of a line
 94 quoted string split across lines
-526 return is not a function, parentheses are not required
-7 return of an errno should typically be negative (ie: return -EAGAIN)
+529 return is not a function, parentheses are not required
+8 return of an errno should typically be negative (ie: return -EAGAIN)
 2 return of an errno should typically be negative (ie: return -EALREADY)
 8 return of an errno should typically be negative (ie: return -EBUSY)
 1 return of an errno should typically be negative (ie: return -ECONNRESET)
