@@ -117,7 +117,7 @@ static uint32_t
 hammer2_fh_gen(struct inode *inode)
 {
 	hammer2_inode_t *ip = VTOI(inode);
-	uint64_t btime = READ_ONCE(ip->meta.btime);
+	uint64_t btime = ip->meta.btime;	/* as long as ip names a file */
 
 	/* the root's birth time is its element's own, not the cluster's */
 	return (ip == ip->pmp->iroot ? 0 : lower_32_bits(btime ^ (btime >> 32)));

@@ -2440,9 +2440,9 @@ The rules, audited before any code:
    intake that binds no cluster id at all, whose link would admit
    nothing; each refusal is a named line before any handshake is
    requested. `h2service` binds, in either role, the cluster id of the
-   row it dials to each key it passes: `cluster-wire.sh` (`:3790-3791`)
+   row it dials to each key it passes: `cluster-wire.sh` (`:3805-3806`)
    has A hold the key as server and B as client, each dialing for
-   the one cluster id its row names (`:3795-3796`). The binding stays with the intake and off the media:
+   the one cluster id its row names (`:3810-3811`). The binding stays with the intake and off the media:
    `copyinfo`'s reserved bytes are the lease note's to assign.
 3. **On a TLS link the bound set limits both directions.** Each end
    announces only a PFS whose cluster id its record binds, and sends
