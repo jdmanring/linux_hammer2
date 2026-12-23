@@ -615,7 +615,7 @@ hammer2_remote_setcheck(hammer2_blockref_t *bref, void *data, unsigned int bytes
 {
 	hammer2_chain_t *tmp;
 
-	tmp = kzalloc(sizeof(*tmp), GFP_NOFS | __GFP_NOFAIL);
+	tmp = kzalloc_obj(*tmp, GFP_NOFS | __GFP_NOFAIL);
 	tmp->bref = *bref;
 	tmp->bytes = bytes;
 	hammer2_chain_setcheck(tmp, data);
