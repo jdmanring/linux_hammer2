@@ -2195,16 +2195,17 @@ pending) # pending <tag>: a name on the media taken from a directory and nothing
 	mkdir -p $C/live-d && : > $C/live-d/gone && : > $C/live-d/stays && sync -f $C && rm $C/live-d/gone; echo "$2-rc $?";;
 churn)	# churn <tag> <s>: a file inside its inode written over and written back
 	# with no flush, again and again, so its block changes in place
-	head -c 200 /dev/urandom > $C/live-s && sync -f $C; rm -f /tmp/h2bg-$2
+	head -c 200 /dev/urandom > $C/live-s && ln -f $C/live-s $C/live-t && sync -f $C; rm -f /tmp/h2bg-$2
 	setsid sh -c "n=0; e=\$((\$(date +%s) + $3)); while [ \$(date +%s) -lt \$e ]; do dd if=/dev/urandom of=$C/live-s bs=200 count=1 conv=notrunc oflag=nocache 2> /dev/null || break; n=\$((n + 1)); done; echo \$n > /tmp/h2bg-$2" < /dev/null > /dev/null 2>&1 &
 	echo "$2-started 1";;
-crowd)	# crowd <tag> <s>: for <s> seconds that file read cold by four readers at
-	# once; rload_hold_ms keeps each block a moment, so that two versions meet
+crowd)	# crowd <tag> <s>: for <s> seconds two readers of that file's page beside
+	# two lookups of its other name, all cold: one name's lookups wait for
+	# each other and so do one page's reads.  rload_hold_ms keeps each block a
+	# moment, so that two versions meet
 	: > /tmp/h2crowd.err; rm -f /tmp/h2crowd.n; e=$(($(date +%s) + $3)); b0=$(klog 'testcheck: failed')
 	for i in 1 2 3 4; do
 		(n=0; while [ $(date +%s) -lt $e ]; do
-			[ $i != 1 ] || echo 3 > /proc/sys/vm/drop_caches
-			if [ $((i % 2)) = 1 ]; then cat $C/live-s; else stat $C/live-s; fi > /dev/null 2>> /tmp/h2crowd.err; n=$((n + 1))
+			if [ $((i % 2)) = 1 ]; then cat $C/live-s; else echo 3 > /proc/sys/vm/drop_caches; stat $C/live-t; fi > /dev/null 2>> /tmp/h2crowd.err; n=$((n + 1))
 		done; echo $n >> /tmp/h2crowd.n) &
 	done
 	wait; echo "$2-reads $(awk '{ s += $1 } END { print s + 0 }' /tmp/h2crowd.n)"; echo "$2-errors $(grep -c . /tmp/h2crowd.err)"
@@ -4636,7 +4637,7 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val "$LH" hr1-rc)" = 0 ] && [ -n "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ]; check "replica: H, read-only, reads L's first file through L's element alone, its own element never holding it (R1)" $? "${LH:-?} rc $(val "$LH" hr1-rc) err '$(val "$LH" hr1-err)' sum $(val "$LH" hr1-sum), L's $(val "$LL" lw-sum)"
 		[ "$(num "$(val "$LL" lb-writes)" 0)" -ge 20 ] && [ "$(num "$(val "$LH" hv-rounds)" 0)" -ge 20 ] && [ "$(val "$LH" hv-errors)" = 0 ] && [ "$(val "$LH" hv-badcheck)" = 0 ]; check "replica: while L writes and syncs, H's cold reads of the same root and files through it all succeed" $? "L wrote $(val "$LL" lb-writes); H rounds $(val "$LH" hv-rounds) errors $(val "$LH" hv-errors): $(val "$LH" hv-err); blocks refused $(val "$LH" hv-badcheck)"
 		[ "$(val "$LL" lp-rc)" = 0 ] && [ "$(num "$(val "$LH" hw-rounds)" 0)" -ge 5 ] && [ "$(val "$LH" hw-errors)" = 0 ] && [ "$(val "$LH" hw-badcheck)" = 0 ]; check "replica: H lists a directory L took a name from and has not synced" $? "L rc $(val "$LL" lp-rc); H rounds $(val "$LH" hw-rounds) errors $(val "$LH" hw-errors): $(val "$LH" hw-err); blocks refused $(val "$LH" hw-badcheck); names $(val "$LH" hw-names)"
-		[ "$(num "$(val "$LL" lx-writes)" 0)" -ge 200 ] && [ "$(num "$(val "$LH" hx-reads)" 0)" -ge 50 ] && [ "$(val "$LH" hy-rload_hold_ms)" = 50 ] && [ "$(val "$LH" hx-errors)" = 0 ] && [ "$(val "$LH" hx-badcheck)" = 0 ]; check "replica: four readers at once of a file L writes over with no flush read no error and no refused block" $? "writes $(val "$LL" lx-writes); reads $(val "$LH" hx-reads), errors $(val "$LH" hx-errors) '$(val "$LH" hx-err)', blocks refused $(val "$LH" hx-badcheck)"
+		[ "$(num "$(val "$LL" lx-writes)" 0)" -ge 200 ] && [ "$(num "$(val "$LH" hx-reads)" 0)" -ge 50 ] && [ "$(val "$LH" hy-rload_hold_ms)" = 50 ] && [ "$(val "$LH" hx-errors)" = 0 ] && [ "$(val "$LH" hx-badcheck)" = 0 ]; check "replica: two readers and two lookups at once of a file L writes over with no flush read no error and no refused block" $? "writes $(val "$LL" lx-writes); reads $(val "$LH" hx-reads), errors $(val "$LH" hx-errors) '$(val "$LH" hx-err)', blocks refused $(val "$LH" hx-badcheck)"
 		es=$(val "$LL" early-sum); [ -n "$es" ] && [ "$(val "$LH" early-sum)" != "$es" ] && [ "$(val "$LL" le-sum)" = "$es" ] && [ "$(val "$LH" he-rc)" = 0 ] && [ "$(val "$LH" he-sum)" = "$es" ]; check "replica: a name H had open before the row made it a member is L's file of that name after a pass" $? "made rc $(val "$LL" early-rc) $(val "$LH" early-rc); L's $es, H's own $(val "$LH" early-sum); L reads $(val "$LL" le-sum); H rc $(val "$LH" he-rc) err '$(val "$LH" he-err)' sum $(val "$LH" he-sum)"
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "Transport endpoint is not connected" ]; check "replica: with the link hung up H's element of L is detached and H's read of L's second file answers ENOTCONN" $? "${LH:-?} detached $(val "$LH" lease-detached), rc $(val "$LH" hr2-rc) err '$(val "$LH" hr2-err)'"
 		rec "$LL" 1 1 1 && reca "$LH" 1 1 0; check "replica: the media carry L at term 1 held and H at term 1 not held, its level the pass's" $? "L $(rr "$LL") H $(rr "$LH")";;
