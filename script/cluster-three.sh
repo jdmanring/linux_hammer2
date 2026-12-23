@@ -97,7 +97,10 @@
 #             one with the acknowledged files stays read-only over several
 #             polls, reads nothing from the blank one, is then elected by its
 #             vote, and gives it the files.
-#   form      a cluster is made around a PFS that has a file, beside two blank
+#   form      first, on a PFS and a row of its own: the row says the PFS had a
+#             file, so with the PFS deleted no blank master is made under it,
+#             and a slave is.
+#             Then a cluster is made around a PFS that has a file, beside two blank
 #             members of which one has the lower pfs_fsid. The blank one is
 #             refused the first term, the one with the file is elected and
 #             gives it to both. Then a member is made that brings a file of
@@ -383,6 +386,17 @@ brings)	# brings <tag> <clid> <name> <row> ...: this host's CL made anew with no
 	echo "$t-sum $(sha256sum < $C/lease-$f | cut -c1-16)"
 	mount -o remount,ro $C; echo "$t-ro $?"
 	echo "$t-fsid $(hammer2 -s $R pfs-fsid CL 2>/dev/null)"
+	;;
+marks)	# marks <tag>: what a deleted PFS's row, made while it had a file, lets be made in its place
+	hammer2 -s $R pfs-create OW > /dev/null 2>&1; cl=$(hammer2 -s $R pfs-clid OW)
+	mkdir -p /mnt/h2ow; mount -t hammer2 /dev/vdb@OW /mnt/h2ow && echo own > /mnt/h2ow/own; echo "$2-own $?"; umount /mnt/h2ow
+	id=$(/tmp/h2service add $R --clid "$cl" --label ow --path span:nobody:1 | sed -n 's/^h2service: added copyid=//p')
+	hammer2 -s $R pfs-delete OW > /dev/null 2>&1; echo "$2-delpfs $?"
+	hammer2 -s $R -t MASTER -u "$cl" pfs-create OW > /dev/null 2>&1; echo "$2-master $(($? != 0))"
+	hammer2 -s $R -t SLAVE -u "$cl" pfs-create OW > /dev/null 2>&1; echo "$2-slave $?"
+	hammer2 -s $R pfs-delete OW > /dev/null 2>&1; /tmp/h2service del $R --copyid "$id" > /dev/null 2>&1; echo "$2-delrow $?"
+	hammer2 -s $R -t MASTER -u "$cl" pfs-create OW > /dev/null 2>&1; echo "$2-again $?"
+	hammer2 -s $R pfs-delete OW > /dev/null 2>&1; echo "$2-gone $?"
 	;;
 kept)	# kept <tag> <name>: what a member that brought files still has after three polls
 	sleep 16; echo "$2-media $(hammer2 -v show /dev/vdb 2>/dev/null | grep -c "filename \"lease-$3\"")"
@@ -855,6 +869,7 @@ steps_replace() {
 	H=$N FT=2
 }
 steps_form() {
+	phase $P three.sh marks mk
 	b=0; while :; do
 		phase $S three.sh brings br$b "$clid" old p$P p$Q
 		[ "$(printf '%s\n%s\n' "$(rawid "$(val $P lease-fsid)")" "$(rawid "$(val $S br$b-fsid)")" | sort | head -1)" = "$(rawid "$(val $P lease-fsid)")" ] && break
@@ -1137,6 +1152,7 @@ checks_replace() {
 	want=4 what="w1 to w4"
 }
 checks_form() {
+	is $P mk-own 0 && is $P mk-delpfs 0 && is $P mk-master 1 && is $P mk-slave 0 && is $P mk-delrow 0 && is $P mk-again 0 && is $P mk-gone 0; check "row: one made over a PFS with a file refuses a blank master in its place and takes a slave, and once it is deleted takes the master" $? "write rc $(val $P mk-own), pfs-delete rc $(val $P mk-delpfs), master refused $(val $P mk-master), slave rc $(val $P mk-slave), row's delete rc $(val $P mk-delrow), master rc $(val $P mk-again), last delete rc $(val $P mk-gone)"
 	is $S br$b-create 0 && is $S br$b-rw 0 && is $S br$b-dd 0 && is $S br$b-ro 0; check "form: a member is made with a file written before its rows, and a blank one has the lower pfs_fsid" $? "try $((b + 1)): pfs-create rc $(val $S br$b-create), mount rc $(val $S br$b-rw), write rc $(val $S br$b-dd), remount rc $(val $S br$b-ro)"
 	lost $P bp "another member leads" 30 3 "term 0 data_term 0 held 0"; check "form: the blank member is refused the first term" $? "$(el $P bp)"
 	is $S r1-rc 0 && [ -n "$(val $S br$b-sum)" ] && is $S r1-sum "$(val $S br$b-sum)" && got $P h1 && got $Q h1 && is $S w1-rc 0 && got $P h2 && got $Q h2; check "form: the member with the file has it after its election and gives it to both" $? "sum $(val $S r1-sum), written $(val $S br$b-sum); $(gotw $P h1); $(gotw $Q h1); $(wrote $S w1); $(gotw $P h2); $(gotw $Q h2)"

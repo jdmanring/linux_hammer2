@@ -227,7 +227,7 @@ its own, and make the new cluster around that.
 Do not put a member's disk back from an older image, a virtual machine's
 snapshot included, and let it join as it is. It votes on what it has
 forgotten and can elect a member that lacks an acknowledged write. If the
-image was taken while that host was the writer, it can be elected itself,
+image was taken while that host was the last writer, it can be elected itself,
 and its older files then replace the newer ones on every other host. After
 rolling a disk back, and before its links are dialed, delete that host's
 PFS and rows and add it as a blank member.

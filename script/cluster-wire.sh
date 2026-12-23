@@ -705,9 +705,11 @@ CLIENTCUT=${H2_LEASE_CLIENTCUT:-thaw}
 # no sync before its remount: the term ends held and H is refused EROFS.
 # H thawed, L is elected again, syncs, releases, and H is elected.
 # H2_LEASE_HEALTHY=shared: the files one holder leaves in memory and the
-# next changes. L writes six, reads them back and keeps two open; H, elected,
+# next changes. L makes one before its row makes it a member and holds it
+# open; it then writes six, reads them back and keeps two open; H, elected,
 # appends to one, truncates one, rewrites a block of one L has mapped, renames
-# one, deletes one and changes the root's mode. L, a replica, reads what H has, by name and through the open
+# one, deletes one, puts a new file under the first's name and changes the
+# root's mode. L, a replica, reads what H has, by name and through the open
 # descriptors, before it takes the term back and after, and appends to the
 # file H had grown: H then reads its own bytes with L's behind them.
 # Expected readings in p8-notes/lease32/expected.md.
@@ -2284,14 +2286,14 @@ while True: signal.pause()' $l < /dev/null > /dev/null 2>&1 &
 	change)	e=0
 		head -c 1048576 /dev/urandom >> ${l}app || e=1; truncate -s 4096 ${l}cut || e=1
 		dd if=/dev/urandom of=${l}mid bs=64k count=1 seek=3 conv=notrunc 2> /dev/null || e=1
-		mv ${l}ren ${l}ner || e=1; rm ${l}del || e=1; head -c 65536 /dev/urandom > ${l}new || e=1
+		mv ${l}ren ${l}ner || e=1; rm ${l}del ${l}early || e=1; head -c 4096 /dev/urandom > ${l}early || e=1; head -c 65536 /dev/urandom > ${l}new || e=1
 		chmod 711 $C || e=1
 		sync -f $C || e=1; echo "$2-rc $e";;
 	append)	head -c 65536 /dev/urandom > /tmp/h2sh.add; cat /tmp/h2sh.add >> ${l}app; e=$?; cp /tmp/h2sh.add ${l}add || e=1
 		sync -f $C || e=1; echo "$2-rc $e"
 		echo "$2-head $(head -c 2097152 ${l}app | sha256sum | cut -c1-8)"; echo "$2-tail $(tail -c 65536 ${l}app | sha256sum | cut -c1-8) $(sha256sum < /tmp/h2sh.add | cut -c1-8)";;
 	esac
-	w=" root=$(stat -c %a $C)"; for f in app cut mid ren del keep ner new add; do
+	w=" root=$(stat -c %a $C)"; for f in app cut mid ren del keep ner new add early; do
 		if [ -e ${l}$f ]; then w="$w $f=$(stat -c %s ${l}$f)/$(sha256sum < ${l}$f 2>/dev/null | cut -c1-8)"; else w="$w $f=-"; fi
 	done
 	echo "$2-look$w"; echo "$2-names $(ls $C | sed -n 's/^lease-//p' | sort | tr '\n' ' ')"
@@ -3853,8 +3855,8 @@ if [ "$TLS" = 1 ]; then
 	[ "$LCUT" = 1 ] || { PSK= PSKB=; }
 fi
 [ "$RAW" = 0 ] || { phase A tls.sh cap "$PORT"; phase B tls.sh cap "$PORT"; }
-phase A dial.sh "$clid" "$HOST_ADDR" "$PORT" rw $([ "$LEASE" = 0 ] && echo slavepeer) $([ "$LEASE" = replica ] && echo early)
-phase B dial.sh "$clid" "$HOST_ADDR" "$PORT" $({ [ "$LEASE" != 0 ] || { [ "$PASS" = 1 ] && [ -z "$CUT" ]; }; } && echo rw || echo ro) $([ "$ADMIT" = 0 ] || echo noadmit) $([ "$LINKDEV" = 1 ] && echo linkdev) $([ "$LEASE" = rodev ] && echo rowmade) $([ "$LEASE" = replica ] && echo early)
+phase A dial.sh "$clid" "$HOST_ADDR" "$PORT" rw $([ "$LEASE" = 0 ] && echo slavepeer) $([ "$LEASE$HEALTHY$LL" = healthysharedA ] && echo early)
+phase B dial.sh "$clid" "$HOST_ADDR" "$PORT" $({ [ "$LEASE" != 0 ] || { [ "$PASS" = 1 ] && [ -z "$CUT" ]; }; } && echo rw || echo ro) $([ "$ADMIT" = 0 ] || echo noadmit) $([ "$LINKDEV" = 1 ] && echo linkdev) $([ "$LEASE" = rodev ] && echo rowmade) $([ "$LEASE$HEALTHY$LL" = healthysharedB ] && echo early)
 [ "$TLS" = 0 ] || { phase A tls.sh wait; phase B tls.sh wait; }
 sleep 3
 BT=3; [ "$LEASE" = 0 ] || BT=6	# B's CL a SLAVE, or under H2_LEASE a MASTER
@@ -4044,7 +4046,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh read hr1 lw && phase $LL lease.sh bglive lb && phase $LH lease.sh live hv 10 && phase $LL lease.sh bgend lb && phase $LL lease.sh pending lp && phase $LH lease.sh live hw 4 live-d &&
 		    phase $LL lease.sh churn lx 14 && phase $LH lease.sh param hy rload_hold_ms 50 && phase $LH lease.sh crowd hx 10 && phase $LH lease.sh param hz rload_hold_ms 0 && phase $LL lease.sh bgend lx && phase $LH lease.sh asked hr &&
 		    phase $LH lease.sh snap ce && phase $LH lease.sh waitver he "$(num "$(val $LH ce-ver0)" 0)" &&
-		    phase $LL lease.sh read le early && phase $LH lease.sh read he early && phase A lease.sh unpin ea && phase B lease.sh unpin eb && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
+		    phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
 		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh read hr2 lw2;;
 	rodev)	true;;
 	idle)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
@@ -4164,7 +4166,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh cro lo remount && phase $LH lease.sh lsbg hb && phase $LH lease.sh rw hp && phase $LH lease.sh lsend hb &&
 		    phase $LL lease.sh demoted dm "$(num "$(val $LL ls-ver0)" 0)" && phase $LL lease.sh snap lt && phase $LH lease.sh share hc change &&
 		    phase $LL lease.sh pass lp "$(num "$(val $LL lt-ver0)" 0)" new &&
-		    phase $LL lease.sh share l1 look && phase $LL lease.sh share l1 said &&
+		    phase $LL lease.sh share l1 look && phase $LL lease.sh share l1 said && phase $LL lease.sh unpin el &&
 		    phase $LH lease.sh cro ho remount && phase $LL lease.sh rw lr &&
 		    phase $LL lease.sh share l2 look && phase $LL lease.sh share l2 said &&
 		    phase $LH lease.sh demoted dn "$(num "$(val $LH cp-ver1)" 0)" && phase $LH lease.sh snap ht &&
@@ -4646,7 +4648,6 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(num "$(val "$LL" lb-writes)" 0)" -ge 20 ] && [ "$(num "$(val "$LH" hv-rounds)" 0)" -ge 10 ] && [ "$(val "$LH" hv-errors)" = 0 ] && [ "$(val "$LH" hv-badcheck)" = 0 ]; check "replica: while L writes and syncs, H's cold reads of the same root and files through it all succeed" $? "L wrote $(val "$LL" lb-writes); H rounds $(val "$LH" hv-rounds) errors $(val "$LH" hv-errors): $(val "$LH" hv-err); blocks refused $(val "$LH" hv-badcheck)"
 		[ "$(val "$LL" lp-rc)" = 0 ] && [ "$(num "$(val "$LH" hw-rounds)" 0)" -ge 5 ] && [ "$(val "$LH" hw-errors)" = 0 ] && [ "$(val "$LH" hw-badcheck)" = 0 ]; check "replica: H lists a directory L took a name from and has not synced" $? "L rc $(val "$LL" lp-rc); H rounds $(val "$LH" hw-rounds) errors $(val "$LH" hw-errors): $(val "$LH" hw-err); blocks refused $(val "$LH" hw-badcheck); names $(val "$LH" hw-names)"
 		[ "$(num "$(val "$LL" lx-writes)" 0)" -ge 200 ] && [ "$(num "$(val "$LH" hx-reads)" 0)" -ge 50 ] && [ "$(val "$LH" hy-rload_hold_ms)" = 50 ] && [ "$(val "$LH" hx-errors)" = 0 ] && [ "$(val "$LH" hx-badcheck)" = 0 ]; check "replica: two readers and two lookups at once of a file L writes over with no flush read no error and no refused block" $? "writes $(val "$LL" lx-writes); reads $(val "$LH" hx-reads), errors $(val "$LH" hx-errors) '$(val "$LH" hx-err)', blocks refused $(val "$LH" hx-badcheck)"
-		es=$(val "$LL" early-sum); [ -n "$es" ] && [ "$(val "$LH" early-sum)" != "$es" ] && [ "$(val "$LL" le-sum)" = "$es" ] && [ "$(val "$LH" he-rc)" = 0 ] && [ "$(val "$LH" he-sum)" = "$es" ]; check "replica: a name H had open before the row made it a member is L's file of that name after a pass" $? "made rc $(val "$LL" early-rc) $(val "$LH" early-rc); L's $es, H's own $(val "$LH" early-sum); L reads $(val "$LL" le-sum); H rc $(val "$LH" he-rc) err '$(val "$LH" he-err)' sum $(val "$LH" he-sum)"
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "Transport endpoint is not connected" ]; check "replica: with the link hung up H's element of L is detached and H's read of L's second file answers ENOTCONN" $? "${LH:-?} detached $(val "$LH" lease-detached), rc $(val "$LH" hr2-rc) err '$(val "$LH" hr2-err)'"
 		[ "$(num "$(val "$LH" hr-remote)" 0)" -ge 100 ] && [ "$(val "$LH" hr-refetches)" = 0 ]; check "replica: H asks L for no block a second time" $? "$(val "$LH" hr-refetches) of $(val "$LH" hr-remote) remote operations"
 		rec "$LL" 1 1 1 && reca "$LH" 1 1 0; check "replica: the media carry L at term 1 held and H at term 1 not held, its level the pass's" $? "L $(rr "$LL") H $(rr "$LH")";;
@@ -4901,11 +4902,12 @@ if [ "$LEASE" != 0 ]; then
 			hand "$LL" lo "$LH" hp 1 && hand "$LH" ho "$LL" lr 2; check "shared: the term goes to H and comes back by remounts, each released and each taken" $? "$(handw "$LL" lo "$LH" hp); $(handw "$LH" ho "$LL" lr)"
 			[ "$(num "$(val "$LH" hb-rounds)" 0)" -ge 100 ] && [ "$(val "$LH" hb-errors)" = 0 ]; check "shared: H's root, listed over and over while H takes the term, is never refused" $? "rounds $(val "$LH" hb-rounds), errors $(val "$LH" hb-errors) '$(val "$LH" hb-err)'"
 			[ -n "$hl" ] && [ "$(lk "$LL" l1)" = "$hl" ] && [ "$(val "$LL" l1-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, a replica that holds H's tree, reads what H reads" $? "$(lk "$LL" l1); names $(val "$LL" l1-names)"
+			es=$(val "$LL" early-sum); en=$(one "$LH" hc-look early); [ "$(val "$LL" early-rc)" = 0 ] && [ ${#es} = 16 ] && [ "$(one "$LL" sa-look early)" = "4096/${es%????????}" ] && [ -n "$en" ] && [ "$en" != - ] && [ "$en" != "4096/${es%????????}" ] && [ "$(one "$LL" l1-look early)" = "$en" ]; check "shared: a name L had open before its row made it a member is, after H replaced the file, H's file of that name" $? "made rc $(val "$LL" early-rc), L's own 4096/${es%????????}; H's $en; L reads $(one "$LL" l1-look early)"
 			[ -n "$hl" ] && [ "$(lk "$LL" l2)" = "$hl" ] && [ "$(val "$LL" l2-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, the holder again, reads what H left" $? "$(lk "$LL" l2); names $(val "$LL" l2-names)"
 			k=1; for t in l1 l2; do case "$(val "$LL" $t-said)" in "$oa del="[A-Z]*" $om") ;; *) k=0;; esac; done; [ $k = 1 ]; check "shared: through what L kept open the grown file and the mapped one are H's and the deleted one an error" $? "replica $(val "$LL" l1-said); holder $(val "$LL" l2-said)"
 			t=$(val "$LL" l3-tail); [ "$(val "$LL" l3-rc)" = 0 ] && [ "$(one "$LL" l3-look app | cut -d/ -f1)" = 2162688 ] && [ "$(val "$LL" l3-head)" = "$(one "$LH" hc-look app | cut -d/ -f2)" ] && [ -n "$t" ] && [ "${t% *}" = "${t#* }" ]; check "shared: L's append lands behind H's acknowledged bytes and changes none of them" $? "rc $(val "$LL" l3-rc), app $(one "$LL" l3-look app); first 2 MiB $(val "$LL" l3-head), H's $(one "$LH" hc-look app | cut -d/ -f2); tail $t"
 			[ -n "$(lk "$LL" l3)" ] && [ "$(lk "$LH" h3)" = "$(lk "$LL" l3)" ] && [ "$(val "$LH" h3-names)" = "$(val "$LL" l3-names)" ]; check "shared: H, a replica in its turn, reads what L reads" $? "$(lk "$LH" h3); names $(val "$LH" h3-names)"
-			[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nf" 0)" = 7 ] && cmp -s "$W/fp.a" "$W/fp.b"; check "shared: the two images hold one CL of 7 file entries, entry for entry and block for block, both clean" $? "H $nf entries; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb"
+			[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nf" 0)" = 8 ] && cmp -s "$W/fp.a" "$W/fp.b"; check "shared: the two images hold one CL of 8 file entries, entry for entry and block for block, both clean" $? "H $nf entries; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb"
 		else
 		wn=100 want=211 t1=1; [ "$HEALTHY" = tree ] || { wn=10 want=122; }
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && acked "$LL" wa $wn; check "healthy: L elected at term 1 has each of $wn fsyncs and its syncfs answered 0" $? "$(lr "$LL" lm); $(ackedw "$LL" wa $wn)"
@@ -5121,7 +5123,7 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val B rodev-grant-rc)" = 0 ] && [ "$(val B rodev-grant-line)" = "error 0" ]; check "rodev: a grant of term 1 on that read-only mount commits through the replica's own element" $? "rc $(val B rodev-grant-rc), line '$(val B rodev-grant-line)'"
 		[ "$(val B rodev-write-rc)" != 0 ] && [ "$(val B rodev-write-err)" = "Read-only file system" ]; check "rodev: the mount still refuses a change to its root EROFS" $? "write rc $(val B rodev-write-rc) err '$(val B rodev-write-err)' (pass refusals $(val B rodev-refused))"
 		[ "$(val B rodev-cl-umount-rc)" = 0 ] && [ "$(val B rodev-root-mount-rc)" = 0 ]; check "rodev: ROOT and the CL mounted again as the setup had them" $? "CL umount $(val B rodev-cl-umount-rc), ROOT mount $(val B rodev-root-mount-rc)"
-		rec B 1 0 0 && rec A 0 0 0; check "rodev: B's media carry term 1 not held, A's term 0" $? "$(rr B) $(rr A)";;
+		rec B 1 0 0 && rec A 1 0 0; check "rodev: B's media carry term 1 not held, and A's, which B's question for its source raised" $? "$(rr B) $(rr A)";;
 	nolink)
 		[ "$(num "$(val B lease-detached)" 0)" -ge 1 ]; check "nolink: B's element of A detached once the relay hung the pair up" $? "detach lines after the hang-up $(val B lease-detached)"
 		el B bn '[1-9]*' "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer *, record term 0 data_term 0 held 0" && [ "$(val B bn-mode)" = ro ] && [ "$(val B bn-detached)" = 0 ]; check "nolink: B's remount to read-write is refused ENOTCONN by rule 1, and B stays read-only" $? "$(lr B bn); mode $(val B bn-mode)"
