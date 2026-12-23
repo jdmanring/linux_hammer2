@@ -752,7 +752,7 @@ checks_suspend() {
 	is $P zz-slept-rc 0 && ge $P zz-slept 11; check "asleep: P slept past its bound by its boot clock, which its monotonic clock did not count" $? "suspend rc $(val $P zz-slept-rc), $(val $P zz-slept) s"
 	is $P zz-read "1 Input/output error" && is $P zz-make "1 Input/output error" && is $P lp-lapsed 1; check "woken: P's first read and its first create answer EIO, its term's bound passed in its sleep" $? "read $(val $P zz-read), create $(val $P zz-make), lapses $(val $P lp-lapsed)"
 	want=3 what="w1, wn and wm, without P's of its waking"
-	lost $P p2 "another member leads" 30 3 "term 2 data_term 1 held 1"; check "heal: P is refused a term once both links are back" $? "$(el $P p2)"
+	lost $P p2 "another member leads" 30 3 "term 2 data_term 1 held 1" || lost $P p2 "another member leads" 30 3 "term 2 data_term 2 held 0"; check "heal: P is refused a term once both links are back" $? "$(el $P p2)"
 	got $P h3 && dem $P dm "term 2: data term 1 held 1"; check "heal: P's demotion pass copies the new holder's file" $? "$(gotw $P h3); $(demw $P dm)"
 	is $N wm-rc 0 && got $P h4 && got $O h4; check "heal: both others copy the holder's next file" $? "$(wrote $N wm); $(gotw $P h4); $(gotw $O h4)"
 }

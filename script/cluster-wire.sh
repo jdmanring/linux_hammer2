@@ -119,7 +119,7 @@
 # H2_WIRE_UNCLOSED=1 reads the bound on calls the peer never closes: the
 # relay drops the closing frame of every answer to a lookup of a name
 # beginning `unclosed.`, pings and every other frame passing. Eighty such
-# lookups at once time out at B's bound of 2000 ms, B's limit being 64
+# lookups, sent in turn, time out at B's bound of 2000 ms, B's limit being 64
 # (remote_unclosed_max), so the sixty-fifth ended must end the link by the
 # kernel's own line. H2_WIRE_UNCLOSED=late sets the limit to 100 and
 # delivers each closing frame 3000 ms late, to two such eighties one after
@@ -942,7 +942,7 @@ FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/ha
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 # a power cut's reads cross 5311 files over the wire, warm and cold; the
 # bound scales on a KASAN tree, as cluster-sync.sh's does
-RUNSECS=300; [ "$POWER" = 1 ] || [ "$SEEKTIME" = 1 ] || [ "$PRUNE" != 0 ] && RUNSECS=900
+RUNSECS=300; [ "$POWER" = 1 ] || [ "$SEEKTIME" = 1 ] || [ "$PRUNE" != 0 ] || [ "$UNCLOSED" = late ] && RUNSECS=900
 grep -qx 'CONFIG_KASAN=y' "$KDIR/.config" 2>/dev/null && RUNSECS=$((RUNSECS * 4))
 RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
@@ -3170,7 +3170,7 @@ if [ "${3:-0}" != 0 ]; then
 	echo "silence-timedout-ends $(klog 'H2 REMOTE .* end=00040000')"
 	echo "silence-peer-sent $(klog 'HM2 peer sent')"
 fi
-# the calls the peer never closes: eighty lookups at once, each ended at the
+# the calls the peer never closes: eighty lookups, sent in turn, ended at the
 # bound, and eighty more once the first are closed where that is only late
 if [ "${6:-0}" != 0 ]; then
 	echo 2000 > $P; case $6 in 1) m=64;; late) m=100;; *) m=4096;; esac
