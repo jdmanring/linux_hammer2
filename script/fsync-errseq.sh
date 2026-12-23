@@ -7,7 +7,7 @@
 # reference: its column is checked first, and a run where ext4 does not
 # read as the kernel of record's ext4 does is COULD-NOT-RUN, not a result.
 #
-# Two ways to fail and two sequences, five arms, each on a fresh volume:
+# Two ways to fail and three sequences, six arms, each on a fresh volume:
 #
 #   error   dm's error target: every bio fails, reads too. xfstests'
 #           dmerror helpers load this one. The failing fsync fails on a
@@ -28,6 +28,10 @@
 #           rewritten; fail; fsync(B); heal; then fsync(A) twice,
 #           syncfs(B), syncfs(C) twice, fsync on a descriptor opened
 #           afterwards, fsync(B).
+#   seek    under error only: h holds one block fsync'ed and a second whose
+#           write fails, so it is in the page cache and in no tree. read(2),
+#           SEEK_DATA, SEEK_HOLE, FIEMAP and cp(1) are asked for it. ext4's
+#           answers are printed and judge nothing: it drops the page.
 #
 # Under the error target the rewrite's bytes decide which write meets the
 # device. error-484 and error-orig rewrite the bytes already there, as the
@@ -87,9 +91,9 @@ want() {	# description, extended regex that a line of the run must match
 	nc=$((nc + 1))
 	grep -Eq -- "$2" "$T" && echo "  ok    $1" || { echo "  FAIL  $1"; nf=$((nf + 1)); }
 }
-# Disks: one fresh HAMMER2 volume an arm (1 to 5), the second volume (b),
+# Disks: one fresh HAMMER2 volume an arm (1 to 6), the second volume (b),
 # and one for ext4 (x), each found on the guest by its serial.
-DISKS="1 2 3 4 5 b x"
+DISKS="1 2 3 4 5 6 b x"
 down() {
 	for s in $DISKS; do virsh detach-disk $GUEST "$FIX/fsync-errseq-$s.img" >/dev/null 2>&1; done
 	virsh shutdown $GUEST >/dev/null 2>&1
@@ -131,17 +135,18 @@ dmsetup targets | grep -q '^flakey ' && dmsetup targets | grep -q '^error ' ||
     { echo "no flakey or error target"; exit 9; }
 insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
 dev() { readlink -f /dev/disk/by-id/virtio-h2es$1; }
-i=0; until [ -b "$(dev x)" ] && [ -b "$(dev b)" ] && [ -b "$(dev 5)" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
-for s in 1 2 3 4 5 b x; do [ -b "$(dev $s)" ] || { echo "disk $s absent"; exit 9; }; done
+i=0; until [ -b "$(dev x)" ] && [ -b "$(dev b)" ] && [ -b "$(dev 6)" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+for s in 1 2 3 4 5 6 b x; do [ -b "$(dev $s)" ] || { echo "disk $s absent"; exit 9; }; done
 command -v hammer2 >/dev/null 2>&1 || { echo "no hammer2 command"; exit 9; }
 mkdir -p /mnt/es /mnt/es2
 mount -t hammer2 "$(dev b)" /mnt/es2 || { echo "second volume mount failed"; exit 9; }
 put() { dd if=/dev/zero of="$1" bs=4k count=1 conv=fsync 2>/dev/null; }
 n=0
-for arm in error-484 error-orig error-data flakey-484 flakey-orig; do
+for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 	tgt=${arm%-*}; seq=${arm#*-}; fill=other
 	[ $tgt = error ] && fill=same
 	[ $seq = data ] && { seq=orig; fill=other; }
+	[ $seq = seek ] && fill=other
 	n=$((n + 1))
 	for fs in hammer2 ext4; do
 		d=$(dev x); [ $fs = hammer2 ] && d=$(dev $n)
@@ -167,6 +172,11 @@ for arm in error-484 error-orig error-data flakey-484 flakey-orig; do
 		}
 		echo "h2es-arm $arm $fs" > /dev/kmsg
 		/tmp/fsync-errseq /mnt/es /tmp/es-fail /tmp/es-heal $seq $fill 2>&1 | sed "s/^/$arm $fs /"
+		[ $seq = seek ] && {
+			cp /mnt/es/h /tmp/es-h; echo "$arm $fs cp-rc $?"
+			cmp -s /mnt/es/h /tmp/es-h; echo "$arm $fs cp-cmp $?"
+			rm -f /tmp/es-h
+		}
 		[ "$p2" = 0 ] && {
 			dd if=/dev/zero of=/mnt/es3/p bs=4k count=1 conv=notrunc 2>/dev/null; echo "$arm $fs second-pfs-write $?"
 			dd if=/dev/zero of=/mnt/es3/q bs=4k count=1 2>/dev/null; echo "$arm $fs second-pfs-create $?"
@@ -265,6 +275,19 @@ for a in error-orig error-data; do
 	want "$a: b holds the bytes of its fsync before the failure" "guest $a hammer2 media b size 4096 first 62 read 0\$"
 	want "$a: c reads back" "guest $a hammer2 media c size 4096 first 63 read 0\$"
 done
+# The block whose write failed is in the page cache and not in the file's
+# tree. What read(2) returns of it, a copy has to take: cp(1) finds a file's
+# data by SEEK_DATA, and one that leaves the block out ends with status 0. The
+# first two are the premise, the write failed and the bytes are still there.
+want "error-seek: the second block's write failed" 'guest error-seek hammer2 data-error-lines [1-9]'
+want "error-seek: read(2) still returns the block" 'guest error-seek hammer2 seek-read-byte 48$'
+is "error-seek: the fsync that lost it says so" error-seek hammer2 "- EIO"
+want "error-seek: SEEK_DATA finds it" 'guest error-seek hammer2 seek-data-at 65536$'
+want "error-seek: SEEK_HOLE does not stop at it" 'guest error-seek hammer2 seek-hole-at 131072$'
+want "error-seek: a copy by the two leaves nothing out" 'guest error-seek hammer2 seek-copy-lost 0$'
+want "error-seek: cp(1) copies what cat(1) reads" 'guest error-seek hammer2 cp-cmp 0$'
+want "error-seek: FIEMAP lists it" 'guest error-seek hammer2 seek-fiemap-bytes 131072$'
+want "error-seek: mounts again" 'guest error-seek hammer2 mounts again$'
 # flakey: the commit lost blocks, so the device is in error from the
 # failing call on, and the media is the last commit's.
 for a in flakey-484 flakey-orig; do

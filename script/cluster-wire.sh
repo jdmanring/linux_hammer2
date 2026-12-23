@@ -116,6 +116,12 @@
 # holds that call's abort 8000 ms after marking it (dmsg_abort_hold_ms). The
 # call's own time-out must end it inside the hold. A module whose write to
 # such a call runs the abort again hangs there, and B's unmount with it.
+# H2_WIRE_SILENCE=late reads a request made as its link ends: one more lookup
+# waits 8000 ms between its test of the link and the making of its transaction
+# (rcall_open_hold_ms), and the relay hangs the pair up inside that, so B's two
+# link threads are gone when it goes on. It must be refused. A module that
+# makes the transaction leaves it on a link nobody serves, holding the
+# connection's device, which B's last unmount then does not free.
 # H2_WIRE_UNCLOSED=1 reads the bound on calls the peer never closes: the
 # relay drops the closing frame of every answer to a lookup of a name
 # beginning `unclosed.`, pings and every other frame passing. Eighty such
@@ -851,7 +857,7 @@ case $LEASE in 0) ;; ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|
 JDISK=0; case $LEASE in join|joinpre) JDISK=1;; esac
 case $STALE in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_STALE is 1" >&2; exit 2;; esac
 case $SEEKTIME in 0|1) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SEEKTIME is 1" >&2; exit 2;; esac
-case $SILENCE in 0|1|control|abort) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1, control or abort" >&2; exit 2;; esac
+case $SILENCE in 0|1|control|abort|late) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_SILENCE is 1, control, abort or late" >&2; exit 2;; esac
 case $UNCLOSED in 0|1|late|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_UNCLOSED is 1, late or control" >&2; exit 2;; esac
 case $DETACHWRITE in 0) ;; 1) [ "$SILENCE" = 1 ] || { echo "wire: COULD-NOT-RUN: H2_WIRE_DETACHWRITE rides H2_WIRE_SILENCE=1" >&2; exit 2; };; *) echo "wire: COULD-NOT-RUN: H2_WIRE_DETACHWRITE is 1" >&2; exit 2;; esac
 case $WINDOW in 0|1|control) ;; *) echo "wire: COULD-NOT-RUN: H2_WIRE_WINDOW is 1 or control" >&2; exit 2;; esac
@@ -1007,7 +1013,7 @@ fi
 [ "$CLOSEWAIT" = 1 ] && BFLAGS=HAMMER2_CLOSEWAIT=1
 [ "$SLOTHOLD" = 1 ] && BFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$SLOTHOLD" = control ] && BFLAGS="HAMMER2_LOCKDEBUG=1 HAMMER2_NOSLOTGRACE=1"
-[ "$SNAPHOLD$UNCLOSED" = 00 ] && [ "$SILENCE" != abort ] || BFLAGS=HAMMER2_LOCKDEBUG=1
+[ "$SNAPHOLD$UNCLOSED" = 00 ] && [ "$SILENCE" != abort ] && [ "$SILENCE" != late ] || BFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$SNAPHOLD" != newkey ] || AFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$FREEHOLD" = 0 ] || BFLAGS=HAMMER2_LOCKDEBUG=1
 [ "$PRUNE" != veto ] || AFLAGS=HAMMER2_LOCKDEBUG=1
@@ -1695,6 +1701,17 @@ kl | awk '
     /H2 REMOTE .* end=00040000/ { if (in_) n++ }
     END { print "abort-holds " (h + 0) " " (e + 0); print "abort-ended-in-hold " (n + 0) }'
 echo "abort-recursive $(klog 'possible recursive locking')"
+GUEST
+cat > "$W/late.sh" <<'GUEST'
+# late: the pair hung up, B's link threads gone while the lookup is held, and
+# the lookup's end once it is let go
+n=0; until [ "$(threads)" = 0 ] || [ $n -ge 60 ]; do sleep 0.2; n=$((n + 1)); done
+echo "late-threads $(threads)"
+echo "late-hold $(klog 'hammer2: remote call held') $(klog 'hammer2: remote call hold ended')"
+n=0; until [ -s /tmp/h2wire.abrc ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n + 1)); done
+echo "late-rc $(cat /tmp/h2wire.abrc 2>/dev/null)"
+echo "late-err $(sed -n '1s/.*: //p' /tmp/h2wire.aberr)"
+echo "late-hold-after $(klog 'hammer2: remote call held') $(klog 'hammer2: remote call hold ended')"
 GUEST
 cat > "$W/join.sh" <<'GUEST'
 # join <clid>: CLM, a second local element of CL and a MASTER, created with
@@ -3148,8 +3165,10 @@ if [ "${3:-0}" != 0 ]; then
 	echo 2000 > $P
 	stat $C/keepalive-marker >/dev/null 2>/tmp/h2wire.silerr; echo "silence-stat-rc $?"
 	echo "silence-stat-enoent $(grep -c 'No such file' /tmp/h2wire.silerr)"
-	if [ "$3" = abort ]; then
-		echo 5000 > $P; echo 8000 > /sys/module/hammer2/parameters/dmsg_abort_hold_ms || { echo "wire: COULD-NOT-RUN: the module has no dmsg_abort_hold_ms" >&2; exit 2; }
+	case $3 in abort) H=dmsg_abort_hold_ms;; late) H=rcall_open_hold_ms;; *) H=;; esac
+	if [ -n "$H" ]; then
+		rm -f /tmp/h2wire.abrc
+		echo 5000 > $P; echo 8000 > /sys/module/hammer2/parameters/$H || { echo "wire: COULD-NOT-RUN: the module has no $H" >&2; exit 2; }
 		setsid sh -c "stat $C/aborted-call > /dev/null 2> /tmp/h2wire.aberr; echo \$? > /tmp/h2wire.abrc" < /dev/null > /dev/null 2>&1 &
 		sleep 1; exit 0
 	fi
@@ -3333,6 +3352,8 @@ fi
 # The counts below include the unmounts' own lines, read after the end
 # marker that follows them.
 sh /tmp/kmsg-stream.sh --end $K
+echo "cdev-freed $(klog 'H2 CDEV freed')"
+echo "counts-left $(kl | grep -c -E '[0-9]+ (modified )?(chain|inode|dio) left')"
 echo "log-detached $(klog 'remote element CL at clindex 1 detached')"
 echo "detached-why $(kl | grep 'remote element CL at clindex 1 detached' | sed 's/.*detached: //' | tr '\n' ' ')"
 echo "spans-del $(klog 'H2 -RXSPAN')"
@@ -3590,7 +3611,7 @@ down)
 esac
 GUEST
 to_scripts() {	# to_scripts <ssh>
-	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/prune.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/newkey.sh" "$W/refuse.sh" "$W/refuse2.sh" "$W/refusecut.sh" "$W/abort.sh" "$W/join.sh" "$W/lease.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
+	scp -q "$W/common.sh" "$W/clmode.awk" "$W/setup.sh" "$W/fill.sh" "$W/lone.sh" "$W/reg.sh" "$W/walks.sh" "$W/prune.sh" "$W/ro.sh" "$W/pass.sh" "$W/read.sh" "$W/dial.sh" "$W/link.sh" "$W/down.sh" "$W/stale.sh" "$W/redial.sh" "$W/hold.sh" "$W/newkey.sh" "$W/refuse.sh" "$W/refuse2.sh" "$W/refusecut.sh" "$W/abort.sh" "$W/late.sh" "$W/join.sh" "$W/lease.sh" "$W/cut.sh" "$W/restart.sh" "$W/srcgate.sh" "$W/tls.sh" script/kmsg-stream.sh "$1:/tmp/" || {
 		echo "wire: COULD-NOT-RUN: copy to $1 failed" >&2; exit 2; }
 }
 to_scripts "$SA"
@@ -4136,6 +4157,7 @@ fi
 # end reaches does, and nothing dials again
 [ "$SNAPHOLD" != refusecut ] || { phase B refusecut.sh base && phase B refuse.sh cut && kill -USR1 "$RELAY_PID" && phase B refusecut.sh down "$(num "$(val B refusecut-detach-base)" 0)"; }
 [ "$SILENCE" != abort ] || { kill -USR1 "$RELAY_PID" && phase B abort.sh; }
+[ "$SILENCE" != late ] || { kill -USR1 "$RELAY_PID" && phase B late.sh; }
 LM=0; [ "$LEASE" = 0 ] || LM=lease
 [ "$CLOSEWAIT" = control ] || phase B down.sh "$SLOTHOLD" "$([ "$SNAPHOLD" = newkey ] && echo 0 || echo "$SNAPHOLD")" "$FREEHOLD" "$LM"
 # B's down.sh, which vouches for its stream, does not run in that control
@@ -5385,7 +5407,7 @@ fi
 if [ "$ROGATE" = control ]; then
 	[ "$(num "$(val B rw-mount-rc)" 1)" = 0 ] && [ "$(num "$(val B log-mount-refused)" 1)" = 0 ]; check "control: with the read-only gate off a read-write mount of B's CL is taken beside the remote master" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"
 else
-[ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SILENCE" = abort ] || [ "$UNCLOSED" = 1 ] || [ "$SLOTHOLD" != 0 ] || [ "$SNAPHOLD" = redial ] || [ "$SNAPHOLD" = refusecut ] || { [ "$(num "$(val B rw-mount-rc)" 0)" != 0 ] && [ "$(num "$(val B log-mount-refused)" 0)" -ge 1 ]; check "remote: a read-write mount of B's CL is refused while the element is registered" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"; }
+[ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SILENCE" = abort ] || [ "$SILENCE" = late ] || [ "$UNCLOSED" = 1 ] || [ "$SLOTHOLD" != 0 ] || [ "$SNAPHOLD" = redial ] || [ "$SNAPHOLD" = refusecut ] || { [ "$(num "$(val B rw-mount-rc)" 0)" != 0 ] && [ "$(num "$(val B log-mount-refused)" 0)" -ge 1 ]; check "remote: a read-write mount of B's CL is refused while the element is registered" $? "mount rc $(val B rw-mount-rc), refusal lines $(val B log-mount-refused)"; }
 fi
 # A PFS of either pass suffix asked for read-write on A, and what A's
 # image holds of the files written there.
@@ -5442,7 +5464,7 @@ elif [ "$CUT" = disconnect ] || [ "$CUT" = master ] || [ "$PROTO" = 1 ]; then
 	# the cut's by the span, the redial finding the slot already clear; the
 	# second link's by B's unmount
 	[ "$(num "$(val B log-detached)" 0)" = 2 ] && [ "$dw" = "span deleted connection ended" ]; check "cut: the element is detached once at the cut, by the span's deletion, and once at B's unmount" $? "$(val B log-detached), by $dw"
-elif [ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SILENCE" = abort ] || [ "$UNCLOSED" = 1 ]; then
+elif [ "$LINKLOST" = 1 ] || [ "$SILENCE" = 1 ] || [ "$SILENCE" = abort ] || [ "$SILENCE" = late ] || [ "$UNCLOSED" = 1 ]; then
 	[ "$(num "$(val B log-detached)" 0)" = 1 ] && [ "$dw" = "span deleted" ]; check "remote: the link's end detaches the element once, by the span's deletion" $? "$(val B log-detached), by $dw"
 elif [ "$STALE" = 1 ]; then
 	[ "$(num "$(val B stale-detached)" 0)" = 1 ] && [ "$(num "$(val B log-detached)" 0)" = 2 ] && [ "$dw" = "connection ended connection ended" ]; check "stale: each of B's two device unmounts detaches the element once, by the connection's end" $? "$(val B stale-detached) at the first, $(val B log-detached) in all, by $dw"
@@ -5543,6 +5565,9 @@ if [ "$SILENCE" != 0 ]; then
 	if [ "$SILENCE" = abort ]; then
 		[ "$(val B abort-holds)" = "1 1" ] && [ "$(num "$(val B abort-rc)" 0)" != 0 ]; check "abort: the pair hung up with one call unanswered, and B's writer held that call's abort once" $? "holds begun and ended $(val B abort-holds), lookup rc $(val B abort-rc) \"$(val B abort-err)\""
 		[ "$(num "$(val B abort-ended-in-hold)" 0)" -ge 1 ] && [ "$(num "$(val B abort-recursive)" 1)" = 0 ]; check "abort: the call's own time-out ended it inside the hold" $? "requests timed out inside it $(val B abort-ended-in-hold), recursive lock reports $(val B abort-recursive)"
+	elif [ "$SILENCE" = late ]; then
+		[ "$(val B late-threads)" = 0 ] && [ "$(val B late-hold)" = "1 0" ] && [ "$(val B late-hold-after)" = "1 1" ]; check "late: B's link threads went while one request sat between its test of the link and its transaction" $? "threads left $(val B late-threads), holds begun and ended $(val B late-hold) then, $(val B late-hold-after) after"
+		[ "$(num "$(val B late-rc)" 0)" != 0 ] && [ "$(num "$(val B cdev-freed)" 0)" = 1 ] && [ "$(num "$(val B counts-left)" 1)" = 0 ]; check "late: the request is refused and holds nothing, the connection's device freed at B's last unmount" $? "lookup rc $(val B late-rc) \"$(val B late-err)\", devices freed $(val B cdev-freed), counts left $(val B counts-left)"
 	elif [ "$SILENCE" = 1 ]; then
 		[ "$(num "$(val B silence-line)" 0)" = 1 ] && [ "$(num "$(val B silence-silent-ms)" 0)" -ge 2000 ] && [ "$(num "$(val B silence-wait-ms)" 99999)" -lt 20000 ] && [ "$(num "$(val B silence-peer-sent)" 1)" = 0 ]; check "silence: B's keepalive ends the link once, the peer silent for no less than the bound, with no request in flight" $? "line $(val B silence-line) after $(val B silence-wait-ms) ms, silent $(val B silence-silent-ms) ms against the 2000 ms bound, protocol errors $(val B silence-peer-sent); A's line $(val2 A keepalive-line)"
 		[ "$(num "$(val B silence-detached)" 0)" -ge 1 ] && [ "$(num "$(val B silence-find-notconn)" 0)" -ge 1 ] && [ "$(num "$(val B silence-find-ms)" 99999)" -lt 2000 ] && [ "$(num "$(val B silence-timedout-ends)" 1)" = 0 ]; check "silence: the element is detached before the next listing, which fails not connected at once with no request timed out" $? "detached $(val B silence-detached), listing \"$(val B silence-find-err)\" in $(val B silence-find-ms) ms, not connected $(val B silence-find-notconn), requests timed out $(val B silence-timedout-ends), $(val B silence-files) files"

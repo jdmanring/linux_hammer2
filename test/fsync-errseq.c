@@ -1,5 +1,5 @@
 /*
- * fsync-errseq <dir> <fail-cmd> <heal-cmd> orig|484 same|other: what each
+ * fsync-errseq <dir> <fail-cmd> <heal-cmd> orig|484|seek same|other: what each
  * descriptor is told after one fsync fails on the device.
  * script/fsync-errseq.sh runs it, on HAMMER2 and on ext4 over one dm
  * target, and has the readings.
@@ -19,6 +19,11 @@
  * wants EIO from the fdatasync, EIO from one of the first two syncfs
  * calls and nothing from the last.
  *
+ * seek: h holds one 64 KiB block of 'h', fsync'ed, and a second of 'H' whose
+ * fsync meets the failing device, so the block is in the page cache and not
+ * in the file's tree.  Then what read(2) returns of it is compared with what
+ * a copy made by SEEK_DATA and SEEK_HOLE takes, and with what FIEMAP lists.
+ *
  * A file is filled with the first letter of its name.  The rewrite's
  * bytes decide which of HAMMER2's writes meets the failing device.  With
  * "same", which is what the xfstests case writes, the block deduplicates
@@ -35,9 +40,12 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/fiemap.h>
+#include <linux/fs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 static int mark = -1;
@@ -112,22 +120,89 @@ seq484(char **v, int other)
 	return (0);
 }
 
+#define BLK 65536
+
+static int
+seqseek(char **v)
+{
+	static char b[2 * BLK], taken[2 * BLK];
+	struct fiemap *fm;
+	off_t d, h = 0;
+	long i, lost = 0;
+	unsigned long long mapped = 0;
+	int fd;
+
+	fd = mk(v[1], "h", O_RDWR | O_CREAT, 'h');
+	memset(b, 'h', BLK);
+	memset(b + BLK, 'H', BLK);
+	if (pwrite(fd, b, BLK, 0) != BLK) {
+		perror("pwrite");
+		return (2);
+	}
+	put("h-fsync", fsync(fd));
+	if (pwrite(fd, b + BLK, BLK, BLK) != BLK) {
+		perror("pwrite");
+		return (2);
+	}
+	run(v[2]);
+	put("h-fsync-failing", fsync(fd));
+	run(v[3]);
+
+	memset(b, 0, sizeof(b));
+	if (pread(fd, b, sizeof(b), 0) != (ssize_t)sizeof(b)) {
+		perror("pread");
+		return (2);
+	}
+	printf("seek-read-byte %02x\n", (unsigned char)b[BLK]);
+	printf("seek-data-at %ld\n", (long)lseek(fd, BLK, SEEK_DATA));
+	printf("seek-hole-at %ld\n", (long)lseek(fd, 0, SEEK_HOLE));
+	while ((d = lseek(fd, h, SEEK_DATA)) >= 0) {
+		h = lseek(fd, d, SEEK_HOLE);
+		if (h <= d || h > (off_t)sizeof(b)) {
+			fprintf(stderr, "seek went from %ld to %ld\n",
+			    (long)d, (long)h);
+			return (2);
+		}
+		memset(taken + d, 1, h - d);
+	}
+	for (i = 0; i < (long)sizeof(b); ++i)
+		lost += (b[i] != 0 && taken[i] == 0);
+	printf("seek-copy-lost %ld\n", lost);
+
+	fm = calloc(1, sizeof(*fm) + 32 * sizeof(fm->fm_extents[0]));
+	if (fm == NULL)
+		return (2);
+	fm->fm_length = sizeof(b);
+	fm->fm_extent_count = 32;
+	if (ioctl(fd, FS_IOC_FIEMAP, fm) < 0) {
+		perror("fiemap");
+		return (2);
+	}
+	for (i = 0; i < (long)fm->fm_mapped_extents; ++i)
+		mapped += fm->fm_extents[i].fe_length;
+	printf("seek-fiemap-bytes %llu\n", mapped);
+	return (0);
+}
+
 int
 main(int c, char **v)
 {
 	char buf[4096];
 	int A, B, C, D, other;
 
-	if (c != 6 || (strcmp(v[4], "orig") && strcmp(v[4], "484")) ||
+	if (c != 6 || (strcmp(v[4], "orig") && strcmp(v[4], "484") &&
+	    strcmp(v[4], "seek")) ||
 	    (strcmp(v[5], "same") && strcmp(v[5], "other"))) {
 		fprintf(stderr, "usage: fsync-errseq dir fail-cmd heal-cmd "
-		    "orig|484 same|other\n");
+		    "orig|484|seek same|other\n");
 		return (2);
 	}
 	other = !strcmp(v[5], "other");
 	mark = open("/sys/kernel/tracing/trace_marker", O_WRONLY);
 	if (!strcmp(v[4], "484"))
 		return (seq484(v, other));
+	if (!strcmp(v[4], "seek"))
+		return (seqseek(v));
 	A = mk(v[1], "a", O_RDWR | O_CREAT, 'a');
 	B = mk(v[1], "b", O_RDWR | O_CREAT, 'b');
 	C = mk(v[1], "c", O_RDWR | O_CREAT, 'c');
