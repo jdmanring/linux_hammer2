@@ -73,6 +73,18 @@
 #             the other two count differently, and one is once both rows are
 #             gone; the last row's delete is refused. Then rows on every
 #             device, its links last, and it is elected.
+#   prepare   the holder lets its term go and asks for the next, and its
+#   persist   power is cut at that phase of the election: every record read
+#   grant     and nothing granted, its own grant on its media and nothing
+#             asked, or a majority's grants counted and nothing held. The
+#             other two elect one of themselves, in persist at the number the
+#             candidate had promised itself. The candidate boots, is refused
+#             and rejoins as a replica.
+#   client    the holder's power is cut while an fsync waits, the file on its
+#             own media and on no other. It boots first, leads by its held
+#             record and is elected by all three, and both others take the
+#             file. A majority that goes on without such a write is lost's wu.
+#             H2_THREE_CONTROL=1 leaves the others' sync threads frozen.
 #
 # H2_THREE_KO loads a prebuilt HAMMER2_LOCKDEBUG module on all three in
 # place of the build, which is how a control runs. The controls, each a
@@ -104,7 +116,7 @@ RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
-case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
+case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|prepare:0|persist:0|grant:0|client:[01]) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
 cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 sshof() { case $1 in A) echo "$SA";; B) echo "$SB";; C) echo "$SC";; esac; }
 domof() { case $1 in A) echo "$GA";; B) echo "$GB";; C) echo "$GC";; esac; }
@@ -575,6 +587,38 @@ steps_missed() {
 	phase $P three.sh tid pf mb; phase $P three.sh left dm
 	H=$O FT=3
 }
+steps_elcut() {
+	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; done
+	phase $P lease.sh ro lo; for g in $Q $S; do phase $g lease.sh served sm; done
+	phase $P lease.sh failat fa $CELL
+	for g in $Q $S; do phase $g lease.sh served sv; phase $g three.sh cut c2; done
+	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N")
+	pcut $P c1
+	FT=$(num "$(val $P fa-term)" 2); [ $CELL != grant ] || FT=$((FT + 1))
+	phase $N lease.sh rw nn; phase $N lease.sh write wn; phase $O three.sh has h2 wn
+	boot $P bp; link d1 $P $N; link d1 $P $O
+	phase $P lease.sh rw p1; phase $P three.sh has h3 wn; phase $P three.sh left dm
+	phase $N lease.sh write wm; for g in $P $O; do phase $g three.sh has h4 wm; done
+	H=$N
+}
+steps_prepare() { steps_elcut; }
+steps_persist() { steps_elcut; }
+steps_grant() { steps_elcut; }
+steps_client() {
+	N=$Q O=$S
+	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	for g in $N $O; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; done
+	for g in $N $O; do phase $g lease.sh thrfreeze 1; done
+	phase $P lease.sh bgw bu w2; phase $P lease.sh inflight fl bu w2 wu
+	for g in $N $O; do phase $g lease.sh onmedia hm w2; done
+	pcut $P c1
+	boot $P bp; link d1 $P $N; link d1 $P $O
+	phase $P lease.sh rw p2
+	[ $CTL = 1 ] || for g in $N $O; do phase $g lease.sh thrfreeze 0; done
+	phase $P lease.sh write w3; for g in $N $O; do phase $g three.sh has h2 w3; done
+	H=$P FT=2
+}
 steps_vote() {
 	phase $P lease.sh rw lm; phase $P lease.sh write w1
 	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
@@ -780,6 +824,31 @@ checks_missed() {
 	[ -n "$pf" ] && [ "$pf" = "$ot" ] && is $P pf-twice 1; check "missed: the pass took the block whose transaction id its source shared" $? "P's block $pf, the holder's $ot; found by content $(val $P pf-twice)"
 	got $N h3; check "rejoin: the second holder copies it too" $? "$(gotw $N h3)"
 	want=4 what="w1, mb, wn and wo"
+}
+checks_elcut() {
+	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
+	w=$(num "$(val $P fa-term)" 0); case $CELL in prepare) lt=1;; *) lt=$w;; esac
+	is $P lo-rc 0 && is $P fa-set $CELL && is $P fa-lines 1 && is $P fa-held 1 && { [ "$w" = 2 ] || { [ $CELL = grant ] && [ "$w" = 3 ]; }; }; check "$CELL: P lets its term go, asks for the next and stops at $CELL" $? "release rc $(val $P lo-rc); fail_lease_at '$(val $P fa-set)', lines $(val $P fa-lines), holds $(val $P fa-held), term $w"
+	sd=0; for g in $Q $S; do sd=$((sd + $(num "$(val $g sv-serves)" 0) - $(num "$(val $g sm-serves)" 0))); done
+	if [ $CELL = grant ]; then [ $sd -ge 1 ]; else [ $sd = 0 ]; fi; check "$CELL: before the cut the others were $([ $CELL = grant ] && echo asked || echo 'not asked') for the term" $? "$sd LEASETERM served"
+	cutck $P c1 "term $lt data_term 1 held 1"; check "cut: P's image is clean at term $lt, its data still term 1's" $? "$(cutw $P c1)"
+	won $N nn $FT 2 2 && is $N wn-rc 0 && got $O h2; check "majority: with P down one of the other two is elected at term $FT by the other's vote, and its fsync is answered" $? "$(el $N nn); $(wrote $N wn); $(gotw $O h2)"
+	lost $P p1 "another member leads" 30 3 "term $FT data_term 1 held 1" || lost $P p1 "another member leads" 30 3 "term $FT data_term $FT held 0"; check "return: P boots and is refused a term" $? "$(el $P p1)"
+	got $P h3 && dem $P dm "term $FT: data term 1 held 1"; check "return: P's demotion pass copies the new holder's file" $? "$(gotw $P h3); $(demw $P dm)"
+	is $N wm-rc 0 && got $P h4 && got $O h4; check "return: both others copy the holder's next file" $? "$(wrote $N wm); $(gotw $P h4); $(gotw $O h4)"
+	want=3 what="w1, wn and wm"
+}
+checks_prepare() { checks_elcut; }
+checks_persist() { checks_elcut; }
+checks_grant() { checks_elcut; }
+checks_client() {
+	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
+	ge $P fl-own 1 && is $P fl-wr-rc 0 && is $P fl-returned 0 && is $N hm-media 0 && is $O hm-media 0; check "waiting: P's fsync of w2 has not returned, and only P's media name the file" $? "P's own $(val $P fl-own), returned $(val $P fl-returned); $N $(val $N hm-media), $O $(val $O hm-media)"
+	wu=0; [ "$(oncut c1 lease-wu)" = 0 ] || wu=1
+	cutck $P c1 "term 1 data_term 1 held 1" && [ "$(oncut c1 lease-w2)" -ge 1 ]; check "cut: P's image is clean at term 1, held, with w2" $? "$(cutw $P c1); w2 $(oncut c1 lease-w2) wu $(oncut c1 lease-wu)"
+	won $P p2 2 3 3; check "return: P boots and is elected at term 2 by all three" $? "$(el $P p2)"
+	is $P w3-rc 0 && got $N h2 && got $O h2; check "return: P's next fsync is answered and both others hold the file" $? "$(wrote $P w3); $(gotw $N h2); $(gotw $O h2)"
+	want=$((3 + wu)) what="w1, w2 and w3$([ $wu = 0 ] || echo ', and wu, which the cut left on P')"
 }
 checks_vote() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
