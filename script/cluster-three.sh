@@ -1131,7 +1131,8 @@ steps_two() {	# a refused move of CM ends the cell: what follows needs its write
 	two() { phase $P three.sh wr $1 30 $2:/mnt/h2c & tp=$!; phase $Q three.sh wr $1 30 $3:/mnt/h2m; wait $tp; }
 	# the two ask for each other's tree at once: their threads are frozen while both write, thawed
 	# together, and each first pass is held at its request for longer than the thaws are apart
-	for g in $P $Q; do phase $g lease.sh param sr snapreq_hold_ms 3000; phase $g lease.sh param fr sync_freeze 1; done
+	# (the freeze waits for a pass under the mount lock, so the hold is set after it)
+	for g in $P $Q; do phase $g lease.sh param fr sync_freeze 1; phase $g lease.sh param sr snapreq_hold_ms 3000; done
 	two each cb mc & tw=$!
 	sleep 4; T0=$(date +%s%3N)
 	phase $P lease.sh param ft sync_freeze 0 & tf=$!; phase $Q lease.sh param ft sync_freeze 0; wait $tf
