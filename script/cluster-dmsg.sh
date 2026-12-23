@@ -921,7 +921,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	LL=$(printf '%0128d' 0 | tr 0 L)
 	hammer2 -s $M pfs-create "$LL" >/dev/null 2>&1; XLL=$(pc $M "$LL")
 	mkdir -p /mnt/h2ll; mount -t hammer2 "/dev/vdb@$LL" /mnt/h2ll; echo "s55g-mount $? clid=$XLL"
-	echo "s55g-row $($S add $M --clid "$XLL" --label ll --path span:127.0.0.1:6 2>&1 | tr '\n' ' ')"
+	echo "s55g-row $($S add $M --clid "$XLL" --label ll --path span:127.0.0.1:6 --type slave 2>&1 | tr '\n' ' ')"
 	sleep 1; g0=$(klog 'whose label is 128 bytes')
 	hsnap s55g --pfs "$LL" --clid "$XLL"
 	echo "s55g-lines long=$(($(klog 'whose label is 128 bytes') - g0)) listed=$(pl "$LL.h2sync-peer")"
