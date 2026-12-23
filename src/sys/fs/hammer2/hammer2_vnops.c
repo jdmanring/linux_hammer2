@@ -309,6 +309,9 @@ hammer2_vop_lookup(struct inode *dir, struct dentry *dentry,
 	alias = d_splice_alias(inode, dentry);
 	if (!IS_ERR_OR_NULL(alias))
 		WRITE_ONCE(alias->d_time, gen);
+	/* Linux: a first row added since the name was allocated flags it here */
+	if (!IS_ERR(alias))
+		hammer2_dentry_peer(alias ? alias : dentry);
 	return (alias);
 }
 

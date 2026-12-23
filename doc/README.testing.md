@@ -116,6 +116,7 @@ needs it. These are the ones no row names; the comment above each in
 | `rcall_write_hold_ms` | the same run | the next request to have made a transaction sleeps this long, once, before it writes it, so the device carrying the link can be unmounted in between |
 | `remote_unclosed_max` | `cluster-wire.sh`, `H2_WIRE_UNCLOSED` | how many calls ended here and not by the peer may stand open before the link is ended, 4096 in every build and settable in this one |
 | `lease_verified_skew` | `cluster-wire.sh`'s lease cells | a replica's VERIFIED sent with its term (1) or its cut (2) one past what its pass verified, so a run can show the holder credits neither |
+| `rload_hold_ms` | `cluster-wire.sh`, `H2_LEASE=replica` | a block that came from a peer waits this many milliseconds before it is loaded, so that two versions of one block are held at once |
 | `write_tid_next` | `cluster-three.sh`, `H2_THREE=missed` | the next file block written goes out at this transaction id, so two holders write one block at one id with different bytes; clears itself |
 | `lease_ack_idle_off` | `cluster-wire.sh`'s lease cells | a holder's `fsync` does not credit an unchanged tree, the control of the idle compare |
 | `rootsync_syncs`, `rootsync_restarts`, `rootsync_root_restarts`, `rootsync_root_max`, `rootsync_hold_ns`, `rootsync_hold_max_ns` | `sync-root-entry.sh` | counters, not knobs: syncs, stage 1 restarts, the restarts the root caused and the most in one sync, and the hold's total and longest time; the script writes 0 to each before a run |

@@ -1229,16 +1229,23 @@ hammer2_inode_revalidate(struct inode *inode, int force)
 	if (pages) {
 		/* held to past the size, so no page is filled between the two */
 		filemap_invalidate_lock(inode->i_mapping);
-		if (invalidate_inode_pages2(inode->i_mapping) && error == 0) {
-			left = own;	/* written since the test above */
-			error = own ? 0 : EBUSY;
+		if (invalidate_inode_pages2(inode->i_mapping)) {
+			if (own)	/* written since the test above */
+				left = true;
+			else	/* before a forced remount: lost all the same */
+				truncate_inode_pages(inode->i_mapping, 0);
 		}
 	}
 	if (error == ENOENT && ip != pmp->iroot) {
 		hammer2_inode_lock(ip, 0);
-		hammer2_inode_forget(ip);
+		if (left || (own && hammer2_inode_changed(ip, inode))) {
+			left = true;
+			error = 0;
+		} else {
+			hammer2_inode_forget(ip);
+			error = ESTALE;
+		}
 		hammer2_inode_unlock(ip);
-		error = ESTALE;
 	}
 	if (error == 0 && !left) {
 		if (ip == pmp->iroot) {

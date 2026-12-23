@@ -2023,6 +2023,7 @@ int hammer2_lease_replica_rows(hammer2_pfs_t *);
 int hammer2_lease_follower(hammer2_pfs_t *);
 void hammer2_lease_replica_update(void);
 int hammer2_lease_joins_writer(hammer2_dev_t *, const hammer2_volconf_t *);
+void hammer2_dentry_peer(struct dentry *);	/* Linux */
 void hammer2_pfs_peer_dentries(hammer2_pfs_t *, struct super_block *);
 void hammer2_lease_thr_start(hammer2_pfs_t *);
 void hammer2_lease_reregister(hammer2_pfs_t *, int);	/* Linux */

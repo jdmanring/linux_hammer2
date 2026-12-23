@@ -2326,6 +2326,12 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 	return (h->id);
 }
 
+#if defined(HAMMER2_LOCKDEBUG)
+/* Linux: ms between a block's arrival and its load, so two versions meet. */
+static unsigned int hammer2_rload_hold_ms;
+module_param_named(rload_hold_ms, hammer2_rload_hold_ms, uint, 0644);
+#endif
+
 /* A fed proxy has loaded its block, and the last one frees what is left. */
 static void
 hammer2_rhandle_loaded(struct hammer2_rconn *rc, uint32_t id)
@@ -2547,6 +2553,10 @@ hammer2_remote_proxy(hammer2_dev_t *cdev, hammer2_pfs_t *pmp,
 			id = hammer2_rhandle_get(cdev, f, clid, parent_inum);
 			if (id == 0)
 				return (NULL);
+#if defined(HAMMER2_LOCKDEBUG)
+			if (READ_ONCE(hammer2_rload_hold_ms))
+				msleep(READ_ONCE(hammer2_rload_hold_ms));
+#endif
 			bref.data_off = ((hammer2_off_t)id << HAMMER2_PBUFRADIX) |
 			    radix;
 		} else {
@@ -6418,6 +6428,20 @@ hammer2_lease_replica_rows(hammer2_pfs_t *pmp)
 	return (n > 1);
 }
 
+/* Linux: a name takes the flags its superblock has by now. */
+void
+hammer2_dentry_peer(struct dentry *dentry)
+{
+	unsigned int flags = READ_ONCE(dentry->d_sb->s_d_flags) &
+	    (DCACHE_OP_REVALIDATE | DCACHE_OP_WEAK_REVALIDATE);
+
+	if ((READ_ONCE(dentry->d_flags) & flags) == flags)
+		return;
+	spin_lock(&dentry->d_lock);
+	dentry->d_flags |= flags;
+	spin_unlock(&dentry->d_lock);
+}
+
 /*
  * Linux: under hammer2_mntlk, a PFS whose device has a row for its cluster,
  * another host then being able to change the tree, has its cached names read
@@ -6425,9 +6449,12 @@ hammer2_lease_replica_rows(hammer2_pfs_t *pmp)
  * mount and only their flags are turned on here, the superblock's for those to
  * come: a pointer set on a mounted superblock can reach a dentry after its
  * flags have.  Of the ones a row added to a mounted PFS finds, those nothing
- * uses go, a name known missing among them, and each in use is flagged.  Any
- * other PFS is left with the flags off, since overlayfs takes a filesystem
- * that has them for a remote one and gives up features on it.
+ * uses go, a name known missing among them, and each in use is flagged.  A
+ * lookup under way flags its own when it ends.  A name being created then, or
+ * one found missing and not yet let go, stays unflagged until its dentry goes:
+ * a cluster's rows are added before its mounts.  Any other PFS is left with
+ * the flags off, since overlayfs takes a filesystem that has them for a remote
+ * one and gives up features on it; once on they stay to the unmount.
  */
 void
 hammer2_pfs_peer_dentries(hammer2_pfs_t *pmp, struct super_block *sb)
@@ -6450,7 +6477,8 @@ hammer2_pfs_peer_dentries(hammer2_pfs_t *pmp, struct super_block *sb)
 	hammer2_voldata_unlock(hmp);
 	if (!found)
 		return;
-	sb->s_d_flags |= DCACHE_OP_REVALIDATE | DCACHE_OP_WEAK_REVALIDATE;
+	WRITE_ONCE(sb->s_d_flags, sb->s_d_flags | DCACHE_OP_REVALIDATE |
+	    DCACHE_OP_WEAK_REVALIDATE);
 	if (sb->s_root == NULL)
 		return;
 	shrink_dcache_sb(sb);
@@ -6464,10 +6492,7 @@ hammer2_pfs_peer_dentries(hammer2_pfs_t *pmp, struct super_block *sb)
 		old = inode;
 		spin_lock(&inode->i_lock);
 		for_each_alias(dentry, inode) {
-			spin_lock(&dentry->d_lock);
-			dentry->d_flags |= DCACHE_OP_REVALIDATE |
-			    DCACHE_OP_WEAK_REVALIDATE;
-			spin_unlock(&dentry->d_lock);
+			hammer2_dentry_peer(dentry);
 		}
 		spin_unlock(&inode->i_lock);
 		cond_resched();
