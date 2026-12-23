@@ -836,6 +836,8 @@ checks_elcut() {
 	lost $P p1 "another member leads" 30 3 "term $FT data_term 1 held 1" || lost $P p1 "another member leads" 30 3 "term $FT data_term $FT held 0"; check "return: P boots and is refused a term" $? "$(el $P p1)"
 	got $P h3 && dem $P dm "term $FT: data term 1 held 1"; check "return: P's demotion pass copies the new holder's file" $? "$(gotw $P h3); $(demw $P dm)"
 	is $N wm-rc 0 && got $P h4 && got $O h4; check "return: both others copy the holder's next file" $? "$(wrote $N wm); $(gotw $P h4); $(gotw $O h4)"
+	# a member asked for its vote while it has no source commits its own rows
+	e=$(($(klc A 'vnode flush failed') + $(klc B 'vnode flush failed') + $(klc C 'vnode flush failed'))); [ "$e" = 0 ]; check "own: no member's sync of its own element left an error for a later fsync" $? "$e line(s)"
 	want=3 what="w1, wn and wm"
 }
 checks_prepare() { checks_elcut; }

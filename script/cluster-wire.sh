@@ -2178,6 +2178,9 @@ wtimes)
 umount)
 	umount $C; echo "$2-rc $?"
 	;;
+reach)	# reach <tag>: CL's mount as an operator's tools find it
+	mountpoint -q $C; echo "$2-mp $?"; df $C > /dev/null 2>&1; echo "$2-df $?"
+	mount -o remount,ro $C 2> /dev/null; echo "$2-remount $?";;
 inums)	# inums <tag>: the numbers and 512-byte blocks of CL's files and directories
 	echo "$2-list $(find $C -mindepth 1 -printf '%i:%b ' 2>/dev/null)";;
 share)
@@ -3962,7 +3965,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh rwmount lr && phase $LL lease.sh write lw;;
 	replica) phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh write lw && phase $LL lease.sh write lw2 &&
 		    phase $LH lease.sh read hr1 lw && phase $LH lease.sh base && kill -USR1 "$RELAY_PID" &&
-		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh read hr2 lw2;;
+		    phase $LH lease.sh cut "$(num "$(val $LH lease-detach-base)" 0)" && phase $LH lease.sh read hr2 lw2 && phase $LH lease.sh reach hr;;
 	rodev)	true;;
 	idle)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
@@ -4557,6 +4560,7 @@ if [ "$LEASE" != 0 ]; then
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ]; check "replica: L elected by its remount at term 1 writes two files as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); writes $(val "$LL" lw-rc) $(val "$LL" lw2-rc)"
 		[ "$(val "$LH" hr1-rc)" = 0 ] && [ -n "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" hr1-sum)" = "$(val "$LL" lw-sum)" ]; check "replica: H, read-only, reads L's first file through L's element alone, its own element never holding it (R1)" $? "${LH:-?} rc $(val "$LH" hr1-rc) err '$(val "$LH" hr1-err)' sum $(val "$LH" hr1-sum), L's $(val "$LL" lw-sum)"
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LH" hr2-rc)" != 0 ] && [ "$(val "$LH" hr2-err)" = "Transport endpoint is not connected" ]; check "replica: with the link hung up H's element of L is detached and H's read of L's second file answers ENOTCONN" $? "${LH:-?} detached $(val "$LH" lease-detached), rc $(val "$LH" hr2-rc) err '$(val "$LH" hr2-err)'"
+		[ "$(val "$LH" hr-mp) $(val "$LH" hr-df) $(val "$LH" hr-remount)" = "0 0 0" ]; check "replica: with the link hung up H's mount is still found by mountpoint, df and a remount" $? "mountpoint, df, remount rc $(val "$LH" hr-mp) $(val "$LH" hr-df) $(val "$LH" hr-remount)"
 		rec "$LL" 1 1 1 && rec "$LH" 1 0 0; check "replica: the media carry L at term 1 held and H at term 1 not held" $? "L $(rr "$LL") H $(rr "$LH")";;
 	syncfs)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ]; check "syncfs: L elected by its remount at term 1" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode)"
