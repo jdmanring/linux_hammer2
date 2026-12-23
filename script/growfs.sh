@@ -83,6 +83,8 @@ for v in 1 2; do
 	umount /mnt/h2a; echo "v$v umount $?"
 	mount -t hammer2 $d@ROOT /mnt/h2a; echo "v$v mount-again $?"
 	(cd /mnt/h2a && sha256sum -c /tmp/h2sums$v) > /dev/null 2>&1; echo "v$v sums $?"
+	# a header copy is written at each sync in turn; fsck_hammer2 0.5.0 aborts on one still clear
+	for n in 1 2 3 4; do echo $n > /mnt/h2a/turn; sync -f /mnt/h2a; done 2> /dev/null
 	umount /mnt/h2a 2>/dev/null
 done
 rmmod hammer2; echo "rmmod $?"
