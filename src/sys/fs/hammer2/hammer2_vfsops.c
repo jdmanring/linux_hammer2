@@ -242,8 +242,8 @@ module_param_named(remote_timeout_ms, hammer2_remote_timeout_ms, int, 0644);
 /*
  * Linux: how many requests this side has ended and the peer has not may
  * stand open on one link before it is ended (hammer2_rcall_end()).  Each
- * is under a kilobyte, and each took a thread here its whole time-out or a
- * call given up early, so a peer that is only slow does not reach it.
+ * is under a kilobyte.  An honest peer stuck in one long storage call can
+ * reach it under many callers, whose calls all time out by then: it redials.
  */
 int hammer2_remote_unclosed_max = 4096;
 #if defined(HAMMER2_LOCKDEBUG)
