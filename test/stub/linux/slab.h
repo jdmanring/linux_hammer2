@@ -18,6 +18,7 @@ char *kstrdup(const char *s, gfp_t gfp);
  * kmem_cache_destroy at :482, kmem_cache_free at :888.
  */
 struct kmem_cache;
+#define SLAB_HWCACHE_ALIGN	0x2000UL	/* include/linux/slab.h:98 at v7.4 */
 struct kmem_cache *kmem_cache_create(const char *name, unsigned int size,
 				     unsigned int align, unsigned long flags,
 				     void (*ctor)(void *));

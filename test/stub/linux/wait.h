@@ -2,6 +2,7 @@
 #ifndef _H2_STUB_WAIT_H_
 #define _H2_STUB_WAIT_H_
 #include <linux/kernel.h>
+#include <linux/spinlock.h>
 typedef struct wait_queue_head { long opaque; } wait_queue_head_t;
 struct wait_queue_entry { long opaque; };
 #define DEFINE_WAIT(name) struct wait_queue_entry name = { 0 }
@@ -15,5 +16,8 @@ void might_sleep(void);
 long prepare_to_wait_event(struct wait_queue_head *wq,
     struct wait_queue_entry *e, int state);
 void prepare_to_wait(wait_queue_head_t *wq, struct wait_queue_entry *e, int state);
+/* include/linux/wait.h:1221 at v7.4. */
+_Bool prepare_to_wait_exclusive(struct wait_queue_head *wq,
+    struct wait_queue_entry *e, int state);
 void finish_wait(wait_queue_head_t *wq, struct wait_queue_entry *e);
 #endif

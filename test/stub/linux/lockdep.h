@@ -20,5 +20,8 @@ void lock_release(struct lockdep_map *l, unsigned long ip);
 #define lock_acquire_shared(l, s, t, n, i)	lock_acquire(l, s, t, 1, 1, n, i)
 #define lock_acquire_shared_recursive(l, s, t, n, i) lock_acquire(l, s, t, 2, 1, n, i)
 int lockdep_is_held(const void *l);
+/* A macro over the lock's dep_map at v7.4 (:163). */
+#define lockdep_set_class_and_name(lock, key, name) \
+	lockdep_init_map_wait(&(lock)->dep_map, name, key, 0, 0)
 #define lockdep_assert_not_held(l)	((void)lockdep_is_held(l))
 #endif

@@ -119,7 +119,7 @@ trap 'rm -rf "$tmp"' EXIT
 for f in $files; do
 	[ -f "$f" ] || continue
 	tr '\n' ' ' < "$f" | tr -s ' ' |
-		command grep -oE '.{0,160}(is|are) not carried' > "$tmp/win" || continue
+		LC_ALL=C command grep -oE '.{0,160}(is|are) not carried' > "$tmp/win" || continue
 	while IFS= read -r win; do
 		[ -n "$win" ] || continue
 		sites=$((sites + 1))

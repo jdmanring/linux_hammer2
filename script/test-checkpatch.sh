@@ -185,7 +185,14 @@ fi
 # test-provenance.sh fail on the next run.
 files=$(ls src/sys/fs/hammer2/*.c src/sys/fs/hammer2/*.h |
 	command grep -v '\.mod\.c$')
-got=$(perl "$CP" --no-tree --file --terse --no-summary $files 2>/dev/null |
+# One checker a file, each with an output of its own, so no line is cut by
+# another's.
+cpout=$(mktemp -d) || exit 2
+trap 'rm -rf "$cpout"' EXIT
+export CP cpout
+printf '%s\n' $files | xargs -P "$(nproc 2>/dev/null || echo 1)" -I '{}' sh -c \
+	'perl "$CP" --no-tree --file --terse --no-summary "$1" > "$cpout/${1##*/}" 2>/dev/null' _ '{}'
+got=$(cat "$cpout"/* |
 	sed 's/^.*: \(WARNING\|ERROR\): //' |
 	sed "s/'[^']*'/'X'/g" |
 	LC_ALL=C sort | uniq -c | awk '{$1=$1; print}' | LC_ALL=C sort -k2)

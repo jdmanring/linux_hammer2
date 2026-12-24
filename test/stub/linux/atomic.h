@@ -12,4 +12,5 @@ void atomic_dec(atomic_t *v);
 int atomic_dec_return_release(atomic_t *v);
 int atomic_try_cmpxchg_acquire(atomic_t *v, int *old, int new);
 #define smp_mb() do {} while (0)
+#define smp_mb__after_atomic() do {} while (0)
 #endif

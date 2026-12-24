@@ -19,4 +19,12 @@ long schedule_timeout_uninterruptible(long timeout);
 int signal_pending(struct task_struct *p);
 #include <linux/atomic.h>
 void schedule(void);
+/*
+ * What hammer2_mtx_spin() asks, at v7.4: include/linux/sched.h:2254 and
+ * :2315, and the macros of include/linux/preempt.h:239 and :256.
+ */
+_Bool need_resched(void);
+_Bool owner_on_cpu(struct task_struct *owner);
+void preempt_disable(void);
+void preempt_enable(void);
 #endif
