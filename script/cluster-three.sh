@@ -93,7 +93,9 @@
 #             mounted since the device was, mounts and reads its own copy
 #             with no link up, and is replaced in the same term, which then
 #             outlives the silence of the third.
-#   replace   one member leaves, and of the two that stay the holder's cluster
+#   replace   one member leaves, and of the two that stay the holder lets its
+#             term go, leaves too and writes alone, which its replica is given
+#             nothing of. Then its cluster
 #             is deleted and a blank member made on its host and dialed. The
 #             one with the acknowledged files stays read-only over several
 #             polls, reads nothing from the blank one, is then elected by its
@@ -1025,6 +1027,10 @@ steps_replace() {
 	phase $O three.sh quit ga p$P "$clid"; phase $O three.sh quit gb p$N "$clid"
 	for g in $P $N; do phase $g three.sh del dx p$O; done
 	phase $P lease.sh write w2; phase $N three.sh has h2 w2
+	# P lets its term go and leaves with N's source still its element, since
+	# of two members N drops none, and writes on in a term of its own
+	phase $P lease.sh ro lo; phase $P three.sh quit gq p$N "$clid"
+	phase $P lease.sh rw oo; phase $P lease.sh write wo; phase $N lease.sh read no wo
 	# P's host is lost with its link, and a blank member made on it
 	phase $P three.sh busy 100; phase $N three.sh regs ra
 	relaysig USR1 $P $N; sleep 3
@@ -1390,6 +1396,7 @@ checks_leave() {
 checks_replace() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
 	is $O ga-rc 0 && is $O gb-rc 0 && is $P w2-rc 0 && got $N h2; check "two: O leaves, and the two that stay both hold w2" $? "rows rc $(val $O ga-rc) $(val $O gb-rc); $(wrote $P w2); $(gotw $N h2)"
+	is $P lo-rc 0 && is $P gq-rc 0 && is $P oo-mode rw && is $P oo-last "elected, error 0, term 2, members 1, records 1, votes 1, peer none, record term 2 data_term 2 held 1" && is $P wo-rc 0 && [ "$(num "$(val $N no-rc)" 0)" != 0 ]; check "left: P lets its term go, leaves and writes alone, and N, which still has it for its source, is given none of it" $? "remount rc $(val $P lo-rc), row rc $(val $P gq-rc); $(el $P oo); $(wrote $P wo); N's read rc $(val $N no-rc) '$(val $N no-err)'"
 	is $P pn-delpfs 0 && is $P pn-early-rc 1 && is $P pn-dels 0 && is $P pn-create 0 && is $P pn-cl 0 && [ "$(num "$(val $P thr-freeze)" 0)" -ge 1 ]; check "blank: the holder's PFS and row are deleted, and a blank member is made on its host with its pass held" $? "threads frozen $(val $P thr-freeze), pfs-delete rc $(val $P pn-delpfs), pfs-create over the row rc $(val $P pn-early-rc), row deleted rc $(val $P pn-dels), pfs-create rc $(val $P pn-create), mount rc $(val $P pn-cl)"
 	e="Transport endpoint is not connected"; [ "$(val $N rb-n)" = "$(val $N ra-n)" ] && is $N r1-err "$e" && is $N r2-err "$e"; check "keep: N takes the blank member for no source, and over 20 s read-only answers no file as absent" $? "registered $(val $N ra-n) then $(val $N rb-n) times; w1 rc $(val $N r1-rc) '$(val $N r1-err)', w2 rc $(val $N r2-rc) '$(val $N r2-err)'"
 	m=2; won $N n3 2 2 2 && is $N r3-rc 0 && is $N r3-sum "$(val $P w1-sum)" && is $N r4-rc 0 && is $N r4-sum "$(val $P w2-sum)" && is $N w3-rc 0 && got $P h3 && is $P p2-rc 0 && is $P p2-sum "$(val $P w2-sum)"; r=$?; m=3; check "elect: N is elected by the blank member's vote, has both files whole and gives them to it" $r "$(el $N n3); w1 sum $(val $N r3-sum), P's $(val $P w1-sum); w2 sum $(val $N r4-sum), P's $(val $P w2-sum); $(wrote $N w3); $(gotw $P h3); w2 rc $(val $P p2-rc) sum $(val $P p2-sum)"
