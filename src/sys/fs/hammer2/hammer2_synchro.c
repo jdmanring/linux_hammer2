@@ -3065,6 +3065,9 @@ hammer2_primary_sync_thread(void *arg)
 		if (error && error != HAMMER2_ERROR_EINPROGRESS)
 			kprintf("hammer2_sync_slaves: error %d\n", error);
 
+		if (hammer2_mapped_refresh(thr->pmp))	/* Linux */
+			thr->lock_busy = 1;	/* tried again shortly */
+
 		/*
 		 * Wait for event, or 5-second poll.
 		 */

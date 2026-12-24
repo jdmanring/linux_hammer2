@@ -2010,7 +2010,22 @@ hammer2_filemap_map_pages(struct vm_fault *vmf, pgoff_t start, pgoff_t end)
 	return (filemap_map_pages(vmf, start, end));
 }
 
+/*
+ * The mapping is among the file's now, so a pass from here on finds it
+ * (hammer2_mapped_refresh()), and one since the file was read below is asked
+ * about again.
+ */
+static int
+hammer2_file_mapped(unsigned long start, unsigned long end, pgoff_t pgoff,
+    const struct file *file, void **vm_private_data)
+{
+	smp_mb();	/* the mapping, then the generation */
+	return (hammer2_vfs_errno(hammer2_inode_revalidate(file_inode(file),
+	    0)));
+}
+
 static const struct vm_operations_struct hammer2_file_vm_ops = {
+	.mapped		= hammer2_file_mapped,		/* Linux */
 	.fault		= hammer2_filemap_fault,	/* Linux */
 	.map_pages	= hammer2_filemap_map_pages,	/* Linux */
 	.page_mkwrite	= hammer2_page_mkwrite,

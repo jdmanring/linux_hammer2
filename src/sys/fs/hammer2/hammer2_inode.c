@@ -1172,8 +1172,11 @@ hammer2_inode_changed(hammer2_inode_t *ip, struct inode *inode)
  * of a read-write PFS with changes of its own is left as it is, and asked
  * about again by the next call.
  *
- * A page a process has mapped is not looked at by a load from it: it goes when
- * a call that reaches here finds the file changed, as on NFS.
+ * A page a process has mapped is not looked at by a load from it, and a fault
+ * cannot ask, the locks it holds being ones no request may wait under: it goes
+ * when a call that reaches here finds the file changed, and the element's
+ * thread makes that call for every mapped file after each pass
+ * (hammer2_mapped_refresh()).
  *
  * No HAMMER2 or folio lock is held by the caller.  Returns a positive errno.
  */
@@ -1299,6 +1302,68 @@ hammer2_inode_revalidate(struct inode *inode, int force)
 	mutex_unlock(&ip->cache_lock);
 
 	return (error);
+}
+
+/*
+ * Linux: after a pass, on the element's own thread and under no lock, the
+ * mapped files of a PFS another host changes are read again, so a process that
+ * only loads from a mapping sees what the last verified pass brought.  s_umount
+ * keeps the inodes and is tried, since an unmount holds it while it stops this
+ * thread; hammer2_mntlk, tried as well, keeps the superblock until then.  A
+ * peer that does not answer ends the walk, and the next poll begins it again.
+ * Returns 0 when nothing is left to read.
+ */
+int
+hammer2_mapped_refresh(hammer2_pfs_t *pmp)
+{
+	struct inode *inode, *old = NULL;
+	struct super_block *sb;
+	unsigned int gen;
+	int error = 0, n = 0;
+
+	gen = atomic_read_acquire(&pmp->cache_gen);
+	if (READ_ONCE(pmp->cache_mapped) == gen)
+		return (0);
+	/* pairs with the one in hammer2_file_mapped() */
+	smp_mb();
+	if (!hammer2_lk_tryex(&hammer2_mntlk))
+		return (EAGAIN);
+	sb = pmp->mp;
+	if (sb && !down_read_trylock(&sb->s_umount))
+		sb = NULL;
+	hammer2_lk_unlock(&hammer2_mntlk);
+	if (sb == NULL)
+		return (0);	/* unmounted, or on its way there or to a remount */
+
+	spin_lock(&sb->s_inode_list_lock);
+	list_for_each_entry(inode, &sb->s_inodes, i_sb_list) {
+		if ((inode_state_read_once(inode) & I_NEW) ||
+		    !S_ISREG(inode->i_mode))
+			continue;
+		if (VTOI(inode) == NULL || !mapping_mapped(inode->i_mapping) ||
+		    !igrab(inode))
+			continue;
+		spin_unlock(&sb->s_inode_list_lock);
+		iput(old);	/* the reference that kept our place */
+		old = inode;
+		error = hammer2_inode_revalidate(inode, 0);
+		if (error == ESTALE)
+			error = 0;	/* its next fault answers SIGBUS */
+		++n;
+		cond_resched();
+		spin_lock(&sb->s_inode_list_lock);
+		if (error || rwsem_is_contended(&sb->s_umount))
+			break;
+	}
+	if (error == 0 && !rwsem_is_contended(&sb->s_umount))
+		WRITE_ONCE(pmp->cache_mapped, gen);
+	spin_unlock(&sb->s_inode_list_lock);
+	iput(old);
+	up_read(&sb->s_umount);
+	if (n && (hammer2_debug & 0x8000))
+		kprintf("syncsnap: %d mapped files read again, error %d\n", n,
+		    error);
+	return (0);
 }
 
 /*

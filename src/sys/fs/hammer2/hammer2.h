@@ -1458,6 +1458,7 @@ struct hammer2_pfs {
 	uint32_t		lease_replica;	/* Linux: a lease member mounted read-only, its frontend reading the holder's element alone (R1); under hammer2_mntlk */
 	struct hammer2_lease_clock *lease_clock;	/* Linux: the holder's renewal anchors, published for the reader thread and the frontend; under hammer2_mntlk */
 	atomic_t		cache_gen;	/* Linux: moves when what is in memory may be older than another host's, see hammer2_inode_revalidate() */
+	unsigned int		cache_mapped;	/* Linux: the cache_gen mapped files were last read again at */
 	unsigned int		cache_own;	/* Linux: what was read before this one may be a lost term's */
 	int			lease_down;	/* Linux: the holder's shutdown state, set once by cmpxchg when its bound passed, without hammer2_mntlk, and cleared at the unmount */
 	unsigned int		lease_grants;	/* Linux: terms granted since the mount, to another member or to itself; under hammer2_mntlk */
@@ -1809,6 +1810,7 @@ void hammer2_inode_drop(hammer2_inode_t *);
  */
 int hammer2_igetv(hammer2_inode_t *, int, struct inode **);
 int hammer2_inode_revalidate(struct inode *, int);	/* Linux */
+int hammer2_mapped_refresh(hammer2_pfs_t *);	/* Linux */
 int hammer2_inode_xop_lookup(hammer2_pfs_t *, hammer2_tid_t,
     hammer2_xop_lookup_t **);	/* Linux */
 hammer2_inode_t *hammer2_inode_get(hammer2_pfs_t *, hammer2_xop_head_t *,
