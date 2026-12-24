@@ -1129,17 +1129,10 @@ hammer2_spin_unsh(hammer2_spin_t *p)
  * cache-coherency machine, which holds a CST's spin lock and must not hold
  * it while blocked on another thread's release of that CST.
  *
- * The release-and-reacquire is exactly what hammer2_lkc_sleep() already
- * does, so this is that function with the lock type swapped and no error
- * to report: DragonFly's ssleep() returns void, and its callers are all
- * `while (condition) ssleep(...)` loops that re-test the condition and
- * have no error path.  A signal therefore ends the sleep and the loop
- * re-tests, which is the same convergence the DragonFly call site has.
- *
- * The spin lock is a rw_semaphore here, not a real spinlock, and that is
- * what makes this expressible at all: releasing it to sleep is legal
- * because it was never a spin lock.  README.porting.md records that as
- * FreeBSD's choice, whose sx(9) sleeps too, and not a Linux liberty.
+ * lksleep() with the spinlock in the lock's place: enqueue on the queue
+ * wakeup() wakes, let go, schedule, take it back.  No error to report:
+ * DragonFly's ssleep() returns void, and its callers are all `while
+ * (condition) ssleep(...)` loops that test the condition again.
  *
  * <linux/delay.h> declares ssleep(unsigned int) for seconds, and the
  * networking headers the cluster link includes pull it in, so the name
@@ -1152,17 +1145,16 @@ static inline void
 ssleep(const void *chan, hammer2_spin_t *spin,
     int pri __always_unused, const char *wmesg __always_unused, int timo)
 {
-	hammer2_lkc_t c;
+	void *var = (void *)(uintptr_t)chan;
+	struct wait_queue_head *wq = __var_waitqueue(var);
+	struct wait_bit_queue_entry wbq;
 
-	/*
-	 * A wait queue built on the stack, keyed to the address of the
-	 * channel the caller passes, which is what DragonFly's sleep
-	 * address is.  Every sleeper and waker of one channel must agree on
-	 * that address, and they do: the callers pass the CST they hold, and
-	 * the wakers wake that same pointer.
-	 */
-	init_waitqueue_head(&c);
-	(void)hammer2_lkc_sleep(&c, &spin->lock, wmesg, timo);
+	init_wait_var_entry(&wbq, var, 0);
+	prepare_to_wait_event(wq, &wbq.wq_entry, TASK_IDLE);
+	hammer2_spin_unex(spin);
+	schedule_timeout(timo ? timo : MAX_SCHEDULE_TIMEOUT);
+	finish_wait(wq, &wbq.wq_entry);
+	hammer2_spin_ex(spin);
 }
 
 
