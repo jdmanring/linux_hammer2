@@ -1029,7 +1029,9 @@ The filesystem is then ready for use.
 
 Carried. A writable mount runs `hammer2_recovery()` and then
 `hammer2_fixup_pfses()` (`hammer2_vfsops.c`); a read-only mount runs
-neither.
+neither. A recovery that cannot finish refuses the writable mount and leaves
+the media as it was, where the original mounts the volume and goes on
+(`doc/README.porting.md`, "A recovery that fails refuses the mount").
 
 ## Disk I/O
 

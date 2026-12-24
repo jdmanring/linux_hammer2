@@ -864,8 +864,12 @@ hammer2_freemap_iterate(hammer2_chain_t **parentp, hammer2_chain_t **chainp,
  * At the moment we depend on the bulk freescan to actually free blocks.
  * It will still call this routine with a non-zero how to stage possible
  * frees and to do the actual free.
+ *
+ * XXX Linux: returns an error where upstream returns nothing.  A block the
+ * recovery could not mark is one the allocator may hand out again, so both
+ * callers have to know.
  */
-void
+int
 hammer2_freemap_adjust(hammer2_dev_t *hmp, hammer2_blockref_t *bref, int how)
 {
 	hammer2_off_t data_off = bref->data_off;
@@ -889,7 +893,12 @@ hammer2_freemap_adjust(hammer2_dev_t *hmp, hammer2_blockref_t *bref, int how)
 	mtid = hammer2_trans_sub(hmp->spmp);
 
 	radix = (int)data_off & HAMMER2_OFF_MASK_RADIX;
-	KKASSERT(radix != 0);
+	/*
+	 * XXX Linux: a directory entry whose name fits its blockref has no
+	 * block, and the recovery comes here with it.  Upstream asserts.
+	 */
+	if (radix == 0)
+		return (0);
 	KKASSERT(radix <= HAMMER2_RADIX_MAX);
 
 	data_off &= ~HAMMER2_OFF_MASK_RADIX;
@@ -901,7 +910,7 @@ hammer2_freemap_adjust(hammer2_dev_t *hmp, hammer2_blockref_t *bref, int how)
 	 * newfs_hammer2.
 	 */
 	if (data_off < hmp->voldata.allocator_beg)
-		return;
+		return (0);
 
 	KKASSERT((data_off & HAMMER2_ZONE_MASK64) >= HAMMER2_ZONE_SEG);
 
@@ -925,11 +934,22 @@ hammer2_freemap_adjust(hammer2_dev_t *hmp, hammer2_blockref_t *bref, int how)
 	}
 	/* XXX Linux: the pointer tested as well as the error */
 	if (chain && chain->error) {
+		error = chain->error;	/* XXX Linux: returned */
 		hprintf("error %d at data_off %016llx\n",
 		    chain->error, (long long)bref->data_off);
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
 		chain = NULL;
+		goto done;
+	}
+	/*
+	 * XXX Linux: a lookup that failed says nothing of whether the leaf
+	 * exists, and a leaf created in its place calls every block it covers
+	 * free.
+	 */
+	if (chain == NULL && error) {
+		hprintf("error %d looking up the leaf at data_off %016llx\n",
+		    error, (long long)bref->data_off);
 		goto done;
 	}
 
@@ -1062,6 +1082,7 @@ done:
 		hmp->voldata.allocator_free -= bgsize;
 		hammer2_voldata_unlock(hmp);
 	}
+	return (error);
 }
 
 /*

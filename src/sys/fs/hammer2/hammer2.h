@@ -1781,7 +1781,7 @@ void hammer2_xop_inode_flush(hammer2_xop_t *, void *, int);
 
 /* hammer2_freemap.c */
 int hammer2_freemap_alloc(hammer2_chain_t *, size_t);
-void hammer2_freemap_adjust(hammer2_dev_t *, hammer2_blockref_t *, int);
+int hammer2_freemap_adjust(hammer2_dev_t *, hammer2_blockref_t *, int);
 
 /* hammer2_inode.c */
 void hammer2_inum_hash_init(hammer2_pfs_t *);

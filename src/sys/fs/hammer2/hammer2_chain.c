@@ -1626,7 +1626,20 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 			 *	 still be flushed.
 			 */
 			if (dedup_off) {
+				hammer2_off_t odata_off = chain->bref.data_off;
+
+				/*
+				 * XXX Linux: the block is marked first.  One
+				 * whose mark failed may be free, so the chain
+				 * keeps what it had and the modify fails.
+				 */
 				chain->bref.data_off = dedup_off;
+				error = hammer2_freemap_adjust(hmp,
+				    &chain->bref, HAMMER2_FREEMAP_DORECOVER);
+				if (error)
+					chain->bref.data_off = odata_off;
+			}
+			if (dedup_off && error == 0) {
 				if ((int)(dedup_off & HAMMER2_OFF_MASK_RADIX))
 					chain->bytes = 1 <<
 					    (int)(dedup_off &
@@ -1639,11 +1652,9 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 				atomic_add_int(&hammer2_count_chain_modified,
 				    -1);
 				hammer2_pfs_memory_wakeup(chain->pmp, -1);  /* XXX Linux: upstream's */
-				hammer2_freemap_adjust(hmp, &chain->bref,
-				    HAMMER2_FREEMAP_DORECOVER);
 				atomic_set_int(&chain->flags,
 				    HAMMER2_CHAIN_DEDUPABLE);
-			} else {
+			} else if (dedup_off == 0) {
 				error = hammer2_freemap_alloc(chain,
 				    chain->bytes);
 				atomic_clear_int(&chain->flags,

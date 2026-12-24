@@ -1474,6 +1474,33 @@ mean nothing calls it. The fix is staged in `doc/upstream/` as two patches,
 one against DragonFly and one against the three ports, which is where
 work waiting to be filed upstream goes. They are not applied here.
 
+## A recovery that fails refuses the mount
+
+After a crash the freemap can be behind the tree, and `hammer2_recovery()`
+marks every block written since the freemap's last flush as allocated. The
+original and the three ports mount the volume read-write whatever that
+returned ("XXX do something with error"), and `hammer2_freemap_adjust()`
+returns nothing at all, so a block it could not mark is a line in the log. The
+next sync then commits a header that calls the freemap current. No later mount
+runs the recovery again, and the allocator can hand out blocks of live files.
+
+Here `hammer2_freemap_adjust()` returns its error, the scan keeps it and the
+status of the flush it makes at each PFS root, and a recovery that ends in error
+puts the device in error before the mount is refused. The device in error is
+the part that matters: the teardown after the refusal flushes what is dirty, and
+without it that flush would commit the half-made freemap. A read-only mount is
+offered in the message, reaches the files, and refuses a remount to read-write
+for as long as the device is open. A failure of `hammer2_fixup_pfses()` alone
+does not refuse: it leaves a snapshot's label unread and costs no block.
+
+`hammer2_freemap_adjust()` has one more caller, a write that shares a block an
+earlier write stored. The mark is made before the chain takes the shared
+block's address, so a mark that fails fails the write and the chain keeps the
+block it had.
+
+`script/recovery-refuse.sh` reads it, with a damaged tree block and a damaged
+freemap leaf, and the module from before the change as its control.
+
 ## The cluster transport is a descriptor, and on Linux it must be a socket
 
 DragonFly's kernel never opens a cluster connection. The userland daemon,

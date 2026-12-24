@@ -847,6 +847,9 @@ lines and an unnamed prototype argument. No category is new.
 2,105 to 2,106 with what the review of those three found: one BSD-style
 return. No category is new.
 
+2,106 to 2,107 with a recovery that fails refusing the mount: one `EIO` in the
+module's own sign. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

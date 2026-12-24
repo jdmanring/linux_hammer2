@@ -589,7 +589,7 @@
 1 return of an errno should typically be negative (ie: return -EINPROGRESS)
 3 return of an errno should typically be negative (ie: return -EINTR)
 73 return of an errno should typically be negative (ie: return -EINVAL)
-31 return of an errno should typically be negative (ie: return -EIO)
+32 return of an errno should typically be negative (ie: return -EIO)
 1 return of an errno should typically be negative (ie: return -EISDIR)
 1 return of an errno should typically be negative (ie: return -EKEYEXPIRED)
 11 return of an errno should typically be negative (ie: return -ENOENT)

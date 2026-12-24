@@ -865,6 +865,20 @@ driven on this port by the debug build's `fail_cache_flush`.
 `bugs.dragonflybsd.org` was not searched, for the proof-of-work reason
 above, so it is not claimed unreported.
 
+## hammer2_vfsops-recovery-error-ignored
+
+`dragonfly-hammer2_vfsops-recovery-error-ignored.md`, a note and no patch: what
+a mount does when its recovery fails is each system's policy.
+
+Still present at head on 2026-12-24, read through the forge API: DragonFly
+`655836cb9055` at `sys/vfs/hammer2/hammer2_vfsops.c:1357` to `:1360`, and
+Kusumi's FreeBSD, NetBSD and OpenBSD heads (`3df307f7db9d`, `64095c3947f2`,
+`a3747df96660`) at `:910`, `:1016` and `:865` of
+`src/sys/fs/hammer2/hammer2_vfsops.c`, each with the comment "XXX do something
+with error". Reproduced on this port and not on a BSD.
+`bugs.dragonflybsd.org` was not searched, for the proof-of-work reason above,
+so it is not claimed unreported.
+
 ## kern_dmsg-deferred-abort-after-create
 
 `dragonfly-kern_dmsg-deferred-abort-after-create.patch`.

@@ -326,6 +326,16 @@ write). Each such `fsync` wakes the
 other master's pass, so on a healthy link it costs one pass of the
 changed files and one round trip.
 
+### When a volume mounts read-only and not read-write
+
+After a crash the first writable mount brings the map of free space up to date.
+If it cannot, because a block of the volume does not read or fails its
+checksum, the mount is refused and the kernel log says "the freemap could not
+be brought up to date after an interrupted write". Nothing has been written.
+Mount it with `-o ro`, copy the files off, and look at the disk; `fsck_hammer2`
+names the blocks that fail. A read-only mount stays read-only: a remount to
+read-write is refused as well.
+
 ### What a save guarantees
 
 What is still there after a loss, by what the program was told. Two and

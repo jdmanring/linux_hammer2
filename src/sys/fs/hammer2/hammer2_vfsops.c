@@ -2517,9 +2517,20 @@ next_hmp:
 		 */
 		if (!hmp->rdonly) {
 			error = hammer2_recovery(hmp);
-			if (error == 0)
-				error |= hammer2_fixup_pfses(hmp);
-			/* XXX do something with error */
+			/*
+			 * XXX Linux: upstream and the ports mount the volume
+			 * here whatever the recovery said.  The remount path
+			 * refuses, and so does this.
+			 */
+			if (error) {
+				hammer2_unmount_helper(NULL, NULL, hmp);
+				hammer2_lk_unlock(&hammer2_mntlk);
+				hstrfree(devstr);
+				deactivate_locked_super(sb);
+				return (hammer2_vfs_errno(hammer2_error_to_errno(error)));
+			}
+			/* A label it cannot read is printed and costs no block. */
+			hammer2_fixup_pfses(hmp);
 		}
 
 		/*
@@ -3019,6 +3030,19 @@ hammer2_recovery(hammer2_dev_t *hmp)
 
 	hammer2_trans_done(hmp->spmp, 0);
 
+	/*
+	 * XXX Linux: a freemap brought up to date in part would be committed
+	 * by the next sync, whose header then says it is current, and no later
+	 * mount would recover the rest: blocks of live files stay free to the
+	 * allocator.  So the device goes in error, no header follows, and both
+	 * callers refuse to write.
+	 */
+	if (error) {
+		pr_err(KBUILD_MODNAME ": %pg: the freemap could not be brought up to date after an interrupted write (error %08x). The volume is unchanged; a read-only mount (-o ro) reaches its files\n",
+		    file_bdev(hmp->bdev_file), error);
+		WRITE_ONCE(hmp->wrerror, 1);
+	}
+
 	return (error);
 }
 
@@ -3032,10 +3056,17 @@ hammer2_recovery_scan(hammer2_dev_t *hmp, hammer2_chain_t *parent,
 	const hammer2_inode_data_t *ripdata;
 	int tmp_error, rup_error, error, first;
 
-	/* Adjust freemap to ensure that the block(s) are marked allocated. */
-	if (parent->bref.type != HAMMER2_BREF_TYPE_VOLUME)
-		hammer2_freemap_adjust(hmp, &parent->bref,
+	/*
+	 * Adjust freemap to ensure that the block(s) are marked allocated.
+	 * XXX Linux: an error here and at the leaf below ends the recovery,
+	 * where upstream's returns nothing.
+	 */
+	if (parent->bref.type != HAMMER2_BREF_TYPE_VOLUME) {
+		error = hammer2_freemap_adjust(hmp, &parent->bref,
 		    HAMMER2_FREEMAP_DORECOVER);
+		if (error)
+			return (error);
+	}
 
 	/* Check type for recursive scan. */
 	switch (parent->bref.type) {
@@ -3119,7 +3150,7 @@ hammer2_recovery_scan(hammer2_dev_t *hmp, hammer2_chain_t *parent,
 		/* If this is a leaf. */
 		if (chain == NULL) {
 			if (bref.mirror_tid > sync_tid)
-				hammer2_freemap_adjust(hmp, &bref,
+				rup_error |= hammer2_freemap_adjust(hmp, &bref,
 				    HAMMER2_FREEMAP_DORECOVER);
 			continue;
 		}
@@ -3142,7 +3173,7 @@ hammer2_recovery_scan(hammer2_dev_t *hmp, hammer2_chain_t *parent,
 		if (tmp_error == 0 &&
 		    (bref.flags & HAMMER2_BREF_FLAG_PFSROOT) &&
 		    (chain->flags & HAMMER2_CHAIN_ONFLUSH))
-			hammer2_flush(chain,
+			tmp_error = hammer2_flush(chain, /* XXX Linux: kept */
 			    HAMMER2_FLUSH_TOP | HAMMER2_FLUSH_ALL);
 		rup_error |= tmp_error;
 	}
@@ -3891,6 +3922,8 @@ hammer2_remount_impl(hammer2_dev_t *hmp)
 	hammer2_volume_t *vol;
 	int i, error;
 
+	if (hammer2_dev_in_error(hmp))	/* Linux: a recovery that failed */
+		return (EIO);
 	for (i = 0; i < hmp->nvolumes; ++i) {
 		vol = &hmp->volumes[i];
 		error = hammer2_access_devvp(vol->dev->bdev_file, 0);
