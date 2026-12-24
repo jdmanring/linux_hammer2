@@ -727,7 +727,9 @@ when it does. Criteria are still written when the step starts.
   fell out returns by passes beside live writes and one final pass with writes
   held. A log that cannot be replayed is refused by name.
 - **P10, copies on one host.** The `ncopies` the inode already carries, by
-  directory and by file, for data and for metadata. A read that fails its
+  directory and by file, for data and for metadata. Two copies of the metadata
+  on a single disk are its first piece: a mirror helps who has two disks, and
+  a laptop has one, where Btrfs keeps two by default. A read that fails its
   check takes another copy and writes the bad one again from it, and a device
   that fails its writes goes offline alone. A volume short of a copy says so,
   and refuses by name what it can no longer promise. Fewer copies at the write
@@ -773,7 +775,9 @@ when it does. Criteria are still written when the step starts.
   what the caches answer, space by kind, what compression and deduplication
   save, bytes written for each byte asked, latency spread, the holder, the
   term, each member's lag and last acknowledged change, who votes, and what
-  failed and recovered when. Machine-readable, an event for each fault, and no
+  failed and recovered when. The error counts are read without privilege, a
+  file for each device, so that a disk check needs no root. Machine-readable,
+  an event for each fault, and no
   assumption about the init system. A report file to attach to a bug, with no
   name, key or content of the user's in it.
 - **P18, codes and failure domains.** Erasure coding, and placement that knows
@@ -813,7 +817,10 @@ when it does. Criteria are still written when the step starts.
   `O_TMPFILE`, `RENAME_EXCHANGE`, `RENAME_WHITEOUT`, idmapped mounts, the
   label and shutdown ioctls, `fallocate()` that inserts and collapses a range
   and says plainly what it reserves, and a file handle that a reformatted
-  volume refuses. `O_DIRECT` opened and served through the cache without
+  volume refuses. The two rename flags come first: overlayfs moves a file of
+  an image and removes a directory of one with them (`fs/overlayfs/dir.c`), so
+  a container whose writable layer is on this filesystem cannot install a
+  package without them. `O_DIRECT` opened and served through the cache without
   staying in it, the kernel's own `RWF_DONTCACHE`, so that a virtual machine
   or a database that insists on it runs and no block is held twice. The
   refusal of today was a decision, and is taken back because it turns those
@@ -821,7 +828,13 @@ when it does. Criteria are still written when the step starts.
 - **P23, attributes.** `user.*`, `trusted.*` and `security.*`, POSIX ACLs,
   file capabilities, SELinux labels, project ids, inode generations, and names
   that ignore case, by directory. Where each lives beside a 1 KiB inode is the
-  note's first answer. The note says how a volume names what it carries, when
+  note's first answer. A candidate for the small ones is the inode's name
+  area: an ordinary inode's name is in its directory entry, the area holds 18
+  bytes made from the inode number, and the write-back of an inode copies its
+  metadata alone, here and on DragonFly. That is a reading, so the first act is
+  a pattern in the other 238 bytes and DragonFly's own changes of mode, owner,
+  size and name over it. A capability kept there must be ignored once another
+  system has written the file. The note says how a volume names what it carries, when
   an older reader may read it, when it must refuse, and how one goes back. A
   volume that DragonFly reads today it goes on reading: a form an older reader
   would have to refuse is never a default, and is put to the maintainer by
@@ -851,7 +864,8 @@ when it does. Criteria are still written when the step starts.
   nothing, and a cluster outlives its restart. A member restored from an old
   image refused.
 - **P27, machines.** arm64 with 16 and 64 KiB pages, RISC-V, a big-endian
-  reader or its refusal, disks of 4 KiB sectors and those that only say 512,
+  reader or its refusal, a volume on `dm-crypt`, which two pages here advise
+  and no run has read, disks of 4 KiB sectors and those that only say 512,
   thin devices, a device reached by several paths, suspend, and two physical
   hosts for the clock the lease rests on. Power pulled from real machines,
   with disks whose write cache is known, and written beside it what that shows
@@ -883,7 +897,9 @@ when it does. Criteria are still written when the step starts.
   living on a HAMMER2 root through upgrades and rollbacks, what an upgrade and
   a downgrade may do to a volume, a library and a command line held stable, a
   boot loader that reads a volume or the page that says where `/boot` goes
-  instead, a table of what runs on which, the longterm kernels last of all,
+  instead, a table of what runs on which, the capability table as a file a
+  program can read, the kernel's own fuzzer (syzkaller) run over the driver
+  beside this tree's, the longterm kernels last of all,
   once development is complete, a private way to report a security fault, a
   branch for its fix and a notice when it is out, steps for installing,
   recovering and retiring a volume that holds someone's only copy, users who
@@ -911,7 +927,8 @@ when it does. Criteria are still written when the step starts.
   found, a volume read by scanning its blocks when no root is left, for which
   Dillon wanted a mark and a parent in every inode, and an interrupted repair
   that can be run again. It says what it would change before it changes
-  anything.
+  anything, and its exit status tells repaired, repaired with a loss, and not
+  repaired apart.
 
 ### What only HAMMER2 does, and what finishes it
 
