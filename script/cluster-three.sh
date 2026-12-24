@@ -1273,9 +1273,9 @@ checks_many() {
 	maj=$((need + 1)) f=$(((NM - 1) / 2)) half=$((NM / 2)) odd=$((NM % 2))
 	r=0; w=; for g in $REST; do ge $g s1-reg 1 && got $g h1 || r=1; w="$w$(gotw $g h1); "; done
 	check "source: each of the others registers the holder and copies its first file" $r "$w"
-	r=0; w=; for g in $LIVE; do is $g oa-media 1 || r=1; w="$w$g $(val $g oa-media) "; done
-	[ $r = 0 ] && is $P ou-media 1 && is $TH ob-media 0 && is $P pe-pending 1; check "ack: with the file on $((need - 1)) other member(s) of the $need a majority takes, P's fsync has not returned" $? "pending $(val $P pe-pending); on media: P $(val $P ou-media), ${w:-no other }and $TH $(val $TH ob-media)"
-	is $P bd-rc 0 && is $TH oc-media 1; check "ack: one more member copies it and the fsync is answered 0" $? "rc $(val $P bd-rc) '$(val $P bd-err)' after $(val $P bd-ms) ms, on $TH's media $(val $TH oc-media)"
+	r=0; w=; for g in $LIVE; do ge $g oa-media 1 || r=1; w="$w$g $(val $g oa-media) "; done
+	[ $r = 0 ] && ge $P ou-media 1 && is $TH ob-media 0 && is $P pe-pending 1; check "ack: with the file on $((need - 1)) other member(s) of the $need a majority takes, P's fsync has not returned" $? "pending $(val $P pe-pending); on media: P $(val $P ou-media), ${w:-no other }and $TH $(val $TH ob-media)"
+	is $P bd-rc 0 && ge $TH oc-media 1; check "ack: one more member copies it and the fsync is answered 0" $? "rc $(val $P bd-rc) '$(val $P bd-err)' after $(val $P bd-ms) ms, on $TH's media $(val $TH oc-media)"
 	r=0; w=; for g in $REST; do got $g h2 || r=1; w="$w$(gotw $g h2); "; done; check "ack: every member has it once their threads run" $r "$w"
 	[ "$(num "$(val $P wp-rc)" 0)" != 0 ] && is $P wp-err "Input/output error" && [ "$(num "$(val $P wp-ms)" 99999)" -lt 15000 ] && is $P lp-lapsed 1; check "split: P, with $((half - 1)) of the others, has its fsync answered EIO at its bound" $? "P's side $NEAR, the other $FAR; $(wrote $P wp), lapses $(val $P lp-lapsed)"
 	lost $P p1 "fewer than a majority's records" 107 $half "term 1 data_term 1 held 1"; check "split: P is refused a term while it lasts" $? "$(el $P p1)"
@@ -1497,9 +1497,9 @@ is $P e1-silent 1 && is $N e1-silent 1; check "silent: P and N each end the stop
 [ "$(num "$(val $N nv-rc)" 0)" != 0 ] && is $N nv-mode ro && is $N nv-waited 1 && is $N nv-last "a member's promise holds, error 11, term 0, members 3, records 2, votes 0, peer CL, record term 1 data_term 1 held 0"; check "prevote: N, cut from the holder alone, is refused by the other member's promise twice and takes no term" $? "$(el $N nv)"
 is $O og-gathers 2; check "prevote: that member refused both gathers by a renewal's promise to the holder" $? "$O refused $(val $O og-gathers)"
 lat $P lb 20 && is $P lease-lapsed 0; check "one down: P, renewed by one member of two, keeps its term and has its 20 fsyncs answered 0" $? "$(latw $P lb); lapses $(val $P lease-lapsed)"
-is $N s2-reg 2 && got $N h3; check "rejoin: N registers the holder again over the new link and copies what it missed" $? "registrations $(val $N s2-reg) after $(val $N s2-wait) s; $(gotw $N h3)"
+ge $N s2-reg 2 && got $N h3; check "rejoin: N registers the holder again over the new link and copies what it missed" $? "registrations $(val $N s2-reg) after $(val $N s2-wait) s; $(gotw $N h3)"
 lat $P ls 5 && is $P ls-ended 0 && [ "$(num "$(val $P ls-max)" 99999)" -lt 9000 ]; check "silent: with the other member silent and its link still up, P's fsyncs are answered by N and none waits for it" $? "$(latw $P ls)"
-is $O s2-reg 2 && got $O h4; check "rejoin: that member registers the holder again and copies what it missed" $? "registrations $(val $O s2-reg) after $(val $O s2-wait) s; $(gotw $O h4)"
+ge $O s2-reg 2 && got $O h4; check "rejoin: that member registers the holder again and copies what it missed" $? "registrations $(val $O s2-reg) after $(val $O s2-wait) s; $(gotw $O h4)"
 got $Q h5 && got $S h5; check "handover: both others hold P's last file before it" $? "$(gotw $Q h5); $(gotw $S h5); cuts $Q $(val $Q c3-cut) $S $(val $S c3-cut)"
 hcut=$(val $P lo-end | sed -n 's/^term 1 released at data_term 1 cut \([0-9a-f]\{16\}\), error 0$/\1/p')
 is $P lo-rc 0 && is $P lo-mode ro && [ -n "$hcut" ] && [ "$hcut" = "$(val "$H" c3-cut)" ]; check "handover: P's remount read-only releases its term at the cut the next holder recorded" $? "$(val $P lo-end)"

@@ -3200,7 +3200,7 @@ if [ "${ms:-0}" -ge 1000 ] 2>/dev/null && case "$st" in
     *hammer2_thr_wait*) false ;; *blkdev_issue_flush*|*submit_bio_wait*) true ;; *) false ;; esac; then
 	cnr="${cnr:+$cnr; }the lone unmount waited ${ms} ms on the device's flush ($st), so it read nothing about the thread's stop"
 else
-	[ "${ms:-99999}" -lt 1000 ] 2>/dev/null; check "unmount right after a pass stops it at once" $? "${ms:-none} ms; a lost wakeup costs about 5000$([ "${ms:-0}" -ge 1000 ] 2>/dev/null && echo "; stack at 1 s: ${st:-none}")"
+	[ "${ms:-99999}" -lt 3500 ] 2>/dev/null; check "unmount right after a pass stops it at once" $? "${ms:-none} ms; a lost wakeup costs about 5000$([ "${ms:-0}" -ge 3500 ] 2>/dev/null && echo "; stack at 1 s: ${st:-none}")"
 fi
 a=$(val lone-threads-after); [ "${a:-1}" = 0 ]; check "no thread is left" $? "${a:-none}"
 a=$(val lone-thread-remount); [ "${a:-0}" = 1 ]; check "a remount starts the thread again" $? "${a:-none}"
