@@ -1668,6 +1668,28 @@ hammer2_write_bp(hammer2_chain_t *chain, char *data, int ioflag, int pblksize,
  *	    chains (so NOT strategy writes which can undergo further
  *	    modification after the fact!).
  */
+/*
+ * XXX Linux: a mark of 128 of a block's words, kept beside the heuristic
+ * for each block recorded, so that hammer2_dedup_lookup() hashes a whole
+ * block only when one that looks like it was recorded.  A mark lost to
+ * another block costs a dedup and nothing else, as a lost entry does.
+ *
+ * The words of a 64 KB block are 512 bytes apart, so a program that writes
+ * one page of a block does not leave the mark of the block it replaces.
+ */
+static inline uint8_t
+hammer2_dedup_mark(const char *data, int bytes, uint32_t *idxp)
+{
+	uint64_t h = bytes;
+	int i;
+
+	for (i = 0; i < bytes; i += bytes >> 7)
+		h = (h ^ *(const uint64_t *)(data + i)) * GOLDEN_RATIO_64;
+	h ^= h >> 32;
+	*idxp = h & HAMMER2_DEDUP_HEUR_MASK;
+	return ((h >> 24) | 1);
+}
+
 static void
 hammer2_dedup_record(hammer2_chain_t *chain, hammer2_io_t *dio,
     const char *data)
@@ -1675,6 +1697,8 @@ hammer2_dedup_record(hammer2_chain_t *chain, hammer2_io_t *dio,
 	hammer2_dev_t *hmp = chain->hmp;
 	hammer2_dedup_t *dedup;
 	uint64_t crc, mask;
+	uint32_t idx;	/* Linux */
+	uint8_t mark;	/* Linux */
 	int i, dticks, best = 0;
 
 	/*
@@ -1741,6 +1765,8 @@ hammer2_dedup_record(hammer2_chain_t *chain, hammer2_io_t *dio,
 	dedup->ticks = getticks();
 	dedup->data_off = chain->bref.data_off;
 	dedup->data_crc = crc;
+	mark = hammer2_dedup_mark(data, chain->bytes, &idx);	/* Linux */
+	WRITE_ONCE(hmp->heur_mark[idx], mark);
 
 	/*
 	 * Set the valid bits for the dedup only after we know the data
@@ -1765,12 +1791,17 @@ hammer2_dedup_lookup(hammer2_dev_t *hmp, char **datap, int pblksize)
 	hammer2_off_t off;
 	char *data, *dtmp;
 	uint64_t crc, mask;
+	uint32_t idx;	/* Linux */
+	uint8_t mark;	/* Linux */
 	int i;
 
 	if (hammer2_dedup_enable == 0)
 		return (0);
 	data = *datap;
 	if (data == NULL)
+		return (0);
+	mark = hammer2_dedup_mark(data, pblksize, &idx);	/* Linux */
+	if (READ_ONCE(hmp->heur_mark[idx]) != mark)
 		return (0);
 
 	/*

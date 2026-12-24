@@ -1166,6 +1166,7 @@ struct hammer2_dev {
 	hammer2_off_t		free_reserved;	/* nominal free reserved */
 	hammer2_off_t		heur_freemap[HAMMER2_FREEMAP_HEUR_SIZE];
 	hammer2_dedup_t		heur_dedup[HAMMER2_DEDUP_HEUR_SIZE];
+	uint8_t			heur_mark[HAMMER2_DEDUP_HEUR_SIZE];	/* Linux */
 	hammer2_iostat_t	iostat_read;	/* read I/O stat */
 	hammer2_iostat_t	iostat_write;	/* write I/O stat */
 };
