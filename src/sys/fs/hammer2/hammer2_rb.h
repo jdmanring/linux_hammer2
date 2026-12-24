@@ -106,6 +106,8 @@ struct name {								\
 
 #define _RB_PROTOTYPE_SCAN(name, type, field, STORQUAL)			\
 STORQUAL int name##_RB_SCAN(struct name *, int (*)(struct type *, void *),\
+			int (*)(struct type *, void *), void *);\
+STORQUAL int name##_RB_SCAN_NOLK(struct name *, int (*)(struct type *, void *),\
 			int (*)(struct type *, void *), void *)
 
 /* generate */
@@ -144,7 +146,7 @@ static __inline int							\
 _##name##_RB_SCAN(struct name *head,					\
 		int (*scancmp)(struct type *, void *),			\
 		int (*callback)(struct type *, void *),			\
-		void *data)						\
+		void *data, const int inprog)				\
 {									\
 	struct name##_scan_info info;					\
 	struct type *best;						\
@@ -176,8 +178,10 @@ _##name##_RB_SCAN(struct name *head,					\
 	count = 0;							\
 	if (best) {							\
 		info.node = RB_NEXT(name, head, best);			\
-		info.link = RB_INPROG(head);	/* XXX Linux: see above */\
-		RB_INPROG(head) = &info;					\
+		if (inprog) {			/* XXX Linux: see above */\
+			info.link = RB_INPROG(head);			\
+			RB_INPROG(head) = &info;			\
+		}							\
 		while ((comp = callback(best, data)) >= 0) {		\
 			count += comp;					\
 			best = info.node;				\
@@ -185,7 +189,8 @@ _##name##_RB_SCAN(struct name *head,					\
 				break;					\
 			info.node = RB_NEXT(name, head, best);		\
 		}							\
-		name##_scan_info_done(&info, head);			\
+		if (inprog)						\
+			name##_scan_info_done(&info, head);		\
 		if (comp < 0)	/* error or termination */		\
 			count = comp;					\
 	}								\
@@ -198,10 +203,26 @@ name##_RB_SCAN(struct name *head,					\
 		int (*callback)(struct type *, void *),			\
 		void *data)						\
 {									\
-	return _##name##_RB_SCAN(head, scancmp, callback, data);	\
+	return _##name##_RB_SCAN(head, scancmp, callback, data, 1);	\
+}									\
+									\
+/*									\
+ * XXX Linux: DragonFly's, for a scan whose lock is held from end to	\
+ * end, so that nothing is removed under it.  It writes nothing to the	\
+ * head, so holders of the lock shared can scan at once.		\
+ */									\
+STORQUAL int								\
+name##_RB_SCAN_NOLK(struct name *head,					\
+		int (*scancmp)(struct type *, void *),			\
+		int (*callback)(struct type *, void *),			\
+		void *data)						\
+{									\
+	return _##name##_RB_SCAN(head, scancmp, callback, data, 0);	\
 }
 
 #define RB_SCAN(name, root, cmp, callback, data) 			\
 				name##_RB_SCAN(root, cmp, callback, data)
+#define RB_SCAN_NOLK(name, root, cmp, callback, data) 			\
+				name##_RB_SCAN_NOLK(root, cmp, callback, data)
 
 #endif /* !_FS_HAMMER2_RB_H_ */

@@ -1949,7 +1949,8 @@ hammer2_chain_find(hammer2_chain_t *parent, hammer2_key_t *key_nextp,
 	info.key_end = key_end;
 	info.key_next = *key_nextp;
 
-	RB_SCAN(hammer2_chain_tree, &parent->core.rbtree,
+	/* XXX Linux: _NOLK, the lookup holds the spinlock shared */
+	RB_SCAN_NOLK(hammer2_chain_tree, &parent->core.rbtree,
 	    hammer2_chain_find_cmp, hammer2_chain_find_callback, &info);
 	*key_nextp = info.key_next;
 
@@ -2560,7 +2561,7 @@ again:
 		hammer2_chain_countbrefs(parent, base, count);
 
 	/* Combined search. */
-	hammer2_spin_ex(&parent->core.spin);
+	hammer2_spin_sh(&parent->core.spin);	/* XXX Linux: was _ex */
 	chain = hammer2_combined_find(parent, base, count, key_nextp, key_beg,
 	    key_end, &bref);
 	generation = parent->core.generation;
@@ -2568,7 +2569,7 @@ again:
 	/* Exhausted parent chain, iterate. */
 	if (bref == NULL) {
 		KKASSERT(chain == NULL);
-		hammer2_spin_unex(&parent->core.spin);
+		hammer2_spin_unsh(&parent->core.spin);
 		if (key_beg == key_end)	/* Short cut single-key case. */
 			return (NULL);
 
@@ -2603,7 +2604,7 @@ again:
 		how_ind = HAMMER2_RESOLVE_NEVER |
 		    (how_maybe & HAMMER2_RESOLVE_SHARED);
 	if (chain == NULL) {
-		hammer2_spin_unex(&parent->core.spin);
+		hammer2_spin_unsh(&parent->core.spin);
 		if (bsave.type == HAMMER2_BREF_TYPE_INDIRECT ||
 		    bsave.type == HAMMER2_BREF_TYPE_FREEMAP_NODE)
 			chain = hammer2_chain_get(parent, generation, &bsave,
@@ -2615,7 +2616,7 @@ again:
 			goto again;
 	} else {
 		hammer2_chain_ref(chain);
-		hammer2_spin_unex(&parent->core.spin);
+		hammer2_spin_unsh(&parent->core.spin);
 		/*
 		 * chain is referenced but not locked.  We must lock the
 		 * chain to obtain definitive state.
@@ -2975,14 +2976,14 @@ again:
 
 	next_key = 0;
 	bref_ptr = NULL;
-	hammer2_spin_ex(&parent->core.spin);
+	hammer2_spin_sh(&parent->core.spin);	/* XXX Linux: was _ex */
 	chain = hammer2_combined_find(parent, base, count, &next_key, key,
 	    HAMMER2_KEY_MAX, &bref_ptr);
 	generation = parent->core.generation;
 
 	/* Exhausted parent chain, we're done. */
 	if (bref_ptr == NULL) {
-		hammer2_spin_unex(&parent->core.spin);
+		hammer2_spin_unsh(&parent->core.spin);
 		KKASSERT(chain == NULL);
 		error |= HAMMER2_ERROR_EOF;
 		goto done;
@@ -3000,7 +3001,7 @@ again:
 		case HAMMER2_BREF_TYPE_VOLUME:
 		case HAMMER2_BREF_TYPE_FREEMAP:
 			/* Recursion, always get the chain. */
-			hammer2_spin_unex(&parent->core.spin);
+			hammer2_spin_unsh(&parent->core.spin);
 			chain = hammer2_chain_get(parent, generation, bref,
 			    how);
 			if (chain == NULL)
@@ -3011,7 +3012,7 @@ again:
 			 * No recursion, do not waste time instantiating
 			 * a chain, just iterate using the bref.
 			 */
-			hammer2_spin_unex(&parent->core.spin);
+			hammer2_spin_unsh(&parent->core.spin);
 			break;
 		}
 	} else {
@@ -3020,7 +3021,7 @@ again:
 		 * the bref.
 		 */
 		hammer2_chain_ref(chain);
-		hammer2_spin_unex(&parent->core.spin);
+		hammer2_spin_unsh(&parent->core.spin);
 		hammer2_chain_lock(chain, how);
 	}
 	if (chain && (bcmp(bref, &chain->bref, sizeof(*bref)) ||
