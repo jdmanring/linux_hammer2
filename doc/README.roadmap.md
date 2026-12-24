@@ -14,6 +14,8 @@ the one-page account of the same. `RELEASE_POLICY.md` is what a release
 promises the people who install it. The reasoning behind a step lives in
 its design note (`SYNC_DESIGN.md`, `CLUSTER_PROTOCOL_DESIGN.md`,
 `LEASE_PROTOCOL_DESIGN.md`) or in `README.porting.md`.
+`COMPETITIVE_GAP_ANALYSIS.md` sets the driver beside the filesystems it
+means to beat, and says which step here answers each place it is behind.
 
 ## At a glance
 
@@ -35,7 +37,7 @@ is left.
 | 0.9 | H6 | Nix-scale hardening | met at 0.9.5, 2026-09-07 |
 | 1.0 | qualification | Flagship qualification | met at 1.0.0, 2026-10-05 |
 | 1.1 | H7, P8 | Cluster writes under a lease | one criterion of seven met, four in part |
-| none yet | H7 | P9 to P20 | set when 1.1 is met |
+| none yet | H7 | P9 to P36, "What comes after 1.1" | set when 1.1 is met |
 
 ## Where we are
 
@@ -118,7 +120,17 @@ the line its work moves.
 7. Done at 1.0.181: the defects two outside reviews, the kernel's data-race
    detector and a reading of DragonFly's year of commits turned up, six
    rows from 1.0.176.
-8. The close: every criterion above mapped to its runs, the documents
+8. Speed, before the maintainer looks at the release: the whole driver
+   read and profiled by area in several rounds, reads, writes, metadata,
+   the cluster, processor time and whole operations. Every reading is on
+   the release kernel and alternates the module before a change and the
+   module after it in one boot, a fresh volume each time. A change stays
+   when the rounds agree that something got faster and nothing got
+   slower; a cost left alone has its reason in the record. No gain is
+   too small to take, and none is taken against the media, the order of
+   a flush or what `fsync` promises. The failure matrix runs again after
+   the last change.
+9. The close: every criterion above mapped to its runs, the documents
    swept by last-edit date, a hostile audit of the closure claim, the
    maintainer's own look at the release, and only then the 1.1.0 row and
    the `v1.1.0` tag.
@@ -153,7 +165,7 @@ compatibility class.
 The milestones carry stage names, H0 to H7, from a port plan written
 before this repository existed and held outside it, so they are defined
 here rather than cited. The completion plan past 1.0 numbers its steps
-P0 to P20. One table holds all three:
+P0 to P36. One table holds all three:
 
 | stage | what it produces | milestones | completion-plan steps |
 |---|---|---|---|
@@ -543,6 +555,48 @@ diverge: the format already defines a cluster as PFS roots sharing a
 port already carries, so it is smaller than the transport and nearer to
 what users ask of a cluster.
 
+### What comes after 1.1
+
+The aim past 1.1 is that someone choosing a filesystem for Linux chooses
+this one on its merits, against OpenZFS, Btrfs and bcachefs on one host
+and against the cluster filesystems on several.
+`COMPETITIVE_GAP_ANALYSIS.md` says row by row where the driver is ahead,
+level and behind, and a step exists because a row there needs it. Four
+rules order the work.
+
+- A gap that can lose data or strand a volume comes before a gap in
+  features, and a gap in features before a gap in speed.
+- What is already better is not given up to close a gap: nothing to replay
+  at a mount, snapshots at constant cost, deduplication with no table to
+  hold in memory, an `fsync` that a majority of hosts holds.
+- A row of that page moves on a run, never on a plan.
+- Speed is read at every step and not only at its own. A step reads what it
+  touched before and after, and one that makes an operation slower says so,
+  with the reason, or does not land.
+
+The steps fall into seven stretches. Each ends with a kind of user who had a
+reason not to choose HAMMER2 and has lost it.
+
+| stretch | steps | who can choose it at the end | what shows it |
+|---|---|---|---|
+| 1. Safe to leave alone | P21, P11's scrub, P17's counters, P24, P30's bench | someone with one machine who does not want to think about it | a volume filled and emptied for a week with no command run by hand; a block damaged under a mounted volume named by the scrub before anything reads it; a disk filled by root recovered in place |
+| 2. A disk may die | P23's note, P10, P11's repair, P36, P12 | someone with several disks who uses a ZFS or Btrfs mirror today | a disk pulled under load and replaced, every acknowledged write read back; a damaged volume repaired, and one past repair read from its blocks |
+| 3. Every program runs | P22, P28, P23, P31 | anyone whose software assumes what ext4, XFS and Btrfs provide, a distribution's package manager and a database among them | xfstests' generic tests run with each one skipped named as a decision; a distribution installed and upgraded on it |
+| 4. A server's storage | P16, P13, P25, P29, P18, P17's digests, P14, P15, P35, P30's costs | an operator who needs backups, quotas, encryption and a fast small `fsync` | a volume restored from its stream alone and compared file by file; a limit that refuses where it is set |
+| 5. Three hosts | P19, P27, P9, P26 | someone who runs a replicated pair with a failover script, or a storage cluster too large for the job | the writer's machine unplugged, and service back with nobody touching it, on real machines and in a time read from them |
+| 6. Every host at once | P32, P33, P34 | someone who runs GFS2, OCFS2 or CephFS so that several machines work on one tree | the same tree changed from three machines under a cut network, and every reader agreeing with the model |
+| 7. Shown | P20 | someone who believes no claim here without the run beside it | each row of the comparison on a run of both sides |
+
+Stretch 5 can run beside the others, since it shares almost no code with
+them. The rest are in the order of what a failure costs: a volume that
+fills, rots unseen or cannot be repaired loses data for everyone, and a
+missing `FICLONE` loses a user. The first two stretches are what production
+safety needs, the third what a general-purpose filesystem needs, the fourth
+and the fifth what large storage needs, and the sixth finishes the cluster Dillon designed.
+
+A step that changes what a user may rely on moves a row of
+`README.capabilities.md` by a named run, and is not closed by prose.
+
 ### The completion plan
 
 On 2026-10-06 the maintainer set the direction past 1.0: finish the
@@ -585,23 +639,323 @@ Rules it adds to the ones this tree already keeps:
 | P6 | the message core behind it: `kern_dmsg.c`, `hammer2_iocom.c`, `hammer2_msgops.c` | P5 | closed 2026-10-16 |
 | P7 | remote synchronization from an immutable source snapshot into a forked target, replaced only once verified | P6 | closed at 1.0.84, 2026-11-04 |
 | P8 | quorum across masters, and the seven cluster ioctls (`REMOTE_ADD`, `_DEL`, `_REP`, `_SCAN`, `SOCKET_GET`, `_SET`, `RECLUSTER`) | P7 | in progress, 1.1; "What 1.1 still needs" |
-| P9 | transaction replay and the reintegration of a stale master | P8 | open |
-| P10 | physical copies: read fallback, write replication, rebuild | P9 | open |
-| P11 | scrub on a mounted volume, and repair from a verified copy | P10 | open; scrub is `fsck_hammer2` offline today |
+| P9 | transaction replay and the reintegration of a stale master | P8, P19, P23's note | open |
+| P10 | physical copies on one host: read fallback, write replication, rebuild | P8 | open |
+| P11 | scrub on a mounted volume, and repair from a verified copy | the scrub P8, the repair P10 | open; scrub is `fsck_hammer2` offline today |
 | P12 | device add, remove, replace and evacuate | P11 | open |
-| P13 | subtree quota enforcement over the accounting the media already keeps | P4 | open |
-| P14 | logical encryption, once its interaction with copies and dedup is specified | P10, P13 | open |
-| P15 | the fsync shortcut through volume-header auxiliary space, only if the current format still supports it | P2 | design review first |
-| P16 | snapshot send and receive, and remote checkpoints | P9, P10 | open |
-| P17 | observability and stronger digests, as extensions | P16 | open |
+| P13 | subtree quota enforcement over the accounting the media already keeps | P4; its limits by project P23 | open |
+| P14 | logical encryption, once its interaction with copies and dedup is specified | P10, P13, P23's note | open |
+| P15 | the fsync shortcut through volume-header auxiliary space, only if the current format still supports it | P2, P30's bench | design review first |
+| P16 | snapshot send and receive, and remote checkpoints | P8 | open |
+| P17 | observability, and stronger digests as an extension | the counters and events P8, the digests P23's note | open |
 | P18 | erasure coding and failure-domain placement, as extensions | P12, P17 | design review first |
-| P19 | an executable model of the cluster state machine and a full fault campaign | P18 | open |
-| P20 | production qualification | P19 | open |
+| P19 | an executable model of the cluster state machine and a full fault campaign | P8, and before P9 or any change to the lease | open; the lease's election and membership have one since 1.0.175 |
+| P20 | production qualification, held to `COMPETITIVE_GAP_ANALYSIS.md`: each row it calls ahead or level has the same workload run on both, on one machine | the rest | open |
+| P21 | space that comes back by itself, and a full volume that recovers mounted | P8 | open |
+| P22 | what the format already allows and Linux programs ask for | P8 | open |
+| P23 | extended attributes, ACLs, capabilities, labels, project ids, and first the note on how a volume says it carries an extension | P22; the note P8 | design review first |
+| P24 | snapshots an operator can rely on | P8 | open |
+| P25 | compression and deduplication by policy, zstd, and the batch deduper Dillon specified | P23's note; its background half P12 | design review first |
+| P26 | the cluster as something to install, with takeover nobody has to perform | P19, P23's note, P27's two hosts | design review first |
+| P27 | other machines, and two physical hosts in the fleet | P8 | open |
+| P28 | what databases, virtual machines and image tools ask for | P22, P23's note | design review first |
+| P29 | placement across fast, slow and zoned devices | P12 | design review first |
+| P30 | speed: one bench over every rival on one machine, then the costs it ranks | P8 | open |
+| P31 | a release someone can install, keep and report a fault in | P8 | open |
+| P32 | coherent caches across hosts: Dillon's MESI protocol, with the lease's one writer first | P19, P26 | design review first |
+| P33 | any host may write: Dillon's quorum protocol, a two-phase commit among the masters | P9, P32, P35 | design review first |
+| P34 | the rest of the cluster Dillon drew: every node type, the proxy, groups of groups, the block device over the network | P33 | design review first |
+| P35 | the backend workers: no program waits on a stalled device or host | P8 | open |
+| P36 | a volume that will not mount: a checker that repairs, and a rescue that reads what is left | P11's scrub, P23's note | design review first |
 
-`HAMMER2IOC_BULKFREE_ASYNC`, the eighth ioctl absent here, depends on none
-of this and can land whenever its cancellation is specified. P13 depends
-only on P4, so it is the one step after P8 that does not wait on the
-cluster's chain of steps.
+P21 to P36 were added after the comparison and a second reading of
+Dillon's design, and five of the first plan's dependencies were
+corrected with them. Copies on one host touch no distributed state, so
+P10 does not wait for P9. A scrub that only reads needs no second copy,
+and reports damage while a backup still exists. The synchronization pass
+already moves a snapshot over a link, so a stream to a file waits for
+neither replay nor copies. Counters are what every later step is judged
+by, and so is the bench of P30, which no plan here had. A fault found in
+the model costs less than one found on guests, so the model comes before
+the next change to the lease and not after everything.
+
+Four pieces of work hold up several steps each, and are done first inside
+their stretch.
+
+- **The note on extensions** (P23's first act) comes before anything new is
+  written to the media: P17's digests, P25, P26's member set, P9's log, P36's rescue
+  marks.
+- **One mover of blocks.** Emptying a device, shrinking, spreading data over a
+  new one, moving cold data, compressing again and repacking small blocks
+  are the same act: put a block elsewhere and leave every snapshot that
+  shares it still sharing it. With no reference counts that is hard, and
+  Dillon left it as "a problem that needs solving". P12 solves it once, and
+  P25, P29 and P18 use it.
+- **The counters** (P17) and **the bench** (P30) are what every later step
+  is judged by.
+- **The model** (P19) comes before each change to who may write.
+
+```mermaid
+flowchart LR
+  P8 --> P21 & P22 & P24 & P16 & P17 & P30 & P31 & P35 & P10 & P19 & P27
+  P8 --> S[P11 scrub] --> R[P11 repair] --> P12 --> P29 & P18 & P25
+  P10 --> R
+  P22 --> P28
+  N --> P14 & P28
+  P30 --> P15
+  P8 --> N[P23 note] --> P17 & P25 & P26 & P36 & P9
+  P27 --> P26
+  P22 --> P23
+  N --> P23
+  S --> P36
+  P10 --> P14
+  P13 --> P14
+  P17 --> P18
+  P19 --> P9 & P26 --> P32 --> P33 --> P34
+  P9 --> P33
+  P35 --> P33
+```
+
+### What each open step holds
+
+The scope of a step, so that nothing asked for is lost between now and its
+design note. A step's own note may move a line to another step, and says so
+when it does. Criteria are still written when the step starts.
+
+- **P9, replay and return.** The short transaction log Dillon set apart as its
+  own task, kept by the writer until a majority has flushed. A master that
+  fell out returns by passes beside live writes and one final pass with writes
+  held. A log that cannot be replayed is refused by name.
+- **P10, copies on one host.** The `ncopies` the inode already carries, by
+  directory and by file, for data and for metadata. A read that fails its
+  check takes another copy and writes the bad one again from it, and a device
+  that fails its writes goes offline alone. A volume short of a copy says so,
+  and refuses by name what it can no longer promise. Fewer copies at the write
+  and the rest made behind it, as the 2015 design allows. The design note
+  chooses between that design's copy ids and the 2018 design's devices that
+  each reach everything from their own root.
+- **P11, scrub and repair.** Every block and every copy read and checked at a
+  rate the operator sets, paused and resumed, after a restart too, a damaged
+  block named by its files. Repair writes only from a copy that checks, is one
+  transaction, and is reported with what it replaced. The structure is checked
+  with it while mounted: every reference reaches a block that is allocated,
+  and none is lost.
+- **P12, devices.** Add, remove, replace, evacuate and shrink while mounted; a
+  spare taken into use; data spread over a new device; the mover of blocks;
+  small blocks repacked. A volume that another host has mounted is refused. A
+  lost device's contents rebuilt from the others.
+- **P13, quotas and reservations.** By directory tree, PFS, user, group and
+  project, for bytes and for inodes, with hard and soft limits and a grace
+  time, and space promised to a PFS. Metadata counted, and compressed data
+  both ways. The note decides first who pays for a block that snapshots or
+  deduplication share, and what `df` then says.
+- **P14, encryption.** As Dillon drew it: by file or tree, the keys with the
+  client, so that a server or a replica stores what it cannot read; names and
+  sizes hidden; compressed first and checked after. Then what he left open:
+  changing and revoking a key, keys held by a TPM, erasing by destroying a
+  key, a stream or a replica that stays encrypted, authenticity as something
+  apart from a check code, and where its nonce and tag live beside a block
+  reference of 128 bytes, and what deduplication or a discard may reveal.
+  `fscrypt` is weighed against it in the note.
+- **P15, the fsync shortcut.** Dillon's, through spare space in the volume
+  header. It is built only if P30 shows the need and no promise of `fsync` is
+  weakened.
+- **P16, streams and restore.** Full and incremental, resumed after a cut,
+  checked end to end, each increment made without the sender keeping the
+  snapshot before it, in a format another machine can keep, verify without
+  restoring it, and restore. A replica or a snapshot mounted by itself with
+  the master gone, and turned into a filesystem of its own, by one member or
+  by a majority together. A list of the copies kept, and for each how much a
+  restore would lose and how long it would take. A replica is never called a
+  backup.
+- **P17, seeing it.** Errors by device and block, a device's own health
+  report, scrub, repair and rebuild progress, operations and bytes a second,
+  what the caches answer, space by kind, what compression and deduplication
+  save, bytes written for each byte asked, latency spread, the holder, the
+  term, each member's lag and last acknowledged change, who votes, and what
+  failed and recovered when. Machine-readable, an event for each fault, and no
+  assumption about the init system. A report file to attach to a bug, with no
+  name, key or content of the user's in it.
+- **P18, codes and failure domains.** Erasure coding, and placement that knows
+  a controller, an enclosure, a host, a rack and a site. Scrub, repair and
+  rebuild from parity come with it.
+- **P19, the model.** The commit, the pass, a changing member set, revoked
+  reads and more than one writer, explored to a bound and beside the cells:
+  clocks that drift and jump, hosts suspended, frames late, repeated and out
+  of order, elections at once, devices failing in a commit. A holder of three
+  needs one other member and a holder of four or five needs two, so a cluster
+  of three cannot show that the count is right: every size up to eight is
+  modelled, and four, five and eight run on guests with the same splits and
+  losses.
+- **P20, shown.** Six workloads (a small machine, a desktop, builds and a Nix
+  store, one large server, a cluster, a very large volume), each with its
+  speed, middle and worst latencies, memory, processor time, space used,
+  recovery time and what a failure loses. How each grows with the volume, the
+  number of files and the number of hosts, how long a failure keeps the
+  service away, and how many steps an operator takes to find a fault and undo
+  it. All against rivals given the same redundancy and the same promise of
+  durability. On several hosts the rival is what people run today, a sent
+  stream and a failover script among them: steady writes with `fsync`, a lost
+  writer, a network cut two against one, a member's return, and what is there
+  afterwards. The time an `fsync` and a takeover may take is published from
+  those runs, and a release that exceeds it does not ship.
+- **P21, space.** `bulkfree` started by need, in the background and stoppable
+  (`HAMMER2IOC_BULKFREE_ASYNC`), in bounded memory. It finds free space by a
+  scan of every snapshot, since nothing counts references, so the note says
+  first how a scan can read only what changed since the last. Discard of what
+  it frees. Growth over several devices. A reserve that always leaves room for
+  a remove, for root as well. Emergency mode replaced by something that never
+  writes over a block a snapshot holds, which finishes a design Dillon called
+  incomplete. A fault in one volume that stops no other, and an allocation
+  that failed leaves the counts right.
+- **P22, Linux's interfaces.** Birth time, the file flags DragonFly sets,
+  `FICLONE`, `FIDEDUPERANGE` and a `copy_file_range()` that shares,
+  `O_TMPFILE`, `RENAME_EXCHANGE`, `RENAME_WHITEOUT`, idmapped mounts, the
+  label and shutdown ioctls, `fallocate()` that inserts and collapses a range
+  and says plainly what it reserves, and a file handle that a reformatted
+  volume refuses. `O_DIRECT` opened and served through the cache without
+  staying in it, the kernel's own `RWF_DONTCACHE`, so that a virtual machine
+  or a database that insists on it runs and no block is held twice. The
+  refusal of today was a decision, and is taken back because it turns those
+  programs away.
+- **P23, attributes.** `user.*`, `trusted.*` and `security.*`, POSIX ACLs,
+  file capabilities, SELinux labels, project ids, inode generations, and names
+  that ignore case, by directory. Where each lives beside a 1 KiB inode is the
+  note's first answer. The note says how a volume names what it carries, when
+  an older reader may read it, when it must refuse, and how one goes back. A
+  volume that DragonFly reads today it goes on reading: a form an older reader
+  would have to refuse is never a default, and is put to the maintainer by
+  name first.
+- **P24, snapshots.** Held against deletion, read-only by choice, several PFS
+  at one moment, a PFS put back in place, kept and dropped by age with the
+  `AUTOSNAP` type the format reserves, a moment for an application to be
+  consistent, an older volume header mounted to fetch what was there, and a
+  whole volume held at a moment, every PFS of it, and put back.
+- **P25, less space.** zstd with levels, compression and check codes by mount,
+  tree and file, data that does not compress recognized early, compression
+  again in the background. The batch deduper, in bounded memory; deduplication
+  kept inside a tree when asked, every match compared byte by byte; and
+  Dillon's unverified form, by tree, for data that can be fetched again.
+- **P26, a cluster to install.** A supported daemon with its keys and
+  addresses in `/etc/hammer2`, mutual identity by default, a member added,
+  removed or returned by one command, the state of all from one query. The
+  member set in the term, changed by a majority of the old set and of the new.
+  Takeover with no operator where a majority allows it. A member that votes
+  and holds no files. A key changed without an outage. What `fsync` promises
+  chosen by name, for `write`, `fdatasync` and `syncfs` too: this host's disk,
+  one other host, a majority, or this host now and the others after. A cut-off
+  member serves reads if it was told to, says how old they are, and a cluster
+  that has lost its majority goes on only by an operator's word. None of it is
+  lowered in silence. The rate of a pass bounded, and the network delay past
+  which a cluster is refused. The daemon carries links and reports: it grants
+  nothing, and a cluster outlives its restart. A member restored from an old
+  image refused.
+- **P27, machines.** arm64 with 16 and 64 KiB pages, RISC-V, a big-endian
+  reader or its refusal, disks of 4 KiB sectors and those that only say 512,
+  thin devices, a device reached by several paths, suspend, and two physical
+  hosts for the clock the lease rests on. Power pulled from real machines,
+  with disks whose write cache is known, and written beside it what that shows
+  of the disk and what of this driver.
+- **P28, databases and machines.** `NOWAIT` and io_uring paths that do not
+  block, swap files, fs-verity, and Dillon's files written in place for those
+  who give up snapshots of them. A read that goes past the cache is measured
+  before it is built: P30's bench on a fast device, a database and a virtual
+  machine, against P22's uncached reads, and it is built only if it is a
+  quarter faster or saves a quarter of the processor time on one of them. A
+  write past the cache is not built. The block must be copied before its check
+  code is taken, since the program may change it meanwhile; Btrfs copies there
+  for the same reason (`btrfs_dio_write()`, `IOMAP_DIO_BOUNCE`, Linux 7.4).
+- **P29, placement.** Metadata and small blocks on a fast device, a read cache
+  that can be lost, data moved by age, wear and policy, zoned devices.
+- **P30, speed.** ext4, XFS, Btrfs, OpenZFS and bcachefs, each as its manual
+  advises: large and small files, in order and at random, creates and removes,
+  a snapshot made and dropped among thousands, `fsync`, a scrub beside work, a
+  fast device with every processor writing. The first rounds are 1.1's ("The
+  order from here"); this step sets the driver beside its rivals, and its
+  readings are from then on what a later version is held to. The costs known
+  at 1.0.182 are a cold `stat`, where every lock of a block checks it again,
+  which Dillon's own list names; creates that do not go faster with more
+  writers; a cold read of 4 KiB at about twice ext4's time; and an `fsync` on
+  a lease, ten times one without. Mount time after a clean unmount, a scan
+  with ten thousand snapshots, and the memory it all takes are read there too.
+- **P31, a release.** Packages for two distributions, modules signed for
+  Secure Boot, an installer, an initramfs and a rescue system, a distribution
+  living on a HAMMER2 root through upgrades and rollbacks, what an upgrade and
+  a downgrade may do to a volume, a library and a command line held stable, a
+  boot loader that reads a volume or the page that says where `/boot` goes
+  instead, a table of what runs on which, the longterm kernels last of all,
+  once development is complete, a private way to report a security fault, a
+  branch for its fix and a notice when it is out, steps for installing,
+  recovering and retiring a volume that holds someone's only copy, users who
+  run it and a place their faults go, a second person who can review and
+  release.
+- **P32, coherent reads.** Every host reads what the writer last wrote, from
+  its own cache, until the masters take that right back. A stale read only
+  where it is asked for. What a disconnected host loses, and when.
+- **P33, many writers.** A client hands a change to any master; the masters
+  commit it among themselves in two phases, keep order where two changes meet,
+  and answer in the four ways Dillon lists, from asynchronous to flushed.
+  Different files, trees, names and byte ranges from different hosts at once,
+  each under a right of its own size, and nothing asked of another host for
+  work no other host is near. A lock a program takes on a file holds on every
+  host. The one-writer lease stays, and stays right, for those who want it.
+- **P34, the whole graph.** `CACHE`, `DUMMY`, `SOFT_SLAVE` and `SOFT_MASTER`:
+  a disk that only caches a cluster, a host that works on while cut off and is
+  reconciled after. The proxy for a host with fewer rights, and an
+  administrator who can take cache state back from it. Groups coherent inside
+  and synchronized between. A HAMMER2 device served to another host whole.
+- **P35, the workers.** Upstream's pool for each element: compression, checks
+  and device writes off the calling program, and a device or host that stops
+  answering waited for by nobody who does not need it.
+- **P36, rescue.** Offline repair of a structure, orphans and lost names
+  found, a volume read by scanning its blocks when no root is left, for which
+  Dillon wanted a mark and a parent in every inode, and an interrupted repair
+  that can be run again. It says what it would change before it changes
+  anything.
+
+### What only HAMMER2 does, and what finishes it
+
+These are the reasons to choose it, so each is finished before it is called
+done.
+
+| what | where it stands | what finishes it |
+|---|---|---|
+| A snapshot at no cost, writable, a filesystem like any other | works; read by many runs | P24, and P30's reading with ten thousand of them |
+| Nothing to replay after a crash | works; every flush leaves a whole filesystem | P15 without losing it, P21's scan cost, P36's older headers |
+| No reference counts, so a tree of any size is removed at once | works, and the space returns only when somebody runs `bulkfree` twice | P21; P12's mover |
+| Deduplication on for everyone, with no table | works among recent blocks | P25's batch pass, P17's figure of what it saves |
+| Many roots on one disk, local and clustered together | works; two leased roots with writers on different hosts since 1.0.182, `cluster-three.sh H2_THREE=two` | P13's space for each |
+| An `fsync` that a majority of ordinary hosts hold | works on two and three masters, taken over by hand | P26, then P32 and P33 |
+| Replication by meaning and not by block, so members may differ in layout | works between single devices | P10 and P12 under a member, P16 |
+| Little memory, because the kernel's own cache does the work | works at 2 GiB | P30's reading beside OpenZFS and Btrfs |
+| One format, read by DragonFly, the BSD ports and Linux | works both ways | P23's note, held to by every extension |
+
+### What the comparison asks of the lease
+
+The lease is the part of this driver no rival on one host has, and the
+cluster filesystems have what it lacks.
+
+- **A clock protects its readers.** GFS2 waits for a lost node to
+  be fenced, CephFS's object store refuses an evicted client's write, and
+  OCFS2 resets the node by a timer. Here each member writes its own disk,
+  so a lost holder's late write reaches nobody else's, and is never
+  acknowledged once a majority has a later term. The clock ends the lost
+  holder's own reads before that (`LEASE_PROTOCOL_DESIGN.md`, section 8).
+  P27 puts that clock on two machines before P26 claims a takeover time.
+- **Taking over is by hand.** It is the largest gap a user of three hosts
+  meets, and P26 is for it.
+- **Membership is counted, not named.** The operator's written order keeps
+  the members' rows alike. P26 replaces it with a member set in the term.
+- **One writer holds a whole PFS** where the others lock by inode or byte
+  range. Dillon's design has every host writing under a coherent cache, and
+  P32 and P33 build it, each from a written consistency model and P19's.
+  The lease is their ground: no safety rule of it is relaxed for a
+  benchmark, and it stays for those who want one writer.
+- **The failure matrix does not end with 1.1.** A release that touches the
+  lease reruns the cells of two and three masters, each with its control.
+  Two of those controls may never be dropped: an election that does not
+  compare what each member holds (`three-lost-nolevel`), and a replica that
+  does not ask its source's term (`three-handover-nohterm`).
 
 ### The steps closed so far
 
@@ -635,8 +989,8 @@ Each closed on its exit criteria, with the readings in
   readers on one file set at once (`storm.sh`), with 800-cycle soaks clean
   on the debug build (2 h 39 min) and the KASAN build (6 h 14 min), each
   with `fsck_hammer2` and the kernel log clean; and an export served by
-  `nfsd` under both export modes, 12 checks and 0 failed. `O_DIRECT` is
-  decided, under "Not on the roadmap".
+  `nfsd` under both export modes, 12 checks and 0 failed. `O_DIRECT` was
+  refused by a decision that P22 takes back.
 - **P3**, cache coherency, 2026-10-11 on the work queue's four exit
   criteria, after a first closing on its design note alone was reopened.
   The note is `doc/CCMS_DESIGN.md`. There is no state machine to port: the
@@ -766,6 +1120,9 @@ file recommends.
 | the 32-bit caller of the cluster ioctls | 1.1, criterion 5 | decided: refused. The port sets only `.unlocked_ioctl`, a 32-bit process reads `ENOTTY` from every ioctl, and `README.capabilities.md` says so with the trigger that would change it |
 | a KMSAN guest kernel | 1.1, criterion 5's validation | decided: not run. It is a fourth build of each kernel of record, by clang alone, and the record's entry for the ioctl races says so beside the KASAN reading |
 | a KCSAN guest kernel | 1.1 | decided: run once before the tag. Lockdep and KASAN do not see two threads that touch one plain word with no lock between them, and KCSAN had never been run. One build of the kernel of record, the lease's cells and `storm.sh`, every report in the module read to a fix or to why the race is harmless, and the record's entry says which |
+| what 1.2 is | nothing until 1.1 is met | recommended: stretch 1 of "What comes after 1.1", since each of its steps closes a gap that can strand a volume and none waits on the cluster |
+| `O_DIRECT` | P22 | ruled 2026-12-23: served through the page cache, uncached. The refusal's reason stands for the block itself, which is checked, compressed and shared whole, so a program's buffer never becomes one; a read past the cache is built only on P28's measurement |
+| whether one host or the cluster comes first after 1.1 | the order of the stretches | recommended: one host. Nobody runs three hosts on a filesystem that loses to its rivals on one |
 
 ## Decisions taken
 
@@ -809,6 +1166,13 @@ Each is a risk this file can name today, with what is done about it.
 - **The kernel moves.** The tree has no code for two kernels at once, so
   each move of the kernel of record rebuilds the guest kernels and reruns
   the fleet before a release says so.
+- **One maintainer, and a long plan.** One person writes, reviews and
+  releases this, and no kernel developer outside it has read the code. P31
+  asks for a second who can do both. Until then the order of the stretches is
+  the protection: each ends in something usable if the next never comes.
+- **A cluster on a slow link.** An `fsync` waits for another host, so its
+  time is the link's. Nothing stops a cluster being made over a wide-area
+  link today; P26 measures the delay past which one is refused.
 - **Review capacity.** An increment's review stops at three rounds, and
   some 1.0 releases say in their record that their last fixes were not
   independently audited. 1.1's closing audit is where each of those is read
@@ -823,18 +1187,8 @@ Each is a risk this file can name today, with what is done about it.
   `static_assert` refuses that build rather than corrupting quietly.
 - Kernels older than the kernel of record. The floor is 7.4 and moves with
   the pin; there is no conditional compilation on the version in the tree.
-- Serving `O_DIRECT`. DragonFly's HAMMER2 has no direct path either: its
-  `IO_DIRECT` means semi-synchronous, set by the reserve check, and every
-  read and write goes through the buffer cache because each block is
-  checksummed and possibly compressed on the way. The two systems differ
-  in what they do with the open flag, and the difference is stated here
-  because the behavior on this port is the opposite of a fallback rather
-  than the same thing under another name: a BSD direct open is served
-  from the buffer cache, while this port registers no `->direct_IO`, so
-  the kernel refuses the open with `EINVAL` at `fs/open.c` before any I/O
-  is attempted, and `doc/README.testing.md` records the same of the
-  latency instrument, which cannot use it for that reason. Revisited if a
-  workload a consumer runs on this port needs it.
+- Persistent memory mapped without the page cache (DAX). The hardware is
+  discontinued.
 - Replacing `hammer2-fuse`. It is an independent Rust reader of the same
   format over libhammer2, which is what makes it useful as a second reader: a
   disagreement between the two is a finding about one of them.

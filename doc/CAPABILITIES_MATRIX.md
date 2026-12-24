@@ -19,7 +19,7 @@ says so.
 | One writer among two or three hosts | limited, a development surface until 1.1.0 | up to eight masters under the lease (`doc/LEASE_PROTOCOL_DESIGN.md`): the one mounted read-write writes, the others are its replicas, and two remounts change them over | with two, either host lost stops reads and writes until it returns; with three, one lost leaves the other two working; a writer that lost its term is unmounted before it rejoins; two and three have been run; `doc/STATUS_SNAPSHOT.md` has what each member answers |
 | NFS export | supported | `exportfs` of a mounted PFS | read by `script/nfsd-export.sh` under both subtree modes |
 | `fallocate` | supported | `fallocate(1)`, including punch and zero range | no collapse or insert range (`EOPNOTSUPP`); an allocated range reserves no space and reads back as a hole, since the format stores no zero block |
-| `O_DIRECT` | not served | | by decision, `doc/README.roadmap.md`, "Not on the roadmap" |
+| `O_DIRECT` | not served | | P22 in `doc/README.roadmap.md` |
 | Stored atime | build option | `make HAMMER2_ATIME=1` | by default the access time moves in memory alone and reads as the modification time after a remount, as DragonFly reports it |
 | Grow a volume | supported | `hammer2 growfs <mnt>` | mounted, one device, to the size of its partition (`doc/README.capabilities.md`, "Growing a volume") |
 | A full volume | supported | a twentieth is kept back from users and half of that from root; removes go on until a quarter of it is left; free space with a remove and two `bulkfree` passes | `doc/USER_GUIDE.md`, "A full volume" |

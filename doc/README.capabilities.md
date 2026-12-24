@@ -105,7 +105,7 @@ takes its other path.
 | setgid directories | a file made in one takes its group, a directory its bit |
 | `renameat2` | plain and `RENAME_NOREPLACE`; `RENAME_EXCHANGE` and `RENAME_WHITEOUT` are `EINVAL` |
 | `O_TMPFILE` | `EOPNOTSUPP` |
-| `open` with `O_DIRECT` | `EINVAL`; `statx` reports no direct I/O alignment. Not planned (`doc/README.roadmap.md`, "Not on the roadmap") |
+| `open` with `O_DIRECT` | `EINVAL`; `statx` reports no direct I/O alignment. P22 in `doc/README.roadmap.md` |
 
 ### Attributes and times
 

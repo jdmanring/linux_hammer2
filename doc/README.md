@@ -8,6 +8,7 @@ Which file answers which question.
 | What does the driver do today, and what read it? | `README.status.md` |
 | What landed, in which commit, verified by what? | `../CHANGELOG.md` |
 | What are the milestones, and where is the tree against them? | `README.roadmap.md` |
+| Where is the driver ahead of OpenZFS, Btrfs, bcachefs and the cluster filesystems, and where behind? | `COMPETITIVE_GAP_ANALYSIS.md` |
 | How is each gate run, what does it need, what does a fleet script measure? | `README.testing.md` |
 | Why was a port decision taken the way it was? | `README.porting.md` |
 | What did Dillon design, and where does this port stand against each part of it? | `DESIGN.md` |

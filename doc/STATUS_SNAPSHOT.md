@@ -224,12 +224,11 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   where before either left every `fsync` on the holder at `ETIMEDOUT`;
   and a replica's `stat` of a directory the holder is writing in no
   longer answers `EIO`.
-- **`O_DIRECT`**: not served, by decision (`doc/README.roadmap.md`, "Not
-  on the roadmap").
+- **`O_DIRECT`**: not served yet (P22, `doc/README.roadmap.md`).
 - **Growing a volume**: one device only; a filesystem over several is
   refused, `EOPNOTSUPP` (`doc/README.capabilities.md`, "Growing a volume").
-- **Extended attributes, ACLs**: the format has none, and file
-  capabilities go with them. `script/capabilities.sh` reads what each
+- **Extended attributes, ACLs**: the format defines no place for them,
+  and file capabilities go with them (P23, `doc/README.roadmap.md`). `script/capabilities.sh` reads what each
   call answers.
 - **File flags**: DragonFly's `chflags` sets them in the inode, and this
   port keeps them without acting on them, so a file marked immutable

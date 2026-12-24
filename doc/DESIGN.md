@@ -122,19 +122,19 @@ state from that record, and the rest agree with
 | bulkfree | operational | carried; the synchronous `HAMMER2IOC_BULKFREE_SCAN` only, answered to `CAP_SYS_ADMIN` alone where DragonFly answers any user; `HAMMER2IOC_BULKFREE_ASYNC` is not carried; two passes return a removed set (`script/bulkfree.sh`) |
 | Compression | operational | carried; LZ4 written here and read on DragonFly (`script/f4-roundtrip.sh`), LZ4 and ZLIB written by DragonFly and read here; a ZLIB block this module writes has not been read on DragonFly |
 | Snapshots | operational | carried; a snapshot written here is mounted read-write and read back on DragonFly (`script/pfs-domains.sh`) |
-| Deduper | live operational, batch specced | the live deduper is carried and on by default; no batch deduper exists in either tree |
+| Deduper | live operational, batch specced | the live deduper is carried and on by default; no batch deduper exists in either tree; P25 |
 | Subhierarchy quotas | scrapped | the inode's quota fields are stored and set by ioctl and enforced by neither tree; enforcement is P13 |
 | Logical Encryption | not specced | none; P14 |
 | Copies | not specced | the inode's `ncopies` is stored and nothing writes a second copy, here or upstream; P10 |
 | fsync bypass | not specced | none; P15, a design review first |
 | FS consistency | operational | carried; a flush cut off is read by `script/cut-flush.sh` and the crash matrix against the FreeBSD port by `script/crash-matrix.sh` |
 | Network msg core | operational | carried since 1.0.33 (P6): `kern_dmsg.c`, `hammer2_iocom.c` and `hammer2_msgops.c`, behind `HAMMER2IOC_RECLUSTER` and the `cluster_fd=` mount option |
-| Network blk device | operational | not built: `sys/dmsg.h` carries the `BLK` message definitions and no client or server of them is carried; a master on another host is reached by a chain-level protocol instead (`doc/SYNC_DESIGN.md`, the ruling of 2026-10-19; `doc/CLUSTER_PROTOCOL_DESIGN.md`) |
+| Network blk device | operational | not built: `sys/dmsg.h` carries the `BLK` message definitions and no client or server of them is carried; a master on another host is reached by a chain-level protocol instead (`doc/SYNC_DESIGN.md`, the ruling of 2026-10-19; `doc/CLUSTER_PROTOCOL_DESIGN.md`); P34 |
 | Error handling | under development | `hpanic()` prints, marks the module in error and returns, so every mount on the machine stops writing where the BSD ports panic; under `HAMMER2_INVARIANTS` it is `BUG()` (`hammer2_os.h`; `script/hpanic-contain.sh` reads what a device in error keeps off the media). A device write that fails marks that device and no other, every PFS on it refuses writes, and nothing more is committed there until it is mounted again (`hammer2_devvp_sync()`; `script/fsync-errseq.sh`) |
 | Quorum Protocol | under development | the local quorum `hammer2_cluster_check()` decides between two MASTERs is read by `script/cluster-quorum.sh`; across hosts it is P8's lease, built for two masters since 1.0.141 and for up to eight since 1.0.175 (`doc/LEASE_PROTOCOL_DESIGN.md`), and a PFS with a remote master and no lease is read-only |
 | Synchronization | under development | `hammer2_synchro.c` carried since 0.9.61 and extended: a pass reads a snapshot of the master and keeps a snapshot of the slave until it verifies, locally and from a master on another host (P4 and P7 closed) |
 | Transaction replay | not specced | none; P9 |
-| Cache coherency | not specced | nothing is granted; `doc/CCMS_DESIGN.md` is the P3 note, and MESI over the wire is deferred by P8's decision D |
+| Cache coherency | not specced | nothing is granted; `doc/CCMS_DESIGN.md` is the P3 note, and MESI over the wire is deferred by P8's decision D to P32 |
 
 ## Semantics and the radix tree
 
@@ -458,7 +458,7 @@ Not carried. This port runs an XOP in the calling thread, one element
 after another, as the FreeBSD port does; only strategy XOPs, the file
 data's reads and writes, run concurrently. The pool is deferred with
 multi-master as its trigger and the decision is not taken
-(`doc/DROPS_AND_DISABLES.md`, "The XOP thread pool"): a cluster operation
+(`doc/DROPS_AND_DISABLES.md`, "The XOP thread pool"; P35): a cluster operation
 pays its fan-out across elements serially until it is. The worker pool upstream
 partitions by inode and element is absent, so compression and
 decompression run in the caller too, and a stalled device stalls its
@@ -502,13 +502,13 @@ two can since 1.0.141 (`doc/LEASE_PROTOCOL_DESIGN.md`).
 
 ```
 
-The carried thread compares `modify_tid` per inode, and the inefficiency
-the text predicts is measured: a pass that walks every inode takes 11 to
-12 s for one rewritten file on a million-file tree (`doc/PERFORMANCE.md`).
-The indirect-block skip the text proposes is built since 1.0.128
-(`doc/SYNC_DESIGN.md`, "Skipping unchanged subtrees"), and such a pass
-takes 11 to 13 ms. A lease replica runs it by default, every other copy
-with `sync_prune=1`, and every twelfth pass is checked against a full walk.
+The inefficiency the text predicts was measured: a pass that walks every
+inode read 11.3 s for one rewritten file on a million-file tree. The skip it
+proposes is built since 1.0.128, by ranges of indirect blocks as the text
+describes, locally and over a link, and the same change takes 11 to 13 ms
+(`doc/SYNC_DESIGN.md`, "Skipping unchanged subtrees"; `doc/PERFORMANCE.md`).
+A lease replica prunes by default since 1.0.163, and elsewhere
+`sync_prune=1` asks for it.
 
 ## Pending: background synchronization
 
@@ -625,7 +625,7 @@ add, remove and replace are P12.
 
 None. `doc/CCMS_DESIGN.md` found that the MESI layer was never written
 upstream and records what is reproducible; P8's decision D defers MESI
-over the wire.
+over the wire, and P32 builds it.
 
 ## Pending: unverified de-duplication
 
@@ -650,7 +650,7 @@ over the wire.
 
 ```
 
-In neither tree, and not a step of the completion plan.
+In neither tree; P25, by directory tree and with the warning above.
 
 ## General design: the block table
 
@@ -1341,7 +1341,9 @@ not built, and the relay `test/h2loop.c` places between two guests is a
 test instrument, not a proxy; and the media protocol between hosts is the
 port's chain-level protocol, the XOP descriptors carried as commands in
 the message core's reserved space (`doc/CLUSTER_PROTOCOL_DESIGN.md`, "The
-wire format"), in place of DragonFly's network block device.
+wire format"), in place of DragonFly's network block device. The daemon is
+P26, the cache protocol P32, the quorum with clients writing on any host P33,
+and the proxy, the other node types and the block device P34.
 
 ## Master and slave synchronization
 
@@ -1520,7 +1522,8 @@ which is built for two masters since 1.0.141, up to eight since 1.0.175; the
 membership from the volume header's `copyinfo[]` rows; `ENOTCONN` for a
 read no quorum can answer; and the phase-2 acknowledgment alone, so none
 of the four mount modes listed here exists. Without the lease, a PFS with a
-master on another host is mounted read-only.
+master on another host is mounted read-only. P33 builds what this section
+describes, on P9's log and P32's cache states.
 
 ## Transaction log
 
