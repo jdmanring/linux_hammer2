@@ -1097,7 +1097,7 @@ typedef struct hammer2_peer {
 struct hammer2_promise {
 	struct uuid		clid;
 	struct uuid		fsid;		/* the holder's element */
-	uint32_t		term;		/* never lowered */
+	uint32_t		term;		/* lowered by hammer2_lease_follow() alone */
 	int			kind;		/* HAMMER2_LEASE_PROMISE_*, 0 unused */
 	int			granted;	/* this member granted term to fsid */
 	unsigned long		at;		/* 0 none */
@@ -1460,6 +1460,7 @@ struct hammer2_pfs {
 	atomic_t		cache_gen;	/* Linux: moves when what is in memory may be older than another host's, see hammer2_inode_revalidate() */
 	unsigned int		cache_own;	/* Linux: what was read before this one may be a lost term's */
 	int			lease_down;	/* Linux: the holder's shutdown state, set once by cmpxchg when its bound passed, without hammer2_mntlk, and cleared at the unmount */
+	unsigned int		lease_grants;	/* Linux: terms granted since the mount, to another member or to itself; under hammer2_mntlk */
 	int			lease_granted;	/* Linux: the key serial of the link this member last granted a term on */
 	int			lease_need;	/* Linux: how many other members' credits and renewals the term rests on; under hammer2_mntlk */
 	uint64_t		lease_acked;	/* Linux: the fsync tickets lease_need members' VERIFIED cover; written under hammer2_mntlk and blockset_spin */
