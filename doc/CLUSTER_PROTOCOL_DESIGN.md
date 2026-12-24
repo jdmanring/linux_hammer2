@@ -103,9 +103,9 @@ task", which is P9.
 
 The kernel verifies no CRC and keeps no span table. `kdmsg_iocom_thread_rd()`
 checks the magic, the header size and the 1 MiB aux bound
-(`kern_dmsg.c:363-399`); the CRCs are generated on transmit over the
+(`kern_dmsg.c:383-419`); the CRCs are generated on transmit over the
 aligned header with `hdr_crc` zeroed and over the aligned aux
-(`:2133-2140`), which is what `libdmsg` computes too, and `dmsg_icrc32` is
+(`:2153-2160`), which is what `libdmsg` computes too, and `dmsg_icrc32` is
 `iscsi_crc32`, the port's CRC-32C mapping (`hammer2_compat.h:156`).
 Received spans are open transactions under `state0`, and
 `hammer2_autodmsg()` monitors them (`hammer2_iocom.c:422`): a span whose
@@ -116,7 +116,7 @@ announced it, is left open with a result (`:484-523`). The kernel fills its own
 spans with `peer_id` set to the PFS's `pfs_clid`, `pfs_id` to its
 `pfs_fsid`, `pfs_type` from the root inode and `proto_version` 1
 before stage 2a, `PROTO_2` since (`:589-596`); a span carries no root inode. `msgid` is the kernel
-address of the transaction's state (`kern_dmsg.c:1889`), and
+address of the transaction's state (`kern_dmsg.c:1909`), and
 `link_verifier` is read nowhere in `kern_dmsg.c`.
 
 Two kernels are needed to test remoteness, since `hammer2_pfsalloc()`
@@ -466,7 +466,7 @@ the lock every walker of `hammer2_pfslist` holds (`:1107`, `:1646`,
 `:2261`), and therefore never on the connection's reader thread: the
 device unmount holds that lock through `hammer2_iocom_uninit()`
 (`:4128`), which waits for the reader and writer threads to exit
-(`kern_dmsg.c:278`), so a reader blocked on the lock would hang the
+(`kern_dmsg.c:298`), so a reader blocked on the lock would hang the
 unmount with no bound. The reader queues the detach to the connection's
 work item (the one registration uses). The work item takes the lock by
 try-lock and requeues itself after a delay when refused, as the sync
@@ -728,7 +728,7 @@ in progress", the element counted in progress
 `H2_WIRE_END=lost` the relay sets the closing frames' byte count
 instead, a closing feed carrying a chain, a shape the protocol gives no
 meaning; the slave does not take it and ends the link at that frame
-(`hammer2_remote.c:1900-1901`, `:1995-2001`), as it does for any frame it
+(`hammer2_remote.c:1925-1926`, `:2020-2026`), as it does for any frame it
 cannot take, so no later frame is fed past the key the lost one held,
 and the second call's request never reaches the wire, ending `ENOTCONN`
 at the slave with no frame; the listing fails not connected, the first
@@ -1125,8 +1125,8 @@ the round trip; a remote master registered after a local slave runs last
 by construction. That cost is measured in stage 2b against the local
 pass. **A silent loss is detected within the bound, not at the next
 request.** `kern_dmsg` has no keepalive: `LNK_PING` is sent only to
-unstick the reader at teardown (`kern_dmsg.c:286-294`) and is otherwise
-only answered (`:1198-1206`), and a span carries no status (C10), so a
+unstick the reader at teardown (`kern_dmsg.c:306-314`) and is otherwise
+only answered (`:1218-1226`), and a span carries no status (C10), so a
 partition that drops frames and keeps the socket would be seen only
 when a request timed out. A `PROTO_2` connection carries a second work item for the
 keepalive alone, delayed work that neither the registration and detach
@@ -1136,7 +1136,7 @@ a state callback, since the carried kernel answers no one-way `PING`
 (C15) and a transaction without `DELETE` would leak a state per ping,
 takes the reader's `DMSG_ERR_NOSUPP` reply as the answer, and when one
 goes unanswered for the bound ends the connection by the reader's own
-shutdown path (`KILLRX`, `kern_dmsg.c:123-135`), never by the teardown,
+shutdown path (`KILLRX`, `kern_dmsg.c:144-155`), never by the teardown,
 which disables the items and would wait on itself. That is what
 `hammer2_remote_keepalive()` does since 2026-10-26, armed by the peer's
 `PROTO_2` announcement on both ends of a link and stopped by the same
@@ -1468,7 +1468,7 @@ rather than from the design document alone.
   (`hammer2_vnops.c:543`, `:691`, `:822`, `:1033`, `:1460`, `:1666`,
   `:1965`, `:2872`, `:3847`), which a mount sets (`hammer2_vfsops.c:2805`) and only a remount
   (`:3969`, `hammer2_vfsops.c:4012`) or a lease member's grant
-  (`hammer2_remote.c:6278`) rewrites;
+  (`hammer2_remote.c:6305`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
   mapping's error (`hammer2_vnops.c:1853-1854`), and with it clear
   `fsync` syncs and flushes the inode's chain (`:1860-1865`). ext4 sets
@@ -1494,7 +1494,7 @@ rather than from the design document alone.
   member keeps in memory").
 - **C15. The carried kernel answers no one-way `LNK_PING`.** The
   receive path builds its switch from `msg->state->icmd`
-  (`kern_dmsg.c:1189`), which is zero on `state0`, so a bare `PING`
+  (`kern_dmsg.c:1209`), which is zero on `state0`, so a bare `PING`
   falls through to `hammer2_rcvdmsg()`, which ignores a one-way message
   and answers a transaction `DMSG_ERR_NOSUPP` (`hammer2_iocom.c:378-391`).
   A keepalive is either a transaction whose refusal is the answer, or
@@ -1924,8 +1924,8 @@ functionality is exposed. Each item, and where the answer lives:
 | peer authentication | kernel TLS through the handshake upcall on the socket `RECLUSTER` or `cluster_fd=` hands in, PSK, requested by the intake, and required of every intake only when the module parameter `cluster_tls_required` is 1; it is 0 by default, so a plaintext intake is admitted unless the parameter is set (the TLS link section; a `copyinfo` row flag waits for 3.1; x509 is deferred there with its reasons and trigger); a peer is admitted only by a key serial the intake listed; no frame is read before the handshake completes, since the reader starts after it; `tlshd` holds the key material and the kernel only serials, DragonFly's boundary kept; built (1.0.74 to 1.0.79) and read on one guest at 1.0.75, between two guests at 1.0.78, and under the two-host pass at 1.0.80 (`wire-run-20261103-111156` on `h2debug-7.3tls`, `wire-run-20261103-113404` on `h2kasan-7.3tls`), a wrong key refused at both ends |
 | peer identity | the span's `peer_id`, on a TLS link admitted only when it is a cluster id the intake bound to the key serial the handshake reported, the link's record holding both (stage 5.5); on a plaintext link, self-asserted and admitted only by an explicit `.none` marker, as DragonFly's `.none` admits a peer with no key |
 | cluster id validation | a span registers only against a local `pmp` whose `pfs_clid` the span's `peer_id` names and a `copyinfo[]` row with that `pfs_clid` admits, and only after the fetched root inode's `pfs_clid`, `pfs_fsid` and `pfs_type` match the span's `peer_id`, `pfs_id` and `pfs_type`; a reply frame carries no id, and binds to the element by the connection and the open request |
-| replay protection | deferred, with the trigger "a lease command admitted on a link that did not bind its cluster by key" (`doc/LEASE_PROTOCOL_DESIGN.md`, section 12): lease commands are admitted only on a link that bound its cluster by key, whose TLS refuses a replayed record. Not built. The design: `link_verifier`, a field of every frame header that the kernel today neither sets nor reads, becomes a per-connection random value chosen at `LNK_CONN` on a `PROTO_2` connection and checked on every frame, a mismatch ending the connection. Within a connection, a `msgid` is the kernel address of its transaction state (`kern_dmsg.c:1889`), reused once that state is freed. kern_dmsg keeps a state in its tree until both sides have sent `DELETE`, removing it at whichever comes second (`kdmsg_state_msgrx()` for the peer's, `kdmsg_state_cleanuptx()` for its own), so no new call takes the address while the old transaction is open. Once it is freed and reused, a late feed for the old call that lands on the new call's `msgid` is refused by the per-call tag and sequence every feed echoes, checked in `hammer2_rcall_reply()`: the wire harness's `late` cell makes that reuse, and `HAMMER2_NOCLIENTSEQ` is its control. A late closing frame that is not a feed, kern_dmsg's `LNK_ERROR`, carries neither, and ends the new call `ENOTCONN`, which counts as no vote: as a `REPLY|DELETE` only once that call has read its first reply, since kern_dmsg refuses one on a state that has not (`kdmsg_state_msgrx()`), and as an immediate refusal, which `kdmsg_msg_reply()` sends with `CREATE` set, at any point. TLS adds the record layer's protection within a connection |
-| message freshness | the request's bound, `remote_timeout_ms`. A call that gives up sends its own `DELETE` (`hammer2_rcall_end()`) and keeps its state until the peer's: a frame before that is checked as any other and freed, since nobody will take it, and what was queued is freed at the close. After the peer's `DELETE` the state is gone, so a later mid-stream frame on that `msgid` reaches no call and is dropped (`hammer2_remote_rcvmsg()` ignores a reply on state0), and a later closing frame is dropped too: `kdmsg_state_msgrx()` answers a `REPLY|DELETE` for no state `EINVAL`, and the reader, as upstream's, calls `kdmsg_msg_receive_handling()` and reads the next frame without testing that status (`kern_dmsg.c:459`), so the link stays up. A call may also give up while its link is failing and the abort of its state is under way on another thread: its `DELETE` then goes out as any other and the abort finishes on the thread that began it, `kdmsg_state_cleanuptx()` starting one only after a `CREATE`; upstream starts a second there, which ran the call's callback on the thread closing the call, under the call's own mutex. The closed-call test in `hammer2_rcall_reply()` covers the other order, the peer's `DELETE` read before the client's own has left the writer, read with a control at 1.0.82. A peer that keeps its link alive and never closes the calls the client gave up on would have the client keep each one's state: the connection counts them, and past `hammer2_remote_unclosed_max`, 4,096, `hammer2_rcall_end()` ends the link, which closes them all. The count and not an age, since a server slow in one storage call closes many requests late and honestly. Such a server can still reach the count under enough callers, 80 of them on as many inodes retrying at a 2 s bound in about 100 s; every call on the link is timing out by then, and what it loses is the link, which it dials again |
+| replay protection | deferred, with the trigger "a lease command admitted on a link that did not bind its cluster by key" (`doc/LEASE_PROTOCOL_DESIGN.md`, section 12): lease commands are admitted only on a link that bound its cluster by key, whose TLS refuses a replayed record. Not built. The design: `link_verifier`, a field of every frame header that the kernel today neither sets nor reads, becomes a per-connection random value chosen at `LNK_CONN` on a `PROTO_2` connection and checked on every frame, a mismatch ending the connection. Within a connection, a `msgid` is the kernel address of its transaction state (`kern_dmsg.c:1909`), reused once that state is freed. kern_dmsg keeps a state in its tree until both sides have sent `DELETE`, removing it at whichever comes second (`kdmsg_state_msgrx()` for the peer's, `kdmsg_state_cleanuptx()` for its own), so no new call takes the address while the old transaction is open. Once it is freed and reused, a late feed for the old call that lands on the new call's `msgid` is refused by the per-call tag and sequence every feed echoes, checked in `hammer2_rcall_reply()`: the wire harness's `late` cell makes that reuse, and `HAMMER2_NOCLIENTSEQ` is its control. A late closing frame that is not a feed, kern_dmsg's `LNK_ERROR`, carries neither, and ends the new call `ENOTCONN`, which counts as no vote: as a `REPLY|DELETE` only once that call has read its first reply, since kern_dmsg refuses one on a state that has not (`kdmsg_state_msgrx()`), and as an immediate refusal, which `kdmsg_msg_reply()` sends with `CREATE` set, at any point. TLS adds the record layer's protection within a connection |
+| message freshness | the request's bound, `remote_timeout_ms`. A call that gives up sends its own `DELETE` (`hammer2_rcall_end()`) and keeps its state until the peer's: a frame before that is checked as any other and freed, since nobody will take it, and what was queued is freed at the close. After the peer's `DELETE` the state is gone, so a later mid-stream frame on that `msgid` reaches no call and is dropped (`hammer2_remote_rcvmsg()` ignores a reply on state0), and a later closing frame is dropped too: `kdmsg_state_msgrx()` answers a `REPLY|DELETE` for no state `EINVAL`, and the reader, as upstream's, calls `kdmsg_msg_receive_handling()` and reads the next frame without testing that status (`kern_dmsg.c:479`), so the link stays up. A call may also give up while its link is failing and the abort of its state is under way on another thread: its `DELETE` then goes out as any other and the abort finishes on the thread that began it, `kdmsg_state_cleanuptx()` starting one only after a `CREATE`; upstream starts a second there, which ran the call's callback on the thread closing the call, under the call's own mutex. The closed-call test in `hammer2_rcall_reply()` covers the other order, the peer's `DELETE` read before the client's own has left the writer, read with a control at 1.0.82. A peer that keeps its link alive and never closes the calls the client gave up on would have the client keep each one's state: the connection counts them, and past `hammer2_remote_unclosed_max`, 4,096, `hammer2_rcall_end()` ends the link, which closes them all. The count and not an age, since a server slow in one storage call closes many requests late and honestly. Such a server can still reach the count under enough callers, 80 of them on as many inodes retrying at a 2 s bound in about 100 s; every call on the link is timing out by then, and what it loses is the link, which it dials again |
 | authorization by node type | no modifying XOP descriptor is served to any peer today: `hammer2_remote_rcvmsg()` answers one `DMSG_ERR_NOSUPP` whoever sends it, and a MASTER accepting modifying requests from a MASTER of the same cluster id is the lease protocol's, which the lease note designs (stage 3.1); the two snapshot commands past the descriptors are served, and write the serving side's media, whatever the peer's span type; the three lease commands after them, LEASEREC, LEASETERM and VERIFIED (indices 23 to 25), are served only over a link that bound the cluster by its key, to a MASTER span of the cluster on that link, with an enabled MASTER row for it, and write the serving side's media: LEASETERM a granted term into the cluster's rows, and either a raised term toward the asker's record, at most 65,536 a frame (`doc/LEASE_PROTOCOL_DESIGN.md`, section 3 and "As built"); for a MASTER the check is its `pfs_type` as the fetched root inode states it, cross-checked against its span at registration; a SLAVE's span registers no slot and fetches no root, so a slave requester is admitted by an enabled `copyinfo[]` row for the mounted PFS it names, whose cluster id a TLS link must also bind, or as a snapshot that link took (stage 5.5), and the commands it may send are the read set in either case, plus LEASEREC's one question, whether this member holds the term, over a link that bound the cluster by its key and moving no term, plus SNAPSHOT and SNAPDEL, bounded per link: one snapshot per MASTER source, named by the server, deletable only by the link that took it, deleted at the link's end (stage 5.5) |
 | connection admission | closed by default: `h2service` dials only a peer with a `.pub` key or an explicit `.none` marker in its directory, as `libdmsg` refuses "unknown host"; the kernel registers a master's span only with a matching `copyinfo[]` row whose `remote_pfs_type` is MASTER, and serves a mounted PFS only with an enabled row for its cluster id and an unmounted one only as a snapshot that link took (stage 5.5); everything else is monitored and logged, not registered |
 | removal and revocation | `REMOTE_DEL` clears the row, which under membership (2) is a membership change on one host (decision B); the slot is detached as the remote element section defines; the daemon drops the dial; a `.pub` removed or a key revoked takes effect at the next handshake, a live link staying up, with its record, until the volume is unmounted; without an unmount, `REMOTE_DEL` or disabling the cluster's row stops that cluster's service and registration on every link at the next request, at the cost of every peer of that cluster (stage 5.5), and takes no member out of a lease: a disabled row still counts, and the last one is not deleted while it names a term (`doc/LEASE_PROTOCOL_DESIGN.md`, section 17); an intake that fails leaves the old link and its binding running, a broader binding included when the new intake would have narrowed it |
@@ -2112,18 +2112,18 @@ mount-failure paths before `hammer2_iocom_init()`
 (`:2318`, `:2428`, `:2440`). For a successful attempt, in this order, the work takes `hammer2_mntlk`
 by try-lock in a loop that sleeps 10 ms and leaves when no attempt is
 hooked on the device, as the server's lookup does
-(`hammer2_remote.c:1242-1252`); claims the attempt; waits on its
+(`hammer2_remote.c:1267-1277`); claims the attempt; waits on its
 completion, signaled already for a plaintext attempt; calls the quiesce
 with the lock held; and drops the lock. As built,
 `hammer2_remote_conn_end()` lost its `final` argument, which had meant
 both "closed" and "held", and neither takes nor drops the lock, since
 both callers of the quiesce hold it, `hammer2_iocom_uninit()` and this
-work (`hammer2_remote.c:7358-7369`). Claiming before
+work (`hammer2_remote.c:7385-7396`). Claiming before
 the quiesce means a teardown that unhooks the attempt first leaves the
 old link alone. The rest of the tail takes no `hammer2_mntlk`: a server
-request leaves its try-lock loop once the state is not open (`:1242-1244`)
+request leaves its try-lock loop once the state is not open (`:1267-1269`)
 and the quiesce has flushed their queue, and registration, the other
-taker (`:7294`), is disabled in `conn_end` (`:7384-7385`) until
+taker (`:7321`), is disabled in `conn_end` (`:7411-7412`) until
 `hammer2_remote_connected()` enables it again. The intake returns once
 the request is submitted or, in plaintext, once the work is queued, so a
 return from `RECLUSTER` no longer means `LNK_CONN` is queued. The
@@ -2188,7 +2188,7 @@ ended the same way, with the line naming the reason, and without the
 mount lock. A success takes the lock, claims and quiesces as above; a
 claim that finds nothing hooked drops the lock and returns. The claimed
 file goes to `kdmsg_iocom_reconnect()`, which owns the reference from
-then on (`kern_dmsg.c:111-113`).
+then on (`kern_dmsg.c:132-134`).
 
 The teardown, run by an intake that finds an attempt hooked and by
 `hammer2_iocom_uninit()` before its quiesce, holds the mutex, so it never
@@ -2217,7 +2217,7 @@ holds the lock, and takes it no more afterwards.
 **The quiesce runs in the work item**, so the old link keeps serving
 until the new handshake has succeeded, and a pending or failed attempt
 costs nothing; `kdmsg_iocom_reconnect()` then replaces the descriptor
-as it does today (`kern_dmsg.c:116-151`). The control of the plan's
+as it does today (`kern_dmsg.c:137-171`). The control of the plan's
 5.3, a second `RECLUSTER` with a wrong PSK during a live link, reads
 the first link still up.
 
@@ -2276,7 +2276,7 @@ reader, and every read on a TLS link that is not that `EIO`, is
 unchanged. Writes need no change. Before this reader a completed PSK
 link ended silently at the first record that was not data: the reader
 stopped on the read's error with no line of its own (its only error
-print, `kern_dmsg.c:463-465`, is compiled out).
+print, `kern_dmsg.c:483-485`, is compiled out).
 
 Its reading is a peer that sends each record type on demand, which
 `tlshd` does not. The peer is `h2attach`'s `tlspeer` action, built on
@@ -2377,8 +2377,8 @@ The rules, audited before any code:
    (`:281`). The work item stages the record on the device, and
    `kdmsg_iocom_reconnect()` installs it through a new swap hook, called
    with `msglk` held after the old threads are reaped and the flag is
-   cleared (`kern_dmsg.c:134-155`) and before the new threads are created
-   (`:164-167`), the hook set beside `auto_callback` (`hammer2_iocom.c:273`;
+   cleared (`kern_dmsg.c:154-175`) and before the new threads are created
+   (`:184-187`), the hook set beside `auto_callback` (`hammer2_iocom.c:273`;
    XXX Linux at the call). The hook takes `link_spin` to install the
    record. So every reader is either the old connection's, running before
    the hook against the old record, or the new connection's, running
@@ -2407,17 +2407,17 @@ The rules, audited before any code:
    the record, filters, allocates and queues the frame within one hold
    of `msglk`, through `kdmsg_msg_write_locked()` made extern (XXX
    Linux), since `kdmsg_msg_write()` takes `msglk` itself
-   (`kern_dmsg.c:2052`) and the lock is not recursive. `conn_state` is
-   set and cleared with `msglk` held (`kern_dmsg.c:197-200`, `:242-246`),
-   the CONN DELETE's reply is queued after that clear (`:248`, once the
-   lock is released at `:247`), and the hook runs with `msglk` held, so the
+   (`kern_dmsg.c:2072`) and the lock is not recursive. `conn_state` is
+   set and cleared with `msglk` held (`kern_dmsg.c:217-220`, `:262-266`),
+   the CONN DELETE's reply is queued after that clear (`:268`, once the
+   lock is released at `:267`), and the hook runs with `msglk` held, so the
    frame is queued on the connection whose record filtered it and ahead
    of that connection's DELETE, or not at all. That answers the race upstream's `XXX interlock` names
    (`hammer2_iocom.c:644`): a write queued after the DELETE trips the
-   `KKASSERT` at `kern_dmsg.c:2101` under `HAMMER2_INVARIANTS`, and
-   without it is discarded as a write to a dying circuit (`:2102`),
+   `KKASSERT` at `kern_dmsg.c:2121` under `HAMMER2_INVARIANTS`, and
+   without it is discarded as a write to a dying circuit (`:2122`),
    since the reap's simulated failure marks every substate DYING
-   (`:1436`); the message's reference keeps the state from being freed,
+   (`:1456`); the message's reference keeps the state from being freed,
    so the frame never reaches another connection. The server's queue (`hammer2_remote_pfs()`, with
    `hammer2_mntlk` held, nesting outside `link_spin`) admits only in
    OPEN, which only the new connection reaches, and the registration
@@ -2425,7 +2425,7 @@ The rules, audited before any code:
    reader takes `link_spin` and compares inside it. `link_spin` and
    `rm->lock` are never held together: the hook takes `rm->lock` to set
    AWAITING and releases it before it takes `link_spin`, and admission
-   (`hammer2_remote.c:554`) reads no record under `rm->lock`.
+   (`hammer2_remote.c:579`) reads no record under `rm->lock`.
    Nothing clears the record when a link ends, since a peer's close or
    the keepalive's kill runs no hook that could. It names a connection
    that is gone until the next swap replaces it, and no frame can arrive
@@ -2469,7 +2469,7 @@ The rules, audited before any code:
    `hammer2_remote_admitted()`, in `hammer2_remote_pfs()`. An unmounted
    PFS is served only as a snapshot this link took, found in `rm->snaps`
    by the cluster id its entry now records (`spmp->pfs_clid`, written at
-   the entry's insert, `hammer2_remote.c:1063`, before the root is fed,
+   the entry's insert, `hammer2_remote.c:1088`, before the root is fed,
    and read under `rm->lock`); a snapshot carries a cluster id of its own
    that no row names. The name no longer admits anything to serving.
    Registration also requires the row's `remote_pfs_type` to be MASTER,
@@ -2497,7 +2497,7 @@ The rules, audited before any code:
    `pfs_subtype` is SNAPSHOT (the root's `meta`, copied at
    `hammer2_vfsops.c:1184`), as every snapshot this code makes is
    (`hammer2_ioctl.c:1516`). The lines naming what each deleted stay as
-   they are (`hammer2_remote.c:1014`, `hammer2_synchro.c:1991`, under
+   they are (`hammer2_remote.c:1039`, `hammer2_synchro.c:1991`, under
    `hammer2_debug` `0x8000`), unlimited, since `cluster-wire.sh` counts
    them exactly (`:3160-3161`). A PFS of that name of any other subtype is
    kept, and the SNAPSHOT, or the local pass, is refused with a line
@@ -2508,13 +2508,13 @@ The rules, audited before any code:
    finds its entry by the cluster id the request names and deletes by
    the name the entry records, ignoring the peer's. The client still
    sends its own name, so the request's shape is unchanged; its check of
-   the fed root (`hammer2_remote.c:3098-3131`) compares the root's name
+   the fed root (`hammer2_remote.c:3125-3158`) compares the root's name
    exactly with `<label>.h2sync-peer`, the label being the `peer_label`
    of the master's span, where today it compares the name it sent, and
    its local proxy on the connection device keeps `.h2sync-src`. The
    suffix test splits in two: `.h2sync-src` for the local pass and the
    client's proxy, `.h2sync-peer` for a server's snapshot. The mount
-   gate (`hammer2_remote_is_source()`, `:7042`, called at
+   gate (`hammer2_remote_is_source()`, `:7069`, called at
    `hammer2_vfsops.c:2792`) refuses both, so neither is ever mounted;
    `pfs-create` and the snapshot ioctl (`hammer2_ioctl.c:679`, `:1111`)
    refuse a name ending in either (XXX). What remains is a PFS with such
@@ -2621,19 +2621,19 @@ below.
   hold, which as committed waits on `msglk`, so the frame precedes the
   old connection's DELETE. Whether the old socket then carries it
   depends on which `msglk` waiter runs next, the old writer from its
-  one-second sleep (`kern_dmsg.c:518`) or the reconnect, which shuts the
-  socket (`:123-133`), so no count at `tlspeer` is read. Two readings
+  one-second sleep (`kern_dmsg.c:538`) or the reconnect, which shuts the
+  socket (`:144-153`), so no count at `tlspeer` is read. Two readings
   are, both fixed by the design: the order of the hold's end line and
   the reconnect's handed line in the klog, and a `HAMMER2_LOCKDEBUG`
   line `volconf queued on a dying circuit`, which
   `hammer2_volconf_update()` prints when the state it queues on carries
   `KDMSG_STATE_DYING`, read with `msglk` held at the queue. As
   committed: the hold's end line first, the handed line after it, and 0
-  dying-circuit lines, since the reap that sets DYING (`:1436`) cannot
-  start until the reconnect has `msglk` (`:122`). Removed (the write
+  dying-circuit lines, since the reap that sets DYING (`:1456`) cannot
+  start until the reconnect has `msglk` (`:143`). Removed (the write
   moved after the release, the hold between them, and the same line
   kept at the moved write), on a build without `HAMMER2_INVARIANTS`,
-  whose `KKASSERT` at `kern_dmsg.c:2101` is a `BUG_ON`
+  whose `KKASSERT` at `kern_dmsg.c:2121` is a `BUG_ON`
   (`hammer2_compat.h:94`) that would kill the task holding `msglk` and
   the volume lock and wedge every later arm: the handed line first and
   1 dying-circuit line. In neither build does `tlspeer` on the new
@@ -2642,16 +2642,16 @@ below.
   until the reconnect's intake: no `CONN WAS TERMINATED` line
   (`hammer2_iocom.c:481`) before the intake, and its message threads
   present during the hold (the reader leaves only through `msglk`,
-  `kern_dmsg.c:467`). The line is read up to the intake and not at the
+  `kern_dmsg.c:487`). The line is read up to the intake and not at the
   hold's start, since it prints after the abort releases `msglk`, so a
   link already dying can print it just after the hold starts. A link
   ending on its own leaves `conn_state` set and already DYING for a
-  moment (`kern_dmsg.c:1470-1471`, cleared at `:242-246`), and a sender
+  moment (`kern_dmsg.c:1490-1491`, cleared at `:262-266`), and a sender
   then prints the line in the committed build too. And in the removed
   build the handed line precedes the hold's end line, since a hold that
   ends before the reap reaches `conn_state` reads exactly as committed;
   nothing bounds the reap from above (its exit loop polls every half
-  second and only warns, `:625-648`), so the hold is sized from the
+  second and only warns, `:645-668`), so the hold is sized from the
   link's own intake-to-handed gap, measured and printed on an idle link
   with no request in flight and no snapshot held, plus
   `cluster_tls_timeout_ms` (`hammer2_vfsops.c:277`).
@@ -2685,7 +2685,7 @@ below.
   committed, rule 4 refuses it before SNAPDEL's body runs and the decoy
   is kept. With rule 4's unmounted gate removed, the body finds no entry
   for that cluster id and prints the not-ours line
-  (`hammer2_remote.c:927`), the decoy kept. With SNAPDEL's scope removed
+  (`hammer2_remote.c:952`), the decoy kept. With SNAPDEL's scope removed
   alone (`HAMMER2_NOSNAPSCOPE=1`, now deleting the PFS the request
   resolved, by its own name), rule 4 refuses as committed. With both
   removed, the decoy is deleted. So behind rule 4 the scope check is

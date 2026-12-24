@@ -1644,6 +1644,16 @@ never come; the guest's process table is in the record. The shutdown is the
 one `kdmsg_iocom_uninit()` already issues after its retries, taken at once
 because the connection is being replaced either way.
 
+Every shutdown of a link's socket is made with no lock of the link held, which
+upstream's are not. A socket's own lock is held while `tcp_sendmsg()` copies
+from the sender's memory, and a fault there may read a mapped file of a
+clustered PFS, which sends a request and takes the message lock.
+`kdmsg_iocom_shutdown()` lets that lock go around the call, on a file it holds
+by a reference, and `hammer2_remote_hangup_file()` hands the file back so that
+a caller under the request lock shuts it down after. A sender that shares the
+link's own socket is what the cycle needs; lockdep reads the order from any
+TCP sender on the host.
+
 The ten-retry branch of `kdmsg_iocom_uninit()`, which after ten seconds of a
 daemon that neither reads nor writes calls `fp_shutdown(SHUT_RDWR)` on the
 descriptor and logs it, is the reason the descriptor must be a socket, and
