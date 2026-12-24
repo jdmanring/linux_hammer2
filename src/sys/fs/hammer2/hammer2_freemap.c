@@ -355,8 +355,8 @@ hammer2_freemap_try_alloc(hammer2_chain_t **parentp, hammer2_blockref_t *bref,
 		/* Already flagged as not having enough space. */
 		error = HAMMER2_ERROR_ENOSPC;
 	} else {
-		/* Modify existing chain to setup for adjustment. */
-		error = hammer2_chain_modify(chain, mtid, 0, 0); /* XXX Linux */
+		/* XXX Linux: modified below, where upstream does it twice. */
+		error = 0;
 	}
 
 	/* Scan 4MB entries. */
@@ -658,12 +658,23 @@ hammer2_bmap_alloc(hammer2_dev_t *hmp, hammer2_bmap_data_t *bmap,
 		 * WARNING: (j) is iterating a bit index (by 2's)
 		 */
 		for (i = 0; i < HAMMER2_BMAP_ELEMENTS; ++i) {
+			hammer2_bitmap_t avail = ~bmap->bitmapq[i];
+
 			bmmask = (bmradix == HAMMER2_BMAP_BITS_PER_ELEMENT) ?
 			    HAMMER2_BMAP_ALLONES : ((hammer2_bitmap_t)1 << bmradix) - 1;
-			for (j = 0; j < HAMMER2_BMAP_BITS_PER_ELEMENT; j += bmradix) {
-				if ((bmap->bitmapq[i] & bmmask) == 0)
-					goto success;
-				bmmask <<= bmradix;
+			/*
+			 * XXX Linux: the slots at once, where upstream tests
+			 * one at a time.  Each fold leaves a bit set where the
+			 * run of free bits above it is twice as long; the last
+			 * mask keeps the bits a slot starts at.
+			 */
+			for (j = 1; j < bmradix; j <<= 1)
+				avail &= avail >> j;
+			avail &= HAMMER2_BMAP_ALLONES / bmmask;
+			if (avail) {
+				j = __ffs64(avail);
+				bmmask <<= j;
+				goto success;
 			}
 		}
 		/* Fragments might remain. */
