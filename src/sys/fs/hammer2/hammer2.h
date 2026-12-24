@@ -1443,6 +1443,7 @@ struct hammer2_pfs {
 	uint32_t		inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */
 	hammer2_lkc_t		memory_cv;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
 	struct delayed_work	sync_work;	/* Linux: the syncer, trigger_syncer() upstream */
+	int			sync_asked;	/* Linux: see hammer2_sync_ask() */
 	hammer2_lk_t		fsync_lock;	/* Linux: one fsync commit at a time */
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
 	uint64_t		fsync_done;	/* Linux: tickets the last commit covered */

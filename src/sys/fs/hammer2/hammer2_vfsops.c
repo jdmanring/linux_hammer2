@@ -3330,7 +3330,8 @@ hammer2_mount_helper(struct super_block *sb, hammer2_pfs_t *pmp)
 		hpanic("debug_hpanic is 1, so this mount stops here");
 #endif
 	/* Linux: the syncer, from here until the unmount cancels it. */
-	schedule_delayed_work(&pmp->sync_work, HAMMER2_SYNC_INTERVAL);
+	WRITE_ONCE(pmp->sync_asked, 0);
+	queue_delayed_work(system_dfl_long_wq, &pmp->sync_work, HAMMER2_SYNC_INTERVAL);
 
 	/* After pmp->mp is set adjust hmp->mount_count. */
 	cluster = &pmp->iroot->cluster;
@@ -3511,6 +3512,18 @@ refuse:
 }
 
 /*
+ * Linux: ask for a sync now, once until one has begun.  Every operation past
+ * half a limit asks, and moving the work each time took its queue's lock
+ * from all of them.
+ */
+static void
+hammer2_sync_ask(hammer2_pfs_t *pmp)
+{
+	if (READ_ONCE(pmp->sync_asked) == 0 && xchg(&pmp->sync_asked, 1) == 0)
+		mod_delayed_work(system_dfl_long_wq, &pmp->sync_work, 0);
+}
+
+/*
  * It is possible for an excessive number of dirty chains or dirty inodes
  * to build up.  When this occurs we start an asynchronous filesystem sync.
  * If the level continues to build up, we stall, waiting for it to drop,
@@ -3539,7 +3552,7 @@ hammer2_pfs_memory_wait(hammer2_pfs_t *pmp)
 		 */
 		if (waiting > hammer2_limit_dirty_chains / 2 ||
 		    pmp->sideq_count > hammer2_limit_dirty_inodes / 2)
-			mod_delayed_work(system_long_wq, &pmp->sync_work, 0);
+			hammer2_sync_ask(pmp);
 
 		/*
 		 * Stall at the limit waiting for the counts to drop.
@@ -3609,12 +3622,14 @@ hammer2_sync_work(struct work_struct *work)
 	    hammer2_pfs_t, sync_work);
 	struct super_block *sb = pmp->mp;
 
+	/* cleared ahead of the sync, so a later writer's request is kept */
+	xchg(&pmp->sync_asked, 0);
 	if (sb && !pmp->rdonly && down_read_trylock(&sb->s_umount)) {
 		hammer2_sync_filesystem(sb);
 		up_read(&sb->s_umount);
 	}
 	if (pmp->mp)
-		schedule_delayed_work(&pmp->sync_work, HAMMER2_SYNC_INTERVAL);
+		queue_delayed_work(system_dfl_long_wq, &pmp->sync_work, HAMMER2_SYNC_INTERVAL);
 }
 
 #if defined(HAMMER2_LOCKDEBUG)
@@ -3896,8 +3911,10 @@ hammer2_unfreeze_fs(struct super_block *sb)
 {
 	hammer2_pfs_t *pmp = MPTOPMP(sb);
 
-	if (!pmp->rdonly)
-		schedule_delayed_work(&pmp->sync_work, HAMMER2_SYNC_INTERVAL);
+	if (!pmp->rdonly) {
+		WRITE_ONCE(pmp->sync_asked, 0);
+		queue_delayed_work(system_dfl_long_wq, &pmp->sync_work, HAMMER2_SYNC_INTERVAL);
+	}
 	return (0);
 }
 
