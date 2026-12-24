@@ -361,6 +361,52 @@ hammer2_dirpos_get(const struct file *file, const struct dir_context *ctx,
 }
 
 /*
+ * Linux: the entries of a directory from (key) on that can be read out of
+ * their table (hammer2_chain_dirents()), up to HAMMER2_READDIR_BREFS.  Leaves
+ * in *key_nextp the key to go on from, 0 at the end of the directory.  Returns
+ * 0 with the key unmoved where the next entry takes the XOP: a name the
+ * blockref does not hold, an error on the way, or a cluster of several
+ * elements, whose entries are its quorum's to answer.
+ */
+static int
+hammer2_readdir_brefs(hammer2_inode_t *ip, hammer2_key_t key,
+    hammer2_blockref_t *brefs, hammer2_key_t *key_nextp)
+{
+	hammer2_chain_t *parent, *chain;
+	hammer2_key_t key_dummy;
+	int error, n = 0;
+
+	*key_nextp = key;
+	if (ip->cluster.nchains != 1)
+		return (0);
+	parent = hammer2_inode_chain(ip, 0,
+	    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
+	if (parent == NULL)
+		return (0);
+	if (parent->hmp->rconn == NULL) {
+		chain = hammer2_chain_lookup(&parent, &key_dummy, key,
+		    HAMMER2_KEY_MAX, &error,
+		    HAMMER2_LOOKUP_NODATA | HAMMER2_LOOKUP_SHARED);
+		if (chain) {
+			if (chain->bref.key > key)
+				key = chain->bref.key;
+			hammer2_chain_unlock(chain);
+			hammer2_chain_drop(chain);
+			n = hammer2_chain_dirents(parent, key, brefs,
+			    HAMMER2_READDIR_BREFS, &key);
+			if (n)
+				*key_nextp = key;
+		} else if (error == 0) {
+			*key_nextp = 0;
+		}
+	}
+	hammer2_chain_unlock(parent);
+	hammer2_chain_drop(parent);
+
+	return (n);
+}
+
+/*
  * Read one directory.
  *
  * This is upstream's hammer2_vop_readdir() with the cookie array and the
@@ -395,9 +441,10 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 	hammer2_xop_readdir_t *xop;
 	hammer2_blockref_t bref;
 	hammer2_inode_t *ip = VTOI(file_inode(file));
+	hammer2_blockref_t *brefs;
 	hammer2_key_t lkey, rkey;
 	size_t room, per;
-	int dtype, error, nmax, emitted = 0;
+	int dtype, error, i, n, nmax, emitted = 0;
 	bool more, is32 = hammer2_dirpos_is32(file);
 
 	if (hammer2_lease_down(ip->pmp))	/* Linux */
@@ -410,6 +457,8 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 	if (!dir_emit_dots(file, ctx))
 		return (0);	/* Linux: not an error, the buffer is full */
 
+	brefs = hmalloc(HAMMER2_READDIR_BREFS * sizeof(*brefs), M_HAMMER2,
+	    M_WAITOK);
 	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
 
 	/*
@@ -438,13 +487,38 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 	    HAMMER2_READDIR_NMAX) : HAMMER2_XOPFIFO - 1;
 	lkey = hammer2_dirpos_get(file, ctx, is32) | HAMMER2_DIRHASH_VISIBLE;
 	do {
+		error = 0;
+		more = true;
+		n = hammer2_readdir_brefs(ip, lkey, brefs, &rkey);
+		for (i = 0; i < n && more; i++) {
+			hammer2_dirpos_set(file, ctx, brefs[i].key, is32);
+			more = dir_emit(ctx, brefs[i].check.buf,
+			    brefs[i].embed.dirent.namlen,
+			    brefs[i].embed.dirent.inum,
+			    hammer2_get_dtype(brefs[i].embed.dirent.type));
+			if (more) {
+				/* as below */
+				hammer2_dirpos_set(file, ctx, brefs[i].key + 1,
+				    is32);
+				emitted++;
+			}
+		}
+		if (rkey == 0) {	/* the end of the directory */
+			if (more)
+				error = ENOENT;
+			break;
+		}
+		if (n) {
+			lkey = rkey;
+			continue;
+		}
+
 		xop = hammer2_xop_alloc(ip, 0);
 		xop->lkey = lkey;
 		xop->rkey = HAMMER2_KEY_MAX;
 		xop->nmax = nmax;
 		hammer2_xop_start(&xop->head, &hammer2_readdir_desc);
 		rkey = xop->rkey;
-		more = true;
 
 		for (;;) {
 			const hammer2_inode_data_t *ripdata;
@@ -554,6 +628,7 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 		hammer2_dirpos_set(file, ctx, HAMMER2_DIRHASH_USERMSK, is32);
 	}
 	hammer2_inode_unlock(ip);
+	hfree(brefs, M_HAMMER2, HAMMER2_READDIR_BREFS * sizeof(*brefs));
 
 	return (hammer2_vfs_errno(error));	/* Linux: negative, EDOM is EIO */
 }

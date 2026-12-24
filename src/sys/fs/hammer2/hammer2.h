@@ -1710,6 +1710,8 @@ void hammer2_chain_drop_unhold(hammer2_chain_t *);
 void hammer2_chain_rehold(hammer2_chain_t *);
 int hammer2_chain_lock(hammer2_chain_t *, int);
 void hammer2_chain_unlock(hammer2_chain_t *);
+int hammer2_chain_dirents(hammer2_chain_t *, hammer2_key_t,
+    hammer2_blockref_t *, int, hammer2_key_t *);	/* Linux */
 int hammer2_chain_resize(hammer2_chain_t *, hammer2_tid_t, hammer2_off_t, int,
     int);
 int hammer2_chain_setmodified(hammer2_chain_t *);	/* XXX Linux */
@@ -2068,6 +2070,7 @@ hammer2_dev_is_conn(const hammer2_dev_t *hmp)
  * both held to it.  See hammer2_vop_readdir().
  */
 #define HAMMER2_READDIR_NMAX	255
+#define HAMMER2_READDIR_BREFS	64	/* Linux: see hammer2_readdir_brefs() */
 
 /* hammer2_subr.c */
 int hammer2_get_dtype(uint8_t);

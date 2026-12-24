@@ -5254,6 +5254,78 @@ found:
 }
 
 /*
+ * XXX Linux: copy out the directory entries (parent)'s table holds from (key)
+ * on, up to (max), without a chain for each.  An entry whose name fits the
+ * blockref's check area is whole in the blockref, and a chain made for it was
+ * allocated, linked, locked, unlinked and freed to be read once.
+ *
+ * Returns how many were copied, and in *key_nextp the key the listing goes on
+ * from: that of the first element which is anything else, for the caller's
+ * chain scan or its next lookup, or the end of the table's range, which is 0
+ * when that is the end of all keys.  The caller holds parent locked with its
+ * data resolved.
+ */
+int
+hammer2_chain_dirents(hammer2_chain_t *parent, hammer2_key_t key,
+    hammer2_blockref_t *brefs, int max, hammer2_key_t *key_nextp)
+{
+	hammer2_blockref_t *base, *bref;
+	hammer2_chain_t *chain;
+	hammer2_key_t key_dummy;
+	int count, n = 0;
+
+	hammer2_mtx_assert_locked(&parent->lock);
+	*key_nextp = key;
+	if (parent->error || (parent->flags & HAMMER2_CHAIN_DELETED))
+		return (0);
+	switch (parent->bref.type) {
+	case HAMMER2_BREF_TYPE_INODE:
+		if (parent->data->ipdata.meta.op_flags &
+		    HAMMER2_OPFLAG_DIRECTDATA)
+			return (0);
+		base = &parent->data->ipdata.u.blockset.blockref[0];
+		count = HAMMER2_SET_COUNT;
+		break;
+	case HAMMER2_BREF_TYPE_INDIRECT:
+		base = (parent->flags & HAMMER2_CHAIN_INITIAL) ? NULL :
+		    &parent->data->npdata[0];
+		count = parent->bytes / sizeof(hammer2_blockref_t);
+		break;
+	default:
+		return (0);
+	}
+	if ((parent->flags & HAMMER2_CHAIN_COUNTEDBREFS) == 0)
+		hammer2_chain_countbrefs(parent, base, count);
+
+	hammer2_spin_sh(&parent->core.spin);
+	while (n < max) {
+		chain = hammer2_combined_find(parent, base, count, &key_dummy,
+		    key, HAMMER2_KEY_MAX, &bref);
+		if (bref == NULL) {
+			key = parent->bref.type == HAMMER2_BREF_TYPE_INODE ? 0 :
+			    parent->bref.key +
+			    ((hammer2_key_t)1 << parent->bref.keybits);
+			break;
+		}
+		if (bref->type != HAMMER2_BREF_TYPE_DIRENT ||
+		    bref->embed.dirent.namlen > sizeof(bref->check.buf)) {
+			if (bref->key > key)
+				key = bref->key;
+			break;
+		}
+		if (chain == NULL || (chain->flags & HAMMER2_CHAIN_DELETED) == 0)
+			brefs[n++] = *bref;
+		key = bref->key + 1;
+		if (key == 0)
+			break;
+	}
+	hammer2_spin_unsh(&parent->core.spin);
+	*key_nextp = key;
+
+	return (n);
+}
+
+/*
  * Locate the specified block array element and delete it.  The element
  * must exist.  The spin lock on the related chain must be held.
  *
