@@ -60,6 +60,7 @@ move with the probe.
 | `cut-flush.sh` | cuts DragonFly off mid-write and mounts the result here |
 | `recovery-refuse.sh` | mounts a volume whose freemap is behind its tree and whose recovery cannot finish: the read-write mount and remount refused, the media left alone, the files read through a read-only mount |
 | `rename-cut.sh` | renames new directories into another parent, fsyncs both parents at once and cuts the power: one name for each directory on the media, and each acknowledged one in its new place |
+| `flush-disks.sh` | commits to a volume of two disks and reads from each disk's own counters that its write cache was flushed before the header |
 | `crash-matrix.sh` | runs the crash matrix, a killed writer, a panic, a power cut, a torn header and a power cut inside the port's own flush, against the FreeBSD port and this one |
 | `root-boot.sh` | boots a kernel whose root filesystem is a HAMMER2 volume, with the mapping and exec checks that let it be one |
 | `pfs-domains.sh` | creates PFS roots here, mounts each by label on both sides, and has DragonFly check what was written in each |
@@ -1828,6 +1829,13 @@ must be refused, named in the log, equal to what they were, and readable
 through a read-only mount that no remount turns writable. The control is a
 module from before the check, which mounts both and commits a header over the
 damaged tree.
+
+`script/flush-disks.sh` takes the same two. A 1 GiB pair is filled past its
+first disk, a file is written and fsynced 20 times, and `/sys/block/*/stat`
+gives the writes and the flushes each disk completed. It answers
+could-not-run where a disk reports no write cache or no commit wrote the
+second disk, since neither would show a missing flush. The control is a
+module from before the change, whose second disk counts none.
 
 `script/rename-cut.sh` takes the same two and `H2_ROUNDS` (12). It is the
 workload that ended a Btrfs volume on 2026-12-24: a directory just made is

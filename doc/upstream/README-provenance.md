@@ -879,6 +879,21 @@ with error". Reproduced on this port and not on a BSD.
 `bugs.dragonflybsd.org` was not searched, for the proof-of-work reason above,
 so it is not claimed unreported.
 
+## hammer2_flush-one-disk-flushed
+
+`dragonfly-hammer2_flush-one-disk-flushed.patch`.
+
+Still present at head on 2026-12-24, read through the forge API: DragonFly
+`e8d31c975795` at `sys/vfs/hammer2/hammer2_flush.c:1493` to `:1496`, and
+Kusumi's FreeBSD, NetBSD and OpenBSD heads (`3df307f7db9d`, `64095c3947f2`,
+`a3747df96660`) at `:1264`, `:1262` and `:1262` of
+`src/sys/fs/hammer2/hammer2_flush.c`. Reproduced on this port, by the counts
+of `script/flush-disks.sh`, and not on a BSD. The patch is written against
+DragonFly and has not been compiled there. The write-back loop above the flush
+keeps the last disk's error alone, so a first disk's failed write is lost where
+a second succeeds; this port marks the device in error instead. `bugs.dragonflybsd.org` was not
+searched, for the proof-of-work reason above, so it is not claimed unreported.
+
 ## kern_dmsg-deferred-abort-after-create
 
 `dragonfly-kern_dmsg-deferred-abort-after-create.patch`.

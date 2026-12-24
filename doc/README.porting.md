@@ -657,6 +657,14 @@ with a volatile cache holds the header itself until a later flush. On a
 device without a write cache the block layer completes that flush at
 once, as it already did the one before the header.
 
+The flush before the header goes to every disk of the volume. Upstream
+writes the dirty buffers of each back and then issues the flush on the
+root volume's device alone, so on a volume of two disks the second could
+still hold in its cache a block the header names.
+`script/flush-disks.sh` reads the flush requests each disk completed: 20
+commits that wrote the second disk flushed it 0 times before the change
+and 20 after.
+
 A device write that fails is final, and the volume stops there. The
 buffer cache does not write a buffer again once its write has failed:
 `bh_end_async_write()` (`fs/buffer.c`) leaves it clean and not up to

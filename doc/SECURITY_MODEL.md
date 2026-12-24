@@ -26,7 +26,11 @@ this page summarizes the parts an operator meets today.
 The volume flush issues a device cache flush before it writes the volume
 header (`hammer2_flush.c`, the `VOLUMESYNC` arm), the order DragonFly
 uses, and a second one after it, which DragonFly does not, so the header
-is on stable media when the commit returns. A device or virtual disk
+is on stable media when the commit returns. On a volume of several disks
+the first of the two goes to every disk, since the header names blocks on
+all of them; DragonFly and up to 1.0.181 this port asked the first disk
+alone, and a power cut could take blocks of a committed file from the
+others. A device or virtual disk
 that acknowledges a cache flush without making the data durable can lose
 the last committed transaction on power loss, as with any filesystem that
 commits through a header. A cache flush that fails puts the device in

@@ -1,0 +1,38 @@
+--- a/sys/vfs/hammer2/hammer2_flush.c
++++ b/sys/vfs/hammer2/hammer2_flush.c
+@@ -1483,19 +1483,23 @@
+ 		int vol_error = 0;
+ 
+ 		/*
+-		 * Synchronize the disk before flushing the volume
+-		 * header.
++		 * Synchronize the disks before flushing the volume
++		 * header, which names blocks on all of them.
+ 		 */
+-		bp = getpbuf(NULL);
+-		bp->b_bio1.bio_offset = 0;
+-		bp->b_bufsize = 0;
+-		bp->b_bcount = 0;
+-		bp->b_cmd = BUF_CMD_FLUSH;
+-		bp->b_bio1.bio_done = biodone_sync;
+-		bp->b_bio1.bio_flags |= BIO_SYNC;
+-		vn_strategy(hmp->devvp, &bp->b_bio1);
+-		fsync_error = biowait(&bp->b_bio1, "h2vol");
+-		relpbuf(bp, NULL);
++		TAILQ_FOREACH(e, &hmp->devvpl, entry) {
++			bp = getpbuf(NULL);
++			bp->b_bio1.bio_offset = 0;
++			bp->b_bufsize = 0;
++			bp->b_bcount = 0;
++			bp->b_cmd = BUF_CMD_FLUSH;
++			bp->b_bio1.bio_done = biodone_sync;
++			bp->b_bio1.bio_flags |= BIO_SYNC;
++			vn_strategy(e->devvp, &bp->b_bio1);
++			fsync_error = biowait(&bp->b_bio1, "h2vol");
++			relpbuf(bp, NULL);
++			if (fsync_error)
++				break;
++		}
+ 
+ 		/*
+ 		 * Then we can safely flush the version of the

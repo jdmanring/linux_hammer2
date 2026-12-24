@@ -1345,8 +1345,15 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		 * NetBSD and OpenBSD both collapse the same operation to a
 		 * single VOP_IOCTL(DIOCCACHESYNC), and Linux has that one
 		 * call, so this follows those two ports rather than this one.
+		 *
+		 * XXX Linux: every device, where upstream flushes the root
+		 * volume's alone.  The header names blocks on all of them.
 		 */
-		fsync_error = hammer2_dev_cache_flush(hmp->bdev_file);
+		TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
+			fsync_error = hammer2_dev_cache_flush(e->bdev_file);
+			if (fsync_error)
+				break;
+		}
 		if (fsync_error == 0)	/* Linux */
 			fsync_error = HAMMER2_DEBUG_CACHE_FLUSH(1);
 		if (fsync_error) {	/* XXX Linux: no header over it */
