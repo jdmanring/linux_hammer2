@@ -947,10 +947,13 @@ hammer2_bioq_sync(hammer2_pfs_t *pmp __maybe_unused)
 static hammer2_chain_t *hammer2_assign_physical(hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, hammer2_tid_t, char **, int *);
 static void hammer2_write_file_core(char *, hammer2_inode_t *,
-    hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *);
+    hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *,
+    int, char *, int);
 static void hammer2_compress_and_write(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *, int,
-    int);
+    int, char *, int);
+static int hammer2_compress_block(hammer2_inode_t *, char *, int, int,
+    char **);
 static void hammer2_zero_check_and_write(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *, int);
 static int test_block_zeros(const char *, size_t);
@@ -1108,6 +1111,16 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 		*errorp = chain->error;
 	}
 	atomic_set_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
+	/*
+	 * XXX Linux: the block has its place, so the file's chain is let go
+	 * here and not after the copy and the check code, which need the
+	 * block's own chain alone.
+	 */
+	if (*errorp == 0 && chain->bref.type == HAMMER2_BREF_TYPE_DATA) {
+		hammer2_chain_unlock(*parentp);
+		hammer2_chain_drop(*parentp);
+		*parentp = NULL;
+	}
 failed:
 	return (chain);
 }
@@ -1121,7 +1134,8 @@ failed:
 static void
 hammer2_write_file_core(char *data, hammer2_inode_t *ip,
     hammer2_chain_t **parentp, hammer2_key_t lbase, int ioflag, int pblksize,
-    hammer2_tid_t mtid, int *errorp)
+    hammer2_tid_t mtid, int *errorp, int comp_algo, char *comp_buffer,
+    int comp_size)
 {
 	hammer2_chain_t *chain;
 	hammer2_inode_data_t *wipdata;
@@ -1129,7 +1143,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 
 	*errorp = 0;
 
-	switch (HAMMER2_DEC_ALGO(ip->meta.comp_algo)) {
+	switch (HAMMER2_DEC_ALGO(comp_algo)) {
 	case HAMMER2_COMP_NONE:
 		/*
 		 * We have to assign physical storage to the buffer
@@ -1175,46 +1189,42 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 	default:
 		/* Check for zero-fill and attempt compression. */
 		hammer2_compress_and_write(data, ip, parentp, lbase, ioflag,
-		    pblksize, mtid, errorp, ip->meta.comp_algo,
-		    ip->meta.check_algo);
+		    pblksize, mtid, errorp, comp_algo, ip->meta.check_algo,
+		    comp_buffer, comp_size);
 		break;
 	}
 }
 
 /*
- * Generic function that will perform the compression in compression
- * write path. The compression algorithm is determined by the settings
- * obtained from inode.
+ * XXX Linux: the compression of hammer2_compress_and_write(), apart so that
+ * hammer2_xop_strategy_write() makes it before it locks the file's chain.
+ * Upstream compresses under that lock, which every other reader and writer
+ * of the file's blocks waits for.  Returns the size to store, 0 for a block
+ * kept as it is; *comp_bufferp is the caller's to free either way.  The
+ * algorithm is the caller's one reading of the inode's, which can be changed
+ * before the write below names it in the blockref.
+ *
+ * A block is stored compressed at half its size or less, so half is all the
+ * buffer holds, and that much comes from the page allocator's per-CPU lists.
  */
-static void
-hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
-    hammer2_chain_t **parentp, hammer2_key_t lbase, int ioflag, int pblksize,
-    hammer2_tid_t mtid, int *errorp, int comp_algo, int check_algo)
+#define HAMMER2_COMPBUFSIZE	(HAMMER2_PBUFSIZE / 2)
+
+static int
+hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
+    int comp_algo, char **comp_bufferp)
 {
-	hammer2_chain_t *chain;
-	hammer2_inode_data_t *wipdata;
-	hammer2_io_t *dio;
 	z_stream strm_compress;
 	char *lz4_wrkmem;	/* Linux */
-	char *comp_buffer, *bdata;
-	int comp_size, comp_block_size, comp_level, ret;
+	char *comp_buffer;
+	int comp_size = 0, comp_level, ret;
 
-	KKASSERT(pblksize / 2 <= 32768);
-	KKASSERT(pblksize / 2 <= HAMMER2_PBUFSIZE / 2);
-
-	/*
-	 * An all-zeros write creates a hole unless the check code
-	 * is disabled.  When the check code is disabled all writes
-	 * are done in-place, including any all-zeros writes.
-	 *
-	 * NOTE: A snapshot will still force a copy-on-write
-	 *	 (see the HAMMER2_CHECK_NONE in hammer2_chain.c).
-	 */
-	if (check_algo != HAMMER2_CHECK_NONE &&
-	    test_block_zeros(data, pblksize)) {
-		zero_write(data, ip, parentp, lbase, mtid, errorp);
-		return;
-	}
+	*comp_bufferp = NULL;
+	if (pblksize == 0 || HAMMER2_DEC_ALGO(comp_algo) == HAMMER2_COMP_NONE ||
+	    HAMMER2_DEC_ALGO(comp_algo) == HAMMER2_COMP_AUTOZERO)
+		return (0);
+	if (ip->meta.check_algo != HAMMER2_CHECK_NONE &&
+	    test_block_zeros(data, pblksize))
+		return (0);
 
 	/*
 	 * Compression requested.  Try to compress the block.  We store
@@ -1225,9 +1235,7 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 	 * case.  If the compression heuristic is turned off, we always
 	 * try to compress.
 	 */
-	comp_size = 0;
 	comp_buffer = NULL;
-	chain = NULL;	/* XXX Linux: the hpanic below leaves before assign */
 
 	if (ip->comp_heuristic < 8 || (ip->comp_heuristic & 7) == 0 ||
 	    hammer2_always_compress) {
@@ -1243,7 +1251,7 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 			 *	 overrun the buffer if given a 4-byte
 			 *	 granularity.
 			 */
-			comp_buffer = hmalloc(HAMMER2_PBUFSIZE, M_HAMMER2, M_WAITOK); /* XXX Linux: was hammer2_zone_wbuf */
+			comp_buffer = hmalloc(HAMMER2_COMPBUFSIZE, M_HAMMER2, M_WAITOK); /* XXX Linux: was hammer2_zone_wbuf */
 			lz4_wrkmem = hmalloc(LZ4_MEM_COMPRESS, M_HAMMER2, M_WAITOK); /* Linux */
 			comp_size = LZ4_compress_default(data, /* XXX Linux: was LZ4_compress_limitedOutput */
 			    &comp_buffer[sizeof(int)], pblksize,
@@ -1270,7 +1278,7 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 			if (ret != Z_OK)
 				hprintf("fatal error on deflateInit\n");
 
-			comp_buffer = hmalloc(HAMMER2_PBUFSIZE, M_HAMMER2, M_WAITOK); /* XXX Linux: was hammer2_zone_wbuf */
+			comp_buffer = hmalloc(HAMMER2_COMPBUFSIZE, M_HAMMER2, M_WAITOK); /* XXX Linux: was hammer2_zone_wbuf */
 			strm_compress.next_in = (Byte *)data;	/* XXX Linux: Bytef is unsigned */
 			strm_compress.avail_in = pblksize;
 			strm_compress.next_out = (Byte *)comp_buffer;	/* XXX Linux */
@@ -1289,6 +1297,49 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 			break;
 		}
 	}
+	*comp_bufferp = comp_buffer;
+	return (comp_size);
+}
+
+/*
+ * Generic function that will perform the compression in compression
+ * write path. The compression algorithm is determined by the settings
+ * obtained from inode.
+ */
+static void
+hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
+    hammer2_chain_t **parentp, hammer2_key_t lbase, int ioflag, int pblksize,
+    hammer2_tid_t mtid, int *errorp, int comp_algo, int check_algo,
+    char *comp_buffer, int comp_size)
+{
+	hammer2_chain_t *chain;
+	hammer2_inode_data_t *wipdata;
+	hammer2_io_t *dio;
+	char *bdata;
+	int comp_block_size;
+
+	KKASSERT(pblksize / 2 <= 32768);
+	KKASSERT(pblksize / 2 <= HAMMER2_PBUFSIZE / 2);
+
+	/*
+	 * An all-zeros write creates a hole unless the check code
+	 * is disabled.  When the check code is disabled all writes
+	 * are done in-place, including any all-zeros writes.
+	 *
+	 * NOTE: A snapshot will still force a copy-on-write
+	 *	 (see the HAMMER2_CHECK_NONE in hammer2_chain.c).
+	 */
+	if (check_algo != HAMMER2_CHECK_NONE &&
+	    test_block_zeros(data, pblksize)) {
+		zero_write(data, ip, parentp, lbase, mtid, errorp);
+		return;
+	}
+
+	/*
+	 * XXX Linux: the attempt is hammer2_compress_block(), made before the
+	 * file's chain was locked.
+	 */
+	chain = NULL;	/* XXX Linux: the hpanic below leaves before assign */
 
 	if (comp_size == 0) {
 		/* Compression failed or turned off. */
@@ -1422,8 +1473,6 @@ done:
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
 	}
-	if (comp_buffer)
-		hfree(comp_buffer, M_HAMMER2, HAMMER2_PBUFSIZE) /* XXX Linux */;
 }
 
 /*
@@ -1938,22 +1987,13 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	unsigned int i;	/* Linux */
 	int whole = 0;	/* Linux: the core is reading the folio itself */
 	uint64_t before = 0;	/* Linux: the folio's hash around the read */
-	int error, lblksize, pblksize;
+	int error, lblksize, pblksize, comp_size;
+	int comp_algo = READ_ONCE(ip->meta.comp_algo);	/* Linux: once */
+	char *comp_buffer;
 
 	lblksize = hammer2_calc_logical(ip, lbase, &lbase, NULL);
 	pblksize = hammer2_calc_physical(ip, lbase);
 	KKASSERT(lblksize <= MAXPHYS);
-	parent = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_ALWAYS);
-	if (parent == NULL) {
-		/*
-		 * Linux: the element left the cluster after
-		 * hammer2_xop_start() chose it.  Its reply is an error, and
-		 * the folio is still completed below by whichever element
-		 * is last.
-		 */
-		hammer2_xop_feed(&xop->head, NULL, clindex, HAMMER2_ERROR_EIO);
-		goto done;
-	}
 	if (folio_size(folio) < (size_t)lblksize) {	/* Linux */
 		/*
 		 * The block hammer2_writepages() filled once for every
@@ -1963,8 +2003,7 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 		if (WARN_ONCE(bio_data == NULL,
 		    "hammer2: sub-block write at %llx with no block\n",
 		    (unsigned long long)xop->lbase)) {
-			hammer2_chain_unlock(parent);
-			hammer2_chain_drop(parent);
+			comp_buffer = NULL;
 			hammer2_xop_feed(&xop->head, NULL, clindex,
 			    HAMMER2_ERROR_EIO);
 			goto done;
@@ -1984,6 +2023,21 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 		 */
 		bio_data = folio_address(folio);
 		whole = 1;
+	}
+	if (whole)
+		before = hammer2_folio_sample(bio_data, pblksize);
+	comp_size = hammer2_compress_block(ip, bio_data, pblksize, comp_algo,
+	    &comp_buffer);
+	parent = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_ALWAYS);
+	if (parent == NULL) {
+		/*
+		 * Linux: the element left the cluster after
+		 * hammer2_xop_start() chose it.  Its reply is an error, and
+		 * the folio is still completed below by whichever element
+		 * is last.
+		 */
+		hammer2_xop_feed(&xop->head, NULL, clindex, HAMMER2_ERROR_EIO);
+		goto done;
 	}
 	folio = NULL; /* safety, illegal to access after unlock */
 
@@ -2010,10 +2064,9 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	    (unsigned long long)ip->order_tid,
 	    (unsigned long long)xop->head.mtid);
 #endif
-	if (whole)
-		before = hammer2_folio_sample(bio_data, pblksize);
 	hammer2_write_file_core(bio_data, ip, &parent, lbase, IO_ASYNC,
-	    pblksize, xop->head.mtid, &error);
+	    pblksize, xop->head.mtid, &error, comp_algo, comp_buffer,
+	    comp_size);
 	if (whole)
 		hammer2_folio_sampled(before, bio_data, pblksize);
 	if (parent) {
@@ -2023,6 +2076,8 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	}
 	hammer2_xop_feed(&xop->head, NULL, clindex, error);
 done:
+	if (comp_buffer)
+		hfree(comp_buffer, M_HAMMER2, HAMMER2_COMPBUFSIZE);	/* Linux */
 	/*
 	 * XXX Linux: the folio is completed by the last cluster element with
 	 * a chain, after every element has written it.  The completion below

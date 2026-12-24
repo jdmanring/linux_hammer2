@@ -24,6 +24,7 @@
  * errno numbers are the ABI and strerrorname_np() is not everywhere.
  */
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <stdio.h>
@@ -117,6 +118,56 @@ main(int argc, char **argv)
 			fprintf(stderr, "-a: check or comp, not %s\n", argv[3]);
 			return (2);
 		}
+		return (0);
+	}
+	/*
+	 * -f <file>: write 128 MiB of blocks that compress while a child
+	 * sets <file>'s compression to LZ4 and to zlib in turn, printed as
+	 * "flip <sets made> <result of the write>".  A block compressed one
+	 * way and named the other in its blockref does not read back.
+	 */
+	if (argc == 3 && strcmp(argv[1], "-f") == 0) {
+		static uint64_t buf[8192];
+		volatile unsigned long n = 0;
+		int i, j, pfd[2], rc = 0;
+		pid_t pid;
+
+		fd = open(argv[2], O_RDWR | O_CREAT | O_TRUNC, 0644);
+		if (fd < 0 || pipe(pfd) != 0) {
+			fprintf(stderr, "open %s: %s\n", argv[2], strerror(errno));
+			return (2);
+		}
+		pid = fork();
+		if (pid < 0)
+			return (2);
+		if (pid == 0) {
+			close(pfd[1]);
+			fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+			ino.flags = HAMMER2IOC_INODE_FLAG_COMP;
+			while (read(pfd[0], buf, 1) != 0) {
+				ino.ip_data.meta.comp_algo =
+				    HAMMER2_COMP_LZ4 + (n & 1);
+				if (ioctl(fd, HAMMER2IOC_INODE_SET, &ino) != 0)
+					_exit(3);
+				n++;
+			}
+			printf("flip %lu", n);
+			fflush(stdout);
+			_exit(0);
+		}
+		close(pfd[0]);
+		for (i = 0; i < 2048 && rc == 0; i++) {
+			for (j = 0; j < 8192; j++)
+				buf[j] = (uint64_t)i << 32 | (j / 16);
+			if (write(fd, buf, sizeof(buf)) != sizeof(buf))
+				rc = -errno;
+			else if (i % 256 == 255 && fdatasync(fd) != 0)
+				rc = -errno;
+		}
+		close(pfd[1]);
+		if (waitpid(pid, &j, 0) != pid || j != 0)
+			return (3);
+		printf(" %d\n", rc);
 		return (0);
 	}
 	if (argc > 1 && strcmp(argv[1], "-u") == 0) {

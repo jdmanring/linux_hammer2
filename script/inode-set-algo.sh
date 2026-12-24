@@ -20,6 +20,11 @@
 #              file written after it is written and synced (the module
 #              not in error)
 #
+# Before them, one file of 128 MiB is written while its compression is set
+# to LZ4 and to zlib in turn (-f): it reads back equal after a remount, so
+# no block was compressed one way and named the other. H2_FLIP=1 runs that
+# file alone, for the control: a module that reads the setting twice.
+#
 # The three files written before check-bad are compared with their hashes
 # after an unmount and a mount. The control is a module without the
 # refusal: both sets return 0, both lines print, and the write after
@@ -67,12 +72,14 @@ virsh attach-disk $GUEST "$IA" vdb --targetbus virtio >/dev/null 2>&1 ||
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$X" "$GUEST_SSH:/tmp/h2ioctl" ||
     { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 echo "inode-set-algo: module $(sha256sum "$KO" | cut -c1-16) on $kr"
-timeout 300 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+timeout 300 $SSH "$GUEST_SSH" H2_FLIP=${H2_FLIP:-0} sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
 dmesg -C; echo h2ring-start > /dev/kmsg
 insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
 chmod 755 /tmp/h2ioctl; mkdir -p /mnt/h2a
 mount -t hammer2 /dev/vdb@ROOT /mnt/h2a || { echo "mount failed"; exit 9; }
-for a in "comp-ok comp 0x93" "check-ok check 4" "comp-bad comp 9" "check-bad check 9"; do
+echo "flip $(/tmp/h2ioctl -f /mnt/h2a/flip) exit $?"
+sha256sum /mnt/h2a/flip > /tmp/h2flip; sync -f /mnt/h2a
+[ "$H2_FLIP" = 1 ] || for a in "comp-ok comp 0x93" "check-ok check 4" "comp-bad comp 9" "check-bad check 9"; do
 	set -- $a
 	: > /mnt/h2a/$1
 	echo "$1 $(/tmp/h2ioctl -a /mnt/h2a/$1 $2 $3)"
@@ -82,6 +89,8 @@ for a in "comp-ok comp 0x93" "check-ok check 4" "comp-bad comp 9" "check-bad che
 done
 head -c 65536 /dev/urandom > /mnt/h2a/after; w=$?; sync -f /mnt/h2a; echo "after write $w syncfs $?"
 umount /mnt/h2a; echo "umount $?"
+mount -t hammer2 /dev/vdb@ROOT /mnt/h2a && sha256sum -c /tmp/h2flip >/dev/null 2>&1; echo "flip after remount $?"
+umount /mnt/h2a
 mount -t hammer2 /dev/vdb@ROOT /mnt/h2a && sha256sum -c /tmp/h2sums >/dev/null 2>&1; echo "sums after remount $?"
 umount /mnt/h2a 2>/dev/null
 rmmod hammer2; echo "rmmod $?"
@@ -92,6 +101,9 @@ REMOTE
 down
 v=$(grep -E 'guest (insmod failed|mount failed)$' "$T") && {
 	echo "inode-set-algo: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
+want "a file is written while its compression is set 100 times or more" 'guest flip flip [0-9]{3,} 0 exit 0$'
+want "that file reads back equal after a remount" 'guest flip after remount 0$'
+if [ "${H2_FLIP:-0}" != 1 ]; then
 want "zlib at level 9 is stored" 'guest comp-ok inode-set-comp 0$'
 want "SHA192 is stored" 'guest check-ok inode-set-check 0$'
 want "compression method 9 is refused with EINVAL" 'guest comp-bad inode-set-comp -22$'
@@ -101,6 +113,7 @@ want "check-ok is written and synced" 'guest check-ok sync 0$'
 want "comp-bad is written and synced" 'guest comp-bad sync 0$'
 want "a file is written and synced after check-bad" 'guest after write 0 syncfs 0$'
 want "the files read back equal after a remount" 'guest sums after remount 0$'
+fi
 want "no unknown method and no bad check type is printed" 'guest lines: unknown-comp 0 bad-check 0$'
 want "rmmod returned 0" 'guest rmmod 0$'
 echo "inode-set-algo: $nc check(s), $nf failed"
