@@ -109,6 +109,27 @@ kdmsg_iocom_init(kdmsg_iocom_t *iocom, void *handle, uint32_t flags,
 }
 
 /*
+ * XXX Linux: shut the connection's socket down with msglk let go, which the
+ * caller holds and gets back.  The socket's own lock is held while a send
+ * copies from its caller's memory, whose fault may read a file of this
+ * filesystem through the link and so wait for msglk.  Every caller goes on to
+ * a test of the threads or a sleep that lets msglk go as well.
+ */
+static void
+kdmsg_iocom_shutdown(kdmsg_iocom_t *iocom)
+{
+	struct file *fp = iocom->msg_fp;
+
+	if (fp == NULL)
+		return;
+	get_file(fp);
+	lockmgr(&iocom->msglk, LK_RELEASE);
+	fp_shutdown(fp, SHUT_RDWR);
+	fdrop(fp);
+	lockmgr(&iocom->msglk, LK_EXCLUSIVE);
+}
+
+/*
  * [Re]connect using the passed file pointer.  The caller must ref the
  * fp for us.  We own that ref now.
  */
@@ -129,8 +150,7 @@ kdmsg_iocom_reconnect(kdmsg_iocom_t *iocom, struct file *fp,
 	 * end the wait below never ended, and it is an uninterruptible sleep
 	 * inside an ioctl.
 	 */
-	if (iocom->msg_fp)
-		fp_shutdown(iocom->msg_fp, SHUT_RDWR);
+	kdmsg_iocom_shutdown(iocom);
 	while (iocom->msgrd_td || iocom->msgwr_td) {
 		wakeup(&iocom->msg_ctl);
 		lksleep(iocom, &iocom->msglk, 0, "clstrkl", hz);
@@ -302,7 +322,7 @@ kdmsg_iocom_uninit(kdmsg_iocom_t *iocom)
 			kdio_printf(iocom, 0, "%s\n",
 				    "iocom_uninit: "
 				    "shitcanning unresponsive pipe");
-			fp_shutdown(iocom->msg_fp, SHUT_RDWR);
+			kdmsg_iocom_shutdown(iocom);	/* XXX Linux: see there */
 			/* retries allowed to go negative, keep looping */
 		}
 	}
@@ -473,7 +493,7 @@ kdmsg_iocom_thread_rd(void *arg)
 	 * shutdown was not commanded.  Signal the transmit side to shutdown
 	 * by setting KILLTX and waking it up.
 	 */
-	fp_shutdown(iocom->msg_fp, SHUT_RDWR);
+	kdmsg_iocom_shutdown(iocom);	/* XXX Linux: see there */
 	atomic_set_int(&iocom->msg_ctl, KDMSG_CLUSTERCTL_KILLRX |
 					KDMSG_CLUSTERCTL_KILLTX);
 	iocom->msgrd_td = NULL;
@@ -583,7 +603,7 @@ kdmsg_iocom_thread_wr(void *arg)
 	 * shutdown was not commanded.  Signal the receive side to shutdown
 	 * by setting KILLRX and waking it up.
 	 */
-	fp_shutdown(iocom->msg_fp, SHUT_RDWR);
+	kdmsg_iocom_shutdown(iocom);	/* XXX Linux: see there */
 	atomic_set_int(&iocom->msg_ctl, KDMSG_CLUSTERCTL_KILLRX |
 					KDMSG_CLUSTERCTL_KILLTX);
 	wakeup(&iocom->msg_ctl);

@@ -430,15 +430,40 @@ hammer2_remote_pong(kdmsg_state_t *state, kdmsg_msg_t *msg)
 	return (0);
 }
 
-/* End a link by its reader's own path, as a reconnect does. */
+/*
+ * End a link by its reader's own path, as a reconnect does.  The first half
+ * hands back the link's file, referenced, for the second to shut down once
+ * the caller holds no lock a read of a file takes: the socket's own lock is
+ * held over a fault of its sender's memory (kdmsg_iocom_shutdown()).  The
+ * second half touches the file alone, since the link may be gone by then.
+ */
+static struct file *
+hammer2_remote_hangup_file(kdmsg_iocom_t *iocom)
+{
+	struct file *fp;
+
+	lockmgr(&iocom->msglk, LK_EXCLUSIVE);
+	atomic_set_int(&iocom->msg_ctl, KDMSG_CLUSTERCTL_KILLRX);
+	fp = iocom->msg_fp;
+	if (fp)
+		get_file(fp);
+	lockmgr(&iocom->msglk, LK_RELEASE);
+	return (fp);
+}
+
+static void
+hammer2_remote_hangup_end(struct file *fp)
+{
+	if (fp) {
+		fp_shutdown(fp, SHUT_RDWR);
+		fdrop(fp);
+	}
+}
+
 static void
 hammer2_remote_hangup(kdmsg_iocom_t *iocom)
 {
-	lockmgr(&iocom->msglk, LK_EXCLUSIVE);
-	atomic_set_int(&iocom->msg_ctl, KDMSG_CLUSTERCTL_KILLRX);
-	if (iocom->msg_fp)
-		fp_shutdown(iocom->msg_fp, SHUT_RDWR);
-	lockmgr(&iocom->msglk, LK_RELEASE);
+	hammer2_remote_hangup_end(hammer2_remote_hangup_file(iocom));
 }
 
 static void
@@ -2191,6 +2216,7 @@ hammer2_rcall_end(struct hammer2_rcall *call)
 {
 	struct hammer2_rconn *rc = call->cdev->rconn;
 	struct hammer2_rframe *f, *n;
+	struct file *fp = NULL;
 
 	mutex_lock(&rc->mtx);
 	if (!call->done) {
@@ -2203,10 +2229,11 @@ hammer2_rcall_end(struct hammer2_rcall *call)
 		    (rc->lpeer->iocom.msg_ctl & KDMSG_CLUSTERCTL_KILLRX) == 0) {
 			pr_warn("hammer2: HM2 peer left %d ended requests open, ending the link\n",
 			    rc->unclosed);
-			hammer2_remote_hangup(&rc->lpeer->iocom);
+			fp = hammer2_remote_hangup_file(&rc->lpeer->iocom);
 		}
 	}
 	mutex_unlock(&rc->mtx);
+	hammer2_remote_hangup_end(fp);
 	hammer2_rcall_put(call);
 }
 
