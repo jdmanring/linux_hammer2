@@ -1147,6 +1147,16 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		    (const char *)ripdata->filename);
 		return (pmp);
 	}
+	/*
+	 * Linux: nor does a device mounted read-only join a PFS that is being
+	 * written, whose next write would reach it with no recovery run.
+	 */
+	if (pmp && chain && force_local == NULL && chain->hmp->rdonly &&
+	    pmp->mp && !pmp->rdonly) {
+		hprintf("%s is on a device mounted read-only and its cluster is mounted read-write: left unattached\n",
+		    (const char *)ripdata->filename);
+		return (pmp);
+	}
 
 	if (pmp == NULL) {
 		pmp = hmalloc(sizeof(*pmp), M_HAMMER2, M_WAITOK | M_ZERO);
@@ -2104,6 +2114,7 @@ hammer2_free_fs_context(struct fs_context *fc)
  * first.  One question, one place.
  */
 static int hammer2_remount_impl(hammer2_dev_t *);	/* Linux: the replica's device */
+static int hammer2_remount_pfs(hammer2_pfs_t *);	/* Linux */
 
 static int
 hammer2_get_tree(struct fs_context *fc)
@@ -2499,21 +2510,11 @@ next_hmp:
 		 * image and on a header made to lag, and script/crash-matrix.sh
 		 * the recovery across kill, panic, power loss and a torn header.
 		 *
-		 * The teardown a few lines below flushes vchain and fchain
-		 * when either carries a HAMMER2_CHAIN_FLUSH_MASK bit, and
-		 * neither does: the four bits in that mask are set at
-		 * eleven sites in nine functions, counted on 2026-08-26 by
-		 * grepping atomic_set_int() for each of the four, and
-		 * those nine are hammer2_chain_modify(),
-		 * hammer2_chain_create(), hammer2_chain_setflush(),
-		 * hammer2_chain_lastdrop(), the two chain deletes, the two
-		 * flush functions and hammer2_voldata_modify().  The
-		 * device half calls none of them.  The one it reaches
-		 * indirectly is lastdrop, through the drop of a chain it
-		 * only read, and that sets DESTROY on the chain being
-		 * dropped and propagates it downward to children, never up
-		 * to an anchor whose refs never reach zero.  So the flush
-		 * in the teardown is a no-op here.
+		 * A recovery that stops part of the way leaves freemap
+		 * chains modified.  The teardown's flush commits none of
+		 * them: the device is in error by then, so no header follows,
+		 * and the blocks it may have written are in a freemap copy
+		 * the header on the media does not name.
 		 */
 		if (!hmp->rdonly) {
 			error = hammer2_recovery(hmp);
@@ -2819,6 +2820,14 @@ next_hmp:
 		hammer2_lease_reregister(pmp, 0);
 
 	/* Update readonly hmp if !rdonly. */
+	error = rdonly ? 0 : hammer2_remount_pfs(pmp);
+	if (error) {
+		hammer2_lk_unlock(&hammer2_mntlk);
+		hstrfree(devstr);
+		hprintf("read-write mount refused %d\n", error);
+		deactivate_locked_super(sb);	/* ->kill_sb unmounts */
+		return (-error);
+	}
 	pmp->rdonly = rdonly || lease;	/* Linux: lease, until the grant */
 
 	/*
@@ -3038,7 +3047,7 @@ hammer2_recovery(hammer2_dev_t *hmp)
 	 * callers refuse to write.
 	 */
 	if (error) {
-		pr_err(KBUILD_MODNAME ": %pg: the freemap could not be brought up to date after an interrupted write (error %08x). The volume is unchanged; a read-only mount (-o ro) reaches its files\n",
+		pr_err(KBUILD_MODNAME ": %pg: the freemap could not be brought up to date after an interrupted write (error %08x). Nothing was committed; a read-only mount (-o ro) reaches its files\n",
 		    file_bdev(hmp->bdev_file), error);
 		WRITE_ONCE(hmp->wrerror, 1);
 	}
@@ -3935,15 +3944,38 @@ hammer2_remount_impl(hammer2_dev_t *hmp)
 		vol = &hmp->volumes[i];
 		if (vol->id == HAMMER2_ROOT_VOLUME) {
 			error = hammer2_recovery(hmp);
-			if (error == 0)
-				error |= hammer2_fixup_pfses(hmp);
 			if (error)
 				return (hammer2_error_to_errno(error));
+			hammer2_fixup_pfses(hmp);	/* Linux: as the mount */
 		}
 	}
 	hmp->rdonly = 0;
 	hmp->spmp->rdonly = 0;
 
+	return (0);
+}
+
+/*
+ * Linux: a PFS about to be written makes each local device it has an element
+ * on writable, which is what recovers a freemap a crash left behind.  FreeBSD
+ * does it for the one device of the mount.  A device whose first mount was
+ * read-only has had no recovery, and the first commit on it would say its
+ * freemap is current, with blocks of live files still free.
+ */
+static int
+hammer2_remount_pfs(hammer2_pfs_t *pmp)
+{
+	hammer2_dev_t *hmp;
+	int i, error;
+
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+		hmp = hammer2_pfs_bdev(pmp, i);
+		if (hmp == NULL || !hmp->rdonly)
+			continue;
+		error = hammer2_remount_impl(hmp);
+		if (error)
+			return (error);
+	}
 	return (0);
 }
 
@@ -3969,13 +4001,15 @@ hammer2_reconfigure(struct fs_context *fc)
 {
 	struct super_block *sb = fc->root->d_sb;
 	hammer2_pfs_t *pmp = MPTOPMP(sb);
-	hammer2_dev_t *hmp;
 	int rdonly, error, lease;
 
 	if (!(fc->sb_flags_mask & SB_RDONLY))
 		return (0);
 
 	rdonly = (fc->sb_flags & SB_RDONLY) != 0;
+	/* Linux: the flag alone went read-only with the error, not the PFS */
+	if (!rdonly && hammer2_pfs_in_error(pmp))
+		return (-EIO);
 	if (rdonly == pmp->rdonly)
 		return (0);
 	/*
@@ -4020,10 +4054,6 @@ hammer2_reconfigure(struct fs_context *fc)
 		return (0);
 	}
 
-	hmp = pmp->pfs_hmps[0];
-	if (hmp == NULL)
-		return (-EINVAL);
-
 	/*
 	 * XXX Linux: a PFS with a remote element is read-only until the
 	 * protocol that writes through one is settled
@@ -4033,19 +4063,17 @@ hammer2_reconfigure(struct fs_context *fc)
 	 * pass its test while a registration installs a slot.
 	 */
 	hammer2_lk_ex(&hammer2_mntlk);
-	lease = hammer2_lease_member(pmp, &hmp);	/* Linux: the member's device */
+	lease = hammer2_lease_member(pmp, NULL);	/* Linux */
 	if (!lease && hammer2_remote_has_slot(pmp) && !HAMMER2_CTL_NOROGATE) {
 		hammer2_lk_unlock(&hammer2_mntlk);
 		hprintf("read-write remount refused: a remote element is registered\n");
 		return (-EROFS);
 	}
-	if (hmp->rdonly) {
-		error = hammer2_remount_impl(hmp);
-		if (error) {
-			hammer2_lk_unlock(&hammer2_mntlk);
-			hprintf("read-write remount refused %d\n", error);
-			return (-error);	/* Linux: the VFS half */
-		}
+	error = hammer2_remount_pfs(pmp);
+	if (error) {
+		hammer2_lk_unlock(&hammer2_mntlk);
+		hprintf("read-write remount refused %d\n", error);
+		return (-error);	/* Linux: the VFS half */
 	}
 	if (!lease) {
 		pmp->rdonly = 0;
