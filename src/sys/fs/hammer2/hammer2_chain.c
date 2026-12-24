@@ -2022,7 +2022,18 @@ hammer2_chain_find_callback(hammer2_chain_t *child, void *data)
 	if (child_end && (info->key_next > child_end || info->key_next == 0))
 		info->key_next = child_end;
 
+	/*
+	 * XXX Linux: the first child is the answer.  Children do not overlap
+	 * and come in key order, so a later one starts at or past the end
+	 * key_next was just truncated to.  Upstream visits all of them, once
+	 * for each step of a walk.  An INVARIANTS build still does, to check
+	 * that none overlaps.
+	 */
+#if defined(HAMMER2_INVARIANTS)
 	return (0);
+#else
+	return (-1);
+#endif
 }
 
 /*
