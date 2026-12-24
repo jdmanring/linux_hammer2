@@ -739,6 +739,14 @@ hammer2_read_volume_header(struct file *bdev_file, const char *path,
 	 * is, so depend on the OS to return an error if we go beyond the
 	 * block device's EOF.
 	 */
+	/* Linux: all four are started, so a cold mount waits once and not four times */
+	for (i = 0; i < HAMMER2_NUM_VOLHDRS; ++i) {
+		blkoff = (off_t)i * HAMMER2_ZONE_BYTES64;
+		if (blkoff < mediasize)
+			vfs_fadvise(bdev_file, blkoff, HAMMER2_VOLUME_BYTES,
+			    POSIX_FADV_WILLNEED);
+	}
+
 	for (i = 0; i < HAMMER2_NUM_VOLHDRS; ++i) {
 		/* Ignore if blkoff is beyond media size. */
 		blkoff = (off_t)i * HAMMER2_ZONE_BYTES64;
