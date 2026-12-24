@@ -472,9 +472,9 @@ hammer2_bulkfree_pass(hammer2_dev_t *hmp, hammer2_chain_t *vchain,
 	    ~(size_t)(HAMMER2_FREEMAP_LEVELN_PSIZE - 1);
 
 	cbinfo.hmp = hmp;
-	cbinfo.bmap = hmalloc(size, M_HAMMER2, M_WAITOK | M_ZERO);
+	cbinfo.bmap = hmalloc(size, M_HAMMER2, M_WAITOK); /* XXX Linux: cleared below */
 	cbinfo.dedup = hmalloc(sizeof(*cbinfo.dedup) * HAMMER2_DEDUP_HEUR_SIZE,
-	    M_HAMMER2, M_WAITOK | M_ZERO);
+	    M_HAMMER2, M_WAITOK);	/* XXX Linux: cleared below */
 
 	hprintf("bulkfree buffer %lldMB\n", (long long)size / (1024 * 1024));
 
@@ -655,7 +655,6 @@ cbinfo_bmap_init(hammer2_bulkfree_info_t *cbinfo, size_t size)
 
 	bzero(bmap, size);
 	while (size) {
-		bzero(bmap, sizeof(*bmap));
 		if (lokey < H2FMBASE(key, HAMMER2_FREEMAP_LEVEL1_RADIX))
 			lokey = H2FMBASE(key, HAMMER2_FREEMAP_LEVEL1_RADIX);
 		if (lokey < H2FMZONEBASE(key) + HAMMER2_ZONE_SEG64)
@@ -696,8 +695,14 @@ h2_bulkfree_callback(hammer2_bulkfree_info_t *cbinfo, hammer2_blockref_t *bref)
 	 * number of chains scanned per second to hammer2_bulkfree_tps.
 	 * Ignore leaf records (DIRENT and DATA), no per-record I/O is
 	 * involved for those since we don't load their data.
+	 *
+	 * XXX Linux: 0, the default, is no limit.  The scan runs in the
+	 * process that asked for it, which nice(1) and ionice(1) hold back,
+	 * and a limit in records sleeps as long over cached ones.
 	 */
-	if (bref->type != HAMMER2_BREF_TYPE_DATA &&
+	cond_resched();	/* Linux */
+	if (hammer2_bulkfree_tps &&
+	    bref->type != HAMMER2_BREF_TYPE_DATA &&
 	    bref->type != HAMMER2_BREF_TYPE_DIRENT) {
 		++cbinfo->bulkfree_calls;
 		if (cbinfo->bulkfree_calls > hammer2_bulkfree_tps) {
@@ -1201,6 +1206,8 @@ bigmask_get(hammer2_bmap_data_t *bmap)
 	bigmask = 0;
 	for (i = 0; i < HAMMER2_BMAP_ELEMENTS; ++i) {
 		mask = bmap->bitmapq[i];
+		if (mask == HAMMER2_BMAP_ALLONES)	/* XXX Linux: nothing free */
+			continue;
 		radix_mask = 1U << HAMMER2_FREEMAP_BLOCK_RADIX;
 		radix_mask |= radix_mask - 1;
 		iter = 2; /* each bitmap entry is 2 bits. 2, 4, 8... */
@@ -1232,6 +1239,8 @@ bigmask_get(hammer2_bmap_data_t *bmap)
 			iter <<= 1;
 			radix_mask = (radix_mask << 1) | 1;
 		}
+		if (mask == 0)	/* XXX Linux: every size fits, all bits set */
+			break;
 	}
 	return (bigmask);
 }

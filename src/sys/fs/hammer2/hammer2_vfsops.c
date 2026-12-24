@@ -114,7 +114,7 @@ unsigned long hammer2_io_large_folios;	/* Linux: DIO folios past the block */
 int hammer2_count_dio_allocated;
 int hammer2_dio_limit;	/* Linux: 0, sized from memory at the load */
 static int hammer2_sync_threads = 4;	/* Linux: of one PFS's sync */
-int hammer2_bulkfree_tps = 5000;
+int hammer2_bulkfree_tps;	/* XXX Linux: no limit, upstream's is 5000 */
 int hammer2_limit_scan_depth;
 int hammer2_limit_saved_chains;
 /*
