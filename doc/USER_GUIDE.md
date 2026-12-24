@@ -299,8 +299,10 @@ program that keeps a file open across a handover:
 
 - a file the old holder had and the new one never received is gone, and
   a descriptor on it answers `ESTALE`;
-- a mapping shows the new contents after the next call that names the
-  file or reads it through a descriptor, not by itself;
+- a mapping shows the new contents by itself once the member's
+  synchronization thread has read the file again, which it does for every
+  mapped file as its pass ends, or sooner, after a call that names the file
+  or reads it through a descriptor;
 - on a replica whose link is down, a file read before may answer
   `ENOTCONN`, where the old copy would have been served from memory. The
   mount itself stays reachable, so `umount`, `df` and the remount that

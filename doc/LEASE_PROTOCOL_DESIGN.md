@@ -3555,7 +3555,7 @@ A third member breaks eight things two could not show, and each has a rule:
 The replica's source is the holder, and with three members the other
 element on a link need not be it. A replica registers the member that
 answers it holds the term now (`LEASEREC` with `key_beg` 2), in no earlier
-term than the highest this member's own rows name, and while it has none
+term than its own tree is of, and while it has none
 asks every link again at each poll, and once as it lets go of a source
 whose term went, in a pass, at a renewal or, for a SLAVE, in its idle test. A holder's first hint often comes ahead of its slot, and
 is what shows the old source to hold nothing; a registration that finds a
@@ -3579,9 +3579,32 @@ Among two, a question carries the asker's term and raises the member asked
 request refused for a promise or for a record that leads the asker's: the
 term may have been won by nobody, and a member raised to it could no longer
 renew the holder it follows. One refused for asking too far above still
-raises, which is how a member that lags catches up. A
-member that did grant such a term finds no source until a later term is
-won, and the log says so.
+raises, which is how a member that lags catches up.
+
+A member can still hold rows that name a term nobody won: a candidate that
+granted it to itself and was refused, a member that granted it to one that
+then failed, or one that read it in a gather. A pass from an older term
+than the rows copies nothing, so up to 1.0.181 such a member copied nothing
+until a later term was won, which on a healthy cluster is never. It now
+follows the holder it finds, and its rows step down to that holder's term
+(`hammer2_lease_follow()`). What allows it is the holder's own answer that
+it serves: it serves while `need` others' renewals to it are fresh, each of
+those promises for W to grant no other member, and a majority for the later
+term would have needed one of them. So the later term was won by nobody,
+and cannot be won now with the votes it had. A member that promised another
+one steps down only once that promise has run out, and one that granted a
+term after it asked asks again. The rows never go below the term of the
+member's own tree. The step waits for no commit: after a power cut the media
+may name the later term again, and the device's setup is then a promise that
+holds the member back for W.
+
+The election model (40,000 walks each, three members and five) finds no two
+writers and no lost acknowledgment with the step in it. With the holder's
+answer that it serves left out, so that a record of holding is enough, it
+loses an acknowledged write with three members. Leaving out the wait for the
+other promise loses nothing in the model; it is kept, since it costs nothing
+and is easier to argue from. `cluster-three.sh H2_THREE=nobody` drives the
+candidate's case on guests.
 
 The holder counts credits by member: an `fsync` is answered when `need`
 members' `VERIFIED` cover its ticket, the idle compare and the planned
@@ -3794,7 +3817,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3624`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3629`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
