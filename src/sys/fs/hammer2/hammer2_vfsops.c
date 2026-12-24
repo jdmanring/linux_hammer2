@@ -4869,6 +4869,28 @@ restart:
  * per inode would leave nothing out.
  */
 /*
+ * Linux: take up what the device's writeback has recorded since it was last
+ * asked, or (err), the error of a writeback the caller made.
+ */
+static int
+hammer2_devvp_error(hammer2_dev_t *hmp, hammer2_devvp_t *e, int err)
+{
+	int seq;
+
+	seq = errseq_check_and_advance(&e->bdev_file->f_mapping->wb_err,
+	    &e->wb_err);
+	if (err == 0)
+		err = seq;
+	if (err) {
+		pr_err(KBUILD_MODNAME ": %s: a write failed (%d), nothing more is committed to this volume\n",
+		    e->path, err);
+		WRITE_ONCE(hmp->wrerror, 1);
+		hammer2_lease_dev_error(hmp);
+	}
+	return (err);
+}
+
+/*
  * Linux: write one device's dirty blocks and say whether a write to it
  * has failed, in this writeback or in the flusher's since the last one.
  * The mapping's error sequence is read on the device's own cursor beside
@@ -4895,22 +4917,10 @@ restart:
 int
 hammer2_devvp_sync(hammer2_dev_t *hmp, hammer2_devvp_t *e)
 {
-	int err, seq;
-
 	if (hammer2_dev_in_error(hmp))
 		return (-EIO);
-	err = -hammer2_dev_writeback(e->bdev_file);
-	seq = errseq_check_and_advance(&e->bdev_file->f_mapping->wb_err,
-	    &e->wb_err);
-	if (err == 0)
-		err = seq;
-	if (err) {
-		pr_err(KBUILD_MODNAME ": %s: a write failed (%d), nothing more is committed to this volume\n",
-		    e->path, err);
-		WRITE_ONCE(hmp->wrerror, 1);
-		hammer2_lease_dev_error(hmp);
-	}
-	return (err);
+	return (hammer2_devvp_error(hmp, e,
+	    -hammer2_dev_writeback(e->bdev_file)));
 }
 
 /*
@@ -4981,7 +4991,13 @@ hammer2_vfs_sync_devs(hammer2_pfs_t *pmp)
 		TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
 			if (e->bdev_file == NULL)
 				continue;
-			err = hammer2_devvp_sync(hmp, e);
+			/*
+			 * The commit wrote the device before its header, so
+			 * what is dirty now is a later operation's, and
+			 * fsync(2) waits for none of it.
+			 */
+			err = hammer2_dev_in_error(hmp) ? -EIO :
+			    hammer2_devvp_error(hmp, e, 0);
 			if (err)
 				error = err;
 		}

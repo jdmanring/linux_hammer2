@@ -35,6 +35,8 @@
  * SUCH DAMAGE.
  */
 
+#include <linux/bio.h>		/* Linux: the volume header's write */
+
 #include "hammer2.h"
 
 #define HAMMER2_FLUSH_DEPTH_LIMIT	60 /* stack recursion limit */
@@ -1165,6 +1167,37 @@ done:
 }
 
 /*
+ * Linux: copy the volume header into its folio and write it to the media,
+ * waiting for it.  The folio is held locked across the write and left clean.
+ * A failed write is recorded where a failed writeback of the device is, which
+ * is where hammer2_devvp_sync() finds it and ends the volume's commits.
+ */
+static int
+hammer2_volhdr_write(hammer2_dev_t *hmp, struct folio *folio, loff_t blkoff)
+{
+	size_t off = offset_in_folio(folio, blkoff);
+	struct bio_vec bvec;
+	struct bio bio;
+	int error;
+
+	folio_lock(folio);
+	folio_wait_writeback(folio);
+	memcpy(folio_address(folio) + off, &hmp->volsync, HAMMER2_VOLUME_BYTES);
+	folio_mark_uptodate(folio);
+	bio_init(&bio, file_bdev(hmp->bdev_file), &bvec, 1,
+	    REQ_OP_WRITE | REQ_SYNC | REQ_META | REQ_FUA);
+	bio.bi_iter.bi_sector = blkoff >> SECTOR_SHIFT;
+	bio_add_folio_nofail(&bio, folio, HAMMER2_VOLUME_BYTES, off);
+	error = submit_bio_wait(&bio);
+	bio_uninit(&bio);
+	if (error)
+		mapping_set_error(hmp->bdev_file->f_mapping, error);
+	folio_unlock(folio);
+
+	return (-error);
+}
+
+/*
  * flush helper (backend threaded)
  * Flushes chain topology for the specified inode.
  *
@@ -1396,22 +1429,27 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		    j, (long long)hmp->volsync.volu_size);
 
 		/*
-		 * XXX Linux: the volume header is written through the block
-		 * device's page cache directly, the mapping the volume
-		 * headers were read from at mount, and not through the DIO
-		 * layer: hammer2_io_alloc() refuses a physical base of zero,
-		 * which is where header 0 lives, and header 0 is the one
-		 * written on every volume under two zones and on every
-		 * fourth flush above that.  The first flush on a 2 GiB
-		 * image panicked there.  bwrite() is synchronous, so this
-		 * waits for the write.  The folio covers the whole header
-		 * because the mapping's minimum folio order is the block's.
+		 * XXX Linux: the volume header is copied into the block
+		 * device's page cache, the mapping the volume headers were
+		 * read from at mount, and not through the DIO layer:
+		 * hammer2_io_alloc() refuses a physical base of zero, which
+		 * is where header 0 lives, and header 0 is the one written on
+		 * every volume under two zones and on every fourth flush
+		 * above that.  The first flush on a 2 GiB image panicked
+		 * there.  The folio covers the whole header because the
+		 * mapping's minimum folio order is the block's.
+		 *
 		 * The cache flush above orders everything the header points
-		 * at; a second one after it makes the header itself durable,
-		 * since a write the drive has acknowledged may still sit in
-		 * its volatile cache, and fsync(2) returns on this commit.
-		 * On a device with no write cache the block layer completes
-		 * the flush at once (block/blk-core.c, submit_bio_noacct()).
+		 * at.  The header itself has to be durable when fsync(2)
+		 * returns on this commit, and a write the drive has
+		 * acknowledged may still sit in its volatile cache, so it is
+		 * written with REQ_FUA: the drive answers when the header is
+		 * on the media, or the block layer flushes behind the write
+		 * where the drive has no such command, or does neither where
+		 * it has no write cache.  Not REQ_PREFLUSH in the place of
+		 * the flush above: device mapper sends the data whatever that
+		 * flush answered (drivers/md/dm.c, __dm_io_complete()), and no
+		 * header is written over a failed one.
 		 */
 		blkoff = (loff_t)j * HAMMER2_ZONE_BYTES64;
 		folio = read_mapping_folio(hmp->bdev_file->f_mapping,
@@ -1425,21 +1463,10 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 			folio_put(folio);
 			vol_error = EIO;
 		} else {
-			folio_lock(folio);
-			memcpy(folio_address(folio) +
-			    offset_in_folio(folio, blkoff), &hmp->volsync,
-			    HAMMER2_VOLUME_BYTES);
-			folio_mark_dirty(folio);
-			folio_unlock(folio);
+			vol_error = hammer2_volhdr_write(hmp, folio, blkoff);
 			folio_put(folio);
-			vol_error = -filemap_write_and_wait_range(
-			    hmp->bdev_file->f_mapping, blkoff,
-			    blkoff + HAMMER2_VOLUME_BYTES - 1);
 			if (vol_error == 0) {	/* Linux */
-				vol_error = hammer2_dev_cache_flush(
-				    hmp->bdev_file);
-				if (vol_error == 0)
-					vol_error = HAMMER2_DEBUG_CACHE_FLUSH(2);
+				vol_error = HAMMER2_DEBUG_CACHE_FLUSH(2);
 				if (vol_error)
 					hammer2_dev_flush_failed(hmp, "after",
 					    vol_error);
