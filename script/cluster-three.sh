@@ -1184,7 +1184,8 @@ check() {	# check <name> <0 ok / 1 fail> <reading>
 	if [ "$2" = 0 ]; then echo "  ok    $1: $3"; else echo "  FAIL  $1: $3"; fail=$((fail + 1)); fi
 }
 ge() { [ "$(num "$(val "$1" "$2")" -1)" -ge "$3" ]; }
-got() { is "$1" "$2-media" 1 && ge "$1" "$2-idle" 1; }	# has's two readings
+# has's two readings; a pass's own snapshot names the file a second time, and the tree check counts each once
+got() { ge "$1" "$2-media" 1 && ge "$1" "$2-idle" 1; }
 gotw() { echo "$1 on media $(val "$1" "$2-media") after $(val "$1" "$2-wait") s, idle $(val "$1" "$2-idle")"; }
 el() { echo "$1 rc $(val "$1" $2-rc) mode $(val "$1" $2-mode) in $(val "$1" $2-ms) ms, waits $(val "$1" $2-waited): $(val "$1" $2-last)"; }
 latw() { echo "$1 $(val "$1" $2-ok) of $(val "$1" $2-n) answered 0, slowest $(val "$1" $2-max) ms '$(val "$1" $2-err)', links ended meanwhile $(val "$1" $2-ended)"; }
@@ -1401,7 +1402,7 @@ checks_form() {
 	lost $P bp "another member leads" 30 3 "term 0 data_term 0 held 0"; check "form: the blank member is refused the first term" $? "$(el $P bp)"
 	is $S r1-rc 0 && [ -n "$(val $S br$b-sum)" ] && is $S r1-sum "$(val $S br$b-sum)" && got $P h1 && got $Q h1 && is $S w1-rc 0 && got $P h2 && got $Q h2; check "form: the member with the file has it after its election and gives it to both" $? "sum $(val $S r1-sum), written $(val $S br$b-sum); $(gotw $P h1); $(gotw $Q h1); $(wrote $S w1); $(gotw $P h2); $(gotw $Q h2)"
 	c=$(klc $P 'CL holds the tree of term 1 whole'); [ "$c" = 1 ]; check "form: a member's log says once that it holds the term's tree" $? "P $c line(s)"
-	is $Q bq-create 0 && is $Q bq-dd 0 && is $Q kq-media 1 && ge $Q kq-said 1 && is $S w2-rc 0 && got $P h3; check "own: a member that brings a file of its own keeps it, and the other two go on" $? "pfs-create rc $(val $Q bq-create), write rc $(val $Q bq-dd); on media after 16 s $(val $Q kq-media), passes refused $(val $Q kq-said); $(wrote $S w2); $(gotw $P h3)"
+	is $Q bq-create 0 && is $Q bq-dd 0 && ge $Q kq-media 1 && ge $Q kq-said 1 && is $S w2-rc 0 && got $P h3; check "own: a member that brings a file of its own keeps it, and the other two go on" $? "pfs-create rc $(val $Q bq-create), write rc $(val $Q bq-dd); on media after 16 s $(val $Q kq-media), passes refused $(val $Q kq-said); $(wrote $S w2); $(gotw $P h3)"
 	is $Q an-create 0 && is $Q an-cl 0 && is $S w3-rc 0 && got $P h4 && got $Q h4; check "anew: blank, it copies the holder" $? "pfs-create rc $(val $Q an-create), mount rc $(val $Q an-cl); $(wrote $S w3); $(gotw $P h4); $(gotw $Q h4)"
 	want=4 what="old and w1 to w3"
 }
