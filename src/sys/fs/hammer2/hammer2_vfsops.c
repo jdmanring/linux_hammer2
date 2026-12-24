@@ -82,10 +82,11 @@ static atomic_long_t hammer2_bdi_seq;		/* Linux: device bdi names */
 static DEFINE_SPINLOCK(hammer2_bdiuse_spin);	/* Linux: bdi_users writers */
 static void hammer2_bdiuse_link(hammer2_pfs_t *, int);
 
-uma_zone_t hammer2_zone_inode;
-uma_zone_t hammer2_zone_xops;
+uma_zone_t hammer2_zone_inode __read_mostly;
+uma_zone_t hammer2_zone_xops __read_mostly;
+uma_zone_t hammer2_zone_chain __read_mostly;
 
-int hammer2_debug;
+int hammer2_debug __read_mostly;
 int hammer2_cluster_meta_read = 1;	/* for physical read-ahead */
 int hammer2_cluster_data_read = 4;	/* for physical read-ahead */
 int hammer2_dedup_enable = 1;
@@ -5646,6 +5647,12 @@ hammer2_module_init(void)
 		goto fail_xops;
 	}
 
+	hammer2_zone_chain = uma_zcreate("h2chainzone", sizeof(hammer2_chain_t));
+	if (hammer2_zone_chain == NULL) {
+		error = -ENOMEM;
+		goto fail_chain;
+	}
+
 	hammer2_lk_init(&hammer2_mntlk, "h2_mnt");
 	TAILQ_INIT(&hammer2_mntlist);
 	TAILQ_INIT(&hammer2_pfslist);
@@ -5683,6 +5690,9 @@ fail_wq:
 	hammer2_ra_wq = NULL;
 fail_register:
 	hammer2_lk_destroy(&hammer2_mntlk);
+	uma_zdestroy(hammer2_zone_chain);
+	hammer2_zone_chain = NULL;
+fail_chain:
 	uma_zdestroy(hammer2_zone_xops);
 	hammer2_zone_xops = NULL;
 fail_xops:
@@ -5713,6 +5723,8 @@ hammer2_module_exit(void)
 	 */
 	hammer2_assert_clean();
 
+	uma_zdestroy(hammer2_zone_chain);
+	hammer2_zone_chain = NULL;
 	uma_zdestroy(hammer2_zone_xops);
 	hammer2_zone_xops = NULL;
 	uma_zdestroy(hammer2_zone_inode);

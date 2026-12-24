@@ -1601,6 +1601,7 @@ typedef struct kmem_cache *uma_zone_t;
 
 extern uma_zone_t hammer2_zone_inode;	/* hammer2_vfsops.c */
 extern uma_zone_t hammer2_zone_xops;	/* hammer2_vfsops.c */
+extern uma_zone_t hammer2_zone_chain;	/* hammer2_vfsops.c */
 /*
  * FreeBSD declares two more here, hammer2_zone_rbuf and hammer2_zone_wbuf,
  * for the compression bounce buffers in its strategy write path.  That
@@ -1611,7 +1612,7 @@ extern uma_zone_t hammer2_zone_xops;	/* hammer2_vfsops.c */
 static inline uma_zone_t
 uma_zcreate(const char *name, size_t size)
 {
-	return (kmem_cache_create(name, size, 0, 0, NULL));
+	return (kmem_cache_create(name, size, 0, SLAB_HWCACHE_ALIGN, NULL));
 }
 
 static inline void

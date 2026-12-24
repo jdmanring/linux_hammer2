@@ -227,10 +227,10 @@ struct hammer2_chain {
 #if defined(HAMMER2_LOCKDEBUG)
 	TAILQ_ENTRY(hammer2_chain) dbg_entry;	/* Linux: every chain */
 #endif
+	hammer2_blockref_t	bref;		/* XXX Linux: its key beside rbnode */
 	hammer2_mtx_t		lock;
 	hammer2_mtx_t		diolk;		/* xop focus interlock */
 	hammer2_chain_core_t	core;
-	hammer2_blockref_t	bref;
 	hammer2_dev_t		*hmp;
 	hammer2_pfs_t		*pmp;		/* A PFS or super-root (spmp) */
 	hammer2_chain_t		*parent;

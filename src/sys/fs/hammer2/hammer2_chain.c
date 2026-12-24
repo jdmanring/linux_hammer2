@@ -197,7 +197,7 @@ hammer2_chain_alloc(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 	case HAMMER2_BREF_TYPE_FREEMAP_LEAF:
 	case HAMMER2_BREF_TYPE_FREEMAP:
 	case HAMMER2_BREF_TYPE_VOLUME:
-		chain = hmalloc(sizeof(*chain), M_HAMMER2, M_WAITOK | M_ZERO);
+		chain = uma_zalloc(hammer2_zone_chain, M_WAITOK | M_ZERO); /* XXX Linux: was hmalloc() */
 		atomic_add_int(&hammer2_count_chain_allocated, 1);
 #if defined(HAMMER2_LOCKDEBUG)
 		/* XXX Linux: the unload names what the count only counts. */
@@ -830,7 +830,7 @@ hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 		TAILQ_REMOVE(&hammer2_dbg_chain_list, chain, dbg_entry);
 		spin_unlock(&hammer2_dbg_chain_lock);
 #endif
-		hfree(chain, M_HAMMER2, sizeof(*chain));
+		uma_zfree(hammer2_zone_chain, chain);	/* XXX Linux */
 		atomic_add_int(&hammer2_count_chain_allocated, -1);
 	}
 
@@ -1293,6 +1293,8 @@ static void
 hammer2_chain_countbrefs(hammer2_chain_t *chain, hammer2_blockref_t *base,
     int count)
 {
+	int live = 0;	/* XXX Linux: one add, not one an entry */
+
 	hammer2_mtx_assert_locked(&chain->lock);
 
 	hammer2_spin_ex(&chain->core.spin);
@@ -1304,10 +1306,10 @@ hammer2_chain_countbrefs(hammer2_chain_t *chain, hammer2_blockref_t *base,
 			chain->core.live_zero = count + 1;
 			while (count >= 0) {
 				if (base[count].type != HAMMER2_BREF_TYPE_EMPTY)
-					atomic_add_int(&chain->core.live_count,
-					    1);
+					++live;
 				--count;
 			}
+			atomic_add_int(&chain->core.live_count, live);
 		} else {
 			chain->core.live_zero = 0;
 		}
@@ -5522,7 +5524,8 @@ validate:
 void
 hammer2_chain_setcheck(hammer2_chain_t *chain, void *bdata)
 {
-	atomic_clear_int(&chain->flags, HAMMER2_CHAIN_NOTTESTED);
+	if (chain->flags & HAMMER2_CHAIN_NOTTESTED)	/* XXX Linux: no locked write for nothing */
+		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_NOTTESTED);
 
 	switch (HAMMER2_DEC_CHECK(chain->bref.methods)) {
 	case HAMMER2_CHECK_NONE:
