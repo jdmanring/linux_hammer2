@@ -36,13 +36,16 @@ W=$(mktemp -d) || exit 2
 trap 'rm -rf "$W"' EXIT
 nf=0; acked=0; cnr=0
 bad() { echo "  FAIL  $*"; nf=$((nf + 1)); }
+seen() {	# the guest's udev has made the disk's link, within 30 s
+	$SSH "$GUEST_SSH" "i=0; until [ -b /dev/disk/by-id/virtio-$1 ]; do [ \$i -lt 30 ] || exit 1; sleep 1; i=\$((i+1)); done"
+}
 up() {
 	virsh start $GUEST >/dev/null 2>&1; i=0
 	until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 2; i=$((i+1)); [ $i -ge 90 ] && { echo "COULD-NOT-RUN: no ssh"; virsh destroy $GUEST >/dev/null 2>&1; exit 2; }; done
 	# One lockdep report turns lockdep off until the next boot.
 	dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
 	[ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; cut_power; exit 2; }
-	virsh attach-disk $GUEST "$IMG" vdb --targetbus virtio --serial H2CUT >/dev/null 2>&1 &&
+	virsh attach-disk $GUEST "$IMG" vdb --targetbus virtio --serial H2CUT >/dev/null 2>&1 && seen H2CUT &&
 	    scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && $SSH "$GUEST_SSH" 'insmod /tmp/h2.ko && mkdir -p /mnt/r' ||
 	    { echo "COULD-NOT-RUN: disk or module"; virsh destroy $GUEST >/dev/null 2>&1; exit 2; }
 }

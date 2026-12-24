@@ -43,8 +43,11 @@ down() {
 	i=0; while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 2; i=$((i+1)); done
 	[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "guest did not shut down, destroyed"; virsh destroy $GUEST >/dev/null 2>&1; }
 }
+seen() {	# the guest's udev has made the disk's link, within 30 s
+	$SSH "$GUEST_SSH" "i=0; until [ -b /dev/disk/by-id/virtio-$1 ]; do [ \$i -lt 30 ] || exit 1; sleep 1; i=\$((i+1)); done"
+}
 attach() {	# image target serial
-	virsh attach-disk $GUEST "$1" "$2" --targetbus virtio --serial "$3" >/dev/null 2>&1 ||
+	virsh attach-disk $GUEST "$1" "$2" --targetbus virtio --serial "$3" >/dev/null 2>&1 && seen "$3" ||
 	    { echo "COULD-NOT-RUN: attach $3"; down; exit 2; }
 }
 rm -f "$IMG"-*.img; truncate -s 1G "$IMG-base.img" && "$NEWFS" -L ROOT "$IMG-base.img" >/dev/null 2>&1 ||

@@ -34,6 +34,9 @@ down() {
 	i=0; while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 2; i=$((i+1)); done
 	[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "guest did not shut down, destroyed"; virsh destroy $GUEST >/dev/null 2>&1; }
 }
+seen() {	# the guest's udev has made the disk's link, within 30 s
+	$SSH "$GUEST_SSH" "i=0; until [ -b /dev/disk/by-id/virtio-$1 ]; do [ \$i -lt 30 ] || exit 1; sleep 1; i=\$((i+1)); done"
+}
 rm -f "$IMG"-[01].img; truncate -s 1G "$IMG-0.img" "$IMG-1.img" &&
     "$NEWFS" -L ROOT "$IMG-0.img" "$IMG-1.img" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
 [ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
@@ -45,7 +48,7 @@ kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
 dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
 [ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; down; exit 2; }
 virsh attach-disk $GUEST "$IMG-0.img" vdb --targetbus virtio --serial H2D0 >/dev/null 2>&1 &&
-    virsh attach-disk $GUEST "$IMG-1.img" vdc --targetbus virtio --serial H2D1 >/dev/null 2>&1 &&
+    virsh attach-disk $GUEST "$IMG-1.img" vdc --targetbus virtio --serial H2D1 >/dev/null 2>&1 && seen H2D0 && seen H2D1 &&
     scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" || { echo "COULD-NOT-RUN: disks or module"; down; exit 2; }
 echo "flush-disks: module $(sha256sum "$KO" | cut -c1-16) on $kr"
 timeout 900 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
