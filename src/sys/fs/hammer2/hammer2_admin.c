@@ -97,17 +97,29 @@ H2XOPDESCRIPTOR_ORDERED(strategy_write);
 H2XOPDESCRIPTOR(bmap);
 H2XOPDESCRIPTOR(seek);		/* Linux */
 
+/* Linux */
+static void
+hammer2_xop_fifo_free(hammer2_xop_head_t *xop, hammer2_xop_fifo_t *fifo,
+    size_t nmemb)
+{
+	if (fifo->array != xop->fifo_array) {
+		hfree(fifo->array, M_HAMMER2, nmemb * sizeof(*fifo->array));
+		hfree(fifo->errors, M_HAMMER2, nmemb * sizeof(*fifo->errors));
+	}
+}
+
 /*
  * Allocate or reallocate XOP FIFO.  This doesn't exist in DragonFly
  * where XOP is handled by dedicated kernel threads and when FIFO stalls
  * threads wait for frontend to collect results.
  */
 static void
-hammer2_xop_fifo_alloc(hammer2_xop_fifo_t *fifo, size_t new_nmemb,
-    size_t old_nmemb)
+hammer2_xop_fifo_alloc(hammer2_xop_head_t *xop, hammer2_xop_fifo_t *fifo,
+    size_t new_nmemb, size_t old_nmemb)
 {
 	int flags = M_WAITOK | M_ZERO;
-	size_t new_size, old_size;
+	hammer2_chain_t **array;
+	int *errors;
 
 	/* Assert new vs old nmemb requirements. */
 	KKASSERT(new_nmemb > old_nmemb);
@@ -120,26 +132,24 @@ hammer2_xop_fifo_alloc(hammer2_xop_fifo_t *fifo, size_t new_nmemb,
 	KKASSERT((new_nmemb & (new_nmemb - 1)) == 0);
 	KKASSERT(new_nmemb >= HAMMER2_XOPFIFO);
 
-	/* malloc or realloc fifo array. */
-	new_size = new_nmemb * sizeof(hammer2_chain_t *);
-	old_size = old_nmemb * sizeof(hammer2_chain_t *);
-	if (!fifo->array)
-		fifo->array = hmalloc(new_size, M_HAMMER2, flags);
-	else
-		fifo->array = hrealloc(fifo->array, new_size, M_HAMMER2, flags);
-	KKASSERT(fifo->array);
-	adjust_malloc_leak(-old_size, M_HAMMER2);
+	/* XXX Linux: the first FIFO's first size is in the XOP, zeroed with it */
+	if (old_nmemb == 0 && fifo == &xop->collect[0] &&
+	    new_nmemb == HAMMER2_XOPFIFO) {
+		fifo->array = xop->fifo_array;
+		fifo->errors = xop->fifo_errors;
+		return;
+	}
 
-	/* malloc or realloc fifo errors. */
-	new_size = new_nmemb * sizeof(int);
-	old_size = old_nmemb * sizeof(int);
-	if (!fifo->errors)
-		fifo->errors = hmalloc(new_size, M_HAMMER2, flags);
-	else
-		fifo->errors = hrealloc(fifo->errors, new_size, M_HAMMER2,
-		    flags);
-	KKASSERT(fifo->errors);
-	adjust_malloc_leak(-old_size, M_HAMMER2);
+	array = hmalloc(new_nmemb * sizeof(*array), M_HAMMER2, flags);
+	errors = hmalloc(new_nmemb * sizeof(*errors), M_HAMMER2, flags);
+	KKASSERT(array && errors);
+	if (old_nmemb) {
+		memcpy(array, fifo->array, old_nmemb * sizeof(*array));
+		memcpy(errors, fifo->errors, old_nmemb * sizeof(*errors));
+		hammer2_xop_fifo_free(xop, fifo, old_nmemb);
+	}
+	fifo->array = array;
+	fifo->errors = errors;
 
 	/*
 	 * XXX Linux: an entry at index k lives at k & (old - 1) and is read
@@ -203,7 +213,7 @@ hammer2_xop_alloc(hammer2_inode_t *ip, int flags)
 	 */
 	xop->head.fifo_size = HAMMER2_XOPFIFO;
 	for (i = 0; i < xop->head.cluster.nchains; ++i)
-		hammer2_xop_fifo_alloc(&xop->head.collect[i],
+		hammer2_xop_fifo_alloc(&xop->head, &xop->head.collect[i],
 		    xop->head.fifo_size, 0);
 
 	hammer2_inode_ref(ip);
@@ -214,7 +224,11 @@ hammer2_xop_alloc(hammer2_inode_t *ip, int flags)
 void
 hammer2_xop_setname(hammer2_xop_head_t *xop, const char *name, size_t name_len)
 {
-	xop->name1 = hmalloc(name_len + 1, M_HAMMER2, M_WAITOK | M_ZERO);
+	if (name_len < sizeof(xop->name_buf))
+		xop->name1 = xop->name_buf;	/* Linux: zeroed with the XOP */
+	else
+		xop->name1 = hmalloc(name_len + 1, M_HAMMER2,
+		    M_WAITOK | M_ZERO);
 	xop->name1_len = name_len;
 	bcopy(name, xop->name1, name_len);
 }
@@ -232,7 +246,7 @@ hammer2_xop_setname_inum(hammer2_xop_head_t *xop, hammer2_key_t inum)
 {
 	const size_t name_len = 18;
 
-	xop->name1 = hmalloc(name_len + 1, M_HAMMER2, M_WAITOK | M_ZERO);
+	xop->name1 = xop->name_buf;	/* Linux */
 	xop->name1_len = name_len;
 	snprintf(xop->name1, name_len + 1, "0x%016llx", (long long)inum);
 
@@ -970,7 +984,8 @@ hammer2_xop_retire(hammer2_xop_head_t *xop, uint32_t mask)
 	}
 
 	if (xop->name1) {
-		hfree(xop->name1, M_HAMMER2, strlen(xop->name1) + 1);
+		if (xop->name1 != xop->name_buf)
+			hfree(xop->name1, M_HAMMER2, strlen(xop->name1) + 1);
 		xop->name1 = NULL;
 		xop->name1_len = 0;
 	}
@@ -984,9 +999,7 @@ hammer2_xop_retire(hammer2_xop_head_t *xop, uint32_t mask)
 		fifo = &xop->collect[i];
 		KKASSERT(fifo->array == NULL || xop->fifo_size > 0);
 		KKASSERT(fifo->errors == NULL || xop->fifo_size > 0);
-		hfree(fifo->array, M_HAMMER2,
-		    xop->fifo_size * sizeof(hammer2_chain_t *));
-		hfree(fifo->errors, M_HAMMER2, xop->fifo_size * sizeof(int));
+		hammer2_xop_fifo_free(xop, fifo, xop->fifo_size);
 	}
 
 	if (xop->scratch)
@@ -1046,7 +1059,7 @@ hammer2_xop_feed(hammer2_xop_head_t *xop, hammer2_chain_t *chain, int clindex,
 		 * two-element cluster.
 		 */
 		for (i = 0; i < xop->cluster.nchains; ++i)
-			hammer2_xop_fifo_alloc(&xop->collect[i],
+			hammer2_xop_fifo_alloc(xop, &xop->collect[i],
 			    xop->fifo_size, old_fifo_size);
 	}
 
