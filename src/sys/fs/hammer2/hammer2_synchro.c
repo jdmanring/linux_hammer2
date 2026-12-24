@@ -1941,9 +1941,10 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * a blank member made in a lost holder's place is no source for the
 	 * one that has every acknowledged write, and a copy of a member that
 	 * let its term go would be recorded at a cut above that member's own.
-	 * The snapshot's answer below decides, this one spares the snapshot.
+	 * The snapshot's answer below decides, this one spares the snapshot,
+	 * and is not asked where the holder's own hint began the pass.
 	 */
-	if (READ_ONCE(pmp->lease_replica) && !many && !held) {
+	if (READ_ONCE(pmp->lease_replica) && !many && !held && !thr->hinted) {
 		derror = hammer2_lease_source_rec(pmp, m,
 		    DMSG_HM2_LEASEREC_HOLDS, &cdev, &sterm, &sdterm, &sheld,
 		    &cw);

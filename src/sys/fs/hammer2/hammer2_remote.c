@@ -1605,6 +1605,14 @@ struct hammer2_rconn {
 	refcount_t		refs;		/* the link's, each chain's, each user's */
 	wait_queue_head_t	waitq;		/* every call on the link */
 	spinlock_t		hlock;		/* handle stashes */
+	/*
+	 * The inode blocks fed last from a pass's source snapshot, which
+	 * does not change.  A chain drops its data with its last lock, and
+	 * a pass locks the inodes it compares many times: each was a round
+	 * trip.
+	 */
+	struct hammer2_rhandle	*kept[64];
+	unsigned int		kept_next;
 	struct xarray		byid;		/* handle number -> handle */
 	struct xarray		byver;		/* a hash of a block version -> handle */
 	struct work_struct	free_work;
@@ -1647,6 +1655,7 @@ struct hammer2_rhandle {
 	unsigned int		feeds;		/* proxies about to load it, hlock */
 	struct hammer2_rhandle	*next;		/* the next of one hash, hlock */
 	uint8_t			methods;	/* the fed bref's, which decodes it */
+	bool			kept;		/* in hammer2_rconn.kept, hlock */
 };
 
 /*
@@ -2318,13 +2327,13 @@ hammer2_rhandle_check(const hammer2_blockref_t *bref, const char *data,
  */
 static uint32_t
 hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
-    const struct uuid *clid, uint64_t parent_inum)
+    const struct uuid *clid, uint64_t parent_inum, bool keep)
 {
 	struct hammer2_rconn *rc = cdev->rconn;
 	struct hammer2_rhandle *h, *nh, *xh, want = { 0 };
 	unsigned long ver;
 	uint32_t id;
-	char *old;
+	char *old, *out = NULL;
 
 	want.type = f->bref.type;
 	want.methods = f->bref.methods;
@@ -2390,7 +2399,19 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 	h->stash = f->data;
 	h->stash_bytes = f->bytes;
 	++h->feeds;		/* until hammer2_rhandle_loaded() */
+	if (keep && !h->kept) {
+		xh = rc->kept[rc->kept_next];
+		rc->kept[rc->kept_next] = h;
+		rc->kept_next = (rc->kept_next + 1) % ARRAY_SIZE(rc->kept);
+		h->kept = true;
+		if (xh) {
+			xh->kept = false;
+			if (xh->feeds == 0)
+				swap(out, xh->stash);
+		}
+	}
 	spin_unlock(&rc->hlock);
+	kvfree(out);
 	f->data = NULL;
 	atomic_inc(&rc->nb_stashed);
 	if (old) {
@@ -2415,7 +2436,7 @@ hammer2_rhandle_loaded(struct hammer2_rconn *rc, uint32_t id)
 	char *old = NULL;
 
 	spin_lock(&rc->hlock);
-	if (--h->feeds == 0)
+	if (--h->feeds == 0 && !h->kept)
 		swap(old, h->stash);
 	spin_unlock(&rc->hlock);
 	if (old) {
@@ -2598,7 +2619,7 @@ hammer2_remote_in_range(int idx, const struct hammer2_rframe *f,
 static hammer2_chain_t *
 hammer2_remote_proxy(hammer2_dev_t *cdev, hammer2_pfs_t *pmp,
     struct hammer2_rframe *f, const struct uuid *clid, uint64_t parent_inum,
-    unsigned int level, int nodata)
+    unsigned int level, int nodata, bool frozen)
 {
 	hammer2_blockref_t bref = f->bref;
 	hammer2_chain_t *chain;
@@ -2625,7 +2646,8 @@ hammer2_remote_proxy(hammer2_dev_t *cdev, hammer2_pfs_t *pmp,
 		    f->bytes < sizeof(hammer2_inode_data_t))
 			return (NULL);
 		if (f->error == 0) {
-			id = hammer2_rhandle_get(cdev, f, clid, parent_inum);
+			id = hammer2_rhandle_get(cdev, f, clid, parent_inum,
+			    frozen && bref.type == HAMMER2_BREF_TYPE_INODE);
 			if (id == 0)
 				return (NULL);
 #if defined(HAMMER2_LOCKDEBUG)
@@ -2734,6 +2756,27 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 	idx = hammer2_remote_desc_idx(xop->desc);
 	switch (idx) {
 	case 0:			/* ipcluster */
+		/*
+		 * A pass's source snapshot (the one remote PFS held by
+		 * pass_hold) does not change, so the inode the peer fed is
+		 * its answer.  Asked again it cost a pass two round trips for
+		 * each inode it compared, twelve for a one-file fsync of a
+		 * lease holder.  A dead link is asked and fails the pass.
+		 */
+		if (!proxy || READ_ONCE(pmp->pass_hold) == 0 ||
+		    hammer2_rconn_dead(cdev->rconn))
+			break;
+		chain = hammer2_inode_chain(ip1, clindex,
+		    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
+		if (chain == NULL)
+			break;
+		fed = chain->hmp == cdev && chain->error == 0 && chain->data;
+		if (fed)
+			hammer2_xop_feed(xop, chain, clindex, 0);
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+		if (fed)
+			goto done;
 		break;
 	case 1:			/* readdir */
 		key_beg = x->xop_readdir.lkey;
@@ -2827,7 +2870,8 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 		    key_end, ip1, lookup_flags, prune_tid))
 			chain = hammer2_remote_proxy(cdev, pmp, f,
 			    &pmp->pfs_clid, ip1->meta.inum, level,
-			    idx == 6 && (lookup_flags & HAMMER2_LOOKUP_NODATA));
+			    idx == 6 && (lookup_flags & HAMMER2_LOOKUP_NODATA),
+			    READ_ONCE(pmp->pass_hold) > 0);
 		if (chain == NULL) {
 			pr_warn_ratelimited("hammer2: HM2 %s feed of type %d not a proxy\n",
 			    xop->desc->id, f->bref.type);
@@ -2943,13 +2987,13 @@ hammer2_remote_fetch(hammer2_dev_t *cdev, hammer2_off_t lbase, int lsize,
 	if (h == NULL)
 		return (EIO);
 	spin_lock(&rc->hlock);
-	while (h->stash && h->feeds > 1 && copy == NULL) {
+	while (h->stash && (h->feeds > 1 || h->kept) && copy == NULL) {
 		spin_unlock(&rc->hlock);
 		copy = kvmalloc(lsize, GFP_NOFS | __GFP_NOFAIL);
 		spin_lock(&rc->hlock);
 	}
 	buf = h->stash;
-	if (buf && h->feeds > 1 && h->stash_bytes == lsize) {
+	if (buf && copy && h->stash_bytes == lsize) {
 		buf = memcpy(copy, buf, lsize);
 		copy = NULL;
 		atomic_inc(&rc->nb_copied);
@@ -3137,7 +3181,7 @@ hammer2_remote_snapshot_take(hammer2_thread_t *thr, int clindex,
 			memcpy(&clid, &((const hammer2_inode_data_t *)f->data)->
 			    meta.pfs_clid, sizeof(clid));
 			chain = hammer2_remote_proxy(cdev, NULL, f, &clid, 1,
-			    1, 0);	/* a PFS root's level, hammer2_pfsalloc() */
+			    1, 0, true);	/* a PFS root's level, hammer2_pfsalloc() */
 		}
 		hammer2_rframe_free_on(cdev->rconn, f);
 	}
@@ -6444,7 +6488,7 @@ hammer2_remote_root(hammer2_dev_t *cdev, struct hammer2_rcand *c)
 	while ((error = hammer2_rcall_next(call, deadline, &f)) == 0) {
 		if (chain == NULL && f->bref.type == HAMMER2_BREF_TYPE_INODE)
 			chain = hammer2_remote_proxy(cdev, NULL, f, &c->peer_id,
-			    1, 1, 0);	/* a PFS root's level, hammer2_pfsalloc() */
+			    1, 1, 0, false);	/* a PFS root's level, hammer2_pfsalloc() */
 		hammer2_rframe_free_on(cdev->rconn, f);
 	}
 	if (error == HAMMER2_ERROR_EOF)
