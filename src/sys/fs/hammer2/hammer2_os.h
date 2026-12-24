@@ -269,6 +269,10 @@ hammer2_lkc_wakeup(hammer2_lkc_t *c)
  * Not wait_event(), which does not drop a caller's lock. The tsleep
  * contract is to enqueue first, then unlock, then schedule; enqueuing
  * after the unlock loses a wakeup that lands in between.
+ *
+ * TASK_IDLE, as tsleep() below: no caller passes PCATCH, each goes round
+ * until its condition holds, and an interruptible sleep returns at once to a
+ * task with a signal pending, which then spins on the lock its waker needs.
  */
 static inline int
 hammer2_lkc_sleep(hammer2_lkc_t *c, hammer2_lk_t *p,
@@ -277,14 +281,12 @@ hammer2_lkc_sleep(hammer2_lkc_t *c, hammer2_lk_t *p,
 	DEFINE_WAIT(wait);
 	long remain;
 
-	prepare_to_wait(c, &wait, TASK_INTERRUPTIBLE);
+	prepare_to_wait(c, &wait, TASK_IDLE);
 	up_write(p);
 	remain = schedule_timeout(timo ? timo : MAX_SCHEDULE_TIMEOUT);
 	finish_wait(c, &wait);
 	down_write(p);
 
-	if (signal_pending(current))
-		return (-EINTR);
 	return ((timo && remain == 0) ? -ETIMEDOUT : 0);
 }
 
@@ -1016,14 +1018,12 @@ hammer2_mtx_sleep(hammer2_lkc_t *c, hammer2_mtx_t *p,
 	long remain;
 	int x;
 
-	prepare_to_wait(c, &wait, TASK_INTERRUPTIBLE);
+	prepare_to_wait(c, &wait, TASK_IDLE);
 	x = hammer2_mtx_temp_release(p);
 	remain = schedule_timeout(timo ? timo : MAX_SCHEDULE_TIMEOUT);
 	finish_wait(c, &wait);
 	hammer2_mtx_temp_restore(p, x);
 
-	if (signal_pending(current))
-		return (-EINTR);
 	return ((timo && remain == 0) ? -ETIMEDOUT : 0);
 }
 
