@@ -9,15 +9,19 @@
 #
 # One volume is filled on the guest, its header's freemap_tid is then set to 0
 # on the host, as a crash ahead of the freemap's flush leaves it (further back,
-# so that the recovery reads the whole tree), and three copies are taken:
+# so that the recovery reads the whole tree), and four copies are taken:
 #
 #   whole  no damage. The recovery announces itself and the mount writes: the
 #          arm that shows the refusals below are the damage's.
 #   tree   one byte of an indirect block inside the PFS changed.
 #   map    one byte of the freemap leaf changed, so no block can be marked.
+#   late   no damage, ROOT mounted read-only first and the volume's second PFS
+#          read-write after it: the recovery is due at that mount. In the tree
+#          and map arms the same mount must be refused.
 #
-# Control: a module from before the check (H2_KO), which mounts all three
-# read-write and fails the refusals. Needs one guest; exit 2 is could-not-run,
+# Control: a module from before the check (H2_KO), which mounts the damaged
+# two read-write and fails the refusals, and one from before the second mount
+# recovered, which fails that check in all three arms that make it. Needs one guest; exit 2 is could-not-run,
 # 1 a failed check.
 set -u
 KO=${H2_KO:-}
@@ -66,7 +70,7 @@ echo "recovery-refuse: module $(sha256sum "$KO" | cut -c1-16) on $kr"
 timeout 600 $SSH "$GUEST_SSH" sh <<"REMOTE" || { echo "COULD-NOT-RUN: the volume was not filled"; down; exit 2; }
 insmod /tmp/h2.ko && mkdir -p /mnt/r && mount -t hammer2 /dev/disk/by-id/virtio-H2BASE@ROOT /mnt/r || exit 1
 i=0; while [ $i -lt 3000 ]; do echo "file $i" > /mnt/r/f$i || exit 1; i=$((i+1)); done
-dd if=/dev/urandom of=/mnt/r/big bs=1M count=64 2>/dev/null && sync && umount /mnt/r && sync
+dd if=/dev/urandom of=/mnt/r/big bs=1M count=64 2>/dev/null && sync && hammer2 -s /mnt/r pfs-create SECOND >/dev/null && umount /mnt/r && sync
 REMOTE
 virsh detach-disk $GUEST vdb >/dev/null 2>&1
 python3 - "$IMG" "$SHOW" <<'PY' || { echo "COULD-NOT-RUN: the copies were not made"; down; exit 2; }
@@ -90,7 +94,7 @@ def last(cmd, pat):
         sys.exit(f"{cmd}: status {o.returncode}, {len(m)} block(s)")
     v = int(m[-1], 16)
     return v & ~0x3F, 1 << (v & 0x3F)
-where = {"whole": None,
+where = {"whole": None, "late": None,
          "tree": last(["show"], r"^\s+indirect\.\d+\s+([0-9a-f]{16}) "),
          "map": last(["freemap"], r"^\s+freemap_leaf\.\d+\s+([0-9a-f]{16}) ")}
 with open(base + "-base.img", "r+b") as f:
@@ -112,9 +116,9 @@ for arm, at in where.items():
         print(f"  {arm}: a byte of the {at[1]} byte block at {at[0]:#x} changed")
 print(f"  freemap_tid 0, mirror_tid {mirror:#x}")
 PY
-attach "$IMG-whole.img" vdb H2WHOLE; attach "$IMG-tree.img" vdc H2TREE; attach "$IMG-map.img" vdd H2MAP
+attach "$IMG-whole.img" vdb H2WHOLE; attach "$IMG-tree.img" vdc H2TREE; attach "$IMG-map.img" vdd H2MAP; attach "$IMG-late.img" vde H2LATE
 timeout 900 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
-dmesg -C; echo h2ring-start > /dev/kmsg
+dmesg -C; echo h2ring-start > /dev/kmsg; mkdir -p /mnt/s
 sum() { blockdev --flushbufs $1; dd if=$1 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -c1-16; }
 for arm in whole tree map; do
 	d=/dev/disk/by-id/virtio-H2$(echo $arm | tr a-z A-Z)
@@ -130,18 +134,27 @@ for arm in whole tree map; do
 	[ $arm = whole ] && continue
 	mount -t hammer2 -o ro $d@ROOT /mnt/r; echo "$arm ro mount exit $?"
 	n=0; for f in /mnt/r/f*; do [ "$(cat $f 2>/dev/null)" = "file ${f#/mnt/r/f}" ] && n=$((n+1)); done; echo "$arm files read $n"
+	mount -t hammer2 $d@SECOND /mnt/s 2>/dev/null; echo "$arm second PFS exit $?"
+	grep -q ' /mnt/s ' /proc/mounts && { echo x > /mnt/s/x; umount /mnt/s; }
 	mount -o remount,rw /mnt/r 2>/dev/null; echo "$arm remount exit $?"
 	mount -o remount,rw /mnt/r 2>/dev/null; echo "$arm second remount exit $?"
 	touch /mnt/r/new 2>/dev/null; echo "$arm create exit $?"
 	umount /mnt/r; echo "$arm umount exit $?"
 	[ "$s" = "$(sum $d)" ] && echo "$arm media same at the end" || echo "$arm media changed at the end"
 done
+d=/dev/disk/by-id/virtio-H2LATE; s=$(sum $d); m=$(dmesg | wc -l)
+mount -t hammer2 -o ro $d@ROOT /mnt/r; echo "late ro mount exit $?"
+[ "$s" = "$(sum $d)" ] && echo "late media same"
+dmesg | tail -n +$((m+1)) | grep -q 'freemap recovery' && echo "late recovered early"
+mount -t hammer2 $d@SECOND /mnt/s; echo "late second PFS exit $?"
+dmesg | tail -n +$((m+1)) | grep -q 'freemap recovery' && echo "late recovery announced"
+dd if=/dev/urandom of=/mnt/s/after bs=1M count=8 2>/dev/null; sync; umount /mnt/s; umount /mnt/r; echo "late umount exit $?"
 rmmod hammer2; echo "rmmod exit $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 dmesg | grep 'WARNING\|BUG\|UBSAN\|Oops\|left$'
 echo "reports $(dmesg | grep -c 'WARNING\|BUG\|UBSAN\|Oops\|left$')"
 REMOTE
-for t in vdb vdc vdd; do virsh detach-disk $GUEST $t >/dev/null 2>&1; done
+for t in vdb vdc vdd vde; do virsh detach-disk $GUEST $t >/dev/null 2>&1; done
 down
 want "a sound volume is recovered" "whole recovery announced"
 want "and mounted read-write" "whole rw mount exit 0"
@@ -150,7 +163,8 @@ for arm in tree map; do
 	want "$arm: the log names the refusal and the read-only way in" "$arm refusal named"
 	want "$arm: the refused mount left the media alone" "$arm media same$"
 	want "$arm: a read-only mount works" "$arm ro mount exit 0"
-	want "$arm: files are read through it" "$arm files read [1-9]"
+	want "$arm: files are read through it" "$arm files read $([ $arm = map ] && echo '3000$' || echo '[1-9]')"
+	want "$arm: the second PFS is refused read-write" "$arm second PFS exit [1-9]"
 	want "$arm: the remount to read-write is refused" "$arm remount exit [1-9]"
 	want "$arm: and refused again" "$arm second remount exit [1-9]"
 	want "$arm: no file is created" "$arm create exit [1-9]"
@@ -159,6 +173,13 @@ for arm in tree map; do
 done
 "$FSCK" "$IMG-whole.img" >/dev/null 2>&1; echo "fsck exit $?" >> "$T"
 want "the recovered volume checks clean" "^fsck exit 0"
+want "late: the read-only mount works" "late ro mount exit 0"
+want "late: and leaves the media alone" "late media same"
+want "late: the second PFS mounts read-write" "late second PFS exit 0"
+want "late: which is when the volume is recovered" "late recovery announced"
+want "late: and unmounts" "late umount exit 0"
+"$FSCK" "$IMG-late.img" >/dev/null 2>&1; echo "late fsck exit $?" >> "$T"
+want "late: the volume checks clean" "late fsck exit 0"
 want "the module unloads" "rmmod exit 0"
 want "no kernel report" "reports 0"
 grep -q 'ring whole' "$T" || { echo "recovery-refuse: COULD-NOT-READ: the guest's kernel ring lost its start marker" >&2; exit 2; }
