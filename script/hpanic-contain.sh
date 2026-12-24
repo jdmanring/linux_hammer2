@@ -1,6 +1,6 @@
 #!/bin/sh
 # What a device in error keeps off the media. On the debug build,
-# debug_hpanic=2 has sync_fs call hpanic on the second call after the
+# debug_hpanic=2 has sync_fs call hpanic on the second sync after the
 # knob is set; files synced before that must be on the media after a
 # hard stop, files written after it must not, and fsck must be clean.
 # Run once with the knob and once with H2_KNOB=0, the control that

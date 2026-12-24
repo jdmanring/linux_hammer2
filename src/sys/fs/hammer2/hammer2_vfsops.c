@@ -5014,7 +5014,7 @@ hammer2_vfs_sync_devs(hammer2_pfs_t *pmp)
  * Linux: the body ->sync_fs ran before it waited on a lease.  The VFS
  * calls ->sync_fs after writing back every inode, so the syncq walk above
  * is what remains: the chains, the PFS root and the volume header, in that
- * order, and then the devices beneath them.  With wait it is the commit
+ * order, and then the devices beneath them.  It is the commit
  * fsync(2) shares (hammer2_fsync_commit()), whose ticket, taken here after
  * sync_inodes_sb() wrote every inode back, it returns through *ticketp
  * when that is not NULL.  It takes no hammer2_mntlk: ->sync_fs runs under
@@ -5022,31 +5022,22 @@ hammer2_vfs_sync_devs(hammer2_pfs_t *pmp)
  * wait after a body that took it would close that cycle for the bound.
  */
 static int
-hammer2_sync_fs_body(struct super_block *sb, int wait, uint64_t *ticketp)
+hammer2_sync_fs_body(struct super_block *sb, uint64_t *ticketp)
 {
 	hammer2_dev_t *hmp;
 	int i, error = 0;
 
 #if defined(HAMMER2_LOCKDEBUG)
 	/*
-	 * 2 fires on the second call after it is set.  sync(2) calls here
-	 * twice, without and with wait, so the first sync after the knob
-	 * is set stops, and what an earlier sync wrote is on the media.
+	 * 2 fires on the second sync after it is set, the syncer's
+	 * counted too.  What the first wrote is on the media.
 	 */
 	if (hammer2_debug_hpanic == 2 && ++hammer2_debug_syncs == 2)
 		hpanic("debug_hpanic is 2, so this second sync stops here");
 #endif
 	/* A device in error writes nothing more, and says so here. */
-	if (!hammer2_pfs_in_error(MPTOPMP(sb))) {
-		if (wait) {
-			error = hammer2_fsync_commit(MPTOPMP(sb), ticketp);
-		} else {
-			error = hammer2_vfs_sync_pmp(MPTOPMP(sb), MNT_NOWAIT);
-			if (error == 0)
-				error = -hammer2_vfs_sync_devs(MPTOPMP(sb));
-			error = hammer2_vfs_errno(error);
-		}
-	}
+	if (!hammer2_pfs_in_error(MPTOPMP(sb)))
+		error = hammer2_fsync_commit(MPTOPMP(sb), ticketp);
 	if (hammer2_pfs_in_error(MPTOPMP(sb))) {
 		/* Each device in error; hammer2_io_discard() asks which. */
 		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
@@ -5079,19 +5070,26 @@ hammer2_sync_fs(struct super_block *sb, int wait)
 	uint64_t ticket = 0;
 	int error;
 
-	error = hammer2_sync_fs_body(sb, wait, &ticket);
+	/*
+	 * The kernel calls twice, to start and then to wait, and a commit
+	 * here is one act that waits.  Two were made of each sync(2).
+	 */
+	if (!wait)
+		return (0);
+	error = hammer2_sync_fs_body(sb, &ticket);
 	/* Linux: a lease holder past its bound answers EIO, never 0 */
 	if (hammer2_lease_down(MPTOPMP(sb)))
 		return (-EIO);
-	if (error == 0 && wait && ticket && atomic_read(&sb->s_active) &&
+	if (error == 0 && ticket && atomic_read(&sb->s_active) &&
 	    READ_ONCE(sb->s_writers.frozen) == SB_UNFROZEN)
 		error = hammer2_lease_ack_wait(MPTOPMP(sb), ticket);
 	return (error);
 }
 
 /*
- * Linux: sync_filesystem() (fs/sync.c) for the port's own callers, step
- * for step, calling the body above where it calls ->sync_fs: the syncer,
+ * Linux: sync_filesystem() (fs/sync.c) for the port's own callers,
+ * calling the body above where it waits in ->sync_fs, and not where it
+ * only starts one, as hammer2_sync_fs() does nothing there: the syncer,
  * hammer2_sync() and the read-write to read-only remount must not wait on
  * a peer, and through ->sync_fs they would.  It never calls
  * sync_filesystem() or ->sync_fs, which would bring the wait back.
@@ -5105,14 +5103,8 @@ hammer2_sync_filesystem(struct super_block *sb)
 	if (sb_rdonly(sb))
 		return (0);
 	writeback_inodes_sb(sb, WB_REASON_SYNC);
-	error = hammer2_sync_fs_body(sb, 0, NULL);
-	if (error)
-		return (error);
-	error = sync_blockdev_nowait(sb->s_bdev);
-	if (error)
-		return (error);
 	sync_inodes_sb(sb);
-	error = hammer2_sync_fs_body(sb, 1, NULL);
+	error = hammer2_sync_fs_body(sb, NULL);
 	if (error)
 		return (error);
 	return (sync_blockdev(sb->s_bdev));
