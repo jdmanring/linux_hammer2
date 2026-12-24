@@ -324,16 +324,19 @@ hammer2_decompress_zlib(hammer2_chain_t *focus, const char *data, char *buf,
  * return *srcp and *dsizep are the bytes and their count, and *basep the
  * file offset they begin at: the media itself for a block stored
  * uncompressed, the inode's own data for a file small enough to live
- * there, or *bufp, a block-sized scratch this allocates and the caller
- * frees, for a compressed block.  The read half of the strategy XOP
+ * there, or *bufp for a compressed block: into, HAMMER2_PBUFSIZE bytes the
+ * caller has for it, or where it has none a block-sized scratch this
+ * allocates and the caller frees.  The read half of the strategy XOP
  * decodes through here and copies the part its folio covers out, and so
  * does the fill's quorum read (hammer2_strategy_fill_read()), for the
  * part of a block the page cache does not hold.  Positive errno.
  */
 static int
 hammer2_strategy_decode(hammer2_chain_t *focus, const char *data,
-    hammer2_key_t *basep, const char **srcp, size_t *dsizep, char **bufp)
+    char *into, hammer2_key_t *basep, const char **srcp, size_t *dsizep,
+    char **bufp)
 {
+	char *buf;
 	int error;
 
 	*bufp = NULL;
@@ -370,19 +373,23 @@ hammer2_strategy_decode(hammer2_chain_t *focus, const char *data,
 		return (0);
 	case HAMMER2_COMP_LZ4:
 	case HAMMER2_COMP_ZLIB:
-		*bufp = hmalloc(HAMMER2_PBUFSIZE, M_HAMMER2, M_WAITOK);
-		if (*bufp == NULL)
+		buf = into;
+		if (buf == NULL)
+			buf = *bufp = hmalloc(HAMMER2_PBUFSIZE, M_HAMMER2,
+			    M_WAITOK);
+		if (buf == NULL)
 			return (ENOMEM);
 		if (HAMMER2_DEC_COMP(focus->bref.methods) == HAMMER2_COMP_LZ4)
-			error = hammer2_decompress_lz4(focus, data, *bufp, dsizep);
+			error = hammer2_decompress_lz4(focus, data, buf, dsizep);
 		else
-			error = hammer2_decompress_zlib(focus, data, *bufp, dsizep);
+			error = hammer2_decompress_zlib(focus, data, buf, dsizep);
 		if (error) {
-			hfree(*bufp, M_HAMMER2, HAMMER2_PBUFSIZE);
+			if (*bufp)
+				hfree(*bufp, M_HAMMER2, HAMMER2_PBUFSIZE);
 			*bufp = NULL;
 			return (error);
 		}
-		*srcp = *bufp;
+		*srcp = buf;
 		return (0);
 	default:
 		WARN_ONCE(1, "hammer2: compression method %d is not read yet\n",
@@ -440,12 +447,21 @@ hammer2_strategy_read_completion(hammer2_xop_strategy_t *xop,
 	hammer2_key_t base, pos;
 	hammer2_off_t skip;
 	const char *src;
-	char *buf;
+	char *buf, *into = NULL;
 	size_t dsize;
 	unsigned int i;
 	int error;
 
-	error = hammer2_strategy_decode(focus, data, &base, &src, &dsize, &buf);
+	/*
+	 * Linux: a folio that is the block takes a compressed one in place,
+	 * with no copy from a scratch.  Nothing reads a folio that is locked
+	 * and not up to date, so a decode that fails part way shows nowhere.
+	 */
+	if (folio_size(folio) == HAMMER2_PBUFSIZE &&
+	    !folio_test_highmem(folio) && xop->lbase == focus->bref.key)
+		into = folio_address(folio);
+	error = hammer2_strategy_decode(focus, data, into, &base, &src, &dsize,
+	    &buf);
 	if (error)
 		return (error);
 
@@ -466,7 +482,10 @@ hammer2_strategy_read_completion(hammer2_xop_strategy_t *xop,
 		goto out;
 	}
 	skip = xop->lbase - base;
-	hammer2_strategy_read_copy(folio, src, dsize, skip);
+	if (src == into && into)
+		folio_zero_range(folio, dsize, HAMMER2_PBUFSIZE - dsize);
+	else
+		hammer2_strategy_read_copy(folio, src, dsize, skip);
 
 	/*
 	 * Linux: the block's other folios, where a readahead window handed
@@ -1592,12 +1611,13 @@ hammer2_strategy_fill_read(hammer2_inode_t *ip, hammer2_key_t lbase,
 	} else if (error == 0) {
 		focus = xop->head.cluster.focus;
 		if (hammer2_strategy_decode(focus,
-		    hammer2_xop_gdata(&xop->head)->buf, &base, &src, &dsize,
-		    &tmp) != 0 || base != lbase) {
+		    hammer2_xop_gdata(&xop->head)->buf, buf, &base, &src,
+		    &dsize, &tmp) != 0 || base != lbase) {
 			error = HAMMER2_ERROR_EIO;
 		} else {
 			len = min_t(size_t, dsize, HAMMER2_PBUFSIZE);
-			memcpy(buf, src, len);
+			if (src != buf)
+				memcpy(buf, src, len);
 			memset(buf + len, 0, HAMMER2_PBUFSIZE - len);
 		}
 		hammer2_xop_pdata(&xop->head);
@@ -1670,8 +1690,6 @@ hammer2_strategy_fill(hammer2_inode_t *ip, struct folio *folio,
 	if (missing) {
 		HAMMER2_FILL_COUNT(hammer2_xop_fill_reads);
 		error = hammer2_strategy_fill_read(ip, lbase, buf);
-	} else {
-		memset(buf, 0, HAMMER2_PBUFSIZE);
 	}
 	for (i = 0; i < n; i++) {
 		f = slot[i];
