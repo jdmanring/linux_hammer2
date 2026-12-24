@@ -402,6 +402,7 @@ hammer2_io_buf_get(hammer2_io_t *dio, int read, int zero)
 {
 	int error;
 
+	memset(dio->good, 0, sizeof(dio->good));	/* Linux: of the folio it had */
 	dio->buf = vmalloc(dio->psize);
 	if (dio->buf == NULL)
 		return (ENOMEM);
@@ -535,6 +536,12 @@ hammer2_bread(hammer2_dev_t *hmp, hammer2_io_t *dio)
 		return (error);
 	}
 	dio->folio = folio;
+	if (!folio_test_checked(folio) ||
+	    folio_size(folio) != (size_t)dio->psize) {
+		memset(dio->good, 0, sizeof(dio->good));	/* Linux */
+		if (folio_size(folio) == (size_t)dio->psize)
+			folio_set_checked(folio);
+	}
 	hammer2_inc_iostat(&hmp->iostat_read, dio->btype, dio->psize);
 
 	return (0);
@@ -707,6 +714,8 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 	KKASSERT(dio);
 	hammer2_assert_io_refs(dio); /* dio locked + refs > 0 */
 	hammer2_mtx_unlock(hammer2_io_lockp(hmp, lbase));
+	if (op != HAMMER2_DOP_READ)
+		memset(dio->good, 0, sizeof(dio->good));	/* Linux */
 
 	/* Buffer is already GOOD, handle the op and return. */
 	if (dio->refs & HAMMER2_DIO_GOOD) {
@@ -1002,6 +1011,58 @@ hammer2_io_ref(hammer2_io_t *dio)
 }
 
 /*
+ * Linux: the blocks of a buffer that passed their check code, so that a
+ * chain dropped and looked up again does not hash its block again while the
+ * page cache still holds it.  DragonFly had such a mask of what was checked
+ * and gave it up, since a block can be reached through two chains and one
+ * of them name other content than the other.  What is kept here is not that
+ * a block was checked but the check value it passed with, folded with its
+ * place and size, so a blockref that wants another value finds no match and
+ * the block is hashed.
+ *
+ * Good only for the folio it was taken from: PG_checked, which a new folio
+ * has clear, is set with the four words cleared, and a folio holding more
+ * than one buffer is left out.  A buffer being dirtied clears them, and none
+ * is taken while it is dirty.  Four words: the indirect blocks a lookup
+ * walks are 16 KiB, four to a buffer.
+ */
+static uint64_t
+hammer2_io_good_word(const hammer2_blockref_t *bref)
+{
+	uint64_t place = bref->data_off &
+	    (HAMMER2_PBUFMASK64 | HAMMER2_OFF_MASK_RADIX);
+
+	if (HAMMER2_DEC_CHECK(bref->methods) != HAMMER2_CHECK_XXHASH64)
+		return (0);
+	return (bref->check.xxhash64.value ^ ((place + 1) * GOLDEN_RATIO_64));
+}
+
+#define HAMMER2_IO_GOOD_SLOT(bref)	(((bref)->data_off >> 14) & 3)
+
+/* Linux */
+int
+hammer2_io_good(const hammer2_io_t *dio, const hammer2_blockref_t *bref)
+{
+	uint64_t word = hammer2_io_good_word(bref);
+
+	return (word != 0 &&
+	    READ_ONCE(dio->good[HAMMER2_IO_GOOD_SLOT(bref)]) == word);
+}
+
+/* Linux */
+void
+hammer2_io_setgood(hammer2_io_t *dio, const hammer2_blockref_t *bref)
+{
+	hammer2_mtx_ex(&dio->lock);
+	if (dio->folio && folio_test_checked(dio->folio) &&
+	    folio_size(dio->folio) == (size_t)dio->psize &&
+	    (dio->refs & HAMMER2_DIO_DIRTY) == 0)
+		WRITE_ONCE(dio->good[HAMMER2_IO_GOOD_SLOT(bref)],
+		    hammer2_io_good_word(bref));
+	hammer2_mtx_unlock(&dio->lock);
+}
+
+/*
  * FreeBSD sets these flag bits with an atomic OR outside the dio lock.
  * The lock is taken instead: it is a sleeping lock and the bits share a
  * word with the refcount that putblk reads under it.
@@ -1011,6 +1072,8 @@ hammer2_io_setflags(hammer2_io_t *dio, uint64_t flags)
 {
 	hammer2_mtx_ex(&dio->lock);
 	dio->refs |= flags;
+	if (flags & HAMMER2_DIO_DIRTY)
+		memset(dio->good, 0, sizeof(dio->good));	/* Linux */
 	hammer2_mtx_unlock(&dio->lock);
 }
 

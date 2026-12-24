@@ -1113,10 +1113,16 @@ again:
 		 * to calculate crc?  or simple crc?).
 		 */
 	} else if ((chain->flags & HAMMER2_CHAIN_TESTEDGOOD) == 0) {
-		if (hammer2_chain_testcheck(chain, bdata) == 0)
-			chain->error = HAMMER2_ERROR_CHECK;
-		else
+		/* XXX Linux: the check a dropped chain made of the block */
+		if (hammer2_io_good(chain->dio, bref)) {
 			atomic_set_int(&chain->flags, HAMMER2_CHAIN_TESTEDGOOD);
+		} else if (hammer2_chain_testcheck(chain, bdata) == 0) {
+			chain->error = HAMMER2_ERROR_CHECK;
+		} else {
+			atomic_set_int(&chain->flags, HAMMER2_CHAIN_TESTEDGOOD);
+			if ((chain->flags & HAMMER2_CHAIN_NOTTESTED) == 0)
+				hammer2_io_setgood(chain->dio, bref);
+		}
 	}
 
 	/* Setup the data pointer by pointing it into the buffer. */
