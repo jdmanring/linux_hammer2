@@ -2263,8 +2263,8 @@ import hashlib, mmap, os, signal, sys
 fd = {n: os.open(sys.argv[1] + n, os.O_RDONLY) for n in ("app", "del")}
 for n in fd: os.pread(fd[n], 1 << 22, 0)
 m = os.open(sys.argv[1] + "mid", os.O_RDONLY)
-m = mmap.mmap(m, 0, prot=mmap.PROT_READ)
-bytes(m)
+k = os.open(sys.argv[1] + "keep", os.O_RDONLY); k = mmap.mmap(k, 0, prot=mmap.PROT_READ); m = mmap.mmap(m, 0, prot=mmap.PROT_READ)
+bytes(m); bytes(k)
 def say(sig, frame):
     w = []
     for n in sorted(fd) if sig == signal.SIGUSR1 else ():	# USR2: the mapping alone
@@ -2282,7 +2282,7 @@ while True: signal.pause()' $l < /dev/null > /dev/null 2>&1 &
 		n=0; until [ -s /tmp/h2sh.pid ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done;;
 	said|load) rm -f /tmp/h2sh.said; kill -$([ $3 = load ] && echo USR2 || echo USR1) "$(cat /tmp/h2sh.pid)"
 		n=0; until [ -e /tmp/h2sh.said ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
-		echo "$2-said $(cat /tmp/h2sh.said)"; exit 0;;
+		echo "$2-said $(cat /tmp/h2sh.said)"; echo "$2-walks $(kl | sed -n 's/.*syncsnap: \([0-9]*\) mapped files read again, error \([0-9]*\)$/\1:\2/p' | tr '\n' ' ')"; exit 0;;
 	drop)	kill "$(cat /tmp/h2sh.pid)"; echo "$2-rc $?"; rm -f /tmp/h2sh.pid; exit 0;;
 	change)	e=0
 		head -c 1048576 /dev/urandom >> ${l}app || e=1; truncate -s 4096 ${l}cut || e=1
@@ -4166,7 +4166,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" keep &&
 		    phase $LL lease.sh cro lo remount && phase $LH lease.sh lsbg hb && phase $LH lease.sh param rw reread_hold_ms 12000 &&
 		    phase $LH lease.sh rw hp && phase $LH lease.sh param rx reread_hold_ms 0 && phase $LH lease.sh lsend hb &&
-		    phase $LL lease.sh demoted dm "$(num "$(val $LL ls-ver0)" 0)" && phase $LL lease.sh snap lt && phase $LH lease.sh share hc change &&
+		    phase $LL lease.sh demoted dm "$(num "$(val $LL ls-ver0)" 0)" && phase $LL lease.sh snap lt && phase $LL lease.sh param mf mapped_fail 1 && phase $LH lease.sh share hc change &&
 		    phase $LL lease.sh pass lp "$(num "$(val $LL lt-ver0)" 0)" new &&
 		    sleep 12 && phase $LL lease.sh share l0 load && phase $LL lease.sh share l1 look && phase $LL lease.sh share l1 said && phase $LL lease.sh unpin el &&
 		    phase $LH lease.sh cro ho remount && phase $LL lease.sh rw lr &&
@@ -4906,7 +4906,7 @@ if [ "$LEASE" != 0 ]; then
 			hand "$LL" lo "$LH" hp 1 && hand "$LH" ho "$LL" lr 2; check "shared: the term goes to H and comes back by remounts, each released and each taken" $? "$(handw "$LL" lo "$LH" hp); $(handw "$LH" ho "$LL" lr)"
 			[ "$(num "$(val "$LH" hb-rounds)" 0)" -ge 100 ] && [ "$(val "$LH" hb-errors)" = 0 ] && [ "$(num "$(val "$LH" hb-reread)" 0)" -ge 1 ]; check "shared: H's root, listed over and over while H takes the term, is never refused, and H, 12 s between reading its root and that root's lock, takes the term all the same" $? "held $(val "$LH" hb-reread), rounds $(val "$LH" hb-rounds), errors $(val "$LH" hb-errors) '$(val "$LH" hb-err)'"
 			[ -n "$hl" ] && [ "$(lk "$LL" l1)" = "$hl" ] && [ "$(val "$LL" l1-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, a replica that holds H's tree, reads what H reads" $? "$(lk "$LL" l1); names $(val "$LL" l1-names)"
-			[ -n "$(one "$LH" hc-look mid)" ] && [ "$(one "$LH" hc-look mid)" != "$(one "$LL" sa-look mid)" ] && [ "$(val "$LL" l0-said)" = "$om" ]; check "shared: a process of L that only loads from its mapping sees H's bytes after the pass, no call having asked for the file" $? "$(val "$LL" l0-said); H's $om, L's own mid=$(one "$LL" sa-look mid)"; es=$(val "$LL" early-sum); en=$(one "$LH" hc-look early); [ "$(val "$LL" early-rc)" = 0 ] && [ ${#es} = 16 ] && [ "$(one "$LL" sa-look early)" = "4096/${es%????????}" ] && [ -n "$en" ] && [ "$en" != - ] && [ "$en" != "4096/${es%????????}" ] && [ "$(one "$LL" l1-look early)" = "$en" ]; check "shared: a name L had open before its row made it a member is, after H replaced the file, H's file of that name" $? "made rc $(val "$LL" early-rc), L's own 4096/${es%????????}; H's $en; L reads $(one "$LL" l1-look early)"
+			[ -n "$(one "$LH" hc-look mid)" ] && [ "$(one "$LH" hc-look mid)" != "$(one "$LL" sa-look mid)" ] && [ "$(val "$LL" l0-said)" = "$om" ]; check "shared: a process of L that only loads from its mapping sees H's bytes after the pass, no call having asked for the file" $? "$(val "$LL" l0-said); H's $om, L's own mid=$(one "$LL" sa-look mid)"; case " $(val "$LL" l0-walks) " in *" 2:5 "*" 2:0 "*) true;; *) false;; esac; check "shared: the first of L's two mapped files answering EIO once keeps the walk from neither the other nor the next poll" $? "files read and error, a walk each: $(val "$LL" l0-walks)"; es=$(val "$LL" early-sum); en=$(one "$LH" hc-look early); [ "$(val "$LL" early-rc)" = 0 ] && [ ${#es} = 16 ] && [ "$(one "$LL" sa-look early)" = "4096/${es%????????}" ] && [ -n "$en" ] && [ "$en" != - ] && [ "$en" != "4096/${es%????????}" ] && [ "$(one "$LL" l1-look early)" = "$en" ]; check "shared: a name L had open before its row made it a member is, after H replaced the file, H's file of that name" $? "made rc $(val "$LL" early-rc), L's own 4096/${es%????????}; H's $en; L reads $(one "$LL" l1-look early)"
 			[ -n "$hl" ] && [ "$(lk "$LL" l2)" = "$hl" ] && [ "$(val "$LL" l2-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, the holder again, reads what H left" $? "$(lk "$LL" l2); names $(val "$LL" l2-names)"
 			k=1; for t in l1 l2; do case "$(val "$LL" $t-said)" in "$oa del="[A-Z]*" $om") ;; *) k=0;; esac; done; [ $k = 1 ]; check "shared: through what L kept open the grown file and the mapped one are H's and the deleted one an error" $? "replica $(val "$LL" l1-said); holder $(val "$LL" l2-said)"
 			t=$(val "$LL" l3-tail); [ "$(val "$LL" l3-rc)" = 0 ] && [ "$(one "$LL" l3-look app | cut -d/ -f1)" = 2162688 ] && [ "$(val "$LL" l3-head)" = "$(one "$LH" hc-look app | cut -d/ -f2)" ] && [ -n "$t" ] && [ "${t% *}" = "${t#* }" ]; check "shared: L's append lands behind H's acknowledged bytes and changes none of them" $? "rc $(val "$LL" l3-rc), app $(one "$LL" l3-look app); first 2 MiB $(val "$LL" l3-head), H's $(one "$LH" hc-look app | cut -d/ -f2); tail $t"
