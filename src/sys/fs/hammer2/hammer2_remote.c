@@ -1721,11 +1721,8 @@ hammer2_remote_dev_free(struct work_struct *work)
 
 	/* Linux: see hammer2_cdevfree_hold_ms */
 	HAMMER2_DEBUG_HOLD(hammer2_cdevfree_hold_ms, "connection device free");
-	hammer2_mtx_ex(&cdev->iohash_lock);
 	hammer2_io_hash_cleanup_all(cdev);
-	hammer2_mtx_unlock(&cdev->iohash_lock);
 	hammer2_io_hash_destroy(cdev);
-	hammer2_mtx_destroy(&cdev->iohash_lock);
 	xa_for_each(&rc->byid, id, h) {
 		if (h->stash)
 			atomic_inc(&rc->nb_devfreed);
@@ -1786,7 +1783,6 @@ hammer2_remote_dev_alloc(hammer2_peer_t *lpeer)
 	INIT_WORK(&rc->free_work, hammer2_remote_dev_free);
 	TAILQ_INIT(&cdev->devvp_list);	/* hammer2_register_sb() walks it */
 	hammer2_io_hash_init(cdev);
-	hammer2_mtx_init(&cdev->iohash_lock, "h2cdev_iohash");
 	cdev->rdonly = 1;
 	cdev->rconn = rc;
 	if (hammer2_debug & 0x0100)

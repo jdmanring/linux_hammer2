@@ -771,30 +771,6 @@ hammer2_mtx_ex(hammer2_mtx_t *p)
 }
 
 /*
- * Linux: an exclusive acquisition that counts how often it had to wait,
- * for a lock whose contention is a question rather than a known cost.
- * The count is a relaxed add on the wait path only, so an uncontended
- * acquire is the same code as hammer2_mtx_ex() and an idle run pays
- * nothing for being watched.  Used where one device-wide lock stands in
- * for the per-bucket locking DragonFly has, so whether that coarser lock
- * costs anything under writers is a reading rather than an argument.
- */
-static inline void
-hammer2_mtx_ex_waits(hammer2_mtx_t *p, unsigned long *waits)
-{
-	if (hammer2_mtx_ex_recurse(p))
-		return;
-	hammer2_mtx_acquire(p, 0, 0);
-	__atomic_fetch_add(waits + 1, 1, __ATOMIC_RELAXED);
-	if (!hammer2_mtx_ex_grab(p, 0)) {
-		__atomic_fetch_add(waits, 1, __ATOMIC_RELAXED);
-		__hammer2_mtx_ex_wait(p);
-	}
-	WRITE_ONCE(p->owner, current);
-	hammer2_nofs_enter();
-}
-
-/*
  * Linux: an exclusive acquisition of a lock nothing else can reach.
  * hammer2_inode_get() locks a freshly allocated inode, and
  * hammer2_pfsalloc() the root inode of a PFS not yet mounted, while the
@@ -863,6 +839,13 @@ hammer2_mtx_sh_again(hammer2_mtx_t *p)
 	hammer2_nofs_enter();
 }
 
+/*
+ * Linux: the release is a read section of RCU to the end of its wake.  The
+ * word is let go before the queue is read, and a dio, whose reference is
+ * dropped under this lock, can be found unused and freed by then; it is freed
+ * after a grace period (hammer2_io_free()).  What else holds one of these
+ * locks is freed at its last reference, which its holder drops after this.
+ */
 static inline void
 hammer2_mtx_unlock(hammer2_mtx_t *p)
 {
@@ -878,14 +861,21 @@ hammer2_mtx_unlock(hammer2_mtx_t *p)
 		WRITE_ONCE(p->owner, NULL);
 		hammer2_nofs_leave();
 		hammer2_mtx_release(p);
+		rcu_read_lock();
 		atomic_set_release(&p->lock, 0);
+		smp_mb();	/* the store before the queue read */
 	} else {
 		hammer2_nofs_leave();
 		hammer2_mtx_release(p);
-		if (atomic_dec_return_release(&p->lock) != 0)
+		rcu_read_lock();
+		if (atomic_dec_return_release(&p->lock) != 0) {
+			rcu_read_unlock();
 			return;
+		}
+		smp_mb__after_atomic();	/* the same */
 	}
 	hammer2_mtx_wake(p);
+	rcu_read_unlock();
 }
 
 static inline void

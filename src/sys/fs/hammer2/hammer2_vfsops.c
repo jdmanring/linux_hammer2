@@ -109,7 +109,6 @@ unsigned long hammer2_data_rewrites;	/* Linux: data blocks given new media */
 #ifdef HAMMER2_FOLIO_SAMPLE
 unsigned long hammer2_folio_changed;	/* Linux: folios changed under the core */
 #endif
-unsigned long hammer2_iohash_waits[2];	/* Linux: [0] waited, [1] total */
 unsigned long hammer2_io_large_folios;	/* Linux: DIO folios past the block */
 int hammer2_count_dio_allocated;
 int hammer2_dio_limit = 256;
@@ -286,7 +285,6 @@ module_param_named(data_rewrites, hammer2_data_rewrites, ulong, 0444);
 #ifdef HAMMER2_FOLIO_SAMPLE
 module_param_named(folio_changed, hammer2_folio_changed, ulong, 0444);
 #endif
-module_param_array_named(iohash_waits, hammer2_iohash_waits, ulong, NULL, 0444);
 module_param_named(io_large_folios, hammer2_io_large_folios, ulong, 0444);
 #if defined(HAMMER2_LOCKDEBUG)
 /*
@@ -2345,7 +2343,6 @@ next_hmp:
 		hmp->hflags = ctx->hflags & HMNT2_DEVFLAGS;
 
 		TAILQ_INSERT_TAIL(&hammer2_mntlist, hmp, mntentry);
-		hammer2_mtx_init(&hmp->iohash_lock, "h2dev_iohash");
 		init_waitqueue_head(&hmp->wr_wq);	/* Linux */
 		hammer2_io_hash_init(hmp);
 
@@ -4288,14 +4285,11 @@ again:
 	hammer2_chain_drop(&hmp->vchain);
 	hammer2_chain_drop(&hmp->fchain);
 
-	hammer2_mtx_ex(&hmp->iohash_lock);
 	hammer2_io_hash_cleanup_all(hmp);
 	if (hmp->iofree_count)
 		hprintf("XXX %d I/O's left hanging\n", hmp->iofree_count);
-	hammer2_mtx_unlock(&hmp->iohash_lock);
 
 	TAILQ_REMOVE(&hammer2_mntlist, hmp, mntentry);
-	hammer2_mtx_destroy(&hmp->iohash_lock);
 	hammer2_mtx_destroy(&hmp->link_mtx);	/* XXX Linux */
 	hammer2_io_hash_destroy(hmp);
 

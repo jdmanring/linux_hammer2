@@ -168,10 +168,11 @@ struct hammer2_io {
 	int			error;
 	uint64_t		dedup_valid;	/* valid for dedup operation */
 	uint64_t		dedup_alloc;	/* allocated / de-dupable */
+	struct rcu_head		rcu;		/* Linux: see hammer2_io_free() */
 };
 
 struct hammer2_io_hash {
-	hammer2_spin_t		spin;
+	hammer2_mtx_t		lock;	/* XXX Linux: a spinlock upstream */
 	struct hammer2_io	*base;
 };
 
@@ -1119,21 +1120,6 @@ struct hammer2_dev {
 	wait_queue_head_t	wr_wq;		/* Linux: ->freeze_fs waits on wr_inflight */
 	hammer2_devvp_list_t	devvp_list;	/* list of devices including *bdev_file */
 	hammer2_io_hash_t	iohash[HAMMER2_IOHASH_SIZE];
-	/*
-	 * XXX Linux: one lock for the whole device, which is the FreeBSD
-	 * port's arrangement and not DragonFly's.  DragonFly locks nothing
-	 * here: a dio carries an INPROG flag in its refs word and the last
-	 * drop sets it across the disposal, so a lookup sleeps on the dio
-	 * and retries, with a spinlock per bucket.  The FreeBSD port
-	 * replaced that with a per-dio mutex and this lock, and this port
-	 * carries the FreeBSD arrangement, so the coarse lock is inherited
-	 * rather than invented here.  It is correct either way and this one
-	 * adds a lock the original does not have, which is why
-	 * hammer2_iohash_waits counts the acquisitions that wait: the
-	 * reading comes before any change to code three ports share.  See
-	 * doc/IO_MODEL.md.
-	 */
-	hammer2_mtx_t		iohash_lock;	/* XXX Linux: one for the device */
 	struct malloc_type	*mmsg;
 	hammer2_peer_t		peers[HAMMER2_MAXPEERS]; /* XXX Linux: was iocom */
 	struct hammer2_promises	promise;	/* Linux: the voter's */
@@ -1532,7 +1518,6 @@ extern unsigned long hammer2_data_rewrites;	/* Linux */
 #define HAMMER2_FOLIO_SAMPLE
 extern unsigned long hammer2_folio_changed;
 #endif
-extern unsigned long hammer2_iohash_waits[2];	/* Linux: [0] waited, [1] total */
 extern unsigned long hammer2_io_large_folios;	/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)
 extern int hammer2_fail_alloc_after;	/* Linux */
