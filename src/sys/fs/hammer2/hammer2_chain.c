@@ -247,8 +247,6 @@ hammer2_chain_init(hammer2_chain_t *chain)
 	hammer2_mtx_init_recurse(&chain->lock, "h2ch");
 	hammer2_mtx_init(&chain->diolk, "h2ch_dio");
 	hammer2_chain_lockdep_class(&chain->lock);	/* XXX Linux */
-	hammer2_lk_init(&chain->inp_lock, "h2ch_inp");
-	hammer2_lkc_init(&chain->inp_cv, "h2ch_inp_cv");
 	hammer2_spin_init(&chain->core.spin, "h2ch_core");
 }
 
@@ -823,8 +821,6 @@ hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ALLOCATED);
 		hammer2_mtx_destroy(&chain->lock);
 		hammer2_mtx_destroy(&chain->diolk);
-		hammer2_lk_destroy(&chain->inp_lock);
-		hammer2_lkc_destroy(&chain->inp_cv);
 		hammer2_spin_destroy(&chain->core.spin);
 		if (chain->hmp->rconn)	/* XXX Linux: the proxy's device reference */
 			hammer2_remote_dev_drop(chain->hmp);
@@ -1044,19 +1040,15 @@ hammer2_chain_load_data(hammer2_chain_t *chain)
 	KKASSERT(hmp != NULL);
 
 	/*
-	 * inp_lock protects HAMMER2_CHAIN_{IOINPROG,SIGNAL} bits.
-	 * DragonFly uses tsleep_interlock(9) here without taking mutex.
+	 * XXX Linux: no lock, as DragonFly, whose tsleep_interlock(9) is
+	 * wait_var_event(9) here.  The signal is asked for and the state read
+	 * in one step, so an owner that has let go is never slept on.
 	 */
-	hammer2_lk_ex(&chain->inp_lock);
-again:
-	if (chain->flags & HAMMER2_CHAIN_IOINPROG) {
-		atomic_set_int(&chain->flags, HAMMER2_CHAIN_IOSIGNAL);
-		hammer2_lkc_sleep(&chain->inp_cv, &chain->inp_lock, "h2ch_inp",
-		    0);
-		goto again;
-	}
-	atomic_set_int(&chain->flags, HAMMER2_CHAIN_IOINPROG);
-	hammer2_lk_unlock(&chain->inp_lock);
+	while (__atomic_fetch_or(&chain->flags, HAMMER2_CHAIN_IOINPROG,
+	    __ATOMIC_SEQ_CST) & HAMMER2_CHAIN_IOINPROG)
+		wait_var_event(&chain->flags, (__atomic_fetch_or(&chain->flags,
+		    HAMMER2_CHAIN_IOSIGNAL, __ATOMIC_SEQ_CST) &
+		    HAMMER2_CHAIN_IOINPROG) == 0);
 
 	/*
 	 * We own CHAIN_IOINPROG.
@@ -1150,13 +1142,9 @@ again:
 done:
 	/* Release HAMMER2_CHAIN_IOINPROG and signal waiters if requested. */
 	KKASSERT(chain->flags & HAMMER2_CHAIN_IOINPROG);
-	hammer2_lk_ex(&chain->inp_lock);
-	atomic_clear_int(&chain->flags, HAMMER2_CHAIN_IOINPROG);
-	if (chain->flags & HAMMER2_CHAIN_IOSIGNAL) {
-		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_IOSIGNAL);
-		hammer2_lkc_wakeup(&chain->inp_cv);
-	}
-	hammer2_lk_unlock(&chain->inp_lock);
+	if (__atomic_fetch_and(&chain->flags, ~(HAMMER2_CHAIN_IOINPROG |
+	    HAMMER2_CHAIN_IOSIGNAL), __ATOMIC_SEQ_CST) & HAMMER2_CHAIN_IOSIGNAL)
+		wake_up_var(&chain->flags);
 }
 
 /*

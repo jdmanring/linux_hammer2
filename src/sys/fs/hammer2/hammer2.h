@@ -229,8 +229,6 @@ struct hammer2_chain {
 #endif
 	hammer2_mtx_t		lock;
 	hammer2_mtx_t		diolk;		/* xop focus interlock */
-	hammer2_lk_t		inp_lock;
-	hammer2_lkc_t		inp_cv;
 	hammer2_chain_core_t	core;
 	hammer2_blockref_t	bref;
 	hammer2_dev_t		*hmp;
@@ -521,7 +519,7 @@ struct hammer2_inode {
 	 * on &ip->flags with nothing in the structure.  A Linux
 	 * wait_queue_head_t is an object and has to live somewhere, and
 	 * this port's hammer2_os.h already made that choice for every other
-	 * condition variable in the tree (inp_cv, xop_cv, trans_cv below).
+	 * condition variable in the tree (xop_cv, trans_cv below).
 	 * The alternative was the shim's tsleep(), which its own XXX says
 	 * ignores the wakeup: this site has a real waker in
 	 * hammer2_inode_unlock(), so that mapping would turn an exclusive
