@@ -3007,6 +3007,8 @@ struct hammer2_rcand {
 	int			granted;	/* Linux: this member's promise is to it */
 	int			promised;	/* Linux: or to another, as it is asked */
 	unsigned int		grants;		/* Linux: pmp->lease_grants then */
+	uint32_t		was;		/* Linux: its record's term then */
+	struct file		*dup;		/* Linux: an older link of its member's, to end */
 };
 
 /*
@@ -3734,15 +3736,17 @@ hammer2_lease_promise(hammer2_pfs_t *pmp, uint32_t seen)
  * for the later term would need one of them.  So the rows step down to the
  * holder's term, and only where this member's own promise to any other had run
  * out before it asked, since until then the vote it gave may still be counted,
- * and where it has granted nothing since (grants).  The step waits
+ * and where it has granted nothing since (grants) and its rows still name the
+ * term they named then (was): a later one it read of meanwhile may be a new
+ * holder's, and the answer is older than that.  The step waits
  * for no commit: after a crash the media may name the later term again, and
  * the device's setup is a promise then.  Never below this member's data term,
  * which was won.  Returns 0 with nothing changed when it may not follow yet.
  * Under hammer2_mntlk.
  */
 static int
-hammer2_lease_follow(hammer2_pfs_t *pmp, uint32_t term, unsigned int grants,
-    int promised)
+hammer2_lease_follow(hammer2_pfs_t *pmp, uint32_t term, uint32_t was,
+    unsigned int grants, int promised)
 {
 	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp), *dev;
 	struct hammer2_promise *p;
@@ -3756,7 +3760,7 @@ hammer2_lease_follow(hammer2_pfs_t *pmp, uint32_t term, unsigned int grants,
 	}
 	if (hmp == NULL || hmp->rdonly || hammer2_dev_in_error(hmp) ||
 	    pmp->lease_electing || rec.lease_data_term > term || promised ||
-	    pmp->lease_grants != grants)
+	    pmp->lease_grants != grants || rec.lease_term != was)
 		return (0);
 	for (i = 0; member && i < HAMMER2_MAXCLUSTER; ++i) {
 		dev = hammer2_pfs_bdev(pmp, i);
@@ -6573,7 +6577,7 @@ hammer2_remote_register(hammer2_peer_t *peer, hammer2_dev_t *cdev,
 		if (c->lease == 2)
 			hammer2_lease_promise(pmp, c->rec.lease_term);
 		else if (!hammer2_lease_follow(pmp, c->rec.lease_data_term,
-		    c->grants, c->promised))
+		    c->was, c->grants, c->promised))
 			return (EAGAIN);	/* asked again at the poll */
 	}
 	mutex_lock(&cdev->rconn->mtx);
@@ -7082,16 +7086,17 @@ hammer2_remote_is_source(hammer2_pfs_t *pmp)
  * counted twice would make a master too many (doc/LEASE_PROTOCOL_DESIGN.md,
  * section 12).  The newer link is the one its member dialed with the key it
  * has now, after a reboot or a change of key, and nothing else ends the old
- * one, so that is hung up here and the candidate waits for its spans to go.
- * A link that proved no key for the cluster ends none that did: -1.  Under
- * hammer2_mntlk.
+ * one, so its file is handed back to be hung up once hammer2_mntlk, which the
+ * caller holds, is let go, and the candidate waits for its spans to go.  One
+ * link a call; the candidate comes back for another.  A link that proved no
+ * key for the cluster ends none that did: -1.
  */
 static int
-hammer2_remote_twice(hammer2_peer_t *self, const struct hammer2_rcand *c)
+hammer2_remote_twice(hammer2_peer_t *self, struct hammer2_rcand *c)
 {
 	struct hammer2_span *span;
 	hammer2_peer_t *peer;
-	int i, found, n = 0;
+	int i, found;
 
 	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
 		peer = &self->hmp->peers[i];
@@ -7118,10 +7123,10 @@ hammer2_remote_twice(hammer2_peer_t *self, const struct hammer2_rcand *c)
 		}
 		pr_info("hammer2: remote %s came on a newer link, ending the one it is registered on\n",
 		    c->name);
-		hammer2_remote_hangup(&peer->iocom);
-		++n;
+		c->dup = hammer2_remote_hangup_file(&peer->iocom);
+		return (1);
 	}
-	return (n);
+	return (0);
 }
 
 /*
@@ -7152,6 +7157,7 @@ hammer2_remote_lease_cand(struct hammer2_rcand *c)
 		else
 			return;
 		hammer2_lease_record(pmp, &c->rec);
+		c->was = c->rec.lease_term;
 		c->grants = pmp->lease_grants;
 		if (hmp == NULL)	/* a SLAVE promises nothing */
 			return;
@@ -7355,6 +7361,8 @@ hammer2_remote_reconcile(struct work_struct *work)
 			}
 	}
 	hammer2_lk_unlock(&hammer2_mntlk);
+	for (i = 0; i < n; ++i)
+		hammer2_remote_hangup_end(cand[i].dup);
 	if (kick)	/* Linux: a replica's first renewal, which tries the lock */
 		mod_delayed_work(system_dfl_wq, &rm->leasework, 0);
 drop:

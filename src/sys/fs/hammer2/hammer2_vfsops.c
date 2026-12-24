@@ -345,6 +345,12 @@ module_param_named(snapshot_hold_ms, hammer2_snapshot_hold_ms, uint, 0644);
 unsigned int hammer2_snapreq_hold_ms;
 module_param_named(snapreq_hold_ms, hammer2_snapreq_hold_ms, uint, 0644);
 /*
+ * Linux: the first mapped file hammer2_mapped_refresh() comes to answers EIO
+ * once instead of being read, so a run can see the rest are.  Debug build only.
+ */
+unsigned int hammer2_mapped_fail;
+module_param_named(mapped_fail, hammer2_mapped_fail, uint, 0644);
+/*
  * Linux: two holds around the delete of a snapshot on a connection
  * device.  The first is in hammer2_sync_pass_snap() before the pass
  * deletes its remote source's snapshot, so the link's end or an unmount

@@ -3420,6 +3420,9 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 							    &parent,
 							    HAMMER2_RESOLVE_ALWAYS |
 							    HAMMER2_RESOLVE_SHARED);
+				/* Linux: skipped below, so the pass cannot verify */
+				if (chain == NULL)
+					list->failed = 1;
 			}
 			/*
 			 * XXX Linux: the carried code read
@@ -3435,7 +3438,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			 * hammer2_synchro.c:556 and then
 			 * `hammer2_chain_lookup(&parent, ...)` with that NULL,
 			 * faulting at +0x28.  Returning 0 (skip) silently loses
-			 * the element: measured on the 2026-10-13 images as
+			 * the element (the pass now fails for it): measured on the 2026-10-13 images as
 			 * 4,000 inodes and 4,000 data blocks absent from the
 			 * slave while all 4,801 dirents arrived.  0 is the state
 			 * this tree ships, because a fault on the sync thread

@@ -1310,8 +1310,9 @@ hammer2_inode_revalidate(struct inode *inode, int force)
  * only loads from a mapping sees what the last verified pass brought.  s_umount
  * keeps the inodes and is tried, since an unmount holds it while it stops this
  * thread; hammer2_mntlk, tried as well, keeps the superblock until then.  A
- * peer that does not answer ends the walk, and the next poll begins it again.
- * Returns 0 when nothing is left to read.
+ * file that cannot be read keeps none of the others from it; a peer that does
+ * not answer ends the walk, since it would be waited for at each.  The next
+ * poll asks for what is left.  EAGAIN when a lock was busy, else 0.
  */
 int
 hammer2_mapped_refresh(hammer2_pfs_t *pmp)
@@ -1319,7 +1320,7 @@ hammer2_mapped_refresh(hammer2_pfs_t *pmp)
 	struct inode *inode, *old = NULL;
 	struct super_block *sb;
 	unsigned int gen;
-	int error = 0, n = 0;
+	int error = 0, e, n = 0;
 
 	gen = atomic_read_acquire(&pmp->cache_gen);
 	if (READ_ONCE(pmp->cache_mapped) == gen)
@@ -1346,13 +1347,19 @@ hammer2_mapped_refresh(hammer2_pfs_t *pmp)
 		spin_unlock(&sb->s_inode_list_lock);
 		iput(old);	/* the reference that kept our place */
 		old = inode;
-		error = hammer2_inode_revalidate(inode, 0);
-		if (error == ESTALE)
-			error = 0;	/* its next fault answers SIGBUS */
+#if defined(HAMMER2_LOCKDEBUG)
+		if (xchg(&hammer2_mapped_fail, 0))
+			e = EIO;
+		else
+#endif
+		e = hammer2_inode_revalidate(inode, 0);
+		if (e && e != ESTALE)	/* whose next fault answers SIGBUS */
+			error = e;
 		++n;
 		cond_resched();
 		spin_lock(&sb->s_inode_list_lock);
-		if (error || rwsem_is_contended(&sb->s_umount))
+		if (e == ETIMEDOUT || e == ENOTCONN ||
+		    rwsem_is_contended(&sb->s_umount))
 			break;
 	}
 	if (error == 0 && !rwsem_is_contended(&sb->s_umount))
