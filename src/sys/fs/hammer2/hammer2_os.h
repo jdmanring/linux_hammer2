@@ -409,13 +409,16 @@ typedef struct task_struct *thread_t;
  * handoff (RWSEM_WAIT_TIMEOUT).  Without it a task that lets go and asks at
  * once could keep a queued one out for as long as it ran.
  *
- * Waiters of both kinds sleep on the one queue and are all woken at the
- * last release of either kind, each re-testing the word; the queue is
- * touched only when it is active, behind the barrier waitqueue_active()
- * asks for against the waiter's own.  The acquiring compare and swap is
- * an acquire and the releasing store a release, as in the kernel's own
- * locks.  ponytail: one queue and wake_up_all, a queue per kind if this
- * lock ever shows in a profile.
+ * A request refused by an exclusive holder that is on a CPU spins, as the
+ * kernel's mutex does (mutex_spin_on_owner()): most holds here are shorter
+ * than a sleep and a wake.  Past that, waiters of both kinds sleep on the
+ * one queue.  The last release of either kind wakes every shared waiter
+ * and one exclusive waiter, since a second would only find the lock taken,
+ * and it wakes them all while one is hungry, since any other is refused.
+ * The queue is touched only when it is active, behind the barrier
+ * waitqueue_active() asks for against the waiter's own.  The acquiring
+ * compare and swap is an acquire and the releasing store a release, as in
+ * the kernel's own locks.
  *
  * Lockdep sees a sleeping lock with the class its initializer's static
  * key gives it, reclassed per chain level in hammer2_vfsops.c; the
@@ -658,9 +661,17 @@ hammer2_mtx_islocked(hammer2_mtx_t *p)
 static inline void
 hammer2_mtx_wake(hammer2_mtx_t *p)
 {
-	smp_mb();	/* the releasing store before the queue read */
-	if (waitqueue_active(&p->wq))	/* paired with prepare_to_wait() */
+	if (!waitqueue_active(&p->wq))	/* paired with prepare_to_wait() */
+		return;
+	/*
+	 * A waiter that turns hungry after this read tries the lock again
+	 * behind its own barrier, and finds it free or finds a holder whose
+	 * release reads it hungry.
+	 */
+	if (atomic_read(&p->hungry))
 		wake_up_all(&p->wq);
+	else
+		wake_up(&p->wq);
 }
 
 /*
@@ -702,6 +713,40 @@ hammer2_mtx_sh_grab(hammer2_mtx_t *p, int quick)
 	}
 }
 
+/*
+ * Linux: wait for the lock on the CPU while its exclusive holder is on one.
+ * Non-zero with the lock held.  It gives up for a holder that sleeps, for
+ * shared holders, whom nothing names, for a lock left to a hungry waiter,
+ * and at until, so a spinner turns hungry when a sleeper does.  A holder
+ * clears owner before it lets go, and a task_struct outlives a grace period
+ * that the disabled preemption holds off, so the one read here is there to
+ * look at.  No owner under the bit is a holder about to write it.
+ */
+static inline int
+hammer2_mtx_spin(hammer2_mtx_t *p, int shared, unsigned long until)
+{
+	struct task_struct *owner;
+	int got = 0;
+
+	preempt_disable();
+	while (!need_resched() && !time_after(jiffies, until)) {
+		if ((atomic_read(&p->lock) & HAMMER2_MTX_EXCLUSIVE) == 0) {
+			got = shared ? hammer2_mtx_sh_grab(p, 0) :
+			    hammer2_mtx_ex_grab(p, 0);
+			if (got || (atomic_read(&p->lock) &
+			    HAMMER2_MTX_EXCLUSIVE) == 0)
+				break;
+			continue;
+		}
+		owner = READ_ONCE(p->owner);
+		if (owner && !owner_on_cpu(owner))
+			break;
+		cpu_relax();
+	}
+	preempt_enable();
+	return (got);
+}
+
 static inline void
 __hammer2_mtx_ex_wait(hammer2_mtx_t *p)
 {
@@ -711,8 +756,12 @@ __hammer2_mtx_ex_wait(hammer2_mtx_t *p)
 
 	might_sleep();
 	atomic_inc(&p->exwait);
+	if (hammer2_mtx_spin(p, 0, until)) {
+		atomic_dec(&p->exwait);
+		return;
+	}
 	for (;;) {
-		prepare_to_wait(&p->wq, &wait, TASK_UNINTERRUPTIBLE);
+		prepare_to_wait_exclusive(&p->wq, &wait, TASK_UNINTERRUPTIBLE);
 		if (hammer2_mtx_ex_grab(p, hungry))
 			break;
 		if (!hungry && time_after(jiffies, until)) {
@@ -818,7 +867,8 @@ hammer2_mtx_sh(hammer2_mtx_t *p)
 	hammer2_mtx_acquire_read(p, 0);
 	if (!hammer2_mtx_sh_grab(p, 0)) {
 		might_sleep();
-		wait_event(p->wq, hammer2_mtx_sh_grab(p, 0));
+		if (!hammer2_mtx_spin(p, 1, jiffies + HAMMER2_MTX_PATIENCE))
+			wait_event(p->wq, hammer2_mtx_sh_grab(p, 0));
 	}
 	hammer2_nofs_enter();
 }
