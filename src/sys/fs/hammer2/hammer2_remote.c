@@ -1662,6 +1662,9 @@ struct hammer2_rframe {
 
 static void hammer2_rframe_free_on(struct hammer2_rconn *, struct hammer2_rframe *);
 
+/* Linux: the feeds of a scan on their way or waiting to be taken, 4 MiB at most */
+#define HAMMER2_REMOTE_WINDOW	(4 * HAMMER2_XOPFIFO)
+
 /*
  * One request in flight, with two references: the caller's and the
  * transaction's, which the reply callback drops at the peer's DELETE, real
@@ -1679,6 +1682,7 @@ struct hammer2_rcall {
 	struct list_head	frames;		/* received, not yet taken */
 	int			nrecv;		/* feeds received */
 	int			allowed;	/* feeds the window allows */
+	int			ntaken;		/* feeds the caller has taken */
 	int			txclosed;	/* our DELETE is sent */
 	int			done;		/* the peer's DELETE arrived */
 	int			eof;		/* the element fed its end */
@@ -2059,6 +2063,7 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	struct hammer2_rconn *rc = cdev->rconn;
 	struct hammer2_rcall *call;
 	kdmsg_msg_t *msg;
+	int i;
 
 	call = kzalloc_obj(*call);
 	if (call == NULL) {
@@ -2128,6 +2133,23 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 #endif
 	kdmsg_msg_write(msg);
 
+	/*
+	 * A scan's window is opened to its width at once.  At the 16 a request
+	 * carries by itself the peer stopped for a round trip every 16 feeds.
+	 * Only here can the peer have closed already, and then no more is asked.
+	 */
+	for (i = HAMMER2_XOPFIFO; idx == 6 && i < HAMMER2_REMOTE_WINDOW;
+	    i += HAMMER2_XOPFIFO) {
+		mutex_lock(&rc->mtx);
+		if (!call->done && !call->txclosed && !rc->dead) {
+			call->allowed += HAMMER2_XOPFIFO;
+			msg = kdmsg_msg_alloc(call->state,
+			    DMSG_HM2_XOP(call->idx), NULL, NULL);
+			kdmsg_msg_write(msg);
+		}
+		mutex_unlock(&rc->mtx);
+	}
+
 	return (call);
 }
 
@@ -2136,7 +2158,8 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
  * with a frame, or the end: HAMMER2_ERROR_EOF when the transaction closed
  * with the element's end consumed (call->eof and call->error say which),
  * HAMMER2_ERROR_ETIMEDOUT at the bound, HAMMER2_ERROR_ENOTCONN when the
- * link ended.  A continuation goes back every HAMMER2_XOPFIFO frames.
+ * link ended.  A continuation goes back every HAMMER2_XOPFIFO frames, once
+ * that many of the window's are taken, so that the peer need not stop.
  * Until the peer's DELETE the bound is tested before a queued frame is
  * taken, so a peer that keeps the next frame queued is timed out like one
  * that sends nothing.  After it every frame of the reply is here and the
@@ -2163,6 +2186,7 @@ hammer2_rcall_next(struct hammer2_rcall *call, unsigned long deadline,
 		    struct hammer2_rframe, entry);
 		if (f) {
 			list_del(&f->entry);
+			++call->ntaken;
 			/*
 			 * Written under the mutex, as every frame on the state
 			 * is: the reply callback takes it to see the peer's
@@ -2170,8 +2194,9 @@ hammer2_rcall_next(struct hammer2_rcall *call, unsigned long deadline,
 			 * would go out on a closed state.
 			 */
 			if (!call->done && !call->txclosed && !rc->dead &&
-			    call->nrecv == call->allowed &&
-			    list_empty(&call->frames)) {
+			    call->allowed - call->ntaken <=
+			    (call->idx == 6 ? HAMMER2_REMOTE_WINDOW -
+			    HAMMER2_XOPFIFO : 0)) {
 				call->allowed += HAMMER2_XOPFIFO;
 				msg = kdmsg_msg_alloc(call->state,
 				    DMSG_HM2_XOP(call->idx), NULL, NULL);
