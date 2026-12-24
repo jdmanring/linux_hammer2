@@ -1181,7 +1181,6 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		TAILQ_INIT(&pmp->syncq);
 		TAILQ_INIT(&pmp->depq);
 		TAILQ_INIT(&pmp->sbdev_list);	/* Linux */
-		hammer2_inum_hash_init(pmp);
 
 		/* XXX Linux: hashinit(9), see hammer2_ipdep_init(). */
 		hammer2_ipdep_init(pmp);
@@ -1572,26 +1571,7 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 		 * wedges.  A NULL pmp is a state the chain code expects, and
 		 * every read of chain->pmp tests it.
 		 */
-		for (i = 0; i < HAMMER2_INUMHASH_SIZE; ++i) {
-			hammer2_inum_hash_t *hash = &pmp->inumhash[i];
-			hammer2_inode_t *ip2;
-			int k;
-
-			hammer2_spin_ex(&hash->spin);
-			for (ip2 = hash->base; ip2; ip2 = ip2->next) {
-				for (k = 0; k < ip2->cluster.nchains; ++k) {
-					chain = ip2->cluster.array[k].chain;
-					if (chain)
-						chain->pmp = NULL;
-				}
-				for (k = 0; k < ip2->ccache_nchains; ++k) {
-					chain = ip2->ccache[k].chain;
-					if (chain)
-						chain->pmp = NULL;
-				}
-			}
-			hammer2_spin_unex(&hash->spin);
-		}
+		hammer2_inum_hash_forget(pmp);
 
 		hammer2_spin_destroy(&pmp->blockset_spin);
 		hammer2_spin_destroy(&pmp->list_spin);
@@ -1603,7 +1583,6 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 		hammer2_lkc_destroy(&pmp->trans_cv);
 		hammer2_lkc_destroy(&pmp->memory_cv);	/* Linux */
 		hammer2_lk_destroy(&pmp->fsync_lock);	/* Linux */
-		hammer2_inum_hash_destroy(pmp);
 		hammer2_ipdep_destroy(pmp); /* XXX Linux: hashdestroy(9) */
 		hammer2_dbg_pmp_died(pmp);
 		/* XXX Linux: hfree() after a grace period, hammer2_d_revalidate() */
@@ -5786,6 +5765,11 @@ hammer2_module_init(void)
 		goto fail_chain;
 	}
 
+	if (hammer2_inum_hash_init()) {
+		error = -ENOMEM;
+		goto fail_hash;
+	}
+
 	hammer2_lk_init(&hammer2_mntlk, "h2_mnt");
 	TAILQ_INIT(&hammer2_mntlist);
 	TAILQ_INIT(&hammer2_pfslist);
@@ -5823,6 +5807,8 @@ fail_wq:
 	hammer2_ra_wq = NULL;
 fail_register:
 	hammer2_lk_destroy(&hammer2_mntlk);
+	hammer2_inum_hash_destroy();
+fail_hash:
 	uma_zdestroy(hammer2_zone_chain);
 	hammer2_zone_chain = NULL;
 fail_chain:
@@ -5856,6 +5842,7 @@ hammer2_module_exit(void)
 	 */
 	hammer2_assert_clean();
 
+	hammer2_inum_hash_destroy();
 	uma_zdestroy(hammer2_zone_chain);
 	hammer2_zone_chain = NULL;
 	uma_zdestroy(hammer2_zone_xops);

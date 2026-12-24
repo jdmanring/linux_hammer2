@@ -134,8 +134,8 @@ typedef struct hammer2_inoq_head hammer2_inoq_head_t;
 #define HAMMER2_IOHASH_SIZE		32768
 #define HAMMER2_IOHASH_MASK		(HAMMER2_IOHASH_SIZE - 1)
 
-#define HAMMER2_INUMHASH_SIZE		32768
-#define HAMMER2_INUMHASH_MASK		(HAMMER2_IOHASH_SIZE - 1)
+#define HAMMER2_INUMHASH_SIZE		131072	/* XXX Linux: 32768 a PFS */
+#define HAMMER2_INUMHASH_MASK		(HAMMER2_INUMHASH_SIZE - 1)
 
 /*
  * HAMMER2 dio - Management structure wrapping one 64 KiB physical buffer.
@@ -1467,8 +1467,8 @@ struct hammer2_pfs {
 	int			lease_p3_idx;
 	unsigned int		lease_p3_done;	/* Linux: the ticket the thread last answered, released after lease_p3_verdict */
 	int			lease_p3_verdict;	/* Linux: 0 rolled back and verified, else an errno */
-	/* note: inumhash not applicable to spmp */
-	hammer2_inum_hash_t	inumhash[HAMMER2_INUMHASH_SIZE];
+	/* XXX Linux: inumhash is the module's, 1.3 MB in each PFS upstream */
+	atomic_t		inum_count;	/* Linux: this PFS's inodes in it */
 };
 
 #define HAMMER2_DIRTYCHAIN_WAITING	0x80000000
@@ -1780,8 +1780,9 @@ int hammer2_freemap_alloc(hammer2_chain_t *, size_t);
 int hammer2_freemap_adjust(hammer2_dev_t *, hammer2_blockref_t *, int);
 
 /* hammer2_inode.c */
-void hammer2_inum_hash_init(hammer2_pfs_t *);
-void hammer2_inum_hash_destroy(hammer2_pfs_t *);
+int hammer2_inum_hash_init(void);		/* XXX Linux: the module's */
+void hammer2_inum_hash_destroy(void);
+void hammer2_inum_hash_forget(hammer2_pfs_t *);	/* Linux */
 void hammer2_inode_delayed_sideq(hammer2_inode_t *);
 void hammer2_inode_lock(hammer2_inode_t *, int);
 void hammer2_inode_lock4(hammer2_inode_t *, hammer2_inode_t *,

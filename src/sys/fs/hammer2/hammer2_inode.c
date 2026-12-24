@@ -46,29 +46,83 @@ static void hammer2_inode_repoint_one(hammer2_inode_t *, hammer2_cluster_t *,
     int);
 
 /*
- * Initialize inum hash in fresh structure.
+ * XXX Linux: the inodes in memory by PFS and inode number.  Upstream has a
+ * table in each hammer2_pfs, which every snapshot of a mounted device paid
+ * for in memory, and each snapshot a synchronization pass takes in the time
+ * to clear one and to walk it at its end.
  */
-void
-hammer2_inum_hash_init(hammer2_pfs_t *pmp)
+static hammer2_inum_hash_t *hammer2_inumhash __read_mostly;
+
+/* Linux: take the inode *xipp out of its bucket, whose lock is held. */
+static void
+hammer2_inum_hash_remove(hammer2_inode_t **xipp)
 {
-	hammer2_inum_hash_t *hash;
+	hammer2_inode_t *ip = *xipp;
+
+	*xipp = ip->next;
+	ip->next = NULL;
+	atomic_clear_int(&ip->flags, HAMMER2_INODE_ONHASH);
+	atomic_dec(&ip->pmp->inum_count);
+}
+
+int
+hammer2_inum_hash_init(void)
+{
 	int i;
 
+	hammer2_inumhash = kvmalloc_objs(*hammer2_inumhash,
+	    HAMMER2_INUMHASH_SIZE);
+	if (hammer2_inumhash == NULL)
+		return (ENOMEM);
 	for (i = 0; i < HAMMER2_INUMHASH_SIZE; ++i) {
-		hash = &pmp->inumhash[i];
-		hammer2_spin_init(&hash->spin, "h2mp_inum");
+		hammer2_spin_init(&hammer2_inumhash[i].spin, "h2mp_inum");
+		hammer2_inumhash[i].base = NULL;
 	}
+	return (0);
 }
 
 void
-hammer2_inum_hash_destroy(hammer2_pfs_t *pmp)
+hammer2_inum_hash_destroy(void)
+{
+	kvfree(hammer2_inumhash);
+	hammer2_inumhash = NULL;
+}
+
+/*
+ * Linux: the end of a PFS.  An inode still held is taken out, since the
+ * next PFS may be given this one's address, and its chains stop naming the
+ * PFS (hammer2_pfsfree()).
+ */
+void
+hammer2_inum_hash_forget(hammer2_pfs_t *pmp)
 {
 	hammer2_inum_hash_t *hash;
-	int i;
+	hammer2_inode_t *ip, **xipp;
+	hammer2_chain_t *chain;
+	int i, k;
 
-	for (i = 0; i < HAMMER2_INUMHASH_SIZE; ++i) {
-		hash = &pmp->inumhash[i];
-		hammer2_spin_destroy(&hash->spin);
+	for (i = 0; i < HAMMER2_INUMHASH_SIZE &&
+	    atomic_read(&pmp->inum_count) != 0; ++i) {
+		hash = &hammer2_inumhash[i];
+		hammer2_spin_ex(&hash->spin);
+		for (xipp = &hash->base; (ip = *xipp) != NULL;) {
+			if (ip->pmp != pmp) {
+				xipp = &ip->next;
+				continue;
+			}
+			for (k = 0; k < ip->cluster.nchains; ++k) {
+				chain = ip->cluster.array[k].chain;
+				if (chain)
+					chain->pmp = NULL;
+			}
+			for (k = 0; k < ip->ccache_nchains; ++k) {
+				chain = ip->ccache[k].chain;
+				if (chain)
+					chain->pmp = NULL;
+			}
+			hammer2_inum_hash_remove(xipp);
+		}
+		hammer2_spin_unex(&hash->spin);
 	}
 }
 
@@ -557,10 +611,11 @@ hammer2_inode_lock_temp_restore(hammer2_inode_t *ip, int ostate)
 static __inline hammer2_inum_hash_t *
 inumhash(hammer2_pfs_t *pmp, hammer2_tid_t inum)
 {
-	int hv;
+	u32 hv;
 
-	hv = (int)inum;
-	return (&pmp->inumhash[hv & HAMMER2_INUMHASH_MASK]);
+	/* XXX Linux: a PFS's numbers run on from one bucket to the next */
+	hv = (u32)inum + hash_ptr(pmp, 32);
+	return (&hammer2_inumhash[hv & HAMMER2_INUMHASH_MASK]);
 }
 
 /*
@@ -579,7 +634,7 @@ hammer2_inode_lookup(hammer2_pfs_t *pmp, hammer2_tid_t inum)
 		hash = inumhash(pmp, inum);
 		hammer2_spin_sh(&hash->spin);
 		for (ip = hash->base; ip; ip = ip->next) {
-			if (ip->meta.inum == inum) {
+			if (ip->meta.inum == inum && ip->pmp == pmp) {
 				hammer2_inode_ref(ip);
 				break;
 			}
@@ -654,7 +709,7 @@ hammer2_inode_order_check(hammer2_chain_t *chain, hammer2_tid_t mtid)
 	hash = inumhash(pmp, inum);
 	hammer2_spin_sh(&hash->spin);
 	for (ip = hash->base; ip; ip = ip->next) {
-		if (ip->meta.inum == inum) {
+		if (ip->meta.inum == inum && ip->pmp == pmp) {
 			if (chain->parent == NULL && READ_ONCE(ip->vp) == NULL)
 				break;
 			held = lockdep_is_held(&ip->xop_sem);
@@ -718,10 +773,7 @@ hammer2_inode_drop(hammer2_inode_t *ip)
 					xipp = &hash->base;
 					while (*xipp != ip)
 						xipp = &(*xipp)->next;
-					*xipp = ip->next;
-					ip->next = NULL;
-					atomic_clear_int(&ip->flags,
-					    HAMMER2_INODE_ONHASH);
+					hammer2_inum_hash_remove(xipp);
 				}
 				hammer2_spin_unex(&hash->spin);
 				ip->pmp = NULL;
@@ -781,7 +833,7 @@ hammer2_inode_drop(hammer2_inode_t *ip)
  *
  * That is exact rather than a shortcut, and what makes it exact is
  * hammer2_inode_get(): every hammer2_inode_t is interned in
- * pmp->inumhash, so one pointer exists per (pmp, inum) and comparing
+ * hammer2_inumhash, so one pointer exists per (pmp, inum) and comparing
  * pointers compares both at once.  Comparing the inum here would
  * re-implement that hash's job beside it and could disagree with it.
  *
@@ -1112,9 +1164,7 @@ hammer2_inode_forget(hammer2_inode_t *ip)
 	if (ip->flags & HAMMER2_INODE_ONHASH) {
 		for (xipp = &hash->base; *xipp != ip; xipp = &(*xipp)->next)
 			;
-		*xipp = ip->next;
-		ip->next = NULL;
-		atomic_clear_int(&ip->flags, HAMMER2_INODE_ONHASH);
+		hammer2_inum_hash_remove(xipp);
 	}
 	hammer2_spin_unex(&hash->spin);
 }
@@ -1581,7 +1631,8 @@ again:
 		for (xipp = &hash->base;
 		    (xip = *xipp) != NULL;
 		    xipp = &xip->next) {
-			if (xip->meta.inum == nip->meta.inum) {
+			if (xip->meta.inum == nip->meta.inum &&
+			    xip->pmp == pmp) {
 				hammer2_spin_unex(&hash->spin);
 				hammer2_mtx_unlock(&nip->lock);
 				hammer2_inode_drop(nip);
@@ -1591,6 +1642,7 @@ again:
 		nip->next = NULL;
 		*xipp = nip;
 		atomic_set_int(&nip->flags, HAMMER2_INODE_ONHASH);
+		atomic_inc(&pmp->inum_count);
 		hammer2_spin_unex(&hash->spin);
 	}
 
