@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:7076`), the same form checkpatch reads at
+(`hammer2_remote.c:7080`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -843,6 +843,9 @@ new.
 mapped files and the shutdown outside the link's locks: four BSD-style
 returns, two `EAGAIN` in the module's own sign, two indented continuation
 lines and an unnamed prototype argument. No category is new.
+
+2,105 to 2,106 with what the review of those three found: one BSD-style
+return. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

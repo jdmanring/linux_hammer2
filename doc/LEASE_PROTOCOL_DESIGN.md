@@ -3593,7 +3593,8 @@ those promises for W to grant no other member, and a majority for the later
 term would have needed one of them. So the later term was won by nobody,
 and cannot be won now with the votes it had. A member that promised another
 one steps down only once that promise has run out, and one that granted a
-term after it asked asks again. The rows never go below the term of the
+term after it asked, or read of a later one, asks again: the answer it holds
+may be older than a new holder's term. The rows never go below the term of the
 member's own tree. The step waits for no commit: after a power cut the media
 may name the later term again, and the device's setup is then a promise that
 holds the member back for W.
@@ -3603,7 +3604,8 @@ writers and no lost acknowledgment with the step in it. With the holder's
 answer that it serves left out, so that a record of holding is enough, it
 loses an acknowledged write with three members. Leaving out the wait for the
 other promise loses nothing in the model; it is kept, since it costs nothing
-and is easier to argue from. `cluster-three.sh H2_THREE=nobody` drives the
+and is easier to argue from. No run drives the test for a later term read
+meanwhile, which rests on the argument alone. `cluster-three.sh H2_THREE=nobody` drives the
 candidate's case on guests.
 
 The holder counts credits by member: an `fsync` is answered when `need`
@@ -3817,7 +3819,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3656`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3658`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
