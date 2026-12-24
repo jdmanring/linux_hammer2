@@ -336,8 +336,12 @@ restart:
 		if (iptmp->flags & HAMMER2_INODE_SYNCQ) {
 			TAILQ_REMOVE(&pmp->syncq, iptmp, qentry);
 			TAILQ_INSERT_HEAD(&pmp->syncq, iptmp, qentry);
-			if (ipslp == NULL)
+			if (ipslp == NULL) {
 				ipslp = iptmp;
+				/* XXX Linux: the syncer's wake, as below */
+				atomic_set_int(&iptmp->flags,
+				    HAMMER2_INODE_SYNCQ_WAKEUP);
+			}
 		}
 	}
 	hammer2_spin_unex(&pmp->list_spin);
@@ -348,9 +352,18 @@ restart:
 	 * PASS2 case, to avoid deadlocking against the vnode.
 	 */
 	if (ipslp) {
+		/*
+		 * XXX Linux: on the queue before the locks go, so that the
+		 * syncer's wake ends the wait.  Upstream sleeps two ticks on
+		 * &ipslp->flags whatever happens.
+		 */
+		DEFINE_WAIT(wait);
+
+		prepare_to_wait(&ipslp->syncq_cv, &wait, TASK_IDLE);
 		for (i = 0; i < count; ++i)
 			hammer2_mtx_unlock(&ips[i]->lock);
-		tsleep(&ipslp->flags, 0, "h2sync", 2);
+		schedule_timeout(2);
+		finish_wait(&ipslp->syncq_cv, &wait);
 		goto restart;
 	}
 }
@@ -362,8 +375,10 @@ restart:
 void
 hammer2_inode_unlock(hammer2_inode_t *ip)
 {
-	/* XXX2 DragonFly doesn't take list_spin here */
-	hammer2_spin_ex(&ip->pmp->list_spin);
+	/*
+	 * XXX Linux: without list_spin, as DragonFly.  The flag is set by a
+	 * holder of the exclusive lock, or under a wait of two ticks.
+	 */
 	if (ip->flags & HAMMER2_INODE_SYNCQ_WAKEUP) {
 		atomic_clear_int(&ip->flags, HAMMER2_INODE_SYNCQ_WAKEUP);
 		hammer2_mtx_unlock(&ip->lock);
@@ -371,7 +386,6 @@ hammer2_inode_unlock(hammer2_inode_t *ip)
 	} else {
 		hammer2_mtx_unlock(&ip->lock);
 	}
-	hammer2_spin_unex(&ip->pmp->list_spin);
 	hammer2_inode_drop(ip);
 }
 

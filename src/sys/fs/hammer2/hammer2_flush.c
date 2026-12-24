@@ -93,7 +93,12 @@ hammer2_trans_init(hammer2_pfs_t *pmp, uint32_t flags)
 	uint32_t oflags, nflags;
 	int dowait;
 
-	hammer2_lk_ex(&pmp->trans_lock);
+	/*
+	 * XXX Linux: the lock is for what waits, a flush, and for the wake of
+	 * it.  The rest is the compare and swap, as in DragonFly.
+	 */
+	if (flags & HAMMER2_TRANS_ISFLUSH)
+		hammer2_lk_ex(&pmp->trans_lock);
 	for (;;) {
 		oflags = pmp->trans.flags;
 		cpu_ccfence();
@@ -141,7 +146,8 @@ hammer2_trans_init(hammer2_pfs_t *pmp, uint32_t flags)
 		}
 		/* retry */
 	}
-	hammer2_lk_unlock(&pmp->trans_lock);
+	if (flags & HAMMER2_TRANS_ISFLUSH)
+		hammer2_lk_unlock(&pmp->trans_lock);
 }
 
 /*
@@ -201,13 +207,13 @@ void
 hammer2_trans_done(hammer2_pfs_t *pmp, uint32_t flags)
 {
 	uint32_t oflags, nflags;
+	int locked = 0;	/* Linux */
 
 	/*
 	 * Clean-up the transaction.  Wakeup any waiters when finishing
 	 * a flush transaction or transitioning the non-flush transaction
 	 * count from 2->1 while a flush transaction is pending.
 	 */
-	hammer2_lk_ex(&pmp->trans_lock);
 	for (;;) {
 		oflags = pmp->trans.flags;
 		cpu_ccfence();
@@ -221,6 +227,16 @@ hammer2_trans_done(hammer2_pfs_t *pmp, uint32_t flags)
 		    (HAMMER2_TRANS_ISFLUSH|2))
 			nflags &= ~HAMMER2_TRANS_WAITING;
 
+		/*
+		 * XXX Linux: a waiter sets the flag and joins the queue under
+		 * the lock, so the wake that clears it is made under it too.
+		 */
+		if (((oflags ^ nflags) & HAMMER2_TRANS_WAITING) && !locked) {
+			hammer2_lk_ex(&pmp->trans_lock);
+			locked = 1;
+			continue;
+		}
+
 		if (atomic_cmpset_int(&pmp->trans.flags, oflags, nflags)) {
 			if ((oflags ^ nflags) & HAMMER2_TRANS_WAITING)
 				hammer2_lkc_wakeup(&pmp->trans_cv);
@@ -229,7 +245,8 @@ hammer2_trans_done(hammer2_pfs_t *pmp, uint32_t flags)
 		cpu_pause();
 		/* retry */
 	}
-	hammer2_lk_unlock(&pmp->trans_lock);
+	if (locked)
+		hammer2_lk_unlock(&pmp->trans_lock);
 }
 
 /*

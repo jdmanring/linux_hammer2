@@ -347,6 +347,7 @@ again:
 		 * the list are the one inode or several.  The list is walked
 		 * under the same lock the test took, so it is stable here.
 		 */
+#if defined(HAMMER2_LOCKDEBUG)
 		{
 			hammer2_ipdep_list_t *dl = &ip->pmp->ipdep_lists[ip->ipdep_idx];
 			hammer2_inode_t *dt;
@@ -358,6 +359,7 @@ again:
 				    dt, (long long)dt->meta.inum);
 			kprintf("\n");
 		}
+#endif
 		/*
 		 * XXX Linux: HAMMER2_PMPF_WAITING is not set here.  The flag
 		 * is one bit for the whole PFS and the condition variable is
@@ -385,7 +387,12 @@ hammer2_xop_unset_ipdep(hammer2_inode_t *ip)
 
 	hammer2_lk_ex(mtx);
 	xop_unset_ipdep(ip, ip->ipdep_idx);
-	hammer2_lkc_wakeup(cv); /* XXX Linux: unconditional, see testset */
+	/*
+	 * XXX Linux: whatever the PFS's flag says, see testset.  A sleeper
+	 * joins the queue under this lock, so an empty one has none.
+	 */
+	if (waitqueue_active(cv))
+		hammer2_lkc_wakeup(cv);
 	hammer2_lk_unlock(mtx);
 }
 
