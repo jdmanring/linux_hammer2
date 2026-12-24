@@ -413,7 +413,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'syncsnap: carried round clindex' 1
 	pat a 'syncsnap: narrowed clindex' 1
 	pat a 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' 5
-	pat a 'syncsnap: (begin|verified|newer|unverified|interrupted|detached) clindex' 6
+	pat a 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex' 7
 	pat a 'syncsnap: end clindex' 1
 	pat a 'sync_interflush: clindex' 1
 	pat a 'kept chain.s. left modified' 1
@@ -2540,7 +2540,7 @@ if [ "$H2PRUNE" = 1 ]; then
 	echo 0 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"
 	pb0=$(kl | grep -c 'syncsnap: begin clindex')
 fi
-i=0; until pt=$(kl | grep -E 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex'); pv=$(printf '%s\n' "$pt" | grep -v 'syncsnap: idle' | tail -1); case $pv in *'syncsnap: verified'*) [ "$(printf '%s\n' "$pt" | grep -c 'syncsnap: begin')" -gt "$pb0" ] && printf '%s\n' "$pt" | tail -1 | awk '{ e = /syncsnap: idle/ && $(NF - 2) == $NF } END { exit !e }';; *) false;; esac || [ $i -ge 120 ]; do sleep 1; i=$((i + 1)); done
+i=0; until pt=$(kl | grep -E 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex'); pv=$(printf '%s\n' "$pt" | grep -v 'syncsnap: idle clindex' | tail -1); case $pv in *'syncsnap: verified'*) [ "$(printf '%s\n' "$pt" | grep -c 'syncsnap: begin')" -gt "$pb0" ] && printf '%s\n' "$pt" | tail -1 | awk '{ e = /syncsnap: idle clindex/ && $(NF - 2) == $NF } END { exit !e }';; *) false;; esac || [ $i -ge 120 ]; do sleep 1; i=$((i + 1)); done
 echo "prebacklog-verified $(printf '%s\n' "$pv" | grep -c 'syncsnap: verified') after $i s"
 u1=$(klog 'syncthr: update inode')
 timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s
