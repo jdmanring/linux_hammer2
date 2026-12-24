@@ -808,7 +808,8 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	orefs = dio->refs;
 	if ((dio->refs & HAMMER2_DIO_MASK) == 1) {
 		dio->refs--;
-		dio->refs &= ~(HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY);
+		dio->refs &= ~(HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY |
+		    HAMMER2_DIO_FLUSH);	/* Linux: as DragonFly clears it */
 	} else {
 		dio->refs--;
 		/*
@@ -878,7 +879,7 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	if ((orefs & HAMMER2_DIO_GOOD) && folio) {
 		if (orefs & HAMMER2_DIO_DIRTY) {
 			folio_mark_dirty_lock(folio);
-			if (dio->refs & HAMMER2_DIO_FLUSH) {
+			if (orefs & HAMMER2_DIO_FLUSH) {
 				loff_t start = (loff_t)(dio->pbase - dio->dbase);
 
 				filemap_fdatawrite_range(hammer2_io_mapping(dio),
