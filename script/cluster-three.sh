@@ -410,7 +410,7 @@ gone)
 	;;
 rows)	# rows <tag>: whether this member left a term nobody won
 	e='hammer2: lease term [0-9]* was won by nobody'
-	echo "$2-followed $(klog "$e")"; echo "$2-line $(kl | grep "$e" | tail -1 | sed 's/.*hammer2: //')"
+	echo "$2-lapses $(klog 'lease: term [0-9]* lapsed')"; echo "$2-followed $(klog "$e")"; echo "$2-line $(kl | grep "$e" | tail -1 | sed 's/.*hammer2: //')"
 	;;
 gather)
 	echo "$2-gathers $(klog 'lease gather by .*: no term granted for .*, promised by a renewal')"
@@ -940,7 +940,7 @@ steps_nobody() {
 	link d1 $P $O; phase $O three.sh src s2 2; echo "H back-s $(($(date +%s) - T0))" >> "$W/out"
 	sleep 25; phase $N lease.sh bgwait bw
 	phase $P lease.sh write w2; link d2 $P $N; phase $N three.sh has h2 w2; phase $O three.sh has h2 w2
-	phase $N three.sh rows nr
+	phase $N three.sh rows nr; phase $P three.sh rows pr
 	phase $P lease.sh ro lo; phase $N lease.sh rw nn; phase $N lease.sh write w3
 	for g in $P $O; do phase $g three.sh has h3 w3; done
 	H=$N FT=2
@@ -1483,8 +1483,8 @@ checks_two() {
 checks_nobody() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
 	b=$(num "$(val H back-s)" 99); [ $b -lt 20 ] || cnr "the other member was back at the holder after $b s, past what the holder's term can wait"
-	is $N bw-held 1 && [ "$(num "$(val $N bw-rc)" 0)" != 0 ] && is $N bw-mode ro && case $(val $N bw-last) in *", term 2, members 3, records 2, votes 1, "*", record term 2 data_term 1 held 0") ;; *) false;; esac; check "nobody: that member grants itself term 2 and the other refuses it, back at the holder $b s after the cut" $? "$(el $N bw)"
-	is $P w2-rc 0 && is $P lease-lapsed 0; check "nobody: the holder of term 1 never lapsed and its fsync is answered" $? "$(wrote $P w2), lapses $(val $P lease-lapsed)"
+	is $N bw-held 1 && [ "$(num "$(val $N bw-rc)" 0)" != 0 ] && is $N bw-mode ro && case $(val $N bw-line) in *", term 2, members 3, records 2, votes 1, "*", record term 2 data_term 1 held 0") ;; *) false;; esac; check "nobody: that member grants itself term 2 and the other refuses it, back at the holder $b s after the cut" $? "$(val $N bw-line); then $(el $N bw)"
+	is $P w2-rc 0 && is $P pr-lapses 0; check "nobody: the holder of term 1 never lapsed and its fsync is answered" $? "$(wrote $P w2), lapses $(val $P pr-lapses)"
 	is $N nr-followed 1 && got $N h2 && got $O h2; check "nobody: it follows the holder of term 1 again and copies the file it missed" $? "followed $(val $N nr-followed) ($(val $N nr-line)); $(gotw $N h2); $(gotw $O h2)"
 	is $P lo-rc 0 && won $N nn 2 3 2 && is $N w3-rc 0; check "elect: the holder lets its term go and that member wins term 2 after all" $? "$(el $N nn); $(wrote $N w3)"
 	got $P h3 && got $O h3; check "elect: both others copy its file" $? "$(gotw $P h3); $(gotw $O h3)"
