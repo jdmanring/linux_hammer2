@@ -605,8 +605,17 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		 * in this recursion.  If it moved, it will be handled
 		 * by the ONFLUSH flag elsewhere.
 		 */
+		/*
+		 * XXX Linux: not so for the chain a flush began with.  Its
+		 * ONFLUSH is clear and a sync's flush of the root stops at an
+		 * inode, so nothing else would flush it.  The sync's helpers
+		 * insert inodes beside this one, and the indirect block made
+		 * for an insert can take it over while it is unlocked for its
+		 * children.  The caller takes up the new parent.
+		 */
 		if (chain->parent != parent) {
 			hprintf("lost child2\n");
+			retry = !!(flags & HAMMER2_FLUSH_TOP);
 			goto done;
 		}
 	}

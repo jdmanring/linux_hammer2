@@ -113,6 +113,7 @@ unsigned long hammer2_folio_changed;	/* Linux: folios changed under the core */
 unsigned long hammer2_io_large_folios;	/* Linux: DIO folios past the block */
 int hammer2_count_dio_allocated;
 int hammer2_dio_limit;	/* Linux: 0, sized from memory at the load */
+static int hammer2_sync_threads = 4;	/* Linux: of one PFS's sync */
 int hammer2_bulkfree_tps = 5000;
 int hammer2_limit_scan_depth;
 int hammer2_limit_saved_chains;
@@ -181,6 +182,7 @@ module_param_named(cluster_meta_read, hammer2_cluster_meta_read, int, 0644);
 module_param_named(cluster_data_read, hammer2_cluster_data_read, int, 0644);
 module_param_named(dedup_enable, hammer2_dedup_enable, int, 0644);
 module_param_named(dio_limit, hammer2_dio_limit, int, 0644);
+module_param_named(sync_threads, hammer2_sync_threads, int, 0644);
 module_param_named(bulkfree_tps, hammer2_bulkfree_tps, int, 0644);
 module_param_named(limit_scan_depth, hammer2_limit_scan_depth, int, 0644);
 module_param_named(limit_saved_chains, hammer2_limit_saved_chains, int, 0644);
@@ -4351,154 +4353,21 @@ again:
  * dentry is exactly what vflush() was for.
  */
 /*
- * Sync a PFS.  Upstream's hammer2_vfs_sync_pmp() as the FreeBSD port
- * carries it, with the vnode calls translated and nothing else moved:
- *
- * XXX Linux: vget(vp, LK_EXCLUSIVE|LK_NOWAIT) becomes igrab(), a reference
- * and no lock.  The vnode lock it took is i_rwsem here, and the write
- * path will hold i_rwsem above ip->lock, so taking it below ip->lock in
- * this walk would be the inversion every later path avoids.  What the
- * lock bought upstream, keeping the frontend off the inode while it is
- * flushed, ip->lock buys here, since every frontend path takes it.
- * XXX Linux: vn_fsync_buf() becomes filemap_write_and_wait() on the
- * inode's mapping, which is what the VFS's own sync has already done for
- * every inode by the time ->sync_fs is called; it is kept because the
- * unmount path and the write path call this directly.
- * XXX Linux: wakeup(&ip->flags) is the syncq condition variable, as in
- * hammer2_inode.c.
+ * XXX Linux: the loop over the SYNCQ of upstream's hammer2_vfs_sync_pmp(), a
+ * function so that more than one thread can run it at once.  Takes (max)
+ * inodes off the queue at most and returns the bits of its dorestart.
  */
-/*
- * Linux: the sync loop below drops what the chain sync and flush return,
- * as every tree does, and sync(2) returns zero unconditionally in the
- * kernel of record; syncfs(2) and fsync(2) read the writeback error
- * sequence, which a data write's completion sets and the metadata side
- * never does.  A flush that cannot make room for a PFS root's update on
- * a full volume fails where no user reads, so the error is recorded on
- * the inode's mapping when it has one, on the superblock otherwise, and
- * mapping_set_error() puts it on the superblock in either case.  The
- * superblock's sequence is what syncfs(2) reads and what fsync(2) reads
- * for its commit, since hammer2_vfs_sync_pmp() returns no error of its
- * own; hammer2_vfs_sync_devs() records a device's write error there, the
- * third route.
- *
- * fsync(2) reads a second sequence, pmp->fsync_err, set wherever the
- * superblock's is.  A device's write error names no file, so every
- * descriptor opened before it is told at its next fsync, and that needs
- * a cursor per descriptor.  The superblock's sequence has one, f_sb_err,
- * and it is syncfs(2)'s: an fsync that advanced it marked the error seen,
- * and a descriptor opened afterwards then read nothing from syncfs
- * (xfstests generic/484).  In the kernel of record syncfs(2) alone
- * advances f_sb_err (fs/sync.c).  Takes the core's error code and returns
- * the VFS's negative errno.
- */
-int
-hammer2_sync_error(hammer2_pfs_t *pmp, hammer2_inode_t *ip, int error)
-{
-	int err;
-
-	if (error == 0)
-		return (0);
-	err = hammer2_vfs_errno(hammer2_error_to_errno(error));
-	errseq_set(&pmp->fsync_err, err);
-	if (ip->vp)
-		mapping_set_error(ip->vp->i_mapping, err);
-	else if (pmp->mp)
-		errseq_set(&pmp->mp->s_wb_err, err);
-	return (err);
-}
-
-int
-hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor __maybe_unused)
+static int
+hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max)
 {
 	hammer2_inode_t *ip;
-	hammer2_depend_t *depend, *depend_next;
 	struct inode *vp;	/* XXX Linux: was struct vnode * */
 	uint32_t pass2;
 	int owed;	/* Linux */
-	int error, dorestart;
-	int roothold = 0, rootfree = 0;	/* XXX */
-#if defined(HAMMER2_LOCKDEBUG)
-	unsigned long restarts = 0, rootrestarts = 0;
-	ktime_t holdstart = 0;
-	int held = 0;
-#endif
+	int dorestart = 0, error, loops = 0;
 
-	/*
-	 * Move all inodes on sideq to syncq.  This will clear sideq.
-	 * This should represent all flushable inodes.  These inodes
-	 * will already have refs due to being on syncq or sideq.  We
-	 * must do this all at once with the spinlock held to ensure that
-	 * all inode dependencies are part of the same flush.
-	 *
-	 * We should be able to do this asynchronously from frontend
-	 * operations because we will be locking the inodes later on
-	 * to actually flush them, and that will partition any frontend
-	 * op using the same inode.  Either it has already locked the
-	 * inode and we will block, or it has not yet locked the inode
-	 * and it will block until we are finished flushing that inode.
-	 *
-	 * When restarting, only move the inodes flagged as PASS2 from
-	 * SIDEQ to SYNCQ.  PASS2 propagation by inode_lock4() and
-	 * inode_depend() are atomic with the spin-lock.
-	 */
-	/*
-	 * XXX Linux: no chain should be held here.  One is, on a volume
-	 * that has filled, and it is the other half of the lock cycle
-	 * doc/README.status.md records.  Compiled away without
-	 * HAMMER2_LOCKDEBUG.
-	 */
-	(void)hammer2_dbg_held_chains("sync_pmp entry");
-	hammer2_trans_init(pmp, HAMMER2_TRANS_ISFLUSH);
-	debug_hprintf("FILESYSTEM SYNC BOUNDARY\n");
-	dorestart = 0;
-
-	/*
-	 * Move inodes from depq to syncq, releasing the related
-	 * depend structures.
-	 */
-restart:
-	debug_hprintf("FILESYSTEM SYNC RESTART (%d)\n", dorestart);
-	hammer2_trans_setflags(pmp, 0);
-	hammer2_trans_clearflags(pmp, HAMMER2_TRANS_RESCAN);
-
-	/*
-	 * Move inodes from depq to syncq.  When restarting, only depq's
-	 * marked pass2 are moved.
-	 */
 	hammer2_spin_ex(&pmp->list_spin);
-	depend_next = TAILQ_FIRST(&pmp->depq);
-
-	while ((depend = depend_next) != NULL) {
-		depend_next = TAILQ_NEXT(depend, entry);
-		if (dorestart && depend->pass2 == 0)
-			continue;
-		TAILQ_FOREACH(ip, &depend->sideq, qentry) {
-			KKASSERT(ip->flags & HAMMER2_INODE_SIDEQ);
-			atomic_set_int(&ip->flags, HAMMER2_INODE_SYNCQ);
-			atomic_clear_int(&ip->flags, HAMMER2_INODE_SIDEQ);
-			ip->depend = NULL;
-		}
-
-		/* NOTE: pmp->sideq_count includes both sideq and syncq */
-		TAILQ_CONCAT(&pmp->syncq, &depend->sideq, qentry);
-
-		depend->count = 0;
-		depend->pass2 = 0;
-		TAILQ_REMOVE(&pmp->depq, depend, entry);
-	}
-
-	hammer2_spin_unex(&pmp->list_spin);
-	hammer2_trans_clearflags(pmp, HAMMER2_TRANS_WAITING);
-	dorestart = 0;
-
-	/*
-	 * Now run through all inodes on syncq.
-	 * Flush transactions only interlock with other flush transactions.
-	 * Any conflicting frontend operations will block on the inode, but
-	 * may hold a vnode lock while doing so.
-	 */
-	hammer2_spin_ex(&pmp->list_spin);
-	while ((ip = TAILQ_FIRST(&pmp->syncq)) != NULL) {
+	while (max-- > 0 && (ip = TAILQ_FIRST(&pmp->syncq)) != NULL) {
 		/*
 		 * XXX The PFS root is held on the SYNCQ for stage 2, see
 		 * below.  A frontend waiting on it moves it to the head.
@@ -4531,6 +4400,10 @@ restart:
 		 */
 		if (pass2 & HAMMER2_INODE_SYNCQ_WAKEUP)
 			hammer2_mtx_wakeup(&ip->syncq_cv); /* XXX Linux */
+		if (++loops > hammer2_limit_dirty_inodes / 20) {
+			loops = 0;
+			hammer2_pfs_memory_wakeup(pmp, 0);
+		}
 
 		/*
 		 * We need the vp in order to vfsync() dirty buffers, so if
@@ -4712,6 +4585,241 @@ restart:
 		hammer2_spin_ex(&pmp->list_spin);
 	}
 	hammer2_spin_unex(&pmp->list_spin);
+
+	return (dorestart);
+}
+
+struct hammer2_sync_helper {
+	struct work_struct	work;
+	hammer2_pfs_t		*pmp;
+	int			dorestart;
+};
+
+static void
+hammer2_sync_helper_fn(struct work_struct *work)
+{
+	struct hammer2_sync_helper *h = container_of(work,
+	    struct hammer2_sync_helper, work);
+
+	h->dorestart = hammer2_sync_queue(h->pmp, 1, INT_MAX);
+}
+
+/*
+ * Linux: empty the SYNCQ, with helpers beside the caller where it is long.
+ *
+ * What a program changes faster than its sync writes out it waits for in
+ * hammer2_pfs_memory_wait(), so the rate of a long run of creates, removals
+ * or attribute changes is the sync's, and one thread wrote an inode in 8 us.
+ *
+ * Each inode is one thread's, taken off the queue under list_spin, and a
+ * thread holds one inode's lock and no other's.  What two of them meet at is
+ * what the sync met the frontends at: the inode index under the PFS root,
+ * where a new inode goes in under its parent's lock, and a flushed one lets
+ * its own chain go to take its parent's first and looks again whose child it
+ * is; and the freemap, under its own chains' locks.  Two PFS of one volume
+ * have always synced at once.  All of them are done before the caller goes on
+ * to the root and the volume header, so the order on the media is the same.
+ *
+ * The PFS root is flushed by the caller with no helper running, since that
+ * flush walks the chain the others insert below.  It goes first, because a
+ * frontend waits for a directory that is SYNCQ and the root is the one most
+ * of them need.
+ *
+ * A helper that has not started when the caller has emptied the queue is
+ * taken back, so none is waited for that a machine short of memory cannot
+ * start.  A PFS with more than one element keeps to one thread.
+ */
+#define HAMMER2_SYNC_THREADS_MAX	16
+#define HAMMER2_SYNC_SHARE		64	/* inodes that pay for a helper */
+
+static int
+hammer2_sync_queue_all(hammer2_pfs_t *pmp, int roothold)
+{
+	struct hammer2_sync_helper *h = NULL;
+	hammer2_inode_t *ip = pmp->iroot;
+	int dorestart = 0, i, n;
+
+	n = min3(READ_ONCE(hammer2_sync_threads), HAMMER2_SYNC_THREADS_MAX,
+	    (int)num_online_cpus());
+	n = min(n - 1, READ_ONCE(pmp->sideq_count) / HAMMER2_SYNC_SHARE);
+	if (n > 0 && ip && ip->cluster.nchains == 1)
+		h = kcalloc(n, sizeof(*h), GFP_NOFS | __GFP_NOWARN);
+	if (h && roothold == 0) {
+		hammer2_spin_ex(&pmp->list_spin);
+		i = ip->flags & HAMMER2_INODE_SYNCQ;
+		if (i) {
+			TAILQ_REMOVE(&pmp->syncq, ip, qentry);
+			TAILQ_INSERT_HEAD(&pmp->syncq, ip, qentry);
+		}
+		hammer2_spin_unex(&pmp->list_spin);
+		if (i)
+			dorestart |= hammer2_sync_queue(pmp, 0, 1);
+	}
+	for (i = 0; h && i < n; i++) {
+		INIT_WORK(&h[i].work, hammer2_sync_helper_fn);
+		h[i].pmp = pmp;
+		queue_work(system_dfl_wq, &h[i].work);
+	}
+	if (h)
+		dorestart |= hammer2_sync_queue(pmp, 1, INT_MAX);
+	for (i = 0; h && i < n; i++) {
+		cancel_work_sync(&h[i].work);
+		dorestart |= h[i].dorestart;
+	}
+	/* The whole queue, or the root where another inode went ahead of it. */
+	dorestart |= hammer2_sync_queue(pmp, roothold, INT_MAX);
+	hammer2_pfs_memory_wakeup(pmp, 0);	/* XXX Linux: upstream's */
+	kfree(h);
+
+	return (dorestart);
+}
+
+/*
+ * Linux: the sync loop below drops what the chain sync and flush return,
+ * as every tree does, and sync(2) returns zero unconditionally in the
+ * kernel of record; syncfs(2) and fsync(2) read the writeback error
+ * sequence, which a data write's completion sets and the metadata side
+ * never does.  A flush that cannot make room for a PFS root's update on
+ * a full volume fails where no user reads, so the error is recorded on
+ * the inode's mapping when it has one, on the superblock otherwise, and
+ * mapping_set_error() puts it on the superblock in either case.  The
+ * superblock's sequence is what syncfs(2) reads and what fsync(2) reads
+ * for its commit, since hammer2_vfs_sync_pmp() returns no error of its
+ * own; hammer2_vfs_sync_devs() records a device's write error there, the
+ * third route.
+ *
+ * fsync(2) reads a second sequence, pmp->fsync_err, set wherever the
+ * superblock's is.  A device's write error names no file, so every
+ * descriptor opened before it is told at its next fsync, and that needs
+ * a cursor per descriptor.  The superblock's sequence has one, f_sb_err,
+ * and it is syncfs(2)'s: an fsync that advanced it marked the error seen,
+ * and a descriptor opened afterwards then read nothing from syncfs
+ * (xfstests generic/484).  In the kernel of record syncfs(2) alone
+ * advances f_sb_err (fs/sync.c).  Takes the core's error code and returns
+ * the VFS's negative errno.
+ */
+int
+hammer2_sync_error(hammer2_pfs_t *pmp, hammer2_inode_t *ip, int error)
+{
+	int err;
+
+	if (error == 0)
+		return (0);
+	err = hammer2_vfs_errno(hammer2_error_to_errno(error));
+	errseq_set(&pmp->fsync_err, err);
+	if (ip->vp)
+		mapping_set_error(ip->vp->i_mapping, err);
+	else if (pmp->mp)
+		errseq_set(&pmp->mp->s_wb_err, err);
+	return (err);
+}
+
+/*
+ * Sync a PFS.  Upstream's hammer2_vfs_sync_pmp() as the FreeBSD port
+ * carries it, with the vnode calls translated and nothing else moved:
+ *
+ * XXX Linux: vget(vp, LK_EXCLUSIVE|LK_NOWAIT) becomes igrab(), a reference
+ * and no lock.  The vnode lock it took is i_rwsem here, and the write
+ * path will hold i_rwsem above ip->lock, so taking it below ip->lock in
+ * this walk would be the inversion every later path avoids.  What the
+ * lock bought upstream, keeping the frontend off the inode while it is
+ * flushed, ip->lock buys here, since every frontend path takes it.
+ * XXX Linux: vn_fsync_buf() becomes filemap_write_and_wait() on the
+ * inode's mapping, which is what the VFS's own sync has already done for
+ * every inode by the time ->sync_fs is called; it is kept because the
+ * unmount path and the write path call this directly.
+ * XXX Linux: wakeup(&ip->flags) is the syncq condition variable, as in
+ * hammer2_inode.c.
+ */
+int
+hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor __maybe_unused)
+{
+	hammer2_inode_t *ip;
+	hammer2_depend_t *depend, *depend_next;
+	int error, dorestart;
+	int roothold = 0, rootfree = 0;	/* XXX */
+#if defined(HAMMER2_LOCKDEBUG)
+	unsigned long restarts = 0, rootrestarts = 0;
+	ktime_t holdstart = 0;
+	int held = 0;
+#endif
+
+	/*
+	 * Move all inodes on sideq to syncq.  This will clear sideq.
+	 * This should represent all flushable inodes.  These inodes
+	 * will already have refs due to being on syncq or sideq.  We
+	 * must do this all at once with the spinlock held to ensure that
+	 * all inode dependencies are part of the same flush.
+	 *
+	 * We should be able to do this asynchronously from frontend
+	 * operations because we will be locking the inodes later on
+	 * to actually flush them, and that will partition any frontend
+	 * op using the same inode.  Either it has already locked the
+	 * inode and we will block, or it has not yet locked the inode
+	 * and it will block until we are finished flushing that inode.
+	 *
+	 * When restarting, only move the inodes flagged as PASS2 from
+	 * SIDEQ to SYNCQ.  PASS2 propagation by inode_lock4() and
+	 * inode_depend() are atomic with the spin-lock.
+	 */
+	/*
+	 * XXX Linux: no chain should be held here.  One is, on a volume
+	 * that has filled, and it is the other half of the lock cycle
+	 * doc/README.status.md records.  Compiled away without
+	 * HAMMER2_LOCKDEBUG.
+	 */
+	(void)hammer2_dbg_held_chains("sync_pmp entry");
+	hammer2_trans_init(pmp, HAMMER2_TRANS_ISFLUSH);
+	debug_hprintf("FILESYSTEM SYNC BOUNDARY\n");
+	dorestart = 0;
+
+	/*
+	 * Move inodes from depq to syncq, releasing the related
+	 * depend structures.
+	 */
+restart:
+	debug_hprintf("FILESYSTEM SYNC RESTART (%d)\n", dorestart);
+	hammer2_trans_setflags(pmp, 0);
+	hammer2_trans_clearflags(pmp, HAMMER2_TRANS_RESCAN);
+
+	/*
+	 * Move inodes from depq to syncq.  When restarting, only depq's
+	 * marked pass2 are moved.
+	 */
+	hammer2_spin_ex(&pmp->list_spin);
+	depend_next = TAILQ_FIRST(&pmp->depq);
+
+	while ((depend = depend_next) != NULL) {
+		depend_next = TAILQ_NEXT(depend, entry);
+		if (dorestart && depend->pass2 == 0)
+			continue;
+		TAILQ_FOREACH(ip, &depend->sideq, qentry) {
+			KKASSERT(ip->flags & HAMMER2_INODE_SIDEQ);
+			atomic_set_int(&ip->flags, HAMMER2_INODE_SYNCQ);
+			atomic_clear_int(&ip->flags, HAMMER2_INODE_SIDEQ);
+			ip->depend = NULL;
+		}
+
+		/* NOTE: pmp->sideq_count includes both sideq and syncq */
+		TAILQ_CONCAT(&pmp->syncq, &depend->sideq, qentry);
+
+		depend->count = 0;
+		depend->pass2 = 0;
+		TAILQ_REMOVE(&pmp->depq, depend, entry);
+	}
+
+	hammer2_spin_unex(&pmp->list_spin);
+	hammer2_trans_clearflags(pmp, HAMMER2_TRANS_WAITING);
+	hammer2_pfs_memory_wakeup(pmp, 0);	/* XXX Linux: upstream's */
+	dorestart = 0;
+
+	/*
+	 * Now run through all inodes on syncq.
+	 * Flush transactions only interlock with other flush transactions.
+	 * Any conflicting frontend operations will block on the inode, but
+	 * may hold a vnode lock while doing so.
+	 */
+	dorestart |= hammer2_sync_queue_all(pmp, roothold);	/* XXX Linux */
 
 	if (dorestart || (pmp->trans.flags & HAMMER2_TRANS_RESCAN)) {
 		/*
