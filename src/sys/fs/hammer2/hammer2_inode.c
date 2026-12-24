@@ -1395,6 +1395,10 @@ hammer2_mapped_refresh(hammer2_pfs_t *pmp)
 		return (0);
 	/* pairs with the one in hammer2_file_mapped() */
 	smp_mb();
+	if (!READ_ONCE(pmp->cache_anymap)) {	/* no walk of every inode */
+		WRITE_ONCE(pmp->cache_mapped, gen);
+		return (0);
+	}
 	if (!hammer2_lk_tryex(&hammer2_mntlk))
 		return (EAGAIN);
 	sb = pmp->mp;

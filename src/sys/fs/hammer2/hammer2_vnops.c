@@ -2176,11 +2176,26 @@ hammer2_filemap_fault(struct vm_fault *vmf)
 	return (filemap_fault(vmf));
 }
 
+/*
+ * The range asked for is 64 KiB, one folio here.  What the page cache holds
+ * of the page table's whole range is mapped instead, 2 MiB on x86, which is
+ * what a file system with folios that large maps in one fault.  Nothing is
+ * read for it, and a mapping advised MADV_RANDOM keeps the kernel's range.
+ */
 static vm_fault_t
 hammer2_filemap_map_pages(struct vm_fault *vmf, pgoff_t start, pgoff_t end)
 {
-	if (hammer2_file_gone(vmf->vma->vm_file))
+	struct vm_area_struct *vma = vmf->vma;
+	pgoff_t pte_off = pte_index(vmf->address);
+
+	if (hammer2_file_gone(vma->vm_file))
 		return (0);
+	if (!(vma->vm_flags & VM_RAND_READ)) {
+		start = vmf->pgoff - min(pte_off,
+		    vmf->pgoff - vma_start_pgoff(vma));
+		end = min(vmf->pgoff + (PTRS_PER_PTE - 1 - pte_off),
+		    vma_start_pgoff(vma) + vma_pages(vma) - 1);
+	}
 	return (filemap_map_pages(vmf, start, end));
 }
 
@@ -2193,7 +2208,11 @@ static int
 hammer2_file_mapped(unsigned long start, unsigned long end, pgoff_t pgoff,
     const struct file *file, void **vm_private_data)
 {
-	smp_mb();	/* the mapping, then the generation */
+	hammer2_pfs_t *pmp = VTOI(file_inode(file))->pmp;
+
+	if (!READ_ONCE(pmp->cache_anymap))
+		WRITE_ONCE(pmp->cache_anymap, 1);
+	smp_mb();	/* the mapping and its mark, then the generation */
 	return (hammer2_vfs_errno(hammer2_inode_revalidate(file_inode(file),
 	    0)));
 }
