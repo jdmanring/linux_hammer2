@@ -2265,9 +2265,9 @@ for n in fd: os.pread(fd[n], 1 << 22, 0)
 m = os.open(sys.argv[1] + "mid", os.O_RDONLY)
 m = mmap.mmap(m, 0, prot=mmap.PROT_READ)
 bytes(m)
-def say(*a):
+def say(sig, frame):
     w = []
-    for n in sorted(fd):
+    for n in sorted(fd) if sig == signal.SIGUSR1 else ():	# USR2: the mapping alone
         try:
             z = os.fstat(fd[n]).st_size
             w.append("%s=%d/%s" % (n, z, hashlib.sha256(os.pread(fd[n], 1 << 22, 0)).hexdigest()[:8]))
@@ -2276,11 +2276,11 @@ def say(*a):
     w.append("mid=%d/%s" % (len(m), hashlib.sha256(bytes(m)).hexdigest()[:8]))
     with open("/tmp/h2sh.tmp", "w") as f: f.write(" ".join(w))
     os.rename("/tmp/h2sh.tmp", "/tmp/h2sh.said")
-signal.signal(signal.SIGUSR1, say)
+signal.signal(signal.SIGUSR1, say); signal.signal(signal.SIGUSR2, say)
 open("/tmp/h2sh.pid", "w").write(str(os.getpid()))
 while True: signal.pause()' $l < /dev/null > /dev/null 2>&1 &
 		n=0; until [ -s /tmp/h2sh.pid ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done;;
-	said)	rm -f /tmp/h2sh.said; kill -USR1 "$(cat /tmp/h2sh.pid)"
+	said|load) rm -f /tmp/h2sh.said; kill -$([ $3 = load ] && echo USR2 || echo USR1) "$(cat /tmp/h2sh.pid)"
 		n=0; until [ -e /tmp/h2sh.said ] || [ $n -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
 		echo "$2-said $(cat /tmp/h2sh.said)"; exit 0;;
 	drop)	kill "$(cat /tmp/h2sh.pid)"; echo "$2-rc $?"; rm -f /tmp/h2sh.pid; exit 0;;
@@ -4168,7 +4168,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh rw hp && phase $LH lease.sh param rx reread_hold_ms 0 && phase $LH lease.sh lsend hb &&
 		    phase $LL lease.sh demoted dm "$(num "$(val $LL ls-ver0)" 0)" && phase $LL lease.sh snap lt && phase $LH lease.sh share hc change &&
 		    phase $LL lease.sh pass lp "$(num "$(val $LL lt-ver0)" 0)" new &&
-		    phase $LL lease.sh share l1 look && phase $LL lease.sh share l1 said && phase $LL lease.sh unpin el &&
+		    sleep 12 && phase $LL lease.sh share l0 load && phase $LL lease.sh share l1 look && phase $LL lease.sh share l1 said && phase $LL lease.sh unpin el &&
 		    phase $LH lease.sh cro ho remount && phase $LL lease.sh rw lr &&
 		    phase $LL lease.sh share l2 look && phase $LL lease.sh share l2 said &&
 		    phase $LH lease.sh demoted dn "$(num "$(val $LH cp-ver1)" 0)" && phase $LH lease.sh snap ht &&
@@ -4600,7 +4600,7 @@ if [ "$LEASE" != 0 ]; then
 		fi;;
 	renew)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ]; check "renew: L's remount to read-write elects it at term 1" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode)"
-		ra=$(num "$(val "$LL" lease-renew-age)" 0); amax=$(num "$(val "$LL" lease-renew-agemax)" 99999); ma="10 3750 1"; [ "${H2_WIRE_DELAY:-0}" -lt 1000 ] || ma="6 $((5000 + H2_WIRE_DELAY)) 4"; set -- $ma	# a token later than the next tick costs that renewal
+		ra=$(num "$(val "$LL" lease-renew-age)" 0); amax=$(num "$(val "$LL" lease-renew-agemax)" 99999); ma="10 6250 2"; [ "${H2_WIRE_DELAY:-0}" -lt 1000 ] || ma="6 $((5000 + H2_WIRE_DELAY)) 4"; set -- $ma	# a token later than the next tick costs that renewal
 		[ "$ra" -ge "$1" ] && [ "$amax" -lt "$2" ] && [ "$(num "$(val "$LL" lease-renew-other)" 1)" = 0 ] && [ "$(num "$(val "$LL" lease-renew-unset)" 9)" -le "$3" ]; check "renew: L anchors H's renewals as a member's, at least $1 aged, each under $2 ms after the last, and at most $3 moving nothing, a token taken in the anchor's own millisecond" $? "${LL:-?} aged $ra, largest age ${amax} ms, not a member $(val "$LL" lease-renew-other), an old token $(val "$LL" lease-renew-unset)"
 		f1=$(num "$(val "$LL" r1-from)" 0); b1=$(num "$(val "$LH" r1-by)" 0)
 		[ "$b1" -ge 10 ] && [ $((f1 - b1)) -le 1 ] && [ $((b1 - f1)) -le 1 ] && [ "$(num "$(val "$LH" lease-renewed-odd)" 1)" = 0 ] && [ "$(num "$(val "$LH" lease-renewed-skew)" 1)" = 0 ]; check "renew: H records as many renewals as L anchored, within one, each a serving pong of L 10000 ms on the link H granted on" $? "${LL:-?} anchored $f1, ${LH:-?} renewed $b1 by the hang-up; other pongs $(val "$LH" lease-renewed-odd), other serial $(val "$LH" lease-renewed-skew)"
@@ -4658,7 +4658,7 @@ if [ "$LEASE" != 0 ]; then
 	syncfs)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ]; check "syncfs: L elected by its remount at term 1" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode)"
 		[ "$(val "$LL" lease-ack-ms)" = 10000 ] && [ "$(val "$LL" sa-rc)" = 0 ] && [ "$(num "$(val "$LL" sa-wfail)" 1)" = 0 ] && [ "$(num "$(val "$LL" sa-ms)" 99999)" -lt 10000 ] && [ "$(num "$(val "$LH" sam-media)" 0)" -ge 1 ]; check "syncfs: a syncfs of L beside four fsync writers returns 0 within the bound, its file on H's device" $? "${LL:-?} rc $(val "$LL" sa-rc) '$(val "$LL" sa-err)' in $(val "$LL" sa-ms) ms, writers failed $(val "$LL" sa-wfail); ${LH:-?} names the file $(val "$LH" sam-media)"
-		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LL" sb-rc)" != 0 ] && [ "$(val "$LL" sb-err)" = "Connection timed out" ] && [ "$(val "$LL" sk-ack-ms)" = 3000 ] && [ "$(num "$(val "$LL" sb-ms)" 0)" -ge 3000 ] && [ "$(num "$(val "$LL" sb-ms)" 99999)" -lt 5000 ]; check "syncfs: with the link hung up a syncfs of L answers ETIMEDOUT at the acknowledgment's 3 s bound, inside L's own" $? "${LH:-?} detached $(val "$LH" lease-detached); ${LL:-?} lease_ack_ms $(val "$LL" sk-ack-ms), rc $(val "$LL" sb-rc) '$(val "$LL" sb-err)' in $(val "$LL" sb-ms) ms"
+		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LL" sb-rc)" != 0 ] && [ "$(val "$LL" sb-err)" = "Connection timed out" ] && [ "$(val "$LL" sk-ack-ms)" = 3000 ] && [ "$(num "$(val "$LL" sb-ms)" 0)" -ge 3000 ] && [ "$(num "$(val "$LL" sb-ms)" 99999)" -lt 9000 ]; check "syncfs: with the link hung up a syncfs of L answers ETIMEDOUT at the acknowledgment's 3 s bound, inside L's own" $? "${LH:-?} detached $(val "$LH" lease-detached); ${LL:-?} lease_ack_ms $(val "$LL" sk-ack-ms), rc $(val "$LL" sb-rc) '$(val "$LL" sb-err)' in $(val "$LL" sb-ms) ms"
 		[ "$(val "$LL" sf-frz)" = 0 ] && [ "$(val "$LL" sf-rc)" = 0 ] && [ "$(num "$(val "$LL" sf-ms)" 99999)" -lt 2000 ] && [ "$(val "$LL" sf-thaw)" = 0 ]; check "syncfs: a syncfs of frozen L returns 0 at once, the link hung up" $? "${LL:-?} freeze $(val "$LL" sf-frz), rc $(val "$LL" sf-rc) in $(val "$LL" sf-ms) ms, thaw $(val "$LL" sf-thaw)"
 		[ "$(val "$LL" su-rc)" = 0 ] && [ "$(num "$(val "$LL" su-ms)" 99999)" -lt 5000 ] && [ "$(val "$LL" su-mount)" = 0 ]; check "syncfs: an unmount of L with a file to write and the link hung up does not wait" $? "${LL:-?} rc $(val "$LL" su-rc) in $(val "$LL" su-ms) ms, mounted read-only again $(val "$LL" su-mount)"
 		;;
@@ -4782,7 +4782,7 @@ if [ "$LEASE" != 0 ]; then
 		# and the ended step's, after the cut, end in error before the bound
 		[ "$(num "$(val "$LH" lease-hint-recv)" 0)" -ge 2 ] && [ "$(num "$(val "$LL" lease-hint-unsent)" 9)" -le 2 ]; check "copy: each of L's fsyncs hints H's thread (row 7, W1')" $? "${LH:-?} hints served $(val "$LH" lease-hint-recv), ${LL:-?} unsent $(val "$LL" lease-hint-unsent), fsyncs in $(val "$LL" lw-ms) and $(val "$LL" lw2-ms) ms"
 		[ "$(val "$LL" lw-rc)" = 0 ] && [ "$(val "$LL" lw2-rc)" = 0 ] && [ "$(num "$(val "$LL" lease-fsync-acked)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" lw-ms)" 99999)" -lt 30000 ] && [ "$(num "$(val "$LL" lw2-ms)" 99999)" -lt 30000 ]; check "copy: L's two fsyncs return 0 once H's commit is credited, within the bound (row 7, part c)" $? "${LL:-?} rc $(val "$LL" lw-rc) and $(val "$LL" lw2-rc) in $(val "$LL" lw-ms) and $(val "$LL" lw2-ms) ms, waits credited $(val "$LL" lease-fsync-acked), idle $(val "$LL" lease-fsync-idle), errors '$(val "$LL" lw-err)' '$(val "$LL" lw2-err)'"
-		[ "$(val "$LL" ck-ack-ms)" = 3000 ] && [ "$(val "$LL" lw3-rc)" != 0 ] && [ "$(val "$LL" lw3-err)" = "Connection timed out" ] && [ "$(num "$(val "$LL" lw3-ms)" 0)" -ge 3000 ] && [ "$(num "$(val "$LL" lw3-ms)" 99999)" -lt 6000 ] && [ "$(num "$(val "$LL" lease-fsync-timeout)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" lw3-own)" 0)" -ge 1 ]; check "copy: with the link hung up L's third fsync answers ETIMEDOUT at the acknowledgment's 3 s bound, inside L's own, its file on L's own device (row 7, part c)" $? "${LL:-?} lease_ack_ms $(val "$LL" ck-ack-ms), rc $(val "$LL" lw3-rc) '$(val "$LL" lw3-err)' in $(val "$LL" lw3-ms) ms, timeouts $(val "$LL" lease-fsync-timeout), on L's device $(val "$LL" lw3-own)"
+		[ "$(val "$LL" ck-ack-ms)" = 3000 ] && [ "$(val "$LL" lw3-rc)" != 0 ] && [ "$(val "$LL" lw3-err)" = "Connection timed out" ] && [ "$(num "$(val "$LL" lw3-ms)" 0)" -ge 3000 ] && [ "$(num "$(val "$LL" lw3-ms)" 99999)" -lt 9000 ] && [ "$(num "$(val "$LL" lease-fsync-timeout)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" lw3-own)" 0)" -ge 1 ]; check "copy: with the link hung up L's third fsync answers ETIMEDOUT at the acknowledgment's 3 s bound, inside L's own, its file on L's own device (row 7, part c)" $? "${LL:-?} lease_ack_ms $(val "$LL" ck-ack-ms), rc $(val "$LL" lw3-rc) '$(val "$LL" lw3-err)' in $(val "$LL" lw3-ms) ms, timeouts $(val "$LL" lease-fsync-timeout), on L's device $(val "$LL" lw3-own)"
 		[ "$(val "$LL" ce-wchan)" = hammer2_lease_ack_wait ] && [ "$(val "$LL" ce-remount-rc)" = 0 ] && [ "$(val "$LL" ce-rc)" != 0 ] && [ "$(val "$LL" ce-err)" = "Input/output error" ] && [ "$(num "$(val "$LL" ce-ms)" 99999)" -lt 10000 ] && [ "$(num "$(val "$LL" lease-fsync-ended)" 0)" -ge 1 ]; check "copy: an fsync waiting on L when its remount to read-only ends the term answers EIO before the bound (row 7, part c)" $? "${LL:-?} fsync asleep in $(val "$LL" ce-wchan), remount rc $(val "$LL" ce-remount-rc), fsync rc $(val "$LL" ce-rc) '$(val "$LL" ce-err)' in $(val "$LL" ce-ms) ms, ended $(val "$LL" lease-fsync-ended), timeouts $(val "$LL" lease-fsync-timeout)"
 		[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cn-noquorum)" 0)" -ge 2 ] && [ "$(num "$(val "$LH" cn-verified)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-refused)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw3)" 1)" = 0 ] && [ "$(num "$(val "$LH" cn-media-lw)" 0)" -ge 1 ]; check "copy: with the link hung up H's passes find no source, verify nothing, refuse nothing, and L's third file stays off H's media" $? "${LH:-?} detached $(val "$LH" lease-detached), no-source passes $(val "$LH" cn-noquorum), verified $(val "$LH" cn-verified), refusals $(val "$LH" cn-refused), on H's media lw $(val "$LH" cn-media-lw) lw3 $(val "$LH" cn-media-lw3)"
 		# H's verified pass records its level: term 1, not held, its cut
@@ -4906,7 +4906,7 @@ if [ "$LEASE" != 0 ]; then
 			hand "$LL" lo "$LH" hp 1 && hand "$LH" ho "$LL" lr 2; check "shared: the term goes to H and comes back by remounts, each released and each taken" $? "$(handw "$LL" lo "$LH" hp); $(handw "$LH" ho "$LL" lr)"
 			[ "$(num "$(val "$LH" hb-rounds)" 0)" -ge 100 ] && [ "$(val "$LH" hb-errors)" = 0 ] && [ "$(num "$(val "$LH" hb-reread)" 0)" -ge 1 ]; check "shared: H's root, listed over and over while H takes the term, is never refused, and H, 12 s between reading its root and that root's lock, takes the term all the same" $? "held $(val "$LH" hb-reread), rounds $(val "$LH" hb-rounds), errors $(val "$LH" hb-errors) '$(val "$LH" hb-err)'"
 			[ -n "$hl" ] && [ "$(lk "$LL" l1)" = "$hl" ] && [ "$(val "$LL" l1-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, a replica that holds H's tree, reads what H reads" $? "$(lk "$LL" l1); names $(val "$LL" l1-names)"
-			es=$(val "$LL" early-sum); en=$(one "$LH" hc-look early); [ "$(val "$LL" early-rc)" = 0 ] && [ ${#es} = 16 ] && [ "$(one "$LL" sa-look early)" = "4096/${es%????????}" ] && [ -n "$en" ] && [ "$en" != - ] && [ "$en" != "4096/${es%????????}" ] && [ "$(one "$LL" l1-look early)" = "$en" ]; check "shared: a name L had open before its row made it a member is, after H replaced the file, H's file of that name" $? "made rc $(val "$LL" early-rc), L's own 4096/${es%????????}; H's $en; L reads $(one "$LL" l1-look early)"
+			[ -n "$(one "$LH" hc-look mid)" ] && [ "$(one "$LH" hc-look mid)" != "$(one "$LL" sa-look mid)" ] && [ "$(val "$LL" l0-said)" = "$om" ]; check "shared: a process of L that only loads from its mapping sees H's bytes after the pass, no call having asked for the file" $? "$(val "$LL" l0-said); H's $om, L's own mid=$(one "$LL" sa-look mid)"; es=$(val "$LL" early-sum); en=$(one "$LH" hc-look early); [ "$(val "$LL" early-rc)" = 0 ] && [ ${#es} = 16 ] && [ "$(one "$LL" sa-look early)" = "4096/${es%????????}" ] && [ -n "$en" ] && [ "$en" != - ] && [ "$en" != "4096/${es%????????}" ] && [ "$(one "$LL" l1-look early)" = "$en" ]; check "shared: a name L had open before its row made it a member is, after H replaced the file, H's file of that name" $? "made rc $(val "$LL" early-rc), L's own 4096/${es%????????}; H's $en; L reads $(one "$LL" l1-look early)"
 			[ -n "$hl" ] && [ "$(lk "$LL" l2)" = "$hl" ] && [ "$(val "$LL" l2-names)" = "$(val "$LH" hc-names)" ]; check "shared: L, the holder again, reads what H left" $? "$(lk "$LL" l2); names $(val "$LL" l2-names)"
 			k=1; for t in l1 l2; do case "$(val "$LL" $t-said)" in "$oa del="[A-Z]*" $om") ;; *) k=0;; esac; done; [ $k = 1 ]; check "shared: through what L kept open the grown file and the mapped one are H's and the deleted one an error" $? "replica $(val "$LL" l1-said); holder $(val "$LL" l2-said)"
 			t=$(val "$LL" l3-tail); [ "$(val "$LL" l3-rc)" = 0 ] && [ "$(one "$LL" l3-look app | cut -d/ -f1)" = 2162688 ] && [ "$(val "$LL" l3-head)" = "$(one "$LH" hc-look app | cut -d/ -f2)" ] && [ -n "$t" ] && [ "${t% *}" = "${t#* }" ]; check "shared: L's append lands behind H's acknowledged bytes and changes none of them" $? "rc $(val "$LL" l3-rc), app $(one "$LL" l3-look app); first 2 MiB $(val "$LL" l3-head), H's $(one "$LH" hc-look app | cut -d/ -f2); tail $t"

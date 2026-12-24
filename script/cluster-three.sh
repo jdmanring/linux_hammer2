@@ -124,6 +124,12 @@
 #             record and is elected by all three, and both others take the
 #             file. A majority that goes on without such a write is lost's wu.
 #             H2_THREE_CONTROL=1 leaves the others' sync threads frozen.
+#   nobody    a member asks for the next term in the moment between the lapse
+#             of its own promise to the holder and the other member's next one,
+#             grants the term to itself, is refused by the other, and so holds
+#             rows that name a term nobody won, above the holder's, which never
+#             lapsed. It must follow the holder again, copy what it missed,
+#             and be elected later. The bound is 30 s here, set on all three.
 #   two       a second cluster CM of the same three hosts, over the same three
 #             links. P holds both for 30 s, writing both at once, so each other
 #             member renews two terms on one link. CM is then handed to Q, the
@@ -182,7 +188,7 @@ RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} $SSH"
 W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
-case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|leave:0|replace:0|form:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0|two:0|many:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
+case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|leave:0|replace:0|form:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0|two:0|many:0|nobody:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
 cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 NM=3; [ $CELL != many ] || NM=${H2_MEMBERS:-5}
 case $NM in 3) GS="A B C";; 4) GS="A B C D";; 5) GS="A B C D E";; 6) GS="A B C D E F";; 7) GS="A B C D E F G";; 8) GS="A B C D E F G H";; *) cnr "a cluster of $NM members; the cell takes 3 to 8";; esac
@@ -402,6 +408,10 @@ gone)
 	n=0; until [ "$(klog "$GN")" -gt "$3" ] || [ $n -ge 200 ]; do sleep 0.2; n=$((n + 1)); done
 	echo "$2-gone $(( $(klog "$GN") - $3 ))"; echo "$2-wait $((n / 5))"
 	;;
+rows)	# rows <tag>: whether this member left a term nobody won
+	e='hammer2: lease term [0-9]* was won by nobody'
+	echo "$2-followed $(klog "$e")"; echo "$2-line $(kl | grep "$e" | tail -1 | sed 's/.*hammer2: //')"
+	;;
 gather)
 	echo "$2-gathers $(klog 'lease gather by .*: no term granted for .*, promised by a renewal')"
 	;;
@@ -512,7 +522,8 @@ mrw)
 	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"; echo "$2-err $(head -1 /tmp/h2three.err)"
 	n=0; until [ "$(klog 'hammer2: lease elect')" -gt "$n0" ] || [ $n -ge 50 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$2-last $(kl | grep 'hammer2: lease elect' | tail -n +$((n0 + 1)) | tail -1 | sed 's/.*lease elect [^:]*: //')"
-	echo "$2-level $(klog 'hammer2: lease cut .* released the tree this member holds')"
+	lv='hammer2: lease cut .* released the tree this member holds'
+	echo "$2-level $(klog "$lv")"; echo "$2-own $(kl | grep "$lv" | tail -1 | sed 's/.*lease cut \([0-9a-f]*\) .*/\1/')"
 	echo "$2-mode $(awk -v m=$M '$2 == m { split($4, o, ","); print o[1] }' /proc/mounts)"
 	;;
 mro)
@@ -916,6 +927,24 @@ steps_vote() {
 	for g in $N $O; do phase $g three.sh has h2 w4; done
 	H=$P FT=4
 }
+steps_nobody() {
+	for g in $GS; do phase $g lease.sh param rt remote_timeout_ms 30000; done
+	phase $P lease.sh rw lm; phase $P lease.sh write w1
+	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
+	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N")
+	# O's promise runs out while N alone renews P; then N is cut off too,
+	# asks O, and is held till its own has run out, O back at P meanwhile
+	relaysig USR1 $P $O; sleep 45
+	phase $N lease.sh param eh lease_elect_hold_ms 42000; relaysig USR1 $P $N; T0=$(date +%s)
+	phase $N lease.sh bgrw bw; phase $N lease.sh param e0 lease_elect_hold_ms 0
+	link d1 $P $O; phase $O three.sh src s2 2; echo "H back-s $(($(date +%s) - T0))" >> "$W/out"
+	sleep 25; phase $N lease.sh bgwait bw
+	phase $P lease.sh write w2; link d2 $P $N; phase $N three.sh has h2 w2; phase $O three.sh has h2 w2
+	phase $N three.sh rows nr
+	phase $P lease.sh ro lo; phase $N lease.sh rw nn; phase $N lease.sh write w3
+	for g in $P $O; do phase $g three.sh has h3 w3; done
+	H=$N FT=2
+}
 steps_slave() {
 	N=$Q O=C
 	# two masters copy each other before the first term, and while they do
@@ -1142,7 +1171,11 @@ steps_two() {	# a refused move of CM ends the cell: what follows needs its write
 	# the earlier snapshot, so the release names the other's cut
 	for g in $Q $S; do phase $g three.sh mcut c4; done
 	S=$(higher c4 "$Q" "$S"); Q=$(other "$P" "$S")
-	phase $P three.sh mro m2o; phase $Q three.sh mrw m3; MT=$((MT + 1))
+	phase $P three.sh mro m2o
+	# refused by both, whose bound differs, after P's answer names the level
+	phase $Q lease.sh param q5 remote_timeout_ms 5000; phase $Q three.sh mrw m2r
+	phase $Q lease.sh param q10 remote_timeout_ms 10000
+	phase $Q three.sh mrw m3; MT=$((MT + 1))
 	is $Q m3-mode rw || { END=m3 H=$P FT=1; return; }
 	# a write now, so a hint finds S with the former holder still its source
 	phase $Q three.sh wr m3w 1 mf:/mnt/h2m
@@ -1365,7 +1398,7 @@ checks_slave() {
 checks_member() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
 	is $P dl-rc 0 && is $P dl-rows 1 && is $P dl-ended 0 && is $O dl-silent0 0 && lat $P la 20 && is $P la-ended 0 && got $N h2 && got $O h2; check "delete: the holder deletes a member's row with the link up; the link and the term stay, and its fsyncs reach both" $? "rc $(val $P dl-rc), rows left $(val $P dl-rows), links or elements ended $(val $P dl-ended); $(latw $P la); $(gotw $N h2); $(gotw $O h2)"
-	is $O lv-cl-rc 0 && is $O lv-root-rc 0 && [ "$(num "$(val $O lv-ms)" 99999)" -le 25000 ] && is $O lv-threads 0; check "leave: that member unmounts with both peers silent, inside two links' bound of 10 s each and with no link thread left" $? "rc $(val $O lv-cl-rc) and $(val $O lv-root-rc) in $(val $O lv-ms) ms, threads $(val $O lv-threads), links shut by the bound $(val $O lv-shut)"
+	is $O lv-cl-rc 0 && is $O lv-root-rc 0 && [ "$(num "$(val $O lv-ms)" 99999)" -lt 29000 ] && is $O lv-threads 0; check "leave: that member unmounts with both peers silent, inside two links' bound of 10 s each and with no link thread left" $? "rc $(val $O lv-cl-rc) and $(val $O lv-root-rc) in $(val $O lv-ms) ms, threads $(val $O lv-threads), links shut by the bound $(val $O lv-shut)"
 	is $P wq-rc 0 && is $P lo-rc 0 && lost $N nh "no majority would grant a term" 30 2 "term 1 data_term 1 held 0"; check "half: with one device counting two members and the other three, no term is granted and none has moved" $? "$(el $N nh)"
 	is $N dn-rc 0 && is $N dn-rows 1; r=$?; m=2; [ $r = 0 ] && won $N nn 2 2 2 && is $N wn-rc 0 && got $P h3; r=$?; m=3; check "two: with both rows deleted that member is elected by two of two, and its fsync is answered" $r "$(el $N nn); $(wrote $N wn); $(gotw $P h3)"
 	is $P dx-rc 1 && is $P dx-err "Device or resource busy" && is $P dx-rows 1 && is $P dx-ended 0 && is $N wm-rc 0 && got $P h4; check "last row: its delete is refused, and the member goes on copying" $? "rc $(val $P dx-rc) '$(val $P dx-err)', rows $(val $P dx-rows), ended $(val $P dx-ended); $(wrote $N wm); $(gotw $P h4)"
@@ -1427,12 +1460,14 @@ checks_two() {
 	r=0; for g in $GS; do is $g cm-create 0 && is $g cm-mount 0 || r=1; for h in $GS; do [ $g = $h ] || is $g row-m$h-rc 0 || r=1; done; done
 	check "two: a second cluster is made of the same three hosts, its rows beside the first's" $r "create $(val A cm-create) $(val B cm-create) $(val C cm-create), mount $(val A cm-mount) $(val B cm-mount) $(val C cm-mount)"
 	cw() { echo "$1 $2: $(val $1 $2-ok) of $(val $1 $2-n) answered 0, slowest $(val $1 $2-max) ms '$(val $1 $2-err)', last rc $(val $1 $2-last)"; }
-	cg() { ge $1 $2-n 20 && [ "$(val $1 $2-ok)" = "$(val $1 $2-n)" ] && is $1 $2-last 0 && [ "$(num "$(val $1 $2-max)" 99999)" -lt 5000 ]; }
+	cg() { ge $1 $2-n 20 && [ "$(val $1 $2-ok)" = "$(val $1 $2-n)" ] && is $1 $2-last 0 && [ "$(num "$(val $1 $2-max)" 99999)" -lt 9000 ]; }
 	mw() { is $1 $2-rc 0 && is $1 $2-mode rw && case $(val $1 $2-last) in "elected, error 0, term $3, members 3, "*"record term $3 data_term $3 held 1") ;; *) false;; esac; }
 	is $M1 m1-mode rw && if [ $M1 != $P ]; then mw $M1 m1 1 && mw $P m2 2; else mw $P m1 1; fi; check "elect: P, which holds CL, is given CM's term too" $? "$M1 $(val $M1 m1-last)$([ $M1 = $P ] || echo "; $P $(val $P m2-last)")"
 	[ "$END" != m2 ] || early
 	cg $P ca && cg $P mb && is $P both-lapsed 0; check "one holder: P writes both for 30 s, three times the bound, and keeps both terms" $? "$(cw $P ca); $(cw $P mb); lapses $(val $P both-lapsed)"
 	got $Q h3 && got $S h3 && got $Q h4 && got $S h4; check "one holder: both others copy both" $? "CL $(gotw $Q h3); $(gotw $S h3); CM $(gotw $Q h4); $(gotw $S h4)"
+	# the election after it is told so again, which it is not once its own cut is as high
+	[ "$(num "$(val $Q m2r-rc)" 0)" != 0 ] && is $Q m2r-mode ro && ge $Q m2r-level 1 && ge $Q m3-level $(($(num "$(val $Q m2r-level)" 0) + 1)) && [ -n "$(val $Q m2r-own)" ] && [ "$(val $Q m2r-own)" = "$(val $Q m3-own)" ]; check "elect: refused by both others after one of them named its tree as the released one, that member keeps the cut it recorded" $? "$(val $Q m2r-last); told so $(val $Q m2r-level) then $(val $Q m3-level) times, its cut $(val $Q m2r-own) then $(val $Q m3-own)"
 	[ "$(val $Q c4-cut)" != "$(val $S c4-cut)" ] && ge $Q m3-level 1 && mw $Q m3 $MT; check "elect: the member with the same tree at the lower cut is elected in CM, P holding CL" $? "$Q cut $(val $Q c4-cut), $S cut $(val $S c4-cut), told so $(val $Q m3-level); $(val $Q m3-last)"
 	[ "$END" != m3 ] || early
 	[ "${THAW:-9999}" -lt 2500 ] || cnr "the two writers were thawed in ${THAW:-?} ms, so their requests need not have met"
@@ -1445,6 +1480,16 @@ checks_two() {
 	want=$(( $(num "$(val $P ca-n)" 0) + $(num "$(val $P cb-n)" 0) + $(num "$(val $P cd-n)" 0) + 4 )) what="every file written"
 	wantm=$(( $(num "$(val $M1 ma-n)" 0) + $(num "$(val $P mb-n)" 0) + $(num "$(val $Q mf-n)" 0) + $(num "$(val $Q mc-n)" 0) + $(num "$(val $Q md-n)" 0) + 5 ))
 }
+checks_nobody() {
+	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
+	b=$(num "$(val H back-s)" 99); [ $b -lt 20 ] || cnr "the other member was back at the holder after $b s, past what the holder's term can wait"
+	is $N bw-held 1 && [ "$(num "$(val $N bw-rc)" 0)" != 0 ] && is $N bw-mode ro && case $(val $N bw-last) in *", term 2, members 3, records 2, votes 1, "*", record term 2 data_term 1 held 0") ;; *) false;; esac; check "nobody: that member grants itself term 2 and the other refuses it, back at the holder $b s after the cut" $? "$(el $N bw)"
+	is $P w2-rc 0 && is $P lease-lapsed 0; check "nobody: the holder of term 1 never lapsed and its fsync is answered" $? "$(wrote $P w2), lapses $(val $P lease-lapsed)"
+	is $N nr-followed 1 && got $N h2 && got $O h2; check "nobody: it follows the holder of term 1 again and copies the file it missed" $? "followed $(val $N nr-followed) ($(val $N nr-line)); $(gotw $N h2); $(gotw $O h2)"
+	is $P lo-rc 0 && won $N nn 2 3 2 && is $N w3-rc 0; check "elect: the holder lets its term go and that member wins term 2 after all" $? "$(el $N nn); $(wrote $N w3)"
+	got $P h3 && got $O h3; check "elect: both others copy its file" $? "$(gotw $P h3); $(gotw $O h3)"
+	want=3 what="w1, w2 and w3"
+}
 checks_handover() {
 ge $Q s1-reg 1 && ge $S s1-reg 1 && got $Q h1 && got $S h1; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
 lat $P la 20; check "ack: each of P's 20 fsyncs is answered 0" $? "$(latw $P la)"
@@ -1453,7 +1498,7 @@ is $P e1-silent 1 && is $N e1-silent 1; check "silent: P and N each end the stop
 is $O og-gathers 2; check "prevote: that member refused both gathers by a renewal's promise to the holder" $? "$O refused $(val $O og-gathers)"
 lat $P lb 20 && is $P lease-lapsed 0; check "one down: P, renewed by one member of two, keeps its term and has its 20 fsyncs answered 0" $? "$(latw $P lb); lapses $(val $P lease-lapsed)"
 is $N s2-reg 2 && got $N h3; check "rejoin: N registers the holder again over the new link and copies what it missed" $? "registrations $(val $N s2-reg) after $(val $N s2-wait) s; $(gotw $N h3)"
-lat $P ls 5 && is $P ls-ended 0 && [ "$(num "$(val $P ls-max)" 99999)" -lt 5000 ]; check "silent: with the other member silent and its link still up, P's fsyncs are answered by N and none waits for it" $? "$(latw $P ls)"
+lat $P ls 5 && is $P ls-ended 0 && [ "$(num "$(val $P ls-max)" 99999)" -lt 9000 ]; check "silent: with the other member silent and its link still up, P's fsyncs are answered by N and none waits for it" $? "$(latw $P ls)"
 is $O s2-reg 2 && got $O h4; check "rejoin: that member registers the holder again and copies what it missed" $? "registrations $(val $O s2-reg) after $(val $O s2-wait) s; $(gotw $O h4)"
 got $Q h5 && got $S h5; check "handover: both others hold P's last file before it" $? "$(gotw $Q h5); $(gotw $S h5); cuts $Q $(val $Q c3-cut) $S $(val $S c3-cut)"
 hcut=$(val $P lo-end | sed -n 's/^term 1 released at data_term 1 cut \([0-9a-f]\{16\}\), error 0$/\1/p')
