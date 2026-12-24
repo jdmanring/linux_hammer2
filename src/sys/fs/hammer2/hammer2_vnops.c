@@ -317,6 +317,50 @@ hammer2_vop_lookup(struct inode *dir, struct dentry *dentry,
 }
 
 /*
+ * Linux: what a 32-bit program's directory position can hold.  Its off_t has
+ * 31 bits and a sign, and glibc ends its readdir(3) with EOVERFLOW at the
+ * first entry whose position is larger, so such a caller is given the upper
+ * bits of the key, as ext4 gives it; nfsd says by the file's mode which its
+ * client can hold.  Names can share those bits ("a.b" and "b.a" always do),
+ * so the whole position of the entry a call stopped at is kept in the file's
+ * read-ahead state, which nothing uses on a directory and f_pos_lock covers,
+ * and the call that comes back with the position it was given goes on there.
+ * Any other position is a seek and starts at the first name that has it.
+ */
+static bool
+hammer2_dirpos_is32(const struct file *file)
+{
+	if (file->f_mode & FMODE_32BITHASH)
+		return (true);
+	return (!(file->f_mode & FMODE_64BITHASH) &&
+	    (BITS_PER_LONG == 32 || in_compat_syscall()));
+}
+
+static void
+hammer2_dirpos_set(struct file *file, struct dir_context *ctx,
+    hammer2_key_t key, bool is32)
+{
+	ctx->pos = key & HAMMER2_DIRHASH_USERMSK;
+	if (is32) {
+		file->f_ra.prev_pos = ctx->pos;
+		ctx->pos = max(ctx->pos >> 32, 2);	/* 0 and 1 are the dots */
+	}
+}
+
+static hammer2_key_t
+hammer2_dirpos_get(const struct file *file, const struct dir_context *ctx,
+    bool is32)
+{
+	loff_t last = file->f_ra.prev_pos;
+
+	if (!is32)
+		return (ctx->pos);
+	if (last >= 0 && ctx->pos == max(last >> 32, 2))
+		return (last);
+	return (ctx->pos <= 2 ? 0 : (hammer2_key_t)ctx->pos << 32);
+}
+
+/*
  * Read one directory.
  *
  * This is upstream's hammer2_vop_readdir() with the cookie array and the
@@ -334,7 +378,7 @@ hammer2_vop_lookup(struct inode *dir, struct dentry *dentry,
  * for the artificial entries and leaves bit 63 free to be stripped, so
  * that what reaches userspace is always a positive 64-bit quantity.  So a
  * position is a key with bit 63 cleared, and resuming means putting it
- * back.
+ * back.  A 32-bit caller has the upper half of it (hammer2_dirpos_set()).
  *
  * WHY ctx->pos TRAILS BY ONE ENTRY.  It is set to the key of the entry
  * about to be emitted, not the one after it, because the key of the next
@@ -354,13 +398,15 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 	hammer2_key_t lkey, rkey;
 	size_t room, per;
 	int dtype, error, nmax, emitted = 0;
-	bool more;
+	bool more, is32 = hammer2_dirpos_is32(file);
 
 	if (hammer2_lease_down(ip->pmp))	/* Linux */
 		return (-EIO);
 	error = hammer2_inode_revalidate(file_inode(file), 0);	/* Linux */
 	if (error)
 		return (hammer2_vfs_errno(error));
+	if (ctx->pos < 2)
+		file->f_ra.prev_pos = -1;	/* Linux: a listing begins */
 	if (!dir_emit_dots(file, ctx))
 		return (0);	/* Linux: not an error, the buffer is full */
 
@@ -390,7 +436,7 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 	room = ctx->count;	/* 0 when the caller says nothing */
 	nmax = room ? clamp_t(size_t, room / HAMMER2_DIRENT64_MIN, 1,
 	    HAMMER2_READDIR_NMAX) : HAMMER2_XOPFIFO - 1;
-	lkey = ctx->pos | HAMMER2_DIRHASH_VISIBLE;
+	lkey = hammer2_dirpos_get(file, ctx, is32) | HAMMER2_DIRHASH_VISIBLE;
 	do {
 		xop = hammer2_xop_alloc(ip, 0);
 		xop->lkey = lkey;
@@ -426,7 +472,7 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 			hammer2_cluster_bref(&xop->head.cluster, &bref);
 			if (rkey != HAMMER2_KEY_MAX && bref.key >= rkey)
 				break;
-			ctx->pos = bref.key & HAMMER2_DIRHASH_USERMSK;
+			hammer2_dirpos_set(file, ctx, bref.key, is32);
 
 			if (bref.type == HAMMER2_BREF_TYPE_INODE) {
 				ripdata = &hammer2_xop_gdata(&xop->head)->ipdata;
@@ -485,7 +531,7 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 			 * end once the kernel returned the entries written
 			 * before the error.
 			 */
-			ctx->pos = (bref.key & HAMMER2_DIRHASH_USERMSK) + 1;
+			hammer2_dirpos_set(file, ctx, bref.key + 1, is32);
 			emitted++;
 		}
 		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
@@ -505,7 +551,7 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 	/* ENOENT here is the end: the loop went round on every other one. */
 	if (error == ENOENT) {
 		error = 0;
-		ctx->pos = HAMMER2_DIRHASH_USERMSK;
+		hammer2_dirpos_set(file, ctx, HAMMER2_DIRHASH_USERMSK, is32);
 	}
 	hammer2_inode_unlock(ip);
 

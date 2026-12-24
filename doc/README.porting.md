@@ -1779,6 +1779,17 @@ sweep reads a directory at five buffer sizes and requires the same
 entries from each, and the readings before and after are in the
 verification record.
 
+A 32-bit program is given the upper 31 bits of that key as its position,
+as ext4 gives it. The key fills 63 bits, and glibc ends the `readdir()` of
+a program built without large files with `EOVERFLOW` at the first position
+its `off_t` cannot hold, so such a program saw one entry of any directory.
+Two names can share the upper bits, which are a sum over the parts of the
+name, so the key a call stopped at is kept in the open file's read-ahead
+state, which nothing else uses on a directory, and the next call goes on
+there (`hammer2_dirpos_set()`). A `seekdir()` to a position several names
+share starts at the first of them, as it does on ext4. An NFS client that
+can hold only 32 bits is served the same way.
+
 ## The kernel floor is the kernel of record
 
 The floor is 7.4, the same kernel `KERNEL_REF` in `script/test-syntax.sh`

@@ -121,6 +121,8 @@ statfs-namelen 255
 statfs-ffree 0
 exec 0
 exec-mapped 0
+readdir-32bit 0
+readdir-32bit-names 0
 option-unknown refused
 option-noatime 0
 option-emerg 0
@@ -149,7 +151,7 @@ down() {
 	i=0; while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 2; i=$((i+1)); done
 	[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "guest did not shut down, destroyed"; virsh destroy $GUEST >/dev/null 2>&1; }
 }
-cc -static -O2 -o "$T/caps" test/hammer2-caps.c || { echo "COULD-NOT-RUN: the exerciser does not build"; exit 2; }
+cc -static -O2 -o "$T/caps" test/hammer2-caps.c && cc -static -O2 -o "$T/dents" test/getdents-resume.c || { echo "COULD-NOT-RUN: the exerciser does not build"; exit 2; }
 rm -f "$IMG"
 truncate -s 4G "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
 [ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
@@ -161,7 +163,8 @@ kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
 dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
 [ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; down; exit 2; }
 virsh attach-disk $GUEST "$IMG" vdb --targetbus virtio --serial h2caps >/dev/null 2>&1 || { echo "COULD-NOT-RUN: attach"; down; exit 2; }
-scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$HAMMER2" "$GUEST_SSH:/tmp/h2util" && scp -q "$T/caps" "$GUEST_SSH:/tmp/h2caps" ||
+scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$HAMMER2" "$GUEST_SSH:/tmp/h2util" && scp -q "$T/caps" "$GUEST_SSH:/tmp/h2caps" &&
+    scp -q "$T/dents" "$GUEST_SSH:/tmp/h2dents" ||
     { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 for m in loop overlay; do
 	[ -z "${H2_CAPS_MODS:-}" ] || scp -q "$H2_CAPS_MODS/$m.ko" "$GUEST_SSH:/tmp/$m.ko" || { echo "COULD-NOT-RUN: H2_CAPS_MODS has no $m.ko"; down; exit 2; }
@@ -170,7 +173,7 @@ echo "capabilities: module $(sha256sum "$KO" | cut -c1-16) on $kr"
 timeout 600 $SSH "$GUEST_SSH" sh <<"REMOTE" > "$T/out" 2>&1
 dmesg -C; echo h2ring-start > /dev/kmsg
 insmod /tmp/h2.ko || { echo "SETUP insmod failed"; exit 9; }
-chmod 755 /tmp/h2util /tmp/h2caps; mkdir -p /mnt/h2a /mnt/h2b /mnt/h2c /mnt/h2d
+chmod 755 /tmp/h2util /tmp/h2caps /tmp/h2dents; mkdir -p /mnt/h2a /mnt/h2b /mnt/h2c /mnt/h2d
 D=/dev/disk/by-id/virtio-h2caps
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -b $D ] && break; sleep 1; done
 D=$(readlink -f $D)
@@ -183,6 +186,10 @@ cp /tmp/h2util /mnt/h2a/prog; sync -f /mnt/h2a
 ans exec /mnt/h2a/prog --help
 echo 3 > /proc/sys/vm/drop_caches
 ans exec-mapped /mnt/h2a/prog --help
+mkdir /mnt/h2a/d32 /mnt/h2a/n32; i=0; while [ $i -lt 1000 ]; do : > /mnt/h2a/d32/file-$i; i=$((i+1)); done
+/tmp/h2dents /mnt/h2a/n32 names || echo "SETUP names failed"
+ans readdir-32bit /tmp/h2dents /mnt/h2a/d32 compat
+ans readdir-32bit-names /tmp/h2dents /mnt/h2a/n32 compat
 umount /mnt/h2a
 ref option-unknown mount -t hammer2 -o nosuchoption $D@ROOT /mnt/h2a
 ans option-noatime mount -t hammer2 -o noatime $D@ROOT /mnt/h2a; umount /mnt/h2a
