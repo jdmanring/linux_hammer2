@@ -783,6 +783,13 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 	hammer2_chain_t *chain;
 	hammer2_key_t key_dummy;
 	hammer2_off_t dedup_off, old_off;	/* Linux: old_off */
+	char *data = *datap;	/* XXX */
+	/*
+	 * XXX Linux: a file without check codes is written in place, so it may
+	 * hold no block that another file holds too.
+	 */
+	bool share = HAMMER2_DEC_ALGO(ip->meta.check_algo) !=
+	    HAMMER2_CHECK_NONE;
 	int pradix;
 
 	KKASSERT(pblksize >= HAMMER2_ALLOC_MIN);
@@ -819,8 +826,8 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 		 * NOTE: DATA chains are created without device backing
 		 *	 store (nor do we want any).
 		 */
-		dedup_off = hammer2_dedup_lookup((*parentp)->hmp, datap,
-		    pblksize);
+		dedup_off = share ? hammer2_dedup_lookup((*parentp)->hmp,
+		    datap, pblksize) : 0;
 		*errorp |= hammer2_chain_create(parentp, &chain, NULL, ip->pmp,
 		    HAMMER2_ENC_CHECK(ip->meta.check_algo) |
 		    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE), lbase,
@@ -839,8 +846,24 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 			break;
 		case HAMMER2_BREF_TYPE_DATA:
 			old_off = chain->bref.data_off;	/* Linux */
-			dedup_off = hammer2_dedup_lookup(chain->hmp, datap,
-			    pblksize);
+			dedup_off = share ? hammer2_dedup_lookup(chain->hmp,
+			    datap, pblksize) : 0;
+			/*
+			 * XXX Linux: a block to share is taken in one modify,
+			 * which sets the size too.  Upstream resizes first,
+			 * onto a block nobody writes, and the chain kept that
+			 * one when the second mark failed.  A modify in place
+			 * (emergency mode, a block without a check code) does
+			 * not share, and the data then has to be written.
+			 */
+			if (dedup_off) {
+				*errorp |= hammer2_chain_modify(chain, mtid,
+				    dedup_off, HAMMER2_MODIFY_OPTDATA);
+				if (*errorp || chain->bref.data_off == dedup_off)
+					break;
+				*datap = data;
+				dedup_off = 0;
+			}
 			if (chain->bytes != (unsigned int)pblksize) {
 				*errorp |= hammer2_chain_resize(chain, mtid,
 				    dedup_off, pradix, HAMMER2_MODIFY_OPTDATA);

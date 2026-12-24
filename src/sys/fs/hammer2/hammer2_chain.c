@@ -1700,6 +1700,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		if (setmodified) {
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
 			atomic_add_int(&hammer2_count_chain_modified, -1);
+			hammer2_pfs_memory_wakeup(chain->pmp, -1);  /* XXX Linux: upstream's */
 		}
 		if (setupdate)
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_UPDATE);
