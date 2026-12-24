@@ -2299,6 +2299,7 @@ hammer2_inode_chain_sync(hammer2_inode_t *ip)
 {
 	hammer2_xop_fsync_t *xop;
 	int error = 0;
+	int xop_flags;	/* XXX */
 
 	if (ip->flags & (HAMMER2_INODE_RESIZED | HAMMER2_INODE_MODIFIED)) {
 		xop = hammer2_xop_alloc(ip, HAMMER2_XOP_MODIFYING);
@@ -2328,6 +2329,8 @@ hammer2_inode_chain_sync(hammer2_inode_t *ip)
 			xop->osize = ip->meta.size; /* safety */
 		}
 		xop->ipflags = ip->flags;
+		xop_flags = ip->flags & (HAMMER2_INODE_RESIZED |
+		    HAMMER2_INODE_MODIFIED);
 		xop->meta = ip->meta;
 		atomic_clear_int(&ip->flags,
 		    HAMMER2_INODE_RESIZED | HAMMER2_INODE_MODIFIED);
@@ -2339,7 +2342,8 @@ hammer2_inode_chain_sync(hammer2_inode_t *ip)
 		if (error) {
 			hprintf("unable to fsync inode %016llx\n",
 			    (long long)ip->meta.inum);
-			/* XXX return error somehow? */
+			/* XXX still owed: the next sync tries again */
+			atomic_set_int(&ip->flags, xop_flags);
 		}
 	}
 
@@ -2369,7 +2373,7 @@ hammer2_inode_chain_ins(hammer2_inode_t *ip)
 		if (error) {
 			hprintf("backend unable to insert inum %016llx\n",
 			    (long long)ip->meta.inum);
-			/* XXX return error somehow? */
+			atomic_set_int(&ip->flags, HAMMER2_INODE_CREATING); /* XXX */
 		}
 	}
 	return (error);
@@ -2392,6 +2396,8 @@ hammer2_inode_chain_des(hammer2_inode_t *ip)
 {
 	hammer2_xop_destroy_t *xop;
 	int error = 0;
+	int xop_flags = ip->flags & (HAMMER2_INODE_DELETING |
+	    HAMMER2_INODE_ISUNLINKED);	/* XXX */
 
 	if (ip->flags & HAMMER2_INODE_DELETING) {
 		atomic_clear_int(&ip->flags,
@@ -2405,7 +2411,7 @@ hammer2_inode_chain_des(hammer2_inode_t *ip)
 		if (error) {
 			hprintf("backend unable to delete inode %016llx\n",
 			    (long long)ip->meta.inum);
-			/* XXX return error somehow? */
+			atomic_set_int(&ip->flags, xop_flags);	/* XXX */
 		}
 	}
 	return (error);

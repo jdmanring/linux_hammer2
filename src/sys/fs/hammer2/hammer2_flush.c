@@ -951,6 +951,8 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			    (long long)parent->bref.key, parent->bref.keybits,
 			    save_error);
 			atomic_set_int(&chain->flags, HAMMER2_CHAIN_UPDATE);
+			/* XXX Linux: or no later flush comes down to it */
+			hammer2_chain_setflush(parent);
 			goto skipupdate;
 		}
 		if (parent->bref.modify_tid < chain->bref.modify_tid)
@@ -1191,7 +1193,7 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 			 */
 			if (chain->parent)
 				hammer2_chain_setflush(chain->parent);
-			hammer2_flush(chain, xflags);
+			total_error |= hammer2_flush(chain, xflags); /* XXX was dropped */
 
 			/* XXX cluster */
 			/*

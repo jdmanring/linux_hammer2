@@ -87,6 +87,7 @@
 static int hammer2_vop_setattr(const struct mnt_idmap *, struct dentry *,
     struct iattr *);
 static int hammer2_zero_tail(struct inode *, loff_t);	/* Linux */
+static int hammer2_resize_prepare(struct inode *, loff_t);	/* Linux */
 static int hammer2_vop_fsync(struct file *, loff_t, loff_t, int);
 static int hammer2_fsync_file(struct file *, loff_t, loff_t,
     uint64_t *);	/* Linux */
@@ -1505,6 +1506,8 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	 */
 	inode_lock(inode);
 	ret = generic_write_checks(iocb, from);
+	if (ret > 0 && iocb->ki_pos + ret > i_size_read(inode))
+		ret = hammer2_resize_prepare(inode, iocb->ki_pos + ret) ?: ret;
 	if (ret > 0 && iocb->ki_pos > i_size_read(inode))
 		ret = hammer2_zero_tail(inode, i_size_read(inode)) ?: ret;
 	if (ret > 0)
@@ -1594,6 +1597,53 @@ hammer2_zero_tail(struct inode *inode, loff_t off)
 }
 
 /*
+ * Linux: what has to be done before a file's size changes to nsize, called
+ * under i_rwsem inside a transaction, so that a refusal changes nothing.
+ *
+ * A truncation the backend refused is finished first.  Until its blocks are
+ * gone the file must not grow over them.
+ *
+ * A file stored in its inode moves out before it outgrows it, where upstream
+ * converts at the new size with the buffer still held.  The page is let go
+ * here between the tail's zeroing and the conversion, and a writeback in
+ * that gap put the bytes into the inode, which the conversion then cleared:
+ * the file read back as zeros with no error.  So the page is held from
+ * before, and marked dirty once the inode no longer has its bytes.
+ */
+static int
+hammer2_resize_prepare(struct inode *inode, loff_t nsize)
+{
+	hammer2_inode_t *ip = VTOI(inode);
+	struct folio *folio = NULL;
+	bool outgrow = nsize > HAMMER2_EMBEDDED_BYTES &&
+	    (ip->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA);
+	int error;
+
+	if (!outgrow && (ip->flags & HAMMER2_INODE_RESIZED) == 0)
+		return (0);
+	if (outgrow && i_size_read(inode) > 0) {
+		folio = read_mapping_folio(inode->i_mapping, 0, NULL);
+		if (IS_ERR(folio))
+			return (PTR_ERR(folio));
+	}
+	hammer2_inode_lock(ip, 0);
+	if (outgrow) {
+		hammer2_inode_modify(ip);
+		ip->meta.op_flags &= ~HAMMER2_OPFLAG_DIRECTDATA;
+	}
+	error = hammer2_inode_chain_sync(ip);
+	if (error && outgrow)
+		ip->meta.op_flags |= HAMMER2_OPFLAG_DIRECTDATA;
+	if (folio) {
+		/* an element may have converted where another failed */
+		folio_mark_dirty(folio);
+		folio_put(folio);
+	}
+	hammer2_inode_unlock(ip);
+	return (hammer2_vfs_errno(hammer2_error_to_errno(error)));
+}
+
+/*
  * Truncate the file to nsize, which is upstream's hammer2_truncate_file()
  * with the buffer cache part taken out: the caller has already run
  * truncate_setsize() and hammer2_zero_tail() before taking ip->lock,
@@ -1619,27 +1669,18 @@ hammer2_truncate_file(hammer2_inode_t *ip, hammer2_key_t nsize)
 /*
  * Extend the file to nsize without writing, which is upstream's
  * hammer2_extend_file() with writing == 0, and with the page cache part
- * taken out as above.  Crossing the embedded size takes the chain sync
- * now, for the reason upstream gives: the flush code and the in-memory
- * state must agree on DIRECTDATA.
+ * taken out as above.  A file that crosses the embedded size has left its
+ * inode already (hammer2_resize_prepare()).
  */
 static void
 hammer2_extend_file(hammer2_inode_t *ip, hammer2_key_t nsize)
 {
-	hammer2_key_t osize;
-
 	hammer2_mtx_assert_locked(&ip->lock);
 
 	KKASSERT((ip->flags & HAMMER2_INODE_RESIZED) == 0);
-	osize = ip->meta.size;
-
 	hammer2_inode_modify(ip);
-	ip->osize = osize;
+	ip->osize = ip->meta.size;
 	ip->meta.size = nsize;
-	if (osize <= HAMMER2_EMBEDDED_BYTES && nsize > HAMMER2_EMBEDDED_BYTES) {
-		atomic_set_int(&ip->flags, HAMMER2_INODE_RESIZED);
-		hammer2_inode_chain_sync(ip);
-	}
 }
 
 /*
@@ -1691,6 +1732,11 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 	if (resize) {
 		if (!S_ISREG(inode->i_mode))
 			return (-EINVAL);
+		hammer2_trans_init(ip->pmp, 0);
+		error = hammer2_resize_prepare(inode, attr->ia_size);
+		hammer2_trans_done(ip->pmp, HAMMER2_TRANS_SIDEQ);
+		if (error)
+			return (error);
 		if (attr->ia_size < i_size_read(inode)) {
 			truncate_setsize(inode, attr->ia_size);
 			error = hammer2_zero_tail(inode, attr->ia_size);
@@ -1757,8 +1803,13 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 	ts = inode_get_ctime(inode);
 	ip->meta.ctime = hammer2_timespec_to_time(&ts);
 
+	/*
+	 * Linux: a refusal is told here.  The size has changed in memory and
+	 * the blocks are owed to the next sync, which tells it again.
+	 */
 	if (ip->flags & HAMMER2_INODE_RESIZED)
-		hammer2_inode_chain_sync(ip);
+		error = hammer2_vfs_errno(hammer2_error_to_errno(
+		    hammer2_inode_chain_sync(ip)));
 	hammer2_inode_unlock(ip);
 	hammer2_trans_done(ip->pmp, HAMMER2_TRANS_SIDEQ);
 	return (error);
@@ -2929,6 +2980,11 @@ hammer2_fallocate_locked(struct file *file, int mode, loff_t offset,
 		error = inode_newsize_ok(inode, end);
 		if (error)
 			return (error);
+		hammer2_trans_init(ip->pmp, 0);
+		error = hammer2_resize_prepare(inode, end);
+		hammer2_trans_done(ip->pmp, HAMMER2_TRANS_SIDEQ);
+		if (error)
+			return (error);
 		/* As ->setattr does: the old tail block must not reappear. */
 		error = hammer2_zero_tail(inode, isize);
 		if (error)
@@ -2936,9 +2992,6 @@ hammer2_fallocate_locked(struct file *file, int mode, loff_t offset,
 		hammer2_trans_init(ip->pmp, 0);
 		hammer2_inode_lock(ip, 0);
 		hammer2_extend_file(ip, end);
-		hammer2_inode_modify(ip);
-		if (ip->flags & HAMMER2_INODE_RESIZED)
-			hammer2_inode_chain_sync(ip);
 		hammer2_inode_unlock(ip);
 		hammer2_trans_done(ip->pmp, HAMMER2_TRANS_SIDEQ);
 		truncate_setsize(inode, end);
@@ -3264,9 +3317,8 @@ hammer2_write_begin(const struct kiocb *iocb,
  * data faulted in; that is the generic writer's contract.
  *
  * The extend takes ip->lock under the folio lock, which is the order the
- * read path already uses in hammer2_read_folio().  Crossing the embedded
- * size is upstream's RESIZED plus chain sync, inside the transaction the
- * write iterator opened.
+ * read path already uses in hammer2_read_folio().  A file that crosses the
+ * embedded size has left its inode already (hammer2_resize_prepare()).
  */
 static int
 hammer2_write_end(const struct kiocb *iocb __maybe_unused,
@@ -3290,11 +3342,6 @@ hammer2_write_end(const struct kiocb *iocb __maybe_unused,
 			hammer2_inode_modify(ip);
 			ip->osize = ip->meta.size;
 			ip->meta.size = end;
-			if (ip->osize <= HAMMER2_EMBEDDED_BYTES &&
-			    end > HAMMER2_EMBEDDED_BYTES) {
-				atomic_set_int(&ip->flags, HAMMER2_INODE_RESIZED);
-				hammer2_inode_chain_sync(ip);
-			}
 			hammer2_mtx_unlock(&ip->lock);
 			i_size_write(inode, end);
 		}

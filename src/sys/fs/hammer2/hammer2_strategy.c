@@ -1288,8 +1288,12 @@ zero_write(char *data, hammer2_inode_t *ip, hammer2_chain_t **parentp,
 			}
 		} else {
 			/* chain->error ok for deletion */
-			hammer2_chain_delete(*parentp, chain, mtid,
+			int error = hammer2_chain_delete(*parentp, chain, mtid,
 			    HAMMER2_DELETE_PERMANENT);
+
+			/* XXX Linux: the old bytes stay, so the write failed */
+			if (*errorp == 0)
+				*errorp = error;
 		}
 		atomic_set_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
 		hammer2_chain_unlock(chain);

@@ -4372,6 +4372,7 @@ hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor __maybe_unused)
 	hammer2_depend_t *depend, *depend_next;
 	struct inode *vp;	/* XXX Linux: was struct vnode * */
 	uint32_t pass2;
+	int owed;	/* Linux */
 	int error, dorestart;
 	int roothold = 0, rootfree = 0;	/* XXX */
 #if defined(HAMMER2_LOCKDEBUG)
@@ -4595,14 +4596,15 @@ restart:
 		 * we must do so.  Then sync and flush it.  The flush should
 		 * update the parent.
 		 */
+		owed = 0;	/* XXX Linux: what the backend refused */
 		if (ip->flags & HAMMER2_INODE_DELETING) {
 			debug_hprintf("inum %016llx destroy\n",
 			    (long long)ip->meta.inum);
-			hammer2_inode_chain_des(ip);
+			owed = hammer2_inode_chain_des(ip);	/* Linux */
 		} else if (ip->flags & HAMMER2_INODE_CREATING) {
 			debug_hprintf("inum %016llx insert\n",
 			    (long long)ip->meta.inum);
-			hammer2_inode_chain_ins(ip);
+			owed = hammer2_inode_chain_ins(ip);	/* Linux */
 		}
 
 		/*
@@ -4622,19 +4624,19 @@ restart:
 		 */
 		debug_hprintf("inum %016llx pinum %016llx chain-sync\n",
 		    (long long)ip->meta.inum, (long long)ip->meta.iparent);
-		hammer2_sync_error(pmp, ip,
-		    hammer2_inode_chain_sync(ip));	/* Linux */
+		owed |= hammer2_inode_chain_sync(ip);
 
 		if (ip == pmp->iroot)
-			hammer2_sync_error(pmp, ip, hammer2_inode_chain_flush(ip,
-			    HAMMER2_XOP_INODE_STOP));	/* Linux */
+			owed |= hammer2_inode_chain_flush(ip,
+			    HAMMER2_XOP_INODE_STOP);
 		else
-			hammer2_sync_error(pmp, ip, hammer2_inode_chain_flush(ip,
-			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC));
+			owed |= hammer2_inode_chain_flush(ip,
+			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC);
+		hammer2_sync_error(pmp, ip, owed);	/* Linux */
 		if (vp) {
 			if ((ip->flags & (HAMMER2_INODE_MODIFIED |
 			    HAMMER2_INODE_RESIZED |
-			    HAMMER2_INODE_DIRTYDATA)) == 0) {
+			    HAMMER2_INODE_DIRTYDATA)) == 0 || owed) {
 				/*
 				 * DragonFly uses DragonFly's vsyncscan specific
 				 * vclrisdirty() here.
@@ -4646,6 +4648,18 @@ restart:
 			vp = NULL; /* safety */
 		}
 		atomic_clear_int(&ip->flags, HAMMER2_INODE_SYNCQ_PASS2);
+		/*
+		 * XXX Linux: what found no space is owed to the next sync, the
+		 * inode in memory being the only one that knows.  Queued once
+		 * PASS2 is clear, or this sync would restart for it without
+		 * end, and not in an unmount, whose last sync has none after
+		 * it to take the reference.  An inode that cannot be read is
+		 * told once and tried at its next change: queued, it would
+		 * fail every fsync(2) of every file from here on.
+		 */
+		if ((owed & HAMMER2_ERROR_ENOSPC) &&
+		    pmp->mp && (pmp->mp->s_flags & SB_ACTIVE))
+			hammer2_inode_delayed_sideq(ip);
 		hammer2_inode_unlock(ip); /* unlock+drop */
 		/* ip pointer invalid */
 

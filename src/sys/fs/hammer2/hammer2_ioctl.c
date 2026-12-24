@@ -820,9 +820,10 @@ hammer2_ioctl_pfs_create(hammer2_inode_t *ip, void *data)
 		hammer2_chain_unlock(nchain);
 		hammer2_inode_ref(nip);
 		hammer2_inode_unlock(nip);
-		hammer2_inode_chain_sync(nip);
-		hammer2_inode_chain_flush(nip,
-		    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC);
+		error = hammer2_inode_chain_sync(nip);	/* XXX was dropped */
+		if (error == 0)
+			error = hammer2_inode_chain_flush(nip,
+			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC);
 		hammer2_inode_drop(nip);
 		/* nip is dead */
 
@@ -839,7 +840,10 @@ hammer2_ioctl_pfs_create(hammer2_inode_t *ip, void *data)
 		 * that fails leaves no data, and the PFS is created on media
 		 * but not associated, as a failed flush would leave it.
 		 */
-		if (nchain->data == NULL) {
+		if (error) {
+			hprintf("PFS %s created but not written, error %08x\n",
+			    pfs->name, error);
+		} else if (nchain->data == NULL) {
 			error = nchain->error ? nchain->error :
 			    HAMMER2_ERROR_EIO;
 			hprintf("PFS %s created but not read back, error %08x\n",
@@ -1599,9 +1603,10 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		hammer2_chain_unlock(nchain);
 		hammer2_inode_ref(nip);
 		hammer2_inode_unlock(nip);
-		hammer2_inode_chain_sync(nip);
-		hammer2_inode_chain_flush(nip,
-		    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC);
+		error = hammer2_inode_chain_sync(nip);	/* XXX was dropped */
+		if (error == 0)
+			error = hammer2_inode_chain_flush(nip,
+			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC);
 		    /* XXX | HAMMER2_XOP_VOLHDR */
 		hammer2_inode_drop(nip);
 		/* nip is dead */
@@ -1610,7 +1615,10 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 
 		hammer2_chain_lock(nchain, HAMMER2_RESOLVE_ALWAYS);
 		/* XXX Linux: read back as in hammer2_ioctl_pfs_create() */
-		if (nchain->data == NULL) {
+		if (error) {
+			hprintf("snapshot %s created but not written, error %08x\n",
+			    name, error);
+		} else if (nchain->data == NULL) {
 			error = nchain->error ? nchain->error :
 			    HAMMER2_ERROR_EIO;
 			hprintf("snapshot %s created but not read back, error %08x\n",

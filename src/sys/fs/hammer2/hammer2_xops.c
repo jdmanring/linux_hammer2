@@ -1198,9 +1198,13 @@ hammer2_xop_inode_create_ins(hammer2_xop_t *arg, void *scratch, int clindex)
 	chain = hammer2_chain_lookup(&parent, &key_next, xop->lhc, xop->lhc,
 	    &error, 0);
 	if (chain) {
-		error = HAMMER2_ERROR_EEXIST;
+		/* XXX not an error where an earlier try inserted this one */
+		error = chain == xop->head.ip1->cluster.array[clindex].chain ?
+		    0 : HAMMER2_ERROR_EEXIST;
 		goto fail;
 	}
+	if (error)	/* XXX the lookup stopped short of the insertion point */
+		goto fail;
 
 	/* (chain) is the detached inode that is being inserted. */
 	chain = hammer2_inode_chain(xop->head.ip1, clindex,
@@ -1269,8 +1273,7 @@ hammer2_xop_inode_destroy(hammer2_xop_t *arg, void *scratch, int clindex)
 	KKASSERT(chain->parent == parent);
 
 	/* We have the correct parent, we can issue the deletion. */
-	hammer2_chain_delete(parent, chain, xop->head.mtid, 0);
-	error = 0;
+	error = hammer2_chain_delete(parent, chain, xop->head.mtid, 0); /* XXX */
 done:
 	hammer2_xop_feed(&xop->head, NULL, clindex, error);
 	if (parent) {
@@ -1442,10 +1445,17 @@ hammer2_xop_inode_chain_sync(hammer2_xop_t *arg, void *scratch, int clindex)
 				KKASSERT(0);
 				break;
 			case HAMMER2_BREF_TYPE_DATA:
-				hammer2_chain_delete(parent, chain,
+				error = hammer2_chain_delete(parent, chain,
 				    xop->head.mtid, HAMMER2_DELETE_PERMANENT);
 				break;
 			}
+			/*
+			 * XXX Upstream drops the status, writes the new size
+			 * and leaves the block, which a later extend reads
+			 * back.  The size waits for the blocks to go.
+			 */
+			if (error)
+				goto done;
 			chain = hammer2_chain_next(&parent, chain, &key_next,
 			    HAMMER2_KEY_MAX, &error,
 			    HAMMER2_LOOKUP_NODATA | HAMMER2_LOOKUP_NODIRECT);
@@ -1493,9 +1503,24 @@ hammer2_xop_inode_chain_sync(hammer2_xop_t *arg, void *scratch, int clindex)
 				wmeta->pfs_clid = ometa.pfs_clid;
 				wmeta->pfs_fsid = ometa.pfs_fsid;
 			}
-			if (xop->clear_directdata)
+			/*
+			 * XXX Linux: asked of the element as well as of the
+			 * caller, whose flag a retry has lost, and a shrink
+			 * inside the inode keeps the bytes below the new end,
+			 * which writeback may have put there since the page
+			 * was cut.
+			 */
+			if (xop->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA) {
+				if (xop->clear_directdata)
+					bzero(parent->data->ipdata.u.data +
+					    xop->meta.size,
+					    HAMMER2_EMBEDDED_BYTES -
+					    xop->meta.size);
+			} else if (xop->clear_directdata ||
+			    (ometa.op_flags & HAMMER2_OPFLAG_DIRECTDATA)) {
 				bzero(&parent->data->ipdata.u.blockset,
 				    sizeof(parent->data->ipdata.u.blockset));
+			}
 		}
 	}
 done:
