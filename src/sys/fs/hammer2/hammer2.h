@@ -852,6 +852,7 @@ struct hammer2_xop_strategy {
 	struct folio		*folio;		/* Linux: was struct buf *bp */
 	struct folio_batch	*siblings;	/* Linux: the block's other folios */
 	char			*block;		/* Linux: a sub-block folio's block, filled once */
+	int			pblksize;	/* Linux: decided once, with block */
 };
 
 struct hammer2_xop_bmap {

@@ -3260,6 +3260,24 @@ hammer2_write_begin(const struct kiocb *iocb,
 	int error;
 
 	/*
+	 * Linux: a file of half a block or less is cached in what it needs
+	 * and not in a block, so that a tree of small files does not hold
+	 * sixteen times its size.  A folio is asked for as large as the
+	 * write, or as the pages before it: the file's folios then add up to
+	 * the power of two its block takes on the media
+	 * (hammer2_calc_physical()), which the reserve counts dirty bytes
+	 * for.
+	 */
+	if (pos + len <= HAMMER2_PBUFSIZE / 2 &&
+	    i_size_read(inode) <= HAMMER2_PBUFSIZE / 2) {
+		folio = write_begin_get_folio(iocb, mapping, index,
+		    max_t(size_t, len, index << PAGE_SHIFT));
+		if (IS_ERR(folio))
+			return (PTR_ERR(folio));
+		goto found;
+	}
+
+	/*
 	 * Ask for the block, at the block's own index.  The page cache
 	 * sizes a new folio by the alignment of the index it is asked at
 	 * as well as by the order asked for, so asked at the write's own
@@ -3311,6 +3329,7 @@ hammer2_write_begin(const struct kiocb *iocb,
 	if (IS_ERR(folio))
 		return (PTR_ERR(folio));
 
+found:
 	/*
 	 * Linux: a folio smaller than its block, in a block the file reaches,
 	 * is read even when the write covers it, so a block the masters
@@ -3477,7 +3496,7 @@ hammer2_writepages(struct address_space *mapping,
 	char *block;
 	bool wrote = false;
 	unsigned int i;
-	int error = 0, held, lblksize;
+	int error = 0, held, lblksize, pblksize;
 
 	/*
 	 * A lease holder past its bound writes no file data: the folios stay
@@ -3495,7 +3514,17 @@ hammer2_writepages(struct address_space *mapping,
 		held = 0;
 		lblksize = hammer2_calc_logical(ip, folio_pos(folio), &lbase,
 		    NULL);
-		if (folio_size(folio) < (size_t)lblksize) {
+		/*
+		 * What the media holds of the block is as large as the file
+		 * reaches into it, so one folio can hold all of a small
+		 * file's.  Decided here once: a file growing meanwhile
+		 * dirties the block again, or leaves it as a short one, which
+		 * reads as zeros past its end.
+		 */
+		pblksize = hammer2_calc_physical(ip, lbase);
+		if (folio_size(folio) < (size_t)lblksize &&
+		    (folio_pos(folio) != (loff_t)lbase ||
+		    folio_size(folio) < (size_t)pblksize)) {
 			/*
 			 * A folio smaller than its block: the block is filled
 			 * once, under the file's order so no ordered XOP on
@@ -3536,6 +3565,7 @@ hammer2_writepages(struct address_space *mapping,
 		xop->folio = folio;
 		xop->siblings = &siblings;
 		xop->block = block;
+		xop->pblksize = pblksize;
 		xop->lbase = folio_pos(folio);
 		/* the descriptor takes the order, or the fill above holds it */
 		hammer2_xop_start_except(&xop->head,

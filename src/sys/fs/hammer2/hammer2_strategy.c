@@ -1457,7 +1457,8 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 			/* Now write the related dio. */
 			if (ioflag & IO_SYNC)
 				hammer2_io_bwrite(&dio);
-			else if (ioflag & IO_ASYNC)
+			else if ((ioflag & IO_ASYNC) &&
+			    chain->bytes == HAMMER2_PBUFSIZE) /* XXX Linux */
 				hammer2_io_bawrite(&dio);
 			else
 				hammer2_io_bdwrite(&dio);
@@ -1631,7 +1632,14 @@ hammer2_write_bp(hammer2_chain_t *chain, char *data, int ioflag, int pblksize,
 		/* Now write the related dio. */
 		if (ioflag & IO_SYNC)
 			hammer2_io_bwrite(&dio);
-		else if (ioflag & IO_ASYNC)
+		/*
+		 * XXX Linux: only a block that is the whole device buffer.  A
+		 * smaller one shares the buffer with the blocks written next,
+		 * each of which would wait for the write the last one began
+		 * and write the buffer again.
+		 */
+		else if ((ioflag & IO_ASYNC) &&
+		    chain->bytes == HAMMER2_PBUFSIZE)
 			hammer2_io_bawrite(&dio);
 		else
 			hammer2_io_bdwrite(&dio);
@@ -1987,30 +1995,21 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	unsigned int i;	/* Linux */
 	int whole = 0;	/* Linux: the core is reading the folio itself */
 	uint64_t before = 0;	/* Linux: the folio's hash around the read */
-	int error, lblksize, pblksize, comp_size;
+	int error, pblksize, comp_size;
 	int comp_algo = READ_ONCE(ip->meta.comp_algo);	/* Linux: once */
 	char *comp_buffer;
 
-	lblksize = hammer2_calc_logical(ip, lbase, &lbase, NULL);
-	pblksize = hammer2_calc_physical(ip, lbase);
-	KKASSERT(lblksize <= MAXPHYS);
-	if (folio_size(folio) < (size_t)lblksize) {	/* Linux */
+	hammer2_calc_logical(ip, lbase, &lbase, NULL);
+	pblksize = xop->pblksize;
+	if (xop->block) {	/* Linux */
 		/*
 		 * The block hammer2_writepages() filled once for every
 		 * element (hammer2_strategy_fill()).
 		 */
 		bio_data = xop->block;
-		if (WARN_ONCE(bio_data == NULL,
-		    "hammer2: sub-block write at %llx with no block\n",
-		    (unsigned long long)xop->lbase)) {
-			comp_buffer = NULL;
-			hammer2_xop_feed(&xop->head, NULL, clindex,
-			    HAMMER2_ERROR_EIO);
-			goto done;
-		}
 	} else {
 		/*
-		 * Linux: a folio that is the whole block is handed to the
+		 * Linux: a folio that holds the whole block is handed to the
 		 * core as it is.  The core reads the buffer and never
 		 * writes it (the compressor, the check code, the dedup
 		 * probe and the copy into the device buffer all take it
