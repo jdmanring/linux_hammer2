@@ -1310,18 +1310,22 @@ hammer2_inode_revalidate(struct inode *inode, int force)
  * only loads from a mapping sees what the last verified pass brought.  s_umount
  * keeps the inodes and is tried, since an unmount holds it while it stops this
  * thread; hammer2_mntlk, tried as well, keeps the superblock until then.  A
- * file that cannot be read keeps none of the others from it; a peer that does
- * not answer ends the walk, since it would be waited for at each.  The next
- * poll asks for what is left.  EAGAIN when a lock was busy, else 0.
+ * file that cannot be read keeps none of the others from it.  One whose error
+ * took half a request's bound ends the walk, since a silent peer would be
+ * waited for at each; the error does not say so, a peer's media error and a
+ * link that is down reading ENOTCONN as well, and both of those at once.  The
+ * next poll asks for what is left.  EAGAIN when hammer2_mntlk was busy, else 0.
  */
 int
 hammer2_mapped_refresh(hammer2_pfs_t *pmp)
 {
 	struct inode *inode, *old = NULL;
 	struct super_block *sb;
+	unsigned long half, t0;
 	unsigned int gen;
 	int error = 0, e, n = 0;
 
+	half = msecs_to_jiffies(READ_ONCE(hammer2_remote_timeout_ms) / 2);
 	gen = atomic_read_acquire(&pmp->cache_gen);
 	if (READ_ONCE(pmp->cache_mapped) == gen)
 		return (0);
@@ -1347,18 +1351,18 @@ hammer2_mapped_refresh(hammer2_pfs_t *pmp)
 		spin_unlock(&sb->s_inode_list_lock);
 		iput(old);	/* the reference that kept our place */
 		old = inode;
-#if defined(HAMMER2_LOCKDEBUG)
-		if (xchg(&hammer2_mapped_fail, 0))
-			e = EIO;
-		else
-#endif
+		t0 = jiffies;
 		e = hammer2_inode_revalidate(inode, 0);
+#if defined(HAMMER2_LOCKDEBUG)
+		if (READ_ONCE(hammer2_mapped_fail))
+			e = xchg(&hammer2_mapped_fail, 0);
+#endif
 		if (e && e != ESTALE)	/* whose next fault answers SIGBUS */
 			error = e;
 		++n;
 		cond_resched();
 		spin_lock(&sb->s_inode_list_lock);
-		if (e == ETIMEDOUT || e == ENOTCONN ||
+		if ((e && time_after_eq(jiffies, t0 + half)) ||
 		    rwsem_is_contended(&sb->s_umount))
 			break;
 	}
