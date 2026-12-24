@@ -57,9 +57,8 @@
  * return and the spin would otherwise be released twice.  All three are
  * in README.porting.md.
  *
- * The spin lock is a rw_semaphore in this port and so it may be released
- * around the sleeps below, which is what makes ssleep() expressible here
- * at all.  That is FreeBSD's choice, whose sx(9) sleeps too.
+ * The spin lock is let go around the sleeps below by ssleep(), which
+ * hammer2_os.h gives on the queue wakeup() wakes, as DragonFly's does.
  */
 
 void
@@ -331,7 +330,7 @@ ccms_thread_lock_owned(ccms_cst_t *cst)
  * That leaves P3's lockdep criterion unmet, because lockdep reports only
  * on a lock it sees taken.  This is the smallest path that takes it: two
  * kernel threads acquire, upgrade, downgrade and release one CST, through
- * the sleeps the lock's own loops use, under the kernel's rw_semaphore and
+ * the sleeps the lock's own loops use, under the kernel's rwlock and
  * wait queue, which is the only place lockdep's class for this spin exists.
  *
  * It is not the concurrency test.  test/hammer2-ccms-concurrent.c is that,

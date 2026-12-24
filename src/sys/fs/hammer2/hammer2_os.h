@@ -1056,10 +1056,12 @@ hammer2_mtx_sleep(hammer2_lkc_t *c, hammer2_mtx_t *p,
 #endif
 
 /*
- * hammer2_spin is a spinlock in DragonFly and on no port. The 62
- * port-relevant acquire sites were audited: none sleeps under the lock and
- * none is reachable from an I/O completion path, since the physical
- * buffers live in the block device page cache and complete there.
+ * hammer2_spin is a spinlock in DragonFly, shared and exclusive, and here a
+ * rwlock_t.  The BSD ports take a sleeping lock for it, as this one did
+ * until a lookup's dozen of them read as a cost.  No holder sleeps, which
+ * the core was written for and a kernel with CONFIG_DEBUG_ATOMIC_SLEEP
+ * checks, and none is reached from an I/O completion, so the interrupts
+ * stay on.
  */
 /*
  * Linux: a chain's core spinlock is taken bottom-up, child before parent,
@@ -1070,7 +1072,7 @@ hammer2_mtx_sleep(hammer2_lkc_t *c, hammer2_mtx_t *p,
  * needed; every other spinlock keeps its call site's class.
  */
 struct hammer2_spin_wrapper {
-	struct rw_semaphore lock;
+	rwlock_t lock;
 };
 
 typedef struct hammer2_spin_wrapper hammer2_spin_t;
@@ -1078,13 +1080,14 @@ typedef struct hammer2_spin_wrapper hammer2_spin_t;
 #define hammer2_spin_init(p, s)						\
 	do {								\
 		static struct lock_class_key __key;			\
-		__init_rwsem(&(p)->lock, (s), &__key);			\
+		rwlock_init(&(p)->lock);				\
+		lockdep_set_class_and_name(&(p)->lock, &__key, (s));	\
 	} while (0)
 
 static inline void
 hammer2_spin_ex(hammer2_spin_t *p)
 {
-	down_write(&p->lock);
+	write_lock(&p->lock);
 }
 
 /*
@@ -1102,25 +1105,25 @@ hammer2_spin_ex(hammer2_spin_t *p)
 static inline void
 hammer2_spin_ex_nested(hammer2_spin_t *p, unsigned int subclass)
 {
-	down_write_nested(&p->lock, subclass);
+	write_lock_nested(&p->lock, subclass);
 }
 
 static inline void
 hammer2_spin_sh(hammer2_spin_t *p)
 {
-	down_read(&p->lock);
+	read_lock(&p->lock);
 }
 
 static inline void
 hammer2_spin_unex(hammer2_spin_t *p)
 {
-	up_write(&p->lock);
+	write_unlock(&p->lock);
 }
 
 static inline void
 hammer2_spin_unsh(hammer2_spin_t *p)
 {
-	up_read(&p->lock);
+	read_unlock(&p->lock);
 }
 
 /*
@@ -1164,7 +1167,7 @@ hammer2_spin_destroy(hammer2_spin_t *p __always_unused)
 }
 
 #ifdef HAMMER2_INVARIANTS
-#define hammer2_spin_assert_locked(p)	BUG_ON(!rwsem_is_locked(&(p)->lock))
+#define hammer2_spin_assert_locked(p)	BUG_ON(!rwlock_is_locked(&(p)->lock))
 #define hammer2_spin_assert_unlocked(p)	lockdep_assert_not_held(&(p)->lock)
 #define hammer2_spin_assert_ex(p)	hammer2_spin_assert_locked(p)
 #define hammer2_spin_assert_sh(p)	hammer2_spin_assert_locked(p)
