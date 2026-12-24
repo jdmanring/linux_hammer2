@@ -567,27 +567,17 @@ kdmsg_iocom_thread_wr(void *arg)
 			 * succeeded even if it failed.
 			 */
 			lockmgr(&iocom->msglk, LK_RELEASE);
+			/* XXX Linux: both in one write, upstream makes two */
+			abytes = DMSG_DOALIGN(msg->aux_size);
 			error = fp_write(iocom->msg_fp, &msg->any,
-					 msg->hdr_size, &res, UIO_SYSSPACE);
-			if (error || res != msg->hdr_size) {
+					 msg->hdr_size, msg->aux_data, abytes,
+					 &res, UIO_SYSSPACE);
+			if (error || res != msg->hdr_size + abytes) {
 				if (error == 0)
 					error = EINVAL;
 				lockmgr(&iocom->msglk, LK_EXCLUSIVE);
 				kdmsg_state_cleanuptx(msg);
 				break;
-			}
-			if (msg->aux_size) {
-				abytes = DMSG_DOALIGN(msg->aux_size);
-				error = fp_write(iocom->msg_fp,
-						 msg->aux_data, abytes,
-						 &res, UIO_SYSSPACE);
-				if (error || res != abytes) {
-					if (error == 0)
-						error = EINVAL;
-					lockmgr(&iocom->msglk, LK_EXCLUSIVE);
-					kdmsg_state_cleanuptx(msg);
-					break;
-				}
 			}
 			lockmgr(&iocom->msglk, LK_EXCLUSIVE);
 			kdmsg_state_cleanuptx(msg);
@@ -642,7 +632,13 @@ kdmsg_iocom_thread_wr(void *arg)
 		kdmsg_drain_msgq(iocom);
 		kdmsg_simulate_failure(&iocom->state0, 0, DMSG_ERR_LOSTLINK);
 
-		lksleep(iocom, &iocom->msglk, 0, "clstrtk", hz / 2);
+		/* XXX Linux: no sleep where that was all; nothing would end it */
+		if (TAILQ_FIRST(&iocom->msgq) == NULL &&
+		    BSD_RB_ROOT(&iocom->staterd_tree) == NULL &&
+		    BSD_RB_ROOT(&iocom->statewr_tree) == NULL &&
+		    iocom->conn_state == NULL)
+			break;
+		lksleep(iocom, &iocom->msglk, 0, "clstrtk", max(hz / 100, 1));
 
 		if ((int)(getticks() - save_ticks) > hz*2 && didwarn == 0) { /* XXX */
 			didwarn = 1;

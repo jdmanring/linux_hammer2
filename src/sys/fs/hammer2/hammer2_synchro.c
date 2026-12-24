@@ -1494,7 +1494,7 @@ hammer2_sync_mntlk(hammer2_thread_t *thr)
 			thr->lock_busy = 1;
 			return (0);
 		}
-		schedule_timeout_uninterruptible(msecs_to_jiffies(5));
+		usleep_range(200, 400);
 	}
 	return (1);
 }

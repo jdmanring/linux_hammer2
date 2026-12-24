@@ -272,6 +272,13 @@ hammer2_cluster_tail(hammer2_peer_t *peer, struct file *fp)
 	 */
 	peer->iocom.auto_callback = HAMMER2_CTL_NOCONNFIX ? NULL : hammer2_autodmsg;
 	peer->iocom.swap_callback = hammer2_link_swap;	/* XXX Linux */
+	/*
+	 * XXX Linux: a small message is sent as it is written, whatever the
+	 * program that made the socket chose; behind one still on its way it
+	 * would wait for the peer's delayed acknowledgment.
+	 */
+	if (sk_is_tcp(sock_from_file(fp)->sk))
+		tcp_sock_set_nodelay(sock_from_file(fp)->sk);
 	/* XXX Linux: the first entry keeps upstream's thread names */
 	if (peer == peer->hmp->peers)
 		ksnprintf(name, sizeof(name), "hammer2");
@@ -1075,7 +1082,7 @@ again:
 	while (!hammer2_lk_tryex(&hammer2_mntlk)) {
 		if (!READ_ONCE(l->hooked))
 			return;
-		schedule_timeout_uninterruptible(msecs_to_jiffies(10));
+		usleep_range(200, 400);
 	}
 	if (!hammer2_link_claim(hmp, l)) {
 		hammer2_lk_unlock(&hammer2_mntlk);

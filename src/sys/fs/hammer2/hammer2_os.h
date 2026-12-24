@@ -1927,12 +1927,19 @@ extern unsigned int hammer2_send_hold_ms;	/* Linux */
 void hammer2_debug_hold(unsigned int ms, const char *what);	/* Linux */
 #endif
 
-/* Linux */
+/*
+ * Linux: a message's header and its data in one write, and so in one TLS
+ * record and one segment where they fit; aux is NULL for a header alone.
+ */
 static inline int
-fp_write(struct file *fp, const void *buf, size_t nbytes, long *res,
-    int space)
+fp_write(struct file *fp, const void *buf, size_t hbytes, const void *aux,
+    size_t abytes, long *res, int space)
 {
-	struct kvec iov = { .iov_base = (void *)buf, .iov_len = nbytes };
+	struct kvec iov[2] = {
+		{ .iov_base = (void *)buf, .iov_len = hbytes },
+		{ .iov_base = (void *)aux, .iov_len = abytes },
+	};
+	size_t nbytes = hbytes + abytes;
 	struct iov_iter iter;
 	long n;
 	int error = 0;
@@ -1947,7 +1954,7 @@ fp_write(struct file *fp, const void *buf, size_t nbytes, long *res,
 #if defined(HAMMER2_LOCKDEBUG)
 	hammer2_debug_hold(READ_ONCE(hammer2_send_hold_ms), "cluster send");
 #endif
-	iov_iter_kvec(&iter, ITER_SOURCE, &iov, 1, nbytes);
+	iov_iter_kvec(&iter, ITER_SOURCE, iov, abytes ? 2 : 1, nbytes);
 	n = vfs_iter_write(fp, &iter, NULL, RWF_NOSIGNAL);
 	if (n < 0) {
 		error = (int)-n;	/* the core's errnos are positive */

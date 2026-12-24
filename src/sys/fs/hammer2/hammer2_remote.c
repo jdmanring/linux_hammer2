@@ -1273,7 +1273,7 @@ hammer2_remote_pfs(struct hammer2_remote_req *req, int *clindexp,
 			*errorp = HAMMER2_ERROR_ETIMEDOUT;
 			return (NULL);
 		}
-		schedule_timeout_uninterruptible(msecs_to_jiffies(10));
+		usleep_range(200, 400);
 	}
 	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
 		if (pmp->iroot == NULL)
