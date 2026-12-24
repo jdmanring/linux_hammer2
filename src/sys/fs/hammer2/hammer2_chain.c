@@ -5073,6 +5073,14 @@ hammer2_chain_delete_obref(hammer2_chain_t *parent, hammer2_chain_t *chain,
 	return (error);
 }
 
+/* Linux: an element in use whose range ends below the key */
+static inline bool
+hammer2_base_ends_before(const hammer2_blockref_t *bref, hammer2_key_t key)
+{
+	return (bref->type != HAMMER2_BREF_TYPE_EMPTY && bref->key <= key &&
+	    bref->key + ((hammer2_key_t)1 << bref->keybits) - 1 < key);
+}
+
 /*
  * Returns the index of the nearest element in the blockref array >= elm.
  * Returns (count) if no element could be found.
@@ -5091,7 +5099,7 @@ hammer2_base_find(hammer2_chain_t *parent, hammer2_blockref_t *base, int count,
 {
 	hammer2_blockref_t *scan;
 	hammer2_key_t scan_end;
-	int i, limit;
+	int i, limit, lo, hi, mid, n;
 
 	/*
 	 * Require the live chain's already have their core's counted
@@ -5110,53 +5118,55 @@ hammer2_base_find(hammer2_chain_t *parent, hammer2_blockref_t *base, int count,
 	 * We can avoid trailing empty entries on live chains, otherwise
 	 * we might have to check the whole block array.
 	 */
-	i = parent->cache_index;	/* SMP RACE OK */
-	cpu_ccfence();
 	limit = parent->core.live_zero;
+	if (limit <= 0)
+		return (count);
+	KKASSERT(limit <= count);
+	i = READ_ONCE(parent->cache_index);	/* SMP RACE OK */
 	if (i >= limit)
 		i = limit - 1;
 	if (i < 0)
 		i = 0;
-	KKASSERT(i < count);
-
-	/* Search backwards. */
-	scan = &base[i];
-	while (i > 0 && (scan->type == HAMMER2_BREF_TYPE_EMPTY ||
-	    scan->key > key_beg)) {
-		--scan;
-		--i;
-	}
-	parent->cache_index = i;
 
 	/*
-	 * Search forwards, stop when we find a scan element which
-	 * encloses the key or until we know that there are no further
-	 * elements.
+	 * XXX Linux: the element that encloses the key or follows it, by
+	 * halves.  Upstream walks to it from the cached index, which for a
+	 * directory's hashed names is half the table at a cache miss an
+	 * element.  The table is sorted, which the walk relies on too, and may
+	 * have empty elements anywhere, which are stepped over.
 	 */
-	while (i < count) {
-		if (scan->type != HAMMER2_BREF_TYPE_EMPTY) {
-			scan_end = scan->key +
-			    ((hammer2_key_t)1 << scan->keybits) - 1;
-			if (scan->key > key_beg || scan_end >= key_beg)
-				break;
-		}
-		if (i >= limit)
-			return (count);
-		++scan;
+	if (hammer2_base_ends_before(&base[i], key_beg))
 		++i;
-	}
-	if (i != count) {
-		parent->cache_index = i;
-		if (i >= limit) {
-			i = count;
-		} else {
-			scan_end = scan->key +
-			    ((hammer2_key_t)1 << scan->keybits);
-			if (scan_end && (*key_nextp > scan_end ||
-			    *key_nextp == 0))
-				*key_nextp = scan_end;
+	if (i < limit && base[i].type != HAMMER2_BREF_TYPE_EMPTY &&
+	    !hammer2_base_ends_before(&base[i], key_beg) &&
+	    (i == 0 || hammer2_base_ends_before(&base[i - 1], key_beg)))
+		goto found;
+	lo = 0;
+	hi = limit;
+	i = count;
+	while (lo < hi) {
+		mid = lo + (hi - lo) / 2;
+		for (n = mid; n < hi; ++n)
+			if (base[n].type != HAMMER2_BREF_TYPE_EMPTY)
+				break;
+		if (n < hi && hammer2_base_ends_before(&base[n], key_beg)) {
+			lo = n + 1;
+			continue;
 		}
+		if (n < hi)
+			i = n;
+		hi = mid;
 	}
+	if (i == count)
+		return (count);
+found:
+	if (READ_ONCE(parent->cache_index) != i)	/* Linux: a shared line */
+		WRITE_ONCE(parent->cache_index, i);
+	scan = &base[i];
+	scan_end = scan->key + ((hammer2_key_t)1 << scan->keybits);
+	if (scan_end && (*key_nextp > scan_end || *key_nextp == 0))
+		*key_nextp = scan_end;
+
 	return (i);
 }
 
