@@ -87,6 +87,7 @@
 static int hammer2_vop_setattr(const struct mnt_idmap *, struct dentry *,
     struct iattr *);
 static int hammer2_zero_tail(struct inode *, loff_t);	/* Linux */
+static void hammer2_small_dirty(struct inode *, pgoff_t, pgoff_t);	/* Linux */
 static int hammer2_resize_prepare(struct inode *, loff_t);	/* Linux */
 static int hammer2_remove_locked(struct inode *, struct dentry *,
     struct inode *, int);	/* Linux */
@@ -1705,6 +1706,75 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 }
 
 /*
+ * Linux: after a folio of a file of half a block or less is dirtied,
+ * dirty the rest of what its block takes on the media; first to next is
+ * the folio already dirtied.  Such a file is written as that block
+ * whatever part of it changed, and the reserve judges a write by the
+ * bytes dirty in the page cache (hammer2_enospace_dirty()), so the count
+ * covers the allocation only when dirty folios cover the block.  Counted
+ * by the one folio a write landed in, one byte rewritten in each of
+ * 13,541 cold files of 20 KiB was accepted on a volume with room for
+ * under half of their blocks, and the commit that ran out kept none of
+ * them.  A folio of the file the cache does not hold is read, which is
+ * the read a partial overwrite of a block's folio makes; one that cannot
+ * be read is left, and the writeback's fill reads it again and fails the
+ * write with the error.  Past the end of the file the folios are zero,
+ * as hammer2_zero_tail() leaves them.
+ */
+static void
+hammer2_small_dirty(struct inode *inode, pgoff_t first, pgoff_t next)
+{
+	struct address_space *mapping = inode->i_mapping;
+	loff_t isize = i_size_read(inode);
+	struct folio *folio;
+	pgoff_t index, eof, end;
+	bool locked;
+
+	if (isize > HAMMER2_PBUFSIZE / 2)
+		return;
+	eof = (isize + PAGE_SIZE - 1) >> PAGE_SHIFT;
+	end = max_t(pgoff_t, eof,
+	    hammer2_calc_physical(VTOI(inode), 0) >> PAGE_SHIFT);
+	for (index = 0; index < end; ) {
+		if (index >= first && index < next) {
+			index = next;
+			continue;
+		}
+		if (index < eof)
+			folio = read_mapping_folio(mapping, index, NULL);
+		else
+			folio = filemap_grab_folio(mapping, index);
+		if (IS_ERR(folio)) {
+			index++;
+			continue;
+		}
+		locked = index >= eof;
+		if (!locked && !folio_test_dirty(folio)) {
+			folio_lock(folio);
+			locked = true;
+		}
+		/*
+		 * A truncate stores the size before it empties the cache,
+		 * so under the folio's lock an unchanged size says the folio
+		 * is one the truncate will still reach.  A write fault runs
+		 * beside one.
+		 */
+		if (locked && folio->mapping == mapping &&
+		    i_size_read(inode) == isize) {
+			if (!folio_test_uptodate(folio)) {
+				folio_zero_range(folio, 0, folio_size(folio));
+				folio_mark_uptodate(folio);
+			}
+			folio_mark_dirty(folio);
+		}
+		if (locked)
+			folio_unlock(folio);
+		index = max(index + 1, folio_next_index(folio));
+		folio_put(folio);
+	}
+}
+
+/*
  * Zero the cached tail of the block that holds byte off, from off to the
  * end of the folio, and dirty it so the zeros reach the disk.  This is
  * what nvtruncbuf() and nvextendbuf() do for upstream in the buffer
@@ -1775,6 +1845,7 @@ hammer2_zero_tail(struct inode *inode, loff_t off)
 		folio_unlock(folio);
 		folio_put(folio);
 	}
+	hammer2_small_dirty(inode, 0, 0);	/* Linux: the bytes before off */
 	return (0);
 }
 
@@ -2202,6 +2273,14 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 	    (long long)ip->pmp->free_reserved);
 	if (r > 1)
 		return (VM_FAULT_SIGBUS);
+	if (bytes < HAMMER2_PBUFSIZE) {	/* Linux: the fault's own freeze hold */
+		struct folio *folio = page_folio(vmf->page);
+
+		sb_start_pagefault(inode->i_sb);
+		hammer2_small_dirty(inode, folio->index,
+		    folio_next_index(folio));
+		sb_end_pagefault(inode->i_sb);
+	}
 	return (filemap_page_mkwrite(vmf));
 }
 
@@ -3556,6 +3635,7 @@ hammer2_write_end(const struct kiocb *iocb __maybe_unused,
 	struct inode *inode = mapping->host;
 	hammer2_inode_t *ip = VTOI(inode);
 	loff_t end = pos + copied;
+	pgoff_t first = folio->index, next = folio_next_index(folio);
 
 	if (!folio_test_uptodate(folio)) {
 		if (copied < len)
@@ -3576,6 +3656,8 @@ hammer2_write_end(const struct kiocb *iocb __maybe_unused,
 		atomic_set_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
 	}
 	folio_unlock(folio);
+	if (copied && next - first < HAMMER2_PBUFSIZE >> PAGE_SHIFT)
+		hammer2_small_dirty(inode, first, next);	/* Linux */
 	folio_put(folio);
 	return (copied);
 }
