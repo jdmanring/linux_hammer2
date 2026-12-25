@@ -783,6 +783,14 @@ module_param_named(sync_audit_hold_ms, hammer2_sync_audit_hold_ms, int, 0644);
 int hammer2_sync_audit_early_ms;
 module_param_named(sync_audit_early_ms, hammer2_sync_audit_early_ms, int, 0644);
 /*
+ * Linux: a hold in the snapshot pass between its snapshot and its first
+ * round, so fail_alloc_count can be set past the snapshot's own
+ * allocations and its refusals land in the scan (cluster-sync.sh,
+ * H2_FAULT and H2_FAULT2).  Debug build only; zero holds nothing.
+ */
+int hammer2_sync_scan_hold_ms;
+module_param_named(sync_scan_hold_ms, hammer2_sync_scan_hold_ms, int, 0644);
+/*
  * Linux: the live deferral's wait for a held inode.  A live pass that
  * meets the inode numbered sync_live_defer_inum, its tids equal, replaces
  * it all the same and holds its slave chain locked for

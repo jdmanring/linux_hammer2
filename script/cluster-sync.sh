@@ -278,7 +278,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample k '[  300.900000] hammer2: sync audit held 20000 ms'
 	sample k '[  301.000000] hammer2: sync audit hold ended'
 	sample k '[  299.500000] hammer2: sync audit early held 20000 ms'
-	sample k '[  299.600000] hammer2: sync audit early hold ended'
+	sample k '[  299.600000] hammer2: sync audit early hold ended'; sample k '[  299.700000] hammer2: sync scan held 2000 ms'
 	for f in 'pr_info("hammer2: syncsnap: audit void clindex %d acted %d kept absent %d: the frontend wrote the slave' \
 	    'pr_info("hammer2: syncsnap: audit unread clindex %d failed %d error %d' \
 	    'pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept absent %d after %d pruned verifications; pruning disabled' \
@@ -385,7 +385,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'hammer2: sync audit held' 1
 	pat g 'hammer2: sync audit hold ended' 1
 	pat g 'hammer2: sync audit early held' 1
-	pat g 'hammer2: sync audit early hold ended' 1
+	pat g 'hammer2: sync audit early hold ended' 1; pat g 'sync scan held' 1
 	pat g 'hammer2: sync live defer held' 1
 	pat g 'hammer2: sync live defer hold ended' 1
 	pat a 'hammer2: sync live defer hold ended' 1
@@ -611,7 +611,7 @@ case ${H2_AUDIT:-0}:${H2_PRUNE_K:-12} in
 esac
 # Phase 3d waits up to 120 s for the hold, 60 s for the create and 120 s
 # for the stamps to meet.
-[ "${H2_LIVE_HOLD:-0}" = 0 ] || RUNSECS=$((RUNSECS + 300))
+[ "${H2_LIVE_HOLD:-0}" = 0 ] || RUNSECS=$((RUNSECS + 300)); [ "${H2_FAULT:-0}${H2_FAULT2:-0}" = 00 ] || RUNSECS=$((RUNSECS + 120))
 RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 # Release the volumes and detach them, safely.
 #
@@ -1753,11 +1753,10 @@ mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
 # to it directly, whether or not the slave's ROOT is mounted, which two runs
 # of this phase placed after phase 3 measured (0 updates after phase 2,
 # with the slave unmounted for the write and without). So the freemap
-# allocator is told to refuse the next N allocations HERE, before the
-# pfs-create that starts the thread: the first allocations it sees are the
-# thread's inserts, which fail through the path a full volume fails them
-# on, and the knob clears itself on the Nth refusal. Needs the module built
-# with H2_LOCKDEBUG=1, where the knob exists.
+# allocator is told to refuse the next N allocations inside that pass, in
+# the hold after its snapshot (sync_scan_hold_ms): set ahead of the pass, 16
+# refusals went to three passes' snapshots and none reached a copy. A live
+# pass has none and is armed ahead of the pfs-create. Needs H2_LOCKDEBUG=1.
 #
 # What is read: `fault-failed` is the module's own count of actions that
 # returned non-zero, and a zero there means the window never reached a copy,
@@ -1770,18 +1769,19 @@ mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
 # regardless, so a refused copy compared equal on every later pass and was
 # never retried; that reads here as `fault-failed` above zero and the slave
 # short by those keys at the end, with no pass reporting an error.
-fcount() { kl | grep 'filekeys' | tail -1 | sed -n 's/.* failed \([0-9]*\) .*/\1/p'; }
+fcount() { kl | grep 'filekeys' | tail -1 | sed -n 's/.* failed \([0-9]*\) .*/\1/p'; }; PP=/sys/module/hammer2/parameters
+farm() { if [ -n "${2:-}" ]; then n=0; while [ "$(klog 'sync scan held')" = "$h0" ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done; echo "$2-armed-tenths $n"; fi; echo 1 > $PP/fail_alloc_seen; echo "$1" > $PP/fail_alloc_count; echo 1 > $PP/fail_alloc_after; echo 0 > $PP/sync_scan_hold_ms; }
 if [ "${H2_FAULT:-0}" != 0 ]; then
 	[ -e /sys/module/hammer2/parameters/fail_alloc_count ] || {
 		echo "cluster: COULD-NOT-RUN: H2_FAULT needs the fail_alloc_count knob, which only a module built with H2_LOCKDEBUG=1 has" >&2; exit 2; }
 	echo "h2probe: fault phase begin" > /dev/kmsg
-	echo "$H2_FAULT" > /sys/module/hammer2/parameters/fail_alloc_count
-	echo 1 > /sys/module/hammer2/parameters/fail_alloc_after
+	h0=$(klog 'sync scan held')
+	if [ "$H2SNAP" = 1 ]; then echo 2000 > $PP/sync_scan_hold_ms; else farm "$H2_FAULT"; fi
 fi
 hammer2 -s /mnt/h2s -t SLAVE -u "$clid" pfs-create CL >/dev/null 2>&1 || { echo "slave pfs-create failed"; exit 1; }
 echo "cluster-thread $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 if [ "${H2_FAULT:-0}" != 0 ]; then
-	n=0
+	[ "$H2SNAP" != 1 ] || farm "$H2_FAULT" fault; n=0
 	while [ "$(cat /sys/module/hammer2/parameters/fail_alloc_after)" != 0 ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "fault-window-tenths $n"
 	echo "fault-count-left $(cat /sys/module/hammer2/parameters/fail_alloc_count)"
@@ -1901,8 +1901,8 @@ fi
 # device comes back. Its element joining the pmp starts the thread, whose
 # first pass then finds five keys the master lacks (destroy) and five whose
 # modify_tid differs (replace). H2_FAULT2=N refuses the first N allocations
-# that pass makes, armed before the device comes back, so the refusals land
-# in those two arms rather than in inserts; the window and settle are 2b's.
+# that pass's scan makes, armed as 2b's are, so the refusals land in those
+# two arms and in its five inserts; the window and settle are 2b's.
 # The counts are deltas of the module's own per-arm counters on the filekeys
 # line; a zero delta means the arm never ran and the phase fails.
 fieldc() { kl | grep 'filekeys' | tail -1 | sed -n "s/.* $1 \([0-9]*\).*/\1/p"; }
@@ -1928,14 +1928,14 @@ if [ "${H2_FAULT2:-0}" != 0 ]; then
 	[ -e /sys/module/hammer2/parameters/fail_alloc_count ] || {
 		echo "cluster: COULD-NOT-RUN: H2_FAULT2 needs the fail_alloc_count knob, which only a module built with H2_LOCKDEBUG=1 has" >&2; exit 2; }
 	echo "h2probe: diverge fault begin" > /dev/kmsg
-	echo "$H2_FAULT2" > /sys/module/hammer2/parameters/fail_alloc_count
-	echo 1 > /sys/module/hammer2/parameters/fail_alloc_after
+	h0=$(klog 'sync scan held')
+	if [ "$H2SNAP" = 1 ]; then echo 2000 > $PP/sync_scan_hold_ms; else farm "$H2_FAULT2"; fi
 fi
 p0=$(passes CL)
 mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
 echo "diverge-threads-up $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 if [ "${H2_FAULT2:-0}" != 0 ]; then
-	n=0
+	[ "$H2SNAP" != 1 ] || farm "$H2_FAULT2" diverge; n=0
 	while [ "$(cat /sys/module/hammer2/parameters/fail_alloc_after)" != 0 ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "diverge-window-tenths $n"
 	echo "diverge-count-left $(cat /sys/module/hammer2/parameters/fail_alloc_count)"

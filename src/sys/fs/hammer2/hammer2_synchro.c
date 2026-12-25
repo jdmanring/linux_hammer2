@@ -2316,6 +2316,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	if (audit)	/* Linux: sync_audit_early_ms, see hammer2_vfsops.c */
 		HAMMER2_DEBUG_HOLD(hammer2_sync_audit_early_ms,
 		    "sync audit early");
+	HAMMER2_DEBUG_HOLD(hammer2_sync_scan_hold_ms, "sync scan");
 	if (demote) {	/* Linux: rule 2, decided above */
 		thr->p3_cut = cw;
 		thr->p3_missed = many && sterm > dterm + 1;
