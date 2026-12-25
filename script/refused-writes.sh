@@ -17,6 +17,11 @@
 #            setting changed inside one block's write (check_hold_ms) leaves
 #            the block as it was named, and the file it would have shared
 #            with keeps its bytes when the block is written again.
+#            A rewrite in emergency mode with every allocation refused
+#            fails and leaves the file it shared with alone. A truncation
+#            beside a store through a mapping (blockdirty_hold_ms) leaves
+#            no folio past the new end, and one into a block that cannot
+#            be read fails with the size unchanged.
 #   refuse   the allocator refuses (fail_alloc_after) a truncation, a sync's
 #            inserts and removes, zeros over bytes, and a small file's
 #            growth. Each is told, and once the refusals stop the next sync
@@ -146,6 +151,12 @@ head -c 131072 /dev/zero | tr '\0' x > $R/m8; cold; remount
 ( xfs_io -c "mmap -rw 0 131072" -c "mwrite -S 0x5a 69632 1" $R/m8 >/dev/null ) 2>/dev/null & w=$!; sleep 1
 truncate -s 4096 $R/m8; wait $w 2>/dev/null; [ -w $P/blockdirty_hold_ms ] && echo 0 > $P/blockdirty_hold_ms
 same "truncate beside a mapped store" "held $(dmesg | grep -c 'block dirty held') block past the end $(xfs_io -r -c 'mmap -r 0 131072' -c mincore $R/m8 | awk -F'[(:)]' '$2 + $3 > 65536 { n += ($2 + $3 - ($2 > 65536 ? $2 : 65536)) / 4096 } END { print n + 0 }')" "held 2 block past the end 0"
+head -c 196608 /dev/urandom > $R/t9; cold
+o=$(xfs_io -r -c 'fiemap -e -v' $R/t9 | awk -v s=137 '{ gsub(/[\[\]:]/, "", $2); split($2, f, "\\.\\."); split($3, p, "\\.\\."); if ($1 ~ /^[0-9]+:$/ && f[1] <= s && s <= f[2]) print p[1] + s - f[1] }')
+umount $R; dd if=/dev/urandom of=/dev/vdb bs=512 seek=${o:-x} count=1 conv=notrunc oflag=direct 2>/dev/null
+mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
+truncate -s 70000 $R/t9 2>/dev/null; s=$?; a=$(stat -c %s $R/t9); cold; remount; b=$(stat -c %s $R/t9); rm -f $R/t9; cold
+same "truncate into a block that cannot be read" "rc $((s > 0)) size $a then $b" "rc 1 size 196608 then 196608"
 
 refuse() { echo 1 > $P/fail_alloc_after; }
 allow() { echo 0 > $P/fail_alloc_after; }
@@ -249,6 +260,7 @@ for c in "no check over its own blocks" "no check beside its twin" "no check rew
 done
 want "share: emergency mode was on" 'guest share emergency on 0$'
 want "truncate: a mapped store beside it leaves no folio in a block past the new end" 'guest truncate beside a mapped store: as expected$'
+want "truncate: a block that cannot be read fails it with the size unchanged" 'guest truncate into a block that cannot be read: as expected$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
 want "share: nor over smaller blocks" 'guest share smaller blocks took -?[0-9]{1,2} KiB$'
 want "links: 300 long links made beside syncs read whole" 'guest links beside syncs: 300 of 300 read whole$'
