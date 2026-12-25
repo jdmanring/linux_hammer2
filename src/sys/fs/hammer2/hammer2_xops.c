@@ -472,7 +472,7 @@ hammer2_xop_nrename(hammer2_xop_t *arg, void *scratch, int clindex)
 	hammer2_key_t key_next, lhc, okey;
 	const char *name;
 	size_t name_len;
-	int e2, error;
+	int e2, error, ndel = 0;
 
 	/*
 	 * If ip4 is non-NULL we must check to see if the entry being
@@ -677,12 +677,19 @@ hammer2_xop_nrename(hammer2_xop_t *arg, void *scratch, int clindex)
 			    xop->head.mtid, 0);
 			if (error == 0)
 				error = e2;
+			if (e2 == 0)
+				++ndel;
 		}
 		tmp = hammer2_chain_next(&parent, tmp, &key_next,
 		    xop->lhc | HAMMER2_DIRHASH_LOMASK, &e2,
 		    HAMMER2_LOOKUP_ALWAYS);
 	}
-	if (error == 0)
+	/*
+	 * XXX Linux: the undo puts the source back and not an entry deleted
+	 * here, so an iterator that stopped after the old name went left
+	 * neither name.  With the name gone the rename has nothing to undo.
+	 */
+	if (error == 0 && ndel == 0)
 		error = e2;
 	if (error) {
 		/* The lookup puts parent on the block that holds it. */
