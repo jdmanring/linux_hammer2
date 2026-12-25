@@ -602,6 +602,19 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 
 	hammer2_inode_lock(dip, 0);
 	nip = hammer2_inode_create_normal(dip, mode, rdev, idmap, inum, &error);
+	/*
+	 * Linux: a target the inode cannot hold leaves it here, as upstream's
+	 * hammer2_extend_file() has it leave.  page_symlink() goes straight to
+	 * ->write_begin, and with the file still in its inode the writeback
+	 * kept the first HAMMER2_EMBEDDED_BYTES and dropped the rest with no
+	 * error: readlink(2) then answered the cut target.
+	 */
+	if (error == 0 && target != NULL &&
+	    strlen(target) > HAMMER2_EMBEDDED_BYTES) {
+		hammer2_inode_modify(nip);
+		nip->meta.op_flags &= ~HAMMER2_OPFLAG_DIRECTDATA;
+		error = hammer2_inode_chain_sync(nip);
+	}
 	if (error)
 		error = hammer2_error_to_errno(error);
 	else
@@ -3259,6 +3272,17 @@ hammer2_write_begin(const struct kiocb *iocb,
 	bool small;	/* Linux: a folio smaller than its block */
 	int error;
 
+	/*
+	 * A file still in its inode is written no further than the inode
+	 * holds: every caller moves it out first (hammer2_resize_prepare(),
+	 * hammer2_vop_ncreate()).  One that had not would lose the rest at
+	 * writeback with no error, so it is refused here.
+	 */
+	if (pos + len > HAMMER2_EMBEDDED_BYTES &&
+	    (VTOI(inode)->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA)) {
+		WARN_ONCE(1, "hammer2: a write past the bytes an inode holds\n");
+		return (-EIO);
+	}
 	/*
 	 * Ask for the block, at the block's own index.  The page cache
 	 * sizes a new folio by the alignment of the index it is asked at

@@ -17,7 +17,7 @@
 #            growth. Each is told, and once the refusals stop the next sync
 #            makes the change: no old bytes come back and no new file is
 #            lost.
-#   each     twenty calls that change a name, a size or a link count, each in
+#   each     twenty-one calls that change a name, a size or a link count, each in
 #            directories of its own, with the k-th allocation of the call and
 #            its sync refused, alone and with every one after it, k from 1 to
 #            12. A call that failed has changed nothing, one that did not has
@@ -27,7 +27,8 @@
 # H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's kernel.
 # Control: a module from before the changes, which loses files in the first
 # part, corrupts them in the second, fails six checks of the third, and in the
-# last loses renamed files and keeps the link counts of refused calls.
+# last loses renamed files and keeps the link counts of refused calls. One
+# from before the symbolic link's fix cuts a long target at 512 bytes.
 # Needs the fleet; exits 2 without it, 1 on a failed check.
 set -u
 KO=${H2_KO:-}
@@ -137,6 +138,7 @@ x 100 > $R/t8; cold; refuse; x 5000 >> $R/t8 2>/dev/null; echo "refuse small gro
 cold; same "refuse small growth bytes" "$(nx $R/t8)" "$(stat -c %s $R/t8)"
 
 L=$(printf 'long%0120d' 7); M=$(printf 'more%0120d' 8); many=$(seq 100 159)
+far=$(printf 'far%03000d' 9)
 list() { (cd $1 && find . -printf '%P %y %n %i %l\n' 2>&1 | sort); }
 tree() { (cd $1 && find . -printf '%P %y %n %l\n' 2>&1 | sort); }
 op() { case $1 in
@@ -144,10 +146,11 @@ rename) mv a/2 a/z;; rename-dir-to-dir) mv a/2 b/z;; rename-to-long) mv a/2 b/$L
 rename-from-long) mv a/$M b/z;; rename-long-to-long) mv a/$M b/$L;; rename-over) mv -f a/2 b/2;;
 rename-over-long) mv -f a/$M b/$M;; rename-directory) mv a/d b/z;; rename-over-directory) mv -T a/d b/d;;
 link) ln a/2 b/z;; link-long) ln a/2 b/$L;; create) : > b/z;; create-long) : > b/$L;; mkdir) mkdir b/z;;
-mkdir-long) mkdir b/$L;; symlink) ln -s a/2 b/z;; unlink) rm b/2;; unlink-long) rm b/$M;; rmdir) rmdir b/d;;
+mkdir-long) mkdir b/$L;; symlink) ln -s a/2 b/z;; symlink-far) ln -s $far b/z;;
+unlink) rm b/2;; unlink-long) rm b/$M;; rmdir) rmdir b/d;;
 truncate) truncate -s 70000 a/2;; esac; }
 OPS="rename rename-dir-to-dir rename-to-long rename-from-long rename-long-to-long rename-over rename-over-long rename-directory
-rename-over-directory link link-long create create-long mkdir mkdir-long symlink unlink unlink-long rmdir truncate"
+rename-over-directory link link-long create create-long mkdir mkdir-long symlink symlink-far unlink unlink-long rmdir truncate"
 E=/tmp/h2each; mkdir -p $E; : > $E/refused; : > $E/told; : > $E/wrong; r=0
 for fill in "" "$many"; do for c in 1 0; do for k in 0 1 2 3 4 5 6 7 8 9 10 11 12; do	# 0: none refused, the reference
 	r=$((r + 1)); W=$R/each$r
@@ -199,8 +202,8 @@ done
 grep "guest each .*: refused" "$T" | while read -r _ _ o _ n _; do
 	[ "$n" -ge 1 ] || echo "  guest each call never refused: $o"
 done | tee -a "$T"
-nc=$((nc + 1)); n=$(grep -c "guest each .*: refused" "$T"); [ "$n" = 20 ] && ! grep -q "each call never refused" "$T" &&
-	echo "  ok    each: all 20 calls were refused room" || { echo "  FAIL  each: $n of 20 calls read, or one never refused"; nf=$((nf + 1)); }
+nc=$((nc + 1)); n=$(grep -c "guest each .*: refused" "$T"); [ "$n" = 21 ] && ! grep -q "each call never refused" "$T" &&
+	echo "  ok    each: all 21 calls were refused room" || { echo "  FAIL  each: $n of 21 calls read, or one never refused"; nf=$((nf + 1)); }
 want "each: every directory could be removed after" 'guest each left behind 0$'
 for o in $(sed -n 's/.*guest each \([a-z-]*\): refused.*/\1/p' "$T"); do
 	want "each: $o leaves the tree as it was or as it says" "guest each $o: refused [0-9]+ told [0-9]+ wrong 0\$"
