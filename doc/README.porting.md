@@ -1508,7 +1508,13 @@ stayed free and a block 256 KiB below was marked for it. It also leaves
 `bmap->linear`, the offset at which the next block under 16 KiB is placed,
 where the older freemap had it when the chunk's bits are already set, though
 small blocks written since lie past it. Both hand blocks of live files to the
-next writer, whose data then stands under the old file's check code. Here the
+next writer, whose data then stands under the old file's check code. The state
+is rare: a sync flushes the freemap ahead of the volume chain and one header
+names both, so a cut leaves the two at one transaction. Where the freemap was
+found behind without a crash, the volume chain alone had changed and no block
+was missing from the map. DragonFly 6.4's recovery does not get far enough to
+show the wrong marks on most volumes, since its assertion on a zero radix
+stops the machine at the first directory entry that has no block. Here the
 mask follows the element's size, and the offset is reset where a marked block
 lies at or past it.
 

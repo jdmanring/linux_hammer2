@@ -120,11 +120,13 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   replica could copy and commit what its holder's media never held.
 - **Files the driver itself could damage, up to 1.0.181**, each fixed in
   1.0.182 and each read by a test that fails without the fix.
-  - After a crash, the first writable mount marked the wrong blocks as in use
-    for half of each 512 KiB, so later writes could land on old files. DragonFly
-    and the three ports do the same. A volume that has been through a crash
-    wants one `hammer2 bulkfree` (`doc/USER_GUIDE.md`, "A volume that came
-    through a crash before 1.0.182").
+  - Where the free map was older than the files, the first writable mount
+    marked the wrong blocks as in use for half of each 512 KiB, so later
+    writes could land on old files. DragonFly does the same, by a run, and the
+    three ports by their source. The tests make that state by hand; no power
+    cut on record left it. A volume whose log shows such a mount wants one
+    `hammer2 bulkfree` (`doc/USER_GUIDE.md`, "A volume that came through a
+    crash before 1.0.182").
   - A recovery that failed, or was due at the mount of a second filesystem of
     the volume, was passed over.
   - A file of up to 512 bytes grown by `truncate` or `fallocate` beside other

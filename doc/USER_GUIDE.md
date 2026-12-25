@@ -328,11 +328,17 @@ changed files and one round trip.
 
 ### A volume that came through a crash before 1.0.182
 
-Every version before 1.0.182, and DragonFly itself, marked the wrong blocks in
-the map of free space when a volume was first mounted after a crash or a power
-cut. Blocks of old files could be left as free, and a later write could land on
-them. If a volume has ever been through that, run this once under 1.0.182 or
-later, before anything large is written:
+The map of free space can be older than the files, and the first writable mount
+then brings it up to date. Every version before 1.0.182, and DragonFly itself,
+marked the wrong blocks when it did. Blocks of old files could be left as free,
+and a later write could land on them.
+
+An ordinary power cut is not known to cause that: a commit writes the map ahead
+of the header that names it, and in the volumes kept from power cuts here the
+map was whole. The kernel log tells which mount it was, `no recovery needed` or
+`freemap recovery` with two numbers. If a volume was ever mounted with the
+second, or its log is gone, run this once under 1.0.182 or later, before
+anything large is written:
 
     hammer2 bulkfree /mnt
 

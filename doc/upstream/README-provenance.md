@@ -987,7 +987,21 @@ and OpenBSD heads (`3df307f7db9d`, `64095c3947f2`, `a3747df96660`), whose copies
 of the file are the same bytes, `:880` and `:913`. Reproduced on this port by
 `script/recovery-refuse.sh`, the first by a module with neither repaired and
 the second by one with the first repaired;
-the patches themselves were built on none of the four. A volume recovered by
+the patches themselves were built on none of the four.
+
+Reproduced on DragonFly 6.4 too, on a volume no other system had written. Its
+header was given the freemap root and `freemap_tid` of two transactions before,
+which is the state the function exists for and was made by hand. With only data
+written in between, the mount printed `freemap recovery`, and DragonFly's own
+bulkfree then counted 2,247 blocks as `ERR(00)->allocated`, against 0 on the
+volume as written. On a second copy, 256 MiB and 3,000 small files written
+after the recovery left a volume that did not mount again; the unaltered copy
+read all 3,001 files. With new files made in between, the mount ended in
+`assertion "radix != 0" failed in hammer2_freemap_adjust`, since a directory
+entry with a short name has no block. That may be why the wrong marks went
+unreported: the recovery is seldom due, and on such a volume does not finish.
+
+A volume recovered by
 an unrepaired module keeps the wrong map: 128 MiB then written by the repaired
 one took 64 of 3,400 small files, and none after one `hammer2 bulkfree`.
 `bugs.dragonflybsd.org` was not searched, for the reason above.

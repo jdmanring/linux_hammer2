@@ -77,8 +77,9 @@ Three things in this table are worth keeping, whatever is added.
 
 - **No change is replayed.** A mount after a crash takes the newest volume
   header that checks, and the files are those of that commit. One step is
-  left: the free map may be a few commits older than the tree, and the first
-  writable mount marks the blocks written since. That step had faults too.
+  left: where the free map is older than the tree, the first writable mount
+  marks the blocks written since. No power cut on record here left a volume
+  in that state, but the step had faults too.
   Up to 1.0.181 it marked the wrong blocks in half of each 512 KiB and passed
   over its own errors, and a test that asked for a right map to begin with
   did not see it. DragonFly does both. In the two years to December 2026

@@ -31,8 +31,9 @@ and that of the flush at each PFS root, the device is put in error so that no
 header follows, and the mount is refused with a message that names the
 read-only mount.
 
-A second point, read and not run on DragonFly: the adjust begins with
+A second point, reproduced on DragonFly 6.4: the adjust begins with
 `KKASSERT(radix != 0)`, and the scan hands it the blockref of a directory entry
-whose name fits in the blockref, which has no block and a radix of 0. A kernel
-built with `INVARIANTS` would stop there on the recovery of any directory with
-short names. This port's `HAMMER2_INVARIANTS` build did.
+whose name fits in the blockref, which has no block and a radix of 0. The
+`X86_64_GENERIC` kernel stopped there, at the mount of a volume whose freemap
+was two transactions behind with new files made in between. This port's
+`HAMMER2_INVARIANTS` build did too.
