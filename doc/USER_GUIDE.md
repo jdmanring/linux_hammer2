@@ -334,7 +334,8 @@ checksum, the mount is refused and the kernel log says "the freemap could not
 be brought up to date after an interrupted write". Nothing has been written.
 Mount it with `-o ro`, copy the files off, and look at the disk; `fsck_hammer2`
 names the blocks that fail. A read-only mount stays read-only: a remount to
-read-write is refused as well.
+read-write is refused as well. The same step runs, and can refuse, when a
+second filesystem on the volume is the first to be mounted for writing.
 
 ### What a save guarantees
 

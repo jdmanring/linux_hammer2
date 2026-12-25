@@ -1506,8 +1506,68 @@ earlier write stored. The mark is made before the chain takes the shared
 block's address, so a mark that fails fails the write and the chain keeps the
 block it had.
 
-`script/recovery-refuse.sh` reads it, with a damaged tree block and a damaged
-freemap leaf, and the module from before the change as its control.
+Every mount that makes a device writable owes it that recovery, and not the
+first alone. `hammer2_remount_pfs()` runs it, over each local device of the
+PFS, ahead of a read-write mount of a second PFS on a volume first mounted
+read-only and ahead of a remount. The FreeBSD port has the step at its
+`hammer2_vfsops.c:1030-1037`; it had been left out here, and such a mount wrote
+to a volume whose freemap was still behind. A device opened read-only does not
+join a PFS that is being written, for the same reason.
+
+`script/recovery-refuse.sh` reads it, with a damaged tree block, a damaged
+freemap leaf and a second PFS on the volume, and the module from before the
+change as its control.
+
+## A refused change is told, undone or tried again
+
+A chain that needs a new block can be refused one, and the core drops that
+answer in several places. The table of them is in
+`doc/upstream/dragonfly-hammer2_xops-dropped-statuses.md`. What the port does
+instead has three parts.
+
+- **Told.** A truncation, the removal of an unlinked inode, a block overwritten
+  with zeros, an inode's own flush and the insertion of a new inode each hand
+  their error to the call or to the sync that asked.
+- **Tried again.** An inode refused for want of room goes back on the sync's
+  queue, once its `SYNCQ_PASS2` mark is off, since one queued with the mark on
+  restarts the same sync for ever. The flush marks the path above a child it
+  could not record, or no later flush would come down to it. Other errors are
+  told once and not tried again until the inode changes, so one unreadable
+  inode does not fail every later `fsync`.
+- **Undone.** `hammer2_chain_create()` takes a chain whose block was refused
+  out of its parent again, where it had stayed in memory without one.
+  `hammer2_xop_nrename()` inserts the new name before it removes anything, and
+  puts the old one back when a later step is refused. Upstream removes the old
+  name first, so a refusal after that left the file with none. A link count is
+  changed only by a link or a rename that was made.
+
+What a refusal still costs is the contents of a page: a folio whose writeback
+fails is clean afterwards and its bytes are gone, with the error told to the
+next `fsync`, as on any Linux filesystem.
+
+`script/refused-writes.sh` drives them with an allocator that refuses on
+command (`fail_alloc_after`, debug builds only).
+
+## A small file leaves its inode with its page held
+
+A file of up to 512 bytes lies in its inode. When it grows past that the bytes
+move to a block, and until then the inode's flush and a page's writeback both
+hold a copy. `hammer2_resize_prepare()` reads the page, dirties it and keeps it
+locked over the change of size, so whichever writes first writes the bytes.
+Before that a writer running beside `truncate(2)` or `fallocate(2)` could leave
+zeros where the file had data.
+
+## A block is shared only with a write that took it
+
+The live dedup offers a block with the same bytes, and
+`hammer2_chain_modify()` may not take it: it writes in place where the chain
+has no check code, and everywhere in emergency mode. `hammer2_assign_physical()`
+therefore compares the chain's address with the one it offered and writes the
+data when they differ. A file whose check setting is `none` neither takes nor
+offers a block, since it is rewritten in place and the other holder's check code
+would no longer fit.
+`doc/upstream/dragonfly-hammer2_strategy-dedup-in-place.md` has the two ways
+this went wrong.
 
 ## The cluster transport is a descriptor, and on Linux it must be a socket
 

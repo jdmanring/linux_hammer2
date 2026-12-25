@@ -942,3 +942,23 @@ keep the order, and a second shared holder takes the pointer as leave to use
 the block. Harmless on amd64, where DragonFly runs. The note says what the
 race detector showed on this port, what is argued from code, and at which
 heads the lines were read on 2026-12-22.
+
+## hammer2_xops-dropped-statuses
+
+`dragonfly-hammer2_xops-dropped-statuses.md`, a note and no patch, since its eleven
+places are eleven small changes and the retry is a policy. Still present at head on
+2026-12-24, read through the forge API: DragonFly `e8d31c975795`, and Kusumi's
+FreeBSD, NetBSD and OpenBSD heads (`3df307f7db9d`, `64095c3947f2`,
+`a3747df96660`), where the two dropped deletions are at `hammer2_xops.c:1187` and
+`:1360`, the flush's at `hammer2_flush.c:1130` (`:1127` in the other two), and
+the rename's deletion follows `hammer2_xops.c:552`. Reproduced on this port and
+not on a BSD. `bugs.dragonflybsd.org` was not searched, for the proof-of-work
+reason above, so it is not claimed unreported.
+
+## hammer2_strategy-dedup-in-place
+
+`dragonfly-hammer2_strategy-dedup-in-place.md`, a note and no patch. Still
+present at the same four heads: DragonFly's `hammer2_strategy.c:760` and `:782`,
+and the ports' `:441` and `:460`, `:447` and `:466`, `:470` and `:489`, in the
+order FreeBSD, NetBSD, OpenBSD. Reproduced on this port and not on a BSD.
+`bugs.dragonflybsd.org` was not searched, for the reason above.
