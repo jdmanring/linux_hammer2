@@ -14,7 +14,7 @@
 # and the cluster's PFS on each is fingerprinted from `hammer2 -v show`:
 # every directory entry's name, inode and type, every inode's size and
 # type, and every data block's key and check code. The two must match, and
-# each must hold the 35 files the changes leave.
+# each must hold the 40 files the changes leave.
 #
 # A fake pass to guard against: a thread that never starts passes every
 # leak and warning check, so the thread, its passes and its copies are
@@ -1921,7 +1921,7 @@ timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s
 echo "diverge-threads-down $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 mount -t hammer2 /dev/vdb@CL /mnt/h2c || { echo "master-alone mount failed"; exit 1; }
 rm -f /mnt/h2c/set/d0 /mnt/h2c/set/d1 /mnt/h2c/set/d2 /mnt/h2c/set/d3 /mnt/h2c/set/d4
-i=30; while [ $i -lt 35 ]; do head -c $(( i * 2003 + 777 )) /dev/urandom > /mnt/h2c/set/f$i; i=$((i + 1)); done
+i=30; while [ $i -lt 35 ]; do head -c $(( i * 2003 + 777 )) /dev/urandom > /mnt/h2c/set/f$i; head -c 3000 /dev/urandom > /mnt/h2c/set/new$i; i=$((i + 1)); done
 sync
 timeout 60 umount /mnt/h2c
 if [ "${H2_FAULT2:-0}" != 0 ]; then
@@ -3246,7 +3246,7 @@ if [ "$SEEKVOTE" = 1 ]; then
 	fi
 fi
 p=$(val change-passes); [ "${p:-0}" -ge 2 ] 2>/dev/null; check "the thread keeps passing after the master changes" $? "${p:-0} passes in 30 s"
-p=$(val change-files); [ "${p:-0}" = 35 ]; check "the changes leave 35 files on the master" $? "${p:-none}"
+p=$(val change-files); [ "${p:-0}" = 40 ]; check "the changes leave 40 files on the master" $? "${p:-none}"
 p=$(val pass-errors); [ "${p:-1}" = 0 ]; check "no pass reports an error" $? "${p:-none}"
 # Phase 3b. The window must have reached a copy, or the convergence read at
 # the end was never in question: a zero here is the phase not driving its
@@ -3737,9 +3737,9 @@ fingerprint "$SLAVE" > "$W/fp.slave"
 nm=$(grep -c ' FILE$' "$W/fp.master"); ns=$(grep -c ' FILE$' "$W/fp.slave")
 nd=$(grep -c '^data ' "$W/fp.master")
 # The interruption phase leaves its large directory on both volumes, so the
-# fingerprint's expected count is the set's 35, bigdir's NBIG, bigdir2's NBIG2 and
+# fingerprint's expected count is the set's 40, bigdir's NBIG, bigdir2's NBIG2 and
 # the marked set's 20 (20 made, 10 deleted and 10 new during the pass).
-want_files=$((35 + NBIG + NBIG2 + 20)); [ "$TREE" = 0 ] || want_files=$TREE
+want_files=$((40 + NBIG + NBIG2 + 20)); [ "$TREE" = 0 ] || want_files=$TREE
 [ "$CHG" = delete ] && want_files=$((TREE - PASS_CHANGES))
 [ "$nm" = "$want_files" ] && [ "$nd" -gt 0 ]; check "the master's PFS holds the $want_files files, by its own media" $? "$nm file entries, $nd data blocks"
 cmp -s "$W/fp.master" "$W/fp.slave"; check "the slave's PFS matches the master's entry for entry and block for block" $? "$ns file entries; $(diff "$W/fp.master" "$W/fp.slave" | grep -c '^[<>]') lines differ of $(wc -l < "$W/fp.master")"

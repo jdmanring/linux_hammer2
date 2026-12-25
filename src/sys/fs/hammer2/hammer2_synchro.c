@@ -4089,6 +4089,19 @@ next_piece:
 			}
 			advance_local = 1;
 			advance_xop = 1;
+			/*
+			 * XXX Linux: a refused insert hands back no chain,
+			 * and hammer2_chain_next() from none ends the local
+			 * side or steps over the rest of an indirect block.
+			 * The keys the slave holds there then read as
+			 * missing and were inserted over themselves.  The
+			 * local side goes on from the key after this one.
+			 */
+			if (chain == NULL && nerror) {
+				advance_local = 0;
+				skip_local = 1;
+				skip_beg = focus->bref.key + 1;
+			}
 		}
 
 		/*
@@ -4298,8 +4311,10 @@ nodefer:	/* XXX Linux: see the live deferral above */
 						   HAMMER2_LOOKUP_NODATA);
 		}
 		if (skip_local) {	/* XXX Linux: lever 2, see the range arm */
-			hammer2_chain_unlock(chain);
-			hammer2_chain_drop(chain);
+			if (chain) {	/* none after a refused insert */
+				hammer2_chain_unlock(chain);
+				hammer2_chain_drop(chain);
+			}
 			chain = NULL;
 			if (skip_beg != 0 && skip_beg <= end)
 				chain = hammer2_chain_lookup(&parent, &key_next,
