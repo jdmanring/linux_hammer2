@@ -432,6 +432,15 @@ fault also hand the block's missing folios to `page_cache_ra_unbounded()` under
 the lock, which reads each run of them with one lookup of the block where a
 read apiece made one for each folio.
 
+A truncation reads the block its new end falls in before it changes anything.
+`hammer2_zero_tail()` reads that block to zero its tail, and it ran after the
+page cache was cut and the size set in memory, so a block that could not be
+read, on a check code that does not match or a device error, failed the call
+with the size changed in memory and not in the inode: `stat` answered the new
+size until the inode left memory and the old one afterwards.
+`xfs_setattr_size()` zeroes its tail ahead of its size change for the same
+reason. Past the cut only an allocation can still fail the call.
+
 The synchronization pass had no test at all, here or upstream, and filled a
 device smaller than its master's to the last block. `hammer2_sync_noroom()`
 stops new keys and data at six sixteenths of the reserve, under root's own
