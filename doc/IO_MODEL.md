@@ -430,6 +430,29 @@ from them itself before the XOP (`hammer2_strategy_fill()`, above);
 a sibling locked or already under writeback at the gather is left to
 its own XOP and costs what it did before.
 
+The write path was then the one place that made block folios, and the
+reserve still counted a page for a block wherever a write landed in a
+folio it had not made: one a read left, or a read fault. Read
+2026-12-25 on a volume near its reserve, 13,568 one-byte rewrites of
+files that had just been read and 16,000 mapped stores were accepted
+and none kept. A folio smaller than its block that goes from clean to
+dirty now makes the rest of the block's folios dirty
+(`hammer2_block_dirty()`), so the dirty bytes are the block's whatever
+the cache held. A write fault runs it under the mapping's invalidate
+lock, shared, and a truncation cuts the page cache under that lock, so
+the helper never works from a size the file has left; the porting note
+has the order of the locks.
+
+The helper's price is paid once for a block, by the first small write
+or store into a block the cache holds in part. Read 2026-12-25 on the
+release kernel, 1,024 blocks each with one page cached and five rounds:
+a 4 KiB write took a median of 27 to 31 us where it took 2 before the
+helper, a mapped store 26 to 29 against 1 to 2, and both took 2 with
+the block cached whole. The 1,024 writes and their `fsync` together
+took 111 to 129 ms against 77 to 88. The folios the block lacks are
+read as one readahead window; read one at a time the same write took 54
+to 66 us and the whole 154 to 184 ms.
+
 Measured 2026-09-07 with `script/nix-closure.sh` on the 4 GiB guest
 with kmemleak off and four writers, the configuration that refused
 writes before: the closure went in at 66 s to ext4's 70 beside it,

@@ -67,7 +67,8 @@ bulkfree scan twice, as after a snapshot's removal. If even removals are
 refused, `hammer2 emergency-mode-enable /mnt` lets them through until
 `hammer2 emergency-mode-disable /mnt`. In that mode blocks are written over in
 place, so a power loss can damage the volume. Use it for the removals and
-nothing else.
+nothing else. A file's data still goes to new blocks there, unless the file has
+no check codes, so a write to a file can be refused while removals go on.
 
 A `pfs-delete`, of a snapshot too, that is refused for room can be asked again
 once there is room. Before 1.0.182 the second try answered that there was no

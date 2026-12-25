@@ -12,11 +12,18 @@
 #            synced inside the hold, and reads back whole.
 #   share    a file with no check codes is written in place, so it must not
 #            take a block another file holds; one written in emergency mode,
+#            and one rewritten there after a remount while another file
+#            holds its blocks, which must leave the other file as it was,
 #            and one whose old blocks have another size, must read back what
 #            was written; and an ordinary copy still takes no space. The
 #            setting changed inside one block's write (check_hold_ms) leaves
 #            the block as it was named, and the file it would have shared
 #            with keeps its bytes when the block is written again.
+#            A rewrite in emergency mode with every allocation refused
+#            fails and leaves the file it shared with alone. A truncation
+#            beside a store through a mapping (blockdirty_hold_ms) leaves
+#            no folio past the new end, and one into a block that cannot
+#            be read fails with the size unchanged.
 #   refuse   the allocator refuses (fail_alloc_after) a truncation, a sync's
 #            inserts and removes, zeros over bytes, and a small file's
 #            growth. Each is told, and once the refusals stop the next sync
@@ -133,9 +140,30 @@ rnd v; rnd w; cat /tmp/v > $R/a5; sync; nocheck $R/b5; cold
 [ -w $P/check_hold_ms ] && echo 3000 > $P/check_hold_ms; cat /tmp/v >> $R/b5; sync -f $R & j=$!; sleep 1
 h=$(dmesg | grep -c 'block check held'); /tmp/h2ioctl -a $R/b5 check 3; e=$(dmesg | grep -c 'block check hold ended')
 [ -w $P/check_hold_ms ] && echo 0 > $P/check_hold_ms; wait $j; cold; remount
-dd if=/tmp/w of=$R/b5 bs=64k count=1 conv=notrunc 2>/dev/null; cold
+over w $R/b5; cold
 same "share check changed in a write" "held $h ended $e $(sum $R/a5)" "held 1 ended 0 $(sum /tmp/v)"
-same "share check changed rewritten" "$(sum $R/b5)" "$({ head -c 65536 /tmp/w; tail -c +65537 /tmp/v; } | sha256sum | cut -c1-16)"
+same "share check changed rewritten" "$(sum $R/b5)" "$(sum /tmp/w)"
+rnd x; rnd y; cat /tmp/x > $R/a6; a=$(used); cat /tmp/x > $R/b6; b=$(used); cold; remount
+hammer2 -s $R emergency-mode-enable $R >/dev/null; over y $R/b6; sync
+hammer2 -s $R emergency-mode-disable $R >/dev/null; cold
+same "share emergency beside its twin" "took $(( (b - a) / 100 )) on $(dmesg | grep -c 'Emergency mode enabled') $(sum $R/a6)" "took 0 on 2 $(sum /tmp/x)"
+same "share emergency rewritten" "$(sum $R/b6)" "$(sum /tmp/y)"
+rnd z; cat /tmp/x > $R/a7; cat /tmp/x > $R/b7; cold; remount
+hammer2 -s $R emergency-mode-enable $R >/dev/null; echo 1 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_after
+over z $R/b7; sync -f $R 2>/dev/null; s=$?; echo 0 > $P/fail_alloc_after; echo 0 > $P/fail_alloc_seen
+hammer2 -s $R emergency-mode-disable $R >/dev/null; cold; remount
+same "share emergency refused beside its twin" "sync $((s > 0)) $(sum $R/a7)" "sync 1 $(sum /tmp/x)"
+head -c 131072 /dev/zero | tr '\0' x > $R/m8; cold; remount
+[ -w $P/blockdirty_hold_ms ] && echo 3000 > $P/blockdirty_hold_ms
+( xfs_io -c "mmap -rw 0 131072" -c "mwrite -S 0x5a 69632 1" $R/m8 >/dev/null ) 2>/dev/null & w=$!; sleep 1
+truncate -s 4096 $R/m8; wait $w 2>/dev/null; [ -w $P/blockdirty_hold_ms ] && echo 0 > $P/blockdirty_hold_ms
+same "truncate beside a mapped store" "held $(dmesg | grep -c 'block dirty held') block past the end $(xfs_io -r -c 'mmap -r 0 131072' -c mincore $R/m8 | awk -F'[(:)]' '$2 + $3 > 65536 { n += ($2 + $3 - ($2 > 65536 ? $2 : 65536)) / 4096 } END { print n + 0 }')" "held 2 block past the end 0"
+head -c 196608 /dev/urandom > $R/t9; cold
+o=$(xfs_io -r -c 'fiemap -e -v' $R/t9 | awk -v s=137 '{ gsub(/[\[\]:]/, "", $2); split($2, f, "\\.\\."); split($3, p, "\\.\\."); if ($1 ~ /^[0-9]+:$/ && f[1] <= s && s <= f[2]) print p[1] + s - f[1] }')
+umount $R; dd if=/dev/urandom of=/dev/vdb bs=512 seek=${o:-x} count=1 conv=notrunc oflag=direct 2>/dev/null
+mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
+truncate -s 70000 $R/t9 2>/dev/null; s=$?; a=$(stat -c %s $R/t9); cold; remount; b=$(stat -c %s $R/t9); rm -f $R/t9; cold
+same "truncate into a block that cannot be read" "rc $((s > 0)) size $a then $b" "rc 1 size 196608 then 196608"
 
 refuse() { echo 1 > $P/fail_alloc_after; }
 allow() { echo 0 > $P/fail_alloc_after; }
@@ -235,10 +263,13 @@ done; done
 want "grow: a file appended to inside its writeback reads whole" 'guest grow appended inside a writeback: as expected$'
 want "grow: the append was told nothing" 'guest grow append rc 0$'
 for c in "no check over its own blocks" "no check beside its twin" "no check rewritten" "emergency mode" "smaller blocks" \
-    "check changed in a write" "check changed rewritten"; do
+    "check changed in a write" "check changed rewritten" "emergency beside its twin" "emergency rewritten" \
+    "emergency refused beside its twin"; do
 	want "share: $c reads back" "guest share $c: as expected"
 done
 want "share: emergency mode was on" 'guest share emergency on 0$'
+want "truncate: a mapped store beside it leaves no folio in a block past the new end" 'guest truncate beside a mapped store: as expected$'
+want "truncate: a block that cannot be read fails it with the size unchanged" 'guest truncate into a block that cannot be read: as expected$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
 want "share: nor over smaller blocks" 'guest share smaller blocks took -?[0-9]{1,2} KiB$'
 want "links: 300 long links made beside syncs read whole" 'guest links beside syncs: 300 of 300 read whole$'

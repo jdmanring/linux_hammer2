@@ -399,6 +399,48 @@ reserve, half of what no write enters, and not at all in emergency mode. It
 is not DragonFly's answer either: a removal writes metadata, and the flush
 that commits it needs what is left.
 
+The test counts the bytes dirty in the page cache, and a block is written
+whole. A read or a read fault leaves page folios, so a write or a mapped store
+that landed in one counted a page where a block would be allocated: on a 2 GiB
+volume 54 MiB above the point where writes become data-sync, one byte rewritten
+in each of 13,568 files of 20 KiB that had just been read was accepted, as were
+16,000 stores through mappings, and the commit that ran out kept none of them.
+A folio smaller than its block, when it goes from clean to dirty, now dirties
+the rest of what the block takes on the media (`hammer2_block_dirty()`): the
+block's other folios, read in where the cache does not hold them as the block's
+write would read them, and zero folios from the end of the file to the block's
+size. The count is then the block's by the page cache's own arithmetic, with no
+counter of the port's beside it to drift. A cold write was never affected,
+since `hammer2_write_begin()` makes a folio of the block's size.
+
+That helper makes folios, and a write fault holds nothing a size change takes:
+a fault that had read the size before a truncation went on to make and dirty
+folios of a block the file no longer reached. A read fills a folio past the end
+with zeros (`hammer2_read_done()`), so no byte of the file was at risk, but the
+block's write then had a physical size of zero. A truncation now cuts the page
+cache under the mapping's invalidate lock (`hammer2_vop_setattr()`), as
+`ext4_setattr()` does, and the write fault takes it shared around the helper,
+as `ext4_page_mkwrite()` does, so the fault runs before the cut, which takes
+its folios, or after it, where it reads the new size. The lock is let go before
+the truncation's chain sync: a fill made in between reads zeros past the new
+size, so it has nothing wrong to find. The order is `i_rwsem`, the invalidate
+lock, the inode's lock: the revalidation of a replica's inode takes the last
+two in that order, and no path waits for the invalidate lock with the inode's
+lock held. The inode's lock is not one lockdep sees, so that sentence is the
+argument and the fleet's lockdep kernel reads the rest. A write and a write
+fault also hand the block's missing folios to `page_cache_ra_unbounded()` under
+the lock, which reads each run of them with one lookup of the block where a
+read apiece made one for each folio.
+
+A truncation reads the block its new end falls in before it changes anything.
+`hammer2_zero_tail()` reads that block to zero its tail, and it ran after the
+page cache was cut and the size set in memory, so a block that could not be
+read, on a check code that does not match or a device error, failed the call
+with the size changed in memory and not in the inode: `stat` answered the new
+size until the inode left memory and the old one afterwards.
+`xfs_setattr_size()` zeroes its tail ahead of its size change for the same
+reason. Past the cut only an allocation can still fail the call.
+
 The synchronization pass had no test at all, here or upstream, and filled a
 device smaller than its master's to the last block. `hammer2_sync_noroom()`
 stops new keys and data at six sixteenths of the reserve, under root's own
@@ -1624,8 +1666,19 @@ would no longer fit. A block's write reads the setting once
 (`hammer2_write_file_core()`) and both the lookup and the block's name use that
 reading: `hammer2_ioctl_inode_set()` changes the field under the inode's lock,
 which a block's write does not hold, and a block looked up under one value and
-named under another was shared and named as having no check code.
-`doc/upstream/dragonfly-hammer2_strategy-dedup-in-place.md` has the two ways
+named under another was shared and named as having no check code. The
+compression setting is read once beside it, where a change between two readings
+cost a line in the log and a block stored uncompressed.
+
+Emergency mode modified in place any chain no snapshot held, and the mark of a
+shared block, `HAMMER2_CHAIN_DEDUPABLE`, does not outlast the mount: a file
+rewritten in that mode after a remount went over the block it shared, and the
+other file failed its check code. A data block named with a check code is
+given a new block in emergency mode as outside it (`hammer2_chain_twin()`), and
+the write is refused for room when no block can be had. Metadata is not shared
+and a block named without a check code was neither taken nor offered, so both
+are still written where they lie, and a removal writes no data block.
+`doc/upstream/dragonfly-hammer2_strategy-dedup-in-place.md` has the three ways
 this went wrong.
 
 ## The cluster transport is a descriptor, and on Linux it must be a socket
