@@ -75,8 +75,13 @@ Each row has one word for this driver:
 
 Three things in this table are worth keeping, whatever is added.
 
-- **Nothing is replayed.** A mount after a crash takes the newest volume
-  header that checks and is done. In the two years to December 2026
+- **No change is replayed.** A mount after a crash takes the newest volume
+  header that checks, and the files are those of that commit. One step is
+  left: the free map may be a few commits older than the tree, and the first
+  writable mount marks the blocks written since. That step had faults too.
+  Up to 1.0.181 it marked the wrong blocks in half of each 512 KiB and passed
+  over its own errors, and a test that asked for a right map to begin with
+  did not see it. DragonFly does both. In the two years to December 2026
   Btrfs fixed seven faults of its `fsync` and log replay, four of them
   not yet in a release (`cdf31e7ac250`, `1dc49a72e437`, `79541ad4ad86`,
   `f2f4336e8a1c`, `c0c1d820ec64`, `5254d4181add` and `5e85262e542d` in
@@ -155,7 +160,7 @@ No filesystem wins every row, and some of these are choices.
 - **Mainline.** Btrfs comes with every kernel. This driver is built beside
   one, as OpenZFS and bcachefs are.
 - **A small `fsync` on a busy volume.** The rivals write a short log and
-  replay it after a crash. This one commits the volume and replays nothing.
+  replay it after a crash. This one commits the volume and replays no change.
   P15 may close the gap and is built only if that promise stands.
 - **An `fsync` across hosts.** It waits for another host to copy the change,
   where a shared disk needs nobody else. That is the price of surviving the

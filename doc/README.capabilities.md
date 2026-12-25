@@ -23,7 +23,7 @@ lists the runs made for this page, and the entry of 1.0.169 the rest.
 | Files, directories, links, device nodes, renames, mappings, execution, locks | works; a system boots and runs from a volume |
 | Snapshots, writable clones, a rollback by mounting another label | works |
 | Checksums on all data and metadata, compression, deduplication | works, and on by default |
-| `fsync`, `sync`, crash recovery | works; a cut leaves the last commit |
+| `fsync`, `sync`, crash recovery | works; a cut leaves the last commit, and the first writable mount after it brings the free map up to date or is refused |
 | Exchange of volumes with DragonFly | works both ways |
 | NFS export, overlayfs above or below, loop images, freeze | works, with the limits in the tables below |
 | A filesystem over several devices | works when formatted so; a device cannot be added later |
