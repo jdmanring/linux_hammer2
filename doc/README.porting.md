@@ -1501,6 +1501,17 @@ offered in the message, reaches the files, and refuses a remount to read-write
 for as long as the device is open. A failure of `hammer2_fixup_pfses()` alone
 does not refuse: it leaves a snapshot's label unread and costs no block.
 
+The marks themselves were wrong in the original and are wrong in the three
+ports. `hammer2_freemap_adjust()` finds a block's two bits with a mask of 15
+where an element holds 32 blocks, so half of what a recovery was to mark
+stayed free and a block 256 KiB below was marked for it. It also leaves
+`bmap->linear`, the offset at which the next block under 16 KiB is placed,
+where the older freemap had it when the chunk's bits are already set, though
+small blocks written since lie past it. Both hand blocks of live files to the
+next writer, whose data then stands under the old file's check code. Here the
+mask follows the element's size, and the offset is reset where a marked block
+lies at or past it.
+
 `hammer2_freemap_adjust()` has one more caller, a write that shares a block an
 earlier write stored. The mark is made before the chain takes the shared
 block's address, so a mark that fails fails the write and the chain keeps the

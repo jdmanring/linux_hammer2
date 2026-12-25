@@ -118,6 +118,25 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   Since 1.0.171 a synchronization pass refuses a source whose device did
   not commit, and a lease holder's term ends with its device; before it a
   replica could copy and commit what its holder's media never held.
+- **Files the driver itself could damage, up to 1.0.181**, each fixed in
+  1.0.182 and each read by a test that fails without the fix.
+  - After a crash, the first writable mount marked the wrong blocks as in use
+    for half of each 512 KiB, so later writes could land on old files. DragonFly
+    and the three ports do the same. A volume that has been through a crash
+    wants one `hammer2 bulkfree` (`doc/USER_GUIDE.md`, "A volume that came
+    through a crash before 1.0.182").
+  - A recovery that failed, or was due at the mount of a second filesystem of
+    the volume, was passed over.
+  - A file of up to 512 bytes grown by `truncate` or `fallocate` beside other
+    work could read back as zeros.
+  - A file with check codes turned off could share a block with another file
+    and then be rewritten in place, over both. In emergency mode a rewrite
+    with bytes another file held was not written.
+  - On a volume with no space to give, a refused `rename` could leave a file
+    with no name, or its directory with the name twice, and a refused `link`
+    raised the file's count.
+  - On a volume of several disks the caches of all but the first were not
+    flushed at a commit.
 - **Writes through a cluster with a remote master**: refused; such a
   PFS mounts read-only. A member of P8's lease mounted read-write runs
   the election since 1.0.141 and, elected, detaches every remote

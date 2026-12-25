@@ -61,7 +61,7 @@ move with the probe.
 | `recovery-refuse.sh` | mounts a volume whose freemap is behind its tree and whose recovery cannot finish: the read-write mount and remount refused, the media left alone, the files read through a read-only mount |
 | `refused-writes.sh` | grows small files beside a writer, shares blocks with files that have no check codes and in emergency mode, and refuses allocations one at a time under each call that changes a name, a size or a count |
 | `rename-cut.sh` | renames new directories into another parent, fsyncs both parents at once and cuts the power: one name for each directory on the media, and each acknowledged one in its new place |
-| `flush-disks.sh` | commits to a volume of two disks and reads from each disk's own counters that its write cache was flushed before the header |
+| `flush-disks.sh` | commits to a volume of two disks and reads from each disk's own counters that its write cache was flushed, and from the block layer's trace that the second disk's was flushed before the header |
 | `crash-matrix.sh` | runs the crash matrix, a killed writer, a panic, a power cut, a torn header and a power cut inside the port's own flush, against the FreeBSD port and this one |
 | `root-boot.sh` | boots a kernel whose root filesystem is a HAMMER2 volume, with the mapping and exec checks that let it be one |
 | `pfs-domains.sh` | creates PFS roots here, mounts each by label on both sides, and has DragonFly check what was written in each |
@@ -1823,9 +1823,17 @@ that would be refused for the wrong reason.
 
 `script/recovery-refuse.sh` takes a module (`H2_KO`) and one guest. The guest
 fills a 1 GiB volume, the host sets its header's `freemap_tid` to 0 as
-`cut-flush.sh` lowers it, and three copies are mounted: undamaged, with one
+`cut-flush.sh` lowers it, and copies are mounted: undamaged, with one
 byte of an indirect block changed, and with one byte of the freemap leaf
-changed. The first must announce its recovery and be written; the other two
+changed. The undamaged copy's header names no freemap at all, as after a crash
+ahead of its first flush, so every block it holds reads as free: it must
+announce its recovery, take 128 MiB of new data, and still read back every
+file written before. A module whose scan marks nothing, or marks the wrong
+blocks, announces the recovery too and hands out theirs. A further copy names
+the freemap of the commit before the last three small files, which were
+written when the chunk the inodes share had room for them: 2,000 new small
+files must not land on the three, and a module that leaves the map's offset
+into that chunk alone fails there and nowhere else. The other two
 must be refused, named in the log, equal to what they were, and readable
 through a read-only mount that no remount turns writable. The control is a
 module from before the check, which mounts both and commits a header over the
@@ -1833,7 +1841,7 @@ damaged tree.
 
 The volume also carries a second PFS, mounted read-write after the first was
 mounted read-only: it must run the same recovery and be refused by the same
-damage.
+damage, and what is written through it must take no block of the first's.
 
 `script/refused-writes.sh` takes the same two and a debug module, since it
 turns `fail_alloc_after`. Three parts, each with its control in the module from
@@ -1851,8 +1859,11 @@ remount finds.
 first disk, a file is written and fsynced 20 times, and `/sys/block/*/stat`
 gives the writes and the flushes each disk completed. It answers
 could-not-run where a disk reports no write cache or no commit wrote the
-second disk, since neither would show a missing flush. The control is a
-module from before the change, whose second disk counts none.
+second disk, since neither would show a missing flush. A count cannot say when
+a flush ran, so the block layer's trace is read as well: no header may be
+issued while the second disk has completed a write since its last flush. One
+control is a module from before the change, whose second disk counts none; the
+other flushes that disk after the header, and fails the order alone.
 
 `script/rename-cut.sh` takes the same two and `H2_ROUNDS` (12). It is the
 workload that ended a Btrfs volume on 2026-12-24: a directory just made is
@@ -1862,7 +1873,8 @@ acknowledged when it destroys the guest is what is asked of the volume after.
 `h2-dangling.py` reads the cut image, so a directory with two names or a link
 count that differs from its names is found on the media, before a mount could
 hide it. `H2_CUT_FAULT=1` gives the image's dump a second name for one
-directory, which that reader must find.
+directory, which that reader must find. A writer that stops on an error fails
+the run.
 
 `script/crash-matrix.sh SECONDS` is the crash matrix, calibrated against
 Kusumi's FreeBSD port on the `freebsd15` guest. An 8 GiB volume is made

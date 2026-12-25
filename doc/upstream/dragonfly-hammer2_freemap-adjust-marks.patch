@@ -1,0 +1,46 @@
+--- a/sys/vfs/hammer2/hammer2_freemap.c
++++ b/sys/vfs/hammer2/hammer2_freemap.c
+@@ -965,6 +965,7 @@ hammer2_freemap_adjust(hammer2_dev_t *hm
+ 	int radix;
+ 	int start;
+ 	int count;
++	int off;
+ 	int modified = 0;
+ 	int error;
+ 	size_t bgsize = 0;
+@@ -1070,7 +1071,8 @@ hammer2_freemap_adjust(hammer2_dev_t *hm
+ 	/*
+ 	 * Calculate the bitmask (runs in 2-bit pairs).
+ 	 */
+-	start = ((int)(data_off >> HAMMER2_FREEMAP_BLOCK_RADIX) & 15) * 2;
++	start = ((int)(data_off >> HAMMER2_FREEMAP_BLOCK_RADIX) &
++		 (HAMMER2_BMAP_BLOCKS_PER_ELEMENT - 1)) * 2;
+ 	//bmmask01 = (hammer2_bitmap_t)1 << start;
+ 	//bmmask10 = (hammer2_bitmap_t)2 << start;
+ 	bmmask11 = (hammer2_bitmap_t)3 << start;
+@@ -1100,6 +1102,7 @@ again:
+ 	bmap = &chain->data->bmdata[(int)(data_off >> HAMMER2_SEGRADIX) &
+ 				    (HAMMER2_FREEMAP_COUNT - 1)];
+ 	bitmap = &bmap->bitmapq[(int)(data_off >> (HAMMER2_SEGRADIX - 3)) & 7];
++	off = (int)(data_off & HAMMER2_SEGMASK);
+ 
+ 	if (modified)
+ 		bmap->linear = 0;
+@@ -1108,9 +1111,15 @@ again:
+ 		KKASSERT(bmmask11);
+ 		if (how == HAMMER2_FREEMAP_DORECOVER) {
+ 			/*
+-			 * Recovery request, mark as allocated.
++			 * Recovery request, mark as allocated.  Also reset
++			 * the linear iterator if it points into this chunk
++			 * at or before the block's end, since a chunk shared
++			 * by sub-16K blocks may be marked already.
+ 			 */
+-			if ((*bitmap & bmmask11) != bmmask11) {
++			if ((*bitmap & bmmask11) != bmmask11 ||
++			    ((bmap->linear & HAMMER2_FREEMAP_BLOCK_MASK) &&
++			     bmap->linear >= (off & ~HAMMER2_FREEMAP_BLOCK_MASK) &&
++			     bmap->linear < off + (1 << radix))) {
+ 				if (modified == 0) {
+ 					hammer2_chain_modify(chain, mtid, 0, 0);
+ 					modified = 1;

@@ -326,6 +326,21 @@ write). Each such `fsync` wakes the
 other master's pass, so on a healthy link it costs one pass of the
 changed files and one round trip.
 
+### A volume that came through a crash before 1.0.182
+
+Every version before 1.0.182, and DragonFly itself, marked the wrong blocks in
+the map of free space when a volume was first mounted after a crash or a power
+cut. Blocks of old files could be left as free, and a later write could land on
+them. If a volume has ever been through that, run this once under 1.0.182 or
+later, before anything large is written:
+
+    hammer2 bulkfree /mnt
+
+It reads the whole volume and marks what is in use. On a test volume it saved
+every file, where writing without it lost some. It cannot bring back a file
+already overwritten; a file that no longer reads, or that `fsck_hammer2` names,
+has to come from a backup.
+
 ### When a volume mounts read-only and not read-write
 
 After a crash the first writable mount brings the map of free space up to date.

@@ -962,3 +962,32 @@ present at the same four heads: DragonFly's `hammer2_strategy.c:760` and `:782`,
 and the ports' `:441` and `:460`, `:447` and `:466`, `:470` and `:489`, in the
 order FreeBSD, NetBSD, OpenBSD. Reproduced on this port and not on a BSD.
 `bugs.dragonflybsd.org` was not searched, for the reason above.
+
+## hammer2_freemap-adjust-marks
+
+`dragonfly-hammer2_freemap-adjust-marks.patch` and
+`ports-hammer2_freemap-adjust-marks.patch`, two faults of
+`hammer2_freemap_adjust()`, the function by which a mount after a crash marks
+blocks as allocated.
+
+- A 64-bit element of `bitmapq[]` covers 32 blocks of 16 KiB, and the function
+  finds a block's place in it with `& 15`. A block in the upper 256 KiB of each
+  512 KiB has a block of the lower half marked for it and stays free. The
+  mask was right for the 32-bit `bitmap[8]` that DragonFly's `5cebbe36266c`
+  (2015-05-27) replaced; the allocator and bulkfree were moved to the new
+  width and this line was not.
+- Blocks under 16 KiB share a chunk, and `bmap->linear` is the offset of the
+  next one. The function resets it only where it sets a bit. A small block
+  written since the freemap's last flush into a chunk that already had its
+  bits is left ahead of the offset, and the allocator hands it out again.
+
+Still present on 2026-12-24, read through the forge API: DragonFly
+`e8d31c975795`, `hammer2_freemap.c:1073` and `:1113`; Kusumi's FreeBSD, NetBSD
+and OpenBSD heads (`3df307f7db9d`, `64095c3947f2`, `a3747df96660`), whose copies
+of the file are the same bytes, `:880` and `:913`. Reproduced on this port by
+`script/recovery-refuse.sh`, the first by a module with neither repaired and
+the second by one with the first repaired;
+the patches themselves were built on none of the four. A volume recovered by
+an unrepaired module keeps the wrong map: 128 MiB then written by the repaired
+one took 64 of 3,400 small files, and none after one `hammer2 bulkfree`.
+`bugs.dragonflybsd.org` was not searched, for the reason above.
