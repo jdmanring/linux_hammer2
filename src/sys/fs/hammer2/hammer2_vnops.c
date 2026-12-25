@@ -1312,9 +1312,27 @@ hammer2_vop_open(struct inode *inode, struct file *file)
 	return (0);
 }
 
+/*
+ * Linux: a position a program sets is no call's own, so the key kept for a
+ * 32-bit caller's next call (hammer2_dirpos_get()) goes, and the listing
+ * starts at the first name with the short value.  Kept, a seek back among
+ * names that share the value went on from where the last call ended and
+ * left out the names between: seekdir(3) to what telldir(3) answered, in a
+ * program whose library had read further ahead than it had handed on.
+ */
+static loff_t
+hammer2_dir_llseek(struct file *file, loff_t offset, int whence)
+{
+	loff_t pos = generic_file_llseek(file, offset, whence);
+
+	if (pos >= 0 && (whence != SEEK_CUR || offset != 0))
+		file->f_ra.prev_pos = -1;
+	return (pos);
+}
+
 const struct file_operations hammer2_dir_fops = {
 	.open		= hammer2_vop_open,		/* Linux */
-	.llseek		= generic_file_llseek,
+	.llseek		= hammer2_dir_llseek,		/* Linux */
 	.read		= generic_read_dir,
 	.iterate_shared	= hammer2_vop_readdir,
 	.fsync		= hammer2_vop_fsync,

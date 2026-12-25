@@ -17,6 +17,11 @@
  * whose names are one another's parts in another order, which this
  * filesystem's hash gives one upper half, so a call that stops among them
  * cannot tell where from the position alone.
+ *
+ * With "seek" two calls through the 32-bit entry are followed by a seek to the
+ * position of the first name they returned, as seekdir(3) seeks to what
+ * telldir(3) answered while the library had read further ahead, and every
+ * name the two calls returned after that one must be listed again.
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -105,6 +110,57 @@ pass(const char *path, char *buf, size_t size, int verbose,
 	return (seen);
 }
 
+/* Two calls, a seek back to the first name's position, then the rest. */
+static int
+seek(const char *path, char *buf)
+{
+	static char held[64][16];
+	int fd, n, off, nheld = 0, calls = 0, found = 0, i;
+	long long mark = -1;
+
+	compat = 1;
+	fd = open(path, O_RDONLY | O_DIRECTORY);
+	if (fd < 0) {
+		perror("open");
+		return (1);
+	}
+	while (calls < 2 && (n = getdents(fd, buf, 128)) > 0) {
+		for (off = 0; off < n;) {
+			struct linux_dirent64 *d = (void *)(buf + off);
+
+			off += d->d_reclen;
+			if (!strcmp(d->d_name, ".") || !strcmp(d->d_name, ".."))
+				continue;
+			if (mark < 0)
+				mark = d->d_off;
+			else if (nheld < 64)
+				strncpy(held[nheld++], d->d_name, 15);
+		}
+		if (mark >= 0)
+			calls++;
+	}
+	if (mark < 0 || nheld == 0 || lseek(fd, mark, SEEK_SET) != mark) {
+		printf("seek: no two calls, or no seek\n");
+		close(fd);
+		return (1);
+	}
+	while ((n = getdents(fd, buf, 32768)) > 0)
+		for (off = 0; off < n;) {
+			struct linux_dirent64 *d = (void *)(buf + off);
+
+			off += d->d_reclen;
+			for (i = 0; i < nheld; i++)
+				if (held[i][0] && !strcmp(held[i], d->d_name)) {
+					held[i][0] = 0;
+					found++;
+				}
+		}
+	close(fd);
+	printf("seek: %d of %d names after the mark listed again\n", found,
+	    nheld);
+	return (found != nheld);
+}
+
 /* the permutations of a.b.c.d.e as file names in the current directory */
 static int
 names(char *p, int k)
@@ -137,9 +193,11 @@ main(int argc, char **argv)
 	unsigned i, nsizes = 5;
 
 	if (argc < 2 || buf == MAP_FAILED) {
-		fprintf(stderr, "usage: getdents-resume <dir> [sweep|compat|names]\n");
+		fprintf(stderr, "usage: getdents-resume <dir> [sweep|compat|names|seek]\n");
 		return (1);
 	}
+	if (argc > 2 && strcmp(argv[2], "seek") == 0)
+		return (seek(argv[1], buf));
 	if (argc > 2 && strcmp(argv[2], "names") == 0) {
 		if (chdir(argv[1]) || names(name, 0)) {
 			perror("names");
