@@ -1012,22 +1012,24 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 	pmp = hammer2_pfs_find_byname(hmp, name, &i);
 
 	if (pmp == NULL) {
-		if ((flags & HAMMER2_PFSDEL_LOCKED) == 0)
-			hammer2_lk_unlock(&hammer2_mntlk);
 		/*
 		 * XXX Linux: or forgotten by a delete whose unlink the media
 		 * refused, at the end of this function.  That PFS is in no
 		 * list until its device is opened again and holds its blocks
 		 * meanwhile, and a pass that took a snapshot of its name made
 		 * a second of the name beside it.  While the device counts
-		 * one, a name no list has is taken from the media.
+		 * one, a name no list has is taken from the media, under the
+		 * lock a create of the name registers under.
 		 */
-		if (hammer2_dev_is_conn(hmp) ||
-		    READ_ONCE(hmp->pfsdel_owed) == 0)
-			return (ENOENT);
-		error = hammer2_pfs_delete_media(hmp, name);
-		if (error == 0)
-			atomic_add_int(&hmp->pfsdel_owed, -1);
+		error = ENOENT;
+		if (!hammer2_dev_is_conn(hmp) &&
+		    READ_ONCE(hmp->pfsdel_owed) != 0) {
+			error = hammer2_pfs_delete_media(hmp, name);
+			if (error == 0)
+				atomic_add_int(&hmp->pfsdel_owed, -1);
+		}
+		if ((flags & HAMMER2_PFSDEL_LOCKED) == 0)
+			hammer2_lk_unlock(&hammer2_mntlk);
 		return (error);
 	}
 	/*

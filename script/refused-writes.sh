@@ -145,8 +145,8 @@ echo "refuse zeros rc $?"; allow
 x 100 > $R/t8; cold; refuse; x 5000 >> $R/t8 2>/dev/null; echo "refuse small growth rc $?"; allow
 cold; same "refuse small growth bytes" "$(nx $R/t8)" "$(stat -c %s $R/t8)"
 hammer2 -s $R pfs-create PD > /dev/null 2>&1; echo "refuse pfs made $?"; cold; refuse
-hammer2 -s $R pfs-delete PD > /dev/null 2>&1; a=$?; allow; hammer2 -s $R pfs-delete PD > /dev/null 2>&1
-echo "refuse pfs-delete rc $a again $?"; cold; remount
+hammer2 -s $R pfs-delete PD > /dev/null 2>&1; a=$?; allow; hammer2 -s $R pfs-delete PX > /dev/null 2>&1; x=$?; hammer2 -s $R pfs-delete PD > /dev/null 2>&1
+echo "refuse pfs-delete rc $a other $x again $?"; cold; remount
 echo "refuse pfs after a remount $(hammer2 -s $R pfs-list 2>/dev/null | grep -cw PD)"
 echo 0 > $P/dedup_enable; for k in 1 2 3 4 5 6; do x 100 > $R/s$k; done; cold; bad=0; r=0
 for k in 1 2 3 4 5 6; do
@@ -235,7 +235,7 @@ for c in "truncate then grow" "truncate size after a remount" "truncate size aft
     "files past the limit after a remount"; do
 	want "refuse: $c" "guest refuse $c: as expected"
 done
-want "refuse: a PFS whose delete was refused room is deleted when asked again" 'guest refuse pfs-delete rc [1-9][0-9]* again 0$'
+want "refuse: a PFS whose delete was refused room is deleted when asked again, a name that is no PFS refused between" 'guest refuse pfs-delete rc [1-9][0-9]* other [1-9][0-9]* again 0$'
 want "refuse: the deleted PFS is gone after a remount" 'guest refuse pfs after a remount 0$'
 grep "guest each .*: refused" "$T" | while read -r _ _ o _ n _; do
 	[ "$n" -ge 1 ] || echo "  guest each call never refused: $o"
