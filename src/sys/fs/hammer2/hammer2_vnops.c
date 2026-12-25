@@ -3678,10 +3678,16 @@ hammer2_writepages(struct address_space *mapping,
 		/*
 		 * What the media holds of the block is as large as the file
 		 * reaches into it, so one folio can hold all of a small
-		 * file's.  Decided here once: a file growing meanwhile
-		 * dirties the block again, or leaves it as a short one, which
-		 * reads as zeros past its end.
+		 * file's.  A folio smaller than its block is written under
+		 * the file's order, taken before the size is read and kept
+		 * to the end of the write.  Read ahead of the order, the size
+		 * could be older than a write of the grown block that went
+		 * first (two writebacks of one mapping run at once, the
+		 * flusher's and an fsync's), and the block was then cut back
+		 * to it, over bytes the fsync had answered for.
 		 */
+		if (folio_size(folio) < (size_t)lblksize)
+			held = hammer2_xop_order_lock(ip);
 		pblksize = hammer2_calc_physical(ip, lbase);
 		HAMMER2_DEBUG_HOLD(hammer2_wsize_hold_ms, "write size");
 		if (folio_size(folio) < (size_t)lblksize &&
@@ -3698,7 +3704,6 @@ hammer2_writepages(struct address_space *mapping,
 			 * names the inode, the error and the lbase.
 			 */
 			hammer2_gather_block(mapping, folio, &siblings);
-			held = hammer2_xop_order_lock(ip);
 			block = hmalloc(HAMMER2_PBUFSIZE, M_HAMMER2, M_WAITOK);
 			error = hammer2_strategy_fill(ip, folio, lbase, block);
 			if (error) {
