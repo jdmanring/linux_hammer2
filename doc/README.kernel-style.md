@@ -372,7 +372,7 @@ new.
 depth argument, `hammer2_xops.c:1744`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:2337`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:2412`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -862,6 +862,10 @@ name no list has ending in one return. No category is new.
 2,122 to 2,123 with a block's write reading its file's check setting once: the
 argument that carries the reading puts `hammer2_assign_physical()`'s prototype
 on a third line, indented by four spaces as its second. No category is new.
+
+2,123 to 2,124 with emergency mode leaving shared blocks alone: the test it
+asks, `hammer2_chain_twin()`, is `static __inline` as the carried file's other
+helpers are. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

@@ -961,7 +961,13 @@ reason above, so it is not claimed unreported.
 present at the same four heads: DragonFly's `hammer2_strategy.c:760` and `:782`,
 and the ports' `:441` and `:460`, `:447` and `:466`, `:470` and `:489`, in the
 order FreeBSD, NetBSD, OpenBSD. Reproduced on this port and not on a BSD.
-`bugs.dragonflybsd.org` was not searched, for the reason above.
+`bugs.dragonflybsd.org` was not searched, for the reason above. The note's third
+case, emergency mode's two in-place arms, was read on 2026-12-25 through the
+forge API and is present at DragonFly's `d0da00df5c4e`, `hammer2_chain.c:1516`
+and `:1649`, and at the three ports' heads named above, `:1287` and `:1407`,
+`:1306` and `:1426`, `:1287` and `:1407`. DragonFly's head had moved since the
+day before: its blockref's `modify_tid` and `mirror_tid` have exchanged names
+(`827e994bb9f2`), so the arm's snapshot test reads `mirror_tid` there.
 
 ## hammer2_freemap-adjust-marks
 

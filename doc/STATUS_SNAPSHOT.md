@@ -143,7 +143,12 @@ the module builds on Linux 7.4 or newer and every reading is taken on
     whose own snapshot met that took a second of the name beside it.
   - A file with check codes turned off could share a block with another file
     and then be rewritten in place, over both. In emergency mode a rewrite
-    with bytes another file held was not written.
+    with bytes another file held was not written, and a rewrite of a file that
+    shared its blocks went over the other file's.
+  - Near a full volume, writes into files that had just been read, and stores
+    through mappings, were accepted beyond what the volume could hold, and the
+    commit that ran out of room kept none of them; `sync` and `fsync` answered
+    `ENOSPC`. Every earlier version has this.
   - On a volume with no space to give, a refused `rename` could leave a file
     with no name, or its directory with the name twice, and a refused `link`
     raised the file's count.

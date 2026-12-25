@@ -430,6 +430,16 @@ from them itself before the XOP (`hammer2_strategy_fill()`, above);
 a sibling locked or already under writeback at the gather is left to
 its own XOP and costs what it did before.
 
+The write path was then the one place that made block folios, and the
+reserve still counted a page for a block wherever a write landed in a
+folio it had not made: one a read left, or a read fault. Read
+2026-12-25 on a volume near its reserve, 13,568 one-byte rewrites of
+files that had just been read and 16,000 mapped stores were accepted
+and none kept. A folio smaller than its block that goes from clean to
+dirty now makes the rest of the block's folios dirty
+(`hammer2_block_dirty()`), so the dirty bytes are the block's whatever
+the cache held.
+
 Measured 2026-09-07 with `script/nix-closure.sh` on the 4 GiB guest
 with kmemleak off and four writers, the configuration that refused
 writes before: the closure went in at 66 s to ext4's 70 beside it,
