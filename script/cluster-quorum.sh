@@ -722,9 +722,9 @@ sync
 # refused at the write leaves one master in its inode and one out of it:
 # each volume is then mounted alone and read-only, where the file's first
 # bytes must be whole, and the file is written anew through both.  No block
-# is shared meanwhile, so each k refuses the same allocation.  The removed
-# files come after 110 others, so that their inodes sit under another
-# indirect block than their directory's and the delete has to allocate.
+# is shared meanwhile, so each k refuses the same allocation.  A removed file
+# has a directory to itself, made 110 inodes ahead of it: the delete then has
+# to allocate, and its two allocations are the sync's third and fourth.
 if [ "${REFUSE:-0}" = 1 ]; then
 	P=/sys/module/hammer2/parameters; D=/mnt/h2q/rf; mkdir $D
 	one() { echo 1 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $1 > $P/fail_alloc_after; }
@@ -743,8 +743,8 @@ if [ "${REFUSE:-0}" = 1 ]; then
 	}
 	twelve="1 2 3 4 5 6 7 8 9 10 11 12"
 	for k in 1 2 3 4 5 6; do head -c 100 /dev/zero | tr '\0' x > $D/g$k; done
-	i=0; while [ $i -lt 110 ]; do : > $D/f$i; i=$((i + 1)); done
-	for k in $twelve; do echo keep > $D/u$k; done
+	for k in $twelve; do mkdir $D/d$k; done; i=0; while [ $i -lt 110 ]; do : > $D/f$i; i=$((i + 1)); done
+	for k in $twelve; do echo keep > $D/d$k/u; done
 	sync; echo 3 > /proc/sys/vm/drop_caches; echo 0 > $P/dedup_enable
 	for k in 1 2 3 4 5 6; do
 		one $k; grow $k; rc=$?; sync -f $D 2>/dev/null; s=$?
@@ -761,11 +761,11 @@ if [ "${REFUSE:-0}" = 1 ]; then
 		echo "refuse-read $k size $(stat -c %s $D/g$k 2>/dev/null) x $(tr -cd x < $D/g$k 2>/dev/null | wc -c) y $(tr -cd y < $D/g$k 2>/dev/null | wc -c) end"
 	done
 	for k in $twelve; do
-		rm -f $D/u$k; one $k; sync -f $D 2>/dev/null; s=$?
+		rm -f $D/d$k/u; one $k; sync -f $D 2>/dev/null; s=$?
 		n=$(cat $P/fail_alloc_seen); none; sync; echo "refuse-unlink $k sync $s seen $n"
 	done
 	again
-	echo "refuse-left $(ls $D | grep -c '^u')"
+	echo "refuse-left $(ls $D/d* | grep -c '^u$')"
 	echo "refuse-deletes $(dmesg | grep -c 'backend unable to delete inode')"
 	rm -rf $D; sync
 fi
@@ -1205,8 +1205,8 @@ if [ "$QREF" = 1 ]; then
 	    END { print n + 0, anew + 0, told + 0, (bad == "" ? "none" : bad) }' "$W/out")
 	[ "$2" -ge 2 ] || cnr "fewer than two refused growths were written anew: $2"
 	[ "$1" = 6 ] && [ "$4" = none ]; check "a small file refused one allocation as it grew reads whole once it is written anew" $? "$1 file(s) read, $2 written anew, $3 told at the sync; read otherwise: $4"
-	a=$(val refuse-deletes); [ "${a:-0}" -ge 1 ] 2>/dev/null || cnr "no removed file's delete was refused on a master: ${a:-none} line(s)"
-	l=$(val refuse-left); [ "$(nval refuse-unlink)" = 12 ] && [ "${l:-1}" = 0 ]; check "twelve removed files are gone after a refused sync each" $? "${l:-none} left, $(nval refuse-unlink) of 12 removed, ${a:-none} delete(s) refused on a master"
+	a=$(val refuse-deletes); [ "${a:-0}" -ge 2 ] 2>/dev/null || cnr "a removed file's delete was not refused on each master in turn: ${a:-none} line(s)"
+	l=$(val refuse-left); [ "$(nval refuse-unlink)" = 12 ] && [ "${l:-1}" = 0 ]; check "twelve removed files are gone, whichever allocation of the sync was refused" $? "${l:-none} left, $(nval refuse-unlink) of 12 removed, ${a:-none} delete(s) refused on a master"
 fi
 grep -q '^cluster-umount ok' "$W/out"; check "the cluster unmounts" $? "$(grep -c '^cluster-umount ok' "$W/out") of 1"
 a=$(val threads-after); [ "${a:-1}" = 0 ]; check "no thread is left" $? "${a:-none}"
