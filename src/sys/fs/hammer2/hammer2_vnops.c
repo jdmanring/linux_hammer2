@@ -88,6 +88,8 @@ static int hammer2_vop_setattr(const struct mnt_idmap *, struct dentry *,
     struct iattr *);
 static int hammer2_zero_tail(struct inode *, loff_t);	/* Linux */
 static int hammer2_resize_prepare(struct inode *, loff_t);	/* Linux */
+static int hammer2_remove_locked(struct inode *, struct dentry *,
+    struct inode *, int);	/* Linux */
 static int hammer2_vop_fsync(struct file *, loff_t, loff_t, int);
 static int hammer2_fsync_file(struct file *, loff_t, loff_t,
     uint64_t *);	/* Linux */
@@ -639,11 +641,19 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 		 * uses and the return below negates a positive one, so its
 		 * failure went back to symlink(2) as a positive number, which
 		 * no caller reads as an error.  cp reported it with whatever
-		 * errno the last failed call had left.  The dirent stays, as
-		 * it does on FreeBSD when hammer2_write_file() fails there.
+		 * errno the last failed call had left.
+		 *
+		 * A target that left the inode takes its block before the
+		 * call returns, and a link that cannot be written is taken
+		 * back, name and inode, in this transaction.  FreeBSD leaves
+		 * the dirent when hammer2_write_file() fails, and a block
+		 * refused at the next sync left a link that read empty.
 		 */
 		error = -page_symlink(inode, target, strlen(target) + 1);
+		if (error == 0 && strlen(target) > HAMMER2_EMBEDDED_BYTES)
+			error = -filemap_write_and_wait(inode->i_mapping);
 		if (error) {
+			hammer2_remove_locked(dir, dentry, inode, 0);
 			d_drop(dentry);	/* it says there is no such name */
 			iput(inode);
 			inode = NULL;
@@ -739,12 +749,7 @@ hammer2_remove_refused(hammer2_inode_t *dip)
 static int
 hammer2_vop_nremove(struct inode *dir, struct dentry *dentry, int isdir)
 {
-	struct inode *inode = d_inode(dentry);
 	hammer2_inode_t *dip = VTOI(dir);
-	hammer2_inode_t *ip;
-	hammer2_xop_unlink_t *xop;
-	struct timespec64 ts;
-	uint64_t mtime;
 	int error;
 
 	if (hammer2_pfs_refuses(dip->pmp))	/* Linux */
@@ -757,6 +762,29 @@ hammer2_vop_nremove(struct inode *dir, struct dentry *dentry, int isdir)
 
 	hammer2_trans_init(dip->pmp, 0);
 	hammer2_inode_lock(dip, 0);
+	error = hammer2_remove_locked(dir, dentry, d_inode(dentry), isdir);
+	hammer2_inode_unlock(dip);
+	hammer2_trans_done(dip->pmp, HAMMER2_TRANS_SIDEQ);
+
+	return (hammer2_vfs_errno(error));
+}
+
+/*
+ * Linux: the removal itself, inside the caller's transaction with the
+ * directory locked, which hammer2_vop_ncreate() also asks for when a
+ * symbolic link's target could not be written.  The inode is passed
+ * because that caller's dentry has none yet.
+ */
+static int
+hammer2_remove_locked(struct inode *dir, struct dentry *dentry,
+    struct inode *inode, int isdir)
+{
+	hammer2_inode_t *dip = VTOI(dir);
+	hammer2_inode_t *ip;
+	hammer2_xop_unlink_t *xop;
+	struct timespec64 ts;
+	uint64_t mtime;
+	int error;
 
 	/*
 	 * Linux: the target's order too, held through the collect
@@ -822,10 +850,8 @@ hammer2_vop_nremove(struct inode *dir, struct dentry *dentry, int isdir)
 			drop_nlink(inode);		/* Linux */
 		}
 	}
-	hammer2_inode_unlock(dip);
-	hammer2_trans_done(dip->pmp, HAMMER2_TRANS_SIDEQ);
 
-	return (hammer2_vfs_errno(error));
+	return (error);
 }
 
 static int
