@@ -698,6 +698,12 @@ module_param_named(fail_alloc_seen, hammer2_alloc_count, int, 0644);
 int hammer2_fail_alloc_count;
 module_param_named(fail_alloc_count, hammer2_fail_alloc_count, int, 0644);
 /*
+ * Linux: the count of unwritten inodes at which a call that changes
+ * something waits for the syncer (hammer2_pfs_memory_wait()), which is
+ * sized from memory at load and never below 100.  Debug build only.
+ */
+module_param_named(limit_dirty_inodes, hammer2_limit_dirty_inodes, long, 0644);
+/*
  * XXX Linux: the next this many synchronization passes start as if the
  * rescan set had overflowed, so the pass that compares every inode runs
  * on demand; the set holds 64 entries and no harness fills it.  Debug
@@ -3560,6 +3566,15 @@ hammer2_pfs_memory_wait(hammer2_pfs_t *pmp)
 		    pmp->sideq_count < hammer2_limit_dirty_inodes,
 		    HZ) == -ERESTARTSYS)
 			break;
+		/*
+		 * XXX Linux: a sync that left inodes unwritten for want of
+		 * room lowers neither count however long this waits, and the
+		 * removal that would make the room waited here with the rest.
+		 * A caller has still waited a round, and what it then adds
+		 * needs room of its own.
+		 */
+		if (READ_ONCE(pmp->sync_owed))
+			break;
 	}
 }
 
@@ -4403,6 +4418,7 @@ hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor __maybe_unused)
 	struct inode *vp;	/* XXX Linux: was struct vnode * */
 	uint32_t pass2;
 	int owed;	/* Linux */
+	long nowed = 0;	/* Linux */
 	int error, dorestart;
 	int roothold = 0, rootfree = 0;	/* XXX */
 #if defined(HAMMER2_LOCKDEBUG)
@@ -4688,8 +4704,10 @@ restart:
 		 * fail every fsync(2) of every file from here on.
 		 */
 		if ((owed & HAMMER2_ERROR_ENOSPC) &&
-		    pmp->mp && (pmp->mp->s_flags & SB_ACTIVE))
+		    pmp->mp && (pmp->mp->s_flags & SB_ACTIVE)) {
 			hammer2_inode_delayed_sideq(ip);
+			++nowed;
+		}
 		hammer2_inode_unlock(ip); /* unlock+drop */
 		/* ip pointer invalid */
 
@@ -4842,6 +4860,7 @@ restart:
 #endif
 
 	hammer2_bioq_sync(pmp);
+	WRITE_ONCE(pmp->sync_owed, nowed);	/* Linux */
 
 	error = 0; /* XXX */
 	hammer2_trans_done(pmp, HAMMER2_TRANS_ISFLUSH);

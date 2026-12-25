@@ -1446,6 +1446,7 @@ struct hammer2_pfs {
 	hammer2_inoq_head_t	syncq;		/* SYNCQ flagged inodes */
 	hammer2_depq_head_t	depq;		/* SIDEQ flagged inodes */
 	long			sideq_count;	/* total inodes on depq */
+	long			sync_owed;	/* Linux: inodes the last sync could not write for want of room */
 	uint32_t		inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */
 	hammer2_lkc_t		memory_cv;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
 	struct delayed_work	sync_work;	/* Linux: the syncer, trigger_syncer() upstream */

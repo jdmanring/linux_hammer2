@@ -16,7 +16,8 @@
 #            inserts and removes, zeros over bytes, and a small file's
 #            growth. Each is told, and once the refusals stop the next sync
 #            makes the change: no old bytes come back and no new file is
-#            lost.
+#            lost. With more inodes unwritten than the limit at which a call
+#            waits for the syncer, a removal still returns.
 #   each     twenty-one calls that change a name, a size or a link count, each in
 #            directories of its own, with the k-th allocation of the call and
 #            its sync refused, alone and with every one after it, k from 1 to
@@ -28,7 +29,9 @@
 # Control: a module from before the changes, which loses files in the first
 # part, corrupts them in the second, fails six checks of the third, and in the
 # last loses renamed files and keeps the link counts of refused calls. One
-# from before the symbolic link's fix cuts a long target at 512 bytes.
+# from before the symbolic link's fix cuts a long target at 512 bytes, and
+# one with the wait's way out removed leaves the removal waiting until it is
+# killed.
 # Needs the fleet; exits 2 without it, 1 on a failed check.
 set -u
 KO=${H2_KO:-}
@@ -136,6 +139,12 @@ x 65536 > $R/t7; cold; refuse; dd if=/dev/zero of=$R/t7 bs=64k count=1 conv=notr
 echo "refuse zeros rc $?"; allow
 x 100 > $R/t8; cold; refuse; x 5000 >> $R/t8 2>/dev/null; echo "refuse small growth rc $?"; allow
 cold; same "refuse small growth bytes" "$(nx $R/t8)" "$(stat -c %s $R/t8)"
+lim=$(cat $P/limit_dirty_inodes 2>/dev/null); mkdir $R/d9; cold; for i in $eight 9 10 11 12 13 14 15 16; do : > $R/d9/n$i; done
+echo 8 > $P/limit_dirty_inodes 2>/dev/null; echo "refuse limit $(cat $P/limit_dirty_inodes 2>/dev/null)"; refuse; sync -f $R 2>/dev/null
+timeout 30 rm -f $R/d9/n1 2>/dev/null; s=$?; allow; n=16; [ $s = 0 ] && n=15
+[ $s = 124 ] && echo "refuse removal past the limit waited until it was killed" || echo "refuse removal past the limit returned $s"
+echo ${lim:-100} > $P/limit_dirty_inodes 2>/dev/null; cold; remount
+same "refuse files past the limit after a remount" "$(ls $R/d9 | grep -c .)" $n
 
 L=$(printf 'long%0120d' 7); M=$(printf 'more%0120d' 8); many=$(seq 100 159)
 far=$(printf 'far%03000d' 9)
@@ -195,8 +204,11 @@ want "refuse: the insert is told" 'guest refuse insert syncfs rc [1-9]'
 want "refuse: the remove is told" 'guest refuse remove syncfs rc [1-9]'
 want "refuse: the zeros are told" 'guest refuse zeros rc [1-9]'
 want "refuse: the growth is told" 'guest refuse small growth rc [1-9]'
+want "refuse: the limit of unwritten inodes was lowered" 'guest refuse limit 8$'
+want "refuse: a removal past the limit returns" 'guest refuse removal past the limit returned [0-9]+$'
 for c in "truncate then grow" "truncate size after a remount" "truncate size after an eviction" \
-    "truncate evicted then grown" "insert files after a remount" "remove inodes after a remount" "small growth bytes"; do
+    "truncate evicted then grown" "insert files after a remount" "remove inodes after a remount" "small growth bytes" \
+    "files past the limit after a remount"; do
 	want "refuse: $c" "guest refuse $c: as expected"
 done
 grep "guest each .*: refused" "$T" | while read -r _ _ o _ n _; do
