@@ -2,7 +2,7 @@
 # Whether a file keeps its bytes where the driver changes how it stores them,
 # and whether a change the allocator refuses is told and made later.
 #
-# One 4 GiB volume, ROOT mounted, three parts:
+# One 4 GiB volume, ROOT mounted, four parts:
 #
 #   grow     files of 100 bytes, stored in their inodes, grown to 5000 by
 #            truncate and by fallocate, with and without a thread starting
@@ -17,10 +17,17 @@
 #            growth. Each is told, and once the refusals stop the next sync
 #            makes the change: no old bytes come back and no new file is
 #            lost.
+#   each     twenty calls that change a name, a size or a link count, each in
+#            directories of its own, with the k-th allocation of the call and
+#            its sync refused, alone and with every one after it, k from 1 to
+#            12. A call that failed has changed nothing, one that did not has
+#            done what it does unrefused, and a remount finds what the call
+#            left in memory.
 #
 # H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's kernel.
 # Control: a module from before the changes, which loses files in the first
-# part, corrupts them in the second and fails six checks of the third.
+# part, corrupts them in the second, fails six checks of the third, and in the
+# last loses renamed files and keeps the link counts of refused calls.
 # Needs the fleet; exits 2 without it, 1 on a failed check.
 set -u
 KO=${H2_KO:-}
@@ -68,7 +75,7 @@ virsh attach-disk $GUEST "$IA" vdb --targetbus virtio >/dev/null 2>&1 ||
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$X" "$GUEST_SSH:/tmp/h2ioctl" && scp -q "$G" "$GUEST_SSH:/tmp/growrace" ||
     { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 echo "refused-writes: module $(sha256sum "$KO" | cut -c1-16) on $kr"
-timeout 900 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+timeout 3000 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
 P=/sys/module/hammer2/parameters; R=/mnt/r; D=/dev/vdb@ROOT
 dmesg -C; echo h2ring-start > /dev/kmsg
 insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
@@ -129,6 +136,39 @@ echo "refuse zeros rc $?"; allow
 x 100 > $R/t8; cold; refuse; x 5000 >> $R/t8 2>/dev/null; echo "refuse small growth rc $?"; allow
 cold; same "refuse small growth bytes" "$(nx $R/t8)" "$(stat -c %s $R/t8)"
 
+L=$(printf 'long%0120d' 7); M=$(printf 'more%0120d' 8); many=$(seq 100 159)
+list() { (cd $1 && find . -printf '%P %y %n %i %l\n' 2>&1 | sort); }
+tree() { (cd $1 && find . -printf '%P %y %n %l\n' 2>&1 | sort); }
+op() { case $1 in
+rename) mv a/2 a/z;; rename-dir-to-dir) mv a/2 b/z;; rename-to-long) mv a/2 b/$L;;
+rename-from-long) mv a/$M b/z;; rename-long-to-long) mv a/$M b/$L;; rename-over) mv -f a/2 b/2;;
+rename-over-long) mv -f a/$M b/$M;; rename-directory) mv a/d b/z;; rename-over-directory) mv -T a/d b/d;;
+link) ln a/2 b/z;; link-long) ln a/2 b/$L;; create) : > b/z;; create-long) : > b/$L;; mkdir) mkdir b/z;;
+mkdir-long) mkdir b/$L;; symlink) ln -s a/2 b/z;; unlink) rm b/2;; unlink-long) rm b/$M;; rmdir) rmdir b/d;;
+truncate) truncate -s 70000 a/2;; esac; }
+OPS="rename rename-dir-to-dir rename-to-long rename-from-long rename-long-to-long rename-over rename-over-long rename-directory
+rename-over-directory link link-long create create-long mkdir mkdir-long symlink unlink unlink-long rmdir truncate"
+E=/tmp/h2each; mkdir -p $E; : > $E/refused; : > $E/told; : > $E/wrong; r=0
+for fill in "" "$many"; do for c in 1 0; do for k in 0 1 2 3 4 5 6 7 8 9 10 11 12; do	# 0: none refused, the reference
+	r=$((r + 1)); W=$R/each$r
+	for o in $OPS; do
+		mkdir -p $W/$o/a/d $W/$o/b/d; for i in 1 2 $M $fill; do echo $i > $W/$o/a/$i; echo $i > $W/$o/b/$i; done; ln $W/$o/b/2 $W/$o/hold
+	done; sync; sync
+	for o in $OPS; do
+		list $W/$o > $E/before; echo 1 > $P/fail_alloc_seen; echo $c > $P/fail_alloc_count; echo $k > $P/fail_alloc_after
+		(cd $W/$o; op $o) 2>/dev/null; rc=$?; sync -f $W 2>/dev/null; s=$?
+		n=$(cat $P/fail_alloc_seen); echo 0 > $P/fail_alloc_after; echo 0 > $P/fail_alloc_count; list $W/$o > $E/after.$o
+		[ $k != 0 ] || { tree $W/$o > $E/good.$o; continue; }
+		[ $n -le $k ] || echo $o >> $E/refused; [ $rc$s = 00 ] || echo $o >> $E/told
+		if [ $rc = 0 ]; then tree $W/$o | cmp -s - $E/good.$o; else cmp -s $E/before $E/after.$o; fi ||
+			{ echo $o >> $E/wrong; echo "each $o fill ${#fill} refusal $k count $c: rc $rc and the wrong tree"; list $W/$o | diff $E/before - | grep '^[<>]' | head -n 4; }
+	done; sync; remount
+	for o in $OPS; do list $W/$o | cmp -s - $E/after.$o || { echo $o >> $E/wrong; echo "each $o fill ${#fill} refusal $k count $c: a remount differs"; list $W/$o | diff $E/after.$o - | grep '^[<>]' | head -n 4; }; done
+	rm -rf $W; [ ! -e $W ] || echo left >> $E/wrong
+done; done; done
+echo "each left behind $(grep -cx left $E/wrong)"
+for o in $OPS; do echo "each $o: refused $(grep -cx $o $E/refused) told $(grep -cx $o $E/told) wrong $(grep -cx $o $E/wrong)"; done
+
 umount $R; echo "umount $?"
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
@@ -155,6 +195,15 @@ want "refuse: the growth is told" 'guest refuse small growth rc [1-9]'
 for c in "truncate then grow" "truncate size after a remount" "truncate size after an eviction" \
     "truncate evicted then grown" "insert files after a remount" "remove inodes after a remount" "small growth bytes"; do
 	want "refuse: $c" "guest refuse $c: as expected"
+done
+grep "guest each .*: refused" "$T" | while read -r _ _ o _ n _; do
+	[ "$n" -ge 1 ] || echo "  guest each call never refused: $o"
+done | tee -a "$T"
+nc=$((nc + 1)); n=$(grep -c "guest each .*: refused" "$T"); [ "$n" = 20 ] && ! grep -q "each call never refused" "$T" &&
+	echo "  ok    each: all 20 calls were refused room" || { echo "  FAIL  each: $n of 20 calls read, or one never refused"; nf=$((nf + 1)); }
+want "each: every directory could be removed after" 'guest each left behind 0$'
+for o in $(sed -n 's/.*guest each \([a-z-]*\): refused.*/\1/p' "$T"); do
+	want "each: $o leaves the tree as it was or as it says" "guest each $o: refused [0-9]+ told [0-9]+ wrong 0\$"
 done
 want "the volume unmounts" 'guest umount 0$'
 want "the module unloads" 'guest rmmod 0$'
