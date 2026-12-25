@@ -87,7 +87,7 @@
 static int hammer2_vop_setattr(const struct mnt_idmap *, struct dentry *,
     struct iattr *);
 static int hammer2_zero_tail(struct inode *, loff_t);	/* Linux */
-static void hammer2_block_dirty(struct inode *, pgoff_t, pgoff_t);	/* Linux */
+static void hammer2_block_dirty(struct inode *, pgoff_t, pgoff_t, bool);	/* Linux */
 static int hammer2_resize_prepare(struct inode *, loff_t);	/* Linux */
 static int hammer2_remove_locked(struct inode *, struct dentry *,
     struct inode *, int);	/* Linux */
@@ -1657,9 +1657,12 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
  * the file beside a fault is met under the folio's lock: a folio made
  * past the old end is zeroed only while it is still past the end.
  *
- * A folio of the block the cache does not hold is read.  A folio that
- * cannot be read is left clean and the block is counted short by it; the
- * block's write reads the block again and reports a media error there
+ * A folio of the block the cache does not hold is read.  With window set
+ * the caller holds the invalidate lock and the folios the block lacks are
+ * read as one readahead window, a lookup for each run of them, where a
+ * read apiece makes one for each folio.  A folio that cannot be read is
+ * left clean and the block is counted short by it; the block's write
+ * reads the block again and reports a media error there
  * (hammer2_strategy_fill()).  Past the end of the file the folios are
  * zero, as hammer2_zero_tail() leaves them.  The judgment that admitted
  * the operation counted its own bytes, or its folio for a fault, so one
@@ -1668,7 +1671,8 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
  * another is locked.
  */
 static void
-hammer2_block_dirty(struct inode *inode, pgoff_t first, pgoff_t next)
+hammer2_block_dirty(struct inode *inode, pgoff_t first, pgoff_t next,
+    bool window)
 {
 	const pgoff_t per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
 	struct address_space *mapping = inode->i_mapping;
@@ -1682,6 +1686,12 @@ hammer2_block_dirty(struct inode *inode, pgoff_t first, pgoff_t next)
 		return;
 	end = index + min_t(pgoff_t, per, roundup_pow_of_two(eof - index));
 	HAMMER2_DEBUG_HOLD(hammer2_blockdirty_hold_ms, "block dirty");
+	if (window) {
+		DEFINE_READAHEAD(ractl, NULL, NULL, mapping, index);
+
+		page_cache_ra_unbounded(&ractl,
+		    min(eof, index + per) - index, 0);
+	}
 	while (index < end) {
 		if (index >= first && index < next) {
 			index = next;
@@ -1788,7 +1798,8 @@ hammer2_zero_tail(struct inode *inode, loff_t off)
 		folio_put(folio);
 	}
 	/* Linux: the block's folios before off */
-	hammer2_block_dirty(inode, off >> PAGE_SHIFT, off >> PAGE_SHIFT);
+	hammer2_block_dirty(inode, off >> PAGE_SHIFT, off >> PAGE_SHIFT,
+	    false);
 	return (0);
 }
 
@@ -2238,7 +2249,7 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 		sb_start_pagefault(inode->i_sb);
 		filemap_invalidate_lock_shared(inode->i_mapping);
 		hammer2_block_dirty(inode, folio->index,
-		    folio_next_index(folio));
+		    folio_next_index(folio), true);
 		filemap_invalidate_unlock_shared(inode->i_mapping);
 		sb_end_pagefault(inode->i_sb);
 	}
@@ -3581,8 +3592,11 @@ hammer2_write_end(const struct kiocb *iocb __maybe_unused,
 		atomic_set_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
 	}
 	folio_unlock(folio);
-	if (copied && part)
-		hammer2_block_dirty(inode, first, next);	/* Linux */
+	if (copied && part) {	/* Linux: the lock is for its read window */
+		filemap_invalidate_lock_shared(mapping);
+		hammer2_block_dirty(inode, first, next, true);
+		filemap_invalidate_unlock_shared(mapping);
+	}
 	folio_put(folio);
 	return (copied);
 }
