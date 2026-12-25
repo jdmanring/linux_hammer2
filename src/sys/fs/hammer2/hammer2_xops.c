@@ -1259,6 +1259,17 @@ hammer2_xop_inode_destroy(hammer2_xop_t *arg, void *scratch, int clindex)
 		goto done;
 	}
 
+	/*
+	 * XXX Linux: a delete one element refused is asked of every element
+	 * again (hammer2_inode_chain_des()), and the one whose own went
+	 * through has no parent left to find.
+	 */
+	if (chain->flags & HAMMER2_CHAIN_DELETED) {
+		parent = NULL;
+		error = 0;
+		goto done;
+	}
+
 	if (ip->flags & HAMMER2_INODE_CREATING) {
 		/*
 		 * Inode's chains are not linked into the media topology
