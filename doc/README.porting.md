@@ -1526,8 +1526,8 @@ block it had.
 Every mount that makes a device writable owes it that recovery, and not the
 first alone. `hammer2_remount_pfs()` runs it, over each local device of the
 PFS, ahead of a read-write mount of a second PFS on a volume first mounted
-read-only and ahead of a remount. The FreeBSD port has the step at its
-`hammer2_vfsops.c:1030-1037`; it had been left out here, and such a mount wrote
+read-only and ahead of a remount. The FreeBSD port has the step in its mount
+(lines 1030 to 1037 of its `hammer2_vfsops.c`); it had been left out here, and such a mount wrote
 to a volume whose freemap was still behind. A device opened read-only does not
 join a PFS that is being written, for the same reason.
 
@@ -1565,14 +1565,52 @@ next `fsync`, as on any Linux filesystem.
 `script/refused-writes.sh` drives them with an allocator that refuses on
 command (`fail_alloc_after`, debug builds only).
 
-## A small file leaves its inode with its page held
+## A small file leaves its inode by taking its bytes into a block
 
-A file of up to 512 bytes lies in its inode. When it grows past that the bytes
-move to a block, and until then the inode's flush and a page's writeback both
-hold a copy. `hammer2_resize_prepare()` reads the page, dirties it and keeps it
-locked over the change of size, so whichever writes first writes the bytes.
-Before that a writer running beside `truncate(2)` or `fallocate(2)` could leave
-zeros where the file had data.
+A file of up to 512 bytes lies in its inode, and so does a symbolic link's
+target. Upstream's chain sync clears the inode's copy when either grows past
+that and leaves the bytes to the logical buffer. On Linux that buffer is a
+folio, and a folio whose writeback fails is clean afterwards: a block refused
+at writeback lost the file's first bytes with no error to the writer, and
+before 1.0.182 a writer running beside `truncate(2)` or `fallocate(2)` could
+lose them with nothing refused at all.
+
+The chain-sync backend now moves the bytes itself, on each cluster element,
+into a first block of 1 KiB (`hammer2_strategy_leave_inode()`), and puts them
+back in the inode, with the element's flag, when that block is refused. Each
+element decides by its own flag and not the caller's, so an element an earlier
+refusal left behind is converted by the next write
+(`hammer2_write_file_core()`). Only the bytes below the new size are carried,
+and an element refused the block keeps that size with them: after a shrink it
+is the file the truncation left, not the old length over a cut tail.
+
+With two masters on one host one element can be given the block and the other
+refused. Each keeps its bytes and the write fails, but the two then hold the
+first block at different transaction ids, which the quorum check reads as no
+agreement until the file is written again whole. No operation of the carried
+core is all or nothing across elements.
+
+A symbolic link longer than its inode holds is written and waited for before
+`symlink(2)` returns, and its name is removed in the same transaction when
+that write fails. DragonFly writes the target with `hammer2_write_file()` and
+drops the error (`XXX handle error`); what its buffer cache does with a buffer
+whose write is refused was not read here. `page_symlink()` leaves the target
+in a folio that nobody syncs, so a refused block left a link with no target.
+
+## A PFS the media would not unlink is counted by its device
+
+`hammer2_pfs_delete_byname()` forgets a PFS in memory and then unlinks it
+under the super-root, in upstream's order. An unlink refused room left a PFS
+in no list: a second delete by name answered `ENOENT`, the PFS held its blocks
+until the device was opened again, and a synchronization pass whose snapshot's
+delete met that took a second snapshot of the same name beside it. The device
+counts such a PFS (`pfsdel_owed`), and while the count stands a delete by a
+name no list has unlinks that name on the media, under `hammer2_mntlk`, which
+a create of the name holds from its lookup to its registration. A name the
+media does not hold either answers `ENOENT` from the unlink's own lookup and
+leaves the count. The pass's delete of a stale
+snapshot, which runs before it takes a new one, is such a delete, and it puts
+the pass off while the media refuses again.
 
 ## A block is shared only with a write that took it
 

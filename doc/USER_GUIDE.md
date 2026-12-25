@@ -69,6 +69,24 @@ refused, `hammer2 emergency-mode-enable /mnt` lets them through until
 place, so a power loss can damage the volume. Use it for the removals and
 nothing else.
 
+A `pfs-delete`, of a snapshot too, that is refused for room can be asked again
+once there is room. Before 1.0.182 the second try answered that there was no
+such PFS, and the PFS came back at the next mount with its blocks still held.
+
+When an `fsync` answers `ENOSPC`, something already accepted had no room: a
+file's blocks, its name, or a directory above it. Every later `fsync` on that
+filesystem answers `ENOSPC` as well, for a file that was itself written too,
+until room is made and a sync completes. The commit an `fsync` asks for takes
+in the directories above the file, and the driver does not know which file
+needs what was left out.
+
+Two MASTERs of one cluster on two volumes of one host are both written by
+every write. If one of them has no room for a block and the other takes it,
+the write fails and each volume keeps the bytes it had, but the two then
+disagree, and the file reads as an I/O error through the mount until it is
+written again whole. Appending to it does not do that, since an append reads
+the file first. Keep the volumes of such a pair the same size.
+
 A copy kept by the cluster code, a SLAVE or the second master, stops being
 brought up to date when its own device is that full, and the kernel log says
 so (`sync: clindex 0 has ... MiB free of a reserve of ...`). Files removed from
@@ -89,6 +107,12 @@ Deduplication is on by default: the write path looks for an identical
 block before it allocates a new one. The module parameter
 `dedup_enable=0` turns it off for every mount
 (`doc/PACKAGING_NOTES.md`, "Module parameters").
+
+A file whose check codes are turned off (`hammer2 setcheck none`) is
+rewritten where it lies, and since 1.0.182 it neither takes nor offers a
+shared block. One written under an earlier version may still share one, and
+a write to it then goes over the other file's bytes too: copy such a file
+and remove the original before writing to it again.
 
 ## Replication between two local volumes
 
@@ -370,6 +394,7 @@ device alone.
 | `fsync`, `fdatasync`, `msync(MS_SYNC)`, `syncfs`, or a write under `O_SYNC` or `O_DSYNC`, returned 0 | on that host's device: a crash or a power cut keeps it, the loss of the disk does not | on both devices: the loss of either host keeps it, disk included | on two of the three devices, the writer's among them: the loss of any one host keeps it, disk included |
 | `ETIMEDOUT` | not returned | on the writer's device, the other's not known: a later `fsync` that returns 0 covers it, the loss of the writer before that may lose it | the same, until one of the two others has it |
 | `EIO` | not known to be saved: read the kernel log | the term or the device was lost: the write may be discarded when the other master takes over | the same |
+| `ENOSPC` from one of the first row's calls | the commit left something out for want of room, which may be another file's: nothing since the last such call that returned 0 is known to be saved, so make room and call again | the same | the same |
 | a plain write, `rename` or `close` returned 0 and nothing was synced | in memory: a crash may lose about the last 30 s | the same, and a writer that is replaced after its loss keeps what the other had copied and no more | the same |
 | `umount` returned | on that host's device | on the writer's device; the other has what its last pass copied, so run `sync -f` first | the same |
 
