@@ -631,6 +631,7 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 		 */
 		error = -page_symlink(inode, target, strlen(target) + 1);
 		if (error) {
+			d_drop(dentry);	/* it says there is no such name */
 			iput(inode);
 			inode = NULL;
 		}
@@ -980,9 +981,10 @@ hammer2_vop_rename(const struct mnt_idmap *idmap __maybe_unused,
 		if (error == 0) {
 			hammer2_inode_modify(fip);
 			fip->meta.iparent = tdip->meta.inum;
+			/* XXX Linux: upstream stamps a refused one too */
+			update_fdip = 1;
+			update_tdip = 1;
 		}
-		update_fdip = 1;
-		update_tdip = 1;
 	}
 done:
 	/*
@@ -1099,11 +1101,11 @@ hammer2_vop_link(struct dentry *odentry, struct inode *dir,
 	 */
 	error = hammer2_dirent_create(tdip, (const char *)dentry->d_name.name,
 	    dentry->d_name.len, ip->meta.inum, ip->meta.type);
-	hammer2_inode_modify(ip);
-	++ip->meta.nlinks;
-	ip->meta.ctime = cmtime;
+	if (error == 0) {	/* XXX Linux: upstream counts a refused one too */
+		hammer2_inode_modify(ip);
+		++ip->meta.nlinks;
+		ip->meta.ctime = cmtime;
 
-	if (error == 0) {
 		/* Update dip's [cm]time. */
 		hammer2_inode_modify(tdip);
 		tdip->meta.mtime = cmtime;

@@ -466,10 +466,10 @@ hammer2_xop_nrename(hammer2_xop_t *arg, void *scratch, int clindex)
 {
 	hammer2_xop_nrename_t *xop = &arg->xop_nrename;
 	hammer2_pfs_t *pmp;
-	hammer2_chain_t *parent, *chain, *tmp;
+	hammer2_chain_t *parent, *chain, *nchain = NULL, *tmp;
 	hammer2_inode_t *ip;
 	hammer2_inode_data_t *wipdata;
-	hammer2_key_t key_next, lhc;
+	hammer2_key_t key_next, lhc, okey;
 	const char *name;
 	size_t name_len;
 	int e2, error;
@@ -571,6 +571,43 @@ hammer2_xop_nrename(hammer2_xop_t *arg, void *scratch, int clindex)
 	}
 
 	/*
+	 * XXX Linux: upstream deletes the entry, gives it its new name and
+	 * then inserts it, and a volume without room can refuse the last two,
+	 * which left the file with no name.  What can be refused comes first
+	 * here: a directory entry gets a new chain, made detached, and an
+	 * embedded inode is made modified.  The new name is inserted ahead of
+	 * the removal of the one it replaces, whose key is another, and a
+	 * refusal after the deletion puts the entry back at its own key, in
+	 * the slot the deletion freed.
+	 */
+	okey = chain->bref.key;
+	nchain = chain;
+	if (chain->bref.type == HAMMER2_BREF_TYPE_DIRENT) {
+		nchain = NULL;
+		tmp = NULL;
+		error = hammer2_chain_create(&tmp, &nchain, chain->hmp, pmp,
+		    chain->bref.methods, xop->lhc, 0, HAMMER2_BREF_TYPE_DIRENT,
+		    xop->head.name2_len <= sizeof(chain->bref.check.buf) ?
+		    0 : HAMMER2_ALLOC_MIN, xop->head.mtid, 0, 0);
+		if (error == 0) {
+			hammer2_chain_lockdep_detached(&nchain->lock);
+			error = hammer2_chain_modify(nchain, xop->head.mtid,
+			    0, 0);
+		}
+		if (error)
+			goto done;
+		nchain->bref.embed.dirent = chain->bref.embed.dirent;
+		nchain->bref.embed.dirent.namlen = xop->head.name2_len;
+		/* Both are zero past the name, the chain being new. */
+		bcopy(xop->head.name2, nchain->bytes ? nchain->data->buf :
+		    nchain->bref.check.buf, xop->head.name2_len);
+	} else {
+		error = hammer2_chain_modify(chain, xop->head.mtid, 0, 0);
+		if (error)
+			goto done;
+	}
+
+	/*
 	 * Delete it, then create it in the new namespace.
 	 *
 	 * An error can occur if the chain being deleted requires
@@ -589,148 +626,110 @@ hammer2_xop_nrename(hammer2_xop_t *arg, void *scratch, int clindex)
 		goto done;
 	hammer2_chain_lockdep_detached(&chain->lock);	/* XXX Linux */
 
-	/*
-	 * Adjust fields in the deleted chain appropriate for the rename
-	 * operation.
-	 *
-	 * NOTE! For embedded inodes, the frontend will officially replicate
-	 *	 the field adjustments, but we also do it here to maintain
-	 *	 consistency in case of a crash.
-	 */
-	if (chain->bref.key != xop->lhc ||
-	    xop->head.name1_len != xop->head.name2_len ||
-	    bcmp(xop->head.name1, xop->head.name2, xop->head.name1_len) != 0) {
-		if (chain->bref.type == HAMMER2_BREF_TYPE_INODE) {
-			error = hammer2_chain_modify(chain, xop->head.mtid, 0, 0);
-			if (error == 0) {
-				wipdata = &chain->data->ipdata;
-				bzero(wipdata->filename,
-				    sizeof(wipdata->filename));
-				bcopy(xop->head.name2, wipdata->filename,
-				    xop->head.name2_len);
-				wipdata->meta.name_key = xop->lhc;
-				wipdata->meta.name_len = xop->head.name2_len;
-			}
-		}
-		if (chain->bref.type == HAMMER2_BREF_TYPE_DIRENT) {
-			if (xop->head.name2_len <=
-			    sizeof(chain->bref.check.buf)) {
-				/*
-				 * Remove any related data buffer, we can
-				 * embed the filename in the bref itself.
-				 */
-				error = hammer2_chain_resize(chain,
-				    xop->head.mtid, 0, 0, 0);
-				if (error == 0)
-					error = hammer2_chain_modify(chain,
-					    xop->head.mtid, 0, 0);
-				if (error == 0) {
-					bzero(chain->bref.check.buf,
-					    sizeof(chain->bref.check.buf));
-					bcopy(xop->head.name2,
-					    chain->bref.check.buf,
-					    xop->head.name2_len);
-				}
-			} else {
-				/*
-				 * Associate a data buffer with the bref.
-				 * Zero it for consistency.  Note that the
-				 * data buffer is not 64KB so use chain->bytes
-				 * instead of sizeof().
-				 */
-				error = hammer2_chain_resize(chain,
-				    xop->head.mtid, 0,
-				    hammer2_getradix(HAMMER2_ALLOC_MIN), 0);
-				if (error == 0)
-					error = hammer2_chain_modify(chain,
-					    xop->head.mtid, 0, 0);
-				if (error == 0) {
-					bzero(chain->data->buf, chain->bytes);
-					bcopy(xop->head.name2, chain->data->buf,
-					    xop->head.name2_len);
-				}
-			}
-			if (error == 0)
-				chain->bref.embed.dirent.namlen =
-				    xop->head.name2_len;
-		}
-	}
-
-	/*
-	 * The frontend will replicate this operation and is the real final
-	 * authority, but adjust the inode's iparent field too if the inode
-	 * is embedded in the directory.
-	 */
-	if (chain->bref.type == HAMMER2_BREF_TYPE_INODE &&
-	    chain->data->ipdata.meta.iparent != xop->head.ip3->meta.inum) {
-		error = hammer2_chain_modify(chain, xop->head.mtid, 0, 0);
-		if (error == 0) {
-			wipdata = &chain->data->ipdata;
-			wipdata->meta.iparent = xop->head.ip3->meta.inum;
-		}
-	}
-
-	/*
-	 * Destroy any matching target(s) before creating the new entry.
-	 * This will result in some ping-ponging of the directory key
-	 * iterator but that is ok.
-	 */
 	parent = hammer2_inode_chain(xop->head.ip3, clindex,
 	    HAMMER2_RESOLVE_ALWAYS);
 	if (parent == NULL) {
 		error = HAMMER2_ERROR_EIO;
-		goto done;
+		goto undo;
 	}
+	tmp = hammer2_chain_lookup(&parent, &key_next, xop->lhc, xop->lhc,
+	    &error, 0);
+	KKASSERT(tmp == NULL);
+	if (error == 0)
+		error = hammer2_chain_create(&parent, &nchain, NULL, pmp,
+		    HAMMER2_METH_DEFAULT, xop->lhc, 0, HAMMER2_BREF_TYPE_INODE,
+		    HAMMER2_INODE_BYTES, xop->head.mtid, 0, 0);
+	if (error)
+		goto undo;
 
 	/*
 	 * Delete all matching directory entries.  That is, get rid of
 	 * multiple duplicates if present, as a self-healing mechanism.
+	 * This will result in some ping-ponging of the directory key
+	 * iterator but that is ok.
+	 *
+	 * XXX Linux: the iterator has an error of its own.  Upstream shares
+	 * one, and the next step cleared that of a deletion just refused, so
+	 * the rename answered 0 and the directory had the name twice.
 	 */
-	if (error == 0) {
-		tmp = hammer2_chain_lookup(&parent, &key_next,
-		    xop->lhc & ~HAMMER2_DIRHASH_LOMASK,
-		    xop->lhc | HAMMER2_DIRHASH_LOMASK,
-		    &error, HAMMER2_LOOKUP_ALWAYS);
-		while (tmp) {
-			/*
-			 * XXX Linux: the dirent test takes a chain whose read
-			 * failed as the name when the name sits in the data,
-			 * and this loop runs over the whole range, so such a
-			 * chain may hold another name.  It is deleted only as
-			 * the DIRENT of the inode being replaced, whose number
-			 * its blockref carries; keeping that one would leave
-			 * two entries of the name and the inode a link short.
-			 */
-			if (hammer2_chain_dirent_test(tmp, xop->head.name2,
-			    xop->head.name2_len) &&
-			    (tmp->data != NULL || tmp->error == 0 ||
-			    (tmp->bref.type == HAMMER2_BREF_TYPE_DIRENT &&
-			    (xop->head.name2_len <=
-			    sizeof(tmp->bref.check.buf) ||
-			    (xop->tip_inum != 0 &&
-			    tmp->bref.embed.dirent.inum == xop->tip_inum))))) {
-				e2 = hammer2_chain_delete(parent, tmp,
-				    xop->head.mtid, 0);
-				if (error == 0 && e2)
-					error = e2;
-			}
-			tmp = hammer2_chain_next(&parent, tmp, &key_next,
-			    xop->lhc | HAMMER2_DIRHASH_LOMASK, &error,
-			    HAMMER2_LOOKUP_ALWAYS);
-		}
-	}
-	if (error == 0) {
+	tmp = hammer2_chain_lookup(&parent, &key_next,
+	    xop->lhc & ~HAMMER2_DIRHASH_LOMASK,
+	    xop->lhc | HAMMER2_DIRHASH_LOMASK, &e2, HAMMER2_LOOKUP_ALWAYS);
+	while (tmp) {
 		/*
-		 * A relookup is required before the create to properly
-		 * position the parent chain.
+		 * XXX Linux: the dirent test takes a chain whose read
+		 * failed as the name when the name sits in the data,
+		 * and this loop runs over the whole range, so such a
+		 * chain may hold another name.  It is deleted only as
+		 * the DIRENT of the inode being replaced, whose number
+		 * its blockref carries; keeping that one would leave
+		 * two entries of the name and the inode a link short.
 		 */
-		tmp = hammer2_chain_lookup(&parent, &key_next, xop->lhc,
-		    xop->lhc, &error, 0);
-		KKASSERT(tmp == NULL);
-		error = hammer2_chain_create(&parent, &chain, NULL, pmp,
-		    HAMMER2_METH_DEFAULT, xop->lhc, 0, HAMMER2_BREF_TYPE_INODE,
-		    HAMMER2_INODE_BYTES, xop->head.mtid, 0, 0);
+		if (tmp != nchain &&
+		    hammer2_chain_dirent_test(tmp, xop->head.name2,
+		    xop->head.name2_len) &&
+		    (tmp->data != NULL || tmp->error == 0 ||
+		    (tmp->bref.type == HAMMER2_BREF_TYPE_DIRENT &&
+		    (xop->head.name2_len <= sizeof(tmp->bref.check.buf) ||
+		    (xop->tip_inum != 0 &&
+		    tmp->bref.embed.dirent.inum == xop->tip_inum))))) {
+			e2 = hammer2_chain_delete(parent, tmp,
+			    xop->head.mtid, 0);
+			if (error == 0)
+				error = e2;
+		}
+		tmp = hammer2_chain_next(&parent, tmp, &key_next,
+		    xop->lhc | HAMMER2_DIRHASH_LOMASK, &e2,
+		    HAMMER2_LOOKUP_ALWAYS);
 	}
+	if (error == 0)
+		error = e2;
+	if (error) {
+		/* The lookup puts parent on the block that holds it. */
+		tmp = hammer2_chain_lookup(&parent, &key_next, xop->lhc,
+		    xop->lhc, &e2, 0);
+		if (tmp) {
+			hammer2_chain_delete(parent, tmp, xop->head.mtid, 0);
+			hammer2_chain_unlock(tmp);
+			hammer2_chain_drop(tmp);
+		}
+		goto undo;
+	}
+
+	/*
+	 * The frontend will officially replicate the field adjustments of an
+	 * embedded inode and is the real final authority, but we also do it
+	 * here to maintain consistency in case of a crash.
+	 */
+	if (chain->bref.type == HAMMER2_BREF_TYPE_INODE) {
+		wipdata = &chain->data->ipdata;
+		bzero(wipdata->filename, sizeof(wipdata->filename));
+		bcopy(xop->head.name2, wipdata->filename, xop->head.name2_len);
+		wipdata->meta.name_key = xop->lhc;
+		wipdata->meta.name_len = xop->head.name2_len;
+		wipdata->meta.iparent = xop->head.ip3->meta.inum;
+	}
+	goto done;
+undo:
+	if (parent) {
+		hammer2_chain_unlock(parent);
+		hammer2_chain_drop(parent);
+	}
+	parent = hammer2_inode_chain(xop->head.ip1, clindex,
+	    HAMMER2_RESOLVE_ALWAYS);
+	e2 = HAMMER2_ERROR_EIO;
+	if (parent) {
+		tmp = hammer2_chain_lookup(&parent, &key_next, okey, okey,
+		    &e2, 0);
+		KKASSERT(tmp == NULL);
+		if (e2 == 0)
+			e2 = hammer2_chain_create(&parent, &chain, NULL, pmp,
+			    HAMMER2_METH_DEFAULT, okey, 0,
+			    HAMMER2_BREF_TYPE_INODE, HAMMER2_INODE_BYTES,
+			    xop->head.mtid, 0, 0);
+	}
+	if (e2)
+		hprintf("\"%s\" is lost, error %08x\n", xop->head.name1, e2);
 done:
 	hammer2_xop_feed(&xop->head, NULL, clindex, error);
 	if (parent) {
@@ -740,6 +739,10 @@ done:
 	if (chain) {
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
+	}
+	if (nchain && nchain != chain) {
+		hammer2_chain_unlock(nchain);
+		hammer2_chain_drop(nchain);
 	}
 }
 

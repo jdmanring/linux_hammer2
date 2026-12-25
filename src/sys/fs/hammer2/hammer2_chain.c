@@ -3409,6 +3409,16 @@ skip:
 			error = HAMMER2_ERROR_EIO; /* XXX Linux: hpanic returns */
 			break;
 		}
+		/*
+		 * XXX Linux: upstream leaves the chain in the parent without
+		 * a block, in memory alone and where a search meets it.  It
+		 * is in no block table yet, so taking it out needs no room.
+		 */
+		if (error) {
+			if (parent)
+				hammer2_chain_delete(parent, chain, mtid, 0);
+			goto failed;
+		}
 	} else {
 		/*
 		 * When reconnecting a chain we must set UPDATE and
@@ -4356,11 +4366,16 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 
 	/*
 	 * If the indirect block is empty we can delete it.
-	 * (ignore deletion error)
+	 *
+	 * XXX Linux: upstream ignores a deletion that fails.  The parent then
+	 * still names the block as it was before it was emptied, with what
+	 * was removed from it, and nothing flushed the pair again.  The
+	 * caller's own update of the parent fails or succeeds for it.
 	 */
 	if (chain->core.live_count == 0 && RB_EMPTY(&chain->core.rbtree)) {
-		hammer2_chain_delete(parent, chain, chain->bref.modify_tid,
-		    HAMMER2_DELETE_PERMANENT);
+		if (hammer2_chain_delete(parent, chain, chain->bref.modify_tid,
+		    HAMMER2_DELETE_PERMANENT))
+			return (0);
 		hammer2_chain_repchange(parent, chain);
 		return (1);
 	}
