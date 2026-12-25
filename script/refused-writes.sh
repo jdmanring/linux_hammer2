@@ -10,6 +10,8 @@
 #            first 100 bytes.
 #   share    a file with no check codes is written in place, so it must not
 #            take a block another file holds; one written in emergency mode,
+#            and one rewritten there after a remount while another file
+#            holds its blocks, which must leave the other file as it was,
 #            and one whose old blocks have another size, must read back what
 #            was written; and an ordinary copy still takes no space. The
 #            setting changed inside one block's write (check_hold_ms) leaves
@@ -126,9 +128,14 @@ rnd v; rnd w; cat /tmp/v > $R/a5; sync; nocheck $R/b5; cold
 [ -w $P/check_hold_ms ] && echo 3000 > $P/check_hold_ms; cat /tmp/v >> $R/b5; sync -f $R & j=$!; sleep 1
 h=$(dmesg | grep -c 'block check held'); /tmp/h2ioctl -a $R/b5 check 3; e=$(dmesg | grep -c 'block check hold ended')
 [ -w $P/check_hold_ms ] && echo 0 > $P/check_hold_ms; wait $j; cold; remount
-dd if=/tmp/w of=$R/b5 bs=64k count=1 conv=notrunc 2>/dev/null; cold
+over w $R/b5; cold
 same "share check changed in a write" "held $h ended $e $(sum $R/a5)" "held 1 ended 0 $(sum /tmp/v)"
-same "share check changed rewritten" "$(sum $R/b5)" "$({ head -c 65536 /tmp/w; tail -c +65537 /tmp/v; } | sha256sum | cut -c1-16)"
+same "share check changed rewritten" "$(sum $R/b5)" "$(sum /tmp/w)"
+rnd x; rnd y; cat /tmp/x > $R/a6; a=$(used); cat /tmp/x > $R/b6; b=$(used); cold; remount
+hammer2 -s $R emergency-mode-enable $R >/dev/null; over y $R/b6; sync
+hammer2 -s $R emergency-mode-disable $R >/dev/null; cold
+same "share emergency beside its twin" "took $(( (b - a) / 100 )) $(sum $R/a6)" "took 0 $(sum /tmp/x)"
+same "share emergency rewritten" "$(sum $R/b6)" "$(sum /tmp/y)"
 
 refuse() { echo 1 > $P/fail_alloc_after; }
 allow() { echo 0 > $P/fail_alloc_after; }
@@ -226,7 +233,7 @@ for how in truncate fallocate; do for w in 0 1; do
 	want "grow: $how with $w writer(s) keeps every file" "guest $how with $w writer\(s\): 0 of 5000 files"
 done; done
 for c in "no check over its own blocks" "no check beside its twin" "no check rewritten" "emergency mode" "smaller blocks" \
-    "check changed in a write" "check changed rewritten"; do
+    "check changed in a write" "check changed rewritten" "emergency beside its twin" "emergency rewritten"; do
 	want "share: $c reads back" "guest share $c: as expected"
 done
 want "share: emergency mode was on" 'guest share emergency on 0$'
