@@ -951,8 +951,8 @@ hammer2_pfs_dev_byclid(const struct uuid *clid)
 }
 
 /*
- * The media half of a PFS's delete: destroy the PFS under its device
- * using the per-device super-root.
+ * XXX Linux: the media half of a PFS's delete, which destroys the PFS
+ * under its device using the per-device super-root.
  */
 static int
 hammer2_pfs_delete_media(hammer2_dev_t *hmp, const char *name)
