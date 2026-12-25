@@ -1620,7 +1620,11 @@ has no check code, and everywhere in emergency mode. `hammer2_assign_physical()`
 therefore compares the chain's address with the one it offered and writes the
 data when they differ. A file whose check setting is `none` neither takes nor
 offers a block, since it is rewritten in place and the other holder's check code
-would no longer fit.
+would no longer fit. A block's write reads the setting once
+(`hammer2_write_file_core()`) and both the lookup and the block's name use that
+reading: `hammer2_ioctl_inode_set()` changes the field under the inode's lock,
+which a block's write does not hold, and a block looked up under one value and
+named under another was shared and named as having no check code.
 `doc/upstream/dragonfly-hammer2_strategy-dedup-in-place.md` has the two ways
 this went wrong.
 

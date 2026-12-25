@@ -59,7 +59,7 @@ move with the probe.
 | `f4-roundtrip.sh` | writes a tree here, one file of it under zlib, and checks it on DragonFly, then the other way |
 | `cut-flush.sh` | cuts DragonFly off mid-write and mounts the result here |
 | `recovery-refuse.sh` | mounts a volume whose freemap is behind its tree and whose recovery cannot finish: the read-write mount and remount refused, the media left alone, the files read through a read-only mount |
-| `refused-writes.sh` | grows small files beside a writer, shares blocks with files that have no check codes and in emergency mode, and refuses allocations one at a time under each call that changes a name, a size or a count. A file of 100 bytes grown past its inode is refused the first to the sixth allocation of the growth and its sync in turn and must keep its first bytes at each; 300 long symbolic links are made beside a loop of syncs and must read whole; a `pfs-delete` refused room is asked again and must delete the PFS |
+| `refused-writes.sh` | grows small files beside a writer, shares blocks with files that have no check codes and in emergency mode, changes a file's check setting inside one block's write (`check_hold_ms`), and refuses allocations one at a time under each call that changes a name, a size or a count. A file of 100 bytes grown past its inode is refused the first to the sixth allocation of the growth and its sync in turn and must keep its first bytes at each; 300 long symbolic links are made beside a loop of syncs and must read whole; a `pfs-delete` refused room is asked again and must delete the PFS |
 | `rename-cut.sh` | renames new directories into another parent, fsyncs both parents at once and cuts the power: one name for each directory on the media, and each acknowledged one in its new place |
 | `flush-disks.sh` | commits to a volume of two disks and reads from each disk's own counters that its write cache was flushed, and from the block layer's trace that the second disk's was flushed before the header |
 | `crash-matrix.sh` | runs the crash matrix, a killed writer, a panic, a power cut, a torn header and a power cut inside the port's own flush, against the FreeBSD port and this one |
@@ -1852,6 +1852,13 @@ before the change. `test/grow-race.c` grows 5000 small files by `truncate(2)`
 and by `fallocate(2)`, alone and beside a writer, and counts those that read
 back as zeros. Files with no check codes, and files written in emergency mode,
 are rewritten with the bytes of another file and both are read from the media.
+A file made with no check codes is then given the bytes of another with the
+debug hold `check_hold_ms` open in its first block's write, and its setting is
+changed to a check inside the hold; the block is written again after a remount
+and the other file must still read. The control, a module that reads the
+setting a second time after the hold, shares the block under a name that says
+it has no check code, and the second write leaves the other file unreadable and
+the volume failing `fsck_hammer2`.
 Then allocations are refused under each call that changes a size, a name or a
 count, one call at a time and each allocation of it in turn: a call that failed
 must have changed nothing, one that worked must have done what it does with

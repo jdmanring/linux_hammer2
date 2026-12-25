@@ -945,7 +945,8 @@ hammer2_bioq_sync(hammer2_pfs_t *pmp __maybe_unused)
  * ordering here want all of them declared, and this is where they are.
  */
 static hammer2_chain_t *hammer2_assign_physical(hammer2_inode_t *,
-    hammer2_chain_t **, hammer2_key_t, int, hammer2_tid_t, char **, int *);
+    hammer2_chain_t **, hammer2_key_t, int, hammer2_tid_t, char **, int *,
+    int);
 static void hammer2_write_file_core(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *,
     int, char *, int);
@@ -986,20 +987,24 @@ static hammer2_off_t hammer2_dedup_lookup(hammer2_dev_t *, char **, int);
 static hammer2_chain_t *
 hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
     hammer2_key_t lbase, int pblksize, hammer2_tid_t mtid, char **datap,
-    int *errorp)
+    int *errorp, int check_algo)	/* XXX Linux: check_algo */
 {
 	hammer2_chain_t *chain;
 	hammer2_key_t key_dummy;
 	hammer2_off_t dedup_off, old_off;	/* Linux: old_off */
 	char *data = *datap;	/* XXX */
-	/*
-	 * XXX Linux: a file without check codes is written in place, so it may
-	 * hold no block that another file holds too.
-	 */
-	bool share = HAMMER2_DEC_ALGO(ip->meta.check_algo) !=
-	    HAMMER2_CHECK_NONE;
+	bool share;	/* Linux */
 	int pradix;
 
+	/*
+	 * XXX Linux: a file without check codes is written in place, so it may
+	 * hold no block that another file holds too.  The setting is the one
+	 * the caller names the block by: read again here, a change of it
+	 * between the two left a block shared and named as having no check
+	 * code, which the next write to it then wrote over in place.
+	 */
+	HAMMER2_DEBUG_HOLD(hammer2_check_hold_ms, "block check");
+	share = HAMMER2_DEC_ALGO(check_algo) != HAMMER2_CHECK_NONE;
 	KKASSERT(pblksize >= HAMMER2_ALLOC_MIN);
 	pradix = hammer2_getradix(pblksize);
 
@@ -1037,7 +1042,7 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 		dedup_off = share ? hammer2_dedup_lookup((*parentp)->hmp,
 		    datap, pblksize) : 0;
 		*errorp |= hammer2_chain_create(parentp, &chain, NULL, ip->pmp,
-		    HAMMER2_ENC_CHECK(ip->meta.check_algo) |
+		    HAMMER2_ENC_CHECK(check_algo) |	/* XXX Linux */
 		    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE), lbase,
 		    HAMMER2_PBUFRADIX, HAMMER2_BREF_TYPE_DATA, pblksize, mtid,
 		    dedup_off, 0);
@@ -1140,6 +1145,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 	hammer2_chain_t *chain;
 	hammer2_inode_data_t *wipdata;
 	char *bdata;
+	int check_algo = READ_ONCE(ip->meta.check_algo);	/* XXX Linux: once */
 
 	*errorp = 0;
 
@@ -1178,7 +1184,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 		 */
 		bdata = data;
 		chain = hammer2_assign_physical(ip, parentp, lbase, pblksize,
-		    mtid, &bdata, errorp);
+		    mtid, &bdata, errorp, check_algo);
 		if (*errorp) {
 			/* Skip modifications. */
 		} else if (chain->bref.type == HAMMER2_BREF_TYPE_INODE) {
@@ -1190,12 +1196,12 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 			/* Copy of data already present on-media. */
 			chain->bref.methods =
 			    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
-			    HAMMER2_ENC_CHECK(ip->meta.check_algo);
+			    HAMMER2_ENC_CHECK(check_algo);
 			hammer2_chain_setcheck(chain, data);
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
 		} else {
 			hammer2_write_bp(chain, data, ioflag, pblksize, mtid,
-			    errorp, ip->meta.check_algo);
+			    errorp, check_algo);
 		}
 		if (chain) {
 			hammer2_chain_unlock(chain);
@@ -1205,14 +1211,14 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 	case HAMMER2_COMP_AUTOZERO:
 		/* Check for zero-fill only. */
 		hammer2_zero_check_and_write(data, ip, parentp, lbase, ioflag,
-		    pblksize, mtid, errorp, ip->meta.check_algo);
+		    pblksize, mtid, errorp, check_algo);
 		break;
 	case HAMMER2_COMP_LZ4:
 	case HAMMER2_COMP_ZLIB:
 	default:
 		/* Check for zero-fill and attempt compression. */
 		hammer2_compress_and_write(data, ip, parentp, lbase, ioflag,
-		    pblksize, mtid, errorp, comp_algo, ip->meta.check_algo,
+		    pblksize, mtid, errorp, comp_algo, check_algo,
 		    comp_buffer, comp_size);
 		break;
 	}
@@ -1474,7 +1480,7 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 	 */
 	bdata = comp_size ? comp_buffer : data;
 	chain = hammer2_assign_physical(ip, parentp, lbase, comp_block_size,
-	    mtid, &bdata, errorp);
+	    mtid, &bdata, errorp, check_algo);
 	if (*errorp)
 		goto done;
 	if (chain->bref.type == HAMMER2_BREF_TYPE_INODE) {
@@ -1596,7 +1602,7 @@ hammer2_zero_check_and_write(char *data, hammer2_inode_t *ip,
 		/* Normal write (bdata set to NULL if de-duplicated). */
 		bdata = data;
 		chain = hammer2_assign_physical(ip, parentp, lbase, pblksize,
-		    mtid, &bdata, errorp);
+		    mtid, &bdata, errorp, check_algo);
 		if (*errorp) {
 			/* Do nothing. */
 		} else if (bdata) {
