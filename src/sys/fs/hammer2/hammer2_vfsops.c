@@ -328,6 +328,14 @@ module_param_named(pfsalloc_hold_ms, hammer2_pfsalloc_hold_ms, uint, 0644);
 unsigned int hammer2_check_hold_ms;
 module_param_named(check_hold_ms, hammer2_check_hold_ms, uint, 0644);
 /*
+ * XXX Linux: a hold in hammer2_block_dirty() after it has read the file's
+ * size and before it makes or dirties a folio, so a truncation can be
+ * aimed between the two.  Debug build only; zero holds nothing.
+ */
+unsigned int hammer2_blockdirty_hold_ms;
+module_param_named(blockdirty_hold_ms, hammer2_blockdirty_hold_ms, uint,
+    0644);
+/*
  * XXX Linux: a hold inside hammer2_pfsalloc()'s walk of hammer2_pfslist,
  * after one entry is read and before the next, so an unmount freeing that
  * entry can be aimed at the walk. Debug build only; zero holds nothing.
