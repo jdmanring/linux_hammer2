@@ -11,7 +11,10 @@
 #   share    a file with no check codes is written in place, so it must not
 #            take a block another file holds; one written in emergency mode,
 #            and one whose old blocks have another size, must read back what
-#            was written; and an ordinary copy still takes no space.
+#            was written; and an ordinary copy still takes no space. The
+#            setting changed inside one block's write (check_hold_ms) leaves
+#            the block as it was named, and the file it would have shared
+#            with keeps its bytes when the block is written again.
 #   refuse   the allocator refuses (fail_alloc_after) a truncation, a sync's
 #            inserts and removes, zeros over bytes, and a small file's
 #            growth. Each is told, and once the refusals stop the next sync
@@ -32,7 +35,8 @@
 # last loses renamed files and keeps the link counts of refused calls. One
 # from before the symbolic link's fix cuts a long target at 512 bytes, and
 # one with the wait's way out removed leaves the removal waiting until it is
-# killed.
+# killed. One that reads the check setting a second time in a block's write
+# fails the first of the two checks on the changed setting.
 # Needs the fleet; exits 2 without it, 1 on a failed check.
 set -u
 KO=${H2_KO:-}
@@ -118,6 +122,13 @@ a=$(used); cat /tmp/u > $R/b4; b=$(used); echo "share copy took $((b - a)) KiB"
 yes compress | head -c 1048576 > $R/d4; cold; a=$(used); over u $R/d4; b=$(used)
 echo "share smaller blocks took $((b - a)) KiB"; cold
 same "share smaller blocks" "$(sum $R/d4)" "$(sum /tmp/u)"
+rnd v; rnd w; cat /tmp/v > $R/a5; sync; nocheck $R/b5; cold
+[ -w $P/check_hold_ms ] && echo 3000 > $P/check_hold_ms; cat /tmp/v >> $R/b5; sync -f $R & j=$!; sleep 1
+h=$(dmesg | grep -c 'block check held'); /tmp/h2ioctl -a $R/b5 check 3; e=$(dmesg | grep -c 'block check hold ended')
+[ -w $P/check_hold_ms ] && echo 0 > $P/check_hold_ms; wait $j; cold; remount
+dd if=/tmp/w of=$R/b5 bs=64k count=1 conv=notrunc 2>/dev/null; cold
+same "share check changed in a write" "held $h ended $e $(sum $R/a5)" "held 1 ended 0 $(sum /tmp/v)"
+same "share check changed rewritten" "$(sum $R/b5)" "$({ head -c 65536 /tmp/w; tail -c +65537 /tmp/v; } | sha256sum | cut -c1-16)"
 
 refuse() { echo 1 > $P/fail_alloc_after; }
 allow() { echo 0 > $P/fail_alloc_after; }
@@ -214,7 +225,8 @@ v=$(grep -E 'guest (insmod failed|mount failed|no fail_alloc_after)$' "$T") && {
 for how in truncate fallocate; do for w in 0 1; do
 	want "grow: $how with $w writer(s) keeps every file" "guest $how with $w writer\(s\): 0 of 5000 files"
 done; done
-for c in "no check over its own blocks" "no check beside its twin" "no check rewritten" "emergency mode" "smaller blocks"; do
+for c in "no check over its own blocks" "no check beside its twin" "no check rewritten" "emergency mode" "smaller blocks" \
+    "check changed in a write" "check changed rewritten"; do
 	want "share: $c reads back" "guest share $c: as expected"
 done
 want "share: emergency mode was on" 'guest share emergency on 0$'
