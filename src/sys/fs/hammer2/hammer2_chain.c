@@ -1448,6 +1448,23 @@ hammer2_chain_setmodified(hammer2_chain_t *chain)
 }
 
 /*
+ * XXX Linux: whether another file may hold this chain's block.  The live
+ * dedup shares a data block between files and nothing on the media says
+ * it did (HAMMER2_CHAIN_DEDUPABLE does not outlast the mount), so a data
+ * block named with a check code may have a twin.  Emergency mode wrote
+ * over such a block where it lay, the chain being one it writes in place,
+ * and the twin then failed its check code on every read.  A block named
+ * without a check code was neither taken nor offered
+ * (hammer2_assign_physical()).
+ */
+static __inline int
+hammer2_chain_twin(hammer2_chain_t *chain)
+{
+	return (chain->bref.type == HAMMER2_BREF_TYPE_DATA &&
+	    HAMMER2_DEC_CHECK(chain->bref.methods) != HAMMER2_CHECK_NONE);
+}
+
+/*
  * Set the chain modified so its data can be changed by the caller, or
  * install deduplicated data.  The caller must call this routine for each
  * set of modifications it makes, even if the chain is already flagged
@@ -1542,6 +1559,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 			/* Sector overwrite allowed. */
 			newmod = 0;
 		} else if ((hmp->hflags & HMNT2_EMERG) && chain->pmp &&
+		    !hammer2_chain_twin(chain) &&	/* XXX Linux */
 		    chain->bref.modify_tid >
 		    chain->pmp->iroot->meta.pfs_lsnap_tid) {
 			/*
@@ -1673,7 +1691,8 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 				 * are virtually guaranteed to corrupt any
 				 * snapshots related to this filesystem.
 				 */
-				if (error && (hmp->hflags & HMNT2_EMERG)) {
+				if (error && (hmp->hflags & HMNT2_EMERG) &&
+				    !hammer2_chain_twin(chain)) { /* XXX Linux */
 					error = 0;
 					chain->bref.flags |=
 					    HAMMER2_BREF_FLAG_EMERG_MIP;
