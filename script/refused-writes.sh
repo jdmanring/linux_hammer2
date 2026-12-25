@@ -7,7 +7,9 @@
 #   grow     files of 100 bytes, stored in their inodes, grown to 5000 by
 #            truncate and by fallocate, with and without a thread starting
 #            writeback on each (test/grow-race.c). Every file keeps its
-#            first 100 bytes.
+#            first 100 bytes. A file of one page whose writeback is held
+#            after its size is read (wsize_hold_ms) is appended to and
+#            synced inside the hold, and reads back whole.
 #   share    a file with no check codes is written in place, so it must not
 #            take a block another file holds; one written in emergency mode,
 #            and one whose old blocks have another size, must read back what
@@ -103,6 +105,11 @@ far=$(printf 'far%03000d' 9); mkdir $R/ls
 ( i=0; while [ $i -lt 300 ]; do ln -s $far $R/ls/$i; i=$((i + 1)); done ) & w=$!
 while kill -0 $w 2>/dev/null; do sync; done; wait $w; cold; remount
 echo "links beside syncs: $(for f in $R/ls/*; do readlink $f; done | grep -c "^$far\$") of 300 read whole"; rm -r $R/ls
+head -c 8192 /dev/urandom > /tmp/z; cold; head -c 4096 /tmp/z > $R/z1
+[ -w $P/wsize_hold_ms ] && echo 3000 > $P/wsize_hold_ms; sync -f $R & j=$!; sleep 1
+h=$(dmesg | grep -c 'write size held'); [ -w $P/wsize_hold_ms ] && echo 0 > $P/wsize_hold_ms; e=$(dmesg | grep -c 'write size hold ended')
+dd if=/tmp/z of=$R/z1 bs=4096 skip=1 seek=1 conv=notrunc,fsync 2>/dev/null; echo "grow append rc $?"; wait $j; cold; remount
+same "grow appended inside a writeback" "held $h ended $e $(sum $R/z1)" "held 1 ended 0 $(sum /tmp/z)"
 
 rnd() { head -c 1048576 /dev/urandom > /tmp/$1; }
 over() { dd if=/tmp/$1 of=$2 bs=64k conv=notrunc 2>/dev/null || echo "write of $2 failed"; }
@@ -225,6 +232,8 @@ v=$(grep -E 'guest (insmod failed|mount failed|no fail_alloc_after)$' "$T") && {
 for how in truncate fallocate; do for w in 0 1; do
 	want "grow: $how with $w writer(s) keeps every file" "guest $how with $w writer\(s\): 0 of 5000 files"
 done; done
+want "grow: a file appended to inside its writeback reads whole" 'guest grow appended inside a writeback: as expected$'
+want "grow: the append was told nothing" 'guest grow append rc 0$'
 for c in "no check over its own blocks" "no check beside its twin" "no check rewritten" "emergency mode" "smaller blocks" \
     "check changed in a write" "check changed rewritten"; do
 	want "share: $c reads back" "guest share $c: as expected"
