@@ -1686,59 +1686,34 @@ hammer2_zero_tail(struct inode *inode, loff_t off)
  * converts at the new size with the buffer still held.  The page is let go
  * here between the tail's zeroing and the conversion, and a writeback in
  * that gap put the bytes into the inode, which the conversion then cleared:
- * the file read back as zeros with no error.  So the page is held from
- * before, and marked dirty once the inode no longer has its bytes.  The
- * mapping's invalidate lock keeps a cluster's reread
- * (hammer2_inode_revalidate()) from taking the page out in between, after
- * which the mark would have dirtied nothing.
+ * the file read back as zeros with no error.  The bytes now go with the
+ * file into its first block, each element moving its own or keeping them
+ * (hammer2_strategy_leave_inode()), and the page is no part of it.
  *
- * With two masters one element could convert where the other had no room.
- * The flag then went back in memory alone, and the next sync left the
- * converted element with zeros for the file.  So each element's inode takes
- * its new block first, with nothing else changed, and the conversion that
- * follows under the same inode lock finds the chain modified and allocates
- * nothing.
+ * With two masters one element can leave where the other has no room.  The
+ * caller is refused and the flag goes back here.  Each master then holds
+ * every byte, one in its inode and one in a block, and a read through both
+ * fails, as for any block two masters hold at different tids, until the file
+ * is written anew.
  */
 static int
 hammer2_resize_prepare(struct inode *inode, loff_t nsize)
 {
 	hammer2_inode_t *ip = VTOI(inode);
-	struct folio *folio = NULL;
 	bool outgrow = nsize > HAMMER2_EMBEDDED_BYTES &&
 	    (ip->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA);
 	int error;
 
 	if (!outgrow && (ip->flags & HAMMER2_INODE_RESIZED) == 0)
 		return (0);
-	if (outgrow && i_size_read(inode) > 0) {
-		filemap_invalidate_lock_shared(inode->i_mapping);
-		folio = read_mapping_folio(inode->i_mapping, 0, NULL);
-		if (IS_ERR(folio)) {
-			filemap_invalidate_unlock_shared(inode->i_mapping);
-			return (PTR_ERR(folio));
-		}
-	}
 	hammer2_inode_lock(ip, 0);
-	error = 0;
 	if (outgrow) {
 		hammer2_inode_modify(ip);
-		error = hammer2_inode_chain_sync(ip);
+		ip->meta.op_flags &= ~HAMMER2_OPFLAG_DIRECTDATA;
 	}
-	if (error == 0) {
-		if (outgrow) {
-			hammer2_inode_modify(ip);
-			ip->meta.op_flags &= ~HAMMER2_OPFLAG_DIRECTDATA;
-		}
-		error = hammer2_inode_chain_sync(ip);
-		if (error && outgrow)
-			ip->meta.op_flags |= HAMMER2_OPFLAG_DIRECTDATA;
-	}
-	if (folio) {
-		/* a flush between the two may still have let one convert */
-		folio_mark_dirty(folio);
-		folio_put(folio);
-		filemap_invalidate_unlock_shared(inode->i_mapping);
-	}
+	error = hammer2_inode_chain_sync(ip);
+	if (error && outgrow)
+		ip->meta.op_flags |= HAMMER2_OPFLAG_DIRECTDATA;
 	hammer2_inode_unlock(ip);
 	return (hammer2_vfs_errno(hammer2_error_to_errno(error)));
 }

@@ -1962,6 +1962,8 @@ int hammer2_access_devvp(struct file *, int);
  */
 void hammer2_xop_strategy_read(hammer2_xop_t *, void *, int);
 void hammer2_xop_strategy_write(hammer2_xop_t *, void *, int);
+int hammer2_strategy_leave_inode(hammer2_inode_t *, hammer2_chain_t **,
+    hammer2_key_t, hammer2_tid_t);	/* Linux */
 void hammer2_bioq_sync(hammer2_pfs_t *);
 void hammer2_dedup_clear(hammer2_dev_t *);
 

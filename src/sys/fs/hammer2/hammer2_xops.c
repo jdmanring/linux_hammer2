@@ -1525,22 +1525,34 @@ hammer2_xop_inode_chain_sync(hammer2_xop_t *arg, void *scratch, int clindex)
 				wmeta->pfs_fsid = ometa.pfs_fsid;
 			}
 			/*
-			 * XXX Linux: asked of the element as well as of the
-			 * caller, whose flag a retry has lost, and a shrink
-			 * inside the inode keeps the bytes below the new end,
-			 * which writeback may have put there since the page
-			 * was cut.
+			 * XXX Linux: the element's own flag decides, where
+			 * upstream asks the caller's and clears the table.
+			 * An element out of its inode stays out whatever the
+			 * caller holds, its table being in use: the caller's
+			 * flag goes back when another element had no room.
+			 * A shrink inside the inode keeps the bytes below
+			 * the new end, which writeback may have put there
+			 * since the page was cut.  And an element that
+			 * leaves takes its bytes with it or stays as it was
+			 * (hammer2_strategy_leave_inode()): the bytes below
+			 * the new size, a truncation having cut the rest.
 			 */
-			if (xop->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA) {
+			if ((ometa.op_flags & HAMMER2_OPFLAG_DIRECTDATA) == 0) {
+				wmeta->op_flags &= ~HAMMER2_OPFLAG_DIRECTDATA;
+			} else if (xop->meta.op_flags &
+			    HAMMER2_OPFLAG_DIRECTDATA) {
 				if (xop->clear_directdata)
 					bzero(parent->data->ipdata.u.data +
 					    xop->meta.size,
 					    HAMMER2_EMBEDDED_BYTES -
 					    xop->meta.size);
-			} else if (xop->clear_directdata ||
-			    (ometa.op_flags & HAMMER2_OPFLAG_DIRECTDATA)) {
-				bzero(&parent->data->ipdata.u.blockset,
-				    sizeof(parent->data->ipdata.u.blockset));
+			} else {
+				error = hammer2_strategy_leave_inode(
+				    xop->head.ip1, &parent,
+				    min(ometa.size, xop->meta.size),
+				    xop->head.mtid);
+				if (error)
+					parent->data->ipdata.meta = ometa;
 			}
 		}
 	}
