@@ -88,6 +88,8 @@ static int hammer2_vop_setattr(const struct mnt_idmap *, struct dentry *,
     struct iattr *);
 static int hammer2_zero_tail(struct inode *, loff_t);	/* Linux */
 static int hammer2_resize_prepare(struct inode *, loff_t);	/* Linux */
+static int hammer2_remove_locked(struct inode *, struct dentry *,
+    struct inode *, int);	/* Linux */
 static int hammer2_vop_fsync(struct file *, loff_t, loff_t, int);
 static int hammer2_fsync_file(struct file *, loff_t, loff_t,
     uint64_t *);	/* Linux */
@@ -677,6 +679,19 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 
 	hammer2_inode_lock(dip, 0);
 	nip = hammer2_inode_create_normal(dip, mode, rdev, idmap, inum, &error);
+	/*
+	 * Linux: a target the inode cannot hold leaves it here, as upstream's
+	 * hammer2_extend_file() has it leave.  page_symlink() goes straight to
+	 * ->write_begin, and with the file still in its inode the writeback
+	 * kept the first HAMMER2_EMBEDDED_BYTES and dropped the rest with no
+	 * error: readlink(2) then answered the cut target.
+	 */
+	if (error == 0 && target != NULL &&
+	    strlen(target) > HAMMER2_EMBEDDED_BYTES) {
+		hammer2_inode_modify(nip);
+		nip->meta.op_flags &= ~HAMMER2_OPFLAG_DIRECTDATA;
+		error = hammer2_inode_chain_sync(nip);
+	}
 	if (error)
 		error = hammer2_error_to_errno(error);
 	else
@@ -701,11 +716,21 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 		 * uses and the return below negates a positive one, so its
 		 * failure went back to symlink(2) as a positive number, which
 		 * no caller reads as an error.  cp reported it with whatever
-		 * errno the last failed call had left.  The dirent stays, as
-		 * it does on FreeBSD when hammer2_write_file() fails there.
+		 * errno the last failed call had left.
+		 *
+		 * A target that left the inode takes its block before the
+		 * call returns, and a link that cannot be written is taken
+		 * back, name and inode, in this transaction.  FreeBSD leaves
+		 * the dirent when hammer2_write_file() fails, and a block
+		 * refused at the next sync left a link that read empty.
 		 */
 		error = -page_symlink(inode, target, strlen(target) + 1);
+		if (error == 0 && strlen(target) > HAMMER2_EMBEDDED_BYTES)
+			error = -filemap_write_and_wait(inode->i_mapping);
 		if (error) {
+			if (hammer2_remove_locked(dir, dentry, inode, 0))
+				hprintf("inum %016llx: refused link kept\n",
+				    (unsigned long long)VTOI(inode)->meta.inum);
 			d_drop(dentry);	/* it says there is no such name */
 			iput(inode);
 			inode = NULL;
@@ -801,12 +826,7 @@ hammer2_remove_refused(hammer2_inode_t *dip)
 static int
 hammer2_vop_nremove(struct inode *dir, struct dentry *dentry, int isdir)
 {
-	struct inode *inode = d_inode(dentry);
 	hammer2_inode_t *dip = VTOI(dir);
-	hammer2_inode_t *ip;
-	hammer2_xop_unlink_t *xop;
-	struct timespec64 ts;
-	uint64_t mtime;
 	int error;
 
 	if (hammer2_pfs_refuses(dip->pmp))	/* Linux */
@@ -819,6 +839,29 @@ hammer2_vop_nremove(struct inode *dir, struct dentry *dentry, int isdir)
 
 	hammer2_trans_init(dip->pmp, 0);
 	hammer2_inode_lock(dip, 0);
+	error = hammer2_remove_locked(dir, dentry, d_inode(dentry), isdir);
+	hammer2_inode_unlock(dip);
+	hammer2_trans_done(dip->pmp, HAMMER2_TRANS_SIDEQ);
+
+	return (hammer2_vfs_errno(error));
+}
+
+/*
+ * Linux: the removal itself, inside the caller's transaction with the
+ * directory locked, which hammer2_vop_ncreate() also asks for when a
+ * symbolic link's target could not be written.  The inode is passed
+ * because that caller's dentry has none yet.
+ */
+static int
+hammer2_remove_locked(struct inode *dir, struct dentry *dentry,
+    struct inode *inode, int isdir)
+{
+	hammer2_inode_t *dip = VTOI(dir);
+	hammer2_inode_t *ip;
+	hammer2_xop_unlink_t *xop;
+	struct timespec64 ts;
+	uint64_t mtime;
+	int error;
 
 	/*
 	 * Linux: the target's order too, held through the collect
@@ -884,10 +927,8 @@ hammer2_vop_nremove(struct inode *dir, struct dentry *dentry, int isdir)
 			drop_nlink(inode);		/* Linux */
 		}
 	}
-	hammer2_inode_unlock(dip);
-	hammer2_trans_done(dip->pmp, HAMMER2_TRANS_SIDEQ);
 
-	return (hammer2_vfs_errno(error));
+	return (error);
 }
 
 static int
@@ -1374,9 +1415,27 @@ hammer2_vop_open(struct inode *inode, struct file *file)
 	return (0);
 }
 
+/*
+ * Linux: a position a program sets is no call's own, so the key kept for a
+ * 32-bit caller's next call (hammer2_dirpos_get()) goes, and the listing
+ * starts at the first name with the short value.  Kept, a seek back among
+ * names that share the value went on from where the last call ended and
+ * left out the names between: seekdir(3) to what telldir(3) answered, in a
+ * program whose library had read further ahead than it had handed on.
+ */
+static loff_t
+hammer2_dir_llseek(struct file *file, loff_t offset, int whence)
+{
+	loff_t pos = generic_file_llseek(file, offset, whence);
+
+	if (pos >= 0 && (whence != SEEK_CUR || offset != 0))
+		file->f_ra.prev_pos = -1;
+	return (pos);
+}
+
 const struct file_operations hammer2_dir_fops = {
 	.open		= hammer2_vop_open,		/* Linux */
-	.llseek		= generic_file_llseek,
+	.llseek		= hammer2_dir_llseek,		/* Linux */
 	.read		= generic_read_dir,
 	.iterate_shared	= hammer2_vop_readdir,
 	.fsync		= hammer2_vop_fsync,
@@ -1730,25 +1789,26 @@ hammer2_zero_tail(struct inode *inode, loff_t off)
  * converts at the new size with the buffer still held.  The page is let go
  * here between the tail's zeroing and the conversion, and a writeback in
  * that gap put the bytes into the inode, which the conversion then cleared:
- * the file read back as zeros with no error.  So the page is held from
- * before, and marked dirty once the inode no longer has its bytes.
+ * the file read back as zeros with no error.  The bytes now go with the
+ * file into its first block, each element moving its own or keeping them
+ * (hammer2_strategy_leave_inode()), and the page is no part of it.
+ *
+ * With two masters one element can leave where the other has no room.  The
+ * caller is refused and the flag goes back here.  Each master then holds
+ * every byte, one in its inode and one in a block, and a read through both
+ * fails, as for any block two masters hold at different tids, until the file
+ * is written anew.
  */
 static int
 hammer2_resize_prepare(struct inode *inode, loff_t nsize)
 {
 	hammer2_inode_t *ip = VTOI(inode);
-	struct folio *folio = NULL;
 	bool outgrow = nsize > HAMMER2_EMBEDDED_BYTES &&
 	    (ip->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA);
 	int error;
 
 	if (!outgrow && (ip->flags & HAMMER2_INODE_RESIZED) == 0)
 		return (0);
-	if (outgrow && i_size_read(inode) > 0) {
-		folio = read_mapping_folio(inode->i_mapping, 0, NULL);
-		if (IS_ERR(folio))
-			return (PTR_ERR(folio));
-	}
 	hammer2_inode_lock(ip, 0);
 	if (outgrow) {
 		hammer2_inode_modify(ip);
@@ -1757,11 +1817,6 @@ hammer2_resize_prepare(struct inode *inode, loff_t nsize)
 	error = hammer2_inode_chain_sync(ip);
 	if (error && outgrow)
 		ip->meta.op_flags |= HAMMER2_OPFLAG_DIRECTDATA;
-	if (folio) {
-		/* an element may have converted where another failed */
-		folio_mark_dirty(folio);
-		folio_put(folio);
-	}
 	hammer2_inode_unlock(ip);
 	return (hammer2_vfs_errno(hammer2_error_to_errno(error)));
 }
@@ -3352,6 +3407,18 @@ hammer2_write_begin(const struct kiocb *iocb,
 	pgoff_t index = pos >> PAGE_SHIFT, bindex;
 	bool small;	/* Linux: a folio smaller than its block */
 	int error;
+
+	/*
+	 * A file still in its inode is written no further than the inode
+	 * holds: every caller moves it out first (hammer2_resize_prepare(),
+	 * hammer2_vop_ncreate()).  One that had not would lose the rest at
+	 * writeback with no error, so it is refused here.
+	 */
+	if (pos + len > HAMMER2_EMBEDDED_BYTES &&
+	    (VTOI(inode)->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA)) {
+		WARN_ONCE(1, "hammer2: a write past the bytes an inode holds\n");
+		return (-EIO);
+	}
 
 	/*
 	 * Linux: a file of half a block or less is cached in what it needs

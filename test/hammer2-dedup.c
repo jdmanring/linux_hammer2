@@ -20,7 +20,10 @@
  * free count did not move at all (so the difference is zero either way), or
  * where the block size is not what the arithmetic assumes.  The test prints
  * every raw count it uses, asserts the counts are sane, and asserts the
- * first file alone moved them, before it interprets the second.
+ * first file alone moved them, before it interprets the second.  The second
+ * is not asked to move the count: a file whose every block is shared costs
+ * its inode and block table, which can be less than one unit of the count,
+ * so that it was written is read from the file.
  *
  * Every line is prefixed so the gate does no quoting:
  *
@@ -79,6 +82,27 @@ write_file(const char *path, const char *buf, size_t len, long bsize)
 	close(fd);
 	(void)bsize;
 	return (0);
+}
+
+/* Whether the file reads back as the buffer. */
+static int
+same_file(const char *path, const char *buf, size_t len)
+{
+	char blk[65536];
+	size_t done = 0;
+	int fd;
+
+	if ((fd = open(path, O_RDONLY)) < 0)
+		return (-1);
+	while (done < len) {
+		ssize_t n = pread(fd, blk, sizeof(blk), done);
+
+		if (n <= 0 || memcmp(blk, buf + done, (size_t)n) != 0)
+			break;
+		done += (size_t)n;
+	}
+	close(fd);
+	return (done == len ? 0 : -1);
 }
 
 int
@@ -193,9 +217,9 @@ main(int argc, char **argv)
 	}
 
 	checks++;
-	if (grew2 <= 0) {
-		printf("dedup-fail the duplicate moved the count by %ld: "
-		    "the reading is about nothing\n", grew2);
+	if (grew2 < 0 || same_file(p2, buf, (size_t)bsize * nblocks) != 0) {
+		printf("dedup-fail the duplicate does not read back as "
+		    "written, or the count rose by %ld\n", -grew2);
 		fails++;
 	} else {
 		printf("dedup-ok   the duplicate cost %ld blocks against "

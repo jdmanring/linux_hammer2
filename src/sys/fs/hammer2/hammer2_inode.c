@@ -2482,6 +2482,9 @@ hammer2_inode_chain_des(hammer2_inode_t *ip)
 			hprintf("backend unable to delete inode %016llx\n",
 			    (long long)ip->meta.inum);
 			atomic_set_int(&ip->flags, xop_flags);	/* XXX */
+		} else {
+			/* XXX Linux: or a sync that owes it more inserts it */
+			atomic_clear_int(&ip->flags, HAMMER2_INODE_CREATING);
 		}
 	}
 	return (error);

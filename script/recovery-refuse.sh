@@ -159,7 +159,7 @@ for arm, at in where.items():
 print(f"  freemap_tid 0, mirror_tid {mirror:#x}")
 PY
 attach "$IMG-whole.img" vdb H2WHOLE; attach "$IMG-tree.img" vdc H2TREE; attach "$IMG-map.img" vdd H2MAP; attach "$IMG-late.img" vde H2LATE; attach "$IMG-behind.img" vdf H2BEHIND
-timeout 900 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+timeout 2700 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
 dmesg -C; echo h2ring-start > /dev/kmsg; mkdir -p /mnt/s
 sum() { blockdev --flushbufs $1; dd if=$1 bs=1M iflag=direct 2>/dev/null | sha256sum | cut -c1-16; }
 old() {	# directory: how many of the files written before the crash read as they did

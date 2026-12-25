@@ -78,6 +78,17 @@ case $QRULE in ''|*[!0-9]*|0?*) echo "quorum: COULD-NOT-RUN: H2_QUORUM_RULE_MS i
 if [ "$QRULE" != 0 ] && [ "$QCONTEND" = 0 ]; then
 	echo "quorum: COULD-NOT-RUN: H2_QUORUM_RULE_MS needs H2_QUORUM_CONTEND" >&2; exit 2
 fi
+# H2_QUORUM_REFUSE=1 builds the module with HAMMER2_LOCKDEBUG and refuses one
+# allocation, the k-th for k from 1 to 6, under two calls that change both
+# masters: a file of 100 bytes grown out of its inode, and the sync of a
+# removed file's inode. One master is then refused where the other is not.
+# The file must keep its 100 bytes with all of the growth or none of it, and
+# the removed file must be gone from both with no kernel report. The control
+# is a module from before the two changes, named by H2_KO, which loads a
+# module built elsewhere in place of the tree's: a file reads back without
+# its bytes, and the removal's second try stops the device.
+QREF=${H2_QUORUM_REFUSE:-0}
+case $QREF in 0|1) ;; *) echo "quorum: COULD-NOT-RUN: H2_QUORUM_REFUSE is 0 or 1" >&2; exit 2 ;; esac
 # The bound scales on a KASAN tree, as cluster-sync.sh's does, so a slower
 # kernel is not read as a hang.
 # Q3's five writebacks of 256 MiB add 600 s under H2_QUORUM_SEEKVOTE=1.
@@ -106,20 +117,26 @@ if [ "$other" -gt 0 ] && [ "${H2_FIXTURE_SHARE:-0}" != 1 ]; then
 	exit 2
 fi
 
-make -s clean >/dev/null 2>&1
-LD=; [ "$QVOTE" = 1 ] && LD="HAMMER2_LOCKDEBUG=1"
-make -s KDIR="$KDIR" $LD >/dev/null 2>&1 || {
-	echo "quorum: COULD-NOT-RUN: module did not build against $KDIR" >&2; exit 2; }
-KO=src/sys/fs/hammer2/hammer2.ko
+LD=; { [ "$QVOTE" = 1 ] || [ "$QREF" = 1 ]; } && LD="HAMMER2_LOCKDEBUG=1"
+if [ -n "${H2_KO:-}" ]; then
+	cp "$H2_KO" "$W/hammer2.ko" 2>/dev/null || { echo "quorum: COULD-NOT-RUN: H2_KO names no module" >&2; exit 2; }
+	KO=$W/hammer2.ko
+	echo "  read  module $H2_KO, sha256 $(sha256sum "$KO" | cut -c1-16), in place of one built from the tree"
+else
+	make -s clean >/dev/null 2>&1
+	make -s KDIR="$KDIR" $LD >/dev/null 2>&1 || {
+		echo "quorum: COULD-NOT-RUN: module did not build against $KDIR" >&2; exit 2; }
+	KO=src/sys/fs/hammer2/hammer2.ko
+	# What the module was built from, so a kept log names its own build.
+	# src/ as built is named by its git tree id, untracked files included and
+	# independent of the host's diff configuration: written from a scratch
+	# index, so the repository's own index is untouched.
+	srct=$(t=$(mktemp) && GIT_INDEX_FILE=$t git read-tree HEAD && GIT_INDEX_FILE=$t git add -A -- src && GIT_INDEX_FILE=$t git write-tree; rm -f "$t")
+	srct=$(git rev-parse --short=16 "$srct:src" 2>/dev/null)
+	echo "  read  module from $(git rev-parse --short HEAD) with src/ $([ "$srct" = "$(git rev-parse --short=16 HEAD:src)" ] && echo clean || echo "modified, tree ${srct:-unreadable}"), against $KDIR"
+fi
 cc -static -O2 -o "$W/h2seekprobe" test/hammer2-seekprobe.c >/dev/null 2>&1 || {
 	echo "quorum: COULD-NOT-RUN: the seek probe did not compile" >&2; exit 2; }
-# What the module was built from, so a kept log names its own build.
-# src/ as built is named by its git tree id, untracked files included and
-# independent of the host's diff configuration: written from a scratch
-# index, so the repository's own index is untouched.
-srct=$(t=$(mktemp) && GIT_INDEX_FILE=$t git read-tree HEAD && GIT_INDEX_FILE=$t git add -A -- src && GIT_INDEX_FILE=$t git write-tree; rm -f "$t")
-srct=$(git rev-parse --short=16 "$srct:src" 2>/dev/null)
-echo "  read  module from $(git rev-parse --short HEAD) with src/ $([ "$srct" = "$(git rev-parse --short=16 HEAD:src)" ] && echo clean || echo "modified, tree ${srct:-unreadable}"), against $KDIR"
 
 # What the kernel tree configures against what the module actually carries,
 # so a sanitizer reading on the wrong module cannot pass in silence.
@@ -699,6 +716,59 @@ if [ "${SPLIT:-0}" = 1 ]; then
 fi
 rm -f /mnt/h2q/contend /mnt/h2q/tdense
 sync
+# REFUSE=1 (H2_QUORUM_REFUSE): the file is cold before its growth, so the
+# growth reads it from the inode, and a removed file's inode leaves memory
+# at once, so the sync that follows is the one that deletes it.  A growth
+# refused at the write leaves one master in its inode and one out of it:
+# each volume is then mounted alone and read-only, where the file's first
+# bytes must be whole, and the file is written anew through both.  No block
+# is shared meanwhile, so each k refuses the same allocation.  A removed file
+# has a directory to itself, made 110 inodes ahead of it: the delete then has
+# to allocate, and its two allocations are the sync's third and fourth.
+if [ "${REFUSE:-0}" = 1 ]; then
+	P=/sys/module/hammer2/parameters; D=/mnt/h2q/rf; mkdir $D
+	one() { echo 1 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $1 > $P/fail_alloc_after; }
+	none() { echo 0 > $P/fail_alloc_after; echo 0 > $P/fail_alloc_count; }
+	grow() { head -c 5000 /dev/zero | tr '\0' y 2>/dev/null >> $D/g$1; }
+	again() { umount /mnt/h2q; echo 3 > /proc/sys/vm/drop_caches; mount -t hammer2 /dev/vdb@CL /mnt/h2q || exit 1; }
+	alone() {
+		umount /mnt/h2q && umount /mnt/h2b && umount /mnt/h2a || exit 1
+		for d in b c; do
+			mount -t hammer2 -o ro /dev/vd$d@CL /mnt/h2q || exit 1
+			for k in 1 2 3 4 5 6; do echo "refuse-alone vd$d $k size $(stat -c %s $D/g$k 2>/dev/null) x $(tr -cd x < $D/g$k 2>/dev/null | wc -c) end"; done
+			umount /mnt/h2q || exit 1
+		done
+		echo 3 > /proc/sys/vm/drop_caches
+		mount -t hammer2 /dev/vdb@ROOT /mnt/h2a && mount -t hammer2 /dev/vdc@ROOT /mnt/h2b && mount -t hammer2 /dev/vdb@CL /mnt/h2q || exit 1
+	}
+	twelve="1 2 3 4 5 6 7 8 9 10 11 12"
+	for k in 1 2 3 4 5 6; do head -c 100 /dev/zero | tr '\0' x > $D/g$k; done
+	for k in $twelve; do mkdir $D/d$k; done; i=0; while [ $i -lt 110 ]; do : > $D/f$i; i=$((i + 1)); done
+	for k in $twelve; do echo keep > $D/d$k/u; done
+	sync; echo 3 > /proc/sys/vm/drop_caches; echo 0 > $P/dedup_enable
+	for k in 1 2 3 4 5 6; do
+		one $k; grow $k; rc=$?; sync -f $D 2>/dev/null; s=$?
+		n=$(cat $P/fail_alloc_seen); none; sync
+		eval rc$k=$rc; echo "refuse-grow $k rc $rc sync $s seen $n"
+	done
+	alone
+	for k in 1 2 3 4 5 6; do
+		eval rc=\$rc$k; [ $rc != 0 ] || continue
+		head -c 6000 /dev/zero | tr '\0' x 2>/dev/null > $D/g$k; echo "refuse-rewrite $k rc $?"
+	done
+	sync; echo 1 > $P/dedup_enable; again
+	for k in 1 2 3 4 5 6; do
+		echo "refuse-read $k size $(stat -c %s $D/g$k 2>/dev/null) x $(tr -cd x < $D/g$k 2>/dev/null | wc -c) y $(tr -cd y < $D/g$k 2>/dev/null | wc -c) end"
+	done
+	for k in $twelve; do
+		rm -f $D/d$k/u; one $k; sync -f $D 2>/dev/null; s=$?
+		n=$(cat $P/fail_alloc_seen); none; sync; echo "refuse-unlink $k sync $s seen $n"
+	done
+	again
+	echo "refuse-left $(ls $D/d* | grep -c '^u$')"
+	echo "refuse-deletes $(dmesg | grep -c 'backend unable to delete inode')"
+	rm -rf $D; sync
+fi
 # IDLE=n holds the cluster mounted n seconds after the read-back, so each
 # thread runs several passes, whose counts are printed at the end.
 [ "${IDLE:-0}" -gt 0 ] && sleep "$IDLE"
@@ -763,7 +833,7 @@ dmesg > /tmp/q.klog
 GUEST
 
 scp -q "$KO" "$W/guest.sh" "$W/h2seekprobe" "$GUEST_SSH:/tmp/" || { echo "quorum: COULD-NOT-RUN: copy to $GUEST failed" >&2; exit 2; }
-$RUN "$GUEST_SSH" "mv /tmp/guest.sh /tmp/h2quorum.sh; chmod 755 /tmp/h2seekprobe; CONTROL=${H2_QUORUM_CONTROL:-0} IDLE=$IDLE CONTEND=$QCONTEND VOTE=$QVOTE SPLIT=$QSPLIT GAP=$QGAP DELAY=$QDELAY sh /tmp/h2quorum.sh" > "$W/out" 2>&1
+$RUN "$GUEST_SSH" "mv /tmp/guest.sh /tmp/h2quorum.sh; chmod 755 /tmp/h2seekprobe; CONTROL=${H2_QUORUM_CONTROL:-0} IDLE=$IDLE CONTEND=$QCONTEND VOTE=$QVOTE REFUSE=$QREF SPLIT=$QSPLIT GAP=$QGAP DELAY=$QDELAY sh /tmp/h2quorum.sh" > "$W/out" 2>&1
 rc=$?
 # The guest half's exit, read before anything is inferred from its output.
 # A non-zero that is not 124 means the guest or its session ended without
@@ -1110,6 +1180,33 @@ if [ "$QVOTE" = 1 ]; then
 	else
 		echo "  note  debug_locks not read: the guest's kernel has no lockdep"
 	fi
+fi
+if [ "$QREF" = 1 ]; then
+	grep -E '^refuse-(grow|alone|rewrite|read|unlink|left|deletes) ' "$W/out" | sed 's/^/  read  /'
+	n=$(nval refuse-grow); r=$(grep -c -E '^refuse-grow [0-9]+ rc [1-9]' "$W/out" || true)
+	[ "$n" = 6 ] && [ "$r" -ge 1 ] || cnr "no growth out of the inode was refused: $r of $n"
+	# Each master alone first: whatever its growth was told, a file's first
+	# 100 bytes are on both volumes.
+	a=$(grep -c -E '^refuse-alone vd[bc] [1-6] size (100|5100) x 100 end$' "$W/out" || true)
+	[ "$(nval refuse-alone)" = 12 ] || cnr "the masters were not each read alone: $(nval refuse-alone) of 12 line(s)"
+	[ "$a" = 12 ]; check "each master alone holds every file's first 100 bytes, whatever its growth was told" $? "$a of 12 reading(s) of 100 bytes"
+	# rc and sync of each growth beside what the file read as through both
+	# after the last remount: 6000 bytes where the growth was refused and the
+	# file written anew; whole where it was accepted and its sync clean; any
+	# reading where the sync was told, since one master then holds a block
+	# the other was refused.
+	set -- $(awk '$1 == "refuse-grow" { rc[$2] = $4; sy[$2] = $6 }
+	    $1 == "refuse-rewrite" { rw[$2] = $4 }
+	    $1 == "refuse-read" { k = $2; v = $4 " " $6 " " $8; n++
+		if (rc[k] != 0) { anew++; ok = ((k in rw) && rw[k] == 0 && v == "6000 6000 0") }
+		else if (sy[k] == 0) ok = (v == "5100 100 5000")
+		else { told++; ok = 1 }
+		if (!ok) bad = bad (bad == "" ? "" : ",") k }
+	    END { print n + 0, anew + 0, told + 0, (bad == "" ? "none" : bad) }' "$W/out")
+	[ "$2" -ge 2 ] || cnr "fewer than two refused growths were written anew: $2"
+	[ "$1" = 6 ] && [ "$4" = none ]; check "a small file refused one allocation as it grew reads whole once it is written anew" $? "$1 file(s) read, $2 written anew, $3 told at the sync; read otherwise: $4"
+	a=$(val refuse-deletes); [ "${a:-0}" -ge 2 ] 2>/dev/null || cnr "a removed file's delete was not refused on each master in turn: ${a:-none} line(s)"
+	l=$(val refuse-left); [ "$(nval refuse-unlink)" = 12 ] && [ "${l:-1}" = 0 ]; check "twelve removed files are gone, whichever allocation of the sync was refused" $? "${l:-none} left, $(nval refuse-unlink) of 12 removed, ${a:-none} delete(s) refused on a master"
 fi
 grep -q '^cluster-umount ok' "$W/out"; check "the cluster unmounts" $? "$(grep -c '^cluster-umount ok' "$W/out") of 1"
 a=$(val threads-after); [ "${a:-1}" = 0 ]; check "no thread is left" $? "${a:-none}"

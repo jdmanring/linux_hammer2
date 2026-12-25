@@ -123,6 +123,7 @@ exec 0
 exec-mapped 0
 readdir-32bit 0
 readdir-32bit-names 0
+readdir-32bit-seek 0
 option-unknown refused
 option-noatime 0
 option-emerg 0
@@ -190,6 +191,7 @@ mkdir /mnt/h2a/d32 /mnt/h2a/n32; i=0; while [ $i -lt 1000 ]; do : > /mnt/h2a/d32
 /tmp/h2dents /mnt/h2a/n32 names || echo "SETUP names failed"
 ans readdir-32bit /tmp/h2dents /mnt/h2a/d32 compat
 ans readdir-32bit-names /tmp/h2dents /mnt/h2a/n32 compat
+ans readdir-32bit-seek /tmp/h2dents /mnt/h2a/n32 seek
 umount /mnt/h2a
 ref option-unknown mount -t hammer2 -o nosuchoption $D@ROOT /mnt/h2a
 ans option-noatime mount -t hammer2 -o noatime $D@ROOT /mnt/h2a; umount /mnt/h2a

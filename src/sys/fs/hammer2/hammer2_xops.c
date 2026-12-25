@@ -472,7 +472,7 @@ hammer2_xop_nrename(hammer2_xop_t *arg, void *scratch, int clindex)
 	hammer2_key_t key_next, lhc, okey;
 	const char *name;
 	size_t name_len;
-	int e2, error;
+	int e2, error, ndel = 0;
 
 	/*
 	 * If ip4 is non-NULL we must check to see if the entry being
@@ -677,12 +677,19 @@ hammer2_xop_nrename(hammer2_xop_t *arg, void *scratch, int clindex)
 			    xop->head.mtid, 0);
 			if (error == 0)
 				error = e2;
+			if (e2 == 0)
+				++ndel;
 		}
 		tmp = hammer2_chain_next(&parent, tmp, &key_next,
 		    xop->lhc | HAMMER2_DIRHASH_LOMASK, &e2,
 		    HAMMER2_LOOKUP_ALWAYS);
 	}
-	if (error == 0)
+	/*
+	 * XXX Linux: the undo puts the source back and not an entry deleted
+	 * here, so an iterator that stopped after the old name went left
+	 * neither name.  With the name gone the rename has nothing to undo.
+	 */
+	if (error == 0 && ndel == 0)
 		error = e2;
 	if (error) {
 		/* The lookup puts parent on the block that holds it. */
@@ -1259,6 +1266,17 @@ hammer2_xop_inode_destroy(hammer2_xop_t *arg, void *scratch, int clindex)
 		goto done;
 	}
 
+	/*
+	 * XXX Linux: a delete one element refused is asked of every element
+	 * again (hammer2_inode_chain_des()), and the one whose own went
+	 * through has no parent left to find.
+	 */
+	if (chain->flags & HAMMER2_CHAIN_DELETED) {
+		parent = NULL;
+		error = 0;
+		goto done;
+	}
+
 	if (ip->flags & HAMMER2_INODE_CREATING) {
 		/*
 		 * Inode's chains are not linked into the media topology
@@ -1507,22 +1525,39 @@ hammer2_xop_inode_chain_sync(hammer2_xop_t *arg, void *scratch, int clindex)
 				wmeta->pfs_fsid = ometa.pfs_fsid;
 			}
 			/*
-			 * XXX Linux: asked of the element as well as of the
-			 * caller, whose flag a retry has lost, and a shrink
-			 * inside the inode keeps the bytes below the new end,
-			 * which writeback may have put there since the page
-			 * was cut.
+			 * XXX Linux: the element's own flag decides, where
+			 * upstream asks the caller's and clears the table.
+			 * An element out of its inode stays out whatever the
+			 * caller holds, its table being in use: the caller's
+			 * flag goes back when another element had no room.
+			 * A shrink inside the inode keeps the bytes below
+			 * the new end, which writeback may have put there
+			 * since the page was cut.  And an element that
+			 * leaves takes its bytes with it or stays in its inode
+			 * (hammer2_strategy_leave_inode()): the bytes below
+			 * the new size, a truncation having cut the rest, and
+			 * the size with them where it stays.
 			 */
-			if (xop->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA) {
+			if ((ometa.op_flags & HAMMER2_OPFLAG_DIRECTDATA) == 0) {
+				wmeta->op_flags &= ~HAMMER2_OPFLAG_DIRECTDATA;
+			} else if (xop->meta.op_flags &
+			    HAMMER2_OPFLAG_DIRECTDATA) {
 				if (xop->clear_directdata)
 					bzero(parent->data->ipdata.u.data +
 					    xop->meta.size,
 					    HAMMER2_EMBEDDED_BYTES -
 					    xop->meta.size);
-			} else if (xop->clear_directdata ||
-			    (ometa.op_flags & HAMMER2_OPFLAG_DIRECTDATA)) {
-				bzero(&parent->data->ipdata.u.blockset,
-				    sizeof(parent->data->ipdata.u.blockset));
+			} else {
+				error = hammer2_strategy_leave_inode(
+				    xop->head.ip1, &parent,
+				    min(ometa.size, xop->meta.size),
+				    xop->head.mtid);
+				if (error) {
+					wmeta = &parent->data->ipdata.meta;
+					*wmeta = ometa;
+					if (wmeta->size > xop->meta.size)
+						wmeta->size = xop->meta.size;
+				}
 			}
 		}
 	}

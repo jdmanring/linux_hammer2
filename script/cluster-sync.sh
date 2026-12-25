@@ -14,7 +14,7 @@
 # and the cluster's PFS on each is fingerprinted from `hammer2 -v show`:
 # every directory entry's name, inode and type, every inode's size and
 # type, and every data block's key and check code. The two must match, and
-# each must hold the 35 files the changes leave.
+# each must hold the 40 files the changes leave.
 #
 # A fake pass to guard against: a thread that never starts passes every
 # leak and warning check, so the thread, its passes and its copies are
@@ -195,7 +195,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample 'f' '[  795.434272] sync_interflush: clindex 1 mode 2 chain 1 error 00000000'
 	sample 'f' '[  795.653465] sync_flush: clindex 1 15580 kept chain(s) left modified'
 	sample 'f' '[   80.080920] syncsnap: begin clindex 0'
-	sample 'f' '[   23.697866] syncsnap: stale CL.h2sync-src deleted'
+	sample 'f' '[   23.697866] syncsnap: stale CL.h2sync-src deleted'; sample k '[  104.117474] syncsnap: delete CL.h2sync-src error 28'
 	sample 'f|taken' '[   80.134010] syncsnap: target CL.h2sync-tgt taken'
 	sample 'f|kept' '[ 1079.518307] syncsnap: target CL.h2sync-tgt kept'
 	# Built from the format: no kept run has printed it.
@@ -278,7 +278,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample k '[  300.900000] hammer2: sync audit held 20000 ms'
 	sample k '[  301.000000] hammer2: sync audit hold ended'
 	sample k '[  299.500000] hammer2: sync audit early held 20000 ms'
-	sample k '[  299.600000] hammer2: sync audit early hold ended'
+	sample k '[  299.600000] hammer2: sync audit early hold ended'; sample k '[  299.700000] hammer2: sync scan held 2000 ms'
 	for f in 'pr_info("hammer2: syncsnap: audit void clindex %d acted %d kept absent %d: the frontend wrote the slave' \
 	    'pr_info("hammer2: syncsnap: audit unread clindex %d failed %d error %d' \
 	    'pr_warn("hammer2: syncsnap: prune missed clindex %d acted %d kept absent %d after %d pruned verifications; pruning disabled' \
@@ -309,7 +309,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'hammer2_sync_slaves: error' 1
 	pat g 'sync_slaves pfs CL' 1
 	pat g 'syncsnap: collapse of .* on demand' 1
-	pat g 'syncsnap: stale CL.h2sync-src deleted' 1
+	pat g 'syncsnap: stale CL.h2sync-src deleted' 1; pat g 'syncsnap: stale CL.h2sync-src deleted$' 1; pat g 'syncsnap: delete CL.h2sync-src error 28' 1
 	pat g 'syncsnap: target .* taken' 1
 	pat g 'syncsnap: target .* kept' 1
 	pat g 'syncsnap: target .* error' 1
@@ -385,7 +385,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'hammer2: sync audit held' 1
 	pat g 'hammer2: sync audit hold ended' 1
 	pat g 'hammer2: sync audit early held' 1
-	pat g 'hammer2: sync audit early hold ended' 1
+	pat g 'hammer2: sync audit early hold ended' 1; pat g 'sync scan held' 1
 	pat g 'hammer2: sync live defer held' 1
 	pat g 'hammer2: sync live defer hold ended' 1
 	pat a 'hammer2: sync live defer hold ended' 1
@@ -413,7 +413,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'syncsnap: carried round clindex' 1
 	pat a 'syncsnap: narrowed clindex' 1
 	pat a 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' 5
-	pat a 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex' 7
+	pat a 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex|h2probe: bigdir write end' 8
 	pat a 'syncsnap: end clindex' 1
 	pat a 'sync_interflush: clindex' 1
 	pat a 'kept chain.s. left modified' 1
@@ -611,7 +611,7 @@ case ${H2_AUDIT:-0}:${H2_PRUNE_K:-12} in
 esac
 # Phase 3d waits up to 120 s for the hold, 60 s for the create and 120 s
 # for the stamps to meet.
-[ "${H2_LIVE_HOLD:-0}" = 0 ] || RUNSECS=$((RUNSECS + 300))
+[ "${H2_LIVE_HOLD:-0}" = 0 ] || RUNSECS=$((RUNSECS + 300)); [ "${H2_FAULT:-0}${H2_FAULT2:-0}" = 00 ] || RUNSECS=$((RUNSECS + 120))
 RUN="timeout ${H2_RUN_TIMEOUT:-$RUNSECS} ssh -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 # Release the volumes and detach them, safely.
 #
@@ -1753,11 +1753,10 @@ mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
 # to it directly, whether or not the slave's ROOT is mounted, which two runs
 # of this phase placed after phase 3 measured (0 updates after phase 2,
 # with the slave unmounted for the write and without). So the freemap
-# allocator is told to refuse the next N allocations HERE, before the
-# pfs-create that starts the thread: the first allocations it sees are the
-# thread's inserts, which fail through the path a full volume fails them
-# on, and the knob clears itself on the Nth refusal. Needs the module built
-# with H2_LOCKDEBUG=1, where the knob exists.
+# allocator is told to refuse the next N allocations inside that pass, in
+# the hold after its snapshot (sync_scan_hold_ms): set ahead of the pass, 16
+# refusals went to three passes' snapshots and none reached a copy. A live
+# pass has none and is armed ahead of the pfs-create. Needs H2_LOCKDEBUG=1.
 #
 # What is read: `fault-failed` is the module's own count of actions that
 # returned non-zero, and a zero there means the window never reached a copy,
@@ -1770,18 +1769,19 @@ mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
 # regardless, so a refused copy compared equal on every later pass and was
 # never retried; that reads here as `fault-failed` above zero and the slave
 # short by those keys at the end, with no pass reporting an error.
-fcount() { kl | grep 'filekeys' | tail -1 | sed -n 's/.* failed \([0-9]*\) .*/\1/p'; }
+fcount() { kl | grep 'filekeys' | tail -1 | sed -n 's/.* failed \([0-9]*\) .*/\1/p'; }; PP=/sys/module/hammer2/parameters
+farm() { if [ -n "${2:-}" ]; then n=0; while [ "$(klog 'sync scan held')" = "$h0" ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n + 1)); done; echo "$2-armed-tenths $n"; fi; echo 1 > $PP/fail_alloc_seen; echo "$1" > $PP/fail_alloc_count; echo 1 > $PP/fail_alloc_after; echo 0 > $PP/sync_scan_hold_ms; }
 if [ "${H2_FAULT:-0}" != 0 ]; then
 	[ -e /sys/module/hammer2/parameters/fail_alloc_count ] || {
 		echo "cluster: COULD-NOT-RUN: H2_FAULT needs the fail_alloc_count knob, which only a module built with H2_LOCKDEBUG=1 has" >&2; exit 2; }
 	echo "h2probe: fault phase begin" > /dev/kmsg
-	echo "$H2_FAULT" > /sys/module/hammer2/parameters/fail_alloc_count
-	echo 1 > /sys/module/hammer2/parameters/fail_alloc_after
+	h0=$(klog 'sync scan held')
+	if [ "$H2SNAP" = 1 ]; then echo 2000 > $PP/sync_scan_hold_ms; else farm "$H2_FAULT"; fi
 fi
 hammer2 -s /mnt/h2s -t SLAVE -u "$clid" pfs-create CL >/dev/null 2>&1 || { echo "slave pfs-create failed"; exit 1; }
 echo "cluster-thread $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 if [ "${H2_FAULT:-0}" != 0 ]; then
-	n=0
+	[ "$H2SNAP" != 1 ] || farm "$H2_FAULT" fault; n=0
 	while [ "$(cat /sys/module/hammer2/parameters/fail_alloc_after)" != 0 ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "fault-window-tenths $n"
 	echo "fault-count-left $(cat /sys/module/hammer2/parameters/fail_alloc_count)"
@@ -1901,8 +1901,8 @@ fi
 # device comes back. Its element joining the pmp starts the thread, whose
 # first pass then finds five keys the master lacks (destroy) and five whose
 # modify_tid differs (replace). H2_FAULT2=N refuses the first N allocations
-# that pass makes, armed before the device comes back, so the refusals land
-# in those two arms rather than in inserts; the window and settle are 2b's.
+# that pass's scan makes, armed as 2b's are, so the refusals land in those
+# two arms and in its five inserts; the window and settle are 2b's.
 # The counts are deltas of the module's own per-arm counters on the filekeys
 # line; a zero delta means the arm never ran and the phase fails.
 fieldc() { kl | grep 'filekeys' | tail -1 | sed -n "s/.* $1 \([0-9]*\).*/\1/p"; }
@@ -1921,21 +1921,21 @@ timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s
 echo "diverge-threads-down $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 mount -t hammer2 /dev/vdb@CL /mnt/h2c || { echo "master-alone mount failed"; exit 1; }
 rm -f /mnt/h2c/set/d0 /mnt/h2c/set/d1 /mnt/h2c/set/d2 /mnt/h2c/set/d3 /mnt/h2c/set/d4
-i=30; while [ $i -lt 35 ]; do head -c $(( i * 2003 + 777 )) /dev/urandom > /mnt/h2c/set/f$i; i=$((i + 1)); done
+i=30; while [ $i -lt 35 ]; do head -c $(( i * 2003 + 777 )) /dev/urandom > /mnt/h2c/set/f$i; head -c 3000 /dev/urandom > /mnt/h2c/set/new$i; i=$((i + 1)); done
 sync
 timeout 60 umount /mnt/h2c
 if [ "${H2_FAULT2:-0}" != 0 ]; then
 	[ -e /sys/module/hammer2/parameters/fail_alloc_count ] || {
 		echo "cluster: COULD-NOT-RUN: H2_FAULT2 needs the fail_alloc_count knob, which only a module built with H2_LOCKDEBUG=1 has" >&2; exit 2; }
 	echo "h2probe: diverge fault begin" > /dev/kmsg
-	echo "$H2_FAULT2" > /sys/module/hammer2/parameters/fail_alloc_count
-	echo 1 > /sys/module/hammer2/parameters/fail_alloc_after
+	h0=$(klog 'sync scan held'); sd0=$(klog 'syncsnap: stale CL.h2sync-src deleted$'); rd0=$(klog 'syncsnap: delete CL.h2sync-src error 28')
+	if [ "$H2SNAP" = 1 ]; then echo 2000 > $PP/sync_scan_hold_ms; else farm "$H2_FAULT2"; fi
 fi
 p0=$(passes CL)
 mount -t hammer2 /dev/vdc@ROOT /mnt/h2s || exit 1
 echo "diverge-threads-up $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2nod-CL' /tmp/h2ps; true; } || echo unread)"
 if [ "${H2_FAULT2:-0}" != 0 ]; then
-	n=0
+	[ "$H2SNAP" != 1 ] || farm "$H2_FAULT2" diverge; n=0
 	while [ "$(cat /sys/module/hammer2/parameters/fail_alloc_after)" != 0 ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "diverge-window-tenths $n"
 	echo "diverge-count-left $(cat /sys/module/hammer2/parameters/fail_alloc_count)"
@@ -1956,7 +1956,7 @@ echo "diverge-destroyed $(( $(fieldc destroyed) - ${d0:-0} ))"
 echo "diverge-failed $(( $(fieldc failed) - ${f0:-0} ))"
 echo "diverge-acted $(( $(fieldc acted) - ${a0:-0} ))"
 echo "diverge-rescanned $(( $(fieldc rescan) - ${rs0:-0} ))"
-echo "diverge-errors $(klog 'hammer2_sync_slaves: error')"
+echo "diverge-errors $(klog 'hammer2_sync_slaves: error')"; echo "diverge-snapdel $(( $(klog 'syncsnap: delete CL.h2sync-src error 28') - ${rd0:-0} )) $(( $(klog 'syncsnap: stale CL.h2sync-src deleted$') - ${sd0:-0} ))"
 [ "${H2_FAULT2:-0}" != 0 ] && echo "h2probe: diverge fault end" > /dev/kmsg
 mount -t hammer2 /dev/vdb@CL /mnt/h2c || exit 1
 
@@ -2522,9 +2522,9 @@ echo "write-destroys $(kl | sed -n '/h2probe: bigdir write start/,/h2probe: bigd
 # updates named inodes 0x400 to 0x330a, all made by the first write (whose
 # keys reach 0x5263), so the stop came short of the marked set unseen.
 # One read a poll: read twice, a pass once ended newer in between (KASAN,
-# 1.0.145).  And the poll after the verdict must have found the two roots equal:
-# a pass that verified ahead of the writer's last files is followed by one the
-# unmount cuts, which leaves its target all the same (2 of 586 kept runs).
+# 1.0.145).  And a poll after the write's sync must have found the two roots
+# equal: a pass that verified ahead of the writer's last files is followed by
+# one the unmount cuts, which leaves its target all the same (2 of 586 kept runs).
 # Under sync_prune a verification is pruned and keeps its target (N8d), so
 # the restarted thread finds it and compares every inode just the same:
 # pruning is off for the wait, the verification it waits for is of a pass
@@ -2540,7 +2540,7 @@ if [ "$H2PRUNE" = 1 ]; then
 	echo 0 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"
 	pb0=$(kl | grep -c 'syncsnap: begin clindex')
 fi
-i=0; until pt=$(kl | grep -E 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex'); pv=$(printf '%s\n' "$pt" | grep -v 'syncsnap: idle clindex' | tail -1); case $pv in *'syncsnap: verified'*) [ "$(printf '%s\n' "$pt" | grep -c 'syncsnap: begin')" -gt "$pb0" ] && printf '%s\n' "$pt" | tail -1 | awk '{ e = /syncsnap: idle clindex/ && $(NF - 2) == $NF } END { exit !e }';; *) false;; esac || [ $i -ge 120 ]; do sleep 1; i=$((i + 1)); done
+i=0; until pt=$(kl | grep -E 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex|h2probe: bigdir write end'); pv=$(printf '%s\n' "$pt" | grep -v 'syncsnap: idle clindex' | grep -v 'h2probe: bigdir write end' | tail -1); case $pv in *'syncsnap: verified'*) [ "$(printf '%s\n' "$pt" | grep -c 'syncsnap: begin')" -gt "$pb0" ] && printf '%s\n' "$pt" | awk '/h2probe: bigdir write end/ { m = 1 } { e = m && /syncsnap: idle clindex/ && $(NF - 2) == $NF } END { exit !e }';; *) false;; esac || [ $i -ge 120 ]; do sleep 1; i=$((i + 1)); done
 echo "prebacklog-verified $(printf '%s\n' "$pv" | grep -c 'syncsnap: verified') after $i s"
 u1=$(klog 'syncthr: update inode')
 timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s
@@ -3246,7 +3246,7 @@ if [ "$SEEKVOTE" = 1 ]; then
 	fi
 fi
 p=$(val change-passes); [ "${p:-0}" -ge 2 ] 2>/dev/null; check "the thread keeps passing after the master changes" $? "${p:-0} passes in 30 s"
-p=$(val change-files); [ "${p:-0}" = 35 ]; check "the changes leave 35 files on the master" $? "${p:-none}"
+p=$(val change-files); [ "${p:-0}" = 40 ]; check "the changes leave 40 files on the master" $? "${p:-none}"
 p=$(val pass-errors); [ "${p:-1}" = 0 ]; check "no pass reports an error" $? "${p:-none}"
 # Phase 3b. The window must have reached a copy, or the convergence read at
 # the end was never in question: a zero here is the phase not driving its
@@ -3276,13 +3276,13 @@ a=$(val diverge-replaced); [ "${a:-0}" -ge 5 ]; check "the stale slave's changed
 # master's. The floor is one; the ceiling catches a set stuck at "every
 # inode", which would also converge but rescan the whole tree every pass.
 if [ "$H2SNAP" = 1 ]; then
-	a=$(val diverge-rescanned); [ "${a:-0}" -ge 1 ] && [ "${a:-0}" -le 64 ]; check "inodes whose keys were kept are scanned again on the next pass" $? "${a:-none} rescan(s) for the kept tails of 5 rewritten files"
+	a=$(val diverge-rescanned); if [ "${H2_FAULT2:-0}" != 0 ]; then echo "  read  ${a:-none} rescan(s) after the refused pass, which keeps no tail where its replace was refused"; else [ "${a:-0}" -ge 1 ] && [ "${a:-0}" -le 64 ]; check "inodes whose keys were kept are scanned again on the next pass" $? "${a:-none} rescan(s) for the kept tails of 5 rewritten files"; fi
 fi
 a=$(val diverge-threads-down); [ "${a:-1}" = 0 ]; check "the cluster down leaves no thread" $? "${a:-none}"
 a=$(val diverge-threads-up); [ "${a:-0}" = 1 ]; check "the slave's return starts the thread again" $? "${a:-none}"
 if [ "${H2_FAULT2:-0}" != 0 ]; then
 	f=$(val diverge-failed); [ "${f:-0}" -gt 0 ]; check "refused allocations failed actions in the replace or destroy pass" $? "${f:-none} of $H2_FAULT2 refusals, window closed in $(val diverge-window-tenths) tenths with $(val diverge-count-left) left"
-	e=$(val diverge-errors); [ "${e:-1}" = 0 ]; check "the refused replace or destroy leaves no pass error" $? "${e:-none}"
+	e=$(val diverge-errors); [ "${e:-1}" = 0 ]; check "the refused replace or destroy leaves no pass error" $? "${e:-none}"; set -- $(val diverge-snapdel); [ "${1:-0}" = 0 ] || [ "${2:-0}" -ge 1 ]; check "a snapshot whose delete the media refused is deleted from the media by a later pass" $? "${1:-none} refused, ${2:-none} deleted since"
 fi
 grep -q '^cluster-umount ok' "$W/out"; check "the cluster unmounts" $? "$(grep -c '^cluster-umount ok' "$W/out") of 1"
 a=$(val cluster-threads-after); [ "${a:-1}" = 0 ]; check "the cluster's unmount leaves no synchronization thread" $? "${a:-none}"
@@ -3737,9 +3737,9 @@ fingerprint "$SLAVE" > "$W/fp.slave"
 nm=$(grep -c ' FILE$' "$W/fp.master"); ns=$(grep -c ' FILE$' "$W/fp.slave")
 nd=$(grep -c '^data ' "$W/fp.master")
 # The interruption phase leaves its large directory on both volumes, so the
-# fingerprint's expected count is the set's 35, bigdir's NBIG, bigdir2's NBIG2 and
+# fingerprint's expected count is the set's 40, bigdir's NBIG, bigdir2's NBIG2 and
 # the marked set's 20 (20 made, 10 deleted and 10 new during the pass).
-want_files=$((35 + NBIG + NBIG2 + 20)); [ "$TREE" = 0 ] || want_files=$TREE
+want_files=$((40 + NBIG + NBIG2 + 20)); [ "$TREE" = 0 ] || want_files=$TREE
 [ "$CHG" = delete ] && want_files=$((TREE - PASS_CHANGES))
 [ "$nm" = "$want_files" ] && [ "$nd" -gt 0 ]; check "the master's PFS holds the $want_files files, by its own media" $? "$nm file entries, $nd data blocks"
 cmp -s "$W/fp.master" "$W/fp.slave"; check "the slave's PFS matches the master's entry for entry and block for block" $? "$ns file entries; $(diff "$W/fp.master" "$W/fp.slave" | grep -c '^[<>]') lines differ of $(wc -l < "$W/fp.master")"

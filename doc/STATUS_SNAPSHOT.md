@@ -27,7 +27,10 @@ page is the defect.
   one host copies a master on another. Two MASTERs of one cluster id on
   two local volumes are read through DragonFly's quorum check: a block
   the masters disagree on fails its read, seek and map with EIO rather
-  than reading as a hole or as one master's copy. A read, seek or map
+  than reading as a hole or as one master's copy. A write that one of the
+  two refuses for room and the other takes leaves such a block: each volume
+  keeps the bytes it had, and the file reads again once it is written whole
+  (`doc/USER_GUIDE.md`, "A full volume"). A read, seek or map
   that meets a change on one master and not yet the next waits for it
   under the inode's order and answers (1.0.94), and a lookup by name that
   meets one reruns under the target's order (1.0.95);
@@ -120,15 +123,24 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   replica could copy and commit what its holder's media never held.
 - **Files the driver itself could damage, up to 1.0.181**, each fixed in
   1.0.182 and each read by a test that fails without the fix.
-  - After a crash, the first writable mount marked the wrong blocks as in use
-    for half of each 512 KiB, so later writes could land on old files. DragonFly
-    and the three ports do the same. A volume that has been through a crash
-    wants one `hammer2 bulkfree` (`doc/USER_GUIDE.md`, "A volume that came
-    through a crash before 1.0.182").
+  - Where the free map was older than the files, the first writable mount
+    marked the wrong blocks as in use for half of each 512 KiB, so later
+    writes could land on old files. DragonFly does the same, by a run, and the
+    three ports by their source. The tests make that state by hand; no power
+    cut on record left it. A volume whose log shows such a mount wants one
+    `hammer2 bulkfree` (`doc/USER_GUIDE.md`, "A volume that came through a
+    crash before 1.0.182").
   - A recovery that failed, or was due at the mount of a second filesystem of
     the volume, was passed over.
   - A file of up to 512 bytes grown by `truncate` or `fallocate` beside other
-    work could read back as zeros.
+    work could read back as zeros. One grown by a write lost its first bytes
+    when the volume refused the block they were moving to, and a symbolic link
+    longer than 512 bytes made on such a volume kept its name and lost its
+    target. Neither was told to the program.
+  - A PFS or a snapshot whose delete was refused for room left the list and
+    stayed on the media, holding its blocks, until the next mount, and a
+    second `pfs-delete` answered that there was none. A synchronization pass
+    whose own snapshot met that took a second of the name beside it.
   - A file with check codes turned off could share a block with another file
     and then be rewritten in place, over both. In emergency mode a rewrite
     with bytes another file held was not written.

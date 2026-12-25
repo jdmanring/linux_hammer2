@@ -1123,6 +1123,7 @@ struct hammer2_promises {
 struct hammer2_dev {
 	TAILQ_ENTRY(hammer2_dev) mntentry;	/* hammer2_mntlist */
 	int			wrerror;	/* Linux: a write to a volume failed, no header after it */
+	int			pfsdel_owed;	/* Linux: PFS in no list whose unlink was refused */
 	atomic_t		wr_inflight;	/* Linux: port writers outside the VFS, hammer2_pfs_wbegin() */
 	wait_queue_head_t	wr_wq;		/* Linux: ->freeze_fs waits on wr_inflight */
 	hammer2_devvp_list_t	devvp_list;	/* list of devices including *bdev_file */
@@ -1440,6 +1441,7 @@ struct hammer2_pfs {
 	hammer2_inoq_head_t	syncq;		/* SYNCQ flagged inodes */
 	hammer2_depq_head_t	depq;		/* SIDEQ flagged inodes */
 	long			sideq_count;	/* total inodes on depq */
+	long			sync_owed;	/* Linux: inodes the last sync could not write for want of room */
 	uint32_t		inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */
 	hammer2_lkc_t		memory_cv;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
 	struct delayed_work	sync_work;	/* Linux: the syncer, trigger_syncer() upstream */
@@ -1575,6 +1577,7 @@ extern int hammer2_sync_prune_alter_raise;	/* Linux */
 extern int hammer2_sync_prune_alter_held;	/* Linux */
 extern int hammer2_sync_audit_hold_ms;	/* Linux */
 extern int hammer2_sync_audit_early_ms;	/* Linux */
+extern int hammer2_sync_scan_hold_ms;	/* Linux */
 extern int hammer2_sync_live_defer_hold_ms;	/* Linux */
 extern unsigned long long hammer2_sync_live_defer_inum;	/* Linux */
 extern int hammer2_sync_verdict_hold_ms;	/* Linux */
@@ -1961,6 +1964,8 @@ int hammer2_access_devvp(struct file *, int);
  */
 void hammer2_xop_strategy_read(hammer2_xop_t *, void *, int);
 void hammer2_xop_strategy_write(hammer2_xop_t *, void *, int);
+int hammer2_strategy_leave_inode(hammer2_inode_t *, hammer2_chain_t **,
+    hammer2_key_t, hammer2_tid_t);	/* Linux */
 void hammer2_bioq_sync(hammer2_pfs_t *);
 void hammer2_dedup_clear(hammer2_dev_t *);
 

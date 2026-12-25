@@ -1143,6 +1143,29 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 
 	*errorp = 0;
 
+	/*
+	 * XXX Linux: an element that still holds the file in its inode, asked
+	 * for more than an inode holds, leaves it first.  The caller's flag is
+	 * the focus element's, and where another element had no room to leave,
+	 * every block written since went into its inode over the bytes there.
+	 */
+	wipdata = &(*parentp)->data->ipdata;
+	if ((wipdata->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA) &&
+	    (lbase || ip->meta.size > HAMMER2_EMBEDDED_BYTES)) {
+		*errorp = hammer2_chain_modify_ip(ip, *parentp, mtid, 0);
+		if (*errorp)
+			return;
+		wipdata = &(*parentp)->data->ipdata;
+		wipdata->meta.op_flags &= ~HAMMER2_OPFLAG_DIRECTDATA;
+		*errorp = hammer2_strategy_leave_inode(ip, parentp,
+		    wipdata->meta.size, mtid);
+		if (*errorp) {
+			(*parentp)->data->ipdata.meta.op_flags |=
+			    HAMMER2_OPFLAG_DIRECTDATA;
+			return;
+		}
+	}
+
 	switch (HAMMER2_DEC_ALGO(comp_algo)) {
 	case HAMMER2_COMP_NONE:
 		/*
@@ -1193,6 +1216,76 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 		    comp_buffer, comp_size);
 		break;
 	}
+}
+
+/*
+ * XXX Linux: a file leaves its inode on this element.  The caller holds the
+ * inode's chain locked and modified, with the flag already off in its data.
+ * The bytes the inode held are written as the file's first block before the
+ * caller says anything changed, and where that block has no room they go
+ * back: the caller restores the flag and refuses.
+ *
+ * Upstream clears the block table and counts on the logical buffer, which a
+ * failed write leaves dirty.  A page whose write failed is marked clean
+ * (hammer2_xop_strategy_write()), the next sync committed the inode with an
+ * empty table, and the bytes the file had held read back as zeros.
+ *
+ * The block is the smallest there is, and the page's own writeback resizes
+ * it.  An inode that held nothing takes no block.
+ */
+int
+hammer2_strategy_leave_inode(hammer2_inode_t *ip, hammer2_chain_t **parentp,
+    hammer2_key_t size, hammer2_tid_t mtid)
+{
+	hammer2_inode_data_t *wipdata = &(*parentp)->data->ipdata;
+	hammer2_chain_t *chain, *parent = *parentp;
+	hammer2_key_t key_dummy;
+	size_t bytes = size < HAMMER2_EMBEDDED_BYTES ? size :
+	    HAMMER2_EMBEDDED_BYTES;
+	char *data;
+	int error = 0, derror = 0;
+
+	if (bytes == 0) {
+		bzero(&wipdata->u.blockset, sizeof(wipdata->u.blockset));
+		return (0);
+	}
+	data = hmalloc(HAMMER2_ALLOC_MIN, M_HAMMER2, M_WAITOK | M_ZERO);
+	bcopy(wipdata->u.data, data, bytes);
+	bzero(&wipdata->u.blockset, sizeof(wipdata->u.blockset));
+	/*
+	 * The block's assignment lets its parent go once the block has its
+	 * place (hammer2_assign_physical()).  The caller goes on with the
+	 * inode's chain, so it is locked once more across the write, and
+	 * that lock becomes the caller's where the first was let go.  The
+	 * block is stored as it is: it is the smallest there is.
+	 */
+	hammer2_chain_ref(parent);
+	hammer2_chain_lock(parent, HAMMER2_RESOLVE_ALWAYS);
+	hammer2_write_file_core(data, ip, parentp, 0, 0, HAMMER2_ALLOC_MIN,
+	    mtid, &error, ip->meta.comp_algo, NULL, 0);
+	if (*parentp == NULL) {
+		*parentp = parent;
+	} else {
+		hammer2_chain_unlock(parent);
+		hammer2_chain_drop(parent);
+	}
+	if (error) {
+		/* A block made and not written does not outlive the refusal. */
+		chain = hammer2_chain_lookup(parentp, &key_dummy, 0, 0,
+		    &derror, HAMMER2_LOOKUP_NODATA);
+		if (chain) {
+			hammer2_chain_delete(*parentp, chain, mtid,
+			    HAMMER2_DELETE_PERMANENT);
+			hammer2_chain_unlock(chain);
+			hammer2_chain_drop(chain);
+		}
+		wipdata = &(*parentp)->data->ipdata;
+		bzero(wipdata->u.data, HAMMER2_EMBEDDED_BYTES);
+		bcopy(data, wipdata->u.data, bytes);
+	}
+	hfree(data, M_HAMMER2, HAMMER2_ALLOC_MIN);
+
+	return (error);
 }
 
 /*

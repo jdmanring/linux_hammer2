@@ -217,7 +217,7 @@ third answers in each state, version by version, and
 | shape | who writes | read by | limits |
 |---|---|---|---|
 | a master and a slave on two devices of one host | the master's mount | `script/cluster-sync.sh` | the copy is in memory when a pass ends, and in the slave's volume header at the next sync of a PFS mounted from the slave's device, 30 s at most while one is |
-| two masters on two devices of one host, under one mount | the mount, both devices at once | `script/cluster-quorum.sh` | both must agree: a block they disagree on fails `EIO`, and nothing repairs it |
+| two masters on two devices of one host, under one mount | the mount, both devices at once | `script/cluster-quorum.sh` | both must agree: a block they disagree on fails `EIO` until the file is written again whole. A write one volume refuses for room and the other takes leaves such a block, with each volume keeping the bytes it had |
 | a copy of a master on another host, over TCP | with no lease, the master's own host; the copy mounts read-only. With the lease, whichever master holds the term | `script/cluster-wire.sh`, `script/cluster-dmsg.sh` | below |
 
 A pass that is cut off leaves the copy a mixture of old and new, and the

@@ -699,6 +699,12 @@ module_param_named(fail_alloc_seen, hammer2_alloc_count, int, 0644);
 int hammer2_fail_alloc_count;
 module_param_named(fail_alloc_count, hammer2_fail_alloc_count, int, 0644);
 /*
+ * Linux: the count of unwritten inodes at which a call that changes
+ * something waits for the syncer (hammer2_pfs_memory_wait()), which is
+ * sized from memory at load and never below 100.  Debug build only.
+ */
+module_param_named(limit_dirty_inodes, hammer2_limit_dirty_inodes, long, 0644);
+/*
  * XXX Linux: the next this many synchronization passes start as if the
  * rescan set had overflowed, so the pass that compares every inode runs
  * on demand; the set holds 64 entries and no harness fills it.  Debug
@@ -777,6 +783,14 @@ int hammer2_sync_audit_hold_ms;
 module_param_named(sync_audit_hold_ms, hammer2_sync_audit_hold_ms, int, 0644);
 int hammer2_sync_audit_early_ms;
 module_param_named(sync_audit_early_ms, hammer2_sync_audit_early_ms, int, 0644);
+/*
+ * Linux: a hold in the snapshot pass between its snapshot and its first
+ * round, so fail_alloc_count can be set past the snapshot's own
+ * allocations and its refusals land in the scan (cluster-sync.sh,
+ * H2_FAULT and H2_FAULT2).  Debug build only; zero holds nothing.
+ */
+int hammer2_sync_scan_hold_ms;
+module_param_named(sync_scan_hold_ms, hammer2_sync_scan_hold_ms, int, 0644);
 /*
  * Linux: the live deferral's wait for a held inode.  A live pass that
  * meets the inode numbered sync_live_defer_inum, its tids equal, replaces
@@ -3552,6 +3566,15 @@ hammer2_pfs_memory_wait(hammer2_pfs_t *pmp)
 		    pmp->sideq_count < hammer2_limit_dirty_inodes,
 		    HZ) == -ERESTARTSYS)
 			break;
+		/*
+		 * XXX Linux: a sync that left inodes unwritten for want of
+		 * room lowers neither count however long this waits, and the
+		 * removal that would make the room waited here with the rest.
+		 * A caller has still waited a round, and what it then adds
+		 * needs room of its own.
+		 */
+		if (READ_ONCE(pmp->sync_owed))
+			break;
 	}
 }
 
@@ -4337,7 +4360,7 @@ again:
  * inodes off the queue at most and returns the bits of its dorestart.
  */
 static int
-hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max)
+hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 {
 	hammer2_inode_t *ip;
 	struct inode *vp;	/* XXX Linux: was struct vnode * */
@@ -4552,8 +4575,10 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max)
 		 * fail every fsync(2) of every file from here on.
 		 */
 		if ((owed & HAMMER2_ERROR_ENOSPC) &&
-		    pmp->mp && (pmp->mp->s_flags & SB_ACTIVE))
+		    pmp->mp && (pmp->mp->s_flags & SB_ACTIVE)) {
 			hammer2_inode_delayed_sideq(ip);
+			++*nowedp;
+		}
 		hammer2_inode_unlock(ip); /* unlock+drop */
 		/* ip pointer invalid */
 
@@ -4572,6 +4597,7 @@ struct hammer2_sync_helper {
 	struct work_struct	work;
 	hammer2_pfs_t		*pmp;
 	int			dorestart;
+	long			nowed;
 };
 
 static void
@@ -4580,7 +4606,7 @@ hammer2_sync_helper_fn(struct work_struct *work)
 	struct hammer2_sync_helper *h = container_of(work,
 	    struct hammer2_sync_helper, work);
 
-	h->dorestart = hammer2_sync_queue(h->pmp, 1, INT_MAX);
+	h->dorestart = hammer2_sync_queue(h->pmp, 1, INT_MAX, &h->nowed);
 }
 
 /*
@@ -4612,7 +4638,7 @@ hammer2_sync_helper_fn(struct work_struct *work)
 #define HAMMER2_SYNC_SHARE		64	/* inodes that pay for a helper */
 
 static int
-hammer2_sync_queue_all(hammer2_pfs_t *pmp, int roothold)
+hammer2_sync_queue_all(hammer2_pfs_t *pmp, int roothold, long *nowedp)
 {
 	struct hammer2_sync_helper *h = NULL;
 	hammer2_inode_t *ip = pmp->iroot;
@@ -4632,7 +4658,7 @@ hammer2_sync_queue_all(hammer2_pfs_t *pmp, int roothold)
 		}
 		hammer2_spin_unex(&pmp->list_spin);
 		if (i)
-			dorestart |= hammer2_sync_queue(pmp, 0, 1);
+			dorestart |= hammer2_sync_queue(pmp, 0, 1, nowedp);
 	}
 	for (i = 0; h && i < n; i++) {
 		INIT_WORK(&h[i].work, hammer2_sync_helper_fn);
@@ -4640,13 +4666,14 @@ hammer2_sync_queue_all(hammer2_pfs_t *pmp, int roothold)
 		queue_work(system_dfl_wq, &h[i].work);
 	}
 	if (h)
-		dorestart |= hammer2_sync_queue(pmp, 1, INT_MAX);
+		dorestart |= hammer2_sync_queue(pmp, 1, INT_MAX, nowedp);
 	for (i = 0; h && i < n; i++) {
 		cancel_work_sync(&h[i].work);
 		dorestart |= h[i].dorestart;
+		*nowedp += h[i].nowed;
 	}
 	/* The whole queue, or the root where another inode went ahead of it. */
-	dorestart |= hammer2_sync_queue(pmp, roothold, INT_MAX);
+	dorestart |= hammer2_sync_queue(pmp, roothold, INT_MAX, nowedp);
 	hammer2_pfs_memory_wakeup(pmp, 0);	/* XXX Linux: upstream's */
 	kfree(h);
 
@@ -4715,6 +4742,7 @@ hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor __maybe_unused)
 {
 	hammer2_inode_t *ip;
 	hammer2_depend_t *depend, *depend_next;
+	long nowed = 0;	/* Linux */
 	int error, dorestart;
 	int roothold = 0, rootfree = 0;	/* XXX */
 #if defined(HAMMER2_LOCKDEBUG)
@@ -4798,7 +4826,7 @@ restart:
 	 * Any conflicting frontend operations will block on the inode, but
 	 * may hold a vnode lock while doing so.
 	 */
-	dorestart |= hammer2_sync_queue_all(pmp, roothold);	/* XXX Linux */
+	dorestart |= hammer2_sync_queue_all(pmp, roothold, &nowed);	/* XXX Linux */
 
 	if (dorestart || (pmp->trans.flags & HAMMER2_TRANS_RESCAN)) {
 		/*
@@ -4941,6 +4969,7 @@ restart:
 #endif
 
 	hammer2_bioq_sync(pmp);
+	WRITE_ONCE(pmp->sync_owed, nowed);	/* Linux */
 
 	error = 0; /* XXX */
 	hammer2_trans_done(pmp, HAMMER2_TRANS_ISFLUSH);

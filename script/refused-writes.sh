@@ -16,8 +16,10 @@
 #            inserts and removes, zeros over bytes, and a small file's
 #            growth. Each is told, and once the refusals stop the next sync
 #            makes the change: no old bytes come back and no new file is
-#            lost.
-#   each     twenty calls that change a name, a size or a link count, each in
+#            lost. With more inodes unwritten than the limit at which a call
+#            waits for the syncer, a removal still returns. A PFS whose delete
+#            was refused is deleted when the delete is asked again.
+#   each     twenty-one calls that change a name, a size or a link count, each in
 #            directories of its own, with the k-th allocation of the call and
 #            its sync refused, alone and with every one after it, k from 1 to
 #            12. A call that failed has changed nothing, one that did not has
@@ -27,7 +29,10 @@
 # H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's kernel.
 # Control: a module from before the changes, which loses files in the first
 # part, corrupts them in the second, fails six checks of the third, and in the
-# last loses renamed files and keeps the link counts of refused calls.
+# last loses renamed files and keeps the link counts of refused calls. One
+# from before the symbolic link's fix cuts a long target at 512 bytes, and
+# one with the wait's way out removed leaves the removal waiting until it is
+# killed.
 # Needs the fleet; exits 2 without it, 1 on a failed check.
 set -u
 KO=${H2_KO:-}
@@ -90,6 +95,10 @@ sum() { sha256sum < $1 2>/dev/null | cut -c1-16; }
 mkdir $R/g0 $R/g1 $R/g2 $R/g3
 /tmp/growrace $R/g0 5000 truncate 0; /tmp/growrace $R/g1 5000 fallocate 0
 /tmp/growrace $R/g2 5000 truncate 1; /tmp/growrace $R/g3 5000 fallocate 1
+far=$(printf 'far%03000d' 9); mkdir $R/ls
+( i=0; while [ $i -lt 300 ]; do ln -s $far $R/ls/$i; i=$((i + 1)); done ) & w=$!
+while kill -0 $w 2>/dev/null; do sync; done; wait $w; cold; remount
+echo "links beside syncs: $(for f in $R/ls/*; do readlink $f; done | grep -c "^$far\$") of 300 read whole"; rm -r $R/ls
 
 rnd() { head -c 1048576 /dev/urandom > /tmp/$1; }
 over() { dd if=/tmp/$1 of=$2 bs=64k conv=notrunc 2>/dev/null || echo "write of $2 failed"; }
@@ -135,8 +144,32 @@ x 65536 > $R/t7; cold; refuse; dd if=/dev/zero of=$R/t7 bs=64k count=1 conv=notr
 echo "refuse zeros rc $?"; allow
 x 100 > $R/t8; cold; refuse; x 5000 >> $R/t8 2>/dev/null; echo "refuse small growth rc $?"; allow
 cold; same "refuse small growth bytes" "$(nx $R/t8)" "$(stat -c %s $R/t8)"
+hammer2 -s $R pfs-create PD > /dev/null 2>&1; echo "refuse pfs made $?"; cold; refuse
+hammer2 -s $R pfs-delete PD > /dev/null 2>&1; a=$?; allow; hammer2 -s $R pfs-delete PX > /dev/null 2>&1; x=$?; hammer2 -s $R pfs-delete PD > /dev/null 2>&1
+echo "refuse pfs-delete rc $a other $x again $?"; cold; remount
+echo "refuse pfs after a remount $(hammer2 -s $R pfs-list 2>/dev/null | grep -cw PD)"
+echo 0 > $P/dedup_enable; for k in 1 2 3 4 5 6; do x 100 > $R/s$k; done; cold; bad=0; r=0
+for k in 1 2 3 4 5 6; do
+	echo 1 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $k > $P/fail_alloc_after
+	x 5000 | tr x y 2>/dev/null >> $R/s$k; rc=$?; sync -f $R 2>/dev/null; s=$?
+	echo 0 > $P/fail_alloc_after; echo 0 > $P/fail_alloc_count; sync; eval rc$k=$rc s$k=$s
+done; cold; remount
+for k in 1 2 3 4 5 6; do
+	eval rc=\$rc$k s=\$s$k; set -- $(stat -c %s $R/s$k) $(nx $R/s$k) $(tr -cd y < $R/s$k | wc -c)
+	echo "refuse step $k rc $rc sync $s size $1 x $2 y $3"; [ $rc = 0 ] || r=$((r + 1))
+	case "$1 $2 $3" in "5100 100 5000") ;; "100 100 0") [ $rc != 0 ] || bad=$((bad + 1));;
+	"5100 100 0") [ $s != 0 ] || bad=$((bad + 1));; *) bad=$((bad + 1));; esac
+done; echo 1 > $P/dedup_enable
+same "refuse step bytes" $bad 0; echo "refuse step refused at the write $r"
+lim=$(cat $P/limit_dirty_inodes 2>/dev/null); mkdir $R/d9; cold; for i in $eight 9 10 11 12 13 14 15 16; do : > $R/d9/n$i; done
+echo 8 > $P/limit_dirty_inodes 2>/dev/null; echo "refuse limit $(cat $P/limit_dirty_inodes 2>/dev/null)"; refuse; sync -f $R 2>/dev/null
+timeout 30 rm -f $R/d9/n1 2>/dev/null; s=$?; allow; n=16; [ $s = 0 ] && n=15
+[ $s = 124 ] && echo "refuse removal past the limit waited until it was killed" || echo "refuse removal past the limit returned $s"
+echo ${lim:-100} > $P/limit_dirty_inodes 2>/dev/null; cold; remount
+same "refuse files past the limit after a remount" "$(ls $R/d9 | grep -c .)" $n
 
 L=$(printf 'long%0120d' 7); M=$(printf 'more%0120d' 8); many=$(seq 100 159)
+far=$(printf 'far%03000d' 9)
 list() { (cd $1 && find . -printf '%P %y %n %i %l\n' 2>&1 | sort); }
 tree() { (cd $1 && find . -printf '%P %y %n %l\n' 2>&1 | sort); }
 op() { case $1 in
@@ -144,10 +177,11 @@ rename) mv a/2 a/z;; rename-dir-to-dir) mv a/2 b/z;; rename-to-long) mv a/2 b/$L
 rename-from-long) mv a/$M b/z;; rename-long-to-long) mv a/$M b/$L;; rename-over) mv -f a/2 b/2;;
 rename-over-long) mv -f a/$M b/$M;; rename-directory) mv a/d b/z;; rename-over-directory) mv -T a/d b/d;;
 link) ln a/2 b/z;; link-long) ln a/2 b/$L;; create) : > b/z;; create-long) : > b/$L;; mkdir) mkdir b/z;;
-mkdir-long) mkdir b/$L;; symlink) ln -s a/2 b/z;; unlink) rm b/2;; unlink-long) rm b/$M;; rmdir) rmdir b/d;;
+mkdir-long) mkdir b/$L;; symlink) ln -s a/2 b/z;; symlink-far) ln -s $far b/z;;
+unlink) rm b/2;; unlink-long) rm b/$M;; rmdir) rmdir b/d;;
 truncate) truncate -s 70000 a/2;; esac; }
 OPS="rename rename-dir-to-dir rename-to-long rename-from-long rename-long-to-long rename-over rename-over-long rename-directory
-rename-over-directory link link-long create create-long mkdir mkdir-long symlink unlink unlink-long rmdir truncate"
+rename-over-directory link link-long create create-long mkdir mkdir-long symlink symlink-far unlink unlink-long rmdir truncate"
 E=/tmp/h2each; mkdir -p $E; : > $E/refused; : > $E/told; : > $E/wrong; r=0
 for fill in "" "$many"; do for c in 1 0; do for k in 0 1 2 3 4 5 6 7 8 9 10 11 12; do	# 0: none refused, the reference
 	r=$((r + 1)); W=$R/each$r
@@ -186,21 +220,28 @@ done
 want "share: emergency mode was on" 'guest share emergency on 0$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
 want "share: nor over smaller blocks" 'guest share smaller blocks took -?[0-9]{1,2} KiB$'
+want "links: 300 long links made beside syncs read whole" 'guest links beside syncs: 300 of 300 read whole$'
 want "refuse: the truncation is told" 'guest refuse truncate rc [1-9]'
 want "refuse: and by the sync" 'guest refuse truncate syncfs rc [1-9]'
 want "refuse: the insert is told" 'guest refuse insert syncfs rc [1-9]'
 want "refuse: the remove is told" 'guest refuse remove syncfs rc [1-9]'
 want "refuse: the zeros are told" 'guest refuse zeros rc [1-9]'
 want "refuse: the growth is told" 'guest refuse small growth rc [1-9]'
+want "refuse: a small growth is refused at the write by two of its allocations" 'guest refuse step refused at the write ([2-9]|[1-9][0-9])$'
+want "refuse: the limit of unwritten inodes was lowered" 'guest refuse limit 8$'
+want "refuse: a removal past the limit returns" 'guest refuse removal past the limit returned [0-9]+$'
 for c in "truncate then grow" "truncate size after a remount" "truncate size after an eviction" \
-    "truncate evicted then grown" "insert files after a remount" "remove inodes after a remount" "small growth bytes"; do
+    "truncate evicted then grown" "insert files after a remount" "remove inodes after a remount" "small growth bytes" "step bytes" \
+    "files past the limit after a remount"; do
 	want "refuse: $c" "guest refuse $c: as expected"
 done
+want "refuse: a PFS whose delete was refused room is deleted when asked again, a name that is no PFS refused between" 'guest refuse pfs-delete rc [1-9][0-9]* other [1-9][0-9]* again 0$'
+want "refuse: the deleted PFS is gone after a remount" 'guest refuse pfs after a remount 0$'
 grep "guest each .*: refused" "$T" | while read -r _ _ o _ n _; do
 	[ "$n" -ge 1 ] || echo "  guest each call never refused: $o"
 done | tee -a "$T"
-nc=$((nc + 1)); n=$(grep -c "guest each .*: refused" "$T"); [ "$n" = 20 ] && ! grep -q "each call never refused" "$T" &&
-	echo "  ok    each: all 20 calls were refused room" || { echo "  FAIL  each: $n of 20 calls read, or one never refused"; nf=$((nf + 1)); }
+nc=$((nc + 1)); n=$(grep -c "guest each .*: refused" "$T"); [ "$n" = 21 ] && ! grep -q "each call never refused" "$T" &&
+	echo "  ok    each: all 21 calls were refused room" || { echo "  FAIL  each: $n of 21 calls read, or one never refused"; nf=$((nf + 1)); }
 want "each: every directory could be removed after" 'guest each left behind 0$'
 for o in $(sed -n 's/.*guest each \([a-z-]*\): refused.*/\1/p' "$T"); do
 	want "each: $o leaves the tree as it was or as it says" "guest each $o: refused [0-9]+ told [0-9]+ wrong 0\$"
