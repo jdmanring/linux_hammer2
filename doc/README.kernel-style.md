@@ -859,6 +859,10 @@ arguments without a name, four parameter lines indented by four spaces and
 four BSD-style returns, and one positive errno return fewer, the delete by a
 name no list has ending in one return. No category is new.
 
+2,122 to 2,123 with a block's write reading its file's check setting once: the
+argument that carries the reading puts `hammer2_assign_physical()`'s prototype
+on a third line, indented by four spaces as its second. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

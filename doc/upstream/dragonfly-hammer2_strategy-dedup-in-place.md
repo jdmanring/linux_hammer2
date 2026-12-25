@@ -24,7 +24,10 @@ shared one, the chain keeps that block.
 What the port does: a file whose check setting is `CHECK_NONE` neither looks
 for a block nor offers one; a found block is taken in one modify, which sets
 the size as well; and the data is written when the chain did not take the
-block.
+block. The setting is read once for a block's write, since
+`hammer2_ioctl_inode_set()` changes it under the inode's lock and the write
+holds none: a fix that tests the setting at the lookup and names the block from
+a second read has the same fault again whenever the two differ.
 
 Read on this port by `script/refused-writes.sh`: before the change a file
 without check codes rewritten with another file's bytes read back its old
