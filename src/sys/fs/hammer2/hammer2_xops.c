@@ -1533,9 +1533,10 @@ hammer2_xop_inode_chain_sync(hammer2_xop_t *arg, void *scratch, int clindex)
 			 * A shrink inside the inode keeps the bytes below
 			 * the new end, which writeback may have put there
 			 * since the page was cut.  And an element that
-			 * leaves takes its bytes with it or stays as it was
+			 * leaves takes its bytes with it or stays in its inode
 			 * (hammer2_strategy_leave_inode()): the bytes below
-			 * the new size, a truncation having cut the rest.
+			 * the new size, a truncation having cut the rest, and
+			 * the size with them where it stays.
 			 */
 			if ((ometa.op_flags & HAMMER2_OPFLAG_DIRECTDATA) == 0) {
 				wmeta->op_flags &= ~HAMMER2_OPFLAG_DIRECTDATA;
@@ -1551,8 +1552,12 @@ hammer2_xop_inode_chain_sync(hammer2_xop_t *arg, void *scratch, int clindex)
 				    xop->head.ip1, &parent,
 				    min(ometa.size, xop->meta.size),
 				    xop->head.mtid);
-				if (error)
-					parent->data->ipdata.meta = ometa;
+				if (error) {
+					wmeta = &parent->data->ipdata.meta;
+					*wmeta = ometa;
+					if (wmeta->size > xop->meta.size)
+						wmeta->size = xop->meta.size;
+				}
 			}
 		}
 	}
