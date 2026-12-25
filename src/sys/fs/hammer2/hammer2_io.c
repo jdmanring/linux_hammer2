@@ -424,7 +424,7 @@ hammer2_io_buf_get(hammer2_io_t *dio, int read, int zero)
 }
 
 static void
-hammer2_io_buf_put(hammer2_io_t *dio, char *buf)
+hammer2_io_buf_put(hammer2_io_t *dio, char *buf, int flush)
 {
 	struct address_space *mapping = hammer2_io_mapping(dio);
 	pgoff_t index = hammer2_io_index(dio);
@@ -446,7 +446,7 @@ hammer2_io_buf_put(hammer2_io_t *dio, char *buf)
 		folio_mark_uptodate(folio);
 		folio_unlock(folio);
 		folio_mark_dirty_lock(folio);
-		if (dio->refs & HAMMER2_DIO_FLUSH) {
+		if (flush) {	/* the caller's: the last drop has cleared it */
 			loff_t start = (loff_t)(dio->pbase - dio->dbase);
 
 			filemap_fdatawrite_range(mapping, start,
@@ -910,7 +910,8 @@ hammer2_io_putblk(hammer2_io_t **diop)
 			    (unsigned long long)dio->pbase);
 		} else if ((orefs & HAMMER2_DIO_GOOD) &&
 		    (orefs & HAMMER2_DIO_DIRTY)) {
-			hammer2_io_buf_put(dio, buf);
+			hammer2_io_buf_put(dio, buf,
+			    (orefs & HAMMER2_DIO_FLUSH) != 0);
 			hammer2_inc_iostat(&hmp->iostat_write, dio->btype,
 			    dio->psize);
 		}
@@ -1386,7 +1387,8 @@ hammer2_io_push_bufs(hammer2_dev_t *hmp)
 			if (dio->buf && (dio->refs & HAMMER2_DIO_MASK) &&
 			    (dio->refs & (HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY)) ==
 			    (HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY))
-				hammer2_io_buf_put(dio, dio->buf);
+				hammer2_io_buf_put(dio, dio->buf,
+				    (dio->refs & HAMMER2_DIO_FLUSH) != 0);
 			hammer2_mtx_unlock(&dio->lock);
 		}
 		hammer2_mtx_unlock(&hmp->iohash[i].lock);

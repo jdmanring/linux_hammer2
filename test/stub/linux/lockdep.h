@@ -24,4 +24,5 @@ int lockdep_is_held(const void *l);
 #define lockdep_set_class_and_name(lock, key, name) \
 	lockdep_init_map_wait(&(lock)->dep_map, name, key, 0, 0)
 #define lockdep_assert_not_held(l)	((void)lockdep_is_held(l))
+#define lockdep_assert_held(l)	((void)lockdep_is_held(l))
 #endif

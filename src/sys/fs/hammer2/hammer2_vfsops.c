@@ -5774,8 +5774,9 @@ hammer2_module_init(void)
 
 	/*
 	 * Linux: DragonFly keeps two dios for each of the kernel's buffers,
-	 * at most 100000.  A buffer here is 16 pages of the page cache, and a
-	 * quarter of memory in them is what the count stands for.
+	 * at most 100000.  The limit is on the structures kept at no
+	 * reference: such a dio has put its folio, so the memory its block
+	 * takes is the page cache's to keep or reclaim.
 	 */
 	if (hammer2_dio_limit == 0)
 		hammer2_dio_limit = min(totalram_pages() / 64, 100000UL);

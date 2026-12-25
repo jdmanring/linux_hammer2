@@ -1456,9 +1456,10 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		 * on the media, or the block layer flushes behind the write
 		 * where the drive has no such command, or does neither where
 		 * it has no write cache.  Not REQ_PREFLUSH in the place of
-		 * the flush above: device mapper sends the data whatever that
-		 * flush answered (drivers/md/dm.c, __dm_io_complete()), and no
-		 * header is written over a failed one.
+		 * the flush above: every volume takes a flush and one takes
+		 * the header, and a failed flush is told apart from a failed
+		 * header write, the first marking the device with no header
+		 * written over it.
 		 */
 		blkoff = (loff_t)j * HAMMER2_ZONE_BYTES64;
 		folio = read_mapping_folio(hmp->bdev_file->f_mapping,

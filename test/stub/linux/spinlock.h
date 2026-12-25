@@ -15,7 +15,6 @@ void write_lock_nested(rwlock_t *lock, int subclass);
 void write_unlock(rwlock_t *lock);
 void read_lock(rwlock_t *lock);
 void read_unlock(rwlock_t *lock);
-int rwlock_is_locked(rwlock_t *lock);
 /* include/linux/rcupdate.h:844 and :875 at v7.4. */
 void rcu_read_lock(void);
 void rcu_read_unlock(void);

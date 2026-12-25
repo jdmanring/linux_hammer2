@@ -1167,7 +1167,7 @@ hammer2_spin_destroy(hammer2_spin_t *p __always_unused)
 }
 
 #ifdef HAMMER2_INVARIANTS
-#define hammer2_spin_assert_locked(p)	BUG_ON(!rwlock_is_locked(&(p)->lock))
+#define hammer2_spin_assert_locked(p)	lockdep_assert_held(&(p)->lock)
 #define hammer2_spin_assert_unlocked(p)	lockdep_assert_not_held(&(p)->lock)
 #define hammer2_spin_assert_ex(p)	hammer2_spin_assert_locked(p)
 #define hammer2_spin_assert_sh(p)	hammer2_spin_assert_locked(p)
