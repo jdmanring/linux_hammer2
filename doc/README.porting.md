@@ -413,6 +413,25 @@ size. The count is then the block's by the page cache's own arithmetic, with no
 counter of the port's beside it to drift. A cold write was never affected,
 since `hammer2_write_begin()` makes a folio of the block's size.
 
+That helper makes folios, and a write fault holds nothing a size change takes:
+a fault that had read the size before a truncation went on to make and dirty
+folios of a block the file no longer reached. A read fills a folio past the end
+with zeros (`hammer2_read_done()`), so no byte of the file was at risk, but the
+block's write then had a physical size of zero. A truncation now cuts the page
+cache under the mapping's invalidate lock (`hammer2_vop_setattr()`), as
+`ext4_setattr()` does, and the write fault takes it shared around the helper,
+as `ext4_page_mkwrite()` does, so the fault runs before the cut, which takes
+its folios, or after it, where it reads the new size. The lock is let go before
+the truncation's chain sync: a fill made in between reads zeros past the new
+size, so it has nothing wrong to find. The order is `i_rwsem`, the invalidate
+lock, the inode's lock: the revalidation of a replica's inode takes the last
+two in that order, and no path waits for the invalidate lock with the inode's
+lock held. The inode's lock is not one lockdep sees, so that sentence is the
+argument and the fleet's lockdep kernel reads the rest. A write and a write
+fault also hand the block's missing folios to `page_cache_ra_unbounded()` under
+the lock, which reads each run of them with one lookup of the block where a
+read apiece made one for each folio.
+
 The synchronization pass had no test at all, here or upstream, and filled a
 device smaller than its master's to the last block. `hammer2_sync_noroom()`
 stops new keys and data at six sixteenths of the reserve, under root's own

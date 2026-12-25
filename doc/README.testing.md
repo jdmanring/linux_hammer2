@@ -59,7 +59,7 @@ move with the probe.
 | `f4-roundtrip.sh` | writes a tree here, one file of it under zlib, and checks it on DragonFly, then the other way |
 | `cut-flush.sh` | cuts DragonFly off mid-write and mounts the result here |
 | `recovery-refuse.sh` | mounts a volume whose freemap is behind its tree and whose recovery cannot finish: the read-write mount and remount refused, the media left alone, the files read through a read-only mount |
-| `refused-writes.sh` | grows small files beside a writer, shares blocks with files that have no check codes and in emergency mode, rewrites in emergency mode a file whose blocks another holds, changes a file's check setting inside one block's write (`check_hold_ms`), and refuses allocations one at a time under each call that changes a name, a size or a count. A file of 100 bytes grown past its inode is refused the first to the sixth allocation of the growth and its sync in turn and must keep its first bytes at each; 300 long symbolic links are made beside a loop of syncs and must read whole; a `pfs-delete` refused room is asked again and must delete the PFS |
+| `refused-writes.sh` | grows small files beside a writer, shares blocks with files that have no check codes and in emergency mode, rewrites in emergency mode a file whose blocks another holds, with room and with every allocation refused, truncates a file beside a store through its mapping (`blockdirty_hold_ms`), changes a file's check setting inside one block's write (`check_hold_ms`), and refuses allocations one at a time under each call that changes a name, a size or a count. A file of 100 bytes grown past its inode is refused the first to the sixth allocation of the growth and its sync in turn and must keep its first bytes at each; 300 long symbolic links are made beside a loop of syncs and must read whole; a `pfs-delete` refused room is asked again and must delete the PFS |
 | `rename-cut.sh` | renames new directories into another parent, fsyncs both parents at once and cuts the power: one name for each directory on the media, and each acknowledged one in its new place |
 | `flush-disks.sh` | commits to a volume of two disks and reads from each disk's own counters that its write cache was flushed, and from the block layer's trace that the second disk's was flushed before the header |
 | `crash-matrix.sh` | runs the crash matrix, a killed writer, a panic, a power cut, a torn header and a power cut inside the port's own flush, against the FreeBSD port and this one |
@@ -1862,6 +1862,21 @@ and the other file must still read. The control, a module that reads the
 setting a second time after the hold, shares the block under a name that says
 it has no check code, and the second write leaves the other file unreadable and
 the volume failing `fsck_hammer2`.
+A second copy is rewritten in emergency mode with every allocation refused
+(`fail_alloc_after`), which is where the rewrite would fall back to writing in
+place: its sync must fail and the file it was copied from must read as before.
+The control, a module with the test for a shared block taken out at that
+fallback alone, reports the sync done and leaves the other file failing its
+check codes. The step before it reads the kernel's count of emergency mode's
+enabling beside what its copy took, so a rewrite made with the mode off cannot
+pass for one made with it on.
+A file of two blocks is then stored into through a mapping, in its second
+block, with the debug hold `blockdirty_hold_ms` open in
+`hammer2_block_dirty()` after it has read the file's size, and the file is
+truncated to a page inside the hold. Afterwards the page cache must hold no
+folio of the second block, read by `mincore` over a mapping longer than the
+file. The control, a module whose write fault does not take the invalidate
+lock, leaves the fifteen its helper made after the cut.
 Then allocations are refused under each call that changes a size, a name or a
 count, one call at a time and each allocation of it in turn: a call that failed
 must have changed nothing, one that worked must have done what it does with
