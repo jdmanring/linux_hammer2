@@ -413,7 +413,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'syncsnap: carried round clindex' 1
 	pat a 'syncsnap: narrowed clindex' 1
 	pat a 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' 5
-	pat a 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex' 7
+	pat a 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex|h2probe: bigdir write end' 8
 	pat a 'syncsnap: end clindex' 1
 	pat a 'sync_interflush: clindex' 1
 	pat a 'kept chain.s. left modified' 1
@@ -2522,9 +2522,9 @@ echo "write-destroys $(kl | sed -n '/h2probe: bigdir write start/,/h2probe: bigd
 # updates named inodes 0x400 to 0x330a, all made by the first write (whose
 # keys reach 0x5263), so the stop came short of the marked set unseen.
 # One read a poll: read twice, a pass once ended newer in between (KASAN,
-# 1.0.145).  And the poll after the verdict must have found the two roots equal:
-# a pass that verified ahead of the writer's last files is followed by one the
-# unmount cuts, which leaves its target all the same (2 of 586 kept runs).
+# 1.0.145).  And a poll after the write's sync must have found the two roots
+# equal: a pass that verified ahead of the writer's last files is followed by
+# one the unmount cuts, which leaves its target all the same (2 of 586 kept runs).
 # Under sync_prune a verification is pruned and keeps its target (N8d), so
 # the restarted thread finds it and compares every inode just the same:
 # pruning is off for the wait, the verification it waits for is of a pass
@@ -2540,7 +2540,7 @@ if [ "$H2PRUNE" = 1 ]; then
 	echo 0 > /sys/module/hammer2/parameters/sync_prune || echo "sync-prune write failed"
 	pb0=$(kl | grep -c 'syncsnap: begin clindex')
 fi
-i=0; until pt=$(kl | grep -E 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex'); pv=$(printf '%s\n' "$pt" | grep -v 'syncsnap: idle clindex' | tail -1); case $pv in *'syncsnap: verified'*) [ "$(printf '%s\n' "$pt" | grep -c 'syncsnap: begin')" -gt "$pb0" ] && printf '%s\n' "$pt" | tail -1 | awk '{ e = /syncsnap: idle clindex/ && $(NF - 2) == $NF } END { exit !e }';; *) false;; esac || [ $i -ge 120 ]; do sleep 1; i=$((i + 1)); done
+i=0; until pt=$(kl | grep -E 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex|h2probe: bigdir write end'); pv=$(printf '%s\n' "$pt" | grep -v 'syncsnap: idle clindex' | grep -v 'h2probe: bigdir write end' | tail -1); case $pv in *'syncsnap: verified'*) [ "$(printf '%s\n' "$pt" | grep -c 'syncsnap: begin')" -gt "$pb0" ] && printf '%s\n' "$pt" | awk '/h2probe: bigdir write end/ { m = 1 } { e = m && /syncsnap: idle clindex/ && $(NF - 2) == $NF } END { exit !e }';; *) false;; esac || [ $i -ge 120 ]; do sleep 1; i=$((i + 1)); done
 echo "prebacklog-verified $(printf '%s\n' "$pv" | grep -c 'syncsnap: verified') after $i s"
 u1=$(klog 'syncthr: update inode')
 timeout 60 umount /mnt/h2c; timeout 60 umount /mnt/h2s
