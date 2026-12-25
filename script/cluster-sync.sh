@@ -195,7 +195,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample 'f' '[  795.434272] sync_interflush: clindex 1 mode 2 chain 1 error 00000000'
 	sample 'f' '[  795.653465] sync_flush: clindex 1 15580 kept chain(s) left modified'
 	sample 'f' '[   80.080920] syncsnap: begin clindex 0'
-	sample 'f' '[   23.697866] syncsnap: stale CL.h2sync-src deleted'
+	sample 'f' '[   23.697866] syncsnap: stale CL.h2sync-src deleted'; sample k '[  104.117474] syncsnap: delete CL.h2sync-src error 28'
 	sample 'f|taken' '[   80.134010] syncsnap: target CL.h2sync-tgt taken'
 	sample 'f|kept' '[ 1079.518307] syncsnap: target CL.h2sync-tgt kept'
 	# Built from the format: no kept run has printed it.
@@ -309,7 +309,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'hammer2_sync_slaves: error' 1
 	pat g 'sync_slaves pfs CL' 1
 	pat g 'syncsnap: collapse of .* on demand' 1
-	pat g 'syncsnap: stale CL.h2sync-src deleted' 1
+	pat g 'syncsnap: stale CL.h2sync-src deleted' 1; pat g 'syncsnap: stale CL.h2sync-src deleted$' 1; pat g 'syncsnap: delete CL.h2sync-src error 28' 1
 	pat g 'syncsnap: target .* taken' 1
 	pat g 'syncsnap: target .* kept' 1
 	pat g 'syncsnap: target .* error' 1
@@ -1928,7 +1928,7 @@ if [ "${H2_FAULT2:-0}" != 0 ]; then
 	[ -e /sys/module/hammer2/parameters/fail_alloc_count ] || {
 		echo "cluster: COULD-NOT-RUN: H2_FAULT2 needs the fail_alloc_count knob, which only a module built with H2_LOCKDEBUG=1 has" >&2; exit 2; }
 	echo "h2probe: diverge fault begin" > /dev/kmsg
-	h0=$(klog 'sync scan held')
+	h0=$(klog 'sync scan held'); sd0=$(klog 'syncsnap: stale CL.h2sync-src deleted$'); rd0=$(klog 'syncsnap: delete CL.h2sync-src error 28')
 	if [ "$H2SNAP" = 1 ]; then echo 2000 > $PP/sync_scan_hold_ms; else farm "$H2_FAULT2"; fi
 fi
 p0=$(passes CL)
@@ -1956,7 +1956,7 @@ echo "diverge-destroyed $(( $(fieldc destroyed) - ${d0:-0} ))"
 echo "diverge-failed $(( $(fieldc failed) - ${f0:-0} ))"
 echo "diverge-acted $(( $(fieldc acted) - ${a0:-0} ))"
 echo "diverge-rescanned $(( $(fieldc rescan) - ${rs0:-0} ))"
-echo "diverge-errors $(klog 'hammer2_sync_slaves: error')"
+echo "diverge-errors $(klog 'hammer2_sync_slaves: error')"; echo "diverge-snapdel $(( $(klog 'syncsnap: delete CL.h2sync-src error 28') - ${rd0:-0} )) $(( $(klog 'syncsnap: stale CL.h2sync-src deleted$') - ${sd0:-0} ))"
 [ "${H2_FAULT2:-0}" != 0 ] && echo "h2probe: diverge fault end" > /dev/kmsg
 mount -t hammer2 /dev/vdb@CL /mnt/h2c || exit 1
 
@@ -3276,13 +3276,13 @@ a=$(val diverge-replaced); [ "${a:-0}" -ge 5 ]; check "the stale slave's changed
 # master's. The floor is one; the ceiling catches a set stuck at "every
 # inode", which would also converge but rescan the whole tree every pass.
 if [ "$H2SNAP" = 1 ]; then
-	a=$(val diverge-rescanned); [ "${a:-0}" -ge 1 ] && [ "${a:-0}" -le 64 ]; check "inodes whose keys were kept are scanned again on the next pass" $? "${a:-none} rescan(s) for the kept tails of 5 rewritten files"
+	a=$(val diverge-rescanned); if [ "${H2_FAULT2:-0}" != 0 ]; then echo "  read  ${a:-none} rescan(s) after the refused pass, which keeps no tail where its replace was refused"; else [ "${a:-0}" -ge 1 ] && [ "${a:-0}" -le 64 ]; check "inodes whose keys were kept are scanned again on the next pass" $? "${a:-none} rescan(s) for the kept tails of 5 rewritten files"; fi
 fi
 a=$(val diverge-threads-down); [ "${a:-1}" = 0 ]; check "the cluster down leaves no thread" $? "${a:-none}"
 a=$(val diverge-threads-up); [ "${a:-0}" = 1 ]; check "the slave's return starts the thread again" $? "${a:-none}"
 if [ "${H2_FAULT2:-0}" != 0 ]; then
 	f=$(val diverge-failed); [ "${f:-0}" -gt 0 ]; check "refused allocations failed actions in the replace or destroy pass" $? "${f:-none} of $H2_FAULT2 refusals, window closed in $(val diverge-window-tenths) tenths with $(val diverge-count-left) left"
-	e=$(val diverge-errors); [ "${e:-1}" = 0 ]; check "the refused replace or destroy leaves no pass error" $? "${e:-none}"
+	e=$(val diverge-errors); [ "${e:-1}" = 0 ]; check "the refused replace or destroy leaves no pass error" $? "${e:-none}"; set -- $(val diverge-snapdel); [ "${1:-0}" = 0 ] || [ "${2:-0}" -ge 1 ]; check "a snapshot whose delete the media refused is deleted from the media by a later pass" $? "${1:-none} refused, ${2:-none} deleted since"
 fi
 grep -q '^cluster-umount ok' "$W/out"; check "the cluster unmounts" $? "$(grep -c '^cluster-umount ok' "$W/out") of 1"
 a=$(val cluster-threads-after); [ "${a:-1}" = 0 ]; check "the cluster's unmount leaves no synchronization thread" $? "${a:-none}"

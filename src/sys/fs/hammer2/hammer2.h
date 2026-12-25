@@ -1115,6 +1115,7 @@ struct hammer2_promises {
 struct hammer2_dev {
 	TAILQ_ENTRY(hammer2_dev) mntentry;	/* hammer2_mntlist */
 	int			wrerror;	/* Linux: a write to a volume failed, no header after it */
+	int			pfsdel_owed;	/* Linux: PFS in no list whose unlink was refused */
 	atomic_t		wr_inflight;	/* Linux: port writers outside the VFS, hammer2_pfs_wbegin() */
 	wait_queue_head_t	wr_wq;		/* Linux: ->freeze_fs waits on wr_inflight */
 	hammer2_devvp_list_t	devvp_list;	/* list of devices including *bdev_file */

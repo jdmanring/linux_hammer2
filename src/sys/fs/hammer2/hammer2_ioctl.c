@@ -951,6 +951,38 @@ hammer2_pfs_dev_byclid(const struct uuid *clid)
 }
 
 /*
+ * The media half of a PFS's delete: destroy the PFS under its device
+ * using the per-device super-root.
+ */
+static int
+hammer2_pfs_delete_media(hammer2_dev_t *hmp, const char *name)
+{
+	hammer2_pfs_t *spmp;
+	hammer2_xop_unlink_t *xop;
+	hammer2_inode_t *dip;
+	int error;
+
+	spmp = hmp->spmp;
+	dip = spmp->iroot;
+	hammer2_trans_init(spmp, 0);
+	hammer2_inode_lock(dip, 0);
+
+	xop = hammer2_xop_alloc(dip, HAMMER2_XOP_MODIFYING);
+	hammer2_xop_setname(&xop->head, name, strlen(name));
+	xop->isdir = 2;
+	xop->dopermanent = H2DOPERM_PERMANENT | H2DOPERM_FORCE;
+	hammer2_xop_start(&xop->head, &hammer2_unlink_desc);
+	error = hammer2_xop_collect(&xop->head, 0);
+	error = hammer2_error_to_errno(error);
+	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
+
+	hammer2_inode_unlock(dip);
+	hammer2_trans_done(spmp, HAMMER2_TRANS_SIDEQ);
+
+	return (error);
+}
+
+/*
  * XXX Linux: the body of the pfs-delete ioctl, callable from the
  * synchronization thread, which deletes the snapshots it took.  The
  * caller has checked the name and the mount's writability.
@@ -961,9 +993,7 @@ hammer2_pfs_dev_byclid(const struct uuid *clid)
 int
 hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 {
-	hammer2_pfs_t *spmp, *pmp;
-	hammer2_xop_unlink_t *xop;
-	hammer2_inode_t *dip;
+	hammer2_pfs_t *pmp;
 	struct uuid clid;	/* Linux */
 	int error, i;
 	int conn;		/* Linux */
@@ -984,7 +1014,21 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 	if (pmp == NULL) {
 		if ((flags & HAMMER2_PFSDEL_LOCKED) == 0)
 			hammer2_lk_unlock(&hammer2_mntlk);
-		return (ENOENT);
+		/*
+		 * XXX Linux: or forgotten by a delete whose unlink the media
+		 * refused, at the end of this function.  That PFS is in no
+		 * list until its device is opened again and holds its blocks
+		 * meanwhile, and a pass that took a snapshot of its name made
+		 * a second of the name beside it.  While the device counts
+		 * one, a name no list has is taken from the media.
+		 */
+		if (hammer2_dev_is_conn(hmp) ||
+		    READ_ONCE(hmp->pfsdel_owed) == 0)
+			return (ENOENT);
+		error = hammer2_pfs_delete_media(hmp, name);
+		if (error == 0)
+			atomic_add_int(&hmp->pfsdel_owed, -1);
+		return (error);
 	}
 	/*
 	 * XXX Linux: or held by a synchronization pass as its source
@@ -1091,23 +1135,9 @@ hammer2_pfs_delete_byname(hammer2_dev_t *hmp, const char *name, int flags)
 	 * Now destroy the PFS under its device using the per-device
 	 * super-root.
 	 */
-	spmp = hmp->spmp;
-	dip = spmp->iroot;
-	hammer2_trans_init(spmp, 0);
-	hammer2_inode_lock(dip, 0);
-
-	xop = hammer2_xop_alloc(dip, HAMMER2_XOP_MODIFYING);
-	hammer2_xop_setname(&xop->head, name, strlen(name));
-	xop->isdir = 2;
-	xop->dopermanent = H2DOPERM_PERMANENT | H2DOPERM_FORCE;
-	hammer2_xop_start(&xop->head, &hammer2_unlink_desc);
-	error = hammer2_xop_collect(&xop->head, 0);
-	error = hammer2_error_to_errno(error);
-	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
-
-	hammer2_inode_unlock(dip);
-	hammer2_trans_done(spmp, HAMMER2_TRANS_SIDEQ);
-
+	error = hammer2_pfs_delete_media(hmp, name);
+	if (error && error != ENOENT)	/* Linux: forgotten above, named here */
+		atomic_add_int(&hmp->pfsdel_owed, 1);
 	return (error);
 }
 
