@@ -653,7 +653,9 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 		if (error == 0 && strlen(target) > HAMMER2_EMBEDDED_BYTES)
 			error = -filemap_write_and_wait(inode->i_mapping);
 		if (error) {
-			hammer2_remove_locked(dir, dentry, inode, 0);
+			if (hammer2_remove_locked(dir, dentry, inode, 0))
+				hprintf("inum %016llx: refused link kept\n",
+				    (unsigned long long)VTOI(inode)->meta.inum);
 			d_drop(dentry);	/* it says there is no such name */
 			iput(inode);
 			inode = NULL;
