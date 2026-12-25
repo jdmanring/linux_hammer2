@@ -784,14 +784,15 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 	hammer2_key_t key_dummy;
 	hammer2_off_t dedup_off, old_off;	/* Linux: old_off */
 	char *data = *datap;	/* XXX */
+	bool share;	/* Linux */
+	int pradix;
+
 	/*
 	 * XXX Linux: a file without check codes is written in place, so it may
 	 * hold no block that another file holds too.
 	 */
-	bool share = HAMMER2_DEC_ALGO(ip->meta.check_algo) !=
-	    HAMMER2_CHECK_NONE;
-	int pradix;
-
+	HAMMER2_DEBUG_HOLD(hammer2_check_hold_ms, "block check");
+	share = HAMMER2_DEC_ALGO(ip->meta.check_algo) != HAMMER2_CHECK_NONE;
 	KKASSERT(pblksize >= HAMMER2_ALLOC_MIN);
 	pradix = hammer2_getradix(pblksize);
 
