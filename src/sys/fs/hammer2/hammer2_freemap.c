@@ -884,7 +884,7 @@ hammer2_freemap_adjust(hammer2_dev_t *hmp, hammer2_blockref_t *bref, int how)
 	//hammer2_bitmap_t bmmask10;
 	hammer2_bitmap_t bmmask11;
 	uint16_t class;
-	int error, radix, start, count, modified = 0;
+	int error, radix, start, count, off, modified = 0;
 	size_t bgsize = 0;
 
 	KKASSERT(how == HAMMER2_FREEMAP_DORECOVER);
@@ -989,8 +989,15 @@ hammer2_freemap_adjust(hammer2_dev_t *hmp, hammer2_blockref_t *bref, int how)
 		hammer2_freemap_init(hmp, key, chain);
 	}
 
-	/* Calculate the bitmask (runs in 2-bit pairs). */
-	start = ((int)(data_off >> HAMMER2_FREEMAP_BLOCK_RADIX) & 15) * 2;
+	/*
+	 * Calculate the bitmask (runs in 2-bit pairs).
+	 *
+	 * XXX Linux: upstream masks with 15, half of a 64-bit element's 32
+	 * blocks, so a block in the upper half of every 512 KiB had a block of
+	 * the lower half marked for it and stayed free after the recovery.
+	 */
+	start = ((int)(data_off >> HAMMER2_FREEMAP_BLOCK_RADIX) &
+	    (HAMMER2_BMAP_BLOCKS_PER_ELEMENT - 1)) * 2;
 	//bmmask01 = (hammer2_bitmap_t)1 << start;
 	//bmmask10 = (hammer2_bitmap_t)2 << start;
 	bmmask11 = (hammer2_bitmap_t)3 << start;
@@ -1015,6 +1022,7 @@ again:
 	bmap = &chain->data->bmdata[(int)(data_off >> HAMMER2_SEGRADIX) &
 	    (HAMMER2_FREEMAP_COUNT - 1)];
 	bitmap = &bmap->bitmapq[(int)(data_off >> (HAMMER2_SEGRADIX - 3)) & 7];
+	off = (int)(data_off & HAMMER2_SEGMASK);
 
 	if (modified)
 		bmap->linear = 0;
@@ -1022,8 +1030,19 @@ again:
 	while (count) {
 		KKASSERT(bmmask11);
 		if (how == HAMMER2_FREEMAP_DORECOVER) {
-			/* Recovery request, mark as allocated. */
-			if ((*bitmap & bmmask11) != bmmask11) {
+			/*
+			 * Recovery request, mark as allocated.
+			 *
+			 * XXX Linux: and take the linear iterator out of a
+			 * chunk this block lies in at or past it.  Small
+			 * blocks share a chunk, so one allocated since the
+			 * freemap's last flush finds the chunk's bits set, and
+			 * upstream leaves the iterator to hand it out again.
+			 */
+			if ((*bitmap & bmmask11) != bmmask11 ||
+			    ((bmap->linear & HAMMER2_FREEMAP_BLOCK_MASK) &&
+			    bmap->linear >= (off & ~HAMMER2_FREEMAP_BLOCK_MASK) &&
+			    bmap->linear < off + (1 << radix))) {
 				if (modified == 0) {
 					/* XXX Linux: the error, as above */
 					error = hammer2_chain_modify(chain,
