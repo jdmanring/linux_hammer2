@@ -927,6 +927,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 	hammer2_inode_data_t *wipdata;
 	char *bdata;
 	int check_algo = READ_ONCE(ip->meta.check_algo);	/* XXX Linux: once */
+	int comp_algo = READ_ONCE(ip->meta.comp_algo);	/* XXX Linux: once */
 
 	*errorp = 0;
 
@@ -953,7 +954,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 		}
 	}
 
-	switch (HAMMER2_DEC_ALGO(ip->meta.comp_algo)) {
+	switch (HAMMER2_DEC_ALGO(comp_algo)) {
 	case HAMMER2_COMP_NONE:
 		/*
 		 * We have to assign physical storage to the buffer
@@ -999,8 +1000,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 	default:
 		/* Check for zero-fill and attempt compression. */
 		hammer2_compress_and_write(data, ip, parentp, lbase, ioflag,
-		    pblksize, mtid, errorp, ip->meta.comp_algo,
-		    check_algo);
+		    pblksize, mtid, errorp, comp_algo, check_algo);
 		break;
 	}
 }
