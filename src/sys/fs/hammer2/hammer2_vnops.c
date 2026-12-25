@@ -1901,6 +1901,7 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 {
 	struct inode *inode = d_inode(dentry);
 	hammer2_inode_t *ip = VTOI(inode);
+	struct folio *tail;	/* Linux: read ahead of the cut */
 	struct timespec64 ts;
 	uint64_t ctime;
 	int error, resize;
@@ -1949,7 +1950,23 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 			 * it read beforehand, and takes the lock shared: it
 			 * runs before the cut, which takes its folios, or
 			 * after it, where it reads the new size.
+			 *
+			 * The block the new end falls in is read first, as
+			 * xfs_setattr_size() zeroes its tail ahead of its
+			 * own size change: hammer2_zero_tail() reads it to
+			 * zero it, and a block that cannot be read then
+			 * failed the call with the size changed in memory
+			 * and not on the media.  It fails here with nothing
+			 * changed; past the cut only an allocation can, or a
+			 * second read of a block reclaim took in between.
 			 */
+			if (attr->ia_size & HAMMER2_PBUFMASK64) {
+				tail = read_mapping_folio(inode->i_mapping,
+				    attr->ia_size >> PAGE_SHIFT, NULL);
+				if (IS_ERR(tail))
+					return (PTR_ERR(tail));
+				folio_put(tail);
+			}
 			filemap_invalidate_lock(inode->i_mapping);
 			truncate_setsize(inode, attr->ia_size);
 			error = hammer2_zero_tail(inode, attr->ia_size);
