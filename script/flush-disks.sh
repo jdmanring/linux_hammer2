@@ -7,7 +7,9 @@
 # and the flush requests each disk completed are read from its stat file, beside
 # the writes. A round counts when the second disk took a write in it. The first
 # disk carries the header and must see two flushes a commit, one on each side of
-# it; the second must see one.
+# it; the second must see one. The block layer's own trace says in which order:
+# no header may be issued while the second disk has completed a write since its
+# last flush.
 #
 # Control: a module from before the change (H2_KO), under which the second disk
 # is written and never flushed. Needs one guest; exit 2 is could-not-run, 1 a
@@ -59,6 +61,8 @@ echo "caches $(cat $sa/queue/write_cache), $(cat $sb/queue/write_cache)"
 insmod /tmp/h2.ko && mkdir -p /mnt/r && mount -t hammer2 $a:$b@ROOT /mnt/r || { echo "mount failed"; exit 1; }
 dd if=/dev/urandom of=/mnt/r/fill bs=1M count=1300 conv=fsync 2>/dev/null; echo "fill $?"
 sync; r=0; hit=0; f0=0; f1=0
+E=/sys/kernel/tracing; mountpoint -q $E || mount -t tracefs none $E; echo 65536 > $E/buffer_size_kb
+echo 1 > $E/events/block/block_rq_issue/enable && echo 1 > $E/events/block/block_rq_complete/enable; echo > $E/trace; echo 1 > $E/tracing_on
 while [ $r -lt 20 ]; do
 	set -- $(cat $sa/stat); w0=$5 p0=${16}; set -- $(cat $sb/stat); w1=$5 p1=${16}
 	dd if=/dev/urandom of=/mnt/r/s$r bs=64k count=4 conv=fsync 2>/dev/null || echo "fsync failed"
@@ -66,6 +70,16 @@ while [ $r -lt 20 ]; do
 	if [ $x1 -gt 0 ]; then hit=$((hit+1)); [ $n0 -ge 2 ] && f0=$((f0+1)); [ $n1 -ge 1 ] && f1=$((f1+1)); fi
 	r=$((r+1))
 done
+echo 0 > $E/tracing_on; echo 0 > $E/events/block/enable
+# The header is the write at sector 0 of the first disk.  When it is issued, no
+# write of the second disk may have completed since that disk's last flush,
+# which completes as a write of no sectors.
+awk -v a=$(cat $sa/dev) -v b=$(cat $sb/dev) 'BEGIN { sub(":", ",", a); sub(":", ",", b) }
+	/^#/ { if (/entries-in-buffer/) { split($3, n, "/"); lost = n[2] - n[1] } next }
+	{ for (i = 1; i < NF; i++) if ($i ~ /^block_rq_(issue|complete):$/) break; ev = $i; dev = $(i+1); op = $(i+2) }
+	ev ~ /complete/ && dev == b { if (op ~ /^F/) wet = 0; if (op ~ /W/ && !/ \+ 0 /) { wet = 1; w++ } }
+	ev ~ /issue/ && dev == a && op ~ /W/ && / \(\) 0 \+ / { h++; if (wet) bad++ }
+	END { printf "headers %d ahead of the second disk %d, its writes %d, events lost %d\n", h, bad, w, lost }' $E/trace
 echo "commits $hit first $f0 second $f1"
 [ $hit -gt 0 ] && [ $f0 = $hit ] && echo "first disk flushed each time"
 [ $hit -gt 0 ] && [ $f1 = $hit ] && echo "second disk flushed each time"
@@ -80,6 +94,7 @@ grep -q 'caches write back, write back' "$T" || { echo "COULD-NOT-RUN: a disk wi
 grep -Eq 'commits [1-9]' "$T" || { echo "COULD-NOT-RUN: no commit wrote the second disk"; exit 2; }
 want "the first disk is flushed on both sides of each header" "first disk flushed each time"
 want "the second disk is flushed at each commit" "second disk flushed each time"
+want "and before the header is written, 20 headers or more" "headers ([2-9][0-9]|[0-9]{3,}) ahead of the second disk 0, its writes [1-9][0-9]*, events lost 0$"
 want "the unmount and the unload return" "umount 0"
 "$FSCK" "$IMG-0.img:$IMG-1.img" >/dev/null 2>&1; echo "fsck exit $?" >> "$T"
 want "the volume checks clean" "^fsck exit 0"

@@ -96,7 +96,7 @@ while [ $r -le "$ROUNDS" ]; do
 	sleep "$((2 + r % 5)).$((r * 37 % 100))"
 	cut_power; kill $wp 2>/dev/null; wait $wp 2>/dev/null
 	sed -n 's/^ack \(r[0-9]*-w[0-9]*-[0-9]*\)$/\1/p' "$W/out" > "$W/acked"; a=$(wc -l < "$W/acked")
-	grep '^stopped' "$W/out" | head -3
+	grep '^stopped' "$W/out" | head -3 | grep . && bad "round $r: a writer stopped on an error"
 	echo "round $r: $a acknowledged"; [ "$a" -gt 0 ] || cnr=$((cnr + 1)); acked=$((acked + a))
 	"$FSCK" "$IMG" >/dev/null 2>&1 || bad "round $r: fsck_hammer2 on the cut image"
 	H2_HAMMER2=$SHOW python3 script/h2-dangling.py "$IMG" ROOT > "$W/dang" 2>&1; s=$?
