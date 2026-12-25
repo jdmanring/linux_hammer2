@@ -3683,6 +3683,7 @@ hammer2_writepages(struct address_space *mapping,
 		 * reads as zeros past its end.
 		 */
 		pblksize = hammer2_calc_physical(ip, lbase);
+		HAMMER2_DEBUG_HOLD(hammer2_wsize_hold_ms, "write size");
 		if (folio_size(folio) < (size_t)lblksize &&
 		    (folio_pos(folio) != (loff_t)lbase ||
 		    folio_size(folio) < (size_t)pblksize)) {
