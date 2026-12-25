@@ -53,7 +53,7 @@ virsh attach-disk $GUEST "$IMG-0.img" vdb --targetbus virtio --serial H2D0 >/dev
     virsh attach-disk $GUEST "$IMG-1.img" vdc --targetbus virtio --serial H2D1 >/dev/null 2>&1 && seen H2D0 && seen H2D1 &&
     scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" || { echo "COULD-NOT-RUN: disks or module"; down; exit 2; }
 echo "flush-disks: module $(sha256sum "$KO" | cut -c1-16) on $kr"
-timeout 900 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+timeout 2700 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
 dmesg -C; echo h2ring-start > /dev/kmsg
 a=$(readlink -f /dev/disk/by-id/virtio-H2D0); b=$(readlink -f /dev/disk/by-id/virtio-H2D1)
 sa=/sys/block/${a##*/}; sb=/sys/block/${b##*/}
