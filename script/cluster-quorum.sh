@@ -718,26 +718,53 @@ rm -f /mnt/h2q/contend /mnt/h2q/tdense
 sync
 # REFUSE=1 (H2_QUORUM_REFUSE): the file is cold before its growth, so the
 # growth reads it from the inode, and a removed file's inode leaves memory
-# at once, so the sync that follows is the one that deletes it.
+# at once, so the sync that follows is the one that deletes it.  A growth
+# refused at the write leaves one master in its inode and one out of it:
+# each volume is then mounted alone and read-only, where the file's first
+# bytes must be whole, and the file is written anew through both.  No block
+# is shared meanwhile, so each k refuses the same allocation.  The removed
+# files come after 110 others, so that their inodes sit under another
+# indirect block than their directory's and the delete has to allocate.
 if [ "${REFUSE:-0}" = 1 ]; then
 	P=/sys/module/hammer2/parameters; D=/mnt/h2q/rf; mkdir $D
 	one() { echo 1 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $1 > $P/fail_alloc_after; }
 	none() { echo 0 > $P/fail_alloc_after; echo 0 > $P/fail_alloc_count; }
-	for k in 1 2 3 4 5 6; do head -c 100 /dev/zero | tr '\0' x > $D/g$k; echo keep > $D/u$k; done
-	sync; echo 3 > /proc/sys/vm/drop_caches
+	grow() { head -c 5000 /dev/zero | tr '\0' y 2>/dev/null >> $D/g$1; }
+	again() { umount /mnt/h2q; echo 3 > /proc/sys/vm/drop_caches; mount -t hammer2 /dev/vdb@CL /mnt/h2q || exit 1; }
+	alone() {
+		umount /mnt/h2q && umount /mnt/h2b && umount /mnt/h2a || exit 1
+		for d in b c; do
+			mount -t hammer2 -o ro /dev/vd$d@CL /mnt/h2q || exit 1
+			for k in 1 2 3 4 5 6; do echo "refuse-alone vd$d $k size $(stat -c %s $D/g$k 2>/dev/null) x $(tr -cd x < $D/g$k 2>/dev/null | wc -c) end"; done
+			umount /mnt/h2q || exit 1
+		done
+		echo 3 > /proc/sys/vm/drop_caches
+		mount -t hammer2 /dev/vdb@ROOT /mnt/h2a && mount -t hammer2 /dev/vdc@ROOT /mnt/h2b && mount -t hammer2 /dev/vdb@CL /mnt/h2q || exit 1
+	}
+	twelve="1 2 3 4 5 6 7 8 9 10 11 12"
+	for k in 1 2 3 4 5 6; do head -c 100 /dev/zero | tr '\0' x > $D/g$k; done
+	i=0; while [ $i -lt 110 ]; do : > $D/f$i; i=$((i + 1)); done
+	for k in $twelve; do echo keep > $D/u$k; done
+	sync; echo 3 > /proc/sys/vm/drop_caches; echo 0 > $P/dedup_enable
 	for k in 1 2 3 4 5 6; do
-		one $k; head -c 5000 /dev/zero | tr '\0' y 2>/dev/null >> $D/g$k; rc=$?; sync -f $D 2>/dev/null; s=$?
-		n=$(cat $P/fail_alloc_seen); none; sync; echo "refuse-grow $k rc $rc sync $s seen $n"
+		one $k; grow $k; rc=$?; sync -f $D 2>/dev/null; s=$?
+		n=$(cat $P/fail_alloc_seen); none; sync
+		eval rc$k=$rc; echo "refuse-grow $k rc $rc sync $s seen $n"
 	done
+	alone
 	for k in 1 2 3 4 5 6; do
+		eval rc=\$rc$k; [ $rc != 0 ] || continue
+		head -c 6000 /dev/zero | tr '\0' x 2>/dev/null > $D/g$k; echo "refuse-rewrite $k rc $?"
+	done
+	sync; echo 1 > $P/dedup_enable; again
+	for k in 1 2 3 4 5 6; do
+		echo "refuse-read $k size $(stat -c %s $D/g$k 2>/dev/null) x $(tr -cd x < $D/g$k 2>/dev/null | wc -c) y $(tr -cd y < $D/g$k 2>/dev/null | wc -c) end"
+	done
+	for k in $twelve; do
 		rm -f $D/u$k; one $k; sync -f $D 2>/dev/null; s=$?
 		n=$(cat $P/fail_alloc_seen); none; sync; echo "refuse-unlink $k sync $s seen $n"
 	done
-	umount /mnt/h2q; echo 3 > /proc/sys/vm/drop_caches
-	mount -t hammer2 /dev/vdb@CL /mnt/h2q || exit 1
-	for k in 1 2 3 4 5 6; do
-		echo "refuse-read $k size $(stat -c %s $D/g$k 2>/dev/null) x $(head -c 100 $D/g$k 2>/dev/null | tr -cd x | wc -c) y $(tail -c +101 $D/g$k 2>/dev/null | tr -cd y | wc -c) end"
-	done
+	again
 	echo "refuse-left $(ls $D | grep -c '^u')"
 	echo "refuse-deletes $(dmesg | grep -c 'backend unable to delete inode')"
 	rm -rf $D; sync
@@ -1155,12 +1182,31 @@ if [ "$QVOTE" = 1 ]; then
 	fi
 fi
 if [ "$QREF" = 1 ]; then
+	grep -E '^refuse-(grow|alone|rewrite|read|unlink|left|deletes) ' "$W/out" | sed 's/^/  read  /'
 	n=$(nval refuse-grow); r=$(grep -c -E '^refuse-grow [0-9]+ rc [1-9]' "$W/out" || true)
 	[ "$n" = 6 ] && [ "$r" -ge 1 ] || cnr "no growth out of the inode was refused: $r of $n"
-	b=$(grep '^refuse-read ' "$W/out" | grep -c -v -E ' size (100 x 100 y 0|5100 x 100 y 5000) end$' || true)
-	[ "$(nval refuse-read)" = 6 ] && [ "$b" = 0 ]; check "a small file refused one allocation as it grew keeps its 100 bytes, with all of the growth or none" $? "$b of $(nval refuse-read) file(s) read otherwise, $r growth(s) refused; $(grep '^refuse-read ' "$W/out" | grep -v -E ' size (100 x 100 y 0|5100 x 100 y 5000) end$' | head -n 2 | tr '\n' ';')"
+	# Each master alone first: whatever its growth was told, a file's first
+	# 100 bytes are on both volumes.
+	a=$(grep -c -E '^refuse-alone vd[bc] [1-6] size (100|5100) x 100 end$' "$W/out" || true)
+	[ "$(nval refuse-alone)" = 12 ] || cnr "the masters were not each read alone: $(nval refuse-alone) of 12 line(s)"
+	[ "$a" = 12 ]; check "each master alone holds every file's first 100 bytes, whatever its growth was told" $? "$a of 12 reading(s) of 100 bytes"
+	# rc and sync of each growth beside what the file read as through both
+	# after the last remount: 6000 bytes where the growth was refused and the
+	# file written anew; whole where it was accepted and its sync clean; any
+	# reading where the sync was told, since one master then holds a block
+	# the other was refused.
+	set -- $(awk '$1 == "refuse-grow" { rc[$2] = $4; sy[$2] = $6 }
+	    $1 == "refuse-rewrite" { rw[$2] = $4 }
+	    $1 == "refuse-read" { k = $2; v = $4 " " $6 " " $8; n++
+		if (rc[k] != 0) { anew++; ok = ((k in rw) && rw[k] == 0 && v == "6000 6000 0") }
+		else if (sy[k] == 0) ok = (v == "5100 100 5000")
+		else { told++; ok = 1 }
+		if (!ok) bad = bad (bad == "" ? "" : ",") k }
+	    END { print n + 0, anew + 0, told + 0, (bad == "" ? "none" : bad) }' "$W/out")
+	[ "$2" -ge 2 ] || cnr "fewer than two refused growths were written anew: $2"
+	[ "$1" = 6 ] && [ "$4" = none ]; check "a small file refused one allocation as it grew reads whole once it is written anew" $? "$1 file(s) read, $2 written anew, $3 told at the sync; read otherwise: $4"
 	a=$(val refuse-deletes); [ "${a:-0}" -ge 1 ] 2>/dev/null || cnr "no removed file's delete was refused on a master: ${a:-none} line(s)"
-	l=$(val refuse-left); [ "$(nval refuse-unlink)" = 6 ] && [ "${l:-1}" = 0 ]; check "six removed files are gone after a refused sync each" $? "${l:-none} left, $(nval refuse-unlink) of 6 removed, ${a:-none} delete(s) refused on a master"
+	l=$(val refuse-left); [ "$(nval refuse-unlink)" = 12 ] && [ "${l:-1}" = 0 ]; check "twelve removed files are gone after a refused sync each" $? "${l:-none} left, $(nval refuse-unlink) of 12 removed, ${a:-none} delete(s) refused on a master"
 fi
 grep -q '^cluster-umount ok' "$W/out"; check "the cluster unmounts" $? "$(grep -c '^cluster-umount ok' "$W/out") of 1"
 a=$(val threads-after); [ "${a:-1}" = 0 ]; check "no thread is left" $? "${a:-none}"

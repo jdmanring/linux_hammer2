@@ -94,6 +94,10 @@ sum() { sha256sum < $1 2>/dev/null | cut -c1-16; }
 mkdir $R/g0 $R/g1 $R/g2 $R/g3
 /tmp/growrace $R/g0 5000 truncate 0; /tmp/growrace $R/g1 5000 fallocate 0
 /tmp/growrace $R/g2 5000 truncate 1; /tmp/growrace $R/g3 5000 fallocate 1
+far=$(printf 'far%03000d' 9); mkdir $R/ls
+( i=0; while [ $i -lt 300 ]; do ln -s $far $R/ls/$i; i=$((i + 1)); done ) & w=$!
+while kill -0 $w 2>/dev/null; do sync; done; wait $w; cold; remount
+echo "links beside syncs: $(for f in $R/ls/*; do readlink $f; done | grep -c "^$far\$") of 300 read whole"; rm -r $R/ls
 
 rnd() { head -c 1048576 /dev/urandom > /tmp/$1; }
 over() { dd if=/tmp/$1 of=$2 bs=64k conv=notrunc 2>/dev/null || echo "write of $2 failed"; }
@@ -139,6 +143,19 @@ x 65536 > $R/t7; cold; refuse; dd if=/dev/zero of=$R/t7 bs=64k count=1 conv=notr
 echo "refuse zeros rc $?"; allow
 x 100 > $R/t8; cold; refuse; x 5000 >> $R/t8 2>/dev/null; echo "refuse small growth rc $?"; allow
 cold; same "refuse small growth bytes" "$(nx $R/t8)" "$(stat -c %s $R/t8)"
+echo 0 > $P/dedup_enable; for k in 1 2 3 4 5 6; do x 100 > $R/s$k; done; cold; bad=0; r=0
+for k in 1 2 3 4 5 6; do
+	echo 1 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $k > $P/fail_alloc_after
+	x 5000 | tr x y 2>/dev/null >> $R/s$k; rc=$?; sync -f $R 2>/dev/null; s=$?
+	echo 0 > $P/fail_alloc_after; echo 0 > $P/fail_alloc_count; sync; eval rc$k=$rc s$k=$s
+done; cold; remount
+for k in 1 2 3 4 5 6; do
+	eval rc=\$rc$k s=\$s$k; set -- $(stat -c %s $R/s$k) $(nx $R/s$k) $(tr -cd y < $R/s$k | wc -c)
+	echo "refuse step $k rc $rc sync $s size $1 x $2 y $3"; [ $rc = 0 ] || r=$((r + 1))
+	case "$1 $2 $3" in "5100 100 5000") ;; "100 100 0") [ $rc != 0 ] || bad=$((bad + 1));;
+	"5100 100 0") [ $s != 0 ] || bad=$((bad + 1));; *) bad=$((bad + 1));; esac
+done; echo 1 > $P/dedup_enable
+same "refuse step bytes" $bad 0; echo "refuse step refused at the write $r"
 lim=$(cat $P/limit_dirty_inodes 2>/dev/null); mkdir $R/d9; cold; for i in $eight 9 10 11 12 13 14 15 16; do : > $R/d9/n$i; done
 echo 8 > $P/limit_dirty_inodes 2>/dev/null; echo "refuse limit $(cat $P/limit_dirty_inodes 2>/dev/null)"; refuse; sync -f $R 2>/dev/null
 timeout 30 rm -f $R/d9/n1 2>/dev/null; s=$?; allow; n=16; [ $s = 0 ] && n=15
@@ -198,16 +215,18 @@ done
 want "share: emergency mode was on" 'guest share emergency on 0$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
 want "share: nor over smaller blocks" 'guest share smaller blocks took -?[0-9]{1,2} KiB$'
+want "links: 300 long links made beside syncs read whole" 'guest links beside syncs: 300 of 300 read whole$'
 want "refuse: the truncation is told" 'guest refuse truncate rc [1-9]'
 want "refuse: and by the sync" 'guest refuse truncate syncfs rc [1-9]'
 want "refuse: the insert is told" 'guest refuse insert syncfs rc [1-9]'
 want "refuse: the remove is told" 'guest refuse remove syncfs rc [1-9]'
 want "refuse: the zeros are told" 'guest refuse zeros rc [1-9]'
 want "refuse: the growth is told" 'guest refuse small growth rc [1-9]'
+want "refuse: a small growth is refused at the write by two of its allocations" 'guest refuse step refused at the write ([2-9]|[1-9][0-9])$'
 want "refuse: the limit of unwritten inodes was lowered" 'guest refuse limit 8$'
 want "refuse: a removal past the limit returns" 'guest refuse removal past the limit returned [0-9]+$'
 for c in "truncate then grow" "truncate size after a remount" "truncate size after an eviction" \
-    "truncate evicted then grown" "insert files after a remount" "remove inodes after a remount" "small growth bytes" \
+    "truncate evicted then grown" "insert files after a remount" "remove inodes after a remount" "small growth bytes" "step bytes" \
     "files past the limit after a remount"; do
 	want "refuse: $c" "guest refuse $c: as expected"
 done
