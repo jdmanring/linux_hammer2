@@ -1213,9 +1213,33 @@ hammer2_xop_inode_create_ins(hammer2_xop_t *arg, void *scratch, int clindex)
 	 * try is upstream's.
 	 */
 	how = HAMMER2_RESOLVE_SHARED;
+
+	/*
+	 * XXX Linux: new inodes have consecutive numbers, so the block the
+	 * insert before this one ended at is the insertion point of this one
+	 * too, or has it below.  It is still in the index unless deleted, and
+	 * then as when its range ends short of the key the way down is taken.
+	 */
+	parent = NULL;
+	if (xop->cursorp && *xop->cursorp) {
+		parent = *xop->cursorp;
+		*xop->cursorp = NULL;
+		hammer2_chain_lock(parent, HAMMER2_RESOLVE_ALWAYS);
+		hammer2_chain_unhold(parent);
+		if ((parent->flags & HAMMER2_CHAIN_DELETED) == 0 &&
+		    ((xop->lhc ^ parent->bref.key) >> parent->bref.keybits) ==
+		    0) {
+			how = 0;
+		} else {
+			hammer2_chain_unlock(parent);
+			hammer2_chain_drop(parent);
+			parent = NULL;
+		}
+	}
 again:
-	parent = hammer2_inode_chain(xop->head.ip1->pmp->iroot, clindex,
-	    HAMMER2_RESOLVE_ALWAYS | how);
+	if (parent == NULL)
+		parent = hammer2_inode_chain(xop->head.ip1->pmp->iroot, clindex,
+		    HAMMER2_RESOLVE_ALWAYS | how);
 	if (parent == NULL) {
 		error = HAMMER2_ERROR_EIO;
 		chain = NULL;
@@ -1230,6 +1254,7 @@ again:
 		if (parent->flags & HAMMER2_CHAIN_DELETED) {
 			hammer2_chain_unlock(parent);
 			hammer2_chain_drop(parent);
+			parent = NULL;
 			how = 0;
 			goto again;
 		}
@@ -1262,6 +1287,12 @@ again:
 	error = hammer2_chain_create(&parent, &chain, NULL, xop->head.ip1->pmp,
 	    HAMMER2_METH_DEFAULT, xop->lhc, 0, HAMMER2_BREF_TYPE_INODE,
 	    HAMMER2_INODE_BYTES, xop->head.mtid, 0, xop->flags);
+	/* XXX Linux: referenced, and its data held, for the next insert */
+	if (error == 0 && xop->cursorp &&
+	    parent->bref.type == HAMMER2_BREF_TYPE_INDIRECT) {
+		hammer2_chain_ref_hold(parent);
+		*xop->cursorp = parent;
+	}
 fail:
 	if (parent) {
 		hammer2_chain_unlock(parent);

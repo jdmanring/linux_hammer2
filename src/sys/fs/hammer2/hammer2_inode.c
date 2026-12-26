@@ -2436,9 +2436,12 @@ hammer2_inode_chain_sync(hammer2_inode_t *ip)
 /*
  * When an inode is flagged INODE_CREATING its chains have not actually
  * been inserting into the on-media tree yet.
+ *
+ * XXX Linux: (cursorp), where not NULL, is hammer2_sync_insert()'s, the block
+ * the insert before this one ended at.
  */
 int
-hammer2_inode_chain_ins(hammer2_inode_t *ip)
+hammer2_inode_chain_ins(hammer2_inode_t *ip, hammer2_chain_t **cursorp)
 {
 	hammer2_xop_create_t *xop;
 	int error = 0;
@@ -2448,6 +2451,7 @@ hammer2_inode_chain_ins(hammer2_inode_t *ip)
 		xop = hammer2_xop_alloc(ip, HAMMER2_XOP_MODIFYING);
 		xop->lhc = ip->meta.inum;
 		xop->flags = 0;
+		xop->cursorp = cursorp;		/* XXX Linux */
 		hammer2_xop_start(&xop->head, &hammer2_inode_create_ins_desc);
 		error = hammer2_xop_collect(&xop->head, 0);
 		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
