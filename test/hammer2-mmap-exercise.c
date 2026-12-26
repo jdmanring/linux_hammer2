@@ -18,8 +18,9 @@
  * "each" takes a prefix in place of a path: the caller made <count>
  * small files named <prefix>NNNNN from <first> and filled the volume to
  * its reserve.  Each gets one byte at offset 0, by a store through a
- * shared mapping, or with "write" as the last word by pwrite().  It
- * prints how many landed and how many were refused, a refusal being
+ * shared mapping, or with "write" after the count by pwrite(), at the
+ * offset that follows it if one does: past the end of the file, that
+ * write grows it.  It prints how many landed and how many were refused, a refusal being
  * a SIGBUS at the store or a write that failed.  What the media kept of
  * the ones that landed is the caller's to read after a remount. */
 #define _GNU_SOURCE	/* sync_file_range */
@@ -115,7 +116,7 @@ each_bus(int sig)
 }
 
 static int
-each_mode(const char *prefix, int first, int count, int bywrite)
+each_mode(const char *prefix, int first, int count, int bywrite, off_t at)
 {
 	volatile int landed = 0, refused = 0, i;	/* read after a siglongjmp */
 	char name[4096], *p;
@@ -127,7 +128,7 @@ each_mode(const char *prefix, int first, int count, int bywrite)
 		fd = open(name, O_RDWR);
 		if (fd < 0) { refused++; continue; }
 		if (bywrite) {
-			if (pwrite(fd, "Z", 1, 0) == 1)
+			if (pwrite(fd, "Z", 1, at) == 1)
 				landed++;
 			else
 				refused++;
@@ -164,7 +165,8 @@ main(int argc, char **argv)
 
 	if (argc > 4 && strcmp(argv[2], "each") == 0)
 		return (each_mode(path, atoi(argv[3]), atoi(argv[4]),
-		    argc > 5 && strcmp(argv[5], "write") == 0));
+		    argc > 5 && strcmp(argv[5], "write") == 0,
+		    argc > 6 ? atol(argv[6]) : 0));
 	if (argc > 2 && strcmp(argv[2], "race") == 0)
 		return (race_mode(path, argc > 3 ? atoi(argv[3]) : 2000));
 	/* "nosync": write through a shared mapping of a file the caller
