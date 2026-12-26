@@ -2110,6 +2110,15 @@ root scan is one level by tid and its PFSROOT arm stamps the slave root
 with the live tid, which is the condition under which
 `hammer2_cluster_check()` serves a slave.
 
+**A slave's error.** Upstream adds the error of every element at the
+quorum's transaction id to the call's, under a comment that says "for
+now", and a few lines on has another that says not to select an errored
+slave. This port leaves an errored SLAVE invalid and its error out. It is
+reached only where a quorum of masters agreed on the key, so a cluster
+with no master in reach still fails as before. `script/bad-copy.sh`
+drives both ways in, a block that fails its check code on the slave and
+an entry the slave still holds under a directory the master has emptied.
+
 **The cost.** Every snapshot pass creates a PFS root under the master's
 super-root and deletes it, and a deleted root's blocks are garbage until
 bulkfree scans them, so a busy master pays a snapshot's space per pass

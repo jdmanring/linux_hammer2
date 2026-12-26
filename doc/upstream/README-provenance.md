@@ -868,6 +868,26 @@ NetBSD and OpenBSD ports at the heads above, at
 generated from FreeBSD's file and applies to the other two. Not compiled on a
 BSD. `bugs.dragonflybsd.org` was not searched, for the reason above.
 
+## hammer2_cluster-slave-error
+
+`dragonfly-hammer2_cluster-slave-error.patch`.
+
+`hammer2_cluster_check()` adds the error of every element at the quorum's
+transaction id to the call's, a SLAVE's included, after the masters have
+agreed on the key. A slave whose block fails its check code then fails a
+read the master served. A slave still holding an entry in a directory the
+master has emptied answers `ENOTEMPTY` to its removal, and the frontend
+takes its error path after the master has removed the name. The patch
+leaves an errored slave invalid and its error out.
+
+Driven on this port by `script/bad-copy.sh`. Not driven on DragonFly, whose
+own route to it was not read past this function.
+
+Still present at head on 2026-12-26, read through the forge API: DragonFly
+`e66064d1ea37` at `sys/vfs/hammer2/hammer2_cluster.c:566-569`. Kusumi's
+ports carry no quorum pass, so the line is not in them. Not compiled on
+DragonFly. `bugs.dragonflybsd.org` was not searched, for the reason above.
+
 ## hammer2_ioctl-inode-set-algo
 
 `dragonfly-hammer2_ioctl-inode-set-algo.patch` and

@@ -1,0 +1,17 @@
+--- a/sys/vfs/hammer2/hammer2_cluster.c
++++ b/sys/vfs/hammer2/hammer2_cluster.c
+@@ -561,6 +561,14 @@
+ 		}
+ 
+ 		/*
++		 * A slave's error is its own, the masters have agreed.
++		 */
++		if (error &&
++		    cluster->pmp->pfs_types[i] == HAMMER2_PFSTYPE_SLAVE) {
++			continue;
++		}
++
++		/*
+ 		 * Quorum Match
+ 		 *
+ 		 * XXX for now, cumulative error.
