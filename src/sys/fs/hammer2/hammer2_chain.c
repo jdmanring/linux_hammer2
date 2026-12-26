@@ -5288,7 +5288,7 @@ int
 hammer2_chain_dirents(hammer2_chain_t *parent, hammer2_key_t key,
     hammer2_blockref_t *brefs, int max, hammer2_key_t *key_nextp)
 {
-	hammer2_blockref_t *base, *bref;
+	hammer2_blockref_t *base, *bref, *next = NULL;
 	hammer2_chain_t *chain;
 	hammer2_key_t key_dummy;
 	int count, n = 0;
@@ -5318,8 +5318,16 @@ hammer2_chain_dirents(hammer2_chain_t *parent, hammer2_key_t key,
 
 	hammer2_spin_sh(&parent->core.spin);
 	while (n < max) {
-		chain = hammer2_combined_find(parent, base, count, &key_dummy,
-		    key, HAMMER2_KEY_MAX, &bref);
+		/* With no chain in memory the next name is the next slot. */
+		if (next) {
+			while (next < base + count && next->type == 0)
+				++next;
+			bref = (next < base + count) ? next : NULL;
+			chain = NULL;
+		} else {
+			chain = hammer2_combined_find(parent, base, count,
+			    &key_dummy, key, HAMMER2_KEY_MAX, &bref);
+		}
 		if (bref == NULL) {
 			key = parent->bref.type == HAMMER2_BREF_TYPE_INODE ? 0 :
 			    parent->bref.key +
@@ -5334,6 +5342,8 @@ hammer2_chain_dirents(hammer2_chain_t *parent, hammer2_key_t key,
 		}
 		if (chain == NULL || (chain->flags & HAMMER2_CHAIN_DELETED) == 0)
 			brefs[n++] = *bref;
+		if (RB_EMPTY(&parent->core.rbtree))
+			next = bref + 1;
 		key = bref->key + 1;
 		if (key == 0)
 			break;
