@@ -16,6 +16,12 @@
 #   unlink  files made in the root, each unlinked 200 creates later
 #   rename  a file from the root to sub/ and back
 #   link    sub/l linked into the root and unlinked
+#   tree    no churner: per round tN/W/Z/Y and qN are synced, and once the
+#           snapshot's hold (1000 ms) is logged, tN/W/Z moves to qN/Z and
+#           then tN to qN/Z/Y/tN. The second move edits the root and the
+#           first shares no directory with it, so a sync that takes the
+#           second alone leaves the four in a loop no path reaches. A
+#           round is aimed when both moves ended inside the hold.
 # The host then reads every snapshot on each image with h2-dangling.py.
 # Mode 1 (the fix) must leave 0 snapshots failing and no sync with more
 # root restarts than rootsync_free + 1; mode 0 (upstream's flush, the
@@ -69,7 +75,7 @@ NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_ham
 ARM=${H2_ROOT_ARM:-window}
 MODES=${H2_ROOT_MODES:-1 0}
 case $ARM in snapfsync) KINDS=${H2_ROOT_KINDS:-fsync create} KOK='fsync create' ;;
-*) KINDS=${H2_ROOT_KINDS:-create unlink rename link} KOK='create unlink rename link' ;; esac
+*) KINDS=${H2_ROOT_KINDS:-create unlink rename link tree} KOK='create unlink rename link tree' ;; esac
 ROUNDS=${H2_ROOT_ROUNDS:-20} GAP=${H2_ROOT_GAP:-5000} FREE=${H2_ROOT_FREE:-}
 MSPECS=${H2_ROOT_MSPECS:-1:8 1:0 0}
 case $ROUNDS$GAP$FREE in *[!0-9]*) echo "COULD-NOT-RUN: H2_ROOT_ROUNDS, _GAP and _FREE are numbers"; exit 2 ;; esac
@@ -143,6 +149,7 @@ echo "free $(cat $P/rootsync_free)"
 byid() { n=0; until [ -b /dev/disk/by-id/virtio-h2re-$1 ] || [ $n -ge 30 ]; do sleep 1; n=$((n + 1)); done; [ -b /dev/disk/by-id/virtio-h2re-$1 ] && readlink -f /dev/disk/by-id/virtio-h2re-$1; }
 zero() { for c in syncs restarts root_restarts root_max hold_ns hold_max_ns; do echo 0 > $P/rootsync_$c; done; }
 counters() { echo "syncs $(cat $P/rootsync_syncs) restarts $(cat $P/rootsync_restarts) root_restarts $(cat $P/rootsync_root_restarts) root_max $(cat $P/rootsync_root_max) hold_ns $(cat $P/rootsync_hold_ns) hold_max_ns $(cat $P/rootsync_hold_max_ns)"; }
+said() { dmesg | grep -c "hammer2: rootsync $1"; }
 mkdir -p /mnt/re
 if [ "$ARM" = window ]; then
 	echo 200 > $P/rootsync_hold_ms
@@ -155,6 +162,24 @@ if [ "$ARM" = window ]; then
 		for kind in $KINDS; do
 			k=$(echo $kind | cut -c1)
 			zero
+			if [ $kind = tree ]; then
+				echo 1000 > $P/rootsync_hold_ms
+				r=0 f=0 a=0 c=0
+				while [ $r -lt $ROUNDS ]; do
+					mkdir -p /mnt/re/t$r/W/Z/Y /mnt/re/q$r && echo d > /mnt/re/t$r/W/keep && sync -f /mnt/re || c=1
+					h0=$(said held) e0=$(said 'hold ended')
+					hammer2 snapshot /mnt/re $k$(printf %03d $r) >/dev/null 2>&1 &
+					sp=$!
+					n=0; until [ "$(said held)" -gt "$h0" ] || [ $n -ge 100 ]; do sleep 0.05; n=$((n + 1)); done
+					mv /mnt/re/t$r/W/Z /mnt/re/q$r/Z && mv /mnt/re/t$r /mnt/re/q$r/Z/Y/t$r || c=1
+					[ "$(said held)" -gt "$h0" ] && [ "$(said 'hold ended')" = "$e0" ] && a=$((a + 1))
+					wait $sp || f=$((f + 1))
+					r=$((r + 1))
+				done
+				echo "window mode $mode dev $dev kind $kind snapshots $r failed $f aimed $a churn rc $c [moves] $(counters)"
+				echo 200 > $P/rootsync_hold_ms
+				continue
+			fi
 			/tmp/rootchurn $kind /mnt/re 1 1800 $GAP > /tmp/churn.out 2>&1 &
 			cp=$!
 			sleep 1
@@ -254,10 +279,14 @@ if [ "$ARM" = window ]; then
 			n=$1 f=$2
 			echo "  read  mode $mode kind $kind: $f of $n snapshots failing on media"
 			[ "$n" = "$ROUNDS" ] || { cnr="mode $mode kind $kind: $n snapshots on media of $ROUNDS taken"; continue; }
+			if [ $kind = tree ]; then
+				a=$(sed -n "s/^  guest window mode $mode dev $d kind tree .* aimed \([0-9]*\) .*/\1/p" "$T")
+				[ "${a:-0}" = "$ROUNDS" ] || cnr="mode $mode kind tree: both moves landed in the hold in ${a:-no} rounds of $ROUNDS"
+			fi
 			if [ "$mode" = 0 ]; then
 				eval "ctl_$k=$f"
 			else
-				[ "$f" = 0 ]; check "mode $mode, $kind: no snapshot keeps a root entry ahead of its inodes" $? "$f of $n failing"
+				[ "$f" = 0 ]; check "mode $mode, $kind: no snapshot keeps a root entry ahead of its inodes, or a tree no path reaches" $? "$f of $n failing"
 				m=$(sed -n "s/^  guest window mode $mode dev $d kind $kind .* root_max \([0-9]*\) .*/\1/p" "$T")
 				[ -n "$m" ] && [ "$m" -le $((free + 1)) ]; check "mode $mode, $kind: no sync restarts for the root more than rootsync_free + 1 times" $? "most ${m:-none}, bound $((free + 1))"
 				# A clean kind whose check never fired was not aimed,
