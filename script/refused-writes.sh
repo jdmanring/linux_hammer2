@@ -21,7 +21,8 @@
 #            fails and leaves the file it shared with alone. A truncation
 #            beside a store through a mapping (blockdirty_hold_ms) leaves
 #            no folio past the new end, and one into a block that cannot
-#            be read fails with the size unchanged.
+#            be read fails with the size unchanged, as does a growth past
+#            one, also when it is asked again.
 #            A symbolic link whose target lands in a page folio, every
 #            larger allocation failed for it (fail_page_alloc, where the
 #            kernel has it), takes no lock under the directory's. The link
@@ -171,6 +172,10 @@ mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
 spoil $R/t9 196608
 truncate -s 70000 $R/t9 2>/dev/null; s=$?; a=$(stat -c %s $R/t9); cold; remount; b=$(stat -c %s $R/t9); rm -f $R/t9; cold
 same "truncate into a block that cannot be read" "rc $((s > 0)) size $a then $b" "rc 1 size 196608 then 196608"
+spoil $R/t10 100000
+truncate -s 300000 $R/t10 2>/dev/null; s=$?; a=$(stat -c %s $R/t10); truncate -s 300000 $R/t10 2>/dev/null; t=$?; cold; remount
+same "grow past a block that cannot be read" "rc $((s > 0)) again $((t > 0)) size $a then $(stat -c %s $R/t10)" "rc 1 again 1 size 100000 then 100000"
+rm -f $R/t10; cold
 f=/sys/kernel/debug/fail_page_alloc
 if [ -w $f/probability ]; then
 	mkdir $R/dl; cold; cat $R/m8 > /dev/null
@@ -300,6 +305,7 @@ done
 want "share: emergency mode was on" 'guest share emergency on 0$'
 want "truncate: a mapped store beside it leaves no folio in a block past the new end" 'guest truncate beside a mapped store: as expected$'
 want "truncate: a block that cannot be read fails it with the size unchanged" 'guest truncate into a block that cannot be read: as expected$'
+want "grow: past a block that cannot be read fails, twice, with the size unchanged" 'guest grow past a block that cannot be read: as expected$'
 want "gone: a save to an open file whose disk stopped answering is told and not killed" 'guest gone save rc 1$'
 want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: (as expected|no fault injection on this kernel)$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'

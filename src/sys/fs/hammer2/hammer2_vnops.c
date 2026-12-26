@@ -618,22 +618,32 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 		nip->meta.op_flags &= ~HAMMER2_OPFLAG_DIRECTDATA;
 		error = hammer2_inode_chain_sync(nip);
 	}
-	if (error)
-		error = hammer2_error_to_errno(error);
-	else
-		error = hammer2_dirent_create(dip,
-		    (const char *)dentry->d_name.name,	/* Linux: u8 */
-		    dentry->d_name.len, nip->meta.inum, nip->meta.type);
 	if (error) {
-		if (nip) {
-			hammer2_inode_unlink_finisher(nip, NULL);
-			hammer2_inode_unlock(nip);
-			nip = NULL;
-		}
+		error = hammer2_error_to_errno(error);
 	} else {
+		/*
+		 * Linux: the VFS inode is made ahead of the name, where
+		 * upstream makes it after.  It can fail for want of memory,
+		 * and the name stayed in the directory with the caller told
+		 * that nothing was made.
+		 */
 		hammer2_inode_depend(dip, nip); /* before igetv */
 		error = hammer2_igetv(nip, 0, &inode);
+		if (error == 0)
+			error = hammer2_dirent_create(dip,
+			    (const char *)dentry->d_name.name,	/* Linux: u8 */
+			    dentry->d_name.len, nip->meta.inum,
+			    nip->meta.type);
+	}
+	if (nip) {
+		if (error)
+			hammer2_inode_unlink_finisher(nip, NULL);
 		hammer2_inode_unlock(nip);
+	}
+	if (error && inode) {	/* Linux: evicted, which removes it */
+		clear_nlink(inode);
+		iput(inode);
+		inode = NULL;
 	}
 
 	if (error == 0 && target != NULL) {
@@ -1973,7 +1983,8 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 			filemap_invalidate_unlock(inode->i_mapping);
 		} else {
 			error = hammer2_zero_tail(inode, i_size_read(inode));
-			truncate_setsize(inode, attr->ia_size);
+			if (error == 0)	/* else grown in memory alone */
+				truncate_setsize(inode, attr->ia_size);
 		}
 		if (error)
 			return (error);
