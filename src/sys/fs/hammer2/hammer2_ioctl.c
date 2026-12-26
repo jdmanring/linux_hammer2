@@ -575,14 +575,19 @@ hammer2_ioctl_pfs_get(hammer2_inode_t *ip, void *data)
 		} else {
 			chain = hammer2_chain_next(&parent, chain, &key_next,
 			    HAMMER2_KEY_MAX, &error, HAMMER2_LOOKUP_SHARED);
+			error = hammer2_error_to_errno(error);	/* Linux */
 			if (chain)
 				pfs->name_next = chain->bref.key;
 			else
 				pfs->name_next = (hammer2_key_t)-1;
 		}
 	} else {
+		/* XXX Linux: upstream answers ENOENT for a PFS it cannot read. */
+		if (chain && error == 0)
+			error = hammer2_error_to_errno(chain->error);
 		pfs->name_next = (hammer2_key_t)-1;
-		error = ENOENT;
+		if (error == 0)
+			error = ENOENT;
 	}
 
 	if (chain) {
