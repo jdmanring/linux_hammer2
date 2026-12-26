@@ -13,11 +13,20 @@
  * another process forces writeback of the file, so the window is
  * entered rather than waited for.  What changed under the core is
  * counted by the module, not here; this is the trigger, and the module
- * parameter `folio_changed` is the reading. */
+ * parameter `folio_changed` is the reading.
+ *
+ * "each" takes a prefix in place of a path: the caller made <count>
+ * small files named <prefix>NNNNN from <first> and filled the volume to
+ * its reserve.  Each gets one byte at offset 0, by a store through a
+ * shared mapping, or with "write" as the last word by pwrite().  It
+ * prints how many landed and how many were refused, a refusal being
+ * a SIGBUS at the store or a write that failed.  What the media kept of
+ * the ones that landed is the caller's to read after a remount. */
 #define _GNU_SOURCE	/* sync_file_range */
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,6 +105,50 @@ race_mode(const char *path, int rounds)
 	return (0);
 }
 
+static sigjmp_buf each_jb;
+
+static void
+each_bus(int sig)
+{
+	(void)sig;
+	siglongjmp(each_jb, 1);
+}
+
+static int
+each_mode(const char *prefix, int first, int count, int bywrite)
+{
+	volatile int landed = 0, refused = 0, i;	/* read after a siglongjmp */
+	char name[4096], *p;
+	int fd;
+
+	signal(SIGBUS, each_bus);
+	for (i = first; i < first + count; i++) {
+		snprintf(name, sizeof(name), "%s%05d", prefix, i);
+		fd = open(name, O_RDWR);
+		if (fd < 0) { refused++; continue; }
+		if (bywrite) {
+			if (pwrite(fd, "Z", 1, 0) == 1)
+				landed++;
+			else
+				refused++;
+			close(fd);
+			continue;
+		}
+		p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		if (p == MAP_FAILED) { refused++; close(fd); continue; }
+		if (sigsetjmp(each_jb, 1) == 0) {
+			*(volatile char *)p = 'Z';	/* counted once stored */
+			landed++;
+		} else {
+			refused++;
+		}
+		munmap(p, 4096);
+		close(fd);
+	}
+	printf("%d %d\n", landed, refused);
+	return (0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -109,6 +162,9 @@ main(int argc, char **argv)
 	char *p;
 	int fd;
 
+	if (argc > 4 && strcmp(argv[2], "each") == 0)
+		return (each_mode(path, atoi(argv[3]), atoi(argv[4]),
+		    argc > 5 && strcmp(argv[5], "write") == 0));
 	if (argc > 2 && strcmp(argv[2], "race") == 0)
 		return (race_mode(path, argc > 3 ? atoi(argv[3]) : 2000));
 	/* "nosync": write through a shared mapping of a file the caller

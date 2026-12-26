@@ -114,6 +114,39 @@ multi_verdicts() {
 	done
 }
 
+# The small files' check, read from the same script's "multi warm" and
+# "multi map" lines: one byte put into each of 16,000 files of 20 KiB on
+# a volume filled to within 48 MiB of twice its reserve, by write(2)
+# into a page a read had cached and by a store through a shared mapping.
+# A page smaller than its block was counted as a page while the media
+# gave the block, so the volume accepted rewrites it had no room for and
+# the sync after them kept none. Every rewrite accepted must be on the
+# media after a remount, with the sync answering 0. A run that refused
+# none never came to the reserve and judges nothing. With no line from
+# the script at all, the check above has already said so.
+small_verdicts() {
+	sv_in=$(cat)
+	printf '%s\n' "$sv_in" | command grep -q '^multi ' || return 0
+	for sv_s in warm map; do
+		sv_v=$(printf '%s\n' "$sv_in" | command grep -m1 -e "^multi $sv_s VOID" -e '^multi setup VOID')
+		sv_r=$(printf '%s\n' "$sv_in" | command grep -m1 "^multi $sv_s RESULT ")
+		if [ -n "$sv_v" ]; then
+			echo "VOID $sv_v"; continue
+		elif [ -z "$sv_r" ]; then
+			echo "the $sv_s rewrite printed no result"; continue
+		fi
+		# multi S RESULT files N over O accepted A refused X kept K unreadable U sync R written-in-loop W kB in T ms
+		set -- $sv_r
+		if [ $# -ne 23 ]; then
+			echo "VOID the $sv_s result line has $# fields, not 23"
+		elif [ "${13}" != "$9" ] || [ "${15}" != 0 ] || [ "${17}" != 0 ]; then
+			echo "the $sv_s rewrite accepted $9 and the media kept ${13}, ${15} unreadable, the sync answering ${17}"
+		elif [ "$9" = 0 ] || [ "${11}" = 0 ]; then
+			echo "VOID the $sv_s rewrite accepted $9 and refused ${11}, so the reserve was not what answered"
+		fi
+	done
+}
+
 # --selftest: the control this script did not have. Every gate in this
 # tree carries one; the reproducer did not, and its readings are exactly
 # the kind that fail silently. Several have never been observed to take a
@@ -284,18 +317,20 @@ if [ "${1:-}" = "--selftest" ]; then
 	    "$pf refuses 4096 bytes on the dirty count 0, 60000000 free, $r"
 	# The shared reserve's check, on lines of the shapes runs printed:
 	# pass, fail, or void, which the run reports as COULD-NOT-RUN.
-	mcase() { # label pass|fail|void output-line...
+	vcase() { # verdict-function its-name label pass|fail|void output-line...
 		nread=$((nread + 1))
-		ml=$1 mw=$2; shift 2
-		got=$(printf '%s\n' "$@" | multi_verdicts)
+		vf=$1 vn=$2 ml=$3 mw=$4; shift 4
+		got=$(printf '%s\n' "$@" | $vf)
 		case $mw in
 		pass) [ -z "$got" ] ;;
 		void) [ -n "$got" ] && ! printf '%s\n' "$got" | command grep -qv '^VOID ' ;;
 		fail) [ -n "$got" ] && printf '%s\n' "$got" | command grep -qv '^VOID ' ;;
-		esac && { echo "  ok    the shared-reserve check, $ml: $mw"; return; }
-		echo "  FAIL  the shared-reserve check should $mw $ml, and read: ${got:-nothing}"
+		esac && { echo "  ok    $vn, $ml: $mw"; return; }
+		echo "  FAIL  $vn should $mw $ml, and read: ${got:-nothing}"
 		sfail=$((sfail + 1))
 	}
+	mcase() { vcase multi_verdicts "the shared-reserve check" "$@"; }
+	scase() { vcase small_verdicts "the small files' check" "$@"; }
 	mr='margin 442856244 free 492978176 reserve 100243865 X 267321344 first 267321344 ok'
 	ok2='2 before, 2 read back, same'
 	cr="multi cluster RESULT $mr second 134021120 ENOSPC written-before-second 0 kB"
@@ -326,6 +361,31 @@ if [ "${1:-}" = "--selftest" ]; then
 	mcase "a refused first write" void \
 	    "multi cluster RESULT margin 442856244 free 492978176 reserve 100243865 X 267321344 first 65536 ENOSPC second 0 ENOSPC written-before-second 0 kB" \
 	    "multi cluster hashes $ok2" "$pr" "multi pfs hashes $ok2"
+	# The small files' check, on lines of the two shapes as runs printed
+	# them: the changed module's, and the 13,613 the module before it
+	# accepted and lost.
+	sw='multi warm RESULT files 16000 over 54919168 accepted 3726 refused 12274 kept 3726 unreadable 0 sync 0 written-in-loop 118400 kB in 2114 ms'
+	sm='multi map RESULT files 16000 over 54984704 accepted 6272 refused 9728 kept 6272 unreadable 0 sync 0 written-in-loop 200192 kB in 1871 ms'
+	scase "both rewrites refused in part and kept whole" pass "$sw" "$sm"
+	scase "rewrites accepted and none kept" fail \
+	    'multi warm RESULT files 16000 over 54919168 accepted 13613 refused 2387 kept 0 unreadable 0 sync 1 written-in-loop 53632 kB in 1630 ms' "$sm"
+	scase "every rewrite kept and a sync that failed" fail \
+	    'multi warm RESULT files 16000 over 54919168 accepted 3726 refused 12274 kept 3726 unreadable 0 sync 1 written-in-loop 118400 kB in 2114 ms' "$sm"
+	scase "a file that does not read back" fail "$sw" \
+	    'multi map RESULT files 16000 over 54984704 accepted 6272 refused 9728 kept 6272 unreadable 3 sync 0 written-in-loop 200192 kB in 1871 ms'
+	scase "more accepted than kept behind a sync that answered 0" fail "$sw" \
+	    'multi map RESULT files 16000 over 54984704 accepted 6272 refused 9728 kept 6100 unreadable 0 sync 0 written-in-loop 200192 kB in 1871 ms'
+	scase "a rewrite with no result" fail "$sw"
+	scase "no rewrite refused" void "$sw" \
+	    'multi map RESULT files 16000 over 54984704 accepted 16000 refused 0 kept 16000 unreadable 0 sync 0 written-in-loop 0 kB in 1502 ms'
+	scase "no rewrite accepted" void "$sw" \
+	    'multi map RESULT files 16000 over 54984704 accepted 0 refused 16000 kept 0 unreadable 0 sync 0 written-in-loop 0 kB in 1502 ms'
+	scase "a volume the guest never showed" void 'multi setup VOID no disk with serial h2share-d'
+	scase "a fill that missed the line" void \
+	    'multi warm VOID 16000 files, 0 holding the byte already, 90000000 bytes above twice the reserve after 30 fill steps' "$sm"
+	scase "a result line cut short" void \
+	    'multi warm RESULT files 16000 over 54919168 accepted 3726 refused' "$sm"
+	scase "no line at all, which the shared-reserve check voids" pass ""
 	[ "$nread" -gt 0 ] || {
 		echo "enospc: FAIL: the selftest checked no reading at all" >&2
 		exit 1; }
@@ -501,10 +561,11 @@ rm -f "$IMG"
 truncate -s "$SIZE" "$IMG" || exit 2
 "$NEWFS" -L "$LABEL" "$IMG" >/dev/null 2>&1 || {
 	echo "enospc: COULD-NOT-RUN: newfs_hammer2 failed" >&2; exit 2; }
-# The shared reserve's three volumes, read by test/hammer2-reserve-share.sh
-# after the fill: two for a cluster mastered on both, one for two PFS.
-# Fixed at 2 GiB whatever H2_ENOSPC_SIZE says, since its margins are.
-for v in a b c; do
+# The shared reserve's five volumes, read by test/hammer2-reserve-share.sh
+# after the fill: two for a cluster mastered on both, one for two PFS,
+# two for the small files. Fixed at 2 GiB whatever H2_ENOSPC_SIZE says,
+# since its margins are.
+for v in a b c d e; do
 	rm -f "$FIXDIR/enospc-share-$v.img"
 	truncate -s 2G "$FIXDIR/enospc-share-$v.img" &&
 	    "$NEWFS" -L ROOT "$FIXDIR/enospc-share-$v.img" >/dev/null 2>&1 || {
@@ -523,7 +584,7 @@ started=no
 # to refuse.
 # The disks are detached on every exit too, so an early one does not leave
 # them on a guest this script did not start.
-trap 'for d in vdb vdc vdd vde; do $VIRSH detach-disk "$GUEST" $d >/dev/null 2>&1; done
+trap 'for d in vdb vdc vdd vde vdf vdg; do $VIRSH detach-disk "$GUEST" $d >/dev/null 2>&1; done
 	[ "$started" = yes ] && $VIRSH shutdown "$GUEST" >/dev/null 2>&1' EXIT
 # The wait is five minutes, which is what a boot takes and also what a guest
 # that is up but wedged costs a caller who meant only to check the tree: the
@@ -593,7 +654,7 @@ fi
 
 $VIRSH attach-disk "$GUEST" "$IMG" vdb --targetbus virtio --serial h2enospc >/dev/null 2>&1 || {
 	echo "enospc: COULD-NOT-RUN: could not attach $IMG" >&2; exit 2; }
-for v in c:a d:b e:c; do
+for v in c:a d:b e:c f:d g:e; do
 	$VIRSH attach-disk "$GUEST" "$FIXDIR/enospc-share-${v#*:}.img" "vd${v%:*}" --targetbus virtio --serial "h2share-${v#*:}" >/dev/null 2>&1 || {
 		echo "enospc: COULD-NOT-RUN: could not attach a shared-reserve volume as vd${v%:*}" >&2; exit 2; }
 done
@@ -605,10 +666,10 @@ scp -q -o ConnectTimeout=5 test/hammer2-reserve-share.sh "$GUEST_SSH:/tmp/h2shar
 # order they were attached: on KASAN vdb was a shared-reserve volume. So
 # each is attached with a serial and found by it.
 i=0
-until ssh "$GUEST_SSH" 'for s in h2enospc h2share-a h2share-b h2share-c; do test -b /dev/disk/by-id/virtio-$s || exit 1; done' 2>/dev/null; do
+until ssh "$GUEST_SSH" 'for s in h2enospc h2share-a h2share-b h2share-c h2share-d h2share-e; do test -b /dev/disk/by-id/virtio-$s || exit 1; done' 2>/dev/null; do
 	i=$((i + 1))
 	[ "$i" -lt 30 ] || {
-		echo "enospc: COULD-NOT-RUN: $GUEST did not show the four attached disks in 60 s" >&2; exit 2; }
+		echo "enospc: COULD-NOT-RUN: $GUEST did not show the six attached disks in 60 s" >&2; exit 2; }
 	sleep 2
 done
 # The mapped-write probe: a shared writable mapping written and synced
@@ -1228,7 +1289,7 @@ out=$(ssh "$GUEST_SSH" '
 ' 2>&1)
 echo "  built from $built"
 printf '%s\n' "$out" | sed 's/^/  /'
-for d in vdb vdc vdd vde; do $VIRSH detach-disk "$GUEST" $d >/dev/null 2>&1; done
+for d in vdb vdc vdd vde vdf vdg; do $VIRSH detach-disk "$GUEST" $d >/dev/null 2>&1; done
 [ "$started" = yes ] && $VIRSH shutdown "$GUEST" >/dev/null 2>&1
 
 # A guest left wedged by a previous run of this very script cannot load
@@ -1557,6 +1618,23 @@ elif [ -z "$mvoid" ]; then
 	echo "  ok    the shared reserve refused the second write in both shapes, files read back"
 fi
 
+# The small files near the reserve, from the same script: what a write
+# into a cached page and a store through a mapping were told, against
+# what the media kept. Judged, and held when void, as the check above.
+smv=$(printf '%s\n' "$out" | small_verdicts) ||
+    smv="$smv
+VOID the small files' check stopped before judging both rewrites"
+smvoid=$(printf '%s\n' "$smv" | sed -n 's/^VOID //p')
+smfail=$(printf '%s\n' "$smv" | command grep -v '^VOID ' | command grep .)
+if [ -n "$smfail" ]; then
+	printf '%s\n' "$smfail" | sed 's/^/  FAIL  /'
+	printf '%s\n' "$out" | sed -n -e 's/^multi warm /        warm /p' -e 's/^multi map /        map /p'
+	fail=$((fail + 1))
+elif [ -z "$smvoid" ]; then
+	echo "  ok    a byte into each small file near the reserve was refused or kept, by write and by mapping: $(printf '%s\n' "$out" |
+	    sed -n 's/^multi \([a-z]*\) RESULT files [0-9]* over [0-9]* \(accepted [0-9]* refused [0-9]* kept [0-9]*\) .*/\1 \2/p' | tr '\n' ',')"
+fi
+
 # The run marker scopes the two fault counts to this run. A capture that
 # holds everything back to boot cannot attribute anything to this run, so
 # the two counts below would be readings of other runs and the exit
@@ -1602,11 +1680,12 @@ make -s clean >/dev/null 2>&1
 # freemap it holds is the reading a loss is diagnosed from on the host.
 [ "$fail" -eq 0 ] || cp "$IMG" "$IMG.failed"
 [ -z "$mfail" ] || for v in a b c; do cp "$FIXDIR/enospc-share-$v.img" "$FIXDIR/enospc-share-$v.img.failed"; done
+[ -z "$smfail" ] || for v in d e; do cp "$FIXDIR/enospc-share-$v.img" "$FIXDIR/enospc-share-$v.img.failed"; done
 [ "$fail" -gt 0 ] || printf '%s\n' "$out" | command grep -qx 'stream whole' || {
 	echo "enospc: COULD-NOT-READ: the guest's kernel log stream lost records: no stream line" >&2
 	exit 2; }
-[ "$fail" -gt 0 ] || [ -z "$mvoid" ] || {
-	printf '%s\n' "$mvoid" | sed 's/^/enospc: COULD-NOT-RUN: /' >&2
+[ "$fail" -gt 0 ] || [ -z "$mvoid$smvoid" ] || {
+	printf '%s\n' "$mvoid" "$smvoid" | command grep . | sed 's/^/enospc: COULD-NOT-RUN: /' >&2
 	exit 2; }
 echo "enospc: filled $SIZE, $fail failure(s)"
 [ "$fail" -eq 0 ]
