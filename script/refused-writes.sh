@@ -30,6 +30,9 @@
 #            allocation made from hammer2_write_begin() is failed (the
 #            injector's stack filter), since ln's own exec would spend
 #            the failures before the write.
+#   gone     the disk answers every request with an error while a program
+#            holds a file open whose inode's block is no longer cached: its
+#            save is told and nothing faults.
 #   refuse   the allocator refuses (fail_alloc_after) a truncation, a sync's
 #            inserts and removes, zeros over bytes, and a small file's
 #            growth. Each is told, and once the refusals stop the next sync
@@ -159,10 +162,13 @@ head -c 131072 /dev/zero | tr '\0' x > $R/m8; cold; remount
 ( xfs_io -c "mmap -rw 0 131072" -c "mwrite -S 0x5a 69632 1" $R/m8 >/dev/null ) 2>/dev/null & w=$!; sleep 1
 truncate -s 4096 $R/m8; wait $w 2>/dev/null; [ -w $P/blockdirty_hold_ms ] && echo 0 > $P/blockdirty_hold_ms
 same "truncate beside a mapped store" "held $(dmesg | grep -c 'block dirty held') block past the end $(xfs_io -r -c 'mmap -r 0 131072' -c mincore $R/m8 | awk -F'[(:)]' '$2 + $3 > 65536 { n += ($2 + $3 - ($2 > 65536 ? $2 : 65536)) / 4096 } END { print n + 0 }')" "held 2 block past the end 0"
-head -c 196608 /dev/urandom > $R/t9; cold
-o=$(xfs_io -r -c 'fiemap -e -v' $R/t9 | awk -v s=137 '{ gsub(/[\[\]:]/, "", $2); split($2, f, "\\.\\."); split($3, p, "\\.\\."); if ($1 ~ /^[0-9]+:$/ && f[1] <= s && s <= f[2]) print p[1] + s - f[1] }')
+spoil() {	# <file> <bytes>: a file whose second block fails its check code
+head -c $2 /dev/urandom > $1; cold
+o=$(xfs_io -r -c 'fiemap -e -v' $1 | awk -v s=137 '{ gsub(/[\[\]:]/, "", $2); split($2, f, "\\.\\."); split($3, p, "\\.\\."); if ($1 ~ /^[0-9]+:$/ && f[1] <= s && s <= f[2]) print p[1] + s - f[1] }')
 umount $R; dd if=/dev/urandom of=/dev/vdb bs=512 seek=${o:-x} count=1 conv=notrunc oflag=direct 2>/dev/null
 mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
+}
+spoil $R/t9 196608
 truncate -s 70000 $R/t9 2>/dev/null; s=$?; a=$(stat -c %s $R/t9); cold; remount; b=$(stat -c %s $R/t9); rm -f $R/t9; cold
 same "truncate into a block that cannot be read" "rc $((s > 0)) size $a then $b" "rc 1 size 196608 then 196608"
 f=/sys/kernel/debug/fail_page_alloc
@@ -265,7 +271,16 @@ done; done; done
 echo "each left behind $(grep -cx left $E/wrong)"
 for o in $OPS; do echo "each $o: refused $(grep -cx $o $E/refused) told $(grep -cx $o $E/told) wrong $(grep -cx $o $E/wrong)"; done
 
-umount $R; echo "umount $?"
+mkdir $R/gone; head -c 524288 /dev/urandom > $R/gone/f; umount $R
+modprobe dm_mod 2>/dev/null; sz=$(blockdev --getsz /dev/vdb); echo "0 $sz linear /dev/vdb 0" | dmsetup create h2gone
+mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+exec 7<>$R/gone/f; cat <&7 > /dev/null; echo 1 > /proc/sys/vm/drop_caches	# the inodes stay, their blocks go
+dmsetup suspend --nolockfs h2gone; echo "0 $sz error" | dmsetup load h2gone; dmsetup resume h2gone
+( head -c 65536 /dev/zero | tr '\0' z | dd of=/dev/fd/7 bs=64k seek=1 conv=notrunc,fsync 2>/dev/null; echo "gone save rc $?" )
+exec 7>&-; rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
+i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}
+dmsetup suspend --nolockfs h2gone; echo "0 $sz linear /dev/vdb 0" | dmsetup load h2gone; dmsetup resume h2gone; dmsetup remove h2gone
+echo "umount $u"
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "log: warn $(dmesg | grep -c "WARNING: .* at ") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") ubsan $(dmesg | grep -c "UBSAN") cut $(dmesg | grep -c "cut here")"
@@ -285,6 +300,7 @@ done
 want "share: emergency mode was on" 'guest share emergency on 0$'
 want "truncate: a mapped store beside it leaves no folio in a block past the new end" 'guest truncate beside a mapped store: as expected$'
 want "truncate: a block that cannot be read fails it with the size unchanged" 'guest truncate into a block that cannot be read: as expected$'
+want "gone: a save to an open file whose disk stopped answering is told and not killed" 'guest gone save rc 1$'
 want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: (as expected|no fault injection on this kernel)$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
 want "share: nor over smaller blocks" 'guest share smaller blocks took -?[0-9]{1,2} KiB$'

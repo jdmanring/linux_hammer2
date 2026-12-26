@@ -896,8 +896,8 @@ h2_bulkfree_sync(hammer2_bulkfree_info_t *cbinfo)
 			    &error, HAMMER2_LOOKUP_ALWAYS);
 			if (error) {
 				hprintf("freemap lookup error near %016llx "
-				    "error %d\n",
-				    (long long)data_off, live_chain->error);
+				    "error %d\n",	/* XXX Linux: no chain */
+				    (long long)data_off, error);
 				break;
 			}
 		}

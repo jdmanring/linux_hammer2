@@ -1443,11 +1443,18 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	ip->meta.pfs_lsnap_tid = mtid;
 
 	chain = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_ALWAYS);
-	if (chain == NULL) {
+	if (chain == NULL || chain->error) {
 		/*
 		 * XXX Linux: an element with no chain, which pfs-delete leaves
-		 * behind in a slot; upstream dereferences it.
+		 * behind in a slot, or with a block that cannot be read;
+		 * upstream dereferences both.
 		 */
+		error = ENOENT;
+		if (chain) {
+			hammer2_chain_unlock(chain);
+			hammer2_chain_drop(chain);
+			error = EIO;
+		}
 		hammer2_inode_unlock(ip);
 		if (flags & HAMMER2_PFSFLAGS_NOSYNC)
 			hammer2_trans_done(pmp, 0);
@@ -1455,7 +1462,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 			hammer2_trans_done(pmp,
 			    HAMMER2_TRANS_ISFLUSH | HAMMER2_TRANS_SIDEQ);
 		hammer2_lk_unlock(&hmp->bulklk);
-		return (ENOENT);
+		return (error);
 	}
 	hmp = chain->hmp;
 #if defined(HAMMER2_LOCKDEBUG)

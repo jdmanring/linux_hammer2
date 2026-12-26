@@ -2484,6 +2484,11 @@ hammer2_checkpath(const hammer2_inode_t *dip, hammer2_inode_t *tdip)
 		if (inum == tdip->meta.inum) {
 			chain = hammer2_inode_chain(tdip, 0,
 			    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
+			if (chain && chain->error) {	/* Linux: no data */
+				hammer2_chain_unlock(chain);
+				hammer2_chain_drop(chain);
+				return (EIO);
+			}
 			if (chain) {
 				ipdata = &chain->data->ipdata;
 				if (dip->meta.inum == ipdata->meta.iparent) {

@@ -1834,6 +1834,12 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 		hammer2_xop_feed(&xop->head, NULL, clindex, HAMMER2_ERROR_EIO);
 		goto done;
 	}
+	if (parent->error) {	/* XXX Linux: unread, it has no data to follow */
+		hammer2_xop_feed(&xop->head, NULL, clindex, parent->error);
+		hammer2_chain_unlock(parent);
+		hammer2_chain_drop(parent);
+		goto done;
+	}
 	if (folio_size(folio) < (size_t)lblksize) {	/* Linux */
 		/*
 		 * The block hammer2_writepages() filled once for every

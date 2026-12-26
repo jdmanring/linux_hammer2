@@ -487,6 +487,10 @@ hammer2_xop_nrename(hammer2_xop_t *arg, void *scratch, int clindex)
 			parent = NULL;
 			goto done;
 		}
+		if ((error = chain->error) != 0) {	/* XXX Linux: no data */
+			parent = NULL;
+			goto done;
+		}
 		if (chain->data->ipdata.meta.type == HAMMER2_OBJTYPE_DIRECTORY &&
 		    (error = checkdirempty(NULL, chain, clindex)) != 0) {
 			KKASSERT(error != HAMMER2_ERROR_EAGAIN);
@@ -1488,6 +1492,11 @@ hammer2_xop_inode_chain_sync(hammer2_xop_t *arg, void *scratch, int clindex)
 			hammer2_chain_drop(parent);
 			parent = hammer2_inode_chain(xop->head.ip1, clindex,
 			    HAMMER2_RESOLVE_ALWAYS);
+			/* XXX Linux: gone, or its block unread since */
+			if (parent == NULL || parent->error) {
+				error = HAMMER2_ERROR_EIO;
+				goto done;
+			}
 			hprintf("truncate reset on '%s'\n",
 			    parent->data->ipdata.filename);
 		}
