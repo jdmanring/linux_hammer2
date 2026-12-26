@@ -85,7 +85,7 @@ property the remote element depends on was read:
 | `hammer2_vfsops.c:1129` | `hammer2_pfsalloc()` merges every PFS root sharing a `pfs_clid` into one `pmp`, and a later mount joins an existing one |
 | `hammer2_vfsops.c:1329` | `pfs_nmasters` is raised to the on-disk field and then to the count of visible masters |
 | `hammer2_vfsops.c:1367` | `pfs_nmasters` at one or below is the only case in which a MASTER element gets no sync thread |
-| `hammer2_vfsops.c:1764` | `pfs_hmps` selects the slots the unmount removes, those of the device going away; each slot's thread is deleted and the `pmp` freed when no slot remains |
+| `hammer2_vfsops.c:1772` | `pfs_hmps` selects the slots the unmount removes, those of the device going away; each slot's thread is deleted and the `pmp` freed when no slot remains |
 
 No tree writes the on-disk `pfs_nmasters` at creation. Upstream reads it
 into the in-memory count at mount, and on destroy decrements that count
@@ -450,11 +450,11 @@ skips a connection device by the same test as the other two sites.
 Teardown is a port function, `hammer2_remote_detach(pmp, j)`, marked
 `/* Linux */`: under `iroot->lock` it drops the slot's chain, clears
 `iroot->cluster.focus` when that chain was the focus, as
-`hammer2_pfsfree_scan()` does (`hammer2_vfsops.c:1795-1796`), clears
+`hammer2_pfsfree_scan()` does (`hammer2_vfsops.c:1803-1804`), clears
 `array[j]`, sets `pfs_types[j]` to NONE, frees the name and the
 `pfs_hmps` entry and recomputes `nchains` from the highest remaining
 slot, the steps that function takes for a local device's slots
-(`:1762-1806`) and nothing else of it, which freezes every thread, cleans
+(`:1770-1814`) and nothing else of it, which freezes every thread, cleans
 snapshots under `hammer2_mntlk`, syncs the PFS and remasters, and cannot
 be called for one slot. It never frees a `pmp`: registration requires a
 local element, and `hammer2_pfsfree_scan()` detaches every remote slot
@@ -498,7 +498,7 @@ not across the pass that follows (`hammer2_ioctl_bulkfree_scan()`), and
 the reader is not blocked by it. The detach runs on a span
 `DELETE`, on a lost connection (`kern_dmsg.c` simulates the `DELETE`s at
 link loss), and from `hammer2_pfsfree_scan()`, under the same lock,
-for every remote slot of a PFS whose local device is leaving, since a
+for every remote slot of a PFS whose last local device is leaving, since a
 remote slot's `pfs_hmps` never equals that device and the `pmp` would
 otherwise keep a slot and outlive its last local element. Registration
 pins nothing across its round trip: the work item fetches the root
@@ -2889,7 +2889,7 @@ source (`:1806`), the pass's refusal on a device opened read-only
 (`:4659-4662`); in `hammer2_inode.c`, the release that skips the caller's own
 element in `hammer2_inode_get()` (`:1439`), the hang the first wire run
 with a remote master found; in `hammer2_vfsops.c`, the remote slots'
-detach before a local device leaves (`:1711`), the
+detach before the last local device leaves (`:1719`), the
 refusal of a read-write mount (`:2834`) and of `rw` through
 `->reconfigure` (`:4116`) on a PFS that is not a lease member, both
 under `hammer2_mntlk`, and the mount and
