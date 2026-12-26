@@ -4491,7 +4491,31 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 * prepped for another PASS2.  In this situation if we flush
 		 * it now we will just wind up flushing it again in the same
 		 * syncer run, so we might as well not flush it now.
+		 *
+		 * XXX Linux: queued alone, it is taken back and flushed now.
+		 * The writeback above queues every file with unwritten data
+		 * that way, its blocks changing its inode, and the sync then
+		 * ran a second round over all of them.  Alone, no other inode
+		 * has to reach the media with it.
 		 */
+		if (ip->flags & HAMMER2_INODE_SIDEQ) {
+			hammer2_spin_ex(&pmp->list_spin);
+			if (ip->depend == &ip->depend_static &&
+			    ip->depend->count == 1) {
+				TAILQ_REMOVE(&ip->depend->sideq, ip, qentry);
+				TAILQ_REMOVE(&pmp->depq, ip->depend, entry);
+				ip->depend->count = 0;
+				ip->depend->pass2 = 0;
+				ip->depend = NULL;
+				--pmp->sideq_count;
+				atomic_clear_int(&ip->flags,
+				    HAMMER2_INODE_SIDEQ);
+				hammer2_spin_unex(&pmp->list_spin);
+				hammer2_inode_drop(ip);	/* the sideq's ref */
+			} else {
+				hammer2_spin_unex(&pmp->list_spin);
+			}
+		}
 		if (ip->flags & HAMMER2_INODE_SIDEQ) {
 			hammer2_mtx_unlock(&ip->lock);
 			hammer2_inode_drop(ip);
