@@ -2167,7 +2167,7 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp, int all, uint64_t *ticketp)
 	uint64_t ticket, covered;
 	int error = 0, owner = 0;
 
-	if (all || hammer2_sync_whole(pmp))
+	if (all)
 		WRITE_ONCE(pmp->fsync_all, 1);
 	ticket = atomic64_inc_return(&pmp->fsync_ticket);
 	if (ticketp)

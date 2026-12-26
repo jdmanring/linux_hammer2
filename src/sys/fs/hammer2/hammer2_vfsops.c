@@ -4526,9 +4526,13 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 * The writeback above queues every file with unwritten data
 		 * that way, its blocks changing its inode, and the sync then
 		 * ran a second round over all of them.  Alone, no other inode
-		 * has to reach the media with it.
+		 * has to reach the media with it.  Not with pages written
+		 * since: the size they gave it would go without them, and
+		 * the second round writes them.
 		 */
-		if (ip->flags & HAMMER2_INODE_SIDEQ) {
+		if ((ip->flags & HAMMER2_INODE_SIDEQ) && !(vp &&
+		    (mapping_tagged(vp->i_mapping, PAGECACHE_TAG_DIRTY) ||
+		    mapping_tagged(vp->i_mapping, PAGECACHE_TAG_WRITEBACK)))) {
 			hammer2_spin_ex(&pmp->list_spin);
 			if (ip->depend == &ip->depend_static &&
 			    ip->depend->count == 1) {
@@ -4810,12 +4814,21 @@ hammer2_sync_mark(hammer2_pfs_t *pmp, hammer2_inode_t *ip, long max)
 /*
  * Linux: whether a commit of this PFS is always of all of it.  A cluster's
  * passes and a lease holder's tickets are about the tree and not a file.
+ * Two states leave a group that is not whole by itself.  An inode the last
+ * sync found no room for is queued again alone, whatever it was changed
+ * with.  A device that is or was in emergency mode has blocks modified in
+ * place, which their parents on the media do not match until every inode
+ * is flushed.
  */
 int
 hammer2_sync_whole(hammer2_pfs_t *pmp)
 {
+	hammer2_dev_t *hmp = hammer2_pfs_bdev(pmp, 0);
+
 	return (pmp->iroot == NULL || pmp->iroot->cluster.nchains != 1 ||
-	    READ_ONCE(pmp->lease_holder) != 0);
+	    READ_ONCE(pmp->lease_holder) != 0 ||
+	    READ_ONCE(pmp->sync_owed) != 0 || hmp == NULL ||
+	    (hmp->hflags & (HMNT2_EMERG | HMNT2_EMERGED)) != 0);
 }
 
 /*
@@ -4882,7 +4895,8 @@ hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor)
 	(void)hammer2_dbg_held_chains("sync_pmp entry");
 	hammer2_trans_init(pmp, HAMMER2_TRANS_ISFLUSH);
 	debug_hprintf("FILESYSTEM SYNC BOUNDARY\n");
-	dorestart = waitfor == MNT_MARKED;	/* XXX Linux: was 0 */
+	/* XXX Linux: was 0.  Asked here, where no other sync runs. */
+	dorestart = waitfor == MNT_MARKED && !hammer2_sync_whole(pmp);
 
 	/*
 	 * Move inodes from depq to syncq, releasing the related

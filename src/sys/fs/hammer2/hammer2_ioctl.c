@@ -1901,8 +1901,10 @@ hammer2_ioctl_emerg_mode(hammer2_inode_t *ip, u_int mode)
 			continue;
 		if (mode)
 			atomic_set_int(&hmp->hflags, HMNT2_EMERG);
-		else
+		else {
+			atomic_set_int(&hmp->hflags, HMNT2_EMERGED);	/* Linux */
 			atomic_clear_int(&hmp->hflags, HMNT2_EMERG);
+		}
 	}
 
 	return (0);
