@@ -1200,11 +1200,22 @@ hammer2_xop_inode_create_ins(hammer2_xop_t *arg, void *scratch, int clindex)
 	hammer2_xop_create_t *xop = &arg->xop_create;
 	hammer2_chain_t *parent, *chain;
 	hammer2_key_t key_next;
-	int error;
+	int error, how;
 
-	/* (parent) will be the insertion point for inode under iroot. */
+	/*
+	 * (parent) will be the insertion point for inode under iroot.
+	 *
+	 * XXX Linux: found with shared locks, then locked alone and searched
+	 * again from there, since another insert may have split it between
+	 * the two.  Upstream takes every block from the root down alone, and
+	 * the sync's helpers waited for each other at the root.  A block
+	 * deleted between the two has no parent to go back to: the second
+	 * try is upstream's.
+	 */
+	how = HAMMER2_RESOLVE_SHARED;
+again:
 	parent = hammer2_inode_chain(xop->head.ip1->pmp->iroot, clindex,
-	    HAMMER2_RESOLVE_ALWAYS);
+	    HAMMER2_RESOLVE_ALWAYS | how);
 	if (parent == NULL) {
 		error = HAMMER2_ERROR_EIO;
 		chain = NULL;
@@ -1212,7 +1223,19 @@ hammer2_xop_inode_create_ins(hammer2_xop_t *arg, void *scratch, int clindex)
 	}
 
 	chain = hammer2_chain_lookup(&parent, &key_next, xop->lhc, xop->lhc,
-	    &error, 0);
+	    &error, how ? HAMMER2_LOOKUP_SHARED : 0);
+	if (how && chain == NULL && error == 0) {
+		hammer2_chain_unlock(parent);
+		hammer2_chain_lock(parent, HAMMER2_RESOLVE_ALWAYS);
+		if (parent->flags & HAMMER2_CHAIN_DELETED) {
+			hammer2_chain_unlock(parent);
+			hammer2_chain_drop(parent);
+			how = 0;
+			goto again;
+		}
+		chain = hammer2_chain_lookup(&parent, &key_next, xop->lhc,
+		    xop->lhc, &error, 0);
+	}
 	if (chain) {
 		/* XXX not an error where an earlier try inserted this one */
 		error = chain == xop->head.ip1->cluster.array[clindex].chain ?
