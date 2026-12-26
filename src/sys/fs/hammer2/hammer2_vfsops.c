@@ -1832,6 +1832,14 @@ again:
 			hammer2_thr_remaster(&pmp->sync_thrs[i]);
 			hammer2_thr_unfreeze(&pmp->sync_thrs[i]);
 		}
+
+		/*
+		 * XXX Linux: the remote slots left above, ahead of the sync,
+		 * so that nothing here asks a peer under hammer2_mntlk.  A
+		 * local element stays, and the links are asked for them again;
+		 * a span once registered is otherwise not tried until a redial.
+		 */
+		hammer2_lease_reregister(pmp, 1);
 	}
 }
 

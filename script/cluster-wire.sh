@@ -328,8 +328,8 @@
 # slot must get none, its element being A's to write: one h2nod-CL
 # thread, the slave's, and no refusal on clindex 1, read after CLM's
 # second pass. CLM is then deleted, which must stop its thread, and vdc
-# unmounted. A module that starts a thread on every counted slot runs two
-# h2nod-CL threads and refuses clindex 1: the control, as H2_WIRE_KO_B.
+# unmounted, after which A's element must register again. A module that
+# starts a thread on every slot runs two and refuses clindex 1: the control.
 #
 # H2_LEASE=ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|healthy|idle|join|joinpre|lapse|mediaerr|mount|nolink|outage|promote|prune|pruneraise|quiet|relink|renew|restart|replica|rodev|rootattr|stale|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
@@ -5734,7 +5734,7 @@ elif [ "$SNAPHOLD" = newkey ]; then
 elif [ "$SNAPHOLD" = refusecut ]; then
 	[ "$(num "$(val B log-detached)" 0)" = 1 ] && [ "$dw" = "span deleted" ]; check "refusecut: the link's end with no dial detaches the element once, by its spans' deletion" $? "$(val B log-detached), by $dw"
 else
-	[ "$(num "$(val B log-detached)" 0)" = 1 ] && [ "$dw" = "connection ended" ]; check "remote: B's device unmount detaches the element once, by the connection's end" $? "$(val B log-detached), by $dw"
+	[ "$(num "$(val B log-detached)" 0)" = $((1 + JOIN)) ] && [ "$dw" = "$([ "$JOIN" = 0 ] || echo "unmount ")connection ended" ]; check "remote: B's device unmount detaches the element once, by the connection's end$([ "$JOIN" = 0 ] || echo ", vdc's having let it register again")" $? "$(val B log-detached), by $dw"
 fi
 # The snapshot hold. The first check is the premise, read on the fix and on
 # its control alike: one pass waited, the link ended inside the wait, and
