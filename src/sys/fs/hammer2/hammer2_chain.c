@@ -1856,6 +1856,21 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		 */
 		KKASSERT(chain != &hmp->vchain && chain != &hmp->fchain);
 
+		/*
+		 * XXX Linux: a chain that keeps its block and holds it is
+		 * modified in the buffer it has.  Upstream gets the same
+		 * buffer again and puts the reference it had, for each child
+		 * a flush records in a block and each allocation from one
+		 * freemap leaf.
+		 */
+		if (newmod == 0 && wasinitial == 0 && dedup_off == 0 &&
+		    chain->data != NULL) {
+			KKASSERT(chain->dio != NULL);
+			chain->error = 0;
+			hammer2_io_setdirty(chain->dio);
+			break;
+		}
+
 		if (wasinitial && dedup_off == 0)
 			error = hammer2_io_new(hmp, chain->bref.type,
 			    chain->bref.data_off, chain->bytes, &dio);
