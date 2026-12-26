@@ -5318,11 +5318,15 @@ hammer2_chain_dirents(hammer2_chain_t *parent, hammer2_key_t key,
 
 	hammer2_spin_sh(&parent->core.spin);
 	while (n < max) {
-		/* With no chain in memory the next name is the next slot. */
-		if (next) {
-			while (next < base + count && next->type == 0)
-				++next;
-			bref = (next < base + count) ? next : NULL;
+		/*
+		 * With no chain in memory the next name is the next slot.  A
+		 * table out of order goes back to the search, so that the key
+		 * a listing goes on from never moves back.
+		 */
+		while (next && next < base + count && next->type == 0)
+			++next;
+		if (next && next < base + count && next->key >= key) {
+			bref = next;
 			chain = NULL;
 		} else {
 			chain = hammer2_combined_find(parent, base, count,
