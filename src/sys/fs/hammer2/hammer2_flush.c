@@ -1082,6 +1082,18 @@ hammer2_flush_recurse(hammer2_chain_t *child, void *data)
 		++info->scan_onf_count;
 #endif
 	/*
+	 * XXX Linux: a child with nothing to flush, under a parent that has no
+	 * DESTROY to hand down, is stepped over here.  Upstream goes through
+	 * all of what follows to find that out, for each inode in memory below
+	 * each index block, and the lock on the child reads its block and
+	 * checks it.  One that is modified after this look sets its flag first
+	 * and ONFLUSH in the parent then, which was cleared ahead of the scan.
+	 */
+	if ((child->flags & HAMMER2_CHAIN_FLUSH_MASK) == 0 &&
+	    (parent->flags & HAMMER2_CHAIN_DESTROY) == 0)
+		return (0);
+
+	/*
 	 * (child can never be fchain or vchain so a special check isn't
 	 *  needed).
 	 *
