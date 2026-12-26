@@ -320,16 +320,16 @@
 # H2_WIRE_JOIN=1 reads which slots of B's CL get a synchronization thread
 # once a local element joins a cluster that has a remote one. After the
 # pass's reads B's CL is unmounted and B creates CLM, a MASTER of A's
-# cluster id, which hammer2_pfsalloc() adds beside the slave and A's
-# registered master. Two masters are then counted, so CLM's slot gets a
-# thread, which is the premise: a MASTER gets none in a cluster of one.
-# The remote master's slot must get none, since its element is written
-# by A and B's pass could only be refused it: one h2nod-CL thread, the
-# slave's, and no refusal on clindex 1. Both are read after CLM's thread
-# has run two passes. CLM is then deleted, which must stop its thread, so
-# the teardown reads what it reads without the arm. A module that starts a
-# thread on every counted slot runs two h2nod-CL threads and refuses
-# clindex 1; it is the control, handed in as H2_WIRE_KO_B.
+# cluster id, on a volume of its own, vdc: B's own rows carry the level
+# its passes wrote, under which a blank master is refused, and that
+# refusal is read first. hammer2_pfsalloc() adds CLM beside the slave and
+# A's master; two masters are counted, so CLM's slot gets a thread, the
+# premise, a MASTER getting none in a cluster of one. The remote master's
+# slot must get none, its element being A's to write: one h2nod-CL
+# thread, the slave's, and no refusal on clindex 1, read after CLM's
+# second pass. CLM is then deleted, which must stop its thread, and vdc
+# unmounted. A module that starts a thread on every counted slot runs two
+# h2nod-CL threads and refuses clindex 1: the control, as H2_WIRE_KO_B.
 #
 # H2_LEASE=ackcut|ackidle|clientcut|copy|demote|elcut|elect|down|full|gap|gone|healthy|idle|join|joinpre|lapse|mediaerr|mount|nolink|outage|promote|prune|pruneraise|quiet|relink|renew|restart|replica|rodev|rootattr|stale|syncfs|wait runs an election of section 3 of
 # doc/LEASE_PROTOCOL_DESIGN.md on two masters, under H2_WIRE_TLS=1, since
@@ -1078,7 +1078,7 @@ guest_off "$GA" "$SA"
 guest_off "$GB" "$SB"
 GUESTS_SET=1
 rm -f "$FIXDIR/wire-ja.img"
-for g in a b $({ [ "$LINKDEV" = 1 ] || [ "$SREFUSE" = 1 ]; } && echo k) $([ "$JDISK" = 1 ] && echo j); do
+for g in a b $({ [ "$LINKDEV" = 1 ] || [ "$SREFUSE" = 1 ]; } && echo k) $({ [ "$JDISK" = 1 ] || [ "$JOIN" = 1 ]; } && echo j); do
 	img=$FIXDIR/wire-$g.img
 	rm -f "$img"
 	labels=ROOT; [ "$g" = a ] && [ "$SRCGATE" != 0 ] && labels=ROOT,ZZ.h2sync-src,ZZ.h2sync-peer
@@ -1104,7 +1104,7 @@ attach "$GA" "$FIXDIR/wire-a.img"
 if [ "$LINKDEV" = 1 ] || [ "$SREFUSE" = 1 ]; then
 	attach "$GB" "$FIXDIR/wire-b.img" vdb more
 	attach "$GB" "$FIXDIR/wire-k.img" vdc
-elif [ "$JDISK" = 1 ]; then
+elif [ "$JDISK" = 1 ] || [ "$JOIN" = 1 ]; then
 	attach "$GB" "$FIXDIR/wire-b.img" vdb more
 	attach "$GB" "$FIXDIR/wire-j.img" vdc
 else
@@ -1749,7 +1749,7 @@ echo "late-err $(sed -n '1s/.*: //p' /tmp/h2wire.aberr)"
 echo "late-hold-after $(klog 'hammer2: remote call held') $(klog 'hammer2: remote call hold ended')"
 GUEST
 cat > "$W/join.sh" <<'GUEST'
-# join <clid>: CLM, a second local element of CL and a MASTER, created with
+# join <clid>: CLM, a MASTER and CL's second local element, made on vdc with
 # A's master registered at clindex 1; the threads, read once CLM's thread
 # has run two passes (each pass prints its clindex under 0x8000, and the
 # loop that started it started any thread of clindex 1 first); then CLM
@@ -1758,7 +1758,7 @@ P=/sys/module/hammer2/parameters
 echo $(( $(cat $P/debug) | 32768 )) > $P/debug
 if mountpoint -q $C; then umount $C || { echo "join: umount CL failed"; exit 1; }; fi
 r0=$(klog 'sync pass refused on clindex 1')
-hammer2 -s $R -t MASTER -u "$1" pfs-create CLM >/dev/null 2>&1; echo "join-create-rc $?"
+hammer2 -s $R -t MASTER -u "$1" pfs-create CLM > /dev/null 2> /tmp/h2jn-err; echo "join-under-rc $?"; echo "join-under-err $(grep -v '^$' /tmp/h2jn-err | head -1)"; rm -f /tmp/h2jn-err; mkdir -p /mnt/h2k; [ "$(cat /sys/block/vdc/serial 2>/dev/null)" = h2wirej ] && mount -t hammer2 /dev/vdc@ROOT /mnt/h2k && hammer2 -s /mnt/h2k -t MASTER -u "$1" pfs-create CLM >/dev/null 2>&1; echo "join-create-rc $?"
 n=0; until [ "$(klog 'sync_slaves pfs CLM clindex 2')" -ge 2 ] || [ $n -ge 150 ]; do sleep 0.2; n=$((n + 1)); done
 echo "join-ticks $n"
 echo "join-passes-clm $(klog 'sync_slaves pfs CLM clindex 2')"
@@ -1769,13 +1769,13 @@ else
 	echo "join-threads-cl unread"; echo "join-threads-clm unread"
 fi
 echo "join-refused-1 $(( $(klog 'sync pass refused on clindex 1') - r0 ))"
-hammer2 -s $R pfs-delete CLM >/dev/null 2>&1; echo "join-delete-rc $?"
+hammer2 -s /mnt/h2k pfs-delete CLM >/dev/null 2>&1; echo "join-delete-rc $?"
 n=0; while { ps -eo comm= > /tmp/h2ps2 && grep -qx 'h2nod-CLM' /tmp/h2ps2; } && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
 if ps -eo comm= > /tmp/h2ps2 && test -s /tmp/h2ps2; then
 	echo "join-threads-clm-after $(grep -cx 'h2nod-CLM' /tmp/h2ps2)"
 else
 	echo "join-threads-clm-after unread"
-fi
+fi; umount /mnt/h2k; echo "join-umount-rc $?"
 GUEST
 cat > "$W/lease.sh" <<'GUEST'
 # lease <step> [args]: H2_LEASE's steps on this guest. mount: CL mounted
@@ -5796,9 +5796,9 @@ fi
 # The join: CLM's own thread is the premise, since a MASTER gets one only
 # where two masters are counted, and it shows the process table is read.
 if [ "$JOIN" = 1 ]; then
-	[ "$(num "$(val B join-create-rc)" 1)" = 0 ] && [ "$(num "$(val B join-threads-clm)" 0)" = 1 ] && [ "$(num "$(val B join-passes-clm)" 0)" -ge 2 ]; check "join: CLM, a local MASTER joining A's registered master, gets its synchronization thread" $? "create rc $(val B join-create-rc), h2nod-CLM threads $(val B join-threads-clm), its passes $(val B join-passes-clm) after $(val B join-ticks) ticks"
+	[ "$(num "$(val B join-under-rc)" 0)" != 0 ] && [ "$(num "$(val B join-create-rc)" 1)" = 0 ] && [ "$(num "$(val B join-threads-clm)" 0)" = 1 ] && [ "$(num "$(val B join-passes-clm)" 0)" -ge 2 ]; check "join: CLM, a local MASTER joining A's registered master, gets its synchronization thread" $? "under B's rows rc $(val B join-under-rc) ($(val B join-under-err)), on vdc create rc $(val B join-create-rc), h2nod-CLM threads $(val B join-threads-clm), its passes $(val B join-passes-clm) after $(val B join-ticks) ticks"
 	[ "$(num "$(val B join-threads-cl)" 9)" = 1 ] && [ "$(num "$(val B join-refused-1)" 1)" = 0 ]; check "join: the remote master's slot gets no synchronization thread" $? "h2nod-CL threads $(val B join-threads-cl), refusals on clindex 1 $(val B join-refused-1)"
-	[ "$(num "$(val B join-delete-rc)" 1)" = 0 ] && [ "$(num "$(val B join-threads-clm-after)" 1)" = 0 ]; check "join: CLM's delete stops its thread" $? "delete rc $(val B join-delete-rc), h2nod-CLM threads after $(val B join-threads-clm-after)"
+	[ "$(num "$(val B join-delete-rc)" 1)" = 0 ] && [ "$(num "$(val B join-threads-clm-after)" 1)" = 0 ] && [ "$(num "$(val B join-umount-rc)" 1)" = 0 ]; check "join: CLM's delete stops its thread" $? "delete rc $(val B join-delete-rc), h2nod-CLM threads after $(val B join-threads-clm-after), vdc's unmount rc $(val B join-umount-rc)"
 fi
 # The slot hold: the device's free inside a reader's hold is the premise,
 # read from the log's order; without it the arm drove nothing.
