@@ -924,6 +924,14 @@ hammer2_xop_retire(hammer2_xop_head_t *xop, uint32_t mask)
 	WARN_ON_ONCE(xop->norder != 0);
 
 	/*
+	 * Linux: hammer2_xop_start() takes the places.  A seek that finds its
+	 * file on several masters ends the XOP it has without a start, and gave
+	 * up a place that was another XOP's or nobody's.
+	 */
+	if (xop->desc == NULL)
+		xop->flags |= HAMMER2_XOP_UNDEPENDED;
+
+	/*
 	 * The inode is only held at this point, simply drop it.
 	 *
 	 * XXX Linux: ip3 and ip4 first, while ip1 and ip2 are there to compare
