@@ -7633,7 +7633,7 @@ slave's ROOT unmounted caused it, and the log says otherwise:
   `from empty base` at all. The mounted-slave and unmounted-slave
   controls are likewise clean.
 - Reproductions built on the write (20000 files, slave mounted and
-  unmounted, on both the current module and the one from `7a3c69d`)
+  unmounted, on both the current module and the one from `f93d229`)
   have not produced it either.
 
 What the log does show, at its own times:
@@ -7706,7 +7706,7 @@ now let a run answer.
 
 The module under test is named by build id, not assumed: the trace
 carries `hammer2 3f6a8c17722e58602763a6b32f4504d3bdd9b699`, and the
-build of `4d89d8d` against the same kernel tree carries
+build of `ecf9b2d` against the same kernel tree carries
 `srcversion 484910DDC5D95644E786D54`, so this log is not the current
 tree. It is one run read twice: `stock-kasan.log` and `dbg6-dmesg.txt`
 are two `dmesg` saves of the same ring, 1784 and 1828 lines with the
@@ -8126,7 +8126,7 @@ inside `hammer2_sync_setflush()`. The nesting `#0 h2ch_inode` ->
 the insertion, and the class scheme names both INDIRECT chains in it
 identically because it prints type and level and not keybits, which is
 what the held-chain dump beside it was added to separate. It is a
-reporting artifact of the class scheme, as `b2b8e3a` recorded, and the
+reporting artifact of the class scheme, as `354d236` recorded, and the
 assert is the thing that actually broke.
 
 Third, and this is why the fault presented as silent corruption in a
@@ -9347,7 +9347,7 @@ Both remaining directions were then built and run, and both fail, so the
 pair is what a later session needs rather than either alone.
 
 - Capping `keybits` to one below the parent and leaving `ncount` at 128
-  (`e25ca9e`): the block keeps a 16 KiB allocation for a 32-key span, holds
+  (`833f95f`): the block keeps a 16 KiB allocation for a 32-key span, holds
   32 entries, fills at once, splits again, and the freemap dies --
   `no block of radix 14 for type 2`, then `no block of radix 10 for type 1`
   ten times, `modify error 00000020` on `0x440/5` and nine times on `0x4c0/6`,
@@ -9798,12 +9798,12 @@ creates, not a port rewrite of the loop.
 ## The pass livelock dates from the slave-newer branch, 2026-10-13
 
 The livelock has a commit. The branch `if (n < 0 && chain->bref.modify_tid >
-sync_tid)` was added by `a2804b9` on 2026-10-12, and every log showing the
+sync_tid)` was added by `8c8485c` on 2026-10-12, and every log showing the
 livelock postdates it. Counting the keys the sync thread inserts, per log:
 
 | log | distinct focus keys | attempts per key | key range reached |
 | --- | --- | --- | --- |
-| before `a2804b9` | (none kept) | | |
+| before `8c8485c` | (none kept) | | |
 | the 04:40 hang log | 1001 | 1 | 0x400 .. 0x7e8 |
 | run 2, after it | 180 | 69 | 0x400 .. 0x4ff |
 
@@ -9813,7 +9813,7 @@ at 0x4ff. The branch advanced the local scan and not the XOP, where every other
 arm of the same switch advances both, so the master's scan stayed on the same
 focus and the next iteration compared the same pair again.
 
-`36d664b` reverts it to upstream's unguarded `n < 0` arm, which destroys the
+`4c4d348` reverts it to upstream's unguarded `n < 0` arm, which destroys the
 stale local chain and lets the scan move on. The run to confirm it is in
 flight; the reading that decides is the distinct-key count and the maximum key
 reached, not the total number of inserts.
@@ -9992,12 +9992,12 @@ Two consequences:
 
 1. The guard is not re-addable in the shape it had, and the two measurements
    separate into a hard hang and a slow stall, distinguished by one line.
-   `a2804b9` set `advance_local = 1` inside the guard. A reproduction of the
-   guard that omitted that line (the shape committed at `ccb7b1c`) re-entered the
+   `8c8485c` set `advance_local = 1` inside the guard. A reproduction of the
+   guard that omitted that line (the shape committed at `fc95863`) re-entered the
    same arm on the same chain with the same `n = -1` and never left it: the pass
    hung in 122 s and the unmount stayed busy until the guest restarted. Restoring
    the line removes the hang, and does not remove the stall: with it,
-   `a2804b9`'s own reading is 180 distinct keys attempted 69 times, which is the
+   `8c8485c`'s own reading is 180 distinct keys attempted 69 times, which is the
    XOP side of the pair never moving. So the two fields are load-bearing and
    neither is sufficient -- `advance_local` alone stops the hang and leaves the
    XOP static, and no advance at all hangs outright.
@@ -11134,7 +11134,7 @@ trusted as the answer:
   line among them.
 
 The attribution is being measured rather than argued: the session's own starting
-commit `2511e7a` is built in a worktree and the same gate run against it. If the
+commit `d3fa2ec` is built in a worktree and the same gate run against it. If the
 baseline fails too, the failure predates this work; if it passes, the bound is
 the cause and the bound is what gets changed.
 
@@ -11143,10 +11143,10 @@ the cause and the bound is what gets changed.
 The split bound converged the cluster and broke block allocation, and a gate
 found it. `test-enospc.sh` on the bound reported one failure, the dedup
 exerciser, which passes on this tree. Attributed by measurement rather than
-argument: the session's own starting commit `2511e7a` was built in a worktree
+argument: the session's own starting commit `d3fa2ec` was built in a worktree
 and the same gate run against it.
 
-    baseline 2511e7a:  file A allocated 64 blocks for 64 blocks of data
+    baseline d3fa2ec:  file A allocated 64 blocks for 64 blocks of data
                        the duplicate cost 3 blocks  -> shared   -> 0 failures
     with the bound:    file A allocated 387 blocks for 64 blocks of data
                        the duplicate cost 324 blocks -> not shared -> 1 failure
@@ -11175,7 +11175,7 @@ gate whose subject is not the cluster, on the reasoning that a change to
 
 | tree | file A blocks for 64 of data | duplicate cost | dedup | failures |
 | --- | --- | --- | --- | --- |
-| baseline `2511e7a` | 64 | 3 | shared | 0 |
+| baseline `d3fa2ec` | 64 | 3 | shared | 0 |
 | bound writing nbytes too | 387 | 324 | own media | 1 |
 | bound writing ncount alone | 64 | 3 | shared | 0 |
 
@@ -11331,7 +11331,7 @@ the empty-base hpanic, which is what the record's separate entry describes
 from the syncer's side. One trigger, two sinks, and both are this script's
 detach landing during a live run.
 
-The fix is in two commits, `8f985ef` for `cluster-sync.sh` and `ae71c74` for
+The fix is in two commits, `c2b8028` for `cluster-sync.sh` and `8366082` for
 `cluster-quorum.sh`, which carried the identical `rc=$?` followed by only the
 124 test and then an unconditional detach. Both now read the guest half's exit
 before anything is inferred from its output: exit 2 and a COULD-NOT-RUN line
@@ -11349,7 +11349,7 @@ checks have not yet been read on the fixed tree.
 
 ## The guard against the live detach still detached, 2026-10-13
 
-`8f985ef` read the guest half's exit before inferring failures from its
+`c2b8028` read the guest half's exit before inferring failures from its
 output. That half of it worked: the same run shape came back as one
 COULD-NOT-RUN line rather than fifteen FAILs. It also detached the disks in
 the same arm, which is the fault the guard was written to prevent, and the
@@ -11374,7 +11374,7 @@ Two things were wrong, and both are mine:
   and the evidence that would have named it was thrown away by the same
   commit that was written to preserve evidence.
 
-`6dfba0c` routes every detach in the script through `detach_disks`, which
+`498c802` routes every detach in the script through `detach_disks`, which
 asks a running guest to unmount and rmmod and detaches only when the guest
 reports no hammer2 mount left; a guest that will not release them is left
 alone and the helper returns 1. The drop arm keeps the guest's output beside
@@ -11467,7 +11467,7 @@ The fix is the NULL guard the entry already has, applied to the loop, marked
 
 ## The run that proves the fix is the run the guard let through, 2026-10-13
 
-The fix for the chain_ref NULL fault is in `e3db258`, and the proof run for it
+The fix for the chain_ref NULL fault is in `87f2118`, and the proof run for it
 is the run the concurrent-run guard should have blocked.
 
 Two `cluster-sync.sh` runs started at once: pid 8794 from the monitor's own
@@ -11535,7 +11535,7 @@ the count. 20035 is 35 plus `bigdir` alone -- `NBIG2`'s 20000 files were
 never written. The count was right and the reason for it was one line up in
 the guest half.
 
-`5ab69a0` forwards `NBIG2`. The check that would have caught it earlier is
+`f01a543` forwards `NBIG2`. The check that would have caught it earlier is
 the one already there: a `set -u` variable used in the guest half and not in
 the `$RUN` argument list is a name the host can compare, and nothing does.
 
@@ -11569,18 +11569,18 @@ on that nothing compared against what the phase actually does.
 The P4 row in `doc/README.roadmap.md` describes the 2026-10-11 interrupted
 phase as "built and failed on a measured convergence defect", and the NBIG2
 defect found on 2026-10-13 does not make that false. `git log -S"NBIG2"`
-puts the variable's introduction at `05b859f`, 2026-10-12, a day after the
+puts the variable's introduction at `e55e9dc`, 2026-10-12, a day after the
 run the row is about:
 
-    05b859f  2026-10-12  The interrupt probe bounds its mounts and finds a
+    e55e9dc  2026-10-12  The interrupt probe bounds its mounts and finds a
                          flush defect
-    5ab69a0  2026-10-13  Phase 4 could never run
+    f01a543  2026-10-13  Phase 4 could never run
 
-`05b859f` added `NBIG2` in three places -- the host default, the guest's
+`e55e9dc` added `NBIG2` in three places -- the host default, the guest's
 backlog loop, and the host's own `want_files=$((35 + NBIG + NBIG2))` count --
 and not to the `$RUN` line, which still read `NBIG=$NBIG H2DEBUG=$H2DEBUG`.
 So the phase was reachable before that commit and unreachable from it, for
-one day, until `5ab69a0`.
+one day, until `f01a543`.
 
 That is why the two readings of this phase disagree and neither is wrong:
 the 2026-10-11 entries describe a phase that ran and reached the copy, and
@@ -11589,7 +11589,7 @@ row was not corrected for this, because its sentence is about its own run;
 the regression is recorded here instead, which is where a dated observation
 belongs rather than in a live row whose claim is still true.
 
-The class this belongs to is the same one `5ab69a0` and the sweep closed:
+The class this belongs to is the same one `f01a543` and the sweep closed:
 a value the host computes, the guest half evaluates under `set -u`, and the
 forwarding list does not carry. Three scripts quote their heredoc, so the
 guest evaluates their variables; all three now forward every name their
@@ -12603,7 +12603,7 @@ failed.
 `doc/README.status.md` described this file's marks as including "the slave-side
 errors upstream discards rolled up, so a slave that failed to take a chain is
 not marked synchronized and the next pass retries it". The rollup was tried
-and reverted on 2026-10-13 (`a591c19`, "The slave-side error rollup aborted the
+and reverted on 2026-10-13 (`e6e6d9f`, "The slave-side error rollup aborted the
 pass and is reverted"), because aborting the pass on the first slave-side
 failure retried the same early keys. The row now states the counts and the
 reverted rollup instead. `test-inventory.sh` reads the line count and the mark
@@ -12898,12 +12898,12 @@ refutation was measured against.
    holds. **This reads the arm as one condition and it is two.** See "The
    key-losing destroy has two arms" below: the compare arm is not the arm that
    lost these keys.
-3. A guard was written for exactly this: `a2804b9`, 2026-10-12, "A sync pass
+3. A guard was written for exactly this: `8c8485c`, 2026-10-12, "A sync pass
    keeps a slave chain newer than the state it copies",
    `if (n < 0 && chain->bref.modify_tid > sync_tid)` keep it and leave the inode
    unstamped. Its own reading: destroys inside the write 82 to 0, the slave's
    inode, data and dirent equal to the master's, 0 lines differing.
-4. The guard was reverted: `36d664b`, 2026-10-13, "The slave-newer branch
+4. The guard was reverted: `4c4d348`, 2026-10-13, "The slave-newer branch
    livelocked the pass and is reverted". The reason is mechanical and specific:
    it set `advance_local = 1` and not `advance_xop`, where every other arm of
    the same switch advances both, so the master's scan stayed on the same focus
@@ -12920,7 +12920,7 @@ tested against both rather than a new number.
 **It is not written, and the reason is the one piece not yet settled.** Keeping
 the newer slave chain and advancing both sides is the obvious correction, but
 the revert's own stated cause does not survive reading the code, so the livelock
-is not yet explained well enough to fix blind. `36d664b` says the guard "advanced
+is not yet explained well enough to fix blind. `4c4d348` says the guard "advanced
 the local scan alone" and the master's scan "stayed on the same focus"; but
 `hammer2_chain_next()` computes `key_beg = chain->bref.key + (1 <<
 chain->bref.keybits)`, so the local scan does move past a kept chain by key.
@@ -12978,7 +12978,7 @@ What is settled is the arm, not the reason the scan ends: the destroyed keys are
 taken by the end-of-scan sweep, not by the compare, and the sweep does not look
 at what it deletes.
 
-Consequence for the fix: the guard that worked (`a2804b9`) tested
+Consequence for the fix: the guard that worked (`8c8485c`) tested
 `chain->bref.modify_tid > sync_tid` at the top of the `n < 0` arm, which covers
 both paths into it, but the record's attribution of the loss to the compare arm
 named the wrong path. The counters added here (`newer`, `sweep` in the `filekeys`
@@ -12999,19 +12999,19 @@ again. The list above is the 2026-10-13 edition and is superseded by this one.
 
 ### Changes reverted
 
-1. **The slave-newer guard, as written at `a2804b9`.** Kept a chain whose
+1. **The slave-newer guard, as written at `8c8485c`.** Kept a chain whose
    `bref.modify_tid` exceeded the pass's `sync_tid`, set `advance_local = 1`, and
-   returned without destroying. `a2804b9`'s reading: destroys inside the write
+   returned without destroying. `8c8485c`'s reading: destroys inside the write
    82 to 0, the slave converged. Later the same day the record blamed it for a
    livelock; see items 2 and 3.
-2. **The same guard with the advance line dropped** (committed `ccb7b1c`).
+2. **The same guard with the advance line dropped** (committed `fc95863`).
    Re-enterable on the end-of-scan path, which sets `n = -1` on every iteration,
    so skipping the destroy with no advance re-enters the same arm on the same
    chain forever. Measured 2026-10-14: the pass hung, `kworker/5:1 blocked 122 s`
    in `hammer2_chain_lock` under `hammer2_inode_chain_flush`, the unmount busy
    until the guest restarted. The advance line is load-bearing; its absence is
    the difference between a hang and a stall.
-3. **The slave-side error rollup** (`a591c19`, tried, reverted). Rolls a slave
+3. **The slave-side error rollup** (`e6e6d9f`, tried, reverted). Rolls a slave
    error up to abort the pass; the next pass retries the same early keys. Also
    the better candidate for the 2026-10-13 180-keys-69-times count, which was
    attributed to item 1 alone without isolating the two.
@@ -13210,7 +13210,7 @@ What the two runs' full accounting actually shows, and it is the same in both:
 `n<0` equals the destroy count and equals `newer` in both, and no pass swept. So
 both runs destroyed through the **newer** arm --
 `chain->bref.modify_tid > sync_tid` on the compare -- which is the condition
-`a2804b9` guarded. The failing run's `n<0 66` is 66 compare destroys, not a
+`8c8485c` guarded. The failing run's `n<0 66` is 66 compare destroys, not a
 sweep, and the entry that read it as a sweep is refuted here.
 
 That also means the burst shape ("no compare between the destroys") was never
@@ -13231,7 +13231,7 @@ Consequences:
 
 ## The newer arm keeps its key and the shallow interruption converges, 2026-10-14
 
-The fix at `de483a9` was run and it fired, which is the before-and-after the
+The fix at `a49bf84` was run and it fired, which is the before-and-after the
 earlier entries lacked.
 
 | | before the fix | with the fix |
@@ -13473,7 +13473,7 @@ keys. This one states what the evidence supports and stops there.
 
 So the pass destroyed slave chains whose keys the master holds. That is the
 defect, it is the same defect the 66-key run showed, and it has been stated the
-same way since `1e18971`: **the master-side scan does not present a key the
+same way since `5f2d937`: **the master-side scan does not present a key the
 master's media holds, so the pass reads the slave's copy as a key the master no
 longer has and deletes it.**
 
@@ -13590,7 +13590,7 @@ never established.
 So the compare read each of the three as a key the master's scan did not present,
 destroyed the slave's copy, and the master's media holds all three. The defect is
 the master-side scan omitting keys its own media holds, and it has been stated
-that way since `1e18971`; what was missing was a failing run with the counters
+that way since `5f2d937`; what was missing was a failing run with the counters
 on, which this is.
 
 **Two earlier claims are refuted by the same run.**
@@ -13631,7 +13631,7 @@ snapshot, and this is the scan **jumping over** a live key partway through and
 presenting a higher one. The local chain's key was never offered.
 
 The instrument is a print on the destroy, `destroy focus <key>/<type> local
-<key>/<type>` (`285cc2f`), and it is a reading either way: a focus key above the
+<key>/<type>` (`815fea9`), and it is a reading either way: a focus key above the
 destroyed key confirms the jump, and a focus equal to or overlapping the local
 key refutes this entry and puts the defect back on the compare itself. Both
 outcomes are recorded here so the print is not read as confirming a theory.
@@ -13728,7 +13728,7 @@ cannot repair damage already done.
 
 ## The scanall fix removes the sweep and hangs the pass, 2026-10-15
 
-The fix at `e5a6ca7` (`error = HAMMER2_ERROR_EIO` when
+The fix at `639aff0` (`error = HAMMER2_ERROR_EIO` when
 `hammer2_inode_chain()` cannot resolve the element) does what it says and the run
 shows the cost.
 
@@ -13783,7 +13783,7 @@ timing change is the third distinct way this pass has been made to hang, and the
 next change has to be checked against all three -- no advance and it re-enters the
 same arm, an advance with a stale XOP stalls, and the deferral push blocks.
 
-State: the change is reverted (`3dec73b`), the tree carries only the newer-arm
+State: the change is reverted (`c25364d`), the tree carries only the newer-arm
 keep, and the producer of the sweep -- `hammer2_xop_scanall()` reporting completion
 for an element it could not resolve -- is proven and unfixed.
 
@@ -13836,7 +13836,7 @@ so `localp` prints **`chain`** and `masterp` prints **`parent`**. On the insert 
 `000000002e5f6980`). The element resolves; the local *scan* is exhausted, which is
 the ordinary state the insert arm exists for.
 
-So the guard added at `becb470` is dead code: it tests `parent == NULL`, and
+So the guard added at `f87f99e` is dead code: it tests `parent == NULL`, and
 `parent` is never NULL on this path. It is reverted, and the print is corrected to
 label its two fields for what they hold (`focus`, `local`) rather than for the
 pointer that happened to be passed.
@@ -14374,7 +14374,7 @@ build's `fail_alloc_after` before the SLAVE's `pfs-create` with a new
 allocations the thread's first pass makes are refused through the freemap
 path a full volume refuses them on, and nothing on the host times the window.
 `H2_KO` loads a module built elsewhere, which is how the control was run: the
-tree at `7f458c2` with only the knob added. Two placements of the phase were
+tree at `a9c1e55` with only the knob added. Two placements of the phase were
 wrong first and are kept in the script's comment: with the files written after
 phase 2, mounted or with the slave's ROOT unmounted, the thread copied nothing
 at all (`cluster-run-20261016-062330`, `-063323`: 0 updates after phase 2 in
@@ -14465,7 +14465,7 @@ down and stops at each child inode (the 2026-10-15 entries above: 3873 copied,
 set a line earlier, which is the tautology the 2026-10-16 review found. And the
 flush the tautological gate let through on every pass costs an idle pass 0.94
 ms median, 1.34 ms p90, 2.62 ms max over 82 idle-classified passes against a
-5.12 s cadence (`7f458c2`). A gate that chose would need a per-pass reading of
+5.12 s cadence (`a9c1e55`). A gate that chose would need a per-pass reading of
 every mutation the pass can make, actions and stamps both, and the plan refused
 a parallel dirty bit without that coverage proved; at two orders below the
 cadence the proof is not worth its risk, and `hammer2_vfs_sync_pmp()` spends the
@@ -14481,7 +14481,7 @@ tenth of the cadence.
 reports. Re-read from `root-before` to `completed` with the two prints that
 stood between them removed, 153 idle passes (no insert, replace, destroy or
 stamp since the previous flush) take 0.03 ms median, 0.05 ms p90, 25.45 ms
-max; the 4 busy passes 0.17 ms median, 11.45 ms max. The 0.94 ms of `7f458c2`
+max; the 4 busy passes 0.17 ms median, 11.45 ms max. The 0.94 ms of `a9c1e55`
 was the cost of two serial-console prints inside its own window, as that
 entry's last sentence allowed; the decision above was taken on the larger
 number and holds by a wider margin on the smaller.
@@ -14596,7 +14596,7 @@ One class finding on the way: the `DEFER` ledger gate's population was
 invisible to it in both directions. `test/` joined the population and the
 row was added; the gate reads 7 markers, 7 rows.
 
-An independent adversarial round over `fbcc31e` (one round, 2026-10-16,
+An independent adversarial round over `59f9276` (one round, 2026-10-16,
 rule 10) refused sign-off with six findings, all six applied here, the
 first by correcting this entry. The first was this entry's own: it published 156 reordered, 41
 dropped with 159 delivered and 41 duplicated as seed 7 readings, and the
@@ -14628,7 +14628,7 @@ two paths read the socket unguarded (`--halfclose-at 10 --disconnect-at
 trace fails the population check, an emptied `dropped` field fails three
 checks and the count stays 35.
 The third round found the two stale counts this paragraph carried and
-returned sign-off at `b375897`.
+returned sign-off at `48c7c08`.
 
 ## The cluster message core, with the kernel in the loop, 2026-10-16
 
@@ -14745,13 +14745,13 @@ every kept run, and the record dates the pattern change between the third
 and fourth runs. The second round refused on the fix to one of the notes,
 which had recounted two files' upstream marks against DragonFly where the
 rows name the FreeBSD port; the rows went back to the measured 18 and 8.
-The third round returned sign-off at `31e1011`, with every number traced
+The third round returned sign-off at `2fd2cd4`, with every number traced
 to a kept run and the cheap gates clean.
 
 ### Static readings over the message core
 
 Neither host instrument had read the three carried files, so both were
-run at `db0ee05` against linux-7.3-rc5 on 2026-10-16, each with its
+run at `3a08860` against linux-7.3-rc5 on 2026-10-16, each with its
 control reported first: `analyze.sh`'s planted null dereference and
 `smatch.sh`'s planted double free (smatch at `5189e3fb`). Every
 candidate was checked against DragonFly's `sys/kern/kern_dmsg.c` and
@@ -14774,7 +14774,7 @@ read are the first run's rows at their current line numbers, less the
 `hammer2_inode.c` row, which no longer reports. The three new ones are
 one shape:
 
-<!-- citations at 0073ebc -->
+<!-- citations at 63b7a83 -->
 
 | candidate | both lines upstream | disposition |
 |---|---|---|
@@ -14799,8 +14799,8 @@ The debug-kernel run above named kmemleak and read only the kernel log,
 where kmemleak writes nothing: its report is `/sys/kernel/debug/kmemleak`
 after a scan, which `cluster-sync.sh` reads and `cluster-dmsg.sh` did not.
 The scan was added before `rmmod`, with the six-second wait the scanner's
-age rule needs, and read as a check (`a7c4eef`). On `7.3.0-rc5` with
-`PROVE_LOCKING` and kmemleak, module built at `4e20bad` from linux-7.3-rc5,
+age rule needs, and read as a check (`5ad1b49`). On `7.3.0-rc5` with
+`PROVE_LOCKING` and kmemleak, module built at `9139309` from linux-7.3-rc5,
 kept as `dmsg-run-20261016-223228`: 32 checks, 0 failed, kmemleak 0
 entries naming the module, the held unmount 10827 ms with the shutdown
 line 0 to 1 against a 33 ms control, the module unloading with 0 threads left. The KASAN kernel was then rerun with the same script, the guest
@@ -14818,12 +14818,12 @@ reader had lost its directory (`/var/log/udevd` was gone under a running
 `s6-log`). That is the guest's fault and not the port's; the directory
 was recreated and the logger killed so `s6` respawned it, and
 `script/xfstests.sh` now runs `udevadm settle -t 10` before the device
-setup and reports SETUP rather than hanging (`e5c990f`). The same commit
+setup and reports SETUP rather than hanging (`0321e0f`). The same commit
 expands a group argument on the guest with `check -n`, since the per-test
 loop had split `-g quick` into two words.
 
 **The group before the fixes**, `h2debug-rc5` (7.3.0-rc5, lockdep), the
-module at `9b3e78e`, kept as `doc/history/xfstests-quick-2026-10-17.log`:
+module at `58466ad`, kept as `doc/history/xfstests-quick-2026-10-17.log`:
 132 of 646 executed, 514 not run, `log: bug 0 oops 0 warn 0`. The
 runner counts a test among the not-run when `check` lists it under `Not
 run:` in its own batch, and every listed reason was a declared absence
@@ -14849,12 +14849,12 @@ Against the earlier list three tests were new:
   last of them a walk of every module's per-cpu area for every possible
   CPU, four times per chain.
 
-**The fixes.** `baf7013`: each `hammer2_devvp` samples its bdev
+**The fixes.** `7498dfe`: each `hammer2_devvp` samples its bdev
 mapping's `wb_err` at open; `hammer2_vfs_sync_devs()` flushes every
 device of a PFS and advances the sample, raising an error on the super
 block's `errseq`; `sync_fs` calls it after the PFS sync and `fsync`
 folds it into the inode mapping so the descriptor reports it once.
-`9e4fa44`: the registry takes keys from a static pool of 256 in module
+`395ef6d`: the registry takes keys from a static pool of 256 in module
 data, which the module address tree answers at once, and registers a
 dynamic key only past the pool.
 
@@ -14923,7 +14923,7 @@ the port's or the harness's, and five are fixed:
   since the page cache path was written. DragonFly has no such hole:
   its `hammer2_vfs_sync_pmp()` scans every vnode for dirty buffers and
   requeues the inode behind them. `hammer2_writepages()` now queues the
-  inode after its writes (`c70862f`); the zero range also takes a
+  inode after its writes (`3991534`); the zero range also takes a
   write's modification time. After the fix both probes read the new
   bytes after the remount with no scrap line. `script/storm.sh` gained
   the quiet mapped write as a per-cycle check, and the check reads the
@@ -14932,19 +14932,19 @@ the port's or the harness's, and five are fixed:
   compares before and after a remount. The format stores unsigned
   microseconds and the super block declared no range, so the values
   wrapped in the conversion. `s_time_min` and `s_time_max` now name
-  the range (`d40bc3f`).
+  the range (`26a4972`).
 - `generic/467` opens unlinked but still open files by handle and the
   decoder answered ESTALE on the zero link count. ext4 answers that
   case from the inode cache; the refusal now applies only when no
-  struct inode is attached (`eb22cc6`).
+  struct inode is attached (`782448d`).
 - `generic/738` and `798` failed only on two stderr lines
   `newfs_hammer2` prints on Linux, where the sysctl it asks for the
   VFS version does not exist. The adapter's wrapper drops those two
-  lines (`6bb63a3`); 634's output carried them too.
+  lines (`86b05d4`); 634's output carried them too.
 - `generic/519` reads FIBMAP for every block of a sparse file and
   checks that no two physical ranges overlap. `->bmap` returned
   512-byte sectors where the ioctl counts filesystem blocks, so every
-  address was 128 times too large (`d905164`). With the unit right the
+  address was 128 times too large (`f48aeeb`). With the unit right the
   test still fails, and that is the format's: its three 1 MiB writes
   of one byte value are forty-eight identical blocks, dedup stores
   them once, and every block reports physical block 3264. The
@@ -14959,7 +14959,7 @@ measurement, and the next entry measured a different one, the PFS
 check under the mount lock.
 
 **The six on the fixed module**, `h2debug-rc5`, module built from the
-tree at `6bb63a3`, kept as `doc/history/xfstests-6fix-2026-10-17.log`:
+tree at `86b05d4`, kept as `doc/history/xfstests-6fix-2026-10-17.log`:
 467, 610 and 634 passed in 4 s each, 738 in 29 s, 798 in 3 s, 519
 failed on the dedup overlap alone, `log: bug 0 oops 0 warn 0`.
 
@@ -14970,7 +14970,7 @@ failed on the dedup overlap alone, `log: bug 0 oops 0 warn 0`.
 placement is the hand probe above: the byte it reads is the byte the
 unfixed module returned as the old value.
 
-**Audit of the five fixes.** An independent review of `5efbad7..6bb63a3`
+**Audit of the five fixes.** An independent review of `185ce1d..86b05d4`
 attacked six claims: the lock state of every writeback caller, the
 transaction bracket's exits, the FIBMAP shift against the radix bits,
 the timestamp range against the conversion, the handle decoder's read
@@ -14986,7 +14986,7 @@ has, and the comment now says so. No code changed.
 
 `generic/604` writes 501 files, unmounts in the background and mounts
 the same device ten milliseconds later. Ten runs on `h2debug-rc5`,
-module built from `b8f2266`, kept as
+module built from `375795a`, kept as
 `doc/history/xfstests-604-before-2026-10-17.log`: 10 of 10 failed on
 `mount: /mnt/h2xscratch: /dev/vdc already mounted or mount point busy`.
 The guest's log carried 10 `hammer2_get_tree: PFS already mounted!`
@@ -15008,7 +15008,7 @@ mount is still refused. The counter and not `pmp` is waited on, since
 the unmount may free `pmp`.
 
 **After**, the same ten runs on the same guest with the module built
-from `b8f2266` and this change, kept as
+from `375795a` and this change, kept as
 `doc/history/xfstests-604-fixed-2026-10-17.log`: 10 of 10 passed,
 `log: bug 0 oops 0 warn 0`, `rmmod exit 0`. The guest's log carried 10
 `PFS unmounting, waiting` lines and 0 `PFS already mounted!`, so every
@@ -15039,7 +15039,7 @@ checkpatch deviation set unchanged at 1373 hits.
 
 ## Coccinelle, first run, with each candidate triaged, 2026-10-17
 
-`script/cocci.sh` (`1a083d4`) runs the kernel's semantic patches over
+`script/cocci.sh` (`2cb3f7f`) runs the kernel's semantic patches over
 the module through `make coccicheck MODE=report`, one patch per run,
 against linux-7.3-rc5 with `spatch` 1.3.3. The quick group's reread
 above recorded Coccinelle as not installed. Installed, it read nothing
@@ -15099,12 +15099,12 @@ three in `kern_dmsg.c` (`:48` and `:51`, the two print macros, and
 `:67`, the `KDMSG_DEBUG` hold macro). The two OCaml patches,
 `api/check_bq27xxx_data` and `null/badzero`, are listed as not run.
 
-The final script on a worktree at `6ec0430`, before the edit below:
+The final script on a worktree at `8aa2773`, before the edit below:
 both controls ok, 7 candidates from 73 patches, 2 not run, 0 failed,
 exit 0 in 33 s at `J=4`, the same seven the hand loop read, so the
 macro file added no candidate.
 
-<!-- citations at 6ec0430 -->
+<!-- citations at 8aa2773 -->
 
 | candidate | patch | origin | disposition |
 |---|---|---|---|
@@ -15155,10 +15155,10 @@ fix build failure of struct delegation", for-next, 2026-10-14), and the
 commit message names the glibc change. The clone here was at `3e1ee80`;
 `a952ecb` was cherry-picked onto a local branch, `h2-locktest`, and the
 suite rebuilt with no error. `script/xfstests.sh` now prints the suite's
-commit with every run (`77986ef`).
+commit with every run (`ef2c555`).
 
 **Before**, generic/131, 571, 786 and 787 on `h2debug-rc5` with the
-module at `731318e`, kept as
+module at `7205617`, kept as
 `doc/history/xfstests-lock-before-2026-10-17.log`: 131, the POSIX lock
 test, passed in 4 s; 571, 786 and 787 were not run, "Require fcntl
 setlease support" and twice "Require fcntl setdeleg support".
@@ -15182,7 +15182,7 @@ why the five set it bare. DragonFly has no leases to carry. Both of the
 port's tables now set it, marked `/* Linux */`.
 
 **After**, the same four on the same guest with the module carrying the
-change, `c63211c`, kept as `doc/history/xfstests-lock-setlease-2026-10-17.log`: 4 of
+change, `7376ee4`, kept as `doc/history/xfstests-lock-setlease-2026-10-17.log`: 4 of
 4 executed, 0 not run, 0 failed; 131 in 4 s, 571 in 9 s, 786 in 4 s,
 787 in 9 s, `rmmod exit 0`, `log: bug 0 oops 0 warn 0`. During 787 the
 guest ran `locktest -F` against `/mnt/h2xtest/dirdeleg`, so directory
@@ -15202,7 +15202,7 @@ one by one, and nothing had read them since: `003`, `313`, `423` and
 `258` as timestamps "this port does not store as the tests expect",
 `228`, `306` and `409`/`410`/`411` as surfaces this port "does not carry
 or declares", and `732` with the double mounts. Each was rerun alone on
-`h2debug-rc5` with the 1.0.36 module (`3b71246`), kept as
+`h2debug-rc5` with the 1.0.36 module (`e5d8bf2`), kept as
 `doc/history/xfstests-ten-before-2026-10-17.log`: 10 of 10 failed, `log:
 bug 0 oops 0 warn 0`. Read against its expected output, each failure is
 one of these:
@@ -15220,7 +15220,7 @@ one of these:
 So five of the ten were the port's, and the old clause had read each of
 the five as the format's or as a surface not carried.
 
-**Device nodes, fifos and sockets** (`ccd62e8`). `hammer2_igetv()` gave
+**Device nodes, fifos and sockets** (`62e6db7`). `hammer2_igetv()` gave
 every inode that is not a directory or a symlink the regular-file
 operations. A device node opened as an empty regular file, so `306`'s
 write met the file write path's `EROFS`, a read of it would have met end
@@ -15232,7 +15232,7 @@ socket its type alone (`hammer2_inode.c:773-790` upstream);
 `doc/history/xfstests-special-2026-10-17.log`: `306` passed in 5 s, and
 `423` reported the ctime ordering alone, the device numbers right.
 
-**An extending allocate racing a write** (`ce98b3c`), found while
+**An extending allocate racing a write** (`1d0b25f`), found while
 reading `->fallocate` for `228`: its comment said the VFS holds `i_rwsem`
 for the call, and `vfs_fallocate()` takes no inode lock at 6.15 or 7.3
 (`fs/open.c:337-338`). ext4 takes `inode_lock()` and
@@ -15246,19 +15246,19 @@ to 2048 bytes into the step the child is about to write, every write
 must read back, and the overlapping allocates are counted. On a scratch
 volume on `h2debug-rc5`, kept as
 `doc/history/falloc-race-before-2026-10-17.log` and `-after-`: the module
-at `ccd62e8` lost 1001, 765 and 575 of 2048 writes in three runs, every
+at `62e6db7` lost 1001, 765 and 575 of 2048 writes in three runs, every
 one reading zeros, with the size still right because later writes
 re-extended the file; with `i_rwsem` taken around the call, 2048 of 2048
 in three runs over 9,385, 8,986 and 10,713 overlapping allocates, 23
 checks and 0 failures, `debug_locks` 1 and no lockdep report. `tmpfs` on
 the same guest kept all 2048 over 154,897.
 
-**The file-size limit** (`02737b4`). An extending allocate now calls
+**The file-size limit** (`e893302`). An extending allocate now calls
 `inode_newsize_ok()`, as ext4 (`extents.c:4801`, `:4921`) and xfs
 (`xfs_file.c:1228`) do. `228` alone, `doc/history/xfstests-228-2026-10-17.log`:
 passed in 3 s.
 
-**Timestamps, first pass** (`75966cf`). The core stamped `meta` from
+**Timestamps, first pass** (`ab92001`). The core stamped `meta` from
 `hammer2_update_time()`, which read `ktime_get_real_ts64()`, and the
 port's Linux lines then stamped the VFS inode with
 `inode_set_ctime_current()`, which reads the coarse clock through
@@ -15278,12 +15278,12 @@ The instrument is `test/hammer2-times.sh`: objects each stamped by a
 different operation, `stat` at nanosecond resolution, a remount, and the
 same `stat` again, with any ctime earlier than its mtime reported before
 the remount. Kept as `doc/history/times-probe-2026-10-17.log`: on the
-module at `02737b4`, 10 of 13 objects showed a different time after the
+module at `e893302`, 10 of 13 objects showed a different time after the
 remount and the fifo and the device node read ctime before mtime; on
-the module with the change, committed as `75966cf`, 0 of 13 in each of
+the module with the change, committed as `ab92001`, 0 of 13 in each of
 three runs, kernel log clean.
 
-**Timestamps, second pass** (`287e8c0`). An independent review of the four
+**Timestamps, second pass** (`37331ad`). An independent review of the four
 commits against the kernel of record refused the first pass's claim that
 the coarse clock is "the one `current_time()` reads". It is not:
 `current_time()` and `inode_set_ctime_current()` read
@@ -15319,10 +15319,10 @@ of a tmpfs stat and append, a write on the volume and a rename, as
 system calls from one perl process so most rounds land inside a tick,
 counting every renamed file whose ctime is behind its mtime. A fake pass
 is a control that never fired, so the module before the fix is run
-first. Kept as `doc/history/times-probe2-2026-10-17.log`: on `75966cf`,
+first. Kept as `doc/history/times-probe2-2026-10-17.log`: on `ab92001`,
 2 of 14 objects moved across the remount, the mapping and the fifo, and
 1993 of 2000 renamed files read ctime before mtime; on the module with
-the change, committed as `287e8c0`, 0 of 14 and 0 of 2000 in each of
+the change, committed as `37331ad`, 0 of 14 and 0 of 2000 in each of
 three runs, kernel log clean. Those three ran with lockdep off, since the
 group run below had exhausted it, so the guest was cycled and the probe
 run three times more on that module with
@@ -15348,12 +15348,12 @@ with DragonFly are now handed to `check` as `-E` from
 the runner counts and names every test it expunges. A fake pass is a
 batch of nothing but expunged tests, which `check` reports as "Passed
 all 0 tests" with no `Ran:` line, so the runner reads that as
-COULD-NOT-RUN. Both read on `287e8c0`,
+COULD-NOT-RUN. Both read on `37331ad`,
 `doc/history/xfstests-exclude-2026-10-17.log`: `258` beside `001`, "1 of
 1 executed, 1 expunged (generic/258)", exit 0; `258` alone, "every test
 named is expunged", exit 2.
 
-**The quick group on `75966cf`**, `doc/history/xfstests-quick3-2026-10-17.log`:
+**The quick group on `ab92001`**, `doc/history/xfstests-quick3-2026-10-17.log`:
 135 of 646 executed, 511 not run, 14 failed, `rmmod exit 0`, `log: bug 0
 oops 0 warn 0`, the suite at `a6d1f76`. Against the twenty-four of
 `xfstests-quick2-2026-10-17.log`: the five this entry aimed at pass
@@ -15399,9 +15399,9 @@ clock, which makes it the counter-example; "the access time is not
 stored" contradicted `->setattr`, which stores one the caller sets; and
 two counts still said three inode tables where there are four. Four
 readings it could not trace to a kept log were cut back to what the
-logs show. The two messages were reworded before the push (`287e8c0`,
-`0821569`, source trees unchanged), the comment and document sentences
-corrected in `4656c13`, and the figures retraced. Four more rounds
+logs show. The two messages were reworded before the push (`37331ad`,
+`f93f90f`, source trees unchanged), the comment and document sentences
+corrected in `4c4d999`, and the figures retraced. Four more rounds
 followed. The second found the times-probe module hashes named in the
 entry absent from the logs it cited; the third found the ring buffer
 described as read "a minute after the run" where the extract's header
@@ -15410,17 +15410,17 @@ suppressed on its timeout path; the fourth found the buffer's interval
 given as 86 s where its first line is 89 s after `736`'s report and the
 read 382 s after it, and the 34 `run fstests` lines credited to the
 extract's contents when they are the guest buffer's, counted by the
-extract. The summary moved ahead of the timeout exit in `d367ab2`, the
+extract. The summary moved ahead of the timeout exit in `96ce95f`, the
 sentences were rewritten, and the fifth round was clean.
 
-**The quick group on `0821569`**, the exclude list active,
+**The quick group on `f93f90f`**, the exclude list active,
 `doc/history/xfstests-quick4-2026-10-17.log`: 646 listed, 12 expunged,
 the set `check` named equal to the list's, 511 not run, 122 executed,
 and one more, `676`, killed at the runner's 900 s bound before it wrote
 a `Ran:` line; `rmmod exit 0`, the suite at `a6d1f76`. Those counts are
 read from the per-test lines, since the runner's summary line came after
 its timeout exit and this run ended on one; the summary is printed on
-that path since `d367ab2`, driven with the bound at 5 s over `676`,
+that path since `96ce95f`, driven with the bound at 5 s over `676`,
 `doc/history/xfstests-timeout-2026-10-17.log`: TIMEOUT, the FAIL line,
 "0 of 0 executed, 0 not run (none), 0 expunged (none); failed
 generic/676", exit 1. Three failed.
@@ -15511,7 +15511,7 @@ in one build flag, and a ruling the other way replaces it. generic/003
 goes to `test/xfstests/hammer2.exclude` with that reason, under a widened
 second kind, what this port does as DragonFly does it, and
 `H2_XFSTESTS_EXCLUDE=none` against a knob build is how the other reading
-is checked: on the module at `32cc081` built with the knob,
+is checked: on the module at `935f847` built with the knob,
 generic/003 passed once, in 13 s, with the list off
 (`doc/history/xfstests-676-338-003-2026-10-17.log`).
 
@@ -15579,7 +15579,7 @@ required to match the first by count and by an order-independent hash of
 the names, and `test-fixtures.sh` runs it beside the one-entry read; on
 both 4000-entry directories every size agrees, 999 calls at 128 bytes to
 4 at 32 KiB on the short names and 2607 to 8 on `t_readdir_3`'s. Through
-the runner on the rebuilt kernel, module `32cc081`, the first test
+the runner on the rebuilt kernel, module `935f847`, the first test
 after the boot so lockdep was live: generic/676 passes in 405 s, and
 generic/338, whose only failure was the lockdep table, passes in 4 s
 (`doc/history/xfstests-676-338-003-2026-10-17.log`).
@@ -15587,7 +15587,7 @@ generic/338, whose only failure was the lockdep table, passes in 4 s
 **The 6.18 revisit.** The roadmap's rule deferred the one compatibility
 question, a tier at the 6.18 longterm kernel, until after 1.0.0, and the
 September reading was two conditionals. Re-measured by compiling a copy
-of the module at `32cc081` against a prepared v6.18 tree with `make -k`,
+of the module at `935f847` against a prepared v6.18 tree with `make -k`,
 so every file reports (`doc/history/compat-6.18-2026-10-17.log`): seven
 things, the four `fs_bdev_*` calls of the per-mount device claim,
 `->update_time`'s signature with its enum and `generic_update_time()`'s
@@ -15601,7 +15601,7 @@ since fixing one can surface errors hidden behind it, or a maintained
 branch; the list is written into the roadmap row and the
 decision stays where the rule put it, with the maintainer.
 
-**The quick group on `32cc081`**, on the rebuilt kernel with the exclude
+**The quick group on `935f847`**, on the rebuilt kernel with the exclude
 list of thirteen active, `doc/history/xfstests-quick5-2026-10-17.log`:
 646 listed, 13 expunged, 633 with a `Ran:` line, 511 not run, 122
 executed, none failed; `rmmod exit 0`, `log: bug 0 oops 0 warn 0`, the
@@ -15943,7 +15943,7 @@ algorithms, and `hammer2_pfs_snapshot()` copies that meta into the
 snapshot root, so the step-2 pass had been bringing the slave root to
 those defaults every pass and the next inode sync of the cluster root
 bringing it back. The ioctl's snapshots keep upstream's shape. The shim
-gate was found failing at `689f8da`: `hammer2_lk_tryex()` and
+gate was found failing at `9ed2b52`: `hammer2_lk_tryex()` and
 `hammer2_spin_ex_nested()` had arrived with step 2 and neither was
 referenced by `test/syntax-check.c`; both are now.
 
@@ -15972,7 +15972,7 @@ return, whose cut of 0 keeps every stale tail and which acted 29, 5 and
 5 over three rounds against one snapshot before the next settled the 5
 in one; and the resume wait read 0 passes in 300 s from the scan lines,
 which an idle pass does not print, against a thread passing idle every
-five seconds. Both readings were corrected in `fd56cf6`: a pass counts
+five seconds. Both readings were corrected in `b5512d9`: a pass counts
 the keys it kept, a round that kept one ends the rounds with the verdict
 `newer`, and a pass is a scan line or an idle line.
 
@@ -15990,9 +15990,9 @@ the thread surviving it, and a pass with real work to interrupt needs the
 divergence phase's topology, where both mounts are down and the slave
 element leaves; step 4 moves the interruption there.
 
-**The review of `d5ed9b2`.** An independent read of the commit returned
+**The review of `099ed6f`.** An independent read of the commit returned
 five confirmed defects and one unconfirmed, each checked against the
-code before it was acted on, all five fixed in `fd56cf6`. The target
+code before it was acted on, all five fixed in `b5512d9`. The target
 left by a crash was to be found by the create's `EEXIST`, which the
 snapshot path cannot return: `hammer2_inode_create_pfs()` walks the hash
 collision space to an unused key without comparing names, where the
@@ -16026,7 +16026,7 @@ records it there.
 
 **Run 11: the debug kernel on the corrected tree.**
 `cluster-run-20261018-220322.klog`, `h2debug-rc5` with lockdep live, the
-tree at `fd56cf6`: 44 checks, 0 failed. No warning or lockdep report,
+tree at `b5512d9`: 44 checks, 0 failed. No warning or lockdep report,
 kmemleak 0, 0 scrapped, both `fsck_hammer2` clean, counts equal and the
 fingerprint equal (0 of 120165), no `.h2sync-*` root left. 16 snapshot
 passes, 10 verified in at most two rounds, 0 out of rounds, 6 ended
@@ -16097,7 +16097,7 @@ with the cluster mounted lost its copies to the syncer's two runs the
 same way, the same dirent keys scrapped at the final unmount. No earlier
 run had made a copy long enough to meet a sync: the thread's copies
 completed inside one five-second pass, or the cluster was unmounted,
-where the inode-stop arm does not apply. The fix (`e3dc90a`) keeps every
+where the inode-stop arm does not apply. The fix (`05aec5d`) keeps every
 deferral the pass finishes on a done list with its slave inode chain
 referenced, on the live path as on the snapshot path, and re-flags the
 path from each to the volume root before the pass-end flush; the
@@ -16108,7 +16108,7 @@ itself.
 
 **Run 14: the re-flag holds, and a kept key was a failure.**
 `cluster-run-20261018-230727.klog`, `h2debug-rc5`, the tree at
-`19807af`: 56 checks, 5 failed. The teardowns scrapped nothing: the
+`74f4833`: 56 checks, 5 failed. The teardowns scrapped nothing: the
 interrupted pass re-flagged 12012 inode paths and its flush took 356 ms
 where run 13's had taken 15, the resumed passes re-flagged 1001 and
 4004, and the slave's media kept every copy. The stop landed 11011
@@ -16125,7 +16125,7 @@ reads progress by that line, called the resume settled at 14 s with
 9038 fingerprint lines of the master still absent from the slave, the
 target still listed and the idle window reading a thread mid-pass. The
 count printed for the mutation's kept keys, 2010, was the resumed pass's,
-read after it rather than at the interruption. `6d43038` makes a kept
+read after it rather than at the interruption. `d766bb7` makes a kept
 key put its inode on the rescan set and nothing more, and skips whole an
 inode whose slave chain is newer than the snapshot's, the key-level rule
 one level up; the re-insert that rule prevents was not driven in a run,
@@ -16139,7 +16139,7 @@ live pass writes the master's state as it found it.
 
 **Run 15: the rescan set spoke to the pass that filled it.**
 `cluster-run-20261019-011005.klog`, `h2debug-rc5`, the tree at
-`615c29c`: 56 checks, 12 failed. A kept key's inode went onto the rescan
+`36ee77c`: 56 checks, 12 failed. A kept key's inode went onto the rescan
 set, and the set was read at the tid gate of the same pass's root
 rescan, which the pass runs once its deferrals drain; that pass holds
 the one snapshot the key was kept against, so it deferred the directory
@@ -16154,13 +16154,13 @@ serial path, and no
 report from the port's own code. The re-flag held again, 12012 paths at
 the interruption and 8635 at the teardown, scrapped 0. The pass-wide
 failed bit a kept key used to set had ended the pass after one drain and
-hidden this. `c7468a5` gives each entry the number of the pass that
+hidden this. `da16153` gives each entry the number of the pass that
 noted it; the gate reads entries from an earlier pass only, and a scan
 that keeps the key again renews the number.
 
 **Run 16: the debug kernel's reading of step 4.**
 `cluster-run-20261019-012428.klog`, `h2debug-rc5`, the tree at
-`c7468a5`: 56 checks, 0 failed, in 7 min 48 s, with no warning, lockdep
+`da16153`: 56 checks, 0 failed, in 7 min 48 s, with no warning, lockdep
 or soft-lockup line and no scrap print. Fourteen snapshot passes, eight
 verified, five ended `newer` behind a frontend write, one interrupted,
 29 idle and seven idle stamps. The backlog was the thread's copy, 20032
@@ -16180,7 +16180,7 @@ printed 20136 times and the root scan 54, against 1060910 and 176767 in
 run 15.
 
 **Run 17: the crash run, one harness line overwritten and one target
-not on the media.** `H2_CRASH=1` on the tree at `c7468a5`, log
+not on the media.** `H2_CRASH=1` on the tree at `da16153`, log
 `cluster-sync-step4e-crash-20261019.log`, klog
 `cluster-run-20261019-013424.klog`, which is the restarted boot's: the
 cut boot's ring went with it, and the readings before the cut are the
@@ -16202,15 +16202,15 @@ does, so the source snapshot, taken first, was on the master's media by
 the target's own sync, and the target, created after the last header
 write, was not; the restarted thread took a fresh target of the slave as
 the cut left it, and the harness's listing, read after that pass,
-counted it as the one the cut left. Fixed at `dc31526`, the session
-opening the file for append, and `82e42ae`, the thread running the PFS
+counted it as the one the cut left. Fixed at `11726f6`, the session
+opening the file for append, and `d0d3936`, the thread running the PFS
 sync once more after taking a target so the slave's header names it
 before the pass's first write, with the harness reading the slave image
 for the target host-side while the guest is down and requiring that
 count, the kept line and exactly one listed afterwards.
 
 **Run 18: the crash run green.** `H2_CRASH=1` on the tree at
-`82e42ae`, log `cluster-sync-step4f-crash-20261019.log`, klog
+`d0d3936`, log `cluster-sync-step4f-crash-20261019.log`, klog
 `cluster-run-20261019-015813.klog`: 44 checks, 0 failed. The cut landed
 2003 updates into the copy with the pass open, `virsh destroy` returned
 0 and the session ended 255 with it, both media read `fsck_hammer2`
@@ -16226,7 +16226,7 @@ fingerprints equal over 40055 files (0 of 120227 lines differ) and no
 `.h2sync-*` root left on either device.
 
 **Run 19: the cut's state and the snapshots' space read.** `H2_CRASH=1`
-on the tree at `01b2254`, log `cluster-sync-step4g-crash-20261019.log`,
+on the tree at `96d3e5d`, log `cluster-sync-step4g-crash-20261019.log`,
 klog `cluster-run-20261019-021225.klog`: 45 checks, 0 failed, the one
 added reading the backlog off the slave image while the guest was down.
 The cut, 2003 updates into the copy, left 0 of the 20000 backlog files on
@@ -16249,7 +16249,7 @@ snapshot pass; the default-shape pair below is the reading of the
 snapshot passes' own cost.
 
 **Run 20: the negative control on the rewritten harness.**
-`H2_SYNC_SNAPSHOT=0` in the default shape on the tree at `01b2254`, log
+`H2_SYNC_SNAPSHOT=0` in the default shape on the tree at `96d3e5d`, log
 `cluster-sync-step4h-neg-20261019.log`, klog
 `cluster-run-20261019-022001.klog`: 45 checks, 0 failed, the live pass
 listing no `.h2sync-*` on either device during the pass and writing the
@@ -16263,7 +16263,7 @@ exiting 0, with 0 snapshot passes: the control for the pair, run 21
 below being the same work with the snapshot pass.
 
 **Run 21: the default shape with the space readings.**
-`H2_SYNC_SNAPSHOT=1` on the tree at `01b2254`, log
+`H2_SYNC_SNAPSHOT=1` on the tree at `96d3e5d`, log
 `cluster-sync-step4i-snap-20261019.log`, klog
 `cluster-run-20261019-022832.klog`: 56 checks, 0 failed, as run 16 and
 with the two readings added since. 12 snapshot passes, 7 verified in at
@@ -16282,13 +16282,13 @@ of it staying behind. The scans ran with the thread up and both exited
 0.
 
 **Run 22: the two-master shape unchanged.** `script/cluster-quorum.sh`
-on the debug kernel at `01b2254`, log
+on the debug kernel at `96d3e5d`, log
 `cluster-quorum-step4j-20261019.log`: 22 checks, 0 failed, as at 0.9.67,
 with the pass's no-quorum branch now in the thread.
 
 **Run 23: the KASAN kernel, a carried shift and a settle that read too
 early.** `H2_SYNC_SNAPSHOT=1` in the default shape on `h2kasan-rc5` at
-`01b2254`, log `cluster-sync-step4k-kasan-20261019.log`, klog
+`96d3e5d`, log `cluster-sync-step4k-kasan-20261019.log`, klog
 `cluster-run-20261019-024742.klog`: 56 checks, 3 failed, 23 snapshot
 passes with 12 verified in at most 2 rounds, the interrupted pass's
 target surviving the teardown and kept by the resume, the marked set on
@@ -16302,12 +16302,12 @@ the first of the two bulkfree scans the harness had gained that night:
 radices from 2 to 64 and shifts its scan mask by the radix after every
 test, the one shift at radix 64 being by the element's own width. The
 value is never read after it, since the inner loop ends on it, so the
-last shift of every radix is skipped at `b77d30f` and the mask returned
+last shift of every radix is skipped at `afdfd5f` and the mask returned
 is the same; DragonFly's `hammer2_bulkfree.c:1430` and the three ports'
 `:1222` carry the same line at their heads (`f82e06c`; `3df307f`,
 `64095c3`, `a3747df`), read through the forge API on 2026-10-19, and no
 bulkfree had run under UBSAN here before. The fix is staged for each at
-`7cf2053` under `doc/upstream/` with its provenance entry. The file's
+`51f3b4b` under `doc/upstream/` with its provenance entry. The file's
 provenance row moves from identical to derived,
 which leaves the provenance gate with no byte-for-byte carry to re-check
 by `cmp`. The other two failures were the harness's: the resume settle
@@ -16317,13 +16317,13 @@ kernel (round 1 at 945.57 s, round 2 at 954.61 s, the settle before
 both), so the target was listed once after the settle and the idle
 window read 0 idle and 0 snapshot passes while the pass that would
 delete the target was open. The settle also waits for no open pass at
-`f0523ec`, a pass line being matched by its verdict line.
+`e52d369`, a pass line being matched by its verdict line.
 
 
 
 **Run 24: the KASAN kernel under the guard, and an idle window shorter
 than the stamp.** `H2_SYNC_SNAPSHOT=1` in the default shape on
-`h2kasan-rc5` at `f0523ec`, log `cluster-sync-step4l-kasan-20261019.log`,
+`h2kasan-rc5` at `e52d369`, log `cluster-sync-step4l-kasan-20261019.log`,
 klog `cluster-run-20261019-031052.klog`: 56 checks, 2 failed, no UBSAN,
 KASAN, lockdep or warning line with the two bulkfree scans run again
 under the guard, kmemleak clean, fsck exit 0 on both images, the slave's
@@ -16343,14 +16343,14 @@ over 20107 root entries on this kernel (the stamp line at 2332.89 s,
 kernel), so the window held one idle line, printed before the stamp with
 the slave root at `1555a` against the master's `44bc2`, and the next
 idle line at 2347.74 s, with both roots at `44bc2`, fell outside it. At
-`22e5e9f` the window waits until two idle lines follow the last idle
+`a735eb4` the window waits until two idle lines follow the last idle
 stamp, bounded at 60 s, and the check prints the seconds it waited; the
 counter read 3 from run 24's settle line and 0 from the klog's end.
 
 **Run 25, and the reports of runs 1 to 25.** The re-verification of the
-idle window on `h2kasan-rc5` at `22e5e9f` was launched at 03:16:33 on
+idle window on `h2kasan-rc5` at `a735eb4` was launched at 03:16:33 on
 2026-10-19 and its klog is kept, `cluster-run-20261019-033334.klog`,
-stamped at the copy at the run's end as every klog before `01f82fe` was: 24 snapshot
+stamped at the copy at the run's end as every klog before `74bebf5` was: 24 snapshot
 passes, 13 verified, 0 unverified, 52 idle lines, 12 idle stamps, 3
 stale snapshots deleted on resume, 5 passes skipped for want of a
 quorum, no UBSAN, KASAN, `BUG:`, `WARNING:`, circular
@@ -16368,13 +16368,13 @@ and fsck lines, free-block counts, timings, verify and idle counts) is
 as the session's notes took it from the reports while they existed,
 and is marked here as such rather than as readings a reader can
 repeat. The harness now keeps its own report beside the klog under one
-stamp (`01f82fe`, `cluster-run-<stamp>.log` and `.klog`), and the runs
+stamp (`74bebf5`, `cluster-run-<stamp>.log` and `.klog`), and the runs
 that follow, on the 7.3 release kernels the entry above moved the pin
 to, are the readings this entry's acceptance rests on.
 
 **Run 26: the 7.3 release kernel, the default shape.**
 `H2_SYNC_SNAPSHOT=1` on `h2debug-7.3` (`7.3.0`, lockdep and kmemleak
-live), the code at `01f82fe` (the source unchanged since `b77d30f`),
+live), the code at `74bebf5` (the source unchanged since `afdfd5f`),
 report `cluster-run-20261019-161509.log` and klog
 `cluster-run-20261019-161509.klog` beside the images: 56 checks, 0
 failed, under nine minutes from launch to the report. The lone slave's thread
@@ -16408,7 +16408,7 @@ want of a quorum, 0 sanitizer, warning or lockdep
 lines.
 
 **Run 27: the crash shape on the 7.3 debug kernel.** `H2_CRASH=1
-H2_SYNC_SNAPSHOT=1` on `h2debug-7.3`, the code at `01f82fe`, report
+H2_SYNC_SNAPSHOT=1` on `h2debug-7.3`, the code at `74bebf5`, report
 `cluster-run-20261019-162504.log` and klog `cluster-run-20261019-162504.klog`:
 45 checks, 0 failed, about ten minutes with the guest's power cut and
 restart inside them. The power was cut 2003 updates into the backlog
@@ -16436,11 +16436,11 @@ The QEMU core count stayed at 1 across the cut.
 **The two-master shape on the 7.3 debug kernel.** `script/cluster-quorum.sh`
 with `KDIR=~/kernels/linux-7.3` right after run 27
 (`~/Projects/linux_hammer2-data/p7-notes/quorum-7.3-debug-20261019.out`):
-22 checks, 0 failed, as run 22 read on rc5 at `01b2254`; the snapshot
+22 checks, 0 failed, as run 22 read on rc5 at `96d3e5d`; the snapshot
 pass changes nothing the quorum code reads.
 
 **Run 30: the negative control on the 7.3 debug kernel.**
-`H2_SYNC_SNAPSHOT=0` on `h2debug-7.3`, the code at `01f82fe`, report
+`H2_SYNC_SNAPSHOT=0` on `h2debug-7.3`, the code at `74bebf5`, report
 `cluster-run-20261019-163530.log` and klog `cluster-run-20261019-163530.klog`,
 right after the quorum run: 45 checks, 0 failed. The live pass took no
 snapshot (0 `.h2sync-src`, 0 `.h2sync-tgt` listed during the pass, 0
@@ -16461,7 +16461,7 @@ mutation, the opposite state on the slave's media.
 
 **Run 28: the 7.3 KASAN kernel, the default shape.** `H2_SYNC_SNAPSHOT=1`
 on `h2kasan-7.3` (`7.3.0-kasan`: KASAN, UBSAN, lockdep, kmemleak), the
-code at `01f82fe`, report `cluster-run-20261019-164444.log` and klog
+code at `74bebf5`, report `cluster-run-20261019-164444.log` and klog
 `cluster-run-20261019-164444.klog`, launched 16:44:44 and done 17:04:34:
 56 checks, 0 failed. The module carried 18 `__asan` and 3 `__ubsan`
 imports, so a report could have been emitted, and none was. The lone
@@ -16490,7 +16490,7 @@ quorum, 0 re-inserts, and 0 sanitizer, warning or lockdep
 lines.
 
 **Run 29: the crash shape on the 7.3 KASAN kernel.** `H2_CRASH=1
-H2_SYNC_SNAPSHOT=1` on `h2kasan-7.3`, the code at `01f82fe`, report
+H2_SYNC_SNAPSHOT=1` on `h2kasan-7.3`, the code at `74bebf5`, report
 `cluster-run-20261019-170434.log` and klog `cluster-run-20261019-170434.klog`,
 launched 17:04:34 and done 17:24:19: 45 checks, 0 failed, the same 18
 `__asan` and 3 `__ubsan` imports. The power was cut 2003 updates into
@@ -16515,38 +16515,38 @@ stayed at 1 across the cut and the two kernel switches of the day.
 `syncsnap: held` line, was considered and not built: the delete runs with
 every cursor dropped, and the KASAN kernel's silence on the pass across
 runs 9, 12, 23, 24, 25, 28 and 29 (run 23's one report was UBSAN's in the
-bulkfree scan, fixed at `b77d30f`) is what stands in for it. What stays open is the remote
+bulkfree scan, fixed at `afdfd5f`) is what stands in for it. What stays open is the remote
 reach, A, B or C, at `doc/SYNC_DESIGN.md`.
 
 **What the step fixed, by origin.** Of the carried core's, two, both
 staged under `doc/upstream/` with their provenance: the inode sync
 writing the focus element's identity into every element's PFS root (run
-2, `f7feae0`) and the bulkfree scan's shift by an element's own width
-(run 23, `b77d30f`, staged at `7cf2053`). Of the port's earlier work's:
+2, `d76083a`) and the bulkfree scan's shift by an element's own width
+(run 23, `afdfd5f`, staged at `51f3b4b`). Of the port's earlier work's:
 a removed element's name freed only at device teardown (run 2,
-`a402c17`), the collect's ESRCH collapsed into EIO and a readdir
-position left on an emitted entry (run 3, `95be958`), the withheld stamp
+`72e6e47`), the collect's ESRCH collapsed into EIO and a readdir
+position left on an emitted entry (run 3, `a238859`), the withheld stamp
 that the flush's tid propagation overtook (run 5, the rescan set, in the
-step's first commit `3964363`), a mounted PFS's sync cutting the
-thread's copies off from their flush (run 13, `e3dc90a`) and a collapse
-print firing for every block under an inode parent (`ed32d24`). Of the
+step's first commit `e518482`), a mounted PFS's sync cutting the
+thread's copies off from their flush (run 13, `05aec5d`) and a collapse
+print firing for every block under an inode parent (`0e061b9`). Of the
 new pass's own: the cursor whose parent moved, the destroy guard unsound
 without a flush interlock and a clean unmount leaving the snapshot (runs
-1, 4 and 7, all in `3964363`); a pass behind a frontend write read as
+1, 4 and 7, all in `e518482`); a pass behind a frontend write read as
 one that ran out of rounds, with the four others the review of that
-commit found (run 10, `fd56cf6`); a kept key read as a failed copy (run
-14, `6d43038`); the rescan set firing on the pass that filled it (run
-15, `c7468a5`); and a target snapshot the cut left off the slave's media
-(run 17, `82e42ae`). Run 6's lockdep report is an annotation, not a fix:
+commit found (run 10, `b5512d9`); a kept key read as a failed copy (run
+14, `d766bb7`); the rescan set firing on the pass that filled it (run
+15, `da16153`); and a target snapshot the cut left off the slave's media
+(run 17, `d0d3936`). Run 6's lockdep report is an annotation, not a fix:
 the carried order in `hammer2_chain_repchange()` cannot deadlock, and
 the child's core is taken at a subclass there. The harness's own
 corrections stand in the runs that made them.
 
-Host gates read after the last run on the tree at `303968e` with this
+Host gates read after the last run on the tree at `1db524d` with this
 entry's edits beside it, the one source comment carrying the `DEFER`
 above and the documents, the commit that carries them pinned in the
 1.0.40 row; `analyze.sh` and `smatch.sh` were read at 16:18 and 16:19
-on the tree at `01f82fe`, before runs 28 and 29 and before that comment,
+on the tree at `74bebf5`, before runs 28 and 29 and before that comment,
 whose six lines are the only change to the source since: `make` against the 7.3 release tree and its KASAN
 and release siblings warning-free, and warning-free at `W=1` on all
 three; `test-syntax.sh` 81/0 against the release tree with its negative
@@ -16579,7 +16579,7 @@ debug prints (two on carried lines of 2026-10-03, one on the port's
 own of 2026-10-14), one on the quorum code's `pfs_types` switch
 of 2026-10-02 in `hammer2_cluster.c`, and one on a
 line this step wrote, `hammer2_synchro.c:1798` in the log's numbering at
-`01f82fe` (1804 at `da37ae7`, the `DEFER` comment above the pass driver
+`74bebf5` (1804 at `a1c0058`, the `DEFER` comment above the pass driver
 adding six lines), where the skip gate
 reads `focus->bref.modify_tid` under `n == 0`: that value comes only
 from `hammer2_chain_cmp(chain, focus)` at 1627 (1633), which runs with both
@@ -16598,7 +16598,7 @@ gates re-run, and found them as written; it then refused sign-off on
 twelve findings, each checked against the kept files before it was
 taken, with three notes beside them that did not count against the
 entry. Two line numbers in the smatch triage, one the log's and one the
-record's own, were in the numbering of `01f82fe` and the record's own
+record's own, were in the numbering of `74bebf5` and the record's own
 commit adds six lines above them, so both now carry both numbers; the
 host-gate paragraph had placed the two analysis runs after runs 28 and
 29 when their logs are stamped before either; the smatch partition
@@ -16620,22 +16620,22 @@ section's space reading now says it comes from notes; the design note's
 crash-shape runs that drive no mutation, and the round asked for
 seventeen and ten, the ten an over-count of its own; and run 15's
 "three soft lockups" are thirty reports on one CPU over 940 s. The
-second round, over the applied text at `d283d54`, found the smatch
+second round, over the applied text at `d71a2ae`, found the smatch
 split reversed by the first round's own reading at the wrong numbering,
 the held count surviving in two run paragraphs, the design note's
 default-shape population one too many, so that it has read seventeen
 and eight since, and its live-pass sentence describing a phase that
 control runs, and two defects in a sentence added beside the first
 round's corrections: run 23's KASAN kernel was not silent, its one UBSAN
-report being the bulkfree shift fixed at `b77d30f`, and the
+report being the bulkfree shift fixed at `afdfd5f`, and the
 reference-count check was credited to a plan no reader of the
 repository can find. The third round, over the second's corrections,
 held every one and found one sentence older than both rounds naming
 `hammer2_sync_insert()` as the home of the re-insert print, which sits
 in `hammer2_sync_slaves()`'s insert arm ahead of that call. The message
 that carried the same credit to a plan was reworded before the push
-(`d283d54`, the round-two commit replayed behind it as `1398da2`, both
-trees unchanged). The fourth round, over `ebc8364`, held the correction
+(`d71a2ae`, the round-two commit replayed behind it as `3d95e2c`, both
+trees unchanged). The fourth round, over `3228533`, held the correction
 and the replay, and was clean. A fifth round read this paragraph
 against the hand-backs it summarizes and refused on seven of its claims
 about them, each corrected here, and a sixth signed off on the
@@ -16643,7 +16643,7 @@ correction.
 
 ## The provenance selftest read its clone checks off the live table, 2026-10-19
 
-The push of the 1.0.40 tree, at `d46e818`, was refused by the pre-push
+The push of the 1.0.40 tree, at `b7a754e`, was refused by the pre-push
 check: `script/test-provenance.sh --selftest` failed three of its six
 checks, "exited 0 with no clone, wanted 2", "a wrong-commit clone was
 treated as a carry" and "a wrong identical claim passed cmp", with the
@@ -16656,19 +16656,19 @@ clone directory pointed at a path that does not exist, a copy of the
 table with the FreeBSD commit `3df307f7` rewritten, and a copy with the
 first `identical` row's file swapped for another. All three held only
 while the table carried an `identical` row. The last one,
-`hammer2_bulkfree.c`, became `derived` at `b77d30f`, when the bulkfree
+`hammer2_bulkfree.c`, became `derived` at `afdfd5f`, when the bulkfree
 shift fix marked its line with an `XXX`, and the table has read 37 rows
 derived or ours since. That is a true state of the tree, and under it
 the gate exits 0 without a clone because no row asks for one, the
 rewritten commit sits on a row the cmp loop skips, and the swap finds
-no row to edit. The gate readings this record takes after `b77d30f`, at
-`303968e` in the entry above and at `da37ae7` in the 1.0.40 row, cannot
-have included `--selftest`, which fails on every tree from `b77d30f` to
-`d46e818`; `CONTRIBUTING.md` lists it as an invocation of its own, and
+no row to edit. The gate readings this record takes after `afdfd5f`, at
+`1db524d` in the entry above and at `a1c0058` in the 1.0.40 row, cannot
+have included `--selftest`, which fails on every tree from `afdfd5f` to
+`b7a754e`; `CONTRIBUTING.md` lists it as an invocation of its own, and
 the pre-push check and CI run it as a step of their own, which is where
 it was caught.
 
-The fix at `3fdbdba` gives the selftest a fixture of its own: a
+The fix at `850556d` gives the selftest a fixture of its own: a
 one-file origin clone committed by git under its temp directory, laid
 out under the path the gate composes from the clone directory, the
 origin name and the row's absolute file path, and a one-row table
@@ -16676,7 +16676,7 @@ claiming the file identical to it at the clone's commit. A positive
 control runs first, the carry re-verified and exit 0, so that the
 refusals after it cannot come from a fixture that never reached the
 clone; then the clone directory pointed at nothing (its `UNVER` line
-and exit 2, the line required since `f392057`), the row naming a
+and exit 2, the line required since `372cd35`), the row naming a
 commit the clone is not at (`UNVER`, exit 2) and the file edited
 (`FAIL`, exit 1). Seven checks, 0 failed, on this machine. Three
 negative controls on the selftest itself, each a copy of the gate with
@@ -16687,11 +16687,11 @@ clone-file test replaced by `false` fails only the no-clone check,
 exiting 1 by way of `cmp` where 2 was wanted; each 7 checks, 1 failed.
 `test-posix.sh` over the edited script 109 checks 0 failed;
 `test-inventory.sh` 0 findings. The pre-push check run by hand on the
-tree at `3fdbdba`
+tree at `850556d`
 (`~/Projects/linux_hammer2-data/p7-notes/prepush-3fdbdba.log`): gates
 and selftests pass, 2 could not run, the two fleet gates
 `test-enospc.sh` and `test-fixtures.sh` with the guest shut off, in
-2 min 45 s; on the tree at `f392057` (`prepush-f392057.log` beside
+2 min 45 s; on the tree at `372cd35` (`prepush-f392057.log` beside
 it): gates and selftests pass, the same two could not run, again in
 2 min 45 s. The sentences in `doc/README.testing.md` and `README.md`
 that had the no-clone exit unconditional now say it
@@ -16704,18 +16704,18 @@ row, the two reworded sentences, the selftest block and the two commit
 messages, before any was published, traced every number of the entry
 as it then stood to the push log, the kept pre-push log, the table's
 history, the selftest's output at HEAD and the gate's own line
-reproduced from a scratch archive of `d46e818`, reproduced both
+reproduced from a scratch archive of `b7a754e`, reproduced both
 negative controls in scratch copies, read the old selftest at 6 checks
 0 failed in a scratch archive of
-`01b2254` and 3 of 6 failed at `b77d30f`, `303968e` and `d46e818`, and
+`96d3e5d` and 3 of 6 failed at `afdfd5f`, `1db524d` and `b7a754e`, and
 refused on one count: the comment above the positive control credited
 a fixture whose clone path never resolved with two of the three
 refusals, where the gate tests the clone file before the commit and
 such a fixture yields only the first. Two notes beside it were taken as
 well, the no-clone check pinned to its line and the testing document's
 "says so" replaced by the counts the summary line states. The script
-changes are `f392057`, where the row's pin moved, and the third
-control above is theirs. A second round, over `f26c6e7`, held the
+changes are `372cd35`, where the row's pin moved, and the third
+control above is theirs. A second round, over `a237a26`, held the
 applied text and found this paragraph crediting the first round with
 two numbers written after it, the third control's and the second
 pre-push run's; the sentence now reads as above, and a third signed
@@ -16724,9 +16724,9 @@ off on the correction.
 ## The kernel serves a PROTO_2 peer's read requests from the XOP descriptors, 2026-10-20
 
 Stage 2a of `doc/CLUSTER_PROTOCOL_DESIGN.md`, the server side of the HM2
-XOP API, built at `25f0b37` after a first hostile audit of the working
-tree, corrected at `508c9de` after a second, at `2bbaae4` after a
-fourth, at `724c07d` after a fifth and at `3716052` after a sixth (all
+XOP API, built at `4427af7` after a first hostile audit of the working
+tree, corrected at `f70a187` after a second, at `bdde52d` after a
+fourth, at `f235595` after a fifth and at `434bca4` after a sixth (all
 below). No BSD tree
 has a remote element, so the server is the port's own file,
 `hammer2_remote.c`, and the carried `hammer2_rcvdmsg()` hands it every
@@ -16812,7 +16812,7 @@ writes a tree on the volume first, forty small files and one of three
 blocks of random bytes, sets `remote_timeout_ms` to 3000 so the window
 reading waits three seconds and not the ten of the default, and reads
 every reply beside the guest's own reading of the same volume, never
-beside the kernel alone. On the guest at `2bbaae4`, 7.3.0-kasan
+beside the kernel alone. On the guest at `bdde52d`, 7.3.0-kasan
 (`~/Projects/linux_hammer2-data/fixtures/cluster-dmsg-stage2a-r5-kasan-20261020.log`,
 kernel log `dmsg-run-20261020-160718.klog` beside it): 79 checks, 0 failed. The kernel's
 CONN and span announce PROTO_2 (conn_proto 2, span_proto 2) and an
@@ -16849,9 +16849,9 @@ building `HAMMER2_NOCRC` and `HAMMER2_NOWINDOW` on 7.3.0-kasan
 (`cluster-dmsg-stage2a-r5-control-20261020.log`, `dmsg-run-20261020-160926.klog`): 78
 checks, 0 failed, both bad frames served and the readdir with no
 continuation delivering all forty entries (frames 40 of 40, error 0),
-which is what proves the window is what stops it. The runs at `508c9de`
+which is what proves the window is what stops it. The runs at `f70a187`
 (`cluster-dmsg-stage2a-r4-{debug,kasan,control}-20261020.log`), at
-`25f0b37` (`r3`) and before the first audit's fixes (`r2`) read the same
+`4427af7` (`r3`) and before the first audit's fixes (`r2`) read the same
 counts on the same kernels without the one-shot reading, which the
 fourth audit asked for;
 the first run of the stage, `cluster-dmsg-stage2a-r1-kasan-20261020.log`,
@@ -16859,7 +16859,7 @@ failed two checks on two defects of the harness and none of the kernel,
 the stage 2a control branch reading `H2_CRC_CONTROL` unguarded under
 `set -u` and the client looking for the PFS label in the span's
 `pfs_label`, where `hammer2_update_spans()` writes `peer_label`, and is
-the kept first-pass record. The gates at `508c9de`: syntax 85 checks 0
+the kept first-pass record. The gates at `f70a187`: syntax 85 checks 0
 failed with both compilers over the new file; checkpatch at the moved
 baseline, 1,444, the three rows that moved being the tree's BSD style in
 a file this port wrote, with two `kzalloc_obj()` hits fixed rather than
@@ -16873,17 +16873,17 @@ citations into the five files stage 1 and stage 2a inserted lines into
 (`kern_dmsg.c`, `hammer2_iocom.c`, `hammer2_vfsops.c`, `hammer2.h`,
 `sys/dmsg.h`) brought to the kernel of record in three steps: eight
 filename-qualified ones through the diff from the commit that wrote
-them, at `25f0b37`; a ninth, the `msgid` sentence's second copy in the
+them, at `4427af7`; a ninth, the `msgid` sentence's second copy in the
 note's future-work table, found by the fourth audit and moved at
-`2bbaae4`; and the bare continuations, `:NNN` inside a sentence that
+`bdde52d`; and the bare continuations, `:NNN` inside a sentence that
 named its file earlier, which neither remap had searched for and the
-fifth audit found four of, swept by population at `724c07d` over the
+fifth audit found four of, swept by population at `f235595` over the
 note's 111 bare citations on 80 lines, of which 30 continue one of the
 five files and 28 were stale: 26 moved there with three qualified ones
 in the same files that pointed at a `#if 0`, a blank line and a brace,
 and the last two, the span arms named in the note's own audit history,
 which that sweep had set aside as text about the note and the sixth
-audit found, moved at `3716052`; the two sentences whose fact those stages changed, the span arm and the
+audit found, moved at `434bca4`; the two sentences whose fact those stages changed, the span arm and the
 span fill's protocol version, now say which stage changed it beside the
 current line; none of these is in the citation gate's population, which
 reads only a table row whose first cell is a citation; posix, doc prose, history, absence, shim, ccms-lock,
@@ -16918,7 +16918,7 @@ and is cited above from its finished run; the readdir comparison splits
 on whitespace and the `hammer2 -v show` grep is pinned to the utility's
 line shape, which the harness now says in place and keeps the matched
 line whole in its reading; and the status opener's count, now moved.
-The second audit, of `25f0b37` with the record entry and the row
+The second audit, of `4427af7` with the record entry and the row
 uncommitted
 (`~/Projects/linux_hammer2-data/p8-notes/stage2a-audit-2-25f0b37-20261020.txt`,
 the opus slot, 68 tool uses, 4.9 minutes), returned NO SIGN-OFF with two
@@ -16943,7 +16943,7 @@ through a window wait, now stated above and in the note; and the same
 list, the same fix. Its low findings are the checkpatch clause now
 cited to its paragraph, the window bound now named as the harness's
 override, and the `H2 SERVE` count now stated as it reads. The third
-audit, of `508c9de` with the entry and the row uncommitted
+audit, of `f70a187` with the entry and the row uncommitted
 (`~/Projects/linux_hammer2-data/p8-notes/stage2a-audit-3-508c9de-20261020.txt`,
 the opus slot, 99 tool uses, 10.7 minutes, sixteen gates run), returned
 NO SIGN-OFF with one blocking finding, two fixable and eleven low or
@@ -16956,24 +16956,24 @@ takers of `hammer2_mntlk` and the create ioctl takes no lock, now
 removed from the note and from here; and the total-row check summed
 only the rows its own filter saw, now counted against the rows parsed,
 with the per-file check named as what catches a dropped row.
-The fourth audit, of `476c281` with the row committed
+The fourth audit, of `fb61e72` with the row committed
 (`~/Projects/linux_hammer2-data/p8-notes/stage2a-audit-4-476c281-20261020.txt`,
 the Fable slot, 57 tool uses, 16.8 minutes from the task's accounting,
 which the report does not carry, sixteen gates run and the inventory
 gate's total-row check probed on a scratch export), returned
 NO SIGN-OFF with one blocking finding and seven low or confirming, and
 re-derived every number in the readings paragraph from the kept logs and
-every gate figure from runs at `476c281`. Its blocking finding held: the
+every gate figure from runs at `fb61e72`. Its blocking finding held: the
 remap the third round counted was the diff's eight and not the stale
 set, a ninth copy of the `msgid` sentence surviving in the note's
 future-work table at the old line, in a row the citation gate never
-reads since its first cell is prose; moved at `2bbaae4`. Its low finding
+reads since its first cell is prose; moved at `bdde52d`. Its low finding
 on the row held: the one-shot and at-close refusals were stated with
 nothing driving either; the one-shot arm is driven now, the fourth
 request of the refusal action above, and the at-close arm rests on the
 code's reading at `hammer2_remote.c`, which nothing in the harness
 drives, since its request would have to arrive inside the unmount's
-quiesce window, and the row says so. The fifth audit, of `2bbaae4` with
+quiesce window, and the row says so. The fifth audit, of `bdde52d` with
 the entry and the row uncommitted
 (`~/Projects/linux_hammer2-data/p8-notes/stage2a-audit-5-2bbaae4-wt-20261020.txt`,
 the Fable slot after the opus slot's head fell through, 75 tool uses, 14.4 minutes from the task's accounting, sixteen
@@ -16983,32 +16983,32 @@ one blocking finding, one fixable, two low and seven confirming. Its
 blocking finding held and was wider than what it found: the two remaps
 had searched for citations carrying a filename, and a bare continuation
 was in neither's population; it found four, and the sweep above found
-twenty-six, moved at `724c07d`. Its fixable finding held: the row
+twenty-six, moved at `f235595`. Its fixable finding held: the row
 counted three audits where four reports existed, every one NO SIGN-OFF,
-and pinned `508c9de` while describing the one-shot reading only the
-harness at `2bbaae4` takes; the row now pins `724c07d` and counts the
+and pinned `f70a187` while describing the one-shot reading only the
+harness at `bdde52d` takes; the row now pins `f235595` and counts the
 rounds. Its low findings: the fourth round's figures rest on the task's
 accounting, which the report does not carry, said so now; and the
 at-close clause claimed no client could reach the arm on purpose, where
 a peer sending through the host's unmount would, so the row and this
 entry say what the harness drives and what it does not. The sixth
-audit, of `724c07d` with the entry and the row uncommitted
+audit, of `f235595` with the entry and the row uncommitted
 (`~/Projects/linux_hammer2-data/p8-notes/stage2a-audit-6-724c07d-wt-20261020.txt`,
 the Fable slot after the opus slot's head fell through, 81 tool uses, 24.5 minutes, sixteen gates run, the note's bare
-citations counted and diffed across `724c07d` by machine and every
+citations counted and diffed across `f235595` by machine and every
 qualified citation into the five files resolved), returned NO SIGN-OFF
 with one blocking finding, two low and seven confirming. Its blocking
 finding held: the sweep had set aside the two bare citations in the
 note's own audit history as text about the note, and they name the
 `LNK_SPAN` arms of `hammer2_iocom.c` at the lines before stage 1; moved
-at `3716052`, the counts above corrected from 28 and 26. Its low
+at `434bca4`, the counts above corrected from 28 and 26. Its low
 findings: the first three rounds' slot and figures carried no
 disclosure of their source, which the sentence on the first round now
 gives for every round; and a sentence of the note read the thread
 creation at `hammer2_vfsops.c:497` as skipped for every MASTER slot
 where the line skips it only at one master, now stated as what the line
-does and what P8 asks of it, at `3716052`. The seventh audit, of
-`3716052` with the entry and the row uncommitted
+does and what P8 asks of it, at `434bca4`. The seventh audit, of
+`434bca4` with the entry and the row uncommitted
 (`~/Projects/linux_hammer2-data/p8-notes/stage2a-audit-7-3716052-wt-20261020.txt`,
 the Fable slot after the opus slot's head fell through, 94 tool uses,
 44.2 minutes, sixteen gates run, the bare-citation population counted
@@ -17029,8 +17029,8 @@ once, is untouched by this stage and still waits on registration.
 
 ## The kernel verifies a PROTO_2 peer's frames and lists its spans, 2026-10-20
 
-Stage 1 of `doc/CLUSTER_PROTOCOL_DESIGN.md`, built at `a821b4e` and
-corrected at `4e46659` after its first audit. The carried message core
+Stage 1 of `doc/CLUSTER_PROTOCOL_DESIGN.md`, built at `72d24f8` and
+corrected at `e60ed59` after its first audit. The carried message core
 read a frame's magic, header size and aux bound and no CRC, which was
 right while the kernel only monitored spans and wrong for a kernel that
 will act on a peer's frames. A peer's `LNK_CONN` CREATE carrying
@@ -17071,7 +17071,7 @@ unanswered and the `PROTO_1` arm reads as the same bad frame consumed
 and that frame answered `DMSG_ERR_NOSUPP`. A span "answered" with error
 0 is also how the kernel closes one, so listing is read from the
 table's own lines by type and label. `script/cluster-dmsg.sh` on the
-guest at `4e46659`, 7.3.0-kasan
+guest at `e60ed59`, 7.3.0-kasan
 (`~/Projects/linux_hammer2-data/fixtures/cluster-dmsg-stage1r2-kasan-20261020.log`,
 kernel log `dmsg-run-20261020-061540.klog` beside it): 55 checks, 0
 failed. A flipped header CRC ends the connection, the frame after it
@@ -17111,7 +17111,7 @@ outside the block the control removes. A control that read eof 0
 without the following frame answered would be satisfied by a kernel
 that stalled, which is why the served `DBG_SHELL` is required.
 
-The first build, `a821b4e`, read 44 checks and 0 failed on 7.3.0-kasan
+The first build, `72d24f8`, read 44 checks and 0 failed on 7.3.0-kasan
 twice (`cluster-dmsg-stage1-20261020-0517.log`,
 `cluster-dmsg-stage1-kasan-final-20261020.log`) and once on 7.3.0
 (`cluster-dmsg-stage1-debug-20261020.log`), its control 43 checks and 0
@@ -17130,9 +17130,9 @@ replies a refusal also sends; `span2_body` wrote `pfs_type` 1, which is
 `CACHE`, under a comment saying MASTER, and claimed sizes it did not
 assert; the flag's life was undocumented; the `sys/dmsg.h` origin row
 said eight `XXX` lines against a table reading ten. Every one is in
-`4e46659`, and the counts above are the second build's.
+`e60ed59`, and the counts above are the second build's.
 
-Gates on the tree at `4e46659`, this machine: syntax 81 checks 0
+Gates on the tree at `e60ed59`, this machine: syntax 81 checks 0
 failed against the kernel of record; checkpatch deviation set unchanged
 at 1429 hits; inventory 0 findings over 21 sources, 61 test files and
 32 `XXX` rows, `kern_dmsg.c` at 32 `XXX` lines (27 ours) for the
@@ -17143,7 +17143,7 @@ posix 109 checks 0 failed; doc-prose 40 documents 0 findings and vale 0
 on the edited documents; transport 35 checks 0 failed; absence 14 claims
 12 symbols resolved 0 failures; shim, ccms-lock, vectors, tools, report,
 reverts and history clean. The design note's line citations into the
-two edited files are pinned to the tree at `3ba554c` by its own text
+two edited files are pinned to the tree at `c3a1428` by its own text
 and are left as written. The sweep of the other tracked documents found
 `doc/SYNC_DESIGN.md` still saying the kernel checks no CRC in four
 places and `doc/DROPS_AND_DISABLES.md` still carrying the three message
@@ -17160,14 +17160,14 @@ and no mechanism is added for it in this stage. It is recorded here as
 the second audit's reading, for stage 2 to meet when registration reads
 the table.
 
-**Audit.** An independent adversarial reading of `a821b4e` (both logs
+**Audit.** An independent adversarial reading of `72d24f8` (both logs
 read, the CRC arithmetic checked byte for byte against the writer's,
 the flag's every write and the span table's allocation, init order and
 teardown traced) returned NO SIGN-OFF with the nine findings above,
 four blocking; its report is kept as
 `~/Projects/linux_hammer2-data/p8-notes/stage1-audit-1-a821b4e-20261020.txt`,
-which states its 25 tool calls. All nine are applied at `4e46659`. A
-second reading, over `4e46659`, this entry, the 1.0.44 row and the
+which states its 25 tool calls. All nine are applied at `e60ed59`. A
+second reading, over `e60ed59`, this entry, the 1.0.44 row and the
 three version sentences before any was published
 (`stage1-audit-2-4e46659-20261020.txt` beside it, 54 tool calls), traced
 every number here to its log, reran every gate with the numbers above,
@@ -17183,7 +17183,7 @@ above.
 
 Stage 2b of `doc/CLUSTER_PROTOCOL_DESIGN.md`, the remote element's read
 side, built in two commits and corrected over thirty-one hostile audit
-rounds (all below). The link came first, at `30783ff`: the six remote
+rounds (all below). The link came first, at `49fa7ee`: the six remote
 ioctls and `RECLUSTER` are carried as upstream wrote them
 (`hammer2_ioctl.c`), a row's strings terminated and its type and flags
 checked before the volume header takes it, `RECLUSTER` handing the
@@ -17201,7 +17201,7 @@ rewritten frame and a lost close are scripted and the trace replays.
 The second guest is `artix-s6-h2b`, a clone of `artix-s6-kde` carrying
 the same three kernels (`p8-notes/clone-artix-s6-h2b-20261020.log`).
 
-The element came at `0d0717d`. A `PROTO_2` link is a connection device,
+The element came at `4aab1d3`. A `PROTO_2` link is a connection device,
 a `hammer2_dev` with no block device, no `spmp`, a dio hash and a handle
 table, referenced by its chains, the link and the registration work
 item while it runs, and freed after the last reference and not at
@@ -17396,14 +17396,14 @@ dirent check, `wire-r10-dirent-unfixed-debug.log`.
 Three apparatus defects of this stage are their own record. The
 post-unload kmemleak reading counted every unreferenced object on the
 guest, so a count was a run two hours old under the new module's
-addresses (`a9ab6d0`); every harness now clears kmemleak after two
+addresses (`25dee03`); every harness now clears kmemleak after two
 scans on the line before the load, printing `kmemleak-cleared`, which
 the host requires once per load the run performs, counted by
 occurrence, scans twice before the unload, since
 one scan reports no new object, and counts after the unload only frames
 in the text range `/proc/modules` gave before `rmmod`, waiting out the
-scanner's minimum age (`f72258c`, `90c7db1`, `279b27a`, `2235bbb`,
-`6ae28a8`, `336195b`, `b66e9d5`, `c21336a`). The
+scanner's minimum age (`3494c3e`, `cf7b147`, `0edd6ce`, `827374e`,
+`536a29e`, `838e808`, `91f5c03`, `eb0ea05`). The
 positive control, a module holding 64 objects from a `noinline` text
 function, counts 3 in its own range and a module whose allocation is in
 `__init` text counts 0 (`p8-notes/r12-notes.md`,
@@ -17420,7 +17420,7 @@ the line whole before its trailing comment is stripped, and the
 guarded load lines counted per file, one, and two in
 `cluster-sync.sh`; 73 controls, copies of one harness with a line
 added, changed, moved or dropped, the set measured against every
-weakening of the rule tried (67 at `c21336a`, 57 failing the gate and
+weakening of the rule tried (67 at `eb0ea05`, 57 failing the gate and
 the 10 that pass admitting none of the matrix's sets), their number
 asserted. What passes the rule is named by class in the gate's
 comment and in `doc/README.testing.md` row 13: three classes met at
@@ -17438,19 +17438,19 @@ does not read, before the clear or after the reading, are named
 beside it as members that marker would not read either.
 Second, a lockdep report turns lockdep off until the next boot, and five
 harnesses counted reports on a guest with nothing checking; each reads
-`debug_locks` first and refuses a 0 (`7f07dbd`, `a3bf362`). Third,
+`debug_locks` first and refuses a 0 (`bf2129b`, `235d9f2`). Third,
 `test-history.sh` read the `.md` documents alone when the checkpatch
 baseline, a `doc/*.txt`, named a moved hash; it now reads every listed
 document but the two rewrite maps, which it names, with a control that
 commits an unreachable object and rides the whole path the cited hashes
-take, and asserts one FAIL line per hash off the history (`3f4f09f`,
-`b5d13ed`, `cb4b8b2`, `22747b3`, `eda6de0`, `d862b2b`).
+take, and asserts one FAIL line per hash off the history (`4f7ad82`,
+`8da4303`, `f18e721`, `95c7d54`, `5b525e9`, `d330576`).
 
 One reading was stale for four days with no run behind it. The server
-holds a peer's readdir count to between 1 and 255 since `4b4d4d6`,
+holds a peer's readdir count to between 1 and 255 since `21b137c`,
 the first commit after round five, and the stage 2a client, `test/h2attach.c`, sent 0 by
 default, which the server before that commit read as no bound. No
-`cluster-dmsg.sh` run was made between `4b4d4d6` and 2026-10-25, every
+`cluster-dmsg.sh` run was made between `21b137c` and 2026-10-25, every
 round reading `cluster-wire.sh` alone, and the status document's "79
 checks and 0 failed on both" stood on runs of a module the tree no
 longer built; the first run of the 2a harness on the final module read
@@ -17466,11 +17466,11 @@ of 2026-10-19 again, that closing a step runs every instrument that
 reads the changed source, not only the stage's own.
 
 Acceptance on the two 7.3 kernels, both guests up and sharing the host
-(`H2_FIXTURE_SHARE=1`), every arm run again at the tree of `c21336a` after
+(`H2_FIXTURE_SHARE=1`), every arm run again at the tree of `eb0ea05` after
 the twenty-seventh audit, since every harness changed in its answers.
-`src/` is unchanged since `608e4b5` but for two comments, one in
-`hammer2_remote.c` (`6817f2f`) and one in `hammer2_synchro.c`
-(`2ac664a`, `c21336a`, `2a628d5`, `eb7ce00`), so the module is one source on both kernels and a different
+`src/` is unchanged since `f126b2d` but for two comments, one in
+`hammer2_remote.c` (`ffdf552`) and one in `hammer2_synchro.c`
+(`7e3a44c`, `eb0ea05`, `f1dfa81`, `55cac1b`), so the module is one source on both kernels and a different
 object on each, built by each harness against the kernel it runs on:
 `cluster-wire.sh` prints the object's sha256 in its header, and the
 chain script that ran the arms (`final-2b/chain-debug-r28.sh`,
@@ -17478,11 +17478,11 @@ chain script that ran the arms (`final-2b/chain-debug-r28.sh`,
 and wrote it on the last line of that harness's log, with a `git
 describe` stamp at its head naming the head those runs were made at,
 replayed message-only since with its tree and author date kept as
-`c21336a`; the module built at the tree of `eb7ce00`, which `8c019f8`
+`eb0ea05`; the module built at the tree of `55cac1b`, which `3d2d98e`
 leaves unchanged under `src/`, against each kernel hashes as the
 logs' last lines do (`final-2b/module-hash-eb7ce00.txt`,
 `sha256sum`'s own lines, the two make logs beside it), and the
-scripts at `8c019f8` differ from that tree in comments alone
+scripts at `3d2d98e` differ from that tree in comments alone
 (`cluster-sync.sh` and the gate `test-inventory.sh`; 0 changed lines
 outside a comment under `script/`). The crash arm ran
 on both kernels this time, where the rounds before ran it on the KASAN
@@ -17552,14 +17552,14 @@ answers, extracted from the session's transcript, in
   stalled launch.
 
 The audits. Rounds one to five of the element were answered at
-`65ee9d2` (a handle keyed by `data_off` alone handed a deduplicated
-block's second identity the first's content), `25857a8` (four ways a
-frame reached carried code that trusts the media), `d8d693b` (keybits
-and keys taken as sent, a refetched block unchecked), `835ffca` (a
+`b1095db` (a handle keyed by `data_off` alone handed a deduplicated
+block's second identity the first's content), `1c13f21` (four ways a
+frame reached carried code that trusts the media), `c31e695` (keybits
+and keys taken as sent, a refetched block unchecked), `6ea4fd1` (a
 directory of more than one XOP's entries listed only the first batch)
-and `6ef44b0` (a stopping key at or below what was fed restarted the
+and `ae5e8ce` (a stopping key at or below what was fed restarted the
 frontend's loop without end, uninterruptibly); rounds six to twelve at
-`4b4d4d6` through `279b27a`, their findings the bounds and refusals
+`21b137c` through `0edd6ce`, their findings the bounds and refusals
 above, with round twelve's notes kept at `p8-notes/r12-notes.md`.
 Rounds thirteen to thirty-one are kept whole at
 `p8-notes/r13-audit-report.txt` through `r31-audit-report.txt` with
@@ -17582,35 +17582,35 @@ findings on the kmemleak rule, the history gate, the messages, the
 status opener, the class file and this entry, answered in the commits
 and the text each round's brief names beside its findings, some over
 two rounds. The twenty-third's ten (B1 to B10) were answered
-at `336195b` (B1, the marker the host never counted), `6ae28a8` (B2
+at `838e808` (B1, the marker the host never counted), `536a29e` (B2
 the marker count under `H2_CRASH=1`, B3 the redirected clear named as
 the floor, B4 the load's argument slot, B5 the dead `timeout` strip
 and the parts named without a control, B6 the controls' claim, B10
-`env -C`), `ba5bac0` (B9, a filter inside the history extraction) and
-the replays `2235bbb` and `d862b2b` (B7, B8, two messages). The
-twenty-fourth's twelve (C1 to C12): `45e1d9f` answered C1 (a clear or
+`env -C`), `c47e646` (B9, a filter inside the history extraction) and
+the replays `827374e` and `d330576` (B7, B8, two messages). The
+twenty-fourth's twelve (C1 to C12): `6254131` answered C1 (a clear or
 a load hidden after a quoted ` # ` on its line, which pass 1's comment
 strip removed before the trigger read it), C2 (the redirected clear
 named by mechanism, with a deferral the next round retired), C3 (the
 value class admitting a quote), C4 (two weakenings admitting a set no
 control read), C5 and C6 (stale sentences), C8 (the history floor) and
-C12 (the status opener's "since"); the replays `2235bbb`, `d862b2b`,
-`dfa5704` and `6ae28a8` answered C8, C9 and C10 (messages); C7 (no
+C12 (the status opener's "since"); the replays `827374e`, `d330576`,
+`102c73e` and `536a29e` answered C8, C9 and C10 (messages); C7 (no
 gate over the host arms) was answered by the KASAN runs of the three
 arms no run had read and the host's check left as the named floor;
 C11 (three harnesses print no module hash) is recorded above as it
-is. The twenty-fifth's nineteen (A1 to A19): `cca1171` answered A1
+is. The twenty-fifth's nineteen (A1 to A19): `266e7d8` answered A1
 (a second clear and load after a line printed without its newline,
 whose marker glued to that line and counted as none, read by the
 guarded load lines counted where it adds one), A2 (the deferral
 retired, and restored a round later with the trigger that round
 named), A3 (a brace in the load's value), A12, A17 and A18 (the
 comment's counts, the comment lines, a fourth class) and A13 (the
-status opener); the replays `6ae28a8`, `2235bbb` and `45e1d9f`
+status opener); the replays `536a29e`, `827374e` and `6254131`
 answered A14, A15 and A16 (messages); A4 to A11 were this entry's own
 hashes, counts and wording, corrected here, and A19, the row's gate
 clause, is filled from the pre-push run. The twenty-sixth's twelve
-(N1 to N12), none on the subject: `b66e9d5` answered N1 (the
+(N1 to N12), none on the subject: `91f5c03` answered N1 (the
 harness's clear and load reused from a function after a line printed
 without its newline, whose glued marker the host's line-start count
 missed and the load count could not see; the host counts the marker
@@ -17622,13 +17622,13 @@ two load lines counted per file, named as a class one of its two runs
 fails), N4 (the detach on a span's deletion, which `H2_WIRE_END=lost`
 drives), N5 (load lines in the file, not loads the run performs), N9
 and N10 (a control for the count's lower side, the comment's parts);
-the replay `cca1171` answered N4, N5 and N12 in its message; N6, N7,
+the replay `266e7d8` answered N4, N5 and N12 in its message; N6, N7,
 N8 and N11 were this entry's, corrected here, N7 by the arms run
-again at `b66e9d5` and `2ac664a`, four on both kernels and the crash
+again at `91f5c03` and `7e3a44c`, four on both kernels and the crash
 arm and the two fault harnesses on the KASAN kernel, the first crash
-run of which found the check that `2ac664a` corrects. The
+run of which found the check that `7e3a44c` corrects. The
 twenty-seventh's eight (S1, A1 to A7), one on the subject: S1, that
-`2ac664a` and the five texts written with it said the thread's sync
+`7e3a44c` and the five texts written with it said the thread's sync
 after its snapshots leaves each header to the kernel's writeback,
 where the flush under `HAMMER2_XOP_VOLHDR` writes every device back,
 flushes its cache and waits on the header's folio
@@ -17638,7 +17638,7 @@ a PFS mounted from the master's device, the one way the code leaves
 no source name short of a failed header write, which is how the cut
 of `cluster-run-20261025-193845` read on the master's image, and
 `cluster-run-20261025-185105` before it by its stale count alone,
-neither printing its target line; `c21336a` answered it in the
+neither printing its target line; `eb0ea05` answered it in the
 comment at its line count, the porting section, the testing row, the
 harness and the message, and with it A1 (the crash check accepting a
 missing name and no delete whatever the cut pass did, and a failed
@@ -17652,7 +17652,7 @@ by occurrence, with the count by line as a control), A3 (a load of the
 module on a comment line inside an open quote or heredoc, read now as
 the file's name is, with a control), A4 (the skip dropped fails
 `cluster-sync.sh` alone) and A5 (the wire runs read one detach each);
-the replays `cca1171`, `b66e9d5` and `2ac664a` answered A5, A6 and S1's
+the replays `266e7d8`, `91f5c03` and `7e3a44c` answered A5, A6 and S1's
 message; A7 was this entry's, the KASAN module's hash now in every
 harness log's last line, the rounds list and the three version openers
 the record commit moves. The twenty-eighth's fourteen (S-a, S-b, D1
@@ -17661,11 +17661,11 @@ text: S-a, that the comment after the target step and the testing row
 said a kept target leaves the source's name to the next sync of a PFS
 mounted from "its device", the target's, where the name is on the
 master's, and S-b, that it said a target found by name is the slave
-before the pass, which a kept target is not; `2a628d5` answered both
+before the pass, which a kept target is not; `f1dfa81` answered both
 at the file's line count, with D2 (the harness comment's run named),
 G1 (the seventh weakening named), G2 (row 13 naming the comment-line
 load), G3 (the pipeline element and the subshell the guard ends) and
-G4 (the deferral's trigger naming the clear), the replay `b66e9d5`
+G4 (the deferral's trigger naming the clear), the replay `91f5c03`
 answered M1 and M2 in its message, and D1, D3, D4 and D5 were this
 entry's (the debug wire run's frame count, which arms the twenty-sixth
 round's reruns covered, the stall's probes kept, the crash arm on both
@@ -17678,7 +17678,7 @@ thread checks run under the crash as well, and its trigger a crash
 run whose last target line before the cut is read against what the
 image shows. The twenty-ninth's four
 (A1 to A4) and seven nits, none on the subject: A1, that the replayed
-message named as growth a control `cca1171` had added; A2, that this
+message named as growth a control `266e7d8` had added; A2, that this
 entry counted the comments in `src/` by commit; A3, that the floor's
 reused load was named with its second run the quiet one, where a copy
 quiet on its first and loud on its reload passes the rule and the
@@ -17686,12 +17686,12 @@ count the same way, and that a second clear whose marker reaches the
 `.out` was said to fail the run, which it does beside the first's
 marker; A4, that two texts and this entry read the target line
 printed last before the cut as the cut pass's as fact, which nothing
-in the run ties to that pass. `eb7ce00` answered A3 and A4 in the
+in the run ties to that pass. `55cac1b` answered A3 and A4 in the
 comment, row 13, the ledger row, the harness and the testing row, with
 the trigger's wording, the controls' count sentence and the porting
 section's run (N1, N2, N7) and the snapshot comment's sync said to
 put both names on the media when it succeeds, the sync's return
-being unread; the replay `b66e9d5` answered A1 in its message; A2 and
+being unread; the replay `91f5c03` answered A1 in its message; A2 and
 N3 to N6 were this entry's (the comments counted by file, two commits
 added to the kmemleak list, the stall extract carrying the probe
 script's write and the slow-boot cause marked an inference, the
@@ -17707,8 +17707,8 @@ A3, row 13's "their number asserted"; A4, this entry counting the load
 lines per guest script where the rule counts per file), a candidate
 class of the floor, C1, the guest half run again with the last run's
 output kept, which the marker on the kernel log would not read
-either, and five nits. `83e716c` answered S1, A1, A3 and C1 in the
-three texts, row 13 and the gate's comment; the amend `eb7ce00`
+either, and five nits. `3d4ee20` answered S1, A1, A3 and C1 in the
+three texts, row 13 and the gate's comment; the amend `55cac1b`
 answered A2 in its message; A2's count, A4 and four nits were this
 entry's (the floor's deferred member no longer counted as one, the
 core counts as counts of 1, the stall's inference consistent with its
@@ -17726,7 +17726,7 @@ helper runs no clear) and nine nits (every condition that skips the
 header write, the rerun member's caller clause, three ragged texts,
 the module-hash note's edited header undated, the class file's
 replaced hashes, three sentences of this entry, H1's upgrade
-unnamed). `8c019f8` names both members in the gate's comment and row
+unnamed). `3d2d98e` names both members in the gate's comment and row
 13, reads the host's requirement as one marker per load of the
 module the harness's own text performs, narrows the deferral's
 trigger to the reuse under a redirection the kernel-log marker
@@ -17742,10 +17742,10 @@ findings being names of the floor's classes and wording. One more
 move came from no round: the hand run of the hook before the push
 found `test-checkpatch.sh` reporting the deviation set moved, `return
 is not a function` 349 to 353 and `no spaces at the start of a line`
-230 to 231, five hits `982c4ea` had made in `hammer2_remote.c` on
+230 to 231, five hits `ed0e6c0` had made in `hammer2_remote.c` on
 2026-10-21 in the tree's style with the baseline left behind, and
 unseen since because the gate exits 2 with no checker and the host
-sweep leaves it out; `2100ed0` moves the two rows and the total with
+sweep leaves it out; `1b858da` moves the two rows and the total with
 the note beside them. The stage's record is this entry; the row is
 1.0.46.
 
@@ -17757,7 +17757,7 @@ element and writes the master's tree onto the slave's own media, the
 two media then reading equal entry for entry and data block for data
 block, on both 7.3 kernels, with the kernel's own instruments silent.
 No source changed for it; the 1.0.46 code ran the pass as it stood.
-What changed is `script/cluster-wire.sh`, which until `071555d` had
+What changed is `script/cluster-wire.sh`, which until `fcd2a82` had
 mounted the slave's `ROOT` read-only before the dial so that the pass
 would refuse, and so had read the element through listings and digests
 alone, every read answered by the remote element with the slave's own
@@ -17785,7 +17785,7 @@ so the 512 KiB file's one extent must carry an address and no
 extent. The mode needs `hammer2` and `fsck_hammer2` on the host
 (`H2_HAMMER2`, `H2_FSCK`) and is COULD-NOT-RUN without them.
 
-The readings, the harness at `071555d`, 31 checks and 0 failed each:
+The readings, the harness at `fcd2a82`, 31 checks and 0 failed each:
 
 - `h2debug-7.3`, module `d47e9de86433a37e`, `wire-run-20261026-015358`:
   300 of the master's directory entries on the slave's media after
@@ -17850,7 +17850,7 @@ silence; the element is detached by the span's deletion before any
 request is made, and the next request fails not connected at once.
 The control built without the keepalive sees the same silence only at
 the next request's bound. Both hold on both 7.3 kernels with the
-kernel's own instruments silent. The source is `1236db0`.
+kernel's own instruments silent. The source is `b123197`.
 
 The mechanism. `kern_dmsg` sends `LNK_PING` only to unstick its reader
 at teardown, answers one, and a span carries no status, so a partition
@@ -17897,7 +17897,7 @@ could be read. The guest script's third argument rides ssh's command
 line, where an empty one vanished and shifted the ones after it, so
 the end mode is passed as 0 when unset.
 
-The readings, the harness at `1236db0`, the logs under
+The readings, the harness at `b123197`, the logs under
 `~/Projects/linux_hammer2-data/p8-notes/keepalive/`:
 
 - `h2debug-7.3`, module `f003e16025e33f37`, `wire-run-20261026-031847`,
@@ -17946,8 +17946,8 @@ The readings, the harness at `1236db0`, the logs under
 
 The KASAN headers read `v1.0.4-616-g156ead9-dirty`: those runs came
 from the working tree before the commit, and the debug runs from a
-worktree checked out at `1236db0`. The hash `30f866b6d5678c75` is
-`1236db0`'s source built against the KASAN tree from the main tree's
+worktree checked out at `b123197`. The hash `30f866b6d5678c75` is
+`b123197`'s source built against the KASAN tree from the main tree's
 path, read again after the commit with the later edits stashed; the
 same source built from the worktree's path hashes `4c386a71a3a58c33`,
 the source path being in the sanitizer build's tables, and against the
@@ -17980,7 +17980,7 @@ copies a second set the master writes after the first pass, and passes
 a quiet master idle without taking another; neither image holds a
 snapshot at the end; and the connection device's block accounting
 balances at its free. All hold on both 7.3 kernels with the kernel's
-own instruments silent. The source is `9369d96`.
+own instruments silent. The source is `7fb61f8`.
 
 The mechanism. The pass snapshots its source on the source element's
 device, and a connection device refuses a create, so a pass over a
@@ -18021,7 +18021,7 @@ debug line (`error 0` and the deferral's `error 256`) is no longer
 read as an error, and a kmemleak report's jiffies are dated against
 the guest's clock, read before the scan's settle.
 
-The readings, the harness at `9369d96`, the logs under
+The readings, the harness at `7fb61f8`, the logs under
 `~/Projects/linux_hammer2-data/p8-notes/snapshot/`:
 
 - `h2debug-7.3`, module `75a453e77cffef2a`, `wire-run-20261026-045817`:
@@ -18104,7 +18104,7 @@ harness act that removes that one refusal and reads what the refusal exists
 to stop; each control reads the opposite of its plain run on both 7.3
 kernels, the plain runs still pass, and three defects in the source and
 five in the harness were found by the controls' runs and are fixed. The source is
-`6586470`; every run names `v1.0.4-623-g9552c22-dirty`, that tree before
+`30e9b0c`; every run names `v1.0.4-623-g9552c22-dirty`, that tree before
 its commit, and the default module's hash is the same in every batch on
 each kernel.
 
@@ -18248,7 +18248,7 @@ What this entry claims: the third way a remote element leaves its
 cluster, detached by `hammer2_pfsfree_scan()` when the last local device
 of its PFS unmounts, is driven by a run, `cluster-wire.sh` under
 `H2_WIRE_LINKDEV=1`, and reads the element detached once by that path on
-both 7.3 kernels. The source is `911f048`'s; both runs name
+both 7.3 kernels. The source is `364cfa8`'s; both runs name
 `v1.0.4-626-g911f048-dirty`, the tree dirty in the harness and documents
 alone, and the module hashes are 1.0.50's default modules, `27fa2a85627b4f25` on `h2kasan-7.3` and
 `0d908d8255982f6b` on `h2debug-7.3`.
@@ -18305,7 +18305,7 @@ undriven, a local element holding the inode and an older copy of a
 block beside a remote focus, is driven by a run, `cluster-wire.sh` under
 `H2_WIRE_STALE=1`, and reads on both 7.3 kernels the block the slave
 holds stale reported with no address and every other block at the
-slave's own. The source is `db24734`'s; both runs name
+slave's own. The source is `b99fd71`'s; both runs name
 `v1.0.4-628-gdb24734-dirty`, the tree dirty in the harness alone, and
 the module hashes are `27fa2a85627b4f25` on `h2kasan-7.3` and `0d908d8255982f6b`
 on `h2debug-7.3`.
@@ -18371,7 +18371,7 @@ What this entry claims: the shape check the slave's pass depends on is
 read by a control, `cluster-wire.sh` under `H2_WIRE_RETYPE=1`, and its
 first run found a defect in the pass that faulted the slave's
 synchronization thread; with the defect fixed, both 7.3 kernels read
-the control as designed. The source is `b9683d6`'s with the relay knob,
+the control as designed. The source is `588ae94`'s with the relay knob,
 the harness mode and the fix uncommitted; both passing runs name
 `v1.0.4-630-gb9683d6-dirty`, and the module hashes are
 `3bf3716d88f22c49` on `h2debug-7.3` and `0eb7a6989537cc07` on
@@ -18452,7 +18452,7 @@ detaches the element by the span's deletion, ends the pass unverified
 with its target kept, finds no quorum in the gap, and after both sides
 dial again verifies on that target with the images equal; its control,
 `H2_WIRE_CUT=control`, is the same cut with both dials withheld and
-leaves the slave short of the master. The source is `857a31a`'s with the
+leaves the slave short of the master. The source is `65a0538`'s with the
 relay option and the harness mode uncommitted; all four runs name
 `v1.0.4-632-g857a31a-dirty`, and the module hashes are
 `3bf3716d88f22c49` on `h2debug-7.3` and `0eb7a6989537cc07` on
@@ -18534,7 +18534,7 @@ The row is 1.0.54.
 What this entry claims: the DIO layer placed every 64 KiB block at the
 start of the folio holding it, and a block device's folio can be
 larger than the block, so after a remount the core read another
-block's bytes under this block's check code; `9d9c27c` places the
+block's bytes under this block's check code; `b721255` places the
 block by `offset_in_folio()`, and on both 7.3 kernels the run that
 found it reads no check failure since.
 
@@ -18602,7 +18602,7 @@ and on both 7.3 kernels the cut image is clean, the survivor's
 keepalive ends the link, the cut guest boots on what the cut left and
 dials, and the pass after the dials verifies on the slave's kept target
 with the images equal. The runs found three defects in
-`hammer2_remote.c`'s request handling, fixed in `d2bd3ac` with the
+`hammer2_remote.c`'s request handling, fixed in `510f16d` with the
 cells. The four runs below are that commit's source,
 `v1.0.4-637-gd2bd3ac`, with module hashes `091eb57f8a3056dc` on
 `h2debug-7.3` and `1818918ab5301a8d` on `h2kasan-7.3`, the same hashes
@@ -18695,7 +18695,7 @@ What this entry claims: a lockdep class the module registers from its
 pool of static keys kept its name in a class entry that
 `hammer2_module_exit()` frees, while lockdep holds the class until the
 module's memory is released, so a class registered by anyone in that
-window read the freed name; `b181cd1` moves a pool class's name into
+window read the freed name; `e54fc25` moves a pool class's name into
 module data beside its key. The claim rests on the report below and the
 code reading. No run since has driven the window, so the fix's effect
 is not read as a count.
@@ -18728,7 +18728,7 @@ The row is 1.0.57.
 
 What this entry claims: an HM2 reply carried no sequence and its close no
 count, so under `HAMMER2_NOCLIENTSEQ`, which compiles out the checks
-`35e3ca2` adds, a lost feed and a feed taken from the previous call each
+`86a77f7` adds, a lost feed and a feed taken from the previous call each
 leave the slave verified and unequal to its master, and a repeated feed is
 refused with the link left up; on both kernels of record for loss and dup,
 on `h2debug-7.3` for late. The fixed module's readings of the same faults
@@ -18736,14 +18736,14 @@ are the entries that follow. The use after free in `hammer2_rcall_reply`
 that check 1 guards stays a `candidate`: ten runs of `trail` before the
 fix printed no report.
 
-Before the fix, `trail` ran ten times on `h2kasan-7.3` at `6296671`
+Before the fix, `trail` ran ten times on `h2kasan-7.3` at `159f8b9`
 (`H2_REPEAT=10`, module sha256 `a3aa4ce7cbe76017`, relay seed 11, logs
 `wire-run-20261026-224149` to `-231115` under `fixtures/`), the guests
 cycled before each run. Every run faulted call 304 of K 155 with 2 feeds,
 and the next call opened 6 or 7 ms after the fault. The tally is silent
 10, `not a proxy` 0, KASAN 0, and could-not-run 0. Runs 5, 6, 7 and 9
 failed the placement check with one verdict between the fault and the
-mark, which trails the fault by about 0.4 s; the harness at `35e3ca2`
+mark, which trails the fault by about 0.4 s; the harness at `86a77f7`
 reads placement from the slave's own `HM2` line, or with none from the
 relay's gap to the next call.
 
@@ -18765,7 +18765,7 @@ link` line and no hangup.
   `HM2 scanall feed of type 3 not a proxy` once; the faulted pass ended
   `unverified ... error 524288`, the next verified, and the fingerprints
   were equal.
-- late: `wire-run-20261027-000623` on `h2debug-7.3` at `807c0f3`, 23 and
+- late: `wire-run-20261027-000623` on `h2debug-7.3` at `857587a`, 23 and
   0. The relay rewrote the copy's msgid to the next scanall call's and
   signed the frame again, and traced the copy inside that call's range.
   B printed no `HM2` line, the pass verified at 37.979 s, and A's
@@ -18784,7 +18784,7 @@ The row is 1.0.58.
 
 ## The reply path's faults on the fixed module, 2026-10-27
 
-What this entry claims: with the sequence checks of `35e3ca2` in the
+What this entry claims: with the sequence checks of `86a77f7` in the
 module, each of the five reply-path faults ends the link at receipt with
 the line its check prints, or for `trail` the copy finds its call gone
 and does nothing, and in every run the pass after both dials leaves the
@@ -18794,14 +18794,14 @@ earlier `trail` runs failed on predictions of the harness, not of the
 module, and are recorded with their causes.
 
 The `loss`, `dup`, `reorder` and `late` runs used the harness frozen
-from `807c0f3`, whose difference from `b428c03` is the reading of
-`trail` alone, so they stand at `b428c03`; the two `trail` runs used a
-copy frozen from `b428c03` itself. The logs' `source` field is `git
+from `857587a`, whose difference from `b0fb261` is the reading of
+`trail` alone, so they stand at `b0fb261`; the two `trail` runs used a
+copy frozen from `b0fb261` itself. The logs' `source` field is `git
 describe` of the working tree when the run began, which held uncommitted
 documents only. Its hashes predate a rewording of the range's commit
-messages that changed no tree: `807c0f3`, `10148d0`, `820a4ba`,
-`624f4eb` and `b428c03` are the five commits it names, in order. `src/`
-at every run was `35e3ca2`'s. Each run cycled both guests, built the
+messages that changed no tree: `857587a`, `ac00866`, `c610322`,
+`cab3430` and `b0fb261` are the five commits it names, in order. `src/`
+at every run was `86a77f7`'s. Each run cycled both guests, built the
 module, and faulted call 304 of K 155 with 2 feeds on key
 `0000000000010000`.
 
@@ -18843,7 +18843,7 @@ The two `trail` runs that failed:
   B printed `after its reply closed` and ended the link, but no call was
   in flight: the cut call had closed at 37.144659 s, after the line at
   37.144390 s, and the pass printed `unverified ... error 524288`. The
-  harness required a `scanall` call to end `ENOTCONN`; since `820a4ba`
+  harness required a `scanall` call to end `ENOTCONN`; since `c610322`
   it also reads the pass's own error under `trail`.
 - `wire-run-20261027-004339` on `h2kasan-7.3`, 36 checks and 3 failed,
   outcome silent. The copy did nothing, the pass verified inside the
@@ -18851,7 +18851,7 @@ The two `trail` runs that failed:
   A had no snapshot left for the link and no pass after the dial printed
   a verdict, the master being idle. The images were equal by fingerprint.
   The harness predicted the link's deletion and a resumed verdict; since
-  `b428c03` it predicts both by whether the cut pass verified.
+  `b0fb261` it predicts both by whether the cut pass verified.
 
 The use after free in `hammer2_rcall_reply` stays a `candidate`: check 1
 now ends the link at a frame after the close, and no run here printed a
@@ -18876,18 +18876,18 @@ bytes in 1000 directories written by four shells, one file rewritten at
 the same length on the master alone and the slave returned, three times
 a run. No run kept a build identity, so which source each module was
 built from is read from the session and not from the runs. Runs
-`022323` and `023051` started before `976a135`, at 02:23:23 and
+`022323` and `023051` started before `1a92eac`, at 02:23:23 and
 02:30:51 against its 02:32:21, from the working tree it then recorded;
 `024915` and `032344` started after it. What can be read is that
-`src/` is the same at `976a135` and at `8d194f9`, so a module built
+`src/` is the same at `1a92eac` and at `c0ff094`, so a module built
 from a clean tree at any point between them is that source. The
 harness of `024915` is not kept either: it started at 02:49:15, before
-`7f1ed18` was committed at 02:56:13, and its whole totals of 101005
+`0752701` was committed at 02:56:13, and its whole totals of 101005
 inodes are what the cut pattern of `022323` could not print, which is
 consistent with that commit's fix and does not show the bytes. The
 harness of `032344` was copied beside its report as
 `cluster-run-20261027-032344.sh` and compares equal by `cmp` with
-`c271541`'s.
+`1ac5b0d`'s.
 Runs from `cluster-sync.sh` after this entry print a `raw build` line
 and keep their harness beside the report.
 
@@ -18950,7 +18950,7 @@ console that floods measures itself, so the timed passes were read for
 it: from the first `begin` of the three timed passes to the end of each
 klog the count is 0 in all four, and every line falls in the tree's
 write. The times above carry no cost of it. It is gated on 0x4000 at
-`a18c929`, beside the collapse's entry print, which `ed32d24` gated for
+`bf3b349`, beside the collapse's entry print, which `0e061b9` gated for
 the same flood.
 
 The million-file run also found a defect in the harness. Its totals
@@ -18959,14 +18959,14 @@ passed: `fsck_hammer2` cuts each running total to the width of a
 terminal on its stdout, stderr or stdin, else to `COLUMNS`, else to 80,
 and the pattern took the last total that still fit. The debug run's
 check passed the same way, on `101000 inode, 99995 data, 101000 dirent`
-where the tree holds 101005, 100000 and 101001. Fixed at `7f1ed18`,
+where the tree holds 101005, 100000 and 101001. Fixed at `0752701`,
 with stdin taken off any terminal since; the cut output reads as no
 total. The 100,000-file release run is the first under the fix,
 `101005 inode, 100000 data, 101001 dirent` on both. A re-read of the
 first million images by hand was not kept, and the images were
 overwritten by the next run, so the million was run again under the
 fixed harness, `cluster-run-20261027-032344` on `h2release-7.3` with the
-harness of `c271541` and the same module: `1001005 inode, 1000000 data,
+harness of `1ac5b0d` and the same module: `1001005 inode, 1000000 data,
 1001001 dirent` on both, 26 checks and 0 failed, its timed passes 32952,
 32796 and 32659 ms, each verified in two rounds on three root scans of
 1,001,003 iterations, and `9 verified of 10` with the tenth again a pass
@@ -18987,19 +18987,19 @@ What this entry claims: the defect classes the port had corrected since
 2026-09-20 were each searched for further instances in `src/`, and the
 search and three rounds of independent review found twenty-four sites
 in eight commits, two locations in one function counting as two. They
-are one print of the port's own (`a18c929`); three allocator checks
+are one print of the port's own (`bf3b349`); three allocator checks
 DragonFly makes and the FreeBSD port dropped, and three recovery sites
-DragonFly shares (`b23b219`); three reads of an
+DragonFly shares (`c4ffb93`); three reads of an
 inode's data after a failed read and a loop and a jump in the span
-update (`df38504`); one loop (`f790bd0`); one wait (`214e1e1`); in
-`6c965a9`, the name test's read, the read-backs of a new PFS root in
+update (`597e09a`); one loop (`420b779`); one wait (`e7d7cb6`); in
+`03dea83`, the name test's read, the read-backs of a new PFS root in
 the create and the snapshot, the snapshot's read of its relocked source
 root in this port's own copy of the root's fields, a snapshot modify
 upstream asserts, and the PFS create's error returned to userland
 unconverted; the PFS root create's two exits that return no inode and
-no error (`a9747aa`); and the PFS lookup's leak of a matched chain
+no error (`db7ede8`); and the PFS lookup's leak of a matched chain
 carrying an error and the PFS create's reading of any failed lookup as
-a free name (`0b055c6`). Nineteen of the twenty-four are upstream's
+a free name (`6646c70`). Nineteen of the twenty-four are upstream's
 own; the print, the three allocator checks and the source root's read
 are not. Every site rests on the code reading below. None of the new
 error paths has been driven, since no instrument here fails
@@ -19007,7 +19007,7 @@ error paths has been driven, since no instrument here fails
 demand; the success paths they sit on are what the fleet gates run.
 
 The population was the 218 commits touching `src/` whose committer date
-is on or after 2026-09-20 00:00, up to `a97cb0b`, grouped by the shape
+is on or after 2026-09-20 00:00, up to `ce7381b`, grouped by the shape
 of what each fixed, and the older ones read by subject for a shape not
 already covered. Each search's candidate set was read site by site; a
 search that could miss its own class was first run against the parent
@@ -19018,18 +19018,18 @@ the snapshot's modify, the name test, the snapshot's source root and
 session beside them. A second round, of the six commits and this
 entry, showed that the path check's test could never run, since the
 loop refs the target directory whenever the walk reaches its number,
-and it was removed in `0b055c6`; it found the root create's two exits;
+and it was removed in `6646c70`; it found the root create's two exits;
 and the lookup's leak and the create's reading of a failed lookup were
 found in session when the name test's choice was reversed, below. Each
 of those two rounds corrected claims of this entry and reworded three
 commit messages, all before any push. A third round found the rename's
 target loop deleting what the reversed test matches, fixed in
-`8c4bda5`, and corrected three claims of this entry; a fourth found
-that fix keeping the target's own entry, fixed in `8926fc6`. Neither
+`f906bf5`, and corrected three claims of this entry; a fourth found
+that fix keeping the target's own entry, fixed in `3797389`. Neither
 is counted as a site, since the reversal made both.
 
 A write or read through `chain->data` after a call that can leave it
-NULL. `4cedfc3` guarded the freemap scan after a failed
+NULL. `0c01f67` guarded the freemap scan after a failed
 `hammer2_chain_modify()`, which returns with `chain->data` NULL when
 `hammer2_io_new()` cannot give the new block (`hammer2_getblk_new()`,
 on an allocation failure or a larger folio whose read failed). The
@@ -19037,11 +19037,11 @@ allocator's three modify calls dropped their error as the FreeBSD port
 does, where DragonFly reads it (`hammer2_freemap.c` 333, 368 and 392
 upstream). The first, on a leaf just created, then zeroed the leaf
 through the pointer; the other two reach the bitmap scan, whose guard
-from `4cedfc3` kept it off the pointer and let the leaf read as full.
+from `0c01f67` kept it off the pointer and let the leaf read as full.
 The recovery pass carried upstream's "XXX handle error" after creating
 a leaf, so a failed create left `chain` NULL and a failed modify left
 its data NULL before both were read, and its modify of an existing leaf
-discarded the error the same way: `b23b219`.
+discarded the error the same way: `c4ffb93`.
 
 Two other `hammer2_chain_modify()` calls are followed by
 `KKASSERT(error == 0)` and a read of the data, in the PFS create and
@@ -19052,7 +19052,7 @@ second modify allocates nothing. The snapshot's does not: its
 transaction is the source PFS's, `hammer2_trans_init()` interlocks per
 PFS (`hammer2_flush.c` 91 to 130), and a device sync can flush the new
 chain after the create unlocks it, so the modify allocates and can
-fail. The snapshot fails there now (`6c965a9`), and leaves the new root
+fail. The snapshot fails there now (`03dea83`), and leaves the new root
 on media with the create's defaults, type NONE and zero ids, registered
 nowhere until a remount, where a failed read-back in the PFS create
 leaves a whole PFS, unregistered until the same remount. Neither can be
@@ -19070,20 +19070,20 @@ Reads of an inode's data with no test, which is NULL after an I/O error
 (`hammer2_chain_load_data()`; a check failure sets an error and keeps
 the data). The PFS search by label, the recovery scan, which visits
 every inode under the volume root, and `hammer2_update_spans()`,
-`df38504`; the label search now stops at an unreadable inode, the mount
+`597e09a`; the label search now stops at an unreadable inode, the mount
 is refused with `EINVAL` by the chain error after the loop, and an
 unreadable inode in another label's hash range refuses that label's
 mount too, where it faulted before. `hammer2_chain_dirent_test()`, under
 every name lookup, unlink, rename and PFS lookup, and the PFS create's
 and the snapshot's relock of the new root after its flush, which leaves
 it unmodified so the unlock drops its data, with the snapshot's
-relocked source root beside them, `6c965a9`. That commit made the
+relocked source root beside them, `03dea83`. That commit made the
 dirent test match no unreadable chain, so a name whose entry could not
 be read was looked up as `ENOENT`. The callers carry a matched chain's
 error out themselves (`hammer2_xops.c` 275, 413 to 414 and 569), and a
 negative lookup let a create, a link or a rename insert a second entry
 of the name beside the first, since the create's scan of the hash
-range compares keys (`hammer2_inode.c` 1497). `0b055c6` takes an
+range compares keys (`hammer2_inode.c` 1497). `6646c70` takes an
 unreadable chain as the name instead, its key lying in the name's hash
 range, and a DIRENT holding a long name only at the length its blockref
 carries; a lookup then returns `EIO`. The unlink deletes only a match
@@ -19092,7 +19092,7 @@ deletes nothing. The rename's target loop deletes every match over the
 whole range (692 onward), not stopping at the first, and a chain there
 whose name cannot be read may hold another name whose 47 hash bits
 equal the target's; deleting it would lose that name. A third review
-read that case, and `8c4bda5` makes the loop leave such a chain, while
+read that case, and `f906bf5` makes the loop leave such a chain, while
 a short DIRENT, compared through its blockref, and a chain whose check
 failed, which keeps its data and is compared by name as upstream
 compares it, are deleted as before. A fourth review found that the
@@ -19100,7 +19100,7 @@ chain left may be the target's own entry: a rename onto a name whose
 dentry the VFS holds positive reaches the backend with no lookup, and
 if that entry no longer reads, the loop kept it, the rename inserted
 the new entry beside it, and the frontend dropped a link from the
-inode it named (`hammer2_vnops.c` 742 onward). `8926fc6` hands the XOP
+inode it named (`hammer2_vnops.c` 742 onward). `3797389` hands the XOP
 the replaced inode's number, which a DIRENT's blockref carries, and the
 loop deletes an unreadable DIRENT naming it and leaves any other. What
 is left: an unreadable INODE chain in the range is kept, since its
@@ -19112,27 +19112,27 @@ leaves the count one high; and an unreadable entry of another name
 ahead of a readable one stops the lookup there, so a lookup, an unlink
 or a rename of the readable name returns `EIO`. The change made the
 PFS lookup's handling of a matched chain carrying an error reachable: DragonFly
-leaves it locked and referenced and returns `ENOENT`, and `0b055c6`
+leaves it locked and referenced and returns `ENOENT`, and `6646c70`
 releases it and returns its error, which the PFS create now refuses
 unless it is `ENOENT`.
 
 A loop over chains whose `continue` skips the advance at its bottom.
 `hammer2_update_spans()` skipped a non-inode that way, and
 `hammer2_fixup_pfses()`, run on every read-write mount with the
-super-root inode locked, has the same loop: `f790bd0`. A non-inode leaf
+super-root inode locked, has the same loop: `420b779`. A non-inode leaf
 there needs media whose checks pass, since its blockref sits beneath
 the volume header's.
 
 A jump past an unlock. `hammer2_update_spans()` jumped to its exit
 past the super-root inode's unlock when the inode had no chain,
-`df38504`. The search covered inode, mutex, spin and `lk` locks and
+`597e09a`. The search covered inode, mutex, spin and `lk` locks and
 `mutex_lock()`, and found no other; chain locks were not searched,
 since their variables are reassigned along the walks.
 
-A wait with no exit. `b8a98ea` bounded `hammer2_thr_wait()` after an
+A wait with no exit. `57654a5` bounded `hammer2_thr_wait()` after an
 unmount waited on a sync thread that had faulted before setting
 `HAMMER2_THREAD_FROZEN`. `hammer2_thr_wait_neg()`, the unmount's wait
-for that bit to clear, kept the unbounded loop: `214e1e1`. Its bound
+for that bit to clear, kept the unbounded loop: `e7d7cb6`. Its bound
 counts tries, a try being a sleep that a wake or a minute ends or an
 exchange of the flags word that lost a race. The other
 sleeps are a lock's own wait, the frozen thread's sleep, which the
@@ -19142,7 +19142,7 @@ An error the VFS boundary misreads. `hammer2_vfs_errno()` only negates,
 so a core error passed through reaches userland as another errno.
 `hammer2_ioctl_pfs_create()` alone of the file's ioctl bodies returned
 the core's error unconverted, so a full volume's
-`HAMMER2_ERROR_ENOSPC`, 0x20, read as `EPIPE`: `6c965a9`. DragonFly
+`HAMMER2_ERROR_ENOSPC`, 0x20, read as `EPIPE`: `03dea83`. DragonFly
 returns it raw too. The other bodies that return `error` raw assign
 errnos to it.
 
@@ -19153,7 +19153,7 @@ key, the second holding `HAMMER2_ERROR_ENOSPC` in a local; DragonFly
 and the FreeBSD port are the same. The PFS create read that as success
 and dereferenced the inode; the snapshot tested the inode and returned
 0, so the ioctl and the thread's target snapshot reported a snapshot
-taken that was not. Both exits return the error at `a9747aa`. The two
+taken that was not. Both exits return the error at `db7ede8`. The two
 other callers of that scan, `hammer2_dirent_create()` and the rename,
 return theirs.
 
@@ -19161,18 +19161,18 @@ An ungated print per element. The kept klogs ranked by message, the
 newest 200 of 686, put `syncsnap: kept`, `sync_insert: focus`, the
 `H2 SERVE` and `H2 REMOTE` lines, `syncthr: update inode` and
 `indirect_maint: move sub` above 100,000 lines each; all but the last
-sit under a debug bit, and it is gated at `a18c929`. `ipdep wait` in
+sit under a debug bit, and it is gated at `bf3b349`. `ipdep wait` in
 `hammer2_xop_start_except()` prints per contended wait: 256 lines in
 the kept klogs, the most in one run 103 on 2026-10-14 and at most 2 in
 any run after 2026-10-19. It is a bounded diagnostic and stays.
 
 Classes searched and found closed, each by a reason read in the code:
-a shift past its operand's width (`ab9513f`, `b77d30f`): the peer's
+a shift past its operand's width (`dd43eb3`, `afdfd5f`): the peer's
 `keybits` and radix are bounded before use (`hammer2_remote.c` 1684,
 1745 and 1812) and the freemap's mask shifts stop below 64; a copy
 sized by the wrong operand (`29edf24`): every bounded copy's two sides
 are declared the same size; a block taken at its folio's start
-(`9d9c27c`): the device sites offset into the folio, the volume header
+(`b721255`): the device sites offset into the folio, the volume header
 copies sit on 2 GiB boundaries a folio cannot cross, and the file
 mapping's folios run from order 0 to one 64 KiB block
 (`hammer2_mapping_set_block_folios()`), naturally aligned, while every
@@ -19184,8 +19184,8 @@ a folio not uptodate, which cannot be under writeback; a free sized
 differently from its allocation (`e5f28ae`): the size reaches only the
 `HAMMER2_MALLOC` accounting, since `kvfree()` takes none, and was not
 searched site by site; a name handed to lockdep or a cache that
-outlives its memory (`b181cd1`): every lock and cache is named by a
-literal; a pointer kept on a kdmsg state (`35e3ca2`): the keepalive's
+outlives its memory (`e54fc25`): every lock and cache is named by a
+literal; a pointer kept on a kdmsg state (`86a77f7`): the keepalive's
 `rm` outlives every state and its work is disabled before the free; an
 assertion of a runtime condition in the port's own files (`268b69f`):
 those left state the `M_WAITOK` contract, which maps to
@@ -19201,7 +19201,7 @@ parent's check passes, so from crafted media, which `fuzz-mount.sh`
 cannot make since it never recomputes a check. It stays a `candidate`
 until an image carrying such a radix is mounted under UBSAN.
 
-The fleet gates were run on a module built from `8926fc6` with `src/`
+The fleet gates were run on a module built from `3797389` with `src/`
 clean, against `~/kernels/linux-7.3`, release `7.3.0`, the debug tree,
 which the gates' vermagic check requires the guest to run; the log's
 first two lines record the tree and the guest's `uname`. The output is
@@ -19240,9 +19240,9 @@ raised by the hold. Each run now keeps the guest's kernel log beside
 the images with a start marker that a wrapped ring would lose, and
 prints the module's commit and `KDIR`, the guest's kernel and each
 thread's counts under debug 0x8000. Run with the harness as committed in
-`c2f4c87`, from the working tree before that commit, on `artix-s6-kde`
+`20da77f`, from the working tree before that commit, on `artix-s6-kde`
 with
-`H2_QUORUM_IDLE=40`, the log reading "module from 69cdd7d with src/
+`H2_QUORUM_IDLE=40`, the log reading "module from 2887766 with src/
 clean, against /home/james/kernels/linux-7.3" and the guest "7.3.0 #1
 SMP PREEMPT_DYNAMIC Mon Oct 19 15:40:38 PDT 2026, lockdep debug_locks
 1" with the start marker kept: 22 checks, 0 failed, lockdep and
@@ -19259,7 +19259,7 @@ million-file entry above, on the slave shape.
 Two earlier runs on the same guest read the same counts before the
 harness printed its provenance, so their build is known from the
 session and not from the log: `p7a/quorum-idle-2.log` with
-`fixtures/quorum-run-20261027-162921.klog` on the source of `66407a6`,
+`fixtures/quorum-run-20261027-162921.klog` on the source of `dc5133b`,
 and `p7a/quorum-idle-1.log` with `fixtures/quorum-run-20261027-162735.klog`
 on a scratch build carrying a print that compared a clean source root's
 blockset with its slot. That print read 0, but it sat in the arm that
@@ -19291,14 +19291,14 @@ The million-file entry above left the time before each root scan's
 `START_SCAN` line, 2.69 to 2.82 s at the million, a `candidate`: the
 elements' storage functions run inline to their end inside the XOP
 start (`hammer2_admin.c` 471-481), into a FIFO that doubles rather than
-blocks (`:670-688`), but nothing timed the start. `b2bae17` adds the
+blocks (`:670-688`), but nothing timed the start. `1c7deff` adds the
 start's time, the time from it to the first collect, the merge's time
 and the FIFO's final size to the root scan's `filekeys` line under
 debug 0x8000, with no change in behavior.
 
 One run, `cluster-sync.sh` with `H2_PASS_TREE=100000` on `artix-s6-kde`
 booted on `h2release-7.3`, the report's build line reading
-`head=b2bae17 src-dirty=0` with the harness byte-equal to the committed
+`head=1c7deff src-dirty=0` with the harness byte-equal to the committed
 `cluster-sync.sh`: 26 checks, 0 failed. The guest's kernel and the
 host's load are from the session and not from the kept files: `uname
 -r` read 7.3.0-release before the launch, and the host carried a
@@ -19435,9 +19435,9 @@ The row is 1.0.64.
 Three of the five candidates in "Five defects a design audit found in
 the scan" are fixed, a fourth has its candidate cause read and the fifth
 is refuted on its path. The three fixed are each read first on the source
-as it stood (`18c33d5` with instruments and debug knobs only) and then
+as it stood (`b4a1c4a` with instruments and debug knobs only) and then
 with the fix. The unfixed source is `p7-notes/r-batch-a.py` applied to
-`18c33d5`, which holds the stamp knob's first placement; its second, the
+`b4a1c4a`, which holds the stamp knob's first placement; its second, the
 one the stamp reading below counts, was a hand edit of that tree which no
 file keeps, and is described where it is read. The fixed runs were built
 from the source `p7-notes/r-batch-b-src.diff` holds (sha256 prefix
@@ -19478,13 +19478,13 @@ Fixed, the arm advances the local cursor alone, as the destroy arm does,
 and the same shape (`cluster-run-20261027-233649`) read 41,798 kept lines,
 every one naming `e47f9043743c8001`, no key passed over, no sweep destroy,
 24 checks with none failed. The comment the arm carried attributed a
-livelock to the local-only advance; the revert it cites (`36d664b`)
+livelock to the local-only advance; the revert it cites (`4c4d348`)
 recorded 180 keys retried 69 times each with `EAGAIN` on every pass,
 which is a loop across passes: in that tree the slave-side error rolled
 up into the pass's error and withheld the stamp, read from its code, since
 no log of that day's runs before the revert is kept. Within a scan the
 local cursor moves on every iteration. Two comments read that the
-`EINPROGRESS` return withholds the stamp, true before `6d43038`; they now
+`EINPROGRESS` return withholds the stamp, true before `d766bb7`; they now
 say it puts the inode on the rescan set.
 
 **The sweep destroying keys the master holds** is this defect, as a
@@ -19668,7 +19668,7 @@ tables. It now also reads every citation of the port's source in the prose
 of the tracked documents outside `doc/history/`, `doc/research/`,
 `doc/upstream/` and `CHANGELOG.md`, and fails one that lands past the end
 of its file, on a blank line, on a closing brace or on a comment's end, or
-that names no file of the port. Run against the documents of `b12aaae`, in
+that names no file of the port. Run against the documents of `922ffe3`, in
 a clone, it reads 387 citations and fails 34, 26 in
 `doc/CLUSTER_PROTOCOL_DESIGN.md`, 6 in `doc/SYNC_DESIGN.md` and one each in
 `doc/README.porting.md` and `doc/README.testing.md`
@@ -19690,7 +19690,7 @@ cited lines is what it flags, so that count is candidates, not defects.
 `doc/SYNC_DESIGN.md`'s findings of 2026-10-18 were cited against the source
 of their day, and rewriting them to today's lines would make them claim
 what they did not read. They are restored to their text and wrapped in the
-lines `<!-- citations at 5078090 -->` and `<!-- citations end -->`, and the
+lines `<!-- citations at 4659c8b -->` and `<!-- citations end -->`, and the
 gate reads a region's citations through `git show` at that commit. Upstream
 citations in the notes and `doc/README.capabilities.md` are written as
 DragonFly paths at `250a8b4`, which the gate leaves out as another tree's.
@@ -19723,7 +19723,7 @@ this entry's split of the 34 failures summing to 32.
 ## The root rescan replaced on a snapshot pass, 2026-10-28
 
 Lever 1a of `doc/SYNC_DESIGN.md`, "The walks a one-file pass repeats",
-built at `57c5682` behind the module parameter `sync_walks` (1 the
+built at `876ed99` behind the module parameter `sync_walks` (1 the
 default, 0 the carried rescan). On a snapshot pass whose root scan
 reached the end of both key spaces, the root rescan after the deferral
 drain is replaced by the root's stamp alone; a root scan the deferral cap
@@ -19739,24 +19739,24 @@ walks from key 0, its resumed segments and its stamps taken alone, read
 from `START_SCAN` lines by their `beg` key and from the stamp's own line,
 with a check that the setting took its path. The `root scan capped` line
 is not that reading: it prints at every cap whatever the pass, 21 times
-in the design's `H2_SYNC_SNAPSHOT=0` run at `57c5682` and in the
+in the design's `H2_SYNC_SNAPSHOT=0` run at `876ed99` and in the
 live-guard control's, and 20 in each of the other three of that shape
 below.
 
 | shape | kernel | run | build | walks 1: from key 0, resumed, alone | walks 0: from key 0 | checks |
 |---|---|---|---|---|---|---|
-| one | `h2debug-7.3` | `cluster-run-20261028-093941` | `57c5682` | 2, 0, 1 | 3 | 29, 0 failed |
-| spread | `h2debug-7.3` | `cluster-run-20261028-095520` | `57c5682` | 2, 0, 1 | 3 | 33, 0 failed |
-| delete | `h2debug-7.3` | `cluster-run-20261028-100406` | `57c5682` | 1, 0, 1 | 2 | 32, 0 failed |
-| rename | `h2debug-7.3` | `cluster-run-20261028-100604` | `57c5682` | 1, 0, 1 | 2 | 32, 0 failed |
-| bulk | `h2debug-7.3` | `cluster-run-20261028-100114` | `57c5682` | 2, 3, 1 | 6 | 33, 0 failed |
-| one | `h2kasan-7.3` | `cluster-run-20261028-104428` | `1cd17bf` | 2, 0, 1 | 3 | 33, 0 failed |
-| spread | `h2kasan-7.3` | `cluster-run-20261028-104715` | `1cd17bf` | 2, 0, 1 | 3 | 33, 0 failed |
-| delete | `h2kasan-7.3` | `cluster-run-20261028-105000` | `1cd17bf` | 1, 0, 1 | 2 | 32, 0 failed |
-| rename | `h2kasan-7.3` | `cluster-run-20261028-105247` | `1cd17bf` | 1, 0, 1 | 2 | 32, 0 failed |
-| bulk | `h2kasan-7.3` | `cluster-run-20261028-105534` | `1cd17bf` | 2, 3, 1 | 6 | 33, 0 failed |
-| one | `h2debug-7.3` | `cluster-run-20261028-145414` | `a136f17` | 2, 0, 1 | 3 | 33, 0 failed |
-| one | `h2kasan-7.3` | `cluster-run-20261028-142304` | `a136f17` | 2, 0, 1 | 3 | 33, 0 failed |
+| one | `h2debug-7.3` | `cluster-run-20261028-093941` | `876ed99` | 2, 0, 1 | 3 | 29, 0 failed |
+| spread | `h2debug-7.3` | `cluster-run-20261028-095520` | `876ed99` | 2, 0, 1 | 3 | 33, 0 failed |
+| delete | `h2debug-7.3` | `cluster-run-20261028-100406` | `876ed99` | 1, 0, 1 | 2 | 32, 0 failed |
+| rename | `h2debug-7.3` | `cluster-run-20261028-100604` | `876ed99` | 1, 0, 1 | 2 | 32, 0 failed |
+| bulk | `h2debug-7.3` | `cluster-run-20261028-100114` | `876ed99` | 2, 3, 1 | 6 | 33, 0 failed |
+| one | `h2kasan-7.3` | `cluster-run-20261028-104428` | `968442c` | 2, 0, 1 | 3 | 33, 0 failed |
+| spread | `h2kasan-7.3` | `cluster-run-20261028-104715` | `968442c` | 2, 0, 1 | 3 | 33, 0 failed |
+| delete | `h2kasan-7.3` | `cluster-run-20261028-105000` | `968442c` | 1, 0, 1 | 2 | 32, 0 failed |
+| rename | `h2kasan-7.3` | `cluster-run-20261028-105247` | `968442c` | 1, 0, 1 | 2 | 32, 0 failed |
+| bulk | `h2kasan-7.3` | `cluster-run-20261028-105534` | `968442c` | 2, 3, 1 | 6 | 33, 0 failed |
+| one | `h2debug-7.3` | `cluster-run-20261028-145414` | `e554d96` | 2, 0, 1 | 3 | 33, 0 failed |
+| one | `h2kasan-7.3` | `cluster-run-20261028-142304` | `e554d96` | 2, 0, 1 | 3 | 33, 0 failed |
 
 Each tree is 10,000 files in 100 directories, four changes, the counts
 the same on both changes of a setting, and every run ends with the
@@ -19780,36 +19780,36 @@ second round never running. The first run of those two shapes
 of their 6 and 5 failures, 4 each were that verdict, both failed the
 idle window, which the kept keys' later destroy fell inside, and the
 delete run's file count read 9996 against 10,000, the four files the
-changes removed. `1cd17bf` corrected all three in the harness.
+changes removed. `968442c` corrected all three in the harness.
 
 Times on the debug and sanitizer kernels are function only. Within one
 boot the one-file pass read 2005 and 1982 ms under walks 1 against 2855
 and 2854 ms under walks 0 on `h2debug-7.3`, and 5361 and 5339 against
-7761 and 7737 ms on `h2kasan-7.3`, both at `a136f17`.
+7761 and 7737 ms on `h2kasan-7.3`, both at `e554d96`.
 
 The default, crash and live shapes, with `sync_walks` 1:
 
 | shape | kernel | run | build | checks | 1a in its kept klog: alone, resumed |
 |---|---|---|---|---|---|
-| default | `h2debug-7.3` | `cluster-run-20261028-100928` | `57c5682` | 56, 0 failed | 6, 20 |
-| `H2_CRASH=1` | `h2debug-7.3` | `cluster-run-20261028-101628` | `57c5682` | 45, 0 failed | 1, 20 |
-| `H2_SYNC_SNAPSHOT=0` | `h2debug-7.3` | `cluster-run-20261028-102525` | `57c5682` | 45, 0 failed | 0, 0 |
-| default | `h2kasan-7.3` | `cluster-run-20261028-112102` | `1cd17bf` | 56, 0 failed | 6, 19 |
-| `H2_SYNC_SNAPSHOT=0` | `h2kasan-7.3` | `cluster-run-20261028-115217` | `1cd17bf` | 45, 0 failed | 0, 0 |
-| `H2_CRASH=1` | `h2kasan-7.3` | `cluster-run-20261028-131826` | `a136f17` | 45, 0 failed | 1, 20 |
-| `H2_CRASH=1` | `h2kasan-7.3` | `cluster-run-20261028-133501` | `a136f17` | 45, 0 failed | 1, 20 |
-| default | `h2kasan-7.3` | `cluster-run-20261028-135130` | `a136f17` | 56, 0 failed | 6, 19 |
-| `H2_SYNC_SNAPSHOT=0` | `h2kasan-7.3` | `cluster-run-20261028-140633` | `a136f17` | 45, 0 failed | 0, 0 |
-| `H2_CRASH=1` | `h2debug-7.3` | `cluster-run-20261028-143043` | `a136f17` | 45, 0 failed | 1, 20 |
-| default | `h2debug-7.3` | `cluster-run-20261028-143929` | `a136f17` | 56, 0 failed | 6, 20 |
-| `H2_SYNC_SNAPSHOT=0` | `h2debug-7.3` | `cluster-run-20261028-144630` | `a136f17` | 45, 0 failed | 0, 0 |
+| default | `h2debug-7.3` | `cluster-run-20261028-100928` | `876ed99` | 56, 0 failed | 6, 20 |
+| `H2_CRASH=1` | `h2debug-7.3` | `cluster-run-20261028-101628` | `876ed99` | 45, 0 failed | 1, 20 |
+| `H2_SYNC_SNAPSHOT=0` | `h2debug-7.3` | `cluster-run-20261028-102525` | `876ed99` | 45, 0 failed | 0, 0 |
+| default | `h2kasan-7.3` | `cluster-run-20261028-112102` | `968442c` | 56, 0 failed | 6, 19 |
+| `H2_SYNC_SNAPSHOT=0` | `h2kasan-7.3` | `cluster-run-20261028-115217` | `968442c` | 45, 0 failed | 0, 0 |
+| `H2_CRASH=1` | `h2kasan-7.3` | `cluster-run-20261028-131826` | `e554d96` | 45, 0 failed | 1, 20 |
+| `H2_CRASH=1` | `h2kasan-7.3` | `cluster-run-20261028-133501` | `e554d96` | 45, 0 failed | 1, 20 |
+| default | `h2kasan-7.3` | `cluster-run-20261028-135130` | `e554d96` | 56, 0 failed | 6, 19 |
+| `H2_SYNC_SNAPSHOT=0` | `h2kasan-7.3` | `cluster-run-20261028-140633` | `e554d96` | 45, 0 failed | 0, 0 |
+| `H2_CRASH=1` | `h2debug-7.3` | `cluster-run-20261028-143043` | `e554d96` | 45, 0 failed | 1, 20 |
+| default | `h2debug-7.3` | `cluster-run-20261028-143929` | `e554d96` | 56, 0 failed | 6, 20 |
+| `H2_SYNC_SNAPSHOT=0` | `h2debug-7.3` | `cluster-run-20261028-144630` | `e554d96` | 45, 0 failed | 0, 0 |
 
 A crash run's kept klog is the restarted guest's, so its counts are the
 recovery's passes. The live shape's zeros hold by construction, since
 under `sync_snapshot` 0 nothing sets the list's walks, and they are not a
 reading of the scope test below.
 
-The crash shape on `h2kasan-7.3` at `1cd17bf` failed one check in three
+The crash shape on `h2kasan-7.3` at `968442c` failed one check in three
 runs of three, which the next entry reads. The first sanitizer runs of the
 default and live shapes (`cluster-run-20261028-105857` and `110937`) ran
 without `H2_RUN_TIMEOUT` and outran the harness's 600 s bound in the
@@ -19817,7 +19817,7 @@ backlog write; the guest's job was still running when its process list
 was read by hand in the session, which no kept log holds; they are not readings, and the crash run between them refused with
 COULD-NOT-RUN on the volume the first left mounted.
 
-**Controls.** The resume: a scratch build of `57c5682` with the resume and
+**Controls.** The resume: a scratch build of `876ed99` with the resume and
 1a's end-reached test removed, so the root is stamped after a capped
 segment (module sha256 prefix `1f9120488f2b76f3`), under the bulk shape
 with walks 1 and one change (`cluster-run-20261028-100802`). Each of the
@@ -19844,8 +19844,8 @@ the scope test refuses it; that is what this shows. The exposure the
 scope test guards in a shipped configuration is narrower and unread: a
 live pass inside a snapshot thread, the idle stamp among them, runs with
 the list's walks left set by the snapshot pass before it, since nothing
-clears it. In the default runs `100928`, `112102` and `143929`, at `57c5682`,
-`1cd17bf` and `a136f17`, the snapshot thread ran 4 such live passes each,
+clears it. In the default runs `100928`, `112102` and `143929`, at `876ed99`,
+`968442c` and `e554d96`, the snapshot thread ran 4 such live passes each,
 all idle stamps, and every one's root call returned 0 with nothing
 deferred, so none reached the path. The 5 passes a run makes with no
 quorum are clindex 0's thread, which runs no snapshot pass in these
@@ -19869,7 +19869,7 @@ segment with the snapshot pass and walks 1, none otherwise. Its negative
 control is the live-guard module above under `H2_SYNC_SNAPSHOT=0`, on
 which the whole-run check must fail. On `h2debug-7.3`, every run with the harness this paragraph is
 committed with (sha256 prefix `0a0bca0575c4604b`, its report's digest),
-the module built from the source of `a136f17`, unchanged under `src/`
+the module built from the source of `e554d96`, unchanged under `src/`
 through this paragraph's commit, but for the control's; each report's
 build line names a commit whose message was reworded before the push
 (`p7-notes/r1-debug-20261028-154510.log`):
@@ -19888,7 +19888,7 @@ the delete tree's 1 in 1. The check that a round makes one scan from key
 0 has no negative control: no build that resumes and then rescans from
 key 0 as well was made.
 
-**Rates**, on `h2release-7.3` at `a136f17`, the tree arm under
+**Rates**, on `h2release-7.3` at `e554d96`, the tree arm under
 `H2_SYNC_WALKS=alt` with four changes of one file in 1000 directories,
 so each setting is read twice in one boot:
 
@@ -19912,7 +19912,7 @@ about one walk, near 10 s.
 
 ## The volume header a new PFS's sync skipped, 2026-10-28
 
-The crash shape (`H2_CRASH=1`) on `h2kasan-7.3` at `1cd17bf` failed its
+The crash shape (`H2_CRASH=1`) on `h2kasan-7.3` at `968442c` failed its
 check that the source snapshot the cut left is on the master's media
 after a taken target, in three runs of three
 (`cluster-run-20261028-113548`, `120858` and `122529`): the target on the
@@ -19920,7 +19920,7 @@ slave's media, no `CL.h2sync-src` on the master's beside its `CL` root,
 nothing stale for the first pass to delete. The harness took the last
 target line in the guest's log as the cut pass's; a pass whose target an
 earlier pass left valid prints none, so that could have been another
-pass's. `a136f17` reads the cut pass's own target line and copies its
+pass's. `e554d96` reads the cut pass's own target line and copies its
 pass lines before the cut into the report. In `120858` the cut pass took
 its own target at 1881.340 s and printed its pass line 2.6 ms later.
 
@@ -19946,12 +19946,12 @@ set the chain flag only at allocation (DragonFly at `250a8b4928`, the
 FreeBSD, NetBSD and OpenBSD ports at `3df307f`, `64095c3` and `a3747df`,
 local clones; upstream's heads were not checked).
 
-`51c1646` sets the chain flag beside the blockref's. The same probe with
+`ea36de1` sets the chain flag beside the blockref's. The same probe with
 the fix (sha256 prefix `efb7ffa3c300498d`, `cluster-run-20261028-130127`)
 read the master's element reaching the test and writing header 0 in the
 sync after the cut pass's taken target, and the check passed, 45 checks
 and 0 failed; the unfixed probe at the same site is the control. At
-`a136f17` the crash shape passed twice on `h2kasan-7.3` and once on
+`e554d96` the crash shape passed twice on `h2kasan-7.3` and once on
 `h2debug-7.3`, each reading the source on the master's media and one
 stale delete (table above). What the skipped header costs outside the
 thread, a PFS created and written in one mount of its device and the
@@ -19965,11 +19965,11 @@ the next mount of its device, as upstream has it. It is reached only on
 an image carrying that older defect, which no harness here makes, so it
 is a `candidate` until one does.
 
-Errata for the range. `51c1646`'s message names the insert as
+Errata for the range. `ea36de1`'s message names the insert as
 `hammer2_chain_insert()`; the function is `hammer2_chain_create()`.
-`57c5682`, `1cd17bf` and `51c1646` each fail `test-inventory.sh`'s leak
+`876ed99`, `968442c` and `ea36de1` each fail `test-inventory.sh`'s leak
 rule, a line between the kmemleak clear and the module load, which
-`a136f17` moved above the clear; the gate log kept for `57c5682`
+`e554d96` moved above the clear; the gate log kept for `876ed99`
 (`p7-notes/lever1a-gate-inventory.log`) was taken before the line was
 added.
 
@@ -19978,7 +19978,7 @@ The row is 1.0.67.
 ## The second verify round narrowed, 2026-10-28
 
 Lever 1b of `doc/SYNC_DESIGN.md`, "The walks a one-file pass repeats",
-built at `01acb6f` and corrected at `5e305e0` behind `sync_walks`: a
+built at `133cc29` and corrected at `18a5e2f` behind `sync_walks`: a
 verify round after the first compares again only the PFS-root keys the
 round before it replaced, inserted, destroyed or deferred, one root scan
 per key bounded to that key on both cursors, when the round's root calls
@@ -19994,14 +19994,14 @@ the bulk paragraph appended at 17:09:45), with the first open question
 read the same day on the wire (`wire-run-20261028-164316`, the design
 note).
 
-**What the review found in `01acb6f`.** An independent review read the
+**What the review found in `133cc29`.** An independent review read the
 code, the harness and the kept logs and returned no sign-off with eight
-findings, all applied at `5e305e0`. The blocking one: only the first
+findings, all applied at `18a5e2f`. The blocking one: only the first
 root call of a narrowed round passed the root's tid gate, by the rescan
 set; that call took the root off the set, and round 1 had already stamped
 the slave root with the snapshot's tid, so the call for every later key
 returned at the gate without a scan. A round of two or more keys compared
-only its first. Every narrowed round of the seventeen runs at `01acb6f`
+only its first. Every narrowed round of the seventeen runs at `133cc29`
 named one key, so nothing could fail, and the harness's check, at least
 one narrowed scan, would have passed the defect. A 1a segment resumed in a
 round after the first meets the same gate; no run has had a capped round
@@ -20023,7 +20023,7 @@ asserts it under `H2_SYNC_NARROW=1` through the debug build's
 `sync_assert_cn`, the cluster PFS being unmounted for every timed pass.
 Each tree is 10,000 files in 100 directories, four changes under
 `H2_SYNC_WALKS=alt`, so changes 1 and 3 read 1a and 1b and changes 2 and 4
-the carried pass in the same boot. Every run below is `head=5e305e0
+the carried pass in the same boot. Every run below is `head=18a5e2f
 src-dirty=0`, harness sha256 prefix `1931a3b0138014b7`, the module built
 by the run with sha256 prefix `736183a6ddbb4749` on `h2debug-7.3` and
 `59a0d3f955a5fd48` on `h2kasan-7.3`; the sequence's log is
@@ -20052,7 +20052,7 @@ against 2911 and 2969 and against 2984 and 3012 ms for changes 2 and 4,
 the carried pass; the debug kernel reads function, not a rate.
 
 The bulk prediction was wrong: the expected readings named `keys_over`
-for it, and its first run at `01acb6f` (`cluster-run-20261028-170731`)
+for it, and its first run at `133cc29` (`cluster-run-20261028-170731`)
 failed the two checks written to that. Bulk's first round is stopped by
 the deferral cap, which `hammer2_sync_narrow_ok()` tests before the key
 set's size, so the carried round is kept for `root_unclean`. Under
@@ -20067,13 +20067,13 @@ reading of the count the pass ended `detached`, the slave one inode short
 of its master by `CL`'s own inodes, 10,101 against 10,102
 (`cluster-run-20261028-184101` on `h2debug-7.3`,
 `cluster-run-20261028-190414` on `h2kasan-7.3`, 53 checks, 0 failed
-each). Scratch builds from `5e305e0` with that one line disabled (sha256
+each). Scratch builds from `18a5e2f` with that one line disabled (sha256
 prefixes `763e2dbea58072b9` and `a4ef3f2786144c62`) verified the same
 short slave (`cluster-run-20261028-184259` and `-190709`, 53, 0 failed).
 In each the next change's pass, which compares every root key, put the
 inode back and the fingerprints at the end compared equal.
 
-The root-gate fix's control: scratch builds from `5e305e0` with the
+The root-gate fix's control: scratch builds from `18a5e2f` with the
 pass-through disabled (sha256 prefixes `4fbdcb738a2e6138` and
 `fb960d9c136078a1`) under `few` read one narrowed scan for the eight keys
 each narrowed round named, and the run failed the per-key check and the
@@ -20084,7 +20084,7 @@ check sees this defect.
 
 All eighteen runs read no kernel warning, lockdep, KASAN or UBSAN report,
 and each of the nine on `h2kasan-7.3` found 18 `__asan` and 3 `__ubsan`
-imports in the module it loaded. The seventeen runs at `01acb6f`
+imports in the module it loaded. The seventeen runs at `133cc29`
 (`cluster-run-20261028-170248` to `-174340`, `p7-notes/l1b-*.log`) are
 superseded by these and are kept.
 
@@ -20100,8 +20100,8 @@ The row is 1.0.68.
 
 Lever 1b's second open question in `doc/SYNC_DESIGN.md`: a pass reads its
 source snapshot as immutable, and over the wire that snapshot is a PFS on
-the peer, which a mount there could write. Built at `d502568` and
-corrected at `795fe24`: a PFS whose name carries the pass's suffix,
+the peer, which a mount there could write. Built at `23b6ddc` and
+corrected at `c37b1a8`: a PFS whose name carries the pass's suffix,
 `.h2sync-src`, is refused any mount with `EROFS` under `hammer2_mntlk`
 (`hammer2_remote_is_source()`), by name rather than by the server's list
 of the snapshots it holds, so the local pass's own source and a crash's
@@ -20111,9 +20111,9 @@ the code, in `p7-notes/q2-expected.md` and, for the correction,
 `cluster-sync.sh`, and it was moved to `cluster-wire.sh`, whose `setup.sh`
 already makes a PFS of that suffix on the master for `H2_WIRE_SNAPDEL`.
 
-**What the review found in `d502568`.** An independent review of
-`6f5522e..1fe39b1` returned no sign-off with two findings, both applied
-at `795fe24`. The first build refused a read-write mount and remount and
+**What the review found in `23b6ddc`.** An independent review of
+`8286f5e..9893fe2` returned no sign-off with two findings, both applied
+at `c37b1a8`. The first build refused a read-write mount and remount and
 allowed a read-only mount, and any mount holds the PFS against the delete
 by name that begins every later snapshot pass:
 `hammer2_pfs_delete_byname()` returns `EBUSY` for a mounted PFS, the
@@ -20156,7 +20156,7 @@ hashes and their load on the `-kasan` kernel, and on the
 `cluster-sync.sh` runs below, which count them and loaded the module of
 the same hash.
 
-The runs at `d502568` (`wire-run-20261028-200130` to `-200956`,
+The runs at `23b6ddc` (`wire-run-20261028-200130` to `-200956`,
 `p7-notes/q2-seq-20261028-200044.log` and `q2-kasan-seq-20261028-200529.log`)
 read the first build's shape, a read-only mount allowed, and are
 superseded by these and kept.
@@ -20164,10 +20164,10 @@ superseded by these and kept.
 **The 3.0b.1 regressions at the same head.** 1b's runs were the tree arm
 and the wire, so `cluster-sync.sh`'s three shapes had last run with 1a's
 entry (`cluster-run-20261028-155231`, `-155928` and `-160716`, built from
-`a136f17`'s source, whose build lines name a commit reworded before the
-push); they ran again on `795fe24`'s source, on `h2debug-7.3` at
-`795fe24` (harness sha256 prefix `1931a3b0138014b7`, log
-`p7-notes/q2b-seq-20261028-204036.log`) and on `h2kasan-7.3` at `c0402cd`,
+`e554d96`'s source, whose build lines name a commit reworded before the
+push); they ran again on `c37b1a8`'s source, on `h2debug-7.3` at
+`c37b1a8` (harness sha256 prefix `1931a3b0138014b7`, log
+`p7-notes/q2b-seq-20261028-204036.log`) and on `h2kasan-7.3` at `80a1b93`,
 which changes only the harness (`c274dd15483f899d`, srcdiff empty, log
 `p7-notes/q2b-kasan-seq-20261028-212953.log`).
 
@@ -20186,7 +20186,7 @@ the wire runs, and `2e606a70a94ff06b` on `h2kasan-7.3`, which carried 18
 `__asan` and 3 `__ubsan` imports in each of its three runs; the same hash
 is the KASAN wire runs' module, so those loaded a sanitizer build too.
 
-The first KASAN default run at `795fe24` (`cluster-run-20261028-211242`)
+The first KASAN default run at `c37b1a8` (`cluster-run-20261028-211242`)
 was killed at the harness's 600 s bound for the default shape and
 reported as a hang (`cluster-hang-20261028-212300.klog`). Its log holds
 no hung-task, lockdep or sanitizer report. Its first `bigdir` write took
@@ -20195,7 +20195,7 @@ no hung-task, lockdep or sanitizer report. Its first `bigdir` write took
 is the kill is the harness's probe for the second `bigdir` write
 starting, 192 s earlier, a write that took 249 s in that run, which spent 709 s from the
 first write to the last unmount under a longer `H2_RUN_TIMEOUT`. So the bound was short for the kernel, not the module
-stuck. `c0402cd` scales the bound by four on a `CONFIG_KASAN=y` tree, and
+stuck. `80a1b93` scales the bound by four on a `CONFIG_KASAN=y` tree, and
 the three runs above ran under it.
 
 Not read here: a mount of a source a peer's pass holds while the pass
@@ -20207,8 +20207,8 @@ The row is 1.0.69.
 
 Step 4 of 3.0b.1 in the plan: levers 1a and 1b, read so far on one host,
 read on the two-guest link, where `cluster-wire.sh` had read the pass only
-by its outcome. The harness gained the readings first, at `aff598c`,
-`768038e`, `4edb61d` and `7c0adfe`: under `H2_WIRE_PASS=1` each of B's
+by its outcome. The harness gained the readings first, at `fc438ca`,
+`b95ad40`, `502301a` and `2d1d727`: under `H2_WIRE_PASS=1` each of B's
 snapshot passes is read from its begin line to its end line in B's kernel
 log, as `cluster-sync.sh`'s tree arm reads a change, with five checks
 (every pass parsed; every narrowed round scanning each key it names; every
@@ -20217,8 +20217,8 @@ ending detached with the link up; the `more` pass narrowing its second
 round); with calls traced, the scanall calls and the chains they fed per
 pass; on every run both legs of the link from the keepalive, in
 microseconds from a `us=` field `test/h2loop.c` now appends to its relay
-`deliver` lines (`test-transport.sh` 35 of 35 at `864e5f5`, 2026-11-01,
-`p8-notes/test-transport-20261101.log`; no run between `aff598c` and
+`deliver` lines (`test-transport.sh` 35 of 35 at `65f231e`, 2026-11-01,
+`p8-notes/test-transport-20261101.log`; no run between `fc438ca` and
 then was kept); each side's
 module read by `nm -u` against the tree's `CONFIG_KASAN`; and
 `H2_WIRE_KO_A`/`_B` to load a prebuilt module on a side. The expected
@@ -20226,17 +20226,17 @@ readings and fake passes were written before the first run, in
 `p7-notes/wire-levers-expected.md`, with K and the carried arm appended
 before their runs.
 
-Every run loaded a module built from `592e3c9`'s source, which differs
-from `795fe24`'s by nothing under `src/`: sha256 prefix `1c4bb2faed55c118`
+Every run loaded a module built from `9f248d8`'s source, which differs
+from `c37b1a8`'s by nothing under `src/`: sha256 prefix `1c4bb2faed55c118`
 on `h2debug-7.3` and `2e606a70a94ff06b` (18 `__asan` and 3 `__ubsan`
 imports, read on both sides of every KASAN run) on `h2kasan-7.3`, the
 builds 1.0.69's runs loaded. The first session (`p7-notes/n2-seq-20261028-231420.log`)
-ran a frozen copy of `768038e`'s harness (sha256 prefix
+ran a frozen copy of `b95ad40`'s harness (sha256 prefix
 `e2f7c68446feb4e4`) and the reruns (`n2b-seq-20261029-000721.log`) one of
-`4edb61d`'s (`933bbdd41ae759ae`); the wire header named the tree's head
-and not the harness then, so the KASAN half reads `4edb61d` and one debug
-run `768038e-dirty` while running `768038e`'s copy. The header names the
-harness's hash from `7c0adfe`.
+`502301a`'s (`933bbdd41ae759ae`); the wire header named the tree's head
+and not the harness then, so the KASAN half reads `502301a` and one debug
+run `b95ad40-dirty` while running `b95ad40`'s copy. The header names the
+harness's hash from `2d1d727`.
 
 **The cut point.** `H2_WIRE_PASS=1 H2_WIRE_CUT_AT=1000000` traced every
 call: K = 156 on `h2debug-7.3` (`wire-run-20261028-231437`) and 155 on
@@ -20284,14 +20284,14 @@ KASAN runs, the only ones that can print one.
 
 **Calls and chains fed per pass.** A root walk is one scanall call, so a
 saved walk shows in the chains the calls fed and not in the calls. Read
-from a snapshot line to B's `SNAPDEL` of it (`7c0adfe`; the bracket before
+from a snapshot line to B's `SNAPDEL` of it (`2d1d727`; the bracket before
 it is below): the copy pass 310 calls feeding 941 chains on both kernels
 (two root walks of 315 and one directory of 300 in them), the `more` pass
 14 calls and 339 chains on both kernels, 13 and 338 in debug's step 0,
 whose second round narrowed 6 keys, and the pass after a
 disconnect 11 and 331. The carried arm (`H2_WIRE_WALKS=0`,
 `p7-notes/n2c-seq-20261029-002036.log`, frozen copy sha256 prefix
-`662d2a341ff9f924` of `7c0adfe`'s harness, both kernels, each arm 42
+`662d2a341ff9f924` of `2d1d727`'s harness, both kernels, each arm 42
 checks with 0 failed): under walks 0 the copy pass makes 3 scans from
 key 0 with 0 resumed and 0 narrowed and 311 calls feeding 1256 chains,
 and the `more` pass 3 from key 0 and 9 calls feeding 976, carried for
@@ -20302,7 +20302,7 @@ lines 34 and 148). Two of the four runs' sources name
 `v1.0.4-725-g7c0adfe-dirty` and two `v1.0.4-725-g7c0adfe` (`n2c-seq`
 lines 118 and 170 against 4 and 56), and no captured output records
 what made the tree dirty (the draft `p7-notes/record-n2.md`, written
-after the runs, asserts one, unsourced); `src/` is unchanged since `592e3c9` (empty diff)
+after the runs, asserts one, unsourced); `src/` is unchanged since `9f248d8` (empty diff)
 and the modules are the same builds the N1 arms loaded
 (`1c4bb2faed55c118` debug, `2e606a70a94ff06b` KASAN with 18 `__asan`
 and 3 `__ubsan` imports on both sides of both KASAN runs). Digests 310
@@ -20330,12 +20330,12 @@ after the restart, read 1 to 4 pings a side (407 and 863 us debug, 549 and
 tenth of it. The two guests share one host bridge and one cpuset, so this
 is a function reading of the link, not a rate.
 
-**The controls.** N1.7 loads on B a scratch build of `592e3c9`'s source
+**The controls.** N1.7 loads on B a scratch build of `9f248d8`'s source
 with the root gate's pass-through disabled (`p7-notes/n1/scratch-norootcont`,
 sha256 prefix `ce3f689c1a2f5947` debug, `9e0452010bbc3188` KASAN): the
 `more` pass's narrowed round scans 1 key of the 7 it names, and the run
 fails "every narrowed round scans each key it names" and "the more pass
-narrows its second round", and nothing else at `4edb61d`, 310 of 310
+narrows its second round", and nothing else at `502301a`, 310 of 310
 digests equal, since round 1 copied everything; on both kernels. N1.6
 runs `cluster-sync.sh`'s capping `bulk` shape (`H2_PASS_TREE=10000
 H2_TREE_FANOUT=100 H2_SYNC_WALKS=alt H2_PASS_CHANGES=4 H2_PASS_SHAPE=bulk`)
@@ -20352,17 +20352,17 @@ placed on the only shape that caps.
 **What the first runs found in the harness.** Three defects, none in the
 module. The control cell leaves the link down, so it verifies nothing,
 and the per-pass check required one verified pass anyway: 30 checks, 1
-failed, on both kernels at `768038e`, and 30, 0 failed on both reruns
-after `4edb61d` made that floor one verified pass only where the link is
+failed, on both kernels at `b95ad40`, and 30, 0 failed on both reruns
+after `502301a` made that floor one verified pass only where the link is
 left up or dialed again. The `more` check counted the five files on A's
 whole device and required five; a source snapshot of the next pass taken
 before the count holds the same files, and debug's N1.7 run read A 10 with
-the digests equal. `4edb61d` counts the snapshots of `CL` in the same
+the digests equal. `502301a` counts the snapshots of `CL` in the same
 show and requires five per copy; the two N1.7 reruns read 0 snapshots
 beside the five (`n2b-seq` lines 69 and 167; the two control reruns
 carry no `more` check), so the per-copy arm rests on the code and on
 one kept run, debug's first N1.7 run (`wire-run-20261028-233017`),
-which read A 10 under the check before `4edb61d` (`n2-seq` line 323);
+which read A 10 under the check before `502301a` (`n2-seq` line 323);
 no run since has exercised the arm with a copy present. And the
 calls-per-pass reading bracketed a pass from one snapshot
 line to the next, taking in the idle stamp passes between a verdict and
@@ -20370,14 +20370,14 @@ the next snapshot, each one call walking the live root over the wire; B's
 log has two in debug's step 0 (`idlestamp` at 516.7 and 537.2 s, calls 310
 and 311 with 315 and 316 chains) and the KASAN run one, so the same copy
 pass read 312 calls and 1572 chains on one kernel and 311 and 1256 on the
-other. `7c0adfe` ends a pass at B's `SNAPDEL` of its snapshot, and the
+other. `2d1d727` ends a pass at B's `SNAPDEL` of its snapshot, and the
 figures above are that bracket's, read by the committed reading over the
 kept traces and by the carried-arm runs.
 
 **Sweeps.** The run bound: a KASAN run of `cluster-sync.sh` had read as a
 hang under a fixed bound (1.0.69). Fifteen other fleet scripts carried a
 fixed default; fourteen now scale it by four on a `CONFIG_KASAN=y` tree as
-`cluster-sync.sh` does, and `cluster-wire.sh` with them (`7c0adfe`).
+`cluster-sync.sh` does, and `cluster-wire.sh` with them (`2d1d727`).
 `dfly-enospc.sh` times a DragonFly guest and is left. The instrumentation
 check: five fleet scripts read sanitizer reports without counting the
 module's imports (`ccms-lockdep.sh`, `cluster-dmsg.sh`, `storm.sh`,
@@ -20413,15 +20413,15 @@ kept, and counted sanitizer reports on debug runs that cannot print one.
 
 Stage 1 and 2 readings of `script/cluster-wire.sh` on the two-guest link
 (`artix-s6-kde` and `artix-s6-h2b`), across six kept runs: the four
-carried-pair runs, run from `7c0adfe` (debug) and `7c0adfe-dirty`
-(KASAN), every module built from `592e3c9`'s source
+carried-pair runs, run from `2d1d727` (debug) and `2d1d727-dirty`
+(KASAN), every module built from `9f248d8`'s source
 (`wire-run-20261029-002052`/`-002314`
 on `h2debug-7.3` and `-002723`/`-003033` on `h2kasan-7.3`, walks 1 then
 walks 0, in `p7-notes/n2c-seq-20261029-002036.log`); the KASAN N1.7
 scratch-`norootcont` rerun `wire-run-20261029-001140`, run from a tree
-at `4edb61d-dirty` (its `.out` line 1), A loading `2e606a70a94ff06b`
+at `502301a-dirty` (its `.out` line 1), A loading `2e606a70a94ff06b`
 and B the scratch `9e0452010bbc3188` (`.out` lines 5 and 4), in `p7-notes/n2b-seq-20261029-000721.log`; and
-`wire-run-20261029-021557` on `h2debug-7.3` from `7c0adfe-dirty` (its
+`wire-run-20261029-021557` on `h2debug-7.3` from `2d1d727-dirty` (its
 `.out` line 1), a walks-0 pass
 run with no call trace (its `.out` line 19 reads `B sync-walks 0`, and
 its trace holds no `open t=` line), whose stdout was not kept:
@@ -20448,7 +20448,7 @@ its trace holds no `open t=` line), whose stdout was not kept:
   three KASAN runs, and none was printed there.
 
 **Corrected 2026-11-01.** This entry first named `021557` "step 0", read
-the whole set "at `7c0adfe`", gave its 42 checks a tally no kept log
+the whole set "at `2d1d727`", gave its 42 checks a tally no kept log
 holds, attributed the KASAN module and imports to a set whose one cited
 run was debug-only, and gave 485 us, `021557`'s figure, as the round
 trip; the 1.0.70 row repeated that figure. Each bullet above names the
@@ -20458,14 +20458,14 @@ The row is 1.0.70.
 
 ## The N3 rate readings on the release kernel, 2026-10-29
 
-Readings of `script/cluster-sync.sh` on `h2release-7.3` (`artix-s6-kde`), with `H2_PASS_TREE=100000` then `=1000000`, `H2_TREE_FANOUT=1000`, `H2_SYNC_WALKS=alt`, `H2_PASS_CHANGES=4`, `H2_LOCKDEBUG=1`, `H2_SYNC_NARROW=1`, shape `one`, and `KDIR` naming the release tree (`cluster-run-20261029-104916.log` and `cluster-run-20261029-105708.log`, both built at `be0f52d`, `src-dirty=0`, line 2):
+Readings of `script/cluster-sync.sh` on `h2release-7.3` (`artix-s6-kde`), with `H2_PASS_TREE=100000` then `=1000000`, `H2_TREE_FANOUT=1000`, `H2_SYNC_WALKS=alt`, `H2_PASS_CHANGES=4`, `H2_LOCKDEBUG=1`, `H2_SYNC_NARROW=1`, shape `one`, and `KDIR` naming the release tree (`cluster-run-20261029-104916.log` and `cluster-run-20261029-105708.log`, both built at `c16ce6c`, `src-dirty=0`, line 2):
 - At 100,000 files: 53 checks, 0 failed; narrowed change passes (change 1 and 3) read 898 and 952 ms; carried change passes (change 2 and 4) read 2745 and 2795 ms, against 1.0.67's carried pass, recorded as a plain module (`p7-notes/n3-expected.md`; its report keeps no build flag), 2363 and 2350 ms (`cluster-run-20261028-145703.log`). 1.0.60's carried readings at 100,000 were 3799, 2826 and 2511 ms (`cluster-run-20261027-024915.log`).
 - At 1,000,000 files: 53 checks, 0 failed; narrowed change passes (change 1 and 3) read 12773 and 12692 ms, mean 12.7 s; carried change passes (change 2 and 4) read 36.2 and 38.5 s, against 1.0.60's 32976, 32784 and 32768 ms (`cluster-run-20261027-023051.log`) and 1.0.67's carried pass, recorded as a plain module, 29462 and 29476 ms (`cluster-run-20261028-145955.log`).
 - Module sha256 `89596171c66daab5` (release).
 - 0 kernel warnings. The release kernel configures no lockdep, KASAN, UBSAN or kmemleak (`CONFIG_PROVE_LOCKING`, `CONFIG_KASAN`, `CONFIG_UBSAN` and `CONFIG_DEBUG_KMEMLEAK` unset in `~/kernels/linux-7.3-release/.config`), so the harness's sweep reading 0 for those reports (line 62 of each log) says nothing for them; the logs state this for KASAN, UBSAN and kmemleak (lines 61 and 63). `cluster-sync.sh` has no kernel-log-alive reading.
 - `fsck_hammer2` clean on master and slave images.
 
-**Corrected 2026-11-01.** This entry first compared the 100,000 run with "2300-2400 ms carried" as 1.0.60's (it is 1.0.67's), and listed "kernel log alive" and "no lockdep or sanitizer report" as readings when the harness has no such reading and the kernel cannot print either report; the 1.0.71 row named `0e227d5`, the record commit, as the build.
+**Corrected 2026-11-01.** This entry first compared the 100,000 run with "2300-2400 ms carried" as 1.0.60's (it is 1.0.67's), and listed "kernel log alive" and "no lockdep or sanitizer report" as readings when the harness has no such reading and the kernel cannot print either report; the 1.0.71 row named `23a4e87`, the record commit, as the build.
 
 The row is 1.0.71.
 
@@ -20486,10 +20486,10 @@ the only ones that print it). No kept line shows `7.3.0-release-tls`
 booted: the two rate runs below load a prebuilt module whose hash
 differs from N3's, which fits the release-tls tree and is not a
 reading of the kernel. The two `cluster-sync.sh` default runs built
-their module at `53c7391` with `src-dirty=0` (line 2, `ko=built`), and
-the two wire runs name `53c7391` as their `source` (`.out` line 1); the
+their module at `7e3cd87` with `src-dirty=0` (line 2, `ko=built`), and
+the two wire runs name `7e3cd87` as their `source` (`.out` line 1); the
 two rate runs loaded a prebuilt module by `H2_KO`, `276bfa9f92ad31c4`,
-with the tree at `53c7391` (line 2), and no kept line names that
+with the tree at `7e3cd87` (line 2), and no kept line names that
 module's source or `KDIR`. `KERNEL_REF` and the floor do not move: the
 kernel of record is still 7.3.
 
@@ -20538,19 +20538,19 @@ Baselines on the `-tls` kernels, the ones later stages compare with:
   two runs are the baselines the later stages compare with.
 
 Not read here: the guest-side memory sampler (in the tree arm since
-`be0f52d`) runs on the tree arm's path ahead of the `wait-seconds`
+`c16ce6c`) runs on the tree arm's path ahead of the `wait-seconds`
 reading, whose value each of the four tree-arm reports (N3's two and
 the two rate runs here) keeps as "verified after N s"; its
 `mem-baseline` and `samples` lines were printed on the guest and no
 report keeps them. The two default-shape runs have no tree arm.
-`56e251e` keeps the sampler's lines in the report, and `864e5f5` marks
+`76c6ffa` keeps the sampler's lines in the report, and `65f231e` marks
 a pass with no sample void. The FIFO-memory reading stays open.
 
 **Corrected 2026-11-01.** This entry first said the release-tls kernel
 was read live, that vermagic matched "in every run", and that the
 sampler ran "in all four runs", two of which have no tree arm; it
 listed "kernel log alive" and "no lockdep or sanitizer report" for the
-release runs; the 1.0.72 row named `ec3070f`, the record commit, as the
+release runs; the 1.0.72 row named `2097968`, the record commit, as the
 build, and the release-tls module was prebuilt, so the tree's head is
 not its source.
 
@@ -20560,11 +20560,11 @@ The row is 1.0.72.
 
 Readings the audit of 2026-11-01 found stated without a kept line,
 taken on today's tree in one sequence
-(`p8-notes/support-seq-20261101-091412.log`, head `864e5f5`, QEMU cores
+(`p8-notes/support-seq-20261101-091412.log`, head `65f231e`, QEMU cores
 0 before and after), each run from a frozen copy of its harness. Its
-`src/` differs from 1.0.72's `53c7391` by the lever-2 scaffolding
-(`a8e28cc`, `2253223`, six lines), so these are new readings and not
-1.0.72's. The wire `.out` files name `864e5f5-dirty`; `src/` read clean
+`src/` differs from 1.0.72's `7e3cd87` by the lever-2 scaffolding
+(`590404e`, `2d59564`, six lines), so these are new readings and not
+1.0.72's. The wire `.out` files name `65f231e-dirty`; `src/` read clean
 at the sequence's start (log line 1) and in the tree run (its line 2),
 and no captured line lists what else was modified.
 
@@ -20606,24 +20606,24 @@ and no captured line lists what else was modified.
   no kernel warning, lockdep report or kmemleak object of hammer2's on
   either, and no sanitizer report on the KASAN run, the only one that
   can print one. 1.0.72's own wire runs still have no kept tally.
-- `test-transport.sh` 35 of 35 at `864e5f5`
+- `test-transport.sh` 35 of 35 at `65f231e`
   (`p8-notes/test-transport-20261101.log`).
 
 ## The link's work item, read on the committed tree, 2026-11-01
 
-`4094467` moved the cluster link's tail (the quiesce,
+`072d2dd` moved the cluster link's tail (the quiesce,
 `kdmsg_iocom_reconnect()`, `LNK_CONN`, autoinitiate and the remote
 element's registration) out of `hammer2_cluster_reconnect()` into the
 device's work item, so the `cluster_fd=` mount no longer takes
 `hammer2_mntlk` a second time on its own task
 (`doc/CLUSTER_PROTOCOL_DESIGN.md`, "One tail, run by one work item").
-`880f2ad` changed comments and documents only. Every run below is on
-`880f2ad`'s `src/` (`srcdiff e3b0c44298fc1c14` on each log's line 1,
+`cede69e` changed comments and documents only. Every run below is on
+`cede69e`'s `src/` (`srcdiff e3b0c44298fc1c14` on each log's line 1,
 the hash of an empty `git diff src`, which sees unstaged edits to
 tracked files only; for the dmsg and wire runs, which log the module's
 sha256, that `src/` is clean rests instead on the module:
-`git status --porcelain -- src` empty, `src/` unchanged from `880f2ad`
-at `1046ff1`, and builds there against the debug and KASAN trees hash
+`git status --porcelain -- src` empty, `src/` unchanged from `cede69e`
+at `d54e864`, and builds there against the debug and KASAN trees hash
 to the two module sha256 below; the fixtures and enospc runs log no
 module hash, and the same wrapper ran them minutes after the wire run
 with the same `KDIR` and no edit between, which is an inference, not a
@@ -20633,9 +20633,9 @@ reading), from a frozen copy of its harness, on
 before and after each sequence.
 
 - `cluster-dmsg.sh H2_DMSG_CLUSTERFD=1`, the mode that hung the mount
-  before the work item (four runs on `b198ed3`'s `src/`, the last with
+  before the work item (four runs on `d67be41`'s `src/`, the last with
   its harness; the headers name commits from before a history rewrite,
-  each with `src/` equal to `b198ed3`'s): on `h2debug-7.3tls`
+  each with `src/` equal to `d67be41`'s): on `h2debug-7.3tls`
   (`n9-major2-dmsg-debug-fd1-20261101-200632.log`) and `h2kasan-7.3tls`
   (`n9-major2-dmsg-kasan-fd1-20261101-201012.log`) the mount returns,
   the descriptor is accepted, no recursive-locking report, the link's
@@ -20675,19 +20675,19 @@ before and after each sequence.
   and `KDIR=~/kernels/linux-7.3-tls`.
 
 The same readings were taken twice before: on the working tree before
-the commit (`2e8a017` with `src/` dirty, srcdiff `b2ccb53d2c11a7ef`;
+the commit (`c6b7482` with `src/` dirty, srcdiff `b2ccb53d2c11a7ef`;
 `n9-plain-*-20261101-19*.log`), and, for `cluster-dmsg.sh` alone, on
-`4094467` (`n9-rerun-*-20261101-19*.log`), with the same counts. Those
+`072d2dd` (`n9-rerun-*-20261101-19*.log`), with the same counts. Those
 dmsg logs carry no head or module hash, which is why the runs above were
 repeated on the committed tree.
 
 ## The TLS intake's PSK request and the upstream LNK_CONN fix, 2026-11-02
 
-`a7a46b0` added the intake's PSK request (the handshake asked for on
+`10f88d7` added the intake's PSK request (the handshake asked for on
 the socket `RECLUSTER` or `cluster_fd=` hands in, asynchronous, the
-link's tail run by the work item on success), `af4fda9` the `tlsrefuse`
-arm of `cluster-dmsg.sh`, `a3163cc` carried DragonFly's `7a91466016`
-into `kern_dmsg.c`, and `74bb861` the audit's fixes (key serials and a
+link's tail run by the work item on success), `d4a9982` the `tlsrefuse`
+arm of `cluster-dmsg.sh`, `1ad3a06` carried DragonFly's `7a91466016`
+into `kern_dmsg.c`, and `f3b1575` the audit's fixes (key serials and a
 server keyring refused at 0 or below, the serial check run on a PSK
 intake only, `cluster_tls_timeout_ms` read-only, and `tlsrefuse`'s key
 and plaintext cases). The reader that a TLS link also needs, one that
@@ -20701,13 +20701,13 @@ reader paragraph of the TLS link section). `cluster_tls_required`
 defaults to 0, as the design section has it (the relay's content-keyed
 cells read frames).
 
-Every run below is on `74bb861`'s `src/`: each log's line 1 names a
+Every run below is on `f3b1575`'s `src/`: each log's line 1 names a
 head from before the replays of these commits, which changed commit
-messages and no tree, the commit whose tree is `af4fda9`'s, and
+messages and no tree, the commit whose tree is `d4a9982`'s, and
 srcdiff `e043906dde386d44`, which is the first sixteen hex digits of
 the sha256 of
-`git diff af4fda9 74bb861 -- src`. The harness copies match the files
-committed at `74bb861` byte for byte (`cmp`): `cluster-dmsg.sh`
+`git diff d4a9982 f3b1575 -- src`. The harness copies match the files
+committed at `f3b1575` byte for byte (`cmp`): `cluster-dmsg.sh`
 `63ca32384c2df7e9`, `test-fixtures.sh` and `test-enospc.sh`, and
 `test/h2attach.c` `a3aca6cc9594ca87` on each header. One job at a time
 on `artix-s6-kde` from the wrapper `p7-notes/n9-k1.sh`, its summary
@@ -20721,8 +20721,8 @@ logs under `p7-notes/` of the data tree, klogs under `fixtures/`.
   `cluster-dmsg.sh` with only that build flag added (harness
   `d9a1c118d5d94b29`, `script/.run-dmsg-cw.sh`) on the tree before the
   carry: its srcdiff `ed6b8ac936d50dd0` is the first sixteen hex digits
-  of the sha256 of `git diff af4fda9 74bb861 -- src
-  ':!src/sys/fs/hammer2/kern_dmsg.c'`, so `74bb861`'s `src/` without
+  of the sha256 of `git diff d4a9982 f3b1575 -- src
+  ':!src/sys/fs/hammer2/kern_dmsg.c'`, so `f3b1575`'s `src/` without
   the carry. On `h2debug-7.3tls` (`n9-leak-cw-20261101-230121.log`):
   1 of 84 checks failed (line 88), kmemleak 3 report lines naming
   hammer2 (line 86). Its klog (`fixtures/dmsg-run-20261101-230353.klog`)
@@ -20769,11 +20769,11 @@ logs under `p7-notes/` of the data tree, klogs under `fixtures/`.
   (line 335), kernel warnings and module faults 0 after the run marker
   (lines 167 and 168). Both with `H2_FIXTURE_START=1` and
   `KDIR=~/kernels/linux-7.3-tls`.
-- On the host at `74bb861`: warning-free builds against
+- On the host at `f3b1575`: warning-free builds against
   `~/kernels/linux-7.3-tls` and `~/kernels/linux-7.3`; `nm -u` lists
   `tls_client_hello_psk`, `tls_handshake_cancel` and
   `tls_server_hello_psk` in the `-tls` module (284 undefined symbols)
-  and no `tls_` symbol in the plain one (281). At `a3163cc` alone the
+  and no `tls_` symbol in the plain one (281). At `1ad3a06` alone the
   checkpatch gate read the deviation set unchanged at 1615 and the
   syntax gate 97 checks, 0 failed.
 
@@ -20805,7 +20805,7 @@ encrypted" stated beyond what the code supports (minor), with two minor
 apparatus findings, the control's leaked object and the hold run's
 lines left uncited, and the second reading's count unmarked as this
 record's classing. The seventh read those fixes and the reworded
-messages of `a7a46b0` and `74bb861` and found the same overstatement in
+messages of `10f88d7` and `f3b1575` and found the same overstatement in
 `doc/STATUS_SNAPSHOT.md` (minor) and this paragraph without the fifth
 reading (minor, apparatus). An eighth found one sentence of this
 paragraph naming no messages (minor, apparatus), and a ninth, on its
@@ -20819,9 +20819,9 @@ answering arms 1 to 5 and nothing or `h2attach`'s stub agent arms 6 to
 9. The expected readings and their fake passes were written before the
 first run (`p7-notes/n9-2-expected.md` in the data tree, with an
 addendum written before the fourth). The runs this entry rests on built
-the tree at `7016b73` byte for byte: harness sha256 `8f93dad070e0`,
-`h2attach.c` `cd07ba3f1f42`, and the source diff from `31a265f` hashing
-as `a2594b5`'s (`bfbfd624993f`), each named on line 1 of its log, with
+the tree at `3663ad8` byte for byte: harness sha256 `8f93dad070e0`,
+`h2attach.c` `cd07ba3f1f42`, and the source diff from `e1c6605` hashing
+as `e0bf3a7`'s (`bfbfd624993f`), each named on line 1 of its log, with
 QEMU cores in `/var/crash` read on lines 2 and 42 (0 and 0). Logs under
 `p7-notes/`; reports with tlshd's log slice, kernel logs and both
 captures under `fixtures/` as `dmsg-run-<stamp>`:
@@ -20873,9 +20873,9 @@ The control the design required: a scratch tree
 the message reader in `hammer2_cluster_reconnect()` before
 `hammer2_link_submit()`, which is where the order executes; the
 expected file had named the tail order of `hammer2_link_work()`, whose
-reader start is the one moved. Its source is `61822a7`'s plus the
-break, without `a2594b5`, which changes only print macros, and it ran
-the harness committed at `7033864` (`2ff9ad32af10`). `7016b73` made
+reader start is the one moved. Its source is `45a84d6`'s plus the
+break, without `e0bf3a7`, which changes only print macros, and it ran
+the harness committed at `c15b9a1` (`2ff9ad32af10`). `3663ad8` made
 arm 1's checks stricter (kTLS as a change across the arm, at least four
 type-23 records, an unreadable counter as -1) and changed nothing the
 control's readings pass through: 0 succeeded, no kTLS change, no type-23
@@ -20908,15 +20908,15 @@ The runs before these found what they needed:
   they ran no TLS, and that two built-in AEADs move no code they reach
   is a candidate, not a reading.
 - The same run lost one of arm 1's two refusal lines ("1 callbacks
-  suppressed" in its kernel log). Fixed at `61822a7` for the four
-  outcome lines and at `a2594b5` for six more of the same class.
+  suppressed" in its kernel log). Fixed at `45a84d6` for the four
+  outcome lines and at `e0bf3a7` for six more of the same class.
 - `n9-2-run-debug-20261102-090016.log` and
   `n9-2-run-kasan-20261102-090306.log`, 30 checks and 0 failed each on
-  the tree at `7033864`, read arm 1 as above; a hostile audit then
+  the tree at `c15b9a1`, read arm 1 as above; a hostile audit then
   found that harness's arms 8 and 9 reading "no timed-out line" three
   seconds after an intake whose deadline is ten, a zero that could not
   have been anything else, and checks weaker than their text, fixed at
-  `7016b73` before the runs above.
+  `3663ad8` before the runs above.
 - `-084010` and `-084244` exited 2 on the harness's own prerequisites:
   tlshd at `loglevel=0`, then no tcpdump. Recorded with the guest
   changes in `p8-notes/n9-ktls-guests.md`: the loglevel set to 1;
@@ -20931,8 +20931,8 @@ The runs before these found what they needed:
   `artix-s6-kde`, the two sorted lists kept and hashing alike
   (`p8-notes/tls-guest-reread-20261102-100820.log`, lines 13 and 90).
 
-The frontend gates, run by hand on `h2debug-7.3tls` at `17540ae`,
-since `a2594b5` changes `src/`: `test-fixtures.sh` 11 images, 0
+The frontend gates, run by hand on `h2debug-7.3tls` at `081826b`,
+since `e0bf3a7` changes `src/`: `test-fixtures.sh` 11 images, 0
 failures (`p7-notes/n9-2-fixtures-20261102-095014.log`, line 23) and
 `test-enospc.sh` filled 2G with 0 failures
 (`n9-2-enospc-20261102-095014.log`, line 336), QEMU cores 0 before and
@@ -20966,13 +20966,13 @@ own record layer: none, a ticket, a KeyUpdate, a fatal internal_error
 alert, and `user_canceled` then `close_notify`. The expected readings,
 the fake pass and the control were written before the first run
 (`p7-notes/n9-3-expected.md` in the data tree). The readings below are
-on `cf29027`: a first set at `cded1db` read the same counts, and the
-reader then changed twice before this entry, at `3b32357` (a hostile
+on `b5f78e1`: a first set at `4545ea2` read the same counts, and the
+reader then changed twice before this entry, at `992849b` (a hostile
 audit: an alert taken only at two bytes, an empty read ended, the
-module linked without the handshake upcall) and at `cf29027` (a
+module linked without the handshake upcall) and at `b5f78e1` (a
 security review: a ticket dropped only as one whole message, the
 header gathered across reads, a read of nothing ended). Both runs below
-started at `d6ccd80`, whose `src` and `test` are `cf29027`'s, and built
+started at `129f418`, whose `src` and `test` are `b5f78e1`'s, and built
 `hammer2_os.h` `847c17914e1c`, `h2attach.c` `95755aa6878c` and the
 harness `446488c0e2a6`, read on line 1 of each log, with QEMU cores in
 `/var/crash` on lines 2 and 57 (0 and 0). Logs under `p7-notes/`;
@@ -21007,7 +21007,7 @@ reports and kernel logs under `fixtures/` as `dmsg-run-<stamp>`:
 
 The control, placed where the mechanism executes: a scratch tree
 (`ctl/n9-3-no-tlsrec-r3` in the data tree, never committed, `git
-archive` of `d6ccd80` with one edit) with `fp_read()`'s `n == -EIO`
+archive` of `129f418` with one edit) with `fp_read()`'s `n == -EIO`
 branch removed, so a record that is not data ends the read on `EIO` as
 before this change; run on `h2debug-7.3tls`
 (`n9-3c-run-control-20261102-114429.log`, report
@@ -21019,12 +21019,12 @@ ticket. Arm 12 read `TlsRxRekeyReceived` up by 1 with no line, and arms
 a second `DBG_SHELL` in that build too and the failure is the reader's.
 The klog holds no `TLS peer` line. QEMU cores 0 and 0 (lines 2 and 57).
 
-The frontend gates, run by hand on `h2debug-7.3tls` from `d6ccd80`,
+The frontend gates, run by hand on `h2debug-7.3tls` from `129f418`,
 since the reader changes `fp_read()`, which every link read goes
 through: `test-fixtures.sh` 11 images, 0 failures
 (`p7-notes/n9-3c-fixtures-20261102-114429.log`, line 23) and
 `test-enospc.sh` filled 2G with 0 failures
-(`n9-3c-enospc-20261102-114429.log`, built from `d6ccd80` on line 3,
+(`n9-3c-enospc-20261102-114429.log`, built from `129f418` on line 3,
 the result on line 336). QEMU cores in `/var/crash` read 0 before and
 after each, counted by the wrapper at the time (lines 2 and 30 of the
 first, 2 and 338 of the second); the first set's frontend wrapper
@@ -21045,17 +21045,17 @@ that authenticated it (5.5).
 `HAMMER2IOC_BULKFREE_SCAN` passed the ioctl entry's privilege switch with
 no capability, as DragonFly lets it, though a scan syncs every PFS on
 the device holding `hammer2_mntlk` and then holds the device's bulkfree
-lock across its pass (`hammer2_ioctl_bulkfree_scan()`); `ef488c6` puts
+lock across its pass (`hammer2_ioctl_bulkfree_scan()`); `facd3c2` puts
 it behind `CAP_SYS_ADMIN`. An automated security review raised it,
 saying the scan held the global lock for its whole run; that was the
 design note's wording, also repeated by the hostile audit of 1.0.76,
-and the scan's own code shows the lock released after the sync, six places saying otherwise were corrected (five at `2700f49`, before
+and the scan's own code shows the lock released after the sync, six places saying otherwise were corrected (five at `6daf853`, before
 the change, and a sixth, in the design note's audit history, at
-`d2efef2`). The expected readings and the control were written
+`a570d2a`). The expected readings and the control were written
 before the run (`p7-notes/bulkfree-priv-expected.md` in the data tree).
 Runs on `h2debug-7.3tls`, `KDIR` the `-tls` tree, from frozen copies;
 each log's line 1 names the tree, the main tree's head and whether its
-`src`, `test` and `script` were clean (all three read `ef488c6`,
+`src`, `test` and `script` were clean (all three read `facd3c2`,
 clean), the hash of `hammer2_vnops.c` (`6ac94f23d57d`, the committed
 file's; the control's `adc724be188f`), the gate and the exerciser, and
 its second and last lines carry the QEMU core count, 0 and 0 in all
@@ -21088,43 +21088,43 @@ started by root on a writable volume, which the change does not touch.
 
 Two increments of stage 5 (`doc/CLUSTER_PROTOCOL_DESIGN.md`), N9.4 and
 N9.5 of the plan. N9.4 gave the two-guest harness a TLS link: `h2loop
---raw 1` copies bytes instead of parsing frames (`cf1db6a`, and
-`6f91729` for clang), `h2service dial` hands the kernel a PSK intake and
-admits a row by its `.pub` marker only (`2761848`), and `cluster-wire.sh
+--raw 1` copies bytes instead of parsing frames (`02ec12e`, and
+`fe3b44e` for clang), `h2service dial` hands the kernel a PSK intake and
+admits a row by its `.pub` marker only (`525ed9f`), and `cluster-wire.sh
 H2_WIRE_TLS=1` dials both guests through the raw relay with one PSK per
-run, made on the host and written to no file (`c367d27`), its guest
-state in `/run/h2tls` (`b249334`). N9.5 is stage 5.5, designed at
-`a7aba6e` and signed off after eleven review rounds: a TLS link records
+run, made on the host and written to no file (`463f7cf`), its guest
+state in `/run/h2tls` (`2a1a7ff`). N9.5 is stage 5.5, designed at
+`4692909` and signed off after eleven review rounds: a TLS link records
 the key it proved and the cluster ids that key is bound to, installed
 at the descriptor swap, and refuses spans, registrations and `VOLCONF`
-rows outside that set (`a945367`); the server refuses a request for a
+rows outside that set (`d0155e9`); the server refuses a request for a
 cluster outside it, serves a mounted PFS only with an enabled
 `copyinfo` row and an unmounted one only as the link's own snapshot
-(`7fb32c8`); it names a peer's snapshot
+(`39e865b`); it names a peer's snapshot
 `<label>.h2sync-peer` itself, from a mounted MASTER source, and a stale
-delete takes only a snapshot (`3f9c433`); the old connection's peer can
-no longer reopen a reconnect's request queue (`3341563`); and two
-`HAMMER2_LOCKDEBUG` holds serve the controls (`19f2805`). An
+delete takes only a snapshot (`638c033`); the old connection's peer can
+no longer reopen a reconnect's request queue (`03eff76`); and two
+`HAMMER2_LOCKDEBUG` holds serve the controls (`ffe2154`). An
 independent review of that code (Claude Opus 5.5, its two reports kept
 as `p7-notes/n9-5-review/code-review-round{1,2}.md` in the data tree)
 signed off in round 1 with four minor findings and asked for the first
 two before the next round: a refused span answered as accepted and left
 open, and a server key that could be bound to nothing. Both were fixed
-at `20d437e`, the other two (a design sentence and a header comment) at
-`524258d`. Round 2 confirmed the four and found one more minor, the
-no-binding errno masked by the new per-key check, answered at `9b6d40d`
+at `b9657bf`, the other two (a design sentence and a header comment) at
+`d6504ce`. Round 2 confirmed the four and found one more minor, the
+no-binding errno masked by the new per-key check, answered at `50e003d`
 and read below, and a cosmetic note on the design sentence, answered at
-`15fc25e`; SIGN-OFF. The operator pages that still said
-the server checks no row were corrected at `4f0ff92`.
+`048ed14`; SIGN-OFF. The operator pages that still said
+the server checks no row were corrected at `98eb166`.
 
 The expected readings, fake passes and controls were written before
 each run (`p7-notes/n9-5-controls-expected.md`,
 `n9-5-holds-expected.md`, `n9-5-wire-expected.md` in the data tree),
 and each was corrected there, dated, where a run proved it wrong.
 
-**One guest, `cluster-dmsg.sh`, at `7ff1a87`'s source** (line 1 of
-the TLS KASAN log reads head `7ff1a87` and line 1 of the other five
-`15fc25e`, which changes only the design note; harness `c5e372b41945`
+**One guest, `cluster-dmsg.sh`, at `3a67632`'s source** (line 1 of
+the TLS KASAN log reads head `3a67632` and line 1 of the other five
+`048ed14`, which changes only the design note; harness `c5e372b41945`
 on every line 1; QEMU cores in
 `/var/crash` 0 before and after every run, lines 2 and last). Logs
 under `p7-notes/`, reports and kernel logs under `fixtures/`:
@@ -21175,7 +21175,7 @@ four hold controls one step moved, where each executes, the first line of each e
 `CONTROL n9-5`, made by `p7-notes/n9-5-make-ctl.py`, run on
 `h2debug-7.3tls`, each failing the checks its expected note names
 except where said below:
-- `ctl/n9-5-alpha` (thirteen checks removed together, from `1385b57`):
+- `ctl/n9-5-alpha` (thirteen checks removed together, from `1af1424`):
   TLS 69 checks, 18 failed (`n9-5-ctl-n9-5-alpha-tls-20261102-204927.log`
   line 77); default 86, 2 failed (the binding and duplicate refusals and
   the line count). Six of the eighteen were not predicted, from two
@@ -21191,8 +21191,8 @@ except where said below:
   delete by CL's own name refused `EBUSY`. g1, rule 4's unmounted gate,
   failed nothing in these runs: every arm that reached it carried a
   cluster id the row and bind checks already refused. `s55k` was added
-  (`dfc0f83`) so the gate decides alone, and `ctl/n9-5-g1` from
-  `b790017` failed exactly `s55k`, CL served unmounted
+  (`aa3bace`) so the gate decides alone, and `ctl/n9-5-g1` from
+  `9524097` failed exactly `s55k`, CL served unmounted
   (`n9-5-ctl-n9-5-g1-tls-20261102-211526.log` line 78).
 - The hold controls: `rec-early` (the record installed before the
   hold) failed `s1`'s old-link `VOLCONF` check alone; `write-late` (the
@@ -21200,7 +21200,7 @@ except where said below:
   at klog line 70 before the hold's end at 72 with one dying-circuit
   line. `await` (the resume lifting `QUIESCED`) failed four checks, the
   SNAPSHOT served after the hold and `ROOT.h2sync-peer` on the media,
-  once `8896058` made the precondition stamp the send rather than the
+  once `3657234` made the precondition stamp the send rather than the
   reply. `rec-late` (the record installed after the tail) failed seven:
   q0's three and q1's admission check, collateral as predicted, since
   the old connection is gone before its SNAPSHOT; `s1`'s two checks for
@@ -21208,22 +21208,22 @@ except where said below:
   empty record. A zeroed record binds nothing on either end, so each end
   withheld its spans and none was exchanged (`spanrefused 0`). `e` passed
   on the first run because it read the run's cumulative count, and
-  failed at `rxspan +0` once `b790017` counted that arm's spans in its
+  failed at `rxspan +0` once `9524097` counted that arm's spans in its
   own window.
 - The review's fixes: `ctl/n9-5-spanopen` (a refused span answered as
   accepted) failed `s55peer` alone on `other_open 1`; `ctl/n9-5-keynobind`
   failed the `tlsrefuse` check (`keynobind 0`) and the line count
   (eleven), and read `dup 22` with the per-key check gone, so after
-  `7ff1a87` the duplicate check alone refuses that intake. The
+  `3a67632` the duplicate check alone refuses that intake. The
   no-binding errno cannot tell its check from the per-key one, which
   also refuses an intake binding nothing, so the line count is its
-  control (`9b6d40d`, whose message stated this reading before it was
-  run). `ctl/n9-5-nobind` from `3a5a937` failed exactly that check, 86
+  control (`50e003d`, whose message stated this reading before it was
+  run). `ctl/n9-5-nobind` from `c6a4409` failed exactly that check, 86
   checks with 1 failed (`nobind=0 dup=1 keynobind=2`), the errno check
   passing at `nobind 22` (`n9-5-ctl-n9-5-nobind-plain-20261102-nobind.log`
   lines 11-12, report `dmsg-run-20261102-224523`, QEMU cores 0).
 
-Thirteen decisions stage 5.5 added (`a945367` to `20d437e`) have no
+Thirteen decisions stage 5.5 added (`d0155e9` to `b9657bf`) have no
 control above, and twelve of them no run drives. They were found by
 reading every added line that branches, and then every added line that
 decides without a keyword, in four audit rounds that each found more,
@@ -21266,8 +21266,8 @@ and has no control. Arms for the twelve are queued for N9.6's first
 guest session (`p7-notes/n9-5-harness-todo.md` in the data tree) and are
 not built in this increment.
 
-**Two guests, `cluster-wire.sh`**, at `15fc25e` for the first five arms
-and `9b6d40d` for the raw and wrong-key arms (source `7ff1a87`'s
+**Two guests, `cluster-wire.sh`**, at `048ed14` for the first five arms
+and `50e003d` for the raw and wrong-key arms (source `3a67632`'s
 throughout, harness `32cb3e94aebe` in both), `h2debug-7.3tls` on both,
 each session from a frozen copy `script/.run-wire-n95.sh`, logs under
 `p7-notes/n9-5-wire-20261102-214846/` and `n9-5-wire-20261102-222001/`, every
@@ -21297,10 +21297,10 @@ since the harness adds the row on both guests:
   and no dmsg header in 2329 captured bytes on either side.
 N9.4's first reading of the TLS, raw and wrong-key arms was on a dirty
 tree, `v1.0.4-853-g2761848-dirty` (`p8-notes/n9-4-20261102-145536/`,
-37, 33 and 18 checks, 0 failed), before `c367d27` and `b249334` were
+37, 33 and 18 checks, 0 failed), before `463f7cf` and `2a1a7ff` were
 committed; the lines above are the committed tree's.
 
-**The frontend gates**, by hand on `h2debug-7.3tls` from `15fc25e`
+**The frontend gates**, by hand on `h2debug-7.3tls` from `048ed14`
 (`src` clean, the four changed files' hashes on line 1):
 `test-fixtures.sh` 11 images, 0 failures, 110 ioctl results
 (`n9-5-fixtures-20261102-214846.log`), and `test-enospc.sh` filled 2G
@@ -21324,7 +21324,7 @@ proved driven by no run, on both intakes: the serial test in
 binding of each `cluster_tls_clid` to the `cluster_tls_key` before it
 (`hammer2_parse_param()`). Every intake a run admitted held one key, so
 a build handing a peer every key's clusters, or binding a cluster to
-the wrong key, passed every arm. `1c1964a` gives `h2attach` a server's
+the wrong key, passed every arm. `373d3a5` gives `h2attach` a server's
 second key and bindings by key slot (`--admit2`, `--sbind`), a client's
 bindings (`--cbind`) and `tlsaccept`, which accepts a connection a shell
 opens and hands a mount as `cluster_fd=`, and gives it to a client
@@ -21350,7 +21350,7 @@ other's spans, so two ROOTs are one each way. That series is not the
 readings below, which are the fixed harness's: its two controls
 (`ctl/n9-5-keysel`, `ctl/n9-5-mountslot`) and its KASAN run (report
 `dmsg-run-20261102-235113`, 74 checks with 0 failed under the old
-count, whose log's line 1 names `1c1964a` because the wrapper read the
+count, whose log's line 1 names `373d3a5` because the wrapper read the
 head at each run while the fixed commit landed mid-series; the frozen
 harness, `289a19195e19`, is the old count's). The note records a
 prediction the first series left open, `s55n` under the selection's
@@ -21359,7 +21359,7 @@ control, corrected before the rerun. `cluster-wire.sh`'s span count
 1, so a split fails it, except under `H2_WIRE_LINKDEV=1`, where A's
 wants 0 and a split would pass it.
 
-**The readings**, `cluster-dmsg.sh H2_DMSG_TLS=1` at `1c1964a` (line 1
+**The readings**, `cluster-dmsg.sh H2_DMSG_TLS=1` at `373d3a5` (line 1
 of each log; harness `63c6283f9f86`), QEMU cores 0 before and after
 each, logs under `p7-notes/` and reports under `fixtures/`:
 - `h2debug-7.3tls`: 74 checks, 0 failed
@@ -21383,7 +21383,7 @@ each, logs under `p7-notes/` and reports under `fixtures/`:
   `dmsg-run-20261103-000527`), no KASAN, UBSAN or lockdep report and
   kmemleak nothing of hammer2's.
 
-**The controls**, from `1c1964a` by `p7-notes/n9-5-make-ctl.py`, on
+**The controls**, from `373d3a5` by `p7-notes/n9-5-make-ctl.py`, on
 `h2debug-7.3tls`:
 - `ctl/n9-5-keysel2`, the serial test made `1 ||`, so the record takes
   every binding: 74 checks, 3 failed, exactly `s55m1`, `s55m2` and
@@ -21410,10 +21410,10 @@ them. Ten need arms, queued for N9.6; the mount's refusal of a
 ## Stage 5.5's undriven refusals, and the pass between two guests over TLS, 2026-11-03
 
 The 1.0.78 entry listed thirteen decisions stage 5.5 added with no
-control, twelve of them driven by no run; 1.0.79 read two. `0d3c199`
+control, twelve of them driven by no run; 1.0.79 read two. `bef7b34`
 gives eight of the remaining ten an arm in `cluster-dmsg.sh`, and reads
 two more things there: the source gate on one guest and the mount
-path with the first key proved. `8fb3b01` gives the two-guest harness
+path with the first key proved. `dc5798d` gives the two-guest harness
 the fed-root arm and fixes three of its own instruments. The expected
 readings and controls were written before the runs they predict, each
 later section appended before its own run
@@ -21465,7 +21465,7 @@ key again; it cannot run while the raw relay refuses cuts and is a DEFER
 with its row.
 
 **The first series** (`n9-6-drive-series-20261103-100848.out`, at an
-earlier cut of `0d3c199` that the squash before the push rewrote) read the TLS mode at 82 checks, 1 failed: `s55r`'s eleven
+earlier cut of `bef7b34` that the squash before the push rewrote) read the TLS mode at 82 checks, 1 failed: `s55r`'s eleven
 identical ids failed as already mounted before the parser's bound
 (log lines 78-79), an arm defect, fixed with eleven distinct ids.
 Its drive control leaked one `h2inozone` object, a kworker allocation:
@@ -21473,11 +21473,11 @@ Its drive control leaked one `h2inozone` object, a kworker allocation:
 (`dmsg-run-20261103-101747.klog` lines 569 and 575). Its check read 5,
 which is the count of hammer2 frames in that one report's backtrace,
 not of objects. The drive controls of series `20261103-102019` and at
-`8fb3b01` read kmemleak clean. One of three control runs, attributed to
+`dc5798d` read kmemleak clean. One of three control runs, attributed to
 nothing; a candidate, not a result.
 
 **The committed readings**, at a head the squash before the push
-rewrote, whose tree is `8fb3b01`'s less review round 2's harness fixes
+rewrote, whose tree is `dc5798d`'s less review round 2's harness fixes
 (read separately below); the runs' headers name that head. QEMU cores 0
 before and after each run.
 
@@ -21563,7 +21563,7 @@ function, never a rate.
   the peer half of the source gate, each removed. TLS on debug, 82
   checks, 5 failed: `s55o`, `s55l`, `s55q`, `s55p`, and `s55c`, whose
   teardown count takes the extra snapshot `s55l`'s served request
-  leaves. `ctl/n9-6-drive-3`, the same edits cut at `8fb3b01`, failed
+  leaves. `ctl/n9-6-drive-3`, the same edits cut at `dc5798d`, failed
   the same five, `s55l` reading `double=1 listed=1` (log line 67,
   report `dmsg-run-20261103-114920`): with the second request served,
   its doubly suffixed snapshot is listed, which round 1 of the review
@@ -21582,11 +21582,11 @@ function, never a rate.
   (fed-a-root 0, EINVAL 0), so the control check and the pass check,
   which wants one bad snapshot, failed.
 
-**Review round 2's harness fixes**, read at `8fb3b01`
+**Review round 2's harness fixes**, read at `dc5798d`
 (`p7-notes/n9-6-r2-20261103-114018/`):
 - With the relay's port held on the host, so that `relay_start` exits 2
   after both images are attached, the harness without the fix left vdb
-  on both guests, and `8fb3b01`'s left it on neither.
+  on both guests, and `dc5798d`'s left it on neither.
 - `cluster-dmsg.sh H2_DMSG_TLS=1` read 82 checks, 0 failed, with
   `cap_start` truncating its file.
 
@@ -21619,7 +21619,7 @@ snapshot's own PFS takes slot 0 on that device, named with the pass's
 name (`hammer2_vfsops.c:507`), up to 255 bytes; it is a lone MASTER, so
 it gets no sync thread (`:573-576`) and never carries the flag. The
 1.0.80 plan's long-name arm would have stopped at the server's label
-test, which `s55g` reads. `8958fd4` puts a `static_assert` on the first
+test, which `s55g` reads. `2a37dc9` puts a `static_assert` on the first
 bound beside the test, which stays so that a name from another source
 is refused rather than cut short. Its control is the compiler: a copy of
 the tree with `DMSG_LABEL_SIZE` raised to 256 fails to build with the
@@ -21651,7 +21651,7 @@ fetch while the request count sees any, and the field was dropped
 before this run.
 
 **The committed readings** at a head the squash before the push
-rewrote, whose `src/` is `8958fd4`'s and whose harness is `7947d96`'s
+rewrote, whose `src/` is `2a37dc9`'s and whose harness is `d4c3bcd`'s
 (`565f46a9a69d`), `cluster-dmsg.sh H2_DMSG_TLS=1`, QEMU cores 0 before
 and after each run:
 - `h2debug-7.3tls`: 82 checks, 0 failed, `s55peer` reading
@@ -21681,12 +21681,12 @@ reaches it on demand and a control that removes it and fails. The
 expected readings were written before each run, after the code they
 read (`p7-notes/n9-7a-expected.md` and `n9-7b-expected.md` in the data
 tree, each with its first reading appended). The debug runs are series
-`20261103-154314` at `0ffdbea`, harness `aecdcbdbaedc5051`; the KASAN
-runs are the same series at `34b1380`, harness `4a7f6f421f2a4a9b`, whose
-`src/` is `0ffdbea`'s (`34b1380` changes one line of the harness's
+`20261103-154314` at `b98636a`, harness `aecdcbdbaedc5051`; the KASAN
+runs are the same series at `0234f91`, harness `4a7f6f421f2a4a9b`, whose
+`src/` is `b98636a`'s (`0234f91` changes one line of the harness's
 header). The runs' logs name those heads, and the refuted series below,
 by their hashes before commit messages were corrected ahead of the
-push, which changed every hash from `c643424` on and no tree; the map
+push, which changed every hash from `e44ea1c` on and no tree; the map
 from the hashes the logs name to these is `p7-notes/n9-7-hashmap.txt`. QEMU cores read 0
 before and after every run (the wrapper logs beside the series).
 
@@ -21698,7 +21698,7 @@ close finds `call` NULL and the test ends the link. Before this entry the
 the 1.0.59 entry, on modules carrying the test, one read `closed`
 (`wire-run-20261027-001808`) and three `silent` (`-004339`, `-005415`,
 `-005933`). The ten silent runs on `h2kasan-7.3` in the 1.0.58 entry
-were on a module from before `35e3ca2` added the test, so they say
+were on a module from before `86a77f7` added the test, so they say
 nothing of it. The
 reason, read in session: kern_dmsg removes the state from its tree only
 in `kdmsg_state_cleanuptx()`, after the writer's `fp_write`, and the
@@ -21708,13 +21708,13 @@ until the cleanup has removed the state, then looks again and finds
 nothing. So the copy reaches the test only when the reader looks it up
 before the writer dequeues the client's `DELETE`.
 
-`HAMMER2_CLOSEWAIT` (`2b1fd46`, moved by `006b67d`) is a build flag whose
+`HAMMER2_CLOSEWAIT` (`906b280`, moved by `c13e26b`) is a build flag whose
 shim macro is called in kern_dmsg's writer loop before the dequeue
 (`XXX Linux`). With `msglk` released it sleeps 20 ms once per client HM2
 `DELETE`, marking the message in `kdmsg_msg.flags` (0x80000000, unused by
 kern_dmsg), and prints `hammer2: client close held` once. Without the
 flag it compiles to 0. Its first placement, after the dequeue, was
-refuted by series `20261103-151915` at `c3f23f0`: `closed` 1 and `silent`
+refuted by series `20261103-151915` at `cdf5dce`: `closed` 1 and `silent`
 2 on `h2debug-7.3tls`, the hold's line present in both silent runs. The
 relay trace of one (`fixtures/wire-run-20261103-152554.trace`, i=4047 to
 4050) has the held feed, the close and the copy leave in one segment at
@@ -21736,10 +21736,10 @@ H2_WIRE_CLOSEWAIT=1 H2_REPEAT=3`:
   kmemleak finding nothing of hammer2's on either guest.
 
 The control `ctl/n9-7-closedcall`, made by `n9-5-make-ctl.py closedcall`
-from `0ffdbea`, turns the test into `if (0 && call == NULL)` and is built
+from `b98636a`, turns the test into `if (0 && call == NULL)` and is built
 with the flag (module `f098ee3ecb705aca`, read from the wrapper's `prov`
 line for the control tree's `.ko`, since the control run's own header was
-lost to the defect `34b1380` fixes), loaded on B under
+lost to the defect `0234f91` fixes), loaded on B under
 `H2_WIRE_CLOSEWAIT=control`. `wire-run-20261103-160942` read the control
 check ok, `faults 1, in hammer2_rcall_reply 1, the hold's line 1`, with
 43 checks and 21 failed, the cut's later checks failing since B was left
@@ -21781,15 +21781,15 @@ as a CREATE (`hammer2_iocom.c:533`, `kern_dmsg.c:221`). A peer's DELETE
 reaches `hammer2_span_del()`, which queues `hammer2_remote_span()`, whose
 loop detaches each element whose span is gone, `span deleted`
 (`hammer2_remote.c:2856-2861`). Every earlier run reached that loop only
-at a link's end. `h2loop --cut-fault withdraw` (`c3f23f0`) records A's
+at a link's end. `h2loop --cut-fault withdraw` (`cdf5dce`) records A's
 `CL` span CREATE as it forwards it; at the close of scanall call K it
 passes the close on, then sends B a `LNK_SPAN` DELETE on that msgid,
 signed again, and drops and traces B's answer, so A keeps its span as a
 hub that withdrew a relayed one would. `cluster-wire.sh
 H2_WIRE_CUT=withdraw` reads B live, then hangs the pair up with the
-relay's `SIGUSR1` and both sides dial again. The first run, at `c3f23f0`
+relay's `SIGUSR1` and both sides dial again. The first run, at `cdf5dce`
 (`wire-run-20261103-153249`), held every predicted subject reading and
-ended at two harness defects, fixed at `0ffdbea`.
+ended at two harness defects, fixed at `b98636a`.
 
 With `H2_WIRE_CUT_AT=155`:
 - `h2debug-7.3tls`, both modules `1d60a9cff03a66a2`, 43 checks and 0
@@ -21839,15 +21839,15 @@ close of a scanall call.
 **The TLS-claim gate.** `test-inventory.sh`'s check fails an
 unconditional "over kernel TLS" in README.md, CONTRIBUTING.md or
 `doc/*.md`. It had been keyed on a handshake call in `src/`, which exists
-since 1.0.74, so it read 0 documents from then until `3b856d4`. It now
+since 1.0.74, so it read 0 documents from then until `a37cd2a`. It now
 sweeps on every tree, and a claim passes only while `src/` calls
 `tls_(client|server)_hello` and the record names `H2_WIRE_PASS=1
 H2_WIRE_TLS=1` with a `wire-run-` id within 200 characters after it
-(`c643424` restored the call's half). Controls in a clone
-at `34b1380`, `ctl/n9-7c`, each from a clean checkout. The first log
+(`e44ea1c` restored the call's half). Controls in a clone
+at `0234f91`, `ctl/n9-7c`, each from a clean checkout. The first log
 (`p7-notes/n9-7c-controls-20261103-164424.log`) cut each line at 260
 characters, so the committed tree's own fields are read from a rerun at
-`34b1380` that keeps whole lines (`p7-notes/n9-7c-controls-full-20261103-172533.log`):
+`0234f91` that keeps whole lines (`p7-notes/n9-7c-controls-full-20261103-172533.log`):
 - the tree as committed: 29 documents, 8 claims, 2 conditional, record
   `wire-run-20261103-111156`, 0 findings;
 - the record's knob string changed: 8 findings, one per claim, exit 1;
@@ -21859,8 +21859,8 @@ A rewording that drops the phrase still escapes; the summaries reread is
 its backstop.
 
 Since `src/` changed under the flag, `test-fixtures.sh` and
-`test-enospc.sh` ran on `artix-s6-kde` from frozen copies at `fb10f39`,
-whose `src/` differs from `34b1380`'s only by `2289662`'s layout of the
+`test-enospc.sh` ran on `artix-s6-kde` from frozen copies at `61e7a8e`,
+whose `src/` differs from `0234f91`'s only by `282d2d6`'s layout of the
 macro, with `KDIR` the `linux-7.3-tls` tree, whose release is
 `7.3.0-tls`: `test-fixtures.sh` read 11 images and 110 ioctl results
 with 0 failures, and `test-enospc.sh` filled 2G with 0 failures, each
@@ -21869,7 +21869,7 @@ log headed by the head and the script's hash and closed by `exit 0` and
 `n9-7-enospc-20261103-173025.log`). The wrapper's read of the guest's
 `uname -r` after each gate failed, the gate having shut the guest down;
 a module of that release loads only on that kernel, so the guest ran
-`h2debug-7.3tls`. An earlier pair at `34b1380`
+`h2debug-7.3tls`. An earlier pair at `0234f91`
 (`p8-notes/n9-7-fixtures-20261103-163555.log`,
 `n9-7-enospc-20261103-163555.log`) kept no exit status and is not cited
 for one.
@@ -21884,7 +21884,7 @@ was made. The testing paragraph rests on the guests' build record in
 the data tree, `p8-notes/n9-ktls-guests.md`, and on the harnesses' own
 checks.
 
-The protocol note's security table (`c63ae86`, corrected in this
+The protocol note's security table (`b442a69`, corrected in this
 entry's audit):
 - Peer authentication and the encrypted transport were written as the
   plan and its instrument. Both are built. The rows cite the readings of
@@ -21948,14 +21948,14 @@ entry's audit):
   peer's request holds until it is answered, and what waits on it,
   bulkfree and the synchronization pass among them.
 
-`doc/SECURITY_MODEL.md` (`1de7566`) headed its TLS bullet "in progress"
+`doc/SECURITY_MODEL.md` (`b2c8761`) headed its TLS bullet "in progress"
 and ended by calling the rest P8's TLS stage. The bullet now names the
 pass's runs and lists what is not built: x509, deferred with its trigger
 in the protocol note's TLS section; `link_verifier`; revoking a live
 link without an unmount; and a rekey, so a KeyUpdate ends the link. The
 candidate above follows.
 
-`doc/README.testing.md` (`f4e77dd`) did not say how the guests run
+`doc/README.testing.md` (`ecbb21c`) did not say how the guests run
 `tlshd`, though both TLS harnesses exit 2 without it. A paragraph beside
 the `-tls` kernels gives the ktls-utils 1.5.0 build into `/usr/local`
 outside pacman, the s6 service and its logger's dependency on
@@ -21969,19 +21969,19 @@ made stale (the list is in the kept output) over the joined prose of the
 the README opener, the status opener, the roadmap's state section and
 the operator pages were reread. It found:
 - `doc/CAPABILITIES_MATRIX.md`'s Mount a PFS row named four of the five
-  TLS mount options, missing `cluster_tls_clid` (`10d11c8`), the
-  sibling of the packaging notes' omission `c784683` fixed;
+  TLS mount options, missing `cluster_tls_clid` (`f719ad5`), the
+  sibling of the packaging notes' omission `9553257` fixed;
 - `doc/README.status.md`'s sentence under the `XXX` table summed to 691
   where the table's column, which the inventory gate checks, reads 709,
   with six files' shares behind; it is rebuilt from the column
-  (`054101c`).
+  (`d1da1bd`).
 The audit of this entry found `doc/STATUS_SNAPSHOT.md` still calling
 kernel TLS P8's stage, describing the between-guests link as read on one
 `-tls` build where 1.0.80 read both, and listing none of what is not
 built; it now does, with the candidate above. The capabilities page,
 the user guide and the packaging notes needed no change. The kept sweep
 (`p7-notes/n9-7d-sweep-6ebe5f0.txt`, by `p7-notes/n9-7d-sweep.sh`) was
-run on the committed tree `6ebe5f0`, which the commit pinning this entry
+run on the committed tree `393db56`, which the commit pinning this entry
 changes only here and in the changelog row, with "P8's TLS stage" added
 to the list, the phrase the first sweep lacked; its 18 hits name nothing
 stale. The earlier output, `n9-7d-sweep.txt`, read an uncommitted tree. The added prose read 0 em dashes,
@@ -21997,7 +21997,7 @@ kernel TLS has a two-host run there on both `-tls` kernels with its
 controls, mapped below;
 the closing re-read found one defect on the wire, the slave's blockset
 slot left stale by the synchronization thread's own flush (track R's R6),
-fixed at `fa57722`, R6's reading on a third local element still open;
+fixed at `d733b2b`, R6's reading on a third local element still open;
 and two candidates read from the code and not driven.
 Expected readings were written before each series (`p7-notes/n10-expected.md`,
 `n10-r6-expected.md` and `n10-r6-fixed-expected.md` in the data tree). Every
@@ -22013,11 +22013,11 @@ with the tree the run read, and the kept reports name the earlier ones
 (`p7-notes/reword/map.txt`, `reword4/map.txt` and `reword5/map.txt` in
 the data tree map them, in that order).
 
-**The closing re-read at `6ee2b72`** (series `n10-20261103-195223` and
-`n10b-20261103-205107`; the n10b runs are at `6529c18`, one of them
+**The closing re-read at `b4fc70c`** (series `n10-20261103-195223` and
+`n10b-20261103-205107`; the n10b runs are at `08332f5`, one of them
 `-dirty` (`-205505`) with the clean runs' frozen-harness hash, a
 candidate for a live-tree script edit in its build window, and `-213226` and
-`-213839` at `8343a80`, every debug run loading the module of sha256
+`-213839` at `931388c`, every debug run loading the module of sha256
 `1d60a9cff03a66a2`, since neither commit touches `src/`; n10's KASAN default read COULD-NOT-RUN,
 "module did not build" (`cluster-run-20261103-202711`), and n10b ran it
 again; the session attributes that failure to two `cluster-wire.sh
@@ -22030,7 +22030,7 @@ the wire slave cut passed on both kernels: default 58 checks and 0 failed
 The wire master cut failed one check in 2 of 4 runs, "five files written
 on the master after the resumed pass reach the slave by a later pass"
 (`wire-run-20261103-201833` on debug, passing in `-205130` and
-`-205505`; `-213226` on KASAN). The harness at `6529c18` names the
+`-205505`; `-213226` on KASAN). The harness at `08332f5` names the
 snapshots and the uptime of each media read. In `-213226` B's media read
 fell at 2232.86 inside the life of a target taken at 2229.54 and deleted
 at 2233.23, and that target did not hold the five files the slave's
@@ -22048,27 +22048,27 @@ The "target is the slave before the pass" the P7 row promises held only
 for the first target of a link, and a bulkfree between that flush and a
 later snapshot could free blocks the stale blockset names (not driven).
 
-**The instrument** (`802dedf`). Under debug bit 0x8000 the snapshot body
+**The instrument** (`6ecf549`). Under debug bit 0x8000 the snapshot body
 compares the slot it copies with the element's root chain and prints
 `syncsnap: snapshot <name> blockset equal` or `stale`. `cluster-sync.sh`
 and `cluster-wire.sh` count both and fail on any stale; on the wire only
 the slave under the pass is held to a print, though the master also runs
-with the bit after a restart and prints there; `ba50f85` first gave the
-wrong reason in the check's detail, and `9c6eca8` corrects it and requires
+with the bit after a restart and prints there; `fd91ee4` first gave the
+wrong reason in the check's detail, and `7c41ef4` corrects it and requires
 a target print for every target taken in the same log, since the defect
 shows only on a target after a link's first and one print cannot tell.
 That floor still passed two targets taken, one unprinted, beside a third
 that printed and then errored, since the snapshot body prints before its
-read-back; `d531677` counts only the taken targets preceded by their own
+read-back; `bebd55e` counts only the taken targets preceded by their own
 print, each outcome line closing the print before it, and its selftest
-case reads 1 of 2 where the count of prints reads 2; since `3c9baef`
+case reads 1 of 2 where the count of prints reads 2; since `97332cb`
 the selftest also compares `cluster-wire.sh`'s copy of the program with
 its own. Re-read that way
 from their kept klogs, the eighteen closing runs below that take a
 target have every taken target paired (`p7-notes/n10-pairing-reread.txt`
 in the data tree). Its
 selftest samples join `cluster-sync.sh --selftest` (51 samples, 62
-patterns, 0 failures at `802dedf`; 63 patterns since `9c6eca8` counts the
+patterns, 0 failures at `6ecf549`; 63 patterns since `7c41ef4` counts the
 target prints). Read on the unfixed tree, series
 `n10c-20261103-215126` on debug: the wire pass B equal 1, stale 1, the
 first target equal at 132.27 and the second stale at 158.88
@@ -22079,13 +22079,13 @@ equal 49 and stale 0 (`cluster-run-20261103-220546`), so the defect is
 the wire's: locally the frontend writes the slave element and its flush
 keeps the slot.
 
-**The fix** (`fa57722`). `hammer2_sync_flush()` stores the flushed root's
+**The fix** (`d733b2b`). `hammer2_sync_flush()` stores the flushed root's
 blockset in the slot under `blockset_spin` when the flush succeeds, as
 `hammer2_xop_inode_flush()` does, marked `XXX Linux`; a failed flush
 leaves the slot, since its blockset may name blocks never written. The
 unfixed series above is its control, placed at the slot copy.
 
-Series `n10d-20261103-225252` at `fa57722` (sync `ae1e45918f82`, wire
+Series `n10d-20261103-225252` at `d733b2b` (sync `ae1e45918f82`, wire
 `a18817b75d40`), every run 0 failed and every B stale 0:
 
 | run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
@@ -22102,7 +22102,7 @@ is B's second boot's klog, which holds one target. The local counts are
 read raw; a run's number of passes varies, so equal 27 against the
 unfixed 49 says nothing.
 
-Series `n10e-20261104-004753` at `fa57722` on debug (a first launch,
+Series `n10e-20261104-004753` at `d733b2b` on debug (a first launch,
 `n10e-20261104-004425`, passed no `H2_WIRE_CUT_AT` and read COULD-NOT-RUN;
 the rerun uses 155 as 1.0.82 did):
 - `H2_WIRE_CUT=disconnect`, 45 checks and 0 failed
@@ -22132,7 +22132,7 @@ the rerun uses 155 as 1.0.82 did):
 
 Series `n10h-20261104-093711` and `n10k-20261104-104227`, the
 convergence control (`p7-notes/n10-nopass-expected.md`): `ctl/n10-nopass`,
-`87fe61f`'s tree with one edit marked `CONTROL n10 nopass`, the pass
+`ee234a4`'s tree with one edit marked `CONTROL n10 nopass`, the pass
 dispatch in `hammer2_synchro.c` always taking the refusal branch, built
 against `linux-7.3-tls` as module sha256 `babeb8b49436468d`, loaded on B
 over the wire and on the one guest locally, on `h2debug-7.3tls`. On two
@@ -22153,7 +22153,7 @@ empty. Three earlier local attempts ran past the run's bound,
 twice at 600 s and once at 1800 s, each with the guest polling and no
 fault line in its kept klog; the third, read live, sat in the stop-depth
 wait, whose bound counted 50 ms polls as milliseconds (240000 of them,
-12000 s), fixed at `a49adb1`, and the fourth run's wait ended at its
+12000 s), fixed at `2e5478f`, and the fourth run's wait ended at its
 240 s. These replace the controls an earlier version of this entry
 named for the two convergence criteria: 1.0.68's narrowing control
 reads a narrowed pass, not convergence, and the master cut's five-file
@@ -22188,7 +22188,7 @@ failure at `-213226` was a stale target read beside a converged slave.
 
 **P7's closure map.** Each criterion with the entry that first read it,
 its run at the closing tree, and its control. The closing tree is
-`fa57722` and the commits after it to the row's, which change `src/`
+`d733b2b` and the commits after it to the row's, which change `src/`
 only in comments and build the same module. "Local" is
 `cluster-sync.sh` on one guest, "two hosts" is `cluster-wire.sh` between
 two guests through `h2loop`.
@@ -22205,7 +22205,7 @@ two guests through `h2loop`.
 The 1.0.80 TLS runs were on the source before this entry's fix, and
 each took two targets, the shape the unfixed tree read stale, so the
 pass over TLS was read again (series `n10f-20261104-090358`, harness at
-`9c6eca8`): `H2_WIRE_PASS=1 H2_WIRE_TLS=1`, 49 checks and 0 failed on
+`7c41ef4`): `H2_WIRE_PASS=1 H2_WIRE_TLS=1`, 49 checks and 0 failed on
 `h2debug-7.3tls` (the expected note predicted 48, one more than 1.0.80's
 47; the blockset check is per side, A's and B's, so it adds two;
 `wire-run-20261104-090616`, module sha256
@@ -22213,7 +22213,7 @@ pass over TLS was read again (series `n10f-20261104-090358`, harness at
 `ef6f3d78dd5308be`), each with B's 2 targets taken and 2 printed equal,
 no dmsg header in either guest's capture, 310 of 310 digests equal, and
 on KASAN no sanitizer report and kmemleak empty. Those are the n10d
-modules' hashes: `ac5268a` changes only comments in `src/`, keeping its
+modules' hashes: `b60b157` changes only comments in `src/`, keeping its
 line numbers, and the module built from it is byte-identical; the run
 headers read `-dirty` from document edits outside `src/`. A debug master
 cut in the same series reads 45 checks and 0 failed under the floor, 2
@@ -22246,10 +22246,10 @@ commit-5 attempt, which stopped before its end line; the commit-1 run and the
 reference run kept no wrapper and print no cores line. Module hashes are
 sha256 prefixes. The heads the kept logs print predate two rewordings of the
 range's commit messages, which changed no tree. In the order of the runs, the
-commits those heads are on this history are `69e371c` (the commit-1 log),
-`5ee2c90` (commit 2), `7043c7b` (the commit-4 and time logs), `43a27db` (both
-commit-5 logs), `4b335a5` (contend2), `cd1d22e` (round one and both
-contention references) and `e547227` (the three round-two logs); the data tree's
+commits those heads are on this history are `fc5a1a3` (the commit-1 log),
+`1697f4e` (commit 2), `4d420e9` (the commit-4 and time logs), `e89c365` (both
+commit-5 logs), `2f07626` (contend2), `bb42cf1` (round one and both
+contention references) and `4ae15b0` (the three round-two logs); the data tree's
 `p7-notes/reword5/map.txt`, then `reword6/map.txt`, take each printed hash to
 its commit here.
 
@@ -22257,30 +22257,30 @@ its commit here.
 scan's answers, the inline-data answer and the failed-writeback answer were
 returned as bare offsets, so `lseek(fd, 0, SEEK_DATA)` then `read()` read from
 the old position. `test/hammer2-seek.c` gained a position check after every
-SEEK_DATA and SEEK_HOLE probe (`69e371c`): the position is set to an odd
+SEEK_DATA and SEEK_HOLE probe (`fc5a1a3`): the position is set to an odd
 sentinel past every file first, must equal the answer after a success with one
 `read()` there matching `pread()`, and must still be the sentinel after
 `ENXIO`; a two-descriptor case over answers that are never 0 follows. At
-`69e371c` on `h2debug-7.3tls` (`n10-5-c1-enospc-20261104-121709.log`) it read
+`fc5a1a3` on `h2debug-7.3tls` (`n10-5-c1-enospc-20261104-121709.log`) it read
 112 checks and 46 failures, as predicted: of the 56 position checks the
 commit added, 41 at the sentinel, 1099511627783, and five two-descriptor
 checks at 0, every other check passing. The last of those five failed only
 because the failure before it left the position behind, so it read the check
 before it rather than its own property; it sets its own start since
-`cd1d22e`. The `read()` beside each position check cannot fail once the
+`bb42cf1`. The `read()` beside each position check cannot fail once the
 position matches, since `read()` and `pread()` then ask one offset; it is part
 of the position check, not a check of its own.
-Fixed at `e84dfdf`: the body is `hammer2_seek_data_hole()` and
+Fixed at `a51b0ce`: the body is `hammer2_seek_data_hole()` and
 `hammer2_llseek()` sets the position once with `vfs_setpos()`, as
 `ext4_llseek()` ends.
 
 **The inode lock (B).** `i_size` was read once with no lock, then the
 writeback and the scan ran. `seek_hold_ms`, a `HAMMER2_LOCKDEBUG` parameter
-(`5ee2c90`), holds the seek after the size read, and `seek-matrix.sh
-H2_SEEK_RACE=1` truncates the file 50 ms into a held SEEK_HOLE. At `5ee2c90`
+(`1697f4e`), holds the seek after the size read, and `seek-matrix.sh
+H2_SEEK_RACE=1` truncates the file 50 ms into a held SEEK_HOLE. At `1697f4e`
 (`n10-5-c2-seq-20261104-123406.log`, module `89473e94a9a039ff`): `answer 65536
 seek-ms 309 truncate-ms 51 truncate inside size-after 32768`, the answer past
-the size the file had when the seek returned. Fixed at `7043c7b`:
+the size the file had when the seek returned. Fixed at `4d420e9`:
 `inode_lock_shared()` across the size read, the writeback and the scan, as
 ext4, f2fs and btrfs hold it (FreeBSD's `vn_bmap_seekhole()`, which only
 FreeBSD's HAMMER2 port calls, holds the vnode exclusive). The lock order was read with no cycle: the module takes `i_rwsem`
@@ -22299,14 +22299,14 @@ module `c22dec4a57adfd9a`): `truncate after` in 3 of 3, the truncate returning
 1 ms after the seek, answer 131072, the file as it was. The probe then
 recorded only when the truncate returned, so one that began after the seek
 had returned would also have read `after`; it records the start since
-`ac6b24c` and fails a `late` truncate. At `cd1d22e`
+`f753e8b` and fails a `late` truncate. At `bb42cf1`
 (`n10-5-r1-20261104-160715.log`) the truncate began 50 ms into each of three
 seeks held 302 to 308 ms and returned 0 to 1 ms after it, answer 131072. The
 hold sits after the size read and before the writeback and the scan, so this
 shows the lock spans the hold; that it spans the scan is the code's scope.
-Since `e547227` a truncate must also begin in the seek's first half, since one
+Since `4ae15b0` a truncate must also begin in the seek's first half, since one
 beginning just before an unlocked seek returned could still pass it; at
-`e547227` (`n10-5-r2-debug-20261104-165642.log`) each of three began at 50 ms
+`4ae15b0` (`n10-5-r2-debug-20261104-165642.log`) each of three began at 50 ms
 into a seek held 302 to 308 ms, answer 131072, cores 0 before and after. The window the lock
 cannot close is stated in the comment: a page fault takes no `i_rwsem`, so a
 write through a mapping after the writeback can dirty a folio the scan calls
@@ -22319,7 +22319,7 @@ stopped by hand and is not a reading. Ten seeks per kind
 SEEK_HOLE took 1.6 to 2.6 s and SEEK_DATA about 4.5 ms. The scan resolved
 every chain's data as it fed it (`HAMMER2_LOOKUP_ALWAYS`, up to
 `HAMMER2_XOPFIFO` blocks ahead) and SEEK_HOLE restarted it at every data
-block. Fixed at `43a27db`: one scan whose chains are collected until a key
+block. Fixed at `e89c365`: one scan whose chains are collected until a key
 leaves the run of blocks, fed with `HAMMER2_LOOKUP_NODATA` as the carried
 position-only scans are; `hammer2_cluster_check()` reads only the bref and
 the chain's error. NODATA reaches a local element only: a remote element
@@ -22330,19 +22330,19 @@ No run has asked a seek on a remote element. With NODATA a data block's
 check error is reported by the read, no longer by the seek as EIO.
 
 A hole past `HAMMER2_XOPFIFO` (16) data blocks, where the feed drains and
-refills inside one answer, is asked on a synced file since `cd1d22e`: 40 data
+refills inside one answer, is asked on a synced file since `bb42cf1`: 40 data
 blocks, a hole and one more block, SEEK_HOLE from the start and from inside
-the run, 9 checks. The exerciser read 121 checks and 0 failures at `cd1d22e` on
+the run, 9 checks. The exerciser read 121 checks and 0 failures at `bb42cf1` on
 `h2debug-7.3tls` (`n10-5-r1-20261104-160715.log`) and 110 and 0 on host
-`tmpfs`. Its placed control, a worktree at `cd1d22e` whose scan stops after 16
+`tmpfs`. Its placed control, a worktree at `bb42cf1` whose scan stops after 16
 collects, failed 3 checks, against 2 predicted: the two deep SEEK_HOLE answers
 (1048576 and 2359296 for 2621440) and the existing `concurrent` case, which
 with 17 blocks done read SEEK_HOLE at 0 as 1048576. So a check had reached past
 the feed's depth before, under a concurrent writer; the audit's finding that
-none did, and `cd1d22e`'s message saying the same, were wrong, and the new file
+none did, and `bb42cf1`'s message saying the same, were wrong, and the new file
 asks it without a writer. The control's edit was rebuilt after the run to
 match its readings, as `p7-notes/n10-5-r1-cap16.patch`, which applies at
-`cd1d22e`; the edit the run used was made by hand in a worktree that was not
+`bb42cf1`; the edit the run used was made by hand in a worktree that was not
 kept, and the run's log prints only the dirty tree it built. Its
 readings fit a stop at 16: 1048576 is 16 blocks, and 2359296 is block 20 plus
 16.
@@ -22350,8 +22350,8 @@ readings fit a stop at 16: 1048576 is 16 blocks, and 2359296 is block 20 plus
 Both of the exerciser's hole preconditions compared the block count with the
 file's size, and HAMMER2 compresses by default, so a file of 'A' held a few
 sectors whether its hole was there or not and neither check could fail on the
-volume it guards. Since `e547227` each builds a twin with the hole's block
-written and requires the twin to hold more: at `e547227` on `h2debug-7.3tls`
+volume it guards. Since `4ae15b0` each builds a twin with the hole's block
+written and requires the twin to hold more: at `4ae15b0` on `h2debug-7.3tls`
 (`n10-5-r2-debug-20261104-165642.log`) 4 sectors against 6 and 114 against
 116, one compressed block apart, and 121 checks and 0 failures; on host `tmpfs`
 256 against 384 and 5248 against 5376; and a copy whose deep file writes block
@@ -22364,7 +22364,7 @@ The sibling sweep for the per-block shape found `hammer2_fiemap()`
 block, and FIEMAP takes no lock that a writer waits on; it is a candidate for
 the same scan, not measured.
 
-**Correctness at `43a27db`** (`n10-5-c5-b-20261104-140657.log`; its first
+**Correctness at `e89c365`** (`n10-5-c5-b-20261104-140657.log`; its first
 attempt, `-135619`, stopped COULD-NOT-RUN at the matrix because
 `test-enospc.sh` shuts down a guest it started, `:326` and `:959`, and the
 wrapper had left the start to it). On `h2debug-7.3tls`: `test-enospc.sh` 112
@@ -22372,7 +22372,7 @@ seek checks and 0 failures, kernel warnings 0; `seek-matrix.sh` 31 and 0;
 `H2_SEEK_RACE=1 H2_SEEK_RACE_WANT=after H2_REPEAT=3` `truncate after` 3 of 3,
 answer 131072, `held 1`; `xfstests.sh -g seek` 8 of 8; `debug_locks` 1 and no
 lock-cycle or hung-task line. On `h2kasan-7.3tls`: `test-enospc.sh` 112 and 0,
-`-g seek` 8 of 8, no KASAN or UBSAN report. The same set passed at `7043c7b`
+`-g seek` 8 of 8, no KASAN or UBSAN report. The same set passed at `4d420e9`
 on `h2debug-7.3tls` (`n10-5-c4-debug-20261104-124739.log`, also with
 `H2_ENOSPC_USER=1`) and its KASAN half on `h2kasan-7.3tls`
 (`n10-5-c4-kasan-rel-20261104-125321.log`). The reference control on the
@@ -22385,41 +22385,41 @@ this record gives as btrfs's own above; every position check passes on both.
 raw lines, 50 each (`n10-5-time-20261104-134016.log` for the first three
 columns, `n10-5-c5-b-20261104-140657.log` for the last two). The first three
 ran a `seek-matrix.sh` and seekprobe that no commit holds: the log's head is
-`7043c7b`, whose script has no `H2_SEEK_TIME_N` and requires `debug_locks 1`,
-and the run printed `debug_locks none`; the instrument was `fc433ca`'s before
+`4d420e9`, whose script has no `H2_SEEK_TIME_N` and requires `debug_locks 1`,
+and the run printed `debug_locks none`; the instrument was `d81faf7`'s before
 that commit, and the provenance line then counted only a dirty `src/`. It
-counts `script/` and `test/` and prints both files' hashes since `ac6b24c`.
-The `7043c7b` figures were read again with the committed instrument at
-`43a27db` (the fourth column); the `5ee2c90` ones were not.
+counts `script/` and `test/` and prints both files' hashes since `f753e8b`.
+The `4d420e9` figures were read again with the committed instrument at
+`e89c365` (the fourth column); the `1697f4e` ones were not.
 
-| kind | `5ee2c90` | `7043c7b` | `5ee2c90` again | `7043c7b` | `43a27db` |
+| kind | `1697f4e` | `4d420e9` | `1697f4e` again | `4d420e9` | `e89c365` |
 |---|---|---|---|---|---|
 | sparse 1 GiB, SEEK_DATA at 0 | 1592 ns | 1603 ns | 1553 ns | 1633 ns | 1423 ns |
 | dense 64 MiB, SEEK_DATA | 5.12 ms | 5.04 ms | 5.04 ms | 5.01 ms | 0.677 ms |
 | dense 64 MiB, SEEK_HOLE | 2404 ms | 2386 ms | 2364 ms | 2350 ms | 0.697 ms |
 | dirty, SEEK_DATA at 0 | 5.58 ms | 5.53 ms | 5.53 ms | 5.56 ms | 0.793 ms |
 
-Modules `fe9ae8e4e17c1cf7` (`5ee2c90`), `2521f016b3aac2cb` (`7043c7b`, the same
-hash from the tree and from a worktree) and `062b8e6a98e675a1` (`43a27db`, the
+Modules `fe9ae8e4e17c1cf7` (`1697f4e`), `2521f016b3aac2cb` (`4d420e9`, the same
+hash from the tree and from a worktree) and `062b8e6a98e675a1` (`e89c365`, the
 same in two boots). A and B cost nothing measurable uncontended.
 
 What a writer pays, `H2_SEEK_CONTEND=1 H2_SEEK_TIME_N=50 H2_REPEAT=3`: 64 KiB
 writes to a 64 MiB file alone, then beside a SEEK_HOLE loop, three repeats
-per row. Two boots: `n10-5-c5-b-20261104-140657.log` at `43a27db`, whose probe
-counted seeks finished, and `n10-5-contend2-20261104-143701.log` at `4b335a5`,
+per row. Two boots: `n10-5-c5-b-20261104-140657.log` at `e89c365`, whose probe
+counted seeks finished, and `n10-5-contend2-20261104-143701.log` at `2f07626`,
 which counts seeks begun.
 
 | boot | module | median alone | median beside | worst beside | seeks |
 |---|---|---|---|---|---|
-| c5-b | `5ee2c90`, no lock, scan per block | 3.2 to 4.1 us | 3.9 to 4.7 us | 2.92 to 3.73 s | 0 finished, the run failed |
-| c5-b | `7043c7b`, lock, scan per block | 3.3 us | 5.61 s | 5.65 to 5.69 s | 100 finished |
-| c5-b | `43a27db`, lock, one scan | 3.1 to 3.6 us | 5.04 to 5.78 ms | 5.96 to 6.65 ms | 336 to 363 finished |
-| contend2 | `5ee2c90` | 3.2 to 3.7 us | 4.6 to 4.9 us | 3.09 to 5.25 s | 1 begun |
-| contend2 | `43a27db` | 3.2 to 3.3 us | 5.04 to 5.93 ms | 5.97 to 6.13 ms | 336 to 359 begun |
+| c5-b | `1697f4e`, no lock, scan per block | 3.2 to 4.1 us | 3.9 to 4.7 us | 2.92 to 3.73 s | 0 finished, the run failed |
+| c5-b | `4d420e9`, lock, scan per block | 3.3 us | 5.61 s | 5.65 to 5.69 s | 100 finished |
+| c5-b | `e89c365`, lock, one scan | 3.1 to 3.6 us | 5.04 to 5.78 ms | 5.96 to 6.65 ms | 336 to 363 finished |
+| contend2 | `1697f4e` | 3.2 to 3.7 us | 4.6 to 4.9 us | 3.09 to 5.25 s | 1 begun |
+| contend2 | `e89c365` | 3.2 to 3.3 us | 5.04 to 5.93 ms | 5.97 to 6.13 ms | 336 to 359 begun |
 
-c5-b's `5ee2c90` arm failed with "0 seeks" while its worst write waited 2.9 s:
+c5-b's `1697f4e` arm failed with "0 seeks" while its worst write waited 2.9 s:
 one 2.4 s seek outlasted all 50 writes, and the probe counted only finished
-seeks. Fixed at `4b335a5` (seeks begun, the loop's first seek before the first
+seeks. Fixed at `2f07626` (seeks begun, the loop's first seek before the first
 write).
 
 Two of the three predictions missed (`n10-5-expected.md`). Commit 2's worst
@@ -22442,7 +22442,7 @@ handoff bit and waits out the reader holding the lock, here one seek of about
 release kernel counts these (`CONFIG_LOCK_EVENT_COUNTS`), system-wide, reset
 before each window and read after; the HAMMER2 window also covers the module's
 load, the mount, the writes alone, the unmount and the unload, and the counts
-are put on `i_rwsem` by the match of 50 handoffs to 50 writes (`n10-5-r2-lockevent-20261104-165426.log` at `e547227`,
+are put on `i_rwsem` by the match of 50 handoffs to 50 writes (`n10-5-r2-lockevent-20261104-165426.log` at `4ae15b0`,
 module `8f1d19fed6970804`; the first attempt, `-165226`, named the debugfs
 directory wrongly and stopped COULD-NOT-RUN). Predicted beforehand in
 `n10-5-expected.md`:
@@ -22460,7 +22460,7 @@ shared across SEEK_HOLE as well (`ext4_llseek()`, `btrfs_file_llseek()` in
 btrfs the same probe read a write median of 7.9 to 8.6 us and 9.0 to 10.0 us,
 against 4.7 to 5.5 and 6.1 to 7.3 us alone, the worst 13 to 22 us and 16 to
 79 us (`n10-5-r1-contref-20261104-161454.log`, `h2release-7.3tls`, the probe at
-`cd1d22e`, ext4 on a host-made image attached live since that kernel has no
+`bb42cf1`, ext4 on a host-made image attached live since that kernel has no
 loop driver; the first attempt, `-161301`, stopped at the loop device). Their
 seeks hold the lock for microseconds, so their writers catch it spinning and
 never sleep long enough to hand off. The round-one reading of this table as
@@ -22483,11 +22483,11 @@ at `hammer2_os.h:1660`, which predates the range.
 
 **Apparatus found on the way.** The time mode's dense median mixed the two
 whences and read as neither; the raw lines are split per whence instead, and
-the testing page says so (`fc433ca`). The modes required `debug_locks 1`,
+the testing page says so (`d81faf7`). The modes required `debug_locks 1`,
 which a kernel without lockdep cannot print; such a kernel now reads `none`
-(`fc433ca`). Argument-refusal checks first run with an unquoted zsh variable
+(`d81faf7`). Argument-refusal checks first run with an unquoted zsh variable
 passed each multi-variable case as one variable and read wrong; re-run with
-literal vectors. Commit `408eb8b` gave `cluster-sync.sh`'s fault and diverge
+literal vectors. Commit `3b51a17` gave `cluster-sync.sh`'s fault and diverge
 settles the 900 s fallback the launch passes.
 
 ## SEEK_DATA and SEEK_HOLE at scale, the page cache, FIEMAP and the remote scan, 2026-11-04
@@ -22515,7 +22515,7 @@ of scope: the tree converts at submission or not at all. Expected readings
 were written before each run (`p7-notes/n10-5-expected.md` in the data tree,
 which keeps every log named below). QEMU cores read 0 at the start and the
 end of every series. Module hashes are sha256 prefixes. The audit round's
-logs name as head the commit `ca3ff80` replaced when `c1ca12a`'s message was
+logs name as head the commit `3f4b239` replaced when `1b3ef12`'s message was
 reworded to state its reason; both trees are unchanged. Timing is on
 `h2release-7.3tls`, one boot per series; correctness on `h2debug-7.3tls` and
 `h2kasan-7.3tls`. A median the harness prints is `ns[n/2]`, the upper of the
@@ -22526,8 +22526,8 @@ seed, so every one lies in the first 16 MiB: a dense SEEK_HOLE passes nearly
 every block of the file, and SEEK_DATA answers at once from wherever it
 starts.
 
-**Scale first.** `a854894` and `187d311` let the time and contention modes
-size the dense file and the hole. At `a854894`
+**Scale first.** `6d0a5a7` and `f3db603` let the time and contention modes
+size the dense file and the hole. At `6d0a5a7`
 (`n10-5-scale-20261104-184851.log`, module `8f1d19fed6970804`) SEEK_HOLE on
 a dense file took 0.72 ms at 64 MiB, 15.8 ms at 1 GiB, 87.3 ms at 4 GiB and
 405 ms at 16 GiB, against a linear prediction of 180 ms at 16 GiB, and
@@ -22539,23 +22539,23 @@ first collect, and `hammer2_xop_feed()` grows the FIFO and holds every chain
 rather than blocking, so one scan to the end of the file instantiated every
 chain to the end however early the answer came.
 
-**The scan in chunks (`c8c561d`).** `hammer2_seek_data_hole()` bounds each
+**The scan in chunks (`34f49f7`).** `hammer2_seek_data_hole()` bounds each
 `hammer2_bmap_next_key()` to a chunk of key space, starting at
 `HAMMER2_XOPFIFO` blocks and doubling to 1 GiB. In one boot
-(`n10-5-tags-20261104-195015.log`; m0 is `187d311`'s module, byte for byte
-the scale run's, m2 `c8c561d` `fc949bba7a0ab593`) SEEK_DATA on the 16 GiB
+(`n10-5-tags-20261104-195015.log`; m0 is `f3db603`'s module, byte for byte
+the scale run's, m2 `34f49f7` `fc949bba7a0ab593`) SEEK_DATA on the 16 GiB
 dense file fell from 389 ms to 14.5 us and SEEK_HOLE from 391 ms to 366.6
 ms; at 64 MiB SEEK_DATA 0.677 ms to 9.0 us. SEEK_HOLE stays linear in
 blocks, one chain per 64 KiB block with no extents to skip, and its
 per-chain cost still grows with the file: about 0.67 us a chain at 64 MiB
 (627 us over the median 937 blocks passed) and 1.40 us at 16 GiB at
-`c8c561d`, and 0.65 and 0.91 us at the later trees (611 us at the drop tree,
-238.5 ms at `e26bcdb`), a candidate not driven. The first version of this
+`34f49f7`, and 0.65 and 0.91 us at the later trees (611 us at the drop tree,
+238.5 ms at `1049867`), a candidate not driven. The first version of this
 entry halved the blocks passed and gave twice these. The price is an XOP per
 chunk across empty key space: a 1 GiB hole read 1.46 us before and 7.6 us
 after.
 
-**The page cache, not writeback (`10c9dc0`, objection 1).** The seek wrote a
+**The page cache, not writeback (`c8bc781`, objection 1).** The seek wrote a
 dirty range back, under `i_rwsem`, before it scanned, because the tree alone
 calls an unwritten block a hole. It now reads the page cache's dirty and
 writeback tags with `filemap_get_folios_tag()` (`hammer2_seek_tagged()`):
@@ -22564,11 +22564,11 @@ SEEK_HOLE takes a tree candidate only if no tag covers its block and a
 second tree read after that clean tag check still finds no chain, so a folio
 written back between the two reads is found by one of them. A dirty file's
 SEEK_DATA fell from 386 ms (m0) and 33 us (m2) to 7.9 us at 16 GiB.
-`10c9dc0`'s message says Linux filesystems answer this from the page cache
+`c8bc781`'s message says Linux filesystems answer this from the page cache
 through `mapping_seek_hole_data()`; in 7.3 iomap does so only for an
 unwritten extent (`fs/iomap/seek.c`), and XFS and ext4 report an unwritten
 dirty block from their extent records as delalloc. The code's comment said
-the same and is corrected at `c1ca12a`. `mapping_seek_hole_data()` is not
+the same and is corrected at `1b3ef12`. `mapping_seek_hole_data()` is not
 exported to modules in 7.3. A hold, `seek_tag_hold_ms`, sits between the tag
 read and the tree read, and `seekprobe wbrace` writes the block back inside
 it. With the reads in the other order (`ctl/n105-order`, two edits, one per
@@ -22582,18 +22582,18 @@ checks, the unsynced cases; its `wbrace` answers were wrong too (`:3615`),
 but no tag was read, so nothing was held and both writebacks returned after
 the seek (`:3613-3614` say so): those are plain reads of an unsynced file,
 not a race. On the tree before, `wbrace` was not run: the probe gained it at
-`10c9dc0`, and the harness fails a run whose tag hold did not print, which a
+`c8bc781`, and the harness fails a run whose tag hold did not print, which a
 tree with no tag read cannot print. What the tree before shows is the
-timing. At `10c9dc0` (`n10-5-tags-20261104-195015.log`, debug from line
+timing. At `c8bc781` (`n10-5-tags-20261104-195015.log`, debug from line
 2225): `test-enospc.sh` 121 checks and 0 failures as root and as a user,
 `seek-matrix.sh` 31 and 0, the truncate race `after` in 3 of 3 with answer
 131072, `wbrace` data 65536 and hole 131072 in 3 of 3, xfstests' seek group
 8 of 8, fixtures 0 failures; on KASAN `test-enospc.sh` 121 and 0, xfstests 8
 of 8, 0 reports.
 
-**Letting a writer in between chunks (`8c37b4c`, objection 2).** With the
+**Letting a writer in between chunks (`be26a44`, objection 2).** With the
 tags, a write beside the 16 GiB SEEK_HOLE loop still waited 494 ms (m3, the
-`10c9dc0` module), since a SEEK_HOLE through dense data is linear in blocks
+`c8bc781` module), since a SEEK_HOLE through dense data is linear in blocks
 and the lock was held across all of it. Between two chunks the seek now
 lets `i_rwsem` go when `rwsem_is_contended()` says a writer waits (XFS's
 llseek takes no `i_rwsem`, and its ILOCK is taken once per mapping in
@@ -22601,7 +22601,7 @@ llseek takes no `i_rwsem`, and its ILOCK is taken once per mapping in
 `ENXIO`, or the size for SEEK_HOLE, for an offset the file no longer
 reaches; an uncontended seek keeps one hold, and the chunk cap drops to
 1024 blocks. In one boot (`n10-5-drop-20261104-200859.log`,
-`ctl/n105-drop`, whose source differs from `8c37b4c` in one comment,
+`ctl/n105-drop`, whose source differs from `be26a44` in one comment,
 `b4fdc0f2f788913b`, beside m3 `16ff76e2c68989ad`) the write's median fell
 from 491-497 ms to 6.02-6.20 ms in three repeats of 20 writes, its worst
 6.30-6.42 ms. The prediction of no handoff missed: the kernel's lock event
@@ -22616,7 +22616,7 @@ truncate a file inside a seek: the answer 32768 with the size 32768 in 3 of
 harness, which read the verdict's word from the wrong field; it was fixed
 before the commit.
 
-**Sizing the next chunk (`0c14dd1`).** At the drop tree a 1024-block cap on
+**Sizing the next chunk (`7013412`).** At the drop tree a 1024-block cap on
 every chunk made generic/490's SEEK_DATA across its 128 TiB hole cost an XOP
 per 64 MiB: 648 s on KASAN against 47 s at m3, and 138 s on debug against 11
 s. Not predicted. The next chunk is now sized on whether the last held a
@@ -22625,10 +22625,10 @@ is still about 131072 XOPs for each crossing of generic/490's 128 TiB file,
 which five of its SEEK_DATAs cross about three times, where the one scan of
 1.0.85 made one a seek: the test took 2 s on debug and 8 s on KASAN at
 1.0.85's source (a tree before that release's message rewrite, whose `src/`
-differs from `73a8ac8` in comments only;
+differs from `7f5725e` in comments only;
 `n10-5-c5-b-20261104-140657.log:501`, `:975`), and 11 s and 48 s now
 (`n10-5-audit1-20261104-231159.log:1003`, `:2386`). On release both read 0 s
-(`:37` at head, `:51` at `73a8ac8` built in `ctl/n105-v85`), so the cost is
+(`:37` at head, `:51` at `7f5725e` built in `ctl/n105-v85`), so the cost is
 the instrumented kernels' per-XOP overhead; a 16 GiB hole on release reads
 17.7 us whole. A per-XOP feed bound in place of the key-space cap was ruled
 out for this step by an architect review
@@ -22637,7 +22637,7 @@ the synchronization thread too, a bound would need each cluster element's
 stopping key reconciled inside `hammer2_xop_collect()`, and a remote server
 runs its scan to the end of the range it is sent. The ceiling is in the code
 above `hammer2_seek_next_chunk()` as `DEFER(generic/490 at 2 s or a 16 GiB
-contendgap write over 100 ms on h2release-7.3tls)` (`653b886`), with a scan
+contendgap write over 100 ms on h2release-7.3tls)` (`8c164db`), with a scan
 the XOP layer can resume as the upgrade, and in the status page's ledger;
 both bounds are this work's own, each read by the instrument it names.
 xfstests prints the difference of two whole-second clock readings, so a test
@@ -22655,7 +22655,7 @@ the first GiB among it, and SEEK_DATA bounds its tree scan at the first
 dirty block, so each seek scanned 3359 to 7366 of the chunk's 16368 blocks,
 computed from the probe's seed 777 rather than read. The probe's gap writes
 now go to the data's upper half. Read again on the worktree that became
-`eb92e42` and `b130ee0` (`n10-5-audit2-20261105-001615.log:7-25`, module
+`80ae8d0` and `999dd21` (`n10-5-audit2-20261105-001615.log:7-25`, module
 `6a89a8c0f53b9788`, three repeats of 20): the write's median 29.6, 23.6 and
 17.2 ms, its worst 38.1, 34.4 and 36.5 ms, 20, 17 and 16 seeks begun, 48
 handoffs for 60 writes beside 1009 reader steals. The prediction of 8 to 16
@@ -22669,23 +22669,23 @@ reboot into `h2debug-7.3tls`, for the comment-only change to
 as root and as a user (`:433-436`, `:841-844`), fixtures 0 failures
 (`:868`), `debug_locks` 1.
 
-**FIEMAP (`e26bcdb`, `c1ca12a`, objection 4).** `->fiemap` called
+**FIEMAP (`1049867`, `1b3ef12`, objection 4).** `->fiemap` called
 `hammer2_bmap_lbn()` once per block and read `i_size` before taking any
 lock; the address it returned carried the block's size radix in its low
 bits, a dirty block the tree had not yet got was a hole, and a compressed
-block was plain data. `e26bcdb` runs it on the seek's chunked scan under
+block was plain data. `1049867` runs it on the seek's chunked scan under
 `i_rwsem` shared, with the size read under the hold, masks the radix,
 reports a compressed block `FIEMAP_EXTENT_ENCODED`, a dirty or writeback
 block the tree lacks `FIEMAP_EXTENT_DELALLOC`, and a block whose address
 only a remote element holds `FIEMAP_EXTENT_UNKNOWN`, merging extents across
 chunk edges. `test/hammer2-fiemap.c` grew from 11 checks to 16. The tree
-before, `0c14dd1` with the new test (`ctl/n105-oldfiemap`), failed 4: two
+before, `7013412` with the new test (`ctl/n105-oldfiemap`), failed 4: two
 extents whose address was not on a sector, the DELALLOC check on each of two
 maps, and the zlib file's 0 ENCODED extents. No check fails on the per-block
 XOP, which is a cost, or on the unlocked size, whose window no run aimed; a
 debug hold before the old size read, as `seek_hold_ms` aimed a truncate
-inside the seek at 1.0.85, would. The audit found two defects in `e26bcdb`,
-both fixed at `c1ca12a`. It read each gap's tags after the tree scan, so a
+inside the seek at 1.0.85, would. The audit found two defects in `1049867`,
+both fixed at `1b3ef12`. It read each gap's tags after the tree scan, so a
 block whose writeback ended between the two was reported as neither an
 extent nor DELALLOC; the tags of each chunk are now read first, at most 1024
 blocks of them, the chunk ending before the first one left out, and
@@ -22697,14 +22697,14 @@ physical 0, as btrfs reports an inline extent. The exerciser adds that file
 and a 40-block file that must map every block with no neighbouring extents
 left unmerged and one extent spanning the first chunk's edge, the
 precondition that makes the merge check able to fail; `test-enospc.sh` pins
-19. At `ca3ff80` on debug (`n10-5-audit1-20261104-231159.log`;
+19. At `3f4b239` on debug (`n10-5-audit1-20261104-231159.log`;
 `test-enospc.sh` builds its own module and prints no hash, the matrix's is
 `e53b25a06cf82f53` and the race's `b5431f0ab5263ad5`): seek 121 and fiemap
 19 with 0 failures as root and as a user (`:465-468`, `:873-876`),
 `seek-matrix.sh` 31 and 0, race mode `wbrace` hole, data and map each 3 of 3
 (map 65536), `chunkrace` and the truncate race 3 of 3, xfstests' seek group
 8 of 8, fixtures 0 failures, `debug_locks` 1. The three controls, each in
-its own worktree at `ca3ff80`: the tags read after the tree with the hold
+its own worktree at `3f4b239`: the tags read after the tree with the hold
 between (`ctl/n105-fmorder`), `wbrace map` answering -1 in 3 of 3 and hole
 and data passing (`:1086`); an extent emitted at every chunk end
 (`ctl/n105-noedge`), the two chunk-edge checks alone failing, one
@@ -22716,7 +22716,7 @@ again after a yield, as the seek does, and no check controls it: a range a
 truncate removed holds no chain or tag, so the stale bound maps nothing
 more, and the re-read moves only `FIEMAP_EXTENT_LAST`.
 
-**The remote scan (`0da4383`, `ca3ff80`, objection 3).** The seek and the
+**The remote scan (`5aa5e19`, `3f4b239`, objection 3).** The seek and the
 map ask `HAMMER2_LOOKUP_NODATA`, but `HAMMER2_REMOTE_LOOKUPF` carried only
 `NODIRECT`, so a remote element's server scanned with
 `HAMMER2_LOOKUP_ALWAYS` and shipped every block's data. It now carries
@@ -22726,12 +22726,12 @@ asked. `cluster-wire.sh` seeks a 1 MiB file holding data at 0 and 512 KiB
 through the element and reads the master's `H2 SERVE` lines, which now print
 the bytes shipped. Its first check required two `NODATA` serves at `bytes=0`
 and counted only those that asked, and fiemap alone makes two, so the audit
-found that a seek which stopped asking passed it; since `ca3ff80` every
+found that a seek which stopped asking passed it; since `3f4b239` every
 `scanall` served for the sparse file, at least four, and for the 512 KiB
 file, at least one, must have asked and shipped nothing. `H2_WIRE_STRIP=1`
 drops the data of the first data feed carrying it, FIBMAP's `bmap`, the
 control on the client's refusal of a dataless data chain from any other
-call. On debug, two guests, at `ca3ff80`
+call. On debug, two guests, at `3f4b239`
 (`p7-notes/n10-5-wire2-20261104-231159/`, the control and old modules in its
 `prov`, the others in each run log's header): the plain run 36 checks and 0
 failures, the seek answering 65536, 524288, 589824 and `ENXIO`, the sparse
@@ -22745,7 +22745,7 @@ refused nothing (`-233650`); the seek asking without `NODATA`
 (`ctl/n105-seeknodata` on B) left the sparse file's 4 serves not `NODATA`
 and the map's passing (`-233811`); the server ignoring `NODATA`
 (`ctl/n105-nodatactl2` on A, as the first round's `ctl/n105-nodatactl`)
-shipped data (`-233947`). Mixed versions, `e26bcdb`'s module
+shipped data (`-233947`). Mixed versions, `1049867`'s module
 (`33f3a85dbe9b57b8`) on one side: an older master ships data the newer slave
 takes, no feed refused (`-234111`); an older slave asks without `NODATA` and
 the newer master ships data, 4 of 4 and 1 of 1 not `NODATA` (`-234231`). In
@@ -22756,28 +22756,28 @@ counts the `scanall` serves for the sparse file the seek reads and the 512
 KiB file the map reads; FIBMAP's `bmap` of the 512 KiB file is not a
 `scanall` and ships data, which the strip control relies on, and the map of
 `dir1/inner.bin` the harness asks before the seek is a `NODATA` scanall the
-check does not count. The first round, at the worktree that became `0da4383`
+check does not count. The first round, at the worktree that became `5aa5e19`
 (`p7-notes/n10-5-wire-20261104-211212/`), read the same with the weaker
-check, and at `0da4383` on debug (`n10-5-remote-20261104-215401.log`)
+check, and at `5aa5e19` on debug (`n10-5-remote-20261104-215401.log`)
 `test-enospc.sh` seek 121 and fiemap 16 and fixtures passed with no warning
 in the guest's log.
 
-**The style gate.** `test-checkpatch.sh` failed from `10c9dc0` on and no
+**The style gate.** `test-checkpatch.sh` failed from `c8bc781` on and no
 run read it until this work's own: two comments named a range "from from to
 to", read as repeated words, and the FIEMAP helpers added nine hits of the
 tree's BSD style. The comments were rewritten and the style hits baselined
-(`faf3096`, 1,642 to 1,651; `c1ca12a`, 1,650).
+(`d234e07`, 1,642 to 1,651; `1b3ef12`, 1,650).
 
 **Host instruments.** `script/analyze.sh` against `linux-7.3` reads seven
 files by default, and `hammer2_remote.c` is not one of them; the first
 version of this entry called its default run a run over every file. At
-`0da4383` the default seven (`n10-5-remote-analyze.log`) read 14 candidates
+`5aa5e19` the default seven (`n10-5-remote-analyze.log`) read 14 candidates
 over 7 files, none in the seek or FIEMAP code, the one charged to
-`hammer2_vnops.c` being the dead store at `hammer2_os.h:1660`; at `ca3ff80`
+`hammer2_vnops.c` being the dead store at `hammer2_os.h:1660`; at `3f4b239`
 `hammer2_remote.c` and `hammer2_vnops.c` named explicitly
 (`n10-5-audit1-analyze-remote.log`) read that same store once each and
-nothing else. `smatch` read 60 candidates over 22 files at `0da4383` and at
-`ca3ff80` (`n10-5-remote-smatch.log`, `n10-5-audit1-smatch.log`), none in
+nothing else. `smatch` read 60 candidates over 22 files at `5aa5e19` and at
+`3f4b239` (`n10-5-remote-smatch.log`, `n10-5-audit1-smatch.log`), none in
 `hammer2_vnops.c` or `hammer2_remote.c`, and the second audit found the
 reading weaker than it looks: 44 of the 60 are one static assertion in
 `include/net/neighbour.h` failing under sparse, twice in every file, and
@@ -22789,8 +22789,8 @@ not the sparse layer's.
 
 **The audit's other findings.** The first version of this entry, the
 changelog row and the performance page gave 16 GiB SEEK_DATA 12.1 us and
-SEEK_HOLE 233.7 ms for `e26bcdb`; those were the drop module's, the
-reading's split having labeled each block by the line after it. At `e26bcdb`
+SEEK_HOLE 233.7 ms for `1049867`; those were the drop module's, the
+reading's split having labeled each block by the line after it. At `1049867`
 (`n10-5-fiemap-20261104-204828.log:124-220`, module `3f966d6aded7200c`)
 SEEK_DATA read 12.7 us and SEEK_HOLE 238.5 ms; its other readings were taken
 by line position and stand: a dirty file's SEEK_DATA 7.7 us, SEEK_DATA from
@@ -22805,32 +22805,32 @@ which scanned in chunks and still wrote the block back, read 33 us, against
 its 14.5 us on a clean dense file and 7.9 us with the tags. It found the
 ceiling and the deferred walk named here as code markers that were not in
 the code: both are marked `DEFER` in `hammer2_vnops.c` now, with ledger rows
-(`b130ee0`), and the lock comment's "367 ms through half of a 16 GiB file"
+(`999dd21`), and the lock comment's "367 ms through half of a 16 GiB file"
 reads about 240 ms through nearly all of it. The third found the two
 triggers naming no size, the SEEK_HOLE one without the 16 GiB and the
-interactive consumer of the ruling it came from, and `b130ee0`'s message
+interactive consumer of the ruling it came from, and `999dd21`'s message
 calling both the review's; the fourth found the SEEK_DATA trigger, once
 sized, naming a reading no instrument takes and already met on the debug
 kernels; the fifth found the 1 s trigger inside xfstests' clock quantum, the
 estimate counting one crossing of three, the contendgap clause without its
 size, and a claim that every trigger names an instrument where the SEEK_HOLE
 one names none and the interactive consumer is not a reading (its first and
-second); `c8c561d`'s message saying a hole costs an XOP per doubling, where
+second); `34f49f7`'s message saying a hole costs an XOP per doubling, where
 past about 2 GiB the doubling has stopped at 1 GiB and a hole costs an XOP
-per GiB, as `0c14dd1` and this entry say (its third); and the trigger
-commit's message saying both bounds were set at `b130ee0`, where only the
-100 ms one was and the landing chunk had none (its fourth). `653b886` sets
+per GiB, as `7013412` and this entry say (its third); and the trigger
+commit's message saying both bounds were set at `999dd21`, where only the
+100 ms one was and the landing chunk had none (its fourth). `8c164db` sets
 the SEEK_DATA trigger at generic/490 reading 2 s or a 16 GiB gap-mode write
 over 100 ms, both on the release kernel, the SEEK_HOLE one at the review's
 16 GiB and release kernel, and its message says which bound came from
-where; `c8c561d`'s message is corrected here rather than rewritten, since
+where; `34f49f7`'s message is corrected here rather than rewritten, since
 every later hash would move. The fourth also found "on the tree before,
 `wbrace` passes" written as a reading where no such run was made, and the
 feed-bound ruling and the audits' counts cited with no record kept; the two
 rulings and the audits' reports are now in the data tree. The sixth found
 two release readings of generic/490 counted for the capped tree where one
 was of 1.0.85, and this paragraph's account of the fifth missing two of its
-findings; the ledger row in `653b886` and this entry say so now.
+findings; the ledger row in `8c164db` and this entry say so now.
 
 What remains a candidate. SEEK_HOLE through dense data is linear in blocks,
 238.5 ms at 16 GiB, with a per-chain cost that grows with the file; a walk
@@ -22851,7 +22851,7 @@ it.
 
 The fixtures gate already refused `f9`'s `random128k.bin`, the LZ4 image
 with one data byte flipped on media, by requiring its read to fail; nothing
-asked it a seek. `hammer2-seekprobe corrupt` (`9cfd76a`) asks SEEK_DATA and
+asked it a seek. `hammer2-seekprobe corrupt` (`928ab85`) asks SEEK_DATA and
 SEEK_HOLE at every block, each of which must answer that block and the
 file's size, then reads the file, which must fail with EIO rather than
 another errno or the bytes. `test-fixtures.sh` builds it statically as it
@@ -22867,7 +22867,7 @@ found it before the push. On the host, against `/etc/hostname` and a
 end", exit 1 (`n10-5-corrupt-host-20261105-083112.log`).
 
 In one boot of `h2debug-7.3tls` (`n10-5-corrupt3-20261105-083306.log`, head
-`9cfd76a` with no uncommitted change under `src`, `script` or `test`; module
+`928ab85` with no uncommitted change under `src`, `script` or `test`; module
 hashes are sha256 prefixes of each tree's `hammer2.ko` after its run, which
 the gate does not print):
 - head (`f204232f5e3b24c6`): the probe's two lines, both seeks at each of 2
@@ -22883,7 +22883,7 @@ the gate does not print):
   failing with "the seek probe did not build or copy", the gate's one
   failure (`:83-85`).
 `debug_locks` read 1 and QEMU cores 0 at the start and the end. The log
-names as head the commit `9cfd76a` replaced when its message was
+names as head the commit `928ab85` replaced when its message was
 reworded; the tree is the same.
 
 A first control missed its prediction. With the seek asking without
@@ -22907,14 +22907,14 @@ fails; that the syntax gate's sparse pass reads every file the module
 builds; and the readings against the predictions written before the runs
 (`p7-notes/n10-6-expected.md`, `n10-6-expected2.md`), misses included.
 
-The changes: `7a2dd0b` (one debug hold helper), `cb5245a` (the walk,
-`hammer2_xop_seek()`, and the whole-call hold), `f09e415` (the dump compare
-of walk and scan), `eae9580` (the sparse pass), and the commits after them
+The changes: `61f3a7a` (one debug hold helper), `d64519b` (the walk,
+`hammer2_xop_seek()`, and the whole-call hold), `03e6855` (the dump compare
+of walk and scan), `2ddace1` (the sparse pass), and the commits after them
 named below. The design was settled by an architect review before code
 (`p7-notes/n10-6-architect-ruling.md`), which rejected the first design's
 fed chain, its re-run on error and FIEMAP's per-chunk release.
 
-**Timing, `h2release-7.3tls`** (`n10-6-seq.log`, head `f09e415` with no
+**Timing, `h2release-7.3tls`** (`n10-6-seq.log`, head `03e6855` with no
 uncommitted change under `src`, `script` or `test`, module `7fe20b663954a514`,
 `H2_SEEK_DENSE_MB=16384`, 20 seeks per kind, one repeat, `:13-18`):
 SEEK_HOLE across 16 GiB of data, from an offset in the first 16 MiB, 16.46 ms
@@ -22969,7 +22969,7 @@ harness):
 - `test-fixtures.sh`: 11 images, 43 files, 0 failures (`:1401-1407`);
 - `debug_locks` 1 after the head's runs and after the controls (`:1408`).
 
-**The placed controls** (each a lockdebug module from `f09e415` with one
+**The placed controls** (each a lockdebug module from `03e6855` with one
 marked edit, three repeats of the race mode, each failing 3 of 3):
 - `nolive` (the walk ignores a live DATA chain, `2401242025c4213c`): wbrace
   hole answered 65536 for 131072 (`:1409-1441`). The prediction named wbrace
@@ -23001,9 +23001,9 @@ failed the same way as root, as a user and on KASAN (`n10-6-seq.log:813`,
 `:1225`, `:1950`): "no extent spans the tree reads' edge at block
 1024", with every block mapped in 34 extents and none left unmerged. The
 check had moved to block 1024 with the walk's 1024-blockref reads, and the
-allocator broke the file at exactly that block. `da187e1` maps once to find
+allocator broke the file at exactly that block. `6b43c3b` maps once to find
 a block at or above 1024 inside an extent, then maps from 1024 blocks below
-it. In the second run (`n10-6-seq2.log`, head `eae9580` with that change
+it. In the second run (`n10-6-seq2.log`, head `2ddace1` with that change
 uncommitted, `h2debug-7.3tls`): block 1025 on a map from block 1, every
 block mapped in 34 extents, the gate 0 failures (`:185-186`); block 1025
 chosen means the extent holding it starts at 1024, the break the old check
@@ -23016,7 +23016,7 @@ gate's one, as predicted.
 with "blocks available after sync 3" (`n10-6-seq.log:1219-1221`), a check
 of the full-volume gate that touches no code this step changed. Head then
 passed it 5 of 5 under `H2_REPEAT=5` (`n10-6-seq2.log`, 12:21), so 1 in 6
-at head. `ad80733`, before this step, passed it 5 of 5 the same way
+at head. `ab00cc9`, before this step, passed it 5 of 5 the same way
 (`ctl/n10-6-base`, 12:30), and the four user-mode runs in the N10.5 logs
 passed too, so 0 in 9 before. One event cannot tell those rates apart,
 and the fill and statfs paths are not this step's. It stands as a reading
@@ -23025,12 +23025,12 @@ sync, still counted 3 blocks free.
 
 **The remote seek at size.** Nothing had timed the seek a remote element
 serves past the wire's 1 MiB sparse file, and `hammer2_seek_scanall()`'s
-DEFER named a remote dense seek of 1 GiB above 1 s. `3ecb073` adds
+DEFER named a remote dense seek of 1 GiB above 1 s. `c283e69` adds
 `H2_WIRE_SEEKTIME=1`; on two `h2debug-7.3tls` guests
 (`n10-6-seq2.log:1195-1218`, the wire's 37 checks 0 failed, cores 0 at the
 end) SEEK_HOLE at 0 across 1 GiB through the remote element answered the
 size three times of three, 1.217 s median, 1.226 s worst, inside the
-predicted 0.2 to 5 s and past the trigger. `b95499f` rewrote the trigger
+predicted 0.2 to 5 s and past the trigger. `8a82363` rewrote the trigger
 rather than leave a fired one standing: the length is a writer's wait on
 `i_rwsem`, a PFS with a remote element refuses read-write in
 `hammer2_get_tree()` and `hammer2_reconfigure()`, and so the trigger is now
@@ -23039,7 +23039,7 @@ local elements in use.
 
 **sparse.** The step's objection was that sparse had never been read: a
 `container_of()` assertion in `include/net/neighbour.h` stops sparse's own
-checks. Read at `f09e415` (`eae9580`'s message): kernel sparse v0.6.5-rc1
+checks. Read at `03e6855` (`2ddace1`'s message): kernel sparse v0.6.5-rc1
 under `make C=2` over the 22 files printed nothing, and a kernel pointer
 handed to `copy_to_user()` placed after every include of `hammer2_vnops.c`
 was reported at that line (`p7-notes/n10-6-sparse-c2.log`), so the
@@ -23049,24 +23049,24 @@ fails twice in every file (`n10-6-smatch-master.log`,
 `n10-6-smatch-devel.log`; `devel` also stopped on one file). smatch's own
 checks printed 16 findings beside the 44 assertion lines, the 60 the
 1.0.86 entry counted, none in the walk or the seek. The gate's sparse pass had named 19 of the 22 files
-and kept only lines on a `src/` path; `eae9580` reads the list from
+and kept only lines on a `src/` path; `2ddace1` reads the list from
 `hammer2-y` and fails on an error from any path, with
 `test/contract/ctl-sparse-error.c` as the control the old filter kept
 nothing of.
 
-**The analyzer** over `hammer2_xops.c` and `hammer2_vnops.c` at `eae9580`
+**The analyzer** over `hammer2_xops.c` and `hammer2_vnops.c` at `2ddace1`
 (`n10-6-analyze.log`): 5 candidates, the dead store at `hammer2_os.h:1660`
 once per file and three in carried XOPs (`hammer2_xops.c:118`, `:727`,
 `:1113`), none in `hammer2_xop_seek()` or the frontend.
 
-**Comments.** `ea0f69f` corrected `hammer2_fiemap()`'s header, which said
+**Comments.** `d12b082` corrected `hammer2_fiemap()`'s header, which said
 the three BSD ports carrying a seek ioctl answer it; read in the four
 clones, only FreeBSD's does. `README.porting.md` gained "Seeking and
 mapping a file", with the reason the seek and the map do not go through
 iomap. `cpp -fpreprocessed` output of `hammer2_vnops.c` was identical
 before and after.
 
-**kmemleak around the walk** (`n10-6-seq3.log`, head `b95499f`, one boot of
+**kmemleak around the walk** (`n10-6-seq3.log`, head `8a82363`, one boot of
 `h2debug-7.3tls`): cleared at 17.7 s of uptime, then the matrix and one
 race repeat, each loading and unloading the module; after the unload, with
 `lsmod` counting 0, two scans found 0 unreferenced objects and none of
@@ -23104,12 +23104,12 @@ entry left unknown; the fix is the guests' service order, the loggers after
 `mount-filesystems`.
 
 **The first hostile audit** (`p7-notes/audit-n10-6-round1.md`, a
-maintainer's review of `ad80733..762db57`) returned FIX-FIRST with
+maintainer's review of `ab00cc9..9746918`) returned FIX-FIRST with
 fourteen findings; every code claim was read against the source before a
 fix, and all held but two record nits (`n10-6-seq.log:1219` is the
 failure's own line, and `n10-6-seq3.sh:20` does issue two kmemleak
 scans). The fixes:
-- `37d331b`: the walk recursed once per INDIRECT blockref with nothing
+- `f834df1`: the walk recursed once per INDIRECT blockref with nothing
   bounding it, and an indirect block whose array names its own block
   passes its check, so a crafted image ran the walk off the stack from
   any seek or map. It fails with BADBREF, EIO to the caller, past sixteen
@@ -23118,27 +23118,27 @@ scans). The fixes:
   392 under KASAN. Keybits above 63 are refused in the walk and the scan.
   The auditor's second check, refusing a child INDIRECT at its parent's
   keybits, was not taken: `hammer2_chain_create_indirect()` could build
-  one before 1.0.21 (`e9495a3`), and media holding one must still read.
-- `eb46736`: the seek and the map negated their own errnos, so a block
+  one before 1.0.21 (`e4eb21b`), and media holding one must still read.
+- `032bf7f`: the seek and the map negated their own errnos, so a block
   failing its check, CHECK in the core and EDOM from
   `hammer2_error_to_errno()`, reached lseek(2) and FIEMAP as EDOM. They
   return through `hammer2_vfs_errno()`.
-- `2ea2064`: `hammer2_seek_scanall()` had no rescheduling point and no
+- `f022e11`: `hammer2_seek_scanall()` had no rescheduling point and no
   fatal-signal check per chunk.
-- `31c3818`, `c443d4d`: the remote-slot check read `pfs_hmps[]`
+- `a0d626a`, `3f2ba75`: the remote-slot check read `pfs_hmps[]`
   unmarked; the `READ_ONCE()` added for it was evaluated twice, which the
   automated security review caught, because `hammer2_dev_is_conn()` was a
   macro expanding its argument twice; six callers pass a slot read
   without its lock. It is an inline function.
-- `ce7b2d0`: the comments said a folio leaves its tags only once its block
+- `f5f5318`: the comments said a folio leaves its tags only once its block
   is in the tree; a failed writeback ends with the folio clean and no
   block in the tree (`hammer2_xop_strategy_write()`), so the seek calls a
   block a hole that read(2) returns. Stated in the code and in
   `README.porting.md`, with the whole-call hold's cost on the scan path.
-- `325d29d`: the scan's `DEFER` fired on "a cluster of several local
+- `c9a1a16`: the scan's `DEFER` fired on "a cluster of several local
   elements in use", which no instrument reads. The architect ruling set
   the trigger from the remote 1 GiB reading as a writer's wait, and
-  `b95499f` dropped that reading once a remote element was found
+  `8a82363` dropped that reading once a remote element was found
   read-only, with no writer to wait. The trigger now names three
   readings: `cluster-wire.sh`'s remote SEEK_HOLE under
   `H2_WIRE_SEEKTIME=1` above 2.5 s, twice the 1.217 s it read; the
@@ -23149,14 +23149,14 @@ scans). The fixes:
   there the reading is the seek's own length, since the remote element
   has no writer and the length is the one reading the fleet takes of the
   scan there.
-- The instruments: `seek_walked` (`d933232`, counted where the walk is
+- The instruments: `seek_walked` (`f9e8f4f`, counted where the walk is
   chosen), seekprobe `refuse` and `cold` and per-whence dense medians, the
   race mode's depth and corrupt-indirect passes, `H2_SEEK_RULE_MS`,
-  `H2_SEEK_COLD` (`8981c9d`, `f437339`), the quorum's seek and map
-  (`cb35259`, `7d23095`), and the sparse pass's status and lockdebug read
-  (`3f7c118`).
+  `H2_SEEK_COLD` (`ebc1678`, `28f8495`), the quorum's seek and map
+  (`cbb0348`, `7a2e6dd`), and the sparse pass's status and lockdebug read
+  (`1216d6c`).
 
-**The new checks and their controls** (`n10-6-seq6.log`, head `3f7c118`,
+**The new checks and their controls** (`n10-6-seq6.log`, head `1216d6c`,
 `h2debug-7.3tls`, one repeat of the race mode, `:1-50`): the walk
 answered 4404 tree reads of the first dump and none of the forced one
 (`:22`, predicted 4000 to 10000); `seek_depth_max=0` refused all three
@@ -23165,7 +23165,7 @@ indirect block at data_off `000000000502400e`, a 16 KiB block, flipped
 byte 84033600 (190 to 65), and refused both seeks and FIEMAP with EIO
 while the read failed EIO, with no BUG, oops or warning and
 `debug_locks` 1 (`:32-45`). Each control, a lockdebug module from
-`3f7c118` with one marked edit, failed as predicted:
+`1216d6c` with one marked edit, failed as predicted:
 - `nodepth` (no depth bound, `0a4891c2a4b4391c`): the refusals answered,
   SEEK_DATA 0 and SEEK_HOLE 68157440 (`:63-66`), the corrupt pass
   unaffected.
@@ -23179,7 +23179,7 @@ while the read failed EIO, with no BUG, oops or warning and
 `debug_locks` read 1 after the controls (`:180`).
 
 **Release timing, the probe's per-whence medians** (same log, head
-`3f7c118`, `h2release-7.3tls`, 16 GiB, 20 seeks, `H2_SEEK_RULE_MS=50`):
+`1216d6c`, `h2release-7.3tls`, 16 GiB, 20 seeks, `H2_SEEK_RULE_MS=50`):
 dense SEEK_HOLE 13.97 ms median of ten (`:1478`, `:1490`), within the rule; the scan forced
 (`ctl/n10-6-r1-scanall`, `06553c94532e8f97`) 233.06 ms (`:1602`, `:1614`), failing the rule
 by its status (`:1615`), rc 1, where the first entry's scanall and noseed runs had
@@ -23193,7 +23193,7 @@ kernels: both seeks 6 of 6 after a remount and FIEMAP two extents
 debug and three on release (`:371-372`, `:1772-1776`): the seek's file was
 left on the cluster, so each MASTER held 25 file entries where the set's
 check counts 24, and the release kernel, which configures no kmemleak,
-read as a refusal. `7d23095` removes the file and prints a note for a
+read as a refusal. `7a2e6dd` removes the file and prints a note for a
 kernel without kmemleak.
 
 The first cold run took no cold reading. Its five SEEK_HOLEs read 19.31 to
@@ -23201,10 +23201,10 @@ The first cold run took no cold reading. Its five SEEK_HOLEs read 19.31 to
 libvirt gives an attached image to its own user, mincore(2) reports every
 page of a file the caller neither owns nor can write as resident, and
 cachestat(2), which fincore uses, refuses it. Its 50 ms check passed
-anyway. `f437339` takes the host's drop and count while the image is
+anyway. `28f8495` takes the host's drop and count while the image is
 detached and fails a drop it cannot count.
 
-**The follow-up at `f437339`** (`n10-6-seq7.log`, no uncommitted change,
+**The follow-up at `28f8495`** (`n10-6-seq7.log`, no uncommitted change,
 predictions in `n10-6-expected3.md`'s follow-up section). On
 `h2debug-7.3tls` (`:6-79`) the race mode ran clean with its depth and
 corrupt passes (`:45`), the quorum passed 24 checks with kmemleak cleared
@@ -23215,7 +23215,7 @@ xfstests `-g seek` passed 8 of 8 (`:1012`), the wire passed 36 checks
 the race mode and xfstests passed with 0 KASAN or UBSAN reports
 (`:1101`, `:1178-1180`). On `h2release-7.3tls` the 16 GiB dense
 SEEK_HOLE was 14.15 ms under the 50 ms rule (`:1189`, `:1202`), against
-13.97 ms at `3f7c118`.
+13.97 ms at `1216d6c`.
 
 Cold, five repeats under the rule (`:1310-1336`): SEEK_HOLE 19.75 to
 22.61 ms, median 20.15 ms, within 50 ms, with 0 of the image's pages
@@ -23232,24 +23232,24 @@ The quorum under `H2_QUORUM_CONTEND=512` on the release kernel passed 23
 checks (`:1371`), kmemleak a note (`:1360`). Twenty 64 KiB writes into a
 512 MiB synced file took 5.21 us median alone and 26.93 ms median, 27.15 ms worst, beside a SEEK_HOLE
 loop that began 42 seeks through the two-master mount (`:1352-1353`), against
-26.78 ms at `3f7c118` (`n10-6-seq6.log:1765`). That wait is the scan's
+26.78 ms at `1216d6c` (`n10-6-seq6.log:1765`). That wait is the scan's
 whole-call hold on a cluster of several elements, and the number
-`325d29d`'s second clause is set against. QEMU cores read 0 at the start
+`c9a1a16`'s second clause is set against. QEMU cores read 0 at the start
 and the end of both runs (`n10-6-seq6.log:1`, `:1790`;
 `n10-6-seq7.log:1`, `:1378`).
 
 ## Two MASTERs walk the seek and the map, and agree or fall back to the scan, 2026-11-05
 
 The second review round (`p7-notes/audit-n10-6-round2.md`, series
-`762db57..3df8836`) returned FIX-FIRST on twelve findings. Its first was
+`9746918..3169264`) returned FIX-FIRST on twelve findings. Its first was
 the writer's wait on a writable cluster of two local MASTERs, where every
 seek and map still took the scan's whole call: beside a SEEK_HOLE loop a
 64 KiB write took 27.87 ms at 512 MiB, 228.39 ms at 4 GiB and 914.05 ms at
 16 GiB, median of twenty, against about 6 us alone (`n10-6-seq8.log:21-22`,
-`:57`, `:92`, `h2release-7.3tls`, head `3df8836`). The change taken
+`:57`, `:92`, `h2release-7.3tls`, head `3169264`). The change taken
 (`p7-notes/n10-6-r2/design-b.md`, reviewed DESIGN: READY before code)
 gives each local MASTER and the SUPROOT its own walk into its own slot
-(`751cdc4`). The frontend compares the slots field by field (the answer, and
+(`002d023`). The frontend compares the slots field by field (the answer, and
 each deciding block's key, keybits and `modify_tid`) and answers only
 where every slot is identical; a range on which they differ goes to the
 scan from the cursor, whose collect decides key by key as read(2)'s does.
@@ -23258,19 +23258,19 @@ A SLAVE does not vote. The predictions were written before the runs
 
 **The twelve findings.**
 - 1, the writer's wait: the vote, read below.
-- 2, noseed could not fail: `4178d28` adds `H2_SEEK_DEEP_RULE_US` on the
+- 2, noseed could not fail: `b3bb7dd` adds `H2_SEEK_DEEP_RULE_US` on the
   deep kind, and the control now fails by its status (below). The round's
   report put noseed's deep reading at 191.8 ms; it was 191.8 us
   (`n10-6-seq.log:256`), as the round-1 entry says.
-- 3, the cold cost unexplained: `4178d28` counts the sectors each cold
+- 3, the cold cost unexplained: `b3bb7dd` counts the sectors each cold
   seek reads from the guest's `/sys/block/vdb/stat`, requires a warm count
   of at least 16384 pages before the first drop, and scales the residency
   bound to the file, `DMB/16` pages.
 - 4, nothing showed the quorum's seek took the scan: the vote phase reads
-  `seek_walked` and `seek_fellback` around every dump (`0d67362`).
+  `seek_walked` and `seek_fellback` around every dump (`9368d5c`).
 - 5, the walk predicate written twice: `hammer2_seek_walks()` is one body
-  with the debug knob ahead of it (`751cdc4`).
-- 6, the lockdep comment: `a2afaef`.
+  with the debug knob ahead of it (`002d023`).
+- 6, the lockdep comment: `75f9e93`.
 - 7, a wrap of the walk's end: refuted. The walk stops at a blockref whose
   key passes `key_end`, which is `i_size - 1` and below 2^63, and refuses
   keybits above 63 (`hammer2_xop_seek_walk()`), so `key + 2^keybits` for
@@ -23279,10 +23279,10 @@ A SLAVE does not vote. The predictions were written before the runs
   scan's upper middle, 274.5 ms, beside 1.0.86's lower middle, 238.5 ms;
   the lower middle is 271.7 ms. The 1.0.89 row names its two heads, and
   the round-1 entry cites the lines for 13.97 ms and 233.06 ms
-  (`93d899c`).
+  (`aadc39b`).
 - 9, "between blocks": the walk checks for a fatal signal at each indirect
-  block it enters, as `README.porting.md` now says (`751cdc4`).
-- 10, the corrupt pass's warn count: gated at 0 (`934bf9a`).
+  block it enters, as `README.porting.md` now says (`002d023`).
+- 10, the corrupt pass's warn count: gated at 0 (`1c9a32d`).
 - 11, the residency counter's control ran a copy outside the tree: the
   warm count above is taken by `hostdrop keep`, the subject's own code.
 - 12, `hammer2_remote_local_elm()` reading `pfs_hmps[]` unmarked:
@@ -23295,11 +23295,11 @@ A SLAVE does not vote. The predictions were written before the runs
   `hammer2_iocom_uninit()` in the unmount helper, each of whose calls sits
   inside a mount's or an unmount's locked span.
 
-**The first run** (`n10-6-seq9.log`, launched at `3c2d8ee` with no
-uncommitted change). `93d899c` and `3b22486` were committed while it ran.
+**The first run** (`n10-6-seq9.log`, launched at `b8021d9` with no
+uncommitted change). `aadc39b` and `459a58e` were committed while it ran.
 Each fleet script rebuilds its module from the tree, so the later phases
-print `3b22486`, but `src/` and `test/` are identical between the two
-(`git diff 3c2d8ee 3b22486 -- src test` is empty), and every script ran
+print `459a58e`, but `src/` and `test/` are identical between the two
+(`git diff b8021d9 459a58e -- src test` is empty), and every script ran
 from a copy taken at the launch. On `h2debug-7.3tls` the race mode walked
 4404 of the first dump's tree reads and none of the forced one (`:20`),
 refused at the depth bound and on the corrupt block with EIO (`:21-23`,
@@ -23322,12 +23322,12 @@ the wrong way, and it now requires the quorum's answer. A file held in its
 inode is answered from the inode before any walk (`hammer2_seek_data_hole()`),
 so `walked 0` (`:109`) is the code and the check that wanted a walk was
 the prediction's error. The selftest wanted the new `/mod=/` read listed.
-`3b22486` fixes all four. The reader was checked against the kept image's
+`459a58e` fixes all four. The reader was checked against the kept image's
 dump on the host, where inode 0x402's block at key 0 prints and the decimal
 comparison matches nothing, and the selftest passes on the fix and fails on
 the copy before it.
 
-**The vote** (`n10-6-seq10.log`, head `3b22486`, no uncommitted change).
+**The vote** (`n10-6-seq10.log`, head `459a58e`, no uncommitted change).
 On `h2debug-7.3tls` the phase passed 35 checks (`:59`):
 - On agreeing masters, a 2237-line dump across the walk's 1024-block
   batch edge walked 4436 tree reads with 0 fallbacks and equalled the
@@ -23409,8 +23409,8 @@ QEMU cores read 0 at the start and the end of both runs
 ## The read a quorum skips, and the space check's recount, 2026-11-05
 
 The third review round (`p7-notes/audit-n10-6-round3.md`, series
-`3df8836..034b8dd`) returned FIX-FIRST with no must-fix finding, four
-should-fix and seven nits. `10576c4` answers the code and documents: the
+`3169264..35e6a97`) returned FIX-FIRST with no must-fix finding, four
+should-fix and seven nits. `d92482f` answers the code and documents: the
 scan's DEFER gains clauses that can fire, among them the two-master
 16 GiB SEEK_HOLE above 50 ms on `h2release-7.3tls` with or without masters
 made to disagree (`H2_QUORUM_SPLIT`); the comparison's comment says why
@@ -23418,7 +23418,7 @@ methods are not compared (`comp_heuristic` is the inode's, so two masters
 can store one block at one tid under different methods); SEEK_DATA takes
 one ref per element; a `static_assert` holds the vote's batch at FIEMAP's
 or above; the debug build's `seek_fail_elm` fails one element's walk.
-`19345ae` answers the harness: each whole-block read's status and byte
+`0a03265` answers the harness: each whole-block read's status and byte
 count, block 2 included, SEEK_HOLE from 0 and from block 16 by their
 answers, one element's walk failing, `rm` without `-f`, the stale slave's
 tid read again after the seek, a control module with a SLAVE voting, the
@@ -23426,7 +23426,7 @@ tid read again after the seek, a control module with a SLAVE voting, the
 `README.testing.md`'s three rows. The predictions were written first
 (`p7-notes/n10-6-expected6.md`).
 
-**The read the stronger check found** (`n10-6-seq11.log`, head `19345ae`,
+**The read the stronger check found** (`n10-6-seq11.log`, head `0a03265`,
 no uncommitted change). The review's second finding read the code as
 zero-filling a key the quorum skips. The check that now keeps dd's status
 failed on `h2debug-7.3tls` (`:81`), on `h2kasan-7.3tls` (`:1266`) and in
@@ -23442,7 +23442,7 @@ tids and ESRCH for 10 and 12 on one master each, drained both FIFOs, and
 the check then counted both elements as masters still in progress.
 Upstream's collect waits in that state; the port's has nothing to wait
 on, every element having run and retired before it, and returned the
-code. `9de43da` reads an element started (`chk_mask`) and retired
+code. `5b9870b` reads an element started (`chk_mask`) and retired
 (`run_mask`) with an empty FIFO as at its end. An element
 `hammer2_xop_start_except()` leaves out was never started and keeps its
 reading, as the sync thread's collects need, and so does the write
@@ -23450,7 +23450,7 @@ completion's own element, which collects before it retires. From
 upstream's code, not run: its strategy read, collected only by the
 elements, would leave the bio uncompleted (candidate).
 
-**After the fix** (`n10-6-seq12.log`, head `cd00206`, no uncommitted
+**After the fix** (`n10-6-seq12.log`, head `3efce46`, no uncommitted
 change; predictions `p7-notes/n10-6-expected7.md`). Seq11 is the control:
 the same phases at the parent commits. The debug vote passed 37 checks
 (`:102`), each block `exit 0 bytes 65536 nonzero 0` (`:81`), its kept log
@@ -23505,12 +23505,12 @@ up to `wb_stat_error()` pages high: 384 on the guest's twelve CPUs, past
 the three blocks left. That was the candidate. A first reading of seq12
 took the third refusal line for the refused after-sync write; the gate
 prints those lines before the after-sync writes, so they were the fill's,
-and the refused write's charge was printed nowhere. `fc98920` prints it.
-`5bd9ee1` judges a refusal again on `wb_stat_sum()`, as the kernel's
+and the refused write's charge was printed nowhere. `e6fb8a4` prints it.
+`4ca7d8f` judges a refusal again on `wb_stat_sum()`, as the kernel's
 `wb_dirty_limits()` sums near its threshold, and prints each admission the
 exact sum makes with both counts.
 
-**The recount** (`n10-6-seq13.log`, head `fc98920`, no uncommitted change;
+**The recount** (`n10-6-seq13.log`, head `e6fb8a4`, no uncommitted change;
 predictions `p7-notes/n10-6-expected8.md`). As root the gate passed with 2
 admissions (`:257-258`, rc 0 at `:443`). As a user, `H2_REPEAT=10` passed
 10 of 10 (`:813`), every run with 0 blocks available after the sync and
@@ -23530,17 +23530,17 @@ QEMU cores read 0 at the start and the end of every run
 ## A key the masters disagree on fails EIO, 2026-11-06
 
 The fourth review of N10.6 (`p7-notes/audit-n10-6-round4.md`) read the
-code after `9de43da` as zero-filling a block two masters hold at
+code after `5b9870b` as zero-filling a block two masters hold at
 differing tids and, from the code, letting a partial write into it write
 those zeros back over both. `doc/CLUSTER_PROTOCOL_DESIGN.md` had taken
-decision C, EIO for a reachable quorum that disagrees on media. `7d52bd6`
+decision C, EIO for a reachable quorum that disagrees on media. `49ccde5`
 builds the read half: `hammer2_cluster_check()` returns EDEADLK also for
 a key some masters hold and the rest do not, neither side a quorum, the
 collect fails EDEADLK at its key, and the errno map gives EIO.
 `doc/README.porting.md`, "A key the masters disagree on", has the rule
 and what it never fires on.
 
-**The first run** (`n10-6-seq14.log`, head `be2367e`, no uncommitted
+**The first run** (`n10-6-seq14.log`, head `ce27f46`, no uncommitted
 change; predictions `p7-notes/n10-6-expected9.md`). On `h2debug-7.3tls`
 the vote's reads now fail as decision C says: blocks 2, 10 and 12 each
 `exit 1 bytes 0` with dd's `Input/output error`, block 0 of the same file
@@ -23578,14 +23578,14 @@ The release split run timed the split SEEK_HOLE failing EIO, 32.84 ms
 median (`:1239`), with 51 fallbacks, 10 plus one for each of the 41 seeks
 beside the writer (`:1241-1242`), as predicted. The writer beside it read
 65.65 ms (`:1241`) against a prediction of 30 to 50 ms: a miss, and the
-reading that refutes the account written in `7d52bd6`'s DEFER text, that
+reading that refutes the account written in `49ccde5`'s DEFER text, that
 the writer waits two tree reads because a seek beside it reads the tree
 twice. Each split seek read it once and the writer still waited about two
 seek medians, as beside agreeing masters (66.17 ms against 33.25 ms,
 `:1237-1238`). The ratio has held in four readings; its cause is not
 attributed.
 
-`ecae73a` reads a folio smaller than its block before a write that
+`4ccf631` reads a folio smaller than its block before a write that
 covers it, unless its whole block lies past the end of the file, and
 fires the split rule only when every master has answered. The same
 per-element assembly would, from the code and not run, give a SLAVE
@@ -23594,7 +23594,7 @@ sub-block writeback, and the sync pass replaces a slave block only when
 its tid differs (`hammer2_synchro.c:2384`): a candidate, which assembling
 once from the quorum, as upstream's single buffer does, would answer.
 
-**After the fix** (`n10-6-seq15.log`, head `ecae73a`, no uncommitted
+**After the fix** (`n10-6-seq15.log`, head `4ccf631`, no uncommitted
 change; predictions `p7-notes/n10-6-expected10.md`). Seq14 is the
 control. Every check passed: the debug vote 39 (`:103`), the KASAN vote
 39 (`:1223`) with 0 reports (`:1225`), the release split run 44
@@ -23641,7 +23641,7 @@ The fifth review of N10.6 (`p7-notes/audit-n10-6-round5.md`) found that
 on a healthy two-master cluster SEEK_HOLE and FIEMAP failed with EIO
 while a writeback created a block in their range. The strategy write runs
 its elements one after another, so a scan between them finds the block on
-one master alone, which since `7d52bd6` is a disagreement. `dcd8e54`
+one master alone, which since `49ccde5` is a disagreement. `c451bd5`
 counts the strategy writes begun and completed on each inode, and the
 read, `bmap` and the scan sample the count before their XOP; on EDEADLK,
 if a write was in flight then or began since, the call waits for it and
@@ -23649,13 +23649,13 @@ runs again, up to eight times (`hammer2_write_wait()`). The same commit
 returns an errored master's own error where another master holds the key
 without a quorum, ends a readdir chunk at a disagreement at or past its
 resume key, reads a small folio in `hammer2_write_begin()` only when more
-than one element votes, and corrects decision C's opening. `8522527`
+than one element votes, and corrects decision C's opening. `c803f40`
 drives the errored master with `scan_fail_elm` and its unset control, and
-`96667a0` drops an order the held-writeback check required that the wait
+`0649e35` drops an order the held-writeback check required that the wait
 does not give. The record's own account of seq15's ratelimited print,
 which the review flagged, is corrected in the section above.
 
-**The run** (`n10-6-seq16.log`, head `96667a0`, no uncommitted change;
+**The run** (`n10-6-seq16.log`, head `0649e35`, no uncommitted change;
 predictions `p7-notes/n10-6-expected11.md`). Seq15 is the control for
 every reading it took; the new checks carry their controls in the same
 run. Every check passed: the debug vote 46 (`:110`), the KASAN vote 46
@@ -23734,14 +23734,14 @@ QEMU cores read 0 at the start and the end (`n10-6-seq16.log:1`,
 The sixth review of N10.6 (`p7-notes/audit-n10-6-round6.md`) found that
 the bounded wait of 1.0.93 could still fail a two-master SEEK_HOLE beside
 a stream of writebacks, and that a lookup between the elements of an
-inode chain sync met the chain at two tids. `58a3be3` replaced the wait
+inode chain sync met the chain at two tids. `a70f708` replaced the wait
 with the order: a per-inode `xop_sem`, held for write across the element
 loop by every XOP whose descriptor is ordered, with the read, `bmap` and
 each chunk of the seek's scan running once more under its read side on
 EDEADLK. Its falsifier, `order_check`, counts a modify of a hashed
 inode's chain made without that inode's order.
 
-**The first run** (`n10-6-seq17.log`, head `58a3be3`, no uncommitted
+**The first run** (`n10-6-seq17.log`, head `a70f708`, no uncommitted
 change; predictions `p7-notes/n10-6-expected12.md`). The guarded calls
 answered inside the held window on every build, each with a rerun
 (`:89-98`, KASAN `:1407-1416`, release `:1504-1513`), and the debug vote
@@ -23768,7 +23768,7 @@ failed three checks (`:123`):
   `-e`, and `fiemap_prep()` then writes the file back and waits
   (`fs/ioctl.c:193` on 7.3), so each loop call drained the stream. The
   loop made 3 and 1 calls in (b) and (c) (`:100-101`), and the module
-  from before the order, `a066966`, passed the same Q3(b) with `calls 3
+  from before the order, `13af336`, passed the same Q3(b) with `calls 3
   eio 0` (`:1296`), so the reading said nothing about the review's
   finding.
 - The rest passed as predicted: the race mode (`:47`, `:1365`), fixtures
@@ -23777,7 +23777,7 @@ failed three checks (`:123`):
   (`:1442`); the control with the errored master's return removed failed
   its one check, `answer 0 eio 0` (`:1208`, `:1242`).
 
-`3c87b0b` orders the flush of every inode but the PFS root on that
+`ec20b95` orders the flush of every inode but the PFS root on that
 inode, through a second descriptor for the same storage function, and
 gives the falsifier its own control: an ordered XOP running with the
 order withdrawn is counted in `xop_withdrawn` for its loop, a modify
@@ -23788,12 +23788,12 @@ answer with a map, or bad. The seventh review
 (`p7-notes/audit-n10-6-round7.md`) read the same three failures from the
 code and added the rest of that commit; the eighth
 (`p7-notes/audit-n10-6-round8.md`) found the HM2 client mapping the
-flush command by the old descriptor's pointer, which `d473bd6` fixes. No
+flush command by the old descriptor's pointer, which `c66b334` fixes. No
 local run reaches that map: every element not on a connection device
 returns before it (`hammer2_remote.c:2023-2027`), so seq18's readings at
-`3c87b0b` stand for `d473bd6`.
+`ec20b95` stand for `c66b334`.
 
-**The second run** (`n10-6-seq18.log`, head `3c87b0b`, no uncommitted
+**The second run** (`n10-6-seq18.log`, head `ec20b95`, no uncommitted
 change; predictions `p7-notes/n10-6-expected13.md`). Every check passed
 on the module: the debug vote 56 (`:123`), the KASAN vote 56 (`:1377`)
 with 0 reports (`:1379`), the release split run 61 (`:1475`), the sync
@@ -23813,7 +23813,7 @@ vote 62 with no warning (`:190`, `:199`).
 | (b) the order, `h2release` (`:1452`) | 1184 | 0 | 0 | 2616 |
 | (c) the order out, `h2debug` (`:101`) | 536 | 480 | 0 | 858 |
 | (c) the order out, `h2release` (`:1453`) | 2949 | 2940 | 0 | 5407 |
-| (b) `a066966`, the bounded wait, `h2debug` (`:1231`) | 228 | 153 | 0 | 2125 |
+| (b) `13af336`, the bounded wait, `h2debug` (`:1231`) | 228 | 153 | 0 | 2125 |
 
 The last row is the sixth review's finding as a run: the eight-run wait
 of 1.0.93 failed 153 of 228 calls beside the stream, where the order
@@ -23822,14 +23822,14 @@ flight on any build (`:99`, `:1353`, `:1451`), a reading. The writeback
 beside the loop took 26555 ms against 24716 ms alone on `h2debug`
 (`:102`), and 25524 against 24671 on `h2release` (`:1454`).
 
-| reading, `h2release-7.3tls`, 16 GiB | seq17 (`58a3be3`) | seq18 (`3c87b0b`) |
+| reading, `h2release-7.3tls`, 16 GiB | seq17 (`a70f708`) | seq18 (`ec20b95`) |
 |---|---|---|
 | two masters, SEEK_HOLE | 33.51 ms (`seq17:1470`) | 32.26 ms (`:1407`) |
 | writer beside it | 67.19 ms (`seq17:1471`) | 64.41 ms (`:1408`) |
 | split SEEK_HOLE, failing EIO | 33.57 ms (`seq17:1475`) | 32.20 ms (`:1412`) |
 | writer beside the split | 66.31 ms (`seq17:1476`) | 64.95 ms (`:1413`) |
 | 300,000 files created, the order | 121 s (`seq17:1548`) | 119 s (`:1485`) |
-| 300,000 files created, `a066966` | 120 s (`seq17:1585`) | 119 s (`:1522`) |
+| 300,000 files created, `13af336` | 120 s (`seq17:1585`) | 119 s (`:1522`) |
 
 The ordered flush moved the create rate by nothing the whole-second
 reading resolves. The single-element runs passed as in seq17: the race
@@ -23853,7 +23853,7 @@ QEMU cores read 0 at the start and the end of both runs
 ## The lookups rerun by their target, and the unlink's orphan, 2026-11-08
 
 The ninth review (`p7-notes/audit-n10-6-round9.md`) signed off
-`58a3be3..7309eba`. `1a32c3a` closes the lookup the record above left
+`a70f708..0d22c48`. `3d207c3` closes the lookup the record above left
 from the code: on EDEADLK the lookup by name, by inode number and the
 ancestor walk a rename makes take the read side of the target's order
 (`hammer2_xop_rerun_begin()`, which finds the inode by number in the
@@ -23866,7 +23866,7 @@ makes a cold lookup and an unlink 500 ms into it, each with the order out
 as its control; the unlink's control is the orphan, read from each
 volume's media by the inode's `nlinks` beside a kept file at one link.
 
-**The first run** (`n10-6-seq19.log`, head `7309eba` with the change
+**The first run** (`n10-6-seq19.log`, head `0d22c48` with the change
 uncommitted; predictions `p7-notes/n10-6-expected14.md`). Q4 passed on
 the debug and release builds: the cold lookup reran once and answered
 after 2072 and 2035 ms (`seq19-debug.out:56`, `seq19-release.out:56`),
@@ -23885,7 +23885,7 @@ lock exclusive across the chain sync (`hammer2_vfsops.c`,
 The harness had serialized itself on its subject, the class Q3 fell into
 with `fiemap` at seq17; `cluster-quorum.sh` calls `unlink(1)` since.
 
-**The second run** (`n10-6-seq20.log`, head `7309eba` with the change
+**The second run** (`n10-6-seq20.log`, head `0d22c48` with the change
 uncommitted; the prediction appended to `n10-6-expected14.md`). The
 debug vote 60 checks and 0 failed (`seq20-debug.out:80`), the KASAN vote
 60 and 0 failed (`seq20-kasan.out:80`) with 0 reports (`:68`,
@@ -23916,10 +23916,10 @@ QEMU cores read 0 at the start and the end of both runs
 
 ## The tenth review of N10.6, and the release build's unlink with its control, 2026-11-08
 
-`1a32c3a` reached `origin` at 1.0.95 with no review of its own: the ninth
-review (`p7-notes/audit-n10-6-round9.md`) covered `58a3be3..7309eba`, the
+`3d207c3` reached `origin` at 1.0.95 with no review of its own: the ninth
+review (`p7-notes/audit-n10-6-round9.md`) covered `a70f708..0d22c48`, the
 range before it. The tenth (`p7-notes/audit-n10-6-round10.md`, range
-`7309eba..d790423`) found no defect in the code and returned FIX-FIRST on
+`0d22c48..61d5408`) found no defect in the code and returned FIX-FIRST on
 what the documents and the harness said was shown: the release build's
 Q5 at seq19 cited as a reading (the section above, corrected); the lookup
 by number and the ancestor walk claimed beside the lookup by name though
@@ -23928,10 +23928,10 @@ first XOP, and no run drove either; Q5's media reader discarding `hammer2
 show`'s status, so a dump that stopped short read the file as gone, Q5's
 pass state; and seven smaller items, among them the rerun holding an order
 outside a NOFS scope, which `hammer2_xop_order_take()` enters for every
-held order. `0bbeeb2` enters the scope on a rerun's hit and says in
+held order. `2a3d339` enters the scope on a rerun's hit and says in
 `hammer2.h` which lock each rerun holds and that an inode embedded in its
 directory is fed keyed by its name's hash, so the lookup's rerun misses it.
-`420891e` makes the dump's exit status part of Q5's reading, adds a second
+`1bf6685` makes the dump's exit status part of Q5's reading, adds a second
 control file made after the one under test, counts Q5's check under the
 order only beside a control that fired, and puts a hash of a dirty `src/`
 diff on the module line. The Q5 reader's verdicts were driven on six
@@ -23942,7 +23942,7 @@ failed dump, a dump missing the later control and an orphan each fail the
 check under the order, and a control that did not fire, or whose dumps
 failed, fails and turns the check under the order into a line read.
 
-**The run** (`n10-6-seq21.log`, head `420891e`, `src/` clean on every
+**The run** (`n10-6-seq21.log`, head `1bf6685`, `src/` clean on every
 build: `seq21-debug.out:1`, `seq21-kasan.out:1`, `seq21-release.out:1`;
 predictions `p7-notes/n10-6-expected15.md`). The quorum vote read 60
 checks and 0 failed on the debug build, 61 and 0 on KASAN, 57 and 0 on
@@ -23961,39 +23961,39 @@ row is that build's first Q5 reading with its control fired. On the debug
 build `order_check` read 0 with 14 in its control, no task hung and
 `debug_locks` stayed 1 (`seq21-debug.out:60-62`). The same run took the
 two guest gates the push hook skips, both on `h2debug-7.3tls` with the
-module built from `420891e`: `test-enospc.sh` filled 2G with 0 failures,
+module built from `1bf6685`: `test-enospc.sh` filled 2G with 0 failures,
 its file-handle exerciser, which reaches `hammer2_vget()` but not its
 rerun, 9 checks and 0 failed (`seq21-enospc.out:410-411`); and
 `test-fixtures.sh` read 11 images with 0 failures
 (`seq21-fixtures.out:23`). QEMU cores read 0 at the start and the end.
 
-**The instruments the gates do not run**, at `d790423`
+**The instruments the gates do not run**, at `61d5408`
 (`p7-notes/c2-instruments-20261108.log`): `make W=1` 0 warnings; clang's
 analyzer over the four files C2 touched, 8 candidates, none on a line C2
 changed. Seven are dead stores at four sites (`hammer2_inode.c` 399, 1292
 and 1586, and `hammer2_os.h:1664`, reported once in each of the four
 files). The eighth, a garbage value compared at `hammer2_vnops.c:2187`,
-`poff` in `hammer2_bmap()`, is new since the reading at `ca3ff80` and is
+`poff` in `hammer2_bmap()`, is new since the reading at `3f4b239` and is
 not a defect: `hammer2_bmap_lbn()` sets `*poff` whenever its collect
 returns 0, and `hammer2_error_to_errno()` maps every nonzero error to a
 nonzero errno (EDOM where no bit matches), so the function never returns 0
-with `*poff` unset; the comparison predates `ca3ff80` (`6ef44b0`), and the
-path to it gained C1's rerun loop (`58a3be3`), which the analyzer follows
+with `*poff` unset; the comparison predates `3f4b239` (`ae5e8ce`), and the
+path to it gained C1's rerun loop (`a70f708`), which the analyzer follows
 without reading the mapping. `smatch` 59 lines, 44 of them one static
 assertion in a kernel header (`neighbour.h:317`) from the instrument's own
 parse and 15 in the module, against 44 and 16 in
 `n10-5-audit1-smatch.log`: the same set less one in `hammer2_ioctl.c`,
-none in C2's files. These three instruments read `d790423`, before
-`0bbeeb2` added the NOFS scope to the rerun. On `0bbeeb2`'s source, read
-in the tree of `d1ad8e1` (`p7-notes/instruments-20261109.log`, whose
+none in C2's files. These three instruments read `61d5408`, before
+`2a3d339` added the NOFS scope to the rerun. On `2a3d339`'s source, read
+in the tree of `887b276` (`p7-notes/instruments-20261109.log`, whose
 header names that commit's hash before two rewrites of messages; the tree
 is the same), W=1 read 0 warnings and smatch the same 59 over the same 22
 files, line numbers set aside. The analyzer in that log ran its default
 seven files, which share only `hammer2_vnops.c:2187` with C2's four and
-leave out `hammer2_admin.c`, the file `0bbeeb2` changed, so its equal
-count of 8 says nothing. Run again over C2's four files at `6c5d42f` (its
+leave out `hammer2_admin.c`, the file `2a3d339` changed, so its equal
+count of 8 says nothing. Run again over C2's four files at `a75f11e` (its
 hash before a rewrite of messages in the log's header), whose source
-differs from `0bbeeb2`'s in three comment lines of `hammer2.h`, it reads
+differs from `2a3d339`'s in three comment lines of `hammer2.h`, it reads
 the 8 above line for line (`p7-notes/analyze-c2-files-20261109.log`). No
 reading covers the rerun's EDEADLK branch on a lookup by number or the
 ancestor walk, nor holding the unlink's order through the collect apart
@@ -24005,7 +24005,7 @@ says so.
 remove rate beside C1's, and no run had read one: its whole-tree delete runs
 only under `H2_TREE_CHURN=1`, and no record cited a reading. Four runs on
 `h2release-7.3tls`, a million files under 1000 directories each, C1's
-module (`7309eba`, built from a worktree) and HEAD's (`420891e`) taken in
+module (`0d22c48`, built from a worktree) and HEAD's (`1bf6685`) taken in
 turn, each reported by the harness with 0 failures
 (`seq22-c1-1.out:47`, `seq22-head-1.out:47`, `seq22-c1-2.out:43`,
 `seq22-head-2.out:43`), which two of them were not; see below the table:
@@ -24023,7 +24023,7 @@ and the harness times it in whole seconds, from before the churn starts
 in the background to after the shell, which sleeps three seconds and then
 takes the snapshot, has waited for it, so the difference is not resolved
 in either direction; the harness now times the churn, the snapshot and the
-delete in milliseconds (`a5a7d81`). The churn is a reading where an unlink
+delete in milliseconds (`dad3d8d`). The churn is a reading where an unlink
 can meet an ordered XOP on its target, the snapshot's flush, which the order
 now makes it wait for; no count of the other places it can is claimed.
 
@@ -24035,15 +24035,15 @@ snapshot (`seq22-c1-1.out:23-24`, `:40`, `:42`); on HEAD's, `d60`
 (`seq22-head-1.out:23-24`, `:40`, `:42`). Both snapshots counted 999000
 files, a directory of a thousand short, on both sides (`:25`, `:41`). The
 harness compared the two counts, which agreed, and read nothing of the
-walk's errors; its counting walks fail on any error since `d1ad8e1` and
+walk's errors; its counting walks fail on any error since `887b276` and
 keep the image, and the walks of the deleted tree on both sides since
-`6635f8c`. The second runs of both were clean.
+`3253959`. The second runs of both were clean.
 
 **A snapshot through a churn keeps a new directory's name without its
 inode, and DragonFly's kernel does the same** (predictions
 `p7-notes/n10-6-expected18.md` and `p7-notes/dfly-churn-expected.md`).
-seq24 ran the module before C1 (`a066966`) against HEAD's, three runs each
-in turn on `h2release-7.3tls`, the harness of `d1ad8e1` in both (the logs
+seq24 ran the module before C1 (`13af336`) against HEAD's, three runs each
+in turn on `h2release-7.3tls`, the harness of `887b276` in both (the logs
 name its hash before two rewrites of messages; the tree is the same)
 (`n10-6-seq24.log:6-11`): the module before C1 read 0 walk errors in
 three, HEAD's 1 in three, `d70` on both sides (`seq24-head-3.out:25-27`,
@@ -24056,11 +24056,11 @@ inode number has no inode and its inodes no entry names (its selftest
 plants each; `readme.img`'s three PFSes read clean,
 `p7-notes/dangling-20261109.log:41-45`), holds `d70` in `SNAP1` at an
 inode number with no inode and one inode, `0x115b6`, that no entry names
-(`p7-notes/dangling-20261109.log:2-6`, read at `b2e7e9b`; the first
+(`p7-notes/dangling-20261109.log:2-6`, read at `bcc26ae`; the first
 reading, by a form that read one direction, `seq24-head-3-media.out:2-3`).
 It is a directory holding 1000 entries, whose inodes are all on the
 media and reached from it alone, a full directory of the tree's shape
-(`p7-notes/dangling-20261109b.log:22-24`, read at `e6c48d6`, which also
+(`p7-notes/dangling-20261109b.log:22-24`, read at `128cb18`, which also
 counts what no walk from the root reaches). Which directory it was is not
 read: the image was kept after the run's whole-tree delete, so its `ROOT`
 is empty
@@ -24109,7 +24109,7 @@ and the checkers of neither tree see either. A crash after that sync
 would mount the same state, read from the code, not run.
 
 seq27 ran the churn twice more on `h2release-7.3tls`, on modules built
-from `48113c1` and `95ab6c0` (`seq27-tree-1.out:1`, `-2.out:1`), whose
+from `7105d98` and `d8bd81f` (`seq27-tree-1.out:1`, `-2.out:1`), whose
 `src/` is the same and differs from seq24's HEAD in four comment lines
 of `hammer2.h`, and both runs kept a name without its inode, `d60` and
 `d57`, on both sides (`seq27-tree-1.out:25-27`, `:46-48`; `-2.out`, the
@@ -24165,14 +24165,14 @@ each refused; a fake `show` that prints nothing when a `HAMMER2_SHOW_`
 variable reaches it requires the tool to strip all of them, since they
 flatten, truncate or prune the dump. Removing the status check or the
 filter fails the selftest (`p7-notes/mut-leafcount/mutants.log:2-3`); the
-form of `56d2bac` passed with the status check removed, its failing
+form of `7fc8eb2` passed with the status check removed, its failing
 `show` printing nothing (`p7-notes/audit-n10-6-round12.md`, S2).
 `script/h2-dangling.py`'s selftest fails likewise with its orphan count,
 its unread-entry refusal or its empty-dump refusal removed
 (`p7-notes/mut-dangling/mutants.log:2-4`).
 
 The reading (`p7-notes/n10-7-leafcount-20261109b.log`, the tool as
-committed at `56d2bac` (the log's header names the head before two
+committed at `7fc8eb2` (the log's header names the head before two
 rewrites of messages and the tool uncommitted, the same tool by its hash),
 over the kept fixture images its `==` headers name; the first pass,
 `n10-7-leafcount-20261109.log`, was by an earlier form of the tool that
@@ -24194,7 +24194,7 @@ and which is not read; and on `readme.img`, whose super-root is exact, a
 PFS root reading 0 where its children sum to 9, written by the module of
 2026-09-05. `million-tree.img` is not in this reading, seq24 writing it at
 the time. Read afterwards (`n10-7-leafcount-20261109c.log:2-6`, the tool
-of `0e2c64f`), seq24's last image reads its `ROOT` at 65535 with no child,
+of `24c76a2`), seq24's last image reads its `ROOT` at 65535 with no child,
 the tree deleted under a saturated count, `SNAP1` at 0 over a saturated
 sum and the super-root at 2 over three PFS roots; the first pass's form
 skipped a childless blockref and could not have read the first. `f10.img`,
@@ -24209,9 +24209,9 @@ On the KASAN build C3's module twice failed two of `cluster-sync.sh`'s
 interrupt checks (seq23, seq25: the marked set absent from the slave's
 media, and 10 chains scrapped), and in both runs the stop had landed in
 the pass's second round where every passing run's landed in its first.
-`H2_STOP_ROUND=2` (`1ab169f`) issues the stop once the first round's
+`H2_STOP_ROUND=2` (`bbf3cfd`) issues the stop once the first round's
 verify line prints, to land it in the second on purpose; its runs, with
-the readings `48113c1` and `516062a` added (the landing read from the
+the readings `7105d98` and `dad2134` added (the landing read from the
 kernel's own interrupted line, counted from the phase's start):
 
 | run | build, module | round 1 | round 2 | umount-ms | landed |
@@ -24342,7 +24342,7 @@ of 8 (`seq23-xfstests-seek.out:76`). The six-test list ran on C3 without
 and 469 (`seq23-xfstests.out:86`), out of space as the control's
 two-test run was (`seq23-fsx-control-1.out:35`); at 24 GiB C3 passed 127
 and 469 (`seq23-fsx24-fill.out:23`). f4 read DragonFly's manifest
-listing itself, a harness race fixed at `00a6cfe`; run again on C3 it
+listing itself, a harness race fixed at `a26454a`; run again on C3 it
 passes (`seq25-f4-fill.out:18`).
 
 **Throughput** on release, C3 and the control alternating, write 764 and
@@ -24356,20 +24356,20 @@ held writeback, read "reruns 0" once on debug (pwrite,
 `seq23-kasan-quorum.out:51`): the check had nothing to meet, the call
 outside the window or the window never held, which seq23's lines, with
 no sync time, cannot tell apart. Each Q2 line prints the sync's own
-time since `95dc046`; on three debug runs after it, two of C3 and one
+time since `5e89418`; on three debug runs after it, two of C3 and one
 of the control, all eighteen Q2 lines read ok
 (`seq25-debug-quorum-fill-1.out:48-53`, `-fill-2.out:48-53`,
-`-control-1.out:46-51`). Two more debug runs, seq30's of `f1db080` and
+`-control-1.out:46-51`). Two more debug runs, seq30's of `32744e3` and
 its control, make five after it: 29 of 30 lines read ok, and the
 control's order-off pwrite failed with `sync-ms 538` against the 2000 ms
 gap (`seq30-debug-quorum-s4-control.out:53`), the window not held. Of
 the day's eleven quorum runs, seq31's two included, 66 Q2
 lines, three failed, each an order-off arm (`seq23-debug-quorum.out:53`,
 `seq23-kasan-quorum.out:51`, and seq30's), and 41 of the 42 on the seven
-debug runs that print the sync's time read ok. Since `f28ef05` an
+debug runs that print the sync's time read ok. Since `532fe4b` an
 order-off arm whose sync exits before the gap ends makes the run
-COULD-NOT-RUN; `f28ef05` gated the order-on arm the same way, and since
-`1cc0368` that arm is checked whatever the sync took, since a broken
+COULD-NOT-RUN; `532fe4b` gated the order-on arm the same way, and since
+`e57ed04` that arm is checked whatever the sync took, since a broken
 order can itself end the writeback early (round 18).
 
 C3 ran generic/127 at 24 GiB eight times: six passed
@@ -24400,14 +24400,14 @@ C3's module alone, was not reproduced in four runs whose stop was forced
 into the second round, two of them C3's, and its attribution is not
 read; it is open inside N10.6.
 
-**The instruments no gate runs.** On C3's source (`02632c8`), read in a
+**The instruments no gate runs.** On C3's source (`6386a27`), read in a
 tree whose `src/` is the same (`p7-notes/c3-instruments-20261109.log`,
 whose header names that tree's hash before three rewrites of messages),
 W=1 read 0 warnings and the analyzer's default seven files the same 8
-candidates as `0bbeeb2`'s. `smatch` on the same source
+candidates as `2a3d339`'s. `smatch` on the same source
 (`p7-notes/gates-c3-20261109-smatch.out`) read 59 lines, 44 of them one
 static assertion in a kernel header (`neighbour.h:317`) repeated, the
-same set as `0bbeeb2`'s with line numbers and tree paths set aside (that
+same set as `2a3d339`'s with line numbers and tree paths set aside (that
 run read `linux-7.3-tls`, these `linux-7.3`), none in a file C3 changed;
 its first run there named no `KDIR` and took the host's 7.2 tree, below
 the floor, and exited 2. The analyzer over C3's four `.c` files
@@ -24416,15 +24416,15 @@ and one more, reported once per file: `hammer2_os.h:1664`, the TLS
 record reader's socket stored and not read. The plain 7.3 tree has
 `CONFIG_NET_HANDSHAKE` off, so `IS_ENABLED()` folds the read away;
 against `linux-7.3-tls` `hammer2_admin.c` reads 0. The line predates C3
-(`3e3a8c9`).
+(`f0a6443`).
 
-**A failed fill's line** (`f1db080`, round 16's S4). A fill that fails
+**A failed fill's line** (`32744e3`, round 16's S4). A fill that fails
 ended the folio's writeback with the mapping's error and printed
 nothing, where an element's failed write prints its error and lbase; it
 now prints the inode, the error and the lbase, and S2 counts the line in
 the guest's log around the fsync that fails. seq30 ran
 `cluster-quorum.sh H2_QUORUM_SEEKVOTE=1` on `h2debug-7.3tls` at
-`f1db080`: 62 checks, 0 failed (`seq30-debug-quorum-s4.out:82`), S2's
+`32744e3`: 62 checks, 0 failed (`seq30-debug-quorum-s4.out:82`), S2's
 fsync failing EIO with the quorum read made and the line counted 0
 before and 1 after (`:43`), the line itself `hammer2_writepages: inode
 000000000000041f error 00010000 at lbase 0000000000020000`
@@ -24438,7 +24438,7 @@ failed fill ended it early, which a control without the fill's print
 cannot exclude, so the control had no window to meet, which "What did
 not pass" counts; the S4 run's Q2 lines read ok
 (`seq30-debug-quorum-s4.out:48-53`). No core (`seq30.log:5`). At
-`f1db080` (`p7-notes/s4-instruments-20261109.log`) W=1 read 0 warnings,
+`32744e3` (`p7-notes/s4-instruments-20261109.log`) W=1 read 0 warnings,
 `smatch` the same 59 lines as C3's source, and the analyzer over
 `hammer2_vnops.c` its two known candidates, `:2187` and the TLS reader's
 `hammer2_os.h:1664` above.
@@ -24460,21 +24460,21 @@ scope, so `hammer2_decompress_zlib()`'s `vmalloc()` (`:257`) can
 recurse into the filesystem from writeback, as C3's first review found;
 the block buffer itself is `GFP_NOFS` whatever the scope.
 
-**S2's EIO, and Q2's unheld window** (`f28ef05`, round 17; the order-on
-arm restored at `1cc0368`, round 18). The split
+**S2's EIO, and Q2's unheld window** (`532fe4b`, round 17; the order-on
+arm restored at `e57ed04`, round 18). The split
 that sets S2 up fails the excepted element's writes, which leaves an
 error on the file's mapping that no file has seen, and a new open is
 handed it, so S2's fsync could read EIO whether or not the fill set one.
 An fsync after the split now reports that error first. seq31 ran
 `cluster-quorum.sh H2_QUORUM_SEEKVOTE=1` on `h2debug-7.3tls` at
-`f28ef05`: 62 checks, 0 failed (`seq31-debug-quorum-s4.out:82`), the
+`532fe4b`: 62 checks, 0 failed (`seq31-debug-quorum-s4.out:82`), the
 drain's fsync failing (`drain 1`), then S2's fsync failing EIO with the
 quorum read made and the fill's line for block 2 counted 0 then 1
 (`:43`). The same tree with the fill's `mapping_set_error()` removed
 fails S2 alone, `exit 0 eio 0` beside the same read, line and drain
 (`seq31-debug-quorum-s4-control.out:43`, `:82`): the drain's fsync
 failed in both, inferred to be EIO since only its exit status prints, so
-before `f28ef05` the split's error alone could have answered S2's fsync.
+before `532fe4b` the split's error alone could have answered S2's fsync.
 Each run's six Q2 lines found their writeback held. No core
 (`seq31.log:5`).
 
@@ -24540,7 +24540,7 @@ answering as data agrees with the code reading. The guest was returned
 to its snapshot from before the backport and boots 6.4's own kernel
 again (`dfly-capture.out:4`, `:7-8`).
 
-The same program on the port at `aabc483`, on `h2debug-7.3tls` with a
+The same program on the port at `96e9f6c`, on `h2debug-7.3tls` with a
 fresh volume (`dfly-backport/seqsd.sh`): 0 bad at every delay, after
 `fsync()` and for the embedded file (`seqsd-port.out:4-12`); unmount
 and module unload returned 0, the kernel log held no warning-like line,
@@ -24551,15 +24551,15 @@ syncer's interval; the written-back state is driven below.
 The port's seek reads the page cache's dirty and writeback tags first
 and then walks the tree merging a parent's live children, so it answers
 both states from design. The dirty state has been asked since P1
-(`unsynced()`) and answered from the tags since `10c9dc0`. The second
+(`unsynced()`) and answered from the tags since `c8bc781`. The second
 was reached before this section by several routes, among them the
 following, none with a reading that no flush came between. From
-`9b0bc92` until `10c9dc0` the seek wrote a dirty file back from the
+`9b0bc92` until `c8bc781` the seek wrote a dirty file back from the
 offset's block to its end and waited before its scan, so its answers
 about a dirty file came from a tree in that state, as the code reads.
-Since `10c9dc0` `seekprobe wbrace` in `seek-matrix.sh`'s race mode
+Since `c8bc781` `seekprobe wbrace` in `seek-matrix.sh`'s race mode
 writes one block back inside the seek's hold, and on the walk at
-`f09e415` the `nolive` control made its SEEK_HOLE wrong, which reads
+`03e6855` the `nolive` control made its SEEK_HOLE wrong, which reads
 that a chain answered and not its flush flags (the sections "SEEK_DATA
 and SEEK_HOLE at scale, the page cache, FIEMAP and the remote scan" and
 "SEEK_DATA, SEEK_HOLE and FIEMAP walk the blockref arrays" above).
@@ -24569,12 +24569,12 @@ The exerciser itself asked about written data only while dirty or after
 (`hammer2_vop_fsync()`, `hammer2_vnops.c:1431-1472`). What this section
 adds is a reading that no flush reached the file before it was asked.
 
-`written_back()` (`a1d71c5`) writes the file back with
+`written_back()` (`d61f801`) writes the file back with
 `sync_file_range()` waiting on both sides and asks the unsynced file's
 five questions. On the host's `tmpfs` and `btrfs` its ten lines pass
 (`p7-notes/seekprobe-host/tmpfs.out`, `btrfs.out`; `btrfs` fails only
 the two negative-offset answers the unchanged exerciser fails there).
-seq33 on `h2debug-7.3tls` at `a1d71c5`: seek 131 checks, 0 failed
+seq33 on `h2debug-7.3tls` at `d61f801`: seek 131 checks, 0 failed
 (`seq33-s4.out:136-137`). The control skips, in
 `hammer2_xop_seek_walk()`, a data chain still carrying a flag a flush
 clears, leaving the parents' blockref arrays as the last flush left
@@ -24596,9 +24596,9 @@ questions would make them the after-fsync shape, which passes; the
 controls landed in the window in two runs of two, and the syncer runs
 every 30 s or past half the dirty-chain or dirty-inode limit, but a
 passing run of `written_back()` had no reading of its own that it asked
-inside the window until `57abcb2`, below.
+inside the window until `be2644a`, below.
 
-`window_shapes()` (`aabc483`) takes four shapes the five probes do not:
+`window_shapes()` (`96e9f6c`) takes four shapes the five probes do not:
 a block that does not compress, a file whose blockrefs move to an
 indirect block made in memory, a flushed file whose hole is filled and
 whose block is punched, and a page written into a hole. Each is written
@@ -24611,7 +24611,7 @@ arrays as the last flush left them, less any block deleted since, since
 a delete takes its blockref out of the array at once
 (`hammer2_base_delete()`, `hammer2_chain.c:3508`); that is not the
 media, which still holds a block punched since its flush. seq35 at
-`aabc483` passed a shape on any changed answer: seek 143 checks, 0
+`96e9f6c` passed a shape on any changed answer: seek 143 checks, 0
 failed, on `h2debug-7.3tls` and `h2kasan-7.3tls` (`seq35-debug.out:433`,
 `seq35-kasan.out:434`), the parameter changing 8 of 10, 14 of 16, 3 of
 10 and 3 of 6 answers (`seq35-debug.out:27`, `:30`, `:33`, `:36`, the
@@ -24620,7 +24620,7 @@ arrays' count; the media, block 2 still on it, would change 5 (computed
 from the layout). A change shows some chain of a shape unflushed, not
 each block, and gave `written_back()` no reading of its own run.
 
-`57abcb2` asks for the whole layout. With the parameter set each shape
+`be2644a` asks for the whole layout. With the parameter set each shape
 must answer the layout its last flush left, a block written or punched
 since reading as a hole, with at least one answer changed, and
 `written_back()` asks SEEK_DATA at 0 and must get ENXIO, since every
@@ -24633,7 +24633,7 @@ at the two ends a filesystem gives. The page written into a hole takes a
 whole-block folio (`hammer2_write_begin()`, `hammer2_vnops.c:2545-2555`,
 read from code, not counted in a run), so no shape drives
 `hammer2_strategy_fill()`, which completes a folio smaller than its
-block. seq36 at `57abcb2`, on `h2debug-7.3tls`: with `HAMMER2_LOCKDEBUG`
+block. seq36 at `be2644a`, on `h2debug-7.3tls`: with `HAMMER2_LOCKDEBUG`
 seek 144 checks, 0 failed, the written-back file reading no data and
 every shape its layout, at the same 8, 14, 3 and 3 changed answers
 (`seq36-debug.out:25`, `:28`, `:31`, `:34`, `:37`, `:435`); without it
@@ -24658,12 +24658,12 @@ on `btrfs` 128 with its two negative-offset answers
 (`tmpfs3-mut.out:26-29`, `:135`). On `h2kasan-7.3tls` the same 144
 checks pass at the same counts (`seq36-kasan.out:25-37`, `:435`), and
 the run's unbuffered kernel log, whose count takes a KASAN report since
-`f9046b4` (a UBSAN report prints a cut-here line and was counted
+`ba2c695` (a UBSAN report prints a cut-here line and was counted
 before), holds none after the run marker (`:2`, `:260`, `:266`); seq35's
 KASAN reading was a dmesg of the ring after the run (`seq35.log:9`). No
 core (`seq36.log:1`, `:20`). The outputs of seq35 and seq36,
 `dfly-backport/seqsd-port.out:1` and the host copy of the exerciser by
-its file name carry the hashes `aabc483` and `57abcb2` had before rounds
+its file name carry the hashes `96e9f6c` and `be2644a` had before rounds
 22 and 23 reworded messages, the trees unchanged; the branch
 `pre-r22-rewrite` in the working clone keeps those, and it is not
 pushed.
@@ -24671,12 +24671,12 @@ pushed.
 ## Compatibility and the fleet at HEAD, 2026-11-11
 
 The crash matrix and `cut-flush.sh` were last recorded on 2026-10-14,
-two hundred `src/` commits before `efa09a6`, and the round trip's newest
+two hundred `src/` commits before `5d5c85c`, and the round trip's newest
 run was on C3's tree on 2026-11-09 (`seq25-f4-fill.out`). The fleet harnesses
 the wrappers `p7-notes/seq37.sh` to `seq40.sh` list were run again at
-`efa09a6`, on `h2debug-7.3tls` with `KDIR` the 7.3 TLS tree, each from a
+`5d5c85c`, on `h2debug-7.3tls` with `KDIR` the 7.3 TLS tree, each from a
 frozen copy in a clean checkout (`linux_hammer2-data/ctl/h1`), except
-that seq39 and seq40 ran with `hpanic-contain.sh` as `893134c` makes
+that seq39 and seq40 ran with `hpanic-contain.sh` as `728d489` makes
 it, not yet committed there (`seq39.log:1`, `seq40.log:1`,
 `seq39.sh:5`), and QEMU
 cores read 0 before and after each. `million-tree.sh` and
@@ -24726,7 +24726,7 @@ write are the count of the mode's first run (above).
 and ended with `echo done`. The knob-2 run and its control were read by
 hand from their lines, files synced before the fault 20 and after it 0,
 the control's after-files 20, the host's fsck clean in both
-(`seq38-hpanic.out`, `seq38-hpanic-ctl.out`). `893134c` makes it judge
+(`seq38-hpanic.out`, `seq38-hpanic-ctl.out`). `728d489` makes it judge
 each mode and exit 1 on a wrong reading. The judge, replayed over those
 two outputs, passes each in its own mode and fails each in the other's
 (`hpanic-judge-replay.sh`); run, it read knob 2 5 checks 0 failed
@@ -24794,8 +24794,8 @@ flush reported complete with no error (`035923.klog:56372`).
 Its third: "the marked set absent from the slave's media" in seq29. Its
 stops came 1001 updates past the mutation of 11000 wanted
 (`seq29-*-collapse-*.out:28`), before the pass reached the set, so
-`mark-old=0` read no copy rather than a lost one. `84ba99a` makes that
-reading could-not-run under `H2_STOP_ROUND=2`, and `9619c28` in every
+`mark-old=0` read no copy rather than a lost one. `48f381f` makes that
+reading could-not-run under `H2_STOP_ROUND=2`, and `fdd0f2a` in every
 shape, since the stop loop also leaves early on a verdict change or its
 time bound. Of the 246 kept reports under `linux_hammer2-data/` that
 print the stop line, ten stop short of the depth, and they are five
@@ -24804,42 +24804,42 @@ runs, each kept twice: seq29's four, under `H2_STOP_ROUND=2`
 build copies nothing (`p7-notes/n10-nopass-expected.md`), stopped at 0
 (`fixtures/cluster-run-20261104-104337.log:23`). All five reports print
 the marked-set failure, each written by a harness older than either
-void (none of the five builds descends from `84ba99a`). Run again, the first
-void would read seq29's four as could-not-run, and `9619c28` adds the
+void (none of the five builds descends from `48f381f`). Run again, the first
+void would read seq29's four as could-not-run, and `fdd0f2a` adds the
 control's (`:41`), the one reading it moves from the first void's,
-beside the convergence checks that fail it. `70b28a8`
+beside the convergence checks that fail it. `0d02a01`
 gives `cluster-sync.sh --selftest` the void's cases: short of the depth,
 at it, past it, a value that is not a number and no stop line; a copy
 whose void never prints fails three, one whose void always prints fails
 two.
 
-`65c7c7c` counts every scrapped chain by type with the range of inode
+`9069539` counts every scrapped chain by type with the range of inode
 keys and prints the count once per teardown, unlimited, and both
 cluster harnesses sum those summaries and fail on a run with none. Read
 with it:
 
 | run | tree | stop | first round | scrapped | cite |
 |---|---|---|---|---|---|
-| seq41 KASAN 1, 2 | `65c7c7c` | round 1 | | 0, 0 | `seq41-kasan-sync-{1,2}.out:36`, `:62` |
-| seq41 KASAN 3 | `65c7c7c` | round 2 | failed 1, by itself | 0 | `cluster-run-20261111-035342.klog:56851`, `:57878`, `:57892` |
-| seq42 forced, 2 runs | `994103c` | round 2 | failed 1, collapsed | 0, 0 | `seq42-head-{1,2}.out:35`, `:39`, `:65` |
-| seq42 forced, 2 runs | `994103c` less C3 | round 2 | failed 1, collapsed | 0, 0 | `seq42-noc3-{1,2}.out:35`, `:39`, `:65` |
+| seq41 KASAN 1, 2 | `9069539` | round 1 | | 0, 0 | `seq41-kasan-sync-{1,2}.out:36`, `:62` |
+| seq41 KASAN 3 | `9069539` | round 2 | failed 1, by itself | 0 | `cluster-run-20261111-035342.klog:56851`, `:57878`, `:57892` |
+| seq42 forced, 2 runs | `0202be4` | round 2 | failed 1, collapsed | 0, 0 | `seq42-head-{1,2}.out:35`, `:39`, `:65` |
+| seq42 forced, 2 runs | `0202be4` less C3 | round 2 | failed 1, collapsed | 0, 0 | `seq42-noc3-{1,2}.out:35`, `:39`, `:65` |
 
 seq41's third run reached the shape seq23 and seq25 scrapped in, a first
 round that failed one by itself and a stop in the second, and scrapped
 nothing. No `src/` commit since C3's runs touches the sync thread, the
-flush, the chain code or the teardown (`02632c8`, `f1db080`, `248e9ef`,
-`aabc483`, `57abcb2`), so the scrap is intermittent in that shape, two
-runs of three, and not fixed. `H2_COLLAPSE_LATE=1` (`994103c`) forces a
+flush, the chain code or the teardown (`6386a27`, `32744e3`, `43e381a`,
+`96e9f6c`, `be2644a`), so the scrap is intermittent in that shape, two
+runs of three, and not fixed. `H2_COLLAPSE_LATE=1` (`0202be4`) forces a
 first round that copies the marked set and fails, the collapse armed
 11011 and 11012 updates past the mutation, and the stop then lands in the
 second round with the set on the slave's media (`:49` of each); four runs
 on the two trees scrapped nothing, so the forced shape is not the
 scrap's cause, and the ownership question it was built for stays open on
 the natural shape. The tree less C3 (`ctl/h1-noc3`, the three commits
-reverted, `src/` otherwise `994103c`'s) fails S1 in both its runs
+reverted, `src/` otherwise `0202be4`'s) fails S1 in both its runs
 (`seq42-noc3-{1,2}.out:18`), the defect C3 fixed, which is that tree's
-control. `94c8e78` adds the module's count of modified chains to the
+control. `c2ae82c` adds the module's count of modified chains to the
 completed line of each pass-end flush, so a run that scraps shows whether
 the count stood high after the last flush before its teardown.
 
@@ -24860,7 +24860,7 @@ in the generic sync's device cache flush, `blkdev_issue_flush()` under
 wait; the other three ended inside 1036 ms, before a read. The host's
 load average was 12 to 15, two Nix builds beside the guest. The 5960 ms
 run had no stack read, so its cause is not attributed; the probe's
-readings put a device flush of that length within reach on this host. `5702d1d`
+readings put a device flush of that length within reach on this host. `3a7807d`
 reads the stack in the harness: a slow unmount in the block layer's
 flush is could-not-run, and one in `hammer2_thr_wait()`, any other stack,
 or none fails; replayed over five readings
@@ -24875,7 +24875,7 @@ the second guest, `artix-s6-h2b`, was still up after `cluster-wire.sh`
 and `cluster-dmsg.sh` and seq41's wrapper did not stop it;
 seq42's wrapper stops every other guest before each run, and it
 read 62 and 0 (`seq42-debug-quorum.out`). On `h2release-7.3tls` at
-`994103c` the seek readings the DEFER above `hammer2_seek_scanall()`
+`0202be4` the seek readings the DEFER above `hammer2_seek_scanall()`
 holds to 50 ms: a single volume's dense SEEK_HOLE over 16 GiB 14.0 ms median
 of 20 (`seq42-rel-seektime.out:14`), two MASTERs' 32.0 ms with a
 writer beside them at 64.8 ms median (`seq42-rel-quorum-contend.out:16`,
@@ -24891,12 +24891,12 @@ and unmapped reads 0 blocks from stat
 here; on 2026-10-17 it was not run, "test requires delayed allocation
 buffered writes" (`xfstests-quick-2026-10-17.log:5070`), and the test
 admits a filesystem whose FIEMAP reports a dirty block as delalloc,
-which `e26bcdb` made the port do. `->getattr` read the count from
-data_count, which a flush moves. `4cded09` reports the larger of that
+which `1049867` made the port do. `->getattr` read the count from
+data_count, which a flush moves. `7e1a670` reports the larger of that
 and the bytes of folios tagged dirty or under writeback, each counted
-once; seq41's run at `65c7c7c` is its control.
+once; seq41's run at `9069539` is its control.
 
-**seq45 at `4cded09`.** On `h2debug-7.3tls`, generic/614 alone executed
+**seq45 at `7e1a670`.** On `h2debug-7.3tls`, generic/614 alone executed
 1 of 1 with no failure (`seq45-debug-614.out:15`), `test-enospc.sh` filled
 2G with 0 failures (`seq45-debug-enospc.out:434`), and the quick group
 executed 124 of 633, 13 expunged, with one failure, generic/568
@@ -24911,16 +24911,16 @@ the write and 65536 B after (`seq45-debug-quick.out:4403-4411`). The
 port's plain fallocate extends the size and reserves nothing, since the
 media does not hold a zero block (`hammer2_vnops.c:2264-2269`), so the
 range holds no block until the write, and on this format the first write
-into a fallocated range allocates. Its pass at `65c7c7c` (`seq41-debug-xfstests-quick.out:4403`,
+into a fallocated range allocates. Its pass at `9069539` (`seq41-debug-xfstests-quick.out:4403`,
 no output kept for a pass) is read from the code at that tree, not from the
 run: `->getattr` then reported data_count alone, 0 for a block written and
 not yet flushed, so the test read 0 B on both sides and passed without
-asking its question. `4cded09` counts that block, which is what made the
+asking its question. `7e1a670` counts that block, which is what made the
 test ask it. It is listed in `test/xfstests/hammer2.exclude` with the
 other tests of a preallocated range, the kind of entry the list keeps for
 what this format cannot store; `H2_XFSTESTS_EXCLUDE=none` runs it again.
 
-**seq46 at `4cded09`, `h2release-7.3tls`.** `throughput.sh`, one run, host
+**seq46 at `7e1a670`, `h2release-7.3tls`.** `throughput.sh`, one run, host
 load 5.03 to 6.26 (`seq46-throughput.out:2`): a 512 MiB file written
 1045 MiB/s buffered and 563 MiB/s through to media by hammer2, 898 and
 253 by ext4, 674 and 665 by btrfs, syncfs 1.21, 0.81 and 1.67 s
@@ -24954,13 +24954,13 @@ the pass's first round failed one copy and its second was interrupted
 (`:62320`, `:63349`), and the teardown scrapped 42280 chains the pass had
 copied. A pass whose flush skipped its pins could also verify the copy in
 memory, which the control below reads (seq51).
-`f353909` runs the re-flag inside the pass-end flush's own
+`62b184a` runs the re-flag inside the pass-end flush's own
 transaction, which `hammer2_trans_init()` admits one at a time per PFS
 (`hammer2_flush.c:102-104`).
 
 **The verdict guard.** The verify rounds compare the slave's chains in
 memory, so a flush that never descended to its pins let the pass verify
-an unwritten copy. `f353909` releases the done list after the flush's
+an unwritten copy. `62b184a` releases the done list after the flush's
 transaction ends and counts the kept chains still modified
 (`hammer2_sync_done_release()`, `hammer2_synchro.c:514`). A count above
 zero fails the pass with `EIO`, since the flush returns only the errors
@@ -24988,7 +24988,7 @@ a mounted PFS.
 
 The builds `87a5162`, `baa2120` and `b62d485` are commits of the fleet
 clone `linux_hammer2-data/ctl/h1-fix`, not of this repository.
-`f353909`'s source differs from `b62d485`'s by one comment, and its
+`62b184a`'s source differs from `b62d485`'s by one comment, and its
 harness by the census reader's end of the interposed flush and a
 comment. All runs were on `h2kasan-7.3tls`, and each mode re-flags once. seq51's
 two arms read the same round 1, so they differ only in the re-flag's
@@ -25027,7 +25027,7 @@ reason, the candidate's replacement, is the operator's and no run
 prints it.
 
 **latency.sh, rerun.** seq46's latency run exited 2 when the wrapper left
-a guest up, and seq48 reran it at `4cded09` on `h2release-7.3tls`, rc 0
+a guest up, and seq48 reran it at `7e1a670` on `h2release-7.3tls`, rc 0
 with 0 failures (`seq48-latency.out:55`). hammer2's `randwrite4k_fsync`
 median is 144 µs, against ext4's 3254 and btrfs's 2897 (`:23`, `:35`,
 `:47`). The comparison does not hold like for like: hammer2's `fsync`
@@ -25035,9 +25035,9 @@ issues no device cache flush, as recorded in `doc/SECURITY_MODEL.md`,
 while ext4's and btrfs's do. The DEFER on `hammer2_vfs_sync_devs()` asks
 whether the median reads above ext4's, and it does not.
 
-**The seek window on the release build.** `1bdafe2` lets
+**The seek window on the release build.** `e228026` lets
 `seek-matrix.sh`'s window mode run on a kernel without lockdep, and
-`2a89ed1` gives that mode its own verdict. Run at `baa2120` of the
+`fd80e0f` gives that mode its own verdict. Run at `baa2120` of the
 fleet clone on `h2release-7.3tls`, the window with a `HAMMER2_LOCKDEBUG`
 module read 144 checks, 0 failed, the media-only reading answering
 every shape's layout with 8, 14, 3 and 3 changed answers, and the plain
@@ -25047,7 +25047,7 @@ module 139, 0 failed, with the note that no such module answers
 `:21-22`), the counts seq36 read on the debug build. Each module line
 reads `dirty 1` because the wrapper's frozen copy of the script sits in
 the clone while it runs.
-The same two shapes before `2a89ed1` (seq49) read 144 and 139 and failed
+The same two shapes before `fd80e0f` (seq49) read 144 and 139 and failed
 seven median checks each, the time mode's, which the window mode never
 produces (`seq49-l6-window.out:153`, `:155-171`;
 `seq49-l6-plain.out:153`, `:155-171`).
@@ -25057,15 +25057,15 @@ produces (`seq49-l6-window.out:153`, `:155-171`;
 `doc/README.status.md` and `doc/PERFORMANCE.md` said a large file
 writes at twice the rate of ext4 and btrfs, from the first release
 kernel reading of 2026-09-07 (582, 296 and 277 MiB/s, "One large file,
-and what the BSD buffer cache gave for free"). seq46 at `4cded09` read
+and what the BSD buffer cache gave for free"). seq46 at `7e1a670` read
 hammer2 563 MiB/s with btrfs at 665, at host load 5 to 6. Before
 writing either page, seq54 asked whether the write path had slowed
 since C3 (`p7-notes/seq54.sh`, predictions in its header): three runs
-of `throughput.sh` at `09a766b` and three at `248e9ef`, C3's last
+of `throughput.sh` at `ea7d540` and three at `43e381a`, C3's last
 commit, alternated on `h2release-7.3tls`, both trees driven by
-`09a766b`'s harness. The reports and `seq55`'s print as their build
+`ea7d540`'s harness. The reports and `seq55`'s print as their build
 the commit the local tag `pre-h1r6-rewrite` names, an earlier copy of
-this range's changelog commit that differs from `09a766b` in no
+this range's changelog commit that differs from `ea7d540` in no
 `src/`, `script/` or `test/` file. Host load read 2.0 to 4.6 with
 77 GiB available (`seq54.log:7-18`), and each run ended with 0
 failures (`seq54-*-[123].out:42`) and no QEMU core
@@ -25073,8 +25073,8 @@ failures (`seq54-*-[123].out:42`) and no QEMU core
 
 The harness times from `/proc/uptime`, in hundredths of a second, so
 512 MiB at 0.70 s prints 731 MiB/s and at 0.69 s 742. The write with
-`fsync` took 0.70, 0.70 and 0.70 s at `248e9ef` and 0.88, 0.68 and
-0.69 s at `09a766b` (`seq54-c3-{1,2,3}.out:7`,
+`fsync` took 0.70, 0.70 and 0.70 s at `43e381a` and 0.88, 0.68 and
+0.69 s at `ea7d540` (`seq54-c3-{1,2,3}.out:7`,
 `seq54-head-{1,2,3}.out:7`); the preceding `syncfs` 0.57, 0.55 and
 3.70 s and 0.65, 0.65 and 0.55 s (`:6`). Five runs of six agree within
 two hundredths, on both trees; one slow write and one slow sync, one on
@@ -25082,7 +25082,7 @@ each tree, do not repeat. seq23's four runs on 2026-11-09 read 0.64 to
 0.67 s on C3 and the tree before it. No `src/` commit since C3 changes
 a plain file's write: the code is the sync thread, the unmount's scrap
 count, `->getattr`'s count of unflushed blocks and LOCKDEBUG-only seek
-code (`git diff 248e9ef 09a766b -- src/`). The write path did not slow,
+code (`git diff 43e381a ea7d540 -- src/`). The write path did not slow,
 and seq46's 563 (0.91 s) is a slow run of the same kind.
 
 ext4's and btrfs's writes in the same runs read 403 to 2133 and 220 to
@@ -25094,7 +25094,7 @@ MiB/s against DragonFly's 895 to 1107 reading the same file
 (`:15`, `:35`), 5.1 to 6.5 times within each run, where 2026-09-07
 read about six.
 
-**million-tree.sh** (seq55, `p7-notes/seq55.sh`), at `09a766b` on
+**million-tree.sh** (seq55, `p7-notes/seq55.sh`), at `ea7d540` on
 `h2debug-7.3tls` with lockdep and kmemleak on, defaults: 1000000 files
 under 1000 directories created by one writer in 2149 s
 (`seq55-tree.out:1-2`, `:7`), counted 1000000 after the remount with
@@ -25125,13 +25125,13 @@ erofs reference did not run, `mkfs.erofs` not being installed (`:44`);
 it is a read rate, and the content check does not use it.
 
 **The host instruments on 1.0.98's source**
-(`p7-notes/h1-instruments-20261112.log`, at `c38433d` on the plain 7.3
-tree, `:1`). The range from `efa09a6` changed five files under `src/`,
+(`p7-notes/h1-instruments-20261112.log`, at `aa45384` on the plain 7.3
+tree, `:1`). The range from `5d5c85c` changed five files under `src/`,
 255 lines added and 26 removed, and the record held no reading of them
 by these three. `make W=1` read 0 warnings (`:3`). `smatch` reported its
 planted double free and 59 lines over 22 files (`:5`, `:65`), 44 of
 them the kernel header's static assertion; the other 15, with their
-line numbers removed, are the 15 of a run at `efa09a6` in a clean
+line numbers removed, are the 15 of a run at `5d5c85c` in a clean
 checkout (`h1-smatch-base-efa09a6.log:1`, `:62`). The analyzer over its
 default seven files read 15 candidates
 (`h1-instruments-20261112.log:91`): the plain tree's known store in
@@ -25141,7 +25141,7 @@ default seven files read 15 candidates
 (`h1-analyze-tls-20261112.log:17`). Over the four `.c` files the range
 changed, `hammer2_synchro.c` and `hammer2_xops.c` outside that default
 and `hammer2_vfsops.c` and `hammer2_vnops.c` inside it, it read 12
-candidates on the TLS tree at `efa09a6` and 12 at `c38433d`
+candidates on the TLS tree at `5d5c85c` and 12 at `aa45384`
 (`h1-analyze-range-base-efa09a6.log:18`,
 `h1-analyze-range-head-c38433d.log:18`), the same by file and message.
 Both comparisons drop line numbers, so a candidate that left one line
@@ -25155,40 +25155,40 @@ tree moves. It was. `script/test-citations.sh` now reads the history of
 `doc/history/` for a line a commit changed in nothing but a line citation
 (a number after `:`, or after a `.c` or `.h` name closed by a backtick
 and a space, with its range or its list), and over the history up to
-`183ee6e` (`H2_RENUMBER_RANGE=183ee6e`, output kept as
+`d9f4944` (`H2_RENUMBER_RANGE=d9f4944`, output kept as
 `p7-notes/record-renumber-gate-183ee6e-r2.out`) it finds 130 such lines
 in 16 of the 538 commits that touched the directory (`:19`).
 
 Nine of the sixteen also changed `src/`. In eight of them the 121 lines
-are the record following the tree: `50de756` 1, `7a2dd0b` 16, `cb5245a`
-9, `f09e415` 1, `ea0f69f` 1, `ce7b2d0` 1, `4cded09` 5 and `f353909` 87
-(`:7-12`, `:15`, `:16`). The ninth, `2132faa`, changed one line by hand
+are the record following the tree: `6ae71ad` 1, `61f3a7a` 16, `d64519b`
+9, `03e6855` 1, `d12b082` 1, `f5f5318` 1, `7e1a670` 5 and `62b184a` 87
+(`:7-12`, `:15`, `:16`). The ninth, `f13c9b1`, changed one line by hand
 and is read with the hand edits below. For seven of the eight a script
 outside this repository carried each old number through its commit's
 own `src/` hunks and got the new one, 120 of 120
 (`p7-notes/record-renumber-classify.py`, output
 `record-renumber-classify-183ee6e.out:6-10`, `:13`, `:14`, `:16`); that
-classing cannot be rerun from this tree. `ce7b2d0`'s one line fails that
+classing cannot be rerun from this tree. `f5f5318`'s one line fails that
 test and is a remap all the same, made by content: it took
-`hammer2_vnops.c:2261` to `:2285`, and the line at 2285 in `ce7b2d0` is
-the line at 2261 in `ea0f69f`, ` * write iterator opened.` in both
-(`git show ea0f69f:src/sys/fs/hammer2/hammer2_vnops.c`, and the same of
-`ce7b2d0`). The 121 edits fell on 101 lines, 14 of them twice and one
+`hammer2_vnops.c:2261` to `:2285`, and the line at 2285 in `f5f5318` is
+the line at 2261 in `d12b082`, ` * write iterator opened.` in both
+(`git show d12b082:src/sys/fs/hammer2/hammer2_vnops.c`, and the same of
+`f5f5318`). The 121 edits fell on 101 lines, 14 of them twice and one
 seven times (`p7-notes/record-restore-check.out:1`,
 `record-renumber-chains.out:1`).
 
 Two of the 101 show what a remap does to a dated line. The table of
 seq14 and seq15 cites lines of `n10-6-seq14.log`, a run log that no
-source hunk describes. `5459c07` wrote `33.25 ms` beside `:1238`, and
+source hunk describes. `bcc753c` wrote `33.25 ms` beside `:1238`, and
 line 1238 of that log reads `time dense-hole median-ns 33248426 n 10`;
-`f353909` made it `:1353`, and the log has 1293 lines. The sentence
-naming `hammer2_fiemap()` was written by `54116c0` with
+`62b184a` made it `:1353`, and the log has 1293 lines. The sentence
+naming `hammer2_fiemap()` was written by `245a2d5` with
 `hammer2_vnops.c:2426`, the line the function's name is on at that
 commit, and seven edits later read `:2334`
-(`record-renumber-chains.out:2-9`), which at `183ee6e` is a blank line
+(`record-renumber-chains.out:2-9`), which at `d9f4944` is a blank line
 inside `hammer2_fallocate_locked()`, `hammer2_fiemap()` being lines 3008
 to 3128 there. The number had left the function before the chain's end:
-`cb5245a` carried `:2406` to `:2238`, and in `cb5245a` the function is
+`d64519b` carried `:2406` to `:2238`, and in `d64519b` the function is
 lines 2507 to 2625.
 
 No gate asked for it. Until this entry's commit the gate read no
@@ -25208,7 +25208,7 @@ touched, the commit's own gate exits 1 for all eight
 (`record-renumber-cause-tree.sh`, output
 `record-renumber-cause-tree.out:1`, `:10`, `:20`, `:30`, `:39`, `:48`,
 `:57`, `:66`). The failures are in `doc/CLUSTER_PROTOCOL_DESIGN.md` and
-`doc/SYNC_DESIGN.md`, and for `f353909` in `doc/README.status.md` as
+`doc/SYNC_DESIGN.md`, and for `62b184a` in `doc/README.status.md` as
 well: 15 table rows over three of the commits (`:15`, `:25`, `:71`) and
 from 8 to 264 prose citations in each (`:3`, `:12`, `:22`, `:32`, `:41`,
 `:50`, `:59`, `:68`). No failure names this record, whose 166 to 193
@@ -25216,14 +25216,14 @@ citations each run lists as read by neither half (`:9`, `:19`, `:29`,
 `:38`, `:47`, `:56`, `:65`, `:76`). As a control the eight parents were
 read as they were committed, with none of the commit's source laid over
 them, and seven pass (`record-renumber-cause-control.out:1`, `:4`, `:7`,
-`:10`, `:13`, `:19`, `:22`). The eighth, `d933232`, the parent of
-`ce7b2d0`, already fails on the same count of 10 prose citations
+`:10`, `:13`, `:19`, `:22`). The eighth, `f9e8f4f`, the parent of
+`f5f5318`, already fails on the same count of 10 prose citations
 (`:16-18`; `record-renumber-cause-tree.out:48-50`): the documents had
 been failing since an earlier commit, and that commit's own source
 change adds none to the count. The record was renumbered along with the
 documents that failed.
 
-For `f353909` the tool is `p8-notes/tools/remap_citations.py`. A search
+For `62b184a` the tool is `p8-notes/tools/remap_citations.py`. A search
 of `p7-notes` and the directories under it for a file with `remap` in
 its name that is no script finds thirteen
 (`p7-notes/record-remap-outputs.out:2-14`), and five of them, all
@@ -25237,7 +25237,7 @@ no output naming this record was found.
 The rows naming a function show the arithmetic did not hold either. The
 gate now reads a row whose first cell is a line and a function
 (`` `file:N` `symbol()` ``) for whether the line is inside that
-function, and that gate, run on a checkout of `183ee6e`, whose own
+function, and that gate, run on a checkout of `d9f4944`, whose own
 script has no such reading, fails 13 of the 23 lines such rows cite
 (`p7-notes/two-cell-at-183ee6e-r2.out:2-14`, `:17`).
 
@@ -25246,17 +25246,17 @@ had before the first of the eight commits, and none is left at a
 remapped one (`record-restore-check.out:1`, `:3`). Three tables are
 wrapped in the markers that pin a region to a commit, so the gate reads
 them against the source their runs read: the first smatch run at
-`ab88d17` and the message core's smatch rows at `0073ebc`, the commits
+`ab88d17` and the message core's smatch rows at `63b7a83`, the commits
 that wrote those tables and changed nothing under `src/`, and the
-coccinelle candidates at `6ec0430`, the commit their section says the
+coccinelle candidates at `8aa2773`, the commit their section says the
 run read. With the lines back and the pins in, all 23 lines are inside
 their functions.
 
-The nine lines of the other eight commits (`8dd3ce8`, `2132faa`,
-`db1b6d1`, `fb10f39` twice, `fb990df`, `1a24d0f`, `9619c28`, `5493952`;
+The nine lines of the other eight commits (`7d5ac4f`, `f13c9b1`,
+`a2f0718`, `61e7a8e` twice, `71d8cff`, `fa1ae98`, `fdd0f2a`, `351e7d1`;
 `record-renumber-gate-183ee6e-r2.out:3-6`, `:13`, `:14`, `:17`, `:18`)
 are a number changed by hand, and are left as made. Seven of those
-commits changed nothing under `src/`; `2132faa` changed three lines of
+commits changed nothing under `src/`; `f13c9b1` changed three lines of
 `hammer2_synchro.c` at 2168 for three, which moves no line above them.
 Each was read against what it cites at the commit that wrote the first
 text and at the commit that made the second
@@ -25264,28 +25264,28 @@ text and at the commit that made the second
 `record-hand-edits-reread.out`). Eight corrected a number that was wrong
 when written, the source or the log being the same at both commits:
 
-- `8dd3ce8` took `hammer2_chain.c:3416` to `:3453`; at `166ca00`, which
+- `7d5ac4f` took `hammer2_chain.c:3416` to `:3453`; at `0502f00`, which
   wrote the sentence, line 3416 is inside the comment on the atomic
   removal and line 3453 is the rule the sentence quotes.
-- `2132faa` took `hammer2_synchro.c` 946-949 to 947-950; the comment's
+- `f13c9b1` took `hammer2_synchro.c` 946-949 to 947-950; the comment's
   measured sentence is lines 947 to 950 (`:5-8`, `:13-16`).
-- `db1b6d1` took DragonFly's `hammer2_iocom.c:376` to `:375`; the mark
+- `a2f0718` took DragonFly's `hammer2_iocom.c:376` to `:375`; the mark
   is on line 375 of the DragonFly clone the output names (`:19`, `:21`).
-- `fb10f39` took the put of the transaction's reference from `:1456` to
+- `61e7a8e` took the put of the transaction's reference from `:1456` to
   `:1458` of `hammer2_remote.c`; the put is on line 1458 (`:30`, `:37`).
-- `fb990df` took `hammer2_vop_fsync()` from 1431-1470 to 1431-1472; the
+- `71d8cff` took `hammer2_vop_fsync()` from 1431-1470 to 1431-1472; the
   closing brace is on line 1472 (`:62`, `:64`).
-- `1a24d0f` took the call of `hammer2_base_delete()` from
+- `fa1ae98` took the call of `hammer2_base_delete()` from
   `hammer2_chain.c:3507` to `:3508`; the call is on line 3508 (`:69`,
   `:73`).
-- `9619c28` widened the seq53 fix row's line 84108 of its kernel log to
+- `fdd0f2a` widened the seq53 fix row's line 84108 of its kernel log to
   84108-84111; the `completed` line the row quotes is 84111 (`:82`).
-- `5493952` took the seq52 control row's first two lines of its kernel
+- `351e7d1` took the seq52 control row's first two lines of its kernel
   log from 69492 and 69497 to 69497 and 69498; 69492 is a `sync_insert`
   line, and the census and the failed round are on 69497 and 69498
   (`:89`, `:94`, `:95`).
 
-The ninth is no better at either text. `fb10f39` widened
+The ninth is no better at either text. `61e7a8e` widened
 `wire-run-20261103-160942-b.klog:1894-1905` to end at 1907, and the
 sentence quotes the report's first line, its RIP and RBX 0: those are
 lines 1894, 1905 and 1908 (`:44`, `:55`, `:58`), so both ranges stop
@@ -25309,7 +25309,7 @@ in a newline matched neither `*.md` nor anything else the gate asked for.
 Such a document was outside the listing before any count of it was taken:
 none of its rows or citations entered either half's count, nothing named
 it, and the run exited 0. It is not a hypothetical shape. On a clone of
-`68e9f63b` with the real `doc/IO_MODEL.md` removed and its path plus a
+`87c26c3d` with the real `doc/IO_MODEL.md` removed and its path plus a
 newline carrying a body whose citations point past the end of their files, the gate read 26
 rows and 623 prose citations against the clean tree's 38 and 636, and
 exited 0, with the name staged and with it committed
@@ -25387,7 +25387,7 @@ fail it at exactly one file
 still agree byte for byte
 (`p7-notes/r14fix/shells-cmp-tmpdir-fix.out`).
 
-The readings are taken at `b1d10dea`, the last change to the gate this
+The readings are taken at `46829851`, the last change to the gate this
 entry describes, in a clone holding no other change; the gate there is
 sha256 `1f2e41f6`, as each run's header says. The selftest is 908 `ok`
 lines in each of the wrapper's five lanes: bash 5.3.20, dash 0.5.13.3,
@@ -25419,17 +25419,17 @@ other flag removal fails.
 Two runs this entry cited before are superseded by those. A wrapper run
 and a mutation run of 143, `p7-notes/r14fix/shells-20261115.out` and
 `p7-notes/r14fix/citations-mutations-20261115.out`, read the gate of
-sha256 `43571886`. Their headers give the tree as `5fd2de0a`, the
-wrapper's with one changed file; the gate `5fd2de0a` commits hashes `c15b2592`
-(`gate-hash-sweep-20261115.out`, where `5fd2de0a` changes no gate and the
-last commit before it that does is `57c24e15`), so the gate they read
+sha256 `43571886`. Their headers give the tree as `01f04cd0`, the
+wrapper's with one changed file; the gate `01f04cd0` commits hashes `c15b2592`
+(`gate-hash-sweep-20261115.out`, where `01f04cd0` changes no gate and the
+last commit before it that does is `9c0d92ac`), so the gate they read
 was a change in the working tree that no commit on `HEAD`'s history
 holds. The gate's later fixtures change both counts.
 
 The mutation run recorded first,
 `p7-notes/citations-mutations-name-handling.out`, was taken at a gate no
 commit holds. Its own header gives that gate sha256 `0deb9ef`, the file
-is kept as `p7-notes/r14fix/gate-0deb9ef.sh`, and the gate `41b4a878`
+is kept as `p7-notes/r14fix/gate-0deb9ef.sh`, and the gate `d40fa3f6`
 commits hashes `63f719f5`; no commit on any ref holds `0deb9ef`
 (`p7-notes/r14fix/gate-hash-sweep-20261115.out`, the hash of the gate
 at every commit that changed it). The two differ in comments, in the
@@ -25439,7 +25439,7 @@ lane's verdict moved with the other seven. The run passed one mutation,
 `flag-no-ext-diff-removed-at-2347`. `flag-no-textconv-removed-at-1864`
 failed in it, on one line, `a run left 5 temporary file(s) behind (872
 before, 877 after)`, which is the fixture's count and no reading about
-the flag. The same mutation, at line 1889 of the gate `b1d10dea`
+the flag. The same mutation, at line 1889 of the gate `46829851`
 commits, passes, for the reason given above.
 
 A wrapper run this entry first cited for the shells,
@@ -25489,7 +25489,7 @@ record by record, and fails on a name holding any byte outside
 tool given the name reads as an option. The entry above fixed one reader
 of such a name; this refuses the name for every reader. On the tree it
 reads 318 names and exits 0 under bash, dash and busybox ash. In clones
-of `79f528c3` with the gate copied in
+of `c573738a` with the gate copied in
 (`p7-notes/r14fix/names-fixture-20261116.out`, made by the script of the
 same name beside it), a name `a b`, one holding a newline (printed
 `c\nd`) and one named `--x.md`, each added at the root, fail with the
@@ -25529,7 +25529,7 @@ and loaded by `insmod` (`dm-load.sh` and its outputs in the same
 directory). The prediction was written before either run
 (`expected-flakey-20261116.md`). Without the targets loaded, 0 of 65 ran
 and the harness exited 2 (`flakey-run1-nomodules-20261116.out`); with
-them, on `h2debug-7.3tls` at `2d97223e`, 52 ran, 5 passed and 47 failed
+them, on `h2debug-7.3tls` at `fbf2c7fc`, 52 ran, 5 passed and 47 failed
 with the kernel log clean (`flakey-run2-modules-20261116.out`, results in
 `fixtures/xfstests-results-20261116-070217`). Classed per test from its
 `.out.bad` (`flakey-run2-classes-20261116.txt`): 19 stopped on
@@ -25561,19 +25561,19 @@ completes an empty flush on such a device with `BLK_STS_OK`
 (`block/blk-core.c`, `submit_bio_noacct()`), as the flush before the
 header already relied on.
 
-The changes. `28424c54` gives directories `hammer2_vop_fsync()`.
-`6cbde3dc` has `fsync` run `hammer2_vfs_sync_pmp()` and
+The changes. `2f9cfa4a` gives directories `hammer2_vop_fsync()`.
+`8735d1f2` has `fsync` run `hammer2_vfs_sync_pmp()` and
 `hammer2_vfs_sync_devs()` after its own flush, under
 `sb_start_intwrite()`, adds a leg to `hammer2_sync_error()` setting the
 PFS root's sync error on the superblock, which did nothing (below), and
 has `fsync` read the superblock's error sequence through the descriptor's
-cursor. `6e0eab75` issues a cache flush after the
-header write. `10578ac3` shares one commit among concurrent callers.
-`7ae7bcb8` retires the `DEFER` over `hammer2_vfs_sync_devs()`, whose
+cursor. `532b6f59` issues a cache flush after the
+header write. `02c8bf75` shares one commit among concurrent callers.
+`d20dadb2` retires the `DEFER` over `hammer2_vfs_sync_devs()`, whose
 trigger the latency run below met and whose premise the commit removed.
-`205498cc` is an instrument fix, below.
+`c5f9db5f` is an instrument fix, below.
 
-The directory `fsync` alone, at `28424c54` on `h2debug-7.3tls`
+The directory `fsync` alone, at `2f9cfa4a` on `h2debug-7.3tls`
 (`flakey-run3-dirfsync-20261116.out`, results
 `fixtures/xfstests-results-20261116-131254`): 52 ran, 46 failed,
 generic/557 passed, and no `.out.bad` holds `Invalid argument` where run 2
@@ -25582,7 +25582,7 @@ that a directory `fsync` without the commit is a false acknowledgment:
 generic/056's file is absent, and generic/065 reads five links and two
 files missing (its `.out.bad`, lines 11 to 17).
 
-With the commit and the header flush, at `6e0eab75`: 52 ran and 51 passed
+With the commit and the header flush, at `532b6f59`: 52 ran and 51 passed
 on `h2debug-7.3tls` (`flakey-run4-commit-20261116.out`, results
 `fixtures/xfstests-results-20261116-132248`) and on `h2kasan-7.3tls`
 (`flakey-run5-kasan-20261116.out`, results
@@ -25604,16 +25604,16 @@ exclude list's preallocation group.
 
 A freeze. `freeze-fsync.sh` writes a file, freezes the volume, runs `fsync`
 in a child and reads whether it is still running three seconds later,
-then thaws. At `6e0eab75` the `fsync` was blocked in 5 of 5 rounds and
-returned 0 after the thaw (`freeze-fsync-B-20261116.out`); on `28424c54`,
+then thaws. At `532b6f59` the `fsync` was blocked in 5 of 5 rounds and
+returned 0 after the thaw (`freeze-fsync-B-20261116.out`); on `2f9cfa4a`,
 the control, it returned while frozen in 5 of 5
 (`freeze-fsync-control-20261116.out`). Lockdep reported nothing.
 
 The header's flush. `trace-fsync.sh` records the `block_rq_issue` events
 of one `fsync` after an overwrite of 4 KiB in an existing file and after a
-new 4 KiB file. At `6e0eab75` both read the data writes, a flush, the
+new 4 KiB file. At `532b6f59` both read the data writes, a flush, the
 volume header (sector 0 for the first, 4194304 for the second), and a
-second flush (`trace-fsync-BD-20261116.out`); at `6cbde3dc`, the control,
+second flush (`trace-fsync-BD-20261116.out`); at `8735d1f2`, the control,
 the header is the last request (`trace-fsync-Bonly-control-20261116.out`).
 The script's first run read no events, because the guest had not mounted
 tracefs, and exited 0; it now mounts it and exits 2 when the event is
@@ -25625,15 +25625,15 @@ other work, and its I/O pressure is printed beside each run; a run under
 (`fsync-cost-BD-20261116.out`). With pressure near 4, one 4 KiB write and
 `fsync` costs a median of 3488 us without the shared commit and 3445 us
 with it, against ext4's 3387 and 3403 in the same runs
-(`fsync-cost-nogroup-20261116.out` at `6e0eab75`,
+(`fsync-cost-nogroup-20261116.out` at `532b6f59`,
 `fsync-cost-group-20261116.out` built from the source committed as
-`10578ac3`, whose tree line reads the commit beneath it, since
+`02c8bf75`, whose tree line reads the commit beneath it, since
 `fsync-cost.sh` then printed no mark for an uncommitted source). Before the
-commit it was 84 us (`fsync-cost-20261116.out` at `2d97223e`). Writers
+commit it was 84 us (`fsync-cost-20261116.out` at `fbf2c7fc`). Writers
 on their own files, each writing 4 KiB and calling `fsync`, committed 263,
 273 and 254 times a second at 1, 4 and 16 threads without the shared
 commit, and 272, 528 and 1344 with it; ext4 beside them 289, 1079 and
-2036. `latency.sh` on the source committed as `10578ac3`
+2036. `latency.sh` on the source committed as `02c8bf75`
 (`latency-group-20261116.out`, which carries no tree line, since
 `latency.sh` printed none; the reading is retaken below with one): median
 write-and-`fsync` 3755 us against ext4's 3653 and btrfs's 4092, a batch of
@@ -25645,7 +25645,7 @@ An instrument defect found on the way. `xfstests.sh`, `nfsd-export.sh`,
 `WARNING:` in the guest's log, none of which a KASAN report (`BUG:
 KASAN:`) or a UBSAN one (`UBSAN:`) matches, so their runs on the sanitizer
 kernel passed whatever such a report said. `storm.sh` counted both.
-`205498cc` adds both counts to the four and requires them zero. Their
+`c5f9db5f` adds both counts to the four and requires them zero. Their
 earlier readings on a KASAN kernel are therefore readings of oopses and
 warnings only, except where an entry read the log itself; they are not
 re-read here.
@@ -25656,12 +25656,12 @@ A citation left stale. The comment at the top of
 document has held no such entry since its rewrite as a status page
 (`ff6a8e61`). Not changed here.
 
-The first closing readings, on `7ae7bcb8`'s source, each in
+The first closing readings, on `d20dadb2`'s source, each in
 `p7-notes/crash-instrument/final-<build>-<reading>-20261116.out` and
 driven by `final-batch.sh` beside them, are superseded by those of the
 section after this one. The 65 tests ran with generic/483 expunged by an
-exclude-list entry that was not yet committed (it went into `ffdb11db`);
-that batch's tree line read `src/` alone, so its output names `7ae7bcb8`
+exclude-list entry that was not yet committed (it went into `f4d12b31`);
+that batch's tree line read `src/` alone, so its output names `d20dadb2`
 without the edit. 64 were named: on `h2debug-7.3tls` and on
 `h2kasan-7.3tls` alike, 51 ran, 51 passed and 13 were not run for a
 feature the port lacks, and the harness's log line, which now counts
@@ -25676,7 +25676,7 @@ HAMMER2 file before or after a clean remount, where ext4 beside it, the
 control that the reading can show one, reads an unwritten extent over
 sectors 512 to 2559 both times; and `cluster-sync.sh` passed 60 of 60
 checks, the slave matching the master over 40055 file entries, with
-kmemleak reporting nothing of hammer2's. In a worktree at `7ae7bcb8`
+kmemleak reporting nothing of hammer2's. In a worktree at `d20dadb2`
 against `linux-7.3-tls`: `make W=1` printed no warning; `analyze.sh`
 printed 8 candidates, the same set by file and message as its run of
 2026-11-12 (`p7-notes/h1-analyze-tls-20261112.log`); `smatch.sh` printed
@@ -25694,7 +25694,7 @@ own file and log a record to tmpfs once its `fsync` returns, reads the
 log's length after a set time, switches the table to drop every write
 with `suspend --nolockfs` as xfstests' `_load_flakey_table` does, and
 after a remount requires every record logged before the read. On
-`h2debug-7.3tls` at `ffdb11db`, 3 rounds of 8 writers for 10 s: 7889,
+`h2debug-7.3tls` at `f4d12b31`, 3 rounds of 8 writers for 10 s: 7889,
 9018 and 8120 records checked, 0 missing, the guest's log clean
 (`conc-crash-final-debug-20261116.out`). The control is a build whose
 shared commit, once it has run, marks every later caller covered: 88738
@@ -25708,17 +25708,17 @@ shipped code reads the ticket before the sync starts.
 
 ## fsync commits the volume, review round 1, 2026-11-16
 
-The series to `ffdb11db` went to review on a brief that withheld the
+The series to `f4d12b31` went to review on a brief that withheld the
 author's conclusions (`p7-notes/crash-instrument/review-fsync-round1.md`,
 FIX-FIRST: 3 defects, 6 gaps, 4 nits). Each finding was read at its line
 before it was applied. Outputs below are in `p7-notes/crash-instrument/`.
 
-The superblock leg. `6cbde3dc` made `hammer2_sync_error()` call
+The superblock leg. `8735d1f2` made `hammer2_sync_error()` call
 `errseq_set()` on the superblock for the PFS root, on the stated ground
 that the root's error reached only the root directory's mapping. The
 kernel's `mapping_set_error()` records every error on the superblock as
 well (`include/linux/pagemap.h:238-255`), so the leg did nothing and the
-ground was false. `db03a805` removes it, and the comments and
+ground was false. `517d592e` removes it, and the comments and
 `README.porting.md` now name the route that was missing, `fsync` reading
 the superblock's sequence, which is the only one a failed commit has,
 since `hammer2_vfs_sync_pmp()` returns no error.
@@ -25732,7 +25732,7 @@ copy of the module, and starts `fsfreeze -f` 1 s into the `fsync`. With
 the reference around the commit only, the control, the freeze completed
 during the held flush in 5 of 5 rounds, at 1036 to 1060 ms
 (`freeze-window-control-13e22c95.out`); with it spanning the whole of
-`fsync`, `13e22c95`, the freeze waited out the flush in 5 of 5, at 3016
+`fsync`, `04bf9458`, the freeze waited out the flush in 5 of 5, at 3016
 to 3067 ms (`freeze-window-fix-13e22c95.out`). A first version compared
 the freeze's return with the `fsync`'s, which race to the millisecond once
 the reference is released, and is kept as `-v1-ordering`.
@@ -25740,7 +25740,7 @@ the reference is released, and is kept as `-v1-ordering`.
 What each descriptor is told. `fsync-errseq.sh` (with `fsync-errseq.c`)
 writes files, opens descriptors, makes dm-flakey fail every write for one
 `fsync`, and reads every later call, on HAMMER2 and on ext4 on the same
-target, on `h2kasan-7.3tls` at `5e010f9d`
+target, on `h2kasan-7.3tls` at `9a72ee4d`
 (`fsync-errseq-kasan-5e010f9d.out`). Both report `EIO` to the failing
 `fsync`, to the first `syncfs` on a descriptor opened before it, and to
 nothing after. HAMMER2 also reports it once to an `fsync` of an unrelated
@@ -25760,18 +25760,18 @@ The sanitizer counts. A KASAN report prints no cut-here marker
 nowhere under `mm/kasan/`), and UBSAN prints one (`lib/ubsan.c:223`).
 `nix-closure.sh`, `throughput.sh`, `million-tree.sh` and `latency.sh`
 counted cut-here lines and page allocation failures only, the class
-`205498cc` fixed in four others; `1a915d1d` adds `BUG: KASAN` to theirs.
+`c5f9db5f` fixed in four others; `f0ee934b` adds `BUG: KASAN` to theirs.
 `log-count-control.sh` takes each of the eight scripts' count line out of
 the shipped text, runs it over a planted log, and reads the result through
 the script's own clean-log pattern: a benign log passes, a KASAN report
-and a UBSAN report each fail, all eight at `4e3509d3`
-(`log-count-control-4e3509d3.out`, 30 cells); at `ffdb11db` the
+and a UBSAN report each fail, all eight at `a3421281`
+(`log-count-control-4e3509d3.out`, 30 cells); at `f4d12b31` the
 four siblings pass over the KASAN report
 (`log-count-control-head-ffdb11db-20261116.out`), which is the defect
 read where it executes.
 
 The export reaches `fsync`. `nfsd-export.sh` counted the decode members
-and nothing of the commit; `5e010f9d` traces `hammer2_vop_fsync` as well
+and nothing of the commit; `9a72ee4d` traces `hammer2_vop_fsync` as well
 and requires a call on each export. On an nfsd build of the kernel of
 record (`h2debug-7.3tls`'s configuration with nfsd and the NFS client
 added, `build-nfsd-kernel.sh`, booted as `h2nfsd-7.3tls` by
@@ -25790,12 +25790,12 @@ commit: `hammer2_vop_fsync()` drops the inode lock before it, and
 PFS sync more often, which is more exposure to the candidate and not a new
 shape of it; `cluster-sync.sh` passed below.
 
-The closing readings, on the module source of `13e22c95`, which is also
-that of `5e010f9d` and `4e3509d3` (the commits after it change scripts and
+The closing readings, on the module source of `04bf9458`, which is also
+that of `9a72ee4d` and `a3421281` (the commits after it change scripts and
 documents), each in `final-<build>-<reading>-<tree>.out` and driven by
 `final-batch.sh`, whose tree line now counts uncommitted and untracked
 paths under `src/`, `test/` and `script/` and read 0 on every batch. On
-`h2debug-7.3tls` at `13e22c95`: the 64 flakey tests, 51 ran and 51 passed,
+`h2debug-7.3tls` at `04bf9458`: the 64 flakey tests, 51 ran and 51 passed,
 13 not run for a feature, generic/483 expunged; the freeze probe blocked
 in 5 of 5 rounds and returned 0 after the thaw; the block trace reads a
 flush after the header in both cases; the preallocation probe reads no
@@ -25807,19 +25807,19 @@ cell whole and `fsck_hammer2` clean; `test-enospc.sh` as root and with
 images, 40 mounted, 10 refused, 0 faulted, 0 with a kernel report;
 `cluster-sync.sh` 60 of 60, kmemleak reporting nothing of hammer2's. The
 guest's log after the batch held no KASAN, UBSAN, `BUG:`, `WARNING:`,
-lockdep or hung-task line. On `h2kasan-7.3tls` at `4e3509d3`: the flakey
+lockdep or hung-task line. On `h2kasan-7.3tls` at `a3421281`: the flakey
 tests the same, 51 of 51; `conc-crash.sh` 7305 records, 0 missing;
 `storm.sh`, `test-enospc.sh` both ways and `test-fixtures.sh` clean; the
-log after the batch the same. A first KASAN batch at `5e010f9d` was
+log after the batch the same. A first KASAN batch at `9a72ee4d` was
 stopped during its flakey tests to read the error reporting first, and
-is kept as `-stopped`. Without the guest, at `4e3509d3` against
+is kept as `-stopped`. Without the guest, at `a3421281` against
 `linux-7.3-tls`: `make W=1` printed no warning; `analyze.sh` printed 8
 candidates and `smatch.sh` 15 findings outside the `neighbour.h`
 assertion, each the same set by file, function and message as the
 2026-11-16 runs (`final-instruments-compare-4e3509d3.out`); the compile
 database holds 24 entries, as `hammer2-y` names 24 objects.
 
-Cost on `h2release-7.3tls` at `4e3509d3`, three runs of `fsync-cost.sh`,
+Cost on `h2release-7.3tls` at `a3421281`, three runs of `fsync-cost.sh`,
 which now also times `fdatasync` and writes through an `O_DSYNC`
 descriptor, with the host's I/O pressure printed beside each
 (`fsync-cost-4e3509d3.out`, `-r2`, `-r3`). One write and `fsync`: 3719,
@@ -25847,11 +25847,11 @@ of eight writes and one `fsync` 4114 us against 4242 and 4065.
 
 `conc-replay.sh` puts the volume on dm-log-writes, runs eight writers
 doing `pwrite` and `fsync` for 5 s, then replays the log to every flush
-and mounts each replay read-only. At `4e3509d3`, 2 of 3 runs left a
+and mounts each replay read-only. At `a3421281`, 2 of 3 runs left a
 flush boundary that did not mount: `hammer2_chain_testcheck` failed on
 the super-root and `hammer2_get_tree` gave up reading it
 (`conc-flush-head-4e3509d3-r{1,2,3}.out`). The tree before the series,
-`2d97223e`, with a `sync` loop running beside the writers to supply the
+`fbf2c7fc`, with a `sync` loop running beside the writers to supply the
 commits its `fsync` did not make, failed 3 of 3
 (`conc-flush-pre-2d97223e-r{1,2,3}.out`), so the defect is older than
 the series and the series reached it more often. The first log decoded
@@ -25864,7 +25864,7 @@ record whose block the log had written once, with zeros in that slot,
 before the header and not again, which is a shape and not evidence about
 the shipped `fsync`. The shipped tree's own kept case is
 `fixtures/lw-nomount-20261116-194238/`, from the first probe control
-below (`4e3509d3` with the read-only probe placed), and the probe's
+below (`a3421281` with the read-only probe placed), and the probe's
 readings are what this entry rests on. Of the other kept directories,
 `-184359` and `-184530` are the pre-series runs and `-183003` another
 alternate-arm run.
@@ -25881,7 +25881,7 @@ guest's kernel ring before the count was read, and its zero meant
 nothing; `conc-replay.sh` now keeps the writer phase's log before the
 replays, and every arm below was run again with the count read from it
 and the number of checks printed beside the mismatches. On
-`h2release-7.3tls`, control `4e3509d3`, three runs: 2 left a boundary
+`h2release-7.3tls`, control `a3421281`, three runs: 2 left a boundary
 that did not mount, the probe read 4 mismatches in at least 4160 checks,
 and the `mir` each failing replay named is among them
 (`sroot-probe-control-4e3509d3-r2.out`; the first control,
@@ -25899,7 +25899,7 @@ its dio: writeback cleans it while the dio is referenced, a chain
 modified afterwards sets `DIO_DIRTY` and nothing else, and when another
 chain in the same 64 KiB block holds the dio past the volume flush's
 `sync_blockdev()`, the header is written naming bytes that are only in
-memory. `7f60cd99` has `hammer2_io_putblk()` mark a dirty dio's folio
+memory. `4a42db98` has `hammer2_io_putblk()` mark a dirty dio's folio
 dirty on every drop and offer a dio held in the port's own buffer back
 to the page cache the same way, so a chain's release puts its changes in
 the dirty set, and the flusher releases each chain before the writeback
@@ -25909,7 +25909,7 @@ device skips a buffer a dio still holds, and so can name an unwritten
 block the same way, is a candidate read from its source and not
 measured.
 
-The fix at `7f60cd99`, run again with the current instrument after a
+The fix at `4a42db98`, run again with the current instrument after a
 first pair of fix arms, built from the same source before an amend added
 documents and since left unreachable, had read the same: six runs, three
 plain and three with the `sync` loop, 0 mismatches in at least 6720
@@ -25929,8 +25929,8 @@ log with `dmesg -w` from the module's load to its unload and counts the
 capture: on `h2debug-7.3tls` the three runs below captured 5420, 5503
 and 5072 lines while the ring held 1264 to 1266 at the end.
 
-The closing readings at `2e366c82`, whose module source is that of
-`7f60cd99`, each in `final-<build>-<reading>-2e366c82.out`, the tree line
+The closing readings at `8fc57257`, whose module source is that of
+`4a42db98`, each in `final-<build>-<reading>-2e366c82.out`, the tree line
 reading 0 uncommitted paths. On `h2debug-7.3tls`: the flakey tests, 51
 of 51 executed passed, 13 not run for a feature, generic/483 expunged;
 the freeze probe blocked in 5 of 5 rounds; `conc-crash.sh` 3 rounds of 8
@@ -25946,23 +25946,23 @@ media; knob 3, 9 of 9, the device byte-identical to the sync before the
 fault. The guest's log after the batch held no KASAN, UBSAN, `BUG:`,
 `WARNING:`, lockdep or hung-task line.
 `cluster-sync.sh` read kmemleak reporting nothing of hammer2's after the
-unload. On `h2kasan-7.3tls` at `2e366c82`: the flakey tests, 51 of 51;
+unload. On `h2kasan-7.3tls` at `8fc57257`: the flakey tests, 51 of 51;
 `conc-crash.sh` 3 rounds, 17032 records checked, 0 missing; `storm.sh`,
 `test-enospc.sh` both ways and `test-fixtures.sh` clean;
 `conc-replay.sh` three runs, 90 marks with no record missing and 2776
 flush boundaries all mounted; the log after the batch the same. Without
-the guest, at `2e366c82` against `linux-7.3-tls`: `make W=1` was run with
+the guest, at `8fc57257` against `linux-7.3-tls`: `make W=1` was run with
 `-s` into `final-w1-2e366c82.out`, which is empty and so cannot show the
 build took place, and its count was printed to the terminal only; the
 reading is retaken at the next tip below with make's own lines kept;
 `analyze.sh` 8 candidates and `smatch.sh` 15 findings outside
 the `neighbour.h` assertion, the same sets by file, function and message
-as at `4e3509d3` (`final-instruments-compare-2e366c82.out`); the compile
+as at `a3421281` (`final-instruments-compare-2e366c82.out`); the compile
 database holds 24 entries, as `hammer2-y` names 24 objects.
 
 ## fsync commits the volume, review round 2, 2026-11-17
 
-The series to `f37633e3` went to a second review on a fresh brief
+The series to `5b31ca69` went to a second review on a fresh brief
 (`p7-notes/crash-instrument/review-fsync-round2.md`, FIX-FIRST: 3
 defects, 3 gaps, 6 nits); the first dispatch of that round ended when its
 model chain failed and left no file. Each finding was read at its line;
@@ -25970,11 +25970,11 @@ model chain failed and left no file. Each finding was read at its line;
 what was refused and why. Outputs below are in `p7-notes/crash-instrument/`
 and were taken on `h2release-7.3tls` unless named otherwise.
 
-The buffer path. `7f60cd99` offered a dio held in the port's own buffer
+The buffer path. `4a42db98` offered a dio held in the port's own buffer
 back to the page cache at every drop of a dirty dio, which copies the
 whole block, and when the page cache refuses it, as it always does under
 `io_buf_only=1`, writes it synchronously, under the dio's lock and on a
-reader's drop as on a writer's. `e8864cb8` keeps the folio mark at every
+reader's drop as on a writer's. `efe74278` keeps the folio mark at every
 drop and moves the buffer's push to the volume flush: before its
 writeback it pushes each dio still referenced, dirty and held in a
 buffer, once, gated on a per-device count of such dios, so the walk is
@@ -25984,11 +25984,11 @@ What the probe could not separate, and the reading that does.
 `sroot-probe.sh` read the block after the writeback only; it now also
 reads the super-root dio before the writeback and counts the hazard,
 referenced and `DIO_DIRTY` with its folio clean. On the control
-`4e3509d3`, three runs: 11 mismatches and 11 hazards, every mismatch's
+`a3421281`, three runs: 11 mismatches and 11 hazards, every mismatch's
 earlier state 1 reference, `DIO_DIRTY` set and the folio clean, each
 run's hazards equal to its mismatches, and every run left a flush
 boundary that did not mount (`sroot-probe-control-4e3509d3-snap.out`).
-On `e8864cb8`, six runs, three of them with the `sync` loop: 0 and 0 in
+On `efe74278`, six runs, three of them with the `sync` loop: 0 and 0 in
 at least 8448 checks, 17330 flush boundaries mounted
 (`sroot-probe-fix-e8864cb8.out`, `-fix-syncloop-e8864cb8.out`). In
 buffer mode the control read 0 hazards in at least 2176 checks
@@ -26010,12 +26010,12 @@ reading in buffer mode, since the push writes the block and leaves the
 dio dirty and held in its buffer.
 
 The ticket order at the tip. The controls `conc-replay.sh` reads them by
-were last run at `ffdb11db`. Rerun at `e8864cb8` on `h2debug-7.3tls`,
+were last run at `f4d12b31`. Rerun at `efe74278` on `h2debug-7.3tls`,
 each output naming its module's hash: the skip arm lost 30 of 30 marked
 records, the alternate arm 23 of 30, and the late arm 0 of 23 while 333
 callers in 48 commits were marked covered by a commit that read their
 ticket too late (`conc-replay-{skip,alternate,late}-e8864cb8.out`). The
-replay's marks cannot see the late ordering, as at `ffdb11db`; only the
+replay's marks cannot see the late ordering, as at `f4d12b31`; only the
 mutant's own count of wrongly covered callers shows it.
 A first attempt on `h2release-7.3tls` ended in the guest's OOM killer
 five seconds into the skip arm: dm-log-writes keeps a page per logged
@@ -26025,18 +26025,18 @@ writers outran 3.7 GB; the report put about 3.4 GB in neither slab nor
 page cache. The guest boots with an 8 MiB kernel ring since this round
 (it was 128 KiB), which every log count after it reads.
 
-Without the guest, at `e8864cb8` against `linux-7.3-tls`: `make W=1`
+Without the guest, at `efe74278` against `linux-7.3-tls`: `make W=1`
 compiled 24 objects with no warning, make's own lines kept in the file
 (`final-w1-e8864cb8.out`); `analyze.sh` 8 candidates and `smatch.sh` 15,
-the same sets by file, function and message as at `4e3509d3`
+the same sets by file, function and message as at `a3421281`
 (`final-instruments-compare-e8864cb8.out`, by `instruments-compare.py`);
 the compile database 24 entries. `test-checkpatch.sh` moved from 1679
-to 1680 at `7ea5758b`, which the commit before it had not run: the
-prototype `e8864cb8` added leaves its argument unnamed as every
+to 1680 at `5938f1c2`, which the commit before it had not run: the
+prototype `efe74278` added leaves its argument unnamed as every
 prototype in `hammer2.h` does, and the baseline records it.
 
-The closing readings at `7ea5758b`, whose module source is that of
-`e8864cb8`, each in `final-<build>-<reading>-7ea5758b.out`, the tree
+The closing readings at `5938f1c2`, whose module source is that of
+`efe74278`, each in `final-<build>-<reading>-7ea5758b.out`, the tree
 line reading 0 uncommitted paths and the guest's ring 8 MiB. On
 `h2debug-7.3tls`: the flakey tests, 51 of 51 executed passed, 13 not run
 for a feature, generic/483 expunged; the freeze probe blocked in 5 of 5
@@ -26068,7 +26068,7 @@ guest's ring was the configs' 128 KiB, about 1,260 lines, until
 read 0 from nothing (the section on the volume header above); the guest
 has booted with `log_buf_len=8M` since.
 
-`8e7102aa` gives each of the twenty-one the same two lines on the
+`1cda0e36` gives each of the twenty-one the same two lines on the
 guest: `echo h2ring-start > /dev/kmsg` on the line of every `dmesg -C`
 (at the start of the run in `xfstests.sh`),
 and before each count `dmesg | grep -q h2ring-start && echo ring whole
@@ -26080,16 +26080,16 @@ and a wrap is never a pass. The text has no `$` and no quote, because
 the count sites sit in quoted heredocs, unquoted ones and single-quoted
 `ssh` arguments, and one literal reads the same in all three.
 `test-inventory.sh` holds every script that clears the ring or counts a
-report to that literal. At `8e7102aa` it read text only: a clear without
+report to that literal. At `1cda0e36` it read text only: a clear without
 the marker, a script without the check and one without the refusal,
 with six mutant controls of the first ring reader. A review found it
 blind to order: a check placed after the count it guards passed it,
 though every one of the twenty-one has its checks first, read by hand.
-`944e5dce` reads each file in order, so a report count needs a check
+`e16d160e` reads each file in order, so a report count needs a check
 since the last clear, and counts clears by occurrence, `dmesg -c` among
 them, so a second clear on a marked line fails; eight controls. Whether
 a refusal is reachable is beyond a text rule, and the gate does not
-claim it. At `8e7102aa^` the rule refuses all twenty-one, each on
+claim it. At `1cda0e36^` the rule refuses all twenty-one, each on
 missing text before any control is read.
 
 Five scripts count from a stream of `/dev/kmsg` (`cluster-sync.sh`,
@@ -26138,15 +26138,15 @@ run printed more than that is recorded only where the run printed its
 group's `xfstests.sh` runs counted the whole run's log, every test's,
 and are the readings most likely to have read a wrapped ring; the next
 quick-group run reads its marker. `test-fixtures.sh` readings before
-`8e7102aa` say nothing about WARN or UBSAN reports; the fsync series'
+`1cda0e36` say nothing about WARN or UBSAN reports; the fsync series'
 closing batches read the guest's log for them separately, as the
 section above says.
 
-The control, `ring-flood.sh` (`ace0ec68`), on `h2debug-7.3tls` through
+The control, `ring-flood.sh` (`0ff2a148`), on `h2debug-7.3tls` through
 `xfstests.sh generic/001`, each arm in `ring-flood-<arm>-ace0ec68.out`,
 driven by `ring-flood-run.sh`, which wrote each file's header line and
 ran the `plain` arm, `xfstests.sh` with no file installed; its log is
-`ring-flood-run-ace0ec68.log`. The tree line read `ace0ec68` clean over
+`ring-flood-run-ace0ec68.log`. The tree line read `0ff2a148` clean over
 `src`, `test` and `script`; the module (`1c0e6d00` by its sha256) was
 built by `make -s KDIR=linux-7.3-tls`, which exits 0 and prints nothing,
 so the build file is empty; the guest's ring was 8 MiB by its boot line
@@ -26174,7 +26174,7 @@ absence from the ring (the fault harnesses' landing proofs,
 `bulkfree.sh`'s pass statistics, `hpanic-contain.sh`'s device-in-error
 line, `seek-matrix.sh`'s held lines) would report a wrap as a defect
 the run never had. A marker still present at the last check means every
-count before it read a whole ring, so `3e2da8f2` puts the refusal
+count before it read a whole ring, so `0fe5dc1b` puts the refusal
 first: a run whose ring wrapped exits 2, and the failures it printed are
 shown and are not its verdict. `cluster-quorum.sh`'s kept log missing
 its marker is a could-not-read there too. The same commit has the ring
@@ -26188,10 +26188,10 @@ spelled other than `dmesg -C; echo h2ring-start > /dev/kmsg`, which is
 the one spelling it asks for. Four `kernel warnings` counters
 (`million-tree.sh`, `nix-closure.sh`, `throughput.sh`, `latency.sh`)
 read UBSAN through its cut-here line and needed no change; the six
-counters `8e7102aa` names as matching no UBSAN report are the ones that
+counters `1cda0e36` names as matching no UBSAN report are the ones that
 read neither.
 
-The control again at `3e2da8f2`, each arm in
+The control again at `0fe5dc1b`, each arm in
 `ring-flood-<arm>-3e2da8f2.out` and the driver's log in
 `ring-flood-run-3e2da8f2.log`, the same module and the 8 MiB ring by its
 boot line: no file, exit 0, `ring whole`; the plant, exit 1, `kasan 1`,
@@ -26200,7 +26200,7 @@ and no planted line left; the same on a copy without its refusal, exit
 0 over the erased plant.
 
 A third review, the last this series is given, found two paths that
-counted the ring and read no verdict from it, fixed in `d2f7b2aa`:
+counted the ring and read no verdict from it, fixed in `5c3b7d55`:
 `throughput.sh` read its ring line only in the single-writer branch, so
 a run with `H2_TP_WRITERS` above one passed over a lost marker, and
 `cluster-quorum.sh` read its scrap counts from the ring after its only
@@ -26254,24 +26254,24 @@ the same records through `dmesg -K`: 2.42.4 on the host and 2.42.2 on
 the guest print the same bytes.
 
 The guest control, `kmsg-stream-run.sh` with `kmsg-stream-guest.sh`,
-at `ebabe16d` (`kmsg-stream-run-ebabe16d.log`): the guest's whole ring
+at `3d95907e` (`kmsg-stream-run-ebabe16d.log`): the guest's whole ring
 through `--render`, 911 records and 768 dictionary lines, rendered as
 911 lines byte-identical to the guest's own `dmesg`; a reader that
 keeps up with the same flood, `stream whole` with 100000 of 100000; a
 reader whose `cat` is stopped across it, `stream COULD-NOT-READ` with
 `cat: /dev/kmsg: Broken pipe` in the stream; `--stop`, the reader and
-its `cat` gone. The first run of this control, at `bdeaf6b9`, found a
+its `cat` gone. The first run of this control, at `76476fe3`, found a
 defect in the reader: with no start marker it checked the first record
 against sequence zero before reading one, so the ring read from boot,
-which begins at record 0, printed a loss; `ebabe16d` fixed it and the
+which begins at record 0, printed a loss; `3d95907e` fixed it and the
 selftest reads a stream from record 0, which fails on the earlier
 reader.
 
-`b5b5be30` moves the five onto it. Each calls `--end`, which returns
+`2867c3dc` moves the five onto it. Each calls `--end`, which returns
 once the reader has written the end marker, so a count read after it
 reads a klog holding every record before the marker; three harnesses
 read some counts before theirs, which review round 2 found and
-`694f3e0b` moved (below). Each refuses with
+`c55f020e` moved (below). Each refuses with
 exit 2 on any `stream` line that is not whole, before
 any check reads a count; a guest half that finished without one is
 refused the same way. `cluster-wire.sh` vouches for the cut guest's
@@ -26288,12 +26288,12 @@ six controls. Those print nothing when they pass, so
 `inventory-stream-controls-b7e2ff6e.out` shows them able to fail: each
 of the rule's five checks removed from a copy of the gate in a
 worktree fails that copy on its own control, exit 1, and the gate at
-the tip run over `b5b5be30^` refuses all five harnesses as streaming
+the tip run over `2867c3dc^` refuses all five harnesses as streaming
 without the reader.
 
-The first fleet batch, at `10f5fab3` (`stream-gates-run-10f5fab3.log`),
+The first fleet batch, at `cae05bf1` (`stream-gates-run-10f5fab3.log`),
 refused every run, the plain ones included, on two defects of
-`b5b5be30`. Each harness printed `stream` before the line `--end`
+`2867c3dc`. Each harness printed `stream` before the line `--end`
 prints, which already begins with it, so the host read `stream stream
 whole`, which is not whole, and exited 2
 (`stream-gates-cluster-dmsg-10f5fab3.out` and the others; in
@@ -26306,12 +26306,12 @@ log, so the run marker fell before the stream and each count read
 there, its refusal naming `cat: /dev/kmsg: Broken pipe`; the plain
 arm's exit 2 and the plant and mutant arms' failures are what showed
 the subject broken, which is why the four arms are read together.
-`8a095257` prints `--end`'s line as it stands, under a prefix where a
+`f6d5f255` prints `--end`'s line as it stands, under a prefix where a
 harness reads several, and adds `--started`, which waits up to 10 s
 for the start marker to reach the klog; every harness calls it after
 `--start`, and the inventory rule requires it with a seventh control.
 
-The second batch, at `8a095257` (`stream-gates-run-8a095257.log`), on
+The second batch, at `f6d5f255` (`stream-gates-run-8a095257.log`), on
 `h2debug-7.3tls`. The control through `test-enospc.sh`: plain exit 0;
 plant exit 1, the planted warning counted; flood exit 2, refused with
 `the guest's kernel log stream lost records: COULD-NOT-READ: cat:
@@ -26327,7 +26327,7 @@ failed. Two keep their guest half's output, and it holds the verdict:
 `fixtures/wire-run-20261117-182801.out` has `A stream whole` and `B
 stream whole`. `cluster-sync.sh` and `sync-empty-base.sh` keep it
 nowhere, so a pass of theirs could not show that its stream was read
-rather than skipped. `b7e2ff6e`, which touches those two scripts and
+rather than skipped. `0489d709`, which touches those two scripts and
 nothing else, has each print the count of stream lines it passed on,
 and both ran again there (`stream-gates-run-b7e2ff6e.log`):
 `sync-empty-base.sh` 18 checks and `cluster-sync.sh` 60, none failed,
@@ -26352,25 +26352,25 @@ keeps the kernel's escape.
 
 ## A kernel log stream that lost records, review round 1, 2026-11-17
 
-The first review of `052aedbb..9f69644a` returned FIX-FIRST with two
+The first review of `b66d2f9d..64bd49b4` returned FIX-FIRST with two
 blocking findings and five more; each was read at its line. Applied:
 `cluster-wire.sh` read a stream line as whole only when it ended in
-` stream whole`, and `8a095257` had made the verdicts it reads mid-run
+` stream whole`, and `f6d5f255` had made the verdicts it reads mid-run
 `srcgate-stream`, `restart-stream` and `cut-precut-stream`, so every
 run under `H2_WIRE_SRCGATE` or a power cut would have exited 2 with a
 whole stream; whole is now judged on the last two words
-(`61c02fbf`). `test-inventory.sh` dropped every line naming `pkill`
+(`05ea2e05`). `test-inventory.sh` dropped every line naming `pkill`
 before it looked for a reader, so a reader on the same line as the
 `pkill` passed, and a `dmesg` written to a file matched neither
 pattern; the `pkill` command alone is cut now, any `dmesg` left in a
 streaming harness is a read of the ring, and two controls hold both
-shapes, nine in all (`654d6152`). `--started` took any start marker,
+shapes, nine in all (`7c6722bf`). `--started` took any start marker,
 an earlier run's included, before the new reader truncated the klog;
 it now waits for the marker of a reader that is running, read from
 that reader's command line, and a wait that runs out prints a stream
 line every caller refuses. `--end`'s verdict became a function the
 selftest reads on six klogs, and a klog with no start marker is named
-as that (`5e8bad36`). A selftest arm caught a defect in the first
+as that (`512f1e8c`). A selftest arm caught a defect in the first
 version of that naming before it was committed.
 
 Refused in the code and applied in the text: the finding that the
@@ -26391,10 +26391,10 @@ in `review-stream-round1-dispositions.md`.
 
 `inventory-stream-controls-61c02fbf.out`: each of the rule's five
 checks removed from a copy of the gate fails it on its own controls,
-the two new ones among them, and the gate over `b5b5be30^` refuses all
+the two new ones among them, and the gate over `2867c3dc^` refuses all
 five harnesses.
 
-The batch at `61c02fbf` (`stream-gates-run-61c02fbf.log`) added three
+The batch at `05ea2e05` (`stream-gates-run-61c02fbf.log`) added three
 runs of `cluster-wire.sh` that read a verdict mid-run. Plain, plant and
 flood read as before, plain exit 0 and the other two `ring-flood: ok`;
 the four harnesses passed
@@ -26405,14 +26405,14 @@ counted from the stream. `H2_WIRE_CUT=disconnect` exited 2 before it
 ran: the driver had not set `H2_WIRE_CUT_AT`, which that cut needs.
 `H2_WIRE_CUT=slave` read its `H cut-precut-stream whole` line and
 failed one check: A's cluster held 5311 files where the check required
-5310, both images clean and equal. `0da43830` had added the sparse
+5310, both images clean and equal. `5aa5e193` had added the sparse
 file the remote seek reads to A's fill, and no power-cut run since had
-read the check; `e815a5ce` moves the count to 5311. The mutant arm
+read the check; `f2df0094` moves the count to 5311. The mutant arm
 exited 1, not 0: the stream read as whole, as that arm requires, and
 the run failed the check that a mapped write on the full volume is
 refused, below.
 
-The batch at `e815a5ce` (`stream-gates-run-e815a5ce.log`): the mutant
+The batch at `f2df0094` (`stream-gates-run-e815a5ce.log`): the mutant
 arm exit 0 and `ring-flood: ok`, the mapped write killed by `SIGBUS`;
 `H2_WIRE_CUT=disconnect` with `H2_WIRE_CUT_AT=155` passed 45 checks and
 `H2_WIRE_CUT=slave` 44. No flow prints `restart-stream`: `restart.sh`
@@ -26422,18 +26422,18 @@ alone, where the filter passes the three prefixed whole verdicts and
 refuses a prefixed and an unprefixed `COULD-NOT-READ`.
 
 Found beside it, and not this increment's: in the mutant arm at
-`61c02fbf` a mapped write to an existing file on the full volume
+`05ea2e05` a mapped write to an existing file on the full volume
 returned `mmap test ok`, exit 0, while `write(2)` of 128K on the same
 volume was refused, about 50.2 MB free against a 100.2 MB reserve and
 no exact-sum admission (`stream-gates-enospc-mutant-61c02fbf.out`).
 Every other arm of both batches before it, and the mutant arm at
-`e815a5ce`, took `SIGBUS` there. It is the first such reading on
+`f2df0094`, took `SIGBUS` there. It is the first such reading on
 record. Its cause is not read yet; it is a candidate defect of the
 fault path's admission, diagnosed and driven in its own increment.
 
 ## A kernel log stream that lost records, review round 2, 2026-11-17
 
-The second review, of `052aedbb..fbb7adb5`, returned FIX-FIRST with two
+The second review, of `b66d2f9d..fb511c8e`, returned FIX-FIRST with two
 blocking findings and four more; each was read at its line, and the
 dispositions are in `review-stream-round2-dispositions.md`.
 
@@ -26452,18 +26452,18 @@ loop variable, `change-$c-*`, is outside it) and by hand over the other
 harnesses, the same shape was in the interrupt cell after its unmounts,
 `write-destroys`, the three "in pass" readings, `sync-empty-base.sh`'s
 every count, which the review had read as correct, and
-`cluster-wire.sh`'s `down.sh`. `694f3e0b` puts an `--end` before each.
+`cluster-wire.sh`'s `down.sh`. `c55f020e` puts an `--end` before each.
 
 The rule's readers. `test-inventory.sh` knew a reader as `dmesg`
 following or `cat` of `/dev/kmsg`, so `tail -f`, `dd`, `head` and
 `journalctl -kf` passed, and a harness whose reader was swapped for
-`tail -f` passed both rules. `97385a85` takes any use of `/dev/kmsg`
+`tail -f` passed both rules. `b25a91f9` takes any use of `/dev/kmsg`
 but a write as a reader, adds four controls to make thirteen, and says
 in the comment that a second stream started and never ended passes,
 since no text rule tells an unread stream from one read without its
 `--end`. `inventory-stream-controls-97385a85.out` (driver
 `inventory-stream-controls.sh`): each of the rule's five checks
-removed fails its controls; the reader pattern of `654d6152` fails the
+removed fails its controls; the reader pattern of `7c6722bf` fails the
 four new ones; the marker-write strip removed fails the 24 scripts the rule
 reads that write one (the other three of the 27 that write to
 `/dev/kmsg` are `kmsg-stream.sh`, the exempt `ring-flood.sh` and the
@@ -26474,15 +26474,15 @@ mutations of `cluster-dmsg.sh` each fail the gate, and the second
 Also applied: `cluster-wire.sh`'s power cut wrote whatever its ssh
 returned after `H cut-precut-`, so a failed ssh left no stream line and
 the run passed on A's and B's; a missing verdict or klog is now a
-`COULD-NOT-READ` stream line (`5e464cd3`), and the host filter refuses
+`COULD-NOT-READ` stream line (`5bdefd41`), and the host filter refuses
 both shapes. `--started` took a token shorter than a UUID from a
 command line, which matched any earlier marker it prefixes; it now
 takes a whole UUID and matches a whole marker line, and the selftest's
-stand-in with a prefix token fails the earlier extractor (`c61edb93`).
+stand-in with a prefix token fails the earlier extractor (`8a6263a1`).
 The two sentences of the batch account above that misstated the plain
 arm and the control count are corrected.
 
-The batch at `97385a85` (`stream-gates-run-97385a85.log`): the control
+The batch at `b25a91f9` (`stream-gates-run-97385a85.log`): the control
 through `test-enospc.sh`, plain exit 0, plant exit 1 with the planted
 warning counted, flood exit 2 with `cat: /dev/kmsg: Broken pipe`,
 mutant exit 0, the last three each `ring-flood: ok`.
@@ -26495,13 +26495,13 @@ lines (`fixtures/wire-run-20261117-232814.out`); under
 
 ## A kernel log stream that lost records, review round 3, 2026-11-18
 
-The third review, of `052aedbb..6d0a0a98`, returned FIX-FIRST with five
+The third review, of `b66d2f9d..3a8a8fc6`, returned FIX-FIRST with five
 blocking findings and six more; each was read at its line, and the
 dispositions are in `review-stream-round3-dispositions.md`. It is the
 last review round this increment takes.
 
 Counts read ahead of the reader, again. The hand read of round 2 over
-the harnesses other than `cluster-sync.sh` missed four. `694f3e0b` had
+the harnesses other than `cluster-sync.sh` missed four. `c55f020e` had
 moved `sync-empty-base.sh`'s only `--end` above its teardown, so the
 unmounts, the unload and the reader's stop were outside both the
 warnings count and the verdict, and a record lost there printed its
@@ -26516,7 +26516,7 @@ its unmount before its second `--end`, among them the warnings, oops
 and module fault counts scored against zero. `cluster-wire.sh`'s
 `pass.sh first`, reached under the pass refusal and snapshot routing
 controls, waited on the media and then counted lines its checks require
-to be zero. `4b3029c8` adds an end marker before each: a second one
+to be zero. `1a5ab467` adds an end marker before each: a second one
 after `sync-empty-base.sh`'s teardown with the warnings count behind
 it, four in `cluster-dmsg.sh`'s default path, `test-enospc.sh`'s second
 moved to just after the unmount returns, and `first-stream` in
@@ -26535,14 +26535,14 @@ its baseline. The shape predates the stream: `dmesg -w` lagged the same
 way.
 
 The end marker. `--end` waited for its marker, and the verdict accepted
-it, as a substring of a line; `8a5fa234` matches the whole rendered
-line, as `c61edb93` did for the start marker, and the selftest gains a
+it, as a substring of a line; `a62a5f3f` matches the whole rendered
+line, as `8a6263a1` did for the start marker, and the selftest gains a
 klog whose only end line carries a longer suffix. On a scratch copy
 with the old match restored the selftest fails that case and exits 1.
 
 The rule's readers. A reader of `/proc/kmsg` passed the stream rule.
-`9ca81849` names it and adds a fourteenth control; with the pattern of
-`97385a85` restored on a scratch copy the gate exits 1 on that control.
+`725b3efa` names it and adds a fourteenth control; with the pattern of
+`b25a91f9` restored on a scratch copy the gate exits 1 on that control.
 
 Refused: that `--selftest` passes with `--start`'s reader swapped for
 one that reads nothing (it renders from files on the host; such a
@@ -26554,12 +26554,12 @@ sentence above is a state claim (it is dated, in the dated record).
 
 The wire's snapshot routing control. Its rerun failed four checks
 that need a pass: that control sets `PASS` and refuses every pass's
-snapshot, so no pass ends, and the per-pass readings of `aff598c7` and
-the copy floor of `802dedf2` required one. Its last reading on record,
-29 checks and 0 failed, predates both. `2f03c966` skips them under that
+snapshot, so no pass ends, and the per-pass readings of `fc438cad` and
+the copy floor of `6ecf5493` required one. Its last reading on record,
+29 checks and 0 failed, predates both. `ee7806fd` skips them under that
 control, whose own check reads the refusals.
 
-The batch at `9ca81849` (`stream-gates-run-9ca81849.log`): the control
+The batch at `725b3efa` (`stream-gates-run-9ca81849.log`): the control
 through `test-enospc.sh`, plain exit 0 with two stream lines, plant exit
 1 with the planted warning counted, flood exit 2 with
 `cat: /dev/kmsg: Broken pipe`, mutant exit 0, the last three each
@@ -26569,11 +26569,11 @@ whole; `cluster-dmsg.sh` 87, five stream lines
 `H2_WIRE_PASSREFUSE=control` 34, with `B first-stream whole`
 (`fixtures/wire-run-20261118-024219.out`). None failed there; under
 `H2_WIRE_SNAPROUTE=control` 40 with the four above failed. At
-`2f03c966` that arm read 36 checks, 0 failed, 36 of 36 snapshots
+`ee7806fd` that arm read 36 checks, 0 failed, 36 of 36 snapshots
 refused `EOPNOTSUPP`, 0 files on B, and `B first-stream whole`
 (`stream-gates-run-2f03c966.log`, `fixtures/wire-run-20261118-025623.out`).
 `cluster-sync.sh` and the default `cluster-wire.sh` run are unchanged
-since the batch at `97385a85` and were not rerun.
+since the batch at `b25a91f9` and were not rerun.
 
 ## Counts that wait for the reader, 2026-11-18
 
@@ -26582,7 +26582,7 @@ what the reader has yet to write. Three review rounds placed `--end`
 before counts read after an act and found the baselines in none, so this
 series closes the class by construction rather than by a fourth sweep.
 
-`3ef84a3b` gives `kmsg-stream.sh` a `--read` mode: it writes a marker in
+`f60faf25` gives `kmsg-stream.sh` a `--read` mode: it writes a marker in
 `--end`'s form, waits until the marker appears in what the klog gained
 since, and prints the klog. A wait that runs out after 30 s leaves
 `<klog>.lag`, which the verdict refuses and which spares every later read
@@ -26597,14 +26597,14 @@ lag file and the next read returns at once; the same selftest with the
 wait removed, a one-line change, fails both cases and exits 1
 (`kmsg-stream-read-selftest-411aaf47.out`).
 
-`6dab8d76` sends every read of the five streaming harnesses' klogs
+`917648d1` sends every read of the five streaming harnesses' klogs
 through a `kl` that calls `--read`: 97 lines, the count helpers among
 them, and the wait loops, which only wait longer. `test-inventory.sh`
 finds each harness's klog names from its `--start` redirect and the
 assignments tied to it, and refuses any other use of a name but an
 argument of `kmsg-stream.sh`, a write, an assignment, a test's right side
-and an `scp` line. At `9ba411d8` the rule names 97 lines in the five;
-at `411aaf47`, none (`klog-reads-9ba411d8.out`). Four controls on the first streaming harness: every
+and an `scp` line. At `d652918c` the rule names 97 lines in the five;
+at `1a82aa75`, none (`klog-reads-9ba411d8.out`). Four controls on the first streaming harness: every
 `--read` turned to `cat`, a count of the klog appended, and a read of the
 path its variable holds appended are each refused, and a count through
 `--read` appended passes. With the subject's `kl` turned back to `cat`,
@@ -26612,7 +26612,7 @@ with the rule allowing every context, and with the names a variable ties
 to left out, the gate exits 1 on a scratch copy of each
 (`inventory-klog-controls-411aaf47.out`).
 
-`411aaf47` adds `ring-flood.sh`'s lag arm, which runs no fleet script:
+`1a82aa75` adds `ring-flood.sh`'s lag arm, which runs no fleet script:
 the arms through a fleet script read a verdict that sits after an
 `--end`, and so cannot tell a count through `--read` from one read at
 once. On the guest it stops the real reader's `cat` with `SIGSTOP`,
@@ -26624,7 +26624,7 @@ file, the first read returned after 32 s and the next at once, and `--end`
 printed `stream COULD-NOT-READ: a count's marker did not arrive in 30 s`
 (`stream-gates-lag-411aaf47.out`).
 
-The batch at `411aaf47` (`stream-gates-run-411aaf47.log`), on
+The batch at `1a82aa75` (`stream-gates-run-411aaf47.log`), on
 `h2debug-7.3tls`: the control through `test-enospc.sh`, plain exit 0 with
 two stream lines each whole, plant exit 1 on the planted warning, flood
 exit 2 with the refusal printed and the plant gone from the ring, mutant
@@ -26639,31 +26639,31 @@ two `stream whole` on each guest and the host's precut stream whole
 `H2_WIRE_SNAPROUTE=control` 36, 36 of 36 snapshots refused `EOPNOTSUPP`,
 0 files on B, and `B first-stream whole`
 (`fixtures/wire-run-20261118-090947.out`). None failed, and each count is
-the one the batch at `97385a85` or `2f03c966` read.
+the one the batch at `b25a91f9` or `ee7806fd` read.
 
 Review round 1 (`review-read-round1.md`, FIX-FIRST; dispositions in
-`review-read-round1-dispositions.md`). `6dab8d76` broke a pipeline in
+`review-read-round1-dispositions.md`). `917648d1` broke a pipeline in
 `test-enospc.sh`: the lockdep report window's first `sed` read a file
 named `/tmp/kms` and lost the pipe to the second, which became a command
 reading the ssh session's stdin. dash and busybox ash parse it as both
 script and remote block (`posix-e9228881.out`), and all four enospc arms
 of the batch above print `sed: can't read /tmp/kms` where a fired report
-would be. `68440b6d` restores the pipe. On the host, the window cut from
-each tree and run with a klog holding a lockdep banner: at `e9228881` it
-prints the error and the line fed to its stdin, at `ed5a17bd` the banner
+would be. `eca7129b` restores the pipe. On the host, the window cut from
+each tree and run with a klog holding a lockdep banner: at `9051fd93` it
+prints the error and the line fed to its stdin, at `27ef0154` the banner
 and the two lines after it (`report-window-check-ed5a17bd.out`).
-`3ddbc07f` has `test-inventory.sh` refuse a filter indented as a
+`2cf7be88` has `test-inventory.sh` refuse a filter indented as a
 pipeline's continuation after a line that does not continue: 26 such
-lines in `script/`, none refused; the window at `e9228881` is refused at
+lines in `script/`, none refused; the window at `9051fd93` is refused at
 line 841, and the rule with its predecessor test disabled, or with a
 pattern that matches nothing, fails the gate through its control or its
 population check (`orphan-rule-controls-ed5a17bd.out`). All five
 harnesses read counts after their run's last `--end`, and in
 `test-enospc.sh` those follow an unmount that, stuck, can still print.
-`ed5a17bd` moves the `--end` of each harness's main path below its last
+`27ef0154` moves the `--end` of each harness's main path below its last
 read; review round 2 found two arms that exit before that path ends, below.
 
-The batch at `ed5a17bd` (`stream-gates-run-ed5a17bd.log`), on
+The batch at `27ef0154` (`stream-gates-run-ed5a17bd.log`), on
 `h2debug-7.3tls`: the enospc control plain exit 0, plant exit 1, flood
 exit 2 with the refusal printed and the plant gone from the ring, mutant
 exit 0, each arm with three stream lines where the batch above had two,
@@ -26683,7 +26683,7 @@ Review round 2 (`review-read-round2.md`, FIX-FIRST; dispositions in
 `H2_DMSG_CLUSTERFD=1` arm and cluster-sync's `H2_CRASH=1` first half end
 their guest script with `exit 0` before `finish`, and each still wrote
 its `--end` above its last counts; neither ran in the batch above.
-`4841c5dc` moves both below. Which `--end` a run reaches last is read by
+`1e57eebc` moves both below. Which `--end` a run reaches last is read by
 hand: `block-end.py` lists, by heredoc block in text order, the reads
 after a block's last `--end` and the reads between an `--end` and an
 `exit` below it (`block-end-44a377bf.out`), and cannot follow a function
@@ -26697,12 +26697,12 @@ and the teardown (sync-empty-base, test-enospc); the two arms above; the
 its `--started`); and every `exit` above with a nonzero status,
 which fails its run. No gate checks this. The orphaned-filter rule read
 only a tab run plus four spaces, so a pipe cut before a filter at one or
-two tabs passed; `44a377bf` reads every filter indented deeper than the
+two tabs passed; `4090e40b` reads every filter indented deeper than the
 code line before it, 93 in `script/`, none refused. That rule refuses the
-window at `e9228881` and round 2's two cuts, passes the control's own site
+window at `9051fd93` and round 2's two cuts, passes the control's own site
 turned from `|` to `&&`, and fails the gate with its refusal disabled or
 its pattern matching nothing (`orphan-rule-controls-44a377bf.out`).
-The two arms at `44a377bf` (`stream-gates-run-44a377bf.log`), on
+The two arms at `4090e40b` (`stream-gates-run-44a377bf.log`), on
 `h2debug-7.3tls`: `H2_DMSG_CLUSTERFD=1` exit 0, its five checks passed and
 its guest output ending its counts with `stream whole`
 (`fixtures/dmsg-run-20261118-143724.out`); `H2_CRASH=1` 49 checks, 0
@@ -26710,7 +26710,7 @@ failed, three stream lines each whole.
 
 ## What the mapped write's fault is judged by, 2026-11-18
 
-One run at `61c02fbf` admitted a 128 KiB mapped write on a full volume
+One run at `05ea2e05` admitted a 128 KiB mapped write on a full volume
 where `write(2)` of 128K beside it was refused, and `test-enospc.sh`
 failed it; the other 41 runs kept before this series, every output
 under `p7-notes/crash-instrument/` that reaches the probe, took the
@@ -26721,11 +26721,11 @@ write charges 128K and a cheap dirty count that read low, were written
 down with what each predicts before the first run
 (`p7-notes/crash-instrument/mmap-admit-diagnosis.md`).
 
-`c4fe1097` has `hammer2_enospace_dirty()` return the count a verdict was
+`1559e6b8` has `hammer2_enospace_dirty()` return the count a verdict was
 judged on, the cheap one or the exact sum after a refusal is judged
 again, and `hammer2_page_mkwrite()` print every verdict with the folio's
 size, that count, the free count and the reserve the check left cached.
-`a8295bc7` prints the probes' window of the klog. Batch at `a8295bc7`
+`24765ce1` prints the probes' window of the klog. Batch at `24765ce1`
 (`fault-print-run-a8295bc7.log`, per-run logs under
 `fault-print-{debug,kasan}-a8295bc7/`): twelve runs on `h2debug-7.3tls`
 and three on `h2kasan-7.3tls` passed, each with kernel warnings 0 after
@@ -26738,7 +26738,7 @@ counts of 0 to 24576 and the eighth refused on 28672, the exact sum
 taking in the mapping's own pages one by one. In all fifteen the
 exerciser's exit was its last verdict's.
 
-What admitted the whole 128 KiB at `61c02fbf`, 62260 bytes above the
+What admitted the whole 128 KiB at `05ea2e05`, 62260 bytes above the
 threshold, is the cheap count. It is `percpu_counter_read_positive()`
 (`include/linux/backing-dev.h:69-72`), a folio enters `WB_RECLAIMABLE`
 when it is marked dirty after `->page_mkwrite` returns
@@ -26760,7 +26760,7 @@ counter here, against a half reserve of about 50 MB). DragonFly has no
 fault gate at all. The gate is kept and the harness's check is what was
 wrong: it asked for the mapping's refusal wherever the write's was.
 
-`7d78271e` checks instead that every fault verdict is the reserve's on
+`ab48a93d` checks instead that every fault verdict is the reserve's on
 the numbers it printed, that the exerciser's exit is the last
 verdict's, and that a store which completes has admitted folios summing
 to its 128 KiB, since each folio is judged once. So a mapped write no
@@ -26781,13 +26781,13 @@ the fill's usual free count the first fault refuses, and only a run in
 the window above the threshold reaches the rest, so the selftest's case
 is its control.
 
-At `7d78271e`: `make W=1` 0 warnings over 24 objects
+At `ab48a93d`: `make W=1` 0 warnings over 24 objects
 (`final-w1-7d78271e.out`); the analyzer's 8 candidates and smatch's 59
 lines (44 the `neighbour.h` assertion, 15 in the source) the same sets
-as at `e8864cb8` with line numbers set aside; the compile database 24
+as at `efe74278` with line numbers set aside; the compile database 24
 entries, the 22 objects `hammer2-y` names, `hammer2.mod.c`, which the
 build generates, and the kernel's `scripts/module-common.c`, which
-`scripts/Makefile.modfinal:28` compiles into every module. `3afd0059` corrects
+`scripts/Makefile.modfinal:28` compiles into every module. `ccd79da8` corrects
 `hammer2_sync_error()`'s comment, which named two of the three places a
 sync error is recorded.
 
@@ -26828,8 +26828,8 @@ kernel's `scripts/module-common.c`, compiled into every module. The
 count of 24 stands, and the database covered
 every source file in both.
 
-Read, 2026-11-19, `aa6ac896` on `inc5`: the probe and the control are
-run. The control is `86bb073c`'s source built against the TLS tree
+Read, 2026-11-19, `427158a4` on `inc5`: the probe and the control are
+run. The control is `acf05fc4`'s source built against the TLS tree
 (sha256 `4a52c20b8e8cf4cb`; the first control build was against the
 plain 7.3 tree and insmod refused it, kept as
 `margin-control-86bb073c-void-vermagic.out`; a second control run's
@@ -26850,16 +26850,16 @@ margin. `test-enospc.sh`, 12 debug and 3
 KASAN runs on the fix (`p7-notes/crash-instrument/inc5-enospc-{debug,kasan}-aa6ac896`),
 exit 0 in all 15. The commitment above is met.
 
-The instruments at the branch's source, read 2026-11-22 at `3824e3bb`,
-whose `src/` is byte-identical to `aa6ac896`'s, against the TLS tree
+The instruments at the branch's source, read 2026-11-22 at `e27585d3`,
+whose `src/` is byte-identical to `427158a4`'s, against the TLS tree
 (`p7-notes/crash-instrument/final-{w1,analyze,smatch}-3824e3bb.out`):
 `make W=1` compiles 24 objects with 0 warnings; the analyzer's 8
-candidates and smatch's 59 are the sets read at `7d78271e`, compared
+candidates and smatch's 59 are the sets read at `ab48a93d`, compared
 with line numbers stripped; the compile database holds 24 entries, the
 22 sources `hammer2-y` names and the two generated units. The style
 gate's count moves from 1,681 to 1,682 on the new parameter line of
 `hammer2_bdi_dirty_bytes()` (`doc/README.kernel-style.md`).
-`test-fixtures.sh` at `3824e3bb` on `h2debug-7.3tls`: 11 images, 43
+`test-fixtures.sh` at `e27585d3` on `h2debug-7.3tls`: 11 images, 43
 files, 0 failures, no kernel report, exit 0, QEMU cores 0 before and
 after (`p7-notes/crash-instrument/inc5/fixtures-debug-3824e3bb.out`).
 
@@ -26874,16 +26874,16 @@ short of the margin against round 1's figure, which was the
 instrument and not the counter. The driver now writes a marker per run and round and
 refuses one seen twice; the stale version is kept as
 `margin-probe.v1-stale-marker.sh`. Rerun with it, each round on its own
-margin, on `9c315b08` (the next section's commit, whose fault path is
-`aa6ac896`'s and whose shared bdi does not change a single PFS's count)
-and on `86bb073c`'s source as the control:
+margin, on `8a8b859c` (the next section's commit, whose fault path is
+`427158a4`'s and whose shared bdi does not change a single PFS's count)
+and on `acf05fc4`'s source as the control:
 
 | module | kernel | rounds, bytes admitted past the margin |
 |---|---|---|
-| `9c315b08` | `h2debug-7.3tls` | 31,948; 23,756; 44,236 |
-| `9c315b08` | `h2kasan-7.3tls` | 31,948; 40,140; 23,756 |
-| `86bb073c` | `h2debug-7.3tls` | 593,100; 576,716; 560,332 |
-| `86bb073c` | `h2kasan-7.3tls` | 576,716; 576,716; 318,668 |
+| `8a8b859c` | `h2debug-7.3tls` | 31,948; 23,756; 44,236 |
+| `8a8b859c` | `h2kasan-7.3tls` | 31,948; 40,140; 23,756 |
+| `acf05fc4` | `h2debug-7.3tls` | 593,100; 576,716; 560,332 |
+| `acf05fc4` | `h2kasan-7.3tls` | 576,716; 576,716; 318,668 |
 
 Every round of the fix is inside the twelve pages, 49,152 bytes, that
 twelve CPUs can hold between another CPU's exact sum and its
@@ -26919,11 +26919,11 @@ readings.
 
 | module | kernel | `mmap-cross`, second burst | `write-cross`, second write | `write-cross` hashes |
 |---|---|---|---|---|
-| `86bb073c` | `h2debug-7.3tls` | 1,523,712 | 267,321,344, no refusal | 2 of 2 mismatched |
-| `86bb073c` | `h2kasan-7.3tls` | 983,040 | 267,321,344, no refusal | 2 of 2 mismatched |
-| `aa6ac896` | `h2debug-7.3tls` | 970,752 | 267,321,344, no refusal | 2 of 2 mismatched |
-| `9c315b08` | `h2debug-7.3tls` | 49,152 | 134,348,800, ENOSPC | 0 mismatched |
-| `9c315b08` | `h2kasan-7.3tls` | 49,152 | 134,021,120, ENOSPC | 0 mismatched |
+| `acf05fc4` | `h2debug-7.3tls` | 1,523,712 | 267,321,344, no refusal | 2 of 2 mismatched |
+| `acf05fc4` | `h2kasan-7.3tls` | 983,040 | 267,321,344, no refusal | 2 of 2 mismatched |
+| `427158a4` | `h2debug-7.3tls` | 970,752 | 267,321,344, no refusal | 2 of 2 mismatched |
+| `8a8b859c` | `h2debug-7.3tls` | 49,152 | 134,348,800, ENOSPC | 0 mismatched |
+| `8a8b859c` | `h2kasan-7.3tls` | 49,152 | 134,021,120, ENOSPC | 0 mismatched |
 
 On the modules before the fix the second PFS's write was admitted
 whole, 91,786,444 bytes past root's threshold, and writeback then
@@ -26960,7 +26960,7 @@ Not in the tree yet: an arm of `test-enospc.sh` that fills through two
 PFS, so that nothing in the gates would see this return. It is the next
 increment.
 
-The final source, read at `ebf6c752`, whose `src/` is `9c315b08`'s:
+The final source, read at `65741f9c`, whose `src/` is `8a8b859c`'s:
 `test-enospc.sh` 12 runs of 12 pass on `h2debug-7.3tls` and 3 of 3 on
 `h2kasan-7.3tls`, each kernel read from the guest before its batch
 (`p7-notes/crash-instrument/inc5-enospc-{debug,kasan}-ebf6c752`);
@@ -26968,7 +26968,7 @@ The final source, read at `ebf6c752`, whose `src/` is `9c315b08`'s:
 (`inc5/fixtures-debug-ebf6c752.out`); `make W=1` 24 objects, 0
 warnings, the module the same build, sha256 `1f1bda5a7fef761e`, as the
 one the probes loaded; the analyzer's 8 candidates and smatch's 59 the
-sets read at `7d78271e`, smatch's one difference the line its message
+sets read at `ab48a93d`, smatch's one difference the line its message
 names inside `hammer2_pfsalloc()`, moved by three lines of comment
 above it; the compile database 24 entries; QEMU cores 0 throughout
 (`final-{w1,analyze,smatch}-ebf6c752.out`).
@@ -26995,7 +26995,7 @@ root's threshold; then, with dirty limits raised so the flusher does not
 allocate under the writes, X = 267,321,344 bytes written through one
 PFS and X through the other.
 
-| arm | `9c315b08` (1.0.107) | `3de12da3` |
+| arm | `8a8b859c` (1.0.107) | `10ea98f8` |
 |---|---|---|
 | `same`: X and X through the second `ROOT` | (control) | second refused, 0 changed |
 | `cl-root`: X through `CL`, then the second `ROOT` | both admitted, 91,786,444 past; `CL` file `fsync` and `syncfs` 28, 718 of 4,079 blocks read EIO, 0 foreign | second refused, enospace 8 refusals, every return 0, 0 changed |
@@ -27009,7 +27009,7 @@ All on `h2debug-7.3tls`, QEMU cores 0
 on 1.0.107 logged `hammer2_freemap_alloc: no block of radix 16` and
 `hammer2_xop_strategy_write: error 00000020`; on the fix neither
 appears. The two-PFS probe on one volume reads on the fix as it did on
-`9c315b08` (`inc5/pfs-probe-v2-debug-3de12da3.out`).
+`8a8b859c` (`inc5/pfs-probe-v2-debug-3de12da3.out`).
 
 The fill arms answer the design review's warning that summing a
 cluster's pages for each device it masters could refuse early: the fix
@@ -27041,7 +27041,7 @@ On `h2kasan-7.3tls` the fix reads as on debug: `same`, `cl-root`,
 every `fsync` returns 0, no block changes, kernel warnings 0
 (`inc5/cluster-probe-kasan-3de12da3.out`), and the two-PFS probe's four
 arms match their hashes (`inc5/pfs-probe-v2-kasan-3de12da3.out`). The
-control does not fail there: `9c315b08`'s `cl-root` refused its second
+control does not fail there: `8a8b859c`'s `cl-root` refused its second
 write after 165,085,184 bytes and lost nothing
 (`inc5/cluster-probe-kasan-control-9c315b08.out`). The probe was given
 read-only instruments for that (`cluster-probe.sh`, v1 kept beside it):
@@ -27061,12 +27061,12 @@ reclaim under KASAN's larger footprint is the candidate. The same arm's
 "bdis before 6 after 7" on KASAN is the guest's hot-attached `vdc`
 (`254:32`) registering after the load-time count, read from the names.
 
-At the tip, `b5ccf1f9`: `test-enospc.sh` 12 of 12 on debug and 3 of 3
+At the tip, `98408134`: `test-enospc.sh` 12 of 12 on debug and 3 of 3
 on KASAN, kernel warnings and module faults 0
 (`inc6-enospc-{debug,kasan}-b5ccf1f9.out`); `test-fixtures.sh` 0
 failures (`inc5/fixtures-debug-b5ccf1f9.out`); W=1 24 objects, 0
 warnings; the analyzer's 8 and smatch's 59 candidates the same sets as
-at `ebf6c752` with line numbers set aside
+at `65741f9c` with line numbers set aside
 (`final-{w1,analyze,smatch}-b5ccf1f9.out`); the compile database 24
 entries; and the six multi-PFS harnesses (`pfs-domains`,
 `sync-empty-base`, `cluster-dmsg`, `cluster-sync`, `cluster-wire`,
@@ -27078,22 +27078,22 @@ that creates a PFS reaches the link without `hammer2_mntlk`, so an
 element added to a mounted cluster while it unmounted could read the
 superblock, lose the lock to the unmount's unlink and grace period,
 and then list a slot for the unmounted PFS, where a later check would
-read a bdi whose device may be gone. `3f238de9` reads the superblock
+read a bdi whose device may be gone. `263498cf` reads the superblock
 under the lock; the unmount clears it before its unlink takes the same
 lock. Not driven: no delay knob holds that window, and the fix rests on
 the lock order. The `mount_count` increment beside the link has the
 same unlocked read and predates this change; it is recorded here, not
 fixed.
 
-At `3f238de9`, everything above rerun: debug `same`, `cl-root`,
-`root-cl`, `cl-fill` and `root-fill` read as on `3de12da3`, the control
+At `263498cf`, everything above rerun: debug `same`, `cl-root`,
+`root-cl`, `cl-fill` and `root-fill` read as on `10ea98f8`, the control
 `cl-root` again loses 718 blocks with `fsync` 28
 (`inc5/cluster-probe-3f238de9.out`,
 `inc5/cluster-probe-control-r2-9c315b08.out`); KASAN's four fix arms
 refuse with warnings 0 (`inc5/cluster-probe-kasan-3f238de9.out`); the
 two-PFS probe matches every hash on both builds
 (`inc5/pfs-probe-v2-{debug,kasan}-3f238de9.out`). At the tip
-`ecd4a703`: `test-enospc.sh` 12 of 12 and 3 of 3, kernel warnings and
+`771d9e94`: `test-enospc.sh` 12 of 12 and 3 of 3, kernel warnings and
 module faults 0 in every run (`inc6-enospc-{debug,kasan}-ecd4a703.out`);
 `test-fixtures.sh` 0 failures; W=1 0 warnings; the analyzer's 8 and
 smatch's 59 the same sets; the compile database 24; the six multi-PFS
@@ -27129,7 +27129,7 @@ would read 0 and hold every window.
 The void on early writeback is the reading's guard: a refusal after the
 first file's blocks were allocated came from the free count and says
 nothing about the dirty count. Expected readings were written before the
-first run (`inc7/expected.md`). At `d533dda7` debug read 12 of 12 and
+first run (`inc7/expected.md`). At `ca0cc043` debug read 12 of 12 and
 KASAN two passes and one could-not-run: the pfs shape's bdi wrote 59,392
 kB during the first write, with `pgscan_kswapd` flat and 2.2 GB free
 (`inc7-enospc-kasan-d533dda7/run-1.log`). A probe traced it on
@@ -27157,7 +27157,7 @@ inside such a window besides reclaim:
   (`call_timer_fn` in each of the 18 stacks), none from
   `hammer2_pfs_memory_wait()`.
 
-`c3af8f75` shuts both out: every hammer2 bdi's `min_ratio` is raised for
+`f7ee18e9` shuts both out: every hammer2 bdi's `min_ratio` is raised for
 the window and read back, and the shape's mounts are remounted just
 before it so the syncer's next run is 30 s out. Probe v2, expected
 readings first (`inc7/window-probe2-expected.md`), on KASAN: with the
@@ -27170,28 +27170,28 @@ file said the ratio-0 control would write near X; it wrote 37 and 41
 percent, which is the mechanism, since a background pass stops once the
 bdi is back under its share (`inc7/window-probe2-*-d533dda7.out`).
 
-At `c3af8f75` the tip read 12 of 12 and 3 of 3, but `86bb073c`'s cluster
+At `f7ee18e9` the tip read 12 of 12 and 3 of 3, but `acf05fc4`'s cluster
 shape read void, "min_ratio 40 did not take", on both builds: that
 module has a bdi per superblock, three in the cluster, and the kernel
 refuses a sum past 100 (`inc7/at-c3af8f75/control-*-86bb073c.out`).
-`2596a4a6` sets 40, or 90 split among the bdis where that is less.
+`7ea9eae2` sets 40, or 90 split among the bdis where that is less.
 Three bdis each hold one X at most, and 30 percent of 1.6 GB is above
 it; the fixed module has two bdis at most and keeps 40.
 
-At `027e7807`, on `h2debug-7.3tls` and `h2kasan-7.3tls`, the controls
-(`inc7/at-027e7807/control-{debug,kasan}-*.out`): `9c315b08`, 1.0.107's
+At `c9db3462`, on `h2debug-7.3tls` and `h2kasan-7.3tls`, the controls
+(`inc7/at-027e7807/control-{debug,kasan}-*.out`): `8a8b859c`, 1.0.107's
 source, exits 1 on the cluster shape, both writes admitted 91,914,240
 bytes past root's margin and "2 before, 1 read back, differ", its pfs
-shape refused and read back the same; `86bb073c`, before the shared bdi,
+shape refused and read back the same; `acf05fc4`, before the shared bdi,
 exits 1 on both shapes, the pfs files reading "2 before, 2 read back,
 differ". The tip: `test-enospc.sh` 12 of 12 on debug and 3 of 3 on
 KASAN, the shared arm ok in each of the 15, kernel warnings and module
 faults 0 in each (`inc7-enospc-{debug,kasan}-027e7807.out`); QEMU cores 0
-throughout. The same controls and tip gave the same verdicts at `e3981c65`
-and at `b5bc4b32`, before each review round's fixes (`inc7/at-e3981c65/`,
+throughout. The same controls and tip gave the same verdicts at `ef0e6c79`
+and at `8ff48323`, before each review round's fixes (`inc7/at-e3981c65/`,
 `inc7/at-b5bc4b32/`, and the `inc7-enospc-*` batches of each). `test-fixtures.sh` at the tip: 11 images, 0 failures
 (`inc7/at-027e7807/fixtures-debug.out`). Nothing under `src/` changed since
-`3f238de9`, so the instrument readings at `ecd4a703` in the entry above
+`263498cf`, so the instrument readings at `771d9e94` in the entry above
 are this source's.
 
 This corrects the entry "A cluster mastered on two devices was counted
@@ -27208,9 +27208,9 @@ three shut out the KASAN build holds the window and both controls fail
 on it, so 1.0.108's KASAN readings of the fix read memory safety only,
 and the three KASAN runs here are that build's reading of the refusal.
 
-`e3981c65` also corrects the tallies of `H2_REPEAT` in `test-enospc.sh`,
+`ef0e6c79` also corrects the tallies of `H2_REPEAT` in `test-enospc.sh`,
 `million-tree.sh` and `cluster-wire.sh`, which exited with the status of
-"no failure and no could-not-run": the KASAN batch at `d533dda7` read "3
+"no failure and no could-not-run": the KASAN batch at `ca0cc043` read "3
 run(s), 2 pass, 0 fail, 1 could-not-run" and exited 1
 (`inc7-enospc-kasan-d533dda7.out`). Each now exits 1 on any failure, else
 2 on any could-not-run, else 0. Each script's new lines were driven over
@@ -27222,15 +27222,15 @@ there and have not run on the fleet since.
 Review round 1 (`inc7/review-inc7-round1.md`, FIX-FIRST, dispositions
 beside it) found the empty arm read as two failures, the gate's copy of
 the arm to the guest unchecked, and the written-back sum over no bdi;
-`b5bc4b32` fixes the three, and widens `test-posix.sh` to the `#!/bin/sh`
+`8ff48323` fixes the three, and widens `test-posix.sh` to the `#!/bin/sh`
 scripts under `test/`, which run on the guest and met no parse before.
 Review round 2 (`inc7/review-inc7-round2.md`, FIX-FIRST, dispositions
 beside it) found that a result line cut short ended the check under
-`set -u` with nothing printed, which the gate read as a pass. `464bb20b`
+`set -u` with nothing printed, which the gate read as a pass. `1808f0d0`
 voids such a line and holds the check void wherever it stops early,
 keeping a failure it had printed; the gate's caller, driven with stand-in
 checks that abort, fail then abort, and return clean, reads void, the
-failure and ok (`inc7/caller-drive-027e7807.out`). `027e7807` adds the
+failure and ok (`inc7/caller-drive-027e7807.out`). `c9db3462` adds the
 case that keeps a void line ahead of a full result, which the new guard
 had left no case distinguishing.
 
@@ -27252,9 +27252,9 @@ the entry above records as not fixed. DragonFly and the three BSD ports
 are the same, and DragonFly keeps `XXX check locking` above
 `hammer2_pfsalloc()`.
 
-`7d92a705` adds `pfsalloc_hold_ms`, a debug-build module parameter beside
+`6e393b0a` adds `pfsalloc_hold_ms`, a debug-build module parameter beside
 `seek_hold_ms`, which holds `hammer2_pfsalloc()` after its walk and
-prints the hold's start and end. `177c8e1a` has the create take the lock
+prints the hold's start and end. `6efb1b9e` has the create take the lock
 before its lookup and release it after its transaction. Every blocking
 holder takes it at an entry point that holds no transaction, and nothing
 waits for it while holding one, so taking it ahead of the super-root's
@@ -27275,17 +27275,17 @@ the background and unmounts once the hold's start line is in the log.
 Both modules built with `HAMMER2_LOCKDEBUG=1`, one boot per arm, the
 kernel log streamed to the host as it was written.
 
-| arm | `177c8e1a` debug | `177c8e1a` KASAN | `7d92a705` debug | `7d92a705` KASAN |
+| arm | `6efb1b9e` debug | `6efb1b9e` KASAN | `6e393b0a` debug | `6e393b0a` KASAN |
 |---|---|---|---|---|
 | `plain` | create 0, unmount 0 in 0.04 s, `vdb@CL` mounts, `rmmod` 0, warnings 0 | the same, 0.12 s | the same, 0.48 s | the same, 0.09 s |
 | `race`, order in the log | hold, unmount start, hold end, unmount returned | the same | hold, unmount start, unmount returned, hold end | the same |
 | `race`, unmount | 0 after 5.09 s | 0 after 6.05 s | 0 after 0.04 s | 0 after 0.09 s |
 | `race`, after | create 0, `vdb@CL` mounts with `CL`'s cluster id, `rmmod` 0, warnings 0 | the same | page fault at the hold's end, guest destroyed | KASAN `vmalloc-out-of-bounds` read in `hammer2_pfsalloc+0x1e7d`, then the same page fault |
 
-QEMU cores 0 (`inc8/create-race-{177c8e1a,7d92a705}-{debug,kasan}.out`,
+QEMU cores 0 (`inc8/create-race-{177c8e1a,6e393b0a}-{debug,kasan}.out`,
 with each arm's log as `.klog` and from its start marker as `.since`).
 Both faults are the read of `pmp->iroot` at `hammer2_vfsops.c:498` of
-`7d92a705`: `faddr2line` resolves the debug module's
+`6e393b0a`: `faddr2line` resolves the debug module's
 `hammer2_pfsalloc+0x465` and the KASAN module's `+0x1e7d` to that line,
 and `pahole` places `iroot` at offset 7752, 0x1e48, the low bits of both
 faulting addresses (`ffffd0fd09401e48`, `ffffc9000a201e48`). KASAN names
@@ -27319,7 +27319,7 @@ it; it now reads 726, 193, 74 and 55 with this change's two marks. The
 `hammer2_vfsops.c` origin row named `link_hold_ms` and `volconf_hold_ms`
 and not `seek_hold_ms`; it names all four hold parameters now.
 
-At the final source, `177c8e1a`, from a detached worktree
+At the final source, `6efb1b9e`, from a detached worktree
 (`inc8/final.sh`, its log `final.log`): `test-enospc.sh` on
 `h2debug-7.3tls` and on `h2kasan-7.3tls` 0 failures, the shared reserve
 refusing the second write in both shapes on each; `test-fixtures.sh` 11
@@ -27333,29 +27333,29 @@ the analyzer read 15 candidates against the record's 8; the 7 added are
 `hammer2_os.h:1664`, `so` never read when `CONFIG_NET_HANDSHAKE` is off,
 once per file that includes the header, the config-only candidate the
 "N10.6 C3" entry records. Against `linux-7.3-tls`, the tree of the readings at
-`ecd4a703`, the analyzer reads the same 8 with line numbers set aside
+`771d9e94`, the analyzer reads the same 8 with line numbers set aside
 (`inc8/final-analyze-tls-177c8e1a.out`); W=1 24 objects, 0 warnings
 (`final-w1-177c8e1a.out`); smatch's 59 are the same set as at
-`ecd4a703` apart from the tree's path and one line number the hold moved
+`771d9e94` apart from the tree's path and one line number the hold moved
 (`inc8/final-smatch-177c8e1a.out`, plain tree); the compile database 24
 entries.
 
-`8d9a45ad` added `script/pfs-create-race.sh` with its plain arm before its
+`2b5898a7` added `script/pfs-create-race.sh` with its plain arm before its
 race arm, in one boot on the same two volumes. Run against both modules
 on both builds (`inc8/pfs-create-race-*-plain-first.out`), it passed all
-ten checks on `7d92a705` as on `177c8e1a`: the unmount waited 8,224 ms on
+ten checks on `6e393b0a` as on `6efb1b9e`: the unmount waited 8,224 ms on
 debug and 5,366 ms on KASAN, and nothing faulted. The plain arm leaves a
 PFS mastered on both volumes, and the race's teardown of `vdc` syncs
 every PFS with an element there (`hammer2_pfsfree_scan()`); with that PFS
 present, the unmount waited out the held create without the lock. What
-it waited on inside that sync is not measured. `46981d25` runs the race
+it waited on inside that sync is not measured. `e261dab6` runs the race
 first, on volumes no cluster spans, as the driver's fresh volumes did.
 Run from a frozen copy of that version against the same four modules
 (`inc8/script-runs.sh`, its log `script-runs.log`,
-`inc8/pfs-create-race-{177c8e1a,7d92a705}-{debug,kasan}.out`):
-`177c8e1a` exits 0 on both builds, all ten checks passing, the race's
+`inc8/pfs-create-race-{177c8e1a,6e393b0a}-{debug,kasan}.out`):
+`6efb1b9e` exits 0 on both builds, all ten checks passing, the race's
 unmount returning after 5,072 ms on debug and 4,676 ms on KASAN with the
-create already done; `7d92a705` exits 1 on both, the unmount returning
+create already done; `6e393b0a` exits 1 on both, the unmount returning
 after 38 ms and 81 ms with the create still held, the create then killed
 (status 137) and the guest destroyed when it would not shut down, 8 of
 the 9 userland checks failed and the hold's start the one passing. QEMU
@@ -27404,7 +27404,7 @@ argument, and asked for the cost to be measured first.
 
 **The instrument.** `script/h2-dangling.py` reads, per PFS on an image,
 directory entries whose inode is not indexed, indexed inodes no entry
-names, inodes no walk from the root reaches, and since `3e1474da` an
+names, inodes no walk from the root reaches, and since `012bcf75` an
 inode's link count against the names it has (a directory counted once).
 The arms ran from `p7-notes/crash-instrument/inc9/rootsync.sh`, their
 expectations written before each batch in `rootsync-expected.md` beside
@@ -27417,7 +27417,7 @@ per kind: `create` (mkdir of new names), `unlink` (a file made, unlinked
 (`sub/l` linked into the root and unlinked). The measure arm runs N root
 loops for 20 s beside a back-to-back `syncfs(2)` loop with no hold.
 
-**Batch 1, `a2180d48`** (`batch.log`; modes 2 (a+), 1 (a), 0): the
+**Batch 1, `d769f7c0`** (`batch.log`; modes 2 (a+), 1 (a), 0): the
 control failed `create` 20 of 20 and `unlink` 20 of 20 on both builds,
 (a) 0 of 80 on both, (a+) 0 of 80 on KASAN and 1 of 80 on debug,
 snapshot `l12` holding inode `0x1197` under one name with a link count
@@ -27426,21 +27426,21 @@ so `l12` is kept as its reading,
 `rootsync-window-a2180d48-debug.mode2.dangling:35-36`). The check let go
 of the root's lock before stage 1's restart captured the root's group,
 and a frontend queued on the lock could edit the root in between.
-`2bc07cb8` moves the group to the SYNCQ under the lock.
+`c207389e` moves the group to the SYNCQ under the lock.
 `rootsync-window-a2180d48-debug.out:22-37` is that run's media table.
 
-**Batch 3, `2bc07cb8`** (`batch3.log`): on both builds the control
+**Batch 3, `c207389e`** (`batch3.log`): on both builds the control
 failed `create` and `unlink` 20 of 20, `rename` 0 and 2 of 20, `link` 4
 and 6 of 20 (debug, KASAN), and both fixes read 0 of 80, (a+) restarting
 for the root once per sync
 (`rootsync-window-2bc07cb8-{debug,kasan}.out`, lines 4-37 of each). With
 no gap between a churner's operations, so a frontend waits on the root's
 lock whenever stage 2 holds it, 200 `link` rounds on debug failed 17 on
-`a2180d48` and 0 on `2bc07cb8`, every failure a link count
-(`rootsync-straddle200-{a2180d48,2bc07cb8}-debug.out:11`, batch 4).
+`d769f7c0` and 0 on `c207389e`, every failure a link count
+(`rootsync-straddle200-{a2180d48,c207389e}-debug.out:11`, batch 4).
 
 **The cost, and the ruling.** Under back-to-back syncs the two fixes
-split on cost, not correctness. Batch 3's measure arm at `2bc07cb8`
+split on cost, not correctness. Batch 3's measure arm at `c207389e`
 (`rootsync-measure-2bc07cb8-debug.out`) read (a+) completing 2,700 to
 4,306 root `mkdir` operations in 20 s against upstream's 8,064 to 8,172,
 since it holds the root through each restart pass (10.6 to 14.6 s of the
@@ -27448,7 +27448,7 @@ since it holds the root through each restart pass (10.6 to 14.6 s of the
 sync and a longest `syncfs` of 882 ms. Since 1.0.102 `fsync` runs the
 PFS sync, so back-to-back syncs are a workload an application makes. A
 third form, restart free `rootsync_free` times and then hold, ran in
-batch 5 at `b7ee8dfb` in one boot beside the other three
+batch 5 at `ed7842e3` in one boot beside the other three
 (`rootsync-measure-b7ee8dfb-debug.out:4-21`, debug build):
 
 | form | root ops, N = 1 / 8 / 32 | longest `syncfs`, ms | most root restarts in one sync |
@@ -27466,22 +27466,22 @@ read 0 of 80 on both builds with the hold path taken
 K = 1 and 3 stand (`:22-27`); from K = 8 on the 2 GiB volume had filled
 and every renamer failed, so those rows are void and the measure arm now
 runs on 16 GiB. The prediction that (a)'s most restarts in one sync
-grows with N failed at `2bc07cb8` (1,709, 895, 496) and held at
-`b7ee8dfb` on the same code in another boot (1,316, 6,573, 13,153), so
+grows with N failed at `c207389e` (1,709, 895, 496) and held at
+`ed7842e3` on the same code in another boot (1,316, 6,573, 13,153), so
 (a)'s count has no shape a bound could be argued from.
 
 Ruled on these numbers, the change being measured and reversible: the
-bounded restart with K = 8 is the fix (`0c0dbfb4`). In that boot it
+bounded restart with K = 8 is the fix (`f645af16`). In that boot it
 completed more root operations than upstream and (a+) at every N, with a
 longest `syncfs` below upstream's at every N, and it bounds the restarts
 (a) does not. `rootsync_mode` 1 is the check, 0 upstream's, and
 `rootsync_free` 0 gives (a+).
 
 **The final source** (`batch7.sh`, its log `batch7.log`, expectations
-"The ruling, and batch 6" and "Batch 7"): from a worktree at `d33829d2`,
-whose `src/` is `0c0dbfb4`'s, with the arms run by
+"The ruling, and batch 6" and "Batch 7"): from a worktree at `9b61555b`,
+whose `src/` is `f645af16`'s, with the arms run by
 `script/sync-root-entry.sh`, the tree's own form of the driver
-(`91ac86e0`, the fired-check requirement `d33829d2`). The window arm on
+(`000adb12`, the fired-check requirement `9b61555b`). The window arm on
 `h2debug-7.3tls` and `h2kasan-7.3tls`, mode 1 0 failing of 80 on each,
 most root restarts in one sync 2 to 4 and 3 to 5, and the check firing
 41 to 133 times per kind; the control `create` and `unlink` 20 of 20 on
@@ -27525,17 +27525,17 @@ churn exit, `million-tree.sh` under `H2_TREE_CHURN=1` nine times on
 image's three PFS read 0 by `h2-dangling.py` (`churn9-d33829d2.log`,
 outputs under `churn9-d33829d2/`), where the module before the fix
 failed 5 of 12, so nine clean runs would come by chance under one time
-in a hundred; batch 4 read the same 9 of 9 at `fce7e464`, on the
+in a hundred; batch 4 read the same 9 of 9 at `80172b90`, on the
 `rootsync_mode` 2 form. The note's regression row, a tree written here
 and checked on DragonFly 6.4.2 and back, from a frozen copy at
-`68b902e2`, whose `src/` is `0c0dbfb4`'s: `f4-roundtrip.sh` 0 failures,
+`d8897825`, whose `src/` is `f645af16`'s: `f4-roundtrip.sh` 0 failures,
 DragonFly checking 305 files with 0 mismatches as in earlier runs, its
 `fsck_hammer2` clean, and the host's refusing the image with one header
 byte changed (`final-f4-roundtrip-debug-68b902e2.out`). QEMU cores 0,
 kernel logs 0 warnings throughout. Instruments against `linux-7.3`: W=1
 24 objects, 0 warnings
 (`p7-notes/crash-instrument/final-w1-d33829d2.out`); the analyzer's 15
-candidates the same set as at `fce7e464`; smatch's 59 the same set but
+candidates the same set as at `80172b90`; smatch's 59 the same set but
 one line number, the `ripdata` report in `hammer2_pfsalloc()` six lines
 lower for the parameters above it
 (`final-{analyze,smatch}-d33829d2.out`); the compile database 24
@@ -27579,18 +27579,18 @@ writer; the design note and its review are
 in `snapshot-ioctl-design-review-dispositions.md`. DragonFly's head and
 the three BSD ports write the slot the same way.
 
-`c4cf7f1c` adds `snapshot_hold_ms`, a debug-build module parameter that
+`7a6eb85f` adds `snapshot_hold_ms`, a debug-build module parameter that
 holds the snapshot after its flush transaction opens and before it
 locks the root. Placed before the transaction, as the note first had it,
 the hold let the `fsync`'s commit finish a whole sync inside it and
-leave the slot whole (the review's first finding). `df4d455f` and
-`09de5564` add `H2_ROOT_ARM=snapfsync` to `script/sync-root-entry.sh`:
+leave the slot whole (the review's first finding). `6f63b796` and
+`fbaf8c1e` add `H2_ROOT_ARM=snapfsync` to `script/sync-root-entry.sh`:
 one 2 GiB volume, the hold at 200 ms, 20 snapshots per kind beside one
 churner (`test/rootchurn.c`) making directories in the root, each
 followed by an `fsync` of the root (`fsync`) or not (`create`), every
 snapshot read by `script/h2-dangling.py`; then, without the hold, one
 more directory, an `fsync` of the root and a snapshot `zfinal`, which
-must list the live root's names and keep their inodes. `d3c86c03`
+must list the live root's names and keep their inodes. `cc81ad08`
 writes the slot only from a flush carrying `HAMMER2_FLUSH_FSSYNC`, the
 sync's final flush of the root, marked `XXX`. The flush an `fsync` runs,
 `INODE_STOP` without `FSSYNC` on a mounted PFS's inode, takes
@@ -27613,14 +27613,14 @@ Expectations were written before the first run
 
 | module | build | `fsync` kind failing | `create` kind failing | `zfinal` | holds logged | `fsync` calls over 100 ms / all | log |
 |---|---|---|---|---|---|---|---|
-| `df4d455f`, the hold alone | debug | 20 of 20 | 0 of 20 | not taken | 20, 20 | 21 / 121 | 0 |
-| `df4d455f` | KASAN | 19 of 20 | 0 of 20 | not taken | 20, 20 | 20 / 48 | 0 |
-| `d3c86c03`, the fix | debug | 0 of 20 | 0 of 20 | 1090 names each side, 0 defects | 20, 20 | 21 / 70 | 0 |
-| `d3c86c03` | KASAN | 0 of 20 | 0 of 20 | 1158 names each side, 0 defects | 20, 20 | 20 / 135 | 0 |
+| `6f63b796`, the hold alone | debug | 20 of 20 | 0 of 20 | not taken | 20, 20 | 21 / 121 | 0 |
+| `6f63b796` | KASAN | 19 of 20 | 0 of 20 | not taken | 20, 20 | 20 / 48 | 0 |
+| `cc81ad08`, the fix | debug | 0 of 20 | 0 of 20 | 1090 names each side, 0 defects | 20, 20 | 21 / 70 | 0 |
+| `cc81ad08` | KASAN | 0 of 20 | 0 of 20 | 1158 names each side, 0 defects | 20, 20 | 20 / 135 | 0 |
 
-(`inc10/snapfsync-{df4d455f,d3c86c03}-{debug,kasan}.out`, logs
+(`inc10/snapfsync-{df4d455f,cc81ad08}-{debug,kasan}.out`, logs
 `control-df4d455f.log` and `fix-d3c86c03.log`; the control's driver ran
-before `09de5564` and so took no `zfinal`.) The control exits 1 on both
+before `fbaf8c1e` and so took no `zfinal`.) The control exits 1 on both
 builds and the fix 0. The expectation was 20 of 20 on the control on
 both builds; KASAN read 19. Its `fsync` took up to 1.75 s, so a round can
 open and close its 200 ms hold while the churner is still in the
@@ -27631,13 +27631,13 @@ not of rounds an `fsync` flushed inside. The `create` kind reading 0 on
 the control shows no other writer moves the slot in the window. On the
 fix, on debug, `cluster-sync.sh` 60 checks, 0 failed, with 2 idle passes
 and 0 snapshot passes in 9 s after the resume (the same counts as at
-`d33829d2`), and `cluster-quorum.sh` 24 checks, 0 failed
+`9b61555b`), and `cluster-quorum.sh` 24 checks, 0 failed
 (`inc10/cluster-{sync,quorum}-d3c86c03-debug.out`). QEMU cores 0.
 
 Review round 1 (`inc10/review-inc10-round1.md`) found the aim reading an
 aggregate: the count of slow `fsync` calls cannot say which rounds were
 aimed, and a clean fix reading did not show that every round was.
-`bcee5ca3` starts each round's snapshot in the background, waits for
+`567b639e` starts each round's snapshot in the background, waits for
 that snapshot's hold line in the log, and then runs the churner for that
 round alone; a round is aimed when its hold was logged and its `fsync`
 took over 100 ms, which it does only by waiting on the snapshot's flush
@@ -27646,14 +27646,14 @@ unless a media check has already failed it, which exits 1 first, as
 on the KASAN control below. Rerun
 against the same four modules, expectations written first
 (`inc10/rerun.sh`, `rerun-bcee5ca3.log`,
-`snapfsync-bcee5ca3-on-{df4d455f,d3c86c03}-{debug,kasan}.out`):
+`snapfsync-bcee5ca3-on-{df4d455f,cc81ad08}-{debug,kasan}.out`):
 
 | module | build | `fsync` kind failing | aimed | `create` kind failing | `zfinal` names, defects | exit |
 |---|---|---|---|---|---|---|
-| `df4d455f` | debug | 20 of 20 | 20 | 0 of 20 | 738 each side, 0 | 1 |
-| `df4d455f` | KASAN | 20 of 20 | 18 | 0 of 20 | 245 each side, 0 | 1 |
-| `d3c86c03` | debug | 0 of 20 | 20 | 0 of 20 | 740 each side, 0 | 0 |
-| `d3c86c03` | KASAN | 0 of 20 | 20 | 0 of 20 | 250 each side, 0 | 0 |
+| `6f63b796` | debug | 20 of 20 | 20 | 0 of 20 | 738 each side, 0 | 1 |
+| `6f63b796` | KASAN | 20 of 20 | 18 | 0 of 20 | 245 each side, 0 | 1 |
+| `cc81ad08` | debug | 0 of 20 | 20 | 0 of 20 | 740 each side, 0 | 0 |
+| `cc81ad08` | KASAN | 0 of 20 | 20 | 0 of 20 | 250 each side, 0 | 0 |
 
 Logs 0, QEMU cores 0. Driven per round, the control fails every round on
 both builds. KASAN's control counted 18 aimed and failed 20: two rounds
@@ -27662,7 +27662,7 @@ flushed the root inside it, so the threshold undercounts aim, which
 fails toward could-not-run and not toward a pass. On the control,
 `zfinal` is whole too, as expected: nothing races its copy.
 
-At the final source, `d3c86c03`, from a detached worktree
+At the final source, `cc81ad08`, from a detached worktree
 (`inc10/final.sh`, its log `final.log`): step 3's window arm with modes 1
 and 0 on debug and on KASAN exits 0 on both, mode 1 0 of 20 failing for
 every kind and mode 0, the control, 20 of 20 for create and unlink (and
@@ -27674,8 +27674,8 @@ images, 110 ioctl results, 0 failures; `pfs-domains.sh` 3 PFS roots and
 a snapshot written into, 0 failures; `sync-empty-base.sh` 18 checks, 0
 failed; `bulkfree.sh` 0 failures (`inc10/final-*-d3c86c03.out`). QEMU
 cores 0. W=1 24 objects, 0 warnings (`final-w1-d3c86c03.out`); the
-analyzer against `linux-7.3-tls` the same 8 candidates as at `177c8e1a`
-and smatch the same 59 as at `d33829d2`, with line numbers and paths set
+analyzer against `linux-7.3-tls` the same 8 candidates as at `6efb1b9e`
+and smatch the same 59 as at `9b61555b`, with line numbers and paths set
 aside; the compile database 24 entries.
 
 Staged for upstream: `doc/upstream/dragonfly-hammer2_flush-snapshot-slot-fssync-only.patch`
@@ -27696,7 +27696,7 @@ an insert concurrent with the scan's removal corrupts the list. 1.0.110
 fixed the create ioctl's call and left this one, since taking the lock
 where the call sat deadlocks: unmount holds the lock while it waits for
 the transaction, and the sync thread holds it while it waits for
-`bulklk`. Read from code at `09c130bf`; item 2 of
+`bulklk`. Read from code at `37f19b9f`; item 2 of
 `p7-notes/snapshot-ioctl-design.md`, whose review findings F3 to F5 are
 answered in `snapshot-ioctl-design-review-dispositions.md`.
 
@@ -27712,7 +27712,7 @@ unmount drop an inode chain that still had data; a plain reference with
 a resolve on the relock reads clean. Three `XXX` lines in carried files
 mark the change, including the debug hold inside the list walk.
 
-`24d892c4` adds `pfsalloc_walk_hold_ms`, a debug-build hold inside the
+`b6cd0974` adds `pfsalloc_walk_hold_ms`, a debug-build hold inside the
 `hammer2_pfsalloc()` walk, after one entry is read and before the next.
 The expectations were written first
 (`p7-notes/crash-instrument/inc11/expected.md`). The arm takes a `NOSYNC`
@@ -27729,9 +27729,9 @@ readings and not separate reports of the fault.
 
 | module | build | unmount | snapshot | `SNAP1` mounts | warnings | log |
 |---|---|---|---|---|---|---|
-| `24d892c4`, the walk hold alone | KASAN | 0 in 97 ms | faulted in `hammer2_pfsalloc` | not reached | KASAN report | `control-24d892c4-kasan-final.log` |
-| `8eea1022`, the fix | debug | 0 in 25.6996 s | 0 | 0 | 0 | `fix-8eea1022-debug2.log` |
-| `8eea1022`, the fix | KASAN | 0 in 25.4051 s | 0 | 0 | 0 | `fix-8eea1022-kasan.log` |
+| `b6cd0974`, the walk hold alone | KASAN | 0 in 97 ms | faulted in `hammer2_pfsalloc` | not reached | KASAN report | `control-24d892c4-kasan-final.log` |
+| `6cdbc4ba`, the fix | debug | 0 in 25.6996 s | 0 | 0 | 0 | `fix-8eea1022-debug2.log` |
+| `6cdbc4ba`, the fix | KASAN | 0 in 25.4051 s | 0 | 0 | 0 | `fix-8eea1022-kasan.log` |
 
 Both fix runs show five complete 5 s walk holds while the unmount waits;
 their streams are whole, QEMU cores 0. The control's unmount returned in
@@ -27751,8 +27751,8 @@ this was not run.
 
 ## A synchronization thread outlived the PFS it was started for, 2026-11-28
 
-The snapshot arm's final debug run (module `7477eba8`, `cc27e344` with
-the two source edits `50695aca` commits) printed every guest line, then
+The snapshot arm's final debug run (module `7477eba8`, `951c0ce3` with
+the two source edits `7cebc0ac` commits) printed every guest line, then
 the guest neither shut down nor answered ssh. The wrapper was stopped
 and the guest read before it was destroyed
 (`p7-notes/crash-instrument/inc11/hang/`). QEMU's CPU 0 thread had used
@@ -27829,21 +27829,21 @@ returned, `created snapshot SNAP1`, and `SNAP1` mounted.
 `pfs-create-race.sh` now counts the `h2` threads after the last unmount,
 which must be 0, and fails a run whose guest had to be destroyed. Its
 shutdown fallback had destroyed and passed the earlier ones: the inc8
-KASAN plain-first runs on `177c8e1a` and `7d92a705` and this increment's KASAN
+KASAN plain-first runs on `6efb1b9e` and `6e393b0a` and this increment's KASAN
 rerun (`inc11/gate-rerun.log`) each print `guest did not shut down,
 destroyed` after `rmmod 0`. `sync-root-entry.sh:105` has the same
 fallback, printed and not read. No other fleet script reads the thread
 count, so a thread one of them leaves is seen only where its fault lands
 before the guest stops.
 
-The could-not-run filter `50695aca` committed listed the snapshot's
+The could-not-run filter `7cebc0ac` committed listed the snapshot's
 success line, `snap walk held`, and two of the control's own readings,
-so every run of the first batch at `50695aca` voided
+so every run of the first batch at `7cebc0ac` voided
 (`inc11/superseded/gates-holefix-filter-cnr.log`). The filter now
 matches the setup failures alone; read against those four logs it
 matches none, and a planted `snap no walk within` line matches.
 
-The final source, `8a1d4ec1`, was read from a detached worktree in one
+The final source, `fedf3609`, was read from a detached worktree in one
 batch (`inc11/final.sh`, `final.log`, outputs `final-*-8a1d4ec1.out`),
 QEMU cores 0 throughout and the guest left on `h2debug-7.3tls`, shut
 off. `pfs-create-race.sh` with the snapshot arm, on a `HAMMER2_LOCKDEBUG`
@@ -27854,27 +27854,27 @@ unmount. `test-enospc.sh` exited 0 on both builds, and `test-fixtures.sh`,
 `pfs-domains.sh`, `sync-empty-base.sh`, `cluster-dmsg.sh`,
 `cluster-sync.sh`, `cluster-wire.sh` and `cluster-quorum.sh` exited 0 on
 debug. W=1 compiled 24 objects with 0 warnings. smatch printed 59
-candidates, the set `d3c86c03` printed with two of its messages' line
+candidates, the set `cc81ad08` printed with two of its messages' line
 references moved by this range. The analyzer, run against
-`linux-7.3-tls` as `d3c86c03`'s was (`final-analyze-tls-8a1d4ec1.out`),
+`linux-7.3-tls` as `cc81ad08`'s was (`final-analyze-tls-8a1d4ec1.out`),
 printed 9: those 8 and a store to `wipdata` in `hammer2_pfs_snapshot()`
 that only a `debug_hprintf()` reads, which a build without the debug
 print compiles out. The store and its print are upstream's, which prints
 with `kprintf()`; its other reader was the `hammer2_pfsalloc()` argument
-`8eea1022` moved to the late registration, so it is triaged as a dead
+`6cdbc4ba` moved to the late registration, so it is triaged as a dead
 store and left as upstream's text. Against the non-TLS tree the batch
 also ran (`final-analyze-8a1d4ec1.out`), 16: those 9 and seven of the
 `so` initialization in `hammer2_fp_tlsrec()`, whose only read is behind
 `IS_ENABLED(CONFIG_NET_HANDSHAKE)`, unset in that tree. The compile
 database held 24 entries.
 
-The thread count as `8a1d4ec1` wrote it, `$(ps -eo comm= | grep -c
+The thread count as `fedf3609` wrote it, `$(ps -eo comm= | grep -c
 '^h2')`, printed 0 when `ps` failed or listed nothing, a pass with
 nothing read. It now prints `unread` then, which the check's `0$` does
 not match; under bash with `ps` real, failing, empty and listing two
 `h2` names the line read 0, unread, unread and 2. The debug pair was
 rerun on the edited script (`inc11/gates-psline.log`, script
-`1147d227`): the module built at `8a1d4ec1` (`ad58ab64`) read 17 checks,
+`1147d227`): the module built at `fedf3609` (`ad58ab64`) read 17 checks,
 0 failed, with 0 threads, and `7477eba8` 17 checks, 1 failed, with 2;
 QEMU cores 0.
 
@@ -27904,7 +27904,7 @@ The exerciser now fills the file with xorshift data before the read
 pass, prints its allocated bytes before and after the fill and fails a
 file that still holds less than its size, then syncs and drops the
 caches itself, since the driving side's drop came before the fill. Both
-were run on `h2release-7.3tls` in one session, the module of `6250f801`
+were run on `h2release-7.3tls` in one session, the module of `a91e8046`
 (`469adff2`), 2000 operations over 1024 MiB, QEMU cores 0
 (`p7-notes/perf-survey/lat-holes-6250f801.out`, `lat-filled.out`),
 microseconds at the median and p95:
@@ -27932,7 +27932,7 @@ entry above: why HAMMER2's median random 4 KiB read is about twice
 ext4's. Every run is on `h2release-7.3tls`, one boot each, QEMU cores 0
 before and after; the outputs are under `p7-notes/perf-survey/`.
 
-The profile. `latency.sh` gained `H2_LAT_PERF` (`0bec57c6`), which runs
+The profile. `latency.sh` gained `H2_LAT_PERF` (`6d1a101e`), which runs
 each pass under `perf record -a -g` on `CLOCK_MONOTONIC` and keeps the
 data and the guest's kallsyms, and the exerciser prints a `lat-phase`
 line at each pass boundary on the same clock so a report selects one
@@ -27943,7 +27943,7 @@ ext4's were 62% the reader. The kworker was `hammer2_ra_work_fn()`, and
 `hammer2_chain_testcheck()`, was 24.8% and 21.8% of the window's samples
 in the two complete repeats (`lat-prof-0bec57c6-read-h2lat.txt`). The
 third repeat's fill ran out of space, which the next paragraph explains
-and `28bf1dff` fixes, and that profile is void.
+and `570eb7b7` fixes, and that profile is void.
 
 The volume. The exerciser now fills, rewrites and unlinks a file of the
 pass's size, and HAMMER2 frees none of it before a bulkfree scan, so a
@@ -27978,7 +27978,7 @@ indirect block's hash and the 64 KiB copy into the page cache, which
 are the format's 64 KiB check unit and the carried chain lifecycle.
 
 The one OS-half cost. A window of one folio, which the reader waits on,
-went to a worker anyway. `adad6f91` reads a window of
+went to a worker anyway. `ae15c609` reads a window of
 `HAMMER2_PBUFSIZE` or less in the caller. Its source was built against
 the release tree (module `1b3a9e206a6886d0`) and run against the module
 before it (module `469adff266744ade`) in one boot, alternated A B A B A B, each run
@@ -27995,15 +27995,15 @@ The handoff is about 2 us of the read; the rest of the 57% the worker
 held was the read's own work done on another CPU. The sequential read's
 windows are 4 MiB and take the worker in both, as expected; the write
 passes moved within their spread. No fleet run of the debug or KASAN
-build has read `adad6f91` yet.
+build has read `ae15c609` yet.
 
 ## Where small-file create, cold stat and unlink spend their time, 2026-11-28
 
-The exerciser's fourth pass (`08bdb52f`) creates 20,000 files of 4 KiB
+The exerciser's fourth pass (`a1318160`) creates 20,000 files of 4 KiB
 in one directory, drops the caches, stats each one, then unlinks each
 one, and times every operation. These are the first such figures beside
 ext4 and btrfs. Every run is on `h2release-7.3tls` with the module of
-`adad6f91` (`1b3a9e206a6886d0`), one boot per run, with 0 kernel
+`ae15c609` (`1b3a9e206a6886d0`), one boot per run, with 0 kernel
 warnings and QEMU cores 0 before and after. The outputs are under
 `p7-notes/perf-survey/`.
 
@@ -28071,10 +28071,10 @@ unread.
 
 ## The caller's readahead on the debug and KASAN builds, 2026-11-28
 
-`adad6f91` reads a window of `HAMMER2_PBUFSIZE` or less in the task
+`ae15c609` reads a window of `HAMMER2_PBUFSIZE` or less in the task
 that asked for it. The entry "Where a random read's time goes" measured
-it on the release build only. This batch ran it at `54735919`, whose
-`src/` is `adad6f91`'s, on `h2debug-7.3tls` and `h2kasan-7.3tls`
+it on the release build only. This batch ran it at `ed306a8c`, whose
+`src/` is `ae15c609`'s, on `h2debug-7.3tls` and `h2kasan-7.3tls`
 (`p7-notes/perf-survey/inc12/final.sh`, `final.log`,
 `final-*-54735919.out`, the expected readings written in the script's
 header before the run). QEMU cores were 0 before and after every run.
@@ -28103,12 +28103,12 @@ The compile database has 24 entries.
 
 ## A readahead window read each block once a page, and advice waited for its read, 2026-11-28
 
-The survey's next reading was what `adad6f91` cost a `WILLNEED`. A
+The survey's next reading was what `ae15c609` cost a `WILLNEED`. A
 window of one block or less is read in its caller since that commit,
 and an advisory call's window is such a window. The cost found was a
 different one and older than that commit.
 
-The trace. On the pushed module (`1b3a9e206a6886d0`, `8a5c5551`) a
+The trace. On the pushed module (`1b3a9e206a6886d0`, `7ef7bf72`) a
 `posix_fadvise(POSIX_FADV_WILLNEED)` of one cold 64 KiB block and a
 4 KiB `pread` of it took 74 us where the `pread` alone took 39
 (`p7-notes/perf-survey/willneed/willneed-fbb3c28f.out`). Kprobes over
@@ -28127,21 +28127,21 @@ first window of a read and of a fault starts at order 0 too
 not the advisory call's alone. No pass of `test/hammer2-latency.c`
 could see it: its read pass asked for 4 KiB, one folio.
 
-The instrument. `955ef5ab` adds two passes to `test/hammer2-latency.c`,
+The instrument. `ff57d235` adds two passes to `test/hammer2-latency.c`,
 each from dropped caches: `randread64k`, a `pread` of a whole block,
 and `willneed64k`, a `WILLNEED` of the block and the `pread`. The
 blocks read are eight apart, so none lies in a window another read
 started, and each block read is compared with a sum taken at the fill,
-outside the timed span. `ffac8e5a` prints the advisory call's own time
+outside the timed span. `983b2997` prints the advisory call's own time
 from the same pass as `advise64k`.
 
-The change. `4895f488`: `hammer2_readahead()` gathers the folios of one
+The change. `c16b25fe`: `hammer2_readahead()` gathers the folios of one
 block into a `folio_batch` and `hammer2_read_block()` runs one XOP for
 them; the completion copies the decoded block into every folio that
 begins inside the chain's block, a hole zeroes them, and a folio the
 read did not fill, or any folio of a read that failed, is read by
 itself. The BSD ports run one strategy read per logical buffer, which
-is the block. `74f034ae`: `->fadvise` counts a `WILLNEED` on the inode
+is the block. `f0eae524`: `->fadvise` counts a `WILLNEED` on the inode
 while `generic_fadvise()` runs, and a window made under the count goes
 to the workqueue whatever its size, so the call returns without the
 read. No BSD port has an advisory call to follow.
@@ -28150,8 +28150,8 @@ Two runs, each one boot of `h2release-7.3tls` with the modules
 alternated three times on one volume and the expected readings written
 in the driver's header first (`p7-notes/perf-survey/inc13/ab.sh`,
 `ab-4895f488.out`; `ab2.sh`, `ab2-74f034ae.out`; each `.log` has the
-host's side). B is the pushed module, G `4895f488`'s
-(`9a3af62f01198b09`), F `74f034ae`'s (`c5b3baff9766c223`). The first
+host's side). B is the pushed module, G `c16b25fe`'s
+(`9a3af62f01198b09`), F `f0eae524`'s (`c5b3baff9766c223`). The first
 run had this tree's gates running on the host beside it, which was an
 error of the session's, and the host's load read 5.61 at its end; the
 guest's steal counter rose 53 ticks over the run. The second ran with
@@ -28207,7 +28207,7 @@ which read 40, so the steal does not account for it and the reading
 has no cause on record. Maxima of about 3 ms appear in some pass of every module and of
 ext4 in both runs, and are unread.
 
-`script/latency.sh` at `74f034ae`, three passes on `h2release-7.3tls`,
+`script/latency.sh` at `f0eae524`, three passes on `h2release-7.3tls`,
 0 failures (`inc13/lat-rep3-74f034ae.out`, module
 `c5b3baff9766c223`). Medians in microseconds, HAMMER2, ext4 and btrfs:
 `randread64k` 54, 51 and 56 against 38, 36 and 36 and against 48, 46
@@ -28218,7 +28218,7 @@ The header written before it gave 50 to 53 for `randread64k` and 38 to
 41 for `randread4k`; two passes of each read above their band, by 1 to
 3 us. `doc/PERFORMANCE.md`'s row is these figures.
 
-The debug and KASAN batch ran at `6a0428bc`
+The debug and KASAN batch ran at `2c342373`
 (`p7-notes/perf-survey/inc13/final.sh`, `final.log`,
 `final-*-6a0428bc.out`), with its expected readings in the script's
 header and QEMU cores at 0 before and after every run. Two controls ran
@@ -28227,7 +28227,7 @@ of `hammer2_strategy.c` changed. Under K, `test-fixtures.sh` exited 1
 with 6 failures, each an image whose files did not verify against the
 manifest. Under K3, where a failed read ends the block's sibling folios
 as if it had filled them, the gate exited 1 with 1 failure, on `f9`:
-the page-by-page read `6a0428bc` added reported "blocks 2 refused 0
+the page-by-page read `2c342373` added reported "blocks 2 refused 0
 partial 1" for the file whose block is altered on the media, the first
 page of that block refusing and its fifteen siblings reading. The
 gate's older check, that a read of the file fails EIO, passes under K3,
@@ -28250,17 +28250,17 @@ Three runs of that batch gave no reading. `storm.sh` and `xfstests.sh`
 exited 2 in 18 s each, "does not answer ssh": both want the guest
 already up, and the batch's helper shuts it down between runs.
 `cluster-quorum.sh` under `H2_QUORUM_SEEKVOTE=1` failed 1 check of 64
-on each build, the `WILLNEED` arm `0a824a0a` had added and no run had
+on each build, the `WILLNEED` arm `80b221e6` had added and no run had
 made. The arm asked for the block's fourteen pages up to date when the
-advisory call returned, and was written before `74f034ae` stopped the
+advisory call returned, and was written before `f0eae524` stopped the
 call waiting; the module's line read 1 rerun, the pages equal to those
 written and the block right when read cold, with 1 page up to date at
-the call's return. `92046793` counts the pages twice: 1 at the call's
+the call's return. `84638dc2` counts the pages twice: 1 at the call's
 return, inside the held window, and after the held writeback's sync 15
 with the order and 1 with it out.
 
-The three ran again at `92046793`, whose `src` and `test` are
-`6a0428bc`'s, the guest started first for the two that want it
+The three ran again at `84638dc2`, whose `src` and `test` are
+`2c342373`'s, the guest started first for the two that want it
 (`final2.sh`, `final2.log`, `final-*-92046793.out`). `cluster-quorum.sh`
 read 64 checks and 0 failed on the debug build and on the KASAN build.
 Its `WILLNEED` line with the order: 1 rerun, pages 1 at the return and
@@ -28274,8 +28274,8 @@ generic/484 is not this increment's. It makes the device fail, writes
 and calls `fdatasync`, and wants EIO from that call and from one of
 the two `syncfs` calls that follow. `fdatasync` answered "Operation
 not permitted" and neither `syncfs` reported an error. The test passed
-in the quick group at `4cded09` (`p7-notes/seq45-debug-quick.out`).
-Run by name with generic/441 three times on the pushed tree `8a5c5551`
+in the quick group at `7e1a670` (`p7-notes/seq45-debug-quick.out`).
+Run by name with generic/441 three times on the pushed tree `7ef7bf72`
 and three times on the tip, alternated, it failed 3 of 3 on each and
 generic/441 passed in all six (`final3.sh`, `final3.log`,
 `final-xfstests-484-*-92046793.out`). A candidate for the cause, read
@@ -28290,9 +28290,9 @@ increment's, with this test as its control.
 ## fsync answered EPERM, hid the error from syncfs, and a failed write left a volume that did not mount, 2026-11-28
 
 The quick group run for 1.0.115 failed xfstests generic/484, 3 of 3 on
-the pushed tree `8a5c5551` and on the tip then
+the pushed tree `7ef7bf72` and on the tip then
 (`p7-notes/perf-survey/inc13/final3.log`). The test passed in the quick
-group at `4cded09`, before the `fsync` series of 1.0.102, and the group
+group at `7e1a670`, before the `fsync` series of 1.0.102, and the group
 had not been run between. It fails a device with dm's `error` target,
 rewrites a page, calls `fdatasync`, restores the device and calls
 `syncfs` on a descriptor opened afterwards, and wants `EIO` from the
@@ -28301,7 +28301,7 @@ directory are under `p7-notes/crash-instrument/inc14/`.
 
 The probe came before any fix: `p7-notes/crash-instrument/fsync-errseq.sh`
 with return probes on the `fsync` path and the block layer's completion
-tracepoint, at `c277535e` on `h2debug-7.3tls`, ext4 on the same target
+tracepoint, at `1192a8d3` on `h2debug-7.3tls`, ext4 on the same target
 beside it. Under the `error` target the `fdatasync` read `EPERM` and
 each of three `syncfs` calls 0 (`probe-484-error-c277535e.out`); the
 trace has the read `R 768 + 128` completing with -5, then
@@ -28313,25 +28313,25 @@ ones that followed it.
    `hammer2_inode_chain_sync()` and `hammer2_inode_chain_flush()`, which
    are the core's codes and not errnos. `HAMMER2_ERROR_EIO` is 1, so the
    call answered `EPERM`, and the nonzero return skipped the commit and
-   every recording, so no later `syncfs` heard of it. `2c5b2790` passes
+   every recording, so no later `syncfs` heard of it. `8c361539` passes
    both through `hammer2_sync_error()`.
 2. `fsync` advanced the descriptor's `f_sb_err`, which is `syncfs`'s
    cursor. That marked the superblock's error seen, and a descriptor
-   opened afterwards read 0 from `syncfs`: at `2c5b2790`, with the errno
+   opened afterwards read 0 from `syncfs`: at `8c361539`, with the errno
    fixed, the `error` arm read `EIO` then 0, 0, 0
-   (`probe2-484-error-2c5b2790.out`). `f97e9d3f` gives the PFS a
+   (`probe2-484-error-2c5b2790.out`). `dfd37ba5` gives the PFS a
    sequence of its own, `fsync_err`, sampled at open into
    `private_data` and advanced by `fsync` under `f_lock`.
 3. A device write that failed was followed by a volume header naming
    the blocks it lost. Under dm-flakey `error_writes` for one `fsync`
    the write bios complete with -5 and the commit fails; the next
-   unmount then synced, and at `2c5b2790` and at `f97e9d3f`, in both
+   unmount then synced, and at `8c361539` and at `dfd37ba5`, in both
    sequences, the volume did not mount again, `hammer2_get_tree: chain
    error 00000002 reading super-root`
    (`probe2-484-flakey-*.out`, `probe2-orig-flakey-*.out`, four files).
    The buffer cache leaves a failed buffer clean and never writes it
    again (`bh_end_async_write()`, `fs/buffer.c`), so the next sync found
-   nothing to write and committed. `469888ee` marks the device and the
+   nothing to write and committed. `6401ce3e` marks the device and the
    PFS on a failed write and writes no header for a marked device; with
    it both sequences mount again and read the last commit
    (`probe3-*-469888ee.out`). The expectation written before that run
@@ -28343,16 +28343,16 @@ ones that followed it.
 4. `hammer2_get_inode()` in `hammer2_export.c` returned
    `ERR_PTR(-hammer2_vfs_errno(error))`, a positive errno as a pointer,
    which `exportfs_decode_fh_raw()` takes for a dentry. Found by
-   reading while the errno route of defect 1 was traced; `d8f6fb95`.
+   reading while the errno route of defect 1 was traced; `b0c7e667`.
 
 The entry "fsync commits the volume, review round 1" above describes
 `fsync` advancing the superblock's cursor and reporting 0 to a `syncfs`
-on the reporting descriptor. That held until `f97e9d3f` and does not
+on the reporting descriptor. That held until `dfd37ba5` and does not
 now. Its run under `error_writes` did not mount the volume again, which
 is how defect 3 passed through it.
 
 The instrument is now `script/fsync-errseq.sh` with `test/fsync-errseq.c`
-(`d2e4cc1f`, `a3ab32b2`): five arms on fresh volumes, ext4's column
+(`d7101891`, `1c611ced`): five arms on fresh volumes, ext4's column
 checked first, a second HAMMER2 volume mounted beside the failing one,
 and a remount in the same module load. Its first trial failed one check
 of 33 (`trial-debug-7e685869.out`): an unrelated file's older descriptor
@@ -28363,7 +28363,7 @@ which `mapping_set_error()` records on that file alone, as ext4 does
 with a failed page. The xfstests case rewrites the same bytes, which
 deduplicate and leave the inode's update in the flush as the first
 thing to need the device, and that failure names no file. The exerciser
-takes the rewrite's bytes as an argument since `a3ab32b2`, each `error`
+takes the rewrite's bytes as an argument since `1c611ced`, each `error`
 arm is checked against the log for a `hammer2_xop_strategy_write: error`
 line or none, and the columns at the tip are these, `-` for 0
 (`trial-debug-a3ab32b2-run1.out`, module `3d3d9624d8d63a2c`):
@@ -28394,7 +28394,7 @@ back (`mutants.py`, expectations in `final.sh`'s header before the run;
 
 | module | exit | checks failed of 42 | what was read |
 |---|---|---|---|
-| `c277535e`, before the series | 1 | 11 | `EPERM` in both same-bytes arms, no `syncfs` told; after the `flakey` arms the volume mounts and the file whose `fsync` failed reads with an error |
+| `1192a8d3`, before the series | 1 | 11 | `EPERM` in both same-bytes arms, no `syncfs` told; after the `flakey` arms the volume mounts and the file whose `fsync` failed reads with an error |
 | `raw`, defect 1 back | 1 | 2 | `- EPERM - - -` and `- - - EPERM - - - - - - -` |
 | `norecord`, converted and not recorded | 1 | 2 | `- EIO - - -`: no `syncfs` told |
 | `sbcursor`, defect 2 back | 1 | 3 | `- EIO - - -`; `syncfs` on b's descriptor 0 in `error-orig` and `error-data` |
@@ -28411,16 +28411,16 @@ passing is by construction and no run can tell the gate apart:
 gate. The line is kept so the gate reads the same condition as the
 other sites.
 
-How old defect 3 is: the same script against the module of `2d97223e`,
+How old defect 3 is: the same script against the module of `fbf2c7fc`,
 the tree before the `fsync` series, exits 1 with the `flakey` arms
 mounting again and the file reading with an error
 (`trial-debug-2d97223e.out`: `media s size 4096 first none read 1`,
 `media b size 4096 first none read 1`). So it predates 1.0.102. How far
 back it goes was not read. On that module generic/484's sequence reads
-`- EIO EIO - -`, as the quick group at `4cded09` had it, so defects 1
+`- EIO EIO - -`, as the quick group at `7e1a670` had it, so defects 1
 and 2 arrived with the series.
 
-The tip, `a3ab32b2` for `src/` and `test/` (`final.log`, outputs
+The tip, `1c611ced` for `src/` and `test/` (`final.log`, outputs
 `final-*-a3ab32b2.out`):
 
 | reading | `h2debug-7.3tls` | `h2kasan-7.3tls` |
@@ -28448,15 +28448,15 @@ Defect 4's control found a gate defect. With the sign taken back
 `test-enospc.sh` exited 2: an oops marks lockdep unreliable,
 `debug_locks` read 0, and the gate stopped at the shutdown it could not
 attribute before reaching its oops check
-(`final-test-enospc-control-sign-kasan-a3ab32b2.out`). `d94089b0` limits
-that exit to a log with no oops. At `d94089b0` the control exits 1 with
+(`final-test-enospc-control-sign-kasan-a3ab32b2.out`). `ac5c0cb5` limits
+that exit to a log with no oops. At `ac5c0cb5` the control exits 1 with
 7 failures, among them "a handle decode that cannot allocate its inode:
 the exerciser printed nothing, so it died in the call" and "the kernel
 faulted during this run" at that RIP, and the unmutated tree exits 0
 with the decode `ok` (`final2.log`,
 `final-test-enospc-*-d94089b0.out`).
 
-Instruments at `a3ab32b2`: `make W=1` 24 objects, 0 warnings, module
+Instruments at `1c611ced`: `make W=1` 24 objects, 0 warnings, module
 `4b47c917b985eedd`; the analyzer's 16 candidates and smatch's 59, the
 same sets as 1.0.115's kept outputs by file and message; compile
 database 24 entries. The checkpatch baseline moved 1,686 to 1,694, two
@@ -28473,7 +28473,7 @@ be placed stops its file and not the volume, the `DEFER` beside
 module left with a header naming lost blocks.
 
 Review round 1 (`review-inc14-round1.md`, FIX-FIRST; dispositions in
-`review-inc14-round1-dispositions.md`) read `c277535e..fe4b5b21`. Its
+`review-inc14-round1-dispositions.md`) read `1192a8d3..bccd570d`. Its
 first finding was that a failure found by `fsync`'s own flush marked
 the device and not the PFS. The path it named does not exist:
 `hammer2_vop_fsync()` passes `HAMMER2_XOP_INODE_STOP` without
@@ -28482,22 +28482,22 @@ loop without that flag. Its conclusion held by other callers.
 `hammer2_vfs_sync_pmp()` runs without `hammer2_vfs_sync_devs()` after it
 from the snapshot and bulkfree ioctls, the synchronization thread's
 snapshot pass, the PFS free scan, the remount and the unmount, and a
-second PFS on the device was told by no sync of the first. `cbc117eb`
+second PFS on the device was told by no sync of the first. `7d5f9ddc`
 removes the PFS's mark: `hammer2_pfs_in_error()` reads the mark of each
 device in `pmp->pfs_hmps[]`, so every PFS with an element on a failed
 device refuses from the failed write on. That withdraws one item of the
 "not driven" list above, the second PFS marked at its own next sync.
 
-The driver for it was written wrong once. `aaedc110` gave the
+The driver for it was written wrong once. `4b76c913` gave the
 `flakey-orig` arm's volume a second PFS and read it by creating a file
 there after the failure. The control, the tip's script against the
-module of `fe4b5b21`, was expected to exit 1 on that check and exited 0
+module of `bccd570d`, was expected to exit 1 on that check and exited 0
 with `second-pfs-write 1` (`final3.log`, written before the run with
 the note that an exit 0 means the check speaks for nothing; output kept
 as `trial-debug-fe4b5b21-script-aaedc110.out`). A probe with the create
 and an overwrite side by side (`probe4.sh`, candidates in its header
 before the run; `probe4-fe4b5b21.out`, `probe4-aaedc110.out`) read, on
-the module of `fe4b5b21`:
+the module of `bccd570d`:
 
 - the overwrite of the PFS's existing file, with no `fsync`: accepted,
   4096 bytes copied;
@@ -28514,14 +28514,14 @@ is read, not inferred: the same module with `hammer2_io_discard()`
 returning at once (`mutants.py nodiscard`, `probe5.sh` with its two
 candidates before the run) accepts the create and logs no check failure
 (`trial-debug-fe4b5b21-nodiscard.out`: `second-pfs-create 0`,
-`check-failed-lines 0`). The create was refused on `fe4b5b21` by
+`check-failed-lines 0`). The create was refused on `bccd570d` by
 accident, which is why the check passed. On the tip both are refused at
 the entry check and the log holds neither line.
 
-`33660e20` reads the second PFS by the overwrite, keeps the create as a
+`f830874a` reads the second PFS by the overwrite, keeps the create as a
 second reading, counts the arm's `hammer2_chain_testcheck: failed`
 lines, and makes the second PFS's setup a check: under the `global`
-control the setup is refused, `aaedc110`'s script ended that run as
+control the setup is refused, `4b76c913`'s script ended that run as
 COULD-NOT-RUN ahead of every check, and `final3.log` has it as exit 2
 where 1 was expected. 47 checks. The controls again with that script
 (`final4.sh`, expectations in its header before the run; `final4.log`,
@@ -28529,19 +28529,19 @@ where 1 was expected. 47 checks. The controls again with that script
 
 | module | exit | checks failed of 47 | the second PFS's lines |
 |---|---|---|---|
-| `fe4b5b21`, before `cbc117eb` | 1 | 2: the write refused at once, no chain failed its check code | `second-pfs-write 0`, `second-pfs-create 1`, `check-failed-lines 2` |
-| `nomark` at `33660e20`, the device's mark out | 1 | 7 | `second-pfs-write 0`, `second-pfs-create 0`, `check-failed-lines 0` |
-| `global` at `33660e20` | 1 | 13 | `second-pfs-setup 1`, the write, create and unmount lines absent |
-| `33660e20` | 0 | 0 | `second-pfs-write 1`, `second-pfs-create 1`, `check-failed-lines 0` |
+| `bccd570d`, before `7d5f9ddc` | 1 | 2: the write refused at once, no chain failed its check code | `second-pfs-write 0`, `second-pfs-create 1`, `check-failed-lines 2` |
+| `nomark` at `f830874a`, the device's mark out | 1 | 7 | `second-pfs-write 0`, `second-pfs-create 0`, `check-failed-lines 0` |
+| `global` at `f830874a` | 1 | 13 | `second-pfs-setup 1`, the write, create and unmount lines absent |
+| `f830874a` | 0 | 0 | `second-pfs-write 1`, `second-pfs-create 1`, `check-failed-lines 0` |
 
 On `h2kasan-7.3tls` the tip reads the same four lines and 47 checks, 0
 failed (`trial-kasan-33660e20.out`). The `nomark` module logs no check
 failure because nothing is discarded there; it loses the file instead,
 as in the table further up.
 
-The batch after `cbc117eb` ran at `aaedc110` (`final3.log`, outputs
+The batch after `7d5f9ddc` ran at `4b76c913` (`final3.log`, outputs
 `final-*-aaedc110.out`), and `src/` and `test/` do not differ between
-`aaedc110` and `33660e20` (`final4.log` prints the diff's line count,
+`4b76c913` and `f830874a` (`final4.log` prints the diff's line count,
 0), so its readings are the module's at the tip:
 
 | reading | `h2debug-7.3tls` | `h2kasan-7.3tls` |
@@ -28559,9 +28559,9 @@ The batch after `cbc117eb` ran at `aaedc110` (`final3.log`, outputs
 `cluster-sync.sh` is the reading for a PFS whose elements sit on two
 devices, and `hpanic-contain.sh` for the refusal after `hpanic`, which
 `hammer2_pfs_in_error()` still answers from the module's flag.
-Instruments at `aaedc110`: `make W=1` 24 objects, 0 warnings, module
+Instruments at `4b76c913`: `make W=1` 24 objects, 0 warnings, module
 `e76f614860c10446`; the analyzer's 16 candidates and smatch's 59, each
-output equal to `a3ab32b2`'s with line numbers removed; compile database
+output equal to `1c611ced`'s with line numbers removed; compile database
 24 entries; the checkpatch gate 0 at 1,694 hits. QEMU cores stayed 0
 through both batches.
 
@@ -28569,7 +28569,7 @@ Three sentences of this entry are corrected, the second and third from
 the review's findings.
 
 "Every run's log counts read 0 warnings, BUG, KASAN and UBSAN lines" was
-wider than the outputs. What they hold, at `a3ab32b2` and at `aaedc110`
+wider than the outputs. What they hold, at `1c611ced` and at `4b76c913`
 alike: `fsync-errseq.sh` prints `warn 0 bug 0 kasan 0 circular 0 cut 0
 hung 0`; every xfstests run `bug 0 oops 0 warn 0 kasan 0 ubsan 0`;
 `cluster-sync.sh`, `sync-io-fault.sh` and `test-fixtures.sh` each pass
@@ -28593,7 +28593,7 @@ claimed for it.
 ahead of both `->sync_fs` calls) and of the one `EIO` then 0 the probe
 printed, not a run that isolates it.
 
-The read `cbc117eb` added had no rule for what it read through.
+The read `7d5f9ddc` added had no rule for what it read through.
 `hammer2_pfs_in_error()` runs on every write, create and `fsync` and
 follows each slot of `pmp->pfs_hmps[]` to its device, and a PFS does not
 own those devices. A local device stays while the PFS is mounted, each
@@ -28604,22 +28604,22 @@ work item after its last proxy, which on a mount nothing has been
 looked up in is at once. A caller that had loaded the slot then read
 the mark from freed memory. Round 1 did not report it. Four commits:
 
-- `89e6d42b`: the predicate and `hammer2_remote_has_slot()` read the
+- `5a35be22`: the predicate and `hammer2_remote_has_slot()` read the
   slot and the device inside one RCU read section, and a connection's
   device is freed by `kvfree_rcu_mightsleep()`.
-- `6f5c1e06`: `hammer2_pfs_bdev()` returns a slot's device when it is a
+- `e51376aa`: `hammer2_pfs_bdev()` returns a slot's device when it is a
   local one, deciding inside a read section, for three more frontend
   paths that followed a slot: the device sync, which sleeps and so
   cannot sit in a read section, `hammer2_pfs_first_bdev()` under
-  `statfs`, and the discard after a fault. The grace period `89e6d42b`
+  `statfs`, and the discard after a fault. The grace period `5a35be22`
   had put before a local device's free comes out, the mount count
   already keeping that device. The discard took the PFS's first slot
   alone and takes each local device.
-- `70007efe`: the reading, below.
-- `342f51c4`: a fourth frontend path, the emergency-mode ioctl, which
+- `c8377a57`: the reading, below.
+- `fd469d28`: a fourth frontend path, the emergency-mode ioctl, which
   set a flag in every slot's device, and the synchronization pass's two
   looks at its source's slot where it does not hold `hammer2_mntlk`
-  (`hammer2_pfs_slot_is_conn()`). `6f5c1e06`'s message counts three
+  (`hammer2_pfs_slot_is_conn()`). `e51376aa`'s message counts three
   frontend paths. The fourth was found after it, when every reference
   to the field under `src/` was read as a set, 68 lines in six files.
 
@@ -28658,10 +28658,10 @@ on a PFS with a remote element, which the mount and the remount refuse
 through `hammer2_remote_has_slot()`.
 
 Two batches were started on this work and stopped by hand, each because
-`src/` had to change again: `final5.log` at `89e6d42b`, in its debug
-quick group, and one at `70007efe` five minutes in
+`src/` had to change again: `final5.log` at `5a35be22`, in its debug
+quick group, and one at `c8377a57` five minutes in
 (`superseded/final6-70007efe/`). No reading of either is used here. The
-batch at `342f51c4` ran whole (`final7.sh`, expectations in its header
+batch at `fd469d28` ran whole (`final7.sh`, expectations in its header
 before the run; `final7.log`, outputs `trial-*-342f51c4*.out` and
 `final-*-342f51c4.out`). The controls, the tip's script against a
 module with one line changed, on `h2debug-7.3tls`: `nomark` exit 1 with
@@ -28688,7 +28688,7 @@ it, and the run took no `H2_WIRE_SLOTHOLD`, which `xfstests.sh` does not
 read.
 
 None of that batch's `cluster-wire.sh` runs holds a pass, so the two
-reads `342f51c4` changes in `hammer2_sync_pass_snap()` took only their
+reads `fd469d28` changes in `hammer2_sync_pass_snap()` took only their
 local-source branch there, under `cluster-sync.sh`. A second batch ran
 the pass over the link (`final7b.sh`, written after `final7.log` was
 read and before its own run; `final7b.log`,
@@ -28703,50 +28703,50 @@ No KASAN or `refcount_t` line in any of the four logs. That is a pass
 that reached the remote branch and ran clean, not a pass held at either
 read while its link ended: nothing places the end there.
 
-Instruments at `342f51c4`: `make W=1` 24 objects and 0 warnings for the
+Instruments at `fd469d28`: `make W=1` 24 objects and 0 warnings for the
 plain build, for `HAMMER2_LOCKDEBUG=1` and for that with
 `HAMMER2_NOSLOTGRACE=1` (`w1-configs-342f51c4.out`); the analyzer's 16
-candidates and smatch's 59, each output equal to `aaedc110`'s with line
+candidates and smatch's 59, each output equal to `4b76c913`'s with line
 numbers removed; compile database 24 entries. The checkpatch gate reads
-0 at 1,702 hits: 1,694 to 1,695 at `89e6d42b`, to 1,700 at `6f5c1e06`
-and to 1,702 at `342f51c4`, each move named in
+0 at 1,702 hits: 1,694 to 1,695 at `5a35be22`, to 1,700 at `e51376aa`
+and to 1,702 at `fd469d28`, each move named in
 `doc/checkpatch-baseline.txt`. QEMU cores stayed 0 through both
 batches.
 
-`89e6d42b`'s message is narrower and older than the code after it. It
+`5a35be22`'s message is narrower and older than the code after it. It
 places `hammer2_remote_has_slot()` "on the seek path", which is one of
 four callers (the mount, the remount, the pass's narrowing and the
-seek), and it describes the `synchronize_rcu()` that `6f5c1e06` takes
+seek), and it describes the `synchronize_rcu()` that `e51376aa` takes
 out. The message stands as written: kept outputs are named by the
 hashes after it.
 
 The review's third round read the tip in two halves and three things
-came of it. `342f51c4`'s change to the pass's stale delete was itself
+came of it. `fd469d28`'s change to the pass's stale delete was itself
 wrong in shape: it tested one read of the source's slot inside a read
 section and handed `hammer2_pfs_delete_byname()` a second read taken
 outside one. No path here follows a freed device through it, a local
 source's slot emptying only with the pass's thread frozen and a remote
-source taking the other branch, but the rule is one read. `3a399bc2`
+source taking the other branch, but the rule is one read. `545616e1`
 takes the device from `hammer2_pfs_bdev()`. `fsync-errseq.sh` lost the
 status of its guest block and of its exerciser in the pipes that prefix
 their lines, so a block that ended early, or a run whose table swap
 failed, printed failed checks where nothing had been judged;
-`ad3ed39a` requires the block's end line and reads the exerciser's
+`dee0d17a` requires the block's end line and reads the exerciser's
 message. And `final.sh`'s header predicted that the `nomark` module's
 volume would not mount again, where the control mounted and could not
 read its file, the second of the two faces described under that table;
 the header is the prediction as it was written, and
 `doc/README.testing.md` carried the same sentence and is corrected.
 
-`src/` at `ad3ed39a` differs from `342f51c4` in 12 lines, the stale
+`src/` at `dee0d17a` differs from `fd469d28` in 12 lines, the stale
 delete and a comment, so the batch after it is not the whole list
 again (`final8.sh`, expectations and what it leaves out in its header
 before the run; `final8.log`, `trial-*-ad3ed39a*.out`,
 `sctl-*-ad3ed39a.out`, `final-*-ad3ed39a.out`). The dm-flakey list, the
 quick group, `pfs-domains.sh`, `hpanic-contain.sh`, `sync-io-fault.sh`
-and the slot-hold arm stand as read at `342f51c4`.
+and the slot-hold arm stand as read at `fd469d28`.
 
-| reading at `ad3ed39a` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+| reading at `dee0d17a` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
 |---|---|---|
 | module controls `nomark`, `global` | exit 1, 7 and 13 of 47 failed | not run |
 | script control `early`, the block's timeout made 5 s | exit 2, "did not reach its end" | not run |
@@ -28763,9 +28763,9 @@ and the slot-hold arm stand as read at `342f51c4`.
 branch of the changed lines that calls the delete, and the pass over
 the link is the branch that returns without it. The script's third new
 branch, a guest that still answers with a BUG, an oops or a hung task
-after its block ended early, is not driven. Instruments at `ad3ed39a`:
+after its block ended early, is not driven. Instruments at `dee0d17a`:
 `make W=1` 24 objects, 0 warnings; the analyzer's 16 candidates and
-smatch's 59, the same sets as at `342f51c4`, one smatch line quoting a
+smatch's 59, the same sets as at `fd469d28`, one smatch line quoting a
 line number three higher; compile database 24 entries; the checkpatch
 gate 0 at 1,702. QEMU cores stayed 0.
 
@@ -28776,9 +28776,9 @@ and to send the master its delete. When the pass deletes a remote
 source's snapshot after that source's link has ended, the snapshot's
 root may have held the connection device's last reference, and the
 reference `hammer2_remote_snapshot_del()` takes comes after that read.
-`342f51c4`'s message counts that root as what keeps the device, which
+`fd469d28`'s message counts that root as what keeps the device, which
 holds only up to the drop. The three pass and cut runs above and the
-four at `342f51c4` show no report; nothing in them places a link's end
+four at `fd469d28` show no report; nothing in them places a link's end
 before that delete, and the link's own reference may stand until the
 redial. The fix, a reference taken before the drop, is the next
 increment's, with a run that can fail on it.
@@ -28807,20 +28807,20 @@ a remote master is in its last step. Of 424 slave logs kept from
 `cluster-wire.sh` before this work, 0 hold the unmount's delete of such
 a snapshot, so no earlier run stood on either route.
 
-The driver is two debug waits, `snapdel_hold_ms` (`b2c87e3f`): one in
+The driver is two debug waits, `snapdel_hold_ms` (`2fa4d22a`): one in
 `hammer2_sync_pass_snap()` before the pass deletes a remote source's
 snapshot, one inside the delete once the PFS is freed. `cluster-wire.sh`
-under `H2_WIRE_SNAPHOLD=redial` or `=unmount` (`2c5a846b`) sets both to
+under `H2_WIRE_SNAPHOLD=redial` or `=unmount` (`7d864721`) sets both to
 4000 ms and has the slave dial again or unmount its device inside the
 first. Two checks read it. The premise: the link's end falls inside the
 first wait and the delete reaches its second, without which nothing was
 driven. The subject: the connection device's freed line comes after the
 second wait's end and within a second of it, with no report in the log;
 a free before that end is a device the delete did not hold, and a later
-one a device something else held. The fix (`3c715404`) reads whether
+one a device something else held. The fix (`6b317066`) reads whether
 the device is a connection's once, before the drop, and takes a
 reference there that it drops after the `SNAPDEL`. The control is the
-slave's module built at `b2c87e3f`, the waits without the reference,
+slave's module built at `2fa4d22a`, the waits without the reference,
 handed to the same harness as `H2_WIRE_KO_B`.
 
 Two trials came before the harness was committed and are kept as what
@@ -28832,10 +28832,10 @@ none in the subject: the master's third set of files was left out of
 two of the script's own counts, each failing one check, and a guest
 that hung after a report ended a run as could-not-read. The numbers below
 are the committed harness's, from `final.sh`, whose header states each
-expected reading before the run, and `final.log`, at `3202b173`; `src/`
-there is `3c715404`'s.
+expected reading before the run, and `final.log`, at `d0c7e0f3`; `src/`
+there is `6b317066`'s.
 
-| reading at `3202b173` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+| reading at `d0c7e0f3` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
 |---|---|---|
 | control, `H2_WIRE_SNAPHOLD=unmount` | exit 1, 2 of 46 failed: device freed before the second wait; `refcount_t: addition on 0` | exit 1, 3 of 46 failed: freed inside the second wait; `BUG: KASAN: slab-use-after-free in hammer2_remote_snapshot_del` |
 | control, `=redial` | exit 1 by the early end: `BUG: kernel NULL pointer dereference` | exit 1 by the early end: the same KASAN line |
@@ -28873,10 +28873,10 @@ no run here drove that half.
 `H2_WIRE_PASS=1` and the cut set no wait and read that the delete's
 reference changes nothing on a link left up or cut mid-pass;
 `cluster-sync.sh` is the local pass, whose deletes take the branch that
-is not a connection's. Instruments at `3202b173`: `make W=1` 24 objects,
+is not a connection's. Instruments at `d0c7e0f3`: `make W=1` 24 objects,
 0 warnings, and 24 with 0 under `HAMMER2_LOCKDEBUG=1`
 (`host-w1-lockdebug-3202b173.out`); the analyzer's 16 candidates and smatch's
-59, the same sets as at `ad3ed39a` once each line number, and each
+59, the same sets as at `dee0d17a` once each line number, and each
 line number a message quotes, is replaced by a constant
 (`host-instrument-sets.sh` and its output
 `host-instrument-sets-3202b173.out`, 0 rows differing of 16 and of 59); compile database 24 entries; the
@@ -28884,7 +28884,7 @@ checkpatch gate 0 at 1,702. QEMU cores stayed 0 and both guests were
 returned to `h2debug-7.3tls` and shut off.
 
 The same series changes the workflow's fetch of `checkpatch.pl`
-(`f3ba8c35`). The run on `b6bea406` had saved a failed fetch's body as
+(`cfab3dbc`). The run on `4772a809` had saved a failed fetch's body as
 the checker on its first attempt, and the gate refused it by sha256 as
 could-not-run under a diff of 60 rows against nothing
 (`host-ci-46374230369-attempt1-checkpatch.out`); of the twelve runs on
@@ -28933,7 +28933,7 @@ this entry.
 counts that is not zero, at the unmount that leaves nothing mounted and
 at unload. DragonFly asserts each; this port compiles the assertions
 out, so a count left was a printed line and nothing more. No script
-read one: at `3d5df87a` no file under `script/` names a left line or
+read one: at `d77cb9f1` no file under `script/` names a left line or
 the function. Of the 1,546 kernel logs kept under `fixtures/` from
 before this work, 21 hold such a line, all of `cluster-dmsg.sh`, from
 2026-10-20 to 2026-11-03: "29 chain left" in 18 logs, each time behind
@@ -28945,18 +28945,18 @@ left intermittent and not fixed; what left the inode is unread, and no
 log from 2026-11-03 to this work's first run holds either.
 
 The function now ends in one `WARN_ONCE()` when any count is not zero
-(`fbbeaeb3`), so a harness that counts kernel warnings through its last
+(`8787f53c`), so a harness that counts kernel warnings through its last
 unmount and its unload fails on a leak with no check of its own. Two
 readings say which do, and they speak for the harnesses they ran and
 no other. `sweep1.sh` ran thirteen at
-`fbbeaeb3` with the change in: `test-fixtures.sh`, `test-enospc.sh`,
+`8787f53c` with the change in: `test-fixtures.sh`, `test-enospc.sh`,
 `pfs-domains.sh`, `sync-empty-base.sh`, `bulkfree.sh`,
 `cluster-dmsg.sh`, `cluster-quorum.sh`, `cluster-sync.sh`,
 `cluster-wire.sh`, `hpanic-contain.sh`, `fsync-errseq.sh` and
 `xfstests.sh` on `h2debug-7.3tls`, and `sync-io-fault.sh` on
 `h2kasan-7.3tls`. Each exited 0 and no kept log held a left line
 (`sweep1.log`). `sweep2.sh` ran the twelve of the debug kernel from a
-tree built at `8e05e97a` whose function warns always, `xfstests.sh` as
+tree built at `3a799135` whose function warns always, `xfstests.sh` as
 one test: each exited 1, and every failing check is one that reads
 kernel reports (`sweep2.log`). Reading the harnesses ahead of that
 second sweep found one that could not fail: `hpanic-contain.sh` printed
@@ -28965,7 +28965,7 @@ read nothing of the boot that unmounts and unloads. It was corrected
 before the sweep, so no run of the old script from the mutated tree is
 kept. It now requires one warning beside the one
 fault line in the acceptance arm, none in that arm's control, and none
-from the mount after the stop to the unload (`8e05e97a`); its check
+from the mount after the stop to the unload (`3a799135`); its check
 counts moved from 5, 4 and 9 to 6, 5 and 10, and all three arms exit 1
 under the mutation. `sync-io-fault.sh` runs only on the KASAN build and
 was not in that sweep; its mutated run is in the table below, and it
@@ -28985,16 +28985,16 @@ a connection device's free, none prints a "dio left" line, and in the
 431 where an unmount's count follows the free, the free came first by
 4.5 ms at the least and by under 100 ms in 37 (`host-left-lines.out`).
 
-The driver is a debug wait, `cdevfree_hold_ms` (`030bc199`), at the
+The driver is a debug wait, `cdevfree_hold_ms` (`3e9e1253`), at the
 start of the device's free. `cluster-wire.sh` under `H2_WIRE_FREEHOLD=1`
-(`14933b23`) sets it to 15000 ms on the slave before its unmounts. The
+(`4c4e87b9`) sets it to 15000 ms on the slave before its unmounts. The
 premise check reads that the hold had begun when the slave's last
 unmount printed its counts. The subject check reads that the unmount
 came after the hold's end with every count at zero, no left line and
-no report. The fix (`4aefde1b`) flushes the queue and reads the counts
+no report. The fix (`3e9cd6f4`) flushes the queue and reads the counts
 before the unmount lets the lock go; the queue's two users, read-ahead
 and the device's free, take no lock the unmount holds. The control is
-the slave's module built at `030bc199`, the wait without the flush,
+the slave's module built at `3e9e1253`, the wait without the flush,
 handed in as `H2_WIRE_KO_B`.
 
 ### The refused delete
@@ -29010,14 +29010,14 @@ snapshot's PFS then stayed in memory with a chain that keeps a
 connection device allocated after its link has ended.
 
 The driver is the two waits of the entry above with a third value of
-the harness's knob, `H2_WIRE_SNAPHOLD=refuse` (`3df996c4`): a second
+the harness's knob, `H2_WIRE_SNAPHOLD=refuse` (`b96ac060`): a second
 volume is attached to the slave and mounted inside the pass's wait with
 `pfsalloc_hold_ms` at 6000, which holds the lock past the wait's end at
 4000 ms; both waits are then disarmed and the master writes a fourth
 set. The premise check reads the mount's hold, the refused delete and a
 later pass's snapshot. The subject check reads that pass's line for the
 left snapshot's delete, one connection device freed, no count left at
-the slave's last unmount and no report. The fix (`b42820d7`) has the
+the slave's last unmount and no report. The fix (`98657c55`) has the
 pass delete a recorded snapshot before its idle test, under a try of
 the lock, and puts the pass off while the lock is held. The snapshot is
 found by its cluster id, recorded before the delete that may free it,
@@ -29025,7 +29025,7 @@ since every pass's snapshot has the one name and two slaves of one
 label share it; `hammer2_pfs_dev_byclid()` replaces
 `hammer2_pfs_dev_byname()`, and the unmount's cleanup finds its
 snapshot the same way. The control is the slave's module built at
-`fbbeaeb3`, the waits and the warning without the stale delete.
+`8787f53c`, the waits and the warning without the stale delete.
 
 The arm's first runs met two defects of the harness and none of the
 subject (`trial1.log`, void; `trial2.log`, whose hash a later rewrite
@@ -29037,20 +29037,20 @@ while the host compared the master's image with one the slave never
 wrote; the `H2_WIRE_LINKDEV` arm attached the same way. The slave's own
 volume is now attached first, each disk carries its image's name as its
 serial, and the guest refuses a `/dev/vdb` with any other
-(`6b6d0964`).
+(`d62f1d91`).
 
 ### Readings
 
-`trial3.log` (`8e05e97a`) and `trial4.log` (`4aefde1b`), both on
+`trial3.log` (`3a799135`) and `trial4.log` (`3e9cd6f4`), both on
 `h2debug-7.3tls`, read each control and its fix once before the batch
 and are the source of the batch's expected readings, which `final.sh`
 states in its header ahead of the run. The numbers below are at
-`4aefde1b`: the debug column is `final.log`'s, and the KASAN column and
+`3e9cd6f4`: the debug column is `final.log`'s, and the KASAN column and
 the instruments are `final2.log`'s, from `final2.sh`, which is the
 first script's remainder under the same header without its wait for an
 idle host.
 
-| reading at `4aefde1b` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+| reading at `3e9cd6f4` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
 |---|---|---|
 | control, `H2_WIRE_SNAPHOLD=refuse` | exit 1, 3 of 46 failed: stale deletes 0, devices freed 0, three counts left and the warning; the master's image keeps the snapshot | exit 1, 3 of 46 failed, the same three checks and the same three counts; no KASAN line |
 | tip, `=refuse` | 46 checks, 0 failed: refused 1, stale deleted 1 at error 0, device freed 1, 0 left | 46 checks, 0 failed: refused 1, stale deleted 1 at error 0, device freed 1, 0 left |
@@ -29099,11 +29099,11 @@ first run on, seven hold a left line, each one a control's
 
 `sync-io-fault.sh` could not fail on the warning. Run from a tree whose
 `hammer2_assert_clean()` warns always, it passed its ten checks at
-`4aefde1b` (`final-sync-io-fault-ctl-kasan-4aefde1b.out`): it took its
+`3e9cd6f4` (`final-sync-io-fault-ctl-kasan-4aefde1b.out`): it took its
 last count of kernel reports ahead of its last unmount and its unload
 and read nothing of the ring after them. The count now follows the
-unload (`b88d7362`; nothing under `src/` or `test/` differs from
-`4aefde1b`). `final3.log` states its expected readings ahead of two runs
+unload (`9a7cb3c7`; nothing under `src/` or `test/` differs from
+`3e9cd6f4`). `final3.log` states its expected readings ahead of two runs
 at that hash on `h2kasan-7.3tls` and read both: the tip 10 checks, 0
 failed; the mutated tree exit 1 with 1 of 10 failed, the count after
 the unload at 1 and the two counts ahead of it at 0. A first pair of
@@ -29111,13 +29111,13 @@ runs, with the count placed inside a block the inventory gate holds
 identical across harnesses, read the same and is under `superseded/`,
 its hash rewritten.
 
-Instruments at `4aefde1b`: `make W=1` 24 objects, 0 warnings, and 24
+Instruments at `3e9cd6f4`: `make W=1` 24 objects, 0 warnings, and 24
 with 0 under `HAMMER2_LOCKDEBUG=1` (`host-w1-lockdebug-4aefde1b.out`);
 the analyzer's 16 candidates and smatch's 59, the same sets as at
-`3202b173` by the entry above's comparison (`host-instrument-sets.sh`
+`d0c7e0f3` by the entry above's comparison (`host-instrument-sets.sh`
 and its output `host-instrument-sets-4aefde1b.out`, 0 rows differing of
 16 and of 59); compile database 24 entries; the checkpatch gate 0 at
-1,704, the baseline `b42820d7` set. QEMU cores stayed 0 through the
+1,704, the baseline `98657c55` set. QEMU cores stayed 0 through the
 three batches, and both guests were returned to `h2debug-7.3tls` and
 shut off.
 
@@ -29128,10 +29128,10 @@ ended on gateway errors with a heading written
 (`review-inc16-round1-dispositions.md`, `-round2-` and `-round3-`
 beside it). No fourth was sent. What stands in their place is less
 than a review. The four kernel commits have their author's own
-reading at `4aefde1b` (`author-reading.md`), which is not independent
+reading at `3e9cd6f4` (`author-reading.md`), which is not independent
 and which found the first two items under Left open, and each kernel
 fix has a control that fails without it on both kernels. The four
-harness commits and `b88d7362` have their controls and nothing else.
+harness commits and `9a7cb3c7` have their controls and nothing else.
 This entry has been read against the kept files by its author only.
 
 ### Left open
@@ -29190,7 +29190,7 @@ delete of it, with `hammer2_mntlk` let go for the scan between.
 `hammer2_pfs_delete_byname()` refused a mounted PFS and no other, and
 the delete ioctl refuses no name, so a `pfs-delete CL.h2sync-src` on
 the master's device freed the structure the pass went on to read.
-`cluster-sync.sh` under `H2_SYNC_SRCDEL=1` (`8acc9dbd`) runs that
+`cluster-sync.sh` under `H2_SYNC_SRCDEL=1` (`1c7346c2`) runs that
 delete where the harness lists the snapshot mid-pass. On the unfixed
 module on `h2kasan-7.3tls` the guest hung past the harness's 2400 s
 (`trial1.log`): its ring holds a general protection fault, a KASAN
@@ -29201,7 +29201,7 @@ The harness failed that run through the hang alone: its count of
 kernel reports matched none of the fault's lines, which is the second
 harness class below.
 
-The fix (`9acfce42`) counts the pass on the snapshot's PFS,
+The fix (`f2b98579`) counts the pass on the snapshot's PFS,
 `pass_hold`, under the lock that took the snapshot, and drops it ahead
 of the pass's own delete with the device and the cluster id already
 read; the delete answers `EBUSY` for a held PFS as for a mounted one.
@@ -29213,17 +29213,17 @@ A snapshot left by a refused delete was deleted by the next pass, but
 below its test for a source, so with the link down no pass reached
 the step and the snapshot and its connection device waited for a
 second dial or the slave's unmount. The step moves above the test
-(`82fe3805`); it needs the slave's own name and the left snapshot's
+(`d15d25b0`); it needs the slave's own name and the left snapshot's
 cluster id, both read without a source. The driver is
-`cluster-wire.sh` under `H2_WIRE_SNAPHOLD=refusecut` (`f5a71db7`): the
+`cluster-wire.sh` under `H2_WIRE_SNAPHOLD=refusecut` (`2aaf6be2`): the
 refusal of the entry above, then the relay hung up with no dial after
-it. Its first reading (`trial2.log`, at `82fe3805`) failed the control
+it. Its first reading (`trial2.log`, at `d15d25b0`) failed the control
 and the fix on the same two checks, both the harness's: with the relay
 hung up and no dial, the link's end deletes its spans and detaches the
 element by that, and the device keeps the link's reference until
 `hammer2_remote_conn_end()`, which only a second dial or the teardown
 runs, so it is freed at the unmount and not before. The checks read
-that since `e90df8aa`, and the fix's run in `trial2.log` already shows
+that since `b56f04b0`, and the fix's run in `trial2.log` already shows
 it: the stale delete before the unmount 1, the unmount's 0.
 
 ### An element's delete left its pass's snapshot
@@ -29235,14 +29235,14 @@ reached its own delete of its source snapshot, the try of the lock was
 refused, and the refusal was recorded on a thread that then exited, so
 no later pass and no unmount's cleanup read it, and the snapshot stayed
 listed and in memory on the master's device until that device's
-teardown. `script/sync-elem-delete.sh` (`321cd058`) deletes the slave
+teardown. `script/sync-elem-delete.sh` (`5c119b7d`) deletes the slave
 element once the pass's snapshot is listed and reads that the delete
-met the pass between its snapshot and its end. The fix (`2db09fb3`)
+met the pass between its snapshot and its end. The fix (`e8d51bca`)
 freezes the thread and runs `hammer2_sync_snap_cleanup()` before the
 stop, under the caller's lock, as `hammer2_pfsfree_scan()` does at a
-device's teardown. `trial4.log` (`1653efa8`, which finds the script's
+device's teardown. `trial4.log` (`9b2bfd62`, which finds the script's
 volumes by serial since the KASAN guest of `trial3.log` named the
-second hot-added disk `vdb`) read the module of `321cd058` exit 1 with
+second hot-added disk `vdb`) read the module of `5c119b7d` exit 1 with
 2 of 8 failed on both kernels (the snapshot listed after the delete,
 the cleanup's line 0), the premise met in each (interrupted 1, the
 pass's delete refused 1), and the fix exit 0 at 9 checks, no report,
@@ -29254,31 +29254,31 @@ Six classes, each with the gate rule or the control that shows it can
 fail:
 
 - Sixteen harnesses took their last count of kernel reports before the
-  module unloaded (`f61d9b78`), so a leak reported at the unload, which
+  module unloaded (`3b23dc53`), so a leak reported at the unload, which
   is the only check that sees a mount that failed or was refused, could
   not fail them; `latency.sh` counted before its unmount as well, and
   `fuzz-mount.sh`, whose subject is refused mounts, unloaded in its read
   arm only at poweroff.
 - Twenty of the twenty-nine harnesses that count kernel reports matched
-  no line of a general protection fault (`e8166a8d`), the shape trial1's
+  no line of a general protection fault (`31babc2f`), the shape trial1's
   fault took. `test-inventory.sh` now fails a counter without `Oops`;
   run against the parent's scripts it names nineteen files, against
-  `e8166a8d`'s none (`inv-rules-control-*.out`). `ring-flood.sh` plants
+  `31babc2f`'s none (`inv-rules-control-*.out`). `ring-flood.sh` plants
   the text `H2_RING_PLANT` names, so an `Oops` line is the control for a
   counter on the guest.
 - Twenty-six thread counts in seven harnesses were `ps` piped into
   `grep -c`, which prints 0, the passing value, when `ps` fails
-  (`1cff3d62`). Each prints `unread` on an empty list, and every
+  (`04c8492d`). Each prints `unread` on an empty list, and every
   consumer fails on it. The gate refuses the shape; it names seven files
-  at `e8166a8d` and none at `1cff3d62`.
-- Readings printed and judged by nothing (`5a7fc9ac`): thread counts and
+  at `31babc2f` and none at `04c8492d`.
+- Readings printed and judged by nothing (`1c85609e`): thread counts and
   unmount statuses in `sync-alloc-fault.sh`, `cluster-sync.sh` and
   `cluster-dmsg.sh`, `cluster-sync.sh`'s "cluster-umount ok" printed
   whatever the unmounts returned, `ccms-lockdep.sh`'s `debug_locks`
   after the unload, `fuzz-mount.sh`'s image with no verdict line, which
   counted as nothing, and `dfly-enospc.sh`'s guest status.
 - `cluster-sync.sh`'s self-test listed the old pattern after the oops
-  commit and failed when run (`84bf2d34`).
+  commit and failed when run (`3cee83a3`).
 - Disks attached by position: the multi-disk harnesses can meet the
   guest's order moving (trial3's KASAN half). Fixed in
   `sync-elem-delete.sh` alone and left open for the others, below.
@@ -29287,46 +29287,46 @@ fail:
 them on `h2debug-7.3tls` (`ctl1.log`). Its leak is one line added to
 the module's exit path, raising `hammer2_count_dio_allocated` just
 before `hammer2_assert_clean()`, so the unload alone prints "1 dio
-left" and the warning and the last unmount reads 0. On `194aa9a4` with
+left" and the warning and the last unmount reads 0. On `311978fe` with
 that line, fifteen of the sixteen harnesses exited 1 with their
 kernel-report count as the one failing check: `test-enospc.sh` on
 "unload warnings 1 marker 1", `ccms-lockdep.sh` on "kernel reports
 through the unload: 1", `fuzz-mount.sh` on all five images, and
 `crash-matrix.sh`, `cut-flush.sh` and `f4-roundtrip.sh` on the count of
-each of their two Linux mounts. On `194aa9a4` unchanged, the same
-fifteen exited 0. On `1653efa8`, the harnesses before this round, with the leak:
+each of their two Linux mounts. On `311978fe` unchanged, the same
+fifteen exited 0. On `9b2bfd62`, the harnesses before this round, with the leak:
 `bulkfree.sh`, `pfs-domains.sh`, `cluster-quorum.sh`,
 `cluster-dmsg.sh`, `fuzz-mount.sh` and `ccms-lockdep.sh` exited 0,
 blind to it. With the unchanged module and an `Oops` line planted on
 the guest's disk as `ring-flood.sh`'s hook,
 `cluster-sync.sh`, `bulkfree.sh`, `ccms-lockdep.sh` and
-`cluster-quorum.sh` at `194aa9a4` exited 1 on their counts, and the
-first three at `1653efa8` exited 0; each of the seven runs read the
+`cluster-quorum.sh` at `311978fe` exited 1 on their counts, and the
+first three at `9b2bfd62` exited 0; each of the seven runs read the
 plant fired. `latency.sh` ran in none of ctl1's arms: the batch set
 `H2_LAT_MIB=64`, below the harness's floor of 256, and it refused each
 with exit 2. `ctl2.sh` ran its five arms at 256 MiB (`ctl2.log`):
-with the leak at `194aa9a4`, exit 1 with three failures, the report count of each of
+with the leak at `311978fe`, exit 1 with three failures, the report count of each of
 its three runs, since each run loads the module, mounts the hammer2
 volume beside ext4 and btrfs, and unloads it before its count, and a
 fresh load re-arms the warning; unchanged, exit 0; the plant at
-`194aa9a4` exit 1 on the hammer2 run's count, the hook running once,
-and at `1653efa8` exit 0, both fired. Its leak arm at `1653efa8` could
+`311978fe` exit 1 on the hammer2 run's count, the hook running once,
+and at `9b2bfd62` exit 0, both fired. Its leak arm at `9b2bfd62` could
 not run: guest A's boot took no carrier event on `eth0`, so
 NetworkManager left it unavailable and ssh went unanswered, which is
 one boot of the 85 in the guest's kept NetworkManager log. `ctl3.sh`
 ran that arm alone (`ctl3.log`): exit 0, blind to the leak as the
-other six harnesses at `1653efa8` were. QEMU cores stayed 0.
+other six harnesses at `9b2bfd62` were. QEMU cores stayed 0.
 
-### Readings at `194aa9a4`
+### Readings at `311978fe`
 
 `final.sh` states its readings in its header ahead of the run
-(`final.log`). Its tip modules carry the srcversion of `2db09fb3`'s
+(`final.log`). Its tip modules carry the srcversion of `e8d51bca`'s
 kept fix modules on both builds, which the batch required before it
-booted a guest. Its controls are the module of `f5a71db7`, the stale
-step below the test for a source, and the module of `321cd058`, the
+booted a guest. Its controls are the module of `2aaf6be2`, the stale
+step below the test for a source, and the module of `5c119b7d`, the
 element delete without its cleanup.
 
-| reading at `194aa9a4` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
+| reading at `311978fe` | `h2debug-7.3tls` | `h2kasan-7.3tls` |
 |---|---|---|
 | control, `H2_WIRE_SNAPHOLD=refusecut` | exit 1, 1 of 45 failed: stale deletes before the unmount 0, the unmount's 1 | exit 1, the same check: stale 0, the unmount's 1; no KASAN line |
 | tip, `=refusecut` | 45 checks, 0 failed: refused 1, stale deleted 1, the unmount's 0, device freed 1, 0 left | 45 checks, 0 failed, the same counts |
@@ -29346,8 +29346,8 @@ element delete without its cleanup.
 `final.sh` gave `pfs-create-race.sh` and `sync-root-entry.sh` no
 `HAMMER2_LOCKDEBUG` module, and both exited 2 before a guest booted;
 `finalb.sh` ran them on such a build of the tip. Instruments at
-`194aa9a4`: `make W=1` 24 objects, 0 warnings; the analyzer's 16
-candidates and smatch's 59, the same sets as inc16's at `4aefde1b`, 0
+`311978fe`: `make W=1` 24 objects, 0 warnings; the analyzer's 16
+candidates and smatch's 59, the same sets as inc16's at `3e9cd6f4`, 0
 rows differing; compile database 24 entries; the checkpatch gate at
 1,704, its baseline. QEMU cores stayed 0, and both guests were returned
 to `h2debug-7.3tls` and shut off.
@@ -29356,7 +29356,7 @@ to `h2debug-7.3tls` and shut off.
 
 The class audit ran in two rounds. Round 1 was the author's reading
 and is not counted (`author/`). Round 2 was four independent
-dispatches on the tree frozen at `e6b016c7`, briefed with the classes
+dispatches on the tree frozen at `9f9d0da7`, briefed with the classes
 and their fixing commits and without the author's findings
 (`audit-class-{vfs,teardown,lifetime,harness}-r2.md`, dispositions in
 `audit-class-r2-dispositions.md`, each finding read at its line). The
@@ -29396,15 +29396,15 @@ them by a C file's offsets or not at all. Files named below are under
 
 ### The citations
 
-`df461bca` widens `srcpath()` to a path under `script/` or `test/`, a
+`f147193f` widens `srcpath()` to a path under `script/` or `test/`, a
 bare `.sh` name `script/` holds and a bare `.c` name `test/` holds where
 the source holds none; another tree's script name stays unchecked. The
-gate at `551553a3` run over the documents of `f8f2f421`, before any
+gate at `41fb4c6d` run over the documents of `ea720cb6`, before any
 remap, read 741 prose citations and failed 58
 (`citations-551553a3-gate-on-f8f2f421-docs.out`). Of those, 34 sit in
 `CLUSTER_PROTOCOL_DESIGN.md`'s stage 5 list, which enumerates
-`cluster-wire.sh` as it stood at `a7aba6ea` before the changes the list
-plans; each is correct at that commit, and `d9dcacc6` pins the list to it
+`cluster-wire.sh` as it stood at `46929098` before the changes the list
+plans; each is correct at that commit, and `13e21259` pins the list to it
 with the gate's `citations at` marker and gives its four source
 citations that commit's numbers. Twenty-one are eighteen citations that
 had drifted (a range fails at each end it moved): in
@@ -29412,20 +29412,20 @@ had drifted (a range fails at each end it moved): in
 relay's frame read, the `cluster-sync.sh` timing lines, the quorum
 check, the `h2service` handoff, the TLS key and dial lines, the row adds
 and the stale-delete count, and in `SYNC_DESIGN.md` the tree arm's
-unmount and the `bigdir` comment. `d9dcacc6` maps each to the line now
+unmount and the `bigdir` comment. `13e21259` maps each to the line now
 holding the text it held at the commit its document line is blamed to.
 Two of those sentences were wrong beyond their numbers: the key and dial
 lines were one off when written, and `cluster-wire.sh`'s rows pass no
 `--type`, taking `h2service`'s default MASTER (`test/h2service.c:196-197`)
 where the note said they pass it. The last three are `IO_MODEL.md`'s
 kernel header lines, which a bare `:N` after a script's name reads as
-that script's; they are written as prose. At `551553a3` the gate reads
+that script's; they are written as prose. At `41fb4c6d` the gate reads
 670 citations and 0 failures (`host-citations-551553a3.out`).
 
 The selftest's living-document clone gains a harness and a test program
 cited by name, by path and by a bare line, each landing on a line a
 citation must not, and another tree's script listed as unchecked. At
-`551553a3` it passes with 915 checks (`citations-selftest-551553a3.out`);
+`41fb4c6d` it passes with 915 checks (`citations-selftest-551553a3.out`);
 with `srcpath()` narrowed back to `src/sys/` it fails seven, the five
 new cases and the two fixtures that had relied on scripts going unread
 (`citations-selftest-narrowed-551553a3.out`).
@@ -29437,19 +29437,19 @@ link is followed, so a link committed under `src/`, `script/` or
 `test/` and cited in a document would have the citations gate open and
 print a line of a file outside the repository; the widening added two
 roots read that way. The tree holds no link and no gate refused one.
-`eab6186f` fails each tracked file of mode 120000, read from `git
-ls-files -s` with its status checked. On a clone of `551553a3` the gate
+`de358f02` fails each tracked file of mode 120000, read from `git
+ls-files -s` with its status checked. On a clone of `41fb4c6d` the gate
 exits 0 (`inventory-link-none-551553a3.out`); with a link to
 `/etc/hostname` committed as `script/escape.sh` it exits 1 with that link
 its one failure (`inventory-link-script-551553a3.out`), and the gate of
-`df461bca` on the same clone exits 0
+`f147193f` on the same clone exits 0
 (`inventory-link-script-gate-df461bca.out`). With no `.git` the check
-lists links with `find`, and `eab6186f` took an empty answer as none,
-including the answer of a `find` that failed. `551553a3` fails with
+lists links with `find`, and `de358f02` took an empty answer as none,
+including the answer of a `find` that failed. `41fb4c6d` fails with
 `find`'s status. On a copy of the tree without `.git`, with a `find` that
 exits 3 for `-type l` and runs `/usr/bin/find` otherwise, the gate of
-`eab6186f` exits 0 (`inventory-nogit-findfail-eab6186f.out`) and that of
-`551553a3` exits 1 on "find exited 3"
+`de358f02` exits 0 (`inventory-nogit-findfail-eab6186f.out`) and that of
+`41fb4c6d` exits 1 on "find exited 3"
 (`inventory-nogit-findfail-fixed.out`); with the real `find` it exits 0
 (`inventory-nogit-realfind-fixed.out`). An earlier attempt at that
 control wrote its `find` as a bare name, which ran itself until stopped,
@@ -29457,12 +29457,12 @@ and was not read.
 
 ### The operator's page
 
-`6a801953`, pushed without review, said the pass deletes its source
+`4e449288`, pushed without review, said the pass deletes its source
 snapshot when it ends. Its own delete is a try of `hammer2_mntlk`, and a
 refused one leaves the snapshot for the next pass, a `pfs-delete` of
 the slave element or the last unmount of either volume; it also gave
 the EBUSY refusal as lasting while the pass reads the snapshot, where the
-hold runs from the snapshot to its delete. `f8f2f421` corrects both and
+hold runs from the snapshot to its delete. `ea720cb6` corrects both and
 adds that a snapshot a crash leaves on a local master is deleted by the
 next pass. Three review rounds read it (`review-userguide-dispositions.md`):
 round 1's SIGN-OFF was set aside for two statements false at their lines,
@@ -29472,25 +29472,25 @@ of its own.
 
 ### Audit
 
-`2db09fb3`, the element delete's cleanup in 1.0.119, had a `role:reviewer`
+`e8d51bca`, the element delete's cleanup in 1.0.119, had a `role:reviewer`
 review after that push on a brief that withheld the author's reading:
 SIGN-OFF with no findings, each answer naming lines
 (`review-2db09fb3-kernel.md`); the sole caller under `hammer2_mntlk`,
 the sync thread's tries of it and the name read before its free were
 read at those lines (`review-2db09fb3-kernel-dispositions.md`).
-`d9dcacc6` and `df461bca` had a `role:reviewer` review on a fresh
+`13e21259` and `f147193f` had a `role:reviewer` review on a fresh
 brief (`review-citations-r1.md`), which reached its turn limit and
 wrote its report when asked: FIX-FIRST on two citations, both refused at
 their lines, since each cited line is the code the sentence's clause
 rests on (`review-citations-r1-dispositions.md`); the tree is
-unchanged by it. The harness fixes of 1.0.119 (`f61d9b78..194aa9a4`)
+unchanged by it. The harness fixes of 1.0.119 (`3b23dc53..311978fe`)
 had a `slot:opus` review whose SIGN-OFF named no line of the range and
 called `ring-flood.sh` absent; it is set aside
 (`review-harness-r1-dispositions.md`), and those fixes stand on their
-controls with no independent review. `eab6186f`, `551553a3` and this
+controls with no independent review. `de358f02`, `41fb4c6d` and this
 entry have been read by their author only.
 
-Gates at `551553a3`: the sixteen host gates exit 0
+Gates at `41fb4c6d`: the sixteen host gates exit 0
 (`host-*-551553a3.out`).
 
 ## A joining element started a sync thread on a remote master's slot, 2026-12-03
@@ -29511,17 +29511,17 @@ on the remote slot. Files named below are under
 
 ### The driver and the fix
 
-`f71034d0` adds `cluster-wire.sh` `H2_WIRE_JOIN=1`: after the pass's
+`9ee72c87` adds `cluster-wire.sh` `H2_WIRE_JOIN=1`: after the pass's
 reads B unmounts its CL and creates `CLM`, a MASTER of A's cluster id,
 beside the slave and A's master at clindex 1. `CLM`'s own thread is the
 premise, since a MASTER gets one only where two masters are counted; the
 reading, after that thread's second pass, is the `h2nod-CL` thread count
 and the refusals on clindex 1; `CLM` is then deleted and its thread must
-stop. `507752f1` reads the count after the delete through a file, since
+stop. `0821ad19` reads the count after the delete through a file, since
 a failed `ps` piped into `grep -c` printed the 0 the check passes on;
 `test-inventory.sh`'s rule over process lists refused the first form.
 
-`7b9282f3` skips a slot whose device is a connection
+`dc6df035` skips a slot whose device is a connection
 (`hammer2_vfsops.c:728`, `XXX`): the remote host writes that element,
 and every pass this host could run there is refused, the connection's
 device being opened read-only (`hammer2_remote.c:1258`,
@@ -29536,7 +29536,7 @@ and no such pass ran. Read from the code and not driven: the unmount's
 freeze skips empty slots (`hammer2_vfsops.c:1009-1018`), so such a thread
 runs through the final sync until `hammer2_pfsfree()` stops it.
 
-The control module is `f71034d0`'s (`ko/hammer2-ctl-f71034d0-*.ko`,
+The control module is `9ee72c87`'s (`ko/hammer2-ctl-f71034d0-*.ko`,
 sha256 `465c47d62bba2971` debug, `e1256dea072e6804` KASAN), handed to B
 as `H2_WIRE_KO_B` (`trial1.sh`, expectations in its header). On
 `h2debug-7.3tls` it exits 1 with 1 of 47 checks failed, that one: two
@@ -29559,7 +29559,7 @@ guest takes its address from a reservation, is left out of the batch.
 
 ### The batch
 
-`final.sh` ran at `2a3c3a78`, whose `src/` is `7b9282f3`'s
+`final.sh` ran at `00206bf0`, whose `src/` is `dc6df035`'s
 (`final.log`, expectations in its header, each run's output
 `final-<label>-2a3c3a78.out`). On `h2debug-7.3tls`: the join arm exits 0
 at 47 checks, the plain run at 36, `H2_WIRE_PASS=1` at 44,
@@ -29571,7 +29571,7 @@ refusals; the join arm exits 0 at 47, `H2_WIRE_PASS=1` at 44,
 and `test-enospc.sh` read 0 failures, unload warnings 0. QEMU cores 0 at
 the start and the end. The instruments at the tip: W=1 24 objects, 0
 warnings; the analyzer's 16 candidates and smatch's 59 the sets of
-increment 17 at `194aa9a4` by file and message, 0 rows differing; the
+increment 17 at `311978fe` by file and message, 0 rows differing; the
 compile database 24 entries; checkpatch at its baseline's 1,704.
 
 Two of its runs measured nothing and `final-b.sh` repeated them
@@ -29634,9 +29634,9 @@ kernel-log lines whose timestamps the log does not hold
 (`review-inc18-round1-dispositions.md`). Round 2 (`slot:opus`, a
 checklist of readings; `review-inc18-round2.md`) returned FIX-FIRST with
 one finding that holds, in the documents: of the seven `cluster-wire.sh`
-line numbers moved by hand, the six below `join.sh` took `f71034d0`'s
-shift and not `507752f1`'s four further lines, and each sat four lines
-short. `c2fab793` moves them, each of the seven compared with the text
+line numbers moved by hand, the six below `join.sh` took `9ee72c87`'s
+shift and not `0821ad19`'s four further lines, and each sat four lines
+short. `8689678e` moves them, each of the seven compared with the text
 at its old number. The citations gate could not see it: it dates a
 rewritten citation at its rewrite and reads movement since, and the
 remap tool reads only `src/`. Refused at their lines
@@ -29645,14 +29645,14 @@ slot was refused, since the refusal tests a device the detach has
 cleared (`hammer2_synchro.c:1820-1821`) and the control's log holds two
 refusals before the detach and none after; two counts taken in other
 units, the remap's 64 reproduced in `remap-dryrun-507752f1.out`; and a
-list pinned to `a7aba6ea` read as unmoved. The round found nothing in
+list pinned to `46929098` read as unmoved. The round found nothing in
 `src/` or the harness, and its reading of every caller's hold of
-`hammer2_mntlk` agrees with the author's. `c2fab793` and this entry
+`hammer2_mntlk` agrees with the author's. `8689678e` and this entry
 have been read by their author only.
 
 ## Where concurrent creators wait: the chain lock's wake-all and the dirty-chain stall, 2026-12-03
 
-Two runs of 2026-11-28 on `h2release-7.3tls` at `8a5c5551`, read then and
+Two runs of 2026-11-28 on `h2release-7.3tls` at `7ef7bf72`, read then and
 not recorded. The lock (`hammer2_os.h`) and the stall
 (`hammer2_pfs_memory_wait()`) have not changed since: the file's one
 later line is not the lock's, and no later change to `hammer2_vfsops.c`
@@ -29742,7 +29742,7 @@ took 16.5 (`offcpu/offcpu-8a5c5551.out`), traced and on the loaded host.
 
 `mtx/mtx-ab.sh` (expectations in its header; host load 1.6 at the start
 and 4.2 at the end, `mtx/mtx-ab.log`) alternates three modules three
-times, a volume made new for each, and runs ext4 once. A is `8a5c5551`:
+times, a volume made new for each, and runs ext4 once. A is `7ef7bf72`:
 every waiter sleeps on one queue and the last release wakes all of them
 (`hammer2_os.h:651`), which the lock's own comment marks for change if
 it ever shows in a profile (`:407`). W queues an exclusive request
@@ -29813,11 +29813,11 @@ warnings and QEMU cores 0 before and after.
 
 `mask-ab.sh` (`mask-ab-21685fcb.out`) ran the exerciser's four passes
 in one boot under three modules alternated three times: the release
-build of `8a5c5551` (`1b3a9e206a6886d0`), and the prototype
+build of `7ef7bf72` (`1b3a9e206a6886d0`), and the prototype
 (`21685fcb2636878b`) with the mask off and on. Medians in microseconds,
 one figure a run:
 
-| pass | `8a5c5551` | mask off | mask on |
+| pass | `7ef7bf72` | mask off | mask on |
 |---|---|---|---|
 | statcold, median | 13, 13, 13 | 13, 13, 13 | 9, 9, 9 |
 | statcold, p95 | 18, 18, 18 | 19, 19, 18 | 12, 12, 12 |
@@ -29882,8 +29882,8 @@ hold, and the 2016 mask is what would have covered it.
 ### The closure on the release build
 
 `nix-closure.sh` had no reading on a release build and the performance
-page no row for it. `fleet-b.sh` ran it at `63df0367`, whose `src/` is
-`7b9282f3`'s, with one writer and the erofs and ext4 references
+page no row for it. `fleet-b.sh` ran it at `4b53ed8f`, whose `src/` is
+`dc6df035`'s, with one writer and the erofs and ext4 references
 (`fleet-closure-release-63df0367.out`): exit 0, 0 failures. The closure
 is a Saxum server system's, 531 store paths, 35,701 files, 8,709
 symlinks and 7,954 directories, 3,478,923,385 bytes. The September
@@ -29957,7 +29957,7 @@ being whole seconds within two of ext4's. The files are under
 
 ### The instrument
 
-`H2_TP_PERF` and `H2_TREE_PERF` (`5e3dbbc1`) copy the host's `perf` to
+`H2_TP_PERF` and `H2_TREE_PERF` (`d136910a`) copy the host's `perf` to
 the guest and run the guest's half under `perf record -a -g -F 999 -k
 CLOCK_MONOTONIC`, started after the module is loaded, and each phase
 prints its start and end on that clock. `prof-report.sh` cuts the
@@ -29976,7 +29976,7 @@ before `insmod` printed the module's frames as addresses
 ### A block was hashed four times to be written
 
 `fleet-tp-prof-cb6736df.out` and `tp-prof-cb6736df-report.txt`, the
-`src/` of `7b9282f3`. The first pass's `syncfs` of a 512 MiB file, one
+`src/` of `dc6df035`. The first pass's `syncfs` of a 512 MiB file, one
 flusher thread writing 8,192 blocks, is 575 samples, 93.9% of them under
 a `hammer2_` frame, and `xxh64` is 53.7% of the window. By caller, 27.9%
 is called from `hammer2_xop_strategy_write()` itself, 13.9% from
@@ -29988,27 +29988,27 @@ block before and after the core read it and counted a difference in
 `folio_changed`, to catch a folio that changes under the core. Its
 comment, `throughput.sh` and two documents called the sample the debug
 kernel's, and nothing made it so: every build took both hashes of every
-block. `0e5005b3` builds the sample and its parameter on a kernel with
+block. `a7d9d237` builds the sample and its parameter on a kernel with
 lockdep or KASAN and on no other.
 
 `fleet-g.sh` read it with the three images on tmpfs, so that a flush
 costs the guest's processor and a copy and nothing else; its header's
 expectations were written before it ran, and a rate on tmpfs is no
-statement about a disk. Base is `0a6af38b`, whose `src/` is
-`7b9282f3`'s. Each arm ran three passes, twice (`fleet-g.log`,
+statement about a disk. Base is `d9ec156f`, whose `src/` is
+`dc6df035`'s. Each arm ran three passes, twice (`fleet-g.log`,
 `tp-table-0e5005b3.out`):
 
 | arm | `h2 syncfs`, seconds | `h2 write`, MiB/s | `folio_changed` |
 |---|---|---|---|
 | base | 0.48, 0.21, 0.22 | 711, 1463, 1463 | 0 |
 | base | 0.48, 0.22, 0.22 | 692, 1463, 1422 | 0 |
-| `0e5005b3` | 0.37, 0.15, 0.15 | 839, 1896, 1829 | unavailable |
-| `0e5005b3` | 0.36, 0.14, 0.15 | 853, 1829, 1829 | unavailable |
+| `a7d9d237` | 0.37, 0.15, 0.15 | 839, 1896, 1829 | unavailable |
+| `a7d9d237` | 0.36, 0.14, 0.15 | 853, 1829, 1829 | unavailable |
 
 The flush is a quarter to a third shorter, as the profile's 28% said it
 would be. ext4's write rate in the same four runs was 1829 to 2560
 MiB/s and its `syncfs` 0.04 to 0.10 s in both arms. In the profile at
-`0e5005b3` (`tp-prof-0e5005b3-report.txt`) `xxh64` is 37.5% of the same
+`a7d9d237` (`tp-prof-0e5005b3-report.txt`) `xxh64` is 37.5% of the same
 window and none of it is called from `hammer2_xop_strategy_write()`:
 19.4% is the dedup lookup's and 18.1% the check code's
 (`tp-prof-0e5005b3-syncfs0-xxh64-callers.txt`).
@@ -30027,9 +30027,9 @@ not made.
 The third phase writes the file with `dd conv=fsync`, so the flusher
 and the `fsync` write it back together. In that window
 `rwsem_spin_on_owner` is 36.9%, 22.3% and 24.5% of the three passes at
-`cb6736df` and 36.2%, 24.4% and 25.8% at `0e5005b3`, all of it under
+`56eec9bb` and 36.2%, 24.4% and 25.8% at `a7d9d237`, all of it under
 `hammer2_xop_start_except()` from `hammer2_writepages()`: the order,
-`xop_sem`, taken for write around each block's XOP since `58a3be3e`.
+`xop_sem`, taken for write around each block's XOP since `a70f7088`.
 
 The order keeps a call from finding a block on one master and not yet
 on the next. `fleet-g.sh` ran the debug build's knob that withdraws it,
@@ -30048,7 +30048,7 @@ fell too (2226, 2133, 1896 against 2327 or more in the other three).
 
 An XOP allocated with one element has no next master, and there the
 order held for write only kept two writebacks of one file apart.
-`404e9796` has a block write whose XOP was allocated with fewer than two
+`310f8c9b` has a block write whose XOP was allocated with fewer than two
 elements take the read side. It still waits out the fill of a block
 from smaller folios, the inode chain sync, the inode's flush and every
 other ordered XOP, which hold the order for write, and an XOP of two
@@ -30059,11 +30059,11 @@ test of `ip1->cluster.nchains == 1` on the next line is another matter:
 it picks a worker on the caller's CPU for the XOPs it does serialize,
 and the commit's message reads more into it than that.
 
-The profile at `404e9796` (`tp-prof-404e9796-report.txt`,
+The profile at `310f8c9b` (`tp-prof-404e9796-report.txt`,
 `tp-prof-404e9796-write-rwsem.txt`) holds no `rwsem_spin_on_owner` row
 in any of the three write windows.
 
-The rate was read four times on tmpfs, base `0e5005b3` against the
+The rate was read four times on tmpfs, base `a7d9d237` against the
 change, three passes each. Pairs a and b are `fleet-h.sh`'s, with the
 host at a load of 16 to 27, and c and d are `fleet-k.sh`'s, at 6 to 9
 and at 19 to 20:
@@ -30085,11 +30085,11 @@ profile's reading and does not move with it.
 
 ### storm.sh failed at the change, and what failed was its sizing
 
-`fleet-h.sh` ran `storm.sh` with `H2_STORM_CYCLES=3` at `404e9796`.
+`fleet-h.sh` ran `storm.sh` with `H2_STORM_CYCLES=3` at `310f8c9b`.
 It failed on the debug build and on KASAN, each time with a volume
 filled in its second cycle (`fleet-storm-debug-404e9796.out`,
 `fleet-storm-kasan-404e9796.out`). The debug run's 5 s probe made 42
-write-and-`fsync` where the last run on record, at `92046793`, made
+write-and-`fsync` where the last run on record, at `84638dc2`, made
 1,204, and the three writer counts fell by one ratio, 28, so they
 shared one wait: the PFS sync an `fsync` runs. Two things could make a
 sync 28 times slower: the host's disk, or the change, since a sync's
@@ -30102,14 +30102,14 @@ commits on one host within minutes, with the guest's lock event counts
 
 | arm, debug build | write-and-`fsync` in 5 s | `rwsem_wlock_handoff` | cycles |
 |---|---|---|---|
-| `92046793` | 101 | 4 | 1 |
-| `0e5005b3` | 1056 | 5 | 1 |
-| `33b2ec8e`, the change | 1499 | 47 | 3 |
-| `0e5005b3` again | 598 | 8 | 1 |
+| `84638dc2` | 101 | 4 | 1 |
+| `a7d9d237` | 1056 | 5 | 1 |
+| `cd66a3cd`, the change | 1499 | 47 | 3 |
+| `a7d9d237` again | 598 | 8 | 1 |
 
 The change is within a factor of three of both base runs with all
 three above 400, which was the rule for clearing it, and 47 handoffs
-in 99 s of uptime is no stream of them. `92046793` made 101 here and
+in 99 s of uptime is no stream of them. `84638dc2` made 101 here and
 1,204 five days before: the probe moves tenfold for one commit.
 
 The failure is the harness's. `storm.sh` gives every cycle after the
@@ -30128,7 +30128,7 @@ prints "393 s per cycle" for a second cycle it never ran
 
 `fleet-h.sh` ran `throughput.sh` on a module with `order_check`
 narrowed to the write side, expecting a warning, and read exit 0. The
-harness then printed neither the count nor lockdep's state (`33b2ec8e`
+harness then printed neither the count nor lockdep's state (`cd66a3cd`
 has it print and judge both), and the rerun in `fleet-k.sh` read
 `order_check 0` with `debug_locks 1`: the check did not see a block
 write at all.
@@ -30145,20 +30145,20 @@ seven other modifies.
 
 A new inode's chain is created detached and has no parent until the
 next sync inserts it (`hammer2_xop_inode_create_det()`). The check has
-returned at such a chain since `58a3be3e`, on the comment's reasoning
+returned at such a chain since `a70f7088`, on the comment's reasoning
 that no collect reaches one. The strategy read, the map and the seek
 reach it through the inode. So the falsifier of the order never read a
 file between its create and the first sync after, which is where a new
 file's first writeback is, and every "order_check 0" on record is a
 statement about inodes a sync had already inserted.
 
-`21488da8` skips a detached chain only while its inode has no VFS
+`ab613911` skips a detached chain only while its inode has no VFS
 inode, which is the create's own modify and, the review of this entry
 found, any made after the VFS evicts an inode no sync has inserted:
 `hammer2_evict_inode()` clears the pointer and the inode stays hashed
-for the syncer. The comment and the porting note say so since `abab7c84`, and the
+for the syncer. The comment and the porting note say so since `9c8c04ff`, and the
 read of the pointer is a `READ_ONCE()`; the debug and KASAN modules
-built at `21488da8` and at `abab7c84` differ in `.modinfo`, whose
+built at `ab613911` and at `9c8c04ff` differ in `.modinfo`, whose
 `srcversion` hashes the source text, and in the build ID, and in no
 other allocated section (`module-identical-abab7c84.out`), so the runs
 below are that commit's as well. On the scratch module, still
@@ -30167,7 +30167,7 @@ three phases with one warning, the ten being the flusher's under the
 read side, and every other modify it printed held the write side
 (`oc-probe.log`, `oc-probe.klog`).
 
-`fleet-l.sh` ran the tree's own harnesses at `21488da8`, expectations
+`fleet-l.sh` ran the tree's own harnesses at `ab613911`, expectations
 in its header:
 
 | run | debug | KASAN |
@@ -30187,7 +30187,7 @@ increment 18's batch read, and the header was a count behind. With the
 order out the vote arm's own control counts 34 and 30 where it counted
 16 before, which is the detached inodes it now reads.
 
-The batch at `404e9796` (`fleet-h.log`) read as its header on both
+The batch at `310f8c9b` (`fleet-h.log`) read as its header on both
 builds but for storm above and the control: `throughput.sh` exit 0
 with `folio_changed 0`, the vote arm 64 checks and 0 failed,
 `cluster-quorum.sh` 24, `test-fixtures.sh` and `test-enospc.sh` 0
@@ -30204,7 +30204,7 @@ warning whose text went with the guest. Two of `fleet-k.sh`'s
 three-cycle runs ended an unmount with "1 modified chain left" and the
 warning in `hammer2_assert_clean()`: the change on the debug build,
 in a run that filled nothing (`fleet-storm2-debug-33b2ec8e.klog`), and
-`0e5005b3` on KASAN (`fleet-storm-base-kasan-33b2ec8e.klog`), where
+`a7d9d237` on KASAN (`fleet-storm-base-kasan-33b2ec8e.klog`), where
 the line after reads 0 inodes, 0 chains, 1 modified. The change's own
 KASAN run of three cycles printed none. It is in the base, so it is
 not the change's; the count moves at nine sites
@@ -30216,8 +30216,8 @@ since then was longer than its probe.
 
 ### The reads
 
-The two read phases are a tenth of a second each. At `cb6736df` and
-`0e5005b3` `__pi_memcpy` is 16 to 18% of them, the copy from the device
+The two read phases are a tenth of a second each. At `56eec9bb` and
+`a7d9d237` `__pi_memcpy` is 16 to 18% of them, the copy from the device
 buffer to the file's folio in `hammer2_strategy_read_copy()`, and
 `xxh64` 15 to 18%, the check. Both are the design's: `doc/IO_MODEL.md`
 has the two caches.
@@ -30238,7 +30238,7 @@ marker in `hammer2_os.h` stays as it is.
 (`tree-prof-cb6736df-report.txt`) holds 86.4% of its samples in `sh`
 and 9.1% under a `hammer2_` frame, the top symbols `__zap_vma_range`
 and the page fault path: the writer forked a shell for every file.
-`ec6fdb98` writes each file with a redirection. The same million then
+`8cdac617` writes each file with a redirection. The same million then
 take 52 s (`fleet-tree-prof-ec6fdb98.out`), 64.4% of the samples are
 under a `hammer2_` frame, and no symbol is above 5.2%
 (`hammer2_combined_find`, then `__pi_memset` at 4.4%, the clear of a
@@ -30256,7 +30256,7 @@ One of four `throughput.sh` runs in `fleet-f.sh`
 (`fleet-tp-order0-b-ec6fdb98.out`) ended with the DragonFly guest not
 answering ssh, after it had written its 512 MiB in 4 s. Its log for
 that boot ends at the mount, and the image was overwritten by the next
-run, so the cause is unread. `0a6af38b` adds `script/guest-console.sh`,
+run, so the cause is unread. `d9ec156f` adds `script/guest-console.sh`,
 which takes a stopped guest's screen and every CPU's registers through
 the monitor, and has `throughput.sh` call it and keep the image when
 that leg times out. The leg has run in 25 kept `throughput.sh` runs
@@ -30348,8 +30348,8 @@ hold the volume data lock alone.
 
 ### The fix
 
-`8856016e` adds `hammer2_chain_setmodified()` (`hammer2_chain.c:1430-1448`,
-`XXX`) and `c7d6d702` gives it the order it has: a test of the flag, the
+`ac1dcc6f` adds `hammer2_chain_setmodified()` (`hammer2_chain.c:1430-1448`,
+`XXX`) and `dee967b5` gives it the order it has: a test of the flag, the
 count raised (`:1436`), the flag set by compare-and-set, the count given
 back where another setter's set came first, and a return that says which
 it was. Both setters call it. The first commit's form set the flag and
@@ -30385,8 +30385,8 @@ found the flag clear.
 ### The control and the fix's first form
 
 `fix1.sh` (expectations in its header; `fix1.log`), `h2debug-7.3tls`,
-sixteen cycles a run, on the helper as `8856016e` has it. The control is `6fa61fe0` with nothing changed
-(module sha256 `5263389b4a478205`). The fix arm is `6fa61fe0` with the
+sixteen cycles a run, on the helper as `ac1dcc6f` has it. The control is `278c8e7d` with nothing changed
+(module sha256 `5263389b4a478205`). The fix arm is `278c8e7d` with the
 fix and one print in `hammer2_chain_setmodified()`, "MODIFIED setter
 lost to another", when a compare-and-set failed and the flag was then
 found set, which is the collision met and resolved
@@ -30420,7 +30420,7 @@ under 15,000 writes (`cost-per-write.sh`, `cost-per-write.out`; the
 three 5 s samples read 30.7 to 60.7 and the five cycles that filled the
 volume printed no count).
 
-`27f609dc`: `test/hammer2-storm.c` takes a count of cell writes and its
+`d84b84d7`: `test/hammer2-storm.c` takes a count of cell writes and its
 workers stop there; `storm.sh` passes the count half the volume buys at
 `H2_STORM_PEROP`, 81,920 B a write, a quarter above the measured cost,
 fails a cycle that spent over its budget, and keeps the guest's kernel
@@ -30429,7 +30429,7 @@ and no text. `H2_STORM_PROBE` is gone. The exerciser's `--selftest`
 gains a case, 200,000 writes against a 60 s clock on `tmpfs`: it passes
 in 1.5 s, and with the count ignored it fails after 60 s at 7,850,100
 writes (`storm-selftest-mutant.out`, which states that run and holds
-no raw output of it; rerun at `15d12298` with the output kept, the
+no raw output of it; rerun at `e3b38d44` with the output kept, the
 selftest as committed passes its 7 cases in 2 s and the mutant fails
 after 60 s at 7,790,521 writes, `storm-selftest-mutant-15d12298.out`).
 
@@ -30443,10 +30443,10 @@ the volume.
 ### The review, and the count's order
 
 Round 1 (`review-inc19-round1-brief.md`, the `reviewer` agent, range
-`6fa61fe0..46e0ed0c`) returned FIX-FIRST with ten findings, each read at
+`278c8e7d..fd93d49c`) returned FIX-FIRST with ten findings, each read at
 its line (`review-inc19-round1-dispositions.md`). Two it called blockers
 do not hold: `mirror_tid` was already assigned only inside the test of
-the flag at `6fa61fe0` and in DragonFly's, and its interleaving for a
+the flag at `278c8e7d` and in DragonFly's, and its interleaving for a
 setter beside a clear ends at a count of 1 for one flagged chain. One
 holds and changed `src/`: the helper's first form raised the count after
 the flag was set, so for an instant a chain carried `MODIFIED` uncounted.
@@ -30454,16 +30454,16 @@ No reader acts on that today, the unmount reading the count after the
 last chain is gone and the snapshot's three reads printing only under
 `HAMMER2_LOCKDEBUG`; the second lever is designed to read the count as
 "nothing is dirty", and one short is the unsafe direction for it.
-`c7d6d702` is the answer. A second holds in part: the selftest's new
+`dee967b5` is the answer. A second holds in part: the selftest's new
 case also failed a run of 30 s or more, which judged the host
-(`eb6f472a`). A batch at `27f609dc` was stopped in its third arm when
+(`6d3fa0be`). A batch at `d84b84d7` was stopped in its third arm when
 the finding changed `src/`; what it had read is kept as
 `fix2-stopped-at-enospc-27f609dc.log` (the storm at that commit, 16
 cycles, 0 at 32 unmounts, exit 0; fixtures exit 0) and is not a reading
 of the final source.
 
 Round 2 (`review-inc19-round2-brief.md`, a fresh brief over
-`6fa61fe0..c7d6d702`) returned FIX-FIRST and asked for the count to go
+`278c8e7d..dee967b5`) returned FIX-FIRST and asked for the count to go
 back after the compare-and-set, calling a count one high the unsafe
 reading for the lever. The direction is the other way: the lever prunes
 only at a count of 0 (`doc/SYNC_DESIGN.md`, the eligibility rule and the
@@ -30476,7 +30476,7 @@ the two helpers differ by the PFS's count, which DragonFly has at both
 sites and the ports do not, and `patch -p1` is from each repository's
 root.
 
-Round 3 (`review-inc19-round3-brief.md`, the code at `af9f6882` and this
+Round 3 (`review-inc19-round3-brief.md`, the code at `a31565a8` and this
 entry) returned SIGN-OFF with no finding
 (`review-inc19-round3-dispositions.md`). On the code it worked two
 callers through the helper to one flag, one count and one increment of
@@ -30488,13 +30488,13 @@ rounds is the limit and no fourth was dispatched.
 
 ### The batch
 
-`fix3.sh c7d6d702` (expectations in its header; `fix3.log`, one
+`fix3.sh dee967b5` (expectations in its header; `fix3.log`, one
 `fix3-<arm>-c7d6d702.out` and `.klog` an arm), 2026-12-05, every storm
 arm sixteen cycles ending at 52,428 cell writes or 90 s. The print arms
-are `6fa61fe0` with the tip's `src/` and one print where a setter finds
+are `278c8e7d` with the tip's `src/` and one print where a setter finds
 the flag set after it had read it clear and counted
 (`fix-count2-6fa61fe0.diff`, module sha256 `3f92fd56144baaa5`). The
-KASAN control is `6fa61fe0` unchanged, run with the tip's `storm.sh` and
+KASAN control is `278c8e7d` unchanged, run with the tip's `storm.sh` and
 exerciser, since its own filled the volume; its files carry the tip's
 hash in their names.
 
@@ -30539,11 +30539,11 @@ and after; the guests end on `h2debug-7.3tls` and off.
 
 W=1 with `HAMMER2_LOCKDEBUG` is at 0 warning lines on the four trees,
 the analyzer at 16 candidates and smatch at 59 rows, both the sets of
-`6ae64143` row for row, and the compile database holds 24 entries
+`f517c690` row for row, and the compile database holds 24 entries
 (`host-instruments-c7d6d702.out`). Checkpatch moved 1,704 to 1,707: the
 helper's prototype and two of its three returns, the one inside the
 loop not being counted by the checker. The sixteen host gates exit 0 at
-`af9f6882`, the commit that added this entry (`host-<gate>-af9f6882.out`).
+`a31565a8`, the commit that added this entry (`host-<gate>-af9f6882.out`).
 
 ### Upstream
 
@@ -30569,7 +30569,7 @@ Not compiled on a BSD and not reproduced on one.
   `hammer2_mtx_assert_ex()` in `hammer2_chain_modify()` among them, and
   no batch on record builds with it. One batch with it on both kernels
   is the next reading.
-- `404e9796`, the block write that takes the order's read side, has
+- `310f8c9b`, the block write that takes the order's read side, has
   the author's reading and no review: the one dispatched for it came
   back with no line read and was set aside
   (`review-404e9796-dispositions.md`). The reading found nothing; it
@@ -30587,10 +30587,10 @@ and no batch on record had built with it (the last entry's "Left
 open"). `inv1.sh` runs the standing harnesses on a module built with it
 and with `HAMMER2_LOCKDEBUG` (`p7-notes/crash-instrument/inc20/`, the
 expectations in the script's header, written before each run). The
-first run, at `c9ad56d2`, was stopped by hand after its fourth arm
+first run, at `435d332b`, was stopped by hand after its fourth arm
 (`inv1-c9ad56d2.log`):
 
-| arm at `c9ad56d2` | exit | reading |
+| arm at `435d332b` | exit | reading |
 |---|---|---|
 | `test-fixtures.sh` | 0 | no assertion |
 | `test-enospc.sh` | 0 | void for this purpose: the gate cleans its tree and builds without the flag, which the batch reads from the object's command line and prints |
@@ -30624,7 +30624,7 @@ with two writers was not read.
 ### The change
 
 The assertions are statements about the caller, and the shim now makes
-them as FreeBSD's port does (`c384abd8`, `0aac9f08`):
+them as FreeBSD's port does (`e6276107`, `8fdcc8b8`):
 
 | assertion | before | now | FreeBSD's `sx_assert()` without WITNESS |
 |---|---|---|---|
@@ -30638,13 +30638,13 @@ them as FreeBSD's port does (`c384abd8`, `0aac9f08`):
 The two rwsem forms report through `WARN`, not `BUG`; every harness
 counts both. The other three spin assertions have no caller and are as
 they were. The 28 call sites are 9 exclusive, 11 locked, 4 shared, 2
-unlocked and 2 on the rwsem; the 13 that `0aac9f08` tightened (the 11
+unlocked and 2 on the rwsem; the 13 that `8fdcc8b8` tightened (the 11
 locked and the 2 on the rwsem) were read and each is under the caller's
 own hold (`inv1.sh`'s header).
 
-`test-shim.sh` failed its invariants-on compile from `c384abd8` on:
+`test-shim.sh` failed its invariants-on compile from `e6276107` on:
 `test/stub` declared neither kernel assertion. It was not run at those
-commits, and was found failing when it was (`bed8dd3d` declares both).
+commits, and was found failing when it was (`43168468` declares both).
 
 ### The dead-PFS probe
 
@@ -30652,7 +30652,7 @@ The debug build's "holds freed pmp" line is in 21 of the 63 rings kept
 from step 5 and increment 19 (`perf-survey/step5/*.klog`,
 `inc19/*.klog`), 70 to 3,068 times in each: nineteen storm runs and both
 runs of the quick group (2,624 and 3,068). A PFS allocated at an address
-the ring of sixteen freed ones still held read as dead. `5b4e2d4e` clears the address when `hammer2_pfsalloc()` is
+the ring of sixteen freed ones still held read as dead. `eafdbcb5` clears the address when `hammer2_pfsalloc()` is
 handed it. The ring's two writers run under `hammer2_mntlk`
 (`hammer2_pfsalloc()`'s six callers and `hammer2_pfsfree()`'s two); its
 reader in `hammer2_flush_core()` takes no lock and reads one slot at a
@@ -30660,10 +30660,10 @@ time.
 
 ### The batch
 
-`inv1.sh 339c1ea2` (`inv1.log`, one `inv1-<arm>-339c1ea2.out` and
+`inv1.sh ab5ee8ef` (`inv1.log`, one `inv1-<arm>-339c1ea2.out` and
 `.klog` an arm), 2026-12-05, every arm built `HAMMER2_INVARIANTS=1
 HAMMER2_LOCKDEBUG=1` from one tree at that commit, the flag read from
-`hammer2_chain.o`'s command line after each build. `bed8dd3d`, the tip,
+`hammer2_chain.o`'s command line after each build. `43168468`, the tip,
 differs from it in `test/stub` alone.
 
 | harness | debug | KASAN |
@@ -30678,7 +30678,7 @@ differs from it in `test/stub` alone.
 The storm arm on the debug kernel is the fix's reading against the first
 run's: the same harness, cycles and kernel, `kernel BUG at
 hammer2_strategy.c:1404` there and no report here. Neither storm ring
-holds a "holds freed pmp" line, and neither does either ring of the quick group, whose two rings kept before `5b4e2d4e` hold 2,624 and 3,068.
+holds a "holds freed pmp" line, and neither does either ring of the quick group, whose two rings kept before `eafdbcb5` hold 2,624 and 3,068.
 
 Both `cluster-sync.sh` rings lost their start (87,206 and 91,885 lines
 kept); the harness reads its own stream of `/dev/kmsg` and counted 0
@@ -30693,7 +30693,7 @@ after boot. With the assertions built in, `debug_hprintf()` prints, and
 the kept ring holds 2,139 unmounts, about 38 lines to each mount and
 unmount. A ring without its
 start cannot say that no assertion fired, so the arm was repeated as
-`inv1b.sh 339c1ea2` (`inv1b.log`): the same 631 names in the order
+`inv1b.sh ab5ee8ef` (`inv1b.log`): the same 631 names in the order
 `check` ran them, the first 316 and the last 315 (`quick-a.list`,
 `quick-b.list`), each run under its own marker. Both exit 0 with their
 rings whole, 48,289 and 41,108 lines, and no "kernel BUG at", warning or
@@ -30704,7 +30704,7 @@ off.
 
 W=1 with `HAMMER2_LOCKDEBUG` is at 0 warning lines on the four trees,
 and at 0 again with `HAMMER2_INVARIANTS` beside it; the analyzer is at
-16 candidates and smatch at 59 rows, both the sets of `c7d6d702` row for
+16 candidates and smatch at 59 rows, both the sets of `dee967b5` row for
 row, and the compile database holds 24 entries
 (`host-instruments-bed8dd3d.out`). Checkpatch is unchanged at 1,707. The
 sixteen host gates exit 0 at the commit that added this entry
@@ -30747,7 +30747,7 @@ cursor to learn that none held a hole, 2,048 leaf blocks under 16 GiB,
 the blockref arrays"). A blockref carries `leaf_count`, the number of
 leaves beneath it, which `hammer2_base_insert()` and
 `hammer2_base_delete()` keep and nothing in DragonFly, the three ports
-or this one read. `f0ce60ca` reads it: a hole seek with one voting
+or this one read. `6c76a64a` reads it: a hole seek with one voting
 element steps over an indirect block whose count equals its range in
 64 KiB blocks, without reading the block.
 
@@ -30756,7 +30756,7 @@ element steps over an indirect block whose count equals its range in
 On flushed media, in every case read. The reading of 2026-11-09
 ("Whether a blockref's leaf_count is exact on media") found no indirect
 block claiming full over a hole on the kept fixture images, none of
-which had been punched or truncated. `leaf-cases.sh 6aa292be` (`p7-notes/n10-7/`, expectations
+which had been punched or truncated. `leaf-cases.sh 9c101527` (`p7-notes/n10-7/`, expectations
 in its header, reading in `leaf-reading-6aa292be.md`) then wrote ten
 cases on one volume and read each after its flush: two files written
 dense, a punch of one block, two wider punches, the block written
@@ -30790,9 +30790,9 @@ lock. The walk is this port's own; no carried line moves.
 
 ### The batch
 
-`step6.sh f9f7af91 d3d7069c` (`step6.log`, one
+`step6.sh 203ce78f 3c314916` (`step6.log`, one
 `step6-<arm>-f9f7af91.out` and `.klog` an arm, expectations in its
-header), 2026-12-05. `f9f7af91` is the series' third commit and differs
+header), 2026-12-05. `203ce78f` is the series' third commit and differs
 from the first two in documents alone.
 
 The race mode of `seek-matrix.sh` carries the new checks. Its layout
@@ -30831,7 +30831,7 @@ without data and the second lock.
 
 ### The rate
 
-`h2release-7.3tls`, a 16 GiB dense file, the base module (`d3d7069c`
+`h2release-7.3tls`, a 16 GiB dense file, the base module (`3c314916`
 built plain, sha256 `9d96478c5eddcc5f`) and the tip's (`450e646537f95a2b`)
 under one script and probe. Five repeats of twenty seeks, ten of each
 whence for the dense kind; the figure is the median of the repeats'
@@ -30856,13 +30856,13 @@ resolves it, which are candidates and were not measured apart.
 A 64 KiB write beside a `SEEK_HOLE` loop, tip only: medians 15.6, 15.9
 and 18.6 us over three repeats of fifty writes, worst 2.0 to 4.4 ms,
 2,904 to 3,216 seeks begun while the writes ran. The record's figure for
-the walk before this is 31.9 to 35.1 ms at `f09e415`; the base was not
+the walk before this is 31.9 to 35.1 ms at `03e6855`; the base was not
 run again here.
 
 QEMU cores 0 before and after; the guests end on `h2debug-7.3tls` and
 off. W=1 with `HAMMER2_LOCKDEBUG` is at 0 warning lines on the four
 trees, with and without `HAMMER2_INVARIANTS`; the analyzer is at 16
-candidates and smatch at 59 rows, both the sets of `bed8dd3d` row for
+candidates and smatch at 59 rows, both the sets of `43168468` row for
 row, and the compile database holds 24 entries
 (`host-instruments-f9f7af91.out`). Checkpatch is unchanged at 1,707, and
 no `XXX` line was added. The walk's frame is 208 bytes, 392 under KASAN,
@@ -30908,7 +30908,7 @@ lowest and highest of every sample. The window was 6 to 8 s around
 passes of 0.8 and 2.4 s, so two equal narrowed passes read falls of
 36356 and 12976 kB ("The sampler's first kept reading", 2026-11-01),
 and the entry that kept them said they neither isolate nor bound the
-pass. `f19c5c6e` writes each sample to the kernel log as an `h2mem:`
+pass. `3120e719` writes each sample to the kernel log as an `h2mem:`
 line, five a second, and the guest's `memin()` takes the extremes over
 the lines between the pass's `syncsnap: begin` and `end` lines. The
 bracket is the log's own order, so no clock is compared with another.
@@ -30924,10 +30924,10 @@ and one that is not a number, each void. Six mutants of the change each
 exit 1 on it (`p7-notes/step7a/sampler-mutants-f19c5c6e.out`): samples
 outside the bracket counted, the begin line not resetting, the end line
 not required, the printed format moved from the pattern, the maximum
-taken as the minimum, and the void branch removed. At `f19c5c6e` the
+taken as the minimum, and the void branch removed. At `3120e719` the
 selftest reads 56 samples, 67 patterns and 111 reads with 0 failures.
 
-`sampler1.sh f19c5c6e` (`p7-notes/step7a/`, expectations in its header,
+`sampler1.sh 3120e719` (`p7-notes/step7a/`, expectations in its header,
 `sampler1.log`), 2026-12-05, both arms as the header expected and no
 kernel report in either ring:
 
@@ -30971,7 +30971,7 @@ The move is not made. It would rewrite about a thousand uses in 37
 scripts, each then unread until its next run, against a user the fleet
 does not have: the scripts assume a guest kept for these runs, and the
 one secret a harness writes has been under `/run/h2tls` since
-`b249334`. `doc/README.testing.md` now states the assumption, what the
+`2a1a7ff`. `doc/README.testing.md` now states the assumption, what the
 kernel covers and what it does not ("What a harness leaves on a
 guest").
 
@@ -30996,15 +30996,15 @@ guest").
 The pass's second lever (`doc/SYNC_DESIGN.md`, the amendment of
 2026-11-01) is to prune subtrees the last verified snapshot already
 compared, below a generation every element verified. N8a builds the
-candidate and prunes nothing. N8a.1 is the capture (`b516b034`, and
-`e14ecd8f`, which reads the latch with `READ_ONCE()`), rebased onto
+candidate and prunes nothing. N8a.1 is the capture (`e89584f7`, and
+`d587c99e`, which reads the latch with `READ_ONCE()`), rebased onto
 the step-7a tip. N8a.2 is the
-generation's adoption and the pass's line (`ffcff35f`). N8a.3 is the
-leg controls (`136ddc80`).
+generation's adoption and the pass's line (`43ddf6a5`). N8a.3 is the
+leg controls (`13475368`).
 
 ### The capture on a guest
 
-No guest had read N8a.1 before. `n8a1.sh e14ecd8f` (`p7-notes/lever2/`,
+No guest had read N8a.1 before. `n8a1.sh d587c99e` (`p7-notes/lever2/`,
 expectations in its header, `n8a1.log`), `cluster-sync.sh` default with
 `H2_LOCKDEBUG=1`, 2026-12-05, both arms as the header expected:
 
@@ -31024,7 +31024,7 @@ POINTS and READS did not fire.
 
 ### The adoption and its line
 
-`ffcff35f`: every element a PFS gains at the local join or a remote
+`43ddf6a5`: every element a PFS gains at the local join or a remote
 registration draws an attachment instance from one module-wide counter;
 the pass reads its source slot's and its own under `hammer2_mntlk` at
 the capture, drops the generation it holds if either moved, and prints
@@ -31034,7 +31034,7 @@ slots are as captured and the pass was not narrowed, which is stricter
 than item 2: a narrowed pass compared the inodes it was told of. A
 thread's start zeroes the generation.
 
-`n8a2.sh ffcff35f` (expectations in its header, `n8a2.log`), the same
+`n8a2.sh 43ddf6a5` (expectations in its header, `n8a2.log`), the same
 shape. The script works out an eligible count from the same log's
 other lines (a pass whose mask is 0000, in a thread where an earlier
 0000 pass verified unnarrowed) and compares it with the kernel's:
@@ -31052,7 +31052,7 @@ own, since a frontend write racing a pass moves it.
 
 ### The leg controls
 
-`136ddc80`: a debug-build parameter, `sync_veto_hook`, takes item 10's
+`13475368`: a debug-build parameter, `sync_veto_hook`, takes item 10's
 hooks as values 1 to 7, each spent once and logged as `syncsnap: hook`.
 1 and 2 hold a create 20 s in `hammer2_inode_create_normal()`, before
 and after its new inode's modify; 3 puts the PFS root back on the sideq
@@ -31066,10 +31066,10 @@ the same commit with one leg, or the guard, removed
 (`ko/hammer2-ctl-<leg>-136ddc80-debug.ko`, `n8a3_ctl.py`).
 
 `n8a3.sh` (expectations in its header, `n8a3.log`), 2026-12-05/06. A
-first launch at `136ddc80` was stopped after hook 1: the phase left
+first launch at `13475368` was stopped after hook 1: the phase left
 three files on the master, and the run's count of the master's files
-failed on them (`3ca71382` removes them; kept as
-`superseded/void-files-left-*`). Read whole at `3ca71382`:
+failed on them (`b42919fe` removes them; kept as
+`superseded/void-files-left-*`). Read whole at `b42919fe`:
 
 | arm | exit | the hooked capture | the capture after |
 |---|---|---|---|
@@ -31092,10 +31092,10 @@ flushed it after the release (187.566 s), and took its capture 10 ms
 later with no leg set. A writer stalls a pass for as long as it holds
 its new inode; it cannot make the cut miss its change. Hook 6's own
 reading was as expected, and the run's check that no snapshot copies a
-stale slot counted the hook's one stale copy. `af4bc38e` takes hook 2's
+stale slot counted the hook's one stale copy. `ba3605d8` takes hook 2's
 premise from a pass begun inside the hold and sets hook 6's copy aside
 from the run's count, counting it inside the hooked capture instead.
-`n8a3b.sh af4bc38e` (`n8a3b.log`) reran the four arms those touch:
+`n8a3b.sh ba3605d8` (`n8a3b.log`) reran the four arms those touch:
 
 | arm | exit | reading |
 |---|---|---|
@@ -31115,7 +31115,7 @@ cluster unmounted).
 
 ### At the tip
 
-`n8a-final.sh af4bc38e` (expectations in its header, `n8a-final.log`),
+`n8a-final.sh ba3605d8` (expectations in its header, `n8a-final.log`),
 2026-12-06, every arm as expected:
 
 | arm | `h2debug-7.3tls` | `h2kasan-7.3tls` |
@@ -31125,13 +31125,13 @@ cluster unmounted).
 | `cluster-sync.sh` default, no `H2_LOCKDEBUG` | exit 0, 62 checks; 15 source captures, 15 prune lines, 2 eligible | exit 0, 62 checks; 40, 40, 2 |
 
 Without the flag the run prints no instrument and no hook line, and no
-kernel report. `host-instruments.sh af4bc38e` (`host-instruments-af4bc38e.out`,
+kernel report. `host-instruments.sh ba3605d8` (`host-instruments-af4bc38e.out`,
 in a second worktree at the same commit): W=1 0 warnings on the four
 trees with `HAMMER2_LOCKDEBUG`, with and without `HAMMER2_INVARIANTS`;
 the analyzer's 16 candidates and smatch's 59 the same rows as step 6's
-at `f9f7af91`; the compile database 24 entries. The analyzer and smatch
+at `203ce78f`; the compile database 24 entries. The analyzer and smatch
 build without `HAMMER2_LOCKDEBUG`, so of these only W=1 compiles the
-hooks. The sixteen host gates exit 0 at `af4bc38e`
+hooks. The sixteen host gates exit 0 at `ba3605d8`
 (`host-gates-af4bc38e.out`). QEMU cores 0 before and after.
 
 ### Review
@@ -31145,7 +31145,7 @@ each wrong at its lines (`review-n8a3-round1-dispositions.md`); round 2
 (`slot:opus`, the same brief) returned SIGN-OFF with no finding, its
 quoted lines matching the commit, and did not trace whether a check
 fails with its leg removed, which the controls above read. The two
-harness commits after it (`3ca71382`, `af4bc38e`) were not reviewed.
+harness commits after it (`b42919fe`, `ba3605d8`) were not reviewed.
 
 ### Left open
 
@@ -31159,7 +31159,7 @@ harness commits after it (`3ca71382`, `af4bc38e`) were not reviewed.
   long as it holds it (15 to 16 s under the hook); the cut is not wrong,
   the pass is late.
 - The analyzer and smatch do not read the hooks (above).
-- Not reviewed: `3ca71382` and `af4bc38e`, harness only.
+- Not reviewed: `b42919fe` and `ba3605d8`, harness only.
 
 ## A slave kept stale with its thread alive, and the snapshot ioctl's flags, 2026-12-06
 
@@ -31167,7 +31167,7 @@ N8a left lever 2 a candidate and nothing to read it on: no shape held a
 generation and then gave the thread's next pass something to copy, since
 a write through the cluster reaches the slave through the frontend and
 the pass then finds the two elements equal. N8a.5 (the amendment's item
-5, `doc/SYNC_DESIGN.md`) builds that shape. `36fdad12` adds two
+5, `doc/SYNC_DESIGN.md`) builds that shape. `69b6e2d1` adds two
 `HAMMER2_LOCKDEBUG` parameters: `sync_slave_nofront` leaves a SLAVE
 element out of a modifying XOP's element set, except the `VOLHDR` flush
 the snapshot's own sync starts on the thread, and `sync_freeze` freezes
@@ -31179,7 +31179,7 @@ bytes until a pass reads eligible and verifies, then for each change
 freezes the threads, writes one file with the frontend kept off the
 slave, unmounts the cluster PFS and times the pass after the unfreeze.
 `H2_NOFRONT=0` is the control, the frontend writing the slave.
-`095c24b2` runs a write's skipped elements anyway when every element is
+`916433a0` runs a write's skipped elements anyway when every element is
 a SLAVE, since a strategy write completes its folio only inside an
 element's run.
 
@@ -31193,19 +31193,19 @@ With `MNTLOCKED` from user space the function skipped
 1.0.113 closed for the ioctl; `PMPSYNC` switched the sync to
 `hammer2_vfs_sync_pmp()` and copied the source root's fields. The
 ioctl needs `CAP_SYS_ADMIN`, so a root-only defect. It dates from the
-two bits' arrival (`7a9528a9`, `8eea1022`); upstream has no internal
-bits in that word. `ac4f626d` masks the request's flags to
+two bits' arrival (`21d670a2`, `6cdbc4ba`); upstream has no internal
+bits in that word. `56143b65` masks the request's flags to
 `HAMMER2_PFSFLAGS_NOSYNC` (an `XXX`, 849). Every tree run of
 `cluster-sync.sh` now snapshots its cluster PFS, root at 0700, through
 `test/hammer2-ioctl-exercise.c -s` with `PMPSYNC` set in the request,
 and checks the snapshot's root reads 0755. The control is the module
-built from `885a6044`, before the mask
+built from `899c5059`, before the mask
 (`ko/hammer2-ctl-snapflags-885a6044-debug.ko`, sha256
 `a559dcf07c76df1c...`).
 
 ### Readings
 
-`n8a5.sh 5d9ed0d3` (`p7-notes/lever2/`, expectations in its header,
+`n8a5.sh 28d0b13c` (`p7-notes/lever2/`, expectations in its header,
 `n8a5.log`), 2026-12-06, 100,000 files on `h2debug-7.3tls` and 10,000
 on `h2kasan-7.3tls`, three changes each, `H2_LOCKDEBUG=1`:
 
@@ -31222,10 +31222,10 @@ checks that a pass replaces its root rescan required. The flags
 control's second failure was its tree: `H2_PASS_TREE=1000` at the
 default fanout of 1000 is one file a directory, so each change wrote a
 new file where it meant to rewrite one, and the master held 1003.
-`1287227f` reads the walk checks and does not judge them under the
+`00a27d26` reads the walk checks and does not judge them under the
 control, and refuses with could-not-run a tree with no more files a
 directory than changes, or no more directories than one past them.
-`n8a5b.sh b5b2e5da` (`n8a5b.log`) reran the three tree arms on debug:
+`n8a5b.sh b9cb992a` (`n8a5b.log`) reran the three tree arms on debug:
 
 | arm | exit | reading |
 |---|---|---|
@@ -31238,7 +31238,7 @@ The acted counts are the reading: with the frontend kept off the slave,
 round 1 of the timed pass found the change and copied it (2, the file
 and its path); with the frontend writing the slave it found nothing.
 
-The rest of `n8a5.log`, the increment protocol at `5d9ed0d3`, read as
+The rest of `n8a5.log`, the increment protocol at `28d0b13c`, read as
 its header: `test-fixtures.sh` and `test-enospc.sh` exit 0 with 0
 failures and 0 kernel warnings on both builds, `cluster-sync.sh`
 default exit 0 at 62 checks on both. No kernel report in any arm; QEMU
@@ -31247,11 +31247,11 @@ cores 0 before and after.
 `host-instruments-5d9ed0d3.out` (a second worktree at the same commit):
 W=1 0 warnings on the four trees with `HAMMER2_LOCKDEBUG`, with and
 without `HAMMER2_INVARIANTS`; the analyzer's 16 candidates and smatch's
-59 the same rows as at `f9f7af91`; the compile database 24 entries.
+59 the same rows as at `203ce78f`; the compile database 24 entries.
 
 ### Review
 
-Round 1 (`role:reviewer`, over `94fef239..885a6044`) returned FIX-FIRST
+Round 1 (`role:reviewer`, over `881a0278..899c5059`) returned FIX-FIRST
 (`review-n8a5-round1-dispositions.md`). Applied: the snapshot flags
 (above) and a write with no element to run under the knob. Refused at
 their lines: F1 (`sync_freeze` walks every PFS that can hold a thread),
@@ -31259,14 +31259,14 @@ F2 (withdrawn in the report), F5 (the thread count compares like with
 like), F6 (the stale-slot count is read, not predicted), F7 (the
 citation is in the plan archive, not a tracked document), F8 (the
 freeze wait under the lock is `hammer2_pfsfree_scan()`'s). The fixes
-after round 1, `ac4f626d`, `095c24b2` and the harness commits, were not
+after round 1, `56143b65`, `916433a0` and the harness commits, were not
 reviewed again.
 
 ### Left open
 
 - Nothing prunes yet; N8b is the predicate. This shape is what N8b's
   pruned pass is read on.
-- No run drives `095c24b2`'s fallback: the shape's cluster has a MASTER.
+- No run drives `916433a0`'s fallback: the shape's cluster has a MASTER.
 - The control's passes end in round 1, so under it the walk readings are
   printed and not judged.
 
@@ -31275,7 +31275,7 @@ reviewed again.
 N8a.5 left the frozen shape, a pass with something to copy after a
 generation stood, and nothing pruned on it. N8b is the predicate and the
 slave half (`doc/SYNC_DESIGN.md`, the lever-2 amendment's items 7 and 8 as
-built). `9ddeb30c` gives the carried lookup a threshold:
+built). `d843bee0` gives the carried lookup a threshold:
 `hammer2_chain_lookup_core()` and `hammer2_chain_next_core()` are the
 carried bodies with a `prune_tid` argument, and `hammer2_chain_lookup()`
 and `hammer2_chain_next()` pass 0, with which both prune tests are dead.
@@ -31289,18 +31289,18 @@ merge's range arm moves the slave cursor past the range in one lookup; a
 slave chain that straddles a range's edge fails the scan closed (exit
 reason 5, `EIO`, no stamp). Each pass prints `syncsnap: ranges` with the
 records fed module-wide while it ran and its own slave skips.
-`cluster-sync.sh` gains `H2_PRUNE` and `H2_FROZEN_CHANGE` (`16e36afa`,
-`33d4c7fa`), whose loads passed `sync_prune=$H2PRUNE` until `d96f3e46`
+`cluster-sync.sh` gains `H2_PRUNE` and `H2_FROZEN_CHANGE` (`7c725012`,
+`bcd7f53c`), whose loads passed `sync_prune=$H2PRUNE` until `b602c88f`
 (below).
 
 The pass depends on the flush restamping each parent a child is flushed
 into: the skip reads `mirror_tid`, which `hammer2_chain_modify()` sets
 (`hammer2_chain.c:1706`), at the flush's call of it
-(`hammer2_flush.c:946`), under the `XXX` naming the dependence (`2ba04ee8`).
+(`hammer2_flush.c:946`), under the `XXX` naming the dependence (`8f421dc6`).
 
 ### Readings
 
-`n8b.sh 5a56c667` (`p7-notes/lever2/`, expectations in its header,
+`n8b.sh a4f7712c` (`p7-notes/lever2/`, expectations in its header,
 `n8b.log`), 2026-12-06. Pruned arms on `h2debug-7.3tls`, 100,000 files,
 `H2_LOCKDEBUG=1`, three changes each:
 
@@ -31365,8 +31365,8 @@ Scope, the default shape: `hook1` and `hook2` (`H2_LOCKDEBUG=1`,
 range records fed in either run: the default shape's PFS root index holds
 no indirect block below the generation, so the skip never fired and the
 hooks read nothing about it (the follow-up review's round 2,
-`review-n8b-hooks-round2-dispositions.md`). `n8b-hooks.sh 7f679ea6`, with
-`d96f3e46`'s harness, writes 4,000 files first under `H2_PRUNE=1` and a
+`review-n8b-hooks-round2-dispositions.md`). `n8b-hooks.sh fc6eeb36`, with
+`b602c88f`'s harness, writes 4,000 files first under `H2_PRUNE=1` and a
 LOCKDEBUG module, keeping the frontend off the slave so only the pass
 copies them, and reads each device's copy of the PFS by `hammer2 -v show`
 after the pass that follows the hooked one. `hook1-bulk` exit 0, 68
@@ -31382,10 +31382,10 @@ stamp path, ran the live pass, and the thread waited the hold out with no
 pass begun (`n8bh-hook2-bulk-void-reading.md`). Its judged check, the
 slave holding `w0` and `vh0` as the master does, passed in all three
 runs, and the premise was read without the bulk in `hook2` above, where
-the skip fed nothing. `f009d140` makes the phase wait for an idle line
+the skip fed nothing. `421ab6af` makes the phase wait for an idle line
 reading the two roots equal before it arms a hook. That moved the first
 idle stamp out of the hold and did not settle the premise. `hook1-bulk`
-at that tip read as at `7f679ea6` (exit 0, 68 checks, 120 records fed and
+at that tip read as at `fc6eeb36` (exit 0, 68 checks, 120 records fed and
 skipped, the slave holding the bulk, `w0` and `vh0`); `src/` is the same
 at both. The control is the tip with `n8b-ctl-norestamp.diff`, a flush
 that leaves an indirect parent's `mirror_tid` as it was
@@ -31415,20 +31415,20 @@ leave is a slave's media mid-pass, which this arm reads, and the restart
 reads it unpruned by construction. A cut timed inside a pruned pass
 (about 90 ms on the frozen shape) would read the same media property.
 
-Increment protocol at `5a56c667`, `sync_prune` 0: `test-fixtures.sh`
+Increment protocol at `a4f7712c`, `sync_prune` 0: `test-fixtures.sh`
 exit 0 on both kernels (its one `hammer2_chain_testcheck: failed` line is
 the corrupt fixture's, which the gate reads for); `test-enospc.sh` exit 0
 on both, 2 GiB filled, 0 failures, warnings 0, the live-mount checks
 (seek 139, dedup 3, fallocate 23, fiemap 19, handles 9) 0 failed;
 `cluster-sync.sh` default 64 checks, 0 failed, on both, every ranges line
 fed 0, prune lines 16 and 43 with 3 and 2 eligible and 0 pruning, which
-is what the parameter at 0 asks. Again at `7f679ea6` (`n8b-hooks.sh`):
+is what the parameter at 0 asks. Again at `fc6eeb36` (`n8b-hooks.sh`):
 `test-fixtures.sh` and `test-enospc.sh` exit 0 on both kernels,
 `cluster-sync.sh` default 65 checks, 0 failed, 0 pruning lines, and on
 KASAN `syncprune-bulk-kasan` exit 0, 66 checks, 122 records fed and
 skipped, no kernel report.
 
-`sync_prune` is declared with `module_param_named_unsafe()` (`d96f3e46`):
+`sync_prune` is declared with `module_param_named_unsafe()` (`b602c88f`):
 until the periodic unpruned round exists, a slave key altered inside a
 pruned range is compared only by an unpruned pass, which nothing
 schedules, so setting the parameter logs that it is dangerous and adds
@@ -31473,7 +31473,7 @@ end on `h2debug-7.3tls` and off.
 `host-instruments-f009d140.out` (a second worktree at each commit): W=1
 0 warnings on the four trees with `HAMMER2_LOCKDEBUG`, with and without
 `HAMMER2_INVARIANTS`; the analyzer's 16 candidates and smatch's 59 the
-same rows as at `5d9ed0d3`; the compile database 24 entries.
+same rows as at `28d0b13c`; the compile database 24 entries.
 
 The default path's cost, read in the code rather than timed, since the
 change is a few instructions a call (`codegen-lookup-cfc71ab5-5a56c667.out`,
@@ -31487,16 +31487,16 @@ resolve a few cycles, and none was taken.
 
 ### Review
 
-Round 1 (`role:reviewer`, over `cfc71ab5..9b16a050`) returned SIGN-OFF
+Round 1 (`role:reviewer`, over `36c2c408..8a6765e1`) returned SIGN-OFF
 with no findings (`review-n8b-round1-dispositions.md`). One item was
-wrong at its line (the `pr=` text `33d4c7fa` had removed). Its question,
+wrong at its line (the `pr=` text `bcd7f53c` had removed). Its question,
 whether a module-wide counter can read another thread's records, holds
 as a reading of the code and not for the shapes the harness runs, and is
 stated in item 8. The `XXX` at the flush's restamp, found by the author
-while the round ran, and its citations (`2ba04ee8`, `5a56c667`) were not
+while the round ran, and its citations (`8f421dc6`, `a4f7712c`) were not
 reviewed.
 
-The hook follow-up (`d96f3e46`, `7f679ea6`) had two rounds. Round 1
+The hook follow-up (`b602c88f`, `fc6eeb36`) had two rounds. Round 1
 (`role:reviewer`) returned SIGN-OFF and was set aside: it read the main
 checkout, which held none of the change, and answered neither of its
 questions (`review-n8b-hooks-round1-dispositions.md`). Round 2
@@ -31541,12 +31541,12 @@ for a threshold, so it scanned whole. N8c carries both across the link
 (`doc/SYNC_DESIGN.md`, the lever-2 amendment's item 6 as built, and
 `doc/CLUSTER_PROTOCOL_DESIGN.md`'s remote scan).
 
-`26af888e`: the server runs the master's capture for a peer's snapshot as
+`b50335f9`: the server runs the master's capture for a peer's snapshot as
 the local pass does and sends the generation on the reply's closing frame,
 eight reserved bytes under `DMSG_HM2_FEEDF_GEN`, only when every leg
 passed. The slave takes it only from a clean end and clears its remote
 veto only then; a master that predates the field sends zeroed bytes and
-no flag, and its slave keeps the veto. `d22a6764`: a scanall goes as a
+no flag, and its slave keeps the veto. `2f3b4aa3`: a scanall goes as a
 192-byte request carrying the threshold, sent only as the transaction's
 `CREATE` and only when the slave holds a candidate, so a master that
 never sent one never receives the long form. The server admits it for
@@ -31555,18 +31555,18 @@ for the scanned snapshot's source under the same attachment, scanning
 whole and saying why otherwise; range records travel as their blockref
 alone. The client takes an indirect block only under the threshold its
 request carried, below it and unresolved, moves its ordering check past
-the record's whole range and counts each record received. `f596bd2e`,
-`d1ed0343`, `8650d392` and `59ca916e` bring the two design documents to
+the record's whole range and counts each record received. `0a2f7f77`,
+`d0406912`, `b06b750d` and `0ad18424` bring the two design documents to
 the build, with four departures from the archive's cut listed in
-`doc/SYNC_DESIGN.md`; `07a31dd7` and `ee0bdff9` move 174 citations, the
-origin rows and the `XXX` table (881 and 801). `b5111aa6` adds
+`doc/SYNC_DESIGN.md`; `c8ed3dc9` and `77951990` move 174 citations, the
+origin rows and the `XXX` table (881 and 801). `c9d2a7e9` adds
 `cluster-wire.sh H2_WIRE_PRUNE=1|veto|forged|oldmaster|oldslave` and
 `H2_WIRE_RETYPE=2`, and gives the debug build's server snapshot the queue
 and count hooks.
 
 ### Readings
 
-`n8c.sh ee0bdff9 b5111aa6` (`p7-notes/lever2/`, expectations in its
+`n8c.sh 77951990 c9d2a7e9` (`p7-notes/lever2/`, expectations in its
 header, `n8c.log`), 2026-12-07, on `h2debug-7.3tls` on both guests:
 
 | arm | exit | reading |
@@ -31576,8 +31576,8 @@ header, `n8c.log`), 2026-12-07, on `h2debug-7.3tls` on both guests:
 | `retype` (`H2_WIRE_RETYPE=2`) | 0, 50 checks | one retyped record, refused as not a proxy, the scanall ended `ENOTCONN`, one unverified pass; the pass after it `eligible ... gen 0x18 last 0x13`, the first pass's generation, acting on 17 keys over two passes after the stamp |
 | `veto` (A's queue leg hooked) | 0, 49 checks | hook taken once; B's prune lines 2, eligible 0, remote veto 1; ranges 0 |
 | `forged` (B's module sends a threshold A never sent) | 0, 49 checks | B pruning 1; A refused 14 thresholds and scanned whole; ranges fed 0; the slave's media the master's, 5,311 entries, 0 lines differ |
-| `oldmaster` (A at `36cfc5c4`) | 0, 49 checks | prune lines 2, eligible 0, pruning 0, remote veto 2, the first `unpruned veto 0003 gen 0`; ranges 0 |
-| `oldslave` (B at `36cfc5c4`) | 0, 49 checks | the same as `oldmaster`: eligible 0, pruning 0, remote veto 2, ranges 0, A refused 0 |
+| `oldmaster` (A at `64ef9450`) | 0, 49 checks | prune lines 2, eligible 0, pruning 0, remote veto 2, the first `unpruned veto 0003 gen 0`; ranges 0 |
+| `oldslave` (B at `64ef9450`) | 0, 49 checks | the same as `oldmaster`: eligible 0, pruning 0, remote veto 2, ranges 0, A refused 0 |
 
 `test-fixtures.sh` and `test-enospc.sh` exit 0 on the debug build (2G
 filled, 0 failures). On `h2kasan-7.3tls` on both guests, `pass` exit 0
@@ -31606,7 +31606,7 @@ refused as not a proxy, the scanall ended `ENOTCONN`, one unverified
 pass, and the pass after it eligible with `last 0x13`, the first pass's
 generation, as on the debug build.
 
-The first batch, at `b5111aa6` (`n8c-b5111aa6.log`), was stopped after
+The first batch, at `c9d2a7e9` (`n8c-b5111aa6.log`), was stopped after
 three arms. `pass` exit 0, 44 checks. `prune` and `retype` failed on the
 harness, not the driver. A verified snapshot pass leaves the slave's root
 at the snapshot's tid, so the next poll runs the idle stamp, the live
@@ -31620,11 +31620,11 @@ refused pass is the more pass, so the first pass's unverified count the
 check expected was the wrong one; and the proxy class check knew no range
 record. A refused range record ends its call and not the link, as every
 refused feed has since 1.0.58, so the pass after it prunes below the
-first pass's generation, where the archive had the link end. `f898f1c9`
+first pass's generation, where the archive had the link end. `1592aad6`
 has B wait for an idle line reading the two roots equal before the hook
 and the more set, checks that the passes after it act on at least five
 keys, and reads the retype control as above; `src/` and `test/` are the
-same at both tips, and the forged module was built at `b5111aa6`.
+same at both tips, and the forged module was built at `c9d2a7e9`.
 
 ### Review
 
@@ -31632,14 +31632,14 @@ The design and code had three rounds before the batch. Round 1
 (`role:reviewer`, SIGN-OFF, no finding) was set aside as thin: it named
 functions and quoted no line, and missed the 13 `XXX` marks added to
 `hammer2_remote.c`, the port's own file, which the inventory gate failed
-on (`d1ed0343`). Round 2 (`slot:opus`, FIX-FIRST) found the skip sound
+on (`d0406912`). Round 2 (`slot:opus`, FIX-FIRST) found the skip sound
 against an older, newer or hostile peer in each direction it built; its
 findings were applied before the rebase onto N8b's close. Round 3
 (`slot:opus`, SIGN-OFF) held at the two lines it quoted and was wrong at
 two others; it is recorded as no finding against the code, not an
-independent audit of the merge loop or of `b5111aa6`
+independent audit of the merge loop or of `c9d2a7e9`
 (`review-n8c-round3-dispositions.md`). The harness change after it,
-`f898f1c9`, is controlled by the batch and not reviewed.
+`1592aad6`, is controlled by the batch and not reviewed.
 
 ### Left open
 
@@ -31710,11 +31710,11 @@ Trigger: a NULL-parent print in any kept log, which the scan reads, or
 the next change to the start's NULL-slot skip, the detach or the
 registration.
 
-**The teardown scrap.** Closed by `f353909`, "The pass-end flush lost
+**The teardown scrap.** Closed by `62b184a`, "The pass-end flush lost
 the copy", 2026-11-12. Since that date, by file time, 570 of 605 kept
 logs hold the scrap summary and none is nonzero, with no per-chain scrap
 line: `cluster-run` 111, `dmsg-run` 22, `quorum-run` 27, `wire-run` 227
-of 233. Before it, 42 of 1,377 hold the summary, which `65c7c7c` added
+of 233. Before it, 42 of 1,377 hold the summary, which `9069539` added
 on 2026-11-11, and 5 are nonzero (`scrap_scan.out`,
 `scrap_by_prefix.out`). **Correction.** The 2026-11-30 entry on the
 unmount's leak warning calls the scrap "the teardown item an earlier
@@ -31727,14 +31727,14 @@ stays unread.
 **The marked set absent after a second-round stop.** Read on 2026-11-11
 in "The teardown scrap counted whole": the stops came before the pass
 reached the set, so `mark-old=0` read no copy, not a lost one, and
-`84ba99a` and `9619c28` make that reading could-not-run. The plan named
+`48f381f` and `fdd0f2a` make that reading could-not-run. The plan named
 the lines of the 2026-11-09 entry that this one corrects.
 
 ## A restarted slave kept a key under an inode that read as its master's, 2026-12-07
 
 Stage 3.2.1 of the plan, C2 in the archive, asked that the pass's insert
 and destroy arms carry the source's tid, read by a tid fingerprint of
-replica against source. Read at `be419379` (`p8-notes/c2/design.md`), the
+replica against source. Read at `0b1a0a9c` (`p8-notes/c2/design.md`), the
 leaf arms already carry it, an inode takes its source's tid only after a
 clean scan of its subtree, which is upstream's rule, and a destroy has no
 source chain whose tid it could carry. Stamping an inode at insert or a
@@ -31749,30 +31749,30 @@ over a key the master lacks. The thread's rescan set
 (`hammer2.h:1194-1199`) makes its next pass look again, and lives in
 memory: a module reload or a teardown of the PFS loses it, and every
 pass after that reads the two inodes equal and skips the subtree.
-`script/sync-restart-rescan.sh` (`e9ea3f17`) drives it on one guest: a
+`script/sync-restart-rescan.sh` (`7b4a40dd`) drives it on one guest: a
 master `CL` and a slave `CL` on two volumes, a file of four 64 KiB
 blocks, a verified pass; with the slave unmounted, the file's second
 block is punched and its fourth rewritten on the master; the module is
 loaded for one pass, which keeps the punched block (its cut is 0 after a
-thread start), and unloaded; then loaded again. On `be419379` the second
+thread start), and unloaded; then loaded again. On `0b1a0a9c` the second
 load's pass read the file's inode equal at `0x192` on both volumes,
 verified in one round and left key `0x10000` on the slave
 (`final-restart-base-debug-f047fb64.out`).
 
 Three changes, each a reading of its own:
 
-- `44d2e47c`: a target snapshot found kept at a pass's start
+- `2771cf62`: a target snapshot found kept at a pass's start
   (`hammer2_synchro.c:1543-1544`) marks a slave holding the writes of a
   pass that did not verify, so that pass starts as rescan-all and
   compares every inode once. No new state and no format change.
-- `6c714862`: the verdict read the rounds' acted and failed counts and
+- `e64173ff`: the verdict read the rounds' acted and failed counts and
   not the kept one, so a round that kept a key and acted on nothing else
   printed verified, deleted the target and gave the idle test the
   snapshot's root. `verified` required `list->kept == 0`, and such a
   pass ended newer, as `doc/SYNC_DESIGN.md` already said it did;
-  `a2b54a71`, below, narrows the count to the keys the snapshot lacks
+  `a4b2a134`, below, narrows the count to the keys the snapshot lacks
   (`:1661-1662`).
-- `ffdeca06`: the PFS's transaction id was seeded only by a mount of
+- `bc00d0e9`: the PFS's transaction id was seeded only by a mount of
   that PFS. A synchronization thread runs on a cluster the device's
   mount allocated and nobody mounted, and its snapshot pass takes its
   cut from that id, so after a reload the cut stayed at 0, below every
@@ -31796,34 +31796,34 @@ verified with it in place. With both verdict changes and no seed
 the first cut was 0 and each later one rose by five, the thread's own
 transactions, so every cut stayed below the key's tid `0x109`, and the
 key was kept on each. In this phase the cut would have passed the key
-about a dozen passes later, so `ffdeca06`'s "the slave never verifies"
+about a dozen passes later, so `bc00d0e9`'s "the slave never verifies"
 overstates it here; on a volume whose tids run to millions it holds in
 practice. The seed answers it. With all three
 (`ko-fix3`, `42191e3f40811bf5`) phase 4 reads one rescan-all, a first
 pass that keeps the key at cut 0 and ends newer, a pass 5 s later whose
 first round acts on one key and whose second acts on none, verified,
-and no key `0x10000` on the slave. `55f34974` corrects the newer arm's
+and no key `0x10000` on the slave. `d408133d` corrects the newer arm's
 comment and leaves the module byte-identical.
 
 The verdict change moves `cluster-sync.sh`. In trial 2 its default run
 failed the marked-set check alone: the write's last pass now ended
 newer rather than verified, the backlog's first pass ran rescan-all, and
 the stop came before the pass reached the set, so the slave's media held
-neither the deleted nor the written files. `a1e1ceb2` has the backlog
+neither the deleted nor the written files. `cd67ede0` has the backlog
 phase wait up to 120 s for the newest verdict to read verified, prints
 the wait, and makes the marked-set check could-not-run when none
 arrives, with two selftest cases a mutant fails. Under `H2_CRASH=1` the
 restarted thread's first pass finds the target the cut left and, by
-`44d2e47c`, compares every inode; `doc/SYNC_DESIGN.md` takes 1a only
+`2771cf62`, compares every inode; `doc/SYNC_DESIGN.md` takes 1a only
 with `rescan_now` clear, so that pass keeps the carried root rescan, and
 the check that a snapshot pass replaces its root rescan failed on the
 shape: 0 stamps alone, 0 resumed segments, and 43 root scans from key 0
 in the one capped pass (`fixtures/cluster-run-20261207-141955.klog`).
-`89ab4dc7` checks instead that the restarted pass is asked to compare
+`14be1198` checks instead that the restarted pass is asked to compare
 every inode and reads 1a there; the default shape still judges 1a.
 
 That failure was one of a class: the first batch ran the default shapes
-alone, and C2 moves what the others read. A second batch at `de0041ee`
+alone, and C2 moves what the others read. A second batch at `745aabba`
 (`class.sh`, `class.log`) ran the crash shape with its control, the
 lever-2 shapes and the narrowed rounds locally, and `cluster-wire.sh`'s
 three N8c arms. The local arms passed. The wire arms failed, four runs of
@@ -31839,33 +31839,33 @@ its copy of the inode to its newest child (`hammer2_flush.c:956-957`),
 and the master's inode lags its children on media as its PFS root does,
 so the kept-as-newer arm (`hammer2_synchro.c:2756-2757`), written for a
 frontend write the next snapshot holds, kept a key no snapshot changes.
-At `ee0bdff9` the same shape kept that inode once, verified, and the
-idle stamp's live pass replaced it. `a2b54a71` counts only the cut
+At `77951990` the same shape kept that inode once, verified, and the
+idle stamp's live pass replaced it. `a4b2a134` counts only the cut
 rule's keeps, a key the snapshot lacks, toward the verdict; a key kept
 as newer still ends the rounds, and no longer stops a pass verifying.
 The restarted slave's block is kept by the cut rule, so the C2 readings
 stand. Four comments in `hammer2_synchro.c` and one passage of
 `doc/SYNC_DESIGN.md` still read the rule before the narrowing, among
 them that the inode-level keep makes a pass read `newer` and that the
-frontend is the only writer of a newer slave chain; `73dba756` rewrites
+frontend is the only writer of a newer slave chain; `62971666` rewrites
 them line for line, and the module builds byte-identical at
-`2ba82d34` and at it on the debug and KASAN trees, plain and with
+`42b92bb7` and at it on the debug and KASAN trees, plain and with
 `HAMMER2_LOCKDEBUG` (`comment-identical.out`).
 
-The style gate had failed since `ffdeca06`, which split one dereference
+The style gate had failed since `bc00d0e9`, which split one dereference
 over two lines, and was not read at that commit; it was found when the
-narrowing ran it, and `8c93a126` reads the block table through a local.
+narrowing ran it, and `d9adfc57` reads the block table through a local.
 
 ### Readings
 
-`final.sh f047fb64` (`p8-notes/c2/`, expectations in its header,
-`final.log`), 2026-12-07, `src/` as at `55f34974`, on `h2debug-7.3tls`
+`final.sh 5ff78b44` (`p8-notes/c2/`, expectations in its header,
+`final.log`), 2026-12-07, `src/` as at `d408133d`, on `h2debug-7.3tls`
 on both guests:
 
 | arm | exit | reading |
 |---|---|---|
 | `sync-restart-rescan.sh`, the tip (`42191e3f40811bf5`) | 0, 9 checks | phase 3 the file's inode `0x193` on both volumes, key `0x10000` on the slave; phase 4 the target kept, one rescan-all, 2 verdicts, 1 newer then 1 verified, the key gone; the log clean |
-| the same, `be419379` (`aa15946c59808b23`) | 1, 3 of 9 | phase 4 verified in one round with 0 rescan-all and the key on the slave: "compared every inode once", "ended newer", "the punched block is gone" failing, as expected |
+| the same, `0b1a0a9c` (`aa15946c59808b23`) | 1, 3 of 9 | phase 4 verified in one round with 0 rescan-all and the key on the slave: "compared every inode once", "ended newer", "the punched block is gone" failing, as expected |
 | the same, both verdict changes and no seed (`011c57d2c611c0ce`) | 1, 2 of 9 | 43 verdicts, 43 newer, 0 verified, one rescan-all, cuts from 0 to `0xd0` against the key's `0x109`, the key on the slave: "a pass verified" and "the punched block is gone" failing, as expected |
 | `cluster-sync.sh` | 0, 65 checks | the backlog began after a verified pass, 1 after 0 s; 1a 5 stamps alone and 12 resumed segments |
 | `cluster-sync.sh H2_CRASH=1` | 1, 1 of 54 | the 1a check alone, read above; the restarted pass's target kept and its rescan-all line printed |
@@ -31876,18 +31876,18 @@ on both guests:
 
 On `h2kasan-7.3tls` on both guests: `sync-restart-rescan.sh` on the tip's
 KASAN module (`cba5fbefbd623dfb`) exit 0 at 9 checks with the log clean,
-and on `be419379`'s (`3bca9166e7c20cdc`) exit 1 on the same three checks
+and on `0b1a0a9c`'s (`3bca9166e7c20cdc`) exit 1 on the same three checks
 as on debug; `cluster-sync.sh` exit 0 at 65, no KASAN or UBSAN report;
 `cluster-wire.sh H2_WIRE_PASS=1` exit 0 at 44; `test-fixtures.sh` and
 `test-enospc.sh` exit 0. No run of the batch left a core.
 
-`class.sh de0041ee` (`class.log`), 2026-12-08, `src/` as at `55f34974`,
+`class.sh 745aabba` (`class.log`), 2026-12-08, `src/` as at `d408133d`,
 on `h2debug-7.3tls` but the last two rows:
 
 | arm | exit | reading |
 |---|---|---|
 | `cluster-sync.sh H2_CRASH=1` | 0, 54 checks | the restarted pass's rescan-all line 1; 1a 0 alone, 0 resumed |
-| the same, `be419379` | 1, 1 of 54 | the new check alone: 0 rescan-all lines; 1a 1 alone, 20 resumed, as expected |
+| the same, `0b1a0a9c` | 1, 1 of 54 | the new check alone: 0 rescan-all lines; 1a 1 alone, 20 resumed, as expected |
 | the same, `H2_PRUNE=1` | 0, 54 checks | rescan-all 1; 1 prune line, 0 eligible, since the one capped pass follows a restart |
 | `cluster-sync.sh H2_PRUNE=1` | 0, 65 checks | 13 prune lines, 3 eligible, 3 pruning; 1a 5 alone, 11 resumed |
 | frozen shape, plain, one change, a delete | 0 each, 59, 65, 65 checks | every check |
@@ -31896,16 +31896,16 @@ on `h2debug-7.3tls` but the last two rows:
 | `h2kasan-7.3tls`: frozen shape, one change, pruned | 0, 64 checks | every check |
 | `h2kasan-7.3tls`: `cluster-wire.sh H2_WIRE_PRUNE=1` | 1, 7 of 49 | as on debug, 25 passes kept the inode as newer |
 
-`final2.sh 2ba82d34` (`final2.log`), 2026-12-08, `src/` as at
-`2ba82d34`, expectations in its header, on `h2debug-7.3tls`:
+`final2.sh 42b92bb7` (`final2.log`), 2026-12-08, `src/` as at
+`42b92bb7`, expectations in its header, on `h2debug-7.3tls`:
 
 | arm | exit | reading |
 |---|---|---|
 | `sync-restart-rescan.sh` (`5be75e0c6f6367c5`) | 0, 9 checks | phase 3 the file's inode `0x193` on both volumes, key `0x10000` on the slave kept absent at cut 0; phase 4 the target kept, one rescan-all, a pass kept the key and ended newer, a pass 5 s later acted on 1 key and verified in 2 rounds, the key gone |
-| `cluster-sync.sh`, `H2_CRASH=1`, the same with `H2_PRUNE=1`, `H2_PRUNE=1` | 0 each, 65, 54, 54, 65 checks | as at `de0041ee`: the backlog after a verified pass, 1 after 0 s; the restarted pass's rescan-all line 1 and 1a 0 alone in both crash arms; 13 prune lines, 3 eligible, 3 pruning |
+| `cluster-sync.sh`, `H2_CRASH=1`, the same with `H2_PRUNE=1`, `H2_PRUNE=1` | 0 each, 65, 54, 54, 65 checks | as at `745aabba`: the backlog after a verified pass, 1 after 0 s; the restarted pass's rescan-all line 1 and 1a 0 alone in both crash arms; 13 prune lines, 3 eligible, 3 pruning |
 | `cluster-quorum.sh`, `cluster-wire.sh H2_WIRE_PASS=1` | 0 each, 24, 44 checks | every check |
-| frozen shape plain, one change, a delete; the narrowed rounds | 0 each, 59, 65, 65, 61 checks | each change eligible and pruning; 2 narrowed scans and 2 stamps alone, change for change as at `de0041ee` |
-| `cluster-wire.sh H2_WIRE_PRUNE=1`, `=1 H2_WIRE_RETYPE=2`, `=veto` | 0 each, 49, 50, 49 checks | as at `ee0bdff9`: B's idle stamp 6 s, round 1 acted 17, 42 range records fed and 42 skipped; the retyped record ending its scanall `ENOTCONN`, 1 pass unverified and the pass after it pruning below the first pass's generation; the hook taken, remote veto 1. In each B log one `kept newer` line for directory `0x535`, slave tid over source tid (`0x51e0` over `0x51d7` in the prune arm's), 2 verified passes and no `newer` verdict (`fixtures/wire-run-20261207-225234-b.klog`, `-225608-b`, `-230008-b`) |
+| frozen shape plain, one change, a delete; the narrowed rounds | 0 each, 59, 65, 65, 61 checks | each change eligible and pruning; 2 narrowed scans and 2 stamps alone, change for change as at `745aabba` |
+| `cluster-wire.sh H2_WIRE_PRUNE=1`, `=1 H2_WIRE_RETYPE=2`, `=veto` | 0 each, 49, 50, 49 checks | as at `77951990`: B's idle stamp 6 s, round 1 acted 17, 42 range records fed and 42 skipped; the retyped record ending its scanall `ENOTCONN`, 1 pass unverified and the pass after it pruning below the first pass's generation; the hook taken, remote veto 1. In each B log one `kept newer` line for directory `0x535`, slave tid over source tid (`0x51e0` over `0x51d7` in the prune arm's), 2 verified passes and no `newer` verdict (`fixtures/wire-run-20261207-225234-b.klog`, `-225608-b`, `-230008-b`) |
 | `test-fixtures.sh`, `test-enospc.sh` | 0 each | 11 images, the corrupt file refused; 2G filled, 0 failures |
 
 On `h2kasan-7.3tls`: `sync-restart-rescan.sh` (`b294d62818e760d7`)
@@ -31917,10 +31917,10 @@ and skipped; `test-fixtures.sh` exit 0; `test-enospc.sh` exit 0, 2G filled with 
 harness's report check read 0 KASAN, UBSAN, lockdep or warning lines,
 and no run left a QEMU core.
 
-The instruments at `2ba82d34` (`host-instruments-2ba82d34.out`): `W=1`
+The instruments at `42b92bb7` (`host-instruments-2ba82d34.out`): `W=1`
 no warning on eight builds, four with `HAMMER2_INVARIANTS`, the
 analyzer's 16 and smatch's 59 candidates the same sets as at
-`f009d140`, the compile database 24 entries.
+`421ab6af`, the compile database 24 entries.
 
 ### Review
 
@@ -31929,13 +31929,13 @@ FIX-FIRST) had its findings read at their lines
 (`review-c2-round2-dispositions.md`): five applied, among them the kept
 DragonFly figures and the narrowing of "never verifies" to the phase's
 43 passes; four refused, among them that the backlog wait could not see
-a verified pass, which the batch's 1 after 0 s refutes. Round 3 (`slot:opus`, the last) returned SIGN-OFF naming four lines, two of them wrong, and answered none of the brief's questions by line; it was set aside as thin (`review-c2-round3-dispositions.md`). Its first question, every arm that keeps a key or skips an inode as newer, is answered there by the author, not by an audit: three arms, of which the cut rule's alone blocks a verdict since `a2b54a71`.
+a verified pass, which the batch's 1 after 0 s refutes. Round 3 (`slot:opus`, the last) returned SIGN-OFF naming four lines, two of them wrong, and answered none of the brief's questions by line; it was set aside as thin (`review-c2-round3-dispositions.md`). Its first question, every arm that keeps a key or skips an inode as newer, is answered there by the author, not by an audit: three arms, of which the cut rule's alone blocks a verdict since `a4b2a134`.
 
 ### Left open
 
 - The restarted pass's rescan is the carried one. In the crash shape's
   one capped pass it ran 43 root scans from key 0, 82.5 s from its
-  begin to its end against 22.0 s at `44a377bf`, where the same pass
+  begin to its end against 22.0 s at `4090e40b`, where the same pass
   resumed 20 segments (`fixtures/cluster-run-20261118-143730.klog`).
   Whether 1a's resume is sound with `rescan_now` set is unread; the
   design excludes it. Trigger: a restart's pass timed on the lease's
@@ -31954,7 +31954,7 @@ a verified pass, which the batch's 1 after 0 s refutes. Round 3 (`slot:opus`, th
   (`:1689-1692`), so a pruned pass after it skips the range too; the
   idle stamp's live pass, which takes neither keep, compares it after.
   The key-level newer arm (`:2756-2757`) skips what lies under a kept
-  indirect block or inode the same way. Both were so at `ee0bdff9`.
+  indirect block or inode the same way. Both were so at `77951990`.
   Read from the code, not driven. Trigger: the lease's replica pass,
   which has no live pass behind it (the lease note's section 11).
 
@@ -31973,15 +31973,15 @@ root-only defect; `hammer2 setcheck` and `setcomp` accept only known
 names, so the bytes arrive through the ioctl alone. Plan step 9 carried
 it as the one ioctl outside 6a's seven.
 
-`d8cd3181` refuses either with `EINVAL` before the transaction opens
+`5dbcb7e1` refuses either with `EINVAL` before the transaction opens
 (an `XXX`, 888). The level a compression byte carries is not read,
-since the write path clamps it. `a7647911` adds `-a <file> check|comp
+since the write path clamps it. `3ad95767` adds `-a <file> check|comp
 <value>` to `test/hammer2-ioctl-exercise.c` and
 `script/inode-set-algo.sh`, which sets zlib at level 9 and SHA192 on
 two files, then method 9 and algorithm 9 on two more, each before
 256 KiB is written, the one that can put the module in error last. Its
-checks are the refusal's, so the module `a7647911` builds is the
-control. `deb472a5` reads `debug_locks` and the ring's start marker
+checks are the refusal's, so the module `3ad95767` builds is the
+control. `8a292ef0` reads `debug_locks` and the ring's start marker
 before the script counts anything, after the inventory gate refused the
 first form.
 
@@ -31989,11 +31989,11 @@ DragonFly's head and Kusumi's three ports store both bytes as given;
 the consequence differs, and `doc/upstream/README-provenance.md` reads
 each tree at its head: the ports' check arm panics, DragonFly's prints
 and its read passes, so a block written under such a byte there carries
-no check. `b8f3078f` stages the refusal for both.
+no check. `766f104b` stages the refusal for both.
 
 ### Readings
 
-`guest.sh b8f3078f` (`p8-notes/inodeset/`, expectations in its header,
+`guest.sh 766f104b` (`p8-notes/inodeset/`, expectations in its header,
 `guest.log`), modules `ko-ctl-a7647911-{debug,kasan}.ko` (sha256
 `6ff243ca632b58a9...`, `b68f878dc5130713...`), `ko-fix-d8cd3181-debug.ko`
 (`9712f35d94270d8d...`) and `ko-fix-df7b8cb5-kasan.ko`
@@ -32015,11 +32015,11 @@ the tip, `test-fixtures.sh` read 11 images with 0 failures and
 
 `host-instruments-b8f3078f.out`: W=1 0 warnings on the four trees with
 `HAMMER2_LOCKDEBUG`, with and without `HAMMER2_INVARIANTS`; the analyzer's 16 candidates and smatch's
-59 the same rows as at `2ba82d34`; the compile database 24 entries.
+59 the same rows as at `42b92bb7`; the compile database 24 entries.
 
 ### Review
 
-Round 1 (`role:reviewer`, over `02aa491a..b8f3078f`, brief
+Round 1 (`role:reviewer`, over `e8afdb12..766f104b`, brief
 `review-round1-brief.md`) returned SIGN-OFF. It enumerated every switch
 on the two bytes (`hammer2_strategy.c`, `hammer2_chain.c`,
 `hammer2_remote.c`, `hammer2_vnops.c`) and found no admitted value
@@ -32064,11 +32064,11 @@ key is still reached once.
 `rr1.sh` (`p8-notes/restart-rescan/`, expectations in its header,
 `rr1.log`, `result.md`), `cluster-sync.sh H2_CRASH=1` at `H2_NBIG2`
 20000, 40000 and 80000 on `h2debug-7.3tls`, alternating the module of
-`02aa491a` with a prototype that drops `!thr->rescan_now` from `walks`
+`e8afdb12` with a prototype that drops `!thr->rescan_now` from `walks`
 and changes nothing else (`proto.diff`). Every run exit 0 at 54 checks.
 The restarted pass, read from each kept klog by `rr-read.py`:
 
-| files | pass, 02aa491a | pass, prototype | keys walked, 02aa491a | keys walked, prototype | rounds |
+| files | pass, e8afdb12 | pass, prototype | keys walked, e8afdb12 | keys walked, prototype | rounds |
 |---|---|---|---|---|---|
 | 20000 | 83.7 s | 49.4 s | 941,012 | 80,128 | 2, 2 |
 | 40000 | 143.0 s | 91.0 s | 1,201,579 | 120,128 | 3, 2 |
@@ -32086,21 +32086,21 @@ fields, which both forms print.
 
 ### The change
 
-`8ace04f6` narrows that check to the restarted pass's own window: the
+`efbc7ac3` narrows that check to the restarted pass's own window: the
 caps that left a key to compare must equal the segments begun past key 0,
-and be nonzero. Over the six kept runs the module of `02aa491a` reads
+and be nonzero. Over the six kept runs the module of `e8afdb12` reads
 40 and 0, 59 and 14, 99 and 24, and the prototype 40 and 40, 59 and 59,
 99 and 99. It also holds the tree arm's `H2_FORCE_RESCAN` change to the
 check that a snapshot pass replaces its root rescan, from which it was
-exempt for the same reason. The module of `02aa491a` under this harness
-is the control. `d6ef0acf` drops `!thr->rescan_now` from `walks`
+exempt for the same reason. The module of `e8afdb12` under this harness
+is the control. `d4fd4be2` drops `!thr->rescan_now` from `walks`
 (`hammer2_synchro.c:854`, a port line already marked) and rewrites the
-design note's two sentences; `099ce8d5` the testing row and six moved
+design note's two sentences; `375e5e9a` the testing row and six moved
 script citations.
 
 ### Readings
 
-`final.sh`, `rerun.sh` and `rerun2.sh`, each at `099ce8d5` (expectations
+`final.sh`, `rerun.sh` and `rerun2.sh`, each at `375e5e9a` (expectations
 in each header, `final.log`, `rerun.log`, `rerun2.log`), tip modules `ko-tip-099ce8d5-{debug,kasan}.ko`
 (sha256 `5a151dcde8aa04d8...`, `42e34c9a62aaf339...`) for
 `sync-restart-rescan.sh`:
@@ -32125,7 +32125,7 @@ in each header, `final.log`, `rerun.log`, `rerun2.log`), tip modules `ko-tip-099
 
 No run printed a kernel warning, lockdep, KASAN or UBSAN report, and the
 host's QEMU core count stayed 0. The control rows are the harness of
-`8ace04f6` over the module of `02aa491a` (worktree `scratch/rescan-ctl`).
+`efbc7ac3` over the module of `e8afdb12` (worktree `scratch/rescan-ctl`).
 final.sh's control crash run was ended by a SIGTERM after its build
 (exit 143, `final-crash-ctl-099ce8d5.out`), cause unread and the guest
 not reached; rerun.sh's is the one read. Each control fails on its own
@@ -32140,16 +32140,16 @@ rerun.sh's two KASAN runs both checks passed, 1 on the media, 1 kept, 1
 listed. Each of those two voided one check, that an unmount of a lone
 SLAVE right after a pass stops its thread at once: the unmount waited
 1,276 ms and 4,596 ms with its stack at 1 s in `blkdev_issue_flush()`
-under `hammer2_vfs_sync_pmp()`, which the harness's rule of `5702d1de`
+under `hammer2_vfs_sync_pmp()`, which the harness's rule of `3a7807db`
 reads as the host device's flush and not the stop. rerun2.sh's KASAN run
 judged every check, that one at 976 ms.
 
-Instruments at `099ce8d5` (`host-instruments-099ce8d5.out`): W=1 0 on
+Instruments at `375e5e9a` (`host-instruments-099ce8d5.out`): W=1 0 on
 the four trees, with `HAMMER2_INVARIANTS=1` and without; the analyzer 16
-and smatch 59 candidates, the same rows as at `b8f3078f` after line
+and smatch 59 candidates, the same rows as at `766f104b` after line
 numbers are normalized; the compile database 24 entries. The host gates
 (inventory, citations, history, doc-prose, posix, checkpatch, syntax
-130 and 0) passed at `099ce8d5`, and the harness selftest read 71
+130 and 0) passed at `375e5e9a`, and the harness selftest read 71
 samples and 83 patterns with 0 failures.
 
 This answers the open item the C2 entry left ("Whether 1a's resume is
@@ -32157,14 +32157,14 @@ sound with `rescan_now` set is unread"): a resumed segment reaches each
 root key once, and the slave matched the master at every size above.
 
 The branch is merged with 1.0.131 rather than rebased onto it, since the
-outputs above name `099ce8d5`. The merge adds the inode-set refusal in
+outputs above name `375e5e9a`. The merge adds the inode-set refusal in
 `hammer2_ioctl.c` and its harness, which share no line with this change;
-the readings are of `099ce8d5`, and the pre-push hook builds the merged
+the readings are of `375e5e9a`, and the pre-push hook builds the merged
 module.
 
 ### Review
 
-One round, role:reviewer, over `02aa491a..099ce8d5`, SIGN-OFF
+One round, role:reviewer, over `e8afdb12..375e5e9a`, SIGN-OFF
 (`review-round1.md`, recovered from the agent's handback, and
 `review-round1-dispositions.md`). Its reading of the scan held at the
 lines: a round that is not narrowed begins at `HAMMER2_KEY_MIN`, and
@@ -32181,7 +32181,7 @@ run the gates.
   same in both forms: the insert into a growing directory, unread.
 - `cluster-sync.sh` names its two volumes `/dev/vdb` and `/dev/vdc` in the
   guest by the order libvirt attaches them, not by serial, the class the
-  harness `sync-elem-delete.sh` fixed in `1653efa8`. A swap of the two
+  harness `sync-elem-delete.sh` fixed in `9b2bfd62`. A swap of the two
   would put each element's writes on the other's image, which fits the
   KASAN run's clindex 0 and the two name checks it failed, and nothing
   else on record tells it apart; of the 24 kept runs that judge the
@@ -32194,7 +32194,7 @@ run the gates.
 Stage 6a's first item (P8's criterion 5) decides each field of the
 `copyinfo[]` ioctls against upstream's bodies. The port already
 terminated a row's strings, checked its type and flags and refused ADD
-and DEL on a read-only device; the per-field reading at `190d668e`
+and DEL on a read-only device; the per-field reading at `285824f6`
 (`p8-notes/ioctl6a/decisions.md`, against DragonFly's
 `sys/vfs/hammer2/hammer2_ioctl.c:244-380` in the clone at `250a8b4928`)
 found four answers that contradict the format or the lock. `hammer2_disk.h`
@@ -32211,23 +32211,23 @@ the volume data lock, beside an ADD or DEL writing it. Each ioctl needs
 delete with copyid -1 and scan from 0 or 1, so no caller depends on the
 old answers.
 
-`9d97ec9c` adds `test/h2ioctl-remote.c` and `script/ioctl-remote.sh`: 37
+`6a37e687` adds `test/h2ioctl-remote.c` and `script/ioctl-remote.sh`: 37
 requests on a volume with no rows, read-write and then remounted
 read-only, each answer checked against a value the script holds, then
 `fsck_hammer2` on the image and the guest's log. Its module, upstream's
-bodies, is the control. `017319cc` refuses copyids 0 and 255 on ADD and
+bodies, is the control. `0a2cb84e` refuses copyids 0 and 255 on ADD and
 DEL with `EINVAL`, stops the pick at 254 with `ENOSPC`, answers `ENOENT`
 for an empty row, `EROFS` for REP on a read-only device, and finds the
 next row under the lock: seven `XXX` lines (895), checkpatch 1,750.
-`9d653c9b` corrects one check's label. The archive placed the exerciser
+`4d1f5934` corrects one check's label. The archive placed the exerciser
 in an arm of `cluster-dmsg.sh`; it has a script of its own, as the
 inode-set refusal does, since it needs one volume and no link.
 
 ### Readings
 
-`final.sh 9d653c9b` (`p8-notes/ioctl6a/`, expectations in its header,
+`final.sh 4d1f5934` (`p8-notes/ioctl6a/`, expectations in its header,
 `final.log`), modules `ko-tip-9d653c9b-{debug,kasan}.ko` (sha256
-`25bb41ea57b0d82a...`, `18dc2f6f5bc6872e...`, built at `017319cc`, whose
+`25bb41ea57b0d82a...`, `18dc2f6f5bc6872e...`, built at `0a2cb84e`, whose
 `src/` is the tip's) and `ko-ctl-9d97ec9c-{debug,kasan}.ko`
 (`321be7ce2b0c8ec1...`, `d261ee2596db51ae...`):
 
@@ -32253,11 +32253,11 @@ before and after; the guest ends on `h2debug-7.3tls` and off.
 `host-instruments-017319cc.out`: W=1 0 warnings on the four trees with
 `HAMMER2_LOCKDEBUG`, with and without `HAMMER2_INVARIANTS`; the
 analyzer's 16 candidates and smatch's 59 the same rows as at
-`099ce8d5`; the compile database 24 entries.
+`375e5e9a`; the compile database 24 entries.
 
 ### Review
 
-Round 1 (`role:reviewer`, over `190d668e..017319cc`, brief
+Round 1 (`role:reviewer`, over `285824f6..0a2cb84e`, brief
 `review-round1-brief.md`, report `review-round1.md` recovered from the
 agent's handback, dispositions beside it) returned SIGN-OFF. Its reading
 of the bodies, the lock scope and the callers held at the lines. Its
@@ -32283,12 +32283,12 @@ header.
 ## The writing ioctls answered success on a device in error, 2026-12-09
 
 Stage 6a's third item reads the ioctls against a device in error. Since
-`469888ee` a failed device write marks the device (`hmp->wrerror`,
+`6401ce3e` a failed device write marks the device (`hmp->wrerror`,
 `hammer2_devvp_sync()`), no volume header is written after it, and every
 VFS writer answers `EIO` (`hammer2_pfs_in_error()`, `hammer2_vnops.c`).
 The ioctl bodies carried their read-only refusals and no in-error one,
 neither for the mark nor for the module flag `hpanic` sets. A probe at
-`8af43490` (`p8-notes/ioctl6a/err-probe.sh`, output
+`00d754de` (`p8-notes/ioctl6a/err-probe.sh`, output
 `err-probe-debug-8af43490.out`; the first attempt is kept as
 `-void-shell-exit.out`) put a volume's device in error under dm-flakey
 `error_writes` with a failed fsync and read `REMOTE_ADD`, `_DEL` and
@@ -32300,14 +32300,14 @@ define `hpanic` as `panic()` (their `hammer2_os.h`), and DragonFly's
 `hammer2_ioctl.c` tests neither read-only nor error state in these
 bodies, so there is no refusal to follow and nothing to stage.
 
-`84a29c51` extends `script/ioctl-remote.sh` and `test/h2ioctl-remote.c`
+`7f548418` extends `script/ioctl-remote.sh` and `test/h2ioctl-remote.c`
 with a second volume under a dm-flakey table (`H2_DM_FLAKEY`, now
 required): row "pre" and PFS `PREPFS` made and synced, a fsync under
 `error_writes` that fails, then each writing ioctl once on a request a
 healthy device takes, before any syncfs turns the mount read-only; a
 heal, a remount in the same load, and the media read. A run whose fsync
 did not fail, that logged no failed write, or whose mount had gone
-read-only is could-not-run. `d092a964` adds the refusal beside each of
+read-only is could-not-run. `4b001e8a` adds the refusal beside each of
 the ten read-only refusals: the three `copyinfo[]` bodies test
 `hammer2_dev_in_error(hmp)` of the volume's device, as their read-only
 test reads `hmp->rdonly`; `PFS_CREATE`, `_DELETE`, `_SNAPSHOT`,
@@ -32315,26 +32315,26 @@ test reads `hmp->rdonly`; `PFS_CREATE`, `_DELETE`, `_SNAPSHOT`,
 `hammer2_pfs_in_error(ip->pmp)`. Each line is marked `/* Linux */`, as
 the VFS writers' are; the `XXX` count is unchanged, checkpatch moves
 1,750 to 1,760, ten `return (EIO);`. `DESTROY` is compiled only under
-`HAMMER2_INVARIANTS` and is not driven. A debug trial at `84a29c51`'s
+`HAMMER2_INVARIANTS` and is not driven. A debug trial at `7f548418`'s
 tree read the control's nine writers at 0 and its "pre" check passing
 on a deleted row, which keeps its strings with its copyid cleared;
-`4dd19548` reads the copyid. `07c04fe7` and `3b8f9c11` are documents and
-the baseline, and `6e3b6bdb` the harness's disks by serial (below).
+`161acf20` reads the copyid. `c767efff` and `24ec149b` are documents and
+the baseline, and `222b3087` the harness's disks by serial (below).
 
 ### Readings
 
-`final.sh 3b8f9c11` (`p8-notes/ioerr/`, expectations in its header,
+`final.sh 24ec149b` (`p8-notes/ioerr/`, expectations in its header,
 `final.log`), the tree `scratch/ioerr`, modules
 `ko-tip-d092a964-{debug,kasan}.ko` (sha256 `f0dd8e7ec638622d...`,
-`5a5e32b64e826807...`; `src/` unchanged after `d092a964`) and the
+`5a5e32b64e826807...`; `src/` unchanged after `4b001e8a`) and the
 control `ko-ctl-84a29c51-{debug,kasan}.ko` (`775c35d1088c5e0d...`,
-`8ce52dacfc0d23ae...`, `8af43490`'s source). On KASAN both harness arms
+`8ce52dacfc0d23ae...`, `00d754de`'s source). On KASAN both harness arms
 failed on the harness: the guest named the two hot-added disks in the
 other order, the read-write and read-only phases ran on the
 device-in-error volume, and its phase found 252 rows where it had made
 one (`setup-pre-row` 1 on both modules; the refusals themselves read -5
-on the tip and 0 on the control). `6e3b6bdb` mounts both volumes by
-serial, and `final2.sh 6e3b6bdb` (`final2.log`) ran the four harness
+on the tip and 0 on the control). `222b3087` mounts both volumes by
+serial, and `final2.sh 222b3087` (`final2.log`) ran the four harness
 arms again; their `final.sh` outputs are superseded.
 
 | arm | build | exit | reading |
@@ -32357,12 +32357,12 @@ after; the guest ends on `h2debug-7.3tls` and off.
 `host-instruments-3b8f9c11.out`: W=1 0 warnings on the four trees with
 `HAMMER2_LOCKDEBUG`, with and without `HAMMER2_INVARIANTS`; the
 analyzer's 16 candidates and smatch's 59 the same rows as at
-`017319cc`; the compile database 24 entries. The syntax and shim gates
-pass at `3b8f9c11`.
+`0a2cb84e`; the compile database 24 entries. The syntax and shim gates
+pass at `24ec149b`.
 
 ### Review
 
-Round 1 (`role:reviewer`, over `8af43490..3b8f9c11`, dispositions in
+Round 1 (`role:reviewer`, over `00d754de..24ec149b`, dispositions in
 `p8-notes/ioerr/review-round1-dispositions.md`) returned FIX-FIRST on
 two findings. One, a premise check said to pass a run that did not put
 the device in error, is contradicted by the report's own reading of the
@@ -32372,7 +32372,7 @@ reading of coverage, predicates, lock placement and the requests held.
 It noted the VFS writers test the error before the read-only flag and
 the ioctls after it; kept, since the read-only refusals are upstream's
 and either answer refuses before a write. No change followed. The
-documents question is the author's reading, not an independent one. `6e3b6bdb`, the
+documents question is the author's reading, not an independent one. `222b3087`, the
 harness's disks by serial, came after the round and is not reviewed;
 its reading is `final2.sh`'s four arms.
 
@@ -32391,7 +32391,7 @@ written). Ruled at the checkpoint: the record lives in the cluster's
 `copyinfo` rows, (a1), and a verifying pass writes the record's cut,
 with `data_term` and `held`, so `update_tid` stays unwritten.
 
-`ebc9ca6c` splits `reserved08[23]` of `struct hammer2_volconf` into
+`eabc1c04` splits `reserved08[23]` of `struct hammer2_volconf` into
 `reserved09[3]` and four fields at 0x0C to 0x1F (`lease_term`,
 `lease_data_term`, `lease_flags` with `HAMMER2_LEASEF_HELD`,
 `lease_cut`), with static assertions on the row's size and each offset.
@@ -32404,20 +32404,20 @@ it in its verified arm for a slot that is not a connection, with the
 snapshot root's tid as the cut, and prints `syncsnap: level` under debug
 bit 0x8000; the next volume header carries it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes; `REMOTE_DEL` of a cluster's last
-row answers `EBUSY` while that row's term is nonzero. `7a65dd7d` adds a
+row answers `EBUSY` while that row's term is nonzero. `8b1ecd9a` adds a
 fourth rule the note's three missed: an add into a slot holding another
 cluster's row deletes that row, so it is refused the same way, through
 `hammer2_ioctl_remote_holds_term()`, which the delete now shares. Seven
 `XXX` lines in the three carried files (`hammer2_disk.h` 8,
 `hammer2_ioctl.c` 81, `hammer2_synchro.c` 227; 902 in all); checkpatch
-1,760 to 1,773, no new category. `f932abbc` is the documents.
+1,760 to 1,773, no new category. `ef3e2569` is the documents.
 
-`1f86ff47` gives `script/h2-voldata.py` each row's record and
+`63e0580d` gives `script/h2-voldata.py` each row's record and
 `cluster-wire.sh` one check in the block every pass arm reads but the
 cut and snapshot-route arms (`H2_WIRE_PASS=1`, the retype, prune and
 veto arms among them): as many level
 lines in B's kernel log as verified passes, B's rows on the media
-carrying the last cut, A's (which runs no pass) carrying zero. `7a65dd7d`
+carrying the last cut, A's (which runs no pass) carrying zero. `8b1ecd9a`
 gives `test/h2ioctl-remote.c` the case `add-lease-bytes-ignored`: a row
 of a cluster with no row here, added with userland's term 7 and cut
 0x1234, reads zero, and an add over it with term 9 reads zero again.
@@ -32425,8 +32425,8 @@ of a cluster with no row here, added with userland's term 7 and cut
 ### Readings
 
 The debug trial before the documents (`p8-notes/lease1/trial.sh
-ebc9ca6c`, `trial.log`): the control module `ko-ctl-1f86ff47-debug.ko`
-(sha256 `207d58b82fc1ae88...`, `b26a96ee`'s source) on both guests failed
+eabc1c04`, `trial.log`): the control module `ko-ctl-1f86ff47-debug.ko`
+(sha256 `207d58b82fc1ae88...`, `2c792bb2`'s source) on both guests failed
 the lease check alone, 1 of 45 (level lines 0, verified 2, B's row
 without a cut); the tip read 45 of 45, level lines 2 of 2 verified, B's
 row carrying cut `0x794` and A's zero.
@@ -32441,11 +32441,11 @@ with byte 0x1098 (the row's cut, low byte) complemented: fsck reads
 term itself is not yet on any volume; P8's sixth criterion reads it
 again when it is.
 
-The batch (`final.sh f932abbc`, expectations in its header, `final.log`;
+The batch (`final.sh ef3e2569`, expectations in its header, `final.log`;
 the first launch is kept under `void/`, its labels taken from the last
 exit status and its first wire run could-not-run on a guest that did not
 answer ssh, left unread since the harness had shut it down). Tree
-`scratch/lease1`, `src/` as `7a65dd7d`; modules (`ko.sh`, `ko.out`) the
+`scratch/lease1`, `src/` as `8b1ecd9a`; modules (`ko.sh`, `ko.out`) the
 control `ko-ctl-1f86ff47-{debug,kasan}.ko` (`207d58b82fc1ae88...`,
 `f21955b22dd56f0c...`), the mutant `ko-mut-7a65dd7d-*.ko`
 (`d41a4e4caeae2e45...`, `40eaa209444d4427...`; `mutant.py`, the level
@@ -32467,11 +32467,11 @@ report and no core.
 | sync | debug, KASAN | 0, 65 each | the local cluster records nothing, having no row |
 | fixtures, enospc | debug, KASAN | 0 | enospc filled 2G, 0 failures |
 
-Instruments at `7a65dd7d` (`host-instruments.sh`, in `scratch/lease1-mut`
+Instruments at `8b1ecd9a` (`host-instruments.sh`, in `scratch/lease1-mut`
 with its `src/` restored, `host-instruments-7a65dd7d.out`): W=1 0 warning
 or error lines on the four trees with and without `HAMMER2_INVARIANTS`;
 the analyzer's 16 and smatch's 59 candidates the same rows as at
-`3b8f9c11`; the compile database 24 entries.
+`24ec149b`; the compile database 24 entries.
 
 Review round 1 (role:reviewer) ended twice without a report; its last
 working notes are `review-lease1-round1.md`, with no verdict. Its locking
@@ -32506,7 +32506,7 @@ Stage 3.2's third step as the lease note re-cut it
 order, section 13's `fail_lease_at=persist`). The term lives in the
 cluster's `copyinfo` rows, where 3.2.2 put the record.
 
-`d8ef009a` adds `hammer2_lease_grant()` to `hammer2_remote.c`. Under the
+`ecc7a760` adds `hammer2_lease_grant()` to `hammer2_remote.c`. Under the
 volume data lock it answers `ENOENT` when no row of the PFS's device
 names its cluster and `EALREADY` for a term not above the record's,
 writes the term into every row naming the cluster, and commits it by the
@@ -32518,7 +32518,7 @@ the device test, and either withholds it with `EIO`. The debug build's
 lease commands exist, under `hammer2_mntlk`, which the synchronization
 pass already holds across its own PFS sync (`hammer2_synchro.c:1455`
 into `hammer2_ioctl.c:1177`); `lease_persist_hold_ms` holds between
-the commit and the answer. `2aa7ebc4` refuses a device opened read-only
+the commit and the answer. `7a62cb61` refuses a device opened read-only
 (`EROFS`) and one already in error (`EIO`) before anything is written,
 as `REMOTE_ADD` does: the trial's control below shows a grant without
 the first refusal writing a volume header to a volume mounted read-only.
@@ -32526,8 +32526,8 @@ No `XXX` line (the grant is the port's own file and the parameter its
 own debug block); checkpatch 1,773 to 1,782, no new category.
 
 The harness is `script/ioctl-remote.sh` with `test/h2ioctl-remote.c`'s
-modes `leaseadd` and `lease` (`8636b6d1`, `456654f8`, `1729e286`,
-`88b9c116`). On the read-write volume: a grant with no row of PFS
+modes `leaseadd` and `lease` (`a3567352`, `4144bb0b`, `63cf6bef`,
+`9fd1cc05`). On the read-write volume: a grant with no row of PFS
 ROOT's cluster, then row "lease" added, term 3 granted and 3 and 2
 granted again; `REMOTE_DEL` of the cluster's last row and `REMOTE_ADD` of
 another cluster over it; a second row of the cluster, its term and its
@@ -32538,7 +32538,7 @@ right after the swap to `error_writes` with nothing dirty, so the header
 write is the first write to fail; the count of failed-write lines right
 after it shows the device unmarked, which leaves the error sequence the
 only check that saw it. A failed `fsync` then marks the device, and
-term 4 is granted on it (`86170fef`): the device refusal changes no
+term 4 is granted on it (`924d613f`): the device refusal changes no
 answer, since a grant that reached the sync would answer `EIO` from the
 device test too, so the exerciser reads the row's term from memory
 (`REMOTE_SCAN`), 3 where the refusal held and 4 where the grant wrote.
@@ -32551,14 +32551,14 @@ build; a module without `lease_grant` is could-not-run.
 
 ### Readings
 
-The trial before the review (`p8-notes/lease2/trial.sh 0086d190`,
+The trial before the review (`p8-notes/lease2/trial.sh 5c52685a`,
 `trial.log`), on `h2debug-7.3tls`, modules from `ko.sh` (`ko.out`), all
 `HAMMER2_LOCKDEBUG`, the controls `mutant.py` on the tip with each diff
 kept in `ko/`:
 
 | run | module | exit | reading |
 |---|---|---|---|
-| prev | `734a37f0`'s source, sha256 `adc0b935e1e0955e` | 2 | no `lease_grant`: could-not-run |
+| prev | `d17afb28`'s source, sha256 `adc0b935e1e0955e` | 2 | no `lease_grant`: could-not-run |
 | tip | `6d9a33babfff8844` | 0, 101 of 101 | `ENOENT` with no row; 3 granted, 3 and 2 `EALREADY`; both `EBUSY` with the row at term 3 and its cluster; the second row term 3; `EROFS` on the read-only mount; the media's row "lease" at 3; on the flakey volume 2 granted, 3 `EIO` with 0 failed-write lines, the row at 2 after the remount, 3 granted, the media's row "pre" at 3; log clean |
 | nobusy | last-row test answering no, `f0751c087ae6c814` | 1, 8 of 101 | both `EBUSY` read 0, the row gone, the second row at 0, the media's row "lease" absent |
 | nosample | error sequence unread, `4f3de63c9d5228be` | 1, 1 of 101 | `grant-bad` 0 where -5 |
@@ -32570,11 +32570,11 @@ The first trial (`void/trial-456654f8-media-unread.log`) read every
 media check as "no row": the header reader is not executable
 in the tree and its call discarded the error, so the term checks failed
 on a reader that never ran and the absent-row check passed on one.
-`1729e286` runs it through `python3` and fails a read that finds no
+`63cf6bef` runs it through `python3` and fails a read that finds no
 row. The guest-side cases of that trial read as the later ones.
 
-DragonFly 6.4 reads the flakey volume of the `f4a8d7d4` trial
-(`dfly-read.sh`, `dfly-read-f4a8d7d4.out`; `src/` there `d8ef009a`'s,
+DragonFly 6.4 reads the flakey volume of the `44512de1` trial
+(`dfly-read.sh`, `dfly-read-f4a8d7d4.out`; `src/` there `ecc7a760`'s,
 before the two refusals, which change no byte on the media): row 1 at
 term 3; `fsck_hammer2` exits 0, `mount_hammer2 -o ro @ROOT` succeeds and
 `pfs-list` names `ROOT` and `PREPFS`. The control, byte 0x108C (row 1's
@@ -32583,9 +32583,9 @@ term 3; `fsck_hammer2` exits 0, `mount_hammer2 -o ro @ROOT` succeeds and
 sixth criterion asks this reading before the code writing the term is
 pushed.
 
-The batch (`final.sh 55113e64`, expectations in its header,
+The batch (`final.sh 72b7e747`, expectations in its header,
 `final.log`), on `h2debug-7.3tls` then `h2kasan-7.3tls`; tree
-`scratch/lease2`, `src/` as `2aa7ebc4`; the modules above and their KASAN
+`scratch/lease2`, `src/` as `7a62cb61`; the modules above and their KASAN
 builds (`ko-tip-kasan.ko` `05c78417c1a10cf4`, `ko-nobusy-kasan.ko`
 `4b0bb230dfb46c73`, `ko-nosample-kasan.ko` `9e8739a6226aba02`,
 `ko-norofs-kasan.ko` `6c313736aeb76093`, `ko-holdfirst-kasan.ko`
@@ -32605,17 +32605,17 @@ line; no core.
 | fixtures | debug, KASAN | 0, 0 | 11 images, 0 failures |
 | enospc | debug, KASAN | 0, 0 | filled 2G, 0 failures |
 
-Instruments at `0086d190` (`host-instruments-0086d190.out`; `src/` as
-`2aa7ebc4`): W=1 rc 0 and no warning line on the four 7.3 trees with
+Instruments at `5c52685a` (`host-instruments-0086d190.out`; `src/` as
+`7a62cb61`): W=1 rc 0 and no warning line on the four 7.3 trees with
 `HAMMER2_LOCKDEBUG`, again with `HAMMER2_INVARIANTS`; the analyzer's 16
-and smatch's 59 candidates the same rows as at `7a65dd7d`; the compile
-database 24 entries. The sixteen host gates at `0086d190` 0 but
-checkpatch, which counted the two refusals before `55113e64`.
+and smatch's 59 candidates the same rows as at `8b1ecd9a`; the compile
+database 24 entries. The sixteen host gates at `5c52685a` 0 but
+checkpatch, which counted the two refusals before `72b7e747`.
 
-Review. Round 1 (`role:reviewer`, `734a37f0..0086d190`) returned
+Review. Round 1 (`role:reviewer`, `d17afb28..5c52685a`) returned
 SIGN-OFF with no line it had read; set aside, with the author's reading
 of its questions in `review-lease2-round1-dispositions.md`. Round 2
-(`slot:opus`, `734a37f0..55113e64`, `review-lease2-round2.md`) returned
+(`slot:opus`, `d17afb28..72b7e747`, `review-lease2-round2.md`) returned
 FIX-FIRST, each finding read at its line
 (`review-lease2-round2-dispositions.md`). Its first, that a `REMOTE_ADD`
 racing the grant writes term 0 over the raised one, does not hold: the
@@ -32637,9 +32637,9 @@ refused at their lines; the checkpatch baseline gained the comment its
 move to 1,782 lacked. No round 3: round 2 changed no line under `src/`.
 The arm added after it is a reading, not an audited one.
 
-After round 2 (`final2.sh 86170fef`, expectations in its header,
+After round 2 (`final2.sh 924d613f`, expectations in its header,
 `final2.log`), the arms that pass through the changed phase, on
-`h2debug-7.3tls` then `h2kasan-7.3tls`, `src/` as `2aa7ebc4`. The tip
+`h2debug-7.3tls` then `h2kasan-7.3tls`, `src/` as `7a62cb61`. The tip
 and the four controls rebuilt hash as the modules `final.sh` read; the
 new control is `nomarkref`, the device refusal removed
 (`ko-nomarkref-debug.ko` `4e4c41c915613506`, `ko-nomarkref-kasan.ko`
@@ -32680,7 +32680,7 @@ new control is `nomarkref`, the device refusal removed
 The volume step of `hammer2_xop_inode_flush()` flushes the device's
 cache before it writes the volume header, so that what the header names
 is on stable media, and since 1.0.102 again after it. In the four
-upstream trees and in this one at `969ff2dd`, a failure of the first is
+upstream trees and in this one at `49756fe8`, a failure of the first is
 kept in `fsync_error` and the header is written anyway, the status
 replaced only if the header write fails (DragonFly's
 `hammer2_flush.c:1497`, `:1524`, `:1526-1527` at `fb8679654455`; the
@@ -32691,9 +32691,9 @@ error sequence on the mapping, so another PFS of the device, whose change
 that header carried, syncs with status 0. The lease note left that gap
 open for an increment with a knob that fails the flush.
 
-`99e48e7b` is the knob: `fail_cache_flush`, in the debug build only,
+`cbc24abf` is the knob: `fail_cache_flush`, in the debug build only,
 fails the flush before the header (1) or after it (2) once, with a line
-saying so. `b0cc6e09` is the change: either failure calls
+saying so. `93b21d16` is the change: either failure calls
 `hammer2_dev_flush_failed()`, which marks the device as
 `hammer2_devvp_sync()` does for a failed write and names the device and
 which flush failed, and a failure of the first jumps past the header
@@ -32725,7 +32725,7 @@ knob's lines was made per arm. The fix's second sync after A1 answered
 superblock (`fs/sync.c:43`), so the header was corrected before the
 KASAN runs, and the mark is what A1 tests.
 
-| arm, reading | control `99e48e7b` | fix |
+| arm, reading | control `cbc24abf` | fix |
 |---|---|---|
 | A1 grant, device marked | `EIO`, 0 | `EIO`, 1 |
 | A1 media: row "lease" | term 3 | term 0 |
@@ -32738,17 +32738,17 @@ The same on `h2debug-7.3tls` and `h2kasan-7.3tls`
 (`probe-control2-99e48e7b-debug.out`, `probe-control-99e48e7b-kasan.out`;
 the fix's column is the change's first form, which also marked on a
 failed header write, an unpushed commit squashed since, its outputs in
-`flushfail/superseded/`; the harness below runs `b0cc6e09`). `fsck_hammer2`
+`flushfail/superseded/`; the harness below runs `93b21d16`). `fsck_hammer2`
 clean on every image, no kernel report.
 
 Then the harness, `script/ioctl-remote.sh` with `H2_FLUSH_FAIL=1`
-(`1b6dae1e`), the probe's three arms as 31 checks, and the batch
-(`flushfail/final.sh` at `f218cdcf`, expectations in its header):
+(`38c1bc05`), the probe's three arms as 31 checks, and the batch
+(`flushfail/final.sh` at `68b73038`, expectations in its header):
 
 | run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
 |---|---|---|
 | flush arm, fix | 31 of 31 | 31 of 31 |
-| flush arm, control `99e48e7b` | exit 1, the 8 named | exit 1, the 8 named |
+| flush arm, control `cbc24abf` | exit 1, the 8 named | exit 1, the 8 named |
 | `fsync-errseq.sh` | 47 of 47 | 47 of 47 |
 | `test-fixtures.sh`, `test-enospc.sh` | 0 failures | 0 failures |
 | `ioctl-remote.sh`, full | could not run | could not run |
@@ -32769,20 +32769,20 @@ flush ahead of the header, whose status reached the sequence through
 the flush's return; the header write after it failed too. With the
 change the flush marks the device, the later fsync finds the device
 already in error and prints no failed-write line, and the guard that
-asks for one refused the run. `db40c39e` loads, for the grant, a table
+asks for one refused the run. `34e20eac` loads, for the grant, a table
 failing the header's block alone (dm's `error` target over the first
 64 KiB, which is sent no flush, `num_flush_bios` 0, the rest linear),
 checks that no cache flush failed at the grant, and then loads
 `error_writes` for the fsync. Rerun (`flushfail/final2.sh` at
-`db40c39e`): 106 of 106 on both kernels, and the control with the
+`34e20eac`): 106 of 106 on both kernels, and the control with the
 sequence unread (`ko-nosample`, lease2's mutation applied to
-`b0cc6e09`) fails `grant-bad` alone, 0 where `EIO`, on both. The flush
+`93b21d16`) fails `grant-bad` alone, 0 where `EIO`, on both. The flush
 arm, `fsync-errseq.sh`, fixtures and enospc were not rerun: `src/` and
-`test/` are `b0cc6e09`'s in both batches.
+`test/` are `93b21d16`'s in both batches.
 
-Host side at `f218cdcf`: W=1 0 lines with and without invariants on
+Host side at `68b73038`: W=1 0 lines with and without invariants on
 the four trees, analyzer 16 and smatch 59 the same rows as at
-`0086d190`, compile database 24, sixteen host gates 0
+`5c52685a`, compile database 24, sixteen host gates 0
 (`flushfail/host-*-f218cdcf.out`).
 
 Review: one round (role:reviewer) returned SIGN-OFF without a finding
@@ -32808,7 +32808,7 @@ enough there is upstream's to say.
 The grant 3.2.3 built (`hammer2_lease_grant()`, 1.0.136) refuses a term
 not above the cluster's record and writes any larger one. The term is 32
 bits in the row, so one grant of `0xFFFFFFFF` leaves a member nothing it
-can grant. Driven before any change on the module of `d36e44cf`'s source
+can grant. Driven before any change on the module of `2791eb1b`'s source
 through the debug build's `lease_grant` parameter
 (`lease3/gap.sh`, expectations in its header, output
 `lease3/gap-d36e44cf.out`, `h2debug-7.3tls`): row "lease" added, the
@@ -32818,14 +32818,14 @@ term 4294967295; no kernel report. With two masters the majority is
 both, and the row holding a term can be neither deleted nor overwritten
 while it does, so nothing online would let the cluster elect again.
 
-`fbbdc9e5` adds to section 3 of `doc/LEASE_PROTOCOL_DESIGN.md` the two
+`355129f5` adds to section 3 of `doc/LEASE_PROTOCOL_DESIGN.md` the two
 rules the lease commands will follow: no term moves in an election until
 the candidate holds a majority's records, and a grant, or a term an
 asker learns, moves the record by at most `2^16`, refused with `ERANGE`
 and computed without a wrap. Reading for it found that the note had not
 said what a failed election attempt leaves: a candidate that raised its
 own term per attempt would, with two masters and one down for days,
-leave the returning member past any fixed bound. `b38d4cf1` builds the
+leave the returning member past any fixed bound. `a7ce7a99` builds the
 grant's half: `HAMMER2_LEASE_TERM_STEP`, a refusal with a printed line
 naming the term and the record. The asker's half and the gather are the
 lease commands' own (3.2.4's next increment). No `XXX` line (the file is
@@ -32835,7 +32835,7 @@ alone let two members of one majority drift apart through crashes with
 nobody wrong: a candidate that persists its own grant and dies before
 the other member persists leaves the pair one apart, and past `2^16`
 the member behind refuses every request it must grant, which with two
-masters ends elections. `ceab6bb3` adds a third rule to the note: a
+masters ends elections. `10321793` adds a third rule to the note: a
 member raises its promise toward a higher record it reads in a lease
 frame, by at most `2^16` a frame, so a gather resets a pair in contact
 and a member away catches up `2^16` a frame. That rule is the lease
@@ -32843,15 +32843,15 @@ commands' to build; nothing here runs it.
 
 ### Readings
 
-`d4d1c5c0` adds the cases to `script/ioctl-remote.sh`'s device-in-error
+`bb35bcc5` adds the cases to `script/ioctl-remote.sh`'s device-in-error
 volume, after its healed grant of 3: 65540 must answer `ERANGE` with one
 refusal line, 65539 is granted and is the media's term at the end. The
-batch (`lease3/final.sh` at `d4d1c5c0`, expectations in its header):
+batch (`lease3/final.sh` at `bb35bcc5`, expectations in its header):
 
 | run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
 |---|---|---|
 | `ioctl-remote.sh`, fix | 109 of 109 | 109 of 109 |
-| the same, control (`d36e44cf`'s source) | exit 1, the 4 named | exit 1, the 4 named |
+| the same, control (`2791eb1b`'s source) | exit 1, the 4 named | exit 1, the 4 named |
 | `H2_FLUSH_FAIL=1`, fix | 31 of 31 | 31 of 31 |
 | `H2_LEASE_CUT=1`, fix | 8 of 8 | 8 of 8 |
 | `test-fixtures.sh`, `test-enospc.sh` | 0 failures | 0 failures |
@@ -32863,8 +32863,8 @@ No kernel report in any run, no QEMU core (`lease3/final.log`,
 `6465b4825c82a395` and `1527cc544b21c6cc`, the control's from
 `flushfail/ko/`).
 
-Host side at `d4d1c5c0`: W=1 0 lines with and without invariants on the four
-trees, analyzer 16 and smatch 59 the same rows as at `f218cdcf`, compile
+Host side at `bb35bcc5`: W=1 0 lines with and without invariants on the four
+trees, analyzer 16 and smatch 59 the same rows as at `68b73038`, compile
 database 24, sixteen host gates 0 (`lease3/host-*-d4d1c5c0.out`).
 
 Review: round 1 (slot:opus) FIX-FIRST: the drift above held and was
@@ -32875,13 +32875,13 @@ since before this change, was corrected; the refusal-line count, the
 control's commit and the citations said to be missed were refuted at
 the runs and at the pinned regions
 (`lease3/review-bound-round1-dispositions.md`). Round 2 (slot:opus)
-SIGN-OFF with one omission applied (`519dc2ca`), and thin on whether the
+SIGN-OFF with one omission applied (`95fdd213`), and thin on whether the
 three rules can still stop elections: it gave no sequence and no
 argument, so rule 3's liveness rests on the author's reading in section
 3 until the lease commands drive the `K + 1` control
 (`lease3/review-bound-round2-dispositions.md`).
 
-`43305967` generates the compile database from a `HAMMER2_LOCKDEBUG`
+`b7b2e95e` generates the compile database from a `HAMMER2_LOCKDEBUG`
 build in the pre-push check: from the plain build about 1,300 lines of
 debug knobs and holds were outside it, and the semantic index answered
 that the grant had no caller.
@@ -32896,7 +32896,7 @@ outside what the bound defends.
 ## The lease commands, LEASEREC and LEASETERM, 2026-12-10
 
 3.2.4's second increment builds the two lease commands of section 12 of
-`doc/LEASE_PROTOCOL_DESIGN.md` on the HM2 transport (`f0890afd`):
+`doc/LEASE_PROTOCOL_DESIGN.md` on the HM2 transport (`c5d8a360`):
 LEASEREC answers a member's record for a cluster and LEASETERM asks the
 member to grant a term, each request carrying the asker's record as its
 aux. The serving side, `hammer2_remote_lease()`, answers only over a link
@@ -32930,10 +32930,10 @@ no reading; it comes with the election and the two-guest harness.
 
 ### Readings
 
-`f546f36b` adds `cluster-dmsg.sh`'s `H2_DMSG_LEASE=1` mode, under
+`58a0afe1` adds `cluster-dmsg.sh`'s `H2_DMSG_LEASE=1` mode, under
 `H2_DMSG_TLS=1`, and `test/h2attach.c`'s `hm2lease` action (expected
 readings `lease3/lease4-expected.md`, written before the first run).
-The batch (`lease3/final4.sh` at `0cbd1de5`, expectations in its
+The batch (`lease3/final4.sh` at `2dcd3ccf`, expectations in its
 header; `lease3/final4.log`, `final4-*-0cbd1de5.out`):
 
 | run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
@@ -32965,9 +32965,9 @@ change each (`lease3/mutate.py`), built by `lease3/ko4.sh` with sha256
 prefixes `9d672d8e9385d285`, `bb58616407fffe93`, `5ec3cacadf789e22`.
 No kernel report in any run, no QEMU core.
 
-Host side at `0cbd1de5`: W=1 0 lines with and without invariants on the
+Host side at `2dcd3ccf`: W=1 0 lines with and without invariants on the
 four trees (`HAMMER2_LOCKDEBUG`), analyzer 16 and smatch 59 the same rows
-as at `d4d1c5c0`, compile database 24
+as at `bb35bcc5`, compile database 24
 (`lease3/host-instruments-0cbd1de5.log`).
 
 ### Review
@@ -32981,7 +32981,7 @@ answered at its lines, the controls read from the code as the runs show.
 Its GAP is the grant's reliance on the error sequence, which 1.0.136
 built and the note states; its NIT held: `hammer2_lease_ask()`'s comment
 said an error leaves neither output set, while the first frame's record
-is copied before the call's end is known. `d0da697f` rewords it in place,
+is copied before the call's end is known. `1224a3a0` rewords it in place,
 the module byte-identical on both debug trees
 (`lease3/review-lease4-round1-dispositions.md`).
 
@@ -32997,7 +32997,7 @@ debug-only, so a production build has no route that admits plaintext.
 
 3.2.4's third increment builds the election of section 3 of
 `doc/LEASE_PROTOCOL_DESIGN.md` for a cluster of two masters
-(`c1a9b325`): `hammer2_lease_elect()` in `hammer2_remote.c`, the port's
+(`2bc71ee3`): `hammer2_lease_elect()` in `hammer2_remote.c`, the port's
 own file. Under `hammer2_mntlk` it finds the mounted PFS by cluster id,
 refuses `EBUSY` while another election of that PFS runs, counts the
 members as itself and the cluster's enabled MASTER rows on its first
@@ -33021,9 +33021,9 @@ Code review round 1 found both "went away" arms of the first version
 returning to user space with `hammer2_mntlk` held, and the PFS, which
 stays listed while its device is mounted, keeping its election flag, so
 every later election of it answered `EBUSY`
-(`review-code-round1-dispositions.md`). `05b58d9f` adds
+(`review-code-round1-dispositions.md`). `ae312552` adds
 `lease_elect_hold_ms`, a debug hold after the gather, as the control's
-instrument; `210403b3` makes the flag the election's own nonzero ticket,
+instrument; `0ed46161` makes the flag the election's own nonzero ticket,
 finds the PFS again by cluster id and ticket after each relock whether
 mounted or not, clears the flag of one no longer mounted and releases the
 lock before the `ENOENT` return. Checkpatch 1,813 to 1,824, no category
@@ -33043,7 +33043,7 @@ section 7's demotion pass, which is not built.
 
 ### Readings
 
-`c58cb8dc` adds `cluster-wire.sh`'s `H2_LEASE=elect|down|gap|gone`, under
+`542e6e26` adds `cluster-wire.sh`'s `H2_LEASE=elect|down|gap|gone`, under
 `H2_WIRE_TLS=1` since the lease commands are served only on a link whose
 key binds the cluster (A1): B's CL a MASTER of A's cluster id, both
 mounted read-only before the dial, a row each way, `sync_snapshot=0` on
@@ -33062,7 +33062,7 @@ read-write (`remote CL monitored: its PFS is mounted read-write`). From
 trial 3 both are mounted read-only, the device staying read-write by its
 `ROOT`, and each side registers the other with `pfs_nmasters 2`.
 
-The batch (`lease5/final.sh 7520b97d`, log `final.log`, outputs
+The batch (`lease5/final.sh 4d130f99`, log `final.log`, outputs
 `final-<arm>-7520b97d.out`; expectations in its header, written before
 the run), both guests on each kernel:
 
@@ -33102,7 +33102,7 @@ reads 41 checks, the slave-mode checks among them, which the lease mode
 skips and this run shows still run; the last count recorded for that mode
 was 37, at P7, before the checks added since.
 
-Four kept headers carry `7520b97d-dirty` (the majority-test and rule-3
+Four kept headers carry `4d130f99-dirty` (the majority-test and rule-3
 controls and `cluster-wire.sh`'s pass and TLS runs, all on the debug
 kernel), and the three runs between them (the fix's control, the lease
 mode, `cluster-dmsg.sh`) print no source and ran in the same window: an
@@ -33110,11 +33110,11 @@ edit to `doc/SECURITY_MODEL.md` was left in the batch's worktree while
 they ran. No harness reads that file, and the batch checked `src/`,
 `test/` and `script/` clean at its start; the edit was moved out to
 `lease5/security-model-election.diff` and goes in with this entry. Every
-header after them reads `7520b97d`.
+header after them reads `4d130f99`.
 
-The controls are `210403b3`'s source with one change each
+The controls are `0ed46161`'s source with one change each
 (`lease3/mutate.py`): the tie-break reversed, the majority test removed,
-rule 3 on the election's replies removed; and `05b58d9f`, the hold
+rule 3 on the election's replies removed; and `ae312552`, the hold
 without the fix, for `gone`. Each is handed to both sides, built by
 `lease5/ko5.sh` for `h2debug-7.3tls` with `HAMMER2_LOCKDEBUG`
 (`ko5/ko5-210403b3.log`: `f5fcfd0698c9fe97`, `77150b3ab4145fad`,
@@ -33133,18 +33133,18 @@ ended could-not-read on the stream its hung teardown cut short; the
 harness now reads a teardown that hung after a kernel report as exit 1,
 and trial 4 read that.
 
-Host side at `210403b3`: W=1 0 lines with and without invariants on the
+Host side at `0ed46161`: W=1 0 lines with and without invariants on the
 four trees (`HAMMER2_LOCKDEBUG`), analyzer 16 and smatch 59 with 0 rows
-differing from `0cbd1de5`, compile database 24
+differing from `2dcd3ccf`, compile database 24
 (`lease5/host-instruments-210403b3.log`).
 
 ### Review
 
-Code review round 1 (slot:opus) of `c1a9b325` returned FIX-FIRST; B1,
-the lock kept on both went-away arms, held and was fixed by `210403b3`;
+Code review round 1 (slot:opus) of `2bc71ee3` returned FIX-FIRST; B1,
+the lock kept on both went-away arms, held and was fixed by `0ed46161`;
 B2, B3, S1 and S4 were refused at their lines, and S2, S3 and S6 became
 note sentences (`lease5/review-code-round1-dispositions.md`). Round 2
-(role:reviewer) of `cef6ae81..7520b97d` returned SIGN-OFF; its citations
+(role:reviewer) of `6eab3b0c..4d130f99` returned SIGN-OFF; its citations
 hold at their lines, two statements are wrong (`gap` completes in one
 round; its first finding contradicts itself), and it answered the
 harness question in a sentence a cell. That question, whether each check
@@ -33174,7 +33174,7 @@ by row 5's holder `fsync`.
 ## A lease member's read-write mount asks for the term, 2026-12-11
 
 Row 5's first increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
-route M3 of section 4 (`8d5577e9`). A PFS is a lease member when its
+route M3 of section 4 (`66361506`). A PFS is a lease member when its
 element on its first local device is a MASTER and its cluster has an
 enabled MASTER row there. Its read-write mount, `hammer2_get_tree()`,
 keeps `pmp->rdonly` set and, once the root dentry exists and
@@ -33191,7 +33191,7 @@ answer, `EROFS` when the peer leads or refused, where both were
 `XXX` 906 to 908 (two lines in `hammer2_cluster.c`), checkpatch 1,824 to
 1,826, no category new.
 
-`acb63a0d`: the first trial's `restart` cell refused L's fresh mount
+`5755c302`: the first trial's `restart` cell refused L's fresh mount
 `EIO`. Its slots were detached at the unmount with `pfs_nmasters` kept at
 two, so the self-grant's commit, a PFS sync whose flush is a collect,
 read the missing master as `ENOTCONN`. `pmp->lease_holder` now holds the
@@ -33201,18 +33201,18 @@ master counted and absent, and any refusal clears it; unmount and a
 remount to read-only clear it after their last sync. This answers
 1.0.140's open item for a mount's own grant only: a grant made to a peer,
 and the debug parameter's election, still commit against the cluster's
-quorum and can answer `EIO` with a master detached. `30a3c5d3` stops
+quorum and can answer `EIO` with a master detached. `f26d1cad` stops
 `down.sh`'s teardown `mount -w` under `H2_LEASE`, which had run an
 election on every lease run.
 
-`4c9e72c1`: the member test counted rows alone, so B's SLAVE `CL` in the
+`5f94eb6f`: the member test counted rows alone, so B's SLAVE `CL` in the
 stage-2 shape, whose device holds a MASTER row naming A, was a member;
-read on a default `cluster-wire.sh` run at `ea333dca` before the batch,
+read on a default `cluster-wire.sh` run at `1c870006` before the batch,
 both of its read-write refusal checks failed (rc 32, refusal lines 0),
 B's log holding two elections refused 107, and A's teardown mount ran
 one too under A's MASTER-typed row. The test now requires the element's
-type; `a2ef8ca8` types A's row SLAVE outside `H2_LEASE`. The same run at
-`a2ef8ca8`: 45 checks, 0 failed, no election on either guest.
+type; `af1ed7ef` types A's row SLAVE outside `H2_LEASE`. The same run at
+`af1ed7ef`: 45 checks, 0 failed, no election on either guest.
 
 The row is split in three by what a cell can read
 (`p8-notes/lease6/design-reading.md`): this increment is read on the
@@ -33240,17 +33240,17 @@ admission rows (5).
 
 ### Readings
 
-`a9780321` adds `cluster-wire.sh`'s `H2_LEASE=mount|nolink|restart` under
+`8b0a3f14` adds `cluster-wire.sh`'s `H2_LEASE=mount|nolink|restart` under
 `H2_WIRE_TLS=1`, on 1.0.140's shape (both CLs mounted read-only before the
 dial, registered both ways, L the member with the lower raw `pfs_fsid`):
 `mount` remounts L and then H read-write and writes a 1 MiB file with
 `conv=fsync` on L; `nolink` hangs the relay up first and remounts B;
 `restart` elects L, unmounts it, remounts H, then mounts L afresh
-read-write. Trial 1 at `8d5577e9` read every cell and control as
-predicted but `restart` (`acb63a0d` above); trial 2 at `30a3c5d3` read all
+read-write. Trial 1 at `66361506` read every cell and control as
+predicted but `restart` (`5755c302` above); trial 2 at `f26d1cad` read all
 of them as predicted (`trial2.log`).
 
-The batch (`lease6/final.sh 619bbd42`, log `final.log`, outputs
+The batch (`lease6/final.sh 44e4dde1`, log `final.log`, outputs
 `final-<arm>-619bbd42.out`; expectations in its header, written before
 the run), both guests on each kernel:
 
@@ -33268,11 +33268,11 @@ the run), both guests on each kernel:
 | the quorum of one removed, on `mount` | exit 1, 3 failed (L's line "the held record was not committed, error 5"; `ro`; write `rc 1`) | not run |
 | the errno split removed, on `mount` | exit 1, 1 failed (H refused `error 11`) | not run |
 | `cluster-dmsg.sh` lease mode | exit 0, 25 | exit 0, 25 |
-| `cluster-dmsg.sh` at `619bbd42` | exit 2, `ROOT`'s remount refused (below) | exit 2, the same |
-| `cluster-dmsg.sh` at `0c6d89a5` | exit 0, 88 | exit 0, 88 |
-| `cluster-dmsg.sh` TLS at `0c6d89a5` | exit 0, 83 | exit 0, 83 |
-| `cluster-dmsg.sh` holds at `0c6d89a5` | exit 0, 19 | exit 0, 19 |
-| `cluster-dmsg.sh` lease mode at `0c6d89a5` | exit 0, 25 | exit 0, 25 |
+| `cluster-dmsg.sh` at `44e4dde1` | exit 2, `ROOT`'s remount refused (below) | exit 2, the same |
+| `cluster-dmsg.sh` at `8b4c8fe1` | exit 0, 88 | exit 0, 88 |
+| `cluster-dmsg.sh` TLS at `8b4c8fe1` | exit 0, 83 | exit 0, 83 |
+| `cluster-dmsg.sh` holds at `8b4c8fe1` | exit 0, 19 | exit 0, 19 |
+| `cluster-dmsg.sh` lease mode at `8b4c8fe1` | exit 0, 25 | exit 0, 25 |
 | `cluster-wire.sh` pass | exit 0, 45 | exit 0, 45 |
 | `cluster-wire.sh` TLS | exit 0, 41 | exit 0, 41 |
 | `cluster-sync.sh` | exit 0, 65 | exit 0, 65 |
@@ -33293,17 +33293,17 @@ remount is refused `ENOTCONN`, L answering no lease request while
 unmounted; L's fresh mount is elected at 2 and the images carry L at
 2/2/held and H at 2/0/not held. `mount(8)` asks twice on a refusal, so a
 refused read-write mount leaves the asker's term one higher per attempt
-(trial 1's `restart`, before `acb63a0d`, left terms 2 and 3).
+(trial 1's `restart`, before `5755c302`, left terms 2 and 3).
 
-The controls are `4c9e72c1`'s source with one change each
+The controls are `5f94eb6f`'s source with one change each
 (`lease6/ko6.sh`, `ko6/ko6-4c9e72c1.log`): `noelect`
 (`3845e5c0b8b1e89a`), `nodetach` (`eea56adc72c56571`), `noquorum`
 (`156c81c0ea355c7c`) and `nosplit` (`a9bffd923babdc69`), each handed to
 both guests and built for `h2debug-7.3tls` with `HAMMER2_LOCKDEBUG`;
-`src/` is unchanged from `4c9e72c1` to the batch's tip. They ran after the
-batch, as `controls.sh 619bbd42` (`controls.log`), because `final.sh`'s
+`src/` is unchanged from `5f94eb6f` to the batch's tip. They ran after the
+batch, as `controls.sh 44e4dde1` (`controls.log`), because `final.sh`'s
 run helper reused the loop's variable for the log stamp and skipped them;
-trial 2 had read the same four at `30a3c5d3` with the same failures.
+trial 2 had read the same four at `f26d1cad` with the same failures.
 `nodetach`'s write, left unpredicted, answered `rc 1`; why was not read.
 `noquorum`'s grant wrote its term although it answered `EIO` (the media
 carry L at term 1 held), as 1.0.140's probe read of a grant's commit.
@@ -33315,21 +33315,21 @@ kernel log one election refused by rule 1 (`peer none`, `records 1`).
 The row those arms add names `ROOT`'s own cluster with `h2service`'s
 default type, MASTER, so `ROOT` was a lease member whose mount asked for
 a term nobody on one guest answers. The same shape was in the holds mode
-and the plain TLS mode. `0c6d89a5` types those three rows SLAVE; read and
+and the plain TLS mode. `8b4c8fe1` types those three rows SLAVE; read and
 snapshot admission take a row of any type, and no dmsg arm registers a
 remote element (`expected.md`, amendment 5, written before the rerun).
-The rerun (`lease6/dmsg2.sh 0c6d89a5`, log `dmsg2.log`) ran the four
+The rerun (`lease6/dmsg2.sh 8b4c8fe1`, log `dmsg2.log`) ran the four
 modes on both kernels, each as predicted, and their kept kernel logs hold
 no election line where the two failing runs' hold one each
 (`fixtures/dmsg-run-20261211-040914.klog`, `-050123.klog`).
 
-Host side at `4c9e72c1`: W=1 0 lines with and without invariants on the
+Host side at `5f94eb6f`: W=1 0 lines with and without invariants on the
 four trees (`HAMMER2_LOCKDEBUG`), analyzer 16 and smatch 59 with 0 rows
-differing from `210403b3`, compile database 24
+differing from `0ed46161`, compile database 24
 (`lease6/host-instruments-4c9e72c1.log`).
 
 Citations in the documents were moved by `p8-notes/tools/remap_citations.py`
-from `f01e71e2` and again from `ea333dca`. The tool rewrote a range one of
+from `175d24ad` and again from `1c870006`. The tool rewrote a range one of
 whose ends had gone as a reversed range (`:3452-3431`); three were found
 and written by hand, and the tool now leaves such a range whole and
 reports it. Of the 833 `:N-M` ranges in the tracked `.md` files at this
@@ -33337,7 +33337,7 @@ entry's commit, none is reversed.
 
 ### Review
 
-Code review round 1 (role:reviewer) of `f01e71e2..4c9e72c1` in
+Code review round 1 (role:reviewer) of `175d24ad..5f94eb6f` in
 `src/` returned FIX-FIRST with three findings, each refused at its lines
 (`lease6/review-code-round1-dispositions.md`): a registration between the
 detach and the clear cannot happen, since the detach, the commit and the
@@ -33362,7 +33362,7 @@ peer first and reads `peer none`.
 ## A lease member's read-only mount reads the holder's element, 2026-12-11
 
 Row 5's second increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
-answer R1 of section 4 and the device upgrade D (`1ad35798`). A lease
+answer R1 of section 4 and the device upgrade D (`74441b12`). A lease
 member mounted read-only is a replica (`pmp->lease_replica`, under
 `hammer2_mntlk`). In `hammer2_xop_start_except()` a replica's frontend XOP
 leaves out every local slot of the PFS and marks it
@@ -33384,8 +33384,8 @@ function" fewer: `hammer2_lease_member()`'s prototype gains an unnamed
 argument, and the two unchanged `return (error);` lines ending REMOTE_ADD
 and REMOTE_DEL no longer draw the warning now that a block precedes each.
 
-`2f5b1b35`: the second trial (`p8-notes/lease7/trial2.log`, src
-`1ad35798`) failed `replica` on its `lw` read, "Input/output error", A's
+`a340d01d`: the second trial (`p8-notes/lease7/trial2.log`, src
+`74441b12`) failed `replica` on its `lw` read, "Input/output error", A's
 log "no quorum possible lokey 0000000000000400": the cells mount the CLs
 read-only before the dial adds the rows that make them members, and
 membership was read only at the mount. A row comes after a mount whenever
@@ -33396,11 +33396,11 @@ header's lock is released, the mount's order. The row ioctl refuses a
 read-only device, and an open device never returns to read-only
 (`hmp->rdonly` is written at the device's first mount and by
 `hammer2_remount_impl()` alone), so a member found there already has a
-read-write device. `ac2a6774` adds `rodev`'s row before its mount, which
+read-write device. `31debbbf` adds `rodev`'s row before its mount, which
 the same trial had failed with the grant refused `EROFS` and the media at
 term 0.
 
-`8d88d29d`: the design's route 3, a skip at the head of a pass while the
+`eeada9c9`: the design's route 3, a skip at the head of a pass while the
 member holds the term, read 0 passes and 0 skips in the second trial's
 `restart` cell. No such thread exists on two hosts: a MASTER slot's thread
 starts only in `hammer2_pfsalloc()` called with a chain while
@@ -33409,12 +33409,12 @@ when the count is the media's one, and a mount of a listed PFS calls it
 with no chain and returns before the thread loop. The skip is withdrawn and
 returns with the local join, row 5's third increment.
 
-`19703218`: the third trial (`trial3.log`, tree `ac2a6774`) failed
+`719133a1`: the third trial (`trial3.log`, tree `31debbbf`) failed
 `replica` with "Operation now in progress": the file's inode, resolved
 through the holder alone, holds no chain at the replica's local slot, the
 carried test skipped that slot before the mark, and with nothing marked
 the quorum base stayed at the cluster's two. The mark now precedes the
-carried test. `02aa4cc6` probes `rodev`'s refusal by a change to the mount
+carried test. `b5002766` probes `rodev`'s refusal by a change to the mount
 root, since a create's lookup answers `ENOTCONN` first on a replica with no
 link.
 
@@ -33425,9 +33425,9 @@ it predicts (`p8-notes/lease7/expected.md`).
 
 ### Readings
 
-The fourth trial (`trial4.log`, tree `02aa4cc6`, `h2debug-7.3tls`) read
+The fourth trial (`trial4.log`, tree `b5002766`, `h2debug-7.3tls`) read
 every cell and control as its amendment. The batch (`final.log`, tip
-`b4ba3fd4`, whose `src/`, `script/` and `test/` are `02aa4cc6`'s) on
+`763cfa70`, whose `src/`, `script/` and `test/` are `b5002766`'s) on
 `h2debug-7.3tls` and `h2kasan-7.3tls`, both guests, `cluster-wire.sh`
 `H2_WIRE_TLS=1 H2_LEASE=<cell>`:
 
@@ -33458,14 +33458,14 @@ read-only's setting of the flag has no control, for the reason under Left
 open. On `h2kasan-7.3tls` every run read as on the debug kernel, with no
 KASAN report and no core file.
 
-Instruments at `02aa4cc6` (`host-instruments-02aa4cc6.log`): W=1 on four
+Instruments at `b5002766` (`host-instruments-02aa4cc6.log`): W=1 on four
 trees and with `HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16 and
-smatch 59 candidates, the same sets as `4c9e72c1`'s; the compile database
+smatch 59 candidates, the same sets as `5f94eb6f`'s; the compile database
 24 entries.
 
 ### Review
 
-Code review round 1 (`reviewer`, over `83ec8e2b..02aa4cc6`, callers from
+Code review round 1 (`reviewer`, over `6de930f9..b5002766`, callers from
 the LSP tool on the change's own tree with `grep` as the second route)
 returned SIGN-OFF with three cosmetic findings, none changing `src/`
 (`p8-notes/lease7/review-code-round1-dispositions.md`):
@@ -33500,7 +33500,7 @@ One of its citations is 14 lines off; the claim holds at
 ## A lease member admits no second local element, 2026-12-12
 
 Row 5's third increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
-section 4's route 2 and route 3 (`57701fbe`). A lease member's record and
+section 4's route 2 and route 3 (`09290964`). A lease member's record and
 rows are read from its first local device alone, so a second local element
 would hold rows and a record no lease decision reads. `hammer2_pfsalloc()`,
 once its walk has found the PFS by cluster id, leaves a chain that would
@@ -33519,7 +33519,7 @@ holder's own slot (route 3), which only a PFS root whose `pfs_nmasters` on
 media is above one can still give a thread. `XXX` 908 unchanged (every new
 line is `/* Linux */`), checkpatch 1,825 to 1,826: one `return (pmp);`.
 
-`ca2fd57d` adds `cluster-wire.sh` `H2_LEASE=join` and `joinpre`. A third
+`91cc605a` adds `cluster-wire.sh` `H2_LEASE=join` and `joinpre`. A third
 disk, a MASTER of `CL`'s cluster id made on B before B's own `CL`, is
 copied and attached live to L, the member the tie-break favors. `join`
 opens it after the election and reads the refused join, the refused
@@ -33545,7 +33545,7 @@ run (`p8-notes/lease8/expected.md`).
 
 ### Readings
 
-The trial (`trial1.log`, tree `b3ea8e2e`, `h2debug-7.3tls`, both guests)
+The trial (`trial1.log`, tree `2b1c738a`, `h2debug-7.3tls`, both guests)
 read every cell and control as predicted: `join` 37 and `joinpre` 34, 0
 failed; without J5, four failed (the join attached, the second election
 refused "more than one local master, error 16", two sync threads skipping,
@@ -33555,7 +33555,7 @@ media, the route-3 check passing with 13 skip lines; without J1 and the
 skip, those two and the route-3 check, skips 0 on a read-write holder. No
 kernel report in any of the twelve kernel logs.
 
-The batch (`final.log`, tip `c3cf50fa`, whose `src/` is `57701fbe`'s) on
+The batch (`final.log`, tip `d61a6c2d`, whose `src/` is `09290964`'s) on
 `h2debug-7.3tls` and `h2kasan-7.3tls`, both guests, `cluster-wire.sh`
 `H2_WIRE_TLS=1 H2_LEASE=<cell>`:
 
@@ -33569,14 +33569,14 @@ The batch (`final.log`, tip `c3cf50fa`, whose `src/` is `57701fbe`'s) on
 | `join` without J3 | exit 1, the create alone | not run |
 | `joinpre` without J1 | exit 1, 2 of 34 | not run |
 | `joinpre` without J1 and route 3 | exit 1, 3 of 34 | not run |
-| `cluster-dmsg.sh` at `c3cf50fa`: default, TLS, holds, lease | 88, 0 failed; 83, 1 failed (`s55p`); 19, 0 failed; exit 2 | the same |
-| `cluster-dmsg.sh` at `20ab99f9`: default, TLS, holds, lease | 88, 83, 19, 25, 0 failed | 88, 83, 19, 25, 0 failed |
+| `cluster-dmsg.sh` at `d61a6c2d`: default, TLS, holds, lease | 88, 0 failed; 83, 1 failed (`s55p`); 19, 0 failed; exit 2 | the same |
+| `cluster-dmsg.sh` at `d12ef407`: default, TLS, holds, lease | 88, 83, 19, 25, 0 failed | 88, 83, 19, 25, 0 failed |
 | `cluster-wire.sh` pass, TLS | 45, 41, 0 failed | 45, 41, 0 failed |
 | `cluster-sync.sh` | 65, 0 failed | 65, 0 failed |
 | `test-fixtures.sh`, `test-enospc.sh` | 0 failures each | 0 failures each |
-| `ioctl-remote.sh` at `20ab99f9` | 109, 0 failed | not run |
+| `ioctl-remote.sh` at `d12ef407` | 109, 0 failed | not run |
 
-Two `cluster-dmsg.sh` arms at `c3cf50fa` failed on shapes the harness
+Two `cluster-dmsg.sh` arms at `d61a6c2d` failed on shapes the harness
 built and row 5 refuses. Its TLS mode added a row for `CL`'s cluster with
 `h2service`'s default type, MASTER (`s55f`), which made `CL` a member, so
 the SLAVE of `CL` that `s55p` creates on `vdc` was refused `EBUSY` by J3
@@ -33585,11 +33585,11 @@ row that made `vdb`'s `LC` a member, and stopped at "lease vdc LC not
 made", exit 2. The expectation had said no local harness adds a
 `copyinfo` row, a claim made by harness name rather than over the
 population of row writers, and was amended before the rerun.
-`cd303aae` types `s55f`'s row SLAVE and makes `vdc`'s `LC` before the
-row; `20ab99f9` corrects the documents, whose "mounted" PFS was wrong,
+`792015a5` types `s55f`'s row SLAVE and makes `vdc`'s `LC` before the
+row; `d12ef407` corrects the documents, whose "mounted" PFS was wrong,
 J3 refusing any listed member as J5 does. The KASAN half read the same
 two arms the same way, as amended, and the rerun of all four modes at
-`20ab99f9` read as the table shows. The sweep over that population,
+`d12ef407` read as the table shows. The sweep over that population,
 `script/` and the `test/*.c` that issue `REMOTE_ADD`, found one writer
 more: `ioctl-remote.sh`, whose exerciser writes MASTER rows naming
 PFS `ROOT`'s own cluster (`test/h2ioctl-remote.c:279`) and which no run had
@@ -33603,15 +33603,15 @@ is never a member there, and its grant on a read-only mount answers
 `EROFS` as before (`ioctl-remote-20ab99f9.out`). On `h2kasan-7.3tls` every run read as on the debug
 kernel, with no KASAN report and no core file.
 
-Instruments at `57701fbe` (`host-instruments-57701fbe.log`):
+Instruments at `09290964` (`host-instruments-57701fbe.log`):
 W=1 on four
 trees and with `HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16 and
-smatch 59 candidates, the same sets as `02aa4cc6`'s; the compile database
+smatch 59 candidates, the same sets as `b5002766`'s; the compile database
 24 entries.
 
 ### Review
 
-Code review round 1 (`reviewer`, over `5bc10450..b3ea8e2e`) signed off the
+Code review round 1 (`reviewer`, over `3136090a..2b1c738a`) signed off the
 kernel change and returned FIX-FIRST on the harness
 (`p8-notes/lease8/review-code-round1-dispositions.md`, report beside it):
 a kernel-log count that failed would read as 0, so a refusal or skip check
@@ -33645,7 +33645,7 @@ round's other findings restate the design reading.
 ## A lease member's own slot runs its sync thread, 2026-12-12
 
 Row 6's first increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
-section 5's T2 (`5efda92b`). A member's own slot had no thread on two
+section 5's T2 (`c24745a9`). A member's own slot had no thread on two
 hosts: `hammer2_pfsalloc()` starts one on a MASTER slot only while
 `pfs_nmasters` is above one, the device mount's call comes before any
 registration, and registration, which raises the count, runs on a
@@ -33669,7 +33669,7 @@ increment finds its source by the term. `XXX` 908 unchanged (the mount's
 line is `/* Linux */`), checkpatch 1,826 to 1,828: the prototype's unnamed
 argument and `hammer2_lease_slot()`'s `return (i);`.
 
-`089c9516` makes every `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE` cell read
+`f18a45bc` makes every `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE` cell read
 each `CL`'s mode, its `h2nod-CL` threads by `ps` and its route-3 skip
 lines, waiting on the kernel log for a read-write `CL`'s first skip; one
 check per cell, and `join`'s own check inverted, a holder's sync threads 1
@@ -33688,7 +33688,7 @@ among them.
 
 ### Readings
 
-The trial (`trial1.log`, tree `089c9516`, `h2debug-7.3tls`, both guests)
+The trial (`trial1.log`, tree `f18a45bc`, `h2debug-7.3tls`, both guests)
 read every cell and control as predicted: `join` 38, `joinpre` 35,
 `replica` 35, `rodev` 36, `restart` 38, `mount`, `elect`, `down`, `gone` 36,
 `gap` and `nolink` 34, 0 failed; without the mount's start (`rodev`), the
@@ -33702,7 +33702,7 @@ replica's thread, taking the no-source return each poll, might print
 `hammer2_sync_slaves: error N`. No kept kernel log of the trial holds the
 line. No kernel report and no core file.
 
-The batch (`final.log`, tip `e8aa58a1`, whose `src/` is `5efda92b`'s) on
+The batch (`final.log`, tip `71850031`, whose `src/` is `c24745a9`'s) on
 `h2debug-7.3tls` and `h2kasan-7.3tls`, both guests, `cluster-wire.sh`
 `H2_WIRE_TLS=1 H2_LEASE=<cell>`:
 
@@ -33731,14 +33731,14 @@ batch's 43 runs, 40 exited 0, the two other controls 1 and the void run 2.
 None of the 66 kernel logs the batch kept holds a KASAN, UBSAN, WARNING,
 lockdep or oops line, and no core file was written.
 
-Instruments at `5efda92b` (`host-instruments-5efda92b.log`): W=1 on four
+Instruments at `c24745a9` (`host-instruments-5efda92b.log`): W=1 on four
 trees, with and without `HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16
-and smatch 59 candidates, the same sets as `57701fbe`'s; the compile
+and smatch 59 candidates, the same sets as `09290964`'s; the compile
 database 24 entries.
 
 ### Review
 
-Code review round 1 (`reviewer`, over `20ab99f9..51c15e18`) returned
+Code review round 1 (`reviewer`, over `d12ef407..b1720317`) returned
 FIX-FIRST with five findings
 (`p8-notes/lease9/review-code-inc1-round1-dispositions.md`, report beside
 it). Refuted at their lines: a lock-order inversion between the row ioctls'
@@ -33762,7 +33762,7 @@ The round changed nothing, so no second round ran.
 ## A lease replica's pass copies the holder's writes, 2026-12-12
 
 Row 6's second increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
-section 5's source (`b9f36bb6`). The snapshot pass elected its source by
+section 5's source (`98db6d92`). The snapshot pass elected its source by
 an ipcluster collect over every slot but its own. On a replica that
 leaves the holder's element alone against `pfs_nmasters` 2: no quorum,
 the no-source return, and the live pass in its place, whose collects find
@@ -33779,7 +33779,7 @@ so no second mechanism was built. The live pass, `sync_snapshot=0`, is
 unchanged and copies nothing on a replica. `XXX` 908 to 909, checkpatch
 unchanged at 1,828.
 
-`4a72541f` adds `cluster-wire.sh H2_LEASE=copy`. L, elected by its
+`d2cfdf6f` adds `cluster-wire.sh H2_LEASE=copy`. L, elected by its
 remount, writes and fsyncs two files; H, the replica, turns its snapshot
 pass on (the lease cells load with `sync_snapshot=0`, since a verified
 pass writes a cut into the rows the elections compare), waits for a
@@ -33787,21 +33787,21 @@ verified pass and reads both names on its own device by `hammer2 -v
 show`. The relay then hangs the pair up, L writes a third file, and H's
 passes must take the no-source return, verify nothing and leave it off
 H's device. H's rows must read term 1, data_term 1, not held, and the
-cut of its last level line. `abb0a065` commits H's device by a `sync -f`
+cut of its last level line. `40d0d78c` commits H's device by a `sync -f`
 of ROOT before each read of its names (trial 1 below).
 
 The design was reviewed with row 6 (1.0.144's entry). Code review round 1
 (`reviewer`) returned FIX-FIRST with three findings, refuted at their
 lines and set aside as thin; round 2 (`slot:opus`) signed off with one
 gap older than this change, the blockset cached for a connection source
-since `9369d963`, and a refuted nit
+since `7fb61f89`, and a refuted nit
 (`p8-notes/lease10/review-code-round1-dispositions.md`). Expected
 readings were written before any run (`p8-notes/lease10/expected.md`),
 the departure from the design reading among them.
 
 ### Readings
 
-Trial 1 (`trial1.log`, tree `4a72541f`, `h2debug-7.3tls`, both guests)
+Trial 1 (`trial1.log`, tree `d2cfdf6f`, `h2debug-7.3tls`, both guests)
 read `replica` 35 and `mount` 36, 0 failed, and the control without the
 change exit 1 on three of 35 as predicted: no verified pass in 120 s, the
 first file off H's device, H's rows at data_term 0 with no level line.
@@ -33815,16 +33815,16 @@ change did what it was for, and the harness read H's device by `hammer2
 hang from. A replica's pass flush writes no volume header, which only a
 flush carrying `HAMMER2_XOP_VOLHDR` does, and the level record lives in the
 cluster's rows in that same header, so names and level reach the media at
-the next filesystem sync together. `abb0a065` makes the `pass` step read
+the next filesystem sync together. `40d0d78c` makes the `pass` step read
 the names before and after a `sync -f` of ROOT and requires the sync's
 status; the expected readings were amended before the rerun (0 before the
-sync, 1 each after). Trial 2 (`trial2.log`, tree `abb0a065`) read `copy`
+sync, 1 each after). Trial 2 (`trial2.log`, tree `40d0d78c`) read `copy`
 exit 0 at 35 (verified after 1 s; the two files 0 and 0 before the sync, 1
 and 1 after; the third 0 with the link down; H at data_term 1 and cut 0x43,
 its level line's) and the control exit 1 on the same three of 35.
 
-The batch (`final.log`, tip `d6053b38`, whose `src/` is `b9f36bb6`'s and
-whose harness is `abb0a065`'s, merged with 1.0.144) on `h2debug-7.3tls` and
+The batch (`final.log`, tip `e72b6e57`, whose `src/` is `98db6d92`'s and
+whose harness is `40d0d78c`'s, merged with 1.0.144) on `h2debug-7.3tls` and
 `h2kasan-7.3tls`, both guests, `cluster-wire.sh H2_WIRE_TLS=1
 H2_LEASE=<cell>`:
 
@@ -33861,9 +33861,9 @@ rerun exited 0 at 65 checks in 1,096 s with its marked-set wait read
 after a verified pass ("1 after 6 s"), and its kernel log
 (`fixtures/cluster-run-20261212-082932.klog`) holds no report either.
 
-Instruments at `b9f36bb6` (`host-instruments-b9f36bb6.log`): W=1 on four
+Instruments at `98db6d92` (`host-instruments-b9f36bb6.log`): W=1 on four
 trees, with and without `HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16
-and smatch 59 candidates, the same sets as `5efda92b`'s; the compile
+and smatch 59 candidates, the same sets as `c24745a9`'s; the compile
 database 24 entries.
 
 ### Left open
@@ -33878,7 +33878,7 @@ database 24 entries.
 ## A lease replica runs no live pass, 2026-12-12
 
 Row 6's third increment of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
-section 11's I2 (`39aa57df`). Before it a replica's thread ran the live
+section 11's I2 (`7717b777`). Before it a replica's thread ran the live
 pass, which reads a moving source with no target and no verdict, at four
 places: the snapshot pass's no-source return, its return when the
 snapshot name is too long, its idle stamp, and the thread's own pass
@@ -33889,7 +33889,7 @@ With two masters each of those passes finds no quorum and copies nothing;
 with three it could. All four now go through `hammer2_sync_pass_live()`,
 which on a replica prints `syncsnap: live pass not run on lease replica`
 under debug 0x8000 and returns 0; the debug build's `sync_lease_live`
-turns the live pass back on, the control. `568e81d6` corrects two comments
+turns the live pass back on, the control. `159e8d07` corrects two comments
 that still said the live pass runs there, line for line, the module's
 `.text` byte-identical before and after. No `XXX` mark moves; checkpatch
 1,828 to 1,829 for the helper's one `return (0);`.
@@ -33899,14 +33899,14 @@ The thread's only use of a pass's return is its error print
 `hammer2_sync_pass_snap()` come before any snapshot is taken, so a refused
 pass stamps, verifies and clears nothing.
 
-`ca6292d9` adds `cluster-wire.sh H2_LEASE=idle`. L, elected by its
+`a2ca97ab` adds `cluster-wire.sh H2_LEASE=idle`. L, elected by its
 remount, writes one file; H, the replica, turns its snapshot pass on,
 waits for a verified pass and the commit of L's file to its device, and
 then, with L quiet and the link up, reads three of its own idle polls:
 the root tids each compares, the idle stamps, verified and no-source
-passes, and the refusals. `07c06554` adds the I2 check and
+passes, and the refusals. `edd734d1` adds the I2 check and
 `H2_LEASE_LIVE=1`, the control, which sets `sync_lease_live` before the
-window; `9a2a8e40` and `7cba7f6c` correct it (Readings). `e040e863`
+window; `7710da3d` and `808613d3` correct it (Readings). `0c7e427b`
 changes `cluster-sync.sh`'s wait before the marked set's backlog, whose
 race voided 1.0.145's KASAN run: the wait reads the log once a poll and
 takes the newest of a pass's begin and its verdicts, so a pass begun with
@@ -33921,27 +33921,27 @@ missed, are in `p8-notes/lease11/review-code-round1-dispositions.md`.
 ### Readings
 
 The first reading, on the unchanged module (`trial1-idle-ca6292d9.out`,
-`h2debug-7.3tls`, src `b9f36bb6`), read `idle` exit 0 at 35: three idle
+`h2debug-7.3tls`, src `98db6d92`), read `idle` exit 0 at 35: three idle
 polls in 14 s, the replica's root tid equal to the holder's on none (the
 last pair 0x23 against 0x22), and three idle stamps, each one remote
 `ipcluster` round trip of 1 ms and a flush that modified nothing
 (`fixtures/wire-run-20261212-082537-a.klog`). I2 was a change.
 
-Trial 2 (tree `13de97fb`) read the control exit 1 on the I2 check alone,
+Trial 2 (tree `251ff933`) read the control exit 1 on the I2 check alone,
 idle stamps 3 and refusals 0, and `copy` and `replica` 35 each. Its
 `idle` run ended exit 1 on both idle checks with empty readings: the
 guest step tested `$3`, which only the control passes, under the guest
-script's `set -u`, and died rc 127 before its window. `9a2a8e40` reads
-`${3:-}`. Trial 3 (tree `9a2a8e40`) read `idle` exit 1 on the I2 check
+script's `set -u`, and died rc 127 before its window. `7710da3d` reads
+`${3:-}`. Trial 3 (tree `7710da3d`) read `idle` exit 1 on the I2 check
 alone with idle polls 3, idle stamps 3 and refusals 3. The prediction of
 0 stamps was wrong about the kernel's print, not its behavior:
 `hammer2_sync_pass_snap()` prints `syncsnap: idlestamp` before it calls
 `hammer2_sync_pass_live()`, which then refuses with its own line, so on a
-replica each stamp is announced and refused. `7cba7f6c` requires at least
+replica each stamp is announced and refused. `808613d3` requires at least
 one announced stamp and a refusal for each; the expected readings were
 amended before the batch.
 
-The batch (`final.log`, tip `ad9dbf0e`, src `568e81d6`'s, merged with
+The batch (`final.log`, tip `9702d5b9`, src `159e8d07`'s, merged with
 1.0.145) on `h2debug-7.3tls` and `h2kasan-7.3tls`, both guests,
 `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>`:
 
@@ -33969,9 +33969,9 @@ read the marked set's backlog begun after a verified pass ("1 after 0 s",
 1. None of the 74 kernel logs the batch kept holds a KASAN, UBSAN,
 WARNING, lockdep or oops line, and no core file was written.
 
-Instruments at `568e81d6` (`host-instruments-568e81d6.log`): W=1 on four
+Instruments at `159e8d07` (`host-instruments-568e81d6.log`): W=1 on four
 trees, with and without `HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16
-and smatch 59 candidates, the same sets as `b9f36bb6`'s; the compile
+and smatch 59 candidates, the same sets as `98db6d92`'s; the compile
 database 24 entries.
 
 ### Left open
@@ -33992,7 +33992,7 @@ Row 7's first part of `doc/LEASE_PROTOCOL_DESIGN.md`'s section 16,
 section 6's item 1. Before it a replica's verified pass left its copy,
 and the level record above it, on the device and unreachable from the
 volume header: the pass's flush writes no header, so they reached the
-media only at the next sync of some other PFS on the device. `9fee70dc`
+media only at the next sync of some other PFS on the device. `61b56208`
 has the replica's thread run the `fsync` path's commit,
 `hammer2_fsync_commit()`, made public for it, in the verified arm of
 `hammer2_sync_pass_snap()` after the level record, and print `syncsnap:
@@ -34004,9 +34004,9 @@ for the exported prototype's unnamed argument.
 Review found the first build reading no error of the commit:
 `hammer2_vfs_sync_pmp()` returns 0 whatever its flushes did, and their
 errors reach `pmp->fsync_err` alone, which the thread never read, so a
-failed header write would have printed error 0. `9fee70dc`'s message
+failed header write would have printed error 0. `61b56208`'s message
 says the commit runs "with the PFS's error sequence read"; it did not.
-`c30360ce` sampled the sequence around the commit, and the first run of
+`ab692ea5` sampled the sequence around the commit, and the first run of
 it found a defect R1 had carried since 1.0.142: a replica's chain sync
 and its two inode flushes ran every element, the holder's remote slot
 included, and the chain sync of a modified PFS root failed on the
@@ -34017,25 +34017,25 @@ under `fixtures/` hold it, 314 of them guest B's, the first on
 2026-10-26 (`wire-run-20261026-034958-b.klog`; the list with each log's
 count is `unable-fsync-klogs.txt`), so the root's chain
 sync has failed on a remote slot wherever a pass snapshotted a PFS with
-a remote element, and nothing read it until the commit did. `0dfbe79d`
+a remote element, and nothing read it until the commit did. `4e91ecd5`
 runs those three on the replica's local slots
 alone, the holder's slot left out and marked as a read leaves the local
 ones. Round 2 then found the sample's shape wrong for a replica:
 `errseq_sample()` returns 0 while the sequence holds an error nobody has
 seen, and no descriptor of a read-only replica marks one seen, so one
-failure would have failed every later commit. `ab65b4d4` keeps a cursor
+failure would have failed every later commit. `19ea6fe9` keeps a cursor
 in the thread, taken at its start and advanced at each verdict, as a
 descriptor's is at `fsync(2)`.
 
-`730857e6` adds the `copy` cell's check that L's two files are on H's
+`e6f121a3` adds the `copy` cell's check that L's two files are on H's
 device right after the verified pass and before ROOT's sync, with a
-commit at error 0; `96f1e22b` counts only the commits of passes after
-the step's baseline. `94631ac2`'s message attributes six of its
-citations to the source fix; those six moved with `96f1e22b`'s two
+commit at error 0; `b2439048` counts only the commits of passes after
+the step's baseline. `137c8e8f`'s message attributes six of its
+citations to the source fix; those six moved with `b2439048`'s two
 added lines.
 
 The batch is also the regression run for the guests' move from 7.3.0 to
-7.3.8 (`7019b608`; `p8-notes/kernel-7.3.8/`): all six builds booted
+7.3.8 (`14de05f3`; `p8-notes/kernel-7.3.8/`): all six builds booted
 7.3.8 on both guests with no kernel report, and the control modules
 were rebuilt for them (`ko12/ko12.log`).
 
@@ -34044,18 +34044,18 @@ headers of `trial1.sh`, `trial2.sh` and `final.sh`). Code review rounds
 1 and 2 (`slot:opus`) returned FIX-FIRST; their findings and what was
 refused at the line are in `review-a-round1-dispositions.md` and
 `review-a-round2-dispositions.md`. Round 3 (`slot:opus`, the last,
-over the tree at `fa737ab4`) found no code defect and returned
+over the tree at `58a6c37c`) found no code defect and returned
 FIX-FIRST on four documentation findings, none of which held at its
 line (`review-a-round3-dispositions.md`); its fourth asked where the
-citation counts in `c942fc29` and `fa737ab4` come from, and they are
+citation counts in `817f4bd1` and `58a6c37c` come from, and they are
 the remap tool's tallies, kept as `remap-94631ac2.out` (66),
 `remap-c942fc29.out` (16) and `remap-fa737ab4.out` (70). The fixes
-answering round 2 (`0dfbe79d`, `ab65b4d4`) were read by round 3; none
+answering round 2 (`4e91ecd5`, `19ea6fe9`) were read by round 3; none
 after it.
 
 ### Readings
 
-Trial 1 (`trial1.log`, tree `730857e6`, `h2debug-7.3tls` at 7.3.0):
+Trial 1 (`trial1.log`, tree `e6f121a3`, `h2debug-7.3tls` at 7.3.0):
 `copy` exit 0 at 36, staged 1 and 1, one commit at error 0, the level
 record to the commit 6.92 ms (`fixtures/wire-run-20261212-152649-a.klog`,
 45.373476 to 45.380396), against section 1's estimate of 2.4 ms; the
@@ -34063,24 +34063,24 @@ control, the 1.0.146 module, exit 1 on the new check alone with 0, 0 and
 no commit; `idle` 36, `replica` 35, `mount` 36.
 
 Two batches were stopped by hand when the source moved under them. The
-first, at `66cbc679` on 7.3.8 (`final-stopped-66cbc679.log`), read 12 of
+first, at `2f2c761d` on 7.3.8 (`final-stopped-66cbc679.log`), read 12 of
 the 13 debug lease cells as predicted and the control exit 1 on its
 check alone. Its `rodev` was void: four guest steps, `link.sh` and
 `reg.sh` on both guests, returned 255 with empty output while the steps
 around them ran (`final-rodev-66cbc679.out`); both guests logged the
 steps' sessions and their first reads, the host's `/tmp` had 25 GiB
 free, and the cause is unread. `rodev` read 36 at both later runs. The
-second, at `94631ac2` (`final-stopped-94631ac2.log`), read `copy` exit 1
+second, at `137c8e8f` (`final-stopped-94631ac2.log`), read `copy` exit 1
 on the commit check: one commit at error -5, the root's chain sync
 failing on the proxy 43 ms before it, the header written
-(`fixtures/wire-run-20261212-174637-a.klog`); it is `0dfbe79d`'s
+(`fixtures/wire-run-20261212-174637-a.klog`); it is `4e91ecd5`'s
 control.
 
-Trial 2 (`trial2.log`, tree `0dfbe79d`, 7.3.8): `copy` 36 with one
+Trial 2 (`trial2.log`, tree `4e91ecd5`, 7.3.8): `copy` 36 with one
 commit at error 0, `replica` 35, `rodev` 36, `idle` 36, `restart` 38,
 `mount` 36, and "unable to fsync inode" 0 on both guests in all six.
 
-The batch (`final.log`, tip `fa737ab4`, src `ab65b4d4`) on
+The batch (`final.log`, tip `58a6c37c`, src `19ea6fe9`) on
 `h2debug-7.3tls` and `h2kasan-7.3tls` at 7.3.8, both guests,
 `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>`:
 
@@ -34107,7 +34107,7 @@ no KASAN, UBSAN, lockdep, `WARNING` or count left at unload
 (`klogscan.sh`, output `klogscan-fa737ab4.out`; its pattern counts
 three planted report lines as 3). "Unable to fsync inode" is 0 in every
 lease cell on both kernels; it is 1 in each control's replica log, the
-module before `0dfbe79d`, and 2 in guest B's log of each
+module before `4e91ecd5`, and 2 in guest B's log of each
 `cluster-wire.sh` pass, a PFS with a remote element and no lease, the
 open item below. No core file.
 
@@ -34125,27 +34125,27 @@ kernels (`rerun.sh`, its expectation in the header, `rerun.log`): exit 0
 at 41, no kernel report in either log
 (`fixtures/wire-run-20261212-212534-{a,b}.klog`).
 
-Instruments at `c30360ce`, `0dfbe79d` and `ab65b4d4` on the 7.3.8 trees
+Instruments at `ab692ea5`, `4e91ecd5` and `19ea6fe9` on the 7.3.8 trees
 (`host-instruments-*.log`): W=1 on four trees, with and without
 `HAMMER2_INVARIANTS`, 0 warning lines; analyzer 16 and smatch 59
-candidates, the same sets as `568e81d6`'s; the compile database 24
+candidates, the same sets as `159e8d07`'s; the compile database 24
 entries.
 
 ### Left open
 
 - The cursor's once-only report is read from `lib/errseq.c`, not
   driven: the only failure at a replica's verdict that leaves the device
-  usable was the proxy chain sync `0dfbe79d` removed, and a failed
+  usable was the proxy chain sync `4e91ecd5` removed, and a failed
   header write or cache flush puts the device in error for good.
 - The term write (`hammer2_lease_commit()`) samples the sequence at each
-  grant, the shape `ab65b4d4` left, on a member no descriptor may sync.
+  grant, the shape `19ea6fe9` left, on a member no descriptor may sync.
   Trigger: a grant refused `EIO` on a member whose device is not in
   error.
 - ROOT's 30 s sync can write a header inside the `copy` cell's staged
   window. That can only let the control pass, never fail the fix; the
   control read 0 and 0 at each of its four runs: trial 1's, the first stopped batch's and both
   of the batch's.
-- `0dfbe79d` covers a lease replica alone. A PFS with a remote element
+- `4e91ecd5` covers a lease replica alone. A PFS with a remote element
   and no lease still sends the PFS sync's chain sync to the remote slot,
   where the root's fails at each snapshot; the error reaches the PFS's
   sequence and, through the root's mapping, the superblock's, which
@@ -34153,7 +34153,7 @@ entries.
   the kernel of record), so a descriptor opened before it would be told
   `EIO` for a write that did not fail. Read from the code, not driven;
   the next increment's first act is that `syncfs`.
-- `rodev`'s four 255 returns at `66cbc679` are unexplained.
+- `rodev`'s four 255 returns at `2f2c761d` are unexplained.
 - `VERIFIED`, which this commit's result is to gate, is row 7's second
   part.
 
@@ -34177,17 +34177,17 @@ of record). `syncfs(2)` returns `errseq_check_and_advance()` on that
 sequence against the descriptor's own sample, so a descriptor on the
 read-only mount, which wrote nothing, was told `ENOTCONN`.
 
-`c4d997e9` gives the chain sync the inode flush's arm: a clean end, a
+`a4177a53` gives the chain sync the inode flush's arm: a clean end, a
 vote of success no peer gave, under the flush's existing
 `DEFER(stage 3: a flush over the wire)`. Stage 2's remote element is
 read-only and holds nothing for a chain sync to write. Review round 1
 found that under the flush's index the chain sync would have been sent
 as a flush once stage 3 sends one, where `CLUSTER_PROTOCOL_DESIGN.md`'s
 command table gives it its own command, 14 (the flush is 17);
-`e14b62ab` gives it that index and the same arm, so it answers exactly
-as `c4d997e9` did. The probe pair below ran at `c4d997e9`; the batch at
-`e14b62ab`'s source. No `XXX` mark moves: the arm is the port's own
-transport. Documents `57a6eadb`, `e2d13d40` and `17e53909` (the note,
+`3a3ea4bb` gives it that index and the same arm, so it answers exactly
+as `a4177a53` did. The probe pair below ran at `a4177a53`; the batch at
+`3a3ea4bb`'s source. No `XXX` mark moves: the arm is the port's own
+transport. Documents `13a5d48c`, `95b92d96` and `e5685e95` (the note,
 the status page's DEFER row, the origin row's line count; 18 citations
 remapped at each source commit, `remap-c4d997e9.out`, `remap-idx.out`).
 
@@ -34217,10 +34217,10 @@ it, and the graph was rebuilt (the old one is kept in
 `linux_hammer2-data/git-graph-backup-20261213/`).
 
 Code review round 1 (role:reviewer) returned FIX-FIRST: finding 3 held
-and is `e14b62ab`; the rest were refused at their lines
+and is `3a3ea4bb`; the rest were refused at their lines
 (`review-round1-dispositions.md`). Round 2 (role:reviewer, over
-`5aafc020..e2d13d40`) found the code and the account true and two
-sentences of prose left stale by `e14b62ab`, fixed in `17e53909`
+`06b16522..95b92d96`) found the code and the account true and two
+sentences of prose left stale by `3a3ea4bb`, fixed in `e5685e95`
 (`review-round2-dispositions.md`). Round 2 changed no `src/`; no third
 round.
 
@@ -34228,7 +34228,7 @@ round.
 
 The probe on `h2debug-7.3tls` at 7.3.8:
 
-| run | `5aafc020` (1.0.147) | `c4d997e9` |
+| run | `06b16522` (1.0.147) | `a4177a53` |
 |---|---|---|
 | first probe (`run.log`, `run-fix.log`) | harness 45 of 45; first `sync -f` rc 1, "Transport endpoint is not connected"; second rc 0; "unable to fsync inode" 1 at the probe, 2 in B's log | 45 of 45; both rc 0; 0 and 0 |
 | kprobe pair (`pair.log`) | arm rc 0; chain sync calls 8, returns 8, nonzero 1 (`ret=524288`, `HAMMER2_ERROR_ENOTCONN`, returning to `hammer2_vfs_sync_pmp+0x227`); first `sync -f` rc 1, second 0; prints 1 at the probe, 2 in B's log (`fixtures/wire-run-20261213-001436-b.klog`, the second at the unmount's sync) | arm rc 0; calls 8, returns 8, nonzero 0; both rc 0; prints 0 at the probe and in both logs (`fixtures/wire-run-20261213-001744`) |
@@ -34239,14 +34239,14 @@ nothing on its own; the kprobe pair counts the same eight chain syncs in
 both runs, so the fix's zero is a reading.
 
 The KASAN pair, the batch's last two runs on `h2kasan-7.3tls`, both at
-45 checks: the module of `5aafc020` read the first `sync -f` rc 1,
+45 checks: the module of `06b16522` read the first `sync -f` rc 1,
 "Transport endpoint is not connected", the second rc 0, chain sync calls
 8, returns 8, nonzero 1 (`ret=524288`), "unable to fsync inode" 1 at the
 probe and 2 in B's log (`fixtures/wire-run-20261213-031643-b.klog`);
-`e14b62ab`'s read both rc 0, calls 8, returns 8, nonzero 0, and 0 and 0
+`3a3ea4bb`'s read both rc 0, calls 8, returns 8, nonzero 0, and 0 and 0
 (`fixtures/wire-run-20261213-032239`).
 
-The batch at `e2d13d40` (`final.sh`, `final.log`), each run's checks with
+The batch at `95b92d96` (`final.sh`, `final.log`), each run's checks with
 none failed:
 
 | run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
@@ -34266,11 +34266,11 @@ again alone after the batch (`rerun.sh`, its expectation in the header,
 kernel report and no "unable to fsync inode" line (`klogscan.sh`,
 `klogscan-e2d13d40.out`). No core file.
 
-Instruments at `c4d997e9` and `e14b62ab` on the 7.3.8 trees
+Instruments at `a4177a53` and `3a3ea4bb` on the 7.3.8 trees
 (`host-instruments-*.log`): W=1 on four trees, with and without
 `HAMMER2_INVARIANTS`, 0 warning lines; W=1 with `HAMMER2_LOCKDEBUG` 0
 (`w1-lockdebug-idx.out`); analyzer 16 and smatch 59 candidates, 0 rows
-differing from `ab65b4d4`'s; the compile database 24 entries.
+differing from `19ea6fe9`'s; the compile database 24 entries.
 
 ### Left open
 
@@ -34293,7 +34293,7 @@ one row: (b) the replica tells its holder which cut it verified and
 committed, and the holder credits the fsyncs that cut covers; (c) the
 holder's `fsync` waits for that credit, under a bound.
 
-(b), `e7e3467b`. A new lease command, `DMSG_HM2_VERIFIED_IDX`, is sent by
+(b), `cac546c4`. A new lease command, `DMSG_HM2_VERIFIED_IDX`, is sent by
 the replica after its commit returns 0. Its aux is the replica's record
 read after the level write, so `lease_data_term` is the term it verified
 in and `lease_cut` the tid the server sent on the snapshot's closing
@@ -34310,7 +34310,7 @@ has the PFS's source cluster id and that tid; a credit raises
 between the read and the sync is committed and not credited: late,
 never wrong.
 
-(c), `c7d569a4` and `2d44756e` (the parameter's `DEFER` rewrapped onto
+(c), `01067acc` and `35168085` (the parameter's `DEFER` rewrapped onto
 one line, modules byte-identical). `hammer2_fsync_commit()` hands its
 ticket out, and `hammer2_vop_fsync()` calls `hammer2_lease_ack_wait()`
 after `sb_end_intwrite()`, so a freeze never waits out the bound, and
@@ -34344,7 +34344,7 @@ header, taken at step 8 with "`EIO` in both" kept as the alternative; the
 cost was put to the maintainer again before this push, and the ruling
 stands.
 
-Harness, `cf9cd0c8` and `f3e83489`. `cluster-wire.sh`'s lease steps print
+Harness, `663174e3` and `1b5f5218`. `cluster-wire.sh`'s lease steps print
 each write's status, time, error text and whether the file is on the
 writer's own device; new steps `clean` (a `sync` of an unchanged file),
 `ended` (an `fsync` started in the background, read asleep in
@@ -34357,7 +34357,7 @@ replica's level into the rows their elections read and puts the files on
 the replica's element, which `replica`'s R1 check requires absent, so
 every expectation of theirs would move for a property they do not test.
 The acknowledgment is read where it is the subject, `copy` and `idle`.
-Documents `223a301a` and `faaabb59` (the note's as-built paragraphs for
+Documents `8bb8c1bd` and `3afbc32b` (the note's as-built paragraphs for
 both parts; the testing table; `SECURITY_MODEL`, `STATUS_SNAPSHOT`,
 `CAPABILITIES_MATRIX`, `USER_GUIDE`, `PACKAGING_NOTES`; checkpatch
 1,839 to 1,844; 142 source citations remapped, `remap-c7d569a4.out`, and
@@ -34369,7 +34369,7 @@ own lease.
 The work dir is `p8-notes/lease13/`. Expected readings were written
 before each run (`expected-b.md`, then `expected-c.md`, which supersedes
 its counts, and the header of `final.sh`). The controls are two mutant
-modules built from `2d44756e` by `ko-c.sh` (`nosend`: the replica sends
+modules built from `35168085` by `ko-c.sh` (`nosend`: the replica sends
 no VERIFIED; `nowake`: the remount does not wake the queue; diffs in
 `ko13/`), `H2_LEASE_VSKEW=1|2` (the replica's VERIFIED one term or one
 cut past) and `H2_LEASE_ACKIDLE=1` (the debug parameter
@@ -34378,10 +34378,10 @@ cut past) and `H2_LEASE_ACKIDLE=1` (the debug parameter
 Code review of (b): round 1 stopped inside a tool call with no verdict,
 recorded as incomplete, its findings read at their lines
 (`review-b-round1-dispositions.md`); round 2 FIX-FIRST on two harness findings, both held and fixed in
-`f3e83489` before any output pinned it (the credit check read the first
+`1b5f5218` before any output pinned it (the credit check read the first
 credited ticket, not the largest; a lost space in a check's text;
 `review-b-round2-dispositions.md`). Round 2 changed no `src/`; no third
-round. Code review of (c), round 1 (role:reviewer, `223a301a..faaabb59`):
+round. Code review of (c), round 1 (role:reviewer, `8bb8c1bd..3afbc32b`):
 FIX-FIRST on two findings, both refuted at their lines
 (`review-c-round1-dispositions.md`): a waiter holds an open file, so the
 unmount that clears the term cannot run under it; the compared blockset
@@ -34390,7 +34390,7 @@ serving device. No `src/` change, so no second round before the batch.
 
 ### Readings
 
-The batch `final.sh faaabb59` (`final.log`, 11:31Z to 13:13Z), both
+The batch `final.sh 3afbc32b` (`final.log`, 11:31Z to 13:13Z), both
 guests at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless
 named; modules `nosend` `12576e8865b95cc6`, `nowake` `4bcae682e64bf38f`
 (sha256, first 16).
@@ -34423,11 +34423,11 @@ against a module whose behavior the debug readings already show.
 
 ### Instruments
 
-At `2d44756e` in `scratch/lease13-ctl` (`host-instruments-2d44756e.log`):
+At `35168085` in `scratch/lease13-ctl` (`host-instruments-2d44756e.log`):
 W=1 on both kernel trees with and without `HAMMER2_INVARIANTS`, 0
 warnings; analyzer 16 and smatch 59 candidates, the same sets as
-`ab65b4d4`'s; the compile database 24 entries. Sixteen host gates 0 at
-`faaabb59` (`gates-faaabb59.out`).
+`19ea6fe9`'s; the compile database 24 entries. Sixteen host gates 0 at
+`3afbc32b` (`gates-faaabb59.out`).
 
 ### Left open
 
@@ -34444,7 +34444,7 @@ debug build: the replica's 5 s poll before its next pass, plus the pass.
 Section 6 of `doc/LEASE_PROTOCOL_DESIGN.md` rules the wake a one-way hint
 from the holder with the poll behind it (W1'). This entry builds it.
 
-`9543f387`, with `8a6bbfa6` below. A new lease command, `DMSG_HM2_HINT_IDX`, the index after
+`4baa14a8`, with `6f7aeaa9` below. A new lease command, `DMSG_HM2_HINT_IDX`, the index after
 `VERIFIED`, is sent by the holder's `fsync` after its commit and before
 its wait, through `hammer2_lease_ask()` on its member device's link. The
 connection device is counted for the ask (`hammer2_remote_dev_ref()`
@@ -34473,41 +34473,41 @@ no work item. It also asked that `syncfs` not wait under `s_umount` on
 every path that calls `->sync_fs`, which reshapes the next push, and that
 F1's free-space figures live in per-PFS fields; both are their own
 pushes. Decision D's `EINVAL` is moved out of row 7's remainder in the
-note (`160b0ee1`): until a second acknowledgment mode exists it has no
+note (`f26f5a1d`): until a second acknowledgment mode exists it has no
 flag to test, as section 6 already reads it.
 
-Harness `539d9b52` and `a139a9b0`: the copy cell reads H's `lease: hint
+Harness `009bce82` and `4efd3db7`: the copy cell reads H's `lease: hint
 from` lines and L's unsent hints, and `H2_LEASE_HINTOFF=1` sets
-`lease_hint_off` on L. Trial 1 at `539d9b52` failed copy on that check
+`lease_hint_off` on L. Trial 1 at `009bce82` failed copy on that check
 alone: the expectation allowed one unsent hint after the cut and missed
 the `ended` step's `fsync`, which also runs after it; both asks ended at
-once with `ENOTCONN` in L's log, and `a139a9b0` allows two
-(`expected-hint.md`, amended before any later run). Documents `8851bd90`
+once with `ENOTCONN` in L's log, and `4efd3db7` allows two
+(`expected-hint.md`, amended before any later run). Documents `21dc2bc7`
 (the note's as-built paragraph, the testing row, `SECURITY_MODEL`,
 `STATUS_SNAPSHOT`, `CAPABILITIES_MATRIX`, `USER_GUIDE`,
 `PACKAGING_NOTES`, origin rows, 182 source citations remapped from
-`f3a92f32`, `remap-9543f387.out`, one bare citation the tool left at
+`b3a44ca7`, `remap-9543f387.out`, one bare citation the tool left at
 `SYNC_DESIGN.md:1257` moved by hand, and seven `cluster-wire.sh`
 citations moved with each line's text compared,
 `remap-script-a139a9b0.out`).
 
-Code review round 1 (role:reviewer, `f3a92f32..8851bd90`) returned
+Code review round 1 (role:reviewer, `b3a44ca7..21dc2bc7`) returned
 FIX-FIRST; one finding held: the wait's timeout read `jiffies` twice, and
 a preemption between the compare and the subtraction could wrap the
-difference into an unbounded wait. `8a6bbfa6` reads it once. The class,
+difference into an unbounded wait. `6f7aeaa9` reads it once. The class,
 swept by `- jiffies` over `src/`, had two siblings in the link's dial
 timer (`hammer2_iocom.c`), where a wrapped delay would have armed the
 timer for about `ULONG_MAX` jiffies so a pending link attempt never timed
-out; `eb1b6852` reads it once there too, and `5e6b7774` follows the
+out; `0ce567db` reads it once there too, and `79675b1f` follows the
 documents. No run can drive a preemption between two adjacent reads;
 these are read, not measured. The other findings were refuted at their
 lines (`review-code-round1-dispositions.md`). Round 2 over
-`8851bd90..5e6b7774` signed off, thin (eight tool calls), its claims the
+`21dc2bc7..79675b1f` signed off, thin (eight tool calls), its claims the
 ones the author read at the lines.
 
 ### Readings
 
-Batch `final.sh 5e6b7774` (`final.log`, from 15:13:49Z), the module
+Batch `final.sh 79675b1f` (`final.log`, from 15:13:49Z), the module
 built at that tip, guests on 7.3.8; each run's output beside it as
 `final-<run>-5e6b7774.out`.
 
@@ -34532,7 +34532,7 @@ built at that tip, guests on 7.3.8; each run's output beside it as
 | `test-fixtures.sh`, `test-enospc.sh` | KASAN | | 0 failures each |
 
 The `nosend` and `nowake` modules are 1.0.149's two mutations rebuilt on
-`eb1b6852` (`ko-c.sh`, `ko-c-eb1b6852.log`; sha256 prefixes
+`0ce567db` (`ko-c.sh`, `ko-c-eb1b6852.log`; sha256 prefixes
 `ac526f71b6ef1a45`, `401c506ac9c3ba19`); the source has not changed
 since.
 
@@ -34548,10 +34548,10 @@ batch's.
 
 ### Instruments
 
-At `eb1b6852`, the last `src/` commit (`host-instruments-eb1b6852.log`):
+At `0ce567db`, the last `src/` commit (`host-instruments-eb1b6852.log`):
 W=1 on the four trees, plain and with `HAMMER2_INVARIANTS=1`, 0 warning
 lines; the analyzer's 16 and smatch's 59 candidates, 0 differing from
-`2d44756e`'s once line numbers are normalized; the compile database 24
+`35168085`'s once line numbers are normalized; the compile database 24
 entries. The syntax gate 130/0 and checkpatch unchanged at the
 baseline.
 
@@ -34565,22 +34565,22 @@ baseline.
 
 A lease replica's poll wrote its holder's device while every mount of that
 device on the holder was frozen. The idle cell with `H2_LEASE_FROZEN=1`
-(`7e133049`) writes a file on the holder L, freezes `CL` and then `ROOT`,
+(`d37b035e`) writes a file on the holder L, freezes `CL` and then `ROOT`,
 hashes `/dev/vdb` through the device's page cache before and after 15 s of
 the replica H's polls, and thaws. On the 1.0.150 module the hashes
-differed in four runs of four (`7e133049`, `44708eae` twice, `0ed4ea9f`),
+differed in four runs of four (`d37b035e`, `6ce03c34` twice, `725497d2`),
 L's log serving `H2 SERVE snapshot` and its `snapdel` inside the window,
 while the control, H's sync threads frozen across L's freeze
-(`H2_LEASE_FROZEN=ctl`), held the device still (40 of 40 at `44708eae`).
+(`H2_LEASE_FROZEN=ctl`), held the device still (40 of 40 at `6ce03c34`).
 The snapshot service reaches `hammer2_pfs_snapshot()` with `PMPSYNC` and
 its delete from a dmsg work item, and nothing on that path takes
 `sb_start_write()`; a freeze holds out only the writers the VFS knows.
 Two harness defects were read on the way: the control's count was taken
-after H's threads thawed (`44708eae` reads it before), and the frozen
+after H's threads thawed (`6ce03c34` reads it before), and the frozen
 check's flag was named `fb`, B's fsck status, so three frozen runs read a
-false fsck failure on a clean image (`2f1fd4ba`).
+false fsck failure on a clean image (`0510095d`).
 
-`b909aabd`, with `33a14a7b` (the barrier's comment). The port's writers
+`663574d9`, with `3312b858` (the barrier's comment). The port's writers
 outside the VFS are four: the dmsg server's snapshot and delete, every
 lease command (the grant writes the record, the promise raises it in the
 voldata), the sync thread's pass, and the ten writing ioctls. Each now
@@ -34620,30 +34620,30 @@ others froze, so the guarantee is for every holder whose freeze
 succeeded; a mount of another PFS on a frozen device, and the election it
 runs, are not gated.
 
-Harness `fab31864` and `514f038d`: the frozen step counts the module's
+Harness `960d72cf` and `d7ded101`: the frozen step counts the module's
 refusal lines for a frozen device, runs a snapshot ioctl on the thawed
 `ROOT` while `CL` stays frozen on the same device, and waits for a
 verified pass on H; `H2_LEASE_FROZEN=replica` freezes H's two mounts
 instead, so the refusal is the replica's own pass and the ioctl reads a
 read-only superblock's freeze (H's `CL` is the replica, mounted
-read-only). Trial 1 at `fab31864` (`trial1.log`) read the predictions but
+read-only). Trial 1 at `960d72cf` (`trial1.log`) read the predictions but
 two: the after-thaw check failed on the fix and both controls alike, since
 the gated replica verified after the thaw and before the window's count
-was read (`514f038d` counts from the mark; the device check already shows
+was read (`d7ded101` counts from the mark; the device check already shows
 nothing came in the window), and the control on the holder read a lockdep
-cycle through the snapshot ioctl, below. Documents `ae12ecdc`: the porting
+cycle through the snapshot ioctl, below. Documents `28d2bacb`: the porting
 note's paragraph on the gate, the capabilities row, the lease note's
 answer codes, the testing row, origin rows, 158 source citations remapped
-from `73c5eadf` (`remap-73c5eadf.out`) and eight by hand with each line's
+from `d5ae7eaf` (`remap-73c5eadf.out`) and eight by hand with each line's
 text compared at base and tip, the checkpatch baseline 1,844 to 1,850.
 
 ### Readings
 
-The batch `final.sh 514f038d` (`final.log`, 02:31Z to 04:33Z), both
+The batch `final.sh d7ded101` (`final.log`, 02:31Z to 04:33Z), both
 guests at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless
-named; control modules of `2f1fd4ba` (1.0.150's source) `03215a20e5758d00`
+named; control modules of `0510095d` (1.0.150's source) `03215a20e5758d00`
 debug and `3a7a5ecc6d32639d` KASAN, the fix's `7c9c7772ea200e08` (sha256,
-first 16). Then `rerun.sh 25b73699` (`rerun.log`), the frozen arms on the
+first 16). Then `rerun.sh 75e02811` (`rerun.log`), the frozen arms on the
 harness fix below and `ioctl-remote`.
 
 | run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
@@ -34669,14 +34669,14 @@ count with the device unchanged and 3 refusals: the count was read by the
 step after the frozen one, once the replica's `CL` was thawed, and the
 replica's next 5 s pass began 0.14 s after the frozen step's session ended
 (`fixtures/wire-run-20261213-183719-a.klog:225`); trial 1 and the KASAN run
-passed by the tick falling the other way. `0352dcb7` has the frozen step
-print its own count before the `CL` thaw, and `25b73699` moves six
-`cluster-wire.sh` citations, one of them stale since `514f038d`, whose
+passed by the tick falling the other way. `387a392e` has the frozen step
+print its own count before the `CL` thaw, and `75e02811` moves six
+`cluster-wire.sh` citations, one of them stale since `d7ded101`, whose
 citation gate I had not run. `ioctl-remote` exited 2 before any run: its
 `dm-flakey.ko` was built for 7.3.0-tls and the guests run 7.3.8; it was
 rebuilt from the 7.3.8 tree's own source
 (`p8-notes/ioctl6a/dm-7.3.8/linux-7.3-tls/`). The rerun's source check
-names `01cefa51`, a comment commit whose module equals the batch's (48
+names `a9189e11`, a comment commit whose module equals the batch's (48
 sections compared, 0 differing; `module-identical-01cefa51.out`, and the
 check shown able to fail, 35 differing, in `module-identical-control.out`).
 No core file; "unable to fsync inode" 0 in every run that keeps a log; of
@@ -34697,8 +34697,8 @@ the harness arms clean while trial 1 was reading the after-thaw defect;
 the author's reading of the lock order is in the dispositions.
 W=1 0 on the four trees with and without `HAMMER2_INVARIANTS`, analyzer 16
 and smatch 59 with 0 differing from 1.0.150's sets, compile database 24
-(`host-instruments-33a14a7b.log`). `src/` moved after `33a14a7b` only in
-`01cefa51`, a comment and the porting note, whose module equals it.
+(`host-instruments-33a14a7b.log`). `src/` moved after `3312b858` only in
+`a9189e11`, a comment and the porting note, whose module equals it.
 
 ### Left open
 
@@ -34729,7 +34729,7 @@ remount holds `s_umount` while `hammer2_reconfigure()` takes
 deadlock. Upstream syncs under `bulklk` too, but its sync takes no lock a
 remount holds, so the inversion is the port's.
 
-`9521dd49` moves the ioctl's `hammer2_sync()` above `hammer2_lk_ex(&hmp->bulklk)`,
+`e10b882a` moves the ioctl's `hammer2_sync()` above `hammer2_lk_ex(&hmp->bulklk)`,
 under the same test (neither `NOSYNC` nor `PMPSYNC`), and marks both the
 new call and the old else-arm `XXX`. `bulklk` holds off no frontend writer,
 so a write landing between the sync and the flush transaction is in the
@@ -34745,17 +34745,17 @@ the read-only remount (`:3594`) is already under `s_umount` and holds no
 port lock, and `hammer2_sync()` itself (`:4564`); the snapshot's was the
 one site.
 
-Harness `d808a2fd`: `H2_LEASE_SNAPIOC=1` adds a guest step `iocsnap` to
+Harness `7ce16ad8`: `H2_LEASE_SNAPIOC=1` adds a guest step `iocsnap` to
 the idle cell after the clean `fsync`, a snapshot ioctl on the holder L's
 `ROOT` after L has remounted its `CL` read-write and served the replica's
 polls, so the three edges form in one boot; the check reads the ioctl's
-status 0 and the snapshot listed. Documents `7f5d7dff` (17 citations
-remapped from `2aa29a26`, `remap-2aa29a26.out`, one more and seven
+status 0 and the snapshot listed. Documents `a1f341b9` (17 citations
+remapped from `a94a420b`, `remap-2aa29a26.out`, one more and seven
 harness citations by hand with each line's text compared at base and tip;
 the origin row, the `XXX` count 81 to 83 for `hammer2_ioctl.c` and 911 to
-913 in all; the porting note's paragraph) and `8691fbeb` (the testing
+913 in all; the porting note's paragraph) and `b29f1fe8` (the testing
 row). Expected readings in `p8-notes/lease16/expected.md`, written before
-the trial. Trial 1 at `d808a2fd` (`trial1.log`) read them: the control
+the trial. Trial 1 at `7ce16ad8` (`trial1.log`) read them: the control
 exit 1 on the holder's kernel report alone, the cycle naming
 `h2dev_bulk`, `s_umount_key#43` and `h2_mnt`
 (`fixtures/wire-run-20261214-011001-b.klog`) with the ioctl itself rc 0
@@ -34763,10 +34763,10 @@ and listed; the fix 39 of 39 twice; the frozen arm 43 of 43.
 
 ### Readings
 
-The batch `final.sh 8691fbeb` (`final.log`, 09:25Z to 11:24Z), both guests
+The batch `final.sh b29f1fe8` (`final.log`, 09:25Z to 11:24Z), both guests
 at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless named;
-control modules of `2aa29a26` (1.0.151) `a08ebc67b535ba9c` debug and
-`e5656c142fc0db56` KASAN, `9521dd49`'s LOCKDEBUG module `c114dc1e5698e661`
+control modules of `a94a420b` (1.0.151) `a08ebc67b535ba9c` debug and
+`e5656c142fc0db56` KASAN, `e10b882a`'s LOCKDEBUG module `c114dc1e5698e661`
 for `ioctl-remote` (sha256, first 16).
 
 | run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
@@ -34793,7 +34793,7 @@ kernel report in the two control holders alone, each the cycle
 ### Review and instruments
 
 Code review round 1 (role:reviewer, brief `review-code-round1-brief.md`,
-over `2aa29a26..8691fbeb`) returned SIGN-OFF with no finding; its claims
+over `a94a420b..b29f1fe8`) returned SIGN-OFF with no finding; its claims
 were read at their lines by the author (`review-code-round1-dispositions.md`):
 `bulklk` serializes snapshots only, the ioctl enters the snapshot with no
 port lock, and the sync under the ioctl's write reference keeps the order
@@ -34801,7 +34801,7 @@ port lock, and the sync under the ioctl's write reference keeps the order
 `bulklk`, stated above. One round: nothing in `src/` came from it.
 W=1 0 on the four trees with and without `HAMMER2_INVARIANTS`, analyzer 16
 and smatch 59 with 0 differing from 1.0.151's sets, compile database 24
-(`host-instruments-9521dd49.log`). `src/` has not moved since `9521dd49`.
+(`host-instruments-9521dd49.log`). `src/` has not moved since `e10b882a`.
 
 ### Left open
 
@@ -34825,7 +34825,7 @@ remount ends and fail it, that a frozen filesystem's sync would wait, and
 that a waiting sync holds `s_umount` shared against an unmount for the
 bound. Round 3's fixes were left to the code review.
 
-`80d6bf6f` splits `hammer2_sync_fs()`: the body commits through
+`a9786835` splits `hammer2_sync_fs()`: the body commits through
 `hammer2_fsync_commit()` when `wait` is set, as `fsync` does, and hands
 back the ticket that commit took; the caller waits on it in
 `hammer2_lease_ack_wait()`, with the same bound and errnos as `fsync`,
@@ -34839,7 +34839,7 @@ the body and never wait. `sync(2)`, suspend and `emergency_sync()` wait
 on a holder as `syncfs` does, their errno discarded, which the design
 accepted as an NFS client's commit is.
 
-Harness `86148ed9`: `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=syncfs`, L the
+Harness `706c1b90`: `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=syncfs`, L the
 holder, H the replica, `lease_ack_ms` 10000. L's `syncfs` beside four
 `fsync` writers must return 0 within the bound with its file named on H's
 device; with the link hung up it must answer `ETIMEDOUT` in 10 to 12 s;
@@ -34849,25 +34849,25 @@ Expected readings in `p8-notes/lease17/expected.md`, written before the
 trial, with four controls, each a module with one mutation
 (`ko.py`): the wait removed, the `s_active` test removed, the frozen
 test removed, and the remount's sync put back on `sync_filesystem()`.
-Trial 1 at `86148ed9` (`trial1.log`, debug) read them, with two
+Trial 1 at `706c1b90` (`trial1.log`, debug) read them, with two
 amendments recorded beside them before the batch: the `nofrozen` control
 failed its check through the freeze itself, `freeze_super()`'s own sync
 waiting the bound and failing the freeze, and the `remount` control
 failed the hint count as well as the `ended` check, its own remount's
 waiting sync sending a third hint with the link hung up. Documents
-`3801d59f` (84 citations remapped from `8691fbeb`,
+`ccb9a457` (84 citations remapped from `b29f1fe8`,
 `remap-8691fbeb.out`, one rewritten by hand and six harness citations
 moved with each line's text compared at base and tip; the origin row;
 the lease note's as-built paragraph and its section 9 sentence on
 `sync(2)`; the porting note; the testing row; the capabilities,
-security, user guide and status snapshot sentences) and `662d1eb3`
+security, user guide and status snapshot sentences) and `33864503`
 (checkpatch 1,850 to 1,852, two `return (x);`).
 
 ### Readings
 
-The batch `final.sh 662d1eb3` (`final.log`, 15:55Z to 18:20Z), both guests
+The batch `final.sh 33864503` (`final.log`, 15:55Z to 18:20Z), both guests
 at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless named;
-control modules of `86148ed9` built by `ko.py` (sha256, first 16, in
+control modules of `706c1b90` built by `ko.py` (sha256, first 16, in
 `ko17.out` and `ko17-kasan.out`), the tip's LOCKDEBUG module
 `ee461a2369f375d0` for `ioctl-remote`.
 
@@ -34900,7 +34900,7 @@ their amendments from trial 1. No core file; no kernel report and
 
 ### Review and instruments
 
-Code review round 1 (role:reviewer, over `8691fbeb..86148ed9`, brief
+Code review round 1 (role:reviewer, over `b29f1fe8..706c1b90`, brief
 `review-code-round1-brief.md`) returned SIGN-OFF with no blocking finding
 after one resume; its claims were read at their lines by the author
 (`review-code-round1-dispositions.md`): the unmount and freeze lines
@@ -34912,7 +34912,7 @@ controls by their mutations; the trial and the batch ran them. One
 round: nothing in `src/` came from it. W=1 0 on the four trees with and
 without `HAMMER2_INVARIANTS`, analyzer 16 and smatch 59 with 0 differing
 from 1.0.152's sets, compile database 24
-(`host-instruments-662d1eb3.log`). `src/` has not moved since `80d6bf6f`.
+(`host-instruments-662d1eb3.log`). `src/` has not moved since `a9786835`.
 
 ### Left open
 
@@ -34935,7 +34935,7 @@ and its expected readings (`p8-notes/lease18/design-reading.md`) were
 written before any run and reviewed once (FIX-FIRST; dispositions in
 `review-design-round1-dispositions.md`).
 
-`994058c6`: a replica's `VERIFIED` carries its device's `allocator_free`
+`a38f2d19`: a replica's `VERIFIED` carries its device's `allocator_free`
 in the request's `key_beg` and `free_reserved` in `key_end`, which only
 `LEASETERM` reads otherwise. The holder records its own device's
 `allocator_free` after the PMPSYNC snapshot it takes for the peer, and a
@@ -34944,12 +34944,12 @@ reserve and the term. `hammer2_lease_enospace()`, one `/* Linux */` call
 after the carried loop, takes the difference off the holder's free space
 and raises the reserve to the replica's, so bytes the holder commits
 after the cut are charged before the next `VERIFIED`. A reserve of 0, an
-older replica's, carries no figure. `d0867d0e`: the figure holds only
+older replica's, carries no figure. `e872e4e4`: the figure holds only
 while the lease slot's link can carry a request, read by the call's own
 test (`hammer2_rconn_dead()`, factored out of `hammer2_rcall_start()`),
 since a relay hang-up leaves the remote state open until a reconnect.
 
-Harness `24a53b10`: `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=full`, L the
+Harness `5a69b3e7`: `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=full`, L the
 holder and H the replica, H's `ROOT` filled to `H2_LEASE_KEEP` (128) MiB
 above its reserve after L's election, L's `fsync` of 1 MiB credited with
 H's figure, then one arm of `H2_LEASE_FULL`: `full`, `flushed`,
@@ -34957,12 +34957,12 @@ H's figure, then one arm of `H2_LEASE_FULL`: `full`, `flushed`,
 
 ### What trial 1 found
 
-Trial 1 at `24a53b10` (`trial1.log`, debug) read `oldpeer`, `nolink` and
+Trial 1 at `5a69b3e7` (`trial1.log`, debug) read `oldpeer`, `nolink` and
 the three controls as predicted, and three failures:
 
 - `full` failed the relay's header check alone: 8 matches of the dmsg
   header's four bytes in 14,549,523,889 bytes of TLS traffic, which
-  chance puts at 3.4. `90cb86fc` bounds the count at four times chance
+  chance puts at 3.4. `84c4d204` bounds the count at four times chance
   plus 8 each way; the kept plaintext runs read 2,908 and 1,862 headers
   in 11 MB against a bound of 8.
 - `flushed` failed both its checks, and the cause was in the tree.
@@ -34972,7 +34972,7 @@ the three controls as predicted, and three failures:
   with H frozen the write itself answered `ETIMEDOUT` at 29 MiB, H's room
   less twice its reserve. The same wait made `full` take 122 s, 142
   credits and 14.5 GB through the relay for a 168 MiB fill, one round per
-  write, and it ran inside the write's freeze count. `4785467a` splits
+  write, and it ran inside the write's freeze count. `a407a54c` splits
   the vop: `hammer2_fsync_file()` is its body and returns the commit's
   ticket, `hammer2_vop_fsync()` waits on it, and the promotion calls the
   body alone. A caller's own `O_DSYNC` or `O_SYNC` write still waits.
@@ -34983,19 +34983,19 @@ the three controls as predicted, and three failures:
   (`fixtures/wire-run-20261214-233833-a.klog`). Two earlier fixes cleared
   the PFS root chain's `pmp` and the chains of every inode still hashed;
   an evicted inode's chain the flush could not finish is neither.
-  `c5362a17` (`hammer2_pfs_unbind_chains()`, `XXX`) clears the `pmp` of
+  `57142a61` (`hammer2_pfs_unbind_chains()`, `XXX`) clears the `pmp` of
   every chain in memory under the root before the root is dropped.
 
 Both fixes and their controls were written into the design reading before
-trial 2. Trial 2 at `c5362a17` (`trial2.log`, debug) read every arm and
+trial 2. Trial 2 at `57142a61` (`trial2.log`, debug) read every arm and
 control as predicted: `full` refused at the same 168 MiB in 1,919 ms with
 3 credits and 178 MB through the relay; `flushed` W1 whole, W2 refused
 after 66 MiB; `late` clean, with 8 failed flushes and 9 PFS frees at B's
-unmount; the module of `7705bd00` faults at the same address in `late`,
+unmount; the module of `3e603e27` faults at the same address in `late`,
 so the fault predates F1.
 
-Documents `10f80fd9` (citations remapped from `7705bd00`, `90cb86fc` and
-`4785467a`, `remap-*.out`, one rewritten by hand and seven harness
+Documents `863ba001` (citations remapped from `3e603e27`, `84c4d204` and
+`a407a54c`, `remap-*.out`, one rewritten by hand and seven harness
 citations moved with each line's text compared; origin rows; XXX table
 914; checkpatch 1,852 to 1,861 with its reasons; the lease note's as-built
 and departure paragraphs and its section 12 row; the porting note; the
@@ -35003,7 +35003,7 @@ testing row; the operator pages).
 
 ### Readings
 
-The batch `final.sh c5362a17` (`final.log`, 08:27Z to 11:36Z), both
+The batch `final.sh 57142a61` (`final.log`, 08:27Z to 11:36Z), both
 guests at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless
 named, F1's arms under `H2_LEASE=full H2_LEASE_FULL=<arm>`; control
 modules built by `ko.py` (sha256, first 16, in `final.log`), the tip's
@@ -35017,7 +35017,7 @@ the holder, H the replica, whichever guest each was.
 | `oldpeer` | 36 of 36: 512 MiB admitted | 36 of 36 |
 | `nolink` | 37 of 37 (its harness output overwritten, below) | 37 of 37: H detached, the hint refused, 512 MiB admitted |
 | `late` | 38 of 38: 256 MiB admitted on a 59 MiB room, `ETIMEDOUT` in 11,094 ms, H verified 0 and kept its target, both images clean; no failed flush at either unmount | 38 of 38, 11,952 ms; no failed flush |
-| `full`, module of `7705bd00` | exit 1 on the two subject checks: 512 MiB admitted, the `fsync` `ETIMEDOUT` in 122,080 ms | the same, 125,893 ms |
+| `full`, module of `3e603e27` | exit 1 on the two subject checks: 512 MiB admitted, the `fsync` `ETIMEDOUT` in 122,080 ms | the same, 125,893 ms |
 | `flushed`, `absolute` | exit 1 on W2's check alone: 102 MiB admitted | the same |
 | `nolink`, `nolinktest` | exit 1 on its check alone: refused `ENOSPC` at 167 MiB | the same |
 | `flushed`, `promotewait` | exit 1 on both `flushed` checks: W1's write `ETIMEDOUT` at 29 MiB in 20,693 ms, W2 1 MiB | the same, 20,972 ms |
@@ -35043,7 +35043,7 @@ runs of the increment the replica's unmount logged 9, 9, 9 and 8 failed
 flushes (trial 1's tip, trial 2's `nounbind`, base and tip) and 0 in the
 batch's four: whether the replica's pass leaves dirty chains for the
 unmount is timing, and a run without them reads nothing about
-`c5362a17`. And the F1 `nolink` arm on debug and the lease cell of the
+`57142a61`. And the F1 `nolink` arm on debug and the lease cell of the
 same name both wrote `final-nolink-c5362a17.out`, so the arm's harness
 output is the cell's; its `final.log` line (37 of 37) stands, and its
 klogs are `fixtures/wire-run-20261215-003806-{a,b}.klog`. `klogscan.sh`
@@ -35071,7 +35071,7 @@ trial 1's instruction and offset.
 kernel (`unbind-runs.log`, `unbind-v2-*-r<n>.out`, 11:46Z to 11:57Z).
 Every run's premise was the same, 10 failed flushes before the last
 unmount. The module without the walk (twice per kernel) and the module
-of `7705bd00` (once per kernel) printed "holds freed pmp" and faulted in
+of `3e603e27` (once per kernel) printed "holds freed pmp" and faulted in
 every run: on debug a page fault at `hammer2_flush_core+0x45f`, on KASAN
 "vmalloc-out-of-bounds in hammer2_flush_core" (the PFS is vmalloc'd), and
 `rmmod` then refused the module as in use. The tip (three runs per
@@ -35081,7 +35081,7 @@ unloaded.
 
 ### Review and instruments
 
-Code review round 1 (role:reviewer, over `7705bd00..c5362a17`, brief
+Code review round 1 (role:reviewer, over `3e603e27..57142a61`, brief
 `review-code-round1-brief.md`) returned FIX-FIRST on one finding, which
 the author refused at its lines with the other three
 (`review-code-round1-dispositions.md`): `hammer2_pfs_bdev()` hands out a
@@ -35091,7 +35091,7 @@ ran on trial 2 alone; nothing in `src/` came from it, and no second round
 was dispatched. W=1 0 on the four trees with and without
 `HAMMER2_INVARIANTS`, analyzer 16 and smatch 59 with 0 differing from
 1.0.153's sets, compile database 24 (`host-instruments-c5362a17.log`).
-`src/` has not moved since `c5362a17`.
+`src/` has not moved since `57142a61`.
 
 ### Left open
 
@@ -35129,7 +35129,7 @@ The clock rate was read first (`p8-notes/lease19/rho.py`,
 `kvm-clock`, so the reading bounds this fleet and nothing else; `ρ` in
 the note stays at the 500 ppm a slewed clock is allowed.
 
-`349d76ff`: a replica's work item, armed beside the keepalive at
+`27c5f5f4`: a replica's work item, armed beside the keepalive at
 `hammer2_remote_resume()` and `hammer2_remote_connected()` and disabled
 at the link's end, sends a `LNK_PING` transaction every `L/4` carrying
 its lease record, `L` being `remote_timeout_ms` as the holder read it
@@ -35146,44 +35146,44 @@ none, which the message core otherwise refuses as a reused state.
 
 ### What trial 1 found
 
-Trial 1 at `a83bd0d5` (`trial1.log`, debug) read the holder anchoring 11
+Trial 1 at `b3b4d6a7` (`trial1.log`, debug) read the holder anchoring 11
 renewals and the replica recording none: the answer carried the
 holder's record as the election published it, before the grant writes
 the term, so every answer named term 0 and the replica's callback, which
 takes only an answer naming its own term, refused all of them. The
 answer's buffer was also allocated at its length while the message core
 sends, checksums and frees the 64-byte aligned length, 48 bytes past the
-allocation. `5d4c7f68` sends a 32-byte answer naming the cluster, the
+allocation. `6d5c361e` sends a 32-byte answer naming the cluster, the
 term and `L` from the clock and allocates both buffers at the aligned
 length, as every other auxiliary sender in the tree already did.
 
-Trial 2 at `5d4c7f68` (`trial2.log`; the run was made at the same tree
+Trial 2 at `6d5c361e` (`trial2.log`; the run was made at the same tree
 before the commit's message was reworded, its outputs renamed with the
 new hash) read every run as its header: `renew` 37 of 37, the holder
 anchoring 12 (11 aged, 1 first) and the replica recording 12; both
 `oldpeer` directions and `noanchor` failing their own checks alone;
 `mount` 37 of 37.
 
-Harness `a83bd0d5`, `f2734538`: `cluster-wire.sh H2_WIRE_TLS=1
+Harness `b3b4d6a7`, `53946fbb`: `cluster-wire.sh H2_WIRE_TLS=1
 H2_LEASE=renew`, L elected by its remount, the link held 30 s, the
 relay's hang-up, 10 s more. Five checks: the election; L anchors at
 least 10 aged renewals from H's serial, each under 3.75 s; H records as
 many serving answers of `L` 10,000 ms within one, on the serial it
 granted on; renewals counted before the hang-up and none after on
 either side; the media. Controls: each side alone on the module of
-`59f4eeb2`, which sends and answers no renewal, and both sides without
+`b26c4563`, which sends and answers no renewal, and both sides without
 the holder's anchor write.
 
-Documents `0095c247`: the lease note's section 8 as built, with the
+Documents `f3f9a74f`: the lease note's section 8 as built, with the
 reading of the clock rate; the testing row; origin rows; the `XXX`
 table 915; the DEFER ledger row for `DEFER(a second lease cluster on one
 link)`; checkpatch 1,861 to 1,871 with its reasons; 76 citations
-remapped from `59f4eeb2` and `a83bd0d5`, and seven harness citations
+remapped from `b26c4563` and `b3b4d6a7`, and seven harness citations
 moved by hand with each line's text compared.
 
 ### Readings
 
-The batch `final.sh 0095c247` (`final.log`, 08:40Z to 11:46Z), both guests at
+The batch `final.sh f3f9a74f` (`final.log`, 08:40Z to 11:46Z), both guests at
 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless named, F1's
 arms under `H2_LEASE=full H2_LEASE_FULL=<arm>`; control modules built by
 `ko.py` (sha256, first 16, in `final.log`), the tip's LOCKDEBUG module
@@ -35193,7 +35193,7 @@ whichever guest each was.
 | run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
 |---|---|---|
 | `renew` | 37 of 37: B, the holder, anchored 12 renewals from A (11 aged, the longest 2,560 ms), A recorded 12 | 37 of 37: B anchored 13 (12 aged, 2,564 ms), A recorded 13 |
-| `renew`, B on the module of `59f4eeb2` | exit 1 on the anchor, count and hang-up checks: B, the old module, held; no renewal line on either side | the same three: A held, the old module the replica |
+| `renew`, B on the module of `b26c4563` | exit 1 on the anchor, count and hang-up checks: B, the old module, held; no renewal line on either side | the same three: A held, the old module the replica |
 | `renew`, A on that module | exit 1 on the same three: B held, A the old replica | the same three: B held |
 | `renew`, both without the anchor write | exit 1 on the anchor check alone: A held, 12 renewals "anchor unset", B recorded 12 | the same: B held, 12 unset, A recorded 12 |
 | `full`, `flushed`, `oldpeer`, `nolink`, `late` | 37, 37, 36, 37, 38 | 37, 37, 36, 37, 38 |
@@ -35230,13 +35230,13 @@ with 0 kernel reports and 0 "unable to fsync inode"
 
 ### Review and instruments
 
-Code review round 1 (`slot:opus`, over `59f4eeb2..5d4c7f68` as it stood
+Code review round 1 (`slot:opus`, over `b26c4563..6d5c361e` as it stood
 before its message was reworded, the same tree, brief
 `review-code-a-round1-brief.md`)
 returned a report opening FIX-FIRST and ending SIGN-OFF, saved as it
 came. Of its four findings one held: the hang-up check asked only that
 the count taken after the hang-up be non-empty, and a count of 0 is, so
-it passed on a pair that never renewed. `f2734538` requires renewals
+it passed on a pair that never renewed. `53946fbb` requires renewals
 before the hang-up; replayed on trial 2's counts it fails both
 `oldpeer` runs and passes the tip and `noanchor`. The other three were
 refused at their lines (`review-code-a-round1-dispositions.md`):
@@ -35247,7 +35247,7 @@ and the keepalive control is never built for a lease cell. Nothing in
 W=1 0 on the four trees with and without `HAMMER2_INVARIANTS`, analyzer
 16 and smatch 59 with 0 differing from 1.0.154's sets, compile database
 24 (`host-instruments-0095c247.log`). `src/` has not moved since
-`5d4c7f68`.
+`6d5c361e`.
 
 The reverts gate failed on the fix's first message, which stated the
 defect in none of its reason words and omitted that trial 1 found it;
@@ -35286,7 +35286,7 @@ the predicate's rule changed so that an unset bound serves a renewal
 (`review-design-b-round1-dispositions.md`). The section "Revised before
 the trial" records two changes the code forced on the controls, below.
 
-`dc04b709`: the holder's clock gains the bound, a lapsed flag and a
+`2347c386`: the holder's clock gains the bound, a lapsed flag and a
 delayed work item. `hammer2_lease_until_locked()` sets the bound `L`
 after `h_m`, the newest member anchor that `k - 1` members' anchors, its
 own included, are at or after, and arms the work for it.
@@ -35300,17 +35300,17 @@ once when it runs past the bound and re-arms when a renewal moved it.
 The clock's teardown disables the work before `kfree_rcu()`. A replica
 logs a refusing answer and anchors nothing. Under `HAMMER2_LOCKDEBUG`,
 `lease_renew_hold_ms` holds the replica's next renewal once.
-`a4f05ef9` marks at the serve the refusal section 14 asks of a holder
-whose device is in error, `DEFER(row 8's shutdown state)`. `f64b2d34`
-answers two checkpatch findings in the new code. `c18b40d8` stores the
-clock pointer plainly again: `dc04b709` had written it through
+`2c9a5f99` marks at the serve the refusal section 14 asks of a holder
+whose device is in error, `DEFER(row 8's shutdown state)`. `31ddc5e0`
+answers two checkpatch findings in the new code. `01ca9a6d` stores the
+clock pointer plainly again: `2347c386` had written it through
 `RCU_INIT_POINTER()` and `rcu_assign_pointer()`, which sparse refuses on a
 pointer not marked `__rcu`, and the syntax gate failed. No RCU reader
 loads it: the serve walks `hammer2_lease_clocks`, whose
 `list_add_rcu()` publishes the clock. The gate was first run on this
 source after the trial, at the merge of 1.0.155.
 
-Harness `cb5700ee`, `b259947f`: `cluster-wire.sh H2_LEASE=lapse`, the
+Harness `97c4473c`, `86c6303f`: `cluster-wire.sh H2_LEASE=lapse`, the
 `renew` cell's start, then H's next renewal held 13 s on a live link;
 checks the election, at least 10 anchors before the hold, one lapse
 printed by the work 10,000 to 10,999 ms after the newest anchor, no
@@ -35330,13 +35330,13 @@ the grant's anchor, cannot fail in the renewal mode, where the first
 renewal anchors in the grant's place; it runs in the grant mode.
 
 Which guest holds is the harness's choice, the lower of the two lease
-fsids, so the module of `59f4eeb2` may be either side: as the replica
+fsids, so the module of `b26c4563` may be either side: as the replica
 the holder still lapses from its grant's anchor and the bound's check
 passes, as the holder there is no clock and it fails.
 
 ### Trial
 
-Trial 1 at `f64b2d34` (`trial1.log`, debug, 11:46Z to 12:14Z; reading in
+Trial 1 at `31ddc5e0` (`trial1.log`, debug, 11:46Z to 12:14Z; reading in
 `trial1-reading.md`, 18 klogs with no kernel report) read every run as its
 header: `lapse` and `lapse-grant` 38 of 38, the lapse by the work at
 10,467 and 10,155 ms; `renew` 38 of 38, its lapse after the hang-up at
@@ -35347,12 +35347,12 @@ serve at 15,808 ms; `noserve` failing the bound's and both refusal checks
 with 15 renewals anchored; `nofirst` failing the grant's and both refusal
 checks, its held renewal logged "first"; `mount` 37 of 37. The renewal
 mode's `lapse` logged no "first" renewal: the grant's anchor was set
-before H's first renewal arrived. The trial ran before `c18b40d8`, which
+before H's first renewal arrived. The trial ran before `01ca9a6d`, which
 changes two stores of the clock pointer and nothing the cells read.
 
 ### Readings
 
-The batch `final.sh c18b40d8` (`final.log`, 12:27Z to 16:07Z), both guests
+The batch `final.sh 01ca9a6d` (`final.log`, 12:27Z to 16:07Z), both guests
 at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless named, F1's
 arms under `H2_LEASE=full H2_LEASE_FULL=<arm>`; control modules built by
 `ko.py` (sha256, first 16, in `final.log`), the tip's LOCKDEBUG module
@@ -35365,7 +35365,7 @@ anchor to its lapse line, on L's clock.
 | `lapse` | 38 of 38: A held, anchored 12 renewals, lapsed by its work at M 10,013, refused 3, B logged 3 refusals and no renewal after | 38 of 38: B held, 12 anchored, M 10,273 by the work, refused 4, A logged 4 |
 | `lapse`, grant mode | 38 of 38: B held, anchored no renewal, M 10,321 from the grant's anchor, refused 4, A logged 4 | 38 of 38: B held, none anchored, M 10,495, refused 5, A logged 5 |
 | `renew` | 38 of 38: A held, 12 anchored, after the hang-up M 10,397 by the work, no refusal | 38 of 38: A held, 12 anchored, M 10,257, no refusal |
-| `renew`, B on the module of `59f4eeb2` | exit 1 on the anchor, count and hang-up checks: A held and lapsed from its grant's anchor at M 10,153, B the old replica | exit 1 on those and the bound's check: B, the old module, held |
+| `renew`, B on the module of `b26c4563` | exit 1 on the anchor, count and hang-up checks: A held and lapsed from its grant's anchor at M 10,153, B the old replica | exit 1 on those and the bound's check: B, the old module, held |
 | `renew`, A on that module | exit 1 on the anchor, count, hang-up and bound's checks: A, the old module, held | the same four: A held |
 | `lapse`, without the work's arming | exit 1 on the bound's check alone: B held, the lapse found by the serve at M 15,744, refused 3 | the same: B held, by the serve at M 15,618, refused 4 |
 | `lapse`, without the work's arming and the serve's test | exit 1 on the bound's and both refusal checks: A held, 15 anchored, no lapse line, no refusal | the same: A held, 16 anchored |
@@ -35403,7 +35403,7 @@ core file was written.
 
 ### Review and instruments
 
-Code review round 1 (`role:reviewer`, over `0095c247..f64b2d34`, brief
+Code review round 1 (`role:reviewer`, over `f3f9a74f..31ddc5e0`, brief
 `review-code-b-round1-brief.md`) returned SIGN-OFF citing no line and
 misdescribing the serve's RCU readers; it was set aside and the author
 read its five questions at the lines (`review-code-b-round1-dispositions.md`).
@@ -35449,7 +35449,7 @@ the holder at the bound is row 8's. The design and its expected readings
 before any code and reviewed once on `slot:opus`
 (`review-design-c-round1-dispositions.md`).
 
-`58a99303`: `W = L (1 + ρ) / (1 - ρ)` with `ρ` 500 ppm, so
+`2ce7090b`: `W = L (1 + ρ) / (1 - ρ)` with `ρ` 500 ppm, so
 `hammer2_lease_wait(10000)` is 10,012 jiffies at HZ 1000. The device's
 remote state (`struct hammer2_remote`, under `rm->lock`) keeps a promise:
 a renewal's serving pong anchors it with the pong's `L`, a served
@@ -35467,7 +35467,7 @@ returns `EAGAIN` and a signal `EINTR`. A refused first asking has already
 committed the candidate's own next term, so a waited election ends at
 term 3 where it had ended at term 2. Checkpatch 1,874 to 1,882.
 
-Harness `71a294f6`: `cluster-wire.sh H2_LEASE=wait`, L elected at term 1,
+Harness `e628b1f0`: `cluster-wire.sh H2_LEASE=wait`, L elected at term 1,
 H renewing it 30 s, L's read-only remount ending the term, then L's
 read-write remount; `H2_LEASE_WAIT=open` hangs the pair up and closes and
 opens H's device between, so the refusal is the setup's. Seven checks of
@@ -35484,7 +35484,7 @@ by the device's setup, and grants it again after the milliseconds named.
 
 ### Trial
 
-Trial 1 at `71a294f6` (`trial1.log`, debug, 18:46Z to 19:07Z) read every
+Trial 1 at `e628b1f0` (`trial1.log`, debug, 18:46Z to 19:07Z) read every
 run's checks as `expected-c.md`: `wait` 39 of 39, H refusing "by a
 renewal" with 9,334 ms left and serving term 3 11,035 ms after its newest
 renewal, 1,023 ms after the refusal's end; `wait-open` 41 of 41, refused
@@ -35498,11 +35498,11 @@ bound is under 10,000 and held.
 
 ### Readings
 
-The batch `final.sh 42d38e11` (`final.log`, 19:12Z to 23:06Z), both guests
+The batch `final.sh 2982a264` (`final.log`, 19:12Z to 23:06Z), both guests
 at 7.3.8, `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` unless named, the
 wait cell's arms under `H2_LEASE=wait H2_LEASE_WAIT=<arm>`; control
-modules built by `ko.py` from `58a99303` (sha256, first 16, in
-`final.log`), the old peer the module of `59f4eeb2`. L is the holder and
+modules built by `ko.py` from `2ce7090b` (sha256, first 16, in
+`final.log`), the old peer the module of `b26c4563`. L is the holder and
 H the voter, whichever guest each was; times are on H's clock, from the
 `wtimes` lines.
 
@@ -35513,7 +35513,7 @@ H the voter, whichever guest each was; times are on H's clock, from the
 | `wait`, both on `nowait` | exit 1 on its four checks: A elected term 2 at once, B served it 681 ms after its newest renewal, no refusal | the same four: B elected term 2, A served it 2,868 ms after |
 | `wait` open, both on `noopen` | exit 1 on its five: B's setup named term 0, A elected term 2, B served it 548 ms after the setup | the same five: B's setup term 0, served 1,851 ms after |
 | `elect`, `restart`, `join` | 37, 39, 39: each second election waited 10,024 ms and ended at term 3; the refusals "by a grant", 9,120, 8,628 and 8,886 ms left | 37, 39, 39: waited 10,024 ms, term 3; `elect` and `restart` "by a grant", 7,999 and 6,940 ms left, `join` "by a renewal", 8,589 ms left |
-| `renew`, B on the module of `59f4eeb2` | exit 1 on the anchor, count, hang-up and bound's checks: B, the old module, held | exit 1 on the anchor, count and hang-up checks: A held, B the old replica |
+| `renew`, B on the module of `b26c4563` | exit 1 on the anchor, count, hang-up and bound's checks: B, the old module, held | exit 1 on the anchor, count and hang-up checks: A held, B the old replica |
 | `renew`, A on that module | exit 1 on the anchor, count and hang-up checks: B held, A the old replica | exit 1 on those and the bound's check: A, the old module, held |
 | `lapse`, its grant mode, `renew` | 38, 38, 38 | 38, 38, 38 |
 | `full`, `flushed`, `oldpeer`, `nolink`, `late` | 37, 37, 36, 37, 38 | 37, 37, 36, 37, 38 |
@@ -35543,7 +35543,7 @@ both guests shut off at the end.
 
 ### Review and instruments
 
-Code review round 1 on `slot:opus` over `84b431b6..71a294f6`, before the
+Code review round 1 on `slot:opus` over `f0cf8de0..e628b1f0`, before the
 batch read: FIX-FIRST with seven findings, each read at its line
 (`review-code-c-round1-dispositions.md`). Its one defect, the election's
 wait sized from jiffies used as milliseconds, is refuted at
@@ -35553,7 +35553,7 @@ refuted at the awk, where `srv` is the newest serve and the setup's age
 never reads the renewal. Two held: section 9's table lacked `EINTR`, and
 the note credited the holder's refusal of a served grant with keeping one
 holder of two masters, where the gather's compare does and no cell reaches
-that refusal. Both are documents, `7a4417a4`. The setup's promise for a
+that refusal. Both are documents, `dec8debd`. The setup's promise for a
 term only promised is its `DEFER`; the two check names and the empty
 milliseconds in `ioctl-remote.sh` are left. No `src/` or harness line
 moved, so no second round; the batch stands.
@@ -35598,7 +35598,7 @@ code and reviewed twice on `slot:opus`
 (the frontend window, the `whole` gate, the rule for K) are built.
 `sync_prune` stays 0 and still taints the kernel when set.
 
-`08eccd2b` and `81a35110`: a pruned verification keeps the target and
+`dcdd6c89` and `000aea3f`: a pruned verification keeps the target and
 counts `pruned_since`; the K-th such pass, once its pruned rounds verify,
 clears the prune threshold and runs one unpruned round on the same
 frozen snapshot. Every act of that round, and as built at the end every
@@ -35615,15 +35615,15 @@ parameter is cleared; a broken window prints "audit void"; a round that
 only failed or erred prints "audit unread". The audited pass's later
 rounds are unpruned, so it copies what it found and verifies whole.
 Whether the last round was unpruned gates the level record, the lease
-replica's commit and VERIFIED, and the target's delete. `81a35110`
+replica's commit and VERIFIED, and the target's delete. `000aea3f`
 changed the design after both review rounds, read while writing the
 harness: the first version printed an audit that only kept keys as
-clean, and `81a35110` counted every key the round kept. Review round 1
-showed that too wide (below, `0e63e489`). Checkpatch 1,882 to 1,883, the debug build's alter's KNF continuation line.
-`8f4add41` rewrites two comments; the debug module's `.text` equals
-`81a35110`'s (`text-identical-8f4add41.out`).
+clean, and `000aea3f` counted every key the round kept. Review round 1
+showed that too wide (below, `96b6416c`). Checkpatch 1,882 to 1,883, the debug build's alter's KNF continuation line.
+`505bd276` rewrites two comments; the debug module's `.text` equals
+`000aea3f`'s (`text-identical-8f4add41.out`).
 
-Harness `a392636c`, `bc327b16`: `cluster-sync.sh H2_PRUNE_K`,
+Harness `e34348c7`, `7909995e`: `cluster-sync.sh H2_PRUNE_K`,
 `H2_AUDIT=clean|alter|void|space` (phase 3c), the end and resume
 snapshot checks read against the target the last verification kept;
 `cluster-wire.sh H2_WIRE_PRUNE` with B's `sync_prune_k` 1 and an audit
@@ -35631,7 +35631,7 @@ check, and the lease cell `prune`.
 
 ### Trial
 
-Trial 1 at `bc327b16` (`trial1.log`, debug, modules of `81a35110`, 01:34Z
+Trial 1 at `7909995e` (`trial1.log`, debug, modules of `000aea3f`, 01:34Z
 to 03:13Z), fourteen arms against `expected.md`. As predicted:
 `audit-clean` 67 of 67 (2 pruned verifications kept, the third pass
 audited clean, the target listed 0 at its end), `wire-prune` 51 (the
@@ -35649,7 +35649,7 @@ its log:
   inode 0x400, which the frontend held in memory: its cluster kept the
   destroyed chain, `hammer2_chain_inode_find()` returned it ahead of the
   media's, and every later pass failed the restored inode ("is not the
-  deferred"), 19 unverified. `aeb2d70d` made the knob pass over an inode
+  deferred"), 19 unverified. `9c1d71d2` made the knob pass over an inode
   held in memory (debug builds only). That was read then as the knob's
   artifact, and it was not: trial 7 reached the same state with no knob
   (below), so this arm was the first sight of a defect of the snapshot
@@ -35660,12 +35660,12 @@ its log:
   device went into error. The harness had let the frontend onto the slave
   for the create and shut it out again, and `sync_slave_nofront` then
   skipped the inode's insert into the slave's tree
-  (`hammer2_inode_chain_ins()`). The debug knob's artifact; `b1c89f88`
+  (`hammer2_inode_chain_ins()`). The debug knob's artifact; `e5339070`
   keeps the frontend on the slave.
 - `lease-prune` and `lease-prune-nowhole` passed at 33 without reaching
   their subject: on a remote slave a pass over one file narrows, a narrowed
   verification adopts no generation, so no pass on H pruned, and the
-  premise wrote a variable `cluster-wire.sh` does not read. `711c6a48`.
+  premise wrote a variable `cluster-wire.sh` does not read. `f2480e07`.
 - `syncprune-nokeep` passed at 66: its pruned verifications deleted the
   target, but no check reads the slave between a pruned verification and
   the next whole one. Replaced in trial 2 by `audit-clean-nokeep`.
@@ -35673,10 +35673,10 @@ its log:
   with mark-old 0: a pruned verification before the backlog's unmount
   kept its target, the mount found it by name, and the interrupted pass
   rescanned every inode, so its stop depth counted the re-stamps and fell
-  before the set. `0ba470d5` reads that as could-not-run, as it already
+  before the set. `635054fd` reads that as could-not-run, as it already
   did after a backlog begun on an unverified pass.
 
-Of the twelve commits after `81a35110`, two touched `src/` (two comments,
+Of the twelve commits after `000aea3f`, two touched `src/` (two comments,
 and the alter, debug builds only) and seven the two harnesses; none of
 trial 1's failures was a defect of N8d's code, and the alter arm's was one
 of the module's.
@@ -35685,26 +35685,26 @@ Trials 2 to 7 (`trial{2..7}.log`, debug, `expected.md` amended before
 each). Each step below is a control that could not reach its subject, a
 module finding, or a harness defect, and says which.
 
-- Trial 2 (`f3b7e312`, modules of `81a35110`): `audit-alter` 67/0;
+- Trial 2 (`bd9495b3`, modules of `000aea3f`): `audit-alter` 67/0;
   `audit-void-nowindow` and `audit-clean-nokeep` exit 1 on their checks
   alone (missed 1 after 2; 12 pruned verifications and no audit);
   `audit-alter-noaudit` ran past the 600 s bound with its last unmount at
-  611 s (`714f4639` bounds a run by phase 3c's passes); the two lease
+  611 s (`3074e502` bounds a run by phase 3c's passes); the two lease
   cells void, H's 100-file pass having verified narrowed, which adopts no
-  generation (`8beef828` sets `sync_walks` 0 on H at the pruning step).
+  generation (`ae7e6cf7` sets `sync_walks` 0 on H at the pruning step).
 - Code review round 1 held twice on F2 (`review-code-round1-dispositions.md`):
   the window opened at the last pruned round, so a frontend write after
-  the cut read as a missed prune (`342c84fa` reads it before
+  the cut read as a missed prune (`b1ca6735` reads it before
   `hammer2_pfs_snapshot()`, knob `sync_audit_early_ms`, arm
   `H2_AUDIT=early`, control `earlywin`); and a key kept as newer counted
-  as a difference (`0e63e489` counts acts plus `kept_cut`, knob
+  as a difference (`96b6416c` counts acts plus `kept_cut`, knob
   `sync_prune_alter_raise`, arm `H2_AUDIT=raise`, control `newerdiff`).
 - Trial 3's raise arm (`cluster-run-20261216-201823.klog`): every pass
   after the raise read `newer` and none verified, a round that kept any
-  key having ended the rounds. Module finding: `70030391` ends the rounds
+  key having ended the rounds. Module finding: `96139e98` ends the rounds
   on a key kept absent or a round that acted on nothing, and a round that
   kept only newer keys and acted runs again.
-- Trial 4 (modules of `70030391`): the round-loop fix read (passes after
+- Trial 4 (modules of `96139e98`): the round-loop fix read (passes after
   the raise verify in 2 rounds); `audit-void` and `audit-alter` 67/0;
   `audit-void-nowindow`, `audit-clean-nokeep` and `audit-alter-noaudit`
   exit 1 on their checks alone; `lease-prune` 34/0;
@@ -35712,29 +35712,29 @@ module finding, or a harness defect, and says which.
   B's VERIFIED repeated a cut already credited and was refused ("cut 2ee
   not counted"), so L's fsync timed out, where the prediction had it
   credited. Three controls could not reach their subject: the raise knob
-  left its chain modified, so the count leg vetoed every pass (`7c17b4db`
+  left its chain modified, so the count leg vetoed every pass (`f1b37842`
   writes it through `hammer2_sync_flush()`, debug only); the early arm's
-  root create was compared by a pruned round (`1ba322e2`, then
-  `8f58f750`); and `audit-clean` read could-not-run because the backlog
-  began after a pruned verification (`5e0c9c1a`'s parent turns pruning
-  off for the backlog wait). `d1387b35` and `c7fbdb51` give the raise,
+  root create was compared by a pruned round (`0e7e363b`, then
+  `6bf0ffb6`); and `audit-clean` read could-not-run because the backlog
+  began after a pruned verification (`6b2720cd`'s parent turns pruning
+  off for the backlog wait). `84e008dc` and `70e90de8` give the raise,
   early, alter and clean checks a premise that their driver reached the
   pass it names.
-- Trial 5 (modules of `7c17b4db`): `audit-raise` 67/0,
+- Trial 5 (modules of `f1b37842`): `audit-raise` 67/0,
   `audit-raise-newerdiff` exit 1 on the raise check alone (missed 1 after
   2). `audit-raise-keptbreak` exit 0 where exit 1 was predicted: with the
   chain flushed every pass prunes over the range, so no round kept newer
-  and acted; `4d9010fb`'s parent adds an unpruned pass after the phase
+  and acted; `90a36312`'s parent adds an unpruned pass after the phase
   (`audit-newer-act`). `audit-early` deleted a file inside a directory,
   which a pruned round compared, and its could-not-run was hidden behind
-  a count failure; `8f58f750` deletes and restores a top-level entry in
+  a count failure; `6bf0ffb6` deletes and restores a top-level entry in
   the skipped root range and prints `void` beside a failure.
-- Trial 6 (`711e34ee`): the raise step waited for a pass, which was the
+- Trial 6 (`40ab82a1`): the raise step waited for a pass, which was the
   idle stamp's live pass; it copied 0x411 over the raised inode, so the
   step read void, and "every eligible pass prunes" failed on the passes
-  begun while the harness held the parameter at 0. `22d6e2f6` writes at
+  begun while the harness held the parameter at 0. `5b5b0825` writes at
   once and counts those passes.
-- Trial 7 (`6354052c`): `audit-raise` passed every raise and newer-act
+- Trial 7 (`2334a77a`): `audit-raise` passed every raise and newer-act
   check (clean 2 after 2; the unpruned pass kept 0x411 newer and verified
   in 2 rounds); `audit-raise-keptbreak` exit 1 on the newer-act check
   alone (verdict newer, rounds 1, acted 3), the control reaching its
@@ -35749,25 +35749,25 @@ module finding, or a harness defect, and says which.
   returns it ahead of the media's, and the snapshot arm's deferral, unlike
   the live arm's and upstream's, never repoints the live inode. Trial 1's
   alter arm had reached the same state through the knob. The check dates
-  from `3964363e`; module and N8d source are unchanged across trials 5 to
+  from `e518482a`; module and N8d source are unchanged across trials 5 to
   7, the harness's timing only moved. It is the next increment's (below).
 - `audit-early` reached could-not-run a third time in trial 7. With the
-  delete drivers spent, `f12ac81f` takes the difference from the alter and
-  makes the frontend act an unlink inside the hold; probe 1 at `f12ac81f`
+  delete drivers spent, `7b8cf873` takes the difference from the alter and
+  makes the frontend act an unlink inside the hold; probe 1 at `7b8cf873`
   read it could-not-run once more: the phase began with a pruned
   verification already counted, the one before the audit fed no range
   record (the alter's only site), and the hold fell in an audit with no
-  difference. `58177017` arms the hold once the alter's destroy is in the
+  difference. `8decb2a3` arms the hold once the alter's destroy is in the
   log; the stalechain trial read the arm at last, destroy at 207.0 s, hold
   217.3 s to 237.7 s in the next audit, verdict void with acted 3, and its
   earlywin control missed in the same order.
 
 ### Readings
 
-The batch `final.sh fefffa73` (`p8-notes/n8d/final.log`, 10:13Z to
+The batch `final.sh 33748874` (`p8-notes/n8d/final.log`, 10:13Z to
 15:34Z), both guests at 7.3.8, `cluster-sync.sh H2_PRUNE=1 H2_LOCKDEBUG=1
 H2_PRUNE_K=3 H2_AUDIT=<arm>` unless named; control modules built by
-`ko.py` from `2c5089f8`, whose `src/` is the tip's (sha256, first 16, in
+`ko.py` from `b813cbad`, whose `src/` is the tip's (sha256, first 16, in
 `final.log`).
 
 | run | `h2debug-7.3tls` | `h2kasan-7.3tls` |
@@ -35809,7 +35809,7 @@ Cores 0 throughout; both guests shut off at the end.
 R3's rule takes the largest of 4, 12 and 48 whose kept target holds
 under a quarter of the slave's reserve, 25,060,966 bytes here. The
 readings: 5,515,264 bytes in 4,093 blocks after 3 pruned verifications
-(trial 1, K 4, harness `bc327b16`), and 4,096 bytes in one block after
+(trial 1, K 4, harness `7909995e`), and 4,096 bytes in one block after
 11 and again after 47 (this batch, K 12 and K 48). The prediction, trial
 1's figure extrapolated in K, missed by four orders of magnitude. The
 reading counts the blocks the target's subtree references and `CL`'s does
@@ -35837,18 +35837,18 @@ round inheriting a narrowed key set, R5; a write in flight at the first
 sample, R6, the start and done counters; the K fallback, R7)
 (`p8-notes/n8d/review-design-round{1,2}-dispositions.md`). Code review,
 three rounds on `slot:opus`. Round 1 FIX-FIRST with twelve findings: F2
-held twice (the window opened too late, `342c84fa`; a key kept as newer
-counted as no difference, `0e63e489`), F1, F3, F4, F6, F7 and F10 refused
+held twice (the window opened too late, `b1ca6735`; a key kept as newer
+counted as no difference, `96b6416c`), F1, F3, F4, F6, F7 and F10 refused
 at their lines, the rest no defect. Round 2 FIX-FIRST: F1 to F3 refused at
 their lines, Q3 already fixed by trial 4's control work. Round 3, the last,
-SIGN-OFF with two nits: the round loop's comment rewritten in `e741f82a`
-(debug and KASAN modules byte-identical to `7c17b4db`'s), the early arm's
+SIGN-OFF with two nits: the round loop's comment rewritten in `4f751bc7`
+(debug and KASAN modules byte-identical to `f1b37842`'s), the early arm's
 label left (`p8-notes/n8d/review-code-round{1,2,3}-dispositions.md`).
 
-Instruments at `fefffa73`, whose source is N8d's with the following
+Instruments at `33748874`, whose source is N8d's with the following
 entry's fix on it: W=1 with `HAMMER2_LOCKDEBUG` on the four trees, and
 with `HAMMER2_INVARIANTS`, 0 lines; the analyzer's 16 candidates and
-smatch's 59 the same sets as at `58a99303`, the 1.0.157 source; the
+smatch's 59 the same sets as at `2ce7090b`, the 1.0.157 source; the
 compile database 24 entries (`p8-notes/stalechain/host-instruments-fefffa73.log`).
 
 ### Left open
@@ -35895,19 +35895,19 @@ inodes, 0x2886 to 0x2c1b, swept by the idle stamp's live pass during
 the bigdir write (`cluster-run-20261216-235619.klog`,
 `cluster-run-20261217-000725.klog`), with 19 and 17 unverified passes.
 N8d trial 1's alter arm had reached it on inode 0x400 through the debug
-knob, and `aeb2d70d` moved the knob off held inodes, which hid it.
+knob, and `9c1d71d2` moved the knob off held inodes, which hid it.
 
-`32318474` prints both chains' flags and tids and whether the inode is
-in memory at the mismatch. `55357710` adds `sync_prune_alter_held`
+`9fd66c6a` prints both chains' flags and tids and whether the inode is
+in memory at the mismatch. `33d5531c` adds `sync_prune_alter_held`
 (debug builds only), so the alter destroys an inode the frontend holds,
-and `d3a1f882` drives it from `cluster-sync.sh` as `H2_ALTER_HELD=1`.
-Probe 1 at `f12ac81f`, before any fix, read the candidate: 97 mismatch
+and `83604eb3` drives it from `cluster-sync.sh` as `H2_ALTER_HELD=1`.
+Probe 1 at `7b8cf873`, before any fix, read the candidate: 97 mismatch
 lines for 0x400, the found chain's flags `00002316` (`0x10`,
 `HAMMER2_CHAIN_DELETED`, set) with the inode held, the deferred chain's
 flags without it and its tid 0, and 23 unverified passes
 (`p8-notes/stalechain/probe1-alter-held-f12ac81f.out`).
 
-`2c5089f8` is the fix: a deleted chain found there is not a
+`b813cbad` is the fix: a deleted chain found there is not a
 replacement. `hammer2_sync_slave_chain()` releases it and its parent,
 and `hammer2_inode_repoint_deleted()` (`hammer2_inode.c`, the port's)
 tries the in-memory inode's lock, confirms the slot still holds a
@@ -35917,7 +35917,7 @@ held lock answers `EAGAIN` and leaves the key failed for the next round,
 so the change adds no wait and no lock order. A chain that is not
 deleted is still the frontend's replacement and stays failed.
 
-Trial 1 on `h2debug-7.3tls` at harness `fefffa73`, expectations written
+Trial 1 on `h2debug-7.3tls` at harness `33748874`, expectations written
 first (`p8-notes/stalechain/plan.md`, "Trial 1"; `trial1.log`):
 
 | arm | module | exit | reading |
@@ -35928,14 +35928,14 @@ first (`p8-notes/stalechain/plan.md`, "Trial 1"; `trial1.log`):
 | same | window opened at each pruned round | 1 | the audit check alone, verdict missed |
 
 0 kernel reports and 0 cores in the four runs. The final batch at
-`fefffa73` (the entry above) read the held alter on both kernels, 67 of
+`33748874` (the entry above) read the held alter on both kernels, 67 of
 67, one mismatch line each (217.8 s on debug, 274.7 s on KASAN), then the
 repoint at error 0 and none after; the module without the repoint exit 1
 on the audit check and the verify rounds, 23 unverified with 82 mismatch
 lines on debug and 20 with 147 on KASAN, each repoint at error 11
 (`p8-notes/n8d/final.log`).
 
-Code review, one round (`role:reviewer`, tree frozen at `fefffa73`):
+Code review, one round (`role:reviewer`, tree frozen at `33748874`):
 SIGN-OFF with no finding, thin on the harness. Its two claims about the
 code were read at their lines and hold: `hammer2_mtx_ex_try()` returns 0
 on success, and `hammer2_inode_repoint_one()` fills the slots up to an
@@ -35946,10 +35946,10 @@ once the master lacks the inode, which leaves the slot as the unlink did;
 upstream's live deferral repoints with no deleted test at all
 (`p8-notes/stalechain/review-round1-dispositions.md`).
 
-At `fefffa73` (source of `2c5089f8`, N8d's and this change together):
+At `33748874` (source of `b813cbad`, N8d's and this change together):
 W=1 with `HAMMER2_LOCKDEBUG` on the four trees, and again with
 `HAMMER2_INVARIANTS`, 0 warning or error lines; the analyzer's 16
-candidates and smatch's 59 the same sets as at `58a99303`, the 1.0.157
+candidates and smatch's 59 the same sets as at `2ce7090b`, the 1.0.157
 source, 0 rows differing; the compile database 24 entries
 (`p8-notes/stalechain/host-instruments-fefffa73.log`).
 
@@ -35962,7 +35962,7 @@ live pass on a source that is not idle) is its general form. Between the
 destroy and the next snapshot pass the frontend's slot for that element
 names a deleted chain, a window upstream has for one pass too.
 
-Reach on record: the mismatch line has printed since `3964363e`
+Reach on record: the mismatch line has printed since `e518482a`
 (2026-10-18), and 10 of the 3,716 kept kernel logs under `fixtures/`
 hold it, every one a run of 2026-12-17 under N8d's harness or this
 change's (`p8-notes/stalechain/kept-klogs-mismatch.out`). No
@@ -35974,7 +35974,7 @@ default pass; no harness drives that shape without the debug knob.
 
 A deadlock the status note carried as a candidate since stage 2b, reproduced
 for the first time by the N8d and stalechain final batch's
-`syncprune-debug` arm at `fefffa73`
+`syncprune-debug` arm at `33748874`
 (`fixtures/cluster-hang-20261217-040713.klog`,
 `p8-notes/n8d/syncprune-debug-hang-reading.md`). The idle stamp's live pass
 replaced a directory's slave inode chain and deferred it through
@@ -35994,23 +35994,23 @@ so the frontend waits on the slave element with the lock held
 (`p8-notes/livedefer/design-reading.md`, which also reads the thread's
 other inode locks: none is taken with a slave chain held).
 
-`0cf4f11a`: `hammer2_inode_get()` returns no inode to a caller naming its
+`bd6fcb15`: `hammer2_inode_get()` returns no inode to a caller naming its
 element (`idx >= 0`, the live deferral alone among its callers) when the
 inode lock is held, before it releases any element's hold, and drops the
 lookup's reference. The live arm frees the deferral record, fails the key,
 which keeps the pass's root unstamped, and goes on; the next live pass
 replaces and defers the inode again. Marked `XXX` in the carried function.
 None of the three BSD ports carries the synchronization thread.
-`6b014bae` adds the driver, debug builds only: `sync_live_defer_inum`
+`20770951` adds the driver, debug builds only: `sync_live_defer_inum`
 names an inode the live arm replaces with its tids equal, and
 `sync_live_defer_hold_ms` holds its slave chain that long before the
-deferral, once. `a80b6f45`: `cluster-sync.sh` `H2_LIVE_HOLD=1` names
+deferral, once. `f0e5bd40`: `cluster-sync.sh` `H2_LIVE_HOLD=1` names
 `set/`, makes a change so the idle stamp's live pass follows a snapshot
 pass, starts a create in `set/` through the cluster PFS inside the hold,
 and reads the create's return, the pass's "deferral left" line and a later
 idle line with the two roots equal.
 
-Trial 1 at `df82cada` on `h2debug-7.3tls` (7.3.8; `trial1.log`, the
+Trial 1 at `6d2eb70a` on `h2debug-7.3tls` (7.3.8; `trial1.log`, the
 expected readings in `expected.md` written before it). `livehold` exited 0
 at 68 checks: the create in the held directory returned status 0 when the
 20,000 ms hold ended, the pass left one deferral for the next pass, and a
@@ -36026,8 +36026,8 @@ named the batch hang's frame, `hammer2_xop_inode_mkdirent()`; the driver's
 create is a `touch`, so the frame differs and the two locks are the same.
 `default` exited 0 at 65.
 
-Final batch at `65cf484e` (the series merged with 1.0.159; `src/` equal to
-`a80b6f45`, which the script checked), `final.sh`, debug then KASAN, both
+Final batch at `19cb0e78` (the series merged with 1.0.159; `src/` equal to
+`f0e5bd40`, which the script checked), `final.sh`, debug then KASAN, both
 guests at 7.3.8, expected readings written before it (`expected.md`,
 "Final batch"):
 
@@ -36053,7 +36053,7 @@ kept hold no kernel report and no hung-task line
 log once a side, so it prints 14). Guests ended on `h2debug-7.3tls`, no
 QEMU core.
 
-Code review, one round (`role:reviewer`, tree frozen at `a80b6f45`):
+Code review, one round (`role:reviewer`, tree frozen at `f0e5bd40`):
 FIX-FIRST on two findings, both refuted at their lines (the early return
 runs after `hammer2_xop_pdata()` has put the focus's dio, and before any
 element's hold is released; the slave chain is left as on every path that
@@ -36062,9 +36062,9 @@ unanswered (the key's retry, the other wait sites, a check satisfied
 without its subject) are read by the author in
 `p8-notes/livedefer/review-code-round1-dispositions.md`.
 
-At `df82cada` (source of `0cf4f11a`): W=1 with `HAMMER2_LOCKDEBUG` on the
+At `6d2eb70a` (source of `bd6fcb15`): W=1 with `HAMMER2_LOCKDEBUG` on the
 four trees, and with `HAMMER2_INVARIANTS`, 0 lines; the analyzer's 16
-candidates and smatch's 59 the same sets as at `fefffa73`, 0 rows
+candidates and smatch's 59 the same sets as at `33748874`, 0 rows
 differing; the compile database 24 entries
 (`p8-notes/livedefer/host-instruments-df82cada.log`). Checkpatch 1,894 to
 1,898, the four findings named in `doc/README.kernel-style.md`.
@@ -36089,7 +36089,7 @@ next unpruned pass on every replica. Every subtree a flush touched since
 the adopted generation is compared whole by a pruned pass, the
 acknowledged write's among them, so such a pass may acknowledge.
 
-`7fd4ed05`: on a lease replica a pruned verification records the level,
+`fda11a21`: on a lease replica a pruned verification records the level,
 commits and acknowledges as an unpruned one does (`credit = whole ||
 replica`), and deletes the target, since the level it recorded is this
 pass's cut and the target is that cut's snapshot only once retaken
@@ -36104,9 +36104,9 @@ the pass then credits nothing, as off a replica (code review round 2,
 B1). Off a lease replica nothing changes from N8d: a pruned verification
 keeps its target. The debug build's `sync_verdict_hold_ms` holds a
 replica's pruned pass before its verdict so a term raise lands between
-the decision and the record. `8391017c` keeps the lease row off
-`hammer2_sync_pass_snap()`'s frame (below). `21d7b7b4`, `35d8651c`,
-`75674bd1` and `c629ca4a`: `cluster-wire.sh` reads the credit, the
+the decision and the record. `b2415f54` keeps the lease row off
+`hammer2_sync_pass_snap()`'s frame (below). `c225c3e1`, `06165283`,
+`8217a08d` and `35fd46c2`: `cluster-wire.sh` reads the credit, the
 recorded cut, the target on the replica's device and the new term's
 first pass in `H2_LEASE=prune`, and `H2_LEASE=pruneraise` holds a pruned
 verdict while the holder's second election raises the term.
@@ -36117,7 +36117,7 @@ mutation each: `wholeonly` (`credit = whole`, 1.0.158's rule), `keeptgt`
 (the target deleted only after an unpruned pass), `noterm` (no term
 gate), `anyterm` (the level record passed no term).
 
-Trial 1 at `75674bd1` (`p8-notes/step7b/trial1.log`, debug): both tip
+Trial 1 at `8217a08d` (`p8-notes/step7b/trial1.log`, debug): both tip
 cells failed their new term's check alone with `pruned 1`, and the
 kernel had done what the check asks: H printed `prune off clindex 0:
 new term` and its next pass verified with no pruned-verification line
@@ -36125,13 +36125,13 @@ new term` and its next pass verified with no pruned-verification line
 phase counted the pruned, credited and keeps lines from the v0th
 verified line, and a pass prints its verdict line after its verified
 line, so the phase took the pass before it as its own (`:1035-1036`).
-`c629ca4a` counts them from past that line; laid over the kept log the
+`35fd46c2` counts them from past that line; laid over the kept log the
 old count reads 1 and the new 0. The same count read `pruned 2` of one
 verified in 1.0.158's lease prune cell
 (`p8-notes/n8d/final-lease-prune-kasan-fefffa73.out`), the bulk pass's
 own verdict (`fixtures/wire-run-20261217-072134-a.klog:978`) beside the
 phase's (`:1105`); that check asks for one or more, and the phase's own
-pass pruned, so its verdict stands. Trial 2 at `6a7518e7`
+pass pruned, so its verdict stands. Trial 2 at `dbfd17e7`
 (`trial2.log`) read every run as predicted (`expected-rates.md`, "7b.3
 trial 1" and its amendment): the two cells at 37 and 34, `wholeonly` on
 the credited, level-cut and next-pass checks, `keeptgt` on the credited
@@ -36141,17 +36141,17 @@ alone would have passed it), `noterm` on the new term's check alone,
 
 The instruments after trial 2 found `hammer2_sync_pass_snap()` at 2,208
 bytes on the KASAN tree's build, over `CONFIG_FRAME_WARN`'s 2,048;
-`-fstack-usage` read the function at 2,104 bytes before `7fd4ed05` and
-2,272 after, the 128-byte copyinfo row being the largest addition. `8391017c`
+`-fstack-usage` read the function at 2,104 bytes before `fda11a21` and
+2,272 after, the 128-byte copyinfo row being the largest addition. `b2415f54`
 keeps only the row's term and cut, read by an out-of-line helper, and
 puts the root metadata comparison out of line, which had inlined its own
 256-byte copy: 1,832 bytes on KASAN, 1,080 on debug, no warning on the
 four trees. The syntax gate does not build the KASAN tree, and no other
 tree warned.
-The controls were rebuilt at `8391017c`.
+The controls were rebuilt at `b2415f54`.
 
-Final batch at `a4be8ea0` (the series merged with 1.0.160; controls
-built at `8391017c`, whose source the script checked equal to the
+Final batch at `23b2cd7e` (the series merged with 1.0.160; controls
+built at `b2415f54`, whose source the script checked equal to the
 tip's), `final.sh`, debug then KASAN, both guests at 7.3.8, expected
 readings written before it (`expected-rates.md`, "7b.3 trial 2, read,
 and the final batch"):
@@ -36188,13 +36188,13 @@ leaves a target below the recorded cut, which the next mount rescans
 from) written into the comment and carried to row 8, M2 (a cut of 0
 printed off a replica) fixed; round 3 SIGN-OFF, thin, with question 2
 (an order of events where the premise holds and the term never moved)
-answered by the author and closed in `75674bd1`. `8391017c` came after
+answered by the author and closed in `8217a08d`. `b2415f54` came after
 the last round and is not reviewed; its readings are the instruments
 and this batch. Dispositions in `p8-notes/step7b/review-*`.
 
-At `a4be8ea0` (source of `8391017c`): W=1 with `HAMMER2_LOCKDEBUG` on
+At `23b2cd7e` (source of `b2415f54`): W=1 with `HAMMER2_LOCKDEBUG` on
 the four trees, and with `HAMMER2_INVARIANTS`, 0 lines; the analyzer's
-16 candidates and smatch's 59 the same sets as at `df82cada`, 0 rows
+16 candidates and smatch's 59 the same sets as at `6d2eb70a`, 0 rows
 differing; the compile database 24 entries
 (`p8-notes/step7b/host-instruments-a4be8ea0.log`). Checkpatch 1,898 to
 1,902, named in `doc/README.kernel-style.md`.
@@ -36216,17 +36216,17 @@ arms timed in one boot per tree size on the current tree, and the held
 space of the target the audit keeps, read under a load that rewrites and
 deletes, for the default of `sync_prune_k`. No `src/` change.
 
-`cluster-sync.sh` `H2_PRUNE=cycle` (`21d7b7b4`, in the tree at
-`a4be8ea0`) gives each change of the frozen shape one arm before the
+`cluster-sync.sh` `H2_PRUNE=cycle` (`c225c3e1`, in the tree at
+`23b2cd7e`) gives each change of the frozen shape one arm before the
 thread is thawed: unpruned with the root walk (`sync_prune` 0,
 `sync_walks` 1), pruned (1, 1) and carried (0, 0), so a pruned pass
 follows an unpruned one that verified and adopted its generation.
-`d45cfd75` adds `H2_AUDIT_CHURN=n` to the space audit: n files written
+`f1b92fb5` adds `H2_AUDIT_CHURN=n` to the space audit: n files written
 before the phase, then every pass rewrites the live ones, removes the
-oldest tenth and creates a tenth. `e521759f` removes the churn's files at
-the phase's end; at `d45cfd75` they stayed on the master, and each churn
+oldest tenth and creates a tenth. `a0d2268c` removes the churn's files at
+the phase's end; at `f1b92fb5` they stayed on the master, and each churn
 run failed the master's file count alone (44,055 against 40,055).
-Driver `p8-notes/step7b/rates.sh a4be8ea0` and `space.sh`, expectations
+Driver `p8-notes/step7b/rates.sh 23b2cd7e` and `space.sh`, expectations
 written first in `expected-rates.md`.
 
 ### The rates, `h2release-7.3tls` at 7.3.8, both guests
@@ -36296,11 +36296,11 @@ reserve (`p8-notes/step7b/space-*.out`, "raw space"):
 
 | run | held bytes | blocks | verdict |
 |---|---|---|---|
-| K 4, churn 4000, `d45cfd75` | 9,536,512 | 8,086 | 67 checks, the master's file count failed alone (above) |
-| K 12, churn 4000, `d45cfd75` | 9,524,224 | 8,083 | as K 4 |
-| K 48, churn 4000, `d45cfd75` | 9,536,512 | 8,086 | as K 4 |
-| K 12, churn 4000, `e521759f` | 9,532,416 | 8,085 | 67 checks, 0 failed |
-| K 12, no churn, `d45cfd75` | 4,096 | 1 | 67 checks, 0 failed |
+| K 4, churn 4000, `f1b92fb5` | 9,536,512 | 8,086 | 67 checks, the master's file count failed alone (above) |
+| K 12, churn 4000, `f1b92fb5` | 9,524,224 | 8,083 | as K 4 |
+| K 48, churn 4000, `f1b92fb5` | 9,536,512 | 8,086 | as K 4 |
+| K 12, churn 4000, `a0d2268c` | 9,532,416 | 8,085 | 67 checks, 0 failed |
+| K 12, no churn, `f1b92fb5` | 4,096 | 1 | 67 checks, 0 failed |
 
 A quarter of the reserve is 25,060,966 bytes on this volume. The three
 churn readings sit within 0.2% of each other: the held space is the
@@ -36332,7 +36332,7 @@ audit reads it as such a load, not as a wrong K.
 
 No kernel report line and no "unable to fsync inode" in the eight kept
 kernel logs of these runs (`p8-notes/step7b/klogscan-7b12.out`), cores
-0, guests end on `h2debug-7.3tls`. `src/` is unchanged since `a4be8ea0`, so its
+0, guests end on `h2debug-7.3tls`. `src/` is unchanged since `23b2cd7e`, so its
 instruments stand.
 
 ### Left open
@@ -36352,13 +36352,13 @@ an unpruned pass on every replica. With the audit's interval ruled
 (1.0.162), choice C2 of the step's design (`p8-notes/step7b/design-pruneack.md`)
 is built.
 
-`12c44cc2`: `hammer2_sync_pass_snap()` prunes when `sync_prune` is set or
+`f7fca669`: `hammer2_sync_pass_snap()` prunes when `sync_prune` is set or
 the PFS is a lease replica; the rest of the predicate is unchanged
 (`sync_prune_missed`, `rescan_all`, the new-term gate, `last_gen`, the
 veto), so `sync_prune_missed` set by hand keeps a replica unpruned, and
 off a lease nothing moves. The parameter's comment says so.
 
-Trial 1 at `a6fd7d3b` found that change inert with `sync_walks` at its
+Trial 1 at `28d9c1e8` found that change inert with `sync_walks` at its
 default. In `prune` with `H2_LEASE_PRUNE=default` H pruned 0 of its
 verified passes, and every prune line on H read `last
 0000000000000000` (`fixtures/wire-run-20261217-182522-b.klog`): no
@@ -36369,22 +36369,22 @@ always follow. On a remote slave a pass over a few changed files
 narrows every time, so none did. The `set` arm had escaped it by writing
 `sync_walks` 0. The trial was stopped after that run.
 
-`88d74e22`: a narrowed verification adopts as an unnarrowed one does,
+`0272b7c0`: a narrowed verification adopts as an unnarrowed one does,
 which is item 2 as the amendment wrote it. A narrowed verdict already
 stands only with C_N held and no slot detached up to the verdict (the
 1b check before the adoption), and the level record and the
 acknowledgment rest on that verdict, so the adoption claims nothing they
-do not. `241fce91`: `cluster-wire.sh` `H2_LEASE_PRUNE=default` leaves
+do not. `426077ac`: `cluster-wire.sh` `H2_LEASE_PRUNE=default` leaves
 H's `sync_prune` and `sync_walks` as loaded, 0 and 1, in `prune` and
-`pruneraise`, and `prune` checks that H prunes. `4e7375e7` and
-`fe5ee52a` carry it into the design note's item 2, the porting note,
+`pruneraise`, and `prune` checks that H prunes. `d2e66e5b` and
+`0c8ea293` carry it into the design note's item 2, the porting note,
 the lease note and the roadmap; the porting note had also kept two
 sentences false since 1.0.129 and 1.0.158, and the design note called
-the interval provisional after 1.0.162 ruled it. `8f1661db` adds the
+the interval provisional after 1.0.162 ruled it. `b5b80eef` adds the
 status snapshot's sentence and names the lease replica in the origin
 row's account of lever 2's skip.
 
-Trial 2 at `d0c3c320` (`trial2.log`, 1.0.162 merged), every lease cell
+Trial 2 at `b407fb0b` (`trial2.log`, 1.0.162 merged), every lease cell
 and the off-lease shapes on `h2debug-7.3tls` at 7.3.8: every run exit 0
 at the count `expected.md` names but the control, no kernel report,
 cores 0. `prune` with `H2_LEASE_PRUNE=default` read 38 checks, H pruning
@@ -36402,7 +36402,7 @@ cells: besides the four `prune` shapes (10), `full-full` 2,
 nothing moved: `wire` 45, `wire-tls` 41, `wire-prune` 51, `sync` 65,
 dmsg lease 25.
 
-The final batch (`final.sh 8f1661db`, `final.log`, 04:33:52Z to
+The final batch (`final.sh b5b80eef`, `final.log`, 04:33:52Z to
 06:29:00Z) ran every lease cell on `h2kasan-7.3tls`, both guests, at its
 trial 2 count on debug: `prune-default` 38, `pruneraise-default` 34,
 `prune` 37, `pruneraise` 34, `lapse` 38, `renew` 38, `wait` 39, `elect`
@@ -36418,16 +36418,16 @@ images and 110 ioctl results with 0 failures and `test-enospc.sh` filled
 `WARNING:`, UBSAN or KASAN report and no "unable to fsync inode" line;
 cores 0 before and after.
 
-Instruments at `88d74e22` (`host-instruments-88d74e22.log`): W=1 0 on
+Instruments at `0272b7c0` (`host-instruments-88d74e22.log`): W=1 0 on
 the four trees with and without `HAMMER2_INVARIANTS`; the analyzer's 16
-candidates and smatch's 59 the same sets as at `a4be8ea0`, compared after
+candidates and smatch's 59 the same sets as at `23b2cd7e`, compared after
 normalizing line numbers (`host-{analyze,smatch}-88d74e22.out` against
 `step7b/host-{analyze,smatch}-a4be8ea0.out`, 0 rows differing); the
 compile database 24 entries.
 
-Code review: round 1 (`role:reviewer`, `12c44cc2`) returned SIGN-OFF
+Code review: round 1 (`role:reviewer`, `f7fca669`) returned SIGN-OFF
 citing no line and was set aside (`review-round1-dispositions.md`).
-Round 2 (`slot:opus`, `a7910e57..88d74e22`) returned FIX-FIRST
+Round 2 (`slot:opus`, `58bead49..0272b7c0`) returned FIX-FIRST
 (`review-round2-dispositions.md`). Its three blocking findings rest on
 one premise, that a holder remounted read-only stays writable at the
 VFS; `reconfigure_super()` refuses the remount `EBUSY` while any writer
@@ -36437,10 +36437,10 @@ they do not hold for a remount without `SB_FORCE`. Its reading that the
 audit's void window counts only SLAVE elements, so on a lease replica
 every audit difference is a detection, is true and intended. Two count
 and wording findings and a sharper statement of what bars a replica's
-frontend are taken in `42282e19`, comments only, the module's `.text`
+frontend are taken in `52e1f048`, comments only, the module's `.text`
 and `.rodata` equal before and after on the debug build with and
 without `HAMMER2_LOCKDEBUG`. That commit follows the batch's tree, whose
-outputs pin `8f1661db`.
+outputs pin `b5b80eef`.
 
 ### Left open
 
@@ -36465,7 +36465,7 @@ lease note's section 7 and the cluster note's decision C fixed what the
 state must refuse and how, after ext4 and XFS; this increment builds it
 for the bound, the one trigger two masters can reach.
 
-`0b64c3a4`: `hammer2_lease_down()` (`hammer2_remote.c`) compares
+`270f8b8c`: `hammer2_lease_down()` (`hammer2_remote.c`) compares
 `jiffies` with the term's bound under the clock's lock and latches
 `pmp->lease_down` once, recording `EIO` in the PFS's `fsync_err`, waking
 the acknowledgment's waiters and printing one line; the unmount clears
@@ -36481,7 +36481,7 @@ the mode; `->sync_fs` answers `EIO` after its body, the waiting `fsync`
 wakes to `EIO`, and `hammer2_reconfigure()` refuses a remount that changes the
 read-only state `EROFS`, as ext4 does while shut down (`fs/ext4/super.c:6736-6740`). The
 three copyinfo ioctls keep their device test: they write the header's
-rows, which the demotion needs writable. A mapping made before the latch faults nothing in after it (`ba3878d2`,
+rows, which the demotion needs writable. A mapping made before the latch faults nothing in after it (`379a2069`,
 `->fault` answering `SIGBUS` and fault-around mapping nothing), where
 ext4 and XFS leave `filemap_fault()` unguarded; `writepages` leaves its folios
 dirty, as ext4's does (`fs/ext4/inode.c:2799`), and the unmount's
@@ -36490,18 +36490,18 @@ A majority's refusal of a renewal and a `VERIFIED` naming a later term
 are `DEFER(stage 4's third member)`: with two masters neither can
 happen without this holder's own grant. The renewal serve's deferral for
 a holder whose device is in error, which named this row as its trigger,
-names the failure matrix's media cell now (`41898d5d`).
+names the failure matrix's media cell now (`f866c72a`).
 
-`d008a584`: the lapse cell, after its renewal phases, reads L past its
+`fa5c1f2f`: the lapse cell, after its renewal phases, reads L past its
 bound through `lease.sh down`: the down line's count, a create, an `ls`
 and a `sync -f` with their errors, a `stat`'s status, a `remount,ro`'s
 status and the mount's mode from `/proc/mounts`, judged by one new
 check. Review round 1 found the readdir member reached the open
-refusal instead and the remount judged by any failure; `ff7b0142`
+refusal instead and the remount judged by any failure; `baf0bd72`
 starts a process before the bound that holds the directory open and a
 file mapped, and after it reads `getdents64`, the untouched mapping in
 a child, and the remount by `mount(2)`, each by its errno or signal.
-`d08cebea` and `90813c6d` carry the state into the lease note (section 7's
+`1be97d96` and `a01a9b03` carry the state into the lease note (section 7's
 as-built paragraph and section 8's), decision C, the testing row, the
 status page, the deferral ledger and the style baseline (1,902 to
 1,913, and 1,915 with the readlink refusal; no new category).
@@ -36515,51 +36515,51 @@ refuse `mmap` and `open` whatever the mode);
 `p8-notes/lease22/review-design-shut-round1-dispositions.md`.
 
 Trials, on `h2debug-7.3tls`, expectations in `expected-shut.md` written
-before each. Trial 1 at `90813c6d`: `lapse` and `lapse-grant` failed the
+before each. Trial 1 at `a01a9b03`: `lapse` and `lapse-grant` failed the
 shutdown check on its create member alone, the harness's: `: > f 2>
 err` sets `2>` after the failing open, so the error file stayed empty
-(`4835d343` groups it). Three cells outside the prediction failed on the
+(`9f6aa675` groups it). Three cells outside the prediction failed on the
 state itself, each klog holding L's down line before the failing call:
 with the link hung up L's bound passes 7.5 to 10 s after the hang-up,
 before a 10 s acknowledgment bound counted from the call, so
 `full-nolink`'s 512 MiB write, `syncfs`'s hung-link `syncfs` and
 `copy`'s third `fsync` answered `EIO` where the cells read the pre-row-8
-`ETIMEDOUT` (`d8571033` and `ae491f28` move each inside L's bound). Code
+`ETIMEDOUT` (`83534d31` and `0f0443f2` move each inside L's bound). Code
 review round 2 found `readlink` still served past the bound (below).
-Trial 2 at `ae491f28` with the readlink refusal: the three moved cells
+Trial 2 at `0f0443f2` with the readlink refusal: the three moved cells
 exit 0 (37, 42, 37), and the lapse runs failed their readlink member on
 an empty error, coreutils `readlink` printing nothing without `-v`
-(`cb2ba8c1`). Trial 3 at `cb2ba8c1`: `lapse` and `lapse-grant` exit 0
+(`a4a5e4ac`). Trial 3 at `a4a5e4ac`: `lapse` and `lapse-grant` exit 0
 at 39, readlink rc 1 `Input/output error`; `lapse-ctl` (noshut),
 `lapse-nofault` and `lapse-nolink` exit 1 on the shutdown check alone
 (down 0; mapped read signal 0; readlink rc 0).
 
-Code review: round 1 (`slot:opus`, `42282e19..d08cebea`) FIX-FIRST
+Code review: round 1 (`slot:opus`, `52e1f048..1be97d96`) FIX-FIRST
 (`review-code-round1-dispositions.md`): the mapping's fault path open
-(held, `ba3878d2`), the lapse check's readdir and remount members
-(held, `ff7b0142`), four comments (held), ext4's `mmap` precedent
+(held, `379a2069`), the lapse check's readdir and remount members
+(held, `baf0bd72`), four comments (held), ext4's `mmap` precedent
 (refuted at `fs/ext4/file.c:887-890`, lines added), and the version
 named ahead of its row (refuted: the row is this series' last commit).
-Round 2 on the fixes, `slot:opus` over `42282e19..90813c6d`,
+Round 2 on the fixes, `slot:opus` over `52e1f048..a01a9b03`,
 FIX-FIRST (`review-code-round2-dispositions.md`): a symlink's
 `->get_link` was `page_get_link()`, ungated, so a holder past its bound
 answered `readlink`, as ext4 does and XFS does not
-(`fs/xfs/xfs_symlink.c:42-43`); `26e1b841` puts `hammer2_get_link()`
+(`fs/xfs/xfs_symlink.c:42-43`); `d29342e1` puts `hammer2_get_link()`
 ahead of it, with the control `nolink`; the create capture, a comment,
 the note's remount scope and a hold left without its go held and
 fixed; the readahead half refused, since every way out of the cache is
-refused. Round 3, the last, over `90813c6d..ae491f28`, FIX-FIRST
+refused. Round 3, the last, over `a01a9b03..0f0443f2`, FIX-FIRST
 (`review-code-round3-dispositions.md`): the readlink member's empty
-error (fixed by `cb2ba8c1`, outside its range), three prose citations
+error (fixed by `a4a5e4ac`, outside its range), three prose citations
 in the cluster note off by up to two lines and the testing row's F1
-figure (`afe69556`); the readlink refusal under an RCU walk refuted
+figure (`0936f2ec`); the readlink refusal under an RCU walk refuted
 (`hammer2_get_link()` reads neither dentry nor page and does not
 sleep), the rest no change. The cap is reached; prose alone changed
 after it.
 
-Final batch at `afe69556` (`final.log`, 09:23 to 11:28Z, cores 0
+Final batch at `0936f2ec` (`final.log`, 09:23 to 11:28Z, cores 0
 before and after every run), on `h2kasan-7.3tls` with the controls
-built from `26e1b841`: `lapse` and `lapse-grant` exit 0 at 39;
+built from `d29342e1`: `lapse` and `lapse-grant` exit 0 at 39;
 `lapse-ctl` (noshut, down 0, create and open served), `lapse-nofault`
 and `lapse-nolink` exit 1 on the shutdown check alone; `renew` 38,
 `elect` 37, `syncfs` 37, `copy` 42, `idle` 38, `mount` 37, `down` 37,
@@ -36569,20 +36569,20 @@ lease mode 25, `wire-tls` 41, `cluster-sync.sh` 65, all exit 0;
 Three runs failed on the harness, none on the shutdown state, each read
 from its klog before anything changed. `prune-default` failed its
 credit check: the copy window held a pruned pass after the first
-(`2862c14c` lets it). `wait` failed two checks reading the voter's
-newest renewal after its grant rather than before (`ca12a58b`).
+(`f2813295` lets it). `wait` failed two checks reading the voter's
+newest renewal after its grant rather than before (`8159c794`).
 `wire-prune` failed its `more` reading: B's media named 5 files beside
 one snapshot, `CL.h2sync-tgt`, 6 s after the write, since the audited
 verification had deleted the target in memory and the media header
 written mid-pass still named it (`fixtures/wire-run-20261218-024805-b.klog`);
-`082711f4` waits on both sides until the files equal five per snapshot
-named. The three reran alone at `082711f4` (`rerun.log`, 11:28 to 12:00Z, cores 0 before and after every run) on both kernels: `prune-default` 38, `wait` 39 and `wire-prune` 51, all exit 0. `prune-default`'s window read verified 2, pruned 1, commits 2, credited 2 on KASAN and verified 1, pruned 0, commits 1, credited 1 on debug, so its pruned-credit member was exercised on KASAN alone in this rerun; trial 1's debug run at `90813c6d` read 3 pruned verifications over the run.
+`a0a8faad` waits on both sides until the files equal five per snapshot
+named. The three reran alone at `a0a8faad` (`rerun.log`, 11:28 to 12:00Z, cores 0 before and after every run) on both kernels: `prune-default` 38, `wait` 39 and `wire-prune` 51, all exit 0. `prune-default`'s window read verified 2, pruned 1, commits 2, credited 2 on KASAN and verified 1, pruned 0, commits 1, credited 1 on debug, so its pruned-credit member was exercised on KASAN alone in this rerun; trial 1's debug run at `a01a9b03` read 3 pruned verifications over the run.
 
-Instruments at the final source `26e1b841` (`host-instruments-26e1b841.log`;
-`ba3878d2` read the same before the readlink wrapper): W=1
+Instruments at the final source `d29342e1` (`host-instruments-26e1b841.log`;
+`379a2069` read the same before the readlink wrapper): W=1
 0 warning or error lines over the four kernel trees, plain and with
 `HAMMER2_INVARIANTS`; the analyzer's 16 and smatch's 59 candidates the
-same sets as `88d74e22`'s, 0 rows differing after line numbers are
+same sets as `0272b7c0`'s, 0 rows differing after line numbers are
 normalized; the compile database 24 entries.
 
 Left open: the device-in-error refusal at once (section 14's media
@@ -36599,7 +36599,7 @@ with no rollback to the recorded cut and no raise of the transaction id
 past it, and a crash between a verdict's commit and its target's delete
 left a target below the recorded cut.
 
-`76541eeb`: a mount's election that won its term asks the element's own
+`fbcf12c8`: a mount's election that won its term asks the element's own
 slot thread for P3 when a target is on the device
 (`hammer2_lease_rollback()`, `hammer2_remote.c`), waits with
 `hammer2_mntlk` released and bounded by `lease_p3_ms`, deletes the target
@@ -36613,30 +36613,30 @@ transaction id is raised past the element root's newest before P3 and
 past the cut and the root after the commit (`hammer2_pfs_raise_tid_cut()`).
 A verified pass deletes its target before recording its level (M1'), a
 delete refused for the lock withholds the credit, and a pass that finds
-the holder set under the lock takes no snapshot. `43eea5ce` ends a pass
+the holder set under the lock takes no snapshot. `17ce14c6` ends a pass
 of the old term at its next round once a rollback is asked of its slot,
 and adds the debug knob `lease_rec_lost` (every lease command answered
 with a zero record), the one two-master shape in which a replica leads
-and its rollback runs. `8c7273ea` is the promote cell
-(`H2_LEASE_PROMOTE=short|long`); `2db3ac2e` the documents.
+and its rollback runs. `136eecdb` is the promote cell
+(`H2_LEASE_PROMOTE=short|long`); `18db1948` the documents.
 
 Code review round 1 found a race the design had not: a verified pass
 deletes its target under a try of `hammer2_mntlk`, then records its
 level with no lock held. An election on the same member in that window
 found no target, skipped the rollback, wrote the held record and raised;
 the level written after it cleared `HELD` and set the data term, so the
-holder's media said it held nothing. `67763947` puts a debug hold
-(`sync_level_hold_ms`) between the delete and the level, `8724c7a9` the
-arm `H2_LEASE_PROMOTE=level` that elects across it, and `025f306e` the
+holder's media said it held nothing. `8fe81f5d` puts a debug hold
+(`sync_level_hold_ms`) between the delete and the level, `dc06f226` the
+arm `H2_LEASE_PROMOTE=level` that elects across it, and `c16b0902` the
 fix: `hammer2_lease_record_level()` answers `ESTALE` while the member's
 `lease_holder` is set, read under the volume data lock, after the
 election's release store of the holder; `ESTALE` withholds the credit.
 The same commit rechecks P3's slot and ticket under the lock. Round 1's
-promised freeze control is `35995531`, `H2_LEASE_PROMOTE=frozen`: a
+promised freeze control is `9eb5a6f7`, `H2_LEASE_PROMOTE=frozen`: a
 freeze of the element's mount waiting in `hammer2_freeze_fs()` while a
 pass holds `wr_inflight`, so P3's `hammer2_pfs_wbegin()` refuses and the
-remount answers `EBUSY`. `c00c66f8` carries both into the documents (216
-citations remapped from `35995531`, 9 by hand; origin rows).
+remount answers `EBUSY`. `93e86ccf` carries both into the documents (216
+citations remapped from `9eb5a6f7`, 9 by hand; origin rows).
 
 Design review: three rounds (`slot:opus`), each FIX-FIRST
 (`review-design-round{1,2,3}-dispositions.md`), the cap. Held and built:
@@ -36646,17 +36646,17 @@ effects of a replica verdict assigned to the election. Refuted at their
 lines: the remount's unmount running through P3 (`s_umount` held for
 writing, `fs/namespace.c:3523`, `fs/super.c:584-586`) and moving the
 holder after P3 (the grant's commit needs it first). Code review round 1
-(`slot:opus`, over `cb2ba8c1..76541eeb`) FIX-FIRST
+(`slot:opus`, over `a4a5e4ac..fbcf12c8`) FIX-FIRST
 (`review-code-round1-dispositions.md`): the level race held and fixed,
 the slot recheck held in part, a NULL label refuted
-(`hammer2_pfsalloc()` sets it, `hammer2_vfsops.c:1112` at `025f306e`), one no change. Round 2
+(`hammer2_pfsalloc()` sets it, `hammer2_vfsops.c:1112` at `c16b0902`), one no change. Round 2
 over the fix and the two arms returned SIGN-OFF with no line cited and a
 premise the code refutes (that `hammer2_mntlk` is held across the
 election); it is set aside (`review-code-round2-dispositions.md`), and the
 fix's review is stated here as thin. No third round: `src/` changed once
 after round 1.
 
-Trial 2 at `025f306e` on debug (`trial2.log`, predictions in
+Trial 2 at `c16b0902` on debug (`trial2.log`, predictions in
 `expected.md` "Amended before trial 2"; trial 1, pinned before `src/`
 moved, never ran, so this was the promote cell's first reading) ran
 every promote arm to exit 1 on one refusal: L, term 1's holder remounted
@@ -36673,14 +36673,14 @@ term 2 all the same: a committed term answered as failed. The commit
 read the PFS's error sequence, which also carries the cluster's quorum
 errors, and with CL's element detached when L took term 1 the inode flush
 over the cluster no longer reached quorum. This is lease5's Left open
-item, whose trigger a holder's commit named. `1672def1`: the commit reads
+item, whose trigger a holder's commit named. `1c8ff670`: the commit reads
 the device whose voldata holds the rows, its mapping's error sequence
 sampled across the sync and `hammer2_dev_in_error()`. The same trial read
 a harness defect in the level arm: `phase` runs its script over ssh,
 which joined "sync level" into two words, so the hold phase waited 120 s
-for a line nothing prints (`6468b9f1`, one word).
+for a line nothing prints (`486a6819`, one word).
 
-Trial 3 at `6468b9f1` on debug (`trial3.log`, `expected.md` "Amended
+Trial 3 at `486a6819` on debug (`trial3.log`, `expected.md` "Amended
 before trial 3") read the fix: no grant answered 5 in any klog, and in
 the short arm L's rollback was asked, its held pass ended and verified,
 and H raised its counter. The arms still failed past that, on H's own
@@ -36699,15 +36699,15 @@ refused its level before the holder test (`level-estale` 1 with the
 mutation), and the run is void as a control. nop3 failed its two
 predicted checks and route 3's skip count on A (0), read again in
 trial 4. The seven electing cells read their trial 2 counts (elect 37,
-mount 37, restart 39, copy 42, idle 38, down 37, lapse 39). `20b65547`
+mount 37, restart 39, copy 42, idle 38, down 37, lapse 39). `0594c92b`
 ends L's term the way section 7's route needs and the wait cell's open
 arm already did: the relay hangs the pair up, L's device is closed and
 opened again with CL read-only, both sides dial, and H's remount waits
 for the registration; the holds go to 60 s, and the level arm keeps
 H's passes unpruned so the held pass reaches the holder test. The note's
-section 12 said the remount registers; `0bb9ec28` corrects it.
+section 12 said the remount registers; `cdaa73f1` corrects it.
 
-Trial 4 at `34b88c17` on debug (`trial4.log`, "Amended before trial
+Trial 4 at `0edfce5a` on debug (`trial4.log`, "Amended before trial
 4") read the route working: in every arm L registered H's CL again
 after the reopen (`remote element CL registered` twice on each side)
 and renewed H's term (19 to 24 renewals on H), the short arm's rollback
@@ -36719,22 +36719,22 @@ failed it `EEXIST`, the backend reporting "unable to insert inum
 0000000000000400": the promoted holder's inode allocator stood where its
 read-only mount had set it, below the inodes its passes had copied from
 L, and the flush writes that value back over the root's `pfs_inum`. No
-earlier cell wrote on a promoted holder. `9f9f98a2` raises the
+earlier cell wrote on a promoted holder. `1c7db2b3` raises the
 allocator, at each verified pass from a remote source, to the snapshot
 root's `pfs_inum`, which the snapshot sets above every inode it holds,
 before the level and the commit. The long arm failed on its own timing:
 the 60 s round hold ended 64 s after it began and the rollback's 12 s
 hold then passed `lease_p3_ms`, 60 s from the ask; the holds went back
-to 30 s (`6b91a766`), the ask having come 13.5 s into the hold. Code
+to 30 s (`3c9638a4`), the ask having come 13.5 s into the hold. Code
 review round 3, the last (`review-code-round3.md`, dispositions beside
-it), found that `1672def1` had dropped the flush errors the PFS's
+it), found that `1c8ff670` had dropped the flush errors the PFS's
 sequence carried: a failed flush of the device's chains skips the
 header and marks neither the mapping nor the device, so a grant could
-answer 0 for a term no header carried. `dd2a4685` counts the volume
+answer 0 for a term no header carried. `2942b8b4` counts the volume
 step's failures on the device, and `ioctl-remote.sh` drives it with
-allocations refused under a grant (`6b91a766`).
+allocations refused under a grant (`3c9638a4`).
 
-Trial 5 at `72d5a37b` on debug (`trial5.log`, "Amended before trial
+Trial 5 at `560dc117` on debug (`trial5.log`, "Amended before trial
 5") read the promotion whole: short 40, long 41, frozen 39 and level 40
 checks, every one exit 0, H's create answering 0 and a `syncsnap:
 inode numbers` line on H in each arm that verified; the controls failed
@@ -36744,13 +36744,13 @@ media), nop3 2 of 40 (no rollback asked, H serving lw2) and noinum 1 of
 void on both modules: the refused allocations failed the new inode's
 insert, which this port runs at sync (`hammer2_inode_chain_ins()`), and
 the flush then modified nothing, so no volume step failed and the grant
-answered 0 for a header that was written. `a4cbed76` gives
+answered 0 for a header that was written. `022af4f7` gives
 `fail_cache_flush` a third site that fails the volume step's chain flush
 as a parent modify out of space would (`hammer2_flush.c`, the parent
-modify that answers `ENOSPC`), and `8baa9e27` drives the case through
+modify that answers `ENOSPC`), and `ee447b1d` drives the case through
 it.
 
-Trial 6 at `68e453d9` (`trial6.log`, "Amended before trial 6"; a
+Trial 6 at `3ae2bef3` (`trial6.log`, "Amended before trial 6"; a
 first attempt was could-not-run on fixture disks a stopped batch had
 left in both guests' stored definitions, kept under `void/`):
 ioctl-remote with the tip module exit 0 at 113 checks, the grant over
@@ -36760,8 +36760,8 @@ term 65540, both images clean to `fsck_hammer2`; the control without the
 count exit 1 on `grant-alloc` alone, 0 where -5, its premise line
 present.
 
-Final batch at `68e453d9` (`final.log`, 14:48 to 17:46Z, cores 0 before
-and after every run), with the controls built from `a4cbed76`:
+Final batch at `3ae2bef3` (`final.log`, 14:48 to 17:46Z, cores 0 before
+and after every run), with the controls built from `022af4f7`:
 `h2debug-7.3tls` ran the 17 electing and off-lease shapes trial 6 did
 not (elect 37, mount 37, restart 39, copy 42, idle 38, down 37, lapse
 39, renew 38, wait 39, syncfs 37, lapse-grant 39, prune-default 38,
@@ -36776,10 +36776,10 @@ election), `nop3` 2 of 40 (no rollback asked, H serving lw2) and `noinum`
 counts, fixtures and enospc 0. The 37 wire klogs held 0 kernel report
 lines, and the dmsg lease run 0 by its own check; `answered 5` 0 in all.
 
-Instruments at the final source `a4cbed76`
+Instruments at the final source `022af4f7`
 (`host-instruments-a4cbed76.log`): W=1 0 warning or error lines over the
 four kernel trees, plain and with `HAMMER2_INVARIANTS`; the analyzer's 16
-and smatch's 59 candidates the same sets as `26e1b841`'s; the compile
+and smatch's 59 candidates the same sets as `d29342e1`'s; the compile
 database 24 entries. The two fixes after code review round 3, the last,
 are unaudited.
 
@@ -36816,7 +36816,7 @@ demoted holder mounted read-only in place got no element of the new
 holder at all: registration ran only when a span arrived or a link came
 up, took a span only once, and every span was already tried.
 
-`cd939345`: rule 2, in `hammer2_sync_pass_snap()`
+`ed44eecd`: rule 2, in `hammer2_sync_pass_snap()`
 (`hammer2_synchro.c`). A replica whose own record says `held` asks its
 source slot's link `LEASEREC` before the pass takes `hammer2_mntlk`,
 holding a reference on the connection device; under the lock, with the
@@ -36829,14 +36829,14 @@ target. Round 1 alone, since a replaced chain carries the holder's tid
 and would differ again; a key round 1 fails ends the pass unverified,
 and rounds after it are an ordinary replica's, none pruned or narrowed.
 A held element skips the idle test and runs no pass without an answer
-showing a later holder (a refusal line, rate limited). `fd326c34`: the
+showing a later holder (a refusal line, rate limited). `13ceb5b2`: the
 retry, `hammer2_lease_reregister()`: a read-only mount of a lease member
 and a remount of one to read-only mark untried every span of the PFS's
 cluster on an open link of a local device that holds no slot of it,
 under `hammer2_mntlk`, and queue the link's registration work; a span
-refused again is marked tried again. `98ee73e0` reads the link outside
-its test. `93452d61` is the demote cell (`H2_LEASE=demote`,
-`H2_LEASE_DEMOTE=mount|remount|lost`); `abb636db` the documents (origin
+refused again is marked tried again. `77979b5f` reads the link outside
+its test. `32fa0177` is the demote cell (`H2_LEASE=demote`,
+`H2_LEASE_DEMOTE=mount|remount|lost`); `e8fe4cc4` the documents (origin
 rows, the lease note's section 7 "As built" and section 10 item 6,
 testing row, the style baseline 1,938 to 1,953).
 
@@ -36849,7 +36849,7 @@ key ran round 2 with the rule off and verified), the decision on
 `cluster_spin` and compared under the lock, `rescan_all` set at the
 decision ahead of the prune decision, the idle test skipped on a held
 element. No third design round. Code review round 1 (`slot:opus`, over
-`68e453d9..abb636db`) read the report FIX-FIRST with no finding held at
+`3ae2bef3..e8fe4cc4`) read the report FIX-FIRST with no finding held at
 its lines (`review-code-round1-dispositions.md`): the data-term gate
 refuted (`hammer2_lease_set_held_locked()` writes `lease_data_term =
 term`), the unlocked `hmp->remote` refuted (both callers hold
@@ -36857,23 +36857,23 @@ term`), the unlocked `hmp->remote` refuted (both callers hold
 by the record and by the run. No `src/` change after it.
 
 Trials, on `h2debug-7.3tls` (expectations `expected.md`). Trial 1 was
-dropped before it ran: it would have run `93452d61`, whose `src/` differs
-from the tip by `98ee73e0`. The final batch at `abb636db` stopped at its
+dropped before it ran: it would have run `32fa0177`, whose `src/` differs
+from the tip by `77979b5f`. The final batch at `e8fe4cc4` stopped at its
 first arm, `demote-mount`, exit 1, four failed on one harness cause: L's
 klog after its read-only mount and re-registration (1 at 52.45 s) has
 zero `syncsnap` lines for 490 s and no "lease holder" skip, so L's thread
 ran `hammer2_sync_pass_live()`, which a lease replica refuses silently
 (I2). Lease mode loads `sync_snapshot=0` on both guests and the demote
-cell turned the snapshot pass on for H only (`lease.sh snap cs`). `3cba39be`
+cell turned the snapshot pass on for H only (`lease.sh snap cs`). `58e68a25`
 adds `phase $LL lease.sh snap ls` after L's read-only mount. With that
 the first arm ran to 7 of 8 checks and failed check 6 on a second harness
 defect: `dq-ver0` (the verified count at `mark dq`) already includes the
 demotion's verified pass, and `waitver` awaited `dq-ver0 + 1`, a third
 verified line that never comes (`dw-after 0` where the next pass verified
-5.6 s later, `dp-verified 1`). `2adb2515` waits past `dq-ver0`. No `src/`
+5.6 s later, `dp-verified 1`). `cf481a4c` waits past `dq-ver0`. No `src/`
 change in either.
 
-The final batch at harness `2adb2515` (`final3.log`, 03:51 to 08:29Z,
+The final batch at harness `cf481a4c` (`final3.log`, 03:51 to 08:29Z,
 cores 0 before and after every run) ran both kernels, controls
 `ko/ko-abb636db-{nodemote,noretry}-{debug,kasan}.ko`. On
 `h2debug-7.3tls`: `demote-mount` 40/0, `demote-remount` 40/0,
@@ -36899,16 +36899,16 @@ wait from 1.0.149, not of this series (`found-ack-idle.md`): ticket 143's
 commit changed nothing beyond the tree the pass at cut `0xce5` holds, but
 `hammer2_lease_ack_wait()` evaluates its idle compare once at entry and
 the credit for ticket 142 that landed mid-wait did not wake it; the
-function is identical at `38d3afb7` and `84a43eb4`. No change for it
+function is identical at `d407e161` and `dea4f95a`. No change for it
 is in this series; its fix is the next increment's (re-evaluate the
 idle compare on every wake, `found-ack-idle.md`). No kernel report line
 in the batch's 108 klogs, no core.
 
-Instruments at the final source `98ee73e0` (`host-instruments-abb636db.log`;
-`98ee73e0` moves one condition, read at the same output): W=1 0 warning
+Instruments at the final source `77979b5f` (`host-instruments-abb636db.log`;
+`77979b5f` moves one condition, read at the same output): W=1 0 warning
 or error lines over the four kernel trees, plain and with
 `HAMMER2_INVARIANTS`; the analyzer's 16 and smatch's 59 candidates the
-same sets as `a4cbed76`'s; the compile database 24 entries. The fixes
+same sets as `022af4f7`'s; the compile database 24 entries. The fixes
 after code review round 1 are unaudited, and the two harness fixes after
 it.
 
@@ -36930,7 +36930,7 @@ Row 9 of the lease note's section 16: `fail_lease_at`, the
 `HAMMER2_LOCKDEBUG` parameter that holds an election at a named phase
 of the lease's three-commit order so that a power cut lands there.
 
-`a2a8b0ac`: `hammer2_lease_fail_at()` (`hammer2_vfsops.c`), three
+`18ea7768`: `hammer2_lease_fail_at()` (`hammer2_vfsops.c`), three
 phases named by `fail_lease_at`: after the gather (`prepare`), after
 the candidate's own grant is committed and the lock let go (`persist`),
 and after a peer's answer is counted when the grants make a majority
@@ -36940,7 +36940,7 @@ and holds 120 s with no lock held, so a host can cut the guest's power
 there; the grant phase fires only when a majority's grants are counted
 (`votes * 2 > members`), so an attempt a promise refused leaves the
 parameter set for the retry. The knob compiles to nothing without
-`HAMMER2_LOCKDEBUG`. `09d72a8a` is the cell: `cluster-wire.sh
+`HAMMER2_LOCKDEBUG`. `6a7801fb` is the cell: `cluster-wire.sh
 H2_LEASE=elcut`, `H2_LEASE_ELCUT=prepare|persist|grant|alone`, which
 cuts the candidate's power inside the hold (its image is compared on
 the host), boots it again with its TLS key, dials, and reads both
@@ -36951,9 +36951,9 @@ the same data term, which `hammer2_lease_cmp()` ranks first, so H
 never reaches persist. `alone` holds L's election after its gather while
 the relay hangs the pair up; L's remount is refused `no majority granted
 the term`, and the `nomajority` control module (the majority test
-removed) elects L on its own grant. `45140172` the documents (lease
+removed) elects L on its own grant. `2ac31cfb` the documents (lease
 note section 13 as built, the testing table, origin rows, style
-baseline), `2f648a20` and `d4f72605` the harness: `elcut` named among
+baseline), `e54fd40f` and `5d7e9691` the harness: `elcut` named among
 the lease cells, and the cut image's rows read with awk and H's record
 as its rule 3 raised it.
 
@@ -36964,17 +36964,17 @@ persist row's data term) refuted at the level's write; the rest applied
 in the note. No round 2. Code review round 1 (`role:reviewer`): the
 report was thin and misread where `hammer2_mntlk` is held, so it was
 set aside and the author's reading of its questions recorded at
-`45140172` (`review-code-round1-dispositions.md`); the hold keeps the
+`2ac31cfb` (`review-code-round1-dispositions.md`); the hold keeps the
 election flag and the remount's own lock only, and at each phase the
 media is the row's. One harness change rode the batch.
 
-Trials on `h2debug-7.3tls`. Trial 1 (`trial1.log`, `09d72a8a`): two
+Trials on `h2debug-7.3tls`. Trial 1 (`trial1.log`, `6a7801fb`): two
 harness defects, no `src/` change: `ecrec`'s grep consumed the one
 space between `clid <id>` and `term` so the cut image's row never
 matched, rewritten with awk; and persist's LEASEREC check expected H's
 record at term 1, when serving L's ask H applies rule 3 to the asker's
-record and raises its own from the cut image's term 2 (`d4f72605`
-expects `$lt`). Trial 2 (`trial2.log`, `d4f72605`): every arm as
+record and raises its own from the cut image's term 2 (`5d7e9691`
+expects `$lt`). Trial 2 (`trial2.log`, `5d7e9691`): every arm as
 predicted. `elcut-prepare`, `elcut-persist`, `elcut-grant` exit 0 at 42
 checks (failed terms 2, 2, 3; L's image after the cut at term 1, 2, 3,
 data term 1 held; recovery elected at 2, 3, 4; media L 2/2, 3/3, 4/4
@@ -36982,7 +36982,7 @@ held); `elcut-alone` exit 0 at 36; `elcut-alone-nomajority` exit 1 on
 its two control checks alone (elected at term 2 with votes 1, mode rw;
 L's media `term 2 data_term 2 held 1`).
 
-Batch 1 (`final-batch1-stopped-cd14145f.log`, log of `final.sh cd14145f`)
+Batch 1 (`final-batch1-stopped-cd14145f.log`, log of `final.sh bbf432df`)
 was stopped by hand after `elect` exit 1 with 9 failed: the five elcut
 arms and `mount` and `restart` read as trial 2 (prepare, persist, grant
 42/0, alone 36/0, alone-nomajority exit 1 with two failed, mount 37/0,
@@ -36996,17 +36996,17 @@ sysfs store holds the module's `param_lock` across the election, and
 every phase; the first `echo CL > lease_elect` stuck in D state, the
 harness's `lease.sh` and `down.sh` timed out (rc 124), no core. The
 elcut cell starts its election from a remount, so it never met the
-lock. Fix `a6a04049`: `hammer2_lease_fail_at()` reads the string
+lock. Fix `c8078e74`: `hammer2_lease_fail_at()` reads the string
 unlocked as `xop_gap_desc` is read and clears it with one `xchg` of the
-first byte, a NUL, leaving the string empty; `0ad3e9df` the citation
+first byte, a NUL, leaving the string empty; `f8cbc66b` the citation
 remap (83 rewrites, `hammer2_vfsops.c` 5467 to 5466 in the origin row)
-and `c26e4a5b` the comment reword (module identical at `0ad3e9df` and
-`c26e4a5b`: sha256 `cd01dca9ee136e92…`, `.text` identical,
-`comment-identical.out`). Control modules rebuilt at `a6a04049`
+and `fe0965a5` the comment reword (module identical at `f8cbc66b` and
+`fe0965a5`: sha256 `cd01dca9ee136e92…`, `.text` identical,
+`comment-identical.out`). Control modules rebuilt at `c8078e74`
 (`ko/ko-a6a04049-nomajority-{debug,kasan}.ko`, sha256
 `42c638a94dd71d3b`, `a3ae240166470c5f`).
 
-Batch 2 (`final2.log`, `final.sh 0ad3e9df`, starting 17:09:33Z, done
+Batch 2 (`final2.log`, `final.sh f8cbc66b`, starting 17:09:33Z, done
 18:55:22Z) on `h2debug-7.3tls` then `h2kasan-7.3tls`. Debug half, every
 arm as predicted: elcut prepare, persist, grant 42/0, alone 36/0,
 alone-nomajority exit 1 on its two checks; elect 37/0 (146 s, where
@@ -37027,26 +37027,26 @@ EIO and L ended `no majority granted the term`; the same instant L's
 monitor of H's root logged `hammer2_chain_testcheck: failed` and `its
 root reads 00000002`, and A's klog one `clocksource: Watchdog remote
 CPU 1 read timed out`. Both rerun alone on the quiet host
-(`rerun-kasan.sh 0ad3e9df`, `rerun-kasan.log`, load 1 to 4): mount-kasan
+(`rerun-kasan.sh f8cbc66b`, `rerun-kasan.log`, load 1 to 4): mount-kasan
 exit 0 at 37 (232 s), wait-kasan exit 0 at 39 (271 s), klogs
 `wire-run-20261219-111757` and `-112148`, 0 reports and 0 flush-failed
 lines, module sha256 `4c739e1f69e02e70`, both guests shut off, cores 0.
 No kernel report line in any of batch 2's klogs (0 in 54), no core.
 
-Instruments at `a6a04049` (`host-instruments-a6a04049.log`): W=1 with
+Instruments at `c8078e74` (`host-instruments-a6a04049.log`): W=1 with
 `HAMMER2_LOCKDEBUG` on the four kernel trees, plain and with
 `HAMMER2_INVARIANTS`, rc 0 with 0 warning or error lines in all eight
 builds; the analyzer's 16 candidates and smatch's 59 the same normalized
-sets as `abb636db`'s (`lease24/host-analyze-abb636db.out`,
+sets as `e8fe4cc4`'s (`lease24/host-analyze-abb636db.out`,
 `lease24/host-smatch-abb636db.out`, differing 0); the compile database
-24 entries. The comment-only commit `c26e4a5b` builds the identical
+24 entries. The comment-only commit `fe0965a5` builds the identical
 module on `linux-7.3-tls` with `HAMMER2_LOCKDEBUG=1` (sha256
 `cd01dca9ee136e92…`, `.text` identical, `comment-identical.out`); the
-citation gate's one rewrite is at `0ad3e9df` and the gates at
-`c26e4a5b` read 0 for citations, checkpatch (1,956 hits, baseline),
+citation gate's one rewrite is at `f8cbc66b` and the gates at
+`fe0965a5` read 0 for citations, checkpatch (1,956 hits, baseline),
 inventory, doc-prose and history.
 
-The fix's review (`role:reviewer`, over `cd14145f..0ad3e9df`,
+The fix's review (`role:reviewer`, over `bbf432df..f8cbc66b`,
 `review-fix-round1.md`, dispositions `review-fix-round1-dispositions.md`):
 FIX-FIRST with two DEFECTs, two GAPs and two NITs. DEFECT 1 (the `xchg`
 clear leaves the parameter `repare`) was refuted at its line: the first
@@ -37056,7 +37056,7 @@ holds as a race and is accepted for a debug knob whose worst case is a
 hold at the wrong phase or none, the read being `xop_gap_desc`'s own
 pattern; no cell writes the parameter while an election reads it. The
 wording NIT ("the word the single writer stores") was applied in
-`c26e4a5b`. No change in the module's behavior, so no second round.
+`fe0965a5`. No change in the module's behavior, so no second round.
 
 Left open: the clear puts a NUL in the first byte of the parameter and
 leaves the other bytes of the array as they were, so the string reads
@@ -37066,10 +37066,10 @@ accepted for a debug knob (review dispositions); `lease_ack_ms` at a
 user's tree size is still unread; the `wait-kasan` EIO came from the
 host's storage and was not reproduced (the arm passed on rerun).
 
-Instruments at `a2a8b0ac` (`host-instruments-a2a8b0ac.log`): W=1 0
+Instruments at `18ea7768` (`host-instruments-a2a8b0ac.log`): W=1 0
 warning or error lines over the four kernel trees, plain and with
 `HAMMER2_INVARIANTS`; the analyzer's 16 and smatch's 59 candidates the
-same sets as `abb636db`'s; the compile database 24 entries. The
+same sets as `e8fe4cc4`'s; the compile database 24 entries. The
 harness fixes after trial 1 and the docs commit are unaudited.
 
 ## A lease fsync reads its idle compare again after each credit, 2026-12-21
@@ -37083,9 +37083,9 @@ roots different, and slept; the lower ticket's credit then made the
 roots equal but woke a wait whose condition read only its own ticket,
 so it slept to `lease_ack_ms` and answered `ETIMEDOUT` (123,685 ms in
 that arm, ticket 143 after ticket 142's credit). Present since
-`c7d569a4` (1.0.149).
+`01067acc` (1.0.149).
 
-`f3cacfd5`: `hammer2_lease_credit()` stores `lease_acked` inside its
+`6b0527c5`: `hammer2_lease_credit()` stores `lease_acked` inside its
 exclusive hold of `blockset_spin`, beside the root and element it
 credits; `hammer2_lease_acked_root()` reads the ticket and compares the
 roots under one shared hold, so the pair is one credit's; the wait
@@ -37094,9 +37094,9 @@ covers the ticket or moves off the value it last read, the term changes
 or `lease_down` is set, and compares again with the task running after
 each wake. A credit is the only writer of the credited root and writes
 it only when the ticket rises, so a moved `lease_acked` is the one event
-after which the compare can change its answer. `84b67697`: a wake at or
+after which the compare can change its answer. `08260e8e`: a wake at or
 past the deadline ends the wait rather than re-arming it for a jiffy.
-`8e5a9f68` is the cell: `cluster-wire.sh H2_LEASE=ackidle`. The
+`d13cad30` is the cell: `cluster-wire.sh H2_LEASE=ackidle`. The
 replica's `sync_level_hold_ms` holds T1's pass before its level, so T1
 (a `dd conv=fsync` of a new file) waits uncredited; T2, a `sync` of an
 unchanged file, enters the wait while the roots still differ; the hold
@@ -37105,9 +37105,9 @@ Five checks: elected and verified; T2 in the wait with no idle at entry
 before the hold ends; one credit after T2 began, T1's, below T2's ticket;
 T2 returns 0 by the idle compare in under 25 s; the media. Two controls:
 `H2_LEASE_ACKIDLE=1` (`lease_ack_idle_off`, the compare off) and the
-module of `e0f556b5`, the tree before the fix, as `H2_WIRE_KO_A` and
+module of `3461f165`, the tree before the fix, as `H2_WIRE_KO_A` and
 `H2_WIRE_KO_B` (`ko/ko-e0f556b5-unfixed-{debug,kasan}.ko`, sha256
-`3eaf5672c04d30c3`, `e2f965d68b27d506`). `604c5a37` and `15638aa2` the
+`3eaf5672c04d30c3`, `e2f965d68b27d506`). `761911ab` and `7a366817` the
 documents (lease note section 6 as built, the testing row, the origin
 row, style baseline 1,956 to 1,957 hits, citations).
 
@@ -37120,8 +37120,8 @@ again before any run and rewritten: the condition runs after
 `lease_acked` outside the spin while the credit stored it after letting
 the spin go, so a waiter could pair a new ticket with an old root.
 
-Trial on `h2debug-7.3tls` (`trial1.log`, `trial1.sh 604c5a37`, which
-runs `f3cacfd5`'s wait, before the deadline fix): `ackidle` exit 0 at 37,
+Trial on `h2debug-7.3tls` (`trial1.log`, `trial1.sh 761911ab`, which
+runs `6b0527c5`'s wait, before the deadline fix): `ackidle` exit 0 at 37,
 T1 returning 0 in 15,310 ms and T2 by the idle compare in 14,851 ms
 (idle ticket 3, credits since T2 one, ticket 2); `ackidle-knob` exit 1
 at 37 on check 4 alone, T2 `Connection timed out` in 30,357 ms;
@@ -37131,12 +37131,12 @@ was A in that run, the lower lease fsid); `idle` 38/0 and `copy`
 cell's own detach phase, `cluster-wire.sh:3443`, which bounds the third
 write at 3 s with the replica cut), the two cells whose readings pass through the rewritten wait.
 
-Code review round 1 (`slot:opus`, over `f3cacfd5`, brief without the
+Code review round 1 (`slot:opus`, over `6b0527c5`, brief without the
 author's conclusions, `review-code-round1-dispositions.md`): FIX-FIRST
 with four findings, each read at its line. The DEFECT held: a
 lower-ticket credit waking the loop at or past its deadline re-armed a
 one-jiffy wait, extending the bound by a tick a credit; fixed in
-`84b67697`. The two NITs applied (a comment naming the spin, and a
+`08260e8e`. The two NITs applied (a comment naming the spin, and a
 credit covering the ticket between the entry test and the compare
 returning 0 rather than sending a needless hint). The GAP is
 pre-existing and stays open, below. The deadline fix is reasoned and
@@ -37144,7 +37144,7 @@ not driven by a cell of its own: the knob control drives the loop's
 timeout exit, and a re-arm there adds at most a jiffy, below what check
 4 reads.
 
-Batch at `15638aa2` on `h2debug-7.3tls` then `h2kasan-7.3tls`
+Batch at `7a366817` on `h2debug-7.3tls` then `h2kasan-7.3tls`
 (`final.log`, `final.sh`, 50 runs, outputs `final-<run>-15638aa2.out`,
 expectations in `expected.md`, "Final batch"). `ackidle` exit 0 at 37 on
 both kernels, T2 returning 0 by the idle compare in 14,974 ms and
@@ -37169,7 +37169,7 @@ header: that packet was stamped at `.018482` s, and 18,482 is `32 48 00
 00` little-endian (`pcap_magic.py`). B's capture holds none, and the KASAN
 run read 41/0. The counter read the whole file, record headers with the
 packets; the 2,271 earlier readings of the check kept in the notes never
-had a packet stamped at that microsecond. `be7eb055` counts the magic
+had a packet stamped at that microsecond. `42f2278e` counts the magic
 inside the packets' bytes as `tcpdump -x` prints them, in
 `cluster-wire.sh` and in `cluster-dmsg.sh`'s sibling, and a capture
 tcpdump cannot read prints `unread`, which each check fails on. On the
@@ -37177,8 +37177,8 @@ host, with a stub tcpdump printing the kept capture in `-x` form, both
 functions read 0 headers and 5,567 records under dash with gawk and under
 busybox sh and awk; a planted aligned header reads 1, a misaligned one 0
 (`ccount-host-test.out`). On the guests (`rerun.log`, `rerun.sh
-be7eb055`, src unchanged since `15638aa2`, expectations in `expected.md`,
-"Rerun after be7eb055"): `wire-tls` 41/0 on both kernels, each capture 0
+42f2278e`, src unchanged since `7a366817`, expectations in `expected.md`,
+"Rerun after 42f2278e"): `wire-tls` 41/0 on both kernels, each capture 0
 headers beside 5,567 to 5,579 application records, which also shows the
 guest's own `tcpdump -x` output parsed; the plaintext control
 `H2_WIRE_RAW=1` 37/0, each capture holding 4,174 headers and the relay
@@ -37188,11 +37188,11 @@ kernels, arm 1 magic 0 beside 39 and 43 records, arm 3's plaintext control
 frames, 8,148 bytes against 7,154); the lease mode 25/0 on both; cores 0.
 The counter fix is not independently reviewed.
 
-Instruments at `15638aa2` (`host-instruments-15638aa2.log`): W=1 with
+Instruments at `7a366817` (`host-instruments-15638aa2.log`): W=1 with
 `HAMMER2_LOCKDEBUG` on the four kernel trees, plain and with
 `HAMMER2_INVARIANTS`, rc 0 with 0 warning or error lines in all eight
 builds; the analyzer's 16 candidates and smatch's 59 the same normalized
-sets as `a6a04049`'s (`lease25/host-analyze-a6a04049.out`,
+sets as `c8078e74`'s (`lease25/host-analyze-a6a04049.out`,
 `lease25/host-smatch-a6a04049.out`, differing 0); the compile database
 24 entries.
 
@@ -37217,43 +37217,43 @@ floor on the expectation that it would be the next longterm series, which
 it did not become, and `doc/RELEASE_POLICY.md` moves the floor with the
 pin. 7.3 is still a stable series, so the move leaves 7.3 kernels on
 1.0.168, the last version that builds there, which takes no fixes;
-`1c4dd400` says so in the README, the release policy, the packaging notes
+`b0fbccf1` says so in the README, the release policy, the packaging notes
 and the user guide, and corrects the drops table, which still named 7.3
 as the kernel the `#error` refuses below.
 
-A build of the tree at `e0f556b5` against 7.4 failed with 13 errors, every
+A build of the tree at `3461f165` against 7.4 failed with 13 errors, every
 one in `hammer2_vnops.c`'s operation tables
 (`p8-notes/k74/build-7.4-e0f556b5.log`): 7.4's VFS passes the idmap to
 inode operations as `const struct mnt_idmap *` (the series merged at
-`0f30047dc8`). `20fc0ba0` adds the qualifier to the twelve declarations
+`0f30047dc8`). `666c7e7c` adds the qualifier to the twelve declarations
 that take one (ten in `hammer2_vnops.c`, `hammer2_inode_create_normal()`
 in `hammer2_inode.c` and its prototype in `hammer2.h`), moves the `#error`
 in `hammer2_os.h` and `KERNEL_REF` in `test-syntax.sh` to 7.4, and points
-CI's checker fetch and the style baseline's header at v7.4. `cd28fb8d`
+CI's checker fetch and the style baseline's header at v7.4. `79b2036b`
 makes `analyze.sh`, `cocci.sh`, `latency.sh` and `pre-push-check.sh` read
 the version from `KERNEL_REF` instead of spelling 7.3; `latency.sh` had
 also skipped its tree check whenever the host ran a 7.3 kernel, which
-this host does. `03ccb590` fixes `cd28fb8d`'s own `latency.sh` line, which
+this host does. `1436547c` fixes `79b2036b`'s own `latency.sh` line, which
 read the pin beside the private copy the script re-executes from under
-`/tmp` and so would have refused every tree. `40266f72` moves the
+`/tmp` and so would have refused every tree. `e871e7fb` moves the
 documents.
 
-Host readings at `cd28fb8d`: the syntax gate 130 checks and 0 failed
+Host readings at `79b2036b`: the syntax gate 130 checks and 0 failed
 against 7.4.0 (`p8-notes/k74/syntax-first.out`), and a build against the
 7.3 tree stops at the `#error` naming 7.4 (`floor-control-7.3.out`). The
 v7.3 checker on `main` and on this tree and the v7.4 checker on this tree
 each report 63 rows and 1,957 hits (`checkpatch-three-readings.out`), so
 the baseline changed only its header; the gate passes with the v7.4 checker
 by its `sha256` and reports could-not-run with the v7.3 one. Controls of
-the script checks (`controls.out`, `controls.sh`, at `40266f72` with
-`03ccb590`'s change in the working tree): `analyze.sh` and `cocci.sh` on
+the script checks (`controls.out`, `controls.sh`, at `e871e7fb` with
+`1436547c`'s change in the working tree): `analyze.sh` and `cocci.sh` on
 the 7.3 tree exit 2 naming 7.4; `latency.sh` exits 2 on the 7.3 tree, and on
 a tree whose Makefile reads 7.4 passes the check and stops at the module
-build, where `cd28fb8d`'s form refuses that tree as "not , the kernel of
-record". Instruments at `cd28fb8d` (`host-instruments-cd28fb8d.log`): W=1
+build, where `79b2036b`'s form refuses that tree as "not , the kernel of
+record". Instruments at `79b2036b` (`host-instruments-cd28fb8d.log`): W=1
 on the four 7.4 trees, plain and with `HAMMER2_INVARIANTS`, 0 warning or
 error lines; the analyzer's 16 candidates the same normalized set as
-`15638aa2`'s; smatch 15 rows against 59, the 44 gone all one 7.3 header's
+`7a366817`'s; smatch 15 rows against 59, the 44 gone all one 7.3 header's
 assertion (`include/net/neighbour.h`, `container_of()`) and the module's 15
 unchanged (`smatch-compare-cd28fb8d.out`); the compile database 24 entries.
 
@@ -37288,12 +37288,12 @@ port's file mappings through `truncate_setsize()`. `fs/sync.c` is the same
 in 7.4 as in 7.3.8, so `hammer2_sync_filesystem()` still follows
 `sync_filesystem()` line for line.
 
-Trial at `cd28fb8d` on `h2debug-7.4tls`, both guests (`trial.log`,
+Trial at `79b2036b` on `h2debug-7.4tls`, both guests (`trial.log`,
 `trial.sh`): fixtures and enospc exit 0, `cluster-wire.sh` TLS 41/0, the
 `elect` cell 37/0, `cluster-dmsg.sh` TLS 83/0, `cluster-sync.sh` 65/0,
 cores 0, each 1.0.168's reading on 7.3.8.
 
-The batch at `cd28fb8d` (`batch.sh`, `batch.log`, outputs
+The batch at `79b2036b` (`batch.sh`, `batch.log`, outputs
 `batch-*-cd28fb8d.out`, 13:41Z to 17:47Z), expectations written first in
 `expected.md`. On `h2debug-7.4tls`, both guests: the lease cells ackidle,
 elect, mount, down, syncfs, prune and full-full 37, idle, renew and
@@ -37346,11 +37346,11 @@ moved too (`__cond_resched` and `preempt_model_none` are among the 91),
 which changes nothing here: the guests' trees were `CONFIG_PREEMPT` at
 7.3 and are at 7.4, where `cond_resched()` was and is a no-op.
 
-The sixteen host gates at the record's commit `5550384c`
+The sixteen host gates at the record's commit `b01cbe19`
 (`p8-notes/k74/host-gates-5550384c.out`) read one failure the move had
 made: `test-shim.sh` failed both compile checks on the `#error`, since
 `test/stub/linux/version.h` still defined `LINUX_VERSION_CODE` as 7.3.0.
-The gates run before the batch had not included it. `6a4e22e2` moves the
+The gates run before the batch had not included it. `2898b27f` moves the
 stub to 7.4; the gate then reads 6 checks and 0 failed, and the 7.3 stub
 in the same tree 2 failed. The stub's other transcriptions name v7.3;
 each was read against the 7.4 headers, and every definition holds. Eleven
@@ -37367,7 +37367,7 @@ Row 10 of the lease note's section 16, its first cell: section 13's
 row "A dies after commit acknowledgment" with two masters, on the 7.4
 kernels. No `src/` change.
 
-`f787ada3` is the cell: `cluster-wire.sh H2_LEASE=ackcut`. L, elected
+`7582adb1` is the cell: `cluster-wire.sh H2_LEASE=ackcut`. L, elected
 at term 1, writes `lw`, which H's pass verifies onto H's media; L then
 writes `lw2` with an `fsync` under a 10 s bound, which returns once H's
 `VERIFIED` is credited. H's own device is read at that return
@@ -37379,7 +37379,7 @@ its TLS key provisioned again, reads H's record, and remounts
 read-write. The cell reuses the election cut's two helpers unchanged;
 the PSK retention line and the kmemleak clear count each gained the
 cell by name, and a `dbg` phase reads the debug bits the reboot loads
-again. `bd7b860b` the documents: the lease note's section 13 gains the
+again. `eff5f8ae` the documents: the lease note's section 13 gains the
 cut as built and section 16's row 10 names it; the healthy cell's SLAVE
 arm moves to stage 4: since 1.0.143 a lease member admits no
 second local element of its cluster and the PFS-create ioctl refuses a
@@ -37395,7 +37395,7 @@ taken at this tip (`p8-notes/lease26/ko.py`; sha256
 guests.
 
 Expected readings were written before the first run
-(`p8-notes/lease26/expected.md`). Trial 1 at `f787ada3` on
+(`p8-notes/lease26/expected.md`). Trial 1 at `7582adb1` on
 `h2debug-7.4tls` (`trial1.log`): the tip 41 checks, 0 failed; `lw2`'s
 `fsync` returned 0 after 116 ms, the holder's log before the cut
 holding `fsync ticket 2 acked` credited by a `VERIFIED` from CL at cut
@@ -37406,7 +37406,7 @@ the replica into its pass at once. The control: 1 of 41 failed, the
 subject check alone (`at the return 0, with L down 0`). `elcut prepare`
 42, 0 failed.
 
-The batch, `final.sh` at `bd7b860b` on `h2debug-7.4tls` and then
+The batch, `final.sh` at `eff5f8ae` on `h2debug-7.4tls` and then
 `h2kasan-7.4tls`, both guests (`p8-notes/lease26/final.log`), every arm
 as its table in `expected.md`:
 
@@ -37424,8 +37424,8 @@ as its table in `expected.md`:
 
 The control read 0 at the return and 0 with the holder down on both
 kernels. No core, and no kernel report in the 50 kernel logs the wire
-runs kept. `44db90ec`, after the batch, moves the SLAVE arm to stage 4 in
-two places of the lease note `bd7b860b` had missed and brings the
+runs kept. `724aee37`, after the batch, moves the SLAVE arm to stage 4 in
+two places of the lease note `eff5f8ae` had missed and brings the
 roadmap's criterion 3 with it; it touches documents alone.
 
 What the subject check reads, and its limit. The control prints the
@@ -37473,7 +37473,7 @@ whatever happened. The snapshot copies the root as last flushed in
 memory. On a device in error no volume header is written, so a source in
 that state handed the pass a tree its own media do not name.
 
-`318c1612` is the cell, `cluster-wire.sh H2_LEASE=mediaerr`, run first on
+`7478208b` is the cell, `cluster-wire.sh H2_LEASE=mediaerr`, run first on
 the module as it was. L, elected at term 1, writes 100 files whose
 `syncfs` meets a failed cache flush ahead of the header
 (`fail_cache_flush` 1). Expected readings were written before the run
@@ -37494,7 +37494,7 @@ next id at term 2 was 0x28, H having verified at 0x2ed), so a write on L
 ahead of that pass would meet them; no run has driven that order, and no
 lasting difference is claimed.
 
-`6fb9cb24` is the change. The test the lease's own commit applied to its
+`8b784b0d` is the change. The test the lease's own commit applied to its
 device (the mapping's error sequence, the device's mark, the count of
 failed volume steps) is now `hammer2_vfs_sync_dev()`, and a source's
 snapshot, a peer's or the local pass's, is refused `EIO` when it fails.
@@ -37503,10 +37503,10 @@ renewals to its bound with its device in error, a deferral of 1.0.156's;
 marking a device in error now ends the bound of a term held on it
 (`hammer2_lease_dev_error()`), so the next renewal is refused over a link
 that is up and the shutdown state is set at once. The deferral leaves
-the ledger. `fd66b614` adds the stop to the cell and `18decfad` is the
+the ledger. `085564c7` adds the stop to the cell and `2ff37d94` is the
 documents.
 
-Trial 1 at `6fb9cb24` on `h2debug-7.4tls` (`trial1.log`): 42 checks, 0
+Trial 1 at `8b784b0d` on `h2debug-7.4tls` (`trial1.log`): 42 checks, 0
 failed; L stopped at one line, H's renewals were refused 50 times, every
 snapshot request was answered with an error, and H verified nothing in
 120 s and named none of the files. The cells that share the code read as before:
@@ -37516,7 +37516,7 @@ device naming the files and the uncredited `VERIFIED`;
 `nostop`, the mark stopping no term, failed 1, the holder's next
 read answering 0 with no stop line and no renewal refused.
 
-The batch ran at `18decfad` on both 7.4 kernels (`final.log`, `rerun.log`,
+The batch ran at `2ff37d94` on both 7.4 kernels (`final.log`, `rerun.log`,
 `final3.log`, `rerun3.log` in `p8-notes/lease28/`), against the table in
 `expected.md`:
 
@@ -37526,9 +37526,9 @@ The batch ran at `18decfad` on both 7.4 kernels (`final.log`, `rerun.log`,
 | `mediaerr`, control `nosnap` | 2 of 42 failed | 2 of 42 failed |
 | `mediaerr`, control `nostop` | 1 of 42 failed (`rerun.log`) | 1 of 42 failed |
 | `lapse`, `ackcut`, `copy`, `syncfs`, `promote` | 39, 41, 42, 37, 40, 0 failed | the same |
-| `demote` | 40, 0 failed | 40, 0 failed at `ed6c1280` (`rerun3.log`), below |
+| `demote` | 40, 0 failed | 40, 0 failed at `60c97931` (`rerun3.log`), below |
 | `cluster-wire.sh`, TLS | 41, 0 failed | 41, 0 failed |
-| `cluster-sync.sh` | 65, 0 failed | 65, 0 failed at `ed6c1280` (`rerun3.log`), below |
+| `cluster-sync.sh` | 65, 0 failed | 65, 0 failed at `60c97931` (`rerun3.log`), below |
 | `fsync-errseq.sh`, `ioctl-remote.sh` | exit 0; 113, 0 failed | the same |
 | `hpanic-contain.sh`, knobs 2 and 3 | 6, 10, 0 failed | the same |
 | `test-fixtures.sh`, `test-enospc.sh` | 0 failures each | the same |
@@ -37538,13 +37538,13 @@ and were repeated: `nostop` on debug and `mediaerr` on KASAN when a guest
 did not come up inside five minutes, and `test-fixtures.sh` when another
 guest, a clone being made, held its precondition.
 
-`demote` on KASAN failed 1 of 40 at `18decfad`, "L's passes after H's
+`demote` on KASAN failed 1 of 40 at `2ff37d94`, "L's passes after H's
 writes verify". The harness read the count it measures from after the
 pass over H's write had already been credited; both passes are in the
-klog and the media compared equal. `ed6c1280` has H write after the
+klog and the media compared equal. `60c97931` has H write after the
 count is read, and the cell reads 40, 0 failed on both kernels there.
 
-`cluster-sync.sh` on KASAN failed 4 of 65 at `18decfad`, one cause: the
+`cluster-sync.sh` on KASAN failed 4 of 65 at `2ff37d94`, one cause: the
 stop came after the copy had ended. The unmount of the source's PFS,
 which the harness runs before the slave's, took 10.9 s and returned as
 the copy ended (`cluster-run-20261221-172342.klog`), where 54 kept runs
@@ -37565,7 +37565,7 @@ again at their lines by the author
 (`review-round1-dispositions.md`); nothing in the source changed. `W=1` on
 four 7.4 trees with and without `HAMMER2_INVARIANTS` prints nothing, and
 the analyzer and smatch name the 16 and 15 candidates they named at
-`cd28fb8d` (`host-instruments-18decfad.log`).
+`79b2036b` (`host-instruments-18decfad.log`).
 
 The sixteen host gates were run at this entry's commit and the pre-push
 check before the push (`p8-notes/lease28/host-gates-*.out`,
@@ -37589,7 +37589,7 @@ round when its root equals the root the last credited `VERIFIED` copied.
 The compare read the root's blockset alone. A blockset names every inode
 below it and not the root's own mode, owner, times and quotas, so a
 `chmod` of the PFS's root was acknowledged before the replica's next poll,
-up to 5 s early. `dbf8de89` keeps those fields beside the blockset and
+up to 5 s early. `ad13a31e` keeps those fields beside the blockset and
 compares both, by the function the replica's idle test uses.
 
 The other direction waited for nothing. A tree committed by the holder's
@@ -37597,7 +37597,7 @@ The other direction waited for nothing. A tree committed by the holder's
 holder kept no root for it. The next `syncfs` asked the replica for a
 pass, the replica found its source unchanged and sent nothing, and the
 call ran to its bound and answered `ETIMEDOUT` for a tree the replica
-held, on every call until something was written. `4ad9d822` has a pass the
+held, on every call until something was written. `f66fe379` has a pass the
 holder asked for skip the idle test: it is pruned to nothing and its
 `VERIFIED` answers the caller.
 
@@ -37608,21 +37608,21 @@ threads and changes the mode of the PFS's root: `syncfs` must time out at a
 with nothing to write, and again after the holder's mount is replaced:
 both must answer 0.
 
-`clientcut` (`db9c1dd2`) is section 13's client gone in the middle of a
+`clientcut` (`a32a70d9`) is section 13's client gone in the middle of a
 transaction: the holder's guest is destroyed while an `fsync` waits for a
-frozen replica. `relink` (`943cc721`) hangs the link up inside a replica's
+frozen replica. `relink` (`d3f47c5c`) hangs the link up inside a replica's
 pass and dials it again.
 
 The batch ran on the second guest pair on both 7.4 kernels, against the
 table in `expected.md` (`all.log`, `all3.log`, `all4.log`, `all5.log`, `all6.log` in
-`p8-notes/lease31/`; `src/` is `4ad9d822`'s throughout):
+`p8-notes/lease31/`; `src/` is `f66fe379`'s throughout):
 
 | run | `h2debug-7.4tls` | `h2kasan-7.4tls` |
 |---|---|---|
 | `rootattr`, `quiet` | 36, 35, 0 failed (`all.log`) | the same |
 | `clientcut`, `relink` | 41 (`all3.log`), 39, 0 failed | the same |
-| `rootattr`, control `f0d7ad89` | 2 of 36 failed | 2 of 36 failed |
-| `quiet`, control `dbf8de89` | 2 of 35 failed | 2 of 35 failed |
+| `rootattr`, control `a44ca906` | 2 of 36 failed | 2 of 36 failed |
+| `quiet`, control `ad13a31e` | 2 of 35 failed | 2 of 35 failed |
 | `clientcut` with the replica held past the cut | 2 of 41 failed | 2 of 41 failed |
 | `relink` with the link back too late | 1 of 39 failed | 1 of 39 failed |
 | `ackidle`, `syncfs`, `copy`, `idle`, `renew` | 37, 37, 42, 38, 38, 0 failed | the same |
@@ -37639,13 +37639,13 @@ time, a guest not answering within five minutes of its start. `relink`
 failed 2 of 39 in `all3.log`: the check counted a line the driver prints
 only where a new thread finds an old target, and here one thread goes on;
 the kept log shows the pass after the cut verified and the file on the
-replica's media. `55cbf1cc` counts the passes begun instead. `demote`
+replica's media. `e4bf56f7` counts the passes begun instead. `demote`
 failed 1 of 40 on both kernels in `all4.log` on the harness's own count, as in the entry
 above. With that corrected (`all5.log`) it read 40 of 40 on debug and
 failed one on KASAN: a pass already under way verified between the
 harness's mark and the write it was to carry, and the media were read one
 pass early; the kept logs show the next pass carry the file, and the
-media equal at the end. `c2315a48` has the write wait for the replica, and
+media equal at the end. `b2f73706` has the write wait for the replica, and
 `all6.log` is the cell on both kernels at that harness.
 
 No kernel report line in any of the 106 klogs the runs kept, no core.
@@ -37673,27 +37673,27 @@ healthy cell of row 10 with two masters.
 Before this a holder remounted read-only kept its record held, so the
 other member could take the term only after the promise it had made to the
 holder's last renewal ran out, and only by the rule for a lost holder.
-`4a3138a9` has a clean remount read-only release the term: if the
+`767cea1e` has a clean remount read-only release the term: if the
 replica's last credited pass holds the tree the remount committed, the
 holder writes its record as released at that pass's cut, and a member that
 was promised to it is let go. Where the replica is behind, the term ends
-held as before and the other member is refused. `4d0882a3` has an
+held as before and the other member is refused. `0a891a5f` has an
 `fsync`'s compare take a credit of its own term alone, the defect the
 entry above left open: a replica whose media was replaced between two
 terms was taken to hold an unchanged tree. It was found by review, no run
 drives it, and `quiet`'s second half reads that the first `syncfs` of a
 new term now waits for one pass and still answers 0.
 
-`26f45364` is the cell, `cluster-wire.sh H2_LEASE=healthy`, its expected
+`1695bf99` is the cell, `cluster-wire.sh H2_LEASE=healthy`, its expected
 readings written before a run (`p8-notes/lease32/expected.md`). One
 hundred files with an `fsync` each on the first holder, a handover, one
 hundred on the second, a handover back; then both images are compared by
 fingerprint. The arm `behind` writes one more file with the replica's
 threads frozen, and the handover must be refused until they run.
 
-The batch is `p8-notes/lease32/all.log` at `f43ab6dd`, on `h2debug-7.4tls`
+The batch is `p8-notes/lease32/all.log` at `ae18cc6f`, on `h2debug-7.4tls`
 and `h2kasan-7.4tls`; the runs it had to repeat are `rerun.log` at
-`05f5b049`, whose driver is the same.
+`af9003f3`, whose driver is the same.
 
 | run | debug | KASAN |
 |---|---|---|
@@ -37717,32 +37717,32 @@ Each control failed on the checks written for it before the run.
 Four runs were repeated and none for the driver. On debug `elcut-grant`
 made no reading, a guest not answering within five minutes of its start,
 and `mediaerr` failed 10 of 42 with its fault never met: the harness armed
-the failing flush, waited, and another commit took it (`8149e2fa` arms it
+the failing flush, waited, and another commit took it (`ccea173a` arms it
 in the step that writes). On KASAN `quiet` failed 1 of 35, a file verified
 under ticket 1 where the check wanted ticket 0, and `promote` 3 of 40, the
 second member elected at term 3 where the checks named term 2, its first
-asking having met the promise the reopened device made at its setup. `05f5b049` waits that promise out and
+asking having met the promise the reopened device made at its setup. `af9003f3` waits that promise out and
 takes any ticket, and both passed on both kernels.
 
 No kernel report line in any of the 116 klogs the runs kept, no core.
 
 The batch was started three times, twice for a check that did not allow
-for what the driver does by rule. At `837c80fc` `healthy` failed 1 of 43,
+for what the driver does by rule. At `e02a3efb` `healthy` failed 1 of 43,
 the demotion's pass: the harness waited for one more verified pass than a
 count taken too early and read the log before the pass had ended, which
-acted on 0 keys. `505d75e4` waits for the verified line that follows the
-demotion's own. At `df4293c3` `behind` failed 1 of 42, the common check
+acted on 0 keys. `91f3f9ce` waits for the verified line that follows the
+demotion's own. At `0e986406` `behind` failed 1 of 42, the common check
 that every `VERIFIED` is credited: the thawed replica verified a pass
 while the first holder held no term, and a member with no term counts
-none. `f43ab6dd` allows that line on that member in that arm. `src/` was
-`4d0882a3`'s throughout.
+none. `ae18cc6f` allows that line on that member in that arm. `src/` was
+`0a891a5f`'s throughout.
 
 Code review round 1 (`slot:opus`) returned FIX-FIRST with six findings;
 read at their lines none changed the source
 (`review-round1-dispositions.md`), so there was no second round. `W=1` on
 four 7.4 trees with and without `HAMMER2_INVARIANTS` prints nothing, and
 the analyzer and smatch name the 16 and 15 candidates they named at
-`cd28fb8d` (`host-instruments-4d0882a3.log`).
+`79b2036b` (`host-instruments-4d0882a3.log`).
 
 The sixteen host gates were run at this entry's commit and the pre-push
 check before the push (`p8-notes/lease32/host-gates-*.out`,
@@ -37767,12 +37767,12 @@ gave 7.3.0-rc1 as the kernel it was measured on, two of its cells ran past
 four hundred words of history, and it answered for the storage model of one
 consumer and not for a Linux program: nothing said which rename flags are
 taken, whether an extended attribute is, or what a second mount of one PFS
-gets. This entry is the reading the page was rewritten from, at `da9d2e22`'s
+gets. This entry is the reading the page was rewritten from, at `5ad2d285`'s
 `src/`.
 
 The operation tables, the mount parameters, the remount, the ioctl dispatch
 and the format's limits were read at the source, and what a program may ask
-was asked of a volume. `script/capabilities.sh` (`d30fecda`) mounts one,
+was asked of a volume. `script/capabilities.sh` (`8048b5e0`) mounts one,
 makes the calls through `test/hammer2-caps.c` and compares each answer with
 its table. On `h2debug-7.4tls` 110 answers, 0 void, 0 failed, the log clean
 (`p8-notes/caps/capabilities-d30fecda.out`). The same calls on the guest's
@@ -37793,13 +37793,13 @@ log at the next boot and scrubbed clean. The exerciser now sends that call
 to a HAMMER2 volume alone.
 
 The scripts behind the rows were not all read on 7.4 by the batch of
-1.0.169. The rest ran at `d30fecda`, on a scratch guest and the same kernel
+1.0.169. The rest ran at `8048b5e0`, on a scratch guest and the same kernel
 (`evidence.log`, `evidence2.log`, `evidence4.log`):
 
 | script | reading |
 |---|---|
 | `inode-set-algo.sh` | exit 0 |
-| `f4-roundtrip.sh`, at `7ef3f4e7` | both directions, 0 failures, one file under zlib |
+| `f4-roundtrip.sh`, at `f2ea0810` | both directions, 0 failures, one file under zlib |
 | `cut-flush.sh` | 25 s of writing cut on DragonFly and mounted here, 0 failures |
 | `pfs-domains.sh`, two volumes | 3 PFS and a snapshot on 2 volumes, by label on both systems, 0 failures |
 | `root-boot.sh` | 2 boots, 1 control, 0 failures |
@@ -37835,12 +37835,12 @@ reach it only through a hub inside the trust of every member's TLS. The
 note had ruled for the hub over a cost nobody had counted. Counted
 (`p8-notes/stage4/design-links.md`), the carried message core needs no
 edit and the hub needs most of the same split with a forwarder besides,
-and the ruling was taken again. `5e383a95` gives a device an entry per
+and the ruling was taken again. `5cc3fa84` gives a device an entry per
 other member, seven at most, named by the key the link proved: a redial
 with that key replaces the old link, another key takes a free entry. An
-incoming link no longer cancels a handshake still pending. `cbadfcfe`
+incoming link no longer cancels a handshake still pending. `09162281`
 stops a second quiesce from disabling a peer's work items twice, and
-`68b73887` keeps a plaintext link from taking over an element a keyed one
+`9d4bcbe9` keeps a plaintext link from taking over an element a keyed one
 registered.
 
 Code review round 1 (`slot:opus`) returned FIX-FIRST with ten findings,
@@ -37849,9 +37849,9 @@ nine of them held at their lines and led to a change or a statement
 a member that dialed again under a second key registered through the new
 link while the old link's slot still waited for its work item, and was
 counted as two masters. The count is never lowered, so its slave answered
-`ENOTCONN` until the unmount. `c8714ac7` detaches such a slot first, and
+`ENOTCONN` until the unmount. `42585a5e` detaches such a slot first, and
 deletes a peer's snapshot left under another connection's number;
-`c18d95d4` sets the pending handshakes' timer from the earliest of them.
+`ee4c3278` sets the pending handshakes' timer from the earliest of them.
 Round 2 read the fixes and returned SIGN-OFF (`review-code-round2.md`);
 its one note, a line that also prints for a PFS that is kept, is cosmetic.
 
@@ -37860,18 +37860,18 @@ The first run of the cell then failed at that tip, three checks of 53
 server's media until its unmount. An ended link's record of what it took
 goes when its entry is used again, which a member that moved to a new key
 never does, and the stale delete read the record as a link still holding
-the name. Neither review had it. `5809177e` drops an ended link's record
+the name. Neither review had it. `31327f97` drops an ended link's record
 at the next snapshot of the label. A review of that commit alone
 (`review-endedlink.md`) returned FIX-FIRST and its first finding held. A
 served request let the mount lock go and left the link's list before it
 retired its XOP and dropped its inode, so the snapshot's PFS could be
-freed under it. `8eb276a1` does both under the lock every delete of a PFS
+freed under it. `acddfb82` does both under the lock every delete of a PFS
 takes. It also fills in the XOP's element masks as soon as the XOP
 exists: a request refused after that, a name lookup with no name or one
 too long, freed neither the XOP nor the inode it held, and a peer could
 leave one behind with each. `cluster-dmsg.sh` sends that request and has
 a control for it; the freed PFS has no driver, the gap being a few
-instructions wide. A review of `8eb276a1` alone found no defect in it
+instructions wide. A review of `acddfb82` alone found no defect in it
 (`review-8eb276a1.md`, dispositions beside it).
 
 **The lock.** `hammer2_mtx` woke its waiters at a release and let whichever
@@ -37879,7 +37879,7 @@ task ran first take the lock, so a task that lets go and asks again at once
 passes a waiter still waking, without limit. Read on the lock alone
 (`p8-notes/umount-wait/mtxfair/`), a waiter sat through 8 and 14 holds of
 20 ms. DragonFly's mutex hands a released lock to its longest queued
-exclusive request. `aaf65475` has a waiter refused for 4 ms, the wait
+exclusive request. `70990f10` has a waiter refused for 4 ms, the wait
 the kernel's rwsem allows before its handoff, mark the lock, and an
 unmarked exclusive request then leaves it alone: the same reading is 2
 holds at most. Marking at the first loss halved the rate of eight
@@ -37905,7 +37905,7 @@ parameter for each of its two gaps. Five transport arms in
 `cluster-dmsg.sh` read several links on one mount. Expected readings were
 written first (`expected.md`).
 
-The arms were read on `src/` of `8eb276a1`, the debug and KASAN builds of 7.4
+The arms were read on `src/` of `acddfb82`, the debug and KASAN builds of 7.4
 with kernel TLS, on three pairs of guests (`all-8eb276a1-debug.log`,
 `all-8eb276a1-kasan.log`, `all-105d9a06-kasan-part.log`, `batch-174/log`):
 
@@ -37933,7 +37933,7 @@ the two versions were pushed together for that reason.
 
 `W=1` on four 7.4 trees with and without `HAMMER2_INVARIANTS` prints nothing, and
 the analyzer and smatch name the 16 and 15 candidates they named at
-`cd28fb8d` (`host-instruments-8eb276a1.log`).
+`79b2036b` (`host-instruments-8eb276a1.log`).
 
 The sixteen host gates were run at this entry's commit and the pre-push
 check before the push (`p8-notes/stage4/host-gates-*.out`, `push-*.out`).
@@ -37959,7 +37959,7 @@ Stage 4 of the lease note: its section 17, and the rows of section 13's
 failure matrix that need a third member.
 
 **The count.** With two masters a term needs both, and everything a term
-rests on is the other one. `496b44d0` counts instead: a majority of the
+rests on is the other one. `7dcb92fb` counts instead: a majority of the
 cluster's enabled master rows and this member, up to eight. An `fsync` is
 answered when as many others as the majority needs hold the write, so with
 three masters one may be cut off or dead and the holder goes on. A member
@@ -38011,7 +38011,7 @@ of the model, with fewer of the other rules in, broke without each
 (`model-out/final-2026-12-22.out`; `floor-n3.out` beside it, and
 `review-n-round1-dispositions.md` for the other two).
 
-**A SLAVE beside a lease** (`60458352`). A SLAVE is no member and gets no
+**A SLAVE beside a lease** (`5626236f`). A SLAVE is no member and gets no
 vote. It registered every master it was sent, had two sources and no rule
 for which one held the term, and copied nothing. It now asks each master
 whether it holds, follows the one that does, and asks again when its source
@@ -38020,7 +38020,7 @@ has let the term go.
 **An error of an earlier mount.** The `quorum` cell's first run failed on
 an `EIO` answered to the first `fsync` after a remount. The PFS outlives its
 unmount while its device stays mounted, and its error sequence with it. A
-mount now marks what it finds there as read (`7303e907`).
+mount now marks what it finds there as read (`ea707737`).
 
 **The cells** are `script/cluster-three.sh`: three guests, a link and a key
 for every pair, each link through a relay of its own. `H2_THREE` picks one:
@@ -38031,13 +38031,13 @@ expected readings were written first (`expected-three.md`,
 `expected-matrix.md`). An eighth, `member`, takes a master out of the lease
 and puts it back, by the order the note gives.
 
-**A renewed grant was no longer a grant.** The first batch, at `0e0ea799`,
+**A renewed grant was no longer a grant.** The first batch, at `5ea35042`,
 was stopped on its two-master cells: `promote` failed 4 of 40 checks and
 `demote` 6 of 40. The rule above that a repeated grant needs a grant's
 promise read the promise's kind, and a voter renews a candidate from the
 moment it granted, which made the kind a renewal's. A new holder whose
 rollback outran half its bound asked for its own term again and was refused.
-`311e98ef` keeps, beside the kind, whether the term was granted to that
+`c5000b69` keeps, beside the kind, whether the term was granted to that
 member. The model has the rule in that form and was run again
 (`model-out/sticky-2026-12-22.out`): no violation at two, three and five
 members. Review round 3 read the change and signed it off
@@ -38080,12 +38080,12 @@ in and out through one buffer allocated cleared (`hammer2_vnops.c:1052`).
 volume that carries a term, has DragonFly 6.4 mount, check and write it, and
 reads the rows here again.
 
-**The batches.** Every run is on `src/` of `6e51e047`, each kernel report
+**The batches.** Every run is on `src/` of `37f02c15`, each kernel report
 counted. The first batch is the standing matrix with the three-member cells
-(`batch-175/`, tip `7b65845c`, 160 runs read); three more ran what its
+(`batch-175/`, tip `5b04f21f`, 160 runs read); three more ran what its
 harness or its list had wrong, the late and altered links and the security
-controls (`batch-175c/`, `5c86b4df`; `batch-175d/`, `02049c9c`; `batch-175e/`,
-`74df5b96`). The three-member
+controls (`batch-175c/`, `8b321d13`; `batch-175d/`, `f8035fee`; `batch-175e/`,
+`cbfeaafe`). The three-member
 cells and the controls written for them:
 
 | cell | checks, 0 failed on debug and KASAN | control | failed |
@@ -38144,11 +38144,11 @@ own and led to none. Round 2 read the
 eight as closed and found one more: a voter that refused a candidate because
 its own record leads was still raised to the candidate's term, and with a
 promise standing would have stopped renewing the holder it follows
-(`1a8e2a22`; no run drives it, `review-n-round2-dispositions.md`).
+(`6c9721b1`; no run drives it, `review-n-round2-dispositions.md`).
 
 `W=1` on four 7.4 trees with and without `HAMMER2_INVARIANTS` prints nothing,
 and the analyzer and smatch name the 16 and 15 candidates they named at
-`cd28fb8d` (`host-instruments-6e51e047.log`; `src/` is unchanged since).
+`79b2036b` (`host-instruments-6e51e047.log`; `src/` is unchanged since).
 
 The sixteen host gates were run at this entry's commit and the pre-push
 check before the push (`p8-notes/stage4/host-gates-*.out`, `push-*.out`).
@@ -38186,7 +38186,7 @@ suspended to memory moved `jiffies` by 1,667 and `CLOCK_MONOTONIC` by
 A suspend to idle in the same guest moved all three alike
 (`probe-s2idle.out`), so it can drive nothing here.
 
-`473588c4` reads the bounds, the renewal anchors and the voters' promises
+`6ed5b454` reads the bounds, the renewal anchors and the voters' promises
 from the boot clock, in the unit the compares already used. A wait on a peer
 and the timer that announces a lapse stay on `jiffies`: after a sleep the
 announcement is late, and every entry that refuses compares the clock itself.
@@ -38198,7 +38198,7 @@ woken holder answers its first read and its first create 0, and that check
 alone fails, on both kernels. The first KASAN runs of the two failed one check
 more: the woken holder had finished its demotion before it was asked for a
 term, and was refused it caught up where the check expected it behind. The
-cell takes either, as the partition cell did, since `765eb827`
+cell takes either, as the partition cell did, since `1ea75acf`
 (`p8-notes/suspend/batch-suspend2/`, `batch-suspend-again/`).
 
 Every lease cell was then read again on the new clock, on both kernels:
@@ -38208,9 +38208,9 @@ Every lease cell was then read again on the new clock, on both kernels:
 run of the partition cell failed its first check, since what member A printed
 in that phase did not reach the host, its status 0 and its output empty. The
 member's own kernel log holds the reads. The cell run again read 18 checks, 0
-failed (`three-minority-again`), the cause was not found, and since `de229cd6`
+failed (`three-minority-again`), the cause was not found, and since `7efcd3e9`
 a phase that prints nothing says so. The quick
-group of xfstests ran at `c290a622` on both kernels (`batch-176b/`). It failed
+group of xfstests ran at `1146cd95` on both kernels (`batch-176b/`). It failed
 none of 122 tests on the debug one and one of 122 on KASAN, generic/076, which
 reads the scratch device with `cat` beside a stress run on the mounted volume.
 The read was answered `ENOMEM`: the block layer's page cache asked for a 64 KiB
@@ -38242,16 +38242,16 @@ Nothing on media was at risk, and the caller had already been answered.
 
 It was found in review, of the bound on requests a peer leaves open, and no
 run had met it: the window is the few instructions between two holds of a
-lock. `b4b5e6c2` gives a debug build a hold there (`dmsg_abort_hold_ms`), and
+lock. `e8e255ab` gives a debug build a hold there (`dmsg_abort_hold_ms`), and
 `cluster-wire.sh H2_WIRE_SILENCE=abort` aims a call's 5 s bound inside it.
 
-`8ac5f18a` keeps the deferred abort to the `CREATE`, and `hammer2_rcall_start()`
+`d63e87a5` keeps the deferred abort to the `CREATE`, and `hammer2_rcall_start()`
 writes its `CREATE` after letting the mutex go, since that message still runs
 the callback on its writer when the link is already ending. DragonFly's head
 has the same test, and a patch for it is staged under `doc/upstream/`; whether
 a callback there takes a lock its writer holds was not read.
 
-The cell reads 37 checks, 0 failed, on both kernels. With `8ac5f18a` taken out
+The cell reads 37 checks, 0 failed, on both kernels. With `d63e87a5` taken out
 lockdep reports the call's mutex taken twice by one thread, on both, and the
 replica's guest never finishes its unmount. The ordinary silence cell reads
 37, 0 on both (`p8-notes/suspend/batch-suspend2/`).
@@ -38274,14 +38274,14 @@ root's at half. The test the BSD ports put in front of a removal, and this
 port with them, refused root's removal at the same half, so a volume root had
 filled took no removal at all. The way out the manual gives, emergency mode,
 was behind the same test. DragonFly has it compiled out of its removals.
-`114dad81` lets a removal on until a quarter of the reserve is left, since
+`8e70fbd4` lets a removal on until a quarter of the reserve is left, since
 the flush that commits it needs room as well, and does not ask in emergency
 mode.
 
 **A synchronization pass took the reserve.** The pass asked nothing about
 room, here or upstream. A SLAVE or a lease replica on a smaller or shared
 device was filled to its last block; nothing on that device could commit
-afterwards, and the pass went on every five seconds. `38d9f8f5` stops new
+afterwards, and the pass went on every five seconds. `59a1a6b6` stops new
 keys and data at six sixteenths of the reserve, below the eight at which
 root's own writes stop, and does not begin a pass under five. The log says
 so. A rollback is let through, since it puts back what the element held.
@@ -38289,7 +38289,7 @@ so. A rollback is let through, since it puts back what the element held.
 Review round 1 (`slot:opus`, `room/review-round1.md`) returned FIX-FIRST. One
 finding held whole: a refused insert came back from its helper without the
 local chain, and the scan went on from the next indirect block, past the
-removals that would have made the room. `c3cbe3f5` refuses ahead of the
+removals that would have made the room. `f8898b51` refuses ahead of the
 helper. With it, copies of anything but data stop at four sixteenths where
 they had no floor, and an idle slave is not asked. The finding that a removal
 is tested as it starts and the flush can still run out was refused: each
@@ -38301,10 +38301,10 @@ it off (`room/review-round2.md`).
 The first run of the cell then failed as at 1.0.175, 8 MiB left of a 95 MiB
 reserve. The exemption for a rollback read a flag that a demotion's first
 round sets as well, and that round does the copying. Neither review had it.
-`62160802` tells the two apart (`room/batch-room-9664e212/`, kept as the
+`940e8ec1` tells the two apart (`room/batch-room-9664e212/`, kept as the
 control).
 
-The batch at `62160802` (`room/batch-room/`), on the debug and KASAN kernels:
+The batch at `940e8ec1` (`room/batch-room/`), on the debug and KASAN kernels:
 
 | run | debug | KASAN |
 |---|---|---|
@@ -38363,7 +38363,7 @@ neither of which x86 can show:
 - `hammer2_vfs_enospace()` keeps a tick's figures and stores the tick last,
   with nothing to keep the order. On a processor that reorders stores a thread
   could see the tick and not the figures, which on a fresh mount are zero, and
-  answer `ENOSPC` on an empty volume. `4fa51a47` stores the tick with release
+  answer `ENOSPC` on an empty volume. `9204010c` stores the tick with release
   and reads it with acquire. On x86 both compile to the plain move they
   replace, so no run here can fail without it.
 
@@ -38373,7 +38373,7 @@ neither of which x86 can show:
   the two, so where stores are reordered a block that failed its check code
   could be used as good. The line is DragonFly's, which runs on amd64 only, and
   the BSD ports carry it; a note for them is staged under `doc/upstream/`.
-  `08daf76a` stores with release and tests with acquire.
+  `e79c39dd` stores with release and tests with acquire.
   The same workloads after it reported the pair 0 times and the one above 0
   times, among 407 reports (`batch-kcsan-after/`, `after-08daf76a.klog`).
 
@@ -38413,7 +38413,7 @@ grown volume goes on working until it is next mounted, and is then refused.
 spinlock, through a NULL pointer, when a reference arrived under it. No kept
 log here shows it.
 
-`764d194a` takes both. No run here had grown a volume: the ioctl had been
+`c7d8d073` takes both. No run here had grown a volume: the ioctl had been
 driven only on a device in error, where it must refuse. `script/growfs.sh` was
 written to drive it, and its first run found a worse defect, the port's own
 since 0.7.0. A volume keeps a copy of its header at the start of each of its
@@ -38427,15 +38427,15 @@ until the module was unloaded. The volume mounted again at its old size. A
 growth that stays inside a zone clears no
 copy and was not affected.
 
-`61ccf0c2` clears the copies through the block device's page cache, as the flush
+`9fdc7466` clears the copies through the block device's page cache, as the flush
 writes a header. The script grows a volume of each version from 1 GiB to 9,
 which takes in all three copies, writes 1.5 GiB past the old size, mounts it
 again and compares the files:
 
 | module | debug | KASAN |
 |---|---|---|
-| the fix (`310f391c`) | 11 checks, 0 failed | 11, 0 |
-| the copies cleared through the DIO layer (`c290a622`) | 5 of 11: both grows and both writes past the old size, and version 2's files | not run |
+| the fix (`24b2eda1`) | 11 checks, 0 failed | 11, 0 |
+| the copies cleared through the DIO layer (`1146cd95`) | 5 of 11: both grows and both writes past the old size, and version 2's files | not run |
 | the growth added to `total_size` whatever the version | 3 of 11: version 1's second mount, its files and its `fsck_hammer2` | not run |
 
 The runs are `p8-notes/growfs/batch-growfs3/`.
@@ -38450,9 +38450,9 @@ The last review of 1.0.178 (`p8-notes/room/review-final.md`) found one pass
 left out of its test for room. The rollback that begins a promotion copies on
 write as any pass does, and what it replaces stays
 allocated until a bulkfree, so a large one could take the last block of the
-device. `310f391c` stops it at a quarter of the reserve.
+device. `24b2eda1` stops it at a quarter of the reserve.
 
-The filesystem by itself was then read at `1475d3f7`, the source of 1.0.176 to
+The filesystem by itself was then read at `fd25e719`, the source of 1.0.176 to
 1.0.179 together (`p8-notes/suspend/batch-176d/`): `storm.sh`, `bulkfree.sh`,
 `hpanic-contain.sh`, `fsync-errseq.sh`, `test-enospc.sh` and the demotion of a
 full replica on both kernels, `pfs-domains.sh` on the debug one and
@@ -38480,7 +38480,7 @@ them. The peer is one an administrator's row admitted, and over TLS one that
 proved its key. It was found by reading, and `SECURITY_MODEL.md` had carried it
 as a candidate.
 
-`e94addeb` frees a call's queued feeds when its caller ends it, checks and
+`ea4a9d88` frees a call's queued feeds when its caller ends it, checks and
 frees any that come later, and counts on the connection the calls ended here
 and not by the peer. Past 4,096 of them the link is ended by the keepalive's own path,
 which closes them all. A call and its state are 272 bytes.
@@ -38508,7 +38508,7 @@ of chosen lookups:
 
 The first debug run of `late` read nothing: lookups in one directory go one
 at a time, and 160 of them at 2 s outlast the 300 s the phase had. It has 900 s
-from `765eb827`, and that run is the one in the table (`batch-regress-kasan/`).
+from `1ea75acf`, and that run is the one in the table (`batch-regress-kasan/`).
 
 Two of the three arms, `late` and `control`, pass on a module with no count at
 all, since what they ask is that the link stays. The first arm and the module
@@ -38544,7 +38544,7 @@ writeback that fails leaves its folio clean and its block in no tree. `read(2)`
 goes on returning the bytes, but SEEK_DATA and FIEMAP read the dirty and
 writeback tags and then the tree, and called the block a hole. `cp` finds a
 file's data by SEEK_DATA. The porting note had stated the hole since P1 and
-not what it does to a copy. `f1d3ac7a`: once a mapping has recorded a
+not what it does to a copy. `69389cba`: once a mapping has recorded a
 writeback error, every folio it holds is data to the seek and the map.
 
 `fsync-errseq.sh` gains the sequence `seek` (`batch-errseq/`):
@@ -38552,7 +38552,7 @@ writeback error, every folio it holds is data to the seek and the map.
 | module | debug | KASAN |
 |---|---|---|
 | tip | 56 checks, 0 failed | 56, 0 |
-| `74a28fca`, without the fix | 5 failed: SEEK_DATA, SEEK_HOLE, a copy by the two, `cp`, FIEMAP | not run |
+| `02ec975e`, without the fix | 5 failed: SEEK_DATA, SEEK_HOLE, a copy by the two, `cp`, FIEMAP | not run |
 
 The control's `cp` ended with status 0 and a file that did not compare. ext4,
 in the same run on the same target, has the block in its tree and copies it.
@@ -38560,7 +38560,7 @@ in the same run on the same target, has the block in its tree and copies it.
 **A request could reach a connection freed with its device.** A request tested
 its link and then made its transaction, in two holds of the connection's lock.
 The writer thread of an ending link waits for every transaction it can see and
-goes; one made after that is not waited for. `0a028888` makes the test and the
+goes; one made after that is not waited for. `9dab1352` makes the test and the
 insertion one hold (`kdmsg_msg_alloc_open()`), for the requests and for the two
 pings, which had the same gap.
 
@@ -38575,7 +38575,7 @@ unmounted the link's device under a held request and proved nothing either: the
 request was a lookup in the cluster's root directory, whose lock the unmount's
 detach takes, so the unmount waited (`batch-late/`). The third form
 (`H2_WIRE_SILENCE=late` under `H2_WIRE_LINKDEV=1`) makes it in a subdirectory
-(`batch-late3/`, harness `9916c072`, the same modules):
+(`batch-late3/`, harness `b57c948a`, the same modules):
 
 | module | debug | KASAN |
 |---|---|---|
@@ -38589,7 +38589,7 @@ down_write` on KASAN. The lookup's process dies and the module cannot be
 unloaded. With it the lookup answers `ENOTCONN` and nothing is held a second
 time.
 
-Read again at `2d2eab23`, whose module differs from the tip's in one hold of the
+Read again at `d2f46a2a`, whose module differs from the tip's in one hold of the
 debug build and a comment (`batch/`), on
 the debug and the KASAN kernel, 0 failed in each: `seek-matrix.sh` 31 probe
 checks; `cluster-wire.sh` plain 36, a pass 45, silence 37, an aborted call 37, a
@@ -38614,7 +38614,7 @@ and did not see that the unmount waited there; the control's run showed that.
 The harness changed after it, the driver did not.
 
 The third form kept a directory in the variable that names the guest's kernel
-log, which `test-inventory.sh` refused; `98dc2e0f` renames it, and the silence
+log, which `test-inventory.sh` refused; `47ee6157` renames it, and the silence
 phase was read again there on the debug kernel (`batch-sd/`): silence 37 checks, an
 aborted call 37, the ended link 38, 0 failed in each, and 4 of 38 on the module
 without the flag's test.

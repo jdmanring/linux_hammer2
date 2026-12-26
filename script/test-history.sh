@@ -97,7 +97,7 @@ fi
 # `30c92ab` is the commit on main, and seven more) with nothing reading
 # them: each resolved on the machine that wrote it and in a fresh clone
 # resolves to nothing. A token is 7 to 40 hex digits, digits alone
-# included, since a hash can be all digits (`3716052` pins a row); a token
+# included, since a hash can be all digits (`434bca4` pins a row); a token
 # that is no commit object here, a decimal count, a module's sha256 or
 # another repository's head (DragonFly's and Kusumi's are cited by hash),
 # is left alone. That is the floor, and a fresh clone is its common case:

@@ -24,7 +24,7 @@ format's cluster field), the handoff's sixth
 work package and security model under `proposals/hammer2-completion-handoff/`
 (`HAMMER2_AGENT_HANDOFF.md`, sections 10 and 19), its cluster state model
 (`HAMMER2_CLUSTER_STATE_MODEL.md`, invariants S1 to S10 and L1 to L4), the
-kernel of record's `net/handshake/`, and this tree at `3ba554c`. A
+kernel of record's `net/handshake/`, and this tree at `c3a1428`. A
 `file:line` into this tree was read at that commit and is kept on the
 tree's current line as the source moves, and the ones in tables are
 checked against it by `script/test-citations.sh`. One into another tree
@@ -667,7 +667,7 @@ PFS. The pass now drains the list before it ends, marked `XXX` in
 `hammer2_sync_pass()`, and the next root scan defers the same
 directories again. The wire harness has five controls, two on what a feed
 can answer and three on how the element ends, each read on the debug
-kernel with the module built from `608e4b5`'s source (sha256
+kernel with the module built from `f126b2d`'s source (sha256
 `d47e9de86433a37e`), the one the tree still builds. Under
 `H2_WIRE_REKEY=1` its relay moves
 the key of the first data block fed, the `bmap` of a file's first
@@ -745,7 +745,7 @@ module `d47e9de86433a37e`, 30 checks and 0 failed each); the module
 before the descriptor rule, whose exemption keyed on the count, took
 each such chain as the answer with no end fed and printed no such line,
 the one check of 30 it fails (`wire-run-20261025-001017`, module
-`09eeb032d2850ebe`, the tree at `ecba2c6`; an earlier run of it,
+`09eeb032d2850ebe`, the tree at `1b9f739`; an earlier run of it,
 `wire-run-20261024-230103`, fell under a harness whose onefed check
 could not pass and is read for its line count alone).
 What is not checked is what the media does not constrain either:
@@ -802,9 +802,9 @@ failed each). A local element holding the inode and lacking the block
 is not driven by a run. Two kept runs before the pass mode existed had the
 pass copy the master's tree into the slave over the wire,
 `wire-run-20261020-200029` and `-203127`, on uncommitted code before
-`0d0717d`; the first shows the direct-data insertion described above,
+`4aab1d3`; the first shows the direct-data insertion described above,
 ending in the flush's depth limit, and the second ended in a circular
-locking report, so neither is a reading of the pass. `1eae1d3`'s
+locking report, so neither is a reading of the pass. `341671d`'s
 message says no run has driven the pass over the wire, which those two
 contradict; the first readings of the pass are the two runs above.
 
@@ -829,7 +829,7 @@ handle the peer no longer resolves reads `EIO` through the path
 `load_data` already has (`hammer2_chain.c:1079-1085`) and the element is
 errored, never a fault; the next XOP feeds a fresh proxy. The count
 varies between runs of one module: two runs of the wire harness on the
-debug kernel with the module built from `1eae1d3`'s source (sha256
+debug kernel with the module built from `341671d`'s source (sha256
 `8b22d977871bbec1`), kept as `wire-run-20261021-005246` and `-013044`,
 read 1 and 0 refetches, each in 879 remote XOPs.
 
@@ -1642,7 +1642,7 @@ that `fsync` unusable as a default, and the next step is then the
 latency question rather than the wire. Stages 1 and 2 need no part of this and proceed.
 
 **The measurement is read, and the next step is latency.** On
-`h2release-7.3` with a module of the source `976a135` committed (the record says how that identity is read), one file of the tree
+`h2release-7.3` with a module of the source `1a92eac` committed (the record says how that identity is read), one file of the tree
 rewritten on the master and the slave returned, three times a run, one
 snapshot-form pass took 32976, 32784 and 32768 ms on a tree of 1,000,000
 files (`cluster-run-20261027-023051`) and 3799, 2826 and 2511 ms on one
@@ -2042,13 +2042,13 @@ because the `cluster_fd=` intake holds `hammer2_mntlk` from
 `hammer2_vfsops.c:2188` to past the intake at `:2510-2520`, and the
 tail's quiesce took it again in `hammer2_remote_conn_end()` (a
 `down_write()`, `hammer2_os.h:209-212`) on
-the same task, which hung the mount. `0d0717d` added that take, and
+the same task, which hung the mount. `4aab1d3` added that take, and
 `cluster-dmsg.sh`'s `H2_DMSG_CLUSTERFD=1` drives it: on `h2debug-7.3tls`
 the mount stayed in D state at `hammer2_remote_quiesce()` under
 `hammer2_get_tree()`, and lockdep reported `h2_mnt`, the lock's name,
 acquired while already held (two runs, 2026-11-01). `RECLUSTER` was
 called without the lock and did not hang. With the work item
-(`4094467`) that mode's five checks pass on `h2debug-7.3tls` and
+(`072d2dd`) that mode's five checks pass on `h2debug-7.3tls` and
 `h2kasan-7.3tls`, and the two-host pass, whose links all arrive by
 `RECLUSTER`, reads as before; the verification record's entry "The
 link's work item, read on the committed tree" has the runs. The work item is a
@@ -2266,9 +2266,9 @@ the synchronization pass; the two-host pass over TLS was first read at
 `h2debug-7.3tls`, `wire-run-20261103-113404` on `h2kasan-7.3tls`).
 
 **The identity a link proved, and what it admits (stage 5.5; designed,
-and built in parts).** What the code did before it, at `3341563`, each on
+and built in parts).** What the code did before it, at `03eff76`, each on
 its source:
-<!-- citations at 3341563 -->
+<!-- citations at 03eff76 -->
 - The handshake reports one serial (`hammer2_link_done()`,
   `hammer2_iocom.c:662`). On a server it is the key the peer proved,
   chosen among the intake's admitted list (`hammer2_link_admitted()`,
@@ -2652,10 +2652,10 @@ below.
 
 On two guests, `cluster-wire.sh` changes where it reads names,
 enumerated from `grep -n 'h2sync-' script/cluster-wire.sh` at
-`a7aba6ea` (lines 147 to 2069). Every line number in this list is that
+`46929098` (lines 147 to 2069). Every line number in this list is that
 commit's, before the changes it describes:
 
-<!-- citations at a7aba6ea -->
+<!-- citations at 46929098 -->
 - A's image read for the server's snapshot by its exact name, `filename
   "CL.h2sync-src"` (`:1485`, `:1699`, `:1741`, `:1848`), reads
   `CL.h2sync-peer`, so those checks do not pass on a name no longer

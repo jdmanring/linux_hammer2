@@ -6,7 +6,7 @@
 # module answers, negated, or a count; this script holds what each must be.
 #
 # What the module decides beyond upstream's bodies, and what fails on a
-# module without it (the control, 190d668e):
+# module without it (the control, 285824f6):
 #
 #   copyids 0 and 255 are reserved by the format (hammer2_disk.h, beside
 #   copyinfo[]): ADD and DEL refuse an explicit one with EINVAL, and ADD's
@@ -21,7 +21,7 @@
 #   A row's lease bytes are the volume's (doc/LEASE_PROTOCOL_DESIGN.md,
 #   section 12): ADD of a row whose cluster has no row here stores zero
 #   whatever userland sends, and ADD over that row keeps the zero. A
-#   module of b26a96ee's source stores userland's term and cut
+#   module of 2c792bb2's source stores userland's term and cut
 #   (add-lease-bytes-ignored 1 where 0).
 #
 # Then the volume is mounted read-write again for the grant (section 2,
@@ -49,7 +49,7 @@
 # would take on a healthy device: REMOTE_ADD, _DEL and _REP, PFS_CREATE,
 # PFS_DELETE of PREPFS, PFS_SNAPSHOT, INODE_SET, BULKFREE_SCAN and GROWFS.
 # Each answers EIO, as every VFS writer does on a device in error. The
-# control, a module of 8af43490's source, answers 0 to all nine, each a
+# control, a module of 00d754de's source, answers 0 to all nine, each a
 # success for a change no volume header will carry, and its DEL leaves
 # row "pre" deleted in memory (err-pre-row 1 where 0). The table is
 # healed, the volume unmounted and mounted again in the same module load,
@@ -76,7 +76,7 @@
 # is on the media at the end. Then a grant moves the term by at most
 # 65,536 (doc/LEASE_PROTOCOL_DESIGN.md, section 3): 65540, 65,537 above
 # 3, answers ERANGE with one refusal line and leaves the record, and
-# 65539 is granted. The control, a module of d36e44cf's source, grants
+# 65539 is granted. The control, a module of 2791eb1b's source, grants
 # 65540 (0 where -34). Last, a flush of the device's chains that fails
 # skips the volume header and marks neither the mapping's sequence nor the
 # device: the debug build's fail_cache_flush at site 3 fails the grant's
@@ -107,7 +107,7 @@
 # failure was its sibling's; and a failed flush 1 writes no header, so
 # the media keeps term 0 on the first volume and no row "lease" on the
 # third. The second's header was written before its failed flush and
-# carries the row. The control, a module of 99e48e7b's source, marks
+# carries the row. The control, a module of cbc24abf's source, marks
 # nothing, admits the write, answers 0 to both ROOT syncs, and leaves
 # term 3 and row "lease" on the media.
 #

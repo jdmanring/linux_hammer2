@@ -182,7 +182,7 @@ line` in the tree's BSD indent. No category is new.
 
 1,550 to 1,555 when the remote element's end became an allowlist in
 `hammer2_remote_end()` and a fed chain's error was limited to the media
-errors a chain carries, at `982c4ea`: four `return (x);` and one
+errors a chain carries, at `ed0e6c0`: four `return (x);` and one
 prototype argument on a continuation line, one more `no spaces at the
 start of a line`, in the port's own file. No category is new. The move was recorded five days after the
 commit that made it, because the gate exits 2 on a machine without a
@@ -1424,7 +1424,7 @@ takes the out-of-line `memset()` and sparse sizes the bulkfree scan's
 6 MiB heap bitmap clear against its stack heuristic, a finding the
 kbuild pass never shows.
 
-Read again on 2026-10-16 at `4e20bad`: `W=1` printed
+Read again on 2026-10-16 at `9139309`: `W=1` printed
 `-Wmissing-format-attribute` once per inclusion of `hammer2_os.h`, on
 `lwkt_create()`'s format string, a flag the syntax gate's W=1 subset
 did not carry, so the gate had been green across it since the shim was
@@ -1436,7 +1436,7 @@ whose two uses sit under `#if KDMSG_DEBUG` as DragonFly wrote them, so
 the macro is defined and unused in every build that does not set it.
 sparse over the same build reports nothing.
 
-Read again on 2026-11-05 at `f09e415`, for N10.6: `make C=2` with sparse
+Read again on 2026-11-05 at `03e6855`, for N10.6: `make C=2` with sparse
 v0.6.5-rc1 checked all 22 files and printed nothing, and a kernel pointer
 handed to `copy_to_user()` at the end of `hammer2_vnops.c`, after every
 include, was reported there, so that silence is sparse reading the files

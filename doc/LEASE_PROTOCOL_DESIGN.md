@@ -36,12 +36,12 @@ the slave direction; an `fsync` on the holder returns once a majority
 counting the holder has verified the commit. It also answers the
 obligations that decision left to "the protocol note".
 
-Line citations are at `ee0bdff9` (`src/` there is the tree of
-`b5111aa6`, and is unchanged to the commit that adds this note);
-sections 2, 3, 6 and 7 were read at `c9ad56d2` and their citations
+Line citations are at `77951990` (`src/` there is the tree of
+`c9d2a7e9`, and is unchanged to the commit that adds this note);
+sections 2, 3, 6 and 7 were read at `435d332b` and their citations
 remapped.
 
-<!-- citations at ee0bdff9 -->
+<!-- citations at 77951990 -->
 
 ## The rulings
 
@@ -102,7 +102,7 @@ rounds narrowed by lever 1 (branch N).
 | pruned, one change (`prune-one`) | 87 to 98 ms | not run | `h2debug-7.3tls`, N8b |
 | pruned, 200 files spread (`prune-spread`) | 1.22 to 1.25 s | not run | `h2debug-7.3tls`, N8b |
 | pruned, 8,000 of 100,000 changed (`prune-bulk`) | 20.0 to 20.4 s | not run | `h2debug-7.3tls`, N8b |
-| unpruned, two full rounds (local elements, no C_N) | 1.67 to 1.70 s | 23.6 to 24.3 s | `h2release-7.3tls`, 7b.1 at `a4be8ea0` |
+| unpruned, two full rounds (local elements, no C_N) | 1.67 to 1.70 s | 23.6 to 24.3 s | `h2release-7.3tls`, 7b.1 at `23b2cd7e` |
 | one full round of the root walk | 0.84 to 0.85 s | 11.9 to 12.1 s | as above |
 | pruned, one change | 11 ms | 11 to 13 ms | as above |
 | carried | 2.45 to 2.47 s | 34.8 to 34.9 s | as above |
@@ -488,7 +488,7 @@ Why each comparison is sound on this tree:
   (`hammer2_flush.c:1347`). That every block the header names is in that
   writeback rests on the record's entry "A volume header named a block
   its writeback had not written": a chain's release marks its folio
-  dirty since `7f60cd99`, and the probe read 0 headers naming an
+  dirty since `4a42db98`, and the probe read 0 headers naming an
   unwritten block in at least 6,720 checks, with all 13,840 flush
   boundaries mounted. So what a replica verified was on the holder's
   media first, and a returning holder holds a superset of every
@@ -896,7 +896,7 @@ the pass's and the term's.
 
 That rests on no inode being modified on a read-only mount, since the
 PFS sync writes every inode on the side queue whatever the mount
-(`hammer2_inode_chain_sync()`, a modifying XOP). Read at `ee0bdff9`,
+(`hammer2_inode_chain_sync()`, a modifying XOP). Read at `77951990`,
 every `hammer2_inode_modify()` site is behind one of four checks: a
 write vnop's `pmp->rdonly` test (the list under M2), the write
 strategy (`hammer2_chain_modify_ip()` from `hammer2_strategy.c`, reached
@@ -1825,7 +1825,7 @@ answers `EIO` and leaves its folios dirty, as ext4's does
 (`fs/ext4/inode.c:3012`), and the unmount's eviction drops them, which
 is item 2 at the unmount rather than at the latch.
 
-### The keep arms, at `ee0bdff9`
+### The keep arms, at `77951990`
 
 Three, all on the snapshot pass alone, all there because stage 2's
 frontend writes the slave element beside the master:
@@ -1846,7 +1846,7 @@ line of its own. What rule 2 still needs is its other half, the
 equal-tid skip trusted only below the cut, which is a property of the
 compare and not of these arms.
 
-### The equal-tid skips, at `ee0bdff9`
+### The equal-tid skips, at `77951990`
 
 On the unpruned snapshot pass a target is skipped for agreeing with
 its source at three places, and nowhere else:
@@ -2402,7 +2402,7 @@ it.
   but the replica's root tid differs, the thread runs the live pass
   against the source's live tree (`:1356-1394`), with no target and no
   snapshot of the source. Its comment says it acts on no inode. N8c's
-  first batch read it acting: in the prune arm at `b5111aa6`, B's log
+  first batch read it acting: in the prune arm at `c9d2a7e9`, B's log
   (`fixtures/wire-run-20261206-232912-b.klog`) has the idle stamp at
   57.50 s, its root scan ending `acted 26270 failed 1` at 58.42 s, then
   `syncthr: update inode` and `sync_insert` lines to 60.08 s, all
@@ -2569,7 +2569,7 @@ where the term lives against `REMOTE_ADD`, which copies a whole row
 from userland and so could reset a term. Default 12 (archive `plan-archive-to-8c1fe46.md:2474`).
 
 "The abandoned-state rule" is the security table's freshness row as it
-read before `c63ae868` ("a reply after its request aborted matches the
+read before `b442a697` ("a reply after its request aborted matches the
 abandoned state and is dropped there"); that commit rewrote the row into
 today's account of a call that gives up (`CLUSTER_PROTOCOL_DESIGN.md`,
 the "message freshness" row of the table after `:1866`).
@@ -3108,7 +3108,7 @@ something else and is redone.
 
 | # | the archive's | under the leans | moved by |
 |---|---|---|---|
-| 1 | C2: insert and destroy carry the source's tid | replaced: leaves already carry the source's tid and an inode's is withheld until its subtree is clean, so stamping at insert or destroy is the early stamp upstream's 0 prevents. What C2 threatens is an inode reading equal over a kept or failed key once the rescan set is gone; a kept target at a pass's start makes that pass compare every inode (reproduced on `be419379`: a punched block kept on the slave after a restart, and the pass verified). The tid fingerprint reading stands for leaves and inodes, indirect blocks excluded. Built: the pass changed as this row says, at 3.2.1 (1.0.130) | C2 reading |
+| 1 | C2: insert and destroy carry the source's tid | replaced: leaves already carry the source's tid and an inode's is withheld until its subtree is clean, so stamping at insert or destroy is the early stamp upstream's 0 prevents. What C2 threatens is an inode reading equal over a kept or failed key once the rescan set is gone; a kept target at a pass's start makes that pass compare every inode (reproduced on `0b1a0a9c`: a punched block kept on the slave after a restart, and the pass verified). The tid fingerprint reading stands for leaves and inodes, indirect blocks excluded. Built: the pass changed as this row says, at 3.2.1 (1.0.130) | C2 reading |
 | 2 | `update_tid` stamped on verification, C8 and C9 answered | replaced: the verifying pass writes the record's `cut` (with `data_term` and `held`) into the term row, outside the tree, so C8 and C9 do not arise; `update_tid` stays unwritten with the reason recorded. Control kept in kind: the cut written before verification, and an unverified replica then reads level. Returns as written if L1 is ruled. Built: 1.0.135 | 3 (L2) |
 | 3 | the durable term, persisted before the grant's answer | stands, in the `copyinfo` rows of the cluster ((a1)), with `REMOTE_ADD` keeping the lease bytes and `REMOTE_DEL` of a cluster's last row refused while a term is held. Built: 1.0.136, and a failed cache flush counted as a failed write under it (1.0.137) | 2, 12 |
 | 4 | lease commands, authorization, `link_verifier`, abandoned states, counter raise, handover | changes: lease commands only on a keyed link (A1) with a debug knob for the plaintext relay cells; one vote per member by `pfs_fsid`; `link_verifier` deferred with its trigger; the counter raise moves to 8 (it belongs to promotion); the gather before any term moves, the step bound K at the grant, and a promise raised toward a higher record read by at most K a frame. Built: the grant's bound (1.0.138), LEASEREC and LEASETERM (1.0.139), the election (1.0.140); the handover is a remount and no command (row 8) | 12, 10, 3 |

@@ -21,7 +21,7 @@
 # volumes no cluster spans yet. An arm run before it leaves a PFS mastered
 # on both volumes, and the teardown of vdc syncs every PFS with an element
 # there (hammer2_pfsfree_scan()); with the plain arm first, the unmount on
-# 7d92a705 waited out the held create and the arm passed, on both builds.
+# 6e393b0a waited out the held create and the arm passed, on both builds.
 #
 #   race   pfsalloc_hold_ms=5000 holds the create after its walk; the
 #          unmount of vdc@CL1 is issued once the hold's start line is in
@@ -30,7 +30,7 @@
 #          hold. Without the lock the unmount returns at once, the create
 #          is still held, and when the hold ends it reads the freed PFS
 #          (a page fault on the debug build, a vmalloc-out-of-bounds read
-#          in hammer2_pfsalloc() on KASAN, at 7d92a705).
+#          in hammer2_pfsalloc() on KASAN, at 6e393b0a).
 #   plain  the create, then the unmount of vdc@CL2. The baseline: create 0,
 #          unmount 0, vdb@CL2 mounts.
 #

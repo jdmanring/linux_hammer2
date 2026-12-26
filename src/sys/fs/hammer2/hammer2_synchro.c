@@ -2055,7 +2055,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			 * whose tids it left equal to the master's over a kept
 			 * or failed key (hammer2_thread.rescan), went with the
 			 * thread, so this pass compares every inode once.
-			 * Measured on be419379: a key the master punched, kept
+			 * Measured on 0b1a0a9c: a key the master punched, kept
 			 * by the first pass after a restart, survived a second
 			 * restart under an inode reading the master's tid, and
 			 * the pass after it verified with the stale block in
@@ -3654,7 +3654,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 				 * compared.  Advancing the source as well passed over
 				 * one source key per kept key, which the next compare
 				 * then read as absent.  The loop the revert of the
-				 * first guard recorded (36d664b, 180 keys re-attempted
+				 * first guard recorded (4c4d348, 180 keys re-attempted
 				 * 69 times each, EAGAIN on every pass) repeated across
 				 * passes: in that tree the slave-side error rolled up
 				 * into merror withheld the stamp, read from its code,

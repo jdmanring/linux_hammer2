@@ -4859,7 +4859,7 @@ if [ "$LEASE" != 0 ]; then
 			# The frozen replica counts its own passes before its CL thaw:
 			# since runs after it, and a pass begun in between is not the
 			# window's (a 5 s pass tick, 0.14 s after the thaw, in a run
-			# of 514f038d).
+			# of d7ded101).
 			if [ "$fzp" = 2 ]; then fzb=$(( $(num "$(val "$LH" fz-begw)" 99999) - $(num "$(val "$LH" fm-beg0)" 0) )); else fzb=$(val "$LH" fs-begins); fi
 			[ "$(val "$FG" fz-wr-rc)" = 0 ] && [ "$(val "$FG" fz-frz-cl)" = 0 ] && [ "$(val "$FG" fz-frz-root)" = 0 ] && [ "$(val "$FG" fz-thaw-root)" = 0 ] && [ "$(val "$FG" fz-thaw-cl)" = 0 ] &&
 			    { { [ "$fzp" = 1 ] && [ "$(num "$(val "$LH" fs-begins)" 0)" -ge 1 ]; } || { [ "$fzp" != 1 ] && [ "$(num "$fzb" 1)" = 0 ]; }; }
@@ -5048,7 +5048,7 @@ elif [ "$POWER" = 1 ]; then
 	case "$(val B cut-resumed-verdicts)" in "verified "*|"newer verified ") rv=0;; *) rv=1;; esac
 	[ "$rv" = 0 ] && [ "$(num "$(val B cut-resumed-hm2)" 1)" = 0 ] && [ "$(num "$(val B pass-snap-deleted)" 0)" -ge 1 ]; check "power: the resumed pass verifies, or reads newer and the next pass verifies" $? "verdicts $(val B cut-resumed-verdicts)after a wait of $(val B cut-resumed-second-wait) s, keys kept by tid $(val B cut-resumed-kept-keys), HM2 lines after $(val B cut-resumed-hm2), deleted $(val B pass-snap-deleted), passes $(val B pass-snap-passes), no quorum $(val B pass-snap-noquorum), errors $(val B pass-errors) and $(val B pass-sync-errors), end after $(val B pass-end-seconds) s"
 	[ "$(num "$(val A more-media-files)" 0)" = $(( 5 * (1 + $(num "$(val A more-media-snaps)" 0)) )) ] && [ "$(num "$(val B more-media-files)" 0)" = $(( 5 * (1 + $(num "$(val B more-media-snaps)" 0)) )) ] && [ "$(num "$(val B more-snap-deleted)" 0)" -ge 1 ] && [ "$(num "$(val B more-snap-unverified)" 9)" = "$nu" ]; check "power: five files written on the master after the resumed pass reach the slave by a later pass" $? "A $(val A more-media-files) beside $(val A more-media-snaps) snapshot(s), B $(val B more-media-files) beside $(val B more-media-snaps) after $(val B more-wait-seconds) s, deleted $(val B more-snap-deleted) more, unverified $(val B more-snap-unverified) of $nu"
-	# A's fill is 306 files since the sparse file the seek reads (0da43830), the cut adds 5000 and the pass mode 5.
+	# A's fill is 306 files since the sparse file the seek reads (5aa5e193), the cut adds 5000 and the pass mode 5.
 	[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$nfa" = 5311 ] && [ "$nfpa" = "$nfa" ] && [ "$ndata" -gt 0 ] && cmp -s "$W/fp.a" "$W/fp.b" && [ "$sa" = 0 ] && [ "$sb" = 0 ] && [ "$(num "$(val A snap-link-left)" 9)" = "$nl" ]; check "power: both images clean, the slave's CL the master's entry for entry and block for block, and no snapshot of the pass left" $? "fsck A rc $fa B rc $fb; A $nfpa file entries of $nfa and $ndata data blocks, B $nfpb; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ; CL.h2sync-peer on A $sa, CL.h2sync-tgt on B $sb, A's left-by-the-link deletions $(val A snap-link-left) of $nl"
 elif [ "$SEQ" = control ]; then
 	# The sequence checks compiled out: the fault, placed as the cut's, is
