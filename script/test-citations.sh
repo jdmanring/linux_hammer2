@@ -1783,7 +1783,7 @@ fi
 # one all fail, and a marker inside a fenced block, delimited as CommonMark
 # delimits one, is an example and opens nothing. A quoted kernel message
 # (`kernel BUG at file.c:N!`) is a line of the build that printed it and is
-# left out. Run against the documents of b12aaae it fails 34 of 387, 32 of
+# left out. Run against the documents of 922ffe3 it fails 34 of 387, 32 of
 # them in the two design notes.
 proseok=0
 rotok=0

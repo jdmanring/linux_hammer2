@@ -946,7 +946,7 @@ fi
 # default shape (4000 unless set; 0 skips them), so the PFS root's index
 # holds indirect blocks below the generation the hooked pass trusts. The
 # default shape's small index holds none, and without them the skip never
-# fires: n8b.sh at 5a56c667 fed 0 range records in hook1, hook2 and
+# fires: n8b.sh at a4f7712c fed 0 range records in hook1, hook2 and
 # syncprune. A run whose two passes after the hook are fed none is void.
 # The phase keeps the frontend off the slave through sync_slave_nofront,
 # so it needs a module built with H2_LOCKDEBUG=1, and defaults to 0
@@ -2193,7 +2193,7 @@ if [ "$H2AUDIT" != 0 ]; then
 	# The early hold is armed once the alter has destroyed, so that it is
 	# taken by the audit that reads the destroy. Armed with the phase, it
 	# was taken by an audit due before any pruned verification that fed a
-	# range record, which is the alter's only site (probe 1 at f12ac81f).
+	# range record, which is the alter's only site (probe 1 at 7b8cf873).
 	ad0=$(klog 'syncsnap: prune alter destroyed'); ea=0
 	# whether the verdict has printed, and the passes ended since
 	ascan() { kl | awk -v a="$H2AUDIT" '
@@ -2288,7 +2288,7 @@ if [ "$H2AUDIT" != 0 ]; then
 	echo 0 > /sys/module/hammer2/parameters/sync_audit_early_ms 2>/dev/null
 	echo "h2probe: audit end" > /dev/kmsg
 	if [ "$H2AUDIT" = raise ]; then
-		# The rounds after a newer keep (70030391): with pruning off a
+		# The rounds after a newer keep (96139e98): with pruning off a
 		# pass compares the raised inode, keeps it newer, and copies a
 		# file written for it in the same round; that round must not end
 		# the pass, whose next round acts on nothing and verifies. A

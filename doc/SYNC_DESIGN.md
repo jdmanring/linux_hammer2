@@ -23,7 +23,7 @@ Read against the DragonFly clone at `250a8b4`, with `sys/dev/disk/xdisk`,
 reading, Dillon's 2015 design document (read from the users-list page,
 not kept here), and the handoff's work
 package and state model under `proposals/hammer2-completion-handoff/`, and
-this tree at `5078090`, on 2026-10-17. The line citations in the
+this tree at `4659c8b`, on 2026-10-17. The line citations in the
 sections from here to "What the implementation decided" are those of that
 reading, and `script/test-citations.sh` checks them against that tree
 rather than against the tree as it moves; sentences added to those
@@ -35,7 +35,7 @@ source, the snapshot copies the blockset of the element the thread names
 rather than element 0's, and `hammer2_remote_snapshot_take()` reads
 `pfs_subtype` to check the snapshot a peer took for it.
 
-<!-- citations at 5078090 -->
+<!-- citations at 4659c8b -->
 ## The findings that make this note necessary
 
 Three readings, each of which changes what "remote synchronization" can
@@ -548,14 +548,14 @@ predates one meets its own staleness: a key the frontend wrote is kept
 as newer and the pass waits for the next snapshot; a key the frontend
 deleted is absent on the slave and present in the snapshot, and the
 insert arm has nothing to compare. That last case is closed one level
-up (`6d43038`): an inode whose slave chain is newer than the snapshot's
+up (`d766bb7`): an inode whose slave chain is newer than the snapshot's
 is skipped whole and put on the rescan set, so a directory the frontend
 changed after the snapshot is neither scanned nor refilled, and the
 insert arm of `hammer2_sync_slaves()` counts the residue as
 `syncsnap: reinsert` lines, which the harness reads as `reinserts`, 0
 wanted: 0 in each of the 17 klogs kept since the print landed at
-`6344999`, the mutation phase driving ten deletions and ten writes into
-an open pass in the eight default-shape runs since it landed at `615c29c`;
+`1066eb2`, the mutation phase driving ten deletions and ten writes into
+an open pass in the eight default-shape runs since it landed at `36ee77c`;
 the crash shape stops before that phase, and the live-pass control drives
 it through a live pass, which the print does not count, since it fires
 only on a snapshot pass.
@@ -847,7 +847,7 @@ change executes:
   segment: each round after the first must then act again on the keys
   past the break, which the round's own `acted` count reads without a
   fingerprint, and the pass must end unverified where the design's
-  verifies in two rounds (read on a scratch build of `57c5682` in
+  verifies in two rounds (read on a scratch build of `876ed99` in
   1.0.67's record, acted 2002 in each of three rounds, then
   unverified);
 - the narrowing, placed by the reading above, which found that a write
@@ -876,7 +876,7 @@ change executes:
   `sync_snapshot=0`, with a hook writing the master alone below the
   break key during the drain and forcing a master flush before the
   resumed segment: the slave must stay unequal after the next pass.
-  A scratch build of `57c5682` was read for 1.0.67's record without
+  A scratch build of `876ed99` was read for 1.0.67's record without
   the hook, which is not built. It removed the scope test and also set
   the list's walks on the live branch, which `sync_snapshot` 0 never
   does: its live passes took 3 stamps alone and resumed 20 segments in
@@ -917,7 +917,7 @@ for the generation to be bound to the attachment instance, since a
 master restored from an older image can move it backwards, for the
 capturing caller to be named, and for the remote veto and the harness
 shape that can produce a pruned pass to be stated. The instrument,
-read on `cluster-sync.sh`'s default shape at `0c4c709` (run
+read on `cluster-sync.sh`'s default shape at `5e125ed` (run
 `cluster-run-20261101-120355`, 27 snapshot calls; the reading and its
 per-call tally are `p7-notes/n8-0-instrument-reading.md` in the data
 tree), confirmed the queue leg's failure and found the counter leg's
@@ -1680,7 +1680,7 @@ counter.
   `libdmsg/msg.c` 2759, by `wc -l`; the `#if 0` cluster-id branch in
   `hammer2_ioctl_pfs_snapshot()` and its comment, read from
   `sys/vfs/hammer2/hammer2_ioctl.c` there.
-- **This tree at `5078090`**: `hammer2_synchro.c`, `hammer2_vfsops.c`,
+- **This tree at `4659c8b`**: `hammer2_synchro.c`, `hammer2_vfsops.c`,
   `hammer2_ioctl.c` and `hammer2_disk.h` at the lines cited, and
   `command grep -rn pfs_subtype src/` for the reader count.
 - **The kernel of record**, `~/kernels/linux-7.3` (read at rc5, unchanged at the

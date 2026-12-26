@@ -1497,7 +1497,7 @@ done
 # two-host pass run under H2_WIRE_PASS=1 H2_WIRE_TLS=1 with its wire-run
 # id. The record is prose, so this reads that it names such a run, not the
 # run's verdict, which the record's audit reads. A documentation sweep
-# at 2253223 rewrote the Replication row to say it did while nothing in the
+# at 2d59564 rewrote the Replication row to say it did while nothing in the
 # module called the handshake upcall, and every gate passed. This check was
 # first keyed on that call alone, and read no document from 1.0.74, when
 # the call arrived, until 1.0.82: a key the tree satisfies for good turns a
