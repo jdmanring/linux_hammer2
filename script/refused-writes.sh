@@ -175,6 +175,7 @@ if [ -w $f/probability ]; then
 	sh -c "echo 1 > /proc/self/make-it-fail; exec ln -s a-target-in-a-page-folio $R/dl/l9" 2>/dev/null; s=$?
 	echo 0 > $f/probability; a=$(cat $f/times); echo N > $f/task-filter
 	echo 0 > $f/require-start; echo 0xffffffffffffffff > $f/require-end
+	test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 	same "symlink in a page folio" "rc $s failed $((a < 64)) target $(readlink $R/dl/l9) circular $(dmesg | grep -c circular)" "rc 0 failed 1 target a-target-in-a-page-folio circular 0"
 else
 	echo "symlink in a page folio: no fault injection on this kernel"
