@@ -10,10 +10,13 @@
 # itself.
 #
 # H2_F4_TERM=1 puts a cluster row carrying a lease term on the volume first:
-# Linux adds a row naming the PFS's own cluster and commits term 3 to it
-# (the debug build's lease_grant, so the module is built with
+# Linux makes a second PFS, ROOT, adds a row naming its cluster and commits
+# term 3 to it (the debug build's lease_grant, so the module is built with
 # HAMMER2_LOCKDEBUG=1), and the host reads that row from the image after
-# each of the three turns. DragonFly knows no such record; it must mount,
+# each of the three turns. The tree that is exchanged stays in a PFS of
+# its own: a row with a term makes a member of the cluster it names, and a
+# member's read-only mount reads through its holder, which this volume
+# has none of. DragonFly knows no such record; it must mount,
 # check, write and fsck the volume as it does any other and leave the
 # record as it found it. The fresh image is read first and must hold no row.
 #
@@ -25,7 +28,7 @@ cd "$(dirname "$0")/.." || exit 2
 FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
 IMG=${H2_F4_IMAGE:-$FIXDIR/f4-roundtrip.img}
 TERM3=${H2_F4_TERM:-0}
-LABEL=${H2_F4_LABEL:-LINUX}; [ "$TERM3" = 1 ] && LABEL=ROOT	# the row's writer names ROOT
+LABEL=${H2_F4_LABEL:-LINUX}
 GUEST=${H2_GUEST:-artix-s6-kde}
 GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 DFLY=${H2_DFLY_GUEST:-dragonflybsd642}
@@ -139,8 +142,11 @@ find tree -type f | sort | xargs md5sum > /tmp/linux.md5; cp /tmp/linux.md5 tree
 echo "written \$(find tree -type f | wc -l) files"
 cd /; sync
 if [ $TERM3 = 1 ]; then
-	chmod 755 /tmp/h2remote; /tmp/h2remote leaseadd /mnt/f4 || { echo "no row"; exit 1; }
-	sync -f /mnt/f4; echo "$LABEL 3" > /sys/module/hammer2/parameters/lease_grant; echo "grant \$?"
+	/tmp/hammer2 -s /mnt/f4 pfs-create ROOT > /dev/null 2>&1; mkdir -p /mnt/f4r
+	mount -t hammer2 \$dev@ROOT /mnt/f4r || { echo "no ROOT"; exit 1; }
+	chmod 755 /tmp/h2remote; /tmp/h2remote leaseadd /mnt/f4r || { echo "no row"; exit 1; }
+	sync -f /mnt/f4r; echo "ROOT 3" > /sys/module/hammer2/parameters/lease_grant; echo "grant \$?"
+	umount /mnt/f4r || exit 1
 fi
 umount /mnt/f4 || exit 1
 mount -t hammer2 -o ro \$dev@$LABEL /mnt/f4 || exit 1

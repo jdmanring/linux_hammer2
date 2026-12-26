@@ -1801,9 +1801,11 @@ is left of its own. Every checksum is the writer's, so neither reader
 is compared against itself. It exits 2 when either guest is running or
 missing, or without the tools or a kernel tree, and shuts each
 guest down when its turn is over. `H2_F4_TERM=1` puts a cluster row
-carrying lease term 3 on the volume in the first turn, on PFS `ROOT`, and
-reads that row from the image after each turn: DragonFly has to use the
-volume as any other and leave the record as it found it. `KDIR` names the kernel tree, and
+carrying lease term 3 on the volume in the first turn, for a second PFS,
+`ROOT`, made for it, and reads that row from the image after each turn:
+DragonFly has to use the volume as any other and leave the record as it
+found it. The exchanged tree is not in `ROOT`, whose row and term make it
+a lease member that reads through a holder the volume does not have. `KDIR` names the kernel tree, and
 `H2_NEWFS` and `H2_FSCK` name the tools when they are not on `PATH`.
 
 `script/cut-flush.sh SECONDS` is the interrupted-flush fixture: DragonFly
