@@ -1195,7 +1195,6 @@ again:
 		goto again;
 	}
 	hammer2_xop_rerun_end(tip);	/* before the target is locked */
-	hammer2_xop_undepend(&xop->head);	/* as well */
 	*xopp = xop;
 
 	return (hammer2_error_to_errno(error));
@@ -1284,7 +1283,6 @@ hammer2_inode_revalidate(struct inode *inode, int force)
 		xop = &ixop->head;
 		hammer2_xop_start(xop, &hammer2_ipcluster_desc);
 		error = hammer2_error_to_errno(hammer2_xop_collect(xop, 0));
-		hammer2_xop_undepend(xop);
 		HAMMER2_DEBUG_HOLD(hammer2_reread_hold_ms, "root read again");
 	} else {
 		error = hammer2_inode_xop_lookup(pmp, ip->meta.inum, &lxop);

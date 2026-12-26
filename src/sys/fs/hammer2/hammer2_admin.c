@@ -371,22 +371,12 @@ hammer2_xop_unset_ipdep(hammer2_inode_t *ip)
 	hammer2_lk_unlock(mtx);
 }
 
-/*
- * Linux: a XOP that only read and has been collected lets the next one on its
- * inode start, before its frontend waits for a lock whose holder may be
- * waiting for that start.  A promotion had read the root and waited for its
- * lock, a listing had that lock and waited for its XOP, and neither returned.
- * A lookup by number starts at the PFS root with no lock of it and waits for
- * the file's; a rename into or out of the root holds both as it starts.  The
- * lookup cannot lock the root first: a rename locks its two directories by
- * address, and the one looked up may be the other.  A XOP that waits for no
- * lock its ip1's users hold has no need of this.
- */
-void
-hammer2_xop_undepend(hammer2_xop_head_t *xop)
+/* Linux: whether a XOP takes a place in its first inode's list. */
+static __inline int
+hammer2_xop_depends(const hammer2_xop_head_t *xop)
 {
-	hammer2_xop_unset_ipdep(xop->ip1);
-	xop->flags |= HAMMER2_XOP_UNDEPENDED;
+	return ((xop->flags & (HAMMER2_XOP_MODIFYING | HAMMER2_XOP_STRATEGY)) ==
+	    HAMMER2_XOP_MODIFYING);
 }
 
 /*
@@ -689,7 +679,12 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 		if (desc == &hammer2_strategy_write_desc)
 			HAMMER2_DEBUG_WRITE_TID(ip1, &xop->mtid);
 	}
-	if (!(xop->flags & HAMMER2_XOP_STRATEGY))
+	/*
+	 * XXX Linux: a XOP that only reads waits for none and holds up none.
+	 * Chain locks guard what it reads, as they do for the strategy XOPs
+	 * and for a peer's requests, which never took a place.
+	 */
+	if (hammer2_xop_depends(xop))
 		hammer2_xop_testset_ipdep(ip1);
 	if (xop->ip2)
 		hammer2_xop_testset_ipdep(xop->ip2);
@@ -940,9 +935,7 @@ hammer2_xop_retire(hammer2_xop_head_t *xop, uint32_t mask)
 
 	/* The inode is only held at this point, simply drop it. */
 	if (xop->ip1) {
-		/* XXX Linux: strategy XOPs never took it, see hammer2_xop_start() */
-		if (!(xop->flags & (HAMMER2_XOP_STRATEGY |
-		    HAMMER2_XOP_UNDEPENDED)))	/* Linux */
+		if (hammer2_xop_depends(xop))	/* XXX Linux: as at the start */
 			hammer2_xop_unset_ipdep(xop->ip1);
 		hammer2_inode_drop(xop->ip1);
 		xop->ip1 = NULL;

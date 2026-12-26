@@ -970,7 +970,6 @@ union hammer2_xop {
 #define HAMMER2_XOP_FSSYNC		0x00000010
 #define HAMMER2_XOP_ORDERHOLD		0x00000020	/* Linux: frontend releases */
 #define HAMMER2_XOP_ORDERED		0x00000040	/* Linux: frontend holds it */
-#define HAMMER2_XOP_UNDEPENDED		0x00000080	/* Linux: hammer2_xop_undepend() */
 
 /*
  * Block device management structure.
@@ -1687,7 +1686,6 @@ int hammer2_thr_break(hammer2_thread_t *);
 void hammer2_xop_start(hammer2_xop_head_t *, hammer2_xop_desc_t *);
 void hammer2_xop_start_except(hammer2_xop_head_t *, hammer2_xop_desc_t *, int);
 void hammer2_xop_retire(hammer2_xop_head_t *, uint32_t);
-void hammer2_xop_undepend(hammer2_xop_head_t *);	/* Linux */
 void hammer2_xop_order_init(hammer2_inode_t *);	/* Linux */
 void hammer2_xop_order_release(hammer2_xop_head_t *);	/* Linux */
 int hammer2_xop_order_lock(hammer2_inode_t *);	/* Linux */
