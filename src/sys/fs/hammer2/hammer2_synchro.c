@@ -4453,16 +4453,20 @@ stamp:	/* XXX Linux: see the root's stamp alone above */
 			}
 
 			/*
-			 * XXX Linux: this call site already guards on
-			 * parent, and since a NULL chain always comes with a
-			 * NULL parent the pair is one condition.  Upstream
-			 * states it as an assert; here a missing cluster
-			 * element is an ordinary outcome of the flush path,
-			 * so it is a skipped update rather than a fault, and
-			 * a failure of the pass, which must not verify an
-			 * inode it did not stamp.
+			 * XXX Linux: upstream asserts a parent.  Here an
+			 * element with no chain is an ordinary outcome of the
+			 * flush path, and an inode removed since the scan has
+			 * a chain with no parent, so it is a skipped update
+			 * rather than a fault, and a failure of the pass,
+			 * which must not verify an inode it did not stamp.
+			 * The removed inode's chain is locked: kept, this
+			 * thread's own flush waited for it for good.
 			 */
 			if (parent == NULL) {
+				if (chain) {
+					hammer2_chain_unlock(chain);
+					hammer2_chain_drop(chain);
+				}
 				list->failed = 1;	/* XXX Linux */
 				++nfail;
 				hammer2_xop_retire(&xop2->head,
