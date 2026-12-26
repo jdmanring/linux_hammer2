@@ -1975,6 +1975,7 @@ hammer2_dirent_create(hammer2_inode_t *dip, const char *name, size_t name_len,
 	hammer2_xop_scanlhc_t *sxop;
 	hammer2_key_t lhc, lhcbase;
 	int error = 0;
+	int scan = dip->cluster.nchains != 1;	/* XXX Linux */
 
 	KKASSERT(name != NULL);
 	lhc = hammer2_dirhash(name, name_len);
@@ -1994,8 +1995,19 @@ hammer2_dirent_create(hammer2_inode_t *dip, const char *name, size_t name_len,
 	/*
 	 * If name specified, locate an unused key in the collision space.
 	 * Otherwise use the passed-in lhc directly.
+	 *
+	 * XXX Linux: on one element the entry is made without a scan first,
+	 * at the key the scan gives where the space is empty, one past lhc.
+	 * The backend looks for the key before it inserts and changes nothing
+	 * where it is taken, and then the scan is made.  Several elements can
+	 * differ on what is there, and each would decide alone.
 	 */
 	lhcbase = lhc;
+	if (!scan) {
+		++lhc;
+		goto create;
+	}
+again:
 	sxop = hammer2_xop_alloc(dip, HAMMER2_XOP_MODIFYING);
 	sxop->lhc = lhc;
 	hammer2_xop_start(&sxop->head, &hammer2_scanlhc_desc);
@@ -2016,6 +2028,7 @@ hammer2_dirent_create(hammer2_inode_t *dip, const char *name, size_t name_len,
 		goto done2;
 	}
 
+create:
 	/* Create the directory entry with the lhc as the key. */
 	xop = hammer2_xop_alloc(dip, HAMMER2_XOP_MODIFYING);
 	xop->lhc = lhc;
@@ -2028,6 +2041,11 @@ hammer2_dirent_create(hammer2_inode_t *dip, const char *name, size_t name_len,
 	hammer2_xop_start(&xop->head, &hammer2_inode_mkdirent_desc);
 	error = hammer2_xop_collect(&xop->head, 0);
 	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
+	if (error == HAMMER2_ERROR_EEXIST && !scan) {	/* XXX Linux */
+		scan = 1;
+		lhc = lhcbase;
+		goto again;
+	}
 done2:
 	return (hammer2_error_to_errno(error));
 }

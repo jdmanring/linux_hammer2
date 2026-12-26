@@ -1132,7 +1132,13 @@ hammer2_xop_inode_create_det(hammer2_xop_t *arg, void *scratch, int clindex)
 	pip = xop->head.ip1;
 	iroot = pip->pmp->iroot;
 
-	parent = hammer2_inode_chain(iroot, clindex, HAMMER2_RESOLVE_ALWAYS);
+	/*
+	 * XXX Linux: shared, as nothing under the root changes here.  Every
+	 * create in the PFS comes through, and held exclusively they waited
+	 * for each other at the root and at each block of the inode index.
+	 */
+	parent = hammer2_inode_chain(iroot, clindex,
+	    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
 	if (parent == NULL) {
 		error = HAMMER2_ERROR_EIO;
 		chain = NULL;
@@ -1140,7 +1146,7 @@ hammer2_xop_inode_create_det(hammer2_xop_t *arg, void *scratch, int clindex)
 	}
 
 	chain = hammer2_chain_lookup(&parent, &key_next, xop->lhc, xop->lhc,
-	    &error, 0);
+	    &error, HAMMER2_LOOKUP_SHARED);
 	if (chain) {
 		error = HAMMER2_ERROR_EEXIST;
 		goto fail;
