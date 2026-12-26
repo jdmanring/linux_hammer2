@@ -1112,3 +1112,12 @@ A volume recovered by
 an unrepaired module keeps the wrong map: 128 MiB then written by the repaired
 one took 64 of 3,400 small files, and none after one `hammer2 bulkfree`.
 `bugs.dragonflybsd.org` was not searched, for the reason above.
+
+## hammer2_synchro-removed-inode-at-stamp
+
+`dragonfly-hammer2_synchro-removed-inode-at-stamp.md`, a finding without a
+patch. DragonFly's head on 2026-12-26 (`2adb8d5c8e34`, `hammer2_synchro.c:692`)
+asserts a parent where an inode removed since the scan has none. The file was
+read there through the forge API; DragonFly's bug tracker answers a script with
+a proof of work and was not searched. The three BSD ports carry no
+`hammer2_synchro.c`. Driven on this port alone, by `script/bad-copy.sh`.
