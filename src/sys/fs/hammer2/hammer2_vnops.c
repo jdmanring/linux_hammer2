@@ -3588,8 +3588,15 @@ hammer2_write_end(const struct kiocb *iocb __maybe_unused,
 	pgoff_t first = folio->index, next = folio_next_index(folio);
 	bool part;	/* Linux: newly dirty, and less than its block */
 
+	/*
+	 * A symbolic link is left out.  Its target is a page at the most,
+	 * which is its whole block, so there is nothing more to dirty; and
+	 * its write runs with the directory's inode lock held
+	 * (hammer2_vop_ncreate()), where the invalidate lock taken below
+	 * would follow an inode lock that every read takes it ahead of.
+	 */
 	part = next - first < HAMMER2_PBUFSIZE >> PAGE_SHIFT &&
-	    !folio_test_dirty(folio);
+	    !folio_test_dirty(folio) && !S_ISLNK(inode->i_mode);
 	if (!folio_test_uptodate(folio)) {
 		if (copied < len)
 			copied = 0;
