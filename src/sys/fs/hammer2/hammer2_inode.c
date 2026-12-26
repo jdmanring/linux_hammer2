@@ -1598,9 +1598,6 @@ again:
 
 	nip->pmp = pmp;
 
-	/* Calculate ipdep index. */
-	nip->ipdep_idx = nip->meta.inum % HAMMER2_IHASH_SIZE;
-	KKASSERT(nip->ipdep_idx >= 0 && nip->ipdep_idx < HAMMER2_IHASH_SIZE);
 
 	/*
 	 * ref and lock on nip gives it state compatible to after a

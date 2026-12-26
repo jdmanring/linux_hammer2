@@ -628,7 +628,6 @@ hammer2_remote_handle(hammer2_pfs_t *pmp, hammer2_chain_t *chain, int clindex)
 	ip->cluster.pmp = pmp;
 	ip->meta = chain->data->ipdata.meta;
 	ip->pmp = pmp;
-	ip->ipdep_idx = ip->meta.inum % HAMMER2_IHASH_SIZE;
 	ip->refs = 1;
 	hammer2_lkc_init(&ip->syncq_cv, "h2ip_sq");
 	hammer2_mtx_init_recurse(&ip->lock, "h2ip");

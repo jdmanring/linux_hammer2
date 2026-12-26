@@ -287,99 +287,6 @@ hammer2_xop_active(const hammer2_xop_head_t *xop)
 }
 
 /*
- * hashinit(9) based hash to track inode dependencies.
- */
-static int
-xop_testset_ipdep(hammer2_inode_t *ip, int idx)
-{
-	hammer2_ipdep_list_t *ipdep;
-	hammer2_inode_t *iptmp;
-
-	hammer2_lk_assert_ex(&ip->pmp->xop_lock[idx]);
-
-	ipdep = &ip->pmp->ipdep_lists[idx];
-	LIST_FOREACH(iptmp, ipdep, ientry)
-		if (iptmp == ip)
-			return (1); /* collision */
-
-	LIST_INSERT_HEAD(ipdep, ip, ientry);
-	return (0);
-}
-
-static void
-xop_unset_ipdep(hammer2_inode_t *ip, int idx)
-{
-	hammer2_ipdep_list_t *ipdep;
-	hammer2_inode_t *iptmp;
-
-	hammer2_lk_assert_ex(&ip->pmp->xop_lock[idx]);
-
-	ipdep = &ip->pmp->ipdep_lists[idx];
-	LIST_FOREACH(iptmp, ipdep, ientry)
-		if (iptmp == ip) {
-			LIST_REMOVE(ip, ientry);
-			return;
-		}
-}
-
-static void
-hammer2_xop_testset_ipdep(hammer2_inode_t *ip)
-{
-	hammer2_pfs_t *pmp = ip->pmp;
-	hammer2_lk_t *mtx;
-	hammer2_lkc_t *cv;
-
-	mtx = &pmp->xop_lock[ip->ipdep_idx];
-	cv = &pmp->xop_cv[ip->ipdep_idx];
-
-	hammer2_lk_ex(mtx);
-again:
-	if (xop_testset_ipdep(ip, ip->ipdep_idx)) {
-		/*
-		 * XXX Linux: HAMMER2_PMPF_WAITING is not set here.  The flag
-		 * is one bit for the whole PFS and the condition variable is
-		 * one per index, so a retire on another index cleared it on
-		 * behalf of a sleeper it did not wake, and the sleeper's own
-		 * retire then found it clear and woke nobody.  Seen once on
-		 * a writeback worker, asleep for good with the inode it
-		 * waited on held by no XOP.  The retire wakes unconditionally.
-		 */
-		hammer2_lkc_sleep(cv, mtx, "h2pmp_xop", 0);
-		goto again;
-	}
-	hammer2_lk_unlock(mtx);
-}
-
-static void
-hammer2_xop_unset_ipdep(hammer2_inode_t *ip)
-{
-	hammer2_pfs_t *pmp = ip->pmp;
-	hammer2_lk_t *mtx;
-	hammer2_lkc_t *cv;
-
-	mtx = &pmp->xop_lock[ip->ipdep_idx];
-	cv = &pmp->xop_cv[ip->ipdep_idx];
-
-	hammer2_lk_ex(mtx);
-	xop_unset_ipdep(ip, ip->ipdep_idx);
-	/*
-	 * XXX Linux: whatever the PFS's flag says, see testset.  A sleeper
-	 * joins the queue under this lock, so an empty one has none.
-	 */
-	if (waitqueue_active(cv))
-		hammer2_lkc_wakeup(cv);
-	hammer2_lk_unlock(mtx);
-}
-
-/* Linux: whether a XOP takes a place in its first inode's list. */
-static __inline int
-hammer2_xop_depends(const hammer2_xop_head_t *xop)
-{
-	return ((xop->flags & (HAMMER2_XOP_MODIFYING | HAMMER2_XOP_STRATEGY)) ==
-	    HAMMER2_XOP_MODIFYING);
-}
-
-/*
  * Linux: the order (hammer2.h).  The debug build's xop_order_off, set,
  * takes nothing, which leaves a guarded rerun unprotected and is the
  * control for a test that holds an ordered XOP open.  xop_gap_ms sleeps
@@ -614,26 +521,19 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	xop->scratch = NULL;	/* Linux: no storage function here uses one */
 
 	/*
-	 * XXX Linux: DragonFly serializes only non-strategy XOPs on an inode
-	 * and spreads strategy XOPs across its worker groups by block; the
-	 * synchronous ports gate every XOP, which serialized the reads of
-	 * one file across every CPU and left the readahead workers spinning
-	 * for the dependency lock.  The strategy XOP holds the inode shared
-	 * and its chains shared, and those are the guards it runs under.
+	 * XXX Linux: DragonFly hashes a non-strategy XOP to a worker by its
+	 * inode only where the inode has more than one element, since a
+	 * modifying XOP is done there once a quorum has answered; the
+	 * synchronous ports made every XOP wait until no other held its
+	 * inode, readers too.  Here the elements run one after the other on
+	 * the caller, an ordered XOP holds its inodes' xop_sem for write
+	 * across all of them, and what a reader reads is guarded by the chain
+	 * locks, so there is nothing left to wait for.
 	 *
-	 * XXX Linux: the dependencies are taken once per XOP, here, because
-	 * hammer2_xop_retire() releases them once, at the last retire.  The
-	 * FreeBSD port takes them inside the loop, once per cluster element,
-	 * which is the same thing while a cluster has one element; with two,
-	 * the second element found the first's dependency set and slept on
-	 * it for good, holding whatever the caller held.  The periodic sync
-	 * did so holding the PFS root exclusively, which wedged the sync
-	 * thread and the unmount behind it.
-	 *
-	 * Linux: the order is taken first, before the dependencies, and
-	 * released after the element loop (hammer2.h), or by the frontend
-	 * after its collect where it asked (HAMMER2_XOP_ORDERHOLD).  With xop_order_off
-	 * set, hammer2_xop_withdrawn counts the ordered XOP for the length
+	 * Linux: the order is released after the element loop (hammer2.h), or
+	 * by the frontend after its collect where it asked
+	 * (HAMMER2_XOP_ORDERHOLD).  With xop_order_off set,
+	 * hammer2_xop_withdrawn counts the ordered XOP for the length
 	 * of its loop instead, which is what order_check reads.  A block
 	 * write that can run one element at most takes the read side: two
 	 * of them on one file then overlap, as upstream's do, and each
@@ -679,19 +579,6 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 		if (desc == &hammer2_strategy_write_desc)
 			HAMMER2_DEBUG_WRITE_TID(ip1, &xop->mtid);
 	}
-	/*
-	 * XXX Linux: a XOP that only reads waits for none and holds up none.
-	 * Chain locks guard what it reads, as they do for the strategy XOPs
-	 * and for a peer's requests, which never took a place.
-	 */
-	if (hammer2_xop_depends(xop))
-		hammer2_xop_testset_ipdep(ip1);
-	if (xop->ip2)
-		hammer2_xop_testset_ipdep(xop->ip2);
-	if (xop->ip3 && xop->ip3 != xop->ip1) /* rename */
-		hammer2_xop_testset_ipdep(xop->ip3);
-	if (xop->ip4 && xop->ip4 != xop->ip2) /* rename */
-		hammer2_xop_testset_ipdep(xop->ip4);
 
 	/*
 	 * XXX Linux: the elements to run are read from the inode once, into
@@ -935,25 +822,18 @@ hammer2_xop_retire(hammer2_xop_head_t *xop, uint32_t mask)
 
 	/* The inode is only held at this point, simply drop it. */
 	if (xop->ip1) {
-		if (hammer2_xop_depends(xop))	/* XXX Linux: as at the start */
-			hammer2_xop_unset_ipdep(xop->ip1);
 		hammer2_inode_drop(xop->ip1);
 		xop->ip1 = NULL;
 	}
 	if (xop->ip2) {
-		hammer2_xop_unset_ipdep(xop->ip2);
 		hammer2_inode_drop(xop->ip2);
 		xop->ip2 = NULL;
 	}
 	if (xop->ip3) {
-		if (xop->ip3 && xop->ip3 != xop->ip1) /* rename */
-			hammer2_xop_unset_ipdep(xop->ip3);
 		hammer2_inode_drop(xop->ip3);
 		xop->ip3 = NULL;
 	}
 	if (xop->ip4) {
-		if (xop->ip4 && xop->ip4 != xop->ip2) /* rename */
-			hammer2_xop_unset_ipdep(xop->ip4);
 		hammer2_inode_drop(xop->ip4);
 		xop->ip4 = NULL;
 	}

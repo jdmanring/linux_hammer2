@@ -109,8 +109,6 @@ TAILQ_HEAD(hammer2_devvp_list, hammer2_devvp); /* <-> hammer2_devvp::entry */
 typedef struct hammer2_devvp_list hammer2_devvp_list_t;
 
 /* per PFS list of inode */
-BSD_LIST_HEAD(hammer2_ipdep_list, hammer2_inode);	/* XXX Linux: LIST_HEAD is the kernel's */ /* <-> hammer2_inode::ientry */
-typedef struct hammer2_ipdep_list hammer2_ipdep_list_t;
 
 /* per chain rbtree of sub-chain */
 RB_HEAD(hammer2_chain_tree, hammer2_chain); /* <-> hammer2_chain::rbnode */
@@ -509,7 +507,6 @@ struct hammer2_depend {
 struct hammer2_inode {
 	struct hammer2_inode	*next;		/* inode tree */
 	TAILQ_ENTRY(hammer2_inode) qentry;	/* SYNCQ/SIDEQ */
-	LIST_ENTRY(hammer2_inode) ientry;
 	hammer2_depend_t	*depend;	/* non-NULL if SIDEQ */
 	hammer2_depend_t	depend_static;	/* (in-place allocation) */
 	hammer2_mtx_t		lock;		/* inode lock */
@@ -519,7 +516,7 @@ struct hammer2_inode {
 	 * on &ip->flags with nothing in the structure.  A Linux
 	 * wait_queue_head_t is an object and has to live somewhere, and
 	 * this port's hammer2_os.h already made that choice for every other
-	 * condition variable in the tree (xop_cv, trans_cv below).
+	 * condition variable in the tree (trans_cv below).
 	 * The alternative was the shim's tsleep(), which its own XXX says
 	 * ignores the wakeup: this site has a real waker in
 	 * hammer2_inode_unlock(), so that mapping would turn an exclusive
@@ -538,7 +535,6 @@ struct hammer2_inode {
 	unsigned int		refs;		/* +vpref, +flushref */
 	unsigned int		flags;		/* for HAMMER2_INODE_xxx */
 	uint8_t			comp_heuristic;
-	int			ipdep_idx;
 	struct rw_semaphore	xop_sem;	/* Linux: the order, below */
 #ifdef CONFIG_LOCKDEP
 	hammer2_tid_t		order_tid;	/* Linux: next, when last taken */
@@ -1185,7 +1181,6 @@ struct hammer2_dev {
  *	    hammer2_dev->mount_count when the pfs is associated with a mount
  *	    point.
  */
-#define HAMMER2_IHASH_SIZE	32
 
 /*
  * A worker thread.  DragonFly keeps one of these per thread and hangs the
@@ -1382,11 +1377,8 @@ struct hammer2_lease_ack {
 
 struct hammer2_pfs {
 	TAILQ_ENTRY(hammer2_pfs) mntentry;	/* hammer2_pfslist */
-	hammer2_ipdep_list_t	*ipdep_lists;	/* inode dependencies for XOP */
 	hammer2_spin_t          blockset_spin;
 	hammer2_spin_t		list_spin;
-	hammer2_lk_t		xop_lock[HAMMER2_IHASH_SIZE];
-	hammer2_lkc_t		xop_cv[HAMMER2_IHASH_SIZE];
 	hammer2_lk_t		trans_lock;	/* XXX temporary */
 	hammer2_lkc_t		trans_cv;
 	struct super_block	*mp;		/* Linux: was struct mount * */
@@ -1432,7 +1424,6 @@ struct hammer2_pfs {
 	int			flags;		/* for HAMMER2_PMPF_xxx */
 	int			rdonly;		/* read-only mount */
 	int			free_ticks;	/* free_* calculations */
-	unsigned long		ipdep_mask;
 	hammer2_off_t		free_reserved;
 	hammer2_off_t		free_nominal;
 	hammer2_tid_t		modify_tid;	/* modify transaction id */

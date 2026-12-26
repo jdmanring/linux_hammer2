@@ -1004,35 +1004,6 @@ module_param_named(rootsync_hold_max_ns, hammer2_rootsync_hold_max_ns, ulong,
  *   path that decides whether an unmount lost data.  It is upstream's now.
  */
 
-/*
- * XXX Linux: FreeBSD's hashinit(9) allocates a power-of-two array of list
- * heads and hands back the mask.  HAMMER2_IHASH_SIZE is a compile-time
- * constant, so there is nothing to size at run time and nothing here that
- * a hash-table abstraction would earn: the array and the two lines that
- * initialize it are the whole of it.  The field types in hammer2.h are
- * left as upstream has them so the carried users read unchanged.
- */
-static void
-hammer2_ipdep_init(hammer2_pfs_t *pmp)
-{
-	int i;
-
-	pmp->ipdep_lists = hmalloc(
-	    HAMMER2_IHASH_SIZE * sizeof(*pmp->ipdep_lists),
-	    M_HAMMER2, M_WAITOK | M_ZERO);
-	for (i = 0; i < HAMMER2_IHASH_SIZE; i++)
-		LIST_INIT(&pmp->ipdep_lists[i]);
-	pmp->ipdep_mask = HAMMER2_IHASH_SIZE - 1;
-}
-
-static void
-hammer2_ipdep_destroy(hammer2_pfs_t *pmp)
-{
-	hfree(pmp->ipdep_lists,
-	    M_HAMMER2, HAMMER2_IHASH_SIZE * sizeof(*pmp->ipdep_lists));
-	pmp->ipdep_lists = NULL;
-}
-
 void
 hammer2_voldata_lock(hammer2_dev_t *hmp)
 {
@@ -1206,10 +1177,6 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		hammer2_trans_manage_init(pmp);
 		hammer2_spin_init(&pmp->blockset_spin, "h2mp_bset");
 		hammer2_spin_init(&pmp->list_spin, "h2mp_list");
-		for (i = 0; i < HAMMER2_IHASH_SIZE; i++) {
-			hammer2_lk_init(&pmp->xop_lock[i], "h2mp_xop");
-			hammer2_lkc_init(&pmp->xop_cv[i], "h2mp_xop_cv");
-		}
 		hammer2_lk_init(&pmp->trans_lock, "h2mp_tx");
 		hammer2_lkc_init(&pmp->trans_cv, "h2mp_tx_cv");
 		hammer2_lkc_init(&pmp->memory_cv, "h2memw");	/* Linux */
@@ -1219,9 +1186,6 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		TAILQ_INIT(&pmp->syncq);
 		TAILQ_INIT(&pmp->depq);
 		TAILQ_INIT(&pmp->sbdev_list);	/* Linux */
-
-		/* XXX Linux: hashinit(9), see hammer2_ipdep_init(). */
-		hammer2_ipdep_init(pmp);
 
 		if (ripdata) {
 			pmp->pfs_clid = ripdata->meta.pfs_clid;
@@ -1613,15 +1577,10 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 
 		hammer2_spin_destroy(&pmp->blockset_spin);
 		hammer2_spin_destroy(&pmp->list_spin);
-		for (i = 0; i < HAMMER2_IHASH_SIZE; i++) {
-			hammer2_lk_destroy(&pmp->xop_lock[i]);
-			hammer2_lkc_destroy(&pmp->xop_cv[i]);
-		}
 		hammer2_lk_destroy(&pmp->trans_lock);
 		hammer2_lkc_destroy(&pmp->trans_cv);
 		hammer2_lkc_destroy(&pmp->memory_cv);	/* Linux */
 		hammer2_lk_destroy(&pmp->fsync_lock);	/* Linux */
-		hammer2_ipdep_destroy(pmp); /* XXX Linux: hashdestroy(9) */
 		hammer2_dbg_pmp_died(pmp);
 		/* XXX Linux: hfree() after a grace period, hammer2_d_revalidate() */
 		adjust_malloc_leak(-(int)sizeof(*pmp), M_HAMMER2);
