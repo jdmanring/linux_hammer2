@@ -832,9 +832,9 @@ TLS=${H2_WIRE_TLS:-0}; RAW=${H2_WIRE_RAW:-0}; TLSWRONG=${H2_WIRE_TLS_WRONG:-0}
 # the closed-call line, with the hold's own line read, so a module built
 # without the hold passes neither. H2_WIRE_CLOSEWAIT=control loads
 # H2_WIRE_KO_B, a module built with the hold and the closed-call test
-# removed: the copy must fault B in hammer2_rcall_reply. B is left
-# faulted, unread past that and forced down by guest_off, and the cycle of
-# its guest is the wrapper's.
+# removed: the copy must fault B in hammer2_rcall_reply. B is left faulted,
+# unread and forced down by guest_off; a check that fails other than that
+# one prints void and is not counted, so the exit status is the control's.
 #
 # H2_WIRE_CUT=withdraw passes the cut call's feed and close and then sends
 # B a LNK_SPAN DELETE for A's CL span, the link left up: a span withdrawn
@@ -4410,7 +4410,7 @@ sw=$(command grep -E '^[ABH] ([a-z]+-)*stream ' "$W/out" | command grep -vE '[ -
 fail=0; checks=0
 check() {	# check <name> <0 ok / 1 fail> <reading>
 	checks=$((checks + 1))
-	if [ "$2" = 0 ]; then echo "  ok    $1: $3"; else echo "  FAIL  $1: $3"; fail=$((fail + 1)); fi
+	if [ "$2" = 0 ]; then echo "  ok    $1: $3"; elif [ "$CLOSEWAIT" = control ] && [ "${1#control: }" = "$1" ]; then echo "  void  $1: B is left faulted and unread"; checks=$((checks - 1)); else echo "  FAIL  $1: $3"; fail=$((fail + 1)); fi
 }
 # inpass <trace>: a protocol cell's fault fell inside the pass: no verdict
 # before B's first HM2 line, which its check prints at the frame's receipt,
