@@ -50,6 +50,7 @@ static hammer2_chain_t *hammer2_combined_find(hammer2_chain_t *,
     hammer2_blockref_t **);
 static hammer2_chain_t *hammer2_chain_lastdrop(hammer2_chain_t *, int);
 static void hammer2_chain_load_data(hammer2_chain_t *);
+static void hammer2_chain_resolve(hammer2_chain_t *, int);
 static int hammer2_chain_testcheck(const hammer2_chain_t *, void *);
 
 /*
@@ -981,12 +982,24 @@ hammer2_chain_lock(hammer2_chain_t *chain, int how)
 		}
 	}
 
+	hammer2_chain_resolve(chain, how);
+
+	return (0);
+}
+
+/*
+ * XXX Linux: the second half of DragonFly's hammer2_chain_lock(), for
+ * hammer2_chain_get() too, which resolves a chain it has locked already.
+ */
+static void
+hammer2_chain_resolve(hammer2_chain_t *chain, int how)
+{
 	/*
 	 * If we already have a valid data pointer no further action is
 	 * necessary.
 	 */
 	if (smp_load_acquire(&chain->data))	/* XXX Linux: before ->error */
-		return (0);
+		return;
 
 	/*
 	 * Do we have to resolve the data?  This is generally only
@@ -995,12 +1008,12 @@ hammer2_chain_lock(hammer2_chain_t *chain, int how)
 	 */
 	switch (how & HAMMER2_RESOLVE_MASK) {
 	case HAMMER2_RESOLVE_NEVER:
-		return (0);
+		return;
 	case HAMMER2_RESOLVE_MAYBE:
 		if (chain->flags & HAMMER2_CHAIN_INITIAL)
-			return (0);
+			return;
 		if (chain->bref.type == HAMMER2_BREF_TYPE_DATA)
-			return (0);
+			return;
 		/* fall through */
 	case HAMMER2_RESOLVE_ALWAYS:
 	default:
@@ -1009,8 +1022,6 @@ hammer2_chain_lock(hammer2_chain_t *chain, int how)
 
 	/* Caller requires data. */
 	hammer2_chain_load_data(chain);
-
-	return (0);
 }
 
 /*
@@ -2182,8 +2193,7 @@ hammer2_chain_get(hammer2_chain_t *parent, int generation,
 		chain = NULL;
 	} else {
 		KKASSERT(chain->flags & HAMMER2_CHAIN_ONRBTREE);
-		hammer2_chain_unlock(chain);		/* XXX Linux */
-		hammer2_chain_lock(chain, how);		/* XXX Linux */
+		hammer2_chain_resolve(chain, how);	/* XXX Linux */
 	}
 
 	/*
