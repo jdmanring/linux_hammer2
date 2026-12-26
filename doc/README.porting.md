@@ -450,6 +450,24 @@ size until the inode left memory and the old one afterwards.
 `xfs_setattr_size()` zeroes its tail ahead of its size change for the same
 reason. Past the cut only an allocation can still fail the call.
 
+A block written at another physical size takes its media once. The reserve
+admits a dirty page for the block it will be written as, and
+`hammer2_chain_resize()` took two: its call of `hammer2_chain_modify()`
+allocated a block of the old size, read the old block and copied it there, and
+the block that was kept was then allocated beside it, the first being left to a
+bulkfree. A write entry close to the reserve is a data-sync write, so `write()`
+found its error at once; stores through a mapping are admitted by the fault and
+written later. On a 2 GiB volume near its reserve 6,268 stores into blocks that
+then compressed to half their size were accepted, the sync that wrote them ran
+out of room at 40.1 KiB of media a file against the 32 admitted, and none was
+kept. The resize copies nothing its caller wants, as its own comment says, so a
+data block's size is now set first and one modify, with the data optional,
+allocates it. Two things follow from reading nothing: the write is cheaper by
+the read of the old block, and a block whose old copy cannot be read can be
+written over at another size, as it could at its own. A directory entry and an
+indirect block keep the two calls. DragonFly and the three BSD ports have the
+two calls for every type.
+
 The synchronization pass had no test at all, here or upstream, and filled a
 device smaller than its master's to the last block. `hammer2_sync_noroom()`
 stops new keys and data at six sixteenths of the reserve, under root's own

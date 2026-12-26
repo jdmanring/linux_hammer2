@@ -872,6 +872,9 @@ lock: two continuation lines indented by four spaces, the second line of
 `hammer2_block_dirty()`'s definition and of the debug hold's
 `module_param_named()`. No category is new.
 
+2,126 to 2,128 with a data block resized in one allocation: two more
+`return (x);`, the tree's BSD style. No category is new.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

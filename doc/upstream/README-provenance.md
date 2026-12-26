@@ -787,6 +787,43 @@ not claimed unreported. On 2026-12-22 the DragonFly patch was taken
 again against `6389efeed219`: two context lines and one it adds name the
 volume's `modify_tid`, which DragonFly renamed that month.
 
+## hammer2_chain-resize-one-allocation
+
+`dragonfly-hammer2_chain-resize-one-allocation.patch` and
+`ports-hammer2_chain-resize-one-allocation.patch`.
+
+A file block whose compressed size changes is moved by
+`hammer2_chain_resize()`, which calls `hammer2_chain_modify()` with no
+flags and then `hammer2_freemap_alloc()`. The modify allocates a block of
+the old size, reads the old block and copies it there; the allocation
+after it takes the block that is kept, and the first is unreferenced from
+then on. The rewrite costs the old size and the new in media until a
+bulkfree, a read, a copy and the write of a block nothing names. The
+patches set the chain's size first and let one modify, with
+`HAMMER2_MODIFY_OPTDATA`, allocate it, for data blocks alone.
+
+On this port the second allocation lost accepted writes: its reserve
+counts a dirty page once, and a sync near a full volume ran out of room
+(the verification record, "A block written at another size took its media
+twice"). Whether DragonFly or a port loses a write by it was not run:
+each has a reserve of its own, and what is read from code there is the
+double allocation, not its consequence.
+
+Still present at head on 2026-12-26, read through the forge API (kept in
+the port's working notes outside this repository,
+`linux_hammer2-data/p8-notes/resize/upstream-fetch-20261226.out` and
+`resize/upstream/`): DragonFly `fdf1f914321d` at
+`sys/vfs/hammer2/hammer2_chain.c:1375` and `:1387`, and Kusumi's FreeBSD,
+NetBSD and OpenBSD heads (`3df307f7db9d`, `64095c3947f2`,
+`a3747df96660`) at `src/sys/fs/hammer2/hammer2_chain.c:1159` and `:1171`
+(NetBSD `:1178` and `:1190`). The DragonFly patch was generated from its
+head's file and the ports patch from FreeBSD's
+(`resize/upstream-mkpatch.py`); the ports patch applies to the NetBSD
+and OpenBSD heads with `patch -p1`, at an offset of 19 lines in NetBSD's
+(`resize/upstream-mkpatch-20261226.out`). None has been compiled on a
+BSD. `bugs.dragonflybsd.org` was not searched, for the proof-of-work
+reason above, so the defect is not claimed unreported.
+
 ## hammer2_ioctl-inode-set-algo
 
 `dragonfly-hammer2_ioctl-inode-set-algo.patch` and
