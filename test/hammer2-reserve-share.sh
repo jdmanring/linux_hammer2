@@ -78,7 +78,7 @@
 # Prints lines beginning "multi <shape> "; the host judges them. Devices,
 # found by the serials the host attached them with since the guest names
 # hot-added disks in probe order: h2share-a and -b for the cluster, -c for
-# the two PFS, -d, -e and -f for the small files, each a fresh volume
+# the two PFS, -d to -g for the small files, each a fresh volume
 # labelled ROOT.
 set -u
 TARGET=431048619 MLO=410000000 MHI=452000000
@@ -97,7 +97,7 @@ cleanup() {
 trap cleanup EXIT
 mount -t debugfs none /sys/kernel/debug 2>/dev/null
 mkdir -p /mnt/h2ma /mnt/h2mb /mnt/h2mc /mnt/h2mq /mnt/h2mp /mnt/h2ms
-for d in a b c d e f; do
+for d in a b c d e f g; do
 	n=0
 	while [ ! -b /dev/disk/by-id/virtio-h2share-$d ] && [ $n -lt 30 ]; do sleep 1; n=$((n + 1)); done
 	[ -b /dev/disk/by-id/virtio-h2share-$d ] || { echo "multi setup VOID no disk with serial h2share-$d"; exit 0; }
@@ -108,6 +108,7 @@ C=$(readlink -f /dev/disk/by-id/virtio-h2share-c)
 D=$(readlink -f /dev/disk/by-id/virtio-h2share-d)
 E=$(readlink -f /dev/disk/by-id/virtio-h2share-e)
 F=$(readlink -f /dev/disk/by-id/virtio-h2share-f)
+SG=$(readlink -f /dev/disk/by-id/virtio-h2share-g)
 
 # Root's margin on a mount, free and reserve, from statfs: f_bfree is the
 # free count and f_bavail the free count less the whole reserve.
@@ -232,15 +233,20 @@ if [ -n "$clid" ]; then
 	umount /mnt/h2mq; umount /mnt/h2mb; umount /mnt/h2ma
 fi
 
-# small name device files size [write [offset]]: the small files' shape
+# small name device files size [write [offset] | zero]: the small files' shape
 # on one fresh volume. The byte is read back from where it was put: the
 # first of each file, or with an offset the last, which is the byte only
 # in a file that grew. rest hashes what the byte's write must leave alone
 # in every file: all but its first byte, or with an offset the file as it
 # was made. A write into one page of a block dirties the block's other
 # pages, and those are the bytes that would show one dirtied unread.
+# With zero the store zeroes all of each file past its first page ahead
+# of the byte, so the block compresses where it did not and is written
+# at another physical size: what the store leaves alone is the rest of
+# the first page, hashed as hex with each page's first byte cut.
 rest() {
-	if [ -z "$at" ]; then tail -q -c +2 $mp/s/f*; else head -q -c $sz $mp/s/f*; fi 2>/dev/null |
+	if [ "$how" = zero ]; then head -q -c 4096 $mp/s/f* | od -An -v -tx1 -w4096 | cut -c4-
+	elif [ -z "$at" ]; then tail -q -c +2 $mp/s/f*; else head -q -c $sz $mp/s/f*; fi 2>/dev/null |
 	    sha256sum | cut -c1-16
 }
 small() {
@@ -295,6 +301,7 @@ small() {
 small warm $D 16000 20480 write
 small map $E 16000 20480
 small grow $F 8000 61440 write 65535
+small shrink $SG 16000 20480 zero
 
 # Two PFS on one volume: C's ROOT and P2, ROOT filled.
 h1='' h2=''
