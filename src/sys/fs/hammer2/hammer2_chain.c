@@ -5564,6 +5564,7 @@ hammer2_base_insert(hammer2_chain_t *parent, hammer2_blockref_t *base,
 				    (i - j - 1) * sizeof(*base));
 				base[i - 1] = *elm;
 			}
+			i--;	/* Linux: where the element is */
 			goto validate;
 		}
 		++k;
@@ -5584,8 +5585,29 @@ hammer2_base_insert(hammer2_chain_t *parent, hammer2_blockref_t *base,
 	hpanic("no room");
 	return;	/* XXX Linux: hpanic returns */
 
-	/* Debugging */
 validate:
+	/*
+	 * XXX Linux: the table was in order before, so only the entries on
+	 * either side can overlap the new one.  Upstream walks the whole
+	 * table here, up to 64 KiB of it for each entry inserted.
+	 */
+	for (l = i - 1; l >= 0; --l)
+		if (base[l].type != HAMMER2_BREF_TYPE_EMPTY)
+			break;
+	if (l >= 0 && base[l].key +
+	    ((hammer2_key_t)1 << base[l].keybits) - 1 >= elm->key) {
+		hpanic("insert %d %d,%d,%d fail %d", u, i, j, k, l);
+		return;	/* XXX Linux: hpanic returns */
+	}
+	for (l = i + 1; l < count; ++l)
+		if (base[l].type != HAMMER2_BREF_TYPE_EMPTY)
+			break;
+	if (l < count && base[l].key <= xkey) {
+		hpanic("insert %d %d,%d,%d fail %d", u, i, j, k, l);
+		return;	/* XXX Linux: hpanic returns */
+	}
+#if defined(HAMMER2_INVARIANTS)
+	/* Debugging */
 	key_next = 0;
 	for (l = 0; l < count; ++l) {
 		if (base[l].type != HAMMER2_BREF_TYPE_EMPTY) {
@@ -5605,6 +5627,7 @@ validate:
 			    ((hammer2_key_t)1 << base[l].keybits) - 1;
 		}
 	}
+#endif
 }
 
 /*
