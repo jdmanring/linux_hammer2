@@ -824,6 +824,8 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 		goto failed;
 	}
 
+	if (chain == NULL && *errorp)	/* XXX Linux: no hole, a failed read */
+		goto failed;
 	if (chain == NULL) {
 		/*
 		 * We found a hole, create a new chain entry.

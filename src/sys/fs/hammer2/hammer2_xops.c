@@ -1018,6 +1018,8 @@ hammer2_xop_inode_mkdirent(hammer2_xop_t *arg, void *scratch, int clindex)
 		error = HAMMER2_ERROR_EEXIST;
 		goto fail;
 	}
+	if (error)	/* XXX Linux: unread, the name may be there */
+		goto fail;
 
 	/*
 	 * We may be able to embed the directory entry directly in the
@@ -1091,6 +1093,8 @@ hammer2_xop_inode_create(hammer2_xop_t *arg, void *scratch, int clindex)
 		error = HAMMER2_ERROR_EEXIST;
 		goto fail;
 	}
+	if (error)	/* XXX Linux: unread, the name may be there */
+		goto fail;
 
 	error = hammer2_chain_create(&parent, &chain, NULL, xop->head.ip1->pmp,
 	    HAMMER2_METH_DEFAULT, xop->lhc, 0, HAMMER2_BREF_TYPE_INODE,
@@ -1149,6 +1153,8 @@ hammer2_xop_inode_create_det(hammer2_xop_t *arg, void *scratch, int clindex)
 		error = HAMMER2_ERROR_EEXIST;
 		goto fail;
 	}
+	if (error)	/* XXX Linux: unread, the name may be there */
+		goto fail;
 
 	/*
 	 * Create as a detached chain with no parent.  We must specify

@@ -317,7 +317,10 @@ hammer2_freemap_try_alloc(hammer2_chain_t **parentp, hammer2_blockref_t *bref,
 
 	chain = hammer2_chain_lookup(parentp, &key_dummy, key, key + l1mask,
 	    &error, HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_MATCHIND);
-	if (chain == NULL) {
+	if (chain == NULL && error) {	/* XXX Linux: unread, not missing */
+		hprintf("error %d looking up the leaf at data_off %016llx\n",
+		    error, (long long)bref->data_off);
+	} else if (chain == NULL) {
 		/*
 		 * Create the missing leaf, be sure to initialize
 		 * the auxillary freemap tracking information in
