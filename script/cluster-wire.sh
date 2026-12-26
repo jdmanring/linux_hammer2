@@ -5585,7 +5585,7 @@ if [ "$PASS" = 1 ] && [ "$SNAPROUTE" != control ]; then
 	# The more pass, the last verified one that acted in round 1: five
 	# files and their directory, within the key set, so its second round
 	# is narrowed.
-	if [ "$WALKS" != 0 ] && { [ "$PASSES" = full ] || { [ "$PASSES" = cut ] && [ "$CUT" != control ]; }; }; then
+	if [ "$WALKS" != 0 ] && { [ "$PASSES" = full ] || { [ "$PASSES" = cut ] && [ "$CUT" != control ] && [ "$SEQ" != control ]; }; }; then
 		mp=$(printf '%s\n' "$pv" | awk '/^pass / && $13 == "verified" && $11 > 0 { l = $0 } END { print l }')
 		set -- $mp
 		if [ -n "$mp" ]; then md="pass $2, $9 of $8 round(s) narrowed, $5 scan(s) for ${10} key(s), round 1 acted ${11}, carried for ${14}"; else md="no verified pass acted"; fi
