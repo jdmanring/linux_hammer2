@@ -1369,6 +1369,45 @@ hammer2_chain_resize(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		return (chain->error);
 
 	/*
+	 * XXX Linux: a data block takes its new size in one allocation.
+	 * The modify below takes a block of the old size, reads the old
+	 * block and copies it there, and the allocation after it then
+	 * takes the block that is kept, so a block written at another
+	 * physical size cost the old size and the new in media and left
+	 * the first to a bulkfree.  The reserve admits a dirty page once:
+	 * near a full volume a sync ran out of room over mapped stores it
+	 * had accepted and kept none of them.  The operation does not copy
+	 * the data, so nothing of the old block is wanted.  The size is set
+	 * first, the modify allocates it, and with the data optional it
+	 * reads nothing.  A modify that kept the block it had (a chain
+	 * already modified, or one written in place) leaves the allocation
+	 * to this function, as before.  A chain that failed keeps the size
+	 * of the block it still names.
+	 */
+	if (chain->bref.type == HAMMER2_BREF_TYPE_DATA && dedup_off == 0) {
+		hammer2_off_t odata_off = chain->bref.data_off;
+
+		if (chain->dio) {
+			hammer2_io_brelse(&chain->dio);
+			chain->data = NULL;
+		}
+		chain->bytes = nbytes;
+		error = hammer2_chain_modify(chain, mtid, 0,
+		    HAMMER2_MODIFY_OPTDATA);
+		if (chain->bref.data_off == odata_off) {
+			if (error == 0)
+				error = hammer2_freemap_alloc(chain, nbytes);
+			if (error) {
+				chain->bytes = obytes;
+				return (error);
+			}
+		}
+		if (error)
+			return (error);
+		return (chain->error);
+	}
+
+	/*
 	 * Make sure the old data is instantiated so we can copy it.  If this
 	 * is a data block, the device data may be superfluous since the data
 	 * might be in a logical block, but compressed or encrypted data is
