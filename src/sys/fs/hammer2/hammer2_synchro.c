@@ -337,7 +337,7 @@ hammer2_sync_slave_chain(hammer2_thread_t *thr, hammer2_key_t inum,
 		return (chain);
 	}
 again:
-	error = hammer2_chain_inode_find(pmp, inum, thr->clindex,
+	error = hammer2_chain_inode_find(pmp, NULL, inum, thr->clindex,
 	    HAMMER2_LOOKUP_SHARED | HAMMER2_LOOKUP_NODIRECT |
 	    HAMMER2_LOOKUP_ALWAYS, parentp, &chain);
 	if (chain && (error || (pin && chain != pin))) {

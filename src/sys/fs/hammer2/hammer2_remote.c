@@ -1405,7 +1405,7 @@ hammer2_remote_serve(struct work_struct *work)
 	 * frontend's inode if it is in memory, the inode tree under the PFS
 	 * root otherwise.  No inode is locked and no dependency taken.
 	 */
-	error = hammer2_chain_inode_find(pmp, req->req.inum, clindex,
+	error = hammer2_chain_inode_find(pmp, NULL, req->req.inum, clindex,
 	    HAMMER2_LOOKUP_SHARED, &parent, &chain);
 	if (chain == NULL) {
 		if (error == 0)

@@ -5903,13 +5903,19 @@ hammer2_chain_cover(hammer2_chain_t *chain, const hammer2_chain_t *top,
  * errors incurred while trying to lookup the inode.  However, a chain->error
  * might not be recognized if HAMMER2_LOOKUP_NODATA is passed.  This flag may
  * not be passed to this function.
+ *
+ * XXX Linux: (dip) is the directory the number was read from, or NULL.  Files
+ * made one after another have numbers that follow each other, so the search
+ * begins at the block above the last inode found through that directory, which
+ * its ccache holds, where the block covers the number.
  */
 int
-hammer2_chain_inode_find(hammer2_pfs_t *pmp, hammer2_key_t inum, int clindex,
-    int flags, hammer2_chain_t **parentp, hammer2_chain_t **chainp)
+hammer2_chain_inode_find(hammer2_pfs_t *pmp, hammer2_inode_t *dip,
+    hammer2_key_t inum, int clindex, int flags, hammer2_chain_t **parentp,
+    hammer2_chain_t **chainp)
 {
 	hammer2_inode_t *ip;
-	hammer2_chain_t *parent, *rchain;
+	hammer2_chain_t *parent, *rchain, *hint = NULL;
 	hammer2_key_t key_dummy;
 	int resolve_flags, error;
 
@@ -5954,7 +5960,16 @@ hammer2_chain_inode_find(hammer2_pfs_t *pmp, hammer2_key_t inum, int clindex,
 	 * Inodes hang off of the iroot (bit 63 is clear, differentiating
 	 * inodes from root directory entries in the key lookup).
 	 */
-	parent = hammer2_inode_chain(pmp->iroot, clindex, resolve_flags);
+	if (dip) {	/* XXX Linux */
+		hammer2_spin_sh(&dip->cluster_spin);
+		if (clindex < dip->ccache_nchains)
+			hint = dip->ccache[clindex].chain;
+		if (hint)
+			hammer2_chain_ref(hint);
+		hammer2_spin_unsh(&dip->cluster_spin);
+	}
+	parent = hammer2_inode_chain_near(pmp->iroot, clindex, resolve_flags,
+	    hint, inum, inum);
 	rchain = NULL;
 	if (parent) {
 		/*

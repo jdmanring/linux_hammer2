@@ -1761,8 +1761,8 @@ void hammer2_base_insert(hammer2_chain_t *, hammer2_blockref_t *, int,
 void hammer2_chain_setcheck(hammer2_chain_t *, void *);
 hammer2_chain_t *hammer2_chain_cover(hammer2_chain_t *,
     const hammer2_chain_t *, hammer2_key_t, hammer2_key_t);	/* Linux */
-int hammer2_chain_inode_find(hammer2_pfs_t *, hammer2_key_t, int, int,
-    hammer2_chain_t **, hammer2_chain_t **);
+int hammer2_chain_inode_find(hammer2_pfs_t *, hammer2_inode_t *,
+    hammer2_key_t, int, int, hammer2_chain_t **, hammer2_chain_t **);
 hammer2_chain_t *hammer2_chain_bulksnap(hammer2_dev_t *);
 void hammer2_chain_bulkdrop(hammer2_chain_t *);
 int hammer2_chain_dirent_test(const hammer2_chain_t *, const char *, size_t);

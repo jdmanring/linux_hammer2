@@ -74,8 +74,8 @@ checkdirempty(hammer2_chain_t *oparent, hammer2_chain_t *ochain, int clindex)
 
 		parent = NULL;
 		chain = NULL;
-		error = hammer2_chain_inode_find(ochain->pmp, inum, clindex, 0,
-		    &parent, &chain);
+		error = hammer2_chain_inode_find(ochain->pmp, NULL, inum, clindex,
+		    0, &parent, &chain);
 		if (parent) {
 			hammer2_chain_unlock(parent);
 			hammer2_chain_drop(parent);
@@ -295,7 +295,7 @@ hammer2_xop_nresolve(hammer2_xop_t *arg, void *scratch, int clindex)
 	if (chain && chain->error == 0) {
 		if (chain->bref.type == HAMMER2_BREF_TYPE_DIRENT) {
 			lhc = chain->bref.embed.dirent.inum;
-			error = hammer2_chain_inode_find(chain->pmp, lhc,
+			error = hammer2_chain_inode_find(chain->pmp, dip, lhc,
 			    clindex, HAMMER2_LOOKUP_SHARED, &parent, &chain);
 		}
 	} else if (chain && error == 0) {
@@ -452,8 +452,8 @@ again:
 	if (chain && chain->bref.type == HAMMER2_BREF_TYPE_DIRENT &&
 	    (xop->dopermanent & H2DOPERM_IGNINO) == 0) {
 		lhc = chain->bref.embed.dirent.inum;
-		error2 = hammer2_chain_inode_find(chain->pmp, lhc, clindex, 0,
-		    &parent, &chain);
+		error2 = hammer2_chain_inode_find(chain->pmp, NULL, lhc, clindex,
+		    0, &parent, &chain);
 		if (error2) {
 			hprintf("lhc %016llx failed\n", (long long)lhc);
 			error2 = 0; /* silently ignore */
