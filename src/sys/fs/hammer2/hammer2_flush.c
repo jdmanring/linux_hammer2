@@ -811,8 +811,15 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			 * Buffer I/O will be cleaned up when the volume is
 			 * flushed (but the kernel is free to flush it before
 			 * then, as well).
+			 *
+			 * XXX Linux: the check value is the block's by this
+			 * very computation, so it is kept as one that passed.
+			 * The chain is let go after the flush, and the next
+			 * change below it looked the block up and hashed it
+			 * again, once for each level and each fsync(2).
 			 */
 			hammer2_chain_setcheck(chain, chain->data);
+			hammer2_io_setgood(chain->dio, &chain->bref);
 			break;
 		case HAMMER2_BREF_TYPE_DIRENT:
 			/*

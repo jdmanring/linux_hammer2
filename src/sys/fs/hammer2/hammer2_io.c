@@ -599,6 +599,8 @@ hammer2_getblk_new(hammer2_io_t *dio, int zero)
 		folio_zero_range(folio, hammer2_io_foff(dio, folio),
 		    dio->psize);
 	folio_mark_uptodate(folio);
+	if (folio_size(folio) == (size_t)dio->psize)
+		folio_set_checked(folio);	/* dio->good is clear */
 	folio_unlock(folio);
 	dio->folio = folio;
 
@@ -1023,9 +1025,12 @@ hammer2_io_ref(hammer2_io_t *dio)
  *
  * Good only for the folio it was taken from: PG_checked, which a new folio
  * has clear, is set with the four words cleared, and a folio holding more
- * than one buffer is left out.  A buffer being dirtied clears them, and none
- * is taken while it is dirty.  Four words: the indirect blocks a lookup
- * walks are 16 KiB, four to a buffer.
+ * than one buffer is left out.  A buffer being dirtied clears them.  One is
+ * taken by the holder of the block's chain, once the block passed or once
+ * the flush made its check value, and a dirty buffer does not stand against
+ * it: the block changes only after hammer2_chain_modify() under that same
+ * lock, which dirties the buffer again.  Four words: the indirect blocks a
+ * lookup walks are 16 KiB, four to a buffer.
  */
 static uint64_t
 hammer2_io_good_word(const hammer2_blockref_t *bref)
@@ -1033,9 +1038,16 @@ hammer2_io_good_word(const hammer2_blockref_t *bref)
 	uint64_t place = bref->data_off &
 	    (HAMMER2_PBUFMASK64 | HAMMER2_OFF_MASK_RADIX);
 
-	if (HAMMER2_DEC_CHECK(bref->methods) != HAMMER2_CHECK_XXHASH64)
+	switch (HAMMER2_DEC_CHECK(bref->methods)) {
+	case HAMMER2_CHECK_XXHASH64:
+		return (bref->check.xxhash64.value ^
+		    ((place + 1) * GOLDEN_RATIO_64));
+	case HAMMER2_CHECK_FREEMAP:
+		return (bref->check.freemap.icrc32 ^
+		    ((place + 1) * GOLDEN_RATIO_64));
+	default:
 		return (0);
-	return (bref->check.xxhash64.value ^ ((place + 1) * GOLDEN_RATIO_64));
+	}
 }
 
 #define HAMMER2_IO_GOOD_SLOT(bref)	(((bref)->data_off >> 14) & 3)
@@ -1056,8 +1068,7 @@ hammer2_io_setgood(hammer2_io_t *dio, const hammer2_blockref_t *bref)
 {
 	hammer2_mtx_ex(&dio->lock);
 	if (dio->folio && folio_test_checked(dio->folio) &&
-	    folio_size(dio->folio) == (size_t)dio->psize &&
-	    (dio->refs & HAMMER2_DIO_DIRTY) == 0)
+	    folio_size(dio->folio) == (size_t)dio->psize)
 		WRITE_ONCE(dio->good[HAMMER2_IO_GOOD_SLOT(bref)],
 		    hammer2_io_good_word(bref));
 	hammer2_mtx_unlock(&dio->lock);
