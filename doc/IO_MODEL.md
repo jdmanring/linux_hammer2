@@ -455,6 +455,14 @@ took 111 to 129 ms against 77 to 88. The folios the block lacks are
 read as one readahead window; read one at a time the same write took 54
 to 66 us and the whole 154 to 184 ms.
 
+A block rewritten at another physical size is allocated once, and its old
+copy is not read. Read 2026-12-26 on the release kernel, a 64 MiB file
+rewritten in 64 KiB `pwrite()`s with one `fsync`, three rounds: blocks
+that then compressed to half took 32 MiB of media and read under 1 MiB,
+where the two allocations before took 96 and read 151 to 153; blocks that
+went back to full size took 64 against 96. Blocks that keep their size
+took 64 MiB in both.
+
 Measured 2026-09-07 with `script/nix-closure.sh` on the 4 GiB guest
 with kmemleak off and four writers, the configuration that refused
 writes before: the closure went in at 66 s to ext4's 70 beside it,

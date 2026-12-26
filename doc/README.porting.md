@@ -468,6 +468,17 @@ written over at another size, as it could at its own. A directory entry and an
 indirect block keep the two calls. DragonFly and the three BSD ports have the
 two calls for every type.
 
+An XOP holds a place in its inodes' dependency lists, and other XOPs on those
+inodes wait for it. A rename inside one directory names the directory twice and
+takes one place. Its retire, in the three ports as here until now, cleared the
+first pair of inodes and then compared the second pair with them, so the test
+for "the same directory" never held and the place was given up twice, the second
+time perhaps another XOP's. The second pair goes first now. What it could do is
+bounded by reading, not by a run: XOPs that change a tree are ordered by
+`xop_sem`, which this list has no part in, so two that only read could run side
+by side. DragonFly has no such list. A `HAMMER2_LOCKDEBUG` build warns when a
+place that is not held is given up.
+
 The synchronization pass had no test at all, here or upstream, and filled a
 device smaller than its master's to the last block. `hammer2_sync_noroom()`
 stops new keys and data at six sixteenths of the reserve, under root's own

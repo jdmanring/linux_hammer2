@@ -1,0 +1,41 @@
+--- a/src/sys/fs/hammer2/hammer2_admin.c
++++ b/src/sys/fs/hammer2/hammer2_admin.c
+@@ -439,17 +439,10 @@
+ 		mask &= ~(1U << i);
+ 	}
+ 
+-	/* The inode is only held at this point, simply drop it. */
+-	if (xop->ip1) {
+-		hammer2_xop_unset_ipdep(xop->ip1);
+-		hammer2_inode_drop(xop->ip1);
+-		xop->ip1 = NULL;
+-	}
+-	if (xop->ip2) {
+-		hammer2_xop_unset_ipdep(xop->ip2);
+-		hammer2_inode_drop(xop->ip2);
+-		xop->ip2 = NULL;
+-	}
++	/*
++	 * The inode is only held at this point, simply drop it.
++	 * ip3 and ip4 first, while ip1 and ip2 are there to compare with.
++	 */
+ 	if (xop->ip3) {
+ 		if (xop->ip3 && xop->ip3 != xop->ip1) /* rename */
+ 			hammer2_xop_unset_ipdep(xop->ip3);
+@@ -462,6 +455,16 @@
+ 		hammer2_inode_drop(xop->ip4);
+ 		xop->ip4 = NULL;
+ 	}
++	if (xop->ip1) {
++		hammer2_xop_unset_ipdep(xop->ip1);
++		hammer2_inode_drop(xop->ip1);
++		xop->ip1 = NULL;
++	}
++	if (xop->ip2) {
++		hammer2_xop_unset_ipdep(xop->ip2);
++		hammer2_inode_drop(xop->ip2);
++		xop->ip2 = NULL;
++	}
+ 
+ 	if (xop->name1) {
+ 		hfree(xop->name1, M_HAMMER2, strlen(xop->name1) + 1);

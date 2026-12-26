@@ -824,6 +824,50 @@ and OpenBSD heads with `patch -p1`, at an offset of 19 lines in NetBSD's
 BSD. `bugs.dragonflybsd.org` was not searched, for the proof-of-work
 reason above, so the defect is not claimed unreported.
 
+## hammer2_admin-xop-place-given-up-once
+
+`ports-hammer2_admin-xop-place-given-up-once.patch`, for the three ports.
+DragonFly has no `ipdep` list.
+
+`hammer2_xop_start_except()` takes a place for `ip3` only where it is not
+`ip1`, and for `ip4` only where it is not `ip2`. `hammer2_xop_retire()` makes
+the same comparisons after it has set `ip1` and `ip2` to NULL, so they are
+always true. A rename inside one directory, where `ip3` is `ip1`, gives the
+directory's place up twice, and by the second time it can be another XOP's.
+The patch moves the two blocks above the ones that clear `ip1` and `ip2`.
+
+A debug build of this port that warns of a place not held printed it once at
+the first such rename and at none of the other calls tried. Nothing worse than
+two XOPs on one inode at once was read from the code, and none was seen.
+
+Still present at head on 2026-12-26, read through the forge API: Kusumi's
+FreeBSD and NetBSD (`3df307f7db9d`, `64095c3947f2`) at
+`src/sys/fs/hammer2/hammer2_admin.c:454` and `:460`, and OpenBSD
+(`a3747df96660`) at `:458` and `:464`. Generated from FreeBSD's file; it
+applies to the other two, four lines down in OpenBSD's. Not compiled on a BSD.
+
+## hammer2_ioctl-pfs-get-read-error
+
+`dragonfly-hammer2_ioctl-pfs-get-read-error.patch` and
+`ports-hammer2_ioctl-pfs-get-read-error.patch`.
+
+`hammer2_ioctl_pfs_get()` answers `ENOENT` whenever it has no PFS to return,
+and drops the error the search came back with and the one on the chain. A PFS
+whose root inode cannot be read is reported as one that is not there, and
+`hammer2 pfs-list` stops with that message. An error of the walk to the next
+key also leaves as a bare `HAMMER2_ERROR_*` code. The patches return the error
+and keep `ENOENT` for a search that found nothing.
+
+Driven on this port with one PFS's root inode damaged on an unmounted volume:
+`ENOENT` before, `EIO` after.
+
+Still present at head on 2026-12-26, read through the forge API: DragonFly
+`fdf1f914321d` at `sys/vfs/hammer2/hammer2_ioctl.c:518`, and the FreeBSD,
+NetBSD and OpenBSD ports at the heads above, at
+`src/sys/fs/hammer2/hammer2_ioctl.c:169`, `:170` and `:171`. The ports patch is
+generated from FreeBSD's file and applies to the other two. Not compiled on a
+BSD. `bugs.dragonflybsd.org` was not searched, for the reason above.
+
 ## hammer2_ioctl-inode-set-algo
 
 `dragonfly-hammer2_ioctl-inode-set-algo.patch` and

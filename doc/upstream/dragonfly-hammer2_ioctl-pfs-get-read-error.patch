@@ -1,0 +1,22 @@
+--- a/sys/vfs/hammer2/hammer2_ioctl.c
++++ b/sys/vfs/hammer2/hammer2_ioctl.c
+@@ -508,14 +508,18 @@
+ 						    key_next, HAMMER2_KEY_MAX,
+ 						    &error,
+ 						    HAMMER2_LOOKUP_SHARED);
++			error = hammer2_error_to_errno(error);
+ 			if (chain)
+ 				pfs->name_next = chain->bref.key;
+ 			else
+ 				pfs->name_next = (hammer2_key_t)-1;
+ 		}
+ 	} else {
++		if (chain && error == 0)
++			error = hammer2_error_to_errno(chain->error);
+ 		pfs->name_next = (hammer2_key_t)-1;
+-		error = ENOENT;
++		if (error == 0)
++			error = ENOENT;
+ 	}
+ 
+ 	/*
