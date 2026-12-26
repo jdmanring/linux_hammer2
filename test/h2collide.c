@@ -10,6 +10,7 @@
  * space of a matrix with 32 rows.  Exits 1 on a wrong answer, 2 where the
  * check could not be made.
  */
+#define _GNU_SOURCE	/* syncfs() */
 #include <dirent.h>
 #include <err.h>
 #include <errno.h>
