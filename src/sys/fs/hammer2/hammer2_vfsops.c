@@ -1181,6 +1181,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		hammer2_lkc_init(&pmp->trans_cv, "h2mp_tx_cv");
 		hammer2_lkc_init(&pmp->memory_cv, "h2memw");	/* Linux */
 		hammer2_lk_init(&pmp->fsync_lock, "h2mp_fsync");	/* Linux */
+		init_waitqueue_head(&pmp->fsync_wq);	/* Linux */
 		init_waitqueue_head(&pmp->lease_ack_wq);	/* Linux */
 		INIT_DELAYED_WORK(&pmp->sync_work, hammer2_sync_work);	/* Linux */
 		TAILQ_INIT(&pmp->syncq);

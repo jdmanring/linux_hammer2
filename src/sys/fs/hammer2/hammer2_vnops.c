@@ -2129,7 +2129,13 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
  * before the sync began, so the sync commits it, and a caller whose
  * ticket a finished commit covered returns without running another.
  * Without this each fsync ran its own sync behind the others, and sixteen
- * writers committed no faster than one.  A commit that returns an error
+ * writers committed no faster than one.  The callers sleep on fsync_wq
+ * and not in the lock's queue: there they spun for as long as the commit
+ * ran, half the time of the CPUs it shared with 32 of them, and then took
+ * the lock in turn to learn that they were covered.  The end of a commit
+ * wakes them all, the covered return, and one of the rest has the lock and
+ * commits for the others, as jbd2_log_wait_commit()'s callers wait for a
+ * transaction.  A commit that returns an error
  * covers nothing, so each waiter then tries its own; the PFS sync returns
  * none of its flushes' errors, which reach a covered caller through the
  * PFS's error sequence.  Returns the VFS's negative errno, with *ticketp,
@@ -2139,13 +2145,18 @@ int
 hammer2_fsync_commit(hammer2_pfs_t *pmp, uint64_t *ticketp)
 {
 	uint64_t ticket, covered;
-	int error = 0;
+	int error = 0, owner = 0;
 
 	ticket = atomic64_inc_return(&pmp->fsync_ticket);
 	if (ticketp)
 		*ticketp = ticket;
-	hammer2_lk_ex(&pmp->fsync_lock);
-	if (pmp->fsync_done < ticket) {
+	might_lock(&pmp->fsync_lock);
+	wait_event(pmp->fsync_wq,
+	    atomic64_read_acquire(&pmp->fsync_done) >= ticket ||
+	    (owner = hammer2_lk_tryex(&pmp->fsync_lock)));
+	if (!owner)
+		return (0);
+	if (atomic64_read(&pmp->fsync_done) < ticket) {
 		covered = atomic64_read(&pmp->fsync_ticket);
 		if (!hammer2_pfs_in_error(pmp))
 			error = hammer2_vfs_errno(
@@ -2155,9 +2166,10 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp, uint64_t *ticketp)
 		if (hammer2_pfs_in_error(pmp))
 			error = -EIO;
 		if (error == 0)
-			pmp->fsync_done = covered;
+			atomic64_set_release(&pmp->fsync_done, covered);
 	}
 	hammer2_lk_unlock(&pmp->fsync_lock);
+	wake_up_all(&pmp->fsync_wq);
 	return (error);
 }
 

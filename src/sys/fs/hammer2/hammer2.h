@@ -1443,7 +1443,8 @@ struct hammer2_pfs {
 	int			sync_asked;	/* Linux: see hammer2_sync_ask() */
 	hammer2_lk_t		fsync_lock;	/* Linux: one fsync commit at a time */
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
-	uint64_t		fsync_done;	/* Linux: tickets the last commit covered */
+	atomic64_t		fsync_done;	/* Linux: tickets the last commit covered */
+	wait_queue_head_t	fsync_wq;	/* Linux: fsyncs waiting on the running commit */
 	errseq_t		fsync_err;	/* Linux: write errors as ->fsync reads them */
 	unsigned int		lease_electing;	/* Linux: the running election's ticket, under hammer2_mntlk */
 	uint32_t		lease_holder;	/* Linux: the term this mount holds or is taking, 0 if none; under hammer2_mntlk */
