@@ -1430,7 +1430,7 @@ cat > "$W/prune.sh" <<'GUEST'
 # as an unpruned pass's did before N8d, and the audit is read over the
 # link;
 # master adds A's pass lines (0x8000) to its debug; idle waits on B for
-# the idle stamp, see below; hook arms A's sync_veto_hook 3, the queue leg
+# the idle stamp, a full or cut shape; hook arms A's sync_veto_hook 3, the queue leg
 # its next snapshot for a peer spends; read counts the lines a run is
 # judged on
 P=/sys/module/hammer2/parameters
@@ -1445,8 +1445,8 @@ idle)	# A snapshot pass stamps the slave's root with the snapshot's tid,
 	# to the live tid (doc/SYNC_DESIGN.md, "The idle stamp pass stays").
 	# A set written on the master while that pass runs is copied by it,
 	# and the pruned pass after it then has nothing to carry.  An idle
-	# line reading the two roots equal is the stamp done; the marker
-	# after it bounds the passes the more set is judged on.
+	# line reading the two roots equal is the stamp done, and the next
+	# poll is 5 s off, clear of the write; the marker bounds its passes.
 	li=$(kl | wc -l); n=0
 	until kl | tail -n +$((li + 1)) | awk '/syncsnap: idle clindex/ { for (i = 1; i <= NF; i++) { if ($i == "master") m = $(i + 1); if ($i == "slave") v = $(i + 1) } if (m == v) { f = 1; exit } } END { exit !f }' || [ $n -ge 60 ]; do sleep 1; n=$((n + 1)); done
 	echo "h2probe: prune idle stamp done" > /dev/kmsg
@@ -3976,8 +3976,8 @@ fault_wait() {
 		elif [ "$CLOSEWAIT" = control ]; then phase B cut.sh oops; else
 		phase B cut.sh wait && { [ "$PROTO" = 0 ] || phase B cut.sh hm2; } && phase A cut.sh peer &&
 		{ [ "$CUT" = control ] || { phase A redial.sh && phase A cut.sh peer after && phase B cut.sh redial &&
-		    phase B pass.sh 1 && phase B cut.sh resumed && phase A fill.sh more && phase B pass.sh more "$(val B pass-snap-deleted)"; }; }; fi;;
-	full)	phase B pass.sh $([ "$RETYPE" = 1 ] && echo 2 || echo 1) && { [ "$PRUNE" = 0 ] || phase B prune.sh idle; } &&
+		    phase B pass.sh 1 && phase B cut.sh resumed && phase B prune.sh idle && phase A fill.sh more && phase B pass.sh more "$(val B pass-snap-deleted)"; }; }; fi;;
+	full)	phase B pass.sh $([ "$RETYPE" = 1 ] && echo 2 || echo 1) && phase B prune.sh idle &&
 		{ [ "$PRUNE" != veto ] || phase A prune.sh hook; } &&
 		phase A fill.sh more && phase B pass.sh more "$(val B pass-snap-deleted)" $([ "$RETYPE" = 2 ] && echo 2 || echo 1) &&
 		{ [ "$PRUNE" = 0 ] || { phase B prune.sh read && phase A prune.sh read; }; } &&
