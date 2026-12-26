@@ -3641,7 +3641,7 @@ hammer2_sync_work(struct work_struct *work)
 		 * or the first of them would commit that batch with its own;
 		 * the time bounds a commit that failed and covered nobody.
 		 */
-		left = hammer2_sync_whole(pmp) ? 0 :
+		left = hammer2_sync_whole(pmp) || sb_rdonly(sb) ? 0 :
 		    READ_ONCE(pmp->sideq_count);
 		whole = !asked || left == 0;
 		for (; left > 0; left -= n) {
@@ -3650,8 +3650,13 @@ hammer2_sync_work(struct work_struct *work)
 			    atomic64_read_acquire(&pmp->fsync_done) >= ticket,
 			    HZ / 10);
 			n = hammer2_sync_mark(pmp, NULL, HAMMER2_SYNC_BATCH);
-			if (n == 0 || hammer2_fsync_commit(pmp, 0, NULL))
+			if (n == 0)
 				break;
+			/* the whole sync ends a device in error */
+			if (hammer2_fsync_commit(pmp, 0, NULL)) {
+				whole = 1;
+				break;
+			}
 		}
 		if (whole)
 			hammer2_sync_filesystem(sb);
