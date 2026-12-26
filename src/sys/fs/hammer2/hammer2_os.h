@@ -559,6 +559,7 @@ __hammer2_mtx_init(hammer2_mtx_t *p, const char *s, struct lock_class_key *k)
  * first placed under its parent, the marked lines in hammer2_chain.c and
  * hammer2_inode.c.  All of them compile to nothing without CONFIG_LOCKDEP.
  */
+#ifdef CONFIG_LOCKDEP
 void hammer2_chain_lockdep_class(hammer2_mtx_t *);
 void hammer2_chain_lockdep_nest(hammer2_mtx_t *, hammer2_mtx_t *);
 void hammer2_chain_lockdep_remote(hammer2_mtx_t *, unsigned int);
@@ -566,6 +567,43 @@ void hammer2_inode_lockdep_level(hammer2_mtx_t *, const hammer2_mtx_t *);
 void hammer2_inode_lockdep_nest(hammer2_mtx_t *);
 void hammer2_inode_lockdep_nest_under(hammer2_mtx_t *, const hammer2_mtx_t *);
 void hammer2_chain_lockdep_detached(hammer2_mtx_t *);
+#else
+static inline void
+hammer2_chain_lockdep_class(hammer2_mtx_t *p)
+{
+}
+
+static inline void
+hammer2_chain_lockdep_nest(hammer2_mtx_t *child, hammer2_mtx_t *parent)
+{
+}
+
+static inline void
+hammer2_chain_lockdep_remote(hammer2_mtx_t *p, unsigned int level)
+{
+}
+
+static inline void
+hammer2_inode_lockdep_level(hammer2_mtx_t *p, const hammer2_mtx_t *chain)
+{
+}
+
+static inline void
+hammer2_inode_lockdep_nest(hammer2_mtx_t *p)
+{
+}
+
+static inline void
+hammer2_inode_lockdep_nest_under(hammer2_mtx_t *p,
+    const hammer2_mtx_t *parent)
+{
+}
+
+static inline void
+hammer2_chain_lockdep_detached(hammer2_mtx_t *p)
+{
+}
+#endif
 
 static inline void
 __hammer2_mtx_init_recurse(hammer2_mtx_t *p, const char *s,

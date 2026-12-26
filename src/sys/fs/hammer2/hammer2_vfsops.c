@@ -5537,9 +5537,6 @@ hammer2_chain_lockdep_set(hammer2_chain_t *chain, unsigned int level,
 		lockdep_set_class_and_name(&chain->diolk, c->key,
 		    c->name);
 }
-#else
-static void hammer2_lockdep_unregister(void) {}
-#endif
 
 /*
  * Linux: the class a chain's lock has before its parent is known, level
@@ -5551,10 +5548,8 @@ static void hammer2_lockdep_unregister(void) {}
 void
 hammer2_chain_lockdep_class(hammer2_mtx_t *p)
 {
-#ifdef CONFIG_LOCKDEP
 	hammer2_chain_lockdep_set(container_of(p, hammer2_chain_t, lock), 0,
 	    0);
-#endif
 }
 
 /*
@@ -5574,11 +5569,9 @@ hammer2_chain_lockdep_class(hammer2_mtx_t *p)
 void
 hammer2_chain_lockdep_remote(hammer2_mtx_t *p, unsigned int level)
 {
-#ifdef CONFIG_LOCKDEP
 	p->level = level;
 	hammer2_chain_lockdep_set(container_of(p, hammer2_chain_t, lock),
 	    level, 1);
-#endif
 }
 
 /*
@@ -5598,7 +5591,6 @@ hammer2_chain_lockdep_remote(hammer2_mtx_t *p, unsigned int level)
 void
 hammer2_chain_lockdep_nest(hammer2_mtx_t *child, hammer2_mtx_t *parent)
 {
-#ifdef CONFIG_LOCKDEP
 	hammer2_chain_t *pchain = container_of(parent, hammer2_chain_t, lock);
 	hammer2_chain_t *cchain = container_of(child, hammer2_chain_t, lock);
 	struct hammer2_lockdep_class *c;
@@ -5613,7 +5605,6 @@ hammer2_chain_lockdep_nest(hammer2_mtx_t *child, hammer2_mtx_t *parent)
 	if (c)
 		lockdep_set_class_and_name(&cchain->core.spin.lock, c->key,
 		    c->name);
-#endif
 }
 
 /*
@@ -5674,25 +5665,21 @@ __hammer2_dbg_held_chains(const char *where)
 void
 hammer2_inode_lockdep_level(hammer2_mtx_t *p, const hammer2_mtx_t *chain)
 {
-#ifdef CONFIG_LOCKDEP
 	struct hammer2_lockdep_class *c;
 
 	p->level = chain ? chain->level : 0;
 	c = hammer2_lockdep_lookup(H2LD_INODE, 0, 0, p->level);
 	if (c)
 		lockdep_set_class_and_name(p, c->key, c->name);
-#endif
 }
 
 void
 hammer2_inode_lockdep_nest(hammer2_mtx_t *p)
 {
-#ifdef CONFIG_LOCKDEP
 	hammer2_inode_t *ip = container_of(p, hammer2_inode_t, lock);
 	hammer2_chain_t *chain = ip->cluster.focus;
 
 	hammer2_inode_lockdep_level(p, chain ? &chain->lock : NULL);
-#endif
 }
 
 /*
@@ -5703,12 +5690,10 @@ hammer2_inode_lockdep_nest(hammer2_mtx_t *p)
  * hammer2_chain_lockdep_nest() gives it there.
  */
 void
-hammer2_chain_lockdep_detached(hammer2_mtx_t *p __maybe_unused)
+hammer2_chain_lockdep_detached(hammer2_mtx_t *p)
 {
-#ifdef CONFIG_LOCKDEP
 	lock_set_subclass(&p->dep_map, MAX_LOCKDEP_SUBCLASSES - 1,
 	    _RET_IP_);
-#endif
 }
 
 /*
@@ -5721,17 +5706,19 @@ hammer2_chain_lockdep_detached(hammer2_mtx_t *p __maybe_unused)
  */
 void
 hammer2_inode_lockdep_nest_under(hammer2_mtx_t *p,
-    const hammer2_mtx_t *parent __maybe_unused)
+    const hammer2_mtx_t *parent)
 {
-#ifdef CONFIG_LOCKDEP
 	struct hammer2_lockdep_class *c;
 
 	p->level = parent->level + 1;
 	c = hammer2_lockdep_lookup(H2LD_INODE, 0, 0, p->level);
 	if (c)
 		lock_set_class(&p->dep_map, c->name, c->key, 0, _RET_IP_);
-#endif
 }
+
+#else
+static void hammer2_lockdep_unregister(void) {}
+#endif	/* CONFIG_LOCKDEP */
 
 struct file_system_type hammer2_fs_type = {
 	.owner			= THIS_MODULE,

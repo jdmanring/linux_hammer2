@@ -1203,8 +1203,9 @@ hammer2_snap_queued(hammer2_pfs_t *pmp)
 	hammer2_spin_ex(&pmp->list_spin);
 	queued = !TAILQ_EMPTY(&pmp->syncq);
 	TAILQ_FOREACH(depend, &pmp->depq, entry) {
-		if (!TAILQ_EMPTY(&depend->sideq))
-			queued = 1;
+		if (queued)
+			break;
+		queued = !TAILQ_EMPTY(&depend->sideq);
 	}
 	hammer2_spin_unex(&pmp->list_spin);
 	return (queued);

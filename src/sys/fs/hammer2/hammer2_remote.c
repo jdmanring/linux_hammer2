@@ -3519,6 +3519,7 @@ hammer2_lease_promise_find(struct hammer2_promises *ps,
     const struct uuid *clid, int make)
 {
 	struct hammer2_promise *p, *old = NULL;
+	unsigned long now = hammer2_lease_now();
 	int i;
 
 	for (i = 0; i < ARRAY_SIZE(ps->p); ++i) {
@@ -3526,7 +3527,7 @@ hammer2_lease_promise_find(struct hammer2_promises *ps,
 		if (p->kind && !bcmp(&p->clid, clid, sizeof(p->clid)))
 			return (p);
 		if (p->kind == 0 || p->at == 0 ||
-		    time_after_eq(hammer2_lease_now(), p->at + p->w))
+		    time_after_eq(now, p->at + p->w))
 			old = p;
 	}
 	if (!make || old == NULL)
