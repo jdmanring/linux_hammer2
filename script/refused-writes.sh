@@ -26,7 +26,10 @@
 #            larger allocation failed for it (fail_page_alloc, where the
 #            kernel has it), takes no lock under the directory's. The link
 #            is made a level down: an inode lock's lockdep class is its
-#            level, and the files that are read sit at that one.
+#            level, and the files that are read sit at that one. Only an
+#            allocation made from hammer2_write_begin() is failed (the
+#            injector's stack filter), since ln's own exec would spend
+#            the failures before the write.
 #   refuse   the allocator refuses (fail_alloc_after) a truncation, a sync's
 #            inserts and removes, zeros over bytes, and a small file's
 #            growth. Each is told, and once the refusals stop the next sync
@@ -164,11 +167,15 @@ truncate -s 70000 $R/t9 2>/dev/null; s=$?; a=$(stat -c %s $R/t9); cold; remount;
 same "truncate into a block that cannot be read" "rc $((s > 0)) size $a then $b" "rc 1 size 196608 then 196608"
 f=/sys/kernel/debug/fail_page_alloc
 if [ -w $f/probability ]; then
-	mkdir $R/d9; cold; cat $R/m8 > /dev/null
+	mkdir $R/dl; cold; cat $R/m8 > /dev/null
+	a=$(awk '$3 == "hammer2_write_begin" { print $1 }' /proc/kallsyms)
+	b=$(awk -v a="$a" '$4 == "[hammer2]" && $1 > a { print $1 }' /proc/kallsyms | sort | head -n 1)
+	echo 0x$a > $f/require-start; echo 0x$b > $f/require-end
 	echo N > $f/ignore-gfp-highmem; echo N > $f/ignore-gfp-wait; echo 1 > $f/min-order; echo Y > $f/task-filter; echo 64 > $f/times; echo 100 > $f/probability
-	sh -c "echo 1 > /proc/self/make-it-fail; exec ln -s a-target-in-a-page-folio $R/d9/l9" 2>/dev/null; s=$?
+	sh -c "echo 1 > /proc/self/make-it-fail; exec ln -s a-target-in-a-page-folio $R/dl/l9" 2>/dev/null; s=$?
 	echo 0 > $f/probability; a=$(cat $f/times); echo N > $f/task-filter
-	same "symlink in a page folio" "rc $s failed $((a < 64)) target $(readlink $R/d9/l9) circular $(dmesg | grep -c circular)" "rc 0 failed 1 target a-target-in-a-page-folio circular 0"
+	echo 0 > $f/require-start; echo 0xffffffffffffffff > $f/require-end
+	same "symlink in a page folio" "rc $s failed $((a < 64)) target $(readlink $R/dl/l9) circular $(dmesg | grep -c circular)" "rc 0 failed 1 target a-target-in-a-page-folio circular 0"
 else
 	echo "symlink in a page folio: no fault injection on this kernel"
 fi
