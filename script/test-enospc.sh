@@ -118,8 +118,10 @@ multi_verdicts() {
 # "multi map" and "multi grow" lines: one byte put into each of 16,000
 # files of 20 KiB on a volume filled to within 48 MiB of twice its
 # reserve, by write(2) into a page a read had cached and by a store
-# through a shared mapping, and one written past the end of each of
-# 8,000 cached files of 60 KiB, which grows the file inside its block.
+# through a shared mapping whose fault reads that page alone, so the
+# write fault reads the rest of the block, and one written past the end
+# of each of 8,000 cached files of 60 KiB, which grows the file inside
+# its block.
 # A page smaller than its block was counted as a page while the media
 # gave the block, so the volume accepted rewrites it had no room for and
 # the sync after them kept none. Every rewrite accepted must be on the

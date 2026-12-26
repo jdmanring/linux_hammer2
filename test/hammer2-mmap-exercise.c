@@ -20,7 +20,11 @@
  * its reserve.  Each gets one byte at offset 0, by a store through a
  * shared mapping, or with "write" after the count by pwrite(), at the
  * offset that follows it if one does: past the end of the file, that
- * write grows it.  It prints how many landed and how many were refused,
+ * write grows it.  The mapping is advised MADV_RANDOM, so the store's
+ * fault reads its one page and nothing around it: the rest of the
+ * file's block is not cached when the store dirties the page, and the
+ * write fault has to read it.  It prints how many landed and how many
+ * were refused,
  * a refusal being a SIGBUS at the store or a write that failed.  What
  * the media kept of the ones that landed is the caller's to read after
  * a remount. */
@@ -138,6 +142,10 @@ each_mode(const char *prefix, int first, int count, int bywrite, off_t at)
 		}
 		p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 		if (p == MAP_FAILED) { refused++; close(fd); continue; }
+		if (madvise(p, 4096, MADV_RANDOM) != 0) {
+			perror("madvise");	/* the caller reads no count */
+			return (2);
+		}
 		if (sigsetjmp(each_jb, 1) == 0) {
 			*(volatile char *)p = 'Z';	/* counted once stored */
 			landed++;
