@@ -306,6 +306,10 @@ xop_unset_ipdep(hammer2_inode_t *ip, int idx)
 			LIST_REMOVE(ip, ientry);
 			return;
 		}
+#if defined(HAMMER2_LOCKDEBUG)
+	/* Linux: given up twice, the second time perhaps another XOP's */
+	WARN_ONCE(1, "hammer2: an XOP gave up a place it did not hold\n");
+#endif
 }
 
 static void
