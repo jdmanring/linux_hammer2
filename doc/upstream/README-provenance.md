@@ -1121,3 +1121,13 @@ asserts a parent where an inode removed since the scan has none. The file was
 read there through the forge API; DragonFly's bug tracker answers a script with
 a proof of work and was not searched. The three BSD ports carry no
 `hammer2_synchro.c`. Driven on this port alone, by `script/bad-copy.sh`.
+
+## hammer2_chain-create-after-failed-lookup
+
+`dragonfly-hammer2_chain-create-after-failed-lookup.md`, a finding without a
+patch, for DragonFly and the three ports. All four heads were read through the
+forge API on 2026-12-26 and hold every line the note names. DragonFly's bug
+tracker was not searched, for the reason above. Driven on this port alone, by
+`script/refused-writes.sh` and `script/bulkfree-badmap.sh`; of the five
+functions, the write of a file's block and the freemap's allocator have a
+driver, and the three that make names and inodes were read.

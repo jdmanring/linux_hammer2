@@ -44,6 +44,9 @@ virsh start $GUEST >/dev/null 2>&1
 i=0; until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 5; i=$((i+1)); [ $i -ge 60 ] && { echo "COULD-NOT-RUN: no ssh"; down; exit 2; }; done
 kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
 [ "$kr" = "$vm" ] || { echo "COULD-NOT-RUN: the module is for $vm, $GUEST runs $kr"; down; exit 2; }
+# One lockdep report turns lockdep off until the next boot.
+dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
+[ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; down; exit 2; }
 virsh attach-disk $GUEST "$IA" vdb --targetbus virtio >/dev/null 2>&1 || { echo "COULD-NOT-RUN: attach"; down; exit 2; }
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 echo "bulkfree-badmap: module $(sha256sum "$KO" | cut -c1-16) on $kr"
@@ -67,8 +70,8 @@ rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
 i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount 2>/dev/null); echo "umount ${u:-hung}"
 [ "$u" = 0 ] && { rmmod hammer2; echo "rmmod $?"; }
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-dmesg | awk '/WARNING: |BUG:|Oops|RIP: 0010/ { print "report: " $0 }' | head -n 12
-echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
+dmesg | awk '/WARNING: .* at |BUG:|Oops|RIP: 0010/ { print "report: " $0 }' | head -n 12
+echo "log: warn $(dmesg | grep -c "WARNING: .* at ") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
 REMOTE
 down
 v=$(grep -E 'guest (insmod failed|mount failed|remount failed|no freemap node)$' "$T") && { echo "bulkfree-badmap: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }

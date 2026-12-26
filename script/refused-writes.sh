@@ -290,11 +290,12 @@ dmsetup suspend --nolockfs h2gone; echo "0 $sz linear /dev/vdb 0" | dmsetup load
 [ "$u" = 0 ] && { mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
 head -c 1048576 /dev/urandom > $R/idx; n=$(printf '0x%016x' $(stat -c %i $R/idx)); sync; umount $R
 o=$(hammer2 show /dev/vdb 2>/dev/null | awk -v n=$n '$1 == "inum" { f = $2 == n } f && /indirect\./ { print $2; exit }')
-[ -n "$o" ] && dd if=/dev/urandom of=/dev/vdb bs=64 seek=$(((0x$o & ~63) / 64)) count=1 conv=notrunc,fsync 2>/dev/null; echo "index block found ${o:+1}"
+[ -n "$o" ] && dd if=/dev/vdb of=/tmp/h2idx bs=64 skip=$(((0x$o & ~63) / 64)) count=1 2>/dev/null && dd if=/dev/urandom of=/dev/vdb bs=64 seek=$(((0x$o & ~63) / 64)) count=1 conv=notrunc,fsync 2>/dev/null; echo "index block found ${o:+1}"
 echo 3 > /proc/sys/vm/drop_caches; mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
-( dd if=/dev/zero of=$R/idx bs=64k seek=12 count=1 conv=notrunc,fsync 2>/dev/null; echo "index save rc $?" )
+( head -c 65536 /dev/zero | tr '\0' z | dd of=$R/idx bs=64k seek=12 conv=notrunc,fsync 2>/dev/null; echo "index save rc $?" )	# zeros would be a hole, and make nothing
 rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
-i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}; }
+i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}
+[ -n "$o" ] && dd if=/tmp/h2idx of=/dev/vdb bs=64 seek=$(((0x$o & ~63) / 64)) conv=notrunc,fsync 2>/dev/null; }	# whole again, for the check of the volume
 echo "umount $u"
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
