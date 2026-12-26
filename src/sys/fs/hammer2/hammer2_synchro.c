@@ -3898,11 +3898,12 @@ next_piece:
 				 * key mid-scan; a focus key equal to or overlapping
 				 * the local key refutes that and reopens the compare.
 				 */
-				kprintf("destroy focus %016llx/%d local %016llx/%d last %016llx\n",
-					(focus ? focus->bref.key : 0),
-					(focus ? focus->bref.type : -1),
-					chain->bref.key, chain->bref.type,
-					lastsrc);
+				if (hammer2_debug & 0x8000)
+					kprintf("destroy focus %016llx/%d local %016llx/%d last %016llx\n",
+					    (focus ? focus->bref.key : 0),
+					    (focus ? focus->bref.type : -1),
+					    chain->bref.key, chain->bref.type,
+					    lastsrc);
 				nerror = hammer2_sync_destroy(thr, &parent,
 							      &chain, 0, idx);
 				atomic_add_int(&h2dbg_act_destroy, 1);
