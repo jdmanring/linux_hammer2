@@ -2207,10 +2207,10 @@ churn)	# churn <tag> <s>: a file inside its inode written over and written back
 crowd)	# crowd <tag> <s>: for <s> seconds two readers of that file's page beside
 	# two lookups of its other name, all cold: one name's lookups wait for
 	# each other and so do one page's reads.  rload_hold_ms keeps each block
-	# 200 ms and a lookup starts 100 ms after its drop, so two versions meet
+	# 200 ms, a lookup starts 100 ms after its drop and a reader holds the name, so two versions meet
 	: > /tmp/h2crowd.err; rm -f /tmp/h2crowd.n; e=$(($(date +%s) + $3)); b0=$(klog 'testcheck: failed')
 	for i in 1 2 3 4; do
-		(n=0; while [ $(date +%s) -lt $e ]; do
+		(n=0; [ $((i % 2)) = 0 ] || exec 3< $C/live-s; while [ $(date +%s) -lt $e ]; do
 			if [ $((i % 2)) = 1 ]; then cat $C/live-s; else echo 3 > /proc/sys/vm/drop_caches; sleep 0.1; stat $C/live-t; fi > /dev/null 2>> /tmp/h2crowd.err; n=$((n + 1))
 		done; echo $n >> /tmp/h2crowd.n) &
 	done
