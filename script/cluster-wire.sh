@@ -727,10 +727,10 @@ case $CLIENTCUT in thaw|held) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_CLIENTCU
 # the new link.  H2_LEASE_RELINK=late leaves L's bound at 10 s and dials
 # 15 s after the hang-up: the control, whose term lapses under the fsync.
 # =replay and =flip end the link by the bytes and not by a hang-up: the
-# relay sends one TLS record twice, or one with a bit changed, and the
-# end that reads it must fail the record (TlsDecryptError in
-# /proc/net/tls_stat, one on the two guests) and end the link, with every
-# other reading the hang-up's.  H2_WIRE_DELAY=<ms> beside H2_WIRE_TLS=1
+# relay sends the next TLS record twice, or with a bit changed, and the
+# end that reads it must fail the record (TlsDecryptError, one on the two
+# guests) and end the link.  The next record of an idle link is a
+# keepalive, 5 s apart, so the hold is 9 s there.  H2_WIRE_DELAY=<ms>
 # holds each read of the relay up to that long, in order, under any cell.
 # Expected readings in p8-notes/lease30/expected.md.
 RELINK=${H2_LEASE_RELINK:-inside}
@@ -4248,7 +4248,7 @@ if [ "$LEASE" != 0 ]; then
 		{ [ "$RELINK" = late ] || { phase $LL lease.sh param rt remote_timeout_ms 30000 && phase $LH lease.sh param ru remote_timeout_ms 30000; }; } &&
 		    phase $LL lease.sh rw lm && phase $LH lease.sh param rv remote_timeout_ms 10000 && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && phase $LL lease.sh ackms 60000 &&
-		    phase $LH lease.sh mark rm && phase $LH lease.sh param rh sync_round_hold_ms 5000 &&
+		    phase $LH lease.sh mark rm && phase $LH lease.sh param rh sync_round_hold_ms $(case $RELINK in replay|flip) echo 9000;; *) echo 5000;; esac) &&
 		    phase $LL lease.sh bgw t1 lw2 && phase $LH lease.sh held rl &&
 		    phase A lease.sh decrypt d0 && phase B lease.sh decrypt d0 &&
 		    phase $LH lease.sh base && case $RELINK in replay|flip) kill -USR2 "$RELAY_PID";; *) kill -USR1 "$RELAY_PID";; esac &&
