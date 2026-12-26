@@ -946,7 +946,26 @@ hammer2_xop_retire(hammer2_xop_head_t *xop, uint32_t mask)
 	 */
 	WARN_ON_ONCE(xop->norder != 0);
 
-	/* The inode is only held at this point, simply drop it. */
+	/*
+	 * The inode is only held at this point, simply drop it.
+	 *
+	 * XXX Linux: ip3 and ip4 first, while ip1 and ip2 are there to compare
+	 * with.  Behind them, as in the ports, a rename in one directory gave
+	 * the directory's place up twice, and the second time it could be that
+	 * of an XOP which had taken it since.
+	 */
+	if (xop->ip3) {
+		if (xop->ip3 && xop->ip3 != xop->ip1) /* rename */
+			hammer2_xop_unset_ipdep(xop->ip3);
+		hammer2_inode_drop(xop->ip3);
+		xop->ip3 = NULL;
+	}
+	if (xop->ip4) {
+		if (xop->ip4 && xop->ip4 != xop->ip2) /* rename */
+			hammer2_xop_unset_ipdep(xop->ip4);
+		hammer2_inode_drop(xop->ip4);
+		xop->ip4 = NULL;
+	}
 	if (xop->ip1) {
 		/* XXX Linux: strategy XOPs never took it, see hammer2_xop_start() */
 		if (!(xop->flags & (HAMMER2_XOP_STRATEGY |
@@ -959,18 +978,6 @@ hammer2_xop_retire(hammer2_xop_head_t *xop, uint32_t mask)
 		hammer2_xop_unset_ipdep(xop->ip2);
 		hammer2_inode_drop(xop->ip2);
 		xop->ip2 = NULL;
-	}
-	if (xop->ip3) {
-		if (xop->ip3 && xop->ip3 != xop->ip1) /* rename */
-			hammer2_xop_unset_ipdep(xop->ip3);
-		hammer2_inode_drop(xop->ip3);
-		xop->ip3 = NULL;
-	}
-	if (xop->ip4) {
-		if (xop->ip4 && xop->ip4 != xop->ip2) /* rename */
-			hammer2_xop_unset_ipdep(xop->ip4);
-		hammer2_inode_drop(xop->ip4);
-		xop->ip4 = NULL;
 	}
 
 	if (xop->name1) {
