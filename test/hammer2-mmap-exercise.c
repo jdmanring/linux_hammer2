@@ -20,14 +20,14 @@
  * its reserve.  Each gets one byte at offset 0, by a store through a
  * shared mapping, or with "write" after the count by pwrite(), at the
  * offset that follows it if one does: past the end of the file, that
- * write grows it.  With "zero" after the count the file is mapped whole
- * and everything past its first page is zeroed through the mapping
- * ahead of the byte, so the block is written smaller than it was and a
- * file holding the byte took every store.  The mapping is advised MADV_RANDOM, so the store's
- * fault reads its one page and nothing around it: the rest of the
- * file's block is not cached when the store dirties the page, and the
- * write fault has to read it.  It prints how many landed and how many
- * were refused,
+ * write grows it.  The mapped store zeroes all of the file past its
+ * third page ahead of the byte, so the block compresses where it did
+ * not and is written at another physical size, and a file holding the
+ * byte took every store.  The mapping is advised MADV_RANDOM, so a
+ * store's fault reads its one page and nothing around it: the rest of
+ * the file's block is not cached when the first store dirties a page,
+ * and the write fault has to read it.  It prints how many landed and
+ * how many were refused,
  * a refusal being a SIGBUS at the store or a write that failed.  What
  * the media kept of the ones that landed is the caller's to read after
  * a remount. */
@@ -115,6 +115,8 @@ race_mode(const char *path, int rounds)
 	return (0);
 }
 
+#define EACH_KEEP	12288	/* the mapped store leaves a file's first three pages */
+
 static sigjmp_buf each_jb;
 
 static void
@@ -125,11 +127,12 @@ each_bus(int sig)
 }
 
 static int
-each_mode(const char *prefix, int first, int count, int how, off_t at)
+each_mode(const char *prefix, int first, int count, int bywrite, off_t at)
 {
 	volatile int landed = 0, refused = 0, i;	/* read after a siglongjmp */
 	char name[4096], *p;
 	struct stat st;
+	size_t len;
 	int fd;
 
 	signal(SIGBUS, each_bus);
@@ -137,7 +140,7 @@ each_mode(const char *prefix, int first, int count, int how, off_t at)
 		snprintf(name, sizeof(name), "%s%05d", prefix, i);
 		fd = open(name, O_RDWR);
 		if (fd < 0) { refused++; continue; }
-		if (how == 1) {
+		if (bywrite) {
 			if (pwrite(fd, "Z", 1, at) == 1)
 				landed++;
 			else
@@ -145,38 +148,26 @@ each_mode(const char *prefix, int first, int count, int how, off_t at)
 			close(fd);
 			continue;
 		}
-		if (how == 2) {
-			if (fstat(fd, &st) != 0 || st.st_size <= 4096) {
-				fprintf(stderr, "%s: no size past a page\n", name);
-				return (2);	/* the caller reads no count */
-			}
-			p = mmap(NULL, st.st_size, PROT_READ | PROT_WRITE,
-			    MAP_SHARED, fd, 0);
-			if (p == MAP_FAILED) { refused++; close(fd); continue; }
-			if (sigsetjmp(each_jb, 1) == 0) {
-				memset(p + 4096, 0, st.st_size - 4096);
-				*(volatile char *)p = 'Z';	/* last */
-				landed++;
-			} else {
-				refused++;
-			}
-			munmap(p, st.st_size);
-			close(fd);
-			continue;
+		if (fstat(fd, &st) != 0) {
+			perror("fstat");	/* the caller reads no count */
+			return (2);
 		}
-		p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		len = st.st_size > EACH_KEEP ? (size_t)st.st_size : 4096;
+		p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 		if (p == MAP_FAILED) { refused++; close(fd); continue; }
-		if (madvise(p, 4096, MADV_RANDOM) != 0) {
+		if (madvise(p, len, MADV_RANDOM) != 0) {
 			perror("madvise");	/* the caller reads no count */
 			return (2);
 		}
 		if (sigsetjmp(each_jb, 1) == 0) {
-			*(volatile char *)p = 'Z';	/* counted once stored */
+			if (len > EACH_KEEP)
+				memset(p + EACH_KEEP, 0, len - EACH_KEEP);
+			*(volatile char *)p = 'Z';	/* last: counted once all stored */
 			landed++;
 		} else {
 			refused++;
 		}
-		munmap(p, 4096);
+		munmap(p, len);
 		close(fd);
 	}
 	printf("%d %d\n", landed, refused);
@@ -198,8 +189,7 @@ main(int argc, char **argv)
 
 	if (argc > 4 && strcmp(argv[2], "each") == 0)
 		return (each_mode(path, atoi(argv[3]), atoi(argv[4]),
-		    argc > 5 && strcmp(argv[5], "write") == 0 ? 1 :
-		    argc > 5 && strcmp(argv[5], "zero") == 0 ? 2 : 0,
+		    argc > 5 && strcmp(argv[5], "write") == 0,
 		    argc > 6 ? atol(argv[6]) : 0));
 	if (argc > 2 && strcmp(argv[2], "race") == 0)
 		return (race_mode(path, argc > 3 ? atoi(argv[3]) : 2000));
