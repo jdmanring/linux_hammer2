@@ -123,9 +123,10 @@ multi_verdicts() {
 # A page smaller than its block was counted as a page while the media
 # gave the block, so the volume accepted rewrites it had no room for and
 # the sync after them kept none. Every rewrite accepted must be on the
-# media after a remount, with the sync answering 0. A run that refused
-# none never came to the reserve and judges nothing. With no line from
-# the script at all, the check above has already said so.
+# media after a remount, with the sync answering 0 and every other byte
+# of every file as it was. A run that refused none never came to the
+# reserve and judges nothing. With no line from the script at all, the
+# check above has already said so.
 small_verdicts() {
 	sv_in=$(cat)
 	printf '%s\n' "$sv_in" | command grep -q '^multi ' || return 0
@@ -137,12 +138,12 @@ small_verdicts() {
 		elif [ -z "$sv_r" ]; then
 			echo "the $sv_s rewrite printed no result"; continue
 		fi
-		# multi S RESULT files N over O accepted A refused X kept K unreadable U sync R written-in-loop W kB in T ms
+		# multi S RESULT files N over O accepted A refused X kept K unreadable U sync R written-in-loop W kB in T ms rest same|differ
 		set -- $sv_r
-		if [ $# -ne 23 ]; then
-			echo "VOID the $sv_s result line has $# fields, not 23"
-		elif [ "${13}" != "$9" ] || [ "${15}" != 0 ] || [ "${17}" != 0 ]; then
-			echo "the $sv_s rewrite accepted $9 and the media kept ${13}, ${15} unreadable, the sync answering ${17}"
+		if [ $# -ne 25 ]; then
+			echo "VOID the $sv_s result line has $# fields, not 25"
+		elif [ "${13}" != "$9" ] || [ "${15}" != 0 ] || [ "${25}" != same ] || [ "${17}" != 0 ]; then
+			echo "the $sv_s rewrite accepted $9 and the media kept ${13}, ${15} unreadable, the sync answering ${17}, the files' other bytes ${25}"
 		elif [ "$9" = 0 ] || [ "${11}" = 0 ]; then
 			echo "VOID the $sv_s rewrite accepted $9 and refused ${11}, so the reserve was not what answered"
 		fi
@@ -366,25 +367,27 @@ if [ "${1:-}" = "--selftest" ]; then
 	# The small files' check, on lines of the two shapes as runs printed
 	# them: the changed module's, and the 13,613 the module before it
 	# accepted and lost.
-	sw='multi warm RESULT files 16000 over 54919168 accepted 3726 refused 12274 kept 3726 unreadable 0 sync 0 written-in-loop 118400 kB in 2114 ms'
-	sm='multi map RESULT files 16000 over 54984704 accepted 6272 refused 9728 kept 6272 unreadable 0 sync 0 written-in-loop 200192 kB in 1871 ms'
-	sg='multi grow RESULT files 8000 over 54853632 accepted 1840 refused 6160 kept 1840 unreadable 0 sync 0 written-in-loop 117760 kB in 3302 ms'
+	sw='multi warm RESULT files 16000 over 54919168 accepted 3726 refused 12274 kept 3726 unreadable 0 sync 0 written-in-loop 118400 kB in 2114 ms rest same'
+	sm='multi map RESULT files 16000 over 54984704 accepted 6272 refused 9728 kept 6272 unreadable 0 sync 0 written-in-loop 200192 kB in 1871 ms rest same'
+	sg='multi grow RESULT files 8000 over 54853632 accepted 1840 refused 6160 kept 1840 unreadable 0 sync 0 written-in-loop 117760 kB in 3302 ms rest same'
 	scase "every shape refused in part and kept whole" pass "$sw" "$sm" "$sg"
 	scase "rewrites accepted and none kept" fail \
-	    'multi warm RESULT files 16000 over 54919168 accepted 13613 refused 2387 kept 0 unreadable 0 sync 1 written-in-loop 53632 kB in 1630 ms' "$sm" "$sg"
+	    'multi warm RESULT files 16000 over 54919168 accepted 13613 refused 2387 kept 0 unreadable 0 sync 1 written-in-loop 53632 kB in 1630 ms rest same' "$sm" "$sg"
 	scase "grown files accepted whole and none kept" fail "$sw" "$sm" \
-	    'multi grow RESULT files 8000 over 54853632 accepted 8000 refused 0 kept 0 unreadable 0 sync 1 written-in-loop 0 kB in 1630 ms'
+	    'multi grow RESULT files 8000 over 54853632 accepted 8000 refused 0 kept 0 unreadable 0 sync 1 written-in-loop 0 kB in 1630 ms rest same'
 	scase "every rewrite kept and a sync that failed" fail \
-	    'multi warm RESULT files 16000 over 54919168 accepted 3726 refused 12274 kept 3726 unreadable 0 sync 1 written-in-loop 118400 kB in 2114 ms' "$sm" "$sg"
+	    'multi warm RESULT files 16000 over 54919168 accepted 3726 refused 12274 kept 3726 unreadable 0 sync 1 written-in-loop 118400 kB in 2114 ms rest same' "$sm" "$sg"
 	scase "a file that does not read back" fail "$sw" \
-	    'multi map RESULT files 16000 over 54984704 accepted 6272 refused 9728 kept 6272 unreadable 3 sync 0 written-in-loop 200192 kB in 1871 ms' "$sg"
+	    'multi map RESULT files 16000 over 54984704 accepted 6272 refused 9728 kept 6272 unreadable 3 sync 0 written-in-loop 200192 kB in 1871 ms rest same' "$sg"
 	scase "more accepted than kept behind a sync that answered 0" fail "$sw" \
-	    'multi map RESULT files 16000 over 54984704 accepted 6272 refused 9728 kept 6100 unreadable 0 sync 0 written-in-loop 200192 kB in 1871 ms' "$sg"
+	    'multi map RESULT files 16000 over 54984704 accepted 6272 refused 9728 kept 6100 unreadable 0 sync 0 written-in-loop 200192 kB in 1871 ms rest same' "$sg"
+	scase "every rewrite kept and other bytes of the files changed" fail "$sw" \
+	    'multi map RESULT files 16000 over 54984704 accepted 6272 refused 9728 kept 6272 unreadable 0 sync 0 written-in-loop 200192 kB in 1871 ms rest differ' "$sg"
 	scase "a shape with no result" fail "$sw" "$sm"
 	scase "no rewrite refused" void "$sw" \
-	    'multi map RESULT files 16000 over 54984704 accepted 16000 refused 0 kept 16000 unreadable 0 sync 0 written-in-loop 0 kB in 1502 ms' "$sg"
+	    'multi map RESULT files 16000 over 54984704 accepted 16000 refused 0 kept 16000 unreadable 0 sync 0 written-in-loop 0 kB in 1502 ms rest same' "$sg"
 	scase "no rewrite accepted" void "$sw" \
-	    'multi map RESULT files 16000 over 54984704 accepted 0 refused 16000 kept 0 unreadable 0 sync 0 written-in-loop 0 kB in 1502 ms' "$sg"
+	    'multi map RESULT files 16000 over 54984704 accepted 0 refused 16000 kept 0 unreadable 0 sync 0 written-in-loop 0 kB in 1502 ms rest same' "$sg"
 	scase "a volume the guest never showed" void 'multi setup VOID no disk with serial h2share-d'
 	scase "a fill that missed the line" void \
 	    'multi warm VOID 16000 files, 0 holding the byte already, 90000000 bytes above twice the reserve after 30 fill steps' "$sm" "$sg"

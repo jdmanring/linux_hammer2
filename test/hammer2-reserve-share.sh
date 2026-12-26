@@ -235,7 +235,14 @@ fi
 # small name device files size [write [offset]]: the small files' shape
 # on one fresh volume. The byte is read back from where it was put: the
 # first of each file, or with an offset the last, which is the byte only
-# in a file that grew.
+# in a file that grew. rest hashes what the byte's write must leave alone
+# in every file: all but its first byte, or with an offset the file as it
+# was made. A write into one page of a block dirties the block's other
+# pages, and those are the bytes that would show one dirtied unread.
+rest() {
+	if [ -z "$at" ]; then tail -q -c +2 $mp/s/f*; else head -q -c $sz $mp/s/f*; fi 2>/dev/null |
+	    sha256sum | cut -c1-16
+}
 small() {
 	name=$1 dv=$2 NF=$3 sz=$4 how=${5:-} at=${6:-} mp=/mnt/h2ms
 	rd=head; [ -z "$at" ] || rd=tail
@@ -257,6 +264,9 @@ small() {
 		echo "multi $name VOID $nf files, $z0 holding the byte already, $over bytes above twice the reserve after $i fill steps"
 		umount $mp; return
 	fi
+	# the hash of no input would compare equal to itself after the run
+	r0=$(rest); r1=none
+	[ "$r0" != e3b0c44298fc1c14 ] || { echo "multi $name VOID the files' other bytes did not read"; umount $mp; return; }
 	sysctl -qw vm.dirty_background_bytes=1600000000 vm.dirty_bytes=2400000000
 	umount $mp; echo 3 > /proc/sys/vm/drop_caches
 	mount -t hammer2 $dv@ROOT $mp || { echo "multi $name VOID remount failed"; return; }
@@ -277,9 +287,10 @@ small() {
 	umount $mp; echo 3 > /proc/sys/vm/drop_caches
 	if mount -t hammer2 $dv@ROOT $mp; then
 		k=$($rd -q -c1 $mp/s/f* 2>/tmp/h2small.err | tr -cd Z | wc -c); u=$(wc -l < /tmp/h2small.err)
+		r1=$(rest)
 		umount $mp
 	fi
-	echo "multi $name RESULT files $NF over $over accepted $a refused $x kept $k unreadable $u sync $sr written-in-loop $((w1 - w0)) kB in $ms ms"
+	echo "multi $name RESULT files $NF over $over accepted $a refused $x kept $k unreadable $u sync $sr written-in-loop $((w1 - w0)) kB in $ms ms rest $([ "$r0" = "$r1" ] && echo same || echo differ)"
 }
 small warm $D 16000 20480 write
 small map $E 16000 20480

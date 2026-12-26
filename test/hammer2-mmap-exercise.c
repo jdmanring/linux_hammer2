@@ -20,9 +20,10 @@
  * its reserve.  Each gets one byte at offset 0, by a store through a
  * shared mapping, or with "write" after the count by pwrite(), at the
  * offset that follows it if one does: past the end of the file, that
- * write grows it.  It prints how many landed and how many were refused, a refusal being
- * a SIGBUS at the store or a write that failed.  What the media kept of
- * the ones that landed is the caller's to read after a remount. */
+ * write grows it.  It prints how many landed and how many were refused,
+ * a refusal being a SIGBUS at the store or a write that failed.  What
+ * the media kept of the ones that landed is the caller's to read after
+ * a remount. */
 #define _GNU_SOURCE	/* sync_file_range */
 #include <sys/mman.h>
 #include <sys/wait.h>
