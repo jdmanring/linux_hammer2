@@ -838,8 +838,8 @@ hammer2_xop_lookup(hammer2_xop_t *arg, void *scratch, int clindex)
 		else
 			error = HAMMER2_ERROR_ENOENT;
 	}
+done:	/* XXX Linux: above the feed, or a gone element never answers */
 	hammer2_xop_feed(&xop->head, chain, clindex, error);
-done:
 	if (chain) {
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
@@ -881,8 +881,8 @@ hammer2_xop_delete(hammer2_xop_t *arg, void *scratch, int clindex)
 	if (chain)
 		error = hammer2_chain_delete(parent, chain, xop->head.mtid,
 		    HAMMER2_DELETE_PERMANENT);
+done:	/* XXX Linux: as in hammer2_xop_lookup() */
 	hammer2_xop_feed(&xop->head, NULL, clindex, error);
-done:
 	if (chain) {
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
