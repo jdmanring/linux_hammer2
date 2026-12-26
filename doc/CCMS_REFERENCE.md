@@ -586,11 +586,11 @@ https://ceph.io/assets/pdfs/weil-ceph-osdi06.pdf
 - 3.1: the MDS issues capabilities (read, cache reads, write, buffer
   writes), revoked when a stat needs current size and mtime from several
   writers.
-- 3.2: "For simplicity, no metadata locks or leases are issued to
+- 3.3: "For simplicity, no metadata locks or leases are issued to
   clients."
 - 4: "dynamic subtree partitioning," one authoritative MDS per inode,
   with migration journalled at both ends.
-- 5.3: monitors "use elections, active peer monitoring, short-term
+- 5.4: monitors "use elections, active peer monitoring, short-term
   leases, and two-phase commits" for the cluster map, not for per-file
   state.
 
@@ -612,10 +612,8 @@ https://www.rfc-editor.org/rfc/rfc8881.html
   granted by the server as a time delta."
 
 "Courtesy client" is the Linux NFSD implementation's term for the 8.4.3
-behavior, not a definition in the RFC; section 8.4.4 carries the title
-"Client Revocation and Courtesy Clients" but the RFC defines the
-behavior rather than the name. Cite the RFC for the rule and the kernel
-for the term.
+behavior. The RFC defines the behavior and does not use the name. Cite the
+RFC for the rule and the kernel for the term.
 
 ### SMB2/3: server-granted leases broken by the server, with an epoch
 
@@ -634,8 +632,8 @@ renumbers between revisions; the page titles are stable.
 - 3.2.5.19.2, Receiving a Lease Break Notification
   (MS-SMB2-receiving-lease-break):
   https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/4f35576a-6f3b-40f0-a832-1c30b0afccb3
-  An epoch gap tells the client it missed a transition and must purge
-  cached data.
+  A client must have cached data purged when the new lease state equals the
+  one it holds and the epoch rose by more than 1: it missed a transition.
 
 ### GPFS: a central token manager, release after recovery, fencing first
 
@@ -666,9 +664,8 @@ https://static.googleusercontent.com/media/research.google.com/en//archive/spann
 - Appendix A: the single-vote rule and the disjointness proof for leader
   leases.
 - 5.1 and Table 3: a write at about 14.4 ms mean against about 1.4 ms for
-  a read-only transaction. The survey attributed roughly 9 ms of the
-  write to the Paxos round and 5 ms to commit wait; that split is the
-  survey's arithmetic, and this file states the two measured totals only.
+  a read-only transaction. From the experiments with one replica, "commit
+  wait is about 5ms, and Paxos latency is about 9ms".
 - 3: TrueTime's uncertainty, measured at about 1 to 7 ms per poll
   interval.
 
