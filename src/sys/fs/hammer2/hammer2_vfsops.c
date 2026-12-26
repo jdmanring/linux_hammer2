@@ -57,6 +57,7 @@ static int hammer2_sync_fs(struct super_block *, int);	/* Linux */
 static int hammer2_sync_filesystem(struct super_block *);	/* Linux */
 static void hammer2_sync_work(struct work_struct *);	/* Linux */
 #define HAMMER2_SYNC_INTERVAL	(30 * HZ)	/* Linux: DragonFly's syncer period */
+#define HAMMER2_SYNC_BATCH	2048	/* Linux: inodes of one commit for room */
 static void hammer2_unmount_helper(struct super_block *, hammer2_pfs_t *,
     hammer2_dev_t *);
 static void hammer2_evict_inode(struct inode *);
@@ -3625,11 +3626,35 @@ hammer2_sync_work(struct work_struct *work)
 	hammer2_pfs_t *pmp = container_of(to_delayed_work(work),
 	    hammer2_pfs_t, sync_work);
 	struct super_block *sb = pmp->mp;
+	uint64_t ticket;
+	long left, n;
+	int asked, whole;
 
 	/* cleared ahead of the sync, so a later writer's request is kept */
-	xchg(&pmp->sync_asked, 0);
+	asked = xchg(&pmp->sync_asked, 0);
 	if (sb && !pmp->rdonly && down_read_trylock(&sb->s_umount)) {
-		hammer2_sync_filesystem(sb);
+		/*
+		 * Commit what is queued now in batches, so that an fsync(2)
+		 * is answered and a writer finds room after one of them,
+		 * where a whole sync kept both for a second and more.  The
+		 * fsyncs that wait commit before the next batch is marked,
+		 * or the first of them would commit that batch with its own;
+		 * the time bounds a commit that failed and covered nobody.
+		 */
+		left = hammer2_sync_whole(pmp) ? 0 :
+		    READ_ONCE(pmp->sideq_count);
+		whole = !asked || left == 0;
+		for (; left > 0; left -= n) {
+			ticket = atomic64_read(&pmp->fsync_ticket);
+			wait_event_timeout(pmp->fsync_wq,
+			    atomic64_read_acquire(&pmp->fsync_done) >= ticket,
+			    HZ / 10);
+			n = hammer2_sync_mark(pmp, NULL, HAMMER2_SYNC_BATCH);
+			if (n == 0 || hammer2_fsync_commit(pmp, 0, NULL))
+				break;
+		}
+		if (whole)
+			hammer2_sync_filesystem(sb);
 		up_read(&sb->s_umount);
 	}
 	if (pmp->mp)
@@ -4745,6 +4770,50 @@ hammer2_sync_error(hammer2_pfs_t *pmp, hammer2_inode_t *ip, int error)
 }
 
 /*
+ * Linux: mark for the next sync the group (ip) is in, or without one the
+ * oldest groups until they hold (max) inodes, and return how many they hold.
+ * A group is what upstream's hammer2_inode_depend() and hammer2_inode_lock4()
+ * put together because the media must show all of it or none: a new inode
+ * with its directory, a rename's two directories with what it moved.  An
+ * inode that is not queued has nothing to write, or is being written by a
+ * sync that the caller's commit waits for.
+ */
+long
+hammer2_sync_mark(hammer2_pfs_t *pmp, hammer2_inode_t *ip, long max)
+{
+	hammer2_depend_t *depend;
+	long n = 0;
+
+	hammer2_spin_ex(&pmp->list_spin);
+	if (ip) {
+		if (ip->flags & HAMMER2_INODE_SIDEQ) {
+			ip->depend->pass2 = 1;
+			n = ip->depend->count;
+		}
+	} else {
+		TAILQ_FOREACH(depend, &pmp->depq, entry) {
+			if (n >= max)
+				break;
+			depend->pass2 = 1;
+			n += depend->count;
+		}
+	}
+	hammer2_spin_unex(&pmp->list_spin);
+	return (n);
+}
+
+/*
+ * Linux: whether a commit of this PFS is always of all of it.  A cluster's
+ * passes and a lease holder's tickets are about the tree and not a file.
+ */
+int
+hammer2_sync_whole(hammer2_pfs_t *pmp)
+{
+	return (pmp->iroot == NULL || pmp->iroot->cluster.nchains != 1 ||
+	    READ_ONCE(pmp->lease_holder) != 0);
+}
+
+/*
  * Sync a PFS.  Upstream's hammer2_vfs_sync_pmp() as the FreeBSD port
  * carries it, with the vnode calls translated and nothing else moved:
  *
@@ -4760,9 +4829,15 @@ hammer2_sync_error(hammer2_pfs_t *pmp, hammer2_inode_t *ip, int error)
  * unmount path and the write path call this directly.
  * XXX Linux: wakeup(&ip->flags) is the syncq condition variable, as in
  * hammer2_inode.c.
+ * XXX Linux: with MNT_MARKED it starts as a restart does and takes the groups
+ * marked PASS2 alone.  The inodes it leaves are in the state a frontend's
+ * change during any sync leaves an inode in: on the sideq, with their chains
+ * unflushed and their old brefs in the index, whether or not the index moved
+ * them (hammer2_chain_delete_obref()).  The PFS root is flushed as ever, with
+ * its group where it has one.
  */
 int
-hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor __maybe_unused)
+hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor)
 {
 	hammer2_inode_t *ip;
 	hammer2_depend_t *depend, *depend_next;
@@ -4802,7 +4877,7 @@ hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor __maybe_unused)
 	(void)hammer2_dbg_held_chains("sync_pmp entry");
 	hammer2_trans_init(pmp, HAMMER2_TRANS_ISFLUSH);
 	debug_hprintf("FILESYSTEM SYNC BOUNDARY\n");
-	dorestart = 0;
+	dorestart = waitfor == MNT_MARKED;	/* XXX Linux: was 0 */
 
 	/*
 	 * Move inodes from depq to syncq, releasing the related
@@ -5194,7 +5269,7 @@ hammer2_sync_fs_body(struct super_block *sb, uint64_t *ticketp)
 #endif
 	/* A device in error writes nothing more, and says so here. */
 	if (!hammer2_pfs_in_error(MPTOPMP(sb)))
-		error = hammer2_fsync_commit(MPTOPMP(sb), ticketp);
+		error = hammer2_fsync_commit(MPTOPMP(sb), 1, ticketp);
 	if (hammer2_pfs_in_error(MPTOPMP(sb))) {
 		/* Each device in error; hammer2_io_discard() asks which. */
 		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {

@@ -196,6 +196,7 @@ enum vtype { VNON, VREG, VDIR, VBLK, VCHR, VLNK, VSOCK, VFIFO, VBAD };
  */
 #define MNT_WAIT	1	/* Linux */
 #define MNT_NOWAIT	0	/* Linux */
+#define MNT_MARKED	2	/* Linux: the PASS2 groups alone, hammer2_vfs_sync_pmp() */
 
 /*
  * The ioflag bits the write side passes down, IO_SYNC to write now and

@@ -2140,13 +2140,20 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
  * none of its flushes' errors, which reach a covered caller through the
  * PFS's error sequence.  Returns the VFS's negative errno, with *ticketp,
  * when not NULL, the ticket this call took.
+ *
+ * Without (all) the caller has marked what it wants (hammer2_sync_mark()),
+ * and the commit leaves every other changed inode on the sideq.  One ticket
+ * that wants everything makes the commit that covers it a whole one, and
+ * so does a PFS hammer2_sync_whole() names.
  */
 int
-hammer2_fsync_commit(hammer2_pfs_t *pmp, uint64_t *ticketp)
+hammer2_fsync_commit(hammer2_pfs_t *pmp, int all, uint64_t *ticketp)
 {
 	uint64_t ticket, covered;
 	int error = 0, owner = 0;
 
+	if (all || hammer2_sync_whole(pmp))
+		WRITE_ONCE(pmp->fsync_all, 1);
 	ticket = atomic64_inc_return(&pmp->fsync_ticket);
 	if (ticketp)
 		*ticketp = ticket;
@@ -2160,7 +2167,9 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp, uint64_t *ticketp)
 		covered = atomic64_read(&pmp->fsync_ticket);
 		if (!hammer2_pfs_in_error(pmp))
 			error = hammer2_vfs_errno(
-			    hammer2_vfs_sync_pmp(pmp, MNT_WAIT));
+			    hammer2_vfs_sync_pmp(pmp,
+			    xchg(&pmp->fsync_all, 0) || all ?
+			    MNT_WAIT : MNT_MARKED));
 		if (error == 0)
 			error = hammer2_vfs_sync_devs(pmp);
 		if (hammer2_pfs_in_error(pmp))
@@ -2246,7 +2255,8 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	 * call reports is not reported to this descriptor again.
 	 */
 	if (error1 == 0) {
-		error1 = hammer2_fsync_commit(ip->pmp, ticketp);
+		hammer2_sync_mark(ip->pmp, ip, 0);
+		error1 = hammer2_fsync_commit(ip->pmp, 0, ticketp);
 		if (error1)
 			mapping_set_error(inode->i_mapping, error1);
 	}

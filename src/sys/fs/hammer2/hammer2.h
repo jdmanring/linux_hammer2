@@ -1444,6 +1444,7 @@ struct hammer2_pfs {
 	hammer2_lk_t		fsync_lock;	/* Linux: one fsync commit at a time */
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
 	atomic64_t		fsync_done;	/* Linux: tickets the last commit covered */
+	int			fsync_all;	/* Linux: a ticket wants more than its group */
 	wait_queue_head_t	fsync_wq;	/* Linux: fsyncs waiting on the running commit */
 	errseq_t		fsync_err;	/* Linux: write errors as ->fsync reads them */
 	unsigned int		lease_electing;	/* Linux: the running election's ticket, under hammer2_mntlk */
@@ -1633,7 +1634,7 @@ extern const struct inode_operations hammer2_special_iops;	/* Linux */
 extern const struct file_operations hammer2_dir_fops;	/* Linux */
 extern const struct file_operations hammer2_file_fops;	/* Linux */
 extern const struct address_space_operations hammer2_file_aops;	/* Linux */
-int hammer2_fsync_commit(hammer2_pfs_t *, uint64_t *);	/* Linux */
+int hammer2_fsync_commit(hammer2_pfs_t *, int, uint64_t *);	/* Linux */
 /* hammer2_export.c */
 extern const struct export_operations hammer2_export_ops;	/* Linux */
 
@@ -2109,6 +2110,8 @@ void hammer2_pfsfree(hammer2_pfs_t *);
 void hammer2_pfsfree_scan(hammer2_dev_t *, int);
 int hammer2_sync(struct super_block *, int);
 int hammer2_vfs_sync_pmp(hammer2_pfs_t *, int);
+long hammer2_sync_mark(hammer2_pfs_t *, hammer2_inode_t *, long); /* Linux */
+int hammer2_sync_whole(hammer2_pfs_t *);	/* Linux */
 int hammer2_vfs_sync_dev(hammer2_pfs_t *, hammer2_dev_t *);
 int hammer2_vfs_sync_devs(hammer2_pfs_t *);	/* Linux */
 int hammer2_devvp_sync(hammer2_dev_t *, hammer2_devvp_t *);	/* Linux */
