@@ -2251,6 +2251,12 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	error1 = file_write_and_wait_range(file, start, end);	/* Linux */
 
 	hammer2_inode_lock(ip, 0);
+	/*
+	 * Linux: the commit below takes the inodes on the sideq and passes
+	 * over the rest.  Pages this call found clean may have been written
+	 * by a writeback still running, which queues the inode at its end.
+	 */
+	hammer2_inode_delayed_sideq(ip);
 	if (ip->flags & (HAMMER2_INODE_RESIZED | HAMMER2_INODE_MODIFIED))
 		error1 = error1 ? error1 : hammer2_sync_error(ip->pmp, ip,
 		    hammer2_inode_chain_sync(ip));	/* Linux */
