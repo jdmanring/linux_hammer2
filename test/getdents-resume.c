@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /*
  * Force ->iterate_shared to resume: one entry per getdents64 call.
  *

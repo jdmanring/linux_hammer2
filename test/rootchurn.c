@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /*
  * Root-directory churn for script/sync-root-entry.sh: operations that edit
  * the PFS root's entries while a sync or a snapshot runs, and a back-to-back

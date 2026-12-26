@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /*
  * grow-race <dir> <files> <truncate|fallocate> <writers>
  *

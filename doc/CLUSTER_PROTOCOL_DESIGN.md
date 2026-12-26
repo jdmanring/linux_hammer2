@@ -595,7 +595,7 @@ inode of the number asked for,
 and for a read or `bmap` the data block covering the offset or
 the file's own inode, which the core's lookup returns for every key of
 a direct-data file, for a read only at offset 0 since the read
-completion refuses an inode anywhere else (`hammer2_strategy.c:461-464`);
+completion refuses an inode anywhere else (`hammer2_strategy.c:464-467`);
 an errored inode is taken as the file's, since its frame carries no
 number to check; a refetched block of another version than the proxy's, or whose
 compression and check methods differ from the blockref the proxy keeps,
@@ -762,15 +762,15 @@ What is not checked is what the media does not constrain either:
 an inode's other fields, a data block's content and a directory's
 entries are the peer's, as a local volume's are whoever wrote it.
 That includes content that reaches a warning: a compressed block whose
-length word or stream does not decode (`hammer2_strategy.c:235`, `:243`,
-`:314`) and an inode with no links (`hammer2_inode.c:867`) each warn
+length word or stream does not decode (`hammer2_strategy.c:238`, `:246`,
+`:317`) and an inode with no links (`hammer2_inode.c:867`) each warn
 once through `WARN_ONCE` and fail the read with `EIO` or answer one
 link, as the same bytes on a local volume do. A host booted with
 `panic_on_warn` therefore admits a peer only on the terms it mounts a
 volume it did not write, trusting the writer. A frame's shape is the
 other kind: an inode fed for a read past a file's base is a frame no
 honest peer sends, and the range check refuses it before the read
-completion's warning sees it (`hammer2_strategy.c:461-464`). So is a
+completion's warning sees it (`hammer2_strategy.c:464-467`). So is a
 directory entry answering `nresolve` or `lookup`: both callers read the
 answer as an inode (`hammer2_inode.c:1418-1419`, `:2523`), and an entry
 with its name in the blockref has no data, so the read is through a
@@ -1188,11 +1188,11 @@ on a mount opened read-only), so nothing reaches
 `writepages` and no page is left under writeback. A dispatch-time
 refusal in the XOP layer was the first shape and is not the design: a
 strategy write ends its folios only inside its storage function
-(`hammer2_strategy.c:1945`, `:1957`, `:1960`), so a refusal before it
+(`hammer2_strategy.c:1948`, `:1963`, `:1963`), so a refusal before it
 would leave every buffered write under writeback until unmount, and the
 buffered writes and attribute changes dispatch no XOP at all
-(`hammer2_vnops.c` starts one at `:124`, `:448`, `:819`, `:1015`, `:1015`,
-`:2419`, `:2506`, `:2809` and `:3777`), so they would have returned 0 and lost
+(`hammer2_vnops.c` starts one at `:127`, `:451`, `:822`, `:1018`, `:1018`,
+`:2422`, `:2509`, `:2812` and `:3780`), so they would have returned 0 and lost
 the update at the next `inode_chain_sync`, which clears `MODIFIED`
 before it starts and on error only prints (`hammer2_inode.c:2334-2344`).
 The slave's pass writes its element through chain calls and its own
@@ -1412,7 +1412,7 @@ rather than from the design document alone.
 - **C4. Inode numbers are a per-host counter.** `pmp->inode_tid` is
   seeded at mount (`hammer2_vfsops.c:2908-2910`) and advanced by
   `hammer2_trans_newinum()` (`hammer2_flush.c:239-243`) from the VOP
-  (`hammer2_vnops.c:604`); the flush writes it into the root's
+  (`hammer2_vnops.c:607`); the flush writes it into the root's
   `pfs_inum` (`hammer2_flush.c:813-814`). Two coordinators issue the same
   inode numbers, and `hammer2_xop_inode_create()` answers the second
   `EEXIST` on every host (`hammer2_xops.c:1152-1155`).
@@ -1431,9 +1431,9 @@ rather than from the design document alone.
 - **C7. The collect skips a key the check returns `ESRCH` for and ends the
   scan in `ENOENT`** (`hammer2_admin.c:1180-1198`, carried), and `readdir`
   ends on any collect error at the position it reached
-  (`hammer2_vnops.c:472-474`), but for an `EDEADLK` at or past the chunk's
-  `rkey`, which ends the chunk (`:466-471`), and maps the scan's final `ENOENT` to
-  success (`:554-556`), so a key the check steps over vanishes from a
+  (`hammer2_vnops.c:475-477`), but for an `EDEADLK` at or past the chunk's
+  `rkey`, which ends the chunk (`:469-474`), and maps the scan's final `ENOENT` to
+  success (`:557-559`), so a key the check steps over vanishes from a
   listing that otherwise succeeds, and any other collect error ends the
   listing from that position on. Until 1.0.92 it skipped `EDEADLK` too, so
   a key held at two tids vanished the same way; it now fails that key,
@@ -1465,19 +1465,19 @@ rather than from the design document alone.
   `open` and in the path calls through `mnt_want_write`, not on the
   `write(2)` or `ftruncate` path (`fs/open.c:170` tests only
   `FMODE_WRITE`), and the port's own arms test `pmp->rdonly`
-  (`hammer2_vnops.c:593`, `:770`, `:922`, `:1134`, `:1579`, `:1921`,
-  `:2259`, `:3180`, `:4178`), which a mount sets (`hammer2_vfsops.c:2879`) and only a remount
+  (`hammer2_vnops.c:596`, `:773`, `:925`, `:1137`, `:1582`, `:1924`,
+  `:2262`, `:3183`, `:4181`), which a mount sets (`hammer2_vfsops.c:2879`) and only a remount
   (`:4099`, `hammer2_vfsops.c:4136`) or a lease member's grant
   (`hammer2_remote.c:6311`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
-  mapping's error (`hammer2_vnops.c:2146-2147`), and with it clear
-  `fsync` syncs and flushes the inode's chain (`:2153-2158`). ext4 sets
+  mapping's error (`hammer2_vnops.c:2149-2150`), and with it clear
+  `fsync` syncs and flushes the inode's chain (`:2156-2161`). ext4 sets
   no `SB_RDONLY` at run time for this reason, keeping its own flag
   (`fs/ext4/super.c:794-801`); the port's one run-time flip sits inside
   `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:5106`).
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
-  collect (`hammer2_strategy.c:1927-1929`), an inode sync clears
+  collect (`hammer2_strategy.c:1930-1932`), an inode sync clears
   `MODIFIED` and on error only prints (`hammer2_inode.c:2334-2344`), and
   the unmount's three syncs run on any superblock
   (`hammer2_vfsops.c:5210-5212`), so what was dirty when the quorum was
@@ -1486,9 +1486,9 @@ rather than from the design document alone.
   property of the write path's design, not of a flag.
 - **C14. A read served from the caches never reaches the quorum
   check.** Cached folios, the dentry cache and the in-memory inode
-  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4095`) with no
+  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4098`) with no
   XOP; only an uncached lookup and `readdir`, which is an XOP per call
-  (`:396`), reach the check. "A read under quorum loss" means those.
+  (`:399`), reach the check. "A read under quorum loss" means those.
   Since 1.0.182 a pass that brought something new sends the cached ones
   to the check too, once each (`doc/LEASE_PROTOCOL_DESIGN.md`, "What a
   member keeps in memory").
@@ -1562,7 +1562,7 @@ Five candidates, with what each met.
    needs a VOP-level command with a reply carrying the holder's inode
    number and errno, which the wire format does not have (the VOP space
    has no command, and the inode number is allocated at the receiving
-   VOP, `hammer2_vnops.c:604`); both are Dillon's "a client can submit
+   VOP, `hammer2_vnops.c:607`); both are Dillon's "a client can submit
    modifying operations to a single master"
    (`DILLON_HAMMER2_DESIGN_2015.md:729-731`) and both are the protocol
    note's to add, with their cost. The other masters
@@ -1844,8 +1844,8 @@ keep (`EXT4_IOC_SHUTDOWN`, `XFS_IOC_GOINGDOWN`, `fs/ext4/ioctl.c:868-878`,
 those two test theirs: every VOP that modifies, since the port's
 create, unlink, rename, link, setattr, fallocate and time update modify
 local chains before the collect (C6), `open` and `mmap` (row 8 made the
-reads the port's own wrappers, `hammer2_vnops.c:3437`, and the mmap hook
-on the kernel of record is `.mmap_prepare`, `:3441`, both refused
+reads the port's own wrappers, `hammer2_vnops.c:3440`, and the mmap hook
+on the kernel of record is `.mmap_prepare`, `:3444`, both refused
 whatever the mode, as ext4 refuses), `write_iter`, `page_mkwrite`, `writepages`,
 and the reads, which both refuse after a shutdown (`fs/ext4/file.c:138`, `fs/xfs/xfs_file.c:277`)
 so that a cut-off holder never serves cached data as current; `fsync`
@@ -2225,7 +2225,7 @@ the first link still up.
 registers nothing, shuts the socket down and drops the file. Nothing
 redials: `h2service` hands the socket in, closes its descriptor and
 exits, and nothing in userland reads the socket
-(`test/h2service.c:20-24, 339-369`), so an asynchronous intake that returned 0 reports the failure
+(`test/h2service.c:21-25, 340-370`), so an asynchronous intake that returned 0 reports the failure
 only in that line, and recovery is the next intake. The harness reads the
 line and runs `h2service` again; a supervisor that redials is the
 production daemon's, which this plan leaves out of scope. The bound is
@@ -2477,7 +2477,7 @@ The rules, audited before any code:
    master where the row says otherwise. Every harness that reaches the
    server adds the row first: `cluster-dmsg.sh`'s HM2 arms add none today
    and gain one, and `cluster-wire.sh`'s rows (`:1292`, `:3423`) take
-   `h2service`'s default, MASTER (`test/h2service.c:197-198`), but for
+   `h2service`'s default, MASTER (`test/h2service.c:198-199`), but for
    A's outside `H2_LEASE`, typed SLAVE as B's `CL` is, since a MASTER row
    makes A's `CL` a lease member.
 5. **The server names a peer's snapshot.** SNAPSHOT is served only from
@@ -2564,8 +2564,8 @@ The rules, audited before any code:
 Controls, each with its check removed in a scratch build and the
 opposite read where the check executes, one guest, `cluster-dmsg.sh
 H2_DMSG_TLS=1`. `tlspeer` takes only `--send ticket|keyupdate|alert|
-close|none` today (`test/h2attach.c:1347`), and the HM2 requests are
-separate actions (`:1969`), so HM2 requests and a `VOLCONF` count inside
+close|none` today (`test/h2attach.c:1348`), and the HM2 requests are
+separate actions (`:1970`), so HM2 requests and a `VOLCONF` count inside
 `tlspeer`'s GnuTLS session are harness work this stage adds; the
 plaintext arms use the existing `hm2*` actions. Every existing TLS arm
 of `cluster-dmsg.sh` binds both volumes' ROOT cluster ids on each end,
@@ -2755,7 +2755,7 @@ link's own snapshot served without a row.
 
 **Controls**, each read on `h2debug-7.3tls` and `h2kasan-7.3tls`. Every
 relay mode but one parses frames (`relay_pair()` reads each through
-`frame_read()`, `test/h2loop.c:1807`, which checks the magic at `:512`),
+`frame_read()`, `test/h2loop.c:1808`, which checks the magic at `:513`),
 so a TLS stream through the frame relay ends at its first record as a
 torn frame; the controls that cross the relay run through `--raw 1`,
 which copies bytes (`relay_pair_raw()`) and refuses every frame knob. Two need an agent other than

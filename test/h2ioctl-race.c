@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* The copyinfo[] ioctls beside a remount, an unmount and each other.
  *
  * `race <mount> <seconds>` opens the mount again for every round, since a

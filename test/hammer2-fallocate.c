@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* fallocate(2) on a HAMMER2 file.
  *
  * This port carried no ->fallocate, so every call fell through to the

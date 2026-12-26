@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* Shared writable mmap on a HAMMER2 file: write through the mapping,
  * msync, and let the caller check the bytes reached the media.
  *

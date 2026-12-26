@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* Test vectors for XXH64, the default HAMMER2 block check.
  *
  * The question this answers: is the vendored xxHash stock, and is it

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /*
  * Negative control for test-syntax.sh's sparse pass: an error on a path
  * outside src/.  Once sparse has reported an error it stops reporting its

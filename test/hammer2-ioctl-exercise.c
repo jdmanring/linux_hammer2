@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* The read-only half of the ioctl surface, exercised against a mounted PFS.
  *
  * 0.7 puts HAMMER2's ioctls behind ->unlocked_ioctl, and every result the

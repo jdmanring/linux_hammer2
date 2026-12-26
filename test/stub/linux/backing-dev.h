@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* Stub of linux/backing-dev.h: what hammer2_os.h reaches for and no more.
  * wb_stat() reads a per-writeback counter; the write reserve counts the
  * device's dirty pages against free space through it. */

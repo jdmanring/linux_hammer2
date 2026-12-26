@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /*
  * fsync-errseq <dir> <fail-cmd> <heal-cmd> orig|484|seek same|other: what each
  * descriptor is told after one fsync fails on the device.

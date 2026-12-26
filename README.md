@@ -394,3 +394,5 @@ are the maintainer's.
 
 BSD-3-Clause, matching DragonFly and the BSD ports, and listed in the
 Linux kernel's own `LICENSES/preferred/`. See [COPYRIGHT](COPYRIGHT).
+One file is under another license: `test/xfstests/hammer2.patch` adds a file to
+xfstests and is GPL-2.0, as xfstests is.

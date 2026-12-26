@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* The daemon's end of the cluster transport, against a mounted HAMMER2.
  *
  * DragonFly's hammer2 service hands the kernel one end of a descriptor

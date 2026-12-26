@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /*
  * What a mounted volume answers to the operations a Linux program may ask of
  * a filesystem, one line each: a name and "ok", an errno or a value.  Run as
