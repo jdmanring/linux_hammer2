@@ -97,7 +97,9 @@ hammer2_trans_init(hammer2_pfs_t *pmp, uint32_t flags)
 
 	/*
 	 * XXX Linux: the lock is for what waits, a flush, and for the wake of
-	 * it.  The rest is the compare and swap, as in DragonFly.
+	 * it.  The rest is the compare and swap, as in DragonFly.  One that
+	 * is lost is tried again at once, as lib/lockref.c does: another task
+	 * got through, and there is no holder to wait out.
 	 */
 	if (flags & HAMMER2_TRANS_ISFLUSH)
 		hammer2_lk_ex(&pmp->trans_lock);
@@ -141,9 +143,6 @@ hammer2_trans_init(hammer2_pfs_t *pmp, uint32_t flags)
 				break;
 			hammer2_lkc_sleep(&pmp->trans_cv, &pmp->trans_lock,
 			    "h2pmp_tr", 0);
-			/* retry */
-		} else {
-			cpu_pause();
 			/* retry */
 		}
 		/* retry */
@@ -244,7 +243,6 @@ hammer2_trans_done(hammer2_pfs_t *pmp, uint32_t flags)
 				hammer2_lkc_wakeup(&pmp->trans_cv);
 			break;
 		}
-		cpu_pause();
 		/* retry */
 	}
 	if (locked)

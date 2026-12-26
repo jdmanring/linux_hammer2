@@ -1378,14 +1378,19 @@ struct hammer2_lease_ack {
 struct hammer2_pfs {
 	TAILQ_ENTRY(hammer2_pfs) mntentry;	/* hammer2_pfslist */
 	hammer2_spin_t          blockset_spin;
-	hammer2_spin_t		list_spin;
+	/*
+	 * Linux: four groups below start a cache line.  Every change writes
+	 * the list lock, the transaction count, and the ids and lists from
+	 * modify_tid on; every call, a read too, reads what lies between them.
+	 */
+	hammer2_spin_t		list_spin ____cacheline_aligned_in_smp;
 	hammer2_lk_t		trans_lock;	/* XXX temporary */
 	hammer2_lkc_t		trans_cv;
-	struct super_block	*mp;		/* Linux: was struct mount * */
+	struct super_block	*mp ____cacheline_aligned_in_smp; /* Linux: was struct mount * */
 	hammer2_devvp_list_t	sbdev_list;	/* Linux: this mount's claims on its devices */
 	struct uuid		pfs_clid;
-	hammer2_trans_t		trans;
-	hammer2_inode_t		*iroot;		/* PFS root inode */
+	hammer2_trans_t		trans ____cacheline_aligned_in_smp;
+	hammer2_inode_t		*iroot ____cacheline_aligned_in_smp; /* PFS root inode */
 	hammer2_dev_t		*spmp_hmp;	/* only if super-root pmp */
 	hammer2_dev_t		*force_local;	/* only if 'local' mount */
 	hammer2_dev_t		*pfs_hmps[HAMMER2_MAXCLUSTER];
@@ -1426,14 +1431,14 @@ struct hammer2_pfs {
 	int			free_ticks;	/* free_* calculations */
 	hammer2_off_t		free_reserved;
 	hammer2_off_t		free_nominal;
-	hammer2_tid_t		modify_tid;	/* modify transaction id */
+	hammer2_tid_t		modify_tid ____cacheline_aligned_in_smp; /* modify transaction id */
 	hammer2_tid_t		inode_tid;	/* inode allocator */
 	hammer2_inoq_head_t	syncq;		/* SYNCQ flagged inodes */
 	hammer2_depq_head_t	depq;		/* SIDEQ flagged inodes */
 	long			sideq_count;	/* total inodes on depq */
 	long			sync_owed;	/* Linux: inodes the last sync could not write for want of room */
 	uint32_t		inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */
-	hammer2_lkc_t		memory_cv;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
+	hammer2_lkc_t		memory_cv ____cacheline_aligned_in_smp;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
 	struct delayed_work	sync_work;	/* Linux: the syncer, trigger_syncer() upstream */
 	int			sync_asked;	/* Linux: see hammer2_sync_ask() */
 	hammer2_lk_t		fsync_lock;	/* Linux: one fsync commit at a time */
@@ -1444,7 +1449,7 @@ struct hammer2_pfs {
 	uint32_t		lease_holder;	/* Linux: the term this mount holds or is taking, 0 if none; under hammer2_mntlk */
 	uint32_t		lease_replica;	/* Linux: a lease member mounted read-only, its frontend reading the holder's element alone (R1); under hammer2_mntlk */
 	struct hammer2_lease_clock *lease_clock;	/* Linux: the holder's renewal anchors, published for the reader thread and the frontend; under hammer2_mntlk */
-	atomic_t		cache_gen;	/* Linux: moves when what is in memory may be older than another host's, see hammer2_inode_revalidate() */
+	atomic_t		cache_gen ____cacheline_aligned_in_smp;	/* Linux: moves when what is in memory may be older than another host's, see hammer2_inode_revalidate() */
 	int			cache_anymap;	/* Linux: a file of it was mapped in this mount or an earlier one */
 	unsigned int		cache_mapped;	/* Linux: the cache_gen mapped files were last read again at */
 	unsigned int		cache_own;	/* Linux: what was read before this one may be a lost term's */
