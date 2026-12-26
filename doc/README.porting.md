@@ -458,9 +458,9 @@ the block that was kept was then allocated beside it, the first being left to a
 bulkfree. A write entry close to the reserve is a data-sync write, so `write()`
 found its error at once; stores through a mapping are admitted by the fault and
 written later. On a 2 GiB volume near its reserve 6,268 stores into blocks that
-then compressed to half their size were accepted, the sync that wrote them ran
-out of room at 40.1 KiB of media a file against the 32 admitted, and none was
-kept. The resize copies nothing its caller wants, as its own comment says, so a
+then compressed from 32 KiB on the media to 8 were accepted, the sync that
+wrote them ran out of room at 40.1 KiB of media a file against the 32 admitted,
+and none was kept. The resize copies nothing its caller wants, as its own comment says, so a
 data block's size is now set first and one modify, with the data optional,
 allocates it. Two things follow from reading nothing: the write is cheaper by
 the read of the old block, and a block whose old copy cannot be read can be
