@@ -17,11 +17,12 @@
 #   rename  a file from the root to sub/ and back
 #   link    sub/l linked into the root and unlinked
 #   tree    no churner: per round tN/W/Z/Y and qN are synced, and once the
-#           snapshot's hold (1000 ms) is logged, tN/W/Z moves to qN/Z and
-#           then tN to qN/Z/Y/tN. The second move edits the root and the
+#           hold (1000 ms) of the second of the snapshot's two syncs is
+#           logged, tN/W/Z moves to qN/Z and then tN to qN/Z/Y/tN. The second move edits the root and the
 #           first shares no directory with it, so a sync that takes the
 #           second alone leaves the four in a loop no path reaches. A
-#           round is aimed when both moves ended inside the hold.
+#           round is aimed when both moves ended inside that hold and no
+#           third sync followed it, which would commit the first move.
 # The host then reads every snapshot on each image with h2-dangling.py.
 # Mode 1 (the fix) must leave 0 snapshots failing and no sync with more
 # root restarts than rootsync_free + 1; mode 0 (upstream's flush, the
@@ -172,10 +173,11 @@ if [ "$ARM" = window ]; then
 					h0=$(said held) e0=$(said 'hold ended')
 					hammer2 snapshot /mnt/re $k$(printf %03d $r) >/dev/null 2>&1 &
 					sp=$!
-					n=0; until [ "$(said held)" -gt "$h0" ] || [ $n -ge 100 ]; do sleep 0.05; n=$((n + 1)); done
+					n=0; until [ "$(said held)" -ge $((h0 + 2)) ] || [ $n -ge 100 ]; do sleep 0.05; n=$((n + 1)); done
 					mv /mnt/re/t$r/W/Z /mnt/re/q$r/Z && mv /mnt/re/t$r /mnt/re/q$r/Z/Y/t$r || c=1
-					[ "$(said held)" -gt "$h0" ] && [ "$(said 'hold ended')" = "$e0" ] && a=$((a + 1))
+					e1=$(said 'hold ended')
 					wait $sp || f=$((f + 1))
+					[ "$e1" = $((e0 + 1)) ] && [ "$(said held)" = $((h0 + 2)) ] && a=$((a + 1))
 					r=$((r + 1))
 				done
 				echo "window mode $mode dev $dev kind $kind snapshots $r failed $f aimed $a churn rc $c [moves] $(counters)"
