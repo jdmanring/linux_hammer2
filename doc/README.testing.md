@@ -59,7 +59,7 @@ move with the probe.
 | `f4-roundtrip.sh` | writes a tree here, one file of it under zlib, and checks it on DragonFly, then the other way |
 | `cut-flush.sh` | cuts DragonFly off mid-write and mounts the result here |
 | `recovery-refuse.sh` | mounts a volume whose freemap is behind its tree and whose recovery cannot finish: the read-write mount and remount refused, the media left alone, the files read through a read-only mount |
-| `refused-writes.sh` | grows small files beside a writer, shares blocks with files that have no check codes and in emergency mode, rewrites in emergency mode a file whose blocks another holds, with room and with every allocation refused, truncates a file beside a store through its mapping (`blockdirty_hold_ms`) and into a block that cannot be read, changes a file's check setting inside one block's write (`check_hold_ms`), and refuses allocations one at a time under each call that changes a name, a size or a count. A file of 100 bytes grown past its inode is refused the first to the sixth allocation of the growth and its sync in turn and must keep its first bytes at each; 300 long symbolic links are made beside a loop of syncs and must read whole; a `pfs-delete` refused room is asked again and must delete the PFS |
+| `refused-writes.sh` | grows small files beside a writer, shares blocks with files that have no check codes and in emergency mode, rewrites in emergency mode a file whose blocks another holds, with room and with every allocation refused, truncates a file beside a store through its mapping (`blockdirty_hold_ms`) and into a block that cannot be read, writes a symbolic link's target into a page folio, changes a file's check setting inside one block's write (`check_hold_ms`), and refuses allocations one at a time under each call that changes a name, a size or a count. A file of 100 bytes grown past its inode is refused the first to the sixth allocation of the growth and its sync in turn and must keep its first bytes at each; 300 long symbolic links are made beside a loop of syncs and must read whole; a `pfs-delete` refused room is asked again and must delete the PFS |
 | `rename-cut.sh` | renames new directories into another parent, fsyncs both parents at once and cuts the power: one name for each directory on the media, and each acknowledged one in its new place |
 | `flush-disks.sh` | commits to a volume of two disks and reads from each disk's own counters that its write cache was flushed, and from the block layer's trace that the second disk's was flushed before the header |
 | `crash-matrix.sh` | runs the crash matrix, a killed writer, a panic, a power cut, a torn header and a power cut inside the port's own flush, against the FreeBSD port and this one |
@@ -1882,6 +1882,13 @@ the unmounted device, and is truncated to a size inside that block: the call
 must fail, and `stat` must answer the old size at once and after a remount.
 The control, the module before the change, answers the new size until the
 remount.
+Where the kernel has `fail_page_alloc`, each allocation above a page that
+`hammer2_write_begin()` makes is then failed for one `ln -s`, in a directory
+at the level of files that have just been read, so the link's target lands in
+a page folio: the link must be made with its target, and the log must hold no
+lock order report. The control, a module whose link write takes the helper's
+lock under the directory's, gets the report. A kernel without the injector
+prints that it has none, and the step reads nothing there.
 Then allocations are refused under each call that changes a size, a name or a
 count, one call at a time and each allocation of it in turn: a call that failed
 must have changed nothing, one that worked must have done what it does with

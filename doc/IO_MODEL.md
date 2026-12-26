@@ -438,7 +438,9 @@ files that had just been read and 16,000 mapped stores were accepted
 and none kept. A folio smaller than its block that goes from clean to
 dirty now makes the rest of the block's folios dirty
 (`hammer2_block_dirty()`), so the dirty bytes are the block's whatever
-the cache held. A write fault runs it under the mapping's invalidate
+the cache held. A symbolic link's target is left out: it is a page at
+the most, which is its whole block, and its write runs under the
+directory's inode lock. A write fault runs it under the mapping's invalidate
 lock, shared, and a truncation cuts the page cache under that lock, so
 the helper never works from a size the file has left; the porting note
 has the order of the locks.
