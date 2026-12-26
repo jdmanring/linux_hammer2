@@ -135,6 +135,8 @@ typedef struct hammer2_inoq_head hammer2_inoq_head_t;
 #define HAMMER2_INUMHASH_SIZE		131072	/* XXX Linux: 32768 a PFS */
 #define HAMMER2_INUMHASH_MASK		(HAMMER2_INUMHASH_SIZE - 1)
 
+#define HAMMER2_INUM_RUN		1024	/* Linux: see inum_clear */
+
 /*
  * HAMMER2 dio - Management structure wrapping one 64 KiB physical buffer.
  *
@@ -1432,6 +1434,7 @@ struct hammer2_pfs {
 	int			free_ticks;	/* free_* calculations */
 	hammer2_off_t		free_reserved;
 	hammer2_off_t		free_nominal;
+	hammer2_key_t		inum_clear;	/* Linux: no inode in the index from here to the end of its run */
 	hammer2_tid_t		modify_tid ____cacheline_aligned_in_smp; /* modify transaction id */
 	hammer2_tid_t		inode_tid;	/* inode allocator */
 	hammer2_inoq_head_t	syncq;		/* SYNCQ flagged inodes */

@@ -1124,13 +1124,37 @@ void
 hammer2_xop_inode_create_det(hammer2_xop_t *arg, void *scratch, int clindex)
 {
 	hammer2_xop_create_t *xop = &arg->xop_create;
-	hammer2_chain_t *parent, *chain, *null_parent;
+	hammer2_chain_t *parent = NULL, *chain = NULL, *null_parent, *root;
 	hammer2_inode_t *pip, *iroot;
-	hammer2_key_t key_next;
+	hammer2_pfs_t *pmp;		/* XXX Linux */
+	hammer2_key_t key_next, key_end, clear;
 	int error;
 
 	pip = xop->head.ip1;
-	iroot = pip->pmp->iroot;
+	pmp = pip->pmp;
+	iroot = pmp->iroot;
+
+	/*
+	 * XXX Linux: on one element the numbers of a run are looked for at
+	 * once, and the creates that get the rest of it go by that.  Every
+	 * create in the PFS took and gave back the root and each block of the
+	 * inode index here, to find a number unused that the allocator had
+	 * just counted up to.  Only a sync inserts into the index, inodes
+	 * whose numbers were given out here.  Another element's inodes come in
+	 * with numbers from another host, so with several each number is
+	 * looked for.
+	 */
+	key_end = xop->lhc;
+	if (iroot->cluster.nchains == 1) {
+		clear = READ_ONCE(pmp->inum_clear);
+		key_end |= HAMMER2_INUM_RUN - 1;
+		if (clear <= xop->lhc && (clear | (HAMMER2_INUM_RUN - 1)) ==
+		    key_end) {
+			/* a mounted PFS keeps its only element */
+			root = iroot->cluster.array[clindex].chain;
+			goto create;
+		}
+	}
 
 	/*
 	 * XXX Linux: shared, as nothing under the root changes here.  Every
@@ -1141,30 +1165,37 @@ hammer2_xop_inode_create_det(hammer2_xop_t *arg, void *scratch, int clindex)
 	    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
 	if (parent == NULL) {
 		error = HAMMER2_ERROR_EIO;
-		chain = NULL;
 		goto fail;
 	}
 
-	chain = hammer2_chain_lookup(&parent, &key_next, xop->lhc, xop->lhc,
+	chain = hammer2_chain_lookup(&parent, &key_next, xop->lhc, key_end,
 	    &error, HAMMER2_LOOKUP_SHARED);
-	if (chain) {
+	if (chain && chain->bref.key == xop->lhc) {
 		error = HAMMER2_ERROR_EEXIST;
 		goto fail;
 	}
-
+	if (chain) {		/* XXX Linux: the nearest above it */
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+		chain = NULL;
+	} else if (error == 0 && key_end != xop->lhc) {
+		WRITE_ONCE(pmp->inum_clear, xop->lhc);
+	}
+	root = parent;
+create:
 	/*
 	 * Create as a detached chain with no parent.  We must specify
 	 * methods.
 	 */
 	null_parent = NULL;
-	error = hammer2_chain_create(&null_parent, &chain, parent->hmp,
-	    pip->pmp, HAMMER2_ENC_COMP(pip->meta.comp_algo) +
+	error = hammer2_chain_create(&null_parent, &chain, root->hmp,
+	    pmp, HAMMER2_ENC_COMP(pip->meta.comp_algo) +
 	    HAMMER2_ENC_CHECK(pip->meta.check_algo), xop->lhc, 0,
 	    HAMMER2_BREF_TYPE_INODE, HAMMER2_INODE_BYTES,
 	    xop->head.mtid, 0, xop->flags);
-	/* XXX Linux: its lock level, that of a chain under parent. */
+	/* XXX Linux: its lock level, that of a chain in the inode index. */
 	if (chain)
-		hammer2_chain_lockdep_nest(&chain->lock, &parent->lock);
+		hammer2_chain_lockdep_nest(&chain->lock, &root->lock);
 	if (error == 0) {
 		error = hammer2_chain_modify(chain, xop->head.mtid, 0, 0);
 		if (error == 0) {

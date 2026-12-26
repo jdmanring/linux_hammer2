@@ -1295,6 +1295,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		++j;
 	}
 	iroot->cluster.nchains = j;
+	WRITE_ONCE(pmp->inum_clear, 0);	/* Linux */
 
 	/*
 	 * pfs_nmasters is the quorum's base: hammer2_cluster_check() takes
