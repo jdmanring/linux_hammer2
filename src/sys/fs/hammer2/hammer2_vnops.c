@@ -1026,6 +1026,21 @@ hammer2_vop_rename(const struct mnt_idmap *idmap __maybe_unused,
 	hammer2_inode_lock4(ip1, ip2, ip3, ip4);
 
 	/*
+	 * XXX Linux: a directory that changes its parent goes with whatever
+	 * is committed next.  Two such moves can share no inode and be valid
+	 * only in order: X/W/Z to q/Z and then X to q/Z/Y/X, which without
+	 * the first leaves X, W, Z and Y in a loop no path reaches.  A sync
+	 * that restarts takes only the groups marked PASS2 and took the
+	 * second alone, its group holding the PFS root.
+	 */
+	if (fip->meta.type == HAMMER2_OBJTYPE_DIRECTORY && fdip != tdip) {
+		hammer2_spin_ex(&fip->pmp->list_spin);
+		if (fip->flags & HAMMER2_INODE_SIDEQ)
+			fip->depend->pass2 = 1;
+		hammer2_spin_unex(&fip->pmp->list_spin);
+	}
+
+	/*
 	 * Resolve the collision space for (tdip, tname, tname_len).
 	 *
 	 * tdip must be held exclusively locked to prevent races since
