@@ -20,8 +20,8 @@ written.
 
 Read against the DragonFly clone at `250a8b4`, with `sys/dev/disk/xdisk`,
 `sbin/hammer2` and `lib/libdmsg` added to its sparse checkout for this
-reading, Dillon's 2015 design document in
-`doc/research/primary/DILLON_HAMMER2_DESIGN_2015.md`, the handoff's work
+reading, Dillon's 2015 design document (read from the users-list page,
+not kept here), and the handoff's work
 package and state model under `proposals/hammer2-completion-handoff/`, and
 this tree at `5078090`, on 2026-10-17. The line citations in the
 sections from here to "What the implementation decided" are those of that
@@ -1372,7 +1372,7 @@ below cut N, with no fixed slack bounding a stalled writer
 `hammer2_chain.c:2441-2451, 2659-2680, 3401-3408, 3963-3974, 4517-4522`).
 `mirror_tid` is stamped at every modify from the device's flush generation
 (`hammer2_chain.c:1706`) and is monotone per device
-(`DILLON_HAMMER2_DESIGN_2015.md:299, 302-306, 332-335, 386-387`).
+(design document, lines 299, 302-306, 332-335, 386-387).
 
 **The prune predicate and its proof.** The pass records a per-thread
 last-verified generation, sampled as a candidate around the snapshot and
@@ -1582,9 +1582,9 @@ reads `mirror_tid`, not `modify_tid`, and the restamp it depends on is
 the parent's modify for each child flushed into it, where the mark sits
 (`hammer2_flush.c:946`, which sets `mirror_tid` at
 `hammer2_chain.c:1706`). Dillon's "skipping
-elements with matching modify_tids" (`DILLON_HAMMER2_DESIGN_2015.md:341-342`)
+elements with matching modify_tids" (design document lines 341-342)
 relies on a syncing node raising `modify_tid` only when the whole
-sub-hierarchy is synchronized (`:326-329, 320-322, 337-339`), which the
+sub-hierarchy is synchronized (lines 326-329, 320-322, 337-339), which the
 port's flush does not do; a generation cut is a different mechanism, and
 the section states so rather than claiming his premise.
 
@@ -1662,13 +1662,13 @@ counter.
   `sys/vfs/hammer2/DESIGN` at blob `5570027e`, carried whole with this
   port's notes in `doc/DESIGN.md`. Where it differs from version 3 on a
   point this note relies on, the note says so at that point.
-- **Matthew Dillon's HAMMER2 design document, 2015-04-03 (v3)**, the
-  local copy `doc/research/primary/DILLON_HAMMER2_DESIGN_2015.md`, captured
-  2026-10-10 as `doc/research/primary/PROVENANCE.txt` records. Line
-  numbers above are that file's: the roadmap at 24-30, the status table
-  at 60-77, the logical synchronization bullet at 132-135, `modify_tid`
-  at 327-348, cluster membership and node types at 519-567, the four
-  protocols at 569-626, synchronization and reintegration at 628-681.
+- **Matthew Dillon's HAMMER2 design document, 2015-04-03 (v3)**, read
+  from the page named in this section above, with the line numbers in
+  that reading: the roadmap at 24-30, the status table at 60-77, the
+  logical synchronization bullet at 132-135, `modify_tid` at 327-348,
+  cluster membership and node types at 519-567, the four protocols at
+  569-626, synchronization and reintegration at 628-681, and the quorum
+  operations at 683-781. That page is not kept in this repository.
 - **`src/sys/sys/dmsg.h`** in this tree, vendored from upstream's
   `sys/sys/dmsg.h` at `250a8b4`: the protocol spaces, the four command
   sets, `DMSG_HM2_OPENPFS` and the comment naming four undefined `HM2`

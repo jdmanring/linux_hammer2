@@ -6930,10 +6930,19 @@ leaves to administration.
 
 Two readings in this record rest on a document that lived only on tmpfs
 and a clone that is shallow: Dillon's design document, and the deleted
-`hammer2_ccms.c` at `94491fa098^`. Both are now kept in the tree, under
+`hammer2_ccms.c` at `94491fa098^`. Both were then kept in the tree, under
 `doc/research/primary/`, so that neither the fetch nor the object-store
-read has to be repeated. The same directory holds the survey's primary
+read had to be repeated. The same directory held the survey's primary
 sources where they were fetched to disk.
+
+Correction, 2026-12-26. The design document, the survey's papers, the MS-SMB2
+pages and RFC 8881 were other people's text, most of it without permission to copy
+it in public, and the repository is public. They were removed from the tree on
+2026-12-26. The old commits still hold them until the history is rewritten, a separate
+decision. Each is still named, with its web address, in
+`doc/CCMS_REFERENCE.md`, and the local copies are in the unpublished
+`~/Projects/linux_hammer2-data/doc/research/primary/`. The paragraphs below are
+the record as written at the time and are not changed.
 
 - `DILLON_HAMMER2_DESIGN_2015.md`, from
   `https://lists.dragonflybsd.org/pipermail/users/2015-April/448614.html`,

@@ -1151,7 +1151,7 @@ to what an admitted member can do by withholding `VERIFIED`.
 - Decision A, shape 5 (`doc/CLUSTER_PROTOCOL_DESIGN.md:1538-1540`): "An
   `fsync` on the holder returns when a majority including the holder has
   stamped at or above that flush's tid, Dillon's phase-2 mode."
-- Dillon (`DILLON_HAMMER2_DESIGN_2015.md:683-776`): four wait modes, and
+- Dillon (the design document, lines 683-776): four wait modes, and
   the default for `fsync` is the phase-2 acknowledgment, "which at least
   guarantees that a network failure after that point will not disrupt
   operations issued before the fsync". He also says what it is not: a
@@ -3019,7 +3019,7 @@ cell map as section 13 confirms or corrects it.
 | synchronized slave | a SLAVE beside a lease cluster: its source is the term's holder by the same rule as a replica's (section 5), never a quorum focus, and it answers nothing in the election | a SLAVE on a host that is no member, read through one handover and one lapse, at stage 4 (section 13, "The SLAVE beside a lease, as built") |
 | snapshot and autosnap state | a snapshot is a local single-MASTER PFS with no row and no thread (`hammer2_vfsops.c:806-809`), so it is outside the lease; the pass's own `.h2sync-*` snapshots are the pass's | out of P8: snapshots of a lease PFS are not replicated, and autosnap is DragonFly's userland; the pass's snapshots are read by every pass cell already |
 | reconnection | a redial inside the lease's bound keeps the term (the renewal resumes on the new connection); one after it finds the holder in the shutdown state | "transport reconnect during synchronization", re-read with the write-capable replica pass; 3.2 |
-| reintegration | a stale master rejoins as a replica of the current holder and becomes level by the pass, which is the lease's form of Dillon's "a final synchronization pass ... with quorum operations blocked" (`DILLON_HAMMER2_DESIGN_2015.md:628-681`); concurrent masters reintegrating each other is P9's | `stale_rejoin`; 3.2 and 4 |
+| reintegration | a stale master rejoins as a replica of the current holder and becomes level by the pass, which is the lease's form of Dillon's "a final synchronization pass ... with quorum operations blocked" (the design document, lines 628-681); concurrent masters reintegrating each other is P9's | `stale_rejoin`; 3.2 and 4 |
 
 ### The holder's media failure, as built
 

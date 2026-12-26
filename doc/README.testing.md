@@ -767,7 +767,7 @@ own first reading was "2 finding(s)" for one planted violation. Both
 counts now drop the summary line by its leading mark; one planted
 violation reads one. Captured primary sources under
 `doc/research/primary/` are excluded from the population by path: 246
-findings when the RFC 8881 and MS-SMB2 captures arrived, all in the IETF's
+findings when the RFC 8881 and MS-SMB2 captures arrived (since removed), all in the IETF's
 and Microsoft's prose, which cannot be edited without falsifying the
 evidence it is kept as. CI runs both, and derives which scripts have a `--selftest` rather than
 naming them. They re-invoke their own gate with `bash`, never `sh`: the

@@ -14,7 +14,7 @@ claim come from" or "what does the original actually say".
 
 | source | what it answers | where it is |
 |---|---|---|
-| Dillon's HAMMER2 design document, 2015-04-03 (v3) | the architecture: which protocol runs under which, who holds state, who may revoke it | `doc/research/primary/DILLON_HAMMER2_DESIGN_2015.md`, captured from the DragonFly users list |
+| Dillon's HAMMER2 design document, 2015-04-03 (v3) | the architecture: which protocol runs under which, who holds state, who may revoke it | https://lists.dragonflybsd.org/pipermail/users/2015-April/448614.html |
 | The pre-`94491fa098` `hammer2_ccms.c` and `.h` | the protocol's intended shape in code: the state machine, the front end, the key range | `doc/research/primary/hammer2_ccms.{c,h}.deleted` |
 | The pre-`94491fa098` `hammer2.h` and the port's `hammer2.h` | where the state was placed, and where it is placed now | `doc/research/primary/hammer2.h.at-94491fa098-parent` |
 | The surviving `hammer2_ccms.c`, carried at 1.0.6 | what is in the build here, and what it is missing | `src/sys/fs/hammer2/hammer2_ccms.c` |
@@ -513,13 +513,13 @@ fourth route and needs no clock at all for this purpose: an
 administrative-rights policy lets the cluster downgrade a leaf
 preemptively, which is a decision rather than a timeout.
 
-Primary sources are captured in `doc/research/primary/` and listed with
-their sections under "The survey's sources" below.
+Each source is named with its web address and listed with its sections
+under "The survey's sources" below.
 
 ## The survey's sources
 
 Every quotation in the survey above, and every one below, was checked
-against the captured text on 2026-10-10 rather than taken from the
+against the published text on 2026-10-10 rather than taken from the
 agent's report. Four of them first appeared absent from the captures
 (the GFS lease sentence, the Spanner lease-vote sentence, the GPFS
 token-release sentence and the Dynamo slowest-replica sentence); each was
@@ -528,15 +528,15 @@ two-column page. A search of these files for a phrase has to join lines
 first (`tr '\n' ' ' | tr -s ' '`), or it reports a quote missing that is
 there.
 
-The captures are `pdftotext -layout` of the published PDF for the
-papers, and `defuddle parse --md` of the page for RFC 8881 and MS-SMB2.
-Section numbers are the documents' own and are reliable; page numbers in
+The quotations were read from the published PDF with `pdftotext`, and from
+the page for RFC 8881 and MS-SMB2. Section numbers are the documents' own
+and are reliable; page numbers in
 a `pdftotext` capture are not, and none is cited.
 
 ### GFS: a single arbiter granting leases, with versions against staleness
 
 Ghemawat, Gobioff, Leung, *The Google File System*, SOSP 2003.
-`GFS-sosp2003.txt`, from
+from
 https://static.googleusercontent.com/media/research.google.com/en//archive/gfs-sosp2003.pdf
 
 - 3.1, Leases and Mutation Order: "We use leases to maintain a consistent
@@ -560,7 +560,7 @@ them.
 ### Lustre: per-resource lock master, callbacks, eviction that waits for I/O
 
 Wang, Oral, Shipman et al., *Understanding Lustre Filesystem Internals*,
-ORNL/TM-2009/117, April 2009. `Lustre-internals-2009.txt`, from
+ORNL/TM-2009/117, April 2009.
 https://wiki.old.lustre.org/images/d/da/Understanding_Lustre_Filesystem_Internals.pdf
 
 - 4.1: one lock namespace per Lustre service, so the server for a
@@ -580,7 +580,7 @@ https://wiki.old.lustre.org/images/d/da/Understanding_Lustre_Filesystem_Internal
 ### Ceph: per-inode authority by subtree, monitors vote on membership only
 
 Weil, Brandt, Miller, Long, Maltzahn, *Ceph: A Scalable, High-Performance
-Distributed File System*, OSDI 2006. `Ceph-osdi06.txt`, from
+Distributed File System*, OSDI 2006.
 https://ceph.io/assets/pdfs/weil-ceph-osdi06.pdf
 
 - 3.1: the MDS issues capabilities (read, cache reads, write, buffer
@@ -597,7 +597,7 @@ https://ceph.io/assets/pdfs/weil-ceph-osdi06.pdf
 ### NFSv4: recallable delegations under a server-defined lease
 
 Noveck, Lever, RFC 8881, *Network File System (NFS) Version 4 Minor
-Version 1 Protocol*, August 2020. `RFC8881.md`, from
+Version 1 Protocol*, August 2020.
 https://www.rfc-editor.org/rfc/rfc8881.html
 
 - 1.7: a lease is "an interval of time defined by the server for which
@@ -623,16 +623,16 @@ Microsoft, [MS-SMB2] Server Message Block Protocol Versions 2 and 3.
 Section numbers are from the current HTML rendering, which Microsoft
 renumbers between revisions; the page titles are stable.
 
-- 2.2.23.2, Lease Break Notification (`MS-SMB2-lease-break-notification.md`):
+- 2.2.23.2, Lease Break Notification (MS-SMB2-lease-break-notification):
   https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/9abe6f73-f32f-4a23-998d-ee9da2b90e2e
   The break is sent "by the server when the underlying object store
   indicates that a lease is being broken."
-- 3.3.1.12, Per Lease (`MS-SMB2-per-lease.md`):
+- 3.3.1.12, Per Lease (MS-SMB2-per-lease):
   https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/212eb853-7e50-4608-877e-22d42e0664f3
   `Lease.Epoch` is "A sequence number incremented by the server on every
   lease state change."
 - 3.2.5.19.2, Receiving a Lease Break Notification
-  (`MS-SMB2-receiving-lease-break.md`):
+  (MS-SMB2-receiving-lease-break):
   https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/4f35576a-6f3b-40f0-a832-1c30b0afccb3
   An epoch gap tells the client it missed a transition and must purge
   cached data.
@@ -640,7 +640,7 @@ renumbers between revisions; the page titles are stable.
 ### GPFS: a central token manager, release after recovery, fencing first
 
 Schmuck, Haskin, *GPFS: A Shared-Disk File System for Large Computing
-Clusters*, FAST 2002. `GPFS-fast02.txt`, from
+Clusters*, FAST 2002.
 https://www.usenix.org/event/fast02/full_papers/schmuck/schmuck.pdf
 
 - 3.2: "a centralized global lock manager running on one of the nodes in
@@ -658,7 +658,7 @@ https://www.usenix.org/event/fast02/full_papers/schmuck/schmuck.pdf
 ### Spanner: a quorum votes for a leader's lease, not per object
 
 Corbett et al., *Spanner: Google's Globally-Distributed Database*, OSDI
-2012. `Spanner-osdi2012.txt`, from
+2012.
 https://static.googleusercontent.com/media/research.google.com/en//archive/spanner-osdi2012.pdf
 
 - 4.1.1: a potential leader "sends requests for timed lease votes; upon
@@ -675,7 +675,7 @@ https://static.googleusercontent.com/media/research.google.com/en//archive/spann
 ### Chubby: sequencers carrying the lock generation, and lock-delay
 
 Burrows, *The Chubby lock service for loosely-coupled distributed
-systems*, OSDI 2006. `Chubby-osdi06.txt`, from
+systems*, OSDI 2006.
 https://static.googleusercontent.com/media/research.google.com/en//archive/chubby-osdi06.pdf
 
 - 2.4: a sequencer is "an opaque byte-string that describes the state of
@@ -690,7 +690,7 @@ https://static.googleusercontent.com/media/research.google.com/en//archive/chubb
 ### Leases: the analytic result, and what clocks a lease needs
 
 Gray, Cheriton, *Leases: An Efficient Fault-Tolerant Mechanism for
-Distributed File Cache Consistency*, SOSP 1989. `Leases-sosp89.txt`, from
+Distributed File Cache Consistency*, SOSP 1989.
 https://web.stanford.edu/class/cs240/readings/leases.pdf
 
 - 3.1 and 3.2: most of the benefit of a non-zero lease term comes from a
@@ -703,7 +703,7 @@ https://web.stanford.edu/class/cs240/readings/leases.pdf
 ### Dynamo: per-operation quorums, and what they cost in the tail
 
 DeCandia et al., *Dynamo: Amazon's Highly Available Key-value Store*,
-SOSP 2007. `Dynamo-sosp07.txt`, from
+SOSP 2007.
 https://www.allthingsdistributed.com/files/amazon-dynamo-sosp2007.pdf
 
 - 4.5: with R + W > N, "the latency of a get (or put) operation is

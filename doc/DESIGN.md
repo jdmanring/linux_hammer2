@@ -1,6 +1,6 @@
 # HAMMER2 design, as upstream wrote it, and where this port stands
 
-This is Matthew Dillon's design document for HAMMER2, carried whole, with a
+This is Matthew Dillon's design document for HAMMER2, carried whole, with
 note after each part saying where the Linux port stands against it. The
 upstream text is DragonFly's `sys/vfs/hammer2/DESIGN`, version 6 of
 08-Dec-2018, last changed upstream by `a4cea70ee4` (2023-05-12, a wording
@@ -31,9 +31,9 @@ from its text too, and the note says that as well.
 ## Which version the other notes read
 
 The synchronization and cache-coherency notes were written against version
-3 of this document (2015-04-03), the copy Dillon posted to `users@` and this
-tree keeps as `doc/research/primary/DILLON_HAMMER2_DESIGN_2015.md`; the
-cluster note reads version 3 for the quorum protocol and version 6 for
+3 of this document (2015-04-03), the copy Dillon posted to `users@`, which
+this tree no longer keeps; the cluster note reads version 3 for the
+quorum protocol and version 6 for
 `update_tid`. Version 6 rewrote parts of the text. Four of the changes are
 worth stating, three because a note relies on the older form and one to
 show a note unaffected:
@@ -59,9 +59,9 @@ show a note unaffected:
 Checking the notes against both versions found one claim neither carries:
 `doc/CCMS_DESIGN.md` said "the design document says the lock carries a key
 range". Neither version says that; the key range is the `ccms_lock`'s
-`key_beg` to `key_end` in `hammer2_ccms.h` before `94491fa098` (kept as
-`doc/research/primary/hammer2_ccms.h.deleted`), which that note reads in its
-own section on the two lock layers. The carried `hammer2_ccms.h` keeps
+`key_beg` to `key_end` in `hammer2_ccms.h` at the DragonFly
+revision before `94491fa098`, which that note reads in its own
+section on the two lock layers. The carried `hammer2_ccms.h` keeps
 `ccms_cst` and no lock, and the sentence now names the deleted header.
 
 ## Status, as upstream left it
