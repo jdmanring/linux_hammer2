@@ -121,7 +121,9 @@ i=0; until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 5; i=$((i+1)); [ $i -ge 
 # The debug and KASAN builds share a release string, so H2_BOOT, when set,
 # names the kernel the guest must have booted.
 boot=$($SSH "$GUEST_SSH" cat /proc/cmdline | grep -o 'BOOT_IMAGE=[^ ]*')
-[ -n "$boot" ] || { echo "COULD-NOT-RUN: no BOOT_IMAGE on $GUEST"; down; exit 2; }
+# A guest libvirt boots directly has no loader to name it; the domain does.
+[ -n "$boot" ] || boot=$(virsh dumpxml $GUEST | sed -n 's/.*<kernel>\(.*\)<\/kernel>.*/BOOT_IMAGE=\1/p')
+[ -n "$boot" ] || { echo "COULD-NOT-RUN: no kernel named for $GUEST"; down; exit 2; }
 [ -z "${H2_BOOT:-}" ] || [ "${boot##*/vmlinuz-linux-}" = "$H2_BOOT" ] ||
     { echo "COULD-NOT-RUN: $GUEST booted $boot, not $H2_BOOT"; down; exit 2; }
 kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
