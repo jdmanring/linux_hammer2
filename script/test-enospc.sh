@@ -1629,7 +1629,7 @@ fi
 # when void, as the check above.
 smv=$(printf '%s\n' "$out" | small_verdicts) ||
     smv="$smv
-VOID the small files' check stopped before judging both rewrites"
+VOID the small files' check stopped before judging every rewrite"
 smvoid=$(printf '%s\n' "$smv" | sed -n 's/^VOID //p')
 smfail=$(printf '%s\n' "$smv" | command grep -v '^VOID ' | command grep .)
 if [ -n "$smfail" ]; then
