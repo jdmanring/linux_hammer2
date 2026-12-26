@@ -1401,6 +1401,30 @@ hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
 }
 
 /*
+ * XXX Linux: the copy of a block into its device buffer, and the check code
+ * of the copy.  Upstream copies and then reads the copy to hash it.  A whole
+ * device buffer with the default check code is copied and hashed in one pass,
+ * which leaves it out of the cache; whoever wants its bytes next reads the
+ * source.  Each word is hashed as it was stored, so the code is of the bytes
+ * the media gets whatever happens to the source meanwhile.
+ */
+static void
+hammer2_copy_setcheck(hammer2_chain_t *chain, char *bdata, const char *data)
+{
+	if (chain->bytes != HAMMER2_PBUFSIZE ||
+	    HAMMER2_DEC_CHECK(chain->bref.methods) != HAMMER2_CHECK_XXHASH64) {
+		bcopy(data, bdata, chain->bytes);
+		hammer2_chain_setcheck(chain, bdata);
+		return;
+	}
+	atomic_clear_int(&chain->flags, HAMMER2_CHAIN_NOTTESTED);
+	chain->bref.check.xxhash64.value = hammer2_xxh64_copy(bdata, data,
+	    HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED);
+	KKASSERT(chain->bref.check.xxhash64.value ==
+	    XXH64(bdata, HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED));
+}
+
+/*
  * Generic function that will perform the compression in compression
  * write path. The compression algorithm is determined by the settings
  * obtained from inode.
@@ -1532,19 +1556,18 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 				chain->bref.methods =
 				    HAMMER2_ENC_COMP(comp_algo) +
 				    HAMMER2_ENC_CHECK(check_algo);
-				bcopy(comp_buffer, bdata, comp_block_size);
 			} else {
 				chain->bref.methods =
 				    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
 				    HAMMER2_ENC_CHECK(check_algo);
-				bcopy(data, bdata, pblksize);
 			}
 			/*
 			 * The flush code doesn't calculate check codes for
 			 * file data (doing so can result in excessive I/O),
 			 * so we do it here.
 			 */
-			hammer2_chain_setcheck(chain, bdata);
+			hammer2_copy_setcheck(chain, bdata,
+			    comp_size ? comp_buffer : data); /* XXX Linux */
 			/*
 			 * Device buffer is now valid, chain is no longer in
 			 * the initial state.
@@ -1552,7 +1575,8 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 			 * (No blockref table worries with file data)
 			 */
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
-			hammer2_dedup_record(chain, dio, bdata);
+			hammer2_dedup_record(chain, dio,
+			    comp_size ? comp_buffer : data); /* XXX Linux */
 			/* Now write the related dio. */
 			if (ioflag & IO_SYNC)
 				hammer2_io_bwrite(&dio);
@@ -1713,13 +1737,12 @@ hammer2_write_bp(hammer2_chain_t *chain, char *data, int ioflag, int pblksize,
 		chain->bref.methods =
 		    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
 		    HAMMER2_ENC_CHECK(check_algo);
-		bcopy(data, bdata, chain->bytes);
 		/*
 		 * The flush code doesn't calculate check codes for
 		 * file data (doing so can result in excessive I/O),
 		 * so we do it here.
 		 */
-		hammer2_chain_setcheck(chain, bdata);
+		hammer2_copy_setcheck(chain, bdata, data);	/* XXX Linux */
 		/*
 		 * Device buffer is now valid, chain is no longer in
 		 * the initial state.
@@ -1727,7 +1750,7 @@ hammer2_write_bp(hammer2_chain_t *chain, char *data, int ioflag, int pblksize,
 		 * (No blockref table worries with file data)
 		 */
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
-		hammer2_dedup_record(chain, dio, bdata);
+		hammer2_dedup_record(chain, dio, data);	/* XXX Linux */
 		/* Now write the related dio. */
 		if (ioflag & IO_SYNC)
 			hammer2_io_bwrite(&dio);
