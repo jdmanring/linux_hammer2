@@ -1706,9 +1706,17 @@ again:
 		 * XXX Linux: a remote element's slot never names a device
 		 * being unmounted, so it would be left and the PFS would
 		 * outlive its last local element; it leaves first, under the
-		 * hammer2_mntlk every caller holds.
+		 * hammer2_mntlk every caller holds.  It stays with another
+		 * local element: nothing would register it again before a
+		 * redial, and the sync below asks no peer.
 		 */
-		hammer2_remote_detach_pmp(pmp);
+		for (i = 0; i < iroot->cluster.nchains; ++i)
+			if (iroot->cluster.array[i].chain &&
+			    pmp->pfs_hmps[i] != hmp &&
+			    !hammer2_dev_is_conn(pmp->pfs_hmps[i]))
+				break;
+		if (i == iroot->cluster.nchains)
+			hammer2_remote_detach_pmp(pmp);
 
 #if defined(HAMMER2_LOCKDEBUG)
 		hprintf("pfsfree_scan which %d syncing pmp %px\n",
@@ -1832,14 +1840,6 @@ again:
 			hammer2_thr_remaster(&pmp->sync_thrs[i]);
 			hammer2_thr_unfreeze(&pmp->sync_thrs[i]);
 		}
-
-		/*
-		 * XXX Linux: the remote slots left above, ahead of the sync,
-		 * so that nothing here asks a peer under hammer2_mntlk.  A
-		 * local element stays, and the links are asked for them again;
-		 * a span once registered is otherwise not tried until a redial.
-		 */
-		hammer2_lease_reregister(pmp, 1);
 	}
 }
 

@@ -439,7 +439,7 @@ that does not mount before the dial and does after. A remote slot on an
 unmounted `pmp` would hold the `pmp` on `hammer2_pfslist` after its last
 local device left, since `hammer2_pfsfree_scan()` removes only the
 departing device's slots, so that function detaches every remote slot of
-a `pmp` it touches before it removes the local one. In stage 2 a span
+a `pmp` before it removes the last local one. In stage 2 a span
 against a PFS mounted read-write is monitored and not registered, so the
 read-only requirement holds at registration, and the mount and
 `->reconfigure` hold it after, all three under `hammer2_mntlk` (the
@@ -458,8 +458,7 @@ slot, the steps that function takes for a local device's slots
 snapshots under `hammer2_mntlk`, syncs the PFS and remasters, and cannot
 be called for one slot. It never frees a `pmp`: registration requires a
 local element, and `hammer2_pfsfree_scan()` detaches every remote slot
-of a `pmp` before it removes a local one, asking the links for them
-again where another local one stays, so a detach cannot
+of a `pmp` before it removes the last local one, so a detach cannot
 empty a cluster, and `hammer2_pfsfree()` would in any case
 assert `iroot->refs == 1` (`hammer2_vfsops.c:1572-1574`) on a mounted one;
 the detach asserts that a slot remains. It runs under `hammer2_mntlk`,
