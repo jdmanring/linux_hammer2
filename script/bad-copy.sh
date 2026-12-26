@@ -104,14 +104,15 @@ for f in data small clean; do
 	sleep 6; echo "h2read $f" > /dev/kmsg; (cd /mnt/h2c && grep " $f\$" /tmp/h2sums | sha256sum -c) > /tmp/h2out 2>&1
 	echo "read $f $? $(head -n 1 /tmp/h2out | cut -c1-90)"
 done
+echo "h2read after" > /dev/kmsg
 [ -e /mnt/h2c/dir ] && echo "dir still there" || echo "dir gone"
 mkdir /mnt/h2c/late && touch /mnt/h2c/late/a; sync; sleep 12
 echo 1 > $P/sync_freeze; echo 0 > $P/sync_snapshot; echo 1 > $P/sync_slave_nofront
-touch /mnt/h2c/late/b; echo 0 > $P/sync_slave_nofront
+touch /mnt/h2c/late/b; sync; echo 0 > $P/sync_slave_nofront
 stat -c %i /mnt/h2c/late > $P/sync_live_defer_inum; echo 10000 > $P/sync_stamp_hold_ms; echo 0 > $P/sync_freeze
 i=0; until dmesg | grep -q "sync stamp held" || [ $i -ge 40 ]; do sleep 1; i=$((i + 1)); done
 rm -r /mnt/h2c/late; echo "late removed $?"; sync
-dmesg | grep -q "sync stamp hold ended" && echo "late too late" || echo "late inside the hold"
+dmesg | grep -q "sync stamp held" && ! dmesg | grep -q "sync stamp hold ended" && echo "late inside the hold" || { echo "late not inside a hold"; dmesg | tail -n 30; }
 sleep 15; sync > /dev/null 2>&1 & p=$!
 i=0; while kill -0 $p 2> /dev/null && [ $i -lt 45 ]; do sleep 1; i=$((i + 1)); done
 kill -0 $p 2> /dev/null && hung=1 || hung=0

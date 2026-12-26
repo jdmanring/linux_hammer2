@@ -3238,7 +3238,7 @@ hammer2_sync_stamp_hold(hammer2_key_t inum)
 #else
 #define hammer2_sync_live_defer_forced(snap, focus)	0	/* Linux */
 #define hammer2_sync_live_defer_hold(focus)	((void)0)	/* Linux */
-#define hammer2_sync_stamp_hold(inum)	((void)0)	/* Linux */
+#define hammer2_sync_stamp_hold(inum)	((void)(inum))	/* Linux */
 #endif
 
 /*

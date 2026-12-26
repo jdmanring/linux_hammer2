@@ -2119,6 +2119,15 @@ with no master in reach still fails as before. `script/bad-copy.sh`
 drives both ways in, a block that fails its check code on the slave and
 an entry the slave still holds under a directory the master has emptied.
 
+**An inode removed under a pass.** The thread holds no inode lock while
+it scans, so a frontend can remove an inode, and a sync can write the
+removal, before the pass comes to stamp it. The inode's cluster then
+still names its chain, which has no parent any more. Upstream asserts a
+parent there. This port skips the stamp and fails the pass, and since
+1.0.182 also lets go of the chain: kept locked, it stopped the pass's own
+flush, and every sync and unmount of the cluster behind that. The same
+script drives it.
+
 **The cost.** Every snapshot pass creates a PFS root under the master's
 super-root and deletes it, and a deleted root's blocks are garbage until
 bulkfree scans them, so a busy master pays a snapshot's space per pass
