@@ -1068,10 +1068,37 @@ hammer2_io_setgood(hammer2_io_t *dio, const hammer2_blockref_t *bref)
 {
 	hammer2_mtx_ex(&dio->lock);
 	if (dio->folio && folio_test_checked(dio->folio) &&
-	    folio_size(dio->folio) == (size_t)dio->psize)
+	    folio_size(dio->folio) == (size_t)dio->psize) {
+		dio->counts[HAMMER2_IO_GOOD_SLOT(bref)] = 0;
 		WRITE_ONCE(dio->good[HAMMER2_IO_GOOD_SLOT(bref)],
 		    hammer2_io_good_word(bref));
+	}
 	hammer2_mtx_unlock(&dio->lock);
+}
+
+/*
+ * Linux: what hammer2_chain_countbrefs() read of a block table, kept as long
+ * as the table's check value is and good for the same content.  Non-zero
+ * counts are stored, zero asks; returns those kept, or zero.
+ */
+uint32_t
+hammer2_io_counts(hammer2_io_t *dio, const hammer2_blockref_t *bref,
+    uint32_t counts)
+{
+	const int slot = HAMMER2_IO_GOOD_SLOT(bref);
+
+	if (!hammer2_io_good(dio, bref))
+		return (0);
+	hammer2_mtx_ex(&dio->lock);
+	if (!hammer2_io_good(dio, bref))
+		counts = 0;
+	else if (counts)
+		dio->counts[slot] = counts;
+	else
+		counts = dio->counts[slot];
+	hammer2_mtx_unlock(&dio->lock);
+
+	return (counts);
 }
 
 /*

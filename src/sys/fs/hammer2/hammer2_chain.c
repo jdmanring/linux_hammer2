@@ -1300,32 +1300,46 @@ hammer2_chain_base_and_count(hammer2_chain_t *parent, int *countp)
  *
  * NOTE: live_count may already have some counts accumulated due to
  *	 creation and deletion and could even be initially negative.
+ *
+ * XXX Linux: the array changes under the exclusive chain lock alone, so it is
+ * read ahead of the spinlock, and what was read is kept with the buffer
+ * (hammer2_io_counts()): a chain made again for a block still cached did not
+ * need its 128 entries read, a cache line each, to search seven of them.
  */
 static void
 hammer2_chain_countbrefs(hammer2_chain_t *chain, hammer2_blockref_t *base,
     int count)
 {
-	int live = 0;	/* XXX Linux: one add, not one an entry */
+	const int kept = chain->dio && count > HAMMER2_SET_COUNT;
+	int live = 0, zero = 0;	/* XXX Linux: one add, not one an entry */
+	uint32_t counts = 0;
 
 	hammer2_mtx_assert_locked(&chain->lock);
 
+	if (base && kept)
+		counts = hammer2_io_counts(chain->dio, &chain->bref, 0);
+	if (counts) {
+		live = counts >> 16;
+		zero = counts & 0xffff;
+	} else if (base) {
+		while (--count >= 0)
+			if (base[count].type != HAMMER2_BREF_TYPE_EMPTY)
+				break;
+		zero = count + 1;
+		while (count >= 0) {
+			if (base[count].type != HAMMER2_BREF_TYPE_EMPTY)
+				++live;
+			--count;
+		}
+		if (kept && live)
+			hammer2_io_counts(chain->dio, &chain->bref,
+			    (uint32_t)live << 16 | zero);
+	}
+
 	hammer2_spin_ex(&chain->core.spin);
 	if ((chain->flags & HAMMER2_CHAIN_COUNTEDBREFS) == 0) {
-		if (base) {
-			while (--count >= 0)
-				if (base[count].type != HAMMER2_BREF_TYPE_EMPTY)
-					break;
-			chain->core.live_zero = count + 1;
-			while (count >= 0) {
-				if (base[count].type != HAMMER2_BREF_TYPE_EMPTY)
-					++live;
-				--count;
-			}
-			atomic_add_int(&chain->core.live_count, live);
-		} else {
-			chain->core.live_zero = 0;
-		}
-		/* else do not modify live_count */
+		chain->core.live_zero = zero;
+		atomic_add_int(&chain->core.live_count, live);
 		atomic_set_int(&chain->flags, HAMMER2_CHAIN_COUNTEDBREFS);
 	}
 	hammer2_spin_unex(&chain->core.spin);

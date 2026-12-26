@@ -169,6 +169,7 @@ struct hammer2_io {
 	uint64_t		dedup_valid;	/* valid for dedup operation */
 	uint64_t		dedup_alloc;	/* allocated / de-dupable */
 	uint64_t		good[4];	/* Linux: see hammer2_io_good() */
+	uint32_t		counts[4];	/* Linux: see hammer2_io_counts() */
 	struct rcu_head		rcu;		/* Linux: see hammer2_io_free() */
 };
 
@@ -1864,6 +1865,8 @@ void hammer2_io_ref(hammer2_io_t *);
 void hammer2_io_bawrite(hammer2_io_t **);
 int hammer2_io_good(const hammer2_io_t *, const hammer2_blockref_t *);
 void hammer2_io_setgood(hammer2_io_t *, const hammer2_blockref_t *);
+uint32_t hammer2_io_counts(hammer2_io_t *, const hammer2_blockref_t *,
+    uint32_t);
 void hammer2_io_bdwrite(hammer2_io_t **);
 int hammer2_io_bwrite(hammer2_io_t **);
 void hammer2_io_setdirty(hammer2_io_t *);
