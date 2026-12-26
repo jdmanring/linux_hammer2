@@ -31,6 +31,9 @@
 #            allocation made from hammer2_write_begin() is failed (the
 #            injector's stack filter), since ln's own exec would spend
 #            the failures before the write.
+#            A directory, a file and a link made with no memory for the
+#            inode the VFS keeps (failslab, in hammer2_igetv() alone, where
+#            the kernel has it) are refused and leave no name.
 #   gone     the disk answers every request with an error while a program
 #            holds a file open whose inode's block is no longer cached: its
 #            save is told and nothing faults. So is a save past the end
@@ -193,6 +196,23 @@ if [ -w $f/probability ]; then
 else
 	echo "symlink in a page folio: no fault injection on this kernel"
 fi
+f=/sys/kernel/debug/failslab
+if [ -w $f/probability ]; then
+	mkdir $R/nm; r=0; g=0; ls $R/nm
+	a=$(awk '$3 == "hammer2_igetv" { print $1 }' /proc/kallsyms)
+	b=$(awk -v a="$a" '$4 == "[hammer2]" && $1 > a { print $1 }' /proc/kallsyms | sort | head -n 1)
+	echo 0x$a > $f/require-start; echo 0x$b > $f/require-end
+	echo N > $f/ignore-gfp-wait; echo Y > $f/task-filter; echo 0 > $f/verbose; echo 1000 > $f/times; echo 100 > $f/probability
+	for c in "mkdir $R/nm/d" "touch $R/nm/f" "ln -s target $R/nm/l"; do
+		sh -c "echo 1 > /proc/self/make-it-fail; exec $c" 2>/dev/null || r=$((r + 1)); done
+	echo 0 > $f/probability; a=$(cat $f/times); echo N > $f/task-filter; echo Y > $f/ignore-gfp-wait
+	echo 0 > $f/require-start; echo 0xffffffffffffffff > $f/require-end
+	n=$(ls $R/nm | wc -l)
+	for c in "mkdir $R/nm/d" "touch $R/nm/f" "ln -s target $R/nm/l"; do $c 2>/dev/null && g=$((g + 1)); done; remount
+	same "creations with no memory for the inode" "refused $r failed $((a < 1000)) names $n again $g after a remount $(ls $R/nm | wc -l)" "refused 3 failed 1 names 0 again 3 after a remount 3"
+else
+	echo "creations with no memory for the inode: no fault injection on this kernel"
+fi
 
 refuse() { echo 1 > $P/fail_alloc_after; }
 allow() { echo 0 > $P/fail_alloc_after; }
@@ -321,6 +341,7 @@ want "gone: a save to an open file whose disk stopped answering is told and not 
 want "gone: the index block to fail was found" 'guest index block found 1$'
 want "gone: a save under an index block that cannot be read is told and not killed" 'guest index save rc 1$'
 want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: (as expected|no fault injection on this kernel)$'
+want "create: one with no memory for its inode leaves no name" 'guest creations with no memory for the inode: (as expected|no fault injection on this kernel)$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
 want "share: nor over smaller blocks" 'guest share smaller blocks took -?[0-9]{1,2} KiB$'
 want "links: 300 long links made beside syncs read whole" 'guest links beside syncs: 300 of 300 read whole$'
