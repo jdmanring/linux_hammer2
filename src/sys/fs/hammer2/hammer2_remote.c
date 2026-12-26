@@ -1691,6 +1691,7 @@ struct hammer2_rcall {
 	int			nrecv;		/* feeds received */
 	int			allowed;	/* feeds the window allows */
 	int			ntaken;		/* feeds the caller has taken */
+	int			window;		/* feeds to keep allowed and not taken */
 	int			txclosed;	/* our DELETE is sent */
 	int			done;		/* the peer's DELETE arrived */
 	int			eof;		/* the element fed its end */
@@ -2083,6 +2084,7 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	call->idx = idx;
 	call->refs = 2;		/* the caller's and the transaction's */
 	call->allowed = HAMMER2_XOPFIFO;
+	call->window = idx == 6 ? HAMMER2_REMOTE_WINDOW : HAMMER2_XOPFIFO;
 	INIT_LIST_HEAD(&call->frames);
 
 	/*
@@ -2146,8 +2148,7 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	 * carries by itself the peer stopped for a round trip every 16 feeds.
 	 * Only here can the peer have closed already, and then no more is asked.
 	 */
-	for (i = HAMMER2_XOPFIFO; idx == 6 && i < HAMMER2_REMOTE_WINDOW;
-	    i += HAMMER2_XOPFIFO) {
+	for (i = HAMMER2_XOPFIFO; i < call->window; i += HAMMER2_XOPFIFO) {
 		mutex_lock(&rc->mtx);
 		if (!call->done && !call->txclosed && !rc->dead) {
 			call->allowed += HAMMER2_XOPFIFO;
@@ -2167,7 +2168,9 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
  * with the element's end consumed (call->eof and call->error say which),
  * HAMMER2_ERROR_ETIMEDOUT at the bound, HAMMER2_ERROR_ENOTCONN when the
  * link ended.  A continuation goes back every HAMMER2_XOPFIFO frames, once
- * that many of the window's are taken, so that the peer need not stop.
+ * that many of the window's are taken, so that the peer need not stop.  A
+ * reply that has filled its window is a long one, a directory's listing,
+ * and the window doubles, to a scan's at most.
  * Until the peer's DELETE the bound is tested before a queued frame is
  * taken, so a peer that keeps the next frame queued is timed out like one
  * that sends nothing.  After it every frame of the reply is here and the
@@ -2203,12 +2206,17 @@ hammer2_rcall_next(struct hammer2_rcall *call, unsigned long deadline,
 			 */
 			if (!call->done && !call->txclosed && !rc->dead &&
 			    call->allowed - call->ntaken <=
-			    (call->idx == 6 ? HAMMER2_REMOTE_WINDOW -
-			    HAMMER2_XOPFIFO : 0)) {
-				call->allowed += HAMMER2_XOPFIFO;
-				msg = kdmsg_msg_alloc(call->state,
-				    DMSG_HM2_XOP(call->idx), NULL, NULL);
-				kdmsg_msg_write(msg);
+			    call->window - HAMMER2_XOPFIFO) {
+				if (call->window < HAMMER2_REMOTE_WINDOW)
+					call->window *= 2;
+				do {
+					call->allowed += HAMMER2_XOPFIFO;
+					msg = kdmsg_msg_alloc(call->state,
+					    DMSG_HM2_XOP(call->idx), NULL,
+					    NULL);
+					kdmsg_msg_write(msg);
+				} while (call->allowed - call->ntaken <=
+				    call->window - HAMMER2_XOPFIFO);
 			}
 			mutex_unlock(&rc->mtx);
 			*fp = f;
