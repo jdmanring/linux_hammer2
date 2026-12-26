@@ -120,6 +120,8 @@ hammer2_inum_hash_forget(hammer2_pfs_t *pmp)
 				if (chain)
 					chain->pmp = NULL;
 			}
+			if (ip->name_parent)
+				ip->name_parent->pmp = NULL;
 			hammer2_inum_hash_remove(xipp);
 		}
 		hammer2_spin_unex(&hash->spin);
@@ -493,6 +495,38 @@ hammer2_inode_chain(hammer2_inode_t *ip, int clindex, int how)
 	}
 
 	return (chain);
+}
+
+/*
+ * XXX Linux: hammer2_inode_chain() for a search of one key range, which begins
+ * at the block nearest above (hint) that covers the range, where one does, and
+ * at the inode's chain otherwise.  (hint) is NULL or a chain the caller has a
+ * reference to, which is dropped here; it may be of any tree.
+ */
+hammer2_chain_t *
+hammer2_inode_chain_near(hammer2_inode_t *ip, int clindex, int how,
+    hammer2_chain_t *hint, hammer2_key_t key_beg, hammer2_key_t key_end)
+{
+	hammer2_chain_t *chain = NULL, *top = NULL;
+
+	if (hint) {
+		hammer2_spin_sh(&ip->cluster_spin);
+		if (clindex < ip->cluster.nchains)
+			top = ip->cluster.array[clindex].chain;
+		hammer2_spin_unsh(&ip->cluster_spin);
+		if (top)
+			chain = hammer2_chain_cover(hint, top, key_beg, key_end);
+		hammer2_chain_drop(hint);
+	}
+	if (chain) {
+		hammer2_chain_lock(chain, how);
+		if ((chain->flags & HAMMER2_CHAIN_DELETED) == 0)
+			return (chain);
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+	}
+
+	return (hammer2_inode_chain(ip, clindex, how));
 }
 
 /*
@@ -2060,7 +2094,7 @@ static void
 hammer2_inode_repoint(hammer2_inode_t *ip, hammer2_cluster_t *cluster)
 {
 	hammer2_chain_t *dropch[HAMMER2_MAXCLUSTER];
-	hammer2_chain_t *ochain, *nchain;
+	hammer2_chain_t *ochain, *nchain, *name_parent;
 	int i;
 
 	bzero(dropch, sizeof(dropch));
@@ -2073,8 +2107,12 @@ hammer2_inode_repoint(hammer2_inode_t *ip, hammer2_cluster_t *cluster)
 		ip->ccache[i].chain = NULL;
 	}
 	ip->ccache_nchains = 0;
+	name_parent = ip->name_parent;	/* XXX Linux */
+	ip->name_parent = NULL;
 	hammer2_spin_unex(&ip->cluster_spin);
 
+	if (name_parent)
+		hammer2_chain_drop(name_parent);
 	while (--i >= 0)
 		if (dropch[i]) {
 			hammer2_chain_drop(dropch[i]);
@@ -2146,7 +2184,7 @@ hammer2_inode_repoint_one(hammer2_inode_t *ip, hammer2_cluster_t *cluster,
     int idx)
 {
 	hammer2_chain_t *dropch[HAMMER2_MAXCLUSTER];
-	hammer2_chain_t *ochain, *nchain;
+	hammer2_chain_t *ochain, *nchain, *name_parent;
 	int i;
 
 	/* Drop any cached (typically data) chains related to this inode. */
@@ -2156,8 +2194,12 @@ hammer2_inode_repoint_one(hammer2_inode_t *ip, hammer2_cluster_t *cluster,
 		ip->ccache[i].chain = NULL;
 	}
 	ip->ccache_nchains = 0;
+	name_parent = ip->name_parent;	/* XXX Linux */
+	ip->name_parent = NULL;
 	hammer2_spin_unex(&ip->cluster_spin);
 
+	if (name_parent)
+		hammer2_chain_drop(name_parent);
 	while (--i >= 0)
 		if (dropch[i])
 			hammer2_chain_drop(dropch[i]);

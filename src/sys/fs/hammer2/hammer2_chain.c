@@ -5841,6 +5841,51 @@ hammer2_chain_testcheck(const hammer2_chain_t *chain, void *bdata)
 }
 
 /*
+ * XXX Linux: the first indirect block from (chain) upward that covers a key
+ * range, referenced, or NULL when there is none or (chain) is not below (top),
+ * the chain of the inode whose tree is searched.  A walk down from (top) for a
+ * key of the range passes through that block, since every block above it is
+ * seen here to cover the range as well.
+ *
+ * No chain is locked: the core spinlocks are taken from child to parent, as
+ * hammer2_chain_setflush() takes them, and hold each parent in memory.  The
+ * caller locks the block and tests it for DELETED, which it can have become.
+ */
+hammer2_chain_t *
+hammer2_chain_cover(hammer2_chain_t *chain, const hammer2_chain_t *top,
+    hammer2_key_t key_beg, hammer2_key_t key_end)
+{
+	hammer2_chain_t *parent, *cover = NULL;
+
+	hammer2_spin_sh(&chain->core.spin);
+	while ((parent = chain->parent) != NULL) {
+		if (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
+		    key_beg >= chain->bref.key && key_end <= chain->bref.key +
+		    ((hammer2_key_t)1 << chain->bref.keybits) - 1) {
+			if (cover == NULL) {
+				cover = chain;
+				hammer2_chain_ref(cover);
+			}
+		} else if (cover) {
+			parent = NULL;
+			break;
+		}
+		if (parent == top)
+			break;
+		hammer2_spin_sh(&parent->core.spin);
+		hammer2_spin_unsh(&chain->core.spin);
+		chain = parent;
+	}
+	hammer2_spin_unsh(&chain->core.spin);
+	if (parent == NULL && cover) {
+		hammer2_chain_drop(cover);
+		cover = NULL;
+	}
+
+	return (cover);
+}
+
+/*
  * Acquire the chain and parent representing the specified inode for the
  * device at the specified cluster index.
  *

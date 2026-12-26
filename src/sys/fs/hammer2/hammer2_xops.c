@@ -229,30 +229,47 @@ done:
 
 /*
  * Backend for hammer2_nresolve().
+ *
+ * XXX Linux: a chain is freed with its last reference and its parent with its
+ * last child, so nothing held the directory's own blocks after a lookup, and
+ * the next one made and freed the chain of each block on its way again.  The
+ * block the last name was looked for in is kept in the directory, which holds
+ * the blocks above it, and the search begins at the first of them that covers
+ * the name's keys.  It is kept with the chains of ccache, and is as they are a
+ * reference and nothing more: neither a lock nor a buffer.
  */
 void
 hammer2_xop_nresolve(hammer2_xop_t *arg, void *scratch, int clindex)
 {
 	hammer2_xop_nresolve_t *xop = &arg->xop_nresolve;
-	hammer2_chain_t *chain, *parent;
+	hammer2_inode_t *dip = xop->head.ip1;	/* XXX Linux */
+	hammer2_chain_t *chain, *parent, *kept;
 	hammer2_key_t lhc, key_next;
 	const char *name;
 	size_t name_len;
 	int error;
 
 	chain = NULL;
-	parent = hammer2_inode_chain(xop->head.ip1, clindex,
-	    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
+	name = xop->head.name1;
+	name_len = xop->head.name1_len;
+	lhc = hammer2_dirhash(name, name_len);
+
+	hammer2_spin_sh(&dip->cluster_spin);	/* XXX Linux */
+	kept = dip->name_parent;
+	if (kept)
+		hammer2_chain_ref(kept);
+	hammer2_spin_unsh(&dip->cluster_spin);
+	parent = hammer2_inode_chain_near(dip, clindex,
+	    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED, kept, lhc,
+	    lhc + HAMMER2_DIRHASH_LOMASK);
+	kept = NULL;
 	if (parent == NULL) {
 		hprintf("NULL parent\n");
 		error = HAMMER2_ERROR_EIO;
 		goto done;
 	}
-	name = xop->head.name1;
-	name_len = xop->head.name1_len;
 
 	/* Lookup the directory entry. */
-	lhc = hammer2_dirhash(name, name_len);
 	chain = hammer2_chain_lookup(&parent, &key_next, lhc,
 	    lhc + HAMMER2_DIRHASH_LOMASK, &error,
 	    HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_SHARED);
@@ -262,6 +279,16 @@ hammer2_xop_nresolve(hammer2_xop_t *arg, void *scratch, int clindex)
 		chain = hammer2_chain_next(&parent, chain, &key_next,
 		    lhc + HAMMER2_DIRHASH_LOMASK, &error,
 		    HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_SHARED);
+	}
+
+	/* XXX Linux: the block the search ended in, for the next one */
+	if (parent->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
+	    READ_ONCE(dip->name_parent) != parent) {
+		hammer2_chain_ref(parent);
+		hammer2_spin_ex(&dip->cluster_spin);
+		kept = dip->name_parent;
+		WRITE_ONCE(dip->name_parent, parent);
+		hammer2_spin_unex(&dip->cluster_spin);
 	}
 
 	/* Locate the target inode for a directory entry. */
@@ -284,6 +311,8 @@ done:
 		hammer2_chain_unlock(parent);
 		hammer2_chain_drop(parent);
 	}
+	if (kept)	/* XXX Linux: the one it replaced, with no chain locked */
+		hammer2_chain_drop(kept);
 }
 
 /*

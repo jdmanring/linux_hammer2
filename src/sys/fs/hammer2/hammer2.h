@@ -531,6 +531,7 @@ struct hammer2_inode {
 	hammer2_cluster_t	cluster;
 	hammer2_cluster_item_t	ccache[HAMMER2_MAXCLUSTER];
 	int			ccache_nchains;
+	hammer2_chain_t		*name_parent;	/* Linux: hammer2_xop_nresolve() */
 	hammer2_inode_meta_t	meta;		/* copy of meta-data */
 	hammer2_pfs_t		*pmp;		/* PFS mount */
 	hammer2_off_t		osize;
@@ -1758,6 +1759,8 @@ void hammer2_base_delete(hammer2_chain_t *, hammer2_blockref_t *, int,
 void hammer2_base_insert(hammer2_chain_t *, hammer2_blockref_t *, int,
     hammer2_chain_t *, hammer2_blockref_t *);
 void hammer2_chain_setcheck(hammer2_chain_t *, void *);
+hammer2_chain_t *hammer2_chain_cover(hammer2_chain_t *,
+    const hammer2_chain_t *, hammer2_key_t, hammer2_key_t);	/* Linux */
 int hammer2_chain_inode_find(hammer2_pfs_t *, hammer2_key_t, int, int,
     hammer2_chain_t **, hammer2_chain_t **);
 hammer2_chain_t *hammer2_chain_bulksnap(hammer2_dev_t *);
@@ -1803,6 +1806,8 @@ void hammer2_inode_lock4(hammer2_inode_t *, hammer2_inode_t *,
 void hammer2_inode_unlock(hammer2_inode_t *);
 void hammer2_inode_depend(hammer2_inode_t *, hammer2_inode_t *);
 hammer2_chain_t *hammer2_inode_chain(hammer2_inode_t *, int, int);
+hammer2_chain_t *hammer2_inode_chain_near(hammer2_inode_t *, int, int,
+    hammer2_chain_t *, hammer2_key_t, hammer2_key_t);	/* Linux */
 hammer2_chain_t *hammer2_inode_chain_and_parent(hammer2_inode_t *, int,
     hammer2_chain_t **, int);
 hammer2_inode_t *hammer2_inode_lookup(hammer2_pfs_t *, hammer2_tid_t);
