@@ -1192,7 +1192,7 @@ strategy write ends its folios only inside its storage function
 would leave every buffered write under writeback until unmount, and the
 buffered writes and attribute changes dispatch no XOP at all
 (`hammer2_vnops.c` starts one at `:124`, `:448`, `:809`, `:1005`, `:1005`,
-`:2408`, `:2495`, `:2798` and `:3759`), so they would have returned 0 and lost
+`:2408`, `:2495`, `:2798` and `:3766`), so they would have returned 0 and lost
 the update at the next `inode_chain_sync`, which clears `MODIFIED`
 before it starts and on error only prints (`hammer2_inode.c:2334-2344`).
 The slave's pass writes its element through chain calls and its own
@@ -1466,7 +1466,7 @@ rather than from the design document alone.
   `write(2)` or `ftruncate` path (`fs/open.c:170` tests only
   `FMODE_WRITE`), and the port's own arms test `pmp->rdonly`
   (`hammer2_vnops.c:593`, `:760`, `:912`, `:1124`, `:1569`, `:1911`,
-  `:2248`, `:3169`, `:4160`), which a mount sets (`hammer2_vfsops.c:2863`) and only a remount
+  `:2248`, `:3169`, `:4167`), which a mount sets (`hammer2_vfsops.c:2863`) and only a remount
   (`:4083`, `hammer2_vfsops.c:4120`) or a lease member's grant
   (`hammer2_remote.c:6309`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
@@ -1486,7 +1486,7 @@ rather than from the design document alone.
   property of the write path's design, not of a flag.
 - **C14. A read served from the caches never reaches the quorum
   check.** Cached folios, the dentry cache and the in-memory inode
-  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4077`) with no
+  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4084`) with no
   XOP; only an uncached lookup and `readdir`, which is an XOP per call
   (`:396`), reach the check. "A read under quorum loss" means those.
   Since 1.0.182 a pass that brought something new sends the cached ones

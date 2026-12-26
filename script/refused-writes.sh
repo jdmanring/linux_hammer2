@@ -24,6 +24,14 @@
 #            beside a store through a mapping (blockdirty_hold_ms) leaves
 #            no folio past the new end, and one into a block that cannot
 #            be read fails with the size unchanged.
+#            A symbolic link whose target lands in a page folio, every
+#            larger allocation failed for it (fail_page_alloc, where the
+#            kernel has it), takes no lock under the directory's. The link
+#            is made a level down: an inode lock's lockdep class is its
+#            level, and the files that are read sit at that one. Only an
+#            allocation made from hammer2_write_begin() is failed (the
+#            injector's stack filter), since ln's own exec would spend
+#            the failures before the write.
 #   refuse   the allocator refuses (fail_alloc_after) a truncation, a sync's
 #            inserts and removes, zeros over bytes, and a small file's
 #            growth. Each is told, and once the refusals stop the next sync
@@ -164,6 +172,21 @@ umount $R; dd if=/dev/urandom of=/dev/vdb bs=512 seek=${o:-x} count=1 conv=notru
 mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
 truncate -s 70000 $R/t9 2>/dev/null; s=$?; a=$(stat -c %s $R/t9); cold; remount; b=$(stat -c %s $R/t9); rm -f $R/t9; cold
 same "truncate into a block that cannot be read" "rc $((s > 0)) size $a then $b" "rc 1 size 196608 then 196608"
+f=/sys/kernel/debug/fail_page_alloc
+if [ -w $f/probability ]; then
+	mkdir $R/dl; cold; cat $R/m8 > /dev/null
+	a=$(awk '$3 == "hammer2_write_begin" { print $1 }' /proc/kallsyms)
+	b=$(awk -v a="$a" '$4 == "[hammer2]" && $1 > a { print $1 }' /proc/kallsyms | sort | head -n 1)
+	echo 0x$a > $f/require-start; echo 0x$b > $f/require-end
+	echo N > $f/ignore-gfp-highmem; echo N > $f/ignore-gfp-wait; echo 1 > $f/min-order; echo Y > $f/task-filter; echo 64 > $f/times; echo 100 > $f/probability
+	sh -c "echo 1 > /proc/self/make-it-fail; exec ln -s a-target-in-a-page-folio $R/dl/l9" 2>/dev/null; s=$?
+	echo 0 > $f/probability; a=$(cat $f/times); echo N > $f/task-filter
+	echo 0 > $f/require-start; echo 0xffffffffffffffff > $f/require-end
+	test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+	same "symlink in a page folio" "rc $s failed $((a < 64)) target $(readlink $R/dl/l9) circular $(dmesg | grep -c circular)" "rc 0 failed 1 target a-target-in-a-page-folio circular 0"
+else
+	echo "symlink in a page folio: no fault injection on this kernel"
+fi
 
 refuse() { echo 1 > $P/fail_alloc_after; }
 allow() { echo 0 > $P/fail_alloc_after; }
@@ -253,6 +276,7 @@ umount $R; echo "umount $?"
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "log: warn $(dmesg | grep -c "WARNING: .* at ") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") ubsan $(dmesg | grep -c "UBSAN") cut $(dmesg | grep -c "cut here")"
+dmesg | awk '/circular|WARNING: .* at |BUG:|Oops|UBSAN|cut here/ { n = 90 } n > 0 { print "report: " $0; n-- }' | head -n 400
 REMOTE
 down
 v=$(grep -E 'guest (insmod failed|mount failed|no fail_alloc_after)$' "$T") && {
@@ -270,6 +294,7 @@ done
 want "share: emergency mode was on" 'guest share emergency on 0$'
 want "truncate: a mapped store beside it leaves no folio in a block past the new end" 'guest truncate beside a mapped store: as expected$'
 want "truncate: a block that cannot be read fails it with the size unchanged" 'guest truncate into a block that cannot be read: as expected$'
+want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: (as expected|no fault injection on this kernel)$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
 want "share: nor over smaller blocks" 'guest share smaller blocks took -?[0-9]{1,2} KiB$'
 want "links: 300 long links made beside syncs read whole" 'guest links beside syncs: 300 of 300 read whole$'

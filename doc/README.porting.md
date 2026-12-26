@@ -424,10 +424,19 @@ as `ext4_page_mkwrite()` does, so the fault runs before the cut, which takes
 its folios, or after it, where it reads the new size. The lock is let go before
 the truncation's chain sync: a fill made in between reads zeros past the new
 size, so it has nothing wrong to find. The order is `i_rwsem`, the invalidate
-lock, the inode's lock: the revalidation of a replica's inode takes the last
-two in that order, and no path waits for the invalidate lock with the inode's
-lock held. The inode's lock is not one lockdep sees, so that sentence is the
-argument and the fleet's lockdep kernel reads the rest. A write and a write
+lock, the inode's lock. Every read takes the last two in that order, since the
+page cache calls `->readahead` and `->read_folio` under the invalidate lock and
+`hammer2_read_block()` takes the inode's lock there, and the revalidation of a
+replica's inode does the same. One path had them the other way.
+`hammer2_vop_ncreate()` writes a symbolic link's target with the directory's
+inode lock held, and when the target landed in a folio smaller than a block the
+write took the new inode's invalidate lock for the helper. A block folio is
+asked for first, so that took a failed allocation, and the two locks were two
+inodes'. Lockdep's class for an inode lock is its level in the tree, a
+directory beside the files of its level, so it reported the order, and a
+report turns lockdep off for the rest of that boot. A link's write skips the
+helper (`hammer2_write_end()`): a target is a page at the most, which is its
+whole block, and the helper had nothing to dirty for it. A write and a write
 fault also hand the block's missing folios to `page_cache_ra_unbounded()` under
 the lock, which reads each run of them with one lookup of the block where a
 read apiece made one for each folio.
