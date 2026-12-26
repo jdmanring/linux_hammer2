@@ -13,11 +13,30 @@
  * another process forces writeback of the file, so the window is
  * entered rather than waited for.  What changed under the core is
  * counted by the module, not here; this is the trigger, and the module
- * parameter `folio_changed` is the reading. */
+ * parameter `folio_changed` is the reading.
+ *
+ * "each" takes a prefix in place of a path: the caller made <count>
+ * small files named <prefix>NNNNN from <first> and filled the volume to
+ * its reserve.  Each gets one byte at offset 0, by a store through a
+ * shared mapping, or with "write" after the count by pwrite(), at the
+ * offset that follows it if one does: past the end of the file, that
+ * write grows it.  The mapped store zeroes all of the file past its
+ * third page ahead of the byte, so the block compresses where it did
+ * not and is written at another physical size, and a file holding the
+ * byte took every store.  The mapping is advised MADV_RANDOM, so a
+ * store's fault reads its one page and nothing around it: the rest of
+ * the file's block is not cached when the first store dirties a page,
+ * and the write fault has to read it.  It prints how many landed and
+ * how many were refused,
+ * a refusal being a SIGBUS at the store or a write that failed.  What
+ * the media kept of the ones that landed is the caller's to read after
+ * a remount. */
 #define _GNU_SOURCE	/* sync_file_range */
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,6 +115,65 @@ race_mode(const char *path, int rounds)
 	return (0);
 }
 
+#define EACH_KEEP	12288	/* the mapped store leaves a file's first three pages */
+
+static sigjmp_buf each_jb;
+
+static void
+each_bus(int sig)
+{
+	(void)sig;
+	siglongjmp(each_jb, 1);
+}
+
+static int
+each_mode(const char *prefix, int first, int count, int bywrite, off_t at)
+{
+	volatile int landed = 0, refused = 0, i;	/* read after a siglongjmp */
+	char name[4096], *p;
+	struct stat st;
+	size_t len;
+	int fd;
+
+	signal(SIGBUS, each_bus);
+	for (i = first; i < first + count; i++) {
+		snprintf(name, sizeof(name), "%s%05d", prefix, i);
+		fd = open(name, O_RDWR);
+		if (fd < 0) { refused++; continue; }
+		if (bywrite) {
+			if (pwrite(fd, "Z", 1, at) == 1)
+				landed++;
+			else
+				refused++;
+			close(fd);
+			continue;
+		}
+		if (fstat(fd, &st) != 0) {
+			perror("fstat");	/* the caller reads no count */
+			return (2);
+		}
+		len = st.st_size > EACH_KEEP ? (size_t)st.st_size : 4096;
+		p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		if (p == MAP_FAILED) { refused++; close(fd); continue; }
+		if (madvise(p, len, MADV_RANDOM) != 0) {
+			perror("madvise");	/* the caller reads no count */
+			return (2);
+		}
+		if (sigsetjmp(each_jb, 1) == 0) {
+			if (len > EACH_KEEP)
+				memset(p + EACH_KEEP, 0, len - EACH_KEEP);
+			*(volatile char *)p = 'Z';	/* last: counted once all stored */
+			landed++;
+		} else {
+			refused++;
+		}
+		munmap(p, len);
+		close(fd);
+	}
+	printf("%d %d\n", landed, refused);
+	return (0);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -109,6 +187,10 @@ main(int argc, char **argv)
 	char *p;
 	int fd;
 
+	if (argc > 4 && strcmp(argv[2], "each") == 0)
+		return (each_mode(path, atoi(argv[3]), atoi(argv[4]),
+		    argc > 5 && strcmp(argv[5], "write") == 0,
+		    argc > 6 ? atol(argv[6]) : 0));
 	if (argc > 2 && strcmp(argv[2], "race") == 0)
 		return (race_mode(path, argc > 3 ? atoi(argv[3]) : 2000));
 	/* "nosync": write through a shared mapping of a file the caller

@@ -1,0 +1,42 @@
+--- a/src/sys/fs/hammer2/hammer2_chain.c
++++ b/src/sys/fs/hammer2/hammer2_chain.c
+@@ -1149,6 +1149,39 @@
+ 		return (chain->error);
+ 
+ 	/*
++	 * A data block takes its new size in one allocation.  The modify
++	 * further down allocates a block of the old size and copies the old
++	 * data there, and the block that is kept is then allocated beside
++	 * it.  The caller has the data to write, so nothing of the old block
++	 * is wanted: set the size first and let the modify, with the data
++	 * optional, allocate it.  A modify that kept its block leaves the
++	 * allocation to us.  On failure the chain keeps the size of the
++	 * block it still names.
++	 */
++	if (chain->bref.type == HAMMER2_BREF_TYPE_DATA && dedup_off == 0) {
++		hammer2_off_t odata_off = chain->bref.data_off;
++
++		if (chain->dio) {
++			hammer2_io_brelse(&chain->dio);
++			chain->data = NULL;
++		}
++		chain->bytes = nbytes;
++		error = hammer2_chain_modify(chain, mtid, 0,
++		    HAMMER2_MODIFY_OPTDATA);
++		if (chain->bref.data_off == odata_off) {
++			if (error == 0)
++				error = hammer2_freemap_alloc(chain, nbytes);
++			if (error) {
++				chain->bytes = obytes;
++				return (error);
++			}
++		}
++		if (error)
++			return (error);
++		return (chain->error);
++	}
++
++	/*
+ 	 * Make sure the old data is instantiated so we can copy it.  If this
+ 	 * is a data block, the device data may be superfluous since the data
+ 	 * might be in a logical block, but compressed or encrypted data is

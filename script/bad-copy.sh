@@ -1,0 +1,153 @@
+#!/bin/sh
+# Whether a copy's trouble stays the copy's. A cluster of one MASTER and one
+# SLAVE on two volumes answers from the master: a block that fails its check
+# code on the SLAVE, or a change the SLAVE refuses, must not be the call's
+# error. hammer2_cluster_check() counted it until the change this reads.
+#
+#   rmdir  the copy is kept from the unlinks (sync_slave_nofront) and its
+#          thread is held (sync_freeze), so it still has the entries of a
+#          directory the master has emptied. rmdir(2) must return 0. Without
+#          the change it answered ENOTEMPTY with the name gone from the
+#          master, and the directory's inode stayed there with no name. The
+#          entries are 200, in indirect blocks: a few sit in the inode's own
+#          block table, and removing one moves the inode's transaction id,
+#          so the copy's answer no longer matches the quorum's.
+#   read   with everything unmounted, one byte is changed on the SLAVE's
+#          device in the data block of one file and in the inode of a small
+#          one, which holds its bytes. Both files must read back whole.
+#          Without the change both answered EIO.
+#   late   a directory is removed, and the removal synced, between a live
+#          pass's scan of it on the copy and its stamp (sync_stamp_hold_ms).
+#          The pass and every later sync(2) must end. Before 1.0.182 the pass
+#          kept a lock on the copy's block, waited for it in its own flush,
+#          and nothing on the cluster could be synced or unmounted again.
+#
+# The copy's failed check is read from the kernel log, so a byte changed
+# where nothing reads it fails the run rather than passing it. That line is
+# limited to ten in five seconds, so the reads are six seconds apart.
+#
+# H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's
+# kernel. Needs the fleet; exits 2 without it, 1 on a failed check.
+set -u
+KO=${H2_KO:-}
+[ -n "$KO" ] && [ -f "$KO" ] || { echo "COULD-NOT-RUN: H2_KO names no module"; exit 2; }
+export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
+command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
+GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
+FIX=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+IM=$FIX/bad-copy-m.img IS=$FIX/bad-copy-s.img
+NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2}
+SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
+T=$(mktemp) || exit 2
+trap 'rm -f "$T"' EXIT
+nf=0; nc=0
+want() {	# description, extended regex that a line of the run must match
+	nc=$((nc + 1))
+	grep -Eq -- "$2" "$T" && echo "  ok    $1" || { echo "  FAIL  $1"; nf=$((nf + 1)); }
+}
+down() {
+	virsh detach-disk $GUEST vdb >/dev/null 2>&1; virsh detach-disk $GUEST vdc >/dev/null 2>&1
+	virsh shutdown $GUEST >/dev/null 2>&1
+	i=0; while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 2; i=$((i+1)); done
+	[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "guest did not shut down, destroyed"; virsh destroy $GUEST >/dev/null 2>&1; }
+}
+for i in "$IM" "$IS"; do
+	rm -f "$i"; truncate -s 2G "$i" && "$NEWFS" -L ROOT "$i" >/dev/null 2>&1 ||
+	    { echo "COULD-NOT-RUN: newfs"; exit 2; }
+done
+[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
+virsh start $GUEST >/dev/null 2>&1
+i=0; until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 5; i=$((i+1)); [ $i -ge 60 ] && { echo "COULD-NOT-RUN: no ssh"; down; exit 2; }; done
+kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
+[ "$kr" = "$vm" ] || { echo "COULD-NOT-RUN: the module is for $vm, $GUEST runs $kr"; down; exit 2; }
+# One lockdep report turns lockdep off until the next boot.
+dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
+[ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; down; exit 2; }
+virsh attach-disk $GUEST "$IM" vdb --targetbus virtio --serial badcopym >/dev/null 2>&1 &&
+    virsh attach-disk $GUEST "$IS" vdc --targetbus virtio --serial badcopys >/dev/null 2>&1 ||
+    { echo "COULD-NOT-RUN: attach"; down; exit 2; }
+scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
+echo "bad-copy: module $(sha256sum "$KO" | cut -c1-16) on $kr"
+timeout 600 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+dmesg -C; echo h2ring-start > /dev/kmsg
+insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
+P=/sys/module/hammer2/parameters
+[ -w $P/sync_slave_nofront ] && [ -w $P/sync_freeze ] || { echo "no sync_slave_nofront: not a HAMMER2_LOCKDEBUG module"; exit 9; }
+mkdir -p /mnt/h2m /mnt/h2s /mnt/h2c; ready=0
+for i in 1 2 3 4 5 6 7 8 9 10; do
+	[ -b /dev/disk/by-id/virtio-badcopym ] && [ -b /dev/disk/by-id/virtio-badcopys ] && ready=1 && break; sleep 1
+done
+[ $ready = 1 ] || { echo "no disks"; exit 9; }
+dm=$(readlink -f /dev/disk/by-id/virtio-badcopym) ds=$(readlink -f /dev/disk/by-id/virtio-badcopys)
+mount -t hammer2 $dm@ROOT /mnt/h2m && hammer2 -s /mnt/h2m pfs-create CL > /dev/null 2>&1 &&
+    id=$(hammer2 -s /mnt/h2m pfs-clid CL 2>/dev/null) && mount -t hammer2 $dm@CL /mnt/h2c || { echo "mount failed"; exit 9; }
+for f in data clean; do { printf 'H2MARK-%s-block' $f; head -c 65000 /dev/urandom; } > /mnt/h2c/$f; done
+printf 'H2SMALL-in-the-inode-itself' > /mnt/h2c/small
+mkdir /mnt/h2c/dir && (cd /mnt/h2c/dir && seq 200 | xargs touch); sync
+(cd /mnt/h2c && sha256sum data small clean) > /tmp/h2sums
+mount -t hammer2 $ds@ROOT /mnt/h2s && hammer2 -s /mnt/h2s pfs-create -t SLAVE -u "$id" CL > /dev/null 2>&1 || { echo "mount failed"; exit 9; }
+sleep 20
+echo 1 > $P/sync_freeze; echo 1 > $P/sync_slave_nofront
+(cd /mnt/h2c/dir && seq 200 | xargs rm); echo "rm-inside $? left $(ls /mnt/h2c/dir | wc -l)"
+echo 0 > $P/sync_slave_nofront
+rmdir /mnt/h2c/dir 2> /tmp/h2err; echo "rmdir $? $(cut -c1-90 /tmp/h2err)"
+echo 0 > $P/sync_freeze; sleep 12; sync
+umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo 3 > /proc/sys/vm/drop_caches
+for k in H2MARK-data-block H2SMALL-in-the-inode; do
+	n=0; for o in $(LC_ALL=C grep -abo $k $ds | cut -d: -f1); do
+		printf X | dd of=$ds bs=1 seek=$((o + 3)) conv=notrunc,fsync 2> /dev/null && n=$((n + 1)); done
+	echo "changed $k in $n place(s)"
+done
+echo 3 > /proc/sys/vm/drop_caches
+mount -t hammer2 $ds@ROOT /mnt/h2s && mount -t hammer2 $dm@ROOT /mnt/h2m && mount -t hammer2 $dm@CL /mnt/h2c || { echo "remount failed"; exit 9; }
+for f in data small clean; do
+	sleep 6; echo "h2read $f" > /dev/kmsg; (cd /mnt/h2c && grep " $f\$" /tmp/h2sums | sha256sum -c) > /tmp/h2out 2>&1
+	echo "read $f $? $(head -n 1 /tmp/h2out | cut -c1-90)"
+done
+echo "h2read after" > /dev/kmsg
+[ -e /mnt/h2c/dir ] && echo "dir still there" || echo "dir gone"
+mkdir /mnt/h2c/late && touch /mnt/h2c/late/a; sync; sleep 12
+echo 1 > $P/sync_freeze; echo 0 > $P/sync_snapshot; echo 1 > $P/sync_slave_nofront
+touch /mnt/h2c/late/b; sync; echo 0 > $P/sync_slave_nofront
+stat -c %i /mnt/h2c/late > $P/sync_live_defer_inum; echo 10000 > $P/sync_stamp_hold_ms; echo 0 > $P/sync_freeze
+i=0; until dmesg | grep -q "sync stamp held" || [ $i -ge 40 ]; do sleep 1; i=$((i + 1)); done
+rm -r /mnt/h2c/late; echo "late removed $?"; sync
+dmesg | grep -q "sync stamp held" && ! dmesg | grep -q "sync stamp hold ended" && echo "late inside the hold" || { echo "late not inside a hold"; dmesg | tail -n 30; }
+sleep 15; sync > /dev/null 2>&1 & p=$!
+i=0; while kill -0 $p 2> /dev/null && [ $i -lt 45 ]; do sleep 1; i=$((i + 1)); done
+kill -0 $p 2> /dev/null && hung=1 || hung=0
+echo "late sync hung $hung"
+[ $hung = 1 ] || { umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo "umount $?"
+rmmod hammer2; echo "rmmod $?"; }
+test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+dmesg | awk '/h2read /{f = $NF; n[f] = 0} /testcheck/{if (f) n[f]++} END{for (f in n) print "checks " f " " n[f]}'
+dmesg | grep -E "cut here|WARNING:|BUG:" | head -n 20 | sed "s/^/klog /"
+echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
+REMOTE
+down
+v=$(grep -E 'guest (insmod failed|no sync_slave_nofront.*|no disks|mount failed|remount failed)$' "$T") && {
+	echo "bad-copy: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
+want "the unlinks the copy did not see returned 0" 'guest rm-inside 0 left 0$'
+want "rmdir returned 0 with the entries left on the copy" 'guest rmdir 0 $'
+want "the directory is gone after a remount" 'guest dir gone$'
+want "the copy's data block was changed in one place" 'guest changed H2MARK-data-block in 1 place'
+want "the copy's inode was changed in one place" 'guest changed H2SMALL-in-the-inode in 1 place'
+want "the file with the bad block reads back whole" 'guest read data 0 '
+want "its read met the copy's failed check" 'guest checks data [1-9]'
+want "the small file with the bad inode reads back whole" 'guest read small 0 '
+want "its read met the copy's failed check" 'guest checks small [1-9]'
+want "the untouched file reads back whole" 'guest read clean 0 '
+want "its read met no failed check" 'guest checks clean 0$'
+want "a directory was removed inside the pass's hold" 'guest late removed 0$'
+want "and its removal was synced there" 'guest late inside the hold$'
+want "the sync after the pass ended" 'guest late sync hung 0$'
+python3 "$(dirname "$0")/h2-dangling.py" "$IM" CL 2>&1 | sed 's/^/  host /' | tee -a "$T"
+want "the master holds no entry without an inode and no inode without a name" 'host .* 0 without an inode, 0 inode\(s\) no entry names'
+want "rmmod returned 0" 'guest rmmod 0$'
+echo "bad-copy: $nc check(s), $nf failed"
+[ $nf = 0 ] || exit 1
+grep -q 'ring whole' "$T" && ! grep -q 'ring COULD-NOT-READ' "$T" || {
+	echo "bad-copy: COULD-NOT-READ: the guest's kernel ring lost its start marker" >&2; exit 2; }
+want "no warning, BUG, KASAN, oops, lockdep or cut-here line in the log" 'guest log: warn 0 bug 0 kasan 0 oops 0 circular 0 cut 0$'
+[ $nf = 0 ] || exit 1
+exit 0

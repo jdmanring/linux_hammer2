@@ -827,6 +827,14 @@ module_param_named(sync_live_defer_hold_ms, hammer2_sync_live_defer_hold_ms, int
 unsigned long long hammer2_sync_live_defer_inum;
 module_param_named(sync_live_defer_inum, hammer2_sync_live_defer_inum, ullong, 0644);
 /*
+ * Linux: a pass that has scanned the inode numbered sync_live_defer_inum
+ * waits this long before it stamps it, with no lock held, so the inode can
+ * be removed in between (script/bad-copy.sh).  Spent once.  Debug build
+ * only.
+ */
+int hammer2_sync_stamp_hold_ms;
+module_param_named(sync_stamp_hold_ms, hammer2_sync_stamp_hold_ms, int, 0644);
+/*
  * Linux: step 7b.  sync_verdict_hold_ms: a lease replica's pruned
  * pass that verified waits this long before its verdict records anything,
  * a window for a peer's frame to move the term the prune was decided
@@ -1654,9 +1662,17 @@ again:
 		 * XXX Linux: a remote element's slot never names a device
 		 * being unmounted, so it would be left and the PFS would
 		 * outlive its last local element; it leaves first, under the
-		 * hammer2_mntlk every caller holds.
+		 * hammer2_mntlk every caller holds.  It stays with another
+		 * local element: nothing would register it again before a
+		 * redial, and the sync below asks no peer.
 		 */
-		hammer2_remote_detach_pmp(pmp);
+		for (i = 0; i < iroot->cluster.nchains; ++i)
+			if (iroot->cluster.array[i].chain &&
+			    pmp->pfs_hmps[i] != hmp &&
+			    !hammer2_dev_is_conn(pmp->pfs_hmps[i]))
+				break;
+		if (i == iroot->cluster.nchains)
+			hammer2_remote_detach_pmp(pmp);
 
 #if defined(HAMMER2_LOCKDEBUG)
 		hprintf("pfsfree_scan which %d syncing pmp %px\n",

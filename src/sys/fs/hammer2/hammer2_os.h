@@ -188,10 +188,10 @@ extern int hammer2_device_error;	/* Linux */
  * the kernel's own init_rwsem() and mutex_init() are.  Lockdep classes a
  * lock by the key its initializer was compiled with, so an inline
  * function initializing every hammer2_lk_t from one line put the mount
- * list lock, each PFS's XOP locks and the device locks in one class, and
+ * list lock, each PFS's own locks and the device locks in one class, and
  * an order between two of them read as one lock taken in two orders.
  * Measured: the first report after the chain locks were classed was a
- * false cycle between hammer2_mntlk and a pmp->xop_lock[].  With a key
+ * false cycle between hammer2_mntlk and a lock of a PFS's.  With a key
  * per call site each core initializer is its own class, named by the
  * string the core already passes.
  */

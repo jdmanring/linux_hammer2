@@ -189,7 +189,7 @@ W=$(mktemp -d) || exit 2
 PIDS=; GUESTS_SET=
 CELL=${H2_THREE:-handover} CTL=${H2_THREE_CONTROL:-0}
 case $CELL:$CTL in handover:0|lost:0|minority:0|suspend:0|quorum:[01]|missed:0|vote:0|slave:0|member:0|leave:0|replace:0|form:0|midpass:0|prepare:0|persist:0|grant:0|client:[01]|stale:0|two:0|many:0|nobody:0) ;; *) echo "three: COULD-NOT-RUN: no cell $CELL with control $CTL" >&2; exit 2;; esac
-cnr() { echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
+cnr() { [ "${fail:-0}" = 0 ] || { echo "three: ended at a premise that did not hold, $fail failed; the run's other checks were not read: $*"; exit 1; }; echo "three: COULD-NOT-RUN: $*" >&2; exit 2; }
 NM=3; [ $CELL != many ] || NM=${H2_MEMBERS:-5}
 case $NM in 3) GS="A B C";; 4) GS="A B C D";; 5) GS="A B C D E";; 6) GS="A B C D E F";; 7) GS="A B C D E F G";; 8) GS="A B C D E F G H";; *) cnr "a cluster of $NM members; the cell takes 3 to 8";; esac
 sshof() { eval "echo \"\$S$1\""; }
@@ -1460,11 +1460,11 @@ checks_two() {
 	r=0; for g in $GS; do is $g cm-create 0 && is $g cm-mount 0 || r=1; for h in $GS; do [ $g = $h ] || is $g row-m$h-rc 0 || r=1; done; done
 	check "two: a second cluster is made of the same three hosts, its rows beside the first's" $r "create $(val A cm-create) $(val B cm-create) $(val C cm-create), mount $(val A cm-mount) $(val B cm-mount) $(val C cm-mount)"
 	cw() { echo "$1 $2: $(val $1 $2-ok) of $(val $1 $2-n) answered 0, slowest $(val $1 $2-max) ms '$(val $1 $2-err)', last rc $(val $1 $2-last)"; }
-	cg() { ge $1 $2-n 20 && [ "$(val $1 $2-ok)" = "$(val $1 $2-n)" ] && is $1 $2-last 0 && [ "$(num "$(val $1 $2-max)" 99999)" -lt 9000 ]; }
+	cg() { ge $1 $2-n 20 && [ "$(val $1 $2-ok)" = "$(val $1 $2-n)" ] && is $1 $2-last 0 && [ "$(num "$(val $1 $2-max)" 99999)" -lt ${3:-9000} ]; }
 	mw() { is $1 $2-rc 0 && is $1 $2-mode rw && case $(val $1 $2-last) in "elected, error 0, term $3, members 3, "*"record term $3 data_term $3 held 1") ;; *) false;; esac; }
 	is $M1 m1-mode rw && if [ $M1 != $P ]; then mw $M1 m1 1 && mw $P m2 2; else mw $P m1 1; fi; check "elect: P, which holds CL, is given CM's term too" $? "$M1 $(val $M1 m1-last)$([ $M1 = $P ] || echo "; $P $(val $P m2-last)")"
 	[ "$END" != m2 ] || early
-	cg $P ca && cg $P mb && is $P both-lapsed 0; check "one holder: P writes both for 30 s, three times the bound, and keeps both terms" $? "$(cw $P ca); $(cw $P mb); lapses $(val $P both-lapsed)"
+	cg $P ca 5000 && cg $P mb 5000 && is $P both-lapsed 0; check "one holder: P writes both for 30 s, three times the bound, keeps both terms, and no fsync waits out a thread's 5 s poll" $? "$(cw $P ca); $(cw $P mb); lapses $(val $P both-lapsed)"
 	got $Q h3 && got $S h3 && got $Q h4 && got $S h4; check "one holder: both others copy both" $? "CL $(gotw $Q h3); $(gotw $S h3); CM $(gotw $Q h4); $(gotw $S h4)"
 	# the election after it is told so again, which it is not once its own cut is as high
 	[ "$(num "$(val $Q m2r-rc)" 0)" != 0 ] && is $Q m2r-mode ro && ge $Q m2r-level 1 && ge $Q m3-level $(($(num "$(val $Q m2r-level)" 0) + 1)) && [ -n "$(val $Q m2r-own)" ] && [ "$(val $Q m2r-own)" = "$(val $Q m3-own)" ]; check "elect: refused by both others after one of them named its tree as the released one, that member keeps the cut it recorded" $? "$(val $Q m2r-last); told so $(val $Q m2r-level) then $(val $Q m3-level) times, its cut $(val $Q m2r-own) then $(val $Q m3-own)"

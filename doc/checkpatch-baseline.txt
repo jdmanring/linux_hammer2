@@ -570,16 +570,16 @@
 7 braces {} are not necessary for single statement blocks
 1 break is not useful after a return
 5 code indent should use tabs where possible
-86 do not add new typedefs
+85 do not add new typedefs
 1 do not initialise statics to 0
 27 do not use assignment in if condition
 3 else is not generally useful after a break or return
-669 function definition argument 'X' should also have an identifier name
+668 function definition argument 'X' should also have an identifier name
 20 plain inline is preferred over __inline
 5 please, no space before tabs
-365 please, no spaces at the start of a line
+366 please, no spaces at the start of a line
 94 quoted string split across lines
-545 return is not a function, parentheses are not required
+546 return is not a function, parentheses are not required
 11 return of an errno should typically be negative (ie: return -EAGAIN)
 2 return of an errno should typically be negative (ie: return -EALREADY)
 8 return of an errno should typically be negative (ie: return -EBUSY)

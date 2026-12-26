@@ -787,6 +787,107 @@ not claimed unreported. On 2026-12-22 the DragonFly patch was taken
 again against `6389efeed219`: two context lines and one it adds name the
 volume's `modify_tid`, which DragonFly renamed that month.
 
+## hammer2_chain-resize-one-allocation
+
+`dragonfly-hammer2_chain-resize-one-allocation.patch` and
+`ports-hammer2_chain-resize-one-allocation.patch`.
+
+A file block whose compressed size changes is moved by
+`hammer2_chain_resize()`, which calls `hammer2_chain_modify()` with no
+flags and then `hammer2_freemap_alloc()`. The modify allocates a block of
+the old size, reads the old block and copies it there; the allocation
+after it takes the block that is kept, and the first is unreferenced from
+then on. The rewrite costs the old size and the new in media until a
+bulkfree, a read, a copy and the write of a block nothing names. The
+patches set the chain's size first and let one modify, with
+`HAMMER2_MODIFY_OPTDATA`, allocate it, for data blocks alone.
+
+On this port the second allocation lost accepted writes: its reserve
+counts a dirty page once, and a sync near a full volume ran out of room
+(the verification record, "A block written at another size took its media
+twice"). Whether DragonFly or a port loses a write by it was not run:
+each has a reserve of its own, and what is read from code there is the
+double allocation, not its consequence.
+
+Still present at head on 2026-12-26, read through the forge API (kept in
+the port's working notes outside this repository,
+`linux_hammer2-data/p8-notes/resize/upstream-fetch-20261226.out` and
+`resize/upstream/`): DragonFly `fdf1f914321d` at
+`sys/vfs/hammer2/hammer2_chain.c:1375` and `:1387`, and Kusumi's FreeBSD,
+NetBSD and OpenBSD heads (`3df307f7db9d`, `64095c3947f2`,
+`a3747df96660`) at `src/sys/fs/hammer2/hammer2_chain.c:1159` and `:1171`
+(NetBSD `:1178` and `:1190`). The DragonFly patch was generated from its
+head's file and the ports patch from FreeBSD's
+(`resize/upstream-mkpatch.py`); the ports patch applies to the NetBSD
+and OpenBSD heads with `patch -p1`, at an offset of 19 lines in NetBSD's
+(`resize/upstream-mkpatch-20261226.out`). None has been compiled on a
+BSD. `bugs.dragonflybsd.org` was not searched, for the proof-of-work
+reason above, so the defect is not claimed unreported.
+
+## hammer2_admin-xop-place-given-up-once
+
+`ports-hammer2_admin-xop-place-given-up-once.patch`, for the three ports.
+DragonFly has no `ipdep` list.
+
+`hammer2_xop_start_except()` takes a place for `ip3` only where it is not
+`ip1`, and for `ip4` only where it is not `ip2`. `hammer2_xop_retire()` makes
+the same comparisons after it has set `ip1` and `ip2` to NULL, so they are
+always true. A rename inside one directory, where `ip3` is `ip1`, gives the
+directory's place up twice, and by the second time it can be another XOP's.
+The patch moves the two blocks above the ones that clear `ip1` and `ip2`.
+
+A debug build of this port that warns of a place not held printed it once at
+the first such rename and at none of the other calls tried. Nothing worse than
+two XOPs on one inode at once was read from the code, and none was seen.
+
+Still present at head on 2026-12-26, read through the forge API: Kusumi's
+FreeBSD and NetBSD (`3df307f7db9d`, `64095c3947f2`) at
+`src/sys/fs/hammer2/hammer2_admin.c:454` and `:460`, and OpenBSD
+(`a3747df96660`) at `:458` and `:464`. Generated from FreeBSD's file; it
+applies to the other two, four lines down in OpenBSD's. Not compiled on a BSD.
+
+## hammer2_ioctl-pfs-get-read-error
+
+`dragonfly-hammer2_ioctl-pfs-get-read-error.patch` and
+`ports-hammer2_ioctl-pfs-get-read-error.patch`.
+
+`hammer2_ioctl_pfs_get()` answers `ENOENT` whenever it has no PFS to return,
+and drops the error the search came back with and the one on the chain. A PFS
+whose root inode cannot be read is reported as one that is not there, and
+`hammer2 pfs-list` stops with that message. An error of the walk to the next
+key also leaves as a bare `HAMMER2_ERROR_*` code. The patches return the error
+and keep `ENOENT` for a search that found nothing.
+
+Driven on this port with one PFS's root inode damaged on an unmounted volume:
+`ENOENT` before, `EIO` after.
+
+Still present at head on 2026-12-26, read through the forge API: DragonFly
+`fdf1f914321d` at `sys/vfs/hammer2/hammer2_ioctl.c:518`, and the FreeBSD,
+NetBSD and OpenBSD ports at the heads above, at
+`src/sys/fs/hammer2/hammer2_ioctl.c:169`, `:170` and `:171`. The ports patch is
+generated from FreeBSD's file and applies to the other two. Not compiled on a
+BSD. `bugs.dragonflybsd.org` was not searched, for the reason above.
+
+## hammer2_cluster-slave-error
+
+`dragonfly-hammer2_cluster-slave-error.patch`.
+
+`hammer2_cluster_check()` adds the error of every element at the quorum's
+transaction id to the call's, a SLAVE's included, after the masters have
+agreed on the key. A slave whose block fails its check code then fails a
+read the master served. A slave still holding an entry in a directory the
+master has emptied answers `ENOTEMPTY` to its removal, and the frontend
+takes its error path after the master has removed the name. The patch
+leaves an errored slave invalid and its error out.
+
+Driven on this port by `script/bad-copy.sh`. Not driven on DragonFly, whose
+own route to it was not read past this function.
+
+Still present at head on 2026-12-26, read through the forge API: DragonFly
+`e66064d1ea37` at `sys/vfs/hammer2/hammer2_cluster.c:566-569`. Kusumi's
+ports carry no quorum pass, so the line is not in them. Not compiled on
+DragonFly. `bugs.dragonflybsd.org` was not searched, for the reason above.
+
 ## hammer2_ioctl-inode-set-algo
 
 `dragonfly-hammer2_ioctl-inode-set-algo.patch` and
@@ -1011,3 +1112,12 @@ A volume recovered by
 an unrepaired module keeps the wrong map: 128 MiB then written by the repaired
 one took 64 of 3,400 small files, and none after one `hammer2 bulkfree`.
 `bugs.dragonflybsd.org` was not searched, for the reason above.
+
+## hammer2_synchro-removed-inode-at-stamp
+
+`dragonfly-hammer2_synchro-removed-inode-at-stamp.md`, a finding without a
+patch. DragonFly's head on 2026-12-26 (`2adb8d5c8e34`, `hammer2_synchro.c:692`)
+asserts a parent where an inode removed since the scan has none. The file was
+read there through the forge API; DragonFly's bug tracker answers a script with
+a proof of work and was not searched. The three BSD ports carry no
+`hammer2_synchro.c`. Driven on this port alone, by `script/bad-copy.sh`.

@@ -238,7 +238,7 @@ changes the filesystem, not the port.
 | `hammer2_disk.h:1278` | `HAMMER2_VOLUME_ICRCVH_SIZE` 65536 - 4 |
 | `hammer2_disk.h:454` | maximum radix 16, which is 64 KiB |
 | `hammer2_disk.h:236,254` | freemap leaf and node geometry in the 64 KiB slot |
-| `hammer2.h:656` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
+| `hammer2.h:652` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
 
 Bootstrap, being this port's page-cache strategy, and a different
 strategy would meet the same format.
@@ -455,6 +455,14 @@ took 111 to 129 ms against 77 to 88. The folios the block lacks are
 read as one readahead window; read one at a time the same write took 54
 to 66 us and the whole 154 to 184 ms.
 
+A block rewritten at another physical size is allocated once, and its old
+copy is not read. Read 2026-12-26 on the release kernel, a 64 MiB file
+rewritten in 64 KiB `pwrite()`s with one `fsync`, three rounds: blocks
+that then compressed to half took 32 MiB of media and read under 1 MiB,
+where the two allocations before took 96 and read 151 to 153; blocks that
+went back to full size took 64 against 96. Blocks that keep their size
+took 64 MiB in both.
+
 Measured 2026-09-07 with `script/nix-closure.sh` on the 4 GiB guest
 with kmemleak off and four writers, the configuration that refused
 writes before: the closure went in at 66 s to ext4's 70 beside it,
@@ -547,7 +555,8 @@ them. A folio that read does not cover, or any folio of a read that
 failed, is read by itself. Two carried behaviors had to move for that.
 The XOP start gated every XOP on the inode dependency, one per inode
 at a time, which the synchronous ports do and DragonFly does only for
-non-strategy XOPs; strategy XOPs are exempt here as there. And
+non-strategy XOPs of an inode with several elements; strategy XOPs were
+exempted here first, and the queue has since gone for every XOP. And
 `hammer2_chain_get()` read and verified a block before inserting its
 chain under the parent, whose generation every sibling's insert
 advances, so with workers filling one parent a lost insert had

@@ -534,7 +534,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 			echo "$out" | lines $a
 		}
 		lc() {	# the counts every plaintext arm is read against, after the arm
-			echo "$1-lines a1=$(klog 'HM2 lease[a-z]* refused: the link did not bind that cluster by its key') row=$(klog 'HM2 lease[a-z]* refused: no enabled MASTER row') span=$(klog 'HM2 lease[a-z]* refused: no MASTER span') norec=$(klog 'HM2 lease[a-z]* refused: no record of the asker') other=$(klog 'HM2 lease[a-z]* refused: the asker.s record names another cluster') step=$(klog 'lease term [0-9]* refused: more than 65536 above') answered=$(klog 'HM2 leaseterm [0-9]* from ')"
+			echo "$1-lines a1=$(klog 'HM2 lease[a-z]* refused: the link did not bind that cluster by its key') a1t=$(klog 'HM2 leaseterm refused: the link did not bind that cluster by its key') row=$(klog 'HM2 lease[a-z]* refused: no enabled MASTER row') span=$(klog 'HM2 lease[a-z]* refused: no MASTER span') norec=$(klog 'HM2 lease[a-z]* refused: no record of the asker') other=$(klog 'HM2 lease[a-z]* refused: the asker.s record names another cluster') step=$(klog 'lease term [0-9]* refused: more than 65536 above') answered=$(klog 'HM2 leaseterm [0-9]* from ')"
 		}
 
 		# P0 to P13, h2attach the asker on a plaintext pair into vdb
@@ -583,7 +583,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		arm_link k3 7962 --tls none
 		echo "k3-wait-handed $(until_n 150 $((h0 + 2)) handed)"
 		sleep 2
-		ask k3 "LC rec"; lc k3
+		ask k3 "LC term 65539"; lc k3
 		echo 1 > $PH/lease_plaintext
 		ask k4 "LC rec"; lc k4
 		echo 0 > $PH/lease_plaintext
@@ -1407,8 +1407,8 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	# both ends read vdb's rows, and what these read is the link:
 	#   K0  rec over the PSK link binding LC, the parameter off: 65538
 	#   K1  term 65539: ok; K2 term 2^32: range, record 65539
-	#   K3  rec over a plaintext link, the parameter off: no answer,
-	#       ENOTCONN, refused as A1; K4 the parameter on: answered
+	#   K3  term 65539 over a plaintext link, the parameter off: ENOTCONN, one
+	#       leaseterm refused as A1 (the link's own asks are leaserec); K4 on: rec answered
 	# The media's row for LC on vdb carries 65539 after the unmount.  The
 	# fake pass is a reply of zeros: every answered arm reads a record
 	# term the arm before it set, and the refusals are counted by line.
@@ -1442,7 +1442,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		[ "$(ks k0)" = 0 ] && [ "$(kf k0 error)" = 0 ] && [ "$(kf k0 answer)" = 0 ] && [ "$(kf k0 term)" = 65538 ]; check "k0: vdc's kernel reads the record over the PSK link, lease_plaintext 0" $? "wait $(val k0-wait-handed) s; $(val k0-ask); $(kr k0)"
 		[ "$(ks k1)" = 0 ] && [ "$(kf k1 error)" = 0 ] && [ "$(kf k1 answer)" = 0 ] && [ "$(kf k1 term)" = 65539 ]; check "k1: term 65539 is granted over the PSK link" $? "$(val k1-ask); $(kr k1)"
 		[ "$(ks k2)" = 0 ] && [ "$(kf k2 answer)" = 2 ] && [ "$(kf k2 term)" = 65539 ] && [ "$(dl k2 k1 step)" = 0 ]; check "k2: a term of 2^32 is out of range over the PSK link" $? "$(val k2-ask); $(kr k2); $(val k2-lines)"
-		[ "$(ks k3)" != 0 ] && [ "$(kf k3 error)" = 107 ] && [ "$(dl k3 k2 a1)" = 1 ]; check "k3: over a plaintext link, lease_plaintext 0, the request is refused as A1 and reads as no answer" $? "wait $(val k3-wait-handed) s; $(val k3-ask); $(kr k3); $(val k3-lines)"
+		[ "$(ks k3)" != 0 ] && [ "$(kf k3 error)" = 107 ] && [ "$(dl k3 k2 a1t)" = 1 ]; check "k3: over a plaintext link, lease_plaintext 0, the request is refused as A1 and reads as no answer" $? "wait $(val k3-wait-handed) s; $(val k3-ask); $(kr k3); $(val k3-lines)"
 		[ "$(ks k4)" = 0 ] && [ "$(kf k4 error)" = 0 ] && [ "$(kf k4 term)" = 65539 ]; check "k4: the same link answers with lease_plaintext 1" $? "$(val k4-ask); $(kr k4)"
 		o=$(python3 -I script/h2-voldata.py "$IMG" 2>&1); s=$?
 		v=$(printf '%s\n' "$o" | sed -n 's/^row .* term \([0-9]*\) data_term .* path span:127.0.0.1:9$/\1/p' | head -1)

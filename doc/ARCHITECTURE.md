@@ -202,9 +202,8 @@ no gate runs it over the tree, so a site added since is unaudited.
 bare `rw_semaphore` that is only ever taken for writing
 (`hammer2_lk_ex()`, `hammer2_lk_unlock()`). A device has three, over
 its volume header and its bulkfree (`vollk`, `bulklk`, `bflk`). A PFS
-has one over its transaction flags, a set that serializes XOPs by
-inode, and one that lets a single `fsync` commit at a time
-(`trans_lock`, `xop_lock[]`, `fsync_lock`). A chain has `inp_lock` over
+has one over its transaction flags and one that lets a single `fsync`
+commit at a time (`trans_lock`, `fsync_lock`). A chain has `inp_lock` over
 its I/O-in-progress bits. The module has `hammer2_mntlk`, the one lock
 over its lists of devices and PFSes. Mount, remount, unmount, the PFS
 ioctls and the lease's election take `hammer2_mntlk` and wait for it.

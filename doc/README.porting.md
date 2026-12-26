@@ -21,10 +21,10 @@ about what this port carries: the cluster layer is coming back, and the
 XOP thread pool is a decision this project has to make for itself,
 because multi-master needs the fan-out the pool provides and the
 synchronous XOPs the ports substituted do not provide it. One thing is DragonFly's
-rather than the FreeBSD port's: strategy XOPs run concurrently on one
-inode, as DragonFly's worker groups run them, where the synchronous
-ports gate every XOP on the inode dependency. It is what lets the
-readahead workers verify one file's blocks on every CPU.
+rather than the FreeBSD port's: XOPs run concurrently on one inode, where
+the synchronous ports let one run at a time. It is what lets the
+readahead workers verify one file's blocks on every CPU, and lets tasks
+that look up names in one directory do it side by side.
 
 The cluster layer is coming back a file at a time, beside the synchronous
 XOPs rather than on the pool. `hammer2_synchro.c` is DragonFly's and is
@@ -206,10 +206,10 @@ inside its loop over the elements, as the FreeBSD port does, and the
 retire releases it once; with two elements the second slept on the
 first's for good, and the periodic sync did so holding the PFS root,
 which wedged the sync thread and the unmount behind it. The dependency
-is now taken once per XOP. `hammer2_xop_start_except()`, the sync
+was then taken once per XOP, and has since been removed (below). `hammer2_xop_start_except()`, the sync
 thread's start, is the same routing with one element left out, run in
-the caller as every XOP here is: a pool would let the elements overlap,
-and the port overlaps only strategy XOPs.
+the caller as every XOP here is: a pool would let the elements of one XOP
+overlap, and the port runs them one after another.
 
 The thread writes what it copies itself. A frontend change reaches media
 through its inode on the sync queue, whose flush carries the change across
@@ -449,6 +449,40 @@ with the size changed in memory and not in the inode: `stat` answered the new
 size until the inode left memory and the old one afterwards.
 `xfs_setattr_size()` zeroes its tail ahead of its size change for the same
 reason. Past the cut only an allocation can still fail the call.
+
+A block written at another physical size takes its media once. The reserve
+admits a dirty page for the block it will be written as, and
+`hammer2_chain_resize()` took two: its call of `hammer2_chain_modify()`
+allocated a block of the old size, read the old block and copied it there, and
+the block that was kept was then allocated beside it, the first being left to a
+bulkfree. A write entry close to the reserve is a data-sync write, so `write()`
+found its error at once; stores through a mapping are admitted by the fault and
+written later. On a 2 GiB volume near its reserve 6,268 stores into blocks that
+then compressed from 32 KiB on the media to 8 were accepted, the sync that
+wrote them ran out of room at 40.1 KiB of media a file against the 32 admitted,
+and none was kept. The resize copies nothing its caller wants, as its own comment says, so a
+data block's size is now set first and one modify, with the data optional,
+allocates it. Two things follow from reading nothing: the write is cheaper by
+the read of the old block, and a block whose old copy cannot be read can be
+written over at another size, as it could at its own. A directory entry and an
+indirect block keep the two calls. DragonFly and the three BSD ports have the
+two calls for every type.
+
+In the three ports an XOP holds a place in its inodes' dependency lists from
+its start to its retire, and every other XOP on those inodes, one that only
+reads among them, waits for it. This port carried the lists and has removed
+them. DragonFly has none: it sends the XOPs of an inode to one worker, and only
+where the inode has more than one element, because there a modifying XOP is done
+once a quorum has answered and a later one could overtake it on the rest. Here
+the elements run one after another on the caller, the XOPs that change a tree
+are ordered by `xop_sem` across all of them, and what a reader reads is guarded
+by the chain locks, so the lists guarded nothing. They cost every lookup in a
+directory its turn: on a release build in one boot, eight tasks looking up
+uncached names in one directory did 38,000 to 55,000 a second with them and
+235,000 to 394,000 without, and one task the same either way. Two faults of the
+lists went with them, a rename inside one directory that gave its place up
+twice, which the ports still have, and a wake sent to the wrong list
+(`doc/upstream/ports-hammer2_admin-xop-ipdep-wakeup.patch`).
 
 The synchronization pass had no test at all, here or upstream, and filled a
 device smaller than its master's to the last block. `hammer2_sync_noroom()`
@@ -812,7 +846,11 @@ a ticket once its own data and chains are flushed, and the caller holding
 the PFS's `fsync_lock` reads the newest ticket before it starts the sync;
 every ticket at or below that one belongs to a flush that ended before
 the sync began, so the sync commits it, and a caller a finished commit
-covered returns without running one. This is the group commit a
+covered returns without running one. The callers sleep on a wait queue
+and not in the lock's own, as `jbd2_log_wait_commit()`'s do: in the lock's
+queue they spun for the length of the commit, about 45% of the processor
+time of a profile with 32 of them, and each then took the lock in turn to
+learn that it was covered. This is the group commit a
 journaling filesystem runs, kept in the OS half: the carried sync
 serializes on its flush transaction, and without the ticket each waiter
 ran a whole commit of its own after the one that had already covered it.
@@ -1784,7 +1822,7 @@ element is this device's chain in this device's slot, so the carried
 `hammer2_xops.c` and `hammer2_strategy.c` are not edited and the
 `clindex` they index by is the server's own. The inode is found by
 number through `hammer2_chain_inode_find()`, the nresolve hardlink arm's
-path, so no frontend inode is locked and no inode dependency is taken;
+path, so no frontend inode is locked and no inode's order is taken;
 the request's PFS is found on `hammer2_pfslist` under `hammer2_mntlk`,
 taken by try-lock within `remote_timeout_ms` because the unmount holds
 that lock while it drains the server's queue, and held for the request,
@@ -2080,6 +2118,24 @@ still differs from the slave root's gets the carried live pass once: its
 root scan is one level by tid and its PFSROOT arm stamps the slave root
 with the live tid, which is the condition under which
 `hammer2_cluster_check()` serves a slave.
+
+**A slave's error.** Upstream adds the error of every element at the
+quorum's transaction id to the call's, under a comment that says "for
+now", and a few lines on has another that says not to select an errored
+slave. This port leaves an errored SLAVE invalid and its error out. It is
+reached only where a quorum of masters agreed on the key, so a cluster
+with no master in reach still fails as before. `script/bad-copy.sh`
+drives both ways in, a block that fails its check code on the slave and
+an entry the slave still holds under a directory the master has emptied.
+
+**An inode removed under a pass.** The thread holds no inode lock while
+it scans, so a frontend can remove an inode, and a sync can write the
+removal, before the pass comes to stamp it. The inode's cluster then
+still names its chain, which has no parent any more. Upstream asserts a
+parent there. This port skips the stamp and fails the pass, and since
+1.0.182 also lets go of the chain: kept locked, it stopped the pass's own
+flush, and every sync and unmount of the cluster behind that. The same
+script drives it.
 
 **The cost.** Every snapshot pass creates a PFS root under the master's
 super-root and deletes it, and a deleted root's blocks are garbage until

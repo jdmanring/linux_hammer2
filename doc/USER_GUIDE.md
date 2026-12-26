@@ -144,6 +144,19 @@ the next pass.
 A master changed while the slave is mounted reaches the slave's media
 at the slave's unmount.
 
+A slave's trouble is not the master's answer. A block of the slave that
+fails its check code, or a change the slave refuses, leaves the call with
+what the master said (since 1.0.182; before, the read failed with `EIO`,
+and an `rmdir` the master had carried out could fail with `ENOTEMPTY`).
+The kernel log names a slave's bad block when a read meets it, ten lines
+in five seconds at most. A pass compares transaction ids and does not
+read a block whose id has not moved, so it does not repair one: delete
+the slave with `pfs-delete` and create it again.
+
+Before 1.0.182 a directory removed at the moment a pass finished copying
+it could stop the synchronization thread, and with it every `sync` and
+unmount of that cluster until the host was restarted.
+
 Replication from a master on another host exists, its pass read over a
 plaintext link and, since 1.0.80, over kTLS with a pre-shared key, and
 is driven today by the test harness (`script/cluster-wire.sh`);

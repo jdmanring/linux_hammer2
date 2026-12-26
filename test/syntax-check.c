@@ -209,6 +209,13 @@ hammer2_syntax_check_all(void)
 	hammer2_nofs_leave();
 	hammer2_mtx_unlock(&mtx);
 	hammer2_mtx_unlock(&mtx);
+	hammer2_chain_lockdep_class(&mtx);
+	hammer2_chain_lockdep_nest(&mtx, &mtx);
+	hammer2_chain_lockdep_remote(&mtx, 0);
+	hammer2_chain_lockdep_detached(&mtx);
+	hammer2_inode_lockdep_level(&mtx, &mtx);
+	hammer2_inode_lockdep_nest(&mtx);
+	hammer2_inode_lockdep_nest_under(&mtx, &mtx);
 
 	/*
 	 * kern_uuidgen fills the PFS identifiers a snapshot and a

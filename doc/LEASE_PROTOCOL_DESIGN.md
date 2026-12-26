@@ -2409,7 +2409,7 @@ answer, where it is decided, and the reading that shows it:
    commands touch no inode: a term write is the volume data lock and a
    PFS sync (section 2's write order), a `VERIFIED` and a renewal update
    the holder's per-replica record under a spin of its own. So none of
-   them takes the dependency, and the PFS sync serializes with the
+   them took the dependency, which has since gone from every XOP, and the PFS sync serializes with the
    frontend through the flush transaction as every sync does. What does
    need a rule is the term write running on a connection's work item
    while that item holds `hammer2_mntlk` (the table's "a peer's hold on
@@ -3819,7 +3819,7 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3723`) refuses a device
+`hammer2_lease_grant()` (`hammer2_remote.c:3731`) refuses a device
 opened read-only with `EROFS` and one already in error with `EIO`, as
 `REMOTE_ADD` does, since neither can commit a term; under the volume
 data lock it answers `ENOENT` when no row of the PFS's device names its
@@ -4069,13 +4069,13 @@ That is the only place a file read through the link and never copied can
 be found out: the rollback had nothing to undo for it, so no pass moves
 the generation (`cluster-three.sh H2_THREE=stale`).
 
-Reading an inode again takes two things a caller of the filesystem also
-takes, the inode's lock and the XOP's place in the dependency list, and
-the reread wants them in the other order: it has to have read the element
-before it knows whether there is an inode to lock. So the XOP gives its
-place up once it is collected and keeps only the chains it read
-(`hammer2_xop_undepend()`). The first form kept both and stopped a
-promotion for good, once behind an `ls` of the root and once behind the
+Reading an inode again has to read the element before it knows whether
+there is an inode to lock, so its XOP is in flight when it takes the
+inode's lock, where a caller of the filesystem holds the lock and then
+starts its XOP. That is safe because an XOP that only reads makes nothing
+wait: `hammer2_xop_start_except()` has no queue of XOPs on an inode. The
+ports have one, and while this port did the first form of the reread
+stopped a promotion for good, once behind an `ls` of the root and once behind the
 snapshot a replica's poll asked for, whose sync flushes the root under its
 lock. `H2_LEASE_HEALTHY=shared` holds the reread of the root there for
 longer than one poll, while two readers list it.

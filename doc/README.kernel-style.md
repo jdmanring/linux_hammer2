@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:7145`), the same form checkpatch reads at
+(`hammer2_remote.c:7153`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -369,10 +369,10 @@ the walk with the scan on one file: one more `return (x);`. No category is
 new.
 
 1,656 to 1,659 with the first audit round's fixes to the seek: the walk's
-depth argument, `hammer2_xops.c:1744`, is a continuation-line indent; the
+depth argument, `hammer2_xops.c:1750`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:2574`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:2586`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -872,12 +872,15 @@ lock: two continuation lines indented by four spaces, the second line of
 `hammer2_block_dirty()`'s definition and of the debug hold's
 `module_param_named()`. No category is new.
 
-2,126 to 2,152 with the speed series: eight prototype arguments without a
-name, four `return (x);`, ten continuation lines indented by four spaces and
-one positive `ENOMEM`, all the tree's BSD style in code the series wrote; and
-in two files that already had each, a `static __inline` in `hammer2_io.c` and
-a macro of `hammer2_rb.h` written as that file's others are, with one more
-continuation and one more space ahead of a tab. No category is new.
+2,126 to 2,128 with a data block resized in one allocation: two more
+`return (x);`, the tree's BSD style. No category is new.
+
+2,128 to 2,152 with the speed series: seven prototype arguments without a
+name, three `return (x);`, eleven continuation lines indented by four spaces
+and one positive `ENOMEM`, all the tree's BSD style in code the series wrote,
+less one typedef; and in two files that already had each, a `static __inline`
+in `hammer2_io.c` and a macro of `hammer2_rb.h` written as that file's others
+are, with one more line continuation and one more space ahead of a tab. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

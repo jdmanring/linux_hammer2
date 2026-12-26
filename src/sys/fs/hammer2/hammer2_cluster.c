@@ -457,6 +457,17 @@ hammer2_cluster_check(hammer2_cluster_t *cluster, hammer2_key_t key, int flags)
 			continue;
 		}
 
+		/*
+		 * XXX Linux: a SLAVE's error is its own.  The masters have
+		 * agreed on the key, and a copy that refused a change they
+		 * made, or whose block fails its check code, is left invalid.
+		 * A pass brings the refused change over; it compares tids,
+		 * so a bad block at an equal one stays.  Counted in, the
+		 * error failed a read and an rmdir(2) the MASTER had served.
+		 */
+		if (error && pmp->pfs_types[i] == HAMMER2_PFSTYPE_SLAVE)
+			continue;
+
 		/* Quorum match: cumulative error, as upstream. */
 		if (cluster->error == 0)
 			cluster->error = error;
