@@ -16,6 +16,11 @@
 #          device in the data block of one file and in the inode of a small
 #          one, which holds its bytes. Both files must read back whole.
 #          Without the change both answered EIO.
+#   late   a directory is removed, and the removal synced, between a live
+#          pass's scan of it on the copy and its stamp (sync_stamp_hold_ms).
+#          The pass and every later sync(2) must end. Before 1.0.182 the pass
+#          kept a lock on the copy's block, waited for it in its own flush,
+#          and nothing on the cluster could be synced or unmounted again.
 #
 # The copy's failed check is read from the kernel log, so a byte changed
 # where nothing reads it fails the run rather than passing it. That line is
@@ -100,8 +105,19 @@ for f in data small clean; do
 	echo "read $f $? $(head -n 1 /tmp/h2out | cut -c1-90)"
 done
 [ -e /mnt/h2c/dir ] && echo "dir still there" || echo "dir gone"
-umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo "umount $?"
-rmmod hammer2; echo "rmmod $?"
+mkdir /mnt/h2c/late && touch /mnt/h2c/late/a; sync; sleep 12
+echo 1 > $P/sync_freeze; echo 0 > $P/sync_snapshot; echo 1 > $P/sync_slave_nofront
+touch /mnt/h2c/late/b; echo 0 > $P/sync_slave_nofront
+stat -c %i /mnt/h2c/late > $P/sync_live_defer_inum; echo 10000 > $P/sync_stamp_hold_ms; echo 0 > $P/sync_freeze
+i=0; until dmesg | grep -q "sync stamp held" || [ $i -ge 40 ]; do sleep 1; i=$((i + 1)); done
+rm -r /mnt/h2c/late; echo "late removed $?"; sync
+dmesg | grep -q "sync stamp hold ended" && echo "late too late" || echo "late inside the hold"
+sleep 15; sync > /dev/null 2>&1 & p=$!
+i=0; while kill -0 $p 2> /dev/null && [ $i -lt 45 ]; do sleep 1; i=$((i + 1)); done
+kill -0 $p 2> /dev/null && hung=1 || hung=0
+echo "late sync hung $hung"
+[ $hung = 1 ] || { umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo "umount $?"
+rmmod hammer2; echo "rmmod $?"; }
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 dmesg | awk '/h2read /{f = $NF; n[f] = 0} /testcheck/{if (f) n[f]++} END{for (f in n) print "checks " f " " n[f]}'
 dmesg | grep -E "cut here|WARNING:|BUG:" | head -n 20 | sed "s/^/klog /"
@@ -121,6 +137,9 @@ want "the small file with the bad inode reads back whole" 'guest read small 0 '
 want "its read met the copy's failed check" 'guest checks small [1-9]'
 want "the untouched file reads back whole" 'guest read clean 0 '
 want "its read met no failed check" 'guest checks clean 0$'
+want "a directory was removed inside the pass's hold" 'guest late removed 0$'
+want "and its removal was synced there" 'guest late inside the hold$'
+want "the sync after the pass ended" 'guest late sync hung 0$'
 python3 "$(dirname "$0")/h2-dangling.py" "$IM" CL 2>&1 | sed 's/^/  host /' | tee -a "$T"
 want "the master holds no entry without an inode and no inode without a name" 'host .* 0 without an inode, 0 inode\(s\) no entry names'
 want "rmmod returned 0" 'guest rmmod 0$'

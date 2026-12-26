@@ -1587,6 +1587,7 @@ extern int hammer2_sync_audit_early_ms;	/* Linux */
 extern int hammer2_sync_scan_hold_ms;	/* Linux */
 extern int hammer2_sync_live_defer_hold_ms;	/* Linux */
 extern unsigned long long hammer2_sync_live_defer_inum;	/* Linux */
+extern int hammer2_sync_stamp_hold_ms;	/* Linux */
 extern int hammer2_sync_verdict_hold_ms;	/* Linux */
 extern int hammer2_sync_lease_live;	/* Linux */
 int hammer2_veto_hook_take(int, int, int);	/* Linux */

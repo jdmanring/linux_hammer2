@@ -3224,9 +3224,21 @@ hammer2_sync_live_defer_hold(hammer2_chain_t *focus)
 	HAMMER2_DEBUG_HOLD(hammer2_sync_live_defer_hold_ms, "sync live defer");
 	WRITE_ONCE(hammer2_sync_live_defer_hold_ms, 0);
 }
+
+/* Linux: sync_stamp_hold_ms, see hammer2_vfsops.c */
+static void
+hammer2_sync_stamp_hold(hammer2_key_t inum)
+{
+	if (READ_ONCE(hammer2_sync_stamp_hold_ms) == 0 ||
+	    inum != READ_ONCE(hammer2_sync_live_defer_inum))
+		return;
+	HAMMER2_DEBUG_HOLD(hammer2_sync_stamp_hold_ms, "sync stamp");
+	WRITE_ONCE(hammer2_sync_stamp_hold_ms, 0);
+}
 #else
 #define hammer2_sync_live_defer_forced(snap, focus)	0	/* Linux */
 #define hammer2_sync_live_defer_hold(focus)	((void)0)	/* Linux */
+#define hammer2_sync_stamp_hold(inum)	((void)0)	/* Linux */
 #endif
 
 /*
@@ -4407,6 +4419,7 @@ stamp:	/* XXX Linux: see the root's stamp alone above */
 		hammer2_xop_ipcluster_t *xop2;
 		hammer2_chain_t *focus;
 
+		hammer2_sync_stamp_hold(rinum);	/* Linux */
 		hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
 		xop2 = hammer2_xop_alloc(ip, HAMMER2_XOP_MODIFYING);
 		hammer2_xop_start_except(&xop2->head, &hammer2_ipcluster_desc,
