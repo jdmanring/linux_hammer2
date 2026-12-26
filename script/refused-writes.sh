@@ -268,6 +268,7 @@ umount $R; echo "umount $?"
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "log: warn $(dmesg | grep -c "WARNING: .* at ") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") ubsan $(dmesg | grep -c "UBSAN") cut $(dmesg | grep -c "cut here")"
+dmesg | awk '/circular|WARNING: .* at |BUG:|Oops|UBSAN|cut here/ { n = 90 } n > 0 { print "report: " $0; n-- }' | head -n 400
 REMOTE
 down
 v=$(grep -E 'guest (insmod failed|mount failed|no fail_alloc_after)$' "$T") && {
