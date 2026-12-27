@@ -4231,16 +4231,18 @@ hammer2_chain_create_indirect(hammer2_chain_t *parent, hammer2_key_t create_key,
 	 * up being extremely inefficient for small files.  Even though
 	 * 16KB requires more levels of indirection for very large files,
 	 * the 16KB records can be ganged together into 64KB DIOs.
+	 *
+	 * XXX Linux: a file's are 4KB too.  An fsync writes and sums one
+	 * index block a level for each block changed: 32KB of a 128MB file's
+	 * at 16KB, 8KB at 4KB, and 20KB of a 1TB file's for 64KB.  Under a
+	 * 16KB block already on the media the next is 16KB, by the rule below.
 	 */
 	if (for_type == HAMMER2_BREF_TYPE_FREEMAP_NODE ||
 	    for_type == HAMMER2_BREF_TYPE_FREEMAP_LEAF) {
 		nbytes = HAMMER2_FREEMAP_LEVELN_PSIZE;
-	} else if (parent->bref.type == HAMMER2_BREF_TYPE_INODE) {
-		if (parent->data->ipdata.meta.type ==
-		    HAMMER2_OBJTYPE_DIRECTORY)
-			nbytes = HAMMER2_IND_BYTES_MIN;	/* 4KB = 32 entries */
-		else
-			nbytes = HAMMER2_IND_BYTES_NOM;	/* 16KB = ~8MB file */
+	} else if (parent->bref.type == HAMMER2_BREF_TYPE_INODE ||
+	    for_type == HAMMER2_BREF_TYPE_DATA) {
+		nbytes = HAMMER2_IND_BYTES_MIN;	/* 4KB = 32 entries, ~2MB file */
 	} else {
 		nbytes = HAMMER2_IND_BYTES_NOM;
 	}
