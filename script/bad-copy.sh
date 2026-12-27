@@ -110,7 +110,8 @@ echo 0 > $P/sync_slave_nofront
 rmdir /mnt/h2c/dir 2> /tmp/h2err; echo "rmdir $? $(cut -c1-90 /tmp/h2err)"
 for k in $(seq 24); do mkdir /mnt/h2c/r$k; head -c 65536 /dev/urandom > /mnt/h2c/r$k/o; done; sync
 echo 0 > $P/sync_freeze; sleep 25; echo 1 > $P/sync_freeze; sleep 6; j=0
-echo 32768 > $P/debug	# the passes' own lines, 0x8000
+echo 32768 > $P/debug	# the passes' own lines, 0x8000; a pass owed to the rmdir above ended without them
+echo h2owed-start > /dev/kmsg
 for d in $ds $dm; do
 	r=0; f=0; echo $(stat -Lc %r $d) > $P/fail_alloc_dev
 	for k in $(seq 12); do
@@ -121,7 +122,7 @@ for d in $ds $dm; do
 	done; echo "refused on $([ $d = $dm ] && echo master || echo copy) $r of 12 calls failed $f"
 	echo 0 > $P/fail_alloc_dev; sync; echo 0 > $P/sync_freeze; sleep 40; sync; sleep 10; echo 1 > $P/sync_freeze; sleep 6
 done; echo 0 > $P/sync_freeze; echo 0 > $P/debug; sync
-dmesg | awk '/one of master and slave alone/ { own = 1; n++ } /syncsnap: begin/ { k = 0 } /syncsnap: kept newer/ && own { k++; all++ }
+dmesg | awk '/h2owed-start/ { n = v = b = all = own = 0 } /one of master and slave alone/ { own = 1; n++ } /syncsnap: begin/ { k = 0 } /syncsnap: kept newer/ && own { k++; all++ }
 	/syncsnap: verified/ && own { v++; if (k) b++; own = 0 } END { printf "owed passes %d verified %d, with a newer block kept %d of %d kept\n", n, v, b, all }'
 umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo 3 > /proc/sys/vm/drop_caches
 # every inode, name and block of CL on a device, one a line
