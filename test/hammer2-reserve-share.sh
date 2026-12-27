@@ -312,10 +312,12 @@ small grow $F 8000 61440 write 65535
 # The larger folio's shape, on $F.
 part() {
 	mp=/mnt/h2ms NF=44
-	mount -t hammer2 $F@ROOT $mp && rm -rf $mp/s $mp/fill.* && mkdir $mp/s &&
-	    tr -d Z < /dev/urandom | head -c $((NF * 1048576)) | split -b 1048576 -a 5 -d - $mp/s/f ||
+	mount -t hammer2 $F@ROOT $mp && rm -rf $mp/s $mp/fill.* && mkdir $mp/s ||
 	    { echo "multi part VOID setup failed"; return; }
+	# first: the shape before this one left the volume at its reserve
 	for i in 1 2; do sync; hammer2 -s $mp bulkfree $mp > /dev/null 2>&1 || { echo "multi part VOID bulkfree failed"; umount $mp; return; }; done
+	tr -d Z < /dev/urandom | head -c $((NF * 1048576)) | split -b 1048576 -a 5 -d - $mp/s/f && sync ||
+	    { echo "multi part VOID its files were not written"; umount $mp; return; }
 	set -- $(margin $mp); f=$2 r=$3
 	i=0
 	while [ $i -lt 30 ] && [ $((f - 2 * r - GAP)) -gt 8388608 ]; do
