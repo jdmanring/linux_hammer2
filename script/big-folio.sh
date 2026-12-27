@@ -10,6 +10,10 @@
 #            them, and each hundred must write less than 24 MiB, since a store
 #            that sent its whole folio would write 64.  Deduplication is off
 #            here: it finds a folio's unchanged blocks and sends none of them.
+#            Then 100 small writes with an fsync each, the file cached and
+#            clean before every one: such a write stays in its big folio, and
+#            the hundred with their commits must write less than 60 MiB, where
+#            whole folios would write 100 and their commits.
 #   random   100 reads of 4 KiB, each in a block of its own, then 100 blocks
 #            read by eight processes at once, a page each, of a cold file:
 #            every page must be the file's, and 90 of the first hundred must
@@ -87,6 +91,13 @@ for k in $(seq 0 99); do
 done
 sync; echo "small writes sent $((($(sectors) - s) / 2048)) MiB"; echo "after them it is $(same)"
 cold; echo "and cold $(same)"
+cat $m/f > /dev/null; s=$(sectors)
+for k in $(seq 0 99); do
+	o=$((k % 64 * 1048576 + k / 64 * 524288 + 262144 + k * 4111 % 250000))
+	for t in $r $m/f; do head -c 4000 /dev/zero | tr "\\0" y | dd of=$t bs=4000 oflag=seek_bytes seek=$o conv=notrunc,fsync 2> /dev/null; done
+done
+echo "saves sent $((($(sectors) - s) / 2048)) MiB"; echo "after them it is $(same)"
+cold; echo "and cold $(same)"
 s=$(sectors)
 for t in $r $m/f; do
 	set -- -c "mmap -rw 0 64m"
@@ -157,14 +168,15 @@ REMOTE
 down
 v=$(grep -E 'guest (insmod failed|mount failed)$' "$T") && { echo "big-folio: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
 less() { sed -n "s/^  guest $1 sent \([0-9]*\) MiB$/\1/p" "$T"; }
-under() {	# description, what sent it
+under() {	# description, what sent it, less than how many MiB
 	nc=$((nc + 1)); v=$(less "$2")
-	[ "${v:-999}" -lt 24 ] && echo "  ok    $1 ($v MiB)" || { echo "  FAIL  $1: ${v:-no reading of} MiB"; nf=$((nf + 1)); }
+	[ "${v:-999}" -lt $3 ] && echo "  ok    $1 ($v MiB)" || { echo "  FAIL  $1: ${v:-no reading of} MiB"; nf=$((nf + 1)); }
 }
 nc=$((nc + 1)); v=$(grep -Ec 'guest (read cold it is|after them it is|and cold|after a remount it is) same$' "$T")
-[ "$v" = 6 ] && echo "  ok    the file held what was written at all 6 looks" || { echo "  FAIL  the file held what was written at $v looks of 6"; nf=$((nf + 1)); }
-under "100 small writes send their own blocks" "small writes"
-under "100 mapped stores send their own blocks" "mapped stores"
+[ "$v" = 8 ] && echo "  ok    the file held what was written at all 8 looks" || { echo "  FAIL  the file held what was written at $v looks of 8"; nf=$((nf + 1)); }
+under "100 small writes send their own blocks" "small writes" 24
+under "100 small saves send their own blocks and their commits" "saves" 60
+under "100 mapped stores send their own blocks" "mapped stores" 24
 want "deduplication was off for the two counts" "^  guest dedup 0$"
 want "every random page and the file after them are as written" 'guest random reads that differ 0, the whole file is same$'
 want "a fault the cache has no memory for ends" 'guest a (fault refused [1-9][0-9]* times ended after [0-9] s|refused fault: no fault injection on this kernel)$'
