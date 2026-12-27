@@ -44,6 +44,8 @@
 #include <linux/pagemap.h>
 #include <linux/backing-dev.h>	/* wb_stat, for the write reserve */
 #include <linux/slab.h>
+#include <linux/list_lru.h>	/* Linux: hammer2_chain_keepable() */
+#include <linux/shrinker.h>
 #include <linux/rwsem.h>
 #include <linux/lockdep.h>
 #include <linux/atomic.h>

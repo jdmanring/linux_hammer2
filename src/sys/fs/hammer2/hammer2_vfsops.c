@@ -1559,6 +1559,7 @@ hammer2_pfsdealloc(hammer2_pfs_t *pmp, int clindex,
 			 * fixed here first; a NULL pmp is a state the chain code
 			 * expects, and every read of chain->pmp tests it.
 			 */
+			hammer2_chain_keep_drain(chain->hmp);	/* Linux */
 			chain->pmp = NULL;
 			atomic_set_int(&chain->flags, HAMMER2_CHAIN_RELEASE);
 			hammer2_chain_drop(chain);
@@ -2455,6 +2456,7 @@ next_hmp:
 		init_waitqueue_head(&hmp->wr_wq);	/* Linux */
 		hammer2_io_hash_init(hmp);
 		hammer2_direct_init(hmp);	/* Linux */
+		hammer2_chain_keep_init(hmp);	/* Linux */
 
 		hammer2_lk_init(&hmp->vollk, "h2dev_vol");
 		hammer2_lk_init(&hmp->bulklk, "h2dev_bulk");
@@ -4365,6 +4367,7 @@ again:
 	hammer2_iocom_uninit(hmp);
 
 	hammer2_bulkfree_uninit(hmp);
+	hammer2_chain_keep_uninit(hmp);	/* Linux */
 	hammer2_pfsfree_scan(hmp, 0);
 
 	/*

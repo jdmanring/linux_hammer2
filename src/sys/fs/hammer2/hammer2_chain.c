@@ -250,6 +250,7 @@ hammer2_chain_init(hammer2_chain_t *chain)
 	hammer2_mtx_init(&chain->diolk, "h2ch_dio");
 	hammer2_chain_lockdep_class(&chain->lock);	/* XXX Linux */
 	hammer2_spin_init(&chain->core.spin, "h2ch_core");
+	INIT_LIST_HEAD(&chain->keep);	/* Linux */
 }
 
 /*
@@ -540,6 +541,151 @@ hammer2_chain_rehold(hammer2_chain_t *chain)
 }
 
 /*
+ * XXX Linux: a directory's index blocks stay in memory past their last drop,
+ * on a list of the device's that memory pressure takes from.  Without it
+ * each lookup of a name not in the dentry cache built the path to it again,
+ * three to four blocks in a directory of 20000 files, and tore it down.
+ * DragonFly kept every chain but data on a list of the PFS (2018 to 2023,
+ * hammer2_chain_lru_flush()).  Only these are kept here: an inode's own
+ * chain is held by the inode and holds the inode index above it, and a
+ * file's index is read once for the page cache.  The list is the device's
+ * since a chain outlives neither it nor its place on it, where a PFS is
+ * freed under chains that then name none.
+ *
+ * A kept chain has no reference, is clean and is on its parent's tree, as
+ * one with children is.  A walk of the list takes a reference first, so the
+ * last drop of a chain the walk has taken is the walk's.
+ */
+static bool
+hammer2_chain_keepable(const hammer2_chain_t *chain)
+{
+	const hammer2_pfs_t *pmp = chain->pmp;
+
+	return (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
+	    (chain->bref.key & HAMMER2_DIRHASH_VISIBLE) &&
+	    (chain->flags & (HAMMER2_CHAIN_DESTROY | HAMMER2_CHAIN_RELEASE |
+	    HAMMER2_CHAIN_DELETED | HAMMER2_CHAIN_ONRBTREE |
+	    HAMMER2_CHAIN_BLKMAPPED)) ==
+	    (HAMMER2_CHAIN_ONRBTREE | HAMMER2_CHAIN_BLKMAPPED) &&
+	    chain->parent && chain->error == 0 && pmp &&
+	    READ_ONCE(pmp->mp) && READ_ONCE(chain->hmp->keep_shrinker));
+}
+
+struct hammer2_keep_walk {
+	struct list_head	dispose;
+	bool			all;	/* used since or not */
+};
+
+static enum lru_status
+hammer2_chain_keep_isolate(struct list_head *item, struct list_lru_one *lru,
+    void *arg)
+{
+	hammer2_chain_t *chain = container_of(item, hammer2_chain_t, keep);
+	struct hammer2_keep_walk *walk = arg;
+
+	if (!walk->all && (chain->flags & HAMMER2_CHAIN_KEEPHINT)) {
+		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_KEEPHINT);
+		return (LRU_ROTATE);
+	}
+	/* one in use stays, since its last drop may have seen it listed */
+	if (atomic_cmpset_int(&chain->refs, 0, 1) == 0)
+		return (walk->all ? LRU_SKIP : LRU_ROTATE);
+	list_lru_isolate_move(lru, item, &walk->dispose);
+	return (LRU_REMOVED);
+}
+
+static void
+hammer2_chain_keep_dispose(struct hammer2_keep_walk *walk)
+{
+	hammer2_chain_t *chain, *next;
+
+	list_for_each_entry_safe(chain, next, &walk->dispose, keep) {
+		atomic_set_int(&chain->flags, HAMMER2_CHAIN_RELEASE);
+		/* its last drop elsewhere may be listing it again */
+		list_del_init_careful(&chain->keep);
+		hammer2_chain_drop(chain);
+	}
+}
+
+static unsigned long
+hammer2_chain_keep_count(struct shrinker *shrink, struct shrink_control *sc)
+{
+	hammer2_dev_t *hmp = shrink->private_data;
+
+	return (list_lru_shrink_count(&hmp->keep, sc));
+}
+
+static unsigned long
+hammer2_chain_keep_scan(struct shrinker *shrink, struct shrink_control *sc)
+{
+	hammer2_dev_t *hmp = shrink->private_data;
+	struct hammer2_keep_walk walk = {
+		.dispose = LIST_HEAD_INIT(walk.dispose),
+	};
+	unsigned long n;
+
+	/* a last drop takes locks that such an allocation may be under */
+	if ((sc->gfp_mask & __GFP_FS) == 0)
+		return (SHRINK_STOP);
+	n = list_lru_shrink_walk(&hmp->keep, sc, hammer2_chain_keep_isolate,
+	    &walk);
+	hammer2_chain_keep_dispose(&walk);
+	return (n);
+}
+
+/* No list and no shrinker is a device that keeps nothing. */
+void
+hammer2_chain_keep_init(hammer2_dev_t *hmp)
+{
+	struct shrinker *shrink;
+
+	if (list_lru_init(&hmp->keep))
+		return;
+	shrink = shrinker_alloc(SHRINKER_NUMA_AWARE, "hammer2-index");
+	if (shrink == NULL) {
+		list_lru_destroy(&hmp->keep);
+		return;
+	}
+	shrink->count_objects = hammer2_chain_keep_count;
+	shrink->scan_objects = hammer2_chain_keep_scan;
+	shrink->private_data = hmp;
+	hmp->keep_shrinker = shrink;
+	shrinker_register(shrink);
+}
+
+/*
+ * Every kept chain nothing uses goes, ahead of the end of a PFS.  A block
+ * whose last child went in one turn is kept itself, and goes in the next.
+ */
+void
+hammer2_chain_keep_drain(hammer2_dev_t *hmp)
+{
+	struct hammer2_keep_walk walk = {
+		.dispose = LIST_HEAD_INIT(walk.dispose),
+		.all = true,
+	};
+
+	if (hmp->keep_shrinker == NULL)
+		return;
+	while (list_lru_walk(&hmp->keep, hammer2_chain_keep_isolate, &walk,
+	    ULONG_MAX))
+		hammer2_chain_keep_dispose(&walk);
+}
+
+/* The device's last PFS is unmounted, so no chain is kept from here on. */
+void
+hammer2_chain_keep_uninit(hammer2_dev_t *hmp)
+{
+	if (hmp->keep_shrinker == NULL)
+		return;
+	shrinker_free(hmp->keep_shrinker);	/* waits for a running scan */
+	hammer2_chain_keep_drain(hmp);
+	WARN_ON_ONCE(list_lru_count(&hmp->keep));
+	hmp->keep_shrinker = NULL;
+	list_lru_destroy(&hmp->keep);
+}
+
+/*
  * Handles the (potential) last drop of chain->refs from 1->0.  Called with
  * the mutex exclusively locked, refs == 1, and lockcnt 0.  SMP races are
  * possible against refs and lockcnt.  We must dispose of the mutex on chain.
@@ -564,6 +710,7 @@ static hammer2_chain_t *
 hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 {
 	hammer2_chain_t *parent, *rdrop;
+	bool keep;	/* Linux */
 
 	hammer2_mtx_assert_ex(&chain->lock);
 
@@ -696,6 +843,14 @@ hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 	 */
 
 	/*
+	 * XXX Linux: one about to be freed leaves the list ahead of the
+	 * transition, while the reference keeps the walk of the list off it.
+	 */
+	keep = hammer2_chain_keepable(chain);
+	if (!keep && !list_empty(&chain->keep))
+		list_lru_del_obj(&chain->hmp->keep, &chain->keep);
+
+	/*
 	 * Spinlock the parent and try to drop the last ref on chain.
 	 * On success determine if we should dispose of the chain
 	 * (remove the chain from its parent, etc).
@@ -711,6 +866,28 @@ hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 			hammer2_spin_unex(&chain->core.spin);
 			hammer2_mtx_unlock(&chain->lock);
 			return (chain);
+		}
+
+		/*
+		 * XXX Linux: kept, still on the parent's tree.  The block may
+		 * leave the page cache meanwhile, so what is read back is
+		 * checked again (hammer2_io_good() saves that while it has
+		 * not).
+		 */
+		if (keep) {
+			atomic_clear_int(&chain->flags,
+			    HAMMER2_CHAIN_TESTEDGOOD);
+			if (list_empty(&chain->keep))
+				list_lru_add_obj(&chain->hmp->keep,
+				    &chain->keep);
+			else if ((chain->flags & HAMMER2_CHAIN_KEEPHINT) == 0)
+				atomic_set_int(&chain->flags,
+				    HAMMER2_CHAIN_KEEPHINT);
+			hammer2_spin_unex(&parent->core.spin);
+			hammer2_spin_unex(&chain->core.spin);
+			hammer2_chain_assert_no_data(chain);
+			hammer2_mtx_unlock(&chain->lock);
+			return (NULL);
 		}
 
 		/*

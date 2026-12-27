@@ -244,6 +244,7 @@ struct hammer2_chain {
 	unsigned int		bytes;		/* physical data size */
 	int			error;		/* on-lock data error state */
 	int			cache_index;	/* heur speeds up lookup */
+	struct list_head	keep;		/* Linux: on hmp->keep */
 };
 
 /*
@@ -283,6 +284,7 @@ struct hammer2_chain {
 #define HAMMER2_CHAIN_TESTEDGOOD	0x00000100	/* crc tested good */
 #define HAMMER2_CHAIN_ONFLUSH		0x00000200	/* on a flush list */
 #define HAMMER2_CHAIN_VOLUMESYNC	0x00000800	/* needs volume sync */
+#define HAMMER2_CHAIN_KEEPHINT		0x00001000	/* Linux: used since kept */
 #define HAMMER2_CHAIN_COUNTEDBREFS	0x00002000	/* block table stats */
 #define HAMMER2_CHAIN_ONRBTREE		0x00004000	/* on parent RB tree */
 #define HAMMER2_CHAIN_RELEASE		0x00020000	/* don't keep around */
@@ -1160,6 +1162,8 @@ struct hammer2_dev {
 	int			volhdrno;	/* last volhdrno written */
 	int			iofree_count;
 	int			iobuf_count;	/* Linux: dios in the port's own buffer */
+	struct list_lru		keep;		/* Linux: hammer2_chain_keepable() */
+	struct shrinker		*keep_shrinker;	/* Linux: NULL, nothing is kept */
 	spinlock_t		direct_spin;	/* Linux: direct_gen and joining it */
 	int			direct_gen;	/* Linux: see hammer2_direct_wait() */
 	atomic_t		direct_out[2];
@@ -1751,6 +1755,9 @@ void hammer2_chain_init(hammer2_chain_t *);
 void hammer2_chain_ref(hammer2_chain_t *);
 void hammer2_chain_ref_hold(hammer2_chain_t *);
 void hammer2_chain_drop(hammer2_chain_t *);
+void hammer2_chain_keep_init(hammer2_dev_t *);	/* Linux */
+void hammer2_chain_keep_drain(hammer2_dev_t *);	/* Linux */
+void hammer2_chain_keep_uninit(hammer2_dev_t *);	/* Linux */
 void hammer2_chain_unhold(hammer2_chain_t *);
 void hammer2_chain_drop_unhold(hammer2_chain_t *);
 void hammer2_chain_rehold(hammer2_chain_t *);
