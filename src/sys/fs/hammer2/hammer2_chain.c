@@ -4060,6 +4060,33 @@ done:
 }
 
 /*
+ * XXX Linux: move (bref), which no chain is in memory for, from (from)'s table
+ * to (to)'s.  Upstream makes a chain for each entry a split or a collapse
+ * moves, takes it out of one tree and one table, puts it into the others and
+ * frees it, all to copy these 128 bytes.
+ *
+ * Both chains are locked alone and modified, with (to) counted and with room.
+ * The caller holds the core of each that another thread can reach.
+ */
+static void
+hammer2_chain_move_bref(hammer2_chain_t *from, hammer2_chain_t *to,
+    hammer2_blockref_t *bref)
+{
+	hammer2_blockref_t *base;
+	int count;
+
+	base = hammer2_chain_base_and_count(from, &count);
+	hammer2_base_delete(from, base, count, NULL, bref);
+	atomic_add_int(&from->core.live_count, -1);
+	++from->core.generation;
+
+	base = hammer2_chain_base_and_count(to, &count);
+	hammer2_base_insert(to, base, count, NULL, bref);
+	atomic_add_int(&to->core.live_count, 1);
+	++to->core.generation;
+}
+
+/*
  * Create an indirect block that covers one or more of the elements in the
  * current parent.  Either returns the existing parent with no locking or
  * ref changes or returns the new indirect block locked and referenced
@@ -4117,7 +4144,7 @@ hammer2_chain_create_indirect(hammer2_chain_t *parent, hammer2_key_t create_key,
 	hammer2_blockref_t *base, *bref, bsave, dummy;
 	hammer2_chain_t *chain, *ichain;
 	hammer2_key_t key_beg, key_end, key_next, key = create_key;
-	int ncount, loops, reason, generation, error;
+	int ncount, icount, loops, reason, generation, error;
 	int maxloops = 300000, keybits = create_bits;
 	unsigned int count, nbytes;
 
@@ -4513,6 +4540,9 @@ hammer2_chain_create_indirect(hammer2_chain_t *parent, hammer2_key_t create_key,
 	key_beg = 0;
 	key_end = HAMMER2_KEY_MAX;
 	key_next = 0; /* avoid gcc warnings */
+	base = hammer2_chain_base_and_count(ichain, &icount); /* XXX Linux */
+	if ((ichain->flags & HAMMER2_CHAIN_COUNTEDBREFS) == 0)
+		hammer2_chain_countbrefs(ichain, base, icount);
 	hammer2_spin_ex(&parent->core.spin);
 	loops = 0;
 	reason = 0;
@@ -4561,6 +4591,11 @@ hammer2_chain_create_indirect(hammer2_chain_t *parent, hammer2_key_t create_key,
 		 * chain to obtain definitive state.
 		 */
 		bsave = *bref;
+		/* XXX Linux: (ichain) is out of reach until it is inserted */
+		if (chain == NULL && ichain->core.live_count < icount) {
+			hammer2_chain_move_bref(parent, ichain, &bsave);
+			goto next_key_spinlocked;
+		}
 		if (chain) {
 			/* Use chain already present in the rbtree. */
 			hammer2_chain_ref(chain);
@@ -4868,6 +4903,9 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 	 * exclusively locked, but the caching mechanism for 0-ref children
 	 * does not require a chain lock.
 	 */
+	base = hammer2_chain_base_and_count(parent, &count);	/* XXX Linux */
+	if ((parent->flags & HAMMER2_CHAIN_COUNTEDBREFS) == 0)
+		hammer2_chain_countbrefs(parent, base, count);
 	hammer2_spin_ex(&chain->core.spin);
 
 	key_next = 0;
@@ -4884,6 +4922,16 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 		key_next = bref->key + ((hammer2_key_t)1 << bref->keybits);
 
 		bsave = *bref;
+		if (sub == NULL && parent->core.live_count < count) {
+			/* XXX Linux: cores child first, as a delete's */
+			hammer2_spin_ex(&parent->core.spin);
+			hammer2_chain_move_bref(chain, parent, &bsave);
+			hammer2_spin_unex(&parent->core.spin);
+			if (key_next == 0)
+				break;
+			key_beg = key_next;
+			continue;
+		}
 		if (sub) {
 			hammer2_chain_ref(sub);
 			hammer2_spin_unex(&chain->core.spin);
@@ -5737,6 +5785,8 @@ hammer2_chain_dirents(hammer2_chain_t *parent, hammer2_key_t key,
  * Locate the specified block array element and delete it.  The element
  * must exist.  The spin lock on the related chain must be held.
  *
+ * XXX Linux: (chain) may be NULL, the element is then (obref)'s.
+ *
  * NOTE: live_count was adjusted when the chain was deleted, so it does not
  *	 need to be adjusted when we commit the media change.
  */
@@ -5744,7 +5794,7 @@ void
 hammer2_base_delete(hammer2_chain_t *parent, hammer2_blockref_t *base,
     int count, hammer2_chain_t *chain, hammer2_blockref_t *obref)
 {
-	hammer2_blockref_t *scan, *elm = &chain->bref;
+	hammer2_blockref_t *scan, *elm = chain ? &chain->bref : obref;
 	hammer2_key_t key_next;
 	int i;
 
@@ -5760,7 +5810,7 @@ hammer2_base_delete(hammer2_chain_t *parent, hammer2_blockref_t *base,
 
 	if (i == count || scan->type == HAMMER2_BREF_TYPE_EMPTY ||
 	    scan->key != elm->key ||
-	    ((chain->flags & HAMMER2_CHAIN_BLKMAPUPD) == 0 &&
+	    ((chain == NULL || (chain->flags & HAMMER2_CHAIN_BLKMAPUPD) == 0) &&
 	    scan->keybits != elm->keybits)) {
 		hpanic("delete %s elm %016llx/%d from %s base %016llx/%d "
 		    "not found at %d/%d",
@@ -5785,8 +5835,9 @@ hammer2_base_delete(hammer2_chain_t *parent, hammer2_blockref_t *base,
 		/* fall through */
 	case HAMMER2_BREF_TYPE_DATA:
 		if (parent->bref.leaf_count == HAMMER2_BLOCKREF_LEAF_MAX) {
-			atomic_set_int(&chain->flags,
-			    HAMMER2_CHAIN_HINT_LEAF_COUNT);
+			if (chain)
+				atomic_set_int(&chain->flags,
+				    HAMMER2_CHAIN_HINT_LEAF_COUNT);
 		} else {
 			if (parent->bref.leaf_count)
 				--parent->bref.leaf_count;
@@ -5802,8 +5853,9 @@ hammer2_base_delete(hammer2_chain_t *parent, hammer2_blockref_t *base,
 		if (scan->type == HAMMER2_BREF_TYPE_INODE)
 			break;
 		if (parent->bref.leaf_count == HAMMER2_BLOCKREF_LEAF_MAX) {
-			atomic_set_int(&chain->flags,
-			    HAMMER2_CHAIN_HINT_LEAF_COUNT);
+			if (chain)
+				atomic_set_int(&chain->flags,
+				    HAMMER2_CHAIN_HINT_LEAF_COUNT);
 		} else {
 			if (parent->bref.leaf_count <= scan->leaf_count)
 				parent->bref.leaf_count = 0;
@@ -5813,8 +5865,9 @@ hammer2_base_delete(hammer2_chain_t *parent, hammer2_blockref_t *base,
 		break;
 	case HAMMER2_BREF_TYPE_DIRENT:
 		if (parent->bref.leaf_count == HAMMER2_BLOCKREF_LEAF_MAX) {
-			atomic_set_int(&chain->flags,
-			    HAMMER2_CHAIN_HINT_LEAF_COUNT);
+			if (chain)
+				atomic_set_int(&chain->flags,
+				    HAMMER2_CHAIN_HINT_LEAF_COUNT);
 		} else {
 			if (parent->bref.leaf_count)
 				--parent->bref.leaf_count;
@@ -5835,8 +5888,9 @@ hammer2_base_delete(hammer2_chain_t *parent, hammer2_blockref_t *base,
 	}
 
 	/* Clear appropriate blockmap flags in chain. */
-	atomic_clear_int(&chain->flags,
-	    HAMMER2_CHAIN_BLKMAPPED | HAMMER2_CHAIN_BLKMAPUPD);
+	if (chain)
+		atomic_clear_int(&chain->flags,
+		    HAMMER2_CHAIN_BLKMAPPED | HAMMER2_CHAIN_BLKMAPUPD);
 }
 
 /*
