@@ -26,6 +26,9 @@
 #                  written both where it works, and the flusher finds nothing
 #          append  a file grows in that window of the sync: the copy may hold
 #                  the old size or the new bytes, never the new size over zeros
+#          under   a block is overwritten, the flusher has marked it clean and
+#                  is held ahead of naming its new place, and an fsync of the
+#                  file answers 0: the copy must have the new bytes
 # load   Tasks fsync eight kinds of change beside tasks that only create
 #        (test/commit-group.c), the host destroys the guest at a moment that
 #        moves from round to round, and what was acknowledged is looked for.
@@ -51,7 +54,7 @@ for x in $ARM; do case $x in steps|load) ;; *) echo "COULD-NOT-RUN: no arm $x"; 
 case $ROUNDS$ROOM in *[!0-9]*) echo "COULD-NOT-RUN: H2_ROUNDS and H2_ROOM are numbers"; exit 2 ;; esac
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=4 -o BatchMode=yes"
 W=$(mktemp -d) || exit 2
-trap 'rm -rf "$W"; rm -f "$IMG.cut" "$IMG.range" "$IMG.append"' EXIT
+trap 'rm -rf "$W"; rm -f "$IMG.cut" "$IMG.range" "$IMG.append" "$IMG.under"' EXIT
 nc=0; nf=0; void=
 check() { nc=$((nc + 1)); if [ "$2" = 0 ]; then echo "  ok    $1"; else echo "  FAIL  $1: $3"; nf=$((nf + 1)); fi; }
 cut_power() { virsh destroy $GUEST >/dev/null 2>&1; }
@@ -175,8 +178,21 @@ G
 		sed -n 's/^flusher 0$/  read  range: the flusher was held between two blocks the sync had left/p' "$W/step"
 		mv "$IMG.cut" "$IMG.$m" || cnr "no copy of the image"
 	done
+	step under <<'G'
+P=/sys/module/hammer2/parameters
+fill() { head -c 65536 /dev/zero | tr '\0' $1; }
+n() { dmesg | grep -c "write size held"; }
+fill O > under && sync -f . || { echo "no file"; exit 1; }
+fill N | dd of=under conv=notrunc bs=64k iflag=fullblock 2>/dev/null; was=$(n)
+echo 5000 > $P/wsize_hold_ms; xfs_io -c 'sync_range -w 0 64k' under > /dev/null 2>&1 &
+i=0; while [ $(n) -le $was ]; do [ $i -lt 100 ] || { echo "the flusher was not held"; exit 1; }; sleep 0.1; i=$((i+1)); done
+echo 0 > $P/wsize_hold_ms; sync under; r=$?
+echo "rc $r"
+G
+	check "under: the fsync answers 0" "$rc" "exit $rc"
+	mv "$IMG.cut" "$IMG.under" || cnr "no copy of the image"
 	$SSH "$GUEST_SSH" 'umount /mnt/r' || cnr "umount ahead of the copies"
-	for m in range append; do	# one at a time: they are one PFS on two disks
+	for m in range append under; do	# one at a time: they are one PFS on two disks
 		virsh attach-disk $GUEST "$IMG.$m" vdc --targetbus virtio --serial H2$m >/dev/null 2>&1 || cnr "the copy $m not attached"
 		$SSH "$GUEST_SSH" "i=0; until [ -b /dev/disk/by-id/virtio-H2$m ]; do [ \$i -lt 30 ] || exit 1; sleep 1; i=\$((i+1)); done
 			mount -t hammer2 /dev/disk/by-id/virtio-H2$m@ROOT /mnt/r && cd /mnt/r || exit 1
@@ -185,6 +201,7 @@ G
 		virsh detach-disk $GUEST vdc >/dev/null 2>&1
 		echo "  read  $m: $(cat "$W/copy")"
 		if [ $m = range ]; then grep -qx 'size 131072 first 0 tail 0 .' "$W/copy"
+		elif [ $m = under ]; then grep -qx 'size 65536 first 0 tail 0 .' "$W/copy"
 		else grep -qx 'size \(131072\|135168\) first 65536 tail 0 .' "$W/copy"; fi
 		check "$m: the copy holds what the call answered for" $? "$(cat "$W/copy")"
 		rm -f "$IMG.$m"
