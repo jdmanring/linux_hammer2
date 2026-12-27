@@ -3539,6 +3539,7 @@ hammer2_write_begin(const struct kiocb *iocb,
 	 * order request does not report it.
 	 */
 	bindex = index & ~(pgoff_t)((HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
+again:
 	folio = filemap_alloc_folio(mapping_gfp_mask(mapping) | __GFP_NOWARN,
 	    HAMMER2_PBUFRADIX - PAGE_SHIFT, NULL);
 	if (folio) {
@@ -3595,12 +3596,16 @@ hammer2_write_begin(const struct kiocb *iocb,
 				return (error);
 			}
 			folio_lock(folio);
-			if (folio->mapping != mapping ||
-			    !folio_test_uptodate(folio)) {
+			if (folio->mapping != mapping) {
+				/* Linux: dropped from the cache since */
 				folio_unlock(folio);
 				folio_put(folio);
-				return (folio->mapping != mapping ?
-				    -EAGAIN : -EIO);
+				goto again;
+			}
+			if (!folio_test_uptodate(folio)) {
+				folio_unlock(folio);
+				folio_put(folio);
+				return (-EIO);
 			}
 		}
 	}
