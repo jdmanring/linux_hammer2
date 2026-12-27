@@ -25,6 +25,12 @@ has left memory when the disk stops answering. A user's program is killed
 inside the kernel with the chain's lock held. The repair is to go to the
 function's error exit when the lookup returned no chain and an error.
 
+DragonFly has a sixth in `hammer2_sync_insert()` (`hammer2_synchro.c`), which
+places its parent by a second lookup and does not read the error. A slave's
+index block that fails its check code ends the thread's scan of the slave, the
+master's remaining keys are taken for missing, and the first is created below
+that block. The three ports have no such file.
+
 `h2_bulkfree_sync()` has a relative of it. When its lookup of a live freemap
 leaf fails it prints `live_chain->error`, and `live_chain` is NULL there:
 DragonFly `hammer2_bulkfree.c:1050`, the three ports `:900`. The value to print

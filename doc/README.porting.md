@@ -2119,6 +2119,22 @@ with no master in reach still fails as before. `script/bad-copy.sh`
 drives both ways in, a block that fails its check code on the slave and
 an entry the slave still holds under a directory the master has emptied.
 
+**A change that reached one of master and slave.** The inode's chain sync
+stamps every element with one transaction id, whether or not the change
+before it reached them all, so a slave that failed one, or that made one
+its master failed, reads as equal to the master and a pass that trusts
+equal ids verifies over the difference. An XOP records the elements that
+fed an error. Where some failed and some did not, the PFS carries a bit
+for each SLAVE (`hammer2_pfs.slave_missed`), and the slave's thread owes
+it two passes (`hammer2_thread.missed`) that compare every inode and are
+not skipped as idle. What the master refused is newer on the slave, and a
+snapshot pass keeps what is newer, so these two keep it only if it was
+written at or after the pass before's snapshot; the second pass's is past
+the change, and only that one may verify. A pass that fails counts for
+neither, so a slave with a block it cannot read has every inode compared
+at each poll until it is made again. The bit is in memory: a crash or an
+unmount before the second pass loses it. Upstream has no counterpart.
+
 **An inode removed under a pass.** The thread holds no inode lock while
 it scans, so a frontend can remove an inode, and a sync can write the
 removal, before the pass comes to stamp it. The inode's cluster then

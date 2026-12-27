@@ -153,6 +153,14 @@ in five seconds at most. A pass compares transaction ids and does not
 read a block whose id has not moved, so it does not repair one: delete
 the slave with `pfs-delete` and create it again.
 
+A change that the master or the slave refused alone, for want of space or
+for a bad block, is put right on the slave by its next two passes, which
+compare every inode; the kernel log says "a change reached one of master
+and slave alone". A crash or an unmount before the second loses the
+reminder, and the slave can then differ from the master while its passes
+report it verified. If either volume was full or failing when the machine
+went down, create the slave again.
+
 Before 1.0.182 a directory removed at the moment a pass finished copying
 it could stop the synchronization thread, and with it every `sync` and
 unmount of that cluster until the host was restarted.
