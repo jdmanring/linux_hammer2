@@ -887,9 +887,9 @@ argument.
 2,135 to 2,136 with the volume header's block taken unread: the
 parenthesized `return` of `hammer2_volhdr_folio()`.
 
-2,136 to 2,307 with the speed series. In code the series wrote, the tree's own
-BSD style: 68 prototype arguments without a name, 35 parenthesized `return`s,
-fifty lines continued with four spaces, one `EIO` and one `ENOMEM` returned
+2,136 to 2,309 with the speed series. In code the series wrote, the tree's own
+BSD style: 68 prototype arguments without a name, 36 parenthesized `return`s,
+51 lines continued with four spaces, one `EIO` and one `ENOMEM` returned
 positive, one typedef and one `static __inline`. Two are the checker's reading
 of a macro: the kernel's `DEFINE_READAHEAD()` in `hammer2_io.c`, a declaration
 it takes for a statement, and `HAMMER2_XXH_ROUND()` in `hammer2_xxhash.h`,

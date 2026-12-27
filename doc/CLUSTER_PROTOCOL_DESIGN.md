@@ -972,7 +972,7 @@ reply frame per chain, honoring the window, and closes the transaction
 with the element's final error. **The server resolves the request's
 inode without an XOP.** The request names the inode by number; the
 server resolves it with `hammer2_chain_inode_find()`
-(`hammer2_chain.c:6291`), the nresolve hardlink arm's own path: it tries
+(`hammer2_chain.c:6300`), the nresolve hardlink arm's own path: it tries
 `hammer2_inode_lookup()` (`hammer2_inode.c:807`),
 which finds an inode already in memory and takes no dependency, and on
 a miss finds the inode's chain by `hammer2_chain_lookup()` under the
@@ -990,7 +990,7 @@ but its cluster slot; the call sites are
 `hammer2_xops.c:141, 173, 295, 883, 994` and `hammer2_strategy.c`'s read. One of them indexes by slot:
 `nresolve`'s hardlink arm calls `hammer2_chain_inode_find()` with the
 request's `clindex` on the server's own `pmp` (`hammer2_xops.c:330`),
-which reads that `pmp`'s inode at that slot (`hammer2_chain.c:6325`), so
+which reads that `pmp`'s inode at that slot (`hammer2_chain.c:6334`), so
 the handle's slot is the server's own index for its element, never the
 requester's. **The server takes no inode
 dependency.** When this was written every XOP slept with no bound on any
@@ -1188,7 +1188,7 @@ on a mount opened read-only), so nothing reaches
 `writepages` and no page is left under writeback. A dispatch-time
 refusal in the XOP layer was the first shape and is not the design: a
 strategy write ends its folios only inside its storage function
-(`hammer2_strategy.c:2866`, `:2866`, `:2869`), so a refusal before it
+(`hammer2_strategy.c:2935`, `:2935`, `:2938`), so a refusal before it
 would leave every buffered write under writeback until unmount, and the
 buffered writes and attribute changes dispatch no XOP at all
 (`hammer2_vnops.c` starts one at `:127`, `:526`, `:913`, `:1131`, `:1131`,
@@ -1384,7 +1384,7 @@ rather than from the design document alone.
   its blockmap alone, on a schedule the host's flush sets.**
   `_hammer2_chain_delete_helper()` (`hammer2_chain.c:3973`) and
   `hammer2_chain_rename_obref()` (`:3934`) take that branch when the
-  child is, or was before the rename's delete, `BLKMAPPED` (`:5968`,
+  child is, or was before the rename's delete, `BLKMAPPED` (`:5977`,
   `:2392`; the rename's `obref` is filled only by the delete helper's
   blockmapped arm, `:4030`, and `:3933` asserts the flag is already
   clear), that is, already flushed into the parent on that host; `hammer2_chain_create_indirect()` modifies
@@ -1477,7 +1477,7 @@ rather than from the design document alone.
   `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:5691`).
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
-  collect (`hammer2_strategy.c:2829-2831`), an inode sync clears
+  collect (`hammer2_strategy.c:2898-2900`), an inode sync clears
   `MODIFIED` and on error only prints (`hammer2_inode.c:2679-2702`), and
   the unmount's three syncs run on any superblock
   (`hammer2_vfsops.c:5796-5799`), so what was dirty when the quorum was

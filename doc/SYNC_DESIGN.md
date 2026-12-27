@@ -729,7 +729,7 @@ root chain (`:1070`, `hammer2_ioctl.c:1441-1446`) and no root key. Under these a
 equal: the source is the snapshot, and the thread's round-1 writes touch
 the keys it acted on and the indirect blocks and root above them, while
 a move of a key between indirect blocks keeps the leaf's bref, its
-`modify_tid` included (the collapse, `hammer2_chain.c:5006-5007`; an
+`modify_tid` included (the collapse, `hammer2_chain.c:5015-5016`; an
 indirect block's creation, by its rename and the deletion ahead of it,
 `:4670`; the reconnect of an existing chain, `:3810-3811`), so a root scan's comparison of a leaf
 reads the same. This is the lease's replica, which mounts for the pass
@@ -1370,7 +1370,7 @@ the PFS sync (`hammer2_ioctl.c:1359-1433`), and a writer that took its tid befor
 can land in snapshot N+1 under blocks whose propagated `modify_tid` sits
 below cut N, with no fixed slack bounding a stalled writer
 (`hammer2_flush.c:127-130`, `hammer2.h:1283-1292`,
-`hammer2_chain.c:2825-2835, 3049-3070, 3805-3812, 4394-4405, 5002-5007`).
+`hammer2_chain.c:2825-2835, 3049-3070, 3805-3812, 4394-4405, 5011-5016`).
 `mirror_tid` is stamped at every modify from the device's flush generation
 (`hammer2_chain.c:2016`) and is monotone per device
 (design document, lines 299, 302-306, 332-335, 386-387).
@@ -1418,7 +1418,7 @@ the destroy (`:3973`), the indirect create (`:4166`, its parent, and
 `:4426`, the new indirect block that becomes the moved chains'
 parent), and
 the flush-time blockmap update with mtid 0 (`hammer2_flush.c:1019`) each
-restamp the immediate parent, and the collapse (`hammer2_chain.c:4882`)
+restamp the immediate parent, and the collapse (`hammer2_chain.c:4891`)
 likewise. Higher ancestors follow only through flush propagation: every
 modify sets UPDATE (`hammer2_chain.c:1876-1878`), and flushing a child
 modifies its parent with mtid 0 (`hammer2_flush.c:1019`). A below-threshold
