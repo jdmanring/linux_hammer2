@@ -106,7 +106,7 @@ dmesg | grep -E "cut here|WARNING:|BUG:" | head -n 20 | sed "s/^/klog /"
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
 REMOTE
 down
-v=$(grep -E 'guest (insmod failed|mount failed|remount failed)$' "$T") && {
+v=$(grep -E 'guest (insmod failed|mount failed)$' "$T") && {
 	echo "names: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
 for l in 48 80 200; do want "60 names of $l letters and one hash come out as given" "guest collide $l rc 0\$"; done
 want "a crowded directory lists the names given" 'guest crowd in memory same$'
