@@ -3152,7 +3152,7 @@ hammer2_tagged_bytes(struct inode *inode)
 	struct folio_batch fbatch;
 	struct folio *folio;
 	pgoff_t index, end;
-	u64 bytes;
+	u64 bytes = 0;
 	int tag, i;
 
 	if (size <= 0)
