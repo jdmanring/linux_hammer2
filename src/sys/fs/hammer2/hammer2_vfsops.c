@@ -4172,6 +4172,24 @@ hammer2_remount_pfs(hammer2_pfs_t *pmp)
 }
 
 /*
+ * Linux: give back what this PFS's devices took ahead.  A sync follows, since
+ * only a sync of a PFS writes the volume header that names the freemap; what
+ * the unmount of a device flushes after its last PFS's reaches no header.
+ */
+static void
+hammer2_pfs_ahead_return(hammer2_pfs_t *pmp)
+{
+	hammer2_dev_t *hmp;
+	int i;
+
+	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+		hmp = hammer2_pfs_bdev(pmp, i);
+		if (hmp)
+			hammer2_ahead_return_all(hmp);
+	}
+}
+
+/*
  * XXX Linux: FreeBSD's MNT_UPDATE branch of hammer2_mount(), which is
  * hammer2_remount() there, reached through ->reconfigure rather than
  * through a second call into the mount path.
@@ -4193,8 +4211,7 @@ hammer2_reconfigure(struct fs_context *fc)
 {
 	struct super_block *sb = fc->root->d_sb;
 	hammer2_pfs_t *pmp = MPTOPMP(sb);
-	hammer2_dev_t *hmp;	/* Linux */
-	int rdonly, error, lease, i;
+	int rdonly, error, lease;
 
 	if (!(fc->sb_flags_mask & SB_RDONLY))
 		return (0);
@@ -4232,11 +4249,7 @@ hammer2_reconfigure(struct fs_context *fc)
 			return (error);
 		/* Linux: a root filesystem is powered off from here */
 		hammer2_lk_ex(&hammer2_mntlk);
-		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
-			hmp = hammer2_pfs_bdev(pmp, i);
-			if (hmp)
-				hammer2_ahead_return_all(hmp);
-		}
+		hammer2_pfs_ahead_return(pmp);
 		hammer2_lk_unlock(&hammer2_mntlk);
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
 		hammer2_lk_ex(&hammer2_mntlk);
@@ -5736,6 +5749,7 @@ hammer2_unmount(struct super_block *sb)
 	if (pmp->iroot) {
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
+		hammer2_pfs_ahead_return(pmp);	/* Linux */
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
 	} else {
 		debug_hprintf("no root inode"); /* failed before allocation */
