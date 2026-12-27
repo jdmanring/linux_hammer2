@@ -130,7 +130,8 @@ takes its other path.
 | `copy_file_range`, `sendfile`, `splice` | work, by copying |
 | `FICLONE`, `FIDEDUPERANGE` | `EOPNOTSUPP`; `cp --reflink=always` fails and `--reflink=auto` copies |
 | `RWF_DSYNC`, `RWF_APPEND` | taken |
-| `RWF_NOWAIT`, `RWF_DONTCACHE`, `RWF_ATOMIC`, `MAP_SYNC` | `EOPNOTSUPP` |
+| `RWF_NOWAIT` | a read answers from the page cache or with `EAGAIN`; a buffered write is `EOPNOTSUPP`, as ext4's |
+| `RWF_DONTCACHE`, `RWF_ATOMIC`, `MAP_SYNC` | `EOPNOTSUPP` |
 | `sync_file_range` | taken; as everywhere, it is not a durability call |
 | swap file | `swapon` answers `EINVAL` |
 

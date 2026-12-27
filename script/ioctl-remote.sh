@@ -380,8 +380,9 @@ echo "flush-failed-at-grant $(dmesg | grep -c 'the cache flush')"
 swap "$bad" bad
 dd if=/dev/urandom of=/mnt/h2e/g bs=64k count=4 conv=fsync 2>/dev/null; echo "fsync-on-bad $?"
 # A block written from the page cache fails in the file's own writeback,
-# ahead of the commit that puts the device in error for it.
-sync -f /mnt/h2e 2>/dev/null
+# ahead of the commit that puts the device in error for it.  The commit is
+# an fsync(2): a syncfs(2) would turn the mount read-only.
+sync /mnt/h2e/f 2>/dev/null
 echo "write-failed-lines $(dmesg | grep -c 'a write failed')"
 dmesg | grep -i 'hammer2\|I/O error\|h2ie' | tail -n 25 | sed 's/^/klog-on-bad /'
 awk '$2 == "/mnt/h2e" {print "mount-opts " $4}' /proc/mounts

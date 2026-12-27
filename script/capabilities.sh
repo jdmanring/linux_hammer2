@@ -87,7 +87,7 @@ copy-file-range ok
 sendfile ok
 splice-read ok
 splice-write ok
-read-nowait EOPNOTSUPP
+read-nowait ok
 read-dontcache EOPNOTSUPP
 write-dsync ok
 write-atomic EOPNOTSUPP
