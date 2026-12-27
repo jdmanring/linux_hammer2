@@ -4536,9 +4536,12 @@ hammer2_chain_create_indirect(hammer2_chain_t *parent, hammer2_key_t create_key,
 	 * the new indirect block.
 	 *
 	 * XXX handle flushes.
+	 *
+	 * XXX Linux: over the new block's range.  Upstream asks for every
+	 * entry of the parent and steps over the ones that stay.
 	 */
-	key_beg = 0;
-	key_end = HAMMER2_KEY_MAX;
+	key_beg = key;
+	key_end = key + ((hammer2_key_t)1 << keybits) - 1;
 	key_next = 0; /* avoid gcc warnings */
 	base = hammer2_chain_base_and_count(ichain, &icount); /* XXX Linux */
 	if ((ichain->flags & HAMMER2_CHAIN_COUNTEDBREFS) == 0)
@@ -4744,7 +4747,7 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 	hammer2_blockref_t *chain_base, *base, *bref, bsave;
 	hammer2_key_t key_next, key_beg, key_end;
 	hammer2_chain_t *sub;
-	int generation, error;
+	int generation, error, i;	/* Linux: i */
 	unsigned int chain_count, count;
 
 	/*
@@ -4907,6 +4910,31 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 	if ((parent->flags & HAMMER2_CHAIN_COUNTEDBREFS) == 0)
 		hammer2_chain_countbrefs(parent, base, count);
 	hammer2_spin_ex(&chain->core.spin);
+
+	/*
+	 * XXX Linux: with no child in memory the entries move in the order of
+	 * the table, without a search for each.  What finds no room is left
+	 * to the loop.
+	 */
+	if (RB_EMPTY(&chain->core.rbtree)) {
+		chain_base = &chain->data->npdata[0];
+		hammer2_spin_ex(&parent->core.spin);
+		for (i = 0; i < chain->core.live_zero &&
+		    parent->core.live_count < count; ++i) {
+			if (chain_base[i].type == HAMMER2_BREF_TYPE_EMPTY)
+				continue;
+			hammer2_base_insert(parent, base, count, NULL,
+			    &chain_base[i]);
+			atomic_add_int(&parent->core.live_count, 1);
+			bzero(&chain_base[i], sizeof(chain_base[i]));
+			atomic_add_int(&chain->core.live_count, -1);
+		}
+		if (chain->core.live_count == 0)
+			chain->core.live_zero = 0;
+		++parent->core.generation;
+		++chain->core.generation;
+		hammer2_spin_unex(&parent->core.spin);
+	}
 
 	key_next = 0;
 	key_beg = 0;
