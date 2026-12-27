@@ -2295,7 +2295,8 @@ void hammer2_invalidate_folio(struct folio *, size_t, size_t);	/* Linux */
 bool hammer2_release_folio(struct folio *, gfp_t);	/* Linux */
 u64 hammer2_folio_dirty_bytes(struct folio *);	/* Linux */
 u32 hammer2_folio_write_start(struct folio *, u32);	/* Linux */
-void hammer2_folio_write_done(struct folio *);	/* Linux */
+void hammer2_folio_write_done(struct folio *, size_t);	/* Linux */
+void hammer2_folio_wait(struct folio *, size_t, size_t);	/* Linux */
 int hammer2_strategy_fill(hammer2_inode_t *, struct folio *, hammer2_key_t,
     char *);	/* Linux */
 void hammer2_readahead(struct readahead_control *);	/* Linux */
@@ -2303,7 +2304,7 @@ extern struct workqueue_struct *hammer2_ra_wq;	/* Linux */
 extern unsigned int hammer2_ra_lanes;	/* Linux */
 extern unsigned int hammer2_folio_radix;	/* Linux */
 
-#define HAMMER2_FOLIORADIX_MAX	21	/* Linux: 2 MiB, 32 blocks */
+#define HAMMER2_FOLIORADIX_MAX	20	/* Linux: 1 MiB, 16 blocks */
 
 /* Linux: a folio of several blocks, each read and written by an XOP */
 static inline bool

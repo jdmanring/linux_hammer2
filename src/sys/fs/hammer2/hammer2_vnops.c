@@ -3827,10 +3827,14 @@ again:
 
 	/* what is cached is written where it is, whatever its size */
 	folio = __filemap_get_folio(mapping, index, FGP_LOCK | FGP_WRITE |
-	    FGP_STABLE | (iocb && (iocb->ki_flags & IOCB_DONTCACHE) ?
-	    FGP_DONTCACHE : 0), 0);
-	if (!IS_ERR(folio))
+	    (iocb && (iocb->ki_flags & IOCB_DONTCACHE) ? FGP_DONTCACHE : 0), 0);
+	if (!IS_ERR(folio)) {
+		size_t off = offset_in_folio(folio, pos);
+
+		hammer2_folio_wait(folio, off,
+		    min_t(size_t, len, folio_size(folio) - off));
 		goto found;
+	}
 
 	/*
 	 * Ask for the block, at the block's own index.  The page cache
@@ -4137,7 +4141,7 @@ hammer2_write_big(hammer2_inode_t *ip, struct folio *folio)
 		hammer2_write_block(ip, folio, end,
 		    hammer2_calc_physical(ip, end), NULL, NULL, 0);
 	}
-	hammer2_folio_write_done(folio);
+	hammer2_folio_write_done(folio, folio_size(folio));
 }
 
 static int

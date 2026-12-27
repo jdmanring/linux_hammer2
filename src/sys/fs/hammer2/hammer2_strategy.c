@@ -485,10 +485,12 @@ hammer2_strategy_decode(hammer2_chain_t *focus, const char *data,
 
 /*
  * Linux: a folio of several blocks.  Each block is an XOP of its own, and
- * the low byte of folio->private counts those still out, as erofs counts a
- * folio's parts: only while the folio is locked for its read or under
- * writeback, and it is zero before either ends.  A block that could not be
- * read leaves HAMMER2_FOLIO_BAD beside the count.
+ * the low half word of folio->private tells of those still out, only while
+ * the folio is locked for its read or under writeback; it is zero before
+ * either ends.  A read counts them, as erofs counts a folio's parts, and a
+ * block that could not be read leaves HAMMER2_FOLIO_BAD beside the count.
+ * A write has a bit for each, and HAMMER2_FOLIO_WRITER for the loop that
+ * sends them, so that a writer to the folio waits for its own block alone.
  *
  * The upper half is the map of the dirty blocks, as iomap keeps one, so a
  * write of a few bytes sends one block to a new place and not all of them.
@@ -501,8 +503,9 @@ hammer2_strategy_decode(hammer2_chain_t *focus, const char *data,
  * The kernel counts a dirty folio in full, and so does the reserve, which
  * writes everything back before it refuses (hammer2_enospace_dirty()).
  */
-#define HAMMER2_FOLIO_OUT	0xffL
+#define HAMMER2_FOLIO_OUT	0xffffL
 #define HAMMER2_FOLIO_BAD	0x10000L
+#define HAMMER2_FOLIO_WRITER	0x20000L
 #define HAMMER2_FOLIO_MAP	32
 
 unsigned int hammer2_folio_radix = 20;	/* Linux: a regular file's largest folio */
@@ -603,7 +606,7 @@ hammer2_folio_dirty_bytes(struct folio *folio)
 
 /*
  * Linux: a big folio's writeback begins.  Of the blocks the file reaches,
- * those the map names go out, and the folio's writer has one count too.
+ * those the map names go out.
  */
 u32
 hammer2_folio_write_start(struct folio *folio, u32 reach)
@@ -612,19 +615,42 @@ hammer2_folio_write_start(struct folio *folio, u32 reach)
 
 	if (map)
 		reach &= map;
-	atomic_long_add(hweight32(reach) + 1, hammer2_folio_out(folio));
+	BUILD_BUG_ON(HAMMER2_FOLIORADIX_MAX - HAMMER2_PBUFRADIX > 4);
+	atomic_long_or(reach | HAMMER2_FOLIO_WRITER, hammer2_folio_out(folio));
 	return (reach);
 }
 
-/* Linux: the write of a folio is done, or that of one block of a big one. */
+/*
+ * Linux: the write of a folio is done, or of a big one that of the block at
+ * off, or with off its size that of the loop.
+ */
 void
-hammer2_folio_write_done(struct folio *folio)
+hammer2_folio_write_done(struct folio *folio, size_t off)
 {
-	if (hammer2_folio_big(folio) &&
-	    (atomic_long_dec_return(hammer2_folio_out(folio)) &
-	    HAMMER2_FOLIO_OUT) != 0)
-		return;
+	if (hammer2_folio_big(folio)) {
+		long bit = off == folio_size(folio) ? HAMMER2_FOLIO_WRITER :
+		    BIT(off >> HAMMER2_PBUFRADIX);
+
+		if ((atomic_long_fetch_andnot(bit, hammer2_folio_out(folio)) &
+		    (HAMMER2_FOLIO_OUT | HAMMER2_FOLIO_WRITER)) != bit)
+			return;
+	}
 	folio_end_writeback(folio);
+}
+
+/*
+ * Linux: wait until no block with any of len bytes at off of a locked folio
+ * is out.  The folio's lock keeps a new writeback from starting.  A folio
+ * may be dirtied under writeback: the kernel writes it again.
+ */
+void
+hammer2_folio_wait(struct folio *folio, size_t off, size_t len)
+{
+	if (folio_test_writeback(folio) && (!hammer2_folio_big(folio) ||
+	    (atomic_long_read_acquire(hammer2_folio_out(folio)) &
+	    GENMASK((off + len - 1) >> HAMMER2_PBUFRADIX,
+	    off >> HAMMER2_PBUFRADIX)) != 0))
+		folio_wait_stable(folio);
 }
 
 /* Linux: lay the part of a decoded block that fsize bytes at off cover. */
@@ -1054,16 +1080,19 @@ static void
 hammer2_direct_end_io(struct bio *bio)
 {
 	struct hammer2_wr *wr = container_of(bio, struct hammer2_wr, bio);
-	struct folio *folio = bio_first_folio_all(bio);
+	struct folio_iter fi;
+	struct folio *folio;
 	hammer2_dev_t *hmp = wr->dio->hmp;
 	int gen = wr->gen;
 
+	bio_first_folio(&fi, bio, 0);
+	folio = fi.folio;
 	if (bio->bi_status) {
 		/* the volume flush reads the device's, fsync(2) the file's */
 		mapping_set_error(wr->dio->bdev_file->f_mapping, -EIO);
 		mapping_set_error(folio->mapping, -EIO);
 	}
-	hammer2_folio_write_done(folio);
+	hammer2_folio_write_done(folio, fi.offset);
 	rcu_read_lock();
 	if (llist_add(&wr->node, &hmp->direct_done))
 		queue_work(hammer2_ra_wq, &hmp->direct_work);
@@ -1148,7 +1177,7 @@ hammer2_direct_hold_fn(struct work_struct *work)
 
 /* Linux: the folio's writeback ends here, or with the write in wr. */
 static void
-hammer2_write_end(struct folio *folio, struct hammer2_wr *wr)
+hammer2_write_end(struct folio *folio, loff_t pos, struct hammer2_wr *wr)
 {
 #if defined(HAMMER2_LOCKDEBUG)
 	if (wr && READ_ONCE(hammer2_direct_hold_ms)) {
@@ -1164,7 +1193,7 @@ hammer2_write_end(struct folio *folio, struct hammer2_wr *wr)
 	if (wr)
 		submit_bio(&wr->bio);
 	else
-		hammer2_folio_write_done(folio);
+		hammer2_folio_write_done(folio, pos - folio_pos(folio));
 }
 
 /*
@@ -3112,7 +3141,7 @@ done:
 		 * longer finds the folio tagged finds the bytes here.
 		 */
 		atomic64_add(pblksize, &ip->wb_bytes);
-		hammer2_write_end(folio, wr);	/* XXX Linux: bufdone(bp) */
+		hammer2_write_end(folio, xop->lbase, wr);	/* XXX Linux: bufdone(bp) */
 	} else {
 		hprintf("error %08x at lbase %016llx\n",
 		    error, (long long)xop->lbase);
@@ -3124,7 +3153,7 @@ done:
 		 */
 		mapping_set_error(folio->mapping,
 		    hammer2_vfs_errno(hammer2_error_to_errno(error)));
-		hammer2_write_end(folio, wr);
+		hammer2_write_end(folio, xop->lbase, wr);
 	}
 	for (i = 0; xop->siblings && i < folio_batch_count(xop->siblings); i++)
 		folio_end_writeback(xop->siblings->folios[i]);	/* Linux */
