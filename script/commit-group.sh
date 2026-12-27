@@ -1,0 +1,163 @@
+#!/bin/sh
+# What an fsync that commits a part of the tree leaves on the media.
+#
+# An fsync commits its file and what the file's names depend on, not the whole
+# PFS, so the parts left for a later commit must not be missed by the part that
+# went. Two arms:
+#
+# steps  Each step makes changes that share no inode, fsyncs one of them, and
+#        the host copies the image as it stands, which is what a power cut
+#        would leave (the host keeps every write the guest completed).
+#          tree    X/W/Z moves to q/Z, then X to q/Z/Y/X, and X's old parent
+#                  is fsynced: the second move alone is a loop no path reaches
+#          room K  the fsync of a new file is refused its Kth allocation, and
+#                  the fsync asked again answers 0: the name must be there
+#                  (the next step's first sync is told of the refusal, once)
+#          emerg   files are removed in emergency mode, which edits a
+#                  directory's blocks in place, and a file elsewhere is fsynced
+#          emergoff  the same with the mode turned off ahead of the fsync
+# load   Tasks fsync eight kinds of change beside tasks that only create
+#        (test/commit-group.c), the host destroys the guest at a moment that
+#        moves from round to round, and what was acknowledged is looked for.
+#
+# Every image is read by fsck_hammer2 and h2-dangling.py. The control is a
+# module whose commit takes the marked groups whatever state the PFS is in.
+# H2_ARM ("steps load"), H2_ROUNDS (4), H2_ROOM (10), H2_KO, which must be a
+# HAMMER2_LOCKDEBUG=1 build for the room steps. Needs one guest; exit 2 is
+# could-not-run, 1 a failure.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+KO=${H2_KO:-}
+[ -n "$KO" ] && [ -f "$KO" ] || { echo "COULD-NOT-RUN: H2_KO names no module"; exit 2; }
+export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
+command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
+GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
+IMG=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}/commit-group.img
+U=$HOME/Projects/hammer2-utils-upstream/target/release
+NEWFS=${H2_NEWFS:-$U/newfs_hammer2} FSCK=${H2_FSCK:-$U/fsck_hammer2} SHOW=${H2_SHOW:-$U/hammer2}
+[ -x "$NEWFS" ] && [ -x "$SHOW" ] && [ -x "$FSCK" ] || { echo "COULD-NOT-RUN: no hammer2-utils"; exit 2; }
+ARM=${H2_ARM:-steps load} ROUNDS=${H2_ROUNDS:-4} ROOM=${H2_ROOM:-10}
+for x in $ARM; do case $x in steps|load) ;; *) echo "COULD-NOT-RUN: no arm $x"; exit 2 ;; esac; done
+case $ROUNDS$ROOM in *[!0-9]*) echo "COULD-NOT-RUN: H2_ROUNDS and H2_ROOM are numbers"; exit 2 ;; esac
+SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=4 -o BatchMode=yes"
+W=$(mktemp -d) || exit 2
+trap 'rm -rf "$W"; rm -f "$IMG.cut"' EXIT
+nc=0; nf=0; void=
+check() { nc=$((nc + 1)); if [ "$2" = 0 ]; then echo "  ok    $1"; else echo "  FAIL  $1: $3"; nf=$((nf + 1)); fi; }
+cut_power() { virsh destroy $GUEST >/dev/null 2>&1; }
+cnr() { echo "commit-group: COULD-NOT-RUN: $*"; cut_power; exit 2; }
+up() {
+	virsh start $GUEST >/dev/null 2>&1; i=0
+	until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 2; i=$((i+1)); [ $i -ge 90 ] && cnr "no ssh"; done
+	# One lockdep report turns lockdep off until the next boot.
+	dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
+	[ "$dl" = 0 ] && cnr "lockdep is off on $GUEST since an earlier report"
+	virsh attach-disk $GUEST "$IMG" vdb --targetbus virtio --serial H2GRP >/dev/null 2>&1 &&
+	    $SSH "$GUEST_SSH" 'i=0; until [ -b /dev/disk/by-id/virtio-H2GRP ]; do [ $i -lt 30 ] || exit 1; sleep 1; i=$((i+1)); done' &&
+	    scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$W/commit-group" "$GUEST_SSH:/tmp/" &&
+	    $SSH "$GUEST_SSH" 'dmesg -C; echo h2ring-start > /dev/kmsg; insmod /tmp/h2.ko && mkdir -p /mnt/r && mount -t hammer2 /dev/disk/by-id/virtio-H2GRP@ROOT /mnt/r' ||
+	    cnr "disk, module or mount"
+}
+down() {	# $1: what ran; the guest's own reports, then off
+	$SSH "$GUEST_SSH" 'umount /mnt/r && rmmod hammer2; echo "umount $?"
+		test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+		echo "reports $(dmesg | grep -v "Emergency mode" | grep -c "WARNING\|BUG\|UBSAN\|Oops\|left$")"' > "$W/down" 2>&1
+	sed 's/^/  guest /' "$W/down"
+	grep -q 'ring whole' "$W/down" || { echo "commit-group: COULD-NOT-READ: the guest's kernel ring lost its start marker" >&2; cut_power; exit 2; }
+	grep -qx 'umount 0' "$W/down" && grep -qx 'reports 0' "$W/down"
+	check "$1: unmounted and unloaded with no kernel report" $? "$(tr '\n' ' ' < "$W/down")"
+	virsh shutdown $GUEST >/dev/null 2>&1; i=0
+	while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 1; i=$((i+1)); done
+	[ "$(virsh domstate $GUEST)" = "shut off" ] || cut_power
+}
+image() { rm -f "$IMG"; truncate -s 4G "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || cnr "newfs"; }
+whole() {	# $1 image, $2 what, $3 -b for the newest header alone; both readers of the media
+	"$FSCK" ${3:-} "$1" > "$W/fsck" 2>&1; s=$?
+	check "$2: fsck_hammer2 finds the image sound" $s "exit $s, $(grep -i -m1 'fail\|bad\|error' "$W/fsck")"
+	H2_HAMMER2=$SHOW python3 script/h2-dangling.py "$1" ROOT > "$W/dang" 2>&1; s=$?
+	check "$2: every name has its inode and every inode a path from the root" $s "exit $s, $(grep -m1 . "$W/dang")"
+}
+[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
+cc -Wall -Wextra -O2 -static -o "$W/commit-group" test/commit-group.c || { echo "COULD-NOT-RUN: test/commit-group.c does not compile"; exit 2; }
+echo "commit-group: module $(sha256sum "$KO" | cut -c1-16), arms $ARM"
+
+# One step: $1 its name, stdin its commands, which end by printing "rc N".
+step() {
+	{ echo 'cd /mnt/r || exit 1'; cat; } | timeout 120 $SSH "$GUEST_SSH" sh -s > "$W/step" 2>&1
+	rc=$(sed -n 's/^rc \([0-9]*\)$/\1/p' "$W/step")
+	[ -n "$rc" ] || cnr "step $1: $(tail -n 1 "$W/step")"
+	cp --reflink=auto "$IMG" "$IMG.cut" || cnr "no copy of the image"
+}
+if case " $ARM " in *" steps "*) ;; *) false ;; esac; then
+	image; up
+	step tree <<'G'
+mkdir -p p/X/W/Z/Y q && echo d > p/X/W/keep && sync -f . || exit 1
+mv p/X/W/Z q/Z && mv p/X q/Z/Y/X || exit 1
+sync p; echo "rc $?"
+G
+	check "tree: the fsync answers 0" "$rc" "exit $rc"
+	whole "$IMG.cut" "tree"
+	$SSH "$GUEST_SSH" 'test -e /sys/module/hammer2/parameters/fail_alloc_after' || cnr "the module has no fail_alloc_after: not a HAMMER2_LOCKDEBUG=1 build"
+	k=1; hit=0
+	while [ $k -le "$ROOM" ]; do
+		step "room $k" <<G
+P=/sys/module/hammer2/parameters
+mkdir room$k && { sync -f . 2>/dev/null || sync -f .; } && echo "data $k" > room$k/name$k || exit 1
+echo 1 > \$P/fail_alloc_seen; echo 1 > \$P/fail_alloc_count; echo $k > \$P/fail_alloc_after
+sync room$k/name$k; echo "first \$? left \$(cat \$P/fail_alloc_after)"
+echo 0 > \$P/fail_alloc_after; echo 0 > \$P/fail_alloc_count
+sync room$k/name$k; echo "rc \$?"
+G
+		f=$(sed -n 's/^first \([0-9]* left [0-9]*\)$/\1/p' "$W/step")
+		echo "  read  room $k: first fsync $f, second $rc"
+		case $f in *"left 0") hit=$((hit + 1)) ;; *) break ;; esac	# no such allocation
+		if [ "$rc" = 0 ]; then
+			whole "$IMG.cut" "room $k"
+			"$SHOW" -v show "$IMG.cut" 2>/dev/null | grep -q "filename \"name$k\""
+			check "room $k: the name the second fsync answered for is on the media" $? "not found"
+		fi
+		k=$((k + 1))
+	done
+	[ $hit -gt 0 ] || void="no allocation of a new file's fsync was refused"
+	for m in emerg emergoff; do
+		off=:; [ $m = emergoff ] && off='hammer2 emergency-mode-disable /mnt/r >/dev/null'
+		step $m <<G
+mkdir $m $m.else && echo a > $m.else/f || exit 1
+i=0; while [ \$i -lt 3000 ]; do : > $m/file\$i; i=\$((i+1)); done
+sync -f . && hammer2 emergency-mode-enable /mnt/r >/dev/null || exit 1
+i=0; while [ \$i -lt 3000 ]; do rm $m/file\$i || exit 1; i=\$((i+7)); done
+$off
+chmod 600 $m.else/f && sync $m.else/f; echo "rc \$?"
+hammer2 emergency-mode-disable /mnt/r >/dev/null
+G
+		check "$m: the fsync answers 0" "$rc" "exit $rc"
+		# The tree of an older header holds the blocks the mode edited.
+		whole "$IMG.cut" "$m" -b
+	done
+	down steps
+fi
+
+r=1
+while case " $ARM " in *" load "*) [ $r -le "$ROUNDS" ] ;; *) false ;; esac; do
+	image; up
+	$SSH "$GUEST_SSH" 'mkdir /mnt/r/w && /tmp/commit-group prep /mnt/r/w 3000' > "$W/prep" 2>&1 || cnr "prep: $(tail -n 1 "$W/prep")"
+	$SSH "$GUEST_SSH" '/tmp/commit-group run /mnt/r/w 3000 1 8' > "$W/out" 2>/dev/null & wp=$!
+	i=0; until grep -q '^ack' "$W/out" || [ $i -ge 150 ]; do sleep 0.2; i=$((i+1)); done
+	sleep "$((3 + r * 3 % 8)).$((r * 37 % 100))"
+	cut_power; kill $wp 2>/dev/null; wait $wp 2>/dev/null
+	sed -n 's/^ack \([a-z]* [0-9]*\) \.$/\1/p' "$W/out" > "$W/acked"; a=$(wc -l < "$W/acked")
+	echo "  read  round $r: $a acknowledged, $(sed -n 's/^made \([0-9]*\) \.$/\1/p' "$W/out" | tail -n 1) made; $(cut -d' ' -f1 "$W/acked" | sort | uniq -c | tr -s ' \n' ' ')"
+	[ "$(cut -d' ' -f1 "$W/acked" | sort -u | wc -l)" = 8 ] || void="round $r: a kind of change was never acknowledged"
+	! grep -q '^stopped' "$W/out"; check "round $r: no call failed" $? "$(grep -m1 '^stopped' "$W/out")"
+	whole "$IMG" "round $r"
+	up; scp -q "$W/acked" "$GUEST_SSH:/tmp/" || cnr "scp"
+	timeout 600 $SSH "$GUEST_SSH" '/tmp/commit-group check /mnt/r/w < /tmp/acked' > "$W/read" 2>&1; s=$?
+	grep '^BAD\|^dirren' "$W/read" | sed 's/^/  guest /'
+	[ $s = 0 ] && grep -qx "checked $a" "$W/read"
+	check "round $r: every acknowledged change is on the volume" $? "exit $s, $(tail -n 1 "$W/read")"
+	down "round $r"
+	r=$((r + 1))
+done
+echo "commit-group: $nc check(s), $nf failed"
+[ $nf = 0 ] || exit 1
+[ -z "$void" ] || { echo "commit-group: COULD-NOT-RUN: $void" >&2; exit 2; }
