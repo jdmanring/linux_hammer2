@@ -587,7 +587,7 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 	hammer2_inode_t *dip = VTOI(dir), *nip;
 	struct inode *inode = NULL;
 	struct timespec64 ts;
-	hammer2_tid_t inum;
+	hammer2_tid_t inum, skip;
 	uint64_t mtime;
 	int error;
 
@@ -604,10 +604,20 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 		return (-ENAMETOOLONG);
 
 	hammer2_trans_init(dip->pmp, 0);
-	inum = hammer2_trans_newinum(dip->pmp);
-
 	hammer2_inode_lock(dip, 0);
-	nip = hammer2_inode_create_normal(dip, mode, rdev, idmap, inum, &error);
+	/*
+	 * Linux: a number that a file has is passed by, each time further, so
+	 * that a volume whose root names one too low is written again after a
+	 * few tries.  Upstream answers EEXIST for a name that is not there.
+	 */
+	for (skip = 1; ; skip <<= 1) {
+		inum = hammer2_trans_newinum(dip->pmp);
+		nip = hammer2_inode_create_normal(dip, mode, rdev, idmap, inum,
+		    &error);
+		if (error != HAMMER2_ERROR_EEXIST || skip > U32_MAX)
+			break;
+		hammer2_pfs_raise_inum(dip->pmp, inum + skip);
+	}
 	/*
 	 * Linux: a target the inode cannot hold leaves it here, as upstream's
 	 * hammer2_extend_file() has it leave.  page_symlink() goes straight to

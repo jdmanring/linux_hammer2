@@ -1785,12 +1785,30 @@ hammer2_inode_create_normal(hammer2_inode_t *pip, umode_t mode, dev_t rdev,
 	pip_check_algo = pip->meta.check_algo;
 	pip_inum = (pip == pip->pmp->iroot) ? 1 : pip->meta.inum;
 
+	/*
+	 * XXX Linux: a volume whose root names a number too low gives one
+	 * that a file has, and upstream asserts that none does.  With the
+	 * file in memory the new file's fields went over its own, and the
+	 * refused create then removed it.  It is looked for first, since its
+	 * lock may not be waited for under this directory's, and again after.
+	 */
+	nip = hammer2_inode_lookup(dip->pmp, inum);
+	if (nip) {
+		hammer2_inode_drop(nip);
+		*errorp = HAMMER2_ERROR_EEXIST;
+		return (NULL);
+	}
+
 	/* Create the in-memory inode structure for the specified inode. */
 	nip = hammer2_inode_get(dip->pmp, NULL, inum, -1);
+	if ((nip->flags & HAMMER2_INODE_CREATING) ||
+	    nip->cluster.nchains) {
+		hammer2_inode_unlock(nip);
+		*errorp = HAMMER2_ERROR_EEXIST;
+		return (NULL);
+	}
 	hammer2_inode_lockdep_nest_under(&nip->lock, &pip->lock); /* XXX Linux */
 	nip->comp_heuristic = 0;
-	KKASSERT((nip->flags & HAMMER2_INODE_CREATING) == 0 &&
-	    nip->cluster.nchains == 0);
 	atomic_set_int(&nip->flags, HAMMER2_INODE_CREATING);
 
 	/* Setup the inode meta-data. */
@@ -1878,18 +1896,26 @@ hammer2_inode_create_normal(hammer2_inode_t *pip, umode_t mode, dev_t rdev,
 	 */
 	hammer2_xop_start(&xop->head, &hammer2_inode_create_det_desc);
 	error = hammer2_xop_collect(&xop->head, 0);
-	if (error) {
-		*errorp = error;
-		goto done;
-	}
-
 	/*
 	 * Associate the media chains created by the backend with the
 	 * frontend inode.
 	 */
-	hammer2_inode_repoint(nip, &xop->head.cluster);
-done:
+	if (error == 0)
+		hammer2_inode_repoint(nip, &xop->head.cluster);
 	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
+	/*
+	 * XXX Linux: upstream returns the refused inode, which stays under a
+	 * number that may be another file's until a sync that cannot delete
+	 * it.  It has nothing on media, so it goes here.
+	 */
+	if (error) {
+		*errorp = error;
+		hammer2_inode_forget(nip);
+		atomic_clear_int(&nip->flags,
+		    HAMMER2_INODE_CREATING | HAMMER2_INODE_MODIFIED);
+		hammer2_inode_unlock(nip);
+		nip = NULL;
+	}
 
 	return (nip);
 }

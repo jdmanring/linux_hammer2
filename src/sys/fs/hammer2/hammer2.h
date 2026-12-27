@@ -1502,6 +1502,7 @@ struct hammer2_pfs {
 
 #define HAMMER2_PMPF_SPMP	0x00000001
 #define HAMMER2_PMPF_EMERG	0x00000002
+#define HAMMER2_PMPF_ROOTREAD	0x00000004	/* Linux: iroot->meta read by a mount */
 #define HAMMER2_PMPF_WAITING	0x10000000
 
 #define HAMMER2_CHECK_NULL	0x00000001
@@ -2068,6 +2069,7 @@ void hammer2_pfs_peer_dentries(hammer2_pfs_t *, struct super_block *);
 void hammer2_lease_thr_start(hammer2_pfs_t *);
 void hammer2_lease_reregister(hammer2_pfs_t *, int);	/* Linux */
 void hammer2_lease_p3_answer(hammer2_pfs_t *, unsigned int, int);	/* Linux */
+hammer2_tid_t hammer2_pfs_raise_inum(hammer2_pfs_t *, hammer2_tid_t); /* Linux */
 hammer2_tid_t hammer2_pfs_raise_tid_cut(hammer2_pfs_t *, int, hammer2_tid_t,
     hammer2_tid_t *);	/* Linux */
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,

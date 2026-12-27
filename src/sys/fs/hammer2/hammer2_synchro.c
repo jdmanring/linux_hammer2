@@ -2583,23 +2583,16 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * to it before the level and the commit, whose flush writes it
 		 * to this root.
 		 */
-		hammer2_tid_t cur, want, old;
+		hammer2_tid_t want, old;
 
 		hammer2_inode_lock(snap_pmp->iroot, HAMMER2_RESOLVE_SHARED);
 		want = snap_pmp->iroot->meta.pfs_inum;
 		hammer2_inode_unlock(snap_pmp->iroot);
-		cur = READ_ONCE(pmp->inode_tid);
-		while (cur < want) {
-			old = cmpxchg64(&pmp->inode_tid, cur, want);
-			if (old == cur) {
-				if (hammer2_debug & 0x8000)
-					kprintf("syncsnap: inode numbers clindex %d from %016llx to %016llx\n",
-					    idx, (unsigned long long)cur,
-					    (unsigned long long)want);
-				break;
-			}
-			cur = old;
-		}
+		old = hammer2_pfs_raise_inum(pmp, want);
+		if (old < want && (hammer2_debug & 0x8000))
+			kprintf("syncsnap: inode numbers clindex %d from %016llx to %016llx\n",
+			    idx, (unsigned long long)old,
+			    (unsigned long long)want);
 	}
 	if (verified) {
 		/*
