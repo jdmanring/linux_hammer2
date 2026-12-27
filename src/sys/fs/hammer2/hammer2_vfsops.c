@@ -359,6 +359,13 @@ module_param_named(wsize_hold_ms, hammer2_wsize_hold_ms, uint, 0644);
 static unsigned int hammer2_syncq_hold_ms;
 module_param_named(syncq_hold_ms, hammer2_syncq_hold_ms, uint, 0644);
 /*
+ * XXX Linux: a hold in the sync past the lock of a file's inode and ahead
+ * of the flush of its chains, once, so a block can be written between the
+ * two.  Debug build only; zero holds nothing.
+ */
+static unsigned int hammer2_synclk_hold_ms;
+module_param_named(synclk_hold_ms, hammer2_synclk_hold_ms, uint, 0644);
+/*
  * XXX Linux: a hold in hammer2_vop_ncreate() where the inode was made and
  * its name or target refused, with the directory still locked, so a sync
  * can be aimed there.  Debug build only; zero holds nothing.
@@ -4697,6 +4704,12 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 			dorestart |= 1;
 			continue;
 		}
+
+#if defined(HAMMER2_LOCKDEBUG)
+		if (vp && S_ISREG(vp->i_mode))
+			hammer2_debug_hold(xchg(&hammer2_synclk_hold_ms, 0),
+			    "sync locked inode");
+#endif
 
 		/*
 		 * Ok we have the inode exclusively locked and if vp is
