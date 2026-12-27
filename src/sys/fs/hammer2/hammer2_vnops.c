@@ -3884,6 +3884,7 @@ hammer2_writepages(struct address_space *mapping,
 	hammer2_xop_strategy_t *xop;
 	struct folio *folio = NULL;
 	struct folio_batch siblings;
+	struct blk_plug plug;
 	hammer2_key_t lbase;
 	char *block;
 	bool wrote = false;
@@ -3897,6 +3898,8 @@ hammer2_writepages(struct address_space *mapping,
 	 */
 	if (hammer2_lease_down(ip->pmp))
 		return (-EIO);
+	/* neighbouring blocks go to the device as one request; a sleep sends them */
+	blk_start_plug(&plug);
 	while ((folio = writeback_iter(mapping, wbc, folio, &error)) != NULL) {
 		wrote = true;
 		folio_start_writeback(folio);
@@ -3976,6 +3979,7 @@ hammer2_writepages(struct address_space *mapping,
 			hammer2_xop_order_unlock(ip);
 		error = 0;
 	}
+	blk_finish_plug(&plug);
 	/*
 	 * Linux: the sync reaches an inode's chains through the sync queue
 	 * alone, and the flush stops at an inode it does not find there
