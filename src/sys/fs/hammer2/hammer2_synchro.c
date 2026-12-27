@@ -4675,6 +4675,14 @@ hammer2_sync_insert(hammer2_thread_t *thr,
 				     HAMMER2_LOOKUP_NODIRECT |
 				     HAMMER2_LOOKUP_ALWAYS);
 	KKASSERT(chain == NULL);
+	/*
+	 * XXX Linux: a lookup that failed stopped at a block it could not
+	 * read, and nothing is created below one.  The local scan ends there
+	 * as well, so each of the master's keys beneath it comes here, fails,
+	 * and leaves the pass unverified.
+	 */
+	if (error)
+		goto failed;
 
 	/*
 	 * XXX Linux: a block beneath an inode whose data is embedded.  The
