@@ -1107,7 +1107,8 @@ hammer2_direct_end_io(struct bio *bio)
  * block it has just changed, and a folio written straight to the device is
  * closed to it until the device answers, where the copy into the device's
  * buffer opens it again at once: random 4 KiB overwrites took three times
- * as long.  Appending does not count.
+ * as long.  Appending does not count, nor does a writeback somebody waits
+ * for: the one who changed the block is likely the one who waits.
  */
 static bool
 hammer2_inode_pieces(const hammer2_inode_t *ip)
@@ -3041,7 +3042,7 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 		/* the only element, so the completion below is reached */
 		direct = xop->head.chk_mask == 1U << clindex &&
 		    folio_size(folio) >= HAMMER2_PBUFSIZE &&
-		    !hammer2_inode_pieces(ip);
+		    (xop->waited || !hammer2_inode_pieces(ip));
 	}
 	if (whole)
 		before = hammer2_folio_sample(bio_data, pblksize);

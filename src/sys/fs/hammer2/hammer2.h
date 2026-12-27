@@ -911,6 +911,7 @@ struct hammer2_xop_strategy {
 	struct folio_batch	*siblings;	/* Linux: the block's other folios */
 	char			*block;		/* Linux: a sub-block folio's block, filled once */
 	int			pblksize;	/* Linux: decided once, with block */
+	bool			waited;		/* Linux: an fsync's or a sync's */
 };
 
 struct hammer2_xop_bmap {

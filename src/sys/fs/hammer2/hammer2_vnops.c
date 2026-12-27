@@ -4189,7 +4189,8 @@ module_param_named(write_except, hammer2_write_except, int, 0644);
  */
 static void
 hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
-    int pblksize, struct folio_batch *siblings, char *block, int held)
+    int pblksize, struct folio_batch *siblings, char *block, int held,
+    bool waited)
 {
 	hammer2_xop_strategy_t *xop;
 
@@ -4202,6 +4203,7 @@ hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
 	xop->siblings = siblings;
 	xop->block = block;
 	xop->pblksize = pblksize;
+	xop->waited = waited;
 	xop->lbase = pos;
 	/* the descriptor takes the order, or the caller holds it */
 	hammer2_xop_start_except(&xop->head,
@@ -4216,7 +4218,7 @@ hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
  * folio may reach past the end of the file, where there is nothing to write.
  */
 static void
-hammer2_write_big(hammer2_inode_t *ip, struct folio *folio)
+hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited)
 {
 	loff_t pos = folio_pos(folio), end;
 	u32 map;
@@ -4231,7 +4233,7 @@ hammer2_write_big(hammer2_inode_t *ip, struct folio *folio)
 	for (; map; map &= map - 1) {
 		end = pos + ((loff_t)__ffs(map) << HAMMER2_PBUFRADIX);
 		hammer2_write_block(ip, folio, end,
-		    hammer2_calc_physical(ip, end), NULL, NULL, 0);
+		    hammer2_calc_physical(ip, end), NULL, NULL, 0, waited);
 	}
 	hammer2_folio_write_done(folio, folio_size(folio));
 }
@@ -4298,7 +4300,8 @@ hammer2_writepages(struct address_space *mapping,
 		wrote = true;
 		folio_start_writeback(folio);
 		if (hammer2_folio_big(folio)) {
-			hammer2_write_big(ip, folio);
+			hammer2_write_big(ip, folio,
+			    wbc->sync_mode == WB_SYNC_ALL);
 			error = 0;
 			continue;
 		}
@@ -4358,7 +4361,7 @@ hammer2_writepages(struct address_space *mapping,
 		}
 
 		hammer2_write_block(ip, folio, folio_pos(folio), pblksize,
-		    &siblings, block, held);
+		    &siblings, block, held, wbc->sync_mode == WB_SYNC_ALL);
 		folio_batch_release(&siblings);
 		if (block)
 			hfree(block, M_HAMMER2, HAMMER2_PBUFSIZE);
