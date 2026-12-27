@@ -918,8 +918,14 @@ hammer2_remove_locked(struct inode *dir, struct dentry *dentry,
 		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
 		if (ip) {
 			KKASSERT(ip->vp == inode);
+			/*
+			 * XXX Linux: ahead of the finisher, where upstream
+			 * has it after.  Both are done under the two locks a
+			 * sync takes to flush either inode, and the finisher
+			 * then finds ip queued and leaves the queue's lock.
+			 */
+			hammer2_inode_depend(dip, ip);
 			hammer2_inode_unlink_finisher(ip, NULL);
-			hammer2_inode_depend(dip, ip); /* after modified */
 			/*
 			 * Linux: the VFS copy of the ctime the finisher
 			 * stored on an inode that keeps a link, set under
