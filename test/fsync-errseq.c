@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * fsync-errseq <dir> <fail-cmd> <heal-cmd> orig|484|seek same|other: what each
- * descriptor is told after one fsync fails on the device.
+ * fsync-errseq <dir> <fail-cmd> <heal-cmd> orig|484|seek same|other [<ready-cmd>]:
+ * what each descriptor is told after one fsync fails on the device.
  * script/fsync-errseq.sh runs it, on HAMMER2 and on ext4 over one dm
  * target, and has the readings.
  *
@@ -24,6 +24,9 @@
  * fsync meets the failing device, so the block is in the page cache and not
  * in the file's tree.  Then what read(2) returns of it is compared with what
  * a copy made by SEEK_DATA and SEEK_HOLE takes, and with what FIEMAP lists.
+ *
+ * <ready-cmd> runs once in each sequence, after its first fsyncs and ahead of
+ * the failure.
  *
  * A file is filled with the first letter of its name.  The rewrite's
  * bytes decide which of HAMMER2's writes meets the failing device.  With
@@ -97,6 +100,13 @@ run(const char *cmd)
 	}
 }
 
+static void
+ready(char **v)
+{
+	if (v[6] != NULL)
+		run(v[6]);
+}
+
 static int
 seq484(char **v, int other)
 {
@@ -105,6 +115,7 @@ seq484(char **v, int other)
 	fd = mk(v[1], "s", O_RDWR | O_CREAT, 's');
 	at("w1-fsync"); put("w1-fsync", fsync(fd));
 	close(fd);
+	ready(v);
 	run(v[2]);
 	fd = mk(v[1], "s", O_RDWR, other ? 'S' : 's');
 	at("fdatasync-failing"); put("fdatasync-failing", fdatasync(fd));
@@ -141,6 +152,7 @@ seqseek(char **v)
 		return (2);
 	}
 	put("h-fsync", fsync(fd));
+	ready(v);
 	if (pwrite(fd, b + BLK, BLK, BLK) != BLK) {
 		perror("pwrite");
 		return (2);
@@ -191,11 +203,11 @@ main(int c, char **v)
 	char buf[4096];
 	int A, B, C, D, other;
 
-	if (c != 6 || (strcmp(v[4], "orig") && strcmp(v[4], "484") &&
+	if ((c != 6 && c != 7) || (strcmp(v[4], "orig") && strcmp(v[4], "484") &&
 	    strcmp(v[4], "seek")) ||
 	    (strcmp(v[5], "same") && strcmp(v[5], "other"))) {
 		fprintf(stderr, "usage: fsync-errseq dir fail-cmd heal-cmd "
-		    "orig|484|seek same|other\n");
+		    "orig|484|seek same|other [ready-cmd]\n");
 		return (2);
 	}
 	other = !strcmp(v[5], "other");
@@ -210,6 +222,7 @@ main(int c, char **v)
 	put("setup-fsync-a", fsync(A));
 	put("setup-fsync-b", fsync(B));
 	put("setup-fsync-c", fsync(C));
+	ready(v);
 	memset(buf, other ? 'B' : 'b', sizeof(buf));
 	if (pwrite(B, buf, sizeof(buf), 0) != (ssize_t)sizeof(buf)) {
 		perror("pwrite");

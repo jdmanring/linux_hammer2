@@ -13,7 +13,11 @@
 #   error   dm's error target: every bio fails, reads too. xfstests'
 #           dmerror helpers load this one. The failing fsync fails on a
 #           read its flush needs, no write is lost, and the volume goes
-#           on working.
+#           on working. The read is the freemap's, and an allocator that
+#           holds space it took ahead does without it: the write goes out
+#           and fails, which is the flakey arms' case. So each sequence
+#           runs a bulkfree and drops the caches ahead of the failure,
+#           which gives that space back and leaves the freemap to be read.
 #   flakey  dm-flakey error_writes: writes fail and reads pass, so the
 #           fsync's commit loses blocks. A failed write puts the device
 #           in error (hammer2_devvp_sync()): no volume header is written
@@ -160,7 +164,10 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 		fi
 		printf '#!/bin/sh\ndmsetup suspend --nolockfs h2es && dmsetup load h2es --table "%s" && dmsetup resume h2es\n' "$bad" > /tmp/es-fail
 		printf '#!/bin/sh\ndmsetup suspend --nolockfs h2es && dmsetup load h2es --table "%s" && dmsetup resume h2es\n' "$ok" > /tmp/es-heal
-		chmod +x /tmp/es-fail /tmp/es-heal
+		printf '#!/bin/sh\nhammer2 bulkfree /mnt/es > /dev/null && sync -f /mnt/es && echo 3 > /proc/sys/vm/drop_caches\n' > /tmp/es-give
+		chmod +x /tmp/es-fail /tmp/es-heal /tmp/es-give
+		give=
+		[ $fs = hammer2 ] && [ $tgt = error ] && give=/tmp/es-give
 		dmsetup create h2es --table "$ok" || { echo "$arm $fs dmsetup failed"; exit 9; }
 		[ $fs = hammer2 ] || mkfs.ext4 -q -F /dev/mapper/h2es || { echo "$arm mkfs.ext4 failed"; exit 9; }
 		mount -t $fs /dev/mapper/h2es /mnt/es || { echo "$arm $fs first mount failed"; exit 9; }
@@ -173,7 +180,7 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 			[ $p2 = 0 ] || umount /mnt/es3 2>/dev/null
 		}
 		echo "h2es-arm $arm $fs" > /dev/kmsg
-		/tmp/fsync-errseq /mnt/es /tmp/es-fail /tmp/es-heal $seq $fill 2>&1 | sed "s/^/$arm $fs /"
+		/tmp/fsync-errseq /mnt/es /tmp/es-fail /tmp/es-heal $seq $fill $give 2>&1 | sed "s/^/$arm $fs /"
 		[ $seq = seek ] && {
 			cp /mnt/es/h /tmp/es-h; echo "$arm $fs cp-rc $?"
 			cmp -s /mnt/es/h /tmp/es-h; echo "$arm $fs cp-cmp $?"
@@ -248,7 +255,7 @@ grep -q '^  guest h2es-remote-end$' "$T" || {
 down
 # The exerciser exits 2 when the command that swaps the table fails, and
 # its status is lost in the pipe that prefixes its lines; its message is not.
-v=$(grep -E 'guest (compile failed|no flakey or error target|insmod failed|no hammer2 command|disk . absent|second volume mount failed|.* (dmsetup failed|mkfs.ext4 failed|first mount failed|dmsetup remove failed|log lines unread|/tmp/es-(fail|heal) failed))' "$T") && {
+v=$(grep -E 'guest (compile failed|no flakey or error target|insmod failed|no hammer2 command|disk . absent|second volume mount failed|.* (dmsetup failed|mkfs.ext4 failed|first mount failed|dmsetup remove failed|log lines unread|/tmp/es-(fail|heal|give) failed))' "$T") && {
 	echo "fsync-errseq: COULD-NOT-RUN: $(echo "$v" | head -1 | sed 's/^  guest //')" >&2; exit 2; }
 # One line of the run per call: "<arm> <fs> <step> <rc> <errno name or ->".
 tbl() {	# arm fs: the calls' results in order, on one line
