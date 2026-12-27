@@ -1564,6 +1564,14 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 	 * XXX this isn't being incremental
 	 */
 	hammer2_io_push_bufs(hmp);	/* Linux */
+	/*
+	 * Linux: nothing on the media names these blocks before the header
+	 * does, so they go out beside the file data that went to the device
+	 * without them, to every device at once, and are waited for with it.
+	 */
+	if (!hammer2_dev_in_error(hmp))
+		TAILQ_FOREACH(e, &hmp->devvp_list, entry)
+			hammer2_dev_write_start(e->bdev_file);
 	hammer2_direct_wait(hmp);	/* Linux */
 	if (flush_error == 0 && !hammer2_dev_in_error(hmp) &&	/* Linux */
 	    (hmp->vchain.flags & HAMMER2_CHAIN_VOLUMESYNC))

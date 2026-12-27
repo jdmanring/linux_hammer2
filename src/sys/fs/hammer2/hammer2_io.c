@@ -482,10 +482,10 @@ hammer2_dev_write_add(struct bio *bio, struct block_device *bdev,
  *
  * The folio's lock and its writeback bit keep the flusher's pass over the
  * same mapping and try_to_free_buffers() away from the buffers, so they
- * are not locked one by one.  Returns the core's positive errno.
+ * are not locked one by one.
  */
-int
-hammer2_dev_writeback(struct file *bdev_file)
+void
+hammer2_dev_write_start(struct file *bdev_file)
 {
 	struct address_space *mapping = bdev_file->f_mapping;
 	struct block_device *bdev = file_bdev(bdev_file);
@@ -550,8 +550,15 @@ hammer2_dev_writeback(struct file *bdev_file)
 	if (bio)
 		submit_bio(bio);
 	blk_finish_plug(&plug);
+}
 
-	return (-filemap_fdatawait_range(mapping, 0, LLONG_MAX));
+/* Linux: and wait for it.  Returns the core's positive errno. */
+int
+hammer2_dev_writeback(struct file *bdev_file)
+{
+	hammer2_dev_write_start(bdev_file);
+
+	return (-filemap_fdatawait_range(bdev_file->f_mapping, 0, LLONG_MAX));
 }
 
 /*

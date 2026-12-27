@@ -1999,6 +1999,7 @@ void hammer2_io_discard(hammer2_dev_t *);	/* Linux */
 void hammer2_io_push_bufs(hammer2_dev_t *);	/* Linux */
 int hammer2_bio_wait(struct bio *);	/* Linux */
 int hammer2_dev_cache_flush(struct file *);	/* Linux */
+void hammer2_dev_write_start(struct file *);	/* Linux */
 int hammer2_dev_writeback(struct file *);	/* Linux */
 bool hammer2_io_ahead(hammer2_dev_t *, hammer2_off_t);	/* Linux */
 hammer2_io_t *hammer2_io_direct(hammer2_dev_t *, int, hammer2_off_t);	/* Linux */

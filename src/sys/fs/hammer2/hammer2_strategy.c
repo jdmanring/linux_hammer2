@@ -3127,6 +3127,8 @@ done:
 	if (error == HAMMER2_ERROR_EINPROGRESS)
 		error = HAMMER2_ERROR_EIO;
 
+	if (wr && xop->waited)	/* Linux: as wbc_to_write_flags() */
+		wr->bio.bi_opf |= REQ_SYNC;
 	folio = xop->folio; /* now owned by us */
 	/*
 	 * Linux: an fsync that waited for this folio alone stamps the inode
