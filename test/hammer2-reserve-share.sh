@@ -68,6 +68,14 @@
 #            goes dirty where the block, now 64 KiB, has fifteen clean
 #            ones before it.
 #
+# And one asks it about a folio larger than its blocks, on the volume the
+# last of those three left, its fill removed and freed:
+#
+#   part     44 files of 1 MiB read into the cache, a byte written in each,
+#            which dirties 44 blocks in folios the page cache counts whole,
+#            and then one file written until the volume refuses.  What free
+#            has above root's line afterwards is room the refusal withheld.
+#
 # The exerciser makes the 16,000 rewrites with no process per file, and
 # the flusher's share is raised as above.  Writeback inside the loop is
 # expected here: near the line a write is made data-sync, so the refusals
@@ -300,6 +308,42 @@ small() {
 small warm $D 16000 20480 write
 small map $E 16000 20480
 small grow $F 8000 61440 write 65535
+
+# The larger folio's shape, on $F.
+part() {
+	mp=/mnt/h2ms NF=44
+	mount -t hammer2 $F@ROOT $mp && rm -rf $mp/s $mp/fill.* && mkdir $mp/s &&
+	    tr -d Z < /dev/urandom | head -c $((NF * 1048576)) | split -b 1048576 -a 5 -d - $mp/s/f ||
+	    { echo "multi part VOID setup failed"; return; }
+	for i in 1 2; do sync; hammer2 -s $mp bulkfree $mp > /dev/null 2>&1 || { echo "multi part VOID bulkfree failed"; umount $mp; return; }; done
+	set -- $(margin $mp); f=$2 r=$3
+	i=0
+	while [ $i -lt 30 ] && [ $((f - 2 * r - GAP)) -gt 8388608 ]; do
+		n=$(( (f - 2 * r - GAP) / 2 / 65536 )); [ $n -lt 1 ] && n=1
+		dd if=/dev/urandom of=$mp/fill.$i bs=64k count=$n status=none 2>/dev/null
+		sync
+		i=$((i + 1)); set -- $(margin $mp); f=$2
+	done
+	over=$((f - 2 * r))
+	[ $over -gt $((NF * 1048576)) ] && [ $over -le $((GAP + 8388608)) ] || {
+		echo "multi part VOID $over bytes above twice the reserve after $i fill steps"; umount $mp; return; }
+	sysctl -qw vm.dirty_background_bytes=1600000000 vm.dirty_bytes=2400000000
+	umount $mp; echo 3 > /proc/sys/vm/drop_caches
+	mount -t hammer2 $F@ROOT $mp || { echo "multi part VOID remount failed"; return; }
+	ratio share || { echo "multi part VOID min_ratio did not take"; umount $mp; return; }
+	cat $mp/s/f* > /dev/null; w0=$(written) t0=$(date +%s%N)
+	set -- $(/tmp/h2mmaptest $mp/s/f each 0 $NF write); a=${1:-0}
+	w1=$(written) dty=$(awk '/^Dirty:/ {print $2}' /proc/meminfo)
+	dd if=/dev/urandom of=$mp/last bs=1M 2> /tmp/h2part.err; e=$(grep -ci "no space" /tmp/h2part.err)
+	ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+	sync -f $mp; sr=$?
+	ratio 0
+	left=$(margin $mp | cut -d" " -f1) got=$(stat -c %s $mp/last)
+	umount $mp; echo 3 > /proc/sys/vm/drop_caches; k=0
+	mount -t hammer2 $F@ROOT $mp && { k=$(head -q -c1 $mp/s/f* | tr -cd Z | wc -c); umount $mp; }
+	echo "multi part RESULT files $NF over $over changed $a dirty $dty kB written-before $((w1 - w0)) kB last $got refused $e left $left kept $k sync $sr in $ms ms"
+}
+part
 
 # Two PFS on one volume: C's ROOT and P2, ROOT filled.
 h1='' h2=''

@@ -156,6 +156,35 @@ small_verdicts() {
 	done
 }
 
+# The larger folio's check, from the same script's "multi part" line. The
+# page cache counts a dirty folio whole, and a byte written into a cached
+# folio of 1 MiB needs room for one block, so a refusal judged by the page
+# cache's count left up to a MiB a file free and called the volume full.
+# What is left above root's line may be the last call's own size and the
+# metadata's: 8 MiB. The window is void where the folios were written back,
+# or were not counted whole, before the last file was begun.
+part_verdicts() {
+	pv_in=$(cat)
+	printf '%s\n' "$pv_in" | command grep -q '^multi ' || return 0
+	pv_v=$(printf '%s\n' "$pv_in" | command grep -m1 -e '^multi part VOID' -e '^multi setup VOID')
+	[ -z "$pv_v" ] || { echo "VOID $pv_v"; return 0; }
+	# multi part RESULT files N over O changed A dirty D kB written-before W kB last B refused E left L kept K sync R in T ms
+	set -- $(printf '%s\n' "$pv_in" | command grep -m1 '^multi part RESULT ')
+	if [ $# = 0 ]; then
+		echo "the shape of a byte in each larger folio printed no result"
+	elif [ $# -ne 28 ]; then
+		echo "VOID the part result line has $# fields, not 28"
+	elif [ "$9" != "$5" ] || [ "${23}" != "$5" ] || [ "${25}" != 0 ]; then
+		echo "a byte in each of $5 larger folios: $9 written, ${23} kept, the sync answering ${25}"
+	elif [ "${19}" != 1 ]; then
+		echo "VOID the part shape's last file ended with no refusal"
+	elif [ "${14}" != 0 ] || [ "${11}" -lt $(($5 * 1000)) ]; then
+		echo "VOID the part shape's window: ${11} kB dirty and ${14} kB written before the last file"
+	elif [ "${21}" -gt 8388608 ]; then
+		echo "the volume answered that it was full with ${21} bytes free above root's line"
+	fi
+}
+
 # --selftest: the control this script did not have. Every gate in this
 # tree carries one; the reproducer did not, and its readings are exactly
 # the kind that fail silently. Several have never been observed to take a
@@ -340,6 +369,21 @@ if [ "${1:-}" = "--selftest" ]; then
 	}
 	mcase() { vcase multi_verdicts "the shared-reserve check" "$@"; }
 	scase() { vcase small_verdicts "the small files' check" "$@"; }
+	pcase() { vcase part_verdicts "the larger folio's check" "$@"; }
+	pcase "a volume filled to root's line" pass \
+	    'multi part RESULT files 44 over 54919168 changed 44 dirty 45060 kB written-before 0 kB last 201326592 refused 1 left 1835008 kept 44 sync 0 in 2114 ms'
+	pcase "a volume called full with the folios' room free" fail \
+	    'multi part RESULT files 44 over 54919168 changed 44 dirty 45060 kB written-before 0 kB last 158334976 refused 1 left 43253760 kept 44 sync 0 in 2114 ms'
+	pcase "a changed byte lost" fail \
+	    'multi part RESULT files 44 over 54919168 changed 44 dirty 45060 kB written-before 0 kB last 201326592 refused 1 left 1835008 kept 43 sync 0 in 2114 ms'
+	pcase "the larger folios written back early" void \
+	    'multi part RESULT files 44 over 54919168 changed 44 dirty 45060 kB written-before 45056 kB last 201326592 refused 1 left 1835008 kept 44 sync 0 in 2114 ms'
+	pcase "blocks counted and not folios" void \
+	    'multi part RESULT files 44 over 54919168 changed 44 dirty 2820 kB written-before 0 kB last 201326592 refused 1 left 1835008 kept 44 sync 0 in 2114 ms'
+	pcase "no refusal of the last file" void \
+	    'multi part RESULT files 44 over 54919168 changed 44 dirty 45060 kB written-before 0 kB last 201326592 refused 0 left 1835008 kept 44 sync 0 in 2114 ms'
+	pcase "a part line cut short" void 'multi part RESULT files 44 over 54919168'
+	pcase "no part line beside another shape's" fail 'multi warm VOID remount failed'
 	mr='margin 442856244 free 492978176 reserve 100243865 X 267321344 first 267321344 ok'
 	ok2='2 before, 2 read back, same'
 	cr="multi cluster RESULT $mr second 134021120 ENOSPC written-before-second 0 kB"
@@ -1650,6 +1694,22 @@ elif [ -z "$smvoid" ]; then
 	    sed -n 's/^multi \([a-z]*\) RESULT files [0-9]* over [0-9]* \(accepted [0-9]* refused [0-9]* kept [0-9]*\) .*/\1 \2/p' | paste -sd, - | sed 's/,/, /g')"
 fi
 
+# A byte in each of 44 larger folios, then a file until the refusal: judged,
+# and held when void, as the checks above.
+pav=$(printf '%s\n' "$out" | part_verdicts) ||
+    pav="$pav
+VOID the larger folio's check stopped before judging"
+pavoid=$(printf '%s\n' "$pav" | sed -n 's/^VOID //p')
+pafail=$(printf '%s\n' "$pav" | command grep -v '^VOID ' | command grep .)
+if [ -n "$pafail" ]; then
+	printf '%s\n' "$pafail" | sed 's/^/  FAIL  /'
+	printf '%s\n' "$out" | sed -n 's/^multi part /        part /p'
+	fail=$((fail + 1))
+elif [ -z "$pavoid" ]; then
+	echo "  ok    a volume with room for blocks changed in larger folios was filled to root's line: $(printf '%s\n' "$out" |
+	    sed -n 's/^multi part RESULT .* \(left [0-9]*\) .*/\1/p') bytes"
+fi
+
 # The run marker scopes the two fault counts to this run. A capture that
 # holds everything back to boot cannot attribute anything to this run, so
 # the two counts below would be readings of other runs and the exit
@@ -1695,12 +1755,12 @@ make -s clean >/dev/null 2>&1
 # freemap it holds is the reading a loss is diagnosed from on the host.
 [ "$fail" -eq 0 ] || cp "$IMG" "$IMG.failed"
 [ -z "$mfail" ] || for v in a b c; do cp "$FIXDIR/enospc-share-$v.img" "$FIXDIR/enospc-share-$v.img.failed"; done
-[ -z "$smfail" ] || for v in d e f; do cp "$FIXDIR/enospc-share-$v.img" "$FIXDIR/enospc-share-$v.img.failed"; done
+[ -z "$smfail$pafail" ] || for v in d e f; do cp "$FIXDIR/enospc-share-$v.img" "$FIXDIR/enospc-share-$v.img.failed"; done
 [ "$fail" -gt 0 ] || printf '%s\n' "$out" | command grep -qx 'stream whole' || {
 	echo "enospc: COULD-NOT-READ: the guest's kernel log stream lost records: no stream line" >&2
 	exit 2; }
-[ "$fail" -gt 0 ] || [ -z "$mvoid$smvoid" ] || {
-	printf '%s\n' "$mvoid" "$smvoid" | command grep . | sed 's/^/enospc: COULD-NOT-RUN: /' >&2
+[ "$fail" -gt 0 ] || [ -z "$mvoid$smvoid$pavoid" ] || {
+	printf '%s\n' "$mvoid" "$smvoid" "$pavoid" | command grep . | sed 's/^/enospc: COULD-NOT-RUN: /' >&2
 	exit 2; }
 echo "enospc: filled $SIZE, $fail failure(s)"
 [ "$fail" -eq 0 ]
