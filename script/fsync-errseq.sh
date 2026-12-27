@@ -190,8 +190,8 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 		dmesg | awk -v m="h2es-arm $arm $fs" 'index($0, m) { on = 1 } on' > /tmp/es-klog
 		if [ -s /tmp/es-klog ]; then
 			echo "$arm $fs write-failed-lines $(grep -c 'hammer2: .*a write failed' /tmp/es-klog)"
-			echo "$arm $fs data-error-lines $(grep -c 'hammer2_xop_strategy_write: error' /tmp/es-klog)"
-			echo "$arm $fs check-failed-lines $(grep -c 'hammer2_chain_testcheck: failed' /tmp/es-klog)"
+			echo "$arm $fs data-error-lines $(grep -c 'hammer2_xop_strategy_write[^ ]*: error' /tmp/es-klog)"
+			echo "$arm $fs check-failed-lines $(grep -c 'hammer2_chain_testcheck[^ ]*: failed' /tmp/es-klog)"
 		else
 			echo "$arm $fs log lines unread"
 		fi

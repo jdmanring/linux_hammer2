@@ -3541,7 +3541,7 @@ if [ "$FHOLD" != 0 ]; then
 	kl | awk '
 	    /hammer2: connection device free held/ { h = NR }
 	    /hammer2: connection device free hold ended/ { e = NR }
-	    /hammer2_kill_sb: after unmount:/ { u = NR; clean = /after unmount: 0 inode, 0 chain, 0 modified, 0 dio/ }
+	    /hammer2_kill_sb[^ ]*: after unmount:/ { u = NR; clean = /after unmount: 0 inode, 0 chain, 0 modified, 0 dio/ }
 	    END {
 		print "freehold-pending " (h && u > h ? 1 : 0)
 		print "freehold-unmount " (e && e < u ? "waited" : "ahead")

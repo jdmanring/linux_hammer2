@@ -1236,8 +1236,8 @@ out=$(ssh "$GUEST_SSH" '
 	# a clean run. Counted separately, by the fault lines the module
 	# prints, and asserted below with the rest.
 	if [ -n "$anchor" ]; then
-		m=$(kl | tail -n +"$anchor" | command grep -c "hammer2_chain_testcheck: failed\|device in error, see the message above" || true)
-		echo "module faults $m after the run marker $(kl | tail -n +"$anchor" | command grep -m1 -o "hammer2_chain_testcheck: failed.*\|device in error, see the message above" | cut -c1-90)"
+		m=$(kl | tail -n +"$anchor" | command grep -c "hammer2_chain_testcheck[^ ]*: failed\|device in error, see the message above" || true)
+		echo "module faults $m after the run marker $(kl | tail -n +"$anchor" | command grep -m1 -o "hammer2_chain_testcheck[^ ]*: failed.*\|device in error, see the message above" | cut -c1-90)"
 	else
 		m=0
 		echo "module faults COULD-NOT-RUN the run marker is not in the capture, so nothing can be attributed to this run"
