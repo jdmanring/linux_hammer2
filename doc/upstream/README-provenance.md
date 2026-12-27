@@ -1178,3 +1178,13 @@ the forge API on 2026-12-26: `hammer2_inode_unlink_finisher()` writes the link
 count of 0 and leaves the inode, and neither `hammer2_bulkfree.c` nor the mount
 reads a link count. DragonFly's bug tracker was not searched, for the reason
 above. Driven on this port alone, by `script/nameless.sh`.
+
+## hammer2_chain-last-drop-uncounted-lock
+
+`dragonfly-hammer2_chain-last-drop-uncounted-lock.md`, a finding with its
+repair in the text, for DragonFly and the three ports. Read on 2026-12-27
+through the forge API at DragonFly `67ef6765af9f`; the three ports were read
+in local clones, whose code for it is the same. DragonFly's bug tracker was
+not searched, for the reason above. Not reproduced anywhere on released code:
+both crashes on record are of this port's development tree, with a change
+that has not shipped.

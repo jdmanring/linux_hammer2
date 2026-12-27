@@ -884,6 +884,9 @@ unnamed prototype arguments and one parenthesized `return`.
 one typedef more, for the list the scan hands to the ioctl, and one prototype
 argument.
 
+2,135 to 2,136 with the volume header's block taken unread: the
+parenthesized `return` of `hammer2_volhdr_folio()`.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
