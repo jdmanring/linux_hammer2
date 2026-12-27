@@ -2709,27 +2709,58 @@ hammer2_inode_chain_sync_flush(hammer2_inode_t *ip, int flags)
 }
 
 /*
+ * XXX Linux: true where the inode's one element is the PFS's one master, on a
+ * disk of this host.  No quorum is counted and no peer, slave or lease has to
+ * hear of a change of its place in the index, so the sync changes that with
+ * no XOP around it.
+ */
+static bool
+hammer2_inode_alone(const hammer2_inode_t *ip)
+{
+	hammer2_pfs_t *pmp = ip->pmp;
+
+	return (ip->cluster.nchains == 1 && pmp->pfs_nmasters <= 1 &&
+	    pmp->pfs_types[0] == HAMMER2_PFSTYPE_MASTER &&
+	    !READ_ONCE(pmp->lease_replica) && !READ_ONCE(pmp->lease_holder) &&
+	    hammer2_pfs_bdev(pmp, 0));
+}
+
+/*
  * When an inode is flagged INODE_CREATING its chains have not actually
  * been inserting into the on-media tree yet.
  *
  * XXX Linux: (cursorp), where not NULL, is hammer2_sync_insert()'s, the block
- * the insert before this one ended at.
+ * the insert before this one ended at.  It is a block of the lone element's.
+ * The inode's order is taken without an XOP too: a write of the file's blocks
+ * may run, and changes the chain that goes in here.
  */
 int
 hammer2_inode_chain_ins(hammer2_inode_t *ip, hammer2_chain_t **cursorp)
 {
 	hammer2_xop_create_t *xop;
+	hammer2_chain_t *chain;		/* Linux */
 	int error = 0;
 
 	if (ip->flags & HAMMER2_INODE_CREATING) {
 		atomic_clear_int(&ip->flags, HAMMER2_INODE_CREATING);
+		if (hammer2_inode_alone(ip) &&
+		    hammer2_xop_order_lock(ip)) {	/* XXX Linux */
+			error = hammer2_inode_insert_chain(ip, 0,
+			    hammer2_trans_sub(ip->pmp), cursorp, &chain);
+			if (chain) {
+				hammer2_chain_unlock(chain);
+				hammer2_chain_drop(chain);
+			}
+			hammer2_xop_order_unlock(ip);
+			goto done;
+		}
 		xop = hammer2_xop_alloc(ip, HAMMER2_XOP_MODIFYING);
 		xop->lhc = ip->meta.inum;
 		xop->flags = 0;
-		xop->cursorp = cursorp;		/* XXX Linux */
 		hammer2_xop_start(&xop->head, &hammer2_inode_create_ins_desc);
 		error = hammer2_xop_collect(&xop->head, 0);
 		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
+done:
 		if (error == HAMMER2_ERROR_ENOENT)
 			error = 0;
 		if (error) {
@@ -2754,14 +2785,12 @@ hammer2_inode_chain_ins(hammer2_inode_t *ip, hammer2_chain_t **cursorp)
  *	 to prevent the vnode reclaim code from trying to delete it twice.
  *
  * XXX Linux: an inode with no vnode, whose lock the caller holds, is reached
- * by no other operation, so there is none to be ordered against.  Where its
- * one element is a master on a disk of this host, no peer and no slave either
- * has to hear of it, and the element is asked without an XOP.
+ * by no other operation, so there is none to be ordered against, and where it
+ * is alone (hammer2_inode_alone()) its element is asked without an XOP.
  */
 int
 hammer2_inode_chain_des(hammer2_inode_t *ip, hammer2_chain_t **heldp)
 {
-	hammer2_pfs_t *pmp = ip->pmp;	/* Linux */
 	hammer2_xop_destroy_t *xop;
 	int error = 0;
 	int xop_flags = ip->flags & (HAMMER2_INODE_DELETING |
@@ -2770,12 +2799,10 @@ hammer2_inode_chain_des(hammer2_inode_t *ip, hammer2_chain_t **heldp)
 	if (ip->flags & HAMMER2_INODE_DELETING) {
 		atomic_clear_int(&ip->flags,
 		    HAMMER2_INODE_DELETING | HAMMER2_INODE_ISUNLINKED);
-		if (ip->vp == NULL && ip->cluster.nchains == 1 &&
-		    !READ_ONCE(pmp->lease_replica) &&
-		    pmp->pfs_types[0] == HAMMER2_PFSTYPE_MASTER &&
-		    hammer2_pfs_bdev(pmp, 0)) {		/* XXX Linux */
+		if (ip->vp == NULL &&
+		    hammer2_inode_alone(ip)) {		/* XXX Linux */
 			error = hammer2_inode_destroy_chain(ip, 0,
-			    hammer2_trans_sub(pmp), heldp);
+			    hammer2_trans_sub(ip->pmp), heldp);
 		} else {
 			xop = hammer2_xop_alloc(ip, HAMMER2_XOP_MODIFYING);
 			hammer2_xop_start(&xop->head,

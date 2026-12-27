@@ -866,7 +866,6 @@ struct hammer2_xop_create {
 	hammer2_inode_meta_t	meta;
 	hammer2_key_t		lhc;
 	int			flags;
-	hammer2_chain_t		**cursorp;	/* Linux: hammer2_sync_insert() */
 };
 
 struct hammer2_xop_destroy {
@@ -2331,6 +2330,8 @@ void hammer2_xop_inode_create(hammer2_xop_t *, void *, int);
 void hammer2_inum_unclear(hammer2_pfs_t *);	/* Linux */
 void hammer2_xop_inode_create_det(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_create_ins(hammer2_xop_t *, void *, int);
+int hammer2_inode_insert_chain(hammer2_inode_t *, int, hammer2_tid_t,
+    hammer2_chain_t **, hammer2_chain_t **);	/* Linux */
 int hammer2_inode_destroy_chain(hammer2_inode_t *, int, hammer2_tid_t,
     hammer2_chain_t **);	/* Linux */
 void hammer2_xop_inode_destroy(hammer2_xop_t *, void *, int);

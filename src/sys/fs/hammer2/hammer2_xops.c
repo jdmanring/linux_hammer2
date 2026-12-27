@@ -1355,14 +1355,20 @@ fail:
 
 /*
  * Take a detached chain and insert it into the topology.
+ *
+ * XXX Linux: the XOP's body, which hammer2_inode_chain_ins() also calls with
+ * no XOP.  The inode's chain is returned locked, NULL where there is none.
+ * (cursorp), where not NULL, is hammer2_sync_insert()'s: the block the insert
+ * before this one ended at, with a reference and its data held.
  */
-void
-hammer2_xop_inode_create_ins(hammer2_xop_t *arg, void *scratch, int clindex)
+int
+hammer2_inode_insert_chain(hammer2_inode_t *ip, int clindex,
+    hammer2_tid_t mtid, hammer2_chain_t **cursorp, hammer2_chain_t **chainp)
 {
-	hammer2_xop_create_t *xop = &arg->xop_create;
+	const hammer2_key_t lhc = ip->meta.inum;
 	hammer2_chain_t *parent, *chain;
 	hammer2_key_t key_next;
-	int error, how, flags;
+	int error, how;
 
 	/*
 	 * (parent) will be the insertion point for inode under iroot.
@@ -1383,13 +1389,13 @@ hammer2_xop_inode_create_ins(hammer2_xop_t *arg, void *scratch, int clindex)
 	 * then as when its range ends short of the key the way down is taken.
 	 */
 	parent = NULL;
-	if (xop->cursorp && *xop->cursorp) {
-		parent = *xop->cursorp;
-		*xop->cursorp = NULL;
+	if (cursorp && *cursorp) {
+		parent = *cursorp;
+		*cursorp = NULL;
 		hammer2_chain_lock(parent, HAMMER2_RESOLVE_ALWAYS);
 		hammer2_chain_unhold(parent);
 		if ((parent->flags & HAMMER2_CHAIN_DELETED) == 0 &&
-		    ((xop->lhc ^ parent->bref.key) >> parent->bref.keybits) ==
+		    ((lhc ^ parent->bref.key) >> parent->bref.keybits) ==
 		    0) {
 			how = 0;
 		} else {
@@ -1400,7 +1406,7 @@ hammer2_xop_inode_create_ins(hammer2_xop_t *arg, void *scratch, int clindex)
 	}
 again:
 	if (parent == NULL)
-		parent = hammer2_inode_chain(xop->head.ip1->pmp->iroot, clindex,
+		parent = hammer2_inode_chain(ip->pmp->iroot, clindex,
 		    HAMMER2_RESOLVE_ALWAYS | how);
 	if (parent == NULL) {
 		error = HAMMER2_ERROR_EIO;
@@ -1408,8 +1414,8 @@ again:
 		goto fail;
 	}
 
-	chain = hammer2_chain_lookup(&parent, &key_next, xop->lhc, xop->lhc,
-	    &error, how ? HAMMER2_LOOKUP_SHARED : 0);
+	chain = hammer2_chain_lookup(&parent, &key_next, lhc, lhc, &error,
+	    how ? HAMMER2_LOOKUP_SHARED : 0);
 	if (how && chain == NULL && error == 0) {
 		hammer2_chain_unlock(parent);
 		hammer2_chain_lock(parent, HAMMER2_RESOLVE_ALWAYS);
@@ -1420,12 +1426,12 @@ again:
 			how = 0;
 			goto again;
 		}
-		chain = hammer2_chain_lookup(&parent, &key_next, xop->lhc,
-		    xop->lhc, &error, 0);
+		chain = hammer2_chain_lookup(&parent, &key_next, lhc, lhc,
+		    &error, 0);
 	}
 	if (chain) {
 		/* XXX not an error where an earlier try inserted this one */
-		error = chain == xop->head.ip1->cluster.array[clindex].chain ?
+		error = chain == ip->cluster.array[clindex].chain ?
 		    0 : HAMMER2_ERROR_EEXIST;
 		goto fail;
 	}
@@ -1439,8 +1445,7 @@ again:
 	 * store of the meta-data after this, which a new inode always owes
 	 * and which answers for a block that cannot be read.
 	 */
-	chain = hammer2_inode_chain(xop->head.ip1, clindex,
-	    HAMMER2_RESOLVE_NEVER);
+	chain = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_NEVER);
 	if (chain == NULL) {
 		error = HAMMER2_ERROR_EIO;
 		chain = NULL;
@@ -1455,24 +1460,34 @@ again:
 	 * XXX Linux: where every number that shares an index block with this
 	 * one is handed out, the rest are on their way behind it.
 	 */
-	flags = xop->flags;
-	if (READ_ONCE(xop->head.ip1->pmp->inode_tid) >
-	    (xop->lhc | (HAMMER2_IND_COUNT_NOM - 1)))
-		flags |= HAMMER2_INSERT_RUN;
-	error = hammer2_chain_create(&parent, &chain, NULL, xop->head.ip1->pmp,
-	    HAMMER2_METH_DEFAULT, xop->lhc, 0, HAMMER2_BREF_TYPE_INODE,
-	    HAMMER2_INODE_BYTES, xop->head.mtid, 0, flags);
+	error = hammer2_chain_create(&parent, &chain, NULL, ip->pmp,
+	    HAMMER2_METH_DEFAULT, lhc, 0, HAMMER2_BREF_TYPE_INODE,
+	    HAMMER2_INODE_BYTES, mtid, 0, READ_ONCE(ip->pmp->inode_tid) >
+	    (lhc | (HAMMER2_IND_COUNT_NOM - 1)) ? HAMMER2_INSERT_RUN : 0);
 	/* XXX Linux: referenced, and its data held, for the next insert */
-	if (error == 0 && xop->cursorp &&
+	if (error == 0 && cursorp &&
 	    parent->bref.type == HAMMER2_BREF_TYPE_INDIRECT) {
 		hammer2_chain_ref_hold(parent);
-		*xop->cursorp = parent;
+		*cursorp = parent;
 	}
 fail:
 	if (parent) {
 		hammer2_chain_unlock(parent);
 		hammer2_chain_drop(parent);
 	}
+	*chainp = chain;
+	return (error);
+}
+
+void
+hammer2_xop_inode_create_ins(hammer2_xop_t *arg, void *scratch, int clindex)
+{
+	hammer2_xop_create_t *xop = &arg->xop_create;
+	hammer2_chain_t *chain;
+	int error;
+
+	error = hammer2_inode_insert_chain(xop->head.ip1, clindex,
+	    xop->head.mtid, NULL, &chain);
 	hammer2_xop_feed(&xop->head, chain, clindex, error);
 	if (chain) {
 		hammer2_chain_unlock(chain);
