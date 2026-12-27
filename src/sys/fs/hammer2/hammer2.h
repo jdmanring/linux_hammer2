@@ -526,6 +526,7 @@ struct hammer2_inode {
 	 * inode lock into a poll with a tick of latency.
 	 */
 	hammer2_lkc_t		syncq_cv;
+	atomic64_t		wb_bytes;	/* Linux: written, not flushed */
 	hammer2_mtx_t		truncate_lock;	/* prevent truncates */
 	hammer2_spin_t		cluster_spin;	/* update cluster */
 	hammer2_cluster_t	cluster;
