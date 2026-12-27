@@ -2649,19 +2649,22 @@ hammer2_chain_repchange(hammer2_chain_t *parent, hammer2_chain_t *chain)
  * after that one more is at each step.  Entries that share a device block, as
  * sixty-four inodes do, count once.  The parent is locked, so its table
  * stands.
+ *
+ * With "one" the caller looks up a single key and no scan came by the entry
+ * before it: an inode of a directory just listed.
  */
 #define HAMMER2_SCAN_AHEAD	16
 
 static void
 hammer2_chain_ahead(hammer2_chain_t *parent, const hammer2_blockref_t *base,
-    int i, int count, hammer2_key_t key_end)
+    int i, int count, hammer2_key_t key_end, bool one)
 {
 	const hammer2_off_t mask = ~(hammer2_off_t)HAMMER2_PBUFMASK64;
 	hammer2_off_t last = base[i].data_off & mask;
 	struct blk_plug plug;
 	int type = base[i].type, n = 0;
 
-	if (i && (base[i - 1].data_off & mask) == last)
+	if (!one && i && (base[i - 1].data_off & mask) == last)
 		return;		/* asked for with the entry before */
 	if (!hammer2_io_ahead(parent->hmp, last)) {
 		i += HAMMER2_SCAN_AHEAD;
@@ -2748,6 +2751,7 @@ hammer2_chain_lookup_core(hammer2_chain_t **parentp, hammer2_key_t *key_nextp,
 	int how_maybe = HAMMER2_RESOLVE_MAYBE;
 	int how_ind;	/* XXX Linux: an indirect block's lock, see below */
 	int how, generation, count = 0, maxloops = 300000;
+	bool one;	/* Linux: a single key is looked up */
 
 	if (flags & HAMMER2_LOOKUP_ALWAYS) {
 		how_maybe = how_always;
@@ -2946,10 +2950,12 @@ again:
 		    (how_maybe & HAMMER2_RESOLVE_SHARED);
 	if (chain == NULL) {
 		hammer2_spin_unsh(&parent->core.spin);
-		if ((flags & HAMMER2_LOOKUP_AHEAD) &&	/* Linux */
-		    bsave.type == HAMMER2_BREF_TYPE_INDIRECT)
+		one = key_beg == key_end;	/* Linux */
+		if ((flags & HAMMER2_LOOKUP_AHEAD) &&
+		    (bsave.type == HAMMER2_BREF_TYPE_INDIRECT ||
+		    (one && bsave.type == HAMMER2_BREF_TYPE_INODE)))
 			hammer2_chain_ahead(parent, base, bref - base, count,
-			    key_end);
+			    one ? HAMMER2_KEY_MAX : key_end, one);
 		if (bsave.type == HAMMER2_BREF_TYPE_INDIRECT ||
 		    bsave.type == HAMMER2_BREF_TYPE_FREEMAP_NODE)
 			chain = hammer2_chain_get(parent, generation, &bsave,
@@ -3349,7 +3355,8 @@ again:
 			hammer2_spin_unsh(&parent->core.spin);
 			if (flags & HAMMER2_LOOKUP_AHEAD)	/* Linux */
 				hammer2_chain_ahead(parent, base,
-				    bref_ptr - base, count, HAMMER2_KEY_MAX);
+				    bref_ptr - base, count, HAMMER2_KEY_MAX,
+				    false);
 			chain = hammer2_chain_get(parent, generation, bref,
 			    how);
 			if (chain == NULL)

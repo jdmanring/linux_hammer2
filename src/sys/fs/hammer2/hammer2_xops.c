@@ -272,7 +272,20 @@ hammer2_xop_nresolve(hammer2_xop_t *arg, void *scratch, int clindex)
 	hammer2_key_t lhc, key_next;
 	const char *name;
 	size_t name_len;
-	int error;
+	unsigned long listed = READ_ONCE(dip->listed);	/* XXX Linux */
+	int error, ahead = 0;
+
+	/*
+	 * XXX Linux: ls -l and find look up each name they have just listed.
+	 * The order is the names' hash and says nothing of the inodes, whose
+	 * blocks were read one at a time; within a second of a listing, or of
+	 * the lookup before, the blocks that follow are asked for as well.
+	 */
+	if (listed && time_before(jiffies, listed + HZ)) {
+		ahead = HAMMER2_LOOKUP_AHEAD;
+		if (listed != (jiffies | 1))
+			WRITE_ONCE(dip->listed, jiffies | 1);
+	}
 
 	chain = NULL;
 	name = xop->head.name1;
@@ -315,7 +328,8 @@ hammer2_xop_nresolve(hammer2_xop_t *arg, void *scratch, int clindex)
 		if (chain->bref.type == HAMMER2_BREF_TYPE_DIRENT) {
 			lhc = chain->bref.embed.dirent.inum;
 			error = hammer2_chain_inode_find(chain->pmp, dip, lhc,
-			    clindex, HAMMER2_LOOKUP_SHARED, &parent, &chain);
+			    clindex, HAMMER2_LOOKUP_SHARED | ahead, &parent,
+			    &chain);
 		}
 	} else if (chain && error == 0) {
 		error = chain->error;

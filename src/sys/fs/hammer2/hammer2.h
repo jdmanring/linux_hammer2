@@ -538,6 +538,7 @@ struct hammer2_inode {
 	hammer2_cluster_t	cluster;
 	hammer2_cluster_item_t	ccache[HAMMER2_MAXCLUSTER];
 	int			ccache_nchains;
+	unsigned long		listed;		/* Linux: jiffies of a listing */
 	hammer2_chain_t		*name_parent;	/* Linux: hammer2_xop_nresolve() */
 	hammer2_inode_meta_t	meta;		/* copy of meta-data */
 	hammer2_pfs_t		*pmp;		/* PFS mount */

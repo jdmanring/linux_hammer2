@@ -633,6 +633,8 @@ hammer2_vop_readdir(struct file *file, struct dir_context *ctx)
 		error = 0;
 		hammer2_dirpos_set(file, ctx, HAMMER2_DIRHASH_USERMSK, is32);
 	}
+	if (emitted)	/* Linux: the names looked up next, see nresolve */
+		WRITE_ONCE(ip->listed, jiffies | 1);
 	hammer2_inode_unlock(ip);
 	hfree(brefs, M_HAMMER2, HAMMER2_READDIR_BREFS * sizeof(*brefs));
 
