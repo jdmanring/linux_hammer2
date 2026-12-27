@@ -3525,6 +3525,12 @@ hammer2_evict_inode(struct inode *inode)
 	    HAMMER2_INODE_ISUNLINKED) {
 		atomic_set_int(&ip->flags, HAMMER2_INODE_DELETING);
 		hammer2_inode_delayed_sideq(ip);
+		/*
+		 * Alone in its group its name is gone from the media and it
+		 * is not: a crash leaves it there for good, so it goes with
+		 * whatever is committed next.
+		 */
+		hammer2_sync_mark(ip->pmp, ip, 1);
 	}
 	ip->vp = NULL;
 	hammer2_inode_unlock(ip);
@@ -4979,6 +4985,7 @@ hammer2_sync_error(hammer2_pfs_t *pmp, hammer2_inode_t *ip, int error)
 /*
  * Linux: mark for the next sync the group (ip) is in, or without one the
  * oldest groups until they hold (max) inodes, and return how many they hold.
+ * With both the group is marked if it holds no more than (max).
  * A group is what upstream's hammer2_inode_depend() and hammer2_inode_lock4()
  * put together because the media must show all of it or none: a new inode
  * with its directory, a rename's two directories with what it moved.  An
@@ -4994,8 +5001,9 @@ hammer2_sync_mark(hammer2_pfs_t *pmp, hammer2_inode_t *ip, long max)
 	hammer2_spin_ex(&pmp->list_spin);
 	if (ip) {
 		if (ip->flags & HAMMER2_INODE_SIDEQ) {
-			ip->depend->pass2 = 1;
 			n = ip->depend->count;
+			if (max == 0 || n <= max)
+				ip->depend->pass2 = 1;
 		}
 	} else {
 		TAILQ_FOREACH(depend, &pmp->depq, entry) {

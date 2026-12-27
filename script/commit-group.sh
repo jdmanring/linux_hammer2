@@ -16,6 +16,9 @@
 #          emerg   files are removed in emergency mode, which edits a
 #                  directory's blocks in place, and a file elsewhere is fsynced
 #          emergoff  the same with the mode turned off ahead of the fsync
+#          gone    a file is removed while it is open, its directory is
+#                  fsynced, the file is closed and a file elsewhere is
+#                  fsynced: no inode without a name may be left
 #          range   a file is overwritten between the sync's writeback of it
 #                  and the lock of its inode; then the flusher, held between
 #                  its blocks, has written the first, and msync(2) of that one
@@ -141,6 +144,13 @@ G
 		# The tree of an older header holds the blocks the mode edited.
 		whole "$IMG.cut" "$m" -b
 	done
+	step gone <<'G'
+mkdir gone gone.else && echo a > gone.else/f && head -c 1048576 /dev/urandom > gone/f && sync -f . || exit 1
+exec 3< gone/f; rm gone/f && sync gone; s=$?; exec 3<&-
+[ $s = 0 ] && chmod 600 gone.else/f && sync gone.else/f; echo "rc $?"
+G
+	check "gone: the fsyncs answer 0" "$rc" "exit $rc"
+	whole "$IMG.cut" "gone"
 	for m in range append; do
 		if [ $m = range ]; then n=1; else n=2; fi
 		step $m <<G

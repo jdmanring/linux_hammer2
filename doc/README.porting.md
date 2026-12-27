@@ -612,11 +612,14 @@ for two syncs of some 30,000 inodes each, about three seconds. The syncer
 commits in the same way, 2,048 inodes at a time, and lets the waiting
 `fsync` calls go between two batches.
 
-Three things make a part safe. A directory that changes its parent has
+Four things make a part safe. A directory that changes its parent has
 its group marked at the rename, since a later move may be valid only after
 it and share no inode with it. An `fsync` queues its file before the
 commit, whose pages a writeback may have written without having queued it
-yet. And the commit is of everything (`hammer2_sync_whole()`) for a
+yet. An inode whose last name went to the media in an earlier commit goes
+with whatever is committed after its eviction, since a crash before then
+leaves it there with no name and nothing to free it. And the commit is of
+everything (`hammer2_sync_whole()`) for a
 cluster of several elements, for a lease holder, after a sync that left an
 inode out for want of room, and on a device that is or was in emergency
 mode: in the last two a group is not whole by itself. `sync(2)`,
