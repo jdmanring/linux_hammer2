@@ -12,6 +12,12 @@
 #            the count right after some are removed.
 #   saves    32 tasks write and fsync(2) in that directory at once; what
 #            they wrote is read back after a remount.
+#   find     41 files stay in a directory that four tasks fill with 20000
+#            others and empty again, five times, with the caches dropped all
+#            the while. Four tasks look for the 41, which must be found every
+#            time, and for 41 that were never made. A search that begins at a
+#            block kept from an earlier one meets blocks here that have left
+#            the directory.
 #
 # A module whose create gives up on the first key that is taken must fail
 # the first; that is the control.
@@ -68,6 +74,17 @@ echo "crowd in memory $([ "$(got)" = "$(given)" ] && echo same || echo differs)"
 sync; echo 3 > /proc/sys/vm/drop_caches
 echo "crowd from disk $([ "$(got)" = "$(given)" ] && echo same || echo differs)"
 (cd $M/d && seq -f "f1-%g" 1 2 5000 | xargs rm); echo "crowd after removal $(ls -U $M/d | wc -l)"
+mkdir $M/e; (cd $M/e && seq -f "k%g" 0 500 20000 | xargs touch); : > /tmp/h2find
+for t in 1 2 3 4; do (r=0 m=0 g=0; cd $M/e; while [ -e /tmp/h2find ]; do
+	m=$((m + 41 - $(seq -f "k%g" 0 500 20000 | xargs stat -c %n 2> /dev/null | wc -l)))
+	g=$((g + $(seq -f "n%g" 0 500 20000 | xargs stat -c %n 2> /dev/null | wc -l))); r=$((r + 1)); done
+	echo "$r $m $g" > /tmp/h2found.$t) & done
+(while [ -e /tmp/h2find ]; do echo 2 > /proc/sys/vm/drop_caches; sleep 0.1; done) &
+for r in 1 2 3 4 5; do
+	for t in 1 2 3 4; do (cd $M/e && seq -f "x$t-%g" 5000 | xargs touch && seq -f "x$t-%g" 5000 | xargs rm) & p="$p $!"; done
+	wait $p; p=; sync -f $M/e; done
+rm /tmp/h2find; wait
+echo "find $(cat /tmp/h2found.* | awk '{r += $1; m += $2; g += $3} END {print (r > 20 ? "ran" : "ran too little"), r, "missed", m, "made up", g}') left $(ls -U $M/e | wc -l)"
 for t in $(seq 32); do (n=0; for r in $(seq 40); do
 	printf '%4096s' "$t-$r" | dd of=$M/d/s$t bs=4096 count=1 iflag=fullblock conv=notrunc,fsync 2> /dev/null || n=$((n + 1)); done
 	echo "$n" > /tmp/h2save.$t) & done; wait
@@ -86,6 +103,7 @@ for l in 48 80 200; do want "60 names of $l letters and one hash come out as giv
 want "a crowded directory lists the names given" 'guest crowd in memory same$'
 want "and again from the disk" 'guest crowd from disk same$'
 want "and holds 37500 after 2500 are removed" 'guest crowd after removal 37500$'
+want "41 names are found all the while their directory is filled and emptied" 'guest find ran [0-9]+ missed 0 made up 0 left 41$'
 want "no save of 32 tasks failed" 'guest saves failed 0 of 32 tasks$'
 want "and each task's last one is there after a remount" 'guest saves read back 32$'
 want "rmmod returned 0" 'guest rmmod 0$'
