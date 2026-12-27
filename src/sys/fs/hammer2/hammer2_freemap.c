@@ -325,7 +325,7 @@ again:
 	 */
 	if (error == HAMMER2_ERROR_ENOSPC)
 		hprintf("no block of radix %d for type %d, %lld bytes counted free, relaxed %d loops %d\n",
-		    radix, bref->type, (long long)hmp->voldata.allocator_free,
+		    radix, bref->type, (long long)hammer2_dev_free(hmp),
 		    iter.relaxed, iter.loops);
 
 	return (error);

@@ -4676,17 +4676,13 @@ hammer2_file_blocks(struct inode *inode)
 }
 
 /*
- * A regular file's inode operations.  The VFS reads size, mode, owner
- * and times out of the inode itself, which hammer2_igetv() fills, so
- * stat needs nothing here; setting them, and the size, is ->setattr.
- */
-/*
  * Linux: the block count, computed per call.
  *
  * st_blocks is how du, cp --sparse and every backup tool decide what a
  * file occupies, and i_blocks is what generic_fillattr() copies into
- * it.  The value comes from the inode's own blockref counter, which the
- * flush maintains, so it is only as fresh as the inode's cached meta.
+ * it.  On the media the value is the inode's own blockref counter, which
+ * only the flush maintains, so what is written and not yet flushed is
+ * counted from the page cache beside it (hammer2_file_blocks()).
  *
  * hammer2_igetv() sets i_blocks once, when the inode is first read in.
  * A file that then grows in this mount keeps reporting the allocation it

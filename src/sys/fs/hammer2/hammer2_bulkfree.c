@@ -161,8 +161,7 @@ hammer2_bulkfree_scan(hammer2_chain_t *parent,
 	 */
 	for (;;) {
 		error |= hammer2_chain_scan(parent, &chain, &bref, &first,
-		    HAMMER2_LOOKUP_NODATA | HAMMER2_LOOKUP_SHARED |
-		    HAMMER2_LOOKUP_AHEAD);	/* Linux */
+		    HAMMER2_LOOKUP_NODATA | HAMMER2_LOOKUP_SHARED);
 
 		/*
 		 * Handle EOF or other error at current level.  This stops
