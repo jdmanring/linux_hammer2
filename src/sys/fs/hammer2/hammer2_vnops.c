@@ -1889,7 +1889,7 @@ hammer2_block_dirty(struct inode *inode, pgoff_t first, pgoff_t next,
  * down to pages in the block, whose folios are then replaced by the copy.
  *
  * It is for a file written at random in small parts.  The kernel counts a
- * dirty folio whole against its limits, so with 1 MiB counted for each 4 KiB
+ * dirty folio whole against its limits, so with 2 MiB counted for each 4 KiB
  * the flusher ran without a pause and sent the same blocks again and again.
  *
  * A folio the kernel cannot split, held since it was looked at here, it drops
@@ -3835,6 +3835,8 @@ const struct file_operations hammer2_file_fops = {
 	.splice_read	= hammer2_file_splice_read,	/* Linux */
 	.splice_write	= iter_file_splice_write,	/* Linux */
 	.mmap_prepare	= hammer2_file_mmap_prepare,	/* Linux */
+	/* Linux: an address where one entry can map a folio of 2 MiB */
+	.get_unmapped_area = thp_get_unmapped_area,
 	.fsync		= hammer2_vop_fsync,
 	.fallocate	= hammer2_fallocate,		/* Linux: XXX */
 	.fadvise	= hammer2_fadvise,		/* Linux */
@@ -4216,6 +4218,7 @@ hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
  * writeback, which a truncation waits for before the size on the media's
  * side shrinks, so no block here loses its place under its write.  The
  * folio may reach past the end of the file, where there is nothing to write.
+ * It is not touched here once its last block is sent.
  */
 static void
 hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited)
@@ -4235,7 +4238,6 @@ hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited)
 		hammer2_write_block(ip, folio, end,
 		    hammer2_calc_physical(ip, end), NULL, NULL, 0, waited);
 	}
-	hammer2_folio_write_done(folio, folio_size(folio));
 }
 
 /*

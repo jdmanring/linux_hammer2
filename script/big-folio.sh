@@ -4,8 +4,10 @@
 #
 #   big      a 64 MiB file is written in 1 MiB calls and read back cold; both
 #            must have made folios of more than 64 KiB, or nothing here was
-#            tested and the run is void.
-#   part     100 small writes, then 100 small mapped stores, each into a
+#            tested and the run is void.  A mapping of the cached file must
+#            have entries of 2 MiB.
+#   part     100 small writes, then 100 small stores through a mapping that
+#            has read the whole file, each into a
 #            different MiB-sized part of the cached file: the file must hold
 #            them, and each hundred must write less than 24 MiB, since a store
 #            that sent its whole folio would write 64.  Deduplication is off
@@ -83,6 +85,8 @@ sectors() { awk "{print \$7}" /sys/block/${d#/dev/}/stat; }
 same() { cmp $r $m/f > /dev/null && echo same || echo DIFFERS; }
 hist ""; dd if=$r of=$m/f bs=1M 2> /dev/null; echo "the write made $(made) large folios"; hist "!"
 cold; hist ""; echo "read cold it is $(same)"; echo "the read made $(made) large folios"; hist "!"
+huge() { awk "\$1 == \"thp_file_mapped\" {print \$2}" /proc/vmstat; }
+b=$(huge); xfs_io -r -c "mmap -r 0 64m" -c "mread 0 64m" $m/f > /dev/null; echo "a mapped read took $(($(huge) - b)) entries of 2 MiB"
 P=/sys/module/hammer2/parameters/dedup_enable; echo 0 > $P; echo "dedup $(cat $P)"
 sync; s=$(sectors)
 for k in $(seq 0 99); do
@@ -100,7 +104,7 @@ echo "saves sent $((($(sectors) - s) / 2048)) MiB"; echo "after them it is $(sam
 cold; echo "and cold $(same)"
 s=$(sectors)
 for t in $r $m/f; do
-	set -- -c "mmap -rw 0 64m"
+	set -- -c "mmap -rw 0 64m" -c "mread 0 64m"
 	for k in $(seq 0 99); do set -- "$@" -c "mwrite -S 0x$((k % 9 + 1))5 $((k % 64 * 1048576 + k / 64 * 524288 + 65536 + k * 4111 % 400000)) 3000"; done
 	xfs_io "$@" $t || echo "xfs_io failed"
 done
@@ -177,6 +181,7 @@ nc=$((nc + 1)); v=$(grep -Ec 'guest (read cold it is|after them it is|and cold|a
 under "100 small writes send their own blocks" "small writes" 24
 under "100 small saves send their own blocks and their commits" "saves" 60
 under "100 mapped stores send their own blocks" "mapped stores" 24
+want "a mapping of the cached file has entries of 2 MiB" 'guest a mapped read took [1-9][0-9]* entries of 2 MiB$'
 want "deduplication was off for the two counts" "^  guest dedup 0$"
 want "every random page and the file after them are as written" 'guest random reads that differ 0, the whole file is same$'
 want "a fault the cache has no memory for ends" 'guest a (fault refused [1-9][0-9]* times ended after [0-9] s|refused fault: no fault injection on this kernel)$'

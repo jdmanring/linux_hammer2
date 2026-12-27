@@ -2310,7 +2310,7 @@ extern struct workqueue_struct *hammer2_ra_wq;	/* Linux */
 extern unsigned int hammer2_ra_lanes;	/* Linux */
 extern unsigned int hammer2_folio_radix;	/* Linux */
 
-#define HAMMER2_FOLIORADIX_MAX	20	/* Linux: 1 MiB, 16 blocks */
+#define HAMMER2_FOLIORADIX_MAX	21	/* Linux: 2 MiB, 32 blocks */
 
 /* Linux: a folio of several blocks, each read and written by an XOP */
 static inline bool
