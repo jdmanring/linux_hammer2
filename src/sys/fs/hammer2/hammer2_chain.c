@@ -700,6 +700,8 @@ hammer2_chain_keep_uninit(hammer2_dev_t *hmp)
 {
 	WARN_ON_ONCE(hmp->keep.node && list_lru_count(&hmp->keep));
 	list_lru_destroy(&hmp->keep);
+	/* a last drop that saw the list open may have come after the stop */
+	hammer2_io_keep_drain(hmp);
 	WARN_ON_ONCE(hmp->iokeep.node && list_lru_count(&hmp->iokeep));
 	list_lru_destroy(&hmp->iokeep);
 }
