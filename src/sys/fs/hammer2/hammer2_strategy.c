@@ -1156,7 +1156,8 @@ static void zero_write(char *, hammer2_inode_t *, hammer2_chain_t **,
     hammer2_key_t, hammer2_tid_t, int *);
 static void hammer2_write_bp(hammer2_chain_t *, char *, int, int,
     hammer2_tid_t, int *, int, struct hammer2_wr **);
-static hammer2_off_t hammer2_dedup_lookup(hammer2_dev_t *, char **, int);
+static hammer2_off_t hammer2_dedup_lookup(hammer2_dev_t *, char **, int,
+    uint64_t *);
 
 /*
  * Assign physical storage at (cparent, lbase), returning a suitable chain
@@ -1185,6 +1186,7 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 	hammer2_key_t key_dummy;
 	hammer2_off_t dedup_off, old_off;	/* Linux: old_off */
 	char *data = *datap;	/* XXX */
+	uint64_t crc = 0;	/* Linux */
 	bool share;	/* Linux */
 	int pradix;
 
@@ -1234,7 +1236,7 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 		 *	 store (nor do we want any).
 		 */
 		dedup_off = share ? hammer2_dedup_lookup((*parentp)->hmp,
-		    datap, pblksize) : 0;
+		    datap, pblksize, &crc) : 0;
 		*errorp |= hammer2_chain_create(parentp, &chain, NULL, ip->pmp,
 		    HAMMER2_ENC_CHECK(check_algo) |	/* XXX Linux */
 		    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE), lbase,
@@ -1254,7 +1256,7 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 		case HAMMER2_BREF_TYPE_DATA:
 			old_off = chain->bref.data_off;	/* Linux */
 			dedup_off = share ? hammer2_dedup_lookup(chain->hmp,
-			    datap, pblksize) : 0;
+			    datap, pblksize, &crc) : 0;
 			/*
 			 * XXX Linux: a block to share is taken in one modify,
 			 * which sets the size too.  Upstream resizes first,
@@ -1316,12 +1318,28 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 	 * block's own chain alone.
 	 */
 	if (*errorp == 0 && chain->bref.type == HAMMER2_BREF_TYPE_DATA) {
+		if (*datap == NULL)	/* hammer2_shared_setcheck() */
+			chain->bref.check.xxhash64.value = crc;
 		hammer2_chain_unlock(*parentp);
 		hammer2_chain_drop(*parentp);
 		*parentp = NULL;
 	}
 failed:
 	return (chain);
+}
+
+/*
+ * XXX Linux: the check code of a block that shares another's place.  The
+ * lookup hashed the same bytes with the same seed to find it, and
+ * hammer2_assign_physical() left the result in the blockref.
+ */
+static void
+hammer2_shared_setcheck(hammer2_chain_t *chain, char *data)
+{
+	if (HAMMER2_DEC_CHECK(chain->bref.methods) == HAMMER2_CHECK_XXHASH64)
+		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_NOTTESTED);
+	else
+		hammer2_chain_setcheck(chain, data);
 }
 
 /*
@@ -1392,7 +1410,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 			chain->bref.methods =
 			    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
 			    HAMMER2_ENC_CHECK(check_algo);
-			hammer2_chain_setcheck(chain, data);
+			hammer2_shared_setcheck(chain, data);
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
 		} else {
 			hammer2_write_bp(chain, data, ioflag, pblksize, mtid,
@@ -1725,7 +1743,7 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 			    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
 			    HAMMER2_ENC_CHECK(check_algo);
 		bdata = comp_size ? comp_buffer : data;
-		hammer2_chain_setcheck(chain, bdata);
+		hammer2_shared_setcheck(chain, bdata);
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
 	} else {
 		KKASSERT(chain->flags & HAMMER2_CHAIN_MODIFIED);
@@ -1837,7 +1855,7 @@ hammer2_zero_check_and_write(char *data, hammer2_inode_t *ip,
 			chain->bref.methods =
 			    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
 			    HAMMER2_ENC_CHECK(check_algo);
-			hammer2_chain_setcheck(chain, data);
+			hammer2_shared_setcheck(chain, data);
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
 		}
 		if (chain) {
@@ -2109,7 +2127,8 @@ hammer2_dedup_record(hammer2_chain_t *chain, hammer2_io_t *dio,
 }
 
 static hammer2_off_t
-hammer2_dedup_lookup(hammer2_dev_t *hmp, char **datap, int pblksize)
+hammer2_dedup_lookup(hammer2_dev_t *hmp, char **datap, int pblksize,
+    uint64_t *crcp)	/* XXX Linux: crcp */
 {
 	hammer2_dedup_t *dedup;
 	hammer2_io_t *dio;
@@ -2156,6 +2175,7 @@ hammer2_dedup_lookup(hammer2_dev_t *hmp, char **datap, int pblksize)
 				hammer2_mtx_unlock(&dio->lock);
 				hammer2_io_putblk(&dio);
 				*datap = NULL;
+				*crcp = crc;	/* Linux */
 				dedup[i].ticks = getticks();
 				return (off);
 			}
