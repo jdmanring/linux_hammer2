@@ -211,6 +211,23 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 		dmsetup remove h2es || { echo "$arm $fs dmsetup remove failed"; exit 9; }
 	done
 done
+# header: reads of the header's block fail, all else works; then writes go nowhere, so the media is as the second fsync left it
+d=$(dev 1); sz=$(blockdev --getsz "$d"); swap() { dmsetup suspend --nolockfs h2es && printf '%s\n' "$1" | dmsetup load h2es && dmsetup resume h2es; }
+dmsetup create h2es --table "0 $sz linear $d 0" && mount -t hammer2 /dev/mapper/h2es /mnt/es || { echo "header dmsetup failed"; exit 9; }
+printf '%4096s' '' | tr ' ' h > /mnt/es/h; sync -f /mnt/es; sync -f /mnt/es
+swap "0 128 flakey $d 0 0 180 1 error_reads
+128 $((sz - 128)) linear $d 128"; echo "header swap $?"
+echo 3 > /proc/sys/vm/drop_caches
+dd if=/dev/mapper/h2es of=/dev/null bs=64k count=1 iflag=direct 2>/dev/null; echo "header direct-read $?"
+printf '%4096s' '' | tr ' ' H | dd of=/mnt/es/h conv=notrunc,fsync 2>/dev/null; echo "header fsync $?"
+sync /mnt/es/h 2>/dev/null; echo "header fsync-again $?"
+swap "0 $sz flakey $d 0 0 180 1 drop_writes" || echo "header dmsetup failed"
+umount /mnt/es; echo "header umount $?"
+swap "0 $sz linear $d 0" || echo "header dmsetup failed"
+echo 3 > /proc/sys/vm/drop_caches
+mount -t hammer2 /dev/mapper/h2es /mnt/es; echo "header mount $?"
+echo "header media h first $(dd if=/mnt/es/h bs=1 count=1 2>/dev/null | od -An -tx1 | tr -d ' ')"
+umount /mnt/es; dmsetup remove h2es || echo "header dmsetup remove failed"
 umount /mnt/es2; echo "second volume umount $?"
 echo "h2 threads after the last unmount $(ps -eo comm= > /tmp/h2ps && test -s /tmp/h2ps && { grep -c '^h2' /tmp/h2ps; true; } || echo unread)"
 rmmod hammer2; echo "rmmod $?"
@@ -315,6 +332,9 @@ is "flakey-orig: EIO from every fsync after the failure, and once from syncfs on
 want "flakey-orig: a reads back" 'guest flakey-orig hammer2 media a size 4096 first 61 read 0$'
 want "flakey-orig: c reads back" 'guest flakey-orig hammer2 media c size 4096 first 63 read 0$'
 want "flakey-orig: b holds the bytes of the last commit" 'guest flakey-orig hammer2 media b size 4096 first 62 read 0$'
+want "header: its block does not read" 'guest header direct-read [1-9]'
+want "header: an fsync writes one whose block does not read" 'guest header fsync 0$'
+want "header: what the fsync answered for is on the media" 'guest header media h first 48$'
 want "the second volume unmounted" 'guest second volume umount 0$'
 want "no hammer2 thread outlived the last unmount" 'guest h2 threads after the last unmount 0$'
 want "rmmod returned 0" 'guest rmmod 0$'
