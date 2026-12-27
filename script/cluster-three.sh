@@ -1004,7 +1004,7 @@ steps_leave() {
 	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; done
 	O=$Q N=$S
 	# O leaves from inside the pass that copies w2, which P and N hold
-	phase $O lease.sh param rh sync_round_hold_ms 20000
+	phase $O lease.sh param rh sync_round_hold_ms 60000
 	phase $P lease.sh write w2; phase $O lease.sh held hd; phase $O lease.sh param rz sync_round_hold_ms 0
 	phase $O three.sh quit ga p$P "$clid"; phase $O three.sh quit gb p$N "$clid"
 	phase $O lease.sh read r1 w1
