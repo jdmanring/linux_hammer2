@@ -2803,3 +2803,39 @@ write the slot as upstream does, so there is no port to follow; the
 change is staged for upstream in `doc/upstream/`, and the verification
 record has the readings ("A root fsync moved the slot a snapshot
 copies").
+
+## A commit writes the device's cache itself
+
+`sync_blockdev()` writes a device's cache as the flusher does: a request
+for each dirty buffer, buffers made for a folio that is dirty whole, and
+flags that leave the requests to writeback throttling, which holds a
+commit back though somebody waits for it. `hammer2_dev_write_start()`
+walks the same folios with `writeback_iter()`, sends each run of dirty
+bytes as one request, and marks it `REQ_SYNC | REQ_IDLE`, as jbd2 marks a
+journal's writes. A failed write is recorded in the mapping's error
+sequence, where `hammer2_devvp_error()` reads it.
+
+The volume step sends these blocks to every device before it waits for the
+file data that went out without them (`hammer2_direct_wait()`). Neither is
+named on the media until the header is written, and the header goes after
+both and after the cache flush, so their order among themselves says
+nothing about what a power cut leaves.
+
+## Which code checks a block
+
+The kernel's `xxh64()` takes 8 bytes at a time into each of four lanes.
+`hammer2_xxh64_pick()` times a form that keeps the four lanes in one
+vector register against it when the module loads, on 64 KiB and eight
+times over, and takes the vector form where every sum agrees and it is
+the faster. A machine without AVX-512, or a context that may not use the
+registers, has the kernel's. A `HAMMER2_LOCKDEBUG` build computes every
+sum both ways and warns at a difference.
+
+## The shape of the inode index
+
+New inode numbers rise, and a full block divided in the middle would leave
+each one half empty behind them, so a run of new numbers is given an
+indirect block of its own, for 128 of them, while its parent has a slot for
+one (`HAMMER2_INSERT_RUN`). A lookup reads a file's number from the
+directory entry in the parent's table and makes no chain for the entry
+(`HAMMER2_LOOKUP_NODIRENT`).

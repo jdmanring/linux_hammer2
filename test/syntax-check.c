@@ -137,7 +137,6 @@ hammer2_syntax_check_all(void)
 	 * than the shim: a null file is never dereferenced here, only
 	 * type-checked.
 	 */
-	(void)hammer2_dev_writeback(NULL);
 	/*
 	 * The cluster transport's two calls, exercised here so the header
 	 * is compiled and type-checked rather than merely parsed: the gate

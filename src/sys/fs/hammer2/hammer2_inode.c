@@ -1325,10 +1325,10 @@ hammer2_igetv(hammer2_inode_t *ip, int flags __maybe_unused,
 		/*
 		 * Linux: the write XOP hashes the folio itself, so a
 		 * writer must not change it between the check code and
-		 * the copy to the device buffer.  With this set the page
-		 * cache holds write_begin() and the write fault until
-		 * the folio's writeback ends, which is what btrfs asks
-		 * for every inode that carries a data checksum.
+		 * the copy to the device buffer.  With this set a write
+		 * and a write fault wait for the writeback to end, a
+		 * write into a big folio for its own blocks alone, as
+		 * btrfs asks of an inode that carries a data checksum.
 		 */
 		mapping_set_stable_writes(inode->i_mapping);	/* Linux */
 	}

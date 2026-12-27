@@ -112,9 +112,12 @@ content. Neither is visible to any check.
 
 The guard is the mapping's `AS_STABLE_WRITES` flag, which a regular
 file sets in `hammer2_igetv()`. `folio_wait_stable()` waits on a folio's
-writeback only when that flag is set, and both write paths reach it:
-`write_begin_get_folio()` passes `FGP_WRITEBEGIN`, which carries
-`FGP_STABLE`, and the write fault tails into `filemap_page_mkwrite()`.
+writeback only when that flag is set, and every write path reaches it.
+A write into a cached folio goes through `hammer2_folio_wait()`, which
+waits where a block of the write's own range is out and lets a write into
+another block of a big folio go on. A write of a small file goes through
+`write_begin_get_folio()`, whose `FGP_WRITEBEGIN` carries `FGP_STABLE`,
+and the write fault tails into `filemap_page_mkwrite()`.
 The order the kernel itself uses is the folio lock and then the wait,
 which is what `hammer2_zero_tail()` now does too.
 
@@ -127,13 +130,33 @@ lock and zeroed without waiting, on a folio the core could be reading.
 It waits now. Any new path that gets a file folio and writes to it owes
 the same wait, and the flag alone does not supply it.
 
+### A folio of several blocks
+
+A regular file is cached in folios of up to 2 MiB, 32 blocks
+(`HAMMER2_FOLIORADIX_MAX`), and the core still works on one block at a
+time, so a big folio keeps one 64-bit word in `folio->private`. The high
+half is a map of the blocks a write has dirtied. The map holds a
+reference on the folio, and a dirty folio without one is dirty whole. The
+low half says which blocks are out: a bit for each block being written,
+all set before the first is sent, or a count while the folio is being
+read. The end of a write clears its bit, and the last one ends the
+writeback.
+
+`hammer2_page_mkwrite()` breaks a big folio before a store reaches it and
+has the file cached a block to a folio from then on, since a store marks
+its folio dirty whole. A small write into a clean big folio of a file with
+other dirty data has the folio cut as well (`hammer2_folio_cut()`); a lone
+small write leaves it whole and marks its block in the map.
+
 ### Why the flag is enough for a mapped writer
 
 The wait is only worth anything if a writer cannot reach the folio some
 other way, so the path a mapped write takes is worth following. The
-write XOP does not take the folio lock: its exclusion is the chain lock,
-and it calls `folio_end_writeback()` at its close, so the folio is under
-writeback for the whole of the core's read. `hammer2_writepages()` is
+write XOP does not take the folio lock: its exclusion is the chain lock.
+The folio's writeback ends in `hammer2_folio_write_done()`, called for each
+block at the XOP's close, or when the device has the block where it was
+written straight from the folio, and the last block ends it. The folio is
+under writeback for the whole of the core's read. `hammer2_writepages()` is
 what puts it there, calling `folio_start_writeback()` before the XOP
 starts.
 
@@ -246,9 +269,9 @@ strategy would meet the same format.
 | site | what |
 |---|---|
 | `hammer2_io.c:43-45` | one folio per `hammer2_io`, via a 64 KiB block size |
-| `hammer2_io.c:83` | the `BLK_MAX_BLOCK_SIZE` static assert |
-| `hammer2_io.c:97-106` | `hammer2_io_index()` assuming the mapping's minimum folio order |
-| `hammer2_io.c:149` | `hammer2_io_folio_check()`, which fails the I/O when a folio is shorter than the physical buffer |
+| `hammer2_io.c:84` | the `BLK_MAX_BLOCK_SIZE` static assert |
+| `hammer2_io.c:98-107` | `hammer2_io_index()` assuming the mapping's minimum folio order |
+| `hammer2_io.c:150` | `hammer2_io_folio_check()`, which fails the I/O when a folio is shorter than the physical buffer |
 | `hammer2_os.h:75-87` | the version floor, 7.4, the kernel of record |
 | `test/contract/ctl-shrink-ceiling.h` | the control that shrinks the ceiling |
 
@@ -384,9 +407,8 @@ core's hands while the folio is under writeback and unlocked, so a
 regular file's mapping is marked `mapping_set_stable_writes()` and a
 second writer waits for the writeback to end before dirtying it again,
 which is what btrfs does for an inode carrying a data checksum. Both
-write paths reach that wait: `write_begin_get_folio()` passes
-`FGP_WRITEBEGIN`, which carries `FGP_STABLE`, and the write fault
-tails into `filemap_page_mkwrite()`. The fill's buffer, when the
+write paths reach that wait, as the section on the file folio above
+says. The fill's buffer, when the
 smaller folio does need one, is allocated by the writeback that needs it
 rather than for every write XOP, and freed once its XOP is retired.
 

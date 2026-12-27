@@ -79,6 +79,8 @@ allocation counters, is not exported this way.
 |---|---|---|
 | `cluster_meta_read`, `cluster_data_read` | 1, 4 | `hammer2_io_readahead()`, as the read-ahead hint for a metadata block and for a data block; a value below 1 turns read-ahead off for that kind of block |
 | `dedup_enable` | 1 | `hammer2_dedup_record()` and `hammer2_dedup_lookup()`; 0 stops the write path from looking for an identical block |
+| `folio_radix` | 21 | `hammer2_igetv()`, as the largest folio a regular file is cached in, a power of two between 16 (one block of 64 KiB) and 21 (2 MiB); read when the file's inode is brought into memory |
+| `sync_threads` | 4 | `hammer2_sync_queue_all()`, as the threads one PFS's sync writes its inodes with, the caller among them; at most 16 and the machine's CPUs, and a PFS of several elements keeps to one |
 | `always_compress` | 0 | `hammer2_compress_and_write()`; nonzero tries to compress every block of a file with compression set, past the heuristic that skips most attempts on a file whose blocks have not been shrinking |
 | `dio_limit` | 256 | `hammer2_io_putblk()`, as the count of free buffers a device keeps cached before it cleans them out; read as no less than 256 and no more than 1048576 |
 | `bulkfree_tps` | 5000 | `h2_bulkfree_callback()`, as the chains a bulkfree scan visits in a second before it sleeps the rest of that second |
