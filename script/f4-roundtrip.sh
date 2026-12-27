@@ -5,7 +5,10 @@
 # so nothing on it is DragonFly's until DragonFly's turn: Linux writes a tree,
 # one file of it under zlib, and its manifest, DragonFly checks the manifest, writes a tree of its own
 # with a manifest, moves one of Linux's files and removes another, and Linux
-# checks DragonFly's manifest and what is left of its own. Every checksum on
+# checks DragonFly's manifest and what is left of its own. One file of 48 MB
+# has two levels of Linux's index blocks, whose size DragonFly does not make
+# for a file; DragonFly writes blocks and parts of blocks inside it, a block
+# past a gap, and more at its end, and cuts a second one. Every checksum on
 # both sides comes from the writer, so neither reader is compared against
 # itself.
 #
@@ -134,6 +137,7 @@ mount -t hammer2 \$dev@$LABEL /mnt/f4 || { echo "mount failed"; exit 1; }
 cd /mnt/f4
 mkdir -p tree/sub; echo "made on linux" > tree/hello
 head -c 200000 /dev/urandom > tree/rand200k; head -c 1000000 /dev/zero > tree/zeros1m
+head -c 50331648 /dev/urandom > tree/big; head -c 50331648 /dev/urandom > tree/cut
 printf 'x%.0s' \$(seq 1 3000) > tree/sub/compressible; ln -s ../hello tree/sub/link; ln tree/hello tree/hard
 mkdir tree/zlib; chmod 755 /tmp/hammer2; /tmp/hammer2 setcomp zlib tree/zlib; seq 1 60000 > tree/zlib/text; sync -f .
 echo "zlib \$(/tmp/hammer2 stat tree/zlib/text | grep -c zlib) size \$(stat -c %s tree/zlib/text) kept \$((\$(stat -c %b tree/zlib/text) * 512))"
@@ -170,6 +174,7 @@ printf '%s\n' "$out" | grep -q 'ring whole' && ! printf '%s\n' "$out" | grep -q 
 down "$GUEST" "$GUEST_SSH"
 "$FSCK" "$IMG" >/dev/null 2>&1 && echo "  ok    host fsck_hammer2 after linux" || { echo "  FAIL  host fsck_hammer2 after linux"; fail=$((fail + 1)); }
 fsck_control "$IMG" || fail=$((fail + 1))
+echo "  read  index blocks after linux, count and log2 of the size: $("$HAMMER2" -v show "$IMG" 2>/dev/null | sed -n 's/^ *indirect\.[0-9]* *[0-9a-f]*\([0-9a-f]\) .*/\1/p' | sort | uniq -c | tr -s ' \n' ' ')"
 term_is "after linux" 3
 
 # 2. DragonFly checks and writes. Its manifest is written off the volume
@@ -185,6 +190,13 @@ echo "dragonfly checked \$n files, \$bad mismatches"
 mkdir -p back/deep; echo "made on dragonfly" > back/hello; dd if=/dev/random of=back/rand300k bs=1000 count=300 2>/dev/null
 i=0; while [ \$i -lt 200 ]; do echo \$i > back/deep/g\$i; i=\$((i+1)); done
 mv tree/sub/f0 back/moved; rm tree/sub/f1
+i=0; while [ \$i -lt 40 ]; do
+	dd if=/dev/random of=tree/big bs=64k count=1 seek=\$((i * 19 + 3)) conv=notrunc 2>/dev/null || echo "big: write failed"
+	dd if=/dev/random of=tree/big bs=4k count=1 seek=\$((i * 293 + 11)) conv=notrunc 2>/dev/null || echo "big: write failed"
+	i=\$((i+1)); done
+dd if=/dev/random of=tree/big bs=1m count=24 seek=48 conv=notrunc 2>/dev/null || echo "big: write failed"
+dd if=/dev/random of=tree/big bs=64k count=1 seek=9000 conv=notrunc 2>/dev/null || echo "big: write failed"
+truncate -s 21000001 tree/cut && mv tree/big back/big && mv tree/cut back/cut && echo "large files changed"
 find back -type f | sort | xargs md5 -r | sed 's/ /  /' > /tmp/dfly.md5; cp /tmp/dfly.md5 back/dfly.md5; echo "dragonfly wrote \$(find back -type f | wc -l | tr -d ' ') files"
 cd /; umount /mnt/f4; fsck_hammer2 /dev/vbd1 >/dev/null 2>&1 && echo "dragonfly fsck clean"
 GUEST
@@ -197,6 +209,7 @@ printf '%s\n' "$out" | sed 's/^/  dfly    /'
 # is what an empty manifest or a mount that landed elsewhere prints.
 printf '%s\n' "$out" | grep -q "checked [1-9][0-9]* files, 0 mismatches" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q "symlink followed" || fail=$((fail + 1))
+printf '%s\n' "$out" | grep -q "large files changed" && ! printf '%s\n' "$out" | grep -q "write failed" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q "dragonfly fsck clean" || fail=$((fail + 1))
 down "$DFLY" "$DFLY_SSH"
 term_is "after dragonfly" 3
@@ -208,7 +221,7 @@ rmmod hammer2 2>/dev/null; insmod /tmp/hammer2.ko || exit 1; dmesg -C; echo h2ri
 mount -t hammer2 -o ro \$dev@$LABEL /mnt/f4 || exit 1
 cd /mnt/f4
 md5sum -c --quiet back/dfly.md5 && echo "linux read dragonfly's \$(wc -l < back/dfly.md5) files: all match"
-sed '/sub\/f0\$/d;/sub\/f1\$/d' tree/linux.md5 | md5sum -c --quiet && echo "linux's own tree still matches"
+sed '/sub\/f0\$/d;/sub\/f1\$/d;/tree\/big\$/d;/tree\/cut\$/d' tree/linux.md5 | md5sum -c --quiet && echo "linux's own tree still matches"
 [ -e tree/sub/f1 ] || echo "removed file is gone"
 cd /; umount /mnt/f4
 rmmod hammer2
@@ -228,6 +241,7 @@ printf '%s\n' "$out" | grep -q "^reports 0$" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q 'ring whole' && ! printf '%s\n' "$out" | grep -q 'ring COULD-NOT-READ' || ringcnr="$ringcnr linux-read"
 down "$GUEST" "$GUEST_SSH"
 term_is "after the last read" 3
+"$FSCK" "$IMG" >/dev/null 2>&1 && echo "  ok    host fsck_hammer2 after dragonfly" || { echo "  FAIL  host fsck_hammer2 after dragonfly"; fail=$((fail + 1)); }
 
 make -s clean >/dev/null 2>&1
 echo "f4: both directions on $IMG, $fail failure(s)"
