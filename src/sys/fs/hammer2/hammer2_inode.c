@@ -2380,12 +2380,25 @@ hammer2_inode_modify(hammer2_inode_t *ip)
 int
 hammer2_inode_chain_sync(hammer2_inode_t *ip)
 {
+	return (hammer2_inode_chain_sync_flush(ip, 0));
+}
+
+/*
+ * XXX Linux: the body of hammer2_inode_chain_sync(), which with
+ * hammer2_inode_chain_flush()'s (flags) flushes the inode in the same XOP.
+ * The sync asks that for each modified inode of a PFS of one element: two
+ * XOPs were set up, ordered and retired, and the chain's block was let go and
+ * got again between them.
+ */
+int
+hammer2_inode_chain_sync_flush(hammer2_inode_t *ip, int flags)
+{
 	hammer2_xop_fsync_t *xop;
-	int error = 0;
+	int error = 0, flush_error = 0;
 	int xop_flags;	/* XXX */
 
 	if (ip->flags & (HAMMER2_INODE_RESIZED | HAMMER2_INODE_MODIFIED)) {
-		xop = hammer2_xop_alloc(ip, HAMMER2_XOP_MODIFYING);
+		xop = hammer2_xop_alloc(ip, HAMMER2_XOP_MODIFYING | flags);
 		xop->clear_directdata = 0;
 		if (ip->flags & HAMMER2_INODE_RESIZED) {
 			if ((ip->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA) &&
@@ -2417,8 +2430,19 @@ hammer2_inode_chain_sync(hammer2_inode_t *ip)
 		xop->meta = ip->meta;
 		atomic_clear_int(&ip->flags,
 		    HAMMER2_INODE_RESIZED | HAMMER2_INODE_MODIFIED);
-		hammer2_xop_start(&xop->head, &hammer2_inode_chain_sync_desc);
-		error = hammer2_xop_collect(&xop->head, 0);
+		if (flags) {	/* XXX Linux */
+			atomic_clear_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
+			hammer2_xop_start(&xop->head,
+			    &hammer2_inode_sync_flush_desc);
+			flush_error = hammer2_xop_collect(&xop->head, 0);
+			if (flush_error == HAMMER2_ERROR_ENOENT)
+				flush_error = 0;
+			error = xop->sync_error;
+		} else {
+			hammer2_xop_start(&xop->head,
+			    &hammer2_inode_chain_sync_desc);
+			error = hammer2_xop_collect(&xop->head, 0);
+		}
 		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
 		if (error == HAMMER2_ERROR_ENOENT)
 			error = 0;
@@ -2430,7 +2454,7 @@ hammer2_inode_chain_sync(hammer2_inode_t *ip)
 		}
 	}
 
-	return (error);
+	return (error | flush_error);
 }
 
 /*

@@ -820,6 +820,9 @@ struct hammer2_xop_fsync {
 	hammer2_off_t		osize;
 	u_int			ipflags;
 	int			clear_directdata;
+	int			sync_error;	/* Linux: hammer2_xop_inode_sync_flush() */
+	int			hold;		/* Linux: asks for (held) */
+	hammer2_chain_t		*held;		/* Linux: the inode's chain */
 };
 
 struct hammer2_xop_unlinkall {
@@ -1659,6 +1662,7 @@ extern hammer2_xop_desc_t hammer2_inode_unlinkall_desc;
 extern hammer2_xop_desc_t hammer2_inode_connect_desc;
 extern hammer2_xop_desc_t hammer2_inode_flush_desc;
 extern hammer2_xop_desc_t hammer2_inode_flush_ordered_desc;	/* Linux */
+extern hammer2_xop_desc_t hammer2_inode_sync_flush_desc;	/* Linux */
 extern hammer2_xop_desc_t hammer2_strategy_read_desc;
 extern hammer2_xop_desc_t hammer2_strategy_write_desc;
 extern hammer2_xop_desc_t hammer2_bmap_desc;
@@ -1837,6 +1841,7 @@ hammer2_key_t hammer2_inode_inode_count(const hammer2_inode_t *);
 int hammer2_inode_unlink_finisher(hammer2_inode_t *, struct inode **);
 void hammer2_inode_modify(hammer2_inode_t *);
 int hammer2_inode_chain_sync(hammer2_inode_t *);
+int hammer2_inode_chain_sync_flush(hammer2_inode_t *, int);	/* Linux */
 int hammer2_inode_chain_ins(hammer2_inode_t *, hammer2_chain_t **);
 int hammer2_inode_chain_des(hammer2_inode_t *);
 int hammer2_inode_chain_flush(hammer2_inode_t *, int);
@@ -2150,6 +2155,7 @@ void hammer2_xop_inode_create_det(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_create_ins(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_destroy(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_chain_sync(hammer2_xop_t *, void *, int);
+void hammer2_xop_inode_sync_flush(hammer2_xop_t *, void *, int);	/* Linux */
 void hammer2_xop_inode_unlinkall(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_connect(hammer2_xop_t *, void *, int);
 void hammer2_xop_bmap(hammer2_xop_t *, void *, int);

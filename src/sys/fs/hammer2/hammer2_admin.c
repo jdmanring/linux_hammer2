@@ -92,6 +92,7 @@ hammer2_xop_desc_t hammer2_inode_flush_ordered_desc = {	/* Linux */
 	.id = "inode_flush",
 	.ordered = 1
 };
+H2XOPDESCRIPTOR_ORDERED(inode_sync_flush);	/* Linux */
 H2XOPDESCRIPTOR(strategy_read);
 H2XOPDESCRIPTOR_ORDERED(strategy_write);
 H2XOPDESCRIPTOR(bmap);
@@ -612,6 +613,7 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 */
 	replica = notidx < 0 && READ_ONCE(ip1->pmp->lease_replica);
 	own = replica && (desc == &hammer2_inode_chain_sync_desc ||
+	    desc == &hammer2_inode_sync_flush_desc ||
 	    desc == &hammer2_inode_flush_desc ||
 	    desc == &hammer2_inode_flush_ordered_desc);
 
@@ -654,6 +656,7 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 		    desc != &hammer2_inode_flush_desc &&
 		    desc != &hammer2_inode_flush_ordered_desc &&
 		    desc != &hammer2_inode_chain_sync_desc &&
+		    desc != &hammer2_inode_sync_flush_desc &&
 		    desc != &hammer2_ipcluster_desc)
 			front |= 1U << i;
 		atomic_set_32(&xop->chk_mask, 1U << i);

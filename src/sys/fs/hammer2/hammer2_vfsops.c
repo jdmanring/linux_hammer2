@@ -4600,6 +4600,13 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 */
 		debug_hprintf("inum %016llx pinum %016llx chain-sync\n",
 		    (long long)ip->meta.inum, (long long)ip->meta.iparent);
+		if (ip != pmp->iroot && ip->cluster.nchains == 1 &&
+		    (ip->flags & (HAMMER2_INODE_RESIZED |
+		    HAMMER2_INODE_MODIFIED))) {		/* XXX Linux */
+			owed |= hammer2_inode_chain_sync_flush(ip,
+			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC);
+			goto flushed;
+		}
 		owed |= hammer2_inode_chain_sync(ip);
 
 		if (ip == pmp->iroot)
@@ -4608,6 +4615,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		else
 			owed |= hammer2_inode_chain_flush(ip,
 			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC);
+flushed:
 		hammer2_sync_error(pmp, ip, owed);	/* Linux */
 		if (vp) {
 			if ((ip->flags & (HAMMER2_INODE_MODIFIED |
