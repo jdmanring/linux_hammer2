@@ -353,6 +353,13 @@ module_param_named(direct_hold_ms, hammer2_direct_hold_ms, uint, 0644);
 unsigned int hammer2_wsize_hold_ms;
 module_param_named(wsize_hold_ms, hammer2_wsize_hold_ms, uint, 0644);
 /*
+ * Linux: a hold in a write, once, past the lock its timestamp takes and
+ * ahead of its folio, so its data can land while a sync holds the inode.
+ * Debug build only; zero holds nothing.
+ */
+unsigned int hammer2_write_hold_ms;
+module_param_named(write_hold_ms, hammer2_write_hold_ms, uint, 0644);
+/*
  * XXX Linux: a hold in the sync between a file's writeback and the lock of
  * its inode, once, so a write can be aimed between the two.  Debug build
  * only; zero holds nothing.

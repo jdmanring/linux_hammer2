@@ -3645,6 +3645,10 @@ hammer2_write_begin(const struct kiocb *iocb,
 		WARN_ONCE(1, "hammer2: a write past the bytes an inode holds\n");
 		return (-EIO);
 	}
+#if defined(HAMMER2_LOCKDEBUG)
+	if (S_ISREG(inode->i_mode))
+		hammer2_debug_hold(xchg(&hammer2_write_hold_ms, 0), "write");
+#endif
 
 	/*
 	 * Linux: a file of half a block or less is cached in what it needs
