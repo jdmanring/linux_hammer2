@@ -41,6 +41,9 @@
 
 #include <crypto/sha2/sha256.h>
 
+static void hammer2_base_insert_run(hammer2_chain_t *, hammer2_blockref_t *,
+    int, const hammer2_blockref_t *, int);	/* Linux */
+static int hammer2_base_squeeze(hammer2_blockref_t *, int);	/* Linux */
 static hammer2_chain_t *hammer2_chain_create_indirect(hammer2_chain_t *,
     hammer2_key_t, int, hammer2_tid_t, int, int *);
 static int hammer2_chain_delete_obref(hammer2_chain_t *, hammer2_chain_t *,
@@ -4850,15 +4853,6 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 	 */
 	if (parent->core.live_count + chain->core.live_count - 1 > count)
 		return (0);
-	/*
-	 * XXX Linux: upstream fills the parent to its last entry, which moves
-	 * the same entries up level after level and leaves the next insert a
-	 * block to split.  One indirect block takes another's while it is at
-	 * most half full after it.
-	 */
-	if (parent->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
-	    parent->core.live_count + chain->core.live_count - 1 > count / 2)
-		return (0);
 	chain_count = chain->bytes / sizeof(hammer2_blockref_t);
 	if (chain->core.live_count > chain_count * 3 / 4)
 		return (0);
@@ -4921,25 +4915,19 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 	hammer2_spin_ex(&chain->core.spin);
 
 	/*
-	 * XXX Linux: with no child in memory the entries move in the order of
-	 * the table, without a search for each.  What finds no room is left
-	 * to the loop.
+	 * XXX Linux: with no child in memory the entries move as one run, to
+	 * where chain's own was.  One at a time, each moved every entry
+	 * after it.
 	 */
 	if (RB_EMPTY(&chain->core.rbtree)) {
 		chain_base = &chain->data->npdata[0];
 		hammer2_spin_ex(&parent->core.spin);
-		for (i = 0; i < chain->core.live_zero &&
-		    parent->core.live_count < count; ++i) {
-			if (chain_base[i].type == HAMMER2_BREF_TYPE_EMPTY)
-				continue;
-			hammer2_base_insert(parent, base, count, NULL,
-			    &chain_base[i]);
-			atomic_add_int(&parent->core.live_count, 1);
-			bzero(&chain_base[i], sizeof(chain_base[i]));
-			atomic_add_int(&chain->core.live_count, -1);
-		}
-		if (chain->core.live_count == 0)
-			chain->core.live_zero = 0;
+		i = hammer2_base_squeeze(chain_base, chain->core.live_zero);
+		hammer2_base_insert_run(parent, base, count, chain_base, i);
+		atomic_add_int(&parent->core.live_count, i);
+		atomic_add_int(&chain->core.live_count, -i);
+		bzero(chain_base, i * sizeof(*chain_base));
+		chain->core.live_zero = 0;
 		++parent->core.generation;
 		++chain->core.generation;
 		hammer2_spin_unex(&parent->core.spin);
@@ -5930,6 +5918,102 @@ hammer2_base_delete(hammer2_chain_t *parent, hammer2_blockref_t *base,
 		    HAMMER2_CHAIN_BLKMAPPED | HAMMER2_CHAIN_BLKMAPUPD);
 }
 
+/* XXX Linux: count an element in its parent's stats, for the two inserts below */
+static void
+hammer2_base_count_elm(hammer2_chain_t *parent, const hammer2_blockref_t *elm)
+{
+	if ((int)(elm->data_off & HAMMER2_OFF_MASK_RADIX))
+		parent->bref.embed.stats.data_count += (hammer2_off_t)1 <<
+		    (int)(elm->data_off & HAMMER2_OFF_MASK_RADIX);
+
+	switch (elm->type) {
+	case HAMMER2_BREF_TYPE_INODE:
+		++parent->bref.embed.stats.inode_count;
+		/* fall through */
+	case HAMMER2_BREF_TYPE_DATA:
+		if (parent->bref.leaf_count != HAMMER2_BLOCKREF_LEAF_MAX)
+			++parent->bref.leaf_count;
+		/* fall through */
+	case HAMMER2_BREF_TYPE_INDIRECT:
+		if (elm->type != HAMMER2_BREF_TYPE_DATA) {
+			parent->bref.embed.stats.data_count +=
+			    elm->embed.stats.data_count;
+			parent->bref.embed.stats.inode_count +=
+			    elm->embed.stats.inode_count;
+		}
+		if (elm->type == HAMMER2_BREF_TYPE_INODE)
+			break;
+		if (parent->bref.leaf_count + elm->leaf_count <
+		    HAMMER2_BLOCKREF_LEAF_MAX)
+			parent->bref.leaf_count += elm->leaf_count;
+		else
+			parent->bref.leaf_count = HAMMER2_BLOCKREF_LEAF_MAX;
+		break;
+	case HAMMER2_BREF_TYPE_DIRENT:
+		if (parent->bref.leaf_count != HAMMER2_BLOCKREF_LEAF_MAX)
+			++parent->bref.leaf_count;
+		break;
+	default:
+		break;
+	}
+}
+
+/* XXX Linux: take the empty elements out of a table, return how many remain. */
+static int
+hammer2_base_squeeze(hammer2_blockref_t *base, int zero)
+{
+	int i, n = 0;
+
+	for (i = 0; i < zero; ++i) {
+		if (base[i].type == HAMMER2_BREF_TYPE_EMPTY)
+			continue;
+		if (i != n)
+			base[n] = base[i];
+		++n;
+	}
+	bzero(&base[n], (zero - n) * sizeof(*base));
+
+	return (n);
+}
+
+/*
+ * XXX Linux: insert (n) elements in the order of their keys, between whose
+ * first and last the table has none.  The caller has made sure of the room,
+ * and holds what hammer2_base_insert() asks for.
+ */
+static void
+hammer2_base_insert_run(hammer2_chain_t *parent, hammer2_blockref_t *base,
+    int count, const hammer2_blockref_t *elm, int n)
+{
+	const hammer2_blockref_t *last = &elm[n - 1];
+	hammer2_key_t key_next = 0;
+	int i, l, gap, zero = parent->core.live_zero;
+
+	if (n == 0)
+		return;
+	if (zero + n > count)
+		parent->core.live_zero = zero =
+		    hammer2_base_squeeze(base, zero);
+	i = hammer2_base_find(parent, base, count, &key_next, elm->key);
+	if (i == count)
+		i = zero;
+	for (l = i - 1; l >= 0 && base[l].type == HAMMER2_BREF_TYPE_EMPTY; --l)
+		;
+	gap = min(i - l - 1, n);
+	if (zero + n - gap > count ||
+	    (l >= 0 && !hammer2_base_ends_before(&base[l], elm->key)) ||
+	    (i < zero && !hammer2_base_ends_before(last, base[i].key))) {
+		hpanic("run of %d at %016llx/%d does not fit at %d/%d of %d",
+		    n, (long long)elm->key, elm->keybits, i, zero, count);
+		return;
+	}
+	memmove(&base[i - gap + n], &base[i], (zero - i) * sizeof(*base));
+	memcpy(&base[i - gap], elm, n * sizeof(*base));
+	parent->core.live_zero = zero + n - gap;
+	while (n--)
+		hammer2_base_count_elm(parent, elm++);
+}
+
 /*
  * Insert the specified element.  The block array must not already have the
  * element and must have space available for the insertion.
@@ -5976,41 +6060,7 @@ hammer2_base_insert(hammer2_chain_t *parent, hammer2_blockref_t *base,
 	if (chain)
 		atomic_set_int(&chain->flags, HAMMER2_CHAIN_BLKMAPPED);
 
-	/* Update stats and zero the entry. */
-	if ((int)(elm->data_off & HAMMER2_OFF_MASK_RADIX))
-		parent->bref.embed.stats.data_count += (hammer2_off_t)1 <<
-		    (int)(elm->data_off & HAMMER2_OFF_MASK_RADIX);
-
-	switch (elm->type) {
-	case HAMMER2_BREF_TYPE_INODE:
-		++parent->bref.embed.stats.inode_count;
-		/* fall through */
-	case HAMMER2_BREF_TYPE_DATA:
-		if (parent->bref.leaf_count != HAMMER2_BLOCKREF_LEAF_MAX)
-			++parent->bref.leaf_count;
-		/* fall through */
-	case HAMMER2_BREF_TYPE_INDIRECT:
-		if (elm->type != HAMMER2_BREF_TYPE_DATA) {
-			parent->bref.embed.stats.data_count +=
-			    elm->embed.stats.data_count;
-			parent->bref.embed.stats.inode_count +=
-			    elm->embed.stats.inode_count;
-		}
-		if (elm->type == HAMMER2_BREF_TYPE_INODE)
-			break;
-		if (parent->bref.leaf_count + elm->leaf_count <
-		    HAMMER2_BLOCKREF_LEAF_MAX)
-			parent->bref.leaf_count += elm->leaf_count;
-		else
-			parent->bref.leaf_count = HAMMER2_BLOCKREF_LEAF_MAX;
-		break;
-	case HAMMER2_BREF_TYPE_DIRENT:
-		if (parent->bref.leaf_count != HAMMER2_BLOCKREF_LEAF_MAX)
-			++parent->bref.leaf_count;
-		break;
-	default:
-		break;
-	}
+	hammer2_base_count_elm(parent, elm);	/* XXX Linux: was in line */
 
 	/* We can only optimize parent->core.live_zero for live chains. */
 	if (i == count && parent->core.live_zero < count) {
