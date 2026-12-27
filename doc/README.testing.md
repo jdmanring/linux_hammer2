@@ -1892,13 +1892,11 @@ the unmounted device, and is truncated to a size inside that block: the call
 must fail, and `stat` must answer the old size at once and after a remount.
 The control, the module before the change, answers the new size until the
 remount.
-Where the kernel has `fail_page_alloc`, each allocation above a page that
-`hammer2_write_begin()` makes is then failed for one `ln -s`, in a directory
-at the level of files that have just been read, so the link's target lands in
-a page folio: the link must be made with its target, and the log must hold no
-lock order report. The control, a module whose link write takes the helper's
-lock under the directory's, gets the report. A kernel without the injector
-prints that it has none, and the step reads nothing there.
+One `ln -s` with a short target is then made in a directory at the level of
+files that have just been read. A file of half a block or less is cached in
+pages, so the target lands in a page folio: the link must be made with its
+target, and the log must hold no lock order report. The control, a module whose
+link write takes the helper's lock under the directory's, gets the report.
 Then allocations are refused under each call that changes a size, a name or a
 count, one call at a time and each allocation of it in turn: a call that failed
 must have changed nothing, one that worked must have done what it does with

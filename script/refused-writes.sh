@@ -25,14 +25,10 @@
 #            no folio past the new end, and one into a block that cannot
 #            be read fails with the size unchanged, as does a growth past
 #            one, also when it is asked again.
-#            A symbolic link whose target lands in a page folio, every
-#            larger allocation failed for it (fail_page_alloc, where the
-#            kernel has it), takes no lock under the directory's. The link
+#            A symbolic link's target, a small file as it is, lands in a
+#            page folio and takes no lock under the directory's. The link
 #            is made a level down: an inode lock's lockdep class is its
-#            level, and the files that are read sit at that one. Only an
-#            allocation made from hammer2_write_begin() is failed (the
-#            injector's stack filter), since ln's own exec would spend
-#            the failures before the write.
+#            level, and the files that are read sit at that one.
 #            A directory, a file and a link made with no memory for the
 #            inode the VFS keeps (failslab, in hammer2_igetv() alone, where
 #            the kernel has it) are refused and leave no name.
@@ -193,21 +189,11 @@ spoil $R/t10 100000
 truncate -s 300000 $R/t10 2>/dev/null; s=$?; a=$(stat -c %s $R/t10); truncate -s 300000 $R/t10 2>/dev/null; t=$?; cold; remount
 same "grow past a block that cannot be read" "rc $((s > 0)) again $((t > 0)) size $a then $(stat -c %s $R/t10)" "rc 1 again 1 size 100000 then 100000"
 rm -f $R/t10; cold
-f=/sys/kernel/debug/fail_page_alloc
-if [ -w $f/probability ]; then
-	mkdir $R/dl; cold; cat $R/m8 > /dev/null
-	a=$(awk '$3 == "hammer2_write_begin" { print $1 }' /proc/kallsyms)
-	b=$(awk -v a="$a" '$4 == "[hammer2]" && $1 > a { print $1 }' /proc/kallsyms | sort | head -n 1)
-	echo 0x$a > $f/require-start; echo 0x$b > $f/require-end
-	echo N > $f/ignore-gfp-highmem; echo N > $f/ignore-gfp-wait; echo 1 > $f/min-order; echo Y > $f/task-filter; echo 64 > $f/times; echo 100 > $f/probability
-	sh -c "echo 1 > /proc/self/make-it-fail; exec ln -s a-target-in-a-page-folio $R/dl/l9" 2>/dev/null; s=$?
-	echo 0 > $f/probability; a=$(cat $f/times); echo N > $f/task-filter
-	echo 0 > $f/require-start; echo 0xffffffffffffffff > $f/require-end
-	test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-	same "symlink in a page folio" "rc $s failed $((a < 64)) target $(readlink $R/dl/l9) circular $(dmesg | grep -c circular)" "rc 0 failed 1 target a-target-in-a-page-folio circular 0"
-else
-	echo "symlink in a page folio: no fault injection on this kernel"
-fi
+# a file of half a block or less is cached in pages, a link's target among them
+mkdir $R/dl; cold; cat $R/m8 > /dev/null
+ln -s a-target-in-a-page-folio $R/dl/l9 2>/dev/null; s=$?
+test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+same "symlink in a page folio" "rc $s target $(readlink $R/dl/l9) circular $(dmesg | grep -c circular)" "rc 0 target a-target-in-a-page-folio circular 0"
 f=/sys/kernel/debug/failslab
 if [ -w $f/probability ]; then
 	mkdir $R/nm; r=0; g=0; ls $R/nm
@@ -367,7 +353,7 @@ want "grow: past a block that cannot be read fails, twice, with the size unchang
 want "gone: a save to an open file whose disk stopped answering is told and not killed" 'guest gone save rc 1$'
 want "gone: the index block to fail was found" 'guest index block found 1$'
 want "gone: a save under an index block that cannot be read is told and not killed" 'guest index save rc 1$'
-want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: (as expected|no fault injection on this kernel)$'
+want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: as expected$'
 want "create: one with no memory for its inode leaves no name" 'guest creations with no memory for the inode: (as expected|no fault injection on this kernel)$'
 want "no name: a sync inside a create refused its name, or a link its target, ends with it" 'guest no name beside a sync: ended 12 of 12,'
 h=$(sed -n 's/.*no name beside a sync: .* held \([0-9][0-9]*\) \([0-9][0-9]*\) \([0-9][0-9]*\) *$/\1 \2 \3/p' "$T"); set -- ${h:-0 0 0}
