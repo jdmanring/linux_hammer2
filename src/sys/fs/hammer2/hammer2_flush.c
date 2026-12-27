@@ -1629,11 +1629,13 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 		if (hmp->nvolumes == 1 &&
 		    queue_is_mq(bdev_get_queue(file_bdev(hmp->bdev_file))))
 			preflush = REQ_PREFLUSH;
-		else TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
-			fsync_error = hammer2_dev_cache_flush(e->bdev_file);
-			if (fsync_error)
-				break;
-		}
+		else
+			TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
+				fsync_error = hammer2_dev_cache_flush(
+				    e->bdev_file);
+				if (fsync_error)
+					break;
+			}
 		if (fsync_error == 0)	/* Linux */
 			fsync_error = HAMMER2_DEBUG_CACHE_FLUSH(1);
 		if (fsync_error) {	/* XXX Linux: no header over it */

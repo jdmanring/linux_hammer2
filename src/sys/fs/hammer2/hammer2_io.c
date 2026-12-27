@@ -836,8 +836,9 @@ hammer2_io_getfast(hammer2_dev_t *hmp, hammer2_off_t data_off, int lsize)
 	if (((lbase + lsize - 1) & ~HAMMER2_PBUFMASK64) != pbase)
 		return (NULL);
 	rcu_read_lock();
-	for (dio = smp_load_acquire(&hammer2_io_hashv(hmp, pbase)->base); dio;
-	    dio = smp_load_acquire(&dio->next)) {
+	/* pairs with the release that links a dio, as the next one does */
+	dio = smp_load_acquire(&hammer2_io_hashv(hmp, pbase)->base);
+	for (; dio; dio = smp_load_acquire(&dio->next)) {	/* the same */
 		if (dio->pbase != pbase)
 			continue;
 		do {
@@ -871,7 +872,7 @@ hammer2_io_putfast(hammer2_io_t *dio)
 		if ((refs & HAMMER2_DIO_MASK) <= 1)
 			return (false);
 		if ((refs & HAMMER2_DIO_DIRTY) && dio->folio) {
-			smp_mb();
+			smp_mb();	/* see above */
 			if (!folio_test_dirty(dio->folio))
 				return (false);
 		}
