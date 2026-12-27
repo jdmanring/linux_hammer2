@@ -1170,6 +1170,7 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 	struct folio *folio;			/* XXX Linux: was struct buf */
 	loff_t blkoff;				/* XXX Linux: was daddr_t blkno */
 	int flush_error = 0, fsync_error = 0, total_error = 0, vol_error = 0;
+	int error;	/* XXX Linux */
 	int j, xflags, ispfsroot = 0;
 
 	xflags = HAMMER2_FLUSH_TOP;
@@ -1193,7 +1194,8 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 			 */
 			if (chain->parent)
 				hammer2_chain_setflush(chain->parent);
-			total_error |= hammer2_flush(chain, xflags); /* XXX was dropped */
+			error = hammer2_flush(chain, xflags);
+			total_error |= error; /* XXX was dropped */
 
 			/* XXX cluster */
 			/*
@@ -1201,8 +1203,10 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 			 * slot a snapshot copies.  An fsync(2) of the root
 			 * flushes it without the inodes its new entries name,
 			 * and keeps UPDATE, so the sync still writes the slot.
+			 * Nor does a flush that failed: its root may have no
+			 * data, or name blocks never written.
 			 */
-			if (ip == pmp->iroot && pmp != hmp->spmp &&
+			if (error == 0 && ip == pmp->iroot && pmp != hmp->spmp &&
 			    (xflags & HAMMER2_FLUSH_FSSYNC)) {
 				hammer2_spin_ex(&pmp->blockset_spin);
 				pmp->pfs_iroot_blocksets[clindex] =

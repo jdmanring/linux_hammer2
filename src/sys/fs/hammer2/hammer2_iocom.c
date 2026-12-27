@@ -573,10 +573,10 @@ hammer2_update_spans(hammer2_peer_t *peer, kdmsg_state_t *state)
 	while (chain) {
 		/*
 		 * XXX Linux: the carried continue never advanced the chain,
-		 * and an inode whose read failed has no data to announce.
+		 * and an inode whose read failed has nothing to announce.
 		 */
 		if (chain->bref.type != HAMMER2_BREF_TYPE_INODE ||
-		    chain->data == NULL)
+		    chain->error)
 			goto next;
 		ripdata = &chain->data->ipdata;
 #if 0

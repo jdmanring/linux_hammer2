@@ -1092,7 +1092,7 @@ hammer2_pfs_raise_tid_cut(hammer2_pfs_t *pmp, int idx, hammer2_tid_t cut,
 	hammer2_inode_unlock(pmp->iroot);
 	if (chain) {
 		root = chain->bref.modify_tid;
-		if (chain->data) {
+		if (chain->error == 0) {	/* a bad block's ids are not read */
 			bset = chain->data->ipdata.u.blockset.blockref;
 			for (i = 0; i < HAMMER2_SET_COUNT; ++i)
 				root = max(root, bset[i].modify_tid);
