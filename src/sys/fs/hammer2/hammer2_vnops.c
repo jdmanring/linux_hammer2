@@ -670,6 +670,8 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 			d_drop(dentry);	/* it says there is no such name */
 		}
 	}
+	if (error && inode)
+		HAMMER2_DEBUG_HOLD(hammer2_noname_hold_ms, "no name");
 
 	if (error == 0) {
 		hammer2_update_time(&mtime);

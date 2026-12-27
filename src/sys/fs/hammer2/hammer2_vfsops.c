@@ -328,6 +328,13 @@ module_param_named(pfsalloc_hold_ms, hammer2_pfsalloc_hold_ms, uint, 0644);
 unsigned int hammer2_check_hold_ms;
 module_param_named(check_hold_ms, hammer2_check_hold_ms, uint, 0644);
 /*
+ * XXX Linux: a hold in hammer2_vop_ncreate() where the inode was made and
+ * its name or target refused, with the directory still locked, so a sync
+ * can be aimed there.  Debug build only; zero holds nothing.
+ */
+unsigned int hammer2_noname_hold_ms;
+module_param_named(noname_hold_ms, hammer2_noname_hold_ms, uint, 0644);
+/*
  * XXX Linux: a hold in hammer2_block_dirty() after it has read the file's
  * size and before it makes or dirties a folio, so a truncation can be
  * aimed between the two.  Debug build only; zero holds nothing.

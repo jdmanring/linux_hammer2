@@ -34,10 +34,11 @@
 #            A directory, a file and a link made with no memory for the
 #            inode the VFS keeps (failslab, in hammer2_igetv() alone, where
 #            the kernel has it) are refused and leave no name.
-#            Files and links refused their name or their target by the
-#            allocator, beside syncs, all end: the inode that got no name
-#            was let go under its directory's lock, which the syncer waits
-#            for with the inode still on its queue.
+#            A file refused its name and a link refused its target are
+#            held with the directory locked (noname_hold_ms) while a sync
+#            starts, and both must end: the inode that got no name was let
+#            go under that lock, which the syncer waits for with the inode
+#            still on its queue.
 #   gone     the disk answers every request with an error while a program
 #            holds a file open whose inode's block is no longer cached: its
 #            save is told and nothing faults. So is a save past the end
@@ -321,12 +322,15 @@ rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
 i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}
 [ -n "$o" ] && dd if=/tmp/h2idx of=/dev/vdb bs=64 seek=$(((0x$o & ~63) / 64)) conv=notrunc,fsync 2>/dev/null; }	# whole again, for the check of the volume
 [ "$u" = 0 ] && { mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
-for w in 1 2 3 4; do mkdir $R/dz$w; done; sync; : > /tmp/h2busy; : > /tmp/h2ended; refuse; l=$(printf 'n%0199d' 0)
-for w in 1 2 3; do (n=0 b=0; while [ -e /tmp/h2busy ]; do true > $R/dz$w/$l$n || b=$((b + 1)); n=$((n + 1)); done 2>/dev/null; echo $b >> /tmp/h2ended) & done
-(n=0 b=0; while [ -e /tmp/h2busy ]; do ln -s $l$l$l $R/dz4/l$n || b=$((b + 1)); n=$((n + 1)); done 2>/dev/null; echo $b >> /tmp/h2ended) &
-(while [ -e /tmp/h2busy ]; do sync -f $R; done 2>/dev/null; echo 0 >> /tmp/h2ended) &
-sleep 20; rm /tmp/h2busy; i=0; while [ $(wc -l < /tmp/h2ended) -lt 5 ] && [ $i -lt 40 ]; do sleep 1; i=$((i + 1)); done; allow
-echo "creations beside syncs: ended $(wc -l < /tmp/h2ended) of 5, with refusals $(grep -c '^[1-9]' /tmp/h2ended) of 4, in all $(awk '{ n += $1 } END { print n }' /tmp/h2ended)"
+l=$(printf 'n%0199d' 0) hung=0 end=0; echo 1500 > $P/noname_hold_ms; dmesg | grep -c 'no name held' > /tmp/h2h0
+for w in file link; do mkdir $R/dz$w; sync; for k in 1 2 3 4 5 6; do [ $hung = 0 ] || break
+	echo 0 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $k > $P/fail_alloc_after; rm -f /tmp/h2c1 /tmp/h2c2
+	( if [ $w = file ]; then true > $R/dz$w/$l$k; else ln -s $l$l$l $R/dz$w/l$k; fi 2>/dev/null; echo $? > /tmp/h2c1 ) < /dev/null > /dev/null 2>&1 &
+	sleep 0.7; ( sync -f $R; echo $? > /tmp/h2c2 ) < /dev/null > /dev/null 2>&1 &
+	i=0; while { [ ! -s /tmp/h2c1 ] || [ ! -s /tmp/h2c2 ]; } && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+	[ $i -lt 30 ] && end=$((end + 1)) || hung=1; allow; done; echo "$w held $(dmesg | grep -c 'no name held')"; done > /tmp/h2held
+echo "no name beside a sync: ended $end of 12, held $(cat /tmp/h2h0) $(awk '{ print $3 }' /tmp/h2held | tr '\n' ' ')"; echo 0 > $P/noname_hold_ms
+[ $hung = 0 ] || { echo "no name: hung"; dmesg | tail -n 5; exit 8; }
 rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
 i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}; }
 echo "umount $u"
@@ -355,7 +359,10 @@ want "gone: the index block to fail was found" 'guest index block found 1$'
 want "gone: a save under an index block that cannot be read is told and not killed" 'guest index save rc 1$'
 want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: (as expected|no fault injection on this kernel)$'
 want "create: one with no memory for its inode leaves no name" 'guest creations with no memory for the inode: (as expected|no fault injection on this kernel)$'
-want "create: ones refused their name beside syncs all end" 'guest creations beside syncs: ended 5 of 5, with refusals 4 of 4,'
+want "no name: a sync inside a create refused its name, or a link its target, ends with it" 'guest no name beside a sync: ended 12 of 12,'
+h=$(sed -n 's/.*no name beside a sync: .* held \([0-9]*\) \([0-9]*\) \([0-9]*\) *$/\1 \2 \3/p' "$T"); set -- ${h:-0 0 0}
+[ "$2" -gt "$1" ] && [ "$3" -gt "$2" ] && echo "guest no name held for both" >> "$T"
+want "no name: both were met with the directory locked" 'guest no name held for both$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
 want "share: nor over smaller blocks" 'guest share smaller blocks took -?[0-9]{1,2} KiB$'
 want "links: 300 long links made beside syncs read whole" 'guest links beside syncs: 300 of 300 read whole$'
