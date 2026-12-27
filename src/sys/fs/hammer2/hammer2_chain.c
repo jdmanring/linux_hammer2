@@ -4850,6 +4850,15 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 	 */
 	if (parent->core.live_count + chain->core.live_count - 1 > count)
 		return (0);
+	/*
+	 * XXX Linux: upstream fills the parent to its last entry, which moves
+	 * the same entries up level after level and leaves the next insert a
+	 * block to split.  One indirect block takes another's while it is at
+	 * most half full after it.
+	 */
+	if (parent->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
+	    parent->core.live_count + chain->core.live_count - 1 > count / 2)
+		return (0);
 	chain_count = chain->bytes / sizeof(hammer2_blockref_t);
 	if (chain->core.live_count > chain_count * 3 / 4)
 		return (0);
