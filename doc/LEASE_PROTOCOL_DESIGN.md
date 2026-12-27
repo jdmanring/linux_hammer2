@@ -2056,9 +2056,9 @@ Two changes made at once are not covered. A member given a new PFS and a
 new key in one step is a stranger beside its own old entries: the old
 anchor counts until it is `L` old, and the old credit for the tickets it
 had verified. In a cluster of four or more a save already waiting for one
-of those tickets could then count that host twice. The user guide's
-order, the old member taken out before the new one is added, does not
-meet it, since the wait ends at its own bound first.
+of those tickets could then count that host twice. A save waits no
+longer than `lease_ack_ms`, so a new member added that long after the old
+one was taken out cannot meet it, which is what the user guide asks.
 
 As built, part (c): the voter's promise lives on its device (`struct
 hammer2_promises`), survives the link's end and dies with the device. Three things anchor it: a serving reply to the

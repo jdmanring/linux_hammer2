@@ -240,8 +240,9 @@ Change the members one at a time, and finish one change before the next:
   which takes its vote away for good:
   `h2service add MNT --copyid N --type none --clid UUID --label L --path span:HOST:PORT`. Delete its rows on
   the hosts that stay and revoke its keys there.
-- To replace one of three or more, take the old one out and then add the
-  new one.
+- To replace one of three or more, take the old one out, wait a minute,
+  and then add the new one. A save that was waiting has ended by then, and
+  cannot count the old host and the new one as two.
 - To replace one of two, whichever was the writer, leave the row the
   other host has for it alone. The one that stays holds every
   acknowledged write, and no majority forms without it. Unmount the old
