@@ -1880,11 +1880,6 @@ hammer2_inode_create_normal(hammer2_inode_t *pip, umode_t mode, dev_t rdev,
 	/* Linux: item 10's writer, its tid drawn and nothing modified */
 	hammer2_veto_hook_writer(HAMMER2_VETO_HOOK_WRITER);
 #endif
-	hammer2_inode_modify(nip);
-#if defined(HAMMER2_LOCKDEBUG)
-	/* Linux: the same writer with its inode queued */
-	hammer2_veto_hook_writer(HAMMER2_VETO_HOOK_WRITER_AFTER);
-#endif
 	/*
 	 * Create the inode media chains but leave them detached.  We are
 	 * not in a flush transaction so we can't mess with media topology
@@ -1904,6 +1899,17 @@ hammer2_inode_create_normal(hammer2_inode_t *pip, umode_t mode, dev_t rdev,
 		hammer2_inode_repoint(nip, &xop->head.cluster);
 	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
 	/*
+	 * XXX Linux: queued for the sync once it has chains, where upstream
+	 * queues it ahead of the XOP.  The sync of one that was refused found
+	 * no element to write, and the next fsync(2) of any file failed.
+	 */
+	if (error == 0)
+		hammer2_inode_modify(nip);
+#if defined(HAMMER2_LOCKDEBUG)
+	/* Linux: the same writer with its inode queued */
+	hammer2_veto_hook_writer(HAMMER2_VETO_HOOK_WRITER_AFTER);
+#endif
+	/*
 	 * XXX Linux: upstream returns the refused inode, which stays under a
 	 * number that may be another file's until a sync that cannot delete
 	 * it.  It has nothing on media, so it goes here.
@@ -1911,8 +1917,7 @@ hammer2_inode_create_normal(hammer2_inode_t *pip, umode_t mode, dev_t rdev,
 	if (error) {
 		*errorp = error;
 		hammer2_inode_forget(nip);
-		atomic_clear_int(&nip->flags,
-		    HAMMER2_INODE_CREATING | HAMMER2_INODE_MODIFIED);
+		atomic_clear_int(&nip->flags, HAMMER2_INODE_CREATING);
 		hammer2_inode_unlock(nip);
 		nip = NULL;
 	}

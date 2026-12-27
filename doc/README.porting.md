@@ -2145,7 +2145,10 @@ that was in memory lost its inode. The counter is now read where an element
 joins the PFS, in `hammer2_pfsalloc()`, and only ever raised. A create given
 a number that a file has draws another, twice as far on each time, so a
 volume that carries the 0 is written again without a repair; upstream
-asserts there. The settings of the root had the same shape: until a mount
+asserts there. The new inode is queued for the sync only once it is on the
+media. Upstream queues it first; done so here, the sync of a refused one
+found no element to write, and the next `fsync(2)` of any file failed.
+The settings of the root had the same shape as the counter: until a mount
 read them they were those of the element that joined first, which the
 pass's snapshot wrote over the master's. They are now a local MASTER's.
 `script/inode-number.sh` drives both.
