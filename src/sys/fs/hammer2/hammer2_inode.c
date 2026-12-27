@@ -2489,7 +2489,7 @@ again:
 		if (chain == NULL)
 			continue;
 		n = READ_ONCE(chain->bref.embed.stats.data_count);
-		smp_rmb();
+		smp_rmb();	/* with the last drop: reused after it was let go */
 		if (chain != READ_ONCE(ip->cluster.array[i].chain))
 			goto again;
 		if (count < n)

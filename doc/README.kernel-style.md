@@ -372,7 +372,7 @@ new.
 depth argument, `hammer2_xops.c:1964`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:2755`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:2846`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -880,20 +880,25 @@ one more `return (x);` and one more assignment inside an `if`, the core's own
 form. No category is new.
 2,130 to 2,133 with the next inode number read as an element joins: two
 unnamed prototype arguments and one parenthesized `return`.
-2,133 to 2,195 with the speed series: 34 prototype arguments without a
-name, seven `return (x);`, eighteen continuation lines indented by four
-spaces and one positive `ENOMEM`, all the tree's BSD style in code the
-series wrote, less one typedef; and in two files that already had each, a
-`static __inline` in `hammer2_io.c` and a macro of `hammer2_rb.h` written as
-that file's others are, with one more line continuation and one more space
-ahead of a tab. No category is new.
-
 2,133 to 2,135 with a bulkfree removing the files a crash left with no name:
 one typedef more, for the list the scan hands to the ioctl, and one prototype
 argument.
 
 2,135 to 2,136 with the volume header's block taken unread: the
 parenthesized `return` of `hammer2_volhdr_folio()`.
+
+2,136 to 2,304 with the speed series. In code the series wrote, the tree's own
+BSD style: 66 prototype arguments without a name, 34 parenthesized `return`s,
+fifty lines continued with four spaces, one `EIO` and one `ENOMEM` returned
+positive, one typedef and one `static __inline`. Two are the checker's reading
+of a macro: the kernel's `DEFINE_READAHEAD()` in `hammer2_io.c`, a declaration
+it takes for a statement, and `HAMMER2_XXH_ROUND()` in `hammer2_xxhash.h`,
+whose value is an `asm` statement and can take no parentheses. A macro of `hammer2_rb.h` written as that file's others are adds one
+line continuation and one space ahead of a tab. Four categories are new, two
+hits each, and trailing statements gain two, all ten from one place:
+`hammer2_spin_ex()` and `hammer2_spin_unex()` choose the plain or the shared
+spin lock by the type of their argument with `_Generic`, whose `default:` the
+checker reads as a `switch` label and whose `*:` as an operator.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

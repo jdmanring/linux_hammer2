@@ -1747,6 +1747,7 @@ int hammer2_fsync_commit(hammer2_pfs_t *, int, uint64_t *);	/* Linux */
 static __always_inline int
 hammer2_fsync_ended(const hammer2_pfs_t *pmp, unsigned int commit)
 {
+	/* pairs with the release at the end of hammer2_fsync_commit() */
 	return ((int)(smp_load_acquire(&pmp->fsync_ended) - commit) >= 0);
 }
 /* hammer2_export.c */

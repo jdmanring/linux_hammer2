@@ -2405,7 +2405,7 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp, int all, uint64_t *ticketp)
 	if (error == 0)
 		atomic64_set(&pmp->fsync_done, covered);
 	hammer2_lk_unlock(&pmp->fsync_lock);
-	smp_store_release(&pmp->fsync_ended, commit);
+	smp_store_release(&pmp->fsync_ended, commit); /* hammer2_fsync_ended() */
 	wake_up(&pmp->fsync_lead);
 	wake_up_all(&pmp->fsync_wq[commit & 1]);
 done:
