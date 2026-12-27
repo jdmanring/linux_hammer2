@@ -1256,7 +1256,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		pmp->force_local = force_local;
 		hammer2_trans_manage_init(pmp);
 		hammer2_spin_init(&pmp->blockset_spin, "h2mp_bset");
-		hammer2_spin_init(&pmp->list_spin, "h2mp_list");
+		hammer2_xspin_init(&pmp->list_spin, "h2mp_list");
 		hammer2_lk_init(&pmp->trans_lock, "h2mp_tx");
 		hammer2_lkc_init(&pmp->trans_cv, "h2mp_tx_cv");
 		hammer2_lkc_init(&pmp->memory_cv, "h2memw");	/* Linux */

@@ -1118,6 +1118,37 @@ struct hammer2_spin_wrapper {
 
 typedef struct hammer2_spin_wrapper hammer2_spin_t;
 
+/*
+ * Linux: a lock that nobody takes shared is a spinlock_t, which costs less
+ * than a rwlock_t where many wait for it.  The exclusive calls below take
+ * either, so the carried callers read as they did, and a shared call on one
+ * of these does not compile.
+ */
+struct hammer2_xspin_wrapper {
+	spinlock_t lock;
+};
+
+typedef struct hammer2_xspin_wrapper hammer2_xspin_t;
+
+#define hammer2_xspin_init(p, s)					\
+	do {								\
+		static struct lock_class_key __key;			\
+		spin_lock_init(&(p)->lock);				\
+		lockdep_set_class_and_name(&(p)->lock, &__key, (s));	\
+	} while (0)
+
+static inline void
+hammer2_xspin_ex(hammer2_xspin_t *p)
+{
+	spin_lock(&p->lock);
+}
+
+static inline void
+hammer2_xspin_unex(hammer2_xspin_t *p)
+{
+	spin_unlock(&p->lock);
+}
+
 #define hammer2_spin_init(p, s)						\
 	do {								\
 		static struct lock_class_key __key;			\
@@ -1203,9 +1234,17 @@ ssleep(const void *chan, hammer2_spin_t *spin,
 
 
 static inline void
-hammer2_spin_destroy(hammer2_spin_t *p __always_unused)
+hammer2_spin_destroy(void *p __always_unused)	/* Linux: either kind */
 {
 }
+
+/* Linux: after the functions they name, see hammer2_xspin_t */
+#define hammer2_spin_ex(p)						\
+	_Generic((p), hammer2_xspin_t *: hammer2_xspin_ex,		\
+	    default: hammer2_spin_ex)(p)
+#define hammer2_spin_unex(p)						\
+	_Generic((p), hammer2_xspin_t *: hammer2_xspin_unex,		\
+	    default: hammer2_spin_unex)(p)
 
 #ifdef HAMMER2_INVARIANTS
 #define hammer2_spin_assert_locked(p)	lockdep_assert_held(&(p)->lock)

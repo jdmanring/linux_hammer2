@@ -1414,7 +1414,7 @@ struct hammer2_pfs {
 	 * the list lock, the transaction count, and the ids and lists from
 	 * modify_tid on; every call, a read too, reads what lies between them.
 	 */
-	hammer2_spin_t		list_spin ____cacheline_aligned_in_smp;
+	hammer2_xspin_t		list_spin ____cacheline_aligned_in_smp;
 	hammer2_lk_t		trans_lock;	/* XXX temporary */
 	hammer2_lkc_t		trans_cv;
 	struct super_block	*mp ____cacheline_aligned_in_smp; /* Linux: was struct mount * */
