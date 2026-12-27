@@ -1048,10 +1048,12 @@ hammer2_io_getfast(hammer2_dev_t *hmp, hammer2_off_t data_off, int lsize)
 }
 
 /*
- * Linux: drop a reference that is not the last, with no lock.  A dirty
- * folio that writeback has cleaned goes the locked way, which marks it again
- * (hammer2_io_putblk()).  The barrier orders the holder's changes ahead of
- * the test: writeback clears the mark before it reads the block.
+ * Linux: drop a reference that is not the last, with no lock.  One of a dirty
+ * block goes the locked way, which marks what changed (hammer2_io_putblk()).
+ * A folio that is dirty already says nothing of that: its buffers are marked
+ * part by part (hammer2_io_mark()), and dirty for another part it let the one
+ * just changed stay unmarked until the last drop, past a volume header that
+ * named it.
  */
 static bool
 hammer2_io_putfast(hammer2_io_t *dio)
@@ -1062,11 +1064,8 @@ hammer2_io_putfast(hammer2_io_t *dio)
 		refs = READ_ONCE(dio->refs);
 		if ((refs & HAMMER2_DIO_MASK) <= 1)
 			return (false);
-		if ((refs & HAMMER2_DIO_DIRTY) && dio->folio) {
-			smp_mb();	/* see above */
-			if (!folio_test_dirty(dio->folio))
-				return (false);
-		}
+		if (refs & HAMMER2_DIO_DIRTY)
+			return (false);
 	} while (!atomic_cmpset_64(&dio->refs, refs, refs - 1));
 	return (true);
 }
