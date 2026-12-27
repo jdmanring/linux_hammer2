@@ -2810,7 +2810,7 @@ rollback)
 	echo "$2-tgt $(hammer2 -s $R pfs-list 2>/dev/null | grep -c 'CL\.h2sync-tgt')"
 	;;
 lines)
-	echo "lease-refused $(( $(klog 'HM2 lease[a-z]* refused') + $(klog 'HM2 verified refused') ))"
+	echo "lease-refused $(kl | sed -n '/H2 +RXSPAN.* .CL /,$p' | grep -c 'HM2 lease[a-z]* refused\|HM2 verified refused')"	# one sent ahead of its span is asked again
 	echo "lease-credited $(klog 'lease: verified from')"
 	echo "lease-notcounted $(klog 'not counted, holding')"; echo "lease-noterm $(klog 'not counted, holding 0')"
 	echo "lease-bound $(klog 'refused: more than')"
@@ -4124,7 +4124,7 @@ if [ "$LEASE" != 0 ]; then
 		    fi;;
 	demote)	phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw && { [ "$DEMOTE" != full ] || phase $LL lease.sh fill lf 32; } &&
-		    phase $LH lease.sh param rh sync_round_hold_ms 45000 &&
+		    phase $LH lease.sh param rh sync_round_hold_ms 60000 &&
 		    phase $LL lease.sh ackms 1000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd &&
 		    { [ "$DEMOTE" != small ] || { phase $LL lease.sh param wt write_tid_next 3 && phase $LL lease.sh over ov lw; }; } &&
 		    phase $LL lease.sh bulk lb 100 && phase $LL lease.sh write lw3 &&
