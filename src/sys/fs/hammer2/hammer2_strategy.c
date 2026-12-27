@@ -174,7 +174,7 @@ hammer2_xxh64_pick(void)
 	if (buf == NULL)
 		return;
 	for (i = 0; i < HAMMER2_PBUFSIZE / sizeof(*buf); i++)
-		buf[i] = i * (uint32_t)HAMMER2_XXH_P1;
+		buf[i] = i * 0x9e3779b1U;
 	for (i = 0; i < 8; i++) {
 		uint64_t a, b;
 
