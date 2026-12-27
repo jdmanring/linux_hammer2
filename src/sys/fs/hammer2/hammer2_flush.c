@@ -1223,7 +1223,7 @@ done:
  */
 static int
 hammer2_volhdr_write(hammer2_dev_t *hmp, struct folio *folio, loff_t blkoff,
-    int j)
+    int j, blk_opf_t preflush)
 {
 	const blk_opf_t opf = REQ_OP_WRITE | REQ_SYNC | REQ_META | REQ_FUA;
 	struct block_device *bdev = file_bdev(hmp->bdev_file);
@@ -1242,7 +1242,8 @@ hammer2_volhdr_write(hammer2_dev_t *hmp, struct folio *folio, loff_t blkoff,
 	 * the header on the media, written by this mount, has the rows of
 	 * this one.  One of the two reaching the media without the other
 	 * leaves what a torn write of the whole does, a header whose check
-	 * code fails, and the mount takes the newest one that passes.
+	 * code fails, and the mount takes the newest one that passes.  So the
+	 * first piece alone has to wait for what the header names.
 	 */
 	if (hmp->volhdr_gen[j] == hmp->volsync_gen &&
 	    folio_test_uptodate(folio) && !folio_test_dirty(folio) &&
@@ -1260,7 +1261,7 @@ hammer2_volhdr_write(hammer2_dev_t *hmp, struct folio *folio, loff_t blkoff,
 		hammer2_volhdr_copy(hdr, &hmp->volsync, true);
 		folio_mark_uptodate(folio);
 	}
-	bio_init(&bio, bdev, &bvec, 1, opf);
+	bio_init(&bio, bdev, &bvec, 1, opf | preflush);
 	bio.bi_iter.bi_sector = blkoff >> SECTOR_SHIFT;
 	bio_add_folio_nofail(&bio, folio, len, off);
 	if (tail) {
@@ -1302,6 +1303,7 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 	int flush_error = 0, fsync_error = 0, total_error = 0, vol_error = 0;
 	int error;	/* XXX Linux */
 	int j, xflags, ispfsroot = 0;
+	blk_opf_t preflush = 0;	/* Linux */
 
 	xflags = HAMMER2_FLUSH_TOP;
 	if (xop->head.flags & HAMMER2_XOP_INODE_STOP)
@@ -1488,8 +1490,16 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		 *
 		 * XXX Linux: every device, where upstream flushes the root
 		 * volume's alone.  The header names blocks on all of them.
+		 *
+		 * XXX Linux: a volume of one device sends the flush with the
+		 * header, which the block layer issues after it and not at all
+		 * where it failed.  That is the rule of a request queue
+		 * (blk_flush_complete_seq()); a stacked device has its own.
 		 */
-		TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
+		if (hmp->nvolumes == 1 &&
+		    queue_is_mq(bdev_get_queue(file_bdev(hmp->bdev_file))))
+			preflush = REQ_PREFLUSH;
+		else TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
 			fsync_error = hammer2_dev_cache_flush(e->bdev_file);
 			if (fsync_error)
 				break;
@@ -1534,11 +1544,9 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		 * written with REQ_FUA: the drive answers when the header is
 		 * on the media, or the block layer flushes behind the write
 		 * where the drive has no such command, or does neither where
-		 * it has no write cache.  Not REQ_PREFLUSH in the place of
-		 * the flush above: every volume takes a flush and one takes
-		 * the header, and a failed flush is told apart from a failed
-		 * header write, the first marking the device with no header
-		 * written over it.
+		 * it has no write cache.  Where the flush went with it, the
+		 * two failures cannot be told apart, and either marks the
+		 * device as a failed flush does.
 		 */
 		blkoff = (loff_t)j * HAMMER2_ZONE_BYTES64;
 		folio = read_mapping_folio(hmp->bdev_file->f_mapping,
@@ -1552,8 +1560,12 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 			folio_put(folio);
 			vol_error = EIO;
 		} else {
-			vol_error = hammer2_volhdr_write(hmp, folio, blkoff, j);
+			vol_error = hammer2_volhdr_write(hmp, folio, blkoff, j,
+			    preflush);
 			folio_put(folio);
+			if (vol_error && preflush)	/* Linux */
+				hammer2_dev_flush_failed(hmp, "or the write of",
+				    vol_error);
 			if (vol_error == 0) {	/* Linux */
 				vol_error = HAMMER2_DEBUG_CACHE_FLUSH(2);
 				if (vol_error)
