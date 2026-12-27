@@ -387,6 +387,7 @@ struct hammer2_chain {
 #define HAMMER2_LOOKUP_MATCHIND		0x00000200	/* return all chains */
 #define HAMMER2_LOOKUP_ALWAYS		0x00000800	/* resolve data */
 #define HAMMER2_LOOKUP_AHEAD		0x00001000	/* Linux: a scan, read ahead */
+#define HAMMER2_LOOKUP_NODIRENT		0x00002000	/* Linux: stop above it */
 
 /*
  * Flags passed to hammer2_chain_modify() and hammer2_chain_resize().

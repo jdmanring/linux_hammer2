@@ -253,6 +253,34 @@ hammer2_xop_name_parent(hammer2_inode_t *dip, int clindex, int how,
 }
 
 /*
+ * XXX Linux: the number of the inode a name has, read from the entry in
+ * (parent)'s table.  The chain a lookup made for the entry was allocated,
+ * linked, locked, unlinked and freed for that number alone.  Entries of one
+ * hash follow each other.  Returns 0 where the name was not found before
+ * *keyp, from which the search goes on; that is 0 at the end of all keys.
+ */
+static hammer2_key_t
+hammer2_xop_name_inum(hammer2_chain_t *parent, hammer2_key_t *keyp,
+    const char *name, size_t name_len)
+{
+	hammer2_key_t key_beg = *keyp;
+	hammer2_blockref_t bref;
+
+	while (hammer2_chain_dirents(parent, *keyp, &bref, 1, keyp) &&
+	    bref.key <= key_beg + HAMMER2_DIRHASH_LOMASK) {
+		if (bref.embed.dirent.namlen == name_len &&
+		    bcmp(bref.check.buf, name, name_len) == 0) {
+			*keyp = key_beg;	/* the chain reads a number of 0 */
+			return (bref.embed.dirent.inum);
+		}
+		if (*keyp == 0)
+			break;
+	}
+
+	return (0);
+}
+
+/*
  * Backend for hammer2_nresolve().
  *
  * XXX Linux: a chain is freed with its last reference and its parent with its
@@ -269,7 +297,7 @@ hammer2_xop_nresolve(hammer2_xop_t *arg, void *scratch, int clindex)
 	hammer2_xop_nresolve_t *xop = &arg->xop_nresolve;
 	hammer2_inode_t *dip = xop->head.ip1;	/* XXX Linux */
 	hammer2_chain_t *chain, *parent, *kept;
-	hammer2_key_t lhc, key_next;
+	hammer2_key_t lhc, key_next, key, inum = 0;	/* XXX Linux: key, inum */
 	const char *name;
 	size_t name_len;
 	unsigned long listed = READ_ONCE(dip->listed);	/* XXX Linux */
@@ -304,7 +332,17 @@ hammer2_xop_nresolve(hammer2_xop_t *arg, void *scratch, int clindex)
 	/* Lookup the directory entry. */
 	chain = hammer2_chain_lookup(&parent, &key_next, lhc,
 	    lhc + HAMMER2_DIRHASH_LOMASK, &error,
-	    HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_SHARED);
+	    HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_SHARED |
+	    HAMMER2_LOOKUP_NODIRENT);			/* XXX Linux */
+	if (chain == NULL && error == 0) {		/* XXX Linux */
+		key = lhc;
+		inum = hammer2_xop_name_inum(parent, &key, name, name_len);
+		/* a long name, or the next table, holds the rest of the hash */
+		if (inum == 0 && key && key <= lhc + HAMMER2_DIRHASH_LOMASK)
+			chain = hammer2_chain_lookup(&parent, &key_next, key,
+			    lhc + HAMMER2_DIRHASH_LOMASK, &error,
+			    HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_SHARED);
+	}
 	while (chain) {
 		if (hammer2_chain_dirent_test(chain, name, name_len))
 			break;
@@ -324,13 +362,12 @@ hammer2_xop_nresolve(hammer2_xop_t *arg, void *scratch, int clindex)
 	}
 
 	/* Locate the target inode for a directory entry. */
-	if (chain && chain->error == 0) {
-		if (chain->bref.type == HAMMER2_BREF_TYPE_DIRENT) {
-			lhc = chain->bref.embed.dirent.inum;
-			error = hammer2_chain_inode_find(chain->pmp, dip, lhc,
-			    clindex, HAMMER2_LOOKUP_SHARED | ahead, &parent,
-			    &chain);
-		}
+	if (chain && chain->error == 0 &&
+	    chain->bref.type == HAMMER2_BREF_TYPE_DIRENT)
+		inum = chain->bref.embed.dirent.inum;
+	if (inum) {
+		error = hammer2_chain_inode_find(dip->pmp, dip, inum, clindex,
+		    HAMMER2_LOOKUP_SHARED | ahead, &parent, &chain);
 	} else if (chain && error == 0) {
 		error = chain->error;
 	}

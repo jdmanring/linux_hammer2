@@ -2761,6 +2761,10 @@ hammer2_chain_ahead(hammer2_chain_t *parent, const hammer2_blockref_t *base,
  * its data and returned as a range record, the way LOOKUP_MATCHIND returns
  * one, with *key_nextp past its range.  Only hammer2_xop_scanall() passes
  * one, on a snapshot pass.
+ *
+ * XXX Linux: with HAMMER2_LOOKUP_NODIRENT the search ends above a directory
+ * entry that is whole in its blockref: NULL is returned without an error and
+ * (*parentp) is the block hammer2_chain_dirents() reads the entry from.
  */
 static hammer2_chain_t *
 hammer2_chain_lookup_core(hammer2_chain_t **parentp, hammer2_key_t *key_nextp,
@@ -2960,6 +2964,12 @@ again:
 
 	/* Selected from blockref or in-memory chain. */
 	bsave = *bref;
+	if ((flags & HAMMER2_LOOKUP_NODIRENT) &&	/* XXX Linux */
+	    bsave.type == HAMMER2_BREF_TYPE_DIRENT &&
+	    bsave.embed.dirent.namlen <= sizeof(bsave.check.buf)) {
+		hammer2_spin_unsh(&parent->core.spin);
+		return (NULL);
+	}
 	/*
 	 * XXX Linux: an indirect block below the threshold is returned whole,
 	 * so its data is never read.  bsave is the bref the decision below
