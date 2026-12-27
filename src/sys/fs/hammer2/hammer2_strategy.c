@@ -857,10 +857,12 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 static void
 hammer2_write_end(struct folio *folio, struct hammer2_wr *wr)
 {
-	if (wr)
+	if (wr) {
+		HAMMER2_DEBUG_HOLD(hammer2_direct_hold_ms, "direct write");
 		submit_bio(&wr->bio);
-	else
+	} else {
 		folio_end_writeback(folio);
+	}
 }
 
 /*
@@ -2355,7 +2357,8 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 		 */
 		bio_data = folio_address(folio);
 		whole = 1;
-		direct = ip->cluster.nchains == 1 &&
+		/* the only element, so the completion below is reached */
+		direct = xop->head.chk_mask == 1U << clindex &&
 		    folio_size(folio) == HAMMER2_PBUFSIZE;
 	}
 	if (whole)

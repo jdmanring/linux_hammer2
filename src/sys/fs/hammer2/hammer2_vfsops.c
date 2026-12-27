@@ -338,6 +338,9 @@ module_param_named(pfsalloc_hold_ms, hammer2_pfsalloc_hold_ms, uint, 0644);
  */
 unsigned int hammer2_check_hold_ms;
 module_param_named(check_hold_ms, hammer2_check_hold_ms, uint, 0644);
+/* Linux: ms between a chain's naming a block and the block's direct write */
+unsigned int hammer2_direct_hold_ms;
+module_param_named(direct_hold_ms, hammer2_direct_hold_ms, uint, 0644);
 /*
  * XXX Linux: a hold in hammer2_writepages() after a block's physical size
  * is read and before the block is written, so a write that grows the
