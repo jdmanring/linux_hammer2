@@ -165,7 +165,7 @@ hammer2_assert_io_refs(hammer2_io_t *dio)
 {
 	KKASSERT(dio);
 	hammer2_mtx_assert_ex(&dio->lock);
-	KKASSERT((dio->refs & HAMMER2_DIO_MASK) != 0);
+	KKASSERT((READ_ONCE(dio->refs) & HAMMER2_DIO_MASK) != 0);
 }
 
 void
@@ -230,6 +230,18 @@ hammer2_io_free(hammer2_io_t *dio)
 	hammer2_mtx_destroy(&dio->lock);
 	adjust_malloc_leak(-(int)sizeof(*dio), M_HAMMER2);
 	kvfree_rcu(dio, rcu);
+}
+
+/* What the hash cleanup ages a dio by. */
+static inline void
+hammer2_io_touch(hammer2_io_t *dio)
+{
+	int act = READ_ONCE(dio->act), now = getticks();
+
+	if (READ_ONCE(dio->ticks) != now)
+		WRITE_ONCE(dio->ticks, now);
+	if (act < 10)
+		WRITE_ONCE(dio->act, act + 1);
 }
 
 /*
@@ -304,9 +316,7 @@ hammer2_io_alloc(hammer2_dev_t *hmp, hammer2_off_t data_off, uint8_t btype,
 		return (NULL);
 	}
 
-	dio->ticks = getticks();
-	if (dio->act < 10)
-		++dio->act;
+	hammer2_io_touch(dio);
 
 	hammer2_assert_io_refs(dio);
 
@@ -636,7 +646,7 @@ hammer2_io_getblk_conn(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase,
 	dio = hammer2_io_alloc(hmp, lbase, btype, 0);
 	hammer2_mtx_unlock(hammer2_io_lockp(hmp, lbase));
 	if (dio) {
-		if (dio->refs & HAMMER2_DIO_GOOD) {
+		if (READ_ONCE(dio->refs) & HAMMER2_DIO_GOOD) {
 			hammer2_mtx_unlock(&dio->lock);
 			return (dio);
 		}
@@ -660,7 +670,7 @@ hammer2_io_getblk_conn(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase,
 	} else {
 		hammer2_mtx_ex(&dio->lock);
 	}
-	if (dio->refs & HAMMER2_DIO_GOOD) {
+	if (READ_ONCE(dio->refs) & HAMMER2_DIO_GOOD) {
 		if (buf)
 			hammer2_remote_block_freed(hmp, 1);
 		kvfree(buf);
@@ -674,7 +684,7 @@ hammer2_io_getblk_conn(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase,
 	} else if (error == 0) {
 		dio->buf = buf;
 		dio->error = 0;
-		dio->refs |= HAMMER2_DIO_GOOD;
+		atomic_set_64(&dio->refs, HAMMER2_DIO_GOOD);
 	} else {
 		dio->error = error;
 	}
@@ -687,7 +697,7 @@ hammer2_io_getblk_conn(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase,
 static void
 hammer2_io_direct_wait(hammer2_io_t *dio)
 {
-	while (dio->refs & HAMMER2_DIO_DIRECT) {
+	while (READ_ONCE(dio->refs) & HAMMER2_DIO_DIRECT) {
 		hammer2_mtx_unlock(&dio->lock);
 		wait_event(dio->hmp->direct_wq,
 		    !(READ_ONCE(dio->refs) & HAMMER2_DIO_DIRECT));
@@ -720,7 +730,7 @@ hammer2_io_direct(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase)
 	if (dio == NULL)
 		return (NULL);
 	hammer2_io_direct_wait(dio);
-	if (!(dio->refs & HAMMER2_DIO_GOOD)) {
+	if (!(READ_ONCE(dio->refs) & HAMMER2_DIO_GOOD)) {
 		folio = filemap_get_folio(hammer2_io_mapping(dio),
 		    hammer2_io_index(dio));
 		cached = !IS_ERR(folio);
@@ -729,7 +739,7 @@ hammer2_io_direct(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase)
 	}
 	if (!cached) {
 		memset(dio->good, 0, sizeof(dio->good));
-		dio->refs |= HAMMER2_DIO_DIRECT;
+		atomic_set_64(&dio->refs, HAMMER2_DIO_DIRECT);
 		hammer2_inc_iostat(&hmp->iostat_write, btype, dio->psize);
 	}
 	hammer2_mtx_unlock(&dio->lock);
@@ -752,10 +762,73 @@ hammer2_io_direct_done(hammer2_io_t *dio)
 	hammer2_mtx_ex(&dio->lock);
 	invalidate_inode_pages2_range(hammer2_io_mapping(dio), index,
 	    index + (dio->psize >> PAGE_SHIFT) - 1);
-	dio->refs &= ~HAMMER2_DIO_DIRECT;
+	atomic_clear_64(&dio->refs, (uint64_t)HAMMER2_DIO_DIRECT);
 	hammer2_mtx_unlock(&dio->lock);
 	wake_up_all(&hmp->direct_wq);
 	hammer2_io_putblk(&dio);
+}
+
+/*
+ * Linux: take a block that someone holds loaded, with no lock.  GOOD goes
+ * with the last reference in one step (hammer2_io_putblk()), so a count above
+ * zero beside it is a buffer that stays until this reference is dropped too.
+ * The hash is walked under RCU, which is what frees a dio
+ * (hammer2_io_free()); an entry taken off it meanwhile has no references and
+ * is not taken, and a walk that misses one falls to the locked path.
+ */
+static hammer2_io_t *
+hammer2_io_getfast(hammer2_dev_t *hmp, hammer2_off_t data_off, int lsize)
+{
+	hammer2_off_t lbase = data_off & ~HAMMER2_OFF_MASK_RADIX;
+	hammer2_off_t pbase = lbase & ~HAMMER2_PBUFMASK64;
+	hammer2_io_t *dio;
+	uint64_t refs;
+
+	if (((lbase + lsize - 1) & ~HAMMER2_PBUFMASK64) != pbase)
+		return (NULL);
+	rcu_read_lock();
+	for (dio = smp_load_acquire(&hammer2_io_hashv(hmp, pbase)->base); dio;
+	    dio = smp_load_acquire(&dio->next)) {
+		if (dio->pbase != pbase)
+			continue;
+		do {
+			refs = READ_ONCE(dio->refs);
+			if ((refs & HAMMER2_DIO_GOOD) == 0 ||
+			    (refs & HAMMER2_DIO_MASK) == 0) {
+				dio = NULL;
+				break;
+			}
+		} while (!atomic_cmpset_64(&dio->refs, refs, refs + 1));
+		break;
+	}
+	rcu_read_unlock();
+	if (dio)
+		hammer2_io_touch(dio);
+	return (dio);
+}
+
+/*
+ * Linux: drop a reference that is not the last, with no lock.  A dirty
+ * folio that writeback has cleaned goes the locked way, which marks it again
+ * (hammer2_io_putblk()).  The barrier orders the holder's changes ahead of
+ * the test: writeback clears the mark before it reads the block.
+ */
+static bool
+hammer2_io_putfast(hammer2_io_t *dio)
+{
+	uint64_t refs;
+
+	do {
+		refs = READ_ONCE(dio->refs);
+		if ((refs & HAMMER2_DIO_MASK) <= 1)
+			return (false);
+		if ((refs & HAMMER2_DIO_DIRTY) && dio->folio) {
+			smp_mb();
+			if (!folio_test_dirty(dio->folio))
+				return (false);
+		}
+	} while (!atomic_cmpset_64(&dio->refs, refs, refs - 1));
+	return (true);
 }
 
 /*
@@ -773,6 +846,11 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 	KKASSERT((1 << (int)(lbase & HAMMER2_OFF_MASK_RADIX)) == lsize);
 	if (hmp->rconn)		/* Linux: a connection device, see above */
 		return (hammer2_io_getblk_conn(hmp, btype, lbase, lsize, op));
+	if (op == HAMMER2_DOP_READ || quick) {	/* Linux */
+		dio = hammer2_io_getfast(hmp, lbase, lsize);
+		if (dio)
+			return (dio);
+	}
 
 	hammer2_mtx_ex(hammer2_io_lockp(hmp, lbase));
 	if (op == HAMMER2_DOP_READQ) {
@@ -797,7 +875,7 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 	 * mapping must not be filled ahead of it.  The dedup probe passes on;
 	 * anyone else waits the write out.
 	 */
-	if (dio->refs & HAMMER2_DIO_DIRECT) {
+	if (READ_ONCE(dio->refs) & HAMMER2_DIO_DIRECT) {
 		if (quick) {
 			hammer2_mtx_unlock(&dio->lock);
 			hammer2_io_putblk(&dio);
@@ -809,13 +887,13 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 		memset(dio->good, 0, sizeof(dio->good));	/* Linux */
 
 	/* Buffer is already GOOD, handle the op and return. */
-	if (dio->refs & HAMMER2_DIO_GOOD) {
+	if (READ_ONCE(dio->refs) & HAMMER2_DIO_GOOD) {
 		switch (op) {
 		case HAMMER2_DOP_NEW:
 			memset(hammer2_io_data(dio, lbase), 0, lsize);
 			fallthrough;
 		case HAMMER2_DOP_NEWNZ:
-			dio->refs |= HAMMER2_DIO_DIRTY;
+			atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
 			break;
 		default:
 			break;
@@ -836,7 +914,7 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 		case HAMMER2_DOP_NEWNZ:
 			error = hammer2_getblk_new(dio, op == HAMMER2_DOP_NEW);
 			if (error == 0)
-				dio->refs |= HAMMER2_DIO_DIRTY;
+				atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
 			break;
 		default:
 			error = hammer2_bread(hmp, dio);
@@ -852,7 +930,7 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 				memset(hammer2_io_data(dio, lbase), 0, lsize);
 				fallthrough;
 			case HAMMER2_DOP_NEWNZ:
-				dio->refs |= HAMMER2_DIO_DIRTY;
+				atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
 				break;
 			default:
 				break;
@@ -863,7 +941,7 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 
 	dio->error = error;
 	if (error == 0)
-		dio->refs |= HAMMER2_DIO_GOOD;
+		atomic_set_64(&dio->refs, HAMMER2_DIO_GOOD);
 
 	hammer2_mtx_unlock(&dio->lock);
 
@@ -887,14 +965,17 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	hammer2_io_t *dio;
 	struct folio *folio;
 	char *buf;
-	uint64_t orefs;
+	uint64_t orefs, nrefs;	/* Linux: nrefs */
 	int dio_limit;
 
 	dio = *diop;
 	*diop = NULL;
 
+	if (hammer2_io_putfast(dio))	/* Linux */
+		return;
+
 	hammer2_mtx_ex(&dio->lock);
-	if ((dio->refs & HAMMER2_DIO_MASK) == 0) {
+	if ((READ_ONCE(dio->refs) & HAMMER2_DIO_MASK) == 0) {
 		hammer2_mtx_unlock(&dio->lock);
 		return; /* lost race */
 	}
@@ -905,13 +986,14 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	 * On the 1->0 transition clear DIO_GOOD.
 	 * On any other transition we can return early.
 	 */
-	orefs = dio->refs;
-	if ((dio->refs & HAMMER2_DIO_MASK) == 1) {
-		dio->refs--;
-		dio->refs &= ~(HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY |
-		    HAMMER2_DIO_FLUSH);	/* Linux: as DragonFly clears it */
-	} else {
-		dio->refs--;
+	do {	/* Linux: against hammer2_io_getfast() and _putfast() */
+		orefs = READ_ONCE(dio->refs);
+		nrefs = orefs - 1;
+		if ((nrefs & HAMMER2_DIO_MASK) == 0)
+			nrefs &= ~(HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY |
+			    HAMMER2_DIO_FLUSH);	/* as DragonFly clears it */
+	} while (!atomic_cmpset_64(&dio->refs, orefs, nrefs));
+	if ((nrefs & HAMMER2_DIO_MASK) != 0) {
 		/*
 		 * Linux: DragonFly's dio holds its buffer locked until the
 		 * last drop, so nothing writes the buffer while a chain may
@@ -1016,7 +1098,7 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	/* Update iofree_count before disposing of the dio. */
 	atomic_add_int(&hmp->iofree_count, 1);
 
-	KKASSERT(!(dio->refs & HAMMER2_DIO_GOOD));
+	KKASSERT(!(READ_ONCE(dio->refs) & HAMMER2_DIO_GOOD));
 	hammer2_mtx_unlock(&dio->lock);
 	/* Another process may come in and get/put this dio. */
 
@@ -1091,15 +1173,12 @@ hammer2_io_getquick(hammer2_dev_t *hmp, hammer2_off_t lbase, int lsize)
 }
 
 /*
- * Ref a dio that is already owned.  DragonFly's atomic_add_64 on refs;
- * the per-dio mutex is the reference discipline here.
+ * Ref a dio that is already owned, by DragonFly's atomic_add_64 on refs.
  */
 void
 hammer2_io_ref(hammer2_io_t *dio)
 {
-	hammer2_mtx_ex(&dio->lock);
-	dio->refs++;
-	hammer2_mtx_unlock(&dio->lock);
+	atomic_add_64(&dio->refs, 1);
 }
 
 /*
@@ -1199,7 +1278,7 @@ static inline void
 hammer2_io_setflags(hammer2_io_t *dio, uint64_t flags)
 {
 	hammer2_mtx_ex(&dio->lock);
-	dio->refs |= flags;
+	atomic_set_64(&dio->refs, flags);
 	if (flags & HAMMER2_DIO_DIRTY)
 		memset(dio->good, 0, sizeof(dio->good));	/* Linux */
 	hammer2_mtx_unlock(&dio->lock);
@@ -1296,7 +1375,7 @@ hammer2_io_hash_lookup(hammer2_dev_t *hmp, hammer2_off_t pbase, uint64_t *refsp)
 	for (dio = hash->base; dio; dio = dio->next) {
 		if (dio->pbase == pbase) {
 			hammer2_mtx_ex(&dio->lock);
-			refs = dio->refs++;
+			refs = atomic_fetchadd_64(&dio->refs, 1);
 			if ((refs & HAMMER2_DIO_MASK) == 0)
 				atomic_add_int(&dio->hmp->iofree_count, -1);
 			if (refsp)
@@ -1331,7 +1410,7 @@ hammer2_io_hash_enter(hammer2_dev_t *hmp, hammer2_io_t *dio, uint64_t *refsp)
 
 	for (xiop = &hash->base; (xio = *xiop) != NULL; xiop = &xio->next) {
 		if (xio->pbase == dio->pbase) {
-			refs = xio->refs++;
+			refs = atomic_fetchadd_64(&xio->refs, 1);
 			if ((refs & HAMMER2_DIO_MASK) == 0)
 				atomic_add_int(&xio->hmp->iofree_count, -1);
 			if (refsp)
@@ -1340,7 +1419,7 @@ hammer2_io_hash_enter(hammer2_dev_t *hmp, hammer2_io_t *dio, uint64_t *refsp)
 		}
 	}
 	dio->next = NULL;
-	*xiop = dio;
+	smp_store_release(xiop, dio);	/* Linux: hammer2_io_getfast() */
 done:
 	return (xio);
 }
@@ -1388,7 +1467,7 @@ hammer2_io_hash_cleanup(hammer2_dev_t *hmp, int dio_limit)
 				diop = &dio->next;
 				continue;
 			}
-			if ((dio->refs & HAMMER2_DIO_MASK) != 0) {
+			if ((READ_ONCE(dio->refs) & HAMMER2_DIO_MASK) != 0) {
 				hammer2_mtx_unlock(&dio->lock);
 				diop = &dio->next;
 				continue;
@@ -1404,9 +1483,9 @@ hammer2_io_hash_cleanup(hammer2_dev_t *hmp, int dio_limit)
 			}
 			KKASSERT(dio->folio == NULL);
 			hammer2_mtx_unlock(&dio->lock);
-			*diop = dio->next;
-			dio->next = NULL;
-			*cleanapp = dio;
+			WRITE_ONCE(*diop, dio->next);
+			WRITE_ONCE(dio->next, NULL);
+			WRITE_ONCE(*cleanapp, dio);
 			cleanapp = &dio->next;
 			--count;
 			/* diop remains unchanged */
@@ -1419,10 +1498,10 @@ hammer2_io_hash_cleanup(hammer2_dev_t *hmp, int dio_limit)
 	/* Get rid of dios on clean list without holding any locks. */
 	while ((dio = cleanbase) != NULL) {
 		cleanbase = dio->next;
-		dio->next = NULL;
+		WRITE_ONCE(dio->next, NULL);
 		KKASSERT(dio->folio == NULL &&
-		    (dio->refs & HAMMER2_DIO_MASK) == 0);
-		if (dio->refs & HAMMER2_DIO_DIRTY)
+		    (READ_ONCE(dio->refs) & HAMMER2_DIO_MASK) == 0);
+		if (READ_ONCE(dio->refs) & HAMMER2_DIO_DIRTY)
 			hprintf("dirty buffer %016llx/%d\n",
 			    (long long)dio->pbase, dio->psize);
 		hammer2_io_free(dio);
@@ -1469,8 +1548,8 @@ hammer2_io_hash_cleanup_all(hammer2_dev_t *hmp)
 			hash->base = dio->next;
 			dio->next = NULL;
 			KKASSERT(dio->folio == NULL &&
-			    (dio->refs & HAMMER2_DIO_MASK) == 0);
-			if (dio->refs & HAMMER2_DIO_DIRTY)
+			    (READ_ONCE(dio->refs) & HAMMER2_DIO_MASK) == 0);
+			if (READ_ONCE(dio->refs) & HAMMER2_DIO_DIRTY)
 				hprintf("dirty buffer %016llx/%d\n",
 				    (long long)dio->pbase, dio->psize);
 			hammer2_io_free(dio);
@@ -1511,11 +1590,11 @@ hammer2_io_push_bufs(hammer2_dev_t *hmp)
 		hammer2_mtx_ex(&hmp->iohash[i].lock);
 		for (dio = hmp->iohash[i].base; dio; dio = dio->next) {
 			hammer2_mtx_ex(&dio->lock);
-			if (dio->buf && (dio->refs & HAMMER2_DIO_MASK) &&
-			    (dio->refs & (HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY)) ==
+			if (dio->buf && (READ_ONCE(dio->refs) & HAMMER2_DIO_MASK) &&
+			    (READ_ONCE(dio->refs) & (HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY)) ==
 			    (HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY))
 				hammer2_io_buf_put(dio, dio->buf,
-				    (dio->refs & HAMMER2_DIO_FLUSH) != 0);
+				    (READ_ONCE(dio->refs) & HAMMER2_DIO_FLUSH) != 0);
 			hammer2_mtx_unlock(&dio->lock);
 		}
 		hammer2_mtx_unlock(&hmp->iohash[i].lock);
