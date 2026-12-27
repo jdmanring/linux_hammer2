@@ -711,7 +711,7 @@ refuse a write on a read-only PFS (`hammer2_vnops.c:596`, `:788`,
 `:2292`), and the registration itself refuses a PFS mounted read-write
 (`hammer2_remote.c:6566-6570`). A mapping a read-write mount dirtied before a read-only remount leaves no
 gap: the write fault stamps the inode through `->update_time`, which
-queues it (`hammer2_vnops.c:4216`), so the remount's sync walks it, and
+queues it (`hammer2_vnops.c:4229`), so the remount's sync walks it, and
 since 1.0.65 the remount also syncs the filesystem first
 (`hammer2_vfsops.c:4158`, since 1.0.153 through `hammer2_sync_filesystem()`,
 the same steps without the lease's wait), as ext4 does on that transition. The fifth
@@ -1135,7 +1135,7 @@ source before it was applied, and no lever-2 code precedes it.
    third-element reading stays open. The exemption is no wider: the sync's
    first stage on the thread drains the frontend's queued inodes
    through the insert, destroy, sync and flush XOPs
-   (`hammer2_inode.c:2396, 2436, 2336, 2469`;
+   (`hammer2_inode.c:2396, 2436, 2336, 2470`;
    `hammer2_vfsops.c:4750-4785`), and run on the slave those would put
    a frontend change's metadata, at the master's transaction id, on a
    slave whose data the knob withheld, an inode the pass would then
@@ -1369,7 +1369,7 @@ cut: the cut is the snapshot flush transaction's id, taken right after
 the PFS sync (`hammer2_ioctl.c:1356-1430`), and a writer that took its tid before cut N
 can land in snapshot N+1 under blocks whose propagated `modify_tid` sits
 below cut N, with no fixed slack bounding a stalled writer
-(`hammer2_flush.c:118-121`, `hammer2.h:1218-1227`,
+(`hammer2_flush.c:118-121`, `hammer2.h:1219-1228`,
 `hammer2_chain.c:2511-2521, 2729-2750, 3481-3488, 4043-4054, 4602-4607`).
 `mirror_tid` is stamped at every modify from the device's flush generation
 (`hammer2_chain.c:1776`) and is monotone per device
@@ -1400,7 +1400,7 @@ before it: the candidate is the post-sync generation, and any inequality
 across the snapshot window proper, from whatever flusher, runs that pass
 unpruned. The check fails closed; its cost is availability (one unpruned
 pass per syncer volume flush in-window), not correctness. Each read takes
-the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:1051`, declared at `hammer2.h:2141`) and is done
+the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:1051`, declared at `hammer2.h:2142`) and is done
 twice requiring equal: the FREEMAP bump runs outside that lock (taken
 only in the VOLUME arm, `hammer2_flush.c:726`), so the reads rest on the counter's
 monotonicity and double-read equality, not on exclusion. A subtree prunes only when its root's

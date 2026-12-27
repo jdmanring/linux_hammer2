@@ -1655,8 +1655,8 @@ the guest's GnuTLS, and the handshake tracepoint). Keys are made per run and go 
 do not outlive a boot.
 
 Read `stat -c %b` on the result as well as the checksum. `i_blocks` is the
-on-media count, so it says which branch of the read completion each file
-took, and a set of matching checksums proves nothing about which paths
+on-media count, and one sector for a file kept in its inode, so it says which
+branch of the read completion each file took, and a set of matching checksums proves nothing about which paths
 ran.
 
 ## Writing to a fixture, and reading the write back on DragonFly

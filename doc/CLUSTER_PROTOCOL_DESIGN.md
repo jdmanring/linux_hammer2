@@ -516,7 +516,7 @@ helper's `mount_count` accounting (`hammer2_vfsops.c:4284-4292`) skips
 it by the same test, its `devvp_list` is initialized empty because
 `hammer2_register_sb()` walks every slot's list
 (`hammer2_ondisk.c:139-143`), and it is freed by a reference count the connection device alone
-carries (`struct hammer2_dev` has none, `hammer2.h:1116-1180`, only
+carries (`struct hammer2_dev` has none, `hammer2.h:1117-1181`, only
 `mount_count` and `iofree_count`): one reference per chain allocated on
 it, taken in `hammer2_chain_alloc()` (`hammer2_chain.c:176`) and dropped
 where the chain is freed (`:837`, not at `hammer2_chain_lastdrop()`'s
@@ -772,7 +772,7 @@ other kind: an inode fed for a read past a file's base is a frame no
 honest peer sends, and the range check refuses it before the read
 completion's warning sees it (`hammer2_strategy.c:464-467`). So is a
 directory entry answering `nresolve` or `lookup`: both callers read the
-answer as an inode (`hammer2_inode.c:1418-1419`, `:2554`), and an entry
+answer as an inode (`hammer2_inode.c:1418-1419`, `:2557`), and an entry
 with its name in the blockref has no data, so the read is through a
 null pointer, a fault rather than a warning. The local storage
 functions never feed one, since `nresolve` resolves its entry to the
@@ -1111,7 +1111,7 @@ replica that needed more than ten seconds for one file began it again on
 every pass, never verified, and every `fsync` on the holder answered
 `ETIMEDOUT`; no data was lost. A timed-out element feeds `HAMMER2_ERROR_ETIMEDOUT`
 (`hammer2.h:324`), which the errno map returns as `ETIMEDOUT`
-(`:2288-2289`), and retires normally; a connection that closes fails every
+(`:2289-2290`), and retires normally; a connection that closes fails every
 request pending on it at once with the same code. The aborted path at
 `hammer2_admin.c:808` is not reused for this: it passes the POSIX
 `ECONNABORTED` where `hammer2_xop_feed()` stores a `HAMMER2_ERROR_*`
@@ -1188,7 +1188,7 @@ on a mount opened read-only), so nothing reaches
 `writepages` and no page is left under writeback. A dispatch-time
 refusal in the XOP layer was the first shape and is not the design: a
 strategy write ends its folios only inside its storage function
-(`hammer2_strategy.c:1948`, `:1963`, `:1963`), so a refusal before it
+(`hammer2_strategy.c:1955`, `:1970`, `:1970`), so a refusal before it
 would leave every buffered write under writeback until unmount, and the
 buffered writes and attribute changes dispatch no XOP at all
 (`hammer2_vnops.c` starts one at `:127`, `:451`, `:837`, `:1048`, `:1048`,
@@ -1466,7 +1466,7 @@ rather than from the design document alone.
   `write(2)` or `ftruncate` path (`fs/open.c:170` tests only
   `FMODE_WRITE`), and the port's own arms test `pmp->rdonly`
   (`hammer2_vnops.c:596`, `:788`, `:940`, `:1167`, `:1612`, `:1954`,
-  `:2292`, `:3213`, `:4211`), which a mount sets (`hammer2_vfsops.c:2943`) and only a remount
+  `:2292`, `:3213`, `:4224`), which a mount sets (`hammer2_vfsops.c:2943`) and only a remount
   (`:4163`, `hammer2_vfsops.c:4200`) or a lease member's grant
   (`hammer2_remote.c:6311`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
@@ -1793,7 +1793,7 @@ issues it twice.
 ### C. The errno of fail-closed
 
 The three check codes map to `EINPROGRESS`, `ESRCH` and `EDEADLK`
-(`hammer2.h:2257-2301`), and the collect turned `ESRCH` and `EDEADLK` at
+(`hammer2.h:2258-2302`), and the collect turned `ESRCH` and `EDEADLK` at
 the end of a scan into `ENOENT` (C7). Since 1.0.92 `EDEADLK` fails the
 collect and reads as `EIO`, and only `ESRCH` still ends as `ENOENT`. With fewer than `nquorum` masters
 agreeing the check returns at `hammer2_cluster.c:392-425`, before pass 3,
@@ -1869,7 +1869,7 @@ state, read in the `quorum_loss` cell from `cat` and `ls` after the
 caches are dropped and from a `stat` of an uncached inode, which stage
 2's read-only remote element can already read. The `EIO` of disagreement
 depends on what disagreement is, which is decision A's protocol: the
-errno map has no `pmp` (`hammer2.h:2263-2264`), the collect's skip (C7)
+errno map has no `pmp` (`hammer2.h:2264-2265`), the collect's skip (C7)
 would hide a disputed key and `readdir` would end at it, so where the
 mapping lives and what it must never fire on is the protocol note's.
 **Taken: `ENOTCONN` for an uncached read with no quorum

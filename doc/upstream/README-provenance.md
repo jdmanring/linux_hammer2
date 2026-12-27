@@ -1160,3 +1160,12 @@ tracker was not searched, for the reason above. Driven on this port alone, by
 restart for the PFS root, which is this port's own
 ("hammer2_vfsops-sync-root-bounded-restart"); the route the note gives for the
 other trees was read and not run.
+
+## hammer2_vnops-getattr-zero-bytes
+
+`dragonfly-hammer2_vnops-getattr-zero-bytes.md`, a finding with its repair in
+the text, for DragonFly and the three ports. All four heads were read through
+the forge API on 2026-12-26 and take the count of a file from
+`hammer2_inode_data_count()` alone. DragonFly's bug tracker was not searched,
+for the reason above. Driven on this port alone, by `test/hammer2-seek.c` under
+`script/seek-matrix.sh` and by the block counts of `script/test-fixtures.sh`.

@@ -532,8 +532,9 @@ for m in $manifests; do
 	files=$((files + want))
 
 	# The block counts, which are about the fixture and not the code.
-	# i_blocks is the on-media count, so it says whether a file is
-	# embedded in its inode, stored compressed, stored raw or a hole. A
+	# i_blocks is the on-media count of a file with nothing dirty, or the
+	# sectors of its bytes kept in the inode, so it says whether a file is
+	# embedded, stored compressed, stored raw or a hole. A
 	# set of matching checksums cannot say that: if an image were
 	# regenerated without compression every checksum would still match
 	# while the compressed path silently stopped being exercised. What
