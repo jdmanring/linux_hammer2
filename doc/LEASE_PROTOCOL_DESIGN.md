@@ -1610,7 +1610,7 @@ through W, and it stays on the line as unacknowledged writes do; the
 demotion pass below compares it on H like any chain at or above C_w.
 
 The PFS's inode allocator is the second counter W must start above. It
-is set from the root's `pfs_inum` at mount and written back over that
+is set from the root's `pfs_inum` as an element joins and written back over that
 field by every flush, and a pass from another host copies H's inodes
 with their numbers without moving it, so W's first create took a number
 it had copied and failed `EEXIST` (row 8's promote cell, the first run
@@ -3800,7 +3800,7 @@ record. The model is not the code.
 `lease_flags` with `HAMMER2_LEASEF_HELD`, and `lease_cut`. A verified
 pass on a replica whose slot is not a connection writes (term, not held,
 its cut) into every row of its own device naming the cluster
-(`hammer2_synchro.c:2613`, `hammer2_lease_record_level()`), and the next
+(`hammer2_synchro.c:2606`, `hammer2_lease_record_level()`), and the next
 volume header carries it; an unverified pass writes nothing, and
 `update_tid` stays unwritten, as row 2 has it. `REMOTE_ADD` takes the
 cluster's record over userland's bytes and refuses `EBUSY` over another

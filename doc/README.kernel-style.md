@@ -372,7 +372,7 @@ new.
 depth argument, `hammer2_xops.c:1759`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:2514`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:2524`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -878,6 +878,8 @@ lock: two continuation lines indented by four spaces, the second line of
 2,128 to 2,130 with the callers that read an inode's chain testing its error:
 one more `return (x);` and one more assignment inside an `if`, the core's own
 form. No category is new.
+2,130 to 2,133 with the next inode number read as an element joins: two
+unnamed prototype arguments and one parenthesized `return`.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

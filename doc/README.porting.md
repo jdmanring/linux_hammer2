@@ -2135,6 +2135,21 @@ neither, so a slave with a block it cannot read has every inode compared
 at each poll until it is made again. The bit is in memory: a crash or an
 unmount before the second pass loses it. Upstream has no counterpart.
 
+**The next inode number.** Upstream keeps it in the PFS root, reads it
+into memory at the PFS's own mount and writes it back from memory at every
+flush of the root. A device mounted by another label runs the passes of a
+PFS nobody has mounted, and a snapshot pass flushes the master's root, so the
+flush wrote 0. The mount after it began at `HAMMER2_INODE_START` and gave
+new files the numbers of old ones: the create was refused, and an old file
+that was in memory lost its inode. The counter is now read where an element
+joins the PFS, in `hammer2_pfsalloc()`, and only ever raised. A create given
+a number that a file has draws another, twice as far on each time, so a
+volume that carries the 0 is written again without a repair; upstream
+asserts there. The settings of the root had the same shape: until a mount
+read them they were those of the element that joined first, which the
+pass's snapshot wrote over the master's. They are now a local MASTER's.
+`script/inode-number.sh` drives both.
+
 **An inode removed under a pass.** The thread holds no inode lock while
 it scans, so a frontend can remove an inode, and a sync can write the
 removal, before the pass comes to stamp it. The inode's cluster then

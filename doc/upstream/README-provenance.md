@@ -1126,6 +1126,16 @@ read there through the forge API; DragonFly's bug tracker answers a script with
 a proof of work and was not searched. The three BSD ports carry no
 `hammer2_synchro.c`. Driven on this port alone, by `script/bad-copy.sh`.
 
+## hammer2_vfsops-next-inode-number-unmounted
+
+`dragonfly-hammer2_vfsops-next-inode-number-unmounted.md`, a finding with its
+repair in the text. DragonFly's head on 2026-12-26 (`2adb8d5c8e34`) writes the
+counter at every flush of a PFS root and sets it at the PFS's mount alone; both
+files were read there through the forge API. DragonFly's bug tracker was not
+searched, for the reason above. The three ports' heads that day (FreeBSD
+`3df307f7db9d`, NetBSD `64095c3947f2`, OpenBSD `a3747df96660`) hold the same two
+pieces and no `hammer2_synchro.c`. Driven on this port alone, by `script/inode-number.sh`.
+
 ## hammer2_chain-create-after-failed-lookup
 
 `dragonfly-hammer2_chain-create-after-failed-lookup.md`, a finding without a
