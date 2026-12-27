@@ -484,6 +484,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 	hammer2_blockref_t *base;
 	hammer2_inode_data_t *ipdata;
 	int count, save_error, retry = 0;
+	bool upkeep;	/* Linux */
 
 	/*
 	 * Optimize downward recursion to locate nodes needing action.
@@ -687,6 +688,20 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 	 */
 	if (parent && (parent->flags & HAMMER2_CHAIN_DESTROY))
 		atomic_set_int(&chain->flags, HAMMER2_CHAIN_DESTROY);
+
+	/*
+	 * XXX Linux: the upkeep the update below asks for runs ahead of the
+	 * check value where the block is modified.  A block found empty or
+	 * merged into its parent is let go as it is.  With its modified bit
+	 * gone, upstream's order gives it a new block and copies it there,
+	 * to be deleted at once, and leaves the first to be written.
+	 */
+	upkeep = chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT && parent &&
+	    (parent->flags & HAMMER2_CHAIN_DESTROY) == 0 &&
+	    (chain->flags & HAMMER2_CHAIN_MODIFIED) &&
+	    (chain->flags & HAMMER2_CHAIN_UPDATE);
+	if (upkeep && hammer2_chain_indirect_maintenance(parent, chain))
+		goto skipupdate;
 
 	/*
 	 * Dispose of the modified bit.
@@ -976,7 +991,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		 * not harm the topology, but would make it messy and
 		 * inefficient.
 		 */
-		if (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT)
+		if (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT && !upkeep)
 			if (hammer2_chain_indirect_maintenance(parent, chain))
 				goto skipupdate;
 
