@@ -1341,7 +1341,7 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 			hammer2_ra_add(&blocks, w, block, folio_pos(block));
 			hammer2_ra_lookup(VTOI(mapping->host), &blocks);
 			if (w->bio.bi_bdev)
-				submit_bio_wait(&w->bio);
+				hammer2_bio_wait(&w->bio);
 			hammer2_ra_finish(w);
 		} else {
 			if (error == -ENOMEM)
@@ -1384,6 +1384,16 @@ hammer2_readahead(struct readahead_control *rac)
 	 */
 	bool inline_read = readahead_length(rac) <= HAMMER2_PBUFSIZE &&
 	    atomic_read(&VTOI(rac->mapping->host)->willneed) == 0;
+
+	/*
+	 * The kernel's plug around this call holds a request back until its
+	 * submitter sleeps, and then gives it to a worker thread to send.
+	 * What is read in this thread is waited for one request at a time,
+	 * the blocks that say where the data is among them, so that plug
+	 * ends here; a window's own requests get one below.
+	 */
+	if (current->plug)
+		blk_finish_plug(current->plug);
 
 	/*
 	 * The window's folios arrive in index order.  Those of one block go
@@ -1442,11 +1452,12 @@ hammer2_readahead(struct readahead_control *rac)
 	}
 
 	/* Past its submission or its queueing w is another CPU's. */
-	blk_start_plug(&plug);
+	if (!inline_read)
+		blk_start_plug(&plug);
 	list_for_each_entry_safe(w, tmp, &blocks, entry) {
 		if (inline_read) {
 			if (w->bio.bi_bdev)
-				submit_bio_wait(&w->bio);
+				hammer2_bio_wait(&w->bio);
 			hammer2_ra_finish(w);
 		} else if (w->bio.bi_bdev) {
 			w->bio.bi_end_io = hammer2_ra_end_io;
@@ -1455,7 +1466,8 @@ hammer2_readahead(struct readahead_control *rac)
 			queue_work(hammer2_ra_wq, &w->work);
 		}
 	}
-	blk_finish_plug(&plug);
+	if (!inline_read)
+		blk_finish_plug(&plug);
 }
 
 /*

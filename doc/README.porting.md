@@ -856,7 +856,7 @@ a second volume mounted beside the failed one goes on writing, and the
 failed one, unmounted and mounted again in the same module load, reads
 its last commit and takes writes. A failed cache flush in the volume
 step marks the device too (`hammer2_dev_flush_failed()`), the one before
-the header or the one after it, since `blkdev_issue_flush()` sets no
+the header or the one after it, since a request the module sends sets no
 error sequence that another PFS of the device could read; and where the
 flush before the header failed, no header is written over it. Upstream
 writes the header after a failed flush and returns the flush's status

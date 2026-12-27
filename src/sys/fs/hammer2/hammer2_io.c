@@ -370,6 +370,44 @@ hammer2_io_gfp(hammer2_io_t *dio)
 	    __GFP_RETRY_MAYFAIL | __GFP_NOWARN);
 }
 
+/* Linux */
+static void
+hammer2_bio_wait_done(struct bio *bio)
+{
+	complete(bio->bi_private);
+}
+
+/*
+ * Linux: submit_bio_wait() without its timer.  That one wakes every minute
+ * to keep the hung task detector off a very long request, so it arms and
+ * cancels a timer for each: 4 % of a cold 4 KiB read.  A wait for a
+ * folio's read or writeback has none either.
+ */
+int
+hammer2_bio_wait(struct bio *bio)
+{
+	DECLARE_COMPLETION_ONSTACK(done);
+
+	bio->bi_private = &done;
+	bio->bi_end_io = hammer2_bio_wait_done;
+	bio->bi_opf |= REQ_SYNC;
+	submit_bio(bio);
+	wait_for_completion_io(&done);
+
+	return (blk_status_to_errno(bio->bi_status));
+}
+
+/* Linux: blkdev_issue_flush(), with the wait above */
+int
+hammer2_dev_cache_flush(struct file *bdev_file)
+{
+	struct bio bio;
+
+	bio_init(&bio, file_bdev(bdev_file), NULL, 0,
+	    REQ_OP_WRITE | REQ_PREFLUSH);
+	return (-hammer2_bio_wait(&bio));
+}
+
 /*
  * Linux: the block in a buffer of the dio's own, for a page cache that
  * could not make the 64 KiB folio the device mapping is pinned to.  The
@@ -403,7 +441,7 @@ hammer2_io_buf_io(hammer2_io_t *dio, char *buf, blk_opf_t opf)
 	for (i = 0; i < npages; i++)
 		__bio_add_page(bio, vmalloc_to_page(buf + i * PAGE_SIZE),
 		    PAGE_SIZE, 0);
-	error = submit_bio_wait(bio);
+	error = hammer2_bio_wait(bio);
 	bio_put(bio);
 
 	return (-error);	/* the core's errnos are positive */

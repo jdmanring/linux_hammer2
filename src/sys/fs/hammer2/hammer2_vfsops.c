@@ -5571,7 +5571,7 @@ hammer2_devvp_sync(hammer2_dev_t *hmp, hammer2_devvp_t *e)
  * as for a failed write.  The flush before orders everything the header
  * names, so the caller writes no header over its failure; the flush
  * after is what makes the header durable.  Either error reaches only the
- * sync that issued it: blkdev_issue_flush() sets no error sequence on
+ * sync that issued it: a request of the module's own sets no error on
  * the mapping, so another PFS of the device, whose change that header
  * carried, would read nothing.  A failed header write needs no call
  * here, since it is in the mapping's sequence, which the next

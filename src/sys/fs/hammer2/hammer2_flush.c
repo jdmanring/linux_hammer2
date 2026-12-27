@@ -1370,7 +1370,7 @@ hammer2_volhdr_end(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io,
 		bio_chain(tail, &bio);
 		submit_bio(tail);
 	}
-	error = submit_bio_wait(&bio);
+	error = hammer2_bio_wait(&bio);
 	bio_uninit(&bio);
 	if (error)
 		mapping_set_error(hmp->bdev_file->f_mapping, error);

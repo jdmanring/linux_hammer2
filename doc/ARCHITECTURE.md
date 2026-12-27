@@ -52,7 +52,7 @@ shape around it.
                                    v
 +-----------------------------------------------------------------------+
 |                   Linux block layer and storage                       |
-|           (blkdev_issue_flush, submit_bio_wait, physical disks)       |
+|               (submit_bio, hammer2_bio_wait, physical disks)          |
 +-----------------------------------------------------------------------+
 ```
 

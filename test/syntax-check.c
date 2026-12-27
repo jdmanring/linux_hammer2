@@ -133,12 +133,11 @@ hammer2_syntax_check_all(void)
 	(void)tsleep(&x, 0, "s", 1);
 
 	/*
-	 * The device flush pair, whose arguments the stubs declare rather
+	 * The device writeback, whose argument the stubs declare rather
 	 * than the shim: a null file is never dereferenced here, only
 	 * type-checked.
 	 */
 	(void)hammer2_dev_writeback(NULL);
-	(void)hammer2_dev_cache_flush(NULL);
 	/*
 	 * The cluster transport's two calls, exercised here so the header
 	 * is compiled and type-checked rather than merely parsed: the gate

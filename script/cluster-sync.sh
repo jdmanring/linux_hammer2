@@ -3197,7 +3197,7 @@ ms=$(val lone-umount-ms); st=$(val lone-umount-stack)
 # wait on the thread, read the device and not the stop; any other stack,
 # or none, fails.
 if [ "${ms:-0}" -ge 1000 ] 2>/dev/null && case "$st" in
-    *hammer2_thr_wait*) false ;; *blkdev_issue_flush*|*submit_bio_wait*) true ;; *) false ;; esac; then
+    *hammer2_thr_wait*) false ;; *hammer2_bio_wait*|*submit_bio_wait*) true ;; *) false ;; esac; then
 	cnr="${cnr:+$cnr; }the lone unmount waited ${ms} ms on the device's flush ($st), so it read nothing about the thread's stop"
 else
 	[ "${ms:-99999}" -lt 3500 ] 2>/dev/null; check "unmount right after a pass stops it at once" $? "${ms:-none} ms; a lost wakeup costs about 5000$([ "${ms:-0}" -ge 3500 ] 2>/dev/null && echo "; stack at 1 s: ${st:-none}")"

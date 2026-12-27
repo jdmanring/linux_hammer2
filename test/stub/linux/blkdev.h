@@ -10,14 +10,12 @@ struct file;
 
 /*
  * Transcribed from v7.2 include/linux/blkdev.h, where file_bdev() and
- * sync_blockdev() are declared unconditionally and blkdev_issue_flush()
- * has a second definition under !CONFIG_BLOCK with the same signature.
- * hammer2_os.h calls all three, so without them the shim compiles here
+ * sync_blockdev() are declared unconditionally.
+ * hammer2_os.h calls both, so without them the shim compiles here
  * only by declaring struct file inside a parameter list, which one
  * compiler warns about and another does not: the gate then passes or
  * fails on which cc the machine has.
  */
 struct block_device *file_bdev(struct file *bdev_file);
 int sync_blockdev(struct block_device *bdev);
-int blkdev_issue_flush(struct block_device *bdev);
 #endif
