@@ -2286,7 +2286,12 @@ void hammer2_pfs_memory_wakeup(hammer2_pfs_t *, int);
 void hammer2_xop_ipcluster(hammer2_xop_t *, void *, int);
 void hammer2_xop_readdir(hammer2_xop_t *, void *, int);
 int hammer2_read_folio(struct file *, struct folio *);	/* Linux */
-void hammer2_folio_write_start(struct folio *, long);	/* Linux */
+void hammer2_folio_dirty(struct folio *, size_t, size_t);	/* Linux */
+bool hammer2_dirty_folio(struct address_space *, struct folio *);	/* Linux */
+void hammer2_invalidate_folio(struct folio *, size_t, size_t);	/* Linux */
+bool hammer2_release_folio(struct folio *, gfp_t);	/* Linux */
+u64 hammer2_folio_dirty_bytes(struct folio *);	/* Linux */
+u32 hammer2_folio_write_start(struct folio *, u32);	/* Linux */
 void hammer2_folio_write_done(struct folio *);	/* Linux */
 int hammer2_strategy_fill(hammer2_inode_t *, struct folio *, hammer2_key_t,
     char *);	/* Linux */

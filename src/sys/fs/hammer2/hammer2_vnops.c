@@ -1640,7 +1640,7 @@ hammer2_enospace_under(hammer2_pfs_t *pmp, loff_t bytes)
  * verdict was judged on.
  */
 static int
-hammer2_enospace_dirty(hammer2_inode_t *ip, struct inode *inode, loff_t bytes,
+hammer2_enospace_judge(hammer2_inode_t *ip, struct inode *inode, loff_t bytes,
     loff_t *dirtyp)
 {
 	loff_t cheap, exact, err;
@@ -1664,6 +1664,28 @@ hammer2_enospace_dirty(hammer2_inode_t *ip, struct inode *inode, loff_t bytes,
 		pr_debug("hammer2: exact sum refuses %lld bytes on the dirty count %lld, the cheap count %lld admitted\n",
 		    (long long)bytes, (long long)exact, (long long)cheap);
 	return (r);
+}
+
+/*
+ * Linux: the judgment, and before a refusal everything dirty in the file
+ * system is written and judged again, as XFS does (xfs_flush_inodes()): a big
+ * folio counts whole for the one block changed in it (hammer2_folio_dirty()),
+ * and a volume with room for the block must not answer that it is full.
+ */
+static int
+hammer2_enospace_dirty(hammer2_inode_t *ip, struct inode *inode, loff_t bytes,
+    loff_t *dirtyp)
+{
+	struct super_block *sb = inode->i_sb;
+	int r;
+
+	r = hammer2_enospace_judge(ip, inode, bytes, dirtyp);
+	if (r < 2 || *dirtyp == 0 || !down_read_trylock(&sb->s_umount))
+		return (r);
+	sync_inodes_sb(sb);
+	up_read(&sb->s_umount);
+	smp_store_release(&ip->pmp->free_ticks, 0);	/* count free again */
+	return (hammer2_enospace_judge(ip, inode, bytes, dirtyp));
 }
 
 /*
@@ -1857,91 +1879,19 @@ hammer2_block_dirty(struct inode *inode, pgoff_t first, pgoff_t next,
 }
 
 /*
- * Linux: the block at index of a clean big folio gets a folio of its own, and
- * the kernel splits the rest into the largest folios that fit around it.
- *
- * truncate_inode_pages_range() is the exported call that splits a folio, where
- * its range covers only a part of one, and it zeroes that part.  The range
- * here is empty, so it zeroes nothing.  It begins a page into the block, since
- * one that ended ahead of offset 0 would mean the whole file.  The split goes
- * down to pages in the block, whose folios are then replaced by the copy.
- *
- * A folio the kernel cannot split, held since it was looked at here, it drops
- * from the cache; it is clean, and is read again.
- */
-static bool
-hammer2_folio_cut(struct address_space *mapping, pgoff_t index)
-{
-	const unsigned int per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
-	const pgoff_t first = index & ~(pgoff_t)(per - 1);
-	const loff_t at = ((loff_t)first + 1) << PAGE_SHIFT;
-	struct folio *folio, *part;
-	unsigned int nofs;
-	bool cut = false;
-
-	part = filemap_alloc_folio(mapping_gfp_mask(mapping) | __GFP_NOWARN,
-	    HAMMER2_PBUFRADIX - PAGE_SHIFT, NULL);
-	if (part == NULL)
-		return (false);
-
-	filemap_invalidate_lock(mapping);
-	folio = filemap_lock_folio(mapping, first);
-	if (IS_ERR(folio))
-		goto unlock;
-	folio_wait_writeback(folio);
-	if (hammer2_folio_big(folio) && folio_test_uptodate(folio) &&
-	    !folio_test_dirty(folio)) {
-		unmap_mapping_pages(mapping, folio->index,
-		    folio_nr_pages(folio), false);
-		if (!folio_test_dirty(folio) &&	/* by a mapped store */
-		    folio_ref_count(folio) == folio_nr_pages(folio) + 1) {
-			memcpy_from_folio(folio_address(part), folio,
-			    offset_in_folio(folio, (loff_t)first << PAGE_SHIFT),
-			    HAMMER2_PBUFSIZE);
-			cut = true;
-		}
-	}
-	folio_unlock(folio);
-	folio_put(folio);
-	if (!cut)
-		goto unlock;
-	truncate_inode_pages_range(mapping, at, at - 1);
-	/* dirtied since the lock was let go, it is refused here and stays */
-	cut = invalidate_inode_pages2_range(mapping, first,
-	    first + per - 1) == 0;
-	if (cut) {
-		folio_mark_uptodate(part);
-		nofs = memalloc_nofs_save();
-		if (filemap_add_folio(mapping, part, first,
-		    mapping_gfp_mask(mapping)) == 0)
-			folio_unlock(part);
-		memalloc_nofs_restore(nofs);
-	}
-unlock:
-	filemap_invalidate_unlock(mapping);
-	folio_put(part);
-	return (cut);
-}
-
-/*
  * Linux: put block folios in the place of the clean big folio at index, ahead
- * of a change to a part of it, the bytes start to end.  A folio is dirty as a
- * whole, so the change would otherwise send all its blocks to new places on
- * the media.  True where it was done.
- *
- * hammer2_folio_cut() puts a folio in the place of the one block changed.  A
- * folio a fault holds is copied whole instead, since the kernel splits none
- * that is held.
+ * of a store through a mapping, which dirties its folio whole: the kernel
+ * says no more than that when the mapping goes.  A write marks the blocks it
+ * changes instead (hammer2_folio_dirty()).  True where it was done.
  *
  * The invalidate lock taken here keeps a read or a fault from making a folio
  * in the range: one made after the big one went, then written and let go,
  * would have its bytes replaced by the older ones here.  A folio held by more
- * than the page cache and the caller's held references stays, since a store
+ * than the page cache and the fault's own reference stays, since a store
  * made through that hold would be lost with it; it is then dirtied whole.
  */
 static bool
-hammer2_folio_break(struct address_space *mapping, pgoff_t index,
-    loff_t start, loff_t end, int held)
+hammer2_folio_break(struct address_space *mapping, pgoff_t index)
 {
 	const unsigned int per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
 	struct folio *part[1 << (HAMMER2_FOLIORADIX_MAX - HAMMER2_PBUFRADIX)];
@@ -1956,14 +1906,11 @@ hammer2_folio_break(struct address_space *mapping, pgoff_t index,
 	first = folio->index;
 	n = folio_nr_pages(folio) / per;
 	if (!hammer2_folio_big(folio) || folio_test_dirty(folio) ||
-	    n > ARRAY_SIZE(part) || (start <= folio_pos(folio) &&
-	    end >= folio_pos(folio) + folio_size(folio)))
+	    n > ARRAY_SIZE(part))
 		n = 0;
 	folio_put(folio);
 	if (n == 0)
 		return (false);
-	if (held == 0)
-		return (hammer2_folio_cut(mapping, index));
 
 	for (; got < n; got++) {
 		part[got] = filemap_alloc_folio(mapping_gfp_mask(mapping) |
@@ -1981,7 +1928,7 @@ hammer2_folio_break(struct address_space *mapping, pgoff_t index,
 	    folio_test_uptodate(folio) && !folio_test_dirty(folio)) {
 		unmap_mapping_pages(mapping, first, n * per, false);
 		if (!folio_test_dirty(folio) &&	/* by a mapped store */
-		    folio_ref_count(folio) == n * per + 1 + held) {
+		    folio_ref_count(folio) == n * per + 2) {
 			for (i = 0; i < n; i++)
 				memcpy_from_folio(folio_address(part[i]), folio,
 				    (size_t)i << HAMMER2_PBUFRADIX,
@@ -2034,7 +1981,7 @@ static int
 hammer2_zero_tail(struct inode *inode, loff_t off)
 {
 	struct folio *folio;
-	loff_t pos, bend;
+	loff_t pos, bend, end;
 
 	if (off == 0 || (off & HAMMER2_PBUFMASK64) == 0)
 		return (0);
@@ -2077,9 +2024,10 @@ hammer2_zero_tail(struct inode *inode, loff_t off)
 		 * else is reading.
 		 */
 		folio_wait_stable(folio);
-		folio_zero_segment(folio, pos - folio_pos(folio),
-		    min_t(loff_t, bend - folio_pos(folio), folio_size(folio)));
-		folio_mark_dirty(folio);
+		end = min_t(loff_t, bend - folio_pos(folio), folio_size(folio));
+		folio_zero_segment(folio, pos - folio_pos(folio), end);
+		hammer2_folio_dirty(folio, pos - folio_pos(folio),
+		    end - (pos - folio_pos(folio)));
 		folio_unlock(folio);
 		folio_put(folio);
 	}
@@ -2252,8 +2200,6 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 				if (IS_ERR(tail))
 					return (PTR_ERR(tail));
 				folio_put(tail);
-				hammer2_folio_break(inode->i_mapping,
-				    attr->ia_size >> PAGE_SHIFT, 0, 0, 0);
 			}
 			filemap_invalidate_lock(inode->i_mapping);
 			truncate_setsize(inode, attr->ia_size);
@@ -2600,7 +2546,7 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 		 */
 		hammer2_mapping_lower_folios(inode->i_mapping,
 		    HAMMER2_PBUFRADIX);
-		if (hammer2_folio_break(inode->i_mapping, vmf->pgoff, 0, 0, 1))
+		if (hammer2_folio_break(inode->i_mapping, vmf->pgoff))
 			return (VM_FAULT_NOPAGE);
 	}
 	bytes = folio_size(folio);
@@ -3273,7 +3219,8 @@ hammer2_tagged_bytes(struct inode *inode)
 				/* a redirtied folio under writeback: once */
 				if (tag && folio_test_dirty(folio))
 					continue;
-				bytes += min_t(u64, folio_size(folio),
+				bytes += min_t(u64,
+				    hammer2_folio_dirty_bytes(folio),
 				    size - folio_pos(folio));
 			}
 			folio_batch_release(&fbatch);
@@ -3649,10 +3596,6 @@ hammer2_fallocate_locked(struct file *file, int mode, loff_t offset,
 		 * scrapped its deletions as unflushed indirect blocks (xfstests
 		 * generic/610 read the zeroed bytes back after a remount).
 		 */
-		hammer2_folio_break(inode->i_mapping, offset >> PAGE_SHIFT,
-		    offset, end, 0);
-		hammer2_folio_break(inode->i_mapping, (end - 1) >> PAGE_SHIFT,
-		    offset, end, 0);
 		hammer2_trans_init(ip->pmp, 0);
 		error = 0;
 		while (pos < end) {
@@ -3672,12 +3615,15 @@ hammer2_fallocate_locked(struct file *file, int mode, loff_t offset,
 				loff_t zend = min_t(loff_t, end,
 				    folio_pos(folio) + folio_size(folio));
 
-				if (zend > zstart)
+				if (zend > zstart) {
 					folio_zero_segment(folio,
 					    (size_t)(zstart - folio_pos(folio)),
 					    (size_t)(zend - folio_pos(folio)));
+					hammer2_folio_dirty(folio,
+					    zstart - folio_pos(folio),
+					    zend - zstart);
+				}
 			}
-			folio_mark_dirty(folio);
 			folio_unlock(folio);
 			/*
 			 * Advance past the folio just zeroed, not by a page.
@@ -3841,7 +3787,6 @@ hammer2_write_begin(const struct kiocb *iocb,
 	struct folio *folio;
 	pgoff_t index = pos >> PAGE_SHIFT, bindex;
 	bool small;	/* Linux: a folio smaller than its block */
-	bool broken = false;	/* Linux: hammer2_folio_break() was asked */
 	unsigned int order;
 	int error;
 
@@ -3952,15 +3897,6 @@ again:
 		return (PTR_ERR(folio));
 
 found:
-	if (hammer2_folio_big(folio) && !folio_test_dirty(folio) &&
-	    folio_test_uptodate(folio) && !broken &&
-	    len < folio_size(folio)) {	/* Linux */
-		folio_unlock(folio);
-		folio_put(folio);
-		hammer2_folio_break(mapping, index, pos, pos + len, 0);
-		broken = true;
-		goto again;
-	}
 	/*
 	 * Linux: a folio smaller than its block, in a block the file reaches,
 	 * is read even when the write covers it, so a block the masters
@@ -4054,7 +3990,7 @@ hammer2_write_end(const struct kiocb *iocb __maybe_unused,
 		}
 	}
 	if (copied) {
-		folio_mark_dirty(folio);
+		hammer2_folio_dirty(folio, offset_in_folio(folio, pos), copied);
 		if (end > i_size_read(inode)) {
 			hammer2_mtx_ex(&ip->lock);
 			hammer2_inode_modify(ip);
@@ -4180,17 +4116,20 @@ static void
 hammer2_write_big(hammer2_inode_t *ip, struct folio *folio)
 {
 	loff_t pos = folio_pos(folio), end;
-	long n;
+	u32 map;
 
 	end = min3((loff_t)(pos + folio_size(folio)),
 	    i_size_read(folio->mapping->host),
 	    (loff_t)READ_ONCE(ip->meta.size));
-	n = end > pos ? DIV_ROUND_UP_ULL(end - pos, HAMMER2_PBUFSIZE) : 0;
-	hammer2_folio_write_start(folio, n);
+	map = end > pos ?
+	    GENMASK((end - pos - 1) >> HAMMER2_PBUFRADIX, 0) : 0;
+	map = hammer2_folio_write_start(folio, map);
 	folio_unlock(folio);
-	for (; n > 0; n--, pos += HAMMER2_PBUFSIZE)
-		hammer2_write_block(ip, folio, pos,
-		    hammer2_calc_physical(ip, pos), NULL, NULL, 0);
+	for (; map; map &= map - 1) {
+		end = pos + ((loff_t)__ffs(map) << HAMMER2_PBUFRADIX);
+		hammer2_write_block(ip, folio, end,
+		    hammer2_calc_physical(ip, end), NULL, NULL, 0);
+	}
 	hammer2_folio_write_done(folio);
 }
 
@@ -4319,17 +4258,18 @@ hammer2_writepages(struct address_space *mapping,
 }
 
 /*
- * There is no ->invalidate_folio because no folio carries private data: the
- * count of a big one's blocks is there only while it is locked for its read
- * or under writeback (hammer2_folio_out()).
- * For the same reason ->migrate_folio is the kernel's own, as in xfs:
+ * A big folio's private word is the map of its dirty blocks
+ * (hammer2_folio_map()), which ->release_folio and ->invalidate_folio drop.
+ * ->migrate_folio is the kernel's own, as in xfs, and takes the word along:
  * without it every folio of a mapping with ->writepages is refused to
  * compaction with a warning from mm/migrate.c, once per boot.
  */
 const struct address_space_operations hammer2_file_aops = {
 	.read_folio	= hammer2_read_folio,
 	.readahead	= hammer2_readahead,		/* Linux */
-	.dirty_folio	= filemap_dirty_folio,		/* Linux */
+	.dirty_folio	= hammer2_dirty_folio,		/* Linux */
+	.release_folio	= hammer2_release_folio,	/* Linux */
+	.invalidate_folio = hammer2_invalidate_folio,	/* Linux */
 	.write_begin	= hammer2_write_begin,		/* Linux */
 	.write_end	= hammer2_write_end,		/* Linux */
 	.writepages	= hammer2_writepages,		/* Linux */

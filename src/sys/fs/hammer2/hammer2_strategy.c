@@ -403,12 +403,25 @@ hammer2_strategy_decode(hammer2_chain_t *focus, const char *data,
 
 /*
  * Linux: a folio of several blocks.  Each block is an XOP of its own, and
- * folio->private counts those still out, as erofs counts a folio's parts:
- * only while the folio is locked for its read or under writeback, when
- * nothing else looks there, and it is zero before either ends.  A block
- * that could not be read leaves HAMMER2_FOLIO_BAD beside the count.
+ * the low byte of folio->private counts those still out, as erofs counts a
+ * folio's parts: only while the folio is locked for its read or under
+ * writeback, and it is zero before either ends.  A block that could not be
+ * read leaves HAMMER2_FOLIO_BAD beside the count.
+ *
+ * The upper half is the map of the dirty blocks, as iomap keeps one, so a
+ * write of a few bytes sends one block to a new place and not all of them.
+ * A folio with a map holds a reference for it, which the kernel counts for
+ * any private data.  A dirty folio with no map is dirty whole, so a map can
+ * be dropped at any time: the kernel asks for that ahead of a split.  The
+ * bits are set ahead of the folio's dirty flag, and a write takes them after
+ * it has cleared the flag, so one set beside it is written by the next.
+ *
+ * The kernel counts a dirty folio in full, and so does the reserve, which
+ * writes everything back before it refuses (hammer2_enospace_dirty()).
  */
+#define HAMMER2_FOLIO_OUT	0xffL
 #define HAMMER2_FOLIO_BAD	0x10000L
+#define HAMMER2_FOLIO_MAP	32
 
 unsigned int hammer2_folio_radix = 20;	/* Linux: a regular file's largest folio */
 
@@ -416,23 +429,120 @@ static atomic_long_t *
 hammer2_folio_out(struct folio *folio)
 {
 	BUILD_BUG_ON(sizeof(folio->private) != sizeof(atomic_long_t));
+	BUILD_BUG_ON(sizeof(folio->private) != sizeof(u64));
 	return ((atomic_long_t *)&folio->private);
 }
 
-/* Linux: n blocks of a big folio go out, and its writer has one count too. */
-void
-hammer2_folio_write_start(struct folio *folio, long n)
+/*
+ * Linux: add blocks to the map.  Its reference is taken first: a folio with
+ * private data and one reference short of it reads as held by nobody.
+ */
+static void
+hammer2_folio_map(struct folio *folio, u32 map)
 {
-	atomic_long_set(hammer2_folio_out(folio), n + 1);
+	atomic_long_t *word = hammer2_folio_out(folio);
+
+	if (((u64)atomic_long_read(word) >> HAMMER2_FOLIO_MAP & map) == map)
+		return;
+	folio_get(folio);
+	if ((u64)atomic_long_fetch_or((long)map << HAMMER2_FOLIO_MAP, word) >>
+	    HAMMER2_FOLIO_MAP)
+		folio_put(folio);
+}
+
+/* Linux: take the map, 0 where there is none. */
+static u32
+hammer2_folio_unmap(struct folio *folio)
+{
+	u32 map;
+
+	map = (u64)atomic_long_fetch_andnot((long)GENMASK(63,
+	    HAMMER2_FOLIO_MAP), hammer2_folio_out(folio)) >> HAMMER2_FOLIO_MAP;
+	if (map)
+		folio_put(folio);
+	return (map);
+}
+
+/* Linux: ->dirty_folio, the folio whole. */
+bool
+hammer2_dirty_folio(struct address_space *mapping, struct folio *folio)
+{
+	if (hammer2_folio_big(folio))
+		hammer2_folio_map(folio,
+		    GENMASK((folio_size(folio) >> HAMMER2_PBUFRADIX) - 1, 0));
+	return (filemap_dirty_folio(mapping, folio));
+}
+
+/* Linux: len bytes at off of a locked folio have changed. */
+void
+hammer2_folio_dirty(struct folio *folio, size_t off, size_t len)
+{
+	if (!hammer2_folio_big(folio) || len == folio_size(folio)) {
+		folio_mark_dirty(folio);
+		return;
+	}
+	if (folio_test_dirty(folio) &&
+	    (unsigned long)folio->private >> HAMMER2_FOLIO_MAP == 0)
+		return;		/* dirty whole */
+	hammer2_folio_map(folio,
+	    GENMASK((off + len - 1) >> HAMMER2_PBUFRADIX,
+	    off >> HAMMER2_PBUFRADIX));
+	filemap_dirty_folio(folio->mapping, folio);
+}
+
+/* Linux: ->release_folio, called with the folio locked: dirty whole now. */
+bool
+hammer2_release_folio(struct folio *folio, gfp_t gfp __maybe_unused)
+{
+	if (hammer2_folio_big(folio))
+		hammer2_folio_unmap(folio);
+	return (true);
+}
+
+/* Linux: ->invalidate_folio.  Part of a folio is written as it is. */
+void
+hammer2_invalidate_folio(struct folio *folio, size_t off, size_t len)
+{
+	if (off == 0 && len == folio_size(folio))
+		hammer2_release_folio(folio, 0);
+}
+
+/* Linux: the bytes a folio dirty or under writeback has yet to write. */
+u64
+hammer2_folio_dirty_bytes(struct folio *folio)
+{
+	u32 map = hammer2_folio_big(folio) ?
+	    (u64)atomic_long_read(hammer2_folio_out(folio)) >>
+	    HAMMER2_FOLIO_MAP : 0;
+
+	return (map ? (u64)hweight32(map) << HAMMER2_PBUFRADIX :
+	    folio_size(folio));
+}
+
+/*
+ * Linux: a big folio's writeback begins.  Of the blocks the file reaches,
+ * those the map names go out, and the folio's writer has one count too.
+ */
+u32
+hammer2_folio_write_start(struct folio *folio, u32 reach)
+{
+	u32 map = hammer2_folio_unmap(folio);
+
+	if (map)
+		reach &= map;
+	atomic_long_add(hweight32(reach) + 1, hammer2_folio_out(folio));
+	return (reach);
 }
 
 /* Linux: the write of a folio is done, or that of one block of a big one. */
 void
 hammer2_folio_write_done(struct folio *folio)
 {
-	if (!hammer2_folio_big(folio) ||
-	    atomic_long_dec_and_test(hammer2_folio_out(folio)))
-		folio_end_writeback(folio);
+	if (hammer2_folio_big(folio) &&
+	    (atomic_long_dec_return(hammer2_folio_out(folio)) &
+	    HAMMER2_FOLIO_OUT) != 0)
+		return;
+	folio_end_writeback(folio);
 }
 
 /* Linux: lay the part of a decoded block that fsize bytes at off cover. */
