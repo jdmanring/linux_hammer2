@@ -1254,6 +1254,7 @@ hammer2_volhdr_endio(struct bio *bio)
 static int
 hammer2_volhdr_start(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
 {
+	struct address_space *mapping = hmp->bdev_file->f_mapping;
 	struct block_device *bdev = file_bdev(hmp->bdev_file);
 	const size_t last = HAMMER2_VOLUME_BYTES - HAMMER2_VOLHDR_END;
 	hammer2_volume_data_t *hdr;
@@ -1275,8 +1276,23 @@ hammer2_volhdr_start(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
 	hmp->volhdr_gen[io->j] = 0;	/* until all of it is on the media */
 
 	io->blkoff = (loff_t)io->j * HAMMER2_ZONE_BYTES64;
-	io->folio = read_mapping_folio(hmp->bdev_file->f_mapping,
-	    io->blkoff >> PAGE_SHIFT, hmp->bdev_file);
+	/*
+	 * Taken unread, since one that has left the cache is written whole
+	 * below.  A larger folio whose read failed holds other blocks too,
+	 * and is read again.
+	 */
+	io->folio = __filemap_get_folio(mapping, io->blkoff >> PAGE_SHIFT,
+	    FGP_LOCK | FGP_ACCESSED | FGP_CREAT | FGP_NOFS,
+	    mapping_gfp_mask(mapping));
+	if (!IS_ERR(io->folio) && !folio_test_uptodate(io->folio) &&
+	    folio_size(io->folio) > HAMMER2_VOLUME_BYTES) {
+		folio_unlock(io->folio);
+		folio_put(io->folio);
+		io->folio = read_mapping_folio(mapping,
+		    io->blkoff >> PAGE_SHIFT, hmp->bdev_file);
+		if (!IS_ERR(io->folio))
+			folio_lock(io->folio);
+	}
 	if (IS_ERR(io->folio)) {
 		int error = -PTR_ERR(io->folio);
 
@@ -1286,6 +1302,7 @@ hammer2_volhdr_start(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
 	if (folio_size(io->folio) < HAMMER2_VOLUME_BYTES) {
 		WARN_ONCE(1, "hammer2: volume header %d: folio %zu < %d\n",
 		    io->j, folio_size(io->folio), (int)HAMMER2_VOLUME_BYTES);
+		folio_unlock(io->folio);
 		folio_put(io->folio);
 		io->folio = NULL;
 		return (EIO);
@@ -1293,7 +1310,6 @@ hammer2_volhdr_start(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
 
 	off = offset_in_folio(io->folio, io->blkoff);
 	hdr = folio_address(io->folio) + off;
-	folio_lock(io->folio);
 	folio_wait_writeback(io->folio);
 	/* The last commit's header is whole on the media, in another place. */
 	io->part = hmp->volhdrno >= 0 && hmp->volhdr_gen[hmp->volhdrno] &&
@@ -1628,10 +1644,12 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 		 *
 		 * XXX Linux: where the flush went with it, the two failures
 		 * cannot be told apart, and either marks the device as a
-		 * failed flush does.
+		 * failed flush does.  A header that got no memory for its
+		 * block was not sent at all, and the next sync owes it.
 		 */
-		atomic_clear_int(&hmp->vchain.flags, HAMMER2_CHAIN_VOLUMESYNC);
 		if (vol_error == 0) {
+			atomic_clear_int(&hmp->vchain.flags,
+			    HAMMER2_CHAIN_VOLUMESYNC);
 			vol_error = hammer2_volhdr_end(hmp, &io, preflush);
 			if (vol_error && preflush)
 				hammer2_dev_flush_failed(hmp, "or the write of",
