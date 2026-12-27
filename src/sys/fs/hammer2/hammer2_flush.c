@@ -1258,6 +1258,7 @@ hammer2_volhdr_start(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
 	const size_t last = HAMMER2_VOLUME_BYTES - HAMMER2_VOLHDR_END;
 	hammer2_volume_data_t *hdr;
 	size_t off;
+	typeof(hmp->volsync_gen) gen;
 
 	io->j = hmp->volhdrno + 1;
 	if (io->j < 0)
@@ -1269,6 +1270,9 @@ hammer2_volhdr_start(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
 		io->j = 0;
 	debug_hprintf("sync volhdr %d size %016llx\n",
 	    io->j, (long long)hmp->volsync.volu_size);
+
+	gen = hmp->volhdr_gen[io->j];
+	hmp->volhdr_gen[io->j] = 0;	/* until all of it is on the media */
 
 	io->blkoff = (loff_t)io->j * HAMMER2_ZONE_BYTES64;
 	io->folio = read_mapping_folio(hmp->bdev_file->f_mapping,
@@ -1291,12 +1295,12 @@ hammer2_volhdr_start(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
 	hdr = folio_address(io->folio) + off;
 	folio_lock(io->folio);
 	folio_wait_writeback(io->folio);
-	io->part = io->j != hmp->volhdrno &&
-	    hmp->volhdr_gen[io->j] == hmp->volsync_gen &&
+	/* The last commit's header is whole on the media, in another place. */
+	io->part = hmp->volhdrno >= 0 && hmp->volhdr_gen[hmp->volhdrno] &&
+	    gen == hmp->volsync_gen &&
 	    folio_test_uptodate(io->folio) && !folio_test_dirty(io->folio) &&
 	    bdev_physical_block_size(bdev) <= HAMMER2_VOLHDR_END;
 	hammer2_volhdr_copy(hdr, &hmp->volsync, !io->part);
-	hmp->volhdr_gen[io->j] = 0;	/* until all of it is on the media */
 	if (io->part) {
 #if defined(HAMMER2_LOCKDEBUG)
 		WARN_ONCE(memcmp(hdr, &hmp->volsync, HAMMER2_VOLUME_BYTES) != 0,
