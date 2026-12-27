@@ -1362,9 +1362,15 @@ again:
 	if (error)	/* XXX the lookup stopped short of the insertion point */
 		goto fail;
 
-	/* (chain) is the detached inode that is being inserted. */
+	/*
+	 * (chain) is the detached inode that is being inserted.
+	 *
+	 * XXX Linux: linked by its blockref alone.  Its data is read by the
+	 * store of the meta-data after this, which a new inode always owes
+	 * and which answers for a block that cannot be read.
+	 */
 	chain = hammer2_inode_chain(xop->head.ip1, clindex,
-	    HAMMER2_RESOLVE_ALWAYS);
+	    HAMMER2_RESOLVE_NEVER);
 	if (chain == NULL) {
 		error = HAMMER2_ERROR_EIO;
 		chain = NULL;
@@ -1411,7 +1417,8 @@ hammer2_xop_inode_destroy(hammer2_xop_t *arg, void *scratch, int clindex)
 	/* We need the precise parent chain to issue the deletion. */
 	ip = xop->head.ip1;
 
-	chain = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_ALWAYS);
+	/* XXX Linux: not its data, which only the parent's entry goes by */
+	chain = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_NEVER);
 	if (chain == NULL) {
 		parent = NULL;
 		error = HAMMER2_ERROR_EIO;
