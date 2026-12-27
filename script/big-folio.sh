@@ -16,6 +16,11 @@
 #            clean before every one: such a write stays in its big folio, and
 #            the hundred with their commits must write less than 60 MiB, where
 #            whole folios would write 100 and their commits.
+#   out      one block's write is held for 4 seconds on its way to the disk
+#            (direct_hold_ms), its check code made.  A write into another
+#            block of the folio must not wait for it; one into the block
+#            itself must, or the disk could be given bytes that the code was
+#            not made of.
 #   random   100 reads of 4 KiB, each in a block of its own, then 100 blocks
 #            read by eight processes at once, a page each, of a cold file:
 #            every page must be the file's, and 90 of the first hundred must
@@ -110,6 +115,14 @@ for t in $r $m/f; do
 done
 sync; echo "mapped stores sent $((($(sectors) - s) / 2048)) MiB"; echo "after them it is $(same)"
 cold; echo "and cold $(same)"
+D=/sys/module/hammer2/parameters/direct_hold_ms; cat $m/f > /dev/null; head -c 65536 /dev/urandom > /dev/shm/h2block
+into() { for t in $r $m/f; do head -c 4096 /dev/zero | tr "\\0" z | dd of=$t bs=4096 oflag=seek_bytes seek=$1 conv=notrunc 2> /dev/null; done; echo $((($(date +%s%N) - a) / 1000000)); }
+for t in $r $m/f; do dd if=/dev/shm/h2block of=$t bs=65536 seek=320 conv=notrunc 2> /dev/null; done
+a=$(date +%s%N); echo 4000 > $D; xfs_io -c "sync_range -w 20971520 65536" $m/f; echo 0 > $D
+echo "a write beside a block on its way ended after $(into 21106688) ms"
+echo "a write into the block on its way ended after $(into 20975616) ms"
+echo "held $(dmesg | grep -c "direct write of .* held 4000 ms") writes"
+sync; echo "after them it is $(same)"; cold; echo "and cold $(same)"; rm -f /dev/shm/h2block
 echo 1 > $P
 page() { dd if=$1 bs=4096 skip=$2 count=1 2> /dev/null | md5sum; }
 rnd() { [ "$(page $r $1)" = "$(page $m/f $1)" ] || echo x >> /dev/shm/h2rnd; }
@@ -177,7 +190,12 @@ under() {	# description, what sent it, less than how many MiB
 	[ "${v:-999}" -lt $3 ] && echo "  ok    $1 ($v MiB)" || { echo "  FAIL  $1: ${v:-no reading of} MiB"; nf=$((nf + 1)); }
 }
 nc=$((nc + 1)); v=$(grep -Ec 'guest (read cold it is|after them it is|and cold|after a remount it is) same$' "$T")
-[ "$v" = 8 ] && echo "  ok    the file held what was written at all 8 looks" || { echo "  FAIL  the file held what was written at $v looks of 8"; nf=$((nf + 1)); }
+[ "$v" = 10 ] && echo "  ok    the file held what was written at all 10 looks" || { echo "  FAIL  the file held what was written at $v looks of 10"; nf=$((nf + 1)); }
+out() { sed -n "s/^  guest a write $1 ended after \([0-9]*\) ms$/\1/p" "$T"; }
+want "one block's write was held on its way to the disk" 'guest held 1 writes$'
+nc=$((nc + 2)); b=$(out "beside a block on its way"); v=$(out "into the block on its way")
+[ "${b:-9999}" -lt 4000 ] && echo "  ok    a write beside that block does not wait for it ($b ms)" || { echo "  FAIL  a write beside that block ended after ${b:-no count of} ms"; nf=$((nf + 1)); }
+[ "${v:-0}" -ge 4000 ] && echo "  ok    a write into that block waits for it ($v ms)" || { echo "  FAIL  a write into that block ended after ${v:-no count of} ms, before the block's own"; nf=$((nf + 1)); }
 under "100 small writes send their own blocks" "small writes" 24
 under "100 small saves send their own blocks and their commits" "saves" 60
 under "100 mapped stores send their own blocks" "mapped stores" 24
