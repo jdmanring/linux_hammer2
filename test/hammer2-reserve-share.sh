@@ -317,24 +317,29 @@ part() {
 	# ahead of the mkdir: the shape before this one left the volume at its reserve
 	for i in 1 2; do sync; hammer2 -s $mp bulkfree $mp > /dev/null 2>&1 || { echo "multi part VOID bulkfree failed"; umount $mp; return; }; done
 	mkdir $mp/s 2> /tmp/h2part.err || { echo "multi part VOID setup failed: $(tail -n 1 /tmp/h2part.err)"; umount $mp; return; }
-	tr -d Z < /dev/urandom | head -c $((NF * 1048576)) | split -b 1048576 -a 5 -d - $mp/s/f && sync ||
-	    { echo "multi part VOID its files were not written"; umount $mp; return; }
-	set -- $(margin $mp); f=$2 r=$3
+	sync; set -- $(margin $mp); f=$2 r=$3 fl=$((NF * 1048576))
 	i=0
-	while [ $i -lt 30 ] && [ $((f - 2 * r - GAP)) -gt 8388608 ]; do
-		n=$(( (f - 2 * r - GAP) / 2 / 65536 )); [ $n -lt 1 ] && n=1
+	while [ $i -lt 30 ] && [ $((f - 2 * r - GAP - fl)) -gt 8388608 ]; do
+		n=$(( (f - 2 * r - GAP - fl) / 2 / 65536 )); [ $n -lt 1 ] && n=1
 		dd if=/dev/urandom of=$mp/fill.$i bs=64k count=$n status=none 2>/dev/null
 		sync
 		i=$((i + 1)); set -- $(margin $mp); f=$2
 	done
-	over=$((f - 2 * r))
-	[ $over -gt $((NF * 1048576)) ] && [ $over -le $((GAP + 8388608)) ] || {
-		echo "multi part VOID $over bytes above twice the reserve after $i fill steps"; umount $mp; return; }
 	sysctl -qw vm.dirty_background_bytes=1600000000 vm.dirty_bytes=2400000000
 	umount $mp; echo 3 > /proc/sys/vm/drop_caches
 	mount -t hammer2 $F@ROOT $mp || { echo "multi part VOID remount failed"; return; }
 	ratio share || { echo "multi part VOID min_ratio did not take"; umount $mp; return; }
-	cat $mp/s/f* > /dev/null; w0=$(written) t0=$(date +%s%N)
+	# Written here, a MiB a call, which makes a folio of a MiB.  A file read
+	# from its start gets the smallest folio first, whatever its size.
+	tr -d Z < /dev/urandom | head -c $fl | split -b 1048576 -a 5 -d - /dev/shm/h2pf &&
+	    for x in /dev/shm/h2pf*; do dd if=$x of=$mp/s/f${x#/dev/shm/h2pf} bs=1M status=none || break; done &&
+	    sync && [ "$(find $mp/s -size 1048576c | wc -l)" = $NF ] ||
+	    { echo "multi part VOID its files were not written"; rm -f /dev/shm/h2pf*; umount $mp; return; }
+	rm -f /dev/shm/h2pf*; set -- $(margin $mp); f=$2
+	over=$((f - 2 * r))
+	[ $over -gt $fl ] && [ $over -le $((GAP + 8388608)) ] || {
+		echo "multi part VOID $over bytes above twice the reserve after $i fill steps"; umount $mp; return; }
+	w0=$(written) t0=$(date +%s%N)
 	set -- $(/tmp/h2mmaptest $mp/s/f each 0 $NF write); a=${1:-0}
 	w1=$(written) dty=$(awk '/^Dirty:/ {print $2}' /proc/meminfo)
 	dd if=/dev/urandom of=$mp/last bs=1M 2> /tmp/h2part.err; e=$(grep -ci "no space" /tmp/h2part.err)
