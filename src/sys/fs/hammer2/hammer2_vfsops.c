@@ -308,9 +308,10 @@ unsigned int hammer2_volconf_hold_ms;
 module_param_named(volconf_hold_ms, hammer2_volconf_hold_ms, uint, 0644);
 /*
  * XXX Linux: one hold in hammer2_inode_chain_near() between finding the block
- * a search begins at and locking it, so a sync that folds the block into its
- * parent can be aimed there.  Cleared by the search that takes it.  Debug
- * build only.
+ * a search of the inode index begins at and locking it, so a sync that folds
+ * the block into its parent can be aimed there.  A search of a directory has
+ * the directory's lock, which that sync waits for.  Cleared by the search that
+ * takes it.  Debug build only.
  */
 unsigned int hammer2_near_hold_ms;
 module_param_named(near_hold_ms, hammer2_near_hold_ms, uint, 0644);

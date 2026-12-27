@@ -18,10 +18,10 @@
 #            time, and for 41 that were never made. A search that begins at a
 #            block kept from an earlier one meets blocks here that have left
 #            the directory.
-#   folded   400 of a directory's 406 names are removed, and a search for
-#            one that stays is held between finding the block it begins at
-#            and locking it (near_hold_ms) while a sync folds that block
-#            into the directory. The name must be found.
+#   folded   2000 files beside six are removed, and the lookup of one of the
+#            six is held between finding the block of the inode index it
+#            begins at and locking it (near_hold_ms) while a sync empties and
+#            folds that block. The file must be found.
 #
 # A module whose create gives up on the first key that is taken must fail
 # the first; that is the control.
@@ -70,6 +70,11 @@ insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
 i=0; while [ ! -b /dev/disk/by-id/virtio-h2names ] && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
 d=$(readlink -f /dev/disk/by-id/virtio-h2names); M=/mnt/h2names; mkdir -p $M
 mount -t hammer2 $d@ROOT $M || { echo "mount failed"; exit 9; }
+P=/sys/module/hammer2/parameters; mkdir $M/h $M/g; seq -f "$M/h/k%g" 6 | xargs touch; seq -f "$M/g/x%g" 2000 | xargs touch; sync
+echo 3 > /proc/sys/vm/drop_caches; stat $M/h/k1 > /dev/null; b=$?; seq -f "$M/g/x%g" 2000 | xargs rm; echo 1 > /proc/sys/vm/drop_caches
+echo 4000 > $P/near_hold_ms; (stat -c %n $M/h/k6 > /tmp/h2near 2>&1; echo $? >> /tmp/h2near) & sleep 1
+h=$(dmesg | grep -c "near held"); g=$(dmesg | grep -c "near hold ended"); sync; e=$(dmesg | grep -c "near hold ended"); wait
+echo "folded warm $b held $((h + 0))/$g synced inside $((1 - e)) stat $(tr '\n' ' ' < /tmp/h2near)left $(ls -U $M/h | wc -l)"
 for l in 48 80 200; do /tmp/h2collide $M/c$l 60 $l; echo "collide $l rc $?"; done
 given() { for t in 1 2 3 4 5 6 7 8; do seq -f "f$t-%g" 5000; done | sort | sha256sum; }
 got() { ls -U $M/d | sort | sha256sum; }
@@ -89,11 +94,6 @@ for r in 1 2 3 4 5; do
 	wait $p; p=; sync -f $M/e; done
 rm /tmp/h2find; wait
 echo "find $(cat /tmp/h2found.* | awk '{r += $1; m += $2; g += $3} END {print (r > 20 ? "ran" : "ran too little"), r, "missed", m, "made up", g}') left $(ls -U $M/e | wc -l)"
-P=/sys/module/hammer2/parameters; mkdir $M/h; (cd $M/h && seq -f "k%g" 6 | xargs touch && seq -f "x%g" 400 | xargs touch; sync
-seq -f "x%g" 400 | xargs rm; b=0; for k in 1 2 3 4 5 6; do echo 2 > /proc/sys/vm/drop_caches; stat k$k > /dev/null 2>&1 || b=$((b + 1)); done
-echo 2 > /proc/sys/vm/drop_caches; echo 4000 > $P/near_hold_ms; (stat -c %n k6 > /tmp/h2near 2>&1; echo $? >> /tmp/h2near) & sleep 1
-h=$(dmesg | grep -c "near held"); sync; e=$(dmesg | grep -c "near hold ended"); wait
-echo "folded held $h synced inside $((h - e)) before $b stat $(tr '\n' ' ' < /tmp/h2near)left $(ls -U | wc -l)")
 for t in $(seq 32); do (n=0; for r in $(seq 40); do
 	printf '%4096s' "$t-$r" | dd of=$M/d/s$t bs=4096 count=1 iflag=fullblock conv=notrunc,fsync 2> /dev/null || n=$((n + 1)); done
 	echo "$n" > /tmp/h2save.$t) & done; wait
@@ -113,7 +113,7 @@ want "a crowded directory lists the names given" 'guest crowd in memory same$'
 want "and again from the disk" 'guest crowd from disk same$'
 want "and holds 37500 after 2500 are removed" 'guest crowd after removal 37500$'
 want "41 names are found all the while their directory is filled and emptied" 'guest find ran [0-9]+ missed 0 made up 0 left 41$'
-want "a name is found when a sync folds the block its search was to begin at" 'guest folded held 1 synced inside 1 before 0 stat k6 0 left 6$'
+want "a name is found when a sync folds the block its search was to begin at" 'guest folded warm 0 held 1/0 synced inside 1 stat [^ ]*/h/k6 0 left 6$'
 want "no save of 32 tasks failed" 'guest saves failed 0 of 32 tasks$'
 want "and each task's last one is there after a remount" 'guest saves read back 32$'
 want "rmmod returned 0" 'guest rmmod 0$'
