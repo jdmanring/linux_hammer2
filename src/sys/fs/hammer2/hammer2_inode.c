@@ -251,6 +251,68 @@ hammer2_inode_delayed_sideq(hammer2_inode_t *ip)
 }
 
 /*
+ * Linux: take an inode off the SIDEQ, whose reference is the caller's then.
+ * It hosts no other inode's group.  Caller holds pmp->list_spin.
+ */
+void
+hammer2_inode_unqueue_locked(hammer2_inode_t *ip)
+{
+	hammer2_depend_t *depend = ip->depend;
+
+	TAILQ_REMOVE(&depend->sideq, ip, qentry);
+	if (--depend->count == 0) {
+		TAILQ_REMOVE(&ip->pmp->depq, depend, entry);
+		depend->pass2 = 0;
+	}
+	ip->depend = NULL;
+	--ip->pmp->sideq_count;
+	atomic_clear_int(&ip->flags, HAMMER2_INODE_SIDEQ);
+}
+
+/*
+ * Linux: forget an inode that has no name left and that no sync has put on
+ * the media, as a program's temporary file.  Its directory holds neither the
+ * entry nor its removal once both are made in memory, so the rest of its
+ * group owes the media nothing for it, and its chain goes with the last drop.
+ * One whose data was written out has chains below it and is left to the sync,
+ * which rips them apart in a transaction, as is one a sync has taken and one
+ * whose own structure holds others' group.  Returns 0 where it is left.
+ *
+ * Inode must be locked.
+ */
+int
+hammer2_inode_discard(hammer2_inode_t *ip)
+{
+	hammer2_chain_t *chain;
+	int gone;
+
+	if ((ip->flags & HAMMER2_INODE_CREATING) == 0 ||
+	    ip->cluster.nchains != 1)
+		return (0);
+	chain = hammer2_inode_chain(ip, 0, HAMMER2_RESOLVE_NEVER);
+	if (chain == NULL)
+		return (0);
+	gone = chain->parent == NULL && chain->core.chain_count == 0;
+	hammer2_chain_unlock(chain);
+	hammer2_chain_drop(chain);
+	if (gone) {
+		hammer2_spin_ex(&ip->pmp->list_spin);
+		gone = (ip->flags & (HAMMER2_INODE_SIDEQ |
+		    HAMMER2_INODE_SYNCQ | HAMMER2_INODE_SYNCQ_PASS2)) ==
+		    HAMMER2_INODE_SIDEQ &&
+		    (ip->depend != &ip->depend_static ||
+		    ip->depend->count == 1);
+		if (gone)
+			hammer2_inode_unqueue_locked(ip);
+		hammer2_spin_unex(&ip->pmp->list_spin);
+	}
+	if (gone)
+		hammer2_inode_drop(ip);		/* the sideq's ref */
+
+	return (gone);
+}
+
+/*
  * Lock an inode, with SYNCQ semantics.
  *
  * HAMMER2 offers shared and exclusive locks on inodes.  Pass a mask of

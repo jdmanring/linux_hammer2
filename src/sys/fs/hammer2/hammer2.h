@@ -1894,6 +1894,8 @@ int hammer2_inum_hash_init(void);		/* XXX Linux: the module's */
 void hammer2_inum_hash_destroy(void);
 void hammer2_inum_hash_forget(hammer2_pfs_t *);	/* Linux */
 void hammer2_inode_delayed_sideq(hammer2_inode_t *);
+void hammer2_inode_unqueue_locked(hammer2_inode_t *);
+int hammer2_inode_discard(hammer2_inode_t *);
 void hammer2_inode_lock(hammer2_inode_t *, int);
 void hammer2_inode_lock4(hammer2_inode_t *, hammer2_inode_t *,
     hammer2_inode_t *, hammer2_inode_t *);

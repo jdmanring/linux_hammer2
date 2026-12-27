@@ -3568,13 +3568,15 @@ hammer2_evict_inode(struct inode *inode)
 	if ((ip->flags & (HAMMER2_INODE_ISUNLINKED | HAMMER2_INODE_DELETING)) ==
 	    HAMMER2_INODE_ISUNLINKED) {
 		atomic_set_int(&ip->flags, HAMMER2_INODE_DELETING);
-		hammer2_inode_delayed_sideq(ip);
-		/*
-		 * Alone in its group its name is gone from the media and it
-		 * is not: a crash leaves it there for good, so it goes with
-		 * whatever is committed next.
-		 */
-		hammer2_sync_mark(ip->pmp, ip, 1);
+		if (hammer2_inode_discard(ip) == 0) {
+			hammer2_inode_delayed_sideq(ip);
+			/*
+			 * Alone in its group its name is gone from the media
+			 * and it is not: a crash leaves it there for good, so
+			 * it goes with whatever is committed next.
+			 */
+			hammer2_sync_mark(ip->pmp, ip, 1);
+		}
 	}
 	ip->vp = NULL;
 	hammer2_inode_unlock(ip);
@@ -4740,14 +4742,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 			hammer2_spin_ex(&pmp->list_spin);
 			if (ip->depend == &ip->depend_static &&
 			    ip->depend->count == 1) {
-				TAILQ_REMOVE(&ip->depend->sideq, ip, qentry);
-				TAILQ_REMOVE(&pmp->depq, ip->depend, entry);
-				ip->depend->count = 0;
-				ip->depend->pass2 = 0;
-				ip->depend = NULL;
-				--pmp->sideq_count;
-				atomic_clear_int(&ip->flags,
-				    HAMMER2_INODE_SIDEQ);
+				hammer2_inode_unqueue_locked(ip);
 				hammer2_spin_unex(&pmp->list_spin);
 				hammer2_inode_drop(ip);	/* the sideq's ref */
 			} else {
