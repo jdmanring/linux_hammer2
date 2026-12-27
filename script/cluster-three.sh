@@ -91,8 +91,8 @@
 #             as a blank member, whose PFS cannot be made before the old
 #             one's rows are deleted. It leaves once more, its cluster not
 #             mounted since the device was, mounts and reads its own copy
-#             with no link up, and is replaced in the same term, which then
-#             outlives the silence of the third.
+#             with no link up, and is replaced in the same term on new keys,
+#             a stranger to the holder, which then outlives the third's silence.
 #   replace   one member leaves, and of the two that stay the holder lets its
 #             term go, leaves too and writes alone, which its replica is given
 #             nothing of. Then its cluster
@@ -665,6 +665,11 @@ keys() {	# keys <side>: its pairs' keys, the first by tls.sh, which makes the ri
 		else echo "$kk" | { phase "$1" three.sh key "p$kh" $kr "$ID-$(low $kp)"; } || return 1; fi
 	done
 }
+rekey() {	# rekey <side> <side>: a new key for the pair's next dial, at both ends
+	kp=$(pair "$1" "$2"); eval "K_$kp=$(key1)"; eval "kk=\$K_$kp"
+	echo "$kk" | { phase "${kp%?}" three.sh key "p${kp#?}" server "$ID-$(low $kp)-new"; } &&
+		echo "$kk" | { phase "${kp#?}" three.sh key "p${kp%?}" client "$ID-$(low $kp)-new"; }
+}
 for g in $GS; do keys $g || exit 2; done
 for g in $GS; do for h in $GS; do
 	[ $g = $h ] || phase $g three.sh row p$h "$clid" "$HOST_ADDR" "$(portof $g$h)" $([ $CELL$h != slaveC ] || echo slave)
@@ -1040,6 +1045,8 @@ steps_leave() {
 	relaysig USR1 "$P" "$O"; relaysig USR1 "$N" "$O"; sleep 3
 	phase $O three.sh cl co on; phase $O lease.sh read r5 w5
 	phase $O three.sh anew aq "$clid" "$HOST_ADDR" p$P "$(portof $P$O)" p$N "$(portof $N$O)"
+	# on a known key the holder would give it the old one's place at once
+	rekey $P $O && rekey $N $O || exit 2
 	for g in $P $N; do phase $g three.sh row p$O "$clid" "$HOST_ADDR" "$(portof $g$O)"; done
 	link d1 $P $O; link d1 $N $O
 	phase $N lease.sh write w7; phase $O three.sh has h7 w7
@@ -1425,7 +1432,7 @@ checks_leave() {
 	is $N wr-rc 0 && got $P h9; check "same key: a member made anew counts for the holder from the link that first names it, with no other member" $? "$(wrote $N wr); $(gotw $P h9)"
 	is $O an-delpfs 0 && is $O an-early-rc 1 && is $O an-dels "0 0" && is $O an-create 0 && is $O an-cl 0 && is $N w5-rc 0 && got $P h5 && got $O h5; check "anew: O's PFS deleted, a blank one of the cluster is refused until its rows are, and as a new member it copies the holder" $? "pfs-delete rc $(val $O an-delpfs), pfs-create over the rows rc $(val $O an-early-rc), rows deleted rc $(val $O an-dels), pfs-create rc $(val $O an-create), mount rc $(val $O an-cl); $(wrote $N w5); $(gotw $P h5); $(gotw $O h5)"
 	is $O cf-rc 0 && is $O fr-rc "0 0" && is $O jn-more 1 && is $O gd-rc 0 && is $O ge-rc 0 && is $O co-rc 0 && is $O r5-rc 0 && is $O r5-sum "$(val $N w5-sum)"; check "unmounted: O, its cluster not mounted since the device was and the holder registered for it, leaves, and with its links ended mounts and reads its own copy" $? "unmount rc $(val $O cf-rc), device again rc $(val $O fr-rc), registered $(val $O jn-more), rows rc $(val $O gd-rc) $(val $O ge-rc), mount rc $(val $O co-rc) '$(val $O co-err)'; w5 rc $(val $O r5-rc) sum $(val $O r5-sum), N's $(val $N w5-sum)"
-	is $O aq-dels "0 0" && is $O aq-create 0 && is $O aq-cl 0 && is $N w7-rc 0 && got $O h7 && is $N w8-rc 0 && got $O h8 && got $P h8; check "same term: a member that came in another's place in N's term keeps that term when the third is silent past the bound" $? "rows deleted rc $(val $O aq-dels), pfs-create rc $(val $O aq-create), mount rc $(val $O aq-cl); $(wrote $N w7); $(gotw $O h7); $(wrote $N w8); $(gotw $O h8); $(gotw $P h8)"
+	is $O aq-dels "0 0" && is $O aq-create 0 && is $O aq-cl 0 && is $N w7-rc 0 && got $O h7 && is $N w8-rc 0 && got $O h8 && got $P h8; check "same term: a member that came in another's place in N's term, on new keys, keeps that term when the third is silent past the bound" $? "rows deleted rc $(val $O aq-dels), pfs-create rc $(val $O aq-create), mount rc $(val $O aq-cl); $(wrote $N w7); $(gotw $O h7); $(wrote $N w8); $(gotw $O h8); $(gotw $P h8)"
 	want=9 what="w1 to w8 and wr, without wo"
 }
 checks_replace() {

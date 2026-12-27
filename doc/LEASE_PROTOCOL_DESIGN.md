@@ -2050,7 +2050,8 @@ id got no anchor until the old one was `L` old, and with two masters
 that is the moment the holder's own lease ends. An id that is new on a
 new key still waits for the place of a member silent for the whole
 bound. The cell is `cluster-three.sh H2_THREE=leave`, which dials again
-after the replacement and writes 12 s later with no other member there.
+after the replacement and writes 12 s later with no other member there,
+and makes its last replacement on new keys.
 
 Two changes made at once are not covered. A member given a new PFS and a
 new key in one step is a stranger beside its own old entries: the old
