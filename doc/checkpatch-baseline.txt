@@ -548,7 +548,7 @@
 # the files from before a term. See README.kernel-style.md.
 # 2,078 to 2,087: a renewal for each lease cluster of a link, and two
 # clusters on one host. See README.kernel-style.md.
-30 Argument 'X' is not used in function-like macro
+31 Argument 'X' is not used in function-like macro
 1 Avoid logging continuation uses where feasible
 3 Avoid unnecessary line continuations
 2 Block comments should align the * on each line
@@ -575,13 +575,13 @@
 1 do not initialise statics to 0
 28 do not use assignment in if condition
 3 else is not generally useful after a break or return
-732 function definition argument 'X' should also have an identifier name
+767 function definition argument 'X' should also have an identifier name
 2 need consistent spacing around 'X' (ctx:WxO)
 20 plain inline is preferred over __inline
 5 please, no space before tabs
-406 please, no spaces at the start of a line
+415 please, no spaces at the start of a line
 94 quoted string split across lines
-582 return is not a function, parentheses are not required
+595 return is not a function, parentheses are not required
 11 return of an errno should typically be negative (ie: return -EAGAIN)
 2 return of an errno should typically be negative (ie: return -EALREADY)
 8 return of an errno should typically be negative (ie: return -EBUSY)
@@ -614,5 +614,5 @@
 2 spaces required around that 'X' (ctx:VxW)
 1 suspect code indent for conditional statements (16, 16)
 3 suspect code indent for conditional statements (8, 8)
-4 trailing statements should be on next line
+5 trailing statements should be on next line
 1 trailing whitespace

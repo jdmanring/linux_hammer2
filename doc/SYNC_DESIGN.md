@@ -729,9 +729,9 @@ root chain (`:1070`, `hammer2_ioctl.c:1441-1446`) and no root key. Under these a
 equal: the source is the snapshot, and the thread's round-1 writes touch
 the keys it acted on and the indirect blocks and root above them, while
 a move of a key between indirect blocks keeps the leaf's bref, its
-`modify_tid` included (the collapse, `hammer2_chain.c:5033-5034`; an
+`modify_tid` included (the collapse, `hammer2_chain.c:5029-5030`; an
 indirect block's creation, by its rename and the deletion ahead of it,
-`:4703`; the reconnect of an existing chain, `:3837-3838`), so a root scan's comparison of a leaf
+`:4699`; the reconnect of an existing chain, `:3837-3838`), so a root scan's comparison of a leaf
 reads the same. This is the lease's replica, which mounts for the pass
 alone; locally the condition is never met, and the local shapes keep
 the carried round unless the debug build's `sync_assert_cn` asserts it.
@@ -1369,8 +1369,8 @@ cut: the cut is the snapshot flush transaction's id, taken right after
 the PFS sync (`hammer2_ioctl.c:1359-1433`), and a writer that took its tid before cut N
 can land in snapshot N+1 under blocks whose propagated `modify_tid` sits
 below cut N, with no fixed slack bounding a stalled writer
-(`hammer2_flush.c:127-130`, `hammer2.h:1290-1299`,
-`hammer2_chain.c:2832-2842, 3062-3083, 3832-3839, 4427-4438, 5029-5034`).
+(`hammer2_flush.c:127-130`, `hammer2.h:1288-1297`,
+`hammer2_chain.c:2832-2842, 3062-3083, 3832-3839, 4423-4434, 5025-5030`).
 `mirror_tid` is stamped at every modify from the device's flush generation
 (`hammer2_chain.c:2019`) and is monotone per device
 (design document, lines 299, 302-306, 332-335, 386-387).
@@ -1400,7 +1400,7 @@ before it: the candidate is the post-sync generation, and any inequality
 across the snapshot window proper, from whatever flusher, runs that pass
 unpruned. The check fails closed; its cost is availability (one unpruned
 pass per syncer volume flush in-window), not correctness. Each read takes
-the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:1070`, declared at `hammer2.h:2285`) and is done
+the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:1070`, declared at `hammer2.h:2283`) and is done
 twice requiring equal: the FREEMAP bump runs outside that lock (taken
 only in the VOLUME arm, `hammer2_flush.c:787`), so the reads rest on the counter's
 monotonicity and double-read equality, not on exclusion. A subtree prunes only when its root's
@@ -1415,10 +1415,10 @@ before the snapshot whose comparison verified. Two halves carry the content:
 Source half: a `hammer2_chain_modify` restamps exactly one chain
 (`hammer2_chain.c:2019-2021`): the rename-and-reinsert helper (`:3961`),
 the destroy (`:4000`), the indirect create (`:4193`, its parent, and
-`:4459`, the new indirect block that becomes the moved chains'
+`:4455`, the new indirect block that becomes the moved chains'
 parent), and
 the flush-time blockmap update with mtid 0 (`hammer2_flush.c:1019`) each
-restamp the immediate parent, and the collapse (`hammer2_chain.c:4915`)
+restamp the immediate parent, and the collapse (`hammer2_chain.c:4911`)
 likewise. Higher ancestors follow only through flush propagation: every
 modify sets UPDATE (`hammer2_chain.c:1879-1881`), and flushing a child
 modifies its parent with mtid 0 (`hammer2_flush.c:1019`). A below-threshold

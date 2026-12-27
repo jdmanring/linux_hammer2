@@ -900,6 +900,12 @@ hits each, and trailing statements gain two, all ten from one place:
 spin lock by the type of their argument with `_Generic`, whose `default:` the
 checker reads as a `switch` label and whose `*:` as an operator.
 
+2,309 to 2,368 with the second half of that series: 35 prototype arguments
+without a name, 13 parenthesized `return`s and nine lines continued with four
+spaces. The `switch` in `hammer2_chain_create_indirect()` stands behind an
+`else`, so that the carried text below it keeps its indentation. One macro of
+`hammer2_xxhash.h` takes an argument it does not use.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the
