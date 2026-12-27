@@ -5323,10 +5323,31 @@ restart:
 		}
 		hammer2_sync_error(pmp, ip,
 		    hammer2_inode_chain_sync(ip));	/* Linux */
-		hammer2_sync_error(pmp, ip, hammer2_inode_chain_flush(ip,
-		    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC |
-		    HAMMER2_XOP_VOLHDR));	/* Linux */
-		hammer2_inode_unlock(ip); /* unlock+drop */
+		/*
+		 * XXX Linux: on one local element the volume step runs with
+		 * the root unlocked.  It waits for the device, and every
+		 * create, lookup and listing in the root waited with it.  The
+		 * flush above it has put the root into its parent's block
+		 * table, and the volume step stops at the root of a mounted
+		 * PFS (hammer2_flush_core()), so what a frontend changes from
+		 * here is left for the next sync, as a change to any other
+		 * PFS of the device is.
+		 */
+		if (hammer2_sync_whole(pmp)) {
+			hammer2_sync_error(pmp, ip,
+			    hammer2_inode_chain_flush(ip,
+			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC |
+			    HAMMER2_XOP_VOLHDR));	/* Linux */
+			hammer2_mtx_unlock(&ip->lock);
+		} else {
+			hammer2_sync_error(pmp, ip,
+			    hammer2_inode_chain_flush(ip,
+			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC));
+			hammer2_mtx_unlock(&ip->lock);
+			hammer2_sync_error(pmp, ip,
+			    hammer2_inode_chain_flush(ip, HAMMER2_XOP_VOLHDR));
+		}
+		hammer2_inode_drop(ip);
 	}
 	debug_hprintf("FILESYSTEM SYNC STAGE 2 DONE\n");
 #if defined(HAMMER2_LOCKDEBUG)

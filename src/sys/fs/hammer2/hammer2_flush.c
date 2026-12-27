@@ -1263,7 +1263,10 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 	chain = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_ALWAYS);
 	if (chain) {
 		hmp = chain->hmp;
-		if (chain->flags & HAMMER2_CHAIN_FLUSH_MASK) {
+		/* XXX Linux: VOLHDR without FSSYNC is the volume step alone */
+		if ((chain->flags & HAMMER2_CHAIN_FLUSH_MASK) &&
+		    (xop->head.flags & (HAMMER2_XOP_VOLHDR |
+		    HAMMER2_XOP_FSSYNC)) != HAMMER2_XOP_VOLHDR) {
 			/*
 			 * Due to flush partitioning the chain topology
 			 * above the inode's chain may no longer be flagged.

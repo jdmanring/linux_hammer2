@@ -4328,11 +4328,12 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 	 * meta and that meta moves as the file does.  hammer2_inode_lock()
 	 * is what the core requires before reading an inode's meta.
 	 */
-	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
-	if (S_ISDIR(inode->i_mode))
+	if (S_ISDIR(inode->i_mode)) {
 		stat->blocks = HAMMER2_INODE_BYTES >> 9;
-	else
-		stat->blocks = hammer2_inode_data_count(ip) >> 9;
+		return (0);
+	}
+	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
+	stat->blocks = hammer2_inode_data_count(ip) >> 9;
 	hammer2_inode_unlock(ip);
 
 	/*
@@ -4346,9 +4347,8 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 	 * the larger of the two is reported: a rewrite of allocated blocks
 	 * is not counted twice, and a file with dirty data never reads 0.
 	 */
-	if (!S_ISDIR(inode->i_mode))
-		stat->blocks = max_t(u64, stat->blocks,
-		    hammer2_tagged_bytes(inode) >> 9);
+	stat->blocks = max_t(u64, stat->blocks,
+	    hammer2_tagged_bytes(inode) >> 9);
 
 	return (0);
 }
