@@ -820,6 +820,22 @@ hammer2_direct_end_io(struct bio *bio)
 }
 
 /*
+ * Linux: has the file lately been changed inside its blocks, by a write of
+ * less than a block or through a mapping?  Such a writer comes back to a
+ * block it has just changed, and a folio written straight to the device is
+ * closed to it until the device answers, where the copy into the device's
+ * buffer opens it again at once: random 4 KiB overwrites took three times
+ * as long.  Appending does not count.
+ */
+static bool
+hammer2_inode_pieces(const hammer2_inode_t *ip)
+{
+	unsigned long when = READ_ONCE(ip->pieces);
+
+	return (when && time_before(jiffies, when + 30 * HZ));
+}
+
+/*
  * Linux: prepare the write of chain's block from data, a folio that holds
  * all of it, and name the block in the chain.  False leaves the chain as it
  * was, for the write through the device buffer.
@@ -2469,7 +2485,8 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 		whole = 1;
 		/* the only element, so the completion below is reached */
 		direct = xop->head.chk_mask == 1U << clindex &&
-		    folio_size(folio) == HAMMER2_PBUFSIZE;
+		    folio_size(folio) == HAMMER2_PBUFSIZE &&
+		    !hammer2_inode_pieces(ip);
 	}
 	if (whole)
 		before = hammer2_folio_sample(bio_data, pblksize);

@@ -545,6 +545,7 @@ struct hammer2_inode {
 	hammer2_tid_t		order_tid;	/* Linux: next, when last taken */
 #endif
 	atomic_t		willneed;	/* Linux: hammer2_fadvise() */
+	unsigned long		pieces;		/* Linux: hammer2_inode_pieces() */
 	struct mutex		cache_lock;	/* Linux: one hammer2_inode_revalidate() */
 	unsigned int		cache_gen;	/* Linux: the PFS's when last read */
 	hammer2_tid_t		cache_tid;	/* Linux: the inode's its pages are of */

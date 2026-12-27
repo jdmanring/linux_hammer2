@@ -2407,6 +2407,7 @@ hammer2_page_mkwrite(struct vm_fault *vmf)
 	    (long long)ip->pmp->free_reserved);
 	if (r > 1)
 		return (VM_FAULT_SIGBUS);
+	WRITE_ONCE(ip->pieces, jiffies | 1);	/* hammer2_inode_pieces() */
 	if (bytes < HAMMER2_PBUFSIZE && !folio_test_dirty(folio)) {
 		/*
 		 * Linux: under the fault's own freeze hold, and under the
@@ -3808,6 +3809,8 @@ hammer2_write_end(const struct kiocb *iocb __maybe_unused,
 			ip->meta.size = end;
 			hammer2_mtx_unlock(&ip->lock);
 			i_size_write(inode, end);
+		} else if (copied < HAMMER2_PBUFSIZE) {
+			WRITE_ONCE(ip->pieces, jiffies | 1);
 		}
 		atomic_set_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
 	}
