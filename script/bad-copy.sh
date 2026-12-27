@@ -18,7 +18,8 @@
 #          passes run, and twelve rounds more are refused on the master's:
 #          together, the passes the first were owed put the second right.
 #          After its passes both devices hold the same inodes, names and
-#          blocks. An
+#          blocks, and no pass read verified over a block of the copy it
+#          had kept for being newer. An
 #          inode is stamped with one transaction id on both, whichever of
 #          them refused a part, and passes that verified left the copy with
 #          old bytes, or with a name and a block the master had refused.
@@ -109,6 +110,7 @@ echo 0 > $P/sync_slave_nofront
 rmdir /mnt/h2c/dir 2> /tmp/h2err; echo "rmdir $? $(cut -c1-90 /tmp/h2err)"
 for k in $(seq 24); do mkdir /mnt/h2c/r$k; head -c 65536 /dev/urandom > /mnt/h2c/r$k/o; done; sync
 echo 0 > $P/sync_freeze; sleep 25; echo 1 > $P/sync_freeze; sleep 6; j=0
+echo 32768 > $P/debug	# the passes' own lines, 0x8000
 for d in $ds $dm; do
 	r=0; f=0; echo $(stat -Lc %r $d) > $P/fail_alloc_dev
 	for k in $(seq 12); do
@@ -118,7 +120,9 @@ for d in $ds $dm; do
 		sync 2> /dev/null; [ $(cat $P/fail_alloc_after) = 0 ] && r=$((r + 1)); echo 0 > $P/fail_alloc_after
 	done; echo "refused on $([ $d = $dm ] && echo master || echo copy) $r of 12 calls failed $f"
 	echo 0 > $P/fail_alloc_dev; sync; echo 0 > $P/sync_freeze; sleep 40; sync; sleep 10; echo 1 > $P/sync_freeze; sleep 6
-done; echo 0 > $P/sync_freeze; sync
+done; echo 0 > $P/sync_freeze; echo 0 > $P/debug; sync
+dmesg | awk '/one of master and slave alone/ { own = 1; n++ } /syncsnap: begin/ { k = 0 } /syncsnap: kept newer/ && own { k++; all++ }
+	/syncsnap: verified/ && own { v++; if (k) b++; own = 0 } END { printf "owed passes %d verified %d, with a newer block kept %d of %d kept\n", n, v, b, all }'
 umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo 3 > /proc/sys/vm/drop_caches
 # every inode, name and block of CL on a device, one a line
 rec() { hammer2 -v show $1 2> /dev/null | awk '
@@ -176,6 +180,7 @@ want "rmdir returned 0 with the entries left on the copy" 'guest rmdir 0 $'
 want "the directory is gone after a remount" 'guest dir gone$'
 want "allocations were refused on the master's disk" 'guest refused on master ([6-9]|1[0-2]) of 12 '
 want "allocations were refused on the copy's, and no call failed for it" 'guest refused on copy ([6-9]|1[0-2]) of 12 calls failed 0$'
+want "no pass read verified with what the master refused still on the copy" 'guest owed passes 2 verified 2, with a newer block kept 0 of [1-9][0-9]* kept$'
 want "the copy holds what its master holds after its passes" 'guest compare master [1-9][0-9]{2} copy [1-9][0-9]{2} only master 0 only copy 0$'
 want "the copy's data block was changed in one place" 'guest changed H2MARK-data-block in 1 place'
 want "the copy's inode was changed" 'guest changed H2SMALL-in-the-inode in [1-9][0-9]* place'

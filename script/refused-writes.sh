@@ -323,7 +323,7 @@ i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); do
 [ -n "$o" ] && dd if=/tmp/h2idx of=/dev/vdb bs=64 seek=$(((0x$o & ~63) / 64)) conv=notrunc,fsync 2>/dev/null; }	# whole again, for the check of the volume
 [ "$u" = 0 ] && { mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
 l=$(printf 'n%0199d' 0) hung=0 end=0; echo 1500 > $P/noname_hold_ms; dmesg | grep -c 'no name held' > /tmp/h2h0
-for w in file link; do mkdir $R/dz$w; sync; for k in 1 2 3 4 5 6; do [ $hung = 0 ] || break
+for w in file link; do [ $hung = 0 ] || break; mkdir $R/dz$w; sync; for k in 1 2 3 4 5 6; do [ $hung = 0 ] || break
 	echo 0 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $k > $P/fail_alloc_after; rm -f /tmp/h2c1 /tmp/h2c2
 	( if [ $w = file ]; then true > $R/dz$w/$l$k; else ln -s $l$l$l $R/dz$w/l$k; fi 2>/dev/null; echo $? > /tmp/h2c1 ) < /dev/null > /dev/null 2>&1 &
 	sleep 0.7; ( sync -f $R; echo $? > /tmp/h2c2 ) < /dev/null > /dev/null 2>&1 &
