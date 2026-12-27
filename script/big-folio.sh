@@ -10,6 +10,10 @@
 #            them, and each hundred must write less than 24 MiB, since a store
 #            that sent its whole folio would write 64.  Deduplication is off
 #            here: it finds a folio's unchanged blocks and sends none of them.
+#   random   100 reads of 4 KiB, each in a block of its own, then 100 blocks
+#            read by eight processes at once, a page each, of a cold file:
+#            every page must be the file's, and 90 of the first hundred must
+#            have cached their block in one folio.
 #   fsx      fsx on a file of 8 MiB with calls of up to 2 MiB, beside a loop
 #            that syncs and drops the cache: every seed must pass.
 #   bad      one block of the file is overwritten on the media: a cold read
@@ -89,6 +93,14 @@ done
 sync; echo "mapped stores sent $((($(sectors) - s) / 2048)) MiB"; echo "after them it is $(same)"
 cold; echo "and cold $(same)"
 echo 1 > $P
+page() { dd if=$1 bs=4096 skip=$2 count=1 2> /dev/null | md5sum; }
+rnd() { [ "$(page $r $1)" = "$(page $m/f $1)" ] || echo x >> /dev/shm/h2rnd; }
+: > /dev/shm/h2rnd; cold
+echo "hist:keys=order if s_dev == $(stat -c %d $m) && order == 4" > $ev/trigger
+for k in $(seq 0 99); do rnd $((k * 160 + 5)); done; echo "random reads made $(made) block folios"
+echo "!hist:keys=order if s_dev == $(stat -c %d $m) && order == 4" > $ev/trigger
+for k in $(seq 0 99); do for j in 0 2 4 6 8 10 12 14; do rnd $((k * 160 + 80 + j)) & done; wait; done
+echo "random reads that differ $(wc -l < /dev/shm/h2rnd), the whole file is $(same)"; rm -f /dev/shm/h2rnd
 (while :; do sleep 1; sync; echo 1 > /proc/sys/vm/drop_caches; done) & bg=$!
 bad=0; n=0; hist ""
 for s in $H2_SEEDS; do
@@ -130,6 +142,9 @@ nc=$((nc + 1)); v=$(grep -Ec 'guest (read cold it is|after them it is|and cold|a
 under "100 small writes send their own blocks" "small writes"
 under "100 mapped stores send their own blocks" "mapped stores"
 want "deduplication was off for the two counts" "^  guest dedup 0$"
+want "every random page and the file after them are as written" 'guest random reads that differ 0, the whole file is same$'
+nc=$((nc + 1)); v=$(sed -n 's/^  guest random reads made \([0-9]*\) block folios$/\1/p' "$T")
+[ "${v:-0}" -ge 90 ] && echo "  ok    a random read caches its block in one folio ($v of 100)" || { echo "  FAIL  random reads made ${v:-no count of} block folios of 100"; nf=$((nf + 1)); }
 want "every fsx seed passed" 'guest fsx ran [0-9]+ seeds, 0 failed, over [1-9][0-9]* large folios$'
 want "a bad block fails a read of the whole file" 'guest a read of the whole file with a bad block 1$'
 want "the bad block alone does not read" 'guest blocks as written 1023, wrong 0$'

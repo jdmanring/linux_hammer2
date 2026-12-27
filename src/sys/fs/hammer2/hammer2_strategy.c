@@ -1252,6 +1252,59 @@ hammer2_ra_add(struct list_head *blocks, struct hammer2_ra_work *w,
 	list_add_tail(&w->entry, blocks);
 }
 
+/*
+ * Linux: one folio for the block that a random read wants a part of.
+ *
+ * The media is read and checked a block at a time.  With a page or a few of
+ * the file to fill, the block went into the device mapping and those pages
+ * were copied out, and the next read in it copied again.  Pages nobody has
+ * filled yet leave the cache here and the block's folio takes their place,
+ * which hammer2_ra_direct() can read into.  Whoever waits for one of them
+ * finds it without a mapping and looks again.
+ *
+ * A sequential window keeps its pages: one carries the mark that starts the
+ * window after it.  NULL where the pages stay, or where the folio lost its
+ * place to another's and the window is empty.
+ */
+static struct folio *
+hammer2_ra_block_folio(struct readahead_control *rac)
+{
+	const unsigned int per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
+	struct address_space *mapping = rac->mapping;
+	pgoff_t index = readahead_index(rac);
+	pgoff_t end = index + readahead_count(rac);
+	pgoff_t first = index & ~(pgoff_t)(per - 1);
+	loff_t pos = (loff_t)first << PAGE_SHIFT;
+	gfp_t gfp = readahead_gfp_mask(mapping);
+	struct folio *folio, *page;
+
+	if (end - index >= per || end > first + per ||
+	    (rac->ra && rac->ra->start == index) ||
+	    pos + HAMMER2_PBUFSIZE / 2 >= i_size_read(mapping->host))
+		return (NULL);
+	if ((index > first && filemap_range_has_page(mapping, pos,
+	    ((loff_t)index << PAGE_SHIFT) - 1)) ||
+	    (end < first + per && filemap_range_has_page(mapping,
+	    (loff_t)end << PAGE_SHIFT, pos + HAMMER2_PBUFSIZE - 1)))
+		return (NULL);
+	folio = filemap_alloc_folio(gfp, HAMMER2_PBUFRADIX - PAGE_SHIFT, NULL);
+	if (folio == NULL)
+		return (NULL);
+
+	while ((page = readahead_folio(rac)) != NULL) {
+		folio_get(page);
+		generic_error_remove_folio(mapping, page);
+		folio_unlock(page);
+		folio_put(page);
+	}
+	if (filemap_add_folio(mapping, folio, first, gfp)) {
+		folio_put(folio);
+		return (NULL);
+	}
+	folio_put(folio);	/* locked, the cache's reference holds it */
+	return (folio);
+}
+
 void
 hammer2_readahead(struct readahead_control *rac)
 {
@@ -1279,7 +1332,9 @@ hammer2_readahead(struct readahead_control *rac)
 	 * own.  The batch is an array only: readahead_folio() has dropped
 	 * its reference, so nothing here releases one.
 	 */
-	next = readahead_folio(rac);
+	next = inline_read ? hammer2_ra_block_folio(rac) : NULL;
+	if (next == NULL)
+		next = readahead_folio(rac);
 	while ((folio = next) != NULL) {
 		if (hammer2_folio_big(folio)) {
 			lbase = folio_pos(folio);
