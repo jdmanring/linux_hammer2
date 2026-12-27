@@ -2664,6 +2664,16 @@ wrote the PFS root's entries ahead of their inodes", and
 `script/sync-root-entry.sh` is the check. The change is staged for
 upstream in `doc/upstream/`.
 
+A restart takes the PASS2 groups and leaves the others, which is right
+only while operations that depend on each other share an inode. Two moves
+of directories need not: `X/W/Z` to `q/Z` and then `X` to `q/Z/Y/X` are
+valid in that order alone, and the second committed without the first
+leaves X, W, Z and Y in a loop no path reaches. So the rename marks the
+group of a directory that changes its parent. It does not ask for a
+restart: with none, neither move is committed. The other trees can split
+the same pair by the restart they have for an inode met on the SYNCQ,
+which was read there and not run.
+
 ## What a cluster member keeps in memory is asked for again
 
 No BSD port has a second host, so none has the question: names,

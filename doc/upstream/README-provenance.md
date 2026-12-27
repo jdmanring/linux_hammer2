@@ -1131,3 +1131,15 @@ tracker was not searched, for the reason above. Driven on this port alone, by
 `script/refused-writes.sh` and `script/bulkfree-badmap.sh`; of the five
 functions, the write of a file's block and the freemap's allocator have a
 driver, and the three that make names and inodes were read.
+
+## hammer2_vnops-move-order-across-restart
+
+`dragonfly-hammer2_vnops-move-order-across-restart.md`, a finding with its
+repair in the text, for DragonFly and the three ports. All four heads were read
+through the forge API on 2026-12-26: none of the four renames marks a group,
+and all four restarts pass over a group that is not marked. DragonFly's bug
+tracker was not searched, for the reason above. Driven on this port alone, by
+`script/sync-root-entry.sh` with `H2_ROOT_KINDS=tree`, and there through the
+restart for the PFS root, which is this port's own
+("hammer2_vfsops-sync-root-bounded-restart"); the route the note gives for the
+other trees was read and not run.
