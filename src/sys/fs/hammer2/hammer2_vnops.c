@@ -1456,6 +1456,8 @@ hammer2_vop_open(struct inode *inode, struct file *file)
 		return (hammer2_vfs_errno(error));
 	file->private_data = (void *)(unsigned long)
 	    errseq_sample(&VTOI(inode)->pmp->fsync_err);
+	if (S_ISREG(inode->i_mode))
+		file->f_mode |= FMODE_NOWAIT;	/* hammer2_file_read_iter() */
 	return (0);
 }
 
@@ -1682,6 +1684,8 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	ssize_t ret;
 	int promoted = 0;
 
+	if (iocb->ki_flags & IOCB_NOWAIT)	/* Linux: as ext4's buffered write */
+		return (-EOPNOTSUPP);
 	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (-EIO);
 	if (hammer2_rdonly(inode))
@@ -3562,10 +3566,15 @@ hammer2_fadvise(struct file *file, loff_t offset, loff_t len, int advice)
 static ssize_t
 hammer2_file_read_iter(struct kiocb *iocb, struct iov_iter *to)
 {
+	hammer2_inode_t *ip = VTOI(file_inode(iocb->ki_filp));
 	int error;
 
-	if (hammer2_lease_down(VTOI(file_inode(iocb->ki_filp))->pmp))
+	if (hammer2_lease_down(ip->pmp))
 		return (-EIO);
+	/* what may be older than another host's is read again, which sleeps */
+	if ((iocb->ki_flags & IOCB_NOWAIT) && READ_ONCE(ip->cache_gen) !=
+	    atomic_read(&ip->pmp->cache_gen))
+		return (-EAGAIN);
 	error = hammer2_inode_revalidate(file_inode(iocb->ki_filp), 0);	/* Linux */
 	if (error)
 		return (hammer2_vfs_errno(error));
@@ -3587,6 +3596,7 @@ hammer2_file_splice_read(struct file *in, loff_t *ppos,
 }
 
 const struct file_operations hammer2_file_fops = {
+	.fop_flags	= FOP_BUFFER_RASYNC,		/* Linux */
 	.open		= hammer2_vop_open,		/* Linux */
 	.llseek		= hammer2_llseek,		/* Linux */
 	.read_iter	= hammer2_file_read_iter,	/* Linux */
