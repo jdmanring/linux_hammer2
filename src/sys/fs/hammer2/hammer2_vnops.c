@@ -3825,6 +3825,13 @@ again:
 		goto found;
 	}
 
+	/* what is cached is written where it is, whatever its size */
+	folio = __filemap_get_folio(mapping, index, FGP_LOCK | FGP_WRITE |
+	    FGP_STABLE | (iocb && (iocb->ki_flags & IOCB_DONTCACHE) ?
+	    FGP_DONTCACHE : 0), 0);
+	if (!IS_ERR(folio))
+		goto found;
+
 	/*
 	 * Ask for the block, at the block's own index.  The page cache
 	 * sizes a new folio by the alignment of the index it is asked at
