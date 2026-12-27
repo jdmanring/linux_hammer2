@@ -45,7 +45,7 @@ static void hammer2_base_insert_run(hammer2_chain_t *, hammer2_blockref_t *,
     int, const hammer2_blockref_t *, int);	/* Linux */
 static int hammer2_base_squeeze(hammer2_blockref_t *, int);	/* Linux */
 static hammer2_chain_t *hammer2_chain_create_indirect(hammer2_chain_t *,
-    hammer2_key_t, int, hammer2_tid_t, int, int *);
+    hammer2_key_t, int, hammer2_tid_t, int, int, int *);
 static int hammer2_chain_delete_obref(hammer2_chain_t *, hammer2_chain_t *,
     hammer2_tid_t, int, hammer2_blockref_t *);
 static hammer2_chain_t *hammer2_combined_find(hammer2_chain_t *,
@@ -3490,7 +3490,7 @@ hammer2_chain_create(hammer2_chain_t **parentp, hammer2_chain_t **chainp,
 {
 	hammer2_chain_t *chain, *parent, *nparent;
 	hammer2_blockref_t *base, dummy;
-	int allocated = 0, error = 0, maxloops = 300000;
+	int allocated = 0, error = 0, maxloops = 300000, run;
 	unsigned int count = 0;
 
 	/* Topology may be crossing a PFS boundary. */
@@ -3697,17 +3697,31 @@ again:
 	 *
 	 * This may return the new indirect block or the old parent depending
 	 * on where the key falls.  NULL is returned on error.
+	 *
+	 * XXX Linux: a run of keys is given its block while the parent has a
+	 * slot for one, and fills it.  Upstream puts each key where there is
+	 * room and moves it out when that block is full, half a block at a
+	 * time.  A block that cannot be made is no error of this insert.
 	 */
-	if (parent->core.live_count == count) {
+	run = (flags & HAMMER2_INSERT_RUN) &&
+	    parent->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
+	    parent->bref.keybits > HAMMER2_INSERT_RUN_RADIX &&
+	    parent->core.live_count < count;
+	if (run || parent->core.live_count == count) {
 		KKASSERT((flags & HAMMER2_INSERT_SAMEPARENT) == 0);
 		nparent = hammer2_chain_create_indirect(parent, key, keybits,
-		    mtid, type, &error);
+		    mtid, type, run, &error);
 		if (nparent != NULL && error) {	/* XXX Linux: hpanic returns */
 			if (nparent != parent) {
 				hammer2_chain_unlock(nparent);
 				hammer2_chain_drop(nparent);
 			}
 			nparent = NULL;
+		}
+		if (nparent == NULL && run) {
+			flags &= ~HAMMER2_INSERT_RUN;
+			error = 0;
+			goto again;
 		}
 		if (nparent == NULL) {
 failed:			/* XXX Linux: hpanic returns */
@@ -4141,7 +4155,7 @@ static int hammer2_chain_indkey_dir(hammer2_chain_t *, hammer2_key_t *, int,
 
 static hammer2_chain_t *
 hammer2_chain_create_indirect(hammer2_chain_t *parent, hammer2_key_t create_key,
-    int create_bits, hammer2_tid_t mtid, int for_type, int *errorp)
+    int create_bits, hammer2_tid_t mtid, int for_type, int run, int *errorp)
 {
 	hammer2_dev_t *hmp;
 	hammer2_blockref_t *base, *bref, bsave, dummy;
@@ -4314,7 +4328,9 @@ hammer2_chain_create_indirect(hammer2_chain_t *parent, hammer2_key_t create_key,
 	 * we need to create, and whether it is on the high-side or the
 	 * low-side.
 	 */
-	switch (for_type) {
+	if (run)	/* XXX Linux: the caller knows what will fill it */
+		keybits = HAMMER2_INSERT_RUN_RADIX;
+	else switch (for_type) {
 	case HAMMER2_BREF_TYPE_FREEMAP_NODE:
 	case HAMMER2_BREF_TYPE_FREEMAP_LEAF:
 		keybits = hammer2_chain_indkey_freemap(parent, &key, keybits,

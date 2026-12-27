@@ -425,6 +425,9 @@ struct hammer2_chain {
  */
 #define HAMMER2_INSERT_PFSROOT		0x0004
 #define HAMMER2_INSERT_SAMEPARENT	0x0008
+#define HAMMER2_INSERT_RUN		0x0010	/* Linux: the keys after it come too */
+#define HAMMER2_INSERT_RUN_RADIX	(HAMMER2_IND_RADIX_NOM - \
+					HAMMER2_BLOCKREF_RADIX)	/* Linux */
 
 /*
  * Flags passed to hammer2_freemap_adjust().

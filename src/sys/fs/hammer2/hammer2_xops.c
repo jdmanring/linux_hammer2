@@ -1325,7 +1325,7 @@ hammer2_xop_inode_create_ins(hammer2_xop_t *arg, void *scratch, int clindex)
 	hammer2_xop_create_t *xop = &arg->xop_create;
 	hammer2_chain_t *parent, *chain;
 	hammer2_key_t key_next;
-	int error, how;
+	int error, how, flags;
 
 	/*
 	 * (parent) will be the insertion point for inode under iroot.
@@ -1414,10 +1414,17 @@ again:
 	 * This create call will insert the non-NULL chain into parent.
 	 * Most of the auxillary fields are ignored since the chain already
 	 * exists.
+	 *
+	 * XXX Linux: where every number that shares an index block with this
+	 * one is handed out, the rest are on their way behind it.
 	 */
+	flags = xop->flags;
+	if (READ_ONCE(xop->head.ip1->pmp->inode_tid) >
+	    (xop->lhc | (HAMMER2_IND_COUNT_NOM - 1)))
+		flags |= HAMMER2_INSERT_RUN;
 	error = hammer2_chain_create(&parent, &chain, NULL, xop->head.ip1->pmp,
 	    HAMMER2_METH_DEFAULT, xop->lhc, 0, HAMMER2_BREF_TYPE_INODE,
-	    HAMMER2_INODE_BYTES, xop->head.mtid, 0, xop->flags);
+	    HAMMER2_INODE_BYTES, xop->head.mtid, 0, flags);
 	/* XXX Linux: referenced, and its data held, for the next insert */
 	if (error == 0 && xop->cursorp &&
 	    parent->bref.type == HAMMER2_BREF_TYPE_INDIRECT) {
