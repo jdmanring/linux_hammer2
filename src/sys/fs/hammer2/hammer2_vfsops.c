@@ -38,6 +38,7 @@
 
 #include "hammer2.h"
 #include "hammer2_mount.h"
+#include "hammer2_xxhash.h"	/* Linux: hammer2_xxh64_wide() */
 #ifdef HAMMER2_CCMS_LOCKTEST	/* Linux */
 #include "hammer2_ccms.h"
 #endif
@@ -6174,6 +6175,8 @@ hammer2_module_init(void)
 		error = -ENOMEM;
 		goto fail_register;
 	}
+	if (hammer2_xxh64_wide())
+		hammer2_ra_lanes = HAMMER2_XXH_LANES;
 
 	error = register_filesystem(&hammer2_fs_type);
 	if (error)

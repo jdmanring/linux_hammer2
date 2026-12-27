@@ -52,6 +52,10 @@
  */
 /* Linux */
 #include <linux/xxhash.h>
+#ifdef CONFIG_X86_64
+#include <asm/cpufeature.h>
+#include <asm/fpu/api.h>
+#endif
 
 #define XXH_HAMMER2_SEED	0x4d617474446c6c6eLLU
 
@@ -73,6 +77,23 @@ hammer2_xxh64_merge(uint64_t h, uint64_t v)
 {
 	return ((h ^ hammer2_xxh64_round(0, v)) * HAMMER2_XXH_P1 +
 	    HAMMER2_XXH_P4);
+}
+
+static inline uint64_t
+hammer2_xxh64_end(uint64_t v1, uint64_t v2, uint64_t v3, uint64_t v4,
+    size_t bytes)
+{
+	uint64_t h;
+
+	h = rol64(v1, 1) + rol64(v2, 7) + rol64(v3, 12) + rol64(v4, 18);
+	h = hammer2_xxh64_merge(h, v1);
+	h = hammer2_xxh64_merge(h, v2);
+	h = hammer2_xxh64_merge(h, v3);
+	h = hammer2_xxh64_merge(h, v4);
+	h += bytes;
+	h = (h ^ (h >> 33)) * HAMMER2_XXH_P2;
+	h = (h ^ (h >> 29)) * HAMMER2_XXH_P3;
+	return (h ^ (h >> 32));
 }
 
 /*
@@ -109,7 +130,6 @@ hammer2_xxh64_copy(void *dst, const void *src, size_t bytes, uint64_t seed)
 	uint64_t v2 = seed + HAMMER2_XXH_P2;
 	uint64_t v3 = seed;
 	uint64_t v4 = seed - HAMMER2_XXH_P1;
-	uint64_t h;
 
 	for (; s < e; s += 4, d += 4) {
 		v1 = hammer2_xxh64_word(v1, &d[0], &s[0]);
@@ -119,15 +139,90 @@ hammer2_xxh64_copy(void *dst, const void *src, size_t bytes, uint64_t seed)
 	}
 	wmb();	/* the stores of hammer2_xxh64_word() */
 
-	h = rol64(v1, 1) + rol64(v2, 7) + rol64(v3, 12) + rol64(v4, 18);
-	h = hammer2_xxh64_merge(h, v1);
-	h = hammer2_xxh64_merge(h, v2);
-	h = hammer2_xxh64_merge(h, v3);
-	h = hammer2_xxh64_merge(h, v4);
-	h += bytes;
-	h = (h ^ (h >> 33)) * HAMMER2_XXH_P2;
-	h = (h ^ (h >> 29)) * HAMMER2_XXH_P3;
-	return (h ^ (h >> 32));
+	return (hammer2_xxh64_end(v1, v2, v3, v4, bytes));
 }
+
+/*
+ * Linux: XXH64() of HAMMER2_XXH_LANES runs of bytes side by side.  One run
+ * is a chain of multiplications, each waiting for the one before, so one
+ * core checks a block at the multiplier's latency and leaves most of it
+ * idle.  A 512-bit register holds the four sums of two runs.  bytes is a
+ * multiple of 32 and not 0.  In the manner of lib/raid6/avx512.c: the
+ * kernel's own code uses no vector register, so none is named as changed.
+ */
+#define HAMMER2_XXH_LANES	8
+
+static inline bool
+hammer2_xxh64_wide(void)
+{
+#ifdef CONFIG_X86_64
+	return (boot_cpu_has(X86_FEATURE_AVX512F) &&
+	    boot_cpu_has(X86_FEATURE_AVX512DQ) &&
+	    cpu_has_xfeatures(XFEATURE_MASK_FPSSE | XFEATURE_MASK_YMM |
+	    XFEATURE_MASK_AVX512, NULL));
+#else
+	return (false);
+#endif
+}
+
+#ifdef CONFIG_X86_64
+/* Linux: two runs' next 32 bytes into the register of their sums */
+#define HAMMER2_XXH_ROUND(z, a, b)					\
+	asm volatile("vmovdqu %0, %%ymm4\n\t"				\
+	    "vinserti64x4 $1, %1, %%zmm4, %%zmm4\n\t"			\
+	    "vpmullq %%zmm6, %%zmm4, %%zmm4\n\t"			\
+	    "vpaddq %%zmm4, %%zmm" #z ", %%zmm" #z "\n\t"		\
+	    "vprolq $31, %%zmm" #z ", %%zmm" #z "\n\t"			\
+	    "vpmullq %%zmm5, %%zmm" #z ", %%zmm" #z			\
+	    : : "m" (*(const uint8_t (*)[32])(a)),			\
+	    "m" (*(const uint8_t (*)[32])(b)))
+
+static inline void
+hammer2_xxh64_lanes(const void *const *run, size_t bytes, uint64_t seed,
+    uint64_t *out)
+{
+	const uint8_t *const *p = (const uint8_t *const *)run;
+	const uint64_t init[4] = { seed + HAMMER2_XXH_P1 + HAMMER2_XXH_P2,
+	    seed + HAMMER2_XXH_P2, seed, seed - HAMMER2_XXH_P1 };
+	const uint64_t p1 = HAMMER2_XXH_P1, p2 = HAMMER2_XXH_P2;
+	uint64_t v[HAMMER2_XXH_LANES][4];
+	size_t o;
+	int i;
+
+	kernel_fpu_begin();
+	asm volatile("vpbroadcastq %0, %%zmm5\n\t"
+	    "vpbroadcastq %1, %%zmm6\n\t"
+	    "vbroadcasti64x4 %2, %%zmm0\n\t"
+	    "vmovdqa64 %%zmm0, %%zmm1\n\t"
+	    "vmovdqa64 %%zmm0, %%zmm2\n\t"
+	    "vmovdqa64 %%zmm0, %%zmm3"
+	    : : "m" (p1), "m" (p2), "m" (init));
+	for (o = 0; o < bytes; o += 32) {
+		HAMMER2_XXH_ROUND(0, p[0] + o, p[1] + o);
+		HAMMER2_XXH_ROUND(1, p[2] + o, p[3] + o);
+		HAMMER2_XXH_ROUND(2, p[4] + o, p[5] + o);
+		HAMMER2_XXH_ROUND(3, p[6] + o, p[7] + o);
+	}
+	asm volatile("vmovdqu64 %%zmm0, 0(%1)\n\t"
+	    "vmovdqu64 %%zmm1, 64(%1)\n\t"
+	    "vmovdqu64 %%zmm2, 128(%1)\n\t"
+	    "vmovdqu64 %%zmm3, 192(%1)"
+	    : "=m" (v) : "r" (v));
+	kernel_fpu_end();
+	for (i = 0; i < HAMMER2_XXH_LANES; i++)
+		out[i] = hammer2_xxh64_end(v[i][0], v[i][1], v[i][2],
+		    v[i][3], bytes);
+}
+#else
+static inline void
+hammer2_xxh64_lanes(const void *const *run, size_t bytes, uint64_t seed,
+    uint64_t *out)
+{
+	int i;
+
+	for (i = 0; i < HAMMER2_XXH_LANES; i++)
+		out[i] = XXH64(run[i], bytes, seed);
+}
+#endif
 
 #endif /* !_FS_HAMMER2_XXHASH_H_ */

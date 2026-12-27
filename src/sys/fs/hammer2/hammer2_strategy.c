@@ -692,11 +692,21 @@ struct hammer2_ra_work {
 	struct folio *folio;
 	struct folio_batch siblings;	/* the rest of the folio's block */
 	uint64_t check;			/* the blockref's, of a direct read */
+	/*
+	 * Direct reads side by side in a window are checked together: the
+	 * first holds the others and how many bios are still out.
+	 */
+	struct hammer2_ra_work *lead;
+	struct hammer2_ra_work *peer[HAMMER2_XXH_LANES];
+	unsigned int npeer;
+	atomic_t out;
+	bool good;			/* its check code was found equal */
 	struct bio bio;			/* bi_bdev set for a direct read */
 	struct bio_vec bvecs[HAMMER2_PBUFSIZE >> PAGE_SHIFT];
 };
 
 struct workqueue_struct *hammer2_ra_wq;	/* Linux */
+unsigned int hammer2_ra_lanes = 1;	/* Linux: blocks checked together */
 static void hammer2_direct_work_fn(struct work_struct *);
 static void hammer2_dedup_record(hammer2_chain_t *, hammer2_io_t *,
     const char *);
@@ -930,7 +940,7 @@ hammer2_ra_finish(struct hammer2_ra_work *w)
 {
 	unsigned int i;
 
-	if (w->bio.bi_bdev && hammer2_ra_direct_good(w)) {
+	if (w->bio.bi_bdev && (w->good || hammer2_ra_direct_good(w))) {
 		hammer2_read_done(w->folio, 0);
 		for (i = 0; i < folio_batch_count(&w->siblings); i++)
 			hammer2_read_done(w->siblings.folios[i], 0);
@@ -942,19 +952,64 @@ hammer2_ra_finish(struct hammer2_ra_work *w)
 	kfree(w);
 }
 
+/*
+ * Linux: check n blocks side by side.  A lane left over reads the first
+ * block again, and from three blocks on that is still less than one at a
+ * time.  A block not found good here is looked at alone by its finish.
+ */
+static void
+hammer2_ra_direct_check(struct hammer2_ra_work **peer, unsigned int n)
+{
+	struct hammer2_ra_work *lane[HAMMER2_XXH_LANES];
+	const void *run[HAMMER2_XXH_LANES];
+	uint64_t check[HAMMER2_XXH_LANES];
+	unsigned int i, nlane = 0;
+
+	for (i = 0; i < n; i++)
+		if (peer[i]->bio.bi_status == 0 &&
+		    folio_size(peer[i]->folio) == HAMMER2_PBUFSIZE)
+			lane[nlane++] = peer[i];
+	if (nlane < 3)
+		return;
+	for (i = 0; i < HAMMER2_XXH_LANES; i++)
+		run[i] = folio_address(lane[i < nlane ? i : 0]->folio);
+	hammer2_xxh64_lanes(run, HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED, check);
+	for (i = 0; i < nlane; i++) {
+#if defined(HAMMER2_LOCKDEBUG)
+		/* a wrong sum here would only make the read slow */
+		WARN_ONCE(check[i] != XXH64(run[i], HAMMER2_PBUFSIZE,
+		    XXH_HAMMER2_SEED), "hammer2: lane %u sums wrongly\n", i);
+#endif
+		lane[i]->good = check[i] == lane[i]->check;
+	}
+}
+
 static void
 hammer2_ra_work_fn(struct work_struct *work)
 {
-	hammer2_ra_finish(container_of(work, struct hammer2_ra_work, work));
+	struct hammer2_ra_work *w =
+	    container_of(work, struct hammer2_ra_work, work);
+	struct hammer2_ra_work *peer[HAMMER2_XXH_LANES];
+	unsigned int i, n = w->npeer;
+
+	if (n == 0) {
+		hammer2_ra_finish(w);
+		return;
+	}
+	memcpy(peer, w->peer, sizeof(peer));	/* w goes with the first */
+	hammer2_ra_direct_check(peer, n);
+	for (i = 0; i < n; i++)
+		hammer2_ra_finish(peer[i]);
 }
 
 static void
 hammer2_ra_end_io(struct bio *bio)
 {
 	struct hammer2_ra_work *w =
-	    container_of(bio, struct hammer2_ra_work, bio);
+	    container_of(bio, struct hammer2_ra_work, bio)->lead;
 
-	queue_work(hammer2_ra_wq, &w->work);
+	if (atomic_dec_and_test(&w->out))
+		queue_work(hammer2_ra_wq, &w->work);
 }
 
 /*
@@ -1061,7 +1116,7 @@ done:
 void
 hammer2_readahead(struct readahead_control *rac)
 {
-	struct hammer2_ra_work *w, *tmp;
+	struct hammer2_ra_work *w, *tmp, *lead = NULL;
 	struct folio_batch here, *fb;
 	struct folio *folio, *next;
 	struct blk_plug plug;
@@ -1100,11 +1155,23 @@ hammer2_readahead(struct readahead_control *rac)
 		INIT_WORK(&w->work, hammer2_ra_work_fn);
 		w->folio = folio;
 		w->bio.bi_bdev = NULL;
+		w->npeer = 0;
+		w->good = false;
 		list_add_tail(&w->entry, &blocks);
 	}
 	if (list_empty(&blocks))
 		return;
 	hammer2_ra_lookup(VTOI(rac->mapping->host), &blocks);
+
+	list_for_each_entry(w, &blocks, entry) {
+		if (inline_read || w->bio.bi_bdev == NULL)
+			continue;
+		if (lead == NULL || lead->npeer == hammer2_ra_lanes)
+			lead = w;
+		w->lead = lead;
+		lead->peer[lead->npeer++] = w;
+		atomic_set(&lead->out, lead->npeer);
+	}
 
 	/* Past its submission or its queueing w is another CPU's. */
 	blk_start_plug(&plug);

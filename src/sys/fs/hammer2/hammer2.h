@@ -2186,6 +2186,7 @@ int hammer2_strategy_fill(hammer2_inode_t *, struct folio *, hammer2_key_t,
     char *);	/* Linux */
 void hammer2_readahead(struct readahead_control *);	/* Linux */
 extern struct workqueue_struct *hammer2_ra_wq;	/* Linux */
+extern unsigned int hammer2_ra_lanes;	/* Linux */
 void hammer2_xop_nresolve(hammer2_xop_t *, void *, int);
 void hammer2_xop_unlink(hammer2_xop_t *, void *, int);
 void hammer2_xop_nrename(hammer2_xop_t *, void *, int);
