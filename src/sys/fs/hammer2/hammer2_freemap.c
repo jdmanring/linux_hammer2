@@ -270,11 +270,15 @@ hammer2_freemap_alloc(hammer2_chain_t *chain, size_t bytes)
 		iter.bpref = hmp->total_size - 1;
 
 	/*
-	 * Linux: from the segment taken ahead for this type.  Its lock comes
+	 * Linux: from the segment taken ahead for this type and lane, which
+	 * is the thread's, so that one writer's blocks stay together, and one
+	 * a type for each 2 GiB of the volume.  Its lock comes
 	 * before the freemap's chains and is held until the block's bits are
 	 * set, so a segment is given back only between two allocations.
 	 */
-	ah = &hmp->ahead[bref->type % HAMMER2_FREEMAP_HEUR_TYPES];
+	ah = &hmp->ahead[bref->type % HAMMER2_FREEMAP_HEUR_TYPES *
+	    HAMMER2_AHEAD_LANES + current->pid %
+	    clamp_t(int, hmp->total_size >> 31, 1, HAMMER2_AHEAD_LANES)];
 	hammer2_mtx_ex(&ah->lock);
 	if (ah->base) {
 		error = hammer2_ahead_alloc(hmp, ah, bref, radix);
@@ -960,7 +964,7 @@ hammer2_ahead_return_all(hammer2_dev_t *hmp)
 	hammer2_ahead_t *ah;
 	int i;
 
-	for (i = 0; i < HAMMER2_FREEMAP_HEUR_TYPES; ++i) {
+	for (i = 0; i < HAMMER2_AHEAD_SLOTS; ++i) {
 		ah = &hmp->ahead[i];
 		hammer2_mtx_ex(&ah->lock);
 		if (ah->base)

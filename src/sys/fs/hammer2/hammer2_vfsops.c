@@ -2441,7 +2441,7 @@ next_hmp:
 		hmp = hmalloc(sizeof(*hmp), M_HAMMER2, M_WAITOK | M_ZERO);
 		hmp->mmsg = M_HAMMER2_MSG;	/* Linux: was kmalloc_create() */
 		INIT_LIST_HEAD(&hmp->bdi_users);	/* Linux */
-		for (i = 0; i < HAMMER2_FREEMAP_HEUR_TYPES; ++i) /* Linux */
+		for (i = 0; i < HAMMER2_AHEAD_SLOTS; ++i) /* Linux */
 			hammer2_mtx_init(&hmp->ahead[i].lock, "h2dev_ahead");
 		hmp->bdev_file = NULL;
 		error = hammer2_init_volumes(&devvpl, hmp->volumes,
@@ -4502,7 +4502,7 @@ again:
 	hammer2_lk_destroy(&hmp->vollk);
 	hammer2_lk_destroy(&hmp->bulklk);
 	hammer2_lk_destroy(&hmp->bflk);
-	for (i = 0; i < HAMMER2_FREEMAP_HEUR_TYPES; ++i)	/* Linux */
+	for (i = 0; i < HAMMER2_AHEAD_SLOTS; ++i)	/* Linux */
 		hammer2_mtx_destroy(&hmp->ahead[i].lock);
 
 	hammer2_print_iostat(&hmp->iostat_read, "read");

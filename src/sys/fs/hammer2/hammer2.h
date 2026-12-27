@@ -671,7 +671,15 @@ typedef struct hammer2_ahead {
 	hammer2_mtx_t		lock;
 	hammer2_key_t		base;		/* 0 when there is none */
 	hammer2_bmap_data_t	bmap;
-} hammer2_ahead_t;
+} ____cacheline_aligned hammer2_ahead_t;
+
+/*
+ * Linux: threads that allocate at once pack their small blocks into segments
+ * of their own, not all into one device block whose lock they would wait for.
+ */
+#define HAMMER2_AHEAD_LANES	8	/* a type's; fewer under 16 GiB */
+#define HAMMER2_AHEAD_SLOTS	(HAMMER2_FREEMAP_HEUR_TYPES * \
+				 HAMMER2_AHEAD_LANES)
 
 #define HAMMER2_AHEAD_MIN		(1024 * 1024)
 
@@ -1209,7 +1217,7 @@ struct hammer2_dev {
 	int			freemap_relaxed;
 	hammer2_off_t		free_reserved;	/* nominal free reserved */
 	hammer2_off_t		heur_freemap[HAMMER2_FREEMAP_HEUR_SIZE];
-	hammer2_ahead_t		ahead[HAMMER2_FREEMAP_HEUR_TYPES]; /* Linux */
+	hammer2_ahead_t		ahead[HAMMER2_AHEAD_SLOTS]; /* Linux */
 	atomic64_t		ahead_free;	/* Linux: not in allocator_free */
 	int			ahead_on;	/* Linux: set by the recovery */
 	hammer2_dedup_t		heur_dedup[HAMMER2_DEDUP_HEUR_SIZE];

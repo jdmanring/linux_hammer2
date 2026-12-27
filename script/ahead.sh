@@ -54,7 +54,7 @@ up() {	# a booted guest with the volume attached and the module copied
 	    { echo "COULD-NOT-RUN: attach"; down; exit 2; }
 	scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 }
-rm -f "$IMG"; truncate -s 2G "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
+rm -f "$IMG"; truncate -s "${H2_SIZE:-2G}" "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
 [ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
 echo "ahead: module $(sha256sum "$KO" | cut -c1-16)"
 up
