@@ -68,7 +68,7 @@ Each row has one word for this driver:
 | Names that ignore case | none | yes | none | yes | absent | P23 |
 | Swap files, fs-verity | none | neither | both | neither found | behind Btrfs | P28 |
 | Direct I/O | refused | yes | yes | yes | absent by ruling | P22 to open and serve it, P28 for reads past the cache |
-| `fsync` | commits the PFS and flushes the device twice; nothing to replay at a mount | an intent log, replayed | a log tree, replayed | a journal, replayed | different | P15 |
+| `fsync` | commits the file with what was changed together with it and flushes the device twice; nothing to replay at a mount | an intent log, replayed | a log tree, replayed | a journal, replayed | different | P15 |
 | Counters and events for an operator | the kernel log | counters, an event stream, JSON | counters, some JSON | counters, some JSON | behind | P17 |
 | Processors and page sizes | x86-64 with 4 KiB pages | several | several, 4 to 64 KiB pages | three packaged | behind | P27 |
 | Read on another system | DragonFly, FreeBSD's port and Linux, by runs here | FreeBSD and Linux | Linux | Linux | level with OpenZFS | |
@@ -161,7 +161,7 @@ No filesystem wins every row, and some of these are choices.
 - **Mainline.** Btrfs comes with every kernel. This driver is built beside
   one, as OpenZFS and bcachefs are.
 - **A small `fsync` on a busy volume.** The rivals write a short log and
-  replay it after a crash. This one commits the volume and replays no change.
+  replay it after a crash. This one writes a new tree for the file and replays none.
   P15 may close the gap and is built only if that promise stands.
 - **An `fsync` across hosts.** It waits for another host to copy the change,
   where a shared disk needs nobody else. That is the price of surviving the

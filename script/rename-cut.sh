@@ -3,8 +3,8 @@
 #
 # Btrfs lost a volume to this workload on 2026-12-24: its log kept both names of
 # a directory that had just been made, the replay gave a directory two links, and
-# the mount failed. This filesystem has no log, and its fsync commits the whole
-# PFS, so no part of the change should be on media without the rest. Read here:
+# the mount failed. This filesystem has no log, and its fsync commits everything
+# the change touched, so no part should be on media without the rest. Read here:
 #
 # Eight writers each make a directory under spool/, write and fsync two files in
 # it, rename it into spool/staging/ and fsync both parents from two processes at

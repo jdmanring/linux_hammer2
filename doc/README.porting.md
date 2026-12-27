@@ -599,10 +599,32 @@ runs, `hammer2_vfs_sync_pmp()` and then `hammer2_vfs_sync_devs()`: the
 sideq, the PFS root flushed with `HAMMER2_XOP_VOLHDR`, the volume header
 and the devices beneath it. The carried sync is called, not changed, so
 the change is a caller in the OS half and upstream's sync reads as it
-did. A commit takes the whole sideq, not the one file, because the
-inodes on it share a dependency set the sync moves as one; a narrower
-commit of one inode's path to the root would need the flush to confine
-itself to that path, which the carried flush has no means to do.
+did.
+
+The commit takes a part of the sideq. Upstream puts the inodes the media
+must show together in one dependency group (a new inode with its
+directory, a rename's two directories with what it moved), and a sync
+that restarts already takes the marked groups alone. `fsync` marks the
+group of its file (`hammer2_sync_mark()`) and commits the marked ones; an
+inode left behind is in the state a change during any sync leaves it in.
+Taking the whole sideq made a save beside eight tasks creating files wait
+for two syncs of some 30,000 inodes each, about three seconds. The syncer
+commits in the same way, 2,048 inodes at a time, and lets the waiting
+`fsync` calls go between two batches.
+
+Three things make a part safe. A directory that changes its parent has
+its group marked at the rename, since a later move may be valid only after
+it and share no inode with it. An `fsync` queues its file before the
+commit, whose pages a writeback may have written without having queued it
+yet. And the commit is of everything (`hammer2_sync_whole()`) for a
+cluster of several elements, for a lease holder, after a sync that left an
+inode out for want of room, and on a device that is or was in emergency
+mode: in the last two a group is not whole by itself. `sync(2)`,
+`syncfs(2)`, a freeze, a snapshot and an unmount always commit everything.
+`script/commit-group.sh` makes each of these on a volume and reads a copy
+of the image as it stands after the `fsync`; its control is a module whose
+commit takes the marked groups whatever state the PFS is in. DragonFly and the BSD ports have no
+commit in `fsync` to compare with.
 
 Three things come with it. The commit is a filesystem-internal write, so
 `fsync` runs under `sb_start_intwrite()`, as ext4's and btrfs's commits
@@ -726,7 +748,7 @@ device write that failed, both filesystems report `EIO` to the failing
 any other, and to nothing after; the port also reports it once to an
 `fsync` of an unrelated file on a descriptor opened before the failure,
 where ext4, whose failure was a page of one file, reports nothing. That
-is the port's choice, since a commit covers the whole PFS. Where the
+is the port's choice, since a commit covers other files too. Where the
 failure is a data block's own, its allocation refused in the file's
 writeback, the strategy code records it on that file's mapping and
 nowhere else, and the port reads as ext4 does. Neither drops a failure

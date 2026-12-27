@@ -1173,8 +1173,8 @@ to what an admitted member can do by withholding `VERIFIED`.
 ### What changed under it since the cluster note was written
 
 The note's sentence was written when `fsync` flushed one inode's chains
-and left the commit to the syncer. Since 1.0.102 an `fsync` commits the
-PFS: `hammer2_vop_fsync()` writes the file's data and chains, then
+and left the commit to the syncer. Since 1.0.102 an `fsync` commits, on
+a lease holder always the whole PFS: `hammer2_vop_fsync()` writes the file's data and chains, then
 `hammer2_fsync_commit()` (`hammer2_vnops.c:1548-1571`) runs the PFS sync
 and the device sync, shared between concurrent callers by a ticket: a
 caller whose ticket a finished commit covered returns without running

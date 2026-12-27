@@ -55,7 +55,7 @@ so it is not claimed to be unreported.
 Linux defines `fsync(2)` as durable on return, and programs that save by
 write, rename and `fsync` depend on it. The port's `fsync` therefore runs
 the PFS sync after upstream's flush, the same commit its `->sync_fs` runs,
-calling the carried `hammer2_vfs_sync_pmp()` without changing it
+calling the carried `hammer2_vfs_sync_pmp()`
 (`doc/README.porting.md`, "fsync commits the PFS"). On DragonFly the
 syncer's window is upstream's design, and nothing here says it is wrong
 for DragonFly; the note exists so the cost of that window is on record

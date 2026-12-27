@@ -430,6 +430,13 @@ device alone.
 | a plain write, `rename` or `close` returned 0 and nothing was synced | in memory: a crash may lose about the last 30 s | the same, and a writer that is replaced after its loss keeps what the other had copied and no more | the same |
 | `umount` returned | on that host's device | on the writer's device; the other has what its last pass copied, so run `sync -f` first | the same |
 
+On one host without a lease, an `fsync` saves the file, its name, and what
+was changed together with them, such as the other files made in its directory
+since the last save. A change to an unrelated file waits for its own `fsync`,
+for `sync`, or for the 30 s commit, as on other Linux filesystems. A program
+that renames a directory and needs the new name after a crash syncs the parent
+directory: an `fsync` of an old file inside it may leave the old name.
+
 A device that acknowledges a cache flush it did not perform breaks every
 row. So does a device put back from an older image (above). The rows are
 read by power cuts and removed hosts: `script/cut-flush.sh` and the

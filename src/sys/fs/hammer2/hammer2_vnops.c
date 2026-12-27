@@ -2234,7 +2234,7 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp, int all, uint64_t *ticketp)
  * this is not a flush transaction; the inode stays on the sideq and the
  * syncer carries it to the volume root.
  *
- * Linux: and then this commits the PFS, because fsync(2) on Linux means
+ * Linux: and then this commits the file, because fsync(2) on Linux means
  * the file survives a crash once the call returns, and upstream's flush
  * leaves the inode unreachable from the volume header until the next
  * sync.  xfstests' dm-flakey tests read it, losing state fsync had

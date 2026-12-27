@@ -326,7 +326,7 @@ empty its cache (`hammer2_dev_cache_flush()`, `blkdev_issue_flush()`), then
 writes the header. DragonFly's `BUF_CMD_FLUSH` is the second of those;
 `hammer2_os.h` says which BSD port each follows. A volume of several disks has
 each of them empty its cache, where DragonFly asks the first alone. `fsync(2)` runs the
-PFS sync, which ends in this flush, so it issues both cache flushes and
+PFS sync over its file's group, which ends in this flush, so it issues both cache flushes and
 writes a header; DragonFly's and the FreeBSD port's flush the inode alone
 and leave the header to the next sync (`README.porting.md`, "fsync
 commits the PFS").

@@ -48,8 +48,10 @@ on it, and the others copy its older files over the newer ones. Take
 such a member out and add it as a new one.
 
 `fsync` commits: after flushing the file's data and the inode's chains it
-runs the same PFS sync `syncfs(2)` runs, through the volume header and
-both cache flushes, so a file `fsync` returned on survives a power cut.
+runs the PFS sync `syncfs(2)` runs, over the file and what was changed
+together with it, through the volume header and both cache flushes, so a
+file `fsync` returned on survives a power cut. Other files' changes are not
+part of that promise.
 DragonFly's `fsync` stops at the inode and leaves the commit to the next
 sync, up to thirty seconds later, and so do the three BSD ports; the
 port differs because Linux defines `fsync` as durable on return
