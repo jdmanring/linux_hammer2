@@ -1205,19 +1205,47 @@ done:
 static int
 hammer2_volhdr_write(hammer2_dev_t *hmp, struct folio *folio, loff_t blkoff)
 {
+	const blk_opf_t opf = REQ_OP_WRITE | REQ_SYNC | REQ_META | REQ_FUA;
+	struct block_device *bdev = file_bdev(hmp->bdev_file);
 	size_t off = offset_in_folio(folio, blkoff);
+	size_t len = HAMMER2_VOLUME_BYTES, last = len - SZ_4K;
+	const char *new = (const char *)&hmp->volsync;
+	char *old = folio_address(folio) + off;
 	struct bio_vec bvec;
-	struct bio bio;
+	struct bio bio, *tail = NULL;
 	int error;
 
 	folio_lock(folio);
 	folio_wait_writeback(folio);
-	memcpy(folio_address(folio) + off, &hmp->volsync, HAMMER2_VOLUME_BYTES);
-	folio_mark_uptodate(folio);
-	bio_init(&bio, file_bdev(hmp->bdev_file), &bvec, 1,
-	    REQ_OP_WRITE | REQ_SYNC | REQ_META | REQ_FUA);
+	/*
+	 * A commit changes the first 512-byte sectors and the check code over
+	 * the whole at the very end.  The folio holds what the media has, as
+	 * read at the mount or written here since, so when it differs in
+	 * those two pieces alone they alone are sent.  One of the two reaching
+	 * the media without the other leaves what a torn write of the whole
+	 * does, a header whose check code fails, and the mount takes the
+	 * newest one that passes.
+	 */
+	if (folio_test_uptodate(folio) && !folio_test_dirty(folio) &&
+	    bdev_physical_block_size(bdev) <= SZ_4K &&
+	    memcmp(old + SZ_4K, new + SZ_4K, last - SZ_4K) == 0) {
+		memcpy(old, new, SZ_4K);
+		memcpy(old + last, new + last, SZ_4K);
+		len = SZ_4K;
+		tail = bio_alloc(bdev, 1, opf, GFP_NOIO);
+		tail->bi_iter.bi_sector = (blkoff + last) >> SECTOR_SHIFT;
+		bio_add_folio_nofail(tail, folio, SZ_4K, off + last);
+	} else {
+		memcpy(old, new, len);
+		folio_mark_uptodate(folio);
+	}
+	bio_init(&bio, bdev, &bvec, 1, opf);
 	bio.bi_iter.bi_sector = blkoff >> SECTOR_SHIFT;
-	bio_add_folio_nofail(&bio, folio, HAMMER2_VOLUME_BYTES, off);
+	bio_add_folio_nofail(&bio, folio, len, off);
+	if (tail) {
+		bio_chain(tail, &bio);
+		submit_bio(tail);
+	}
 	error = submit_bio_wait(&bio);
 	bio_uninit(&bio);
 	if (error)
