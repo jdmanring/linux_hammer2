@@ -1206,6 +1206,7 @@ hammer2_snap_queued(hammer2_pfs_t *pmp)
 	int queued;
 
 	hammer2_spin_ex(&pmp->list_spin);
+	hammer2_soloq_settle_locked(pmp);
 	queued = !TAILQ_EMPTY(&pmp->syncq);
 	TAILQ_FOREACH(depend, &pmp->depq, entry) {
 		if (queued)
@@ -1232,6 +1233,7 @@ hammer2_snap_queues(hammer2_pfs_t *pmp, const char *name)
 	int nside = 0, nsync = 0;
 
 	hammer2_spin_ex(&pmp->list_spin);
+	hammer2_soloq_settle_locked(pmp);
 	TAILQ_FOREACH(depend, &pmp->depq, entry) {
 		TAILQ_FOREACH(qip, &depend->sideq, qentry) {
 			if (nside < 4)

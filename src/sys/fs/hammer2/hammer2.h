@@ -519,6 +519,8 @@ struct hammer2_depend {
 struct hammer2_inode {
 	struct hammer2_inode	*next;		/* inode tree */
 	TAILQ_ENTRY(hammer2_inode) qentry;	/* SYNCQ/SIDEQ */
+	struct llist_node	solo;		/* Linux: SOLO */
+	int			solo_cpu;	/* Linux: whose list it is on */
 	hammer2_depend_t	*depend;	/* non-NULL if SIDEQ */
 	/*
 	 * XXX Linux: upstream has these four after (meta).  A sync's walk of
@@ -647,6 +649,14 @@ struct hammer2_inode {
 #define HAMMER2_INODE_SYNCQ_WAKEUP	0x4000	/* sync interlock wakeup */
 #define HAMMER2_INODE_SYNCQ_PASS2	0x8000	/* force retry delay */
 #define HAMMER2_INODE_STALE		0x10000	/* Linux: see hammer2_inode_revalidate() */
+#define HAMMER2_INODE_SOLO		0x20000	/* Linux: SIDEQ, but on a CPU's list yet */
+
+/* Linux: the lone inodes a CPU has put on the sideq since it last moved them. */
+struct hammer2_soloq {
+	struct llist_head	list;
+	int			count;	/* its own CPU's */
+};
+#define HAMMER2_SOLO_BATCH		32
 
 /*
  * Transaction management sub-structure under hammer2_pfs.
@@ -1522,6 +1532,7 @@ struct hammer2_pfs {
 	hammer2_tid_t		inode_tid;	/* inode allocator */
 	hammer2_inoq_head_t	syncq;		/* SYNCQ flagged inodes */
 	hammer2_depq_head_t	depq;		/* SIDEQ flagged inodes */
+	struct hammer2_soloq __percpu *soloq;	/* Linux: and the SOLO ones, NULL without memory for it */
 	long			sideq_count;	/* total inodes on depq */
 	long			sync_owed;	/* Linux: inodes the last sync could not write for want of room */
 	uint32_t		inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */
@@ -1910,6 +1921,8 @@ int hammer2_inum_hash_init(void);		/* XXX Linux: the module's */
 void hammer2_inum_hash_destroy(void);
 void hammer2_inum_hash_forget(hammer2_pfs_t *);	/* Linux */
 void hammer2_inode_delayed_sideq(hammer2_inode_t *);
+void hammer2_inode_settle_locked(hammer2_inode_t *);	/* Linux */
+void hammer2_soloq_settle_locked(hammer2_pfs_t *);	/* Linux */
 void hammer2_inode_unqueue_locked(hammer2_inode_t *);
 int hammer2_inode_discard(hammer2_inode_t *);
 void hammer2_inode_lock(hammer2_inode_t *, int);

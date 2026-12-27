@@ -129,6 +129,55 @@ hammer2_inum_hash_forget(hammer2_pfs_t *pmp)
 }
 
 /*
+ * Linux: the sideq's list lock was a third of the time of a chmod(2) by eight
+ * programs, each queueing an inode of its own.  An inode no other has to go
+ * with is put on a list of the CPU it is changed on, and moved from there to
+ * depq with the rest of a batch, or by the first that needs its place in the
+ * queue: whoever pairs it with another, marks it or takes the queue for a sync.
+ * The caller holds pmp->list_spin.
+ */
+static void
+hammer2_soloq_move_locked(hammer2_pfs_t *pmp, int cpu)
+{
+	struct hammer2_soloq *soloq = per_cpu_ptr(pmp->soloq, cpu);
+	hammer2_inode_t *ip, *next;
+	hammer2_depend_t *depend;
+
+	if (llist_empty(&soloq->list))
+		return;
+	llist_for_each_entry_safe(ip, next,
+	    llist_reverse_order(llist_del_all(&soloq->list)), solo) {
+		depend = &ip->depend_static;
+		TAILQ_INSERT_TAIL(&pmp->depq, depend, entry);
+		TAILQ_INSERT_TAIL(&depend->sideq, ip, qentry);
+		ip->depend = depend;
+		++depend->count;
+		++pmp->sideq_count;
+		atomic_clear_int(&ip->flags, HAMMER2_INODE_SOLO);
+	}
+}
+
+void
+hammer2_soloq_settle_locked(hammer2_pfs_t *pmp)
+{
+	int cpu;
+
+	if (pmp->soloq)
+		for_each_possible_cpu(cpu)
+			hammer2_soloq_move_locked(pmp, cpu);
+}
+
+/* An inode flagged a moment ago is on its list within a few instructions. */
+void
+hammer2_inode_settle_locked(hammer2_inode_t *ip)
+{
+	while (READ_ONCE(ip->flags) & HAMMER2_INODE_SOLO) {
+		hammer2_soloq_move_locked(ip->pmp, READ_ONCE(ip->solo_cpu));
+		cpu_relax();
+	}
+}
+
+/*
  * Caller holds pmp->list_spin and the inode should be locked.  Merge ip
  * with the specified depend.
  *
@@ -150,6 +199,8 @@ hammer2_inode_setdepend_locked(hammer2_inode_t *ip, hammer2_depend_t *depend)
 #ifdef INVARIANTS
 	int sanitychk = 0;
 #endif
+	hammer2_inode_settle_locked(ip);	/* Linux */
+
 	/*
 	 * If ip is SYNCQ its entry is used for the syncq list and it will
 	 * no longer be associated with a dependency.  Merging this status
@@ -241,13 +292,42 @@ void
 hammer2_inode_delayed_sideq(hammer2_inode_t *ip)
 {
 	hammer2_pfs_t *pmp = ip->pmp;
+	struct hammer2_soloq *soloq;	/* Linux */
+	u_int flags;
+	int full;
 
-	/* Optimize case to avoid pmp spinlock. */
-	if ((ip->flags & (HAMMER2_INODE_SYNCQ | HAMMER2_INODE_SIDEQ)) == 0) {
+	for (;;) {
+		/* Optimize case to avoid pmp spinlock. */
+		flags = READ_ONCE(ip->flags);
+		if (flags & (HAMMER2_INODE_SYNCQ | HAMMER2_INODE_SIDEQ))
+			return;
+		/* Linux: one a sync has put off sets the sync's flags too */
+		if (pmp->soloq == NULL || (flags & HAMMER2_INODE_SYNCQ_PASS2)) {
+			hammer2_spin_ex(&pmp->list_spin);
+			hammer2_inode_setdepend_locked(ip, NULL);
+			hammer2_spin_unex(&pmp->list_spin);
+			return;
+		}
+
+		/* Linux: hammer2_soloq_move_locked() */
+		hammer2_inode_ref(ip);
+		soloq = get_cpu_ptr(pmp->soloq);
+		if (atomic_cmpset_int(&ip->flags, flags,
+		    flags | HAMMER2_INODE_SIDEQ | HAMMER2_INODE_SOLO))
+			break;
+		put_cpu_ptr(pmp->soloq);
+		hammer2_inode_drop(ip);
+	}
+	WRITE_ONCE(ip->solo_cpu, smp_processor_id());
+	if (llist_add(&ip->solo, &soloq->list))
+		soloq->count = 0;
+	full = ++soloq->count >= HAMMER2_SOLO_BATCH;
+	if (full) {
 		hammer2_spin_ex(&pmp->list_spin);
-		hammer2_inode_setdepend_locked(ip, NULL);
+		hammer2_soloq_move_locked(pmp, smp_processor_id());
 		hammer2_spin_unex(&pmp->list_spin);
 	}
+	put_cpu_ptr(pmp->soloq);
 }
 
 /*
@@ -297,6 +377,7 @@ hammer2_inode_discard(hammer2_inode_t *ip)
 	hammer2_chain_drop(chain);
 	if (gone) {
 		hammer2_spin_ex(&ip->pmp->list_spin);
+		hammer2_inode_settle_locked(ip);
 		gone = (ip->flags & (HAMMER2_INODE_SIDEQ |
 		    HAMMER2_INODE_SYNCQ | HAMMER2_INODE_SYNCQ_PASS2)) ==
 		    HAMMER2_INODE_SIDEQ &&

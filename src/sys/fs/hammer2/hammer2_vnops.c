@@ -1070,6 +1070,7 @@ hammer2_vop_rename(const struct mnt_idmap *idmap __maybe_unused,
 	 */
 	if (fip->meta.type == HAMMER2_OBJTYPE_DIRECTORY && fdip != tdip) {
 		hammer2_spin_ex(&fip->pmp->list_spin);
+		hammer2_inode_settle_locked(fip);
 		if (fip->flags & HAMMER2_INODE_SIDEQ)
 			fip->depend->pass2 = 1;
 		hammer2_spin_unex(&fip->pmp->list_spin);

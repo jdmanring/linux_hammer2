@@ -1270,6 +1270,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		hammer2_trans_manage_init(pmp);
 		hammer2_spin_init(&pmp->blockset_spin, "h2mp_bset");
 		hammer2_xspin_init(&pmp->list_spin, "h2mp_list");
+		pmp->soloq = alloc_percpu(struct hammer2_soloq);	/* Linux */
 		hammer2_lk_init(&pmp->trans_lock, "h2mp_tx");
 		hammer2_lkc_init(&pmp->trans_cv, "h2mp_tx_cv");
 		hammer2_lkc_init(&pmp->memory_cv, "h2memw");	/* Linux */
@@ -1709,6 +1710,7 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 
 		hammer2_spin_destroy(&pmp->blockset_spin);
 		hammer2_spin_destroy(&pmp->list_spin);
+		free_percpu(pmp->soloq);	/* Linux */
 		hammer2_lk_destroy(&pmp->trans_lock);
 		hammer2_lkc_destroy(&pmp->trans_cv);
 		hammer2_lkc_destroy(&pmp->memory_cv);	/* Linux */
@@ -4747,6 +4749,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		    (mapping_tagged(vp->i_mapping, PAGECACHE_TAG_DIRTY) ||
 		    mapping_tagged(vp->i_mapping, PAGECACHE_TAG_WRITEBACK)))) {
 			hammer2_spin_ex(&pmp->list_spin);
+			hammer2_inode_settle_locked(ip);
 			if (ip->depend == &ip->depend_static &&
 			    ip->depend->count == 1) {
 				hammer2_inode_unqueue_locked(ip);
@@ -5137,12 +5140,14 @@ hammer2_sync_mark(hammer2_pfs_t *pmp, hammer2_inode_t *ip, long max)
 
 	hammer2_spin_ex(&pmp->list_spin);
 	if (ip) {
+		hammer2_inode_settle_locked(ip);
 		if (ip->flags & HAMMER2_INODE_SIDEQ) {
 			n = ip->depend->count;
 			if (max == 0 || n <= max)
 				ip->depend->pass2 = 1;
 		}
 	} else {
+		hammer2_soloq_settle_locked(pmp);
 		TAILQ_FOREACH(depend, &pmp->depq, entry) {
 			if (n >= max)
 				break;
@@ -5255,6 +5260,7 @@ restart:
 	 * marked pass2 are moved.
 	 */
 	hammer2_spin_ex(&pmp->list_spin);
+	hammer2_soloq_settle_locked(pmp);	/* Linux */
 	depend_next = TAILQ_FIRST(&pmp->depq);
 
 	while ((depend = depend_next) != NULL) {
@@ -5359,6 +5365,7 @@ restart:
 		 * times per sync.
 		 */
 		hammer2_spin_ex(&pmp->list_spin);
+		hammer2_inode_settle_locked(ip);	/* Linux */
 		if (ip->flags & HAMMER2_INODE_SYNCQ) {
 			/* The hold ends; only the move below puts it here. */
 			TAILQ_REMOVE(&pmp->syncq, ip, qentry);
