@@ -2337,11 +2337,11 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 
 /*
  * Linux: the commit fsync(2) runs, shared between concurrent callers.  A
- * caller takes a ticket once its own data and chains are flushed, and the
- * same step joins the next commit, which the first to join leads.  The
- * leader waits for the running commit, closes its own to newcomers and
- * runs the sync: every ticket up to then belongs to a flush that ended
- * before the sync began, so the sync commits it.
+ * caller takes a ticket once its own data is written and its inode queued,
+ * and the same step joins the next commit, which the first to join leads.
+ * The leader waits for the running commit, closes its own to newcomers and
+ * runs the sync: every ticket up to then belongs to an inode queued and
+ * marked before the sync began, so the sync commits it.
  * Without this each fsync ran its own sync behind the others, and sixteen
  * writers committed no faster than one.  The others sleep until their
  * commit has ended, on a queue the callers of the one after it do not
@@ -2474,13 +2474,22 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	 * by a writeback still running, which queues the inode at its end.
 	 */
 	hammer2_inode_delayed_sideq(ip);
-	if (ip->flags & (HAMMER2_INODE_RESIZED | HAMMER2_INODE_MODIFIED))
-		error1 = error1 ? error1 : hammer2_sync_error(ip->pmp, ip,
-		    hammer2_inode_chain_sync(ip));	/* Linux */
-	error2 = hammer2_sync_error(ip->pmp, ip,	/* Linux */
-	    hammer2_inode_chain_flush(ip, HAMMER2_XOP_INODE_STOP));
-	if (error2)
-		error1 = error2;
+	/*
+	 * Linux: that commit syncs and flushes the inode itself, and tells a
+	 * failure to this file the same way.  Only while another one runs,
+	 * which this call could but wait for, is it done here, beside it.
+	 */
+	if (!hammer2_fsync_ended(ip->pmp,
+	    READ_ONCE(ip->pmp->fsync_next) - 1)) {
+		if (error1 == 0 && (ip->flags &
+		    (HAMMER2_INODE_RESIZED | HAMMER2_INODE_MODIFIED)))
+			error1 = hammer2_sync_error(ip->pmp, ip,
+			    hammer2_inode_chain_sync(ip));
+		error2 = hammer2_sync_error(ip->pmp, ip,
+		    hammer2_inode_chain_flush(ip, HAMMER2_XOP_INODE_STOP));
+		if (error2)
+			error1 = error2;
+	}
 	hammer2_inode_unlock(ip);
 	hammer2_trans_done(ip->pmp, 0);
 	/*
