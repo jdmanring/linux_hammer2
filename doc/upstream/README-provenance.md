@@ -1160,3 +1160,31 @@ tracker was not searched, for the reason above. Driven on this port alone, by
 restart for the PFS root, which is this port's own
 ("hammer2_vfsops-sync-root-bounded-restart"); the route the note gives for the
 other trees was read and not run.
+
+## hammer2_vnops-getattr-zero-bytes
+
+`dragonfly-hammer2_vnops-getattr-zero-bytes.md`, a finding with its repair in
+the text, for DragonFly and the three ports. All four heads were read through
+the forge API on 2026-12-26 and take the count of a file from
+`hammer2_inode_data_count()` alone. DragonFly's bug tracker was not searched,
+for the reason above. Driven on this port alone, by `test/hammer2-seek.c` under
+`script/seek-matrix.sh` and by the block counts of `script/test-fixtures.sh`.
+
+## hammer2_bulkfree-nameless-inodes
+
+`dragonfly-hammer2_bulkfree-nameless-inodes.md`, a finding with its repair in
+the text, for DragonFly and the three ports. DragonFly's head was read through
+the forge API on 2026-12-26: `hammer2_inode_unlink_finisher()` writes the link
+count of 0 and leaves the inode, and neither `hammer2_bulkfree.c` nor the mount
+reads a link count. DragonFly's bug tracker was not searched, for the reason
+above. Driven on this port alone, by `script/nameless.sh`.
+
+## hammer2_chain-last-drop-uncounted-lock
+
+`dragonfly-hammer2_chain-last-drop-uncounted-lock.md`, a finding with its
+repair in the text, for DragonFly and the three ports. Read on 2026-12-27
+through the forge API at DragonFly `67ef6765af9f`; the three ports were read
+in local clones, whose code for it is the same. DragonFly's bug tracker was
+not searched, for the reason above. Not reproduced anywhere on released code:
+both crashes on record are of this port's development tree, with a change
+that has not shipped.

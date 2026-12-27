@@ -1068,7 +1068,7 @@ verbatim. This port follows both.
 |---|---|
 | `hammer2_compat.h:94` | `KKASSERT`, `BUG_ON` under `HAMMER2_INVARIANTS`, nothing without |
 | `hammer2_compat.h:96` | `KASSERTMSG`, `pr_emerg` and `BUG()` under the same knob |
-| `hammer2_os.h:173` | `hpanic`, `pr_emerg`, the device-in-error mark and a `WARN_ONCE`, then a return; `hammer2_os.h:167` is the `HAMMER2_INVARIANTS` form, which is `BUG()` after the mark |
+| `hammer2_os.h:176` | `hpanic`, `pr_emerg`, the device-in-error mark and a `WARN_ONCE`, then a return; `hammer2_os.h:170` is the `HAMMER2_INVARIANTS` form, which is `BUG()` after the mark |
 
 Measured 2026-08-26: eight `BUG_ON` and four `panic()` sites under `src/`.
 On 2026-09-05 the two `panic()` macros became `BUG()` and none remain.

@@ -63,29 +63,29 @@ property the remote element depends on was read:
 
 | where | what it fixes |
 |---|---|
-| `hammer2_admin.c:505` | `hammer2_xop_start_except()` runs each element's storage function inline, in slot order, holding the order of the inodes it names where it changes a tree |
-| `hammer2_admin.c:631` | `chain` must be set on `ip1->cluster.array[i]` for the element to enter `chk_mask`, so a slot with no chain is never run |
-| `hammer2_admin.c:684` | an element that joins under a running XOP is not run, and `pr_notice_once()` says so once; registration can race a frontend XOP on a PFS mounted read-only, so it is not a warning |
-| `hammer2_admin.c:892` | `hammer2_xop_feed()` indexes `collect[clindex]`, takes `hammer2_chain_ref_hold()`, and doubles every FIFO rather than refusing |
-| `hammer2_admin.c:987` | the collect's advance drops the previous chain with `hammer2_chain_drop_unhold()` |
-| `hammer2_admin.c:740` | `hammer2_xop_retire()` caches the XOP's chains on the inode past the XOP, with a reference |
+| `hammer2_admin.c:502` | `hammer2_xop_start_except()` runs each element's storage function inline, in slot order, holding the order of the inodes it names where it changes a tree |
+| `hammer2_admin.c:629` | `chain` must be set on `ip1->cluster.array[i]` for the element to enter `chk_mask`, so a slot with no chain is never run |
+| `hammer2_admin.c:682` | an element that joins under a running XOP is not run, and `pr_notice_once()` says so once; registration can race a frontend XOP on a PFS mounted read-only, so it is not a warning |
+| `hammer2_admin.c:893` | `hammer2_xop_feed()` indexes `collect[clindex]`, takes `hammer2_chain_ref_hold()`, and doubles every FIFO rather than refusing |
+| `hammer2_admin.c:988` | the collect's advance drops the previous chain with `hammer2_chain_drop_unhold()` |
+| `hammer2_admin.c:738` | `hammer2_xop_retire()` caches the XOP's chains on the inode past the XOP, with a reference |
 | `hammer2_cluster.c:199` | `nquorum` is `nbase / 2 + 1`, `nbase` being `pfs_nmasters`, or one while the PFS holds or is taking the lease term (`lease_holder`) |
 | `hammer2_cluster.c:313` | `umasters` counts a master slot with no chain and no `CITEM_NULL` flag |
 | `hammer2_cluster.c:394` | `HAMMER2_ERROR_EINPROGRESS` is returned while enough masters are still in progress to reach the quorum |
 | `hammer2_cluster.c:422` | too few masters agreeing on the key returns `ESRCH`, and the tid disagreement `EDEADLK` below it |
 | `hammer2_cluster.c:441` | a quorum whose agreeing masters all errored returns `EIO`, reachable only with a quorum |
-| `hammer2_chain.c:847` | `hammer2_chain_drop_data()` panics "data not NULL" for a chain with data and no `dio`, every type but VOLUME and FREEMAP |
-| `hammer2_chain.c:1170` | `hammer2_chain_unlock()` calls it on every last unlock |
-| `hammer2_chain.c:1035` | `hammer2_chain_load_data()` returns before touching the device when `chain->data` is set or the block part of `data_off` is zero, and reads through `hammer2_io_bread()` otherwise, an I/O error becoming the chain's `EIO` |
-| `hammer2_io.c:989` | `hammer2_io_bread()` is the read path from a chain to its device; `hammer2_io_new()` is the path for a chain being created, and `load_data` takes it for an `INITIAL` chain |
-| `hammer2_io.c:277` | `hammer2_get_volume()` is reached on a dio-hash miss before the dio is allocated, and panics with no volume for the offset; `hpanic` sets the host-wide `hammer2_device_error` |
-| `hammer2_io.c:907` | `buf`, the no-folio block, is freed at the dio's last drop, and a dirty one is written through `bdev_file`'s mapping first |
+| `hammer2_chain.c:1065` | `hammer2_chain_drop_data()` panics "data not NULL" for a chain with data and no `dio`, every type but VOLUME and FREEMAP |
+| `hammer2_chain.c:1388` | `hammer2_chain_unlock()` calls it on every last unlock |
+| `hammer2_chain.c:1253` | `hammer2_chain_load_data()` returns before touching the device when `chain->data` is set or the block part of `data_off` is zero, and reads through `hammer2_io_bread()` otherwise, an I/O error becoming the chain's `EIO` |
+| `hammer2_io.c:1499` | `hammer2_io_bread()` is the read path from a chain to its device; `hammer2_io_new()` is the path for a chain being created, and `load_data` takes it for an `INITIAL` chain |
+| `hammer2_io.c:290` | `hammer2_get_volume()` is reached on a dio-hash miss before the dio is allocated, and panics with no volume for the offset; `hpanic` sets the host-wide `hammer2_device_error` |
+| `hammer2_io.c:1416` | `buf`, the no-folio block, is freed at the dio's last drop, and a dirty one is written through `bdev_file`'s mapping first |
 | `hammer2_synchro.c:3605` | `hammer2_xop_start_except()` with the pass's own index excludes the target element from the source scan |
 | `hammer2_synchro.c:3701` | a pass ends on any collect error but `ENOENT` |
-| `hammer2_vfsops.c:1169` | `hammer2_pfsalloc()` merges every PFS root sharing a `pfs_clid` into one `pmp`, and a later mount joins an existing one |
-| `hammer2_vfsops.c:1392` | `pfs_nmasters` is raised to the on-disk field and then to the count of visible masters |
-| `hammer2_vfsops.c:1430` | `pfs_nmasters` at one or below is the only case in which a MASTER element gets no sync thread |
-| `hammer2_vfsops.c:1811` | `pfs_hmps` selects the slots the unmount removes, those of the device going away; each slot's thread is deleted and the `pmp` freed when no slot remains |
+| `hammer2_vfsops.c:1202` | `hammer2_pfsalloc()` merges every PFS root sharing a `pfs_clid` into one `pmp`, and a later mount joins an existing one |
+| `hammer2_vfsops.c:1427` | `pfs_nmasters` is raised to the on-disk field and then to the count of visible masters |
+| `hammer2_vfsops.c:1465` | `pfs_nmasters` at one or below is the only case in which a MASTER element gets no sync thread |
+| `hammer2_vfsops.c:1847` | `pfs_hmps` selects the slots the unmount removes, those of the device going away; each slot's thread is deleted and the `pmp` freed when no slot remains |
 
 No tree writes the on-disk `pfs_nmasters` at creation. Upstream reads it
 into the in-memory count at mount, and on destroy decrements that count
@@ -398,7 +398,7 @@ server's queue, then fetches the remote PFS root (one `ipcluster`
 request, the same frame shape as every reply) and registers the slot
 with the root chain in hand, through
 the steps a later local mount takes in `hammer2_pfsalloc()`
-(`hammer2_vfsops.c:1303-1377`): `chain->pmp`, the reference, `array[j]`,
+(`hammer2_vfsops.c:1336-1412`): `chain->pmp`, the reference, `array[j]`,
 `pfs_types[j]` and `pfs_names[j]` from the root inode's data as that
 path reads them from `ripdata`, with the span's `pfs_type` and `pfs_id`
 checked against the root's `pfs_type` and `pfs_fsid` and a mismatch
@@ -407,7 +407,7 @@ registering nothing, `pfs_hmps[j]` the connection's device,
 are not taken for a remote slot: `mount_count` is not incremented,
 since the device has no mount, the mount's and the unmount's loops
 skipping a connection device by a test marked `XXX`
-(`hammer2_vfsops.c:3430`, `:4316`), and **no sync thread is created**,
+(`hammer2_vfsops.c:3474`, `:4381`), and **no sync thread is created**,
 the registration in `hammer2_remote.c` not starting one. The thread would be the remote host's job for its own
 element, and here it would walk its element by chains
 (`hammer2_inode_chain()` at `hammer2_synchro.c:3631`, `chain_lookup` at
@@ -431,7 +431,7 @@ against a `pmp` that holds an element on a block device of this host,
 mounted or not. The first version of this note required a mounted
 `pmp`, and the first wire run refuted it: a SLAVE alone has no master to
 answer its root inode's collect, so its mount fails with `ENOENT`
-(`hammer2_vfsops.c:2967-2972`, "failed to get root inode: 2"), and a
+(`hammer2_vfsops.c:3008-3013`, "failed to get root inode: 2"), and a
 registration waiting for that mount waited for itself. DragonFly's mount
 loops on that collect until a master appears; here the element comes
 first and the mount follows it, which the harness reads as a SLAVE `CL`
@@ -444,28 +444,28 @@ against a PFS mounted read-write is monitored and not registered, so the
 read-only requirement holds at registration, and the mount and
 `->reconfigure` hold it after, all three under `hammer2_mntlk` (the
 client side section). The mount-time
-`mount_count` increment for every slot (`hammer2_vfsops.c:3426-3471`)
+`mount_count` increment for every slot (`hammer2_vfsops.c:3470-3515`)
 skips a connection device by the same test as the other two sites.
 
 Teardown is a port function, `hammer2_remote_detach(pmp, j)`, marked
 `/* Linux */`: under `iroot->lock` it drops the slot's chain, clears
 `iroot->cluster.focus` when that chain was the focus, as
-`hammer2_pfsfree_scan()` does (`hammer2_vfsops.c:1842-1843`), clears
+`hammer2_pfsfree_scan()` does (`hammer2_vfsops.c:1878-1879`), clears
 `array[j]`, sets `pfs_types[j]` to NONE, frees the name and the
 `pfs_hmps` entry and recomputes `nchains` from the highest remaining
 slot, the steps that function takes for a local device's slots
-(`:1809-1854`) and nothing else of it, which freezes every thread, cleans
+(`:1845-1890`) and nothing else of it, which freezes every thread, cleans
 snapshots under `hammer2_mntlk`, syncs the PFS and remasters, and cannot
 be called for one slot. It never frees a `pmp`: registration requires a
 local element, and `hammer2_pfsfree_scan()` detaches every remote slot
 of a `pmp` before it removes the last local one, so a detach cannot
 empty a cluster, and `hammer2_pfsfree()` would in any case
-assert `iroot->refs == 1` (`hammer2_vfsops.c:1636-1638`) on a mounted one;
+assert `iroot->refs == 1` (`hammer2_vfsops.c:1672-1674`) on a mounted one;
 the detach asserts that a slot remains. It runs under `hammer2_mntlk`,
-the lock every walker of `hammer2_pfslist` holds (`:1185`, `:1733`,
-`:2367`), and therefore never on the connection's reader thread: the
+the lock every walker of `hammer2_pfslist` holds (`:1218`, `:1769`,
+`:2403`), and therefore never on the connection's reader thread: the
 device unmount holds that lock through `hammer2_iocom_uninit()`
-(`:4344`), which waits for the reader and writer threads to exit
+(`:4409`), which waits for the reader and writer threads to exit
 (`kern_dmsg.c:298`), so a reader blocked on the lock would hang the
 unmount with no bound. The reader queues the detach to the connection's
 work item (the one registration uses). The work item takes the lock by
@@ -473,9 +473,9 @@ try-lock and requeues itself after a delay when refused, as the sync
 pass tries again for a second (`hammer2_synchro.c:2003`), so a refusal
 does not spin a worker through a bulkfree scan's hold, because every
 caller of
-`hammer2_unmount_helper()` holds `hammer2_mntlk` (`hammer2_vfsops.c:2321`,
-`:5599`) and that helper both tears the connection down
-(`hammer2_iocom_uninit()` at `:4344`) and may drop a slot's last chain,
+`hammer2_unmount_helper()` holds `hammer2_mntlk` (`hammer2_vfsops.c:2357`,
+`:5738`) and that helper both tears the connection down
+(`hammer2_iocom_uninit()` at `:4409`) and may drop a slot's last chain,
 so a wait there on an item blocked in `hammer2_lk_ex()` would hold the
 lock the item needs. The item is one per connection, on the device
 carrying the link, and holds a reference on the connection device only
@@ -504,33 +504,33 @@ otherwise keep a slot and outlive its last local element. Registration
 pins nothing across its round trip: the work item fetches the root
 holding only the connection, then takes `hammer2_mntlk`, finds the `pmp`
 again by `pfs_clid` on `hammer2_pfslist` as the mount's own walk does
-(`hammer2_vfsops.c:1185`), checks under the lock that it still has a
+(`hammer2_vfsops.c:1218`), checks under the lock that it still has a
 local element and is not mounted read-write, and registers; a `pmp`
 freed between the fetch and the lock is not found and nothing
 registers. Every inode's `ip->cluster.focus` is a copy
 of the root cluster's taken without a reference
-(`hammer2_inode.c:2211`); it is refreshed by the next collect and read
+(`hammer2_inode.c:2215`); it is refreshed by the next collect and read
 by no consumer between, and `RECLUSTER` no longer reads any focus (the
 ioctls section). The connection's device is on no mount list: the
-helper's `mount_count` accounting (`hammer2_vfsops.c:4312-4320`) skips
+helper's `mount_count` accounting (`hammer2_vfsops.c:4377-4385`) skips
 it by the same test, its `devvp_list` is initialized empty because
 `hammer2_register_sb()` walks every slot's list
 (`hammer2_ondisk.c:139-143`), and it is freed by a reference count the connection device alone
-carries (`struct hammer2_dev` has none, `hammer2.h:1127-1177`, only
+carries (`struct hammer2_dev` has none, `hammer2.h:1162-1232`, only
 `mount_count` and `iofree_count`): one reference per chain allocated on
 it, taken in `hammer2_chain_alloc()` (`hammer2_chain.c:178`) and dropped
-where the chain is freed (`:835`, not at `hammer2_chain_lastdrop()`'s
+where the chain is freed (`:1053`, not at `hammer2_chain_lastdrop()`'s
 entry, which returns early for a chain that keeps children), two marked
 lines, the link's own, dropped by its teardown, and the registration
 item's, taken only while it runs.
 The device's dios are not counted: a dio stays in the hash at its last
-release (`hammer2_io.c:907-929`) and is freed by
+release (`hammer2_io.c:1416-1438`) and is freed by
 `hammer2_io_hash_cleanup_all()` in the device's own free, as the block
-device's are at `hammer2_vfsops.c:4438`, so a count on them would hold
+device's are at `hammer2_vfsops.c:4508`, so a count on them would hold
 the device forever.
 
 The detach stops no synchronization thread, since a connection's slot
-never has one: `hammer2_pfsalloc()` skips it (`hammer2_vfsops.c:1456`),
+never has one: `hammer2_pfsalloc()` skips it (`hammer2_vfsops.c:1491`),
 the element being the remote host's to write, whatever the P8 rule for
 MASTER slots below. Before 1.0.121 a local MASTER joining a cluster that
 counted a registered remote master started one there, which
@@ -595,7 +595,7 @@ inode of the number asked for,
 and for a read or `bmap` the data block covering the offset or
 the file's own inode, which the core's lookup returns for every key of
 a direct-data file, for a read only at offset 0 since the read
-completion refuses an inode anywhere else (`hammer2_strategy.c:480-483`);
+completion refuses an inode anywhere else (`hammer2_strategy.c:515-518`);
 an errored inode is taken as the file's, since its frame carries no
 number to check; a refetched block of another version than the proxy's, or whose
 compression and check methods differ from the blockref the proxy keeps,
@@ -607,7 +607,7 @@ with a blockset and blocks beneath it is copied over the blockset by the
 replace arm (`hammer2_synchro.c:5099-5122`), leaving the blocks under an
 inode that no longer points at them. No honest master gives embedded
 data to an inode that has blocks, since the frontend only ever clears
-the flag (`hammer2_inode.c:2477-2481`), so only a peer reaches it, and
+the flag (`hammer2_inode.c:2482-2486`), so only a peer reaches it, and
 only through a pass that writes, which stage 2b's read-only device
 never runs; stage 3 refuses it or proves the blocks are freed before its
 pass writes over the wire. An error the peer reports on a fed chain is taken only from the
@@ -639,7 +639,7 @@ The fourteenth found the two ends the allowlist did not see. A reply
 closed cleanly with no end fed is an answer only from a one-chain
 descriptor, after that chain, since a readdir or a scan always feeds its
 end; any other such close, which a lookup whose parent the server cannot
-resolve also sends (`hammer2_xops.c:852-856`), now reads as `ENOTCONN`
+resolve also sends (`hammer2_xops.c:885-889`), now reads as `ENOTCONN`
 where it left the element counted in progress and the check at
 `EINPROGRESS`. A frame this side cannot take, refused or out of memory,
 ends the link, so no later key of the same scan is fed past it and read
@@ -770,9 +770,9 @@ link, as the same bytes on a local volume do. A host booted with
 volume it did not write, trusting the writer. A frame's shape is the
 other kind: an inode fed for a read past a file's base is a frame no
 honest peer sends, and the range check refuses it before the read
-completion's warning sees it (`hammer2_strategy.c:480-483`). So is a
+completion's warning sees it (`hammer2_strategy.c:515-518`). So is a
 directory entry answering `nresolve` or `lookup`: both callers read the
-answer as an inode (`hammer2_inode.c:1523-1524`, `:2708`), and an entry
+answer as an inode (`hammer2_inode.c:1524-1525`, `:2718`), and an entry
 with its name in the blockref has no data, so the read is through a
 null pointer, a fault rather than a warning. The local storage
 functions never feed one, since `nresolve` resolves its entry to the
@@ -825,19 +825,19 @@ takes the stash, so the first load costs no round trip. The block then
 lives in a `hammer2_io_t` whose `buf` field, the form the port already
 has for "the block when the page cache had no folio for it", holds it,
 served by `hammer2_io_data()`. `hammer2_io_putblk()` frees `buf` at the
-dio's last drop (`hammer2_io.c:907-924`), so a proxy kept past its XOP
+dio's last drop (`hammer2_io.c:1416-1433`), so a proxy kept past its XOP
 (the retire's ccache, `ip->cluster` through `hammer2_inode_repoint()`,
 the registered root) has no data, and **a later load refetches**: the
 device's read looks the handle up and issues one request under the
 bound. The refetch fills the block and nothing else: the proxy keeps the
 blockref it was fed, and a load after the first does not test the check
-code again (`hammer2_chain.c:1119-1126` tests it only while
+code again (`hammer2_chain.c:1337-1344` tests it only while
 `HAMMER2_CHAIN_TESTEDGOOD` is clear). Until 1.0.182 a block the peer had
 rewritten since was taken for the old one, and another proxy that found it
 under the handle tested it against the old check code and failed a healthy
 block; now the handle's own version is taken and no other. A
 handle the peer no longer resolves reads `EIO` through the path
-`load_data` already has (`hammer2_chain.c:1083-1089`).
+`load_data` already has (`hammer2_chain.c:1301-1307`).
 
 No operation is meant to need one. The carried `hammer2_inode_get()` gives
 up the block it has read while it waits for the inode's lock, which costs a
@@ -867,19 +867,19 @@ code unchanged. The dispatch between the block-device and handle forms
 is in `hammer2_io.c` at three sites, each marked `/* Linux */`: the entry
 of `hammer2_io_getblk()`, which every read, quick read and create goes
 through; `hammer2_io_alloc()` before `hammer2_get_volume()`
-(`:276-280`), where a miss on the media-less device must never reach
+(`:289-293`), where a miss on the media-less device must never reach
 the volume lookup's panic; and the last drop, where a dirty block on the
 device is refused rather than written through a `bdev_file` it does not
 have. A fourth site is outside the DIO layer: `statfs` took the first
 non-NULL `pfs_hmps` and would have read the connection device if a
 remote slot ever preceded the local ones, so it takes the first slot on
-a block device, `hammer2_pfs_first_bdev()` (`hammer2_vfsops.c:3818`),
+a block device, `hammer2_pfs_first_bdev()` (`hammer2_vfsops.c:3862`),
 the pick the remote-row ioctls and `RECLUSTER` share. A chain being
 created (`hammer2_io_new()`, the `INITIAL` path) is refused on the
 device with `WARN_ONCE` and reads `EIO`, since proxies are never created
 locally and no write is sent to it in stage 2. One dispatch sits above
 the DIO layer: `hammer2_xop_start_except()` calls the descriptor's
-storage function per slot (`hammer2_admin.c:702-706`), and the marked
+storage function per slot (`hammer2_admin.c:700-704`), and the marked
 test there runs `hammer2_remote_xop()` first, which answers for a slot
 whose `pfs_hmps` is a connection device, read under the root inode's
 cluster spin that the registration and the detach write it under, and
@@ -953,10 +953,10 @@ element registering above the local ones and a pass's proxy snapshot
 taking no mount; or holds a chain, which counts its device.
 
 **Alternatives recorded and declined.** A `NULL` slot with a side table
-for the remote state fails at `hammer2_admin.c:631`, which never runs it,
+for the remote state fails at `hammer2_admin.c:629`, which never runs it,
 and at `hammer2_cluster.c:313`, which counts it in progress forever. A
 chain-owned data buffer with `dio == NULL` fails at
-`hammer2_chain.c:861`. Both are what a reader of the plan expected to
+`hammer2_chain.c:1079`. Both are what a reader of the plan expected to
 work, and both were refuted on the cited lines before any code.
 
 ## The server side
@@ -972,7 +972,7 @@ reply frame per chain, honoring the window, and closes the transaction
 with the element's final error. **The server resolves the request's
 inode without an XOP.** The request names the inode by number; the
 server resolves it with `hammer2_chain_inode_find()`
-(`hammer2_chain.c:5913`), the nresolve hardlink arm's own path: it tries
+(`hammer2_chain.c:6209`), the nresolve hardlink arm's own path: it tries
 `hammer2_inode_lookup()` (`hammer2_inode.c:664`),
 which finds an inode already in memory and takes no dependency, and on
 a miss finds the inode's chain by `hammer2_chain_lookup()` under the
@@ -987,10 +987,10 @@ since it needs a collected XOP on the parent and that XOP takes the
 dependency. The proof obligation, listed function by function in stage
 2a's record, is that each read storage function reads nothing of `ip1`
 but its cluster slot; the call sites are
-`hammer2_xops.c:141, 173, 262, 850, 961` and `hammer2_strategy.c`'s read. One of them indexes by slot:
+`hammer2_xops.c:141, 173, 262, 883, 994` and `hammer2_strategy.c`'s read. One of them indexes by slot:
 `nresolve`'s hardlink arm calls `hammer2_chain_inode_find()` with the
-request's `clindex` on the server's own `pmp` (`hammer2_xops.c:298`),
-which reads that `pmp`'s inode at that slot (`hammer2_chain.c:5947`), so
+request's `clindex` on the server's own `pmp` (`hammer2_xops.c:330`),
+which reads that `pmp`'s inode at that slot (`hammer2_chain.c:6243`), so
 the handle's slot is the server's own index for its element, never the
 requester's. **The server takes no inode
 dependency.** When this was written every XOP slept with no bound on any
@@ -1110,10 +1110,10 @@ obligation stood here as a sentence and nothing tracked it. A lease
 replica that needed more than ten seconds for one file began it again on
 every pass, never verified, and every `fsync` on the holder answered
 `ETIMEDOUT`; no data was lost. A timed-out element feeds `HAMMER2_ERROR_ETIMEDOUT`
-(`hammer2.h:325`), which the errno map returns as `ETIMEDOUT`
-(`:2308-2309`), and retires normally; a connection that closes fails every
+(`hammer2.h:333`), which the errno map returns as `ETIMEDOUT`
+(`:2405-2406`), and retires normally; a connection that closes fails every
 request pending on it at once with the same code. The aborted path at
-`hammer2_admin.c:708` is not reused for this: it passes the POSIX
+`hammer2_admin.c:706` is not reused for this: it passes the POSIX
 `ECONNABORTED` where `hammer2_xop_feed()` stores a `HAMMER2_ERROR_*`
 bitmask, so 103 decodes as `EIO` at the first bit; the line is
 upstream's (line 1227 of its `hammer2_admin.c`) and is recorded for
@@ -1176,9 +1176,9 @@ refuses a PFS mounted with `pmp->rdonly` clear, the mount refuses `rw`
 while a remote slot exists, and `->reconfigure` refuses `rw` the same
 way, taking `hammer2_mntlk` around its test and its write of
 `pmp->rdonly`
-(`hammer2_vfsops.c:4214-4232`; the read-only write at `:4191` takes no
+(`hammer2_vfsops.c:4279-4297`; the read-only write at `:4256` takes no
 lock, since it only restricts; the order `s_umount` then
-`hammer2_mntlk` is the unmount's at `:5599`),
+`hammer2_mntlk` is the unmount's at `:5738`),
 since without the lock a remount could pass its test, registration
 install a slot, and the remount then clear the flag. That is Linux's
 own refusal: `write(2)`,
@@ -1188,13 +1188,13 @@ on a mount opened read-only), so nothing reaches
 `writepages` and no page is left under writeback. A dispatch-time
 refusal in the XOP layer was the first shape and is not the design: a
 strategy write ends its folios only inside its storage function
-(`hammer2_strategy.c:2275`, `:2290`, `:2290`), so a refusal before it
+(`hammer2_strategy.c:2275`, `:2742`, `:2742`), so a refusal before it
 would leave every buffered write under writeback until unmount, and the
 buffered writes and attribute changes dispatch no XOP at all
-(`hammer2_vnops.c` starts one at `:127`, `:526`, `:912`, `:1123`, `:1123`,
-`:2574`, `:2661`, `:2964` and `:3969`), so they would have returned 0 and lost
+(`hammer2_vnops.c` starts one at `:127`, `:526`, `:913`, `:1130`, `:1130`,
+`:2683`, `:2770`, `:3073` and `:3969`), so they would have returned 0 and lost
 the update at the next `inode_chain_sync`, which clears `MODIFIED`
-before it starts and on error only prints (`hammer2_inode.c:2504-2525`).
+before it starts and on error only prints (`hammer2_inode.c:2509-2532`).
 The slave's pass writes its element through chain calls and its own
 flush (`hammer2_synchro.c:4784`, `:4784`, `:4953`, `:5026`, `:764-819`,
 `:2224`), which a read-only superblock does not refuse, and it needs the
@@ -1207,12 +1207,12 @@ the block layer tests the device's own read-only flag and not the open
 mode, `block/blk-core.c:565-582`, so a writable disk opened read-only
 draws no warning at all), so a pass on it
 would write silently to a volume whose mount-time recovery never ran
-(`hammer2_vfsops.c:2607`); the pass therefore refuses to run while
+(`hammer2_vfsops.c:2648`); the pass therefore refuses to run while
 `hmp->rdonly` is set, with a log line, and that line is stage 2b's
 control. `rw` through `->reconfigure` is refused by the port's own test while a
 remote element is registered on a PFS that is not a lease member
-(`:4214-4220`), since the carried remount otherwise accepts ro to rw
-(`:4221-4228`); a lease member's remount asks for the term instead, and
+(`:4279-4285`), since the carried remount otherwise accepts ro to rw
+(`:4286-4293`); a lease member's remount asks for the term instead, and
 the election detaches every remote slot before it clears the flag
 (`doc/LEASE_PROTOCOL_DESIGN.md`, section 4). A write let through by
 a failed mount flag would run the local slave's storage function first
@@ -1382,14 +1382,14 @@ rather than from the design document alone.
   the propagation the code does anyway.
 - **C2. Carried helpers modify a parent at the transaction's tid for
   its blockmap alone, on a schedule the host's flush sets.**
-  `_hammer2_chain_delete_helper()` (`hammer2_chain.c:3697`) and
-  `hammer2_chain_rename_obref()` (`:3658`) take that branch when the
-  child is, or was before the rename's delete, `BLKMAPPED` (`:5590`,
-  `:2172`; the rename's `obref` is filled only by the delete helper's
-  blockmapped arm, `:3754`, and `:3657` asserts the flag is already
+  `_hammer2_chain_delete_helper()` (`hammer2_chain.c:3973`) and
+  `hammer2_chain_rename_obref()` (`:3934`) take that branch when the
+  child is, or was before the rename's delete, `BLKMAPPED` (`:5886`,
+  `:2392`; the rename's `obref` is filled only by the delete helper's
+  blockmapped arm, `:4030`, and `:3933` asserts the flag is already
   clear), that is, already flushed into the parent on that host; `hammer2_chain_create_indirect()` modifies
   the parent at the transaction's tid when it splits a full blockset
-  (`:3863`), and whether two hosts split at the same transaction depends
+  (`:4139`), and whether two hosts split at the same transaction depends
   on the parent's block table as each host's flush has laid it out,
   which no round measured. So any stamp taken at
   `hammer2_chain_modify()` moves with the flush schedule too, and
@@ -1404,32 +1404,32 @@ rather than from the design document alone.
   `hammer2_vfsops.c`, the freemap's and bulkfree's on freemap chains,
   the flush's at mtid 0, and the thirteen in `hammer2_chain.c` itself.
 - **C3. The core has no undo.** A modify copies the chain in place
-  (`hammer2_chain.c:1737-1800`); a delete has modified the parent and
+  (`hammer2_chain.c:1955-2018`); a delete has modified the parent and
   removed the blockref before any protocol step could refuse it; only a
   create can be dropped. A commit protocol that applies at prepare
   cannot abort a modify or a delete with the media and the memory as
   they were.
 - **C4. Inode numbers are a per-host counter.** `pmp->inode_tid` is
-  seeded at attach (`hammer2_vfsops.c:1349`) and advanced by
+  seeded at attach (`hammer2_vfsops.c:1384`) and advanced by
   `hammer2_trans_newinum()` (`hammer2_flush.c:256-260`) from the VOP
-  (`hammer2_vnops.c:689`); the flush writes it into the root's
-  `pfs_inum` (`hammer2_flush.c:848-849`). Two coordinators issue the same
+  (`hammer2_vnops.c:691`); the flush writes it into the root's
+  `pfs_inum` (`hammer2_flush.c:871-872`). Two coordinators issue the same
   inode numbers, and `hammer2_xop_inode_create()` answers the second
-  `EEXIST` on every host (`hammer2_xops.c:1227-1230`).
+  `EEXIST` on every host (`hammer2_xops.c:1260-1263`).
 - **C5. The frontend's inode is not refreshed by a chain commit.** A
   participant's `ip->meta` is written by its own VOPs and written back
-  whole by `inode_chain_sync` (`hammer2_xops.c:1663`), so a commit that
+  whole by `inode_chain_sync` (`hammer2_xops.c:1703`), so a commit that
   changed the chains under an inode on another host leaves this host's
   in-memory size, mode and times stale and its next sync overwrites the
   other's. `hammer2_inode_repoint()` moves chains, not meta.
 - **C6. Elements run to completion before the collect, which waits on
   nothing and re-feeds nothing** (`hammer2_xop_start_except()` runs each
-  storage function and retires it in the caller, `hammer2_admin.c:702-706`;
-  the collect's comment at `:1050-1056` says so); a proxy's fields are its
+  storage function and retires it in the caller, `hammer2_admin.c:700-704`;
+  the collect's comment at `:1051-1057` says so); a proxy's fields are its
   feed frame's. A visibility rule that asks the collect
   to wait for a peer's apply has no feed to wait on.
 - **C7. The collect skips a key the check returns `ESRCH` for and ends the
-  scan in `ENOENT`** (`hammer2_admin.c:1064-1082`, carried), and `readdir`
+  scan in `ENOENT`** (`hammer2_admin.c:1065-1083`, carried), and `readdir`
   ends on any collect error at the position it reached
   (`hammer2_vnops.c:549-551`), but for an `EDEADLK` at or past the chunk's
   `rkey`, which ends the chunk (`:543-548`), and maps the scan's final `ENOENT` to
@@ -1442,7 +1442,7 @@ rather than from the design document alone.
 - **C8. PFS roots are stamped from each host's super-root counter at
   creation** (`hammer2_ioctl.c:791`, `:798`), and a mount-time repair of
   a mis-flagged root re-stamps its `mirror_tid` on one host, keeping
-  `modify_tid` (`hammer2_vfsops.c:3319-3320`), so two roots of one
+  `modify_tid` (`hammer2_vfsops.c:3363-3364`), so two roots of one
   cluster differ on `modify_tid` and `mirror_tid` from birth, and a
   stamp a protocol took at `hammer2_chain_modify()` would differ there
   too.
@@ -1458,35 +1458,35 @@ rather than from the design document alone.
   alone until it is carried.
 - **C11. Storage functions read host-local inode state**:
   `hammer2_xop_inode_create()` takes the parent's compression and check
-  methods from the in-memory inode (`hammer2_xops.c:1253-1254`), so the
+  methods from the in-memory inode (`hammer2_xops.c:1286-1287`), so the
   same request can produce different chains on two hosts.
 - **C12. A read-only state set at run time does not stop a writer
   already holding a descriptor.** The kernel tests `sb_rdonly` at
   `open` and in the path calls through `mnt_want_write`, not on the
   `write(2)` or `ftruncate` path (`fs/open.c:170` tests only
   `FMODE_WRITE`), and the port's own arms test `pmp->rdonly`
-  (`hammer2_vnops.c:671`, `:863`, `:1015`, `:1242`, `:1687`, `:2029`,
-  `:2395`, `:3335`, `:4370`), which a mount sets (`hammer2_vfsops.c:2919`) and only a remount
-  (`:4191`, `hammer2_vfsops.c:4228`) or a lease member's grant
-  (`hammer2_remote.c:6384`) rewrites;
+  (`hammer2_vnops.c:673`, `:864`, `:1022`, `:1249`, `:1698`, `:2124`,
+  `:2492`, `:3444`, `:4597`), which a mount sets (`hammer2_vfsops.c:2960`) and only a remount
+  (`:4256`, `hammer2_vfsops.c:4293`) or a lease member's grant
+  (`hammer2_remote.c:6392`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
-  mapping's error (`hammer2_vnops.c:2275-2276`), and with it clear
-  `fsync` syncs and flushes the inode's chain (`:2282-2293`). ext4 sets
+  mapping's error (`hammer2_vnops.c:2372-2373`), and with it clear
+  `fsync` syncs and flushes the inode's chain (`:2379-2390`). ext4 sets
   no `SB_RDONLY` at run time for this reason, keeping its own flag
   (`fs/ext4/super.c:794-801`); the port's one run-time flip sits inside
-  `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:5506`).
+  `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:5645`).
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
-  collect (`hammer2_strategy.c:2257-2259`), an inode sync clears
-  `MODIFIED` and on error only prints (`hammer2_inode.c:2504-2525`), and
+  collect (`hammer2_strategy.c:2702-2704`), an inode sync clears
+  `MODIFIED` and on error only prints (`hammer2_inode.c:2509-2532`), and
   the unmount's three syncs run on any superblock
-  (`hammer2_vfsops.c:5611-5613`), so what was dirty when the quorum was
+  (`hammer2_vfsops.c:5750-5753`), so what was dirty when the quorum was
   lost is flushed to the local media with no peer agreeing, and C3 says
   it cannot be taken back. Fail-closed on the media under a loss is a
   property of the write path's design, not of a flag.
 - **C14. A read served from the caches never reaches the quorum
   check.** Cached folios, the dentry cache and the in-memory inode
-  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4287`) with no
+  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4503`) with no
   XOP; only an uncached lookup and `readdir`, which is an XOP per call
   (`:445`), reach the check. "A read under quorum loss" means those.
   Since 1.0.182 a pass that brought something new sends the cached ones
@@ -1562,7 +1562,7 @@ Five candidates, with what each met.
    needs a VOP-level command with a reply carrying the holder's inode
    number and errno, which the wire format does not have (the VOP space
    has no command, and the inode number is allocated at the receiving
-   VOP, `hammer2_vnops.c:689`); both are Dillon's "a client can submit
+   VOP, `hammer2_vnops.c:691`); both are Dillon's "a client can submit
    modifying operations to a single master"
    (`DILLON_HAMMER2_DESIGN_2015.md:729-731`) and both are the protocol
    note's to add, with their cost. The other masters
@@ -1580,7 +1580,7 @@ Five candidates, with what each met.
    registration keeps it so: registration admits any span whose
    `pfs_clid` matches, and `pfs_nmasters` raised to the on-disk count
    starts a thread on the holder's own slot with three masters
-   (`hammer2_vfsops.c:1392`, `:1421-1460`), so the holder's refusal of
+   (`hammer2_vfsops.c:1427`, `:1456-1495`), so the holder's refusal of
    elements in its term, and the membership change a demotion makes on a
    live mount, are obligations below; the quorum under 5 is the
    majority that acknowledges a pass, and decision C's `ENOTCONN` is
@@ -1615,10 +1615,10 @@ Five candidates, with what each met.
    pass then overwrites, and which the carried pass cannot do yet: the
    pass that overwrites the demoted holder runs on the demoted holder's
    own host with the PFS still mounted (the thread is per mount and per
-   slot, `hammer2_vfsops.c:1421-1460`), that mount's frontend outlives
+   slot, `hammer2_vfsops.c:1456-1495`), that mount's frontend outlives
    the term while descriptors are open, its `MODIFIED` inodes are
    written back whole by the carried sync the pass itself calls on its
-   mount (`hammer2_synchro.c:2224`, `hammer2_inode.c:2504-2525`), which is
+   mount (`hammer2_synchro.c:2224`, `hammer2_inode.c:2509-2532`), which is
    C5 on that host and moves a carried line to stop, and the snapshot pass keeps a slave chain it
    reads as newer at three arms (`hammer2_synchro.c:3532`, `:3993-4008`,
    `:3868`), which a demoted holder's writes, stamped from its own
@@ -1634,7 +1634,7 @@ Five candidates, with what each met.
    travel (C10) and reach the volume header before the acknowledgment;
    the term is read before any write after a mount; the reserve check
    counts the free space of master slots alone
-   (`hammer2_vfs_enospace()`, `hammer2_vfsops.c:3565-3576`) and a
+   (`hammer2_vfs_enospace()`, `hammer2_vfsops.c:3609-3620`) and a
    connection device's volume header is zeroed, so a remote master reads
    0 free and every create through a PFS with one is refused `ENOSPC`
    before it runs, which stage 2b's read-only gate control met first and
@@ -1707,9 +1707,9 @@ to 2.8 s before its `START_SCAN` and 8.0 to 8.5 s merging. The same gap
 precedes the stamp passes' scans of the live root, where no snapshot
 element exists. Its cause was read at 100,000 files (1.0.63): the
 elements' storage functions run inline to their end inside the XOP
-start (`hammer2_admin.c:688-706`), 206 to 218 ms of each 0.76 to 0.89 s
+start (`hammer2_admin.c:686-704`), 206 to 218 ms of each 0.76 to 0.89 s
 scan there, before the merge reads its first entry; the FIFO doubles
-rather than blocking (`:913-919`), so it holds every chain of the root
+rather than blocking (`:914-920`), so it holds every chain of the root
 when the merge starts. When the thread survives to its next cadence, as after the
 settle pass and the third change but not after the first two, which an
 unmount followed, a verified pass is followed by one stamp pass that
@@ -1729,7 +1729,7 @@ question, before the wire.
 
 **Membership is settled where the research settles it.** Today
 `pfs_nmasters` is the masters a mount can see plus an on-disk field no
-tree writes at creation (`hammer2_vfsops.c:1381-1403`), so a master cut off
+tree writes at creation (`hammer2_vfsops.c:1416-1438`), so a master cut off
 from its peer has a quorum of one and the `partition` cell forks.
 Candidates: (1) the masters visible, as carried; (2) the `copyinfo[]`
 rows whose `pfs_clid` matches the PFS and whose `remote_pfs_type` is
@@ -1741,19 +1741,19 @@ of stated meaning recorded under the first rule. Its proof obligations:
 the `pfs_clid` filter, without which ROOT and every snapshot on the
 volume would read quorum 2 with one master visible; and that a master's
 own synchronization pass never runs against a quorum it cannot meet,
-since `hammer2_vfsops.c:1430` skips the thread only at `pfs_nmasters <=
+since `hammer2_vfsops.c:1465` skips the thread only at `pfs_nmasters <=
 1`, and the pass for a MASTER target excludes its own slot
 (`hammer2_synchro.c:3605-3606`), reads `EINPROGRESS` with two masters
 and exits (`:3701-3703`), copying nothing today in any tree
 (`cluster-quorum.sh` counts threads at `:218` and has never measured
 a pass). **In P8 a MASTER element gets no synchronization thread**: the
-creation at `hammer2_vfsops.c:1430`, which today skips a MASTER slot only
+creation at `hammer2_vfsops.c:1465`, which today skips a MASTER slot only
 when `pfs_nmasters` is at most one, skips every MASTER slot, one marked line with `DEFER(P9: reintegration of a
 stale master)`, and `cluster-quorum.sh`'s check at `:892`, which asserts
 two support threads as its only witness that `pfs_nmasters` is 2,
 inverts to assert none and takes a new witness, a `hammer2_debug` print
 of `pfs_nmasters` after `hammer2_pfsalloc()`'s count
-(`hammer2_vfsops.c:1401-1402`), read from the klog as the harness reads its
+(`hammer2_vfsops.c:1436-1437`), read from the klog as the harness reads its
 other counts. A SLAVE's thread is unchanged on its host. **Taken:
 (2) with both obligations.** Membership alone does not make a partition
 fail closed: it gives the protocol a quorum to miss, and the protocol is
@@ -1786,14 +1786,14 @@ The Lamport raise the earlier rounds designed stands as a fact about any
 future protocol: `pmp->modify_tid` is a per-PFS counter whose
 `hammer2_trans_sub()` returns the value before the add
 (`hammer2_flush.c:170`) and which is raised past the root's block table at each element's attach
-(`hammer2_vfsops.c:1333-1336`) and past the root's tid at the mount (`:2952-2953`), so a participant that applies a carried
+(`hammer2_vfsops.c:1368-1371`) and past the root's tid at the mount (`:2993-2994`), so a participant that applies a carried
 tid raises its counter to that tid plus one by compare-and-exchange, or
 issues it twice.
 
 ### C. The errno of fail-closed
 
 The three check codes map to `EINPROGRESS`, `ESRCH` and `EDEADLK`
-(`hammer2.h:2277-2321`), and the collect turned `ESRCH` and `EDEADLK` at
+(`hammer2.h:2374-2418`), and the collect turned `ESRCH` and `EDEADLK` at
 the end of a scan into `ENOENT` (C7). Since 1.0.92 `EDEADLK` fails the
 collect and reads as `EIO`, and only `ESRCH` still ends as `ENOENT`. With fewer than `nquorum` masters
 agreeing the check returns at `hammer2_cluster.c:392-425`, before pass 3,
@@ -1820,7 +1820,7 @@ without an answer is put into that class where it is fed, so the check
 needs no list of them (the remote element and the server above); the end-of-scan path that counts a `(NULL, error)`
 master as agreeing (`hammer2_cluster.c:329-334`) excludes an unreachable
 one. An absent master is counted against `pfs_nmasters`, which nothing
-lowers (`hammer2_vfsops.c:1392-1402` only raise it) and which the detach
+lowers (`hammer2_vfsops.c:1427-1437` only raise it) and which the detach
 keeps: a detached slot is NONE and the check's passes never see it
 (`hammer2_cluster.c:235-247`, `:284-293`), so a detach that lowered the
 count would send the read back to today's `ESRCH` and `ENOENT`. The
@@ -1844,8 +1844,8 @@ keep (`EXT4_IOC_SHUTDOWN`, `XFS_IOC_GOINGDOWN`, `fs/ext4/ioctl.c:868-878`,
 those two test theirs: every VOP that modifies, since the port's
 create, unlink, rename, link, setattr, fallocate and time update modify
 local chains before the collect (C6), `open` and `mmap` (row 8 made the
-reads the port's own wrappers, `hammer2_vnops.c:3592`, and the mmap hook
-on the kernel of record is `.mmap_prepare`, `:3596`, both refused
+reads the port's own wrappers, `hammer2_vnops.c:3711`, and the mmap hook
+on the kernel of record is `.mmap_prepare`, `:3715`, both refused
 whatever the mode, as ext4 refuses), `write_iter`, `page_mkwrite`, `writepages`,
 and the reads, which both refuse after a shutdown (`fs/ext4/file.c:138`, `fs/xfs/xfs_file.c:277`)
 so that a cut-off holder never serves cached data as current; `fsync`
@@ -1858,7 +1858,7 @@ no majority holds. The entries are in `hammer2_vnops.c` and
 (`doc/README.status.md`, the origin table), so the refusals move no
 carried line. What the state cannot do is take back what was dirty at
 the loss (C13), nor stop the carried sync writing a `MODIFIED` inode's
-meta back whole (`hammer2_inode.c:2504-2525`, a carried file); under
+meta back whole (`hammer2_inode.c:2509-2532`, a carried file); under
 candidate 5 both are the demotion's problem, answered by the pass
 overwriting the demoted holder. The lease note's rule 2 is the answer: whatever that sync writes after the loss carries a tid above the new holder's cut, and the demotion pass replaces it with no carried line moved.
 Stopping the sync, which does move one, is the fallback if the stalled-writer cell shows a write the pass does not remove (`doc/LEASE_PROTOCOL_DESIGN.md`, section 7). It stays hard in full only under 4. The shutdown state is therefore the
@@ -1869,7 +1869,7 @@ state, read in the `quorum_loss` cell from `cat` and `ls` after the
 caches are dropped and from a `stat` of an uncached inode, which stage
 2's read-only remote element can already read. The `EIO` of disagreement
 depends on what disagreement is, which is decision A's protocol: the
-errno map has no `pmp` (`hammer2.h:2283-2284`), the collect's skip (C7)
+errno map has no `pmp` (`hammer2.h:2380-2381`), the collect's skip (C7)
 would hide a disputed key and `readdir` would end at it, so where the
 mapping lives and what it must never fire on is the protocol note's.
 **Taken: `ENOTCONN` for an uncached read with no quorum
@@ -1983,7 +1983,7 @@ share by construction, and the caller that hands the socket in is the
 one that knows which end it is, so the role is an input of the intake.
 Before anything is submitted the intake refuses, each with one named
 line: a socket that is not TCP over IPv4 or IPv6 (`holdfp()` accepts any
-connected stream socket, `hammer2_os.h:2031-2048`, and the submit any
+connected stream socket, `hammer2_os.h:2073-2090`, and the submit any
 socket with a file, `net/handshake/request.c:258-267`, so an `AF_UNIX`
 pair would fail only when `tlshd` installed kernel TLS); a socket already
 carrying an upper-layer protocol (`inet_csk_has_ulp()`,
@@ -1993,9 +1993,9 @@ refusal, or any error the submit returns (`ESRCH` when no `tlshd` is
 listening, `net/handshake/netlink.c:47-49`, among them), is
 `RECLUSTER`'s return value; the mount prints the line and completes with
 no link, as it does today on a bad `cluster_fd=`
-(`hammer2_vfsops.c:2654`). The mount intake exists only on a device's
-first mount (`:2641`, inside the branch that allocates the device;
-`:2657-2665` is a later mount's), so these options on a later mount are
+(`hammer2_vfsops.c:2695`). The mount intake exists only on a device's
+first mount (`:2682`, inside the branch that allocates the device;
+`:2698-2706` is a later mount's), so these options on a later mount are
 ignored as `cluster_fd=` is, and `RECLUSTER` is the intake for a device
 already mounted. The security table's "or the `copyinfo` row says so" is
 not built in stage 5: a row flag is a change of media meaning, and the
@@ -2086,9 +2086,9 @@ ends in the device's work item, which runs what
 fields, `kdmsg_iocom_autoinitiate()` and `hammer2_remote_connected()`.
 The plaintext case goes through it too,
 because the `cluster_fd=` intake holds `hammer2_mntlk` from
-`hammer2_vfsops.c:2321` to past the intake at `:2643-2653`, and the
+`hammer2_vfsops.c:2357` to past the intake at `:2684-2694`, and the
 tail's quiesce took it again in `hammer2_remote_conn_end()` (a
-`down_write()`, `hammer2_os.h:209-212`) on
+`down_write()`, `hammer2_os.h:212-215`) on
 the same task, which hung the mount. `4aab1d3` added that take, and
 `cluster-dmsg.sh`'s `H2_DMSG_CLUSTERFD=1` drives it: on `h2debug-7.3tls`
 the mount stayed in D state at `hammer2_remote_quiesce()` under
@@ -2106,10 +2106,10 @@ warns on first use (`kernel/workqueue.c:2433-2436, 8481`), and the
 device's `rm->wq` is flushed by the quiesce (`hammer2_remote.c:353`).
 The work, the device's spinlock and its mutex (both below) are
 initialized with the device once its volumes are read, before the first
-failure path that tears it down (`hammer2_vfsops.c:2421`),
+failure path that tears it down (`hammer2_vfsops.c:2459`),
 because `hammer2_iocom_uninit()`, which runs the teardown, runs on the
 mount-failure paths before `hammer2_iocom_init()`
-(`:2424`, `:2533`, `:2545`). For a successful attempt, in this order, the work takes `hammer2_mntlk`
+(`:2462`, `:2574`, `:2586`). For a successful attempt, in this order, the work takes `hammer2_mntlk`
 by try-lock in a loop that sleeps 10 ms and leaves when no attempt is
 hooked on the device, as the server's lookup does
 (`hammer2_remote.c:1266-1276`); claims the attempt; waits on its
@@ -2118,12 +2118,12 @@ with the lock held; and drops the lock. As built,
 `hammer2_remote_conn_end()` lost its `final` argument, which had meant
 both "closed" and "held", and neither takes nor drops the lock, since
 both callers of the quiesce hold it, `hammer2_iocom_uninit()` and this
-work (`hammer2_remote.c:7477-7488`). Claiming before
+work (`hammer2_remote.c:7486-7497`). Claiming before
 the quiesce means a teardown that unhooks the attempt first leaves the
 old link alone. The rest of the tail takes no `hammer2_mntlk`: a server
 request leaves its try-lock loop once the state is not open (`:1266-1268`)
 and the quiesce has flushed their queue, and registration, the other
-taker (`:7411`), is disabled in `conn_end` (`:7503-7504`) until
+taker (`:7420`), is disabled in `conn_end` (`:7512-7513`) until
 `hammer2_remote_connected()` enables it again. The intake returns once
 the request is submitted or, in plaintext, once the work is queued, so a
 return from `RECLUSTER` no longer means `LNK_CONN` is queued. The
@@ -2368,7 +2368,7 @@ The rules, audited before any code:
    exists.** The device embeds the record by value: the mode, the serial
    the handshake reported and the cluster ids the intake bound to that
    serial. Its zeroed state, as the device is allocated
-   (`hammer2_vfsops.c:2406`), is a mode of its own, nothing proved, under
+   (`hammer2_vfsops.c:2442`), is a mode of its own, nothing proved, under
    which every span and every request is refused; a plaintext link
    records mode none, which admits as today. Every intake, plaintext
    included, reaches the descriptor swap through one path:
@@ -2495,7 +2495,7 @@ The rules, audited before any code:
    `hammer2_pfs_delete_byname()` (XXX at the function), which then
    deletes an unmounted PFS of the name only when its root's
    `pfs_subtype` is SNAPSHOT (the root's `meta`, copied at
-   `hammer2_vfsops.c:1265`), as every snapshot this code makes is
+   `hammer2_vfsops.c:1298`), as every snapshot this code makes is
    (`hammer2_ioctl.c:1565`). The lines naming what each deleted stay as
    they are (`hammer2_remote.c:1038`, `hammer2_synchro.c:1993`, under
    `hammer2_debug` `0x8000`), unlimited, since `cluster-wire.sh` counts
@@ -2508,14 +2508,14 @@ The rules, audited before any code:
    finds its entry by the cluster id the request names and deletes by
    the name the entry records, ignoring the peer's. The client still
    sends its own name, so the request's shape is unchanged; its check of
-   the fed root (`hammer2_remote.c:3199-3232`) compares the root's name
+   the fed root (`hammer2_remote.c:3207-3240`) compares the root's name
    exactly with `<label>.h2sync-peer`, the label being the `peer_label`
    of the master's span, where today it compares the name it sent, and
    its local proxy on the connection device keeps `.h2sync-src`. The
    suffix test splits in two: `.h2sync-src` for the local pass and the
    client's proxy, `.h2sync-peer` for a server's snapshot. The mount
-   gate (`hammer2_remote_is_source()`, `:7151`, called at
-   `hammer2_vfsops.c:2898`) refuses both, so neither is ever mounted;
+   gate (`hammer2_remote_is_source()`, `:7160`, called at
+   `hammer2_vfsops.c:2939`) refuses both, so neither is ever mounted;
    `pfs-create` and the snapshot ioctl (`hammer2_ioctl.c:684`, `:1152`)
    refuse a name ending in either (XXX). What remains is a PFS with such
    a name made before this change, or on the same media by DragonFly's
@@ -2578,7 +2578,7 @@ change what the arm reads. One more `HAMMER2_LOCKDEBUG` parameter,
 in `hammer2_link_work()` after the quiesce (`hammer2_iocom.c:1099`) with
 `hammer2_mntlk` still held, inside the window before the old reader is
 reaped. The existing build flag `HAMMER2_NOSNAPSCOPE=1`
-(`HAMMER2_CTL_NOSNAPSCOPE`, `hammer2_os.h:2233-2237`) is redefined
+(`HAMMER2_CTL_NOSNAPSCOPE`, `hammer2_os.h:2295-2299`) is redefined
 below.
 - `tlspeer`, bound to cluster id X, announces a span for Y: refused with
   the line, no slot. Removed: the span enters the table.
@@ -2654,7 +2654,7 @@ below.
   of a second and only warns, `:645-668`), so the hold is sized from the
   link's own intake-to-handed gap, measured and printed on an idle link
   with no request in flight and no snapshot held, plus
-  `cluster_tls_timeout_ms` (`hammer2_vfsops.c:280`).
+  `cluster_tls_timeout_ms` (`hammer2_vfsops.c:284`).
 - The record's order (rule 1), in a scratch build that installs the
   record after the tail, the new reader running, with `link_hold_ms`
   moved between the swap and that install, against the committed order
@@ -2864,12 +2864,12 @@ each mode named in `doc/README.testing.md`.
 **The marked lines stages 1 and 2 add to carried files**, so the XXX
 table in `doc/README.status.md` can be read against them: in
 `hammer2_chain.c`, the connection device's reference in
-`hammer2_chain_alloc()` and at the chain's free (`:227`, `:827`); in
+`hammer2_chain_alloc()` and at the chain's free (`:227`, `:1045`); in
 `hammer2_cluster.c`, the unreachable-master count (`:164`), its test in
 pass 2, which also keeps such a master out of the end-of-scan agreement
 (`:318`), and the `ENOTCONN` return before the `ESRCH`/`EDEADLK` split
 (`:396`), decision C's settled half; in `hammer2_admin.c`, the XOP-level
-dispatch (`:703`); in `hammer2_iocom.c`, the span test admitting
+dispatch (`:701`); in `hammer2_iocom.c`, the span test admitting
 `PROTO_2` (`:509-513`), the span table's count and lock at its
 initialization (`:150-151`), the debug gate on the `RCVMSG` print
 (`:346`), and the callback that reads the peer's `LNK_CONN` installed
@@ -2887,14 +2887,14 @@ master's answer (`:1746`) and a remote master's snapshot counted as a
 source (`:1806`), the pass's refusal on a device opened read-only
 (`:3003-3004`) and the insert's refusal beneath a direct-data inode
 (`:4703-4706`); in `hammer2_inode.c`, the release that skips the caller's own
-element in `hammer2_inode_get()` (`:1544`), the hang the first wire run
+element in `hammer2_inode_get()` (`:1545`), the hang the first wire run
 with a remote master found; in `hammer2_vfsops.c`, the remote slots'
-detach before the last local device leaves (`:1758`), the
-refusal of a read-write mount (`:2882`) and of `rw` through
-`->reconfigure` (`:4216`) on a PFS that is not a lease member, both
+detach before the last local device leaves (`:1794`), the
+refusal of a read-write mount (`:2923`) and of `rw` through
+`->reconfigure` (`:4281`) on a PFS that is not a lease member, both
 under `hammer2_mntlk`, and the mount and
-unmount `mount_count` loops skipping a connection device (`:3430`,
-`:4316`); and in `hammer2.h`, the `ENOTCONN` bit and its errno-map
+unmount `mount_count` loops skipping a connection device (`:3474`,
+`:4381`); and in `hammer2.h`, the `ENOTCONN` bit and its errno-map
 entries, and the device's span lock and connection pointer
 (`span_spin`, `rconn`). The registration itself, with its refusal of a PFS mounted
 read-write, its skipped sync thread and its `pfs_nmasters` print, is in
@@ -3007,7 +3007,7 @@ the list after its last device left, so registration requires a mounted
 PFS and the detach frees an emptied one. Also from that round: the
 handle records the parent inode and the tid, the waiter fills `buf`,
 the mount-time `mount_count` site, `devvp_list`, and the XOP-level
-dispatch at `hammer2_admin.c:702`. The third audit (Claude Opus 5.5, 28 tool uses, 11.2 min) found one of
+dispatch at `hammer2_admin.c:700`. The third audit (Claude Opus 5.5, 28 tool uses, 11.2 min) found one of
 the five round-two mechanisms holding and returned NO SIGN-OFF on six
 new findings, three blocking, each verified and applied, and the
 largest changed the note's shape: `modify_tid` is a per-PFS counter, so

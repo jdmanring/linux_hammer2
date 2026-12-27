@@ -1,8 +1,8 @@
 # image f7
 # label ROOT
 # writer dragonfly 6.4-RELEASE newfs_hammer2, a second PFS DATA created with pfs-create
-# blocks 0 dir/a.txt
-# blocks 0 root.txt
+# blocks 1 dir/a.txt
+# blocks 1 root.txt
 # stat 40755 1 0 0 1025 dir
 # stat 100644 1 0 0 1026 dir/a.txt
 # stat 100644 1 0 0 1024 root.txt

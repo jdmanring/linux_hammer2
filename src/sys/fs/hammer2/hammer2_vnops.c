@@ -3152,7 +3152,7 @@ hammer2_tagged_bytes(struct inode *inode)
 	struct folio_batch fbatch;
 	struct folio *folio;
 	pgoff_t index, end;
-	u64 bytes = 0;
+	u64 bytes;
 	int tag, i;
 
 	if (size <= 0)
@@ -4506,6 +4506,7 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 {
 	struct inode *inode = d_inode(path->dentry);
 	hammer2_inode_t *ip = VTOI(inode);
+	u64 bytes = 0;
 	int error;
 
 	if (!(flags & AT_STATX_DONT_SYNC)) {	/* Linux */
@@ -4522,28 +4523,38 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 	 * repeated here because stat is answered from the inode's cached
 	 * meta and that meta moves as the file does.  hammer2_inode_lock()
 	 * is what the core requires before reading an inode's meta.
+	 *
+	 * Linux: data_count moves only when the inode is flushed, so a file
+	 * written into the page cache, or written back and not yet flushed,
+	 * read 0 blocks, and tar and cp read a file of 0 blocks as all holes
+	 * (xfstests generic/614, which runs here since fiemap reports such
+	 * blocks as delalloc).  XFS and btrfs add their delayed allocation to
+	 * the count.  Here the page cache's tagged folios stand in for it, and
+	 * wb_bytes for what writeback has written since the inode's last
+	 * flush.  A byte moves from the first to the second to data_count and
+	 * is in one of them throughout, so they are read in that order.  The
+	 * larger of the sum, which the file's size bounds, and data_count is
+	 * reported: a rewrite of allocated blocks is not counted twice, and a
+	 * file with data not yet flushed never reads 0.
+	 *
+	 * Linux: a file kept in its inode takes no block, and its sectors
+	 * are counted as ext4 counts inline data, for the same programs: a
+	 * file of 512 bytes and 0 blocks is one hole to them for good.
 	 */
 	if (S_ISDIR(inode->i_mode)) {
 		stat->blocks = HAMMER2_INODE_BYTES >> 9;
 		return (0);
 	}
+	bytes = hammer2_tagged_bytes(inode);
+	smp_rmb();	/* with folio_end_writeback(), after wb_bytes' add */
 	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
-	stat->blocks = hammer2_inode_data_count(ip) >> 9;
+	bytes += atomic64_read(&ip->wb_bytes);
+	if (S_ISREG(inode->i_mode) &&
+	    (ip->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA))
+		bytes += HAMMER2_EMBEDDED_BYTES;
+	bytes = round_up(min_t(u64, bytes, i_size_read(inode)), 512);
+	stat->blocks = max_t(u64, bytes, hammer2_inode_data_count(ip)) >> 9;
 	hammer2_inode_unlock(ip);
-
-	/*
-	 * Linux: data_count moves only when a flush writes the blocks, so a
-	 * file written into the page cache and not yet written back read 0
-	 * blocks, and tar and cp read a file of 0 blocks as all holes
-	 * (xfstests generic/614, which runs here since fiemap reports such
-	 * blocks as delalloc).  XFS and btrfs add their delayed allocation
-	 * to the count; the port allocates at writeback and keeps no such
-	 * counter, so the page cache's tagged folios stand in for it, and
-	 * the larger of the two is reported: a rewrite of allocated blocks
-	 * is not counted twice, and a file with dirty data never reads 0.
-	 */
-	stat->blocks = max_t(u64, stat->blocks,
-	    hammer2_tagged_bytes(inode) >> 9);
 
 	return (0);
 }

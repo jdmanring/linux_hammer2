@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:7158`), the same form checkpatch reads at
+(`hammer2_remote.c:7167`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -369,10 +369,10 @@ the walk with the scan on one file: one more `return (x);`. No category is
 new.
 
 1,656 to 1,659 with the first audit round's fixes to the seek: the walk's
-depth argument, `hammer2_xops.c:1923`, is a continuation-line indent; the
+depth argument, `hammer2_xops.c:1964`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:2646`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:2755`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -887,6 +887,13 @@ series wrote, less one typedef; and in two files that already had each, a
 `static __inline` in `hammer2_io.c` and a macro of `hammer2_rb.h` written as
 that file's others are, with one more line continuation and one more space
 ahead of a tab. No category is new.
+
+2,133 to 2,135 with a bulkfree removing the files a crash left with no name:
+one typedef more, for the list the scan hands to the ioctl, and one prototype
+argument.
+
+2,135 to 2,136 with the volume header's block taken unread: the
+parenthesized `return` of `hammer2_volhdr_folio()`.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

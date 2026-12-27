@@ -2472,6 +2472,7 @@ int
 hammer2_inode_chain_sync_flush(hammer2_inode_t *ip, int flags)
 {
 	hammer2_xop_fsync_t *xop;
+	s64 wb = atomic64_read(&ip->wb_bytes);	/* Linux */
 	int error = 0, flush_error = 0;
 	int xop_flags;	/* XXX */
 
@@ -2516,6 +2517,8 @@ hammer2_inode_chain_sync_flush(hammer2_inode_t *ip, int flags)
 			if (flush_error == HAMMER2_ERROR_ENOENT)
 				flush_error = 0;
 			error = xop->sync_error;
+			if (error == 0 && flush_error == 0)
+				atomic64_sub(wb, &ip->wb_bytes);
 		} else {
 			hammer2_xop_start(&xop->head,
 			    &hammer2_inode_chain_sync_desc);
@@ -2621,6 +2624,7 @@ int
 hammer2_inode_chain_flush(hammer2_inode_t *ip, int flags)
 {
 	hammer2_xop_flush_t *xop;
+	s64 wb = atomic64_read(&ip->wb_bytes);	/* Linux */
 	int error;
 
 	atomic_clear_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
@@ -2631,6 +2635,8 @@ hammer2_inode_chain_flush(hammer2_inode_t *ip, int flags)
 	hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
 	if (error == HAMMER2_ERROR_ENOENT)
 		error = 0;
+	if (error == 0)		/* Linux: data_count holds them now */
+		atomic64_sub(wb, &ip->wb_bytes);
 
 	return (error);
 }

@@ -1918,6 +1918,54 @@ hammer2_ioctl_emerg_mode(hammer2_inode_t *ip, u_int mode)
 }
 
 /*
+ * Linux: remove from the PFS those of the inodes a scan read with a link
+ * count of 0 that nothing in memory accounts for.  A removed file keeps its
+ * inode until its last descriptor closes, and one a crash cut off from that
+ * has no name, no list that says so and blocks no scan can free.  A number is
+ * the PFS's own and the scan does not say whose it read, so each is looked up
+ * again and judged by what this PFS has under it.  In memory with a vnode is
+ * an open file; without one it is on its way out already.  The next sync
+ * takes them off the media as it does an evicted one.
+ */
+static long
+hammer2_ioctl_nameless(hammer2_pfs_t *pmp, const hammer2_nameless_t *nl)
+{
+	hammer2_xop_lookup_t *xop;
+	hammer2_inode_t *ip;
+	long removed = 0;
+	int i;
+
+	if (pmp->mp == NULL || pmp->iroot == NULL || pmp->rdonly ||
+	    hammer2_is_rdonly(pmp->mp) || hammer2_pfs_refuses(pmp))
+		return (0);
+	for (i = 0; i < nl->count; ++i) {
+		cond_resched();
+		ip = hammer2_inode_lookup(pmp, nl->inum[i]);
+		if (ip) {
+			hammer2_inode_drop(ip);
+			continue;
+		}
+		ip = NULL;
+		if (hammer2_inode_xop_lookup(pmp, nl->inum[i], &xop) == 0)
+			ip = hammer2_inode_get(pmp, &xop->head, -1, -1);
+		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
+		if (ip == NULL)
+			continue;
+		if (ip->meta.nlinks == 0 && ip->vp == NULL &&
+		    ip->meta.inum == nl->inum[i] &&
+		    (ip->flags & HAMMER2_INODE_DELETING) == 0) {
+			atomic_set_int(&ip->flags, HAMMER2_INODE_ISUNLINKED |
+			    HAMMER2_INODE_DELETING);
+			hammer2_inode_delayed_sideq(ip);
+			++removed;
+		}
+		hammer2_inode_unlock(ip);
+	}
+
+	return (removed);
+}
+
+/*
  * Do a bulkfree scan on media related to the PFS.  This routine will
  * flush all PFSs associated with the media before doing the bulkfree
  * scan.
@@ -1928,6 +1976,8 @@ hammer2_ioctl_emerg_mode(hammer2_inode_t *ip, u_int mode)
 static int
 hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 {
+	hammer2_nameless_t *nl;		/* Linux */
+	long removed;
 	hammer2_ioc_bulkfree_t *bfi = data;
 	hammer2_dev_t *hmp;
 	hammer2_pfs_t *pmp;
@@ -1996,7 +2046,8 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 	 */
 	if (didsnap == 0)
 		hammer2_trans_init(hmp->spmp, HAMMER2_TRANS_ISFLUSH);
-	error = hammer2_bulkfree_pass(hmp, vchain, bfi);
+	nl = hmalloc(sizeof(*nl), M_HAMMER2, M_WAITOK | M_ZERO);	/* Linux */
+	error = hammer2_bulkfree_pass(hmp, vchain, bfi, nl);
 	if (didsnap) {
 		hammer2_chain_bulkdrop(vchain);
 	} else {
@@ -2005,6 +2056,33 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 		    HAMMER2_TRANS_SIDEQ);
 	}
 	error = hammer2_error_to_errno(error);
+
+	/*
+	 * Linux: this PFS, then the others mounted from the device, those of
+	 * them without a remote element: hammer2_mntlk keeps them mounted and
+	 * no peer is waited for under it.
+	 */
+	if (nl->count) {
+		removed = hammer2_ioctl_nameless(ip->pmp, nl);
+		hammer2_lk_ex(&hammer2_mntlk);
+		TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+			int here = 0;
+
+			for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+				if (pmp->pfs_hmps[i] == hmp)
+					here = 1;
+				if (hammer2_pfs_slot_is_conn(pmp, i))
+					break;
+			}
+			if (here && i == HAMMER2_MAXCLUSTER && pmp != ip->pmp)
+				removed += hammer2_ioctl_nameless(pmp, nl);
+		}
+		hammer2_lk_unlock(&hammer2_mntlk);
+		if (removed)
+			kprintf("HAMMER2: bulkfree removed %ld files a crash left with no name, their space is free after two more passes%s\n",
+			    removed, nl->more ? ", more are left" : "");
+	}
+	hfree(nl, M_HAMMER2, sizeof(*nl));
 
 failed:
 	hammer2_ahead_set(hmp, 1);	/* Linux */
