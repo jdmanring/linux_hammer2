@@ -5398,8 +5398,8 @@ hammer2_base_find(hammer2_chain_t *parent, hammer2_blockref_t *base, int count,
     hammer2_key_t *key_nextp, hammer2_key_t key_beg)
 {
 	hammer2_blockref_t *scan;
-	hammer2_key_t scan_end;
-	int i, limit, lo, hi, mid, n;
+	hammer2_key_t scan_end, klo, khi;	/* Linux: klo, khi */
+	int i, limit, lo, hi, mid, n, shift, guess;	/* Linux */
 
 	/*
 	 * Require the live chain's already have their core's counted
@@ -5434,6 +5434,10 @@ hammer2_base_find(hammer2_chain_t *parent, hammer2_blockref_t *base, int count,
 	 * directory's hashed names is half the table at a cache miss an
 	 * element.  The table is sorted, which the walk relies on too, and may
 	 * have empty elements anywhere, which are stepped over.
+	 *
+	 * Hashed names and inode numbers lie evenly in the range a table
+	 * covers, so the first probes go where the key would be if all did.
+	 * Which element is probed decides the time alone, not the answer.
 	 */
 	if (hammer2_base_ends_before(&base[i], key_beg))
 		++i;
@@ -5444,17 +5448,33 @@ hammer2_base_find(hammer2_chain_t *parent, hammer2_blockref_t *base, int count,
 	lo = 0;
 	hi = limit;
 	i = count;
+	klo = parent->bref.key;
+	khi = parent->bref.keybits < 64 ?
+	    klo + ((hammer2_key_t)1 << parent->bref.keybits) - 1 : ~0ULL;
+	guess = limit > HAMMER2_SET_COUNT ? 3 : 0;
 	while (lo < hi) {
-		mid = lo + (hi - lo) / 2;
+		if (guess && key_beg >= klo && key_beg <= khi) {
+			--guess;
+			shift = max(fls64(khi - klo) - 32, 0);
+			mid = lo + div64_u64(((key_beg - klo) >> shift) *
+			    (hi - lo), ((khi - klo) >> shift) + 1);
+		} else {
+			mid = lo + (hi - lo) / 2;
+		}
 		for (n = mid; n < hi; ++n)
 			if (base[n].type != HAMMER2_BREF_TYPE_EMPTY)
 				break;
 		if (n < hi && hammer2_base_ends_before(&base[n], key_beg)) {
 			lo = n + 1;
+			klo = base[n].key;
 			continue;
 		}
-		if (n < hi)
+		if (n < hi) {
 			i = n;
+			khi = base[n].key;
+			if (khi <= key_beg)	/* it holds the key */
+				break;
+		}
 		hi = mid;
 	}
 	if (i == count)
