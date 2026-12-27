@@ -361,7 +361,7 @@ want "gone: a save under an index block that cannot be read is told and not kill
 want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: (as expected|no fault injection on this kernel)$'
 want "create: one with no memory for its inode leaves no name" 'guest creations with no memory for the inode: (as expected|no fault injection on this kernel)$'
 want "no name: a sync inside a create refused its name, or a link its target, ends with it" 'guest no name beside a sync: ended 12 of 12,'
-h=$(sed -n 's/.*no name beside a sync: .* held \([0-9]*\) \([0-9]*\) \([0-9]*\) *$/\1 \2 \3/p' "$T"); set -- ${h:-0 0 0}
+h=$(sed -n 's/.*no name beside a sync: .* held \([0-9][0-9]*\) \([0-9][0-9]*\) \([0-9][0-9]*\) *$/\1 \2 \3/p' "$T"); set -- ${h:-0 0 0}
 [ "$2" -gt "$1" ] && [ "$3" -gt "$2" ] && echo "guest no name held for both" >> "$T"
 want "no name: both were met with the directory locked" 'guest no name held for both$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
