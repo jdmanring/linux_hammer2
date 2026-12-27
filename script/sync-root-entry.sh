@@ -285,7 +285,8 @@ if [ "$ARM" = window ]; then
 			[ "$n" = "$ROUNDS" ] || { cnr="mode $mode kind $kind: $n snapshots on media of $ROUNDS taken"; continue; }
 			if [ $kind = tree ]; then
 				a=$(sed -n "s/^  guest window mode $mode dev $d kind tree .* aimed \([0-9]*\) .*/\1/p" "$T")
-				[ "${a:-0}" = "$ROUNDS" ] || cnr="mode $mode kind tree: both moves landed in the hold in ${a:-no} rounds of $ROUNDS"
+				# The syncer's own sync, every 30 s, can take a round's place.
+				[ $((${a:-0} * 4)) -ge $((ROUNDS * 3)) ] || cnr="mode $mode kind tree: both moves landed in the hold in ${a:-no} rounds of $ROUNDS"
 			fi
 			if [ "$mode" = 0 ]; then
 				eval "ctl_$k=$f"
