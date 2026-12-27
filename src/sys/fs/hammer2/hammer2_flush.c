@@ -842,7 +842,9 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 				 * non-NULL pmp if mounted as a PFS.  We must
 				 * sync fields cached in the pmp? XXX
 				 */
-				hammer2_io_setdirty(chain->dio);
+				hammer2_io_setdirty(chain->dio,
+				    chain->bref.data_off,
+				    chain->bytes);	/* XXX Linux: which part */
 				ipdata = &chain->data->ipdata;
 				if (chain->pmp)
 					ipdata->meta.pfs_inum =

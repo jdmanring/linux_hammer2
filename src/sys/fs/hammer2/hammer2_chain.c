@@ -2082,7 +2082,8 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		    chain->data != NULL) {
 			KKASSERT(chain->dio != NULL);
 			chain->error = 0;
-			hammer2_io_setdirty(chain->dio);
+			hammer2_io_setdirty(chain->dio, chain->bref.data_off,
+			    chain->bytes);	/* XXX Linux: which part */
 			break;
 		}
 
@@ -2152,7 +2153,8 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		chain->data = (void *)bdata;
 		chain->dio = dio;
 		if (dedup_off == 0)
-			hammer2_io_setdirty(dio);
+			hammer2_io_setdirty(dio, chain->bref.data_off,
+			    chain->bytes);	/* XXX Linux: which part */
 		break;
 	default:
 		hpanic("bad blockref type %d", chain->bref.type);

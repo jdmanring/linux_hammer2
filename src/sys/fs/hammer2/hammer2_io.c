@@ -60,6 +60,7 @@
 
 #include <linux/bio.h>
 #include <linux/blkdev.h>
+#include <linux/buffer_head.h>
 #include <linux/highmem.h>
 #include <linux/mm.h>
 #include <linux/pagemap.h>
@@ -832,6 +833,68 @@ hammer2_io_putfast(hammer2_io_t *dio)
 }
 
 /*
+ * Linux: what changed of a block, in parts of 4 KiB.  A block is one folio
+ * with one buffer of 64 KiB, since that is the block size set on the device,
+ * and its writeback sends all of it for a 1 KiB inode or one 16 KiB table.
+ * The device mapping's writeback writes the dirty buffers of a folio, of
+ * whatever size they are, so a folio of which part changed is given buffers
+ * of 4 KiB and those of the part are marked.  No part named is the whole
+ * block, and so is a folio dirty without buffers.
+ */
+#define HAMMER2_DIO_PARTSIZE	4096
+#define HAMMER2_DIO_PARTS	(HAMMER2_PBUFSIZE / HAMMER2_DIO_PARTSIZE)
+
+/* dio->lock is held. */
+static void
+hammer2_io_setpart(hammer2_io_t *dio, hammer2_off_t lbase, int lsize)
+{
+	int off = (int)((lbase & ~HAMMER2_OFF_MASK_RADIX) - dio->pbase);
+
+	dio->parts |= GENMASK((off + lsize - 1) / HAMMER2_DIO_PARTSIZE,
+	    off / HAMMER2_DIO_PARTSIZE);
+}
+
+/*
+ * Mark the folio dirty where the dio is.  dio->lock is held, and it orders
+ * ahead of the folio's lock here as in folio_mark_dirty_lock().
+ */
+static void
+hammer2_io_mark(hammer2_io_t *dio, struct folio *folio)
+{
+	struct buffer_head *bh, *head;
+	uint32_t parts = dio->parts;
+
+	if (parts == 0 || parts == GENMASK(HAMMER2_DIO_PARTS - 1, 0) ||
+	    folio_size(folio) != HAMMER2_PBUFSIZE ||
+	    bdev_logical_block_size(file_bdev(dio->bdev_file)) >
+	    HAMMER2_DIO_PARTSIZE) {
+		if (!folio_test_dirty(folio) || folio_buffers(folio))
+			folio_mark_dirty_lock(folio);
+		return;
+	}
+
+	folio_lock(folio);
+	head = folio_buffers(folio);
+	if (!folio_test_dirty(folio) && (head == NULL ||
+	    (head->b_size != HAMMER2_DIO_PARTSIZE &&
+	    try_to_free_buffers(folio))))
+		create_empty_buffers(folio, HAMMER2_DIO_PARTSIZE,
+		    BIT(BH_Uptodate));
+	bh = head = folio_buffers(folio);
+	if (head == NULL || head->b_size != HAMMER2_DIO_PARTSIZE) {
+		folio_mark_dirty(folio);
+	} else {
+		do {
+			if (parts & 1)
+				mark_buffer_dirty(bh);
+			parts >>= 1;
+			bh = bh->b_this_page;
+		} while (bh != head);
+	}
+	folio_unlock(folio);
+}
+
+/*
  * Acquire the requested dio.
  * If DIO_GOOD is set the buffer already exists and is good to go.
  */
@@ -893,6 +956,7 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 			memset(hammer2_io_data(dio, lbase), 0, lsize);
 			fallthrough;
 		case HAMMER2_DOP_NEWNZ:
+			hammer2_io_setpart(dio, lbase, lsize);
 			atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
 			break;
 		default:
@@ -913,8 +977,10 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 		case HAMMER2_DOP_NEW:
 		case HAMMER2_DOP_NEWNZ:
 			error = hammer2_getblk_new(dio, op == HAMMER2_DOP_NEW);
-			if (error == 0)
+			if (error == 0) {
+				hammer2_io_setpart(dio, lbase, lsize);
 				atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
+			}
 			break;
 		default:
 			error = hammer2_bread(hmp, dio);
@@ -930,6 +996,7 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 				memset(hammer2_io_data(dio, lbase), 0, lsize);
 				fallthrough;
 			case HAMMER2_DOP_NEWNZ:
+				hammer2_io_setpart(dio, lbase, lsize);
 				atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
 				break;
 			default:
@@ -1013,8 +1080,8 @@ hammer2_io_putblk(hammer2_io_t **diop)
 		if ((orefs & (HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY)) ==
 		    (HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY) &&
 		    !hammer2_dev_in_error(dio->hmp) &&
-		    dio->folio && !folio_test_dirty(dio->folio))
-			folio_mark_dirty_lock(dio->folio);
+		    dio->folio)
+			hammer2_io_mark(dio, dio->folio);
 		hammer2_mtx_unlock(&dio->lock);
 		return;
 	}
@@ -1060,7 +1127,7 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	 */
 	if ((orefs & HAMMER2_DIO_GOOD) && folio) {
 		if (orefs & HAMMER2_DIO_DIRTY) {
-			folio_mark_dirty_lock(folio);
+			hammer2_io_mark(dio, folio);
 			if (orefs & HAMMER2_DIO_FLUSH) {
 				loff_t start = (loff_t)(dio->pbase - dio->dbase);
 
@@ -1098,6 +1165,7 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	/* Update iofree_count before disposing of the dio. */
 	atomic_add_int(&hmp->iofree_count, 1);
 
+	dio->parts = 0;		/* Linux */
 	KKASSERT(!(READ_ONCE(dio->refs) & HAMMER2_DIO_GOOD));
 	hammer2_mtx_unlock(&dio->lock);
 	/* Another process may come in and get/put this dio. */
@@ -1308,9 +1376,13 @@ hammer2_io_bwrite(hammer2_io_t **diop)
 }
 
 void
-hammer2_io_setdirty(hammer2_io_t *dio)
+hammer2_io_setdirty(hammer2_io_t *dio, hammer2_off_t lbase, int lsize)
 {
-	hammer2_io_setflags(dio, HAMMER2_DIO_DIRTY);
+	hammer2_mtx_ex(&dio->lock);
+	hammer2_io_setpart(dio, lbase, lsize);	/* Linux */
+	atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
+	memset(dio->good, 0, sizeof(dio->good));	/* Linux */
+	hammer2_mtx_unlock(&dio->lock);
 }
 
 void
