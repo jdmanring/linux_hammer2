@@ -1087,9 +1087,10 @@ hammer2_igetv(hammer2_inode_t *ip, int flags __maybe_unused,
     struct inode **vpp)
 {
 	struct super_block *sb;
-	struct inode *inode;
+	struct inode *inode, *fresh;
 	umode_t ifmt;
 	int vtype, ostate;
+	bool none;
 
 	KKASSERT(ip);
 	KKASSERT(ip->pmp);
@@ -1109,11 +1110,25 @@ hammer2_igetv(hammer2_inode_t *ip, int flags __maybe_unused,
 	 * other for good.  hammer2_iget_set() stores ip->vp with the lock
 	 * released, which is safe because the evicting inode cleared it
 	 * under the lock before the hash let a new one be inserted.
+	 *
+	 * With no ip->vp there is no inode to find, so the search that
+	 * iget5_locked() makes ahead of allocating one is passed over.  The
+	 * insert looks again, for one made or on its way out meanwhile.
 	 */
+	none = ip->vp == NULL;
 	ostate = hammer2_inode_lock_temp_release(ip);
-	inode = iget5_locked(sb, ip->meta.inum & HAMMER2_DIRHASH_USERMSK,
-	    hammer2_iget_test, hammer2_iget_set, ip);
+	fresh = none ? new_inode(sb) : NULL;
+	if (fresh)
+		inode = inode_insert5(fresh,
+		    ip->meta.inum & HAMMER2_DIRHASH_USERMSK,
+		    hammer2_iget_test, hammer2_iget_set, ip);
+	else
+		inode = iget5_locked(sb,
+		    ip->meta.inum & HAMMER2_DIRHASH_USERMSK,
+		    hammer2_iget_test, hammer2_iget_set, ip);
 	hammer2_inode_lock_temp_restore(ip, ostate);
+	if (fresh && inode != fresh)
+		iput(fresh);
 	if (inode == NULL)
 		return (ENOMEM);	/* Linux: positive, the VFS negates */
 
