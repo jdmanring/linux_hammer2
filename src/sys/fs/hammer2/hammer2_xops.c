@@ -1147,6 +1147,21 @@ fail:
 }
 
 /*
+ * Linux: an element joined the PFS or left it, and what a create noted of the
+ * inode numbers is no more so.  Counted, so that a create which looked before
+ * does not note it after.  Called once the elements read as they now are.
+ */
+void
+hammer2_inum_unclear(hammer2_pfs_t *pmp)
+{
+	smp_wmb();
+	hammer2_spin_ex(&pmp->list_spin);
+	WRITE_ONCE(pmp->inum_gen, pmp->inum_gen + 1);
+	WRITE_ONCE(pmp->inum_clear, 0);
+	hammer2_spin_unex(&pmp->list_spin);
+}
+
+/*
  * Create inode as above but leave it detached from the hierarchy.
  */
 void
@@ -1157,6 +1172,7 @@ hammer2_xop_inode_create_det(hammer2_xop_t *arg, void *scratch, int clindex)
 	hammer2_inode_t *pip, *iroot;
 	hammer2_pfs_t *pmp;		/* XXX Linux */
 	hammer2_key_t key_next, key_end, clear;
+	unsigned int gen;		/* XXX Linux */
 	int error;
 
 	pip = xop->head.ip1;
@@ -1174,6 +1190,8 @@ hammer2_xop_inode_create_det(hammer2_xop_t *arg, void *scratch, int clindex)
 	 * looked for.
 	 */
 	key_end = xop->lhc;
+	gen = READ_ONCE(pmp->inum_gen);
+	smp_rmb();	/* the elements are read after it, see below */
 	if (iroot->cluster.nchains == 1) {
 		clear = READ_ONCE(pmp->inum_clear);
 		key_end |= HAMMER2_INUM_RUN - 1;
@@ -1208,7 +1226,11 @@ hammer2_xop_inode_create_det(hammer2_xop_t *arg, void *scratch, int clindex)
 		hammer2_chain_drop(chain);
 		chain = NULL;
 	} else if (error == 0 && key_end != xop->lhc) {
-		WRITE_ONCE(pmp->inum_clear, xop->lhc);
+		/* not where an element joined, or came and went, meanwhile */
+		hammer2_spin_ex(&pmp->list_spin);
+		if (pmp->inum_gen == gen)
+			WRITE_ONCE(pmp->inum_clear, xop->lhc);
+		hammer2_spin_unex(&pmp->list_spin);
 	}
 	root = parent;
 create:

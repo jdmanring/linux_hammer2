@@ -1440,6 +1440,7 @@ struct hammer2_pfs {
 	hammer2_off_t		free_reserved;
 	hammer2_off_t		free_nominal;
 	hammer2_key_t		inum_clear;	/* Linux: no inode in the index from here to the end of its run */
+	unsigned int		inum_gen;	/* Linux: elements joined and left, list_spin */
 	hammer2_tid_t		modify_tid ____cacheline_aligned_in_smp; /* modify transaction id */
 	hammer2_tid_t		inode_tid;	/* inode allocator */
 	hammer2_inoq_head_t	syncq;		/* SYNCQ flagged inodes */
@@ -2160,6 +2161,7 @@ void hammer2_xop_lookup(hammer2_xop_t *, void *, int);
 void hammer2_xop_delete(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_mkdirent(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_create(hammer2_xop_t *, void *, int);
+void hammer2_inum_unclear(hammer2_pfs_t *);	/* Linux */
 void hammer2_xop_inode_create_det(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_create_ins(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_destroy(hammer2_xop_t *, void *, int);

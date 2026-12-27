@@ -6698,8 +6698,8 @@ hammer2_remote_register(hammer2_peer_t *peer, hammer2_dev_t *cdev,
 	pmp->pfs_hmps[j] = cdev;
 	pmp->pfs_attach[j] = atomic_fetchadd_64(&hammer2_attach_seq, 1) + 1;
 	iroot->cluster.nchains = j + 1;
-	WRITE_ONCE(pmp->inum_clear, 0);	/* its numbers are not from here */
 	hammer2_spin_unex(&iroot->cluster_spin);
+	hammer2_inum_unclear(pmp);	/* its numbers are not from here */
 	c->chain = NULL;
 	hammer2_spin_ex(&pmp->blockset_spin);
 	pmp->pfs_iroot_blocksets[j] = c->blockset;
@@ -6759,8 +6759,8 @@ hammer2_remote_detach(hammer2_pfs_t *pmp, int j, const char *why)
 	    --i)
 		;
 	iroot->cluster.nchains = i;
-	WRITE_ONCE(pmp->inum_clear, 0);	/* what it brought stays */
 	hammer2_spin_unex(&iroot->cluster_spin);
+	hammer2_inum_unclear(pmp);	/* what it brought stays */
 	hammer2_mtx_unlock(&iroot->lock);
 	WARN_ONCE(i == 0 && pmp->mp, "hammer2: a detach emptied a mounted cluster\n");
 
