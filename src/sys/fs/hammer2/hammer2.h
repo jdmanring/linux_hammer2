@@ -731,6 +731,7 @@ struct hammer2_xop_head {
 	hammer2_inode_t		*order_ip;	/* Linux: ordered, no dependency */
 	hammer2_inode_t		*order[5];	/* Linux: xop_sem held, by address */
 	int			norder;		/* Linux */
+	uint32_t		failed;		/* Linux: elements that fed an error */
 	unsigned int		cache_gen;	/* Linux: the PFS's at the alloc */
 };
 
@@ -1282,6 +1283,14 @@ struct hammer2_thread {
 	int			rescan_all;	/* the set overflowed */
 	int			rescan_now;	/* this pass compares every inode */
 	/*
+	 * XXX Linux: the passes still owed to a bit of hammer2_pfs.slave_missed.
+	 * They keep nothing for being newer than the master's unless it was
+	 * written at or after snap_cut: what the master refused is newer on
+	 * the slave.  Two, since snap_cut is the pass before's, and the first
+	 * is what moves it past the change.
+	 */
+	int			missed;
+	/*
 	 * XXX Linux: the highest PFS-root key this pass deferred.  Every inode
 	 * is a child of the root, and a deferred one is stamped by its own
 	 * scan, so a root rescan under rescan_now deferring every agreeing
@@ -1425,6 +1434,14 @@ struct hammer2_pfs {
 	unsigned int		slave_front_start;
 	unsigned int		slave_front_done;
 	/*
+	 * XXX Linux: a bit for each SLAVE element that was given a change some
+	 * elements made and some failed, whichever it did.  The inode's chain
+	 * sync stamps all with one transaction id, so no pass that trusts equal
+	 * ids finds the difference: the element's thread takes the bit and
+	 * compares every inode (hammer2_thread.missed).  Memory only.
+	 */
+	uint32_t		slave_missed;
+	/*
 	 * XXX Linux: synchronization passes reading this PFS as their source
 	 * snapshot.  Raised under hammer2_mntlk by the pass that took the
 	 * snapshot and dropped ahead of that pass's own delete of it; while
@@ -1488,6 +1505,7 @@ struct hammer2_pfs {
 
 #define HAMMER2_PMPF_SPMP	0x00000001
 #define HAMMER2_PMPF_EMERG	0x00000002
+#define HAMMER2_PMPF_ROOTREAD	0x00000004	/* Linux: iroot->meta read by a mount */
 #define HAMMER2_PMPF_WAITING	0x10000000
 
 #define HAMMER2_CHECK_NULL	0x00000001
@@ -1540,6 +1558,7 @@ extern unsigned long hammer2_folio_changed;
 extern unsigned long hammer2_io_large_folios;	/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)
 extern int hammer2_fail_alloc_after;	/* Linux */
+extern unsigned int hammer2_fail_alloc_dev;	/* Linux */
 extern int hammer2_debug_hpanic;	/* Linux */
 extern unsigned int hammer2_link_hold_ms;	/* Linux */
 extern unsigned int hammer2_volconf_hold_ms;	/* Linux */
@@ -1548,6 +1567,7 @@ extern unsigned int hammer2_seek_hold_ms;	/* Linux */
 extern unsigned int hammer2_pfsalloc_hold_ms;	/* Linux */
 extern unsigned int hammer2_check_hold_ms;	/* Linux */
 extern unsigned int hammer2_wsize_hold_ms;	/* Linux */
+extern unsigned int hammer2_noname_hold_ms;	/* Linux */
 extern unsigned int hammer2_blockdirty_hold_ms;	/* Linux */
 extern unsigned int hammer2_pfsalloc_walk_hold_ms;	/* Linux */
 extern unsigned int hammer2_snapshot_hold_ms;	/* Linux */
@@ -2065,6 +2085,7 @@ void hammer2_pfs_peer_dentries(hammer2_pfs_t *, struct super_block *);
 void hammer2_lease_thr_start(hammer2_pfs_t *);
 void hammer2_lease_reregister(hammer2_pfs_t *, int);	/* Linux */
 void hammer2_lease_p3_answer(hammer2_pfs_t *, unsigned int, int);	/* Linux */
+hammer2_tid_t hammer2_pfs_raise_inum(hammer2_pfs_t *, hammer2_tid_t); /* Linux */
 hammer2_tid_t hammer2_pfs_raise_tid_cut(hammer2_pfs_t *, int, hammer2_tid_t,
     hammer2_tid_t *);	/* Linux */
 int hammer2_lease_ask(hammer2_dev_t *, int, const struct uuid *, uint64_t,

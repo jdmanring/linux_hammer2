@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* The seek file of test/hammer2-seek.c, made and asked in separate runs.
  *
  * script/seek-matrix.sh needs the file to outlive the process that made

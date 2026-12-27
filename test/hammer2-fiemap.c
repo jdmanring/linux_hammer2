@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* fiemap on a HAMMER2 file.
  *
  * A Linux VFS operation this port did not carry.  It is not reachable

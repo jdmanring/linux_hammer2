@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* The cluster service daemon for the harness: what DragonFly's
  * `hammer2 service` does for the port, reduced to what stage 2b of
  * doc/CLUSTER_PROTOCOL_DESIGN.md reads.

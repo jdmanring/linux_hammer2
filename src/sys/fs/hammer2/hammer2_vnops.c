@@ -4,6 +4,9 @@
  * Copyright (c) 2022-2023 Tomohiro Kusumi <tkusumi@netbsd.org>
  * Copyright (c) 2011-2022 The DragonFly Project.  All rights reserved.
  *
+ * This code is derived from software contributed to The DragonFly Project
+ * by Matthew Dillon <dillon@dragonflybsd.org>
+ *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
  * are met:
@@ -659,7 +662,7 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 	hammer2_inode_t *dip = VTOI(dir), *nip;
 	struct inode *inode = NULL;
 	struct timespec64 ts;
-	hammer2_tid_t inum;
+	hammer2_tid_t inum, skip;
 	uint64_t mtime;
 	int error;
 
@@ -676,10 +679,20 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 		return (-ENAMETOOLONG);
 
 	hammer2_trans_init(dip->pmp, 0);
-	inum = hammer2_trans_newinum(dip->pmp);
-
 	hammer2_inode_lock(dip, 0);
-	nip = hammer2_inode_create_normal(dip, mode, rdev, idmap, inum, &error);
+	/*
+	 * Linux: a number that a file has is passed by, each time further, so
+	 * that a volume whose root names one too low is written again after a
+	 * few tries.  Upstream answers EEXIST for a name that is not there.
+	 */
+	for (skip = 1; ; skip <<= 1) {
+		inum = hammer2_trans_newinum(dip->pmp);
+		nip = hammer2_inode_create_normal(dip, mode, rdev, idmap, inum,
+		    &error);
+		if (error != HAMMER2_ERROR_EEXIST || skip > U32_MAX)
+			break;
+		hammer2_pfs_raise_inum(dip->pmp, inum + skip);
+	}
 	/*
 	 * Linux: a target the inode cannot hold leaves it here, as upstream's
 	 * hammer2_extend_file() has it leave.  page_symlink() goes straight to
@@ -693,23 +706,30 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 		nip->meta.op_flags &= ~HAMMER2_OPFLAG_DIRECTDATA;
 		error = hammer2_inode_chain_sync(nip);
 	}
-	if (error)
-		error = hammer2_error_to_errno(error);
-	else
-		error = hammer2_dirent_create(dip,
-		    (const char *)dentry->d_name.name,	/* Linux: u8 */
-		    dentry->d_name.len, nip->meta.inum, nip->meta.type);
 	if (error) {
-		if (nip) {
-			hammer2_inode_unlink_finisher(nip, NULL);
-			hammer2_inode_unlock(nip);
-			nip = NULL;
-		}
+		error = hammer2_error_to_errno(error);
 	} else {
+		/*
+		 * Linux: the VFS inode is made ahead of the name, where
+		 * upstream makes it after.  It can fail for want of memory,
+		 * and the name stayed in the directory with the caller told
+		 * that nothing was made.
+		 */
 		hammer2_inode_depend(dip, nip); /* before igetv */
 		error = hammer2_igetv(nip, 0, &inode);
+		if (error == 0)
+			error = hammer2_dirent_create(dip,
+			    (const char *)dentry->d_name.name,	/* Linux: u8 */
+			    dentry->d_name.len, nip->meta.inum,
+			    nip->meta.type);
+	}
+	if (nip) {
+		if (error)
+			hammer2_inode_unlink_finisher(nip, NULL);
 		hammer2_inode_unlock(nip);
 	}
+	if (error && inode)	/* Linux: evicted below, which removes it */
+		clear_nlink(inode);
 
 	if (error == 0 && target != NULL) {
 		/*
@@ -733,10 +753,10 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 				hprintf("inum %016llx: refused link kept\n",
 				    (unsigned long long)VTOI(inode)->meta.inum);
 			d_drop(dentry);	/* it says there is no such name */
-			iput(inode);
-			inode = NULL;
 		}
 	}
+	if (error && inode)
+		HAMMER2_DEBUG_HOLD(hammer2_noname_hold_ms, "no name");
 
 	if (error == 0) {
 		hammer2_update_time(&mtime);
@@ -753,6 +773,14 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 		d_instantiate(dentry, inode);		/* Linux */
 	}
 	hammer2_inode_unlock(dip);
+	/*
+	 * Linux: an inode that got no name goes with the directory unlocked.
+	 * Its eviction waits until the syncer has taken it off the SYNCQ, and
+	 * the syncer takes the directory's lock first, the two being queued
+	 * together.
+	 */
+	if (error && inode)
+		iput(inode);
 	hammer2_trans_done(dip->pmp, HAMMER2_TRANS_SIDEQ);
 
 	return (hammer2_vfs_errno(error));
@@ -2063,7 +2091,8 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 			filemap_invalidate_unlock(inode->i_mapping);
 		} else {
 			error = hammer2_zero_tail(inode, i_size_read(inode));
-			truncate_setsize(inode, attr->ia_size);
+			if (error == 0)	/* else grown in memory alone */
+				truncate_setsize(inode, attr->ia_size);
 		}
 		if (error)
 			return (error);

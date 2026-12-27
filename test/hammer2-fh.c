@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* The file-handle surface: name_to_handle_at(2) and open_by_handle_at(2).
  *
  * These two syscalls drive a filesystem's export_operations table, and they

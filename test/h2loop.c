@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* The deterministic loopback for the cluster transport.
  *
  * DragonFly's kernel never opens a cluster connection.  The userland

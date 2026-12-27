@@ -106,7 +106,10 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   directory reached the same name by a second route, the `fsync`'s flush
   moving the blockset the snapshot copies; the port moves it only on the
   sync's final flush now ("A root fsync moved the slot a snapshot
-  copies"). What earlier syncs, or DragonFly, already wrote stays
+  copies"). Up to 1.0.181 a restarted sync could also commit
+  a directory's move without the earlier move it depended on, and a crash
+  before the next sync then left the tree where no path reaches it.
+  What earlier syncs, or DragonFly, already wrote stays
   on the media: neither tree's `fsck_hammer2` reports it, and
   `script/h2-dangling.py` reads it from an unmounted image.
 - **A device that fails a write**: the volume commits nothing after the

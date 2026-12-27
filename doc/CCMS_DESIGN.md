@@ -580,8 +580,8 @@ stops at a design note of its own under the same rule.
   any revision, and the chain is where a range state would go. The
   `ccms_lock` in `hammer2_ccms.h` before `94491fa098` gives the lock a key
   range, `key_beg` to `key_end`
-  (`doc/research/primary/hammer2_ccms.h.deleted:171-172`), which is
-  consistent with one CST per range; the carried header keeps `ccms_cst`
+  (the DragonFly revision before `94491fa098`, `sys/vfs/hammer2/hammer2_ccms.h:171-172`),
+  which is consistent with one CST per range; the carried header keeps `ccms_cst`
   and no lock; neither version
   of the design document mentions a key range on the lock, and neither
   places the structure.

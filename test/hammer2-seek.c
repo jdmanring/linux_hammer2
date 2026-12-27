@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* SEEK_DATA and SEEK_HOLE on a HAMMER2 file.
  *
  * The failure this exists to catch is a wrong ANSWER, not a refusal.  A

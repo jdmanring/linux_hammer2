@@ -878,7 +878,11 @@ agreed on the key. A slave whose block fails its check code then fails a
 read the master served. A slave still holding an entry in a directory the
 master has emptied answers `ENOTEMPTY` to its removal, and the frontend
 takes its error path after the master has removed the name. The patch
-leaves an errored slave invalid and its error out.
+leaves an errored slave invalid and its error out. It does not make the
+slave's copy right: both elements are stamped with one transaction id
+after the change, so a slave that failed a part of it, or made a part its
+master failed, reads as current. This port keeps a bit for that in the
+PFS, which the patch leaves out.
 
 Driven on this port by `script/bad-copy.sh`. Not driven on DragonFly, whose
 own route to it was not read past this function.
@@ -1121,3 +1125,38 @@ asserts a parent where an inode removed since the scan has none. The file was
 read there through the forge API; DragonFly's bug tracker answers a script with
 a proof of work and was not searched. The three BSD ports carry no
 `hammer2_synchro.c`. Driven on this port alone, by `script/bad-copy.sh`.
+
+## hammer2_vfsops-next-inode-number-unmounted
+
+`dragonfly-hammer2_vfsops-next-inode-number-unmounted.md`, a finding with its
+repair in the text. DragonFly's head on 2026-12-26 (`2adb8d5c8e34`) writes the
+counter at every flush of a PFS root and sets it at the PFS's mount alone; both
+files were read there through the forge API. DragonFly's bug tracker was not
+searched, for the reason above. The three ports' heads that day (FreeBSD
+`3df307f7db9d`, NetBSD `64095c3947f2`, OpenBSD `a3747df96660`) hold the same two
+pieces and no `hammer2_synchro.c`. Driven on this port alone, by `script/inode-number.sh`.
+
+## hammer2_chain-create-after-failed-lookup
+
+`dragonfly-hammer2_chain-create-after-failed-lookup.md`, a finding without a
+patch, for DragonFly and the three ports. All four heads were read through the
+forge API on 2026-12-26 and hold every line the note names. DragonFly's bug
+tracker was not searched, for the reason above. Driven on this port alone, by
+`script/refused-writes.sh` and `script/bulkfree-badmap.sh`; of the six
+functions, the write of a file's block, the freemap's allocator and the
+slave thread's insert have a driver, and the three that make names and
+inodes were read. The insert is DragonFly's alone, read at
+`2adb8d5c8e34` (`sys/vfs/hammer2/hammer2_synchro.c:765`): the ports carry
+no such file.
+
+## hammer2_vnops-move-order-across-restart
+
+`dragonfly-hammer2_vnops-move-order-across-restart.md`, a finding with its
+repair in the text, for DragonFly and the three ports. All four heads were read
+through the forge API on 2026-12-26: none of the four renames marks a group,
+and all four restarts pass over a group that is not marked. DragonFly's bug
+tracker was not searched, for the reason above. Driven on this port alone, by
+`script/sync-root-entry.sh` with `H2_ROOT_KINDS=tree`, and there through the
+restart for the PFS root, which is this port's own
+("hammer2_vfsops-sync-root-bounded-restart"); the route the note gives for the
+other trees was read and not run.

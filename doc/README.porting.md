@@ -2128,6 +2128,37 @@ with no master in reach still fails as before. `script/bad-copy.sh`
 drives both ways in, a block that fails its check code on the slave and
 an entry the slave still holds under a directory the master has emptied.
 
+**A change that reached one of master and slave.** The inode's chain sync
+stamps every element with one transaction id, whether or not the change
+before it reached them all, so a slave that failed one, or that made one
+its master failed, reads as equal to the master and a pass that trusts
+equal ids verifies over the difference. An XOP records the elements that
+fed an error. Where some failed and some did not, the PFS carries a bit
+for each SLAVE (`hammer2_pfs.slave_missed`), and the slave's thread owes
+it two passes (`hammer2_thread.missed`) that compare every inode and are
+not skipped as idle. What the master refused is newer on the slave, and a
+snapshot pass keeps what is newer, so these two keep it only if it was
+written at or after the pass before's snapshot; the second pass's is past
+the change, and only that one may verify. A pass that fails counts for
+neither, so a slave with a block it cannot read has every inode compared
+at each poll until it is made again. The bit is in memory: a crash or an
+unmount before the second pass loses it. Upstream has no counterpart.
+
+**The next inode number.** Upstream keeps it in the PFS root, reads it
+into memory at the PFS's own mount and writes it back from memory at every
+flush of the root. A device mounted by another label runs the passes of a
+PFS nobody has mounted, and a snapshot pass flushes the master's root, so the
+flush wrote 0. The mount after it began at `HAMMER2_INODE_START` and gave
+new files the numbers of old ones: the create was refused, and an old file
+that was in memory lost its inode. The counter is now read where an element
+joins the PFS, in `hammer2_pfsalloc()`, and only ever raised. A create given
+a number that a file has draws another, twice as far on each time, so a
+volume that carries the 0 is written again without a repair; upstream
+asserts there. The settings of the root had the same shape: until a mount
+read them they were those of the element that joined first, which the
+pass's snapshot wrote over the master's. They are now a local MASTER's.
+`script/inode-number.sh` drives both.
+
 **An inode removed under a pass.** The thread holds no inode lock while
 it scans, so a frontend can remove an inode, and a sync can write the
 removal, before the pass comes to stamp it. The inode's cluster then
@@ -2672,6 +2703,16 @@ The readings and the controls are in the verification record, "A sync
 wrote the PFS root's entries ahead of their inodes", and
 `script/sync-root-entry.sh` is the check. The change is staged for
 upstream in `doc/upstream/`.
+
+A restart takes the PASS2 groups and leaves the others, which is right
+only while operations that depend on each other share an inode. Two moves
+of directories need not: `X/W/Z` to `q/Z` and then `X` to `q/Z/Y/X` are
+valid in that order alone, and the second committed without the first
+leaves X, W, Z and Y in a loop no path reaches. So the rename marks the
+group of a directory that changes its parent. It does not ask for a
+restart: with none, neither move is committed. The other trees can split
+the same pair by the restart they have for an inode met on the SYNCQ,
+which was read there and not run.
 
 ## What a cluster member keeps in memory is asked for again
 

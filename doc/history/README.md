@@ -51,3 +51,25 @@ were remapped through this file by unique prefix, and `test-history.sh`
 and `test-citations.sh` read 0 bad on the result. A `commit-msg` hook
 now runs the same checks when a commit is made, so the number cannot
 grow again behind the push gate.
+
+## The fourth rewrite, 2026-12-26
+
+Thirteen third-party documents were taken out of every commit: eight
+published papers, three pages of a Microsoft protocol specification,
+RFC 8881 and a design message from the DragonFly mailing list. They had
+been kept under `doc/research/primary/` since 2026-10-10, and their terms
+do not let this repository hand out copies. `doc/CCMS_REFERENCE.md` names
+each one by its web address.
+
+Every commit from the one that added them took a new hash. Nothing else
+changed: every commit was compared with its original, and the author, the
+dates, the message and the rest of the tree are the ones it had, except
+that a hash quoted in a message was renumbered with it. `v1.0.0` and
+`v1.0.4` are older than the documents and did not move.
+
+The hashes cited in the documents and scripts were remapped. Two kinds
+were left as written: a hash that is part of a kept output's file name
+(`prepush-6a5b0476.out`), since the file keeps its name, and those in the
+captured logs in this directory. The map from old to new is not published,
+since its left column would point at the commits that held the documents. A
+clone made before this date keeps the old history until it is made again.

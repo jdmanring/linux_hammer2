@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* Two roles in one static binary, chosen by whether /hammer2.ko exists.
  *
  * In the initramfs it loads the module, mounts the HAMMER2 volume as the

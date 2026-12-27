@@ -182,7 +182,7 @@ line` in the tree's BSD indent. No category is new.
 
 1,550 to 1,555 when the remote element's end became an allowlist in
 `hammer2_remote_end()` and a fed chain's error was limited to the media
-errors a chain carries, at `982c4ea`: four `return (x);` and one
+errors a chain carries, at `ed0e6c0`: four `return (x);` and one
 prototype argument on a continuation line, one more `no spaces at the
 start of a line`, in the port's own file. No category is new. The move was recorded five days after the
 commit that made it, because the gate exits 2 on a machine without a
@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:7153`), the same form checkpatch reads at
+(`hammer2_remote.c:7157`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -369,10 +369,10 @@ the walk with the scan on one file: one more `return (x);`. No category is
 new.
 
 1,656 to 1,659 with the first audit round's fixes to the seek: the walk's
-depth argument, `hammer2_xops.c:1750`, is a continuation-line indent; the
+depth argument, `hammer2_xops.c:1923`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:2586`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:2646`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -875,12 +875,18 @@ lock: two continuation lines indented by four spaces, the second line of
 2,126 to 2,128 with a data block resized in one allocation: two more
 `return (x);`, the tree's BSD style. No category is new.
 
-2,128 to 2,152 with the speed series: seven prototype arguments without a
-name, three `return (x);`, eleven continuation lines indented by four spaces
-and one positive `ENOMEM`, all the tree's BSD style in code the series wrote,
-less one typedef; and in two files that already had each, a `static __inline`
-in `hammer2_io.c` and a macro of `hammer2_rb.h` written as that file's others
-are, with one more line continuation and one more space ahead of a tab. No category is new.
+2,128 to 2,130 with the callers that read an inode's chain testing its error:
+one more `return (x);` and one more assignment inside an `if`, the core's own
+form. No category is new.
+2,130 to 2,133 with the next inode number read as an element joins: two
+unnamed prototype arguments and one parenthesized `return`.
+2,133 to 2,194 with the speed series: 33 prototype arguments without a
+name, seven `return (x);`, eighteen continuation lines indented by four
+spaces and one positive `ENOMEM`, all the tree's BSD style in code the
+series wrote, less one typedef; and in two files that already had each, a
+`static __inline` in `hammer2_io.c` and a macro of `hammer2_rb.h` written as
+that file's others are, with one more line continuation and one more space
+ahead of a tab. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
@@ -1482,7 +1488,7 @@ takes the out-of-line `memset()` and sparse sizes the bulkfree scan's
 6 MiB heap bitmap clear against its stack heuristic, a finding the
 kbuild pass never shows.
 
-Read again on 2026-10-16 at `4e20bad`: `W=1` printed
+Read again on 2026-10-16 at `9139309`: `W=1` printed
 `-Wmissing-format-attribute` once per inclusion of `hammer2_os.h`, on
 `lwkt_create()`'s format string, a flag the syntax gate's W=1 subset
 did not carry, so the gate had been green across it since the shim was
@@ -1494,7 +1500,7 @@ whose two uses sit under `#if KDMSG_DEBUG` as DragonFly wrote them, so
 the macro is defined and unused in every build that does not set it.
 sparse over the same build reports nothing.
 
-Read again on 2026-11-05 at `f09e415`, for N10.6: `make C=2` with sparse
+Read again on 2026-11-05 at `03e6855`, for N10.6: `make C=2` with sparse
 v0.6.5-rc1 checked all 22 files and printed nothing, and a kernel pointer
 handed to `copy_to_user()` at the end of `hammer2_vnops.c`, after every
 include, was reported there, so that silence is sparse reading the files

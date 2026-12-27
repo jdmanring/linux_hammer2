@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* Mixed load on a HAMMER2 volume: mapped writers, write-then-fsync
  * writers, fdatasync batchers and readers, all on one set of files at
  * once, for a fixed time or a fixed number of cell writes.

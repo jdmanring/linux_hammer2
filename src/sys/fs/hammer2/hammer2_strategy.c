@@ -4,6 +4,9 @@
  * Copyright (c) 2022-2023 Tomohiro Kusumi <tkusumi@netbsd.org>
  * Copyright (c) 2011-2022 The DragonFly Project.  All rights reserved.
  *
+ * This code is derived from software contributed to The DragonFly Project
+ * by Matthew Dillon <dillon@dragonflybsd.org>
+ *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
  * are met:
@@ -1032,6 +1035,8 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 		goto failed;
 	}
 
+	if (chain == NULL && *errorp)	/* XXX Linux: no hole, a failed read */
+		goto failed;
 	if (chain == NULL) {
 		/*
 		 * We found a hole, create a new chain entry.
@@ -2189,6 +2194,12 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 		 * is last.
 		 */
 		hammer2_xop_feed(&xop->head, NULL, clindex, HAMMER2_ERROR_EIO);
+		goto done;
+	}
+	if (parent->error) {	/* XXX Linux: unread, it has no data to follow */
+		hammer2_xop_feed(&xop->head, NULL, clindex, parent->error);
+		hammer2_chain_unlock(parent);
+		hammer2_chain_drop(parent);
 		goto done;
 	}
 	folio = NULL; /* safety, illegal to access after unlock */

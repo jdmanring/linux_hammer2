@@ -97,7 +97,7 @@ fi
 # `30c92ab` is the commit on main, and seven more) with nothing reading
 # them: each resolved on the machine that wrote it and in a fresh clone
 # resolves to nothing. A token is 7 to 40 hex digits, digits alone
-# included, since a hash can be all digits (`3716052` pins a row); a token
+# included, since a hash can be all digits (`434bca4` pins a row); a token
 # that is no commit object here, a decimal count, a module's sha256 or
 # another repository's head (DragonFly's and Kusumi's are cited by hash),
 # is left alone. That is the floor, and a fresh clone is its common case:
@@ -140,8 +140,11 @@ docs=$(git ls-files -- '*.md' 'doc/*.txt' | grep -v -e '-rewrite-commit-map\.txt
 # what the listing holds and the population does not, by name: the two maps
 printf '%s\n' "$docs" > "$hobj/docs"
 hleft=$(git ls-files -- '*.md' 'doc/*.txt' | grep -v -x -F -f "$hobj/docs")
+# A hash after a `-` or a `{` is part of a kept output's file name
+# (`prepush-6a5b0476.out`).  The file keeps its name through a rewrite, so the
+# hash in it is not a citation and is left out; the control holds one.
 hist_tokens() {	# files as arguments; every hex token of 7 to 40 digits, once
-	grep -o -h -E '\b[0-9a-f]{7,40}\b' "$@" | LC_ALL=C sort -u
+	sed -E 's/[-{][0-9a-f]{7,40}\b/ /g' "$@" | grep -o -E '\b[0-9a-f]{7,40}\b' | LC_ALL=C sort -u
 }
 hist_commits() {	# tokens on stdin; the commit objects among them, as full ids, once
 	git cat-file --batch-check 2>/dev/null | awk '$2 == "commit" { print $1 }' | LC_ALL=C sort -u
@@ -161,8 +164,11 @@ hist_done() { unset GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES; rm -r
 	echo "  FAIL control: HEAD read as off its own history." >&2
 	hist_done; exit 1; }
 hc12=$(git rev-parse --short=12 "$hctl")
-printf 'control: %s cited beside 1234567 and %s here\n' "$hctl" "$hc12" > "$hobj/ctl.txt"
+printf 'control: %s cited beside 1234567 and %s here, run-abcdef7.out\n' "$hctl" "$hc12" > "$hobj/ctl.txt"
 got=$(hist_tokens "$hobj/ctl.txt" | tr '\n' ' ')
+case " $got " in
+*" abcdef7 "*) echo "  FAIL control: a hash in a kept output's file name was read as cited." >&2; hist_done; exit 1 ;;
+esac
 for t in "$hctl" "$hc12" 1234567; do
 	case " $got " in
 	*" $t "*) ;;

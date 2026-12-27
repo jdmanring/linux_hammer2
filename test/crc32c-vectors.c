@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* Test vector for HAMMER2's CRC-32 check, from the CRC-32C (Castagnoli)
  * reference value for the standard "123456789" input.
  *

@@ -1878,10 +1878,11 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * has ended, or one whose VERIFIED or commit failed.  The pass is
 	 * pruned to nothing and its VERIFIED covers the asker.  Nor does the
 	 * first pass of a term among three or more members: the root compared
-	 * was another source's.
+	 * was another source's.  Nor does one asked to compare every inode.
 	 */
 	hammer2_spin_sh(&pmp->blockset_spin);
 	idle = !held && !(many && dterm < lterm) && !thr->hinted &&
+	    !thr->rescan_all &&
 	    (bcmp(&pmp->pfs_iroot_blocksets[m], &thr->last_blockset,
 	    sizeof(thr->last_blockset)) == 0);
 	hammer2_spin_unsh(&pmp->blockset_spin);
@@ -2199,7 +2200,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			 * whose tids it left equal to the master's over a kept
 			 * or failed key (hammer2_thread.rescan), went with the
 			 * thread, so this pass compares every inode once.
-			 * Measured on be419379: a key the master punched, kept
+			 * Measured on 0b1a0a9c: a key the master punched, kept
 			 * by the first pass after a restart, survived a second
 			 * restart under an inode reading the master's tid, and
 			 * the pass after it verified with the stale block in
@@ -2486,6 +2487,11 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 */
 	verified = (error == 0 && list->acted == 0 && list->failed == 0 &&
 	    list->kept_cut == 0);
+	/* XXX Linux: see hammer2_thread.missed */
+	if (thr->missed && error == 0 && list->failed == 0)
+		--thr->missed;
+	if (thr->missed)
+		verified = 0;
 	/*
 	 * XXX Linux: 1b.  A narrowed verification stands only if no slot was
 	 * detached since the pass began: a detach opens the read-write gates,
@@ -2578,23 +2584,16 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * to it before the level and the commit, whose flush writes it
 		 * to this root.
 		 */
-		hammer2_tid_t cur, want, old;
+		hammer2_tid_t want, old;
 
 		hammer2_inode_lock(snap_pmp->iroot, HAMMER2_RESOLVE_SHARED);
 		want = snap_pmp->iroot->meta.pfs_inum;
 		hammer2_inode_unlock(snap_pmp->iroot);
-		cur = READ_ONCE(pmp->inode_tid);
-		while (cur < want) {
-			old = cmpxchg64(&pmp->inode_tid, cur, want);
-			if (old == cur) {
-				if (hammer2_debug & 0x8000)
-					kprintf("syncsnap: inode numbers clindex %d from %016llx to %016llx\n",
-					    idx, (unsigned long long)cur,
-					    (unsigned long long)want);
-				break;
-			}
-			cur = old;
-		}
+		old = hammer2_pfs_raise_inum(pmp, want);
+		if (old < want && (hammer2_debug & 0x8000))
+			kprintf("syncsnap: inode numbers clindex %d from %016llx to %016llx\n",
+			    idx, (unsigned long long)old,
+			    (unsigned long long)want);
 	}
 	if (verified) {
 		/*
@@ -3056,10 +3055,25 @@ hammer2_primary_sync_thread(void *arg)
 				    thr->clindex);
 				error = 0;
 			} else {
+				/* XXX Linux: see hammer2_pfs.slave_missed */
+				if (READ_ONCE(thr->pmp->slave_missed) &
+				    (1U << thr->clindex)) {
+					atomic_clear_32(&thr->pmp->slave_missed,
+					    1U << thr->clindex);
+					thr->missed = 2;
+					pr_info_ratelimited("hammer2: sync clindex %d: a change reached one of master and slave alone, comparing every inode\n",
+					    thr->clindex);
+				}
+				if (thr->missed)
+					thr->rescan_all = 1;
 				if (hammer2_sync_snapshot)
 					error = hammer2_sync_pass_snap(thr, &list);
 				else
 					error = hammer2_sync_pass_live(thr, &list);
+				/* XXX Linux: snap_cut is no part of a live pass */
+				if (!hammer2_sync_snapshot && error == 0 &&
+				    list.failed == 0)
+					thr->missed = 0;
 				hammer2_pfs_wend(wg);
 			}
 		}
@@ -3516,6 +3530,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			if (thr->p3 && chain && slave_tid >= thr->p3_cut)
 				want_update = 1;
 			if (snap && !isroot && chain && slave_tid > sync_tid &&
+			    !(thr->missed && slave_tid < thr->snap_cut) &&
 			    !thr->p3) {
 				want_update = 0;
 				++list->kept;
@@ -3870,7 +3885,7 @@ next_piece:
 				 * compared.  Advancing the source as well passed over
 				 * one source key per kept key, which the next compare
 				 * then read as absent.  The loop the revert of the
-				 * first guard recorded (36d664b, 180 keys re-attempted
+				 * first guard recorded (4c4d348, 180 keys re-attempted
 				 * 69 times each, EAGAIN on every pass) repeated across
 				 * passes: in that tree the slave-side error rolled up
 				 * into merror withheld the stamp, read from its code,
@@ -3976,6 +3991,8 @@ next_piece:
 #endif
 			}
 		} else if (n == 0 && snap && !thr->p3 &&
+			   !(thr->missed &&
+			     chain->bref.modify_tid < thr->snap_cut) &&
 			   chain->bref.modify_tid > focus->bref.modify_tid) {
 			/*
 			 * XXX Linux: the slave's chain is newer than the
@@ -4666,6 +4683,14 @@ hammer2_sync_insert(hammer2_thread_t *thr,
 				     HAMMER2_LOOKUP_NODIRECT |
 				     HAMMER2_LOOKUP_ALWAYS);
 	KKASSERT(chain == NULL);
+	/*
+	 * XXX Linux: a lookup that failed stopped at a block it could not
+	 * read, and nothing is created below one.  The local scan ends there
+	 * as well, so each of the master's keys beneath it comes here, fails,
+	 * and leaves the pass unverified.
+	 */
+	if (error)
+		goto failed;
 
 	/*
 	 * XXX Linux: a block beneath an inode whose data is embedded.  The

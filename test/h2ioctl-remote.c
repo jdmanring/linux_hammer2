@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* The copyinfo[] ioctls driven past every edge of their fields.
  *
  * HAMMER2IOC_REMOTE_SCAN, _ADD, _DEL and _REP read and write the rows of

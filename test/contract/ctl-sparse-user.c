@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /*
  * Negative control for test-syntax.sh's sparse pass: a kernel pointer
  * handed to copy_to_user() compiles clean under both compilers and must

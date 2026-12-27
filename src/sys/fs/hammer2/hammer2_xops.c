@@ -516,6 +516,10 @@ hammer2_xop_nrename(hammer2_xop_t *arg, void *scratch, int clindex)
 			parent = NULL;
 			goto done;
 		}
+		if ((error = chain->error) != 0) {	/* XXX Linux: no data */
+			parent = NULL;
+			goto done;
+		}
 		if (chain->data->ipdata.meta.type == HAMMER2_OBJTYPE_DIRECTORY &&
 		    (error = checkdirempty(NULL, chain, clindex)) != 0) {
 			KKASSERT(error != HAMMER2_ERROR_EAGAIN);
@@ -863,8 +867,8 @@ hammer2_xop_lookup(hammer2_xop_t *arg, void *scratch, int clindex)
 		else
 			error = HAMMER2_ERROR_ENOENT;
 	}
+done:	/* XXX Linux: above the feed, or a gone element never answers */
 	hammer2_xop_feed(&xop->head, chain, clindex, error);
-done:
 	if (chain) {
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
@@ -906,8 +910,8 @@ hammer2_xop_delete(hammer2_xop_t *arg, void *scratch, int clindex)
 	if (chain)
 		error = hammer2_chain_delete(parent, chain, xop->head.mtid,
 		    HAMMER2_DELETE_PERMANENT);
+done:	/* XXX Linux: as in hammer2_xop_lookup() */
 	hammer2_xop_feed(&xop->head, NULL, clindex, error);
-done:
 	if (chain) {
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
@@ -1043,6 +1047,8 @@ hammer2_xop_inode_mkdirent(hammer2_xop_t *arg, void *scratch, int clindex)
 		error = HAMMER2_ERROR_EEXIST;
 		goto fail;
 	}
+	if (error)	/* XXX Linux: unread, the name may be there */
+		goto fail;
 
 	/*
 	 * We may be able to embed the directory entry directly in the
@@ -1116,6 +1122,8 @@ hammer2_xop_inode_create(hammer2_xop_t *arg, void *scratch, int clindex)
 		error = HAMMER2_ERROR_EEXIST;
 		goto fail;
 	}
+	if (error)	/* XXX Linux: unread, the name may be there */
+		goto fail;
 
 	error = hammer2_chain_create(&parent, &chain, NULL, xop->head.ip1->pmp,
 	    HAMMER2_METH_DEFAULT, xop->lhc, 0, HAMMER2_BREF_TYPE_INODE,
@@ -1154,7 +1162,7 @@ fail:
 void
 hammer2_inum_unclear(hammer2_pfs_t *pmp)
 {
-	smp_wmb();
+	smp_wmb();	/* pairs with hammer2_xop_inode_create_det()'s */
 	hammer2_spin_ex(&pmp->list_spin);
 	WRITE_ONCE(pmp->inum_gen, pmp->inum_gen + 1);
 	WRITE_ONCE(pmp->inum_clear, 0);
@@ -1225,7 +1233,9 @@ hammer2_xop_inode_create_det(hammer2_xop_t *arg, void *scratch, int clindex)
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
 		chain = NULL;
-	} else if (error == 0 && key_end != xop->lhc) {
+	} else if (error) {	/* XXX Linux: unread, the name may be there */
+		goto fail;
+	} else if (key_end != xop->lhc) {
 		/* not where an element joined, or came and went, meanwhile */
 		hammer2_spin_ex(&pmp->list_spin);
 		if (pmp->inum_gen == gen)
@@ -1630,6 +1640,11 @@ hammer2_xop_inode_chain_sync(hammer2_xop_t *arg, void *scratch, int clindex)
 			hammer2_chain_drop(parent);
 			parent = hammer2_inode_chain(xop->head.ip1, clindex,
 			    HAMMER2_RESOLVE_ALWAYS);
+			/* XXX Linux: gone, or its block unread since */
+			if (parent == NULL || parent->error) {
+				error = HAMMER2_ERROR_EIO;
+				goto done;
+			}
 			hprintf("truncate reset on '%s'\n",
 			    parent->data->ipdata.filename);
 		}

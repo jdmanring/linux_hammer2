@@ -173,7 +173,7 @@ fi
 # maintainer's machine on 2026-11-01.
 # The tree chosen above is the guest's, which is a -tls build today, and
 # a module built only there can call into the handshake upcall where a
-# kernel without it cannot link: 3e3a8c9 shipped that way, green, and a
+# kernel without it cannot link: f0a6443 shipped that way, green, and a
 # hostile audit found it by building against the plain tree. So the plain
 # tree of record is built too, when it is a different tree, and first, so
 # the build left behind is the chosen tree's.

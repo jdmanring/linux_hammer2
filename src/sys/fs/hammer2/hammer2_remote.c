@@ -5896,8 +5896,10 @@ hammer2_lease_elect_again(const struct uuid *clid, unsigned int ticket)
 	pmp = hammer2_lease_elect_pfs(clid, ticket);
 	if (pmp && pmp->mp && pmp->iroot)
 		return (pmp);
-	if (pmp)
+	if (pmp) {
 		pmp->lease_electing = 0;
+		pmp->lease_p3 = 0;	/* or every later pass ends for it */
+	}
 	hammer2_lk_unlock(&hammer2_mntlk);
 	return (NULL);
 }
@@ -7313,8 +7315,10 @@ hammer2_remote_reconcile(struct work_struct *work)
 	if ((peer->iocom.flags & KDMSG_IOCOMF_PROTO2) == 0)
 		return;
 	cand = kcalloc(HAMMER2_REMOTE_NCAND, sizeof(*cand), GFP_KERNEL);
-	if (cand == NULL)
+	if (cand == NULL) {	/* tried again, no span may come to ask */
+		mod_delayed_work(system_dfl_wq, &rm->regwork, HZ);
 		return;
+	}
 
 	/* The connection device, made at the link's first registration. */
 	spin_lock(&rm->lock);
@@ -7324,6 +7328,10 @@ hammer2_remote_reconcile(struct work_struct *work)
 	spin_unlock(&rm->lock);
 	if (cdev == NULL) {
 		ncdev = hammer2_remote_dev_alloc(peer);
+		if (ncdev == NULL) {
+			requeue = 1;
+			delay = HZ;
+		}
 		spin_lock(&rm->lock);
 		if (ncdev && rm->state == HAMMER2_REMOTE_OPEN &&
 		    rm->cdev == NULL) {

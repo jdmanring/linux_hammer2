@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /* Per-operation latency on a HAMMER2 file: random reads and fsync.
  *
  * Every performance number this tree had was sequential.  Sequential

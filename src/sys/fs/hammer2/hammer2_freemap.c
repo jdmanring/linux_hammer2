@@ -209,7 +209,9 @@ hammer2_freemap_alloc(hammer2_chain_t *chain, size_t bytes)
 	 * paths behind one are run by counting allocations and refusing
 	 * every one past the module parameter, as a full freemap would.
 	 */
-	if (hammer2_fail_alloc_after &&
+	if (hammer2_fail_alloc_after && (hammer2_fail_alloc_dev == 0 ||
+	    hammer2_fail_alloc_dev == new_encode_dev(
+	    TAILQ_FIRST(&hmp->devvp_list)->devno)) &&
 	    __atomic_fetch_add(&hammer2_alloc_count, 1, __ATOMIC_RELAXED) >=
 	    hammer2_fail_alloc_after) {
 		/*
@@ -317,7 +319,10 @@ hammer2_freemap_try_alloc(hammer2_chain_t **parentp, hammer2_blockref_t *bref,
 
 	chain = hammer2_chain_lookup(parentp, &key_dummy, key, key + l1mask,
 	    &error, HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_MATCHIND);
-	if (chain == NULL) {
+	if (chain == NULL && error) {	/* XXX Linux: unread, not missing */
+		hprintf("error %d looking up the leaf at data_off %016llx\n",
+		    error, (long long)bref->data_off);
+	} else if (chain == NULL) {
 		/*
 		 * Create the missing leaf, be sure to initialize
 		 * the auxillary freemap tracking information in

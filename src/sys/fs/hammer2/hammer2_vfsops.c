@@ -347,6 +347,13 @@ module_param_named(check_hold_ms, hammer2_check_hold_ms, uint, 0644);
 unsigned int hammer2_wsize_hold_ms;
 module_param_named(wsize_hold_ms, hammer2_wsize_hold_ms, uint, 0644);
 /*
+ * XXX Linux: a hold in hammer2_vop_ncreate() where the inode was made and
+ * its name or target refused, with the directory still locked, so a sync
+ * can be aimed there.  Debug build only; zero holds nothing.
+ */
+unsigned int hammer2_noname_hold_ms;
+module_param_named(noname_hold_ms, hammer2_noname_hold_ms, uint, 0644);
+/*
  * XXX Linux: a hold in hammer2_block_dirty() after it has read the file's
  * size and before it makes or dirties a folio, so a truncation can be
  * aimed between the two.  Debug build only; zero holds nothing.
@@ -724,6 +731,9 @@ static int hammer2_debug_syncs;
 int hammer2_fail_alloc_after;
 int hammer2_alloc_count;
 module_param_named(fail_alloc_after, hammer2_fail_alloc_after, int, 0644);
+/* Linux: the st_rdev of the one device that counts and refuses, 0 for all */
+unsigned int hammer2_fail_alloc_dev;
+module_param_named(fail_alloc_dev, hammer2_fail_alloc_dev, uint, 0644);
 /* Linux: what it has counted, so that a test can begin again at zero */
 module_param_named(fail_alloc_seen, hammer2_alloc_count, int, 0644);
 /*
@@ -950,6 +960,10 @@ module_param_named(sync_interflush, hammer2_sync_interflush, int, 0644);
  * root's unlock; a harness writes 0 to each before a run.  Debug build
  * only.
  */
+/* Linux: 0 leaves the next inode number to the PFS's mount, as upstream does */
+static int hammer2_inum_seed = 1;
+module_param_named(inum_seed, hammer2_inum_seed, int, 0644);
+#define HAMMER2_INUM_SEED	READ_ONCE(hammer2_inum_seed)
 static int hammer2_rootsync_mode = 1;
 module_param_named(rootsync_mode, hammer2_rootsync_mode, int, 0644);
 static int hammer2_rootsync_free = 8;
@@ -974,6 +988,7 @@ module_param_named(rootsync_hold_max_ns, hammer2_rootsync_hold_max_ns, ulong,
 #define HAMMER2_ROOTSYNC_MODE	READ_ONCE(hammer2_rootsync_mode)
 #define HAMMER2_ROOTSYNC_FREE	READ_ONCE(hammer2_rootsync_free)
 #else
+#define HAMMER2_INUM_SEED	1
 #define HAMMER2_ROOTSYNC_MODE	1
 #define HAMMER2_ROOTSYNC_FREE	8
 #endif
@@ -1060,6 +1075,26 @@ hammer2_pfs_raise_tid(hammer2_pfs_t *pmp, hammer2_tid_t tid)
 }
 
 /*
+ * Linux: raise the PFS's next inode number to inum, never lower it, and
+ * answer the number it had.
+ */
+hammer2_tid_t
+hammer2_pfs_raise_inum(hammer2_pfs_t *pmp, hammer2_tid_t inum)
+{
+	hammer2_tid_t cur, old;
+
+	cur = READ_ONCE(pmp->inode_tid);
+	while (cur < inum) {
+		old = cmpxchg64(&pmp->inode_tid, cur, inum);
+		if (old == cur)
+			break;
+		cur = old;
+	}
+
+	return (cur);
+}
+
+/*
  * Linux: rule 1 of doc/LEASE_PROTOCOL_DESIGN.md, section 7.  Before a
  * promoted member's first write in its term its transaction id goes past
  * the recorded cut and past every tid its element's root reads, the root's
@@ -1082,7 +1117,7 @@ hammer2_pfs_raise_tid_cut(hammer2_pfs_t *pmp, int idx, hammer2_tid_t cut,
 	hammer2_inode_unlock(pmp->iroot);
 	if (chain) {
 		root = chain->bref.modify_tid;
-		if (chain->data) {
+		if (chain->error == 0) {	/* a bad block's ids are not read */
 			bset = chain->data->ipdata.u.blockset.blockref;
 			for (i = 0; i < HAMMER2_SET_COUNT; ++i)
 				root = max(root, bset[i].modify_tid);
@@ -1292,6 +1327,35 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		bset = chain->data->ipdata.u.blockset.blockref;
 		for (i = 0; i < HAMMER2_SET_COUNT; ++i)
 			hammer2_pfs_raise_tid(pmp, bset[i].modify_tid);
+
+		/*
+		 * XXX Linux: and its next inode number, which upstream seeds
+		 * at the PFS's own mount.  A flush of the root writes the
+		 * counter over the number on media (hammer2_flush.c), and a
+		 * pass on a device mounted by another label flushes it: that
+		 * wrote 0, the mount after it began at HAMMER2_INODE_START,
+		 * and a create took the number, and the inode, of a file
+		 * that was there.  A connection's element is left to the pass
+		 * that copies it, which raises the counter to what it copied.
+		 */
+		if (HAMMER2_INUM_SEED && !hammer2_dev_is_conn(chain->hmp))
+			hammer2_pfs_raise_inum(pmp, max_t(hammer2_tid_t,
+			    HAMMER2_INODE_START,
+			    chain->data->ipdata.meta.pfs_inum + 1));
+
+		/*
+		 * XXX Linux: a pass's snapshot also writes the root's settings
+		 * from memory to every element, and those were the first
+		 * joined element's: a SLAVE that was away put an old mode over
+		 * the MASTER's.  Until a mount reads them they are a local
+		 * MASTER's, of two the one changed last.
+		 */
+		if (ripdata && !hammer2_dev_is_conn(chain->hmp) &&
+		    (pmp->flags & HAMMER2_PMPF_ROOTREAD) == 0 &&
+		    pmp->pfs_types[j] == HAMMER2_PFSTYPE_MASTER &&
+		    (iroot->meta.pfs_type != HAMMER2_PFSTYPE_MASTER ||
+		    iroot->meta.ctime < ripdata->meta.ctime))
+			iroot->meta = ripdata->meta;
 
 		/*
 		 * If the PFS is already mounted we must account
@@ -2848,7 +2912,7 @@ next_hmp:
 	 * so one attempt is the whole loop and a failure fails the mount.
 	 */
 	hammer2_inode_lock(pmp->iroot, 0);
-	if (pmp->inode_tid == 0) {
+	if ((pmp->flags & HAMMER2_PMPF_ROOTREAD) == 0) {
 		hammer2_xop_ipcluster_t *ixop;
 		const hammer2_inode_meta_t *meta;
 
@@ -2864,10 +2928,10 @@ next_hmp:
 		if (error == 0) {
 			meta = &hammer2_xop_gdata(&ixop->head)->ipdata.meta;
 			pmp->iroot->meta = *meta;
-			pmp->inode_tid = meta->pfs_inum + 1;
+			hammer2_pfs_raise_inum(pmp, max_t(hammer2_tid_t,
+			    HAMMER2_INODE_START, meta->pfs_inum + 1));
 			hammer2_xop_pdata(&ixop->head);
-			if (pmp->inode_tid < HAMMER2_INODE_START)
-				pmp->inode_tid = HAMMER2_INODE_START;
+			atomic_set_int(&pmp->flags, HAMMER2_PMPF_ROOTREAD);
 			hammer2_pfs_raise_tid(pmp,	/* Linux */
 			    ixop->head.cluster.focus->bref.modify_tid);
 			debug_hprintf("PFS nextino %016llx mod %016llx\n",

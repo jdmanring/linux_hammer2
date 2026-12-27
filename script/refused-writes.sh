@@ -23,7 +23,8 @@
 #            fails and leaves the file it shared with alone. A truncation
 #            beside a store through a mapping (blockdirty_hold_ms) leaves
 #            no folio past the new end, and one into a block that cannot
-#            be read fails with the size unchanged.
+#            be read fails with the size unchanged, as does a growth past
+#            one, also when it is asked again.
 #            A symbolic link whose target lands in a page folio, every
 #            larger allocation failed for it (fail_page_alloc, where the
 #            kernel has it), takes no lock under the directory's. The link
@@ -32,6 +33,19 @@
 #            allocation made from hammer2_write_begin() is failed (the
 #            injector's stack filter), since ln's own exec would spend
 #            the failures before the write.
+#            A directory, a file and a link made with no memory for the
+#            inode the VFS keeps (failslab, in hammer2_igetv() alone, where
+#            the kernel has it) are refused and leave no name.
+#            A file refused its name and a link refused its target are
+#            held with the directory locked (noname_hold_ms) while a sync
+#            starts, and both must end: the inode that got no name was let
+#            go under that lock, which the syncer waits for with the inode
+#            still on its queue.
+#   gone     the disk answers every request with an error while a program
+#            holds a file open whose inode's block is no longer cached: its
+#            save is told and nothing faults. So is a save past the end
+#            of what a file's inode indexes when the index block fails its
+#            check code.
 #   refuse   the allocator refuses (fail_alloc_after) a truncation, a sync's
 #            inserts and removes, zeros over bytes, and a small file's
 #            growth. Each is told, and once the refusals stop the next sync
@@ -166,12 +180,19 @@ head -c 131072 /dev/zero | tr '\0' x > $R/m8; cold; remount
 ( xfs_io -c "mmap -rw 0 131072" -c "mwrite -S 0x5a 69632 1" $R/m8 >/dev/null ) 2>/dev/null & w=$!; sleep 1
 truncate -s 4096 $R/m8; wait $w 2>/dev/null; [ -w $P/blockdirty_hold_ms ] && echo 0 > $P/blockdirty_hold_ms
 same "truncate beside a mapped store" "held $(dmesg | grep -c 'block dirty held') block past the end $(xfs_io -r -c 'mmap -r 0 131072' -c mincore $R/m8 | awk -F'[(:)]' '$2 + $3 > 65536 { n += ($2 + $3 - ($2 > 65536 ? $2 : 65536)) / 4096 } END { print n + 0 }')" "held 2 block past the end 0"
-head -c 196608 /dev/urandom > $R/t9; cold
-o=$(xfs_io -r -c 'fiemap -e -v' $R/t9 | awk -v s=137 '{ gsub(/[\[\]:]/, "", $2); split($2, f, "\\.\\."); split($3, p, "\\.\\."); if ($1 ~ /^[0-9]+:$/ && f[1] <= s && s <= f[2]) print p[1] + s - f[1] }')
+spoil() {	# <file> <bytes>: a file whose second block fails its check code
+head -c $2 /dev/urandom > $1; cold
+o=$(xfs_io -r -c 'fiemap -e -v' $1 | awk -v s=137 '{ gsub(/[\[\]:]/, "", $2); split($2, f, "\\.\\."); split($3, p, "\\.\\."); if ($1 ~ /^[0-9]+:$/ && f[1] <= s && s <= f[2]) print p[1] + s - f[1] }')
 umount $R; dd if=/dev/urandom of=/dev/vdb bs=512 seek=${o:-x} count=1 conv=notrunc oflag=direct 2>/dev/null
 mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
+}
+spoil $R/t9 196608
 truncate -s 70000 $R/t9 2>/dev/null; s=$?; a=$(stat -c %s $R/t9); cold; remount; b=$(stat -c %s $R/t9); rm -f $R/t9; cold
 same "truncate into a block that cannot be read" "rc $((s > 0)) size $a then $b" "rc 1 size 196608 then 196608"
+spoil $R/t10 100000
+truncate -s 300000 $R/t10 2>/dev/null; s=$?; a=$(stat -c %s $R/t10); truncate -s 300000 $R/t10 2>/dev/null; t=$?; cold; remount
+same "grow past a block that cannot be read" "rc $((s > 0)) again $((t > 0)) size $a then $(stat -c %s $R/t10)" "rc 1 again 1 size 100000 then 100000"
+rm -f $R/t10; cold
 f=/sys/kernel/debug/fail_page_alloc
 if [ -w $f/probability ]; then
 	mkdir $R/dl; cold; cat $R/m8 > /dev/null
@@ -186,6 +207,23 @@ if [ -w $f/probability ]; then
 	same "symlink in a page folio" "rc $s failed $((a < 64)) target $(readlink $R/dl/l9) circular $(dmesg | grep -c circular)" "rc 0 failed 1 target a-target-in-a-page-folio circular 0"
 else
 	echo "symlink in a page folio: no fault injection on this kernel"
+fi
+f=/sys/kernel/debug/failslab
+if [ -w $f/probability ]; then
+	mkdir $R/nm; r=0; g=0; ls $R/nm
+	a=$(awk '$3 == "hammer2_igetv" { print $1 }' /proc/kallsyms)
+	b=$(awk -v a="$a" '$4 == "[hammer2]" && $1 > a { print $1 }' /proc/kallsyms | sort | head -n 1)
+	echo 0x$a > $f/require-start; echo 0x$b > $f/require-end
+	echo N > $f/ignore-gfp-wait; echo Y > $f/task-filter; echo 0 > $f/verbose; echo 1000 > $f/times; echo 100 > $f/probability
+	for c in "mkdir $R/nm/d" "touch $R/nm/f" "ln -s target $R/nm/l"; do
+		sh -c "echo 1 > /proc/self/make-it-fail; exec $c" 2>/dev/null || r=$((r + 1)); done
+	echo 0 > $f/probability; a=$(cat $f/times); echo N > $f/task-filter; echo Y > $f/ignore-gfp-wait
+	echo 0 > $f/require-start; echo 0xffffffffffffffff > $f/require-end
+	n=$(ls $R/nm | wc -l)
+	for c in "mkdir $R/nm/d" "touch $R/nm/f" "ln -s target $R/nm/l"; do $c 2>/dev/null && g=$((g + 1)); done; remount
+	same "creations with no memory for the inode" "refused $r failed $((a < 1000)) names $n again $g after a remount $(ls $R/nm | wc -l)" "refused 3 failed 1 names 0 again 3 after a remount 3"
+else
+	echo "creations with no memory for the inode: no fault injection on this kernel"
 fi
 
 refuse() { echo 1 > $P/fail_alloc_after; }
@@ -272,7 +310,38 @@ done; done; done
 echo "each left behind $(grep -cx left $E/wrong)"
 for o in $OPS; do echo "each $o: refused $(grep -cx $o $E/refused) told $(grep -cx $o $E/told) wrong $(grep -cx $o $E/wrong)"; done
 
-umount $R; echo "umount $?"
+mkdir $R/gone; head -c 524288 /dev/urandom > $R/gone/f; umount $R
+modprobe dm_mod 2>/dev/null; sz=$(blockdev --getsz /dev/vdb); echo "0 $sz linear /dev/vdb 0" | dmsetup create h2gone
+mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+exec 7<>$R/gone/f; cat <&7 > /dev/null; echo 1 > /proc/sys/vm/drop_caches	# the inodes stay, their blocks go
+dmsetup suspend --nolockfs h2gone; echo "0 $sz error" | dmsetup load h2gone; dmsetup resume h2gone
+( head -c 65536 /dev/zero | tr '\0' z | dd of=/dev/fd/7 bs=64k seek=1 conv=notrunc,fsync 2>/dev/null; echo "gone save rc $?" )
+exec 7>&-; rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
+i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}
+dmsetup suspend --nolockfs h2gone; echo "0 $sz linear /dev/vdb 0" | dmsetup load h2gone; dmsetup resume h2gone; dmsetup remove h2gone
+[ "$u" = 0 ] && { mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
+head -c 1048576 /dev/urandom > $R/idx; n=$(printf '0x%016x' $(stat -c %i $R/idx)); sync; umount $R
+o=$(hammer2 show /dev/vdb 2>/dev/null | awk -v n=$n '$1 == "inum" { f = $2 == n } f && /indirect\./ { print $2; exit }')
+[ -n "$o" ] && dd if=/dev/vdb of=/tmp/h2idx bs=64 skip=$(((0x$o & ~63) / 64)) count=1 2>/dev/null && dd if=/dev/urandom of=/dev/vdb bs=64 seek=$(((0x$o & ~63) / 64)) count=1 conv=notrunc,fsync 2>/dev/null; echo "index block found ${o:+1}"
+echo 3 > /proc/sys/vm/drop_caches; mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
+( head -c 65536 /dev/zero | tr '\0' z | dd of=$R/idx bs=64k seek=12 conv=notrunc,fsync 2>/dev/null; echo "index save rc $?" )	# zeros would be a hole, and make nothing
+rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
+i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}
+[ -n "$o" ] && dd if=/tmp/h2idx of=/dev/vdb bs=64 seek=$(((0x$o & ~63) / 64)) conv=notrunc,fsync 2>/dev/null; }	# whole again, for the check of the volume
+[ "$u" = 0 ] && { mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
+l=$(printf 'n%0199d' 0) hung=0 end=0; echo 1500 > $P/noname_hold_ms; dmesg | grep -c 'no name held' > /tmp/h2h0
+rm -f /tmp/h2held	# no redirect round the loop: a stuck child would hold the saved stdout, and with it the connection
+for w in file link; do [ $hung = 0 ] || break; mkdir $R/dz$w; sync; for k in 1 2 3 4 5 6; do [ $hung = 0 ] || break
+	echo 0 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $k > $P/fail_alloc_after; rm -f /tmp/h2c1 /tmp/h2c2
+	( if [ $w = file ]; then true > $R/dz$w/$l$k; else ln -s $l$l$l $R/dz$w/l$k; fi 2>/dev/null; echo $? > /tmp/h2c1 ) < /dev/null > /dev/null 2>&1 &
+	sleep 0.7; ( sync -f $R; echo $? > /tmp/h2c2 ) < /dev/null > /dev/null 2>&1 &
+	i=0; while { [ ! -s /tmp/h2c1 ] || [ ! -s /tmp/h2c2 ]; } && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+	if [ $i -lt 30 ]; then end=$((end + 1)); allow; else hung=1; fi; done; echo "$w held $(dmesg | grep -c 'no name held')" >> /tmp/h2held; done
+echo "no name beside a sync: ended $end of 12, held $(cat /tmp/h2h0) $(awk '{ print $3 }' /tmp/h2held | tr '\n' ' ')"; echo 0 > $P/noname_hold_ms
+[ $hung = 0 ] || { echo "no name: hung"; dmesg | tail -n 5; exit 8; }
+rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
+i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}; }
+echo "umount $u"
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "log: warn $(dmesg | grep -c "WARNING: .* at ") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") ubsan $(dmesg | grep -c "UBSAN") cut $(dmesg | grep -c "cut here")"
@@ -294,7 +363,16 @@ done
 want "share: emergency mode was on" 'guest share emergency on 0$'
 want "truncate: a mapped store beside it leaves no folio in a block past the new end" 'guest truncate beside a mapped store: as expected$'
 want "truncate: a block that cannot be read fails it with the size unchanged" 'guest truncate into a block that cannot be read: as expected$'
+want "grow: past a block that cannot be read fails, twice, with the size unchanged" 'guest grow past a block that cannot be read: as expected$'
+want "gone: a save to an open file whose disk stopped answering is told and not killed" 'guest gone save rc 1$'
+want "gone: the index block to fail was found" 'guest index block found 1$'
+want "gone: a save under an index block that cannot be read is told and not killed" 'guest index save rc 1$'
 want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: (as expected|no fault injection on this kernel)$'
+want "create: one with no memory for its inode leaves no name" 'guest creations with no memory for the inode: (as expected|no fault injection on this kernel)$'
+want "no name: a sync inside a create refused its name, or a link its target, ends with it" 'guest no name beside a sync: ended 12 of 12,'
+h=$(sed -n 's/.*no name beside a sync: .* held \([0-9][0-9]*\) \([0-9][0-9]*\) \([0-9][0-9]*\) *$/\1 \2 \3/p' "$T"); set -- ${h:-0 0 0}
+[ "$2" -gt "$1" ] && [ "$3" -gt "$2" ] && echo "guest no name held for both" >> "$T"
+want "no name: both were met with the directory locked" 'guest no name held for both$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
 want "share: nor over smaller blocks" 'guest share smaller blocks took -?[0-9]{1,2} KiB$'
 want "links: 300 long links made beside syncs read whole" 'guest links beside syncs: 300 of 300 read whole$'

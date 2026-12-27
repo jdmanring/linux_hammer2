@@ -1,6 +1,6 @@
 # HAMMER2 license and provenance audit (H0 deliverable)
 
-Part of the archaeology work package (`proposals/saxum_filesystem/`, document
+Part of the archaeology work package (`proposals/storage/`, document
 02 sections 3 and 14, document 07 section 3). Measured 2026-08-25 by the
 specification pass over the nine trees on this disk, per file, from the
 first hundred lines of each source file: SPDX identifier, copyright lines, the
