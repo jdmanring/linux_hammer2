@@ -4572,7 +4572,9 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
  * every stamp this filesystem stores is read from, and the VFS copy is
  * set under the lock that stores it.  The access time a read stamps is
  * not stored (the mtime-as-atime decision in doc/README.porting.md), so
- * that one stays the kernel's; under HAMMER2_ATIME it is stored like the
+ * that one stays the kernel's, set in memory without making the inode dirty,
+ * as there is no ->write_inode to clean it and the dirty list's lock is the
+ * whole device's; under HAMMER2_ATIME it is stored like the
  * others, since a build that reports the stored atime and never stores a
  * read's reads the create's back after every remount.  A nowait write
  * cannot take the inode lock, which is the answer generic_update_time()
@@ -4588,7 +4590,7 @@ hammer2_vfs_update_time(struct inode *inode, enum fs_update_time type,
 
 #ifndef HAMMER2_ATIME
 	if (type != FS_UPD_CMTIME)
-		return (generic_update_time(inode, type, flags));
+		return (min(inode_update_time(inode, type, flags), 0));
 #endif
 	if (flags & IOCB_NOWAIT)
 		return (-EAGAIN);
