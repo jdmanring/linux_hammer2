@@ -1216,64 +1216,158 @@ done:
 }
 
 /*
- * Linux: copy the volume header into its folio and write it to the media,
- * waiting for it.  The folio is held locked across the write and left clean.
- * A failed write is recorded where a failed writeback of the device is, which
- * is where hammer2_devvp_sync() finds it and ends the volume's commits.
+ * Linux: the volume header is copied into the block device's page cache, the
+ * mapping the volume headers were read from at mount, and not through the DIO
+ * layer: hammer2_io_alloc() refuses a physical base of zero, which is where
+ * header 0 lives, and header 0 is the one written on every volume under two
+ * zones and on every fourth flush above that.  The first flush on a 2 GiB
+ * image panicked there.  The folio covers the whole header because the
+ * mapping's minimum folio order is the block's.
+ *
+ * A commit changes the header's first 512-byte sectors and the check code over
+ * the whole at the very end, and those two pieces alone are sent where the
+ * header in that place was written by this mount and has the rows of this one.
+ * One of them on the media without the other is a header whose check code
+ * fails, and the mount takes the newest one that passes, so that the first
+ * piece alone has to wait for what the header names, and so that a volume with
+ * no other header has it written whole.
+ */
+struct hammer2_volhdr_io {
+	struct folio		*folio;		/* NULL when there is no header to write */
+	loff_t			blkoff;
+	int			j;		/* the header's place */
+	bool			part;		/* the last piece is under way */
+	struct completion	done;
+	struct bio_vec		bvec;
+	struct bio		bio;		/* the last piece */
+};
+
+static void
+hammer2_volhdr_endio(struct bio *bio)
+{
+	complete(bio->bi_private);
+}
+
+/*
+ * Compose the header and send its last piece with the blocks.
  */
 static int
-hammer2_volhdr_write(hammer2_dev_t *hmp, struct folio *folio, loff_t blkoff,
-    int j, blk_opf_t preflush)
+hammer2_volhdr_start(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
 {
-	const blk_opf_t opf = REQ_OP_WRITE | REQ_SYNC | REQ_META | REQ_FUA;
 	struct block_device *bdev = file_bdev(hmp->bdev_file);
-	size_t off = offset_in_folio(folio, blkoff);
-	size_t len = HAMMER2_VOLUME_BYTES, last = len - HAMMER2_VOLHDR_END;
-	hammer2_volume_data_t *hdr = folio_address(folio) + off;
+	const size_t last = HAMMER2_VOLUME_BYTES - HAMMER2_VOLHDR_END;
+	hammer2_volume_data_t *hdr;
+	size_t off;
+
+	io->j = hmp->volhdrno + 1;
+	if (io->j < 0)
+		io->j = 0;
+	if (io->j >= HAMMER2_NUM_VOLHDRS)
+		io->j = 0;
+	if (io->j * HAMMER2_ZONE_BYTES64 + HAMMER2_SEGSIZE >
+	    hmp->volsync.volu_size)
+		io->j = 0;
+	debug_hprintf("sync volhdr %d size %016llx\n",
+	    io->j, (long long)hmp->volsync.volu_size);
+
+	io->blkoff = (loff_t)io->j * HAMMER2_ZONE_BYTES64;
+	io->folio = read_mapping_folio(hmp->bdev_file->f_mapping,
+	    io->blkoff >> PAGE_SHIFT, hmp->bdev_file);
+	if (IS_ERR(io->folio)) {
+		int error = -PTR_ERR(io->folio);
+
+		io->folio = NULL;
+		return (error);
+	}
+	if (folio_size(io->folio) < HAMMER2_VOLUME_BYTES) {
+		WARN_ONCE(1, "hammer2: volume header %d: folio %zu < %d\n",
+		    io->j, folio_size(io->folio), (int)HAMMER2_VOLUME_BYTES);
+		folio_put(io->folio);
+		io->folio = NULL;
+		return (EIO);
+	}
+
+	off = offset_in_folio(io->folio, io->blkoff);
+	hdr = folio_address(io->folio) + off;
+	folio_lock(io->folio);
+	folio_wait_writeback(io->folio);
+	io->part = io->j != hmp->volhdrno &&
+	    hmp->volhdr_gen[io->j] == hmp->volsync_gen &&
+	    folio_test_uptodate(io->folio) && !folio_test_dirty(io->folio) &&
+	    bdev_physical_block_size(bdev) <= HAMMER2_VOLHDR_END;
+	hammer2_volhdr_copy(hdr, &hmp->volsync, !io->part);
+	hmp->volhdr_gen[io->j] = 0;	/* until all of it is on the media */
+	if (io->part) {
+#if defined(HAMMER2_LOCKDEBUG)
+		WARN_ONCE(memcmp(hdr, &hmp->volsync, HAMMER2_VOLUME_BYTES) != 0,
+		    "hammer2: volume header %d has other rows\n", io->j);
+#endif
+		init_completion(&io->done);
+		bio_init(&io->bio, bdev, &io->bvec, 1,
+		    REQ_OP_WRITE | REQ_SYNC | REQ_META);
+		io->bio.bi_iter.bi_sector = (io->blkoff + last) >> SECTOR_SHIFT;
+		io->bio.bi_end_io = hammer2_volhdr_endio;
+		io->bio.bi_private = &io->done;
+		bio_add_folio_nofail(&io->bio, io->folio, HAMMER2_VOLHDR_END,
+		    off + last);
+		submit_bio(&io->bio);
+	} else {
+		folio_mark_uptodate(io->folio);
+	}
+	folio_unlock(io->folio);
+
+	return (0);
+}
+
+/*
+ * The last piece has reached the device, whose cache is flushed after this.
+ */
+static int
+hammer2_volhdr_wait(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
+{
+	int error = 0;
+
+	if (io->folio && io->part) {
+		wait_for_completion_io(&io->done);
+		error = blk_status_to_errno(io->bio.bi_status);
+		bio_uninit(&io->bio);
+		if (error)
+			mapping_set_error(hmp->bdev_file->f_mapping, error);
+	}
+	return (-error);
+}
+
+/*
+ * What names the new blocks.  A failure is recorded where a failed writeback of
+ * the device is, which is where hammer2_devvp_sync() finds it and ends the
+ * volume's commits.  The header has to be durable when fsync(2)
+ * returns on this commit, and a write the drive has acknowledged may still sit
+ * in its volatile cache, so it is written with REQ_FUA: the drive answers when
+ * the header is on the media, or the block layer flushes behind the write where
+ * the drive has no such command, or does neither where it has no write cache.
+ */
+static int
+hammer2_volhdr_end(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io,
+    blk_opf_t preflush)
+{
 	struct bio_vec bvec;
-	struct bio bio, *tail = NULL;
+	struct bio bio;
 	int error;
 
-	folio_lock(folio);
-	folio_wait_writeback(folio);
-	/*
-	 * A commit changes the first 512-byte sectors and the check code over
-	 * the whole at the very end, and those two pieces alone are sent where
-	 * the header on the media, written by this mount, has the rows of
-	 * this one.  One of the two reaching the media without the other
-	 * leaves what a torn write of the whole does, a header whose check
-	 * code fails, and the mount takes the newest one that passes.  So the
-	 * first piece alone has to wait for what the header names.
-	 */
-	if (hmp->volhdr_gen[j] == hmp->volsync_gen &&
-	    folio_test_uptodate(folio) && !folio_test_dirty(folio) &&
-	    bdev_physical_block_size(bdev) <= HAMMER2_VOLHDR_END) {
-		hammer2_volhdr_copy(hdr, &hmp->volsync, false);
-#if defined(HAMMER2_LOCKDEBUG)
-		WARN_ONCE(memcmp(hdr, &hmp->volsync, len) != 0,
-		    "hammer2: volume header %d has other rows\n", j);
-#endif
-		len = HAMMER2_VOLHDR_END;
-		tail = bio_alloc(bdev, 1, opf, GFP_NOIO);
-		tail->bi_iter.bi_sector = (blkoff + last) >> SECTOR_SHIFT;
-		bio_add_folio_nofail(tail, folio, len, off + last);
-	} else {
-		hammer2_volhdr_copy(hdr, &hmp->volsync, true);
-		folio_mark_uptodate(folio);
-	}
-	bio_init(&bio, bdev, &bvec, 1, opf | preflush);
-	bio.bi_iter.bi_sector = blkoff >> SECTOR_SHIFT;
-	bio_add_folio_nofail(&bio, folio, len, off);
-	if (tail) {
-		bio_chain(tail, &bio);
-		submit_bio(tail);
-	}
+	folio_lock(io->folio);
+	bio_init(&bio, file_bdev(hmp->bdev_file), &bvec, 1,
+	    REQ_OP_WRITE | REQ_SYNC | REQ_META | REQ_FUA | preflush);
+	bio.bi_iter.bi_sector = io->blkoff >> SECTOR_SHIFT;
+	bio_add_folio_nofail(&bio, io->folio,
+	    io->part ? HAMMER2_VOLHDR_END : HAMMER2_VOLUME_BYTES,
+	    offset_in_folio(io->folio, io->blkoff));
 	error = submit_bio_wait(&bio);
 	bio_uninit(&bio);
 	if (error)
 		mapping_set_error(hmp->bdev_file->f_mapping, error);
-	hmp->volhdr_gen[j] = error ? 0 : hmp->volsync_gen;
-	folio_unlock(folio);
+	else
+		hmp->volhdr_gen[io->j] = hmp->volsync_gen;
+	folio_unlock(io->folio);
 
 	return (-error);
 }
@@ -1298,8 +1392,7 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 	hammer2_chain_t *chain;
 	hammer2_inode_t *ip;
 	hammer2_devvp_t *e;
-	struct folio *folio;			/* XXX Linux: was struct buf */
-	loff_t blkoff;				/* XXX Linux: was daddr_t blkno */
+	struct hammer2_volhdr_io io = { };	/* XXX Linux: was struct buf */
 	int flush_error = 0, fsync_error = 0, total_error = 0, vol_error = 0;
 	int error;	/* XXX Linux */
 	int j, xflags, ispfsroot = 0;
@@ -1456,6 +1549,9 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 	 */
 	hammer2_io_push_bufs(hmp);	/* Linux */
 	hammer2_direct_wait(hmp);	/* Linux */
+	if (flush_error == 0 && !hammer2_dev_in_error(hmp) &&	/* Linux */
+	    (hmp->vchain.flags & HAMMER2_CHAIN_VOLUMESYNC))
+		vol_error = hammer2_volhdr_start(hmp, &io);
 	TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
 		/*
 		 * XXX Linux: VOP_FSYNC on a device vnode writes back the
@@ -1471,6 +1567,10 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 			    fsync_error, flush_error, e->path);
 	}
 
+	error = hammer2_volhdr_wait(hmp, &io);	/* Linux */
+	if (vol_error == 0)
+		vol_error = error;
+
 	/*
 	 * The flush code sets CHAIN_VOLUMESYNC to indicate that the
 	 * volume header needs synchronization via hmp->volsync.
@@ -1478,8 +1578,8 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 	 * XXX synchronize the flag & data with only this flush
 	 */
 	if (fsync_error == 0 && flush_error == 0 &&
-	    !hammer2_dev_in_error(hmp) &&	/* XXX Linux */
-	    (hmp->vchain.flags & HAMMER2_CHAIN_VOLUMESYNC)) {
+	    (io.folio || vol_error) &&	/* Linux: the flag, read above */
+	    !hammer2_dev_in_error(hmp)) {	/* XXX Linux */
 		/*
 		 * Synchronize the disk before flushing the volume header.
 		 *
@@ -1514,70 +1614,31 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		/*
 		 * Then we can safely flush the version of the
 		 * volume header synchronized by the flush code.
-		 */
-		j = hmp->volhdrno + 1;
-		if (j < 0)
-			j = 0;
-		if (j >= HAMMER2_NUM_VOLHDRS)
-			j = 0;
-		if (j * HAMMER2_ZONE_BYTES64 + HAMMER2_SEGSIZE >
-		    hmp->volsync.volu_size)
-			j = 0;
-		debug_hprintf("sync volhdr %d size %016llx\n",
-		    j, (long long)hmp->volsync.volu_size);
-
-		/*
-		 * XXX Linux: the volume header is copied into the block
-		 * device's page cache, the mapping the volume headers were
-		 * read from at mount, and not through the DIO layer:
-		 * hammer2_io_alloc() refuses a physical base of zero, which
-		 * is where header 0 lives, and header 0 is the one written on
-		 * every volume under two zones and on every fourth flush
-		 * above that.  The first flush on a 2 GiB image panicked
-		 * there.  The folio covers the whole header because the
-		 * mapping's minimum folio order is the block's.
 		 *
-		 * The cache flush above orders everything the header points
-		 * at.  The header itself has to be durable when fsync(2)
-		 * returns on this commit, and a write the drive has
-		 * acknowledged may still sit in its volatile cache, so it is
-		 * written with REQ_FUA: the drive answers when the header is
-		 * on the media, or the block layer flushes behind the write
-		 * where the drive has no such command, or does neither where
-		 * it has no write cache.  Where the flush went with it, the
-		 * two failures cannot be told apart, and either marks the
-		 * device as a failed flush does.
+		 * XXX Linux: where the flush went with it, the two failures
+		 * cannot be told apart, and either marks the device as a
+		 * failed flush does.
 		 */
-		blkoff = (loff_t)j * HAMMER2_ZONE_BYTES64;
-		folio = read_mapping_folio(hmp->bdev_file->f_mapping,
-		    blkoff >> PAGE_SHIFT, hmp->bdev_file);
 		atomic_clear_int(&hmp->vchain.flags, HAMMER2_CHAIN_VOLUMESYNC);
-		if (IS_ERR(folio)) {
-			vol_error = -PTR_ERR(folio);
-		} else if (folio_size(folio) < HAMMER2_VOLUME_BYTES) {
-			WARN_ONCE(1, "hammer2: volume header %d: folio %zu < %d\n",
-			    j, folio_size(folio), (int)HAMMER2_VOLUME_BYTES);
-			folio_put(folio);
-			vol_error = EIO;
-		} else {
-			vol_error = hammer2_volhdr_write(hmp, folio, blkoff, j,
-			    preflush);
-			folio_put(folio);
-			if (vol_error && preflush)	/* Linux */
+		if (vol_error == 0) {
+			vol_error = hammer2_volhdr_end(hmp, &io, preflush);
+			if (vol_error && preflush)
 				hammer2_dev_flush_failed(hmp, "or the write of",
 				    vol_error);
-			if (vol_error == 0) {	/* Linux */
-				vol_error = HAMMER2_DEBUG_CACHE_FLUSH(2);
-				if (vol_error)
-					hammer2_dev_flush_failed(hmp, "after",
-					    vol_error);
-			}
 		}
-		hmp->volhdrno = j;
+		if (vol_error == 0) {	/* Linux */
+			vol_error = HAMMER2_DEBUG_CACHE_FLUSH(2);
+			if (vol_error)
+				hammer2_dev_flush_failed(hmp, "after",
+				    vol_error);
+		}
+		hmp->volhdrno = io.j;
 		if (vol_error)
 			fsync_error = vol_error;
 	}
 volhdr_done:	/* XXX Linux */
+	if (io.folio)
+		folio_put(io.folio);
 	if (flush_error)
 		total_error = flush_error;
 	if (fsync_error)
