@@ -558,9 +558,14 @@ hammer2_read_done(struct folio *folio, int error)
  * block does not need, so the one made for the first folio fills the
  * rest.  A sibling its chain does not cover is read by itself afterwards,
  * as every sibling is when the read fails.
+ *
+ * held is the block's chain where the window's lookup has a reference to it,
+ * which spares this one building it again.  It goes ahead of the folios'
+ * unlock, since they are what keeps the inode, and so the volume, here.
  */
 static int
-hammer2_read_block(struct folio *folio, struct folio_batch *siblings)
+hammer2_read_block(struct folio *folio, struct folio_batch *siblings,
+    hammer2_chain_t *held)
 {
 	hammer2_xop_strategy_t *xop;
 	hammer2_inode_t *ip = VTOI(folio->mapping->host);
@@ -650,12 +655,14 @@ again:
 		goto again;
 	}
 
+	if (held)
+		hammer2_chain_drop(held);
 	hammer2_read_done(folio, error);
 	for (si = 0; siblings && si < folio_batch_count(siblings); si++) {
 		if (error == 0 && (filled & (1U << si)))
 			hammer2_read_done(siblings->folios[si], 0);
 		else
-			hammer2_read_block(siblings->folios[si], NULL);
+			hammer2_read_block(siblings->folios[si], NULL, NULL);
 	}
 
 	/* The block is already named in dmesg by hammer2_chain_testcheck(). */
@@ -665,7 +672,7 @@ again:
 int
 hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 {
-	return (hammer2_read_block(folio, NULL));
+	return (hammer2_read_block(folio, NULL, NULL));
 }
 
 /*
@@ -691,6 +698,7 @@ struct hammer2_ra_work {
 	struct list_head entry;
 	struct folio *folio;
 	struct folio_batch siblings;	/* the rest of the folio's block */
+	hammer2_chain_t *chain;		/* a reference, of any other read */
 	uint64_t check;			/* the blockref's, of a direct read */
 	/*
 	 * Direct reads side by side in a window are checked together: the
@@ -961,7 +969,7 @@ hammer2_ra_finish(struct hammer2_ra_work *w)
 		for (i = 0; i < folio_batch_count(&w->siblings); i++)
 			hammer2_read_done(w->siblings.folios[i], 0);
 	} else {
-		hammer2_read_block(w->folio, &w->siblings);
+		hammer2_read_block(w->folio, &w->siblings, w->chain);
 	}
 	if (w->bio.bi_bdev)
 		bio_uninit(&w->bio);
@@ -1132,7 +1140,10 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 		if (chain) {
 			hammer2_ra_direct(w, chain);
 			hammer2_chain_unlock(chain);
-			hammer2_chain_drop(chain);
+			if (w->bio.bi_bdev)
+				hammer2_chain_drop(chain);
+			else
+				w->chain = chain;
 		}
 		if (parent == NULL)
 			goto done;
@@ -1179,12 +1190,13 @@ hammer2_readahead(struct readahead_control *rac)
 		    next->index <= last && folio_batch_space(fb))
 			folio_batch_add(fb, next);
 		if (w == NULL) {
-			hammer2_read_block(folio, fb);
+			hammer2_read_block(folio, fb, NULL);
 			continue;
 		}
 		INIT_WORK(&w->work, hammer2_ra_work_fn);
 		w->folio = folio;
 		w->bio.bi_bdev = NULL;
+		w->chain = NULL;
 		w->npeer = 0;
 		w->good = false;
 		list_add_tail(&w->entry, &blocks);
