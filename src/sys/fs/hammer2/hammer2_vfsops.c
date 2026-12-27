@@ -1770,6 +1770,7 @@ again:
 			if (pmp->pfs_hmps[i])
 				break;
 		iroot->cluster.nchains = i + 1;
+		WRITE_ONCE(pmp->inum_clear, 0);	/* Linux */
 
 		/* If the PMP has no elements remaining we can destroy it. */
 		if (iroot->cluster.nchains == 0) {
