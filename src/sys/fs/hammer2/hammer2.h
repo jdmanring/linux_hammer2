@@ -520,6 +520,14 @@ struct hammer2_inode {
 	struct hammer2_inode	*next;		/* inode tree */
 	TAILQ_ENTRY(hammer2_inode) qentry;	/* SYNCQ/SIDEQ */
 	hammer2_depend_t	*depend;	/* non-NULL if SIDEQ */
+	/*
+	 * XXX Linux: upstream has these four after (meta).  A sync's walk of
+	 * its queue reads them beside the links: one cache line, not three.
+	 */
+	hammer2_pfs_t		*pmp;		/* PFS mount */
+	struct inode		*vp;		/* Linux: was struct vnode * */
+	unsigned int		refs;		/* +vpref, +flushref */
+	unsigned int		flags;		/* for HAMMER2_INODE_xxx */
 	hammer2_depend_t	depend_static;	/* (in-place allocation) */
 	hammer2_mtx_t		lock;		/* inode lock */
 	/*
@@ -544,11 +552,7 @@ struct hammer2_inode {
 	unsigned long		listed;		/* Linux: jiffies of a listing */
 	hammer2_chain_t		*name_parent;	/* Linux: hammer2_xop_nresolve() */
 	hammer2_inode_meta_t	meta;		/* copy of meta-data */
-	hammer2_pfs_t		*pmp;		/* PFS mount */
 	hammer2_off_t		osize;
-	struct inode		*vp;		/* Linux: was struct vnode * */
-	unsigned int		refs;		/* +vpref, +flushref */
-	unsigned int		flags;		/* for HAMMER2_INODE_xxx */
 	uint8_t			comp_heuristic;
 	struct rw_semaphore	xop_sem;	/* Linux: the order, below */
 #ifdef CONFIG_LOCKDEP
