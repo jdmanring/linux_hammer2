@@ -1390,10 +1390,18 @@ hammer2_volhdr_end(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io,
 void
 hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 {
+	hammer2_xop_inode_flush_chain(arg, hammer2_inode_chain(arg->head.ip1,
+	    clindex, HAMMER2_RESOLVE_ALWAYS), clindex);	/* XXX Linux */
+}
+
+/* Linux: the same on the inode's chain, which comes locked and goes here. */
+void
+hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
+    int clindex)
+{
 	hammer2_xop_flush_t *xop = &arg->xop_flush;
 	hammer2_dev_t *hmp;
 	hammer2_pfs_t *pmp;
-	hammer2_chain_t *chain;
 	hammer2_inode_t *ip;
 	hammer2_devvp_t *e;
 	struct hammer2_volhdr_io io = { };	/* XXX Linux: was struct buf */
@@ -1411,7 +1419,6 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 	/* Flush core chains. */
 	ip = xop->head.ip1;
 	pmp = ip->pmp;
-	chain = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_ALWAYS);
 	if (chain) {
 		hmp = chain->hmp;
 		/* XXX Linux: VOLHDR without FSSYNC is the volume step alone */

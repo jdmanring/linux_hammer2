@@ -1719,8 +1719,8 @@ hammer2_xop_inode_chain_sync(hammer2_xop_t *arg, void *scratch, int clindex)
 		}
 	}
 	if (error == 0 && xop->hold) {		/* XXX Linux */
-		hammer2_chain_ref_hold(parent);
 		xop->held = parent;
+		parent = NULL;
 	}
 done:
 	if (chain) {
@@ -1738,7 +1738,7 @@ done:
 /*
  * Linux: hammer2_xop_inode_chain_sync() and then hammer2_xop_inode_flush(),
  * whose arguments are the XOP head's, on the one element of a PFS.  The chain
- * is held between the two, so that its block is got once.
+ * stays locked between the two, so that it and its block are got once.
  */
 void
 hammer2_xop_inode_sync_flush(hammer2_xop_t *arg, void *scratch, int clindex)
@@ -1747,9 +1747,10 @@ hammer2_xop_inode_sync_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 
 	xop->hold = 1;
 	hammer2_xop_inode_chain_sync(arg, scratch, clindex);
-	hammer2_xop_inode_flush(arg, scratch, clindex);
 	if (xop->held)
-		hammer2_chain_drop_unhold(xop->held);
+		hammer2_xop_inode_flush_chain(arg, xop->held, clindex);
+	else
+		hammer2_xop_inode_flush(arg, scratch, clindex);
 }
 
 /*

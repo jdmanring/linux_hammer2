@@ -855,7 +855,7 @@ struct hammer2_xop_fsync {
 	int			clear_directdata;
 	int			sync_error;	/* Linux: hammer2_xop_inode_sync_flush() */
 	int			hold;		/* Linux: asks for (held) */
-	hammer2_chain_t		*held;		/* Linux: the inode's chain */
+	hammer2_chain_t		*held;		/* Linux: the inode's chain, locked */
 };
 
 struct hammer2_xop_unlinkall {
@@ -1867,6 +1867,7 @@ hammer2_tid_t hammer2_trans_newinum(hammer2_pfs_t *);
 void hammer2_trans_assert_strategy(hammer2_pfs_t *);
 int hammer2_flush(hammer2_chain_t *, int);
 void hammer2_xop_inode_flush(hammer2_xop_t *, void *, int);
+void hammer2_xop_inode_flush_chain(hammer2_xop_t *, hammer2_chain_t *, int);	/* Linux */
 
 /* hammer2_freemap.c */
 int hammer2_freemap_alloc(hammer2_chain_t *, size_t);
