@@ -1319,8 +1319,9 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 	LIST_HEAD(blocks);
 
 	/*
-	 * A fault under MADV_RANDOM comes here with its one page, and with
-	 * the mapping's invalidate lock, so no truncation passes between the
+	 * A fault under MADV_RANDOM comes here with its one page, and so does
+	 * a write of a part of a page.  One holds the mapping's invalidate
+	 * lock and the other the inode's, so no truncation passes between the
 	 * page and the block's folio.  The caller looks again and finds the
 	 * folio.  Where the cache had no memory for it the caller comes back
 	 * with a new page: that one is read as a page, and so is every later
