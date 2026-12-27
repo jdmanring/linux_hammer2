@@ -302,6 +302,7 @@ hammer2_io_alloc(hammer2_dev_t *hmp, hammer2_off_t data_off, uint8_t btype,
 		dio->btype = btype;
 		dio->refs = 1;
 		dio->act = 5;
+		INIT_LIST_HEAD(&dio->keep);	/* Linux */
 		hammer2_mtx_init(&dio->lock, "h2io");
 		hammer2_mtx_ex(&dio->lock);
 		xio = hammer2_io_hash_enter(hmp, dio, NULL);
@@ -804,8 +805,7 @@ hammer2_io_getfast(hammer2_dev_t *hmp, hammer2_off_t data_off, int lsize)
 			continue;
 		do {
 			refs = READ_ONCE(dio->refs);
-			if ((refs & HAMMER2_DIO_GOOD) == 0 ||
-			    (refs & HAMMER2_DIO_MASK) == 0) {
+			if ((refs & HAMMER2_DIO_GOOD) == 0) {	/* kept or in use */
 				dio = NULL;
 				break;
 			}
@@ -1053,8 +1053,106 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 }
 
 /*
+ * XXX Linux: a block of metadata that nothing uses keeps its folio, its GOOD
+ * flag and what was read of its check codes, on a list of the device's that
+ * memory pressure takes from.  Without it each lock of a chain whose block
+ * nobody else held took two locks and the page cache's lookup to have the
+ * folio again.  DragonFly's buffer cache holds the buffer in that place.
+ *
+ * A kept dio has no reference, is not DIRTY (its folio is marked before the
+ * reference goes) and is taken again like one in use.  A walk of the list
+ * takes a reference first, so the last drop is the walk's.  File data stays
+ * with the file's own page cache.
+ */
+static bool
+hammer2_io_keepable(const hammer2_io_t *dio, uint64_t refs)
+{
+	return ((refs & (HAMMER2_DIO_GOOD | HAMMER2_DIO_FLUSH |
+	    HAMMER2_DIO_DIRECT | HAMMER2_DIO_RELEASE)) == HAMMER2_DIO_GOOD &&
+	    dio->btype != HAMMER2_BREF_TYPE_DATA && dio->folio &&
+	    READ_ONCE(dio->hmp->keep_shrinker) &&
+	    !hammer2_dev_in_error(dio->hmp));
+}
+
+struct hammer2_iokeep_walk {
+	struct list_head	dispose;
+	bool			all;	/* used since or not */
+};
+
+static enum lru_status
+hammer2_io_keep_isolate(struct list_head *item, struct list_lru_one *lru,
+    void *arg)
+{
+	hammer2_io_t *dio = container_of(item, hammer2_io_t, keep);
+	struct hammer2_iokeep_walk *walk = arg;
+
+	if (!walk->all && READ_ONCE(dio->act) > 0) {
+		WRITE_ONCE(dio->act, 0);
+		return (LRU_ROTATE);
+	}
+	/* one in use stays, since its last drop may have seen it listed */
+	if (atomic_cmpset_64(&dio->refs, HAMMER2_DIO_GOOD,
+	    HAMMER2_DIO_GOOD | 1) == 0)
+		return (walk->all ? LRU_SKIP : LRU_ROTATE);
+	list_lru_isolate_move(lru, item, &walk->dispose);
+	return (LRU_REMOVED);
+}
+
+static void
+hammer2_io_keep_dispose(struct hammer2_iokeep_walk *walk)
+{
+	hammer2_io_t *dio, *next;
+	struct address_space *mapping;
+	pgoff_t index;
+
+	list_for_each_entry_safe(dio, next, &walk->dispose, keep) {
+		mapping = hammer2_io_mapping(dio);
+		index = hammer2_io_index(dio);
+		atomic_set_64(&dio->refs, HAMMER2_DIO_RELEASE);
+		/* its last drop elsewhere may be listing it again */
+		list_del_init_careful(&dio->keep);
+		hammer2_io_putblk(&dio);
+		/* the folio is what pressure is after; one in use stays */
+		invalidate_mapping_pages(mapping, index,
+		    index + (HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
+	}
+}
+
+/* Under the shrinker of hammer2_chain_keep_init(). */
+unsigned long
+hammer2_io_keep_scan(hammer2_dev_t *hmp, struct shrink_control *sc)
+{
+	struct hammer2_iokeep_walk walk = {
+		.dispose = LIST_HEAD_INIT(walk.dispose),
+	};
+	unsigned long n;
+
+	n = list_lru_shrink_walk(&hmp->iokeep, sc, hammer2_io_keep_isolate,
+	    &walk);
+	hammer2_io_keep_dispose(&walk);
+	return (n);
+}
+
+/* Every kept block nothing uses goes. */
+void
+hammer2_io_keep_drain(hammer2_dev_t *hmp)
+{
+	struct hammer2_iokeep_walk walk = {
+		.dispose = LIST_HEAD_INIT(walk.dispose),
+		.all = true,
+	};
+
+	if (hmp->iokeep.node == NULL)
+		return;
+	while (list_lru_walk(&hmp->iokeep, hammer2_io_keep_isolate, &walk,
+	    ULONG_MAX))
+		hammer2_io_keep_dispose(&walk);
+}
+
+/*
  * Release our ref on *diop.
  * On the 1->0 transition we clear DIO_GOOD and dispose of dio->folio.
+ * Linux: or keep both, see hammer2_io_keepable().
  */
 void
 hammer2_io_putblk(hammer2_io_t **diop)
@@ -1065,6 +1163,7 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	char *buf;
 	uint64_t orefs, nrefs;	/* Linux: nrefs */
 	int dio_limit;
+	bool keep;		/* Linux */
 
 	dio = *diop;
 	*diop = NULL;
@@ -1087,10 +1186,31 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	do {	/* Linux: against hammer2_io_getfast() and _putfast() */
 		orefs = READ_ONCE(dio->refs);
 		nrefs = orefs - 1;
-		if ((nrefs & HAMMER2_DIO_MASK) == 0)
+		keep = false;
+		if ((nrefs & HAMMER2_DIO_MASK) != 0)
+			continue;
+		keep = hammer2_io_keepable(dio, orefs);
+		if (keep) {
+			if (orefs & HAMMER2_DIO_DIRTY)
+				hammer2_io_mark(dio, dio->folio);
+			nrefs &= ~HAMMER2_DIO_DIRTY;
+		} else {
 			nrefs &= ~(HAMMER2_DIO_GOOD | HAMMER2_DIO_DIRTY |
-			    HAMMER2_DIO_FLUSH);	/* as DragonFly clears it */
+			    HAMMER2_DIO_FLUSH |	/* as DragonFly clears it */
+			    HAMMER2_DIO_RELEASE);
+		}
 	} while (!atomic_cmpset_64(&dio->refs, orefs, nrefs));
+	if (keep) {
+		/* Taken again meanwhile or not, a change of it needs the lock. */
+		if (orefs & HAMMER2_DIO_DIRTY)
+			hammer2_inc_iostat(&dio->hmp->iostat_write, dio->btype,
+			    dio->psize);
+		dio->parts = 0;
+		if (list_empty_careful(&dio->keep))
+			list_lru_add_obj(&dio->hmp->iokeep, &dio->keep);
+		hammer2_mtx_unlock(&dio->lock);
+		return;
+	}
 	if ((nrefs & HAMMER2_DIO_MASK) != 0) {
 		/*
 		 * Linux: DragonFly's dio holds its buffer locked until the
@@ -1119,6 +1239,8 @@ hammer2_io_putblk(hammer2_io_t **diop)
 
 	/* Lastdrop (1->0 transition) case. */
 	hmp = dio->hmp;
+	if (!list_empty_careful(&dio->keep))	/* Linux: kept before */
+		list_lru_del_obj(&hmp->iokeep, &dio->keep);
 	/*
 	 * Linux: after hpanic() marked the device in error, a dirty block
 	 * is disposed of as if the write had failed, so nothing written
@@ -1479,7 +1601,7 @@ hammer2_io_hash_lookup(hammer2_dev_t *hmp, hammer2_off_t pbase, uint64_t *refsp)
 		if (dio->pbase == pbase) {
 			hammer2_mtx_ex(&dio->lock);
 			refs = atomic_fetchadd_64(&dio->refs, 1);
-			if ((refs & HAMMER2_DIO_MASK) == 0)
+			if ((refs & (HAMMER2_DIO_MASK | HAMMER2_DIO_GOOD)) == 0)
 				atomic_add_int(&dio->hmp->iofree_count, -1);
 			if (refsp)
 				*refsp = refs;
@@ -1514,7 +1636,7 @@ hammer2_io_hash_enter(hammer2_dev_t *hmp, hammer2_io_t *dio, uint64_t *refsp)
 	for (xiop = &hash->base; (xio = *xiop) != NULL; xiop = &xio->next) {
 		if (xio->pbase == dio->pbase) {
 			refs = atomic_fetchadd_64(&xio->refs, 1);
-			if ((refs & HAMMER2_DIO_MASK) == 0)
+			if ((refs & (HAMMER2_DIO_MASK | HAMMER2_DIO_GOOD)) == 0)
 				atomic_add_int(&xio->hmp->iofree_count, -1);
 			if (refsp)
 				*refsp = refs;
@@ -1570,7 +1692,8 @@ hammer2_io_hash_cleanup(hammer2_dev_t *hmp, int dio_limit)
 				diop = &dio->next;
 				continue;
 			}
-			if ((READ_ONCE(dio->refs) & HAMMER2_DIO_MASK) != 0) {
+			if ((READ_ONCE(dio->refs) &		/* Linux: or kept */
+			    (HAMMER2_DIO_MASK | HAMMER2_DIO_GOOD)) != 0) {
 				hammer2_mtx_unlock(&dio->lock);
 				diop = &dio->next;
 				continue;
@@ -1628,6 +1751,7 @@ hammer2_io_discard(hammer2_dev_t *hmp)
 
 	if (!hammer2_dev_in_error(hmp))
 		return;
+	hammer2_io_keep_drain(hmp);	/* so a later read is the media's */
 	for (i = 0; i < hmp->nvolumes; ++i)
 		if (hmp->volumes[i].dev && hmp->volumes[i].dev->bdev_file)
 			truncate_inode_pages(

@@ -612,7 +612,8 @@ hammer2_chain_keep_count(struct shrinker *shrink, struct shrink_control *sc)
 {
 	hammer2_dev_t *hmp = shrink->private_data;
 
-	return (list_lru_shrink_count(&hmp->keep, sc));
+	return (list_lru_shrink_count(&hmp->keep, sc) +
+	    list_lru_shrink_count(&hmp->iokeep, sc));
 }
 
 static unsigned long
@@ -622,7 +623,7 @@ hammer2_chain_keep_scan(struct shrinker *shrink, struct shrink_control *sc)
 	struct hammer2_keep_walk walk = {
 		.dispose = LIST_HEAD_INIT(walk.dispose),
 	};
-	unsigned long n;
+	unsigned long n, todo = sc->nr_to_scan;
 
 	/* a last drop takes locks that such an allocation may be under */
 	if ((sc->gfp_mask & __GFP_FS) == 0)
@@ -630,7 +631,8 @@ hammer2_chain_keep_scan(struct shrinker *shrink, struct shrink_control *sc)
 	n = list_lru_shrink_walk(&hmp->keep, sc, hammer2_chain_keep_isolate,
 	    &walk);
 	hammer2_chain_keep_dispose(&walk);
-	return (n);
+	sc->nr_to_scan = todo;		/* the walk counts it down */
+	return (n + hammer2_io_keep_scan(hmp, sc));
 }
 
 /* No list and no shrinker is a device that keeps nothing. */
@@ -641,8 +643,10 @@ hammer2_chain_keep_init(hammer2_dev_t *hmp)
 
 	if (list_lru_init(&hmp->keep))
 		return;
-	shrink = shrinker_alloc(SHRINKER_NUMA_AWARE, "hammer2-index");
+	shrink = list_lru_init(&hmp->iokeep) ? NULL :
+	    shrinker_alloc(SHRINKER_NUMA_AWARE, "hammer2-index");
 	if (shrink == NULL) {
+		list_lru_destroy(&hmp->iokeep);
 		list_lru_destroy(&hmp->keep);
 		return;
 	}
@@ -686,6 +690,7 @@ hammer2_chain_keep_stop(hammer2_dev_t *hmp)
 		return;
 	WRITE_ONCE(hmp->keep_shrinker, NULL);
 	hammer2_chain_keep_drain(hmp);
+	hammer2_io_keep_drain(hmp);
 	shrinker_free(shrink);		/* waits for a running scan */
 }
 
@@ -695,6 +700,8 @@ hammer2_chain_keep_uninit(hammer2_dev_t *hmp)
 {
 	WARN_ON_ONCE(hmp->keep.node && list_lru_count(&hmp->keep));
 	list_lru_destroy(&hmp->keep);
+	WARN_ON_ONCE(hmp->iokeep.node && list_lru_count(&hmp->iokeep));
+	list_lru_destroy(&hmp->iokeep);
 }
 
 /*

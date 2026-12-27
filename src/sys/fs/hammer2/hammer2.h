@@ -171,6 +171,7 @@ struct hammer2_io {
 	uint64_t		good[4];	/* Linux: see hammer2_io_good() */
 	uint32_t		counts[4];	/* Linux: see hammer2_io_counts() */
 	uint32_t		parts;		/* Linux: see hammer2_io_mark() */
+	struct list_head	keep;		/* Linux: on hmp->iokeep */
 	struct rcu_head		rcu;		/* Linux: see hammer2_io_free() */
 };
 
@@ -185,6 +186,7 @@ typedef struct hammer2_io_hash	hammer2_io_hash_t;
 #define HAMMER2_DIO_DIRTY	0x1000000000000000ULL	/* flush last drop */
 #define HAMMER2_DIO_FLUSH	0x0800000000000000ULL	/* immediate flush */
 #define HAMMER2_DIO_DIRECT	0x0400000000000000ULL	/* Linux: see hammer2_io_direct() */
+#define HAMMER2_DIO_RELEASE	0x0200000000000000ULL	/* Linux: not kept at the last drop */
 #define HAMMER2_DIO_MASK	0x00FFFFFFFFFFFFFFULL
 
 struct hammer2_inum_hash {
@@ -1164,6 +1166,7 @@ struct hammer2_dev {
 	int			iofree_count;
 	int			iobuf_count;	/* Linux: dios in the port's own buffer */
 	struct list_lru		keep;		/* Linux: hammer2_chain_keepable() */
+	struct list_lru		iokeep;		/* Linux: hammer2_io_keepable() */
 	struct shrinker		*keep_shrinker;	/* Linux: NULL, nothing is kept */
 	spinlock_t		direct_spin;	/* Linux: direct_gen and joining it */
 	int			direct_gen;	/* Linux: see hammer2_direct_wait() */
@@ -1900,6 +1903,8 @@ void hammer2_io_hash_destroy(hammer2_dev_t *);
 hammer2_io_t *hammer2_io_getblk(hammer2_dev_t *, int, hammer2_off_t, int, int);
 void hammer2_io_putblk(hammer2_io_t **);
 void hammer2_io_hash_cleanup_all(hammer2_dev_t *);
+unsigned long hammer2_io_keep_scan(hammer2_dev_t *, struct shrink_control *);
+void hammer2_io_keep_drain(hammer2_dev_t *);	/* Linux */
 void hammer2_io_discard(hammer2_dev_t *);	/* Linux */
 void hammer2_io_push_bufs(hammer2_dev_t *);	/* Linux */
 hammer2_io_t *hammer2_io_direct(hammer2_dev_t *, int, hammer2_off_t);	/* Linux */
