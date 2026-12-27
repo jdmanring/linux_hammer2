@@ -1555,6 +1555,7 @@ extern unsigned long hammer2_iohash_waits[2];	/* Linux: [0] waited, [1] total */
 extern unsigned long hammer2_io_large_folios;	/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)
 extern int hammer2_fail_alloc_after;	/* Linux */
+extern unsigned int hammer2_fail_alloc_dev;	/* Linux */
 extern int hammer2_debug_hpanic;	/* Linux */
 extern unsigned int hammer2_link_hold_ms;	/* Linux */
 extern unsigned int hammer2_volconf_hold_ms;	/* Linux */

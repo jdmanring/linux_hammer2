@@ -209,7 +209,9 @@ hammer2_freemap_alloc(hammer2_chain_t *chain, size_t bytes)
 	 * paths behind one are run by counting allocations and refusing
 	 * every one past the module parameter, as a full freemap would.
 	 */
-	if (hammer2_fail_alloc_after &&
+	if (hammer2_fail_alloc_after && (hammer2_fail_alloc_dev == 0 ||
+	    hammer2_fail_alloc_dev == new_encode_dev(
+	    TAILQ_FIRST(&hmp->devvp_list)->devno)) &&
 	    __atomic_fetch_add(&hammer2_alloc_count, 1, __ATOMIC_RELAXED) >=
 	    hammer2_fail_alloc_after) {
 		/*

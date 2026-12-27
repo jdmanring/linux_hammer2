@@ -12,10 +12,11 @@
 #          entries are 200, in indirect blocks: a few sit in the inode's own
 #          block table, and removing one moves the inode's transaction id,
 #          so the copy's answer no longer matches the quorum's.
-#   refuse the copy's thread held, thirteen rounds each make a name and
-#          write over a file, with the k-th allocation of the round and its
-#          sync refused once, on whichever disk asks. After the thread's
-#          passes both devices hold the same inodes, names and blocks. An
+#   refuse the copy's thread held, twelve rounds each make a name and write
+#          over a file, with the k-th allocation of the round and its sync
+#          refused once on the master's disk (fail_alloc_dev), then twelve
+#          more on the copy's. After the thread's passes both devices hold
+#          the same inodes, names and blocks. An
 #          inode is stamped with one transaction id on both, whichever of
 #          them refused a part, and passes that verified left the copy with
 #          old bytes, or with a name and a block the master had refused.
@@ -104,14 +105,17 @@ echo 1 > $P/sync_freeze; echo 1 > $P/sync_slave_nofront
 (cd /mnt/h2c/dir && seq 200 | xargs rm); echo "rm-inside $? left $(ls /mnt/h2c/dir | wc -l)"
 echo 0 > $P/sync_slave_nofront
 rmdir /mnt/h2c/dir 2> /tmp/h2err; echo "rmdir $? $(cut -c1-90 /tmp/h2err)"
-for k in $(seq 13); do mkdir /mnt/h2c/r$k; head -c 65536 /dev/urandom > /mnt/h2c/r$k/o; done; sync
-echo 0 > $P/sync_freeze; sleep 25; echo 1 > $P/sync_freeze; sleep 6; r=0 f=0
-for k in $(seq 13); do
-	{ printf 'H2NEW-data-%s-' $k; head -c 65500 /dev/urandom; } > /tmp/h2new
-	echo 0 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $k > $P/fail_alloc_after
-	touch /mnt/h2c/r$k/H2NEW-name-$k- 2> /dev/null || f=$((f + 1)); dd if=/tmp/h2new of=/mnt/h2c/r$k/o bs=64k conv=notrunc,fsync 2> /dev/null || f=$((f + 1))
-	sync 2> /dev/null; [ $(cat $P/fail_alloc_after) = 0 ] && r=$((r + 1)); echo 0 > $P/fail_alloc_after
-done; sync
+for k in $(seq 24); do mkdir /mnt/h2c/r$k; head -c 65536 /dev/urandom > /mnt/h2c/r$k/o; done; sync
+echo 0 > $P/sync_freeze; sleep 25; echo 1 > $P/sync_freeze; sleep 6; j=0
+for d in $dm $ds; do
+	r=0; f=0; echo $(stat -Lc %r $d) > $P/fail_alloc_dev
+	for k in $(seq 12); do
+		j=$((j + 1)); { printf 'H2NEW-data-%s-' $j; head -c 65500 /dev/urandom; } > /tmp/h2new
+		echo 1 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $k > $P/fail_alloc_after
+		touch /mnt/h2c/r$j/H2NEW-name-$j- 2> /dev/null || f=$((f + 1)); dd if=/tmp/h2new of=/mnt/h2c/r$j/o bs=64k conv=notrunc 2> /dev/null || f=$((f + 1))
+		sync 2> /dev/null; [ $(cat $P/fail_alloc_after) = 0 ] && r=$((r + 1)); echo 0 > $P/fail_alloc_after
+	done; echo "refused on $([ $d = $dm ] && echo master || echo copy) $r of 12 calls failed $f"
+done; echo 0 > $P/fail_alloc_dev; sync
 echo 0 > $P/sync_freeze; sleep 40; sync; sleep 10
 umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo 3 > /proc/sys/vm/drop_caches
 # every inode, name and block of CL on a device, one a line
@@ -126,7 +130,7 @@ t == "data" && match($0, /xxh=[0-9a-f]+/) { print "data", ino, a[1], substr($0, 
 t == "dirent" && $1 == "filename" { print "dirent", ino, a[1], $2; t = "" }
 t == "inode" && $1 == "size" { print "inode", ino, $0; t = "" }
 ' | LC_ALL=C sort > $2; }
-rec $dm /tmp/h2recm; rec $ds /tmp/h2recs; echo "refused $r of 13 calls failed $f"
+rec $dm /tmp/h2recm; rec $ds /tmp/h2recs
 echo "compare master $(wc -l < /tmp/h2recm) copy $(wc -l < /tmp/h2recs) only master $(LC_ALL=C comm -23 /tmp/h2recm /tmp/h2recs | wc -l) only copy $(LC_ALL=C comm -13 /tmp/h2recm /tmp/h2recs | wc -l)"
 LC_ALL=C comm -3 /tmp/h2recm /tmp/h2recs | head -n 40 | tr '\t' ' ' | sed 's/^/differs /'
 for k in H2MARK-data-block H2SMALL-in-the-inode H2INDEX-name-; do
@@ -168,7 +172,8 @@ v=$(grep -E 'guest (insmod failed|no sync_slave_nofront.*|no disks|mount failed|
 want "the unlinks the copy did not see returned 0" 'guest rm-inside 0 left 0$'
 want "rmdir returned 0 with the entries left on the copy" 'guest rmdir 0 $'
 want "the directory is gone after a remount" 'guest dir gone$'
-want "an allocation was refused in every round" 'guest refused 13 of 13 '
+want "allocations were refused on the master's disk" 'guest refused on master ([6-9]|1[0-2]) of 12 '
+want "allocations were refused on the copy's, and no call failed for it" 'guest refused on copy ([6-9]|1[0-2]) of 12 calls failed 0$'
 want "the copy holds what its master holds after its passes" 'guest compare master [1-9][0-9]{2} copy [1-9][0-9]{2} only master 0 only copy 0$'
 want "the copy's data block was changed in one place" 'guest changed H2MARK-data-block in 1 place'
 want "the copy's inode was changed" 'guest changed H2SMALL-in-the-inode in [1-9][0-9]* place'

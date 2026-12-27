@@ -712,6 +712,9 @@ static int hammer2_debug_syncs;
 int hammer2_fail_alloc_after;
 int hammer2_alloc_count;
 module_param_named(fail_alloc_after, hammer2_fail_alloc_after, int, 0644);
+/* Linux: the st_rdev of the one device that counts and refuses, 0 for all */
+unsigned int hammer2_fail_alloc_dev;
+module_param_named(fail_alloc_dev, hammer2_fail_alloc_dev, uint, 0644);
 /* Linux: what it has counted, so that a test can begin again at zero */
 module_param_named(fail_alloc_seen, hammer2_alloc_count, int, 0644);
 /*
