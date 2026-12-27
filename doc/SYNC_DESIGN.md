@@ -948,7 +948,7 @@ source before it was applied, and no lever-2 code precedes it.
    blockset the copy will take, `pmp->pfs_iroot_blocksets[clindex]`
    (`:1604`), equals the source element's root chain's own blockset,
    both read inside the root chain's lock, which is the lock the flush
-   holds when it refreshes the slot (`hammer2_flush.c:1196-1214`).
+   holds when it refreshes the slot (`hammer2_flush.c:1209-1215`).
    Since that flush writes the slot only under `FSSYNC`, an `fsync` of
    the PFS root directory (`hammer2_vnops.c:2180`) no longer refreshes
    it between the cut and the copy, and the sync whose final flush does
@@ -1109,7 +1109,7 @@ source before it was applied, and no lever-2 code precedes it.
    inside the flush-flag test (`hammer2_flush.c:1188-1215`) and finds the
    root clean after the previous pass's `hammer2_sync_flush()`. Since
    1.0.84 that flush refreshes the slot itself on success, ungated, under
-   the root chain's lock as `hammer2_flush.c:1196-1214` does (the
+   the root chain's lock as `hammer2_flush.c:1209-1215` does (the
    paragraph "Two masters" above; the wire had read every target after a
    link's first copied from an older slave). What stays lever 2's first
    increment, under `sync_prune` or the knob armed so that with both off
