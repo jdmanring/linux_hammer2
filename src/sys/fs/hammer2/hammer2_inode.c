@@ -2378,16 +2378,28 @@ hammer2_key_t
 hammer2_inode_data_count(const hammer2_inode_t *ip)
 {
 	hammer2_chain_t *chain;
-	hammer2_key_t count = 0;
+	hammer2_key_t count = 0, n;
 	int i;
 
-	for (i = 0; i < ip->cluster.nchains; ++i) {
-		chain = ip->cluster.array[i].chain;
+	/*
+	 * XXX Linux: hammer2_getattr() holds no lock.  The chain may be let
+	 * go meanwhile and its memory be another chain's, never anything
+	 * else in this RCU section, and then the inode has a new one.
+	 */
+	rcu_read_lock();
+	for (i = 0; i < READ_ONCE(ip->cluster.nchains); ++i) {
+again:
+		chain = READ_ONCE(ip->cluster.array[i].chain);
 		if (chain == NULL)
 			continue;
-		if (count < chain->bref.embed.stats.data_count)
-			count = chain->bref.embed.stats.data_count;
+		n = READ_ONCE(chain->bref.embed.stats.data_count);
+		smp_rmb();
+		if (chain != READ_ONCE(ip->cluster.array[i].chain))
+			goto again;
+		if (count < n)
+			count = n;
 	}
+	rcu_read_unlock();
 
 	return (count);
 }

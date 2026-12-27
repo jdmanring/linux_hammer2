@@ -1690,9 +1690,10 @@ extern uma_zone_t hammer2_zone_chain;	/* hammer2_vfsops.c */
  */
 
 static inline uma_zone_t
-uma_zcreate(const char *name, size_t size)
+uma_zcreate(const char *name, size_t size, slab_flags_t flags)
 {
-	return (kmem_cache_create(name, size, 0, SLAB_HWCACHE_ALIGN, NULL));
+	return (kmem_cache_create(name, size, 0, SLAB_HWCACHE_ALIGN | flags,
+	    NULL));
 }
 
 static inline void

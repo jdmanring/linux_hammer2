@@ -111,7 +111,7 @@ hammer2_syntax_check_all(void)
 	 * nine of the shim's forty-three went through the gate untouched.
 	 * The gate now counts, rather than the comment claiming.
 	 */
-	zone = uma_zcreate("z", 64);
+	zone = uma_zcreate("z", 64, 0);
 	p = uma_zalloc(zone, M_WAITOK);
 	uma_zfree(zone, p);
 	uma_zdestroy(zone);

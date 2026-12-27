@@ -6243,17 +6243,20 @@ hammer2_module_init(void)
 	 * error path.  This is the one place in the shim's uma_ mapping
 	 * where the Linux primitive is weaker than the BSD one.
 	 */
-	hammer2_zone_inode = uma_zcreate("h2inozone", sizeof(hammer2_inode_t));
+	hammer2_zone_inode = uma_zcreate("h2inozone", sizeof(hammer2_inode_t),
+	    0);
 	if (hammer2_zone_inode == NULL)
 		return (-ENOMEM);
 
-	hammer2_zone_xops = uma_zcreate("h2xopszone", sizeof(hammer2_xop_t));
+	hammer2_zone_xops = uma_zcreate("h2xopszone", sizeof(hammer2_xop_t), 0);
 	if (hammer2_zone_xops == NULL) {
 		error = -ENOMEM;
 		goto fail_xops;
 	}
 
-	hammer2_zone_chain = uma_zcreate("h2chainzone", sizeof(hammer2_chain_t));
+	/* a chain stays one for a grace period: hammer2_inode_data_count() */
+	hammer2_zone_chain = uma_zcreate("h2chainzone", sizeof(hammer2_chain_t),
+	    SLAB_TYPESAFE_BY_RCU);
 	if (hammer2_zone_chain == NULL) {
 		error = -ENOMEM;
 		goto fail_chain;

@@ -4474,6 +4474,23 @@ out:
 	return (ret < 0 ? ret : 0);
 }
 
+/* Linux: the blocks hammer2_getattr() reports, of 512 bytes. */
+static u64
+hammer2_file_blocks(struct inode *inode)
+{
+	hammer2_inode_t *ip = VTOI(inode);
+	u64 bytes = hammer2_tagged_bytes(inode);
+
+	smp_rmb();	/* with folio_end_writeback(), after wb_bytes' add */
+	bytes += atomic64_read(&ip->wb_bytes);
+	if (S_ISREG(inode->i_mode) &&
+	    (READ_ONCE(ip->meta.op_flags) & HAMMER2_OPFLAG_DIRECTDATA))
+		bytes += HAMMER2_EMBEDDED_BYTES;
+	bytes = round_up(min_t(u64, bytes, i_size_read(inode)), 512);
+
+	return (max_t(u64, bytes, hammer2_inode_data_count(ip)) >> 9);
+}
+
 /*
  * A regular file's inode operations.  The VFS reads size, mode, owner
  * and times out of the inode itself, which hammer2_igetv() fills, so
@@ -4506,7 +4523,6 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 {
 	struct inode *inode = d_inode(path->dentry);
 	hammer2_inode_t *ip = VTOI(inode);
-	u64 bytes = 0;
 	int error;
 
 	if (!(flags & AT_STATX_DONT_SYNC)) {	/* Linux */
@@ -4521,8 +4537,7 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 	/*
 	 * The same two lines hammer2_igetv() writes at instantiation,
 	 * repeated here because stat is answered from the inode's cached
-	 * meta and that meta moves as the file does.  hammer2_inode_lock()
-	 * is what the core requires before reading an inode's meta.
+	 * meta and that meta moves as the file does.
 	 *
 	 * Linux: data_count moves only when the inode is flushed, so a file
 	 * written into the page cache, or written back and not yet flushed,
@@ -4540,21 +4555,23 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 	 * Linux: a file kept in its inode takes no block, and its sectors
 	 * are counted as ext4 counts inline data, for the same programs: a
 	 * file of 512 bytes and 0 blocks is one hole to them for good.
+	 *
+	 * Linux: the inode's lock is a saver's for as long as its commit
+	 * takes, so the count is read without it.  The bytes can go from one
+	 * place to the next between two of the reads, or into the inode and
+	 * out of it, so a file that has a size and read 0 is read again under
+	 * the lock.
 	 */
 	if (S_ISDIR(inode->i_mode)) {
 		stat->blocks = HAMMER2_INODE_BYTES >> 9;
 		return (0);
 	}
-	bytes = hammer2_tagged_bytes(inode);
-	smp_rmb();	/* with folio_end_writeback(), after wb_bytes' add */
-	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
-	bytes += atomic64_read(&ip->wb_bytes);
-	if (S_ISREG(inode->i_mode) &&
-	    (ip->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA))
-		bytes += HAMMER2_EMBEDDED_BYTES;
-	bytes = round_up(min_t(u64, bytes, i_size_read(inode)), 512);
-	stat->blocks = max_t(u64, bytes, hammer2_inode_data_count(ip)) >> 9;
-	hammer2_inode_unlock(ip);
+	stat->blocks = hammer2_file_blocks(inode);
+	if (stat->blocks == 0 && i_size_read(inode)) {
+		hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
+		stat->blocks = hammer2_file_blocks(inode);
+		hammer2_inode_unlock(ip);
+	}
 
 	return (0);
 }
