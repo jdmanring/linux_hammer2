@@ -4249,7 +4249,7 @@ hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited)
 bool
 hammer2_inode_writing(hammer2_inode_t *ip)
 {
-	smp_rmb();
+	smp_rmb();	/* pairs with ->writepages, wb_running */
 	return (atomic_read_acquire(&ip->wb_running) != 0);
 }
 
