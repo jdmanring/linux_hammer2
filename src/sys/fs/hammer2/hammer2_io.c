@@ -786,6 +786,7 @@ hammer2_io_direct(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase)
 			folio_put(folio);
 	}
 	if (!cached) {
+		dio->dead = 0;
 		memset(dio->good, 0, sizeof(dio->good));
 		atomic_set_64(&dio->refs, HAMMER2_DIO_DIRECT);
 		hammer2_inc_iostat(&hmp->iostat_write, btype, dio->psize);
@@ -900,6 +901,8 @@ hammer2_io_setpart(hammer2_io_t *dio, hammer2_off_t lbase, int lsize)
 
 	dio->parts |= GENMASK((off + lsize - 1) / HAMMER2_DIO_PARTSIZE,
 	    off / HAMMER2_DIO_PARTSIZE);
+	if (dio->dead)
+		dio->dead &= ~hammer2_dedup_mask(dio, lbase, lsize);
 }
 
 /* The largest size of which each aligned piece is all named, or not at all. */
@@ -959,6 +962,85 @@ hammer2_io_mark(hammer2_io_t *dio, struct folio *folio)
 		} while (bh != head);
 	}
 	folio_unlock(folio);
+}
+
+/*
+ * The block of a chain that is gone, which was made since the last flush of
+ * it and which no table on the media or in memory names: a file created and
+ * removed again, or changed ahead of its removal, a directory's table that
+ * emptied.  Nothing reads it, so it is not written either.  DragonFly means
+ * hammer2_io_inval() to do that and leaves it empty.
+ *
+ * The buffers of a folio are of 4 KiB at the least and hold four inodes, so
+ * dio->dead has a bit for each KiB and a buffer is cleaned when all of it is
+ * dead.  A block taken in the same place again takes its bits back
+ * (hammer2_io_setpart()).  The bits go with a dio the list of kept ones lets
+ * go of, and the buffer is then written as it always was.
+ */
+void
+hammer2_io_forget(hammer2_dev_t *hmp, const hammer2_blockref_t *bref)
+{
+	const int bits = 64 / HAMMER2_DIO_PARTS;	/* of dead, a part */
+	const uint64_t frags = GENMASK_ULL(bits - 1, 0);
+	hammer2_off_t data_off = bref->data_off;
+	struct buffer_head *bh, *head;
+	struct folio *folio;
+	hammer2_io_t *dio;
+	uint32_t parts = 0, m;
+	bool dirty = false;
+	int i, n;
+
+	if (hmp->rconn || (data_off & ~HAMMER2_OFF_MASK_RADIX) == 0)
+		return;
+
+	hammer2_mtx_ex(hammer2_io_lockp(hmp, data_off));
+	dio = hammer2_io_alloc(hmp, data_off, bref->type, 0);
+	hammer2_mtx_unlock(hammer2_io_lockp(hmp, data_off));
+	if (dio == NULL)
+		return;
+
+	dio->dead |= hammer2_dedup_mask(dio, data_off,
+	    1U << (int)(data_off & HAMMER2_OFF_MASK_RADIX));
+	for (i = 0; i < HAMMER2_DIO_PARTS; ++i)
+		if ((dio->dead >> (i * bits) & frags) == frags)
+			parts |= BIT(i);
+
+	folio = dio->folio;
+	if (parts == 0 || folio == NULL ||
+	    folio_size(folio) != HAMMER2_PBUFSIZE)
+		goto done;
+
+	/* Or the last drop of the dio marks them again. */
+	if ((READ_ONCE(dio->refs) & HAMMER2_DIO_DIRTY) && dio->parts) {
+		dio->parts &= ~parts;
+		if (dio->parts == 0)
+			atomic_clear_64(&dio->refs,
+			    (uint64_t)HAMMER2_DIO_DIRTY);
+	}
+
+	folio_lock(folio);
+	bh = head = folio_buffers(folio);
+	if (head) {
+		n = head->b_size / HAMMER2_DIO_PARTSIZE;
+		i = 0;
+		do {
+			m = GENMASK(i + n - 1, i);
+			if ((parts & m) == m)
+				clear_buffer_dirty(bh);
+			else if (buffer_dirty(bh))
+				dirty = true;
+			i += n;
+			bh = bh->b_this_page;
+		} while (bh != head);
+	} else {
+		dirty = parts != GENMASK(HAMMER2_DIO_PARTS - 1, 0);
+	}
+	if (!dirty)
+		folio_cancel_dirty(folio);
+	folio_unlock(folio);
+done:
+	hammer2_mtx_unlock(&dio->lock);
+	hammer2_io_putblk(&dio);
 }
 
 /*

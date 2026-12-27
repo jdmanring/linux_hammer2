@@ -171,6 +171,7 @@ struct hammer2_io {
 	uint64_t		good[4];	/* Linux: see hammer2_io_good() */
 	uint32_t		counts[4];	/* Linux: see hammer2_io_counts() */
 	uint32_t		parts;		/* Linux: see hammer2_io_mark() */
+	uint64_t		dead;		/* Linux: see hammer2_io_forget() */
 	struct list_head	keep;		/* Linux: on hmp->iokeep */
 	struct rcu_head		rcu;		/* Linux: see hammer2_io_free() */
 };
@@ -286,6 +287,7 @@ struct hammer2_chain {
 #define HAMMER2_CHAIN_NOTTESTED		0x00000080	/* crc not generated */
 #define HAMMER2_CHAIN_TESTEDGOOD	0x00000100	/* crc tested good */
 #define HAMMER2_CHAIN_ONFLUSH		0x00000200	/* on a flush list */
+#define HAMMER2_CHAIN_UNNAMED		0x00000400	/* Linux: flushed, in no table yet */
 #define HAMMER2_CHAIN_VOLUMESYNC	0x00000800	/* needs volume sync */
 #define HAMMER2_CHAIN_KEEPHINT		0x00001000	/* Linux: used since kept */
 #define HAMMER2_CHAIN_COUNTEDBREFS	0x00002000	/* block table stats */
@@ -1973,6 +1975,7 @@ void hammer2_io_inval(hammer2_io_t *, hammer2_off_t, unsigned int);
 void hammer2_io_bkvasync(hammer2_io_t *);
 uint64_t hammer2_dedup_mask(hammer2_io_t *, hammer2_off_t, u_int);
 void hammer2_io_dedup_set(hammer2_dev_t *, hammer2_blockref_t *);
+void hammer2_io_forget(hammer2_dev_t *, const hammer2_blockref_t *); /* Linux */
 void hammer2_io_dedup_delete(hammer2_dev_t *, uint8_t, hammer2_off_t,
     unsigned int);
 void hammer2_io_dedup_assert(hammer2_dev_t *, hammer2_off_t, unsigned int);

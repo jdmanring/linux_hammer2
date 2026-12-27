@@ -698,6 +698,8 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 	if (chain->flags & HAMMER2_CHAIN_MODIFIED) {
 		KKASSERT((chain->flags & HAMMER2_CHAIN_UPDATE) ||
 		    chain->parent == NULL);
+		/* XXX Linux: until the parent's table has the block, below */
+		atomic_set_int(&chain->flags, HAMMER2_CHAIN_UNNAMED);
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
 		atomic_add_int(&hammer2_count_chain_modified, -1);
 		hammer2_pfs_memory_wakeup(chain->pmp, -1);  /* XXX Linux: upstream's */
@@ -1053,6 +1055,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		}
 
 		/* Blocktable updates */
+		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_UNNAMED); /* XXX Linux */
 		if (base && (chain->flags & HAMMER2_CHAIN_BLKMAPUPD)) {
 			if (chain->flags & HAMMER2_CHAIN_BLKMAPPED) {
 				hammer2_spin_ex(&parent->core.spin);

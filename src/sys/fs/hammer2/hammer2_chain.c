@@ -817,6 +817,8 @@ hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 		 * Easy check data_off to avoid the volume root.
 		 */
 		if (chain->flags & HAMMER2_CHAIN_MODIFIED) {
+			atomic_set_int(&chain->flags,
+			    HAMMER2_CHAIN_UNNAMED);	/* XXX Linux */
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
 			atomic_add_int(&hammer2_count_chain_modified, -1);
 			hammer2_pfs_memory_wakeup(chain->pmp, -1);  /* XXX Linux: upstream's */
@@ -1010,6 +1012,16 @@ hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 	 */
 	KKASSERT((chain->flags &
 	    (HAMMER2_CHAIN_UPDATE | HAMMER2_CHAIN_MODIFIED)) == 0);
+
+	/*
+	 * XXX Linux: a block no table ever named need not be written.  In
+	 * emergency mode a chain is changed in the block its table names.
+	 */
+	if ((chain->flags & HAMMER2_CHAIN_UNNAMED) &&
+	    (chain->bref.type == HAMMER2_BREF_TYPE_INODE ||
+	    chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT) &&
+	    (chain->hmp->hflags & (HMNT2_EMERG | HMNT2_EMERGED)) == 0)
+		hammer2_io_forget(chain->hmp, &chain->bref);
 
 	/*
 	 * Once chain resources are gone we can use the now dead chain
