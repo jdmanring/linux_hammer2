@@ -1162,7 +1162,8 @@ hammer2_igetv(hammer2_inode_t *ip, int flags __maybe_unused,
 		inode->i_fop = &hammer2_file_fops;	/* Linux */
 		inode->i_mapping->a_ops = &hammer2_file_aops;	/* Linux */
 		hammer2_mapping_set_block_folios(inode->i_mapping,
-		    HAMMER2_PBUFRADIX);	/* Linux */
+		    clamp_t(unsigned int, READ_ONCE(hammer2_folio_radix),
+		    HAMMER2_PBUFRADIX, HAMMER2_FOLIORADIX_MAX));	/* Linux */
 		/*
 		 * Linux: the write XOP hashes the folio itself, so a
 		 * writer must not change it between the check code and

@@ -401,23 +401,57 @@ hammer2_strategy_decode(hammer2_chain_t *focus, const char *data,
 	}
 }
 
-/* Linux: lay the part of a decoded block one folio covers into it. */
-static void
-hammer2_strategy_read_copy(struct folio *folio, const char *src, size_t dsize,
-    hammer2_off_t skip)
+/*
+ * Linux: a folio of several blocks.  Each block is an XOP of its own, and
+ * folio->private counts those still out, as erofs counts a folio's parts:
+ * only while the folio is locked for its read or under writeback, when
+ * nothing else looks there, and it is zero before either ends.  A block
+ * that could not be read leaves HAMMER2_FOLIO_BAD beside the count.
+ */
+#define HAMMER2_FOLIO_BAD	0x10000L
+
+unsigned int hammer2_folio_radix = 20;	/* Linux: a regular file's largest folio */
+
+static atomic_long_t *
+hammer2_folio_out(struct folio *folio)
 {
-	size_t fsize = folio_size(folio), len;
+	BUILD_BUG_ON(sizeof(folio->private) != sizeof(atomic_long_t));
+	return ((atomic_long_t *)&folio->private);
+}
+
+/* Linux: n blocks of a big folio go out, and its writer has one count too. */
+void
+hammer2_folio_write_start(struct folio *folio, long n)
+{
+	atomic_long_set(hammer2_folio_out(folio), n + 1);
+}
+
+/* Linux: the write of a folio is done, or that of one block of a big one. */
+void
+hammer2_folio_write_done(struct folio *folio)
+{
+	if (!hammer2_folio_big(folio) ||
+	    atomic_long_dec_and_test(hammer2_folio_out(folio)))
+		folio_end_writeback(folio);
+}
+
+/* Linux: lay the part of a decoded block that fsize bytes at off cover. */
+static void
+hammer2_strategy_read_copy(struct folio *folio, size_t off, size_t fsize,
+    const char *src, size_t dsize, hammer2_off_t skip)
+{
+	size_t len;
 
 	if (skip >= (hammer2_off_t)dsize) {
-		folio_zero_range(folio, 0, fsize);
+		folio_zero_range(folio, off, fsize);
 		return;
 	}
 	len = dsize - skip;
 	if (len > fsize)
 		len = fsize;
-	memcpy_to_folio(folio, 0, src + skip, len);
+	memcpy_to_folio(folio, off, src + skip, len);
 	if (len < fsize)
-		folio_zero_range(folio, len, fsize - len);
+		folio_zero_range(folio, off + len, fsize - len);
 }
 
 /*
@@ -452,17 +486,18 @@ hammer2_strategy_read_completion(hammer2_xop_strategy_t *xop,
 	const char *src;
 	char *buf, *into = NULL;
 	size_t dsize;
+	size_t off = xop->lbase - folio_pos(folio);	/* Linux: a big folio's */
 	unsigned int i;
 	int error;
 
 	/*
-	 * Linux: a folio that is the block takes a compressed one in place,
+	 * Linux: a folio that holds the block takes a compressed one in place,
 	 * with no copy from a scratch.  Nothing reads a folio that is locked
 	 * and not up to date, so a decode that fails part way shows nowhere.
 	 */
-	if (folio_size(folio) == HAMMER2_PBUFSIZE &&
+	if (folio_size(folio) >= HAMMER2_PBUFSIZE &&
 	    !folio_test_highmem(folio) && xop->lbase == focus->bref.key)
-		into = folio_address(folio);
+		into = folio_address(folio) + off;
 	error = hammer2_strategy_decode(focus, data, into, &base, &src, &dsize,
 	    &buf);
 	if (error)
@@ -486,9 +521,10 @@ hammer2_strategy_read_completion(hammer2_xop_strategy_t *xop,
 	}
 	skip = xop->lbase - base;
 	if (src == into && into)
-		folio_zero_range(folio, dsize, HAMMER2_PBUFSIZE - dsize);
+		folio_zero_range(folio, off + dsize, HAMMER2_PBUFSIZE - dsize);
 	else
-		hammer2_strategy_read_copy(folio, src, dsize, skip);
+		hammer2_strategy_read_copy(folio, off, min_t(size_t,
+		    folio_size(folio), HAMMER2_PBUFSIZE), src, dsize, skip);
 
 	/*
 	 * Linux: the block's other folios, where a readahead window handed
@@ -506,8 +542,9 @@ hammer2_strategy_read_completion(hammer2_xop_strategy_t *xop,
 			pos = folio_pos(xop->siblings->folios[i]) - base;
 			if (pos >= HAMMER2_PBUFSIZE)
 				continue;
-			hammer2_strategy_read_copy(xop->siblings->folios[i],
-			    src, dsize, pos);
+			hammer2_strategy_read_copy(xop->siblings->folios[i], 0,
+			    folio_size(xop->siblings->folios[i]), src, dsize,
+			    pos);
 			*filledp |= 1U << i;
 		}
 	}
@@ -517,10 +554,16 @@ out:
 	return (error);
 }
 
-/* Linux: end the read of one folio, uptodate only where error is 0. */
+/*
+ * Linux: end the read of one folio, or of the block at lbase of a big one,
+ * uptodate only where no error was met.
+ */
 static void
-hammer2_read_done(struct folio *folio, int error)
+hammer2_read_done(struct folio *folio, loff_t lbase, int error)
 {
+	bool big = hammer2_folio_big(folio);
+	long out;
+
 	/*
 	 * Linux: the block is copied whole and a file's last block can
 	 * carry bytes past its end, so zero from i_size to the end of the
@@ -529,18 +572,31 @@ hammer2_read_done(struct folio *folio, int error)
 	 */
 	if (error == 0) {
 		loff_t isize = i_size_read(folio->mapping->host);
+		loff_t end = lbase + (big ? HAMMER2_PBUFSIZE :
+		    folio_size(folio));
 
-		if (isize < folio_pos(folio) + folio_size(folio))
-			folio_zero_segment(folio, isize > folio_pos(folio) ?
-			    isize - folio_pos(folio) : 0, folio_size(folio));
-		folio_mark_uptodate(folio);
+		if (isize < end)
+			folio_zero_segment(folio,
+			    max(isize, lbase) - folio_pos(folio),
+			    end - folio_pos(folio));
 	}
-	folio_unlock(folio);
+	if (big) {
+		if (error)
+			atomic_long_or(HAMMER2_FOLIO_BAD,
+			    hammer2_folio_out(folio));
+		out = atomic_long_dec_return(hammer2_folio_out(folio));
+		if (out & ~HAMMER2_FOLIO_BAD)
+			return;
+		folio->private = NULL;
+		error = out != 0;
+	}
+	folio_end_read(folio, error == 0);
 }
 
 /*
  * Read one folio of a regular file and, where siblings is not NULL, the
- * other folios of its block a readahead window holds, in one XOP.
+ * other folios of its block a readahead window holds, in one XOP.  lbase is
+ * the folio's position, or that of the one block wanted of a big folio.
  *
  * A folio arrives locked and must leave unlocked on every path,
  * including every error: a folio released still locked leaves the next
@@ -564,8 +620,8 @@ hammer2_read_done(struct folio *folio, int error)
  * unlock, since they are what keeps the inode, and so the volume, here.
  */
 static int
-hammer2_read_block(struct folio *folio, struct folio_batch *siblings,
-    hammer2_chain_t *held)
+hammer2_read_block(struct folio *folio, loff_t lbase,
+    struct folio_batch *siblings, hammer2_chain_t *held)
 {
 	hammer2_xop_strategy_t *xop;
 	hammer2_inode_t *ip = VTOI(folio->mapping->host);
@@ -581,7 +637,7 @@ again:
 	if (guarded)
 		down_read(&ip->xop_sem);	/* Linux */
 	xop = hammer2_xop_alloc(ip, HAMMER2_XOP_STRATEGY);
-	xop->lbase = folio_pos(folio);
+	xop->lbase = lbase;
 	xop->folio = folio;
 	xop->siblings = siblings;
 	hammer2_xop_start(&xop->head, &hammer2_strategy_read_desc);
@@ -601,7 +657,8 @@ again:
 		 * success at the same place.  A block the masters disagree
 		 * on is not one: the collect fails it, and it reads EIO.
 		 */
-		folio_zero_range(folio, 0, folio_size(folio));
+		folio_zero_range(folio, lbase - folio_pos(folio),
+		    min_t(size_t, folio_size(folio), HAMMER2_PBUFSIZE));
 		/*
 		 * Linux: and the block's other folios with it.  A data
 		 * chain is created a block wide (hammer2_assign_physical()),
@@ -657,22 +714,38 @@ again:
 
 	if (held)
 		hammer2_chain_drop(held);
-	hammer2_read_done(folio, error);
+	hammer2_read_done(folio, lbase, error);
 	for (si = 0; siblings && si < folio_batch_count(siblings); si++) {
+		folio = siblings->folios[si];
 		if (error == 0 && (filled & (1U << si)))
-			hammer2_read_done(siblings->folios[si], 0);
+			hammer2_read_done(folio, folio_pos(folio), 0);
 		else
-			hammer2_read_block(siblings->folios[si], NULL, NULL);
+			hammer2_read_block(folio, folio_pos(folio), NULL, NULL);
 	}
 
 	/* The block is already named in dmesg by hammer2_chain_testcheck(). */
 	return (hammer2_vfs_errno(error));	/* Linux: negative, EDOM is EIO */
 }
 
+/*
+ * Linux: a big folio comes here only after its readahead failed, one bad
+ * block being enough for that.  It is dropped and the caller looks again,
+ * into a mapping that makes no more of them, so that the blocks around the
+ * bad one are read and it alone fails.
+ */
 int
 hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 {
-	return (hammer2_read_block(folio, NULL, NULL));
+	struct address_space *mapping = folio->mapping;
+	pgoff_t first = folio->index, next = folio_next_index(folio);
+
+	if (hammer2_folio_big(folio)) {
+		hammer2_mapping_lower_folios(mapping, HAMMER2_PBUFRADIX);
+		folio_unlock(folio);
+		invalidate_inode_pages2_range(mapping, first, next - 1);
+		return (AOP_TRUNCATED_PAGE);
+	}
+	return (hammer2_read_block(folio, folio_pos(folio), NULL, NULL));
 }
 
 /*
@@ -697,6 +770,7 @@ struct hammer2_ra_work {
 	struct work_struct work;
 	struct list_head entry;
 	struct folio *folio;
+	loff_t lbase;			/* its position, or its block's */
 	struct folio_batch siblings;	/* the rest of the folio's block */
 	hammer2_chain_t *chain;		/* a reference, of any other read */
 	uint64_t check;			/* the blockref's, of a direct read */
@@ -818,7 +892,7 @@ hammer2_direct_end_io(struct bio *bio)
 		mapping_set_error(wr->dio->bdev_file->f_mapping, -EIO);
 		mapping_set_error(folio->mapping, -EIO);
 	}
-	folio_end_writeback(folio);
+	hammer2_folio_write_done(folio);
 	rcu_read_lock();
 	if (llist_add(&wr->node, &hmp->direct_done))
 		queue_work(hammer2_ra_wq, &hmp->direct_work);
@@ -881,7 +955,7 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 	wr->bio.bi_iter.bi_sector = (pbase - dio->dbase) >> SECTOR_SHIFT;
 	wr->bio.bi_end_io = hammer2_direct_end_io;
 	bio_add_folio_nofail(&wr->bio, virt_to_folio(data), HAMMER2_PBUFSIZE,
-	    0);
+	    offset_in_folio(virt_to_folio(data), data));
 	spin_lock(&hmp->direct_spin);
 	wr->gen = hmp->direct_gen;
 	atomic_inc(&hmp->direct_out[wr->gen]);
@@ -919,7 +993,7 @@ hammer2_write_end(struct folio *folio, struct hammer2_wr *wr)
 	if (wr)
 		submit_bio(&wr->bio);
 	else
-		folio_end_writeback(folio);
+		hammer2_folio_write_done(folio);
 }
 
 /*
@@ -939,6 +1013,12 @@ hammer2_write_end(struct folio *folio, struct hammer2_wr *wr)
  * inode.  Only a PFS of one local element is read this way, so no pass
  * replaces the chain from another host's side.
  */
+static const void *
+hammer2_ra_block(const struct hammer2_ra_work *w)
+{
+	return (folio_address(w->folio) + (w->lbase - folio_pos(w->folio)));
+}
+
 static int
 hammer2_ra_direct_good(struct hammer2_ra_work *w)
 {
@@ -947,8 +1027,8 @@ hammer2_ra_direct_good(struct hammer2_ra_work *w)
 
 	if (w->bio.bi_status)
 		return (0);
-	if (folio_size(w->folio) == HAMMER2_PBUFSIZE)
-		return (xxh64(folio_address(w->folio), HAMMER2_PBUFSIZE,
+	if (folio_size(w->folio) >= HAMMER2_PBUFSIZE)
+		return (xxh64(hammer2_ra_block(w), HAMMER2_PBUFSIZE,
 		    XXH_HAMMER2_SEED) == w->check);
 	xxh64_reset(&st, XXH_HAMMER2_SEED);
 	xxh64_update(&st, folio_address(w->folio), folio_size(w->folio));
@@ -965,11 +1045,12 @@ hammer2_ra_finish(struct hammer2_ra_work *w)
 	unsigned int i;
 
 	if (w->bio.bi_bdev && (w->good || hammer2_ra_direct_good(w))) {
-		hammer2_read_done(w->folio, 0);
+		hammer2_read_done(w->folio, w->lbase, 0);
 		for (i = 0; i < folio_batch_count(&w->siblings); i++)
-			hammer2_read_done(w->siblings.folios[i], 0);
+			hammer2_read_done(w->siblings.folios[i],
+			    folio_pos(w->siblings.folios[i]), 0);
 	} else {
-		hammer2_read_block(w->folio, &w->siblings, w->chain);
+		hammer2_read_block(w->folio, w->lbase, &w->siblings, w->chain);
 	}
 	if (w->bio.bi_bdev)
 		bio_uninit(&w->bio);
@@ -991,12 +1072,12 @@ hammer2_ra_direct_check(struct hammer2_ra_work **peer, unsigned int n)
 
 	for (i = 0; i < n; i++)
 		if (peer[i]->bio.bi_status == 0 &&
-		    folio_size(peer[i]->folio) == HAMMER2_PBUFSIZE)
+		    folio_size(peer[i]->folio) >= HAMMER2_PBUFSIZE)
 			lane[nlane++] = peer[i];
 	if (nlane < 3)
 		return;
 	for (i = 0; i < HAMMER2_XXH_LANES; i++)
-		run[i] = folio_address(lane[i < nlane ? i : 0]->folio);
+		run[i] = hammer2_ra_block(lane[i < nlane ? i : 0]);
 	hammer2_xxh64_lanes(run, HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED, check);
 	for (i = 0; i < nlane; i++) {
 #if defined(HAMMER2_LOCKDEBUG)
@@ -1058,7 +1139,7 @@ hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_chain_t *chain)
 	    (chain->flags & (HAMMER2_CHAIN_MODIFIED | HAMMER2_CHAIN_INITIAL)) ||
 	    chain->bref.type != HAMMER2_BREF_TYPE_DATA ||
 	    chain->bref.keybits != HAMMER2_PBUFRADIX ||
-	    chain->bref.key != (hammer2_key_t)folio_pos(w->folio) ||
+	    chain->bref.key != (hammer2_key_t)w->lbase ||
 	    chain->bytes != HAMMER2_PBUFSIZE || pbase == 0 ||
 	    HAMMER2_DEC_COMP(chain->bref.methods) != HAMMER2_COMP_NONE ||
 	    HAMMER2_DEC_CHECK(chain->bref.methods) != HAMMER2_CHECK_XXHASH64 ||
@@ -1071,7 +1152,7 @@ hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_chain_t *chain)
 			return;
 		next = folio_next_index(w->siblings.folios[i]);
 	}
-	if (next - w->folio->index != HAMMER2_PBUFSIZE >> PAGE_SHIFT)
+	if (next - w->folio->index < HAMMER2_PBUFSIZE >> PAGE_SHIFT)
 		return;
 
 	vol = hammer2_get_volume(hmp, pbase);
@@ -1088,7 +1169,9 @@ hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_chain_t *chain)
 	bio_init(&w->bio, file_bdev(vol->dev->bdev_file), w->bvecs,
 	    ARRAY_SIZE(w->bvecs), REQ_OP_READ | REQ_RAHEAD);
 	w->bio.bi_iter.bi_sector = (pbase - vol->offset) >> SECTOR_SHIFT;
-	bio_add_folio_nofail(&w->bio, w->folio, folio_size(w->folio), 0);
+	bio_add_folio_nofail(&w->bio, w->folio, min_t(size_t,
+	    folio_size(w->folio), HAMMER2_PBUFSIZE),
+	    w->lbase - folio_pos(w->folio));
 	for (i = 0; i < folio_batch_count(&w->siblings); i++)
 		bio_add_folio_nofail(&w->bio, w->siblings.folios[i],
 		    folio_size(w->siblings.folios[i]), 0);
@@ -1119,7 +1202,7 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 	 */
 	whole = i_size_read(ip->vp) - HAMMER2_PBUFSIZE / 2;
 	w = list_first_entry(blocks, struct hammer2_ra_work, entry);
-	if (folio_pos(w->folio) >= whole)
+	if (w->lbase >= whole)
 		return;
 
 	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
@@ -1130,9 +1213,9 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 	if (parent == NULL)
 		goto done;
 	list_for_each_entry(w, blocks, entry) {
-		if (folio_pos(w->folio) >= whole)
+		if (w->lbase >= whole)
 			break;
-		lbase = folio_pos(w->folio);
+		lbase = w->lbase;
 		if (lbase & (HAMMER2_PBUFSIZE - 1))
 			continue;
 		chain = hammer2_chain_lookup(&parent, &key_dummy, lbase, lbase,
@@ -1154,6 +1237,21 @@ done:
 	hammer2_inode_unlock(ip);
 }
 
+/* Linux: the read of folio, or of its block at lbase, joins the window. */
+static void
+hammer2_ra_add(struct list_head *blocks, struct hammer2_ra_work *w,
+    struct folio *folio, loff_t lbase)
+{
+	INIT_WORK(&w->work, hammer2_ra_work_fn);
+	w->folio = folio;
+	w->lbase = lbase;
+	w->bio.bi_bdev = NULL;
+	w->chain = NULL;
+	w->npeer = 0;
+	w->good = false;
+	list_add_tail(&w->entry, blocks);
+}
+
 void
 hammer2_readahead(struct readahead_control *rac)
 {
@@ -1163,6 +1261,7 @@ hammer2_readahead(struct readahead_control *rac)
 	struct blk_plug plug;
 	LIST_HEAD(blocks);
 	pgoff_t last;
+	loff_t lbase, end;
 	/*
 	 * A window of one block or less is read here, as every folio was
 	 * before the worker existed: a read's or a fault's caller waits on
@@ -1182,6 +1281,24 @@ hammer2_readahead(struct readahead_control *rac)
 	 */
 	next = readahead_folio(rac);
 	while ((folio = next) != NULL) {
+		if (hammer2_folio_big(folio)) {
+			lbase = folio_pos(folio);
+			end = lbase + folio_size(folio);
+			atomic_long_set(hammer2_folio_out(folio),
+			    folio_size(folio) >> HAMMER2_PBUFRADIX);
+			for (; lbase < end; lbase += HAMMER2_PBUFSIZE) {
+				w = kmalloc_obj(*w, GFP_NOFS);
+				if (w == NULL) {
+					hammer2_read_block(folio, lbase, NULL,
+					    NULL);
+					continue;
+				}
+				folio_batch_init(&w->siblings);
+				hammer2_ra_add(&blocks, w, folio, lbase);
+			}
+			next = readahead_folio(rac);
+			continue;
+		}
 		w = kmalloc_obj(*w, GFP_NOFS);
 		fb = w ? &w->siblings : &here;
 		folio_batch_init(fb);
@@ -1190,16 +1307,10 @@ hammer2_readahead(struct readahead_control *rac)
 		    next->index <= last && folio_batch_space(fb))
 			folio_batch_add(fb, next);
 		if (w == NULL) {
-			hammer2_read_block(folio, fb, NULL);
+			hammer2_read_block(folio, folio_pos(folio), fb, NULL);
 			continue;
 		}
-		INIT_WORK(&w->work, hammer2_ra_work_fn);
-		w->folio = folio;
-		w->bio.bi_bdev = NULL;
-		w->chain = NULL;
-		w->npeer = 0;
-		w->good = false;
-		list_add_tail(&w->entry, &blocks);
+		hammer2_ra_add(&blocks, w, folio, folio_pos(folio));
 	}
 	if (list_empty(&blocks))
 		return;
@@ -2507,11 +2618,12 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 		 * copies per block on the write path, a sixth of a sync's
 		 * samples on the release kernel, and bought nothing.
 		 */
-		bio_data = folio_address(folio);
+		bio_data = folio_address(folio) +
+		    (xop->lbase - folio_pos(folio));
 		whole = 1;
 		/* the only element, so the completion below is reached */
 		direct = xop->head.chk_mask == 1U << clindex &&
-		    folio_size(folio) == HAMMER2_PBUFSIZE &&
+		    folio_size(folio) >= HAMMER2_PBUFSIZE &&
 		    !hammer2_inode_pieces(ip);
 	}
 	if (whole)

@@ -2237,11 +2237,23 @@ void hammer2_pfs_memory_wakeup(hammer2_pfs_t *, int);
 void hammer2_xop_ipcluster(hammer2_xop_t *, void *, int);
 void hammer2_xop_readdir(hammer2_xop_t *, void *, int);
 int hammer2_read_folio(struct file *, struct folio *);	/* Linux */
+void hammer2_folio_write_start(struct folio *, long);	/* Linux */
+void hammer2_folio_write_done(struct folio *);	/* Linux */
 int hammer2_strategy_fill(hammer2_inode_t *, struct folio *, hammer2_key_t,
     char *);	/* Linux */
 void hammer2_readahead(struct readahead_control *);	/* Linux */
 extern struct workqueue_struct *hammer2_ra_wq;	/* Linux */
 extern unsigned int hammer2_ra_lanes;	/* Linux */
+extern unsigned int hammer2_folio_radix;	/* Linux */
+
+#define HAMMER2_FOLIORADIX_MAX	21	/* Linux: 2 MiB, 32 blocks */
+
+/* Linux: a folio of several blocks, each read and written by an XOP */
+static inline bool
+hammer2_folio_big(const struct folio *folio)
+{
+	return (folio_size(folio) > HAMMER2_PBUFSIZE);
+}
 void hammer2_xop_nresolve(hammer2_xop_t *, void *, int);
 void hammer2_xop_unlink(hammer2_xop_t *, void *, int);
 void hammer2_xop_nrename(hammer2_xop_t *, void *, int);

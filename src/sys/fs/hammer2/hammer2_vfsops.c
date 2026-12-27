@@ -186,6 +186,7 @@ module_param_named(cluster_meta_read, hammer2_cluster_meta_read, int, 0644);
 module_param_named(cluster_data_read, hammer2_cluster_data_read, int, 0644);
 module_param_named(dedup_enable, hammer2_dedup_enable, int, 0644);
 module_param_named(dio_limit, hammer2_dio_limit, int, 0644);
+module_param_named(folio_radix, hammer2_folio_radix, uint, 0644);	/* Linux */
 module_param_named(sync_threads, hammer2_sync_threads, int, 0644);
 module_param_named(bulkfree_tps, hammer2_bulkfree_tps, int, 0644);
 module_param_named(limit_scan_depth, hammer2_limit_scan_depth, int, 0644);

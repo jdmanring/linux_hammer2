@@ -2106,19 +2106,17 @@ fp_shutdown(struct file *fp, int how)
 #define fdrop(fp)	fput(fp)
 
 /*
- * A file mapping whose folios are at most one logical block and by
- * preference exactly one.  A HAMMER2 logical block is HAMMER2_PBUFSIZE,
- * and both halves of the strategy XOP work best on a folio that is one:
- * the read half decompresses a block into the folio it has, so a
+ * A file mapping whose folios are by preference one logical block or
+ * several, and never more than radix says.  A HAMMER2 logical block is
+ * HAMMER2_PBUFSIZE, and both halves of the strategy XOP work on one: the
+ * read half decompresses a block into the folio it has, so a
  * page-sized folio decompresses the same block once per page, and a
  * folio smaller than the block is filled around at writeback, a copy
- * and possibly a read the block folio does not need.  The maximum order is
- * the block's: with it unset, readahead grows its folios past one block
- * as a sequential read proceeds, and the read half, handed a folio of
- * two blocks, filled it from the one chain at its start and zeroed the
- * rest.  A 300000-byte file DragonFly wrote read back with its fourth
- * block all zero on a whole-file read and correct on a read of that
- * block alone, which is the signature.  The minimum order is a page,
+ * and possibly a read the block folio does not need.  A folio of several
+ * blocks is read and written one XOP a block (hammer2_folio_big()); what
+ * it saves is the page cache's own work, which goes by the folio: a 512
+ * MiB file's removal spent four fifths of its time giving back 8192
+ * folios of a block.  The minimum order is a page,
  * not the block's: with the block as the minimum the page cache has no
  * smaller folio to fall back to, and a write whose 64 KiB grab failed on
  * a fragmented free list got ENOMEM with gigabytes free.  The order
@@ -2133,6 +2131,28 @@ hammer2_mapping_set_block_folios(struct address_space *mapping,
     unsigned int radix)
 {
 	mapping_set_folio_order_range(mapping, 0, radix - PAGE_SHIFT);
+}
+
+/*
+ * Linux: no folio of more than a block from here on, for as long as the
+ * inode is in memory.  True where the mapping allowed them.  The kernel's
+ * setter is for an inode nobody has yet; the flags word also takes the
+ * writeback errors, so it is changed whole here.
+ */
+static inline bool
+hammer2_mapping_lower_folios(struct address_space *mapping,
+    unsigned int radix)
+{
+	unsigned long old = READ_ONCE(mapping->flags), new;
+
+	do {
+		new = (old & ~AS_FOLIO_ORDER_MAX_MASK) |
+		    ((unsigned long)(radix - PAGE_SHIFT) << AS_FOLIO_ORDER_MAX);
+		if ((old & AS_FOLIO_ORDER_MAX_MASK) <=
+		    (new & AS_FOLIO_ORDER_MAX_MASK))
+			return (false);
+	} while (!try_cmpxchg(&mapping->flags, &old, new));
+	return (true);
 }
 
 /*
