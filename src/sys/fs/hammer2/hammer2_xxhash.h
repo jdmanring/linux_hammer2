@@ -48,18 +48,20 @@
  *
  * The BSD ports include "xxhash/xxhash.h" here and get XXH64 as a
  * function; Linux spells it xxh64 and takes the same three arguments in
- * the same order, so the core's call sites are unchanged.
+ * the same order, so the core's call sites are unchanged.  They reach it
+ * through hammer2_xxh64(), which has a second form for a whole block.
  */
 /* Linux */
 #include <linux/xxhash.h>
 #ifdef CONFIG_X86_64
 #include <asm/cpufeature.h>
 #include <asm/fpu/api.h>
+#include <linux/jump_label.h>
 #endif
 
 #define XXH_HAMMER2_SEED	0x4d617474446c6c6eLLU
 
-#define XXH64(input, length, seed)	xxh64((input), (length), (seed))
+#define XXH64(input, length, seed)	hammer2_xxh64((input), (length), (seed))
 
 #define HAMMER2_XXH_P1	0x9e3779b185ebca87ULL
 #define HAMMER2_XXH_P2	0xc2b2ae3d27d4eb4fULL
@@ -97,6 +99,41 @@ hammer2_xxh64_end(uint64_t v1, uint64_t v2, uint64_t v3, uint64_t v4,
 }
 
 /*
+ * Linux: the four sums of XXH64 are independent and fit one 256-bit
+ * register.  hammer2_xxh64_pick() times that form against the kernel's when
+ * the module loads and sets the key where it is right and faster, since it
+ * depends on how fast the processor multiplies 64-bit lanes.  A run shorter
+ * than HAMMER2_XXH_VEC_MIN gains less than the vector registers cost to save.
+ */
+#define HAMMER2_XXH_VEC_MIN	16384
+
+#ifdef CONFIG_X86_64
+DECLARE_STATIC_KEY_FALSE(hammer2_xxh64_vec);
+void hammer2_xxh64_pick(void);
+uint64_t hammer2_xxh64_one(void *, const void *, size_t, uint64_t);
+
+static __always_inline bool
+hammer2_xxh64_usevec(size_t bytes)
+{
+	return (static_branch_likely(&hammer2_xxh64_vec) &&
+	    bytes >= HAMMER2_XXH_VEC_MIN && (bytes & 31) == 0 &&
+	    irq_fpu_usable());
+}
+#else
+#define hammer2_xxh64_pick()			do { } while (0)
+#define hammer2_xxh64_usevec(bytes)		false
+#define hammer2_xxh64_one(dst, src, bytes, seed)	0
+#endif
+
+static inline uint64_t
+hammer2_xxh64(const void *src, size_t bytes, uint64_t seed)
+{
+	if (hammer2_xxh64_usevec(bytes))
+		return (hammer2_xxh64_one(NULL, src, bytes, seed));
+	return (xxh64(src, bytes, seed));
+}
+
+/*
  * Linux: copy one word and hash it as it was stored.  On x86 the store goes
  * to memory past the cache, so the line it lands on is not read first; the
  * caller ends its run of them with wmb(), since such stores are not ordered
@@ -131,6 +168,8 @@ hammer2_xxh64_copy(void *dst, const void *src, size_t bytes, uint64_t seed)
 	uint64_t v3 = seed;
 	uint64_t v4 = seed - HAMMER2_XXH_P1;
 
+	if (hammer2_xxh64_usevec(bytes))
+		return (hammer2_xxh64_one(dst, src, bytes, seed));
 	for (; s < e; s += 4, d += 4) {
 		v1 = hammer2_xxh64_word(v1, &d[0], &s[0]);
 		v2 = hammer2_xxh64_word(v2, &d[1], &s[1]);
@@ -158,6 +197,7 @@ hammer2_xxh64_wide(void)
 #ifdef CONFIG_X86_64
 	return (boot_cpu_has(X86_FEATURE_AVX512F) &&
 	    boot_cpu_has(X86_FEATURE_AVX512DQ) &&
+	    boot_cpu_has(X86_FEATURE_AVX512VL) &&
 	    cpu_has_xfeatures(XFEATURE_MASK_FPSSE | XFEATURE_MASK_YMM |
 	    XFEATURE_MASK_AVX512, NULL));
 #else

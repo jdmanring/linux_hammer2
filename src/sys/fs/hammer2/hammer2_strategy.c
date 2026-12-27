@@ -115,6 +115,88 @@ hammer2_folio_sampled(uint64_t before, const void *data, size_t bytes)
 #endif
 }
 
+#ifdef CONFIG_X86_64
+/*
+ * Linux: XXH64() of one run in one register (hammer2_xxhash.h), and a copy of
+ * it past the cache where dst is not NULL.  Each 32 bytes are loaded once,
+ * so the sum is of what was stored.  bytes is a multiple of 32 and not 0,
+ * dst is aligned to 32.
+ */
+DEFINE_STATIC_KEY_FALSE(hammer2_xxh64_vec);
+
+uint64_t
+hammer2_xxh64_one(void *dst, const void *src, size_t bytes, uint64_t seed)
+{
+	const uint8_t (*s)[32] = src, (*e)[32] = src + bytes;
+	uint8_t (*d)[32] = dst;
+	const uint64_t p1 = HAMMER2_XXH_P1, p2 = HAMMER2_XXH_P2;
+	uint64_t v[4] = { seed + HAMMER2_XXH_P1 + HAMMER2_XXH_P2,
+	    seed + HAMMER2_XXH_P2, seed, seed - HAMMER2_XXH_P1 };
+	uint64_t h;
+
+	kernel_fpu_begin();
+	asm volatile("vmovdqu %0, %%ymm0\n\t"
+	    "vpbroadcastq %1, %%ymm5\n\t"
+	    "vpbroadcastq %2, %%ymm6" : : "m" (v), "m" (p1), "m" (p2));
+	for (; s < e; s++) {
+		asm volatile("vmovdqu %0, %%ymm1" : : "m" (*s));
+		if (d)
+			asm volatile("vmovntdq %%ymm1, %0" : "=m" (*d++));
+		asm volatile("vpmullq %%ymm6, %%ymm1, %%ymm1\n\t"
+		    "vpaddq %%ymm1, %%ymm0, %%ymm0\n\t"
+		    "vprolq $31, %%ymm0, %%ymm0\n\t"
+		    "vpmullq %%ymm5, %%ymm0, %%ymm0" : :);
+	}
+	asm volatile("vmovdqu %%ymm0, %0" : "=m" (v));
+	kernel_fpu_end();
+	if (dst)
+		wmb();	/* the stores past the cache */
+	h = hammer2_xxh64_end(v[0], v[1], v[2], v[3], bytes);
+#if defined(HAMMER2_LOCKDEBUG)
+	WARN_ONCE(static_key_enabled(&hammer2_xxh64_vec) &&
+	    h != xxh64(dst ? dst : src, bytes, seed),
+	    "hammer2: the vector check code is wrong\n");
+#endif
+	return (h);
+}
+
+void
+hammer2_xxh64_pick(void)
+{
+	uint64_t t0, t1, t2, plain = U64_MAX, vec = U64_MAX;
+	uint32_t *buf;
+	bool good = true;
+	int i;
+
+	if (!hammer2_xxh64_wide())
+		return;
+	buf = kmalloc(HAMMER2_PBUFSIZE, GFP_KERNEL | __GFP_NOWARN);
+	if (buf == NULL)
+		return;
+	for (i = 0; i < HAMMER2_PBUFSIZE / sizeof(*buf); i++)
+		buf[i] = i * (uint32_t)HAMMER2_XXH_P1;
+	for (i = 0; i < 8; i++) {
+		uint64_t a, b;
+
+		t0 = ktime_get_ns();
+		a = xxh64(buf, HAMMER2_PBUFSIZE, i);
+		t1 = ktime_get_ns();
+		b = hammer2_xxh64_one(NULL, buf, HAMMER2_PBUFSIZE, i);
+		t2 = ktime_get_ns();
+		good = good && a == b;
+		plain = min(plain, t1 - t0);
+		vec = min(vec, t2 - t1);
+	}
+	kfree(buf);
+	if (good && vec < plain)
+		static_branch_enable(&hammer2_xxh64_vec);
+	if (!good)
+		pr_warn("hammer2: xxh64 by AVX-512 sums wrongly, not used\n");
+	pr_debug("hammer2: xxh64 of 64 KiB %llu ns, vector %llu ns\n",
+	    plain, vec);
+}
+#endif
+
 /*
  * Clear the live dedup heuristic.  Carried.
  */
@@ -1117,7 +1199,7 @@ hammer2_ra_direct_good(struct hammer2_ra_work *w)
 	if (w->bio.bi_status)
 		return (0);
 	if (folio_size(w->folio) >= HAMMER2_PBUFSIZE)
-		return (xxh64(hammer2_ra_block(w), HAMMER2_PBUFSIZE,
+		return (XXH64(hammer2_ra_block(w), HAMMER2_PBUFSIZE,
 		    XXH_HAMMER2_SEED) == w->check);
 	xxh64_reset(&st, XXH_HAMMER2_SEED);
 	xxh64_update(&st, folio_address(w->folio), folio_size(w->folio));
@@ -2160,7 +2242,7 @@ hammer2_copy_setcheck(hammer2_chain_t *chain, char *bdata, const char *data)
 	chain->bref.check.xxhash64.value = hammer2_xxh64_copy(bdata, data,
 	    HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED);
 	KKASSERT(chain->bref.check.xxhash64.value ==
-	    XXH64(bdata, HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED));
+	    xxh64(bdata, HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED));
 }
 
 /*

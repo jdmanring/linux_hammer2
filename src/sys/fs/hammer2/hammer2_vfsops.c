@@ -6320,6 +6320,7 @@ hammer2_module_init(void)
 	}
 	if (hammer2_xxh64_wide())
 		hammer2_ra_lanes = HAMMER2_XXH_LANES;
+	hammer2_xxh64_pick();
 
 	error = register_filesystem(&hammer2_fs_type);
 	if (error)
