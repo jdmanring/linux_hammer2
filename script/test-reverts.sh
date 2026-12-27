@@ -75,7 +75,10 @@ REVERT_WINDOW=${H2_REVERT_WINDOW:-25}
 # `disabled` is here for `96b6416c` (2026-12-17), which replaces its
 # parent's audit trigger and states the defect as the audit reading a kept
 # key as a missed prune and so disabling pruning, the same case again.
-REASON='revert|undo|back out|backed out|remov|restore|reinstate|took back|taken back|withdraw|abandon|discard|drop|no longer|unnecessar|does not work|did not work|doesn.t work|inert|wrong|fail|broke|break|hangs|hang|wedge|panic|refus|regress|instead|because|since|measured|trial|tried|attempt|no effect|had no|unchecked|disabled'
+# The last four are the speed series': a header most power cuts left in two parts,
+# a read that cost five times its time, a lock every stat paid for, and a bit
+# the loop over a folio's blocks needs none of.
+REASON='revert|undo|back out|backed out|remov|restore|reinstate|took back|taken back|withdraw|abandon|discard|drop|no longer|unnecessar|does not work|did not work|doesn.t work|inert|wrong|fail|broke|break|hangs|hang|wedge|panic|refus|regress|instead|because|since|measured|trial|tried|attempt|no effect|had no|unchecked|disabled|power cut|cost|paid for|needs none'
 
 scanned=0; checked=0; flagged=0; bad=0
 
