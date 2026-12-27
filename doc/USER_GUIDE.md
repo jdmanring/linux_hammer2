@@ -403,6 +403,20 @@ every file, where writing without it lost some. It cannot bring back a file
 already overwritten; a file that no longer reads, or that `fsck_hammer2` names,
 has to come from a backup.
 
+### Space a crash leaves behind
+
+A file removed while a program still has it open keeps its blocks until the
+program closes it. If the power fails in between, or in the moment after an
+ordinary remove, the file is on the volume with no name, and its blocks count
+as in use. A bulkfree finds such files and removes them:
+
+    hammer2 bulkfree /mnt
+
+The kernel log says how many it removed, and two more runs give their space
+back. It takes them from every filesystem of the volume that is mounted for
+writing. One of a cluster with a member on another host is cleaned by a
+bulkfree asked of that filesystem itself. Files that are open are left alone.
+
 ### When a volume mounts read-only and not read-write
 
 After a crash the first writable mount brings the map of free space up to date.
