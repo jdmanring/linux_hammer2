@@ -338,7 +338,7 @@ module_param_named(pfsalloc_hold_ms, hammer2_pfsalloc_hold_ms, uint, 0644);
  */
 unsigned int hammer2_check_hold_ms;
 module_param_named(check_hold_ms, hammer2_check_hold_ms, uint, 0644);
-/* Linux: ms between a chain's naming a block and the block's direct write */
+/* Linux: ms a direct write waits for its device, as on a slow one */
 unsigned int hammer2_direct_hold_ms;
 module_param_named(direct_hold_ms, hammer2_direct_hold_ms, uint, 0644);
 /*

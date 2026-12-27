@@ -721,6 +721,9 @@ struct hammer2_wr {
 	struct llist_node node;
 	hammer2_io_t *dio;
 	int gen;
+#if defined(HAMMER2_LOCKDEBUG)
+	struct delayed_work hold;	/* hammer2_direct_hold_ms */
+#endif
 	struct bio bio;
 	struct bio_vec bvec;
 };
@@ -853,16 +856,36 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 	return (true);
 }
 
+#if defined(HAMMER2_LOCKDEBUG)
+static void
+hammer2_direct_hold_fn(struct work_struct *work)
+{
+	struct hammer2_wr *wr = container_of(to_delayed_work(work),
+	    struct hammer2_wr, hold);
+
+	submit_bio(&wr->bio);
+}
+#endif
+
 /* Linux: the folio's writeback ends here, or with the write in wr. */
 static void
 hammer2_write_end(struct folio *folio, struct hammer2_wr *wr)
 {
-	if (wr) {
-		HAMMER2_DEBUG_HOLD(hammer2_direct_hold_ms, "direct write");
-		submit_bio(&wr->bio);
-	} else {
-		folio_end_writeback(folio);
+#if defined(HAMMER2_LOCKDEBUG)
+	if (wr && READ_ONCE(hammer2_direct_hold_ms)) {
+		hprintf("direct write of %016llx held %u ms\n",
+		    (long long)wr->dio->pbase,
+		    READ_ONCE(hammer2_direct_hold_ms));
+		INIT_DELAYED_WORK(&wr->hold, hammer2_direct_hold_fn);
+		queue_delayed_work(hammer2_ra_wq, &wr->hold,
+		    msecs_to_jiffies(READ_ONCE(hammer2_direct_hold_ms)));
+		return;
 	}
+#endif
+	if (wr)
+		submit_bio(&wr->bio);
+	else
+		folio_end_writeback(folio);
 }
 
 /*
