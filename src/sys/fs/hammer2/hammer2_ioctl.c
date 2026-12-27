@@ -1915,14 +1915,6 @@ hammer2_ioctl_emerg_mode(hammer2_inode_t *ip, u_int mode)
 }
 
 /*
- * Do a bulkfree scan on media related to the PFS.  This routine will
- * flush all PFSs associated with the media before doing the bulkfree
- * scan.
- *
- * This version can only run on non-clustered media.  A new ioctl or a
- * temporary mount of @LOCAL will be needed to run on clustered media.
- */
-/*
  * Linux: remove from the PFS those of the inodes a scan read with a link
  * count of 0 that nothing in memory accounts for.  A removed file keeps its
  * inode until its last descriptor closes, and one a crash cut off from that
@@ -1970,6 +1962,14 @@ hammer2_ioctl_nameless(hammer2_pfs_t *pmp, const hammer2_nameless_t *nl)
 	return (removed);
 }
 
+/*
+ * Do a bulkfree scan on media related to the PFS.  This routine will
+ * flush all PFSs associated with the media before doing the bulkfree
+ * scan.
+ *
+ * This version can only run on non-clustered media.  A new ioctl or a
+ * temporary mount of @LOCAL will be needed to run on clustered media.
+ */
 static int
 hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 {
