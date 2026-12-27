@@ -1100,7 +1100,19 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 	struct hammer2_ra_work *w;
 	hammer2_chain_t *parent, *chain;
 	hammer2_key_t key_dummy, lbase;
+	loff_t whole;
 	int error;
+
+	/*
+	 * A file's last block is the power of two that holds its bytes, so one
+	 * that starts at whole or past it is no whole buffer.  A small file
+	 * has no other, and its one chain would be looked up here for nothing
+	 * and again by the read.
+	 */
+	whole = i_size_read(ip->vp) - HAMMER2_PBUFSIZE / 2;
+	w = list_first_entry(blocks, struct hammer2_ra_work, entry);
+	if (folio_pos(w->folio) >= whole)
+		return;
 
 	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
 	if (ip->cluster.nchains != 1)
@@ -1110,6 +1122,8 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 	if (parent == NULL)
 		goto done;
 	list_for_each_entry(w, blocks, entry) {
+		if (folio_pos(w->folio) >= whole)
+			break;
 		lbase = folio_pos(w->folio);
 		if (lbase & (HAMMER2_PBUFSIZE - 1))
 			continue;
