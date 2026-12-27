@@ -34,7 +34,7 @@
 #                  the copy, made in that time, must read, as the header may
 #                  not be written ahead of the block
 #          share   a seek holds one file's inode, and with it a device block
-#                  that forty new files' inodes share; an fsync of the last
+#                  that twenty new files' inodes share; an fsync of the last
 #                  one answers 0: the copy, made in that time, must hold every
 #                  inode its header names
 # load   Tasks fsync eight kinds of change beside tasks that only create
@@ -111,6 +111,33 @@ step() {
 }
 if case " $ARM " in *" steps "*) ;; *) false ;; esac; then
 	image; up
+	# first: where the new inodes go is known on a new volume alone
+	step share <<'G'
+P=/sys/module/hammer2/parameters
+[ -e $P/iblock_hold_ms ] || { echo "the module lacks iblock_hold_ms"; exit 1; }
+# 35 inodes first: a save that has to split the table naming the held one waits for it
+mkdir share && for i in $(seq 34); do echo $i > share/e$i || exit 1; done
+: > share/held && truncate -s 1M share/held && sync -f . || { echo "no file"; exit 1; }
+echo 20000 > $P/iblock_hold_ms
+xfs_io -c 'seek -h 0' share/held > /dev/null 2>&1 &
+i=0; until dmesg | grep -q 'inode block held'; do [ $i -lt 100 ] || { echo "the seek was not held"; exit 1; }; sleep 0.1; i=$((i+1)); done
+for i in $(seq 20); do echo $i > share/f$i || exit 1; done
+printf 'inums'; for f in held $(seq -f f%g 20); do printf ' %016x' $(stat -c %i share/$f); done; echo
+sync share/f20; r=$?
+dmesg | grep -q 'inode block hold ended' && { echo "the hold ended ahead of the fsync"; exit 1; }
+echo "rc $r"
+G
+	check "share: the fsync answers 0" "$rc" "exit $rc"
+	# how many of the twenty lie in the held inode's 64 KiB and not in its 4 KiB
+	n=$("$SHOW" -v show "$IMG.cut" 2>/dev/null | awk -v l="$(sed -n 's/^inums //p' "$W/step")" '
+		BEGIN { k = split(l, a, " "); for (i = 1; i <= k; i++) want[a[i] "/0"] = i }
+		$1 ~ /^inode\./ && ($3 in want) && !($3 in off) { off[$3] = $2 }
+		END { h = off[a[1] "/0"]; for (i = 2; i <= k; i++) { o = off[a[i] "/0"]
+			if (o && substr(o, 1, 12) == substr(h, 1, 12) && substr(o, 13, 1) != substr(h, 13, 1)) n++ }; print n + 0 }')
+	echo "  read  share: $n of 20 inodes in other 4 KiB of the held block"
+	[ "$n" -gt 0 ] || void="no inode of the step share lay in the held block"
+	whole "$IMG.cut" "share"
+	$SSH "$GUEST_SSH" 'i=0; while pidof xfs_io > /dev/null; do [ $i -lt 60 ] || exit 1; sleep 1; i=$((i+1)); done' || cnr "the held seek did not end"
 	step tree <<'G'
 mkdir -p p/X/W/Z/Y q && echo d > p/X/W/keep && sync -f . || exit 1
 mv p/X/W/Z q/Z && mv p/X q/Z/Y/X || exit 1
@@ -215,30 +242,6 @@ sleep 7; echo "rc 0"
 G
 	mv "$IMG.cut" "$IMG.direct" || cnr "no copy of the image"
 	$SSH "$GUEST_SSH" 'i=0; while pidof xfs_io > /dev/null; do [ $i -lt 60 ] || exit 1; sleep 1; i=$((i+1)); done' || cnr "the held write did not end"
-	step share <<'G'
-P=/sys/module/hammer2/parameters
-[ -e $P/iblock_hold_ms ] || { echo "the module lacks iblock_hold_ms"; exit 1; }
-mkdir share && head -c 65536 /dev/urandom > share/held && sync -f . || { echo "no file"; exit 1; }
-echo 3 > /proc/sys/vm/drop_caches; echo 20000 > $P/iblock_hold_ms
-xfs_io -c 'seek -h 0' share/held > /dev/null 2>&1 &
-i=0; until dmesg | grep -q 'inode block held'; do [ $i -lt 100 ] || { echo "the seek was not held"; exit 1; }; sleep 0.1; i=$((i+1)); done
-i=1; while [ $i -le 40 ]; do echo $i > share/f$i || exit 1; i=$((i+1)); done
-sync share/f40; r=$?
-dmesg | grep -q 'inode block hold ended' && { echo "the hold ended ahead of the fsync"; exit 1; }
-printf 'inums'; for f in held $(seq -f f%g 40); do printf ' %016x' $(stat -c %i share/$f); done; echo
-echo "rc $r"
-G
-	check "share: the fsync answers 0" "$rc" "exit $rc"
-	# how many of the forty lie in the held inode's 64 KiB and not in its 4 KiB
-	n=$("$SHOW" -v show "$IMG.cut" 2>/dev/null | awk -v l="$(sed -n 's/^inums //p' "$W/step")" '
-		BEGIN { k = split(l, a, " "); for (i = 1; i <= k; i++) want[a[i] "/0"] = i }
-		$1 ~ /^inode\./ && ($3 in want) && !($3 in off) { off[$3] = $2 }
-		END { h = off[a[1] "/0"]; for (i = 2; i <= k; i++) { o = off[a[i] "/0"]
-			if (o && substr(o, 1, 12) == substr(h, 1, 12) && substr(o, 13, 1) != substr(h, 13, 1)) n++ }; print n + 0 }')
-	echo "  read  share: $n of 40 inodes in other 4 KiB of the held block"
-	[ "$n" -gt 0 ] || void="no inode of the step share lay in the held block"
-	whole "$IMG.cut" "share"
-	$SSH "$GUEST_SSH" 'i=0; while pidof xfs_io > /dev/null; do [ $i -lt 60 ] || exit 1; sleep 1; i=$((i+1)); done' || cnr "the held seek did not end"
 	$SSH "$GUEST_SSH" 'umount /mnt/r' || cnr "umount ahead of the copies"
 	for m in range append under direct; do	# one at a time: they are one PFS on two disks
 		virsh attach-disk $GUEST "$IMG.$m" vdc --targetbus virtio --serial H2$m >/dev/null 2>&1 || cnr "the copy $m not attached"
