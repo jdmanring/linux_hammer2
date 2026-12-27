@@ -2,11 +2,11 @@
 # label DFLY2
 # writer dragonfly 6.4-RELEASE newfs_hammer2, hammer2 setcomp zlib on the root
 # blocks 6 compressible.txt
-# blocks 0 dir/deep/file.txt
-# blocks 0 hello.txt
+# blocks 1 dir/deep/file.txt
+# blocks 1 hello.txt
 # blocks 256 random128k.bin
 # blocks 0 sparse.bin
-# blocks 0 tiny.txt
+# blocks 1 tiny.txt
 # blocks 0 zeros64k.bin
 # stat 100644 1 0 0 1029 compressible.txt
 # stat 40755 1 0 0 1024 dir

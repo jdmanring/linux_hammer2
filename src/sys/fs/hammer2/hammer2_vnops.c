@@ -3797,8 +3797,6 @@ hammer2_writepages(struct address_space *mapping,
 			}
 		}
 
-		/* ahead of the folio's end of writeback, for hammer2_getattr() */
-		atomic64_add(lblksize, &ip->wb_bytes);
 		atomic_set_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
 		hammer2_trans_assert_strategy(ip->pmp);
 		hammer2_trans_init(ip->pmp, HAMMER2_TRANS_BUFCACHE);
@@ -4163,6 +4161,10 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 	 * larger of the sum, which the file's size bounds, and data_count is
 	 * reported: a rewrite of allocated blocks is not counted twice, and a
 	 * file with data not yet flushed never reads 0.
+	 *
+	 * Linux: a file kept in its inode takes no block, and its sectors
+	 * are counted as ext4 counts inline data, for the same programs: a
+	 * file of 512 bytes and 0 blocks is one hole to them for good.
 	 */
 	if (!S_ISDIR(inode->i_mode))
 		bytes = hammer2_tagged_bytes(inode);
@@ -4172,7 +4174,10 @@ hammer2_getattr(const struct mnt_idmap *idmap, const struct path *path,
 		stat->blocks = HAMMER2_INODE_BYTES >> 9;
 	} else {
 		bytes += atomic64_read(&ip->wb_bytes);
-		bytes = min_t(u64, bytes, round_up(i_size_read(inode), 512));
+		if (S_ISREG(inode->i_mode) &&
+		    (ip->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA))
+			bytes += HAMMER2_EMBEDDED_BYTES;
+		bytes = round_up(min_t(u64, bytes, i_size_read(inode)), 512);
 		stat->blocks = max_t(u64, bytes,
 		    hammer2_inode_data_count(ip)) >> 9;
 	}

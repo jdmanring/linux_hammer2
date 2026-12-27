@@ -1125,6 +1125,54 @@ deep(const char *path, const char *buf, long bsize)
 	unlink(path);
 }
 
+/*
+ * A file with data never reads 0 blocks: GNU tar with --sparse, asked for a
+ * file of 512 bytes or more and 0 blocks, stores one hole and reads nothing.
+ * Asked with the data dirty, after its writeback and ahead of any flush of
+ * the inode (sync_file_range() writes the pages and nothing else), and after
+ * an fsync, of a file kept in its inode, one just past that, and blocks.
+ */
+static void
+counted(const char *path, const char *buf, long bsize)
+{
+	static const char *const when[] = { "dirty", "written back", "synced" };
+	const long sizes[] = { 512, 513, 4096, bsize, 16 * bsize };
+	char what[64];
+	struct stat st;
+	size_t s;
+	long off;
+	int fd, w, rc;
+
+	for (s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+		fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0644);
+		for (off = 0, rc = fd < 0; !rc && off < sizes[s]; off += bsize)
+			rc = pwrite(fd, buf, sizes[s] < bsize ? sizes[s] : bsize,
+			    off) <= 0;
+		for (w = 0; w < 3; w++) {
+			if (!rc && w == 1)
+				rc = sync_file_range(fd, 0, 0,
+				    SYNC_FILE_RANGE_WAIT_BEFORE |
+				    SYNC_FILE_RANGE_WRITE |
+				    SYNC_FILE_RANGE_WAIT_AFTER);
+			else if (!rc && w == 2)
+				rc = fsync(fd);
+			snprintf(what, sizeof(what), "blocks of %ld bytes %s",
+			    sizes[s], when[w]);
+			checks++;
+			if (rc || fstat(fd, &st) != 0)
+				fail(what, -1, 1);
+			else if (st.st_blocks == 0)
+				fail(what, 0, 1);
+			else
+				printf("seek-ok %s: %ld\n", what,
+				    (long)st.st_blocks);
+		}
+		if (fd >= 0)
+			close(fd);
+		unlink(path);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1241,6 +1289,8 @@ main(int argc, char **argv)
 	descriptors(dpath, buf, bsize, nbytes);
 	snprintf(dpath, sizeof(dpath), "%s.deep", path);
 	deep(dpath, buf, bsize);
+	snprintf(dpath, sizeof(dpath), "%s.counted", path);
+	counted(dpath, buf, bsize);
 	printf("seek-checks %d\nseek-failures %d\n", checks, fails);
 	return fails ? 1 : 0;
 }
