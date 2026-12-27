@@ -2641,12 +2641,14 @@ hammer2_chain_repchange(hammer2_chain_t *parent, hammer2_chain_t *chain)
 }
 
 /*
- * Linux: a scan is about to go down into the index block at base[i], which has
- * no chain in memory.  The parent names the blocks after it as well, and read
- * one at a time each was waited for: a cold listing of 20,000 names spent nine
- * tenths of its time in 93 such waits.  Where the block itself is not in
- * memory a run of them is asked for at once, and after that one more at each
- * step.  The parent is locked, so its table stands.
+ * Linux: a scan is about to go down into the block at base[i], an index block
+ * or an inode that has no chain in memory.  The parent names the blocks after
+ * it as well, and read one at a time each was waited for: a cold listing of
+ * 20,000 names spent nine tenths of its time in 93 such waits.  Where the
+ * block itself is not in memory it is asked for with the next sixteen, and
+ * after that one more is at each step.  Entries that share a device block, as
+ * sixty-four inodes do, count once.  The parent is locked, so its table
+ * stands.
  */
 #define HAMMER2_SCAN_AHEAD	16
 
@@ -2654,16 +2656,28 @@ static void
 hammer2_chain_ahead(hammer2_chain_t *parent, const hammer2_blockref_t *base,
     int i, int count, hammer2_key_t key_end)
 {
+	const hammer2_off_t mask = ~(hammer2_off_t)HAMMER2_PBUFMASK64;
+	hammer2_off_t last = base[i].data_off & mask;
 	struct blk_plug plug;
-	int last = min(i + HAMMER2_SCAN_AHEAD, count - 1);
+	int type = base[i].type, n = 0;
 
-	blk_start_plug(&plug);
-	if (!hammer2_io_ahead(parent->hmp, base[i].data_off))
-		i = last - 1;
-	while (++i <= last) {
-		if (base[i].type == HAMMER2_BREF_TYPE_INDIRECT &&
+	if (i && (base[i - 1].data_off & mask) == last)
+		return;		/* asked for with the entry before */
+	if (!hammer2_io_ahead(parent->hmp, last)) {
+		i += HAMMER2_SCAN_AHEAD;
+		if (i < count && base[i].type == type &&
 		    base[i].key <= key_end)
 			hammer2_io_ahead(parent->hmp, base[i].data_off);
+		return;
+	}
+	blk_start_plug(&plug);
+	while (++i < count && n < HAMMER2_SCAN_AHEAD) {
+		if (base[i].type != type || base[i].key > key_end ||
+		    (base[i].data_off & mask) == last)
+			continue;
+		last = base[i].data_off & mask;
+		if (hammer2_io_ahead(parent->hmp, last))
+			n++;
 	}
 	blk_finish_plug(&plug);
 }
@@ -3333,6 +3347,9 @@ again:
 		case HAMMER2_BREF_TYPE_FREEMAP:
 			/* Recursion, always get the chain. */
 			hammer2_spin_unsh(&parent->core.spin);
+			if (flags & HAMMER2_LOOKUP_AHEAD)	/* Linux */
+				hammer2_chain_ahead(parent, base,
+				    bref_ptr - base, count, HAMMER2_KEY_MAX);
 			chain = hammer2_chain_get(parent, generation, bref,
 			    how);
 			if (chain == NULL)
