@@ -99,7 +99,8 @@ for a in $arms; do
 	mount -t hammer2 $dm@CL /mnt/h2c || { echo "remount failed"; exit 9; }
 	[ $a = lowcold ] || cat /mnt/h2c/old* > /dev/null
 	bad=0; for k in $(seq 60); do echo "$a $k" > /mnt/h2c/$a$k || bad=$((bad + 1)); done 2> /dev/null
-	(cd /mnt/h2c && sha256sum $a[0-9]*) >> /tmp/h2sums 2> /dev/null; sync; r=$?
+	(cd /mnt/h2c && sha256sum $a[0-9]*) >> /tmp/h2sums 2> /dev/null; sync	# an error it met is told to the next fsync(2) and syncfs(2)
+	r=0; sync /mnt/h2c/old1 || r=1; sync -f /mnt/h2c || r=$((r + 2))
 	echo "$a creates failed $bad of 60, sync $r, numbers twice $(stat -c %i /mnt/h2c/* | sort | uniq -d | wc -l), files wrong $(wrong)"
 	umount /mnt/h2c; echo 3 > /proc/sys/vm/drop_caches; mount -t hammer2 $dm@CL /mnt/h2c || { echo "remount failed"; exit 9; }
 	echo "$a after a remount files wrong $(wrong) of $(wc -l < /tmp/h2sums), root mode $([ $(stat -c %a /mnt/h2c) = $mode ] && echo kept || echo $(stat -c %a /mnt/h2c) for $mode)"
