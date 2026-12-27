@@ -4898,8 +4898,8 @@ hammer2_sync_helper_fn(struct work_struct *work)
  * records the error.
  *
  * The helpers then flush each inode under the lock of its index block, 128
- * numbers wide at the least where the index is full, so consecutive entries
- * of the queue are made to be of different blocks.
+ * numbers wide at the least where the index is full, so the queue is made of
+ * runs from different blocks, each as long as what a helper takes at a time.
  *
  * Only a sync takes an inode off the queue, so one is stable with list_spin
  * let go.  A frontend moves the inode it waits for to the head: such a one is
@@ -4951,11 +4951,13 @@ hammer2_sync_insert(hammer2_pfs_t *pmp, hammer2_inode_t *mark, long *nowedp)
 		TAILQ_INSERT_TAIL(&spread[i], ip, qentry);
 	}
 	do {
-		for (i = n = 0; i < HAMMER2_SYNC_THREADS_MAX; i++) {
-			ip = TAILQ_FIRST(&spread[i]);
+		for (i = n = 0; i < HAMMER2_SYNC_THREADS_MAX *
+		    HAMMER2_SYNC_TAKE; i++) {
+			ip = TAILQ_FIRST(&spread[i / HAMMER2_SYNC_TAKE]);
 			if (ip == NULL)
 				continue;
-			TAILQ_REMOVE(&spread[i], ip, qentry);
+			TAILQ_REMOVE(&spread[i / HAMMER2_SYNC_TAKE], ip,
+			    qentry);
 			TAILQ_INSERT_TAIL(&pmp->syncq, ip, qentry);
 			n++;
 		}
