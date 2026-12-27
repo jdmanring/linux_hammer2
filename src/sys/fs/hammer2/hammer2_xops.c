@@ -228,6 +228,29 @@ done:
 }
 
 /*
+ * XXX Linux: hammer2_inode_chain() for a search of names in directory (dip),
+ * which begins at the index block the last hammer2_xop_nresolve() there ended
+ * in where it covers the keys.  An entry is made, removed or renamed right
+ * after its name was looked up, and going down from the inode again locked
+ * every block on the way alone.
+ */
+static hammer2_chain_t *
+hammer2_xop_name_parent(hammer2_inode_t *dip, int clindex, int how,
+    hammer2_key_t key_beg, hammer2_key_t key_end)
+{
+	hammer2_chain_t *kept;
+
+	hammer2_spin_sh(&dip->cluster_spin);
+	kept = dip->name_parent;
+	if (kept)
+		hammer2_chain_ref(kept);
+	hammer2_spin_unsh(&dip->cluster_spin);
+
+	return (hammer2_inode_chain_near(dip, clindex,
+	    HAMMER2_RESOLVE_ALWAYS | how, kept, key_beg, key_end));
+}
+
+/*
  * Backend for hammer2_nresolve().
  *
  * XXX Linux: a chain is freed with its last reference and its parent with its
@@ -254,14 +277,8 @@ hammer2_xop_nresolve(hammer2_xop_t *arg, void *scratch, int clindex)
 	name_len = xop->head.name1_len;
 	lhc = hammer2_dirhash(name, name_len);
 
-	hammer2_spin_sh(&dip->cluster_spin);	/* XXX Linux */
-	kept = dip->name_parent;
-	if (kept)
-		hammer2_chain_ref(kept);
-	hammer2_spin_unsh(&dip->cluster_spin);
-	parent = hammer2_inode_chain_near(dip, clindex,
-	    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED, kept, lhc,
-	    lhc + HAMMER2_DIRHASH_LOMASK);
+	parent = hammer2_xop_name_parent(dip, clindex, HAMMER2_RESOLVE_SHARED,
+	    lhc, lhc + HAMMER2_DIRHASH_LOMASK);		/* XXX Linux */
 	kept = NULL;
 	if (parent == NULL) {
 		hprintf("NULL parent\n");
@@ -340,19 +357,19 @@ hammer2_xop_unlink(hammer2_xop_t *arg, void *scratch, int clindex)
 	int error, error2, dopermanent, doforce;
 again:
 	/* Requires exclusive lock. */
-	parent = hammer2_inode_chain(xop->head.ip1, clindex,
-	    HAMMER2_RESOLVE_ALWAYS);
+	name = xop->head.name1;
+	name_len = xop->head.name1_len;
+	lhc = hammer2_dirhash(name, name_len);
+	parent = hammer2_xop_name_parent(xop->head.ip1, clindex, 0,
+	    lhc, lhc + HAMMER2_DIRHASH_LOMASK);		/* XXX Linux */
 	chain = NULL;
 	if (parent == NULL) {
 		hprintf("NULL parent\n");
 		error = HAMMER2_ERROR_EIO;
 		goto done;
 	}
-	name = xop->head.name1;
-	name_len = xop->head.name1_len;
 
 	/* Lookup the directory entry. */
-	lhc = hammer2_dirhash(name, name_len);
 	chain = hammer2_chain_lookup(&parent, &key_next, lhc,
 	    lhc + HAMMER2_DIRHASH_LOMASK, &error, HAMMER2_LOOKUP_ALWAYS);
 	while (chain) {
@@ -565,18 +582,18 @@ hammer2_xop_nrename(hammer2_xop_t *arg, void *scratch, int clindex)
 		 * The directory entry for the head.ip1 inode
 		 * is in fdip, do a namespace search.
 		 */
-		parent = hammer2_inode_chain(xop->head.ip1, clindex,
-		    HAMMER2_RESOLVE_ALWAYS);
+		name = xop->head.name1;
+		name_len = xop->head.name1_len;
+		lhc = hammer2_dirhash(name, name_len);
+		parent = hammer2_xop_name_parent(xop->head.ip1, clindex, 0,
+		    lhc, lhc + HAMMER2_DIRHASH_LOMASK);	/* XXX Linux */
 		if (parent == NULL) {
 			hprintf("NULL parent\n");
 			error = HAMMER2_ERROR_EIO;
 			goto done;
 		}
-		name = xop->head.name1;
-		name_len = xop->head.name1_len;
 
 		/* Lookup the directory entry. */
-		lhc = hammer2_dirhash(name, name_len);
 		chain = hammer2_chain_lookup(&parent, &key_next, lhc,
 		    lhc + HAMMER2_DIRHASH_LOMASK, &error,
 		    HAMMER2_LOOKUP_ALWAYS);
@@ -659,8 +676,8 @@ hammer2_xop_nrename(hammer2_xop_t *arg, void *scratch, int clindex)
 		goto done;
 	hammer2_chain_lockdep_detached(&chain->lock);	/* XXX Linux */
 
-	parent = hammer2_inode_chain(xop->head.ip3, clindex,
-	    HAMMER2_RESOLVE_ALWAYS);
+	parent = hammer2_xop_name_parent(xop->head.ip3, clindex, 0,
+	    xop->lhc, xop->lhc);	/* XXX Linux */
 	if (parent == NULL) {
 		error = HAMMER2_ERROR_EIO;
 		goto undo;
@@ -1033,8 +1050,8 @@ hammer2_xop_inode_mkdirent(hammer2_xop_t *arg, void *scratch, int clindex)
 	size_t data_len;
 	int error;
 
-	parent = hammer2_inode_chain(xop->head.ip1, clindex,
-	    HAMMER2_RESOLVE_ALWAYS);
+	parent = hammer2_xop_name_parent(xop->head.ip1, clindex, 0,
+	    xop->lhc, xop->lhc);	/* XXX Linux */
 	if (parent == NULL) {
 		error = HAMMER2_ERROR_EIO;
 		chain = NULL;
