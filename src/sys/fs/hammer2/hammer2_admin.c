@@ -811,6 +811,12 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 		if (front & mask)	/* Linux */
 			atomic_add_int(&fpmp->slave_front_done, 1);
 	}
+	/*
+	 * Linux: said once every element has run, so a pass that takes the bit
+	 * reads a master that has the change; see hammer2_pfs.slave_missed.
+	 */
+	if ((front & xop->failed) && (xop->chk_mask & ~front & ~xop->failed))
+		atomic_set_32(&fpmp->slave_missed, front & xop->failed);
 	if (!(xop->flags & HAMMER2_XOP_ORDERHOLD))	/* Linux */
 		hammer2_xop_order_release(xop);
 	if (withdrawn)
@@ -1014,6 +1020,9 @@ hammer2_xop_feed(hammer2_xop_head_t *xop, hammer2_chain_t *chain, int clindex,
 	hammer2_xop_fifo_t *fifo;
 	size_t old_fifo_size;
 	int i;	/* Linux */
+
+	if (error || (chain && chain->error))	/* Linux: see slave_missed */
+		atomic_set_32(&xop->failed, 1U << clindex);
 
 	/* Early termination (typically of xop_readir). */
 	if (hammer2_xop_active(xop) == 0) {

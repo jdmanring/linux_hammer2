@@ -1878,10 +1878,11 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * has ended, or one whose VERIFIED or commit failed.  The pass is
 	 * pruned to nothing and its VERIFIED covers the asker.  Nor does the
 	 * first pass of a term among three or more members: the root compared
-	 * was another source's.
+	 * was another source's.  Nor does one asked to compare every inode.
 	 */
 	hammer2_spin_sh(&pmp->blockset_spin);
 	idle = !held && !(many && dterm < lterm) && !thr->hinted &&
+	    !thr->rescan_all &&
 	    (bcmp(&pmp->pfs_iroot_blocksets[m], &thr->last_blockset,
 	    sizeof(thr->last_blockset)) == 0);
 	hammer2_spin_unsh(&pmp->blockset_spin);
@@ -3055,6 +3056,15 @@ hammer2_primary_sync_thread(void *arg)
 				    thr->clindex);
 				error = 0;
 			} else {
+				/* XXX Linux: see hammer2_pfs.slave_missed */
+				if (READ_ONCE(thr->pmp->slave_missed) &
+				    (1U << thr->clindex)) {
+					atomic_clear_32(&thr->pmp->slave_missed,
+					    1U << thr->clindex);
+					thr->rescan_all = 1;
+					pr_info_ratelimited("hammer2: sync clindex %d failed a change its master made: comparing every inode\n",
+					    thr->clindex);
+				}
 				if (hammer2_sync_snapshot)
 					error = hammer2_sync_pass_snap(thr, &list);
 				else

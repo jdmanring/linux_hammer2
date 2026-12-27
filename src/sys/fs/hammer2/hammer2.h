@@ -724,6 +724,7 @@ struct hammer2_xop_head {
 	hammer2_inode_t		*order_ip;	/* Linux: ordered, no dependency */
 	hammer2_inode_t		*order[5];	/* Linux: xop_sem held, by address */
 	int			norder;		/* Linux */
+	uint32_t		failed;		/* Linux: elements that fed an error */
 	unsigned int		cache_gen;	/* Linux: the PFS's at the alloc */
 };
 
@@ -1426,6 +1427,13 @@ struct hammer2_pfs {
 	 */
 	unsigned int		slave_front_start;
 	unsigned int		slave_front_done;
+	/*
+	 * XXX Linux: a bit for each SLAVE element that failed a change a MASTER
+	 * made.  The inode's chain sync stamps both with one transaction id, so
+	 * no pass that trusts equal ids finds the difference: the element's
+	 * thread takes the bit and compares every inode.  Memory only.
+	 */
+	uint32_t		slave_missed;
 	/*
 	 * XXX Linux: synchronization passes reading this PFS as their source
 	 * snapshot.  Raised under hammer2_mntlk by the pass that took the
