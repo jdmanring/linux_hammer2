@@ -2007,8 +2007,11 @@ hammer2_inode_create_normal(hammer2_inode_t *pip, umode_t mode, dev_t rdev,
 	 * queues it ahead of the XOP.  The sync of one that was refused found
 	 * no element to write, and the next fsync(2) of any file failed.
 	 */
-	if (error == 0)
+	if (error == 0) {
+		/* Linux: into the directory's group at once, not one of its own */
+		hammer2_inode_depend(pip, nip);
 		hammer2_inode_modify(nip);
+	}
 #if defined(HAMMER2_LOCKDEBUG)
 	/* Linux: the same writer with its inode queued */
 	hammer2_veto_hook_writer(HAMMER2_VETO_HOOK_WRITER_AFTER);

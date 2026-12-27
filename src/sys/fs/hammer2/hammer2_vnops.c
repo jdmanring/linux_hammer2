@@ -715,7 +715,6 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 		 * and the name stayed in the directory with the caller told
 		 * that nothing was made.
 		 */
-		hammer2_inode_depend(dip, nip); /* before igetv */
 		error = hammer2_igetv(nip, 0, &inode);
 		if (error == 0)
 			error = hammer2_dirent_create(dip,
