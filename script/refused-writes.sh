@@ -328,7 +328,7 @@ for w in file link; do mkdir $R/dz$w; sync; for k in 1 2 3 4 5 6; do [ $hung = 0
 	( if [ $w = file ]; then true > $R/dz$w/$l$k; else ln -s $l$l$l $R/dz$w/l$k; fi 2>/dev/null; echo $? > /tmp/h2c1 ) < /dev/null > /dev/null 2>&1 &
 	sleep 0.7; ( sync -f $R; echo $? > /tmp/h2c2 ) < /dev/null > /dev/null 2>&1 &
 	i=0; while { [ ! -s /tmp/h2c1 ] || [ ! -s /tmp/h2c2 ]; } && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
-	[ $i -lt 30 ] && end=$((end + 1)) || hung=1; allow; done; echo "$w held $(dmesg | grep -c 'no name held')"; done > /tmp/h2held
+	if [ $i -lt 30 ]; then end=$((end + 1)); allow; else hung=1; fi; done; echo "$w held $(dmesg | grep -c 'no name held')"; done > /tmp/h2held
 echo "no name beside a sync: ended $end of 12, held $(cat /tmp/h2h0) $(awk '{ print $3 }' /tmp/h2held | tr '\n' ' ')"; echo 0 > $P/noname_hold_ms
 [ $hung = 0 ] || { echo "no name: hung"; dmesg | tail -n 5; exit 8; }
 rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
