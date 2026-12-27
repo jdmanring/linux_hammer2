@@ -643,11 +643,8 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 			hammer2_inode_unlink_finisher(nip, NULL);
 		hammer2_inode_unlock(nip);
 	}
-	if (error && inode) {	/* Linux: evicted, which removes it */
+	if (error && inode)	/* Linux: evicted below, which removes it */
 		clear_nlink(inode);
-		iput(inode);
-		inode = NULL;
-	}
 
 	if (error == 0 && target != NULL) {
 		/*
@@ -671,8 +668,6 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 				hprintf("inum %016llx: refused link kept\n",
 				    (unsigned long long)VTOI(inode)->meta.inum);
 			d_drop(dentry);	/* it says there is no such name */
-			iput(inode);
-			inode = NULL;
 		}
 	}
 
@@ -691,6 +686,14 @@ hammer2_vop_ncreate(const struct mnt_idmap *idmap, struct inode *dir,
 		d_instantiate(dentry, inode);		/* Linux */
 	}
 	hammer2_inode_unlock(dip);
+	/*
+	 * Linux: an inode that got no name goes with the directory unlocked.
+	 * Its eviction waits until the syncer has taken it off the SYNCQ, and
+	 * the syncer takes the directory's lock first, the two being queued
+	 * together.
+	 */
+	if (error && inode)
+		iput(inode);
 	hammer2_trans_done(dip->pmp, HAMMER2_TRANS_SIDEQ);
 
 	return (hammer2_vfs_errno(error));
