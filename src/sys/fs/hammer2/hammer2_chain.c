@@ -4232,17 +4232,19 @@ hammer2_chain_create_indirect(hammer2_chain_t *parent, hammer2_key_t create_key,
 	 * 16KB requires more levels of indirection for very large files,
 	 * the 16KB records can be ganged together into 64KB DIOs.
 	 *
-	 * XXX Linux: a file's are 4KB too.  An fsync writes and sums one
-	 * index block a level for each block changed: 32KB of a 128MB file's
-	 * at 16KB, 8KB at 4KB, and 20KB of a 1TB file's for 64KB.  Under a
-	 * 16KB block already on the media the next is 16KB, by the rule below.
+	 * XXX Linux: a file's are 8KB.  An fsync writes and sums one index
+	 * block a level for each block changed, 32KB of a 512MB file's at
+	 * 16KB and 16KB at 8KB.  4KB would write 12KB, but in one level more,
+	 * which every read and write of the file walks.  Under a 16KB block
+	 * already on the media the next is 16KB, by the rule below.
 	 */
 	if (for_type == HAMMER2_BREF_TYPE_FREEMAP_NODE ||
 	    for_type == HAMMER2_BREF_TYPE_FREEMAP_LEAF) {
 		nbytes = HAMMER2_FREEMAP_LEVELN_PSIZE;
-	} else if (parent->bref.type == HAMMER2_BREF_TYPE_INODE ||
-	    for_type == HAMMER2_BREF_TYPE_DATA) {
-		nbytes = HAMMER2_IND_BYTES_MIN;	/* 4KB = 32 entries, ~2MB file */
+	} else if (for_type == HAMMER2_BREF_TYPE_DATA) {
+		nbytes = HAMMER2_IND_BYTES_FILE; /* 8KB = 64 entries, ~4MB */
+	} else if (parent->bref.type == HAMMER2_BREF_TYPE_INODE) {
+		nbytes = HAMMER2_IND_BYTES_MIN;	/* 4KB = 32 entries */
 	} else {
 		nbytes = HAMMER2_IND_BYTES_NOM;
 	}
@@ -5226,6 +5228,9 @@ hammer2_chain_indkey_file(hammer2_chain_t *parent, hammer2_key_t *keyp,
 	switch (ncount) {
 	case HAMMER2_IND_COUNT_MIN:
 		nradix = HAMMER2_IND_RADIX_MIN - HAMMER2_BLOCKREF_RADIX;
+		break;
+	case HAMMER2_IND_BYTES_FILE / sizeof(hammer2_blockref_t): /* Linux */
+		nradix = ilog2(HAMMER2_IND_BYTES_FILE) - HAMMER2_BLOCKREF_RADIX;
 		break;
 	case HAMMER2_IND_COUNT_NOM:
 		nradix = HAMMER2_IND_RADIX_NOM - HAMMER2_BLOCKREF_RADIX;
