@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:7082`), the same form checkpatch reads at
+(`hammer2_remote.c:7103`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -880,6 +880,8 @@ one more `return (x);` and one more assignment inside an `if`, the core's own
 form. No category is new.
 2,130 to 2,133 with the next inode number read as an element joins: two
 unnamed prototype arguments and one parenthesized `return`.
+2,133 to 2,135 with a lease member known by its link's key: two more
+`return (x);`. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

@@ -2039,6 +2039,19 @@ held 13 s on a live link, or with `H2_LEASE_LAPSE=grant` held 30 s
 from before the remount that elects the holder, so the grant's anchor
 is the only one.
 
+As built, a member has one anchor and one entry in the table of credits,
+found by its element's id and, for an id not seen before, by the key its
+link proved. A key names one host and a host has one member of a
+cluster, so a new id on a known key is that member made anew, and it
+takes the place the old one had. A span is announced once: the link that
+stood while the PFS was replaced goes on naming the old id, and the next
+dial names the new one. Read as a member the holder had not met, the new
+id got no anchor until the old one was `L` old, and with two masters
+that is the moment the holder's own lease ends. An id that is new on a
+new key still waits for the place of a member silent for the whole
+bound. The cell is `cluster-three.sh H2_THREE=leave`, which dials again
+after the replacement and writes 12 s later with no other member there.
+
 As built, part (c): the voter's promise lives on its device (`struct
 hammer2_promises`), survives the link's end and dies with the device. Three things anchor it: a serving reply to the
 replica's renewal, with `W` from the reply's `L`; a `LEASETERM` this
