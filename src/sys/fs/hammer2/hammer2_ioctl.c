@@ -1932,10 +1932,11 @@ hammer2_ioctl_nameless(hammer2_pfs_t *pmp, const hammer2_nameless_t *nl)
 	long removed = 0;
 	int i;
 
-	if (pmp->mp == NULL || pmp->iroot == NULL ||
+	if (pmp->mp == NULL || pmp->iroot == NULL || pmp->rdonly ||
 	    hammer2_is_rdonly(pmp->mp) || hammer2_pfs_refuses(pmp))
 		return (0);
 	for (i = 0; i < nl->count; ++i) {
+		cond_resched();
 		ip = hammer2_inode_lookup(pmp, nl->inum[i]);
 		if (ip) {
 			hammer2_inode_drop(ip);
@@ -1956,7 +1957,6 @@ hammer2_ioctl_nameless(hammer2_pfs_t *pmp, const hammer2_nameless_t *nl)
 			++removed;
 		}
 		hammer2_inode_unlock(ip);
-		cond_resched();
 	}
 
 	return (removed);
