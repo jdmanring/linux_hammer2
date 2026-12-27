@@ -519,6 +519,9 @@ hammer2_inode_chain_near(hammer2_inode_t *ip, int clindex, int how,
 		hammer2_chain_drop(hint);
 	}
 	if (chain) {
+#if defined(HAMMER2_LOCKDEBUG)
+		hammer2_debug_hold(xchg(&hammer2_near_hold_ms, 0), "near");
+#endif
 		hammer2_chain_lock(chain, how);
 		if ((chain->flags & HAMMER2_CHAIN_DELETED) == 0)
 			return (chain);
