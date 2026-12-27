@@ -1335,6 +1335,8 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		else
 			pmp->pfs_types[j] = ripdata->meta.pfs_type;
 		pmp->pfs_names[j] = hstrdup((const char *)ripdata->filename);
+		if (hammer2_dev_is_conn(chain->hmp))	/* Linux */
+			WRITE_ONCE(pmp->remote_ever, true);
 		pmp->pfs_hmps[j] = chain->hmp;
 		pmp->pfs_attach[j] =	/* XXX Linux */
 		    atomic_fetchadd_64(&hammer2_attach_seq, 1) + 1;

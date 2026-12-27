@@ -1435,6 +1435,7 @@ struct hammer2_pfs {
 	char			*pfs_names[HAMMER2_MAXCLUSTER];
 	uint8_t			pfs_types[HAMMER2_MAXCLUSTER];
 	uint8_t			pfs_nmasters;	/* masters in this cluster */
+	bool			remote_ever;	/* Linux: a slot was a connection's, ahead of the slot */
 	struct hammer2_bdiuse	bdiuse[HAMMER2_MAXCLUSTER]; /* Linux */
 	/*
 	 * XXX Linux: the slots hammer2_remote_detach() has cleared on this PFS,

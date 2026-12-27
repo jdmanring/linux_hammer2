@@ -2741,6 +2741,14 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 	unsigned int level;
 	hammer2_key_t maxkey = 0;
 
+	/*
+	 * Most volumes have no remote element and no proxy of one, and the
+	 * root inode's lock below is the whole volume's.  One registered from
+	 * here on is not among the elements this XOP runs.
+	 */
+	if (pmp && !READ_ONCE(pmp->remote_ever))
+		return (0);
+
 	hammer2_spin_sh(&ip1->cluster_spin);
 	chain = ip1->cluster.array[clindex].chain;
 	proxy = chain != NULL && hammer2_dev_is_conn(chain->hmp);
@@ -6697,6 +6705,7 @@ hammer2_remote_register(hammer2_peer_t *peer, hammer2_dev_t *cdev,
 	iroot->cluster.array[j].error = 0;
 	pmp->pfs_types[j] = c->pfs_type;
 	pmp->pfs_names[j] = name;
+	WRITE_ONCE(pmp->remote_ever, true);
 	pmp->pfs_hmps[j] = cdev;
 	pmp->pfs_attach[j] = atomic_fetchadd_64(&hammer2_attach_seq, 1) + 1;
 	iroot->cluster.nchains = j + 1;
