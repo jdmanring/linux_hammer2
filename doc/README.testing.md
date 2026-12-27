@@ -141,6 +141,11 @@ needs it. These are the ones no row names; the comment above each in
 | `write_hold_ms` | the same step | a write sleeps this long, once, past the lock its timestamp takes and ahead of its folio |
 | `direct_hold_ms` | the same step; `big-folio.sh` | while set, a block written straight from its file waits this many milliseconds before it goes to the device |
 | `wsize_hold_ms` | `commit-group.sh`, `range` and `under`; `refused-writes.sh` | a block's writeback sleeps this long after its folio is marked clean and ahead of the chain that names its place |
+| `lease_p3_hold_ms` | `cluster-wire.sh`, the `promote` cell's `long` arm | while set, an election's rollback sleeps this long after each round that acted |
+| `lease_renew_hold_ms` | `cluster-wire.sh`'s lease cells | the replica's next renewal sleeps this long, once, ahead of its message, so the holder's bound can pass |
+| `sync_interflush` | `cluster-sync.sh`, `H2_INTERFLUSH` | 1 or 2, spent once: a pass that kept chains runs the flush of a mounted PFS's sync between its scan and its own flush, where an unmount's sync once landed; 2 marks the kept chains ahead of it, which is the control |
+| `sync_veto_hook` | `cluster-sync.sh`, `H2_VETO_HOOK` | 1 to 7, spent once: makes one of the conditions true for which a pass must not prune |
+| `kdmsg_debug` | by hand, on every build | the level of the cluster link's messages in the kernel log |
 | `data_rewrites` | `test-enospc.sh` | a counter, not a knob: the data blocks given a new place |
 | `lease_ack_idle_off` | `cluster-wire.sh`'s lease cells | a holder's `fsync` does not credit an unchanged tree, the control of the idle compare |
 | `rootsync_syncs`, `rootsync_restarts`, `rootsync_root_restarts`, `rootsync_root_max`, `rootsync_hold_ns`, `rootsync_hold_max_ns` | `sync-root-entry.sh` | counters, not knobs: syncs, stage 1 restarts, the restarts the root caused and the most in one sync, and the hold's total and longest time; the script writes 0 to each before a run |
