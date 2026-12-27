@@ -14,9 +14,11 @@
 #          so the copy's answer no longer matches the quorum's.
 #   refuse the copy's thread held, twelve rounds each make a name and write
 #          over a file, with the k-th allocation of the round and its sync
-#          refused once on the master's disk (fail_alloc_dev), then twelve
-#          more on the copy's. After the thread's passes both devices hold
-#          the same inodes, names and blocks. An
+#          refused once on the copy's disk (fail_alloc_dev). The thread's
+#          passes run, and twelve rounds more are refused on the master's:
+#          together, the passes the first were owed put the second right.
+#          After its passes both devices hold the same inodes, names and
+#          blocks. An
 #          inode is stamped with one transaction id on both, whichever of
 #          them refused a part, and passes that verified left the copy with
 #          old bytes, or with a name and a block the master had refused.
@@ -107,7 +109,7 @@ echo 0 > $P/sync_slave_nofront
 rmdir /mnt/h2c/dir 2> /tmp/h2err; echo "rmdir $? $(cut -c1-90 /tmp/h2err)"
 for k in $(seq 24); do mkdir /mnt/h2c/r$k; head -c 65536 /dev/urandom > /mnt/h2c/r$k/o; done; sync
 echo 0 > $P/sync_freeze; sleep 25; echo 1 > $P/sync_freeze; sleep 6; j=0
-for d in $dm $ds; do
+for d in $ds $dm; do
 	r=0; f=0; echo $(stat -Lc %r $d) > $P/fail_alloc_dev
 	for k in $(seq 12); do
 		j=$((j + 1)); { printf 'H2NEW-data-%s-' $j; head -c 65500 /dev/urandom; } > /tmp/h2new
@@ -115,8 +117,8 @@ for d in $dm $ds; do
 		touch /mnt/h2c/r$j/H2NEW-name-$j- 2> /dev/null || f=$((f + 1)); dd if=/tmp/h2new of=/mnt/h2c/r$j/o bs=64k conv=notrunc 2> /dev/null || f=$((f + 1))
 		sync 2> /dev/null; [ $(cat $P/fail_alloc_after) = 0 ] && r=$((r + 1)); echo 0 > $P/fail_alloc_after
 	done; echo "refused on $([ $d = $dm ] && echo master || echo copy) $r of 12 calls failed $f"
-done; echo 0 > $P/fail_alloc_dev; sync
-echo 0 > $P/sync_freeze; sleep 40; sync; sleep 10
+	echo 0 > $P/fail_alloc_dev; sync; echo 0 > $P/sync_freeze; sleep 40; sync; sleep 10; echo 1 > $P/sync_freeze; sleep 6
+done; echo 0 > $P/sync_freeze; sync
 umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo 3 > /proc/sys/vm/drop_caches
 # every inode, name and block of CL on a device, one a line
 rec() { hammer2 -v show $1 2> /dev/null | awk '
