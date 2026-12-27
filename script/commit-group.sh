@@ -16,6 +16,13 @@
 #          emerg   files are removed in emergency mode, which edits a
 #                  directory's blocks in place, and a file elsewhere is fsynced
 #          emergoff  the same with the mode turned off ahead of the fsync
+#          range   a file is overwritten between the sync's writeback of it
+#                  and the lock of its inode; then the flusher, held between
+#                  its blocks, has written the first, and msync(2) of that one
+#                  answers 0: the copy, mounted, must have it.  The sync has
+#                  written both where it works, and the flusher finds nothing
+#          append  a file grows in that window of the sync: the copy may hold
+#                  the old size or the new bytes, never the new size over zeros
 # load   Tasks fsync eight kinds of change beside tasks that only create
 #        (test/commit-group.c), the host destroys the guest at a moment that
 #        moves from round to round, and what was acknowledged is looked for.
@@ -41,7 +48,7 @@ for x in $ARM; do case $x in steps|load) ;; *) echo "COULD-NOT-RUN: no arm $x"; 
 case $ROUNDS$ROOM in *[!0-9]*) echo "COULD-NOT-RUN: H2_ROUNDS and H2_ROOM are numbers"; exit 2 ;; esac
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=4 -o BatchMode=yes"
 W=$(mktemp -d) || exit 2
-trap 'rm -rf "$W"; rm -f "$IMG.cut"' EXIT
+trap 'rm -rf "$W"; rm -f "$IMG.cut" "$IMG.range" "$IMG.append"' EXIT
 nc=0; nf=0; void=
 check() { nc=$((nc + 1)); if [ "$2" = 0 ]; then echo "  ok    $1"; else echo "  FAIL  $1: $3"; nf=$((nf + 1)); fi; }
 cut_power() { virsh destroy $GUEST >/dev/null 2>&1; }
@@ -134,6 +141,44 @@ G
 		# The tree of an older header holds the blocks the mode edited.
 		whole "$IMG.cut" "$m" -b
 	done
+	for m in range append; do
+		if [ $m = range ]; then n=1; else n=2; fi
+		step $m <<G
+P=/sys/module/hammer2/parameters
+fill() { head -c \$2 /dev/zero | tr '\0' \$1; }
+held() { i=0; while [ \$(dmesg | grep -c "\$1 held") -lt \$2 ]; do [ \$i -lt \$3 ] || return 1; sleep 0.1; i=\$((i+1)); done; }
+fill O 131072 > $m && sync -f . && command -v xfs_io > /dev/null || { echo "no file or no xfs_io"; exit 1; }
+chmod 600 $m; echo 3000 > \$P/syncq_hold_ms; sync -f . & s=\$!
+held "sync inode" $n 150 || { echo "the sync was not held"; exit 1; }
+if [ $m = range ]; then fill N 131072 | dd of=$m conv=notrunc bs=128k iflag=fullblock 2>/dev/null; else fill A 4096 >> $m; fi
+wait \$s; r=\$?
+if [ $m = range ]; then
+	echo 8000 > \$P/wsize_hold_ms; xfs_io -c 'sync_range -w 0 128k' $m > /dev/null 2>&1 &
+	held "write size" 2 100; echo "flusher \$?"
+	xfs_io -c 'mmap -rw 0 128k' -c 'msync -s 0 64k' $m > /tmp/h2msync 2>&1 && [ ! -s /tmp/h2msync ] || r=9
+	echo 0 > \$P/wsize_hold_ms
+fi
+echo "rc \$r"
+G
+		check "$m: the call answers 0" "$rc" "exit $rc"
+		sed -n 's/^flusher 0$/  read  range: the flusher was held between two blocks the sync had left/p' "$W/step"
+		mv "$IMG.cut" "$IMG.$m" || cnr "no copy of the image"
+	done
+	$SSH "$GUEST_SSH" 'umount /mnt/r' || cnr "umount ahead of the copies"
+	for m in range append; do	# one at a time: they are one PFS on two disks
+		virsh attach-disk $GUEST "$IMG.$m" vdc --targetbus virtio --serial H2$m >/dev/null 2>&1 || cnr "the copy $m not attached"
+		$SSH "$GUEST_SSH" "i=0; until [ -b /dev/disk/by-id/virtio-H2$m ]; do [ \$i -lt 30 ] || exit 1; sleep 1; i=\$((i+1)); done
+			mount -t hammer2 /dev/disk/by-id/virtio-H2$m@ROOT /mnt/r && cd /mnt/r || exit 1
+			echo \"size \$(stat -c %s $m) first \$(head -c 65536 $m | tr -d N | wc -c) tail \$(tail -c +131073 $m | tr -d A | wc -c) .\"; cd /; umount /mnt/r" > "$W/copy" 2>&1 ||
+		    cnr "the copy $m: $(tail -n 1 "$W/copy")"
+		virsh detach-disk $GUEST vdc >/dev/null 2>&1
+		echo "  read  $m: $(cat "$W/copy")"
+		if [ $m = range ]; then grep -qx 'size 131072 first 0 tail 0 .' "$W/copy"
+		else grep -qx 'size \(131072\|135168\) first 65536 tail 0 .' "$W/copy"; fi
+		check "$m: the copy holds what the call answered for" $? "$(cat "$W/copy")"
+		rm -f "$IMG.$m"
+	done
+	$SSH "$GUEST_SSH" 'mount -t hammer2 /dev/disk/by-id/virtio-H2GRP@ROOT /mnt/r' || cnr "the volume did not mount again"
 	down steps
 fi
 
