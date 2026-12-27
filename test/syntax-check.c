@@ -87,6 +87,15 @@ hammer2_syntax_check_all(void)
 	hammer2_spin_assert_locked(&spin);
 	hammer2_spin_assert_unlocked(&spin);
 	hammer2_spin_destroy(&spin);
+	{
+		static hammer2_xspin_t xspin;
+
+		hammer2_xspin_init(&xspin, "xspin");
+		hammer2_xspin_ex(&xspin);
+		hammer2_xspin_unex(&xspin);
+		hammer2_spin_ex(&xspin);
+		hammer2_spin_unex(&xspin);
+	}
 
 	p = hmalloc(64, NULL, M_WAITOK | M_ZERO);
 	p = hrealloc(p, 128, NULL, M_WAITOK);
@@ -193,6 +202,7 @@ hammer2_syntax_check_all(void)
 	}
 	(void)hammer2_vfs_errno(EDOM);
 	hammer2_mapping_set_block_folios(NULL, 16);
+	(void)hammer2_mapping_lower_folios(NULL, 16);
 	{
 		static struct lock_class_key k;
 

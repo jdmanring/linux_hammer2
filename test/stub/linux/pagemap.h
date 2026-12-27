@@ -11,7 +11,10 @@
 #define PAGE_SHIFT	12
 #endif
 
-struct address_space;
+/* The flags word and the order bits in it: include/linux/fs.h and :213-221. */
+struct address_space { unsigned long flags; };
+#define AS_FOLIO_ORDER_MAX	21
+#define AS_FOLIO_ORDER_MAX_MASK	(31u << AS_FOLIO_ORDER_MAX)
 void mapping_set_folio_min_order(struct address_space *mapping, unsigned int min);
 void mapping_set_folio_order_range(struct address_space *mapping, unsigned int min, unsigned int max);
 
