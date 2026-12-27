@@ -12,6 +12,13 @@
 #          entries are 200, in indirect blocks: a few sit in the inode's own
 #          block table, and removing one moves the inode's transaction id,
 #          so the copy's answer no longer matches the quorum's.
+#   refuse the copy's thread held, thirteen rounds each make a name and
+#          write over a file, with the k-th allocation of the round and its
+#          sync refused once, on whichever disk asks. The calls succeed on
+#          the master, and after the thread's passes the copy's device holds
+#          every new name and every new block. A copy that failed one was
+#          stamped with the master's transaction id all the same, and passes
+#          that verified left it with the old bytes.
 #   read   with everything unmounted, one byte is changed on the SLAVE's
 #          device in the data block of one file and in the inode of a small
 #          one, which holds its bytes. Both files must read back whole.
@@ -21,6 +28,11 @@
 #          The pass and every later sync(2) must end. Before 1.0.182 the pass
 #          kept a lock on the copy's block, waited for it in its own flush,
 #          and nothing on the cluster could be synced or unmounted again.
+#   index  one byte is changed, as above, in the index blocks of a directory
+#          of 200 names, and a name is made in the directory. The copy's
+#          thread finds none of the 200 on its device and must fail them, not
+#          insert them below the block it could not read, where there is no
+#          data to insert into.
 #
 # The copy's failed check is read from the kernel log, so a byte changed
 # where nothing reads it fails the run rather than passing it. That line is
@@ -68,7 +80,7 @@ virsh attach-disk $GUEST "$IM" vdb --targetbus virtio --serial badcopym >/dev/nu
     { echo "COULD-NOT-RUN: attach"; down; exit 2; }
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 echo "bad-copy: module $(sha256sum "$KO" | cut -c1-16) on $kr"
-timeout 600 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+timeout 900 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
 dmesg -C; echo h2ring-start > /dev/kmsg
 insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
 P=/sys/module/hammer2/parameters
@@ -83,7 +95,8 @@ mount -t hammer2 $dm@ROOT /mnt/h2m && hammer2 -s /mnt/h2m pfs-create CL > /dev/n
     id=$(hammer2 -s /mnt/h2m pfs-clid CL 2>/dev/null) && mount -t hammer2 $dm@CL /mnt/h2c || { echo "mount failed"; exit 9; }
 for f in data clean; do { printf 'H2MARK-%s-block' $f; head -c 65000 /dev/urandom; } > /mnt/h2c/$f; done
 printf 'H2SMALL-in-the-inode-itself' > /mnt/h2c/small
-mkdir /mnt/h2c/dir && (cd /mnt/h2c/dir && seq 200 | xargs touch); sync
+mkdir /mnt/h2c/dir && (cd /mnt/h2c/dir && seq 200 | xargs touch)
+mkdir /mnt/h2c/index && (cd /mnt/h2c/index && seq -f H2INDEX-name-%g 200 | xargs touch); sync
 (cd /mnt/h2c && sha256sum data small clean) > /tmp/h2sums
 mount -t hammer2 $ds@ROOT /mnt/h2s && hammer2 -s /mnt/h2s pfs-create -t SLAVE -u "$id" CL > /dev/null 2>&1 || { echo "mount failed"; exit 9; }
 sleep 20
@@ -91,9 +104,20 @@ echo 1 > $P/sync_freeze; echo 1 > $P/sync_slave_nofront
 (cd /mnt/h2c/dir && seq 200 | xargs rm); echo "rm-inside $? left $(ls /mnt/h2c/dir | wc -l)"
 echo 0 > $P/sync_slave_nofront
 rmdir /mnt/h2c/dir 2> /tmp/h2err; echo "rmdir $? $(cut -c1-90 /tmp/h2err)"
-echo 0 > $P/sync_freeze; sleep 12; sync
+for k in $(seq 13); do mkdir /mnt/h2c/r$k; head -c 65536 /dev/urandom > /mnt/h2c/r$k/o; done; sync
+echo 0 > $P/sync_freeze; sleep 25; echo 1 > $P/sync_freeze; sleep 6; r=0 f=0
+for k in $(seq 13); do
+	{ printf 'H2NEW-data-%s-' $k; head -c 65500 /dev/urandom; } > /tmp/h2new
+	echo 0 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $k > $P/fail_alloc_after
+	touch /mnt/h2c/r$k/H2NEW-name-$k- 2> /dev/null || f=$((f + 1)); dd if=/tmp/h2new of=/mnt/h2c/r$k/o bs=64k conv=notrunc 2> /dev/null || f=$((f + 1))
+	sync 2> /dev/null; [ $(cat $P/fail_alloc_after) = 0 ] && r=$((r + 1)); echo 0 > $P/fail_alloc_after
+done; sync
+echo 0 > $P/sync_freeze; sleep 40; sync; sleep 10
 umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo 3 > /proc/sys/vm/drop_caches
-for k in H2MARK-data-block H2SMALL-in-the-inode; do
+has() { LC_ALL=C grep -abo "H2NEW-$2-[0-9]*-" $1 | cut -d: -f2 | sort -u | wc -l; }
+echo "refused $r of 13 calls failed $f"; echo "refused on the master data $(has $dm data) names $(has $dm name)"
+echo "refused on the copy data $(has $ds data) names $(has $ds name)"
+for k in H2MARK-data-block H2SMALL-in-the-inode H2INDEX-name-; do
 	n=0; for o in $(LC_ALL=C grep -abo $k $ds | cut -d: -f1); do
 		printf X | dd of=$ds bs=1 seek=$((o + 3)) conv=notrunc,fsync 2> /dev/null && n=$((n + 1)); done
 	echo "changed $k in $n place(s)"
@@ -117,6 +141,8 @@ sleep 15; sync > /dev/null 2>&1 & p=$!
 i=0; while kill -0 $p 2> /dev/null && [ $i -lt 45 ]; do sleep 1; i=$((i + 1)); done
 kill -0 $p 2> /dev/null && hung=1 || hung=0
 echo "late sync hung $hung"
+[ $hung = 1 ] || { echo "h2read index" > /dev/kmsg; touch /mnt/h2c/index/new; echo "index made $?"; sync; sleep 20; echo "h2read past" > /dev/kmsg
+timeout 60 sync; echo "index sync $? names $(ls /mnt/h2c/index | wc -l)"; }
 [ $hung = 1 ] || { umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo "umount $?"
 rmmod hammer2; echo "rmmod $?"; }
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
@@ -130,6 +156,9 @@ v=$(grep -E 'guest (insmod failed|no sync_slave_nofront.*|no disks|mount failed|
 want "the unlinks the copy did not see returned 0" 'guest rm-inside 0 left 0$'
 want "rmdir returned 0 with the entries left on the copy" 'guest rmdir 0 $'
 want "the directory is gone after a remount" 'guest dir gone$'
+want "an allocation was refused in every round" 'guest refused 13 of 13 '
+want "the master holds every change made then" 'guest refused on the master data 13 names 13$'
+want "so does the copy after its passes" 'guest refused on the copy data 13 names 13$'
 want "the copy's data block was changed in one place" 'guest changed H2MARK-data-block in 1 place'
 want "the copy's inode was changed in one place" 'guest changed H2SMALL-in-the-inode in 1 place'
 want "the file with the bad block reads back whole" 'guest read data 0 '
@@ -141,6 +170,10 @@ want "its read met no failed check" 'guest checks clean 0$'
 want "a directory was removed inside the pass's hold" 'guest late removed 0$'
 want "and its removal was synced there" 'guest late inside the hold$'
 want "the sync after the pass ended" 'guest late sync hung 0$'
+want "the names of the copy's directory were changed on its device" 'guest changed H2INDEX-name- in [1-9]'
+want "a name was made in that directory" 'guest index made 0$'
+want "the copy's thread met the index block's failed check" 'guest checks index [1-9]'
+want "the sync after it ended and the directory has its names" 'guest index sync 0 names 201$'
 python3 "$(dirname "$0")/h2-dangling.py" "$IM" CL 2>&1 | sed 's/^/  host /' | tee -a "$T"
 want "the master holds no entry without an inode and no inode without a name" 'host .* 0 without an inode, 0 inode\(s\) no entry names'
 want "rmmod returned 0" 'guest rmmod 0$'

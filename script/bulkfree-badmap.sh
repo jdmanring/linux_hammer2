@@ -12,8 +12,8 @@
 # instead: a write that needs space the node describes must be told, where the
 # allocator took the failed lookup for a missing leaf and made one under a
 # block that was never read. The node's place is read from the
-# media by the guest's hammer2(8), and a volume with no node, or one whose
-# node did not fail, is COULD-NOT-RUN and not a pass.
+# media by the guest's hammer2(8): a volume with no node is COULD-NOT-RUN, and
+# one whose node did not fail its check fails the run.
 #
 # H2_KO names a module for the guest's kernel. Exits 2 without the fleet, 1 on
 # a failed check.

@@ -34,6 +34,10 @@
 #            A directory, a file and a link made with no memory for the
 #            inode the VFS keeps (failslab, in hammer2_igetv() alone, where
 #            the kernel has it) are refused and leave no name.
+#            Files and links refused their name or their target by the
+#            allocator, beside syncs, all end: the inode that got no name
+#            was let go under its directory's lock, which the syncer waits
+#            for with the inode still on its queue.
 #   gone     the disk answers every request with an error while a program
 #            holds a file open whose inode's block is no longer cached: its
 #            save is told and nothing faults. So is a save past the end
@@ -316,6 +320,15 @@ echo 3 > /proc/sys/vm/drop_caches; mount -t hammer2 $D $R || { echo "mount faile
 rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
 i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}
 [ -n "$o" ] && dd if=/tmp/h2idx of=/dev/vdb bs=64 seek=$(((0x$o & ~63) / 64)) conv=notrunc,fsync 2>/dev/null; }	# whole again, for the check of the volume
+[ "$u" = 0 ] && { mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
+for w in 1 2 3 4; do mkdir $R/dz$w; done; sync; : > /tmp/h2busy; : > /tmp/h2ended; refuse; l=$(printf 'n%0199d' 0)
+for w in 1 2 3; do (n=0 b=0; while [ -e /tmp/h2busy ]; do true > $R/dz$w/$l$n || b=$((b + 1)); n=$((n + 1)); done 2>/dev/null; echo $b >> /tmp/h2ended) & done
+(n=0 b=0; while [ -e /tmp/h2busy ]; do ln -s $l$l$l $R/dz4/l$n || b=$((b + 1)); n=$((n + 1)); done 2>/dev/null; echo $b >> /tmp/h2ended) &
+(while [ -e /tmp/h2busy ]; do sync -f $R; done 2>/dev/null; echo 0 >> /tmp/h2ended) &
+sleep 20; rm /tmp/h2busy; i=0; while [ $(wc -l < /tmp/h2ended) -lt 5 ] && [ $i -lt 40 ]; do sleep 1; i=$((i + 1)); done; allow
+echo "creations beside syncs: ended $(wc -l < /tmp/h2ended) of 5, with refusals $(grep -c '^[1-9]' /tmp/h2ended) of 4, in all $(awk '{ n += $1 } END { print n }' /tmp/h2ended)"
+rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
+i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}; }
 echo "umount $u"
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
@@ -342,6 +355,7 @@ want "gone: the index block to fail was found" 'guest index block found 1$'
 want "gone: a save under an index block that cannot be read is told and not killed" 'guest index save rc 1$'
 want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: (as expected|no fault injection on this kernel)$'
 want "create: one with no memory for its inode leaves no name" 'guest creations with no memory for the inode: (as expected|no fault injection on this kernel)$'
+want "create: ones refused their name beside syncs all end" 'guest creations beside syncs: ended 5 of 5, with refusals 4 of 4,'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
 want "share: nor over smaller blocks" 'guest share smaller blocks took -?[0-9]{1,2} KiB$'
 want "links: 300 long links made beside syncs read whole" 'guest links beside syncs: 300 of 300 read whole$'
