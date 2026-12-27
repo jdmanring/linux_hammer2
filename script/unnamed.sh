@@ -14,6 +14,11 @@
 #            ones.  Two bulkfrees between rounds let the places be taken again
 #            while the device's buffers stay in memory.  After an unmount every
 #            file kept must read back and nothing else may be there.
+#   racing   4,000 times four files are made and three of them removed while
+#            another process syncs without a pause.  A place given up after a
+#            sync wrote the live inode beside it must not take that write
+#            along: in the rounds the sync writes the live one afterward, and
+#            a buffer dropped too early does no harm.
 #
 # H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's kernel.
 # Needs the fleet; exits 2 without it, 1 on a failed check.
@@ -72,10 +77,17 @@ for r in 1 2 3 4 5 6 7 8; do
 	hammer2 bulkfree $m > /dev/null 2>&1 || b=1; sync -f $m; hammer2 bulkfree $m > /dev/null 2>&1 || b=1; sync -f $m
 done
 echo "every bulkfree status $b"
+mkdir $m/c $m/d; (while [ -d $m/d ]; do sync -f $m; done) 2> /dev/null & bg=$!
+n=0; for i in $(seq 4000); do
+	for j in 1 2 3 4; do echo c.$i.$j > $m/c/$i.$j; done; rm $m/c/$i.1 $m/c/$i.2 $m/c/$i.3 && n=$((n + 1))
+done
+rmdir $m/d; wait $bg
 cd /; umount $m && echo 3 > /proc/sys/vm/drop_caches && mount -t hammer2 $d@ROOT $m || echo "remount failed"
 good=0; for r in 1 2 3 4 5 6 7 8; do for i in $(seq 4 4 2000); do
 	v=; read -r v < $m/b$r/f$i && [ "$v" = $r.$i ] && good=$((good + 1)); done; done 2> /dev/null
 echo "kept files whole $good, names $(find $m/b[1-8] -type f | wc -l)"
+good=0; for i in $(seq 4000); do v=; read -r v < $m/c/$i.4 && [ "$v" = c.$i.4 ] && good=$((good + 1)); done 2> /dev/null
+echo "of $n made under syncs $good whole, names $(find $m/c -type f | wc -l)"
 umount $m; echo "umount $?"
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
@@ -92,6 +104,7 @@ nc=$((nc + 1)); [ -n "$all" ] && [ -n "$half" ] && [ $((half + 1500)) -le "$all"
 	{ echo "  FAIL  the sync wrote ${half:-?} KiB with half the files gone and ${all:-?} with none"; nf=$((nf + 1)); }
 want "no bulkfree failed" 'guest every bulkfree status 0$'
 want "every kept file is whole and no removed one is there" 'guest kept files whole 4000, names 4000$'
+want "a file made beside removed ones under syncs is whole" 'guest of 4000 made under syncs 4000 whole, names 4000$'
 want "fsck_hammer2 passes" 'host fsck 0$'
 want "umount returned 0" 'guest umount 0$'
 want "rmmod returned 0" 'guest rmmod 0$'
