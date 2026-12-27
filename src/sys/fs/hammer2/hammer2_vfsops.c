@@ -1274,7 +1274,11 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		hammer2_lkc_init(&pmp->trans_cv, "h2mp_tx_cv");
 		hammer2_lkc_init(&pmp->memory_cv, "h2memw");	/* Linux */
 		hammer2_lk_init(&pmp->fsync_lock, "h2mp_fsync");	/* Linux */
-		init_waitqueue_head(&pmp->fsync_wq);	/* Linux */
+		hammer2_xspin_init(&pmp->fsync_spin, "h2mp_fsspin");	/* Linux */
+		pmp->fsync_next = 1;	/* Linux */
+		init_waitqueue_head(&pmp->fsync_lead);	/* Linux */
+		init_waitqueue_head(&pmp->fsync_wq[0]);	/* Linux */
+		init_waitqueue_head(&pmp->fsync_wq[1]);	/* Linux */
 		init_waitqueue_head(&pmp->lease_ack_wq);	/* Linux */
 		INIT_DELAYED_WORK(&pmp->sync_work, hammer2_sync_work);	/* Linux */
 		TAILQ_INIT(&pmp->syncq);
@@ -1709,6 +1713,7 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 		hammer2_lkc_destroy(&pmp->trans_cv);
 		hammer2_lkc_destroy(&pmp->memory_cv);	/* Linux */
 		hammer2_lk_destroy(&pmp->fsync_lock);	/* Linux */
+		hammer2_spin_destroy(&pmp->fsync_spin);	/* Linux */
 		hammer2_dbg_pmp_died(pmp);
 		/* XXX Linux: hfree() after a grace period, hammer2_d_revalidate() */
 		adjust_malloc_leak(-(int)sizeof(*pmp), M_HAMMER2);
@@ -3770,7 +3775,7 @@ hammer2_sync_work(struct work_struct *work)
 	hammer2_pfs_t *pmp = container_of(to_delayed_work(work),
 	    hammer2_pfs_t, sync_work);
 	struct super_block *sb = pmp->mp;
-	uint64_t ticket;
+	unsigned int commit;
 	long left, n;
 	int asked, whole;
 
@@ -3789,10 +3794,11 @@ hammer2_sync_work(struct work_struct *work)
 		    READ_ONCE(pmp->sideq_count);
 		whole = !asked || left == 0;
 		for (; left > 0; left -= n) {
-			ticket = atomic64_read(&pmp->fsync_ticket);
-			wait_event_timeout(pmp->fsync_wq,
-			    atomic64_read_acquire(&pmp->fsync_done) >= ticket,
-			    HZ / 10);
+			hammer2_spin_ex(&pmp->fsync_spin);
+			commit = pmp->fsync_next - !pmp->fsync_led;
+			hammer2_spin_unex(&pmp->fsync_spin);
+			wait_event_timeout(pmp->fsync_wq[commit & 1],
+			    hammer2_fsync_ended(pmp, commit), HZ / 10);
 			n = hammer2_sync_mark(pmp, NULL, HAMMER2_SYNC_BATCH);
 			if (n == 0)
 				break;

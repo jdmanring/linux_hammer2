@@ -1532,7 +1532,12 @@ struct hammer2_pfs {
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
 	atomic64_t		fsync_done;	/* Linux: tickets the last commit covered */
 	int			fsync_all;	/* Linux: a ticket wants more than its group */
-	wait_queue_head_t	fsync_wq;	/* Linux: fsyncs waiting on the running commit */
+	hammer2_xspin_t		fsync_spin;	/* Linux: the tickets, fsync_all and the next two */
+	int			fsync_led;	/* Linux: commit fsync_next has its leader */
+	unsigned int		fsync_next;	/* Linux: the commit a caller joins */
+	unsigned int		fsync_ended;	/* Linux: the last one that ended */
+	wait_queue_head_t	fsync_lead;	/* Linux: the next one's leader */
+	wait_queue_head_t	fsync_wq[2];	/* Linux: the others of an even and of an odd one */
 	errseq_t		fsync_err;	/* Linux: write errors as ->fsync reads them */
 	unsigned int		lease_electing;	/* Linux: the running election's ticket, under hammer2_mntlk */
 	uint32_t		lease_holder;	/* Linux: the term this mount holds or is taking, 0 if none; under hammer2_mntlk */
@@ -1726,6 +1731,13 @@ extern const struct file_operations hammer2_dir_fops;	/* Linux */
 extern const struct file_operations hammer2_file_fops;	/* Linux */
 extern const struct address_space_operations hammer2_file_aops;	/* Linux */
 int hammer2_fsync_commit(hammer2_pfs_t *, int, uint64_t *);	/* Linux */
+
+/* Linux: whether an fsync commit of this number has ended, see above. */
+static __always_inline int
+hammer2_fsync_ended(const hammer2_pfs_t *pmp, unsigned int commit)
+{
+	return ((int)(smp_load_acquire(&pmp->fsync_ended) - commit) >= 0);
+}
 /* hammer2_export.c */
 extern const struct export_operations hammer2_export_ops;	/* Linux */
 

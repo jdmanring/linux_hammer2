@@ -2265,19 +2265,19 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 /*
  * Linux: the commit fsync(2) runs, shared between concurrent callers.  A
  * caller takes a ticket once its own data and chains are flushed, and the
- * caller holding fsync_lock reads the newest ticket before it starts the
- * sync: every ticket at or below that one belongs to a flush that ended
- * before the sync began, so the sync commits it, and a caller whose
- * ticket a finished commit covered returns without running another.
+ * same step joins the next commit, which the first to join leads.  The
+ * leader waits for the running commit, closes its own to newcomers and
+ * runs the sync: every ticket up to then belongs to a flush that ended
+ * before the sync began, so the sync commits it.
  * Without this each fsync ran its own sync behind the others, and sixteen
- * writers committed no faster than one.  The callers sleep on fsync_wq
- * and not in the lock's queue: there they spun for as long as the commit
- * ran, half the time of the CPUs it shared with 32 of them, and then took
- * the lock in turn to learn that they were covered.  The end of a commit
- * wakes them all, the covered return, and one of the rest has the lock and
- * commits for the others, as jbd2_log_wait_commit()'s callers wait for a
- * transaction.  A commit that returns an error
- * covers nothing, so each waiter then tries its own; the PFS sync returns
+ * writers committed no faster than one.  The others sleep until their
+ * commit has ended, on a queue the callers of the one after it do not
+ * use.  On one queue the end of each commit woke 32 savers under the
+ * queue's lock, which those it had not covered took again to sleep and
+ * the newcomers waited for: half the time of the CPUs.  The next leader is
+ * woken first.  XFS keeps a queue for each log buffer to the same end
+ * (xlog_wait_on_iclog()).  A commit that returns an error
+ * covers nothing, so its callers join the next; the PFS sync returns
  * none of its flushes' errors, which reach a covered caller through the
  * PFS's error sequence.  Returns the VFS's negative errno, with *ticketp,
  * when not NULL, the ticket this call took.
@@ -2290,36 +2290,54 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 int
 hammer2_fsync_commit(hammer2_pfs_t *pmp, int all, uint64_t *ticketp)
 {
-	uint64_t ticket, covered;
-	int error = 0, owner = 0;
+	uint64_t ticket = 0, covered;
+	unsigned int commit;
+	int error = 0, leader;
 
-	if (all)
-		WRITE_ONCE(pmp->fsync_all, 1);
-	ticket = atomic64_inc_return(&pmp->fsync_ticket);
+	might_lock(&pmp->fsync_lock);
+	for (;;) {
+		hammer2_spin_ex(&pmp->fsync_spin);
+		if (ticket == 0)
+			ticket = atomic64_inc_return(&pmp->fsync_ticket);
+		pmp->fsync_all |= all;
+		commit = pmp->fsync_next;
+		leader = !pmp->fsync_led;
+		pmp->fsync_led = 1;
+		hammer2_spin_unex(&pmp->fsync_spin);
+		if (leader)
+			break;
+		wait_event(pmp->fsync_wq[commit & 1],
+		    hammer2_fsync_ended(pmp, commit));
+		if (atomic64_read(&pmp->fsync_done) >= ticket)
+			goto done;
+	}
+
+	wait_event(pmp->fsync_lead, hammer2_fsync_ended(pmp, commit - 1));
+	hammer2_lk_ex(&pmp->fsync_lock);
+	hammer2_spin_ex(&pmp->fsync_spin);
+	covered = atomic64_read(&pmp->fsync_ticket);
+	all = pmp->fsync_all;
+	pmp->fsync_all = 0;
+	pmp->fsync_led = 0;
+	++pmp->fsync_next;
+	hammer2_spin_unex(&pmp->fsync_spin);
+
+	if (!hammer2_pfs_in_error(pmp))
+		error = hammer2_vfs_errno(hammer2_vfs_sync_pmp(pmp,
+		    all ? MNT_WAIT : MNT_MARKED));
+	if (error == 0)
+		error = hammer2_vfs_sync_devs(pmp);
+	if (hammer2_pfs_in_error(pmp))
+		error = -EIO;
+	if (error == 0)
+		atomic64_set(&pmp->fsync_done, covered);
+	hammer2_lk_unlock(&pmp->fsync_lock);
+	smp_store_release(&pmp->fsync_ended, commit);
+	wake_up(&pmp->fsync_lead);
+	wake_up_all(&pmp->fsync_wq[commit & 1]);
+done:
 	if (ticketp)
 		*ticketp = ticket;
-	might_lock(&pmp->fsync_lock);
-	wait_event(pmp->fsync_wq,
-	    atomic64_read_acquire(&pmp->fsync_done) >= ticket ||
-	    (owner = hammer2_lk_tryex(&pmp->fsync_lock)));
-	if (!owner)
-		return (0);
-	if (atomic64_read(&pmp->fsync_done) < ticket) {
-		covered = atomic64_read(&pmp->fsync_ticket);
-		if (!hammer2_pfs_in_error(pmp))
-			error = hammer2_vfs_errno(
-			    hammer2_vfs_sync_pmp(pmp,
-			    xchg(&pmp->fsync_all, 0) || all ?
-			    MNT_WAIT : MNT_MARKED));
-		if (error == 0)
-			error = hammer2_vfs_sync_devs(pmp);
-		if (hammer2_pfs_in_error(pmp))
-			error = -EIO;
-		if (error == 0)
-			atomic64_set_release(&pmp->fsync_done, covered);
-	}
-	hammer2_lk_unlock(&pmp->fsync_lock);
-	wake_up_all(&pmp->fsync_wq);
 	return (error);
 }
 
