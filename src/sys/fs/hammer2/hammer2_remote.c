@@ -6763,6 +6763,7 @@ hammer2_remote_detach(hammer2_pfs_t *pmp, int j, const char *why)
 	iroot->cluster.nchains = i;
 	hammer2_spin_unex(&iroot->cluster_spin);
 	hammer2_inum_unclear(pmp);	/* what it brought stays */
+	hammer2_inode_uncache(iroot);
 	hammer2_mtx_unlock(&iroot->lock);
 	WARN_ONCE(i == 0 && pmp->mp, "hammer2: a detach emptied a mounted cluster\n");
 

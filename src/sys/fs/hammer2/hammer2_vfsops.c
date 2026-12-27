@@ -1513,6 +1513,7 @@ hammer2_pfsdealloc(hammer2_pfs_t *pmp, int clindex,
 			hstrfree(pmp->pfs_names[clindex]);
 			pmp->pfs_names[clindex] = NULL;
 		}
+		hammer2_inode_uncache(iroot);	/* XXX Linux */
 		hammer2_mtx_unlock(&iroot->lock);
 
 		/* Release the chain. */
@@ -1836,6 +1837,7 @@ again:
 			}
 			pmp->pfs_hmps[i] = NULL;
 		}
+		hammer2_inode_uncache(iroot);	/* XXX Linux */
 		hammer2_mtx_unlock(&iroot->lock);
 
 		/* Cleanup trailing chains.  Gaps may remain. */

@@ -2116,6 +2116,36 @@ done2:
 }
 
 /*
+ * XXX Linux: drop the chains an inode keeps for later calls and nothing else,
+ * ccache's and the block of its last name.  Upstream has the first in both
+ * repoints.  The PFS root's go as well with each element that leaves it: one
+ * of the element's own would be dropped after its device was freed.
+ */
+void
+hammer2_inode_uncache(hammer2_inode_t *ip)
+{
+	hammer2_chain_t *dropch[HAMMER2_MAXCLUSTER], *name_parent;
+	int i;
+
+	hammer2_spin_ex(&ip->cluster_spin);
+	for (i = 0; i < ip->ccache_nchains; ++i) {
+		dropch[i] = ip->ccache[i].chain;
+		ip->ccache[i].flags = 0;
+		ip->ccache[i].chain = NULL;
+	}
+	ip->ccache_nchains = 0;
+	name_parent = ip->name_parent;
+	ip->name_parent = NULL;
+	hammer2_spin_unex(&ip->cluster_spin);
+
+	if (name_parent)
+		hammer2_chain_drop(name_parent);
+	while (--i >= 0)
+		if (dropch[i])
+			hammer2_chain_drop(dropch[i]);
+}
+
+/*
  * Repoint ip->cluster's chains to cluster's chains and fixup the default
  * focus.  All items, valid or invalid, are repointed.
  *
@@ -2125,30 +2155,12 @@ static void
 hammer2_inode_repoint(hammer2_inode_t *ip, hammer2_cluster_t *cluster)
 {
 	hammer2_chain_t *dropch[HAMMER2_MAXCLUSTER];
-	hammer2_chain_t *ochain, *nchain, *name_parent;
+	hammer2_chain_t *ochain, *nchain;
 	int i;
 
 	bzero(dropch, sizeof(dropch));
 
-	/* Drop any cached (typically data) chains related to this inode. */
-	hammer2_spin_ex(&ip->cluster_spin);
-	for (i = 0; i < ip->ccache_nchains; ++i) {
-		dropch[i] = ip->ccache[i].chain;
-		ip->ccache[i].flags = 0;
-		ip->ccache[i].chain = NULL;
-	}
-	ip->ccache_nchains = 0;
-	name_parent = ip->name_parent;	/* XXX Linux */
-	ip->name_parent = NULL;
-	hammer2_spin_unex(&ip->cluster_spin);
-
-	if (name_parent)
-		hammer2_chain_drop(name_parent);
-	while (--i >= 0)
-		if (dropch[i]) {
-			hammer2_chain_drop(dropch[i]);
-			dropch[i] = NULL;
-		}
+	hammer2_inode_uncache(ip);
 
 	/*
 	 * Replace chains in ip->cluster with chains from cluster and
@@ -2214,26 +2226,10 @@ static void
 hammer2_inode_repoint_one(hammer2_inode_t *ip, hammer2_cluster_t *cluster,
     int idx)
 {
-	hammer2_chain_t *dropch[HAMMER2_MAXCLUSTER];
-	hammer2_chain_t *ochain, *nchain, *name_parent;
+	hammer2_chain_t *ochain, *nchain;
 	int i;
 
-	/* Drop any cached (typically data) chains related to this inode. */
-	hammer2_spin_ex(&ip->cluster_spin);
-	for (i = 0; i < ip->ccache_nchains; ++i) {
-		dropch[i] = ip->ccache[i].chain;
-		ip->ccache[i].chain = NULL;
-	}
-	ip->ccache_nchains = 0;
-	name_parent = ip->name_parent;	/* XXX Linux */
-	ip->name_parent = NULL;
-	hammer2_spin_unex(&ip->cluster_spin);
-
-	if (name_parent)
-		hammer2_chain_drop(name_parent);
-	while (--i >= 0)
-		if (dropch[i])
-			hammer2_chain_drop(dropch[i]);
+	hammer2_inode_uncache(ip);
 
 	/* Replace inode chain at index. */
 	hammer2_spin_ex(&ip->cluster_spin);
