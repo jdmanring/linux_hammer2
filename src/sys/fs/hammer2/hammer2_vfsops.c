@@ -5506,7 +5506,7 @@ restart:
  * and so is every PFS with an element on it (hammer2_pfs_in_error()),
  * which then refuses writes as it does after hpanic.
  *
- * sync_blockdev() writes every dirty block of the device, where vfsync()
+ * The writeback takes every dirty block of the device, where vfsync()
  * wrote the vnode's own buffers.  That cost fsync nothing it would not
  * pay anyway once fsync committed the PFS: the volume flush writes every
  * dirty block of the device back before it writes the header, so a range
@@ -5538,7 +5538,7 @@ hammer2_devvp_error(hammer2_dev_t *hmp, hammer2_devvp_t *e, int err)
  * Linux: write one device's dirty blocks and say whether a write to it
  * has failed, in this writeback or in the flusher's since the last one.
  * The mapping's error sequence is read on the device's own cursor beside
- * sync_blockdev()'s return, because that return is the mapping's AS_EIO
+ * the writeback's return, because that return is the mapping's AS_EIO
  * bit and whoever reads the bit first clears it, an fsync(2) of the
  * device node among them.
  *

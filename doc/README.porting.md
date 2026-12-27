@@ -565,7 +565,7 @@ into the device cache, and `syncfs` reads the superblock's. Upstream's
 the device and returns the device's answer, and its flush does the same
 through `VOP_FSYNC` on the device vnode, printing the error and dropping
 it, as every tree does. `hammer2_vfs_sync_devs()` is the Linux half of
-both: `sync_blockdev()` on each device, which writes the cache back and
+both: `hammer2_dev_writeback()` on each device, which writes the cache back and
 waits, then `errseq_check_and_advance()` on the device mapping against a
 cursor each `hammer2_devvp` sampled when it opened, the shape ext4 keeps
 in `s_bdev_wb_err`. A new error is set on the superblock, so `syncfs`

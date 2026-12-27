@@ -1572,7 +1572,7 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 		/*
 		 * XXX Linux: VOP_FSYNC on a device vnode writes back the
 		 * device's dirty buffers.  A block device's dirty pages are
-		 * written back by sync_blockdev(), which takes no lock from
+		 * written back by one call, which takes no lock from
 		 * the caller, so the vn_lock/VOP_UNLOCK pair goes with it.
 		 */
 		KKASSERT(e->bdev_file);

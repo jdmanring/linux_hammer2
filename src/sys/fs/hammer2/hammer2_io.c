@@ -66,6 +66,7 @@
 #include <linux/pagemap.h>
 #include <linux/sched/mm.h>
 #include <linux/vmalloc.h>
+#include <linux/writeback.h>
 
 /*
  * Operations for hammer2_io_getblk().  FreeBSD keeps these private to
@@ -406,6 +407,151 @@ hammer2_dev_cache_flush(struct file *bdev_file)
 	bio_init(&bio, file_bdev(bdev_file), NULL, 0,
 	    REQ_OP_WRITE | REQ_PREFLUSH);
 	return (-hammer2_bio_wait(&bio));
+}
+
+/*
+ * Linux: a write of hammer2_dev_writeback() has ended.  A folio with
+ * buffers may be in several of its bios, so the last of its buffers to be
+ * done ends the folio's writeback, as in bh_end_async_write().  One whose
+ * buffers were made after it was sent has none marked and was sent whole.
+ */
+static void
+hammer2_dev_write_done(struct bio *bio)
+{
+	int error = blk_status_to_errno(bio->bi_status);
+	struct buffer_head *bh, *head;
+	struct folio_iter fi;
+	unsigned long flags;
+	bool busy;
+
+	bio_for_each_folio_all(fi, bio) {
+		if (error)
+			mapping_set_error(fi.folio->mapping, error);
+		busy = false;
+		head = folio_buffers(fi.folio);
+		if (head) {
+			spin_lock_irqsave(&head->b_uptodate_lock, flags);
+			bh = head;
+			do {
+				if (!buffer_async_write(bh))
+					continue;
+				if (bh_offset(bh) >= fi.offset &&
+				    bh_offset(bh) < fi.offset + fi.length)
+					clear_buffer_async_write(bh);
+				else
+					busy = true;
+			} while ((bh = bh->b_this_page) != head);
+			spin_unlock_irqrestore(&head->b_uptodate_lock, flags);
+		}
+		if (!busy)
+			folio_end_writeback(fi.folio);
+	}
+	bio_put(bio);
+}
+
+/* Linux: add a range of a folio under writeback to the bio being filled */
+static struct bio *
+hammer2_dev_write_add(struct bio *bio, struct block_device *bdev,
+    struct folio *folio, size_t off, size_t len)
+{
+	sector_t sector = (folio_pos(folio) + off) >> SECTOR_SHIFT;
+
+	if (bio && (bio_end_sector(bio) != sector ||
+	    !bio_add_folio(bio, folio, len, off))) {
+		submit_bio(bio);
+		bio = NULL;
+	}
+	if (bio == NULL) {
+		bio = bio_alloc(bdev, 16,
+		    REQ_OP_WRITE | REQ_SYNC | REQ_IDLE, GFP_NOIO);
+		bio->bi_iter.bi_sector = sector;
+		bio->bi_end_io = hammer2_dev_write_done;
+		bio_add_folio_nofail(bio, folio, len, off);
+	}
+	return (bio);
+}
+
+/*
+ * Linux: sync_blockdev() for a commit.  The block device's own writeback
+ * sends a bio for each dirty buffer, makes buffers for a folio that is
+ * dirty whole, and marks its writes in the way of a flusher's, which the
+ * block layer's writeback throttling then holds back: a commit after
+ * 20,000 new files waited there for 6 ms.  This one sends each run of
+ * dirty bytes as one bio, and REQ_IDLE beside REQ_SYNC says that somebody
+ * waits, as a journal's writes do (JBD2_JOURNAL_REQ_FLAGS).
+ *
+ * The folio's lock and its writeback bit keep the flusher's pass over the
+ * same mapping and try_to_free_buffers() away from the buffers, so they
+ * are not locked one by one.  Returns the core's positive errno.
+ */
+int
+hammer2_dev_writeback(struct file *bdev_file)
+{
+	struct address_space *mapping = bdev_file->f_mapping;
+	struct block_device *bdev = file_bdev(bdev_file);
+	struct writeback_control wbc = {
+		.sync_mode = WB_SYNC_ALL,
+		.nr_to_write = LONG_MAX,
+		.range_end = LLONG_MAX,
+	};
+	struct buffer_head *bh, *head;
+	struct folio *folio = NULL;
+	struct bio *bio = NULL;
+	struct blk_plug plug;
+	size_t size, off, end;
+	int error;
+
+	blk_start_plug(&plug);
+	while ((folio = writeback_iter(mapping, &wbc, folio, &error)) != NULL) {
+		size = min_t(loff_t, folio_size(folio),
+		    i_size_read(mapping->host) - folio_pos(folio));
+		head = folio_buffers(folio);
+		off = end = 0;
+		if (head) {
+			/* All are marked before the first is sent. */
+			bh = head;
+			do {
+				if (test_clear_buffer_dirty(bh) &&
+				    bh_offset(bh) < size) {
+					set_buffer_async_write(bh);
+					end = size;
+				}
+			} while ((bh = bh->b_this_page) != head);
+		} else {
+			end = size;
+		}
+		folio_start_writeback(folio);
+		if (end == 0) {
+			folio_end_writeback(folio);
+		} else if (head == NULL) {
+			bio = hammer2_dev_write_add(bio, bdev, folio, 0, size);
+		} else {
+			/* bh is the end of a run that began at off. */
+			bh = head;
+			end = 0;
+			do {
+				if (buffer_async_write(bh)) {
+					if (end == 0)
+						off = bh_offset(bh);
+					end = min(bh_offset(bh) + bh->b_size,
+					    size);
+				} else if (end) {
+					bio = hammer2_dev_write_add(bio, bdev,
+					    folio, off, end - off);
+					end = 0;
+				}
+			} while ((bh = bh->b_this_page) != head);
+			if (end)
+				bio = hammer2_dev_write_add(bio, bdev, folio,
+				    off, end - off);
+		}
+		folio_unlock(folio);
+	}
+	if (bio)
+		submit_bio(bio);
+	blk_finish_plug(&plug);
+
+	return (-filemap_fdatawait_range(mapping, 0, LLONG_MAX));
 }
 
 /*

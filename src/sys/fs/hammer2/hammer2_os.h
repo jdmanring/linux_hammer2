@@ -1726,17 +1726,11 @@ uma_zfree(uma_zone_t zone, void *addr)
  * DragonFly builds a zero-length buf with BUF_CMD_FLUSH and hands it to
  * vn_strategy().  FreeBSD's port allocates a GEOM bio carrying BIO_FLUSH;
  * NetBSD's and OpenBSD's both collapse it to one VOP_IOCTL(DIOCCACHESYNC).
- * hammer2_dev_cache_flush() in hammer2_io.c sends the bio, as FreeBSD's.
+ * hammer2_dev_cache_flush() in hammer2_io.c sends the bio, as FreeBSD's,
+ * and hammer2_dev_writeback() beside it writes the pages.
  *
  * Both return a positive errno, by the core's convention.
  */
-/* Linux */
-static inline int
-hammer2_dev_writeback(struct file *bdev_file)
-{
-	return (-sync_blockdev(file_bdev(bdev_file)));
-}
-
 /*
  * DragonFly's fp_read() and fp_write(), from sys/kern/kern_fp.c: a read
  * or write on a struct file the caller holds, at the file's own position,

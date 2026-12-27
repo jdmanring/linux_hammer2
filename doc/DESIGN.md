@@ -321,7 +321,7 @@ write cut in half.
 
 The final step is ordered as the text says, but in two calls rather than
 one command: the volume flush writes back the device's page cache
-(`hammer2_dev_writeback()`, `sync_blockdev()`), then asks the drive to
+(`hammer2_dev_writeback()`), then asks the drive to
 empty its cache (`hammer2_dev_cache_flush()`, one `REQ_PREFLUSH` request), then
 writes the header. DragonFly's `BUF_CMD_FLUSH` is the second of those;
 `hammer2_os.h` says which BSD port each follows. A volume of several disks has
