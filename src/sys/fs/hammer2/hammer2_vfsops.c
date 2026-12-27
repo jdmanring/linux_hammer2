@@ -58,6 +58,8 @@ static int hammer2_sync_filesystem(struct super_block *);	/* Linux */
 static void hammer2_sync_work(struct work_struct *);	/* Linux */
 #define HAMMER2_SYNC_INTERVAL	(30 * HZ)	/* Linux: DragonFly's syncer period */
 #define HAMMER2_SYNC_BATCH	2048	/* Linux: inodes of one commit for room */
+#define HAMMER2_SYNC_SHARE	64	/* Linux: inodes that pay for a helper */
+#define HAMMER2_SYNC_TAKE	8	/* Linux: inodes off the SYNCQ at a time */
 static void hammer2_unmount_helper(struct super_block *, hammer2_pfs_t *,
     hammer2_dev_t *);
 static void hammer2_evict_inode(struct inode *);
@@ -4495,46 +4497,76 @@ again:
 static int
 hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 {
-	hammer2_inode_t *ip;
+	hammer2_inode_t *ip, *next, *ips[HAMMER2_SYNC_TAKE];	/* Linux */
+	uint32_t flags[HAMMER2_SYNC_TAKE];	/* Linux */
 	struct inode *vp;	/* XXX Linux: was struct vnode * */
 	uint32_t pass2;
 	int owed;	/* Linux */
 	int dorestart = 0, error, loops = 0;
+	int take, i = 0, n = 0;	/* Linux */
 
-	hammer2_spin_ex(&pmp->list_spin);
-	while (max-- > 0 && (ip = TAILQ_FIRST(&pmp->syncq)) != NULL) {
+	for (;;) {
 		/*
-		 * XXX The PFS root is held on the SYNCQ for stage 2, see
-		 * below.  A frontend waiting on it moves it to the head.
+		 * XXX Linux: several inodes under one hold of the spin lock,
+		 * which every frontend takes to queue what it changed.  An
+		 * inode off the SYNCQ and not yet locked is where DragonFly
+		 * leaves one as well, and PASS2 brings back what a frontend
+		 * does to it there.  One at a time near the queue's end, so
+		 * that no thread sits on work the others have run out of.
 		 */
-		if (roothold && ip == pmp->iroot) {
-			ip = TAILQ_NEXT(ip, qentry);
-			if (ip == NULL)
+		if (i == n) {
+			i = n = 0;
+			take = clamp(READ_ONCE(pmp->sideq_count) /
+			    HAMMER2_SYNC_SHARE, 1, HAMMER2_SYNC_TAKE);
+			hammer2_spin_ex(&pmp->list_spin);
+			ip = TAILQ_FIRST(&pmp->syncq);
+			while (ip && n < take && max > 0) {
+				next = TAILQ_NEXT(ip, qentry);
+				/*
+				 * XXX The PFS root is held on the SYNCQ for
+				 * stage 2, see below.  A frontend waiting on
+				 * it moves it to the head.
+				 */
+				if (roothold && ip == pmp->iroot) {
+					ip = next;
+					continue;
+				}
+
+				/*
+				 * Remove the inode from the SYNCQ, transfer
+				 * the syncq ref to us.  We must clear SYNCQ to
+				 * allow any potential front-end deadlock to
+				 * proceed.  We must set PASS2 so the
+				 * dependency code knows what to do.
+				 */
+				pass2 = ip->flags;
+				cpu_ccfence();
+				if (atomic_cmpset_int(&ip->flags, pass2,
+				    (pass2 & ~(HAMMER2_INODE_SYNCQ |
+				    HAMMER2_INODE_SYNCQ_WAKEUP)) |
+				    HAMMER2_INODE_SYNCQ_PASS2) == 0)
+					continue;
+				TAILQ_REMOVE(&pmp->syncq, ip, qentry);
+				--pmp->sideq_count;
+				--max;
+				flags[n] = pass2;
+				ips[n++] = ip;
+				ip = next;
+			}
+			hammer2_spin_unex(&pmp->list_spin);
+			if (n == 0)
 				break;
+
+			/* Tickle anyone waiting on ip->flags. */
+			for (take = 0; take < n; ++take)
+				if (flags[take] & HAMMER2_INODE_SYNCQ_WAKEUP)
+					hammer2_mtx_wakeup(
+					    &ips[take]->syncq_cv); /* XXX Linux */
 		}
+		pass2 = flags[i];
+		ip = ips[i++];
 
-		/*
-		 * Remove the inode from the SYNCQ, transfer the syncq ref
-		 * to us.  We must clear SYNCQ to allow any potential
-		 * front-end deadlock to proceed.  We must set PASS2 so
-		 * the dependency code knows what to do.
-		 */
-		pass2 = ip->flags;
-		cpu_ccfence();
-		if (atomic_cmpset_int(&ip->flags, pass2,
-		    (pass2 & ~(HAMMER2_INODE_SYNCQ | HAMMER2_INODE_SYNCQ_WAKEUP)) |
-		    HAMMER2_INODE_SYNCQ_PASS2) == 0)
-			continue;
-		TAILQ_REMOVE(&pmp->syncq, ip, qentry);
-		--pmp->sideq_count;
-		hammer2_spin_unex(&pmp->list_spin);
-
-		/*
-		 * Tickle anyone waiting on ip->flags or the hysteresis
-		 * on the dirty inode count.
-		 */
-		if (pass2 & HAMMER2_INODE_SYNCQ_WAKEUP)
-			hammer2_mtx_wakeup(&ip->syncq_cv); /* XXX Linux */
+		/* The hysteresis on the dirty inode count. */
 		if (++loops > hammer2_limit_dirty_inodes / 20) {
 			loops = 0;
 			hammer2_pfs_memory_wakeup(pmp, 0);
@@ -4587,7 +4619,6 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 				 */
 				if (pass2 & HAMMER2_INODE_SYNCQ_PASS2)
 					dorestart |= 2;
-				hammer2_spin_ex(&pmp->list_spin);
 				continue;
 			}
 		}
@@ -4664,7 +4695,6 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 			if (vp)
 				iput(vp);	/* XXX Linux: was vput() */
 			dorestart |= 1;
-			hammer2_spin_ex(&pmp->list_spin);
 			continue;
 		}
 
@@ -4760,15 +4790,12 @@ flushed:
 		 * If the inode got dirted after we dropped our locks,
 		 * it will have already been moved back to the SIDEQ.
 		 */
-		hammer2_spin_ex(&pmp->list_spin);
 	}
-	hammer2_spin_unex(&pmp->list_spin);
 
 	return (dorestart);
 }
 
 #define HAMMER2_SYNC_THREADS_MAX	16
-#define HAMMER2_SYNC_SHARE		64	/* inodes that pay for a helper */
 
 struct hammer2_sync_helper {
 	struct work_struct	work;
