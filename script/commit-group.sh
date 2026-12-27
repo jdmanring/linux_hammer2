@@ -55,7 +55,7 @@ trap 'rm -rf "$W"; rm -f "$IMG.cut" "$IMG.range" "$IMG.append"' EXIT
 nc=0; nf=0; void=
 check() { nc=$((nc + 1)); if [ "$2" = 0 ]; then echo "  ok    $1"; else echo "  FAIL  $1: $3"; nf=$((nf + 1)); fi; }
 cut_power() { virsh destroy $GUEST >/dev/null 2>&1; }
-cnr() { echo "commit-group: COULD-NOT-RUN: $*"; cut_power; exit 2; }
+cnr() { echo "commit-group: COULD-NOT-RUN: $*"; cut_power; [ $nf = 0 ] || exit 1; exit 2; }	# a failed check stands
 up() {
 	virsh start $GUEST >/dev/null 2>&1; i=0
 	until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 2; i=$((i+1)); [ $i -ge 90 ] && cnr "no ssh"; done
