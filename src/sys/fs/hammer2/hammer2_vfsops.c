@@ -3538,7 +3538,7 @@ hammer2_bdiuse_unlink(hammer2_pfs_t *pmp)
 	spin_unlock(&hammer2_bdiuse_spin);
 	if (!any)
 		return;
-	synchronize_rcu();
+	synchronize_rcu_expedited();	/* as bdi_unregister() */
 	for (j = 0; j < HAMMER2_MAXCLUSTER; ++j)
 		pmp->bdiuse[j].bdi = NULL;
 }
