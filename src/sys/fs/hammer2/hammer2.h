@@ -1287,6 +1287,14 @@ struct hammer2_thread {
 	int			rescan_all;	/* the set overflowed */
 	int			rescan_now;	/* this pass compares every inode */
 	/*
+	 * XXX Linux: the passes still owed to a bit of hammer2_pfs.slave_missed.
+	 * They keep nothing for being newer than the master's unless it was
+	 * written at or after snap_cut: what the master refused is newer on
+	 * the slave.  Two, since snap_cut is the pass before's, and the first
+	 * is what moves it past the change.
+	 */
+	int			missed;
+	/*
 	 * XXX Linux: the highest PFS-root key this pass deferred.  Every inode
 	 * is a child of the root, and a deferred one is stamped by its own
 	 * scan, so a root rescan under rescan_now deferring every agreeing
@@ -1428,10 +1436,11 @@ struct hammer2_pfs {
 	unsigned int		slave_front_start;
 	unsigned int		slave_front_done;
 	/*
-	 * XXX Linux: a bit for each SLAVE element that failed a change a MASTER
-	 * made.  The inode's chain sync stamps both with one transaction id, so
-	 * no pass that trusts equal ids finds the difference: the element's
-	 * thread takes the bit and compares every inode.  Memory only.
+	 * XXX Linux: a bit for each SLAVE element that was given a change some
+	 * elements made and some failed, whichever it did.  The inode's chain
+	 * sync stamps all with one transaction id, so no pass that trusts equal
+	 * ids finds the difference: the element's thread takes the bit and
+	 * compares every inode (hammer2_thread.missed).  Memory only.
 	 */
 	uint32_t		slave_missed;
 	/*

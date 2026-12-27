@@ -2486,6 +2486,11 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 */
 	verified = (error == 0 && list->acted == 0 && list->failed == 0 &&
 	    list->kept_cut == 0);
+	/* XXX Linux: see hammer2_thread.missed */
+	if (thr->missed && error == 0 && list->failed == 0)
+		--thr->missed;
+	if (thr->missed)
+		verified = 0;
 	/*
 	 * XXX Linux: 1b.  A narrowed verification stands only if no slot was
 	 * detached since the pass began: a detach opens the read-write gates,
@@ -3061,14 +3066,20 @@ hammer2_primary_sync_thread(void *arg)
 				    (1U << thr->clindex)) {
 					atomic_clear_32(&thr->pmp->slave_missed,
 					    1U << thr->clindex);
-					thr->rescan_all = 1;
-					pr_info_ratelimited("hammer2: sync clindex %d failed a change its master made: comparing every inode\n",
+					thr->missed = 2;
+					pr_info_ratelimited("hammer2: sync clindex %d: a change reached one of master and slave alone, comparing every inode\n",
 					    thr->clindex);
 				}
+				if (thr->missed)
+					thr->rescan_all = 1;
 				if (hammer2_sync_snapshot)
 					error = hammer2_sync_pass_snap(thr, &list);
 				else
 					error = hammer2_sync_pass_live(thr, &list);
+				/* XXX Linux: snap_cut is no part of a live pass */
+				if (!hammer2_sync_snapshot && error == 0 &&
+				    list.failed == 0)
+					thr->missed = 0;
 				hammer2_pfs_wend(wg);
 			}
 		}
@@ -3525,6 +3536,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 			if (thr->p3 && chain && slave_tid >= thr->p3_cut)
 				want_update = 1;
 			if (snap && !isroot && chain && slave_tid > sync_tid &&
+			    !(thr->missed && slave_tid < thr->snap_cut) &&
 			    !thr->p3) {
 				want_update = 0;
 				++list->kept;
@@ -3985,6 +3997,8 @@ next_piece:
 #endif
 			}
 		} else if (n == 0 && snap && !thr->p3 &&
+			   !(thr->missed &&
+			     chain->bref.modify_tid < thr->snap_cut) &&
 			   chain->bref.modify_tid > focus->bref.modify_tid) {
 			/*
 			 * XXX Linux: the slave's chain is newer than the

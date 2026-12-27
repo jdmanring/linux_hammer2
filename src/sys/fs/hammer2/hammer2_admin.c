@@ -815,8 +815,8 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 * Linux: said once every element has run, so a pass that takes the bit
 	 * reads a master that has the change; see hammer2_pfs.slave_missed.
 	 */
-	if ((front & xop->failed) && (xop->chk_mask & ~front & ~xop->failed))
-		atomic_set_32(&fpmp->slave_missed, front & xop->failed);
+	if (front && xop->failed && (xop->chk_mask & ~xop->failed))
+		atomic_set_32(&fpmp->slave_missed, front);
 	if (!(xop->flags & HAMMER2_XOP_ORDERHOLD))	/* Linux */
 		hammer2_xop_order_release(xop);
 	if (withdrawn)

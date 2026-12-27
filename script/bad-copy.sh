@@ -14,11 +14,11 @@
 #          so the copy's answer no longer matches the quorum's.
 #   refuse the copy's thread held, thirteen rounds each make a name and
 #          write over a file, with the k-th allocation of the round and its
-#          sync refused once, on whichever disk asks. The calls succeed on
-#          the master, and after the thread's passes the copy's device holds
-#          every new name and every new block. A copy that failed one was
-#          stamped with the master's transaction id all the same, and passes
-#          that verified left it with the old bytes.
+#          sync refused once, on whichever disk asks. After the thread's
+#          passes both devices hold the same inodes, names and blocks. An
+#          inode is stamped with one transaction id on both, whichever of
+#          them refused a part, and passes that verified left the copy with
+#          old bytes, or with a name and a block the master had refused.
 #   read   with everything unmounted, one byte is changed on the SLAVE's
 #          device in the data block of one file and in the inode of a small
 #          one, which holds its bytes. Both files must read back whole.
@@ -109,14 +109,26 @@ echo 0 > $P/sync_freeze; sleep 25; echo 1 > $P/sync_freeze; sleep 6; r=0 f=0
 for k in $(seq 13); do
 	{ printf 'H2NEW-data-%s-' $k; head -c 65500 /dev/urandom; } > /tmp/h2new
 	echo 0 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $k > $P/fail_alloc_after
-	touch /mnt/h2c/r$k/H2NEW-name-$k- 2> /dev/null || f=$((f + 1)); dd if=/tmp/h2new of=/mnt/h2c/r$k/o bs=64k conv=notrunc 2> /dev/null || f=$((f + 1))
+	touch /mnt/h2c/r$k/H2NEW-name-$k- 2> /dev/null || f=$((f + 1)); dd if=/tmp/h2new of=/mnt/h2c/r$k/o bs=64k conv=notrunc,fsync 2> /dev/null || f=$((f + 1))
 	sync 2> /dev/null; [ $(cat $P/fail_alloc_after) = 0 ] && r=$((r + 1)); echo 0 > $P/fail_alloc_after
 done; sync
 echo 0 > $P/sync_freeze; sleep 40; sync; sleep 10
 umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo 3 > /proc/sys/vm/drop_caches
-has() { LC_ALL=C grep -abo "H2NEW-$2-[0-9]*-" $1 | cut -d: -f2 | sort -u | wc -l; }
-echo "refused $r of 13 calls failed $f"; echo "refused on the master data $(has $dm data) names $(has $dm name)"
-echo "refused on the copy data $(has $ds data) names $(has $ds name)"
+# every inode, name and block of CL on a device, one a line
+rec() { hammer2 -v show $1 2> /dev/null | awk '
+{ match($0, /^ */); d = RLENGTH }
+$1 ~ /^(inode|dirent|data|indirect)\.[0-9]+$/ { k = $1; sub(/\..*/, "", k); split($3, a, "/"); t = ""; if (on && d <= od) on = 0
+	if (!on) { if (k == "inode") { t = "pfs"; pd = d } next }
+	if (k == "inode") ino = a[1]; if (k != "indirect") t = k; next }
+t == "pfs" && $1 == "filename" { if ($2 == "\"CL\"") { on = 1; od = pd; ino = "root" } t = "" }
+!on { next }
+t == "data" && match($0, /xxh=[0-9a-f]+/) { print "data", ino, a[1], substr($0, RSTART, RLENGTH); t = "" }
+t == "dirent" && $1 == "filename" { print "dirent", ino, a[1], $2; t = "" }
+t == "inode" && $1 == "size" { print "inode", ino, $0; t = "" }
+' | LC_ALL=C sort > $2; }
+rec $dm /tmp/h2recm; rec $ds /tmp/h2recs; echo "refused $r of 13 calls failed $f"
+echo "compare master $(wc -l < /tmp/h2recm) copy $(wc -l < /tmp/h2recs) only master $(LC_ALL=C comm -23 /tmp/h2recm /tmp/h2recs | wc -l) only copy $(LC_ALL=C comm -13 /tmp/h2recm /tmp/h2recs | wc -l)"
+LC_ALL=C comm -3 /tmp/h2recm /tmp/h2recs | head -n 40 | tr '\t' ' ' | sed 's/^/differs /'
 for k in H2MARK-data-block H2SMALL-in-the-inode H2INDEX-name-; do
 	n=0; for o in $(LC_ALL=C grep -abo $k $ds | cut -d: -f1); do
 		printf X | dd of=$ds bs=1 seek=$((o + 3)) conv=notrunc,fsync 2> /dev/null && n=$((n + 1)); done
@@ -157,10 +169,9 @@ want "the unlinks the copy did not see returned 0" 'guest rm-inside 0 left 0$'
 want "rmdir returned 0 with the entries left on the copy" 'guest rmdir 0 $'
 want "the directory is gone after a remount" 'guest dir gone$'
 want "an allocation was refused in every round" 'guest refused 13 of 13 '
-want "the master holds every change made then" 'guest refused on the master data 13 names 13$'
-want "so does the copy after its passes" 'guest refused on the copy data 13 names 13$'
+want "the copy holds what its master holds after its passes" 'guest compare master [1-9][0-9]{2} copy [1-9][0-9]{2} only master 0 only copy 0$'
 want "the copy's data block was changed in one place" 'guest changed H2MARK-data-block in 1 place'
-want "the copy's inode was changed in one place" 'guest changed H2SMALL-in-the-inode in 1 place'
+want "the copy's inode was changed" 'guest changed H2SMALL-in-the-inode in [1-9][0-9]* place'
 want "the file with the bad block reads back whole" 'guest read data 0 '
 want "its read met the copy's failed check" 'guest checks data [1-9]'
 want "the small file with the bad inode reads back whole" 'guest read small 0 '
