@@ -1,0 +1,143 @@
+#!/bin/sh
+# Whether a file cached in folios of several blocks reads and writes as one
+# cached a block at a time.
+#
+#   big      a 64 MiB file is written in 1 MiB calls and read back cold; both
+#            must have made folios of more than 64 KiB, or nothing here was
+#            tested and the run is void.
+#   part     100 small writes, then 100 small mapped stores, each into a
+#            different MiB-sized part of the cached file: the file must hold
+#            them, and each hundred must write less than 24 MiB, since a store
+#            that sent its whole folio would write 64.
+#   fsx      fsx on a file of 8 MiB with calls of up to 2 MiB, beside a loop
+#            that syncs and drops the cache: every seed must pass.
+#   bad      one block of the file is overwritten on the media: a cold read
+#            must fail for that block and return the other 1,023 as written.
+#
+# H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's kernel,
+# H2_FSX an fsx binary (xfstests builds one at ltp/fsx).
+# Needs the fleet; exits 2 without it, 1 on a failed check.
+set -u
+KO=${H2_KO:-}
+[ -n "$KO" ] && [ -f "$KO" ] || { echo "COULD-NOT-RUN: H2_KO names no module"; exit 2; }
+FSX=${H2_FSX:-$HOME/Projects/xfstests-dev/ltp/fsx}
+[ -x "$FSX" ] || { echo "COULD-NOT-RUN: no fsx at $FSX"; exit 2; }
+export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
+command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
+GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
+FIX=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+IMG=$FIX/big-folio.img
+NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2}
+FSCK=${H2_FSCK:-$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2}
+SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
+T=$(mktemp) || exit 2
+trap 'rm -f "$T"' EXIT
+nf=0; nc=0
+want() {	# description, extended regex that a line of the run must match
+	nc=$((nc + 1))
+	grep -Eq -- "$2" "$T" && echo "  ok    $1" || { echo "  FAIL  $1"; nf=$((nf + 1)); }
+}
+down() {
+	virsh detach-disk $GUEST vdb >/dev/null 2>&1; virsh shutdown $GUEST >/dev/null 2>&1
+	i=0; while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 2; i=$((i+1)); done
+	[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "guest did not shut down, destroyed"; virsh destroy $GUEST >/dev/null 2>&1; }
+}
+up() {	# a booted guest with the volume attached and the module copied
+	virsh start $GUEST >/dev/null 2>&1 || { sleep 5; virsh start $GUEST >/dev/null 2>&1; }
+	i=0; until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 5; i=$((i+1)); [ $i -ge 60 ] && { echo "COULD-NOT-RUN: no ssh"; down; exit 2; }; done
+	kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
+	[ "$kr" = "$vm" ] || { echo "COULD-NOT-RUN: the module is for $vm, $GUEST runs $kr"; down; exit 2; }
+	virsh attach-disk $GUEST "$IMG" vdb --targetbus virtio --serial h2big >/dev/null 2>&1 ||
+	    { echo "COULD-NOT-RUN: attach"; down; exit 2; }
+	scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$FSX" "$GUEST_SSH:/tmp/fsx" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
+}
+rm -f "$IMG"; truncate -s 4G "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
+[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
+echo "big-folio: module $(sha256sum "$KO" | cut -c1-16)"
+up
+timeout 2400 $SSH "$GUEST_SSH" "H2_SEEDS='${H2_SEEDS:-1 2 3 4 5 6}' sh -s" <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+dmesg -C; echo h2ring-start > /dev/kmsg
+insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
+i=0; while [ ! -b /dev/disk/by-id/virtio-h2big ] && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+d=$(readlink -f /dev/disk/by-id/virtio-h2big); m=/mnt/h2b; mkdir -p $m
+mount -t hammer2 $d@ROOT $m || { echo "mount failed"; exit 9; }
+r=/dev/shm/h2big; head -c 67108864 /dev/urandom > $r
+mountpoint -q /sys/kernel/tracing || mount -t tracefs t /sys/kernel/tracing
+ev=/sys/kernel/tracing/events/filemap/mm_filemap_add_to_page_cache
+hist() { echo "$1hist:keys=order if s_dev == $(stat -c %d $m) && order > 4" > $ev/trigger; }
+made() { awk "/hitcount:/ {n += \$NF} END {print n + 0}" $ev/hist; }
+cold() { sync; echo 3 > /proc/sys/vm/drop_caches; }
+sectors() { awk "{print \$7}" /sys/block/${d#/dev/}/stat; }
+same() { cmp $r $m/f > /dev/null && echo same || echo DIFFERS; }
+hist ""; dd if=$r of=$m/f bs=1M 2> /dev/null; echo "the write made $(made) large folios"; hist "!"
+cold; hist ""; echo "read cold it is $(same)"; echo "the read made $(made) large folios"; hist "!"
+sync; s=$(sectors)
+for k in $(seq 0 99); do
+	o=$((k % 64 * 1048576 + k / 64 * 524288 + k * 4099 % 500000))
+	for t in $r $m/f; do head -c 4000 /dev/zero | tr "\\0" x | dd of=$t bs=4000 oflag=seek_bytes seek=$o conv=notrunc 2> /dev/null; done
+done
+sync; echo "small writes sent $((($(sectors) - s) / 2048)) MiB"; echo "after them it is $(same)"
+cold; echo "and cold $(same)"
+s=$(sectors)
+for t in $r $m/f; do
+	set -- -c "mmap -rw 0 64m"
+	for k in $(seq 0 99); do set -- "$@" -c "mwrite -S 0x$((k % 9 + 1))5 $((k % 64 * 1048576 + k / 64 * 524288 + 65536 + k * 4111 % 400000)) 3000"; done
+	xfs_io "$@" $t || echo "xfs_io failed"
+done
+sync; echo "mapped stores sent $((($(sectors) - s) / 2048)) MiB"; echo "after them it is $(same)"
+cold; echo "and cold $(same)"
+(while :; do sleep 1; sync; echo 1 > /proc/sys/vm/drop_caches; done) & bg=$!
+bad=0; n=0; hist ""
+for s in $H2_SEEDS; do
+	n=$((n + 1)); timeout 900 /tmp/fsx -q -N 4000 -l 8388608 -o 2097152 -S $s $m/fsx > /tmp/fsx.$s 2>&1 ||
+	    { bad=$((bad + 1)); echo "fsx seed $s failed:"; tail -n 6 /tmp/fsx.$s; }
+	rm -f $m/fsx*
+done
+kill $bg; echo "fsx ran $n seeds, $bad failed, over $(made) large folios"; hist "!"
+sync; umount $m && mount -t hammer2 $d@ROOT $m || echo "remount failed"
+echo "after a remount it is $(same)"
+p=$(filefrag -e -b4096 $m/f | awk "/^ *[0-9]+:/ {gsub(/[.:]/, \" \"); if (\$2 <= 5000 && 5000 <= \$3) {print \$4 + 5000 - \$2; exit}}")
+umount $m; head -c 4096 /dev/urandom | dd of=$d bs=4096 seek=${p:-0} conv=notrunc,fsync 2> /dev/null
+[ "${p:-0}" -gt 0 ] || echo "no place found for the bad block"
+mount -t hammer2 $d@ROOT $m; echo 3 > /proc/sys/vm/drop_caches
+cat $m/f > /dev/null 2>&1; echo "a read of the whole file with a bad block $?"
+good=0; wrong=0
+for k in $(seq 0 1023); do
+	if dd if=$m/f of=/tmp/b1 bs=64k skip=$k count=1 2> /dev/null; then
+		dd if=$r of=/tmp/b2 bs=64k skip=$k count=1 2> /dev/null; cmp -s /tmp/b1 /tmp/b2 && good=$((good + 1)) || wrong=$((wrong + 1))
+	else echo "block $k does not read"; fi
+done
+echo "blocks as written $good, wrong $wrong"
+umount $m; echo "umount $?"
+rmmod hammer2; echo "rmmod $?"; rm -f $r
+test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+dmesg | grep -E "cut here|WARNING:|BUG:" | head -n 20 | sed "s/^/klog /"
+echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
+dl=$(awk '/debug_locks:/ {print $2}' /proc/lockdep_stats 2>/dev/null); echo "debug_locks ${dl:-none}"
+REMOTE
+down
+v=$(grep -E 'guest (insmod failed|mount failed)$' "$T") && { echo "big-folio: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
+less() { sed -n "s/^  guest $1 sent \([0-9]*\) MiB$/\1/p" "$T"; }
+under() {	# description, what sent it
+	nc=$((nc + 1)); v=$(less "$2")
+	[ "${v:-999}" -lt 24 ] && echo "  ok    $1 ($v MiB)" || { echo "  FAIL  $1: ${v:-no reading of} MiB"; nf=$((nf + 1)); }
+}
+nc=$((nc + 1)); v=$(grep -Ec 'guest (read cold it is|after them it is|and cold|after a remount it is) same$' "$T")
+[ "$v" = 6 ] && echo "  ok    the file held what was written at all 6 looks" || { echo "  FAIL  the file held what was written at $v looks of 6"; nf=$((nf + 1)); }
+under "100 small writes send their own blocks" "small writes"
+under "100 mapped stores send their own blocks" "mapped stores"
+want "every fsx seed passed" 'guest fsx ran [0-9]+ seeds, 0 failed, over [1-9][0-9]* large folios$'
+want "a bad block fails a read of the whole file" 'guest a read of the whole file with a bad block 1$'
+want "the bad block alone does not read" 'guest blocks as written 1023, wrong 0$'
+want "umount returned 0" 'guest umount 0$'
+want "rmmod returned 0" 'guest rmmod 0$'
+echo "big-folio: $nc check(s), $nf failed"
+[ $nf = 0 ] || exit 1
+grep -q 'ring whole' "$T" && ! grep -q 'ring COULD-NOT-READ' "$T" || {
+	echo "big-folio: COULD-NOT-READ: the guest's kernel ring lost its start marker" >&2; exit 2; }
+want "no warning, BUG, KASAN, oops, lockdep or cut-here line in the log" 'guest log: warn 0 bug 0 kasan 0 oops 0 circular 0 cut 0$'
+want "lockdep is still on" 'guest debug_locks (1|none)$'
+[ $nf = 0 ] || exit 1
+[ "$(grep -Ec 'guest the (write|read) made [1-9][0-9]* large folios$' "$T")" = 2 ] || {
+	echo "big-folio: COULD-NOT-READ: the write or the read made no folio of more than a block" >&2; exit 2; }
+exit 0
