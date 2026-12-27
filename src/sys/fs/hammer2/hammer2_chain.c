@@ -111,6 +111,7 @@ hammer2_chain_setflush(hammer2_chain_t *chain)
 {
 	hammer2_chain_t *parent;
 
+	smp_mb__after_atomic();	/* XXX Linux: hammer2_flush_recurse()'s look */
 	if ((chain->flags & HAMMER2_CHAIN_ONFLUSH) == 0) {
 		hammer2_spin_sh(&chain->core.spin);
 		while ((chain->flags & HAMMER2_CHAIN_ONFLUSH) == 0) {

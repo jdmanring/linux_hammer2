@@ -569,6 +569,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		 *	     to be ripped up.
 		 */
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONFLUSH);
+		smp_mb__after_atomic();	/* XXX Linux: see hammer2_flush_recurse() */
 		save_error = info->error;
 		info->error = 0;
 		info->parent = chain;
@@ -582,6 +583,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		    hammer2_flush_recurse, info);
 		if (chain->flags & HAMMER2_CHAIN_ONFLUSH) {
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONFLUSH);
+			smp_mb__after_atomic();		/* XXX Linux */
 			RB_SCAN(hammer2_chain_tree, &chain->core.rbtree, NULL,
 			    hammer2_flush_recurse, info);
 		}
