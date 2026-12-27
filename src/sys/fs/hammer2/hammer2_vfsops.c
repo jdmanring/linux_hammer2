@@ -4367,7 +4367,7 @@ again:
 	hammer2_iocom_uninit(hmp);
 
 	hammer2_bulkfree_uninit(hmp);
-	hammer2_chain_keep_uninit(hmp);	/* Linux */
+	hammer2_chain_keep_stop(hmp);	/* Linux */
 	hammer2_pfsfree_scan(hmp, 0);
 
 	/*
@@ -4459,6 +4459,7 @@ again:
 	hammer2_chain_drop(&hmp->vchain);
 	hammer2_chain_drop(&hmp->fchain);
 
+	hammer2_chain_keep_uninit(hmp);	/* Linux */
 	hammer2_direct_drain(hmp);	/* Linux */
 	hammer2_io_hash_cleanup_all(hmp);
 	if (hmp->iofree_count)

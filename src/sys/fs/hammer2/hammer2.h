@@ -1757,6 +1757,7 @@ void hammer2_chain_ref_hold(hammer2_chain_t *);
 void hammer2_chain_drop(hammer2_chain_t *);
 void hammer2_chain_keep_init(hammer2_dev_t *);	/* Linux */
 void hammer2_chain_keep_drain(hammer2_dev_t *);	/* Linux */
+void hammer2_chain_keep_stop(hammer2_dev_t *);
 void hammer2_chain_keep_uninit(hammer2_dev_t *);	/* Linux */
 void hammer2_chain_unhold(hammer2_chain_t *);
 void hammer2_chain_drop_unhold(hammer2_chain_t *);

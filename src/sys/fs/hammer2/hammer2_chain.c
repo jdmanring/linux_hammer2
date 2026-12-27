@@ -665,23 +665,35 @@ hammer2_chain_keep_drain(hammer2_dev_t *hmp)
 		.all = true,
 	};
 
-	if (hmp->keep_shrinker == NULL)
+	if (hmp->keep.node == NULL)
 		return;
 	while (list_lru_walk(&hmp->keep, hammer2_chain_keep_isolate, &walk,
 	    ULONG_MAX))
 		hammer2_chain_keep_dispose(&walk);
 }
 
-/* The device's last PFS is unmounted, so no chain is kept from here on. */
+/*
+ * The device's last PFS is unmounted, so no chain is kept from here on.  A
+ * listed one still in use, as the block the root inode found its last name in
+ * (name_parent), leaves the list at its last drop.
+ */
+void
+hammer2_chain_keep_stop(hammer2_dev_t *hmp)
+{
+	struct shrinker *shrink = hmp->keep_shrinker;
+
+	if (shrink == NULL)
+		return;
+	WRITE_ONCE(hmp->keep_shrinker, NULL);
+	hammer2_chain_keep_drain(hmp);
+	shrinker_free(shrink);		/* waits for a running scan */
+}
+
+/* The device's chains are gone. */
 void
 hammer2_chain_keep_uninit(hammer2_dev_t *hmp)
 {
-	if (hmp->keep_shrinker == NULL)
-		return;
-	shrinker_free(hmp->keep_shrinker);	/* waits for a running scan */
-	hammer2_chain_keep_drain(hmp);
-	WARN_ON_ONCE(list_lru_count(&hmp->keep));
-	hmp->keep_shrinker = NULL;
+	WARN_ON_ONCE(hmp->keep.node && list_lru_count(&hmp->keep));
 	list_lru_destroy(&hmp->keep);
 }
 
