@@ -1268,6 +1268,7 @@ typedef struct hammer2_volume_data hammer2_volume_data_t;
 #define HAMMER2_VOL_ICRC_SECT1		6
 
 #define HAMMER2_VOLUME_BYTES		65536
+#define HAMMER2_VOLHDR_END		4096	/* Linux: the bytes ahead of copyinfo */
 
 #define HAMMER2_VOLUME_ICRC0_OFF	0
 #define HAMMER2_VOLUME_ICRC1_OFF	512
@@ -1307,6 +1308,8 @@ _Static_assert(sizeof(struct hammer2_blockref) == HAMMER2_BLOCKREF_BYTES,
     "struct hammer2_blockref size != HAMMER2_BLOCKREF_BYTES");
 _Static_assert(sizeof(struct hammer2_inode_data) == HAMMER2_INODE_BYTES,
     "struct hammer2_inode_data size != HAMMER2_INODE_BYTES");
+_Static_assert(__builtin_offsetof(struct hammer2_volume_data, copyinfo) ==
+    HAMMER2_VOLHDR_END, "copyinfo is not at HAMMER2_VOLHDR_END");
 _Static_assert(sizeof(struct hammer2_volume_data) == HAMMER2_VOLUME_BYTES,
     "struct hammer2_volume_data size != HAMMER2_VOLUME_BYTES");
 /* Linux: the lease record's offsets, which userland tools read by number */

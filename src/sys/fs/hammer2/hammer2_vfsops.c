@@ -1076,12 +1076,24 @@ hammer2_voldata_unlock(hammer2_dev_t *hmp)
 	hammer2_lk_unlock(&hmp->vollk);
 }
 
+/*
+ * Linux: voldata changes in its first HAMMER2_VOLHDR_END bytes, ahead of the
+ * copyinfo rows, and nowhere else.
+ */
 void
-hammer2_voldata_modify(hammer2_dev_t *hmp)
+hammer2_voldata_modify_head(hammer2_dev_t *hmp)
 {
 	/* XXX Linux: one step, see hammer2_chain_setmodified() */
 	if (hammer2_chain_setmodified(&hmp->vchain))
 		hmp->vchain.bref.mirror_tid = hmp->voldata.mirror_tid + 1;
+}
+
+/* Linux: anywhere, with the volume data lock held. */
+void
+hammer2_voldata_modify(hammer2_dev_t *hmp)
+{
+	++hmp->volrow_gen;
+	hammer2_voldata_modify_head(hmp);
 }
 
 /*
@@ -2499,6 +2511,7 @@ next_hmp:
 		KKASSERT(hmp->voldata.magic == HAMMER2_VOLUME_ID_HBO ||
 		    hmp->voldata.magic == HAMMER2_VOLUME_ID_ABO);
 		hmp->volsync = hmp->voldata;
+		hmp->volrow_gen = hmp->volsync_gen = 1;		/* Linux */
 		hmp->free_reserved = hmp->voldata.allocator_size / 20;
 
 		/*

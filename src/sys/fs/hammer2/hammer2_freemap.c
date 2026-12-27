@@ -760,7 +760,7 @@ success:
 	 */
 	if (bgsize) {
 		hammer2_voldata_lock(hmp);
-		hammer2_voldata_modify(hmp);
+		hammer2_voldata_modify_head(hmp);	/* Linux */
 		hmp->voldata.allocator_free -= bgsize;
 		hammer2_voldata_unlock(hmp);
 	}
@@ -1113,7 +1113,7 @@ done:
 
 	if (bgsize) {
 		hammer2_voldata_lock(hmp);
-		hammer2_voldata_modify(hmp);
+		hammer2_voldata_modify_head(hmp);	/* Linux */
 		hmp->voldata.allocator_free -= bgsize;
 		hammer2_voldata_unlock(hmp);
 	}

@@ -415,6 +415,22 @@ hammer2_flush(hammer2_chain_t *chain, int flags)
 	return (info.error);
 }
 
+/* Linux: a volume header, or its two ends where the rows are the same. */
+static void
+hammer2_volhdr_copy(hammer2_volume_data_t *dst,
+    const hammer2_volume_data_t *src, bool whole)
+{
+	const size_t last = HAMMER2_VOLUME_BYTES - HAMMER2_VOLHDR_END;
+
+	if (whole) {
+		*dst = *src;
+		return;
+	}
+	memcpy(dst, src, HAMMER2_VOLHDR_END);
+	memcpy((char *)dst + last, (const char *)src + last,
+	    HAMMER2_VOLHDR_END);
+}
+
 /*
  * This is the core of the chain flushing code.  The chain is locked by the
  * caller and must also have an extra ref on it by the caller, and remains
@@ -789,7 +805,10 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			debug_hprintf("sync volhdr %016llx %016llx\n",
 			    (long long)hmp->voldata.mirror_tid,
 			    (long long)hmp->vchain.bref.mirror_tid);
-			hmp->volsync = hmp->voldata;
+			/* Linux: whole where a row changed since the last */
+			hammer2_volhdr_copy(&hmp->volsync, &hmp->voldata,
+			    hmp->volsync_gen != hmp->volrow_gen);
+			hmp->volsync_gen = hmp->volrow_gen;
 			atomic_set_int(&chain->flags, HAMMER2_CHAIN_VOLUMESYNC);
 			hammer2_voldata_unlock(hmp);
 			hammer2_chain_unlock(&hmp->fchain);
@@ -1203,14 +1222,14 @@ done:
  * is where hammer2_devvp_sync() finds it and ends the volume's commits.
  */
 static int
-hammer2_volhdr_write(hammer2_dev_t *hmp, struct folio *folio, loff_t blkoff)
+hammer2_volhdr_write(hammer2_dev_t *hmp, struct folio *folio, loff_t blkoff,
+    int j)
 {
 	const blk_opf_t opf = REQ_OP_WRITE | REQ_SYNC | REQ_META | REQ_FUA;
 	struct block_device *bdev = file_bdev(hmp->bdev_file);
 	size_t off = offset_in_folio(folio, blkoff);
-	size_t len = HAMMER2_VOLUME_BYTES, last = len - SZ_4K;
-	const char *new = (const char *)&hmp->volsync;
-	char *old = folio_address(folio) + off;
+	size_t len = HAMMER2_VOLUME_BYTES, last = len - HAMMER2_VOLHDR_END;
+	hammer2_volume_data_t *hdr = folio_address(folio) + off;
 	struct bio_vec bvec;
 	struct bio bio, *tail = NULL;
 	int error;
@@ -1219,24 +1238,26 @@ hammer2_volhdr_write(hammer2_dev_t *hmp, struct folio *folio, loff_t blkoff)
 	folio_wait_writeback(folio);
 	/*
 	 * A commit changes the first 512-byte sectors and the check code over
-	 * the whole at the very end.  The folio holds what the media has, as
-	 * read at the mount or written here since, so when it differs in
-	 * those two pieces alone they alone are sent.  One of the two reaching
-	 * the media without the other leaves what a torn write of the whole
-	 * does, a header whose check code fails, and the mount takes the
-	 * newest one that passes.
+	 * the whole at the very end, and those two pieces alone are sent where
+	 * the header on the media, written by this mount, has the rows of
+	 * this one.  One of the two reaching the media without the other
+	 * leaves what a torn write of the whole does, a header whose check
+	 * code fails, and the mount takes the newest one that passes.
 	 */
-	if (folio_test_uptodate(folio) && !folio_test_dirty(folio) &&
-	    bdev_physical_block_size(bdev) <= SZ_4K &&
-	    memcmp(old + SZ_4K, new + SZ_4K, last - SZ_4K) == 0) {
-		memcpy(old, new, SZ_4K);
-		memcpy(old + last, new + last, SZ_4K);
-		len = SZ_4K;
+	if (hmp->volhdr_gen[j] == hmp->volsync_gen &&
+	    folio_test_uptodate(folio) && !folio_test_dirty(folio) &&
+	    bdev_physical_block_size(bdev) <= HAMMER2_VOLHDR_END) {
+		hammer2_volhdr_copy(hdr, &hmp->volsync, false);
+#if defined(HAMMER2_LOCKDEBUG)
+		WARN_ONCE(memcmp(hdr, &hmp->volsync, len) != 0,
+		    "hammer2: volume header %d has other rows\n", j);
+#endif
+		len = HAMMER2_VOLHDR_END;
 		tail = bio_alloc(bdev, 1, opf, GFP_NOIO);
 		tail->bi_iter.bi_sector = (blkoff + last) >> SECTOR_SHIFT;
-		bio_add_folio_nofail(tail, folio, SZ_4K, off + last);
+		bio_add_folio_nofail(tail, folio, len, off + last);
 	} else {
-		memcpy(old, new, len);
+		hammer2_volhdr_copy(hdr, &hmp->volsync, true);
 		folio_mark_uptodate(folio);
 	}
 	bio_init(&bio, bdev, &bvec, 1, opf);
@@ -1250,6 +1271,7 @@ hammer2_volhdr_write(hammer2_dev_t *hmp, struct folio *folio, loff_t blkoff)
 	bio_uninit(&bio);
 	if (error)
 		mapping_set_error(hmp->bdev_file->f_mapping, error);
+	hmp->volhdr_gen[j] = error ? 0 : hmp->volsync_gen;
 	folio_unlock(folio);
 
 	return (-error);
@@ -1403,7 +1425,7 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		 * This will also modify vchain as a side effect,
 		 * mark vchain as modified now.
 		 */
-		hammer2_voldata_modify(hmp);
+		hammer2_voldata_modify_head(hmp);	/* Linux */
 		chain = &hmp->fchain;
 		flush_error |= hammer2_flush(chain, HAMMER2_FLUSH_TOP);
 		KKASSERT(chain == &hmp->fchain);
@@ -1530,7 +1552,7 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 			folio_put(folio);
 			vol_error = EIO;
 		} else {
-			vol_error = hammer2_volhdr_write(hmp, folio, blkoff);
+			vol_error = hammer2_volhdr_write(hmp, folio, blkoff, j);
 			folio_put(folio);
 			if (vol_error == 0) {	/* Linux */
 				vol_error = HAMMER2_DEBUG_CACHE_FLUSH(2);

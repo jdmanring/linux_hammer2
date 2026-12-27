@@ -1156,6 +1156,13 @@ struct hammer2_dev {
 	hammer2_chain_t		fchain;		/* anchor chain (freemap) */
 	hammer2_volume_data_t	voldata;
 	hammer2_volume_data_t	volsync;	/* synchronized voldata */
+	/*
+	 * Linux: which copyinfo rows voldata, volsync and each header on the
+	 * media hold, raised by hammer2_voldata_modify().  0 is not known.
+	 */
+	uint64_t		volrow_gen;
+	uint64_t		volsync_gen;
+	uint64_t		volhdr_gen[HAMMER2_NUM_VOLHDRS];
 	hammer2_volume_t	volumes[HAMMER2_MAX_VOLUMES]; /* list of volumes */
 	hammer2_off_t		total_size;	/* total size of volumes */
 	uint32_t		hflags;		/* HMNT2 flags applicable to device */
@@ -2190,6 +2197,7 @@ int hammer2_sync_error(hammer2_pfs_t *, hammer2_inode_t *, int);	/* Linux */
 void hammer2_voldata_lock(hammer2_dev_t *);
 void hammer2_voldata_unlock(hammer2_dev_t *);
 void hammer2_voldata_modify(hammer2_dev_t *);
+void hammer2_voldata_modify_head(hammer2_dev_t *);	/* Linux */
 int hammer2_vfs_enospace(hammer2_inode_t *, loff_t, const struct cred *);
 void hammer2_pfs_memory_wait(hammer2_pfs_t *);
 void hammer2_pfs_memory_inc(hammer2_pfs_t *);

@@ -596,7 +596,7 @@ hammer2_bulkfree_pass(hammer2_dev_t *hmp, hammer2_chain_t *vchain,
 			error = h2_bulkfree_sync(&cbinfo);
 
 			hammer2_voldata_lock(hmp);
-			hammer2_voldata_modify(hmp);
+			hammer2_voldata_modify_head(hmp);	/* Linux */
 			hmp->voldata.allocator_free += cbinfo.adj_free;
 			hammer2_voldata_unlock(hmp);
 		}
