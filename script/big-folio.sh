@@ -13,7 +13,10 @@
 #   random   100 reads of 4 KiB, each in a block of its own, then 100 blocks
 #            read by eight processes at once, a page each, of a cold file:
 #            every page must be the file's, and 90 of the first hundred must
-#            have cached their block in one folio.
+#            have cached their block in one folio.  The same for 100 faults
+#            of a mapping that was advised to be read at random.  Where the
+#            kernel can refuse allocations, the page cache's index is refused
+#            memory under one such fault, which must end within 10 seconds.
 #   fsx      fsx on a file of 8 MiB with calls of up to 2 MiB, beside a loop
 #            that syncs and drops the cache: every seed must pass.
 #   bad      one block of the file is overwritten on the media: a cold read
@@ -100,7 +103,28 @@ echo "hist:keys=order if s_dev == $(stat -c %d $m) && order == 4" > $ev/trigger
 for k in $(seq 0 99); do rnd $((k * 160 + 5)); done; echo "random reads made $(made) block folios"
 echo "!hist:keys=order if s_dev == $(stat -c %d $m) && order == 4" > $ev/trigger
 for k in $(seq 0 99); do for j in 0 2 4 6 8 10 12 14; do rnd $((k * 160 + 80 + j)) & done; wait; done
+cold; set -- -c "mmap -r 0 64m" -c "madvise -r"
+echo "hist:keys=order if s_dev == $(stat -c %d $m) && order == 4" > $ev/trigger
+for k in $(seq 0 99); do set -- "$@" -c "mread -v $((k * 655360 + 20480)) 4096"; done
+[ "$(xfs_io -r "$@" $r | md5sum)" = "$(xfs_io -r "$@" $m/f | md5sum)" ] || echo x >> /dev/shm/h2rnd
+echo "random faults made $(made) block folios"
+echo "!hist:keys=order if s_dev == $(stat -c %d $m) && order == 4" > $ev/trigger
 echo "random reads that differ $(wc -l < /dev/shm/h2rnd), the whole file is $(same)"; rm -f /dev/shm/h2rnd
+x=/sys/kernel/debug/failslab
+if [ -w $x/probability ]; then	# no memory for the cache's own index, under the page read alone
+	cold; cat /proc/kallsyms > /tmp/ks
+	a=$(awk '$3 == "hammer2_read_folio" {print $1}' /tmp/ks)
+	b=$(awk -v a="$a" '$4 == "[hammer2]" && $1 > a {print $1}' /tmp/ks | sort | head -n 1)
+	echo 0x$a > $x/require-start; echo 0x$b > $x/require-end; echo 32 > $x/stacktrace-depth
+	echo 1 > /sys/kernel/slab/radix_tree_node/failslab; echo Y > $x/cache-filter
+	echo N > $x/ignore-gfp-wait; echo 0 > $x/verbose; echo 1000000 > $x/times; echo 100 > $x/probability
+	xfs_io -r -c "mmap -r 0 64m" -c "madvise -r" -c "mread 20480 4096" $m/f > /dev/null 2>&1 & k=$!
+	i=0; while kill -0 $k 2> /dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+	echo "a fault refused $((1000000 - $(cat $x/times))) times ended after $i s"
+	echo 0 > $x/probability; echo N > $x/cache-filter; echo Y > $x/ignore-gfp-wait
+	echo 0 > /sys/kernel/slab/radix_tree_node/failslab; echo 0 > $x/require-start; echo 0xffffffffffffffff > $x/require-end
+	wait $k; cold; echo "after the refusals it is $(same)"
+else echo "a refused fault: no fault injection on this kernel"; fi
 (while :; do sleep 1; sync; echo 1 > /proc/sys/vm/drop_caches; done) & bg=$!
 bad=0; n=0; hist ""
 for s in $H2_SEEDS; do
@@ -143,8 +167,12 @@ under "100 small writes send their own blocks" "small writes"
 under "100 mapped stores send their own blocks" "mapped stores"
 want "deduplication was off for the two counts" "^  guest dedup 0$"
 want "every random page and the file after them are as written" 'guest random reads that differ 0, the whole file is same$'
-nc=$((nc + 1)); v=$(sed -n 's/^  guest random reads made \([0-9]*\) block folios$/\1/p' "$T")
-[ "${v:-0}" -ge 90 ] && echo "  ok    a random read caches its block in one folio ($v of 100)" || { echo "  FAIL  random reads made ${v:-no count of} block folios of 100"; nf=$((nf + 1)); }
+want "a fault the cache has no memory for ends" 'guest a (fault refused [1-9][0-9]* times ended after [0-9] s|refused fault: no fault injection on this kernel)$'
+grep -q 'guest a fault refused' "$T" && want "and the file is as written after it" 'guest after the refusals it is same$'
+for w in reads faults; do
+	nc=$((nc + 1)); v=$(sed -n "s/^  guest random $w made \([0-9]*\) block folios$/\1/p" "$T")
+	[ "${v:-0}" -ge 90 ] && echo "  ok    random $w cache their block in one folio ($v of 100)" || { echo "  FAIL  random $w made ${v:-no count of} block folios of 100"; nf=$((nf + 1)); }
+done
 want "every fsx seed passed" 'guest fsx ran [0-9]+ seeds, 0 failed, over [1-9][0-9]* large folios$'
 want "a bad block fails a read of the whole file" 'guest a read of the whole file with a bad block 1$'
 want "the bad block alone does not read" 'guest blocks as written 1023, wrong 0$'

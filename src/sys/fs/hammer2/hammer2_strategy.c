@@ -728,27 +728,6 @@ again:
 }
 
 /*
- * Linux: a big folio comes here only after its readahead failed, one bad
- * block being enough for that.  It is dropped and the caller looks again,
- * into a mapping that makes no more of them, so that the blocks around the
- * bad one are read and it alone fails.
- */
-int
-hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
-{
-	struct address_space *mapping = folio->mapping;
-	pgoff_t first = folio->index, next = folio_next_index(folio);
-
-	if (hammer2_folio_big(folio)) {
-		hammer2_mapping_lower_folios(mapping, HAMMER2_PBUFRADIX);
-		folio_unlock(folio);
-		invalidate_inode_pages2_range(mapping, first, next - 1);
-		return (AOP_TRUNCATED_PAGE);
-	}
-	return (hammer2_read_block(folio, folio_pos(folio), NULL, NULL));
-}
-
-/*
  * Linux: read the blocks of a readahead window, each on a worker.
  *
  * hammer2_read_folio() verifies the block's checksum and copies it in
@@ -1262,24 +1241,20 @@ hammer2_ra_add(struct list_head *blocks, struct hammer2_ra_work *w,
  * which hammer2_ra_direct() can read into.  Whoever waits for one of them
  * finds it without a mapping and looks again.
  *
- * A sequential window keeps its pages: one carries the mark that starts the
- * window after it.  NULL where the pages stay, or where the folio lost its
- * place to another's and the window is empty.
+ * This allocates it for the pages from index up to end.  NULL where they
+ * are to stay: they are the whole block already or not all in one, the block
+ * has others cached, or it may be the short one at the end of the file.
  */
 static struct folio *
-hammer2_ra_block_folio(struct readahead_control *rac)
+hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end)
 {
 	const unsigned int per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
-	struct address_space *mapping = rac->mapping;
-	pgoff_t index = readahead_index(rac);
-	pgoff_t end = index + readahead_count(rac);
 	pgoff_t first = index & ~(pgoff_t)(per - 1);
 	loff_t pos = (loff_t)first << PAGE_SHIFT;
-	gfp_t gfp = readahead_gfp_mask(mapping);
-	struct folio *folio, *page;
 
 	if (end - index >= per || end > first + per ||
-	    (rac->ra && rac->ra->start == index) ||
+	    mapping_max_folio_order(mapping) <
+	    HAMMER2_PBUFRADIX - PAGE_SHIFT ||
 	    pos + HAMMER2_PBUFSIZE / 2 >= i_size_read(mapping->host))
 		return (NULL);
 	if ((index > first && filemap_range_has_page(mapping, pos,
@@ -1287,7 +1262,26 @@ hammer2_ra_block_folio(struct readahead_control *rac)
 	    (end < first + per && filemap_range_has_page(mapping,
 	    (loff_t)end << PAGE_SHIFT, pos + HAMMER2_PBUFSIZE - 1)))
 		return (NULL);
-	folio = filemap_alloc_folio(gfp, HAMMER2_PBUFRADIX - PAGE_SHIFT, NULL);
+	return (filemap_alloc_folio(readahead_gfp_mask(mapping),
+	    HAMMER2_PBUFRADIX - PAGE_SHIFT, NULL));
+}
+
+/*
+ * Linux: the block's folio for a window.  A sequential one keeps its pages,
+ * since one carries the mark that starts the window after it.  NULL also
+ * where the folio lost its place to another's, and the window is empty.
+ */
+static struct folio *
+hammer2_ra_block_folio(struct readahead_control *rac)
+{
+	struct address_space *mapping = rac->mapping;
+	pgoff_t index = readahead_index(rac);
+	struct folio *folio, *page;
+
+	if (rac->ra && rac->ra->start == index)
+		return (NULL);
+	folio = hammer2_block_folio(mapping, index,
+	    index + readahead_count(rac));
 	if (folio == NULL)
 		return (NULL);
 
@@ -1297,12 +1291,77 @@ hammer2_ra_block_folio(struct readahead_control *rac)
 		folio_unlock(page);
 		folio_put(page);
 	}
-	if (filemap_add_folio(mapping, folio, first, gfp)) {
+	index &= ~(pgoff_t)((HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
+	if (filemap_add_folio(mapping, folio, index,
+	    readahead_gfp_mask(mapping))) {
 		folio_put(folio);
 		return (NULL);
 	}
 	folio_put(folio);	/* locked, the cache's reference holds it */
 	return (folio);
+}
+
+/*
+ * Linux: a big folio comes here only after its readahead failed, one bad
+ * block being enough for that.  It is dropped and the caller looks again,
+ * into a mapping that makes no more of them, so that the blocks around the
+ * bad one are read and it alone fails.
+ */
+int
+hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
+{
+	struct address_space *mapping = folio->mapping;
+	pgoff_t first = folio->index, next = folio_next_index(folio);
+	struct hammer2_ra_work *w;
+	struct folio *block;
+	unsigned int nofs;
+	int error;
+	LIST_HEAD(blocks);
+
+	/*
+	 * A fault under MADV_RANDOM comes here with its one page, and with
+	 * the mapping's invalidate lock, so no truncation passes between the
+	 * page and the block's folio.  The caller looks again and finds the
+	 * folio.  Where the cache had no memory for it the caller comes back
+	 * with a new page: that one is read as a page, and so is every later
+	 * one of this file, or the two would go on in turns.
+	 */
+	nofs = memalloc_nofs_save();
+	block = hammer2_block_folio(mapping, first, next);
+	w = block ? kmalloc_obj(*w, GFP_NOFS) : NULL;
+	if (w) {
+		first &= ~(pgoff_t)((HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
+		generic_error_remove_folio(mapping, folio);
+		error = filemap_add_folio(mapping, block, first,
+		    readahead_gfp_mask(mapping));
+		folio_unlock(folio);
+		if (error == 0) {
+			folio_batch_init(&w->siblings);
+			hammer2_ra_add(&blocks, w, block, folio_pos(block));
+			hammer2_ra_lookup(VTOI(mapping->host), &blocks);
+			if (w->bio.bi_bdev)
+				submit_bio_wait(&w->bio);
+			hammer2_ra_finish(w);
+		} else {
+			if (error == -ENOMEM)
+				hammer2_mapping_lower_folios(mapping,
+				    HAMMER2_PBUFRADIX - 1);
+			kfree(w);
+		}
+		folio_put(block);
+		memalloc_nofs_restore(nofs);
+		return (AOP_TRUNCATED_PAGE);
+	}
+	if (block)
+		folio_put(block);
+	memalloc_nofs_restore(nofs);
+	if (hammer2_folio_big(folio)) {
+		hammer2_mapping_lower_folios(mapping, HAMMER2_PBUFRADIX);
+		folio_unlock(folio);
+		invalidate_inode_pages2_range(mapping, first, next - 1);
+		return (AOP_TRUNCATED_PAGE);
+	}
+	return (hammer2_read_block(folio, folio_pos(folio), NULL, NULL));
 }
 
 void
