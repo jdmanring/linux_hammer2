@@ -2641,6 +2641,34 @@ hammer2_chain_repchange(hammer2_chain_t *parent, hammer2_chain_t *chain)
 }
 
 /*
+ * Linux: a scan is about to go down into the index block at base[i], which has
+ * no chain in memory.  The parent names the blocks after it as well, and read
+ * one at a time each was waited for: a cold listing of 20,000 names spent nine
+ * tenths of its time in 93 such waits.  Where the block itself is not in
+ * memory a run of them is asked for at once, and after that one more at each
+ * step.  The parent is locked, so its table stands.
+ */
+#define HAMMER2_SCAN_AHEAD	16
+
+static void
+hammer2_chain_ahead(hammer2_chain_t *parent, const hammer2_blockref_t *base,
+    int i, int count, hammer2_key_t key_end)
+{
+	struct blk_plug plug;
+	int last = min(i + HAMMER2_SCAN_AHEAD, count - 1);
+
+	blk_start_plug(&plug);
+	if (!hammer2_io_ahead(parent->hmp, base[i].data_off))
+		i = last - 1;
+	while (++i <= last) {
+		if (base[i].type == HAMMER2_BREF_TYPE_INDIRECT &&
+		    base[i].key <= key_end)
+			hammer2_io_ahead(parent->hmp, base[i].data_off);
+	}
+	blk_finish_plug(&plug);
+}
+
+/*
  * Locate the first chain whos key range overlaps (key_beg, key_end) inclusive.
  * (*parentp) typically points to an inode but can also point to a related
  * indirect block and this function will recurse upwards and find the inode
@@ -2904,6 +2932,10 @@ again:
 		    (how_maybe & HAMMER2_RESOLVE_SHARED);
 	if (chain == NULL) {
 		hammer2_spin_unsh(&parent->core.spin);
+		if ((flags & HAMMER2_LOOKUP_AHEAD) &&	/* Linux */
+		    bsave.type == HAMMER2_BREF_TYPE_INDIRECT)
+			hammer2_chain_ahead(parent, base, bref - base, count,
+			    key_end);
 		if (bsave.type == HAMMER2_BREF_TYPE_INDIRECT ||
 		    bsave.type == HAMMER2_BREF_TYPE_FREEMAP_NODE)
 			chain = hammer2_chain_get(parent, generation, &bsave,

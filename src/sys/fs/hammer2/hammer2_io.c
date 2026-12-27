@@ -523,6 +523,42 @@ hammer2_io_readahead(hammer2_io_t *dio)
 	return (NULL);
 }
 
+/*
+ * Linux: start the read of the block at data_off, which a scan comes to next,
+ * and do not wait for it.  True where the block was not in memory.
+ */
+bool
+hammer2_io_ahead(hammer2_dev_t *hmp, hammer2_off_t data_off)
+{
+	struct file_ra_state ra = { };	/* this block and no window */
+	hammer2_off_t pbase = data_off & ~(hammer2_off_t)HAMMER2_PBUFMASK64;
+	struct address_space *mapping;
+	hammer2_volume_t *vol;
+	struct folio *folio;
+	pgoff_t index;
+
+	if (hmp->rconn || pbase == 0 || pbase >= hmp->total_size ||
+	    hammer2_cluster_meta_read < 1)
+		return (false);
+	vol = hammer2_get_volume(hmp, pbase);
+	if (vol == NULL)
+		return (false);
+	mapping = vol->dev->bdev_file->f_mapping;
+	index = (pbase - vol->offset) >> PAGE_SHIFT;
+	folio = filemap_get_folio(mapping, index);
+	if (!IS_ERR(folio)) {
+		folio_put(folio);
+		return (false);
+	}
+
+	DEFINE_READAHEAD(ractl, NULL, &ra, mapping, index);
+	filemap_invalidate_lock_shared(mapping);
+	page_cache_ra_unbounded(&ractl, HAMMER2_PBUFSIZE >> PAGE_SHIFT, 0);
+	filemap_invalidate_unlock_shared(mapping);
+
+	return (true);
+}
+
 static int
 hammer2_bread(hammer2_dev_t *hmp, hammer2_io_t *dio)
 {

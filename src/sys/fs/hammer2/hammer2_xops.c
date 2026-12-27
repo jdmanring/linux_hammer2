@@ -186,7 +186,8 @@ hammer2_xop_readdir(hammer2_xop_t *arg, void *scratch, int clindex)
 	if (chain == NULL)
 		chain = hammer2_chain_lookup(&parent, &key_next, lkey,
 		    HAMMER2_KEY_MAX, &error,
-		    HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_SHARED);
+		    HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_SHARED |
+		    HAMMER2_LOOKUP_AHEAD);	/* Linux */
 	while (chain) {
 		error = hammer2_xop_feed(&xop->head, chain, clindex, 0);
 		if (error)
@@ -214,7 +215,8 @@ hammer2_xop_readdir(hammer2_xop_t *arg, void *scratch, int clindex)
 		}
 		chain = hammer2_chain_next(&parent, chain, &key_next,
 		    HAMMER2_KEY_MAX, &error,
-		    HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_SHARED);
+		    HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_SHARED |
+		    HAMMER2_LOOKUP_AHEAD);	/* Linux */
 	}
 break2:
 	if (chain) {
