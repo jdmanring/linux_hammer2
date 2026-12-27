@@ -2482,7 +2482,11 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	sb_start_intwrite(sb);	/* Linux */
 	hammer2_trans_init(ip->pmp, 0);
 
-	error1 = file_write_and_wait_range(file, start, end);	/* Linux */
+	/* Linux: the blocks are named; the commit waits for the device */
+	error1 = hammer2_inode_writeback(inode, start, end);
+	error2 = file_check_and_advance_wb_err(file);
+	if (error1 == 0)
+		error1 = error2;
 
 	hammer2_inode_lock(ip, 0);
 	/*
@@ -2524,6 +2528,7 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 		if (error1)
 			mapping_set_error(inode->i_mapping, error1);
 	}
+	filemap_fdatawait_range_keep_errors(inode->i_mapping, start, end);
 	error2 = file_check_and_advance_wb_err(file);
 	if (error1 == 0)
 		error1 = error2;
@@ -4231,6 +4236,39 @@ hammer2_write_big(hammer2_inode_t *ip, struct folio *folio)
 	hammer2_folio_write_done(folio, folio_size(folio));
 }
 
+/*
+ * Linux: does a writeback of the file run, in any task?  It marks a folio
+ * clean ahead of naming its block in the tree, so until it ends a folio
+ * found clean may have no block yet.  The caller has looked for dirty folios
+ * first; ->writepages counts itself before it takes one.
+ */
+bool
+hammer2_inode_writing(hammer2_inode_t *ip)
+{
+	smp_rmb();
+	return (atomic_read_acquire(&ip->wb_running) != 0);
+}
+
+/*
+ * Linux: write the file's dirty folios in the range and return once each has
+ * its block in the tree.  A block sent straight to the device may still be
+ * on its way there: the volume step waits for those ahead of its header, with
+ * the metadata's (hammer2_direct_wait()), so a commit waits for the device
+ * once and not for the data first.  Returns the VFS's negative errno.
+ */
+int
+hammer2_inode_writeback(struct inode *inode, loff_t start, loff_t end)
+{
+	struct address_space *mapping = inode->i_mapping;
+	int error, error2;
+
+	error = filemap_fdatawrite_range(mapping, start, end);
+	if (hammer2_inode_writing(VTOI(inode)))
+		filemap_fdatawait_range_keep_errors(mapping, start, end);
+	error2 = filemap_check_errors(mapping);
+	return (error ? error : error2);
+}
+
 static int
 hammer2_writepages(struct address_space *mapping,
     struct writeback_control *wbc)
@@ -4252,6 +4290,8 @@ hammer2_writepages(struct address_space *mapping,
 	 */
 	if (hammer2_lease_down(ip->pmp))
 		return (-EIO);
+	atomic_inc(&ip->wb_running);
+	smp_mb__after_atomic();		/* hammer2_inode_writing() */
 	/* neighbouring blocks go to the device as one request; a sleep sends them */
 	blk_start_plug(&plug);
 	while ((folio = writeback_iter(mapping, wbc, folio, &error)) != NULL) {
@@ -4327,6 +4367,7 @@ hammer2_writepages(struct address_space *mapping,
 		error = 0;
 	}
 	blk_finish_plug(&plug);
+	atomic_fetch_dec_release(&ip->wb_running);
 	/*
 	 * Linux: the sync reaches an inode's chains through the sync queue
 	 * alone, and the flush stops at an inode it does not find there

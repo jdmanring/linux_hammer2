@@ -4729,7 +4729,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 * class.  hammer2_fsync() already flushes first.
 		 */
 		if (vp) {
-			error = -filemap_write_and_wait(vp->i_mapping);
+			error = -hammer2_inode_writeback(vp, 0, LLONG_MAX);
 			if (error) {
 				hprintf("inum %016llx vnode flush failed %d\n",
 				    (long long)ip->meta.inum, error);
@@ -4765,7 +4765,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 */
 		if ((ip->flags & HAMMER2_INODE_SIDEQ) && !(vp &&
 		    (mapping_tagged(vp->i_mapping, PAGECACHE_TAG_DIRTY) ||
-		    mapping_tagged(vp->i_mapping, PAGECACHE_TAG_WRITEBACK)))) {
+		    hammer2_inode_writing(ip)))) {
 			hammer2_spin_ex(&pmp->list_spin);
 			hammer2_inode_settle_locked(ip);
 			if (ip->depend == &ip->depend_static &&

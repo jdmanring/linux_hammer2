@@ -549,6 +549,7 @@ struct hammer2_inode {
 	 */
 	hammer2_lkc_t		syncq_cv;
 	atomic64_t		wb_bytes;	/* Linux: written, not flushed */
+	atomic_t		wb_running;	/* Linux: hammer2_inode_writing() */
 	hammer2_mtx_t		truncate_lock;	/* prevent truncates */
 	hammer2_spin_t		cluster_spin;	/* update cluster */
 	hammer2_cluster_t	cluster;
@@ -2297,6 +2298,8 @@ u64 hammer2_folio_dirty_bytes(struct folio *);	/* Linux */
 u32 hammer2_folio_write_start(struct folio *, u32);	/* Linux */
 void hammer2_folio_write_done(struct folio *, size_t);	/* Linux */
 void hammer2_folio_wait(struct folio *, size_t, size_t);	/* Linux */
+bool hammer2_inode_writing(hammer2_inode_t *);	/* Linux */
+int hammer2_inode_writeback(struct inode *, loff_t, loff_t);	/* Linux */
 int hammer2_strategy_fill(hammer2_inode_t *, struct folio *, hammer2_key_t,
     char *);	/* Linux */
 void hammer2_readahead(struct readahead_control *);	/* Linux */
