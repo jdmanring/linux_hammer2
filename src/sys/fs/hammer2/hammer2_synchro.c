@@ -1378,7 +1378,7 @@ hammer2_sync_noroom(hammer2_thread_t *thr, int sixteenths)
 
 	if (hmp == NULL)
 		return (0);
-	free = hmp->voldata.allocator_free;
+	free = hammer2_dev_free(hmp);
 	if (free >= hmp->free_reserved / 16 * (thr->p3 == 2 ? 4 : sixteenths))
 		return (0);
 	pr_warn_ratelimited("hammer2: sync: clindex %d has %llu MiB free of a reserve of %llu MiB: %s until there is room\n",

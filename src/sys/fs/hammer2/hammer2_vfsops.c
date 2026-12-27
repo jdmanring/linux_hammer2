@@ -2441,6 +2441,8 @@ next_hmp:
 		hmp = hmalloc(sizeof(*hmp), M_HAMMER2, M_WAITOK | M_ZERO);
 		hmp->mmsg = M_HAMMER2_MSG;	/* Linux: was kmalloc_create() */
 		INIT_LIST_HEAD(&hmp->bdi_users);	/* Linux */
+		for (i = 0; i < HAMMER2_FREEMAP_HEUR_TYPES; ++i) /* Linux */
+			hammer2_mtx_init(&hmp->ahead[i].lock, "h2dev_ahead");
 		hmp->bdev_file = NULL;
 		error = hammer2_init_volumes(&devvpl, hmp->volumes,
 		    &hmp->voldata, &hmp->volhdrno, &hmp->bdev_file);
@@ -3133,6 +3135,7 @@ hammer2_recovery(hammer2_dev_t *hmp)
 	hammer2_tid_t sync_tid, mirror_tid;
 	int error;
 
+	hammer2_ahead_set(hmp, 0);	/* Linux: its marks go in the freemap */
 	hammer2_trans_init(hmp->spmp, 0);
 
 	sync_tid = hmp->voldata.freemap_tid;
@@ -3176,6 +3179,8 @@ hammer2_recovery(hammer2_dev_t *hmp)
 		pr_err(KBUILD_MODNAME ": %pg: the freemap could not be brought up to date after an interrupted write (error %08x). Nothing was committed; a read-only mount (-o ro) reaches its files\n",
 		    file_bdev(hmp->bdev_file), error);
 		WRITE_ONCE(hmp->wrerror, 1);
+	} else {
+		hammer2_ahead_set(hmp, 1);	/* Linux */
 	}
 
 	return (error);
@@ -3607,8 +3612,8 @@ hammer2_vfs_enospace(hammer2_inode_t *ip, loff_t bytes, const struct cred *cred)
 			if (pmp->pfs_types[i] != HAMMER2_PFSTYPE_MASTER &&
 			    pmp->pfs_types[i] != HAMMER2_PFSTYPE_SOFT_MASTER)
 				continue;
-			if (free_nominal > hmp->voldata.allocator_free)
-				free_nominal = hmp->voldata.allocator_free;
+			if (free_nominal > hammer2_dev_free(hmp)) /* Linux */
+				free_nominal = hammer2_dev_free(hmp);
 			if (free_reserved < hmp->free_reserved)
 				free_reserved = hmp->free_reserved;
 		}
@@ -3924,9 +3929,8 @@ hammer2_statfs(struct dentry *dentry, struct kstatfs *buf)
 	buf->f_bsize = HAMMER2_PBUFSIZE;
 	buf->f_frsize = HAMMER2_PBUFSIZE;
 	buf->f_blocks = hmp->voldata.allocator_size / HAMMER2_PBUFSIZE;
-	buf->f_bfree = hmp->voldata.allocator_free / HAMMER2_PBUFSIZE;
-
-	avail = hmp->voldata.allocator_free;
+	avail = hammer2_dev_free(hmp);
+	buf->f_bfree = avail / HAMMER2_PBUFSIZE;
 	avail -= min(avail, hmp->free_reserved);
 	buf->f_bavail = avail / HAMMER2_PBUFSIZE;
 
@@ -4188,7 +4192,8 @@ hammer2_reconfigure(struct fs_context *fc)
 {
 	struct super_block *sb = fc->root->d_sb;
 	hammer2_pfs_t *pmp = MPTOPMP(sb);
-	int rdonly, error, lease;
+	hammer2_dev_t *hmp;	/* Linux */
+	int rdonly, error, lease, i;
 
 	if (!(fc->sb_flags_mask & SB_RDONLY))
 		return (0);
@@ -4224,6 +4229,14 @@ hammer2_reconfigure(struct fs_context *fc)
 		error = hammer2_sync_filesystem(sb);	/* Linux */
 		if (error)
 			return (error);
+		/* Linux: a root filesystem is powered off from here */
+		hammer2_lk_ex(&hammer2_mntlk);
+		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+			hmp = hammer2_pfs_bdev(pmp, i);
+			if (hmp)
+				hammer2_ahead_set(hmp, READ_ONCE(hmp->ahead_on));
+		}
+		hammer2_lk_unlock(&hammer2_mntlk);
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
 		hammer2_lk_ex(&hammer2_mntlk);
 		pmp->rdonly = 1;
@@ -4385,6 +4398,8 @@ again:
 	hammer2_chain_keep_stop(hmp);	/* Linux */
 	hammer2_pfsfree_scan(hmp, 0);
 
+	hammer2_ahead_set(hmp, 0);	/* Linux */
+
 	/*
 	 * Flush whatever is left.  Unmounted but modified PFS's might still
 	 * have some dirty chains on them.
@@ -4487,6 +4502,8 @@ again:
 	hammer2_lk_destroy(&hmp->vollk);
 	hammer2_lk_destroy(&hmp->bulklk);
 	hammer2_lk_destroy(&hmp->bflk);
+	for (i = 0; i < HAMMER2_FREEMAP_HEUR_TYPES; ++i)	/* Linux */
+		hammer2_mtx_destroy(&hmp->ahead[i].lock);
 
 	hammer2_print_iostat(&hmp->iostat_read, "read");
 	hammer2_print_iostat(&hmp->iostat_write, "write");

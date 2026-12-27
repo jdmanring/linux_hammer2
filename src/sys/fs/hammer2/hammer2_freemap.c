@@ -47,11 +47,16 @@ struct hammer2_fiterate {
 typedef struct hammer2_fiterate hammer2_fiterate_t;
 
 static int hammer2_freemap_try_alloc(hammer2_chain_t **, hammer2_blockref_t *,
-    int, hammer2_fiterate_t *, hammer2_tid_t);
+    int, hammer2_fiterate_t *, hammer2_tid_t, hammer2_ahead_t *);
 static void hammer2_freemap_init(hammer2_dev_t *, hammer2_key_t,
     hammer2_chain_t *);
 static int hammer2_bmap_alloc(hammer2_dev_t *, hammer2_bmap_data_t *, uint16_t,
-    int, int, int, hammer2_key_t *);
+    int, int, int, hammer2_key_t *, int);
+static int hammer2_ahead_alloc(hammer2_dev_t *, hammer2_ahead_t *,	/* Linux */
+    hammer2_blockref_t *, int);
+static void hammer2_ahead_take(hammer2_dev_t *, hammer2_ahead_t *,
+    hammer2_bmap_data_t *, hammer2_key_t);
+static void hammer2_ahead_return(hammer2_dev_t *, hammer2_ahead_t *);
 static int hammer2_freemap_iterate(hammer2_chain_t **, hammer2_chain_t **,
     hammer2_fiterate_t *);
 
@@ -165,6 +170,7 @@ hammer2_freemap_reserve(hammer2_chain_t *chain, int radix)
 int
 hammer2_freemap_alloc(hammer2_chain_t *chain, size_t bytes)
 {
+	hammer2_ahead_t *ah;
 	hammer2_dev_t *hmp = chain->hmp;
 	hammer2_blockref_t *bref = &chain->bref;
 	hammer2_chain_t *parent;
@@ -252,6 +258,22 @@ hammer2_freemap_alloc(hammer2_chain_t *chain, size_t bytes)
 	if (iter.bpref > hmp->total_size)
 		iter.bpref = hmp->total_size - 1;
 
+	/*
+	 * Linux: from the segment taken ahead for this type.  Its lock comes
+	 * before the freemap's chains and is held until the block's bits are
+	 * set, so a segment is given back only between two allocations.
+	 */
+	ah = &hmp->ahead[bref->type % HAMMER2_FREEMAP_HEUR_TYPES];
+	hammer2_mtx_ex(&ah->lock);
+	if (ah->base) {
+		error = hammer2_ahead_alloc(hmp, ah, bref, radix);
+		if (error != HAMMER2_ERROR_ENOSPC) {
+			hammer2_mtx_unlock(&ah->lock);
+			return (error);
+		}
+		hammer2_ahead_return(hmp, ah);
+	}
+again:
 	/* Iterate the freemap looking for free space before and after. */
 	parent = &hmp->fchain;
 	hammer2_chain_ref(parent);
@@ -262,7 +284,7 @@ hammer2_freemap_alloc(hammer2_chain_t *chain, size_t bytes)
 
 	while (error == HAMMER2_ERROR_EAGAIN)
 		error = hammer2_freemap_try_alloc(&parent, bref, radix, &iter,
-		    mtid);
+		    mtid, ah);
 	if (error == 0) {	/* Linux: counted under the freemap lock */
 		if (bref->type == HAMMER2_BREF_TYPE_DATA)
 			hammer2_alloc_data_bytes += bytes;
@@ -273,6 +295,14 @@ hammer2_freemap_alloc(hammer2_chain_t *chain, size_t bytes)
 	hmp->heur_freemap[hindex] = iter.bnext;
 	hammer2_chain_unlock(parent);
 	hammer2_chain_drop(parent);
+	hammer2_mtx_unlock(&ah->lock);
+
+	/* Linux: what the other types took ahead, before a refusal */
+	if (error == HAMMER2_ERROR_ENOSPC && atomic64_read(&hmp->ahead_free)) {
+		hammer2_ahead_set(hmp, READ_ONCE(hmp->ahead_on));
+		hammer2_mtx_ex(&ah->lock);
+		goto again;
+	}
 
 	/*
 	 * XXX Linux: what the refusal saw.  A block refused here in
@@ -290,7 +320,8 @@ hammer2_freemap_alloc(hammer2_chain_t *chain, size_t bytes)
 
 static int
 hammer2_freemap_try_alloc(hammer2_chain_t **parentp, hammer2_blockref_t *bref,
-    int radix, hammer2_fiterate_t *iter, hammer2_tid_t mtid)
+    int radix, hammer2_fiterate_t *iter, hammer2_tid_t mtid,
+    hammer2_ahead_t *ah)
 {
 	hammer2_dev_t *hmp = (*parentp)->hmp;
 	hammer2_off_t l0size, l1size, l1mask, key;
@@ -425,8 +456,11 @@ hammer2_freemap_try_alloc(hammer2_chain_t **parentp, hammer2_blockref_t *bref,
 			    bmap->class == class || iter->relaxed)) {
 				base_key = key + n * l0size;
 				error = hammer2_bmap_alloc(hmp, bmap, class, n,
-				    (int)bref->key, radix, &base_key);
+				    (int)bref->key, radix, &base_key, 0);
 				if (error != HAMMER2_ERROR_ENOSPC) {
+					if (error == 0 && iter->relaxed == 0)
+						hammer2_ahead_take(hmp, ah,
+						    bmap, key + n * l0size);
 					key = base_key;
 					break;
 				}
@@ -472,8 +506,11 @@ hammer2_freemap_try_alloc(hammer2_chain_t **parentp, hammer2_blockref_t *bref,
 			    bmap->class == class || iter->relaxed)) {
 				base_key = key + n * l0size;
 				error = hammer2_bmap_alloc(hmp, bmap, class, n,
-				    (int)bref->key, radix, &base_key);
+				    (int)bref->key, radix, &base_key, 0);
 				if (error != HAMMER2_ERROR_ENOSPC) {
+					if (error == 0 && iter->relaxed == 0)
+						hammer2_ahead_take(hmp, ah,
+						    bmap, key + n * l0size);
 					key = base_key;
 					break;
 				}
@@ -551,7 +588,8 @@ skip_scan:
  */
 static int
 hammer2_bmap_alloc(hammer2_dev_t *hmp, hammer2_bmap_data_t *bmap,
-    uint16_t class, int n, int sub_key, int radix, hammer2_key_t *basep)
+    uint16_t class, int n, int sub_key, int radix, hammer2_key_t *basep,
+    int ahead)
 {
 	hammer2_bitmap_t bmmask, pbmmask;
 	hammer2_io_t *dio;
@@ -758,7 +796,9 @@ success:
 	 * figure out sub-16K chunking, so it must be adjusted by the
 	 * bitmap-granular size.
 	 */
-	if (bgsize) {
+	if (ahead) {	/* Linux: counted when the segment was taken */
+		atomic64_sub(bgsize, &hmp->ahead_free);
+	} else if (bgsize) {
 		hammer2_voldata_lock(hmp);
 		hammer2_voldata_modify_head(hmp);	/* Linux */
 		hmp->voldata.allocator_free -= bgsize;
@@ -766,6 +806,164 @@ success:
 	}
 
 	return (0);
+}
+
+/*
+ * Linux: the free space of a device, with what is taken ahead and not used.
+ */
+hammer2_off_t
+hammer2_dev_free(hammer2_dev_t *hmp)
+{
+	return (READ_ONCE(hmp->voldata.allocator_free) +
+	    atomic64_read(&hmp->ahead_free));
+}
+
+/*
+ * Linux: the blocks of an element of the bitmap that are free, two bits each.
+ */
+static hammer2_bitmap_t
+hammer2_bitmap_free(hammer2_bitmap_t map)
+{
+	map = ~(map | (map >> 1)) & (HAMMER2_BMAP_ALLONES / 3);
+
+	return (map * 3);
+}
+
+/*
+ * Linux: moves bytes between the free count of the volume header and the one
+ * in memory.
+ */
+static void
+hammer2_ahead_count(hammer2_dev_t *hmp, int64_t bytes)
+{
+	hammer2_voldata_lock(hmp);
+	hammer2_voldata_modify_head(hmp);
+	hmp->voldata.allocator_free -= bytes;
+	atomic64_add(bytes, &hmp->ahead_free);
+	hammer2_voldata_unlock(hmp);
+}
+
+/*
+ * Linux: allocate from the segment taken ahead, whose lock is held.  The
+ * conditions are the ones hammer2_freemap_try_alloc() tests.
+ */
+static int
+hammer2_ahead_alloc(hammer2_dev_t *hmp, hammer2_ahead_t *ah,
+    hammer2_blockref_t *bref, int radix)
+{
+	hammer2_bmap_data_t *bmap = &ah->bmap;
+	hammer2_key_t key = ah->base;
+	int error;
+
+	if (bmap->avail == 0 && (radix >= HAMMER2_FREEMAP_BLOCK_RADIX ||
+	    (bmap->linear & HAMMER2_FREEMAP_BLOCK_MASK) == 0))
+		return (HAMMER2_ERROR_ENOSPC);
+	error = hammer2_bmap_alloc(hmp, bmap, bmap->class, 0, (int)bref->key,
+	    radix, &key, 1);
+	if (error)
+		return (error);
+	bref->data_off = key | radix;
+	if (bref->type == HAMMER2_BREF_TYPE_DATA) {
+		hammer2_io_dedup_set(hmp, bref);
+		hammer2_alloc_data_bytes += (size_t)1 << radix;
+	} else {
+		hammer2_alloc_meta_bytes += (size_t)1 << radix;
+	}
+	return (0);
+}
+
+/*
+ * Linux: take the segment at base ahead.  Its leaf is locked and modified,
+ * and one block was just allocated from it.
+ */
+static void
+hammer2_ahead_take(hammer2_dev_t *hmp, hammer2_ahead_t *ah,
+    hammer2_bmap_data_t *bmap, hammer2_key_t base)
+{
+	int i;
+
+	hammer2_mtx_assert_locked(&ah->lock);
+	if (ah->base || !READ_ONCE(hmp->ahead_on) ||
+	    bmap->avail < HAMMER2_AHEAD_MIN)
+		return;
+	ah->bmap = *bmap;
+	ah->base = base;
+	for (i = 0; i < HAMMER2_BMAP_ELEMENTS; ++i)
+		bmap->bitmapq[i] |= hammer2_bitmap_free(bmap->bitmapq[i]);
+	bmap->avail = 0;
+	bmap->linear = HAMMER2_SEGSIZE;
+	hammer2_ahead_count(hmp, ah->bmap.avail);
+}
+
+/*
+ * Linux: give back what is left of a segment, whose lock is held.  A leaf
+ * that cannot be read or modified keeps it allocated, as a crash does.
+ */
+static void
+hammer2_ahead_return(hammer2_dev_t *hmp, hammer2_ahead_t *ah)
+{
+	hammer2_chain_t *parent, *chain;
+	hammer2_bmap_data_t *bmap;
+	hammer2_key_t key, key_dummy;
+	int64_t avail = ah->bmap.avail;
+	int error, i;
+
+	key = H2FMBASE(ah->base, HAMMER2_FREEMAP_LEVEL1_RADIX);
+	parent = &hmp->fchain;
+	hammer2_chain_ref(parent);
+	hammer2_chain_lock(parent, HAMMER2_RESOLVE_ALWAYS);
+	chain = hammer2_chain_lookup(&parent, &key_dummy, key,
+	    key + HAMMER2_FREEMAP_LEVEL1_MASK, &error,
+	    HAMMER2_LOOKUP_ALWAYS | HAMMER2_LOOKUP_MATCHIND);
+	if (chain && error == 0)
+		error = chain->error;
+	if (chain && error == 0)
+		error = hammer2_chain_modify(chain,
+		    hammer2_trans_sub(hmp->spmp), 0, 0);
+	if (chain && error == 0) {
+		bmap = &chain->data->bmdata[(ah->base - key) >>
+		    HAMMER2_FREEMAP_LEVEL0_RADIX];
+		for (i = 0; i < HAMMER2_BMAP_ELEMENTS; ++i)
+			bmap->bitmapq[i] &=
+			    ~hammer2_bitmap_free(ah->bmap.bitmapq[i]);
+		bmap->avail = avail;
+		bmap->linear = ah->bmap.linear;
+		chain->bref.check.freemap.bigmask = (uint32_t)-1;
+		hammer2_ahead_count(hmp, -avail);
+	} else {
+		hprintf("error %d giving back the segment at %016llx\n",
+		    error, (long long)ah->base);
+		atomic64_sub(avail, &hmp->ahead_free);
+	}
+	ah->base = 0;
+	if (chain) {
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+	}
+	hammer2_chain_unlock(parent);
+	hammer2_chain_drop(parent);
+}
+
+/*
+ * Linux: allow segments to be taken ahead or not, and give back every one
+ * there is.  A bulkfree and the recovery compare the freemap with the tree,
+ * and a device that is let go, or whose mount turns read-only, leaves nothing
+ * allocated that no block uses.
+ */
+void
+hammer2_ahead_set(hammer2_dev_t *hmp, int on)
+{
+	hammer2_ahead_t *ah;
+	int i;
+
+	WRITE_ONCE(hmp->ahead_on, on);
+	for (i = 0; i < HAMMER2_FREEMAP_HEUR_TYPES; ++i) {
+		ah = &hmp->ahead[i];
+		hammer2_mtx_ex(&ah->lock);
+		if (ah->base)
+			hammer2_ahead_return(hmp, ah);
+		hammer2_mtx_unlock(&ah->lock);
+	}
 }
 
 /*

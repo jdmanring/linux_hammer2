@@ -1952,6 +1952,7 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 	 * inbetween bulkfrees.
 	 */
 	hammer2_lk_ex(&hmp->bflk);
+	hammer2_ahead_set(hmp, 0);	/* Linux: the freemap says what is used */
 
 	/* Sync all mounts related to the media. */
 	hammer2_lk_ex(&hammer2_mntlk);
@@ -2006,6 +2007,7 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 	error = hammer2_error_to_errno(error);
 
 failed:
+	hammer2_ahead_set(hmp, 1);	/* Linux */
 	hammer2_lk_unlock(&hmp->bflk);
 	return (error);
 }

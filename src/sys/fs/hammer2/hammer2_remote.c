@@ -1088,7 +1088,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	snap->tid = *tidp;		/* Linux: the cut a VERIFIED names */
 	snap->cl = clindex;
 	/* Linux: F1, the free space the replica's figure is compared with */
-	snap->hfree = hmp->voldata.allocator_free;
+	snap->hfree = hammer2_dev_free(hmp);
 	hammer2_spin_sh(&spmp->blockset_spin);
 	snap->blockset = spmp->pfs_iroot_blocksets[0];
 	hammer2_spin_unsh(&spmp->blockset_spin);
@@ -5325,7 +5325,7 @@ hammer2_lease_verified(hammer2_pfs_t *pmp, hammer2_dev_t *cdev,
 	i = hammer2_lease_slot(pmp);
 	hmp = i < 0 ? NULL : hammer2_pfs_bdev(pmp, i);
 	if (hmp) {
-		free = hmp->voldata.allocator_free;	/* SMP races ok */
+		free = hammer2_dev_free(hmp);	/* SMP races ok */
 		reserved = hmp->free_reserved;
 	}
 	hammer2_lease_record(pmp, &mine);

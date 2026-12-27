@@ -660,6 +660,21 @@ typedef struct hammer2_trans hammer2_trans_t;
 #define HAMMER2_FREEMAP_HEUR_SIZE	(HAMMER2_FREEMAP_HEUR_NRADIX * \
 					 HAMMER2_FREEMAP_HEUR_TYPES)
 
+/*
+ * Linux: a segment (4 MiB) one type of block is allocated from.  The freemap
+ * has every block of it allocated, bmap has what is really taken, so neither
+ * the freemap nor the count in the volume header changes again until the
+ * segment is used up.  After a crash what was left of it stays allocated,
+ * which a bulkfree returns, on any implementation.
+ */
+typedef struct hammer2_ahead {
+	hammer2_mtx_t		lock;
+	hammer2_key_t		base;		/* 0 when there is none */
+	hammer2_bmap_data_t	bmap;
+} hammer2_ahead_t;
+
+#define HAMMER2_AHEAD_MIN		(1024 * 1024)
+
 #define HAMMER2_DEDUP_HEUR_SIZE		(65536 * 4)
 #define HAMMER2_DEDUP_HEUR_MASK		(HAMMER2_DEDUP_HEUR_SIZE - 1)
 
@@ -1194,6 +1209,9 @@ struct hammer2_dev {
 	int			freemap_relaxed;
 	hammer2_off_t		free_reserved;	/* nominal free reserved */
 	hammer2_off_t		heur_freemap[HAMMER2_FREEMAP_HEUR_SIZE];
+	hammer2_ahead_t		ahead[HAMMER2_FREEMAP_HEUR_TYPES]; /* Linux */
+	atomic64_t		ahead_free;	/* Linux: not in allocator_free */
+	int			ahead_on;	/* Linux: set by the recovery */
 	hammer2_dedup_t		heur_dedup[HAMMER2_DEDUP_HEUR_SIZE];
 	uint8_t			heur_mark[HAMMER2_DEDUP_HEUR_SIZE];	/* Linux */
 	hammer2_iostat_t	iostat_read;	/* read I/O stat */
@@ -1844,6 +1862,8 @@ void hammer2_xop_inode_flush(hammer2_xop_t *, void *, int);
 
 /* hammer2_freemap.c */
 int hammer2_freemap_alloc(hammer2_chain_t *, size_t);
+void hammer2_ahead_set(hammer2_dev_t *, int);	/* Linux */
+hammer2_off_t hammer2_dev_free(hammer2_dev_t *);	/* Linux */
 int hammer2_freemap_adjust(hammer2_dev_t *, hammer2_blockref_t *, int);
 
 /* hammer2_inode.c */
