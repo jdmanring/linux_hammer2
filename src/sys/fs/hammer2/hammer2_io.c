@@ -683,6 +683,81 @@ hammer2_io_getblk_conn(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase,
 	return (dio);
 }
 
+/* Linux: dio is locked and referenced, and is locked again on return. */
+static void
+hammer2_io_direct_wait(hammer2_io_t *dio)
+{
+	while (dio->refs & HAMMER2_DIO_DIRECT) {
+		hammer2_mtx_unlock(&dio->lock);
+		wait_event(dio->hmp->direct_wq,
+		    !(READ_ONCE(dio->refs) & HAMMER2_DIO_DIRECT));
+		hammer2_mtx_ex(&dio->lock);
+	}
+}
+
+/*
+ * Linux: take the whole physical block at lbase for one write that goes to
+ * the device from a file's own folio, with nothing of it in the device
+ * mapping.  Returns a referenced dio with DIRECT set, or NULL when the block
+ * is in memory already and has to be written there.
+ *
+ * DIRECT holds the device mapping off the block until the write is done
+ * (hammer2_io_getblk()): a page read in ahead of it would hold the bytes of
+ * the block's last owner and answer for the new ones afterward.
+ */
+hammer2_io_t *
+hammer2_io_direct(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase)
+{
+	struct folio *folio;
+	hammer2_io_t *dio;
+	bool cached = true;
+
+	if (hmp->rconn || hammer2_io_buf_only || hammer2_dev_in_error(hmp))
+		return (NULL);
+	hammer2_mtx_ex(hammer2_io_lockp(hmp, lbase));
+	dio = hammer2_io_alloc(hmp, lbase, btype, 1);
+	hammer2_mtx_unlock(hammer2_io_lockp(hmp, lbase));
+	if (dio == NULL)
+		return (NULL);
+	hammer2_io_direct_wait(dio);
+	if (!(dio->refs & HAMMER2_DIO_GOOD)) {
+		folio = filemap_get_folio(hammer2_io_mapping(dio),
+		    hammer2_io_index(dio));
+		cached = !IS_ERR(folio);
+		if (cached)
+			folio_put(folio);
+	}
+	if (!cached) {
+		memset(dio->good, 0, sizeof(dio->good));
+		dio->refs |= HAMMER2_DIO_DIRECT;
+		hammer2_inc_iostat(&hmp->iostat_write, btype, dio->psize);
+	}
+	hammer2_mtx_unlock(&dio->lock);
+	if (cached)
+		hammer2_io_putblk(&dio);
+	return (dio);
+}
+
+/*
+ * Linux: the write is on the device.  The driver kept the device mapping off
+ * the block; a reader of the device node did not have to, and what it brought
+ * in may be older than the write, as after any direct write.
+ */
+void
+hammer2_io_direct_done(hammer2_io_t *dio)
+{
+	hammer2_dev_t *hmp = dio->hmp;
+	pgoff_t index = hammer2_io_index(dio);
+
+	hammer2_mtx_ex(&dio->lock);
+	invalidate_inode_pages2_range(hammer2_io_mapping(dio), index,
+	    index + (dio->psize >> PAGE_SHIFT) - 1);
+	dio->refs &= ~HAMMER2_DIO_DIRECT;
+	hammer2_mtx_unlock(&dio->lock);
+	wake_up_all(&hmp->direct_wq);
+	hammer2_io_putblk(&dio);
+}
+
 /*
  * Acquire the requested dio.
  * If DIO_GOOD is set the buffer already exists and is good to go.
@@ -692,6 +767,7 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
     int op)
 {
 	hammer2_io_t *dio;
+	bool quick = op == HAMMER2_DOP_READQ;	/* Linux */
 	int error;
 
 	KKASSERT((1 << (int)(lbase & HAMMER2_OFF_MASK_RADIX)) == lsize);
@@ -716,6 +792,19 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 	KKASSERT(dio);
 	hammer2_assert_io_refs(dio); /* dio locked + refs > 0 */
 	hammer2_mtx_unlock(hammer2_io_lockp(hmp, lbase));
+	/*
+	 * Linux: a file's folio is on its way to this block and the device
+	 * mapping must not be filled ahead of it.  The dedup probe passes on;
+	 * anyone else waits the write out.
+	 */
+	if (dio->refs & HAMMER2_DIO_DIRECT) {
+		if (quick) {
+			hammer2_mtx_unlock(&dio->lock);
+			hammer2_io_putblk(&dio);
+			return (NULL);
+		}
+		hammer2_io_direct_wait(dio);
+	}
 	if (op != HAMMER2_DOP_READ)
 		memset(dio->good, 0, sizeof(dio->good));	/* Linux */
 

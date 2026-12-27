@@ -183,6 +183,7 @@ typedef struct hammer2_io_hash	hammer2_io_hash_t;
 #define HAMMER2_DIO_GOOD	0x4000000000000000ULL	/* dio->folio is stable */
 #define HAMMER2_DIO_DIRTY	0x1000000000000000ULL	/* flush last drop */
 #define HAMMER2_DIO_FLUSH	0x0800000000000000ULL	/* immediate flush */
+#define HAMMER2_DIO_DIRECT	0x0400000000000000ULL	/* Linux: see hammer2_io_direct() */
 #define HAMMER2_DIO_MASK	0x00FFFFFFFFFFFFFFULL
 
 struct hammer2_inum_hash {
@@ -1158,6 +1159,13 @@ struct hammer2_dev {
 	int			volhdrno;	/* last volhdrno written */
 	int			iofree_count;
 	int			iobuf_count;	/* Linux: dios in the port's own buffer */
+	spinlock_t		direct_spin;	/* Linux: direct_gen and joining it */
+	int			direct_gen;	/* Linux: see hammer2_direct_wait() */
+	atomic_t		direct_out[2];
+	wait_queue_head_t	direct_wq;
+	struct mutex		direct_lk;	/* Linux: one wait at a time */
+	struct llist_head	direct_done;
+	struct work_struct	direct_work;
 	int			io_iterator;
 	hammer2_lk_t		vollk;		/* lockmgr lock */
 	hammer2_lk_t		bulklk;		/* bulkfree operation lock */
@@ -1882,6 +1890,11 @@ void hammer2_io_putblk(hammer2_io_t **);
 void hammer2_io_hash_cleanup_all(hammer2_dev_t *);
 void hammer2_io_discard(hammer2_dev_t *);	/* Linux */
 void hammer2_io_push_bufs(hammer2_dev_t *);	/* Linux */
+hammer2_io_t *hammer2_io_direct(hammer2_dev_t *, int, hammer2_off_t);	/* Linux */
+void hammer2_io_direct_done(hammer2_io_t *);	/* Linux */
+void hammer2_direct_init(hammer2_dev_t *);	/* Linux */
+void hammer2_direct_wait(hammer2_dev_t *);	/* Linux */
+void hammer2_direct_drain(hammer2_dev_t *);	/* Linux */
 char *hammer2_io_data(hammer2_io_t *, hammer2_off_t);
 int hammer2_io_new(hammer2_dev_t *, int, hammer2_off_t, int, hammer2_io_t **);
 int hammer2_io_newnz(hammer2_dev_t *, int, hammer2_off_t, int, hammer2_io_t **);

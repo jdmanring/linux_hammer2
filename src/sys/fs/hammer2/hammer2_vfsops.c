@@ -2434,6 +2434,7 @@ next_hmp:
 		TAILQ_INSERT_TAIL(&hammer2_mntlist, hmp, mntentry);
 		init_waitqueue_head(&hmp->wr_wq);	/* Linux */
 		hammer2_io_hash_init(hmp);
+		hammer2_direct_init(hmp);	/* Linux */
 
 		hammer2_lk_init(&hmp->vollk, "h2dev_vol");
 		hammer2_lk_init(&hmp->bulklk, "h2dev_bulk");
@@ -4435,6 +4436,7 @@ again:
 	hammer2_chain_drop(&hmp->vchain);
 	hammer2_chain_drop(&hmp->fchain);
 
+	hammer2_direct_drain(hmp);	/* Linux */
 	hammer2_io_hash_cleanup_all(hmp);
 	if (hmp->iofree_count)
 		hprintf("XXX %d I/O's left hanging\n", hmp->iofree_count);

@@ -697,6 +697,171 @@ struct hammer2_ra_work {
 };
 
 struct workqueue_struct *hammer2_ra_wq;	/* Linux */
+static void hammer2_direct_work_fn(struct work_struct *);
+static void hammer2_dedup_record(hammer2_chain_t *, hammer2_io_t *,
+    const char *);
+
+/*
+ * Linux: a block written to the device from the file's own folio.
+ *
+ * The ordinary write copies the block into the device mapping and writes it
+ * from there, so the page cache holds it twice and moves it twice, as the
+ * ordinary read did (hammer2_ra_direct()).  A whole block stored as it is
+ * needs neither: the bio names the folio, which stays under writeback until
+ * the device has it.
+ *
+ * The chain names the block, with its check code, before the block is on the
+ * device.  Nothing may follow it there early.  A volume header waits for the
+ * writes that were begun ahead of it (hammer2_direct_wait()).  A reader
+ * through the file finds the folio, which cannot be evicted before the write
+ * is done, and one through the device mapping is held off by the dio
+ * (hammer2_io_direct()).
+ */
+struct hammer2_wr {
+	struct llist_node node;
+	hammer2_io_t *dio;
+	int gen;
+	struct bio bio;
+	struct bio_vec bvec;
+};
+
+void
+hammer2_direct_init(hammer2_dev_t *hmp)
+{
+	spin_lock_init(&hmp->direct_spin);
+	init_waitqueue_head(&hmp->direct_wq);
+	mutex_init(&hmp->direct_lk);
+	init_llist_head(&hmp->direct_done);
+	INIT_WORK(&hmp->direct_work, hammer2_direct_work_fn);
+}
+
+/*
+ * Linux: wait for the writes begun so far, and for none begun later, since a
+ * busy volume always has one out.  A write joins the generation of its time
+ * under its chain's lock; a flush that names the chain has had that lock
+ * since.  Closing a generation leaves the other empty: the wait before this
+ * one emptied it.
+ */
+void
+hammer2_direct_wait(hammer2_dev_t *hmp)
+{
+	int gen;
+
+	if (hmp->rconn)
+		return;
+	mutex_lock(&hmp->direct_lk);
+	spin_lock(&hmp->direct_spin);
+	gen = hmp->direct_gen;
+	hmp->direct_gen = gen ^ 1;
+	spin_unlock(&hmp->direct_spin);
+	wait_event(hmp->direct_wq, atomic_read(&hmp->direct_out[gen]) == 0);
+	mutex_unlock(&hmp->direct_lk);
+}
+
+/* Linux: the last unmount, past its last write. */
+void
+hammer2_direct_drain(hammer2_dev_t *hmp)
+{
+	hammer2_direct_wait(hmp);
+	flush_work(&hmp->direct_work);
+}
+
+static void
+hammer2_direct_work_fn(struct work_struct *work)
+{
+	hammer2_dev_t *hmp = container_of(work, hammer2_dev_t, direct_work);
+	struct hammer2_wr *wr, *next;
+
+	llist_for_each_entry_safe(wr, next, llist_del_all(&hmp->direct_done),
+	    node) {
+		hammer2_io_direct_done(wr->dio);
+		bio_uninit(&wr->bio);
+		kfree(wr);
+	}
+}
+
+/*
+ * Linux: wr is the worker's once it is on the list, and hmp may go once the
+ * generation is empty; the grace period ahead of its free covers the wake.
+ */
+static void
+hammer2_direct_end_io(struct bio *bio)
+{
+	struct hammer2_wr *wr = container_of(bio, struct hammer2_wr, bio);
+	struct folio *folio = bio_first_folio_all(bio);
+	hammer2_dev_t *hmp = wr->dio->hmp;
+	int gen = wr->gen;
+
+	if (bio->bi_status) {
+		/* the volume flush reads the device's, fsync(2) the file's */
+		mapping_set_error(wr->dio->bdev_file->f_mapping, -EIO);
+		mapping_set_error(folio->mapping, -EIO);
+	}
+	folio_end_writeback(folio);
+	rcu_read_lock();
+	if (llist_add(&wr->node, &hmp->direct_done))
+		queue_work(hammer2_ra_wq, &hmp->direct_work);
+	if (atomic_dec_and_test(&hmp->direct_out[gen]))
+		wake_up_all(&hmp->direct_wq);
+	rcu_read_unlock();
+}
+
+/*
+ * Linux: prepare the write of chain's block from data, a folio that holds
+ * all of it, and name the block in the chain.  False leaves the chain as it
+ * was, for the write through the device buffer.
+ */
+static bool
+hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
+    struct hammer2_wr **wrp)
+{
+	hammer2_dev_t *hmp = chain->hmp;
+	hammer2_off_t pbase = chain->bref.data_off & ~HAMMER2_OFF_MASK_RADIX;
+	struct hammer2_wr *wr;
+	hammer2_io_t *dio;
+
+	if (wrp == NULL || chain->bytes != HAMMER2_PBUFSIZE || chain->data ||
+	    HAMMER2_DEC_ALGO(check_algo) != HAMMER2_CHECK_XXHASH64)
+		return (false);
+	wr = kmalloc_obj(*wr, GFP_NOFS);
+	if (wr == NULL)
+		return (false);
+	dio = hammer2_io_direct(hmp, chain->bref.type, chain->bref.data_off);
+	if (dio == NULL) {
+		kfree(wr);
+		return (false);
+	}
+
+	chain->bref.methods = HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
+	    HAMMER2_ENC_CHECK(check_algo);
+	hammer2_chain_setcheck(chain, data);
+	atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
+	hammer2_dedup_record(chain, dio, data);
+
+	wr->dio = dio;
+	bio_init(&wr->bio, file_bdev(dio->bdev_file), &wr->bvec, 1,
+	    REQ_OP_WRITE);
+	wr->bio.bi_iter.bi_sector = (pbase - dio->dbase) >> SECTOR_SHIFT;
+	wr->bio.bi_end_io = hammer2_direct_end_io;
+	bio_add_folio_nofail(&wr->bio, virt_to_folio(data), HAMMER2_PBUFSIZE,
+	    0);
+	spin_lock(&hmp->direct_spin);
+	wr->gen = hmp->direct_gen;
+	atomic_inc(&hmp->direct_out[wr->gen]);
+	spin_unlock(&hmp->direct_spin);
+	*wrp = wr;
+	return (true);
+}
+
+/* Linux: the folio's writeback ends here, or with the write in wr. */
+static void
+hammer2_write_end(struct folio *folio, struct hammer2_wr *wr)
+{
+	if (wr)
+		submit_bio(&wr->bio);
+	else
+		folio_end_writeback(folio);
+}
 
 /*
  * Linux: a block read from the device into the file's own folios.
@@ -952,21 +1117,20 @@ static hammer2_chain_t *hammer2_assign_physical(hammer2_inode_t *,
     int);
 static void hammer2_write_file_core(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *,
-    int, char *, int);
+    int, char *, int, struct hammer2_wr **);
 static void hammer2_compress_and_write(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *, int,
-    int, char *, int);
+    int, char *, int, struct hammer2_wr **);
 static int hammer2_compress_block(hammer2_inode_t *, char *, int, int,
     char **);
 static void hammer2_zero_check_and_write(char *, hammer2_inode_t *,
-    hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *, int);
+    hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *, int,
+    struct hammer2_wr **);
 static int test_block_zeros(const char *, size_t);
 static void zero_write(char *, hammer2_inode_t *, hammer2_chain_t **,
     hammer2_key_t, hammer2_tid_t, int *);
 static void hammer2_write_bp(hammer2_chain_t *, char *, int, int,
-    hammer2_tid_t, int *, int);
-static void hammer2_dedup_record(hammer2_chain_t *, hammer2_io_t *,
-    const char *);
+    hammer2_tid_t, int *, int, struct hammer2_wr **);
 static hammer2_off_t hammer2_dedup_lookup(hammer2_dev_t *, char **, int);
 
 /*
@@ -1145,7 +1309,8 @@ static void
 hammer2_write_file_core(char *data, hammer2_inode_t *ip,
     hammer2_chain_t **parentp, hammer2_key_t lbase, int ioflag, int pblksize,
     hammer2_tid_t mtid, int *errorp, int comp_algo, char *comp_buffer,
-    int comp_size)
+    int comp_size,
+    struct hammer2_wr **wrp)	/* XXX Linux: wrp */
 {
 	hammer2_chain_t *chain;
 	hammer2_inode_data_t *wipdata;
@@ -1206,7 +1371,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
 		} else {
 			hammer2_write_bp(chain, data, ioflag, pblksize, mtid,
-			    errorp, check_algo);
+			    errorp, check_algo, wrp);
 		}
 		if (chain) {
 			hammer2_chain_unlock(chain);
@@ -1216,7 +1381,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 	case HAMMER2_COMP_AUTOZERO:
 		/* Check for zero-fill only. */
 		hammer2_zero_check_and_write(data, ip, parentp, lbase, ioflag,
-		    pblksize, mtid, errorp, check_algo);
+		    pblksize, mtid, errorp, check_algo, wrp);
 		break;
 	case HAMMER2_COMP_LZ4:
 	case HAMMER2_COMP_ZLIB:
@@ -1224,7 +1389,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 		/* Check for zero-fill and attempt compression. */
 		hammer2_compress_and_write(data, ip, parentp, lbase, ioflag,
 		    pblksize, mtid, errorp, comp_algo, check_algo,
-		    comp_buffer, comp_size);
+		    comp_buffer, comp_size, wrp);
 		break;
 	}
 }
@@ -1273,7 +1438,7 @@ hammer2_strategy_leave_inode(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 	hammer2_chain_ref(parent);
 	hammer2_chain_lock(parent, HAMMER2_RESOLVE_ALWAYS);
 	hammer2_write_file_core(data, ip, parentp, 0, 0, HAMMER2_ALLOC_MIN,
-	    mtid, &error, ip->meta.comp_algo, NULL, 0);
+	    mtid, &error, ip->meta.comp_algo, NULL, 0, NULL);
 	if (*parentp == NULL) {
 		*parentp = parent;
 	} else {
@@ -1438,7 +1603,8 @@ static void
 hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
     hammer2_chain_t **parentp, hammer2_key_t lbase, int ioflag, int pblksize,
     hammer2_tid_t mtid, int *errorp, int comp_algo, int check_algo,
-    char *comp_buffer, int comp_size)
+    char *comp_buffer, int comp_size,
+    struct hammer2_wr **wrp)	/* XXX Linux: wrp */
 {
 	hammer2_chain_t *chain;
 	hammer2_inode_data_t *wipdata;
@@ -1544,6 +1710,9 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 			*errorp = HAMMER2_ERROR_EIO; /* XXX Linux: hpanic returns */
 			break;
 		case HAMMER2_BREF_TYPE_DATA:
+			if (comp_size == 0 && hammer2_write_direct(chain, data,
+			    check_algo, wrp))
+				break;	/* XXX Linux */
 			/* Optimize out the read-before-write if possible. */
 			*errorp = hammer2_io_newnz(chain->hmp, chain->bref.type,
 			    chain->bref.data_off, chain->bytes, &dio);
@@ -1611,7 +1780,8 @@ done:
 static void
 hammer2_zero_check_and_write(char *data, hammer2_inode_t *ip,
     hammer2_chain_t **parentp, hammer2_key_t lbase, int ioflag, int pblksize,
-    hammer2_tid_t mtid, int *errorp, int check_algo)
+    hammer2_tid_t mtid, int *errorp, int check_algo,
+    struct hammer2_wr **wrp)	/* XXX Linux: wrp */
 {
 	hammer2_chain_t *chain;
 	char *bdata;
@@ -1636,7 +1806,7 @@ hammer2_zero_check_and_write(char *data, hammer2_inode_t *ip,
 			/* Do nothing. */
 		} else if (bdata) {
 			hammer2_write_bp(chain, data, ioflag, pblksize, mtid,
-			    errorp, check_algo);
+			    errorp, check_algo, wrp);
 		} else {
 			/* Dedup occurred. */
 			chain->bref.methods =
@@ -1714,7 +1884,8 @@ zero_write(char *data, hammer2_inode_t *ip, hammer2_chain_t **parentp,
  */
 static void
 hammer2_write_bp(hammer2_chain_t *chain, char *data, int ioflag, int pblksize,
-    hammer2_tid_t mtid, int *errorp, int check_algo)
+    hammer2_tid_t mtid, int *errorp, int check_algo,
+    struct hammer2_wr **wrp)	/* XXX Linux: wrp */
 {
 	hammer2_inode_data_t *wipdata;
 	hammer2_io_t *dio;
@@ -1731,6 +1902,8 @@ hammer2_write_bp(hammer2_chain_t *chain, char *data, int ioflag, int pblksize,
 		error = 0;
 		break;
 	case HAMMER2_BREF_TYPE_DATA:
+		if (hammer2_write_direct(chain, data, check_algo, wrp))
+			break;	/* XXX Linux */
 		error = hammer2_io_newnz(chain->hmp, chain->bref.type,
 		    chain->bref.data_off, chain->bytes, &dio);
 		if (error) {
@@ -2152,6 +2325,8 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	char *bio_data;
 	unsigned int i;	/* Linux */
 	int whole = 0;	/* Linux: the core is reading the folio itself */
+	bool direct = false;	/* Linux: and may write it from there */
+	struct hammer2_wr *wr = NULL;	/* Linux */
 	uint64_t before = 0;	/* Linux: the folio's hash around the read */
 	int error, pblksize, comp_size;
 	int comp_algo = READ_ONCE(ip->meta.comp_algo);	/* Linux: once */
@@ -2180,6 +2355,8 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 		 */
 		bio_data = folio_address(folio);
 		whole = 1;
+		direct = ip->cluster.nchains == 1 &&
+		    folio_size(folio) == HAMMER2_PBUFSIZE;
 	}
 	if (whole)
 		before = hammer2_folio_sample(bio_data, pblksize);
@@ -2229,7 +2406,7 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 #endif
 	hammer2_write_file_core(bio_data, ip, &parent, lbase, IO_ASYNC,
 	    pblksize, xop->head.mtid, &error, comp_algo, comp_buffer,
-	    comp_size);
+	    comp_size, direct ? &wr : NULL);
 	if (whole)
 		hammer2_folio_sampled(before, bio_data, pblksize);
 	if (parent) {
@@ -2272,7 +2449,7 @@ done:
 	 */
 	atomic_set_int(&ip->flags, HAMMER2_INODE_MODIFIED);
 	if (error == HAMMER2_ERROR_ENOENT || error == 0) {
-		folio_end_writeback(folio);	/* XXX Linux: bufdone(bp) */
+		hammer2_write_end(folio, wr);	/* XXX Linux: bufdone(bp) */
 	} else {
 		hprintf("error %08x at lbase %016llx\n",
 		    error, (long long)xop->lbase);
@@ -2284,7 +2461,7 @@ done:
 		 */
 		mapping_set_error(folio->mapping,
 		    hammer2_vfs_errno(hammer2_error_to_errno(error)));
-		folio_end_writeback(folio);
+		hammer2_write_end(folio, wr);
 	}
 	for (i = 0; xop->siblings && i < folio_batch_count(xop->siblings); i++)
 		folio_end_writeback(xop->siblings->folios[i]);	/* Linux */
