@@ -4741,6 +4741,19 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 			debug_hprintf("inum %016llx destroy\n",
 			    (long long)ip->meta.inum);
 			owed = hammer2_inode_chain_des(ip);	/* Linux */
+			/*
+			 * XXX Linux: off the index, and with no vnode, it is
+			 * reached by nothing.  Upstream gives it a new block
+			 * for its last link count and flushes that.  What its
+			 * chains still hold goes with the last drop.
+			 */
+			if (owed == 0 && ip->cluster.nchains == 1) {
+				atomic_clear_int(&ip->flags,
+				    HAMMER2_INODE_RESIZED |
+				    HAMMER2_INODE_MODIFIED |
+				    HAMMER2_INODE_DIRTYDATA);
+				goto flushed;
+			}
 		} else if (ip->flags & HAMMER2_INODE_CREATING) {
 			debug_hprintf("inum %016llx insert\n",
 			    (long long)ip->meta.inum);
