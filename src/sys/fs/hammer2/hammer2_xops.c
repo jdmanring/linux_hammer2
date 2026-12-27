@@ -1445,18 +1445,19 @@ fail:
 
 /*
  * Inode delete helper (backend, threaded).
+ *
+ * XXX Linux: the XOP's body, which hammer2_inode_chain_des() also calls with
+ * no XOP.  (heldp), where not NULL, is the index block the call before this
+ * one took its inode from, with a reference and its data held.
  */
-void
-hammer2_xop_inode_destroy(hammer2_xop_t *arg, void *scratch, int clindex)
+int
+hammer2_inode_destroy_chain(hammer2_inode_t *ip, int clindex,
+    hammer2_tid_t mtid, hammer2_chain_t **heldp)
 {
-	hammer2_xop_destroy_t *xop = &arg->xop_destroy;
-	hammer2_chain_t *parent, *chain;
-	hammer2_inode_t *ip;
+	hammer2_chain_t *parent, *chain, *old = NULL;
 	int error;
 
 	/* We need the precise parent chain to issue the deletion. */
-	ip = xop->head.ip1;
-
 	/* XXX Linux: not its data, which only the parent's entry goes by */
 	chain = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_NEVER);
 	if (chain == NULL) {
@@ -1493,9 +1494,14 @@ hammer2_xop_inode_destroy(hammer2_xop_t *arg, void *scratch, int clindex)
 	KKASSERT(chain->parent == parent);
 
 	/* We have the correct parent, we can issue the deletion. */
-	error = hammer2_chain_delete(parent, chain, xop->head.mtid, 0); /* XXX */
+	error = hammer2_chain_delete(parent, chain, mtid, 0); /* XXX */
+	if (heldp && parent && parent != *heldp &&
+	    parent->bref.type == HAMMER2_BREF_TYPE_INDIRECT) {
+		old = *heldp;
+		hammer2_chain_ref_hold(parent);
+		*heldp = parent;
+	}
 done:
-	hammer2_xop_feed(&xop->head, NULL, clindex, error);
 	if (parent) {
 		hammer2_chain_unlock(parent);
 		hammer2_chain_drop(parent);
@@ -1504,6 +1510,19 @@ done:
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
 	}
+	if (old)	/* with no other block locked */
+		hammer2_chain_drop_unhold(old);
+	return (error);
+}
+
+void
+hammer2_xop_inode_destroy(hammer2_xop_t *arg, void *scratch, int clindex)
+{
+	hammer2_xop_destroy_t *xop = &arg->xop_destroy;
+
+	hammer2_xop_feed(&xop->head, NULL, clindex,
+	    hammer2_inode_destroy_chain(xop->head.ip1, clindex,
+	    xop->head.mtid, NULL));
 }
 
 void

@@ -1983,7 +1983,7 @@ void hammer2_inode_modify(hammer2_inode_t *);
 int hammer2_inode_chain_sync(hammer2_inode_t *);
 int hammer2_inode_chain_sync_flush(hammer2_inode_t *, int);	/* Linux */
 int hammer2_inode_chain_ins(hammer2_inode_t *, hammer2_chain_t **);
-int hammer2_inode_chain_des(hammer2_inode_t *);
+int hammer2_inode_chain_des(hammer2_inode_t *, hammer2_chain_t **);
 int hammer2_inode_chain_flush(hammer2_inode_t *, int);
 int hammer2_checkpath(const hammer2_inode_t *, hammer2_inode_t *);
 
@@ -2330,6 +2330,8 @@ void hammer2_xop_inode_create(hammer2_xop_t *, void *, int);
 void hammer2_inum_unclear(hammer2_pfs_t *);	/* Linux */
 void hammer2_xop_inode_create_det(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_create_ins(hammer2_xop_t *, void *, int);
+int hammer2_inode_destroy_chain(hammer2_inode_t *, int, hammer2_tid_t,
+    hammer2_chain_t **);	/* Linux */
 void hammer2_xop_inode_destroy(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_chain_sync(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_sync_flush(hammer2_xop_t *, void *, int);	/* Linux */

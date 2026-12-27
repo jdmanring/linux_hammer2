@@ -4573,7 +4573,7 @@ again:
 static int
 hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 {
-	hammer2_chain_t *chain;	/* Linux */
+	hammer2_chain_t *chain, *held = NULL;	/* Linux */
 	hammer2_inode_t *ip, *next, *ips[HAMMER2_SYNC_TAKE];	/* Linux */
 	uint32_t flags[HAMMER2_SYNC_TAKE];	/* Linux */
 	struct inode *vp;	/* XXX Linux: was struct vnode * */
@@ -4807,7 +4807,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		if (ip->flags & HAMMER2_INODE_DELETING) {
 			debug_hprintf("inum %016llx destroy\n",
 			    (long long)ip->meta.inum);
-			owed = hammer2_inode_chain_des(ip);	/* Linux */
+			owed = hammer2_inode_chain_des(ip, &held); /* Linux */
 			/*
 			 * XXX Linux: off the index, and with no vnode, it is
 			 * reached by nothing.  Upstream gives it a new block
@@ -4898,6 +4898,8 @@ flushed:
 		 * it will have already been moved back to the SIDEQ.
 		 */
 	}
+	if (held)	/* Linux: hammer2_inode_chain_des()'s */
+		hammer2_chain_drop_unhold(held);
 
 	return (dorestart);
 }

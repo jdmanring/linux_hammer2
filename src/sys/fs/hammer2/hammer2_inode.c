@@ -2752,10 +2752,16 @@ hammer2_inode_chain_ins(hammer2_inode_t *ip, hammer2_chain_t **cursorp)
  *
  * NOTE: We must clear not only INODE_DELETING, but also INODE_ISUNLINKED
  *	 to prevent the vnode reclaim code from trying to delete it twice.
+ *
+ * XXX Linux: an inode with no vnode, whose lock the caller holds, is reached
+ * by no other operation, so there is none to be ordered against.  Where its
+ * one element is a master on a disk of this host, no peer and no slave either
+ * has to hear of it, and the element is asked without an XOP.
  */
 int
-hammer2_inode_chain_des(hammer2_inode_t *ip)
+hammer2_inode_chain_des(hammer2_inode_t *ip, hammer2_chain_t **heldp)
 {
+	hammer2_pfs_t *pmp = ip->pmp;	/* Linux */
 	hammer2_xop_destroy_t *xop;
 	int error = 0;
 	int xop_flags = ip->flags & (HAMMER2_INODE_DELETING |
@@ -2764,10 +2770,19 @@ hammer2_inode_chain_des(hammer2_inode_t *ip)
 	if (ip->flags & HAMMER2_INODE_DELETING) {
 		atomic_clear_int(&ip->flags,
 		    HAMMER2_INODE_DELETING | HAMMER2_INODE_ISUNLINKED);
-		xop = hammer2_xop_alloc(ip, HAMMER2_XOP_MODIFYING);
-		hammer2_xop_start(&xop->head, &hammer2_inode_destroy_desc);
-		error = hammer2_xop_collect(&xop->head, 0);
-		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
+		if (ip->vp == NULL && ip->cluster.nchains == 1 &&
+		    !READ_ONCE(pmp->lease_replica) &&
+		    pmp->pfs_types[0] == HAMMER2_PFSTYPE_MASTER &&
+		    hammer2_pfs_bdev(pmp, 0)) {		/* XXX Linux */
+			error = hammer2_inode_destroy_chain(ip, 0,
+			    hammer2_trans_sub(pmp), heldp);
+		} else {
+			xop = hammer2_xop_alloc(ip, HAMMER2_XOP_MODIFYING);
+			hammer2_xop_start(&xop->head,
+			    &hammer2_inode_destroy_desc);
+			error = hammer2_xop_collect(&xop->head, 0);
+			hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
+		}
 		if (error == HAMMER2_ERROR_ENOENT)
 			error = 0;
 		if (error) {
