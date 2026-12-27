@@ -1024,7 +1024,8 @@ steps_leave() {
 	phase $N lease.sh ro l2
 	phase $P three.sh anewrow pn "$clid" "$HOST_ADDR" p$N "$(portof $P$N)"
 	phase $N lease.sh rw n3; phase $N lease.sh write w6; phase $P three.sh has h6 w6
-	link d1 $P $N
+	# past the bound with that member alone, on the link that names the new PFS
+	link d1 $P $N; sleep 12; phase $N lease.sh write wr; phase $P three.sh has h9 wr
 	# the way back is a blank member: its PFS deleted, then its rows, then both made anew
 	phase $O three.sh anew an "$clid" "$HOST_ADDR" p$P "$(portof $P$O)" p$N "$(portof $N$O)"
 	for g in $P $N; do phase $g three.sh row p$O "$clid" "$HOST_ADDR" "$(portof $g$O)"; done
@@ -1421,10 +1422,11 @@ checks_leave() {
 	is $P w3-rc 0 && got $N h3 && m=2 && won $N nn 2 2 2; r=$?; m=3; [ $r = 0 ] && is $N w4-rc 0 && got $P h4; check "stay: the other two go on, and N is elected by P's vote and its own" $? "$(wrote $P w3); $(gotw $N h3); $(el $N nn); $(wrote $N w4); $(gotw $P h4)"
 	is $P p4-rc 0 && is $P p4-sum "$(val $N w4-sum)" && [ "$(num "$(val $P po-rc)" 0)" != 0 ] && is $P po-err "No such file or directory"; check "stay: P's source is N and never O, which holds a term of its own" $? "w4 rc $(val $P p4-rc) sum $(val $P p4-sum), N's $(val $N w4-sum); wo rc $(val $P po-rc) '$(val $P po-err)'"
 	is $N l2-rc 0 && is $P pn-delpfs 0 && is $P pn-early-rc 1 && is $P pn-dels 0 && is $P pn-create 0 && is $P pn-cl 0; r=$?; m=2; [ $r = 0 ] && won $N n3 3 2 2 && is $N w6-rc 0 && got $P h6; r=$?; m=3; check "replace: of the two one is made anew as a blank member and its row on the other left alone; it gives its vote, and copies the holder" $r "pfs-delete rc $(val $P pn-delpfs), pfs-create over the row rc $(val $P pn-early-rc), row deleted rc $(val $P pn-dels), pfs-create rc $(val $P pn-create), mount rc $(val $P pn-cl); $(el $N n3); $(wrote $N w6); $(gotw $P h6)"
+	is $N wr-rc 0 && got $P h9; check "same key: a member made anew counts for the holder from the link that first names it, with no other member" $? "$(wrote $N wr); $(gotw $P h9)"
 	is $O an-delpfs 0 && is $O an-early-rc 1 && is $O an-dels "0 0" && is $O an-create 0 && is $O an-cl 0 && is $N w5-rc 0 && got $P h5 && got $O h5; check "anew: O's PFS deleted, a blank one of the cluster is refused until its rows are, and as a new member it copies the holder" $? "pfs-delete rc $(val $O an-delpfs), pfs-create over the rows rc $(val $O an-early-rc), rows deleted rc $(val $O an-dels), pfs-create rc $(val $O an-create), mount rc $(val $O an-cl); $(wrote $N w5); $(gotw $P h5); $(gotw $O h5)"
 	is $O cf-rc 0 && is $O fr-rc "0 0" && is $O jn-more 1 && is $O gd-rc 0 && is $O ge-rc 0 && is $O co-rc 0 && is $O r5-rc 0 && is $O r5-sum "$(val $N w5-sum)"; check "unmounted: O, its cluster not mounted since the device was and the holder registered for it, leaves, and with its links ended mounts and reads its own copy" $? "unmount rc $(val $O cf-rc), device again rc $(val $O fr-rc), registered $(val $O jn-more), rows rc $(val $O gd-rc) $(val $O ge-rc), mount rc $(val $O co-rc) '$(val $O co-err)'; w5 rc $(val $O r5-rc) sum $(val $O r5-sum), N's $(val $N w5-sum)"
 	is $O aq-dels "0 0" && is $O aq-create 0 && is $O aq-cl 0 && is $N w7-rc 0 && got $O h7 && is $N w8-rc 0 && got $O h8 && got $P h8; check "same term: a member that came in another's place in N's term keeps that term when the third is silent past the bound" $? "rows deleted rc $(val $O aq-dels), pfs-create rc $(val $O aq-create), mount rc $(val $O aq-cl); $(wrote $N w7); $(gotw $O h7); $(wrote $N w8); $(gotw $O h8); $(gotw $P h8)"
-	want=8 what="w1 to w8, without wo"
+	want=9 what="w1 to w8 and wr, without wo"
 }
 checks_replace() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
