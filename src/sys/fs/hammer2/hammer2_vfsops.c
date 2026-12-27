@@ -2006,11 +2006,10 @@ hammer2_assert_clean(void)
  * XXX Linux: upstream derives this from desiredvnodes, FreeBSD's target
  * size for the vnode cache, which is itself derived from physical
  * memory.  Linux exports no equivalent, so the derivation is made from
- * physical memory directly and upstream's clamp is kept unchanged.  The
- * clamp does most of the work: at pages/10 the low end is only reached
- * below 40 MiB of RAM and the high end only above 40 TiB, so on any
- * machine this module will run on the value is one tenth of the page
- * count, and the factor of five to saved_chains is upstream's.
+ * physical memory directly and upstream's clamp of the chains is kept.
+ * The high end is reached at 40 GiB of RAM for the saved chains, 20 GiB for
+ * the dirty ones and 10 GiB for the inodes, which holds unwritten new files
+ * to about 1 GiB; the factor of five to saved_chains is upstream's.
  *
  * hammer2_limit_dirty_chains and hammer2_limit_dirty_inodes are
  * upstream's sysctls, and the two limits hammer2_pfs_memory_wait()
@@ -2018,12 +2017,20 @@ hammer2_assert_clean(void)
  * first as a local, so nothing there reads either.  Carried here since
  * 2026-09-06, when a tree of six hundred thousand files pinned 2.4 GiB
  * of unreclaimable slab between one sync and the next.
+ *
+ * That is 4 KiB a file, and a new file is one inode and two chains, so the
+ * limits are the counts at which they take a tenth of memory, the share of
+ * dirty pages the kernel starts to write at (vm.dirty_background_ratio).
+ * The syncer starts at half of each.  At upstream's, 4% of memory and
+ * 65536 inodes at most, every task that changed something stopped 0.2 to
+ * 0.4 s for one of them creating 40000 files.
  */
 static void
 hammer2_init_limits(void)
 {
-	unsigned long dirty_chains = totalram_pages() / 10;
-	unsigned long dirty_inodes = totalram_pages() / 25;
+	unsigned long saved_chains = totalram_pages() / 10;
+	unsigned long dirty_chains = totalram_pages() / 5;
+	unsigned long dirty_inodes = totalram_pages() / 10;
 
 	if (dirty_chains > HAMMER2_LIMIT_DIRTY_CHAINS)
 		dirty_chains = HAMMER2_LIMIT_DIRTY_CHAINS;
@@ -2035,7 +2042,8 @@ hammer2_init_limits(void)
 		dirty_inodes = 100;
 	hammer2_limit_dirty_chains = (long)dirty_chains;
 	hammer2_limit_dirty_inodes = (long)dirty_inodes;
-	hammer2_limit_saved_chains = (int)(dirty_chains * 5);
+	saved_chains = clamp(saved_chains, 1000, HAMMER2_LIMIT_DIRTY_CHAINS);
+	hammer2_limit_saved_chains = (int)(saved_chains * 5);
 }
 
 /*

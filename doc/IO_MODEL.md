@@ -252,13 +252,10 @@ strategy would meet the same format.
 | `hammer2_os.h:72-84` | the version floor, 7.4, the kernel of record |
 | `test/contract/ctl-shrink-ceiling.h` | the control that shrinks the ceiling |
 
-`HAMMER2_LIMIT_DIRTY_INODES` in `hammer2.h` is 65536 and is neither: it
-bounds a count of inodes and merely shares the number. `hammer2.h` defines
-it twice with the one value, and `hammer2_init_limits()` reads it as the
-ceiling on `hammer2_limit_dirty_inodes`; this paragraph said until
-2026-11-12 that nothing referenced it, which stopped being so when the
-limits were carried on 2026-09-06. Listed so the next sweep does not
-classify it as either.
+`HAMMER2_LIMIT_DIRTY_INODES` in `hammer2.h` is neither: it bounds a count
+of inodes, the ceiling `hammer2_init_limits()` puts on
+`hammer2_limit_dirty_inodes`. It is 262144 here and 65536 upstream, a number
+it merely shared with the buffer size.
 
 Citations into the kernel's own headers are by expression throughout this
 document, never by line. They cannot be checked by

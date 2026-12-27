@@ -1394,10 +1394,13 @@ multiplies by five for `hammer2_limit_saved_chains`, which is what
 `hammer2_bulkfree.c` actually reads. `desiredvnodes` is FreeBSD's target
 size for the vnode cache and is itself derived from physical memory, so
 this port derives from `totalram_pages()` directly and keeps upstream's
-clamp and factor unchanged. The clamp does most of the work: at
-`pages / 10` the low end is reached only below 40 MiB of RAM and the high
-end only above 40 TiB, so on any machine this module will run on the value
-is one tenth of the page count.
+clamp and factor for the saved chains, whose high end is reached at 40 GiB
+of RAM. The two limits a writer stops at are twice and two and a half times
+upstream's share, `pages / 5` chains and `pages / 10` inodes, the counts at
+which new files take a tenth of memory, and the inodes' ceiling is 262144
+for upstream's 65536. At upstream's, eight tasks changing files stopped 0.2
+to 0.4 s together whenever one of them had made 40,000. The syncer commits
+2,048 inodes at a time, so an `fsync` does not wait for the larger set.
 
 `hammer2_mntlist`, the global list of `hammer2_dev`, was deliberately
 left undefined here, because a static definition with no user is what the

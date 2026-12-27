@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:7157`), the same form checkpatch reads at
+(`hammer2_remote.c:7158`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -880,7 +880,7 @@ one more `return (x);` and one more assignment inside an `if`, the core's own
 form. No category is new.
 2,130 to 2,133 with the next inode number read as an element joins: two
 unnamed prototype arguments and one parenthesized `return`.
-2,133 to 2,194 with the speed series: 33 prototype arguments without a
+2,133 to 2,195 with the speed series: 34 prototype arguments without a
 name, seven `return (x);`, eighteen continuation lines indented by four
 spaces and one positive `ENOMEM`, all the tree's BSD style in code the
 series wrote, less one typedef; and in two files that already had each, a
