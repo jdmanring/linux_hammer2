@@ -505,8 +505,9 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	hammer2_inode_t *ip1 = xop->ip1;
 	hammer2_pfs_t *fpmp = ip1->pmp;	/* Linux: the audit's counters */
 	uint32_t front = 0;
-	uint32_t mask;
+	uint32_t mask, todo;	/* Linux: todo */
 	int i, withdrawn;	/* Linux: withdrawn */
+	int several;	/* Linux */
 	int replica, own;	/* Linux: R1 */
 #if defined(HAMMER2_LOCKDEBUG)
 	uint32_t skipped = 0;	/* Linux: sync_slave_nofront */
@@ -618,7 +619,13 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	/* Linux: a holder's as well, whose term may end before its check */
 	if (replica || READ_ONCE(ip1->pmp->lease_holder))
 		xop->cluster.flags |= HAMMER2_CLUSTER_LEASEONE;
-	hammer2_spin_sh(&ip1->cluster_spin);
+	/*
+	 * Linux: the lock makes the set of several elements one reading.  A
+	 * lone element's is one pointer, and nchains only grows.
+	 */
+	several = READ_ONCE(ip1->cluster.nchains) > 1;
+	if (several)
+		hammer2_spin_sh(&ip1->cluster_spin);
 	for (i = 0; i < ip1->cluster.nchains &&
 	    i < xop->cluster.nchains; ++i) {	/* FIFOs exist to here */
 		if (replica && (own ? hammer2_pfs_bdev(ip1->pmp, i) == NULL :
@@ -626,7 +633,8 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 			xop->cluster.array[i].flags |= HAMMER2_CITEM_LEASESKIP;
 			continue;
 		}
-		if (i == notidx || ip1->cluster.array[i].chain == NULL)
+		if (i == notidx ||
+		    READ_ONCE(ip1->cluster.array[i].chain) == NULL)
 			continue;
 #if defined(HAMMER2_LOCKDEBUG)
 		/*
@@ -657,7 +665,7 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 		    desc != &hammer2_inode_sync_flush_desc &&
 		    desc != &hammer2_ipcluster_desc)
 			front |= 1U << i;
-		atomic_set_32(&xop->chk_mask, 1U << i);
+		xop->chk_mask |= 1U << i;	/* Linux: no element runs yet */
 	}
 #if defined(HAMMER2_LOCKDEBUG)
 	/*
@@ -681,12 +689,12 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	if (ip1->cluster.nchains > xop->cluster.nchains)
 		pr_notice_once("hammer2: cluster grew from %d to %d under an XOP\n",
 		    xop->cluster.nchains, ip1->cluster.nchains);
-	hammer2_spin_unsh(&ip1->cluster_spin);
+	if (several)
+		hammer2_spin_unsh(&ip1->cluster_spin);
 
-	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
-		mask = 1LLU << i;
-		if ((xop->chk_mask & mask) == 0)
-			continue;
+	for (todo = xop->chk_mask; todo; todo &= todo - 1) {	/* Linux */
+		i = __ffs(todo);
+		mask = 1U << i;
 #if defined(HAMMER2_LOCKDEBUG)
 		if ((xop->chk_mask & (mask - 1)) &&	/* Linux: xop_gap_ms */
 		    READ_ONCE(hammer2_xop_gap_ms) &&
@@ -774,6 +782,22 @@ hammer2_xop_retire(hammer2_xop_head_t *xop, uint32_t mask)
 		 * from being cleaned up.
 		 */
 		ip = xop->ip1;
+		/*
+		 * Linux: a run of calls on one inode mostly ends on the chains
+		 * the last one left here, and then there is nothing to swap.
+		 * A swap by another between the look and the use of it is the
+		 * same as one just after.
+		 */
+		prior_nchains = READ_ONCE(ip->ccache_nchains);
+		for (i = 0; prior_nchains == xop->cluster.nchains &&
+		    i < prior_nchains; ++i)
+			if (READ_ONCE(ip->ccache[i].chain) !=
+			    xop->cluster.array[i].chain)
+				break;
+		if (prior_nchains == xop->cluster.nchains &&
+		    i == prior_nchains)
+			goto cached;
+
 		hammer2_spin_ex(&ip->cluster_spin);
 		prior_nchains = ip->ccache_nchains;
 		for (i = 0; i < prior_nchains; ++i) {
@@ -798,7 +822,7 @@ hammer2_xop_retire(hammer2_xop_head_t *xop, uint32_t mask)
 				hammer2_chain_drop(chain);
 		}
 	}
-
+cached:
 	for (i = 0; i < xop->cluster.nchains; ++i) {
 		xop->cluster.array[i].flags = 0;
 		chain = xop->cluster.array[i].chain;
