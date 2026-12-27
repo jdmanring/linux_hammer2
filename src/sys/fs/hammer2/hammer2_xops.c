@@ -2192,6 +2192,7 @@ hammer2_xop_seek(hammer2_xop_t *arg, void *scratch, int clindex)
 	}
 	error = parent->error;
 #if defined(HAMMER2_LOCKDEBUG)
+	hammer2_debug_hold(xchg(&hammer2_iblock_hold_ms, 0), "inode block");
 	if (error == 0 && clindex == READ_ONCE(hammer2_seek_fail_elm))
 		error = HAMMER2_ERROR_BADBREF;
 #endif

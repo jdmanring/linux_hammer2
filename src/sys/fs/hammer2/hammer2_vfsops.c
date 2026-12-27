@@ -328,6 +328,13 @@ module_param_named(near_hold_ms, hammer2_near_hold_ms, uint, 0644);
 unsigned int hammer2_seek_hold_ms;
 module_param_named(seek_hold_ms, hammer2_seek_hold_ms, uint, 0644);
 /*
+ * XXX Linux: a hold in a seek's walk with the file's inode locked and its
+ * device block in use, so other inodes of that block can be changed and
+ * committed meanwhile.  Cleared by the walk that takes it.  Debug build only.
+ */
+unsigned int hammer2_iblock_hold_ms;
+module_param_named(iblock_hold_ms, hammer2_iblock_hold_ms, uint, 0644);
+/*
  * XXX Linux: a hold in hammer2_pfsalloc() after its walk of
  * hammer2_pfslist has found or not found the PFS, before the PFS is
  * allocated, inserted or joined, so an unmount can be aimed between the
