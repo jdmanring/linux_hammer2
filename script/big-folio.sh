@@ -8,7 +8,8 @@
 #   part     100 small writes, then 100 small mapped stores, each into a
 #            different MiB-sized part of the cached file: the file must hold
 #            them, and each hundred must write less than 24 MiB, since a store
-#            that sent its whole folio would write 64.
+#            that sent its whole folio would write 64.  Deduplication is off
+#            here: it finds a folio's unchanged blocks and sends none of them.
 #   fsx      fsx on a file of 8 MiB with calls of up to 2 MiB, beside a loop
 #            that syncs and drops the cache: every seed must pass.
 #   bad      one block of the file is overwritten on the media: a cold read
@@ -71,6 +72,7 @@ sectors() { awk "{print \$7}" /sys/block/${d#/dev/}/stat; }
 same() { cmp $r $m/f > /dev/null && echo same || echo DIFFERS; }
 hist ""; dd if=$r of=$m/f bs=1M 2> /dev/null; echo "the write made $(made) large folios"; hist "!"
 cold; hist ""; echo "read cold it is $(same)"; echo "the read made $(made) large folios"; hist "!"
+P=/sys/module/hammer2/parameters/dedup_enable; echo 0 > $P; echo "dedup $(cat $P)"
 sync; s=$(sectors)
 for k in $(seq 0 99); do
 	o=$((k % 64 * 1048576 + k / 64 * 524288 + k * 4099 % 500000))
@@ -86,6 +88,7 @@ for t in $r $m/f; do
 done
 sync; echo "mapped stores sent $((($(sectors) - s) / 2048)) MiB"; echo "after them it is $(same)"
 cold; echo "and cold $(same)"
+echo 1 > $P
 (while :; do sleep 1; sync; echo 1 > /proc/sys/vm/drop_caches; done) & bg=$!
 bad=0; n=0; hist ""
 for s in $H2_SEEDS; do
@@ -126,6 +129,7 @@ nc=$((nc + 1)); v=$(grep -Ec 'guest (read cold it is|after them it is|and cold|a
 [ "$v" = 6 ] && echo "  ok    the file held what was written at all 6 looks" || { echo "  FAIL  the file held what was written at $v looks of 6"; nf=$((nf + 1)); }
 under "100 small writes send their own blocks" "small writes"
 under "100 mapped stores send their own blocks" "mapped stores"
+want "deduplication was off for the two counts" "^  guest dedup 0$"
 want "every fsx seed passed" 'guest fsx ran [0-9]+ seeds, 0 failed, over [1-9][0-9]* large folios$'
 want "a bad block fails a read of the whole file" 'guest a read of the whole file with a bad block 1$'
 want "the bad block alone does not read" 'guest blocks as written 1023, wrong 0$'
