@@ -372,7 +372,7 @@ new.
 depth argument, `hammer2_xops.c:1964`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:2846`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:2855`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -887,8 +887,8 @@ argument.
 2,135 to 2,136 with the volume header's block taken unread: the
 parenthesized `return` of `hammer2_volhdr_folio()`.
 
-2,136 to 2,304 with the speed series. In code the series wrote, the tree's own
-BSD style: 66 prototype arguments without a name, 34 parenthesized `return`s,
+2,136 to 2,307 with the speed series. In code the series wrote, the tree's own
+BSD style: 68 prototype arguments without a name, 35 parenthesized `return`s,
 fifty lines continued with four spaces, one `EIO` and one `ENOMEM` returned
 positive, one typedef and one `static __inline`. Two are the checker's reading
 of a macro: the kernel's `DEFINE_READAHEAD()` in `hammer2_io.c`, a declaration

@@ -594,7 +594,7 @@ that, five rounds of five
 three BSD ports carry the same body, so there is no port to follow.
 
 Linux defines `fsync(2)` as durable on return, and the port's `fsync`
-therefore commits. After upstream's flush it runs the pair `->sync_fs`
+therefore commits. After the file's data is written it runs the pair `->sync_fs`
 runs, `hammer2_vfs_sync_pmp()` and then `hammer2_vfs_sync_devs()`: the
 sideq, the PFS root flushed with `HAMMER2_XOP_VOLHDR`, the volume header
 and the devices beneath it. The carried sync is called, not changed, so
@@ -867,12 +867,15 @@ the `DEFER` beside `hammer2_devvp_sync()`. A data block the allocator could
 not place never reaches the device and is its file's error alone.
 
 Concurrent callers share a commit (`hammer2_fsync_commit()`). Each takes
-a ticket once its own data and chains are flushed, and the caller holding
-the PFS's `fsync_lock` reads the newest ticket before it starts the sync;
-every ticket at or below that one belongs to a flush that ended before
-the sync began, so the sync commits it, and a caller a finished commit
-covered returns without running one. The callers sleep on a wait queue
-and not in the lock's own, as `jbd2_log_wait_commit()`'s do: in the lock's
+a ticket once its own data is written and its inode is queued and marked,
+and joins the next commit in the same step; the first to join leads it. The
+leader waits for the running commit, closes its own to newcomers and runs
+the sync, so every ticket up to then belongs to an inode marked before the
+sync began, and a caller that commit covered returns without running one.
+The commit syncs and flushes a marked inode itself. A caller that finds
+another commit running does that first for its own, beside it, since it
+could only wait; alone it would do the work twice. The callers sleep on a
+wait queue for their commit, as `jbd2_log_wait_commit()`'s do: in a lock's
 queue they spun for the length of the commit, about 45% of the processor
 time of a profile with 32 of them, and each then took the lock in turn to
 learn that it was covered. This is the group commit a
