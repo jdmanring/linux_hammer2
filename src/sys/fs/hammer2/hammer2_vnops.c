@@ -1857,11 +1857,81 @@ hammer2_block_dirty(struct inode *inode, pgoff_t first, pgoff_t next,
 }
 
 /*
+ * Linux: the block at index of a clean big folio gets a folio of its own, and
+ * the kernel splits the rest into the largest folios that fit around it.
+ *
+ * truncate_inode_pages_range() is the exported call that splits a folio, where
+ * its range covers only a part of one, and it zeroes that part.  The range
+ * here is empty, so it zeroes nothing.  It begins a page into the block, since
+ * one that ended ahead of offset 0 would mean the whole file.  The split goes
+ * down to pages in the block, whose folios are then replaced by the copy.
+ *
+ * A folio the kernel cannot split, held since it was looked at here, it drops
+ * from the cache; it is clean, and is read again.
+ */
+static bool
+hammer2_folio_cut(struct address_space *mapping, pgoff_t index)
+{
+	const unsigned int per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
+	const pgoff_t first = index & ~(pgoff_t)(per - 1);
+	const loff_t at = ((loff_t)first + 1) << PAGE_SHIFT;
+	struct folio *folio, *part;
+	unsigned int nofs;
+	bool cut = false;
+
+	part = filemap_alloc_folio(mapping_gfp_mask(mapping) | __GFP_NOWARN,
+	    HAMMER2_PBUFRADIX - PAGE_SHIFT, NULL);
+	if (part == NULL)
+		return (false);
+
+	filemap_invalidate_lock(mapping);
+	folio = filemap_lock_folio(mapping, first);
+	if (IS_ERR(folio))
+		goto unlock;
+	folio_wait_writeback(folio);
+	if (hammer2_folio_big(folio) && folio_test_uptodate(folio) &&
+	    !folio_test_dirty(folio)) {
+		unmap_mapping_pages(mapping, folio->index,
+		    folio_nr_pages(folio), false);
+		if (!folio_test_dirty(folio) &&	/* by a mapped store */
+		    folio_ref_count(folio) == folio_nr_pages(folio) + 1) {
+			memcpy_from_folio(folio_address(part), folio,
+			    offset_in_folio(folio, (loff_t)first << PAGE_SHIFT),
+			    HAMMER2_PBUFSIZE);
+			cut = true;
+		}
+	}
+	folio_unlock(folio);
+	folio_put(folio);
+	if (!cut)
+		goto unlock;
+	truncate_inode_pages_range(mapping, at, at - 1);
+	/* dirtied since the lock was let go, it is refused here and stays */
+	cut = invalidate_inode_pages2_range(mapping, first,
+	    first + per - 1) == 0;
+	if (cut) {
+		folio_mark_uptodate(part);
+		nofs = memalloc_nofs_save();
+		if (filemap_add_folio(mapping, part, first,
+		    mapping_gfp_mask(mapping)) == 0)
+			folio_unlock(part);
+		memalloc_nofs_restore(nofs);
+	}
+unlock:
+	filemap_invalidate_unlock(mapping);
+	folio_put(part);
+	return (cut);
+}
+
+/*
  * Linux: put block folios in the place of the clean big folio at index, ahead
  * of a change to a part of it, the bytes start to end.  A folio is dirty as a
  * whole, so the change would otherwise send all its blocks to new places on
- * the media.  The kernel splits a folio of its own accord alone and exports
- * no call for it, so the bytes are copied.  True where it was done.
+ * the media.  True where it was done.
+ *
+ * hammer2_folio_cut() puts a folio in the place of the one block changed.  A
+ * folio a fault holds is copied whole instead, since the kernel splits none
+ * that is held.
  *
  * The invalidate lock taken here keeps a read or a fault from making a folio
  * in the range: one made after the big one went, then written and let go,
@@ -1892,6 +1962,8 @@ hammer2_folio_break(struct address_space *mapping, pgoff_t index,
 	folio_put(folio);
 	if (n == 0)
 		return (false);
+	if (held == 0)
+		return (hammer2_folio_cut(mapping, index));
 
 	for (; got < n; got++) {
 		part[got] = filemap_alloc_folio(mapping_gfp_mask(mapping) |
