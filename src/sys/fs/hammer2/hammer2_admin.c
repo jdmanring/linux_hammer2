@@ -190,10 +190,7 @@ hammer2_xop_alloc(hammer2_inode_t *ip, int flags)
 	xop->head.ip1 = ip;
 	xop->head.flags = flags;
 
-	if (flags & HAMMER2_XOP_MODIFYING)
-		xop->head.mtid = hammer2_trans_sub(ip->pmp);
-	else
-		xop->head.mtid = 0;
+	xop->head.mtid = 0;	/* XXX Linux: drawn at the start, see there */
 
 	xop->head.cluster.nchains = ip->cluster.nchains;
 	xop->head.cluster.pmp = ip->pmp;
@@ -560,7 +557,8 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	if (withdrawn)
 		HAMMER2_XOP_WITHDRAW(1);
 	/*
-	 * XXX Linux: an ordered XOP's tid is drawn again under the order.  A
+	 * XXX Linux: a modifying XOP's tid is drawn here, an ordered one's
+	 * under the order, where DragonFly draws it at the allocation.  A
 	 * block write runs with no inode lock, so with the allocation's the
 	 * inode could be synced and flushed at a later tid between the two,
 	 * and the block then land under it at the older: the inode's
@@ -575,7 +573,7 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 * next flush, and the inode is stamped again at the next sync
 	 * (hammer2_writepages()).
 	 */
-	if (desc->ordered && xop->mtid) {
+	if (xop->flags & HAMMER2_XOP_MODIFYING) {
 		xop->mtid = hammer2_trans_sub(ip1->pmp);
 		if (desc == &hammer2_strategy_write_desc)
 			HAMMER2_DEBUG_WRITE_TID(ip1, &xop->mtid);
@@ -784,7 +782,10 @@ hammer2_xop_retire(hammer2_xop_head_t *xop, uint32_t mask)
 		}
 		for (i = 0; i < xop->cluster.nchains; ++i) {
 			ip->ccache[i] = xop->cluster.array[i];
-			if (ip->ccache[i].chain)
+			if (i < prior_nchains &&
+			    dropch[i] == ip->ccache[i].chain)
+				dropch[i] = NULL;	/* XXX Linux: kept */
+			else if (ip->ccache[i].chain)
 				hammer2_chain_ref(ip->ccache[i].chain);
 		}
 		ip->ccache_nchains = i;
