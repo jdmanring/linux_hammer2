@@ -1361,6 +1361,20 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 			    chain->data->ipdata.meta.pfs_inum + 1));
 
 		/*
+		 * XXX Linux: a pass's snapshot also writes the root's settings
+		 * from memory to every element, and those were the first
+		 * joined element's: a SLAVE that was away put an old mode over
+		 * the MASTER's.  Until a mount reads them they are a local
+		 * MASTER's, of two the one changed last.
+		 */
+		if (ripdata && !hammer2_dev_is_conn(chain->hmp) &&
+		    (pmp->flags & HAMMER2_PMPF_ROOTREAD) == 0 &&
+		    pmp->pfs_types[j] == HAMMER2_PFSTYPE_MASTER &&
+		    (iroot->meta.pfs_type != HAMMER2_PFSTYPE_MASTER ||
+		    iroot->meta.ctime < ripdata->meta.ctime))
+			iroot->meta = ripdata->meta;
+
+		/*
 		 * If the PFS is already mounted we must account
 		 * for the mount_count here.
 		 */
