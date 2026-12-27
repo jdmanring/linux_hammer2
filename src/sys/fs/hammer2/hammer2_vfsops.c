@@ -4234,7 +4234,7 @@ hammer2_reconfigure(struct fs_context *fc)
 		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
 			hmp = hammer2_pfs_bdev(pmp, i);
 			if (hmp)
-				hammer2_ahead_set(hmp, READ_ONCE(hmp->ahead_on));
+				hammer2_ahead_return_all(hmp);
 		}
 		hammer2_lk_unlock(&hammer2_mntlk);
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);

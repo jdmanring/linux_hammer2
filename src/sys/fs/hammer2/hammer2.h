@@ -1863,6 +1863,7 @@ void hammer2_xop_inode_flush(hammer2_xop_t *, void *, int);
 /* hammer2_freemap.c */
 int hammer2_freemap_alloc(hammer2_chain_t *, size_t);
 void hammer2_ahead_set(hammer2_dev_t *, int);	/* Linux */
+void hammer2_ahead_return_all(hammer2_dev_t *);	/* Linux */
 hammer2_off_t hammer2_dev_free(hammer2_dev_t *);	/* Linux */
 int hammer2_freemap_adjust(hammer2_dev_t *, hammer2_blockref_t *, int);
 

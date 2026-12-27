@@ -61,6 +61,17 @@ static int hammer2_freemap_iterate(hammer2_chain_t **, hammer2_chain_t **,
     hammer2_fiterate_t *);
 
 /*
+ * Linux: what the freemap handed out.  The types have a lock each.
+ */
+static void
+hammer2_alloc_count_bytes(const hammer2_blockref_t *bref, size_t bytes)
+{
+	__atomic_fetch_add(bref->type == HAMMER2_BREF_TYPE_DATA ?
+	    &hammer2_alloc_data_bytes : &hammer2_alloc_meta_bytes, bytes,
+	    __ATOMIC_RELAXED);
+}
+
+/*
  * Calculate the device offset for the specified FREEMAP_NODE or FREEMAP_LEAF
  * bref.  Return a combined media offset and physical size radix.  Freemap
  * chains use fixed storage offsets in the 4MB reserved area at the
@@ -176,7 +187,7 @@ hammer2_freemap_alloc(hammer2_chain_t *chain, size_t bytes)
 	hammer2_chain_t *parent;
 	hammer2_tid_t mtid;
 	hammer2_fiterate_t iter;
-	int radix, error;
+	int radix, error, retried = 0;	/* Linux: retried */
 	unsigned int hindex;
 
 	/*
@@ -285,12 +296,8 @@ again:
 	while (error == HAMMER2_ERROR_EAGAIN)
 		error = hammer2_freemap_try_alloc(&parent, bref, radix, &iter,
 		    mtid, ah);
-	if (error == 0) {	/* Linux: counted under the freemap lock */
-		if (bref->type == HAMMER2_BREF_TYPE_DATA)
-			hammer2_alloc_data_bytes += bytes;
-		else
-			hammer2_alloc_meta_bytes += bytes;
-	}
+	if (error == 0)
+		hammer2_alloc_count_bytes(bref, bytes);	/* Linux */
 	hmp->freemap_relaxed |= iter.relaxed; /* heuristical, SMP race ok */
 	hmp->heur_freemap[hindex] = iter.bnext;
 	hammer2_chain_unlock(parent);
@@ -298,8 +305,10 @@ again:
 	hammer2_mtx_unlock(&ah->lock);
 
 	/* Linux: what the other types took ahead, before a refusal */
-	if (error == HAMMER2_ERROR_ENOSPC && atomic64_read(&hmp->ahead_free)) {
-		hammer2_ahead_set(hmp, READ_ONCE(hmp->ahead_on));
+	if (error == HAMMER2_ERROR_ENOSPC && retried == 0 &&
+	    atomic64_read(&hmp->ahead_free)) {
+		retried = 1;
+		hammer2_ahead_return_all(hmp);
 		hammer2_mtx_ex(&ah->lock);
 		goto again;
 	}
@@ -863,12 +872,9 @@ hammer2_ahead_alloc(hammer2_dev_t *hmp, hammer2_ahead_t *ah,
 	if (error)
 		return (error);
 	bref->data_off = key | radix;
-	if (bref->type == HAMMER2_BREF_TYPE_DATA) {
+	if (bref->type == HAMMER2_BREF_TYPE_DATA)
 		hammer2_io_dedup_set(hmp, bref);
-		hammer2_alloc_data_bytes += (size_t)1 << radix;
-	} else {
-		hammer2_alloc_meta_bytes += (size_t)1 << radix;
-	}
+	hammer2_alloc_count_bytes(bref, (size_t)1 << radix);
 	return (0);
 }
 
@@ -906,7 +912,7 @@ hammer2_ahead_return(hammer2_dev_t *hmp, hammer2_ahead_t *ah)
 	hammer2_bmap_data_t *bmap;
 	hammer2_key_t key, key_dummy;
 	int64_t avail = ah->bmap.avail;
-	int error, i;
+	int error;
 
 	key = H2FMBASE(ah->base, HAMMER2_FREEMAP_LEVEL1_RADIX);
 	parent = &hmp->fchain;
@@ -923,11 +929,12 @@ hammer2_ahead_return(hammer2_dev_t *hmp, hammer2_ahead_t *ah)
 	if (chain && error == 0) {
 		bmap = &chain->data->bmdata[(ah->base - key) >>
 		    HAMMER2_FREEMAP_LEVEL0_RADIX];
-		for (i = 0; i < HAMMER2_BMAP_ELEMENTS; ++i)
-			bmap->bitmapq[i] &=
-			    ~hammer2_bitmap_free(ah->bmap.bitmapq[i]);
-		bmap->avail = avail;
-		bmap->linear = ah->bmap.linear;
+		/*
+		 * Whole: nothing else changes a segment that is taken, and a
+		 * chunk a bulkfree had staged is allocated again by the small
+		 * block that was packed into it.
+		 */
+		*bmap = ah->bmap;
 		chain->bref.check.freemap.bigmask = (uint32_t)-1;
 		hammer2_ahead_count(hmp, -avail);
 	} else {
@@ -945,6 +952,24 @@ hammer2_ahead_return(hammer2_dev_t *hmp, hammer2_ahead_t *ah)
 }
 
 /*
+ * Linux: give back every segment there is.
+ */
+void
+hammer2_ahead_return_all(hammer2_dev_t *hmp)
+{
+	hammer2_ahead_t *ah;
+	int i;
+
+	for (i = 0; i < HAMMER2_FREEMAP_HEUR_TYPES; ++i) {
+		ah = &hmp->ahead[i];
+		hammer2_mtx_ex(&ah->lock);
+		if (ah->base)
+			hammer2_ahead_return(hmp, ah);
+		hammer2_mtx_unlock(&ah->lock);
+	}
+}
+
+/*
  * Linux: allow segments to be taken ahead or not, and give back every one
  * there is.  A bulkfree and the recovery compare the freemap with the tree,
  * and a device that is let go, or whose mount turns read-only, leaves nothing
@@ -953,17 +978,8 @@ hammer2_ahead_return(hammer2_dev_t *hmp, hammer2_ahead_t *ah)
 void
 hammer2_ahead_set(hammer2_dev_t *hmp, int on)
 {
-	hammer2_ahead_t *ah;
-	int i;
-
 	WRITE_ONCE(hmp->ahead_on, on);
-	for (i = 0; i < HAMMER2_FREEMAP_HEUR_TYPES; ++i) {
-		ah = &hmp->ahead[i];
-		hammer2_mtx_ex(&ah->lock);
-		if (ah->base)
-			hammer2_ahead_return(hmp, ah);
-		hammer2_mtx_unlock(&ah->lock);
-	}
+	hammer2_ahead_return_all(hmp);
 }
 
 /*

@@ -12,7 +12,9 @@
 #            tree's own old blocks account for.  A second set of files is
 #            written after two bulkfrees, the volume is unmounted and mounted,
 #            and the next bulkfree finds less than 200 blocks to stage: the
-#            unmount gave the segments back.  Then 900 MiB of data and 3,000
+#            unmount gave the segments back.  Six rounds of a 6 MiB file
+#            written and removed and two bulkfrees must leave the free count
+#            where the first round did.  Then 900 MiB of data and 3,000
 #            small files are written, and every set must read as written.
 #
 # H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's kernel.
@@ -82,7 +84,14 @@ hammer2 bulkfree $m > /dev/null 2>&1 || b=1; sync
 mkdir $m/b; for k in $(seq 40); do head -c $((k * 617)) /dev/urandom > $m/b/f$k; done; (cd $m/b; sha256sum f* > ../SUMS.b); sync
 umount $m && mount -t hammer2 $d@ROOT $m || echo "remount failed"
 hammer2 bulkfree $m > /dev/null 2>&1 || b=1; sync; echo "the unmount left $(staged) blocks to stage"
-echo "three bulkfrees status $b"
+avail() { stat -f -c %f $m; }
+for r in 0 1 2 3 4 5; do
+	dd if=/dev/urandom of=$m/round bs=1M count=6 2> /dev/null; sync; rm $m/round; sync
+	hammer2 bulkfree $m > /dev/null 2>&1 || b=1; sync; hammer2 bulkfree $m > /dev/null 2>&1 || b=1; sync
+	[ $r = 0 ] && f0=$(avail)
+done
+echo "five rounds moved the free count by $(($(avail) - f0)) blocks"
+echo "every bulkfree status $b"
 mkdir $m/c; dd if=/dev/urandom of=$m/big bs=1M count=900 2> /dev/null
 for k in $(seq 3000); do head -c $((k + 600)) /dev/urandom > $m/c/f$k; done; (cd $m/c; sha256sum f* > ../SUMS.c)
 sync; umount $m && mount -t hammer2 $d@ROOT $m || echo "remount failed"
@@ -102,7 +111,8 @@ n() { sed -n "s/^  guest the $1 left \([0-9]*\) blocks.*/\1/p" "$T"; }
 left=$(n cut) um=$(n unmount)
 want "every file saved before the cut is whole" 'guest after the cut 200 of 200 whole$'
 nc=$((nc + 1)); [ "${um:-9999}" -lt 200 ] && echo "  ok    the unmount gave the segments back" || { echo "  FAIL  the unmount left ${um:-no} blocks allocated that no block uses"; nf=$((nf + 1)); }
-want "no bulkfree failed" 'guest three bulkfrees status 0$'
+want "rounds of a file and two bulkfrees leave the free count within 2 MiB" 'guest five rounds moved the free count by -?([0-9]|[12][0-9]|3[0-2]) blocks$'
+want "no bulkfree failed" 'guest every bulkfree status 0$'
 want "every set reads as written at the end" 'guest at the end 200 40 3000 whole$'
 want "fsck_hammer2 passes" 'host fsck 0$'
 want "umount returned 0" 'guest umount 0$'
