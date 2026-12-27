@@ -838,7 +838,9 @@ hammer2_io_putfast(hammer2_io_t *dio)
  * and its writeback sends all of it for a 1 KiB inode or one 16 KiB table.
  * The device mapping's writeback writes the dirty buffers of a folio, of
  * whatever size they are, so a folio of which part changed is given buffers
- * of 4 KiB and those of the part are marked.  No part named is the whole
+ * and those of the part are marked.  Each dirty buffer is a request of its
+ * own until the block layer merges them, so the buffers are the largest that
+ * hold nothing else: a table of 16 KiB is one.  No part named is the whole
  * block, and so is a folio dirty without buffers.
  */
 #define HAMMER2_DIO_PARTSIZE	4096
@@ -854,6 +856,25 @@ hammer2_io_setpart(hammer2_io_t *dio, hammer2_off_t lbase, int lsize)
 	    off / HAMMER2_DIO_PARTSIZE);
 }
 
+/* The largest size of which each aligned piece is all named, or not at all. */
+static unsigned int
+hammer2_io_partsize(uint32_t parts)
+{
+	unsigned int n, i;
+	uint32_t m;
+
+	for (n = HAMMER2_DIO_PARTS / 2; n > 1; n /= 2) {
+		for (i = 0; i < HAMMER2_DIO_PARTS; i += n) {
+			m = parts & GENMASK(i + n - 1, i);
+			if (m && m != GENMASK(i + n - 1, i))
+				break;
+		}
+		if (i == HAMMER2_DIO_PARTS)
+			break;
+	}
+	return (n * HAMMER2_DIO_PARTSIZE);
+}
+
 /*
  * Mark the folio dirty where the dio is.  dio->lock is held, and it orders
  * ahead of the folio's lock here as in folio_mark_dirty_lock().
@@ -863,11 +884,11 @@ hammer2_io_mark(hammer2_io_t *dio, struct folio *folio)
 {
 	struct buffer_head *bh, *head;
 	uint32_t parts = dio->parts;
+	unsigned int size = hammer2_io_partsize(parts), i = 0, n;
 
 	if (parts == 0 || parts == GENMASK(HAMMER2_DIO_PARTS - 1, 0) ||
 	    folio_size(folio) != HAMMER2_PBUFSIZE ||
-	    bdev_logical_block_size(file_bdev(dio->bdev_file)) >
-	    HAMMER2_DIO_PARTSIZE) {
+	    bdev_logical_block_size(file_bdev(dio->bdev_file)) > size) {
 		if (!folio_test_dirty(folio) || folio_buffers(folio))
 			folio_mark_dirty_lock(folio);
 		return;
@@ -876,18 +897,18 @@ hammer2_io_mark(hammer2_io_t *dio, struct folio *folio)
 	folio_lock(folio);
 	head = folio_buffers(folio);
 	if (!folio_test_dirty(folio) && (head == NULL ||
-	    (head->b_size != HAMMER2_DIO_PARTSIZE &&
-	    try_to_free_buffers(folio))))
-		create_empty_buffers(folio, HAMMER2_DIO_PARTSIZE,
-		    BIT(BH_Uptodate));
+	    (head->b_size != size && try_to_free_buffers(folio))))
+		create_empty_buffers(folio, size, BIT(BH_Uptodate));
 	bh = head = folio_buffers(folio);
-	if (head == NULL || head->b_size != HAMMER2_DIO_PARTSIZE) {
+	if (head == NULL) {
 		folio_mark_dirty(folio);
 	} else {
+		/* Buffers kept from before may be larger than the part. */
+		n = head->b_size / HAMMER2_DIO_PARTSIZE;
 		do {
-			if (parts & 1)
+			if (parts & GENMASK(i + n - 1, i))
 				mark_buffer_dirty(bh);
-			parts >>= 1;
+			i += n;
 			bh = bh->b_this_page;
 		} while (bh != head);
 	}
