@@ -477,7 +477,11 @@ hammer2_io_buf_put(hammer2_io_t *dio, char *buf, int flush)
 	    index + (dio->psize >> PAGE_SHIFT) - 1);
 }
 
-static void
+/*
+ * The block's folio when it is in memory whole, with a reference, and NULL
+ * otherwise, a window read ahead of it where the hints ask for one.
+ */
+static struct folio *
 hammer2_io_readahead(hammer2_io_t *dio)
 {
 	struct address_space *mapping = hammer2_io_mapping(dio);
@@ -487,13 +491,17 @@ hammer2_io_readahead(hammer2_io_t *dio)
 
 	hint = dio->btype == HAMMER2_BREF_TYPE_DATA ?
 	    hammer2_cluster_data_read : hammer2_cluster_meta_read;
-	if (hint < 1 || dio->ra->ra_pages == 0)
-		return;
 	folio = filemap_get_folio(mapping, index);
 	if (!IS_ERR(folio)) {
+		if (folio_test_uptodate(folio)) {
+			folio_mark_accessed(folio);
+			return (folio);
+		}
 		folio_put(folio);
-		return;
+		return (NULL);
 	}
+	if (hint < 1 || dio->ra->ra_pages == 0)
+		return (NULL);
 	{
 		DEFINE_READAHEAD(ractl, NULL, dio->ra, mapping, index);
 
@@ -511,6 +519,7 @@ hammer2_io_readahead(hammer2_io_t *dio)
 		 */
 		page_cache_sync_ra(&ractl, dio->psize >> PAGE_SHIFT);
 	}
+	return (NULL);
 }
 
 static int
@@ -531,9 +540,10 @@ hammer2_bread(hammer2_dev_t *hmp, hammer2_io_t *dio)
 		memalloc_nofs_restore(nofs);
 		return (error);
 	}
-	hammer2_io_readahead(dio);
-	folio = mapping_read_folio_gfp(hammer2_io_mapping(dio),
-	    hammer2_io_index(dio), hammer2_io_gfp(dio));
+	folio = hammer2_io_readahead(dio);	/* in memory: found once */
+	if (folio == NULL)
+		folio = mapping_read_folio_gfp(hammer2_io_mapping(dio),
+		    hammer2_io_index(dio), hammer2_io_gfp(dio));
 	if (IS_ERR(folio) && PTR_ERR(folio) == -ENOMEM)	/* Linux */
 		error = hammer2_io_buf_get(dio, 1, 0);
 	memalloc_nofs_restore(nofs);

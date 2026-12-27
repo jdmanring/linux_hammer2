@@ -46,6 +46,7 @@
 #include <linux/slab.h>
 #include <linux/list_lru.h>	/* Linux: hammer2_chain_keepable() */
 #include <linux/shrinker.h>
+#include <linux/swap.h>	/* folio_mark_accessed() */
 #include <linux/rwsem.h>
 #include <linux/lockdep.h>
 #include <linux/atomic.h>
