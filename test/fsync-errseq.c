@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * fsync-errseq <dir> <fail-cmd> <heal-cmd> orig|484|seek same|other [<ready-cmd>]:
+ * fsync-errseq <dir> <fail-cmd> <heal-cmd> orig|484|seek same|other|mode [<ready-cmd>]:
  * what each descriptor is told after one fsync fails on the device.
  * script/fsync-errseq.sh runs it, on HAMMER2 and on ext4 over one dm
  * target, and has the readings.
@@ -35,7 +35,9 @@
  * thing to need the device is the inode's own update in the flush.  With
  * "other" the rewrite is the letter's capital, the data block needs a new
  * allocation, and the bytes on the media afterwards say which write they
- * are.  Each result prints as "<step> <rc> <errno name>", the
+ * are.  With "mode" there is no rewrite but an fchmod(2), so the inode's
+ * update comes first whatever the volume remembers of its blocks: a
+ * bulkfree in <ready-cmd> forgets them all.  Each result prints as "<step> <rc> <errno name>", the
  * name "-" for a call that returned 0.  Each step's name is also written
  * to the trace marker before its call when tracefs is mounted, so a
  * kernel trace of the run can be read by step.  Exit 2 means the sequence
@@ -50,9 +52,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int mark = -1;
+static int mode;	/* change a file's mode in place of its bytes */
 
 static void
 at(const char *step)
@@ -68,7 +72,21 @@ put(const char *step, int rc)
 	fflush(stdout);
 }
 
-/* Open <dir>/<n>, and unless read-only write one page of <fill> at 0. */
+/* One page of <fill> at 0 over what is there, or the mode in its place. */
+static void
+change(int fd, int fill)
+{
+	char b[4096];
+
+	memset(b, fill, sizeof(b));
+	if (mode ? fchmod(fd, 0600) : pwrite(fd, b, sizeof(b), 0) !=
+	    (ssize_t)sizeof(b)) {
+		perror(mode ? "fchmod" : "pwrite");
+		exit(2);
+	}
+}
+
+/* Open <dir>/<n>, and write one page of <fill> at 0 where one is given. */
 static int
 mk(const char *dir, const char *n, int flags, int fill)
 {
@@ -81,7 +99,7 @@ mk(const char *dir, const char *n, int flags, int fill)
 		perror(p);
 		exit(2);
 	}
-	if ((flags & O_ACCMODE) == O_RDONLY)
+	if (fill == 0)
 		return (fd);
 	memset(b, fill, sizeof(b));
 	if (pwrite(fd, b, sizeof(b), 0) != (ssize_t)sizeof(b)) {
@@ -117,7 +135,8 @@ seq484(char **v, int other)
 	close(fd);
 	ready(v);
 	run(v[2]);
-	fd = mk(v[1], "s", O_RDWR, other ? 'S' : 's');
+	fd = mk(v[1], "s", O_RDWR, 0);
+	change(fd, other ? 'S' : 's');
 	at("fdatasync-failing"); put("fdatasync-failing", fdatasync(fd));
 	close(fd);
 	run(v[3]);
@@ -200,17 +219,17 @@ seqseek(char **v)
 int
 main(int c, char **v)
 {
-	char buf[4096];
 	int A, B, C, D, other;
 
 	if ((c != 6 && c != 7) || (strcmp(v[4], "orig") && strcmp(v[4], "484") &&
 	    strcmp(v[4], "seek")) ||
-	    (strcmp(v[5], "same") && strcmp(v[5], "other"))) {
+	    (strcmp(v[5], "same") && strcmp(v[5], "other") && strcmp(v[5], "mode"))) {
 		fprintf(stderr, "usage: fsync-errseq dir fail-cmd heal-cmd "
-		    "orig|484|seek same|other [ready-cmd]\n");
+		    "orig|484|seek same|other|mode [ready-cmd]\n");
 		return (2);
 	}
 	other = !strcmp(v[5], "other");
+	mode = !strcmp(v[5], "mode");
 	mark = open("/sys/kernel/tracing/trace_marker", O_WRONLY);
 	if (!strcmp(v[4], "484"))
 		return (seq484(v, other));
@@ -223,11 +242,7 @@ main(int c, char **v)
 	put("setup-fsync-b", fsync(B));
 	put("setup-fsync-c", fsync(C));
 	ready(v);
-	memset(buf, other ? 'B' : 'b', sizeof(buf));
-	if (pwrite(B, buf, sizeof(buf), 0) != (ssize_t)sizeof(buf)) {
-		perror("pwrite");
-		return (2);
-	}
+	change(B, other ? 'B' : 'b');
 	run(v[2]);
 	at("fsync-B-failing"); put("fsync-B-failing", fsync(B));
 	run(v[3]);

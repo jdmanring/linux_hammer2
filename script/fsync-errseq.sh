@@ -18,8 +18,9 @@
 #           and fails, which is the flakey arms' case. So each sequence
 #           runs a bulkfree ahead of the failure, which gives that space
 #           back, and takes the freemap's zone, the first 4 MiB, out of the
-#           cache.  The files' blocks stay cached: the same bytes written
-#           again are found there, and the names are read back by an ls.
+#           cache; the names are read back by an ls.  A bulkfree forgets
+#           which blocks hold which bytes, so the same bytes written
+#           again would need a block: HAMMER2's rewrite is an fchmod(2).
 #   flakey  dm-flakey error_writes: writes fail and reads pass, so the
 #           fsync's commit loses blocks. A failed write puts the device
 #           in error (hammer2_devvp_sync()): no volume header is written
@@ -42,11 +43,11 @@
 #           before the write that fails, so its tree has one.
 #
 # Under the error target the rewrite's bytes decide which write meets the
-# device. error-484 and error-orig rewrite the bytes already there, as the
-# xfstests case does: the block deduplicates, nothing is allocated for it,
-# and the failure is the inode's update in the flush, which names no file
-# to the block layer. error-data runs orig with other bytes: the data
-# block's allocation fails in the file's own writeback, and the error is
+# device. error-484 and error-orig change a mode on HAMMER2 and rewrite the
+# bytes already there on ext4, as the xfstests case does: no data block is
+# allocated, and HAMMER2's failure is the inode's update in the flush, which
+# names no file to the block layer. error-data runs orig with other bytes:
+# the data block's allocation fails in the file's own writeback, and the error is
 # the file's, as a failed page write is ext4's. The flakey arms write
 # other bytes, so the media says which write it holds. Which write failed
 # is read from the log and not assumed: the strategy layer prints a line
@@ -182,7 +183,8 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 			[ $p2 = 0 ] || umount /mnt/es3 2>/dev/null
 		}
 		echo "h2es-arm $arm $fs" > /dev/kmsg
-		/tmp/fsync-errseq /mnt/es /tmp/es-fail /tmp/es-heal $seq $fill $give 2>&1 | sed "s/^/$arm $fs /"
+		how=$fill; [ -n "$give" ] && [ $fill = same ] && how=mode
+		/tmp/fsync-errseq /mnt/es /tmp/es-fail /tmp/es-heal $seq $how $give 2>&1 | sed "s/^/$arm $fs /"
 		[ $seq = seek ] && {
 			cp /mnt/es/h /tmp/es-h; echo "$arm $fs cp-rc $?"
 			cmp -s /mnt/es/h /tmp/es-h; echo "$arm $fs cp-cmp $?"
