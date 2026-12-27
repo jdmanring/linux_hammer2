@@ -16,8 +16,10 @@
 #           on working. The read is the freemap's, and an allocator that
 #           holds space it took ahead does without it: the write goes out
 #           and fails, which is the flakey arms' case. So each sequence
-#           runs a bulkfree and drops the caches ahead of the failure,
-#           which gives that space back and leaves the freemap to be read.
+#           runs a bulkfree ahead of the failure, which gives that space
+#           back, and takes the freemap's zone, the first 4 MiB, out of the
+#           cache.  The files' blocks stay cached: the same bytes written
+#           again are found there, and the names are read back by an ls.
 #   flakey  dm-flakey error_writes: writes fail and reads pass, so the
 #           fsync's commit loses blocks. A failed write puts the device
 #           in error (hammer2_devvp_sync()): no volume header is written
@@ -164,7 +166,7 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 		fi
 		printf '#!/bin/sh\ndmsetup suspend --nolockfs h2es && dmsetup load h2es --table "%s" && dmsetup resume h2es\n' "$bad" > /tmp/es-fail
 		printf '#!/bin/sh\ndmsetup suspend --nolockfs h2es && dmsetup load h2es --table "%s" && dmsetup resume h2es\n' "$ok" > /tmp/es-heal
-		printf '#!/bin/sh\nhammer2 bulkfree /mnt/es > /dev/null && sync -f /mnt/es && echo 3 > /proc/sys/vm/drop_caches\n' > /tmp/es-give
+		printf '#!/bin/sh\nhammer2 bulkfree /mnt/es > /dev/null && sync -f /mnt/es && echo 2 > /proc/sys/vm/drop_caches && dd if=/dev/mapper/h2es of=/dev/null bs=1M count=4 iflag=nocache 2> /dev/null && ls -l /mnt/es > /dev/null\n' > /tmp/es-give
 		chmod +x /tmp/es-fail /tmp/es-heal /tmp/es-give
 		give=
 		[ $fs = hammer2 ] && [ $tgt = error ] && give=/tmp/es-give

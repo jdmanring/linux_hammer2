@@ -200,7 +200,7 @@ G
 	step direct <<'G'
 P=/sys/module/hammer2/parameters
 [ -e $P/synclk_hold_ms ] && [ -e $P/write_hold_ms ] || { echo "the module lacks a hold"; exit 1; }
-head -c 4194304 /dev/urandom > direct && sync -f . && head -c 65536 /dev/urandom > /tmp/h2new || { echo "no file"; exit 1; }
+dd if=/dev/urandom of=direct bs=1M count=4 2> /dev/null && sync -f . && head -c 65536 /dev/urandom > /tmp/h2new || { echo "no file"; exit 1; }
 seen() { i=0; until dmesg | grep -q "$1"; do [ $i -lt 100 ] || { echo "no line: $1"; exit 1; }; sleep 0.1; i=$((i+1)); done; }
 echo 3000 > $P/write_hold_ms
 xfs_io -c 'pwrite -b 64k -i /tmp/h2new 0 64k' -c 'sync_range -w 0 64k' direct > /dev/null 2>&1 &
