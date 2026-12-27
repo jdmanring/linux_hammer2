@@ -2839,3 +2839,9 @@ indirect block of its own, for 128 of them, while its parent has a slot for
 one (`HAMMER2_INSERT_RUN`). A lookup reads a file's number from the
 directory entry in the parent's table and makes no chain for the entry
 (`HAMMER2_LOOKUP_NODIRENT`).
+
+A file's own index blocks are DragonFly's 16 KiB. A save writes the whole
+block to change one entry of it, so 4 KiB and 8 KiB were both built. They
+wrote 19 and 15 percent less for a small `fsync(2)`, and both were taken
+out: a cold read of 4 KiB cost its caller 11 and 9 percent more
+instructions, and the `fsync(2)` itself 6 and 3.6 percent more.

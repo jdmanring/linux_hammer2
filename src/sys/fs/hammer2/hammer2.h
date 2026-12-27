@@ -430,8 +430,6 @@ struct hammer2_chain {
 #define HAMMER2_INSERT_RUN_RADIX	(HAMMER2_IND_RADIX_NOM - \
 					HAMMER2_BLOCKREF_RADIX)	/* Linux */
 
-#define HAMMER2_IND_BYTES_FILE	8192	/* Linux: a new index block of a file */
-
 /*
  * Flags passed to hammer2_freemap_adjust().
  */
