@@ -437,6 +437,15 @@ names the blocks that fail. A read-only mount stays read-only: a remount to
 read-write is refused as well. The same step runs, and can refuse, when a
 second filesystem on the volume is the first to be mounted for writing.
 
+### When the disk loses a write
+
+A write the disk answers with an error stops the volume. The kernel log says
+"a write failed", nothing more is saved, and every `fsync` answers `EIO`, one
+on a file opened afterwards too; the first `syncfs` or `sync -f` makes the
+mount read-only. What the last save that returned 0 covered is on the disk.
+Unmount, look at the disk, and mount again: the volume goes on from that save.
+Only that volume stops.
+
 ### What a save guarantees
 
 What is still there after a loss, by what the program was told. Two and
@@ -453,12 +462,14 @@ device alone.
 | a plain write, `rename` or `close` returned 0 and nothing was synced | in memory: a crash may lose about the last 30 s | the same, and a writer that is replaced after its loss keeps what the other had copied and no more | the same |
 | `umount` returned | on that host's device | on the writer's device; the other has what its last pass copied, so run `sync -f` first | the same |
 
-On one host without a lease, an `fsync` saves the file, its name, and what
-was changed together with them, such as the other files made in its directory
-since the last save. A change to an unrelated file waits for its own `fsync`,
-for `sync`, or for the 30 s commit, as on other Linux filesystems. A program
-that renames a directory and needs the new name after a crash syncs the parent
-directory: an `fsync` of an old file inside it may leave the old name.
+On one host without a lease, an `fsync` of a file saves the file, its name, and
+what was changed together with them, such as the other files made in its
+directory since the last save. A change to an unrelated file waits for its own
+`fsync`, for `sync`, or for the 30 s commit; ext4 and XFS also save the names
+changed elsewhere before it. An `fsync` of a directory saves every name made,
+moved or removed before it on that filesystem. A program that renames a
+directory and needs the new name after a crash syncs the parent directory: an
+`fsync` of an old file inside it may leave the old name.
 
 A device that acknowledges a cache flush it did not perform breaks every
 row. So does a device put back from an older image (above). The rows are

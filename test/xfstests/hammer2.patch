@@ -79,7 +79,7 @@ index 0000000..fabef53
 +# reports `hammer2`; it is consumed here, not redefined, since redefining
 +# it would replace the generic one for every filesystem.
 diff --git a/common/rc b/common/rc
-index 8add0ee..4ab0468 100644
+index 8add0ee..aa8f3a6 100644
 --- a/common/rc
 +++ b/common/rc
 @@ -1022,6 +1022,10 @@ _scratch_mkfs()
@@ -122,3 +122,15 @@ index 8add0ee..4ab0468 100644
  	*)
  		;;
  	esac
+@@ -4213,6 +4232,11 @@ _require_fs_survives_data_write_eio()
+ 			_notrun "zoned XFS shuts down on data write EIO"
+ 		fi
+ 		;;
++	hammer2)
++		# A lost block may be named by a parent in memory, so the
++		# volume commits nothing more and every later fsync says so.
++		_notrun "HAMMER2 stops the volume on data write EIO"
++		;;
+ 	esac
+ }
+ 

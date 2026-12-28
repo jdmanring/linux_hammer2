@@ -39,6 +39,10 @@
 # batch where every test named is expunged is COULD-NOT-RUN rather than a
 # pass. H2_XFSTESTS_EXCLUDE names another list, or none to run them all.
 #
+# H2_DM_FLAKEY names a dm-flakey.ko built for the guest's kernel, whose own
+# configuration has none: without it the tests that cut a volume off from its
+# disk are skipped, and a run of the quick group passes with none of them read.
+#
 # Exit 2 without the guest, the clone, newfs_hammer2 or a kernel tree, and
 # 1 on any test that failed. A test xfstests skips is neither.
 set -u
@@ -121,6 +125,9 @@ ssh "$GUEST_SSH" 'rm -rf /root/h2xfstests; mkdir -p /root/h2xfstests' &&
 tar -C "$work" -cf - . | ssh "$GUEST_SSH" 'tar -C /root/h2xfstests -xf -' &&
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" || {
 	echo "xfstests: COULD-NOT-RUN: copy to the guest failed" >&2; exit 2; }
+[ -z "${H2_DM_FLAKEY:-}" ] || { scp -q "$H2_DM_FLAKEY" "$GUEST_SSH:/tmp/dm-flakey.ko" &&
+ssh "$GUEST_SSH" 'modprobe dm_mod; [ -d /sys/module/dm_flakey ] || insmod /tmp/dm-flakey.ko'; } || {
+	echo "xfstests: COULD-NOT-RUN: $H2_DM_FLAKEY did not load on $GUEST" >&2; exit 2; }
 
 # The devices are found by serial, which libvirt passes through unchanged,
 # so the names below are the guest's own and cannot be another disk.
@@ -174,6 +181,7 @@ nf=0; for f in /mnt/h2xtest/*.fsxlog; do [ -f \"\$f\" ] && nf=\$((nf + 1)) && ec
 umount /mnt/h2xtest /mnt/h2xscratch 2>/dev/null
 rmmod hammer2; echo \"rmmod exit \$?\"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+echo \"volumes stopped by a failed write \$(dmesg | grep -c \"nothing more is committed\")\"
 echo \"log: bug \$(dmesg | grep -c \"kernel BUG\") oops \$(dmesg | grep -ci oops) warn \$(dmesg | grep -c \"WARNING:\") kasan \$(dmesg | grep -c \"BUG: KASAN\") ubsan \$(dmesg | grep -c \"UBSAN:\")\"" 2>&1)
 echo "  suite: $(git -C "$XFS" log -1 --format='%h %s' 2>/dev/null)"
 printf '%s\n' "$out" | sed 's/^/  /'

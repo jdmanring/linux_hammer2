@@ -572,9 +572,15 @@ in `s_bdev_wb_err`. A new error is set on the superblock, so `syncfs`
 reports it once to each descriptor, and `fsync` sets it on the file's
 mapping too, so each descriptor on that file reports it once through
 `file_check_and_advance_wb_err()`. xfstests generic/441 and generic/484
-are the readings: before this both passed over a device returning `EIO`,
+were the readings: before this both passed over a device returning `EIO`,
 because `fsync` returned with the blocks still in the device cache and
-the test had restored the device before the kernel wrote them. The cost
+the test had restored the device before the kernel wrote them. Since 1.0.185
+the first write 441 fails is a block of the file and not a read of the
+free map, so the volume stops, and a descriptor opened afterwards is told
+`EIO` where the test expects none. The suite has a rule for a filesystem
+that stops there, which the adapter names, and `fsync-errseq.sh` reads the
+rest: each descriptor told once, a volume that goes on after a failed read.
+The cost
 is that `fsync` now writes every dirty block of the device, not the
 file's own, since the DIO layer keeps no per-inode set of device ranges;
 the latency reading in `doc/history/verification-record.md` is where that
@@ -624,6 +630,9 @@ cluster of several elements, for a lease holder, after a sync that left an
 inode out for want of room, and on a device that is or was in emergency
 mode: in the last two a group is not whole by itself. `sync(2)`,
 `syncfs(2)`, a freeze, a snapshot and an unmount always commit everything.
+So does an `fsync` of a directory: a file moved from one of its
+subdirectories to a directory elsewhere shares no inode with it, and ext4
+and XFS keep that move (xfstests generic/335; Btrfs does not promise it).
 `script/commit-group.sh` makes each of these on a volume and reads a copy
 of the image as it stands after the `fsync`; its control is a module whose
 commit takes the marked groups whatever state the PFS is in. DragonFly and the BSD ports have no

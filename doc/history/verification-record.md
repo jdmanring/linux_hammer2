@@ -39752,3 +39752,165 @@ until one block met, the slave kept the lost master's 64 KiB, both passes ended
 (`p8-notes/foreign/probe/expected.md`, run k). Nine runs that did not reach an
 equal id ended with master and slave equal. The user guide says to make the
 slave's PFS again before it joins such a master.
+
+## Where the time of an operation goes, and a drop that lost a save, 2026-12-28
+
+The speed series (1.0.185): 176 commits under `src/`, one change each, merged
+as one version. Every idea, its prediction, its timing and its verdict is a row
+of `p8-notes/speed/ledger.md`; a step is in when it was built and timed against
+the build before it, and out by the rule written ahead of its run.
+
+**What it saves.** Instructions of the whole guest, median of seven rounds in
+one run of the release kernel, the volume in the host's memory
+(`p8-notes/speed/two/quiet`, 28 arms, 0 kernel reports; eleven rounds were
+planned, and the run was ended after the seventh before any number of it was
+read).
+
+| per operation, one thread | 1.0.182's source | this version | ext4 |
+|---|---|---|---|
+| create a 4 KiB file | 162 thousand | 43 | 100 |
+| remove it | 77 thousand | 27 | 45 |
+| rename it | 71 thousand | 43 | 96 |
+| `stat` of a file not in memory | 106 thousand | 24 | 22 |
+| open and read a small file, cold | 126 thousand | 41 | 52 |
+| `ls -l` of 20,000 files, cold | 2,568 million | 438 | 445 |
+| a 4 KiB save of a new file | 551 thousand | 237 | 121 |
+| `sync` after 20,000 creates | 1,772 million | 922 | 607 |
+| `sync` after 20,000 small changes | 697 million | 178 | 26 |
+| one MiB written in order | 3,009 thousand | 829 | 597 |
+| one MiB read in order, cold | 1,763 thousand | 268 | 38 |
+| a 4 KiB read at random, cold | 134 thousand | 67 | 26 |
+| 512 MiB read through a mapping, cold | 1,897 million | 265 | 34 |
+| remove a big file | 27 million | 7.2 | 10 |
+
+The largest gaps to ext4 are the cold reads and the second `sync`. A cold read
+checks every byte with XXH64, which ext4 does not; what is left of the `sync`
+is a flush for each inode. Both stay in the ledger.
+
+**No time is claimed.** The host ran the work of other projects, 30 to 47
+tasks ready on 24 threads, and ext4's own `write4k-fsync-u` spread over 265 %
+of its median in this run and over 30 % on a disk of fixed delay
+(`two/delay3`), where 25 % was the limit written before both. Three steps of
+the series stay undecided by it and are in with no gain claimed: a write that
+does not wait for a block already on its way out, and the two that split a
+save's waits. The fix below costs nothing that can be read: against the source
+before it, create, remove, rename and the second `sync` moved by -4.1 to
+-0.3 %.
+
+**A saved change could be missing after a power cut, in the series alone.** Two
+of its own steps met. One lets go of a device buffer that others still hold
+without its lock, unless the buffer is dirty, and asked the folio whether the
+change was marked. The other writes only the 4 KiB parts that changed, after
+which a dirty folio says nothing of the part just written. A part marked
+between the two stayed out of the commit's writes, and the header after it
+named a block of zeros. No released version holds both. `ae9036c9` keeps the
+lock whenever the buffer is dirty. Read three ways:
+
+| | without the fix | with it |
+|---|---|---|
+| `commit-group.sh`, step `share`: the buffer held while a save commits, then a power cut | 2 of 35 checks fail, an inode of zeros | 0, debug and KASAN |
+| every write recorded with dm-log-writes, the volume checked at each whole header, eight savers a case, KASAN | 7 of 2,330 saves damaged | 0 of 4,827 |
+| 12 rounds of the load with a power cut each, KASAN | 0 of 12 | 0 of 12 |
+
+The last row says nothing: its rate is too low to tell the two apart, which is
+why the second exists (`p8-notes/logwrites/`).
+
+**Four tests could not see the change they were written for**, found by running
+each with its change taken out. Names of one hash were looked up while the
+create's dentries still answered, so the search was never asked; the table of
+names was read with names of one length alone; a step's file was cached in
+folios smaller than its block, whose write waits for another reason; and a hang
+was no reading. The full-volume gate's step for a large folio worked out the
+reserve from `statfs` on a volume below it, where the available count is
+clipped to 0, and failed a driver that was right: 1.0.182 refuses
+131,072 bytes above root's line, this version 196,608 below it, and this version
+without its write-back 43 MB above it.
+
+| runs of `74a04246` | debug | KASAN |
+|---|---|---|
+| `commit-group.sh`, steps and load | 55 checks, 0 failed | 55, 0 |
+| `rename-cut.sh` | 1,512 renames in 12 cuts, 0 failed | 1,084, 0 |
+| `fsync-errseq.sh` | 59, 0 | 59, 0 |
+| `ioctl-remote.sh` | 131, 0 | 131, 0 |
+| `cluster-sync.sh` | 65, 0 | 65, 0 |
+| `bulkfree.sh`, `test-fixtures.sh`, `storm.sh`, `refused-writes.sh`, `seek-matrix.sh`, `sync-root-entry.sh`, `capabilities.sh` | 0 failed | 0 failed |
+| `names.sh`, `big-folio.sh`, `ahead.sh`, `unnamed.sh`, `nameless.sh` | 0 failed | 0 failed |
+| `test-enospc.sh` | 0 failures | 0 failures |
+
+Controls, each this source with one thing taken out, each failing where it was
+predicted to and nowhere else: the wait for a block that is out (1 of 35, the
+copy's content after a power cut), the search among names of one hash (2 of 14),
+the count of changed bytes in a large folio (1 of 18), the end of a write held
+to its last piece (step `gone` never ends), and the write-back ahead of a
+refusal (1 failure in the full-volume gate).
+
+With 1.0.184 joined (`59d8f690`), the lease and cluster cells: all 50 ran
+(`p8-notes/speed/lease/run185-{two,a,b}/`), 48 as predicted.
+
+Two readings of that run were not as predicted, both the harness's.
+`wire-prune` counted one frame in the clear on an encrypted link: it looked for
+the four bytes a frame begins with at any offset of a segment, and ciphertext
+holds them by chance. A match now also needs the header's reserved field at 0
+where a header would have it (`bb02fc07`). `replica-oneversion`, a control,
+failed the check it is there to fail and one more, which asks for ten rounds of
+a reader in 15 s and got nine with no error among them, on a host with 60 tasks
+ready for 24 threads. Both ran again with the
+two others that use the same count, all four as predicted (`run185-again/`).
+
+**The tests that cut a volume off from its disk had not been read since
+1.0.116.** The guest kernels have no dm-flakey, upstream's tests for it skip
+themselves without it, and a run of the quick group passed with none of the 65
+read. `xfstests.sh` now loads the module `H2_DM_FLAKEY` names (`8daf5742`).
+Their first run, at `8daf5742` on `59d8f690`'s source, failed two tests of the
+51 and the 122 that ran (`run185-crash/`).
+
+generic/335 was the driver's. A file moves from `a/b` to `c`, `a` gains a file,
+`a` is fsynced and the power goes: the file was back in `a/b`. The partial
+commit wrote the group of `a`, which shares no inode with the move. No file is
+lost and POSIX asks for no more, but every released version kept the move, as
+ext4 and XFS do. An `fsync` of a directory commits everything again
+(`cc131455`). Step `dir` of `commit-group.sh` reads it on the media
+(`71b108d8`). A review of the partial commit had read this test and expected it
+to pass.
+
+generic/441 is a filesystem that stops where the test wants one that goes on.
+It writes over a failing device and expects a descriptor opened afterwards to
+read no error. At 1.0.184 the first request to fail is the allocator's read of
+the free map, so no block is lost and nothing stops; here the allocator holds
+space it took ahead, the write itself fails, and a lost write has stopped the
+volume since 1.0.116. Side by side the kernel log counts 0 stopped volumes at
+1.0.184, which passes, and 1 here (`refused/par/p441-old.out`, `p441-new.out`).
+The driver stays. The suite has a rule for a filesystem that stops there, which
+the adapter now names, so 441 no longer runs; `fsync-errseq.sh` reads who is
+told of the error, and the user guide says what to do.
+
+An independent review of `cc131455` asked for two changes, both made: a step
+that fails without it, and a guide that promises names and not every file's
+bytes.
+
+The repeat on the final source, at `db14ad59` (`run185-crash-b/`), 19 runs,
+each as predicted: upstream's flakey list 51 executed on either kernel and none
+failed, 13 not run for features this filesystem lacks and generic/483 expunged;
+the quick group 121, none failed; `commit-group.sh` 59 checks, `rename-cut.sh`
+2,741 and 933 renames in 12 cuts, `fsync-errseq.sh`, `test-fixtures.sh` and
+`test-enospc.sh` on both kernels, 0 failed; a DragonFly volume cut off
+mid-write, and a tree carried both ways. Three controls failed one check of 39
+each, the one named beforehand: the directory's part alone (step `dir`), a
+moved directory not marked for the next commit (step `tree`), a removed file's
+inode not marked at its eviction (step `gone`). The lease and cluster cells of
+`59d8f690` were not repeated: a lease holder and a cluster of several elements
+commit everything whatever the `fsync` asks (`hammer2_sync_whole()`).
+
+**Reviews.** Two independent reviews read the series' write path, index, free
+space and sync queue, and one the fix (`p8-notes/speed/review4/`, `review5/`).
+They changed one log line. The last found that a processor with weak memory
+order needs a barrier ahead of the dirty test in `hammer2_io_mark()`; 1.0.184
+and the versions before it make the same test (their `hammer2_io.c:801`), x86
+orders it by itself, and the barrier is owed to the next change under `src/`.
+
+**Left open.** The times, on a quiet host. `hammer2 bulkfree` took 36 ms
+against 22 at 1.0.182's source, longer in each of the seven rounds; those times
+are void with the rest and the order of the rounds is not. The scan has looked
+for files with no name since 1.0.183, which may be all of it; not read. A small
+save sends 131 KiB in six requests, where ext4 sends 8 KiB in two or three. An insert into the inode index is not put to the debug build's
+order check; that and the barrier are the next change's.

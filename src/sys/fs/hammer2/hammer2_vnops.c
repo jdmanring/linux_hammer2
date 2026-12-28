@@ -2373,7 +2373,10 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
  * when not NULL, the ticket this call took.
  *
  * Without (all) the caller has marked what it wants (hammer2_sync_mark()),
- * and the commit leaves every other changed inode on the sideq.  One ticket
+ * and the commit leaves every other changed inode on the sideq.  A
+ * directory's fsync wants everything: ext4 and XFS keep a move made below it
+ * or beside it, which shares no inode with it, and so did this port while
+ * every commit was whole (xfstests generic/335).  One ticket
  * that wants everything makes the commit that covers it a whole one, and
  * so does a PFS hammer2_sync_whole() names.
  */
@@ -2524,7 +2527,8 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	 */
 	if (error1 == 0) {
 		hammer2_sync_mark(ip->pmp, ip, 0);
-		error1 = hammer2_fsync_commit(ip->pmp, 0, ticketp);
+		error1 = hammer2_fsync_commit(ip->pmp,
+		    S_ISDIR(inode->i_mode), ticketp);
 		if (error1)
 			mapping_set_error(inode->i_mapping, error1);
 	}

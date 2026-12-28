@@ -1192,7 +1192,7 @@ strategy write ends its folios only inside its storage function
 would leave every buffered write under writeback until unmount, and the
 buffered writes and attribute changes dispatch no XOP at all
 (`hammer2_vnops.c` starts one at `:127`, `:526`, `:913`, `:1131`, `:1131`,
-`:2805`, `:2892`, `:3195` and `:4211`), so they would have returned 0 and lost
+`:2809`, `:2896`, `:3199` and `:4215`), so they would have returned 0 and lost
 the update at the next `inode_chain_sync`, which clears `MODIFIED`
 before it starts and on error only prints (`hammer2_inode.c:2679-2702`).
 The slave's pass writes its element through chain calls and its own
@@ -1466,12 +1466,12 @@ rather than from the design document alone.
   `write(2)` or `ftruncate` path (`fs/open.c:170` tests only
   `FMODE_WRITE`), and the port's own arms test `pmp->rdonly`
   (`hammer2_vnops.c:673`, `:864`, `:1022`, `:1250`, `:1721`, `:2216`,
-  `:2614`, `:3567`, `:4796`), which a mount sets (`hammer2_vfsops.c:2975`) and only a remount
+  `:2618`, `:3571`, `:4800`), which a mount sets (`hammer2_vfsops.c:2975`) and only a remount
   (`:4274`, `hammer2_vfsops.c:4311`) or a lease member's grant
   (`hammer2_remote.c:6413`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
-  mapping's error (`hammer2_vnops.c:2480-2481`), and with it clear
-  `fsync` syncs the inode and commits (`:2491-2527`). ext4 sets
+  mapping's error (`hammer2_vnops.c:2483-2484`), and with it clear
+  `fsync` syncs the inode and commits (`:2494-2534`). ext4 sets
   no `SB_RDONLY` at run time for this reason, keeping its own flag
   (`fs/ext4/super.c:794-801`); the port's one run-time flip sits inside
   `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:5700`).
@@ -1486,7 +1486,7 @@ rather than from the design document alone.
   property of the write path's design, not of a flag.
 - **C14. A read served from the caches never reaches the quorum
   check.** Cached folios, the dentry cache and the in-memory inode
-  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4700`) with no
+  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4704`) with no
   XOP; only an uncached lookup and `readdir`, which is an XOP per call
   (`:445`), reach the check. "A read under quorum loss" means those.
   Since 1.0.182 a pass that brought something new sends the cached ones
@@ -1844,8 +1844,8 @@ keep (`EXT4_IOC_SHUTDOWN`, `XFS_IOC_GOINGDOWN`, `fs/ext4/ioctl.c:868-878`,
 those two test theirs: every VOP that modifies, since the port's
 create, unlink, rename, link, setattr, fallocate and time update modify
 local chains before the collect (C6), `open` and `mmap` (row 8 made the
-reads the port's own wrappers, `hammer2_vnops.c:3833`, and the mmap hook
-on the kernel of record is `.mmap_prepare`, `:3837`, both refused
+reads the port's own wrappers, `hammer2_vnops.c:3837`, and the mmap hook
+on the kernel of record is `.mmap_prepare`, `:3841`, both refused
 whatever the mode, as ext4 refuses), `write_iter`, `page_mkwrite`, `writepages`,
 and the reads, which both refuse after a shutdown (`fs/ext4/file.c:138`, `fs/xfs/xfs_file.c:277`)
 so that a cut-off holder never serves cached data as current; `fsync`
