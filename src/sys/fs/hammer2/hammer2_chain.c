@@ -5852,18 +5852,21 @@ hammer2_chain_table(hammer2_chain_t *parent, int *countp)
 }
 
 /*
- * XXX Linux: copy out the blockref (parent)'s table holds for (key), without a
- * chain for it.  Returns 0 if there is none here, or if a chain in memory
- * speaks for the key: that one may be newer than the table.
+ * XXX Linux: the blockref (parent)'s table holds for (key), without a chain for
+ * it.  Returns 0 if there is none here, or if a chain in memory speaks for the
+ * key: that one may be newer than the table.  Otherwise returns how many slots
+ * from it on the caller may read, which is more than one only where parent has
+ * no chain in memory at all.  The slots stay as they are while the caller has
+ * parent locked, since whoever changes one holds that lock exclusively.
  */
 int
 hammer2_chain_peek(hammer2_chain_t *parent, hammer2_key_t key,
-    hammer2_blockref_t *brefp)
+    const hammer2_blockref_t **brefp)
 {
 	hammer2_blockref_t *base, *bref;
 	hammer2_chain_t *chain;
 	hammer2_key_t key_dummy;
-	int count;
+	int count, n = 0;
 
 	base = hammer2_chain_table(parent, &count);
 	if (count == 0)
@@ -5871,11 +5874,13 @@ hammer2_chain_peek(hammer2_chain_t *parent, hammer2_key_t key,
 	hammer2_spin_sh(&parent->core.spin);
 	chain = hammer2_combined_find(parent, base, count, &key_dummy, key, key,
 	    &bref);
-	if (bref && chain == NULL)
-		*brefp = *bref;
+	if (bref && chain == NULL) {
+		*brefp = bref;
+		n = parent->core.chain_count ? 1 : base + count - bref;
+	}
 	hammer2_spin_unsh(&parent->core.spin);
 
-	return (bref && chain == NULL);
+	return (n);
 }
 
 /*

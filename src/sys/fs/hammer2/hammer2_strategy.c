@@ -1736,10 +1736,10 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 {
 	struct hammer2_ra_work *w;
 	hammer2_chain_t *parent, *chain;
-	hammer2_blockref_t bref;
+	const hammer2_blockref_t *bref = NULL;
 	hammer2_key_t key_dummy, lbase;
 	loff_t whole;
-	int error;
+	int error, n = 0;		/* slots to read from bref on */
 
 	/*
 	 * A file's last block is the power of two that holds its bytes, so one
@@ -1783,10 +1783,17 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 			break;
 		lbase = w->lbase & ~(hammer2_key_t)HAMMER2_PBUFMASK;
 		/* The block before it left parent at the table of both. */
-		if (hammer2_chain_peek(parent, lbase, &bref)) {
-			hammer2_ra_direct(w, parent->hmp, &bref);
+		if (n > 1 && bref[1].key == lbase) {
+			++bref;
+			--n;
+		} else {
+			n = hammer2_chain_peek(parent, lbase, &bref);
+		}
+		if (n) {
+			hammer2_ra_direct(w, parent->hmp, bref);
 			if (w->bdev)
 				continue;
+			n = 0;		/* parent may move */
 		}
 		chain = hammer2_chain_lookup(&parent, &key_dummy, lbase, lbase,
 		    &error, HAMMER2_LOOKUP_NODATA | HAMMER2_LOOKUP_SHARED);
