@@ -110,7 +110,9 @@ block before it allocates a new one. The module parameter
 (`doc/PACKAGING_NOTES.md`, "Module parameters").
 
 A file whose check codes are turned off (`hammer2 setcheck none`) is
-rewritten where it lies, and since 1.0.182 it neither takes nor offers a
+rewritten where it lies, in the 4 KiB pieces that changed, so a power cut
+in the middle of a write can leave some pieces new and some old, and
+nothing on the media tells. Since 1.0.182 it neither takes nor offers a
 shared block. One written under an earlier version may still share one, and
 a write to it then goes over the other file's bytes too: copy such a file
 and remove the original before writing to it again.

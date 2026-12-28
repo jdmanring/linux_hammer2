@@ -159,6 +159,23 @@ codes side by side before any is sent (`hammer2_write_batch()`). They are
 under writeback from the time they are gathered, so none changes under its
 sum.
 
+A block sent straight from its folio keeps that folio closed to writers
+until the device answers. That suits a file written whole or appended to,
+and a writeback somebody waits for. It does not suit a file changed in small
+pieces, whose writer comes back to the block it has just changed. For thirty
+seconds after such a change (`hammer2_inode_pieces()`) a background writeback
+copies the block into memory of its own, taking its check code in the same
+pass, and sends the copy: the folio opens at once, and the device mapping is
+left without a second image of the block for reclaim to find. The volume
+header waits for a copy as for any straight write (`hammer2_direct_wait()`).
+At most 256 copies are out for a device. Past that, or where memory gives
+none, the block goes through the device mapping.
+
+A folio may leave the cache while its copy is still on the way. A read that
+goes straight to the device then can find the place's old bytes. Their check
+code does not match, and the read is made again through the device mapping,
+which waits for the write.
+
 ### Why the flag is enough for a mapped writer
 
 The wait is only worth anything if a writer cannot reach the folio some
@@ -608,7 +625,8 @@ read of a block or more from single pages. A block that is cached in sixteen
 pieces has its check code summed in sixteen pieces, at 21,700 instructions
 against 8,700 for one, and a file of a few hundred kilobytes is read by its
 first window alone. `hammer2_read_window()` and `hammer2_fault_window()`
-put those windows there themselves: whole blocks, one folio to each, smaller
+put those windows there themselves, for `splice(2)` and `sendfile(2)` as
+for `read(2)`: whole blocks, one folio to each, smaller
 ones at the end of the file. They leave the readahead state and the mark as
 the kernel would, and the windows after are the kernel's. Both only save it
 the choice: where memory gives no folio of that size the kernel's own window
