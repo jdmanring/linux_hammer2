@@ -1229,8 +1229,19 @@ hammer2_io_forget(hammer2_dev_t *hmp, const hammer2_blockref_t *bref)
 	} else {
 		dirty = parts != GENMASK(HAMMER2_DIO_PARTS - 1, 0);
 	}
-	if (!dirty)
+	if (!dirty && folio_test_dirty(folio)) {
 		folio_cancel_dirty(folio);
+		/*
+		 * The mapping's list of dirty folios loses an entry only as
+		 * its writeback starts, so it is sent through that here, as
+		 * ext4 does with a clean one it meets.  Each save walked past
+		 * all that were left there until memory ran short.
+		 */
+		if (!folio_test_writeback(folio)) {
+			folio_start_writeback(folio);
+			folio_end_writeback(folio);
+		}
+	}
 	folio_unlock(folio);
 done:
 	hammer2_mtx_unlock(&dio->lock);
