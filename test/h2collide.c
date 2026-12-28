@@ -163,7 +163,7 @@ main(int argc, char **argv)
 {
 	unsigned int i, n;
 	uint32_t c;
-	int w;
+	int w, asked;
 
 	if (argc < 4 || argc > 5 || (n = atoi(argv[2])) < 4 || n > 128)
 		errx(2, "usage: h2collide <new directory> <4..128> <40..200> [<40..200>]");
@@ -204,9 +204,14 @@ main(int argc, char **argv)
 	want(mkdirat(fd, name(1), 0755) ? errno : 0, 0, "mkdir", 1);
 	want(mkdirat(fd, name(1), 0755) ? errno : 0, EEXIST, "a second mkdir", 1);
 	listed(n / 2 + (n + 1) / 2 + 1);
+	/* a name with a dentry is found with the filesystem never asked */
 	syncfs(fd);
+	w = open("/proc/sys/vm/drop_caches", O_WRONLY);
+	asked = w >= 0 && write(w, "2", 1) == 1;
 	for (i = 0; i < n; ++i)
 		holds(i & 1 ? n + i : i, i & 1 ? i : i + 1000);
 	printf("%u names of one hash, %d wrong\n", n, bad);
+	if (bad == 0 && !asked)
+		errx(2, "the dentries were not dropped: not root");
 	return (bad != 0);
 }
