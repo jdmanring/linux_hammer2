@@ -62,7 +62,8 @@
 # runs. The second is the one that did harm before a PFS read its
 # device's mark: the create went to the allocator, which read a freemap
 # block back from the mapping the first PFS's sync had emptied and failed
-# its check code. The arm counts those lines. Making and mounting the
+# its check code. The arm counts those lines up to that unmount, which
+# reads lost blocks again and is told so. Making and mounting the
 # second PFS on a fresh volume is a reading too, since a module that
 # stops every volume for one device's failure refuses it. An arm whose
 # marker is gone from the kernel log has its log counts unread, and the
@@ -193,11 +194,11 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 		[ "$p2" = 0 ] && {
 			dd if=/dev/zero of=/mnt/es3/p bs=4k count=1 conv=notrunc 2>/dev/null; echo "$arm $fs second-pfs-write $?"
 			dd if=/dev/zero of=/mnt/es3/q bs=4k count=1 2>/dev/null; echo "$arm $fs second-pfs-create $?"
+			echo "h2es-refused" > /dev/kmsg	# what follows reads lost blocks, whose check codes fail
 			umount /mnt/es3; echo "$arm $fs second-pfs-umount $?"
 		}
 		put /mnt/es/z; echo "$arm $fs later-write $?"
 		[ $fs = hammer2 ] && { put /mnt/es2/$arm; echo "$arm $fs beside-write $?"; }
-		echo "h2es-list" > /dev/kmsg	# reads lost blocks: no check code is counted past it
 		ls /mnt/es > /tmp/es-ls 2>/dev/null; echo "$arm $fs listing $? names $(grep -c '^[abcs]$' /tmp/es-ls)"
 		[ $seq = 484 ] && { stat /mnt/es/s 2>&1 >/dev/null | grep -q 'No such file' && echo "$arm $fs lookup s denied" || echo "$arm $fs lookup s not denied"; }
 		umount /mnt/es; echo "$arm $fs umount $?"
@@ -205,7 +206,7 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 		if [ -s /tmp/es-klog ]; then
 			echo "$arm $fs write-failed-lines $(grep -c 'hammer2: .*a write failed' /tmp/es-klog)"
 			echo "$arm $fs data-error-lines $(grep -c 'hammer2_xop_strategy_write[^ ]*: error' /tmp/es-klog)"
-			echo "$arm $fs check-failed-lines $(sed '/h2es-list$/,$d' /tmp/es-klog | grep -c 'hammer2_chain_testcheck[^ ]*: failed')"
+			echo "$arm $fs check-failed-lines $(sed '/h2es-refused$/,$d' /tmp/es-klog | grep -c 'hammer2_chain_testcheck[^ ]*: failed')"
 		else
 			echo "$arm $fs log lines unread"
 		fi
@@ -340,7 +341,7 @@ done
 want "flakey-orig: a second PFS is made, mounted and written on the fresh volume" 'guest flakey-orig hammer2 second-pfs-setup 0$'
 want "flakey-orig: a second PFS on the failed volume refuses a write at once" 'guest flakey-orig hammer2 second-pfs-write [1-9]'
 want "flakey-orig: the second PFS refuses a create" 'guest flakey-orig hammer2 second-pfs-create [1-9]'
-want "flakey-orig: no chain failed its check code" 'guest flakey-orig hammer2 check-failed-lines 0$'
+want "flakey-orig: no chain failed its check code before that PFS unmounts" 'guest flakey-orig hammer2 check-failed-lines 0$'
 want "flakey-orig: the second PFS unmounted" 'guest flakey-orig hammer2 second-pfs-umount 0$'
 is "flakey-484: EIO from the failing fdatasync and from the first syncfs" flakey-484 hammer2 "$E484"
 want "flakey-484: s holds the bytes of the last commit" 'guest flakey-484 hammer2 media s size 4096 first 73 read 0$'
