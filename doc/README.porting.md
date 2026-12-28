@@ -892,7 +892,9 @@ could only wait; alone it would do the work twice. The callers sleep on a
 wait queue for their commit, as `jbd2_log_wait_commit()`'s do: in a lock's
 queue they spun for the length of the commit, about 45% of the processor
 time of a profile with 32 of them, and each then took the lock in turn to
-learn that it was covered. This is the group commit a
+learn that it was covered. On a lease holder the caller that has something to
+commit asks its replicas as it takes its ticket, and not after the commit, so
+that their request is on its way while the commit runs. This is the group commit a
 journaling filesystem runs, kept in the OS half: the carried sync
 serializes on its flush transaction, and without the ticket each waiter
 ran a whole commit of its own after the one that had already covered it.

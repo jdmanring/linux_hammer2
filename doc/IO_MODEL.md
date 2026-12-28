@@ -621,6 +621,18 @@ in one request, and up to sixteen blocks, a mebibyte, go to one worker, which
 checks them eight at a time. A block with no entry is a hole and is zeroed
 there.
 
+### Where a writeback looks for its next block
+
+Every block that is written has to be found in the file's tree first, and the
+blocks of one writeback come in the order of the file. `hammer2_writepages()`
+keeps the index block the last one was found in, with a reference and without its
+lock (`struct hammer2_wcursor`), and the search for the next begins there
+(`hammer2_cursor_seek()`). Under its lock the index block is asked again
+whether it is still in the tree, since a commit beside the writeback may have
+folded it into the file; if it is not, or the next block is out of its range,
+the search begins at the file as before. A file of several elements keeps
+nothing: each has a tree of its own.
+
 ### The first window
 
 The kernel makes the first window of a stream, of a fault, and of a random
