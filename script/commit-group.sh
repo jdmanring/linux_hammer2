@@ -11,6 +11,9 @@
 #          tree    X/W/Z moves to q/Z, then X to q/Z/Y/X, and a new file in
 #                  X's old parent is fsynced: the second move alone is a loop
 #                  no path reaches (a directory's own fsync commits everything)
+#          dir     a file moves from a subdirectory of A to a directory
+#                  elsewhere, and A is fsynced: the media has the new name
+#                  (xfstests generic/335)
 #          gone    a file is removed while it is open, a new one beside it is
 #                  fsynced, the file is closed and a file elsewhere is
 #                  fsynced: no inode without a name may be left
@@ -152,6 +155,16 @@ mv p/X/W/Z q/Z && mv p/X q/Z/Y/X || exit 1
 G
 	check "tree: the fsync answers 0" "$rc" "exit $rc"
 	whole "$IMG.cut" "tree"
+	step dir <<'G'
+mkdir -p dir/b dir.else && echo a > dir/b/dirold && sync -f . || exit 1
+mv dir/b/dirold dir.else/dirnew && : > dir/bar && sync dir; echo "rc $?"
+G
+	check "dir: the fsync answers 0" "$rc" "exit $rc"
+	whole "$IMG.cut" "dir"
+	"$SHOW" -v show "$IMG.cut" > "$W/show" 2>/dev/null
+	grep -q 'filename "bar"' "$W/show" || void="the step dir's own new file is not on the media"
+	grep -q 'filename "dirnew"' "$W/show" && ! grep -q 'filename "dirold"' "$W/show"
+	check "dir: a directory's fsync keeps the move below it" $? "the media has the old name or not the new one"
 	# ahead of emerg: a device that was in that mode is committed whole for good
 	step gone <<'G'
 mkdir gone gone.else && echo a > gone.else/f && head -c 1048576 /dev/urandom > gone/f && sync -f . || exit 1
