@@ -1230,6 +1230,7 @@ struct hammer2_dev {
 	spinlock_t		direct_spin;	/* Linux: direct_gen and joining it */
 	int			direct_gen;	/* Linux: see hammer2_direct_wait() */
 	atomic_t		direct_out[2];
+	atomic_t		direct_copies;	/* of them, from a copy */
 	wait_queue_head_t	direct_wq;
 	struct mutex		direct_lk;	/* Linux: one wait at a time */
 	struct llist_head	direct_done;

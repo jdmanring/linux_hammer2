@@ -1140,6 +1140,7 @@ static void hammer2_dedup_record(hammer2_chain_t *, hammer2_io_t *,
 struct hammer2_wr {
 	struct llist_node node;
 	hammer2_io_t *dio;
+	struct folio *copy;	/* what is written, or NULL: the file's folio */
 	int gen;
 #if defined(HAMMER2_LOCKDEBUG)
 	struct delayed_work hold;	/* hammer2_direct_hold_ms */
@@ -1197,6 +1198,10 @@ hammer2_direct_work_fn(struct work_struct *work)
 
 	llist_for_each_entry_safe(wr, next, llist_del_all(&hmp->direct_done),
 	    node) {
+		if (wr->copy) {
+			folio_put(wr->copy);
+			atomic_dec(&hmp->direct_copies);
+		}
 		hammer2_io_direct_done(wr->dio);
 		bio_uninit(&wr->bio);
 		kfree(wr);
@@ -1221,9 +1226,11 @@ hammer2_direct_end_io(struct bio *bio)
 	if (bio->bi_status) {
 		/* the volume flush reads the device's, fsync(2) the file's */
 		mapping_set_error(wr->dio->bdev_file->f_mapping, -EIO);
-		mapping_set_error(folio->mapping, -EIO);
+		if (wr->copy == NULL)
+			mapping_set_error(folio->mapping, -EIO);
 	}
-	hammer2_folio_write_done(folio, fi.offset);
+	if (wr->copy == NULL)
+		hammer2_folio_write_done(folio, fi.offset);
 	rcu_read_lock();
 	if (llist_add(&wr->node, &hmp->direct_done))
 		queue_work(hammer2_ra_wq, &hmp->direct_work);
@@ -1240,6 +1247,9 @@ hammer2_direct_end_io(struct bio *bio)
  * buffer opens it again at once: random 4 KiB overwrites took three times
  * as long.  Appending does not count, nor does a writeback somebody waits
  * for: the one who changed the block is likely the one who waits.
+ *
+ * Such a block goes from a copy of its own (hammer2_direct_copy()): in the
+ * device's page cache it would be a second one of what the file's holds.
  */
 static bool
 hammer2_inode_pieces(const hammer2_inode_t *ip)
@@ -1317,6 +1327,28 @@ hammer2_write_parts(hammer2_chain_t *chain, const char *data, u32 parts)
 }
 
 /*
+ * Linux: memory for the copy of a block, or NULL where the device's buffer
+ * has to do.  No limit on dirty memory counts a copy, so few may be out.
+ */
+#define HAMMER2_COPIES_MAX	256
+
+static struct folio *
+hammer2_direct_copy(hammer2_dev_t *hmp)
+{
+	struct folio *copy = NULL;
+
+	if (atomic_inc_return(&hmp->direct_copies) <= HAMMER2_COPIES_MAX)
+		copy = folio_alloc(GFP_NOFS | __GFP_NORETRY | __GFP_NOWARN |
+		    __GFP_NOMEMALLOC, HAMMER2_PBUFRADIX - PAGE_SHIFT);
+	if (copy == NULL)
+		atomic_dec(&hmp->direct_copies);
+	return (copy);
+}
+
+static void hammer2_copy_setcheck(hammer2_chain_t *, char *, const char *,
+    const struct hammer2_direct *);
+
+/*
  * Linux: prepare the write of chain's block from data, a folio that holds
  * all of it, and name the block in the chain.  False leaves the chain as it
  * was, for the write through the device buffer.
@@ -1335,15 +1367,25 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 	u32 parts;
 
 	if (wrp == NULL || chain->bytes != HAMMER2_PBUFSIZE || chain->data ||
-	    (!wrp->whole && wrp->parts == 0) ||
 	    (HAMMER2_DEC_ALGO(check_algo) != HAMMER2_CHECK_XXHASH64 &&
 	    HAMMER2_DEC_ALGO(check_algo) != HAMMER2_CHECK_NONE))
 		return (false);
-	wr = kmalloc_obj(*wr, GFP_NOFS);
+	wr = kzalloc_obj(*wr, GFP_NOFS);
 	if (wr == NULL)
 		return (false);
+	if (!wrp->whole && wrp->parts == 0) {
+		wr->copy = hammer2_direct_copy(hmp);
+		if (wr->copy == NULL) {
+			kfree(wr);
+			return (false);
+		}
+	}
 	dio = hammer2_io_direct(hmp, chain->bref.type, chain->bref.data_off);
 	if (dio == NULL) {
+		if (wr->copy) {
+			folio_put(wr->copy);
+			atomic_dec(&hmp->direct_copies);
+		}
 		kfree(wr);
 		return (wrp->parts &&
 		    hammer2_write_parts(chain, data, wrp->parts));
@@ -1355,7 +1397,10 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 
 	chain->bref.methods = HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
 	    HAMMER2_ENC_CHECK(check_algo);
-	if (wrp->sum) {
+	if (wr->copy) {
+		hammer2_copy_setcheck(chain, folio_address(wr->copy), data,
+		    wrp);
+	} else if (wrp->sum) {
 #if defined(HAMMER2_LOCKDEBUG)
 		WARN_ONCE(wrp->sum != XXH64(data, HAMMER2_PBUFSIZE,
 		    XXH_HAMMER2_SEED), "hammer2: a block's sum is not its own\n");
@@ -1367,6 +1412,8 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 	}
 	atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
 	hammer2_dedup_record(chain, dio, data);
+	if (wr->copy)
+		data = folio_address(wr->copy);
 
 	wr->dio = dio;
 	bio_init(&wr->bio, file_bdev(dio->bdev_file), &wr->bvec, 1,
@@ -1395,14 +1442,18 @@ hammer2_direct_hold_fn(struct work_struct *work)
 }
 #endif
 
-/* Linux: the folio's writeback ends here, or with the write in wr. */
+/* Linux: the folio's writeback ends here, or with the write of it in wr. */
 static void
 hammer2_write_end(struct folio *folio, loff_t pos, struct hammer2_wr *wr)
 {
+	if (wr == NULL || wr->copy)
+		hammer2_folio_write_done(folio, pos - folio_pos(folio));
+	if (wr == NULL)
+		return;
 #if defined(HAMMER2_LOCKDEBUG)
-	if (wr && READ_ONCE(hammer2_direct_hold_ms)) {
-		hprintf("direct write of %016llx held %u ms\n",
-		    (long long)wr->dio->pbase,
+	if (READ_ONCE(hammer2_direct_hold_ms)) {
+		hprintf("direct write of %s%016llx held %u ms\n",
+		    wr->copy ? "a copy at " : "", (long long)wr->dio->pbase,
 		    READ_ONCE(hammer2_direct_hold_ms));
 		INIT_DELAYED_WORK(&wr->hold, hammer2_direct_hold_fn);
 		queue_delayed_work(hammer2_ra_wq, &wr->hold,
@@ -1410,10 +1461,7 @@ hammer2_write_end(struct folio *folio, loff_t pos, struct hammer2_wr *wr)
 		return;
 	}
 #endif
-	if (wr)
-		submit_bio(&wr->bio);
-	else
-		hammer2_folio_write_done(folio, pos - folio_pos(folio));
+	submit_bio(&wr->bio);
 }
 
 /*
