@@ -2434,6 +2434,26 @@ hammer2_strategy_leave_inode(hammer2_inode_t *ip, hammer2_chain_t **parentp,
  */
 #define HAMMER2_COMPBUFSIZE	(HAMMER2_PBUFSIZE / 2)
 
+/*
+ * Linux: whether LZ4 may halve a whole block, by a sample of it.  A try that
+ * fails costs the most where the bytes are not random: half the block's size
+ * is written out before there is no room left.  Of the blocks LZ4 halves, one
+ * in a hundred has four pieces of 1 KiB that do not lose a quarter, and that
+ * one is stored whole.  buf holds the sample and what becomes of it.
+ */
+static bool
+hammer2_compress_probe(const char *data, char *buf, void *wrkmem)
+{
+	const int n = 4, piece = 1024;
+	int i;
+
+	for (i = 0; i < n; i++)
+		memcpy(buf + i * piece, data + i * (HAMMER2_PBUFSIZE / n) +
+		    HAMMER2_PBUFSIZE / n / 2, piece);
+	return (LZ4_compress_default(buf, buf + n * piece, n * piece,
+	    n * piece * 3 / 4, wrkmem) != 0);
+}
+
 static int
 hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
     int comp_algo, char **comp_bufferp)
@@ -2478,9 +2498,14 @@ hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
 			 */
 			comp_buffer = hmalloc(HAMMER2_COMPBUFSIZE, M_HAMMER2, M_WAITOK); /* XXX Linux: was hammer2_zone_wbuf */
 			lz4_wrkmem = hmalloc(LZ4_MEM_COMPRESS, M_HAMMER2, M_WAITOK); /* Linux */
-			comp_size = LZ4_compress_default(data, /* XXX Linux: was LZ4_compress_limitedOutput */
-			    &comp_buffer[sizeof(int)], pblksize,
-			    pblksize / 2 - sizeof(int64_t), lz4_wrkmem);
+			/* Linux: a file whose last block did not is asked first. */
+			if (ip->comp_heuristic == 0 ||
+			    pblksize != HAMMER2_PBUFSIZE ||
+			    hammer2_always_compress ||
+			    hammer2_compress_probe(data, comp_buffer, lz4_wrkmem))
+				comp_size = LZ4_compress_default(data, /* XXX Linux: was LZ4_compress_limitedOutput */
+				    &comp_buffer[sizeof(int)], pblksize,
+				    pblksize / 2 - sizeof(int64_t), lz4_wrkmem);
 			hfree(lz4_wrkmem, M_HAMMER2, LZ4_MEM_COMPRESS); /* Linux */
 			*(int *)comp_buffer = comp_size;
 			if (comp_size)
