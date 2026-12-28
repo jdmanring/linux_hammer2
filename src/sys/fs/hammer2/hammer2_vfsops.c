@@ -6381,6 +6381,7 @@ hammer2_module_exit(void)
 	/* Linux: every inode is evicted with the last mount, so this is idle. */
 	destroy_workqueue(hammer2_ra_wq);
 	hammer2_ra_wq = NULL;
+	hammer2_zlib_exit();
 	hammer2_lk_destroy(&hammer2_mntlk);
 
 	/*

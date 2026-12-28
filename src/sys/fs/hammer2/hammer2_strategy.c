@@ -410,6 +410,36 @@ hammer2_decompress_lz4(hammer2_chain_t *focus, const char *data, char *buf,
 }
 
 /*
+ * Linux: zlib's workspaces, [0] to inflate and [1] to deflate.  The last one
+ * given back stays for the next block: mapping and unmapping 11 pages, or 67,
+ * for each block costs more than its slot.
+ */
+static void *hammer2_zlib_kept[2];
+
+static void *
+hammer2_zlib_take(int deflate)
+{
+	void *ws = xchg(&hammer2_zlib_kept[deflate], NULL);
+
+	return (ws ? ws : vmalloc(deflate ?
+	    zlib_deflate_workspacesize(MAX_WBITS, MAX_MEM_LEVEL) :
+	    zlib_inflate_workspacesize()));
+}
+
+static void
+hammer2_zlib_give(int deflate, void *ws)
+{
+	vfree(xchg(&hammer2_zlib_kept[deflate], ws));
+}
+
+void
+hammer2_zlib_exit(void)
+{
+	hammer2_zlib_give(0, NULL);
+	hammer2_zlib_give(1, NULL);
+}
+
+/*
  * Decompress one ZLIB block into the folio.
  *
  * The kernel's zlib differs from userland's in shape and not in name,
@@ -426,8 +456,7 @@ hammer2_decompress_lz4(hammer2_chain_t *focus, const char *data, char *buf,
  * LZ4: the block is the stream and avail_in is the whole of it, which is
  * upstream's reading too.
  *
- * The workspace is allocated once per folio, as the LZ4 path above says;
- * the block buffer is the caller's.
+ * The block buffer is the caller's.
  */
 static int
 hammer2_decompress_zlib(hammer2_chain_t *focus, const char *data, char *buf,
@@ -437,13 +466,13 @@ hammer2_decompress_zlib(hammer2_chain_t *focus, const char *data, char *buf,
 	int ret;
 
 	memset(&strm, 0, sizeof(strm));
-	strm.workspace = vmalloc(zlib_inflate_workspacesize());	/* Linux */
+	strm.workspace = hammer2_zlib_take(0);	/* Linux */
 	if (strm.workspace == NULL)
 		return (ENOMEM);
 
 	ret = zlib_inflateInit(&strm);
 	if (ret != Z_OK) {
-		vfree(strm.workspace);
+		hammer2_zlib_give(0, strm.workspace);
 		WARN_ONCE(1, "hammer2: zlib init returned %d\n", ret);
 		return (EIO);
 	}
@@ -462,7 +491,7 @@ hammer2_decompress_zlib(hammer2_chain_t *focus, const char *data, char *buf,
 	ret = zlib_inflate(&strm, Z_FINISH);
 	*dsizep = HAMMER2_PBUFSIZE - strm.avail_out;
 	zlib_inflateEnd(&strm);
-	vfree(strm.workspace);
+	hammer2_zlib_give(0, strm.workspace);
 
 	/*
 	 * Upstream zeroes its buffer here and reports success.  A stream
@@ -2807,8 +2836,7 @@ hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
 				comp_level = 9;
 			bzero(&strm_compress, sizeof(strm_compress));
 			/* XXX Linux: the kernel's zlib takes a caller-owned workspace */
-			strm_compress.workspace = vmalloc(
-			    zlib_deflate_workspacesize(MAX_WBITS, MAX_MEM_LEVEL));
+			strm_compress.workspace = hammer2_zlib_take(1);
 			ret = strm_compress.workspace ?
 			    zlib_deflateInit(&strm_compress, comp_level) : Z_MEM_ERROR;
 			if (ret != Z_OK)
@@ -2826,7 +2854,7 @@ hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
 			else
 				comp_size = 0;
 			ret = zlib_deflateEnd(&strm_compress); /* XXX Linux */
-			vfree(strm_compress.workspace); /* Linux */
+			hammer2_zlib_give(1, strm_compress.workspace); /* Linux */
 			break;
 		default:
 			hprintf("unknown compression method %d\n", comp_algo);
