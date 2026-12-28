@@ -928,6 +928,10 @@ name and one parenthesized `return`.
 without a name, four lines continued with four spaces and one parenthesized
 `return`.
 
+2,422 to 2,429 with a seek walked in the calling thread and a window's entries
+taken in a row: three prototype arguments without a name, one line that begins
+with spaces and three parenthesized `return`s.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

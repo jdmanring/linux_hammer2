@@ -2386,6 +2386,10 @@ block below it. SEEK_DATA stops at the first data block, SEEK_HOLE at the
 first key no block covers, and the map fills an array of blockrefs that
 `hammer2_fiemap()` merges into extents. The answer comes back in the
 XOP, as `hammer2_xop_bmap()` returns its offset, and no chain is fed.
+Where the PFS has one element and it is local, `hammer2_seek_tree()` calls
+the walk itself (`hammer2_seek_element()`) under the same two locks: there is
+nobody to compare the answer with, and the operation around it was a third of
+what a seek in a small file cost.
 
 On a cluster of several local elements each voting element, a MASTER or
 the SUPROOT, the elements `hammer2_cluster_check()` counts, walks its own
