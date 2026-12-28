@@ -204,7 +204,7 @@ remote. The 2015 status table lists "Network blk device - operational"
   `doc/history/verification-record.md` holds the P4 entries.
 - The two-MASTER local shape, `hammer2_cluster_check()` deciding between
   two elements that agree, 22 checks 0 failed by `script/cluster-quorum.sh`.
-  A quorum that cannot be met is unrun; that is P8's.
+  A quorum that cannot be met is unrun here; `cluster-wire.sh` reads it under the lease.
 - The message core and its intake since 1.0.33, P6: `kern_dmsg.c`,
   `hammer2_iocom.c`, `hammer2_msgops.c` and `sys/sys/dmsg.h`, behind
   `HAMMER2IOC_RECLUSTER` and `cluster_fd=`; a connected stream socket only,

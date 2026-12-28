@@ -1,398 +1,187 @@
-Linux [HAMMER2](https://gitweb.dragonflybsd.org/dragonfly.git/blob/HEAD:/sys/vfs/hammer2/DESIGN)
-========
+# Linux HAMMER2
+
+A Linux kernel module that reads and writes HAMMER2, the file system of the
+DragonFly BSD operating system. A file system is the part of an operating
+system that keeps files on a disk.
 
 [![CI](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](COPYRIGHT)
-[![Status](https://img.shields.io/badge/status-1.0.187-blue.svg)](doc/README.status.md)
-[![Kernel](https://img.shields.io/badge/linux-7.4%2B-informational.svg)](doc/README.status.md)
+[![Linux 7.4 or newer](https://img.shields.io/badge/linux-7.4%2B-informational.svg)](#requirements)
 
-A port of DragonFly BSD's HAMMER2 file system to the Linux kernel.
+- **Snapshots.** A named copy of the whole file tree, made at once, that you
+  can mount and change.
+- **Damage is noticed.** Every block has a check code. A damaged block gives
+  an error, not wrong data.
+- **Less space.** Files can be compressed, and equal blocks are stored once.
+- **The same disk on both systems.** DragonFly BSD reads what Linux wrote,
+  and the other way round.
 
-HAMMER2 is Matthew Dillon's copy-on-write filesystem for DragonFly BSD:
-snapshots, transparent compression, block-level deduplication, an
-integrity check on every block, and a design that has been in production
-use for a decade. Tomohiro Kusumi has since ported it to
-[FreeBSD](https://github.com/kusumi/freebsd_hammer2),
-[NetBSD](https://github.com/kusumi/netbsd_hammer2) and
-[OpenBSD](https://github.com/kusumi/openbsd_hammer2), and written the
-Linux userland ([hammer2-utils](https://github.com/kusumi/hammer2-utils),
-[hammer2-fuse](https://github.com/kusumi/hammer2-fuse)). The kernel side on
-Linux is the piece that has been missing.
+**State:** everything above works. The module has only run on test disks in
+virtual machines, so do not keep the only copy of a file on it. No package
+exists yet: you build it yourself.
 
-This is that piece, built the way his three ports are built: the DragonFly
-core is carried and kept readable as DragonFly's, with every port edit
-marked in place, and an OS shim makes it compile. Same file
-names, same shim split, same section order, so a fix found here is legible
-to the other three and can travel.
+| You want to | Go to |
+|---|---|
+| try it | [Start](#start) |
+| know whether it fits | [When to use it](#when-to-use-it) |
+| repair a problem | [If it fails](#if-it-fails) |
+| let an AI assistant do it | [AGENTS.md](AGENTS.md) |
+| change the code | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
-It mounts a HAMMER2 volume read-write, lists it, reads it, follows its
-symlinks, writes to it, takes snapshots of it, and refuses media whose
-checksums do not match. Files on it can be mapped and executed, so a
-volume can be a root filesystem, and one has booted as one: a static
-init on an otherwise empty volume, once, on a guest.
+## When to use it
 
-At a glance, on a kernel of 7.4 or newer:
+Use it when you:
 
-+ works: mount read-write by PFS label, read, write, mmap and exec,
-  snapshots and writes into them, a filesystem across two volumes,
-  PFS create, delete and list through `hammer2-utils`,
-  LZ4 and ZLIB media, deduplication, crash recovery to the same tree as the FreeBSD port,
-  `SEEK_DATA` and `SEEK_HOLE` so a sparse file copies and archives as one, `FIEMAP`
-  so `filefrag` reads the layout, and a freeze `fsfreeze` can drive
-+ works with a caution: a volume filled to capacity refuses the fill and
-  keeps every accepted file whole, after seven defects in that path were
-  found and fixed; read the paragraph on it below before trying it. A
-  real Nix closure of two hundred thousand files copies in and reads
-  back beside squashfs, erofs and ext4, identical on a 4 GiB guest with
-  four writers, the write path taking a folio smaller than its block
-  and the device side a buffer of its own when the page cache cannot
-  give a 64 KiB folio; `doc/IO_MODEL.md` has both and the run
-+ new and narrow: a SLAVE PFS on a second device of the same host is kept
-  in step with its MASTER by DragonFly's synchronization thread, and a
-  cluster of two MASTERs on two devices is written and read through the
-  quorum that requires both to agree, every file reading back what was
-  written; both on the debug and the sanitizer kernel. A master on
-  another host is read too: over the transport and message core carried
-  since P5 and P6, a slave's synchronization pass on one guest copies the
-  master's PFS on another through a remote element, from a snapshot the
-  master takes at the slave's request, and P7's five criteria read on
-  two hosts as well as on one (`doc/CLUSTER_PROTOCOL_DESIGN.md`, stages 1
-  and 2). The link between hosts can run over kTLS with a pre-shared
-  key, its peer then admitted by key and held to the cluster ids that
-  key is bound to. The synchronization pass was read over that link between two guests
-  at 1.0.80, the images equal and both volumes clean on the debug and
-  KASAN builds, and P7 is closed at 1.0.84 with that reading and the
-  five criteria mapped to their runs. No run yet
-  of a quorum that cannot be met. A PFS with a master on another host
-  mounts read-only unless its masters share P8's lease, built for two
-  masters since 1.0.141 and for up to eight since 1.0.175
-  (`doc/LEASE_PROTOCOL_DESIGN.md`), two to five and eight being what the
-  runs read. Under it the member mounted read-write asks the others for the
-  term and, elected by a majority, writes alone; a member mounted
-  read-only is its replica, whose pass copies the holder's writes and
-  commits them to its own device; the holder's `fsync` returns once a
-  majority of the masters holds the write; the replicas renew the
-  holder's term, and a holder that goes 10 s without
-  a renewal refuses its reads and writes until it is unmounted; and the
-  two change roles by remounting, the new holder first undoing a pass
-  it had not finished and the old one replacing what it wrote past the
-  new holder's start (1.0.165, 1.0.166). `doc/STATUS_SNAPSHOT.md` has each
-  behavior with the version that brought it and the errno it answers
-+ not yet: a package, and any write to media that is not a scratch
-  image
-+ not built: `O_DIRECT`, which is refused by decision. What a root
-  filesystem needs and where each need stands is in
-  `doc/ROOTFS_MILESTONES.md`
-+ measured: small-file create and delete
-  rates, mixed read/write with mmap and fsync storms, and an export
-  served by `nfsd`, by `million-tree.sh`, `storm.sh` and
-  `nfsd-export.sh`; a sustained soak is the same load over
-  `H2_STORM_CYCLES` cycles, each checked and reclaimed on its own, and
-  the readings are in `doc/history/verification-record.md`
+- want to test HAMMER2 on Linux and can restore every file from elsewhere,
+- have a disk or an image from DragonFly BSD and want to work with it on Linux,
+- work on HAMMER2 and want a port to compare with.
 
-Every write operation has been run on scratch media and read back by
-DragonFly, in both directions of a round trip, and the crash matrix, a
-writer killed, a kernel panicked, the power cut and a volume header
-torn, leaves media that this port and the FreeBSD port both recover to
-the same tree. `find` walks the whole tree and every file compares byte
-for byte against the tree it was made from, at 511 bytes, at 512, at one
-page, at one 64 KiB block and at 200 KB, on images written with LZ4 and
-with ZLIB compression, and on media created and written by DragonFly
-itself.
+Do not use it when you:
 
-`v1.0.0` and `v1.0.4` are tagged, and the media it has written to are
-scratch copies on a guest. To try a later point that has
-been through the fleet, take the newest row of
-[CHANGELOG.md](CHANGELOG.md): every row pins the commits that delivered
-it and names the runs that verified them, which is what a tag would say. See
-[doc/README.status.md](doc/README.status.md) for exactly what exists and
-what has been verified, and [doc/README.roadmap.md](doc/README.roadmap.md)
-for the order the rest lands in. There is no schedule attached to any of
-it.
+- need a file system for files you cannot lose. ext4, XFS and Btrfs come with
+  every Linux kernel and have many users.
+- only want to look into a HAMMER2 volume.
+  [hammer2-fuse](https://github.com/kusumi/hammer2-fuse) reads one without a
+  kernel module.
+- run a kernel older than 7.4. The build stops there.
+- need access control lists, extended attributes, quotas or `O_DIRECT`. The
+  module has none of them.
 
-## Where it stands
-
-The version is a position on the roadmap, not a release: the first two
-numbers name the milestone reached and the third counts point releases
-inside it. The tree is at 1.0.187, and [CHANGELOG.md](CHANGELOG.md) pins
-every row to the commits that delivered it and the runs that verified
-it.
-
-Be careful about filling a HAMMER2 volume to capacity. HAMMER2 needs free
-space for the flush that commits a fill, and every tree this port
-carries from keeps a reserve for it. The port carries that check, with
-the page cache's dirty pages counted against the reserve, so a fill is
-refused with every accepted file whole on the media. Seven defects in
-that path were found and fixed on the way there. `script/test-enospc.sh`
-fills a volume on every run and compares each file's hash with the
-media, and [doc/README.status.md](doc/README.status.md) has the account.
-
-To try it, make an image, put it on a loop device and mount the PFS by
-label. `newfs_hammer2` is in hammer2-utils. A mount that names no PFS
-asks for `DATA`, which `newfs_hammer2` creates only when given no `-L`,
-so the mount below names `@TEST`:
-
-        $ make && sudo make install
-        $ sudo modprobe hammer2
-        $ truncate -s 8G scratch.img
-        $ newfs_hammer2 -L TEST scratch.img
-        $ sudo losetup -f --show scratch.img
-        $ sudo mount -t hammer2 /dev/loop0@TEST /mnt
-
-`losetup` prints the device it chose; `/dev/loop0` above is that device.
-`modprobe` rather than `insmod`, because the codecs and the digest may
-be modules on your kernel and only `modprobe` loads them first.
-
-Add `-o ro` to read without writing; `mount -o remount,rw` goes the
-other way and runs the flush recovery on the transition, refusing only
-when the device itself is write-protected, while a remote element is
-registered on the PFS, or when that recovery fails. A volume DragonFly made
-mounts the same way.
-
-`hammer2-utils` drives the ioctls once a PFS is mounted:
-
-        $ sudo hammer2 -s /mnt pfs-list
-        $ sudo hammer2 -s /mnt snapshot /mnt before-upgrade
-        $ sudo hammer2 -s /mnt pfs-delete before-upgrade
-
-Give `-s <mount>` before the subcommand, which is not optional here even
-though it is on the BSDs. Without it the utility looks the mount up
-through `libfs`, whose Linux build reports no mounted filesystems at
-all, so anything that routes by mount reports the PFS as not found.
-That is a defect in the utility rather than in this driver, and
-`doc/upstream/libfs-linux-get_mnt_info.md` is the report against it. The kernel log carries every refusal by name, and a report of
-anything the driver does that DragonFly would not, with the image if you
-can share it, is the most useful thing a tester can send: the
-[issue tracker](https://github.com/jdmanring/linux_hammer2/issues) is
-open, and `doc/README.status.md` says what has already been measured so
-you can see whether your case is new.
-
-If you have ported this filesystem before, or maintain one of the trees it
-comes from, the most useful thing you can do is tell us a port decision is
-wrong. They are listed with their reasoning in
-[doc/README.porting.md](doc/README.porting.md), and several are
-load-bearing.
-
-## Why a kernel module, when hammer2-fuse exists
-
-[hammer2-fuse](https://github.com/kusumi/hammer2-fuse) already reads
-HAMMER2 on Linux in userspace, and for inspecting a volume it is the
-easier answer. A kernel driver buys three things FUSE cannot: the page
-cache holds the filesystem's own buffers rather than copying through a
-userspace daemon, the volume can be a root filesystem, and the write path
-can order its flushes against the block layer directly, which is what a
-copy-on-write filesystem's crash consistency depends on.
-
-Neither replaces the other. They are independent implementations, not two
-front ends on one core: hammer2-fuse is Rust over `libhammer2`, this port
-is C carried from DragonFly. That independence is what makes hammer2-fuse
-a useful cross-check - a second reader sharing no code with this one, so
-agreement between the two says something about the on-disk format rather
-than about a shared bug.
+[doc/WHAT_WORKS.md](doc/WHAT_WORKS.md) has the full list of what works, what
+works with a caution and what is missing. The newest row of
+[CHANGELOG.md](CHANGELOG.md) is the version you have, with the tests behind it.
 
 ## Requirements
 
-+ Linux 7.4 or newer, enforced by an `#error`. The floor is the kernel
-  of record: one tree, the version `script/test-syntax.sh` pins as
-  `KERNEL_REF` and refuses to report a pass against anything else, and
-  the two move together when a release ships. There is no conditional
-  compilation on the kernel version in the tree. 7.4 shipped on
-  2026-12-20 and the floor moved to it in 1.0.169. **1.0.168 is the last
-  version that builds against 7.3**, and under `doc/RELEASE_POLICY.md`
-  it takes no fixes: a 7.3 kernel, still an ordinary stable series on
-  kernel.org, runs 1.0.168 or moves to 7.4. 7.3 had been chosen on the
-  expectation that it would be the next longterm series, which kernel.org
-  never listed it as. What 7.4 changed for the port is one signature, the
-  `const struct mnt_idmap *` its inode operations take, and nothing 7.4
-  adds is taken up; `doc/history/verification-record.md` has the reading
-  of the 7.3 to 7.4 changes against the paths the port calls. Below 7.3,
-  two VFS changes block the build as well: the shared block device open
-  that lets several PFSes on one device be mounted, and the `create`
-  operation's signature. Older
-  kernels are not blocked by anything deeper: measured from below, 6.18
-  needed two compatibility conditionals in September and seven in
-  October, as the port took up what 6.19 to 7.3 added, and 6.15 is where
-  the block layer first holds a 64 KiB folio. While development
-  continues the kernel of record is the only kernel supported. Once it is
-  complete, the module gains compatibility shims for the last few
-  longterm kernels, and that is all the backward compatibility it will
-  carry; `doc/README.roadmap.md` records the ruling and the list
+- **Linux 7.4 or newer**, 64-bit x86. `uname -r` shows yours. The tests run on
+  7.4.
+- **The headers of that kernel, a C compiler and `make`.** The headers are
+  there when `ls /lib/modules/$(uname -r)/build` lists files.
+- **[hammer2-utils](https://github.com/kusumi/hammer2-utils)**, which makes and
+  manages HAMMER2 volumes. It needs Rust 1.96 or newer to build.
+- **`sudo`**, since loading a module and mounting need root.
 
-+ kernel headers for the running kernel
+Distribution kernels have the options the module needs. For a kernel of your
+own, [doc/PACKAGING_NOTES.md](doc/PACKAGING_NOTES.md) lists them.
 
-+ `CONFIG_TRANSPARENT_HUGEPAGE`, without which the block layer caps the
-  block size below HAMMER2's 64KB physical buffer
+## Start
 
-+ `CONFIG_LZ4_COMPRESS`, `CONFIG_LZ4_DECOMPRESS`, `CONFIG_ZLIB_DEFLATE`,
-  `CONFIG_ZLIB_INFLATE` and `CONFIG_XXHASH`, built in or as modules: the
-  codecs HAMMER2 compresses and decompresses with and the digest in every
-  blockref. Distribution kernels carry all five; a `defconfig` leaves the
-  LZ4 compressor out, and the build names the missing one
+These steps make a volume inside an ordinary file, so no disk of yours is
+touched.
 
-+ `CONFIG_CRC32` and `CONFIG_CRYPTO_LIB_SHA256`, for the `crc32c` and
-  SHA-256 the module imports
+1. Build and install the module:
 
-+ userland from [hammer2-utils](https://github.com/kusumi/hammer2-utils),
-  which already supports Linux
+   ```sh
+   git clone https://github.com/jdmanring/linux_hammer2
+   cd linux_hammer2
+   make && make install
+   ```
 
-## Build
+   The last line you see is `install success`. `make install` asks for your
+   password, because it runs `sudo`.
 
-        $ cd linux_hammer2
-        $ make
+2. Load it:
 
-`make` builds against `/lib/modules/$(uname -r)/build`. Point `KDIR` at a
-different tree when the running kernel is not the one you mean to build
-for, which is the usual case on a development machine:
+   ```sh
+   sudo modprobe hammer2 && grep hammer2 /proc/filesystems
+   ```
 
-        $ make KDIR=/path/to/linux-7.4/build
+   You see a line that ends in `hammer2`.
 
-Three build knobs, the same three the FreeBSD and NetBSD ports carry:
-`HAMMER2_INVARIANTS` turns on `KKASSERT` and `KASSERTMSG`,
-`HAMMER2_MALLOC` turns on the allocation leak counters, and
-`HAMMER2_ATIME` stores the access time a read stamps and reports it,
-instead of returning the modification time in its place, which is what
-DragonFly does and the default here does. Pass them on the `make` line.
+3. Make a volume of 8 GiB in the file `scratch.img`:
 
-## Install
+   ```sh
+   truncate -s 8G scratch.img && newfs_hammer2 -L TEST scratch.img
+   ```
 
-        $ cd linux_hammer2
-        $ make install
+   You see a description of the new volume, with the label `TEST`.
 
-## Uninstall
+4. Mount it:
 
-        $ cd linux_hammer2
-        $ make uninstall
+   ```sh
+   dev=$(sudo losetup -f --show scratch.img) && sudo mount -t hammer2 "$dev@TEST" /mnt && findmnt /mnt
+   ```
 
-## Test
+   You see one line with `/mnt` and `hammer2`. `@TEST` is the label from step
+   3 and has to be there.
 
-Eighteen gates. The compile gates need a toolchain and a kernel tree:
+5. Make a snapshot, and list what the volume holds:
 
-        $ bash script/test-shim.sh        # needs only a C compiler
-        $ bash script/test-ccms-lock.sh   # needs only a C compiler
-        $ bash script/test-transport.sh   # needs a C compiler and a loopback TCP port
-        $ bash script/test-syntax.sh      # needs kernel headers and clang
-        $ bash script/test-checkpatch.sh  # needs scripts/checkpatch.pl
+   ```sh
+   sudo hammer2 -s /mnt snapshot /mnt before-upgrade && sudo hammer2 -s /mnt pfs-list
+   ```
 
-The repository gates check the documentation against the tree. They are
-POSIX sh over grep, sed and git, so they run anywhere:
+   You see `TEST` and `before-upgrade` in the list. `-s /mnt` has to stand
+   before the subcommand.
 
-        $ bash script/test-inventory.sh   # the lists that claim to cover src/ and test/
-        $ bash script/test-citations.sh   # file:line citations in doc/: tables, prose, dated records
-        $ bash script/test-history.sh     # every changelog row's commit hash
-        $ bash script/test-provenance.sh  # every src/ file has an origin row; DESIGN's carried text
-        $ bash script/test-absence.sh     # every "X() is not carried" resolves against src/
-        $ bash script/test-doc-prose.sh   # vale over every tracked document
-        $ bash script/test-report.sh      # a committed kernel report is a whole capture
-        $ bash script/test-reverts.sh     # a take-back of recent work carries its reason
+To take it away again: `sudo umount /mnt && sudo losetup -d "$dev"`, then
+`sudo rmmod hammer2`, then delete `scratch.img`. `make uninstall` removes the
+installed module.
 
-`test-provenance.sh` is the one of those that asks a question this
-repository cannot answer alone: a row claiming a byte-for-byte carry is
-re-run with `cmp` against the origin clone, and where a row makes that
-claim and the clone is not on the machine it reports COULD-NOT-RUN
-rather than passing on a table that only agrees with itself. It also
-checks that `doc/DESIGN.md`'s fenced `upstream` blocks are DragonFly's
-`DESIGN` byte for byte, by git blob, which needs no clone.
+[doc/USER_GUIDE.md](doc/USER_GUIDE.md) goes on from here: compression, more
+than one disk, copies on a second disk, a full volume.
 
-One is neither. `script/test-vectors-contract.sh` freezes the output and
-the constant spelling of the two files in `test/` that a gate in another
-repository compiles, so an edit that breaks that consumer fails here
-rather than there:
+## If it fails
 
-        $ bash script/test-vectors-contract.sh
+| you see | why | what to do |
+|---|---|---|
+| `HAMMER2 requires Linux 7.4 or newer` | the build found an older kernel | start a 7.4 kernel, or use version 1.0.168 on 7.3 |
+| `/lib/modules/.../build: No such file or directory` | the headers of the running kernel are missing | install your distribution's header package for that kernel |
+| `Module hammer2 not found in directory` | the module is not installed for the running kernel, which also happens after a kernel update | run `make clean && make && make install` |
+| `unknown filesystem type 'hammer2'` | the module is not loaded | `sudo modprobe hammer2` |
+| `fsconfig() failed: No such file or directory` | the label is missing after the device | add it: `/dev/loop0@TEST` |
+| `special device ... does not exist` | no volume has that label, or an image file was named in place of its loop device | `sudo dmesg` names which; use the device `losetup` printed |
+| `already mounted on` | each label can be mounted once | use the first mount, or mount a snapshot by its own label |
+| `Module hammer2 is in use` | a volume is still mounted | `sudo umount /mnt` first |
+| `hammer2 pfs-list` prints nothing | the tool was not told which volume | `sudo hammer2 -s /mnt pfs-list` |
 
-And one parses the gates that declare `#!/bin/sh` with shells that are not
-bash, because every gate here is normally run by bash and a bash-only
-construct in such a script breaks only when something honors the shebang:
+The kernel log has a line for each refusal: `sudo dmesg | grep -i hammer2`.
 
-        $ bash script/test-posix.sh
+Something else? [Report it](https://github.com/jdmanring/linux_hammer2/issues)
+with the output of `uname -r`, `git log -1 --format=%h` and the kernel log. If
+you can share the image, say so.
 
-And one runs the selftests the analysis tools under `script/` carry, which
-nothing else ran, so the readings they produce are checked rather than
-remembered:
+## Documents
 
-        $ bash script/test-tools.sh
+[doc/README.md](doc/README.md) lists them all by question. Three to begin with:
 
-Two need a guest, and exit 2 without one:
-
-        $ bash script/test-fixtures.sh    # mounts every fixture on a guest and compares manifests
-        $ bash script/test-enospc.sh      # fills a volume, checks what it kept and what each writer was told
-
-No gate here is trusted on silence alone, because a check whose healthy
-signature is silence cannot otherwise be told from a check that never ran.
-How that is bought differs by gate, and they are not interchangeable:
-`test-shim.sh`, `test-ccms-lock.sh`, `test-transport.sh` and `test-syntax.sh`
-carry built-in controls that must fail on every run, `test-checkpatch.sh` compares against
-a recorded deviation set rather than asking for silence, and each
-repository gate asserts the population it searched before checking
-anything, so a glob that matches nothing cannot report a clean run.
-
-Exit 2 means the instrument could not run, which is not a verdict on the
-code. [doc/README.testing.md](doc/README.testing.md) has the detail,
-including what each gate cannot catch.
-
-## Documentation
-
-| | |
+| Question | Document |
 |---|---|
-| [CHANGELOG.md](CHANGELOG.md) | every point release, pinned to its commit and its verifying gate |
-| [doc/README.status.md](doc/README.status.md) | what exists, what is verified, what is missing |
-| [doc/history/verification-record.md](doc/history/verification-record.md) | every measurement in the order taken, with the instrument and what it found |
-| [doc/README.md](doc/README.md) | which document answers which question |
-| [doc/STATUS_SNAPSHOT.md](doc/STATUS_SNAPSHOT.md) | the short current status, one page with no history |
-| [doc/CAPABILITIES_MATRIX.md](doc/CAPABILITIES_MATRIX.md) | the operator matrix: what each feature does and its limits |
-| [doc/USER_GUIDE.md](doc/USER_GUIDE.md) | formatting, mounting, snapshots, dedup, compression, sync |
-| [doc/README.roadmap.md](doc/README.roadmap.md) | the order, with the check that ends each step |
-| [doc/DESIGN.md](doc/DESIGN.md) | DragonFly's design document, carried whole, with where the port stands after each part |
-| [doc/ARCHITECTURE.md](doc/ARCHITECTURE.md) | the layering, the shim boundary, the object and locking model |
-| [doc/IO_MODEL.md](doc/IO_MODEL.md) | the DIO layer, and which 64 KiB assumptions are format and which are ours |
-| [doc/CCMS_DESIGN.md](doc/CCMS_DESIGN.md) | the P3 design note: what cache coherency was, and what completing it has to prove |
-| [doc/SYNC_DESIGN.md](doc/SYNC_DESIGN.md) | the P7 design note: what remote synchronization is in the design, and what reaching a master on another host has to prove |
-| [doc/CLUSTER_PROTOCOL_DESIGN.md](doc/CLUSTER_PROTOCOL_DESIGN.md) | the P8 design note, joint with P7's remote reach: the wire format, a master on another host as an element, the constraints the carried core puts on a quorum between masters, and the decisions that stop at the note |
-| [doc/README.porting.md](doc/README.porting.md) | every port decision and why |
-| [doc/README.testing.md](doc/README.testing.md) | what the gates prove and what they cannot |
-| [doc/README.capabilities.md](doc/README.capabilities.md) | what the port declares it provides, each row on a measurement |
-| [doc/README.kernel-style.md](doc/README.kernel-style.md) | licensing, and the path to mainline |
-| [doc/README.maintenance.md](doc/README.maintenance.md) | how the carried core is kept current, and how a defect goes back |
-| [doc/SECURITY_MODEL.md](doc/SECURITY_MODEL.md) | what the port guarantees, and what the cluster link does not yet |
-| [doc/PACKAGING_NOTES.md](doc/PACKAGING_NOTES.md) | what a package or an initramfs needs to carry |
-| [doc/PERFORMANCE.md](doc/PERFORMANCE.md) | dated rate readings, each with the run that holds it |
-| [doc/REPRODUCIBILITY.md](doc/REPRODUCIBILITY.md) | stock Linux plus QEMU to green gates |
-| [doc/RELEASE_POLICY.md](doc/RELEASE_POLICY.md) | what the version number means, what a release promises, and which points are tagged |
-| [doc/UPSTREAM_ENGAGEMENT.md](doc/UPSTREAM_ENGAGEMENT.md) | how drafts for DragonFly and the BSD ports are kept and filed |
-| [doc/ROOTFS_MILESTONES.md](doc/ROOTFS_MILESTONES.md) | what a root filesystem needs, and where each need stands |
+| How do I use it? | [doc/USER_GUIDE.md](doc/USER_GUIDE.md) |
+| What can it do, and where does each feature stop? | [doc/CAPABILITIES_MATRIX.md](doc/CAPABILITIES_MATRIX.md) |
+| What comes next? | [doc/README.roadmap.md](doc/README.roadmap.md) |
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md). Questions, corrections and review of
-the port decisions are as welcome as patches, and more useful at this
-stage. The most useful test right now is the one above on a
-distribution kernel at 7.4 or newer, with the kernel log from the
-mount and from any refusal, since every run so far has been on one
-maintainer's guests.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rules and the commands for the
+tests. The most useful thing you can send is the kernel log of the steps above
+from a computer of yours, since every run so far was on the maintainer's
+virtual machines. If you have ported this file system before, tell us where a
+decision in [doc/README.porting.md](doc/README.porting.md) is wrong.
+
+## Security
+
+Report a security problem in private: [SECURITY.md](SECURITY.md) says how.
 
 ## Credit
 
-**Matthew Dillon** designed and wrote HAMMER2 for DragonFly BSD. The
-format, the algorithms and the core carried here are his.
+**Matthew Dillon** designed and wrote HAMMER2 for DragonFly BSD. The format,
+the algorithms and most of the code here are his.
 
-**Tomohiro Kusumi** wrote the FreeBSD, NetBSD and OpenBSD kernel ports and
-the entire Linux userland. This port is his method applied a fourth time,
-and it borrows more than the method: the repository layout, the
-`hammer2_os.h` / `hammer2_compat.h` split and its section order, the make
-knobs, the `XXX` convention at non-mechanical mappings, and the
-`<os>_hammer2` name. Where a port decision had a precedent in one of his
-three trees, that precedent was followed and
-[doc/README.porting.md](doc/README.porting.md) says which tree.
+**Tomohiro Kusumi** ported it to
+[FreeBSD](https://github.com/kusumi/freebsd_hammer2),
+[NetBSD](https://github.com/kusumi/netbsd_hammer2) and
+[OpenBSD](https://github.com/kusumi/openbsd_hammer2), and wrote the Linux tools
+for it. This port follows the method and the layout of those three.
 
-The work here is the Linux OS layer and the gates around it.
-
-AI tools assisted with this port. Every line was reviewed, every claim
-in the documentation traces to a recorded run, and the judgment calls
-are the maintainer's.
+The work done here is the part that fits HAMMER2 to Linux, and its tests.
 
 ## License
 
-BSD-3-Clause, matching DragonFly and the BSD ports, and listed in the
-Linux kernel's own `LICENSES/preferred/`. See [COPYRIGHT](COPYRIGHT).
-One file is under another license: `test/xfstests/hammer2.patch` adds a file to
-xfstests and is GPL-2.0, as xfstests is.
+[BSD-3-Clause](COPYRIGHT). You may use it in a product that you sell, if you
+keep the copyright notice. One file, `test/xfstests/hammer2.patch`, is
+GPL-2.0, because it belongs to another test suite. It is not part of the
+module.
+
+Linux HAMMER2 is made with the assistance of AI tools. The maintainer reviews
+the work and makes the decisions.
