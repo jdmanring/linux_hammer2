@@ -17,6 +17,10 @@
 #          gone    a file is removed while it is open, a new one beside it is
 #                  fsynced, the file is closed and a file elsewhere is
 #                  fsynced: no inode without a name may be left
+#          punch   a block is punched out of a file, the device's own writeback
+#                  sends the index block that lost it, and a second block is
+#                  punched out: the index block changes again where it stands,
+#                  clean by then, and the commit must send it again
 #          room K  the fsync of a new file is refused its Kth allocation, and
 #                  the fsync asked again answers 0: the name must be there
 #                  (the next step's first sync is told of the refusal, once)
@@ -215,6 +219,16 @@ echo "rc $r"
 G
 	check "fold: both blocks are the file's after a remount" "$rc" "exit $rc"
 	whole "$IMG.cut" "fold"
+	step punch <<'G'
+D=/dev/disk/by-id/virtio-H2GRP
+dd if=/dev/urandom of=punch bs=1M count=4 2> /dev/null && sync -f . && cp punch /tmp/h2punch && echo 3 > /proc/sys/vm/drop_caches || { echo "no file"; exit 1; }
+for k in 10 20; do for f in punch /tmp/h2punch; do xfs_io -c "fpunch $((k * 65536)) 65536" $f || exit 1; done; sync $D || exit 1; done
+sync -f .; r=$?
+cd / && umount /mnt/r && mount -t hammer2 $D@ROOT /mnt/r && cmp /mnt/r/punch /tmp/h2punch || r=9
+rm -f /tmp/h2punch; echo "rc $r"
+G
+	check "punch: the file is as left after a remount" "$rc" "exit $rc"
+	whole "$IMG.cut" "punch"
 	$SSH "$GUEST_SSH" 'test -e /sys/module/hammer2/parameters/fail_alloc_after' || cnr "the module has no fail_alloc_after: not a HAMMER2_LOCKDEBUG=1 build"
 	k=1; hit=0
 	while [ $k -le "$ROOM" ]; do
