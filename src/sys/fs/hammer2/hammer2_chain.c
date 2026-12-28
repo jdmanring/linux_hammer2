@@ -544,14 +544,15 @@ hammer2_chain_rehold(hammer2_chain_t *chain)
 }
 
 /*
- * XXX Linux: a directory's index blocks stay in memory past their last drop,
- * on a list of the device's that memory pressure takes from.  Without it
- * each lookup of a name not in the dentry cache built the path to it again,
- * three to four blocks in a directory of 20000 files, and tore it down.
+ * XXX Linux: index blocks stay in memory past their last drop, on a list of
+ * the device's that memory pressure takes from.  Without it each lookup of a
+ * name not in the dentry cache built the path to it again, three to four
+ * blocks in a directory of 20000 files, and tore it down, and so did each
+ * read and each write at a random place of a file.
  * DragonFly kept every chain but data on a list of the PFS (2018 to 2023,
  * hammer2_chain_lru_flush()).  Only these are kept here: an inode's own
- * chain is held by the inode and holds the inode index above it, and a
- * file's index is read once for the page cache.  The list is the device's
+ * chain is held by the inode, and data is the page cache's.  A removed file's
+ * go with its inode (hammer2_chain_lastdrop()).  The list is the device's
  * since a chain outlives neither it nor its place on it, where a PFS is
  * freed under chains that then name none.
  *
@@ -565,7 +566,6 @@ hammer2_chain_keepable(const hammer2_chain_t *chain)
 	const hammer2_pfs_t *pmp = chain->pmp;
 
 	return (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
-	    (chain->bref.key & HAMMER2_DIRHASH_VISIBLE) &&
 	    (chain->flags & (HAMMER2_CHAIN_DESTROY | HAMMER2_CHAIN_RELEASE |
 	    HAMMER2_CHAIN_DELETED | HAMMER2_CHAIN_ONRBTREE |
 	    HAMMER2_CHAIN_BLKMAPPED)) ==
