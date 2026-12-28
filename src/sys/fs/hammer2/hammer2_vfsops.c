@@ -3812,6 +3812,7 @@ hammer2_sync_work(struct work_struct *work)
 		left = hammer2_sync_whole(pmp) || sb_rdonly(sb) ? 0 :
 		    READ_ONCE(pmp->sideq_count);
 		whole = !asked || left == 0;
+		WRITE_ONCE(pmp->sync_own, !asked);
 		for (; left > 0; left -= n) {
 			hammer2_spin_ex(&pmp->fsync_spin);
 			commit = pmp->fsync_next - !pmp->fsync_led;
@@ -3827,11 +3828,9 @@ hammer2_sync_work(struct work_struct *work)
 				break;
 			}
 		}
-		if (whole) {
-			WRITE_ONCE(pmp->sync_own, !asked);
+		if (whole)
 			hammer2_sync_filesystem(sb);
-			WRITE_ONCE(pmp->sync_own, 0);
-		}
+		WRITE_ONCE(pmp->sync_own, 0);
 		up_read(&sb->s_umount);
 	}
 	if (pmp->mp)
@@ -4750,6 +4749,15 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 * class.  hammer2_fsync() already flushes first.
 		 */
 		if (vp) {
+			/*
+			 * Linux: in the syncer's own round the data goes out
+			 * as writeback nobody waits for, which
+			 * hammer2_writepages() cannot tell a waited call from
+			 * by itself.  What follows takes the rest and any
+			 * error of it.
+			 */
+			if (READ_ONCE(pmp->sync_own))
+				(void)filemap_flush(vp->i_mapping);
 			error = -hammer2_inode_writeback(vp, 0, LLONG_MAX);
 			if (error) {
 				hprintf("inum %016llx vnode flush failed %d\n",
