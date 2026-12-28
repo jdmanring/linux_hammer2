@@ -987,6 +987,7 @@ hammer2_io_direct(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase)
 	}
 	if (!cached) {
 		dio->dead = 0;
+		dio->act = 0;	/* no buffer comes of it to be used again */
 		memset(dio->good, 0, sizeof(dio->good));
 		atomic_set_64(&dio->refs, HAMMER2_DIO_DIRECT);
 		hammer2_inc_iostat(&hmp->iostat_write, btype, dio->psize);
