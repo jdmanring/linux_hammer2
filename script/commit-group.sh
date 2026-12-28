@@ -226,13 +226,15 @@ G
 		# The tree of an older header holds the blocks the mode edited.
 		whole "$IMG.cut" "$m" -b
 	done
+	# The cache is dropped so range's two blocks come back as two folios: one of
+	# both goes to the device in one call, with no hold between its blocks.
 	for m in range append; do
 		if [ $m = range ]; then n=1; else n=2; fi
 		step $m <<G
 P=/sys/module/hammer2/parameters
 fill() { head -c \$2 /dev/zero | tr '\0' \$1; }
 held() { i=0; while [ \$(dmesg | grep -c "\$1 held") -lt \$2 ]; do [ \$i -lt \$3 ] || return 1; sleep 0.1; i=\$((i+1)); done; }
-fill O 131072 > $m && sync -f . && command -v xfs_io > /dev/null || { echo "no file or no xfs_io"; exit 1; }
+fill O 131072 > $m && sync -f . && echo 3 > /proc/sys/vm/drop_caches && command -v xfs_io > /dev/null || { echo "no file or no xfs_io"; exit 1; }
 chmod 600 $m; echo 3000 > \$P/syncq_hold_ms; sync -f . & s=\$!
 held "sync inode" $n 150 || { echo "the sync was not held"; exit 1; }
 if [ $m = range ]; then fill N 131072 | dd of=$m conv=notrunc bs=64k iflag=fullblock 2>/dev/null; else fill A 4096 >> $m; fi
