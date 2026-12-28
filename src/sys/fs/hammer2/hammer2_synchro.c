@@ -184,6 +184,8 @@ static int hammer2_sync_insert(hammer2_thread_t *thr,
 static int hammer2_sync_destroy(hammer2_thread_t *thr,
 			hammer2_chain_t **parentp, hammer2_chain_t **chainp,
 			hammer2_tid_t mtid, int idx);
+static int hammer2_sync_table_foreign(hammer2_chain_t *chain,
+			hammer2_chain_t *focus, hammer2_xop_head_t *xop);
 static int hammer2_sync_replace(hammer2_thread_t *thr,
 			hammer2_chain_t *parent, hammer2_chain_t *chain,
 			hammer2_tid_t mtid, int idx,
@@ -4041,20 +4043,33 @@ next_piece:
 			 * synchronize modify_tid until the entire recursion
 			 * has completed successfully.
 			 */
-			if (focus->bref.type == HAMMER2_BREF_TYPE_INODE) {
+			advance_local = 1;
+			advance_xop = 1;
+			if (focus->bref.type != HAMMER2_BREF_TYPE_INODE) {
+				nerror = hammer2_sync_replace(
+						thr, parent, chain,
+						focus->bref.modify_tid,
+						idx, &xop->head, focus, 0);
+			} else if (!hammer2_sync_table_foreign(chain, focus,
+			    &xop->head)) {
 				nerror = hammer2_sync_replace(
 						thr, parent, chain,
 						0,
 						idx, &xop->head, focus, 0);
 				dodefer = 1;
+			} else if (hammer2_sync_noroom(thr, 6)) {
+				nerror = HAMMER2_ERROR_ENOSPC;	/* XXX Linux */
 			} else {
-				nerror = hammer2_sync_replace(
-						thr, parent, chain,
-						focus->bref.modify_tid,
-						idx, &xop->head, focus, 0);
+				/*
+				 * XXX Linux: the insert arm makes the inode
+				 * anew on the next turn.  A key that could not
+				 * be destroyed is passed over.
+				 */
+				nerror = hammer2_sync_destroy(thr, &parent,
+				    &chain, 0, idx);
+				advance_local = 0;
+				advance_xop = (nerror != 0);
 			}
-			advance_local = 1;
-			advance_xop = 1;
 		} else if (n == 0) {
 			/*
 			 * 100% match, advance both
@@ -4971,6 +4986,42 @@ hammer2_sync_destroy(hammer2_thread_t *thr,
 				     HAMMER2_LOOKUP_NODIRECT |
 				     HAMMER2_LOOKUP_NODATA);
 	return (derror ? derror : error);
+}
+
+/*
+ * XXX Linux: whether the element's inode has a block table that the source's
+ * inode of the same number cannot take over, since the source's holds a small
+ * file's bytes or is of another type.  hammer2_sync_replace() keeps the table.
+ * The bytes were then written over it with its blocks' chains left in memory,
+ * and the flush of one stopped the device; a directory's full table was given
+ * a file's block, and its split made indirect blocks past the key space.  A
+ * master made anew in place of a lost one gives the numbers out again, and so
+ * does the writer that takes a lost one's place.  The chain is locked shared,
+ * on return too.
+ */
+static int
+hammer2_sync_table_foreign(hammer2_chain_t *chain, hammer2_chain_t *focus,
+			hammer2_xop_head_t *xop)
+{
+	const hammer2_inode_meta_t *meta;
+	uint8_t embedded, type;
+
+	if (chain->bref.type != HAMMER2_BREF_TYPE_INODE ||
+	    focus->bref.type != HAMMER2_BREF_TYPE_INODE)
+		return (0);
+	meta = &hammer2_xop_gdata(xop)->ipdata.meta;
+	embedded = meta->op_flags & HAMMER2_OPFLAG_DIRECTDATA;
+	type = meta->type;
+	hammer2_xop_pdata(xop);
+	hammer2_chain_unlock(chain);
+	hammer2_chain_lock(chain, HAMMER2_RESOLVE_ALWAYS |
+				  HAMMER2_RESOLVE_SHARED);
+	if (chain->error)
+		return (0);
+	meta = &chain->data->ipdata.meta;
+
+	return ((meta->op_flags & HAMMER2_OPFLAG_DIRECTDATA) == 0 &&
+	    (embedded || meta->type != type));
 }
 
 /*

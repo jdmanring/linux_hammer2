@@ -1136,6 +1136,14 @@ searched, for the reason above. The three ports' heads that day (FreeBSD
 `3df307f7db9d`, NetBSD `64095c3947f2`, OpenBSD `a3747df96660`) hold the same two
 pieces and no `hammer2_synchro.c`. Driven on this port alone, by `script/inode-number.sh`.
 
+## hammer2_synchro-table-of-another-inode
+
+`dragonfly-hammer2_synchro-table-of-another-inode.md`, a finding with its
+repair in the text. `hammer2_synchro.c` at DragonFly's head on 2026-12-27
+(`e196244f5ce9`) was read through the forge API and is the file the note cites.
+DragonFly's bug tracker was not searched, for the reason above. The ports carry
+no such file.
+
 ## hammer2_chain-create-after-failed-lookup
 
 `dragonfly-hammer2_chain-create-after-failed-lookup.md`, a finding without a
