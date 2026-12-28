@@ -1843,6 +1843,22 @@ hammer2_io_bwrite(hammer2_io_t **diop)
 void
 hammer2_io_setdirty(hammer2_io_t *dio, hammer2_off_t lbase, int lsize)
 {
+	/*
+	 * Linux: four inodes share a part and sixteen a check mark's 16 KiB.
+	 * The marks are taken back by the last drop, which the caller's
+	 * reference holds off, and by hammer2_io_forget() for a part none of
+	 * which is in use, so what is found set here stays set.
+	 */
+	int off = (int)((lbase & ~HAMMER2_OFF_MASK_RADIX) - dio->pbase);
+	uint32_t parts = GENMASK((off + lsize - 1) / HAMMER2_DIO_PARTSIZE,
+	    off / HAMMER2_DIO_PARTSIZE);
+
+	if ((READ_ONCE(dio->refs) & HAMMER2_DIO_DIRTY) &&
+	    (READ_ONCE(dio->parts) & parts) == parts &&
+	    READ_ONCE(dio->dead) == 0 && lsize <= 16384 &&
+	    READ_ONCE(dio->good[off >> 14]) == 0)
+		return;
+
 	hammer2_mtx_ex(&dio->lock);
 	hammer2_io_setpart(dio, lbase, lsize);	/* Linux */
 	atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
