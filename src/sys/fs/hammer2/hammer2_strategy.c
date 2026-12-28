@@ -1258,6 +1258,17 @@ hammer2_direct_drain(hammer2_dev_t *hmp)
 }
 
 static void
+hammer2_direct_free(hammer2_dev_t *hmp, struct hammer2_wr *wr)
+{
+	if (wr->copy) {
+		folio_put(wr->copy);
+		atomic_dec(&hmp->direct_copies);
+	}
+	bio_uninit(&wr->bio);
+	kfree(wr);
+}
+
+static void
 hammer2_direct_work_fn(struct work_struct *work)
 {
 	hammer2_dev_t *hmp = container_of(work, hammer2_dev_t, direct_work);
@@ -1265,19 +1276,16 @@ hammer2_direct_work_fn(struct work_struct *work)
 
 	llist_for_each_entry_safe(wr, next, llist_del_all(&hmp->direct_done),
 	    node) {
-		if (wr->copy) {
-			folio_put(wr->copy);
-			atomic_dec(&hmp->direct_copies);
-		}
 		hammer2_io_direct_done(wr->dio);
-		bio_uninit(&wr->bio);
-		kfree(wr);
+		hammer2_direct_free(hmp, wr);
 	}
 }
 
 /*
- * Linux: wr is the worker's once it is on the list, and hmp may go once the
- * generation is empty (hammer2_sent_done()).
+ * Linux: the block is let go here, in place of a worker woken for each write
+ * of a small save, but for one the device mapping has a page of.  wr is the
+ * worker's once it is on the list, and hmp may go once the generation is
+ * empty (hammer2_sent_done()).
  */
 static void
 hammer2_direct_end_io(struct bio *bio)
@@ -1298,7 +1306,9 @@ hammer2_direct_end_io(struct bio *bio)
 	}
 	if (wr->copy == NULL)
 		hammer2_folio_write_done(folio, fi.offset);
-	if (llist_add(&wr->node, &hmp->direct_done))
+	if (hammer2_io_direct_end(wr->dio))
+		hammer2_direct_free(hmp, wr);
+	else if (llist_add(&wr->node, &hmp->direct_done))
 		queue_work(hammer2_ra_wq, &hmp->direct_work);
 	hammer2_sent_done(sent);
 }

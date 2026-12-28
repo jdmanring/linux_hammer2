@@ -220,7 +220,7 @@ static hammer2_io_t *hammer2_io_hash_lookup(hammer2_dev_t *hmp,
     hammer2_off_t pbase, uint64_t *refsp);
 static hammer2_io_t *hammer2_io_hash_enter(hammer2_dev_t *hmp,
     hammer2_io_t *dio, uint64_t *refsp);
-static void hammer2_io_hash_cleanup(hammer2_dev_t *hmp, int dio_limit);
+static void hammer2_io_trim(hammer2_dev_t *);	/* Linux */
 
 /*
  * Linux: free a dio nothing references.  The last holder drops its reference
@@ -984,7 +984,38 @@ hammer2_io_direct(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase)
 	hammer2_mtx_unlock(&dio->lock);
 	if (cached)
 		hammer2_io_putblk(&dio);
+	else
+		hammer2_io_trim(hmp);	/* its last drop may not */
 	return (dio);
+}
+
+/*
+ * Linux: the write is on the device, and the block is let go from the bio's
+ * completion, with no lock.  Nobody changes a dio with DIRECT set: whoever
+ * takes one waits for that to go (hammer2_io_direct_wait()), and has a
+ * reference while it waits, so the last one goes with nobody to wake.  A dio
+ * at no reference can be freed at once and is not looked at again.  False
+ * where hammer2_io_direct_done() has a page to throw out.
+ */
+bool
+hammer2_io_direct_end(hammer2_io_t *dio)
+{
+	hammer2_dev_t *hmp = dio->hmp;
+	loff_t start = dio->pbase - dio->dbase;
+	uint64_t refs;
+
+	if (filemap_range_has_page(hammer2_io_mapping(dio), start,
+	    start + dio->psize - 1) || !list_empty_careful(&dio->keep))
+		return (false);
+	do {
+		refs = READ_ONCE(dio->refs);
+	} while (!atomic_cmpset_64(&dio->refs, refs,
+	    (refs - 1) & ~HAMMER2_DIO_DIRECT));
+	if ((refs & HAMMER2_DIO_MASK) == 1)
+		atomic_add_int(&hmp->iofree_count, 1);
+	else
+		wake_up_all(&hmp->direct_wq);
+	return (true);
 }
 
 /*
@@ -1484,7 +1515,6 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	struct folio *folio;
 	char *buf;
 	uint64_t orefs, nrefs;	/* Linux: nrefs */
-	int dio_limit;
 	bool keep;		/* Linux */
 
 	dio = *diop;
@@ -1645,17 +1675,7 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	hammer2_mtx_unlock(&dio->lock);
 	/* Another process may come in and get/put this dio. */
 
-	/*
-	 * We cache free buffers so re-use cases can use a shared lock,
-	 * but if too many build up we have to clean them out.
-	 */
-	dio_limit = hammer2_dio_limit;
-	if (dio_limit < 256)
-		dio_limit = 256;
-	if (dio_limit > 1024*1024)
-		dio_limit = 1024*1024;
-	if (READ_ONCE(hmp->iofree_count) > dio_limit)
-		hammer2_io_hash_cleanup(hmp, dio_limit);
+	hammer2_io_trim(hmp);	/* Linux */
 }
 
 char *
@@ -2078,6 +2098,24 @@ hammer2_io_hash_cleanup(hammer2_dev_t *hmp, int dio_limit)
 			    (long long)dio->pbase, dio->psize);
 		hammer2_io_free(dio);
 	}
+}
+
+/*
+ * We cache free buffers so re-use cases can use a shared lock,
+ * but if too many build up we have to clean them out.
+ * Linux: apart from hammer2_io_putblk(), for hammer2_io_direct().
+ */
+static void
+hammer2_io_trim(hammer2_dev_t *hmp)
+{
+	int dio_limit = hammer2_dio_limit;
+
+	if (dio_limit < 256)
+		dio_limit = 256;
+	if (dio_limit > 1024*1024)
+		dio_limit = 1024*1024;
+	if (READ_ONCE(hmp->iofree_count) > dio_limit)
+		hammer2_io_hash_cleanup(hmp, dio_limit);
 }
 
 /*

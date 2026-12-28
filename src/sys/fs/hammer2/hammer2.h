@@ -2045,6 +2045,7 @@ void hammer2_dev_write_start(hammer2_dev_t *, struct file *);	/* Linux */
 bool hammer2_io_ahead(hammer2_dev_t *, hammer2_off_t);	/* Linux */
 hammer2_io_t *hammer2_io_direct(hammer2_dev_t *, int, hammer2_off_t);	/* Linux */
 void hammer2_io_direct_done(hammer2_io_t *);	/* Linux */
+bool hammer2_io_direct_end(hammer2_io_t *);	/* Linux */
 void hammer2_direct_init(hammer2_dev_t *);	/* Linux */
 void hammer2_direct_wait(hammer2_dev_t *);	/* Linux */
 void hammer2_direct_drain(hammer2_dev_t *);	/* Linux */
