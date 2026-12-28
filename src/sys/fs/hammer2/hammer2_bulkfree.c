@@ -1016,6 +1016,7 @@ h2_bulkfree_sync_adjust(hammer2_bulkfree_info_t *cbinfo, hammer2_off_t data_off,
 {
 	hammer2_bitmap_t lmask, mmask;
 	hammer2_off_t tmp_off;
+	unsigned int staged = 0;	/* Linux */
 	int bindex, scount;
 
 	tmp_off = data_off;
@@ -1066,10 +1067,26 @@ h2_bulkfree_sync_adjust(hammer2_bulkfree_info_t *cbinfo, hammer2_off_t data_off,
 					live->bitmapq[bindex] &=
 					    ~((hammer2_bitmap_t)1 << scount);
 					++cbinfo->count_11_10;
+					/*
+					 * XXX Linux: one lookup for a run of
+					 * staged blocks in a device buffer.
+					 * An element ends where a buffer does.
+					 */
+					staged += HAMMER2_FREEMAP_BLOCK_SIZE;
+					if (((tmp_off +
+					    HAMMER2_FREEMAP_BLOCK_SIZE) &
+					    HAMMER2_PBUFMASK64) &&
+					    (mmask & 0xc) == 0 &&
+					    (lmask & 0xc) == 0xc)
+						break;
 					hammer2_io_dedup_delete(cbinfo->hmp,
 					    HAMMER2_BREF_TYPE_DATA,
-					    tmp_off | HAMMER2_FREEMAP_BLOCK_RADIX,
-					    HAMMER2_FREEMAP_BLOCK_SIZE);
+					    (tmp_off +
+					    HAMMER2_FREEMAP_BLOCK_SIZE -
+					    staged) |
+					    HAMMER2_FREEMAP_BLOCK_RADIX,
+					    staged);
+					staged = 0;
 					break;
 				}
 			} else if ((mmask & 3) == 3) {

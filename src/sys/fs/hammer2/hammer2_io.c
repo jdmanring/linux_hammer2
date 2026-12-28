@@ -2251,6 +2251,7 @@ void
 hammer2_io_dedup_assert(hammer2_dev_t *hmp, hammer2_off_t data_off,
     unsigned int bytes)
 {
+#ifdef INVARIANTS	/* XXX Linux: no lookup for an assertion left out */
 	hammer2_io_t *dio;
 
 	hammer2_mtx_ex(hammer2_io_lockp(hmp, data_off));
@@ -2271,4 +2272,5 @@ hammer2_io_dedup_assert(hammer2_dev_t *hmp, hammer2_off_t data_off,
 	} else {
 		hammer2_mtx_unlock(hammer2_io_lockp(hmp, data_off));
 	}
+#endif
 }
