@@ -410,7 +410,7 @@ hammer2_dev_cache_flush(struct file *bdev_file)
 }
 
 /*
- * Linux: a write of hammer2_dev_writeback() has ended.  A folio with
+ * Linux: a write of hammer2_dev_write_start() has ended.  A folio with
  * buffers may be in several of its bios, so the last of its buffers to be
  * done ends the folio's writeback, as in bh_end_async_write().  One whose
  * buffers were made after it was sent has none marked and was sent whole.
@@ -550,15 +550,6 @@ hammer2_dev_write_start(struct file *bdev_file)
 	if (bio)
 		submit_bio(bio);
 	blk_finish_plug(&plug);
-}
-
-/* Linux: and wait for it.  Returns the core's positive errno. */
-int
-hammer2_dev_writeback(struct file *bdev_file)
-{
-	hammer2_dev_write_start(bdev_file);
-
-	return (-filemap_fdatawait_range(bdev_file->f_mapping, 0, LLONG_MAX));
 }
 
 /*

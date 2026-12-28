@@ -5549,8 +5549,9 @@ hammer2_devvp_error(hammer2_dev_t *hmp, hammer2_devvp_t *e, int err)
 }
 
 /*
- * Linux: write one device's dirty blocks and say whether a write to it
- * has failed, in this writeback or in the flusher's since the last one.
+ * Linux: wait for what hammer2_dev_write_start() sent and say whether a write
+ * to the device has failed, in this writeback or in the flusher's since the
+ * last one.  What was made dirty since the start belongs to the next commit.
  * The mapping's error sequence is read on the device's own cursor beside
  * the writeback's return, because that return is the mapping's AS_EIO
  * bit and whoever reads the bit first clears it, an fsync(2) of the
@@ -5578,7 +5579,7 @@ hammer2_devvp_sync(hammer2_dev_t *hmp, hammer2_devvp_t *e)
 	if (hammer2_dev_in_error(hmp))
 		return (-EIO);
 	return (hammer2_devvp_error(hmp, e,
-	    -hammer2_dev_writeback(e->bdev_file)));
+	    filemap_fdatawait_range(e->bdev_file->f_mapping, 0, LLONG_MAX)));
 }
 
 /*

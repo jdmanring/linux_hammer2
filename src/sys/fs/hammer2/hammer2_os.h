@@ -1727,7 +1727,7 @@ uma_zfree(uma_zone_t zone, void *addr)
  * vn_strategy().  FreeBSD's port allocates a GEOM bio carrying BIO_FLUSH;
  * NetBSD's and OpenBSD's both collapse it to one VOP_IOCTL(DIOCCACHESYNC).
  * hammer2_dev_cache_flush() in hammer2_io.c sends the bio, as FreeBSD's,
- * and hammer2_dev_writeback() beside it writes the pages.
+ * and hammer2_dev_write_start() beside it writes the pages.
  *
  * Both return a positive errno, by the core's convention.
  */
