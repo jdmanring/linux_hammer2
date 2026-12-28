@@ -148,6 +148,17 @@ its folio dirty whole. A small write into a clean big folio of a file with
 other dirty data has the folio cut as well (`hammer2_folio_cut()`); a lone
 small write leaves it whole and marks its block in the map.
 
+A folio of one block has the same word, with a bit for each 4 KiB
+(`hammer2_folio_unit()`). It is read where the block is written over its old
+place, which is a file without check codes and no snapshot newer than the
+block: what goes to the disk then is one request from the first changed 4 KiB
+to the last. Every other block gets a new place and is written whole.
+
+Writeback gathers folios of one block, up to eight, and makes their check
+codes side by side before any is sent (`hammer2_write_batch()`). They are
+under writeback from the time they are gathered, so none changes under its
+sum.
+
 ### Why the flag is enough for a mapped writer
 
 The wait is only worth anything if a writer cannot reach the folio some
@@ -565,8 +576,8 @@ waits on it either way. Advice is not waited for: `->fadvise` counts a
 window made under the count goes to a worker whatever its size, so a
 caller advising a list of ranges has them read side by side. The page cache
 hands a block over as sixteen page folios wherever it allocates at the
-mapping's minimum order, which is the first window of a read or a fault
-and every forced one, a `WILLNEED` among them. The BSD ports run one
+mapping's minimum order, which is every forced window, a `WILLNEED` among
+them. The BSD ports run one
 strategy read per logical buffer, which is the block, and so does this
 path: the read made for a block's first folio in the window fills the
 block's other folios from the same decoded chain, and a hole zeroes
@@ -589,6 +600,24 @@ memory speaks for (`hammer2_chain_peek()`), and makes chains for the others.
 Blocks that lie side by side on the media go in one request, up to the eight
 that are checked together, and a block with no entry is a hole and is zeroed
 there.
+
+### The first window
+
+The kernel makes the first window of a stream, of a fault, and of a random
+read of a block or more from single pages. A block that is cached in sixteen
+pieces has its check code summed in sixteen pieces, at 21,700 instructions
+against 8,700 for one, and a file of a few hundred kilobytes is read by its
+first window alone. `hammer2_read_window()` and `hammer2_fault_window()`
+put those windows there themselves: whole blocks, one folio to each, smaller
+ones at the end of the file. They leave the readahead state and the mark as
+the kernel would, and the windows after are the kernel's. Both only save it
+the choice: where memory gives no folio of that size the kernel's own window
+of pages follows.
+
+A fault's window is the one `filemap_fault()` would read. The fault's lock is
+let go for it, and the fault is answered with a retry, once. Advice for random
+access, huge page mappings and a mapping that keeps missing stay with the
+kernel.
 
 ### A cold read at a random place
 
