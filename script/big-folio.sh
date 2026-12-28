@@ -38,6 +38,14 @@
 #            its folio is in the cache (place_hold_ms), once in a hole and
 #            once in a block.  The page is written and leaves the cache in
 #            that time.  The page must read as written after both.
+#   place    a file without check codes is written over in place: 100 small
+#            writes, each into a block of its own, must send less than 3 MiB
+#            where whole blocks are 6, once from the file's own folios and
+#            once through the device's buffers, which a read of it fills.  Two
+#            parts of a block, a store through a mapping and a cut inside a
+#            block that grows again follow.  After a snapshot the same writes
+#            must leave the snapshot as it was.  Every reading is taken cached
+#            and cold.
 #   fsx      fsx on a file of 8 MiB with calls of up to 2 MiB, beside a loop
 #            that syncs and drops the cache: every seed must pass.
 #   newer    2 MiB in the middle are written again and sent to the disk with
@@ -63,6 +71,7 @@ GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 FIX=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
 IMG=$FIX/big-folio.img
 NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2}
+H2=${H2_HAMMER2:-$HOME/Projects/hammer2-utils-upstream/target/release/hammer2}
 FSCK=${H2_FSCK:-$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2}
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
 T=$(mktemp) || exit 2
@@ -84,7 +93,7 @@ up() {	# a booted guest with the volume attached and the module copied
 	[ "$kr" = "$vm" ] || { echo "COULD-NOT-RUN: the module is for $vm, $GUEST runs $kr"; down; exit 2; }
 	virsh attach-disk $GUEST "$IMG" vdb --targetbus virtio --serial h2big >/dev/null 2>&1 ||
 	    { echo "COULD-NOT-RUN: attach"; down; exit 2; }
-	scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$FSX" "$GUEST_SSH:/tmp/fsx" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
+	scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$FSX" "$GUEST_SSH:/tmp/fsx" && scp -q "$H2" "$GUEST_SSH:/tmp/hammer2" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 }
 rm -f "$IMG"; truncate -s 4G "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
 [ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
@@ -184,6 +193,20 @@ for k in 200 8; do
 done
 echo "pages written beside a held read $(dmesg | awk '/place held/ { h = 1 } /h2place written/ && h { n++ } /place hold ended/ { h = 0 } END { print n + 0 }'), as written after it $n"
 rm -f $m/f1 /dev/shm/h2w
+p=/dev/shm/h2place; q=$m/n/f; mkdir $m/n; head -c 16777216 $r > $p
+/tmp/hammer2 setcheck none $m/n > /dev/null && /tmp/hammer2 setcomp none $m/n > /dev/null || echo "setcheck failed"
+over() { for k in $(seq 0 99); do for t in $p $q; do head -c 4000 /dev/zero | tr "\0" $1 | dd of=$t bs=4000 oflag=seek_bytes seek=$((k * 2 * 65536 + $2 + k * 4099 % 50000)) conv=notrunc 2> /dev/null; done; done; }
+right() { cmp -s $p $q && echo "the file in place is right" || echo "the file in place is WRONG after $1"; cold; cmp -s $p $q && echo "the file in place is right" || echo "the file in place is WRONG cold after $1"; }
+cp $p $q; sync; s=$(sectors); over p 0; sync; echo "its folios sent $((($(sectors) - s) / 2)) KiB"; right folios
+cat $q > /dev/null; s=$(sectors); over q 700; sync; echo "its buffers sent $((($(sectors) - s) / 2)) KiB"; right buffers
+over r 0; over s 9000
+for t in $p $q; do
+	xfs_io -c "mmap -rw 0 16m" -c "mwrite -S 0x35 1000000 5000" -c "mwrite -S 0x36 1048576 1" $t
+	truncate -s 12000000 $t; sync $t; truncate -s 16777216 $t
+done; right cut
+/tmp/hammer2 snapshot $m h2place > /dev/null || echo "snapshot failed"; o=$(md5sum < $p); over t 300; sync; right snapshot
+mkdir -p /mnt/h2p; mount -t hammer2 $d@h2place /mnt/h2p && [ "$(md5sum < /mnt/h2p/n/f)" = "$o" ] && echo "the snapshot is as it was"; umount /mnt/h2p
+rm -f $p $q
 x=/sys/kernel/debug/failslab
 if [ -w $x/probability ]; then	# no memory for the cache's own index, under the page read alone
 	cold; cat /proc/kallsyms > /tmp/ks
@@ -266,6 +289,13 @@ want "its blocks that compress are stored so, each beside one that does not" 'th
 nc=$((nc + 1)); v=$(grep -c 'guest the sparse file is right$' "$T")
 [ "$v" = 3 ] && echo "  ok    that file is right cached, cold and mapped" || { echo "  FAIL  the file with holes was right at $v looks of 3"; nf=$((nf + 1)); }
 want "a page written beside a read that has not taken its place reads as written" 'guest pages written beside a held read 2, as written after it 2$'
+for w in folios buffers; do
+	nc=$((nc + 1)); v=$(sed -n "s/^  guest its $w sent \([0-9]*\) KiB$/\1/p" "$T")
+	[ "${v:-99999}" -lt 3072 ] && echo "  ok    a hundred small changes in place send what changed, from $w ($v KiB)" || { echo "  FAIL  a hundred small changes in place sent ${v:-no count of} KiB from $w"; nf=$((nf + 1)); }
+done
+nc=$((nc + 1)); v=$(grep -c 'guest the file in place is right$' "$T")
+[ "$v" = 8 ] && echo "  ok    a file written in place reads as written, cached and cold" || { echo "  FAIL  the file in place was right at $v looks of 8"; nf=$((nf + 1)); }
+want "a snapshot keeps the blocks written over after it" 'guest the snapshot is as it was$'
 want "a fault the cache has no memory for ends" 'guest a (fault refused [1-9][0-9]* times ended after [0-9] s|refused fault: no fault injection on this kernel)$'
 grep -q 'guest a fault refused' "$T" && want "and the file is as written after it" 'guest after the refusals it is same$'
 for w in reads faults; do
