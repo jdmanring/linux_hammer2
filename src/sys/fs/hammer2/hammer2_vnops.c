@@ -4273,57 +4273,16 @@ hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
 }
 
 /*
- * Linux: write a big folio, a block at a time.  It arrives locked and under
- * writeback, which a truncation waits for before the size on the media's
- * side shrinks, so no block here loses its place under its write.  The
- * folio may reach past the end of the file, where there is nothing to write.
- * It is not touched here once its last block is sent.
- */
-static void
-hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited,
-    struct hammer2_wcursor *cur)
-{
-	loff_t pos = folio_pos(folio), end;
-	const void *run[HAMMER2_XXH_LANES];
-	uint64_t sum[HAMMER2_XXH_LANES];
-	struct hammer2_comp comp[HAMMER2_XXH_LANES];
-	unsigned int i, n = 0;
-	u32 map, m;
-
-	end = min3((loff_t)(pos + folio_size(folio)),
-	    i_size_read(folio->mapping->host),
-	    (loff_t)READ_ONCE(ip->meta.size));
-	map = end > pos ?
-	    GENMASK((end - pos - 1) >> HAMMER2_PBUFRADIX, 0) : 0;
-	map = hammer2_folio_write_start(folio, map);
-	folio_unlock(folio);
-	for (i = 0; map; map &= map - 1, i++) {
-		if (i % HAMMER2_XXH_LANES == 0) {
-			for (n = 0, m = map; m && n < HAMMER2_XXH_LANES;
-			    m &= m - 1)
-				run[n++] = folio_address(folio) +
-				    ((size_t)__ffs(m) << HAMMER2_PBUFRADIX);
-			hammer2_write_sums(ip, run, n, sum);
-			memset(comp, 0, sizeof(comp));
-			hammer2_compress_ahead(ip, run, n, cur->spare, comp);
-		}
-		end = pos + ((loff_t)__ffs(map) << HAMMER2_PBUFRADIX);
-		hammer2_write_block(ip, folio, end,
-		    hammer2_calc_physical(ip, end), NULL, NULL, 0, waited,
-		    sum[i % HAMMER2_XXH_LANES], 0, cur,
-		    &comp[i % HAMMER2_XXH_LANES]);
-		/* the last block of a file may be smaller than its folio's */
-		hammer2_compress_drop(&comp[i % HAMMER2_XXH_LANES], 1);
-	}
-}
-
-/*
- * Linux: folios of one whole block each, unlocked and under writeback, that
- * go together so their check codes are made side by side.  They are held in
- * the ascending order writeback_iter() asks of a caller that gathers.
+ * Linux: blocks that go together, so that their check codes are made and they
+ * are compressed side by side.  Their folios are unlocked and under writeback,
+ * which a truncation waits for before the size on the media's side shrinks, so
+ * no block here loses its place under its write.  They are held in the
+ * ascending order writeback_iter() asks of a caller that gathers.  A folio is
+ * not touched once its last block is sent.
  */
 struct hammer2_wbatch {
 	struct folio	*folio[HAMMER2_XXH_LANES];
+	loff_t		pos[HAMMER2_XXH_LANES];
 	u32		parts[HAMMER2_XXH_LANES];
 	unsigned int	n;
 	struct hammer2_wcursor cur;
@@ -4336,27 +4295,61 @@ hammer2_write_batch(hammer2_inode_t *ip, struct hammer2_wbatch *b, bool waited)
 	uint64_t sum[HAMMER2_XXH_LANES];
 	struct hammer2_comp comp[HAMMER2_XXH_LANES] = { };
 	unsigned int i;
-	loff_t pos;
 
 	if (b->n == 0)
 		return;
 	for (i = 0; i < b->n; i++)
-		run[i] = folio_address(b->folio[i]);
+		run[i] = folio_address(b->folio[i]) +
+		    offset_in_folio(b->folio[i], b->pos[i]);
 	hammer2_write_sums(ip, run, b->n, sum);
 	/* a block saved in part goes on from its last save */
 	for (i = 0; i < b->n; i++)
-		run[i] = waited && b->parts[i] ? NULL :
-		    folio_address(b->folio[i]);
+		if (waited && b->parts[i])
+			run[i] = NULL;
 	hammer2_compress_ahead(ip, run, b->n, b->cur.spare, comp);
 	for (i = 0; i < b->n; i++) {
 		HAMMER2_DEBUG_HOLD(hammer2_wsize_hold_ms, "write size");
-		pos = folio_pos(b->folio[i]);
-		hammer2_write_block(ip, b->folio[i], pos,
-		    hammer2_calc_physical(ip, pos), NULL, NULL, 0, waited,
+		hammer2_write_block(ip, b->folio[i], b->pos[i],
+		    hammer2_calc_physical(ip, b->pos[i]), NULL, NULL, 0, waited,
 		    sum[i], b->parts[i], &b->cur, &comp[i]);
 	}
+	/* the last block of a file may be smaller than its folio's */
 	hammer2_compress_drop(comp, b->n);
 	b->n = 0;
+}
+
+static void
+hammer2_write_add(hammer2_inode_t *ip, struct hammer2_wbatch *b,
+    struct folio *folio, loff_t pos, u32 parts, bool waited)
+{
+	b->folio[b->n] = folio;
+	b->pos[b->n] = pos;
+	b->parts[b->n] = parts;
+	if (++b->n == HAMMER2_XXH_LANES)
+		hammer2_write_batch(ip, b, waited);
+}
+
+/*
+ * Linux: a big folio, locked and under writeback: its changed blocks.  It may
+ * reach past the end of the file, where there is nothing to write.
+ */
+static void
+hammer2_write_big(hammer2_inode_t *ip, struct hammer2_wbatch *b,
+    struct folio *folio, bool waited)
+{
+	loff_t pos = folio_pos(folio), end;
+	u32 map;
+
+	end = min3((loff_t)(pos + folio_size(folio)),
+	    i_size_read(folio->mapping->host),
+	    (loff_t)READ_ONCE(ip->meta.size));
+	map = end > pos ?
+	    GENMASK((end - pos - 1) >> HAMMER2_PBUFRADIX, 0) : 0;
+	map = hammer2_folio_write_start(folio, map);
+	folio_unlock(folio);
+	for (; map; map &= map - 1)
+		hammer2_write_add(ip, b, folio,
+		    pos + ((loff_t)__ffs(map) << HAMMER2_PBUFRADIX), 0, waited);
 }
 
 /*
@@ -4426,20 +4419,20 @@ hammer2_writepages(struct address_space *mapping,
 		wrote = true;
 		folio_start_writeback(folio);
 		if (folio_size(folio) == HAMMER2_PBUFSIZE) {
-			batch.parts[batch.n] = hammer2_folio_unmap(folio);
-			batch.folio[batch.n++] = folio;
+			u32 parts = hammer2_folio_unmap(folio);
+
 			folio_unlock(folio);
-			if (batch.n == HAMMER2_XXH_LANES)
-				hammer2_write_batch(ip, &batch, waited);
+			hammer2_write_add(ip, &batch, folio, folio_pos(folio),
+			    parts, waited);
+			error = 0;
+			continue;
+		}
+		if (hammer2_folio_big(folio)) {
+			hammer2_write_big(ip, &batch, folio, waited);
 			error = 0;
 			continue;
 		}
 		hammer2_write_batch(ip, &batch, waited);
-		if (hammer2_folio_big(folio)) {
-			hammer2_write_big(ip, folio, waited, &batch.cur);
-			error = 0;
-			continue;
-		}
 		folio_unlock(folio);
 		folio_batch_init(&siblings);
 		block = NULL;
