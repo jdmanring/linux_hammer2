@@ -5,8 +5,9 @@
 #
 #   collide  test/h2collide.c makes 60 names that share one directory hash,
 #            at 48, 80 and 200 letters (an entry holds up to 64 of its
-#            block reference's bytes and a longer name takes a block), then
-#            creates, looks up, lists, renames and removes them.
+#            block reference's bytes and a longer name takes a block), and at
+#            48 and 80 in turn, where a search meets the other kind first,
+#            then creates, looks up, lists, renames and removes them.
 #   crowd    eight tasks make 40000 files in one directory. The listing must
 #            be the names given, from memory and again from the disk, and
 #            the count right after some are removed.
@@ -75,7 +76,7 @@ echo 3 > /proc/sys/vm/drop_caches; stat $M/h/k1 > /dev/null; b=$?; seq -f "$M/g/
 echo 4000 > $P/near_hold_ms; (stat -c %n $M/h/k6 > /tmp/h2near 2>&1; echo $? >> /tmp/h2near) & sleep 1
 h=$(dmesg | grep -c "near held"); g=$(dmesg | grep -c "near hold ended"); sync; e=$(dmesg | grep -c "near hold ended"); wait
 echo "folded warm $b held $((h + 0))/$g synced inside $((1 - e)) stat $(tr '\n' ' ' < /tmp/h2near)left $(ls -U $M/h | wc -l)"
-for l in 48 80 200; do /tmp/h2collide $M/c$l 60 $l; echo "collide $l rc $?"; done
+for l in 48 80 200 "80 48"; do /tmp/h2collide "$M/c$l" 60 $l; echo "collide $l rc $?"; done
 given() { for t in 1 2 3 4 5 6 7 8; do seq -f "f$t-%g" 5000; done | sort | sha256sum; }
 got() { ls -U $M/d | sort | sha256sum; }
 mkdir $M/d; for t in 1 2 3 4 5 6 7 8; do (cd $M/d && seq -f "f$t-%g" 5000 | xargs touch) & done; wait
@@ -108,7 +109,7 @@ REMOTE
 down
 v=$(grep -E 'guest (insmod failed|mount failed)$' "$T") && {
 	echo "names: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
-for l in 48 80 200; do want "60 names of $l letters and one hash come out as given" "guest collide $l rc 0\$"; done
+for l in 48 80 200 "80 48"; do want "60 names of $l letters and one hash come out as given" "guest collide $l rc 0\$"; done
 want "a crowded directory lists the names given" 'guest crowd in memory same$'
 want "and again from the disk" 'guest crowd from disk same$'
 want "and holds 37500 after 2500 are removed" 'guest crowd after removal 37500$'

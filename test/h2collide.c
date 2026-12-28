@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: BSD-3-Clause
 /*
- * h2collide <new directory> <names> <length>: files whose names all have one
- * directory hash, so that they share one collision space of a HAMMER2
- * directory, made, looked up, listed, renamed, linked and removed there.
+ * h2collide <new directory> <names> <length> [<length>]: files whose names
+ * all have one directory hash, so that they share one collision space of a
+ * HAMMER2 directory, made, looked up, listed, renamed, linked and removed
+ * there.  With a second length the names have the two in turn.
  *
  * hammer2_dirhash() of a name without '.', '-', '_' and '~' is a function of
  * the name's CRC-32C alone, and a CRC is linear: of <length> letters that are
  * each 'a' or 'c', the sets of changes that leave it as it is are the null
- * space of a matrix with 32 rows.  Exits 1 on a wrong answer, 2 where the
+ * space of a matrix with 32 rows.  That matrix has full rank, so letters of
+ * the second length are changed until they have the first one's CRC.  Exits 1 on a wrong answer, 2 where the
  * check could not be made.
  */
 #define _GNU_SOURCE	/* syncfs() */
@@ -24,8 +26,10 @@
 
 #define MAXLEN	200
 
-static int fd, len, bad;
-static uint8_t basis[MAXLEN][MAXLEN];	/* which letters each change flips */
+static int fd, len, bad, two;	/* two: names of odd numbers have a length of their own */
+static int lens[2];
+static uint8_t basis[2][MAXLEN][MAXLEN];	/* which letters each change flips */
+static uint8_t shift[2][MAXLEN];	/* and which give the length the hash */
 
 static uint32_t
 crc32c(const char *p)
@@ -44,23 +48,27 @@ static const char *
 name(unsigned int n)
 {
 	static char s[MAXLEN + 1];
-	int i, b;
+	int i, b, w = two && (n & 1);
 
-	memset(s, 'a', len);
+	memset(s, 0, sizeof(s));
+	for (len = lens[w], i = 0; i < len; ++i)
+		s[i] = shift[w][i] ? 'c' : 'a';
 	for (b = 0; n >> b; ++b)
 		for (i = 0; (n >> b & 1) && i < len; ++i)
-			s[i] ^= basis[b][i] ? 'a' ^ 'c' : 0;
+			s[i] ^= basis[w][b][i] ? 'a' ^ 'c' : 0;
 	return (s);
 }
 
+/* The changes of length w that leave its hash, and those that make it want. */
 static int
-null_space(void)
+null_space(int w, uint32_t *wantp)
 {
 	uint32_t v[MAXLEN], zero, piv[32] = { 0 };
-	static uint8_t how[MAXLEN][MAXLEN], phow[32][MAXLEN];
+	uint8_t how[MAXLEN][MAXLEN] = { 0 }, phow[32][MAXLEN] = { 0 };
 	char s[MAXLEN + 1] = "";
 	int i, k, b, n = 0;
 
+	len = lens[w];
 	memset(s, 'a', len);
 	zero = crc32c(s);
 	for (i = 0; i < len; ++i) {
@@ -81,7 +89,18 @@ null_space(void)
 				how[i][k] ^= phow[b][k];
 		}
 		if (v[i] == 0)
-			memcpy(basis[n++], how[i], len);
+			memcpy(basis[w][n++], how[i], len);
+	}
+	if (w == 0)
+		*wantp = zero;
+	for (zero ^= *wantp, b = 0; b < 32; ++b) {
+		if ((zero >> b & 1) == 0)
+			continue;
+		if (piv[b] == 0)
+			return (0);
+		zero ^= piv[b];
+		for (k = 0; k < len; ++k)
+			shift[w][k] ^= phow[b][k];
 	}
 	return (n);
 }
@@ -144,10 +163,15 @@ main(int argc, char **argv)
 {
 	unsigned int i, n;
 	uint32_t c;
+	int w;
 
-	if (argc != 4 || (n = atoi(argv[2])) < 4 || (len = atoi(argv[3])) < 40 ||
-	    len > MAXLEN || null_space() < 8 || n > 128)
-		errx(2, "usage: h2collide <new directory> <4..128> <40..200>");
+	if (argc < 4 || argc > 5 || (n = atoi(argv[2])) < 4 || n > 128)
+		errx(2, "usage: h2collide <new directory> <4..128> <40..200> [<40..200>]");
+	two = argc == 5;
+	for (w = 0; w <= two; ++w)
+		if ((lens[w] = atoi(argv[3 + w])) < 40 || lens[w] > MAXLEN ||
+		    null_space(w, &c) < 8)
+			errx(2, "no names of length %s", argv[3 + w]);
 	for (c = crc32c(name(0)), i = 1; i < 2 * n; ++i)
 		if (crc32c(name(i)) != c)
 			errx(2, "name %u is not in the space", i);

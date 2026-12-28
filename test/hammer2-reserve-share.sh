@@ -336,7 +336,7 @@ part() {
 	    sync && [ "$(find $mp/s -size 1048576c | wc -l)" = $NF ] ||
 	    { echo "multi part VOID its files were not written"; rm -f /dev/shm/h2pf*; umount $mp; return; }
 	rm -f /dev/shm/h2pf*; set -- $(margin $mp); f=$2 r=$3	# ratio() took r
-	over=$((f - 2 * r))
+	over=$((f - 2 * r)) root=$((r / 2))
 	[ $over -gt $fl ] && [ $over -le $((GAP + 8388608)) ] || {
 		echo "multi part VOID $over bytes above twice the reserve after $i fill steps"; umount $mp; return; }
 	w0=$(written) t0=$(date +%s%N)
@@ -346,7 +346,8 @@ part() {
 	ms=$(( ($(date +%s%N) - t0) / 1000000 ))
 	sync -f $mp; sr=$?
 	ratio 0
-	left=$(margin $mp | cut -d" " -f1) got=$(stat -c %s $mp/last)
+	# below the reserve nothing is available, and margin() has no reserve to read
+	left=$(($(margin $mp | cut -d" " -f2) - root)) got=$(stat -c %s $mp/last)
 	umount $mp; echo 3 > /proc/sys/vm/drop_caches; k=0
 	mount -t hammer2 $F@ROOT $mp && { k=$(head -q -c1 $mp/s/f* | tr -cd Z | wc -c); umount $mp; }
 	echo "multi part RESULT files $NF over $over changed $a dirty $dty kB written-before $((w1 - w0)) kB last $got refused $e left $left kept $k sync $sr in $ms ms"

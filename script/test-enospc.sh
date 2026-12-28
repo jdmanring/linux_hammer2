@@ -372,6 +372,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	pcase() { vcase part_verdicts "the larger folio's check" "$@"; }
 	pcase "a volume filled to root's line" pass \
 	    'multi part RESULT files 44 over 54919168 changed 44 dirty 45060 kB written-before 0 kB last 201326592 refused 1 left 1835008 kept 44 sync 0 in 2114 ms'
+	pcase "a volume its last sync took below root's line" pass \
+	    'multi part RESULT files 44 over 54919168 changed 44 dirty 45060 kB written-before 0 kB last 201326592 refused 1 left -196608 kept 44 sync 0 in 2114 ms'
 	pcase "a volume called full with the folios' room free" fail \
 	    'multi part RESULT files 44 over 54919168 changed 44 dirty 45060 kB written-before 0 kB last 158334976 refused 1 left 43253760 kept 44 sync 0 in 2114 ms'
 	pcase "a changed byte lost" fail \

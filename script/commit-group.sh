@@ -105,6 +105,7 @@ echo "commit-group: module $(sha256sum "$KO" | cut -c1-16), arms $ARM"
 # One step: $1 its name, stdin its commands, which end by printing "rc N".
 step() {
 	{ echo 'cd /mnt/r || exit 1'; cat; } | timeout 120 $SSH "$GUEST_SSH" sh -s > "$W/step" 2>&1
+	[ $? != 124 ] || { check "step $1 ends" 1 "not in 120 s"; cnr "step $1 hangs"; }
 	rc=$(sed -n 's/^rc \([0-9]*\)$/\1/p' "$W/step")
 	[ -n "$rc" ] || cnr "step $1: $(tail -n 1 "$W/step")"
 	cp --reflink=auto "$IMG" "$IMG.cut" || cnr "no copy of the image"
@@ -217,7 +218,8 @@ G
 P=/sys/module/hammer2/parameters
 fill() { head -c 65536 /dev/zero | tr '\0' $1; }
 n() { dmesg | grep -c "write size held"; }
-fill O > under && sync -f . || { echo "no file"; exit 1; }
+fill O | dd of=under bs=64k iflag=fullblock 2>/dev/null && sync -f . ||	# whole blocks: a smaller folio is written under the inode's order
+    { echo "no file"; exit 1; }
 fill N | dd of=under conv=notrunc bs=64k iflag=fullblock 2>/dev/null; was=$(n)
 echo 5000 > $P/wsize_hold_ms; xfs_io -c 'sync_range -w 0 64k' under > /dev/null 2>&1 &
 i=0; while [ $(n) -le $was ]; do [ $i -lt 100 ] || { echo "the flusher was not held"; exit 1; }; sleep 0.1; i=$((i+1)); done

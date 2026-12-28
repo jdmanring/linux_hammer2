@@ -117,8 +117,9 @@ sync; echo "mapped stores sent $((($(sectors) - s) / 2048)) MiB"; echo "after th
 cold; echo "and cold $(same)"
 D=/sys/module/hammer2/parameters/direct_hold_ms; cat $m/f > /dev/null; head -c 65536 /dev/urandom > /dev/shm/h2block
 into() { for t in $r $m/f; do head -c 4096 /dev/zero | tr "\\0" z | dd of=$t bs=4096 oflag=seek_bytes seek=$1 conv=notrunc 2> /dev/null; done; echo $((($(date +%s%N) - a) / 1000000)); }
-for t in $r $m/f; do dd if=/dev/shm/h2block of=$t bs=65536 seek=320 conv=notrunc 2> /dev/null; done
-a=$(date +%s%N); echo 4000 > $D; xfs_io -c "sync_range -w 20971520 65536" $m/f; echo 0 > $D
+# the zeros are no write to the disk: their block is done while the held one is out
+for t in $r $m/f; do cat /dev/shm/h2block /dev/zero | dd of=$t bs=65536 seek=320 count=2 iflag=fullblock conv=notrunc 2> /dev/null; done
+a=$(date +%s%N); echo 4000 > $D; xfs_io -c "sync_range -w 20971520 131072" $m/f; echo 0 > $D
 echo "a write beside a block on its way ended after $(into 21106688) ms"
 echo "a write into the block on its way ended after $(into 20975616) ms"
 echo "held $(dmesg | grep -c "direct write of .* held 4000 ms") writes"
