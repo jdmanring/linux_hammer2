@@ -186,7 +186,7 @@ hammer2_xxh64_copy(void *dst, const void *src, size_t bytes, uint64_t seed)
  * is a chain of multiplications, each waiting for the one before, so one
  * core checks a block at the multiplier's latency and leaves most of it
  * idle.  A 512-bit register holds the four sums of two runs.  bytes is a
- * multiple of 32 and not 0.  In the manner of lib/raid6/avx512.c: the
+ * multiple of 64 and not 0.  In the manner of lib/raid6/avx512.c: the
  * kernel's own code uses no vector register, so none is named as changed.
  */
 #define HAMMER2_XXH_LANES	8
@@ -206,16 +206,23 @@ hammer2_xxh64_wide(void)
 }
 
 #ifdef CONFIG_X86_64
-/* Linux: two runs' next 32 bytes into the register of their sums */
-#define HAMMER2_XXH_ROUND(z, a, b)					\
-	asm volatile("vmovdqu %0, %%ymm4\n\t"				\
-	    "vinserti64x4 $1, %1, %%zmm4, %%zmm4\n\t"			\
-	    "vpmullq %%zmm6, %%zmm4, %%zmm4\n\t"			\
-	    "vpaddq %%zmm4, %%zmm" #z ", %%zmm" #z "\n\t"		\
+/*
+ * Linux: two runs' next 64 bytes into the register of their sums.  The load
+ * is part of the multiplication, and the halves are paired after it: the
+ * first 32 bytes of both runs in zmm7, the second in zmm4.
+ */
+#define HAMMER2_XXH_SUM(z, x)						\
+	    "vpaddq %%zmm" #x ", %%zmm" #z ", %%zmm" #z "\n\t"		\
 	    "vprolq $31, %%zmm" #z ", %%zmm" #z "\n\t"			\
-	    "vpmullq %%zmm5, %%zmm" #z ", %%zmm" #z			\
-	    : : "m" (*(const uint8_t (*)[32])(a)),			\
-	    "m" (*(const uint8_t (*)[32])(b)))
+	    "vpmullq %%zmm5, %%zmm" #z ", %%zmm" #z "\n\t"
+#define HAMMER2_XXH_ROUND(z, a, b)					\
+	asm volatile("vpmullq %0, %%zmm6, %%zmm4\n\t"			\
+	    "vpmullq %1, %%zmm6, %%zmm8\n\t"				\
+	    "vinserti64x4 $1, %%ymm8, %%zmm4, %%zmm7\n\t"		\
+	    "vshufi64x2 $0xee, %%zmm8, %%zmm4, %%zmm4\n\t"		\
+	    HAMMER2_XXH_SUM(z, 7) HAMMER2_XXH_SUM(z, 4)			\
+	    : : "m" (*(const uint8_t (*)[64])(a)),			\
+	    "m" (*(const uint8_t (*)[64])(b)))
 
 static inline void
 hammer2_xxh64_lanes(const void *const *run, size_t bytes, uint64_t seed,
@@ -237,7 +244,7 @@ hammer2_xxh64_lanes(const void *const *run, size_t bytes, uint64_t seed,
 	    "vmovdqa64 %%zmm0, %%zmm2\n\t"
 	    "vmovdqa64 %%zmm0, %%zmm3"
 	    : : "m" (p1), "m" (p2), "m" (init));
-	for (o = 0; o < bytes; o += 32) {
+	for (o = 0; o < bytes; o += 64) {
 		HAMMER2_XXH_ROUND(0, p[0] + o, p[1] + o);
 		HAMMER2_XXH_ROUND(1, p[2] + o, p[3] + o);
 		HAMMER2_XXH_ROUND(2, p[4] + o, p[5] + o);
