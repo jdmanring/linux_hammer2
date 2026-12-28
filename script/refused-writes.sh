@@ -171,7 +171,7 @@ hammer2 -s $R emergency-mode-enable $R >/dev/null; echo 1 > $P/fail_alloc_seen; 
 over z $R/b7; sync -f $R 2>/dev/null; s=$?; echo 0 > $P/fail_alloc_after; echo 0 > $P/fail_alloc_seen
 hammer2 -s $R emergency-mode-disable $R >/dev/null; cold; remount
 same "share emergency refused beside its twin" "sync $((s > 0)) $(sum $R/a7)" "sync 1 $(sum /tmp/x)"
-head -c 131072 /dev/zero | tr '\0' x > $R/m8; cold; remount
+head -c 114688 /dev/zero | tr '\0' x > $R/m8; cold; remount	# a whole last block is cached in one folio, and has no others to dirty
 [ -w $P/blockdirty_hold_ms ] && echo 3000 > $P/blockdirty_hold_ms
 ( xfs_io -c "mmap -rw 0 131072" -c "mwrite -S 0x5a 69632 1" $R/m8 >/dev/null ) 2>/dev/null & w=$!; sleep 1
 truncate -s 4096 $R/m8; wait $w 2>/dev/null; [ -w $P/blockdirty_hold_ms ] && echo 0 > $P/blockdirty_hold_ms

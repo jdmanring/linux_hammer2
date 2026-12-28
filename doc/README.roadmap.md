@@ -19,7 +19,7 @@ means to beat, and says which step here answers each place it is behind.
 
 ## At a glance
 
-The driver is at 1.0.186. 1.0 is met, and the work is 1.1: writes
+The driver is at 1.0.187. 1.0 is met, and the work is 1.1: writes
 through a cluster of two or three masters, under a lease one master
 holds. "What 1.1 still needs" below lists each of its criteria with what
 is left.
@@ -71,7 +71,7 @@ changelog has a row for each step.
 ## What 1.1 still needs
 
 1.1's criteria are under "1.1 Cluster writes under a lease" below. This
-is their state at 1.0.186, and the row commit of each increment updates
+is their state at 1.0.187, and the row commit of each increment updates
 the line its work moves.
 
 | # | criterion, short | state | what remains |
@@ -121,8 +121,8 @@ the line its work moves.
    detector, a reading of DragonFly's year of commits, the audits of the
    lease note, a volume filled to its last block and the benchmark's own
    files turned up, ten rows from 1.0.176.
-8. Speed, before the maintainer looks at the release, its first version
-   1.0.185: the whole driver
+8. Speed, before the maintainer looks at the release, its first versions
+   1.0.185 and 1.0.187: the whole driver
    read and profiled by area in several rounds, reads, writes, metadata,
    the cluster, processor time and whole operations. Every reading is on
    the release kernel and alternates the module before a change and the
@@ -889,9 +889,9 @@ when it does. Criteria are still written when the step starts.
   fast device with every processor writing. The first rounds are 1.1's ("The
   order from here"); this step sets the driver beside its rivals, and its
   readings are from then on what a later version is held to. The costs known
-  at 1.0.185, in the processor's work against ext4's, are a cold read of a big
-  file, seven times, whose every block is checked here; a `sync` after many
-  small changes, seven times; a cold read of 4 KiB, two and a half; and a small
+  at 1.0.188, in the processor's work against ext4's, are a cold read of a big
+  file, four times, whose every block is checked here; a `sync` after many
+  small changes, six times; a cold read of 4 KiB, under twice; and a small
   `fsync`, twice, with 131 KiB sent for ext4's 8. An `fsync` on a lease takes
   ten times one without. Creates did not go faster with more writers at
   1.0.182, which has not been timed since. Mount time after a clean unmount, a scan

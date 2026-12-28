@@ -614,8 +614,11 @@ On the release kernel the read went from 2.8 to 5.3 GiB/s.
 A window finds its blocks in the index block. One walk of the file's tree
 (`hammer2_ra_lookup()`) copies the entry of each block that no chain in
 memory speaks for (`hammer2_chain_peek()`), and makes chains for the others.
-Blocks that lie side by side on the media go in one request, up to the eight
-that are checked together, and a block with no entry is a hole and is zeroed
+Where the entries of the next blocks follow in the table with no chain in
+memory among them, the walk takes them from there one after another, under the
+lock of the index block it holds. Blocks that lie side by side on the media go
+in one request, and up to sixteen blocks, a mebibyte, go to one worker, which
+checks them eight at a time. A block with no entry is a hole and is zeroed
 there.
 
 ### The first window
