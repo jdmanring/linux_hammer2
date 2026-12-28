@@ -182,6 +182,33 @@ hammer2_xxh64_one(void *dst, const void *src, size_t bytes, uint64_t seed)
 	return (h);
 }
 
+/*
+ * Linux: whether two runs are the same, for lengths that
+ * hammer2_xxh64_usevec() takes.  0xf6 is z0 | (z1 ^ memory).
+ */
+static bool
+hammer2_same_vec(const void *a, const void *b, size_t bytes)
+{
+	const uint8_t (*s)[128] = a, (*e)[128] = a + bytes, (*t)[128] = b;
+	bool same;
+
+	kernel_fpu_begin();
+	asm volatile("vpxor %%ymm0, %%ymm0, %%ymm0" : :);
+	for (; s < e; s++, t++) {
+		asm volatile("vmovdqu64 (%0), %%zmm1\n\t"
+		    "vmovdqu64 64(%0), %%zmm2\n\t"
+		    "vpternlogq $0xf6, (%1), %%zmm1, %%zmm0\n\t"
+		    "vpternlogq $0xf6, 64(%1), %%zmm2, %%zmm0"
+		    : : "r" (s), "r" (t), "m" (*s), "m" (*t));
+	}
+	asm volatile("vextracti64x4 $1, %%zmm0, %%ymm1\n\t"
+	    "vpor %%ymm1, %%ymm0, %%ymm0\n\t"
+	    "vptest %%ymm0, %%ymm0" : "=@ccz" (same));
+	kernel_fpu_end();
+
+	return (same);
+}
+
 void
 hammer2_xxh64_pick(void)
 {
@@ -206,6 +233,9 @@ hammer2_xxh64_pick(void)
 		b = hammer2_xxh64_one(NULL, buf, HAMMER2_PBUFSIZE, i);
 		t2 = ktime_get_ns();
 		good = good && a == b;
+		good = good && hammer2_same_vec(buf, buf, HAMMER2_PBUFSIZE) &&
+		    !hammer2_same_vec(buf, (char *)buf + HAMMER2_PBUFSIZE / 2,
+		    HAMMER2_PBUFSIZE / 2);
 		plain = min(plain, t1 - t0);
 		vec = min(vec, t2 - t1);
 	}
@@ -213,11 +243,29 @@ hammer2_xxh64_pick(void)
 	if (good && vec < plain)
 		static_branch_enable(&hammer2_xxh64_vec);
 	if (!good)
-		pr_warn("hammer2: xxh64 by AVX-512 sums wrongly, not used\n");
+		pr_warn("hammer2: AVX-512 sums or compares wrongly, not used\n");
 	pr_debug("hammer2: xxh64 of 64 KiB %llu ns, vector %llu ns\n",
 	    plain, vec);
 }
+#else
+#define hammer2_same_vec(a, b, bytes)	false
 #endif
+
+/* Linux: bcmp() of two blocks, which is most of what a found one costs. */
+static bool
+hammer2_same(const void *a, const void *b, size_t bytes)
+{
+	bool same;
+
+	if (!hammer2_xxh64_usevec(bytes))
+		return (bcmp(a, b, bytes) == 0);
+	same = hammer2_same_vec(a, b, bytes);
+#if defined(HAMMER2_LOCKDEBUG)
+	WARN_ONCE(same != (bcmp(a, b, bytes) == 0),
+	    "hammer2: the vector comparison is wrong\n");
+#endif
+	return (same);
+}
 
 /*
  * Clear the live dedup heuristic.  Carried.
@@ -2965,7 +3013,7 @@ hammer2_dedup_lookup(hammer2_dev_t *hmp, char **datap, int pblksize,
 			hammer2_mtx_ex(&dio->lock);
 			if ((dio->dedup_alloc & mask) == mask &&
 			    (dio->dedup_valid & mask) == mask &&
-			    bcmp(data, dtmp, pblksize) == 0) {
+			    hammer2_same(data, dtmp, pblksize)) {	/* Linux */
 				hammer2_mtx_unlock(&dio->lock);
 				hammer2_io_putblk(&dio);
 				*datap = NULL;
