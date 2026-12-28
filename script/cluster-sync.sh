@@ -104,9 +104,9 @@ if [ "${1:-}" = "--selftest" ]; then
 	    d == 1 && /^#[ \t]*(else|elif)/ { d = 0; next } !d' "$src"/*.c |
 	    command sed 's/\x01//g' | tr '\n' '\001' |
 	    command sed -E 's:/\*([^*]|\*+[^*/])*\*+/::g; s://[^\x01]*::g' | tr '\001' ' ' |
-	    command grep -oE 'printf(_each)?\(("([^"\\]|\\.)*"[[:space:]]*)+' |
+	    command grep -oE '(printf(_each)?|pr_[a-z_]+)\(("([^"\\]|\\.)*"[[:space:]]*)+' |
 	    awk '{
-		s = $0; sub(/^printf(_each)?\(/, "", s); gsub(/"[[:space:]]*"/, "", s)
+		s = $0; sub(/^(printf(_each)?|pr_[a-z_]+)\(/, "", s); gsub(/"[[:space:]]*"/, "", s)
 		sub(/^"/, "", s); sub(/"[[:space:]]*$/, "", s)
 		r = ""; lit = ""
 		for (i = 1; i <= length(s); i++) {
@@ -214,7 +214,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	sample 'f' '[  109.043185] syncsnap: narrowed clindex 0 round 2 keys 7'
 	sample 'f' '[   82.223111] syncsnap: verified clindex 0 rounds 2'
 	sample 'f' '[  431.890130] syncsnap: newer clindex 1 rounds 1 kept 24 acted 13'
-	sample 'f' '[   44.391628] syncsnap: unverified clindex 0 rounds 1 acted 616 failed 0 error 524288'
+	sample 'f' '[   44.391628] syncsnap: unverified clindex 0 rounds 1 acted 616 failed 0 error 524288'; sample 'f' '[  201.943514] syncsnap: unverified clindex 1 rounds 2 acted 0 failed 0 error 0'; sample 'f' '[  200.600687] hammer2: sync clindex 1: a change reached one of master and slave alone, comparing every inode'
 	sample 'f' '[ 1054.337312] syncsnap: interrupted clindex 1 rounds 1 acted 43516'
 	sample 'f' '[ 1129.577815] syncsnap: detached clindex 1 rounds 2 acted 0'
 	sample 'f' '[   82.253859] syncsnap: end clindex 0'
@@ -340,8 +340,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat g 'syncsnap: verified' 1
 	pat g 'syncsnap: verified clindex' 1
 	pat g 'syncsnap: newer clindex' 1
-	pat g 'syncsnap: unverified' 1
-	pat g 'syncsnap: unverified clindex' 1
+	pat g 'syncsnap: unverified' 2; pat g 'syncsnap: unverified .* acted 0 failed 0 error 0$' 1; pat g 'comparing every inode' 1
+	pat g 'syncsnap: unverified clindex' 2
 	pat g 'syncsnap: interrupted' 1
 	pat g 'syncsnap: interrupted clindex' 1
 	pat g 'syncsnap: detached clindex' 1
@@ -365,7 +365,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	# A display filter for the crash run's last lines: begin, stale, three
 	# target lines, pass, verify, verified, unverified, newer clindex,
 	# newer inode, end.
-	pat E 'syncsnap: (begin|stale|target|pass|verify|verified|unverified|newer|end)' 14
+	pat E 'syncsnap: (begin|stale|target|pass|verify|verified|unverified|newer|end)' 15
 	pat g 'h2probe: bigdir write start' 1
 	pat a 'syncsnap: pruned verification clindex' 1
 	pat g 'syncsnap: pruned verification clindex' 1
@@ -396,7 +396,7 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'h2probe: audit newer-act write' 1
 	pat a 'h2probe: sync_prune off' 1
 	pat a 'h2probe: sync_prune on' 1
-	pat a 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' 5
+	pat a 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' 6
 	pat g 'h2probe: bigdir write end' 1
 	pat a 'START_SCAN' 1
 	pat a 'root stamp without a rescan' 1
@@ -412,8 +412,8 @@ if [ "${1:-}" = "--selftest" ]; then
 	pat a 'syncsnap: verify clindex 1 round 1 ' 1
 	pat a 'syncsnap: carried round clindex' 1
 	pat a 'syncsnap: narrowed clindex' 1
-	pat a 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' 5
-	pat a 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex|h2probe: bigdir write end' 8
+	pat a 'syncsnap: (verified|newer|unverified|interrupted|detached) clindex' 6
+	pat a 'syncsnap: (begin|verified|newer|unverified|interrupted|detached|idle) clindex|h2probe: bigdir write end' 9
 	pat a 'syncsnap: end clindex' 1
 	pat a 'sync_interflush: clindex' 1
 	pat a 'kept chain.s. left modified' 1
@@ -1202,7 +1202,7 @@ finish() {
 			if (d >= 4 && int(d / 4) % 2) { k++; if (!f) f = n }
 		}
 		END { print n + 0, k + 0, f + 0 }')"
-	echo "snap-unverified $(klog 'syncsnap: unverified')"
+	echo "snap-unverified $(klog 'syncsnap: unverified')"; echo "snap-owed $(klog 'syncsnap: unverified .* acted 0 failed 0 error 0$')"; echo "snap-missed $(klog 'comparing every inode')"
 	echo "snap-newer $(klog 'syncsnap: newer clindex')"
 	echo "snap-interrupted $(klog 'syncsnap: interrupted')"
 	echo "snap-target-taken $(klog 'syncsnap: target .* taken')"
@@ -3394,13 +3394,13 @@ if [ "$H2SNAP" = 1 ]; then
 	a=$(val snap-prune); [ "${a:-0}" -ge 1 ] 2>/dev/null; check "a snapshot pass printed what lever 2 read at its cut" $? "${a:-none} prune line(s), $(val snap-prune-eligible) eligible"
 	# A pass raced by a frontend write keeps the newer key and waits for the
 	# next snapshot; that is printed as `newer` and is not a pass that ran
-	# out of rounds. MEASURED 2026-10-18: 5 such passes in a run, every one
-	# with 0 actions and 1 kept key, 4 of them under the 20000-file write.
+	# out of rounds. A change one copy failed owes two whole compares, and the
+	# first is unverified with 0 acted, failed and in error: one a change.
 	# H2_FAIL_STAMP's pass is unverified by design and is read above, so
 	# it is subtracted here and no other is.
 	a=$(val snap-unverified); fs=
 	[ -n "$a" ] && [ "$FAIL_STAMP" = 1 ] && { a=$((a - 1)); fs=", the one H2_FAIL_STAMP fails not counted"; }
-	[ "${a:-1}" = 0 ]; check "no snapshot pass ran out of verify rounds" $? "${a:-none} unverified, $(val snap-newer) waited for the next snapshot behind a frontend write, $(val snap-interrupted) stopped by an unmount$fs"
+	o=$(val snap-owed); [ "${o:-0}" -gt 0 ] && [ "$o" -le "$(val snap-missed)" ] && { a=$((a - o)); fs="$fs, $o owed another whole compare not counted"; }; [ "${a:-1}" = 0 ]; check "no snapshot pass ran out of verify rounds" $? "${a:-none} unverified, $(val snap-newer) waited for the next snapshot behind a frontend write, $(val snap-interrupted) stopped by an unmount$fs"
 	a=$(val snap-target-errors); [ "${a:-1}" = 0 ]; check "every target snapshot was taken or kept" $? "${a:-none} error(s)"
 	a=$(val idle-window-idles); b=$(val idle-window-passes)
 	if [ "$SHAPE" = delete ] || [ "$SHAPE" = rename ]; then

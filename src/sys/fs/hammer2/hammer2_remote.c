@@ -4006,6 +4006,7 @@ struct hammer2_lease_clock {
 	int			max;		/* other members the rows name, the most so far */
 	int			nmembers;	/* those seen, by element, below */
 	struct uuid		fsid[HAMMER2_MAXPEERS];
+	int			serial[HAMMER2_MAXPEERS];	/* its link's key, 0 none */
 	unsigned long		anchor[HAMMER2_MAXPEERS];	/* 0 none */
 	unsigned long		until;		/* the bound, 0 before an anchor */
 	int			lapsed;		/* the bound passed: never again */
@@ -4144,28 +4145,38 @@ hammer2_lease_dev_error(const hammer2_dev_t *hmp)
  * grant or renewal, one per element and no more than the most the rows have
  * named in the term.  One past them takes the slot of a member silent for the
  * whole bound, which the bound rests on no longer: the rows name another in
- * its place, or it takes one again itself.  -1 with none.
+ * its place, or it takes one again itself.  -1 with none.  A key names one
+ * host, which has one member, so an element not seen before on the key of one
+ * that was is that member made anew, and takes its slot at once: a link that
+ * stands announces the old one until it ends, and of two members the term
+ * would run out as the slot came free.
  */
 static int
 hammer2_lease_slot_locked(struct hammer2_lease_clock *c,
-    const struct uuid *fsid)
+    const struct uuid *fsid, int serial)
 {
 	int i;
 
 	for (i = 0; i < c->nmembers; ++i)
-		if (!bcmp(&c->fsid[i], fsid, sizeof(*fsid)))
+		if (!bcmp(&c->fsid[i], fsid, sizeof(*fsid))) {
+			c->serial[i] = serial;
 			return (i);
-	if (c->nmembers == c->max) {
+		}
+	for (i = 0; i < c->nmembers; ++i)
+		if (serial && c->serial[i] == serial)
+			break;
+	if (i == c->nmembers && c->nmembers == c->max) {
 		for (i = 0; i < c->nmembers; ++i)
 			if (!time_before(hammer2_lease_now(),
 			    c->anchor[i] + c->lease))
 				break;
 		if (i == c->nmembers)
 			return (-1);
-	} else {
-		++c->nmembers;
 	}
+	if (i == c->nmembers)
+		++c->nmembers;
 	c->fsid[i] = *fsid;
+	c->serial[i] = serial;
 	c->anchor[i] = 0;
 	return (i);
 }
@@ -4176,7 +4187,7 @@ hammer2_lease_slot_locked(struct hammer2_lease_clock *c,
  * the grant; a renewal that arrived before this ran is later and is kept.
  */
 static void
-hammer2_lease_granted(hammer2_pfs_t *pmp, const struct uuid *fsid,
+hammer2_lease_granted(hammer2_pfs_t *pmp, const struct uuid *fsid, int serial,
     unsigned long asked)
 {
 	struct hammer2_lease_clock *c = pmp->lease_clock;
@@ -4185,7 +4196,7 @@ hammer2_lease_granted(hammer2_pfs_t *pmp, const struct uuid *fsid,
 	if (c == NULL)
 		return;
 	spin_lock(&c->lock);
-	i = c->lapsed ? -1 : hammer2_lease_slot_locked(c, fsid);
+	i = c->lapsed ? -1 : hammer2_lease_slot_locked(c, fsid, serial);
 	if (i >= 0 &&
 	    (c->anchor[i] == 0 || time_before(c->anchor[i], asked))) {
 		c->anchor[i] = asked;
@@ -4395,7 +4406,7 @@ hammer2_lease_renew_serve(hammer2_peer_t *peer, kdmsg_msg_t *msg)
 		if (refused)
 			since = jiffies_to_msecs(now - c->until);
 		if (!refused)
-			member = hammer2_lease_slot_locked(c, &fsid);
+			member = hammer2_lease_slot_locked(c, &fsid, serial);
 		if (member >= 0) {
 			prev = c->anchor[member];
 			if (back < c->lease &&
@@ -4753,24 +4764,31 @@ hammer2_lease_answer(int error)
  * Linux: the credit entry of a member, under hammer2_mntlk: its own, or for
  * a member with none an unused one or one of an earlier term, whose member
  * the rows may name no longer, or in a full cluster the one furthest behind,
- * which a member that is still there takes back.
+ * which a member that is still there takes back.  A member made anew takes
+ * the entry its key had (hammer2_lease_slot_locked()): with one each, one host
+ * would count as two of the members a ticket needs.
  */
 static struct hammer2_lease_ack *
-hammer2_lease_ack_of(hammer2_pfs_t *pmp, const struct uuid *fsid)
+hammer2_lease_ack_of(hammer2_pfs_t *pmp, const struct uuid *fsid, int serial)
 {
 	struct hammer2_lease_ack *a, *old = NULL, *low = &pmp->lease_acks[0];
+	struct hammer2_lease_ack *key = NULL;
 	int i;
 
 	for (i = 0; i < HAMMER2_MAXPEERS; ++i) {
 		a = &pmp->lease_acks[i];
 		if (a->term && !bcmp(&a->fsid, fsid, sizeof(*fsid)))
 			return (a);
+		if (a->term && serial && a->serial == serial)
+			key = a;
 		if (a->term != pmp->lease_holder && (old == NULL ||
 		    a->term < old->term))
 			old = a;
 		if (a->ticket < low->ticket)
 			low = a;
 	}
+	if (key)
+		return (key);
 	return (old ? old : low);
 }
 
@@ -4794,7 +4812,7 @@ hammer2_lease_credit(struct hammer2_remote *rm, hammer2_pfs_t *pmp,
 	hammer2_inode_meta_t meta;	/* Linux */
 	hammer2_off_t hfree = 0;
 	uint64_t ticket = 0, acked;
-	int found = 0, cl = -1, i, j, n;
+	int found = 0, cl = -1, serial = hammer2_link_serial(rm->peer), i, j, n;
 
 	if (asker->lease_data_term != 0 &&
 	    asker->lease_data_term == pmp->lease_holder) {
@@ -4814,7 +4832,7 @@ hammer2_lease_credit(struct hammer2_remote *rm, hammer2_pfs_t *pmp,
 		}
 		spin_unlock(&rm->lock);
 	}
-	a = found ? hammer2_lease_ack_of(pmp, fsid) : NULL;
+	a = found ? hammer2_lease_ack_of(pmp, fsid, serial) : NULL;
 	if (a == NULL) {
 		pr_info_ratelimited("hammer2: lease verified from %s term %u cut %016llx not counted, holding %u\n",
 		    peer, asker->lease_data_term,
@@ -4826,6 +4844,7 @@ hammer2_lease_credit(struct hammer2_remote *rm, hammer2_pfs_t *pmp,
 		bzero(a, sizeof(*a));
 		a->fsid = *fsid;
 	}
+	a->serial = serial;
 	/*
 	 * Linux: F1 (section 5).  The replica's room against the holder's for
 	 * the same tree, the cut this credit names; a reserve of 0 is an older
@@ -6037,6 +6056,7 @@ struct hammer2_lease_vote {
 	hammer2_dev_t		*cdev;
 	struct hammer2_rcall	*call;
 	struct uuid		fsid;
+	int			serial;		/* the link's key */
 	char			label[HAMMER2_INODE_MAXNAME];
 	hammer2_volconf_t	rec;
 	uint32_t		answer;
@@ -6207,6 +6227,7 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 			continue;
 		v[nv].cdev = hammer2_remote_cdev(&hmp->peers[i]);
 		v[nv].got = 1;		/* asked in the first round */
+		v[nv].serial = hammer2_link_serial(&hmp->peers[i]);
 		nv += (v[nv].cdev != NULL);
 	}
 	hammer2_lk_unlock(&hammer2_mntlk);
@@ -6379,7 +6400,7 @@ ask:
 				if (v[i].got &&
 				    v[i].answer == DMSG_HM2_LEASE_OK)
 					hammer2_lease_granted(pmp, &v[i].fsid,
-					    asked);
+					    v[i].serial, asked);
 			/*
 			 * Linux: a holder reads its own element (R1 ends), and
 			 * a mount's slots leave once it does and not before

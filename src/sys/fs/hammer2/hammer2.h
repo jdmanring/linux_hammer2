@@ -1454,6 +1454,7 @@ typedef struct hammer2_thread	hammer2_thread_t;
  */
 struct hammer2_lease_ack {
 	struct uuid		fsid;
+	int			serial;		/* its link's key, 0 none */
 	uint32_t		term;		/* 0 an unused entry */
 	int			cl;		/* the element the snapshot was of */
 	int			level;		/* the tree this member released */

@@ -581,7 +581,7 @@
 5 please, no space before tabs
 415 please, no spaces at the start of a line
 94 quoted string split across lines
-595 return is not a function, parentheses are not required
+597 return is not a function, parentheses are not required
 11 return of an errno should typically be negative (ie: return -EAGAIN)
 2 return of an errno should typically be negative (ie: return -EALREADY)
 8 return of an errno should typically be negative (ie: return -EBUSY)

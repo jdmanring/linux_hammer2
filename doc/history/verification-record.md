@@ -38635,3 +38635,1061 @@ both by design. At `a560d7b8` `test-fixtures.sh` and `test-enospc.sh` read 0
 failures each on the debug and KASAN kernels (`p8-notes/wberr/batch-gates/`).
 The push script now refuses a changed `src/` that has no passing reading of
 both on both kernels.
+
+## What a member keeps in memory was never asked for again, 2026-12-23
+
+Seven faults of a cluster under the lease, fixed together (1.0.182). The first
+two were known limits written down in the lease note; the rest were found by the
+cells built to close the note's open rows, on programs that do nothing unusual.
+Expected readings were written before each batch
+(`p8-notes/pieces/expected.md`).
+
+**A file that took longer to copy than one request may take was never copied.**
+The pass asked for all of a file's blocks in one request, and a request ends at
+`remote_timeout_ms`. A replica on a slow link began the same file again on every
+pass, and every `fsync` on the holder answered `ETIMEDOUT`. `1a8ac3bc` asks in
+pieces of 4 MiB. No data was lost by it.
+
+**A snapshot that took longer than a request was taken again, for ever.** The
+holder writes out what the PFS holds before it takes one. Its answer came to a
+peer that had given up, and the next request deleted it and began again.
+`e0808f6d` keeps it, and the next request is answered with it.
+
+**A member read, and as holder wrote, from names and pages of an older tree.**
+A replica's pass writes under the VFS, which knew nothing of it. The documented
+way to change writers, two remounts, was enough: a member that had read a file,
+let the other write to it and took the term again kept the old length, and an
+append went over bytes whose `fsync` had returned 0 on both. The first form of
+the cell (`third/`, `bc903053`) read it on the unchanged driver: 4 of 40 checks
+failed on debug, among them the append's. This is the one of the seven that
+loses acknowledged data, and it is as old as 1.0.173, which made that way to
+change writers. `c90b8322` gives the PFS a generation, moved by each verified
+pass and each promotion, and asks again for a name, an inode's attributes and
+its pages where theirs is older.
+
+**An `fsync` on a new holder answered `ENOTCONN` for a file that was safe.** With
+three masters a member asked for its vote may have let its old source go. Granting
+commits its rows, and that sync counted a second master for its own element and
+recorded the error, which its first `fsync` as holder answered. Both copies of
+the file were whole. `ef43ee5e`.
+
+**A mount whose peer was gone could not be unmounted.** `umount(8)` calls `stat(2)`
+on it, which now asked the dead peer. This one came with the third's fix and was
+never released. `28dbe8b4`.
+
+**A file handle named a number and not a file.** A lost holder's file numbers are
+given out again by the next, and a handle a program or an NFS client kept then
+opened another file. `3c62e2d4` puts the file's birth time in it.
+
+**A replica's `stat` of a directory the holder was writing in answered `EIO`.** A
+block changed and not yet flushed went over the link with the check code of its
+last flush. Eight kept logs from 2026-12-19 on hold its line (16 of them) and no check had failed
+for it, the reads that met it being a pass's own, which tries again.
+`76014de4`.
+
+**The size of the cluster could be read wrong, and a member could not leave it.**
+An audit of the lease note against the tree found three ways to two holders, none
+seen in a run before its cell was written. A holder fixed its majority when it was
+elected, so members added in its term could elect another beside it. A member
+whose row was disabled mounted read-write with no lease at all. A voter that
+waited by its own `remote_timeout_ms` could vote before a holder with a longer one
+had stopped. `90efe57e` and `c9871bc2`: the majority rises with a row and never
+falls within a term, a disabled row names a member, and a voter refuses a
+candidate whose bound is not its own. The way round that had let the last member
+of a lost cluster at its files was the disabled row, so `5337448a` gives it one
+that says what it does: the last MASTER row made no master's is a member that has
+left, is served to nobody, and is elected alone. It comes back as a blank member.
+
+The note's second audit found that its steps for taking a member out ask, with
+two members, for an `fsync` and a row's delete that cannot be had. One of two is
+now replaced under the row the other keeps for it, since every majority of two has
+that one in it (`H2_THREE=leave`, 25 checks, `final182/run3/leave-1c46660d.out`). It also found that a holder could
+leave as it wrote: its peers renew by the link's key, so it would have kept a term
+no write of which could be acknowledged. `REMOTE_ADD` refuses the step, `EBUSY`,
+until the mount is read-only (`a2266c3f`).
+
+The same audit named the one case of rule 2 nothing had read, a block of the old
+holder's numbered below its successor's cut. Written after the last verified pass at
+transaction id 3, below the cut, it is on neither member after the demotion pass
+on the debug kernel and the KASAN one (`fourteenth/demote-small-202fbb20.out`,
+`fourteenth/demote-small-kasan-202fbb20.out`, 49 of 49 each).
+
+The trials found one more in what this release had itself added, and it is told
+here because the check that found it was wrong as well. A block's transaction id
+is drawn under its file's order since `cec9083b`, and a check on the lockdep
+kernels compared it with the inode's. On KASAN two writers of one 1 MiB file met:
+the fifth block splits the inode's block table and stamps the inode past the id
+its neighbor had just drawn. No sync was missed, which is what the check is for,
+but the inode's id then stood still while the neighbor's block landed, and a
+replica that had read between the two would have kept the old page. `6e269453`
+draws every ordered operation's id under its order, stamps a written file again
+at the next sync, and has the check ask the rule itself.
+
+Five checks passed without the change they were written for, and were
+replaced. A remount to read-only drops every name by itself, so the control
+without the pass's generation passed the small demotion cell; its place is taken
+by one that does not compare birth times. The reach of a mount with its link
+down was read where the root's attributes were still current. The reads beside a
+writing holder met no changed block in 1,013 writes and 108 rounds; the cell now
+takes a flushed name from a directory, which leaves its block changed until the
+next sync. The three-member cell's stale name was dropped by the remount itself,
+and is now held open. Four readers of a file written over in place
+never held two versions of one block: they shared one name, whose lookups wait
+for each other as reads of one page do. Two now look up a second name beside two
+that read the page, and `rload_hold_ms` keeps each block 50 ms before its load.
+And one control failed for nothing: the file-handle helper opened the mount's
+root over the ended link, was refused, and decoded no handle on either module.
+It works from the mount as its directory now, and prints its status.
+
+Five independent reads, two of the note and three of the code, each FIX-FIRST,
+found what no run had. Two more, of the last changes to the membership and the source rules, held one finding and two that moved the driver (`pieces/review-round6-dispositions.md`, `review-round7-dispositions.md`). The faults of the second fix's first form, all
+corrected before this release and none ever in one: the mark of a lost file
+shared a bit with the sync queue's wakeup, so a healthy file could answer
+`ESTALE` during a sync on any mount; a former holder kept in memory the writes it
+had lost; the name operations were installed on a mounted superblock, where a
+pointer can reach a name after its flag; and an unmount could free the PFS under
+a lookup that holds no reference. Two older ones: a read met in the moment a
+member changed role could answer `ENOTCONN`, and an NFS server on a replica told
+its client a file was gone when the link was.
+
+The last two of the code found these, `0dec7228` to `3dc53e13`. A lookup gives up
+the block it has read while it waits for the inode's lock and loads it again. That
+costs a local volume nothing. On a replica it was a second request to the holder,
+27, 31, 50 and 50 of them in four kept runs of the replica cell, every one answered; with
+the link gone in that moment the lookup would have read through a chain with no
+data, which was not reproduced, and a block rewritten meanwhile was filed as the
+old version, against whose check code another reader failed it. The block is held
+now, and the cell wants no second request (0 of 4427 remote operations on debug and 0 of 1698 on KASAN,
+35 of 4665 with the block let go). The holder kept one place a
+member for the length of its term, so a member that replaced another had none, and
+with the third silent the term ended beside a live majority (`final182/run3/leave-noreuse-1c46660d.out`, 2 checks of 25 with the fix
+out; at the release a changed id takes the old place by its key as well, so the
+cell's last replacement comes on new keys, `18c8498b`). A member
+that left with its cluster unmounted could not mount it once its links had ended
+(`final182/run3/leave-nounmounted-1c46660d.out`, 1 of 25). And an `fsync` that had waited only for a page another thread wrote
+could pass that thread's mark on the inode, which leaves a replica its old page
+until the next sync; the mark is set before the page is let go, and no run drives
+that window. The operator's step for taking a member out asked for an `fsync` and not for
+a new file under it, and an unchanged tree is answered by the credits it has, the
+leaving member's among them.
+
+Replacing one member of two was in the user guide and no run had done it. Its first
+run found three faults, each after the one before was fixed. The deleted PFS stayed
+on the device's list by its remote element, so its row could not go (`6837695e`). A
+blank PFS mounted before its row asked no standing link for its source, which a
+review of that fix found and the cell now drives; a replica with no source asks at
+each poll. And the
+member that stayed was refused the term it had just let go: the blank one had copied
+it after the release and recorded a later cut. The cause was wider than that step. A
+replica of two copied the other member whatever that one held, where a replica of
+three asks for the holder, so a blank member made in a lost writer's place was the
+source of the one member that had the acknowledged files. Its reads went there too:
+the cell's first run read `ENOENT` for both files. A replica now copies a holder alone
+(`d272f0f7`) and registers no member its own record leads (`8b1f0927`), and `replace`
+holds the blank member's own pass, which had won the race in the first control run and
+hidden the harm (18 checks with the fixes; 3 fail with any source copied, 1 with the record's rank ignored, `final182/run3/replace-srcany-1c46660d.out` and `replace-norank`).
+
+That registration rule had a fault of its own, which a run found within the hour and
+two readings of the diff had not. A holder of two is renewed by the other member
+alone, and that member now registered it only when its own pass next asked. With
+`sync_snapshot` at 0 no pass asks: `promote-level` elected H, which lapsed ten seconds
+later with both hosts and the link up. A grant now starts the question
+(`7d5e8b20`).
+
+The review of these changes found the design note wrong in one sentence. It said a
+member restored from an older image never wins an election. One restored from an image
+taken while it held the cluster's last term does, since its record reads held, and the
+others then copy its older tree over acknowledged writes. The review's remedy, to
+refuse a snapshot numbered below the replica's cut, would refuse a sound holder after
+a power cut: that number is drawn after the commit the snapshot copies, so the
+holder's media may name nothing as late. No member's media tell the two apart. The
+note, the guide and the security model now say so, and that a disk is not put back
+under a member. No run drives it.
+
+Two small faults of the review's list are fixed with it. A row that says its PFS had
+files outlived the PFS, and a blank master made under it was one no pass may replace;
+`pfs-create` refuses it, and the first form of that refusal took in a slave that was
+never in a lease, which a second reader noticed and the `form` cell now reads both
+ways. And the row's test of the PFS's block table takes the lock a flush writes the
+table under.
+
+Three of the release's own checks were wrong and were found by running every cell and
+every control again. `replica` made a file on the member that reads before its row,
+which that member now keeps, so nobody was elected; the name held open across a row's
+add is read in `shared`, on the member that holds first. `rodev` wanted the other
+member at term 0, and a member's question for its source now raises it. And the control
+of the unmounted member that leaves passed 25 of 25: the root is read from its element
+only where nothing has mounted the cluster since its device came up, and the cell had.
+
+That same rerun hung a guest. The shared handover, which twenty batches had passed, met an
+`ls` of the root as the remount to read-write read the root again: the reread's own XOP
+held the root's place in the dependency list and waited for the root's lock, and the
+`ls` had the lock and waited for the place. The remount never returned, and every sync
+and snapshot of the volume waited behind it. The reread is this release's, so no
+version had the fault. A read that has been collected gives its place up before the
+lock is waited for (`91f2b53a`), a lookup by number with it, since a rename into the
+root could close the same circle there. The cell holds the root's reread 12 s, longer
+than one poll of a replica. With the change, 42 of 42 on debug and on KASAN;
+without it the remount hangs (`pieces/dep/run/`), this time behind the
+snapshot the replica's poll had asked for
+(`pieces/hang-shared/control-all-6235082b.txt`). Lockdep sees neither side: the
+dependency list is no lock to it. The change was read once by another
+reader, who found its comment wrong in two places and no fault in the code; the
+comment's correction (`9bdc1aba`) leaves the module's text the same byte for byte
+(`pieces/comment-identical.txt`).
+
+The same batch, started again, read an `umount` that had unmounted its volume and exited
+141. kTLS keeps the flags of a record it could not send and tries that record again as
+the socket is closed, and the close of a link runs in the task that drops its last
+reference, the unmount. The write had not asked for silence, so the signal ended
+`umount(8)` (`pieces/sigpipe/`, `final182/stopped-ff123741/`). Every version with a TLS
+link has it, by the source from 1.0.75, where the link first ran over kTLS. The frame is written with `RWF_NOSIGNAL` now, and
+`send_hold_ms` holds one until the unmount's ten-second bound has shut the socket: both
+unmounts return 0, and 141 without the flag. A review asked whether kTLS could push an unfinished
+record without the flag at the close; it does so only under a sender still
+asleep, and the link's two threads have exited before its file is dropped.
+
+The last audit of the lease note asked what the steps of the user guide do to files that
+are there already. A cluster made around a PFS with files went by the lower `pfs_fsid` at
+its first election, whatever the trees held: a blank member could be elected, and the
+first pass of the member with the files deleted them (with the record of files out, the blank member is elected and the file is gone from its own member, 9 checks of 18, `final182/run3/form-nofiles-1c46660d.out`). The row that makes a
+member records files it had (`4ac52072`). The same audit found three steps of the guide that
+could lose a copy (the old member still linked while its replacement was proved, a
+last survivor told to delete its PFS, a bound set in `/sys` alone) and a kernel line an
+operator was told to wait for that a default module never printed. It was the audit's third
+round, so its fixes were read by the code's reviewer and by no fourth.
+
+The full run's next start found a stop of this release's own. An unmount's stop met
+between two pieces of the root's scan answered `EAGAIN`, so the pass ran one more round,
+stopped again at once and was reported unverified (`final182/stopped-963f69b2/`, three
+cells on the same three checks). It answers `EINPROGRESS` there (`bd9482e9`).
+
+**Of two clusters on one link, one was renewed.** Two hosts can share several clusters over
+one link, and a link's tick renewed the first it found. The holder of the other lost its term
+ten seconds in, with every host up. No cell had two clusters; `H2_THREE=two` has, on three
+hosts. Every version with a lease has the fault (`9502c34b`).
+
+The first run of that cell (`twolease/run1-stopped/`) found two more, as old. A host that
+copies two clusters has a sync thread for each, and both want the module's mount lock, which
+such a thread may only try. One refused gave up the credit of a verified pass and slept to its
+5 s poll, where the two met again: 5.5 to 5.9 s an `fsync` as a rule and 21.5 s once. It tries for a second
+now and runs its next pass at once (`2f500724`). And of three members with one tree only
+the one that had copied last could be handed the term, since each copies a snapshot of its
+own and the release named the latest. The member that lets go now tells an asker whose
+credited copy is the released tree that it is level (`dcf2ac6e`). The older `handover` cell
+picked the member with the higher cut, which hid it.
+
+Two reviews read these fixes (`twolease/review-round1.md`, `review-round2.md`, each with its
+dispositions). The first found one cluster's candidates able to push out another's, and a
+clock hint kept past its link (`46beaf65`). The second found the released cut in a
+candidate's rows before any vote, so a member that can take no term led those with the same
+tree; the rows take it after the member's own grant now (`165950b5`). That last change was
+not reviewed again.
+
+The cell's KASAN run then found a fourth fault, in every version whose lease runs between
+hosts. Its slowest `fsync` was 12.9 s on one writer and 21.6 s on the other
+(`twolease/run2`, `three-run-20261223-112030`). A pass asked a remote source for its snapshot
+while it held the module's mount lock, and a master takes its own mount lock to serve that
+request. Two hosts that each hold one lease and copy the other's cluster can ask at once, and
+then neither is answered until the request's 10 s bound: the two serves took 10.08 s and
+10.01 s, and one printed "the mount lock stayed held to the bound". The busy disk was blamed
+first; those two equal times refuted it. The pass now lets the lock go to ask, takes it again
+to register the snapshot, and reads the slot, the holder and its lease record again; the three
+early ends of a pass that send a delete let it go as well (`e266be2d`). The cell holds both
+passes at the request, so the two ask at once in every run, and its control keeps the lock.
+
+The control was void twice before it was sound. In `run3` the two passes took turns, and in
+`run6` it exited 1 on the time of the thaw alone on KASAN: a host that keeps the lock over its
+request keeps the other's pass from making one. The control now has both hosts take the lock at
+one tick of the clock (`d629c1ed`, `run7`): an `fsync` of 14.6 s on debug and 17.2 s on KASAN,
+serves of 10,007 and 10,003 ms, "the mount lock stayed held to the bound" on both writers; the
+release's module reads 1,168 ms at the most and no such line.
+
+### A member asks for the new holder when it lets the old one go
+
+The run of `two` that followed (`p8-notes/twolease/run5`, debug) failed on two `fsync` past 5 s,
+each answered 0. One, 7,907 ms, was the host: the third member's commit took 5.74 s on both
+clusters at once, against a median of 7 ms over the day's kept logs, with eight guests on one
+disk. The other, 7,824 ms, was the driver. The third member let the former holder of `CM` go at
+163.664 s in its log, asked for the new one at its 5 s poll, registered it at 168.784 just after
+that pass had found no source, and took its first snapshot of it at 171.666, on a later hint. The
+hint sent at the election, which had started the first pass, was spent on it. An earlier run of the
+cell (`run4`) reads 10.7 s for the same step, two polls whole. With one of three members lost, or
+two of five, no other member could have answered.
+
+A pass, a renewal tick and the idle test of a SLAVE beside a lease each let a source go when it
+holds the term no longer. Each now asks every link as it does so
+(`hammer2_lease_reregister()`), and a registration that finds a hint not yet answered runs the
+pass it asked for (`hammer2_remote_register()`). The member let go refuses the question by the
+test it failed, so the two do not repeat. The cell reads the third member's time from one holder to
+the next, under 1.5 s. At `1cab512c`, with no
+other guest on the host (`p8-notes/twolease/run6`), it reads 136 ms on debug and 215 ms on KASAN
+(that one with no write waiting; 134 to 166 ms in three later runs, `final182/run3`, `run-after` and `run-alone`), the slowest `fsync` of the cell 1,284 and 2,966 ms. The module without the two wakes reads 8,370
+and 8,816 ms, with an `fsync` of 8.2 and 8.7 s.
+
+One review (`twolease/review-wake.md`) read the first form (`10114b42`), which had only the pass
+and the registration. It named the renewal tick and the SLAVE (`1cab512c`); a second review was
+not taken, those being the same call under the lock it had read there.
+
+### Four, five and eight masters
+
+Until this version no run had more than three masters, where a holder needs one other member's
+answer. Of four or five it needs two, which only the model had read. `cluster-three.sh
+H2_THREE=many` (`H2_MEMBERS`, 3 to 8) reads an `fsync` held until the second member has the file,
+a split in halves or of two against three, the healing of it, as many members without power at
+once as a majority can lose, one more cut off, and each one's return, and then compares every
+image. The first runs (`p8-notes/many/run1`,
+modules of `4ac7ce71`) pass at five members, 28 checks, and at four, 27, on the debug and the
+KASAN kernel. Two controls fail at five: a holder that asks one member alone has its `fsync`
+answered with one copy, on its side of the split and with one of its two left cut off (3 checks),
+and one kept in its term by one renewal waits 184 s where its bound ends the term in 10 s (2
+checks). The release's candidate reads the same at four and five members on both kernels, both controls with it, and eight members pass 35 checks once, on the debug kernel (`p8-notes/final182/run-many`, `run-eight`).
+
+
+A member left at a term nobody won. Among three or more members a candidate that
+granted itself a term and was refused, or a member that granted one to a candidate
+that then failed, held rows above the holder's term. A pass from an older term than
+the rows copies nothing, so while that holder went on serving the member had no source,
+and the log said it would have none until a later term was won. `a9320be7` lowers such
+rows to the term of a holder that answers it is serving. The argument is in the lease
+note's section 17 and in the election model: 40,000 walks each at three and five
+members with no violation, and
+acknowledged writes lost in 169 walks at three and 5 at five with the holder's answer
+left out. The two further tests in the driver change nothing in the
+model when they are taken out, and are kept. `cluster-three.sh H2_THREE=nobody` drives
+it: 17 checks hold on the debug and KASAN
+kernels, and with the old rule the member copies nothing in 180 s and the election
+after it fails, since its tree is older (5 checks of 17).
+
+A mapping that kept the old holder's bytes. A load from a mapping makes no call and a
+fault may wait for no request, so a process that only read through its mapping saw the
+old bytes until something else named the file. `5b469026` has the synchronization
+thread read each mapped file again after a pass that brought something new, and has a
+new mapping ask as the kernel links it. `shared` reads the load
+alone 12 s after the pass: 43 checks on both kernels, and with the reread out that
+check alone fails, the load still reading the old holder's sum.
+
+The first run of that reading drew a lockdep report. The refresh drops the mapped
+pages, so the load faults on a miss, and that fault names the middle of a chain: a
+socket's own lock, held while a send copies from user memory, then the fault, the
+file's lock and the link's message lock, which the link's reader held as it shut the
+socket down. The shutdown under that lock is the message core's own and as old as the
+cluster transport here; a hang-up of a peer that leaves requests open made it under
+the request lock too. `0a8d3a51` shuts the socket down with neither held. A program
+that still sends on the link's own socket is what the cycle needs, and no run has
+hung on it. The module of `5b469026` draws the
+report in three runs of three, two on the debug kernel and one on KASAN, and the fixed one in
+none of two.
+
+An election refused after an answer of level is read by `two` since `481c4891`:
+the member asks with an unequal
+bound, one voter names its tree as the released one, both refuse, and the next election
+is told so again at the same recorded cut. A module that records the level ahead of its
+refusals is not told the second time and fails that check alone.
+
+Left open. Two sides of the reviews' findings have no run that drives them: a read
+met as a holder goes read-only, and a name being created in the instant a mounted
+PFS is given its first cluster row, which is read again only once its dentry goes
+(rows are added before mounts, the user guide says). Members compare how many
+masters each counts and not which; a row names a cluster and not a member, so the media
+hold nothing to compare, and the operator's order keeps them alike.
+
+A review of those three changes (`stepdown/review-dispositions.md`) found four more things
+that held, and one that did not (a socket's last reference dropped under the request lock:
+`fput()` hands it to another context). One mapped file that could not be read ended the walk
+over the others, at every poll. A member that read of a later term while it was asking a
+holder could step below that term on the older answer; it now steps down only from the term
+it asked at, which no run drives. A second link of one member was hung up under the mount
+lock. And the pass over local elements skipped an inode it found with no element, and could
+then verify; it fails now, and no run has met one (`96395010`).
+
+A second review, of that commit alone, found the first of the four half fixed: a holder's
+media error reaches a replica as an unreachable peer, and the walk still ended on that. It ends
+now on the time a failed file took, which only a silent peer uses up (`ed348c12`). The
+`shared` cell maps two files and has the first answer that error once (`mapped_fail`): the walk
+reads two files and the error, and the next two and none. A module that ends the walk on any
+error reads one file, and fails that check alone.
+
+`cluster-sync.sh` ended one of these runs unable to judge its interrupted pass, as one of 586
+kept runs before it had: its wait took a verification made ahead of the writer's last files,
+and the unmount cut the pass that followed. It waits now for a poll that finds the two roots
+equal (`7d60deb7`, `617c0aae`).
+
+## A crash, a second disk and a refused block each lost files, 2026-12-24
+
+The faults here are not of the lease, and each is older than this release, by its
+source where no run is named. All are corrected in 1.0.182. The work began with a
+report of a btrfs log replay that lost files after a power cut, and with the
+question what this driver does there.
+
+**A recovery that failed was passed over.** The first writable mount after a crash marks
+as used what was written since the freemap's last flush. Its error was dropped, as
+upstream drops it, and the next header called the freemap current. With one byte of a
+tree block or of a freemap leaf changed, the unfixed module mounted read-write: 11
+of 25 checks fail (`recovery/first-old.out`), none with `5cb5d21b`
+(`recovery/0fa304b4-refuse-debug.out`). KASAN first read 2 of 25 failed, a disk whose name udev
+had not made yet; the script waits for it since `f71e822a`
+(`recovery/f71e822a-refuse-kasan.out`). An independent review then found the recovery
+skipped wherever the device's first mount had been read-only and another PFS was then
+mounted for writing. FreeBSD does it there, and the port had left the step out
+(`c0eda68f`).
+
+**The recovery marked the wrong blocks.** The same review said that the check on a sound
+volume would pass with a recovery that marked nothing, and it did: the image kept a
+freemap that was right. With the freemap taken away, the module that was to ship
+read back 185 of 3,001 files after 128 MiB of new data (`refused/par/recov.out`). An element of
+the bitmap covers 32 blocks and the function masked a block's place with 15, since a
+change of DragonFly's from 2015 that widened the element; its head and those of the three
+ports read the same (`doc/upstream/README-provenance.md`). A second fault stood behind it:
+the offset at which the next small block goes was left where the older freemap had it.
+`5f7568d4` corrects both. The table is of `script/recovery-refuse.sh` at `82da8208`'s text.
+
+| module | kernel | freemap taken away | freemap one commit old | checks failed |
+|---|---|---|---|---|
+| neither corrected | debug | 185 of 3,005 | the guest stopped | 35 of 39 |
+| the mask alone | debug, no assertions | 3,005 of 3,005 | the guest stopped | 33 of 39 |
+| both | debug, no assertions | 3,005 of 3,005 | 3,005 of 3,005 | 0 of 39 |
+| both | debug | 3,005 of 3,005 | 3,005 of 3,005 | 0 of 39 |
+| both | KASAN | 3,005 of 3,005 | 3,005 of 3,005 | 0 of 39 |
+
+The outputs are `m3-mask`, `m3-iterator-plain`, `m3-plain`, `m2` and `m3-kasan` under
+`refused/par/`. The second control's first form passed, since the newer small files did not
+fall in a chunk already marked; the arm now reads the inodes' offset and writes when they
+will. In the unasserted build the stop was a flush that ran out of kernel stack on the
+damaged tree. One bulkfree repairs a volume an older module recovered: of two copies of
+one, 3,336 of 3,400 small files were left without it and a large file was changed, and with
+it all 3,400 and the large file were whole (`refused/heal1.out`).
+
+**A commit emptied one disk's cache.** The flush ahead of the volume header went to the
+first disk of a volume of several. Of 20 commits none flushed the second disk, and all do
+since `0fa304b4` (`recovery/flush-old.out`, `recovery/flush-fix.out`). The count could not say
+when, so the block layer's trace now does: 0 of 20 headers went out ahead of the second
+disk's flush, and 20 of 20 with that flush moved after the header
+(`refused/par/flush2.out`, `flush2-late.out`). The trace's first form failed the right module,
+since an empty flush completes as a write of no sectors.
+
+**A small file lost its bytes as it grew.** Up to 512 bytes live in the inode. Growing such a
+file by `truncate(2)` or `fallocate(2)` let its page go before the inode's copy was cleared,
+and a writeback between the two left zeros with no error. Beside one other writer 4,615 of
+5,000 files were lost to `truncate` and 1,613 to `fallocate`; since `957b2843`, none
+(`refused/try1.out`, one control and one fix in a file). No file was lost without the writer.
+The same commit keeps the statuses these paths had dropped: a truncation refused a block kept
+the old blocks under the new size, and an inode the sync could not insert or remove was
+forgotten.
+
+**A block was shared with a file that rewrites in place.** The live dedup asked nothing of the
+file it gave a block to. One with check codes off is rewritten where it lies, so the other
+file then failed its check, `EIO`. In emergency mode the modify kept the old block and the
+caller wrote nothing, so the new bytes were lost. `09f17a0e` answers both; the unfixed module
+fails the four `share` checks of the same file.
+
+**A refused rename took a name away.** Every step of a call can be refused a block on a full
+volume. The test refuses the allocations of twenty operations one at a time and compares the
+directory with one that was never refused, before and after a remount. The module before
+`2398f9f5` left the wrong tree in 73 of 699 refused calls and failed 11 of 50 checks: a file with no
+name, a link count raised for a link that was not made, and a `rename` that answered
+success and left the old and the new file under one name. With the change it is 0 of 50 on
+both kernels (`refused/try3.out`, `refused/rel8-refused-writes-kasan.out`). The last of the
+three was missed by the test's first form, which asked only that something had changed
+(`refused/try2-weakcheck.out`), and was found when a later step could not remove the
+directory. An unprivileged writer is refused by the reserve before the allocator is, so
+these take a volume filled by root, or the fault knob.
+
+**A 32-bit program saw one name.** A directory position is 63 bits, and glibc ends a listing at
+one that a 32-bit `off_t` cannot hold: `ls32` read 1 of 1,002 names and ext4's 1,002
+(`readdir32/run-w22.out`). It is given the upper bits since `083a5253`, and the whole position
+stays with the open file.
+
+Left open. `virsh destroy` keeps every write the host was given, so the runs of
+`rename-cut.sh` are of a crash and not of a power cut. A freemap that names a block free
+which the tree holds is found by `fsck_hammer2` only after the block has been written over,
+and nothing in the driver looks for it but bulkfree. A flush of a tree damaged enough to
+reach the depth limit can run out of kernel stack on a kernel with lock checking before the
+limit answers.
+
+The state the recovery repairs was made by hand in all of these. A sync flushes the freemap
+ahead of the volume chain under one header, and `p8-notes/tools/mapcheck.py`, which compares
+the blocks the tree uses with the map offline, read 0 missing on the five volumes `rename-cut.sh`
+left after a power cut. DragonFly 6.4 was then run on volumes no other system had written
+(`p8-notes/recovery/dfly/run2.out`): with a map two transactions old its recovery left 2,247 used
+blocks free by its own bulkfree's count, 0 on the unaltered volume, and after 256 MiB and 3,000
+files more the volume did not mount. With new files in the lagging part it stopped at
+`radix != 0` (`p8-notes/recovery/dfly/run1-panic.png`).
+
+**An independent review found nine more faults in this range.** The reviewer read
+`f71e822a..22779726` and `5f7568d4` with the author's conclusions withheld
+(`refused/review.md`). Nine of its ten findings held at their lines
+(`refused/review-dispositions.md`). One was this release's own and never shipped: a
+symbolic link's target of 513 to 4,095 bytes was cut to 512 once its page left the cache.
+The others need two masters on one host, a full volume or a 32-bit program: a delete asked
+again of the master that had made it stopped the kernel, a pass's refused insert left the
+scan without its place, a refused growth left one master's file as zeros, a rename's
+iterator error undid the rename and kept the deletion, a call waited on inodes a full
+volume could not write, an inode made and removed before it reached the media could be
+inserted, and a 32-bit `seekdir()` could skip names. The eight commits to `7c61100c` answer
+them. Two findings have no answer in code: no operation of the carried core is all or
+nothing across two masters, and an `fsync` answers `ENOSPC` while any inode is owed, the
+sync not knowing which descriptor depends on it.
+
+**A refused block lost a small file's old bytes.** The first trial of those eight
+(`refused/fix2/found.md`) read a file of 100 bytes, grown to 5,100, as zeros where its first
+block had been refused at writeback. Upstream's conversion clears the inode's copy and
+counts on the buffer, and a Linux page whose write failed is clean. A long symbolic link
+read empty the same way. Both are older than this release. Since `03940375` each element
+writes the inode's bytes as a first block of 1 KiB before anything says the file has left,
+and puts them back when that block is refused; since `30f5327d` a long link is written and
+waited for before `symlink(2)` returns and is removed when that fails. `refused-writes.sh`
+refuses the six allocations of such a growth one at a time, and at each the file reads
+whole or as its 100 bytes after a remount; 300 long links made beside a loop of syncs read
+whole. The control with the put-back taken out fails that check alone, and the module of
+`7c61100c` fails it with four others.
+
+**Two masters on one host keep every byte and cannot heal a refused growth by asking
+again.** Where one of two local masters is refused, the write is refused and each disk,
+mounted alone, holds the first 100 bytes of each of six files, twelve readings; the module
+of `7c61100c` read zeros in 2 of the 12, one file on each disk, in each of two runs
+(`refused/par/ctl3-quorum-old.out`, `ctl3b-quorum-old.out`). The file then
+reads as an I/O error through both masters until it is written anew whole: the two hold
+its first block at different transaction ids, and masters agree by transaction id
+(`hammer2_cluster.c`). The first form of the series said a write asked again would heal
+it, which trial 2 read as false (`refused/fix2/found2.md`); the user guide and the porting
+note state the limit, and no code answers it.
+
+**A PFS whose delete was refused was forgotten and stayed on the media.**
+`cluster-sync.sh H2_FAULT2=16` refused the pass's delete of its own snapshot. The delete
+forgets a PFS in memory before it unlinks it, so the snapshot was in no list, the next pass
+found nothing by that name and took a second beside it, and the first held its blocks to
+the end of the run (`refused/fix2/found2.md`). A `pfs-delete` by hand met the same: the
+second try answered that there was no such PFS, and the PFS came back at the next mount.
+Since `14d5c4d4` the device counts a PFS it forgot and still names, and a delete by a name
+no list has unlinks it on the media; since `a9d6b47e` that unlink runs under the mount
+lock, which a create of the name holds. The fault arm reads "1 refused, 1 deleted since"
+with nothing left, and `refused-writes.sh` reads `pfs-delete rc 1 other 1 again 0` and no
+PFS after a remount, the middle figure being a delete of a name that is no PFS. The
+control answering as before fails three checks of the first and the two PFS checks of the
+second, those alone.
+
+**A delete refused on one master is answered when asked again, and the test now refuses
+one.** The quorum harness's removal arm had refused no delete in three trials. A stack and
+return value at every allocation showed why: a removal's two allocations came fifth to
+ninth in its sync, by what had been flushed ahead of it, never where the count stood
+(`refused/probe/q2.sum`, `q3.sum`). With a directory to each removed file they are the third
+and fourth (`probe/q4.sum`), and the run answers could-not-run unless both masters refused
+one (`b40b3d9e`). The fixed module then reads two deletes refused, twelve files gone from
+both masters and no kernel report. With the answer for a chain already deleted taken out,
+the retry stops the kernel at `hammer2_chain.c:2165`, in `hammer2_chain_getparent()` under
+`hammer2_xop_inode_destroy()` (`refused/par/ctl3b-quorum-nodeleted.console`, read from the
+guest's kept console, the harness keeping no log of a run that hangs).
+
+**The dedup exerciser priced a duplicate that can cost nothing.** A file whose every block
+is shared costs its inode and block table, under one 64 KiB unit of the free count, and
+whether the count moves depends on where the volume was left. Of 122 kept runs one read 0
+and failed. The check reads the duplicate back since `21c7bcae`. On fresh volumes the
+modules of `f71e822a` and `14d5c4d4` both write one extent for both files
+(`refused/probe/dedup2.out`).
+
+**The second review.** The reviewer read `3443451b..14d5c4d4` (`refused/review2.md`) and
+returned seven findings, two of them as blocking (`refused/review2-dispositions.md`). The
+first, that a refused write leaves an inode's bytes zeroed, does not hold at its lines,
+and the growth steps above are its run. The second held in one of its three parts, the
+mount lock let go before the unlink (`a9d6b47e`); that a delete of another name uses the
+count up is refuted by the `other 1 again 0` line. A rollback that dropped its status now
+prints (`cc9efc91`). Reading the first finding's second caller changed one more line: an
+element that could not leave its inode after a shrink went back to its old size over a
+tail the leave had zeroed, until the next chain sync (`ed5c4fe0`). The three commits after
+the second review were read by their author alone.
+
+The fixes were read in trials before the release's run, expectations first
+(`refused/fix2/expected3.md`, `expected5.md`, `expected6.md`). The debug column is
+trial 5 at `cc9efc91` where a row is not marked, trial 6 at `ed5c4fe0` where it
+is; the KASAN column is trial 6. Outputs are `refused/par/<job>.out`, and the
+console of a run that stops is beside its output.
+
+| run | module | debug | KASAN |
+|---|---|---|---|
+| `refused-writes.sh` | the fix | 59 of 59, both commits | 59 of 59 |
+| | the restore out | 1 failed, `step bytes`, both commits | the same 1 |
+| | the media delete out | 2 failed, the PFS checks | the same 2 |
+| | `7c61100c` | 5 failed | not run |
+| `cluster-quorum.sh H2_QUORUM_REFUSE=1` | the fix | 27 of 27, both commits, 2 deletes refused | 27 of 27 |
+| | `7c61100c` | 1 failed, 10 of 12 alone readings | not run |
+| | the deleted chain's answer out | stops at `hammer2_chain.c:2165` | the same line |
+| `cluster-sync.sh H2_FAULT=16` | the fix | 67 of 67 | 67 of 67 |
+| `cluster-sync.sh H2_FAULT2=16` | the fix | 67 of 67 at `ed5c4fe0` | 67 of 67 |
+| | the media delete out | 3 failed of 66, the marked set void | 3 failed of 67 |
+| | the reposition out | stops at `hammer2_synchro.c:4644` | the same line |
+| `cluster-sync.sh` | the fix | 65 of 65, both commits | 65 of 65 |
+| `test-enospc.sh` | the fix | 0 failures, both commits | 0 failures |
+| `test-fixtures.sh` | the fix | exit 0 | exit 0 |
+
+Three KASAN readings are second runs. `t6k-fault1` and `t6k-sync` ended at the
+1,800 s the trial's launcher gave every job, their logs running to 1,871 s and
+1,878 s with no kernel report: the host had no idle time and the two large
+writes took 750 to 800 s where the debug runs took 200. Repeated with the 3,600
+s the release's run gives such a job, they read as above (`t6k-fault1b`,
+`t6k-syncb`). Trial 5's two `H2_FAULT2` runs voided the marked set, the fix's
+at 66 checks with none failed: the wait ahead of the backlog ended on lines
+older than the sync that closes the large write, so the unmount cut the pass
+that sync had started (`fixtures/one-h2f/cluster-run-20261224-215827.klog`,
+`cluster-run-20261224-221101.klog`). The wait now takes its poll from after
+that sync's marker (`faec53c5`; `refused/fix2/waitdry.out` reads the old and
+the new condition on two kept logs), and the four runs of trial 6 that reached
+the phase on that harness read the marked set.
+
+Left open by these. A rename refused on one of two local masters differs from the other,
+and an `fsync` answers `ENOSPC` while any inode is owed; both are in the pages. Two
+findings of the first review are answered and not driven: the rename's iterator error
+needs a media read error between two steps of one loop, and the inode made and removed
+before it reached the media needs a refusal at one flush. A third, the page held across a
+cluster's reread, went with the series: the page is no part of the conversion now. `ed5c4fe0` has no run that fails without it, the
+flush having to fall between a refused chain sync and its retry. A delete by the name of
+a PFS whose inode could not be read when its device was opened, asked while another
+delete is owed, takes that PFS and leaves the count one low until the next mount. The
+snapshot ioctl registers its PFS without the mount lock, so a delete of the name being
+made, asked while a delete is owed, can take the new entry. Why the duplicate's cost
+moved from one unit to none between the modules of `f71e822a` and `14d5c4d4` inside
+`test-enospc.sh` is not established.
+
+### Two readings of a setting, and a small write into a full volume
+
+A block's write read its file's check setting twice. The release's rule that a block is shared only by a file
+with a check code (`09f17a0e`) reads the setting in `hammer2_assign_physical()`, and the block's name had been built
+from a reading its caller made earlier; `hammer2_ioctl_inode_set()` changes the setting under the inode's lock,
+which a block's write does not hold. A change from none to a check code between the two readings gave a block
+shared with another file under a name that says it has no check code, and after a remount a write to it went over
+the shared media. The finding is a reviewer's, made on the speed series' merged tree
+(`p8-notes/speed/review1/data.md`, finding 5), read at its lines before anything changed. The control was written
+first: a debug hold ahead of the second reading (`check_hold_ms`, `d5032fbf`) and a step in `refused-writes.sh`
+that changes the setting inside the hold, remounts and rewrites the block (`e6f7c012`; the expected readings are
+`p8-notes/checkread/expected.md`, written before the first run). On the module of `d5032fbf` the step failed as
+predicted on both kernels, exit 1 with 2 of 61 checks: the other file could not be read (`held 1 ended 0` and no
+sum) and `fsck_hammer2` answered 1 (`p8-notes/refused/par/ck-ctl.out`, `ck-ctl-kasan.out`). With the setting read
+once in `hammer2_write_file_core()` and handed down (`56cf1ca5`) the same step passed on both, 61 of 61 with fsck 0
+(`ck-fix.out`, `ck-fix-kasan.out`). One review of the four commits, FIX-FIRST (`p8-notes/checkread/review.md`, dispositions beside it): its
+first finding was the KASAN run read while it was in flight, its second is the next paragraph, its third made the
+step rewrite the whole file, its fourth is the compression setting, read once since `03d02f17`. The full run carries the
+unfixed rule as a control of its own (`refused-twocheck`, the module of the tip with the second reading put back),
+on both kernels. DragonFly has no such rule to race, so the staged note says what a fix there must also do
+(`doc/upstream/dragonfly-hammer2_strategy-dedup-in-place.md`).
+
+Emergency mode went over a block two files shared. The review of the check-setting fix asked which routes still
+write a block where it lies, and one remained: `hammer2_chain_modify()` takes any chain no snapshot holds when the
+device is in emergency mode, and reuses the block when none can be allocated, and nothing there asks whether a
+second file holds it. The chain's mark of a shared block is in memory alone, so the step that shows it remounts
+first: a copy that took no room, rewritten whole with emergency mode on, and the file it was copied from read
+back (`30536811`; expectations `p8-notes/blockdirty/expected.md`, written before the first run). The release's
+module before the change failed the step as predicted, 2 of 63 on the debug and the KASAN kernel: the first file could not be read and
+`fsck_hammer2` answered 1 (`p8-notes/refused/par/bd-em-ctl.out`, `bdk-em-ctl.out`). With `2ea831e7`, which gives a data
+block named with a check code a new block in emergency mode and refuses the write for room when there is none,
+the step passes, 63 of 63 on both (`bd-refused.out`, `bdk-refused.out`). Upstream and the three ports have both arms at their heads
+(`doc/upstream/README-provenance.md`). The mode still removes files: a removal writes no data block, and metadata
+and blocks named without a check code are written where they lie as before.
+
+Near a full volume the reserve counted a page where a block was allocated. It judges a write by the bytes dirty in
+the page cache, a block is written whole, and a read or a read fault leaves page folios: a write or a mapped
+store that landed in one raised the count by 4,096 bytes for an allocation of up to 65,536. The probe that found
+it was written for the speed series, whose small folios do the same on a cold write
+(`p8-notes/speed/f4/expected.md`, each run's expectations ahead of its reading; `small.sh`, `small-guest.sh`,
+`mz.c` beside it): a 2 GiB volume of 16,000 files of 20 KiB filled to 54 MiB over the point where writes become
+data-sync, the dirty limits raised so nothing is written back, and one byte rewritten at the head of each file.
+The release's module before the change (`ck-fix-debug`, of `56cf1ca5`), with the files read first, accepted
+13,568 rewrites with the free count unmoved, answered `sync -f` with `ENOSPC`, and held none of the 13,568 after
+a remount (`small-3.out`); through shared mappings it took all 16,000 stores and held none (`small-2.out`). The
+same module writing files it had not read accepted 3,683, refused the rest and kept every one (`small-1.out`),
+since a cold write makes a folio of the block's size, which is why the full-volume gate never met it. `25096749`
+makes a folio smaller than its block, when it goes from clean to dirty, dirty the rest of what the block takes on
+the media, so the count is the block's by the page cache's own arithmetic. On that module, debug kernel
+(`p8-notes/blockdirty/small-debug.out`): 3,724 accepted and 3,724 kept after a read, 6,269 mapped stores landed
+and 6,269 kept with the rest refused by `SIGBUS`, 3,684 accepted and kept cold; `sync -f` 0 and fsck 0 in each.
+On the KASAN kernel (`small-kasan.out`) the module before the change accepted 9,844 rewrites after a read and
+held none, and the changed one accepted 3,727 and held 3,727, and through mappings landed 6,272 and held 6,272. The helper that makes the mapped stores counted a store as landed before it stored in `small-2.out` and
+`small-debug.out`, so those two files print every store tried as accepted; the stores that landed are that
+number less the refused, and the count of files changed on the media is read from the media. `test-enospc.sh`
+and `storm.sh` on the module read 0 failures on both kernels, `test-fixtures.sh` likewise (`bd-enospc`, `bd-mapwr`, `bd-fixtures2` and their
+`bdk-` runs). What the helper costs was measured on the release kernel (`p8-notes/blockdirty/rmw.c`, `rmw.sh`; expectations in
+`expected.md` ahead of each run; modules `rmw-base` of `3ea688cd`, before the helper, `rmw-tip2` of `bfd34be6`
+and `rmw-nowin2`, the same with the read window out). On 1,024 blocks each with one page cached, five rounds
+(`rmw-run2.out`, an 8 GiB image, two other test guests running): a 4 KiB write took a median of 27 to 31 us
+where it took 2 before the helper, a mapped store 26 to 29 against 1 to 2, and with the file read first all
+three modules read 2 to 3. The 1,024 writes and their `fsync` together took 111 to 129 ms against 77 to 88.
+With a read for each folio the block lacks, the first form of the helper, the same write took 54 to 66 us and the
+whole 154 to 184 ms, which is what the window (`9dac67e9`) is for. The first run of the instrument
+(`rmw-run1-filled-at-28.out`, modules of the superseded series, six guests running) read the same three medians
+through its first 27 runs and then filled its 2 GiB image, each run taking 64 MiB of new blocks; the cited run is
+the second. The expectation before the first run was a third of the window-less figure or less, and the reading
+is a little under a half: a strategy read of a block whose buffer is cached costs about 4 us, not the tens the
+expectation assumed. The row for `doc/PERFORMANCE.md` goes in with this entry, which it names.
+
+The helper makes folios, and in a write fault nothing it held kept a truncation out. The second review of the
+series found it (`p8-notes/blockdirty/review.md`, finding 1; dispositions beside it): the fault's helper read the
+file's size, a truncation then cut the page cache, and the helper went on to make and dirty the other folios of a
+block the file no longer reached. A read fills a folio past the end with zeros (`hammer2_read_done()`), so no
+byte of the file was at risk; the block's write then has a physical size of zero, a hole on the paths that
+compress or test for zeros, and for a file with compression or check codes off a call of
+`hammer2_assign_physical()` that its assertion refuses. The fault never existed in a released version, the helper
+being this release's. The first form of the fix rested on a wrong reading by its author, that such a fill found
+the file's old bytes, and held the lock through the truncation's chain sync; its control passed on both kernels
+(`p8-notes/refused/par/t2-ctl-faultlock.out`, `t2k-ctl-faultlock.out`), which is what showed the reading wrong,
+and its three commits, never pushed, were replaced (the old tip is branch `t2-f5e50bf9`; the outputs named `t2`
+are readings of that series and nothing here rests on them). As built (`cf3fd2ba`): a truncation cuts the page
+cache under the mapping's invalidate lock, as `ext4_setattr()` does, the write fault takes the lock shared around
+the helper, as `ext4_page_mkwrite()` does, and the helper sizes the block from `i_size` alone. The step that
+drives it (`0d50ff91`; expectations in `expected.md`, "Trial 3", written before its runs) holds a mapped store in
+the helper after it has read the size (`blockdirty_hold_ms`), truncates the file below the store's block inside
+the hold, and counts by `mincore` the folios the cache then holds in that block. The module whose write fault takes no lock failed that check alone on both kernels, 1 of 65, with fifteen folios left in the block past the new end and the volume checking clean (`p8-notes/refused/par/t3-ctl-faultlock.out`, `t3k-ctl-faultlock.out`); the tip passed 65 of 65 on both with none (`t3-refused.out`, `t3k-refused.out`), and no lockdep line in any run.
+
+The same review found that the emergency step never reached the fallback that writes in place when an allocation
+fails, the volume having room: a module with the shared-block test out at the fallback alone passed. The step now
+rewrites a second copy with every allocation refused (`fail_alloc_after`). The module with the test out there alone then fails as predicted on both kernels, 2 of 65: the sync reports success, the file it was copied from cannot be read, and `fsck_hammer2` answers 1 (`t3-ctl-twinfb.out`, `t3k-ctl-twinfb.out`). With the series in, `test-enospc.sh`, `test-fixtures.sh` and `storm.sh` read 0 failures on both kernels and the quick group 122 of 631 with none failed on debug (`t3-*`, `t3k-*`), and the probe reads as before: 3,728 accepted and kept after a read on debug and 3,726 on KASAN, 6,269 and 6,272 through mappings (`p8-notes/blockdirty/small3-debug.out`, `small3-kasan.out`). The control with the helper's work out lost what it accepted on both kernels, 13,613 on debug and 11,007 on KASAN (`small3-debug.out`, `small3b-kasan.out`); its first KASAN run was void, writeback having begun inside the loop, so the reserve refused on room that was gone (`small3-kasan.out`), which says the probe's dirty window wants holding harder on that kernel before the probe moves into the tree.
+
+The third review, the last this artifact is allowed, signed the series off (`p8-notes/blockdirty/review3.md`,
+dispositions beside it) and noted an older shape beside it, which was driven before anything changed. A truncation
+cut the page cache and set the size in memory, and `hammer2_zero_tail()` then read the block the new end falls
+in; when that read failed, on a check code that does not match or a device error, the call returned the error
+with the size changed in memory and not in the inode. The order is `5ace0f0e`'s, so every release has it. The
+step (`de4b1095`) overwrites a sector of a file's second block on the unmounted device, truncates the file to a
+size inside that block, and reads the size at once and after a remount. The module of `9dac67e9` failed that
+check alone, 1 of 66, answering `EIO` with the size at 70,000 and then at 196,608 again after the remount
+(`p8-notes/refused/par/tr-ctl.out`). `6b4b95d8` reads the block before anything changes, the order in which
+`xfs_setattr_size()` zeroes its tail. With it the step passes, 66 of 66 on both kernels, the size 196,608 both times (`tr-fix.out`, `trk-fix.out`), and the module before it fails the same check on KASAN as on debug (`trk-ctl.out`). The quick group on the fixed module read 122 of 631 with none failed (`tr-quick.out`). This last change is controlled and not reviewed.
+
+Left open by this part. What a build without invariants does with a data chain of no physical size was not read
+past the assertion, since no folio is now made there. A minimum folio order of a block for regular files larger
+than a block would leave the helper nothing to do, at 64 KiB of cache for each cached piece of such a file; it is
+a candidate for the speed series' file-data sweep and not acted on.
+
+The reserve fix in the gate. The probe that found the fault lived outside the tree, so no run in the tree failed
+with the fix taken out, and the semantic index gave the helper three callers where the probe drove two. The
+probe is now three shapes of `test-enospc.sh` on a volume each, filled to within 48 MiB of twice its reserve
+(guest half `test/hammer2-reserve-share.sh`, exerciser mode `each`): `warm`, a byte by `write(2)` into each of
+16,000 files of 20 KiB a read had cached (`hammer2_write_end()`); `map`, the same byte by a store through a
+shared mapping with nothing cached (`hammer2_page_mkwrite()`); `grow`, a byte written past the end of each of
+8,000 cached files of 60 KiB (`hammer2_zero_tail()`). Every byte the volume accepts must be on the media after
+a remount with the sync answering 0, and every other byte of every file must hash as it did before. A run that
+refuses none is void. On both kernels the fixed module accepted and kept 3,721 to 3,724 in `warm`, 6,269 in `map` and 2,517 of 8,000 in `grow`; with `hammer2_zero_tail()`'s call out `grow` alone failed, 8,000 accepted and none kept (`p8-notes/smallgate/log`, `t2-*.out`).
+
+### A symbolic link's write took the invalidate lock under the directory's inode lock
+
+Found by lockdep when the release's tip was merged into the speed series, whose small files live in page folios
+(`refused/par/sp5b-refused.out`, the report's text). `hammer2_vop_ncreate()` writes a link's target through
+`page_symlink()` with the directory's inode lock held. Since this release's `hammer2_block_dirty()`,
+`hammer2_write_end()` takes the mapping's invalidate lock around that helper when the folio it wrote is smaller
+than a block. Every read takes the two the other way: the page cache calls `->readahead` under the invalidate
+lock and `hammer2_read_block()` takes the inode lock there. The two locks of the link's write are two inodes',
+the directory's and the new link's, and no deadlock was shown or constructed; lockdep's class for an inode lock
+is its level in the tree, so a directory and the files beside it share one, and it reports the order. In the
+release a link's write gets a block folio unless that allocation fails, so the path needed memory pressure.
+
+Driven on the release's own module (`6b4b95d8`, `fx11-kasan`) by failing, for one `ln -s`, each allocation above a
+page that `hammer2_write_begin()` makes (`fail_page_alloc` with its stack filter, which the KASAN build has and
+the debug build has not): the link is made, and the log holds the report, `ln` wanting
+`mapping.invalidate_lock#3` at `hammer2_write_end` while holding `h2ip/2` from `hammer2_vop_ncreate`
+(`refused/par/slk-ctl3.out`, and `slk-ctl4.out` with the report's lines; exit 1, 1 of 67 both times). The step
+took three forms before it reached its subject, and `symlk/expected.md` has each: made in the volume's root it
+met a lock class no read had taken; with 64 failures allowed to the task, `ln`'s exec spent them before the
+write (`slk-probe2.out`, a traced run copy); the form that reads is the one above.
+
+The fix (`4644938e`): a link's write skips the helper and the lock with it. A target is a page at the most, which
+is its whole block, so the helper had nothing to dirty for it. With it the same step reads 67 of 67 on KASAN with
+an allocation failed and no report (`slk-fix3.out`, `slk-fix4.out`), 67 of 67 on debug where the step prints
+that the kernel has no injector (`slk-fix4d.out`), and the speed series' module with the fix picked onto it
+reads `circular 0` where it read 3 (`sp6-refused.out`, the same change on the speed series' module). The harness also prints a kernel report's
+lines when it counts one (`a578005b`), which it had not kept. Sixteen host gates 0 at `2a50fbc9`
+(`symlk/gates-1c46660d.out`). The documents commit corrects two sentences the porting note had carried since
+this release's truncation change: that no path waits for the invalidate lock with an inode lock held, and that
+lockdep does not see the inode lock. Both were wrong. One independent review of the fix, its step and its documents signed off with no finding and no line cited, so it is recorded as thin; its claims were checked at their lines by the author (`symlk/review-dispositions.md`). At the tip the network export reads 12 of 12, W=1 prints no line on four trees with and without invariants, and the analyzer's 16 and smatch's 15 candidates are the sets of `d3f72d44` (`final182/side-1c46660d.out`, `pieces/instr-1c46660d/`).
+
+## A block written at another size took its media twice, 2026-12-26
+
+A block written at another size took its media twice. The gate's new check that a small rewrite leaves the rest
+of a file alone needed a module that breaks it, and that module passed: no shape of the gate left a block partly
+cached at the store. With the `map` shape's mapping advised so that one page is cached (`5b98097a`) the release's
+module still passed and the broken one failed, but on a different check: it accepted 6,269 stores and held none,
+the sync answering `ENOSPC` (`p8-notes/smallgate/trial4*`; reading in `p8-notes/smallgate/probe5/expected.md`).
+The broken module had written blocks that compress where the files held ones that do not, so the probe asked the
+same of the release's module: 6,268 of 16,000 files of 20 KiB accepted a store that leaves them compressible, the
+sync answered `ENOSPC`, and none of the 6,268 was on the media (`probe-tip-debug-mzero.out`). The flush had taken
+251.3 MB, 40.1 KiB a file where the reserve had admitted 32: `hammer2_chain_resize()` called
+`hammer2_chain_modify()`, which allocated a block of the old 32 KiB and copied the old data there, and then
+allocated the 8 KiB block that was kept. The first block had no user and came back only at a bulkfree, so the volume
+was left full as well.
+
+What meets it: a volume whose free room is less than the dirty data the machine lets programs hold, and a burst of
+stores through mappings, before anything is saved, into existing blocks whose compressed size then differs. A
+`write()` that close to the reserve is a data-sync write and reads its error itself. DragonFly and the three BSD
+ports hold the same two allocations at their heads (`doc/upstream/README-provenance.md`,
+"hammer2_chain-resize-one-allocation"); whether one of them loses a write by it was not run.
+
+`820c0b6c` sets a data block's size first and lets one modify, with the data optional, allocate it; an error leaves
+the chain at the size of the block it still names. The gate's `map` shape (`444733f2`) now zeroes each file past
+its third page through the mapping before it stores the byte. On the debug kernel, as predicted
+(`p8-notes/resize/expected.md`, `p8-notes/smallgate/rz1-*.out`): the release's module accepted 6,268 and held 0;
+the fix accepted and held 6,268 with every other byte the same; the fix with the change taken out read as the
+release's module; the zero-fill control held all 6,268 and failed on the other bytes alone. Trial rz2 on the KASAN kernel read as the debug kernel's, counts within 10 (its trials 1 and 2 read 3,722 to 3,725 and 6,269 to 6,272), with no KASAN or UBSAN report in any. Probe 5 `mzero` on `fx15-debug` accepted 6,268, left 6,269 on the media (the probe's own seed file), and read 0 unreadable, as written.
+
+The cost, on the release kernel, 64 MiB in 64 KiB blocks, three rounds (`rsz-3e991255.out`, modules `rsz-noresize` and `rsz-fix` of `444733f2`): with the fix out, `half` took 98,432 KiB of media and read 154,432 to 157,056 KiB; with the fix, 32,896 KiB and 832 KiB. `full` took 98,432 KiB and read 37,440 to 37,504 KiB with the fix out, against 65,664 KiB and 640 to 768 KiB with it. `same` took 65,664 to 65,728 KiB in both, with 512 to 768 KiB read. Times for `half` were 246 to 324 ms against 66 to 79 ms. As predicted. A first run (`rsz-3e991255-void.out`) is void: 32 KiB of random bytes compresses to a little over 32 KiB, so no block changed size and both modules took 65,664 KiB. The run above writes 24 KiB of them.
+
+The fix was reviewed on its own range, signed off, with notes that changed no source
+(`p8-notes/resize/review.md`, dispositions beside it).
+
+Unmounting one disk dropped a cluster's peer. A cluster of two local volumes and a peer keeps its remote element in
+the PFS that both volumes share, and `hammer2_pfsfree_scan()`, which runs as either volume goes, detached every
+remote element first, so that a PFS does not outlive its last local one. It did not ask whether this was the last.
+The PFS stayed with the other volume, but the link's span was marked as registered and nothing tried it again before
+a redial: the peer was gone from a cluster that was still up, and the read-write mount a registered element refuses
+was let through. The wire harness's join cell met it once its joined master had a volume of its own (`b32c1d3c`): 2 of
+48 checks failed in the run after the full one, and the kernel log named the unmount of the joined volume as the
+detach (`p8-notes/final182/run-after`). No byte of either volume was at risk. A lease member that was formed with one
+local element never met it.
+
+The first fix kept the detach and asked the links again afterwards (`9d71c0a8`), and its trial read as predicted
+(`p8-notes/resize/run-re1`). Its review found what the trial could not: the asking runs from the link's work item once
+the mount lock is free, 114 ms after the detach in that trial's own log, and a read-write mount in between is let
+through and then keeps the peer out (`p8-notes/resize/review2.md`). The reason given for keeping the detach, that the
+sync after it would ask a peer under the mount lock, was wrong at the code: a remote element answers a chain sync and
+a flush at once, and every unmount of a mounted PFS runs that sync with the element in place. `4bdccee2` detaches only
+with the last local element, the test `hammer2_pfs_delete_byname()` has had, and takes the asking out. The join cell
+reads 48 of 48 on the debug and the KASAN kernel, with one detach in the run, by the connection's end; with the test
+taken out it fails the two checks the older module failed, and with the thread test taken out its own check alone. The
+cells where the last local element does leave (`wire`, `wire-linkdev`, `wire-snap-unmount`) and `sync` read as before
+(`p8-notes/resize/run-re2`). A
+review of that form found nothing to change (`p8-notes/resize/review3.md`).
+
+A control that passed by its phase. The replica cell's crowd step has two readers of a page and two lookups of the
+file's other name meet on two versions of a block; the module that keeps one version for each block passed it on
+KASAN in the full run and on debug in the run after it, and failed the other way round. Every drop of the caches
+took the readers' name too, so a read waited for a lookup of its own, which ended with the other name's: over 22
+meetings the two requests were 0 to 1 ms apart, and two blocks that close are one version. `984ba81c` has the
+readers hold the file open, and the requests are then 99 to 121 ms apart in 26 of 27 meetings
+(`p8-notes/tools/crowdmeet.py`). The control has since failed on that check alone in every run: three on
+debug and one on KASAN, with 69 to 94 failed reads and 20 refused blocks in each. The driver's own module met two
+versions as often (on KASAN 80 to 151 ms apart in 21 of 22 meetings) and read no error on either kernel.
+
+### Fault 3: a directory's place given up twice
+
+A rename inside one directory gave the directory's place in the inode dependency list up twice. `hammer2_xop_retire()` compares `ip3` with `ip1` after clearing `ip1`, so the second release could free a place another XOP had since taken, and that XOP then started beside one that still held the directory. The control (`pl-ctl-debug`, `3ab5045e`) reported one warning from `rename-within` onward; the kernel log carried one `WARN_ONCE`. The fix (`pl-fix-debug`, `pl-fix-kasan`, `8f55fe09`) reported zero at every step on both kernels, and names and counts after the remount were the same in all three (197 names, not the predicted 195). `place.sh` read: control zero through `unlink`, one from `rename-within`; fix zero at every step on both kernels. A report earlier than `rename-within` in either module would be a second giver this reading missed.
+
+The debug build now warns when a place is given up that is not held (`hammer2_admin.c`, `xop_unset_ipdep()`, `HAMMER2_LOCKDEBUG`), so the fault cannot repeat silently.
+
+### Fault 4: the PFS listing's lost error
+
+`hammer2_ioctl_pfs_get()` answered `ENOENT` for a PFS whose root inode could not be read, and dropped the error the search had returned, so a damaged PFS was reported as one that is not there. The fix (`797d00a1`) answers the error it met, as the lookup by name beside it has done; an error met on the way to the next key is converted too, and no longer leaves as a bare `HAMMER2` error code. DragonFly and its ports answer `ENOENT` here. The control (`pl-fix-debug`, `8f55fe09`) stopped the list with "No such file or directory"; the fix stopped it with the check error's own errno (`EIO`, `EDOM` becomes `EIO` at the VFS boundary). Mount returned 0 and one "reading PFS root" line in both, with no kernel report.
+
+### The two prints taken out of every build
+
+`e6aab24f` removed two prints. The first, `ipdep wait` in `hammer2_xop_start_except()`, printed the inode and its whole list under the lock both tasks wanted, on every build, per contended wait. The record at its lines 19155 to 19160 calls it a bounded diagnostic that stays; that statement is superseded by this commit. The kept logs show why it could not stay: `prints.out` (release kernel, two rounds a module, eight threads looking up absent names in one directory) recorded 74,898 log lines for 320,000 lookups, and deleting 20,000 files with a SLAVE wrote 40,001 `destroy focus` lines. With the prints removed the same load made 140,000 to 200,000 lookups a second and wrote zero lines in both shapes; one thread alone made 260,000 to 318,000 either way. The file with 3,170 `ipdep wait` lines is `fixtures/pair2/wire-run-20261225-231318-b.klog`.
+
+What is known of the deadlock the print was added for: a task already holding an ipdep entry for an inode reaches `hammer2_xop_testset_ipdep()` for that inode again and sleeps until the first entry is retired; the syncer's flush is in that state, so the dependency it waits on is one it took itself. The candidate named in the record near lines 8640 and 8728 to 8739 is that the entry is held from `hammer2_xop_start_except()` until the XOP's last collector retires, and when the last collector never arrives the span is unbounded. No run has confirmed which task added the entry and why it retired without calling `hammer2_xop_unset_ipdep()`; the commit message says the print was left from the search for a deadlock that has been found, and the print goes. The second print, one line per key destroyed on a slave in the synchronization pass, moved under the debug bit that `cluster-sync.sh` sets for the prints beside it, since a tree removed on the master filled the slave's kernel log. The run that followed read 12 of 12 as predicted, with the detach lines one a run in the join cells.
+
+### Fault 6: a copy's disk error failed the original's call
+
+`hammer2_cluster_check()` added every element whose key and transaction id matched the quorum, a SLAVE included, so a block that failed its check code on a copy failed the read with the MASTER's block good beside it, and an `rmdir(2)` answered `ENOTEMPTY` after the MASTER had removed the name, where the copy still held entries its next pass would take away; the inode was then left with no name. `bcb45703` leaves a SLAVE that answers with an error invalid, which is what the comment beside it asked for, and the synchronization thread brings it back. DragonFly counts it the same way, marked as provisional.
+
+The comment in `hammer2_cluster_check()` said the synchronization thread brings the errored block back. A pass compares transaction ids and does not read a block whose id is the master's, so it does not; the comment and the pages say so (`a5a57a55`). `script/bad-copy.sh` drives both shapes: `rmdir(2)` of a directory the copy still has entries of, and a read of a block and of an inode damaged on the copy alone. `badcopy-3.out` on `797d00a1` read the damaged data block and the damaged small file as `EIO`, the SLAVE (element 0) answering `0x2` and the MASTER `0` at one tid, with the clean file right. With `bcb45703`, debug and KASAN, every read was right with the same two answers traced, `rm` returned 0 in every run, and the kernel reports were 0.
+
+### Fault 7: a removal during a copy left the pass waiting for itself
+
+`sync_stamp_hold_ms` (debug builds only) holds a pass between its scan of the `sync_live_defer_inum` names and its stamp, with no lock held. `script/bad-copy.sh` removes a directory there and syncs, which leaves the copy with a chain that has no parent when the pass comes to stamp it. The last step of `hammer2_sync_slaves()` returned early for an inode with no parent chain, on the comment that a chain without a parent does not occur; it does, since an inode removed and synced between the scan and the stamp keeps its chain in the cluster and has no parent. The return left that chain locked shared, and the flush at the end of the same pass takes it exclusively, so the thread waited for itself inside a flush transaction and every later `sync(2)` and unmount of the cluster waited behind it. Seen once in a removal of 20,000 files beside a SLAVE. The chain is unlocked and dropped before the return (`5c112fc9`); upstream asserts a parent at this line. `f7a39f04` updated the porting note, the user guide and the testing table for it, and `b6249e57` recorded the assertion for upstream. `late-run2` read as predicted: `st-ctl-debug` and `st-ctl-kasan` showed `late sync hung 1`, the recursive-locking report, and 2 of 16 failed (the sync, rmmod); `st-fix-debug` and `st-fix-kasan` showed 16 of 16 with no report. `ce-ctl-kasan` showed 5 of 16, one more than written, since its module has no hold and "its removal was synced there" fails beside the four.
+
+### Fault 8: a seek ended without a start
+
+Found by the release run itself, in `p8-notes/final182/run4/quorum-refuse-d3db5174.out` and `quorum-refuse-kasan-d3db5174.out` and their kernel logs. Both runs reported one kernel warning, `hammer2: an XOP gave up a place it did not hold`, at `hammer2_admin.c:311` in `hammer2_xop_unset_ipdep()`, from `h2seekprobe`. `SEEK_HOLE` and `SEEK_DATA` allocate an XOP to read the cluster, and where the file is on several masters, or on a peer, end it without a start. `hammer2_xop_retire()` gives up the place `hammer2_xop_start()` took in the inode's dependency list, so a place given up that was nobody's, or another XOP's, let a third start beside one that still held the inode. `d000e217` makes an XOP that was never started, which has no descriptor, give up none. `cluster-quorum.sh H2_QUORUM_REFUSE=1` at that commit reads 27 checks, 0 failed, with no kernel report on the debug kernel (`p8-notes/refused/par/fx18-quorum.out`) and on the KASAN kernel (`fx18-quorum-kasan.out`).
+
+### Fault 9: an inode's block that cannot be read, met with a write
+
+`hammer2_inode_chain()` returns a chain whose block could not be read with its error set and no data. Five callers used the data at once. The inode's block is let go under memory pressure while the file stays open, so a disk that stopped answering turned the next save into a NULL pointer fault in the saving task (`p8-notes/inoerr/run1-fx18-debug.out`, `oops-write-fx18.dmesg`: address 0x51 in `hammer2_write_file_core()` from `fsync(2)`). `a74620a0` carries the error out of all five. Only the write is driven: the rename met its directory's own block first and answered `EIO`, against the prediction, and the other three are read from code. The early look at the parent that faulted is this release's own, so no released version has it in that form; fault 11 is what the released one does at the same place. With the fix the save's `fsync` answers `EIO` and the task lives, on both kernels.
+
+### Fault 10: a bulkfree over a freemap block that cannot be read
+
+`h2_bulkfree_sync()` printed the error of a chain the failed lookup had not returned. `script/bulkfree-badmap.sh` fails the freemap's node block and runs a pass over it (`H2_BADMAP=pass`): the module before `a74620a0` ends in the NULL pointer fault, the one after reports the lookup's error once and ends, on both kernels.
+
+### Fault 11: a block or a name created after a lookup that failed
+
+`hammer2_chain_lookup()` answers no chain both for a key that is not there and for a block it could not read on the way, and only its error tells the two apart. The write of a file's block, the freemap's allocator, and the creation of a name and of an inode created the missing chain without reading it. The released module, built as it is installed, was killed at the next save (`rel181-ship`, `p8-notes/inoerr/oops-write-rel181-ship.dmesg`, NULL at 0x51 in `hammer2_chain_create()`). `16be5442` reads the error at each. `script/refused-writes.sh` saves under an index block that cannot be read: 71 of 71 on the fixed module on both kernels, and on the module before it three checks fail, the dead save and the two that follow it. `script/bulkfree-badmap.sh H2_BADMAP=alloc` drives the allocator: 6 of 6 fixed, 5 of 6 failed before. The three storage functions that make names and inodes are read from code. All four other trees hold the same lines (`doc/upstream/dragonfly-hammer2_chain-create-after-failed-lookup.md`).
+
+A first run of the index step passed with the fix out: it wrote zeros, which are stored as a hole and create no block. It writes real bytes now.
+
+### A growth and a creation that fail
+
+A file grown by `truncate(2)` past a block that could not be read failed with its size already moved in memory; the same call asked again answered 0 for a growth the media never took. A creation refused for want of memory left the name in its directory. `950b2b2e` moves the size once the zeros are in and makes the VFS inode ahead of the name. On the KASAN kernel, with `failslab` refusing the allocations, the fixed module refuses three creations and leaves no name, 72 of 72; the module before it leaves all three (7 of 72 failed, with the growth and the save above).
+
+### Fault 12: two moves of directories, the second committed alone
+
+A sync that restarts for the PFS root takes only the dependency groups marked PASS2. `X/W/Z` to `q/Z` and then `X`, an entry of the root, to `q/Z/Y/X` share no inode and are valid only in that order; the restart took the second, and X, W, Z and Y were left in a loop no path reaches until the next sync. `script/sync-root-entry.sh` `H2_ROOT_KINDS=tree` makes both moves inside a held sync and reads the snapshot that sync ends in. Unfixed (`p8-notes/refused/par/tree-ctl2.out`, debug): 19 of 20 rounds leave five inodes unreached, under the port's restart and under upstream's own flush alike, 18 of the 20 aimed. `da43e771` marks the moved directory's group at the rename. Fixed (`p8-notes/refused/par/tree-fix.out`, `treek-fix.out`): 0 of 20 on the debug and the KASAN kernel, 18 and 19 aimed, with no kernel report; the unfixed module on KASAN reads 19 of 20 (`treek-ctl.out`). One independent review found nothing that held (`p8-notes/tree/review-dispositions.md`).
+
+Two runs before it answered nothing: the harness refused a guest booted without a boot loader, and then aimed at the first of the snapshot's two syncs, where the second committed both moves. Mode 0 reading 0 as well is what showed it.
+
+### Fault 13: the copy's thread inserted below a block it could not read
+
+`hammer2_sync_insert()` looks a second time for the key it will create and never read that lookup's error. With an index block on the copy that failed its check, the lookup returned the unreadable chain as the parent and `hammer2_chain_create()` stopped the kernel in the thread, 183 s after boot in `script/bad-copy.sh`'s index step (`p8-notes/refused/par/r2-insert-ctl.out`, the console in `p8-notes/copyfail/insert-ctl-console.txt`: an assertion of a build with `HAMMER2_INVARIANTS`; without it, creation goes on below a block with no data). `558a2d5e` fails the key, and the pass stays unverified. DragonFly's code is the same at `2adb8d5c8e34` (`hammer2_synchro.c:765`); the three BSD ports carry no such file.
+
+### Fault 14: a change that reached one of master and copy alone
+
+A call that changes a local cluster runs on each element, and answers by the quorum. One whose allocation the copy refused succeeded and the copy never got the change: a pass compares only what the master's flush raised past the last one. One the master refused failed for the caller while the copy kept it, and every later pass kept it as newer. Release 1.0.181 does both: 960 records on the master and 959 on the copy, two of them the master's alone and three the copy's (`p8-notes/refused/par/cf-181c.out`). `577c8552` saw the first direction alone; a KASAN run of it left one new block on the copy that the master had refused (`r1k-copy-fix.out`). `affe173b` marks both, and the thread then owes two passes that compare every inode and keep nothing for being newer unless it was written after the pass before's snapshot.
+
+The refusals were first drawn from one count over both disks, and the control for the second direction then passed without meeting it (`r2-copy-ctl.out`). `a5793180` names the disk that counts, and `01b348d2` lets the passes of the copy's refusals end before the master's begin, since the first had been repairing the second. So aimed, the fix reads 576 records on each and none on one alone, on the debug and the KASAN kernel (`r5-copy-fix.out`, `r5k-copy-fix.out`), and the module that marks the copy's refusals alone leaves one block the copy's (`r5-copy-slavefailed.out`, 1 of 23). A module owing one pass agreed as well (`r4-copy-onemissed.out`), against the prediction: its one pass kept the block, read verified, and the live pass that stamps an idle cluster copied it five seconds later (`lg-onemissed.out`). A lease replica runs no live pass, so both passes stay, and the harness reads the kernel log for a verdict over a kept block: with one pass a control read verified with a refused block kept, 1 of 24, and the fixed module kept none, on both kernels.
+
+The mark is in memory. An unmount or a crash before the two passes loses it; the user guide says so.
+
+### Fault 15: a create refused its name waited for itself through a sync
+
+`hammer2_vop_ncreate()` let go of the inode that got no name with the directory's lock still held. The release evicts it, the eviction takes the inode's own lock, a running sync holds that and waits for the directory. The aimed step hangs the unfixed module on its first try, the creating task in `hammer2_inode_lock()` under `hammer2_evict_inode()` and the sync in `hammer2_vfs_sync_pmp()` (`p8-notes/refused/par/r1-noname-ctl.out`, `r3-noname-ctl.out`; stacks in `p8-notes/inoerr/noname-ctl-stacks.txt`). With `8f3c5006` twelve tries of twelve end on both kernels (`r1-noname-fix.out`, `r2k-noname-fix.out`).
+
+### From the long review, with no run that drives them
+
+`7b8a2da6` changes three error paths no harness reaches. A flush of the PFS root that failed no longer copies the root's block table into the slot a snapshot reads, which the thread's own copy of that step already refused. Two readers of an inode's block, the transaction id raised from a member's root and the span a link announces, no longer take one that failed its check code for a good one.
+
+### Fault 16: the next inode number written as zero
+
+A PFS keeps its next inode number in its root and counts it in memory, and every flush of the root writes the count back. The count was read at the PFS's own mount. The devices of a cluster can be mounted by another label first; a pass runs then, its snapshot marks the master's root modified, and the flush wrote 0 on both devices. The cluster's mount began at 0x400. `script/bad-copy.sh` met it by its timing, as an assertion in a `mkdir` (`p8-notes/inum/crash-console.txt`), and `script/inode-number.sh` makes it: on 1.0.181 as released, 60 creates of 60 refused `EEXIST`, and with the old files read since the mount, 60 of 60 gone after the next one, 61 names and one or two inodes left on the image (`p8-notes/inum/i2-ship-read.out`, `p8-notes/refused/par/n1-inum-181.out`). The refused create had put its own fields on the living inode and then deleted it. `fsck_hammer2` ended 0 on that image. The fault is as old as the pass over a snapshot, 1.0.40; earlier releases were not run.
+
+`8d15f773` reads the count where an element joins and only raises it, leaves an inode that is there alone, and draws again. A volume that already carries the 0 takes 60 new files with the old ones whole. `686638e1` is a sibling found beside it: the root's settings in memory were the first joined element's, and a copy that had been away put mode 755 over the master's 701 (`n3-mode.out`, the harness's first form not having kept the change off the copy, `n2-mode.out`). Fixed, 11 of 11 on the debug and the KASAN kernel (`n4-fix.out`, `n5k-fix.out`). Three broken builds fail on their own checks: without the test for a living inode 1 of 11, without the second draw 4, with the first element's settings 3. The first was predicted to fail three or more: the refused create's disposal keeps the media whole by itself.
+
+The review of these two commits found a third fault beside them. The create put its new inode in the sync's queue ahead of the operation that makes its chains, so one that was refused left an inode with no chain there. Its flush found no element, and the error went to the next `fsync(2)` or `syncfs(2)` of a descriptor open since before, for files that were whole, and also where the create had gone on to succeed at its second number. Every refusal takes that road: a number the media has, a full volume, a read error. It is as old as the create; no release was run for it. The test had read the status of `sync(1)`, which has no error to give; asking `fsync(2)` and `syncfs(2)` instead (`f3194b65`), the module of `686638e1` failed both in two arms of three (`p8-notes/refused/par/u1-ctl.out`). `08b47289` queues the inode once it has its chains. With it `script/inode-number.sh` reads 11 of 11 and `script/refused-writes.sh` has no failure on the debug and the KASAN kernel; the same source with the inode queued first again fails two arms on both (`p8-notes/refused/par/u2-queuefirst.out`, `u2k-queuefirst.out`, `u2-refused.out`, `u2k-refused.out`).
+
+Fault 8's release history: a seek on several masters retired an operation it had not started since `002d0232`, first released in 1.0.90, and in every release since. The two hashes were placed by ancestry of the commit each changelog row pins; neither old release was run for it.
+
+
+### Fault 19: a member made anew on a host whose link stands
+
+Found by the release run itself, in `leave` on the KASAN kernel (`p8-notes/final182/run5/leave-kasan-08b47289.out`). A holder keeps the time of each member's last renewal under the id of the member's PFS. With that PFS deleted and made blank on a host whose link to the holder stands, the link goes on announcing the old id until it ends, and the next one announces the new. The new id waited for the old one to be silent for the whole bound, and with two members that is the moment the holder's own term runs out: after any redial that followed such a replacement the writer lost its term 10 s later and its calls answered `EIO`. Nothing acknowledged is lost. The slots this turns on came with `db9a14ba`, which no released version carries. The same cell had passed on the debug kernel because the third member's row arrived inside those 10 s and raised the count of slots.
+
+`ab699e34` knows a member by its link's key as well: one key names one host, and a host has one member of a cluster, so an id not seen before takes the place its key had at once. The table of a save's acknowledgments does the same, where one host under two ids counted as two members in a cluster of four or more. The cell now writes past the bound after the redial with no third row added first. On that harness the module before the fix fails 6 of 26 checks, "same key" first, as predicted; the fixed module reads 26 of 26 on the debug and the KASAN kernel, and `replace` 18 of 18 (`p8-notes/resize/new19/run1/log`). A member given a new PFS and a new key in one step is not covered: its old entries stand beside the new ones until they age, and the user guide asks for a minute between taking the old member out and adding its successor. One independent review signed the commit off.
+
+
+### What a crash leaves of a removed file
+
+An unlink takes the last entry and stores link count 0. The inode stays on the media until its eviction, which a program that has the file open puts off. A power cut before then leaves the inode and its blocks with no name, and nothing takes them back: a bulkfree sees a block that is referenced, and a mount does not look. With 20 files removed while open and then a cut, 20 inodes no entry names were left, on 1.0.181 and on `08b47289` (`p8-notes/orphan/rel181.out`, `u2.out`).
+
+The same gap is there for a moment in every removal, between the end of the call's transaction and the kernel's last `iput()`. A module that sleeps 20 ms there showed it in 91 of 100 commits of 1.0.181 (347 inodes) and in 85 of 100 of `08b47289` (291), every one a regular file with link count 0 (`unlink-rel181.out`, `unlink-u2.out`). Without the sleep no run aimed at it met one, 0 in 128 commits of 1.0.181 on KASAN and 0 in 259 of `08b47289`; the release run's one inode in twelve rounds may be this, its image was not kept and its link count was not read. No file with a name is touched and `fsck_hammer2` has nothing to say: the loss is space. ext4 and XFS keep a list of such files on the disk and finish the removals at the next mount.
+
+Left open here. A bulkfree that removes these files is written and follows as its own change, with no change of the format.
+
+### A file's block count read zero
+
+`stat(2)` counts the bytes a file's committed block table holds and those still dirty or under writeback. A file whose pages the kernel had written back and no sync had committed has neither, so a new file read 0 blocks for as long as the sync thread's 30 s, and a file of 512 bytes or less, which is kept in its inode, reads 0 for good. GNU tar with `--sparse` takes a file with no blocks for a hole and stored zeros for it, on 1.0.181 and on `08b47289` alike (`p8-notes/blocks0/run1.out`, `run2.out`). The files on the volume are whole and read whole; the archive is not. Found by reading after this release's run had begun, as old as the call, and left open here: the count that covers all three states is written and follows with the change above.
+
+## The full run at the release's source, 2026-12-27
+
+The release run. The list ran at `08b47289` on the debug and the KASAN kernel and was stopped by hand
+with 14 lease jobs left, when one job showed fault 19 above: 287 jobs read, 278 as predicted
+(`p8-notes/final182/run5`). The fix changes one file of the driver, `hammer2_remote.c`, and the header's
+one line for it, so every job that forms a lease ran again at `4051c4b2`, whose module is `ab699e34`'s, together with
+the jobs the stopped run had not reached: 157 jobs, 150 as predicted (`run6-two`, `run6-three`, `run6-three-b`,
+`run6-alone`, `run6-many`, `run6-eight`). The jobs that form no lease stand at `08b47289`.
+
+Nine of the first run were not as predicted. One is fault 19, `leave` on KASAN. The others are not faults of this release's changes:
+
+- `bad-copy-stamp` on both kernels, the control with one fix taken out, failed 5 of its 24 checks
+  where 2 were predicted. The three more belong to a step that was added after the control was
+  first read, and that cannot begin once the sync before it hangs. The release reads 24 of 24.
+- `rename-cut` on KASAN: one round of twelve left an inode no entry names. Every acknowledged
+  rename was whole. The section "What a crash leaves of a removed file" has the gap; 1.0.181 leaves
+  the same.
+- `audit-alter` on both kernels and `audit-raise` on KASAN: the harness counted a pass that is
+  unverified by design. A change that reached one of master and slave alone now owes two whole
+  compares, and the first of them ends unverified. The check was corrected at `b61df5c7`, which leaves
+  out one such pass for each change the driver names.
+- `syncprune` on KASAN: a pass spent its three rounds on two scans whose parent was collapsed
+  under them, and the next pass verified in its first round with nothing copied. The driver has
+  ended such a scan since `dbba0ed3`. The slave was late by one pass.
+- `quick`: generic/676 ran past the harness's 900 s on a host with a load above 80.
+  Its program alone on the release kernel, five rounds a boot and the two sources in turn, has medians of
+  41.7 and 35.9 s at `2a50fbc9`, the source of the last whole run, and 41.9 and 32.4 s at `08b47289`
+  (`p8-notes/final182/x676/go.log`): the release is not slower.
+
+Seven of the repeated runs were not as predicted either, and none is a fault of the driver:
+
+- `long-kasan`: a server refused one record, 2.4 ms ahead of the element it names. Two hosts that dial
+  each other can ask in that order, and the poll asks again. The check counts from the element's arrival now.
+- `leave-kasan` and `demote-small-kasan`: the pass the cell holds unfinished had finished, since an
+  election on the loaded host took longer than the 20 s and 45 s of the hold. Both hold for 60 s now.
+- `audit-raise-kasan`: 67 checks, 0 failed; the reading of the marked set that follows them had no subject.
+- `two`: an `fsync` took 10.8 s where the step allows 5. All 55 were answered and no term lapsed. Two
+  guests' disk flushes stalled for some four seconds and ended within 2 ms of each other, so the disk
+  under both did; with flushes that slow three passes missed the mount lock and copied once more.
+
+- `leave-noreuse`: a control that passed. It takes out the rule by which a stranger waits for the place of
+  a member silent past the bound. Since fault 19's fix a member made anew on a known key has the old place
+  at once, and the cell's replacement kept its keys, so no step reached the rule. It comes on new keys now.
+- `three-suspend`: could not run. The three-member jobs were spread over three sets of guests, and the set
+  this one went to has suspend to memory switched off. It ran again on the set that has it.
+
+The seven, with debug twins of the first ones, ran again at `18c8498b`, whose driver is the same (`run6-again`): 9 jobs, all as predicted.
+
+`test-fixtures.sh` and `test-enospc.sh` ran once more there on both kernels, since the last fix came after
+their runs in the list: 4 jobs, all as predicted (`run-gates`).
+
+## A block count of zero, and files a crash left with no name, 2026-12-27
+
+Two faults older than any release here, and three found by reading beside them
+(1.0.183). Expected readings were written first (`p8-notes/blocks0/expected.md`,
+`p8-notes/orphan/plan.md`, `p8-notes/older/expected.md`).
+
+**A file written back and not yet committed had no blocks.** `stat(2)` took the
+larger of the inode's committed byte count and the bytes still dirty or under
+writeback. A file the kernel's flusher had written and no sync had flushed was
+in neither, and read 0 blocks for up to the syncer's 30 seconds. GNU tar 1.35
+with `--sparse` takes a file of 0 blocks for one hole, so its archive held
+zeros. A file of up to 512 bytes, which lives in its inode, read 0 for good.
+The file on the volume was whole each time; the copy was not. `a5e98671` counts
+what writeback has written since the inode's last flush, `120f7c39` counts a
+file kept in its inode as ext4 counts inline data.
+
+| module | `seek-matrix.sh` with its window step | `test-fixtures.sh` |
+|---|---|---|
+| `120f7c39`, debug and KASAN | 159 checks, 0 failed in each | 43 block counts read, 0 failures in each |
+| `08b47289`, before it, debug | 6 of 159 checks fail, each a block count of 0 | 8 of the manifests fail, those with a file kept in its inode |
+
+xfstests' generic/614 passes on the debug kernel; 615 and 729 did not run.
+
+**A file removed while a program held it open kept its blocks after a power
+cut.** Its inode stays until the last descriptor closes, and a sync before that
+writes it with a link count of 0. After a cut no entry names it, a mount does
+not look for it, and a bulkfree saw its blocks in use. DragonFly has the same,
+read and not run. 20 of 20 such files were left by 1.0.181 and by 1.0.182. The
+same state can be reached with nothing held open, between the end of a removal
+and the kernel's last `iput()`: with that gap stretched to 20 ms, 91 of 100
+commits of 1.0.181 held one and 85 of 100 of 1.0.182's source. Unstretched, 0
+of 387 commits did.
+
+`9b74d348`: the bulkfree scan, which reads every inode, notes those with no
+link, and each PFS mounted from the device removes those of its own that
+nothing in memory holds. No format changes and nothing runs at a mount.
+`script/nameless.sh` cuts the power over such files in two PFSs:
+
+| module | debug | KASAN |
+|---|---|---|
+| tip | 9 checks, 0 failed: 26 files removed, 25,600 KiB free again, three files still open whole | 9, 0 |
+| the parent | 4 failed | not run |
+| the test for a file still open taken out | 2 failed: 29 removed, the three open files changed | not run |
+
+The first review found that the removal asked the superblock alone whether a
+file system may be written, where one waiting for its lease says so by its own
+flag; `8b9dad80` asks both. No run drives that window.
+
+**The volume header's block was read before it was written whole.** Where that
+read failed, the `fsync` answered `EIO`, and forgot that a header was owed.
+`5ad04892` takes the block unread. `fsync-errseq.sh` fails the reads of that
+block alone (`7641d302`): 59 checks, 0 failed on both kernels, and on the
+module before it the two of that step fail.
+
+**Two with no run that fails without them.** `12e96f4e`: a write whose folio
+had left the page cache under it handed `EAGAIN` to the program; it looks the
+folio up again. `56ae6f43`: the last drop of a chain with no parent flushed it
+under a lock its count did not hold. No path in this tree is known to leave
+such a chain modified; a later change to the sync had one, and both of its
+crashes were at this place. DragonFly and the three ports have the same call,
+and the note for upstream is beside the other two under `doc/upstream/`.
+
+Read again at the tip on debug and KASAN: `refused-writes.sh`, `nameless.sh`,
+`fsync-errseq.sh`, `test-enospc.sh` and `test-fixtures.sh`, 0 failed in each;
+on debug alone `ioctl-remote.sh` 131 checks, `storm.sh` and
+`bulkfree.sh`, 0 failed.
+
+The first run of `fsync-errseq.sh` failed two checks on the fixed module, both
+the script's: it looked for a kernel line as a plain build prints it and the
+module was an assertion build's (`e79e2289`). Two rounds of independent review
+read the commits (`p8-notes/orphan/review1.md`, `review2.md`, dispositions
+beside them). The first found the two things `8b9dad80` answers, the second
+nothing that held.

@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:7167`), the same form checkpatch reads at
+(`hammer2_remote.c:7188`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -880,14 +880,17 @@ one more `return (x);` and one more assignment inside an `if`, the core's own
 form. No category is new.
 2,130 to 2,133 with the next inode number read as an element joins: two
 unnamed prototype arguments and one parenthesized `return`.
-2,133 to 2,135 with a bulkfree removing the files a crash left with no name:
+2,133 to 2,135 with a lease member known by its link's key: two more
+`return (x);`. No category is new.
+
+2,135 to 2,137 with a bulkfree removing the files a crash left with no name:
 one typedef more, for the list the scan hands to the ioctl, and one prototype
 argument.
 
-2,135 to 2,136 with the volume header's block taken unread: the
+2,137 to 2,138 with the volume header's block taken unread: the
 parenthesized `return` of `hammer2_volhdr_folio()`.
 
-2,136 to 2,309 with the speed series. In code the series wrote, the tree's own
+2,138 to 2,311 with the speed series. In code the series wrote, the tree's own
 BSD style: 68 prototype arguments without a name, 36 parenthesized `return`s,
 51 lines continued with four spaces, one `EIO` and one `ENOMEM` returned
 positive, one typedef and one `static __inline`. Two are the checker's reading
@@ -900,7 +903,7 @@ hits each, and trailing statements gain two, all ten from one place:
 spin lock by the type of their argument with `_Generic`, whose `default:` the
 checker reads as a `switch` label and whose `*:` as an operator.
 
-2,309 to 2,368 with the second half of that series: 35 prototype arguments
+2,311 to 2,370 with the second half of that series: 35 prototype arguments
 without a name, 13 parenthesized `return`s and nine lines continued with four
 spaces. The `switch` in `hammer2_chain_create_indirect()` stands behind an
 `else`, so that the carried text below it keeps its indentation. One macro of

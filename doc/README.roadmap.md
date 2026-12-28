@@ -19,7 +19,7 @@ means to beat, and says which step here answers each place it is behind.
 
 ## At a glance
 
-The driver is at 1.0.181. 1.0 is met, and the work is 1.1: writes
+The driver is at 1.0.183. 1.0 is met, and the work is 1.1: writes
 through a cluster of two or three masters, under a lease one master
 holds. "What 1.1 still needs" below lists each of its criteria with what
 is left.
@@ -71,7 +71,7 @@ changelog has a row for each step.
 ## What 1.1 still needs
 
 1.1's criteria are under "1.1 Cluster writes under a lease" below. This
-is their state at 1.0.181, and the row commit of each increment updates
+is their state at 1.0.183, and the row commit of each increment updates
 the line its work moves.
 
 | # | criterion, short | state | what remains |
@@ -117,9 +117,10 @@ the line its work moves.
    a member with both peers silent and reads the time that takes, and is
    refused the delete of a cluster's last row. Every harness dials from a
    row through `test/h2service.c`.
-7. Done at 1.0.181: the defects two outside reviews, the kernel's data-race
-   detector and a reading of DragonFly's year of commits turned up, six
-   rows from 1.0.176.
+7. Done at 1.0.183: the defects two outside reviews, the kernel's data-race
+   detector, a reading of DragonFly's year of commits, the audits of the
+   lease note, a volume filled to its last block and the benchmark's own
+   files turned up, eight rows from 1.0.176.
 8. Speed, before the maintainer looks at the release: the whole driver
    read and profiled by area in several rounds, reads, writes, metadata,
    the cluster, processor time and whole operations. Every reading is on
@@ -923,6 +924,10 @@ when it does. Criteria are still written when the step starts.
 - **P35, the workers.** Upstream's pool for each element: compression, checks
   and device writes off the calling program, and a device or host that stops
   answering waited for by nobody who does not need it.
+- **Two gaps found with 1.0.182, next.** A bulkfree removes the files a crash
+  left with no name; it closes when none is left after one pass, with files that
+  are still open left alone. `stat` counts the blocks of a file kept in its
+  inode or not yet committed; it closes when `tar --sparse` keeps every size whole.
 - **P36, rescue.** Offline repair of a structure, orphans and lost names
   found, a volume read by scanning its blocks when no root is left, for which
   Dillon wanted a mark and a parent in every inode, and an interrupted repair

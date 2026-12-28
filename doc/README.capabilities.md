@@ -28,7 +28,7 @@ lists the runs made for this page, and the entry of 1.0.169 the rest.
 | NFS export, overlayfs above or below, loop images, freeze | works, with the limits in the tables below |
 | A filesystem over several devices | works when formatted so; a device cannot be added later |
 | A copy kept on a second device, or on a second host | works, limited: the copy is read through its master and is not a backup that mounts alone; no daemon is shipped for the link |
-| One writer among two or three hosts | works, limited, a development surface until 1.1.0 |
+| One writer among several hosts | works, limited, a development surface until 1.1.0 |
 | Filling a volume | works, as a user or as root; removes go on after writes stop. See Reservation |
 | Growing a volume | works on one device, mounted; see "Growing a volume" |
 | Extended attributes, ACLs, file capabilities | not here; the format has no place for them |
@@ -239,8 +239,8 @@ scripts and, with nothing else to do it, for an operator. In the clear the kerne
 identity, so whoever the service connects is admitted.
 
 The lease (`doc/LEASE_PROTOCOL_DESIGN.md`) gives up to eight masters one
-writer. Two and three have been run, on as many hosts; more than three are
-read in a model alone.
+writer. Two to five and eight have been run, on as many hosts;
+six and seven are read in a model alone.
 
 - The member that a majority elects writes. Each other is a read-only
   replica that copies it.

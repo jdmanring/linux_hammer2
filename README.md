@@ -3,7 +3,7 @@ Linux [HAMMER2](https://gitweb.dragonflybsd.org/dragonfly.git/blob/HEAD:/sys/vfs
 
 [![CI](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](COPYRIGHT)
-[![Status](https://img.shields.io/badge/status-1.0.181-blue.svg)](doc/README.status.md)
+[![Status](https://img.shields.io/badge/status-1.0.183-blue.svg)](doc/README.status.md)
 [![Kernel](https://img.shields.io/badge/linux-7.4%2B-informational.svg)](doc/README.status.md)
 
 A port of DragonFly BSD's HAMMER2 file system to the Linux kernel.
@@ -66,8 +66,8 @@ At a glance, on a kernel of 7.4 or newer:
   of a quorum that cannot be met. A PFS with a master on another host
   mounts read-only unless its masters share P8's lease, built for two
   masters since 1.0.141 and for up to eight since 1.0.175
-  (`doc/LEASE_PROTOCOL_DESIGN.md`), two and three being what the runs
-  read. Under it the member mounted read-write asks the others for the
+  (`doc/LEASE_PROTOCOL_DESIGN.md`), two to five and eight being what the
+  runs read. Under it the member mounted read-write asks the others for the
   term and, elected by a majority, writes alone; a member mounted
   read-only is its replica, whose pass copies the holder's writes and
   commits them to its own device; the holder's `fsync` returns once a
@@ -114,7 +114,7 @@ it.
 
 The version is a position on the roadmap, not a release: the first two
 numbers name the milestone reached and the third counts point releases
-inside it. The tree is at 1.0.181, and [CHANGELOG.md](CHANGELOG.md) pins
+inside it. The tree is at 1.0.183, and [CHANGELOG.md](CHANGELOG.md) pins
 every row to the commits that delivered it and the runs that verified
 it.
 

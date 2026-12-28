@@ -183,7 +183,7 @@ another host and no lease mounts read-only.
 
 Masters on different hosts can share one writer under the lease
 (`doc/LEASE_PROTOCOL_DESIGN.md`), up to eight since 1.0.175, with a link
-and a key between every two; two and three are what the runs read. The
+and a key between every two; two to five and eight are what the runs read. The
 mount flag picks the role. A member mounted read-write asks the others
 for the term: granted by a majority, itself counted, it is the term's
 holder and the only writer; refused, the mount fails `EROFS`, and
@@ -240,8 +240,9 @@ Change the members one at a time, and finish one change before the next:
   which takes its vote away for good:
   `h2service add MNT --copyid N --type none --clid UUID --label L --path span:HOST:PORT`. Delete its rows on
   the hosts that stay and revoke its keys there.
-- To replace one of three or more, take the old one out and then add the
-  new one.
+- To replace one of three or more, take the old one out, wait a minute,
+  and then add the new one. A save that was waiting has ended by then, and
+  cannot count the old host and the new one as two.
 - To replace one of two, whichever was the writer, leave the row the
   other host has for it alone. The one that stays holds every
   acknowledged write, and no majority forms without it. Unmount the old
@@ -456,7 +457,7 @@ row. So does a device put back from an older image (above). The rows are
 read by power cuts and removed hosts: `script/cut-flush.sh` and the
 flakey-device tests of `script/xfstests.sh` on one host,
 `script/cluster-wire.sh` with two masters and `script/cluster-three.sh`
-with three.
+with three to five and with eight.
 
 ### Several filesystems, several writers
 
