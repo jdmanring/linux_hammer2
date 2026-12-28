@@ -1340,6 +1340,11 @@ hammer2_chain_load_data(hammer2_chain_t *chain)
 	} else if ((chain->flags & HAMMER2_CHAIN_TESTEDGOOD) == 0) {
 		/* XXX Linux: the check a dropped chain made of the block */
 		if (hammer2_io_good(chain->dio, bref)) {
+#if defined(HAMMER2_LOCKDEBUG)
+			WARN_ONCE(!hammer2_chain_testcheck(chain, bdata),
+			    "hammer2: block %016llx changed since its check\n",
+			    (long long)bref->data_off);
+#endif
 			atomic_set_int(&chain->flags, HAMMER2_CHAIN_TESTEDGOOD);
 		} else if (hammer2_chain_testcheck(chain, bdata) == 0) {
 			chain->error = HAMMER2_ERROR_CHECK;

@@ -1092,6 +1092,10 @@ hammer2_io_setpart(hammer2_io_t *dio, hammer2_off_t lbase, int lsize)
 
 	dio->parts |= GENMASK((off + lsize - 1) / HAMMER2_DIO_PARTSIZE,
 	    off / HAMMER2_DIO_PARTSIZE);
+	/* hammer2_io_good() no longer answers for what is in the part */
+	memset(&dio->good[off >> 14], 0,
+	    (((off + lsize - 1) >> 14) - (off >> 14) + 1) *
+	    sizeof(dio->good[0]));
 	if (dio->dead)
 		dio->dead &= ~hammer2_dedup_mask(dio, lbase, lsize);
 }
@@ -1288,8 +1292,6 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 		}
 		hammer2_io_direct_wait(dio);
 	}
-	if (op != HAMMER2_DOP_READ)
-		memset(dio->good, 0, sizeof(dio->good));	/* Linux */
 
 	/* Buffer is already GOOD, handle the op and return. */
 	if (READ_ONCE(dio->refs) & HAMMER2_DIO_GOOD) {
@@ -1725,7 +1727,9 @@ hammer2_io_ref(hammer2_io_t *dio)
  *
  * Good only for the folio it was taken from: PG_checked, which a new folio
  * has clear, is set with the four words cleared, and a folio holding more
- * than one buffer is left out.  A buffer being dirtied clears them.  One is
+ * than one buffer is left out.  A part being dirtied clears its own, and not
+ * those beside it: a save writes the index block of a file and then the one
+ * above it into the same buffer, and the next save reads both.  One is
  * taken by the holder of the block's chain, once the block passed or once
  * the flush made its check value, and a dirty buffer does not stand against
  * it: the block changes only after hammer2_chain_modify() under that same
@@ -1845,7 +1849,6 @@ hammer2_io_setdirty(hammer2_io_t *dio, hammer2_off_t lbase, int lsize)
 	hammer2_mtx_ex(&dio->lock);
 	hammer2_io_setpart(dio, lbase, lsize);	/* Linux */
 	atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
-	memset(dio->good, 0, sizeof(dio->good));	/* Linux */
 	hammer2_mtx_unlock(&dio->lock);
 }
 
