@@ -39914,3 +39914,90 @@ are void with the rest and the order of the rounds is not. The scan has looked
 for files with no name since 1.0.183, which may be all of it; not read. A small
 save sends 131 KiB in six requests, where ext4 sends 8 KiB in two or three. An insert into the inode index is not put to the debug build's
 order check; that and the barrier are the next change's.
+
+## A copy that did not know its master had changed, 2026-12-28
+
+A pass decides by change stamps: a block whose stamp is the same on both sides is
+the same block. A master made anew on another disk under the lost one's cluster id
+starts its stamps over, so it can give a stamp of the old one to other bytes. The
+copy then kept the lost master's block and was called verified. It was found by
+making the state (`p8-notes/foreign/probe/`, run k); every version before this one
+has it, and 1.0.184 named it in the user guide.
+
+**The change.** A SLAVE's root keeps the birth time of the master it was last
+verified against (`59c73c77`). DragonFly gives that field no other meaning. Where
+it differs from the master's, the pass compares by content once and writes what
+differs. The feed of a remote master carries the birth time; from a peer whose
+build sends none no comparison is made, and the guide says to make the copy again.
+
+**What the comparison took back.** Its first round keeps nothing, so a file made on
+the cluster after the pass took its snapshot was destroyed on the copy, and the
+copy's own flush could raise the directory to the master's stamp, after which no
+pass by stamps looks there. With the mark set by that pass, 157 names were missing
+from the copy at the end. The mark is now set by the pass after it, a whole one by
+stamps (`221091fc`).
+
+**The order of a changed block and its dirty flag.** `hammer2_io_mark()` tests the
+folio's dirty flag without its lock. On a processor that reorders a store and a
+load the test could pass ahead of the block's change, and a writeback that ended
+between the two would leave the change unwritten. A full barrier orders them
+(`66ca446f`). x86 orders them by the lock taken just before; no run here can fail
+without it.
+
+An insert into the inode index is put to the debug build's order check now, with a
+control that fails there.
+
+The batch ran at `940979ff` on the source of `25612a0a`
+(`p8-notes/lineage/run186/`), 31 runs, predictions in `lineage/expected.md`.
+
+| run | debug | KASAN |
+|---|---|---|
+| `bad-copy.sh`, the copy of a master made anew among its steps | 37 checks, 0 failed | 1 of 37, the test's, below |
+| `cluster-sync.sh`; with a crash; with pruning; the audit's difference | 65, 54, 66 and 67, 0 failed | 65, 0 failed |
+| `cluster-wire.sh`, a pass over the link | 46, 0 failed | 46, 0 failed |
+| the same with 1.0.185's module on the master, then on the slave | 46 and 46, 0 failed | |
+| the lease: a replica, a healthy pair, three promotions, a demotion | 40, 43, 40, 41, 40 and 40, 0 failed | 49, 0 failed (a small tree's demotion) |
+| `cluster-three.sh`: a slave beside three masters, a member replaced | 19 and 18, 0 failed | |
+| `commit-group.sh` | 59, 0 failed | |
+| `test-fixtures.sh`, `test-enospc.sh` | 0 failures | 0 failures |
+
+Controls, each failing where it was predicted: a mark set by the comparing pass
+itself fails the one check that the copy holds the new master's bytes; a mark any
+write to the copy's root sets, and 1.0.185's module, fail that and "one pass
+compared it by content"; an insert out of order fails the kernel-report check of
+`commit-group.sh`. One prediction missed: 1.0.185 was to read no name taken back
+and read 2, so that count says nothing about the comparison.
+
+**Three tests did not know of the second whole pass.** Each failed once in the
+batch, with the driver's own log right. The KASAN copy test looked 20 s after it
+made its names, when 600 of 604 had arrived; it waits for them now, twice 37 checks
+and 0 failed. The cell that cuts a pass off at the link counted the targets of both
+passes that follow (`1fb14768`). The pruning cell counted as eligible a pass that
+had been told to run whole (`adb03745`). Those two and eight cells that count
+passes or targets the same way ran again at `adb03745` (`run186b/`):
+nine of eleven read 0 failed (`wire-cut` 45 on either kernel, the link's loss 45,
+a trailer cut off 45, a power cut on the slave 44 and on the master 45, the feed's
+veto 51, the lease's pruning 37 and 34). The pruning cell and its retyped record
+failed one check each, a wait of 60 s for the roots to be equal, where the second
+whole pass took 127 s and 130 s. It waits up to 300 s (`74039bc7`), and the three cells
+with that wait read 57, 53 and 51 checks, 0 failed (`run186c/`).
+
+**Writes in the order the disk got them.** `commit-group.sh` has a third arm,
+`record`, which puts `dm-log-writes` under its load and reads the volume as it
+stood after each volume header (`script/commit-replay.py`). On KASAN, 150 s a run:
+this version's driver 104 states, 0 not sound; the build of 1.0.185's series without
+its fix for a block changed ahead of its header 341 states, 0 not sound, and in a
+second run 1,199 states, 3 not sound, each an inode block that fails its check.
+104 states alone say little at that rate. Before the arm was in the tree the fixed
+build had read 4,827 commits with none lost, and the other lost 7 of 2,330
+(`p8-notes/logwrites/expected.md`). 400 to 700 headers a run were predicted, and
+the host's load decided the number instead.
+
+**Reviews.** The design had one independent review and the code two
+(`p8-notes/lineage/`). The first signed off on `59c73c77`; what the comparison
+takes back was found by reading one of its questions again. The last form of the
+mark, `221091fc`, takes a condition out and was read by its author alone.
+
+**Left open.** A copy that an older version has mounted beside the new master
+carries the new birth time already and cannot be told; the guide says so. A master
+restored from its own older image has the birth time it had, and is not told either.
