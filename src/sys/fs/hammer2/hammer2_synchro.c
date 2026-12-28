@@ -1739,7 +1739,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	uint64_t cw = 0;
 	uint64_t newborn = 0;
 	int held = 0, sheld = 0, demote = 0, many = 0;
-	int bycontent, beside = 0;
+	int bycontent;
 	int follow = hammer2_lease_follower(pmp);	/* Linux */
 	unsigned int fs0, fd0, fs1;
 	unsigned int gen0, gen;
@@ -2349,8 +2349,10 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * That round keeps nothing, a rule made for an element no frontend
 	 * writes, and a SLAVE beside a mounted cluster is written: what came
 	 * after the snapshot is taken back, and the element's own flush can
-	 * leave the inode above it at the id the master's has.  So a write
-	 * beside it leaves the mark to a pass by ids that scans every inode.
+	 * leave the inode above it at the id the master's has.  So the mark is
+	 * left to the pass after it, which goes by ids over every inode.  The
+	 * audit's count of frontend writes cannot spare that pass: a
+	 * truncation's deletes are a chain sync, which it leaves out.
 	 */
 	if (!replica && !follow && sg.btime && pmp->pfs_nmasters <= 1 &&
 	    pmp->pfs_types[idx] == HAMMER2_PFSTYPE_SLAVE) {
@@ -2431,11 +2433,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			thr->p3 = 0;
 			if (list->failed)
 				break;
-			if (bycontent && error == 0) {
+			if (bycontent && error == 0)
 				thr->born_done = newborn;
-				beside = fs0 != fd0 ||
-				    READ_ONCE(pmp->slave_front_start) != fs0;
-			}
 		}
 		if (auditing) {
 			/*
@@ -2670,7 +2669,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			    idx, (unsigned long long)old,
 			    (unsigned long long)want);
 	}
-	if (verified && beside) {
+	if (verified && bycontent) {
 		thr->rescan_all = 1;	/* Linux: no idle test ahead of that pass */
 	} else if (verified && newborn) {
 		(void)hammer2_sync_root_btime(thr, newborn);
