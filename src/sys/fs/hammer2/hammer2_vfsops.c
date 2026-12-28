@@ -5700,7 +5700,8 @@ hammer2_sync_fs_body(struct super_block *sb, uint64_t *ticketp)
 #endif
 	/* A device in error writes nothing more, and says so here. */
 	if (!hammer2_pfs_in_error(MPTOPMP(sb)))
-		error = hammer2_fsync_commit(MPTOPMP(sb), 1, ticketp);
+		error = hammer2_fsync_commit(MPTOPMP(sb), HAMMER2_COMMIT_ALL,
+		    ticketp);
 	if (hammer2_pfs_in_error(MPTOPMP(sb))) {
 		/* Each device in error; hammer2_io_discard() asks which. */
 		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {

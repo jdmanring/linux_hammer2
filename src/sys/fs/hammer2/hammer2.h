@@ -1589,6 +1589,7 @@ struct hammer2_pfs {
 	unsigned int		lease_grants;	/* Linux: terms granted since the mount, to another member or to itself; under hammer2_mntlk */
 	int			lease_granted;	/* Linux: the key serial of the link this member last granted a term on */
 	int			lease_need;	/* Linux: how many other members' credits and renewals the term rests on; under hammer2_mntlk */
+	uint64_t		lease_hinted;	/* Linux: the fsync tickets taken before the last hint sent */
 	uint64_t		lease_acked;	/* Linux: the fsync tickets lease_need members' VERIFIED cover; written under hammer2_mntlk and blockset_spin */
 	uint32_t		lease_ack_seq;	/* Linux: moves with every credit; as lease_acked */
 	struct hammer2_lease_ack lease_acks[HAMMER2_MAXPEERS];	/* Linux: under blockset_spin */
@@ -1772,6 +1773,8 @@ extern const struct file_operations hammer2_dir_fops;	/* Linux */
 extern const struct file_operations hammer2_file_fops;	/* Linux */
 extern const struct address_space_operations hammer2_file_aops;	/* Linux */
 int hammer2_fsync_commit(hammer2_pfs_t *, int, uint64_t *);	/* Linux */
+#define HAMMER2_COMMIT_ALL	1	/* Linux: more than the marked groups */
+#define HAMMER2_COMMIT_HINT	2	/* Linux: a lease's replicas are asked with the ticket */
 
 /* Linux: whether an fsync commit of this number has ended, see above. */
 static __always_inline int
@@ -2253,6 +2256,7 @@ int hammer2_lease_source_rec(hammer2_pfs_t *, int, uint64_t, hammer2_dev_t **,
     uint32_t *, uint32_t *, int *, uint64_t *);	/* Linux */
 void hammer2_lease_enospace(hammer2_pfs_t *, hammer2_off_t *, hammer2_off_t *);
 int hammer2_lease_ack_wait(hammer2_pfs_t *, uint64_t);
+void hammer2_lease_hint(hammer2_pfs_t *);
 #if defined(HAMMER2_LOCKDEBUG)
 int hammer2_lease_ask_label(const char *, int, uint64_t);
 hammer2_pfs_t *hammer2_pfs_bylabel(const char *);

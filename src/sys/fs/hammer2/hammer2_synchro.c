@@ -2818,7 +2818,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			int eerror;
 
 			hammer2_sync_tgt_next(thr, tname);
-			derror = hammer2_fsync_commit(pmp, 1, NULL);
+			derror = hammer2_fsync_commit(pmp,
+			    HAMMER2_COMMIT_ALL, NULL);
 			eerror = errseq_check_and_advance(&pmp->fsync_err,
 			    &thr->commit_seen);
 			if (derror == 0)

@@ -5532,12 +5532,15 @@ hammer2_lease_hints_drop(struct hammer2_remote *rm)
 
 /*
  * Linux: the hint asked of every other member on a link of this one's
- * device.  Under no lock: a mounted PFS keeps its local device, and its
- * links' entries live with that.
+ * device.  The pass it begins takes its snapshot later, so it covers every
+ * fsync ticket taken by now, and none of those is hinted again.  Under no
+ * lock: a mounted PFS keeps its local device, and its links' entries live
+ * with that.
  */
-static void
+void
 hammer2_lease_hint(hammer2_pfs_t *pmp)
 {
+	uint64_t ticket = atomic64_read(&pmp->fsync_ticket);
 	struct hammer2_remote *rm;
 	hammer2_volconf_t mine;
 	hammer2_dev_t *hmp;
@@ -5558,6 +5561,8 @@ hammer2_lease_hint(hammer2_pfs_t *pmp)
 		    &pmp->pfs_clid, NULL, 0, NULL))
 			continue;
 		hammer2_lease_hint_queue(rm, &mine);
+		/* a store lost to another costs one hint more */
+		WRITE_ONCE(pmp->lease_hinted, ticket);
 	}
 }
 
@@ -5746,7 +5751,8 @@ hammer2_lease_ack_wait(hammer2_pfs_t *pmp, uint64_t ticket)
 		return (0);
 	}
 	deadline = jiffies + msecs_to_jiffies(READ_ONCE(hammer2_lease_ack_ms));
-	hammer2_lease_hint(pmp);
+	if (READ_ONCE(pmp->lease_hinted) < ticket)
+		hammer2_lease_hint(pmp);
 	for (;;) {
 		now = jiffies;	/* read once: a second read can pass deadline */
 		left = wait_event_killable_timeout(pmp->lease_ack_wq,

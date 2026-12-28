@@ -1711,7 +1711,6 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 {
 	struct inode *inode = file_inode(iocb->ki_filp);
 	hammer2_inode_t *ip = VTOI(inode);
-	uint64_t ticket;
 	loff_t dirty;
 	ssize_t ret;
 	int promoted = 0;
@@ -1777,7 +1776,7 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	inode_unlock(inode);
 	if (ret > 0 && promoted)
 		ret = hammer2_fsync_file(iocb->ki_filp, iocb->ki_pos - ret,
-		    iocb->ki_pos - 1, &ticket) ?: ret;
+		    iocb->ki_pos - 1, NULL) ?: ret;
 	else if (ret > 0)
 		ret = generic_write_sync(iocb, ret);
 	hammer2_trans_done(ip->pmp, HAMMER2_TRANS_SIDEQ);
@@ -2374,31 +2373,44 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
  * PFS's error sequence.  Returns the VFS's negative errno, with *ticketp,
  * when not NULL, the ticket this call took.
  *
- * Without (all) the caller has marked what it wants (hammer2_sync_mark()),
- * and the commit leaves every other changed inode on the sideq.  A
- * directory's fsync wants everything: ext4 and XFS keep a move made below it
- * or beside it, which shares no inode with it, and so did this port while
- * every commit was whole (xfstests generic/335).  One ticket
- * that wants everything makes the commit that covers it a whole one, and
- * so does a PFS hammer2_sync_whole() names.
+ * Without HAMMER2_COMMIT_ALL the caller has marked what it wants
+ * (hammer2_sync_mark()), and the commit leaves every other changed inode on
+ * the sideq.  A directory's fsync wants everything: ext4 and XFS keep a move
+ * made below it or beside it, which shares no inode with it, and so did this
+ * port while every commit was whole (xfstests generic/335).  One ticket that
+ * wants everything makes the commit that covers it a whole one, and so does a
+ * PFS hammer2_sync_whole() names.
+ *
+ * HAMMER2_COMMIT_HINT is of an fsync(2) with something to commit.  On a lease
+ * holder it waits for a replica as well, and the replica is asked as the
+ * ticket is taken: its snapshot is requested while this commit runs, and
+ * waits for it.  Asked after the commit, the request's way here and back came
+ * on top.  A hint another ticket sent since covers this one.
  */
 int
-hammer2_fsync_commit(hammer2_pfs_t *pmp, int all, uint64_t *ticketp)
+hammer2_fsync_commit(hammer2_pfs_t *pmp, int how, uint64_t *ticketp)
 {
 	uint64_t ticket = 0, covered;
 	unsigned int commit;
-	int error = 0, leader;
+	int error = 0, hint = 0, all, leader;
 
 	might_lock(&pmp->fsync_lock);
 	for (;;) {
 		hammer2_spin_ex(&pmp->fsync_spin);
-		if (ticket == 0)
+		if (ticket == 0) {
 			ticket = atomic64_inc_return(&pmp->fsync_ticket);
-		pmp->fsync_all |= all;
+			hint = how & HAMMER2_COMMIT_HINT;
+		}
+		pmp->fsync_all |= how & HAMMER2_COMMIT_ALL;
 		commit = pmp->fsync_next;
 		leader = !pmp->fsync_led;
 		pmp->fsync_led = 1;
 		hammer2_spin_unex(&pmp->fsync_spin);
+		if (hint && READ_ONCE(pmp->lease_holder) &&
+		    READ_ONCE(pmp->lease_need) &&
+		    READ_ONCE(pmp->lease_hinted) < ticket)
+			hammer2_lease_hint(pmp);
+		hint = 0;
 		if (leader)
 			break;
 		wait_event(pmp->fsync_wq[commit & 1],
@@ -2465,7 +2477,8 @@ done:
  * codes, which upstream's VFS takes as they are; HAMMER2_ERROR_EIO is 1,
  * and negated alone it left as EPERM.
  *
- * Linux: this is the vop's body, with *ticketp the commit's ticket or 0;
+ * Linux: this is the vop's body, with *ticketp the commit's ticket or 0,
+ * and NULL from a caller that waits for no replica and so asks none;
  * hammer2_vop_fsync() below waits on it, the write path's promotion
  * under twice the reserve does not.
  */
@@ -2477,9 +2490,10 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	struct super_block *sb = inode->i_sb;	/* Linux */
 	hammer2_inode_t *ip = VTOI(inode);
 	errseq_t since;				/* Linux */
-	int error1 = 0, error2;
+	int error1 = 0, error2, how;
 
-	*ticketp = 0;				/* Linux */
+	if (ticketp)
+		*ticketp = 0;			/* Linux */
 	if (hammer2_pfs_refuses(ip->pmp))	/* Linux */
 		return (-EIO);
 	if (ip->pmp->rdonly)
@@ -2528,9 +2542,10 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	 * call reports is not reported to this descriptor again.
 	 */
 	if (error1 == 0) {
-		hammer2_sync_mark(ip->pmp, ip, 0);
-		error1 = hammer2_fsync_commit(ip->pmp,
-		    S_ISDIR(inode->i_mode), ticketp);
+		how = S_ISDIR(inode->i_mode) ? HAMMER2_COMMIT_ALL : 0;
+		if (hammer2_sync_mark(ip->pmp, ip, 0) && ticketp)
+			how |= HAMMER2_COMMIT_HINT;	/* Linux */
+		error1 = hammer2_fsync_commit(ip->pmp, how, ticketp);
 		if (error1)
 			mapping_set_error(inode->i_mapping, error1);
 	}
