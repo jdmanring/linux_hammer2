@@ -111,11 +111,18 @@ if arm batch; then
 fi
 if arm spare && [ -e $P/comp_again ]; then
 	find /usr/bin /usr/lib -xdev -type f -size +1k -size -32768k | LC_ALL=C sort | awk 'NR % 5 == 1' | head -n 1200 > /tmp/set
+	# the background writer may have a program waiting for it, so what it takes is not tried again: it is held off,
+	# by the limits and by the volume's share of them, which a new mount has none of
+	sysctl -qw vm.dirty_background_bytes=1600000000 vm.dirty_bytes=2400000000
+	E=/sys/kernel/tracing; mountpoint -q $E || mount -t tracefs none $E; E=$E/events/writeback/writeback_start
 	for s in left asked; do
+		for b in /sys/class/bdi/hammer2-*/min_ratio; do echo 40 > $b || echo "min_ratio not set"; done
+		echo > ${E%/events*}/trace; echo 1 > $E/enable
 		mkdir $m/spare; a=$(count comp_again); tar cf - -T /tmp/set 2>/dev/null | tar xf - -C $m/spare
 		if [ $s = asked ]; then sync; else
 			i=0; while [ $i -lt 40 ] || { [ $i -lt 120 ] && [ "$(awk '/^(Dirty|Writeback):/ {n += $2} END {print n}' /proc/meminfo)" -ge 512 ]; }; do sleep 1; i=$((i + 1)); done
 		fi
+		echo 0 > $E/enable; echo "written $s by $(grep -o 'bdi hammer2.*reason=[a-z_]*' ${E%/events*}/trace | sed 's/.*reason=//' | sort | uniq -c | tr -s ' \n' ' ')"
 		echo "again $s $(($(count comp_again) - a))"; echo "room $s $(du -sk $m/spare | cut -f1)"
 		again; n=0; while read -r f; do cmp "$f" "$m/spare$f" && n=$((n + 1)); done < /tmp/set; echo "$s whole $n of $(wc -l < /tmp/set)"
 		rm -r /mnt/h2c/spare; again
