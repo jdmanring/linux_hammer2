@@ -1848,6 +1848,10 @@ hammer2_block_read(struct address_space *mapping, struct folio *block,
  * it is, the block's folio goes into the cache here: the kernel would put
  * pages there that hammer2_ra_block_folio() takes out again.  Whatever does
  * not come to a folio here is left to the kernel's way.
+ *
+ * The kernel takes a read behind cached pages for a stream where they are more
+ * than it asks for.  Here one random read caches sixteen, so it takes the
+ * blocks of two, or the file's first.
  */
 void
 hammer2_read_random(struct file *file, loff_t pos, size_t count)
@@ -1864,7 +1868,9 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 	if ((file->f_mode & FMODE_RANDOM) == 0 && (index == 0 ||
 	    index - ((pgoff_t)file->f_ra.prev_pos >> PAGE_SHIFT) <= 1 ||
 	    ((index & mask) == 0 && filemap_range_has_page(mapping,
-	    pos - PAGE_SIZE, pos - PAGE_SIZE))))
+	    pos - PAGE_SIZE, pos - PAGE_SIZE) && (index == mask + 1 ||
+	    filemap_range_has_page(mapping, pos - HAMMER2_PBUFSIZE - PAGE_SIZE,
+	    pos - HAMMER2_PBUFSIZE - PAGE_SIZE)))))
 		return;
 
 	filemap_invalidate_lock_shared(mapping);
