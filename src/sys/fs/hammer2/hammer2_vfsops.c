@@ -4463,7 +4463,7 @@ again:
 		hprintf("chains left over after final sync "
 		    "vchain %08x fchain %08x\n",
 		    hmp->vchain.flags, hmp->fchain.flags);
-		KKASSERT(0);
+		KKASSERT(hammer2_dev_in_error(hmp));	/* XXX Linux: was 0 */
 	}
 
 	hammer2_pfsfree_scan(hmp, 1);
