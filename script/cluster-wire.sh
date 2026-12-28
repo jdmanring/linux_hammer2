@@ -3681,15 +3681,15 @@ cnr() { echo "wire: COULD-NOT-RUN: $*"; exit 2; }
 tstat() { v=$(awk -v k=$1 '$1 == k { print $2 }' /proc/net/tls_stat 2>/dev/null); echo "${v:--1}"; }
 TD=/run/h2tls
 tlog() { t0=$(cat $TD/tl0 2>/dev/null); case $t0 in ''|*[!0-9]*) t0=0;; esac; tail -n +$(( t0 + 1 )) $TL | grep -cE "Handshake (with .*|request) $1"; }
-# Byte-aligned matches inside one packet, over the bytes tcpdump -x prints
-# from the IP header on. The file is not read whole: each packet's record
-# header holds its capture time in microseconds, and a packet taken at
-# .018482 s reads "32 48 00 00" there. A capture tcpdump cannot read is
-# "unread", which every check reading the count fails on.
+# Byte-aligned matches inside one packet, over the bytes tcpdump -x prints from
+# the IP header on, and not the file's, whose record headers hold times: .018482 s
+# reads "32 48 00 00". A second argument asks for a dmsg header's zero word at byte
+# 56 too: ciphertext holds four given bytes by chance once in 4 GiB, and a run of
+# 150 MB did. An unreadable capture is "unread", and every check on it fails.
 ccount() {
 	tcpdump -nn -x -r $TD/cap.pcap > $TD/cap.hex 2>/dev/null || { echo unread; return; }
-	awk -v p="$(echo "$1" | tr -d ' ')" '
-		function n(s,  i, k, c) { c = 0; k = 1; while ((i = index(substr(s, k), p)) > 0) { if ((k + i) % 2 == 0) c++; k += i } return c }
+	awk -v z="${2:-}" -v p="$(echo "$1" | tr -d ' ')" '
+		function n(s,  i, k, c) { c = 0; k = 1; while ((i = index(substr(s, k), p)) > 0) { if ((k + i) % 2 == 0 && (!z || substr(s, k + i + 111, 8) == "00000000")) c++; k += i } return c }
 		$1 ~ /^0x[0-9a-f]+:$/ { for (j = 2; j <= NF; j++) s = s $j; next }
 		{ t += n(s); s = "" }
 		END { print t + n(s) }' $TD/cap.hex
@@ -3754,7 +3754,7 @@ stat)
 	case $pid in ''|*[!0-9]*) pid=;; esac
 	[ -n "$pid" ] && [ "$(cat /proc/$pid/comm 2>/dev/null)" = tcpdump ] && kill -INT $pid 2>/dev/null && timeout 5 tail --pid=$pid -f /dev/null
 	echo "tls-cap-bytes $(wc -c < $TD/cap.pcap 2>/dev/null || echo 0)"
-	echo "tls-cap-magic $(ccount '32 48 00 00')"
+	echo "tls-cap-magic $(ccount '32 48 00 00' hdr)"
 	echo "tls-cap-appdata $(ccount '17 03 03')"
 	echo "tls-handed $(klog 'cluster link handed to the message threads')"
 	# the intake's own lines, "refused:"; a refused span or snapshot is

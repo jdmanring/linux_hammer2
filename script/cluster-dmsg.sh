@@ -374,16 +374,16 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		n=0; until grep -q listening /tmp/h2tls-$1.err 2>/dev/null; do sleep 0.1; n=$((n + 1)); [ $n -gt 50 ] && break; done
 	}
 	cap_stop() { sleep 0.5; kill $CPID 2>/dev/null; wait $CPID 2>/dev/null; }
-	# cap_count <port> <bytes>: byte-aligned occurrences inside one packet,
-	# over the bytes tcpdump -x prints from the IP header on. The file is
-	# not read whole: each packet's record header holds its capture time in
-	# microseconds, and a packet taken at .018482 s reads "32 48 00 00"
-	# there. A capture tcpdump cannot read is "unread", which both checks
-	# reading the count fail on.
+	# cap_count <port> <bytes> [hdr]: byte-aligned occurrences inside one
+	# packet, over the bytes tcpdump -x prints from the IP header on, not the
+	# file's: a record header's time of .018482 s reads "32 48 00 00". With
+	# hdr the dmsg header's zero word at byte 56 is asked for too, since
+	# ciphertext holds four given bytes by chance. A capture tcpdump cannot
+	# read is "unread", which both checks reading the count fail on.
 	cap_count() {
 		tcpdump -nn -x -r /tmp/h2tls-$1.pcap > /tmp/h2tls-$1.hex 2>/dev/null || { echo unread; return; }
-		awk -v p="$(echo "$2" | tr -d ' ')" '
-			function n(s,  i, k, c) { c = 0; k = 1; while ((i = index(substr(s, k), p)) > 0) { if ((k + i) % 2 == 0) c++; k += i } return c }
+		awk -v z="${3:-}" -v p="$(echo "$2" | tr -d ' ')" '
+			function n(s,  i, k, c) { c = 0; k = 1; while ((i = index(substr(s, k), p)) > 0) { if ((k + i) % 2 == 0 && (!z || substr(s, k + i + 111, 8) == "00000000")) c++; k += i } return c }
 			$1 ~ /^0x[0-9a-f]+:$/ { for (j = 2; j <= NF; j++) s = s $j; next }
 			{ t += n(s); s = "" }
 			END { print t + n(s) }' /tmp/h2tls-$1.hex
@@ -601,7 +601,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	echo "arm1-wait-tlshd $(until_n 50 $((s0 + 2)) tlog succeeded)"
 	sleep 2; after arm1-up
 	sleep 8; after arm1; cap_stop
-	echo "arm1-capture magic=$(cap_count 7997 '32 48 00 00') tlsapp=$(cap_count 7997 '17 03 03') bytes=$(stat -c %s /tmp/h2tls-7997.pcap)"
+	echo "arm1-capture magic=$(cap_count 7997 '32 48 00 00' hdr) tlsapp=$(cap_count 7997 '17 03 03') bytes=$(stat -c %s /tmp/h2tls-7997.pcap)"
 
 	# arm 2, a wrong PSK under the identity the server admits, the first link live
 	snap arm2; p0=$(refused 'the handshake failed')
@@ -663,7 +663,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 	echo "arm3-wait-handed $(until_n 150 $((h0 + 2)) handed)"
 	t=0; while [ "$(tstat TlsCurrTxSw)$(tstat TlsCurrRxSw)" != 00 ] && [ $t -lt 50 ]; do sleep 0.1; t=$((t + 1)); done
 	sleep 2; after arm3; cap_stop
-	echo "arm3-capture magic=$(cap_count 7995 '32 48 00 00') tlsapp=$(cap_count 7995 '17 03 03') bytes=$(stat -c %s /tmp/h2tls-7995.pcap)"
+	echo "arm3-capture magic=$(cap_count 7995 '32 48 00 00' hdr) tlsapp=$(cap_count 7995 '17 03 03') bytes=$(stat -c %s /tmp/h2tls-7995.pcap)"
 
 	remount_both arm3
 	# arms 10 to 14, the reader on a TLS link: the kernel the client on vdb
