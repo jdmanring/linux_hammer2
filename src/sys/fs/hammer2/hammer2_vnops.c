@@ -67,6 +67,7 @@
  */
 
 #include "hammer2.h"
+#include "hammer2_xxhash.h"	/* Linux: HAMMER2_XXH_LANES */
 
 #include <linux/pagemap.h>	/* Linux: write_begin_get_folio, folio_* */
 #include <linux/writeback.h>	/* Linux: writeback_iter */
@@ -4206,12 +4207,13 @@ module_param_named(write_except, hammer2_write_except, int, 0644);
 
 /*
  * Linux: start the write of the block at pos, from folio or, where block is
- * set, from that.  held says the caller has the file's order.
+ * set, from that.  held says the caller has the file's order, sum is the
+ * block's (hammer2_write_sums()) or 0.
  */
 static void
 hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
     int pblksize, struct folio_batch *siblings, char *block, int held,
-    bool waited)
+    bool waited, uint64_t sum)
 {
 	hammer2_xop_strategy_t *xop;
 
@@ -4225,6 +4227,7 @@ hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
 	xop->block = block;
 	xop->pblksize = pblksize;
 	xop->waited = waited;
+	xop->sum = sum;
 	xop->lbase = pos;
 	/* the descriptor takes the order, or the caller holds it */
 	hammer2_xop_start_except(&xop->head,
@@ -4243,6 +4246,8 @@ static void
 hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited)
 {
 	loff_t pos = folio_pos(folio), end;
+	uint64_t sum[HAMMER2_XXH_LANES];
+	unsigned int i;
 	u32 map;
 
 	end = min3((loff_t)(pos + folio_size(folio)),
@@ -4252,10 +4257,13 @@ hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited)
 	    GENMASK((end - pos - 1) >> HAMMER2_PBUFRADIX, 0) : 0;
 	map = hammer2_folio_write_start(folio, map);
 	folio_unlock(folio);
-	for (; map; map &= map - 1) {
+	for (i = 0; map; map &= map - 1, i++) {
+		if (i % HAMMER2_XXH_LANES == 0)
+			hammer2_write_sums(ip, folio, map, waited, sum);
 		end = pos + ((loff_t)__ffs(map) << HAMMER2_PBUFRADIX);
 		hammer2_write_block(ip, folio, end,
-		    hammer2_calc_physical(ip, end), NULL, NULL, 0, waited);
+		    hammer2_calc_physical(ip, end), NULL, NULL, 0, waited,
+		    sum[i % HAMMER2_XXH_LANES]);
 	}
 }
 
@@ -4382,7 +4390,7 @@ hammer2_writepages(struct address_space *mapping,
 		}
 
 		hammer2_write_block(ip, folio, folio_pos(folio), pblksize,
-		    &siblings, block, held, wbc->sync_mode == WB_SYNC_ALL);
+		    &siblings, block, held, wbc->sync_mode == WB_SYNC_ALL, 0);
 		folio_batch_release(&siblings);
 		if (block)
 			hfree(block, M_HAMMER2, HAMMER2_PBUFSIZE);

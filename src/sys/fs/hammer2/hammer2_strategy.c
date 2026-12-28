@@ -1192,6 +1192,42 @@ hammer2_inode_pieces(const hammer2_inode_t *ip)
 	return (when && time_before(jiffies, when + 30 * HZ));
 }
 
+/* Linux: a block that may go from its folio: its sum or 0, and its write. */
+struct hammer2_direct {
+	uint64_t		sum;
+	struct hammer2_wr	*wr;
+};
+
+/*
+ * Linux: the sums of the first HAMMER2_XXH_LANES blocks named by map, side
+ * by side, for the writes that will send them as they are.  A sum left 0 is
+ * taken by its own write: all of them where the blocks compress, where they
+ * go through the device buffer, whose copy sums them, or where they are few.
+ */
+void
+hammer2_write_sums(hammer2_inode_t *ip, struct folio *folio, u32 map,
+    bool waited, uint64_t *sum)
+{
+	const void *run[HAMMER2_XXH_LANES];
+	int comp_algo = HAMMER2_DEC_ALGO(READ_ONCE(ip->meta.comp_algo));
+	unsigned int i;
+
+	memset(sum, 0, HAMMER2_XXH_LANES * sizeof(*sum));
+	if (hammer2_ra_lanes == 1 || hweight32(map) < HAMMER2_XXH_LANES_MIN ||
+	    ip->cluster.nchains != 1 || (!waited && hammer2_inode_pieces(ip)) ||
+	    HAMMER2_DEC_ALGO(READ_ONCE(ip->meta.check_algo)) !=
+	    HAMMER2_CHECK_XXHASH64)
+		return;
+	if (comp_algo != HAMMER2_COMP_NONE &&
+	    comp_algo != HAMMER2_COMP_AUTOZERO &&
+	    (ip->comp_heuristic < 8 || hammer2_always_compress))
+		return;
+	for (i = 0; i < HAMMER2_XXH_LANES; i++, map &= map - 1)
+		run[i] = map ? folio_address(folio) +
+		    ((size_t)__ffs(map) << HAMMER2_PBUFRADIX) : run[0];
+	hammer2_xxh64_lanes(run, HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED, sum);
+}
+
 /*
  * Linux: prepare the write of chain's block from data, a folio that holds
  * all of it, and name the block in the chain.  False leaves the chain as it
@@ -1199,7 +1235,7 @@ hammer2_inode_pieces(const hammer2_inode_t *ip)
  */
 static bool
 hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
-    struct hammer2_wr **wrp)
+    struct hammer2_direct *wrp)
 {
 	hammer2_dev_t *hmp = chain->hmp;
 	hammer2_off_t pbase = chain->bref.data_off & ~HAMMER2_OFF_MASK_RADIX;
@@ -1220,7 +1256,16 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 
 	chain->bref.methods = HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
 	    HAMMER2_ENC_CHECK(check_algo);
-	hammer2_chain_setcheck(chain, data);
+	if (wrp->sum) {
+#if defined(HAMMER2_LOCKDEBUG)
+		WARN_ONCE(wrp->sum != XXH64(data, HAMMER2_PBUFSIZE,
+		    XXH_HAMMER2_SEED), "hammer2: a block's sum is not its own\n");
+#endif
+		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_NOTTESTED);
+		chain->bref.check.xxhash64.value = wrp->sum;
+	} else {
+		hammer2_chain_setcheck(chain, data);
+	}
 	atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
 	hammer2_dedup_record(chain, dio, data);
 
@@ -1235,7 +1280,7 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 	wr->gen = hmp->direct_gen;
 	atomic_inc(&hmp->direct_out[wr->gen]);
 	spin_unlock(&hmp->direct_spin);
-	*wrp = wr;
+	wrp->wr = wr;
 	return (true);
 }
 
@@ -1981,23 +2026,23 @@ hammer2_bioq_sync(hammer2_pfs_t *pmp __maybe_unused)
  */
 static hammer2_chain_t *hammer2_assign_physical(hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, hammer2_tid_t, char **, int *,
-    int);
+    int, struct hammer2_direct *);
 static void hammer2_write_file_core(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *,
-    int, char *, int, struct hammer2_wr **);
+    int, char *, int, struct hammer2_direct *);
 static void hammer2_compress_and_write(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *, int,
-    int, char *, int, struct hammer2_wr **);
+    int, char *, int, struct hammer2_direct *);
 static int hammer2_compress_block(hammer2_inode_t *, char *, int, int,
     char **);
 static void hammer2_zero_check_and_write(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *, int,
-    struct hammer2_wr **);
+    struct hammer2_direct *);
 static int test_block_zeros(const char *, size_t);
 static void zero_write(char *, hammer2_inode_t *, hammer2_chain_t **,
     hammer2_key_t, hammer2_tid_t, int *);
 static void hammer2_write_bp(hammer2_chain_t *, char *, int, int,
-    hammer2_tid_t, int *, int, struct hammer2_wr **);
+    hammer2_tid_t, int *, int, struct hammer2_direct *);
 static hammer2_off_t hammer2_dedup_lookup(hammer2_dev_t *, char **, int,
     uint64_t *);
 
@@ -2022,13 +2067,15 @@ static hammer2_off_t hammer2_dedup_lookup(hammer2_dev_t *, char **, int,
 static hammer2_chain_t *
 hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
     hammer2_key_t lbase, int pblksize, hammer2_tid_t mtid, char **datap,
-    int *errorp, int check_algo)	/* XXX Linux: check_algo */
+    int *errorp, int check_algo,
+    struct hammer2_direct *wrp)	/* XXX Linux: check_algo, wrp */
 {
 	hammer2_chain_t *chain;
 	hammer2_key_t key_dummy;
 	hammer2_off_t dedup_off, old_off;	/* Linux: old_off */
 	char *data = *datap;	/* XXX */
-	uint64_t crc = 0;	/* Linux */
+	/* Linux: the whole block's sum where it was taken, for the lookup */
+	uint64_t crc = wrp && pblksize == HAMMER2_PBUFSIZE ? wrp->sum : 0;
 	bool share;	/* Linux */
 	int pradix;
 
@@ -2195,7 +2242,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
     hammer2_chain_t **parentp, hammer2_key_t lbase, int ioflag, int pblksize,
     hammer2_tid_t mtid, int *errorp, int comp_algo, char *comp_buffer,
     int comp_size,
-    struct hammer2_wr **wrp)	/* XXX Linux: wrp */
+    struct hammer2_direct *wrp)	/* XXX Linux: wrp */
 {
 	hammer2_chain_t *chain;
 	hammer2_inode_data_t *wipdata;
@@ -2239,7 +2286,7 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 		 */
 		bdata = data;
 		chain = hammer2_assign_physical(ip, parentp, lbase, pblksize,
-		    mtid, &bdata, errorp, check_algo);
+		    mtid, &bdata, errorp, check_algo, wrp);
 		if (*errorp) {
 			/* Skip modifications. */
 		} else if (chain->bref.type == HAMMER2_BREF_TYPE_INODE) {
@@ -2489,7 +2536,7 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
     hammer2_chain_t **parentp, hammer2_key_t lbase, int ioflag, int pblksize,
     hammer2_tid_t mtid, int *errorp, int comp_algo, int check_algo,
     char *comp_buffer, int comp_size,
-    struct hammer2_wr **wrp)	/* XXX Linux: wrp */
+    struct hammer2_direct *wrp)	/* XXX Linux: wrp */
 {
 	hammer2_chain_t *chain;
 	hammer2_inode_data_t *wipdata;
@@ -2560,7 +2607,7 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 	 */
 	bdata = comp_size ? comp_buffer : data;
 	chain = hammer2_assign_physical(ip, parentp, lbase, comp_block_size,
-	    mtid, &bdata, errorp, check_algo);
+	    mtid, &bdata, errorp, check_algo, wrp);
 	if (*errorp)
 		goto done;
 	if (chain->bref.type == HAMMER2_BREF_TYPE_INODE) {
@@ -2666,7 +2713,7 @@ static void
 hammer2_zero_check_and_write(char *data, hammer2_inode_t *ip,
     hammer2_chain_t **parentp, hammer2_key_t lbase, int ioflag, int pblksize,
     hammer2_tid_t mtid, int *errorp, int check_algo,
-    struct hammer2_wr **wrp)	/* XXX Linux: wrp */
+    struct hammer2_direct *wrp)	/* XXX Linux: wrp */
 {
 	hammer2_chain_t *chain;
 	char *bdata;
@@ -2686,7 +2733,7 @@ hammer2_zero_check_and_write(char *data, hammer2_inode_t *ip,
 		/* Normal write (bdata set to NULL if de-duplicated). */
 		bdata = data;
 		chain = hammer2_assign_physical(ip, parentp, lbase, pblksize,
-		    mtid, &bdata, errorp, check_algo);
+		    mtid, &bdata, errorp, check_algo, wrp);
 		if (*errorp) {
 			/* Do nothing. */
 		} else if (bdata) {
@@ -2770,7 +2817,7 @@ zero_write(char *data, hammer2_inode_t *ip, hammer2_chain_t **parentp,
 static void
 hammer2_write_bp(hammer2_chain_t *chain, char *data, int ioflag, int pblksize,
     hammer2_tid_t mtid, int *errorp, int check_algo,
-    struct hammer2_wr **wrp)	/* XXX Linux: wrp */
+    struct hammer2_direct *wrp)	/* XXX Linux: wrp */
 {
 	hammer2_inode_data_t *wipdata;
 	hammer2_io_t *dio;
@@ -2995,7 +3042,7 @@ hammer2_dedup_lookup(hammer2_dev_t *hmp, char **datap, int pblksize,
 	 * needs to be fixed so the check code is already present
 	 * when dedup_lookup is called)
 	 */
-	crc = XXH64(data, pblksize, XXH_HAMMER2_SEED);
+	crc = *crcp ? *crcp : XXH64(data, pblksize, XXH_HAMMER2_SEED);
 	dedup = &hmp->heur_dedup[crc & (HAMMER2_DEDUP_HEUR_MASK & ~3)];
 
 	for (i = 0; i < 4; ++i) {
@@ -3213,7 +3260,7 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	unsigned int i;	/* Linux */
 	int whole = 0;	/* Linux: the core is reading the folio itself */
 	bool direct = false;	/* Linux: and may write it from there */
-	struct hammer2_wr *wr = NULL;	/* Linux */
+	struct hammer2_direct d = { .sum = xop->sum };	/* Linux */
 	uint64_t before = 0;	/* Linux: the folio's hash around the read */
 	int error, pblksize, comp_size;
 	int comp_algo = READ_ONCE(ip->meta.comp_algo);	/* Linux: once */
@@ -3296,7 +3343,7 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 #endif
 	hammer2_write_file_core(bio_data, ip, &parent, lbase, IO_ASYNC,
 	    pblksize, xop->head.mtid, &error, comp_algo, comp_buffer,
-	    comp_size, direct ? &wr : NULL);
+	    comp_size, direct ? &d : NULL);
 	if (whole)
 		hammer2_folio_sampled(before, bio_data, pblksize);
 	if (parent) {
@@ -3332,8 +3379,8 @@ done:
 	if (error == HAMMER2_ERROR_EINPROGRESS)
 		error = HAMMER2_ERROR_EIO;
 
-	if (wr && xop->waited)	/* Linux: as wbc_to_write_flags() */
-		wr->bio.bi_opf |= REQ_SYNC;
+	if (d.wr && xop->waited)	/* Linux: as wbc_to_write_flags() */
+		d.wr->bio.bi_opf |= REQ_SYNC;
 	folio = xop->folio; /* now owned by us */
 	/*
 	 * Linux: an fsync that waited for this folio alone stamps the inode
@@ -3348,7 +3395,7 @@ done:
 		 * longer finds the folio tagged finds the bytes here.
 		 */
 		atomic64_add(pblksize, &ip->wb_bytes);
-		hammer2_write_end(folio, xop->lbase, wr);	/* XXX Linux: bufdone(bp) */
+		hammer2_write_end(folio, xop->lbase, d.wr);	/* XXX Linux: bufdone(bp) */
 	} else {
 		hprintf("error %08x at lbase %016llx\n",
 		    error, (long long)xop->lbase);
@@ -3360,7 +3407,7 @@ done:
 		 */
 		mapping_set_error(folio->mapping,
 		    hammer2_vfs_errno(hammer2_error_to_errno(error)));
-		hammer2_write_end(folio, xop->lbase, wr);
+		hammer2_write_end(folio, xop->lbase, d.wr);
 	}
 	for (i = 0; xop->siblings && i < folio_batch_count(xop->siblings); i++)
 		folio_end_writeback(xop->siblings->folios[i]);	/* Linux */

@@ -912,6 +912,7 @@ struct hammer2_xop_strategy {
 	char			*block;		/* Linux: a sub-block folio's block, filled once */
 	int			pblksize;	/* Linux: decided once, with block */
 	bool			waited;		/* Linux: an fsync's or a sync's */
+	uint64_t		sum;		/* Linux: XXH64() of the block, or 0 */
 };
 
 struct hammer2_xop_bmap {
@@ -2137,6 +2138,8 @@ int hammer2_access_devvp(struct file *, int);
  */
 void hammer2_xop_strategy_read(hammer2_xop_t *, void *, int);
 void hammer2_xop_strategy_write(hammer2_xop_t *, void *, int);
+void hammer2_write_sums(hammer2_inode_t *, struct folio *, u32, bool,
+    uint64_t *);	/* Linux */
 int hammer2_strategy_leave_inode(hammer2_inode_t *, hammer2_chain_t **,
     hammer2_key_t, hammer2_tid_t);	/* Linux */
 void hammer2_bioq_sync(hammer2_pfs_t *);
