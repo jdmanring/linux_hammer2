@@ -1129,6 +1129,8 @@ hammer2_io_mark(hammer2_io_t *dio, struct folio *folio)
 	if (parts == 0 || parts == GENMASK(HAMMER2_DIO_PARTS - 1, 0) ||
 	    folio_size(folio) != HAMMER2_PBUFSIZE ||
 	    bdev_logical_block_size(file_bdev(dio->bdev_file)) > size) {
+		/* The change, then the test: a writeback clears, then copies. */
+		smp_mb();
 		if (!folio_test_dirty(folio) || folio_buffers(folio))
 			folio_mark_dirty_lock(folio);
 		return;

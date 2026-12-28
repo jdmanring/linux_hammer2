@@ -2748,6 +2748,8 @@ hammer2_inode_chain_ins(hammer2_inode_t *ip, hammer2_chain_t **cursorp)
 			error = hammer2_inode_insert_chain(ip, 0,
 			    hammer2_trans_sub(ip->pmp), cursorp, &chain);
 			if (chain) {
+				hammer2_inode_order_check(chain,
+				    chain->bref.modify_tid);
 				hammer2_chain_unlock(chain);
 				hammer2_chain_drop(chain);
 			}
