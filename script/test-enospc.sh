@@ -1231,7 +1231,7 @@ out=$(ssh "$GUEST_SSH" '
 	echo "umount took $(( $(cut -d. -f1 /proc/uptime) - ustart ))s"
 	# The shared reserve, on its own volumes, before the counts below so
 	# they cover it: test/hammer2-reserve-share.sh, judged on the host.
-	sh /tmp/h2share.sh 2>&1 | command grep "^multi "
+	sh /tmp/h2share.sh 2>&1 | command grep "^multi \|^/tmp/h2share.sh: "
 	# Every count below reads after this end marker, so a fault the
 	# unmount printed is in the capture before anything counts it.
 	sh /tmp/kmsg-stream.sh --end /tmp/kmsg.log

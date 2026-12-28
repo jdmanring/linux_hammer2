@@ -335,7 +335,7 @@ part() {
 	    for x in /dev/shm/h2pf*; do dd if=$x of=$mp/s/f${x#/dev/shm/h2pf} bs=1M status=none || break; done &&
 	    sync && [ "$(find $mp/s -size 1048576c | wc -l)" = $NF ] ||
 	    { echo "multi part VOID its files were not written"; rm -f /dev/shm/h2pf*; umount $mp; return; }
-	rm -f /dev/shm/h2pf*; set -- $(margin $mp); f=$2
+	rm -f /dev/shm/h2pf*; set -- $(margin $mp); f=$2 r=$3	# ratio() took r
 	over=$((f - 2 * r))
 	[ $over -gt $fl ] && [ $over -le $((GAP + 8388608)) ] || {
 		echo "multi part VOID $over bytes above twice the reserve after $i fill steps"; umount $mp; return; }
