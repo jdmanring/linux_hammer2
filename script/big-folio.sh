@@ -33,6 +33,7 @@
 #            a quarter compresses and half are holes, as is the file's end.
 #            A page is then written into each hole that has another cached.
 #            Every page must be the file's, and so must a cold read of it all.
+#            Stored whole, its data is 8 MiB: it must hold less.
 #   filled   a random read is held after its block was looked for and before
 #            its folio is in the cache (place_hold_ms), once in a hole and
 #            once in a block.  The page is written and leaves the cache in
@@ -154,7 +155,7 @@ for k in $(seq 0 99); do set -- "$@" -c "mread -v $((k * 655360 + 20480)) 4096";
 echo "random faults made $(made) block folios"
 echo "!hist:keys=order if s_dev == $(stat -c %d $m) && order == 4" > $ev/trigger
 echo "random reads that differ $(wc -l < /dev/shm/h2rnd), the whole file is $(same)"; rm -f /dev/shm/h2rnd
-h=/dev/shm/h2hole; head -c 4194304 /dev/urandom > /dev/shm/h2data; seq 0 700000 | head -c 4194304 > /dev/shm/h2text
+h=/dev/shm/h2hole; head -c 4194304 /dev/urandom > /dev/shm/h2data; seq -f 'line %.0f of the text' 0 700000 | head -c 4194304 > /dev/shm/h2text
 for t in $h $m/h; do
 	truncate -s 16782216 $t
 	for k in $(seq 0 63); do
@@ -260,7 +261,8 @@ under "100 mapped stores send their own blocks" "mapped stores" 24
 want "a mapping of the cached file has entries of 2 MiB" 'guest a mapped read took [1-9][0-9]* entries of 2 MiB$'
 want "deduplication was off for the two counts" "^  guest dedup 0$"
 want "every random page and the file after them are as written" 'guest random reads that differ 0, the whole file is same$'
-want "a page of every block of a file with holes reads as written" 'guest sparse pages read 257, wrong 0, the file holds [0-9]\{1,4\} KiB of 16389$'
+want "a page of every block of a file with holes reads as written" 'guest sparse pages read 257, wrong 0, '
+want "its blocks that compress are stored so, each beside one that does not" 'the file holds [1-7][0-9]{3} KiB of 16389$'
 nc=$((nc + 1)); v=$(grep -c 'guest the sparse file is right$' "$T")
 [ "$v" = 3 ] && echo "  ok    that file is right cached, cold and mapped" || { echo "  FAIL  the file with holes was right at $v looks of 3"; nf=$((nf + 1)); }
 want "a page written beside a read that has not taken its place reads as written" 'guest pages written beside a held read 2, as written after it 2$'
