@@ -416,7 +416,7 @@ registering nothing, `pfs_hmps[j]` the connection's device,
 are not taken for a remote slot: `mount_count` is not incremented,
 since the device has no mount, the mount's and the unmount's loops
 skipping a connection device by a test marked `XXX`
-(`hammer2_vfsops.c:3498`, `:4411`), and **no sync thread is created**,
+(`hammer2_vfsops.c:3498`, `:4419`), and **no sync thread is created**,
 the registration in `hammer2_remote.c` not starting one. The thread would be the remote host's job for its own
 element, and here it would walk its element by chains
 (`hammer2_inode_chain()` at `hammer2_synchro.c:3805`, `chain_lookup` at
@@ -474,7 +474,7 @@ the detach asserts that a slot remains. It runs under `hammer2_mntlk`,
 the lock every walker of `hammer2_pfslist` holds (`:1235`, `:1793`,
 `:2427`), and therefore never on the connection's reader thread: the
 device unmount holds that lock through `hammer2_iocom_uninit()`
-(`:4439`), which waits for the reader and writer threads to exit
+(`:4447`), which waits for the reader and writer threads to exit
 (`kern_dmsg.c:298`), so a reader blocked on the lock would hang the
 unmount with no bound. The reader queues the detach to the connection's
 work item (the one registration uses). The work item takes the lock by
@@ -483,8 +483,8 @@ pass tries again for a second (`hammer2_synchro.c:2125`), so a refusal
 does not spin a worker through a bulkfree scan's hold, because every
 caller of
 `hammer2_unmount_helper()` holds `hammer2_mntlk` (`hammer2_vfsops.c:2381`,
-`:5809`) and that helper both tears the connection down
-(`hammer2_iocom_uninit()` at `:4439`) and may drop a slot's last chain,
+`:5817`) and that helper both tears the connection down
+(`hammer2_iocom_uninit()` at `:4447`) and may drop a slot's last chain,
 so a wait there on an item blocked in `hammer2_lk_ex()` would hold the
 lock the item needs. The item is one per connection, on the device
 carrying the link, and holds a reference on the connection device only
@@ -521,7 +521,7 @@ of the root cluster's taken without a reference
 (`hammer2_inode.c:2373`); it is refreshed by the next collect and read
 by no consumer between, and `RECLUSTER` no longer reads any focus (the
 ioctls section). The connection's device is on no mount list: the
-helper's `mount_count` accounting (`hammer2_vfsops.c:4407-4415`) skips
+helper's `mount_count` accounting (`hammer2_vfsops.c:4415-4423`) skips
 it by the same test, its `devvp_list` is initialized empty because
 `hammer2_register_sb()` walks every slot's list
 (`hammer2_ondisk.c:139-143`), and it is freed by a reference count the connection device alone
@@ -535,7 +535,7 @@ item's, taken only while it runs.
 The device's dios are not counted: a dio stays in the hash at its last
 release (`hammer2_io.c:1650-1672`) and is freed by
 `hammer2_io_hash_cleanup_all()` in the device's own free, as the block
-device's are at `hammer2_vfsops.c:4538`, so a count on them would hold
+device's are at `hammer2_vfsops.c:4546`, so a count on them would hold
 the device forever.
 
 The detach stops no synchronization thread, since a connection's slot
@@ -882,7 +882,7 @@ device is refused rather than written through a `bdev_file` it does not
 have. A fourth site is outside the DIO layer: `statfs` took the first
 non-NULL `pfs_hmps` and would have read the connection device if a
 remote slot ever preceded the local ones, so it takes the first slot on
-a block device, `hammer2_pfs_first_bdev()` (`hammer2_vfsops.c:3892`),
+a block device, `hammer2_pfs_first_bdev()` (`hammer2_vfsops.c:3900`),
 the pick the remote-row ioctls and `RECLUSTER` share. A chain being
 created (`hammer2_io_new()`, the `INITIAL` path) is refused on the
 device with `WARN_ONCE` and reads `EIO`, since proxies are never created
@@ -1185,9 +1185,9 @@ refuses a PFS mounted with `pmp->rdonly` clear, the mount refuses `rw`
 while a remote slot exists, and `->reconfigure` refuses `rw` the same
 way, taking `hammer2_mntlk` around its test and its write of
 `pmp->rdonly`
-(`hammer2_vfsops.c:4309-4327`; the read-only write at `:4286` takes no
+(`hammer2_vfsops.c:4317-4335`; the read-only write at `:4294` takes no
 lock, since it only restricts; the order `s_umount` then
-`hammer2_mntlk` is the unmount's at `:5809`),
+`hammer2_mntlk` is the unmount's at `:5817`),
 since without the lock a remount could pass its test, registration
 install a slot, and the remount then clear the flag. That is Linux's
 own refusal: `write(2)`,
@@ -1220,8 +1220,8 @@ would write silently to a volume whose mount-time recovery never ran
 `hmp->rdonly` is set, with a log line, and that line is stage 2b's
 control. `rw` through `->reconfigure` is refused by the port's own test while a
 remote element is registered on a PFS that is not a lease member
-(`:4309-4315`), since the carried remount otherwise accepts ro to rw
-(`:4316-4323`); a lease member's remount asks for the term instead, and
+(`:4317-4323`), since the carried remount otherwise accepts ro to rw
+(`:4324-4331`); a lease member's remount asks for the term instead, and
 the election detaches every remote slot before it clears the flag
 (`doc/LEASE_PROTOCOL_DESIGN.md`, section 4). A write let through by
 a failed mount flag would run the local slave's storage function first
@@ -1475,27 +1475,27 @@ rather than from the design document alone.
   `write(2)` or `ftruncate` path (`fs/open.c:170` tests only
   `FMODE_WRITE`), and the port's own arms test `pmp->rdonly`
   (`hammer2_vnops.c:675`, `:866`, `:1024`, `:1252`, `:1722`, `:2217`,
-  `:2635`, `:3598`, `:4925`), which a mount sets (`hammer2_vfsops.c:2984`) and only a remount
-  (`:4286`, `hammer2_vfsops.c:4323`) or a lease member's grant
+  `:2635`, `:3598`, `:4928`), which a mount sets (`hammer2_vfsops.c:2984`) and only a remount
+  (`:4294`, `hammer2_vfsops.c:4331`) or a lease member's grant
   (`hammer2_remote.c:6436`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
   mapping's error (`hammer2_vnops.c:2499-2500`), and with it clear
   `fsync` syncs the inode and commits (`:2510-2551`). ext4 sets
   no `SB_RDONLY` at run time for this reason, keeping its own flag
   (`fs/ext4/super.c:794-801`); the port's one run-time flip sits inside
-  `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:5716`).
+  `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:5724`).
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
   collect (`hammer2_strategy.c:4274-4276`), an inode sync clears
   `MODIFIED` and on error only prints (`hammer2_inode.c:2680-2704`), and
   the unmount's three syncs run on any superblock
-  (`hammer2_vfsops.c:5821-5824`), so what was dirty when the quorum was
+  (`hammer2_vfsops.c:5829-5832`), so what was dirty when the quorum was
   lost is flushed to the local media with no peer agreeing, and C3 says
   it cannot be taken back. Fail-closed on the media under a loss is a
   property of the write path's design, not of a flag.
 - **C14. A read served from the caches never reaches the quorum
   check.** Cached folios, the dentry cache and the in-memory inode
-  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4829`) with no
+  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4832`) with no
   XOP; only an uncached lookup and `readdir`, which is an XOP per call
   (`:447`), reach the check. "A read under quorum loss" means those.
   Since 1.0.182 a pass that brought something new sends the cached ones
@@ -2900,10 +2900,10 @@ element in `hammer2_inode_get()` (`:1703`), the hang the first wire run
 with a remote master found; in `hammer2_vfsops.c`, the remote slots'
 detach before the last local device leaves (`:1818`), the
 refusal of a read-write mount (`:2947`) and of `rw` through
-`->reconfigure` (`:4311`) on a PFS that is not a lease member, both
+`->reconfigure` (`:4319`) on a PFS that is not a lease member, both
 under `hammer2_mntlk`, and the mount and
 unmount `mount_count` loops skipping a connection device (`:3498`,
-`:4411`); and in `hammer2.h`, the `ENOTCONN` bit and its errno-map
+`:4419`); and in `hammer2.h`, the `ENOTCONN` bit and its errno-map
 entries, and the device's span lock and connection pointer
 (`span_spin`, `rconn`). The registration itself, with its refusal of a PFS mounted
 read-write, its skipped sync thread and its `pfs_nmasters` print, is in
