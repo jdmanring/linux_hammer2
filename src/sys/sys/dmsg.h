@@ -638,6 +638,8 @@ typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
  * neither, a message being allocated zeroed, and its slave never prunes.
  */
 #define DMSG_HM2_FEEDF_GEN	0x00000002
+/* Linux: the fed snapshot's root has its source root's birth time */
+#define DMSG_HM2_FEEDF_BTIME	0x00000004
 
 #define DMSG_HM2_XOP_BASE	0x010
 #define DMSG_HM2_XOP_COUNT	21

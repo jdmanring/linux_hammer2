@@ -164,6 +164,7 @@ struct hammer2_remote_req {
 	hammer2_tid_t		prune_tid;	/* Linux: a scanall's, long form */
 	uint32_t		lease;		/* Linux: a lease command's answer */
 	uint32_t		hterm;		/* Linux: a snapshot's, its source's held term */
+	int			btime;		/* Linux: and its root has the source's */
 	uint64_t		hcut;		/* Linux: and the cut it was elected at */
 };
 
@@ -748,6 +749,8 @@ hammer2_remote_close(struct hammer2_remote_req *req, uint32_t error, int eof,
 		msg->any.hm2_feed.gen = gen;
 		msg->any.hm2_feed.flags |= DMSG_HM2_FEEDF_GEN;
 	}
+	if (req->btime)
+		msg->any.hm2_feed.flags |= DMSG_HM2_FEEDF_BTIME;
 	msg->any.hm2_feed.lease = req->lease;	/* Linux: 0 but for a lease command */
 	msg->any.hm2_feed.hterm = req->hterm;	/* Linux: 0 but for a snapshot */
 	msg->any.hm2_feed.hcut = req->hcut;
@@ -1023,6 +1026,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 				kprintf("syncsnap: snapshot %s, late for its request, answers the next\n",
 				    name);
 			req->hterm = hammer2_lease_serving(pmp, &req->hcut);
+			req->btime = 1;
 			goto feed;
 		}
 		*tidp = 0;
@@ -1083,6 +1087,7 @@ hammer2_remote_snapshot(struct hammer2_remote_req *req, hammer2_pfs_t *pmp,
 	 * (doc/LEASE_PROTOCOL_DESIGN.md, section 7).
 	 */
 	req->hterm = hammer2_lease_serving(pmp, &req->hcut);
+	req->btime = 1;
 	snap->data_term = rec.lease_data_term;
 	snap->clid = spmp->pfs_clid;	/* before the root is fed */
 	snap->tid = *tidp;		/* Linux: the cut a VERIFIED names */
@@ -1701,6 +1706,7 @@ struct hammer2_rcall {
 	uint32_t		error;		/* HAMMER2_ERROR_* of the end */
 	uint32_t		lease;		/* a lease command's answer (Linux) */
 	uint32_t		hterm;		/* a snapshot's source's held term (Linux) */
+	int			btime;		/* its root has the source's (Linux) */
 	uint64_t		hcut;		/* and the cut it was elected at (Linux) */
 };
 
@@ -2008,6 +2014,8 @@ hammer2_rcall_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
 				call->gen = msg->any.hm2_feed.gen;
 			call->lease = msg->any.hm2_feed.lease;
 			call->hterm = msg->any.hm2_feed.hterm;
+			call->btime = (msg->any.hm2_feed.flags &
+			    DMSG_HM2_FEEDF_BTIME) != 0;
 			call->hcut = msg->any.hm2_feed.hcut;
 			/* the peer's own, for hammer2_remote_end() to judge */
 			if (call->error == 0)
@@ -3208,6 +3216,7 @@ hammer2_remote_snapshot_take(hammer2_thread_t *thr, int clindex,
 	if (call->error == 0) {		/* Linux: the lease's source, or 0 */
 		sg->hterm = call->hterm;
 		sg->hcut = call->hcut;
+		sg->btime = call->btime;
 	}
 	hammer2_rcall_end(call);
 	if (chain == NULL) {

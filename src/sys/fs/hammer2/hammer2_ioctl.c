@@ -1306,6 +1306,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 
 	if (sg) {		/* Linux */
 		sg->hterm = 0;
+		sg->btime = (flags & HAMMER2_PFSSNAP_PMPSYNC) != 0;
 		sg->gen = 0;
 		sg->veto = veto;
 	}
@@ -1576,9 +1577,12 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		 * algorithms); the thread's idle test reads the same fields
 		 * back.  The ioctl's snapshots keep upstream's shape.
 		 */
-		if (flags & HAMMER2_PFSSNAP_PMPSYNC)
+		if (flags & HAMMER2_PFSSNAP_PMPSYNC) {
 			hammer2_sync_root_meta_copy(&nip->meta,
 			    &chain->data->ipdata.meta);
+			/* names the source, see hammer2_sync_root_btime() */
+			nip->meta.btime = chain->data->ipdata.meta.btime;
+		}
 		nchain->bref.embed.stats = chain->bref.embed.stats;
 
 		kern_uuidgen(&nip->meta.pfs_fsid, 1);

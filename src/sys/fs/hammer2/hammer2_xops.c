@@ -1798,6 +1798,8 @@ hammer2_xop_inode_chain_sync(hammer2_xop_t *arg, void *scratch, int clindex)
 				wmeta->pfs_subtype = ometa.pfs_subtype;
 				wmeta->pfs_clid = ometa.pfs_clid;
 				wmeta->pfs_fsid = ometa.pfs_fsid;
+				/* hammer2_sync_root_btime()'s mark */
+				wmeta->btime = ometa.btime;
 			}
 			/*
 			 * XXX Linux: the element's own flag decides, where

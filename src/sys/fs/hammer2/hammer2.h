@@ -2067,6 +2067,7 @@ struct hammer2_snapgen {
 	u_int		veto;
 	uint32_t	hterm;	/* Linux: a remote source's held term, 0 none */
 	uint64_t	hcut;	/* Linux: and the cut it was elected at */
+	int		btime;	/* Linux: the snapshot's root has its source's */
 #if defined(HAMMER2_LOCKDEBUG)
 	int		hook;	/* Linux: the sync_veto_hook the pass took */
 	const hammer2_blockset_t *stale;	/* Linux: the last verified copy */

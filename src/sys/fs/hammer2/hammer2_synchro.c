@@ -432,6 +432,44 @@ hammer2_sync_root_meta_differs(const hammer2_inode_meta_t *a,
 }
 
 /*
+ * Linux: which master a SLAVE was copied from, kept as the birth time of its
+ * root, which the pass copies on no other path.  Transaction ids are one
+ * volume's: a master made anew on another disk under the lost one's cluster
+ * id can give a block the id the lost one's had, and a pass that goes by ids
+ * keeps the lost one's block.  A pass verified against another master's root
+ * sets it; one of 0 reads it.  Set last, it is on the media with or after
+ * all the pass copied, so a cut before it compares by content again.
+ */
+static uint64_t
+hammer2_sync_root_btime(hammer2_thread_t *thr, uint64_t btime)
+{
+	hammer2_pfs_t *pmp = thr->pmp;
+	hammer2_chain_t *chain;
+	uint64_t was = 0;
+
+	if (btime)
+		hammer2_trans_init(pmp, 0);
+	hammer2_inode_lock(pmp->iroot, HAMMER2_RESOLVE_SHARED);
+	chain = hammer2_inode_chain(pmp->iroot, thr->clindex,
+	    HAMMER2_RESOLVE_ALWAYS);
+	hammer2_inode_unlock(pmp->iroot);
+	if (chain) {
+		if (chain->error == 0)
+			was = chain->data->ipdata.meta.btime;
+		if (btime && chain->error == 0 &&
+		    hammer2_chain_modify(chain, 0, 0, 0) == 0) {
+			hammer2_sync_setflush(chain);
+			chain->data->ipdata.meta.btime = btime;
+		}
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+	}
+	if (btime)
+		hammer2_trans_done(pmp, 0);
+	return (was);
+}
+
+/*
  * XXX Linux: the first key above a chain's range, or 0 with *endp set when
  * the range reaches the end of the key space.  A chain's key is aligned to
  * its keybits.
@@ -1651,6 +1689,7 @@ hammer2_sync_snap_remote(hammer2_thread_t *thr, int m, const char *name,
 	error = hammer2_remote_snapshot_take(thr, m, name, tidp, spmpp, &rsg);
 	sg->hterm = rsg.hterm;		/* the lease's source */
 	sg->hcut = rsg.hcut;
+	sg->btime = rsg.btime;
 	sg->gen = error ? 0 : rsg.gen;
 	sg->veto = sg->gen ? 0 :
 	    HAMMER2_SNAPGEN_NOCUT | HAMMER2_SNAPGEN_REMOTE;
@@ -1698,6 +1737,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	hammer2_dev_t *cdev = NULL;		/* Linux: row 8, rule 2 */
 	uint32_t dterm = 0, sterm = 0, sdterm = 0;
 	uint64_t cw = 0;
+	uint64_t newborn = 0;
 	int held = 0, sheld = 0, demote = 0, many = 0;
 	int follow = hammer2_lease_follower(pmp);	/* Linux */
 	unsigned int fs0, fd0, fs1;
@@ -2299,6 +2339,25 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	lcut = 0;
 	if (replica)
 		hammer2_sync_lease_rec(pmp, idx, &lterm, &lcut, NULL, NULL);
+	/*
+	 * Linux: a SLAVE of one master, copied from another or from none:
+	 * round 1 is rule 2's with no cut, every leaf compared by content and
+	 * none kept.  Several masters have a birth time each over one tree,
+	 * and a lease's members go by the cut their rows record.
+	 */
+	if (!replica && !follow && sg.btime && pmp->pfs_nmasters <= 1 &&
+	    pmp->pfs_types[idx] == HAMMER2_PFSTYPE_SLAVE) {
+		newborn = snap_pmp->iroot->meta.btime;
+		if (newborn == hammer2_sync_root_btime(thr, 0))
+			newborn = 0;
+	}
+	if (newborn) {
+		demote = 1;
+		cw = HAMMER2_TID_MAX;
+		thr->rescan_all = 1;
+		pr_info("hammer2: syncsnap: clindex %d was not copied from this master: compared by content\n",
+		    idx);
+	}
 	if ((READ_ONCE(hammer2_sync_prune) || replica) && sg.veto == 0 &&
 	    thr->last_gen != 0) {
 		if (READ_ONCE(hammer2_sync_prune_missed) || thr->rescan_all ||
@@ -2323,7 +2382,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	HAMMER2_DEBUG_HOLD(hammer2_sync_scan_hold_ms, "sync scan");
 	if (demote) {	/* Linux: rule 2, decided above */
 		thr->p3_cut = cw;
-		thr->p3_missed = many && sterm > dterm + 1;
+		thr->p3_missed = newborn || (many && sterm > dterm + 1);
 		thr->p3 = 1;
 	}
 	for (round = 1;; ++round) {
@@ -2596,6 +2655,10 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			kprintf("syncsnap: inode numbers clindex %d from %016llx to %016llx\n",
 			    idx, (unsigned long long)old,
 			    (unsigned long long)want);
+	}
+	if (verified && newborn) {
+		(void)hammer2_sync_root_btime(thr, newborn);
+		(void)hammer2_sync_flush(thr, list);
 	}
 	if (verified) {
 		/*
@@ -3265,7 +3328,8 @@ hammer2_sync_stamp_hold(hammer2_key_t inum)
  * start past the same cut, so each may have written the key at one tid.  A
  * copy keeps its source's methods, so its check code is the source's too.
  * A block with no check code cannot be told and reads as another.  An inode
- * is not judged: a first pass stamps each from its source whole.
+ * is not judged: a first pass stamps each from its source whole, and
+ * hammer2_sync_table_foreign() finds the one that cannot be.
  */
 static int
 hammer2_sync_leaf_same(hammer2_chain_t *chain, hammer2_chain_t *focus)
@@ -4025,7 +4089,9 @@ next_piece:
 				     (thr->p3 &&	/* Linux: P3, see above */
 				      (chain->bref.modify_tid >= thr->p3_cut ||
 				       (thr->p3_missed &&
-				        !hammer2_sync_leaf_same(chain, focus)))))) {
+				        (!hammer2_sync_leaf_same(chain, focus) ||
+					 hammer2_sync_table_foreign(chain,
+					 focus, &xop->head))))))) {
 			atomic_add_int(&h2dbg_act_replace, 1);	/* XXX Linux */
 			++list->acted;	/* XXX Linux */
 			if (thr->p3 && (hammer2_debug & 0x8000) &&	/* Linux */

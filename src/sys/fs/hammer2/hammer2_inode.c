@@ -1756,7 +1756,7 @@ again:
 		 * Linux: the number of a file the last holder lost, given to
 		 * another by the holder after it; see hammer2_inode_forget().
 		 */
-		if (xop && idx < 0 && xop->cache_gen &&
+		if (xop && idx < 0 && xop->cache_gen && nip != pmp->iroot &&
 		    (iptmp->meta.type != nip->meta.type ||
 		    iptmp->meta.btime != nip->meta.btime)) {
 			hammer2_inode_forget(nip);
