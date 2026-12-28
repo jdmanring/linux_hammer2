@@ -206,7 +206,7 @@ echo "pages written beside a held read $(dmesg | awk '/place held/ { h = 1 } /h2
 rm -f $m/f1 /dev/shm/h2w
 W="4097 65536 65537 200000 262144 300001"; w=/dev/shm/h2win; O="hist:keys=order if s_dev == $(stat -c %d $m) && order == 4"
 for S in $W; do head -c $S $r > $w.$S; for k in 0 1 2 3 4 5 6 7 8 9; do cp $w.$S $m/w$k.$S; done; done
-whole() { bad=0; for S in $W; do for k in 0 1 2 3 4 5 6 7 8 9; do cat $m/w$k.$S | cmp -s - $w.$S || bad=$((bad + 1)); done; done; }
+whole() { bad=0; for S in $W; do for k in 0 1 2 3 4 5 6 7 8 9; do cmp -s $m/w$k.$S $w.$S || bad=$((bad + 1)); done; done; }
 cold; echo "$O" > $ev/trigger; whole; echo "files read whole made $(made) block folios, wrong $bad"; echo "!$O" > $ev/trigger
 cold; echo "$O" > $ev/trigger; bad=0
 for k in 0 1 2 3 4 5 6 7 8 9; do head -c 4096 $m/w$k.300001 | cmp -s -n 4096 - $w.300001 || bad=$((bad + 1)); done
