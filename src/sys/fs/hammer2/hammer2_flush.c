@@ -53,6 +53,7 @@ struct hammer2_flush_info {
 	int		depth;
 	int		error; /* cumulative error */
 	int		flags;
+	bool		held;	/* XXX Linux: parent is locked, for the next call */
 #ifdef HAMMER2_SCAN_DEBUG
 	long		scan_count;
 	long		scan_mod_count;
@@ -477,7 +478,8 @@ hammer2_volhdr_copy(hammer2_volume_data_t *dst,
  * This is the core of the chain flushing code.  The chain is locked by the
  * caller and must also have an extra ref on it by the caller, and remains
  * locked and will have an extra ref on return.  info.parent is referenced
- * but not locked.
+ * but not locked, or locked where info.held says so (XXX Linux), and is on
+ * return as it was.
  *
  * Upon return, the caller can test the UPDATE bit on the chain to determine
  * if the parent needs updating.
@@ -526,7 +528,10 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 	hammer2_blockref_t *base;
 	hammer2_inode_data_t *ipdata;
 	int count, save_error, retry = 0;
+	const bool held = info->held;	/* XXX Linux: see hammer2_flush_recurse() */
 	bool upkeep;	/* Linux */
+
+	info->held = false;
 
 	/*
 	 * Optimize downward recursion to locate nodes needing action.
@@ -697,12 +702,14 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 	 * start flushing the chain itself, which we would have to do later
 	 * on in order to lock the parent if we didn't do that now.
 	 */
-	hammer2_chain_ref_hold(chain);
-	hammer2_chain_unlock(chain);
-	if (parent)
-		hammer2_chain_lock(parent, HAMMER2_RESOLVE_ALWAYS);
-	hammer2_chain_lock(chain, HAMMER2_RESOLVE_MAYBE);
-	hammer2_chain_drop_unhold(chain);
+	if (!held) {
+		hammer2_chain_ref_hold(chain);
+		hammer2_chain_unlock(chain);
+		if (parent)
+			hammer2_chain_lock(parent, HAMMER2_RESOLVE_ALWAYS);
+		hammer2_chain_lock(chain, HAMMER2_RESOLVE_MAYBE);
+		hammer2_chain_drop_unhold(chain);
+	}
 
 	/* Can't process if we can't access their content. */
 	if ((parent && parent->error) || chain->error) {
@@ -710,7 +717,8 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		info->error |= chain->error;
 		if (parent) {
 			info->error |= parent->error;
-			hammer2_chain_unlock(parent);
+			if (!held)
+				hammer2_chain_unlock(parent);
 		}
 		goto done;
 	}
@@ -718,7 +726,8 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 	if (chain->parent != parent) {
 		hprintf("lost child3\n");
 		KKASSERT(parent != NULL);
-		hammer2_chain_unlock(parent);
+		if (!held)
+			hammer2_chain_unlock(parent);
 		retry = 1;
 		goto done;
 	}
@@ -1132,7 +1141,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		}
 	}
 skipupdate:
-	if (parent)
+	if (parent && !held)
 		hammer2_chain_unlock(parent);
 
 	/* Final cleanup after flush. */
@@ -1159,6 +1168,7 @@ hammer2_flush_recurse(hammer2_chain_t *child, void *data)
 {
 	hammer2_flush_info_t *info = data;
 	hammer2_chain_t *parent = info->parent;
+	bool locked, held;	/* Linux */
 
 #ifdef HAMMER2_SCAN_DEBUG
 	++info->scan_count;
@@ -1197,9 +1207,25 @@ hammer2_flush_recurse(hammer2_chain_t *child, void *data)
 	hammer2_chain_ref(child);
 	hammer2_spin_unex(&parent->core.spin);
 
-	hammer2_chain_ref_hold(parent);
-	hammer2_chain_unlock(parent);
-	hammer2_chain_lock(child, HAMMER2_RESOLVE_MAYBE);
+	/*
+	 * XXX Linux: a child with nothing below it to flush keeps the parent
+	 * locked.  Upstream lets the parent go for the child, and the child
+	 * for the two of them, which is for the time the child's own children
+	 * take, and is most of the lock work of a sync over many small files.
+	 * The child's lock is asked for and not waited for, so the parent is
+	 * never held behind another's I/O.
+	 */
+	locked = parent->data && hammer2_chain_lock(child,
+	    HAMMER2_RESOLVE_MAYBE | HAMMER2_RESOLVE_NONBLOCK) == 0;
+	held = locked && ((child->flags & (HAMMER2_CHAIN_ONFLUSH |
+	    HAMMER2_CHAIN_DESTROY)) | (parent->flags &
+	    HAMMER2_CHAIN_DESTROY)) == 0;
+	if (!held) {
+		hammer2_chain_ref_hold(parent);
+		hammer2_chain_unlock(parent);
+	}
+	if (!locked)
+		hammer2_chain_lock(child, HAMMER2_RESOLVE_MAYBE);
 	if (child->parent != parent) {
 		hprintf("lost child1\n");
 		goto done;
@@ -1253,6 +1279,7 @@ hammer2_flush_recurse(hammer2_chain_t *child, void *data)
 			++info->scan_btype[child->bref.type];
 #endif
 		++info->depth;
+		info->held = held;
 		hammer2_flush_core(info, child, info->flags);
 		--info->depth;
 	}
@@ -1260,8 +1287,10 @@ hammer2_flush_recurse(hammer2_chain_t *child, void *data)
 done:
 	/* Relock to continue the loop. */
 	hammer2_chain_unlock(child);
-	hammer2_chain_lock(parent, HAMMER2_RESOLVE_MAYBE);
-	hammer2_chain_drop_unhold(parent);
+	if (!held) {
+		hammer2_chain_lock(parent, HAMMER2_RESOLVE_MAYBE);
+		hammer2_chain_drop_unhold(parent);
+	}
 	if (parent->error) {
 		hprintf("parent error %d during flush lock\n", parent->error);
 		info->error |= parent->error;
