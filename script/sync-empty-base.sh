@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Reproduce the flush that finds an empty base, from the call trace that
 # carries it rather than from the path it was first attributed to.
 #

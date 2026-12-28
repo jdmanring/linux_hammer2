@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The cluster message core, run with the kernel in the loop. One volume
 # goes on the Linux guest with two PFSs under its super-root, and
 # test/h2attach.c, built here and copied over, plays the daemon's end of

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # PFS roots created here, mounted by label here, read back by DragonFly.
 # 0.8 maps the storage model's domains onto PFS roots and gates them by
 # the read-only gate mounting each PFS by label. The model and its

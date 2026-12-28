@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # The cluster transport's deterministic loopback does what each knob says,
 # and a run replays from its recorded seed.
 #

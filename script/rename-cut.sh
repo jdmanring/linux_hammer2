@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # A directory renamed into another parent, both parents fsynced, the power cut.
 #
 # Btrfs lost a volume to this workload on 2026-12-24: its log kept both names of

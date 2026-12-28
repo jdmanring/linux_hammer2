@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # A real Nix closure through the port, read cold beside squashfs and erofs.
 # 0.9's first criterion: F6, a Nix closure of hundreds of thousands of
 # paths, reads at a measured cost recorded beside the same read on

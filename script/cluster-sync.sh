@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The cluster's synchronization thread, run where it can be read. Two
 # volumes go on the Linux guest. The first run is a lone SLAVE PFS, whose
 # thread has nothing to copy: it must start at pfs-create, pass every five

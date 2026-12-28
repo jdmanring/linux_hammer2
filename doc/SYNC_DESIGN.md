@@ -204,7 +204,7 @@ remote. The 2015 status table lists "Network blk device - operational"
   `doc/history/verification-record.md` holds the P4 entries.
 - The two-MASTER local shape, `hammer2_cluster_check()` deciding between
   two elements that agree, 22 checks 0 failed by `script/cluster-quorum.sh`.
-  A quorum that cannot be met is unrun; that is P8's.
+  A quorum that cannot be met is unrun here; `cluster-wire.sh` reads it under the lease.
 - The message core and its intake since 1.0.33, P6: `kern_dmsg.c`,
   `hammer2_iocom.c`, `hammer2_msgops.c` and `sys/sys/dmsg.h`, behind
   `HAMMER2IOC_RECLUSTER` and `cluster_fd=`; a connected stream socket only,
@@ -1130,10 +1130,10 @@ source before it was applied, and no lever-2 code precedes it.
    a mismatch there is read first as a finding about those two legs.
    No shape that
    times a pass does: the tree arm unmounts both mounts on every change
-   and reads that no thread is left (`cluster-sync.sh:1583-1584`), so
+   and reads that no thread is left (`cluster-sync.sh:1584-1585`), so
    each timed pass is a new thread's first pass and item 4 resets it,
    and a slave element left attached is written directly by the
-   frontend (`cluster-sync.sh:2443-2447`), so a pass finds nothing to
+   frontend (`cluster-sync.sh:2444-2448`), so a pass finds nothing to
    copy. The shape built for the local rates is the plan's candidate
    (i): a `HAMMER2_LOCKDEBUG` knob under which an XOP allocated with
    `HAMMER2_XOP_MODIFYING` skips every element whose `pfs_types[]` is

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The two vector files' output and spelling are an interface, frozen here
 # rather than in the consumer that depends on it.
 #

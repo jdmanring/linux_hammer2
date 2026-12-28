@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Run locally what CI runs, before the push rather than after it.
 #
 # This exists because CI was being used as a compiler: one push per

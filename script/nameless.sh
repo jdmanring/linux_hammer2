@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # What a power cut leaves of files removed while they were open, and whether a
 # bulkfree gives it back.
 #

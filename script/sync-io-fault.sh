@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # I/O faults during a cluster SLAVE's synchronization, on the guest.  P4's
 # fourth exit criterion, and the one this tree had no instrument for.
 #

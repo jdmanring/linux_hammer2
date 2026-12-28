@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """H1 reading 1: which hammer2_spin_* regions could not become a Linux lock.
 
 Why this exists

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether a copy's trouble stays the copy's. A cluster of one MASTER and one
 # SLAVE on two volumes answers from the master: a block that fails its check
 # code on the SLAVE, or a change the SLAVE refuses, must not be the call's

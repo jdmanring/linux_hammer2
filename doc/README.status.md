@@ -3,7 +3,7 @@ Status
 
 The driver mounts DragonFly-written HAMMER2 media read-write on Linux
 7.4 and newer, and every operation it carries has been read back by
-DragonFly itself. The tree is at 1.0.188 in `CHANGELOG.md`; the newest tag is
+DragonFly itself. The tree is at 1.0.189 in `CHANGELOG.md`; the newest tag is
 `v1.0.4`, which is the last release rather than the tree's version. The
 release shape holds: eighteen gates invoked from a `git
 archive`, thirteen run and pass, and the five that report could-not-run
@@ -46,8 +46,8 @@ is read through a remote element over the transport P5 and P6 closed,
 and a slave's pass copies from it with P7's five criteria read on two
 hosts. A PFS with a remote master stays read-only unless its masters share P8's lease, built for two masters between 1.0.141 and 1.0.166 and for more in 1.0.175: one member writes as the term's holder and each other, mounted read-only, is its replica (`doc/STATUS_SNAPSHOT.md` has what each does and answers, `doc/LEASE_PROTOCOL_DESIGN.md` the design and what is not built). The link runs over kernel TLS since 1.0.78 and the pass over it since
 1.0.80, P7 is closed at 1.0.84 with those readings mapped to their runs,
-and a quorum that cannot be
-met is unrun. P4, local synchronization hardening, is closed on the Linux
+and a lost quorum is
+read under the lease (`cluster-wire.sh H2_LEASE=outage`) and unrun without one. P4, local synchronization hardening, is closed on the Linux
 reading since 2026-10-16: a refused copy's key is retried by the next pass,
 measured by a refused allocation that faulted the module before the change
 and converged after it, and the pass-end flush runs on every pass, since the

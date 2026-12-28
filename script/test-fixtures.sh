@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Every read-path result this tree records was typed at a guest by hand.
 # This gate is the same measurements without a person driving them: it builds
 # the module, puts it on a guest, mounts each fixture image and compares every

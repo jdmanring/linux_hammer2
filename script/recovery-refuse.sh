@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # What a mount does when the freemap recovery after a crash cannot finish.
 #
 # The recovery marks every block the last flush wrote as allocated. Where it

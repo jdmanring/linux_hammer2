@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The gates that declare #!/bin/sh are parsed by shells that are not bash.
 #
 # Every gate here is normally run by bash, by hand and by CI, so a bash-only

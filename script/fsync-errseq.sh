@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # What fsync(2) and syncfs(2) tell each descriptor when the device fails,
 # and what the media holds once it works again. test/fsync-errseq.c makes
 # the calls; the device is a dm table swapped under the mounted volume

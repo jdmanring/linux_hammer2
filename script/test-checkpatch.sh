@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # Kernel style, bounded rather than clean.
 #
 # This tree is BSD style, because it carries DragonFly code and tracks
