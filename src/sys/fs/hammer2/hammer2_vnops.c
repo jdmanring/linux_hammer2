@@ -3802,6 +3802,7 @@ static ssize_t
 hammer2_file_read_iter(struct kiocb *iocb, struct iov_iter *to)
 {
 	hammer2_inode_t *ip = VTOI(file_inode(iocb->ki_filp));
+	ssize_t done, n;
 	int error;
 
 	if (hammer2_lease_down(ip->pmp))
@@ -3813,7 +3814,21 @@ hammer2_file_read_iter(struct kiocb *iocb, struct iov_iter *to)
 	error = hammer2_inode_revalidate(file_inode(iocb->ki_filp), 0);	/* Linux */
 	if (error)
 		return (hammer2_vfs_errno(error));
-	return (generic_file_read_iter(iocb, to));
+	if (iocb->ki_flags & (IOCB_NOWAIT | IOCB_NOIO | IOCB_WAITQ))
+		return (generic_file_read_iter(iocb, to));
+
+	/* What is cached first, as gfs2_file_read_iter() does. */
+	iocb->ki_flags |= IOCB_NOIO;
+	done = generic_file_read_iter(iocb, to);
+	iocb->ki_flags &= ~IOCB_NOIO;
+	if (iov_iter_count(to) == 0 || (done < 0 && done != -EAGAIN) ||
+	    (done >= 0 && iocb->ki_pos >= i_size_read(file_inode(
+	    iocb->ki_filp))))
+		return (done);
+	hammer2_read_random(iocb->ki_filp, iocb->ki_pos, iov_iter_count(to));
+	n = generic_file_read_iter(iocb, to);
+
+	return (done > 0 ? done + max_t(ssize_t, n, 0) : n);
 }
 
 static ssize_t

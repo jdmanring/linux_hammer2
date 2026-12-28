@@ -1660,6 +1660,76 @@ hammer2_ra_block_folio(struct readahead_control *rac, hammer2_chain_t **chainp)
 }
 
 /*
+ * Linux: put block in the cache at first and read it, by its chain.  The
+ * reference on both ends here.
+ */
+static int
+hammer2_block_read(struct address_space *mapping, struct folio *block,
+    pgoff_t first, hammer2_chain_t *chain, struct hammer2_ra_work *w)
+{
+	LIST_HEAD(blocks);
+	int error;
+
+	error = filemap_add_folio(mapping, block, first,
+	    readahead_gfp_mask(mapping));
+	if (error == 0) {
+		folio_batch_init(&w->siblings);
+		hammer2_ra_add(&blocks, w, block, folio_pos(block));
+		w->chain = chain;
+		hammer2_ra_lookup(VTOI(mapping->host), &blocks);
+		hammer2_ra_read(w);
+	} else {
+		hammer2_chain_drop(chain);
+		kfree(w);
+	}
+	folio_put(block);
+
+	return (error);
+}
+
+/*
+ * Linux: a read of count bytes at pos met a part of the file that is not
+ * cached.  Where it is a random one, which page_cache_sync_ra() would read as
+ * it is, the block's folio goes into the cache here: the kernel would put
+ * pages there that hammer2_ra_block_folio() takes out again.  Whatever does
+ * not come to a folio here is left to the kernel's way.
+ */
+void
+hammer2_read_random(struct file *file, loff_t pos, size_t count)
+{
+	struct address_space *mapping = file->f_mapping;
+	const pgoff_t mask = (HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1;
+	pgoff_t index = pos >> PAGE_SHIFT;
+	pgoff_t end = DIV_ROUND_UP(pos + count, PAGE_SIZE);
+	struct hammer2_ra_work *w;
+	hammer2_chain_t *chain;
+	struct folio *block;
+	unsigned int nofs;
+
+	if ((file->f_mode & FMODE_RANDOM) == 0 && (index == 0 ||
+	    index - ((pgoff_t)file->f_ra.prev_pos >> PAGE_SHIFT) <= 1 ||
+	    ((index & mask) == 0 && filemap_range_has_page(mapping,
+	    pos - PAGE_SIZE, pos - PAGE_SIZE))))
+		return;
+
+	filemap_invalidate_lock_shared(mapping);
+	nofs = memalloc_nofs_save();
+	block = hammer2_block_folio(mapping, index, end, &chain);
+	if (block) {
+		w = kmalloc_obj(*w, GFP_NOFS);
+		if (w) {
+			hammer2_block_read(mapping, block, index & ~mask,
+			    chain, w);
+		} else {
+			hammer2_chain_drop(chain);
+			folio_put(block);
+		}
+	}
+	memalloc_nofs_restore(nofs);
+	filemap_invalidate_unlock_shared(mapping);
+}
+
+/*
  * Linux: a big folio comes here only after its readahead failed, one bad
  * block being enough for that.  It is dropped and the caller looks again,
  * into a mapping that makes no more of them, so that the blocks around the
@@ -1674,8 +1744,6 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 	struct folio *block;
 	hammer2_chain_t *chain;
 	unsigned int nofs;
-	int error;
-	LIST_HEAD(blocks);
 
 	/*
 	 * A fault under MADV_RANDOM comes here with its one page, and so does
@@ -1692,23 +1760,11 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 	if (w) {
 		first &= ~(pgoff_t)((HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
 		generic_error_remove_folio(mapping, folio);
-		error = filemap_add_folio(mapping, block, first,
-		    readahead_gfp_mask(mapping));
 		folio_unlock(folio);
-		if (error == 0) {
-			folio_batch_init(&w->siblings);
-			hammer2_ra_add(&blocks, w, block, folio_pos(block));
-			w->chain = chain;
-			hammer2_ra_lookup(VTOI(mapping->host), &blocks);
-			hammer2_ra_read(w);
-		} else {
-			if (error == -ENOMEM)
-				hammer2_mapping_lower_folios(mapping,
-				    HAMMER2_PBUFRADIX - 1);
-			hammer2_chain_drop(chain);
-			kfree(w);
-		}
-		folio_put(block);
+		if (hammer2_block_read(mapping, block, first, chain, w) ==
+		    -ENOMEM)
+			hammer2_mapping_lower_folios(mapping,
+			    HAMMER2_PBUFRADIX - 1);
 		memalloc_nofs_restore(nofs);
 		return (AOP_TRUNCATED_PAGE);
 	}
