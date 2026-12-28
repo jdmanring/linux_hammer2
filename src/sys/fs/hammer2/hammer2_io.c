@@ -2046,7 +2046,8 @@ hammer2_io_hash_cleanup(hammer2_dev_t *hmp, int dio_limit)
  * periodic writeback or when the device is closed at unmount, so the
  * device mapping is emptied without writing it, as a removed device's
  * is.  A dio still holding a folio keeps the memory; a later read
- * comes from the media, which is the state the last good sync left.
+ * comes from the media, and one of a block that never got there is an
+ * error (hammer2_chain_load_data()).
  * Called from ->sync_fs and before the device closes.
  */
 void

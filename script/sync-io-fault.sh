@@ -290,7 +290,10 @@ dmesg | grep -A10 'FAULT_INJECTION: forcing' | grep -E 'hammer2' | head -4 | sed
 
 # The criterion, both halves: is the media the port already wrote still
 # readable, and did the port fail clearly rather than wedge?
-echo "files-after $(ls /mnt/h2a/set 2>/dev/null | wc -l)"
+# A stopped volume may refuse to list a directory that changed since its last
+# commit.  It may not list it short and say nothing.
+ls /mnt/h2a/set > /tmp/h2a-set 2>/dev/null; echo "list-status $?"
+echo "files-after $(wc -l < /tmp/h2a-set)"
 bad=0
 i=0; while [ $i -lt 200 ]; do
 	head -c 1 /mnt/h2a/set/f$i >/dev/null 2>&1 || bad=$((bad + 1))
@@ -298,6 +301,16 @@ i=0; while [ $i -lt 200 ]; do
 done
 echo "unreadable-base $bad"
 umount /mnt/h2a && echo "umount-ok" || echo "umount-failed"
+# And what the last commit left is there once it is mounted anew.
+mount -t hammer2 /dev/vdb@ROOT /mnt/h2a && {
+	again=0
+	i=0; while [ $i -lt 200 ]; do
+		[ "$(head -c 4096 /mnt/h2a/set/f$i 2>/dev/null | wc -c)" = 4096 ] &&
+			again=$((again + 1))
+		i=$((i + 1))
+	done
+	echo "files-again $again"
+	umount /mnt/h2a || echo "umount-failed"; }
 sync
 sleep 6
 if echo scan > /sys/kernel/debug/kmemleak 2>/dev/null && echo scan > /sys/kernel/debug/kmemleak; then
@@ -393,8 +406,12 @@ printf '%s\n' "$out" | sed -n 's/^  trace: /  trace: /p'
 # The criterion: what the port wrote before the fault is still whole, and the
 # port failed rather than wedged.
 base=$(val files-after)
-[ "${base:-0}" -ge 200 ] 2>/dev/null
-check "the set written before the fault is still there" $? "${base:-none} file(s), 200 written"
+ls=$(val list-status)
+{ [ "${base:-0}" -ge 200 ] && [ "$ls" = 0 ]; } 2>/dev/null || [ "${ls:-0}" -gt 0 ] 2>/dev/null
+check "the stopped volume lists the set whole or says that it cannot" $? "${base:-none} name(s) of 200, ls exit ${ls:-none}"
+again=$(val files-again)
+[ "${again:-0}" = 200 ]
+check "the set written before the fault is there after a new mount" $? "${again:-none} file(s) whole, 200 written"
 u=$(val unreadable-base)
 [ "${u:-1}" = 0 ]
 check "every file written before the fault still reads" $? "${u:-none} unreadable"
