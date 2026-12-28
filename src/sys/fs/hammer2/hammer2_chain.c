@@ -44,6 +44,8 @@
 static void hammer2_base_insert_run(hammer2_chain_t *, hammer2_blockref_t *,
     int, const hammer2_blockref_t *, int);	/* Linux */
 static int hammer2_base_squeeze(hammer2_blockref_t *, int);	/* Linux */
+static void hammer2_base_delete_run(hammer2_chain_t *, hammer2_blockref_t *,
+    int, int);	/* Linux */
 static hammer2_chain_t *hammer2_chain_create_indirect(hammer2_chain_t *,
     hammer2_key_t, int, hammer2_tid_t, int, int, int *);
 static int hammer2_chain_delete_obref(hammer2_chain_t *, hammer2_chain_t *,
@@ -4139,30 +4141,48 @@ done:
 }
 
 /*
- * XXX Linux: move (bref), which no chain is in memory for, from (from)'s table
- * to (to)'s.  Upstream makes a chain for each entry a split or a collapse
- * moves, takes it out of one tree and one table, puts it into the others and
- * frees it, all to copy these 128 bytes.
+ * XXX Linux: move (bref), an entry of (from)'s table which no chain is in
+ * memory for, to (to)'s, and with it the ones behind it: up to (key_end), an
+ * empty one, one with a chain, or as many as (to) has room for.  Returns the
+ * key after the last.  Upstream makes a chain for each entry a split or a
+ * collapse moves, takes it out of one tree and one table, puts it into the
+ * others and frees it, all to copy these 128 bytes.
  *
  * Both chains are locked alone and modified, with (to) counted and with room.
  * The caller holds the core of each that another thread can reach.
  */
-static void
-hammer2_chain_move_bref(hammer2_chain_t *from, hammer2_chain_t *to,
-    hammer2_blockref_t *bref)
+static hammer2_key_t
+hammer2_chain_move_run(hammer2_chain_t *from, hammer2_chain_t *to,
+    hammer2_blockref_t *bref, hammer2_key_t key_end)
 {
-	hammer2_blockref_t *base;
-	int count;
+	hammer2_blockref_t *base, *tbase;
+	hammer2_chain_t *sub;
+	hammer2_key_t key_next = 0;
+	int count, tcount, i, n;
 
+	sub = hammer2_chain_find(from, &key_next, bref->key, key_end);
+	if (sub)
+		key_end = sub->bref.key - 1;
 	base = hammer2_chain_base_and_count(from, &count);
-	hammer2_base_delete(from, base, count, NULL, bref);
-	atomic_add_int(&from->core.live_count, -1);
+	tbase = hammer2_chain_base_and_count(to, &tcount);
+	i = bref - base;
+	count = min(count - i, tcount - (int)to->core.live_count);
+	for (n = 1; n < count &&
+	    bref[n].type != HAMMER2_BREF_TYPE_EMPTY &&
+	    bref[n].key <= key_end; ++n)
+		;
+	key_next = bref[n - 1].key +
+	    ((hammer2_key_t)1 << bref[n - 1].keybits);
+
+	hammer2_base_insert_run(to, tbase, tcount, bref, n);
+	atomic_add_int(&to->core.live_count, n);
+	++to->core.generation;
+
+	hammer2_base_delete_run(from, base, i, n);
+	atomic_add_int(&from->core.live_count, -n);
 	++from->core.generation;
 
-	base = hammer2_chain_base_and_count(to, &count);
-	hammer2_base_insert(to, base, count, NULL, bref);
-	atomic_add_int(&to->core.live_count, 1);
-	++to->core.generation;
+	return (key_next);
 }
 
 /*
@@ -4677,7 +4697,8 @@ hammer2_chain_create_indirect(hammer2_chain_t *parent, hammer2_key_t create_key,
 		bsave = *bref;
 		/* XXX Linux: (ichain) is out of reach until it is inserted */
 		if (chain == NULL && ichain->core.live_count < icount) {
-			hammer2_chain_move_bref(parent, ichain, &bsave);
+			key_next = hammer2_chain_move_run(parent, ichain, bref,
+			    key_end);
 			goto next_key_spinlocked;
 		}
 		if (chain) {
@@ -4828,7 +4849,7 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 	hammer2_blockref_t *chain_base, *base, *bref, bsave;
 	hammer2_key_t key_next, key_beg, key_end;
 	hammer2_chain_t *sub;
-	int generation, error, i;	/* Linux: i */
+	int generation, error;
 	unsigned int chain_count, count;
 
 	/*
@@ -4992,24 +5013,9 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 		hammer2_chain_countbrefs(parent, base, count);
 	hammer2_spin_ex(&chain->core.spin);
 
-	/*
-	 * XXX Linux: with no child in memory the entries move as one run, to
-	 * where chain's own was.  One at a time, each moved every entry
-	 * after it.
-	 */
-	if (RB_EMPTY(&chain->core.rbtree)) {
-		chain_base = &chain->data->npdata[0];
-		hammer2_spin_ex(&parent->core.spin);
-		i = hammer2_base_squeeze(chain_base, chain->core.live_zero);
-		hammer2_base_insert_run(parent, base, count, chain_base, i);
-		atomic_add_int(&parent->core.live_count, i);
-		atomic_add_int(&chain->core.live_count, -i);
-		bzero(chain_base, i * sizeof(*chain_base));
-		chain->core.live_zero = 0;
-		++parent->core.generation;
-		++chain->core.generation;
-		hammer2_spin_unex(&parent->core.spin);
-	}
+	/* XXX Linux: without its holes, so that the entries move as runs */
+	chain->core.live_zero = hammer2_base_squeeze(&chain->data->npdata[0],
+	    chain->core.live_zero);
 
 	key_next = 0;
 	key_beg = 0;
@@ -5028,7 +5034,8 @@ hammer2_chain_indirect_maintenance(hammer2_chain_t *parent,
 		if (sub == NULL && parent->core.live_count < count) {
 			/* XXX Linux: cores child first, as a delete's */
 			hammer2_spin_ex(&parent->core.spin);
-			hammer2_chain_move_bref(chain, parent, &bsave);
+			key_next = hammer2_chain_move_run(chain, parent, bref,
+			    key_end);
 			hammer2_spin_unex(&parent->core.spin);
 			if (key_next == 0)
 				break;
@@ -5929,46 +5936,11 @@ hammer2_chain_dirents(hammer2_chain_t *parent, hammer2_key_t key,
 	return (n);
 }
 
-/*
- * Locate the specified block array element and delete it.  The element
- * must exist.  The spin lock on the related chain must be held.
- *
- * XXX Linux: (chain) may be NULL, the element is then (obref)'s.
- *
- * NOTE: live_count was adjusted when the chain was deleted, so it does not
- *	 need to be adjusted when we commit the media change.
- */
-void
-hammer2_base_delete(hammer2_chain_t *parent, hammer2_blockref_t *base,
-    int count, hammer2_chain_t *chain, hammer2_blockref_t *obref)
+/* XXX Linux: take an element out of its parent's stats, for the two below */
+static void
+hammer2_base_uncount_elm(hammer2_chain_t *parent,
+    const hammer2_blockref_t *scan, hammer2_chain_t *chain)
 {
-	hammer2_blockref_t *scan, *elm = chain ? &chain->bref : obref;
-	hammer2_key_t key_next;
-	int i;
-
-	/*
-	 * Delete element.  Expect the element to exist.
-	 *
-	 * XXX see caller, flush code not yet sophisticated enough to prevent
-	 *     re-flushed in some cases.
-	 */
-	key_next = 0; /* max range */
-	i = hammer2_base_find(parent, base, count, &key_next, elm->key);
-	scan = &base[i];
-
-	if (i == count || scan->type == HAMMER2_BREF_TYPE_EMPTY ||
-	    scan->key != elm->key ||
-	    ((chain == NULL || (chain->flags & HAMMER2_CHAIN_BLKMAPUPD) == 0) &&
-	    scan->keybits != elm->keybits)) {
-		hpanic("delete %s elm %016llx/%d from %s base %016llx/%d "
-		    "not found at %d/%d",
-		    hammer2_breftype_to_str(elm->type),
-		    (long long)elm->key, elm->keybits,
-		    hammer2_breftype_to_str(base->type),
-		    (long long)base->key, base->keybits, i, count);
-		return;	/* XXX Linux: hpanic returns */
-	}
-
 	/*
 	 * Update stats and zero the entry.
 	 * NOTE: Handle radix == 0 (0 bytes) case.
@@ -6023,7 +5995,68 @@ hammer2_base_delete(hammer2_chain_t *parent, hammer2_blockref_t *base,
 	default:
 		break;
 	}
+}
 
+/* XXX Linux: empty (n) elements in use, from (i) on. */
+static void
+hammer2_base_delete_run(hammer2_chain_t *parent, hammer2_blockref_t *base,
+    int i, int n)
+{
+	int j;
+
+	for (j = i; j < i + n; ++j)
+		hammer2_base_uncount_elm(parent, &base[j], NULL);
+	bzero(&base[i], n * sizeof(*base));
+
+	if (parent->core.live_zero == i + n) {
+		while (--i >= 0 && base[i].type == HAMMER2_BREF_TYPE_EMPTY)
+			;
+		parent->core.live_zero = i + 1;
+	}
+}
+
+/*
+ * Locate the specified block array element and delete it.  The element
+ * must exist.  The spin lock on the related chain must be held.
+ *
+ * XXX Linux: (chain) may be NULL, the element is then (obref)'s.
+ *
+ * NOTE: live_count was adjusted when the chain was deleted, so it does not
+ *	 need to be adjusted when we commit the media change.
+ */
+void
+hammer2_base_delete(hammer2_chain_t *parent, hammer2_blockref_t *base,
+    int count, hammer2_chain_t *chain, hammer2_blockref_t *obref)
+{
+	hammer2_blockref_t *scan, *elm = chain ? &chain->bref : obref;
+	hammer2_key_t key_next;
+	int i;
+
+	/*
+	 * Delete element.  Expect the element to exist.
+	 *
+	 * XXX see caller, flush code not yet sophisticated enough to prevent
+	 *     re-flushed in some cases.
+	 */
+	key_next = 0; /* max range */
+	i = hammer2_base_find(parent, base, count, &key_next, elm->key);
+	scan = &base[i];
+
+	if (i == count || scan->type == HAMMER2_BREF_TYPE_EMPTY ||
+	    scan->key != elm->key ||
+	    ((chain == NULL || (chain->flags & HAMMER2_CHAIN_BLKMAPUPD) == 0) &&
+	    scan->keybits != elm->keybits)) {
+		hpanic("delete %s elm %016llx/%d from %s base %016llx/%d "
+		    "not found at %d/%d",
+		    hammer2_breftype_to_str(elm->type),
+		    (long long)elm->key, elm->keybits,
+		    hammer2_breftype_to_str(base->type),
+		    (long long)base->key, base->keybits, i, count);
+		return;	/* XXX Linux: hpanic returns */
+	}
+
+	/* XXX Linux: apart, for hammer2_base_delete_run() */
+	hammer2_base_uncount_elm(parent, scan, chain);
 	if (obref)
 		*obref = *scan;
 	bzero(scan, sizeof(*scan));
