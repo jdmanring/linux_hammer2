@@ -935,6 +935,11 @@ with spaces and three parenthesized `return`s.
 2,429 to 2,437 with the fourth series: four prototype arguments without a
 name, two lines that begin with spaces and two parenthesized `return`s.
 
+2,437 to 2,460 with the compression series: eight prototype arguments without
+a name, seven lines that begin with spaces, three parenthesized `return`s,
+four arguments of macros that stand in for a function a build leaves out, and
+one macro that holds a list of assembler operands.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

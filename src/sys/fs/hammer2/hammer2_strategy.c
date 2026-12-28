@@ -3022,6 +3022,7 @@ hammer2_compress_again(const char *data, char *buf, int pblksize, int size,
 		if (n) {
 			memcpy(buf, room, n);
 			size = n;
+			/* a count to read by, which may miss one */
 			data_race(++hammer2_comp_again);
 		}
 	}
@@ -3156,6 +3157,7 @@ hammer2_compress_join(hammer2_inode_t *ip, hammer2_key_t lbase,
 	if (size) {
 		memcpy(buf, st->out, out);
 		size += out;
+		/* a count to read by, which may miss one */
 		data_race(++hammer2_comp_joined);
 #if defined(HAMMER2_LOCKDEBUG)
 		char *back = hmalloc(HAMMER2_PBUFSIZE, M_HAMMER2, M_WAITOK);
@@ -3354,7 +3356,7 @@ hammer2_compress_ahead(hammer2_inode_t *ip, const void **run, unsigned int n,
 	    clamp(READ_ONCE(hammer2_comp_tasks), 1U, HAMMER2_COMP_TASKS));
 	if (helpers < 2)
 		return;
-	cs = kmalloc(sizeof(*cs), GFP_NOFS | __GFP_NOWARN);
+	cs = kmalloc_obj(*cs, GFP_NOFS | __GFP_NOWARN);
 	if (cs == NULL)
 		return;
 	cs->ip = ip;
