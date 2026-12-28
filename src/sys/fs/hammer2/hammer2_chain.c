@@ -294,7 +294,7 @@ hammer2_chain_data_moved(hammer2_chain_t *chain)
 {
 	if (chain->pmp && (chain->bref.type == HAMMER2_BREF_TYPE_DATA ||
 	    chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT)) {
-		smp_mb__before_atomic();
+		smp_mb__before_atomic();	/* pairs with hammer2_ra_find() */
 		atomic_inc(&chain->pmp->data_gen);
 	}
 }
