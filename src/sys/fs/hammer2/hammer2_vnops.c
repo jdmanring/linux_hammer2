@@ -2679,6 +2679,8 @@ hammer2_filemap_fault(struct vm_fault *vmf)
 {
 	if (hammer2_file_gone(vmf->vma->vm_file))
 		return (VM_FAULT_SIGBUS);
+	if (hammer2_fault_window(vmf))
+		return (VM_FAULT_MAJOR | VM_FAULT_RETRY);
 	return (filemap_fault(vmf));
 }
 

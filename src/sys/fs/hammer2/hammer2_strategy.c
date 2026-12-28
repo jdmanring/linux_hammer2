@@ -1909,14 +1909,60 @@ hammer2_block_read(struct address_space *mapping, struct folio *block,
 }
 
 /*
+ * Linux: read size pages from start in folios of a block, the end of the file
+ * in smaller ones as page_cache_ra_order() has it.  What is cached there is
+ * passed over.  mark is the page whose folio starts the window after this one.
+ * The mapping's invalidate lock is held.
+ */
+static void
+hammer2_window_read(struct file *file, pgoff_t start, pgoff_t size,
+    pgoff_t mark)
+{
+	struct address_space *mapping = file->f_mapping;
+	const unsigned int order = HAMMER2_PBUFRADIX - PAGE_SHIFT;
+	pgoff_t limit = (i_size_read(mapping->host) - 1) >> PAGE_SHIFT;
+	DEFINE_READAHEAD(rac, file, &file->f_ra, mapping, start);
+	struct folio *folio;
+	unsigned int o;
+	int error = 0;
+
+	if (limit < start + size)
+		mark = ULONG_MAX;	/* it ends the file */
+	limit = min(limit, start + size - 1);
+	for (; start <= limit && error != -ENOMEM; start += 1UL << o) {
+		o = start & ((1UL << order) - 1) ? __ffs(start) : order;
+		while (start + (1UL << o) - 1 > limit)
+			o--;
+		folio = filemap_alloc_folio(readahead_gfp_mask(mapping), o,
+		    NULL);
+		if (folio == NULL)
+			break;
+		if (start == mark)
+			folio_set_readahead(folio);
+		error = filemap_add_folio(mapping, folio, start,
+		    readahead_gfp_mask(mapping));
+		if (error == 0) {
+			rac._nr_pages += 1U << o;
+			continue;
+		}
+		folio_put(folio);
+		if (readahead_count(&rac))
+			hammer2_readahead(&rac);
+		rac._index = start + (1UL << o);
+	}
+	if (readahead_count(&rac))
+		hammer2_readahead(&rac);
+}
+
+/*
  * Linux: the window of a read from index up to end, none of it cached.
  *
  * The kernel makes a stream's first window, and every read it takes for a
  * random one, of single pages (page_cache_sync_ra()).  A file of a few
  * hundred kilobytes has no other window.  The media is checked a block at a
  * time, so sixteen pages for each cost the check of a block in pieces and
- * their places in the cache.  Here a block has one folio, the end of the file
- * smaller ones as in page_cache_ra_order(), and whole blocks are read.
+ * their places in the cache.  Here a block has one folio, and whole blocks
+ * are read.
  *
  * A stream reads on past end.  One that asks for less than a block may want
  * the head of the file alone: it gets one block and nothing beside it, and
@@ -1929,14 +1975,11 @@ hammer2_read_window(struct file *file, pgoff_t index, pgoff_t end, bool stream)
 	struct address_space *mapping = file->f_mapping;
 	struct file_ra_state *ra = &file->f_ra;
 	const pgoff_t per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
-	const unsigned int order = HAMMER2_PBUFRADIX - PAGE_SHIFT;
 	const pgoff_t max = round_down(ra->ra_pages, per);
-	pgoff_t start = round_down(index, per), limit, mark = ULONG_MAX, size;
-	DEFINE_READAHEAD(rac, file, ra, mapping, 0);
-	struct folio *folio;
-	unsigned int o;
+	pgoff_t start = round_down(index, per), mark = ULONG_MAX, size;
 
-	if (max == 0 || mapping_max_folio_order(mapping) < order)
+	if (max == 0 || mapping_max_folio_order(mapping) <
+	    HAMMER2_PBUFRADIX - PAGE_SHIFT)
 		return;
 	if (index > start && filemap_range_has_page(mapping,
 	    (loff_t)start << PAGE_SHIFT, ((loff_t)index << PAGE_SHIFT) - 1))
@@ -1952,39 +1995,82 @@ hammer2_read_window(struct file *file, pgoff_t index, pgoff_t end, bool stream)
 		ra->start = start;
 		ra->size = size;
 		ra->async_size = 0;
-		ra->order = order;
+		ra->order = HAMMER2_PBUFRADIX - PAGE_SHIFT;
 		if (size > per) {
 			mark = min(round_up(end, per),
 			    round_down(start + size / 2, per));
 			ra->async_size = start + size - mark;
 		}
 	}
-	limit = (i_size_read(mapping->host) - 1) >> PAGE_SHIFT;
-	if (limit < start + size)
-		mark = ULONG_MAX;	/* it ends the file */
-	limit = min(limit, start + size - 1);
+	hammer2_window_read(file, start, size, mark);
+}
 
-	rac._index = start;
-	while (start <= limit) {
-		o = start & (per - 1) ? __ffs(start) : order;
-		while (start + (1UL << o) - 1 > limit)
-			o--;
-		folio = filemap_alloc_folio(readahead_gfp_mask(mapping), o,
-		    NULL);
-		if (folio == NULL)
-			break;
-		if (start == mark)
-			folio_set_readahead(folio);
-		if (filemap_add_folio(mapping, folio, start,
-		    readahead_gfp_mask(mapping))) {
-			folio_put(folio);
-			break;
-		}
-		rac._nr_pages += 1U << o;
-		start += 1UL << o;
+/*
+ * Linux: the window of a fault that finds its page not cached.
+ *
+ * It is the one do_sync_mmap_readahead() would read, made of folios of a
+ * block and not of single pages, for the reasons above.  The fault's lock is
+ * let go for it as there: true says so, and the fault is to be retried, which
+ * it is once.  A file that misses often is left to the kernel, which stops
+ * reading around.
+ */
+bool
+hammer2_fault_window(struct vm_fault *vmf)
+{
+	struct vm_area_struct *vma = vmf->vma;
+	struct file *file = vma->vm_file;
+	struct address_space *mapping = file->f_mapping;
+	struct file_ra_state *ra = &file->f_ra;
+	const pgoff_t per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
+	const pgoff_t size = round_down(ra->ra_pages, per);
+	pgoff_t index = vmf->pgoff, start = round_down(index, per), end;
+	loff_t pos = (loff_t)index << PAGE_SHIFT;
+	unsigned short miss = READ_ONCE(ra->mmap_miss);
+	struct folio *folio;
+	unsigned int nofs;
+
+	if (!fault_flag_allow_retry_first(vmf->flags) ||
+	    (vmf->flags & FAULT_FLAG_RETRY_NOWAIT) || size == 0 ||
+	    (vma->vm_flags & (VM_RAND_READ | VM_HUGEPAGE)) ||
+	    mapping_max_folio_order(mapping) < HAMMER2_PBUFRADIX - PAGE_SHIFT ||
+	    pos >= i_size_read(mapping->host) ||
+	    filemap_range_has_page(mapping, pos, pos))
+		return (false);
+
+	end = start + size;
+	if ((vma->vm_flags & (VM_SEQ_READ | VM_EXEC)) == 0) {
+		if (miss >= 100)	/* mm/filemap.c, MMAP_LOTSAMISS */
+			return (false);
+		WRITE_ONCE(ra->mmap_miss, miss + 1);
+		start -= min(start, round_down(size / 2, per));
+		end = start + size;
+	} else if (vma->vm_flags & VM_EXEC) {
+		end = min(end, round_up(vma_end_pgoff(vma), per));
 	}
-	if (readahead_count(&rac))
-		hammer2_readahead(&rac);
+	ra->start = start;
+	ra->size = end - start;
+	ra->async_size = vma->vm_flags & VM_EXEC ? 0 :
+	    round_up(size / 4, per);
+	ra->order = HAMMER2_PBUFRADIX - PAGE_SHIFT;
+
+	count_vm_event(PGMAJFAULT);	/* a memory group has no exported one */
+	get_file(file);
+	release_fault_lock(vmf);	/* vma is gone from here on */
+	filemap_invalidate_lock_shared(mapping);
+	nofs = memalloc_nofs_save();
+	hammer2_window_read(file, start, end - start, ra->async_size ?
+	    end - ra->async_size : ULONG_MAX);
+	memalloc_nofs_restore(nofs);
+	filemap_invalidate_unlock_shared(mapping);
+
+	/* Waited for here, where no lock of the address space is held. */
+	folio = filemap_get_folio(mapping, index);
+	if (!IS_ERR(folio)) {
+		folio_wait_locked_killable(folio);
+		folio_put(folio);
+	}
+	fput(file);
+	return (true);
 }
 
 /*

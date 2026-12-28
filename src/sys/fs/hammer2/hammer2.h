@@ -2315,6 +2315,7 @@ void hammer2_xop_ipcluster(hammer2_xop_t *, void *, int);
 void hammer2_xop_readdir(hammer2_xop_t *, void *, int);
 int hammer2_read_folio(struct file *, struct folio *);	/* Linux */
 void hammer2_read_random(struct file *, loff_t, size_t);	/* Linux */
+bool hammer2_fault_window(struct vm_fault *);	/* Linux */
 void hammer2_folio_dirty(struct folio *, size_t, size_t);	/* Linux */
 bool hammer2_dirty_folio(struct address_space *, struct folio *);	/* Linux */
 void hammer2_invalidate_folio(struct folio *, size_t, size_t);	/* Linux */
