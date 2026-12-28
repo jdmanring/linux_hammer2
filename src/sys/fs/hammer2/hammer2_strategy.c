@@ -969,7 +969,10 @@ struct hammer2_ra_work {
 	loff_t lbase;			/* its position, or its block's */
 	struct folio_batch siblings;	/* the rest of the folio's block */
 	hammer2_chain_t *chain;		/* a reference, or NULL */
+	struct block_device *bdev;	/* NULL if not read directly */
+	sector_t sector;		/* where the block starts on it */
 	uint64_t check;			/* the blockref's, of a direct read */
+	blk_status_t status;		/* its bio's */
 	/*
 	 * Direct reads side by side in a window are checked together: the
 	 * first holds the others and how many bios are still out.
@@ -979,7 +982,8 @@ struct hammer2_ra_work {
 	unsigned int npeer;
 	atomic_t out;
 	bool good;			/* its check code was found equal */
-	struct bio bio;			/* bi_bdev set for a direct read */
+	struct hammer2_ra_work *on;	/* whose bio reads it: w or a peer */
+	struct bio bio;
 	struct bio_vec bvecs[HAMMER2_PBUFSIZE >> PAGE_SHIFT];
 };
 
@@ -1225,7 +1229,7 @@ hammer2_ra_direct_good(struct hammer2_ra_work *w)
 	struct xxh64_state st;
 	unsigned int i;
 
-	if (w->bio.bi_status)
+	if (w->status)
 		return (0);
 	if (folio_size(w->folio) >= HAMMER2_PBUFSIZE)
 		return (XXH64(hammer2_ra_block(w), HAMMER2_PBUFSIZE,
@@ -1244,7 +1248,7 @@ hammer2_ra_finish(struct hammer2_ra_work *w)
 {
 	unsigned int i;
 
-	if (w->bio.bi_bdev && (w->good || hammer2_ra_direct_good(w))) {
+	if (w->bdev && (w->good || hammer2_ra_direct_good(w))) {
 		hammer2_read_done(w->folio, w->lbase, 0);
 		for (i = 0; i < folio_batch_count(&w->siblings); i++)
 			hammer2_read_done(w->siblings.folios[i],
@@ -1252,7 +1256,7 @@ hammer2_ra_finish(struct hammer2_ra_work *w)
 	} else {
 		hammer2_read_block(w->folio, w->lbase, &w->siblings, w->chain);
 	}
-	if (w->bio.bi_bdev)
+	if (w->bdev && w->on == w)
 		bio_uninit(&w->bio);
 	kfree(w);
 }
@@ -1270,10 +1274,13 @@ hammer2_ra_direct_check(struct hammer2_ra_work **peer, unsigned int n)
 	uint64_t check[HAMMER2_XXH_LANES];
 	unsigned int i, nlane = 0;
 
-	for (i = 0; i < n; i++)
-		if (peer[i]->bio.bi_status == 0 &&
+	/* Taken first: the bio of a block goes with the block it lies in. */
+	for (i = 0; i < n; i++) {
+		peer[i]->status = peer[i]->on->bio.bi_status;
+		if (peer[i]->status == 0 &&
 		    folio_size(peer[i]->folio) >= HAMMER2_PBUFSIZE)
 			lane[nlane++] = peer[i];
+	}
 	if (nlane < 3)
 		return;
 	for (i = 0; i < HAMMER2_XXH_LANES; i++)
@@ -1318,7 +1325,7 @@ hammer2_ra_end_io(struct bio *bio)
 }
 
 /*
- * Linux: fill w's bio for the block chain holds, if that block can be read
+ * Linux: note where the block bref names lies, if that block can be read
  * straight into w's folios: whole, stored as it is, under the default check
  * code, flushed, and nowhere in this host's memory.  A block still in the
  * device mapping may be newer there than on the media, and one held in a
@@ -1364,16 +1371,50 @@ hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_dev_t *hmp,
 	}
 
 	w->check = bref->check.xxhash64.value;
-	bio_init(&w->bio, file_bdev(vol->dev->bdev_file), w->bvecs,
-	    ARRAY_SIZE(w->bvecs), REQ_OP_READ | REQ_RAHEAD);
-	w->bio.bi_iter.bi_sector = (pbase - vol->offset) >> SECTOR_SHIFT;
-	bio_add_folio_nofail(&w->bio, w->folio, min_t(size_t,
+	w->bdev = file_bdev(vol->dev->bdev_file);
+	w->sector = (pbase - vol->offset) >> SECTOR_SHIFT;
+	hammer2_inc_iostat(&hmp->iostat_read, bref->type, HAMMER2_PBUFSIZE);
+}
+
+/* Is w's block the next on the media after on's bio, with room for it there? */
+static bool
+hammer2_ra_follows(struct hammer2_ra_work *w, struct hammer2_ra_work *on)
+{
+	return (w->bdev == on->bdev && w->sector == bio_end_sector(&on->bio) &&
+	    on->bio.bi_vcnt + 1 + folio_batch_count(&w->siblings) <=
+	    ARRAY_SIZE(on->bvecs));
+}
+
+/* Put w's folios on the bio of on, which is made here when it is w's own. */
+static void
+hammer2_ra_fill(struct hammer2_ra_work *w, struct hammer2_ra_work *on)
+{
+	unsigned int i;
+
+	w->on = on;
+	if (on == w) {
+		bio_init(&w->bio, w->bdev, w->bvecs, ARRAY_SIZE(w->bvecs),
+		    REQ_OP_READ | REQ_RAHEAD);
+		w->bio.bi_iter.bi_sector = w->sector;
+	}
+	bio_add_folio_nofail(&on->bio, w->folio, min_t(size_t,
 	    folio_size(w->folio), HAMMER2_PBUFSIZE),
 	    w->lbase - folio_pos(w->folio));
 	for (i = 0; i < folio_batch_count(&w->siblings); i++)
-		bio_add_folio_nofail(&w->bio, w->siblings.folios[i],
+		bio_add_folio_nofail(&on->bio, w->siblings.folios[i],
 		    folio_size(w->siblings.folios[i]), 0);
-	hammer2_inc_iostat(&hmp->iostat_read, bref->type, HAMMER2_PBUFSIZE);
+}
+
+/* Read the one block of w in this thread. */
+static void
+hammer2_ra_read(struct hammer2_ra_work *w)
+{
+	if (w->bdev) {
+		hammer2_ra_fill(w, w);
+		hammer2_bio_wait(&w->bio);
+		w->status = w->bio.bi_status;
+	}
+	hammer2_ra_finish(w);
 }
 
 /* The same through the block's chain, locked: not what only memory holds. */
@@ -1388,7 +1429,7 @@ hammer2_ra_direct_chain(struct hammer2_ra_work *w, hammer2_chain_t *chain)
 
 /*
  * Linux: look the window's blocks up in one walk of the file's chains and
- * fill the bios of those that can be read directly.  The inode lock is let
+ * note those that can be read directly.  The inode lock is let
  * go before any block is read: hammer2_read_block() takes it again, and a
  * second shared hold would wait behind a writer queued on the first.
  */
@@ -1425,7 +1466,7 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 		if ((chain->flags & HAMMER2_CHAIN_DELETED) == 0)
 			hammer2_ra_direct_chain(w, chain);
 		hammer2_chain_unlock(chain);
-		if (w->bio.bi_bdev) {
+		if (w->bdev) {
 			w->chain = NULL;
 			hammer2_chain_drop(chain);
 		}
@@ -1448,7 +1489,7 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 		/* The block before it left parent at the table of both. */
 		if (hammer2_chain_peek(parent, lbase, &bref)) {
 			hammer2_ra_direct(w, parent->hmp, &bref);
-			if (w->bio.bi_bdev)
+			if (w->bdev)
 				continue;
 		}
 		chain = hammer2_chain_lookup(&parent, &key_dummy, lbase, lbase,
@@ -1456,7 +1497,7 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 		if (chain) {
 			hammer2_ra_direct_chain(w, chain);
 			hammer2_chain_unlock(chain);
-			if (w->bio.bi_bdev)
+			if (w->bdev)
 				hammer2_chain_drop(chain);
 			else
 				w->chain = chain;
@@ -1478,7 +1519,7 @@ hammer2_ra_add(struct list_head *blocks, struct hammer2_ra_work *w,
 	INIT_WORK(&w->work, hammer2_ra_work_fn);
 	w->folio = folio;
 	w->lbase = lbase;
-	w->bio.bi_bdev = NULL;
+	w->bdev = NULL;
 	w->chain = NULL;
 	w->npeer = 0;
 	w->good = false;
@@ -1637,9 +1678,7 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 			hammer2_ra_add(&blocks, w, block, folio_pos(block));
 			w->chain = chain;
 			hammer2_ra_lookup(VTOI(mapping->host), &blocks);
-			if (w->bio.bi_bdev)
-				hammer2_bio_wait(&w->bio);
-			hammer2_ra_finish(w);
+			hammer2_ra_read(w);
 		} else {
 			if (error == -ENOMEM)
 				hammer2_mapping_lower_folios(mapping,
@@ -1668,7 +1707,7 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 void
 hammer2_readahead(struct readahead_control *rac)
 {
-	struct hammer2_ra_work *w, *tmp, *lead = NULL;
+	struct hammer2_ra_work *w, *tmp, *lead = NULL, *on = NULL;
 	struct folio_batch here, *fb;
 	struct folio *folio, *next;
 	hammer2_chain_t *chain = NULL;
@@ -1745,14 +1784,25 @@ hammer2_readahead(struct readahead_control *rac)
 		return;
 	hammer2_ra_lookup(VTOI(rac->mapping->host), &blocks);
 
-	list_for_each_entry(w, &blocks, entry) {
-		if (inline_read || w->bio.bi_bdev == NULL)
+	/*
+	 * A block that goes with another's bio leaves the list: it is freed
+	 * with its group, which waits for the bios still on the list alone.
+	 */
+	list_for_each_entry_safe(w, tmp, &blocks, entry) {
+		if (inline_read || w->bdev == NULL)
 			continue;
-		if (lead == NULL || lead->npeer == hammer2_ra_lanes)
-			lead = w;
+		if (lead == NULL || lead->npeer == hammer2_ra_lanes) {
+			lead = on = w;
+			atomic_set(&lead->out, 1);
+		} else if (hammer2_ra_follows(w, on)) {
+			list_del(&w->entry);
+		} else {
+			on = w;
+			atomic_inc(&lead->out);
+		}
+		hammer2_ra_fill(w, on);
 		w->lead = lead;
 		lead->peer[lead->npeer++] = w;
-		atomic_set(&lead->out, lead->npeer);
 	}
 
 	/* Past its submission or its queueing w is another CPU's. */
@@ -1760,10 +1810,8 @@ hammer2_readahead(struct readahead_control *rac)
 		blk_start_plug(&plug);
 	list_for_each_entry_safe(w, tmp, &blocks, entry) {
 		if (inline_read) {
-			if (w->bio.bi_bdev)
-				hammer2_bio_wait(&w->bio);
-			hammer2_ra_finish(w);
-		} else if (w->bio.bi_bdev) {
+			hammer2_ra_read(w);
+		} else if (w->bdev) {
 			w->bio.bi_end_io = hammer2_ra_end_io;
 			submit_bio(&w->bio);
 		} else {
