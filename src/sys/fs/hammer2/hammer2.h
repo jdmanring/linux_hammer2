@@ -898,6 +898,15 @@ struct hammer2_xop_flush {
 };
 
 struct folio_batch;	/* Linux */
+/*
+ * Linux: the index block a writeback last wrote a block under, referenced and
+ * not locked, and the file's chain it was found from.
+ */
+struct hammer2_wcursor {
+	hammer2_chain_t		*root;
+	hammer2_chain_t		*index;
+};
+
 struct hammer2_xop_strategy {
 	hammer2_xop_head_t	head;
 	hammer2_key_t		lbase;
@@ -915,6 +924,7 @@ struct hammer2_xop_strategy {
 	bool			waited;		/* Linux: an fsync's or a sync's */
 	uint64_t		sum;		/* Linux: XXH64() of the block, or 0 */
 	u32			parts;		/* Linux: hammer2_folio_unmap()'s */
+	struct hammer2_wcursor	*cur;		/* Linux: the writeback's, or NULL */
 };
 
 struct hammer2_xop_bmap {

@@ -4240,12 +4240,12 @@ module_param_named(write_except, hammer2_write_except, int, 0644);
  * Linux: start the write of the block at pos, from folio or, where block is
  * set, from that.  held says the caller has the file's order, sum is the
  * block's (hammer2_write_sums()) or 0, parts names what of it has changed or
- * is 0.
+ * is 0, cur is the writeback's or NULL.
  */
 static void
 hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
     int pblksize, struct folio_batch *siblings, char *block, int held,
-    bool waited, uint64_t sum, u32 parts)
+    bool waited, uint64_t sum, u32 parts, struct hammer2_wcursor *cur)
 {
 	hammer2_xop_strategy_t *xop;
 
@@ -4261,6 +4261,7 @@ hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
 	xop->waited = waited;
 	xop->sum = sum;
 	xop->parts = parts;
+	xop->cur = cur;
 	xop->lbase = pos;
 	/* the descriptor takes the order, or the caller holds it */
 	hammer2_xop_start_except(&xop->head,
@@ -4276,7 +4277,8 @@ hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
  * It is not touched here once its last block is sent.
  */
 static void
-hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited)
+hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited,
+    struct hammer2_wcursor *cur)
 {
 	loff_t pos = folio_pos(folio), end;
 	const void *run[HAMMER2_XXH_LANES];
@@ -4302,7 +4304,7 @@ hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited)
 		end = pos + ((loff_t)__ffs(map) << HAMMER2_PBUFRADIX);
 		hammer2_write_block(ip, folio, end,
 		    hammer2_calc_physical(ip, end), NULL, NULL, 0, waited,
-		    sum[i % HAMMER2_XXH_LANES], 0);
+		    sum[i % HAMMER2_XXH_LANES], 0, cur);
 	}
 }
 
@@ -4315,6 +4317,7 @@ struct hammer2_wbatch {
 	struct folio	*folio[HAMMER2_XXH_LANES];
 	u32		parts[HAMMER2_XXH_LANES];
 	unsigned int	n;
+	struct hammer2_wcursor cur;
 };
 
 static void
@@ -4335,7 +4338,7 @@ hammer2_write_batch(hammer2_inode_t *ip, struct hammer2_wbatch *b, bool waited)
 		pos = folio_pos(b->folio[i]);
 		hammer2_write_block(ip, b->folio[i], pos,
 		    hammer2_calc_physical(ip, pos), NULL, NULL, 0, waited,
-		    sum[i], b->parts[i]);
+		    sum[i], b->parts[i], &b->cur);
 	}
 	b->n = 0;
 }
@@ -4414,7 +4417,7 @@ hammer2_writepages(struct address_space *mapping,
 		}
 		hammer2_write_batch(ip, &batch, waited);
 		if (hammer2_folio_big(folio)) {
-			hammer2_write_big(ip, folio, waited);
+			hammer2_write_big(ip, folio, waited, &batch.cur);
 			error = 0;
 			continue;
 		}
@@ -4474,7 +4477,7 @@ hammer2_writepages(struct address_space *mapping,
 		}
 
 		hammer2_write_block(ip, folio, folio_pos(folio), pblksize,
-		    &siblings, block, held, waited, 0, 0);
+		    &siblings, block, held, waited, 0, 0, &batch.cur);
 		folio_batch_release(&siblings);
 		if (block)
 			hfree(block, M_HAMMER2, HAMMER2_PBUFSIZE);
@@ -4483,6 +4486,8 @@ hammer2_writepages(struct address_space *mapping,
 		error = 0;
 	}
 	hammer2_write_batch(ip, &batch, waited);
+	if (batch.cur.index)
+		hammer2_chain_drop(batch.cur.index);
 	blk_finish_plug(&plug);
 	atomic_fetch_dec_release(&ip->wb_running);
 	/*

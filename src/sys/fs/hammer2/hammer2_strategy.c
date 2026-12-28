@@ -1300,6 +1300,7 @@ struct hammer2_direct {
 	u32			parts;	/* changed since the media's, or 0 */
 	u32			mark;	/* hammer2_dedup_mark(), or 0 */
 	bool			whole;	/* it may go so whole */
+	struct hammer2_wcursor	*cur;	/* the writeback's, or NULL */
 };
 
 /*
@@ -2488,6 +2489,46 @@ static hammer2_off_t hammer2_dedup_lookup(hammer2_dev_t *, char **, int,
     uint64_t *, u32 *);
 
 /*
+ * Linux: start the lookup at the index block the writeback's last block was
+ * found in, where it covers this one and still is in the tree below the
+ * file's chain, which *parentp is, locked.  The lock on it is the one next in
+ * order.  An index block that was folded away is DELETED or has no parent.
+ */
+static void
+hammer2_cursor_seek(struct hammer2_wcursor *cur, hammer2_chain_t **parentp,
+    hammer2_key_t lbase)
+{
+	hammer2_chain_t *root = *parentp, *index = cur->index;
+
+	cur->index = NULL;
+	if (index && cur->root == root &&
+	    (lbase ^ index->bref.key) >> index->bref.keybits == 0) {
+		hammer2_chain_lock(index, HAMMER2_RESOLVE_ALWAYS);
+		if (index->parent && index->error == 0 &&
+		    (index->flags & HAMMER2_CHAIN_DELETED) == 0) {
+			hammer2_chain_unlock(root);
+			hammer2_chain_drop(root);
+			*parentp = index;	/* with its reference */
+			return;
+		}
+		hammer2_chain_unlock(index);
+	}
+	cur->root = root;
+	if (index)
+		hammer2_chain_drop(index);
+}
+
+/* Linux: keep the unlocked chain for the next block.  Takes the reference. */
+static void
+hammer2_cursor_set(struct hammer2_wcursor *cur, hammer2_chain_t *chain)
+{
+	if (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT)
+		cur->index = chain;
+	else
+		hammer2_chain_drop(chain);
+}
+
+/*
  * Assign physical storage at (cparent, lbase), returning a suitable chain
  * and setting *errorp appropriately.
  *
@@ -2540,6 +2581,8 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 	 * device buffer) because we will be using direct IO via the
 	 * logical buffer cache buffer.
 	 */
+	if (wrp && wrp->cur)
+		hammer2_cursor_seek(wrp->cur, parentp, lbase);	/* Linux */
 	chain = hammer2_chain_lookup(parentp, &key_dummy, lbase, lbase, errorp,
 	    HAMMER2_LOOKUP_NODATA);
 	/*
@@ -2663,7 +2706,10 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 		if (*datap == NULL)	/* hammer2_shared_setcheck() */
 			chain->bref.check.xxhash64.value = crc;
 		hammer2_chain_unlock(*parentp);
-		hammer2_chain_drop(*parentp);
+		if (wrp && wrp->cur)
+			hammer2_cursor_set(wrp->cur, *parentp);	/* Linux */
+		else
+			hammer2_chain_drop(*parentp);
 		*parentp = NULL;
 	}
 failed:
@@ -3747,7 +3793,7 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	unsigned int i;	/* Linux */
 	int whole = 0;	/* Linux: the core is reading the folio itself */
 	bool direct = false;	/* Linux: and may write it from there */
-	struct hammer2_direct d = { .sum = xop->sum };	/* Linux */
+	struct hammer2_direct d = { .sum = xop->sum, .cur = xop->cur };	/* Linux */
 	uint64_t before = 0;	/* Linux: the folio's hash around the read */
 	int error, pblksize, comp_size;
 	int comp_algo = READ_ONCE(ip->meta.comp_algo);	/* Linux: once */
