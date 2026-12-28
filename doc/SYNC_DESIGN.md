@@ -750,7 +750,7 @@ refuse a write on a read-only PFS (`hammer2_vnops.c:675`, `:866`,
 `:2635`), and the registration itself refuses a PFS mounted read-write
 (`hammer2_remote.c:6691-6695`). A mapping a read-write mount dirtied before a read-only remount leaves no
 gap: the write fault stamps the inode through `->update_time`, which
-queues it (`hammer2_vnops.c:4937`), so the remount's sync walks it, and
+queues it (`hammer2_vnops.c:4930`), so the remount's sync walks it, and
 since 1.0.65 the remount also syncs the filesystem first
 (`hammer2_vfsops.c:4277`, since 1.0.153 through `hammer2_sync_filesystem()`,
 the same steps without the lease's wait), as ext4 does on that transition. The fifth

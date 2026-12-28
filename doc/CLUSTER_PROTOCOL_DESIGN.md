@@ -1197,7 +1197,7 @@ on a mount opened read-only), so nothing reaches
 `writepages` and no page is left under writeback. A dispatch-time
 refusal in the XOP layer was the first shape and is not the design: a
 strategy write ends its folios only inside its storage function
-(`hammer2_strategy.c:4299`, `:4314`, `:4314`), so a refusal before it
+(`hammer2_strategy.c:4301`, `:4316`, `:4316`), so a refusal before it
 would leave every buffered write under writeback until unmount, and the
 buffered writes and attribute changes dispatch no XOP at all
 (`hammer2_vnops.c` starts one at `:129`, `:528`, `:915`, `:1133`, `:1133`,
@@ -1475,7 +1475,7 @@ rather than from the design document alone.
   `write(2)` or `ftruncate` path (`fs/open.c:170` tests only
   `FMODE_WRITE`), and the port's own arms test `pmp->rdonly`
   (`hammer2_vnops.c:675`, `:866`, `:1024`, `:1252`, `:1722`, `:2217`,
-  `:2635`, `:3598`, `:4932`), which a mount sets (`hammer2_vfsops.c:2984`) and only a remount
+  `:2635`, `:3598`, `:4925`), which a mount sets (`hammer2_vfsops.c:2984`) and only a remount
   (`:4286`, `hammer2_vfsops.c:4323`) or a lease member's grant
   (`hammer2_remote.c:6436`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
@@ -1486,7 +1486,7 @@ rather than from the design document alone.
   `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:5716`).
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
-  collect (`hammer2_strategy.c:4272-4274`), an inode sync clears
+  collect (`hammer2_strategy.c:4274-4276`), an inode sync clears
   `MODIFIED` and on error only prints (`hammer2_inode.c:2680-2704`), and
   the unmount's three syncs run on any superblock
   (`hammer2_vfsops.c:5821-5824`), so what was dirty when the quorum was
@@ -1495,7 +1495,7 @@ rather than from the design document alone.
   property of the write path's design, not of a flag.
 - **C14. A read served from the caches never reaches the quorum
   check.** Cached folios, the dentry cache and the in-memory inode
-  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4836`) with no
+  answer `read`, `stat` and `getattr` (`hammer2_vnops.c:4829`) with no
   XOP; only an uncached lookup and `readdir`, which is an XOP per call
   (`:447`), reach the check. "A read under quorum loss" means those.
   Since 1.0.182 a pass that brought something new sends the cached ones
