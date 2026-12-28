@@ -190,6 +190,31 @@ exec 3< gone/f; rm gone/f && : > gone/t && sync gone/t; s=$?; exec 3<&-
 G
 	check "gone: the fsyncs answer 0" "$rc" "exit $rc"
 	whole "$IMG.cut" "gone"
+	# An index block with two entries left is folded into its file by a save of
+	# the first block, while a writeback stands between the two.  The save
+	# flushes the file itself only beside a commit, so one is held.
+	step fold <<'G'
+P=/sys/module/hammer2/parameters; T=/sys/kernel/tracing
+held() { i=0; until [ $(dmesg | tail -n +$((from+1)) | grep -c "$1 held") -ge $2 ]; do [ $i -lt 150 ] || { echo "not held: $1"; exit 1; }; sleep 0.1; i=$((i+1)); done; }
+mountpoint -q $T || mount -t tracefs nodev $T
+echo 'r:h2fold hammer2:hammer2_chain_indirect_maintenance ret=$retval:s32' > $T/kprobe_events && echo 'ret == 1' > $T/events/kprobes/h2fold/filter || { echo "no probe"; exit 1; }
+dd if=/dev/urandom of=fold bs=1M count=16 2> /dev/null && : > fold.else && sync -f . && echo 3 > /proc/sys/vm/drop_caches || { echo "no file"; exit 1; }
+from=$(dmesg | wc -l); echo x > fold.else; echo 20000 > $P/syncq_hold_ms; sync -f . & s=$!
+held "sync inode" 1
+truncate -s 128k fold && head -c 131072 /dev/zero | tr '\0' N | dd of=fold conv=notrunc bs=64k iflag=fullblock 2> /dev/null
+echo 6000 > $P/wsize_hold_ms; xfs_io -c 'sync_range -w 0 128k' fold > /dev/null 2>&1 & w=$!
+held "write size" 2; echo 0 > $P/wsize_hold_ms; echo > $T/trace; echo 1 > $T/events/kprobes/h2fold/enable
+xfs_io -c 'mmap -rw 0 128k' -c 'msync -s 0 64k' fold > /tmp/h2msync 2>&1 & y=$!
+sleep 3; n=$(grep -c 'h2fold: ' $T/trace); e=$(dmesg | tail -n +$((from+1)) | grep -c "write size hold ended")
+echo 0 > $T/events/kprobes/h2fold/enable; echo > $T/kprobe_events
+[ $n -gt 0 ] && [ $e = 1 ] || { echo "no index block was folded between the two blocks: $n folds, $e holds ended"; exit 1; }
+wait $w; wait $y; wait $s; [ ! -s /tmp/h2msync ] && sync -f .; r=$?
+cd / && umount /mnt/r && mount -t hammer2 /dev/disk/by-id/virtio-H2GRP@ROOT /mnt/r || exit 1
+[ "$(stat -c %s /mnt/r/fold) $(tr -d N < /mnt/r/fold | wc -c)" = "131072 0" ] || r=9
+echo "rc $r"
+G
+	check "fold: both blocks are the file's after a remount" "$rc" "exit $rc"
+	whole "$IMG.cut" "fold"
 	$SSH "$GUEST_SSH" 'test -e /sys/module/hammer2/parameters/fail_alloc_after' || cnr "the module has no fail_alloc_after: not a HAMMER2_LOCKDEBUG=1 build"
 	k=1; hit=0
 	while [ $k -le "$ROOM" ]; do
