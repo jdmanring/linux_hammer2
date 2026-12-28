@@ -24,6 +24,10 @@
 #            into it does not wait for the held copy, and a page dropped from
 #            the cache meanwhile reads back as written and not as the media
 #            still has it.
+#   node     a block's write is held once more, and its place is read from the
+#            device node meanwhile.  What that brought into the device's cache
+#            is older than the write: after it the node must read as written,
+#            and so must the file, dropped from its own cache first.
 #   random   100 reads of 4 KiB, each in a block of its own, then 100 blocks
 #            read by eight processes at once, a page each, of a cold file:
 #            every page must be the file's, and 90 of the first hundred must
@@ -166,7 +170,14 @@ part() { dd if=$1 bs=65536 skip=512 count=1 2> /dev/null | md5sum; }
 a=$(date +%s%N); xfs_io -c "fadvise -d 0 0" $m/f; [ "$(part $m/f)" = "$(part $r)" ] && c=same || c=DIFFERS
 echo "a block read back beside its copy is $c after $((($(date +%s%N) - a) / 1000000)) ms"
 echo "held $(dmesg | grep -c "direct write of a copy at .* held 4000 ms") copies"
-sync; echo "after them it is $(same)"; cold; echo "and cold $(same)"; rm -f /dev/shm/h2block
+sync; echo "after them it is $(same)"; cold; echo "and cold $(same)"
+head -c 65536 /dev/urandom > /dev/shm/h2block
+for t in $r $m/f; do dd if=/dev/shm/h2block of=$t bs=65536 seek=640 conv=notrunc 2> /dev/null; done
+echo 4000 > $D; xfs_io -c "sync_range -w 41943040 65536" $m/f; echo 0 > $D
+o=$(dmesg | sed -n 's/.*direct write of \([0-9a-f]*\) held 4000 ms.*/\1/p' | tail -n 1); o=$((0x$o / 65536))
+node() { dd if=$d bs=65536 skip=$o count=1 2> /dev/null | cmp -s - /dev/shm/h2block && echo new || echo old; }
+echo "the node read ahead of the write is $(node)"; sync
+xfs_io -c "fadvise -d 0 0" $m/f; echo "the node after it is $(node), the file is $(same)"; rm -f /dev/shm/h2block
 echo 1 > $P
 page() { dd if=$1 bs=4096 skip=$2 count=1 2> /dev/null | md5sum; }
 rnd() { [ "$(page $r $1)" = "$(page $m/f $1)" ] || echo x >> /dev/shm/h2rnd; }
@@ -316,6 +327,8 @@ nc=$((nc + 1)); v=$(grep -Ec 'guest (read cold it is|after them it is|and cold|a
 [ "$v" = 10 ] && echo "  ok    the file held what was written at all 10 looks" || { echo "  FAIL  the file held what was written at $v looks of 10"; nf=$((nf + 1)); }
 out() { sed -n "s/^  guest a write $1 ended after \([0-9]*\) ms$/\1/p" "$T"; }
 want "one block's write was held on its way to the disk" 'guest held 1 writes$'
+want "a block's place was read from the device node ahead of its write" 'guest the node read ahead of the write is old$'
+want "the write threw out what that read had cached" 'guest the node after it is new, the file is same$'
 want "two blocks changed in part went from copies, held on their way" 'guest held 2 copies$'
 nc=$((nc + 2)); b=$(out "into a block whose copy is out"); v=$(sed -n 's/^  guest a block read back beside its copy is same after \([0-9]*\) ms$/\1/p' "$T")
 [ "${b:-9999}" -lt 2000 ] && echo "  ok    a write into a block whose copy is out does not wait for it ($b ms)" || { echo "  FAIL  a write into a block whose copy is out ended after ${b:-no count of} ms"; nf=$((nf + 1)); }
