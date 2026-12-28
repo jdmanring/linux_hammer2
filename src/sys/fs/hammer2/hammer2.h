@@ -908,6 +908,14 @@ struct hammer2_wcursor {
 	bool			spare;	/* nobody waits for this writeback */
 };
 
+/* Linux: a block's compressed form, made ahead of its write */
+struct hammer2_comp {
+	char			*buf;	/* the write takes it */
+	int			size;
+	int			algo;
+	bool			done;
+};
+
 struct hammer2_xop_strategy {
 	hammer2_xop_head_t	head;
 	hammer2_key_t		lbase;
@@ -926,6 +934,7 @@ struct hammer2_xop_strategy {
 	uint64_t		sum;		/* Linux: XXH64() of the block, or 0 */
 	u32			parts;		/* Linux: hammer2_folio_unmap()'s */
 	struct hammer2_wcursor	*cur;		/* Linux: the writeback's, or NULL */
+	struct hammer2_comp	*comp;		/* Linux: hammer2_compress_ahead()'s */
 };
 
 struct hammer2_xop_bmap {
@@ -2174,6 +2183,9 @@ int hammer2_access_devvp(struct file *, int);
  */
 void hammer2_xop_strategy_read(hammer2_xop_t *, void *, int);
 void hammer2_xop_strategy_write(hammer2_xop_t *, void *, int);
+void hammer2_compress_ahead(hammer2_inode_t *, const void **, unsigned int,
+    bool, struct hammer2_comp *);		/* Linux */
+void hammer2_compress_drop(struct hammer2_comp *, unsigned int); /* Linux */
 void hammer2_write_sums(hammer2_inode_t *, const void **, unsigned int,
     uint64_t *);	/* Linux */
 int hammer2_strategy_leave_inode(hammer2_inode_t *, hammer2_chain_t **,

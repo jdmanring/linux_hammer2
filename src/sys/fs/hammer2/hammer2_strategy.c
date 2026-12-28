@@ -454,13 +454,18 @@ hammer2_decompress_lz4(hammer2_chain_t *focus, const char *data, char *buf,
  */
 #define HAMMER2_AGAIN_ROOM	(HAMMER2_PBUFSIZE / 8 * 5)
 #define HAMMER2_AGAIN_MEM	(LZ4HC_MEM_COMPRESS + HAMMER2_AGAIN_ROOM)
-static void *hammer2_zlib_kept[3];	/* 2: hammer2_compress_again()'s */
+#define HAMMER2_COMP_TASKS	8
+static void *hammer2_zlib_kept[3][HAMMER2_COMP_TASKS]; /* 2: hammer2_compress_again()'s */
 
 static void *
 hammer2_zlib_take(int deflate)
 {
-	void *ws = xchg(&hammer2_zlib_kept[deflate], NULL);
+	void *ws = NULL;
+	int i;
 
+	for (i = 0; i < HAMMER2_COMP_TASKS && ws == NULL; i++)
+		if (READ_ONCE(hammer2_zlib_kept[deflate][i]))
+			ws = xchg(&hammer2_zlib_kept[deflate][i], NULL);
 	/* a writeback asks: reclaim must not wait for its folios */
 	return (ws ? ws : __vmalloc(deflate == 2 ? HAMMER2_AGAIN_MEM : deflate ?
 	    zlib_deflate_workspacesize(MAX_WBITS, MAX_MEM_LEVEL) :
@@ -470,15 +475,22 @@ hammer2_zlib_take(int deflate)
 static void
 hammer2_zlib_give(int deflate, void *ws)
 {
-	vfree(xchg(&hammer2_zlib_kept[deflate], ws));
+	int i;
+
+	for (i = 0; i < HAMMER2_COMP_TASKS && ws; i++)
+		if (cmpxchg(&hammer2_zlib_kept[deflate][i], NULL, ws) == NULL)
+			return;
+	vfree(ws);
 }
 
 void
 hammer2_zlib_exit(void)
 {
-	hammer2_zlib_give(0, NULL);
-	hammer2_zlib_give(1, NULL);
-	hammer2_zlib_give(2, NULL);
+	int i;
+
+	for (i = 0; i < 3 * HAMMER2_COMP_TASKS; i++)
+		vfree(hammer2_zlib_kept[i / HAMMER2_COMP_TASKS]
+		    [i % HAMMER2_COMP_TASKS]);
 }
 
 /*
@@ -3275,6 +3287,105 @@ hammer2_compress_block(hammer2_inode_t *ip, hammer2_key_t lbase, char *data,
 }
 
 /*
+ * Linux: compress blocks that are written together side by side.  One at a
+ * time, a file is written no faster than one CPU compresses, some 50 MB/s with
+ * zlib.  The caller takes blocks as the helpers do, and a helper that has not
+ * begun by the time none is left is taken back, so the caller never waits for
+ * a worker to be found, as a writeback that frees memory must not.
+ */
+struct hammer2_comp_task {
+	struct work_struct	work;
+	struct hammer2_comp_set	*cs;
+};
+struct hammer2_comp_set {
+	hammer2_inode_t		*ip;
+	const void		**run;
+	struct hammer2_comp	*comp;
+	unsigned int		n;
+	int			algo;
+	bool			spare;
+	atomic_t		next;
+	struct hammer2_comp_task task[HAMMER2_COMP_TASKS - 1];
+};
+static unsigned int hammer2_comp_tasks = HAMMER2_COMP_TASKS;
+module_param_named(comp_tasks, hammer2_comp_tasks, uint, 0644);
+
+static void
+hammer2_compress_some(struct hammer2_comp_set *cs)
+{
+	struct hammer2_comp *c;
+	unsigned int i;
+
+	while ((i = atomic_fetch_inc(&cs->next)) < cs->n) {
+		if (cs->run[i] == NULL)
+			continue;
+		c = &cs->comp[i];
+		c->algo = cs->algo;
+		c->size = hammer2_compress_block(cs->ip, 0,
+		    (char *)cs->run[i], HAMMER2_PBUFSIZE, cs->algo, &c->buf,
+		    0, cs->spare);
+		c->done = true;
+	}
+}
+
+static void
+hammer2_compress_work_fn(struct work_struct *work)
+{
+	hammer2_compress_some(container_of(work, struct hammer2_comp_task,
+	    work)->cs);
+}
+
+/* comp[] is cleared by the caller; a NULL in run[] is left to its write */
+void
+hammer2_compress_ahead(hammer2_inode_t *ip, const void **run, unsigned int n,
+    bool spare, struct hammer2_comp *comp)
+{
+	struct hammer2_comp_set *cs;
+	unsigned int i, blocks = 0, helpers;
+	int algo = READ_ONCE(ip->meta.comp_algo);
+
+	if ((HAMMER2_DEC_ALGO(algo) != HAMMER2_COMP_LZ4 &&
+	    HAMMER2_DEC_ALGO(algo) != HAMMER2_COMP_ZLIB) ||
+	    ip->comp_heuristic >= 8 || ip->cluster.nchains != 1)
+		return;
+	for (i = 0; i < n; i++)
+		blocks += run[i] != NULL;
+	helpers = min3(blocks, num_online_cpus(),
+	    clamp(READ_ONCE(hammer2_comp_tasks), 1U, HAMMER2_COMP_TASKS));
+	if (helpers < 2)
+		return;
+	cs = kmalloc(sizeof(*cs), GFP_NOFS | __GFP_NOWARN);
+	if (cs == NULL)
+		return;
+	cs->ip = ip;
+	cs->run = run;
+	cs->comp = comp;
+	cs->n = n;
+	cs->algo = algo;
+	cs->spare = spare;
+	atomic_set(&cs->next, 0);
+	for (i = 0; i < helpers - 1; i++) {
+		cs->task[i].cs = cs;
+		INIT_WORK(&cs->task[i].work, hammer2_compress_work_fn);
+		queue_work(hammer2_ra_wq, &cs->task[i].work);
+	}
+	hammer2_compress_some(cs);
+	for (i = 0; i < helpers - 1; i++)
+		cancel_work_sync(&cs->task[i].work);
+	kfree(cs);
+}
+
+/* what no write took */
+void
+hammer2_compress_drop(struct hammer2_comp *comp, unsigned int n)
+{
+	while (n--)
+		if (comp[n].buf)
+			hfree(comp[n].buf, M_HAMMER2,
+			    HAMMER2_COMPBUFSIZE(HAMMER2_PBUFSIZE));
+}
+
+/*
  * XXX Linux: the copy of a block into its device buffer, and the check code
  * of the copy.  Upstream copies and then reads the copy to hash it.  A whole
  * device buffer with the default check code is copied and hashed in one pass,
@@ -4078,9 +4189,16 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	}
 	if (whole)
 		before = hammer2_folio_sample(bio_data, pblksize);
-	comp_size = hammer2_compress_block(ip, lbase, bio_data, pblksize,
-	    comp_algo, &comp_buffer, xop->waited ? xop->parts : 0,
-	    xop->cur && xop->cur->spare);
+	if (xop->comp && xop->comp->done && pblksize == HAMMER2_PBUFSIZE) {
+		comp_algo = xop->comp->algo;	/* Linux */
+		comp_size = xop->comp->size;
+		comp_buffer = xop->comp->buf;
+		xop->comp->buf = NULL;
+	} else {
+		comp_size = hammer2_compress_block(ip, lbase, bio_data,
+		    pblksize, comp_algo, &comp_buffer,
+		    xop->waited ? xop->parts : 0, xop->cur && xop->cur->spare);
+	}
 	parent = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_ALWAYS);
 	if (parent == NULL) {
 		/*

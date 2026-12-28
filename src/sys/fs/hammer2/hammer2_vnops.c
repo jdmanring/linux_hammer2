@@ -4240,12 +4240,14 @@ module_param_named(write_except, hammer2_write_except, int, 0644);
  * Linux: start the write of the block at pos, from folio or, where block is
  * set, from that.  held says the caller has the file's order, sum is the
  * block's (hammer2_write_sums()) or 0, parts names what of it has changed or
- * is 0, cur is the writeback's or NULL.
+ * is 0, cur is the writeback's or NULL, comp the block's compressed form if
+ * that was made ahead, or NULL.
  */
 static void
 hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
     int pblksize, struct folio_batch *siblings, char *block, int held,
-    bool waited, uint64_t sum, u32 parts, struct hammer2_wcursor *cur)
+    bool waited, uint64_t sum, u32 parts, struct hammer2_wcursor *cur,
+    struct hammer2_comp *comp)
 {
 	hammer2_xop_strategy_t *xop;
 
@@ -4262,6 +4264,7 @@ hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
 	xop->sum = sum;
 	xop->parts = parts;
 	xop->cur = cur;
+	xop->comp = comp;
 	xop->lbase = pos;
 	/* the descriptor takes the order, or the caller holds it */
 	hammer2_xop_start_except(&xop->head,
@@ -4283,7 +4286,8 @@ hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited,
 	loff_t pos = folio_pos(folio), end;
 	const void *run[HAMMER2_XXH_LANES];
 	uint64_t sum[HAMMER2_XXH_LANES];
-	unsigned int i, n;
+	struct hammer2_comp comp[HAMMER2_XXH_LANES];
+	unsigned int i, n = 0;
 	u32 map, m;
 
 	end = min3((loff_t)(pos + folio_size(folio)),
@@ -4300,11 +4304,16 @@ hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited,
 				run[n++] = folio_address(folio) +
 				    ((size_t)__ffs(m) << HAMMER2_PBUFRADIX);
 			hammer2_write_sums(ip, run, n, sum);
+			memset(comp, 0, sizeof(comp));
+			hammer2_compress_ahead(ip, run, n, cur->spare, comp);
 		}
 		end = pos + ((loff_t)__ffs(map) << HAMMER2_PBUFRADIX);
 		hammer2_write_block(ip, folio, end,
 		    hammer2_calc_physical(ip, end), NULL, NULL, 0, waited,
-		    sum[i % HAMMER2_XXH_LANES], 0, cur);
+		    sum[i % HAMMER2_XXH_LANES], 0, cur,
+		    &comp[i % HAMMER2_XXH_LANES]);
+		/* the last block of a file may be smaller than its folio's */
+		hammer2_compress_drop(&comp[i % HAMMER2_XXH_LANES], 1);
 	}
 }
 
@@ -4325,6 +4334,7 @@ hammer2_write_batch(hammer2_inode_t *ip, struct hammer2_wbatch *b, bool waited)
 {
 	const void *run[HAMMER2_XXH_LANES];
 	uint64_t sum[HAMMER2_XXH_LANES];
+	struct hammer2_comp comp[HAMMER2_XXH_LANES] = { };
 	unsigned int i;
 	loff_t pos;
 
@@ -4333,13 +4343,19 @@ hammer2_write_batch(hammer2_inode_t *ip, struct hammer2_wbatch *b, bool waited)
 	for (i = 0; i < b->n; i++)
 		run[i] = folio_address(b->folio[i]);
 	hammer2_write_sums(ip, run, b->n, sum);
+	/* a block saved in part goes on from its last save */
+	for (i = 0; i < b->n; i++)
+		run[i] = waited && b->parts[i] ? NULL :
+		    folio_address(b->folio[i]);
+	hammer2_compress_ahead(ip, run, b->n, b->cur.spare, comp);
 	for (i = 0; i < b->n; i++) {
 		HAMMER2_DEBUG_HOLD(hammer2_wsize_hold_ms, "write size");
 		pos = folio_pos(b->folio[i]);
 		hammer2_write_block(ip, b->folio[i], pos,
 		    hammer2_calc_physical(ip, pos), NULL, NULL, 0, waited,
-		    sum[i], b->parts[i], &b->cur);
+		    sum[i], b->parts[i], &b->cur, &comp[i]);
 	}
+	hammer2_compress_drop(comp, b->n);
 	b->n = 0;
 }
 
@@ -4480,7 +4496,7 @@ hammer2_writepages(struct address_space *mapping,
 		}
 
 		hammer2_write_block(ip, folio, folio_pos(folio), pblksize,
-		    &siblings, block, held, waited, 0, 0, &batch.cur);
+		    &siblings, block, held, waited, 0, 0, &batch.cur, NULL);
 		folio_batch_release(&siblings);
 		if (block)
 			hfree(block, M_HAMMER2, HAMMER2_PBUFSIZE);
