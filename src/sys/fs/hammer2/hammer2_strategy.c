@@ -1897,6 +1897,18 @@ hammer2_ra_place(hammer2_inode_t *ip, struct list_head *blocks,
 		hammer2_ra_lookup(ip, blocks);
 }
 
+/* Linux: has the block other pages cached than those from index up to end? */
+static bool
+hammer2_block_others(struct address_space *mapping, pgoff_t index, pgoff_t end)
+{
+	loff_t from = (loff_t)index << PAGE_SHIFT, to = (loff_t)end << PAGE_SHIFT;
+	loff_t pos = from & ~(loff_t)HAMMER2_PBUFMASK;
+
+	return ((from > pos && filemap_range_has_page(mapping, pos, from - 1)) ||
+	    (to < pos + HAMMER2_PBUFSIZE && filemap_range_has_page(mapping, to,
+	    pos + HAMMER2_PBUFSIZE - 1)));
+}
+
 /*
  * Linux: one folio for the block that a random read wants a part of.
  *
@@ -1908,9 +1920,9 @@ hammer2_ra_place(hammer2_inode_t *ip, struct list_head *blocks,
  * finds it without a mapping and looks again.
  *
  * This allocates it for the pages from index up to end.  NULL where they
- * are to stay: they are the whole block already or not all in one, the block
- * has others cached, or it may be the short one at the end of the file.
- * found->hole is set where a hole was found.
+ * are to stay: they are the whole block already or not all in one, or it may
+ * be the short one at the end of the file.  The caller has seen that the
+ * block has no others cached.  found->hole is set where a hole was found.
  */
 static struct folio *
 hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
@@ -1928,11 +1940,6 @@ hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
 	    mapping_max_folio_order(mapping) <
 	    HAMMER2_PBUFRADIX - PAGE_SHIFT ||
 	    pos + HAMMER2_PBUFSIZE / 2 >= i_size_read(mapping->host))
-		return (NULL);
-	if ((index > first && filemap_range_has_page(mapping, pos,
-	    ((loff_t)index << PAGE_SHIFT) - 1)) ||
-	    (end < first + per && filemap_range_has_page(mapping,
-	    (loff_t)end << PAGE_SHIFT, pos + HAMMER2_PBUFSIZE - 1)))
 		return (NULL);
 	hammer2_ra_find(VTOI(mapping->host), pos, found);
 	if (found->chain == NULL &&
@@ -1960,7 +1967,8 @@ hammer2_ra_block_folio(struct readahead_control *rac,
 	pgoff_t index = readahead_index(rac);
 	struct folio *folio, *page;
 
-	if (rac->ra && rac->ra->start == index)
+	if ((rac->ra && rac->ra->start == index) || hammer2_block_others(mapping,
+	    index, index + readahead_count(rac)))
 		return (NULL);
 	folio = hammer2_block_folio(mapping, index,
 	    index + readahead_count(rac), found);	/* a hole: looks again */
@@ -1987,8 +1995,9 @@ hammer2_ra_block_folio(struct readahead_control *rac,
 }
 
 /*
- * Linux: put block in the cache at first and read it from where it was found.
- * The reference on both ends here.
+ * Linux: put block, or a page of one, in the cache at first and read it from
+ * where it was found, or look for it where found is NULL.  The reference on
+ * both ends here.
  */
 static int
 hammer2_block_read(struct address_space *mapping, struct folio *block,
@@ -2006,10 +2015,13 @@ hammer2_block_read(struct address_space *mapping, struct folio *block,
 	if (error == 0) {
 		folio_batch_init(&w->siblings);
 		hammer2_ra_add(&blocks, w, block, folio_pos(block));
-		hammer2_ra_place(VTOI(mapping->host), &blocks, found);
+		if (found)
+			hammer2_ra_place(VTOI(mapping->host), &blocks, found);
+		else
+			hammer2_ra_lookup(VTOI(mapping->host), &blocks);
 		hammer2_ra_read(w);
 	} else {
-		if (found->chain)
+		if (found && found->chain)
 			hammer2_chain_drop(found->chain);
 		kfree(w);
 	}
@@ -2190,7 +2202,8 @@ hammer2_fault_window(struct vm_fault *vmf)
  * Linux: a read of count bytes at pos met a part of the file that is not
  * cached.  Where it is a random one within a block, the block's folio goes
  * into the cache here: the kernel would put pages there that
- * hammer2_ra_block_folio() takes out again.  Any other gets a window.
+ * hammer2_ra_block_folio() takes out again.  A read of one page of a hole, or
+ * beside cached ones, gets that page.  Any other gets a window.
  * Whatever does not come to a folio here is left to the kernel's way.
  *
  * The kernel takes a read behind cached pages for a stream where they are more
@@ -2206,12 +2219,14 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 	pgoff_t end = DIV_ROUND_UP(pos + count, PAGE_SIZE);
 	struct hammer2_ra_work *w;
 	struct hammer2_ra_found found;
-	struct folio *block;
+	struct folio *block = NULL;
 	unsigned int nofs;
-	bool stream;
+	bool stream, others;
 
+	others = filemap_range_has_page(mapping,
+	    pos & ~(loff_t)HAMMER2_PBUFMASK, pos | HAMMER2_PBUFMASK);
 	/* It may have stopped at a folio's mark, which is the kernel's. */
-	if (filemap_range_has_page(mapping, pos, pos) ||
+	if ((others && filemap_range_has_page(mapping, pos, pos)) ||
 	    pos >= i_size_read(mapping->host))
 		return;
 	stream = (file->f_mode & FMODE_RANDOM) == 0 && (index == 0 ||
@@ -2228,18 +2243,20 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 		hammer2_read_window(file, index, end, stream);
 		goto done;
 	}
-	block = hammer2_block_folio(mapping, index, end, &found);
+	if (!others)
+		block = hammer2_block_folio(mapping, index, end, &found);
 	if (block)
 		index &= ~mask;
-	else if (found.hole && end - index == 1)
+	else if (end - index == 1 && (others || found.hole))
 		block = filemap_alloc_folio(readahead_gfp_mask(mapping), 0,
 		    NULL);
 	if (block) {
 		w = kmalloc_obj(*w, GFP_NOFS);
 		if (w) {
-			hammer2_block_read(mapping, block, index, &found, w);
+			hammer2_block_read(mapping, block, index,
+			    others ? NULL : &found, w);
 		} else {
-			if (found.chain)
+			if (!others && found.chain)
 				hammer2_chain_drop(found.chain);
 			folio_put(block);
 		}
@@ -2275,7 +2292,8 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 	 * one of this file, or the two would go on in turns.
 	 */
 	nofs = memalloc_nofs_save();
-	block = hammer2_block_folio(mapping, first, next, &found);
+	block = hammer2_block_others(mapping, first, next) ? NULL :
+	    hammer2_block_folio(mapping, first, next, &found);
 	w = block ? kmalloc_obj(*w, GFP_NOFS) : NULL;
 	if (w) {
 		first &= ~(pgoff_t)((HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
