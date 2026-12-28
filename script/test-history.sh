@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The changelog is the only place a version number is bound to
 # a commit, and nothing read it until 2026-08-25.
 #

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Mutated media against the mount path, with no crash as the verdict.
 # 0.5 asks for a fuzzing corpus run against the mount path before any
 # writable root is offered. This is that run: N copies of a seed image, each

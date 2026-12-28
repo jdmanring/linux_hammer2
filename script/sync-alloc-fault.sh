@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Allocation faults during a cluster SLAVE's creation and its
 # synchronization, on the guest.  P4's third exit criterion.
 #

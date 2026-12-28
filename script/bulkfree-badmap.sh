@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether bulkfree survives a freemap it cannot read. The volume header names
 # four blocks of the freemap, a leaf for each GiB; past that a node block sits
 # between. The pass looks the live leaf up through the node, and where the

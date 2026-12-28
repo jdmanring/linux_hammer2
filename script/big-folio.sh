@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether a file cached in folios of several blocks reads and writes as one
 # cached a block at a time.
 #

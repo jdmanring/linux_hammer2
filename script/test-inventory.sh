@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The directory is the population. Three lists claim to cover it, none of them
 # derived from it, so each can fall behind without saying so:
 #

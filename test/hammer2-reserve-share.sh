@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether the free-space reserve counts the dirty pages of every PFS that
 # allocates on a device, run on the guest by script/test-enospc.sh with
 # the module loaded. Two shapes, each on fresh volumes:

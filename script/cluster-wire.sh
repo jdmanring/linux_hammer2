@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Two kernels on the wire: stage 2b of doc/CLUSTER_PROTOCOL_DESIGN.md, the
 # first run of the cluster transport on a network, permitted because the
 # loopback stages passed. Guest A carries MASTER CL, guest B carries SLAVE

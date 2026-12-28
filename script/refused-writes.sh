@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether a file keeps its bytes where the driver changes how it stores them,
 # and whether a change the allocator refuses is told and made later.
 #

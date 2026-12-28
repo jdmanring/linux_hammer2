@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The copyinfo[] ioctls beside a remount, an unmount and a sibling PFS.
 #
 # HAMMER2IOC_REMOTE_ADD, _DEL and _SCAN reach the volume header's rows

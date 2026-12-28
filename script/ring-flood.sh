@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The control for the kernel ring's start marker, run through a real fleet
 # script on the guest.
 #

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Mixed load on a volume for a fixed time, and what it left behind.
 #
 # test/hammer2-storm.c runs mapped writers, write-then-fsync writers,

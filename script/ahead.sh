@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether the segments the allocator takes ahead ever cost more than space.
 #
 # When a type of block is first allocated from a 4 MiB segment, the whole

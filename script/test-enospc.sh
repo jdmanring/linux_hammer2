@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # What a full volume does, which nothing here had ever asked.
 #
 # Every write measurement in this tree was taken on a volume with room

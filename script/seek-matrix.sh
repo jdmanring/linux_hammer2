@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # SEEK_DATA and SEEK_HOLE across a snapshot, a hard stop and a dedup,
 # the three cases of P1 that need the guest's lifecycle rather than a
 # file on a mounted volume. test/hammer2-seek.c on the enospc gate owns

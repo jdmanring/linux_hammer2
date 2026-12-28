@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # What a guest that stopped answering shows, read from outside it.
 # guest-dmesg.sh reads a hung Linux guest through its agent. The DragonFly
 # guest has no agent, and with debug.debugger_on_panic set a panic there

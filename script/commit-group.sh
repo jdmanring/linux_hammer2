@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # What an fsync that commits a part of the tree leaves on the media.
 #
 # An fsync commits its file and what the file's names depend on, not the whole

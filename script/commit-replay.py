@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """commit-replay.py <base image> <log> [kept stem]: the volume as it stood after each volume header, read by fsck_hammer2.
 
 The log is dm-log-writes' own.  It takes a plain write in only when a later

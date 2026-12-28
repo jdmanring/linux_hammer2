@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # A volume filled to ENOSPC on the DragonFly guest and unmounted: the
 # reproducer test-enospc.sh runs here, on the tree the staged patches
 # under doc/upstream/ are written against. Needs a DragonFly kernel
