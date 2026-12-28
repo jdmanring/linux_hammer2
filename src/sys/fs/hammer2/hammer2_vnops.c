@@ -70,6 +70,7 @@
 #include "hammer2_xxhash.h"	/* Linux: HAMMER2_XXH_LANES */
 
 #include <linux/pagemap.h>	/* Linux: write_begin_get_folio, folio_* */
+#include <linux/pipe_fs_i.h>	/* Linux: pipe_buf_usage */
 #include <linux/writeback.h>	/* Linux: writeback_iter */
 #include <linux/falloc.h>	/* Linux: FALLOC_FL_MODE_MASK, fallocate(2) */
 #include <linux/folio_batch.h>	/* Linux: the siblings of a split block */
@@ -3838,6 +3839,7 @@ static ssize_t
 hammer2_file_splice_read(struct file *in, loff_t *ppos,
     struct pipe_inode_info *pipe, size_t len, unsigned int flags)
 {
+	unsigned int room;
 	int error;
 
 	if (hammer2_lease_down(VTOI(file_inode(in))->pmp))
@@ -3845,6 +3847,10 @@ hammer2_file_splice_read(struct file *in, loff_t *ppos,
 	error = hammer2_inode_revalidate(file_inode(in), 0);	/* Linux */
 	if (error)
 		return (hammer2_vfs_errno(error));
+	room = pipe->max_usage - min(pipe->max_usage, pipe_buf_usage(pipe));
+	if (len && room)	/* as hammer2_file_read_iter() */
+		hammer2_read_random(in, *ppos, min_t(size_t, len,
+		    (size_t)room << PAGE_SHIFT));
 	return (filemap_splice_read(in, ppos, pipe, len, flags));
 }
 

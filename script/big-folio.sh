@@ -49,6 +49,9 @@
 #            block that grows again follow.  After a snapshot the same writes
 #            must leave the snapshot as it was.  Every reading is taken cached
 #            and cold.
+#   first    small files are read whole, spliced into a pipe, read by their
+#            first page alone and through a mapping, cold: their blocks must be
+#            cached a folio to each, and the first page must bring one block.
 #   fsx      fsx on a file of 8 MiB with calls of up to 2 MiB, beside a loop
 #            that syncs and drops the cache: every seed must pass.
 #   newer    2 MiB in the middle are written again and sent to the disk with
@@ -208,6 +211,9 @@ W="4097 65536 65537 200000 262144 300001"; w=/dev/shm/h2win; O="hist:keys=order 
 for S in $W; do head -c $S $r > $w.$S; for k in 0 1 2 3 4 5 6 7 8 9; do cp $w.$S $m/w$k.$S; done; done
 whole() { bad=0; for S in $W; do for k in 0 1 2 3 4 5 6 7 8 9; do cmp -s $m/w$k.$S $w.$S || bad=$((bad + 1)); done; done; }
 cold; echo "$O" > $ev/trigger; whole; echo "files read whole made $(made) block folios, wrong $bad"; echo "!$O" > $ev/trigger
+# cat gives a file's pages to a pipe with splice(2), as sendfile(2) does
+cold; echo "$O" > $ev/trigger; bad=0; for S in $W; do for k in 0 1 2 3 4 5 6 7 8 9; do cat $m/w$k.$S | cmp -s - $w.$S || bad=$((bad + 1)); done; done
+echo "files spliced whole made $(made) block folios, wrong $bad"; echo "!$O" > $ev/trigger
 cold; echo "$O" > $ev/trigger; bad=0
 for k in 0 1 2 3 4 5 6 7 8 9; do head -c 4096 $m/w$k.300001 | cmp -s -n 4096 - $w.300001 || bad=$((bad + 1)); done
 echo "ten heads made $(made) block folios, wrong $bad"; echo "!$O" > $ev/trigger
@@ -335,6 +341,7 @@ lot() {	# what, line, least, most
 	[ "${v:-0}" -ge $3 ] && [ "${v:-0}" -le $4 ] && echo "  ok    $1 ($v)" || { echo "  FAIL  $1: ${v:-no right reading}, expected $3 to $4"; nf=$((nf + 1)); }
 }
 lot "a small file read whole is cached a block to a folio" "files read whole" 120 130
+lot "a small file spliced into a pipe is cached a block to a folio" "files spliced whole" 120 130
 lot "the head of a file brings its block and no other" "ten heads" 10 10
 lot "a small file mapped whole is cached a block to a folio" "files mapped whole" 24 26
 want "files read whole beside cached blocks are as written" 'guest files read beside cached blocks, wrong 0$'
