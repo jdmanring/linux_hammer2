@@ -20,7 +20,10 @@
 #            (direct_hold_ms), its check code made.  A write into another
 #            block of the folio must not wait for it; one into the block
 #            itself must, or the disk could be given bytes that the code was
-#            not made of.
+#            not made of.  A block changed in part goes from a copy: a write
+#            into it does not wait for the held copy, and a page dropped from
+#            the cache meanwhile reads back as written and not as the media
+#            still has it.
 #   random   100 reads of 4 KiB, each in a block of its own, then 100 blocks
 #            read by eight processes at once, a page each, of a cold file:
 #            every page must be the file's, and 90 of the first hundred must
@@ -148,6 +151,14 @@ a=$(date +%s%N); echo 4000 > $D; xfs_io -c "sync_range -w 20971520 131072" $m/f;
 echo "a write beside a block on its way ended after $(into 21106688) ms"
 echo "a write into the block on its way ended after $(into 20975616) ms"
 echo "held $(dmesg | grep -c "direct write of .* held 4000 ms") writes"
+into 31457280 > /dev/null; echo 4000 > $D; xfs_io -c "sync_range -w 31457280 65536" $m/f; echo 0 > $D
+a=$(date +%s%N); echo "a write into a block whose copy is out ended after $(into 31457280) ms"; sync
+# the whole file is dropped: a large folio goes only whole
+into 33554432 > /dev/null; echo 4000 > $D; xfs_io -c "sync_range -w 33554432 65536" $m/f; echo 0 > $D
+part() { dd if=$1 bs=65536 skip=512 count=1 2> /dev/null | md5sum; }
+a=$(date +%s%N); xfs_io -c "fadvise -d 0 0" $m/f; [ "$(part $m/f)" = "$(part $r)" ] && c=same || c=DIFFERS
+echo "a block read back beside its copy is $c after $((($(date +%s%N) - a) / 1000000)) ms"
+echo "held $(dmesg | grep -c "direct write of a copy at .* held 4000 ms") copies"
 sync; echo "after them it is $(same)"; cold; echo "and cold $(same)"; rm -f /dev/shm/h2block
 echo 1 > $P
 page() { dd if=$1 bs=4096 skip=$2 count=1 2> /dev/null | md5sum; }
@@ -288,6 +299,10 @@ nc=$((nc + 1)); v=$(grep -Ec 'guest (read cold it is|after them it is|and cold|a
 [ "$v" = 10 ] && echo "  ok    the file held what was written at all 10 looks" || { echo "  FAIL  the file held what was written at $v looks of 10"; nf=$((nf + 1)); }
 out() { sed -n "s/^  guest a write $1 ended after \([0-9]*\) ms$/\1/p" "$T"; }
 want "one block's write was held on its way to the disk" 'guest held 1 writes$'
+want "two blocks changed in part went from copies, held on their way" 'guest held 2 copies$'
+nc=$((nc + 2)); b=$(out "into a block whose copy is out"); v=$(sed -n 's/^  guest a block read back beside its copy is same after \([0-9]*\) ms$/\1/p' "$T")
+[ "${b:-9999}" -lt 2000 ] && echo "  ok    a write into a block whose copy is out does not wait for it ($b ms)" || { echo "  FAIL  a write into a block whose copy is out ended after ${b:-no count of} ms"; nf=$((nf + 1)); }
+[ "${v:-0}" -ge 2000 ] && echo "  ok    a block read back beside its copy waits for it and is as written ($v ms)" || { echo "  FAIL  a block read back beside its copy: ${v:-not as written, or no count of} ms"; nf=$((nf + 1)); }
 nc=$((nc + 2)); b=$(out "beside a block on its way"); v=$(out "into the block on its way")
 [ "${b:-9999}" -lt 4000 ] && echo "  ok    a write beside that block does not wait for it ($b ms)" || { echo "  FAIL  a write beside that block ended after ${b:-no count of} ms"; nf=$((nf + 1)); }
 [ "${v:-0}" -ge 4000 ] && echo "  ok    a write into that block waits for it ($v ms)" || { echo "  FAIL  a write into that block ended after ${v:-no count of} ms, before the block's own"; nf=$((nf + 1)); }

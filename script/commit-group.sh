@@ -40,6 +40,8 @@
 #          inplace 4 KiB of a file without check codes, written where they
 #                  lie, are held on their way to the device: the file's fsync
 #                  waits for them, and the copy has them beside the old bytes
+#          copied  4 KiB of an ordinary file, their block already on its way
+#                  from a private copy when the fsync comes: the same
 #          share   a seek holds one file's inode, and with it a device block
 #                  that twenty new files' inodes share; an fsync of the last
 #                  one answers 0: the copy, made in that time, must hold every
@@ -274,6 +276,20 @@ echo "rc $r"
 G
 	check "inplace: the fsync answers 0" "$rc" "exit $rc"
 	mv "$IMG.cut" "$IMG.inplace" || cnr "no copy of the image"
+	step copied <<'G'
+P=/sys/module/hammer2/parameters
+[ -e $P/direct_hold_ms ] || { echo "the module lacks direct_hold_ms"; exit 1; }
+: > copied && hammer2 setcomp none copied > /dev/null || { echo "setcomp failed"; exit 1; }
+head -c 131072 /dev/zero | tr '\0' O | dd of=copied bs=64k iflag=fullblock conv=notrunc 2> /dev/null && sync -f . || { echo "no file"; exit 1; }
+n() { dmesg | grep -c 'direct write of a copy at .* held'; }
+head -c 4096 /dev/zero | tr '\0' N | dd of=copied bs=4096 seek=2 conv=notrunc 2> /dev/null; was=$(n)
+echo 8000 > $P/direct_hold_ms; xfs_io -c 'sync_range -w 0 64k' copied > /dev/null 2>&1; echo 0 > $P/direct_hold_ms
+[ $(n) -gt $was ] || { echo "no copy went out"; exit 1; }
+sync copied; r=$?
+echo "rc $r"
+G
+	check "copied: the fsync answers 0" "$rc" "exit $rc"
+	mv "$IMG.cut" "$IMG.copied" || cnr "no copy of the image"
 	# A write begun under the second hold would wait for the inode's lock,
 	# so it is begun ahead of the fsync and held past its timestamp.
 	step direct <<'G'
@@ -291,7 +307,7 @@ G
 	mv "$IMG.cut" "$IMG.direct" || cnr "no copy of the image"
 	$SSH "$GUEST_SSH" 'i=0; while pidof xfs_io > /dev/null; do [ $i -lt 60 ] || exit 1; sleep 1; i=$((i+1)); done' || cnr "the held write did not end"
 	$SSH "$GUEST_SSH" 'umount /mnt/r' || cnr "umount ahead of the copies"
-	for m in range append under inplace direct; do	# one at a time: they are one PFS on two disks
+	for m in range append under inplace copied direct; do	# one at a time: they are one PFS on two disks
 		virsh attach-disk $GUEST "$IMG.$m" vdc --targetbus virtio --serial H2$m >/dev/null 2>&1 || cnr "the copy $m not attached"
 		$SSH "$GUEST_SSH" "i=0; until [ -b /dev/disk/by-id/virtio-H2$m ]; do [ \$i -lt 30 ] || exit 1; sleep 1; i=\$((i+1)); done
 			mount -t hammer2 /dev/disk/by-id/virtio-H2$m@ROOT /mnt/r && cd /mnt/r || exit 1
@@ -301,7 +317,7 @@ G
 		echo "  read  $m: $(cat "$W/copy")"
 		if [ $m = range ]; then grep -qx 'size 131072 first 0 tail 0 .' "$W/copy"
 		elif [ $m = under ]; then grep -qx 'size 65536 first 0 tail 0 .' "$W/copy"
-		elif [ $m = inplace ]; then grep -qx 'size 131072 first 61440 tail 0 .' "$W/copy"
+		elif [ $m = inplace ] || [ $m = copied ]; then grep -qx 'size 131072 first 61440 tail 0 .' "$W/copy"
 		elif [ $m = direct ]; then grep -qx 'size 4194304 first [1-9][0-9]* tail [1-9][0-9]* .' "$W/copy"
 		else grep -qx 'size \(131072\|135168\) first 65536 tail 0 .' "$W/copy"; fi
 		check "$m: the copy holds what the call answered for" $? "$(cat "$W/copy")"
