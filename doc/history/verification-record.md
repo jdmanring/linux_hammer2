@@ -40001,3 +40001,179 @@ mark, `221091fc`, takes a condition out and was read by its author alone.
 **Left open.** A copy that an older version has mounted beside the new master
 carries the new birth time already and cannot be told; the guide says so. A master
 restored from its own older image has the birth time it had, and is not told either.
+
+## A block read, checked and written with less work, 2026-12-28
+
+The second speed series (1.0.187): eighteen changes under `src/`, one a commit,
+`8dc04070` to `7de145e0`, a hold for a test, and the fix of a fault its runs
+found. Each has a row in `p8-notes/speed/ledger.md` with the
+prediction written before its run. No format changed.
+
+**What it saves.** Instructions, median of seven rounds in one run of the
+release kernel, the volume in the host's memory (`p8-notes/speed/r187/figures`,
+0 kernel reports). The whole guest is counted, or the calling thread alone where
+the row says so.
+
+| per operation, one thread | 1.0.186 | this version | ext4 |
+|---|---|---|---|
+| one MiB written in order | 817 thousand | 442 | 602 |
+| the same by four threads | 838 thousand | 458 | 596 |
+| one MiB written over in order | 844 thousand | 448 | 590 |
+| one MiB the volume already holds | 1,695 thousand | 418 | 581 |
+| one MiB read in order, cold | 279 thousand | 197 | 38 |
+| the same, the reader's own | 92 thousand | 55 | 35 |
+| 1 GiB read through a mapping, cold, the reader's own | 80 million | 42 | 26 |
+| a 4 KiB read at random, cold | 63 thousand | 33 | 19 |
+| the same by 32 threads | 35 thousand | 21 | 11 |
+| a 4 KiB read of a hole, the reader's own | 10.4 thousand | 7.4 | 6.2 |
+| a 4 KiB save of a new file, the saver's own | 161 thousand | 133 | 44 |
+
+Create, remove, rename, `stat`, open, listing and the `sync` after many small
+changes moved by -7.7 to +1.4 %, none of it more than the run's own spread.
+A compressed file's write and read moved by -1.7 and -3.8 %, also within it.
+
+**No time is claimed.** The host's load was 30 to 38 on 24 threads.
+
+The table of 1.0.185, "512 MiB read through a mapping, cold", is of the same
+1 GiB file: its figures stand and its size does not.
+
+**What changed.** The check code is taken over 128 bytes at a time where one
+block is checked and over eight blocks side by side where five or more wait, on
+processors with the vector instructions for it; the two agree with the plain
+code on every length tried, and the module tests them against it when it loads.
+Two blocks are compared 128 bytes at a time. A window of read-ahead and a random
+read take a block's place from its index block and make no chain for it, and
+neighboring blocks of a window go to the device in one request. A hole
+is zeroed where the lookup finds none. A file's index blocks stay in memory
+past their last use, as a directory's do, on a list that memory pressure
+empties. A sample of a block says whether compressing it is worth a try.
+Bulkfree looks a device block up once for a run of what it frees.
+
+**Three changes show no gain and stay.** A save makes the volume header's check
+code from the parts that changed, keeps the checks of a buffer's untouched
+parts, and walks the device's dirty blocks once instead of twice. Each was
+predicted to save 4 to 6 thousand instructions, and none can be told from the
+spread between two runs of the same module. They stay because each leaves less
+to do, and none is counted above.
+
+**Controls.** Each is the module with one of its own guards taken out, run by
+the harness that has to notice (`p8-notes/refused/par/k55-*.out`, debug kernel;
+the whole module there: `big-folio.sh` 25 checks and 0 failed, `ioctl-remote.sh`
+131 and 0, `commit-group.sh` 39 and 0).
+
+| guard taken out | what failed |
+|---|---|
+| a block's place looked up again when the file's data has moved | 1 of 25 |
+| the same for a hole | 1 of 25 |
+| a hole kept only while nothing was put there | 14 of 25 |
+| an index entry read again if it changed under the reader | 3 of 25 |
+| each lane's sum goes to its own block | 7 of 25, and the module's warning at load |
+| the comparison reads both halves of 128 bytes | 2 of 25 |
+| a sample decides whether a block is compressed | 1 of 25 |
+| the header's middle summed again when a volume row changed | the next mount is refused; the kept image has a header with a wrong check code by `fsck_hammer2` |
+| the header waits for the blocks it names | 967 of 3,026 recorded states unsound |
+| a buffer's checks forgotten with what they were of | nothing, see below |
+
+The comparison's control failed one check that had not been predicted: one of two
+pages was written while the held read stood, where the check asks for both. Both
+pages read as written.
+
+The last control cannot fail. A kept check is a word made of the block's place
+and its check value, and a block that changed is asked for under its new value,
+which the old word does not match. Forgetting it is a second guard over that one,
+and no run shows that it is needed.
+
+**A volume stopped by a failed write listed a directory as empty.** The release's
+own runs found it, and it is older than this series: 1.0.182, 1.0.184 and
+1.0.186 were loaded beside this version and each answered the same
+(`p8-notes/speed/r187/iofault/fail.out`: 200 files written, one device write
+failed, `ls` printed no name and exited 0; after a new mount all 200 were there).
+When a write fails the driver commits nothing more and drops the blocks it had
+not written, so that nothing unwritten is served. The index blocks above them
+stayed in memory with their old state. A block that had been changed was read
+again from the device with its check code left out, as a block made in memory is,
+and the zeros there passed for an empty directory. `hammer2_chain_load_data()`
+now answers `EIO` for a changed or untested block of a device in error and tests
+the check code of any other (`cdb3a8d7`). No file was lost by it, but a program
+that mirrors a directory and deletes what is missing would have deleted its copy.
+
+`fsync-errseq.sh` lists the directory and looks a file up in it after the fault,
+and `sync-io-fault.sh` counts the names a stopped volume lists. The module without the
+fix fails the listing check, and no other, on both kernels.
+
+**The runs.** Fifty-seven fleet jobs at `20a4d272` on the debug and KASAN kernels:
+fifty-two as predicted, and these five not, each run again.
+
+- `rename-cut` on both kernels had rounds of a few seconds that acknowledged no
+  rename, two of twelve and one of twelve, on a host whose disk two replays
+  shared. Again: 3,297 and 1,169 renames acknowledged and none lost, beside
+  2,871 and 1,250 for the module of 1.0.186.
+- `cluster-sync.sh` with pruning and with sixteen refusals could not read the lone
+  unmount's time, which stood 1.4 and 2.4 s in the volume header's own write.
+  Again: 66 and 67 checks, 0 failed.
+- `sync-io-fault.sh` injected no fault: it armed its writing task, and a small
+  write sends nothing by itself any more. The `sync` is the armed task's since
+  `26909483`. Again it met the fault above, which is how that was found.
+
+The tests that put a device in error ran again with the fix at `299f70e0`,
+twenty-one jobs. Twenty read as predicted, the two controls among them: the
+module without the fix fails the listing's check alone on both kernels. The one
+other, `fsync-errseq.sh` on the KASAN kernel, failed one check of 62: chains had
+failed their check codes where it asks for none.
+
+One assertion followed, in the last unmount: a device in error keeps the flush's
+marks, which a build with `HAMMER2_INVARIANTS` took for a fault and stopped on
+(`0a55b334`; the module's code without that flag is byte for byte the same). Nine
+jobs ran at the last source, `db3a73f7`: eight as predicted, and that check
+failed again.
+
+Its cause was read from the kernel log with a mark at each step
+(`p8-notes/refused/par/es1-new.out`). The refused write and the refused create
+print nothing. The lines come after them, from the second filesystem's unmount
+and from a write refused later. Both read blocks again that the device never
+took, and say so. The module of 1.0.186 prints nothing in the same steps
+(`es1-old.out`), since it tested no such block; that is the fault this version
+ends. On the debug kernel neither module printed one there. The check stands for the refused create,
+so its window now closes at that unmount (`14674737`). A first correction,
+`2aae6662`, moved the listing out of the window on a guess and did not settle
+it. Five more runs at `14674737`, whose `src/` is that of `db3a73f7`: 62 checks
+and 0 failed on the debug kernel and twice on KASAN, and the module without the
+fix fails the listing's check alone on both.
+
+The recorder arm of `commit-group.sh` filled its volume in its first two runs,
+after 52,425 acknowledged changes in the second, and stopped its own load. With a
+volume that lasts it acknowledged 46,762 and the replay read 2,472 states of the
+volume from 41,941 writes, none unsound.
+
+The static instruments at `14674737`: no `W=1` line on the four kernel trees
+with or without `HAMMER2_INVARIANTS`, smatch 15 candidates as before the series,
+the analyzer 25, sixteen of them the old ones. The nine others are each a path
+the code cannot take (`p8-notes/speed/r187/instr/triage.md`).
+
+**The review of the fix** (`p8-notes/speed/review11/`) was one pass by a
+reviewer that had not written it. One of its six points held in part: the
+unmount's assertion, above. The answers to the others are beside it. That
+assertion and the window of the test's check were read by the author alone.
+
+**The review** (`p8-notes/speed/review6/`) was one pass over the series
+by a reviewer that had not written them. It named four faults and none holds at
+the lines it cites; the answers are beside it. It asked for a comment where two
+processors order the count of moved blocks, and `ffde23b5` adds it. The kept
+checks of a buffer and the test of whether vector registers may be used in the
+running context were read by the author as well; nobody else read the changes
+made after it, which are tests and documents.
+
+**What these runs do not show.** Times on a quiet host. A processor without
+AVX-512, which takes the kernel's own XXH64 and `memcmp()`: every guest here has
+it, so the saving on another processor is smaller and was not read. A processor that reorders a write ahead
+of the count beside it, which x86 does not.
+
+**Known, and not fixed here.** Since 1.0.185 a block that was removed before it
+was ever written leaves its mark on the device's list of changed blocks until
+memory runs short or the volume is mounted again, and each later save steps over
+every such mark. After a run of 20,000 small files made, renamed and removed, a
+save of 4 KiB in another file cost the saving thread 480 thousand instructions
+on 1.0.186 and 290 on a build that follows this one, where it costs some 130 on
+a fresh mount (`p8-notes/speed/save/expected.md`, "A save
+after many files"). No data is at risk. The saves of the tables above were
+counted ahead of the small-file pass and do not show it.

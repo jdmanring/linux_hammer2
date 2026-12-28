@@ -168,6 +168,8 @@ the module builds on Linux 7.4 or newer and every reading is taken on
     made on another disk, and read as verified. A slave remembers its master
     since 1.0.186; one that an older version has mounted beside the new
     master is made again by hand (`doc/USER_GUIDE.md`).
+  - Up to 1.0.186 a volume that had stopped at a failed write could list a
+    directory as empty with no error; the files were there after a new mount.
 - **Writes through a cluster with a remote master**: refused; such a
   PFS mounts read-only. A member of P8's lease mounted read-write runs
   the election since 1.0.141 and, elected, detaches every remote
