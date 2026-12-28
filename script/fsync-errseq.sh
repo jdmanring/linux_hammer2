@@ -190,8 +190,6 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 			cmp -s /mnt/es/h /tmp/es-h; echo "$arm $fs cp-cmp $?"
 			rm -f /tmp/es-h
 		}
-		ls /mnt/es > /tmp/es-ls 2>/dev/null; echo "$arm $fs listing $? names $(grep -c '^[abcs]$' /tmp/es-ls)"
-		[ $seq = 484 ] && { stat /mnt/es/s 2>&1 >/dev/null | grep -q 'No such file' && echo "$arm $fs lookup s denied" || echo "$arm $fs lookup s not denied"; }
 		[ "$p2" = 0 ] && {
 			dd if=/dev/zero of=/mnt/es3/p bs=4k count=1 conv=notrunc 2>/dev/null; echo "$arm $fs second-pfs-write $?"
 			dd if=/dev/zero of=/mnt/es3/q bs=4k count=1 2>/dev/null; echo "$arm $fs second-pfs-create $?"
@@ -199,12 +197,15 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 		}
 		put /mnt/es/z; echo "$arm $fs later-write $?"
 		[ $fs = hammer2 ] && { put /mnt/es2/$arm; echo "$arm $fs beside-write $?"; }
+		echo "h2es-list" > /dev/kmsg	# reads lost blocks: no check code is counted past it
+		ls /mnt/es > /tmp/es-ls 2>/dev/null; echo "$arm $fs listing $? names $(grep -c '^[abcs]$' /tmp/es-ls)"
+		[ $seq = 484 ] && { stat /mnt/es/s 2>&1 >/dev/null | grep -q 'No such file' && echo "$arm $fs lookup s denied" || echo "$arm $fs lookup s not denied"; }
 		umount /mnt/es; echo "$arm $fs umount $?"
 		dmesg | awk -v m="h2es-arm $arm $fs" 'index($0, m) { on = 1 } on' > /tmp/es-klog
 		if [ -s /tmp/es-klog ]; then
 			echo "$arm $fs write-failed-lines $(grep -c 'hammer2: .*a write failed' /tmp/es-klog)"
 			echo "$arm $fs data-error-lines $(grep -c 'hammer2_xop_strategy_write[^ ]*: error' /tmp/es-klog)"
-			echo "$arm $fs check-failed-lines $(grep -c 'hammer2_chain_testcheck[^ ]*: failed' /tmp/es-klog)"
+			echo "$arm $fs check-failed-lines $(sed '/h2es-list$/,$d' /tmp/es-klog | grep -c 'hammer2_chain_testcheck[^ ]*: failed')"
 		else
 			echo "$arm $fs log lines unread"
 		fi
