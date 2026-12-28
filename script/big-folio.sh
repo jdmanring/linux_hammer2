@@ -30,8 +30,14 @@
 #            memory under one such fault, which must end within 10 seconds.
 #   fsx      fsx on a file of 8 MiB with calls of up to 2 MiB, beside a loop
 #            that syncs and drops the cache: every seed must pass.
+#   newer    2 MiB in the middle are written again and sent to the disk with
+#            no commit: a cold read must return the new bytes, which only the
+#            chains in memory know the place of.
 #   bad      one block of the file is overwritten on the media: a cold read
 #            must fail for that block and return the other 1,023 as written.
+#   lost     the disk cannot read a second block: a cold read must fail for
+#            the two and return the other 1,022, those beside them too, which
+#            the driver had asked for in one request with the lost one.
 #
 # H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's kernel,
 # H2_FSX an fsx binary (xfstests builds one at ltp/fsx).
@@ -154,6 +160,10 @@ if [ -w $x/probability ]; then	# no memory for the cache's own index, under the 
 	echo 0 > /sys/kernel/slab/radix_tree_node/failslab; echo 0 > $x/require-start; echo 0xffffffffffffffff > $x/require-end
 	wait $k; cold; echo "after the refusals it is $(same)"
 else echo "a refused fault: no fault injection on this kernel"; fi
+sync; head -c 2097152 /dev/urandom > /dev/shm/h2new
+for t in $r $m/f; do dd if=/dev/shm/h2new of=$t bs=1M seek=30 conv=notrunc 2> /dev/null; done; rm -f /dev/shm/h2new
+for k in -w -a; do xfs_io -c "sync_range $k 0 64m" $m/f; done; echo 1 > /proc/sys/vm/drop_caches
+echo "written again and not committed it is $(same)"
 (while :; do sleep 1; sync; echo 1 > /proc/sys/vm/drop_caches; done) & bg=$!
 bad=0; n=0; hist ""
 for s in $H2_SEEDS; do
@@ -164,19 +174,27 @@ done
 kill $bg; echo "fsx ran $n seeds, $bad failed, over $(made) large folios"; hist "!"
 sync; umount $m && mount -t hammer2 $d@ROOT $m || echo "remount failed"
 echo "after a remount it is $(same)"
-p=$(filefrag -e -b4096 $m/f | awk "/^ *[0-9]+:/ {gsub(/[.:]/, \" \"); if (\$2 <= 5000 && 5000 <= \$3) {print \$4 + 5000 - \$2; exit}}")
+place() { filefrag -e -b4096 $m/f | awk "/^ *[0-9]+:/ {gsub(/[.:]/, \" \"); if (\$2 <= $1 && $1 <= \$3) {print \$4 + $1 - \$2; exit}}"; }
+p=$(place 5000); q=$(place 8080)
 umount $m; head -c 4096 /dev/urandom | dd of=$d bs=4096 seek=${p:-0} conv=notrunc,fsync 2> /dev/null
 [ "${p:-0}" -gt 0 ] || echo "no place found for the bad block"
 mount -t hammer2 $d@ROOT $m; echo 3 > /proc/sys/vm/drop_caches
 cat $m/f > /dev/null 2>&1; echo "a read of the whole file with a bad block $?"
+blocks() {
 good=0; wrong=0
 for k in $(seq 0 1023); do
 	if dd if=$m/f of=/tmp/b1 bs=64k skip=$k count=1 2> /dev/null; then
 		dd if=$r of=/tmp/b2 bs=64k skip=$k count=1 2> /dev/null; cmp -s /tmp/b1 /tmp/b2 && good=$((good + 1)) || wrong=$((wrong + 1))
 	else echo "block $k does not read"; fi
 done
-echo "blocks as written $good, wrong $wrong"
+}
+blocks; echo "blocks as written $good, wrong $wrong"
 umount $m; echo "umount $?"
+modprobe dm_mod; z=$(blockdev --getsz $d); q=$((${q:-0} * 8))
+[ $q -gt 0 ] && printf "%s\n" "0 $q linear $d 0" "$q 128 error" "$((q + 128)) $((z - q - 128)) linear $d $((q + 128))" | dmsetup create h2lost &&
+    mount -t hammer2 /dev/mapper/h2lost@ROOT $m || echo "no volume with a lost block"
+cat $m/f > /dev/null 2>&1; echo 3 > /proc/sys/vm/drop_caches; blocks; echo "beside a lost block as written $good, wrong $wrong"
+umount $m; dmsetup remove h2lost
 rmmod hammer2; echo "rmmod $?"; rm -f $r
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 dmesg | grep -E "cut here|WARNING:|BUG:" | head -n 20 | sed "s/^/klog /"
@@ -209,9 +227,11 @@ for w in reads faults; do
 	nc=$((nc + 1)); v=$(sed -n "s/^  guest random $w made \([0-9]*\) block folios$/\1/p" "$T")
 	[ "${v:-0}" -ge 90 ] && echo "  ok    random $w cache their block in one folio ($v of 100)" || { echo "  FAIL  random $w made ${v:-no count of} block folios of 100"; nf=$((nf + 1)); }
 done
+want "a rewritten block reads as rewritten before its commit" 'guest written again and not committed it is same$'
 want "every fsx seed passed" 'guest fsx ran [0-9]+ seeds, 0 failed, over [1-9][0-9]* large folios$'
 want "a bad block fails a read of the whole file" 'guest a read of the whole file with a bad block 1$'
 want "the bad block alone does not read" 'guest blocks as written 1023, wrong 0$'
+want "a block the disk cannot read is lost alone" 'guest beside a lost block as written 1022, wrong 0$'
 want "umount returned 0" 'guest umount 0$'
 want "rmmod returned 0" 'guest rmmod 0$'
 echo "big-folio: $nc check(s), $nf failed"
