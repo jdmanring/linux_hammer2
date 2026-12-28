@@ -138,7 +138,7 @@ is the reader of the lost writer and the order of two terms.
 
 Unmeasured against OpenZFS and bcachefs, and against Btrfs only in
 `latency.sh`'s passes. `PERFORMANCE.md` has every timing there is. Two known
-costs stand against it, in the processor's work at 1.0.188: a cold read of a
+costs stand against it, in the processor's work at 1.0.189: a cold read of a
 big file takes about four times ext4's, and a `sync` after many small changes
 six. Creating, renaming and removing files and writing a big one in order
 take less than ext4's; whether
