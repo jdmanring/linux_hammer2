@@ -1856,6 +1856,8 @@ void hammer2_chain_drop_unhold(hammer2_chain_t *);
 void hammer2_chain_rehold(hammer2_chain_t *);
 int hammer2_chain_lock(hammer2_chain_t *, int);
 void hammer2_chain_unlock(hammer2_chain_t *);
+int hammer2_chain_peek(hammer2_chain_t *, hammer2_key_t,
+    hammer2_blockref_t *);
 int hammer2_chain_dirents(hammer2_chain_t *, hammer2_key_t,
     hammer2_blockref_t *, int, hammer2_key_t *);	/* Linux */
 int hammer2_chain_resize(hammer2_chain_t *, hammer2_tid_t, hammer2_off_t, int,

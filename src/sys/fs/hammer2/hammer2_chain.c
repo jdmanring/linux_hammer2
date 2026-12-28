@@ -5747,6 +5747,69 @@ found:
 }
 
 /*
+ * XXX Linux: the blockref table of (parent), which the caller holds locked with
+ * its data resolved, and in *countp its length: 0 if it has none to be read.
+ * An indirect block in the INITIAL state has a length and no table.
+ */
+static hammer2_blockref_t *
+hammer2_chain_table(hammer2_chain_t *parent, int *countp)
+{
+	hammer2_blockref_t *base = NULL;
+
+	hammer2_mtx_assert_locked(&parent->lock);
+	*countp = 0;
+	if (parent->error || (parent->flags & HAMMER2_CHAIN_DELETED))
+		return (NULL);
+	switch (parent->bref.type) {
+	case HAMMER2_BREF_TYPE_INODE:
+		if (parent->data->ipdata.meta.op_flags &
+		    HAMMER2_OPFLAG_DIRECTDATA)
+			return (NULL);
+		base = &parent->data->ipdata.u.blockset.blockref[0];
+		*countp = HAMMER2_SET_COUNT;
+		break;
+	case HAMMER2_BREF_TYPE_INDIRECT:
+		if ((parent->flags & HAMMER2_CHAIN_INITIAL) == 0)
+			base = &parent->data->npdata[0];
+		*countp = parent->bytes / sizeof(hammer2_blockref_t);
+		break;
+	default:
+		return (NULL);
+	}
+	if ((parent->flags & HAMMER2_CHAIN_COUNTEDBREFS) == 0)
+		hammer2_chain_countbrefs(parent, base, *countp);
+
+	return (base);
+}
+
+/*
+ * XXX Linux: copy out the blockref (parent)'s table holds for (key), without a
+ * chain for it.  Returns 0 if there is none here, or if a chain in memory
+ * speaks for the key: that one may be newer than the table.
+ */
+int
+hammer2_chain_peek(hammer2_chain_t *parent, hammer2_key_t key,
+    hammer2_blockref_t *brefp)
+{
+	hammer2_blockref_t *base, *bref;
+	hammer2_chain_t *chain;
+	hammer2_key_t key_dummy;
+	int count;
+
+	base = hammer2_chain_table(parent, &count);
+	if (count == 0)
+		return (0);
+	hammer2_spin_sh(&parent->core.spin);
+	chain = hammer2_combined_find(parent, base, count, &key_dummy, key, key,
+	    &bref);
+	if (bref && chain == NULL)
+		*brefp = *bref;
+	hammer2_spin_unsh(&parent->core.spin);
+
+	return (bref && chain == NULL);
+}
+
+/*
  * XXX Linux: copy out the directory entries (parent)'s table holds from (key)
  * on, up to (max), without a chain for each.  An entry whose name fits the
  * blockref's check area is whole in the blockref, and a chain made for it was
@@ -5767,28 +5830,10 @@ hammer2_chain_dirents(hammer2_chain_t *parent, hammer2_key_t key,
 	hammer2_key_t key_dummy;
 	int count, n = 0;
 
-	hammer2_mtx_assert_locked(&parent->lock);
 	*key_nextp = key;
-	if (parent->error || (parent->flags & HAMMER2_CHAIN_DELETED))
+	base = hammer2_chain_table(parent, &count);
+	if (count == 0)
 		return (0);
-	switch (parent->bref.type) {
-	case HAMMER2_BREF_TYPE_INODE:
-		if (parent->data->ipdata.meta.op_flags &
-		    HAMMER2_OPFLAG_DIRECTDATA)
-			return (0);
-		base = &parent->data->ipdata.u.blockset.blockref[0];
-		count = HAMMER2_SET_COUNT;
-		break;
-	case HAMMER2_BREF_TYPE_INDIRECT:
-		base = (parent->flags & HAMMER2_CHAIN_INITIAL) ? NULL :
-		    &parent->data->npdata[0];
-		count = parent->bytes / sizeof(hammer2_blockref_t);
-		break;
-	default:
-		return (0);
-	}
-	if ((parent->flags & HAMMER2_CHAIN_COUNTEDBREFS) == 0)
-		hammer2_chain_countbrefs(parent, base, count);
 
 	hammer2_spin_sh(&parent->core.spin);
 	while (n < max) {

@@ -1325,24 +1325,22 @@ hammer2_ra_end_io(struct bio *bio)
  * dio's own buffer is in no mapping at all.
  */
 static void
-hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_chain_t *chain)
+hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_dev_t *hmp,
+    const hammer2_blockref_t *bref)
 {
-	hammer2_dev_t *hmp = chain->hmp;
 	hammer2_volume_t *vol;
-	hammer2_off_t pbase = chain->bref.data_off & ~HAMMER2_OFF_MASK_RADIX;
+	hammer2_off_t pbase = bref->data_off & ~HAMMER2_OFF_MASK_RADIX;
 	struct address_space *mapping;
 	struct folio *folio;
 	unsigned int i;
 	pgoff_t next;
 
-	if (chain->error || chain->data ||
-	    (chain->flags & (HAMMER2_CHAIN_MODIFIED | HAMMER2_CHAIN_INITIAL)) ||
-	    chain->bref.type != HAMMER2_BREF_TYPE_DATA ||
-	    chain->bref.keybits != HAMMER2_PBUFRADIX ||
-	    chain->bref.key != (hammer2_key_t)w->lbase ||
-	    chain->bytes != HAMMER2_PBUFSIZE || pbase == 0 ||
-	    HAMMER2_DEC_COMP(chain->bref.methods) != HAMMER2_COMP_NONE ||
-	    HAMMER2_DEC_CHECK(chain->bref.methods) != HAMMER2_CHECK_XXHASH64 ||
+	if (bref->type != HAMMER2_BREF_TYPE_DATA ||
+	    bref->keybits != HAMMER2_PBUFRADIX ||
+	    bref->key != (hammer2_key_t)w->lbase || pbase == 0 ||
+	    (bref->data_off & HAMMER2_OFF_MASK_RADIX) != HAMMER2_PBUFRADIX ||
+	    HAMMER2_DEC_COMP(bref->methods) != HAMMER2_COMP_NONE ||
+	    HAMMER2_DEC_CHECK(bref->methods) != HAMMER2_CHECK_XXHASH64 ||
 	    hmp->rconn || READ_ONCE(hmp->iobuf_count) || hammer2_io_buf_only)
 		return;
 
@@ -1365,7 +1363,7 @@ hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_chain_t *chain)
 		return;
 	}
 
-	w->check = chain->bref.check.xxhash64.value;
+	w->check = bref->check.xxhash64.value;
 	bio_init(&w->bio, file_bdev(vol->dev->bdev_file), w->bvecs,
 	    ARRAY_SIZE(w->bvecs), REQ_OP_READ | REQ_RAHEAD);
 	w->bio.bi_iter.bi_sector = (pbase - vol->offset) >> SECTOR_SHIFT;
@@ -1375,8 +1373,17 @@ hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_chain_t *chain)
 	for (i = 0; i < folio_batch_count(&w->siblings); i++)
 		bio_add_folio_nofail(&w->bio, w->siblings.folios[i],
 		    folio_size(w->siblings.folios[i]), 0);
-	hammer2_inc_iostat(&hmp->iostat_read, chain->bref.type,
-	    HAMMER2_PBUFSIZE);
+	hammer2_inc_iostat(&hmp->iostat_read, bref->type, HAMMER2_PBUFSIZE);
+}
+
+/* The same through the block's chain, locked: not what only memory holds. */
+static void
+hammer2_ra_direct_chain(struct hammer2_ra_work *w, hammer2_chain_t *chain)
+{
+	if (chain->error == 0 && chain->data == NULL &&
+	    (chain->flags & (HAMMER2_CHAIN_MODIFIED |
+	    HAMMER2_CHAIN_INITIAL)) == 0)
+		hammer2_ra_direct(w, chain->hmp, &chain->bref);
 }
 
 /*
@@ -1390,6 +1397,7 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 {
 	struct hammer2_ra_work *w;
 	hammer2_chain_t *parent, *chain;
+	hammer2_blockref_t bref;
 	hammer2_key_t key_dummy, lbase;
 	loff_t whole;
 	int error;
@@ -1415,7 +1423,7 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 		hammer2_chain_lock(chain,
 		    HAMMER2_RESOLVE_NEVER | HAMMER2_RESOLVE_SHARED);
 		if ((chain->flags & HAMMER2_CHAIN_DELETED) == 0)
-			hammer2_ra_direct(w, chain);
+			hammer2_ra_direct_chain(w, chain);
 		hammer2_chain_unlock(chain);
 		if (w->bio.bi_bdev) {
 			w->chain = NULL;
@@ -1437,10 +1445,16 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 		lbase = w->lbase;
 		if (lbase & (HAMMER2_PBUFSIZE - 1))
 			continue;
+		/* The block before it left parent at the table of both. */
+		if (hammer2_chain_peek(parent, lbase, &bref)) {
+			hammer2_ra_direct(w, parent->hmp, &bref);
+			if (w->bio.bi_bdev)
+				continue;
+		}
 		chain = hammer2_chain_lookup(&parent, &key_dummy, lbase, lbase,
 		    &error, HAMMER2_LOOKUP_NODATA | HAMMER2_LOOKUP_SHARED);
 		if (chain) {
-			hammer2_ra_direct(w, chain);
+			hammer2_ra_direct_chain(w, chain);
 			hammer2_chain_unlock(chain);
 			if (w->bio.bi_bdev)
 				hammer2_chain_drop(chain);
