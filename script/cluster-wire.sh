@@ -5219,7 +5219,7 @@ if [ "$PASS" = 1 ] && [ "$SNAPROUTE" = 0 ] && [ -z "$CUT" ]; then
 	# a verified pass, and only a verified one, writes its cut into every
 	# row of B's naming the cluster, and the header on B's media carries
 	# the last such cut; A, which runs no pass, carries none.
-	bk=$FIXDIR/wire-run-$stamp-b.klog
+	bk=$FIXDIR/wire-run-$stamp-b.klog; mk=$(awk '/syncsnap: verified clindex/ { v = 1 } /was not copied from this master/ { if (v) l++; else e++ } END { print (e > 0) " after " l + 0 }' "$bk"); [ "$mk" = "${H2_WIRE_MARK:-1} after 0" ]; check "pass: B compares by content until a pass has verified against A's CL, and none after (H2_WIRE_MARK=0: a master whose build sends no mark)" $? "$mk"
 	nlev=$(grep -c 'syncsnap: level clindex' "$bk"); nver=$(grep -c 'syncsnap: verified clindex' "$bk")
 	lcut=$(grep 'syncsnap: level clindex' "$bk" | tail -1 | sed -n 's/.* cut \([0-9a-f]\{16\}\) error 0$/\1/p')
 	python3 -I "$(dirname "$0")/h2-voldata.py" "$FIXDIR/wire-b.img" > "$W/vol.b" 2>&1; vb=$?
