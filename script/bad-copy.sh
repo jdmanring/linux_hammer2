@@ -274,6 +274,7 @@ want "two masters on two disks gave blocks one id" 'guest other copy held blocks
 want "the copy of the lost one was put beside the new one" 'guest other joined 0$'
 want "the cluster was written while that pass was held after its snapshot" 'guest other written inside the pass 1 ended 0$'
 want "and on past the hold's end, in a directory both hold" 'guest other written on past it, ended 1$'
+want "the compare takes back some of the names written beside it" 'guest other names taken back [1-9]'
 want "one pass compared it by content" 'guest other passes by content 1$'
 want "and it holds the new master's bytes and none of the lost one's" 'guest other master [1-9][0-9]+ copy [1-9][0-9]+ only master 0 only copy 0, the lost one.s blocks 0$'
 want "after a new mount passes go by ids again" 'guest other after a new mount verified 1 by content 0$'
