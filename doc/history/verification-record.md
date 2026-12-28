@@ -39693,3 +39693,62 @@ module was an assertion build's (`e79e2289`). Two rounds of independent review
 read the commits (`p8-notes/orphan/review1.md`, `review2.md`, dispositions
 beside them). The first found the two things `8b9dad80` answers, the second
 nothing that held.
+
+## A replica took a file over a directory of its number, 2026-12-27
+
+The synchronization pass (`hammer2_sync_slaves()`) takes a slave's inode and the
+source's of one number for two states of one file. It copies the inode and keeps
+the slave's block table, which the recursion then brings up to the source's.
+Two different files can have one number: a master removed and made anew under its
+cluster id counts from `HAMMER2_INODE_START` again, and a promoted lease holder
+gives out the numbers a lost one had used past its last acknowledged write.
+
+Where the two are of different kinds, the table that was kept is not one the
+source's inode can have. Two forms were met, the first by accident:
+
+- a small file, whose bytes lie where the table is, over an inode with blocks.
+  The blocks' chains stayed in memory with no table naming them, and the next
+  flush of one stopped the device. `cluster-wire.sh`'s `demote-small` cell met it
+  once, in a build of the unreleased speed series (6 of its 49 checks), and
+  passes on this source as it did on 1.0.182's.
+- a file of blocks over a directory. Its first block went into the directory's
+  full table, and the split of that table asked for an indirect block of 68 key
+  bits.
+
+`5554b907` deletes such an inode and inserts the source's, as for two different
+keys, where the slave's has a block table and the source's is of another type or
+holds its data itself. The step `again` of `script/bad-copy.sh` makes a master
+anew on the same disk with the copy's away, so that a directory's number goes to
+a file of blocks and a file's and two directories' to small files, two of which
+then grow:
+
+| module | what the step read |
+|---|---|
+| `5554b907`, debug and KASAN | 29 checks, 0 failed: master and copy hold the same 62 inodes, entries and blocks |
+| 1.0.183's source, debug | 1 of 29 failed: "hammer2_base_insert: no room", the slave's device in error, the program's writes to the cluster answered `EIO`, the copy still the lost master's 633 lines |
+| the same with the assertions built in | 3 of 29 failed: the thread stopped on `live_count` in `hammer2_chain_create()`, and the next `sync` did not return |
+
+DragonFly's pass is the same, read at its head and not run. The note for it is
+under `doc/upstream/`.
+
+Twenty-five runs at `5554b907`, each as predicted before the first
+(`p8-notes/foreign/expected.md`): `test-fixtures.sh` and `test-enospc.sh` on both
+kernels; the lease's demotion on both, with its cut, full and small cells; the
+promotion on both, with its long and level cells; the planned handover;
+`cluster-sync.sh` on both and with pruning and its audit; a pruned pass over a
+link; and three machines with a member replaced and one leaving. 0 failed in
+each but the control.
+
+One independent review read the driver change and asked for four things, none of
+which held at its line (`p8-notes/foreign/review-dispositions.md`); no commit
+came of it. The first form has a control in the test's step only together with
+the second, which the source before the change meets first.
+
+**Left open.** A master made anew on another disk. The pass tells old from new
+by transaction ids, and those of a new volume start low, so a block can have the
+id the lost master's block of the same key had. With the two sequences steered
+until one block met, the slave kept the lost master's 64 KiB, both passes ended
+"syncsnap: verified", and the master's own bytes were right
+(`p8-notes/foreign/probe/expected.md`, run k). Nine runs that did not reach an
+equal id ended with master and slave equal. The user guide says to make the
+slave's PFS again before it joins such a master.
