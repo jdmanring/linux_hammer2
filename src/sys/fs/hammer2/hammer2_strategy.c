@@ -1101,11 +1101,11 @@ struct hammer2_ra_work {
 	uint64_t check;			/* the blockref's, of a direct read */
 	blk_status_t status;		/* its bio's */
 	/*
-	 * Direct reads side by side in a window are checked together: the
-	 * first holds the others and how many bios are still out.
+	 * Direct reads side by side in a window are checked by one worker:
+	 * the first holds the others and how many bios are still out.
 	 */
 	struct hammer2_ra_work *lead;
-	struct hammer2_ra_work *peer[HAMMER2_XXH_LANES];
+	struct hammer2_ra_work *peer[2 * HAMMER2_XXH_LANES];
 	unsigned int npeer;
 	atomic_t out;
 	bool good;			/* its check code was found equal */
@@ -1569,13 +1569,10 @@ hammer2_ra_direct_check(struct hammer2_ra_work **peer, unsigned int n)
 	uint64_t check[HAMMER2_XXH_LANES];
 	unsigned int i, nlane = 0;
 
-	/* Taken first: the bio of a block goes with the block it lies in. */
-	for (i = 0; i < n; i++) {
-		peer[i]->status = peer[i]->on->bio.bi_status;
+	for (i = 0; i < n; i++)
 		if (peer[i]->status == 0 &&
 		    folio_size(peer[i]->folio) >= HAMMER2_PBUFSIZE)
 			lane[nlane++] = peer[i];
-	}
 	if (nlane < HAMMER2_XXH_LANES_MIN)
 		return;
 	for (i = 0; i < HAMMER2_XXH_LANES; i++)
@@ -1596,7 +1593,7 @@ hammer2_ra_work_fn(struct work_struct *work)
 {
 	struct hammer2_ra_work *w =
 	    container_of(work, struct hammer2_ra_work, work);
-	struct hammer2_ra_work *peer[HAMMER2_XXH_LANES];
+	struct hammer2_ra_work *peer[2 * HAMMER2_XXH_LANES];
 	unsigned int i, n = w->npeer;
 
 	if (n == 0) {
@@ -1604,9 +1601,15 @@ hammer2_ra_work_fn(struct work_struct *work)
 		return;
 	}
 	memcpy(peer, w->peer, sizeof(peer));	/* w goes with the first */
-	hammer2_ra_direct_check(peer, n);
+	/* Taken first: the bio of a block goes with the block it lies in. */
 	for (i = 0; i < n; i++)
+		peer[i]->status = peer[i]->on->bio.bi_status;
+	for (i = 0; i < n; i++) {
+		if (i % HAMMER2_XXH_LANES == 0)
+			hammer2_ra_direct_check(peer + i,
+			    min(n - i, HAMMER2_XXH_LANES));
 		hammer2_ra_finish(peer[i]);
+	}
 }
 
 static void
@@ -2383,7 +2386,7 @@ hammer2_readahead(struct readahead_control *rac)
 	list_for_each_entry_safe(w, tmp, &blocks, entry) {
 		if (inline_read || w->bdev == NULL)
 			continue;
-		if (lead == NULL || lead->npeer == hammer2_ra_lanes) {
+		if (lead == NULL || lead->npeer == 2 * hammer2_ra_lanes) {
 			lead = on = w;
 			atomic_set(&lead->out, 1);
 		} else if (hammer2_ra_follows(w, on)) {
