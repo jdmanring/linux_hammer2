@@ -2824,8 +2824,10 @@ bytes as one request, and marks it `REQ_SYNC | REQ_IDLE`, as jbd2 marks a
 journal's writes. A failed write is recorded in the mapping's error
 sequence, where `hammer2_devvp_error()` reads it.
 
-The volume step sends these blocks to every device before it waits for the
-file data that went out without them (`hammer2_direct_wait()`). Neither is
+The volume step sends these blocks to every device, makes the next header
+ready while the device works, and then sleeps once, for them and for the
+file data that went out ahead of them (`hammer2_direct_wait()`): each
+request of either kind is counted in the generation of its time. Neither is
 named on the media until the header is written, and the header goes after
 both and after the cache flush, so their order among themselves says
 nothing about what a power cut leaves.

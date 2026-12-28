@@ -921,6 +921,9 @@ not use, and `HAMMER2_XXH_SUM()` is `asm` text, which can take no parentheses.
 of whole blocks: one prototype argument without a name, three lines continued
 with four spaces and four parenthesized `return`s.
 
+2,412 to 2,416 with a commit's one wait: three prototype arguments without a
+name and one parenthesized `return`.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

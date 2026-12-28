@@ -1408,7 +1408,7 @@ cut: the cut is the snapshot flush transaction's id, taken right after
 the PFS sync (`hammer2_ioctl.c:1360-1434`), and a writer that took its tid before cut N
 can land in snapshot N+1 under blocks whose propagated `modify_tid` sits
 below cut N, with no fixed slack bounding a stalled writer
-(`hammer2_flush.c:127-130`, `hammer2.h:1294-1303`,
+(`hammer2_flush.c:127-130`, `hammer2.h:1300-1309`,
 `hammer2_chain.c:2859-2869, 3095-3116, 3883-3890, 4475-4486, 5077-5082`).
 `mirror_tid` is stamped at every modify from the device's flush generation
 (`hammer2_chain.c:2042`) and is monotone per device
@@ -1439,7 +1439,7 @@ before it: the candidate is the post-sync generation, and any inequality
 across the snapshot window proper, from whatever flusher, runs that pass
 unpruned. The check fails closed; its cost is availability (one unpruned
 pass per syncer volume flush in-window), not correctness. Each read takes
-the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:1084`, declared at `hammer2.h:2305`) and is done
+the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:1084`, declared at `hammer2.h:2313`) and is done
 twice requiring equal: the FREEMAP bump runs outside that lock (taken
 only in the VOLUME arm, `hammer2_flush.c:829`), so the reads rest on the counter's
 monotonicity and double-read equality, not on exclusion. A subtree prunes only when its root's
