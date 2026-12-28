@@ -905,6 +905,7 @@ struct folio_batch;	/* Linux */
 struct hammer2_wcursor {
 	hammer2_chain_t		*root;
 	hammer2_chain_t		*index;
+	bool			spare;	/* nobody waits for this writeback */
 };
 
 struct hammer2_xop_strategy {
@@ -1576,6 +1577,7 @@ struct hammer2_pfs {
 	hammer2_lkc_t		memory_cv ____cacheline_aligned_in_smp;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
 	struct delayed_work	sync_work;	/* Linux: the syncer, trigger_syncer() upstream */
 	int			sync_asked;	/* Linux: see hammer2_sync_ask() */
+	int			sync_own;	/* Linux: the syncer's, nobody asked */
 	hammer2_lk_t		fsync_lock;	/* Linux: one fsync commit at a time */
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
 	atomic64_t		fsync_done;	/* Linux: tickets the last commit covered */

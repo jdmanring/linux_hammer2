@@ -452,14 +452,16 @@ hammer2_decompress_lz4(hammer2_chain_t *focus, const char *data, char *buf,
  * given back stays for the next block: mapping and unmapping 11 pages, or 67,
  * for each block costs more than its slot.
  */
-static void *hammer2_zlib_kept[2];
+#define HAMMER2_AGAIN_ROOM	(HAMMER2_PBUFSIZE / 8 * 5)
+#define HAMMER2_AGAIN_MEM	(LZ4HC_MEM_COMPRESS + HAMMER2_AGAIN_ROOM)
+static void *hammer2_zlib_kept[3];	/* 2: hammer2_compress_again()'s */
 
 static void *
 hammer2_zlib_take(int deflate)
 {
 	void *ws = xchg(&hammer2_zlib_kept[deflate], NULL);
 
-	return (ws ? ws : vmalloc(deflate ?
+	return (ws ? ws : vmalloc(deflate == 2 ? HAMMER2_AGAIN_MEM : deflate ?
 	    zlib_deflate_workspacesize(MAX_WBITS, MAX_MEM_LEVEL) :
 	    zlib_inflate_workspacesize()));
 }
@@ -475,6 +477,7 @@ hammer2_zlib_exit(void)
 {
 	hammer2_zlib_give(0, NULL);
 	hammer2_zlib_give(1, NULL);
+	hammer2_zlib_give(2, NULL);
 }
 
 /*
@@ -2516,7 +2519,7 @@ static void hammer2_compress_and_write(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *, int,
     int, char *, int, struct hammer2_direct *);
 static int hammer2_compress_block(hammer2_inode_t *, char *, int, int,
-    char **);
+    char **, bool);
 static void hammer2_zero_check_and_write(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *, int,
     struct hammer2_direct *);
@@ -2971,9 +2974,54 @@ hammer2_compress_probe(const char *data, char *buf, void *wrkmem)
 	    n * piece * 3 / 4, wrkmem) != 0);
 }
 
+#if IS_ENABLED(CONFIG_LZ4HC_COMPRESS)
+static unsigned long hammer2_comp_again;	/* blocks a step smaller by it */
+module_param_named(comp_again, hammer2_comp_again, ulong, 0444);
+
+/*
+ * Linux: a compressed block takes a power of two, so one that LZ4 leaves a
+ * little above a step is stored at nearly twice its size.  LZ4 HC looks longer
+ * for matches and writes the same format.  Tried within a fifth of the next
+ * step down, and only in writeback nobody waits for, since it takes several
+ * times as long.  size is what LZ4 made of the block, or 0 where that was more
+ * than half.  Returns the size to store, with those bytes in buf.
+ */
+static int
+hammer2_compress_again(const char *data, char *buf, int pblksize, int size,
+    void *wrkmem)
+{
+	const int want = (size ? (int)roundup_pow_of_two(size + sizeof(int)) :
+	    pblksize) / 2;
+	const int near = want + want / 5;
+	char *ws, *room;
+	int n;
+
+	if (want < HAMMER2_ALLOC_MIN || size + (int)sizeof(int) > near)
+		return (size);
+	ws = hammer2_zlib_take(2);
+	if (ws == NULL)
+		return (size);
+	room = ws + LZ4HC_MEM_COMPRESS;
+	/* a miss above half did not say by how much */
+	if (size || LZ4_compress_default(data, room, pblksize, near, wrkmem)) {
+		n = LZ4_compress_HC(data, room, pblksize,
+		    want - sizeof(int64_t), 4, ws);
+		if (n) {
+			memcpy(buf, room, n);
+			size = n;
+			data_race(++hammer2_comp_again);
+		}
+	}
+	hammer2_zlib_give(2, ws);
+	return (size);
+}
+#else
+#define hammer2_compress_again(data, buf, pblksize, size, wrkmem)	(size)
+#endif
+
 static int
 hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
-    int comp_algo, char **comp_bufferp)
+    int comp_algo, char **comp_bufferp, bool spare)
 {
 	z_stream strm_compress;
 	char *lz4_wrkmem;	/* Linux */
@@ -3019,10 +3067,15 @@ hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
 			if (ip->comp_heuristic == 0 ||
 			    pblksize != HAMMER2_PBUFSIZE ||
 			    hammer2_always_compress ||
-			    hammer2_compress_probe(data, comp_buffer, lz4_wrkmem))
+			    hammer2_compress_probe(data, comp_buffer, lz4_wrkmem)) {
 				comp_size = LZ4_compress_default(data, /* XXX Linux: was LZ4_compress_limitedOutput */
 				    &comp_buffer[sizeof(int)], pblksize,
 				    pblksize / 2 - sizeof(int64_t), lz4_wrkmem);
+				if (spare)
+					comp_size = hammer2_compress_again(data,
+					    &comp_buffer[sizeof(int)], pblksize,
+					    comp_size, lz4_wrkmem);
+			}
 			uma_zfree(hammer2_zone_lz4, lz4_wrkmem); /* Linux */
 			*(int *)comp_buffer = comp_size;
 			if (comp_size)
@@ -3872,7 +3925,7 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	if (whole)
 		before = hammer2_folio_sample(bio_data, pblksize);
 	comp_size = hammer2_compress_block(ip, bio_data, pblksize, comp_algo,
-	    &comp_buffer);
+	    &comp_buffer, xop->cur && xop->cur->spare);
 	parent = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_ALWAYS);
 	if (parent == NULL) {
 		/*

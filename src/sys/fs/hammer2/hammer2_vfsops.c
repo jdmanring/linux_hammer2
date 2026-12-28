@@ -3827,8 +3827,11 @@ hammer2_sync_work(struct work_struct *work)
 				break;
 			}
 		}
-		if (whole)
+		if (whole) {
+			WRITE_ONCE(pmp->sync_own, !asked);
 			hammer2_sync_filesystem(sb);
+			WRITE_ONCE(pmp->sync_own, 0);
+		}
 		up_read(&sb->s_umount);
 	}
 	if (pmp->mp)

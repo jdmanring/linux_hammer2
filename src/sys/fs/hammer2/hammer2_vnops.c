@@ -4399,6 +4399,9 @@ hammer2_writepages(struct address_space *mapping,
 	 */
 	if (hammer2_lease_down(ip->pmp))
 		return (-EIO);
+	/* old data, or the syncer's round; an fsync beside it has no for_sync */
+	batch.cur.spare = wbc->for_kupdate || (READ_ONCE(ip->pmp->sync_own) &&
+	    (!waited || wbc->for_sync));
 	atomic_inc(&ip->wb_running);
 	smp_mb__after_atomic();		/* hammer2_inode_writing() */
 	/* neighbouring blocks go to the device as one request; a sleep sends them */
