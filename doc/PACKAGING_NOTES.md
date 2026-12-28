@@ -14,6 +14,10 @@ SHA-256, LZ4 and zlib from the kernel's libraries (`nm -u hammer2.ko`),
 so the kernel needs `CONFIG_CRC32`, `CONFIG_XXHASH`,
 `CONFIG_CRYPTO_LIB_SHA256`, `CONFIG_LZ4_COMPRESS`,
 `CONFIG_LZ4_DECOMPRESS`, `CONFIG_ZLIB_DEFLATE` and `CONFIG_ZLIB_INFLATE`.
+`CONFIG_LZ4HC_COMPRESS` is optional: with it the module needs
+`lz4hc_compress`, which most kernels build as a module, and compresses some
+blocks a second time (`README.porting.md`, "When a block is compressed
+again"); without it the build leaves that out.
 It also needs `CONFIG_TRANSPARENT_HUGEPAGE`, without which the block
 layer caps the block size below the format's 64 KiB and the build
 stops at an assertion (`hammer2_io.c`), `CONFIG_NET` for the cluster
@@ -82,6 +86,8 @@ allocation counters, is not exported this way.
 | `folio_radix` | 21 | `hammer2_igetv()`, as the largest folio a regular file is cached in, a power of two between 16 (one block of 64 KiB) and 21 (2 MiB); read when the file's inode is brought into memory |
 | `sync_threads` | 4 | `hammer2_sync_queue_all()`, as the threads one PFS's sync writes its inodes with, the caller among them; at most 16 and the machine's CPUs, and a PFS of several elements keeps to one |
 | `always_compress` | 0 | `hammer2_compress_and_write()`; nonzero tries to compress every block of a file with compression set, past the heuristic that skips most attempts on a file whose blocks have not been shrinking |
+| `comp_tasks` | 8 | `hammer2_compress_ahead()`, as the tasks that compress the blocks of one writeback side by side, the caller among them; 1 leaves it to the caller |
+| `comp_again`, `comp_joined` | read only | counts since the module was loaded: blocks stored smaller by the second try, and blocks whose compression went on from their last save |
 | `dio_limit` | 256 | `hammer2_io_putblk()`, as the count of free buffers a device keeps cached before it cleans them out; read as no less than 256 and no more than 1048576 |
 | `bulkfree_tps` | 5000 | `h2_bulkfree_callback()`, as the chains a bulkfree scan visits in a second before it sleeps the rest of that second |
 | `limit_scan_depth` | 0 | `hammer2_bulkfree_scan()`, as the depth past which the scan defers a subtree once its list of deferred chains is a quarter of `limit_saved_chains` |

@@ -2849,8 +2849,9 @@ The kernel's `xxh64()` takes 8 bytes at a time into each of four lanes.
 `hammer2_xxh64_pick()` times a form that keeps the four lanes in one
 vector register against it when the module loads, on 64 KiB and eight
 times over, and takes the vector form where every sum agrees and it is
-the faster. A machine without AVX-512, or a context that may not use the
-registers, has the kernel's. A `HAMMER2_LOCKDEBUG` build computes every
+the faster. Without AVX-512 the eight blocks are taken as two fours in the
+registers of AVX2 on the same terms, and a block alone has the kernel's
+form, as has every block in a context that may not use the registers. A `HAMMER2_LOCKDEBUG` build computes every
 sum both ways and warns at a difference. The eight blocks at a time are
 those of a read window and those of a big folio on its way out, whose sums
 are made before the first of them is sent; fewer than five are taken one by
@@ -2873,6 +2874,39 @@ whole where they lose a quarter (`hammer2_compress_probe()`). Of the blocks
 LZ4 halves, about one in a hundred fails the sample and is stored whole,
 which any reader of the format takes. A block that follows one that
 compressed is tried without the sample.
+
+## When a block is compressed again
+
+What is stored is a power of two, so a block LZ4 leaves a little above one
+takes nearly twice its size. Such a block, within a fifth of the next step
+down, is tried a second time by the kernel's LZ4 HC at level 4, which writes
+the same format. It takes several times the work, so it runs where nobody
+waits: in the flusher's round for old data, and in the syncer's own round
+when no program asked for one. An `fsync(2)`, a `sync(2)` and a writer held
+back over the dirty limit never pay for it.
+
+## How a save compresses a block it has saved before
+
+A program that saves its log a little at a time had the log's last block
+compressed whole at each save, two thirds of the program's work for one. The
+LZ4 form of such a block is kept with a copy of the bytes it stands for, for
+eight blocks at the most. The next save compares the bytes ahead of its first
+change with the copy, keeps the LZ4 sequences up to there and compresses the
+rest behind them, with the 8 KiB ahead of it as dictionary
+(`hammer2_compress_join()`). The result is one plain LZ4 block. What was kept
+is trusted by that comparison alone, so nothing has to drop it when a file
+changes or goes. A save that changes a block's last 4 KiB compresses it
+whole, so a finished block takes no more room than it would have.
+
+## Blocks compressed side by side
+
+A writeback gathers up to eight blocks, and they are compressed ahead of
+their writes by the caller and up to seven helpers on the reading queue
+(`hammer2_compress_ahead()`). Upstream's strategy threads give it the same:
+each takes a block of its own. A helper that has not begun by the time no
+block is left is taken back, so a writeback that frees memory waits for no
+worker to be found. The bytes hold still meanwhile, since a regular file's
+mapping asks for stable pages under writeback.
 
 ## The shape of the inode index
 

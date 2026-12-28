@@ -154,8 +154,9 @@ place, which is a file without check codes and no snapshot newer than the
 block: what goes to the disk then is one request from the first changed 4 KiB
 to the last. Every other block gets a new place and is written whole.
 
-Writeback gathers folios of one block, up to eight, and makes their check
-codes side by side before any is sent (`hammer2_write_batch()`). They are
+Writeback gathers whole blocks, up to eight, out of folios of one block or of
+several, and makes their check codes side by side, and their compressed forms,
+before any is sent (`hammer2_write_batch()`). They are
 under writeback from the time they are gathered, so none changes under its
 sum.
 
