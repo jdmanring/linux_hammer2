@@ -738,6 +738,18 @@ hammer2_folio_wait(struct folio *folio, size_t off, size_t len)
 		folio_wait_stable(folio);
 }
 
+/*
+ * Linux: zero len bytes, or none.  folio_zero_range() goes on to visit every
+ * page of the folio, which costs more than the zeroing does for one block of
+ * a large one.
+ */
+static void
+hammer2_folio_zero(struct folio *folio, size_t off, size_t len)
+{
+	if (len)
+		memset(folio_address(folio) + off, 0, len);
+}
+
 /* Linux: lay the part of a decoded block that fsize bytes at off cover. */
 static void
 hammer2_strategy_read_copy(struct folio *folio, size_t off, size_t fsize,
@@ -746,7 +758,7 @@ hammer2_strategy_read_copy(struct folio *folio, size_t off, size_t fsize,
 	size_t len;
 
 	if (skip >= (hammer2_off_t)dsize) {
-		folio_zero_range(folio, off, fsize);
+		hammer2_folio_zero(folio, off, fsize);
 		return;
 	}
 	len = dsize - skip;
@@ -754,7 +766,7 @@ hammer2_strategy_read_copy(struct folio *folio, size_t off, size_t fsize,
 		len = fsize;
 	memcpy_to_folio(folio, off, src + skip, len);
 	if (len < fsize)
-		folio_zero_range(folio, off + len, fsize - len);
+		hammer2_folio_zero(folio, off + len, fsize - len);
 }
 
 /*
@@ -824,7 +836,7 @@ hammer2_strategy_read_completion(hammer2_xop_strategy_t *xop,
 	}
 	skip = xop->lbase - base;
 	if (src == into && into)
-		folio_zero_range(folio, off + dsize, HAMMER2_PBUFSIZE - dsize);
+		hammer2_folio_zero(folio, off + dsize, HAMMER2_PBUFSIZE - dsize);
 	else
 		hammer2_strategy_read_copy(folio, off, min_t(size_t,
 		    folio_size(folio), HAMMER2_PBUFSIZE), src, dsize, skip);
@@ -960,7 +972,7 @@ again:
 		 * success at the same place.  A block the masters disagree
 		 * on is not one: the collect fails it, and it reads EIO.
 		 */
-		folio_zero_range(folio, lbase - folio_pos(folio),
+		hammer2_folio_zero(folio, lbase - folio_pos(folio),
 		    min_t(size_t, folio_size(folio), HAMMER2_PBUFSIZE));
 		/*
 		 * Linux: and the block's other folios with it.  A data
@@ -971,7 +983,7 @@ again:
 		 */
 		for (si = 0; siblings && si < folio_batch_count(siblings);
 		    si++) {
-			folio_zero_range(siblings->folios[si], 0,
+			hammer2_folio_zero(siblings->folios[si], 0,
 			    folio_size(siblings->folios[si]));
 			filled |= 1U << si;
 		}
@@ -1426,10 +1438,10 @@ hammer2_ra_finish(struct hammer2_ra_work *w)
 	unsigned int i;
 
 	if (w->hole) {
-		folio_zero_range(w->folio, w->lbase - folio_pos(w->folio),
+		hammer2_folio_zero(w->folio, w->lbase - folio_pos(w->folio),
 		    min_t(size_t, folio_size(w->folio), HAMMER2_PBUFSIZE));
 		for (i = 0; i < folio_batch_count(&w->siblings); i++)
-			folio_zero_range(w->siblings.folios[i], 0,
+			hammer2_folio_zero(w->siblings.folios[i], 0,
 			    folio_size(w->siblings.folios[i]));
 	}
 	if (w->hole ||
