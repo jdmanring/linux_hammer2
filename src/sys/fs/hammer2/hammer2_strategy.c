@@ -1119,7 +1119,7 @@ struct workqueue_struct *hammer2_ra_wq;	/* Linux */
 unsigned int hammer2_ra_lanes = 1;	/* Linux: blocks checked together */
 static void hammer2_direct_work_fn(struct work_struct *);
 static void hammer2_dedup_record(hammer2_chain_t *, hammer2_io_t *,
-    const char *);
+    const char *, u32);
 
 /*
  * Linux: a block written to the device from the file's own folio.
@@ -1290,6 +1290,7 @@ struct hammer2_direct {
 	uint64_t		sum;
 	struct hammer2_wr	*wr;
 	u32			parts;	/* changed since the media's, or 0 */
+	u32			mark;	/* hammer2_dedup_mark(), or 0 */
 	bool			whole;	/* it may go so whole */
 };
 
@@ -1437,7 +1438,7 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 		hammer2_chain_setcheck(chain, data);
 	}
 	atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
-	hammer2_dedup_record(chain, dio, data);
+	hammer2_dedup_record(chain, dio, data, wrp->mark);
 	if (wr->copy)
 		data = folio_address(wr->copy);
 
@@ -2476,7 +2477,7 @@ static void zero_write(char *, hammer2_inode_t *, hammer2_chain_t **,
 static void hammer2_write_bp(hammer2_chain_t *, char *, int, int,
     hammer2_tid_t, int *, int, struct hammer2_direct *);
 static hammer2_off_t hammer2_dedup_lookup(hammer2_dev_t *, char **, int,
-    uint64_t *);
+    uint64_t *, u32 *);
 
 /*
  * Assign physical storage at (cparent, lbase), returning a suitable chain
@@ -2508,6 +2509,7 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 	char *data = *datap;	/* XXX */
 	/* Linux: the whole block's sum where it was taken, for the lookup */
 	uint64_t crc = wrp && pblksize == HAMMER2_PBUFSIZE ? wrp->sum : 0;
+	u32 mark = 0;	/* Linux: the lookup's sample, for the record */
 	bool share;	/* Linux */
 	bool same = false;	/* Linux: the media's block is the file's */
 	int pradix;
@@ -2558,7 +2560,7 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 		 *	 store (nor do we want any).
 		 */
 		dedup_off = share ? hammer2_dedup_lookup((*parentp)->hmp,
-		    datap, pblksize, &crc) : 0;
+		    datap, pblksize, &crc, &mark) : 0;
 		*errorp |= hammer2_chain_create(parentp, &chain, NULL, ip->pmp,
 		    HAMMER2_ENC_CHECK(check_algo) |	/* XXX Linux */
 		    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE), lbase,
@@ -2583,7 +2585,7 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 			    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
 			    HAMMER2_ENC_CHECK(HAMMER2_CHECK_NONE);
 			dedup_off = share ? hammer2_dedup_lookup(chain->hmp,
-			    datap, pblksize, &crc) : 0;
+			    datap, pblksize, &crc, &mark) : 0;
 			/*
 			 * XXX Linux: a block to share is taken in one modify,
 			 * which sets the size too.  Upstream resizes first,
@@ -2641,6 +2643,8 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 	}
 	if (wrp && !same)	/* Linux: the whole block, wherever it is */
 		wrp->parts = 0;
+	if (wrp)
+		wrp->mark = mark;
 	atomic_set_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
 	/*
 	 * XXX Linux: the block has its place, so the file's chain is let go
@@ -3156,7 +3160,8 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 			 */
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
 			hammer2_dedup_record(chain, dio,
-			    comp_size ? comp_buffer : data); /* XXX Linux */
+			    comp_size ? comp_buffer : data, /* XXX Linux */
+			    wrp ? wrp->mark : 0);
 			/* Now write the related dio. */
 			if (ioflag & IO_SYNC)
 				hammer2_io_bwrite(&dio);
@@ -3334,7 +3339,8 @@ hammer2_write_bp(hammer2_chain_t *chain, char *data, int ioflag, int pblksize,
 		 * (No blockref table worries with file data)
 		 */
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
-		hammer2_dedup_record(chain, dio, data);	/* XXX Linux */
+		hammer2_dedup_record(chain, dio, data,	/* XXX Linux */
+		    wrp ? wrp->mark : 0);
 		/* Now write the related dio. */
 		if (ioflag & IO_SYNC)
 			hammer2_io_bwrite(&dio);
@@ -3382,9 +3388,11 @@ hammer2_write_bp(hammer2_chain_t *chain, char *data, int ioflag, int pblksize,
  *
  * The words of a 64 KB block are 512 bytes apart, so a program that writes
  * one page of a block does not leave the mark of the block it replaces.
+ *
+ * Returns the mark's place in heur_mark[] above the mark, which is never 0.
  */
-static inline uint8_t
-hammer2_dedup_mark(const char *data, int bytes, uint32_t *idxp)
+static inline u32
+hammer2_dedup_mark(const char *data, int bytes)
 {
 	uint64_t h = bytes;
 	int i;
@@ -3392,19 +3400,17 @@ hammer2_dedup_mark(const char *data, int bytes, uint32_t *idxp)
 	for (i = 0; i < bytes; i += bytes >> 7)
 		h = (h ^ *(const uint64_t *)(data + i)) * GOLDEN_RATIO_64;
 	h ^= h >> 32;
-	*idxp = h & HAMMER2_DEDUP_HEUR_MASK;
-	return ((h >> 24) | 1);
+	BUILD_BUG_ON(HAMMER2_DEDUP_HEUR_SIZE > 1U << 24);
+	return ((h & HAMMER2_DEDUP_HEUR_MASK) << 8 | (h >> 24 & 0xff) | 1);
 }
 
 static void
 hammer2_dedup_record(hammer2_chain_t *chain, hammer2_io_t *dio,
-    const char *data)
+    const char *data, u32 mark)	/* XXX Linux: mark, or 0 */
 {
 	hammer2_dev_t *hmp = chain->hmp;
 	hammer2_dedup_t *dedup;
 	uint64_t crc, mask;
-	uint32_t idx;	/* Linux */
-	uint8_t mark;	/* Linux */
 	int i, dticks, best = 0;
 
 	/*
@@ -3471,8 +3477,9 @@ hammer2_dedup_record(hammer2_chain_t *chain, hammer2_io_t *dio,
 	dedup->ticks = getticks();
 	dedup->data_off = chain->bref.data_off;
 	dedup->data_crc = crc;
-	mark = hammer2_dedup_mark(data, chain->bytes, &idx);	/* Linux */
-	WRITE_ONCE(hmp->heur_mark[idx], mark);
+	if (mark == 0)	/* Linux */
+		mark = hammer2_dedup_mark(data, chain->bytes);
+	WRITE_ONCE(hmp->heur_mark[mark >> 8], mark);
 
 	/*
 	 * Set the valid bits for the dedup only after we know the data
@@ -3491,15 +3498,13 @@ hammer2_dedup_record(hammer2_chain_t *chain, hammer2_io_t *dio,
 
 static hammer2_off_t
 hammer2_dedup_lookup(hammer2_dev_t *hmp, char **datap, int pblksize,
-    uint64_t *crcp)	/* XXX Linux: crcp */
+    uint64_t *crcp, u32 *markp)	/* XXX Linux: crcp, markp */
 {
 	hammer2_dedup_t *dedup;
 	hammer2_io_t *dio;
 	hammer2_off_t off;
 	char *data, *dtmp;
 	uint64_t crc, mask;
-	uint32_t idx;	/* Linux */
-	uint8_t mark;	/* Linux */
 	int i;
 
 	if (hammer2_dedup_enable == 0)
@@ -3507,8 +3512,8 @@ hammer2_dedup_lookup(hammer2_dev_t *hmp, char **datap, int pblksize,
 	data = *datap;
 	if (data == NULL)
 		return (0);
-	mark = hammer2_dedup_mark(data, pblksize, &idx);	/* Linux */
-	if (READ_ONCE(hmp->heur_mark[idx]) != mark)
+	*markp = hammer2_dedup_mark(data, pblksize);	/* Linux */
+	if (READ_ONCE(hmp->heur_mark[*markp >> 8]) != (uint8_t)*markp)
 		return (0);
 
 	/*
