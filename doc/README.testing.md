@@ -1039,6 +1039,7 @@ when unset, and `$FIXDIR` stands for `H2_FIXTURE_DIR`.
 | `throughput.sh` | `H2_TP_IMAGE`, `H2_TP_EXT4`, `H2_TP_BTRFS` | `throughput.img`, `throughput-ext4.img` and `throughput-btrfs.img` under `$FIXDIR` | the three images written |
 | `throughput.sh` | `H2_TP_RACE_ROUNDS` | 4000 | rounds of the mapped-write race run against the mounted volume: a shared mapping of one block faulted while writeback runs on the same file |
 | `xfstests.sh` | `H2_XFSTESTS_TESTS` | the command line | the tests to run, for a group such as `-g quick` |
+| `xfstests.sh` | `H2_DM_FLAKEY` | none | a `dm-flakey.ko` for the guest's kernel; without it the 65 tests that cut a volume off from its disk are not run |
 
 Some names of the same shape are not settings. `H2_LAT_COPY`,
 `H2_NC_COPY`, `H2_TP_COPY` and `H2_TREE_COPY` hold the path of the copy
