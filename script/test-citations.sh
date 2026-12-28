@@ -2516,11 +2516,13 @@ echo "citations: $rsum"
 unchecked=$(command grep -roE '`[A-Za-z0-9_./-]+\.(c|h|sh|py|pl|md|txt|yaml):[0-9]+[0-9,-]*`' doc/ 2>/dev/null |
 	sed 's/`//g' | while IFS=: read -r doc rest; do
 		cited=$rest
+		# grep -q leaves at its match, and printf then says so where the
+		# selftest compares two outputs whole.
 		# A row is read only in a document the table half reads.
-		printf '%s\n' "$tabledocs" | command grep -qxF -- "$doc" &&
+		printf '%s\n' "$tabledocs" 2>/dev/null | command grep -qxF -- "$doc" &&
 		    command grep -qF -- "| \`$cited\` |" "$doc" && continue
-		printf '%s\n' "$prosechecked" | command grep -qxF -- "$doc: $cited" && continue
-		printf '%s\n' "$tworead" | command grep -qxF -- "$doc: $cited" && continue
+		printf '%s\n' "$prosechecked" 2>/dev/null | command grep -qxF -- "$doc: $cited" && continue
+		printf '%s\n' "$tworead" 2>/dev/null | command grep -qxF -- "$doc: $cited" && continue
 		echo "  unchecked  $doc: $cited"
 	done)
 echo "citations: $(printf '%s' "$unchecked" | command grep -c unchecked || true) of $allcites citation-shaped tokens in doc/ are read by neither half"
