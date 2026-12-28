@@ -116,7 +116,7 @@ static __always_inline bool
 hammer2_xxh64_usevec(size_t bytes)
 {
 	return (static_branch_likely(&hammer2_xxh64_vec) &&
-	    bytes >= HAMMER2_XXH_VEC_MIN && (bytes & 31) == 0 &&
+	    bytes >= HAMMER2_XXH_VEC_MIN && (bytes & 127) == 0 &&
 	    irq_fpu_usable());
 }
 #else

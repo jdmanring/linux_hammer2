@@ -118,17 +118,25 @@ hammer2_folio_sampled(uint64_t before, const void *data, size_t bytes)
 #ifdef CONFIG_X86_64
 /*
  * Linux: XXH64() of one run in one register (hammer2_xxhash.h), and a copy of
- * it past the cache where dst is not NULL.  Each 32 bytes are loaded once,
- * so the sum is of what was stored.  bytes is a multiple of 32 and not 0,
- * dst is aligned to 32.
+ * it past the cache where dst is not NULL, whose bytes are loaded once, so
+ * the sum is of what was stored.  bytes is a multiple of 128 and not 0, dst
+ * is aligned to 32.
  */
+#define HAMMER2_XXH_SUM1(x)						\
+	    "vpaddq %%ymm" #x ", %%ymm0, %%ymm0\n\t"			\
+	    "vprolq $31, %%ymm0, %%ymm0\n\t"				\
+	    "vpmullq %%ymm5, %%ymm0, %%ymm0\n\t"
+#define HAMMER2_XXH_SUM4						\
+	    HAMMER2_XXH_SUM1(1) HAMMER2_XXH_SUM1(2)			\
+	    HAMMER2_XXH_SUM1(3) HAMMER2_XXH_SUM1(4)
+
 DEFINE_STATIC_KEY_FALSE(hammer2_xxh64_vec);
 
 uint64_t
 hammer2_xxh64_one(void *dst, const void *src, size_t bytes, uint64_t seed)
 {
-	const uint8_t (*s)[32] = src, (*e)[32] = src + bytes;
-	uint8_t (*d)[32] = dst;
+	const uint8_t (*s)[128] = src, (*e)[128] = src + bytes;
+	uint8_t (*d)[128] = dst;
 	const uint64_t p1 = HAMMER2_XXH_P1, p2 = HAMMER2_XXH_P2;
 	uint64_t v[4] = { seed + HAMMER2_XXH_P1 + HAMMER2_XXH_P2,
 	    seed + HAMMER2_XXH_P2, seed, seed - HAMMER2_XXH_P1 };
@@ -138,14 +146,28 @@ hammer2_xxh64_one(void *dst, const void *src, size_t bytes, uint64_t seed)
 	asm volatile("vmovdqu %0, %%ymm0\n\t"
 	    "vpbroadcastq %1, %%ymm5\n\t"
 	    "vpbroadcastq %2, %%ymm6" : : "m" (v), "m" (p1), "m" (p2));
+	for (; d && s < e; s++, d++) {
+		asm volatile("vmovdqu (%1), %%ymm1\n\t"
+		    "vmovdqu 32(%1), %%ymm2\n\t"
+		    "vmovdqu 64(%1), %%ymm3\n\t"
+		    "vmovdqu 96(%1), %%ymm4\n\t"
+		    "vmovntdq %%ymm1, (%2)\n\t"
+		    "vmovntdq %%ymm2, 32(%2)\n\t"
+		    "vmovntdq %%ymm3, 64(%2)\n\t"
+		    "vmovntdq %%ymm4, 96(%2)\n\t"
+		    "vpmullq %%ymm6, %%ymm1, %%ymm1\n\t"
+		    "vpmullq %%ymm6, %%ymm2, %%ymm2\n\t"
+		    "vpmullq %%ymm6, %%ymm3, %%ymm3\n\t"
+		    "vpmullq %%ymm6, %%ymm4, %%ymm4\n\t"
+		    HAMMER2_XXH_SUM4
+		    : "=m" (*d) : "r" (s), "r" (d), "m" (*s));
+	}
 	for (; s < e; s++) {
-		asm volatile("vmovdqu %0, %%ymm1" : : "m" (*s));
-		if (d)
-			asm volatile("vmovntdq %%ymm1, %0" : "=m" (*d++));
-		asm volatile("vpmullq %%ymm6, %%ymm1, %%ymm1\n\t"
-		    "vpaddq %%ymm1, %%ymm0, %%ymm0\n\t"
-		    "vprolq $31, %%ymm0, %%ymm0\n\t"
-		    "vpmullq %%ymm5, %%ymm0, %%ymm0" : :);
+		asm volatile("vpmullq (%0), %%ymm6, %%ymm1\n\t"
+		    "vpmullq 32(%0), %%ymm6, %%ymm2\n\t"
+		    "vpmullq 64(%0), %%ymm6, %%ymm3\n\t"
+		    "vpmullq 96(%0), %%ymm6, %%ymm4\n\t"
+		    HAMMER2_XXH_SUM4 : : "r" (s), "m" (*s));
 	}
 	asm volatile("vmovdqu %%ymm0, %0" : "=m" (v));
 	kernel_fpu_end();
