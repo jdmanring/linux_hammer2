@@ -1323,6 +1323,12 @@ struct hammer2_thread {
 	int			p3_missed;
 	int			lock_busy;	/* hammer2_mntlk not had: no poll */
 	hammer2_tid_t		p3_cut;
+	/*
+	 * Linux: the birth time of the master a SLAVE's compare by content went
+	 * through with, its mark not set yet: the passes from there go by ids,
+	 * each over every inode, and the first one verified sets the mark.
+	 */
+	uint64_t		born_done;
 #if defined(HAMMER2_LOCKDEBUG)
 	int			dbg_nverified;	/* Linux: verified snapshot passes, the instrument's */
 	hammer2_key_t		dbg_range_beg;	/* Linux: sync_prune_alter's range */
