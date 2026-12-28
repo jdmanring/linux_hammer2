@@ -475,7 +475,7 @@ for the device where DragonFly has one per bucket:
 | `hammer2_synchro.c` | 278 | 7 | 271 |
 | `hammer2_ondisk.c` | 22 | 1 | 21 |
 | `hammer2_inode.c` | 58 | 6 | 52 |
-| `hammer2_vfsops.c` | 133 | 9 | 124 |
+| `hammer2_vfsops.c` | 134 | 9 | 125 |
 | `hammer2_ioctl.c` | 91 | 3 | 88 |
 | `hammer2_strategy.c` | 55 | 0 | 55 |
 | `hammer2_vnops.c` | 10 | 0 | 10 |
@@ -494,7 +494,7 @@ for the device where DragonFly has one per bucket:
 | `kern_dmsg.c` | 45 | 5 | 40 |
 | `hammer2_iocom.c` | 50 | 3 | 47 |
 | `hammer2_msgops.c` | 1 | 0 | 1 |
-| total | 1246 | 80 | 1166 |
+| total | 1247 | 80 | 1167 |
 
 The right-hand column is this port's own, summed in the table's last
 row. Its per-file figures are not repeated here in words: a list kept
