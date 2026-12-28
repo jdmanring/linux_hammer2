@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:7188`), the same form checkpatch reads at
+(`hammer2_remote.c:7197`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -369,7 +369,7 @@ the walk with the scan on one file: one more `return (x);`. No category is
 new.
 
 1,656 to 1,659 with the first audit round's fixes to the seek: the walk's
-depth argument, `hammer2_xops.c:2042`, is a continuation-line indent; the
+depth argument, `hammer2_xops.c:2044`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
 `EINTR` at `hammer2_vnops.c:2881`, which is the module's errno convention
@@ -908,6 +908,9 @@ without a name, 13 parenthesized `return`s and nine lines continued with four
 spaces. The `switch` in `hammer2_chain_create_indirect()` stands behind an
 `else`, so that the carried text below it keeps its indentation. One macro of
 `hammer2_xxhash.h` takes an argument it does not use.
+
+2,370 to 2,371 with the copy that knows its master: `hammer2_sync_root_btime()`
+returns a parenthesized value, as this tree writes it.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
