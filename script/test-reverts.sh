@@ -79,7 +79,8 @@ REVERT_WINDOW=${H2_REVERT_WINDOW:-25}
 # a read that cost five times its time, a lock every stat paid for, and a bit
 # the loop over a folio's blocks needs none of.
 # `makes no` is a random read's, which names the chain it built only to free.
-REASON='revert|undo|back out|backed out|remov|restore|reinstate|took back|taken back|withdraw|abandon|discard|drop|no longer|unnecessar|does not work|did not work|doesn.t work|inert|wrong|fail|broke|break|hangs|hang|wedge|panic|refus|regress|instead|because|since|measured|trial|tried|attempt|no effect|had no|unchecked|disabled|power cut|cost|paid for|needs none|makes no'
+# `is gone` is `b46fca5c`'s, whose removed loop ended a run of blocks too early.
+REASON='revert|undo|back out|backed out|remov|restore|reinstate|took back|taken back|withdraw|abandon|discard|drop|no longer|unnecessar|does not work|did not work|doesn.t work|inert|wrong|fail|broke|break|hangs|hang|wedge|panic|refus|regress|instead|because|since|measured|trial|tried|attempt|no effect|had no|unchecked|disabled|power cut|cost|paid for|needs none|makes no|is gone'
 
 scanned=0; checked=0; flagged=0; bad=0
 
