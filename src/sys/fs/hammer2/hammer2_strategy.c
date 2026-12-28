@@ -1909,11 +1909,90 @@ hammer2_block_read(struct address_space *mapping, struct folio *block,
 }
 
 /*
+ * Linux: the window of a read from index up to end, none of it cached.
+ *
+ * The kernel makes a stream's first window, and every read it takes for a
+ * random one, of single pages (page_cache_sync_ra()).  A file of a few
+ * hundred kilobytes has no other window.  The media is checked a block at a
+ * time, so sixteen pages for each cost the check of a block in pieces and
+ * their places in the cache.  Here a block has one folio, the end of the file
+ * smaller ones as in page_cache_ra_order(), and whole blocks are read.
+ *
+ * A stream reads on past end.  One that asks for less than a block may want
+ * the head of the file alone: it gets one block and nothing beside it, and
+ * its next miss four times that.  From there on the mark on a folio
+ * has the kernel make the windows, each of larger folios than the last.
+ */
+static void
+hammer2_read_window(struct file *file, pgoff_t index, pgoff_t end, bool stream)
+{
+	struct address_space *mapping = file->f_mapping;
+	struct file_ra_state *ra = &file->f_ra;
+	const pgoff_t per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
+	const unsigned int order = HAMMER2_PBUFRADIX - PAGE_SHIFT;
+	const pgoff_t max = round_down(ra->ra_pages, per);
+	pgoff_t start = round_down(index, per), limit, mark = ULONG_MAX, size;
+	DEFINE_READAHEAD(rac, file, ra, mapping, 0);
+	struct folio *folio;
+	unsigned int o;
+
+	if (max == 0 || mapping_max_folio_order(mapping) < order)
+		return;
+	if (index > start && filemap_range_has_page(mapping,
+	    (loff_t)start << PAGE_SHIFT, ((loff_t)index << PAGE_SHIFT) - 1))
+		start = index;
+	size = min(round_up(end, per) - start, max);
+	if (stream) {
+		if (start && start == ra->start + ra->size)
+			size = max(size, (pgoff_t)ra->size * 4);
+		else if (end - index >= per)
+			size = roundup_pow_of_two(size) *
+			    (size <= max / 32 ? 4 : 2);
+		size = min(round_up(start + size, per) - start, max);
+		ra->start = start;
+		ra->size = size;
+		ra->async_size = 0;
+		ra->order = order;
+		if (size > per) {
+			mark = min(round_up(end, per),
+			    round_down(start + size / 2, per));
+			ra->async_size = start + size - mark;
+		}
+	}
+	limit = (i_size_read(mapping->host) - 1) >> PAGE_SHIFT;
+	if (limit < start + size)
+		mark = ULONG_MAX;	/* it ends the file */
+	limit = min(limit, start + size - 1);
+
+	rac._index = start;
+	while (start <= limit) {
+		o = start & (per - 1) ? __ffs(start) : order;
+		while (start + (1UL << o) - 1 > limit)
+			o--;
+		folio = filemap_alloc_folio(readahead_gfp_mask(mapping), o,
+		    NULL);
+		if (folio == NULL)
+			break;
+		if (start == mark)
+			folio_set_readahead(folio);
+		if (filemap_add_folio(mapping, folio, start,
+		    readahead_gfp_mask(mapping))) {
+			folio_put(folio);
+			break;
+		}
+		rac._nr_pages += 1U << o;
+		start += 1UL << o;
+	}
+	if (readahead_count(&rac))
+		hammer2_readahead(&rac);
+}
+
+/*
  * Linux: a read of count bytes at pos met a part of the file that is not
- * cached.  Where it is a random one, which page_cache_sync_ra() would read as
- * it is, the block's folio goes into the cache here: the kernel would put
- * pages there that hammer2_ra_block_folio() takes out again.  Whatever does
- * not come to a folio here is left to the kernel's way.
+ * cached.  Where it is a random one within a block, the block's folio goes
+ * into the cache here: the kernel would put pages there that
+ * hammer2_ra_block_folio() takes out again.  Any other gets a window.
+ * Whatever does not come to a folio here is left to the kernel's way.
  *
  * The kernel takes a read behind cached pages for a stream where they are more
  * than it asks for.  Here one random read caches sixteen, so it takes the
@@ -1930,17 +2009,26 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 	struct hammer2_ra_found found;
 	struct folio *block;
 	unsigned int nofs;
+	bool stream;
 
-	if ((file->f_mode & FMODE_RANDOM) == 0 && (index == 0 ||
+	/* It may have stopped at a folio's mark, which is the kernel's. */
+	if (filemap_range_has_page(mapping, pos, pos) ||
+	    pos >= i_size_read(mapping->host))
+		return;
+	stream = (file->f_mode & FMODE_RANDOM) == 0 && (index == 0 ||
+	    end - index > file->f_ra.ra_pages ||
 	    index - ((pgoff_t)file->f_ra.prev_pos >> PAGE_SHIFT) <= 1 ||
 	    ((index & mask) == 0 && filemap_range_has_page(mapping,
 	    pos - PAGE_SIZE, pos - PAGE_SIZE) && (index == mask + 1 ||
 	    filemap_range_has_page(mapping, pos - HAMMER2_PBUFSIZE - PAGE_SIZE,
-	    pos - HAMMER2_PBUFSIZE - PAGE_SIZE)))))
-		return;
+	    pos - HAMMER2_PBUFSIZE - PAGE_SIZE))));
 
 	filemap_invalidate_lock_shared(mapping);
 	nofs = memalloc_nofs_save();
+	if (stream || end - index > mask || end > (index | mask) + 1) {
+		hammer2_read_window(file, index, end, stream);
+		goto done;
+	}
 	block = hammer2_block_folio(mapping, index, end, &found);
 	if (block)
 		index &= ~mask;
@@ -1957,6 +2045,7 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 			folio_put(block);
 		}
 	}
+done:
 	memalloc_nofs_restore(nofs);
 	filemap_invalidate_unlock_shared(mapping);
 }
