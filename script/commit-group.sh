@@ -50,14 +50,15 @@
 #        (test/commit-group.c), the host destroys the guest at a moment that
 #        moves from round to round, and what was acknowledged is looked for.
 #
-# record The same load for H2_RECORD seconds, eight tasks a kind of change, on
-#        dm-log-writes, which records every write.  script/commit-replay.py
-#        then reads the volume as it stood after each volume header on a disk
-#        that lost its whole cache just then: some hundreds of commits where
-#        the load arm cuts at one.  Not run by default: it needs that target's
-#        module as H2_DM_LOGWRITES, built for the guest's kernel, and room for
-#        the log beside the image.  Its control lost 10 of 3,870 commits, so a
-#        run of the control that passes says little.
+# record The same load for H2_RECORD seconds or until 400 MiB are free, eight
+#        tasks a kind of change, on dm-log-writes, which records every write.
+#        script/commit-replay.py then reads the volume as it stood after each
+#        volume header on a disk that lost its whole cache just then: some
+#        hundreds of commits where the load arm cuts at one.  Not run by
+#        default: it needs that target's module as H2_DM_LOGWRITES, built for
+#        the guest's kernel, and room for the log beside the image.  Its control
+#        lost 10 of 3,870 commits, so a run of the control that passes says
+#        little.
 #
 # Every image is read by fsck_hammer2 and h2-dangling.py. The control is a
 # module whose commit takes the marked groups whatever state the PFS is in.
@@ -366,9 +367,12 @@ modprobe dm_mod; insmod /tmp/dm-log-writes.ko && dmsetup create h2lw --table "0 
     mount -t hammer2 /dev/mapper/h2lw@ROOT /mnt/r || { echo "no recorder"; exit 2; }
 mkdir /mnt/r/w && /tmp/commit-group prep /mnt/r/w 3000 > /dev/null || { echo "prep"; exit 2; }
 /tmp/commit-group run /mnt/r/w 3000 8 8 > /tmp/out & p=$!
-sleep $1; pkill -9 -x commit-group; wait $p 2> /dev/null
+# an overwritten block's space is not free before a bulkfree
+i=0; while [ $i -lt $1 ] && [ $(df -B1M --output=avail /mnt/r | tail -n 1) -gt 400 ]; do sleep 1; i=$((i+1)); done
+pkill -9 -x commit-group; wait $p 2> /dev/null; echo "load of $i s"
 i=0; while pidof commit-group > /dev/null; do [ $i -lt 120 ] || { echo "the load does not end"; exit 2; }; sleep 1; i=$((i+1)); done
 echo "acknowledged $(grep -c '^ack' /tmp/out) stopped $(grep -c '^stopped' /tmp/out)"
+grep -m1 '^stopped' /tmp/out; df -B1M --output=size,avail /mnt/r | tail -n 1 | sed 's/^/MiB size and free:/'
 umount /mnt/r && dmsetup remove h2lw && rmmod dm_log_writes || { echo "the recorder does not end"; exit 2; }
 dmesg | grep -q 'log-writes.*\(rror\|disabl\|ran out\)' && { echo "the recorder failed"; exit 2; }
 mount -t hammer2 $d@ROOT /mnt/r && echo recorded

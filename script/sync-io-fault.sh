@@ -266,12 +266,14 @@ echo "make-it-fail $(cat /sys/block/vdb/make-it-fail)"
 # The writing child sets its own make-it-fail, which is what task-filter
 # reads.  Its stderr is kept: a failed write is the subject, and discarding it
 # would hide a segfaulting writer.
+# The sync is the child's too: a small write sends nothing to the device by
+# itself, so with the sync outside the fault had no I/O of a marked task.
 ( echo 1 > /proc/self/make-it-fail
   i=0; while [ $i -lt 40 ]; do
 	head -c 8192 /dev/urandom > /mnt/h2a/set/g$i || echo "write-failed g$i"
 	i=$((i + 1))
-  done ) 2>&1 | sed 's/^/  writer: /' | head -6
-sync 2>/dev/null
+  done
+  sync -f /mnt/h2a/set || echo "sync-failed" ) 2>&1 | sed 's/^/  writer: /' | head -6
 after=$(cat $fs/times 2>/dev/null)
 
 # Disarm before anything else is read, so the postmortem is not faulted too.
