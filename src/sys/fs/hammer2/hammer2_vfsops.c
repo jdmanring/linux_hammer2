@@ -4864,7 +4864,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		    (ip->flags & (HAMMER2_INODE_RESIZED |
 		    HAMMER2_INODE_MODIFIED))) {		/* XXX Linux */
 			owed |= hammer2_inode_chain_sync_flush(ip,
-			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC);
+			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC, &held);
 			goto flushed;
 		}
 		owed |= hammer2_inode_chain_sync(ip);
@@ -4914,7 +4914,7 @@ flushed:
 		 * it will have already been moved back to the SIDEQ.
 		 */
 	}
-	if (held)	/* Linux: hammer2_inode_chain_des()'s */
+	if (held)	/* Linux: the index block of the last inode */
 		hammer2_chain_drop_unhold(held);
 
 	return (dorestart);

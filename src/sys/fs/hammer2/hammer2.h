@@ -879,6 +879,7 @@ struct hammer2_xop_fsync {
 	int			sync_error;	/* Linux: hammer2_xop_inode_sync_flush() */
 	int			hold;		/* Linux: asks for (held) */
 	hammer2_chain_t		*held;		/* Linux: the inode's chain, locked */
+	hammer2_chain_t		**heldp;	/* Linux: the index block held for the next */
 };
 
 struct hammer2_xop_unlinkall {
@@ -2005,7 +2006,7 @@ hammer2_key_t hammer2_inode_inode_count(const hammer2_inode_t *);
 int hammer2_inode_unlink_finisher(hammer2_inode_t *, struct inode **);
 void hammer2_inode_modify(hammer2_inode_t *);
 int hammer2_inode_chain_sync(hammer2_inode_t *);
-int hammer2_inode_chain_sync_flush(hammer2_inode_t *, int);	/* Linux */
+int hammer2_inode_chain_sync_flush(hammer2_inode_t *, int, hammer2_chain_t **);	/* Linux */
 int hammer2_inode_chain_ins(hammer2_inode_t *, hammer2_chain_t **);
 int hammer2_inode_chain_des(hammer2_inode_t *, hammer2_chain_t **);
 int hammer2_inode_chain_flush(hammer2_inode_t *, int);

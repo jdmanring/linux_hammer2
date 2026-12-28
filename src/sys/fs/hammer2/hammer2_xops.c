@@ -1858,19 +1858,40 @@ done:
 /*
  * Linux: hammer2_xop_inode_chain_sync() and then hammer2_xop_inode_flush(),
  * whose arguments are the XOP head's, on the one element of a PFS.  The chain
- * stays locked between the two, so that it and its block are got once.
+ * stays locked between the two, so that it and its block are got once.  The
+ * index block above it is held for the inodes to come, which mostly are in the
+ * same one: each got its data, changed one entry and put it back, dirty.
  */
 void
 hammer2_xop_inode_sync_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 {
 	hammer2_xop_fsync_t *xop = &arg->xop_fsync;
+	hammer2_chain_t *parent = NULL;
 
 	xop->hold = 1;
 	hammer2_xop_inode_chain_sync(arg, scratch, clindex);
+	if (xop->held && xop->heldp) {
+		parent = xop->held->parent;
+		if (parent == *xop->heldp || (parent &&
+		    parent->bref.type != HAMMER2_BREF_TYPE_INDIRECT))
+			parent = NULL;
+		if (parent)
+			hammer2_chain_ref(parent);
+	}
 	if (xop->held)
 		hammer2_xop_inode_flush_chain(arg, xop->held, clindex);
 	else
 		hammer2_xop_inode_flush(arg, scratch, clindex);
+	if (parent) {
+		if (*xop->heldp)	/* with no other block locked */
+			hammer2_chain_drop_unhold(*xop->heldp);
+		hammer2_chain_lock(parent, HAMMER2_RESOLVE_ALWAYS |
+		    HAMMER2_RESOLVE_SHARED);
+		hammer2_chain_ref_hold(parent);
+		hammer2_chain_unlock(parent);
+		hammer2_chain_drop(parent);
+		*xop->heldp = parent;
+	}
 }
 
 /*

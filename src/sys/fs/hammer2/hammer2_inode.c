@@ -2628,7 +2628,7 @@ hammer2_inode_modify(hammer2_inode_t *ip)
 int
 hammer2_inode_chain_sync(hammer2_inode_t *ip)
 {
-	return (hammer2_inode_chain_sync_flush(ip, 0));
+	return (hammer2_inode_chain_sync_flush(ip, 0, NULL));
 }
 
 /*
@@ -2636,10 +2636,11 @@ hammer2_inode_chain_sync(hammer2_inode_t *ip)
  * hammer2_inode_chain_flush()'s (flags) flushes the inode in the same XOP.
  * The sync asks that for each modified inode of a PFS of one element: two
  * XOPs were set up, ordered and retired, and the chain's block was let go and
- * got again between them.
+ * got again between them.  (heldp) is hammer2_inode_destroy_chain()'s.
  */
 int
-hammer2_inode_chain_sync_flush(hammer2_inode_t *ip, int flags)
+hammer2_inode_chain_sync_flush(hammer2_inode_t *ip, int flags,
+    hammer2_chain_t **heldp)
 {
 	hammer2_xop_fsync_t *xop;
 	s64 wb = atomic64_read(&ip->wb_bytes);	/* Linux */
@@ -2681,6 +2682,7 @@ hammer2_inode_chain_sync_flush(hammer2_inode_t *ip, int flags)
 		    HAMMER2_INODE_RESIZED | HAMMER2_INODE_MODIFIED);
 		if (flags) {	/* XXX Linux */
 			atomic_clear_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
+			xop->heldp = heldp;
 			hammer2_xop_start(&xop->head,
 			    &hammer2_inode_sync_flush_desc);
 			flush_error = hammer2_xop_collect(&xop->head, 0);
