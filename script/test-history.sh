@@ -90,6 +90,15 @@ if [ -n "$dups" ]; then
 	done
 fi
 
+# The table says newest first. A row put under its elder is read as the elder's
+# predecessor, and 1.0.6 and 1.0.182 each stood there with every check above met.
+for v in $(printf '%s' "${vers:-}" | awk -F. 'NF == 3 {
+	if (n++ && ($1 > a || $1 == a && ($2 > b || $2 == b && $3 > c))) print
+	a = $1 + 0; b = $2 + 0; c = $3 + 0 }'); do
+	echo "  FAIL $v: its row stands under an older version's"
+	bad=$((bad+1))
+done
+
 # Every commit hash a tracked document names must sit on HEAD's history,
 # not only the ones the changelog pins. A replay that rewrites messages
 # keeps every tree and moves every hash, and the verification record
