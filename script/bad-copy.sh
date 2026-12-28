@@ -222,7 +222,11 @@ echo "other copy held blocks $(grep -c ^data /tmp/h2reco), of one id on both mas
 content() { dmesg | awk '/h2other-start/ { n = 0 } /was not copied from this master/ { n++ } END { print n + 0 }'; }
 echo 32768 > $P/debug; echo h2other-start > /dev/kmsg
 mount -t hammer2 $ds@ROOT /mnt/h2s; echo 1 > $P/sync_freeze; mount -t hammer2 $dn@ROOT /mnt/h2m; mount -t hammer2 $dn@CO /mnt/h2c; echo "other joined $?"
-echo early > /mnt/h2c/early; chmod 750 /mnt/h2c; sync; echo 0 > $P/sync_freeze; sleep 20; sync; sleep 10; echo "other passes by content $(content)"
+echo early > /mnt/h2c/early; chmod 750 /mnt/h2c; sync; echo 8000 > $P/sync_scan_hold_ms; echo 0 > $P/sync_freeze
+held() { dmesg | awk -v w="$1" '/h2other-start/ { n = 0 } index($0, w) { n++ } END { print n + 0 }'; }
+n=0; until [ "$(held 'sync scan held')" -ge 1 ] || [ $n -ge 150 ]; do sleep 0.1; n=$((n + 1)); done; echo 0 > $P/sync_scan_hold_ms
+mkdir /mnt/h2c/d; for k in $(seq 40); do echo $k > /mnt/h2c/n$k; echo $k > /mnt/h2c/d/n$k; done; head -c 65536 /dev/urandom > /mnt/h2c/big; head -c 65536 /dev/urandom >> /mnt/h2c/f3; rm /mnt/h2c/f8; sync
+echo "other written inside the pass $(held 'sync scan held') ended $(held 'sync scan hold ended')"; sleep 20; sync; sleep 10; echo "other passes by content $(content)"
 umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo 3 > /proc/sys/vm/drop_caches; rec $dn /tmp/h2recm CO; rec $ds /tmp/h2recs CO
 echo "other master $(wc -l < /tmp/h2recm) copy $(wc -l < /tmp/h2recs) only master $(LC_ALL=C comm -23 /tmp/h2recm /tmp/h2recs | wc -l) only copy $(LC_ALL=C comm -13 /tmp/h2recm /tmp/h2recs | wc -l), the lost one's blocks $(LC_ALL=C comm -12 /tmp/h2reco /tmp/h2recs | grep -c ^data)"
 LC_ALL=C comm -3 /tmp/h2recm /tmp/h2recs | head -n 20 | tr '\t' ' ' | sed 's/^/other differs /'
@@ -267,6 +271,7 @@ want "a sync after the copy's pass ends" 'guest again sync hung 0$'
 want "the copy holds what the new master holds" 'guest again master [1-9][0-9] copy [1-9][0-9] only master 0 only copy 0$'
 want "two masters on two disks gave blocks one id" 'guest other copy held blocks 8, of one id on both masters blocks [1-8] '
 want "the copy of the lost one was put beside the new one" 'guest other joined 0$'
+want "the cluster was written while that pass was held after its snapshot" 'guest other written inside the pass 1 ended 0$'
 want "one pass compared it by content" 'guest other passes by content 1$'
 want "and it holds the new master's bytes and none of the lost one's" 'guest other master [1-9][0-9]+ copy [1-9][0-9]+ only master 0 only copy 0, the lost one.s blocks 0$'
 want "after a new mount passes go by ids again" 'guest other after a new mount verified 1 by content 0$'
