@@ -1709,7 +1709,7 @@ if [ -n "$pafail" ]; then
 	fail=$((fail + 1))
 elif [ -z "$pavoid" ]; then
 	echo "  ok    a volume with room for blocks changed in larger folios was filled to root's line: $(printf '%s\n' "$out" |
-	    sed -n 's/^multi part RESULT .* \(left [0-9]*\) .*/\1/p') bytes"
+	    sed -n 's/^multi part RESULT .* \(left -*[0-9]*\) .*/\1/p') bytes"
 fi
 
 # The run marker scopes the two fault counts to this run. A capture that
