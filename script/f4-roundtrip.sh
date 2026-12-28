@@ -5,7 +5,11 @@
 # so nothing on it is DragonFly's until DragonFly's turn: Linux writes a tree,
 # one file of it under zlib, and its manifest, DragonFly checks the manifest, writes a tree of its own
 # with a manifest, moves one of Linux's files and removes another, and Linux
-# checks DragonFly's manifest and what is left of its own. One file of 48 MB
+# checks DragonFly's manifest and what is left of its own.
+# The tree also holds a log saved line by line under fsync(2) and a set of
+# programs left to the driver's own sync, whose blocks LZ4 made by going on
+# from an earlier save and by a second, stronger try; the module's counters
+# must say that both happened. One file of 48 MB
 # has two levels of Linux's index blocks, whose size DragonFly does not make
 # for a file; DragonFly writes blocks and parts of blocks inside it, a block
 # past a gap, and more at its end, and cuts a second one. Every checksum on
@@ -135,7 +139,15 @@ dev=\$(ls /dev/vd? | tail -1); mkdir -p /mnt/f4
 rmmod hammer2 2>/dev/null; insmod /tmp/hammer2.ko || exit 1; dmesg -C; echo h2ring-start > /dev/kmsg
 mount -t hammer2 \$dev@$LABEL /mnt/f4 || { echo "mount failed"; exit 1; }
 cd /mnt/f4
-mkdir -p tree/sub; echo "made on linux" > tree/hello
+mkdir -p tree/sub tree/log tree/prog; echo "made on linux" > tree/hello
+P=/sys/module/hammer2/parameters; j=\$(cat \$P/comp_joined); a=\$(cat \$P/comp_again)
+# a log goes on from its last save once it is past its first block
+seq 1 20000 > tree/log/text; i=0; while [ \$i -lt 400 ]; do echo "line \$i of a log that is saved as it grows, \$((i * 7919 % 1000003))" >> tree/log/text; sync tree/log/text; i=\$((i+1)); done
+# the background writer's blocks are not all tried again, so it is held off for the driver's own sync
+sysctl -qw vm.dirty_background_bytes=1600000000 vm.dirty_bytes=2400000000; for b in /sys/class/bdi/hammer2-*/min_ratio; do echo 40 > \$b; done
+find /usr/bin -maxdepth 1 -type f -size +64k -size -1024k | sort | head -300 | xargs cp -t tree/prog
+i=0; while [ \$(cat \$P/comp_again) = \$a ] && [ \$i -lt 90 ]; do sleep 1; i=\$((i+1)); done
+sync -f .; echo "joined \$((\$(cat \$P/comp_joined) - j)) again \$((\$(cat \$P/comp_again) - a)) after \$i s"
 head -c 200000 /dev/urandom > tree/rand200k; head -c 1000000 /dev/zero > tree/zeros1m
 head -c 50331648 /dev/urandom > tree/big; head -c 50331648 /dev/urandom > tree/cut
 printf 'x%.0s' \$(seq 1 3000) > tree/sub/compressible; ln -s ../hello tree/sub/link; ln tree/hello tree/hard
@@ -167,6 +179,8 @@ printf '%s\n' "$out" | sed 's/^/  linux   /'
 printf '%s\n' "$out" | grep -q "linux re-read: all match" || fail=$((fail + 1))
 printf '%s\n' "$out" | awk '/^zlib /{ok = $2 > 0 && $6 > 0 && $6 < $4} END{exit !ok}' && echo "  ok    a file stored under zlib is on the volume, smaller than its size" || {
 	echo "  FAIL  no file on the volume is stored under zlib"; fail=$((fail + 1)); }
+printf '%s\n' "$out" | awk '/^joined /{ok = $2 > 0 && $4 > 0} END{exit !ok}' && echo "  ok    LZ4 went on from earlier saves and tried blocks a second time" || {
+	echo "  FAIL  LZ4 went on from no save, or tried no block a second time"; fail=$((fail + 1)); }
 printf '%s\n' "$out" | grep -q "^debug_locks 1$" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q "^kmsg lines [1-9]" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q "^reports 0$" || fail=$((fail + 1))

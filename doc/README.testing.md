@@ -56,7 +56,7 @@ move with the probe.
 | script | does |
 |---|---|
 | `fuzz-mount.sh` | puts mutated images through the mount path and, with `H2_FUZZ_WRITE=1`, the write path |
-| `f4-roundtrip.sh` | writes a tree here, one file of it under zlib, and checks it on DragonFly, then the other way; DragonFly also rewrites blocks and parts of blocks across a large file written here, extends it past a hole and cuts a second one inside a block, and both are read here afterwards |
+| `f4-roundtrip.sh` | writes a tree here, one file of it under zlib, a log saved line by line and a set of programs whose blocks LZ4 tried a second time, and checks it on DragonFly, then the other way; DragonFly also rewrites blocks and parts of blocks across a large file written here, extends it past a hole and cuts a second one inside a block, and both are read here afterwards |
 | `cut-flush.sh` | cuts DragonFly off mid-write and mounts the result here |
 | `recovery-refuse.sh` | mounts a volume whose freemap is behind its tree and whose recovery cannot finish: the read-write mount and remount refused, the media left alone, the files read through a read-only mount |
 | `bulkfree-badmap.sh` | fills 5 GB of an 8 GiB volume so that its freemap has a node block, changes one byte of that block and runs `hammer2 bulkfree` over it, or with `H2_BADMAP=alloc` writes files there. The pass must end and the write must be told, and the volume must unmount; a run that never met the failed lookup fails. It takes a module (`H2_KO`) |
