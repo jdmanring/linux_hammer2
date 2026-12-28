@@ -43,6 +43,7 @@
 #include "hammer2_ccms.h"
 #endif
 
+#include <linux/lz4.h>	/* LZ4_MEM_COMPRESS */
 #include <linux/prefetch.h>
 #include <linux/fs_context.h>
 #include <linux/pagemap.h>	/* Linux: filemap_write_and_wait */
@@ -90,6 +91,7 @@ static void hammer2_bdiuse_link(hammer2_pfs_t *, int);
 uma_zone_t hammer2_zone_inode __read_mostly;
 uma_zone_t hammer2_zone_xops __read_mostly;
 uma_zone_t hammer2_zone_chain __read_mostly;
+uma_zone_t hammer2_zone_lz4 __read_mostly;	/* Linux */
 
 int hammer2_debug __read_mostly;
 int hammer2_cluster_meta_read = 1;	/* for physical read-ahead */
@@ -6314,7 +6316,8 @@ hammer2_module_init(void)
 		goto fail_chain;
 	}
 
-	if (hammer2_inum_hash_init()) {
+	hammer2_zone_lz4 = uma_zcreate("h2lz4zone", LZ4_MEM_COMPRESS, 0);
+	if (hammer2_zone_lz4 == NULL || hammer2_inum_hash_init()) {
 		error = -ENOMEM;
 		goto fail_hash;
 	}
@@ -6361,6 +6364,8 @@ fail_register:
 	hammer2_lk_destroy(&hammer2_mntlk);
 	hammer2_inum_hash_destroy();
 fail_hash:
+	uma_zdestroy(hammer2_zone_lz4);		/* or NULL, which is nothing */
+	hammer2_zone_lz4 = NULL;
 	uma_zdestroy(hammer2_zone_chain);
 	hammer2_zone_chain = NULL;
 fail_chain:
@@ -6396,6 +6401,8 @@ hammer2_module_exit(void)
 	hammer2_assert_clean();
 
 	hammer2_inum_hash_destroy();
+	uma_zdestroy(hammer2_zone_lz4);
+	hammer2_zone_lz4 = NULL;
 	uma_zdestroy(hammer2_zone_chain);
 	hammer2_zone_chain = NULL;
 	uma_zdestroy(hammer2_zone_xops);

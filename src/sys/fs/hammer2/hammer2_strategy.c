@@ -2819,9 +2819,11 @@ hammer2_strategy_leave_inode(hammer2_inode_t *ip, hammer2_chain_t **parentp,
  * before the write below names it in the blockref.
  *
  * A block is stored compressed at half its size or less, so half is all the
- * buffer holds, and that much comes from the page allocator's per-CPU lists.
+ * buffer holds, and no less than the smallest block there is.  For a small
+ * file that comes from a slab cache, and else from the page allocator's
+ * per-CPU lists.
  */
-#define HAMMER2_COMPBUFSIZE	(HAMMER2_PBUFSIZE / 2)
+#define HAMMER2_COMPBUFSIZE(pblksize)	max((pblksize) / 2, HAMMER2_ALLOC_MIN)
 
 /*
  * Linux: whether LZ4 may halve a whole block, by a sample of it.  A try that
@@ -2885,8 +2887,8 @@ hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
 			 *	 overrun the buffer if given a 4-byte
 			 *	 granularity.
 			 */
-			comp_buffer = hmalloc(HAMMER2_COMPBUFSIZE, M_HAMMER2, M_WAITOK); /* XXX Linux: was hammer2_zone_wbuf */
-			lz4_wrkmem = hmalloc(LZ4_MEM_COMPRESS, M_HAMMER2, M_WAITOK); /* Linux */
+			comp_buffer = hmalloc(HAMMER2_COMPBUFSIZE(pblksize), M_HAMMER2, M_WAITOK); /* XXX Linux: was hammer2_zone_wbuf */
+			lz4_wrkmem = uma_zalloc(hammer2_zone_lz4, M_WAITOK); /* Linux */
 			/* Linux: a file whose last block did not is asked first. */
 			if (ip->comp_heuristic == 0 ||
 			    pblksize != HAMMER2_PBUFSIZE ||
@@ -2895,7 +2897,7 @@ hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
 				comp_size = LZ4_compress_default(data, /* XXX Linux: was LZ4_compress_limitedOutput */
 				    &comp_buffer[sizeof(int)], pblksize,
 				    pblksize / 2 - sizeof(int64_t), lz4_wrkmem);
-			hfree(lz4_wrkmem, M_HAMMER2, LZ4_MEM_COMPRESS); /* Linux */
+			uma_zfree(hammer2_zone_lz4, lz4_wrkmem); /* Linux */
 			*(int *)comp_buffer = comp_size;
 			if (comp_size)
 				comp_size += sizeof(int);
@@ -2916,7 +2918,7 @@ hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
 			if (ret != Z_OK)
 				hprintf("fatal error on deflateInit\n");
 
-			comp_buffer = hmalloc(HAMMER2_COMPBUFSIZE, M_HAMMER2, M_WAITOK); /* XXX Linux: was hammer2_zone_wbuf */
+			comp_buffer = hmalloc(HAMMER2_COMPBUFSIZE(pblksize), M_HAMMER2, M_WAITOK); /* XXX Linux: was hammer2_zone_wbuf */
 			strm_compress.next_in = (Byte *)data;	/* XXX Linux: Bytef is unsigned */
 			strm_compress.avail_in = pblksize;
 			strm_compress.next_out = (Byte *)comp_buffer;	/* XXX Linux */
@@ -3799,7 +3801,8 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	hammer2_xop_feed(&xop->head, NULL, clindex, error);
 done:
 	if (comp_buffer)
-		hfree(comp_buffer, M_HAMMER2, HAMMER2_COMPBUFSIZE);	/* Linux */
+		hfree(comp_buffer, M_HAMMER2,
+		    HAMMER2_COMPBUFSIZE(pblksize));	/* Linux */
 	/*
 	 * XXX Linux: the folio is completed by the last cluster element with
 	 * a chain, after every element has written it.  The completion below

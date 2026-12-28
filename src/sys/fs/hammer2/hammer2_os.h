@@ -1683,11 +1683,12 @@ extern uma_zone_t hammer2_zone_inode;	/* hammer2_vfsops.c */
 extern uma_zone_t hammer2_zone_xops;	/* hammer2_vfsops.c */
 extern uma_zone_t hammer2_zone_chain;	/* hammer2_vfsops.c */
 /*
- * FreeBSD declares two more here, hammer2_zone_rbuf and hammer2_zone_wbuf,
- * for the compression bounce buffers in its strategy write path.  That
- * path is a rewrite here and no carried file names them, so they are not
- * declared until something calls them.
+ * LZ4's work memory, which is past what kmalloc() keeps caches for.  FreeBSD
+ * declares two others here, hammer2_zone_rbuf and hammer2_zone_wbuf, for the
+ * compression bounce buffers in its strategy write path.  That path is a
+ * rewrite here, and its buffer is of the block's size.
  */
+extern uma_zone_t hammer2_zone_lz4;	/* hammer2_vfsops.c */
 
 static inline uma_zone_t
 uma_zcreate(const char *name, size_t size, slab_flags_t flags)
