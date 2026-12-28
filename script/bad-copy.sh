@@ -37,6 +37,16 @@
 #          thread finds none of the 200 on its device and must fail them, not
 #          insert them below the block it could not read, where there is no
 #          data to insert into.
+#   again  a second cluster's master is removed and made anew under its
+#          cluster id with the copy's disk away, so its first files take
+#          numbers the copy holds as directories of 200 names and as a file
+#          of blocks. Three are small files, whose bytes lie where the old
+#          inode has its block table, and two of them then grow to 1 MiB.
+#          The fourth, a file of blocks, has a directory's number. The copy
+#          must come to hold what the new master holds, and a sync must end.
+#          Before the change this reads, the file's first block was put into
+#          the directory's full table, and the copy's thread stopped with a
+#          kernel report.
 #
 # The copy's failed check is read from the kernel log, so a byte changed
 # where nothing reads it fails the run rather than passing it. That line is
@@ -125,19 +135,19 @@ done; echo 0 > $P/sync_freeze; echo 0 > $P/debug; sync
 dmesg | awk '/h2owed-start/ { n = v = b = all = own = 0 } /one of master and slave alone/ { own = 1; n++ } /syncsnap: begin/ { k = 0 } /syncsnap: kept newer/ && own { k++; all++ }
 	/syncsnap: verified/ && own { v++; if (k) b++; own = 0 } END { printf "owed passes %d verified %d, with a newer block kept %d of %d kept\n", n, v, b, all }'
 umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo 3 > /proc/sys/vm/drop_caches
-# every inode, name and block of CL on a device, one a line
-rec() { hammer2 -v show $1 2> /dev/null | awk '
+# every inode, name and block of a PFS on a device, one a line
+rec() { hammer2 -v show $1 2> /dev/null | awk -v pfs="\"$3\"" '
 { match($0, /^ */); d = RLENGTH }
 $1 ~ /^(inode|dirent|data|indirect)\.[0-9]+$/ { k = $1; sub(/\..*/, "", k); split($3, a, "/"); t = ""; if (on && d <= od) on = 0
 	if (!on) { if (k == "inode") { t = "pfs"; pd = d } next }
 	if (k == "inode") ino = a[1]; if (k != "indirect") t = k; next }
-t == "pfs" && $1 == "filename" { if ($2 == "\"CL\"") { on = 1; od = pd; ino = "root" } t = "" }
+t == "pfs" && $1 == "filename" { if ($2 == pfs) { on = 1; od = pd; ino = "root" } t = "" }
 !on { next }
 t == "data" && match($0, /xxh=[0-9a-f]+/) { print "data", ino, a[1], substr($0, RSTART, RLENGTH); t = "" }
 t == "dirent" && $1 == "filename" { print "dirent", ino, a[1], $2; t = "" }
 t == "inode" && $1 == "size" { print "inode", ino, $0; t = "" }
 ' | LC_ALL=C sort > $2; }
-rec $dm /tmp/h2recm; rec $ds /tmp/h2recs
+rec $dm /tmp/h2recm CL; rec $ds /tmp/h2recs CL
 echo "compare master $(wc -l < /tmp/h2recm) copy $(wc -l < /tmp/h2recs) only master $(LC_ALL=C comm -23 /tmp/h2recm /tmp/h2recs | wc -l) only copy $(LC_ALL=C comm -13 /tmp/h2recm /tmp/h2recs | wc -l)"
 LC_ALL=C comm -3 /tmp/h2recm /tmp/h2recs | head -n 40 | tr '\t' ' ' | sed 's/^/differs /'
 for k in H2MARK-data-block H2SMALL-in-the-inode H2INDEX-name-; do
@@ -165,8 +175,30 @@ i=0; while kill -0 $p 2> /dev/null && [ $i -lt 45 ]; do sleep 1; i=$((i + 1)); d
 kill -0 $p 2> /dev/null && hung=1 || hung=0
 echo "late sync hung $hung"
 [ $hung = 1 ] || { echo "h2read index" > /dev/kmsg; touch /mnt/h2c/index/new; echo "index made $?"; sync; sleep 20; echo "h2read past" > /dev/kmsg
-timeout 60 sync; echo "index sync $? names $(ls /mnt/h2c/index | wc -l)"; }
+timeout 60 sync; echo "index sync $? names $(ls /mnt/h2c/index | wc -l)"; umount /mnt/h2c
+echo 1 > $P/sync_snapshot
+hammer2 -s /mnt/h2m pfs-create CN > /dev/null 2>&1 && id=$(hammer2 -s /mnt/h2m pfs-clid CN 2> /dev/null) && mount -t hammer2 $dm@CN /mnt/h2c &&
+    hammer2 -s /mnt/h2s pfs-create -t SLAVE -u "$id" CN > /dev/null 2>&1 || echo "again no cluster"
+names() { mkdir $1; echo one > $1/n1; for k in $(seq 2 200); do ln $1/n1 $1/n$k; done; }
+cd /mnt/h2c; names d1; head -c 1048576 /dev/urandom > blocks; names d2; names d3; old=$(stat -c %i d1 blocks d2 d3 | tr '\n' ' '); cd /
+sync; sleep 20; sync; echo 3 > /proc/sys/vm/drop_caches; rec $ds /tmp/h2reco CN; echo "again copy held names $(grep -c ^dirent /tmp/h2reco) blocks $(grep -c ^data /tmp/h2reco)"
+umount /mnt/h2c; umount /mnt/h2s	# the next number is counted in memory while either disk is mounted
+hammer2 -s /mnt/h2m pfs-delete CN > /dev/null 2>&1; echo "again removed $?"
+hammer2 -s /mnt/h2m pfs-create -t MASTER -u "$id" CN > /dev/null 2>&1 && mount -t hammer2 $dm@CN /mnt/h2c; echo "again made $?"
+cd /mnt/h2c; for f in s1 p1 s2; do echo "small $f" > $f; done; head -c 1048576 /dev/urandom > big; echo p2 > p2; echo "small s3" > s3
+[ "$old" = "$(stat -c %i s1 s2 big s3 | tr '\n' ' ')" ] && echo "again numbers taken over" || echo "again numbers $old now $(stat -c %i s1 s2 big s3 | tr '\n' ' ')"
+cd /; sync; umount /mnt/h2c; umount /mnt/h2m
+mount -t hammer2 $ds@ROOT /mnt/h2s; echo 1 > $P/sync_freeze; mount -t hammer2 $dm@ROOT /mnt/h2m; mount -t hammer2 $dm@CN /mnt/h2c; echo "again joined $?"
+cat /mnt/h2c/s? > /dev/null	# puts the copy's old index block in memory, the thread held ahead of its first pass
+echo 0 > $P/sync_freeze; sleep 20; head -c 1048576 /dev/urandom >> /mnt/h2c/s1; head -c 1048576 /dev/urandom >> /mnt/h2c/s2
+sync > /dev/null 2>&1 & p=$!
+i=0; while kill -0 $p 2> /dev/null && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
+kill -0 $p 2> /dev/null && hung=1
+echo "again sync hung $hung"; sleep 20; }
 [ $hung = 1 ] || { umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo "umount $?"
+echo 3 > /proc/sys/vm/drop_caches; rec $dm /tmp/h2recm CN; rec $ds /tmp/h2recs CN
+echo "again master $(wc -l < /tmp/h2recm) copy $(wc -l < /tmp/h2recs) only master $(LC_ALL=C comm -23 /tmp/h2recm /tmp/h2recs | wc -l) only copy $(LC_ALL=C comm -13 /tmp/h2recm /tmp/h2recs | wc -l)"
+LC_ALL=C comm -3 /tmp/h2recm /tmp/h2recs | head -n 20 | tr '\t' ' ' | sed 's/^/again differs /'
 rmmod hammer2; echo "rmmod $?"; }
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 dmesg | awk '/h2read /{f = $NF; n[f] = 0} /testcheck/{if (f) n[f]++} END{for (f in n) print "checks " f " " n[f]}'
@@ -198,6 +230,11 @@ want "the names of the copy's directory were changed on its device" 'guest chang
 want "a name was made in that directory" 'guest index made 0$'
 want "the copy's thread met the index block's failed check" 'guest checks index [1-9]'
 want "the sync after it ended and the directory has its names" 'guest index sync 0 names 201$'
+want "a copy held a cluster's three directories and its file of blocks" 'guest again copy held names 604 blocks 1[6-9]$'
+want "its master was removed and made anew, and its files took their numbers" 'guest again numbers taken over$'
+want "the copy was put back beside it" 'guest again joined 0$'
+want "a sync after the copy's pass ends" 'guest again sync hung 0$'
+want "the copy holds what the new master holds" 'guest again master [1-9][0-9] copy [1-9][0-9] only master 0 only copy 0$'
 python3 "$(dirname "$0")/h2-dangling.py" "$IM" CL 2>&1 | sed 's/^/  host /' | tee -a "$T"
 want "the master holds no entry without an inode and no inode without a name" 'host .* 0 without an inode, 0 inode\(s\) no entry names'
 want "rmmod returned 0" 'guest rmmod 0$'
