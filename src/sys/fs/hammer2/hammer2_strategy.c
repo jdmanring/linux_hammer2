@@ -1229,22 +1229,21 @@ struct hammer2_direct {
 };
 
 /*
- * Linux: the sums of the first HAMMER2_XXH_LANES blocks named by map, side
- * by side, for the writes that will send them as they are.  A sum left 0 is
- * taken by its own write: all of them where the blocks compress, where they
- * go through the device buffer, whose copy sums them, or where they are few.
+ * Linux: the sums of n blocks, at most HAMMER2_XXH_LANES, side by side, for
+ * the writes that will send them as they are.  A sum left 0 is taken by its
+ * own write: all of them where the blocks compress or where they are few.
+ * The blocks are under writeback, which holds every writer off their bytes
+ * until each has been sent or copied.
  */
 void
-hammer2_write_sums(hammer2_inode_t *ip, struct folio *folio, u32 map,
-    bool waited, uint64_t *sum)
+hammer2_write_sums(hammer2_inode_t *ip, const void **run, unsigned int n,
+    uint64_t *sum)
 {
-	const void *run[HAMMER2_XXH_LANES];
 	int comp_algo = HAMMER2_DEC_ALGO(READ_ONCE(ip->meta.comp_algo));
-	unsigned int i;
 
 	memset(sum, 0, HAMMER2_XXH_LANES * sizeof(*sum));
-	if (hammer2_ra_lanes == 1 || hweight32(map) < HAMMER2_XXH_LANES_MIN ||
-	    ip->cluster.nchains != 1 || (!waited && hammer2_inode_pieces(ip)) ||
+	if (hammer2_ra_lanes == 1 || n < HAMMER2_XXH_LANES_MIN ||
+	    ip->cluster.nchains != 1 ||
 	    HAMMER2_DEC_ALGO(READ_ONCE(ip->meta.check_algo)) !=
 	    HAMMER2_CHECK_XXHASH64)
 		return;
@@ -1252,9 +1251,8 @@ hammer2_write_sums(hammer2_inode_t *ip, struct folio *folio, u32 map,
 	    comp_algo != HAMMER2_COMP_AUTOZERO &&
 	    (ip->comp_heuristic < 8 || hammer2_always_compress))
 		return;
-	for (i = 0; i < HAMMER2_XXH_LANES; i++, map &= map - 1)
-		run[i] = map ? folio_address(folio) +
-		    ((size_t)__ffs(map) << HAMMER2_PBUFRADIX) : run[0];
+	for (; n < HAMMER2_XXH_LANES; n++)
+		run[n] = run[0];
 	hammer2_xxh64_lanes(run, HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED, sum);
 }
 
@@ -2670,10 +2668,12 @@ hammer2_compress_block(hammer2_inode_t *ip, char *data, int pblksize,
  * device buffer with the default check code is copied and hashed in one pass,
  * which leaves it out of the cache; whoever wants its bytes next reads the
  * source.  Each word is hashed as it was stored, so the code is of the bytes
- * the media gets whatever happens to the source meanwhile.
+ * the media gets whatever happens to the source meanwhile.  A sum taken ahead
+ * (hammer2_write_sums()) leaves the copy alone to do.
  */
 static void
-hammer2_copy_setcheck(hammer2_chain_t *chain, char *bdata, const char *data)
+hammer2_copy_setcheck(hammer2_chain_t *chain, char *bdata, const char *data,
+    const struct hammer2_direct *wrp)
 {
 	if (chain->bytes != HAMMER2_PBUFSIZE ||
 	    HAMMER2_DEC_CHECK(chain->bref.methods) != HAMMER2_CHECK_XXHASH64) {
@@ -2682,8 +2682,13 @@ hammer2_copy_setcheck(hammer2_chain_t *chain, char *bdata, const char *data)
 		return;
 	}
 	atomic_clear_int(&chain->flags, HAMMER2_CHAIN_NOTTESTED);
-	chain->bref.check.xxhash64.value = hammer2_xxh64_copy(bdata, data,
-	    HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED);
+	if (wrp && wrp->sum) {
+		memcpy(bdata, data, HAMMER2_PBUFSIZE);
+		chain->bref.check.xxhash64.value = wrp->sum;
+	} else {
+		chain->bref.check.xxhash64.value = hammer2_xxh64_copy(bdata,
+		    data, HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED);
+	}
 	KKASSERT(chain->bref.check.xxhash64.value ==
 	    xxh64(bdata, HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED));
 }
@@ -2835,7 +2840,7 @@ hammer2_compress_and_write(char *data, hammer2_inode_t *ip,
 			 * so we do it here.
 			 */
 			hammer2_copy_setcheck(chain, bdata,
-			    comp_size ? comp_buffer : data); /* XXX Linux */
+			    comp_size ? comp_buffer : data, wrp); /* XXX Linux */
 			/*
 			 * Device buffer is now valid, chain is no longer in
 			 * the initial state.
@@ -3014,7 +3019,7 @@ hammer2_write_bp(hammer2_chain_t *chain, char *data, int ioflag, int pblksize,
 		 * file data (doing so can result in excessive I/O),
 		 * so we do it here.
 		 */
-		hammer2_copy_setcheck(chain, bdata, data);	/* XXX Linux */
+		hammer2_copy_setcheck(chain, bdata, data, wrp);	/* XXX Linux */
 		/*
 		 * Device buffer is now valid, chain is no longer in
 		 * the initial state.

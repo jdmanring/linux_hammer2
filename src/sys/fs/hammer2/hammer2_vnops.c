@@ -4248,9 +4248,10 @@ static void
 hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited)
 {
 	loff_t pos = folio_pos(folio), end;
+	const void *run[HAMMER2_XXH_LANES];
 	uint64_t sum[HAMMER2_XXH_LANES];
-	unsigned int i;
-	u32 map;
+	unsigned int i, n;
+	u32 map, m;
 
 	end = min3((loff_t)(pos + folio_size(folio)),
 	    i_size_read(folio->mapping->host),
@@ -4260,13 +4261,51 @@ hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited)
 	map = hammer2_folio_write_start(folio, map);
 	folio_unlock(folio);
 	for (i = 0; map; map &= map - 1, i++) {
-		if (i % HAMMER2_XXH_LANES == 0)
-			hammer2_write_sums(ip, folio, map, waited, sum);
+		if (i % HAMMER2_XXH_LANES == 0) {
+			for (n = 0, m = map; m && n < HAMMER2_XXH_LANES;
+			    m &= m - 1)
+				run[n++] = folio_address(folio) +
+				    ((size_t)__ffs(m) << HAMMER2_PBUFRADIX);
+			hammer2_write_sums(ip, run, n, sum);
+		}
 		end = pos + ((loff_t)__ffs(map) << HAMMER2_PBUFRADIX);
 		hammer2_write_block(ip, folio, end,
 		    hammer2_calc_physical(ip, end), NULL, NULL, 0, waited,
 		    sum[i % HAMMER2_XXH_LANES], 0);
 	}
+}
+
+/*
+ * Linux: folios of one whole block each, unlocked and under writeback, that
+ * go together so their check codes are made side by side.  They are held in
+ * the ascending order writeback_iter() asks of a caller that gathers.
+ */
+struct hammer2_wbatch {
+	struct folio	*folio[HAMMER2_XXH_LANES];
+	u32		parts[HAMMER2_XXH_LANES];
+	unsigned int	n;
+};
+
+static void
+hammer2_write_batch(hammer2_inode_t *ip, struct hammer2_wbatch *b, bool waited)
+{
+	const void *run[HAMMER2_XXH_LANES];
+	uint64_t sum[HAMMER2_XXH_LANES];
+	unsigned int i;
+	loff_t pos;
+
+	if (b->n == 0)
+		return;
+	for (i = 0; i < b->n; i++)
+		run[i] = folio_address(b->folio[i]);
+	hammer2_write_sums(ip, run, b->n, sum);
+	for (i = 0; i < b->n; i++) {
+		pos = folio_pos(b->folio[i]);
+		hammer2_write_block(ip, b->folio[i], pos,
+		    hammer2_calc_physical(ip, pos), NULL, NULL, 0, waited,
+		    sum[i], b->parts[i]);
+	}
+	b->n = 0;
 }
 
 /*
@@ -4308,13 +4347,14 @@ hammer2_writepages(struct address_space *mapping,
 {
 	hammer2_inode_t *ip = VTOI(mapping->host);
 	struct folio *folio = NULL;
+	struct hammer2_wbatch batch = { };
 	struct folio_batch siblings;
 	struct blk_plug plug;
 	hammer2_key_t lbase;
 	char *block;
+	const bool waited = wbc->sync_mode == WB_SYNC_ALL;
 	bool wrote = false;
 	unsigned int i;
-	u32 parts;
 	int error = 0, held, lblksize, pblksize;
 
 	/*
@@ -4331,14 +4371,21 @@ hammer2_writepages(struct address_space *mapping,
 	while ((folio = writeback_iter(mapping, wbc, folio, &error)) != NULL) {
 		wrote = true;
 		folio_start_writeback(folio);
-		if (hammer2_folio_big(folio)) {
-			hammer2_write_big(ip, folio,
-			    wbc->sync_mode == WB_SYNC_ALL);
+		if (folio_size(folio) == HAMMER2_PBUFSIZE) {
+			batch.parts[batch.n] = hammer2_folio_unmap(folio);
+			batch.folio[batch.n++] = folio;
+			folio_unlock(folio);
+			if (batch.n == HAMMER2_XXH_LANES)
+				hammer2_write_batch(ip, &batch, waited);
 			error = 0;
 			continue;
 		}
-		parts = folio_size(folio) == HAMMER2_PBUFSIZE ?
-		    hammer2_folio_unmap(folio) : 0;
+		hammer2_write_batch(ip, &batch, waited);
+		if (hammer2_folio_big(folio)) {
+			hammer2_write_big(ip, folio, waited);
+			error = 0;
+			continue;
+		}
 		folio_unlock(folio);
 		folio_batch_init(&siblings);
 		block = NULL;
@@ -4395,8 +4442,7 @@ hammer2_writepages(struct address_space *mapping,
 		}
 
 		hammer2_write_block(ip, folio, folio_pos(folio), pblksize,
-		    &siblings, block, held, wbc->sync_mode == WB_SYNC_ALL, 0,
-		    parts);
+		    &siblings, block, held, waited, 0, 0);
 		folio_batch_release(&siblings);
 		if (block)
 			hfree(block, M_HAMMER2, HAMMER2_PBUFSIZE);
@@ -4404,6 +4450,7 @@ hammer2_writepages(struct address_space *mapping,
 			hammer2_xop_order_unlock(ip);
 		error = 0;
 	}
+	hammer2_write_batch(ip, &batch, waited);
 	blk_finish_plug(&plug);
 	atomic_fetch_dec_release(&ip->wb_running);
 	/*

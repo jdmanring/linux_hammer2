@@ -2145,7 +2145,7 @@ int hammer2_access_devvp(struct file *, int);
  */
 void hammer2_xop_strategy_read(hammer2_xop_t *, void *, int);
 void hammer2_xop_strategy_write(hammer2_xop_t *, void *, int);
-void hammer2_write_sums(hammer2_inode_t *, struct folio *, u32, bool,
+void hammer2_write_sums(hammer2_inode_t *, const void **, unsigned int,
     uint64_t *);	/* Linux */
 int hammer2_strategy_leave_inode(hammer2_inode_t *, hammer2_chain_t **,
     hammer2_key_t, hammer2_tid_t);	/* Linux */
