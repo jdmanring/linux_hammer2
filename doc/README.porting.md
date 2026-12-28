@@ -565,10 +565,10 @@ into the device cache, and `syncfs` reads the superblock's. Upstream's
 the device and returns the device's answer, and its flush does the same
 through `VOP_FSYNC` on the device vnode, printing the error and dropping
 it, as every tree does. `hammer2_vfs_sync_devs()` is the Linux half of
-both: `hammer2_dev_writeback()` on each device, which writes the cache back and
-waits, then `errseq_check_and_advance()` on the device mapping against a
-cursor each `hammer2_devvp` sampled when it opened, the shape ext4 keeps
-in `s_bdev_wb_err`. A new error is set on the superblock, so `syncfs`
+both: the commit has sent each device's cache and waited for it
+(`hammer2_devvp_sync()`), and it asks `errseq_check_and_advance()` on the
+device mapping against a cursor each `hammer2_devvp` sampled when it opened,
+the shape ext4 keeps in `s_bdev_wb_err`. A new error is set on the superblock, so `syncfs`
 reports it once to each descriptor, and `fsync` sets it on the file's
 mapping too, so each descriptor on that file reports it once through
 `file_check_and_advance_wb_err()`. xfstests generic/441 and generic/484
@@ -2838,7 +2838,28 @@ vector register against it when the module loads, on 64 KiB and eight
 times over, and takes the vector form where every sum agrees and it is
 the faster. A machine without AVX-512, or a context that may not use the
 registers, has the kernel's. A `HAMMER2_LOCKDEBUG` build computes every
-sum both ways and warns at a difference.
+sum both ways and warns at a difference. The eight blocks at a time are
+those of a read window and those of a big folio on its way out, whose sums
+are made before the first of them is sent; fewer than five are taken one by
+one.
+
+A device buffer remembers the check codes that passed over it, one for each
+16 KiB, so an index block that has not changed is not summed again when its
+chain is made again. A change clears the marks of the quarters it covers and
+no others. The volume header's code covers 64 KiB of which a commit changes
+two ends of 4 KiB: the CRC of the 56 KiB between them is kept and joined to
+the ends', and is made again when the rows in it change.
+
+## Whether a block is worth compressing
+
+DragonFly tries every block until eight have failed, and one in eight from
+then on. A try that fails is dear where the bytes are not quite random: half
+the block's size is written out before there is no room left. The port
+compresses 4 KiB of the block first, four pieces of 1 KiB, and tries the
+whole where they lose a quarter (`hammer2_compress_probe()`). Of the blocks
+LZ4 halves, about one in a hundred fails the sample and is stored whole,
+which any reader of the format takes. A block that follows one that
+compressed is tried without the sample.
 
 ## The shape of the inode index
 

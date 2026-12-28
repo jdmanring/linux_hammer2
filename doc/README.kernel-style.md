@@ -372,7 +372,7 @@ new.
 depth argument, `hammer2_xops.c:2044`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:2881`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:2882`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -911,6 +911,11 @@ spaces. The `switch` in `hammer2_chain_create_indirect()` stands behind an
 
 2,370 to 2,371 with the copy that knows its master: `hammer2_sync_root_btime()`
 returns a parenthesized value, as this tree writes it.
+
+2,371 to 2,404 with the second speed series: fourteen prototype arguments
+without a name, thirteen lines continued with four spaces and two parenthesized
+`return`s. Four are macros of the vector code: three take an argument they do
+not use, and `HAMMER2_XXH_SUM()` is `asm` text, which can take no parentheses.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

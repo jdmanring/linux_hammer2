@@ -583,6 +583,31 @@ verified a block for nothing, seven times per block when counted; the
 chain is locked without its data for the insert and resolved after.
 On the release kernel the read went from 2.8 to 5.3 GiB/s.
 
+A window finds its blocks in the index block. One walk of the file's tree
+(`hammer2_ra_lookup()`) copies the entry of each block that no chain in
+memory speaks for (`hammer2_chain_peek()`), and makes chains for the others.
+Blocks that lie side by side on the media go in one request, up to the eight
+that are checked together, and a block with no entry is a hole and is zeroed
+there.
+
+### A cold read at a random place
+
+A read of a page or a few reads the whole block, since the media keeps one
+check code for the block. `hammer2_read_random()` puts one folio for the
+block in the file's cache and reads into it, so the next read of the block
+finds it, and the kernel makes no window. The block is looked for before the
+folio is in the cache, and no lock is held between the two. Whoever gives
+the block another place on the media, or takes it away, comes to the file's
+folio first once there is one, so only what happened before that has to be
+found out. The PFS counts every data block that is made, moved or deleted
+(`data_gen`), and `hammer2_ra_place()` compares the count with the one read
+ahead of the search. Where it moved, the block is looked for again. A block
+whose chain is in memory is read through its chain, whose lock says the same.
+
+The file's index blocks stay in memory after the read that needed them
+(`hammer2_chain_keepable()`), as a directory's do, on a list the kernel's
+memory pressure takes from. A removed file's go with its inode.
+
 For `set_blocksize` the policy cap is the binding one, so the existing
 static assert names the right constant. The runtime refusal that section 6
 asks for is written, in `hammer2_ondisk.c` where the device is opened: it
