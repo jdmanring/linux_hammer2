@@ -209,6 +209,41 @@ hammer2_same_vec(const void *a, const void *b, size_t bytes)
 	return (same);
 }
 
+/* Linux: blocks are summed side by side where that is right and faster. */
+static void
+hammer2_xxh64_pick_lanes(const uint32_t *buf)
+{
+	const size_t bytes = HAMMER2_PBUFSIZE / 2;
+	const void *run[HAMMER2_XXH_LANES];
+	uint64_t sum[HAMMER2_XXH_LANES], one[HAMMER2_XXH_LANES];
+	uint64_t t0, t1, t2, plain = U64_MAX, side = U64_MAX;
+	int i, j;
+
+	if (!hammer2_xxh64_wide() && !(boot_cpu_has(X86_FEATURE_AVX2) &&
+	    cpu_has_xfeatures(XFEATURE_MASK_FPSSE | XFEATURE_MASK_YMM, NULL)))
+		return;
+	for (j = 0; j < HAMMER2_XXH_LANES; j++)
+		run[j] = buf + 16 * j;
+	for (i = 0; i < 8; i++) {
+		t0 = ktime_get_ns();
+		for (j = 0; j < HAMMER2_XXH_LANES; j++)
+			one[j] = xxh64(run[j], bytes, i);
+		t1 = ktime_get_ns();
+		hammer2_xxh64_lanes(run, bytes, i, sum);
+		t2 = ktime_get_ns();
+		if (memcmp(one, sum, sizeof(sum)) != 0) {
+			pr_warn("hammer2: blocks sum wrongly side by side, not used\n");
+			return;
+		}
+		plain = min(plain, t1 - t0);
+		side = min(side, t2 - t1);
+	}
+	if (side < plain)
+		hammer2_ra_lanes = HAMMER2_XXH_LANES;
+	pr_debug("hammer2: xxh64 of 8 runs %llu ns, side by side %llu ns\n",
+	    plain, side);
+}
+
 void
 hammer2_xxh64_pick(void)
 {
@@ -218,13 +253,16 @@ hammer2_xxh64_pick(void)
 	bool good = true;
 	int i;
 
-	if (!hammer2_xxh64_wide())
-		return;
 	buf = kmalloc(HAMMER2_PBUFSIZE, GFP_KERNEL | __GFP_NOWARN);
 	if (buf == NULL)
 		return;
 	for (i = 0; i < 2 * half; i++)
 		buf[i] = (i % half) * 0x9e3779b1U;
+	hammer2_xxh64_pick_lanes(buf);
+	if (!hammer2_xxh64_wide()) {
+		kfree(buf);
+		return;
+	}
 	for (i = 0; i < 8; i++) {
 		uint64_t a, b;
 

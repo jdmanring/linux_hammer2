@@ -225,6 +225,69 @@ hammer2_xxh64_wide(void)
 	    : : "m" (*(const uint8_t (*)[64])(a)),			\
 	    "m" (*(const uint8_t (*)[64])(b)))
 
+/*
+ * Linux: the same for a processor with AVX2 alone, four runs at a time, each
+ * in a register of its own.  AVX2 has no 64-bit multiplication: it is made of
+ * three of 32 bits (ymm12 and ymm13 hold the primes, ymm14 and ymm15 their
+ * upper halves).  More instructions than one run after the other, and less
+ * than half the time, since four chains overlap.
+ */
+#define HAMMER2_XXH_MUL2(x, lo, hi)					\
+	    "vpsrlq $32, %%ymm" #x ", %%ymm9\n\t"			\
+	    "vpmuludq %%ymm" #lo ", %%ymm9, %%ymm9\n\t"			\
+	    "vpmuludq %%ymm" #hi ", %%ymm" #x ", %%ymm10\n\t"		\
+	    "vpmuludq %%ymm" #lo ", %%ymm" #x ", %%ymm" #x "\n\t"	\
+	    "vpaddq %%ymm10, %%ymm9, %%ymm9\n\t"			\
+	    "vpsllq $32, %%ymm9, %%ymm9\n\t"				\
+	    "vpaddq %%ymm9, %%ymm" #x ", %%ymm" #x "\n\t"
+#define HAMMER2_XXH_ROUND2(z, a)					\
+	asm volatile("vmovdqu %0, %%ymm8\n\t"				\
+	    HAMMER2_XXH_MUL2(8, 13, 15)					\
+	    "vpaddq %%ymm8, %%ymm" #z ", %%ymm" #z "\n\t"		\
+	    "vpsrlq $33, %%ymm" #z ", %%ymm9\n\t"			\
+	    "vpsllq $31, %%ymm" #z ", %%ymm" #z "\n\t"			\
+	    "vpor %%ymm9, %%ymm" #z ", %%ymm" #z "\n\t"			\
+	    HAMMER2_XXH_MUL2(z, 12, 14)					\
+	    : : "m" (*(const uint8_t (*)[32])(a)))
+
+static inline void
+hammer2_xxh64_lanes2(const uint8_t *const *p, size_t bytes, uint64_t seed,
+    uint64_t *out)
+{
+	const uint64_t init[4] = { seed + HAMMER2_XXH_P1 + HAMMER2_XXH_P2,
+	    seed + HAMMER2_XXH_P2, seed, seed - HAMMER2_XXH_P1 };
+	const uint64_t p1 = HAMMER2_XXH_P1, p2 = HAMMER2_XXH_P2;
+	uint64_t v[4][4];
+	size_t o;
+	int i;
+
+	kernel_fpu_begin();
+	asm volatile("vpbroadcastq %0, %%ymm12\n\t"
+	    "vpbroadcastq %1, %%ymm13\n\t"
+	    "vpsrlq $32, %%ymm12, %%ymm14\n\t"
+	    "vpsrlq $32, %%ymm13, %%ymm15\n\t"
+	    "vmovdqu %2, %%ymm0\n\t"
+	    "vmovdqa %%ymm0, %%ymm1\n\t"
+	    "vmovdqa %%ymm0, %%ymm2\n\t"
+	    "vmovdqa %%ymm0, %%ymm3"
+	    : : "m" (p1), "m" (p2), "m" (init));
+	for (o = 0; o < bytes; o += 32) {
+		HAMMER2_XXH_ROUND2(0, p[0] + o);
+		HAMMER2_XXH_ROUND2(1, p[1] + o);
+		HAMMER2_XXH_ROUND2(2, p[2] + o);
+		HAMMER2_XXH_ROUND2(3, p[3] + o);
+	}
+	asm volatile("vmovdqu %%ymm0, 0(%1)\n\t"
+	    "vmovdqu %%ymm1, 32(%1)\n\t"
+	    "vmovdqu %%ymm2, 64(%1)\n\t"
+	    "vmovdqu %%ymm3, 96(%1)"
+	    : "=m" (v) : "r" (v));
+	kernel_fpu_end();
+	for (i = 0; i < 4; i++)
+		out[i] = hammer2_xxh64_end(v[i][0], v[i][1], v[i][2],
+		    v[i][3], bytes);
+}
+
 static inline void
 hammer2_xxh64_lanes(const void *const *run, size_t bytes, uint64_t seed,
     uint64_t *out)
@@ -237,6 +300,11 @@ hammer2_xxh64_lanes(const void *const *run, size_t bytes, uint64_t seed,
 	size_t o;
 	int i;
 
+	if (!hammer2_xxh64_wide()) {
+		hammer2_xxh64_lanes2(p, bytes, seed, out);
+		hammer2_xxh64_lanes2(p + 4, bytes, seed, out + 4);
+		return;
+	}
 	kernel_fpu_begin();
 	asm volatile("vpbroadcastq %0, %%zmm5\n\t"
 	    "vpbroadcastq %1, %%zmm6\n\t"
