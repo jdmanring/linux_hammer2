@@ -47,6 +47,14 @@
 #          Before the change this reads, the file's first block was put into
 #          the directory's full table, and the copy's thread stopped with a
 #          kernel report.
+#   other  a third cluster's master is lost with its disk, and one is made on
+#          another disk under its cluster id by the same calls, so that its
+#          blocks take the ids the lost one's had, with other bytes in them.
+#          The two media are compared for blocks of one id first. The copy's
+#          thread is held while a file is made on the cluster, then let go.
+#          The copy must come to hold the new master's bytes, by one pass
+#          that compares content, and by none after the next mount. Without
+#          the change it kept the lost master's blocks and read verified.
 #
 # The copy's failed check is read from the kernel log, so a byte changed
 # where nothing reads it fails the run rather than passing it. That line is
@@ -61,7 +69,7 @@ export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
 command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
 GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 FIX=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
-IM=$FIX/bad-copy-m.img IS=$FIX/bad-copy-s.img
+IM=$FIX/bad-copy-m.img IS=$FIX/bad-copy-s.img IO=$FIX/bad-copy-o.img IN=$FIX/bad-copy-n.img
 NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2}
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
 T=$(mktemp) || exit 2
@@ -72,12 +80,12 @@ want() {	# description, extended regex that a line of the run must match
 	grep -Eq -- "$2" "$T" && echo "  ok    $1" || { echo "  FAIL  $1"; nf=$((nf + 1)); }
 }
 down() {
-	virsh detach-disk $GUEST vdb >/dev/null 2>&1; virsh detach-disk $GUEST vdc >/dev/null 2>&1
+	for d in vdb vdc vdd vde; do virsh detach-disk $GUEST $d >/dev/null 2>&1; done
 	virsh shutdown $GUEST >/dev/null 2>&1
 	i=0; while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 2; i=$((i+1)); done
 	[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "guest did not shut down, destroyed"; virsh destroy $GUEST >/dev/null 2>&1; }
 }
-for i in "$IM" "$IS"; do
+for i in "$IM" "$IS" "$IO" "$IN"; do
 	rm -f "$i"; truncate -s 2G "$i" && "$NEWFS" -L ROOT "$i" >/dev/null 2>&1 ||
 	    { echo "COULD-NOT-RUN: newfs"; exit 2; }
 done
@@ -90,18 +98,21 @@ kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
 dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
 [ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; down; exit 2; }
 virsh attach-disk $GUEST "$IM" vdb --targetbus virtio --serial badcopym >/dev/null 2>&1 &&
-    virsh attach-disk $GUEST "$IS" vdc --targetbus virtio --serial badcopys >/dev/null 2>&1 ||
+    virsh attach-disk $GUEST "$IS" vdc --targetbus virtio --serial badcopys >/dev/null 2>&1 &&
+    virsh attach-disk $GUEST "$IO" vdd --targetbus virtio --serial badcopyo >/dev/null 2>&1 &&
+    virsh attach-disk $GUEST "$IN" vde --targetbus virtio --serial badcopyn >/dev/null 2>&1 ||
     { echo "COULD-NOT-RUN: attach"; down; exit 2; }
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 echo "bad-copy: module $(sha256sum "$KO" | cut -c1-16) on $kr"
-timeout 900 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
+timeout 1200 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
 dmesg -C; echo h2ring-start > /dev/kmsg
 insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
 P=/sys/module/hammer2/parameters
 [ -w $P/sync_slave_nofront ] && [ -w $P/sync_freeze ] || { echo "no sync_slave_nofront: not a HAMMER2_LOCKDEBUG module"; exit 9; }
 mkdir -p /mnt/h2m /mnt/h2s /mnt/h2c; ready=0
 for i in 1 2 3 4 5 6 7 8 9 10; do
-	[ -b /dev/disk/by-id/virtio-badcopym ] && [ -b /dev/disk/by-id/virtio-badcopys ] && ready=1 && break; sleep 1
+	[ -b /dev/disk/by-id/virtio-badcopym ] && [ -b /dev/disk/by-id/virtio-badcopys ] &&
+	    [ -b /dev/disk/by-id/virtio-badcopyo ] && [ -b /dev/disk/by-id/virtio-badcopyn ] && ready=1 && break; sleep 1
 done
 [ $ready = 1 ] || { echo "no disks"; exit 9; }
 dm=$(readlink -f /dev/disk/by-id/virtio-badcopym) ds=$(readlink -f /dev/disk/by-id/virtio-badcopys)
@@ -199,6 +210,25 @@ echo "again sync hung $hung"; sleep 20; }
 echo 3 > /proc/sys/vm/drop_caches; rec $dm /tmp/h2recm CN; rec $ds /tmp/h2recs CN
 echo "again master $(wc -l < /tmp/h2recm) copy $(wc -l < /tmp/h2recs) only master $(LC_ALL=C comm -23 /tmp/h2recm /tmp/h2recs | wc -l) only copy $(LC_ALL=C comm -13 /tmp/h2recm /tmp/h2recs | wc -l)"
 LC_ALL=C comm -3 /tmp/h2recm /tmp/h2recs | head -n 20 | tr '\t' ' ' | sed 's/^/again differs /'
+do=$(readlink -f /dev/disk/by-id/virtio-badcopyo) dn=$(readlink -f /dev/disk/by-id/virtio-badcopyn) id=$(cat /proc/sys/kernel/random/uuid)
+make() { mount -t hammer2 $1@ROOT /mnt/h2m && hammer2 -s /mnt/h2m pfs-create -t MASTER -u "$id" CO > /dev/null 2>&1 && mount -t hammer2 $1@CO /mnt/h2c || echo "other no master"
+	for k in 1 2 3 4 5 6 7 8; do head -c 65536 /dev/urandom > /mnt/h2c/f$k; sync; done; $2 /mnt/h2c/x; sync; }
+stamps() { hammer2 -v show $1 2> /dev/null | awk '$1 ~ /^(inode|data)\./ { k = $1; sub(/\..*/, "", k); split($3, a, "/"); if (k == "inode") ino = a[1]; w = 1; next }
+	w && match($0, /mod=[0-9a-f]+/) { print k, ino, a[1], substr($0, RSTART, RLENGTH); w = 0 }' | LC_ALL=C sort > $2; }
+make $do mkdir; mount -t hammer2 $ds@ROOT /mnt/h2s && hammer2 -s /mnt/h2s pfs-create -t SLAVE -u "$id" CO > /dev/null 2>&1 || echo "other no copy"
+sleep 20; sync; umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; make $dn touch; umount /mnt/h2c; umount /mnt/h2m
+echo 3 > /proc/sys/vm/drop_caches; stamps $do /tmp/h2sto; stamps $dn /tmp/h2stn; rec $ds /tmp/h2reco CO; LC_ALL=C comm -12 /tmp/h2sto /tmp/h2stn > /tmp/h2same
+echo "other copy held blocks $(grep -c ^data /tmp/h2reco), of one id on both masters blocks $(grep -c ^data /tmp/h2same) inodes $(grep -c ^inode /tmp/h2same)"
+content() { dmesg | awk '/h2other-start/ { n = 0 } /was not copied from this master/ { n++ } END { print n + 0 }'; }
+echo 32768 > $P/debug; echo h2other-start > /dev/kmsg
+mount -t hammer2 $ds@ROOT /mnt/h2s; echo 1 > $P/sync_freeze; mount -t hammer2 $dn@ROOT /mnt/h2m; mount -t hammer2 $dn@CO /mnt/h2c; echo "other joined $?"
+echo early > /mnt/h2c/early; chmod 750 /mnt/h2c; sync; echo 0 > $P/sync_freeze; sleep 20; sync; sleep 10; echo "other passes by content $(content)"
+umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo 3 > /proc/sys/vm/drop_caches; rec $dn /tmp/h2recm CO; rec $ds /tmp/h2recs CO
+echo "other master $(wc -l < /tmp/h2recm) copy $(wc -l < /tmp/h2recs) only master $(LC_ALL=C comm -23 /tmp/h2recm /tmp/h2recs | wc -l) only copy $(LC_ALL=C comm -13 /tmp/h2recm /tmp/h2recs | wc -l), the lost one's blocks $(LC_ALL=C comm -12 /tmp/h2reco /tmp/h2recs | grep -c ^data)"
+LC_ALL=C comm -3 /tmp/h2recm /tmp/h2recs | head -n 20 | tr '\t' ' ' | sed 's/^/other differs /'
+echo h2other-start > /dev/kmsg; mount -t hammer2 $ds@ROOT /mnt/h2s; mount -t hammer2 $dn@ROOT /mnt/h2m; mount -t hammer2 $dn@CO /mnt/h2c
+echo more > /mnt/h2c/more; sync; sleep 15; echo "other after a new mount verified $(dmesg | awk '/h2other-start/ { n = 0 } /syncsnap: verified/ { n++ } END { print (n > 0) }') by content $(content)"
+umount /mnt/h2c; umount /mnt/h2s; umount /mnt/h2m; echo 0 > $P/debug
 rmmod hammer2; echo "rmmod $?"; }
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 dmesg | awk '/h2read /{f = $NF; n[f] = 0} /testcheck/{if (f) n[f]++} END{for (f in n) print "checks " f " " n[f]}'
@@ -235,6 +265,11 @@ want "its master was removed and made anew, and its files took their numbers" 'g
 want "the copy was put back beside it" 'guest again joined 0$'
 want "a sync after the copy's pass ends" 'guest again sync hung 0$'
 want "the copy holds what the new master holds" 'guest again master [1-9][0-9] copy [1-9][0-9] only master 0 only copy 0$'
+want "two masters on two disks gave blocks one id" 'guest other copy held blocks 8, of one id on both masters blocks [1-8] '
+want "the copy of the lost one was put beside the new one" 'guest other joined 0$'
+want "one pass compared it by content" 'guest other passes by content 1$'
+want "and it holds the new master's bytes and none of the lost one's" 'guest other master [1-9][0-9]+ copy [1-9][0-9]+ only master 0 only copy 0, the lost one.s blocks 0$'
+want "after a new mount passes go by ids again" 'guest other after a new mount verified 1 by content 0$'
 python3 "$(dirname "$0")/h2-dangling.py" "$IM" CL 2>&1 | sed 's/^/  host /' | tee -a "$T"
 want "the master holds no entry without an inode and no inode without a name" 'host .* 0 without an inode, 0 inode\(s\) no entry names'
 want "rmmod returned 0" 'guest rmmod 0$'
