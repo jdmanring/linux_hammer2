@@ -746,11 +746,11 @@ can write the PFS: a read-write mount and a read-write remount are
 refused (`hammer2_vfsops.c:2945-2952`, `:4306`), and a lease member's,
 which are not, detach every remote element before the PFS turns
 read-write (`hammer2_remote.c:6421`), the vnode operations
-refuse a write on a read-only PFS (`hammer2_vnops.c:674`, `:865`,
-`:2619`), and the registration itself refuses a PFS mounted read-write
+refuse a write on a read-only PFS (`hammer2_vnops.c:675`, `:866`,
+`:2620`), and the registration itself refuses a PFS mounted read-write
 (`hammer2_remote.c:6677-6681`). A mapping a read-write mount dirtied before a read-only remount leaves no
 gap: the write fault stamps the inode through `->update_time`, which
-queues it (`hammer2_vnops.c:4828`), so the remount's sync walks it, and
+queues it (`hammer2_vnops.c:4890`), so the remount's sync walks it, and
 since 1.0.65 the remount also syncs the filesystem first
 (`hammer2_vfsops.c:4272`, since 1.0.153 through `hammer2_sync_filesystem()`,
 the same steps without the lease's wait), as ext4 does on that transition. The fifth
@@ -989,7 +989,7 @@ source before it was applied, and no lever-2 code precedes it.
    both read inside the root chain's lock, which is the lock the flush
    holds when it refreshes the slot (`hammer2_flush.c:1493-1499`).
    Since that flush writes the slot only under `FSSYNC`, an `fsync` of
-   the PFS root directory (`hammer2_vnops.c:2514`) no longer refreshes
+   the PFS root directory (`hammer2_vnops.c:2515`) no longer refreshes
    it between the cut and the copy, and the sync whose final flush does
    cannot open its flush transaction until the snapshot closes its own.
    Before that change such an `fsync` could, and the copy then held
@@ -1027,7 +1027,7 @@ source before it was applied, and no lever-2 code precedes it.
      a path that modifies under an unqueued inode breaks this way and
      not the count's.
    - its inode still queued, including after an `fsync`, which leaves
-     the inode on the sideq for the syncer (`hammer2_vnops.c:2442-2444`):
+     the inode on the sideq for the syncer (`hammer2_vnops.c:2443-2445`):
      the queues see it.
    - written, `MODIFIED` cleared, with the parent's update failed: a
      parent modify that fails in the flush sets `UPDATE` on the child
@@ -1181,7 +1181,7 @@ source before it was applied, and no lever-2 code precedes it.
    skip by its tid. Under the knob they skip the slave whoever starts
    them, and the pass copies the change, data included. Twenty-one
    allocation sites carry the flag, the strategy write
-   (`hammer2_vnops.c:4223`) among them; the reads, lookups and readdirs
+   (`hammer2_vnops.c:4232`) among them; the reads, lookups and readdirs
    still run on every element. The shape also reads both queues empty
    at every sync the thread starts while the knob is armed, so a stage
    1 that found work there is a reading, not an assumption. The shape has one slave; with two, the thread's
@@ -1408,7 +1408,7 @@ cut: the cut is the snapshot flush transaction's id, taken right after
 the PFS sync (`hammer2_ioctl.c:1360-1434`), and a writer that took its tid before cut N
 can land in snapshot N+1 under blocks whose propagated `modify_tid` sits
 below cut N, with no fixed slack bounding a stalled writer
-(`hammer2_flush.c:127-130`, `hammer2.h:1292-1301`,
+(`hammer2_flush.c:127-130`, `hammer2.h:1294-1303`,
 `hammer2_chain.c:2859-2869, 3095-3116, 3883-3890, 4475-4486, 5077-5082`).
 `mirror_tid` is stamped at every modify from the device's flush generation
 (`hammer2_chain.c:2042`) and is monotone per device
@@ -1439,7 +1439,7 @@ before it: the candidate is the post-sync generation, and any inequality
 across the snapshot window proper, from whatever flusher, runs that pass
 unpruned. The check fails closed; its cost is availability (one unpruned
 pass per syncer volume flush in-window), not correctness. Each read takes
-the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:1084`, declared at `hammer2.h:2303`) and is done
+the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:1084`, declared at `hammer2.h:2305`) and is done
 twice requiring equal: the FREEMAP bump runs outside that lock (taken
 only in the VOLUME arm, `hammer2_flush.c:829`), so the reads rest on the counter's
 monotonicity and double-read equality, not on exclusion. A subtree prunes only when its root's
