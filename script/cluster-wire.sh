@@ -3152,7 +3152,7 @@ resumed)
 	# resumed one, and its target was taken before the cut
 	kl | sed -n '/h2wire cut gap end/,$p' > /tmp/h2wire.after
 	echo "cut-resumed-verdict $(awk -v v="$V" '/syncsnap: remote snapshot CL.h2sync-src tid/ { s = 1 } s && $0 ~ v { sub(/.*syncsnap: /, ""); print $1; exit }' /tmp/h2wire.after)"
-	echo "cut-resumed-target $(grep -c 'syncsnap: target ' /tmp/h2wire.after)"
+	echo "cut-resumed-target $(awk -v v="$V" '/syncsnap: remote snapshot CL.h2sync-src tid/ { s = 1 } /syncsnap: target / { n++ } s && $0 ~ v { exit } END { print n + 0 }' /tmp/h2wire.after)"
 	echo "cut-resumed-kept $(grep -c 'syncsnap: target .* kept' /tmp/h2wire.after)"
 	# the first two verdicts in order, and each key a pass kept by its
 	# tid rather than compared (debug 0x8000); a newer pass also deletes

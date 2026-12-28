@@ -187,12 +187,16 @@ kill -0 $p 2> /dev/null && hung=1 || hung=0
 echo "late sync hung $hung"
 [ $hung = 1 ] || { echo "h2read index" > /dev/kmsg; touch /mnt/h2c/index/new; echo "index made $?"; sync; sleep 20; echo "h2read past" > /dev/kmsg
 timeout 60 sync; echo "index sync $? names $(ls /mnt/h2c/index | wc -l)"; umount /mnt/h2c
-echo 1 > $P/sync_snapshot
+echo 1 > $P/sync_snapshot; echo 32768 > $P/debug; echo h2again-start > /dev/kmsg
 hammer2 -s /mnt/h2m pfs-create CN > /dev/null 2>&1 && id=$(hammer2 -s /mnt/h2m pfs-clid CN 2> /dev/null) && mount -t hammer2 $dm@CN /mnt/h2c &&
     hammer2 -s /mnt/h2s pfs-create -t SLAVE -u "$id" CN > /dev/null 2>&1 || echo "again no cluster"
 names() { mkdir $1; echo one > $1/n1; for k in $(seq 2 200); do ln $1/n1 $1/n$k; done; }
 cd /mnt/h2c; names d1; head -c 1048576 /dev/urandom > blocks; names d2; names d3; old=$(stat -c %i d1 blocks d2 d3 | tr '\n' ' '); cd /
-sync; sleep 20; sync; echo 3 > /proc/sys/vm/drop_caches; rec $ds /tmp/h2reco CN; echo "again copy held names $(grep -c ^dirent /tmp/h2reco) blocks $(grep -c ^data /tmp/h2reco)"
+n=0; while :; do	# the first pass compares by content and takes back what was written beside it, the next puts it there
+	sync; sleep 20; sync; echo 3 > /proc/sys/vm/drop_caches; rec $ds /tmp/h2reco CN; k=$(grep -c ^dirent /tmp/h2reco); n=$((n + 1))
+	echo "again reading $n names $k"; [ $k = 604 ] || [ $n -ge 6 ] && break; done
+echo "again copy held names $k blocks $(grep -c ^data /tmp/h2reco)"; echo 0 > $P/debug
+dmesg | awk '/h2again-start/ { t = ""; v = 0 } /syncsnap: (verify|verified|newer clindex|unverified)|rescan all|was not copied/ && v++ < 24 { t = t "again pass " $0 "\n" } END { printf "%s", t }'
 umount /mnt/h2c; umount /mnt/h2s	# the next number is counted in memory while either disk is mounted
 hammer2 -s /mnt/h2m pfs-delete CN > /dev/null 2>&1; echo "again removed $?"
 hammer2 -s /mnt/h2m pfs-create -t MASTER -u "$id" CN > /dev/null 2>&1 && mount -t hammer2 $dm@CN /mnt/h2c; echo "again made $?"
