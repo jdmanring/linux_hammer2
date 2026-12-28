@@ -1251,8 +1251,6 @@ struct hammer2_dev {
 	wait_queue_head_t	direct_wq;
 	struct mutex		direct_lk;	/* Linux: one wait at a time */
 	struct llist_head	direct_done;
-	bool			direct_reap;	/* Linux: the wait ends them */
-	atomic_t		direct_want;	/* Linux: waits for one block */
 	struct work_struct	direct_work;
 	int			io_iterator;
 	hammer2_lk_t		vollk;		/* lockmgr lock */

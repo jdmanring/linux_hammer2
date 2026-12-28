@@ -1193,10 +1193,6 @@ hammer2_sent_done(struct hammer2_sent *sent)
  * under its chain's lock; a flush that names the chain has had that lock
  * since.  Closing a generation leaves the other empty: the wait before this
  * one emptied it.
- *
- * What is left to do for a write that is done is done here too, in place of
- * a worker woken for it while this task sleeps.  The list is emptied after
- * the flag is taken back, so a write that still saw the flag is on it.
  */
 void
 hammer2_direct_wait(hammer2_dev_t *hmp)
@@ -1206,15 +1202,12 @@ hammer2_direct_wait(hammer2_dev_t *hmp)
 	if (hmp->rconn)
 		return;
 	mutex_lock(&hmp->direct_lk);
-	WRITE_ONCE(hmp->direct_reap, true);
 	spin_lock(&hmp->direct_spin);
 	gen = hmp->direct_gen;
 	hmp->direct_gen = gen ^ 1;
 	spin_unlock(&hmp->direct_spin);
 	wait_event(hmp->direct_out[gen].wq,
 	    atomic_read(&hmp->direct_out[gen].count) == 0);
-	WRITE_ONCE(hmp->direct_reap, false);
-	hammer2_direct_work_fn(&hmp->direct_work);
 	mutex_unlock(&hmp->direct_lk);
 }
 
@@ -1267,8 +1260,7 @@ hammer2_direct_end_io(struct bio *bio)
 	}
 	if (wr->copy == NULL)
 		hammer2_folio_write_done(folio, fi.offset);
-	if (llist_add(&wr->node, &hmp->direct_done) &&
-	    (!READ_ONCE(hmp->direct_reap) || atomic_read(&hmp->direct_want)))
+	if (llist_add(&wr->node, &hmp->direct_done))
 		queue_work(hammer2_ra_wq, &hmp->direct_work);
 	hammer2_sent_done(sent);
 }
