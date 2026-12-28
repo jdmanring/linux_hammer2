@@ -856,7 +856,12 @@ run has a cluster on two devices with one in error. So a marked device gets
 no volume header and no dirty block, a write to any PFS on it is
 refused with `EIO` from the failed write on, and the media stays at its
 last commit, which is what btrfs does with its superblock when a
-commit's writeback fails (`btrfs_commit_transaction()`). A PFS has no
+commit's writeback fails (`btrfs_commit_transaction()`). The chains stay
+in memory above blocks that never reached the media, so on a marked device
+`hammer2_chain_load_data()` answers `EIO` for a changed block it has to
+read again and tests the check code of every other one, tested before or
+not. Without that a directory's block read back as zeros and listed empty
+(`fsync-errseq.sh`, the flakey arms; `sync-io-fault.sh`). A PFS has no
 mark of its own: one was kept at first, set by the sync that found the
 failure, and a second PFS on the device, or the same PFS when a flush
 outside `->sync_fs` found it, went on accepting writes until its own

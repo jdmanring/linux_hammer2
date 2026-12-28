@@ -68,7 +68,12 @@ volume header. A write or an `fsync` on any PFS of that volume answers
 `EIO` from then on, a `syncfs` reports the failure once to each open
 descriptor, and the mount is read-only. The media stays at the last
 commit before the failure, and after an unmount the volume mounts from
-it and takes writes again. A lease holder's term ends with its device
+it and takes writes again. Until then a read that needs a block the
+device never took answers `EIO` since 1.0.187; before, a directory
+changed since that commit could list as empty with no error, and a name
+in it answer `ENOENT`. A file whose check codes are turned off has
+nothing to tell such a block by once it was flushed, and reads what the
+media holds. A lease holder's term ends with its device
 since 1.0.171, so its reads answer `EIO` too, and no volume in error is
 copied by a synchronization pass. Before 1.0.116 the sync after a failed
 writeback wrote a volume header naming the blocks that were lost, and

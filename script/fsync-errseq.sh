@@ -190,6 +190,8 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 			cmp -s /mnt/es/h /tmp/es-h; echo "$arm $fs cp-cmp $?"
 			rm -f /tmp/es-h
 		}
+		ls /mnt/es > /tmp/es-ls 2>/dev/null; echo "$arm $fs listing $? names $(grep -c '^[abcs]$' /tmp/es-ls)"
+		[ $seq = 484 ] && { stat /mnt/es/s 2>&1 >/dev/null | grep -q 'No such file' && echo "$arm $fs lookup s denied" || echo "$arm $fs lookup s not denied"; }
 		[ "$p2" = 0 ] && {
 			dd if=/dev/zero of=/mnt/es3/p bs=4k count=1 conv=notrunc 2>/dev/null; echo "$arm $fs second-pfs-write $?"
 			dd if=/dev/zero of=/mnt/es3/q bs=4k count=1 2>/dev/null; echo "$arm $fs second-pfs-create $?"
@@ -318,11 +320,13 @@ want "error-seek: a copy by the two leaves nothing out" 'guest error-seek hammer
 want "error-seek: cp(1) copies what cat(1) reads" 'guest error-seek hammer2 cp-cmp 0$'
 want "error-seek: FIEMAP lists it" 'guest error-seek hammer2 seek-fiemap-bytes 131072$'
 want "error-seek: mounts again" 'guest error-seek hammer2 mounts again$'
+want "flakey-484: a file saved before the fault is not called absent" 'guest flakey-484 hammer2 lookup s not denied$'
 # flakey: the commit lost blocks, so the device is in error from the
 # failing call on, and the media is the last commit's.
 for a in flakey-484 flakey-orig; do
 	want "$a: a failed write was logged" "guest $a hammer2 write-failed-lines [1-9]"
 	want "$a: a later write to the volume is refused" "guest $a hammer2 later-write [1-9]"
+	want "$a: the stopped volume's directory lists its files or an error" "guest $a hammer2 listing ([1-9][0-9]* names|0 names [1-9])"
 	want "$a: the volume beside it goes on writing" "guest $a hammer2 beside-write 0\$"
 	want "$a: the unmount returned 0" "guest $a hammer2 umount 0\$"
 	want "$a: mounts again" "guest $a hammer2 mounts again\$"

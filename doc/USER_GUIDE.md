@@ -450,6 +450,12 @@ mount read-only. What the last save that returned 0 covered is on the disk.
 Unmount, look at the disk, and mount again: the volume goes on from that save.
 Only that volume stops.
 
+Until that mount, a file or a directory changed since the save may answer `EIO`,
+its newest blocks being the ones the disk refused. Up to 1.0.186 such a
+directory listed as empty with no error, and a file in it was "No such file",
+though all of it was on the disk. A backup or a mirror that deletes what its
+source no longer shows must not run from a stopped volume of those versions.
+
 ### What a save guarantees
 
 What is still there after a loss, by what the program was told. Two and
