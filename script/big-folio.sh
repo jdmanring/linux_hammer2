@@ -28,6 +28,11 @@
 #            of a mapping that was advised to be read at random.  Where the
 #            kernel can refuse allocations, the page cache's index is refused
 #            memory under one such fault, which must end within 10 seconds.
+#   sparse   a page of each block of a 16 MiB file is read cold in random
+#            order, then faulted in: a quarter of the blocks is random bytes,
+#            a quarter compresses and half are holes, as is the file's end.
+#            A page is then written into each hole that has another cached.
+#            Every page must be the file's, and so must a cold read of it all.
 #   fsx      fsx on a file of 8 MiB with calls of up to 2 MiB, beside a loop
 #            that syncs and drops the cache: every seed must pass.
 #   newer    2 MiB in the middle are written again and sent to the disk with
@@ -145,6 +150,26 @@ for k in $(seq 0 99); do set -- "$@" -c "mread -v $((k * 655360 + 20480)) 4096";
 echo "random faults made $(made) block folios"
 echo "!hist:keys=order if s_dev == $(stat -c %d $m) && order == 4" > $ev/trigger
 echo "random reads that differ $(wc -l < /dev/shm/h2rnd), the whole file is $(same)"; rm -f /dev/shm/h2rnd
+h=/dev/shm/h2hole; head -c 4194304 /dev/urandom > /dev/shm/h2data; seq 0 700000 | head -c 4194304 > /dev/shm/h2text
+for t in $h $m/h; do
+	truncate -s 16782216 $t
+	for k in $(seq 0 63); do
+		dd if=/dev/shm/h2data of=$t bs=64k count=1 skip=$k seek=$((k * 4)) conv=notrunc 2> /dev/null
+		dd if=/dev/shm/h2text of=$t bs=64k count=1 skip=$k seek=$((k * 4 + 2)) conv=notrunc 2> /dev/null
+	done
+done
+cold; bad=0; n=0
+for k in $(seq 0 256); do
+	k=$((k * 97 % 257)); p=$((k * 16 + (k < 256 ? k * 5 % 16 : 1))); n=$((n + 1))
+	[ "$(page $h $p)" = "$(page $m/h $p)" ] || bad=$((bad + 1))
+done
+echo "sparse pages read $n, wrong $bad, the file holds $(($(stat -c %b $m/h) / 2)) KiB of 16389"
+for k in $(seq 0 63); do for t in $h $m/h; do head -c 4096 /dev/zero | tr "\0" w | dd of=$t bs=4096 seek=$((k * 64 + 16 + (k + 3) % 16)) conv=notrunc 2> /dev/null; done; done
+cmp $h $m/h && echo "the sparse file is right"; cold; cmp $h $m/h && echo "the sparse file is right"
+cold; set -- -c "mmap -r 0 16m" -c "madvise -r"
+for k in $(seq 0 255); do set -- "$@" -c "mread -v $((k * 97 % 256 * 65536 + k * 7 % 16 * 4096)) 4096"; done
+[ "$(xfs_io -r "$@" $h | md5sum)" = "$(xfs_io -r "$@" $m/h | md5sum)" ] && echo "the sparse file is right"
+rm -f $m/h $h /dev/shm/h2data /dev/shm/h2text
 x=/sys/kernel/debug/failslab
 if [ -w $x/probability ]; then	# no memory for the cache's own index, under the page read alone
 	cold; cat /proc/kallsyms > /tmp/ks
@@ -221,6 +246,9 @@ under "100 mapped stores send their own blocks" "mapped stores" 24
 want "a mapping of the cached file has entries of 2 MiB" 'guest a mapped read took [1-9][0-9]* entries of 2 MiB$'
 want "deduplication was off for the two counts" "^  guest dedup 0$"
 want "every random page and the file after them are as written" 'guest random reads that differ 0, the whole file is same$'
+want "a page of every block of a file with holes reads as written" 'guest sparse pages read 257, wrong 0, the file holds [0-9]\{1,4\} KiB of 16389$'
+nc=$((nc + 1)); v=$(grep -c 'guest the sparse file is right$' "$T")
+[ "$v" = 3 ] && echo "  ok    that file is right cached, cold and mapped" || { echo "  FAIL  the file with holes was right at $v looks of 3"; nf=$((nf + 1)); }
 want "a fault the cache has no memory for ends" 'guest a (fault refused [1-9][0-9]* times ended after [0-9] s|refused fault: no fault injection on this kernel)$'
 grep -q 'guest a fault refused' "$T" && want "and the file is as written after it" 'guest after the refusals it is same$'
 for w in reads faults; do
