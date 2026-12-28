@@ -235,7 +235,7 @@ held() { i=0; while [ \$(dmesg | grep -c "\$1 held") -lt \$2 ]; do [ \$i -lt \$3
 fill O 131072 > $m && sync -f . && command -v xfs_io > /dev/null || { echo "no file or no xfs_io"; exit 1; }
 chmod 600 $m; echo 3000 > \$P/syncq_hold_ms; sync -f . & s=\$!
 held "sync inode" $n 150 || { echo "the sync was not held"; exit 1; }
-if [ $m = range ]; then fill N 131072 | dd of=$m conv=notrunc bs=128k iflag=fullblock 2>/dev/null; else fill A 4096 >> $m; fi
+if [ $m = range ]; then fill N 131072 | dd of=$m conv=notrunc bs=64k iflag=fullblock 2>/dev/null; else fill A 4096 >> $m; fi
 wait \$s; r=\$?
 if [ $m = range ]; then
 	echo 8000 > \$P/wsize_hold_ms; xfs_io -c 'sync_range -w 0 128k' $m > /dev/null 2>&1 &
@@ -246,7 +246,8 @@ fi
 echo "rc \$r"
 G
 		check "$m: the call answers 0" "$rc" "exit $rc"
-		sed -n 's/^flusher 0$/  read  range: the flusher was held between two blocks the sync had left/p' "$W/step"
+		[ $m != range ] || grep -qx 'flusher 0' "$W/step"
+		check "$m: its moment came, for range a flusher held between two blocks the sync had left" $? "$(grep flusher "$W/step")"
 		mv "$IMG.cut" "$IMG.$m" || cnr "no copy of the image"
 	done
 	step under <<'G'

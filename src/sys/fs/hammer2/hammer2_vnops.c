@@ -4302,6 +4302,7 @@ hammer2_write_batch(hammer2_inode_t *ip, struct hammer2_wbatch *b, bool waited)
 		run[i] = folio_address(b->folio[i]);
 	hammer2_write_sums(ip, run, b->n, sum);
 	for (i = 0; i < b->n; i++) {
+		HAMMER2_DEBUG_HOLD(hammer2_wsize_hold_ms, "write size");
 		pos = folio_pos(b->folio[i]);
 		hammer2_write_block(ip, b->folio[i], pos,
 		    hammer2_calc_physical(ip, pos), NULL, NULL, 0, waited,
