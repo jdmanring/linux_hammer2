@@ -138,8 +138,11 @@ is the reader of the lost writer and the order of two terms.
 
 Unmeasured against OpenZFS and bcachefs, and against Btrfs only in
 `latency.sh`'s passes. `PERFORMANCE.md` has every timing there is. Two known
-costs stand against it: a cold `stat` reads about two and a half times
-ext4's time, and creating files does not go faster with more writers.
+costs stand against it, in the processor's work since 1.0.185: a cold read of
+a big file and a `sync` after many small changes each take about seven times
+ext4's. Creating, renaming and removing files take less than ext4's; whether
+creating them goes faster with more writers, which it did not at 1.0.182, has
+not been timed since.
 P30 begins with one bench over all of them on one machine, and then takes
 its costs in the order it ranks them.
 
