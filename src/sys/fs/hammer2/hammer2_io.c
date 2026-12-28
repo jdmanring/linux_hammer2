@@ -1072,8 +1072,7 @@ hammer2_io_putfast(hammer2_io_t *dio)
  * hold nothing else: a table of 16 KiB is one.  No part named is the whole
  * block, and so is a folio dirty without buffers.
  */
-#define HAMMER2_DIO_PARTSIZE	4096
-#define HAMMER2_DIO_PARTS	(HAMMER2_PBUFSIZE / HAMMER2_DIO_PARTSIZE)
+#define HAMMER2_DIO_PARTSIZE	(1 << HAMMER2_PARTRADIX)
 
 /* dio->lock is held. */
 static void

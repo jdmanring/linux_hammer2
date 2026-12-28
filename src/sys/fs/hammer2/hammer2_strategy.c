@@ -577,6 +577,9 @@ hammer2_strategy_decode(hammer2_chain_t *focus, const char *data,
  *
  * The kernel counts a dirty folio in full, and so does the reserve, which
  * writes everything back before it refuses (hammer2_enospace_dirty()).
+ *
+ * A folio of one block has the map too, of its parts of 4 KiB, which a block
+ * written in place goes out by (hammer2_write_direct()).
  */
 #define HAMMER2_FOLIO_OUT	0xffffffffL
 #define HAMMER2_FOLIO_BAD	0x10000L	/* of a read */
@@ -584,6 +587,14 @@ hammer2_strategy_decode(hammer2_chain_t *focus, const char *data,
 
 /* Linux: a regular file's largest folio */
 unsigned int hammer2_folio_radix = HAMMER2_FOLIORADIX_MAX;
+
+/* Linux: the piece of a folio of a block or more that has a bit in its map */
+static unsigned int
+hammer2_folio_unit(const struct folio *folio)
+{
+	return (hammer2_folio_big(folio) ? HAMMER2_PBUFRADIX :
+	    HAMMER2_PARTRADIX);
+}
 
 static atomic_long_t *
 hammer2_folio_out(struct folio *folio)
@@ -611,7 +622,7 @@ hammer2_folio_map(struct folio *folio, u32 map)
 }
 
 /* Linux: take the map, 0 where there is none. */
-static u32
+u32
 hammer2_folio_unmap(struct folio *folio)
 {
 	u32 map;
@@ -627,9 +638,9 @@ hammer2_folio_unmap(struct folio *folio)
 bool
 hammer2_dirty_folio(struct address_space *mapping, struct folio *folio)
 {
-	if (hammer2_folio_big(folio))
-		hammer2_folio_map(folio,
-		    GENMASK((folio_size(folio) >> HAMMER2_PBUFRADIX) - 1, 0));
+	if (folio_size(folio) >= HAMMER2_PBUFSIZE)
+		hammer2_folio_map(folio, GENMASK((folio_size(folio) >>
+		    hammer2_folio_unit(folio)) - 1, 0));
 	return (filemap_dirty_folio(mapping, folio));
 }
 
@@ -637,16 +648,16 @@ hammer2_dirty_folio(struct address_space *mapping, struct folio *folio)
 void
 hammer2_folio_dirty(struct folio *folio, size_t off, size_t len)
 {
-	if (!hammer2_folio_big(folio) || len == folio_size(folio)) {
+	unsigned int unit = hammer2_folio_unit(folio);
+
+	if (folio_size(folio) < HAMMER2_PBUFSIZE || len == folio_size(folio)) {
 		folio_mark_dirty(folio);
 		return;
 	}
 	if (folio_test_dirty(folio) &&
 	    (unsigned long)folio->private >> HAMMER2_FOLIO_MAP == 0)
 		return;		/* dirty whole */
-	hammer2_folio_map(folio,
-	    GENMASK((off + len - 1) >> HAMMER2_PBUFRADIX,
-	    off >> HAMMER2_PBUFRADIX));
+	hammer2_folio_map(folio, GENMASK((off + len - 1) >> unit, off >> unit));
 	filemap_dirty_folio(folio->mapping, folio);
 }
 
@@ -654,7 +665,7 @@ hammer2_folio_dirty(struct folio *folio, size_t off, size_t len)
 bool
 hammer2_release_folio(struct folio *folio, gfp_t gfp __maybe_unused)
 {
-	if (hammer2_folio_big(folio))
+	if (folio_size(folio) >= HAMMER2_PBUFSIZE)
 		hammer2_folio_unmap(folio);
 	return (true);
 }
@@ -1201,6 +1212,8 @@ hammer2_inode_pieces(const hammer2_inode_t *ip)
 struct hammer2_direct {
 	uint64_t		sum;
 	struct hammer2_wr	*wr;
+	u32			parts;	/* changed since the media's, or 0 */
+	bool			whole;	/* it may go so whole */
 };
 
 /*
@@ -1234,9 +1247,42 @@ hammer2_write_sums(hammer2_inode_t *ip, struct folio *folio, u32 map,
 }
 
 /*
+ * Linux: from the first changed part to the last.  One request, never more
+ * bytes than the block: a request for each run would cost more than it saves.
+ */
+static size_t
+hammer2_part_span(u32 parts, size_t *lenp)
+{
+	*lenp = (size_t)(fls(parts) - __ffs(parts)) << HAMMER2_PARTRADIX;
+	return ((size_t)__ffs(parts) << HAMMER2_PARTRADIX);
+}
+
+/* Linux: the same where the device buffer holds the block. */
+static bool
+hammer2_write_parts(hammer2_chain_t *chain, const char *data, u32 parts)
+{
+	hammer2_off_t pbase = chain->bref.data_off & ~HAMMER2_OFF_MASK_RADIX;
+	hammer2_io_t *dio;
+	size_t off, len;
+
+	if (hammer2_io_bread(chain->hmp, chain->bref.type, chain->bref.data_off,
+	    chain->bytes, &dio)) {
+		hammer2_io_brelse(&dio);
+		return (false);
+	}
+	off = hammer2_part_span(parts, &len);
+	memcpy(hammer2_io_data(dio, pbase + off), data + off, len);
+	hammer2_io_setdirty(dio, pbase + off, len);
+	hammer2_io_bawrite(&dio);
+	return (true);
+}
+
+/*
  * Linux: prepare the write of chain's block from data, a folio that holds
  * all of it, and name the block in the chain.  False leaves the chain as it
  * was, for the write through the device buffer.
+ *
+ * Of a block without a check code that stays where it is, what changed goes.
  */
 static bool
 hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
@@ -1246,9 +1292,13 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 	hammer2_off_t pbase = chain->bref.data_off & ~HAMMER2_OFF_MASK_RADIX;
 	struct hammer2_wr *wr;
 	hammer2_io_t *dio;
+	size_t off, len;
+	u32 parts;
 
 	if (wrp == NULL || chain->bytes != HAMMER2_PBUFSIZE || chain->data ||
-	    HAMMER2_DEC_ALGO(check_algo) != HAMMER2_CHECK_XXHASH64)
+	    (!wrp->whole && wrp->parts == 0) ||
+	    (HAMMER2_DEC_ALGO(check_algo) != HAMMER2_CHECK_XXHASH64 &&
+	    HAMMER2_DEC_ALGO(check_algo) != HAMMER2_CHECK_NONE))
 		return (false);
 	wr = kmalloc_obj(*wr, GFP_NOFS);
 	if (wr == NULL)
@@ -1256,8 +1306,13 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 	dio = hammer2_io_direct(hmp, chain->bref.type, chain->bref.data_off);
 	if (dio == NULL) {
 		kfree(wr);
-		return (false);
+		return (wrp->parts &&
+		    hammer2_write_parts(chain, data, wrp->parts));
 	}
+	parts = wrp->parts;
+	if (parts == 0 || bdev_logical_block_size(file_bdev(dio->bdev_file)) >
+	    BIT(HAMMER2_PARTRADIX))
+		parts = GENMASK(HAMMER2_DIO_PARTS - 1, 0);
 
 	chain->bref.methods = HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
 	    HAMMER2_ENC_CHECK(check_algo);
@@ -1277,10 +1332,11 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 	wr->dio = dio;
 	bio_init(&wr->bio, file_bdev(dio->bdev_file), &wr->bvec, 1,
 	    REQ_OP_WRITE);
-	wr->bio.bi_iter.bi_sector = (pbase - dio->dbase) >> SECTOR_SHIFT;
 	wr->bio.bi_end_io = hammer2_direct_end_io;
-	bio_add_folio_nofail(&wr->bio, virt_to_folio(data), HAMMER2_PBUFSIZE,
-	    offset_in_folio(virt_to_folio(data), data));
+	off = hammer2_part_span(parts, &len);
+	wr->bio.bi_iter.bi_sector = (pbase + off - dio->dbase) >> SECTOR_SHIFT;
+	bio_add_folio_nofail(&wr->bio, virt_to_folio(data), len,
+	    offset_in_folio(virt_to_folio(data), data + off));
 	spin_lock(&hmp->direct_spin);
 	wr->gen = hmp->direct_gen;
 	atomic_inc(&hmp->direct_out[wr->gen]);
@@ -2137,6 +2193,7 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 	/* Linux: the whole block's sum where it was taken, for the lookup */
 	uint64_t crc = wrp && pblksize == HAMMER2_PBUFSIZE ? wrp->sum : 0;
 	bool share;	/* Linux */
+	bool same = false;	/* Linux: the media's block is the file's */
 	int pradix;
 
 	/*
@@ -2204,6 +2261,11 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 			break;
 		case HAMMER2_BREF_TYPE_DATA:
 			old_off = chain->bref.data_off;	/* Linux */
+			same = !share && chain->bytes == HAMMER2_PBUFSIZE &&
+			    (chain->flags & HAMMER2_CHAIN_INITIAL) == 0 &&
+			    chain->bref.methods ==
+			    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
+			    HAMMER2_ENC_CHECK(HAMMER2_CHECK_NONE);
 			dedup_off = share ? hammer2_dedup_lookup(chain->hmp,
 			    datap, pblksize, &crc) : 0;
 			/*
@@ -2251,6 +2313,7 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 				pr_debug("hammer2: block %llx rewritten, %d bytes\n",
 				    (unsigned long long)lbase, pblksize);
 			}
+			same = same && chain->bref.data_off == old_off;
 			break;
 		default:
 			hpanic("bad blockref type %d", chain->bref.type);
@@ -2260,6 +2323,8 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 	} else {
 		*errorp = chain->error;
 	}
+	if (wrp && !same)	/* Linux: the whole block, wherever it is */
+		wrp->parts = 0;
 	atomic_set_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
 	/*
 	 * XXX Linux: the block has its place, so the file's chain is let go
@@ -3377,8 +3442,9 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 		whole = 1;
 		/* the only element, so the completion below is reached */
 		direct = xop->head.chk_mask == 1U << clindex &&
-		    folio_size(folio) >= HAMMER2_PBUFSIZE &&
-		    (xop->waited || !hammer2_inode_pieces(ip));
+		    folio_size(folio) >= HAMMER2_PBUFSIZE;
+		d.whole = xop->waited || !hammer2_inode_pieces(ip);
+		d.parts = xop->parts;
 	}
 	if (whole)
 		before = hammer2_folio_sample(bio_data, pblksize);

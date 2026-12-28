@@ -4208,12 +4208,13 @@ module_param_named(write_except, hammer2_write_except, int, 0644);
 /*
  * Linux: start the write of the block at pos, from folio or, where block is
  * set, from that.  held says the caller has the file's order, sum is the
- * block's (hammer2_write_sums()) or 0.
+ * block's (hammer2_write_sums()) or 0, parts names what of it has changed or
+ * is 0.
  */
 static void
 hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
     int pblksize, struct folio_batch *siblings, char *block, int held,
-    bool waited, uint64_t sum)
+    bool waited, uint64_t sum, u32 parts)
 {
 	hammer2_xop_strategy_t *xop;
 
@@ -4228,6 +4229,7 @@ hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
 	xop->pblksize = pblksize;
 	xop->waited = waited;
 	xop->sum = sum;
+	xop->parts = parts;
 	xop->lbase = pos;
 	/* the descriptor takes the order, or the caller holds it */
 	hammer2_xop_start_except(&xop->head,
@@ -4263,7 +4265,7 @@ hammer2_write_big(hammer2_inode_t *ip, struct folio *folio, bool waited)
 		end = pos + ((loff_t)__ffs(map) << HAMMER2_PBUFRADIX);
 		hammer2_write_block(ip, folio, end,
 		    hammer2_calc_physical(ip, end), NULL, NULL, 0, waited,
-		    sum[i % HAMMER2_XXH_LANES]);
+		    sum[i % HAMMER2_XXH_LANES], 0);
 	}
 }
 
@@ -4312,6 +4314,7 @@ hammer2_writepages(struct address_space *mapping,
 	char *block;
 	bool wrote = false;
 	unsigned int i;
+	u32 parts;
 	int error = 0, held, lblksize, pblksize;
 
 	/*
@@ -4334,6 +4337,8 @@ hammer2_writepages(struct address_space *mapping,
 			error = 0;
 			continue;
 		}
+		parts = folio_size(folio) == HAMMER2_PBUFSIZE ?
+		    hammer2_folio_unmap(folio) : 0;
 		folio_unlock(folio);
 		folio_batch_init(&siblings);
 		block = NULL;
@@ -4390,7 +4395,8 @@ hammer2_writepages(struct address_space *mapping,
 		}
 
 		hammer2_write_block(ip, folio, folio_pos(folio), pblksize,
-		    &siblings, block, held, wbc->sync_mode == WB_SYNC_ALL, 0);
+		    &siblings, block, held, wbc->sync_mode == WB_SYNC_ALL, 0,
+		    parts);
 		folio_batch_release(&siblings);
 		if (block)
 			hfree(block, M_HAMMER2, HAMMER2_PBUFSIZE);

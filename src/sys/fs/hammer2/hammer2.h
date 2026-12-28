@@ -913,6 +913,7 @@ struct hammer2_xop_strategy {
 	int			pblksize;	/* Linux: decided once, with block */
 	bool			waited;		/* Linux: an fsync's or a sync's */
 	uint64_t		sum;		/* Linux: XXH64() of the block, or 0 */
+	u32			parts;		/* Linux: hammer2_folio_unmap()'s */
 };
 
 struct hammer2_xop_bmap {
@@ -2319,6 +2320,7 @@ bool hammer2_dirty_folio(struct address_space *, struct folio *);	/* Linux */
 void hammer2_invalidate_folio(struct folio *, size_t, size_t);	/* Linux */
 bool hammer2_release_folio(struct folio *, gfp_t);	/* Linux */
 u64 hammer2_folio_dirty_bytes(struct folio *);	/* Linux */
+u32 hammer2_folio_unmap(struct folio *);	/* Linux */
 u32 hammer2_folio_write_start(struct folio *, u32);	/* Linux */
 void hammer2_folio_write_done(struct folio *, size_t);	/* Linux */
 void hammer2_folio_wait(struct folio *, size_t, size_t);	/* Linux */
@@ -2332,6 +2334,8 @@ extern unsigned int hammer2_ra_lanes;	/* Linux */
 extern unsigned int hammer2_folio_radix;	/* Linux */
 
 #define HAMMER2_FOLIORADIX_MAX	21	/* Linux: 2 MiB, 32 blocks */
+#define HAMMER2_PARTRADIX	12	/* Linux: the parts of a block, 4 KiB */
+#define HAMMER2_DIO_PARTS	(HAMMER2_PBUFSIZE >> HAMMER2_PARTRADIX)
 
 /* Linux: a folio of several blocks, each read and written by an XOP */
 static inline bool
