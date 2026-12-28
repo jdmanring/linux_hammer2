@@ -2074,6 +2074,8 @@ hammer2_io_hash_cleanup_all(hammer2_dev_t *hmp)
 
 	for (i = 0; i < HAMMER2_IOHASH_SIZE; ++i) {
 		hash = &hmp->iohash[i];
+		if (READ_ONCE(hash->base) == NULL)	/* Linux: most are */
+			continue;
 		hammer2_mtx_ex(&hash->lock);
 		while ((dio = hash->base) != NULL) {
 			hash->base = dio->next;
