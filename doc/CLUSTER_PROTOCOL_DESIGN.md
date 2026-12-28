@@ -75,7 +75,7 @@ property the remote element depends on was read:
 | `hammer2_cluster.c:422` | too few masters agreeing on the key returns `ESRCH`, and the tid disagreement `EDEADLK` below it |
 | `hammer2_cluster.c:441` | a quorum whose agreeing masters all errored returns `EIO`, reachable only with a quorum |
 | `hammer2_chain.c:1087` | `hammer2_chain_drop_data()` panics "data not NULL" for a chain with data and no `dio`, every type but VOLUME and FREEMAP |
-| `hammer2_chain.c:1415` | `hammer2_chain_unlock()` calls it on every last unlock |
+| `hammer2_chain.c:1425` | `hammer2_chain_unlock()` calls it on every last unlock |
 | `hammer2_chain.c:1275` | `hammer2_chain_load_data()` returns before touching the device when `chain->data` is set or the block part of `data_off` is zero, and reads through `hammer2_io_bread()` otherwise, an I/O error becoming the chain's `EIO` |
 | `hammer2_io.c:1702` | `hammer2_io_bread()` is the read path from a chain to its device; `hammer2_io_new()` is the path for a chain being created, and `load_data` takes it for an `INITIAL` chain |
 | `hammer2_io.c:291` | `hammer2_get_volume()` is reached on a dio-hash miss before the dio is allocated, and panics with no volume for the offset; `hpanic` sets the host-wide `hammer2_device_error` |
@@ -840,8 +840,8 @@ the registered root) has no data, and **a later load refetches**: the
 device's read looks the handle up and issues one request under the
 bound. The refetch fills the block and nothing else: the proxy keeps the
 blockref it was fed, and a load after the first does not test the check
-code again (`hammer2_chain.c:1359-1371` tests it only while
-`HAMMER2_CHAIN_TESTEDGOOD` is clear). Until 1.0.182 a block the peer had
+code again (`hammer2_chain.c:1368-1381` tests it while
+`HAMMER2_CHAIN_TESTEDGOOD` is clear or the device is in error). Until 1.0.182 a block the peer had
 rewritten since was taken for the old one, and another proxy that found it
 under the handle tested it against the old check code and failed a healthy
 block; now the handle's own version is taken and no other. A
@@ -981,7 +981,7 @@ reply frame per chain, honoring the window, and closes the transaction
 with the element's final error. **The server resolves the request's
 inode without an XOP.** The request names the inode by number; the
 server resolves it with `hammer2_chain_inode_find()`
-(`hammer2_chain.c:6506`), the nresolve hardlink arm's own path: it tries
+(`hammer2_chain.c:6516`), the nresolve hardlink arm's own path: it tries
 `hammer2_inode_lookup()` (`hammer2_inode.c:807`),
 which finds an inode already in memory and takes no dependency, and on
 a miss finds the inode's chain by `hammer2_chain_lookup()` under the
@@ -999,7 +999,7 @@ but its cluster slot; the call sites are
 `hammer2_xops.c:141, 173, 323, 920, 1031` and `hammer2_strategy.c`'s read. One of them indexes by slot:
 `nresolve`'s hardlink arm calls `hammer2_chain_inode_find()` with the
 request's `clindex` on the server's own `pmp` (`hammer2_xops.c:369`),
-which reads that `pmp`'s inode at that slot (`hammer2_chain.c:6540`), so
+which reads that `pmp`'s inode at that slot (`hammer2_chain.c:6550`), so
 the handle's slot is the server's own index for its element, never the
 requester's. **The server takes no inode
 dependency.** When this was written every XOP slept with no bound on any
@@ -1391,14 +1391,14 @@ rather than from the design document alone.
   the propagation the code does anyway.
 - **C2. Carried helpers modify a parent at the transaction's tid for
   its blockmap alone, on a schedule the host's flush sets.**
-  `_hammer2_chain_delete_helper()` (`hammer2_chain.c:4053`) and
-  `hammer2_chain_rename_obref()` (`:4014`) take that branch when the
-  child is, or was before the rename's delete, `BLKMAPPED` (`:6217`,
-  `:2420`; the rename's `obref` is filled only by the delete helper's
-  blockmapped arm, `:4110`, and `:4013` asserts the flag is already
+  `_hammer2_chain_delete_helper()` (`hammer2_chain.c:4063`) and
+  `hammer2_chain_rename_obref()` (`:4024`) take that branch when the
+  child is, or was before the rename's delete, `BLKMAPPED` (`:6227`,
+  `:2430`; the rename's `obref` is filled only by the delete helper's
+  blockmapped arm, `:4120`, and `:4023` asserts the flag is already
   clear), that is, already flushed into the parent on that host; `hammer2_chain_create_indirect()` modifies
   the parent at the transaction's tid when it splits a full blockset
-  (`:4265`), and whether two hosts split at the same transaction depends
+  (`:4275`), and whether two hosts split at the same transaction depends
   on the parent's block table as each host's flush has laid it out,
   which no round measured. So any stamp taken at
   `hammer2_chain_modify()` moves with the flush schedule too, and
@@ -1413,7 +1413,7 @@ rather than from the design document alone.
   `hammer2_vfsops.c`, the freemap's and bulkfree's on freemap chains,
   the flush's at mtid 0, and the thirteen in `hammer2_chain.c` itself.
 - **C3. The core has no undo.** A modify copies the chain in place
-  (`hammer2_chain.c:1983-2046`); a delete has modified the parent and
+  (`hammer2_chain.c:1993-2056`); a delete has modified the parent and
   removed the blockref before any protocol step could refuse it; only a
   create can be dropped. A commit protocol that applies at prepare
   cannot abort a modify or a delete with the media and the memory as

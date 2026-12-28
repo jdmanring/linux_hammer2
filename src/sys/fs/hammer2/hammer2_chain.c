@@ -1349,6 +1349,15 @@ hammer2_chain_load_data(hammer2_chain_t *chain)
 		 */
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
 		atomic_set_int(&chain->flags, HAMMER2_CHAIN_NOTTESTED);
+	} else if (hammer2_dev_in_error(hmp) && (chain->flags &
+	    (HAMMER2_CHAIN_MODIFIED | HAMMER2_CHAIN_NOTTESTED))) {
+		/*
+		 * XXX Linux: a device in error drops what it had not written
+		 * (hammer2_io_discard()), so what is read here is what the
+		 * media held before, and no check code says so: a directory
+		 * of 200 names read as empty.
+		 */
+		chain->error = HAMMER2_ERROR_EIO;
 	} else if (chain->flags & HAMMER2_CHAIN_MODIFIED) {
 		/*
 		 * Check data not currently synchronized due to
@@ -1356,7 +1365,8 @@ hammer2_chain_load_data(hammer2_chain_t *chain)
 		 * cache, which might not be true (need biodep on flush
 		 * to calculate crc?  or simple crc?).
 		 */
-	} else if ((chain->flags & HAMMER2_CHAIN_TESTEDGOOD) == 0) {
+	} else if ((chain->flags & HAMMER2_CHAIN_TESTEDGOOD) == 0 ||
+	    hammer2_dev_in_error(hmp)) {	/* XXX Linux: as above */
 		/* XXX Linux: the check a dropped chain made of the block */
 		if (hammer2_io_good(chain->dio, bref)) {
 #if defined(HAMMER2_LOCKDEBUG)

@@ -197,12 +197,15 @@ for arm in error-484 error-orig error-data error-seek flakey-484 flakey-orig; do
 		}
 		put /mnt/es/z; echo "$arm $fs later-write $?"
 		[ $fs = hammer2 ] && { put /mnt/es2/$arm; echo "$arm $fs beside-write $?"; }
+		echo "h2es-list" > /dev/kmsg	# reads lost blocks: no check code is counted past it
+		ls /mnt/es > /tmp/es-ls 2>/dev/null; echo "$arm $fs listing $? names $(grep -c '^[abcs]$' /tmp/es-ls)"
+		[ $seq = 484 ] && { stat /mnt/es/s 2>&1 >/dev/null | grep -q 'No such file' && echo "$arm $fs lookup s denied" || echo "$arm $fs lookup s not denied"; }
 		umount /mnt/es; echo "$arm $fs umount $?"
 		dmesg | awk -v m="h2es-arm $arm $fs" 'index($0, m) { on = 1 } on' > /tmp/es-klog
 		if [ -s /tmp/es-klog ]; then
 			echo "$arm $fs write-failed-lines $(grep -c 'hammer2: .*a write failed' /tmp/es-klog)"
 			echo "$arm $fs data-error-lines $(grep -c 'hammer2_xop_strategy_write[^ ]*: error' /tmp/es-klog)"
-			echo "$arm $fs check-failed-lines $(grep -c 'hammer2_chain_testcheck[^ ]*: failed' /tmp/es-klog)"
+			echo "$arm $fs check-failed-lines $(sed '/h2es-list$/,$d' /tmp/es-klog | grep -c 'hammer2_chain_testcheck[^ ]*: failed')"
 		else
 			echo "$arm $fs log lines unread"
 		fi
@@ -318,11 +321,13 @@ want "error-seek: a copy by the two leaves nothing out" 'guest error-seek hammer
 want "error-seek: cp(1) copies what cat(1) reads" 'guest error-seek hammer2 cp-cmp 0$'
 want "error-seek: FIEMAP lists it" 'guest error-seek hammer2 seek-fiemap-bytes 131072$'
 want "error-seek: mounts again" 'guest error-seek hammer2 mounts again$'
+want "flakey-484: a file saved before the fault is not called absent" 'guest flakey-484 hammer2 lookup s not denied$'
 # flakey: the commit lost blocks, so the device is in error from the
 # failing call on, and the media is the last commit's.
 for a in flakey-484 flakey-orig; do
 	want "$a: a failed write was logged" "guest $a hammer2 write-failed-lines [1-9]"
 	want "$a: a later write to the volume is refused" "guest $a hammer2 later-write [1-9]"
+	want "$a: the stopped volume's directory lists its files or an error" "guest $a hammer2 listing ([1-9][0-9]* names|0 names [1-9])"
 	want "$a: the volume beside it goes on writing" "guest $a hammer2 beside-write 0\$"
 	want "$a: the unmount returned 0" "guest $a hammer2 umount 0\$"
 	want "$a: mounts again" "guest $a hammer2 mounts again\$"
