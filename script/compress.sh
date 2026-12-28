@@ -114,6 +114,7 @@ if arm spare && [ -e $P/comp_again ]; then
 	# the background writer may have a program waiting for it, so what it takes is not tried again: it is held off,
 	# by the limits and by the volume's share of them, which a new mount has none of
 	sysctl -qw vm.dirty_background_bytes=1600000000 vm.dirty_bytes=2400000000
+	# who wrote is printed from the kernel's own trace, which has no line for the batches of the driver's round
 	E=/sys/kernel/tracing; mountpoint -q $E || mount -t tracefs none $E; E=$E/events/writeback/writeback_start
 	for s in left asked; do
 		for b in /sys/class/bdi/hammer2-*/min_ratio; do echo 40 > $b || echo "min_ratio not set"; done
