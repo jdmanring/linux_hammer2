@@ -889,7 +889,7 @@ when it does. Criteria are still written when the step starts.
   fast device with every processor writing. The first rounds are 1.1's ("The
   order from here"); this step sets the driver beside its rivals, and its
   readings are from then on what a later version is held to. The costs known
-  at 1.0.188, in the processor's work against ext4's, are a cold read of a big
+  at 1.0.189, in the processor's work against ext4's, are a cold read of a big
   file, four times, whose every block is checked here; a `sync` after many
   small changes, six times; a cold read of 4 KiB, under twice; and a small
   `fsync`, twice, with 131 KiB sent for ext4's 8. An `fsync` on a lease takes
