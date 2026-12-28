@@ -181,6 +181,7 @@ nf=0; for f in /mnt/h2xtest/*.fsxlog; do [ -f \"\$f\" ] && nf=\$((nf + 1)) && ec
 umount /mnt/h2xtest /mnt/h2xscratch 2>/dev/null
 rmmod hammer2; echo \"rmmod exit \$?\"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+echo \"volumes stopped by a failed write \$(dmesg | grep -c \"nothing more is committed\")\"
 echo \"log: bug \$(dmesg | grep -c \"kernel BUG\") oops \$(dmesg | grep -ci oops) warn \$(dmesg | grep -c \"WARNING:\") kasan \$(dmesg | grep -c \"BUG: KASAN\") ubsan \$(dmesg | grep -c \"UBSAN:\")\"" 2>&1)
 echo "  suite: $(git -C "$XFS" log -1 --format='%h %s' 2>/dev/null)"
 printf '%s\n' "$out" | sed 's/^/  /'
