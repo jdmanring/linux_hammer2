@@ -2183,36 +2183,47 @@ hammer2_xop_seek_walk(struct hammer2_seek_req *r, hammer2_chain_t *parent,
  * the frontend to compare (hammer2_seek_tree()).  An inode whose data is
  * embedded answers as data throughout.  It feeds no chain, so the collect
  * returns ENOENT on success and the walk's error otherwise.
- *
- * The walk holds the inode chain shared throughout, so this file's
- * writeback, which modifies it, waits for the walk.
  */
 void
 hammer2_xop_seek(hammer2_xop_t *arg, void *scratch, int clindex)
 {
 	hammer2_xop_seek_t *xop = &arg->xop_seek;
-	struct hammer2_seek_req *r = xop->rs ? &xop->rs[clindex] : &xop->r;
-	hammer2_chain_t *parent;
 	int error = 0;
 
 	switch (xop->head.ip1->pmp->pfs_types[clindex]) {
 	case HAMMER2_PFSTYPE_MASTER:
 	case HAMMER2_PFSTYPE_SUPROOT:
+		error = hammer2_seek_element(xop->head.ip1, clindex,
+		    xop->rs ? &xop->rs[clindex] : &xop->r);
 		break;
 	default:
-		goto done;
+		break;
 	}
+	hammer2_xop_feed(&xop->head, NULL, clindex, error);
+}
+
+/*
+ * Linux: one element's walk, for the operation above and, where the cluster
+ * is one local element, for the seek itself.  The caller holds the inode
+ * lock.  The walk holds the inode chain shared throughout, so this file's
+ * writeback, which modifies it, waits for the walk.
+ */
+int
+hammer2_seek_element(hammer2_inode_t *ip, int clindex,
+    struct hammer2_seek_req *r)
+{
+	hammer2_chain_t *parent;
+	int error;
+
 	r->key = r->key_beg;
 	r->found = 0;
 	r->n = 0;
 	r->full = 0;
 	r->walked = 1;
-	parent = hammer2_inode_chain(xop->head.ip1, clindex,
+	parent = hammer2_inode_chain(ip, clindex,
 	    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
-	if (parent == NULL) {
-		error = HAMMER2_ERROR_EIO;
-		goto done;
-	}
+	if (parent == NULL)
+		return (HAMMER2_ERROR_EIO);
 	error = parent->error;
 #if defined(HAMMER2_LOCKDEBUG)
 	hammer2_debug_hold(xchg(&hammer2_iblock_hold_ms, 0), "inode block");
@@ -2232,6 +2243,6 @@ hammer2_xop_seek(hammer2_xop_t *arg, void *scratch, int clindex)
 	}
 	hammer2_chain_unlock(parent);
 	hammer2_chain_drop(parent);
-done:
-	hammer2_xop_feed(&xop->head, NULL, clindex, error);
+
+	return (error);
 }

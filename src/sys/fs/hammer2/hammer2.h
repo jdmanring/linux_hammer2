@@ -2378,6 +2378,7 @@ void hammer2_xop_inode_unlinkall(hammer2_xop_t *, void *, int);
 void hammer2_xop_inode_connect(hammer2_xop_t *, void *, int);
 void hammer2_xop_bmap(hammer2_xop_t *, void *, int);
 void hammer2_xop_seek(hammer2_xop_t *, void *, int);	/* Linux */
+int hammer2_seek_element(hammer2_inode_t *, int, struct hammer2_seek_req *);
 
 /*
  * Linux: whether a device, or a PFS, is in error and takes no more writes.

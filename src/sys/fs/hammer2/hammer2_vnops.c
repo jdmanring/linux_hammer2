@@ -2970,7 +2970,7 @@ hammer2_seek_scanall(hammer2_inode_t *ip, struct hammer2_seek_req *r)
 }
 
 /*
- * Linux: whether hammer2_xop_seek() walks for this XOP: a PFS with no
+ * Linux: whether hammer2_xop_seek() walks on this PFS: one with no
  * remote element, which has no blockref array on this host.  The test
  * reads every slot of the PFS (hammer2_remote_has_slot()), not only those
  * the XOP runs, so an element joining the inode's cluster under
@@ -3000,7 +3000,7 @@ module_param_named(seek_agree_break, hammer2_seek_agree_break, uint, 0644);
 #endif
 
 static bool
-hammer2_seek_walks(hammer2_xop_seek_t *xop)
+hammer2_seek_walks(hammer2_pfs_t *pmp)
 {
 #if defined(HAMMER2_LOCKDEBUG)
 	if (READ_ONCE(hammer2_seek_force_scanall)) {
@@ -3008,7 +3008,7 @@ hammer2_seek_walks(hammer2_xop_seek_t *xop)
 		return (false);
 	}
 #endif
-	return (!hammer2_remote_has_slot(xop->head.ip1->pmp));
+	return (!hammer2_remote_has_slot(pmp));
 }
 
 /*
@@ -3115,7 +3115,8 @@ hammer2_seek_vote(hammer2_inode_t *ip, struct hammer2_seek_req *r, int nc)
 	for (;;) {
 		hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
 		xop = hammer2_xop_alloc(ip, 0);
-		if (xop->head.cluster.nchains > nc || !hammer2_seek_walks(xop)) {
+		if (xop->head.cluster.nchains > nc ||
+		    !hammer2_seek_walks(ip->pmp)) {
 			hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
 			hammer2_inode_unlock(ip);
 			k = -1;
@@ -3175,8 +3176,9 @@ hammer2_seek_vote(hammer2_inode_t *ip, struct hammer2_seek_req *r, int nc)
 /*
  * Linux: the blockref tree's answer to a seek or a map (struct
  * hammer2_seek_req): hammer2_xop_seek()'s walk on a cluster of local
- * elements, through hammer2_seek_vote() where several vote, and
- * hammer2_seek_scanall() for a cluster with a remote element.
+ * elements, by this thread and with no operation for one element, through
+ * hammer2_seek_vote() where several vote, and hammer2_seek_scanall() for a
+ * cluster with a remote element.
  * Returns 0 or a positive errno.
  */
 static int
@@ -3187,13 +3189,19 @@ hammer2_seek_tree(struct inode *inode, struct hammer2_seek_req *r)
 	int error, nc;
 
 	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
-	xop = hammer2_xop_alloc(ip, 0);
-	if (!hammer2_seek_walks(xop)) {
-		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
+	if (!hammer2_seek_walks(ip->pmp)) {
 		hammer2_inode_unlock(ip);
 		return (hammer2_seek_scanall(ip, r));
 	}
-	if (hammer2_voters(xop->head.ip1->pmp, xop->head.cluster.nchains) > 1) {
+	if (ip->cluster.nchains == 1 && hammer2_voters(ip->pmp, 1)) {
+		error = hammer2_seek_element(ip, 0, r);
+		hammer2_inode_unlock(ip);
+		if (error == 0)
+			HAMMER2_SEEK_COUNT(hammer2_seek_walked);
+		return (hammer2_error_to_errno(error));
+	}
+	xop = hammer2_xop_alloc(ip, 0);
+	if (hammer2_voters(ip->pmp, xop->head.cluster.nchains) > 1) {
 		nc = xop->head.cluster.nchains;
 		hammer2_xop_retire(&xop->head, HAMMER2_XOPMASK_VOP);
 		hammer2_inode_unlock(ip);
