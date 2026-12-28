@@ -157,6 +157,17 @@ the module builds on Linux 7.4 or newer and every reading is taken on
     raised the file's count.
   - On a volume of several disks the caches of all but the first were not
     flushed at a commit.
+- **Since then**, each with a test that fails without the fix:
+  - Up to 1.0.182 `stat(2)` answered 0 blocks for a file not yet committed,
+    and for good for one of up to 512 bytes, which `tar --sparse` archives as
+    zeros. A file removed while a program held it open kept its space after a
+    power cut; a bulkfree gives it back since 1.0.183.
+  - Up to 1.0.183 a cluster whose master was deleted and made anew could stop
+    its copy's device, and later writes to the cluster failed with `EIO`.
+  - Up to 1.0.185 a slave could keep blocks of a lost master beside a new one
+    made on another disk, and read as verified. A slave remembers its master
+    since 1.0.186; one that an older version has mounted beside the new
+    master is made again by hand (`doc/USER_GUIDE.md`).
 - **Writes through a cluster with a remote master**: refused; such a
   PFS mounts read-only. A member of P8's lease mounted read-write runs
   the election since 1.0.141 and, elected, detaches every remote
