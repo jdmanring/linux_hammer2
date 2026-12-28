@@ -5984,7 +5984,7 @@ static int
 hammer2_lease_rollback(hammer2_pfs_t **pmpp, const struct uuid *clid,
     unsigned int ticket, const char **whyp)
 {
-	hammer2_pfs_t *pmp = *pmpp;
+	hammer2_pfs_t *pmp = *pmpp, *tgt;
 	hammer2_tid_t old, root;
 	char tname[HAMMER2_INODE_MAXNAME];
 	unsigned long deadline, now;
@@ -5995,9 +5995,16 @@ hammer2_lease_rollback(hammer2_pfs_t **pmpp, const struct uuid *clid,
 		return (0);
 	n = snprintf(tname, sizeof(tname), "%s.h2sync-tgt",
 	    pmp->pfs_names[idx]);
-	if (n <= 0 || n >= (int)sizeof(tname) ||
-	    hammer2_pfs_find_byname(pmp->pfs_hmps[idx], tname, NULL) == NULL)
+	if (n <= 0 || n >= (int)sizeof(tname))
 		return (0);
+	tgt = hammer2_pfs_find_byname(pmp->pfs_hmps[idx], tname, NULL);
+	if (tgt == NULL)
+		return (0);
+	if (hammer2_sync_tgt_same(pmp, idx, tgt)) {
+		/* taken at the last verdict for a pass that has not begun */
+		error = 0;
+		goto delete;
+	}
 	old = hammer2_pfs_raise_tid_cut(pmp, idx, 0, &root);
 	pr_info("hammer2: lease rollback clindex %d asked: transaction id %016llx to %016llx past the root's %016llx\n",
 	    idx, (unsigned long long)old,
@@ -6040,6 +6047,7 @@ hammer2_lease_rollback(hammer2_pfs_t **pmpp, const struct uuid *clid,
 		}
 	}
 	pmp->lease_p3 = 0;
+delete:
 	if (error == 0) {
 		error = hammer2_pfs_delete_byname(pmp->pfs_hmps[idx], tname,
 		    HAMMER2_PFSDEL_LOCKED);

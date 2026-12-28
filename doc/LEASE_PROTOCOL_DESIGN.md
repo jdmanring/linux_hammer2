@@ -2607,6 +2607,18 @@ record released, and the replica is then elected with that record whole
 debug build's `lease_rec_lost`, which answers each lease command with a
 zero record.
 
+The target of the next pass is taken at the verdict, between the level and
+the commit (`hammer2_sync_tgt_next()`), so that one header carries the
+level, the copy and that target, and the pass that a holder's `fsync` waits
+for begins with no commit of its own. A replica at rest therefore has a
+target on its device, which is its element. `tgt_touched` says whether a
+pass has written the element since, and `hammer2_sync_tgt_same()` compares
+the two roots for a mount that finds the target on the media. Where they are
+one tree an election deletes the target and asks no rollback, a pass
+compares inodes by their ids as it does with a fresh target, and an unmount
+deletes it. M1' holds as before: the old target goes before the level, and
+the new one is taken after it.
+
 ### On media after a crash
 
 What a crash mid-pass leaves depends on whether the pass's writes reach

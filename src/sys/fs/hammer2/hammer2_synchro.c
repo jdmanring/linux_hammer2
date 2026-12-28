@@ -1550,6 +1550,83 @@ hammer2_sync_pfs_delete(hammer2_thread_t *thr, hammer2_dev_t *hmp,
 }
 
 /*
+ * Linux: whether a lease replica's element is its target: no pass of this
+ * mount has written the element since the target was taken, and the root the
+ * media gave it is the target's, its blockset, which names every block below
+ * it with its check code, and its own fields.  A mount after a crash finds the
+ * target the last verdict took beside the element that verdict committed, and
+ * neither a rollback nor a compare of every inode has anything to find there.
+ * A root changed since its last flush, or on a device in error, is not known
+ * to be the media's.  Under hammer2_mntlk.
+ */
+int
+hammer2_sync_tgt_same(hammer2_pfs_t *pmp, int idx, hammer2_pfs_t *tgt)
+{
+	hammer2_chain_t *chain;
+	hammer2_inode_meta_t meta;
+	hammer2_blockset_t bset;
+	int same = 0;
+
+	if (pmp->tgt_touched || tgt->iroot == NULL)
+		return (0);
+	hammer2_inode_lock(tgt->iroot, HAMMER2_RESOLVE_SHARED);
+	meta = tgt->iroot->meta;
+	hammer2_inode_unlock(tgt->iroot);
+	hammer2_spin_sh(&tgt->blockset_spin);
+	bset = tgt->pfs_iroot_blocksets[0];
+	hammer2_spin_unsh(&tgt->blockset_spin);
+
+	hammer2_inode_lock(pmp->iroot, HAMMER2_RESOLVE_SHARED);
+	chain = hammer2_inode_chain(pmp->iroot, idx, HAMMER2_RESOLVE_ALWAYS);
+	hammer2_inode_unlock(pmp->iroot);
+	if (chain == NULL)
+		return (0);
+	if (chain->error == 0 && chain->data != NULL &&
+	    !(chain->flags & HAMMER2_CHAIN_MODIFIED) &&
+	    !hammer2_dev_in_error(chain->hmp))
+		same = bcmp(&chain->data->ipdata.u.blockset, &bset,
+		    sizeof(bset)) == 0 &&
+		    !hammer2_sync_root_meta_differs(&chain->data->ipdata.meta,
+		    &meta);
+	hammer2_chain_unlock(chain);
+	hammer2_chain_drop(chain);
+	return (same);
+}
+
+/*
+ * Linux: a lease replica's next target, taken at the verdict, whose level is
+ * recorded and whose commit is still to come: one header then carries both.
+ * Taken as the next pass began, it needed a commit of its own, for which the
+ * fsync(2) on the holder that asked for that pass waited.  The last round acted
+ * on nothing and flushed, so the element's slot is the tree just verified
+ * (HAMMER2_PFSSNAP_FLUSHED).  Nobody writes the element before the next pass
+ * but an election's winner, which sets the holder under the same lock.  A lock
+ * not had at once, or a snapshot refused, leaves the target to that pass.
+ */
+static void
+hammer2_sync_tgt_next(hammer2_thread_t *thr, const char *tname)
+{
+	hammer2_pfs_t *pmp = thr->pmp;
+	int error = EBUSY;
+
+	if (!hammer2_lk_tryex(&hammer2_mntlk))
+		return;
+	if (READ_ONCE(pmp->lease_holder) == 0 && !hammer2_thr_break(thr) &&
+	    hammer2_pfs_find_byname(pmp->pfs_hmps[thr->clindex], tname,
+	    NULL) == NULL)
+		error = hammer2_pfs_snapshot(pmp, thr->clindex, tname,
+		    HAMMER2_PFSSNAP_PMPSYNC | HAMMER2_PFSSNAP_MNTLOCKED |
+		    HAMMER2_PFSSNAP_FLUSHED, NULL, NULL, NULL);
+	if (error == 0) {
+		thr->tgt_valid = 1;
+		pmp->tgt_touched = 0;
+	}
+	hammer2_lk_unlock(&hammer2_mntlk);
+	if (hammer2_debug & 0x8000)
+		kprintf("syncsnap: next target %s error %d\n", tname, error);
+}
+
+/*
  * Linux: P3, the promotion's rollback (doc/LEASE_PROTOCOL_DESIGN.md,
  * section 11; row 8).  An election that won a term asks the member's own
  * slot for it by the election's ticket in pmp->lease_p3, before its held
@@ -1612,6 +1689,7 @@ hammer2_sync_pass_p3(hammer2_thread_t *thr, hammer2_dev_t **wg,
 		return (1);
 	}
 	atomic_add_int(&tgt->pass_hold, 1);	/* see hammer2_pfs.pass_hold */
+	pmp->tgt_touched = 1;
 	error = hammer2_pfs_wbegin(pmp, wg);
 	hammer2_lk_unlock(&hammer2_mntlk);
 	if (error) {
@@ -1715,6 +1793,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 {
 	hammer2_pfs_t *pmp = thr->pmp;
 	hammer2_pfs_t *snap_pmp = NULL;
+	hammer2_pfs_t *tgt;			/* Linux */
 	hammer2_dev_t *hmp;
 	hammer2_xop_ipcluster_t *xop2;
 	hammer2_chain_t *focus;
@@ -2213,6 +2292,10 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			thr->tgt_valid = 0;
 		thr->tgt_left = 0;
 	}
+	/* Linux: one taken at the last verdict may be gone, with an election */
+	tgt = hammer2_pfs_find_byname(pmp->pfs_hmps[idx], tname, NULL);
+	if (tgt == NULL)
+		thr->tgt_valid = 0;
 	if (thr->tgt_valid == 0) {
 		/*
 		 * The slave as it is before this pass writes it.  One a crash
@@ -2224,7 +2307,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * would otherwise be snapshotted by the next as the last
 		 * known-good slave.
 		 */
-		if (hammer2_pfs_find_byname(pmp->pfs_hmps[idx], tname, NULL)) {
+		if (tgt) {
 			derror = EEXIST;
 		} else {
 			derror = hammer2_pfs_snapshot(pmp, idx, tname,
@@ -2247,9 +2330,12 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			 * by the first pass after a restart, survived a second
 			 * restart under an inode reading the master's tid, and
 			 * the pass after it verified with the stale block in
-			 * place.
+			 * place.  A lease replica's that no pass has run over
+			 * is the element.
 			 */
-			if (derror == EEXIST)
+			if (derror == EEXIST &&
+			    !(READ_ONCE(pmp->lease_replica) &&
+			    hammer2_sync_tgt_same(pmp, idx, tgt)))
 				thr->rescan_all = 1;
 			/*
 			 * The snapshot's flush stops at its inode, so a taken
@@ -2278,6 +2364,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			return (0);
 		}
 	}
+	pmp->tgt_touched = 1;	/* Linux: from here the pass writes */
 	hammer2_lk_unlock(&hammer2_mntlk);
 	if (hammer2_debug & 0x8000)
 		kprintf("syncsnap: pass clindex %d src %d tid %016llx\n",
@@ -2730,6 +2817,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		if (credit && replica) {
 			int eerror;
 
+			hammer2_sync_tgt_next(thr, tname);
 			derror = hammer2_fsync_commit(pmp, 1, NULL);
 			eerror = errseq_check_and_advance(&pmp->fsync_err,
 			    &thr->commit_seen);
@@ -2740,6 +2828,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 				    idx, derror);
 			if (derror == 0)
 				hammer2_sync_caught_up(pmp, idx, dterm);
+			else if (thr->tgt_valid)
+				thr->tgt_left = 1;	/* not on the media */
 			/*
 			 * XXX Linux: the commit answered, VERIFIED to the
 			 * holder over the snapshot's own link, whose device
@@ -2943,7 +3033,8 @@ hammer2_sync_snap_cleanup(hammer2_thread_t *thr)
 		    ".h2sync-src", &thr->snap_clid);
 		thr->snap_left = 0;
 	}
-	if (thr->tgt_left) {
+	/* Linux: or taken for a next pass that never ran */
+	if (thr->tgt_left || (thr->tgt_valid && !pmp->tgt_touched)) {
 		if (hammer2_sync_snap_cleanup_one(thr, thr->clindex,
 		    ".h2sync-tgt", NULL)) {
 			freed = 1;

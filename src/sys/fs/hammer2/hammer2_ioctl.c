@@ -1293,7 +1293,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	hammer2_tid_t mtid, starting_inum;
 	hammer2_tid_t gen_t[2] = { 0 }, gen_e[2] = { 0 };
 	u_int veto = HAMMER2_SNAPGEN_NOCUT;
-	int error;
+	int error = 0;
 #if defined(HAMMER2_LOCKDEBUG)
 	hammer2_tid_t gen_s[2] = { 0 };
 	static hammer2_blockset_t slot_saved;	/* under blockset_spin */
@@ -1360,7 +1360,9 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	if (flags & HAMMER2_PFSFLAGS_NOSYNC) {
 		hammer2_trans_init(pmp, 0);
 	} else {
-		if (flags & HAMMER2_PFSSNAP_PMPSYNC) {	/* Linux */
+		/* Linux: FLUSHED, whose caller commits the snapshot itself */
+		if ((flags & (HAMMER2_PFSSNAP_PMPSYNC |
+		    HAMMER2_PFSSNAP_FLUSHED)) == HAMMER2_PFSSNAP_PMPSYNC) {
 #if defined(HAMMER2_LOCKDEBUG)
 			WRITE_ONCE(pmp->nofront_exempt, current);
 #endif
@@ -1469,6 +1471,25 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		return (error);
 	}
 	hmp = chain->hmp;
+	/*
+	 * XXX Linux: with no sync ahead of it a snapshot is of the root the
+	 * element's last flush left in the slot, which has to be the root as it
+	 * is: nothing modified it since, and the slot was moved with it.
+	 */
+	if (flags & HAMMER2_PFSSNAP_FLUSHED) {
+		hammer2_spin_sh(&pmp->blockset_spin);
+		if ((chain->flags & (HAMMER2_CHAIN_MODIFIED |
+		    HAMMER2_CHAIN_ONFLUSH)) || chain->data == NULL ||
+		    bcmp(&pmp->pfs_iroot_blocksets[clindex],
+		    &chain->data->ipdata.u.blockset,
+		    sizeof(hammer2_blockset_t)) != 0)
+			error = HAMMER2_ERROR_EAGAIN;
+		hammer2_spin_unsh(&pmp->blockset_spin);
+		if (error) {
+			nip = NULL;
+			goto done;
+		}
+	}
 #if defined(HAMMER2_LOCKDEBUG)
 	/*
 	 * Linux: lever 2's equality test on the target call

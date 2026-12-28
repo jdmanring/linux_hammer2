@@ -1423,7 +1423,8 @@ struct hammer2_thread {
 	 * one, kept until a pass verifies and deleted then, kept across a
 	 * failed or interrupted pass, a crash and an unmount.  tgt_left is a
 	 * delete of it that an unmount's lock refused, for
-	 * hammer2_sync_snap_cleanup().
+	 * hammer2_sync_snap_cleanup().  A lease replica's verdict takes the
+	 * next one itself (hammer2_sync_tgt_next()).
 	 */
 	int			tgt_valid;
 	int			tgt_left;
@@ -1592,6 +1593,7 @@ struct hammer2_pfs {
 	uint32_t		lease_ack_seq;	/* Linux: moves with every credit; as lease_acked */
 	struct hammer2_lease_ack lease_acks[HAMMER2_MAXPEERS];	/* Linux: under blockset_spin */
 	wait_queue_head_t	lease_ack_wq;	/* Linux: fsyncs waiting on a credit or a term change */
+	int			tgt_touched;	/* Linux: a pass has written the element since its target; under hammer2_mntlk */
 	unsigned int		lease_p3;	/* Linux: P3 asked of slot lease_p3_idx's thread by this election ticket, 0 none; under hammer2_mntlk */
 	int			lease_p3_idx;
 	unsigned int		lease_p3_done;	/* Linux: the ticket the thread last answered, released after lease_p3_verdict */
@@ -2068,6 +2070,7 @@ int hammer2_ioctl_impl(struct inode *, unsigned int, void *, int,
  */
 #define HAMMER2_PFSSNAP_PMPSYNC		0x40000000
 #define HAMMER2_PFSSNAP_MNTLOCKED	0x20000000
+#define HAMMER2_PFSSNAP_FLUSHED		0x10000000	/* of the element as its last flush left it, no sync */
 #define HAMMER2_PFSDEL_GIVEUP		0x00000001	/* the caller's hold of hammer2_mntlk is let go here */
 #define HAMMER2_PFSDEL_LOCKED		0x00000002
 #define HAMMER2_PFSDEL_SNAPONLY		0x00000004	/* a stale delete: snapshots only */
@@ -2166,6 +2169,7 @@ void hammer2_dedup_clear(hammer2_dev_t *);
 void hammer2_primary_sync_thread(void *);
 int hammer2_sync_snap_cleanup(hammer2_thread_t *);	/* XXX Linux */
 int hammer2_sync_mntlk(hammer2_thread_t *);		/* Linux */
+int hammer2_sync_tgt_same(hammer2_pfs_t *, int, hammer2_pfs_t *); /* Linux */
 void hammer2_sync_root_meta_copy(hammer2_inode_meta_t *,
     const hammer2_inode_meta_t *);			/* XXX Linux */
 void hammer2_sync_setflush(hammer2_chain_t *);		/* XXX Linux */
