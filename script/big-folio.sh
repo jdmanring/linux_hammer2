@@ -204,7 +204,8 @@ for k in $(seq 0 255); do set -- "$@" -c "mread -v $((k * 97 % 256 * 65536 + k *
 rm -f $m/h $h /dev/shm/h2data /dev/shm/h2text
 D=/sys/module/hammer2/parameters/place_hold_ms; head -c 65536 $r > $m/f1; truncate -s 1M $m/f1; cold; n=0
 head -c 4096 /dev/zero | tr "\0" w > /dev/shm/h2w
-for k in 200 8; do
+for k in 200 8 40; do
+	[ $k != 40 ] || dd if=$m/f1 of=/dev/null bs=4096 skip=42 count=1 2> /dev/null
 	echo 4000 > $D; dd if=$m/f1 of=/dev/null bs=4096 skip=$k count=1 2> /dev/null & j=$!; sleep 1; echo 0 > $D
 	dd if=/dev/shm/h2w of=$m/f1 bs=4096 seek=$k conv=notrunc,fsync 2> /dev/null; echo 1 > /proc/sys/vm/drop_caches; echo "h2place written" > /dev/kmsg; wait $j
 	dd if=$m/f1 bs=4096 skip=$k count=1 2> /dev/null | cmp -s - /dev/shm/h2w && n=$((n + 1))
@@ -332,7 +333,7 @@ want "a page of every block of a file with holes reads as written" 'guest sparse
 want "its blocks that compress are stored so, each beside one that does not" 'the file holds [1-7][0-9]{3} KiB of 16389$'
 nc=$((nc + 1)); v=$(grep -c 'guest the sparse file is right$' "$T")
 [ "$v" = 3 ] && echo "  ok    that file is right cached, cold and mapped" || { echo "  FAIL  the file with holes was right at $v looks of 3"; nf=$((nf + 1)); }
-want "a page written beside a read that has not taken its place reads as written" 'guest pages written beside a held read 2, as written after it 2$'
+want "a page written beside a read that has not taken its place reads as written" 'guest pages written beside a held read 3, as written after it 3$'
 for w in folios buffers; do
 	nc=$((nc + 1)); v=$(sed -n "s/^  guest its $w sent \([0-9]*\) KiB$/\1/p" "$T")
 	[ "${v:-99999}" -lt 3072 ] && echo "  ok    a hundred small changes in place send what changed, from $w ($v KiB)" || { echo "  FAIL  a hundred small changes in place sent ${v:-no count of} KiB from $w"; nf=$((nf + 1)); }
