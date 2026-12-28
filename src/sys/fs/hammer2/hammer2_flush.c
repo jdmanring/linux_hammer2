@@ -702,7 +702,9 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 	 * start flushing the chain itself, which we would have to do later
 	 * on in order to lock the parent if we didn't do that now.
 	 */
-	if (!held) {
+	/* XXX Linux: tried from below first, as hammer2_chain_getparent() does */
+	if (!held && (parent == NULL || hammer2_chain_lock(parent,
+	    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_NONBLOCK) != 0)) {
 		hammer2_chain_ref_hold(chain);
 		hammer2_chain_unlock(chain);
 		if (parent)
