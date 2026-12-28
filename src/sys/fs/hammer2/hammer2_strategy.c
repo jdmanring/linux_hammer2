@@ -461,9 +461,10 @@ hammer2_zlib_take(int deflate)
 {
 	void *ws = xchg(&hammer2_zlib_kept[deflate], NULL);
 
-	return (ws ? ws : vmalloc(deflate == 2 ? HAMMER2_AGAIN_MEM : deflate ?
+	/* a writeback asks: reclaim must not wait for its folios */
+	return (ws ? ws : __vmalloc(deflate == 2 ? HAMMER2_AGAIN_MEM : deflate ?
 	    zlib_deflate_workspacesize(MAX_WBITS, MAX_MEM_LEVEL) :
-	    zlib_inflate_workspacesize()));
+	    zlib_inflate_workspacesize(), GFP_NOFS));
 }
 
 static void
@@ -2518,8 +2519,8 @@ static void hammer2_write_file_core(char *, hammer2_inode_t *,
 static void hammer2_compress_and_write(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *, int,
     int, char *, int, struct hammer2_direct *);
-static int hammer2_compress_block(hammer2_xop_strategy_t *, char *, int, int,
-    char **);
+static int hammer2_compress_block(hammer2_inode_t *, hammer2_key_t, char *,
+    int, int, char **, u32, bool);
 static void hammer2_zero_check_and_write(char *, hammer2_inode_t *,
     hammer2_chain_t **, hammer2_key_t, int, int, hammer2_tid_t, int *, int,
     struct hammer2_direct *);
@@ -3028,10 +3029,17 @@ hammer2_compress_again(const char *data, char *buf, int pblksize, int size,
  *
  * The bytes ahead of the change are compared with the copy, so a state is right
  * for whatever block it matches and wrong for none: no write has to drop it,
- * and the slot is a guess.  end[] has for each part of 4 KiB the last sequence
- * that ends at or ahead of it.
+ * and the slot is a guess.  For that out[] is made from data[] and never from
+ * the folio, which a device that reads into a mapping of it may still change.
+ *
+ * end[] has for each part of 4 KiB the last sequence that ends at or ahead of
+ * it.  Parts past the bytes the state stands for have its last one, so a block
+ * that grew by a power of two goes on as well.
+ *
+ * shortcut: a dictionary of 8 KiB, whose hashing costs what 4 KiB of text does;
+ * keep the stream's own table if a save's blocks get too large for it.
  */
-#define HAMMER2_LZ4_DICT	16384
+#define HAMMER2_LZ4_DICT	8192
 struct hammer2_lz4_state {
 	struct {
 		u16	src;	/* bytes of data[] behind it */
@@ -3104,66 +3112,66 @@ hammer2_lz4_index(struct hammer2_lz4_state *st, int part, int size)
  */
 static int
 hammer2_compress_join(hammer2_inode_t *ip, hammer2_key_t lbase,
-    const char *data, char *buf, u32 parts, void *wrkmem)
+    const char *data, int pblksize, char *buf, u32 parts, void *wrkmem)
 {
 	struct hammer2_lz4_state **slot = hammer2_lz4_slot(ip, lbase);
 	struct hammer2_lz4_state *st = xchg(slot, NULL);
-	const int room = HAMMER2_PBUFSIZE / 2 - sizeof(int64_t);
+	const int room = pblksize / 2 - sizeof(int64_t);
 	const int part = __ffs(parts), same = part << HAMMER2_PARTRADIX;
-	int src, out, dict, size = 0, from = 0;
+	int from = 0, src = 0, out = 0, dict, size = 0;
+
+	if (st == NULL)
+		st = __vmalloc(sizeof(*st), GFP_NOFS | __GFP_ZERO);
+	if (st == NULL)
+		return (LZ4_compress_default(data, buf, pblksize, room, wrkmem));
 
 	/* the block's last part ends it, and it is stored for good: whole */
-	if (st && !(parts & BIT(HAMMER2_DIO_PARTS - 1)) &&
-	    st->end[part].src && hammer2_same(data, st->data, same)) {
+	if (!(parts & BIT(HAMMER2_DIO_PARTS - 1)) && same < pblksize &&
+	    st->end[part].src && st->end[part].out < room &&
+	    hammer2_same(data, st->data, same)) {
+		from = part;
 		src = st->end[part].src;
 		out = st->end[part].out;
+	}
+	memcpy(st->data + src, data + src, pblksize - src);
+	data = st->data;
+	if (from) {
 		dict = min(src, HAMMER2_LZ4_DICT);
 		memset(wrkmem, 0, LZ4_MEM_COMPRESS);
 		LZ4_loadDict(wrkmem, data + src - dict, dict);
 		size = LZ4_compress_fast_continue(wrkmem, data + src, buf + out,
-		    HAMMER2_PBUFSIZE - src, room - out, 1);
-		if (size) {
-			memcpy(buf, st->out, out);
-			size += out;
-			from = part;
-			data_race(++hammer2_comp_joined);
+		    pblksize - src, room - out, 1);
+	}
+	if (size) {
+		memcpy(buf, st->out, out);
+		size += out;
+		data_race(++hammer2_comp_joined);
 #if defined(HAMMER2_LOCKDEBUG)
-			char *back = hmalloc(HAMMER2_PBUFSIZE, M_HAMMER2, M_WAITOK);
+		char *back = hmalloc(HAMMER2_PBUFSIZE, M_HAMMER2, M_WAITOK);
 
-			WARN_ONCE(LZ4_decompress_safe(buf, back, size,
-			    HAMMER2_PBUFSIZE) != HAMMER2_PBUFSIZE ||
-			    memcmp(back, data, HAMMER2_PBUFSIZE),
-			    "hammer2: a block compressed in two goes reads back wrong\n");
-			hfree(back, M_HAMMER2, HAMMER2_PBUFSIZE);
+		WARN_ONCE(LZ4_decompress_safe(buf, back, size, pblksize) !=
+		    pblksize || memcmp(back, data, pblksize),
+		    "hammer2: a block compressed in two goes reads back wrong\n");
+		hfree(back, M_HAMMER2, HAMMER2_PBUFSIZE);
 #endif
-		}
+	} else {
+		from = out = 0;
+		size = LZ4_compress_default(data, buf, pblksize, room, wrkmem);
 	}
-	if (size == 0)
-		size = LZ4_compress_default(data, buf, HAMMER2_PBUFSIZE, room,
-		    wrkmem);
-	if (size && st == NULL)
-		st = vmalloc(sizeof(*st));
-	if (size == 0 || st == NULL) {
-		vfree(st);
-		return (size);
+	if (size) {
+		memcpy(st->out + out, buf + out, size - out);
+		hammer2_lz4_index(st, from, size);
+	} else {
+		memset(st->end, 0, sizeof(st->end));
 	}
-	if (from == 0)
-		st->end[0].src = st->end[0].out = 0;
-	out = st->end[from].out;
-	src = st->end[from].src;
-	memcpy(st->out + out, buf + out, size - out);
-	memcpy(st->data + src, data + src, HAMMER2_PBUFSIZE - src);
-	hammer2_lz4_index(st, from, size);
 	vfree(xchg(slot, st));
 	return (size);
 }
 
 static int
-hammer2_compress_block(hammer2_xop_strategy_t *xop, char *data, int pblksize,
-    int comp_algo, char **comp_bufferp)	/* XXX Linux: xop, for ip */
+hammer2_compress_block(hammer2_inode_t *ip, hammer2_key_t lbase, char *data,
+    int pblksize, int comp_algo, char **comp_bufferp, u32 join, bool spare)
 {
-	hammer2_inode_t *ip = xop->head.ip1;
-	const bool spare = xop->cur && xop->cur->spare;	/* Linux */
 	z_stream strm_compress;
 	char *lz4_wrkmem;	/* Linux */
 	char *comp_buffer;
@@ -3205,12 +3213,11 @@ hammer2_compress_block(hammer2_xop_strategy_t *xop, char *data, int pblksize,
 			comp_buffer = hmalloc(HAMMER2_COMPBUFSIZE(pblksize), M_HAMMER2, M_WAITOK); /* XXX Linux: was hammer2_zone_wbuf */
 			lz4_wrkmem = uma_zalloc(hammer2_zone_lz4, M_WAITOK); /* Linux */
 			/* Linux: a file whose last block did not is asked first. */
-			if (xop->parts && xop->waited && !spare &&
-			    ip->comp_heuristic == 0 &&
-			    pblksize == HAMMER2_PBUFSIZE)	/* Linux */
+			if (join && !spare && ip->comp_heuristic == 0)
 				comp_size = hammer2_compress_join(ip,
-				    xop->lbase, data, &comp_buffer[sizeof(int)],
-				    xop->parts, lz4_wrkmem);
+				    lbase, data, pblksize,
+				    &comp_buffer[sizeof(int)], join,
+				    lz4_wrkmem);
 			else if (ip->comp_heuristic == 0 ||
 			    pblksize != HAMMER2_PBUFSIZE ||
 			    hammer2_always_compress ||
@@ -4071,8 +4078,9 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	}
 	if (whole)
 		before = hammer2_folio_sample(bio_data, pblksize);
-	comp_size = hammer2_compress_block(xop, bio_data, pblksize, comp_algo,
-	    &comp_buffer);
+	comp_size = hammer2_compress_block(ip, lbase, bio_data, pblksize,
+	    comp_algo, &comp_buffer, xop->waited ? xop->parts : 0,
+	    xop->cur && xop->cur->spare);
 	parent = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_ALWAYS);
 	if (parent == NULL) {
 		/*
