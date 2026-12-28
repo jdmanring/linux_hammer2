@@ -3146,13 +3146,12 @@ hammer2_compress_join(hammer2_inode_t *ip, hammer2_key_t lbase,
 		out = st->end[part].out;
 	}
 	memcpy(st->data + src, data + src, pblksize - src);
-	data = st->data;
 	if (from) {
 		dict = min(src, HAMMER2_LZ4_DICT);
 		memset(wrkmem, 0, LZ4_MEM_COMPRESS);
-		LZ4_loadDict(wrkmem, data + src - dict, dict);
-		size = LZ4_compress_fast_continue(wrkmem, data + src, buf + out,
-		    pblksize - src, room - out, 1);
+		LZ4_loadDict(wrkmem, st->data + src - dict, dict);
+		size = LZ4_compress_fast_continue(wrkmem, st->data + src,
+		    buf + out, pblksize - src, room - out, 1);
 	}
 	if (size) {
 		memcpy(buf, st->out, out);
@@ -3168,7 +3167,8 @@ hammer2_compress_join(hammer2_inode_t *ip, hammer2_key_t lbase,
 #endif
 	} else {
 		from = out = 0;
-		size = LZ4_compress_default(data, buf, pblksize, room, wrkmem);
+		size = LZ4_compress_default(st->data, buf, pblksize, room,
+		    wrkmem);
 	}
 	if (size) {
 		memcpy(st->out + out, buf + out, size - out);
