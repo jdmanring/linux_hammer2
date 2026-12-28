@@ -1654,14 +1654,15 @@ hammer2_ra_add(struct list_head *blocks, struct hammer2_ra_work *w,
 
 /*
  * The chain of the block at lbase, unlocked and with a reference, or NULL
- * for a hole, for a block that cannot be read, and on a cluster of several.
+ * for a block that cannot be read, on a cluster of several, and for a hole,
+ * which alone sets *holep.
  */
 static hammer2_chain_t *
-hammer2_ra_chain(hammer2_inode_t *ip, loff_t lbase)
+hammer2_ra_chain(hammer2_inode_t *ip, loff_t lbase, bool *holep)
 {
 	hammer2_chain_t *parent = NULL, *chain = NULL;
 	hammer2_key_t key_dummy;
-	int error;
+	int error = HAMMER2_ERROR_EIO;
 
 	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
 	if (ip->cluster.nchains == 1)
@@ -1672,6 +1673,7 @@ hammer2_ra_chain(hammer2_inode_t *ip, loff_t lbase)
 		    &error, HAMMER2_LOOKUP_NODATA | HAMMER2_LOOKUP_SHARED);
 	if (chain)
 		hammer2_chain_unlock(chain);
+	*holep = chain == NULL && error == 0;
 	if (parent) {
 		hammer2_chain_unlock(parent);
 		hammer2_chain_drop(parent);
@@ -1694,10 +1696,11 @@ hammer2_ra_chain(hammer2_inode_t *ip, loff_t lbase)
  * This allocates it for the pages from index up to end.  NULL where they
  * are to stay: they are the whole block already or not all in one, the block
  * has others cached, or it may be the short one at the end of the file.
+ * *holep is set where a hole was found.
  */
 static struct folio *
 hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
-    hammer2_chain_t **chainp)
+    hammer2_chain_t **chainp, bool *holep)
 {
 	struct folio *folio;
 	const unsigned int per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
@@ -1714,7 +1717,7 @@ hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
 	    (end < first + per && filemap_range_has_page(mapping,
 	    (loff_t)end << PAGE_SHIFT, pos + HAMMER2_PBUFSIZE - 1)))
 		return (NULL);
-	*chainp = hammer2_ra_chain(VTOI(mapping->host), pos);
+	*chainp = hammer2_ra_chain(VTOI(mapping->host), pos, holep);
 	if (*chainp == NULL)
 		return (NULL);
 	folio = filemap_alloc_folio(readahead_gfp_mask(mapping),
@@ -1737,11 +1740,12 @@ hammer2_ra_block_folio(struct readahead_control *rac, hammer2_chain_t **chainp)
 	struct address_space *mapping = rac->mapping;
 	pgoff_t index = readahead_index(rac);
 	struct folio *folio, *page;
+	bool hole;	/* the window looks again */
 
 	if (rac->ra && rac->ra->start == index)
 		return (NULL);
 	folio = hammer2_block_folio(mapping, index,
-	    index + readahead_count(rac), chainp);
+	    index + readahead_count(rac), chainp, &hole);
 	if (folio == NULL)
 		return (NULL);
 
@@ -1765,12 +1769,16 @@ hammer2_ra_block_folio(struct readahead_control *rac, hammer2_chain_t **chainp)
 
 /*
  * Linux: put block in the cache at first and read it, by its chain where it
- * has one.  The reference on both ends here.
+ * has one.  The reference on both ends here.  For a hole, *hole is what
+ * data_made read before the block was looked for: a block made since then is
+ * looked for again, now that a write of it has to come to this folio.
  */
 static int
 hammer2_block_read(struct address_space *mapping, struct folio *block,
-    pgoff_t first, hammer2_chain_t *chain, struct hammer2_ra_work *w)
+    pgoff_t first, hammer2_chain_t *chain, struct hammer2_ra_work *w,
+    const int *hole)
 {
+	hammer2_inode_t *ip = VTOI(mapping->host);
 	LIST_HEAD(blocks);
 	int error;
 
@@ -1780,7 +1788,10 @@ hammer2_block_read(struct address_space *mapping, struct folio *block,
 		folio_batch_init(&w->siblings);
 		hammer2_ra_add(&blocks, w, block, folio_pos(block));
 		w->chain = chain;
-		hammer2_ra_lookup(VTOI(mapping->host), &blocks);
+		if (hole && atomic_read(&ip->pmp->data_made) == *hole)
+			w->hole = true;
+		else
+			hammer2_ra_lookup(ip, &blocks);
 		hammer2_ra_read(w);
 	} else {
 		if (chain)
@@ -1810,6 +1821,8 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 	hammer2_chain_t *chain = ERR_PTR(-EAGAIN);	/* not looked for */
 	struct folio *block;
 	unsigned int nofs;
+	bool hole = false;
+	int made;
 
 	if ((file->f_mode & FMODE_RANDOM) == 0 && (index == 0 ||
 	    index - ((pgoff_t)file->f_ra.prev_pos >> PAGE_SHIFT) <= 1 ||
@@ -1819,16 +1832,18 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 
 	filemap_invalidate_lock_shared(mapping);
 	nofs = memalloc_nofs_save();
-	block = hammer2_block_folio(mapping, index, end, &chain);
+	made = atomic_read_acquire(&VTOI(mapping->host)->pmp->data_made);
+	block = hammer2_block_folio(mapping, index, end, &chain, &hole);
 	if (block)
 		index &= ~mask;
-	else if (chain == NULL && end - index == 1)	/* a hole */
+	else if (hole && end - index == 1)
 		block = filemap_alloc_folio(readahead_gfp_mask(mapping), 0,
 		    NULL);
 	if (block) {
 		w = kmalloc_obj(*w, GFP_NOFS);
 		if (w) {
-			hammer2_block_read(mapping, block, index, chain, w);
+			hammer2_block_read(mapping, block, index, chain, w,
+			    hole ? &made : NULL);
 		} else {
 			if (chain)
 				hammer2_chain_drop(chain);
@@ -1854,6 +1869,7 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 	struct folio *block;
 	hammer2_chain_t *chain;
 	unsigned int nofs;
+	bool hole;	/* read as a page */
 
 	/*
 	 * A fault under MADV_RANDOM comes here with its one page, and so does
@@ -1865,14 +1881,14 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 	 * one of this file, or the two would go on in turns.
 	 */
 	nofs = memalloc_nofs_save();
-	block = hammer2_block_folio(mapping, first, next, &chain);
+	block = hammer2_block_folio(mapping, first, next, &chain, &hole);
 	w = block ? kmalloc_obj(*w, GFP_NOFS) : NULL;
 	if (w) {
 		first &= ~(pgoff_t)((HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
 		generic_error_remove_folio(mapping, folio);
 		folio_unlock(folio);
-		if (hammer2_block_read(mapping, block, first, chain, w) ==
-		    -ENOMEM)
+		if (hammer2_block_read(mapping, block, first, chain, w,
+		    NULL) == -ENOMEM)
 			hammer2_mapping_lower_folios(mapping,
 			    HAMMER2_PBUFRADIX - 1);
 		memalloc_nofs_restore(nofs);

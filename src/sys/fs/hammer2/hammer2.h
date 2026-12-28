@@ -1539,6 +1539,7 @@ struct hammer2_pfs {
 	int			free_ticks;	/* free_* calculations */
 	hammer2_off_t		free_reserved;
 	hammer2_off_t		free_nominal;
+	atomic_t		data_made;	/* Linux: data chains inserted, see hammer2_read_random() */
 	hammer2_key_t		inum_clear;	/* Linux: no inode in the index from here to the end of its run */
 	unsigned int		inum_gen;	/* Linux: elements joined and left, list_spin */
 	hammer2_tid_t		modify_tid ____cacheline_aligned_in_smp; /* modify transaction id */

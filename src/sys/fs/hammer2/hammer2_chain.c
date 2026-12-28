@@ -3783,6 +3783,11 @@ skip:
 		KKASSERT(parent->core.live_count < count);
 		hammer2_chain_insert(parent, chain,
 		    HAMMER2_CHAIN_INSERT_SPIN | HAMMER2_CHAIN_INSERT_LIVE, 0);
+		/* XXX Linux: after the insert, for hammer2_read_random() */
+		if (chain->bref.type == HAMMER2_BREF_TYPE_DATA && chain->pmp) {
+			smp_mb__before_atomic();
+			atomic_inc(&chain->pmp->data_made);
+		}
 	}
 
 	if (allocated) {
