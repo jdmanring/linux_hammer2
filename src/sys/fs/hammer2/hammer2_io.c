@@ -2028,6 +2028,22 @@ hammer2_io_hash_cleanup(hammer2_dev_t *hmp, int dio_limit)
 		diop = &hash->base;
 		while ((dio = *diop) != NULL) {
 			/*
+			 * XXX Linux: one in use, or too young, is passed by
+			 * without its lock; hammer2_io_getfast() counts the
+			 * age without it too.
+			 */
+			act = READ_ONCE(dio->act);
+			if (act > 0) {
+				act -= (getticks() - READ_ONCE(dio->ticks)) /
+				    hz + 1;
+				WRITE_ONCE(dio->act, max(act, 0));
+			}
+			if (act > 0 || (READ_ONCE(dio->refs) &
+			    (HAMMER2_DIO_MASK | HAMMER2_DIO_GOOD)) != 0) {
+				diop = &dio->next;
+				continue;
+			}
+			/*
 			 * XXX Linux: hammer2_io_putblk() drops the last ref
 			 * and then disposes of the buffer, still under
 			 * dio->lock.  The FreeBSD port reads refs here under
@@ -2044,15 +2060,6 @@ hammer2_io_hash_cleanup(hammer2_dev_t *hmp, int dio_limit)
 			}
 			if ((READ_ONCE(dio->refs) &		/* Linux: or kept */
 			    (HAMMER2_DIO_MASK | HAMMER2_DIO_GOOD)) != 0) {
-				hammer2_mtx_unlock(&dio->lock);
-				diop = &dio->next;
-				continue;
-			}
-			if (dio->act > 0) {
-				act = dio->act - (getticks() - dio->ticks) / hz - 1;
-				dio->act = (act < 0) ? 0 : act;
-			}
-			if (dio->act) {
 				hammer2_mtx_unlock(&dio->lock);
 				diop = &dio->next;
 				continue;
