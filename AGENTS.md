@@ -71,6 +71,7 @@ for each refusal.
 | `HAMMER2 requires Linux 7.4 or newer` | the build found an older kernel | start a 7.4 kernel, or use version 1.0.168 on 7.3 |
 | `/lib/modules/.../build: No such file or directory` | the headers of the running kernel are missing | install your distribution's header package for that kernel |
 | `Module hammer2 not found in directory` | the module is not installed for the running kernel, which also happens after a kernel update | run `make clean && make && make install` |
+| `Unknown symbol in module` | the module was loaded by `insmod`, which does not load the compressors it needs | `sudo modprobe hammer2` |
 | `unknown filesystem type 'hammer2'` | the module is not loaded | `sudo modprobe hammer2` |
 | `fsconfig() failed: No such file or directory` | the label is missing after the device | add it: `/dev/loop0@TEST` |
 | `special device ... does not exist` | no volume has that label, or an image file was named in place of its loop device | `sudo dmesg` names which; use the device `losetup` printed |

@@ -203,7 +203,10 @@ than about a shared bug.
   `CONFIG_ZLIB_INFLATE` and `CONFIG_XXHASH`, built in or as modules: the
   codecs HAMMER2 compresses and decompresses with and the digest in every
   blockref. Distribution kernels carry all five; a `defconfig` leaves the
-  LZ4 compressor out, and the build names the missing one
+  LZ4 compressor out, and the build names the missing one.
+  `CONFIG_LZ4HC_COMPRESS` is optional and compresses some blocks harder; the
+  module then needs `lz4hc_compress`, which `modprobe` loads and `insmod`
+  does not
 
 + `CONFIG_CRC32` and `CONFIG_CRYPTO_LIB_SHA256`, for the `crc32c` and
   SHA-256 the module imports

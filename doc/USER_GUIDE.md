@@ -104,6 +104,13 @@ it afterwards; there is no mount option for it.
 sudo hammer2 setcomp lz4 /mnt/logs      # or zlib, autozero, none
 ```
 
+`lz4` is the fast one and the default. `zlib` takes less room and more
+processor time: worked out for 1,500 programs and libraries, `zlib` stores
+them in 52 % of their size and `lz4` in 70 %. A file saved with `sync`, `fsync` or `O_SYNC` is
+compressed once, quickly. A file the driver writes out by itself, every 30
+seconds, gets a second and harder try with `lz4` where that saves room. Either
+way DragonFly reads the result.
+
 Deduplication is on by default: the write path looks for an identical
 block before it allocates a new one. The module parameter
 `dedup_enable=0` turns it off for every mount
