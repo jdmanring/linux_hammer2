@@ -369,7 +369,7 @@ the walk with the scan on one file: one more `return (x);`. No category is
 new.
 
 1,656 to 1,659 with the first audit round's fixes to the seek: the walk's
-depth argument, `hammer2_xops.c:2044`, is a continuation-line indent; the
+depth argument, `hammer2_xops.c:2065`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
 `EINTR` at `hammer2_vnops.c:2885`, which is the module's errno convention
@@ -923,6 +923,10 @@ with four spaces and four parenthesized `return`s.
 
 2,412 to 2,416 with a commit's one wait: three prototype arguments without a
 name and one parenthesized `return`.
+
+2,416 to 2,422 with the shorter sync of many files: one prototype argument
+without a name, four lines continued with four spaces and one parenthesized
+`return`.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
