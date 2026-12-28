@@ -1653,6 +1653,7 @@ extern unsigned int hammer2_volconf_hold_ms;	/* Linux */
 extern unsigned int hammer2_near_hold_ms;	/* Linux */
 extern unsigned int hammer2_seek_hold_ms;	/* Linux */
 extern unsigned int hammer2_iblock_hold_ms;	/* Linux */
+extern unsigned int hammer2_place_hold_ms;	/* Linux */
 extern unsigned int hammer2_pfsalloc_hold_ms;	/* Linux */
 extern unsigned int hammer2_check_hold_ms;	/* Linux */
 extern unsigned int hammer2_direct_hold_ms;	/* Linux */

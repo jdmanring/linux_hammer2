@@ -213,6 +213,7 @@ void
 hammer2_xxh64_pick(void)
 {
 	uint64_t t0, t1, t2, plain = U64_MAX, vec = U64_MAX;
+	const int half = HAMMER2_PBUFSIZE / sizeof(uint32_t) / 2;
 	uint32_t *buf;
 	bool good = true;
 	int i;
@@ -222,8 +223,8 @@ hammer2_xxh64_pick(void)
 	buf = kmalloc(HAMMER2_PBUFSIZE, GFP_KERNEL | __GFP_NOWARN);
 	if (buf == NULL)
 		return;
-	for (i = 0; i < HAMMER2_PBUFSIZE / sizeof(*buf); i++)
-		buf[i] = i * 0x9e3779b1U;
+	for (i = 0; i < 2 * half; i++)
+		buf[i] = (i % half) * 0x9e3779b1U;
 	for (i = 0; i < 8; i++) {
 		uint64_t a, b;
 
@@ -233,9 +234,13 @@ hammer2_xxh64_pick(void)
 		b = hammer2_xxh64_one(NULL, buf, HAMMER2_PBUFSIZE, i);
 		t2 = ktime_get_ns();
 		good = good && a == b;
-		good = good && hammer2_same_vec(buf, buf, HAMMER2_PBUFSIZE) &&
-		    !hammer2_same_vec(buf, (char *)buf + HAMMER2_PBUFSIZE / 2,
+		/* The halves are equal, and then but for one bit of two turns. */
+		good = good && hammer2_same_vec(buf, buf + half,
 		    HAMMER2_PBUFSIZE / 2);
+		buf[half + i * 8] ^= 1;
+		good = good && !hammer2_same_vec(buf, buf + half,
+		    HAMMER2_PBUFSIZE / 2);
+		buf[half + i * 8] ^= 1;
 		plain = min(plain, t1 - t0);
 		vec = min(vec, t2 - t1);
 	}
@@ -1782,6 +1787,9 @@ hammer2_block_read(struct address_space *mapping, struct folio *block,
 	LIST_HEAD(blocks);
 	int error;
 
+#if defined(HAMMER2_LOCKDEBUG)
+	hammer2_debug_hold(xchg(&hammer2_place_hold_ms, 0), "read's place");
+#endif
 	error = filemap_add_folio(mapping, block, first,
 	    readahead_gfp_mask(mapping));
 	if (error == 0) {

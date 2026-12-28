@@ -335,6 +335,13 @@ module_param_named(seek_hold_ms, hammer2_seek_hold_ms, uint, 0644);
 unsigned int hammer2_iblock_hold_ms;
 module_param_named(iblock_hold_ms, hammer2_iblock_hold_ms, uint, 0644);
 /*
+ * XXX Linux: one hold in a random read after its block was looked for and
+ * before its folio is in the cache, so a write of that block can be aimed
+ * there.  Debug build only.
+ */
+unsigned int hammer2_place_hold_ms;
+module_param_named(place_hold_ms, hammer2_place_hold_ms, uint, 0644);
+/*
  * XXX Linux: a hold in hammer2_pfsalloc() after its walk of
  * hammer2_pfslist has found or not found the PFS, before the PFS is
  * allocated, inserted or joined, so an unmount can be aimed between the

@@ -33,6 +33,10 @@
 #            a quarter compresses and half are holes, as is the file's end.
 #            A page is then written into each hole that has another cached.
 #            Every page must be the file's, and so must a cold read of it all.
+#   filled   a random read is held after its block was looked for and before
+#            its folio is in the cache (place_hold_ms), once in a hole and
+#            once in a block.  The page is written and leaves the cache in
+#            that time.  The page must read as written after both.
 #   fsx      fsx on a file of 8 MiB with calls of up to 2 MiB, beside a loop
 #            that syncs and drops the cache: every seed must pass.
 #   newer    2 MiB in the middle are written again and sent to the disk with
@@ -170,6 +174,15 @@ cold; set -- -c "mmap -r 0 16m" -c "madvise -r"
 for k in $(seq 0 255); do set -- "$@" -c "mread -v $((k * 97 % 256 * 65536 + k * 7 % 16 * 4096)) 4096"; done
 [ "$(xfs_io -r "$@" $h | md5sum)" = "$(xfs_io -r "$@" $m/h | md5sum)" ] && echo "the sparse file is right"
 rm -f $m/h $h /dev/shm/h2data /dev/shm/h2text
+D=/sys/module/hammer2/parameters/place_hold_ms; head -c 65536 $r > $m/f1; truncate -s 1M $m/f1; cold; n=0
+head -c 4096 /dev/zero | tr "\0" w > /dev/shm/h2w
+for k in 200 8; do
+	echo 4000 > $D; dd if=$m/f1 of=/dev/null bs=4096 skip=$k count=1 2> /dev/null & j=$!; sleep 1; echo 0 > $D
+	dd if=/dev/shm/h2w of=$m/f1 bs=4096 seek=$k conv=notrunc,fsync 2> /dev/null; echo 1 > /proc/sys/vm/drop_caches; echo "h2place written" > /dev/kmsg; wait $j
+	dd if=$m/f1 bs=4096 skip=$k count=1 2> /dev/null | cmp -s - /dev/shm/h2w && n=$((n + 1))
+done
+echo "pages written beside a held read $(dmesg | awk '/place held/ { h = 1 } /h2place written/ && h { n++ } /place hold ended/ { h = 0 } END { print n + 0 }'), as written after it $n"
+rm -f $m/f1 /dev/shm/h2w
 x=/sys/kernel/debug/failslab
 if [ -w $x/probability ]; then	# no memory for the cache's own index, under the page read alone
 	cold; cat /proc/kallsyms > /tmp/ks
@@ -225,6 +238,7 @@ test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-s
 dmesg | grep -E "cut here|WARNING:|BUG:" | head -n 20 | sed "s/^/klog /"
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
 dl=$(awk '/debug_locks:/ {print $2}' /proc/lockdep_stats 2>/dev/null); echo "debug_locks ${dl:-none}"
+echo "vector code refused $(dmesg | grep -c "AVX-512 sums or compares wrongly")"
 REMOTE
 down
 v=$(grep -E 'guest (insmod failed|mount failed)$' "$T") && { echo "big-folio: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
@@ -249,6 +263,7 @@ want "every random page and the file after them are as written" 'guest random re
 want "a page of every block of a file with holes reads as written" 'guest sparse pages read 257, wrong 0, the file holds [0-9]\{1,4\} KiB of 16389$'
 nc=$((nc + 1)); v=$(grep -c 'guest the sparse file is right$' "$T")
 [ "$v" = 3 ] && echo "  ok    that file is right cached, cold and mapped" || { echo "  FAIL  the file with holes was right at $v looks of 3"; nf=$((nf + 1)); }
+want "a page written beside a read that has not taken its place reads as written" 'guest pages written beside a held read 2, as written after it 2$'
 want "a fault the cache has no memory for ends" 'guest a (fault refused [1-9][0-9]* times ended after [0-9] s|refused fault: no fault injection on this kernel)$'
 grep -q 'guest a fault refused' "$T" && want "and the file is as written after it" 'guest after the refusals it is same$'
 for w in reads faults; do
@@ -256,6 +271,7 @@ for w in reads faults; do
 	[ "${v:-0}" -ge 90 ] && echo "  ok    random $w cache their block in one folio ($v of 100)" || { echo "  FAIL  random $w made ${v:-no count of} block folios of 100"; nf=$((nf + 1)); }
 done
 want "a rewritten block reads as rewritten before its commit" 'guest written again and not committed it is same$'
+want "the vector code passed its test at the module's load" 'guest vector code refused 0$'
 want "every fsx seed passed" 'guest fsx ran [0-9]+ seeds, 0 failed, over [1-9][0-9]* large folios$'
 want "a bad block fails a read of the whole file" 'guest a read of the whole file with a bad block 1$'
 want "the bad block alone does not read" 'guest blocks as written 1023, wrong 0$'
