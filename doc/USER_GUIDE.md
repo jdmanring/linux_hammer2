@@ -183,7 +183,7 @@ another host and no lease mounts read-only.
 
 Masters on different hosts can share one writer under the lease
 (`doc/LEASE_PROTOCOL_DESIGN.md`), up to eight since 1.0.175, with a link
-and a key between every two; two and three are what the runs read. The
+and a key between every two; two to five and eight are what the runs read. The
 mount flag picks the role. A member mounted read-write asks the others
 for the term: granted by a majority, itself counted, it is the term's
 holder and the only writer; refused, the mount fails `EROFS`, and
@@ -404,6 +404,22 @@ every file, where writing without it lost some. It cannot bring back a file
 already overwritten; a file that no longer reads, or that `fsck_hammer2` names,
 has to come from a backup.
 
+### Space a crash leaves behind
+
+A file removed while a program still has it open keeps its blocks until the
+program closes it. If the power fails in between, or in the moment after an
+ordinary remove, the file stays on the volume with no name and its blocks count
+as in use. This version has no way to give that space back: a bulkfree leaves
+it alone. No file that still has a name is affected.
+
+### Archives made with `tar --sparse`
+
+`stat` reports no blocks for a file of 512 bytes or less, and for a new file
+until the next sync, up to 30 seconds later. GNU tar takes such a file for a
+hole when it is given `--sparse` and stores zeros in its place. The file on the
+volume is whole; the archive is not. Leave `--sparse` out on this version.
+Without it `tar` reads every byte.
+
 ### When a volume mounts read-only and not read-write
 
 After a crash the first writable mount brings the map of free space up to date.
@@ -436,7 +452,7 @@ row. So does a device put back from an older image (above). The rows are
 read by power cuts and removed hosts: `script/cut-flush.sh` and the
 flakey-device tests of `script/xfstests.sh` on one host,
 `script/cluster-wire.sh` with two masters and `script/cluster-three.sh`
-with three.
+with three to five and with eight.
 
 ### Several filesystems, several writers
 

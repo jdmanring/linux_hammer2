@@ -229,9 +229,10 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   eight masters: with three, one of them cut off or silent stops
   neither the term's renewal nor an `fsync`, a member that a majority
   would refuse is refused before any term moves, and a replica copies
-  only from a member that says it holds the term. Two and three masters
-  are what the runs read, a host powered off among three included; more
-  than three are read in a model alone. Since 1.0.165 a replica
+  only from a member that says it holds the term. Two to five and eight
+  masters are what the runs read, with as many hosts powered off at once
+  as a majority can lose; six and seven are read in a model alone.
+  Since 1.0.165 a replica
   elected by its remount first rolls its element back to the cut it
   last verified at, undoing what a pass it did not finish copied, and
   the remount fails `EBUSY` when that rollback does not verify inside

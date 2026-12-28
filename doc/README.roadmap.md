@@ -923,6 +923,10 @@ when it does. Criteria are still written when the step starts.
 - **P35, the workers.** Upstream's pool for each element: compression, checks
   and device writes off the calling program, and a device or host that stops
   answering waited for by nobody who does not need it.
+- **Two gaps found with 1.0.182, next.** A bulkfree removes the files a crash
+  left with no name; it closes when none is left after one pass, with files that
+  are still open left alone. `stat` counts the blocks of a file kept in its
+  inode or not yet committed; it closes when `tar --sparse` keeps every size whole.
 - **P36, rescue.** Offline repair of a structure, orphans and lost names
   found, a volume read by scanning its blocks when no root is left, for which
   Dillon wanted a mark and a parent in every inode, and an interrupted repair

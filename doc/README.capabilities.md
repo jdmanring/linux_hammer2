@@ -28,7 +28,7 @@ lists the runs made for this page, and the entry of 1.0.169 the rest.
 | NFS export, overlayfs above or below, loop images, freeze | works, with the limits in the tables below |
 | A filesystem over several devices | works when formatted so; a device cannot be added later |
 | A copy kept on a second device, or on a second host | works, limited: the copy is read through its master and is not a backup that mounts alone; no daemon is shipped for the link |
-| One writer among two or three hosts | works, limited, a development surface until 1.1.0 |
+| One writer among several hosts | works, limited, a development surface until 1.1.0 |
 | Filling a volume | works, as a user or as root; removes go on after writes stop. See Reservation |
 | Growing a volume | works on one device, mounted; see "Growing a volume" |
 | Extended attributes, ACLs, file capabilities | not here; the format has no place for them |
@@ -82,7 +82,7 @@ that model, and a consumer maps this table to its own.
 | ConcurrentSnapshot | unavailable | a snapshot covers one PFS; several are several moments | stop the writers first for one moment across them; a freeze does not serve, since a snapshot is refused while its volume is frozen |
 | SnapshotDelete | native | `hammer2 pfs-delete`; refused with `EBUSY` for a mounted PFS. `script/pfs-domains.sh` | the space returns after two `bulkfree` passes |
 | SnapshotRetentionHold | unavailable | nothing marks a snapshot as kept | a consumer keeps its own list |
-| GC candidates | limited | two `bulkfree` passes free what removes left, the first staging and the second freeing. `script/bulkfree.sh` | nothing schedules them; the command needs `CAP_SYS_ADMIN` |
+| GC candidates | limited | two `bulkfree` passes free what removes left, the first staging and the second freeing. `script/bulkfree.sh` | nothing schedules them; the command needs `CAP_SYS_ADMIN`. A file that was open or being removed when a crash came keeps its blocks with no name, and no pass frees them |
 | Health | limited | a device that failed a write is named in the kernel log and refuses further writes | no counter or query reports health |
 | NFSExport | native | a volume exports under both subtree modes, by handles that hold the inode number and the file's birth time. `script/nfsd-export.sh`, `test/hammer2-fh.c`; "An export served by nfsd, and a renamed file under subtree_check" | a handle made before 1.0.182 holds the number alone, and across a reformat or a lost term can name another file |
 
@@ -238,8 +238,8 @@ scripts and, with nothing else to do it, for an operator. In the clear the kerne
 identity, so whoever the service connects is admitted.
 
 The lease (`doc/LEASE_PROTOCOL_DESIGN.md`) gives up to eight masters one
-writer. Two and three have been run, on as many hosts; more than three are
-read in a model alone.
+writer. Two to five and eight have been run, on as many hosts;
+six and seven are read in a model alone.
 
 - The member that a majority elects writes. Each other is a read-only
   replica that copies it.

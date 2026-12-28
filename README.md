@@ -66,8 +66,8 @@ At a glance, on a kernel of 7.4 or newer:
   of a quorum that cannot be met. A PFS with a master on another host
   mounts read-only unless its masters share P8's lease, built for two
   masters since 1.0.141 and for up to eight since 1.0.175
-  (`doc/LEASE_PROTOCOL_DESIGN.md`), two and three being what the runs
-  read. Under it the member mounted read-write asks the others for the
+  (`doc/LEASE_PROTOCOL_DESIGN.md`), two to five and eight being what the
+  runs read. Under it the member mounted read-write asks the others for the
   term and, elected by a majority, writes alone; a member mounted
   read-only is its replica, whose pass copies the holder's writes and
   commits them to its own device; the holder's `fsync` returns once a
