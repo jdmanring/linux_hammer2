@@ -1674,7 +1674,7 @@ counter.
   `sys/sys/dmsg.h` at `250a8b4`: the protocol spaces, the four command
   sets, `DMSG_HM2_OPENPFS` and the comment naming four undefined `HM2`
   commands.
-- **The DragonFly clone at `250a8b4`**, `~/Projects/dragonfly-hammer2-upstream`,
+- **The DragonFly clone at `250a8b4`**, `~/Projects/reference/dragonfly-hammer2-upstream`,
   its sparse checkout widened on 2026-10-17 to `sys/dev/disk/xdisk`,
   `sbin/hammer2` and `lib/libdmsg`: `xdisk.c` 1347 lines,
   `subr_diskiocom.c` 669, `cmd_service.c` 1074, `libdmsg/crypto.c` 777,

@@ -78,7 +78,7 @@ import subprocess
 import sys
 import tempfile
 
-HOME = pathlib.Path.home() / "Projects"
+HOME = pathlib.Path.home() / "Projects/reference"
 TREES = {
     "dragonfly": (HOME / "dragonfly-hammer2-upstream", "sys/vfs/hammer2"),
     "freebsd": (HOME / "freebsd-hammer2-upstream", "src/sys/fs/hammer2"),

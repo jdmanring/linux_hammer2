@@ -371,7 +371,7 @@ fi
 
 CSV=${H2_PROVENANCE_CSV-doc/provenance.csv}
 SRC=${H2_SRC_DIR-src}
-CLONES=${H2_CLONE_DIR-$HOME/Projects}
+CLONES=${H2_CLONE_DIR-$HOME/Projects/reference}
 
 [ -f "$CSV" ] || { echo "provenance: COULD-NOT-RUN: no $CSV"; exit 2; }
 [ -d "$SRC" ] || { echo "provenance: COULD-NOT-RUN: no $SRC directory"; exit 2; }

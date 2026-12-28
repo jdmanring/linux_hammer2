@@ -59,8 +59,8 @@ jobs:
           commit=$(awk -F, '$2 == "freebsd-hammer2-upstream" {print $3; exit}' \
             doc/provenance.csv)
           [ -n "$commit" ] || { echo "::warning::no freebsd row in the CSV"; exit 0; }
-          d="$HOME/Projects/freebsd-hammer2-upstream"
-          mkdir -p "$HOME/Projects"
+          d="$HOME/Projects/reference/freebsd-hammer2-upstream"
+          mkdir -p "$HOME/Projects/reference"
           git clone --quiet https://github.com/kusumi/freebsd_hammer2 "$d" || {
             echo "::warning::clone failed; the provenance gate stays COULD-NOT-RUN"
             exit 0

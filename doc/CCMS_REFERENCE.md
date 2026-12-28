@@ -19,7 +19,7 @@ claim come from" or "what does the original actually say".
 | The pre-`94491fa098` `hammer2.h` and the port's `hammer2.h` | where the state was placed, and where it is placed now | `doc/research/primary/hammer2.h.at-94491fa098-parent` |
 | The surviving `hammer2_ccms.c`, carried at 1.0.6 | what is in the build here, and what it is missing | `src/sys/fs/hammer2/hammer2_ccms.c` |
 
-The DragonFly clone at `~/Projects/dragonfly-hammer2-upstream` is shallow
+The DragonFly clone at `~/Projects/reference/dragonfly-hammer2-upstream` is shallow
 at `250a8b4`, so `94491fa098^` is read from the object store rather than
 from history. The captures above make the clone unnecessary for reading
 the deleted revision.

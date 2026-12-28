@@ -7,10 +7,10 @@ the method is stated so the table can be re-run.
 
 Trees (revisions in `HAMMER2_LICENSE_AUDIT.md`):
 
-- DF: `~/Projects/dragonfly-hammer2-upstream/sys/vfs/hammer2/`
-- FB: `~/Projects/freebsd-hammer2-upstream/src/sys/fs/hammer2/`
-- NB: `~/Projects/netbsd-hammer2-upstream/src/sys/fs/hammer2/`
-- OB: `~/Projects/openbsd-hammer2-upstream/src/sys/fs/hammer2/`
+- DF: `~/Projects/reference/dragonfly-hammer2-upstream/sys/vfs/hammer2/`
+- FB: `~/Projects/reference/freebsd-hammer2-upstream/src/sys/fs/hammer2/`
+- NB: `~/Projects/reference/netbsd-hammer2-upstream/src/sys/fs/hammer2/`
+- OB: `~/Projects/reference/openbsd-hammer2-upstream/src/sys/fs/hammer2/`
 
 ## The correction this audit makes to what was said before it
 
