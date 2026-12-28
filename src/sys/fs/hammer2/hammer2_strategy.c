@@ -1004,6 +1004,7 @@ struct hammer2_ra_work {
 	unsigned int npeer;
 	atomic_t out;
 	bool good;			/* its check code was found equal */
+	bool			hole;		/* no block: zeroes */
 	struct hammer2_ra_work *on;	/* whose bio reads it: w or a peer */
 	struct bio bio;
 	struct bio_vec bvecs[HAMMER2_PBUFSIZE >> PAGE_SHIFT];
@@ -1270,7 +1271,15 @@ hammer2_ra_finish(struct hammer2_ra_work *w)
 {
 	unsigned int i;
 
-	if (w->bdev && (w->good || hammer2_ra_direct_good(w))) {
+	if (w->hole) {
+		folio_zero_range(w->folio, w->lbase - folio_pos(w->folio),
+		    min_t(size_t, folio_size(w->folio), HAMMER2_PBUFSIZE));
+		for (i = 0; i < folio_batch_count(&w->siblings); i++)
+			folio_zero_range(w->siblings.folios[i], 0,
+			    folio_size(w->siblings.folios[i]));
+	}
+	if (w->hole ||
+	    (w->bdev && (w->good || hammer2_ra_direct_good(w)))) {
 		hammer2_read_done(w->folio, w->lbase, 0);
 		for (i = 0; i < folio_batch_count(&w->siblings); i++)
 			hammer2_read_done(w->siblings.folios[i],
@@ -1505,9 +1514,7 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 	list_for_each_entry(w, blocks, entry) {
 		if (w->lbase >= whole)
 			break;
-		lbase = w->lbase;
-		if (lbase & (HAMMER2_PBUFSIZE - 1))
-			continue;
+		lbase = w->lbase & ~(hammer2_key_t)HAMMER2_PBUFMASK;
 		/* The block before it left parent at the table of both. */
 		if (hammer2_chain_peek(parent, lbase, &bref)) {
 			hammer2_ra_direct(w, parent->hmp, &bref);
@@ -1526,6 +1533,9 @@ hammer2_ra_lookup(hammer2_inode_t *ip, struct list_head *blocks)
 		}
 		if (parent == NULL)
 			goto done;
+		/* As hammer2_read_block() takes ENOENT, and it has no more. */
+		if (chain == NULL && error == 0)
+			w->hole = true;
 	}
 	hammer2_chain_unlock(parent);
 	hammer2_chain_drop(parent);
@@ -1545,6 +1555,7 @@ hammer2_ra_add(struct list_head *blocks, struct hammer2_ra_work *w,
 	w->chain = NULL;
 	w->npeer = 0;
 	w->good = false;
+	w->hole = false;
 	list_add_tail(&w->entry, blocks);
 }
 
@@ -1660,8 +1671,8 @@ hammer2_ra_block_folio(struct readahead_control *rac, hammer2_chain_t **chainp)
 }
 
 /*
- * Linux: put block in the cache at first and read it, by its chain.  The
- * reference on both ends here.
+ * Linux: put block in the cache at first and read it, by its chain where it
+ * has one.  The reference on both ends here.
  */
 static int
 hammer2_block_read(struct address_space *mapping, struct folio *block,
@@ -1679,7 +1690,8 @@ hammer2_block_read(struct address_space *mapping, struct folio *block,
 		hammer2_ra_lookup(VTOI(mapping->host), &blocks);
 		hammer2_ra_read(w);
 	} else {
-		hammer2_chain_drop(chain);
+		if (chain)
+			hammer2_chain_drop(chain);
 		kfree(w);
 	}
 	folio_put(block);
@@ -1702,7 +1714,7 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 	pgoff_t index = pos >> PAGE_SHIFT;
 	pgoff_t end = DIV_ROUND_UP(pos + count, PAGE_SIZE);
 	struct hammer2_ra_work *w;
-	hammer2_chain_t *chain;
+	hammer2_chain_t *chain = ERR_PTR(-EAGAIN);	/* not looked for */
 	struct folio *block;
 	unsigned int nofs;
 
@@ -1715,13 +1727,18 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 	filemap_invalidate_lock_shared(mapping);
 	nofs = memalloc_nofs_save();
 	block = hammer2_block_folio(mapping, index, end, &chain);
+	if (block)
+		index &= ~mask;
+	else if (chain == NULL && end - index == 1)	/* a hole */
+		block = filemap_alloc_folio(readahead_gfp_mask(mapping), 0,
+		    NULL);
 	if (block) {
 		w = kmalloc_obj(*w, GFP_NOFS);
 		if (w) {
-			hammer2_block_read(mapping, block, index & ~mask,
-			    chain, w);
+			hammer2_block_read(mapping, block, index, chain, w);
 		} else {
-			hammer2_chain_drop(chain);
+			if (chain)
+				hammer2_chain_drop(chain);
 			folio_put(block);
 		}
 	}
@@ -1887,7 +1904,7 @@ hammer2_readahead(struct readahead_control *rac)
 	if (!inline_read)
 		blk_start_plug(&plug);
 	list_for_each_entry_safe(w, tmp, &blocks, entry) {
-		if (inline_read) {
+		if (inline_read || w->hole) {
 			hammer2_ra_read(w);
 		} else if (w->bdev) {
 			w->bio.bi_end_io = hammer2_ra_end_io;
