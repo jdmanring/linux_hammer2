@@ -1542,7 +1542,7 @@ struct hammer2_pfs {
 	int			free_ticks;	/* free_* calculations */
 	hammer2_off_t		free_reserved;
 	hammer2_off_t		free_nominal;
-	atomic_t		data_made;	/* Linux: data chains inserted, see hammer2_read_random() */
+	atomic_t		data_gen;	/* Linux: data blocks made, moved or deleted, see hammer2_ra_place() */
 	hammer2_key_t		inum_clear;	/* Linux: no inode in the index from here to the end of its run */
 	unsigned int		inum_gen;	/* Linux: elements joined and left, list_spin */
 	hammer2_tid_t		modify_tid ____cacheline_aligned_in_smp; /* modify transaction id */
@@ -1862,6 +1862,8 @@ void hammer2_chain_drop_unhold(hammer2_chain_t *);
 void hammer2_chain_rehold(hammer2_chain_t *);
 int hammer2_chain_lock(hammer2_chain_t *, int);
 void hammer2_chain_unlock(hammer2_chain_t *);
+hammer2_chain_t *hammer2_chain_lookup_data(hammer2_chain_t **, hammer2_key_t,
+    hammer2_blockref_t *, int *);	/* Linux */
 int hammer2_chain_peek(hammer2_chain_t *, hammer2_key_t,
     hammer2_blockref_t *);
 int hammer2_chain_dirents(hammer2_chain_t *, hammer2_key_t,

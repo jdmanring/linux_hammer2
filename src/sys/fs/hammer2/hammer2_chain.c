@@ -283,6 +283,23 @@ hammer2_chain_ref_hold(hammer2_chain_t *chain)
 }
 
 /*
+ * XXX Linux: a data block of the PFS was made, given another place or deleted,
+ * with an indirect block's among them.  hammer2_ra_place() reads the count
+ * for whether an entry copied from a table still holds.  The caller has the
+ * chain locked, so a search that began since finds the chain itself or what
+ * the flush made of it.
+ */
+static void
+hammer2_chain_data_moved(hammer2_chain_t *chain)
+{
+	if (chain->pmp && (chain->bref.type == HAMMER2_BREF_TYPE_DATA ||
+	    chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT)) {
+		smp_mb__before_atomic();
+		atomic_inc(&chain->pmp->data_gen);
+	}
+}
+
+/*
  * Insert the chain in the core rbtree.
  *
  * Normal insertions are placed in the live rbtree.  Insertion of a deleted
@@ -1924,6 +1941,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 	if (chain != &hmp->vchain && chain != &hmp->fchain && chain->bytes) {
 		if ((chain->bref.data_off & ~HAMMER2_OFF_MASK_RADIX) == 0 ||
 		    newmod) {
+			hammer2_chain_data_moved(chain);	/* XXX Linux */
 			/*
 			 * NOTE: We do not have to remove the dedup
 			 *	 registration because the area is still
@@ -2770,11 +2788,15 @@ hammer2_chain_ahead(hammer2_chain_t *parent, const hammer2_blockref_t *base,
  * XXX Linux: with HAMMER2_LOOKUP_NODIRENT the search ends above a directory
  * entry that is whole in its blockref: NULL is returned without an error and
  * (*parentp) is the block hammer2_chain_dirents() reads the entry from.
+ *
+ * XXX Linux: with brefp the search ends the same way above a data block that
+ * is stored as it is and that no chain in memory speaks for, its entry copied
+ * to (*brefp).
  */
 static hammer2_chain_t *
 hammer2_chain_lookup_core(hammer2_chain_t **parentp, hammer2_key_t *key_nextp,
     hammer2_key_t key_beg, hammer2_key_t key_end, int *errorp, int flags,
-    hammer2_tid_t prune_tid)
+    hammer2_tid_t prune_tid, hammer2_blockref_t *brefp)
 {
 	hammer2_chain_t *chain, *parent;
 	hammer2_blockref_t bsave, *base, *bref;
@@ -2981,6 +3003,12 @@ again:
 	 * reads, and the bcmp after the lock refuses a chain that has changed
 	 * from it: a chain modified since has its mirror_tid raised.
 	 */
+	if (brefp && chain == NULL && bsave.type == HAMMER2_BREF_TYPE_DATA &&
+	    HAMMER2_DEC_COMP(bsave.methods) == HAMMER2_COMP_NONE) {
+		hammer2_spin_unsh(&parent->core.spin);
+		*brefp = bsave;
+		return (NULL);
+	}
 	how_ind = how_maybe;
 	if (prune_tid != 0 && bsave.type == HAMMER2_BREF_TYPE_INDIRECT &&
 	    bsave.mirror_tid < prune_tid)
@@ -3102,7 +3130,23 @@ hammer2_chain_lookup(hammer2_chain_t **parentp, hammer2_key_t *key_nextp,
     hammer2_key_t key_beg, hammer2_key_t key_end, int *errorp, int flags)
 {
 	return (hammer2_chain_lookup_core(parentp, key_nextp, key_beg, key_end,
-	    errorp, flags, 0));
+	    errorp, flags, 0, NULL));
+}
+
+/*
+ * XXX Linux: the data block at (key), shared and unread: its chain where one is
+ * in memory or the block is compressed, else NULL with its entry in (*brefp),
+ * whose type stays 0 where there is no block.
+ */
+hammer2_chain_t *
+hammer2_chain_lookup_data(hammer2_chain_t **parentp, hammer2_key_t key,
+    hammer2_blockref_t *brefp, int *errorp)
+{
+	hammer2_key_t key_dummy;
+
+	brefp->type = HAMMER2_BREF_TYPE_EMPTY;
+	return (hammer2_chain_lookup_core(parentp, &key_dummy, key, key,
+	    errorp, HAMMER2_LOOKUP_NODATA | HAMMER2_LOOKUP_SHARED, 0, brefp));
 }
 
 /*
@@ -3119,7 +3163,7 @@ hammer2_chain_lookup_prune(hammer2_chain_t **parentp, hammer2_key_t *key_nextp,
     hammer2_tid_t prune_tid)
 {
 	return (hammer2_chain_lookup_core(parentp, key_nextp, key_beg, key_end,
-	    errorp, flags, prune_tid));
+	    errorp, flags, prune_tid, NULL));
 }
 
 /*
@@ -3199,7 +3243,7 @@ hammer2_chain_next_core(hammer2_chain_t **parentp, hammer2_chain_t *chain,
 
 	/* And execute. */
 	return (hammer2_chain_lookup_core(parentp, key_nextp, key_beg, key_end,
-	    errorp, flags, prune_tid));	/* XXX Linux: hammer2_chain_lookup() */
+	    errorp, flags, prune_tid, NULL));	/* XXX Linux: hammer2_chain_lookup() */
 }
 
 hammer2_chain_t *
@@ -3788,11 +3832,8 @@ skip:
 		KKASSERT(parent->core.live_count < count);
 		hammer2_chain_insert(parent, chain,
 		    HAMMER2_CHAIN_INSERT_SPIN | HAMMER2_CHAIN_INSERT_LIVE, 0);
-		/* XXX Linux: after the insert, for hammer2_read_random() */
-		if (chain->bref.type == HAMMER2_BREF_TYPE_DATA && chain->pmp) {
-			smp_mb__before_atomic();
-			atomic_inc(&chain->pmp->data_made);
-		}
+		/* XXX Linux: after the insert */
+		hammer2_chain_data_moved(chain);
 	}
 
 	if (allocated) {
@@ -4092,6 +4133,7 @@ _hammer2_chain_delete_helper(hammer2_chain_t *parent, hammer2_chain_t *chain,
 		 */
 		atomic_set_int(&chain->flags, HAMMER2_CHAIN_DELETED);
 	}
+	hammer2_chain_data_moved(chain);	/* XXX Linux */
 done:
 	return (error);
 }

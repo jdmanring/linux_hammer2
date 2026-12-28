@@ -1658,34 +1658,67 @@ hammer2_ra_add(struct list_head *blocks, struct hammer2_ra_work *w,
 }
 
 /*
- * The chain of the block at lbase, unlocked and with a reference, or NULL
- * for a block that cannot be read, on a cluster of several, and for a hole,
- * which alone sets *holep.
+ * What a search found of a block ahead of its folio's place in the cache: a
+ * hole, its chain, unlocked and with a reference, or its entry with neither.
+ * Nothing at all for a block that cannot be read, on a cluster of several.
  */
-static hammer2_chain_t *
-hammer2_ra_chain(hammer2_inode_t *ip, loff_t lbase, bool *holep)
+struct hammer2_ra_found {
+	hammer2_chain_t		*chain;
+	hammer2_blockref_t	bref;		/* type 0: not this */
+	hammer2_dev_t		*hmp;
+	int			gen;		/* data_gen ahead of the search */
+	bool			hole;
+};
+
+static void
+hammer2_ra_find(hammer2_inode_t *ip, loff_t lbase,
+    struct hammer2_ra_found *found)
 {
-	hammer2_chain_t *parent = NULL, *chain = NULL;
-	hammer2_key_t key_dummy;
+	hammer2_chain_t *parent = NULL;
 	int error = HAMMER2_ERROR_EIO;
 
+	found->gen = atomic_read_acquire(&ip->pmp->data_gen);
 	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
 	if (ip->cluster.nchains == 1)
 		parent = hammer2_inode_chain(ip, 0,
 		    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
 	if (parent)
-		chain = hammer2_chain_lookup(&parent, &key_dummy, lbase, lbase,
-		    &error, HAMMER2_LOOKUP_NODATA | HAMMER2_LOOKUP_SHARED);
-	if (chain)
-		hammer2_chain_unlock(chain);
-	*holep = chain == NULL && error == 0;
+		found->chain = hammer2_chain_lookup_data(&parent, lbase,
+		    &found->bref, &error);
+	if (found->chain)
+		hammer2_chain_unlock(found->chain);
+	else if (found->bref.type == HAMMER2_BREF_TYPE_EMPTY)
+		found->hole = error == 0;
 	if (parent) {
+		found->hmp = parent->hmp;
 		hammer2_chain_unlock(parent);
 		hammer2_chain_drop(parent);
 	}
 	hammer2_inode_unlock(ip);
+}
 
-	return (chain);
+/*
+ * Linux: the block's folio is in the cache and is the one read on the list.
+ * Whoever gives the block another place from here on comes to that folio
+ * first, and data_gen says whether somebody has since the search began: then
+ * a hole or an entry is nothing, and the block is looked for again.
+ */
+static void
+hammer2_ra_place(hammer2_inode_t *ip, struct list_head *blocks,
+    const struct hammer2_ra_found *found)
+{
+	struct hammer2_ra_work *w;
+
+	w = list_first_entry(blocks, struct hammer2_ra_work, entry);
+	w->chain = found->chain;
+	if (w->chain == NULL &&
+	    atomic_read(&ip->pmp->data_gen) == found->gen) {
+		w->hole = found->hole;
+		if (!w->hole)
+			hammer2_ra_direct(w, found->hmp, &found->bref);
+	}
+	if (!w->hole && w->bdev == NULL)
+		hammer2_ra_lookup(ip, blocks);
 }
 
 /*
@@ -1701,17 +1734,20 @@ hammer2_ra_chain(hammer2_inode_t *ip, loff_t lbase, bool *holep)
  * This allocates it for the pages from index up to end.  NULL where they
  * are to stay: they are the whole block already or not all in one, the block
  * has others cached, or it may be the short one at the end of the file.
- * *holep is set where a hole was found.
+ * found->hole is set where a hole was found.
  */
 static struct folio *
 hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
-    hammer2_chain_t **chainp, bool *holep)
+    struct hammer2_ra_found *found)
 {
 	struct folio *folio;
 	const unsigned int per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
 	pgoff_t first = index & ~(pgoff_t)(per - 1);
 	loff_t pos = (loff_t)first << PAGE_SHIFT;
 
+	found->chain = NULL;
+	found->bref.type = HAMMER2_BREF_TYPE_EMPTY;
+	found->hole = false;
 	if (end - index >= per || end > first + per ||
 	    mapping_max_folio_order(mapping) <
 	    HAMMER2_PBUFRADIX - PAGE_SHIFT ||
@@ -1722,14 +1758,15 @@ hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
 	    (end < first + per && filemap_range_has_page(mapping,
 	    (loff_t)end << PAGE_SHIFT, pos + HAMMER2_PBUFSIZE - 1)))
 		return (NULL);
-	*chainp = hammer2_ra_chain(VTOI(mapping->host), pos, holep);
-	if (*chainp == NULL)
+	hammer2_ra_find(VTOI(mapping->host), pos, found);
+	if (found->chain == NULL &&
+	    found->bref.type == HAMMER2_BREF_TYPE_EMPTY)
 		return (NULL);
 	folio = filemap_alloc_folio(readahead_gfp_mask(mapping),
 	    HAMMER2_PBUFRADIX - PAGE_SHIFT, NULL);
-	if (folio == NULL) {
-		hammer2_chain_drop(*chainp);
-		*chainp = NULL;
+	if (folio == NULL && found->chain) {
+		hammer2_chain_drop(found->chain);
+		found->chain = NULL;
 	}
 	return (folio);
 }
@@ -1740,17 +1777,17 @@ hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
  * where the folio lost its place to another's, and the window is empty.
  */
 static struct folio *
-hammer2_ra_block_folio(struct readahead_control *rac, hammer2_chain_t **chainp)
+hammer2_ra_block_folio(struct readahead_control *rac,
+    struct hammer2_ra_found *found)
 {
 	struct address_space *mapping = rac->mapping;
 	pgoff_t index = readahead_index(rac);
 	struct folio *folio, *page;
-	bool hole;	/* the window looks again */
 
 	if (rac->ra && rac->ra->start == index)
 		return (NULL);
 	folio = hammer2_block_folio(mapping, index,
-	    index + readahead_count(rac), chainp, &hole);
+	    index + readahead_count(rac), found);	/* a hole: looks again */
 	if (folio == NULL)
 		return (NULL);
 
@@ -1764,8 +1801,9 @@ hammer2_ra_block_folio(struct readahead_control *rac, hammer2_chain_t **chainp)
 	if (filemap_add_folio(mapping, folio, index,
 	    readahead_gfp_mask(mapping))) {
 		folio_put(folio);
-		hammer2_chain_drop(*chainp);
-		*chainp = NULL;
+		if (found->chain)
+			hammer2_chain_drop(found->chain);
+		found->chain = NULL;
 		return (NULL);
 	}
 	folio_put(folio);	/* locked, the cache's reference holds it */
@@ -1773,17 +1811,14 @@ hammer2_ra_block_folio(struct readahead_control *rac, hammer2_chain_t **chainp)
 }
 
 /*
- * Linux: put block in the cache at first and read it, by its chain where it
- * has one.  The reference on both ends here.  For a hole, *hole is what
- * data_made read before the block was looked for: a block made since then is
- * looked for again, now that a write of it has to come to this folio.
+ * Linux: put block in the cache at first and read it from where it was found.
+ * The reference on both ends here.
  */
 static int
 hammer2_block_read(struct address_space *mapping, struct folio *block,
-    pgoff_t first, hammer2_chain_t *chain, struct hammer2_ra_work *w,
-    const int *hole)
+    pgoff_t first, const struct hammer2_ra_found *found,
+    struct hammer2_ra_work *w)
 {
-	hammer2_inode_t *ip = VTOI(mapping->host);
 	LIST_HEAD(blocks);
 	int error;
 
@@ -1795,15 +1830,11 @@ hammer2_block_read(struct address_space *mapping, struct folio *block,
 	if (error == 0) {
 		folio_batch_init(&w->siblings);
 		hammer2_ra_add(&blocks, w, block, folio_pos(block));
-		w->chain = chain;
-		if (hole && atomic_read(&ip->pmp->data_made) == *hole)
-			w->hole = true;
-		else
-			hammer2_ra_lookup(ip, &blocks);
+		hammer2_ra_place(VTOI(mapping->host), &blocks, found);
 		hammer2_ra_read(w);
 	} else {
-		if (chain)
-			hammer2_chain_drop(chain);
+		if (found->chain)
+			hammer2_chain_drop(found->chain);
 		kfree(w);
 	}
 	folio_put(block);
@@ -1826,11 +1857,9 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 	pgoff_t index = pos >> PAGE_SHIFT;
 	pgoff_t end = DIV_ROUND_UP(pos + count, PAGE_SIZE);
 	struct hammer2_ra_work *w;
-	hammer2_chain_t *chain = ERR_PTR(-EAGAIN);	/* not looked for */
+	struct hammer2_ra_found found;
 	struct folio *block;
 	unsigned int nofs;
-	bool hole = false;
-	int made;
 
 	if ((file->f_mode & FMODE_RANDOM) == 0 && (index == 0 ||
 	    index - ((pgoff_t)file->f_ra.prev_pos >> PAGE_SHIFT) <= 1 ||
@@ -1840,21 +1869,19 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 
 	filemap_invalidate_lock_shared(mapping);
 	nofs = memalloc_nofs_save();
-	made = atomic_read_acquire(&VTOI(mapping->host)->pmp->data_made);
-	block = hammer2_block_folio(mapping, index, end, &chain, &hole);
+	block = hammer2_block_folio(mapping, index, end, &found);
 	if (block)
 		index &= ~mask;
-	else if (hole && end - index == 1)
+	else if (found.hole && end - index == 1)
 		block = filemap_alloc_folio(readahead_gfp_mask(mapping), 0,
 		    NULL);
 	if (block) {
 		w = kmalloc_obj(*w, GFP_NOFS);
 		if (w) {
-			hammer2_block_read(mapping, block, index, chain, w,
-			    hole ? &made : NULL);
+			hammer2_block_read(mapping, block, index, &found, w);
 		} else {
-			if (chain)
-				hammer2_chain_drop(chain);
+			if (found.chain)
+				hammer2_chain_drop(found.chain);
 			folio_put(block);
 		}
 	}
@@ -1875,9 +1902,8 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 	pgoff_t first = folio->index, next = folio_next_index(folio);
 	struct hammer2_ra_work *w;
 	struct folio *block;
-	hammer2_chain_t *chain;
+	struct hammer2_ra_found found;	/* a hole is read as a page */
 	unsigned int nofs;
-	bool hole;	/* read as a page */
 
 	/*
 	 * A fault under MADV_RANDOM comes here with its one page, and so does
@@ -1889,21 +1915,22 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 	 * one of this file, or the two would go on in turns.
 	 */
 	nofs = memalloc_nofs_save();
-	block = hammer2_block_folio(mapping, first, next, &chain, &hole);
+	block = hammer2_block_folio(mapping, first, next, &found);
 	w = block ? kmalloc_obj(*w, GFP_NOFS) : NULL;
 	if (w) {
 		first &= ~(pgoff_t)((HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
 		generic_error_remove_folio(mapping, folio);
 		folio_unlock(folio);
-		if (hammer2_block_read(mapping, block, first, chain, w,
-		    NULL) == -ENOMEM)
+		if (hammer2_block_read(mapping, block, first, &found, w) ==
+		    -ENOMEM)
 			hammer2_mapping_lower_folios(mapping,
 			    HAMMER2_PBUFRADIX - 1);
 		memalloc_nofs_restore(nofs);
 		return (AOP_TRUNCATED_PAGE);
 	}
 	if (block) {
-		hammer2_chain_drop(chain);
+		if (found.chain)
+			hammer2_chain_drop(found.chain);
 		folio_put(block);
 	}
 	memalloc_nofs_restore(nofs);
@@ -1922,7 +1949,8 @@ hammer2_readahead(struct readahead_control *rac)
 	struct hammer2_ra_work *w, *tmp, *lead = NULL, *on = NULL;
 	struct folio_batch here, *fb;
 	struct folio *folio, *next;
-	hammer2_chain_t *chain = NULL;
+	struct hammer2_ra_found found;	/* of the one block there is, if any */
+	bool placed;
 	struct blk_plug plug;
 	LIST_HEAD(blocks);
 	pgoff_t last;
@@ -1954,7 +1982,8 @@ hammer2_readahead(struct readahead_control *rac)
 	 * own.  The batch is an array only: readahead_folio() has dropped
 	 * its reference, so nothing here releases one.
 	 */
-	next = inline_read ? hammer2_ra_block_folio(rac, &chain) : NULL;
+	next = inline_read ? hammer2_ra_block_folio(rac, &found) : NULL;
+	placed = next != NULL;
 	if (next == NULL)
 		next = readahead_folio(rac);
 	while ((folio = next) != NULL) {
@@ -1984,17 +2013,18 @@ hammer2_readahead(struct readahead_control *rac)
 		    next->index <= last && folio_batch_space(fb))
 			folio_batch_add(fb, next);
 		if (w == NULL) {
-			hammer2_read_block(folio, folio_pos(folio), fb, chain);
-			chain = NULL;
+			hammer2_read_block(folio, folio_pos(folio), fb,
+			    placed ? found.chain : NULL);
 			continue;
 		}
 		hammer2_ra_add(&blocks, w, folio, folio_pos(folio));
-		w->chain = chain;	/* of the one block there is, if any */
-		chain = NULL;
 	}
 	if (list_empty(&blocks))
 		return;
-	hammer2_ra_lookup(VTOI(rac->mapping->host), &blocks);
+	if (placed)
+		hammer2_ra_place(VTOI(rac->mapping->host), &blocks, &found);
+	else
+		hammer2_ra_lookup(VTOI(rac->mapping->host), &blocks);
 
 	/*
 	 * A block that goes with another's bio leaves the list: it is freed
