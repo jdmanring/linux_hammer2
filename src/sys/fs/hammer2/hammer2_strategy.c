@@ -1949,12 +1949,15 @@ hammer2_window_read(struct file *file, pgoff_t start, pgoff_t size,
 {
 	struct address_space *mapping = file->f_mapping;
 	const unsigned int order = HAMMER2_PBUFRADIX - PAGE_SHIFT;
-	pgoff_t limit = (i_size_read(mapping->host) - 1) >> PAGE_SHIFT;
+	loff_t isize = i_size_read(mapping->host);
+	pgoff_t limit = (isize - 1) >> PAGE_SHIFT;
 	DEFINE_READAHEAD(rac, file, &file->f_ra, mapping, start);
 	struct folio *folio;
 	unsigned int o;
 	int error = 0;
 
+	if (isize == 0)
+		return;
 	if (limit < start + size)
 		mark = ULONG_MAX;	/* it ends the file */
 	limit = min(limit, start + size - 1);

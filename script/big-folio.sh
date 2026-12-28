@@ -193,6 +193,19 @@ for k in 200 8; do
 done
 echo "pages written beside a held read $(dmesg | awk '/place held/ { h = 1 } /h2place written/ && h { n++ } /place hold ended/ { h = 0 } END { print n + 0 }'), as written after it $n"
 rm -f $m/f1 /dev/shm/h2w
+W="4097 65536 65537 200000 262144 300001"; w=/dev/shm/h2win; O="hist:keys=order if s_dev == $(stat -c %d $m) && order == 4"
+for S in $W; do head -c $S $r > $w.$S; for k in 0 1 2 3 4 5 6 7 8 9; do cp $w.$S $m/w$k.$S; done; done
+whole() { bad=0; for S in $W; do for k in 0 1 2 3 4 5 6 7 8 9; do cat $m/w$k.$S | cmp -s - $w.$S || bad=$((bad + 1)); done; done; }
+cold; echo "$O" > $ev/trigger; whole; echo "files read whole made $(made) block folios, wrong $bad"; echo "!$O" > $ev/trigger
+cold; echo "$O" > $ev/trigger; bad=0
+for k in 0 1 2 3 4 5 6 7 8 9; do head -c 4096 $m/w$k.300001 | cmp -s -n 4096 - $w.300001 || bad=$((bad + 1)); done
+echo "ten heads made $(made) block folios, wrong $bad"; echo "!$O" > $ev/trigger
+cold; for k in 0 1 2 3 4 5 6 7 8 9; do for j in 21 44; do dd if=$m/w$k.300001 of=/dev/null bs=4096 skip=$j count=1 2> /dev/null; done; done; whole; echo "files read beside cached blocks, wrong $bad"
+mapped() { n=$((($S + 4095) / 4096 * 4096)); xfs_io -r -c "mmap -r 0 $n" -c "mread -v 0 $n" $1 | md5sum; }
+cold; echo "$O" > $ev/trigger; bad=0; for S in $W; do for k in 0 1; do [ "$(mapped $m/w$k.$S)" = "$(mapped $w.$S)" ] || bad=$((bad + 1)); done; done
+echo "files mapped whole made $(made) block folios, wrong $bad"; echo "!$O" > $ev/trigger
+cold; bad=0; for k in 0 1 2 3; do dd if=$m/w$k.300001 of=/dev/null bs=4096 skip=37 count=1 2> /dev/null; S=300001; [ "$(mapped $m/w$k.$S)" = "$(mapped $w.$S)" ] || bad=$((bad + 1)); done
+echo "files mapped beside a cached block, wrong $bad"; rm -f $m/w?.* $w.*
 p=/dev/shm/h2place; q=$m/n/f; mkdir $m/n; head -c 16777216 $r > $p
 /tmp/hammer2 setcheck none $m/n > /dev/null && /tmp/hammer2 setcomp none $m/n > /dev/null || echo "setcheck failed"
 over() { for k in $(seq 0 99); do for t in $p $q; do head -c 4000 /dev/zero | tr "\0" $1 | dd of=$t bs=4000 oflag=seek_bytes seek=$((k * 2 * 65536 + $2 + k * 4099 % 50000)) conv=notrunc 2> /dev/null; done; done; }
@@ -302,6 +315,15 @@ for w in reads faults; do
 	nc=$((nc + 1)); v=$(sed -n "s/^  guest random $w made \([0-9]*\) block folios$/\1/p" "$T")
 	[ "${v:-0}" -ge 90 ] && echo "  ok    random $w cache their block in one folio ($v of 100)" || { echo "  FAIL  random $w made ${v:-no count of} block folios of 100"; nf=$((nf + 1)); }
 done
+lot() {	# what, line, least, most
+	nc=$((nc + 1)); v=$(sed -n "s/^  guest $2 made \([0-9]*\) block folios, wrong 0$/\1/p" "$T")
+	[ "${v:-0}" -ge $3 ] && [ "${v:-0}" -le $4 ] && echo "  ok    $1 ($v)" || { echo "  FAIL  $1: ${v:-no right reading}, expected $3 to $4"; nf=$((nf + 1)); }
+}
+lot "a small file read whole is cached a block to a folio" "files read whole" 120 130
+lot "the head of a file brings its block and no other" "ten heads" 10 10
+lot "a small file mapped whole is cached a block to a folio" "files mapped whole" 24 26
+want "files read whole beside cached blocks are as written" 'guest files read beside cached blocks, wrong 0$'
+want "files mapped beside a cached block are as written" 'guest files mapped beside a cached block, wrong 0$'
 want "a rewritten block reads as rewritten before its commit" 'guest written again and not committed it is same$'
 want "the vector code passed its test at the module's load" 'guest vector code refused 0$'
 want "every fsx seed passed" 'guest fsx ran [0-9]+ seeds, 0 failed, over [1-9][0-9]* large folios$'
