@@ -930,14 +930,25 @@ hammer2_io_getblk_conn(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase,
 	return (dio);
 }
 
-/* Linux: dio is locked and referenced, and is locked again on return. */
+/*
+ * Linux: dio is locked and referenced, and is locked again on return.  A
+ * commit may have taken it on itself to end the writes, once all of them are
+ * done (hammer2_direct_wait()).  Counted here, this wait gets the worker.
+ */
 static void
 hammer2_io_direct_wait(hammer2_io_t *dio)
 {
+	hammer2_dev_t *hmp = dio->hmp;
+
 	while (READ_ONCE(dio->refs) & HAMMER2_DIO_DIRECT) {
 		hammer2_mtx_unlock(&dio->lock);
-		wait_event(dio->hmp->direct_wq,
+		atomic_inc(&hmp->direct_want);
+		smp_mb__after_atomic();	/* pairs with llist_add()'s */
+		if (!llist_empty(&hmp->direct_done))
+			queue_work(hammer2_ra_wq, &hmp->direct_work);
+		wait_event(hmp->direct_wq,
 		    !(READ_ONCE(dio->refs) & HAMMER2_DIO_DIRECT));
+		atomic_dec(&hmp->direct_want);
 		hammer2_mtx_ex(&dio->lock);
 	}
 }
