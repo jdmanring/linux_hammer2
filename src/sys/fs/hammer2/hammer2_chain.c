@@ -1820,6 +1820,29 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 	hammer2_inode_order_check(chain, mtid);	/* Linux: debug, hammer2_inode.c */
 
 	/*
+	 * XXX Linux: a block that keeps its place and its buffer, which is
+	 * most calls: one for each entry a sync changes in an index block.
+	 * What is left of the function is said here.  diolk stands between
+	 * a frontend and a change of data and dio, and neither changes.
+	 */
+	if (dedup_off == 0 && chain->dio && chain->data && chain->error == 0 &&
+	    (chain->flags & (HAMMER2_CHAIN_MODIFIED | HAMMER2_CHAIN_UPDATE |
+	    HAMMER2_CHAIN_DEDUPABLE | HAMMER2_CHAIN_INITIAL)) ==
+	    (HAMMER2_CHAIN_MODIFIED | HAMMER2_CHAIN_UPDATE)) {
+		chain->bref.mirror_tid = hmp->voldata.mirror_tid + 1;
+		if (mtid)
+			chain->bref.modify_tid = mtid;
+		if ((chain->flags & (HAMMER2_CHAIN_BLKMAPPED |
+		    HAMMER2_CHAIN_BLKMAPUPD)) == HAMMER2_CHAIN_BLKMAPPED)
+			atomic_set_int(&chain->flags, HAMMER2_CHAIN_BLKMAPUPD);
+		hammer2_io_setdirty(chain->dio, chain->bref.data_off,
+		    chain->bytes);
+		if (chain->parent)
+			hammer2_chain_setflush(chain->parent);
+		return (0);
+	}
+
+	/*
 	 * Data is not optional for freemap chains (we must always be sure
 	 * to copy the data on COW storage allocations).
 	 */
