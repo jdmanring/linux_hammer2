@@ -1611,11 +1611,11 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 	 */
 	if (!hammer2_dev_in_error(hmp))
 		TAILQ_FOREACH(e, &hmp->devvp_list, entry)
-			hammer2_dev_write_start(e->bdev_file);
-	hammer2_direct_wait(hmp);	/* Linux */
+			hammer2_dev_write_start(hmp, e->bdev_file);
 	if (flush_error == 0 && !hammer2_dev_in_error(hmp) &&	/* Linux */
 	    (hmp->vchain.flags & HAMMER2_CHAIN_VOLUMESYNC))
 		vol_error = hammer2_volhdr_start(hmp, &io);
+	hammer2_direct_wait(hmp);	/* Linux */
 	TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
 		/*
 		 * XXX Linux: VOP_FSYNC on a device vnode writes back the

@@ -1180,6 +1180,12 @@ struct hammer2_promises {
 	uint32_t		opened_term;	/* the highest term on its media then */
 };
 
+/* Linux: the writes of one generation still out (hammer2_direct_wait()) */
+struct hammer2_sent {
+	atomic_t		count;
+	wait_queue_head_t	wq;
+};
+
 struct hammer2_dev {
 	TAILQ_ENTRY(hammer2_dev) mntentry;	/* hammer2_mntlist */
 	int			wrerror;	/* Linux: a write to a volume failed, no header after it */
@@ -1229,7 +1235,7 @@ struct hammer2_dev {
 	struct shrinker		*keep_shrinker;	/* Linux: NULL, nothing is kept */
 	spinlock_t		direct_spin;	/* Linux: direct_gen and joining it */
 	int			direct_gen;	/* Linux: see hammer2_direct_wait() */
-	atomic_t		direct_out[2];
+	struct hammer2_sent	direct_out[2];
 	atomic_t		direct_copies;	/* of them, from a copy */
 	wait_queue_head_t	direct_wq;
 	struct mutex		direct_lk;	/* Linux: one wait at a time */
@@ -2017,7 +2023,9 @@ void hammer2_io_discard(hammer2_dev_t *);	/* Linux */
 void hammer2_io_push_bufs(hammer2_dev_t *);	/* Linux */
 int hammer2_bio_wait(struct bio *);	/* Linux */
 int hammer2_dev_cache_flush(struct file *);	/* Linux */
-void hammer2_dev_write_start(struct file *);	/* Linux */
+struct hammer2_sent *hammer2_sent_join(hammer2_dev_t *);	/* Linux */
+void hammer2_sent_done(struct hammer2_sent *);	/* Linux */
+void hammer2_dev_write_start(hammer2_dev_t *, struct file *);	/* Linux */
 bool hammer2_io_ahead(hammer2_dev_t *, hammer2_off_t);	/* Linux */
 hammer2_io_t *hammer2_io_direct(hammer2_dev_t *, int, hammer2_off_t);	/* Linux */
 void hammer2_io_direct_done(hammer2_io_t *);	/* Linux */

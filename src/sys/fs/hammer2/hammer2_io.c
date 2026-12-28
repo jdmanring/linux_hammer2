@@ -418,6 +418,7 @@ hammer2_dev_cache_flush(struct file *bdev_file)
 static void
 hammer2_dev_write_done(struct bio *bio)
 {
+	struct hammer2_sent *sent = bio->bi_private;
 	int error = blk_status_to_errno(bio->bi_status);
 	struct buffer_head *bh, *head;
 	struct folio_iter fi;
@@ -447,12 +448,13 @@ hammer2_dev_write_done(struct bio *bio)
 			folio_end_writeback(fi.folio);
 	}
 	bio_put(bio);
+	hammer2_sent_done(sent);
 }
 
 /* Linux: add a range of a folio under writeback to the bio being filled */
 static struct bio *
-hammer2_dev_write_add(struct bio *bio, struct block_device *bdev,
-    struct folio *folio, size_t off, size_t len)
+hammer2_dev_write_add(hammer2_dev_t *hmp, struct bio *bio,
+    struct block_device *bdev, struct folio *folio, size_t off, size_t len)
 {
 	sector_t sector = (folio_pos(folio) + off) >> SECTOR_SHIFT;
 
@@ -466,6 +468,7 @@ hammer2_dev_write_add(struct bio *bio, struct block_device *bdev,
 		    REQ_OP_WRITE | REQ_SYNC | REQ_IDLE, GFP_NOIO);
 		bio->bi_iter.bi_sector = sector;
 		bio->bi_end_io = hammer2_dev_write_done;
+		bio->bi_private = hammer2_sent_join(hmp);
 		bio_add_folio_nofail(bio, folio, len, off);
 	}
 	return (bio);
@@ -483,9 +486,12 @@ hammer2_dev_write_add(struct bio *bio, struct block_device *bdev,
  * The folio's lock and its writeback bit keep the flusher's pass over the
  * same mapping and try_to_free_buffers() away from the buffers, so they
  * are not locked one by one.
+ *
+ * Each of them joins the generation hammer2_direct_wait() waits for, so
+ * the commit sleeps once for all it has sent and not once a folio.
  */
 void
-hammer2_dev_write_start(struct file *bdev_file)
+hammer2_dev_write_start(hammer2_dev_t *hmp, struct file *bdev_file)
 {
 	struct address_space *mapping = bdev_file->f_mapping;
 	struct block_device *bdev = file_bdev(bdev_file);
@@ -524,7 +530,8 @@ hammer2_dev_write_start(struct file *bdev_file)
 		if (end == 0) {
 			folio_end_writeback(folio);
 		} else if (head == NULL) {
-			bio = hammer2_dev_write_add(bio, bdev, folio, 0, size);
+			bio = hammer2_dev_write_add(hmp, bio, bdev, folio,
+			    0, size);
 		} else {
 			/* bh is the end of a run that began at off. */
 			bh = head;
@@ -536,14 +543,14 @@ hammer2_dev_write_start(struct file *bdev_file)
 					end = min(bh_offset(bh) + bh->b_size,
 					    size);
 				} else if (end) {
-					bio = hammer2_dev_write_add(bio, bdev,
-					    folio, off, end - off);
+					bio = hammer2_dev_write_add(hmp, bio,
+					    bdev, folio, off, end - off);
 					end = 0;
 				}
 			} while ((bh = bh->b_this_page) != head);
 			if (end)
-				bio = hammer2_dev_write_add(bio, bdev, folio,
-				    off, end - off);
+				bio = hammer2_dev_write_add(hmp, bio, bdev,
+				    folio, off, end - off);
 		}
 		folio_unlock(folio);
 	}

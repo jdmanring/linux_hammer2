@@ -1141,7 +1141,7 @@ struct hammer2_wr {
 	struct llist_node node;
 	hammer2_io_t *dio;
 	struct folio *copy;	/* what is written, or NULL: the file's folio */
-	int gen;
+	struct hammer2_sent *sent;	/* the generation it joined */
 #if defined(HAMMER2_LOCKDEBUG)
 	struct delayed_work hold;	/* hammer2_direct_hold_ms */
 #endif
@@ -1154,9 +1154,37 @@ hammer2_direct_init(hammer2_dev_t *hmp)
 {
 	spin_lock_init(&hmp->direct_spin);
 	init_waitqueue_head(&hmp->direct_wq);
+	init_waitqueue_head(&hmp->direct_out[0].wq);
+	init_waitqueue_head(&hmp->direct_out[1].wq);
 	mutex_init(&hmp->direct_lk);
 	init_llist_head(&hmp->direct_done);
 	INIT_WORK(&hmp->direct_work, hammer2_direct_work_fn);
+}
+
+/* Linux: one write more in the generation of now. */
+struct hammer2_sent *
+hammer2_sent_join(hammer2_dev_t *hmp)
+{
+	struct hammer2_sent *sent;
+
+	spin_lock(&hmp->direct_spin);
+	sent = &hmp->direct_out[hmp->direct_gen];
+	atomic_inc(&sent->count);
+	spin_unlock(&hmp->direct_spin);
+	return (sent);
+}
+
+/*
+ * Linux: one of them is done.  The device may go once its generation is
+ * empty; the grace period ahead of its free covers the wake.
+ */
+void
+hammer2_sent_done(struct hammer2_sent *sent)
+{
+	rcu_read_lock();
+	if (atomic_dec_and_test(&sent->count))
+		wake_up_all(&sent->wq);
+	rcu_read_unlock();
 }
 
 /*
@@ -1178,7 +1206,8 @@ hammer2_direct_wait(hammer2_dev_t *hmp)
 	gen = hmp->direct_gen;
 	hmp->direct_gen = gen ^ 1;
 	spin_unlock(&hmp->direct_spin);
-	wait_event(hmp->direct_wq, atomic_read(&hmp->direct_out[gen]) == 0);
+	wait_event(hmp->direct_out[gen].wq,
+	    atomic_read(&hmp->direct_out[gen].count) == 0);
 	mutex_unlock(&hmp->direct_lk);
 }
 
@@ -1210,7 +1239,7 @@ hammer2_direct_work_fn(struct work_struct *work)
 
 /*
  * Linux: wr is the worker's once it is on the list, and hmp may go once the
- * generation is empty; the grace period ahead of its free covers the wake.
+ * generation is empty (hammer2_sent_done()).
  */
 static void
 hammer2_direct_end_io(struct bio *bio)
@@ -1219,7 +1248,7 @@ hammer2_direct_end_io(struct bio *bio)
 	struct folio_iter fi;
 	struct folio *folio;
 	hammer2_dev_t *hmp = wr->dio->hmp;
-	int gen = wr->gen;
+	struct hammer2_sent *sent = wr->sent;
 
 	bio_first_folio(&fi, bio, 0);
 	folio = fi.folio;
@@ -1231,12 +1260,9 @@ hammer2_direct_end_io(struct bio *bio)
 	}
 	if (wr->copy == NULL)
 		hammer2_folio_write_done(folio, fi.offset);
-	rcu_read_lock();
 	if (llist_add(&wr->node, &hmp->direct_done))
 		queue_work(hammer2_ra_wq, &hmp->direct_work);
-	if (atomic_dec_and_test(&hmp->direct_out[gen]))
-		wake_up_all(&hmp->direct_wq);
-	rcu_read_unlock();
+	hammer2_sent_done(sent);
 }
 
 /*
@@ -1423,10 +1449,7 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 	wr->bio.bi_iter.bi_sector = (pbase + off - dio->dbase) >> SECTOR_SHIFT;
 	bio_add_folio_nofail(&wr->bio, virt_to_folio(data), len,
 	    offset_in_folio(virt_to_folio(data), data + off));
-	spin_lock(&hmp->direct_spin);
-	wr->gen = hmp->direct_gen;
-	atomic_inc(&hmp->direct_out[wr->gen]);
-	spin_unlock(&hmp->direct_spin);
+	wr->sent = hammer2_sent_join(hmp);
 	wrp->wr = wr;
 	return (true);
 }
