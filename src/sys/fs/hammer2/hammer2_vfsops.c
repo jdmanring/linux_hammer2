@@ -6391,6 +6391,7 @@ hammer2_module_exit(void)
 	destroy_workqueue(hammer2_ra_wq);
 	hammer2_ra_wq = NULL;
 	hammer2_zlib_exit();
+	hammer2_lz4_exit();
 	hammer2_lk_destroy(&hammer2_mntlk);
 
 	/*
