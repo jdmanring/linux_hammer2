@@ -432,7 +432,7 @@
 # record a pruned pass is fed, the more pass's: refused, which ends that
 # call and not the link, as every refused feed does; that pass unverified
 # and adopting nothing, and the pass after it pruning again below the
-# generation the first pass adopted, and verifying.
+# generation adopted before it, and verifying.
 #
 # H2_WIRE_PRUNE=1 runs lever 2 over the wire under H2_WIRE_PASS=1: A's fill
 # gains the 5000-file bulk, so its inode index holds indirect blocks a later
@@ -1456,12 +1456,12 @@ hook)	echo 3 > $P/sync_veto_hook || { echo "wire: COULD-NOT-RUN: the module has 
 read)	echo "prune-$(sh /tmp/kmsg-stream.sh --end $K)"
 	echo "prune-lines $(klog 'syncsnap: prune clindex')"
 	echo "prune-eligible $(klog 'syncsnap: prune clindex .* eligible ')"
-	echo "prune-pruning $(klog 'syncsnap: pruning clindex')"
+	echo "prune-pruning $(klog 'syncsnap: pruning clindex')"; echo "prune-off $(klog 'syncsnap: prune off clindex')"
 	echo "prune-first $(kl | grep -m1 'syncsnap: prune clindex' | sed 's/.*syncsnap: prune clindex [0-9]* //')"
 	# HAMMER2_SNAPGEN_REMOTE is 0x0002, the last hex digit's second bit
 	echo "prune-remote $(kl | grep 'syncsnap: prune clindex' | grep -c ' veto [0-9a-f][0-9a-f][0-9a-f][2367abef] ')"
-	# the pass after the first unverified one, under the range retype
-	echo "prune-after-unverified $(kl | sed -n '/syncsnap: unverified clindex/,$p' | grep -m1 'syncsnap: prune clindex' | sed 's/.*syncsnap: prune clindex [0-9]* //')"
+	# under the range retype: the pass after the first unverified one, and the last generation adopted before it
+	echo "prune-adopted $(kl | awk '/syncsnap: prune clindex/ { for (i = 1; i < NF; i++) if ($i == "gen") g = $(i + 1) } /syncsnap: verified clindex/ { a = g } /syncsnap: unverified clindex/ { exit } END { print a }')"; echo "prune-after-unverified $(kl | sed -n '/syncsnap: unverified clindex/,$p' | grep -m1 'syncsnap: prune clindex' | sed 's/.*syncsnap: prune clindex [0-9]* //')"
 	kl | grep 'syncsnap: ranges clindex' | awk '{ for (i = 1; i < NF; i++) { if ($i == "fed") f = $(i + 1); if ($i == "skipped") k = $(i + 1) } if ($0 ~ / snapshot fed /) { sf += f; sk += k } else lf += f } END { printf "ranges-snap-fed %d\nranges-snap-skipped %d\nranges-live-fed %d\n", sf, sk, lf }'
 	echo "ranges-lines $(klog 'syncsnap: ranges clindex')"
 	# round 1 of each snapshot pass after the idle stamp, summed
@@ -5483,14 +5483,14 @@ fi
 if [ "$RETYPE" = 2 ]; then
 	rt=$(grep -c ' retype ' "$FIXDIR/wire-run-$stamp.trace" 2>/dev/null)
 	[ "$(num "$rt" 0)" = 1 ] && [ "$(num "$(val B log-not-proxy-scanall)" 0)" = 1 ] && [ "$(num "$(val B log-scanall-notconn)" 0)" -ge 1 ] && [ "$(num "$(val B more-snap-unverified)" 0)" = 1 ]; check "control: a range record a pruned scan feeds as a data block passes the CRCs and B's pass refuses it" $? "retype lines $(num "$rt" 0), scanall not-proxy $(val B log-not-proxy-scanall), scanall ended ENOTCONN $(val B log-scanall-notconn), unverified passes $(val B more-snap-unverified)"
-	g1=$(val B prune-first); g1=${g1#* gen }; g1=${g1%% *}
-	case "$(val B prune-after-unverified)" in "eligible "*" last ${g1:-none}") true;; *) false;; esac; check "control: the refusal ends the call and not the link, and the pass after it prunes again below the first pass's generation" $? "$(val B prune-after-unverified); first pass's gen ${g1:-unread}"
+	g1=$(val B prune-adopted)
+	case "$(val B prune-after-unverified)" in "eligible "*" last ${g1:-none}") true;; *) false;; esac; check "control: the refusal ends the call and not the link, and the pass after it prunes again below the generation adopted before it" $? "$(val B prune-after-unverified); adopted ${g1:-unread}"
 fi
 if [ "$PRUNE" != 0 ]; then
-	pl=$(num "$(val B prune-lines)" 0); pe=$(num "$(val B prune-eligible)" 0); pp=$(num "$(val B prune-pruning)" 0)
+	pl=$(num "$(val B prune-lines)" 0); pe=$(num "$(val B prune-eligible)" 0); pp=$(num "$(val B prune-pruning)" 0); po=$(num "$(val B prune-off)" 0)
 	rf=$(num "$(val B ranges-snap-fed)" -1); rk=$(num "$(val B ranges-snap-skipped)" -2); rl=$(num "$(val B ranges-live-fed)" 1)
 	pr=$(num "$(val A peer-refused)" -1); pm=$(num "$(val B prune-remote)" -1)
-	pd="prune lines $pl, eligible $pe, pruning $pp, remote veto $pm; ranges fed $rf skipped $rk on snapshot passes, $rl on live; A refused $pr threshold(s); first: $(val B prune-first)"
+	pd="prune lines $pl, eligible $pe of which told not to $po, pruning $pp, remote veto $pm; ranges fed $rf skipped $rk on snapshot passes, $rl on live; A refused $pr threshold(s); first: $(val B prune-first)"
 	[ "$(val B sync-prune)" = 1 ] && [ "$pl" -ge 2 ] && [ "$rl" = 0 ]; check "prune: B runs with sync_prune set, every snapshot pass prints its prune line and no live pass is fed a range" $? "$pd"
 	case "$(val B prune-first)" in "unpruned "*" last 0000000000000000") true;; *) false;; esac; check "prune: the first pass is unpruned, with no generation adopted" $? "$(val B prune-first)"
 	# The premise of the next: the live pass the first pass's stamp brings
@@ -5499,7 +5499,7 @@ if [ "$PRUNE" != 0 ]; then
 	# Five files and their directory, at least one key each.
 	[ "$(num "$(val B prune-more-acted)" 0)" -ge 5 ]; check "prune: the snapshot passes after it carry the more set, at least one key a file" $? "round 1 acted $(val B prune-more-acted) over $(val B prune-more-passes) pass(es) begun after the stamp"
 	case $PRUNE in
-	1)	[ "$pe" -ge 1 ] && [ "$pp" = "$pe" ] && [ "$rf" -gt 0 ] && [ "$rf" = "$rk" ] && [ "$pr" = 0 ]
+	1)	[ "$pp" -ge 1 ] && [ "$pp" = $((pe - po)) ] && [ "$rf" -gt 0 ] && [ "$rf" = "$rk" ] && [ "$pr" = 0 ]
 		check "prune: the more pass prunes below the candidate A sent, A feeds range records and B skips every one" $? "$pd"
 		set -- $(val B prune-audit)
 		[ "$(val B sync-prune-k)" = 1 ] && [ "$(num "$1" 0)" -ge 1 ] && [ "$(num "$2" 1)" = 0 ] && [ "$(num "$3" 1)" = 0 ] && [ "$(num "$4" 1)" = 0 ] && [ "$(num "$5" 1)" = 0 ]
