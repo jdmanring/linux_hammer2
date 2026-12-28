@@ -1445,10 +1445,10 @@ idle)	# A snapshot pass stamps the slave's root with the snapshot's tid,
 	# to the live tid (doc/SYNC_DESIGN.md, "The idle stamp pass stays").
 	# A set written on the master while that pass runs is copied by it,
 	# and the pruned pass after it then has nothing to carry.  An idle
-	# line reading the two roots equal is the stamp done, and the next
-	# poll is 5 s off, clear of the write; the marker bounds its passes.
+	# line reading the two roots equal is the stamp done, and the next poll
+	# is 5 s off.  A copy's second pass is whole too: 130 s on a busy host.
 	li=$(kl | wc -l); n=0
-	until kl | tail -n +$((li + 1)) | awk '/syncsnap: idle clindex/ { for (i = 1; i <= NF; i++) { if ($i == "master") m = $(i + 1); if ($i == "slave") v = $(i + 1) } if (m == v) { f = 1; exit } } END { exit !f }' || [ $n -ge 60 ]; do sleep 1; n=$((n + 1)); done
+	until kl | tail -n +$((li + 1)) | awk '/syncsnap: idle clindex/ { for (i = 1; i <= NF; i++) { if ($i == "master") m = $(i + 1); if ($i == "slave") v = $(i + 1) } if (m == v) { f = 1; exit } } END { exit !f }' || [ $n -ge 300 ]; do sleep 1; n=$((n + 1)); done
 	echo "h2probe: prune idle stamp done" > /dev/kmsg
 	echo "prune-idle-wait $n";;
 hook)	echo 3 > $P/sync_veto_hook || { echo "wire: COULD-NOT-RUN: the module has no sync_veto_hook" >&2; exit 2; }
@@ -5495,7 +5495,7 @@ if [ "$PRUNE" != 0 ]; then
 	case "$(val B prune-first)" in "unpruned "*" last 0000000000000000") true;; *) false;; esac; check "prune: the first pass is unpruned, with no generation adopted" $? "$(val B prune-first)"
 	# The premise of the next: the live pass the first pass's stamp brings
 	# had run before the more set was written, so a snapshot pass carries it.
-	[ "$(num "$(val B prune-idle-wait)" 60)" -lt 60 ]; check "prune: B's idle stamp ran before the more set was written" $? "roots equal after $(val B prune-idle-wait) s of a 60 s bound"
+	[ "$(num "$(val B prune-idle-wait)" 300)" -lt 300 ]; check "prune: B's idle stamp ran before the more set was written" $? "roots equal after $(val B prune-idle-wait) s of a 300 s bound"
 	# Five files and their directory, at least one key each.
 	[ "$(num "$(val B prune-more-acted)" 0)" -ge 5 ]; check "prune: the snapshot passes after it carry the more set, at least one key a file" $? "round 1 acted $(val B prune-more-acted) over $(val B prune-more-passes) pass(es) begun after the stamp"
 	case $PRUNE in
