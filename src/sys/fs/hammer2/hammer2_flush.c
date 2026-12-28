@@ -415,6 +415,48 @@ hammer2_flush(hammer2_chain_t *chain, int flags)
 	return (info.error);
 }
 
+/*
+ * Linux: hammer2_icrc32() over the header but its last word.  A commit changes
+ * its two ends and not the 56 KiB between them, which the code went over again
+ * at every fsync(2).  A CRC is linear: over the middle it is what it is of the
+ * middle begun at 0, xor what the state ahead of it becomes over as many
+ * zeros, which is the xor of what each of its bits becomes.  Both are kept
+ * until a row changes.  The volume data lock is held.
+ */
+static uint32_t
+hammer2_volhdr_icrc(hammer2_dev_t *hmp)
+{
+	const char *vol = (const char *)&hmp->voldata;
+	const char *zero = page_address(ZERO_PAGE(0));
+	const int last = HAMMER2_VOLUME_BYTES - HAMMER2_VOLHDR_END;
+	uint32_t crc, mid;
+	int i, off;
+
+	if (hmp->volmid_gen != hmp->volrow_gen) {
+		hmp->volmid_crc = crc32c(0, vol + HAMMER2_VOLHDR_END,
+		    last - HAMMER2_VOLHDR_END);
+		for (i = 0; i < 32; ++i) {
+			crc = 1U << i;
+			for (off = HAMMER2_VOLHDR_END; off < last;
+			    off += HAMMER2_VOLHDR_END)
+				crc = crc32c(crc, zero, HAMMER2_VOLHDR_END);
+			hmp->volmid_shift[i] = crc;
+		}
+		hmp->volmid_gen = hmp->volrow_gen;
+	}
+	crc = crc32c(~0U, vol, HAMMER2_VOLHDR_END);
+	mid = hmp->volmid_crc;
+	for (i = 0; i < 32; ++i)
+		mid ^= hmp->volmid_shift[i] & -(crc >> i & 1);
+	crc = ~crc32c(mid, vol + last, HAMMER2_VOLUME_ICRCVH_SIZE - last);
+#if defined(HAMMER2_LOCKDEBUG)
+	WARN_ONCE(crc != hammer2_icrc32(vol, HAMMER2_VOLUME_ICRCVH_SIZE),
+	    "hammer2: the volume header's check code is not its own\n");
+#endif
+
+	return (crc);
+}
+
 /* Linux: a volume header, or its two ends where the rows are the same. */
 static void
 hammer2_volhdr_copy(hammer2_volume_data_t *dst,
@@ -816,9 +858,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			    HAMMER2_VOLUME_ICRC0_OFF,
 			    HAMMER2_VOLUME_ICRC0_SIZE);
 			hmp->voldata.icrc_volheader =
-			    hammer2_icrc32((char *)&hmp->voldata +
-			    HAMMER2_VOLUME_ICRCVH_OFF,
-			    HAMMER2_VOLUME_ICRCVH_SIZE);
+			    hammer2_volhdr_icrc(hmp);	/* Linux */
 			debug_hprintf("sync volhdr %016llx %016llx\n",
 			    (long long)hmp->voldata.mirror_tid,
 			    (long long)hmp->vchain.bref.mirror_tid);

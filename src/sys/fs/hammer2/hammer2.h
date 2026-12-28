@@ -1211,6 +1211,9 @@ struct hammer2_dev {
 	uint64_t		volrow_gen;
 	uint64_t		volsync_gen;
 	uint64_t		volhdr_gen[HAMMER2_NUM_VOLHDRS];
+	uint64_t		volmid_gen;	/* Linux: the rows volmid_crc is of */
+	uint32_t		volmid_crc;	/* Linux: hammer2_volhdr_icrc() */
+	uint32_t		volmid_shift[32];	/* Linux */
 	hammer2_volume_t	volumes[HAMMER2_MAX_VOLUMES]; /* list of volumes */
 	hammer2_off_t		total_size;	/* total size of volumes */
 	uint32_t		hflags;		/* HMNT2 flags applicable to device */
