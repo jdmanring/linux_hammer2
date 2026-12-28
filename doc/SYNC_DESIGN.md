@@ -768,9 +768,9 @@ root chain (`:1074`, `hammer2_ioctl.c:1442-1447`) and no root key. Under these a
 equal: the source is the snapshot, and the thread's round-1 writes touch
 the keys it acted on and the indirect blocks and root above them, while
 a move of a key between indirect blocks keeps the leaf's bref, its
-`modify_tid` included (the collapse, `hammer2_chain.c:5081-5082`; an
+`modify_tid` included (the collapse, `hammer2_chain.c:5091-5092`; an
 indirect block's creation, by its rename and the deletion ahead of it,
-`:4751`; the reconnect of an existing chain, `:3888-3889`), so a root scan's comparison of a leaf
+`:4761`; the reconnect of an existing chain, `:3898-3899`), so a root scan's comparison of a leaf
 reads the same. This is the lease's replica, which mounts for the pass
 alone; locally the condition is never met, and the local shapes keep
 the carried round unless the debug build's `sync_assert_cn` asserts it.
@@ -1004,7 +1004,7 @@ source before it was applied, and no lever-2 code precedes it.
 
    Why the window after the cut needs no leg: the generation is read
    equal at the cut and after the copy, so every chain modified in
-   between is stamped `G + 1` (`hammer2_chain.c:2042`), above the
+   between is stamped `G + 1` (`hammer2_chain.c:2052`), above the
    generation `G` the pass may adopt, and every ancestor a later flush
    restamps for it is stamped at that flush's generation plus one,
    higher still. Such a chain cannot fall inside a later pass's pruned
@@ -1014,12 +1014,12 @@ source before it was applied, and no lever-2 code precedes it.
    this snapshot lacks, modified before the cut and not carried into
    the copied blockset. There are four ways to be there, one per leg:
    - still `MODIFIED`: the count sees it (incremented where the flag
-     is first set, `hammer2_chain.c:1740`, which a modify and the
+     is first set, `hammer2_chain.c:1750`, which a modify and the
      volume chain's mark both reach; decremented as the flush writes
      the chain, `hammer2_flush.c:761`). Two paths leave a chain changed with
      `MODIFIED` clear and `UPDATE` set: the dedup branch
-     (`hammer2_chain.c:1973-1976`) and a rename into a new parent
-     (`:3888-3889`, described at `hammer2_flush.c:961-963`). Both run
+     (`hammer2_chain.c:1983-1986`) and a rename into a new parent
+     (`:3898-3899`, described at `hammer2_flush.c:961-963`). Both run
      under an inode the frontend has queued, which the queue leg sees.
      That rests on a premise: every modify below an inode queues that
      inode. The port's dirty-folio fix made it hold for the write path
@@ -1263,15 +1263,15 @@ source before it was applied, and no lever-2 code precedes it.
 
 7. *The shape of the skip.* Replaces "a lookup flag carrying the prune
    threshold into the carried lookup" in "Where a skip lives".
-   `hammer2_chain_lookup()` takes no XOP (`hammer2_chain.c:3129`). The
+   `hammer2_chain_lookup()` takes no XOP (`hammer2_chain.c:3139`). The
    scan's XOP carries the threshold, and `hammer2_xop_scanall()` passes
    it to a lookup and a next variant only the scan calls (it iterates
    with both, `hammer2_xops.c:1056, 1080`, and `hammer2_chain_next()`
    re-enters the lookup), which return an indirect block whose
    `mirror_tid` is below the threshold as a range record, the way
    `LOOKUP_MATCHIND` returns one on an exact range
-   (`hammer2_chain.c:2859-2869`), instead of recursing into it
-   (`hammer2_chain.c:3095-3116`). The record travels
+   (`hammer2_chain.c:2869-2879`), instead of recursing into it
+   (`hammer2_chain.c:3105-3126`). The record travels
    through the feed and collect to the slave side, which suppresses its
    sweep inside the range. The clearing line scanall carried goes with
    the variant: the variant is selected by the threshold, not by a
@@ -1283,12 +1283,12 @@ source before it was applied, and no lever-2 code precedes it.
    As built, `hammer2_chain_lookup_core()` is the carried body with the
    threshold as a seventh argument: `hammer2_chain_lookup()` and
    `hammer2_chain_next()` pass 0, and `hammer2_chain_lookup_prune()`
-   and `hammer2_chain_next_prune()` (`hammer2_chain.c:3161`, `:3259`)
+   and `hammer2_chain_next_prune()` (`hammer2_chain.c:3171`, `:3269`)
    are the variants. The test reads the bref the lookup chose before it
    locks the chain, so a block below the threshold is locked
-   `RESOLVE_NEVER` and its data is never read (`:3015`); the same test
+   `RESOLVE_NEVER` and its data is never read (`:3025`); the same test
    at the recursion returns it with the key after its range
-   (`:3098-3110`), and a chain modified since has its `mirror_tid`
+   (`:3108-3120`), and a chain modified since has its `mirror_tid`
    raised, which the bref comparison after the lock catches. The slave
    side's arm (`hammer2_synchro.c:4022`) takes a record as the merge's
    focus. A slave key below it has taken the carried arms; a key inside
@@ -1326,7 +1326,7 @@ source before it was applied, and no lever-2 code precedes it.
    exists to expose.
 
    As built, the counter is `hammer2_prune_ranges`
-   (`hammer2_chain.c:3158`), the threshold is set at
+   (`hammer2_chain.c:3168`), the threshold is set at
    `hammer2_synchro.c:3681`, and every `hammer2_sync_pass()` prints
    `syncsnap: ranges clindex N live|snapshot fed F skipped S total T`
    (`:1104`), `fed` being the counter's move while it ran.
@@ -1343,10 +1343,10 @@ source before it was applied, and no lever-2 code precedes it.
 9. *Copy-on-write and EMERG.* Answers the review finding that the proof
    leaned on immutability without saying so. It does not: soundness
    rests on the stamp. An emergency-mode modify that cannot allocate
-   reuses the block in place (`hammer2_chain.c:1999-2003`; the
-   snapshot warning is at `:1995-1997`), and the in-place paths of
-   `:1855-1880` are guarded by `pfs_lsnap_tid`, but every successful
-   modify, in place or not, stamps the live chain (`:2042`) and sets
+   reuses the block in place (`hammer2_chain.c:2009-2013`; the
+   snapshot warning is at `:2005-2007`), and the in-place paths of
+   `:1865-1890` are guarded by `pfs_lsnap_tid`, but every successful
+   modify, in place or not, stamps the live chain (`:2052`) and sets
    `UPDATE`, so the next pass reads the changed range unpruned. A pass
    never reads a range it skipped, so an in-place change there cannot
    affect the pass that skipped it. What EMERG corrupts is the source
@@ -1409,9 +1409,9 @@ the PFS sync (`hammer2_ioctl.c:1360-1434`), and a writer that took its tid befor
 can land in snapshot N+1 under blocks whose propagated `modify_tid` sits
 below cut N, with no fixed slack bounding a stalled writer
 (`hammer2_flush.c:127-130`, `hammer2.h:1292-1301`,
-`hammer2_chain.c:2859-2869, 3095-3116, 3883-3890, 4475-4486, 5077-5082`).
+`hammer2_chain.c:2869-2879, 3105-3126, 3893-3900, 4485-4496, 5087-5092`).
 `mirror_tid` is stamped at every modify from the device's flush generation
-(`hammer2_chain.c:2042`) and is monotone per device
+(`hammer2_chain.c:2052`) and is monotone per device
 (design document, lines 299, 302-306, 332-335, 386-387).
 
 **The prune predicate and its proof.** The pass records a per-thread
@@ -1446,20 +1446,20 @@ monotonicity and double-read equality, not on exclusion. A subtree prunes only w
 `mirror_tid` is strictly below the adopted generation. Soundness rests on
 one claim: any chain modified after the last verified snapshot's
 comparison carries a `mirror_tid` above its generation. The stamp is
-`voldata.mirror_tid + 1` read at modify time (`hammer2_chain.c:2042`), and
+`voldata.mirror_tid + 1` read at modify time (`hammer2_chain.c:2052`), and
 `voldata.mirror_tid` moves only at the volume flush, monotone
 nondecreasing, so a later modify stamps strictly above a generation sampled
 before the snapshot whose comparison verified. Two halves carry the content:
 
 Source half: a `hammer2_chain_modify` restamps exactly one chain
-(`hammer2_chain.c:2042-2044`): the rename-and-reinsert helper (`:4012`),
-the destroy (`:4051`), the indirect create (`:4245`, its parent, and
-`:4507`, the new indirect block that becomes the moved chains'
+(`hammer2_chain.c:2052-2054`): the rename-and-reinsert helper (`:4022`),
+the destroy (`:4061`), the indirect create (`:4255`, its parent, and
+`:4517`, the new indirect block that becomes the moved chains'
 parent), and
 the flush-time blockmap update with mtid 0 (`hammer2_flush.c:1059`) each
-restamp the immediate parent, and the collapse (`hammer2_chain.c:4963`)
+restamp the immediate parent, and the collapse (`hammer2_chain.c:4973`)
 likewise. Higher ancestors follow only through flush propagation: every
-modify sets UPDATE (`hammer2_chain.c:1901-1903`), and flushing a child
+modify sets UPDATE (`hammer2_chain.c:1911-1913`), and flushing a child
 modifies its parent with mtid 0 (`hammer2_flush.c:1059`). A below-threshold
 range root therefore proves no *flushed* structural change below it since
 the generation was adopted; a destroy two levels down in-window does not
@@ -1474,7 +1474,7 @@ re-dirtied mid-flush (`:4769-4799`) restarts the flush (`:5334-5351`), and
 anything still queued or requeued when the sync returns leaves observable
 residue in the PFS queues; anything dirtied with no queue entry still
 keeps the module-wide `hammer2_count_chain_modified` above zero
-(incremented where the flag is first set, `hammer2_chain.c:1740`,
+(incremented where the flag is first set, `hammer2_chain.c:1750`,
 decremented as the flush clears MODIFIED, `hammer2_flush.c:760-761`). The snapshot
 helper already syncs before it cuts (`hammer2_ioctl.c:1363-1441`); lever 2
 reads every leg at the cut, as absolute values, and prunes nothing on any
@@ -1501,9 +1501,9 @@ slave-side test is the half the local shape can fail while the source
 half holds.
 
 **Where a skip lives.** Indirect blocks recurse inside the carried lookup
-(`hammer2_chain.c:3095-3116`), which every frontend path shares, and
+(`hammer2_chain.c:3105-3126`), which every frontend path shares, and
 `LOOKUP_MATCHIND` returns an indirect block only on an exact range
-(`:2859-2869`). The skip is a lookup and next variant that only the
+(`:2869-2879`). The skip is a lookup and next variant that only the
 scan calls, selected by the threshold the scan's XOP carries
 (amendment, item 7), and the frontend gates and `xfstests.sh` join the
 readings since the variant shares the carried lookup's body. The forced
@@ -1621,7 +1621,7 @@ flush's ancestor restamp is named and XXX-marked. As built the skip
 reads `mirror_tid`, not `modify_tid`, and the restamp it depends on is
 the parent's modify for each child flushed into it, where the mark sits
 (`hammer2_flush.c:1059`, which sets `mirror_tid` at
-`hammer2_chain.c:2042`). Dillon's "skipping
+`hammer2_chain.c:2052`). Dillon's "skipping
 elements with matching modify_tids" (design document lines 341-342)
 relies on a syncing node raising `modify_tid` only when the whole
 sub-hierarchy is synchronized (lines 326-329, 320-322, 337-339), which the
@@ -1629,7 +1629,7 @@ port's flush does not do; a generation cut is a different mechanism, and
 the section states so rather than claiming his premise.
 
 **The destroy bound and the resumed segment.** A destroy marks its parent
-modified at its own tid (`hammer2_chain.c:4051`), restamping the parent,
+modified at its own tid (`hammer2_chain.c:4061`), restamping the parent,
 with higher ancestors following only at flush time (see the source half
 above). A below-threshold root therefore holds no *flushed* insert or
 destroy since the last verification and needs no tombstone feed for keys
