@@ -2882,14 +2882,14 @@ takes nearly twice its size. Such a block, within a fifth of the next step
 down, is tried a second time by the kernel's LZ4 HC at level 4, which writes
 the same format. It takes several times the work, so it runs where nobody
 waits: in the flusher's round for old data, and in the syncer's own round when
-no program asked for one. The syncer's round commits in batches, and a batch
-starts a file's data by `filemap_flush()` ahead of the waited call an
-`fsync(2)` makes, or `hammer2_writepages()` could not tell the two apart. An
-`fsync(2)`, a `sync(2)` and a writer held back over the dirty limit do not
-start it. One that arrives while such a round runs waits for the blocks the
-round has taken, second try included, and a `sync(2)` beside the syncer's round
-cannot be told from it by the kernel's writeback, so its blocks may get the
-second try as well.
+no program asked for one. The syncer's round starts with the files' data, by
+the kernel's `writeback_inodes_sb()`, and commits after it, so an `fsync(2)`
+beside it waits for a commit and not for the second try. A writer that asks for
+room ends the second tries of the round. An `fsync(2)`, a `sync(2)` and a
+writer held back over the dirty limit do not start it. One that arrives while
+such a round runs waits for the blocks the round has taken, second try
+included, and a `sync(2)` beside the syncer's round cannot be told from it by
+the kernel's writeback, so its blocks may get the second try as well.
 
 ## How a save compresses a block it has saved before
 
