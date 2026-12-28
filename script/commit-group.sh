@@ -103,8 +103,13 @@ cc -Wall -Wextra -O2 -static -o "$W/commit-group" test/commit-group.c || { echo 
 echo "commit-group: module $(sha256sum "$KO" | cut -c1-16), arms $ARM"
 
 # One step: $1 its name, stdin its commands, which end by printing "rc N".
+# Each begins at a mount of its own: the syncer commits 30 s after one, and a
+# commit of its between a call's return and the copy hid what the call lost.
 step() {
-	{ echo 'cd /mnt/r || exit 1'; cat; } | timeout 120 $SSH "$GUEST_SSH" sh -s > "$W/step" 2>&1
+	{ cat <<'G'; cat; } | timeout 120 $SSH "$GUEST_SSH" sh -s > "$W/step" 2>&1
+i=0; while pidof xfs_io > /dev/null; do [ $i -lt 60 ] || { echo "the step before did not end"; exit 1; }; sleep 1; i=$((i+1)); done
+umount /mnt/r && mount -t hammer2 /dev/disk/by-id/virtio-H2GRP@ROOT /mnt/r && cd /mnt/r || { echo "no mount of its own"; exit 1; }
+G
 	[ $? != 124 ] || { check "step $1 ends" 1 "not in 120 s"; cnr "step $1 hangs"; }
 	rc=$(sed -n 's/^rc \([0-9]*\)$/\1/p' "$W/step")
 	[ -n "$rc" ] || cnr "step $1: $(tail -n 1 "$W/step")"
