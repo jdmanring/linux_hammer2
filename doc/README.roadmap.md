@@ -889,9 +889,9 @@ when it does. Criteria are still written when the step starts.
   fast device with every processor writing. The first rounds are 1.1's ("The
   order from here"); this step sets the driver beside its rivals, and its
   readings are from then on what a later version is held to. The costs known
-  at 1.0.185, in the processor's work against ext4's, are a cold read of a big
-  file, seven times, whose every block is checked here; a `sync` after many
-  small changes, seven times; a cold read of 4 KiB, two and a half; and a small
+  at 1.0.187, in the processor's work against ext4's, are a cold read of a big
+  file, five times, whose every block is checked here; a `sync` after many
+  small changes, seven times; a cold read of 4 KiB, under twice; and a small
   `fsync`, twice, with 131 KiB sent for ext4's 8. An `fsync` on a lease takes
   ten times one without. Creates did not go faster with more writers at
   1.0.182, which has not been timed since. Mount time after a clean unmount, a scan
