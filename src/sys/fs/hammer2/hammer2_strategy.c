@@ -1342,8 +1342,8 @@ hammer2_ra_finish(struct hammer2_ra_work *w)
 
 /*
  * Linux: check n blocks side by side.  A lane left over reads the first
- * block again, and from three blocks on that is still less than one at a
- * time.  A block not found good here is looked at alone by its finish.
+ * block again, which HAMMER2_XXH_LANES_MIN blocks pay for.  A block not
+ * found good here is looked at alone by its finish.
  */
 static void
 hammer2_ra_direct_check(struct hammer2_ra_work **peer, unsigned int n)
@@ -1360,7 +1360,7 @@ hammer2_ra_direct_check(struct hammer2_ra_work **peer, unsigned int n)
 		    folio_size(peer[i]->folio) >= HAMMER2_PBUFSIZE)
 			lane[nlane++] = peer[i];
 	}
-	if (nlane < 3)
+	if (nlane < HAMMER2_XXH_LANES_MIN)
 		return;
 	for (i = 0; i < HAMMER2_XXH_LANES; i++)
 		run[i] = hammer2_ra_block(lane[i < nlane ? i : 0]);

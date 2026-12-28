@@ -190,6 +190,7 @@ hammer2_xxh64_copy(void *dst, const void *src, size_t bytes, uint64_t seed)
  * kernel's own code uses no vector register, so none is named as changed.
  */
 #define HAMMER2_XXH_LANES	8
+#define HAMMER2_XXH_LANES_MIN	5	/* fewer runs cost less one by one */
 
 static inline bool
 hammer2_xxh64_wide(void)
