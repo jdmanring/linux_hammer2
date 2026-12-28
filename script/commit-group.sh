@@ -45,9 +45,19 @@
 #        (test/commit-group.c), the host destroys the guest at a moment that
 #        moves from round to round, and what was acknowledged is looked for.
 #
+# record The same load for H2_RECORD seconds, eight tasks a kind of change, on
+#        dm-log-writes, which records every write.  script/commit-replay.py
+#        then reads the volume as it stood after each volume header on a disk
+#        that lost its whole cache just then: some hundreds of commits where
+#        the load arm cuts at one.  Not run by default: it needs that target's
+#        module as H2_DM_LOGWRITES, built for the guest's kernel, and room for
+#        the log beside the image.  Its control lost 10 of 3,870 commits, so a
+#        run of the control that passes says little.
+#
 # Every image is read by fsck_hammer2 and h2-dangling.py. The control is a
 # module whose commit takes the marked groups whatever state the PFS is in.
-# H2_ARM ("steps load"), H2_ROUNDS (4), H2_ROOM (10), H2_KO, which must be a
+# H2_ARM ("steps load"), H2_ROUNDS (4), H2_ROOM (10), H2_RECORD (150),
+# H2_KO, which must be a
 # HAMMER2_LOCKDEBUG=1 build for the room steps. Needs one guest; exit 2 is
 # could-not-run, 1 a failure.
 set -u
@@ -61,12 +71,13 @@ IMG=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}/commit-group.i
 U=$HOME/Projects/hammer2-utils-upstream/target/release
 NEWFS=${H2_NEWFS:-$U/newfs_hammer2} FSCK=${H2_FSCK:-$U/fsck_hammer2} SHOW=${H2_SHOW:-$U/hammer2}
 [ -x "$NEWFS" ] && [ -x "$SHOW" ] && [ -x "$FSCK" ] || { echo "COULD-NOT-RUN: no hammer2-utils"; exit 2; }
-ARM=${H2_ARM:-steps load} ROUNDS=${H2_ROUNDS:-4} ROOM=${H2_ROOM:-10}
-for x in $ARM; do case $x in steps|load) ;; *) echo "COULD-NOT-RUN: no arm $x"; exit 2 ;; esac; done
-case $ROUNDS$ROOM in *[!0-9]*) echo "COULD-NOT-RUN: H2_ROUNDS and H2_ROOM are numbers"; exit 2 ;; esac
+ARM=${H2_ARM:-steps load} ROUNDS=${H2_ROUNDS:-4} ROOM=${H2_ROOM:-10} RECORD=${H2_RECORD:-150} LW=${H2_DM_LOGWRITES:-}
+for x in $ARM; do case $x in steps|load|record) ;; *) echo "COULD-NOT-RUN: no arm $x"; exit 2 ;; esac; done
+case $ROUNDS$ROOM$RECORD in *[!0-9]*) echo "COULD-NOT-RUN: H2_ROUNDS, H2_ROOM and H2_RECORD are numbers"; exit 2 ;; esac
+case " $ARM " in *" record "*) [ -f "$LW" ] || { echo "COULD-NOT-RUN: H2_DM_LOGWRITES names no module"; exit 2; } ;; esac
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=4 -o BatchMode=yes"
 W=$(mktemp -d) || exit 2
-trap 'rm -rf "$W"; rm -f "$IMG.cut" "$IMG.range" "$IMG.append" "$IMG.under"' EXIT
+trap 'rm -rf "$W"; rm -f "$IMG.cut" "$IMG.range" "$IMG.append" "$IMG.under" "$IMG.log" "$IMG.rep"' EXIT
 nc=0; nf=0; void=
 check() { nc=$((nc + 1)); if [ "$2" = 0 ]; then echo "  ok    $1"; else echo "  FAIL  $1: $3"; nf=$((nf + 1)); fi; }
 cut_power() { virsh destroy $GUEST >/dev/null 2>&1; }
@@ -304,6 +315,35 @@ while case " $ARM " in *" load "*) [ $r -le "$ROUNDS" ] ;; *) false ;; esac; do
 	down "round $r"
 	r=$((r + 1))
 done
+
+if case " $ARM " in *" record "*) ;; *) false ;; esac; then
+	image; rm -f "$IMG.log" "$IMG.rep" "$IMG".bad*; truncate -s 60G "$IMG.log" || cnr "no log image"
+	up
+	virsh attach-disk $GUEST "$IMG.log" vdc --targetbus virtio --serial H2LOG >/dev/null 2>&1 &&
+	    scp -q "$LW" "$GUEST_SSH:/tmp/dm-log-writes.ko" && $SSH "$GUEST_SSH" 'umount /mnt/r' || cnr "the log's disk or module"
+	cp --reflink=auto "$IMG" "$IMG.rep" || cnr "no copy of the image"
+	$SSH "$GUEST_SSH" sh -s "$RECORD" > "$W/rec" 2>&1 <<'G'
+d=$(readlink -f /dev/disk/by-id/virtio-H2GRP); i=0
+until l=$(readlink -e /dev/disk/by-id/virtio-H2LOG); do [ $i -lt 30 ] || { echo "no log disk"; exit 2; }; sleep 1; i=$((i+1)); done
+modprobe dm_mod; insmod /tmp/dm-log-writes.ko && dmsetup create h2lw --table "0 $(blockdev --getsz $d) log-writes $d $l" &&
+    mount -t hammer2 /dev/mapper/h2lw@ROOT /mnt/r || { echo "no recorder"; exit 2; }
+mkdir /mnt/r/w && /tmp/commit-group prep /mnt/r/w 3000 > /dev/null || { echo "prep"; exit 2; }
+/tmp/commit-group run /mnt/r/w 3000 8 8 > /tmp/out & p=$!
+sleep $1; pkill -9 -x commit-group; wait $p 2> /dev/null
+i=0; while pidof commit-group > /dev/null; do [ $i -lt 120 ] || { echo "the load does not end"; exit 2; }; sleep 1; i=$((i+1)); done
+echo "acknowledged $(grep -c '^ack' /tmp/out) stopped $(grep -c '^stopped' /tmp/out)"
+umount /mnt/r && dmsetup remove h2lw && rmmod dm_log_writes || { echo "the recorder does not end"; exit 2; }
+dmesg | grep -q 'log-writes.*\(rror\|disabl\|ran out\)' && { echo "the recorder failed"; exit 2; }
+mount -t hammer2 $d@ROOT /mnt/r && echo recorded
+G
+	s=$?; sed 's/^/  guest /' "$W/rec"
+	[ $s = 0 ] && grep -qx recorded "$W/rec" || cnr "record: $(tail -n 1 "$W/rec")"
+	grep -q '^acknowledged [1-9][0-9]* stopped 0$' "$W/rec"; check "record: changes were acknowledged and no call failed" $? "$(grep '^ack' "$W/rec")"
+	down record
+	H2_FSCK=$FSCK python3 script/commit-replay.py "$IMG.rep" "$IMG.log" "$IMG" > "$W/replay" 2>&1; s=$?
+	sed 's/^/  /' "$W/replay"; [ $s != 2 ] || cnr "replay: $(tail -n 1 "$W/replay")"
+	check "record: the volume is sound after every volume header" $s "$(tail -n 1 "$W/replay")"
+fi
 echo "commit-group: $nc check(s), $nf failed"
 [ $nf = 0 ] || exit 1
 [ -z "$void" ] || { echo "commit-group: COULD-NOT-RUN: $void" >&2; exit 2; }
