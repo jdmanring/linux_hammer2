@@ -1,8 +1,8 @@
 # image f12
 # label TEST12
 # writer dragonfly 6.4-RELEASE newfs_hammer2, f1's tree copied in by DragonFly's own kernel
-# blocks 0 dir/deep/file.txt
-# blocks 0 hello.txt
+# blocks 1 dir/deep/file.txt
+# blocks 1 hello.txt
 # link hello.txt link
 # stat 40755 1 1000 0 1024 dir
 # stat 40755 1 1000 0 1025 dir/deep

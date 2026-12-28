@@ -883,6 +883,13 @@ unnamed prototype arguments and one parenthesized `return`.
 2,133 to 2,135 with a lease member known by its link's key: two more
 `return (x);`. No category is new.
 
+2,135 to 2,137 with a bulkfree removing the files a crash left with no name:
+one typedef more, for the list the scan hands to the ioctl, and one prototype
+argument.
+
+2,137 to 2,138 with the volume header's block taken unread: the
+parenthesized `return` of `hammer2_volhdr_folio()`.
+
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded
 errno convention arriving at a new call site, which is a claim that the

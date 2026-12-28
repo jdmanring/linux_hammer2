@@ -1148,6 +1148,35 @@ done:
 }
 
 /*
+ * Linux: the locked folio of a volume header's block.  It is taken unread,
+ * since the block is written whole: a header that had left the cache was read
+ * first, and where that failed the commit was lost and the header it owed
+ * forgotten.  A larger folio holds other blocks too, and is read.
+ */
+static struct folio *
+hammer2_volhdr_folio(hammer2_dev_t *hmp, loff_t blkoff)
+{
+	struct address_space *mapping = hmp->bdev_file->f_mapping;
+	struct folio *folio;
+
+	folio = __filemap_get_folio(mapping, blkoff >> PAGE_SHIFT,
+	    FGP_LOCK | FGP_ACCESSED | FGP_CREAT | FGP_NOFS,
+	    mapping_gfp_mask(mapping));
+	if (IS_ERR(folio) || folio_test_uptodate(folio) ||
+	    folio_size(folio) <= HAMMER2_VOLUME_BYTES)
+		return (folio);
+
+	folio_unlock(folio);
+	folio_put(folio);
+	folio = read_mapping_folio(mapping, blkoff >> PAGE_SHIFT,
+	    hmp->bdev_file);
+	if (!IS_ERR(folio))
+		folio_lock(folio);
+
+	return (folio);
+}
+
+/*
  * flush helper (backend threaded)
  * Flushes chain topology for the specified inode.
  *
@@ -1401,21 +1430,22 @@ hammer2_xop_inode_flush(hammer2_xop_t *arg, void *scratch, int clindex)
 		 * the flush at once (block/blk-core.c, submit_bio_noacct()).
 		 */
 		blkoff = (loff_t)j * HAMMER2_ZONE_BYTES64;
-		folio = read_mapping_folio(hmp->bdev_file->f_mapping,
-		    blkoff >> PAGE_SHIFT, hmp->bdev_file);
-		atomic_clear_int(&hmp->vchain.flags, HAMMER2_CHAIN_VOLUMESYNC);
+		folio = hammer2_volhdr_folio(hmp, blkoff);
 		if (IS_ERR(folio)) {
-			vol_error = -PTR_ERR(folio);
+			vol_error = -PTR_ERR(folio);	/* and still owed */
 		} else if (folio_size(folio) < HAMMER2_VOLUME_BYTES) {
 			WARN_ONCE(1, "hammer2: volume header %d: folio %zu < %d\n",
 			    j, folio_size(folio), (int)HAMMER2_VOLUME_BYTES);
+			folio_unlock(folio);
 			folio_put(folio);
 			vol_error = EIO;
 		} else {
-			folio_lock(folio);
+			atomic_clear_int(&hmp->vchain.flags,
+			    HAMMER2_CHAIN_VOLUMESYNC);
 			memcpy(folio_address(folio) +
 			    offset_in_folio(folio, blkoff), &hmp->volsync,
 			    HAMMER2_VOLUME_BYTES);
+			folio_mark_uptodate(folio);
 			folio_mark_dirty(folio);
 			folio_unlock(folio);
 			folio_put(folio);

@@ -526,6 +526,7 @@ struct hammer2_inode {
 	 * inode lock into a poll with a tick of latency.
 	 */
 	hammer2_lkc_t		syncq_cv;
+	atomic64_t		wb_bytes;	/* Linux: written, not flushed */
 	hammer2_mtx_t		truncate_lock;	/* prevent truncates */
 	hammer2_spin_t		cluster_spin;	/* update cluster */
 	hammer2_cluster_t	cluster;
@@ -1726,8 +1727,16 @@ int hammer2_xop_collect(hammer2_xop_head_t *, int);
 /* hammer2_bulkfree.c */
 void hammer2_bulkfree_init(hammer2_dev_t *);
 void hammer2_bulkfree_uninit(hammer2_dev_t *);
+/* Linux: what a bulkfree scan read with no link left, for hammer2_ioctl.c */
+#define HAMMER2_NAMELESS_MAX	8000
+typedef struct hammer2_nameless {
+	int			count;
+	long			more;	/* no room for, left to the next scan */
+	hammer2_tid_t		inum[HAMMER2_NAMELESS_MAX];
+} hammer2_nameless_t;
+
 int hammer2_bulkfree_pass(hammer2_dev_t *, hammer2_chain_t *,
-    struct hammer2_ioc_bulkfree *);
+    struct hammer2_ioc_bulkfree *, hammer2_nameless_t *);	/* XXX Linux */
 
 /* hammer2_chain.c */
 int hammer2_chain_cmp(const hammer2_chain_t *, const hammer2_chain_t *);

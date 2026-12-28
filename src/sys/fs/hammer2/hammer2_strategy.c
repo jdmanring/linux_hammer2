@@ -1945,6 +1945,13 @@ done:
 	 */
 	atomic_set_int(&ip->flags, HAMMER2_INODE_MODIFIED);
 	if (error == HAMMER2_ERROR_ENOENT || error == 0) {
+		/*
+		 * Linux: for hammer2_getattr().  After the block is in the
+		 * tree, so a flush that takes the bytes back has written it,
+		 * and ahead of the end of writeback, so a stat that no
+		 * longer finds the folio tagged finds the bytes here.
+		 */
+		atomic64_add(pblksize, &ip->wb_bytes);
 		folio_end_writeback(folio);	/* XXX Linux: bufdone(bp) */
 	} else {
 		hprintf("error %08x at lbase %016llx\n",

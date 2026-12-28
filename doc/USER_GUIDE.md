@@ -408,17 +408,15 @@ has to come from a backup.
 
 A file removed while a program still has it open keeps its blocks until the
 program closes it. If the power fails in between, or in the moment after an
-ordinary remove, the file stays on the volume with no name and its blocks count
-as in use. This version has no way to give that space back: a bulkfree leaves
-it alone. No file that still has a name is affected.
+ordinary remove, the file is on the volume with no name, and its blocks count
+as in use. A bulkfree finds such files and removes them:
 
-### Archives made with `tar --sparse`
+    hammer2 bulkfree /mnt
 
-`stat` reports no blocks for a file of 512 bytes or less, and for a new file
-until the next sync, up to 30 seconds later. GNU tar takes such a file for a
-hole when it is given `--sparse` and stores zeros in its place. The file on the
-volume is whole; the archive is not. Leave `--sparse` out on this version.
-Without it `tar` reads every byte.
+The kernel log says how many it removed, and two more runs give their space
+back. It takes them from every filesystem of the volume that is mounted for
+writing. One of a cluster with a member on another host is cleaned by a
+bulkfree asked of that filesystem itself. Files that are open are left alone.
 
 ### When a volume mounts read-only and not read-write
 

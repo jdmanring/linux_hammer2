@@ -634,9 +634,17 @@ hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 		 */
 		if (chain->core.chain_count) {
 			hammer2_spin_unex(&chain->core.spin);
+			/*
+			 * XXX Linux: the lock is counted, as every other caller
+			 * of the flush has it.  The flush lets go of the chain
+			 * and takes it again, and uncounted that ended with the
+			 * lock and without the block, which a chain that is
+			 * still MODIFIED was then checked from.
+			 */
+			atomic_add_int(&chain->lockcnt, 1);
 			hammer2_flush(chain,
 			    HAMMER2_FLUSH_TOP | HAMMER2_FLUSH_ALL);
-			hammer2_mtx_unlock(&chain->lock);
+			hammer2_chain_unlock(chain);
 			return (chain); /* retry drop */
 		}
 

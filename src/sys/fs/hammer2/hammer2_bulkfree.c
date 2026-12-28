@@ -76,6 +76,7 @@ typedef struct hammer2_bulkfree_info {
 	long			list_count_max;
 	hammer2_chain_save_t	*backout; /* ins pt while backing out */
 	hammer2_dedup_t		*dedup;
+	hammer2_nameless_t	*nameless;	/* Linux: NULL past sub-loop one */
 	int			pri;
 } hammer2_bulkfree_info_t;
 
@@ -132,6 +133,23 @@ hammer2_bulkfree_scan(hammer2_chain_t *parent,
 	if (parent->bref.type == HAMMER2_BREF_TYPE_INODE &&
 	    (parent->bref.flags & HAMMER2_BREF_FLAG_PFSROOT))
 		hprintf("scanning %s\n", parent->data->ipdata.filename);
+
+	/*
+	 * XXX Linux: an inode is written with a link count of 0 while a
+	 * descriptor holds the removed file, and a crash leaves it so.  The
+	 * scan is what reads every inode; whether it is one still open is for
+	 * hammer2_ioctl_nameless() to find out.
+	 */
+	if (info->nameless && parent->error == 0 &&
+	    parent->bref.type == HAMMER2_BREF_TYPE_INODE &&
+	    (parent->bref.flags & HAMMER2_BREF_FLAG_PFSROOT) == 0 &&
+	    parent->data->ipdata.meta.nlinks == 0) {
+		if (info->nameless->count < HAMMER2_NAMELESS_MAX)
+			info->nameless->inum[info->nameless->count++] =
+			    parent->data->ipdata.meta.inum;
+		else
+			++info->nameless->more;
+	}
 
 	/*
 	 * Generally loop on the contents if we have not been flagged
@@ -415,7 +433,7 @@ hammer2_bulkfree_uninit(hammer2_dev_t *hmp)
 
 int
 hammer2_bulkfree_pass(hammer2_dev_t *hmp, hammer2_chain_t *vchain,
-    hammer2_ioc_bulkfree_t *bfi)
+    hammer2_ioc_bulkfree_t *bfi, hammer2_nameless_t *nameless)
 {
 	hammer2_bulkfree_info_t cbinfo;
 	hammer2_chain_save_t *save;
@@ -472,6 +490,7 @@ hammer2_bulkfree_pass(hammer2_dev_t *hmp, hammer2_chain_t *vchain,
 	    ~(size_t)(HAMMER2_FREEMAP_LEVELN_PSIZE - 1);
 
 	cbinfo.hmp = hmp;
+	cbinfo.nameless = nameless;	/* Linux */
 	cbinfo.bmap = hmalloc(size, M_HAMMER2, M_WAITOK | M_ZERO);
 	cbinfo.dedup = hmalloc(sizeof(*cbinfo.dedup) * HAMMER2_DEDUP_HEUR_SIZE,
 	    M_HAMMER2, M_WAITOK | M_ZERO);
@@ -606,6 +625,7 @@ hammer2_bulkfree_pass(hammer2_dev_t *hmp, hammer2_chain_t *vchain,
 			break;
 		cbinfo.sbase = cbinfo.sstop;
 		cbinfo.adj_free = 0;
+		cbinfo.nameless = NULL;		/* Linux: all read once */
 	}
 	hfree(cbinfo.bmap, M_HAMMER2, size);
 	hfree(cbinfo.dedup, M_HAMMER2,
