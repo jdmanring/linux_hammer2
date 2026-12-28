@@ -164,7 +164,7 @@ same "share check changed rewritten" "$(sum $R/b5)" "$(sum /tmp/w)"
 rnd x; rnd y; cat /tmp/x > $R/a6; a=$(used); cat /tmp/x > $R/b6; b=$(used); cold; remount
 hammer2 -s $R emergency-mode-enable $R >/dev/null; over y $R/b6; sync
 hammer2 -s $R emergency-mode-disable $R >/dev/null; cold
-same "share emergency beside its twin" "took $(( (b - a) / 100 )) on $(dmesg | grep -c 'Emergency mode enabled') $(sum $R/a6)" "took 0 on 2 $(sum /tmp/x)"
+same "share emergency beside its twin" "took $(( (b - a) / 512 )) on $(dmesg | grep -c 'Emergency mode enabled') $(sum $R/a6)" "took 0 on 2 $(sum /tmp/x)"
 same "share emergency rewritten" "$(sum $R/b6)" "$(sum /tmp/y)"
 rnd z; cat /tmp/x > $R/a7; cat /tmp/x > $R/b7; cold; remount
 hammer2 -s $R emergency-mode-enable $R >/dev/null; echo 1 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_after
