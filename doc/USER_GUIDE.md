@@ -144,6 +144,14 @@ the next pass.
 A master changed while the slave is mounted reaches the slave's media
 at the slave's unmount.
 
+A master made anew under a lost one's cluster id is another master. On
+another disk, or on the same one after a new format, its files and the lost
+one's can carry the same stamps, and the slave then keeps the old block
+and is still called verified. Delete the slave's PFS and make it again
+before it joins such a master. A master made anew on the same volume needs
+no such step since 1.0.184; before, it could stop the slave's device, and
+later writes to the cluster failed with `EIO`.
+
 A slave's trouble is not the master's answer. A block of the slave that
 fails its check code, or a change the slave refuses, leaves the call with
 what the master said (since 1.0.182; before, the read failed with `EIO`,
