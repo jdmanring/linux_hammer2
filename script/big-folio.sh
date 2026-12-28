@@ -52,6 +52,10 @@
 #   first    small files are read whole, spliced into a pipe, read by their
 #            first page alone and through a mapping, cold: their blocks must be
 #            cached a folio to each, and the first page must bring one block.
+#   zlib     eight files are written at once and read cold at once in a
+#            directory set to zlib, whose working memory is kept from block to
+#            block: every file must be as written, and they must be stored in
+#            less than 70 per cent of their size.
 #   fsx      fsx on a file of 8 MiB with calls of up to 2 MiB, beside a loop
 #            that syncs and drops the cache: every seed must pass.
 #   newer    2 MiB in the middle are written again and sent to the disk with
@@ -237,6 +241,12 @@ done; right cut
 /tmp/hammer2 snapshot $m h2place > /dev/null || echo "snapshot failed"; o=$(md5sum < $p); over t 300; sync; right snapshot
 mkdir -p /mnt/h2p; mount -t hammer2 $d@h2place /mnt/h2p && [ "$(md5sum < /mnt/h2p/n/f)" = "$o" ] && echo "the snapshot is as it was"; umount /mnt/h2p
 rm -f $p $q
+z=/dev/shm/h2zlib; mkdir $m/z $z; /tmp/hammer2 setcomp zlib $m/z > /dev/null || echo "setcomp failed"
+for k in 1 2 3 4 5 6 7 8; do seq ${k}000000 ${k}600000 > $z/$k; done
+for k in 1 2 3 4 5 6 7 8; do dd if=$z/$k of=$m/z/$k bs=1M conv=fsync 2> /dev/null & done; wait
+cold; bad=$(for k in 1 2 3 4 5 6 7 8; do cmp -s $z/$k $m/z/$k || echo $k & done | wc -l)
+echo "eight zlib files at once, wrong $bad, stored in $(($(du -sk $m/z | cut -f1) * 100 / $(du -sk --apparent-size $z | cut -f1))) per cent"
+rm -rf $z $m/z
 x=/sys/kernel/debug/failslab
 if [ -w $x/probability ]; then	# no memory for the cache's own index, under the page read alone
 	cold; cat /proc/kallsyms > /tmp/ks
@@ -346,6 +356,7 @@ lot "the head of a file brings its block and no other" "ten heads" 10 10
 lot "a small file mapped whole is cached a block to a folio" "files mapped whole" 24 26
 want "files read whole beside cached blocks are as written" 'guest files read beside cached blocks, wrong 0$'
 want "files mapped beside a cached block are as written" 'guest files mapped beside a cached block, wrong 0$'
+want "eight files written and read at once through zlib are as written, and compressed" 'guest eight zlib files at once, wrong 0, stored in [1-6][0-9] per cent$'
 want "a rewritten block reads as rewritten before its commit" 'guest written again and not committed it is same$'
 want "the vector code passed its test at the module's load" 'guest vector code refused 0$'
 want "every fsx seed passed" 'guest fsx ran [0-9]+ seeds, 0 failed, over [1-9][0-9]* large folios$'
