@@ -39619,3 +39619,77 @@ The seven, with debug twins of the first ones, ran again at `18c8498b`, whose dr
 
 `test-fixtures.sh` and `test-enospc.sh` ran once more there on both kernels, since the last fix came after
 their runs in the list: 4 jobs, all as predicted (`run-gates`).
+
+## A block count of zero, and files a crash left with no name, 2026-12-27
+
+Two faults older than any release here, and three found by reading beside them
+(1.0.183). Expected readings were written first (`p8-notes/blocks0/expected.md`,
+`p8-notes/orphan/plan.md`, `p8-notes/older/expected.md`).
+
+**A file written back and not yet committed had no blocks.** `stat(2)` took the
+larger of the inode's committed byte count and the bytes still dirty or under
+writeback. A file the kernel's flusher had written and no sync had flushed was
+in neither, and read 0 blocks for up to the syncer's 30 seconds. GNU tar 1.35
+with `--sparse` takes a file of 0 blocks for one hole, so its archive held
+zeros. A file of up to 512 bytes, which lives in its inode, read 0 for good.
+The file on the volume was whole each time; the copy was not. `a5e98671` counts
+what writeback has written since the inode's last flush, `120f7c39` counts a
+file kept in its inode as ext4 counts inline data.
+
+| module | `seek-matrix.sh` with its window step | `test-fixtures.sh` |
+|---|---|---|
+| `120f7c39`, debug and KASAN | 159 checks, 0 failed in each | 43 block counts read, 0 failures in each |
+| `08b47289`, before it, debug | 6 of 159 checks fail, each a block count of 0 | 8 of the manifests fail, those with a file kept in its inode |
+
+xfstests' generic/614 passes on the debug kernel; 615 and 729 did not run.
+
+**A file removed while a program held it open kept its blocks after a power
+cut.** Its inode stays until the last descriptor closes, and a sync before that
+writes it with a link count of 0. After a cut no entry names it, a mount does
+not look for it, and a bulkfree saw its blocks in use. DragonFly has the same,
+read and not run. 20 of 20 such files were left by 1.0.181 and by 1.0.182. The
+same state can be reached with nothing held open, between the end of a removal
+and the kernel's last `iput()`: with that gap stretched to 20 ms, 91 of 100
+commits of 1.0.181 held one and 85 of 100 of 1.0.182's source. Unstretched, 0
+of 387 commits did.
+
+`9b74d348`: the bulkfree scan, which reads every inode, notes those with no
+link, and each PFS mounted from the device removes those of its own that
+nothing in memory holds. No format changes and nothing runs at a mount.
+`script/nameless.sh` cuts the power over such files in two PFSs:
+
+| module | debug | KASAN |
+|---|---|---|
+| tip | 9 checks, 0 failed: 26 files removed, 25,600 KiB free again, three files still open whole | 9, 0 |
+| the parent | 4 failed | not run |
+| the test for a file still open taken out | 2 failed: 29 removed, the three open files changed | not run |
+
+The first review found that the removal asked the superblock alone whether a
+file system may be written, where one waiting for its lease says so by its own
+flag; `8b9dad80` asks both. No run drives that window.
+
+**The volume header's block was read before it was written whole.** Where that
+read failed, the `fsync` answered `EIO`, and forgot that a header was owed.
+`5ad04892` takes the block unread. `fsync-errseq.sh` fails the reads of that
+block alone (`7641d302`): 59 checks, 0 failed on both kernels, and on the
+module before it the two of that step fail.
+
+**Two with no run that fails without them.** `12e96f4e`: a write whose folio
+had left the page cache under it handed `EAGAIN` to the program; it looks the
+folio up again. `56ae6f43`: the last drop of a chain with no parent flushed it
+under a lock its count did not hold. No path in this tree is known to leave
+such a chain modified; a later change to the sync had one, and both of its
+crashes were at this place. DragonFly and the three ports have the same call,
+and the note for upstream is beside the other two under `doc/upstream/`.
+
+Read again at the tip on debug and KASAN: `refused-writes.sh`, `nameless.sh`,
+`fsync-errseq.sh`, `test-enospc.sh` and `test-fixtures.sh`, 0 failed in each;
+on debug alone `ioctl-remote.sh` 131 checks, `storm.sh` and
+`bulkfree.sh`, 0 failed.
+
+The first run of `fsync-errseq.sh` failed two checks on the fixed module, both
+the script's: it looked for a kernel line as a plain build prints it and the
+module was an assertion build's (`e79e2289`). Two rounds of independent review
+read the commits (`p8-notes/orphan/review1.md`, `review2.md`, dispositions
+beside them). The first found the two things `8b9dad80` answers, the second
+nothing that held.
