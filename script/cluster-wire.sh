@@ -4674,12 +4674,12 @@ if [ "$LEASE" != 0 ]; then
 		long)
 			[ "$(val "$LL" fb-rc)" = 0 ] && [ "$(num "$(val "$LL" fb-mib)" 0)" = "$LONG" ] && [ "$(val "$LL" fb-fs-rc)" = 0 ]; check "long: L's fsync of a file whose blocks take longer than one request's bound to cross returns 0" $? "${LL:-?} rc $(val "$LL" fb-rc), $(val "$LL" fb-mib) MiB; fsync rc $(val "$LL" fb-fs-rc) '$(val "$LL" fb-fs-err)' in $(val "$LL" fb-fs-ms) ms"
 			# the scans L served of the inode that sent the most: how
-			# many, the longest, the largest, the errors, and the ms of
-			# the first walk of the whole file, which is the premise
-			set -- $(sed -n 's/.*H2 SERVE scanall inum=\([0-9a-f]*\) fed=[0-9]* bytes=\([0-9]*\) error=\([0-9a-f]*\).* ms=\([0-9]*\)$/\1 \2 \3 \4/p' "$FIXDIR/wire-run-$stamp-$(printf %s "$LL" | tr AB ab).klog" 2>/dev/null |
-			    awk -v file=$((LONG * 1048576)) '{ b[$1] += $2; if (w[$1] < file) { w[$1] += $2; t[$1] += $4 } n[$1]++; if ($4 > m[$1]) m[$1] = $4; if ($2 > z[$1]) z[$1] = $2; if ($3 !~ /^0+$/) e[$1]++ }
+			# many, the longest, the largest, the errors, and the ms the
+			# whole file took to cross once, by the log's clock: the premise
+			set -- $(sed -n 's/.*\[ *\([0-9.]*\)\] H2 SERVE scanall inum=\([0-9a-f]*\) fed=[0-9]* bytes=\([0-9]*\) error=\([0-9a-f]*\).* ms=\([0-9]*\)$/\2 \3 \4 \5 \1/p' "$FIXDIR/wire-run-$stamp-$(printf %s "$LL" | tr AB ab).klog" 2>/dev/null |
+			    awk -v file=$((LONG * 1048576)) '{ b[$1] += $2; if (!($1 in f)) f[$1] = $5 * 1000 - $4; if (w[$1] < file) { w[$1] += $2; t[$1] = int($5 * 1000 - f[$1]) } n[$1]++; if ($4 > m[$1]) m[$1] = $4; if ($2 > z[$1]) z[$1] = $2; if ($3 !~ /^0+$/) e[$1]++ }
 			    END { for (i in b) if (b[i] > b[k]) k = i; if (k != "") print n[k], m[k], z[k], e[k] + 0, t[k] }')
-			[ $# = 5 ] && [ "$5" -gt 10000 ]; check "long: the file took longer than remote_timeout_ms to serve once, the premise" $? "${5:-none} ms over its first $LONG MiB served"
+			[ $# = 5 ] && [ "$5" -gt 10000 ]; check "long: the file took longer than remote_timeout_ms to cross once, the premise" $? "${5:-none} ms over its first $LONG MiB served"
 			[ $# = 5 ] && [ "$1" -ge $((LONG / 5)) ] && [ "$2" -lt 10000 ] && [ "$3" -le 4259840 ] && [ "$4" = 0 ]; check "long: L served it in pieces of 4 MiB, every one inside the bound" $? "${1:-no} scan(s), the longest ${2:-none} ms, the largest ${3:-none} bytes, ${4:-none} ended in error"
 			fingerprint "$FIXDIR/wire-a.img" > "$W/fp.a"; fingerprint "$FIXDIR/wire-b.img" > "$W/fp.b"
 			cp "$W/fp.a" "$FIXDIR/wire-run-$stamp-fp-a.txt"; cp "$W/fp.b" "$FIXDIR/wire-run-$stamp-fp-b.txt"
