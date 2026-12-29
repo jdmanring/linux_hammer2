@@ -1207,6 +1207,7 @@ void
 hammer2_direct_init(hammer2_dev_t *hmp)
 {
 	spin_lock_init(&hmp->direct_spin);
+	spin_lock_init(&hmp->rate_spin);
 	init_waitqueue_head(&hmp->direct_wq);
 	INIT_KFIFO(hmp->direct_fifo);
 	spin_lock_init(&hmp->direct_fifo_spin);

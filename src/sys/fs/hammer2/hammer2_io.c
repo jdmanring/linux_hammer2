@@ -563,7 +563,6 @@ hammer2_dev_write_folio(hammer2_dev_t *hmp, bool ahead, struct bio *bio,
  *
  * Each of them joins the generation hammer2_direct_wait() waits for, so
  * the commit sleeps once for all it has sent and not once a folio.
- *
  */
 void
 hammer2_dev_write_start(hammer2_dev_t *hmp, struct file *bdev_file)

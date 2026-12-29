@@ -1708,18 +1708,23 @@ static loff_t
 hammer2_dev_second(hammer2_dev_t *hmp, const struct bdi_writeback *wb)
 {
 	struct block_device *bdev = file_bdev(hmp->bdev_file);
-	unsigned long old = READ_ONCE(hmp->busy_ticks);
 	unsigned long busy = part_stat_read(bdev, io_ticks), sectors;
 	loff_t rate;
 
-	if (busy - old >= HZ / 4 &&
-	    cmpxchg(&hmp->busy_ticks, old, busy) == old) {
-		sectors = part_stat_read(bdev, sectors[STAT_WRITE]);
-		rate = mul_u64_u64_div_u64((u64)(sectors -
-		    xchg(&hmp->busy_sectors, sectors)) << SECTOR_SHIFT, HZ,
-		    busy - old);
-		if (rate > READ_ONCE(hmp->busy_rate))
-			WRITE_ONCE(hmp->busy_rate, rate);
+	if ((long)(busy - READ_ONCE(hmp->busy_ticks)) >= HZ / 4 &&
+	    spin_trylock(&hmp->rate_spin)) {
+		busy = part_stat_read(bdev, io_ticks);
+		if ((long)(busy - hmp->busy_ticks) >= HZ / 4) {
+			sectors = part_stat_read(bdev, sectors[STAT_WRITE]);
+			rate = mul_u64_u64_div_u64((u64)(sectors -
+			    hmp->busy_sectors) << SECTOR_SHIFT, HZ,
+			    busy - hmp->busy_ticks);
+			hmp->busy_sectors = sectors;
+			WRITE_ONCE(hmp->busy_ticks, busy);
+			if (rate > hmp->busy_rate)
+				WRITE_ONCE(hmp->busy_rate, rate);
+		}
+		spin_unlock(&hmp->rate_spin);
 	}
 	return (max3((loff_t)HAMMER2_SAVE_DIRTY_MIN,
 	    (loff_t)READ_ONCE(wb->avg_write_bandwidth) << PAGE_SHIFT,
@@ -4626,15 +4631,21 @@ hammer2_inode_writeback(struct inode *inode, loff_t start, loff_t end)
 static unsigned long
 hammer2_dev_rate(hammer2_dev_t *hmp, const struct bdi_writeback *wb)
 {
-	unsigned long when = READ_ONCE(hmp->rate_when), now = jiffies, n;
+	unsigned long now, n;
 
-	if (time_after_eq(now, when + HZ / 10) &&
-	    cmpxchg(&hmp->rate_when, when, now) == when) {
-		n = part_stat_read(file_bdev(hmp->bdev_file),
-		    sectors[STAT_WRITE]);
-		WRITE_ONCE(hmp->rate, mult_frac((n - hmp->rate_sectors) >>
-		    (HAMMER2_PBUFRADIX - SECTOR_SHIFT), HZ, now - when));
-		hmp->rate_sectors = n;
+	if (time_after_eq(jiffies, READ_ONCE(hmp->rate_when) + HZ / 10) &&
+	    spin_trylock(&hmp->rate_spin)) {
+		now = jiffies;
+		if (time_after_eq(now, hmp->rate_when + HZ / 10)) {
+			n = part_stat_read(file_bdev(hmp->bdev_file),
+			    sectors[STAT_WRITE]);
+			WRITE_ONCE(hmp->rate, mult_frac((n -
+			    hmp->rate_sectors) >> (HAMMER2_PBUFRADIX -
+			    SECTOR_SHIFT), HZ, now - hmp->rate_when));
+			hmp->rate_sectors = n;
+			WRITE_ONCE(hmp->rate_when, now);
+		}
+		spin_unlock(&hmp->rate_spin);
 	}
 	return (max(READ_ONCE(hmp->rate), READ_ONCE(wb->avg_write_bandwidth) /
 	    (HAMMER2_PBUFSIZE / PAGE_SIZE)));

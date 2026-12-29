@@ -1273,6 +1273,7 @@ struct hammer2_dev {
 	unsigned long		direct_send;	/* Linux: bit 0, one at a time */
 	wait_queue_head_t	direct_room;	/* Linux: see hammer2_write_room() */
 	int			direct_low;	/* Linux: blocks out that end its wait */
+	spinlock_t		rate_spin;	/* Linux: the two readings of the speed */
 	unsigned long		rate_when;	/* Linux: see hammer2_dev_rate() */
 	unsigned long		rate_sectors;
 	unsigned long		rate;		/* blocks a second */
