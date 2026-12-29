@@ -1542,6 +1542,7 @@ hammer2_inode_revalidate(struct inode *inode, int force)
 			error = ESTALE;
 		} else {
 			ip->meta = *meta;
+			ip->sync_size = meta->size;	/* Linux */
 		}
 		hammer2_xop_pdata(xop);
 		if (error == 0 && !left) {
@@ -1786,6 +1787,7 @@ again:
 	nip->cluster.pmp = pmp;
 	if (xop) {
 		nip->meta = iptmp->meta;
+		nip->sync_size = nip->meta.size;	/* Linux */
 		hammer2_inode_repoint(nip, &xop->cluster);
 		nip->cache_gen = xop->cache_gen;	/* Linux */
 		nip->cache_tid = xop->cluster.focus->bref.modify_tid;

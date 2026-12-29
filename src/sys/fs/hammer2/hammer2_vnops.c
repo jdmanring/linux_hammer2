@@ -1744,6 +1744,11 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	 * found the reserve already eaten by data the count had not seen.
 	 */
 	hammer2_pfs_memory_wait(ip->pmp);	/* Linux: hammer2_vfs_modifying() */
+	if (hammer2_sync_held(ip) && ((iocb->ki_flags & IOCB_APPEND) ||
+	    iocb->ki_pos + iov_iter_count(from) > i_size_read(inode)) &&
+	    wait_var_event_killable(&ip->pmp->sync_ahead,
+	    !hammer2_sync_held(ip)))
+		return (-EINTR);
 	switch (hammer2_enospace_dirty(ip, inode, iov_iter_count(from),
 	    &dirty)) {
 	case 2:
@@ -2171,6 +2176,7 @@ hammer2_truncate_file(hammer2_inode_t *ip, hammer2_key_t nsize)
 	KKASSERT((ip->flags & HAMMER2_INODE_RESIZED) == 0);
 	ip->osize = ip->meta.size;
 	ip->meta.size = nsize;
+	ip->sync_size = min(ip->sync_size, nsize);	/* Linux */
 	atomic_set_int(&ip->flags, HAMMER2_INODE_RESIZED);
 	hammer2_inode_modify(ip);
 }

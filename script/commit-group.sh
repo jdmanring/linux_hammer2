@@ -34,6 +34,9 @@
 #                  written both where it works, and the flusher finds nothing
 #          append  a file grows in that window of the sync: the copy may hold
 #                  the old size or the new bytes, never the new size over zeros
+#          grown   a file is cut to nothing, written anew and longer, and
+#                  renamed; an fsync of a new file beside it commits the name
+#                  and the size, and so must have the bytes too
 #          under   a block is overwritten, the flusher has marked it clean and
 #                  is held ahead of naming its new place, and an fsync of the
 #                  file answers 0: the copy must have the new bytes
@@ -87,7 +90,7 @@ case $ROUNDS$ROOM$RECORD in *[!0-9]*) echo "COULD-NOT-RUN: H2_ROUNDS, H2_ROOM an
 case " $ARM " in *" record "*) [ -f "$LW" ] || { echo "COULD-NOT-RUN: H2_DM_LOGWRITES names no module"; exit 2; } ;; esac
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=4 -o BatchMode=yes"
 W=$(mktemp -d) || exit 2
-trap 'rm -rf "$W"; rm -f "$IMG.cut" "$IMG.range" "$IMG.append" "$IMG.under" "$IMG.log" "$IMG.rep"' EXIT
+trap 'rm -rf "$W"; rm -f "$IMG.cut" "$IMG.range" "$IMG.append" "$IMG.grown" "$IMG.under" "$IMG.log" "$IMG.rep"' EXIT
 nc=0; nf=0; void=
 check() { nc=$((nc + 1)); if [ "$2" = 0 ]; then echo "  ok    $1"; else echo "  FAIL  $1: $3"; nf=$((nf + 1)); fi; }
 cut_power() { virsh destroy $GUEST >/dev/null 2>&1; }
@@ -292,6 +295,13 @@ G
 		sed -n 's/^flusher 0$/  read  range: the flusher was held between two blocks the sync had left/p' "$W/step"
 		mv "$IMG.cut" "$IMG.$m" || cnr "no copy of the image"
 	done
+	step grown <<'G'
+fill() { head -c $2 /dev/zero | tr '\0' $1; }
+fill O 65536 > grown.a && sync -f . || { echo "no file"; exit 1; }
+{ fill N 131072; fill A 65536; } > grown.a && mv grown.a grown && : > grown.t && sync grown.t; echo "rc $?"
+G
+	check "grown: the fsync answers 0" "$rc" "exit $rc"
+	mv "$IMG.cut" "$IMG.grown" || cnr "no copy of the image"
 	step under <<'G'
 P=/sys/module/hammer2/parameters
 fill() { head -c 65536 /dev/zero | tr '\0' $1; }
@@ -351,7 +361,7 @@ G
 	mv "$IMG.cut" "$IMG.direct" || cnr "no copy of the image"
 	$SSH "$GUEST_SSH" 'i=0; while pidof xfs_io > /dev/null; do [ $i -lt 60 ] || exit 1; sleep 1; i=$((i+1)); done' || cnr "the held write did not end"
 	$SSH "$GUEST_SSH" 'umount /mnt/r' || cnr "umount ahead of the copies"
-	for m in range append under inplace copied direct; do	# one at a time: they are one PFS on two disks
+	for m in range append grown under inplace copied direct; do	# one at a time: they are one PFS on two disks
 		virsh attach-disk $GUEST "$IMG.$m" vdc --targetbus virtio --serial H2$m >/dev/null 2>&1 || cnr "the copy $m not attached"
 		$SSH "$GUEST_SSH" "i=0; until [ -b /dev/disk/by-id/virtio-H2$m ]; do [ \$i -lt 30 ] || exit 1; sleep 1; i=\$((i+1)); done
 			mount -t hammer2 /dev/disk/by-id/virtio-H2$m@ROOT /mnt/r && cd /mnt/r || exit 1
@@ -360,6 +370,7 @@ G
 		virsh detach-disk $GUEST vdc >/dev/null 2>&1
 		echo "  read  $m: $(cat "$W/copy")"
 		if [ $m = range ]; then grep -qx 'size 131072 first 0 tail 0 .' "$W/copy"
+		elif [ $m = grown ]; then grep -qx 'size 196608 first 0 tail 0 .' "$W/copy"
 		elif [ $m = under ]; then grep -qx 'size 65536 first 0 tail 0 .' "$W/copy"
 		elif [ $m = inplace ] || [ $m = copied ]; then grep -qx 'size 131072 first 61440 tail 0 .' "$W/copy"
 		elif [ $m = direct ]; then grep -qx 'size 4194304 first [1-9][0-9]* tail [1-9][0-9]* .' "$W/copy"

@@ -3830,15 +3830,21 @@ hammer2_sync_work(struct work_struct *work)
 	if (sb && !pmp->rdonly && (!asked || hammer2_sync_due(pmp)) &&
 	    down_read_trylock(&sb->s_umount)) {
 		/*
-		 * The files' data goes ahead of the commits, as writeback
-		 * that nobody waits for: a commit that wrote it would keep an
-		 * fsync(2) waiting for the second try of
-		 * hammer2_compress_again().
+		 * The files' data goes ahead of the commits, which write what
+		 * a file has grown by since: inside a commit it keeps every
+		 * fsync(2) waiting.  In the syncer's own round a file that
+		 * has grown by much more waits to grow further, or it would
+		 * fill the commit however often it was written ahead.
 		 */
 		WRITE_ONCE(pmp->sync_own, !asked);
-		if (!sb_rdonly(sb))
+		if (!sb_rdonly(sb)) {
 			writeback_inodes_sb_nr(sb, asked ? HAMMER2_SYNC_AHEAD :
 			    LONG_MAX, WB_REASON_PERIODIC);
+			if (!asked) {
+				WRITE_ONCE(pmp->sync_ahead, 1);
+				sync_inodes_sb(sb);
+			}
+		}
 
 		/*
 		 * Commit what is queued now in batches, so that an fsync(2)
@@ -3868,6 +3874,7 @@ hammer2_sync_work(struct work_struct *work)
 		}
 		if (whole)
 			hammer2_sync_filesystem(sb);
+		store_release_wake_up(&pmp->sync_ahead, 0);
 		WRITE_ONCE(pmp->sync_own, 0);
 		up_read(&sb->s_umount);
 	}
@@ -4640,6 +4647,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 	int owed;	/* Linux */
 	int dorestart = 0, error, loops = 0;
 	int take, i = 0, n = 0;	/* Linux */
+	hammer2_key_t old;	/* Linux */
 
 	for (;;) {
 		/*
@@ -4787,19 +4795,33 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 * with lockdep silent, a folio lock being a bit and not a
 		 * class.  hammer2_fsync() already flushes first.
 		 */
-		if (vp) {
-			error = -hammer2_inode_writeback(vp, 0, LLONG_MAX);
-			if (error) {
+		/*
+		 * Linux: only what the file has grown by, for its new size
+		 * not to go without it.  Who asks for a file's data has
+		 * written it ahead of the sync, and the rest is writeback's:
+		 * written here it kept every fsync(2) waiting, and a file
+		 * somebody writes without end is never clean.  A pass's
+		 * snapshot asks for none and leaves it to the pass after it.
+		 * A truncation lowers sync_size, so what is written after one
+		 * is new.
+		 */
+		error = 0;
+		if (vp && READ_ONCE(ip->meta.size) > READ_ONCE(ip->sync_size)) {
+			hammer2_mtx_ex(&ip->lock);
+			old = ip->sync_size;
+			ip->sync_size = ip->meta.size;
+			hammer2_mtx_unlock(&ip->lock);
+			error = -hammer2_inode_writeback(vp,
+			    old & ~HAMMER2_PBUFMASK64, LLONG_MAX);
+			if (error)
 				hprintf("inum %016llx vnode flush failed %d\n",
 				    (long long)ip->meta.inum, error);
-				error = 0; /* XXX */
-			}
-#if defined(HAMMER2_LOCKDEBUG)
-			if (S_ISREG(vp->i_mode))
-				hammer2_debug_hold(xchg(&hammer2_syncq_hold_ms,
-				    0), "sync inode");
-#endif
 		}
+#if defined(HAMMER2_LOCKDEBUG)
+		if (vp && S_ISREG(vp->i_mode))
+			hammer2_debug_hold(xchg(&hammer2_syncq_hold_ms, 0),
+			    "sync inode");
+#endif
 
 		/*
 		 * Relock the inode, and we inherit a ref from the above.
@@ -4807,6 +4829,8 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 */
 		/* XXX2 DragonFly takes inode lock before vget */
 		hammer2_mtx_ex(&ip->lock);
+		if (error)	/* Linux: written again at the next sync */
+			ip->sync_size = 0;
 
 		/*
 		 * If the inode wound up on a SIDEQ again it will already be
@@ -4818,11 +4842,12 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 * The writeback above queues every file with unwritten data
 		 * that way, its blocks changing its inode, and the sync then
 		 * ran a second round over all of them.  Alone, no other inode
-		 * has to reach the media with it.  Not with pages written
-		 * since: the size they gave it would go without them, and
-		 * the second round writes them.
+		 * has to reach the media with it.  Not where it has grown
+		 * since: the new size would go without its pages, and the
+		 * second round writes them.
 		 */
 		if ((ip->flags & HAMMER2_INODE_SIDEQ) && !(vp &&
+		    ip->meta.size > ip->sync_size && error == 0 &&
 		    (mapping_tagged(vp->i_mapping, PAGECACHE_TAG_DIRTY) ||
 		    hammer2_inode_writing(ip)))) {
 			hammer2_spin_ex(&pmp->list_spin);
@@ -4920,6 +4945,15 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC);
 flushed:
 		hammer2_sync_error(pmp, ip, owed);	/* Linux */
+		/*
+		 * XXX Linux: ahead of the queueing below, where upstream has
+		 * it after.  A write(2) marks its file dirty with no lock of
+		 * the inode's, so a file somebody writes is always queued
+		 * there, and with PASS2 still set the sync ran again for it,
+		 * for as long as it was written.  The inode is in the tree;
+		 * what came since is the next sync's.
+		 */
+		atomic_clear_int(&ip->flags, HAMMER2_INODE_SYNCQ_PASS2);
 		if (vp) {
 			if ((ip->flags & (HAMMER2_INODE_MODIFIED |
 			    HAMMER2_INODE_RESIZED |
@@ -4934,7 +4968,6 @@ flushed:
 			iput(vp);	/* XXX Linux: was vput() */
 			vp = NULL; /* safety */
 		}
-		atomic_clear_int(&ip->flags, HAMMER2_INODE_SYNCQ_PASS2);
 		/*
 		 * XXX Linux: what found no space is owed to the next sync, the
 		 * inode in memory being the only one that knows.  Queued once

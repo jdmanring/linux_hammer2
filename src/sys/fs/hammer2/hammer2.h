@@ -551,6 +551,7 @@ struct hammer2_inode {
 	hammer2_lkc_t		syncq_cv;
 	atomic64_t		wb_bytes;	/* Linux: written, not flushed */
 	atomic_t		wb_running;	/* Linux: hammer2_inode_writing() */
+	hammer2_key_t		sync_size;	/* Linux: a sync has had the data below it */
 	hammer2_mtx_t		truncate_lock;	/* prevent truncates */
 	hammer2_spin_t		cluster_spin;	/* update cluster */
 	hammer2_cluster_t	cluster;
@@ -1589,6 +1590,7 @@ struct hammer2_pfs {
 	int			sync_own;	/* Linux: the syncer's, nobody asked */
 	unsigned long		fsync_last;	/* Linux: jiffies of the last fsync(2) */
 	unsigned long		sync_next;	/* Linux: jiffies of the syncer's own round */
+	int			sync_ahead;	/* Linux: the syncer's round has its data written */
 	hammer2_lk_t		fsync_lock;	/* Linux: one fsync commit at a time */
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
 	atomic64_t		fsync_done;	/* Linux: tickets the last commit covered */
@@ -1806,6 +1808,21 @@ hammer2_fsync_ended(const hammer2_pfs_t *pmp, unsigned int commit)
 	/* pairs with the release at the end of hammer2_fsync_commit() */
 	return ((int)(smp_load_acquire(&pmp->fsync_ended) - commit) >= 0);
 }
+
+#define HAMMER2_SYNC_GROWN	SZ_64M	/* Linux: more waits for the round's data */
+
+/*
+ * Linux: whether the syncer's round is at work and the file has much no sync
+ * has had.  A write(2) that makes it longer waits then until the round ends.
+ */
+static __inline bool
+hammer2_sync_held(const hammer2_inode_t *ip)
+{
+	return (smp_load_acquire(&ip->pmp->sync_ahead) &&
+	    READ_ONCE(ip->meta.size) >
+	    READ_ONCE(ip->sync_size) + HAMMER2_SYNC_GROWN);
+}
+
 /* hammer2_export.c */
 extern const struct export_operations hammer2_export_ops;	/* Linux */
 
