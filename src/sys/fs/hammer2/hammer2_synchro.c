@@ -2163,7 +2163,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			    idx, held, dterm, pmp->pfs_hmps[m] ? "kept" : "gone");
 			return (0);
 		}
-		hammer2_lease_promise(pmp, sterm);
+		hammer2_lease_promise(pmp, sterm, sdterm);
 		thr->rescan_all = 1;
 		pr_info("hammer2: syncsnap: clindex %d demoted: held at data term %u, source holds term %u data term %u cut %016llx\n",
 		    idx, dterm, sterm, sdterm, (unsigned long long)cw);
@@ -2230,7 +2230,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			    idx, sg.hterm, lterm, dterm, held, derror);
 			return (0);
 		}
-		hammer2_lease_promise(pmp, sg.hterm);
+		hammer2_lease_promise(pmp, sg.hterm, sg.hterm);
 		sterm = sg.hterm;
 		if (sterm > dterm) {
 			demote = 1;

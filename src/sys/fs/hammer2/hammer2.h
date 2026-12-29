@@ -2308,7 +2308,7 @@ int hammer2_lease_read_locked(hammer2_dev_t *, const struct uuid *,
 int hammer2_lease_record_level(hammer2_pfs_t *, hammer2_dev_t *,
 	    uint64_t, const uint32_t *);
 int hammer2_lease_grant(hammer2_pfs_t *, uint32_t);
-void hammer2_lease_promise(hammer2_pfs_t *, uint32_t);
+void hammer2_lease_promise(hammer2_pfs_t *, uint32_t, uint32_t);
 #define HAMMER2_LEASE_ELECT_MOUNT	0x0001	/* Linux: a read-write mount asks */
 int hammer2_lease_elect(const struct uuid *, int);
 int hammer2_lease_holder_set(hammer2_pfs_t *, uint32_t, int, unsigned long);

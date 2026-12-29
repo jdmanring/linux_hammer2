@@ -3795,13 +3795,22 @@ hammer2_lease_grant(hammer2_pfs_t *pmp, uint32_t term)
  * volume header carries it, and one lost in a crash is harmless, since it
  * only refuses lower terms.  Skipped on a device opened read-only or in
  * error, where the grant refuses every term.  Called under hammer2_mntlk.
+ *
+ * won is the data term beside it.  Where the two differ nobody has won the
+ * term seen, and its member may be about to ask for this one's vote for it:
+ * any frame it sends between its own grant and that request (its sync
+ * thread asks for a source every 5 s) would raise this member to the term,
+ * and the request would then read as one already granted.  So the raise
+ * stops one short, which leaves a pair one apart at the most.
  */
 void
-hammer2_lease_promise(hammer2_pfs_t *pmp, uint32_t seen)
+hammer2_lease_promise(hammer2_pfs_t *pmp, uint32_t seen, uint32_t won)
 {
 	hammer2_volconf_t rec;
 	hammer2_dev_t *hmp;
 
+	if (seen != won && seen != 0)
+		--seen;
 	hmp = hammer2_pfs_first_bdev(pmp);
 	if (hmp == NULL || hmp->rdonly || hammer2_dev_in_error(hmp))
 		return;
@@ -3845,7 +3854,7 @@ hammer2_lease_follow(hammer2_pfs_t *pmp, uint32_t term, uint32_t was,
 
 	hammer2_lease_record(pmp, &rec);
 	if (rec.lease_term <= term) {
-		hammer2_lease_promise(pmp, term);
+		hammer2_lease_promise(pmp, term, term);
 		return (1);
 	}
 	if (hmp == NULL || hmp->rdonly || hammer2_dev_in_error(hmp) ||
@@ -5257,7 +5266,8 @@ hammer2_remote_lease(struct hammer2_remote_req *req, hammer2_pfs_t *pmp)
 	 */
 	if (members <= 2 || (req->idx != DMSG_HM2_LEASEREC_IDX &&
 	    error != EAGAIN && error != EALREADY))
-		hammer2_lease_promise(pmp, asker.lease_term);
+		hammer2_lease_promise(pmp, asker.lease_term,
+		    asker.lease_data_term);
 	if (req->idx == DMSG_HM2_VERIFIED_IDX)
 		error = hammer2_lease_credit(req->rm, pmp, &asker, &fsid,
 		    peer, req->req.key_beg, req->req.key_end);
@@ -6279,7 +6289,8 @@ hammer2_lease_elect_once(const struct uuid *clid, int flags)
 	for (i = 0; i < nv; ++i) {
 		if (v[i].got == 0)
 			continue;
-		hammer2_lease_promise(pmp, v[i].rec.lease_term);
+		hammer2_lease_promise(pmp, v[i].rec.lease_term,
+		    v[i].rec.lease_data_term);
 		if (v[i].rec.lease_flags & HAMMER2_LEASEF_RELEASED)
 			hammer2_lease_promise_end(pmp, &v[i].fsid,
 			    v[i].rec.lease_term);
@@ -6358,7 +6369,8 @@ ask:
 	}
 	for (i = 0; i < nv; ++i)
 		if (v[i].got)
-			hammer2_lease_promise(pmp, v[i].rec.lease_term);
+			hammer2_lease_promise(pmp, v[i].rec.lease_term,
+			    v[i].rec.lease_data_term);
 	hmp = hammer2_pfs_first_bdev(pmp);
 	if (hmp == NULL) {
 		error = ENOENT;
@@ -6702,7 +6714,8 @@ hammer2_remote_register(hammer2_peer_t *peer, hammer2_dev_t *cdev,
 		if (hammer2_remote_has_slot(pmp))
 			return (EEXIST);
 		if (c->lease == 2)
-			hammer2_lease_promise(pmp, c->rec.lease_term);
+			hammer2_lease_promise(pmp, c->rec.lease_term,
+			    c->rec.lease_data_term);
 		else if (!hammer2_lease_follow(pmp, c->rec.lease_data_term,
 		    c->was, c->grants, c->promised))
 			return (EAGAIN);	/* asked again at the poll */
