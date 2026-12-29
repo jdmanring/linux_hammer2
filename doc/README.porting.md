@@ -2906,10 +2906,59 @@ time, because the kernel's estimate of a disk's speed begins low and a fast
 disk ran dry in the sleep. Of a PFS with copies on two local disks the first is
 the one counted.
 
+### What of the device's page cache a commit sends
+
+Small files, compressed blocks and inodes go to the media through the device's
+page cache, and the volume step sent all that waited there. A header needs on
+the media what it names and no more. A data block is named by nothing until a
+table takes its address, and a new inode by nothing until its chain is flushed,
+so the folio of such a block carries a flag, `owner_2`, set while the folio is
+clean and not on its way out (`hammer2_io_later()`). `hammer2_base_insert()` and
+the flush of an inode take the flag back (`hammer2_io_setnow()`,
+`hammer2_io_named()`), and so does any other change of the block. The volume
+step passes over a flagged folio, both where it sends and where it waits. What
+nobody names goes out with the kernel's writeback of the device or with the
+commit of its file. Without this a 4 KiB save beside a copied tree sent 30 to
+139 MiB of the copy first. The buffer layer sets the same flag on a folio it has
+read, which is clean, and reads it only there.
+
+### Who waits beside a program that saves
+
+What the others leave in memory is what a save waits for once a commit takes
+it, and the kernel's limit on it is a share of the memory, half a minute of a
+slow disk's work. For 30 seconds after an `fsync(2)` on a device these hold for
+the programs that write to it:
+
+- A write that makes a file longer than its last sync had it waits, for a second
+  at the most, while more than a second of the disk's work of such data is
+  unwritten, and 32 MiB at the least (`hammer2_save_wait()`). From half of that
+  on the data is sent, a big file's by its writer, small files' by a work item. A
+  change below that size does not count: sent early, a block goes out again for
+  each change in it, and 50,000 of them took 28 seconds in place of 0.4.
+- The disk's speed is its own count of sectors over the time it was busy, the
+  best quarter second since the mount (`hammer2_dev_second()`). The kernel's
+  estimate begins at 100 MB/s and held a fast disk to that.
+- A write to a file waits, for a second at the most, while a commit takes what
+  that file has grown by. The commit takes the file once more if it has grown
+  meanwhile, and a program as fast as the disk had it do so six times.
+- Writeback that has put small files' blocks into the device's page cache sends
+  them on, a MiB at a time in the room every write has
+  (`hammer2_dev_write_ahead()`). The device keeps their places in a queue of
+  fixed size; what finds it full waits for the commit that names it.
+- The files of a group too big for one batch are written ahead of its commit
+  (`hammer2_sync_files()`), and a round a writer asked for leaves a small group
+  with a far grown file to the syncer's own (`hammer2_sync_leave()`).
+
+Without a program that saves none of these is in force. Stores through a mapping
+are counted and never held.
+
 `script/commit-group.sh` reads the media after a file was cut to nothing,
 written longer and renamed beside another file's `fsync`; its control leaves the
 grown part to the flusher and loses it. Its step `waiter` reads that a file
-grows on beside a sync that is held.
+grows on beside a sync that is held. Its step `twin` writes a file back
+without saving it and saves a second one with the same bytes, which shares the
+first one's blocks: a commit that leaves those blocks to the file that stored
+them names on the media what is not there.
 
 ## Which code checks a block
 

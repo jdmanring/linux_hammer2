@@ -372,7 +372,7 @@ new.
 depth argument, `hammer2_xops.c:2065`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
-`EINTR` at `hammer2_vnops.c:2951`, which is the module's errno convention
+`EINTR` at `hammer2_vnops.c:3111`, which is the module's errno convention
 and is negated at the VFS boundary like every other. No category is new.
 
 1,659 to 1,661 with the seek's vote on several MASTERs
@@ -943,6 +943,10 @@ one macro that holds a list of assembler operands.
 2,460 to 2,471 with the sixth series: seven prototype arguments without a name,
 four `__inline` helpers in the header beside the ones already there and one line
 that begins with spaces, less one positive `ENOMEM`.
+
+2,471 to 2,489 with the save beside a busy disk: nine prototype arguments
+without a name, one `__inline` helper in the header beside the ones already
+there, three lines that begin with spaces and five parenthesized `return`s.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

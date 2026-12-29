@@ -290,7 +290,7 @@ changes the filesystem, not the port.
 | `hammer2_disk.h:1279` | `HAMMER2_VOLUME_ICRCVH_SIZE` 65536 - 4 |
 | `hammer2_disk.h:454` | maximum radix 16, which is 64 KiB |
 | `hammer2_disk.h:236,254` | freemap leaf and node geometry in the 64 KiB slot |
-| `hammer2.h:713` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
+| `hammer2.h:718` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
 
 Bootstrap, being this port's page-cache strategy, and a different
 strategy would meet the same format.
@@ -766,7 +766,7 @@ run.
 |---|---|---|
 | how long a folio's reference lives against the io hash | "The object", steps 1 to 4: the dio holds one reference from its first use to its last drop, and only a dio nobody holds leaves the hash (`hammer2_io_hash_cleanup()`) | every fleet script on the KASAN kernel; `hammer2_assert_clean()` warns at unmount of a dio left |
 | the last drop of a dirty block | step 4, and the drops before it, which mark the folio again | `commit-group.sh`, step `share` |
-| the order in which writes complete | nothing follows a block to the media early: the volume step sends the buffers, waits for the straight writes (`hammer2_direct_wait()`), flushes the device's cache and only then ends the header | `commit-group.sh` with `H2_ARM=record`, which checks the volume as it stood at each header |
+| the order in which writes complete | nothing follows a block to the media early: the volume step sends the buffers whose blocks something names, leaves the others to the flusher ("What of the device's page cache a commit sends" in `doc/README.porting.md`), waits for the straight writes (`hammer2_direct_wait()`), flushes the device's cache and only then ends the header | `commit-group.sh` with `H2_ARM=record`, which checks the volume as it stood at each header, and step `twin` |
 | folio locks | writeback runs ahead of the inode's lock, since a writer takes the two the other way round (`hammer2_sync_queue()`). lockdep does not see a folio's lock | `storm.sh` and `test-enospc.sh`, where a cycle hangs |
 | read-ahead racing a write | a cached folio wins, and where a block lay before its folio was in the cache is looked at again after (`hammer2_ra_place()`) | `big-folio.sh`, step `filled` |
 | invalidation and reclaim | a truncation cuts the cache under the mapping's invalidate lock, which reads and the write fault take shared; a folio in use by a dio is referenced and cannot go | `refused-writes.sh`, the truncation beside a mapped store |

@@ -521,6 +521,12 @@ disk are slowed less than that. A program that writes over data still on its way
 the disk waits for that write: 1.4 s at the longest with eight programs on a disk
 of 20 MB/s, 0.7 s at 100 MB/s.
 
+For 30 seconds after an `fsync` on a volume, programs that write new data there
+leave no more than about a second of the disk's work unwritten, so that the next
+`fsync` does not wait for them. A single write can wait for a second or two at
+that limit. Changes inside a file, and a volume where no program calls `fsync`,
+are not held.
+
 A device that acknowledges a cache flush it did not perform breaks every
 row. So does a device put back from an older image (above). The rows are
 read by power cuts and removed hosts: `script/cut-flush.sh` and the
