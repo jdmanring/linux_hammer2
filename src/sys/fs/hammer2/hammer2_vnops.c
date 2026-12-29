@@ -1691,6 +1691,41 @@ hammer2_enospace_dirty(hammer2_inode_t *ip, struct inode *inode, loff_t bytes,
 	return (hammer2_enospace_judge(ip, inode, bytes, dirtyp));
 }
 
+#define HAMMER2_SAVE_DIRTY_MIN	SZ_32M
+
+/*
+ * Linux: the bytes the disk writes in a second of work.  The kernel's smoothed
+ * reading begins with a guess of 100 MB/s, and held to that a fast disk wrote
+ * the block of each small overwrite again and again.  So the disk's own count
+ * is read over each quarter second it was busy, long enough that a burst does
+ * not pass for its speed, and the best stands: small saves keep a disk busy
+ * and write little.  The first reading is of all since the disk appeared.
+ *
+ * shortcut: the best is kept until the unmount; let it fall with time once a
+ * disk is seen whose speed drops for good.
+ */
+static loff_t
+hammer2_dev_second(hammer2_dev_t *hmp, const struct bdi_writeback *wb)
+{
+	struct block_device *bdev = file_bdev(hmp->bdev_file);
+	unsigned long old = READ_ONCE(hmp->busy_ticks);
+	unsigned long busy = part_stat_read(bdev, io_ticks), sectors;
+	loff_t rate;
+
+	if (busy - old >= HZ / 4 &&
+	    cmpxchg(&hmp->busy_ticks, old, busy) == old) {
+		sectors = part_stat_read(bdev, sectors[STAT_WRITE]);
+		rate = mul_u64_u64_div_u64((u64)(sectors -
+		    xchg(&hmp->busy_sectors, sectors)) << SECTOR_SHIFT, HZ,
+		    busy - old);
+		if (rate > READ_ONCE(hmp->busy_rate))
+			WRITE_ONCE(hmp->busy_rate, rate);
+	}
+	return (max3((loff_t)HAMMER2_SAVE_DIRTY_MIN,
+	    (loff_t)READ_ONCE(wb->avg_write_bandwidth) << PAGE_SHIFT,
+	    READ_ONCE(hmp->busy_rate)));
+}
+
 /*
  * Linux: beside a sync of the whole volume these writers share an eighth of
  * the disk's speed: one whose file has grown far past what the last sync had,
@@ -1735,6 +1770,108 @@ hammer2_sync_pace(hammer2_inode_t *ip, loff_t bytes, bool grows)
 	schedule_timeout_killable(max(slot - now, 1UL));
 }
 
+/* Linux: bytes of what the file has grown by are writeback's now. */
+static void
+hammer2_grown_sent(hammer2_inode_t *ip, s64 bytes)
+{
+	s64 old = atomic64_read(&ip->grown), take;
+
+	do {
+		take = min(old, bytes);
+		if (take <= 0)
+			return;
+	} while (!atomic64_try_cmpxchg(&ip->grown, &old, old - take));
+	atomic64_sub(take, &ip->pmp->grown);
+}
+
+/* Linux: what was dropped unwritten is not owed once no page is dirty. */
+void
+hammer2_grown_settle(struct inode *inode)
+{
+	if (!mapping_tagged(inode->i_mapping, PAGECACHE_TAG_DIRTY))
+		hammer2_grown_sent(VTOI(inode), S64_MAX);
+}
+
+/*
+ * Linux: while programs call fsync(2), what the others leave in memory is what
+ * a save waits for once a commit takes it, so they leave a second of the
+ * disk's work at most.  The kernel's own limit is a share of the memory, half
+ * a minute of a slow disk's work, and the administrator's to set.
+ *
+ * A commit writes of a file what lies past the size the last sync had, so
+ * that alone is counted, from the write that dirties a folio
+ * (hammer2_write_end()) to its writeback.  A change below that size is not:
+ * sent early, its block goes out again for each change in it, and a new file
+ * would wait for pages no commit takes.
+ *
+ * Over half of the limit a writer with a MiB or more of it sends its own file,
+ * and one of small files has hammer2_save_work() send an eighth, if the flusher
+ * is idle.  It does not wait for that: the flusher shares the disk with the
+ * other writers and takes seconds, and the count is under the limit long before
+ * it ends.  Over the whole a writer sleeps, a second at most.  One write in
+ * each MiB does so, whoever made the rest, so a writer waits by what it writes
+ * and not by the call.
+ */
+static void
+hammer2_save_wait(hammer2_inode_t *ip, size_t bytes)
+{
+	hammer2_pfs_t *pmp = ip->pmp;
+	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
+	struct bdi_writeback *wb = &ip->vp->i_sb->s_bdi->wb;
+	unsigned long end = jiffies + HZ;
+	loff_t most;
+	s64 grown = atomic64_read(&pmp->grown), own, wrote;
+
+	if (hmp == NULL || !hammer2_fsync_lately(&hmp->fsync_last))
+		return;
+	/* the least the limit can be, ahead of reading the disk's counts */
+	if (grown <= HAMMER2_SAVE_DIRTY_MIN / 2 ||
+	    grown <= READ_ONCE(hmp->busy_rate) / 2)
+		return;
+	wrote = atomic64_add_return(bytes, &pmp->grown_wrote);
+	if (wrote / SZ_1M == (wrote - (s64)bytes) / SZ_1M)
+		return;
+	most = hammer2_dev_second(hmp, wb);
+	while (grown > most / 2) {
+		own = atomic64_read(&ip->grown);
+		if (own >= SZ_1M) {
+			filemap_flush_range(ip->vp->i_mapping,
+			    READ_ONCE(ip->sync_size), LLONG_MAX);
+			hammer2_grown_settle(ip->vp);
+		} else if (!writeback_in_progress(wb)) {
+			queue_work(system_dfl_long_wq, &pmp->save_work);
+		}
+		own = grown;
+		grown = atomic64_read(&pmp->grown);
+		if (grown <= most || fatal_signal_pending(current) ||
+		    time_after_eq(jiffies, end))
+			break;
+		if (grown >= own)
+			schedule_timeout_killable(max(HZ / 50, 1));
+		grown = atomic64_read(&pmp->grown);
+	}
+}
+
+/*
+ * Linux: hammer2_vfs_modifying() for a write to a file.  The limit is there
+ * for what programs leave to the syncer, and at it one that makes files holds
+ * every writer of the volume for as long as their commit takes.  A file that
+ * a program itself saves leaves little: it goes on while less than a MiB of it
+ * waits for a flush.  bytes: of a write past the last sync's size, or 0.
+ */
+static void
+hammer2_write_wait(hammer2_inode_t *ip, size_t bytes)
+{
+	unsigned long last = READ_ONCE(ip->fsynced);
+
+	if (last == 0 || !hammer2_fsync_lately(&last) ||
+	    atomic64_read(&ip->wb_bytes) >= SZ_1M) {
+		hammer2_pfs_memory_wait(ip->pmp);
+		if (bytes)
+			hammer2_save_wait(ip, bytes);
+	}
+}
+
 /*
  * A regular file reads through the page cache.  ->read_iter is what sets
  * FMODE_CAN_READ in do_dentry_open(): without it an open succeeds and
@@ -1759,6 +1896,7 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	loff_t dirty;
 	ssize_t ret;
 	int promoted = 0;
+	bool grows;
 
 	if (iocb->ki_flags & IOCB_NOWAIT)	/* Linux: as ext4's buffered write */
 		return (-EOPNOTSUPP);
@@ -1788,11 +1926,11 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	 * that, fifteen files of a fill were still lost to a flush that
 	 * found the reserve already eaten by data the count had not seen.
 	 */
-	hammer2_pfs_memory_wait(ip->pmp);	/* Linux: hammer2_vfs_modifying() */
+	grows = (iocb->ki_flags & IOCB_APPEND) ||
+	    iocb->ki_pos + iov_iter_count(from) > READ_ONCE(ip->sync_size);
+	hammer2_write_wait(ip, grows ? iov_iter_count(from) : 0);
 	if (hammer2_sync_user(ip->pmp) || hammer2_sync_far(ip))
-		hammer2_sync_pace(ip, iov_iter_count(from),
-		    (iocb->ki_flags & IOCB_APPEND) ||
-		    iocb->ki_pos + iov_iter_count(from) > i_size_read(inode));
+		hammer2_sync_pace(ip, iov_iter_count(from), grows);
 	switch (hammer2_enospace_dirty(ip, inode, iov_iter_count(from),
 	    &dirty)) {
 	case 2:
@@ -2221,6 +2359,9 @@ hammer2_truncate_file(hammer2_inode_t *ip, hammer2_key_t nsize)
 	ip->osize = ip->meta.size;
 	ip->meta.size = nsize;
 	ip->sync_size = min(ip->sync_size, nsize);	/* Linux */
+	/* Linux: pages cut unwritten: no more is owed than the file still has */
+	hammer2_grown_sent(ip, atomic64_read(&ip->grown) -
+	    (s64)(nsize - ip->sync_size));
 	atomic_set_int(&ip->flags, HAMMER2_INODE_RESIZED);
 	hammer2_inode_modify(ip);
 }
@@ -2598,6 +2739,7 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	 * call reports is not reported to this descriptor again.
 	 */
 	if (error1 == 0) {
+		WRITE_ONCE(ip->fsynced, jiffies | 1);
 		how = S_ISDIR(inode->i_mode) ? HAMMER2_COMMIT_ALL : 0;
 		if (hammer2_sync_mark(ip->pmp, ip, 0) && ticketp)
 			how |= HAMMER2_COMMIT_HINT;	/* Linux */
@@ -4183,6 +4325,7 @@ hammer2_write_end(const struct kiocb *iocb __maybe_unused,
 	pgoff_t first = folio->index, next = folio_next_index(folio);
 	bool part;	/* Linux: newly dirty, and less than its block */
 	bool empty = false;	/* Linux: a big folio the copy did not fill */
+	bool fresh;	/* Linux: newly dirty, past the last sync's size */
 
 	/*
 	 * A symbolic link is left out.  Its target is a page at the most,
@@ -4202,7 +4345,13 @@ hammer2_write_end(const struct kiocb *iocb __maybe_unused,
 		}
 	}
 	if (copied) {
+		fresh = !folio_test_dirty(folio) &&
+		    end > READ_ONCE(ip->sync_size);
 		hammer2_folio_dirty(folio, offset_in_folio(folio, pos), copied);
+		if (fresh) {	/* Linux: its writeback waits for the lock */
+			atomic64_add(folio_size(folio), &ip->grown);
+			atomic64_add(folio_size(folio), &ip->pmp->grown);
+		}
 		if (end > i_size_read(inode)) {
 			hammer2_mtx_ex(&ip->lock);
 			hammer2_inode_modify(ip);
@@ -4599,6 +4748,7 @@ hammer2_writepages(struct address_space *mapping,
 		if (folio == NULL)
 			break;
 		wrote = true;
+		hammer2_grown_sent(ip, folio_size(folio));
 		folio_start_writeback(folio);
 		if (folio_size(folio) == HAMMER2_PBUFSIZE) {
 			u32 parts = hammer2_folio_unmap(folio);
@@ -4707,6 +4857,7 @@ hammer2_writepages(struct address_space *mapping,
 	 * pages by that tid.
 	 */
 	if (wrote) {
+		hammer2_grown_settle(mapping->host);
 		hammer2_mtx_ex(&ip->lock);
 		hammer2_inode_modify(ip);
 		hammer2_mtx_unlock(&ip->lock);

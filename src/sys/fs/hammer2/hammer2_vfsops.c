@@ -59,6 +59,7 @@ static void hammer2_mount_helper(struct super_block *, hammer2_pfs_t *);
 static int hammer2_sync_fs(struct super_block *, int);	/* Linux */
 static int hammer2_sync_filesystem(struct super_block *);	/* Linux */
 static void hammer2_sync_work(struct work_struct *);	/* Linux */
+static void hammer2_save_work(struct work_struct *);	/* Linux */
 #define HAMMER2_SYNC_BATCH	2048	/* Linux: inodes of one commit for room */
 #define HAMMER2_SYNC_ASK	8192	/* files queued when a writer asks */
 #define HAMMER2_SYNC_AHEAD	(SZ_64M >> PAGE_SHIFT)	/* pages ahead of an asked round */
@@ -1300,6 +1301,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		init_waitqueue_head(&pmp->fsync_wq[1]);	/* Linux */
 		init_waitqueue_head(&pmp->lease_ack_wq);	/* Linux */
 		INIT_DELAYED_WORK(&pmp->sync_work, hammer2_sync_work);	/* Linux */
+		INIT_WORK(&pmp->save_work, hammer2_save_work);	/* Linux */
 		pmp->fsync_last = jiffies - HAMMER2_SYNC_INTERVAL;
 		pmp->sync_next = jiffies + HAMMER2_SYNC_INTERVAL;
 		TAILQ_INIT(&pmp->syncq);
@@ -3594,6 +3596,7 @@ hammer2_evict_inode(struct inode *inode)
 
 	if (ip == NULL)
 		return;
+	hammer2_grown_settle(inode);	/* Linux */
 	hammer2_inode_lock(ip, 0);
 	if ((ip->flags & (HAMMER2_INODE_ISUNLINKED | HAMMER2_INODE_DELETING)) ==
 	    HAMMER2_INODE_ISUNLINKED) {
@@ -3825,6 +3828,26 @@ hammer2_sync_push(struct super_block *sb, unsigned long nr, enum wb_reason why)
 	atomic_inc(&MPTOPMP(sb)->sync_push);
 	writeback_inodes_sb_nr(sb, nr, why);
 	atomic_dec(&MPTOPMP(sb)->sync_push);
+}
+
+/*
+ * Linux: sends an eighth of what the files have grown by, for
+ * hammer2_save_wait().  An unmount and a freeze hold s_umount and wait for
+ * this work to end, so it only tries the lock.
+ */
+static void
+hammer2_save_work(struct work_struct *work)
+{
+	hammer2_pfs_t *pmp = container_of(work, hammer2_pfs_t, save_work);
+	struct super_block *sb = pmp->mp;
+
+	if (sb && down_read_trylock(&sb->s_umount)) {
+		if (!sb_rdonly(sb))
+			hammer2_sync_push(sb,
+			    atomic64_read(&pmp->grown) / 8 >> PAGE_SHIFT,
+			    WB_REASON_BACKGROUND);
+		up_read(&sb->s_umount);
+	}
 }
 
 /*
@@ -4118,6 +4141,7 @@ hammer2_freeze_fs(struct super_block *sb)
 	int i;
 
 	cancel_delayed_work_sync(&pmp->sync_work);	/* Linux */
+	cancel_work_sync(&pmp->save_work);	/* Linux */
 	smp_mb();	/* Linux: frozen stored before the counts are read */
 	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
 		hmp = hammer2_pfs_bdev(pmp, i);
@@ -4466,6 +4490,7 @@ hammer2_unmount_helper(struct super_block *sb, hammer2_pfs_t *pmp,
 		KKASSERT(MPTOPMP(sb) == pmp);
 		hammer2_unregister_sb(pmp);	/* Linux: before mp is cleared */
 		cancel_delayed_work_sync(&pmp->sync_work);	/* Linux */
+		cancel_work_sync(&pmp->save_work);	/* Linux */
 		hammer2_lease_holder_set(pmp, 0, 0, 0);	/* Linux: after the syncs */
 		WRITE_ONCE(pmp->lease_down, 0);
 		WRITE_ONCE(pmp->lease_replica, 0);

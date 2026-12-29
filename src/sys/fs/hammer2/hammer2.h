@@ -554,6 +554,7 @@ struct hammer2_inode {
 	atomic64_t		wb_bytes;	/* Linux: written, not flushed */
 	atomic_t		wb_running;	/* Linux: hammer2_inode_writing() */
 	hammer2_key_t		sync_size;	/* Linux: a sync has had the data below it */
+	atomic64_t		grown;		/* Linux: dirty past sync_size */
 	loff_t			sync_wrote;	/* Linux: written while a user's sync ran */
 	int			sync_gen;	/* Linux: the sync sync_wrote is of */
 	hammer2_mtx_t		truncate_lock;	/* prevent truncates */
@@ -562,6 +563,7 @@ struct hammer2_inode {
 	hammer2_cluster_item_t	ccache[HAMMER2_MAXCLUSTER];
 	int			ccache_nchains;
 	unsigned long		listed;		/* Linux: jiffies of a listing */
+	unsigned long		fsynced;	/* Linux: jiffies of its fsync(2) */
 	hammer2_chain_t		*name_parent;	/* Linux: hammer2_xop_nresolve() */
 	hammer2_inode_meta_t	meta;		/* copy of meta-data */
 	hammer2_off_t		osize;
@@ -1274,6 +1276,9 @@ struct hammer2_dev {
 	unsigned long		rate_sectors;
 	unsigned long		rate;		/* blocks a second */
 	unsigned long		fsync_last;	/* Linux: jiffies, of any PFS on it */
+	unsigned long		busy_ticks;	/* Linux: see hammer2_dev_second() */
+	unsigned long		busy_sectors;
+	loff_t			busy_rate;	/* bytes a second */
 	atomic_t		direct_copies;	/* of them, from a copy */
 	wait_queue_head_t	direct_wq;
 	struct mutex		direct_lk;	/* Linux: one wait at a time */
@@ -1602,6 +1607,7 @@ struct hammer2_pfs {
 	uint32_t		inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */
 	hammer2_lkc_t		memory_cv ____cacheline_aligned_in_smp;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
 	struct delayed_work	sync_work;	/* Linux: the syncer, trigger_syncer() upstream */
+	struct work_struct	save_work;	/* Linux: see hammer2_save_wait() */
 	int			sync_asked;	/* Linux: see hammer2_sync_ask() */
 	int			sync_own;	/* Linux: the syncer's; 2: work waits */
 	unsigned long		fsync_last;	/* Linux: jiffies of the last fsync(2) */
@@ -1610,6 +1616,8 @@ struct hammer2_pfs {
 	int			sync_far;	/* Linux: a file grew far past its last sync */
 	atomic_t		sync_user;	/* Linux: users' syncs at work */
 	atomic_t		sync_push;	/* Linux: the port's own first passes */
+	atomic64_t		grown;		/* Linux: its files' */
+	atomic64_t		grown_wrote;	/* Linux: see hammer2_save_wait() */
 	int			sync_first;	/* Linux: a user's sync is in its first */
 	atomic_t		sync_gen;	/* Linux: counts their beginnings */
 	atomic_long_t		sync_slot;	/* Linux: when the next slowed write may end */
@@ -2445,6 +2453,7 @@ bool hammer2_fault_window(struct vm_fault *);	/* Linux */
 void hammer2_zlib_exit(void);				/* Linux */
 void hammer2_lz4_exit(void);				/* Linux */
 void hammer2_folio_dirty(struct folio *, size_t, size_t);	/* Linux */
+void hammer2_grown_settle(struct inode *);	/* Linux */
 bool hammer2_dirty_folio(struct address_space *, struct folio *);	/* Linux */
 void hammer2_invalidate_folio(struct folio *, size_t, size_t);	/* Linux */
 bool hammer2_release_folio(struct folio *, gfp_t);	/* Linux */
