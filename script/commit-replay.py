@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 FLUSH, FUA, DISCARD, MARK = 1, 2, 4, 8
 FSCK = os.environ.get("H2_FSCK") or os.path.expanduser(
-    "~/Projects/hammer2-utils-upstream/target/release/fsck_hammer2")
+    "~/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2")
 
 
 def cnr(why):

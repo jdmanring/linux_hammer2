@@ -2845,7 +2845,7 @@ read function, never a rate. The "dies at phase" cells use the in-kernel
 knob `fail_quorum_at=<phase>` under `HAMMER2_LOCKDEBUG` beside P4's
 `fail_alloc_after`. Every run keeps its log, the guests' kernel logs and
 the relay's trace beside the images under
-`~/Projects/linux_hammer2-data/fixtures/`.
+`~/Projects/systems/linux_hammer2-data/fixtures/`.
 
 Negative controls in the subject at every stage: the CRC check off in a
 scratch build must pass the bad frame; the client's window count off must

@@ -18,7 +18,7 @@
 # Not a gate.  Exit 2 without the guest, the tools or a kernel tree.
 set -u
 cd "$(dirname "$0")/.." || exit 2
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 IMG=$FIXDIR/storm.img
 SIZE=${H2_STORM_SIZE:-8G}
 # A cycle ends when its writers have written the cells the volume budget
@@ -49,8 +49,8 @@ GUEST=${H2_GUEST:-artix-s6-kde}
 GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
-NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2}
-FSCK=${H2_FSCK:-$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2}
+NEWFS=${H2_NEWFS:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2}
+FSCK=${H2_FSCK:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2}
 KO=${H2_KO:-src/sys/fs/hammer2/hammer2.ko}	# H2_KO: a module built elsewhere, a control's
 
 case $SECS in ''|*[!0-9]*) echo "storm: COULD-NOT-RUN: H2_STORM_SECS is not a number" >&2; exit 2 ;; esac

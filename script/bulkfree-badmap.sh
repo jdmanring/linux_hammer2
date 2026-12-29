@@ -24,8 +24,8 @@ KO=${H2_KO:-}
 export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
 command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
 GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
-IA=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}/bulkfree-badmap.img
-NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2}
+IA=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}/bulkfree-badmap.img
+NEWFS=${H2_NEWFS:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2}
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
 T=$(mktemp) || exit 2
 trap 'rm -f "$T" "$IA"' EXIT

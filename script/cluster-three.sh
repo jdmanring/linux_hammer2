@@ -171,7 +171,7 @@ cd "$(dirname "$0")/.." || exit 2
 GA=${H2_GUEST_A:-artix-s6-h2e}; SA=${H2_GUEST_A_SSH:-root@192.168.122.70}
 GB=${H2_GUEST_B:-artix-s6-h2f}; SB=${H2_GUEST_B_SSH:-root@192.168.122.71}
 GC=${H2_GUEST_C:-artix-s6-h2g}; SC=${H2_GUEST_C_SSH:-root@192.168.122.72}
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 HOST_ADDR=${H2_HOST_ADDR:-192.168.122.1}
 GD=${H2_GUEST_D:-}; SD=${H2_GUEST_D_SSH:-}; GE=${H2_GUEST_E:-}; SE=${H2_GUEST_E_SSH:-}
 GF=${H2_GUEST_F:-}; SF=${H2_GUEST_F_SSH:-}; GG=${H2_GUEST_G:-}; SG=${H2_GUEST_G_SSH:-}
@@ -179,9 +179,9 @@ GH=${H2_GUEST_H:-}; SH=${H2_GUEST_H_SSH:-}
 PORT=${H2_RELAY_PORT:-4811}	# and one more for each pair after the first
 SEED=${H2_WIRE_SEED:-1}
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
-NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2")}
-HAMMER2=${H2_HAMMER2:-$(command -v hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/hammer2")}
-FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2")}
+NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2")}
+HAMMER2=${H2_HAMMER2:-$(command -v hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/hammer2")}
+FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2")}
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 RUNSECS=300; grep -qx 'CONFIG_KASAN=y' "$KDIR/.config" 2>/dev/null && RUNSECS=1200

@@ -28,7 +28,7 @@ if [ -z "${H2_TREE_COPY:-}" ]; then
 fi
 trap 'rm -f "$H2_TREE_COPY"' EXIT
 cd "$H2_TREE_SRC" || exit 2
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 IMG=${H2_TREE_IMAGE:-$FIXDIR/million-tree.img}
 SIZE=${H2_TREE_SIZE:-8G}
 N=${H2_TREE_FILES:-1000000}
@@ -62,8 +62,8 @@ DFLY=${H2_DFLY_GUEST:-dragonflybsd642}
 DFLY_SSH=${H2_DFLY_SSH:-root@192.168.122.42}
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
-NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2")}
-FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2")}
+NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2")}
+FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2")}
 W=$(mktemp -d) || exit 2
 # Bounded from this side, as pfs-domains.sh bounds its runs: a guest whose
 # task hangs keeps sshd answering. A million files take longer than the

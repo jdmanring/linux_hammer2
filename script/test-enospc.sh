@@ -564,7 +564,7 @@ sh "$0" --selftest > /dev/null 2>&1 || {
 	echo "          seeing. Run: sh script/test-enospc.sh --selftest" >&2
 	exit 2; }
 
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 IMG=$FIXDIR/enospc.img
 SIZE=${H2_ENOSPC_SIZE:-2G}
 LABEL=ENOSPC
@@ -590,7 +590,7 @@ if [ "$(printf '%s\n%s\n' "$floor" "$kver" | sort -V | head -1)" != "$floor" ]; 
 	echo "        point KDIR at the guest's kernel tree" >&2
 	exit 2
 fi
-NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2")}
+NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2")}
 
 [ -x "$NEWFS" ] || { echo "enospc: COULD-NOT-RUN: no newfs_hammer2 at $NEWFS" >&2; exit 2; }
 [ -d "$FIXDIR" ] || { echo "enospc: COULD-NOT-RUN: no $FIXDIR" >&2; exit 2; }

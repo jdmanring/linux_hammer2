@@ -54,7 +54,7 @@ if [ -z "${H2_LAT_COPY:-}" ]; then
 fi
 trap 'rm -f "$H2_LAT_COPY"' EXIT
 
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 IMG=${H2_LAT_IMAGE:-$FIXDIR/latency.img}
 EXT4=${H2_LAT_EXT4:-$FIXDIR/latency-ext4.img}
 BTRFS=${H2_LAT_BTRFS:-$FIXDIR/latency-btrfs.img}
@@ -70,7 +70,7 @@ GUEST=${H2_GUEST:-artix-s6-kde}
 GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
-UTILS=$HOME/Projects/hammer2-utils-upstream/target/release
+UTILS=$HOME/Projects/reference/hammer2-utils-upstream/target/release
 NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$UTILS/newfs_hammer2")}
 FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$UTILS/fsck_hammer2")}
 W=$(mktemp -d) || exit 2

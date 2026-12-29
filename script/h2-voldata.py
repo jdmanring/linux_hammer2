@@ -226,7 +226,7 @@ def selftest():
         newfs = os.environ.get(
             "H2_NEWFS",
             os.path.expanduser(
-                "~/Projects/hammer2-utils-upstream/target/release/"
+                "~/Projects/reference/hammer2-utils-upstream/target/release/"
                 "newfs_hammer2"))
         if os.path.isfile(newfs) and os.access(newfs, os.X_OK):
             up = os.path.join(d, "upstream.img")

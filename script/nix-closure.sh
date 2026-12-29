@@ -44,7 +44,7 @@ if [ -z "${H2_NC_COPY:-}" ]; then
 fi
 trap 'rm -f "$H2_NC_COPY"' EXIT
 
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 CLOSURE=${H2_CLOSURE:-}
 SIZE=${H2_NC_SIZE:-48G}
 MODARGS=${H2_NC_MODARGS:-}
@@ -54,7 +54,7 @@ DFLY=${H2_DFLY_GUEST:-dragonflybsd642}
 DFLY_SSH=${H2_DFLY_SSH:-root@192.168.122.42}
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
-UTILS=$HOME/Projects/hammer2-utils-upstream/target/release
+UTILS=$HOME/Projects/reference/hammer2-utils-upstream/target/release
 NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$UTILS/newfs_hammer2")}
 FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$UTILS/fsck_hammer2")}
 MKEROFS=${H2_MKEROFS:-$(command -v mkfs.erofs 2>/dev/null || true)}

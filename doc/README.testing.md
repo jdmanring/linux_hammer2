@@ -68,7 +68,7 @@ move with the probe.
 | `pfs-domains.sh` | creates PFS roots here, mounts each by label on both sides, and has DragonFly check what was written in each |
 | `million-tree.sh` | writes a million-file tree here and has both sides count it |
 | `throughput.sh` | times one large file against ext4 and reads its allocation order from the image beside DragonFly's |
-| `storm.sh` | mixed load from `test/hammer2-storm.c`, mapped, `fsync` and `fdatasync` writers and a `chmod` loop against readers, on a fresh volume, then an unmount, a cache drop and a remount with every cell checked against its last write and one store through a shared mapping with no msync read back, `fsck_hammer2` on the image, and memory available and unreclaimable slab printed before and after so a long run reports growth as a number. A cycle is bounded by the volume and not by the clock: a 4 KiB cell write costs a 64 KiB block and its share of the indirect blocks beside it, so a cycle that runs for `H2_STORM_SECS` fills any volume and dies on the allocator's reserve check, which is what a first version did. A second version gave each cycle the seconds half the volume bought at a rate sampled in the run's first 5 s, and the rate of this load moved between 4 and 108 MB/s on a host doing other work, so two of three 16-cycle runs of 2026-12-04 filled the volume in their second cycle. A cycle now ends at a count of cell writes, half the volume at `H2_STORM_PEROP` bytes a write, which the exerciser stops at; the cost of a write is the format's and does not move with the rate (60.4 to 65.9 KB over 45 cycles of five runs that day, charged at 81,920). `H2_STORM_SECS` is the ceiling that ends a cycle first on a slow host. Each cycle prints what it spent, read from the module's `alloc_data_bytes` and `alloc_meta_bytes`, and a cycle that spent over its budget fails the run, so a cost that has grown past the charge is a failure here and not a full volume. The exerciser's `--selftest` runs with a count and a 60 s clock and requires the count to have ended it; with the count ignored it fails after 60 s. `H2_STORM_CYCLES` sets the count, so a soak is many bounded cycles rather than one long one, each checked and reclaimed on its own. The guest's output is written to `H2_STORM_LOG` (`~/Projects/linux_hammer2-data/fixtures/storm.log`) as it arrives rather than captured into a variable printed when ssh returns, so a soak reports progress while it runs and a dropped connection does not take the run's output with it. The guest's kernel ring is kept beside it as `storm.klog`, since the run prints counts of the reports in it and the text went with the guest |
+| `storm.sh` | mixed load from `test/hammer2-storm.c`, mapped, `fsync` and `fdatasync` writers and a `chmod` loop against readers, on a fresh volume, then an unmount, a cache drop and a remount with every cell checked against its last write and one store through a shared mapping with no msync read back, `fsck_hammer2` on the image, and memory available and unreclaimable slab printed before and after so a long run reports growth as a number. A cycle is bounded by the volume and not by the clock: a 4 KiB cell write costs a 64 KiB block and its share of the indirect blocks beside it, so a cycle that runs for `H2_STORM_SECS` fills any volume and dies on the allocator's reserve check, which is what a first version did. A second version gave each cycle the seconds half the volume bought at a rate sampled in the run's first 5 s, and the rate of this load moved between 4 and 108 MB/s on a host doing other work, so two of three 16-cycle runs of 2026-12-04 filled the volume in their second cycle. A cycle now ends at a count of cell writes, half the volume at `H2_STORM_PEROP` bytes a write, which the exerciser stops at; the cost of a write is the format's and does not move with the rate (60.4 to 65.9 KB over 45 cycles of five runs that day, charged at 81,920). `H2_STORM_SECS` is the ceiling that ends a cycle first on a slow host. Each cycle prints what it spent, read from the module's `alloc_data_bytes` and `alloc_meta_bytes`, and a cycle that spent over its budget fails the run, so a cost that has grown past the charge is a failure here and not a full volume. The exerciser's `--selftest` runs with a count and a 60 s clock and requires the count to have ended it; with the count ignored it fails after 60 s. `H2_STORM_CYCLES` sets the count, so a soak is many bounded cycles rather than one long one, each checked and reclaimed on its own. The guest's output is written to `H2_STORM_LOG` (`~/Projects/systems/linux_hammer2-data/fixtures/storm.log`) as it arrives rather than captured into a variable printed when ssh returns, so a soak reports progress while it runs and a dropped connection does not take the run's output with it. The guest's kernel ring is kept beside it as `storm.klog`, since the run prints counts of the reports in it and the text went with the guest |
 | `latency.sh` | times random 4 KiB reads, random reads of a whole 64 KiB block with and without a `WILLNEED` before them, each block compared with a sum taken at the fill, write-then-`fsync`, and small-file create, cold `stat` and unlink per operation on this port and on ext4 and btrfs in the same guest, from `test/hammer2-latency.c`, with the file filled with incompressible data and the page cache dropped before the read pass, since a sparse file's holes are read without the device |
 | `nix-closure.sh` | copies a real Nix closure in through the port and reads it cold beside squashfs and erofs |
 | `nfsd-export.sh` | a HAMMER2 volume exported by a running `nfsd` and used through the export, which is the one path `test/hammer2-fh.c` cannot reach: the syscalls drive the same table but not nfsd's acceptance callback, and `fh_to_parent` runs only from a subtree-checked export's decode. The guest serves a mount to itself on 127.0.0.1 and works through the client mount under `no_subtree_check` and `subtree_check`, each from a cold server cache so the handle is decoded rather than found in memory, with a stale handle and a renamed file. The decode members are counted by the function tracer, and so is `->fsync`, which both exports, being `sync`, reach through nfsd's commit and must reach at least once. Needs a kernel with `CONFIG_NFSD` and an NFS client, so `KDIR` names a tree built with both and the guest boots it; the pinned trees are untouched. 12 checks 0 failed on 2026-10-08, the first run of the script whose deep file is never read by name, so the cold-cache check is a decode and not a warm hit; `fh_to_dentry` 54 and 51 by the function tracer, `fh_to_parent` twice on the subtree-checked one, `fsck_hammer2` clean, kernel log clean, and the run's output is kept beside its image in `nfsd-export.log` |
@@ -950,7 +950,7 @@ it names the moved line and exits 1.
 ## Where the images live
 
 Every guest script reads and writes its disk images under
-`H2_FIXTURE_DIR`, which defaults to `~/Projects/linux_hammer2-data/fixtures`,
+`H2_FIXTURE_DIR`, which defaults to `~/Projects/systems/linux_hammer2-data/fixtures`,
 outside the repository and on the workstation's main drive. The
 directory held 111 GiB of allocated blocks when it moved, and nearly all
 of that is images a script rebuilds on its next run. The ones kept
@@ -994,7 +994,7 @@ when unset, and `$FIXDIR` stands for `H2_FIXTURE_DIR`.
 | `rename-cut.sh` | `H2_CUT_FAULT` | `0` | `1` doubles one entry of the image's dump, which the reader must find |
 | `rename-cut.sh` | `H2_ROUNDS` | `12` | power cuts in the run |
 | `cut-flush.sh` | `H2_CUT_LABEL` | `DFLY` | the label that image is mounted by |
-| `cut-flush.sh`, `throughput.sh` | `H2_SHOW` | `hammer2` on the path, else the build under `~/Projects/hammer2-utils-upstream` | the `hammer2` binary whose `show` reads the image |
+| `cut-flush.sh`, `throughput.sh` | `H2_SHOW` | `hammer2` on the path, else the build under `~/Projects/reference/hammer2-utils-upstream` | the `hammer2` binary whose `show` reads the image |
 | `dfly-enospc.sh` | `H2_WRITERS` | 4 | concurrent writers of the fill |
 | `test-enospc.sh` | `H2_KO` | the module it builds | a prebuilt module run in its place, a control's; the kernel report names it |
 | `dfly-enospc.sh`, `test-enospc.sh` | `H2_ENOSPC_SIZE` | `2G` | the filled volume's size; in `test-enospc.sh` the six volumes of the shared reserve's arm stay at 2 GiB, since its margins are computed for that |
@@ -1016,7 +1016,7 @@ when unset, and `$FIXDIR` stands for `H2_FIXTURE_DIR`.
 | `commit-group.sh` | `H2_RECORD` | 150 | seconds of load in the `record` arm |
 | `commit-group.sh` | `H2_DM_LOGWRITES` | none | the `dm-log-writes` module for the guest's kernel, without which the `record` arm is could-not-run |
 | `ahead.sh`, `unnamed.sh` | `H2_SIZE` | `2G` | the size of the volume |
-| `big-folio.sh` | `H2_FSX` | `~/Projects/xfstests-dev/ltp/fsx` | the fsx binary |
+| `big-folio.sh` | `H2_FSX` | `~/Projects/forks/xfstests-dev/ltp/fsx` | the fsx binary |
 | `big-folio.sh` | `H2_SEEDS` | `1 2 3 4 5 6` | the seeds fsx is run with |
 | `million-tree.sh` | `H2_TREE_SIZE` | `8G` | its size |
 | `nfsd-export.sh` | `H2_NFSD_LOG` | `$FIXDIR/nfsd-export.log` | where the guest's output is kept, since the capability row cites its decode counts |
@@ -1026,7 +1026,7 @@ when unset, and `$FIXDIR` stands for `H2_FIXTURE_DIR`.
 | `pfs-domains.sh` | `H2_PFS_ROOT` | `ROOT` | the label the volume is formatted with |
 | `root-boot.sh` | `H2_QEMU` | `qemu-system-x86_64` | the emulator that boots the kernel on the image |
 | `root-boot.sh` | `H2_ROOT_SIZE` | `4G` | the root volume's size |
-| `smatch.sh` | `H2_SMATCH` | `~/Projects/smatch/smatch` | the smatch binary; the script exits 2 without one |
+| `smatch.sh` | `H2_SMATCH` | `~/Projects/reference/smatch/smatch` | the smatch binary; the script exits 2 without one |
 | `storm.sh` | `H2_KO` | unset | a module built elsewhere to load instead of building one, a control's |
 | `storm.sh` | `H2_STORM_SIZE` | `8G` | the volume's size, from which a cycle's write budget is worked out |
 | `storm.sh` | `H2_STORM_FILES` | 8 | files in the set the writers and readers share |
@@ -1792,8 +1792,8 @@ carries the figures and which generator each recorded seed reproduces
 from. It is made on the host by hammer2-utils and populated through the write
 path:
 
-    truncate -s 64M ~/Projects/linux_hammer2-data/fixtures/fz-seed.img
-    newfs_hammer2 -L FUZZ ~/Projects/linux_hammer2-data/fixtures/fz-seed.img
+    truncate -s 64M ~/Projects/systems/linux_hammer2-data/fixtures/fz-seed.img
+    newfs_hammer2 -L FUZZ ~/Projects/systems/linux_hammer2-data/fixtures/fz-seed.img
     # on the guest, with the module loaded and the image attached:
     # mount, create a few directories, files at several
     # sizes, a symlink and a hard link, sync, unmount
@@ -2345,7 +2345,7 @@ the readings.
 
 ## Listing a fixture, and what a clean run does not say
 
-The fixture under `~/Projects/linux_hammer2-data/fixtures/tree` is five paths: a
+The fixture under `~/Projects/systems/linux_hammer2-data/fixtures/tree` is five paths: a
 file, a symlink, a directory, a directory inside it and a file inside
 that. It is deliberately deeper than one level, because the defect that
 `->iterate_shared` found was invisible at the root: the mount root holds a
@@ -2357,7 +2357,7 @@ guest's kernel is configured by `localmodconfig` against its own loaded
 modules, which trims `CONFIG_BLK_DEV_LOOP`, and a virtio disk exercises
 the 7.3 device-open shim as well:
 
-    virsh attach-disk artix-s6-kde ~/Projects/linux_hammer2-data/fixtures/f1.img vdb \
+    virsh attach-disk artix-s6-kde ~/Projects/systems/linux_hammer2-data/fixtures/f1.img vdb \
         --targetbus virtio
     mount -t hammer2 -o ro /dev/vdb@TEST /mnt/h2
     find /mnt/h2
