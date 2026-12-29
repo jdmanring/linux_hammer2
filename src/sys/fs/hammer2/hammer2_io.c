@@ -604,9 +604,8 @@ hammer2_io_buf_get(hammer2_io_t *dio, int read, int zero)
 	int error;
 
 	memset(dio->good, 0, sizeof(dio->good));	/* Linux: of the folio it had */
-	dio->buf = vmalloc(dio->psize);
-	if (dio->buf == NULL)
-		return (ENOMEM);
+	/* a commit runs in its caller, and a killed one is refused memory */
+	dio->buf = __vmalloc(dio->psize, GFP_NOFS | __GFP_NOFAIL);
 	if (read) {
 		error = hammer2_io_buf_io(dio, dio->buf, REQ_OP_READ);
 		if (error) {

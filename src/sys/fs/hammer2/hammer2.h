@@ -1208,6 +1208,7 @@ struct hammer2_promises {
 struct hammer2_sent {
 	atomic_t		count;
 	wait_queue_head_t	wq;
+	struct hammer2_dev	*hmp;
 };
 
 struct hammer2_dev {
@@ -1242,6 +1243,7 @@ struct hammer2_dev {
 	uint64_t		volrow_gen;
 	uint64_t		volsync_gen;
 	uint64_t		volhdr_gen[HAMMER2_NUM_VOLHDRS];
+	struct folio		*volhdr_folio[HAMMER2_NUM_VOLHDRS]; /* Linux: hammer2_volhdr_hold() */
 	uint64_t		volmid_gen;	/* Linux: the rows volmid_crc is of */
 	uint32_t		volmid_crc;	/* Linux: hammer2_volhdr_icrc() */
 	uint32_t		volmid_shift[32];	/* Linux */
@@ -1260,6 +1262,8 @@ struct hammer2_dev {
 	spinlock_t		direct_spin;	/* Linux: direct_gen and joining it */
 	int			direct_gen;	/* Linux: see hammer2_direct_wait() */
 	struct hammer2_sent	direct_out[2];
+	wait_queue_head_t	direct_room;	/* Linux: see hammer2_write_room() */
+	int			direct_low;	/* Linux: blocks out that end its wait */
 	atomic_t		direct_copies;	/* of them, from a copy */
 	wait_queue_head_t	direct_wq;
 	struct mutex		direct_lk;	/* Linux: one wait at a time */
@@ -1589,7 +1593,7 @@ struct hammer2_pfs {
 	hammer2_lkc_t		memory_cv ____cacheline_aligned_in_smp;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
 	struct delayed_work	sync_work;	/* Linux: the syncer, trigger_syncer() upstream */
 	int			sync_asked;	/* Linux: see hammer2_sync_ask() */
-	int			sync_own;	/* Linux: the syncer's, nobody asked */
+	int			sync_own;	/* Linux: the syncer's; 2: work waits */
 	unsigned long		fsync_last;	/* Linux: jiffies of the last fsync(2) */
 	unsigned long		sync_next;	/* Linux: jiffies of the syncer's own round */
 	atomic_t		sync_ahead;	/* Linux: syncs of all, see hammer2_sync_hold() */
@@ -1819,6 +1823,14 @@ hammer2_fsync_ended(const hammer2_pfs_t *pmp, unsigned int commit)
 
 #define HAMMER2_SYNC_GROWN	SZ_64M	/* Linux: more is slowed by a sync of all */
 
+/* Linux: the straight writes still out, in blocks. */
+static __inline int
+hammer2_direct_under(const hammer2_dev_t *hmp)
+{
+	return (atomic_read(&hmp->direct_out[0].count) +
+	    atomic_read(&hmp->direct_out[1].count));
+}
+
 /* Linux: whether the file has much that no sync has had. */
 static __inline bool
 hammer2_sync_far(const hammer2_inode_t *ip)
@@ -1831,7 +1843,8 @@ hammer2_sync_far(const hammer2_inode_t *ip)
 static __inline bool
 hammer2_sync_user(hammer2_pfs_t *pmp)
 {
-	return (READ_ONCE(pmp->sync_first) || atomic_read(&pmp->sync_user));
+	return (READ_ONCE(pmp->sync_first) || atomic_read(&pmp->sync_user) ||
+	    READ_ONCE(pmp->sync_own) == 2);
 }
 
 /* Linux: whether a sync slows the file's writers, see hammer2_sync_pace(). */
@@ -2195,6 +2208,8 @@ hammer2_dev_t *hammer2_pfs_dev_byclid(const struct uuid *);
 /* hammer2_ondisk.c */
 int hammer2_open_devvp(struct super_block *, const hammer2_devvp_list_t *);
 int hammer2_close_devvp(const hammer2_devvp_list_t *);
+int hammer2_volhdr_hold(hammer2_dev_t *, hammer2_off_t);	/* Linux */
+void hammer2_volhdr_drop(hammer2_dev_t *);	/* Linux */
 int hammer2_register_sb(struct super_block *, hammer2_pfs_t *);	/* Linux */
 void hammer2_unregister_sb(hammer2_pfs_t *);	/* Linux */
 extern struct file_system_type hammer2_fs_type;	/* Linux: the device holder */
@@ -2601,6 +2616,7 @@ hammer2_errno_to_error(int error)
 	case 0:
 		return (0);
 	case EIO:
+	case ENOMEM:	/* XXX Linux: a commit's, EINVAL below */
 		return (HAMMER2_ERROR_EIO);
 	case EDOM:
 		return (HAMMER2_ERROR_CHECK);

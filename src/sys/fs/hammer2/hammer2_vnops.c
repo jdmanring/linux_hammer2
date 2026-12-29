@@ -4436,6 +4436,53 @@ hammer2_inode_writeback(struct inode *inode, loff_t start, loff_t end)
 	return (error ? error : error2);
 }
 
+/*
+ * Linux: a block goes to the device from its folio, which is closed to its
+ * writer until the device has it.  Behind all that the device's queue takes
+ * that was ten seconds on a slow disk, so no more is under way than the disk
+ * writes in 1/HAMMER2_SEND_SHARE of a second, by the kernel's own reading of
+ * its speed.  Whoever is over it sleeps until half of that is left: a time to
+ * sleep, worked out from a speed read too low, let a fast disk run dry.  An
+ * fsync(2) does not stand in this line, or a small save waits for a big copy.
+ */
+#define HAMMER2_SEND_SHARE	4
+#define HAMMER2_SEND_MIN	64		/* blocks */
+
+static void
+hammer2_write_room(hammer2_inode_t *ip, hammer2_dev_t *hmp,
+    struct hammer2_wbatch *b, bool waited)
+{
+	int most;
+
+	if (hmp == NULL)
+		return;
+	most = max_t(unsigned long, HAMMER2_SEND_MIN,
+	    READ_ONCE(ip->vp->i_sb->s_bdi->wb.avg_write_bandwidth) /
+	    (HAMMER2_PBUFSIZE / PAGE_SIZE) / HAMMER2_SEND_SHARE);
+	if (hammer2_direct_under(hmp) <= most)
+		return;
+	hammer2_write_batch(ip, b, waited);
+	WRITE_ONCE(hmp->direct_low, most / 2);
+	/* the bound: writes that do not stand here may keep the device full */
+	wait_event_timeout(hmp->direct_room,
+	    hammer2_direct_under(hmp) <= READ_ONCE(hmp->direct_low), HZ);
+}
+
+/*
+ * Linux: the flusher does one thing after another, and a sync(2) that begins
+ * beside the syncer's own round waits behind it there, unseen.  The round then
+ * slows the writers as that sync will, to its own end.  The work may be another
+ * PFS's of the device, whose user waits for this round no less.
+ */
+static void
+hammer2_sync_behind(hammer2_pfs_t *pmp, struct super_block *sb)
+{
+	if (READ_ONCE(pmp->sync_own) == 1 && !hammer2_sync_user(pmp) &&
+	    !list_empty(&sb->s_bdi->wb.work_list) &&
+	    cmpxchg(&pmp->sync_own, 1, 2) == 1)
+		atomic_inc(&pmp->sync_gen);
+}
+
 static int
 hammer2_writepages(struct address_space *mapping,
     struct writeback_control *wbc)
@@ -4447,6 +4494,7 @@ hammer2_writepages(struct address_space *mapping,
 	struct blk_plug plug;
 	hammer2_key_t lbase;
 	char *block;
+	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(ip->pmp);
 	const bool waited = wbc->sync_mode == WB_SYNC_ALL;
 	bool wrote = false;
 	unsigned int i;
@@ -4480,7 +4528,14 @@ hammer2_writepages(struct address_space *mapping,
 	smp_mb__after_atomic();		/* hammer2_inode_writing() */
 	/* neighbouring blocks go to the device as one request; a sleep sends them */
 	blk_start_plug(&plug);
-	while ((folio = writeback_iter(mapping, wbc, folio, &error)) != NULL) {
+	for (;;) {
+		if (!waited || wbc->for_sync)
+			hammer2_write_room(ip, hmp, &batch, waited);
+		if (wbc->tagged_writepages || wbc->for_sync)
+			hammer2_sync_behind(ip->pmp, mapping->host->i_sb);
+		folio = writeback_iter(mapping, wbc, folio, &error);
+		if (folio == NULL)
+			break;
 		wrote = true;
 		folio_start_writeback(folio);
 		if (folio_size(folio) == HAMMER2_PBUFSIZE) {
