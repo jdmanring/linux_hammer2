@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # What a hung guest holds, read through the QEMU guest agent.
 # A guest whose task has hung in the module keeps its kernel log, its
 # blocked-task list and its lockdep counters until it is reset, and ssh is

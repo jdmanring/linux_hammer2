@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The analysis tools under script/ carry their own selftests, and nothing
 # ran them. hammer2-core-diff.py, hammer2-provenance.py and
 # hammer2-spin-audit.py each falsify the readings they print with a

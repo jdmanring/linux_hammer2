@@ -290,7 +290,7 @@ changes the filesystem, not the port.
 | `hammer2_disk.h:1279` | `HAMMER2_VOLUME_ICRCVH_SIZE` 65536 - 4 |
 | `hammer2_disk.h:454` | maximum radix 16, which is 64 KiB |
 | `hammer2_disk.h:236,254` | freemap leaf and node geometry in the 64 KiB slot |
-| `hammer2.h:710` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
+| `hammer2.h:713` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
 
 Bootstrap, being this port's page-cache strategy, and a different
 strategy would meet the same format.
@@ -755,6 +755,30 @@ mainline has not moved off the THP gate at the kernel of
 record, so nothing here is urgent. Recorded so the next person does not
 re-derive it, and so that if THP ever stops being available the cost is
 already priced.
+
+## What a reviewer asks first
+
+Fifteen points an adversarial review of a page-cache block layer goes through,
+each with where it is answered and what runs it. A row that says "open" has no
+run.
+
+| point | answered by | run by |
+|---|---|---|
+| how long a folio's reference lives against the io hash | "The object", steps 1 to 4: the dio holds one reference from its first use to its last drop, and only a dio nobody holds leaves the hash (`hammer2_io_hash_cleanup()`) | every fleet script on the KASAN kernel; `hammer2_assert_clean()` warns at unmount of a dio left |
+| the last drop of a dirty block | step 4, and the drops before it, which mark the folio again | `commit-group.sh`, step `share` |
+| the order in which writes complete | nothing follows a block to the media early: the volume step sends the buffers, waits for the straight writes (`hammer2_direct_wait()`), flushes the device's cache and only then ends the header | `commit-group.sh` with `H2_ARM=record`, which checks the volume as it stood at each header |
+| folio locks | writeback runs ahead of the inode's lock, since a writer takes the two the other way round (`hammer2_sync_queue()`). lockdep does not see a folio's lock | `storm.sh` and `test-enospc.sh`, where a cycle hangs |
+| read-ahead racing a write | a cached folio wins, and where a block lay before its folio was in the cache is looked at again after (`hammer2_ra_place()`) | `big-folio.sh`, step `filled` |
+| invalidation and reclaim | a truncation cuts the cache under the mapping's invalidate lock, which reads and the write fault take shared; a folio in use by a dio is referenced and cannot go | `refused-writes.sh`, the truncation beside a mapped store |
+| a device that fails or goes | the first lost write marks the device, and no header follows it | `fsync-errseq.sh`, `sync-io-fault.sh`, `hpanic-contain.sh`. A disk pulled under load is open (P12 in `doc/README.roadmap.md`) |
+| direct beside buffered I/O | a file opened with `O_DIRECT` is refused with `EINVAL`, so the two do not meet in a file | `capabilities.sh` |
+| memory maps | "Why the flag is enough for a mapped writer" | `storm.sh`; `folio_changed` in `throughput.sh`, on the debug kernel |
+| parts of a block | the dio and a folio of several blocks each keep a map of the 4 KiB parts changed, and only those are written | `commit-group.sh`, `big-folio.sh` |
+| little memory | step 2's buffer of its own; a write that finds no memory for its private copy goes through the block's own buffer | `io_buf_only=1` under `test-fixtures.sh` and `test-enospc.sh` |
+| `fsync` | "What a save guarantees" in `doc/USER_GUIDE.md` | `commit-group.sh`, `fsync-errseq.sh`, xfstests over `dm-flakey` |
+| blocks published at the same time | a commit waits for the generation of writes begun ahead of it and for none begun later | `commit-group.sh`, its load of many savers |
+| a data pointer held across a sleep | `chain->data` points into the dio, whose reference is let go by the last unlock of the chain and no sooner (`hammer2_chain_unlock()`), so a sleep under a chain's lock keeps both | the KASAN kernel |
+| large folios as their interfaces change | "The object", its last part: the block's place comes from `offset_in_folio()` and never from the folio's start | `io_large_folios` says whether a run met one |
 
 ## What would change this document
 

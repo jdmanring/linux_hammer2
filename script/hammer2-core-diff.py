@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """H1 reading 3: how many lines of the HAMMER2 core a port actually carries.
 
 Why this exists

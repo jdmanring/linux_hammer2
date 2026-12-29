@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # A kernel report committed under doc/history/kernel-reports/ is evidence,
 # so it must be the whole capture and not an extract of one.
 #

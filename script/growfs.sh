@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether a volume grown while mounted holds data in the new space and mounts
 # again. HAMMER2IOC_GROWFS moves the sizes in the volume header, clears a
 # header copy the volume grows over, and syncs.

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The directory is the population. Three lists claim to cover it, none of them
 # derived from it, so each can fall behind without saying so:
 #
@@ -340,7 +341,7 @@ done
 # reader actually runs was missing the newest gate. The documents below print
 # runnable command lists, so every gate must appear in each. Documents that
 # only mention a gate in passing are not in this set.
-LIST_DOCS="README.md CONTRIBUTING.md"
+LIST_DOCS="CONTRIBUTING.md"
 for d in $LIST_DOCS; do
 	[ -f "$d" ] || continue
 	for g in script/test-*.sh; do
@@ -1480,16 +1481,16 @@ rm -f "$leak_forms"
 	echo "       provenance check above read nothing"
 	fail=$((fail + 1)); }
 
-# The operator documents exist and README.md links each from its index. This check sat
+# The operator documents exist and doc/README.md, the index, links each. This check sat
 # after the summary line and its exit until 2026-11-01, so a missing
 # document printed FAIL and the gate still exited 0.
 nops=0
 for d in doc/ARCHITECTURE.md doc/USER_GUIDE.md doc/STATUS_SNAPSHOT.md doc/CAPABILITIES_MATRIX.md doc/SECURITY_MODEL.md doc/PACKAGING_NOTES.md doc/PERFORMANCE.md doc/REPRODUCIBILITY.md doc/RELEASE_POLICY.md doc/UPSTREAM_ENGAGEMENT.md doc/ROOTFS_MILESTONES.md; do
 	nops=$((nops + 1))
-	[ -f "$d" ] || { echo "  FAIL $d: an operator document README.md indexes is missing"; fail=$((fail+1)); }
+	[ -f "$d" ] || { echo "  FAIL $d: an operator document doc/README.md indexes is missing"; fail=$((fail+1)); }
 	# The index row itself, not any mention or prose link: either would
 	# otherwise satisfy the check with the row gone.
-	command grep -qF "| [$d]($d) |" README.md || { echo "  FAIL $d: README.md does not index it"; fail=$((fail+1)); }
+	command grep -qE "\\| .*\\[${d#doc/}\\]\\(${d#doc/}\\)" doc/README.md || { echo "  FAIL $d: doc/README.md does not index it"; fail=$((fail+1)); }
 done
 
 # A summary may say the cluster link runs over kernel TLS only while src/

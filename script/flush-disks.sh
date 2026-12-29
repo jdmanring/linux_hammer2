@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether a commit empties the write cache of every disk of a volume.
 #
 # The volume header names blocks on all of a volume's disks, so each must have

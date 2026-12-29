@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Every `file:line` citation in a table of doc/*.md or doc/history/*.md
 # resolves, and where the row names a symbol, that symbol is ON the line.
 #

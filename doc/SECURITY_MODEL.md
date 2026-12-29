@@ -51,15 +51,15 @@ such a member out and add it as a new one.
 runs the PFS sync `syncfs(2)` runs, over the file and what was changed
 together with it, through the volume header and both cache flushes, so a
 file `fsync` returned on survives a power cut. Other files' changes are not
-part of that promise.
+part of that promise: a file that grew keeps what it grew by when its new size
+goes with the commit, and what was rewritten in it may still be in memory.
 DragonFly's `fsync` stops at the inode and leaves the commit to the next
 sync, up to thirty seconds later, and so do the three BSD ports; the
 port differs because Linux defines `fsync` as durable on return
 (`doc/README.porting.md`, "fsync commits the PFS"). A write that no
-`fsync` or `sync` covered is committed by the syncer, which runs thirty
-seconds after its last run ended, or at once when dirty chains or
-dirty inodes pass half their limit, and is lost if the power fails
-before that sync completes.
+`fsync` or `sync` covered is committed by the syncer, which runs every thirty
+seconds, or at once when dirty chains or dirty inodes pass half their limit,
+and is lost if the power fails before that sync completes.
 
 A device that fails a write stops its volume. The kernel's buffer cache
 does not write a buffer again once its write has failed, so after one

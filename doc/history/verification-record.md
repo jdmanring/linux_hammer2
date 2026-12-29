@@ -40317,3 +40317,444 @@ AVX-512, where the eight check codes are taken one after another.
 90 of its 153 thousand instructions a MiB are the check code, which ext4 does not
 keep. A small save costs twice as much: it writes four levels of index and the
 volume's header where ext4 writes its journal.
+
+## Where a writeback looks, and a replica asked at the start of a save, 2026-12-28
+
+The fourth speed series (1.0.189): ten commits under `src/`, `fc6b8ab1` to
+`780bbe9a`, of which the last takes one of the others out. Each change has a row in
+`p8-notes/speed/ledger.md` with the prediction written before its run. No format
+changed.
+
+**What it saves.** Instructions of the whole guest, or of the calling thread
+where the row says so. Median of seven rounds in one run of the release kernel,
+the volume in the host's memory (`p8-notes/speed/r189/figures`, 0 kernel
+reports).
+
+| what | 1.0.188 | this version | ext4 |
+|---|---|---|---|
+| write a big file in order, a MiB | 419 thousand | 379 | 562 |
+| the same by four threads | 434 | 377 | 585 |
+| rewrite it, a MiB | 437 | 368 | 572 |
+| write a file whose blocks repeat, a MiB | 423 | 397 | 588 |
+| read 4 KiB of a hole, calling thread | 7,561 | 7,222 | 6,202 |
+
+Those rows are clear of their spread. The rest is level, or moved inside its
+spread: 50,000 scattered overwrites with their sync read 700 and 676 million
+(ext4 814), where 8 to 15 % less had been predicted, and the hole's row fell 4 %
+where 12 to 18 % had been. Small saves are level, as predicted.
+
+**No time is claimed.** The host was not quiet.
+
+**What changed.**
+
+- A writeback keeps the index block its last block was found in, and the search
+  for the next begins there (`f7400f64`). In the sync after 50,000 scattered
+  changes those searches fell from 58 to 21 million instructions
+  (`p8-notes/speed/save/over-k86.out`).
+- A block that is already changed in memory and stays where it is goes through
+  `hammer2_chain_modify()` by a short way (`8be9b6b5`).
+- A read of one page of a hole puts that page into the cache itself (`fc6b8ab1`),
+  and the sample that says whether a block may be a copy of another is taken once and
+  handed on (`99d97f6a`).
+- The records of device blocks that were written straight from a file go at the
+  clean-up's first visit, and the clean-up reads a record's use and age before it
+  asks for its lock (`fa14bc1e`, `c397b91f`): from 32 to some 16 million in that
+  sync.
+- A replica takes the target of its next pass at the verdict, so that one header
+  carries both and a round needs a commit less (`503a75ca`), and a save on a lease
+  holder asks its replicas as it begins and not after its commit (`b9463919`).
+  Over the cell with 210 acknowledged saves the two disks together were asked for
+  936 and 904 cache flushes, against 1,336 and 1,366 without the two changes
+  (`p8-notes/replica2/flushes.txt`, two runs each); some 200 fewer had been
+  predicted.
+
+A ninth idea was built and taken out: a commit that did the worker's last step
+itself (`c88be58d`, out in `780bbe9a`). Over fifteen rounds small saves read 0.8 to
+1.4 % less, inside their own spread (`p8-notes/speed/three/ab21`).
+
+**Controls.** Each is the module with one guard taken out, run by the harness
+that has to notice (`p8-notes/refused/par`, debug kernel).
+
+| guard taken out | what failed |
+|---|---|
+| a kept index block is asked whether it left the tree | the step `fold` of `commit-group.sh` hangs on the assertion in `hammer2_chain_repparent()` (`k86f-stale`, `k87-stale`) |
+| the short way marks the block dirty again | the step `punch` finds the file changed after a remount, and fsck an index block with a wrong check code, there and in every step after it (`k87-dry`, 15 of 49) |
+| the kept target is compared with the replica's tree | the promotion cell: the held pass never ends and the new holder does not serve the file as it was written (`promote-tgtsame`, 2 of 40) |
+
+The step `fold` cuts a file so that a commit folds its index block away between
+two blocks of one writeback, and the step `punch` changes an index block again
+after the device has written it. Both are new with this series. The question a
+replica is sent early has no control that fails: it is sent again at the wait, so
+without the early one the save is late and not wrong.
+
+**The runs.** One module of the whole series, on the debug and the KASAN kernel:
+`commit-group.sh` 69 checks with its four rounds of power cuts under load,
+`big-folio.sh` 39 and 40, `refused-writes.sh` 76, `fsync-errseq.sh` 62,
+`seek-matrix.sh` 31 and `unnamed.sh` 7, 0 failed in each. On debug alone:
+`ioctl-remote.sh` 131, `nameless.sh` 9, and `rename-cut.sh` with 3,142 renames
+acknowledged and none lost; on KASAN alone `bad-copy.sh` with its 37. `test-enospc.sh`
+filled its volumes with 0 failures on both kernels, the seek's race arm read 0
+failures on both, and the memory-pressure run ended with 0 kernel reports and a sound
+volume on both (`p8-notes/refused/par/k87*.out`, `ref512-*`).
+
+One step of `refused-writes.sh` failed on this version's debug build: a copy that
+should share its blocks took 128 KiB where the step allowed 100. Sixty copies on
+each version, read from the media, settled it (`p8-notes/speed/r189/twin`): on this
+one all sixty pairs share sixteen blocks of sixteen, one of them having taken 128,
+and 1.0.188 passes the bound once in sixty too. The room is index blocks, and the
+bound is now 512 of the 1,024 an unshared copy takes (`cd086417`).
+
+**On the guests' fleet**, 52 runs of 51 jobs in two halves at `e67a0ab2`, whose
+`src/` is this version's (`p8-notes/speed/r189/run-a/`, `run-b/`, predictions in
+`p8-notes/speed/r189/expected.md`): 51 read as predicted. The other was the job
+runner's: it stopped `test-enospc.sh` on the KASAN kernel at its start, on a guest's
+console log it had no right to read, and the job read as predicted when the second
+half ran it. They hold upstream's xfstests on dm-flakey on both kernels and the
+quick group on the debug kernel, power cuts, a full volume, the synchronization and
+quorum cells, the lease's cells on two and three machines, `fuzz-mount.sh`,
+`storm.sh` and the media exchanged with DragonFly.
+
+**The review** (`p8-notes/speed/review13`) was by a reviewer that had not written
+the series and asked for changes. Its findings were read at their lines: three do
+not hold, one was about the change since taken out, one repeats what the comment at
+that place says and is harmless, and three name no defect. The author's own reading
+beside it found that the short way had no test that could fail, which is the step
+`punch`. The two tests and the removal were read by their author alone.
+
+The static instruments at `248e6a31`: no `W=1` line on the four kernel trees with
+or without `HAMMER2_INVARIANTS`; the analyzer's 24 candidates and smatch's 15 are
+1.0.188's, line numbers aside (`p8-notes/speed/r189/instr/triage.md`).
+
+**What these runs do not show.** Times on a quiet host. How much sooner a replica
+answers over a slow link.
+
+## Compression that goes on, tries again and runs side by side, 2026-12-29
+
+The fifth speed series (1.0.190): commits under `src/` from `80beef8a` to `3c2859c7`.
+Each change has a row in `p8-notes/speed/ledger.md`, and its prediction stands in
+`p8-notes/speed/r190/plan.md` above its reading. No format changed: what is written
+is a plain LZ4 or zlib block in a size DragonFly reads.
+
+**What it saves.** Instructions, the median of five rounds in one run of the release
+kernel, the volume in the host's memory (`p8-notes/speed/three/ab22`, at `c9c54ad9`,
+0 kernel reports).
+
+| what | 1.0.189 | this version | ext4 |
+|---|---|---|---|
+| save a growing log (4 KiB and `fdatasync`), the saving program | 439 thousand | 243 | 69 |
+| the same, the whole guest | 509 | 315 | 247 |
+| write a file that compresses, the whole guest | 1,254 million | 1,280 | 303 |
+
+The first two rows are clear of their spread, and so is the third, which is the price
+of compressing side by side. Writing a big file in order (384 and 357 thousand a MiB)
+and the sync after 50,000 scattered overwrites (205 and 186 million) moved inside
+their spread. A small save of data that does not compress is level, where 3 to 6 %
+less had been predicted of `73a7ade8`.
+
+Room: 1,200 of the guest's own programs, left to be written by the driver's own
+round, take 59,617 KiB where they took 66,400 (`p8-notes/speed/r190/spare/`).
+
+Times, in one guest that was given ten to a hundred times the weight of the others,
+the arms taken in turn:
+
+| what | one task or 1.0.189's way | this version | where |
+|---|---|---|---|
+| 128 MiB of programs by zlib | 4,050 to 4,300 ms | 1,155 | `r190/n154/trace-g5.out` |
+| 256 MiB of programs by LZ4, median of nine | 217 ms | 135 | `r190/n154/lz4-g5.out` |
+| the slowest of some 10,000 saves beside the 30-second round, six rounds | 31.0 to 58.6 ms | 11.6 to 17.2 | `r190/spare/lat-g5-g7.out` |
+
+**What changed.**
+
+- A waited save goes on from what the last save compressed of the same block
+  (`e126b852`, `6ffcfb4f`). The kept output counts only up to the first byte that
+  differs from the copy it was made from, so nobody has to tell it of other writes.
+  It does so past the first 64 KiB of a file made by small writes. That first
+  block is cached in smaller folios, which do not say what of it changed, and
+  is compressed whole at each save as before (`p8-notes/speed/r190/join/first.out`:
+  0 of 400 saves of a log of 29 KiB went on, 1,748 of 3,000 of one of 221 KiB).
+- A block that LZ4 leaves a little above a storage size is tried again by LZ4 HC where
+  nobody waits (`3e9b8f5d`). The module needs `lz4hc_compress` where the kernel has it.
+- The blocks of one writeback are compressed by up to eight tasks (`74917142`,
+  `b46fca5c`), the caller among them.
+- The 30-second round writes the files' data ahead of its commits (`3c2859c7`).
+- Eight blocks are checked side by side on a processor without AVX-512 too
+  (`80beef8a`): 11 microseconds where one after the other took 19. With AVX-512 hidden
+  from the guest a cold read of a big file takes 719 thousand instructions a MiB where
+  it took 997 (`p8-notes/speed/three/avx2`); more had been predicted. Its time, 153 and
+  137 microseconds a MiB, moved inside its spread.
+- A write that is on the device lets its block go in the device's completion and not
+  in a worker (`73a7ade8`).
+
+**A fault the series' own test found.** The second try did not reach the round it was
+written for. The round commits what is queued in batches, and a batch wrote its files'
+data by the call an `fsync(2)` makes, so 0 of some 2,284 blocks were tried in six
+rounds of six; the runs that had shown the gain were ones where the kernel's flusher
+came first. `compress.sh` failed its two checks on room on both kernels, and no byte
+was wrong. Asking for the data without waiting inside the batch (`2abefa0c`) gave the
+room and made the slowest save beside the round 67 to 98 ms, the batch holding the lock
+a save waits for. The data now goes ahead of the commits.
+
+**Controls.** Each is the module with one guard taken out, or with one fault put in.
+
+| guard | what failed |
+|---|---|
+| the kept output is compared with the file's bytes | `compress.sh`, a log saved so reads back wrong (`cmp4-stale`, `cmp-stale`) |
+| a block compressed ahead goes to its own write | 6 of 17 (`cmp-neighbor`) |
+| the second try is left out where somebody waits | 3 of 17 (`cmp-spare`) |
+| the sums side by side are right | the trial at the load refuses the form, and the driver goes one by one (`badavx2`) |
+| a page read through the device node is thrown out | 1 of 41 of `big-folio.sh`, its step `node` (`node-ctl`) |
+| the round's data is not waited for | `g5` itself: 2 of 17 of `compress.sh` |
+
+DragonFly 6.4.2 reads what the two new ways of LZ4 make. On the debug kernel at
+`3c2859c7` a log saved 400 times and 300 programs left to the 30-second round were
+written here (`comp_joined` 289, `comp_again` 227) with the exchange's other files:
+DragonFly checked 609 files with 0 mismatches, its `fsck` and the one here found the
+volume clean, and the files it wrote read back whole
+(`p8-notes/speed/r190/dfly/f4.out`). A first run had the same result with
+`comp_joined` 0, its log being too short (`f4-nolog.out`).
+
+The joined blocks were tried outside the kernel as well, with the driver's own code
+over 400,168 saves, 48,278 of them going on from the last: 0 read back wrong, against
+26,536 of 47,234 with the place of the join put one step too far
+(`p8-notes/speed/review15/lz/lz.out`).
+
+The user guide's two shares of the size are worked out outside the driver, over the
+blocks of 1,500 programs and libraries in the driver's power-of-two sizes
+(`p8-notes/speed/comp/ratio.out`).
+
+**The runs.** On one guest, at the last source commit `3c2859c7`, on the debug and
+the KASAN kernel (`p8-notes/refused/par/g7*.out`): `compress.sh` 17 of 17,
+`commit-group.sh` 69 of 69, `refused-writes.sh` whole. The debug run of
+`commit-group.sh` stopped once after its power cuts, before its checks ended: the guest
+took the login ahead of its boot modules, and the driver found no `lz4hc_compress`. Run
+again with the library loaded at the login it read 69 of 69 (`g7-group2`).
+`big-folio.sh` was read whole on both kernels at `c9c54ad9` (`g5-big`, `g5k-big`); the
+two commits since touch the round and the choice of the second try.
+
+On the guests' fleet, 51 jobs at `86bb4a91`, whose `src/` is this
+version's (`p8-notes/speed/r190/fleet/run/`, predictions in
+`p8-notes/speed/r190/fleet/expected.md`): all read as predicted. They hold upstream's
+xfstests on dm-flakey on both kernels and the quick group on the debug kernel, power
+cuts, a full volume, the synchronization and quorum cells, the lease's cells on two and
+three machines, `fuzz-mount.sh`, `storm.sh` and the media exchanged with DragonFly.
+
+**The review** (`p8-notes/speed/review15`). The first round read little and was set
+aside. The second read the series up to `c9c54ad9` and asked for changes: of its six
+findings one held, about a sentence in the documentation; the gravest, about joined
+blocks, is the one the trial above refutes. Neither round saw that the second try did
+not reach the round. The read of `3c2859c7` named no line and was set aside; its
+questions were answered at the lines by the author, who alone has read that commit.
+
+**What these runs do not show.** Times on a quiet host. What the second try costs a
+machine that has no processor to spare in its thirtieth second.
+
+## A save that waits for its own file, and a `sync` that ends, 2026-12-29
+
+The sixth speed series (1.0.191): commits under `src/` from `a0b75505` to `2e2dc884`.
+Each change has a row in `p8-notes/speed/ledger.md`, and its prediction stands in
+`p8-notes/speed/r190/plan.md` or `p8-notes/speed/r190/stream/plan.md` above its
+reading. No format changed.
+
+**What was wrong.** A commit wrote every dirty page of every file it held, so a small
+save waited for the data of a file being copied beside it, and `syncfs(2)` beside a
+program that wrote without a pause ended when the program did
+(`p8-notes/speed/r190/stream/sync4`: 71.8 s of 72 on 1.0.190's module).
+
+**What changed.**
+
+- A commit writes what a file has grown by and no more (`143d883f`). That part goes
+  with the new size; the rest is written by who asked for it, ahead of the commit.
+- Beside a sync of the volume its writers share an eighth of the disk's speed
+  (`33fcb61f`).
+- A round is asked for at 8,192 queued files while programs call `fsync(2)`, where
+  it was half of the limit on them (`37d2cd6a`).
+- A saved log goes on from its last save in its first 64 KiB too, where the page
+  cache does not say what changed (`a0b75505`), and the table it goes on with holds
+  2 KiB of what lies ahead, not 8 (`3b20b0a9`).
+- Writeback nobody waits for, and a sync's, keep no more under way than the disk writes
+  in a quarter of a second, 4 MiB at the least (`c994111f`). A block goes out from the
+  file's own folio, which is closed to its writer until the disk has it: with 448 MiB
+  under way at 20 MB/s a program that wrote over a block stood still for eight seconds.
+  The wait ends when half of the limit is left. Its first form slept for a time worked
+  out from the kernel's estimate of the disk's speed and made a big write into memory
+  22 to 45 % slower (`p8-notes/speed/three/ab28`); this one is within the spread
+  (`ab29`). An `fsync(2)` is not held there.
+- A sync that begins beside the syncer's own round waits for that round in the kernel's
+  flusher; the round now sees it and slows the writers from then on (`c994111f`).
+
+**A save refused for want of memory.** The volume header goes to the disk from one
+64 KiB folio of the device's page cache. When that folio had left the cache, the commit
+asked for it again with `GFP_NOFS`, at an order the kernel may refuse, and the refusal
+reached every `fsync(2)` of the commit as `EINVAL`. Nothing on the media was wrong and
+the next commit went through. A recorded load met it unforced
+(`p8-notes/refused/par/stop-5.out`: 64 of 64 savers refused, one `page allocation
+failure: order:4` under `hammer2_xop_inode_flush_chain()`), as two earlier ones had
+(`f1-rec`, `k55-rec`), of which `k55-rec` was noted as sound with its failed check
+unread. Every version up to 1.0.190 has the fault. A mount now holds the folio of each
+header place, at most 256 KiB, until the unmount, and a refusal that remains is `EIO`
+with a line that names it. Step `header` of `commit-group.sh` refuses the memory: without
+the change four saves of four fail (`hdr-ctl`), with it none (`hdr-fix`, 22 refusals).
+
+**A mount that went on from an older volume header.** A mount reads up to four copies
+of the header and takes the newest. A copy it could not read was passed over without a
+word, and the kernel refusing the 64 KiB for it counted as that. After a clean unmount
+the two newest copies hold one state and nothing is lost. After a power cut the newest
+alone holds the last save: the mount then showed the volume as it was before, and the
+next commit was made on top of that. Every version up to 1.0.190 has the fault. A copy
+the media cannot give is passed over still, with a line that names it; a mount that
+gets no memory for one now fails. Step `stale` of `commit-group.sh` puts the headers back
+as an `fsync` left them and refuses the memory: of 36 mounts without the change, 16 were
+refused, 18 were right and 2 showed a saved file missing or at its earlier text
+(`p8-notes/refused/par/stale-ctl4.out`); with it 20 were refused and 16 were right
+(`stale-fix3.out`). The step's first form left the unmount's headers in
+place and passed on the unchanged driver.
+
+The held folios had a fault of their own before they were committed: one the hold
+made stayed locked, and the device's close waited for it for ever. The control of step
+`stale` hung on it; `growfs.sh` had passed because the headers were still cached, and
+drops the cache now (`growfs-ctl.out` hangs in the growth, `v4k-growfs.out` is whole).
+
+**An election refused by a term nobody had won.** A lease member that reads a higher
+term raises its own to it (`doc/LEASE_PROTOCOL_DESIGN.md`, section 3, rule 3). A
+candidate commits its own grant first and asks the others second. Between the two its
+record names the new term, and among two members any frame of its own that the other
+read there, such as the question its sync thread asks at every poll, raised that member
+to the term. It then refused the request as a term already granted, with no line in the
+log; the candidate read "no majority granted the term" and its remount stayed read-only.
+The mount being read-only, nothing is written meanwhile. By reading, the next attempt
+asks for the term after and is granted; no run made it. The fleet run of this version met it at `5850da84` (`leave`, 7 of 26 checks,
+`p8-notes/speed/r191/fleet/run-b/leave-5850da84.out`), and a control's run of
+2026-12-27 had met it unread (`p8-notes/final182/run5/leave-noreuse-08b47289.out`).
+1.0.182 has the fault by that run, and the three lease files of 1.0.190 are those the
+fleet ran. By reading, the raise is as old as the election (1.0.140), and the question
+that overtakes the request is asked since 1.0.166. A record whose term is not its data
+term now raises the reader to one short of it (`2e2dc884`, `hammer2_lease_promise()`); the gather still counts the full term. The election's model
+(`p8-notes/stage4/model.py`) had left the frame out. With it, 8,000 runs of two members
+break no rule under either form, and 47,226 elections are won where the old form won
+34,075 (`p8-notes/stage4/model-out/won-*-n2-8000.out`).
+
+`cluster-wire.sh` with `H2_LEASE_HEALTHY=overtake` holds the election between the grant
+and the request and sends the frames there. The
+module without the change fails five of the cell's 39 checks on both kernels, the voter
+at term 2 after each frame and the election refused with the line the fleet run had;
+with it all 39 pass on both (`p8-notes/speed/r191/fleet/run-d`, `run-e`). The cell's
+first form had the voter register the candidate again, which a remount beside another
+mount of the device does not do; it tries an election of its own instead.
+
+**What it does.** The release kernel, one run a row, times in seconds, the longest single
+write in brackets. The hypervisor holds the disk to the speed named; other guests ran
+on the host, so a difference under a tenth is not read
+(`p8-notes/speed/r190/stream/sync4`, `sync10`, `sync14`, `sync20` to `sync22`).
+The rows at 20 MB/s are of the released source; those at 100 MB/s are of a build
+ahead of the two memory fixes. The programs end after
+150 s, which is inside the third `syncfs` of the last row.
+
+| `syncfs(2)`, three in turn | 1.0.190 | this version | ext4 |
+|---|---|---|---|
+| 100 MB/s, one program writing over a file | 71.8: ended with the program | 7.0, 8.1, 8.1 (0.1) | 7.9, 6.4, 6.6 (6.5) |
+| 100 MB/s, one program growing a file | 71.9: ended with the program | 7.0, 7.4, 7.5 (0.1) | 5.7, 5.6, 5.9 (5.9) |
+| 100 MB/s, eight programs | not run | 8.3, 12.0, 12.1 (0.7) | 7.1, 6.9, 6.9 (6.9) |
+| 20 MB/s, one program writing over a file | 177.0: stopped by the test (4.7) | 43.7, 39.3, 45.6 (0.4) | 59.5, 30.9, 30.2 (30.2) |
+| 20 MB/s, eight programs | 180.2: stopped by the test (13.8) | 68.7, 70.6, 30.3 (1.4) | 72.3, 51.8, 41.4 (31.0) |
+
+With everything but the limit on what is under way the eight programs' longest write
+was 4.3 s at 100 MB/s and 9.9 s at 20 (`sync20`, `sync21`). Added up, the three
+`syncfs` take longer than ext4's in every row; the programs go on writing meanwhile,
+where ext4 stops them.
+
+The slowest of 4,000 to 4,900 saves beside a copy of 160,000 small files, each with data
+of its own: 171 to 277 ms on 1.0.190's module, 21 to 37 now, five rounds each on a disk
+with no limit (`p8-notes/speed/r190/n158/real1.out`). An earlier reading wrote one block
+into every file, which is stored once, and is not used. The first save after thirty
+seconds without one can still meet the large commit. On a disk held to 100 MB/s the same
+load still stops single saves: the slowest took 9.4 and 9.6 s, ext4's 7.3 and 6.5
+(`real2.out`).
+
+A log saved in its first block costs the saving program 205 thousand instructions
+where it cost 339, the whole guest 269 where it was 400 (ext4 32 and 165;
+`p8-notes/speed/three/ab25`). The smaller table takes 157 thousand where the larger
+took 170, and leaves the last block of a log 3.0 % larger until it is written again,
+of source text 5.1 %.
+
+The full count against 1.0.190 and ext4 (`p8-notes/speed/three/ab30`, three rounds,
+instructions of the whole guest; other guests ran on the host, so no time is claimed):
+a save of a log under 64 KiB 400 to 227 thousand, ext4 157; of a longer log 304 to 289,
+ext4 272. The small-file passes add up to 3 % more by one program and 2 % less by eight;
+a second build of the same code there read 1 % less in both. Part of the work moved: a
+round comes at 8,192 new files where the programs before them saved, so creating 20,000
+files costs more and the `sync` after them less than half. A big new file costs its
+writer half as much again, with the guest's total unchanged; the candidate is its last
+`fsync`, which sends what the flusher sent before. A 4 KiB append with
+`fdatasync(2)` read 8 % more on the guest there; repeated with each build entered twice
+(`ab31`, five rounds) the two entries of 1.0.190 differ by 9 % and this version lies
+within 1 % of the first, so nothing is read from it.
+
+**Forms that were built and refused.** One more pass over the data; stopping the
+writer for the length of the sync, which paused a program for 37 s on a disk of
+20 MB/s; slowing it only inside the driver's own calls, which left the time between
+them free; an eighth for each writer, which eight of them add up to the whole disk;
+a sleep of up to four seconds, which held them to the eighth and made no `sync`
+shorter.
+
+**Controls.** Each is the module with one guard taken out.
+
+| guard | what failed |
+|---|---|
+| what a file has grown by goes with its size | 2 of 52 of `commit-group.sh`, `append` and `grown`, on both kernels |
+| a file that grows beside a held sync writes on | 1 of 52, `waiter`, with the form that stops the writer, on both kernels |
+| the header's memory is held | 1 of 53, `header`, on KASAN |
+| a mount without memory for a header fails | 1 of 54, `stale`, on KASAN |
+| no more than a quarter second under way | 1 of 53, `line`: 193 MiB against 64 allowed, on debug |
+| a term nobody won is not taken over | 5 of 39 of the cell `overtake`, on both kernels |
+
+**Power cuts.** `commit-group.sh` on both kernels, 73 checks on the
+debug build and 75 on KASAN, 0 failed. Its recorded
+arm on the KASAN kernel: 45,723 saves were acknowledged and none refused, and the volume was
+sound after each of the 2,438 volume headers of 36,529 recorded writes
+(`p8-notes/refused/par/v5-rec.out`).
+
+**The runs.** On single guests, at `c994111f`, the last source commit ahead of the election's, on the debug and the
+KASAN kernel (`p8-notes/refused/par/v5*.out`): `compress.sh` 18 of 18, `big-folio.sh` 41
+and 42, `growfs.sh` 11 of 11, and on the debug kernel `refused-writes.sh` 76 of 76. The
+first two runs of `compress.sh` were void: they were given the steps of another script
+and ran none; the script refuses that now.
+
+On the guests' fleet, 51 jobs at `5850da84`, whose `src/` is `c994111f`'s, in two
+halves (`p8-notes/speed/r191/fleet/run-a` and `run-b`, predictions in
+`p8-notes/speed/r191/fleet/expected.md`): 50 read as predicted and `leave` met the
+election's fault. They hold upstream's
+xfstests on dm-flakey on both kernels and the quick group on the debug kernel, power
+cuts, a full volume, the synchronization and quorum cells, the lease's cells on two and
+three machines, `fuzz-mount.sh`, `storm.sh` and the media exchanged with DragonFly.
+
+`2e2dc884` changes `hammer2_remote.c`, `hammer2_synchro.c` and one prototype. The 32 of
+those jobs that run a lease, a link, a synchronization thread, a quorum, the fixtures or
+a full volume were repeated at `a9178b8c`, whose `src/` is this version's, with eleven
+more: `leave` a second time, `overtake` with its control, and lease cells the halves had
+left out (43 jobs, `run-c` to `run-f`). The election's other cells ran at `49ea07b2` with
+the same source (17, `p8-notes/speed/r191/lease/run2`). All read as predicted but two,
+both the test's: the first form of `overtake`, and the lease arm of `cluster-dmsg.sh` on
+the debug kernel. That arm asked for a later term 9.21 s after a grant, whose promise
+refuses one for ten seconds; in 24 kept runs the steps between had taken 10.03 s and
+more. It waits since `17e5be41` and passed there on both kernels (`run-g`). The other 19
+jobs and the single-guest set start no election and were not repeated.
+
+No compiler warning on the four kernel builds, with the assertions and without; the
+analyzer names 23 candidates, 1.0.189's less one, and smatch the same 15
+(`p8-notes/speed/r191/instr/reading.md`).
+
+**The review** (`p8-notes/speed/r191`). The first three commits were signed off, the
+one finding refused at its lines. `33fcb61f` was reviewed before it was committed; the
+three findings do not hold at their lines, two of its eight questions were answered
+thinly and were read by the author. `3b20b0a9` lay in that range and no line names it.
+`c994111f` was reviewed twice, in its first form (one finding held: an `fsync` stood in
+the line of a big copy) and as committed (five findings, none of which holds at its
+lines). The memory changes `d205dc22` and `c033c78e` were signed off, and so was
+`2e2dc884`, by a review that names every caller and shows no sequence of crashes; the
+author's stands in `p8-notes/speed/r191/lease/review-dispositions.md`. No run shows a
+difference from leaving the `fsync` out of the line; it rests on the reading.
+
+**What these runs do not show.** `sync(2)` goes over every volume and does not tell the
+driver of its first pass, so a writer is slowed only from its second on. With several
+writers on a slow disk more than an eighth goes to them, since a slowed write sleeps for
+a second at most.

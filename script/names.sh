@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether names go into a directory and come out of it as they were given,
 # where a create no longer looks for a free key before it takes one and
 # creates of one directory run side by side.

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The volume as a root filesystem, and the mapping that lets it be one.
 #
 # A file on this filesystem could read back byte for byte correct and

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Two MASTERs of one cluster, which is the configuration the quorum code
 # decides for and which no run here had ever made. A PFS with one master
 # short-circuits: hammer2_cluster_check() agrees with the only chain there

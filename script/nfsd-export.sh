@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # A HAMMER2 volume exported by a running nfsd and used through the export.
 #
 # test/hammer2-fh.c drives export_operations through name_to_handle_at(2)

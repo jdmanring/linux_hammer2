@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether a pfs-delete of a cluster element whose synchronization thread is
 # in a pass leaves that pass's source snapshot behind.
 #

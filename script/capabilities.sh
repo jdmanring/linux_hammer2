@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # What a mounted volume answers to each operation a Linux program may ask of
 # a filesystem: doc/README.capabilities.md's tables of what is served and
 # what is refused are read from this script's answers.

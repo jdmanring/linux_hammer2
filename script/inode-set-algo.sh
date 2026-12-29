@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether the inode-set ioctl stores a check or compression algorithm the
 # write path has no arm for. HAMMER2IOC_INODE_SET copies both bytes from the
 # caller; the write path then switches on them, and an unknown check

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Is a blockref's leaf_count exact on media, read from `hammer2 -q show`.
 
 leaf_count is maintained by hammer2_base_insert() and hammer2_base_delete()

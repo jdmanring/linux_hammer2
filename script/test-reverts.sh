@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # A change reverted in the next commit is the cheapest evidence there is, and
 # nothing recorded it. The tree has three places for what did not work -- a
 # dated section in doc/history/verification-record.md, a note beside the code

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # smatch over the module through kbuild's own checker hook, the way the
 # kernel's smatch_scripts/kchecker runs it: make C=2 CHECK="smatch
 # --project=kernel". It reads what sparse and clang's analyzer do not:

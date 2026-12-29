@@ -13,12 +13,24 @@ on:
   # On demand, so a verdict on a commit never needs an empty commit.
   workflow_dispatch:
 
+# The checks read the tree and write nothing back.
+permissions:
+  contents: read
+
+# A pull request pushed again needs no verdict on what it was; a commit on a
+# branch keeps its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   gates:
+    name: gates
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # test-history.sh resolves every roadmap row's commit hash, so a
           # shallow clone would fail it on rows older than the fetch depth.
           fetch-depth: 0

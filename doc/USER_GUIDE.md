@@ -50,6 +50,10 @@ sudo mount -t hammer2 /dev/loop0@before-upgrade /mnt/snap
 sudo hammer2 -s /mnt pfs-delete before-upgrade
 ```
 
+What a program stored in a file mapped into its memory before the call is in
+the snapshot, and what it stores after the call is not. A program that keeps
+several files in step has to pause around the call itself.
+
 A snapshot is a PFS of its own and mounts by its label. Deleting one
 returns its space only after the bulkfree scan has run twice:
 
@@ -104,6 +108,13 @@ it afterwards; there is no mount option for it.
 sudo hammer2 setcomp lz4 /mnt/logs      # or zlib, autozero, none
 ```
 
+`lz4` is the fast one and the default. `zlib` takes less room and more
+processor time: worked out for 1,500 programs and libraries, `zlib` stores
+them in 52 % of their size and `lz4` in 70 %. A file saved with `sync`, `fsync` or `O_SYNC` is
+compressed once, quickly. A file the driver writes out by itself, every 30
+seconds, gets a second and harder try with `lz4` where that saves room. Either
+way DragonFly reads the result.
+
 What is stored already stays as it is. For files that are read rarely and
 changed never, `script/hammer2-recompress.py` writes a file over itself by
 another method:
@@ -124,7 +135,9 @@ them is gone. It needs Python 3 and the `hammer2` command.
 Deduplication is on by default: the write path looks for an identical
 block before it allocates a new one. The module parameter
 `dedup_enable=0` turns it off for every mount
-(`doc/PACKAGING_NOTES.md`, "Module parameters").
+(`doc/PACKAGING_NOTES.md`, "Module parameters"). So two copies of a file on
+one volume can be one block on the disk, and a second copy kept there does not
+protect against a bad sector. Keep it on another disk.
 
 A file whose check codes are turned off (`hammer2 setcheck none`) is
 rewritten where it lies, in the 4 KiB pieces that changed, so a power cut
@@ -494,11 +507,19 @@ device alone.
 On one host without a lease, an `fsync` of a file saves the file, its name, and
 what was changed together with them, such as the other files made in its
 directory since the last save. A change to an unrelated file waits for its own
-`fsync`, for `sync`, or for the 30 s commit; ext4 and XFS also save the names
+`fsync`, for `sync`, or for the 30 s commit, and so does what a program
+rewrote inside another file without making it longer; ext4 and XFS also save the names
 changed elsewhere before it. An `fsync` of a directory saves every name made,
 moved or removed before it on that filesystem. A program that renames a
 directory and needs the new name after a crash syncs the parent directory: an
 `fsync` of an old file inside it may leave the old name.
+
+A program that writes a file faster than the disk takes it is slowed while
+`sync` or the 30 s commit runs, to about an eighth of the disk's speed, so that
+`sync` ends and other programs' saves wait less. Several such programs on a slow
+disk are slowed less than that. A program that writes over data still on its way to
+the disk waits for that write: 1.4 s at the longest with eight programs on a disk
+of 20 MB/s, 0.7 s at 100 MB/s.
 
 A device that acknowledges a cache flush it did not perform breaks every
 row. So does a device put back from an older image (above). The rows are

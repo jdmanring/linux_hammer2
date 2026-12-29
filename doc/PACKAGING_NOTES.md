@@ -2,7 +2,7 @@
 
 What a packager needs to know about the module. Nothing here is packaged
 by this repository; `make install` and `make uninstall` (README.md,
-"Install") are the supported installation.
+"Start") are the supported installation.
 
 ## Kernel
 

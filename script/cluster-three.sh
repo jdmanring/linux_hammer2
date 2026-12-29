@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Three masters on three hosts: the lease over N members, stage 4 of
 # doc/LEASE_PROTOCOL_DESIGN.md. Guests A, B and C each hold a MASTER CL of
 # one cluster id, ROOT mounted beside it, and a link to each of the other

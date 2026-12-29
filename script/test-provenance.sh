@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Every file under src/ has a provenance row, and every row claiming a
 # byte-for-byte carry is re-checked with cmp.
 #

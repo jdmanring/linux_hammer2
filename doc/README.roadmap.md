@@ -19,7 +19,7 @@ means to beat, and says which step here answers each place it is behind.
 
 ## At a glance
 
-The driver is at 1.0.188. 1.0 is met, and the work is 1.1: writes
+The driver is at 1.0.191. 1.0 is met, and the work is 1.1: writes
 through a cluster of two or three masters, under a lease one master
 holds. "What 1.1 still needs" below lists each of its criteria with what
 is left.
@@ -71,7 +71,7 @@ changelog has a row for each step.
 ## What 1.1 still needs
 
 1.1's criteria are under "1.1 Cluster writes under a lease" below. This
-is their state at 1.0.188, and the row commit of each increment updates
+is their state at 1.0.191, and the row commit of each increment updates
 the line its work moves.
 
 | # | criterion, short | state | what remains |
@@ -122,7 +122,8 @@ the line its work moves.
    lease note, a volume filled to its last block and the benchmark's own
    files turned up, ten rows from 1.0.176.
 8. Speed, before the maintainer looks at the release, its first versions
-   1.0.185, 1.0.187 and 1.0.188: the whole driver
+   1.0.185 and 1.0.187 to 1.0.191: the whole
+   driver
    read and profiled by area in several rounds, reads, writes, metadata,
    the cluster, processor time and whole operations. Every reading is on
    the release kernel and alternates the module before a change and the
@@ -760,6 +761,14 @@ when it does. Criteria are still written when the step starts.
   key, a stream or a replica that stays encrypted, authenticity as something
   apart from a check code, and where its nonce and tag live beside a block
   reference of 128 bytes, and what deduplication or a discard may reveal.
+  A snapshot nobody writes to can be shown to be genuine without a key of its
+  own: with `sha192` below the PFS root, the block table in the root's inode
+  vouches for every block under it, so a mount given a signed hash of that
+  inode can refuse any other. It changes no format. `newfs_hammer2` would need
+  the option, the mount a value to compare and a rule to refuse a block of
+  another check, and a cryptographer has to say what a SHA-256 folded to 192
+  bits is worth. A cold read of a large file then takes several times the
+  processor's work, so it is a choice for such a snapshot and no default.
   `fscrypt` is weighed against it in the note.
 - **P15, the fsync shortcut.** Dillon's, through spare space in the volume
   header. It is built only if P30 shows the need and no promise of `fsync` is
@@ -835,8 +844,10 @@ when it does. Criteria are still written when the step starts.
   bytes made from the inode number, and the write-back of an inode copies its
   metadata alone, here and on DragonFly. That is a reading, so the first act is
   a pattern in the other 238 bytes and DragonFly's own changes of mode, owner,
-  size and name over it. A capability kept there must be ignored once another
-  system has written the file. The note says how a volume names what it carries, when
+  size and name over it. A PFS root keeps its label there, so the attributes
+  of `/` need the second place. A capability kept there must be ignored once another
+  system has written the file. An access list DragonFly does not see leaves
+  the group with the list's mask, which the guide then has to say. The note says how a volume names what it carries, when
   an older reader may read it, when it must refuse, and how one goes back. A
   volume that DragonFly reads today it goes on reading: a form an older reader
   would have to refuse is never a default, and is put to the maintainer by

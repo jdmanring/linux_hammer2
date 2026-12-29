@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /*
  * compress-save <dir> <shadow dir> <seed> save|bulk: writes to four files
  * that compress, in every order, and the bytes they must then have.

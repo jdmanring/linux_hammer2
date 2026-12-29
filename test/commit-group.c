@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: BSD-3-Clause
 /*
  * The guest's half of script/commit-group.sh: changes of files, each made
  * durable by one fsync(2) and then acknowledged by number, beside tasks that

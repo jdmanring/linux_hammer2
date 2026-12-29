@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The cluster message core, run with the kernel in the loop. One volume
 # goes on the Linux guest with two PFSs under its super-root, and
 # test/h2attach.c, built here and copied over, plays the daemon's end of
@@ -552,7 +553,7 @@ if [ "${H2_DMSG_TLS:-0}" = 1 ]; then
 		hl p3 --lease term --term 1; lc p3
 		hl p4 --lease term --term 65538; lc p4
 		hl p5 --lease term --term 4294967296; lc p5
-		hl p6 --lease rec --myterm 4294967295; lc p6
+		hl p6 --lease rec --myterm 4294967295; lc p6; sleep 11	# the 10 s promise of p3's grant refuses a later term
 		hl p7 --lease term --term 65538 --myterm 65538; lc p7
 		hl p8 --lease rec --spantype slave; lc p8
 		hl p9 --lease rec --spantype none; lc p9

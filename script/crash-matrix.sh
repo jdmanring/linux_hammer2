@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The crash matrix, calibrated against the FreeBSD port.
 # Five ways a write workload stops, two writers, and three verdicts on
 # what each leaves behind. A writer mounts a copy of a host-made volume

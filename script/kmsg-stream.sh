@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Streams the kernel log in dmesg(1)'s default layout from a run's start
 # marker onward, and says so in the stream when it lost records.
 #

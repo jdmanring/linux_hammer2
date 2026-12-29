@@ -369,20 +369,37 @@ inode lock shared, as upstream's strategy does, so reclaim must never
 write it back under one of its locks, and the scope is what keeps
 that true.
 
+A block of the device needs 64 KiB in one piece, which the kernel may
+refuse where a BSD buffer cache waits for a buffer. The DIO layer then
+uses a buffer of its own, asked for with `__GFP_NOFAIL`, because a commit
+runs in the task that asked for it and answers others too. The volume
+header does not go through that layer, so the mount holds the folio of
+each header place until the unmount (`hammer2_volhdr_hold()`, 256 KiB at
+the most), and growing a volume takes the ones it adds before it changes
+anything. A mount that gets no memory for a header fails with `ENOMEM`:
+passing over the copy, as it does for one the media cannot give, could
+go on from before the last save, which after a power cut the newest copy
+alone holds.
+
 The dirty-chain throttle and the syncer are upstream's, carried after
 the BSD ports dropped them. DragonFly's kernel calls
 `hammer2_vfs_modifying()` before every modifying VOP, and that calls
 `hammer2_pfs_memory_wait()`, which kicks the syncer at half of a
 dirty-chain or dirty-inode limit and stalls at the limit, woken with
-hysteresis by the flush as chains go clean. Linux has no such hook, so
+hysteresis by the flush as chains go clean. While programs call `fsync` the
+port kicks it at 8,192 queued files as well: the files of a large copy go to
+the media in one commit, and a save beside it waits for that commit. Linux has
+no such hook, so
 each modifying entry in `hammer2_vnops.c` calls the wait beside the
 reserve check, at the eight places a write can begin: a create, a
 remove, a rename, a link, `write(2)`, an attribute change, a mapped
 write's fault, and an `fallocate()` that can grow the file.
 `trigger_syncer()`
 is a delayed work on the PFS, run at once by the stall and every
-thirty seconds otherwise, DragonFly's period, doing what `sync(2)`
-does: the page cache's dirty folios first, then the chains. Its
+thirty seconds besides, DragonFly's period, doing what `sync(2)`
+does: the page cache's dirty folios first, then the chains. A round that a
+stall asked for has 64 MiB of file data written ahead of it and does not put
+off the next thirty-second one. Its
 `tsleep` interlock is `wait_event`'s re-test under the queue's lock.
 The counters it reads are kept at the same five sites the port already
 counts modified chains, marked `XXX` where they sit in carried files.
@@ -1422,7 +1439,8 @@ upstream's share, `pages / 5` chains and `pages / 10` inodes, the counts at
 which new files take a tenth of memory, and the inodes' ceiling is 262144
 for upstream's 65536. At upstream's, eight tasks changing files stopped 0.2
 to 0.4 s together whenever one of them had made 40,000. The syncer commits
-2,048 inodes at a time, so an `fsync` does not wait for the larger set.
+2,048 inodes at a time, and at 8,192 queued files while programs call `fsync`,
+so such a call does not wait for the larger set.
 
 `hammer2_mntlist`, the global list of `hammer2_dev`, was deliberately
 left undefined here, because a static definition with no user is what the
@@ -2843,6 +2861,56 @@ named on the media until the header is written, and the header goes after
 both and after the cache flush, so their order among themselves says
 nothing about what a power cut leaves.
 
+## What of a file's data a commit writes
+
+Upstream's sync writes every dirty page of every queued file before it flushes
+the file's inode, and `fsync` runs that sync here. So a save waited for the
+data of other files, and beside a program that filled a slow disk without a
+pause it waited 58 seconds at 100 MB/s: a file written meanwhile was queued
+again, and the sync went round until the program stopped.
+
+A commit now writes what a file has grown by since the last one and nothing
+else (`sync_size` in the inode). That part has to go with the new size, or a
+crash would leave a file whose end reads as zeros. The rest names blocks that
+the media has or no block at all, and belongs to whoever asked for it:
+`fsync(2)` writes its file first, `sync(2)`, `syncfs(2)`, a freeze, a snapshot
+and an unmount write every file first, and the syncer's own round does so
+too, outside any commit. A pass's snapshot does not, and data nobody asked to
+save goes with a later pass. A truncation lowers `sync_size`, so what is
+written after it is new. ext4 reaches the same end from the other side: it
+keeps a second size for the media and raises it when the blocks are allocated.
+
+What a file grows by could fill a commit alone, and a program that writes
+faster than the disk fills the memory again behind each pass of a sync over the
+data. So while the volume is synced, by a user or in the syncer's own round,
+writers of a file with more than 64 MiB no commit has had go on slowed: they
+share an eighth of the disk's speed (`hammer2_sync_pace()`). While a user waits,
+one that has written over more than 64 MiB since the sync began is slowed too.
+ext4 lets such a writer stand still for as long as the disk takes to write the
+memory. A slowed write sleeps for a second at most, so many writers on a slow
+disk take more than the eighth: eight of them took 8 MiB a second at 20 MB/s.
+Mapped stores are not slowed, and neither is anybody during the first pass of
+`sync(2)`, which goes over every mounted volume. A sync that begins beside the
+syncer's own round waits for that round in the kernel's flusher, where the
+round sees it in the flusher's list of work and slows the writers from then on
+(`hammer2_sync_behind()`).
+
+A block of a file is written from its folio in the page cache, and the folio
+is closed to its writer until the device has it, since the check code is of the
+bytes that go out. Writeback therefore keeps no more under way than the device
+writes in a quarter of a second, and 4 MiB at the least
+(`hammer2_write_room()`): a block sent behind 300 MiB on a 20 MB/s disk was
+closed for ten seconds. An `fsync(2)` is left out, or a small save would wait
+for a big copy. The wait ends by the writes that end and not after a computed
+time, because the kernel's estimate of a disk's speed begins low and a fast
+disk ran dry in the sleep. Of a PFS with copies on two local disks the first is
+the one counted.
+
+`script/commit-group.sh` reads the media after a file was cut to nothing,
+written longer and renamed beside another file's `fsync`; its control leaves the
+grown part to the flusher and loses it. Its step `waiter` reads that a file
+grows on beside a sync that is held.
+
 ## Which code checks a block
 
 The kernel's `xxh64()` takes 8 bytes at a time into each of four lanes.
@@ -2898,8 +2966,10 @@ compressed whole at each save, two thirds of the program's work for one. The
 LZ4 form of such a block is kept with a copy of the bytes it stands for, for
 eight blocks at the most. The next save compares the bytes ahead of its first
 change with the copy, keeps the LZ4 sequences up to there and compresses the
-rest behind them, with the 8 KiB ahead of it as dictionary
-(`hammer2_compress_join()`). The result is one plain LZ4 block. What was kept
+rest behind them, with the 2 KiB ahead of it as dictionary
+(`hammer2_compress_join()`). In a file's first block the page cache does not say
+which part changed, and the first difference from the copy is looked for, from
+where the last search ended. The result is one plain LZ4 block. What was kept
 is trusted by that comparison alone, so nothing has to drop it when a file
 changes or goes. A save that changes a block's last 4 KiB compresses it
 whole, so a finished block takes no more room than it would have.

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: BSD-3-Clause
 # clang's static analyzer over the port's own files, with the syntax
 # gate's kernel flag set, so a path-sensitive reader sees what two
 # compilers and sparse cannot: a store never read, a shift past the
