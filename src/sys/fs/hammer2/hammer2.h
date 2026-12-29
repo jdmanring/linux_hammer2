@@ -1587,6 +1587,8 @@ struct hammer2_pfs {
 	struct delayed_work	sync_work;	/* Linux: the syncer, trigger_syncer() upstream */
 	int			sync_asked;	/* Linux: see hammer2_sync_ask() */
 	int			sync_own;	/* Linux: the syncer's, nobody asked */
+	unsigned long		fsync_last;	/* Linux: jiffies of the last fsync(2) */
+	unsigned long		sync_next;	/* Linux: jiffies of the syncer's own round */
 	hammer2_lk_t		fsync_lock;	/* Linux: one fsync commit at a time */
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
 	atomic64_t		fsync_done;	/* Linux: tickets the last commit covered */

@@ -61,6 +61,8 @@ static int hammer2_sync_filesystem(struct super_block *);	/* Linux */
 static void hammer2_sync_work(struct work_struct *);	/* Linux */
 #define HAMMER2_SYNC_INTERVAL	(30 * HZ)	/* Linux: DragonFly's syncer period */
 #define HAMMER2_SYNC_BATCH	2048	/* Linux: inodes of one commit for room */
+#define HAMMER2_SYNC_ASK	8192	/* files queued when a writer asks */
+#define HAMMER2_SYNC_AHEAD	(SZ_64M >> PAGE_SHIFT)	/* pages ahead of an asked round */
 #define HAMMER2_SYNC_SHARE	64	/* Linux: inodes that pay for a helper */
 #define HAMMER2_SYNC_TAKE	8	/* Linux: inodes off the SYNCQ at a time */
 static void hammer2_unmount_helper(struct super_block *, hammer2_pfs_t *,
@@ -1299,6 +1301,8 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		init_waitqueue_head(&pmp->fsync_wq[1]);	/* Linux */
 		init_waitqueue_head(&pmp->lease_ack_wq);	/* Linux */
 		INIT_DELAYED_WORK(&pmp->sync_work, hammer2_sync_work);	/* Linux */
+		pmp->fsync_last = jiffies - HAMMER2_SYNC_INTERVAL;
+		pmp->sync_next = jiffies + HAMMER2_SYNC_INTERVAL;
 		TAILQ_INIT(&pmp->syncq);
 		TAILQ_INIT(&pmp->depq);
 		TAILQ_INIT(&pmp->sbdev_list);	/* Linux */
@@ -3676,6 +3680,24 @@ refuse:
 }
 
 /*
+ * Linux: whether so much is queued that a sync should run now.  Upstream asks
+ * at half of each limit, and the limit on files grows with memory; but the
+ * files of a copy hang together and go in one commit, and an fsync(2) beside
+ * it waits as long as that commit has files to write.  So while there are
+ * such calls, a sync runs for fewer files.  Without them the larger one is
+ * cheaper: files that are renamed, linked and removed go to the media once.
+ */
+static bool
+hammer2_sync_due(hammer2_pfs_t *pmp)
+{
+	return ((pmp->inmem_dirty_chains & HAMMER2_DIRTYCHAIN_MASK) >
+	    hammer2_limit_dirty_chains / 2 ||
+	    pmp->sideq_count > hammer2_limit_dirty_inodes / 2 ||
+	    (pmp->sideq_count > HAMMER2_SYNC_ASK && time_before(jiffies,
+	    READ_ONCE(pmp->fsync_last) + HAMMER2_SYNC_INTERVAL)));
+}
+
+/*
  * Linux: ask for a sync now, once until one has begun.  Every operation past
  * half a limit asks, and moving the work each time took its queue's lock
  * from all of them.
@@ -3714,8 +3736,7 @@ hammer2_pfs_memory_wait(hammer2_pfs_t *pmp)
 		 * Start the syncer running at 1/2 the limit to try
 		 * to avoid sleeping.
 		 */
-		if (waiting > hammer2_limit_dirty_chains / 2 ||
-		    pmp->sideq_count > hammer2_limit_dirty_inodes / 2)
+		if (hammer2_sync_due(pmp))
 			hammer2_sync_ask(pmp);
 
 		/*
@@ -3800,7 +3821,14 @@ hammer2_sync_work(struct work_struct *work)
 
 	/* cleared ahead of the sync, so a later writer's request is kept */
 	asked = xchg(&pmp->sync_asked, 0);
-	if (sb && !pmp->rdonly && down_read_trylock(&sb->s_umount)) {
+	/* the syncer's own round is not put off by the ones asked for */
+	if (time_after_eq(jiffies, pmp->sync_next))
+		asked = 0;
+	if (!asked)
+		pmp->sync_next = jiffies + HAMMER2_SYNC_INTERVAL;
+	/* an ask that came while the last sync still ran may be answered */
+	if (sb && !pmp->rdonly && (!asked || hammer2_sync_due(pmp)) &&
+	    down_read_trylock(&sb->s_umount)) {
 		/*
 		 * The files' data goes ahead of the commits, as writeback
 		 * that nobody waits for: a commit that wrote it would keep an
@@ -3808,8 +3836,9 @@ hammer2_sync_work(struct work_struct *work)
 		 * hammer2_compress_again().
 		 */
 		WRITE_ONCE(pmp->sync_own, !asked);
-		if (!asked && !sb_rdonly(sb))
-			writeback_inodes_sb(sb, WB_REASON_PERIODIC);
+		if (!sb_rdonly(sb))
+			writeback_inodes_sb_nr(sb, asked ? HAMMER2_SYNC_AHEAD :
+			    LONG_MAX, WB_REASON_PERIODIC);
 
 		/*
 		 * Commit what is queued now in batches, so that an fsync(2)
@@ -3843,7 +3872,8 @@ hammer2_sync_work(struct work_struct *work)
 		up_read(&sb->s_umount);
 	}
 	if (pmp->mp)
-		queue_delayed_work(system_dfl_long_wq, &pmp->sync_work, HAMMER2_SYNC_INTERVAL);
+		queue_delayed_work(system_dfl_long_wq, &pmp->sync_work,
+		    max_t(long, pmp->sync_next - jiffies, 0));
 }
 
 #if defined(HAMMER2_LOCKDEBUG)

@@ -2400,6 +2400,8 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp, int how, uint64_t *ticketp)
 		if (ticket == 0) {
 			ticket = atomic64_inc_return(&pmp->fsync_ticket);
 			hint = how & HAMMER2_COMMIT_HINT;
+			if (hint)
+				WRITE_ONCE(pmp->fsync_last, jiffies);
 		}
 		pmp->fsync_all |= how & HAMMER2_COMMIT_ALL;
 		commit = pmp->fsync_next;
