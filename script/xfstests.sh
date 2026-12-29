@@ -52,9 +52,9 @@ GUEST=${H2_GUEST:-artix-s6-kde}
 GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
-XFS=${H2_XFSTESTS:-$HOME/Projects/xfstests-dev}
-NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2}
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+XFS=${H2_XFSTESTS:-$HOME/Projects/forks/xfstests-dev}
+NEWFS=${H2_NEWFS:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 PATCH=$ROOT/test/xfstests/hammer2.patch
 KO=src/sys/fs/hammer2/hammer2.ko
 # A test that never ends is a finding, not a long run: generic/274 filled

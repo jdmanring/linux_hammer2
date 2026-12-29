@@ -10,19 +10,19 @@
 # them, so the reading is a candidate list to triage against the origin
 # tree, and the triage is what doc/history/verification-record.md keeps.
 #
-#   KDIR=~/kernels/linux-7.4 bash script/smatch.sh
+#   KDIR=~/Projects/systems/kernels/linux-7.4 bash script/smatch.sh
 #
 # A clean reading is believed only if the negative control fires first: a
 # scratch module with a double free must be reported, or smatch is not
 # running as a checker here and a count of zero is about nothing.
 #
 # Exit 2 without a kernel tree or a smatch binary (H2_SMATCH, or a build at
-# ~/Projects/smatch), 1 if the control is not reported, 0 otherwise with
+# ~/Projects/reference/smatch), 1 if the control is not reported, 0 otherwise with
 # the candidates printed.
 set -u
 ROOT=$(git rev-parse --show-toplevel) || exit 2
 K=${KDIR:-/lib/modules/$(uname -r)/build}
-SM=${H2_SMATCH:-$HOME/Projects/smatch/smatch}
+SM=${H2_SMATCH:-$HOME/Projects/reference/smatch/smatch}
 [ -f "$K/Makefile" ] || { echo "smatch: COULD-NOT-RUN: KDIR=$K is not a build tree" >&2; exit 2; }
 [ -x "$SM" ] || { echo "smatch: COULD-NOT-RUN: no smatch at $SM" >&2; exit 2; }
 CHECK="$SM --project=kernel --succeed"

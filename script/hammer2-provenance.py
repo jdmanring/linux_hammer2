@@ -7,7 +7,7 @@ Why this exists
 produced as hammer2-provenance.csv at H1's start by a script that re-runs the
 scan, so the table cannot drift from the trees". This is that script. The
 import rule it serves, from the port plan: NO FILE ENTERS
-`~/Projects/linux_hammer2/src/` WITHOUT A ROW HERE.
+`~/Projects/systems/linux_hammer2/src/` WITHOUT A ROW HERE.
 
 Scope: the kernel core only. DragonFly `sys/vfs/hammer2` and the three
 ports' `src/sys/fs/hammer2`, including the vendored `xxhash/` and `zlib/`

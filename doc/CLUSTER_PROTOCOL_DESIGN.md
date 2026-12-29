@@ -1947,7 +1947,7 @@ functionality is exposed. Each item, and where the answer lives:
 
 Kernel TLS reaches the link through the handshake upcall, and the upcall
 fixes most of the shape. The citations in this section to `net/`,
-`include/net/`, `kernel/` and `drivers/` are to `~/kernels/linux-7.4`;
+`include/net/`, `kernel/` and `drivers/` are to `~/Projects/systems/kernels/linux-7.4`;
 those to `src/tlshd/` are to ktls-utils 1.5.0 (GPL-2.0, the release of
 2026-09-23), whose tarball, sha256
 `221631ac1c10578a9cd03c45ace5f73491688661486b90969634dcda6511ac69`, sits
@@ -2845,7 +2845,7 @@ read function, never a rate. The "dies at phase" cells use the in-kernel
 knob `fail_quorum_at=<phase>` under `HAMMER2_LOCKDEBUG` beside P4's
 `fail_alloc_after`. Every run keeps its log, the guests' kernel logs and
 the relay's trace beside the images under
-`~/Projects/linux_hammer2-data/fixtures/`.
+`~/Projects/systems/linux_hammer2-data/fixtures/`.
 
 Negative controls in the subject at every stage: the CRC check off in a
 scratch build must pass the bad frame; the client's window count off must

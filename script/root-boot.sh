@@ -29,7 +29,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 IMG=$FIXDIR/rootfs.img
 LABEL=ROOT
 SIZE=${H2_ROOT_SIZE:-4G}
@@ -38,8 +38,8 @@ GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
 BZIMAGE=${H2_BZIMAGE:-$KDIR/arch/x86/boot/bzImage}
-NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2")}
-FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2")}
+NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2")}
+FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2")}
 QEMU=${H2_QEMU:-qemu-system-x86_64}
 
 command -v cc >/dev/null 2>&1 || { echo "root-boot: COULD-NOT-RUN: no cc" >&2; exit 2; }

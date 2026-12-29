@@ -204,7 +204,7 @@ decision that will be wrong the first time a change is not harmless.
 had no commit since the carry but the renaming above, which moves no byte. The kernel of record is a separate pin and **has** moved,
 from the 7.3 release candidates to 7.3 and then to 7.4, which shipped on
 2026-12-20 and became the pin and the floor the next day:
-`KDIR=~/kernels/linux-7.4`, with its release, KASAN and kernel TLS trees
+`KDIR=~/Projects/systems/kernels/linux-7.4`, with its release, KASAN and kernel TLS trees
 beside it and the guests booting `h2debug-7.4tls` and its five siblings
 built from them, the 7.3 builds kept beside them. Against 7.4 the syntax
 gate reports 130 checks and 0 failed. Its `checkpatch.pl` reports the same
@@ -228,13 +228,13 @@ happen to run unattended.
 What that unattended style run can say depends on which checker it finds.
 The gate searches for the kernel of record the way the syntax gate does,
 `/lib/modules/$(uname -r)/build` then `H2_KERNEL_TREES` then
-`$HOME/kernels/*` then the store, and prefers the checker whose `sha256`
+`$HOME/Projects/systems/kernels/*` then the store, and prefers the checker whose `sha256`
 matches the baseline's, then one whose own tree reports the baseline's
 version. Either can report an unchanged set. Only the first can charge a
 moved set to the code: a version-matched checker with a different hash
 exits 2 on a diff, because its counts are not the baseline's counts. So the
 run after a carried file lands needs the baseline's checker reachable,
-which on a machine holding the trees of record under `$HOME/kernels` it
+which on a machine holding the trees of record under `$HOME/Projects/systems/kernels` it
 now is, and otherwise `CHECKPATCH` pointed at it. `KDIR` does not select
 the checker the way it selects the tree in the syntax gate: it is only the
 first place searched, and a checker matching the baseline's `sha256`

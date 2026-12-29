@@ -19,9 +19,9 @@ KO=${H2_KO:-}
 export LIBVIRT_DEFAULT_URI=qemu:///system
 command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
 GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
-IMG=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}/hpanic.img
-NEWFS=$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2
-FSCK=$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2
+IMG=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}/hpanic.img
+NEWFS=$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2
+FSCK=$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2
 T=$(mktemp) || exit 2
 trap 'rm -f "$T"' EXIT
 nf=0; nc=0

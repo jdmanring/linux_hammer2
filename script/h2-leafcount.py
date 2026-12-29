@@ -180,7 +180,7 @@ def show(image, mode="-q"):
     """The dump of image (-q quiet, -v verbose), or raises ValueError naming
     show's failure.  h2-dangling.py reads its dump through this."""
     h2 = os.environ.get("H2_HAMMER2") or os.path.expanduser(
-        "~/Projects/hammer2-utils-upstream/target/release/hammer2")
+        "~/Projects/reference/hammer2-utils-upstream/target/release/hammer2")
     env = {k: v for k, v in os.environ.items() if not k.startswith("HAMMER2_SHOW_")}
     try:
         p = subprocess.run([h2, mode, "show", image], env=env,

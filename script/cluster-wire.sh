@@ -481,7 +481,7 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 GA=${H2_GUEST_A:-artix-s6-kde}
 GB=${H2_GUEST_B:-artix-s6-h2b}
 SA=${H2_GUEST_A_SSH:-root@192.168.122.16}
@@ -938,7 +938,7 @@ VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 repeat=${H2_REPEAT:-1}
 case $repeat in ''|*[!0-9]*) echo "wire: COULD-NOT-RUN: H2_REPEAT is a run count" >&2; exit 2;; esac
 if [ "$repeat" -gt 1 ]; then
-	logdir=${H2_LOGDIR:-$HOME/Projects/linux_hammer2-data/p8-notes/wire-repeat-$(date +%Y%m%d-%H%M%S)}
+	logdir=${H2_LOGDIR:-$HOME/Projects/systems/linux_hammer2-data/p8-notes/wire-repeat-$(date +%Y%m%d-%H%M%S)}
 	mkdir -p "$logdir" || exit 2
 	# a batch runs this file once per run, so an edit made under it would
 	# change the runs after the edit
@@ -964,9 +964,9 @@ if [ "$repeat" -gt 1 ]; then
 	exit 0
 fi
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
-NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2")}
-HAMMER2=${H2_HAMMER2:-$(command -v hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/hammer2")}
-FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2")}
+NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2")}
+HAMMER2=${H2_HAMMER2:-$(command -v hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/hammer2")}
+FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2")}
 { [ "$PASS" != 1 ] && [ "$ROGATE" = 0 ] && [ "$PASSREFUSE" = 0 ]; } || { [ -x "$HAMMER2" ] && [ -x "$FSCK" ]; } || { echo "wire: COULD-NOT-RUN: H2_WIRE_PASS and the controls reading an image need hammer2 and fsck_hammer2 on the host (H2_HAMMER2, H2_FSCK)" >&2; exit 2; }
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
 # a power cut's reads cross 5311 files over the wire, warm and cold; the

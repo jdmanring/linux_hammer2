@@ -15,7 +15,7 @@ set -u
 # make builds the tree it is run in, so the script runs from the
 # repository root wherever it was started.
 cd "$(dirname "$0")/.." || exit 2
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 IMG=${H2_PFS_IMAGE:-$FIXDIR/pfs-domains.img}
 ROOT=${H2_PFS_ROOT:-ROOT}
 DOMAINS=${H2_PFS_DOMAINS:-"SYSTEM STORE CACHE"}
@@ -29,8 +29,8 @@ DFLY=${H2_DFLY_GUEST:-dragonflybsd642}
 DFLY_SSH=${H2_DFLY_SSH:-root@192.168.122.42}
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
-NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2")}
-FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2")}
+NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2")}
+FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2")}
 W=$(mktemp -d) || exit 2
 # The long runs are bounded from this side. A guest whose task hangs, on a
 # hung mount or a wedged unmount, keeps sshd answering and the ssh open,

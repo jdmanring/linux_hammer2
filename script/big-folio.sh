@@ -77,16 +77,16 @@
 set -u
 KO=${H2_KO:-}
 [ -n "$KO" ] && [ -f "$KO" ] || { echo "COULD-NOT-RUN: H2_KO names no module"; exit 2; }
-FSX=${H2_FSX:-$HOME/Projects/xfstests-dev/ltp/fsx}
+FSX=${H2_FSX:-$HOME/Projects/forks/xfstests-dev/ltp/fsx}
 [ -x "$FSX" ] || { echo "COULD-NOT-RUN: no fsx at $FSX"; exit 2; }
 export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
 command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
 GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
-FIX=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIX=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 IMG=$FIX/big-folio.img
-NEWFS=${H2_NEWFS:-$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2}
-H2=${H2_HAMMER2:-$HOME/Projects/hammer2-utils-upstream/target/release/hammer2}
-FSCK=${H2_FSCK:-$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2}
+NEWFS=${H2_NEWFS:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2}
+H2=${H2_HAMMER2:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/hammer2}
+FSCK=${H2_FSCK:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2}
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
 T=$(mktemp) || exit 2
 trap 'rm -f "$T"' EXIT

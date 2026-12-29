@@ -33,7 +33,7 @@ SECONDS_WRITING=${1:-20}
 REPS=${H2_CRASH_REPS:-2}
 CELLS=${H2_CRASH_CELLS:-"kill panic power torn sync"}
 WRITERS=${H2_CRASH_WRITERS:-"fbsd linux"}
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 LABEL=${H2_CRASH_LABEL:-CRASH}
 BASE=$FIXDIR/crash-base.img
 IMG=$FIXDIR/crash.img
@@ -45,8 +45,8 @@ FBSD=${H2_FBSD_GUEST:-freebsd15}
 FBSD_SSH=${H2_FBSD_SSH:-freebsd}	# an ssh alias; a wheel user with passwordless doas
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
-NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/newfs_hammer2")}
-FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2")}
+NEWFS=${H2_NEWFS:-$(command -v newfs_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2")}
+FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2")}
 W=$(mktemp -d) || exit 2
 # The long runs are bounded from this side. A guest whose task hangs, on a
 # hung mount or a wedged unmount, keeps sshd answering and the ssh open,

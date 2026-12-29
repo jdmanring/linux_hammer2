@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.." || exit 2
 
 SECONDS_WRITING=${1:-25}
 LAG=${H2_CUT_LAG:-4}
-FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/linux_hammer2-data/fixtures}
+FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 BASE=${H2_CUT_BASE:-$FIXDIR/f5.img}
 LABEL=${H2_CUT_LABEL:-DFLY}
 IMG=$FIXDIR/cut-flush.img
@@ -33,8 +33,8 @@ DFLY=${H2_DFLY_GUEST:-dragonflybsd642}
 DFLY_SSH=${H2_DFLY_SSH:-root@192.168.122.42}
 VIRSH="virsh --connect ${H2_LIBVIRT_URI:-qemu:///system}"
 KDIR=${KDIR:-/lib/modules/$(uname -r)/build}
-FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/fsck_hammer2")}
-SHOW=${H2_SHOW:-$(command -v hammer2 2>/dev/null || echo "$HOME/Projects/hammer2-utils-upstream/target/release/hammer2")}
+FSCK=${H2_FSCK:-$(command -v fsck_hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2")}
+SHOW=${H2_SHOW:-$(command -v hammer2 2>/dev/null || echo "$HOME/Projects/reference/hammer2-utils-upstream/target/release/hammer2")}
 W=$(mktemp -d) || exit 2
 # The long runs are bounded from this side. A guest whose task hangs, on a
 # hung mount or a wedged unmount, keeps sshd answering and the ssh open,

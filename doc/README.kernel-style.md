@@ -1556,12 +1556,12 @@ Read again on 2026-11-05 at `03e6855`, for N10.6: `make C=2` with sparse
 v0.6.5-rc1 checked all 22 files and printed nothing, and a kernel pointer
 handed to `copy_to_user()` at the end of `hammer2_vnops.c`, after every
 include, was reported there, so that silence is sparse reading the files
-and not an error upstream of them (`~/Projects/linux_hammer2-data/p7-notes/n10-6-sparse-c2.log`).
+and not an error upstream of them (`~/Projects/systems/linux_hammer2-data/p7-notes/n10-6-sparse-c2.log`).
 smatch is another matter. Its own sparse layer fails the `container_of()`
 assertion at `include/net/neighbour.h:317` twice in every file, at
 smatch's `master` (`5189e3fb`) and at its `devel` (`979575b8`) alike, and
 reports none of its address-space or context checks after it
-(`~/Projects/linux_hammer2-data/p7-notes/n10-6-smatch-master.log`); those checks are read through the
+(`~/Projects/systems/linux_hammer2-data/p7-notes/n10-6-smatch-master.log`); those checks are read through the
 kernel's sparse above, and smatch is read for its own.
 
 The one that will not convert is the errno sign, and it is the one to
