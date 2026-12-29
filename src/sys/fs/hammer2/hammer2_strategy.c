@@ -3051,10 +3051,11 @@ hammer2_compress_again(const char *data, char *buf, int pblksize, int size,
  * it.  Parts past the bytes the state stands for have its last one, so a block
  * that grew by a power of two goes on as well.
  *
- * shortcut: a dictionary of 8 KiB, whose hashing costs what 4 KiB of text does;
- * keep the stream's own table if a save's blocks get too large for it.
+ * shortcut: a dictionary of 2 KiB, since hashing it is work of its own: a log's
+ * last block is stored 3% larger than with 8.  Keep the stream's own table if
+ * that counts.
  */
-#define HAMMER2_LZ4_DICT	8192
+#define HAMMER2_LZ4_DICT	2048
 struct hammer2_lz4_state {
 	struct {
 		u16	src;	/* bytes of data[] behind it */
