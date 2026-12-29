@@ -39,6 +39,8 @@
 #          header  the volume header's block has left the cache and memory for
 #                  it is refused under the commit: the fsync must answer 0 all
 #                  the same (a kernel that can refuse page allocations)
+#          stale   memory is refused to a mount that reads the volume headers:
+#                  it may fail, and must not take an older header instead
 #          grown   a file is cut to nothing, written anew and longer, and
 #                  renamed; an fsync of a new file beside it commits the name
 #                  and the size, and so must have the bytes too
@@ -338,6 +340,38 @@ G
 		sed -n 's/^\(refused\|save\) .*/  read  header: &/p' "$W/step"
 		check "header: a commit whose header got no memory answers 0" "$rc" "$(sed -n 's/^save [0-9]*: //p' "$W/step" | sort | uniq -c | tr '\n' ' ')"
 	fi
+	step stale <<'G'
+x=/sys/kernel/debug/fail_page_alloc d=/dev/disk/by-id/virtio-H2GRP; v=$d@ROOT
+[ -w $x/probability ] || { echo "no refusals"; echo "rc 0"; exit 0; }
+cat /proc/kallsyms > /tmp/ks
+a=$(awk '$3 == "hammer2_init_volumes" {print $1}' /tmp/ks)
+b=$(awk -v a="$a" '$4 == "[hammer2]" && $1 > a {print $1}' /tmp/ks | sort | head -n 1)
+[ -n "$a" ] && [ -n "$b" ] || { echo "no header function"; exit 1; }
+echo 0x$a > $x/require-start; echo 0x$b > $x/require-end; echo 32 > $x/stacktrace-depth
+echo 4 > $x/min-order; echo N > $x/ignore-gfp-wait; echo N > $x/ignore-gfp-highmem; echo 0 > $x/verbose; r=0; not=0; new=0
+for k in 1 2 3 4; do
+	# The headers are put back as the fsync left them, as a cut would: an unmount writes the same state into both.
+	echo $k > stale && sync stale || exit 1
+	for z in 0 32768; do dd if=$d of=/tmp/vh$z bs=64k skip=$z count=1 iflag=direct 2> /dev/null || exit 1; done
+	cd / && umount /mnt/r || { echo "no unmount"; exit 1; }
+	for z in 0 32768; do dd if=/tmp/vh$z of=$d bs=64k seek=$z count=1 oflag=direct 2> /dev/null || exit 1; done
+	for n in 1 2 3 4 5 6 7 8 9; do
+		echo $n > $x/times; echo 100 > $x/probability; mount -t hammer2 -o ro $v /mnt/r 2> /dev/null; m=$?; echo 0 > $x/probability
+		[ $m = 0 ] || { not=$((not+1)); continue; }
+		g=$(cat /mnt/r/stale 2>&1); umount /mnt/r || exit 1
+		if [ "$g" = $k ]; then new=$((new+1)); else echo "save $k, $n refusals: read $g"; r=1; fi
+	done
+	mount -t hammer2 $v /mnt/r && cd /mnt/r || { echo "no mount again"; exit 1; }
+done
+echo "refused mounts $not, whole $new"
+echo 0 > $x/require-start; echo 0xffffffffffffffff > $x/require-end; echo 1 > $x/min-order; echo Y > $x/ignore-gfp-wait; echo Y > $x/ignore-gfp-highmem
+rm stale; [ $((not + r)) -gt 0 ] || { echo "no memory was refused"; exit 1; }; echo "rc $r"
+G
+	if grep -q '^no refusals' "$W/step"; then echo "  read  stale: this kernel refuses no page"
+	else
+		sed -n 's/^\(refused\|save\) .*/  read  stale: &/p' "$W/step"
+		check "stale: no mount short of memory takes an older header" "$rc" "$(grep -c '^save' "$W/step") mounts did"
+	fi
 	step grown <<'G'
 fill() { head -c $2 /dev/zero | tr '\0' $1; }
 fill O 65536 > grown.a && sync -f . || { echo "no file"; exit 1; }
@@ -465,7 +499,9 @@ i=0; while [ $i -lt $1 ] && [ $(df -B1M --output=avail /mnt/r | tail -n 1) -gt 4
 pkill -9 -x commit-group; wait $p 2> /dev/null; echo "load of $i s"
 i=0; while pidof commit-group > /dev/null; do [ $i -lt 120 ] || { echo "the load does not end"; exit 2; }; sleep 1; i=$((i+1)); done
 echo "acknowledged $(grep -c '^ack' /tmp/out) stopped $(grep -c '^stopped' /tmp/out)"
-grep -m1 '^stopped' /tmp/out; df -B1M --output=size,avail /mnt/r | tail -n 1 | sed 's/^/MiB size and free:/'
+grep '^stopped' /tmp/out | sed 's/.* at //' | sort | uniq -c; echo "allocation failures $(dmesg | grep -c 'page allocation failure')"
+! grep -q '^stopped' /tmp/out || dmesg | grep -i 'hammer2\|log-writes\|I/O error\|allocation failure' | tail -n 20
+df -B1M --output=size,avail /mnt/r | tail -n 1 | sed 's/^/MiB size and free:/'
 umount /mnt/r && dmsetup remove h2lw && rmmod dm_log_writes || { echo "the recorder does not end"; exit 2; }
 dmesg | grep -q 'log-writes.*\(rror\|disabl\|ran out\)' && { echo "the recorder failed"; exit 2; }
 mount -t hammer2 $d@ROOT /mnt/r && echo recorded

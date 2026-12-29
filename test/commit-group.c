@@ -63,11 +63,12 @@ static const char *const dirs[] = {
 static atomic_long *made;
 
 static void
-stop(const char *what, int k)
+stop_at(int line, const char *what, int k)
 {
-	dprintf(1, "stopped %s %d: %s\n", what, k, strerror(errno));
+	dprintf(1, "stopped %s %d at line %d: %s\n", what, k, line, strerror(errno));
 	_exit(1);
 }
+#define stop(what, k)	stop_at(__LINE__, what, k)
 
 /* 100 bytes stay in the inode, 3,100 and more take a block. */
 static int

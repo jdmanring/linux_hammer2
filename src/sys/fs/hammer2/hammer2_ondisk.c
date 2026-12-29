@@ -799,8 +799,17 @@ hammer2_read_volume_header(struct file *bdev_file, const char *path,
 
 		folio = read_mapping_folio(mapping, blkoff >> PAGE_SHIFT,
 					   bdev_file);
-		if (IS_ERR(folio))
+		if (IS_ERR(folio)) {
+			/*
+			 * Linux: a copy the media cannot give is passed over.
+			 * One there was no memory for may be the newest, and
+			 * the volume would go on from before its last save.
+			 */
+			if (PTR_ERR(folio) != -EIO)
+				return ((int)PTR_ERR(folio));
+			hprintf("%s #%d: I/O error\n", path, i);
 			continue;
+		}
 		if (folio_size(folio) < HAMMER2_VOLUME_BYTES) {
 			/* Linux: the minimum folio order was not set, which
 			 * hammer2_open_devvp() is responsible for; reading
