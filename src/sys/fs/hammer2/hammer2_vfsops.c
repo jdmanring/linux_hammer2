@@ -3851,6 +3851,71 @@ hammer2_save_work(struct work_struct *work)
 }
 
 /*
+ * Linux: a group goes in one commit however big it is, and a copied tree is
+ * one group.  The commit writes what each file has grown by and waits for the
+ * disk, and every fsync(2) waits for the commit: 67,000 files held them for
+ * five seconds.  So the files of a group bigger than a batch are written ahead
+ * of it, with what queues up behind them meanwhile, and their writeback sends
+ * the blocks on (hammer2_write_send()).  Nothing is marked and no error is
+ * taken: the commit meets both.
+ */
+static void
+hammer2_sync_files(hammer2_pfs_t *pmp)
+{
+	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);
+	hammer2_inode_t *ip, *last = NULL, *ips[32];
+	hammer2_depend_t *depend;
+	struct inode *vp;
+	int i, n;
+
+	while (hmp && !hammer2_dev_in_error(hmp)) {
+		n = 0;
+		ip = NULL;
+		hammer2_spin_ex(&pmp->list_spin);
+		if (last == NULL) {
+			TAILQ_FOREACH(depend, &pmp->depq, entry)
+				if (depend->count > HAMMER2_SYNC_BATCH) {
+					ip = TAILQ_FIRST(&depend->sideq);
+					break;
+				}
+		} else if ((last->flags & (HAMMER2_INODE_SIDEQ |
+		    HAMMER2_INODE_SOLO)) == HAMMER2_INODE_SIDEQ) {
+			/* else a commit has it, and its group with it */
+			ip = TAILQ_NEXT(last, qentry);
+		}
+		for (; ip && n < ARRAY_SIZE(ips); ip = TAILQ_NEXT(ip, qentry)) {
+			hammer2_inode_ref(ip);
+			ips[n++] = ip;
+		}
+		hammer2_spin_unex(&pmp->list_spin);
+		if (last)
+			hammer2_inode_drop(last);
+		last = NULL;
+		if (n == 0)
+			break;
+		for (i = 0; i < n; ++i) {
+			rcu_read_lock();
+			vp = READ_ONCE(ips[i]->vp);
+			if (vp && (!S_ISREG(vp->i_mode) || !igrab(vp)))
+				vp = NULL;
+			rcu_read_unlock();
+			if (vp) {
+				filemap_flush_range(vp->i_mapping,
+				    READ_ONCE(ips[i]->sync_size) &
+				    ~HAMMER2_PBUFMASK64, LLONG_MAX);
+				iput(vp);
+			}
+			if (i < n - 1)
+				hammer2_inode_drop(ips[i]);
+		}
+		last = ips[n - 1];
+		cond_resched();
+	}
+	if (last)
+		hammer2_inode_drop(last);
+}
+
+/*
  * Linux: the syncer.  DragonFly's runs every thirty seconds and on
  * trigger_syncer(); this port flushed metadata on sync(2) alone until a
  * tree of six hundred thousand files held every modified chain in
@@ -3892,6 +3957,9 @@ hammer2_sync_work(struct work_struct *work)
 		if (!sb_rdonly(sb)) {
 			hammer2_sync_push(sb, asked ? HAMMER2_SYNC_AHEAD :
 			    LONG_MAX, WB_REASON_PERIODIC);
+			if (asked && hammer2_fsync_lately(&pmp->fsync_last) &&
+			    !hammer2_sync_whole(pmp))
+				hammer2_sync_files(pmp);
 			held = !asked;
 			if (held)
 				hammer2_sync_hold(sb);
@@ -5292,6 +5360,29 @@ hammer2_sync_error(hammer2_pfs_t *pmp, hammer2_inode_t *ip, int error)
 }
 
 /*
+ * Linux: whether a round that a writer asked for leaves the group to the
+ * syncer's own.  Its commit would write all that a file has grown by, which
+ * a program that writes faster than the disk makes seconds of, and a few
+ * inodes do not make the queue long.  The own round slows that writer first.
+ * With much metadata in memory nothing is left out: the group may hold it.
+ */
+static bool
+hammer2_sync_leave(hammer2_pfs_t *pmp, hammer2_depend_t *depend)
+{
+	hammer2_inode_t *ip;
+
+	if (!hammer2_fsync_lately(&pmp->fsync_last) ||
+	    READ_ONCE(pmp->sync_own) || depend->count > HAMMER2_SYNC_TAKE ||
+	    (pmp->inmem_dirty_chains & HAMMER2_DIRTYCHAIN_MASK) >
+	    hammer2_limit_dirty_chains / 2)
+		return (false);
+	TAILQ_FOREACH(ip, &depend->sideq, qentry)
+		if (hammer2_sync_far(ip))
+			return (true);
+	return (false);
+}
+
+/*
  * Linux: mark for the next sync the group (ip) is in, or without one the
  * oldest groups until they hold (max) inodes, and return how many they hold.
  * With both the group is marked if it holds no more than (max).
@@ -5320,6 +5411,8 @@ hammer2_sync_mark(hammer2_pfs_t *pmp, hammer2_inode_t *ip, long max)
 		TAILQ_FOREACH(depend, &pmp->depq, entry) {
 			if (n >= max)
 				break;
+			if (hammer2_sync_leave(pmp, depend))
+				continue;
 			depend->pass2 = 1;
 			n += depend->count;
 		}
