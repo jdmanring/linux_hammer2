@@ -761,6 +761,14 @@ when it does. Criteria are still written when the step starts.
   key, a stream or a replica that stays encrypted, authenticity as something
   apart from a check code, and where its nonce and tag live beside a block
   reference of 128 bytes, and what deduplication or a discard may reveal.
+  A snapshot nobody writes to can be shown to be genuine without a key of its
+  own: with `sha192` below the PFS root, the block table in the root's inode
+  vouches for every block under it, so a mount given a signed hash of that
+  inode can refuse any other. It changes no format. `newfs_hammer2` would need
+  the option, the mount a value to compare and a rule to refuse a block of
+  another check, and a cryptographer has to say what a SHA-256 folded to 192
+  bits is worth. A cold read of a large file then takes several times the
+  processor's work, so it is a choice for such a snapshot and no default.
   `fscrypt` is weighed against it in the note.
 - **P15, the fsync shortcut.** Dillon's, through spare space in the volume
   header. It is built only if P30 shows the need and no promise of `fsync` is
@@ -836,8 +844,10 @@ when it does. Criteria are still written when the step starts.
   bytes made from the inode number, and the write-back of an inode copies its
   metadata alone, here and on DragonFly. That is a reading, so the first act is
   a pattern in the other 238 bytes and DragonFly's own changes of mode, owner,
-  size and name over it. A capability kept there must be ignored once another
-  system has written the file. The note says how a volume names what it carries, when
+  size and name over it. A PFS root keeps its label there, so the attributes
+  of `/` need the second place. A capability kept there must be ignored once another
+  system has written the file. An access list DragonFly does not see leaves
+  the group with the list's mask, which the guide then has to say. The note says how a volume names what it carries, when
   an older reader may read it, when it must refuse, and how one goes back. A
   volume that DragonFly reads today it goes on reading: a form an older reader
   would have to refuse is never a default, and is put to the maintainer by

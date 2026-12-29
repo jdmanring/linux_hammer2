@@ -50,6 +50,10 @@ sudo mount -t hammer2 /dev/loop0@before-upgrade /mnt/snap
 sudo hammer2 -s /mnt pfs-delete before-upgrade
 ```
 
+What a program stored in a file mapped into its memory before the call is in
+the snapshot, and what it stores after the call is not. A program that keeps
+several files in step has to pause around the call itself.
+
 A snapshot is a PFS of its own and mounts by its label. Deleting one
 returns its space only after the bulkfree scan has run twice:
 
@@ -114,7 +118,9 @@ way DragonFly reads the result.
 Deduplication is on by default: the write path looks for an identical
 block before it allocates a new one. The module parameter
 `dedup_enable=0` turns it off for every mount
-(`doc/PACKAGING_NOTES.md`, "Module parameters").
+(`doc/PACKAGING_NOTES.md`, "Module parameters"). So two copies of a file on
+one volume can be one block on the disk, and a second copy kept there does not
+protect against a bad sector. Keep it on another disk.
 
 A file whose check codes are turned off (`hammer2 setcheck none`) is
 rewritten where it lies, in the 4 KiB pieces that changed, so a power cut
