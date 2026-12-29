@@ -1208,8 +1208,12 @@ hammer2_direct_init(hammer2_dev_t *hmp)
 {
 	spin_lock_init(&hmp->direct_spin);
 	init_waitqueue_head(&hmp->direct_wq);
+	INIT_KFIFO(hmp->direct_fifo);
+	spin_lock_init(&hmp->direct_fifo_spin);
 	init_waitqueue_head(&hmp->direct_out[0].wq);
 	hmp->direct_out[0].hmp = hmp->direct_out[1].hmp = hmp;
+	hmp->direct_out[2].hmp = hmp;
+	init_waitqueue_head(&hmp->direct_out[2].wq);
 	init_waitqueue_head(&hmp->direct_out[1].wq);
 	init_waitqueue_head(&hmp->direct_room);
 	hmp->fsync_last = jiffies - HAMMER2_SYNC_INTERVAL;
@@ -1232,16 +1236,16 @@ hammer2_sent_join(hammer2_dev_t *hmp)
 }
 
 /*
- * Linux: one of them is done.  The device may go once its generation is
+ * Linux: n blocks of them are done.  The device may go once its generation is
  * empty; the grace period ahead of its free covers the wake.
  */
 void
-hammer2_sent_done(struct hammer2_sent *sent)
+hammer2_sent_done(struct hammer2_sent *sent, int n)
 {
 	hammer2_dev_t *hmp = sent->hmp;
 
 	rcu_read_lock();
-	if (atomic_dec_and_test(&sent->count))
+	if (atomic_sub_and_test(n, &sent->count))
 		wake_up_all(&sent->wq);
 	/* the count's barrier pairs with the one of a sleeper's state */
 	if (waitqueue_active(&hmp->direct_room) &&
@@ -1279,6 +1283,8 @@ void
 hammer2_direct_drain(hammer2_dev_t *hmp)
 {
 	hammer2_direct_wait(hmp);
+	wait_event(hmp->direct_out[2].wq,
+	    atomic_read(&hmp->direct_out[2].count) == 0);
 	flush_work(&hmp->direct_work);
 }
 
@@ -1335,7 +1341,7 @@ hammer2_direct_end_io(struct bio *bio)
 		hammer2_direct_free(hmp, wr);
 	else if (llist_add(&wr->node, &hmp->direct_done))
 		queue_work(hammer2_ra_wq, &hmp->direct_work);
-	hammer2_sent_done(sent);
+	hammer2_sent_done(sent, 1);
 }
 
 /*

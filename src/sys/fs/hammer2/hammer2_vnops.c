@@ -4483,7 +4483,7 @@ hammer2_dev_rate(hammer2_dev_t *hmp, const struct bdi_writeback *wb)
 	    (HAMMER2_PBUFSIZE / PAGE_SIZE)));
 }
 
-static void
+void
 hammer2_write_room(hammer2_inode_t *ip, hammer2_dev_t *hmp,
     struct hammer2_wbatch *b, bool waited)
 {
@@ -4499,11 +4499,34 @@ hammer2_write_room(hammer2_inode_t *ip, hammer2_dev_t *hmp,
 	    (saves ? HAMMER2_SEND_SHARE_SAVE : HAMMER2_SEND_SHARE));
 	if (hammer2_direct_under(hmp) <= most)
 		return;
-	hammer2_write_batch(ip, b, waited);
+	if (b)
+		hammer2_write_batch(ip, b, waited);
 	WRITE_ONCE(hmp->direct_low, most / 2);
 	/* the bound: writes that do not stand here may keep the device full */
 	wait_event_timeout(hmp->direct_room,
 	    hammer2_direct_under(hmp) <= READ_ONCE(hmp->direct_low), HZ);
+}
+
+/*
+ * Linux: a small file's block, and what goes to the media compressed, is
+ * written to the device's page cache.  Left there it is the flusher's, which
+ * sends all it finds at once: a small save beside a copied tree stood behind
+ * 230 MiB of it, or behind a commit that sent as much.  So the writeback that
+ * put it there sends it on, a MiB at a time in the room there is.  One caller
+ * at a time does it, and the others wait: the syncer's round went on past a
+ * flusher that was at it, and its commit then sent 430 MiB.
+ */
+static void
+hammer2_write_send(hammer2_inode_t *ip, hammer2_dev_t *hmp)
+{
+	if (hmp == NULL || !hammer2_fsync_lately(&hmp->fsync_last) ||
+	    kfifo_len(&hmp->direct_fifo) < HAMMER2_SEND_LATER ||
+	    hammer2_dev_in_error(hmp))
+		return;
+	wait_on_bit_lock(&hmp->direct_send, 0, TASK_UNINTERRUPTIBLE);
+	if (kfifo_len(&hmp->direct_fifo) >= HAMMER2_SEND_LATER)
+		hammer2_dev_write_ahead(hmp, ip);
+	clear_and_wake_up_bit(0, &hmp->direct_send);
 }
 
 /*
@@ -4661,6 +4684,8 @@ hammer2_writepages(struct address_space *mapping,
 		hammer2_chain_drop(batch.cur.index);
 	blk_finish_plug(&plug);
 	atomic_fetch_dec_release(&ip->wb_running);
+	if (!waited || wbc->for_sync)
+		hammer2_write_send(ip, hmp);
 	/*
 	 * Linux: the sync reaches an inode's chains through the sync queue
 	 * alone, and the flush stops at an inode it does not find there

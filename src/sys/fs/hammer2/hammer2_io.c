@@ -428,8 +428,10 @@ hammer2_dev_write_done(struct bio *bio)
 	struct folio_iter fi;
 	unsigned long flags;
 	bool busy;
+	int n = 0;
 
 	bio_for_each_folio_all(fi, bio) {
+		n++;
 		if (error)
 			mapping_set_error(fi.folio->mapping, error);
 		busy = false;
@@ -452,29 +454,97 @@ hammer2_dev_write_done(struct bio *bio)
 			folio_end_writeback(fi.folio);
 	}
 	bio_put(bio);
-	hammer2_sent_done(sent);
+	hammer2_sent_done(sent, n);
 }
 
-/* Linux: add a range of a folio under writeback to the bio being filled */
+/*
+ * Linux: add a range of a folio under writeback to the bio being filled.  It
+ * counts among the writes under way by its folios, as a straight write does
+ * by its block (hammer2_write_room()).
+ */
 static struct bio *
-hammer2_dev_write_add(hammer2_dev_t *hmp, struct bio *bio,
+hammer2_dev_write_add(hammer2_dev_t *hmp, bool ahead, struct bio *bio,
     struct block_device *bdev, struct folio *folio, size_t off, size_t len)
 {
 	sector_t sector = (folio_pos(folio) + off) >> SECTOR_SHIFT;
+	struct hammer2_sent *sent;
 
-	if (bio && (bio_end_sector(bio) != sector ||
-	    !bio_add_folio(bio, folio, len, off))) {
+	if (bio && bio_end_sector(bio) == sector &&
+	    bio_add_folio(bio, folio, len, off)) {
+		sent = bio->bi_private;
+		atomic_inc(&sent->count);
+		return (bio);
+	}
+	if (bio)
 		submit_bio(bio);
-		bio = NULL;
+	if (ahead) {
+		sent = &hmp->direct_out[2];
+		atomic_inc(&sent->count);
+	} else {
+		sent = hammer2_sent_join(hmp);
 	}
-	if (bio == NULL) {
-		bio = bio_alloc(bdev, 16,
-		    REQ_OP_WRITE | REQ_SYNC | REQ_IDLE, GFP_NOIO);
-		bio->bi_iter.bi_sector = sector;
-		bio->bi_end_io = hammer2_dev_write_done;
-		bio->bi_private = hammer2_sent_join(hmp);
-		bio_add_folio_nofail(bio, folio, len, off);
+	bio = bio_alloc(bdev, 16, ahead ? REQ_OP_WRITE :
+	    REQ_OP_WRITE | REQ_SYNC | REQ_IDLE, GFP_NOIO);
+	bio->bi_iter.bi_sector = sector;
+	bio->bi_end_io = hammer2_dev_write_done;
+	bio->bi_private = sent;
+	bio_add_folio_nofail(bio, folio, len, off);
+	return (bio);
+}
+
+/* Linux: send a folio that is locked and was dirty; unlocks it. */
+static struct bio *
+hammer2_dev_write_folio(hammer2_dev_t *hmp, bool ahead, struct bio *bio,
+    struct block_device *bdev, struct folio *folio)
+{
+	struct buffer_head *bh, *head;
+	size_t size, off, end;
+
+	size = min_t(loff_t, folio_size(folio),
+	    i_size_read(folio->mapping->host) - folio_pos(folio));
+	head = folio_buffers(folio);
+	off = end = 0;
+	if (head) {
+		/* All are marked before the first is sent. */
+		bh = head;
+		do {
+			if (test_clear_buffer_dirty(bh) &&
+			    bh_offset(bh) < size) {
+				set_buffer_async_write(bh);
+				end = size;
+			}
+		} while ((bh = bh->b_this_page) != head);
+	} else {
+		end = size;
 	}
+	folio_start_writeback(folio);
+	if (end == 0) {
+		folio_end_writeback(folio);
+	} else if (head == NULL) {
+		bio = hammer2_dev_write_add(hmp, ahead, bio,
+		    bdev, folio, 0, size);
+	} else {
+		/* bh is the end of a run that began at off. */
+		bh = head;
+		end = 0;
+		do {
+			if (buffer_async_write(bh)) {
+				if (end == 0)
+					off = bh_offset(bh);
+				end = min(bh_offset(bh) + bh->b_size,
+				    size);
+			} else if (end) {
+				bio = hammer2_dev_write_add(hmp,
+				    ahead, bio, bdev, folio,
+				    off, end - off);
+				end = 0;
+			}
+		} while ((bh = bh->b_this_page) != head);
+		if (end)
+			bio = hammer2_dev_write_add(hmp, ahead,
+			    bio, bdev, folio, off, end - off);
+	}
+	folio_unlock(folio);
 	return (bio);
 }
 
@@ -493,22 +563,20 @@ hammer2_dev_write_add(hammer2_dev_t *hmp, struct bio *bio,
  *
  * Each of them joins the generation hammer2_direct_wait() waits for, so
  * the commit sleeps once for all it has sent and not once a folio.
+ *
  */
 void
 hammer2_dev_write_start(hammer2_dev_t *hmp, struct file *bdev_file)
 {
 	struct address_space *mapping = bdev_file->f_mapping;
-	struct block_device *bdev = file_bdev(bdev_file);
 	struct writeback_control wbc = {
 		.sync_mode = WB_SYNC_ALL,
 		.nr_to_write = LONG_MAX,
 		.range_end = LLONG_MAX,
 	};
-	struct buffer_head *bh, *head;
 	struct folio *folio = NULL;
 	struct bio *bio = NULL;
 	struct blk_plug plug;
-	size_t size, off, end;
 	int error;
 
 	blk_start_plug(&plug);
@@ -518,50 +586,63 @@ hammer2_dev_write_start(hammer2_dev_t *hmp, struct file *bdev_file)
 			folio_unlock(folio);
 			continue;
 		}
-		size = min_t(loff_t, folio_size(folio),
-		    i_size_read(mapping->host) - folio_pos(folio));
-		head = folio_buffers(folio);
-		off = end = 0;
-		if (head) {
-			/* All are marked before the first is sent. */
-			bh = head;
-			do {
-				if (test_clear_buffer_dirty(bh) &&
-				    bh_offset(bh) < size) {
-					set_buffer_async_write(bh);
-					end = size;
-				}
-			} while ((bh = bh->b_this_page) != head);
-		} else {
-			end = size;
+		bio = hammer2_dev_write_folio(hmp, false, bio,
+		    file_bdev(bdev_file), folio);
+	}
+	if (bio)
+		submit_bio(bio);
+	blk_finish_plug(&plug);
+}
+
+/*
+ * Linux: send the file data blocks no table names ahead of any commit, for ip,
+ * a file whose writeback goes on: no more at a time than there is room for,
+ * and in no generation.  A commit that names one of them meanwhile finds it
+ * under writeback and waits for it (hammer2_dev_write_wait()).
+ *
+ * hammer2_io_later() left their places in direct_fifo.  Whatever became of a
+ * block since shows on its folio, and one still under writeback goes back.
+ */
+void
+hammer2_dev_write_ahead(hammer2_dev_t *hmp, hammer2_inode_t *ip)
+{
+	unsigned int left = kfifo_len(&hmp->direct_fifo), n = 0;
+	hammer2_volume_t *vol;
+	struct bio *bio = NULL;
+	struct blk_plug plug;
+	struct folio *folio;
+	u64 pbase;
+
+	blk_start_plug(&plug);
+	while (left-- && kfifo_out_spinlocked(&hmp->direct_fifo, &pbase, 1,
+	    &hmp->direct_fifo_spin)) {
+		vol = hammer2_get_volume(hmp, pbase);
+		if (vol == NULL)	/* XXX Linux: hpanic returns */
+			break;
+		folio = filemap_lock_folio(vol->dev->bdev_file->f_mapping,
+		    (pbase - vol->offset) >> PAGE_SHIFT);
+		if (IS_ERR(folio))
+			continue;
+		if (folio_test_writeback(folio) && folio_test_dirty(folio) &&
+		    folio_test_owner_2(folio))
+			kfifo_in_spinlocked(&hmp->direct_fifo, &pbase, 1,
+			    &hmp->direct_fifo_spin);
+		if (folio_test_writeback(folio) ||
+		    !folio_test_owner_2(folio) ||
+		    !folio_clear_dirty_for_io(folio)) {
+			folio_unlock(folio);
+			folio_put(folio);
+			continue;
 		}
-		folio_start_writeback(folio);
-		if (end == 0) {
-			folio_end_writeback(folio);
-		} else if (head == NULL) {
-			bio = hammer2_dev_write_add(hmp, bio, bdev, folio,
-			    0, size);
-		} else {
-			/* bh is the end of a run that began at off. */
-			bh = head;
-			end = 0;
-			do {
-				if (buffer_async_write(bh)) {
-					if (end == 0)
-						off = bh_offset(bh);
-					end = min(bh_offset(bh) + bh->b_size,
-					    size);
-				} else if (end) {
-					bio = hammer2_dev_write_add(hmp, bio,
-					    bdev, folio, off, end - off);
-					end = 0;
-				}
-			} while ((bh = bh->b_this_page) != head);
-			if (end)
-				bio = hammer2_dev_write_add(hmp, bio, bdev,
-				    folio, off, end - off);
+		bio = hammer2_dev_write_folio(hmp, true, bio,
+		    file_bdev(vol->dev->bdev_file), folio);
+		folio_put(folio);
+		if (++n % HAMMER2_SEND_LATER == 0) {
+			if (bio)
+				submit_bio(bio);
+			bio = NULL;
+			hammer2_write_room(ip, hmp, NULL, false);
 		}
-		folio_unlock(folio);
 	}
 	if (bio)
 		submit_bio(bio);
@@ -1184,13 +1265,22 @@ hammer2_io_partsize(uint32_t parts)
 
 /*
  * Linux: the locked folio is about to be dirty with what no table names.  The
- * commit that names it sends it, or the flusher.
+ * place of file data goes to the sender ahead, and a full fifo leaves it to
+ * the commit that names it.  Inodes change until their flush and are not sent.
  */
 static void
-hammer2_io_later(struct folio *folio)
+hammer2_io_later(hammer2_io_t *dio, struct folio *folio)
 {
-	if (!folio_test_dirty(folio) && !folio_test_writeback(folio))
+	hammer2_dev_t *hmp = dio->hmp;
+	u64 pbase = dio->pbase;
+
+	if (folio_test_dirty(folio))
+		return;
+	if (!folio_test_writeback(folio))
 		folio_set_owner_2(folio);
+	if (dio->btype == HAMMER2_BREF_TYPE_DATA && folio_test_owner_2(folio))
+		kfifo_in_spinlocked(&hmp->direct_fifo, &pbase, 1,
+		    &hmp->direct_fifo_spin);
 }
 
 /* Linux: a new block of this type waits for the commit that names it. */
@@ -1221,7 +1311,7 @@ hammer2_io_mark(hammer2_io_t *dio, struct folio *folio)
 	    bdev_logical_block_size(file_bdev(dio->bdev_file)) > size) {
 		if (later) {
 			folio_lock(folio);
-			hammer2_io_later(folio);
+			hammer2_io_later(dio, folio);
 			folio_mark_dirty(folio);
 			folio_unlock(folio);
 			return;
@@ -1235,7 +1325,7 @@ hammer2_io_mark(hammer2_io_t *dio, struct folio *folio)
 
 	folio_lock(folio);
 	if (later)
-		hammer2_io_later(folio);
+		hammer2_io_later(dio, folio);
 	head = folio_buffers(folio);
 	if (!folio_test_dirty(folio) && (head == NULL ||
 	    (head->b_size != size && try_to_free_buffers(folio))))
