@@ -201,7 +201,7 @@ else
 	K=""; ksrc=""; alt=""; altsrc=""
 	for cand in "/lib/modules/$(uname -r)/build" \
 		$(IFS=:; for d in ${H2_KERNEL_TREES:-}; do echo "$d"; done) \
-		$(ls -d "$HOME"/kernels/*/ 2>/dev/null | sort -V -r) \
+		$(ls -d "$HOME"/Projects/systems/kernels/*/ 2>/dev/null | sort -V -r) \
 		$(ls -d /nix/store/*-linux-*-dev/lib/modules/*/build 2>/dev/null | sort -V -r); do
 		cand=${cand%/}
 		[ -d "$cand" ] || continue

@@ -1501,7 +1501,7 @@ compares the module's vermagic with the guest's release and reports
 COULD-NOT-RUN naming both. A verdict reached against the wrong kernel is
 an artifact of the setup and not a finding about the code.
 
-    KDIR=~/kernels/linux-7.4 H2_FIXTURE_START=1 \
+    KDIR=~/Projects/systems/kernels/linux-7.4 H2_FIXTURE_START=1 \
         bash script/test-fixtures.sh
 
 Measured on 2026-09-04: eleven images, 43 files, 34 stat rows, 5 statfs
@@ -1584,7 +1584,7 @@ this machine has spare, and the two halves of the test never overlap:
 DragonFly writes, then is shut down, then Linux reads.
 
 The Linux guests run plain mainline at the kernel of record, built on
-the host from `~/kernels/linux-7.4` and copied in. Earlier builds, from
+the host from `~/Projects/systems/kernels/linux-7.4` and copied in. Earlier builds, from
 7.3.0-rc1 on, stay installed beside it and the grub default chooses, so
 a reading in `doc/history/verification-record.md` names the build it ran
 on; one dated before 2026-09-26 was taken on 7.3.0-rc1. The
@@ -1601,10 +1601,10 @@ it is recorded here and the build number `uname -v` prints is recorded
 beside the readings it first appears in.
 
 A second build of the same source sits beside it in the guest, the
-release build from `~/kernels/linux-7.4-release`: the same
+release build from `~/Projects/systems/kernels/linux-7.4-release`: the same
 configuration with every debug option off, chosen at boot by the grub
 default, which `setkernel-7.4.sh` on the guest rewrites. A third build,
-from `~/kernels/linux-7.4-kasan`, sits beside
+from `~/Projects/systems/kernels/linux-7.4-kasan`, sits beside
 them: the debug configuration plus `KASAN` inline with
 `KASAN_VMALLOC`, `UBSAN` with the bounds, shift, bool and enum checks,
 `DEBUG_ATOMIC_SLEEP`, `DEBUG_LIST`, `DEBUG_VM`, `DEBUG_OBJECTS` and the
@@ -1632,7 +1632,7 @@ defect run stays on the debug kernel; a rate is taken on the release
 one and says so. The release build has no function tracer, so the
 `read_folio` count that gate prints reads as unavailable there.
 
-Three TLS builds sit beside them, from `~/kernels/linux-7.4-tls`,
+Three TLS builds sit beside them, from `~/Projects/systems/kernels/linux-7.4-tls`,
 `-release-tls` and `-kasan-tls`, each its plain twin's configuration plus
 `TLS`, `CRYPTO_GCM`, `NVME_TCP` with `NET_HANDSHAKE`, and
 `CRYPTO_CHACHA20POLY1305` and `CRYPTO_CCM`, the other
@@ -1647,7 +1647,7 @@ stable release the six 7.3 trees moved to; `p8-notes/kernel-7.3.8/` in the
 data tree holds that move's scripts and output.
 
 The kernel of record moved to 7.4 on 2026-12-21, the day after its
-release. Six trees sit beside the 7.3 ones, `~/kernels/linux-7.4` and its
+release. Six trees sit beside the 7.3 ones, `~/Projects/systems/kernels/linux-7.4` and its
 `-release`, `-kasan`, `-tls`, `-release-tls` and `-kasan-tls` siblings,
 each a clone of mainline at the `v7.4` tag (tag object `bff023e2`,
 signature verified against Linus Torvalds's key `ABAF 11C6 5A29 70B1 30AB
@@ -2404,7 +2404,7 @@ both lines:
 
 The first takes the unpatched tree, preferring it over a patched one at the
 same version, and searches `/lib/modules/$(uname -r)/build`, then anything
-in `H2_KERNEL_TREES`, then `$HOME/kernels/*`, then the store. The second
+in `H2_KERNEL_TREES`, then `$HOME/Projects/systems/kernels/*`, then the store. The second
 names the shipping kernel deliberately.
 
 The shipping kernel is Saxum's own build, `7.3.0-rc1-saxum`, compiled from

@@ -141,20 +141,20 @@ if [ -z "${KDIR:-}" ]; then
 	rel=$(timeout 3 ssh -o ConnectTimeout=2 -o BatchMode=yes \
 		"${H2_GUEST_SSH:-root@192.168.122.16}" uname -r 2>/dev/null)
 	case "$rel" in
-	*-kasan-tls) d="$HOME/kernels/linux-$ref-kasan-tls"
+	*-kasan-tls) d="$HOME/Projects/systems/kernels/linux-$ref-kasan-tls"
 		[ -d "$d" ] && { KDIR=$d; export KDIR; } ;;
-	*-release-tls) d="$HOME/kernels/linux-$ref-release-tls"
+	*-release-tls) d="$HOME/Projects/systems/kernels/linux-$ref-release-tls"
 		[ -d "$d" ] && { KDIR=$d; export KDIR; } ;;
-	*-tls) d="$HOME/kernels/linux-$ref-tls"
+	*-tls) d="$HOME/Projects/systems/kernels/linux-$ref-tls"
 		[ -d "$d" ] && { KDIR=$d; export KDIR; } ;;
-	*-kasan) d="$HOME/kernels/linux-$ref-kasan"
+	*-kasan) d="$HOME/Projects/systems/kernels/linux-$ref-kasan"
 		[ -d "$d" ] && { KDIR=$d; export KDIR; } ;;
-	*-release) d="$HOME/kernels/linux-$ref-release"
+	*-release) d="$HOME/Projects/systems/kernels/linux-$ref-release"
 		[ -d "$d" ] && { KDIR=$d; export KDIR; } ;;
 	esac
 fi
 if [ -z "${KDIR:-}" ]; then
-	for d in "$HOME/kernels/linux-$ref"; do
+	for d in "$HOME/Projects/systems/kernels/linux-$ref"; do
 		[ -d "$d" ] && { KDIR=$d; export KDIR; break; }
 	done
 fi
@@ -178,7 +178,7 @@ fi
 # hostile audit found it by building against the plain tree. So the plain
 # tree of record is built too, when it is a different tree, and first, so
 # the build left behind is the chosen tree's.
-plain=$HOME/kernels/linux-$ref
+plain=$HOME/Projects/systems/kernels/linux-$ref
 if [ -n "${KDIR:-}" ] && [ "$KDIR" != "$plain" ] && [ -f "$plain/Makefile" ]; then
 	run_gate script/build-check.sh "$plain"
 fi

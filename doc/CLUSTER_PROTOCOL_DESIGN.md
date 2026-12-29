@@ -1947,7 +1947,7 @@ functionality is exposed. Each item, and where the answer lives:
 
 Kernel TLS reaches the link through the handshake upcall, and the upcall
 fixes most of the shape. The citations in this section to `net/`,
-`include/net/`, `kernel/` and `drivers/` are to `~/kernels/linux-7.4`;
+`include/net/`, `kernel/` and `drivers/` are to `~/Projects/systems/kernels/linux-7.4`;
 those to `src/tlshd/` are to ktls-utils 1.5.0 (GPL-2.0, the release of
 2026-09-23), whose tarball, sha256
 `221631ac1c10578a9cd03c45ace5f73491688661486b90969634dcda6511ac69`, sits

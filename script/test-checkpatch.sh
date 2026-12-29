@@ -105,7 +105,7 @@ else
 	CP=""; cpsrc=""; cpver_cand=""
 	for cand in "${KDIR:-/lib/modules/$(uname -r)/build}/scripts/checkpatch.pl" \
 		$(IFS=:; for d in ${H2_KERNEL_TREES:-}; do echo "$d/scripts/checkpatch.pl"; done) \
-		$(ls "$HOME"/kernels/*/scripts/checkpatch.pl 2>/dev/null | sort -V -r) \
+		$(ls "$HOME"/Projects/systems/kernels/*/scripts/checkpatch.pl 2>/dev/null | sort -V -r) \
 		$(ls /nix/store/*-linux-*-dev/lib/modules/*/source/scripts/checkpatch.pl 2>/dev/null | sort -V -r); do
 		[ -f "$cand" ] || continue
 		[ -z "$CP" ] && { CP=$cand; cpsrc="first found, version unmatched"; }
