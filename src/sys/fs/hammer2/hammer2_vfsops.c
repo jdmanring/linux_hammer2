@@ -3800,6 +3800,32 @@ hammer2_pfs_memory_inc(hammer2_pfs_t *pmp)
 }
 
 /*
+ * Linux: a sync of the whole volume begins.  Its commit writes what each file
+ * has grown by, and every fsync(2) waits for that; a program that writes
+ * faster than the disk had added seconds of it by then.  So such a writer is
+ * slowed from here on (hammer2_sync_pace()), and what it added is written
+ * before the commit.
+ */
+static void
+hammer2_sync_hold(struct super_block *sb)
+{
+	hammer2_pfs_t *pmp = MPTOPMP(sb);
+
+	atomic_inc(&pmp->sync_ahead);
+	WRITE_ONCE(pmp->sync_far, 0);
+	sync_inodes_sb(sb);
+}
+
+/* Linux: the port's own first pass, which slows no writer. */
+static void
+hammer2_sync_push(struct super_block *sb, unsigned long nr, enum wb_reason why)
+{
+	atomic_inc(&MPTOPMP(sb)->sync_push);
+	writeback_inodes_sb_nr(sb, nr, why);
+	atomic_dec(&MPTOPMP(sb)->sync_push);
+}
+
+/*
  * Linux: the syncer.  DragonFly's runs every thirty seconds and on
  * trigger_syncer(); this port flushed metadata on sync(2) alone until a
  * tree of six hundred thousand files held every modified chain in
@@ -3818,6 +3844,7 @@ hammer2_sync_work(struct work_struct *work)
 	unsigned int commit;
 	long left, n;
 	int asked, whole;
+	bool held = false;
 
 	/* cleared ahead of the sync, so a later writer's request is kept */
 	asked = xchg(&pmp->sync_asked, 0);
@@ -3838,12 +3865,11 @@ hammer2_sync_work(struct work_struct *work)
 		 */
 		WRITE_ONCE(pmp->sync_own, !asked);
 		if (!sb_rdonly(sb)) {
-			writeback_inodes_sb_nr(sb, asked ? HAMMER2_SYNC_AHEAD :
+			hammer2_sync_push(sb, asked ? HAMMER2_SYNC_AHEAD :
 			    LONG_MAX, WB_REASON_PERIODIC);
-			if (!asked) {
-				WRITE_ONCE(pmp->sync_ahead, 1);
-				sync_inodes_sb(sb);
-			}
+			held = !asked;
+			if (held)
+				hammer2_sync_hold(sb);
 		}
 
 		/*
@@ -3874,7 +3900,8 @@ hammer2_sync_work(struct work_struct *work)
 		}
 		if (whole)
 			hammer2_sync_filesystem(sb);
-		store_release_wake_up(&pmp->sync_ahead, 0);
+		if (held)	/* a device in error is read-only by now */
+			atomic_dec(&pmp->sync_ahead);
 		WRITE_ONCE(pmp->sync_own, 0);
 		up_read(&sb->s_umount);
 	}
@@ -5772,6 +5799,9 @@ hammer2_sync_fs_body(struct super_block *sb, uint64_t *ticketp)
 	if (hammer2_debug_hpanic == 2 && ++hammer2_debug_syncs == 2)
 		hpanic("debug_hpanic is 2, so this second sync stops here");
 #endif
+	/* a file grew far beside the caller's passes or since */
+	if (xchg(&MPTOPMP(sb)->sync_far, 0))
+		sync_inodes_sb(sb);
 	/* A device in error writes nothing more, and says so here. */
 	if (!hammer2_pfs_in_error(MPTOPMP(sb)))
 		error = hammer2_fsync_commit(MPTOPMP(sb), HAMMER2_COMMIT_ALL,
@@ -5805,16 +5835,34 @@ hammer2_sync_fs_body(struct super_block *sb, uint64_t *ticketp)
 static int
 hammer2_sync_fs(struct super_block *sb, int wait)
 {
+	hammer2_pfs_t *pmp = MPTOPMP(sb);
 	uint64_t ticket = 0;
-	int error;
+	int error = 0;
 
+	if (!wait && !READ_ONCE(pmp->sync_first))	/* sync(2) has no such pass */
+		atomic_inc(&pmp->sync_gen);
+	atomic_inc(&pmp->sync_user);	/* hammer2_sync_pace() */
 	/*
 	 * The kernel calls twice, to start and then to wait, and a commit
-	 * here is one act that waits.  Two were made of each sync(2).
+	 * here is one act that waits.  Two were made of each sync(2).  The
+	 * first has what is still much written with the writers slowed, or
+	 * the kernel's next pass over the data has them run ahead once more.
 	 */
+	if (!wait) {
+		if (xchg(&pmp->sync_far, 0) || hammer2_bdi_dirty_bytes(sb->s_bdi,
+		    false, NULL) > HAMMER2_SYNC_GROWN)
+			sync_inodes_sb(sb);
+		/* the kernel's next step: its failure means no second call */
+		error = sync_blockdev_nowait(sb->s_bdev);
+		if (error)
+			WRITE_ONCE(pmp->sync_first, 0);
+	} else {
+		error = hammer2_sync_fs_body(sb, &ticket);
+		WRITE_ONCE(pmp->sync_first, 0);
+	}
+	atomic_dec(&pmp->sync_user);
 	if (!wait)
-		return (0);
-	error = hammer2_sync_fs_body(sb, &ticket);
+		return (error);
 	/* Linux: a lease holder past its bound answers EIO, never 0 */
 	if (hammer2_lease_down(MPTOPMP(sb)))
 		return (-EIO);
@@ -5840,9 +5888,10 @@ hammer2_sync_filesystem(struct super_block *sb)
 	WARN_ON(!rwsem_is_locked(&sb->s_umount));
 	if (sb_rdonly(sb))
 		return (0);
-	writeback_inodes_sb(sb, WB_REASON_SYNC);
-	sync_inodes_sb(sb);
+	hammer2_sync_push(sb, LONG_MAX, WB_REASON_SYNC);
+	hammer2_sync_hold(sb);
 	error = hammer2_sync_fs_body(sb, NULL);
+	atomic_dec(&MPTOPMP(sb)->sync_ahead);
 	if (error)
 		return (error);
 	return (sync_blockdev(sb->s_bdev));

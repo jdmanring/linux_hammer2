@@ -552,6 +552,8 @@ struct hammer2_inode {
 	atomic64_t		wb_bytes;	/* Linux: written, not flushed */
 	atomic_t		wb_running;	/* Linux: hammer2_inode_writing() */
 	hammer2_key_t		sync_size;	/* Linux: a sync has had the data below it */
+	loff_t			sync_wrote;	/* Linux: written while a user's sync ran */
+	int			sync_gen;	/* Linux: the sync sync_wrote is of */
 	hammer2_mtx_t		truncate_lock;	/* prevent truncates */
 	hammer2_spin_t		cluster_spin;	/* update cluster */
 	hammer2_cluster_t	cluster;
@@ -1590,7 +1592,13 @@ struct hammer2_pfs {
 	int			sync_own;	/* Linux: the syncer's, nobody asked */
 	unsigned long		fsync_last;	/* Linux: jiffies of the last fsync(2) */
 	unsigned long		sync_next;	/* Linux: jiffies of the syncer's own round */
-	int			sync_ahead;	/* Linux: the syncer's round has its data written */
+	atomic_t		sync_ahead;	/* Linux: syncs of all, see hammer2_sync_hold() */
+	int			sync_far;	/* Linux: a file grew far past its last sync */
+	atomic_t		sync_user;	/* Linux: users' syncs at work */
+	atomic_t		sync_push;	/* Linux: the port's own first passes */
+	int			sync_first;	/* Linux: a user's sync is in its first */
+	atomic_t		sync_gen;	/* Linux: counts their beginnings */
+	atomic_long_t		sync_slot;	/* Linux: when the next slowed write may end */
 	hammer2_lk_t		fsync_lock;	/* Linux: one fsync commit at a time */
 	atomic64_t		fsync_ticket;	/* Linux: fsyncs ready for a commit */
 	atomic64_t		fsync_done;	/* Linux: tickets the last commit covered */
@@ -1809,18 +1817,35 @@ hammer2_fsync_ended(const hammer2_pfs_t *pmp, unsigned int commit)
 	return ((int)(smp_load_acquire(&pmp->fsync_ended) - commit) >= 0);
 }
 
-#define HAMMER2_SYNC_GROWN	SZ_64M	/* Linux: more waits for the round's data */
+#define HAMMER2_SYNC_GROWN	SZ_64M	/* Linux: more is slowed by a sync of all */
 
-/*
- * Linux: whether the syncer's round is at work and the file has much no sync
- * has had.  A write(2) that makes it longer waits then until the round ends.
- */
+/* Linux: whether the file has much that no sync has had. */
+static __inline bool
+hammer2_sync_far(const hammer2_inode_t *ip)
+{
+	return (READ_ONCE(ip->meta.size) >
+	    READ_ONCE(ip->sync_size) + HAMMER2_SYNC_GROWN);
+}
+
+/* Linux: whether a user waits for a sync of the whole volume. */
+static __inline bool
+hammer2_sync_user(hammer2_pfs_t *pmp)
+{
+	return (READ_ONCE(pmp->sync_first) || atomic_read(&pmp->sync_user));
+}
+
+/* Linux: whether a sync slows the file's writers, see hammer2_sync_pace(). */
 static __inline bool
 hammer2_sync_held(const hammer2_inode_t *ip)
 {
-	return (smp_load_acquire(&ip->pmp->sync_ahead) &&
-	    READ_ONCE(ip->meta.size) >
-	    READ_ONCE(ip->sync_size) + HAMMER2_SYNC_GROWN);
+	const bool user = hammer2_sync_user(ip->pmp);
+
+	if ((user || atomic_read(&ip->pmp->sync_ahead)) &&
+	    hammer2_sync_far(ip))
+		return (true);
+	return (user &&
+	    READ_ONCE(ip->sync_gen) == atomic_read(&ip->pmp->sync_gen) &&
+	    READ_ONCE(ip->sync_wrote) > HAMMER2_SYNC_GROWN);
 }
 
 /* hammer2_export.c */
@@ -2367,6 +2392,7 @@ void hammer2_voldata_lock(hammer2_dev_t *);
 void hammer2_voldata_unlock(hammer2_dev_t *);
 void hammer2_voldata_modify(hammer2_dev_t *);
 void hammer2_voldata_modify_head(hammer2_dev_t *);	/* Linux */
+loff_t hammer2_bdi_dirty_bytes(struct backing_dev_info *, bool, loff_t *);	/* Linux */
 int hammer2_vfs_enospace(hammer2_inode_t *, loff_t, const struct cred *);
 void hammer2_pfs_memory_wait(hammer2_pfs_t *);
 void hammer2_pfs_memory_inc(hammer2_pfs_t *);

@@ -34,6 +34,8 @@
 #                  written both where it works, and the flusher finds nothing
 #          append  a file grows in that window of the sync: the copy may hold
 #                  the old size or the new bytes, never the new size over zeros
+#          waiter  a file grows on beside a sync that is held: its writer may be
+#                  slowed and must not stand still until the sync ends
 #          grown   a file is cut to nothing, written anew and longer, and
 #                  renamed; an fsync of a new file beside it commits the name
 #                  and the size, and so must have the bytes too
@@ -295,6 +297,21 @@ G
 		sed -n 's/^flusher 0$/  read  range: the flusher was held between two blocks the sync had left/p' "$W/step"
 		mv "$IMG.cut" "$IMG.$m" || cnr "no copy of the image"
 	done
+	# The sync is held at own1, ahead of the long file.
+	step waiter <<'G'
+P=/sys/module/hammer2/parameters
+no() { echo "$1: $(dmesg | grep 'sync inode h' | tail -n 4 | cut -c1-80 | tr '\n' ';')"; exit 1; }
+n=$(dmesg | grep -c 'sync inode held')
+echo 1 > own1 && dd if=/dev/zero of=waiter bs=1M count=100 2> /dev/null || no "no file"
+echo 20000 > $P/syncq_hold_ms; sync -f . & a=$!
+i=0; while [ $(dmesg | grep -c 'sync inode held') -le $n ]; do [ $i -lt 100 ] || no "the sync was not held"; sleep 0.1; i=$((i+1)); done
+dd if=/dev/zero of=waiter bs=1M count=8 oflag=append conv=notrunc 2> /dev/null & w=$!
+r=1; i=0; while [ $i -lt 120 ]; do kill -0 $w 2> /dev/null || { r=0; break; }; sleep 0.1; i=$((i+1)); done
+kill -0 $a 2> /dev/null || no "the sync ended ahead of the look"
+wait $w && wait $a && [ "$(stat -c %s waiter)" = 113246208 ] || r=2
+rm waiter own1; echo "rc $r"
+G
+	check "waiter: a file grows on beside a held sync" "$rc" "exit $rc"
 	step grown <<'G'
 fill() { head -c $2 /dev/zero | tr '\0' $1; }
 fill O 65536 > grown.a && sync -f . || { echo "no file"; exit 1; }

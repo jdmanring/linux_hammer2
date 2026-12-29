@@ -1520,7 +1520,7 @@ const struct file_operations hammer2_dir_fops = {
  * which takes each counter's lock and adds every CPU's part.  A cheap
  * read stores that bound, summed over the writebacks it read, in *errp.
  */
-static loff_t
+loff_t
 hammer2_bdi_dirty_bytes(struct backing_dev_info *bdi, bool exact,
     loff_t *errp)
 {
@@ -1691,6 +1691,50 @@ hammer2_enospace_dirty(hammer2_inode_t *ip, struct inode *inode, loff_t bytes,
 }
 
 /*
+ * Linux: beside a sync of the whole volume these writers share an eighth of
+ * the disk's speed: one whose file has grown far past what the last sync had,
+ * and, if a user waits for the sync, one that has written much since it began.
+ * At full speed they fill the memory again behind each pass of the sync over
+ * the data.  Stopped, as ext4's are, they would stand still for as long as the
+ * disk takes to write the memory, half a minute at 20 MB/s.
+ */
+static void
+hammer2_sync_pace(hammer2_inode_t *ip, loff_t bytes, bool grows)
+{
+	hammer2_pfs_t *pmp = ip->pmp;
+	const bool user = hammer2_sync_user(pmp);
+	int gen = atomic_read(&pmp->sync_gen);
+	unsigned long mibs, now, slot, speed;
+	long old;
+	loff_t wrote;
+
+	if (!user && !grows)
+		return;
+	if (user && READ_ONCE(ip->sync_gen) != gen) {
+		WRITE_ONCE(ip->sync_wrote, 0);
+		WRITE_ONCE(ip->sync_gen, gen);
+	}
+	wrote = READ_ONCE(ip->sync_wrote);
+	WRITE_ONCE(ip->sync_wrote, wrote + bytes);
+	if (grows && hammer2_sync_far(ip) && !READ_ONCE(pmp->sync_far))
+		WRITE_ONCE(pmp->sync_far, 1);
+	/* a sleep a MiB, as the clock is too coarse for a small write's share */
+	mibs = (wrote + bytes) / SZ_1M - wrote / SZ_1M;
+	if (mibs == 0 || !hammer2_sync_held(ip))
+		return;
+	speed = READ_ONCE(ip->vp->i_sb->s_bdi->wb.avg_write_bandwidth) / 8 + 1;
+	now = jiffies;
+	old = atomic_long_read(&pmp->sync_slot);
+	do {
+		slot = time_after((unsigned long)old, now) ? old : now;
+		slot += mibs * HZ * (SZ_1M / PAGE_SIZE) / speed;
+		if (time_after(slot, now + HZ))
+			slot = now + HZ;
+	} while (!atomic_long_try_cmpxchg(&pmp->sync_slot, &old, slot));
+	schedule_timeout_killable(max(slot - now, 1UL));
+}
+
+/*
  * A regular file reads through the page cache.  ->read_iter is what sets
  * FMODE_CAN_READ in do_dentry_open(): without it an open succeeds and
  * every read fails EINVAL whatever the address space can do, which is the
@@ -1744,11 +1788,10 @@ hammer2_file_write_iter(struct kiocb *iocb, struct iov_iter *from)
 	 * found the reserve already eaten by data the count had not seen.
 	 */
 	hammer2_pfs_memory_wait(ip->pmp);	/* Linux: hammer2_vfs_modifying() */
-	if (hammer2_sync_held(ip) && ((iocb->ki_flags & IOCB_APPEND) ||
-	    iocb->ki_pos + iov_iter_count(from) > i_size_read(inode)) &&
-	    wait_var_event_killable(&ip->pmp->sync_ahead,
-	    !hammer2_sync_held(ip)))
-		return (-EINTR);
+	if (hammer2_sync_user(ip->pmp) || hammer2_sync_far(ip))
+		hammer2_sync_pace(ip, iov_iter_count(from),
+		    (iocb->ki_flags & IOCB_APPEND) ||
+		    iocb->ki_pos + iov_iter_count(from) > i_size_read(inode));
 	switch (hammer2_enospace_dirty(ip, inode, iov_iter_count(from),
 	    &dirty)) {
 	case 2:
@@ -4422,6 +4465,17 @@ hammer2_writepages(struct address_space *mapping,
 	 */
 	batch.cur.spare = wbc->for_kupdate || (READ_ONCE(ip->pmp->sync_own) &&
 	    !READ_ONCE(ip->pmp->sync_asked) && (!waited || wbc->for_sync));
+	/*
+	 * The first pass of the kernel's sync_filesystem(), which alone asks
+	 * for this but for the port's own (sync_push).  The writers are slowed
+	 * from here on, or they fill the memory again behind it.  The
+	 * second hammer2_sync_fs() after it ends it.
+	 */
+	if (wbc->tagged_writepages && !waited &&
+	    !READ_ONCE(ip->pmp->sync_first) &&
+	    !atomic_read(&ip->pmp->sync_push) &&
+	    !xchg(&ip->pmp->sync_first, 1))
+		atomic_inc(&ip->pmp->sync_gen);
 	atomic_inc(&ip->wb_running);
 	smp_mb__after_atomic();		/* hammer2_inode_writing() */
 	/* neighbouring blocks go to the device as one request; a sleep sends them */
