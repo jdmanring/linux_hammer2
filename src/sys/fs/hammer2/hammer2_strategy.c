@@ -3002,10 +3002,11 @@ module_param_named(comp_again, hammer2_comp_again, ulong, 0444);
 /*
  * Linux: a compressed block takes a power of two, so one that LZ4 leaves a
  * little above a step is stored at nearly twice its size.  LZ4 HC looks longer
- * for matches and writes the same format.  Tried within a fifth of the next
- * step down, and only in writeback nobody waits for, since it takes several
- * times as long.  size is what LZ4 made of the block, or 0 where that was more
- * than half.  Returns the size to store, with those bytes in buf.
+ * for matches and writes the same format.  Tried within two fifths of the next
+ * step down, or one where LZ4 did not halve the block: text gains by the wider
+ * reach, programs hardly.  Only in writeback nobody waits for, since it takes
+ * several times as long.  size is what LZ4 made of the block, or 0 where that
+ * was more than half.  Returns the size to store, with those bytes in buf.
  */
 static int
 hammer2_compress_again(const char *data, char *buf, int pblksize, int size,
@@ -3013,7 +3014,7 @@ hammer2_compress_again(const char *data, char *buf, int pblksize, int size,
 {
 	const int want = (size ? (int)roundup_pow_of_two(size + sizeof(int)) :
 	    pblksize) / 2;
-	const int near = want + want / 5;
+	const int near = want + want * (size ? 2 : 1) / 5;
 	char *ws, *room;
 	int n;
 
