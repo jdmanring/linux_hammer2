@@ -75,6 +75,7 @@ for v in 1 2; do
 	mount -t hammer2 $d@ROOT /mnt/h2a || { echo "mount failed"; exit 9; }
 	b=$(df -B1M --output=size /mnt/h2a | tail -n 1)
 	head -c 67108864 /dev/urandom > /mnt/h2a/before; sync -f /mnt/h2a
+	echo 1 > /proc/sys/vm/drop_caches	# the new header places too, which the mount has read
 	/tmp/h2util growfs /mnt/h2a > /dev/null 2>&1; g=$?
 	echo "v$v growfs $g size $((b)) to $(($(df -B1M --output=size /mnt/h2a | tail -n 1)))"
 	head -c 1610612736 /dev/urandom > /mnt/h2a/beyond; w=$?

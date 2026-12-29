@@ -1242,6 +1242,7 @@ struct hammer2_dev {
 	uint64_t		volrow_gen;
 	uint64_t		volsync_gen;
 	uint64_t		volhdr_gen[HAMMER2_NUM_VOLHDRS];
+	struct folio		*volhdr_folio[HAMMER2_NUM_VOLHDRS]; /* Linux: hammer2_volhdr_hold() */
 	uint64_t		volmid_gen;	/* Linux: the rows volmid_crc is of */
 	uint32_t		volmid_crc;	/* Linux: hammer2_volhdr_icrc() */
 	uint32_t		volmid_shift[32];	/* Linux */
@@ -2195,6 +2196,8 @@ hammer2_dev_t *hammer2_pfs_dev_byclid(const struct uuid *);
 /* hammer2_ondisk.c */
 int hammer2_open_devvp(struct super_block *, const hammer2_devvp_list_t *);
 int hammer2_close_devvp(const hammer2_devvp_list_t *);
+int hammer2_volhdr_hold(hammer2_dev_t *, hammer2_off_t);	/* Linux */
+void hammer2_volhdr_drop(hammer2_dev_t *);	/* Linux */
 int hammer2_register_sb(struct super_block *, hammer2_pfs_t *);	/* Linux */
 void hammer2_unregister_sb(hammer2_pfs_t *);	/* Linux */
 extern struct file_system_type hammer2_fs_type;	/* Linux: the device holder */
@@ -2601,6 +2604,7 @@ hammer2_errno_to_error(int error)
 	case 0:
 		return (0);
 	case EIO:
+	case ENOMEM:	/* XXX Linux: a commit's, EINVAL below */
 		return (HAMMER2_ERROR_EIO);
 	case EDOM:
 		return (HAMMER2_ERROR_CHECK);

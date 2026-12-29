@@ -2475,7 +2475,10 @@ next_hmp:
 		hmp->bdev_file = NULL;
 		error = hammer2_init_volumes(&devvpl, hmp->volumes,
 		    &hmp->voldata, &hmp->volhdrno, &hmp->bdev_file);
+		if (error == 0 && hmp->bdev_file)	/* Linux */
+			error = hammer2_volhdr_hold(hmp, hmp->voldata.volu_size);
 		if (error) {
+			hammer2_volhdr_drop(hmp);	/* Linux */
 			hammer2_close_devvp(&devvpl);
 			hammer2_cleanup_devvp(&devvpl);
 			hammer2_lk_unlock(&hammer2_mntlk);
@@ -4548,6 +4551,7 @@ again:
 
 	/* Finish up with the device vnode. */
 	hammer2_io_discard(hmp);	/* Linux: before the close writes it back */
+	hammer2_volhdr_drop(hmp);	/* Linux */
 	if (!TAILQ_EMPTY(&hmp->devvp_list)) {
 		hammer2_close_devvp(&hmp->devvp_list);
 		hammer2_cleanup_devvp(&hmp->devvp_list);

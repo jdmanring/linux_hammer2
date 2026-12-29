@@ -282,6 +282,50 @@ hammer2_open_devvp(struct super_block *sb, const hammer2_devvp_list_t *devvpl)
 	return (0);
 }
 
+/*
+ * Linux: the block of each volume header of a volume of (size) bytes, kept in
+ * the device's page cache until hammer2_volhdr_drop().  A commit writes one of
+ * them, and the kernel may refuse memory for 64 KiB in one piece: an fsync(2)
+ * failed for that alone when its header had left the cache.
+ */
+int
+hammer2_volhdr_hold(hammer2_dev_t *hmp, hammer2_off_t size)
+{
+	struct address_space *mapping = hmp->bdev_file->f_mapping;
+	struct folio *folio;
+	int i;
+
+	for (i = 0; i < HAMMER2_NUM_VOLHDRS; ++i) {
+		if (hmp->volhdr_folio[i] ||
+		    i * HAMMER2_ZONE_BYTES64 + HAMMER2_SEGSIZE > size)
+			continue;
+		folio = __filemap_get_folio(mapping,
+		    (i * HAMMER2_ZONE_BYTES64) >> PAGE_SHIFT,
+		    FGP_LOCK | FGP_ACCESSED | FGP_CREAT | FGP_NOFS,
+		    mapping_gfp_mask(mapping));
+		if (IS_ERR(folio))
+			return ((int)-PTR_ERR(folio));
+		folio_unlock(folio);
+		/* two growths of one volume may both come here */
+		if (cmpxchg(&hmp->volhdr_folio[i], NULL, folio))
+			folio_put(folio);
+	}
+
+	return (0);
+}
+
+void
+hammer2_volhdr_drop(hammer2_dev_t *hmp)
+{
+	int i;
+
+	for (i = 0; i < HAMMER2_NUM_VOLHDRS; ++i) {
+		if (hmp->volhdr_folio[i])
+			folio_put(hmp->volhdr_folio[i]);
+		hmp->volhdr_folio[i] = NULL;
+	}
+}
+
 int
 hammer2_close_devvp(const hammer2_devvp_list_t *devvpl)
 {

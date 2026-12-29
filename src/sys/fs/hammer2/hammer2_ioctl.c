@@ -2269,6 +2269,10 @@ hammer2_ioctl_growfs(hammer2_inode_t *ip, void *data)
 		return (0);
 	}
 
+	error = hammer2_volhdr_hold(hmp, grow->size);	/* Linux */
+	if (error)
+		return (error);
+
 	/*
 	 * Clear any new volume header backups that we extend into.
 	 * Skip volume headers that are already part of the filesystem.

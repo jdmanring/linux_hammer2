@@ -36,6 +36,9 @@
 #                  the old size or the new bytes, never the new size over zeros
 #          waiter  a file grows on beside a sync that is held: its writer may be
 #                  slowed and must not stand still until the sync ends
+#          header  the volume header's block has left the cache and memory for
+#                  it is refused under the commit: the fsync must answer 0 all
+#                  the same (a kernel that can refuse page allocations)
 #          grown   a file is cut to nothing, written anew and longer, and
 #                  renamed; an fsync of a new file beside it commits the name
 #                  and the size, and so must have the bytes too
@@ -312,6 +315,29 @@ wait $w && wait $a && [ "$(stat -c %s waiter)" = 113246208 ] || r=2
 rm waiter own1; echo "rc $r"
 G
 	check "waiter: a file grows on beside a held sync" "$rc" "exit $rc"
+	step header <<'G'
+x=/sys/kernel/debug/fail_page_alloc
+[ -w $x/probability ] || { echo "no refusals"; echo "rc 0"; exit 0; }
+cat /proc/kallsyms > /tmp/ks
+a=$(awk '$3 == "hammer2_xop_inode_flush_chain" {print $1}' /tmp/ks)
+b=$(awk -v a="$a" '$4 == "[hammer2]" && $1 > a {print $1}' /tmp/ks | sort | head -n 1)
+[ -n "$a" ] && [ -n "$b" ] || { echo "no flush function"; exit 1; }
+sync -f .; echo 0x$a > $x/require-start; echo 0x$b > $x/require-end; echo 32 > $x/stacktrace-depth
+echo 4 > $x/min-order; echo N > $x/ignore-gfp-wait; echo N > $x/ignore-gfp-highmem; echo 0 > $x/verbose; echo 1000 > $x/times; r=0
+for k in 1 2 3 4; do
+	echo $k > header$k; echo 1 > /proc/sys/vm/drop_caches; echo 100 > $x/probability
+	xfs_io -c fsync header$k 2>&1 | sed "s/^/save $k: /" > /tmp/hs; [ -s /tmp/hs ] && { cat /tmp/hs; r=1; }
+	echo 0 > $x/probability
+done
+echo "refused $((1000 - $(cat $x/times))) pieces of memory"
+echo 0 > $x/require-start; echo 0xffffffffffffffff > $x/require-end; echo 1 > $x/min-order; echo Y > $x/ignore-gfp-wait; echo Y > $x/ignore-gfp-highmem
+sync -f . || r=2; rm header?; echo "rc $r"
+G
+	if grep -q '^no refusals' "$W/step"; then echo "  read  header: this kernel refuses no page"
+	else
+		sed -n 's/^\(refused\|save\) .*/  read  header: &/p' "$W/step"
+		check "header: a commit whose header got no memory answers 0" "$rc" "$(sed -n 's/^save [0-9]*: //p' "$W/step" | sort | uniq -c | tr '\n' ' ')"
+	fi
 	step grown <<'G'
 fill() { head -c $2 /dev/zero | tr '\0' $1; }
 fill O 65536 > grown.a && sync -f . || { echo "no file"; exit 1; }

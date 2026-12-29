@@ -1376,6 +1376,8 @@ hammer2_volhdr_start(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
 	if (IS_ERR(io->folio)) {
 		int error = -PTR_ERR(io->folio);
 
+		hprintf("no block for volume header %d: error %d\n", io->j,
+		    error);
 		io->folio = NULL;
 		return (error);
 	}
