@@ -712,9 +712,15 @@ CLIENTCUT=${H2_LEASE_CLIENTCUT:-thaw}
 # root's mode. L, a replica, reads what H has, by name and through the open
 # descriptors, before it takes the term back and after, and appends to the
 # file H had grown: H then reads its own bytes with L's behind them.
+# H2_LEASE_HEALTHY=overtake: L, its term released, is elected again and stops
+# with term 2 on its own media and H not asked yet (fail_lease_at persist,
+# 120 s).  In that hold L sends the question its sync thread asks at every
+# poll, and H, its CL unmounted and mounted, registers L's and reads its
+# record.  Neither may raise H to term 2, or H refuses the request that
+# comes after as one already granted.
 # Expected readings in p8-notes/lease32/expected.md.
 HEALTHY=${H2_LEASE_HEALTHY:-tree}
-case $HEALTHY in tree|behind|shared) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_HEALTHY is tree, behind or shared" >&2; exit 2;; esac
+case $HEALTHY in tree|behind|shared|overtake) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_HEALTHY is tree, behind, shared or overtake" >&2; exit 2;; esac
 case $CLIENTCUT in thaw|held) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_CLIENTCUT is thaw or held" >&2; exit 2;; esac
 # H2_LEASE=relink, section 13's "transport reconnect during
 # synchronization" and section 14's reconnection: L, elected at term 1
@@ -2061,7 +2067,8 @@ failat)
 	f0=$(klog "lease fail_lease_at $3: term"); n0=$(klog "$EL")
 	echo "$2-debug $(cat $P/debug)"
 	echo "$3" > $P/fail_lease_at; echo "$2-set $(cat $P/fail_lease_at)"
-	setsid -f sh -c "mount -o remount,rw $C" < /dev/null > /dev/null 2>&1
+	rm -f /tmp/h2bgrw-rc /tmp/h2bgrw-err; echo "$n0" > /tmp/h2bgrw-n0
+	setsid -f sh -c "mount -o remount,rw $C 2> /tmp/h2bgrw-err; echo \$? > /tmp/h2bgrw-rc" < /dev/null > /dev/null 2>&1
 	n=0; until [ "$(klog "lease fail_lease_at $3: term")" -gt "$f0" ] || [ $n -ge 1500 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$2-lines $(( $(klog "lease fail_lease_at $3: term") - f0 ))"
 	echo "$2-term $(kl | grep "lease fail_lease_at $3: term" | tail -1 | sed 's/.*: term //')"
@@ -2121,9 +2128,9 @@ bgrw)
 	echo "$2-held $(( $(klog "$H") - h0 ))"
 	;;
 bgwait)
-	# bgwait <tag>: bgrw's mount awaited 60 s: its status, the election's
-	# line and CL's mode
-	n=0; until [ -s /tmp/h2bgrw-rc ] || [ $n -ge 600 ]; do sleep 0.1; n=$((n + 1)); done
+	# bgwait <tag>: bgrw's or failat's mount awaited 150 s: its status, the
+	# election's line and CL's mode
+	n=0; until [ -s /tmp/h2bgrw-rc ] || [ $n -ge 1500 ]; do sleep 0.1; n=$((n + 1)); done
 	echo "$2-rc $(cat /tmp/h2bgrw-rc 2>/dev/null || echo waiting)"
 	echo "$2-err $(head -1 /tmp/h2bgrw-err 2>/dev/null)"
 	eline "$2" "$(cat /tmp/h2bgrw-n0 2>/dev/null || echo 0)"
@@ -4175,6 +4182,13 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh share l3 append && phase $LL lease.sh share l3 said && phase $LL lease.sh share l4 drop &&
 		    phase $LH lease.sh pass hq "$(num "$(val $LH ht-ver0)" 0)" add && phase $LH lease.sh share h3 look &&
 		    phase $LL lease.sh cro lz remount
+		elif [ "$HEALTHY" = overtake ]; then
+		phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
+		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
+		    phase $LL lease.sh ackms 60000 && phase $LH lease.sh ackms 60000 && phase $LL lease.sh snap ls &&
+		    phase $LL lease.sh acks wa 10 && phase $LL lease.sh cro lo remount && phase $LL lease.sh failat fa persist &&
+		    phase $LL lease.sh askrec aq && phase $LH lease.sh cro hr && phase $LL lease.sh askrec ar &&
+		    phase $LL lease.sh bgwait lr && phase $LL lease.sh acks wc 10
 		else
 		phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
@@ -4914,7 +4928,7 @@ if [ "$LEASE" != 0 ]; then
 			[ -n "$(lk "$LL" l3)" ] && [ "$(lk "$LH" h3)" = "$(lk "$LL" l3)" ] && [ "$(val "$LH" h3-names)" = "$(val "$LL" l3-names)" ]; check "shared: H, a replica in its turn, reads what L reads" $? "$(lk "$LH" h3); names $(val "$LH" h3-names)"
 			[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nf" 0)" = 8 ] && cmp -s "$W/fp.a" "$W/fp.b"; check "shared: the two images hold one CL of 8 file entries, entry for entry and block for block, both clean" $? "H $nf entries; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb"
 		else
-		wn=100 want=211 t1=1; [ "$HEALTHY" = tree ] || { wn=10 want=122; }
+		wn=100 want=211 t1=1; [ "$HEALTHY" = tree ] || { wn=10 want=122; }; [ "$HEALTHY" != overtake ] || want=21
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && acked "$LL" wa $wn; check "healthy: L elected at term 1 has each of $wn fsyncs and its syncfs answered 0" $? "$(lr "$LL" lm); $(ackedw "$LL" wa $wn)"
 		if [ "$HEALTHY" = behind ]; then
 			[ "$(val "$LL" lx-rc)" = 0 ] && [ "$(val "$LL" lx-end)" = "term 1 ended held, error 0: this member alone may be elected next" ]; check "healthy: with a file no replica holds L's remount read-only ends its term held" $? "${LL:-?} rc $(val "$LL" lx-rc): $(val "$LL" lx-end)"
@@ -4923,6 +4937,14 @@ if [ "$LEASE" != 0 ]; then
 			[ "$(val "$LL" lr-rc)" = 0 ] && [ "$(num "$t1" 0)" -ge 2 ] && acked "$LL" wc 10; check "healthy: L is elected again and, H thawed, has its fsyncs and syncfs answered 0" $? "$(lrw "$LL" lr); $(ackedw "$LL" wc 10)"
 			t1=$(num "$t1" 0)
 		fi
+		if [ "$HEALTHY" = overtake ]; then
+			case "$(val "$LL" lo-end)" in "term 1 released at data_term 1 cut "*", error 0") true;; *) false;; esac && [ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" fa-set)" = persist ] && [ "$(num "$(val "$LL" fa-lines)" 0)" = 1 ] && [ "$(val "$LL" fa-term)" = 2 ]; check "overtake: L releases term 1, and its next election stops with term 2 its own and H not asked" $? "${LL:-?} rc $(val "$LL" lo-rc): $(val "$LL" lo-end); fail_lease_at '$(val "$LL" fa-set)', lines $(val "$LL" fa-lines), term $(val "$LL" fa-term)"
+			for k in "aq:the question L's sync thread asks" "ar:a registration of L's CL by H"; do
+				g=${k%%:*}; [ $g = aq ] || { [ "$(val "$LH" hr-rc)" = 0 ] && [ "$(num "$(val "$LH" hr-reg)" 0)" -ge 1 ]; } && [ "$(val "$LL" $g-rc)" = 0 ] && case "$(val "$LL" $g-line)" in "error 0 answer 0 term 1 data_term 1 held 0 cut "*) true;; *) false;; esac; check "overtake: after ${k#*:} in that hold, H's record is at term 1 and not at the 2 it was shown" $? "H read by L, rc $(val "$LL" $g-rc): $(val "$LL" $g-line); H's mount rc $(val "$LH" hr-rc), registrations $(val "$LH" hr-reg)"
+			done
+			[ "$(val "$LL" lr-rc)" = 0 ] && [ "$(val "$LL" lr-mode)" = rw ] && [ "$(val "$LL" lr-last)" = "$E2" ] && acked "$LL" wc 10; check "overtake: H grants the request that comes after them: L is elected at term 2, its 10 fsyncs and its syncfs answered 0" $? "$(lrw "$LL" lr); mode $(val "$LL" lr-mode) '$(val "$LL" lr-err)'; $(ackedw "$LL" wc 10)"
+			reca "$LL" 2 2 1 && reca "$LH" 2 2 0; check "overtake: the media carry term 2 held by L, and H's record in it not held" $? "L $(rr "$LL") H $(rr "$LH")"
+		else
 		hand "$LL" lo "$LH" hp $t1; check "healthy: L's remount read-only releases its term at a cut H's level recorded, and H is elected at the next" $? "$(handw "$LL" lo "$LH" hp)"
 		quick "$LH" hp H; check "healthy: H's election waits for no promise, asked inside W of L's last renewal" $? "${LH:-?} waits $(val "$LH" hp-waited), $(val "$LH" hp-ms) ms; both remounts in $(val H hs-ms) ms"
 		still "$LL" dm; check "healthy: L's demotion pass acts on nothing below the root, verifies and is credited" $? "$(stillw "$LL" dm)"
@@ -4939,6 +4961,7 @@ if [ "$LEASE" != 0 ]; then
 		else
 			n=$(lrows "$LH" | grep -c .); k=$(lrows "$LH" | grep " term $t2 data_term $t2 held 1 " | grep -c " released 0 "); m=$(lrows "$LL" | grep " term $t2 data_term $t2 held 0 " | grep -c " released 0 ")
 			[ "$n" -ge 1 ] && [ "$k" = "$n" ] && [ "$m" -ge 1 ]; check "healthy: the media carry H's term held and L's record demoted, neither released" $? "H $(rr "$LH") L $(rr "$LL")"
+		fi
 		fi
 		[ "$fa" = 0 ] && [ "$fb" = 0 ] && [ "$(num "$nf" 0)" = "$want" ] && cmp -s "$W/fp.a" "$W/fp.b"; check "healthy: the two images hold one CL of $want file entries, entry for entry and block for block, both clean" $? "H $nf entries; $(diff "$W/fp.a" "$W/fp.b" | grep -c '^[<>]') lines differ; fsck A rc $fa B rc $fb"
 		fi;;
@@ -5066,9 +5089,9 @@ if [ "$LEASE" != 0 ]; then
 			[ "$(num "$(val "$LH" lease-detached)" 0)" -ge 1 ] && [ "$(val "$LH" hn-mode)" = ro ] && el "$LH" hn '[1-9]*' "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer *, record term $ht data_term 1 held 0"; check "elcut: with L down and its link hung up, H's read-write remount is refused ENOTCONN for want of a majority's records" $? "${LH:-?} detached $(val "$LH" lease-detached); $(lr "$LH" hn); mode $(val "$LH" hn-mode)"
 			[ "$(val "$LL" lb-serial)" = "h2wire$ecl" ] && [ "$(val "$LL" lb-root-rc)" = 0 ] && [ "$(val "$LL" lb-cl-rc)" = 0 ] && [ "$(num "$(val "$LL" lb-setup)" 0)" = 1 ] && [ "$(val "$LL" lb-setup-term)" = "$lt" ]; check "elcut: L boots again on its cut image and mounts ROOT and CL, its device's setup naming term $lt" $? "${LL:-?} serial $(val "$LL" lb-serial), ROOT rc $(val "$LL" lb-root-rc), CL rc $(val "$LL" lb-cl-rc), setup lines $(val "$LL" lb-setup) at term $(val "$LL" lb-setup-term)"
 			[ "$(num "$(val "$LL" tls-handed)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" tls-refused)" 1)" = 0 ] && [ "$(num "$(val "$LL" tls-hs-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LL" tls-hs-failed)" 1)" = 0 ] && [ "$(num "$(val "$LL" ar-reg)" 0)" -ge 1 ]; check "elcut: L's key provisioned again, its redial is handed over TLS and registers H's CL" $? "${LL:-?} handed $(val "$LL" tls-handed), refused $(val "$LL" tls-refused), handshakes ok $(val "$LL" tls-hs-ok) failed $(val "$LL" tls-hs-failed), registrations $(val "$LL" ar-reg)"
-			# rule 3 on L's ask: H raises its record toward the term the asker's record carries,
-			# L's cut term ($lt), before it answers
-			[ "$(val "$LL" ar-rc)" = 0 ] && case "$(val "$LL" ar-line)" in "error 0 answer "*" term $lt data_term 1 held 0 cut "*) true;; *) false;; esac; check "elcut: H's record, read by L's LEASEREC, is at term $lt, data term 1, not held" $? "${LL:-?} rc $(val "$LL" ar-rc): $(val "$LL" ar-line)"
+			# rule 3 on L's ask: nobody won L's cut term, so H, raised to one short of it before it
+			# answers, stays where its own grants left it ($ht)
+			[ "$(val "$LL" ar-rc)" = 0 ] && case "$(val "$LL" ar-line)" in "error 0 answer "*" term $ht data_term 1 held 0 cut "*) true;; *) false;; esac; check "elcut: H's record, read by L's LEASEREC, is at term $ht, data term 1, not held" $? "${LL:-?} rc $(val "$LL" ar-rc): $(val "$LL" ar-line)"
 			case $ELCUT in prepare) rt=2;; persist) rt=3;; *) rt=$((w + 1));; esac
 			[ "$(val "$LL" lr-rc)" = 0 ] && [ "$(val "$LL" lr-mode)" = rw ] && [ "$(val "$LL" lr-last)" = "elected, error 0, term $rt, members 2, records 2, votes 2, peer CL, record term $rt data_term $rt held 1" ]; check "elcut: L's read-write remount elects it at term $rt, past every term a member persisted" $? "$(lrw "$LL" lr); mode $(val "$LL" lr-mode)"
 			n=$(lrows "$LH" | grep -c .)
@@ -5128,7 +5151,7 @@ if [ "$LEASE" != 0 ]; then
 		[ "$(val B rodev-grant-rc)" = 0 ] && [ "$(val B rodev-grant-line)" = "error 0" ]; check "rodev: a grant of term 1 on that read-only mount commits through the replica's own element" $? "rc $(val B rodev-grant-rc), line '$(val B rodev-grant-line)'"
 		[ "$(val B rodev-write-rc)" != 0 ] && [ "$(val B rodev-write-err)" = "Read-only file system" ]; check "rodev: the mount still refuses a change to its root EROFS" $? "write rc $(val B rodev-write-rc) err '$(val B rodev-write-err)' (pass refusals $(val B rodev-refused))"
 		[ "$(val B rodev-cl-umount-rc)" = 0 ] && [ "$(val B rodev-root-mount-rc)" = 0 ]; check "rodev: ROOT and the CL mounted again as the setup had them" $? "CL umount $(val B rodev-cl-umount-rc), ROOT mount $(val B rodev-root-mount-rc)"
-		rec B 1 0 0 && rec A 1 0 0; check "rodev: B's media carry term 1 not held, and A's, which B's question for its source raised" $? "$(rr B) $(rr A)";;
+		rec B 1 0 0 && rec A 0 0 0; check "rodev: B's media carry term 1 not held, and A's stay at 0, B's question for its source naming a term nobody won" $? "$(rr B) $(rr A)";;
 	nolink)
 		[ "$(num "$(val B lease-detached)" 0)" -ge 1 ]; check "nolink: B's element of A detached once the relay hung the pair up" $? "detach lines after the hang-up $(val B lease-detached)"
 		el B bn '[1-9]*' "fewer than a majority's records, error 107, term 0, members 2, records 1, votes 0, peer *, record term 0 data_term 0 held 0" && [ "$(val B bn-mode)" = ro ] && [ "$(val B bn-detached)" = 0 ]; check "nolink: B's remount to read-write is refused ENOTCONN by rule 1, and B stays read-only" $? "$(lr B bn); mode $(val B bn-mode)"
