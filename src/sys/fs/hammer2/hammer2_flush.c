@@ -1422,7 +1422,8 @@ static int
 hammer2_volhdr_end(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io,
     blk_opf_t preflush)
 {
-	const blk_opf_t opf = REQ_OP_WRITE | REQ_SYNC | REQ_META | REQ_FUA;
+	const blk_opf_t opf = REQ_OP_WRITE | REQ_SYNC | REQ_IDLE | REQ_META |
+	    REQ_FUA;
 	const size_t last = HAMMER2_VOLUME_BYTES - HAMMER2_VOLHDR_END;
 	struct block_device *bdev = file_bdev(hmp->bdev_file);
 	size_t off = offset_in_folio(io->folio, io->blkoff);

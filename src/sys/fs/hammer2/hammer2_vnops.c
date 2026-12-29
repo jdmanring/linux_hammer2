@@ -71,6 +71,7 @@
 
 #include <linux/pagemap.h>	/* Linux: write_begin_get_folio, folio_* */
 #include <linux/pipe_fs_i.h>	/* Linux: pipe_buf_usage */
+#include <linux/part_stat.h>	/* Linux: what a disk has written */
 #include <linux/writeback.h>	/* Linux: writeback_iter */
 #include <linux/falloc.h>	/* Linux: FALLOC_FL_MODE_MASK, fallocate(2) */
 #include <linux/folio_batch.h>	/* Linux: the siblings of a split block */
@@ -2439,6 +2440,7 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 int
 hammer2_fsync_commit(hammer2_pfs_t *pmp, int how, uint64_t *ticketp)
 {
+	hammer2_dev_t *hmp;
 	uint64_t ticket = 0, covered;
 	unsigned int commit;
 	int error = 0, hint = 0, all, leader;
@@ -2457,6 +2459,9 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp, int how, uint64_t *ticketp)
 		leader = !pmp->fsync_led;
 		pmp->fsync_led = 1;
 		hammer2_spin_unex(&pmp->fsync_spin);
+		hmp = hint ? hammer2_pfs_first_bdev(pmp) : NULL;
+		if (hmp)	/* hammer2_write_room() */
+			WRITE_ONCE(hmp->fsync_last, jiffies);
 		if (hint && READ_ONCE(pmp->lease_holder) &&
 		    READ_ONCE(pmp->lease_need) &&
 		    READ_ONCE(pmp->lease_hinted) < ticket)
@@ -4444,21 +4449,54 @@ hammer2_inode_writeback(struct inode *inode, loff_t start, loff_t end)
  * its speed.  Whoever is over it sleeps until half of that is left: a time to
  * sleep, worked out from a speed read too low, let a fast disk run dry.  An
  * fsync(2) does not stand in this line, or a small save waits for a big copy.
+ *
+ * A save waits for the device twice: for all that is under way when its commit
+ * comes to it, and for what has queued up ahead of its header since.  So while
+ * programs call fsync(2) the share is a smaller one.
  */
 #define HAMMER2_SEND_SHARE	4
 #define HAMMER2_SEND_MIN	64		/* blocks */
+#define HAMMER2_SEND_SHARE_SAVE	64
+#define HAMMER2_SEND_MIN_SAVE	16
+
+/*
+ * Linux: the blocks the disk writes in a second.  The kernel's reading begins
+ * with a guess of 100 MB/s and comes to a fast disk's speed in seconds.  The
+ * block layer's count is read over a tenth of a second: over one wait, which
+ * may last microseconds, a slow disk that finished some writes together read
+ * as a very fast one.
+ */
+static unsigned long
+hammer2_dev_rate(hammer2_dev_t *hmp, const struct bdi_writeback *wb)
+{
+	unsigned long when = READ_ONCE(hmp->rate_when), now = jiffies, n;
+
+	if (time_after_eq(now, when + HZ / 10) &&
+	    cmpxchg(&hmp->rate_when, when, now) == when) {
+		n = part_stat_read(file_bdev(hmp->bdev_file),
+		    sectors[STAT_WRITE]);
+		WRITE_ONCE(hmp->rate, mult_frac((n - hmp->rate_sectors) >>
+		    (HAMMER2_PBUFRADIX - SECTOR_SHIFT), HZ, now - when));
+		hmp->rate_sectors = n;
+	}
+	return (max(READ_ONCE(hmp->rate), READ_ONCE(wb->avg_write_bandwidth) /
+	    (HAMMER2_PBUFSIZE / PAGE_SIZE)));
+}
 
 static void
 hammer2_write_room(hammer2_inode_t *ip, hammer2_dev_t *hmp,
     struct hammer2_wbatch *b, bool waited)
 {
+	bool saves;
 	int most;
 
 	if (hmp == NULL)
 		return;
-	most = max_t(unsigned long, HAMMER2_SEND_MIN,
-	    READ_ONCE(ip->vp->i_sb->s_bdi->wb.avg_write_bandwidth) /
-	    (HAMMER2_PBUFSIZE / PAGE_SIZE) / HAMMER2_SEND_SHARE);
+	saves = hammer2_fsync_lately(&hmp->fsync_last);
+	most = max_t(unsigned long,
+	    saves ? HAMMER2_SEND_MIN_SAVE : HAMMER2_SEND_MIN,
+	    hammer2_dev_rate(hmp, &ip->vp->i_sb->s_bdi->wb) /
+	    (saves ? HAMMER2_SEND_SHARE_SAVE : HAMMER2_SEND_SHARE));
 	if (hammer2_direct_under(hmp) <= most)
 		return;
 	hammer2_write_batch(ip, b, waited);

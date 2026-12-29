@@ -59,7 +59,6 @@ static void hammer2_mount_helper(struct super_block *, hammer2_pfs_t *);
 static int hammer2_sync_fs(struct super_block *, int);	/* Linux */
 static int hammer2_sync_filesystem(struct super_block *);	/* Linux */
 static void hammer2_sync_work(struct work_struct *);	/* Linux */
-#define HAMMER2_SYNC_INTERVAL	(30 * HZ)	/* Linux: DragonFly's syncer period */
 #define HAMMER2_SYNC_BATCH	2048	/* Linux: inodes of one commit for room */
 #define HAMMER2_SYNC_ASK	8192	/* files queued when a writer asks */
 #define HAMMER2_SYNC_AHEAD	(SZ_64M >> PAGE_SHIFT)	/* pages ahead of an asked round */
@@ -3696,8 +3695,8 @@ hammer2_sync_due(hammer2_pfs_t *pmp)
 	return ((pmp->inmem_dirty_chains & HAMMER2_DIRTYCHAIN_MASK) >
 	    hammer2_limit_dirty_chains / 2 ||
 	    pmp->sideq_count > hammer2_limit_dirty_inodes / 2 ||
-	    (pmp->sideq_count > HAMMER2_SYNC_ASK && time_before(jiffies,
-	    READ_ONCE(pmp->fsync_last) + HAMMER2_SYNC_INTERVAL)));
+	    (pmp->sideq_count > HAMMER2_SYNC_ASK &&
+	    hammer2_fsync_lately(&pmp->fsync_last)));
 }
 
 /*

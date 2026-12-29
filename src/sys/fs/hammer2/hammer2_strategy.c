@@ -1212,6 +1212,7 @@ hammer2_direct_init(hammer2_dev_t *hmp)
 	hmp->direct_out[0].hmp = hmp->direct_out[1].hmp = hmp;
 	init_waitqueue_head(&hmp->direct_out[1].wq);
 	init_waitqueue_head(&hmp->direct_room);
+	hmp->fsync_last = jiffies - HAMMER2_SYNC_INTERVAL;
 	mutex_init(&hmp->direct_lk);
 	init_llist_head(&hmp->direct_done);
 	INIT_WORK(&hmp->direct_work, hammer2_direct_work_fn);

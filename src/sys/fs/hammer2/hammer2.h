@@ -1265,6 +1265,10 @@ struct hammer2_dev {
 	struct hammer2_sent	direct_out[2];
 	wait_queue_head_t	direct_room;	/* Linux: see hammer2_write_room() */
 	int			direct_low;	/* Linux: blocks out that end its wait */
+	unsigned long		rate_when;	/* Linux: see hammer2_dev_rate() */
+	unsigned long		rate_sectors;
+	unsigned long		rate;		/* blocks a second */
+	unsigned long		fsync_last;	/* Linux: jiffies, of any PFS on it */
 	atomic_t		direct_copies;	/* of them, from a copy */
 	wait_queue_head_t	direct_wq;
 	struct mutex		direct_lk;	/* Linux: one wait at a time */
@@ -1822,7 +1826,15 @@ hammer2_fsync_ended(const hammer2_pfs_t *pmp, unsigned int commit)
 	return ((int)(smp_load_acquire(&pmp->fsync_ended) - commit) >= 0);
 }
 
+#define HAMMER2_SYNC_INTERVAL	(30 * HZ)	/* Linux: DragonFly's syncer period */
 #define HAMMER2_SYNC_GROWN	SZ_64M	/* Linux: more is slowed by a sync of all */
+
+/* Linux: whether a program called fsync(2) within the last round's time. */
+static __inline bool
+hammer2_fsync_lately(const unsigned long *last)
+{
+	return (time_before(jiffies, READ_ONCE(*last) + HAMMER2_SYNC_INTERVAL));
+}
 
 /* Linux: the straight writes still out, in blocks. */
 static __inline int
