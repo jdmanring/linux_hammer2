@@ -27,6 +27,8 @@
 set -u
 cd "$(dirname "$0")/.." || exit 2
 ARMS=${H2_ARM:-save bulk batch spare}
+for x in $ARMS; do case $x in save|bulk|batch|spare) ;; *) echo "COULD-NOT-RUN: no step $x"; exit 2 ;; esac; done
+[ -n "$(echo $ARMS)" ] || { echo "COULD-NOT-RUN: H2_ARM names no step"; exit 2; }
 KO=${H2_KO:-}
 [ -n "$KO" ] && [ -f "$KO" ] || { echo "COULD-NOT-RUN: H2_KO names no module"; exit 2; }
 export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
