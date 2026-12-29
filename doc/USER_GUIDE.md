@@ -490,11 +490,17 @@ device alone.
 On one host without a lease, an `fsync` of a file saves the file, its name, and
 what was changed together with them, such as the other files made in its
 directory since the last save. A change to an unrelated file waits for its own
-`fsync`, for `sync`, or for the 30 s commit; ext4 and XFS also save the names
+`fsync`, for `sync`, or for the 30 s commit, and so does what a program
+rewrote inside another file without making it longer; ext4 and XFS also save the names
 changed elsewhere before it. An `fsync` of a directory saves every name made,
 moved or removed before it on that filesystem. A program that renames a
 directory and needs the new name after a crash syncs the parent directory: an
 `fsync` of an old file inside it may leave the old name.
+
+A program that writes a file faster than the disk takes it is slowed while
+`sync` or the 30 s commit runs, to about an eighth of the disk's speed, so that
+`sync` ends and other programs' saves wait less. Several such programs on a slow
+disk are slowed less than that.
 
 A device that acknowledges a cache flush it did not perform breaks every
 row. So does a device put back from an older image (above). The rows are
