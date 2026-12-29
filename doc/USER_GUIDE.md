@@ -500,7 +500,9 @@ directory and needs the new name after a crash syncs the parent directory: an
 A program that writes a file faster than the disk takes it is slowed while
 `sync` or the 30 s commit runs, to about an eighth of the disk's speed, so that
 `sync` ends and other programs' saves wait less. Several such programs on a slow
-disk are slowed less than that.
+disk are slowed less than that. A program that writes over data still on its way to
+the disk waits for that write: 1.4 s at the longest with eight programs on a disk
+of 20 MB/s, 0.7 s at 100 MB/s.
 
 A device that acknowledges a cache flush it did not perform breaks every
 row. So does a device put back from an older image (above). The rows are
