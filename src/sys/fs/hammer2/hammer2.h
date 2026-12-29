@@ -909,6 +909,7 @@ struct hammer2_wcursor {
 	hammer2_chain_t		*root;
 	hammer2_chain_t		*index;
 	bool			spare;	/* nobody waits for this writeback */
+	blk_opf_t		opf;	/* wbc_to_write_flags() */
 };
 
 /* Linux: a block's compressed form, made ahead of its write */

@@ -4511,6 +4511,7 @@ hammer2_writepages(struct address_space *mapping,
 	 * Old data, or the syncer's round until a writer asks for room; an
 	 * fsync beside it has no for_sync.
 	 */
+	batch.cur.opf = wbc_to_write_flags(wbc);
 	batch.cur.spare = wbc->for_kupdate || (READ_ONCE(ip->pmp->sync_own) &&
 	    !READ_ONCE(ip->pmp->sync_asked) && (!waited || wbc->for_sync));
 	/*
