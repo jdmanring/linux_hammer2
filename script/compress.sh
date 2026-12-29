@@ -5,7 +5,9 @@
 #
 #   save     three rounds of 4,000 small writes to four files at their end and
 #            over their last blocks, with cuts, most of them followed by an
-#            fsync: at least 1,500 blocks went on from their last save.
+#            fsync: at least 1,500 blocks went on from their last save.  Then
+#            400 saves of a log that stays under 64 KiB, where the driver has
+#            to look for what changed: at least 250 went on.
 #   bulk     runs of up to 2 MiB to four files, by write and through a mapping,
 #            while another process syncs without a pause, with LZ4 and zlib.
 #   batch    one file of the guest's programs, written and synced with one task
@@ -87,6 +89,10 @@ if arm save; then
 	a=$(count comp_joined)
 	for s in 1 2 3; do mkdir -p $m/save/$s $S/save/$s; /tmp/compress-save $m/save/$s $S/save/$s $s save || echo "save failed"; done
 	echo "gone on $(($(count comp_joined) - a))"
+	# a log that stays in its first block, whose folios do not say what changed
+	a=$(count comp_joined); mkdir $m/save/log $S/save/log; for f in $m $S; do : > $f/save/log/f; done
+	i=0; while [ $i -lt 400 ]; do for f in $m $S; do echo "line $i of a log that is saved as it grows, $((i * 7919 % 1000003))" >> $f/save/log/f; done; sync $m/save/log/f; i=$((i + 1)); done
+	echo "small on $(($(count comp_joined) - a))"
 	again; echo "save whole $(same $S/save $m/save)"; rm -r /dev/shm/h2c/save
 fi
 if arm bulk; then
@@ -141,7 +147,8 @@ v=$(grep -E 'guest (insmod failed|mount failed)$' "$T") && { echo "compress: COU
 "$FSCK" "$IMG" >/dev/null 2>&1; echo "  host fsck $?" | tee -a "$T"
 if arm save; then
 	less "blocks went on from their last save" 1500 "$(num 'gone on')"
-	want "every file saved so is whole" 'guest save whole 12$'
+	less "saves of a log in its first block went on" 250 "$(num 'small on')"
+	want "every file saved so is whole" 'guest save whole 13$'
 fi
 arm bulk && want "every file written beside a sync is whole" 'guest bulk whole 8$'
 if arm batch; then for c in lz4 zlib; do

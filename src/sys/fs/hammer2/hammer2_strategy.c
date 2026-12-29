@@ -3038,7 +3038,9 @@ hammer2_compress_again(const char *data, char *buf, int pblksize, int size,
  * save, which is most of the save's work.  So the last output of such a block
  * is kept with a copy of the bytes it stands for, and the next save compresses
  * from the first changed part on, with what stands ahead of it as dictionary.
- * The sequences kept and the new ones are one plain LZ4 block.
+ * The sequences kept and the new ones are one plain LZ4 block.  A log in its
+ * first block has folios smaller than the block, which do not say what changed:
+ * there the first difference from the copy is looked for.
  *
  * The bytes ahead of the change are compared with the copy, so a state is right
  * for whatever block it matches and wrong for none: no write has to drop it,
@@ -3058,6 +3060,7 @@ struct hammer2_lz4_state {
 		u16	src;	/* bytes of data[] behind it */
 		u16	out;	/* bytes of out[] behind it */
 	} end[HAMMER2_DIO_PARTS];
+	int	same;		/* where the last search found a change */
 	char	out[HAMMER2_PBUFSIZE / 2];
 	char	data[HAMMER2_PBUFSIZE];
 };
@@ -3120,7 +3123,10 @@ hammer2_lz4_index(struct hammer2_lz4_state *st, int part, int size)
 }
 
 /*
- * A block of which the changed parts are known, for a save somebody waits for.
+ * A block that was written before, for a save somebody waits for.  parts names
+ * what of it has changed, or is ~0U where its folios are smaller than the block
+ * and do not say: the first part that differs from the copy is looked for then,
+ * from where the last one was if all before it is the same, as in a log.
  * Returns the size of its LZ4 form in buf or 0, as LZ4_compress_default().
  */
 static int
@@ -3130,18 +3136,34 @@ hammer2_compress_join(hammer2_inode_t *ip, hammer2_key_t lbase,
 	struct hammer2_lz4_state **slot = hammer2_lz4_slot(ip, lbase);
 	struct hammer2_lz4_state *st = xchg(slot, NULL);
 	const int room = pblksize / 2 - sizeof(int64_t);
-	const int part = __ffs(parts), same = part << HAMMER2_PARTRADIX;
-	int from = 0, src = 0, out = 0, dict, size = 0;
+	const int last = pblksize - (1 << HAMMER2_PARTRADIX);
+	const bool search = parts == ~0U;
+	int from = 0, src = 0, out = 0, part, same, dict, size = 0;
 
 	if (st == NULL)
 		st = __vmalloc(sizeof(*st), GFP_NOFS | __GFP_ZERO);
 	if (st == NULL)
 		return (LZ4_compress_default(data, buf, pblksize, room, wrkmem));
 
+	if (search) {
+		same = last > 0 ? min(st->same, last) : 0;
+		if (!hammer2_same(data, st->data, same))
+			same = 0;
+		while (same <= last && bcmp(data + same, st->data + same,
+		    1 << HAMMER2_PARTRADIX) == 0)
+			same += 1 << HAMMER2_PARTRADIX;
+		st->same = same;
+		parts = BIT(same >> HAMMER2_PARTRADIX);
+		if (pblksize == HAMMER2_PBUFSIZE && same <= last &&
+		    bcmp(data + last, st->data + last, 1 << HAMMER2_PARTRADIX))
+			parts |= BIT(HAMMER2_DIO_PARTS - 1);
+	}
+	part = __ffs(parts);
+	same = part << HAMMER2_PARTRADIX;
 	/* the block's last part ends it, and it is stored for good: whole */
 	if (!(parts & BIT(HAMMER2_DIO_PARTS - 1)) && same < pblksize &&
 	    st->end[part].src && st->end[part].out < room &&
-	    hammer2_same(data, st->data, same)) {
+	    (search || hammer2_same(data, st->data, same))) {
 		from = part;
 		src = st->end[part].src;
 		out = st->end[part].out;
@@ -4199,7 +4221,8 @@ hammer2_xop_strategy_write(hammer2_xop_t *arg, void *scratch __maybe_unused,
 	} else {
 		comp_size = hammer2_compress_block(ip, lbase, bio_data,
 		    pblksize, comp_algo, &comp_buffer,
-		    xop->waited ? xop->parts : 0, xop->cur && xop->cur->spare);
+		    !xop->waited ? 0 : xop->block ? ~0U : xop->parts,
+		    xop->cur && xop->cur->spare);
 	}
 	parent = hammer2_inode_chain(ip, clindex, HAMMER2_RESOLVE_ALWAYS);
 	if (parent == NULL) {
