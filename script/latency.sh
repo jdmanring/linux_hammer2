@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Per-operation latency: random reads of a page and of a block, and fsync,
 # on this port and on the reference filesystems beside it.
 #

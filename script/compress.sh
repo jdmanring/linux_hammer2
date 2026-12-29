@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether files that compress read back as they were written, however their
 # blocks were compressed: going on from the last save, eight side by side, or
 # a second time by the stronger LZ4 where nobody waits.

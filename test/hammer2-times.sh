@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Every time stat shows on a HAMMER2 mount must be the time a remount
 # reads back from the media, and no object's ctime may precede its mtime.
 # Run on the guest as root, with the module to load and a scratch HAMMER2

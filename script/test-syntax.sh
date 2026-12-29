@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # hammer2.h and hammer2_io.c compile against the real kernel headers.
 #
 # Proves: every kernel call in the DIO layer (filemap_grab_folio,

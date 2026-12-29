@@ -50,6 +50,10 @@ sudo mount -t hammer2 /dev/loop0@before-upgrade /mnt/snap
 sudo hammer2 -s /mnt pfs-delete before-upgrade
 ```
 
+What a program stored in a file mapped into its memory before the call is in
+the snapshot, and what it stores after the call is not. A program that keeps
+several files in step has to pause around the call itself.
+
 A snapshot is a PFS of its own and mounts by its label. Deleting one
 returns its space only after the bulkfree scan has run twice:
 
@@ -104,10 +108,19 @@ it afterwards; there is no mount option for it.
 sudo hammer2 setcomp lz4 /mnt/logs      # or zlib, autozero, none
 ```
 
+`lz4` is the fast one and the default. `zlib` takes less room and more
+processor time: worked out for 1,500 programs and libraries, `zlib` stores
+them in 52 % of their size and `lz4` in 70 %. A file saved with `sync`, `fsync` or `O_SYNC` is
+compressed once, quickly. A file the driver writes out by itself, every 30
+seconds, gets a second and harder try with `lz4` where that saves room. Either
+way DragonFly reads the result.
+
 Deduplication is on by default: the write path looks for an identical
 block before it allocates a new one. The module parameter
 `dedup_enable=0` turns it off for every mount
-(`doc/PACKAGING_NOTES.md`, "Module parameters").
+(`doc/PACKAGING_NOTES.md`, "Module parameters"). So two copies of a file on
+one volume can be one block on the disk, and a second copy kept there does not
+protect against a bad sector. Keep it on another disk.
 
 A file whose check codes are turned off (`hammer2 setcheck none`) is
 rewritten where it lies, in the 4 KiB pieces that changed, so a power cut

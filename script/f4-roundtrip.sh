@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # F4, both directions, on a volume formatted here.
 # A tree written by this port, mounted and verified on DragonFly, then the
 # reverse. The image is formatted on the host by hammer2-utils' newfs_hammer2

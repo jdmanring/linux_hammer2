@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Vale over every tracked markdown file, with the house rules in styles/.
 #
 # The population is the tracked set, not doc/: the four files a reader meets

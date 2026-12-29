@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether a slave key the synchronization pass kept outlives a restart of
 # the thread under an inode whose tid reads as its master's.
 #

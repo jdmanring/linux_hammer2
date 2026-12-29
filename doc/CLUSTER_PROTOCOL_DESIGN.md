@@ -1690,7 +1690,7 @@ write-capable pass in that order because 5 is the direction. That note is `doc/L
 measurement can change the order before any code and needs only the
 local fleet, as a new arm of `cluster-sync.sh`, since today it times a
 convergence and an idle window and not one pass
-(`:1147`, `:1173`) and builds volumes of its own: a volume of the million-tree size, one file
+(`:1148`, `:1174`) and builds volumes of its own: a volume of the million-tree size, one file
 changed, and one snapshot-form pass (the create, the verify rounds and
 the delete) timed against the thread's cadence of 5.12 s, which a
 phase-2 `fsync` already waits out; a pass longer than the cadence makes
@@ -1754,11 +1754,11 @@ since `hammer2_vfsops.c:1487` skips the thread only at `pfs_nmasters <=
 1`, and the pass for a MASTER target excludes its own slot
 (`hammer2_synchro.c:3779-3780`), reads `EINPROGRESS` with two masters
 and exits (`:3875-3877`), copying nothing today in any tree
-(`cluster-quorum.sh` counts threads at `:218` and has never measured
+(`cluster-quorum.sh` counts threads at `:219` and has never measured
 a pass). **In P8 a MASTER element gets no synchronization thread**: the
 creation at `hammer2_vfsops.c:1487`, which today skips a MASTER slot only
 when `pfs_nmasters` is at most one, skips every MASTER slot, one marked line with `DEFER(P9: reintegration of a
-stale master)`, and `cluster-quorum.sh`'s check at `:892`, which asserts
+stale master)`, and `cluster-quorum.sh`'s check at `:893`, which asserts
 two support threads as its only witness that `pfs_nmasters` is 2,
 inverts to assert none and takes a new witness, a `hammer2_debug` print
 of `pfs_nmasters` after `hammer2_pfsalloc()`'s count
@@ -2452,9 +2452,9 @@ The rules, audited before any code:
    intake that binds no cluster id at all, whose link would admit
    nothing; each refusal is a named line before any handshake is
    requested. `h2service` binds, in either role, the cluster id of the
-   row it dials to each key it passes: `cluster-wire.sh` (`:3854-3855`)
+   row it dials to each key it passes: `cluster-wire.sh` (`:3855-3856`)
    has A hold the key as server and B as client, each dialing for
-   the one cluster id its row names (`:3859-3860`). The binding stays with the intake and off the media:
+   the one cluster id its row names (`:3860-3861`). The binding stays with the intake and off the media:
    `copyinfo`'s reserved bytes are the lease note's to assign.
 3. **On a TLS link the bound set limits both directions.** Each end
    announces only a PFS whose cluster id its record binds, and sends
@@ -2485,7 +2485,7 @@ The rules, audited before any code:
    so a peer bound to X whose PFS is a SLAVE cannot register as X's
    master where the row says otherwise. Every harness that reaches the
    server adds the row first: `cluster-dmsg.sh`'s HM2 arms add none today
-   and gain one, and `cluster-wire.sh`'s rows (`:1292`, `:3423`) take
+   and gain one, and `cluster-wire.sh`'s rows (`:1293`, `:3424`) take
    `h2service`'s default, MASTER (`test/h2service.c:198-199`), but for
    A's outside `H2_LEASE`, typed SLAVE as B's `CL` is, since a MASTER row
    makes A's `CL` a lease member.
@@ -2508,7 +2508,7 @@ The rules, audited before any code:
    (`hammer2_ioctl.c:1589`). The lines naming what each deleted stay as
    they are (`hammer2_remote.c:1042`, `hammer2_synchro.c:2115`, under
    `hammer2_debug` `0x8000`), unlimited, since `cluster-wire.sh` counts
-   them exactly (`:3160-3161`). A PFS of that name of any other subtype is
+   them exactly (`:3161-3162`). A PFS of that name of any other subtype is
    kept, and the SNAPSHOT, or the local pass, is refused with a line
    through the rate-limited `hprintf`, as rule 3's are, since the local
    pass retries every cadence and a peer chooses how many SNAPSHOTs it
@@ -2579,7 +2579,7 @@ separate actions (`:1970`), so HM2 requests and a `VOLCONF` count inside
 plaintext arms use the existing `hm2*` actions. Every existing TLS arm
 of `cluster-dmsg.sh` binds both volumes' ROOT cluster ids on each end,
 which differ since each image is made by its own `newfs_hammer2`
-(`cluster-dmsg.sh:156`, `:170`), so each end announces its ROOT and
+(`cluster-dmsg.sh:157`, `:171`), so each end announces its ROOT and
 accepts the other's, and rule 2's refusal of an empty binding does not
 change what the arm reads. One more `HAMMER2_LOCKDEBUG` parameter,
 `volconf_hold_ms`, holds `hammer2_volconf_update()` after its alloc. One

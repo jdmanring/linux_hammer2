@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether a new file is ever given the number of a file that is there.
 #
 # A PFS's next inode number is kept in its root and counted in memory. The

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether a sync leaves out the blocks nothing names, and only those.
 #
 # A file renamed and then removed between two syncs leaves the inode's new

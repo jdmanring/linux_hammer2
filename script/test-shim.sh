@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: BSD-3-Clause
 # The OS shim is valid C and both branches of the knob compile.
 #
 # Proves: hammer2_os.h and hammer2_compat.h parse, their macros and braces

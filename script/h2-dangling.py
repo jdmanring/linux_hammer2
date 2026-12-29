@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Names without inodes and inodes without names, per PFS, on media.
 
     python3 script/h2-dangling.py <image> [PFS ...]   (H2_HAMMER2 names show's binary)

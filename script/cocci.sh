@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: BSD-3-Clause
 # The kernel's Coccinelle semantic patches (make coccicheck) over the
 # module, one patch at a time: coccicheck's own loop ends the sweep at the
 # first patch that cannot run, and one patch here needs an OCaml compiler.

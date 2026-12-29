@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """What a HAMMER2 volume header says about its allocator, read from media.
 
 This reads the header off the media rather than asking the mounted

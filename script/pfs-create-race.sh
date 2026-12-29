@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether an unmount can free the PFS a PFS create or snapshot is joining.
 # hammer2_pfsalloc() walks hammer2_pfslist for the PFS of the new root's
 # cluster id and then joins the root to it. An unmount that tears down the

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # A document that says a symbol is not carried is making a checkable claim.
 # This gate resolves every one of them against src/ and fails when the symbol
 # is there.

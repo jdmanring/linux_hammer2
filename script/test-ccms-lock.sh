@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The CCMS thread lock's release count, against the shipped file.
 #
 # hammer2_ccms.c is carried from DragonFly, where the bad-state arm of

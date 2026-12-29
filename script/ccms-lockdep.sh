@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The CCMS thread lock under lockdep, on the guest.
 #
 # Nothing in the module calls the CCMS lock, so a lockdep run of the

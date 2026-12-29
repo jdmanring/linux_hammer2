@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # The copyinfo[] ioctls driven past every edge of their fields, on a
 # guest: HAMMER2IOC_REMOTE_SCAN, _ADD, _DEL and _REP through
 # test/h2ioctl-remote.c, first on a read-write mount of a volume with no

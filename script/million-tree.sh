@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # A million-file tree, written here, counted after a remount and by DragonFly.
 # 0.9 asks for million-file trees with the number they produced, and a run
 # without a number is not a pass. This is the first of its criteria that

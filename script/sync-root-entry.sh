@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Whether a sync writes a PFS root's directory entries ahead of the inodes
 # they name. Stage 2 of hammer2_vfs_sync_pmp() flushes the root last, and a
 # frontend operation that edits the root after stage 1 processed it leaves

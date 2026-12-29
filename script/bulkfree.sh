@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # A delete frees nothing on hammer2 until bulkfree runs twice. The
 # freemap is rebuilt by a scan, not decremented by a remove: the first
 # pass moves a block nothing references from allocated to staged, and

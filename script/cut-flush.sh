@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # A flush cut off, and what each recovery makes of it.
 # DragonFly writes small files continuously to a copy of a fixture, syncing
 # every two hundred; after SECONDS the host destroys the domain, which is

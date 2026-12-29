@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # Sequential throughput and allocation order, the two readings that decide
 # whether the port adds ->readahead and changes its writeback order.
 # DragonFly's HAMMER2 reads ahead through cluster_readx() and writes behind
