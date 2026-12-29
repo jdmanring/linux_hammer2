@@ -383,6 +383,10 @@ hammer2_bio_wait_done(struct bio *bio)
  * to keep the hung task detector off a very long request, so it arms and
  * cancels a timer for each: 4 % of a cold 4 KiB read.  A wait for a
  * folio's read or writeback has none either.
+ *
+ * The block layer's writeback throttle holds a write back behind a flusher's
+ * unless it has REQ_IDLE beside REQ_SYNC, as a journal's writes do: a commit
+ * waited there with its cache flush for as long as for the disk.
  */
 int
 hammer2_bio_wait(struct bio *bio)
@@ -391,7 +395,7 @@ hammer2_bio_wait(struct bio *bio)
 
 	bio->bi_private = &done;
 	bio->bi_end_io = hammer2_bio_wait_done;
-	bio->bi_opf |= REQ_SYNC;
+	bio->bi_opf |= REQ_SYNC | REQ_IDLE;
 	submit_bio(bio);
 	wait_for_completion_io(&done);
 
