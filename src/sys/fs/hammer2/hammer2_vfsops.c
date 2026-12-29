@@ -4933,6 +4933,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 			hammer2_mtx_ex(&ip->lock);
 			old = ip->sync_size;
 			ip->sync_size = ip->meta.size;
+			WRITE_ONCE(ip->sync_takes, 1);	/* hammer2_save_wait() */
 			hammer2_mtx_unlock(&ip->lock);
 			error = -hammer2_inode_writeback(vp,
 			    old & ~HAMMER2_PBUFMASK64, LLONG_MAX);
@@ -4952,6 +4953,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 */
 		/* XXX2 DragonFly takes inode lock before vget */
 		hammer2_mtx_ex(&ip->lock);
+		WRITE_ONCE(ip->sync_takes, 0);	/* Linux: the lock keeps the size */
 		if (error)	/* Linux: written again at the next sync */
 			ip->sync_size = 0;
 

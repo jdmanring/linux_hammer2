@@ -1811,6 +1811,11 @@ hammer2_grown_settle(struct inode *inode)
  * it ends.  Over the whole a writer sleeps, a second at most.  One write in
  * each MiB does so, whoever made the rest, so a writer waits by what it writes
  * and not by the call.
+ *
+ * While a commit writes what this file has grown by, the writer waits for it,
+ * a second at most.  The commit takes a file that has grown since once more, for
+ * its size not to go without its data, and a writer that keeps up with the disk
+ * had it do so six times, with every fsync(2) behind it.
  */
 static void
 hammer2_save_wait(hammer2_inode_t *ip, size_t bytes)
@@ -1824,6 +1829,9 @@ hammer2_save_wait(hammer2_inode_t *ip, size_t bytes)
 
 	if (hmp == NULL || !hammer2_fsync_lately(&hmp->fsync_last))
 		return;
+	while (READ_ONCE(ip->sync_takes) && time_before(jiffies, end) &&
+	    !fatal_signal_pending(current))
+		schedule_timeout_killable(max(HZ / 50, 1));
 	/* the least the limit can be, ahead of reading the disk's counts */
 	if (grown <= HAMMER2_SAVE_DIRTY_MIN / 2 ||
 	    grown <= READ_ONCE(hmp->busy_rate) / 2)

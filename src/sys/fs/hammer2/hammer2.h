@@ -555,6 +555,7 @@ struct hammer2_inode {
 	atomic_t		wb_running;	/* Linux: hammer2_inode_writing() */
 	hammer2_key_t		sync_size;	/* Linux: a sync has had the data below it */
 	atomic64_t		grown;		/* Linux: dirty past sync_size */
+	int			sync_takes;	/* Linux: a commit writes that now */
 	loff_t			sync_wrote;	/* Linux: written while a user's sync ran */
 	int			sync_gen;	/* Linux: the sync sync_wrote is of */
 	hammer2_mtx_t		truncate_lock;	/* prevent truncates */
