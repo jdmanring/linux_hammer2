@@ -104,6 +104,23 @@ it afterwards; there is no mount option for it.
 sudo hammer2 setcomp lz4 /mnt/logs      # or zlib, autozero, none
 ```
 
+What is stored already stays as it is. For files that are read rarely and
+changed never, `script/hammer2-recompress.py` writes a file over itself by
+another method:
+
+```sh
+sudo find /mnt/archive -type f -exec script/hammer2-recompress.py zlib:6 {} +
+```
+
+On 300 shared libraries zlib took 66 percent of LZ4's room, on 1,199 source
+files 63 percent. The price is paid by whoever reads: a cold read of programs
+stored by zlib took almost ten times the processor work of the same read under
+LZ4. The bytes and the modification times stay. A file somebody has open is
+passed over, a running program among them, and one that is opened meanwhile
+keeps its old setting, with what was done of it stored the new way. The old
+blocks come back at the next bulkfree, and not before a snapshot that holds
+them is gone. It needs Python 3 and the `hammer2` command.
+
 Deduplication is on by default: the write path looks for an identical
 block before it allocates a new one. The module parameter
 `dedup_enable=0` turns it off for every mount

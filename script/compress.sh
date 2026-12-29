@@ -16,16 +16,21 @@
 #   spare    a set of programs left to the driver's own sync is smaller than
 #            the same set synced by request, and only the first is compressed
 #            a second time.  Needs the kernel's lz4hc_compress module.
+#   store    script/hammer2-recompress.py stores 200 libraries again by zlib:
+#            their bytes and times stay, their room falls by a quarter or
+#            more, and a file held open, or opened meanwhile, keeps its setting.
 #
 # Every file is compared after a remount.  Debug builds unpack each block that
 # went on from a save and warn where it reads back wrong.
 #
 # H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's kernel.
-# H2_ARM names the steps to run, all of them by default.  Needs the fleet;
+# H2_ARM names the steps to run, all of them by default, and H2_RECOMPRESS
+# another program for the last.  Needs the fleet;
 # exits 2 without it, 1 on a failed check.
 set -u
 cd "$(dirname "$0")/.." || exit 2
-ARMS=${H2_ARM:-save bulk batch spare}
+ARMS=${H2_ARM:-save bulk batch spare store}
+RC=${H2_RECOMPRESS:-script/hammer2-recompress.py}
 KO=${H2_KO:-}
 [ -n "$KO" ] && [ -f "$KO" ] || { echo "COULD-NOT-RUN: H2_KO names no module"; exit 2; }
 export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
@@ -64,6 +69,7 @@ up() {	# a booted guest with the volume attached and the module copied
 	virsh attach-disk $GUEST "$IMG" vdb --targetbus virtio --serial h2compress >/dev/null 2>&1 ||
 	    { echo "COULD-NOT-RUN: attach"; down; exit 2; }
 	scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$B" "$GUEST_SSH:/tmp/compress-save" &&
+	    scp -q "$RC" "$GUEST_SSH:/tmp/recompress.py" &&
 	    $SSH "$GUEST_SSH" chmod 755 /tmp/compress-save || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 }
 rm -f "$IMG"; truncate -s "${H2_SIZE:-4G}" "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
@@ -135,6 +141,28 @@ if arm spare && [ -e $P/comp_again ]; then
 		rm -r /mnt/h2c/spare; again
 	done
 fi
+if arm store; then
+	mkdir $m/store; find /usr/lib -xdev -type f -name '*.so*' -size +64k | LC_ALL=C sort | head -n 200 > /tmp/set
+	while read -r f; do cp -p --parents "$f" $m/store; done < /tmp/set; sync -f $m
+	all() { while read -r f; do echo "$m/store$f"; done < /tmp/set; }
+	stamps() { all | tr '\n' '\0' | xargs -0 stat -c '%n %y %s' | sha256sum; }
+	told() { printf '%s' "$1" | sed 's/.*: //'; }
+	method() { hammer2 printinode "$1" | sed -n 's/.*comp_algo = \([0-9]*\).*/\1/p'; }
+	t=$(stamps); echo "store set $(wc -l < /tmp/set)"; echo "store before $(du -sk $m/store | cut -f1)"
+	f=$(all | head -n 1); a=$(method "$f"); sleep 60 < "$f" & bg=$!; sleep 1
+	echo "store held: $(told "$(python3 /tmp/recompress.py zlib:6 "$f")")"; [ "$(method "$f")" = "$a" ] && echo "store held kept"; kill $bg; wait $bg 2>/dev/null
+	all | tr '\n' '\0' | xargs -0 python3 /tmp/recompress.py zlib:6 > /tmp/told; echo "store rc $?"
+	echo "store again $(grep -c ': stored again$' /tmp/told)"; sync -f $m; echo "store after $(du -sk $m/store | cut -f1)"
+	[ "$(stamps)" = "$t" ] && echo "store times same"
+	# opened in the middle: a file of text that takes seconds
+	head -c 512M /dev/zero | tr '\0' 'x' > $m/store/big; sync -f $m; a=$(method $m/store/big)
+	python3 /tmp/recompress.py zlib:6 $m/store/big > /tmp/told & bg=$!
+	i=0; while [ "$(awk '/LEASE/ {n++} END {print n + 0}' /proc/locks)" = 0 ] && [ $i -lt 100 ]; do sleep .05; i=$((i + 1)); done
+	head -c 1 $m/store/big > /dev/null; wait $bg; echo "store opened: $(told "$(cat /tmp/told)")"
+	[ "$(method $m/store/big)" = "$a" ] && echo "store opened kept"
+	again; n=0; while read -r f; do cmp "$f" "$m/store$f" && n=$((n + 1)); done < /tmp/set; echo "store whole $n of $(wc -l < /tmp/set)"
+	[ "$(tr -d x < $m/store/big | wc -c) $(stat -c %s $m/store/big)" = "0 536870912" ] && echo "store opened whole"
+fi
 cd /; umount $m; echo "umount $?"
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
@@ -165,6 +193,18 @@ if arm spare; then
 		want "the set left alone is whole" 'guest left whole ([0-9]+) of \1$'
 		want "the set synced by request is whole" 'guest asked whole ([0-9]+) of \1$'
 	else echo "  skip  spare: the guest's kernel has no lz4hc_compress"; fi
+fi
+if arm store; then
+	want "a file somebody holds open is passed over" 'guest store held: in use$'
+	want "and keeps its setting" 'guest store held kept$'
+	want "every other file is stored again" 'guest store rc 0$'
+	n=$(num 'store set'); less "as many as there are" "${n:-1000000}" "$(num 'store again')"
+	a=$(num 'store before'); less "their room falls by a quarter" "$(num 'store after')" "$((${a:-0} * 3 / 4))"
+	want "their times are the same" 'guest store times same$'
+	want "their bytes are the same" 'guest store whole ([0-9]+) of \1$'
+	want "a file opened meanwhile is given up" 'guest store opened: given up, somebody opened it$'
+	want "it keeps its setting" 'guest store opened kept$'
+	want "and its bytes" 'guest store opened whole$'
 fi
 want "fsck_hammer2 passes" 'host fsck 0$'
 want "umount returned 0" 'guest umount 0$'
