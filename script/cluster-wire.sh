@@ -716,8 +716,8 @@ CLIENTCUT=${H2_LEASE_CLIENTCUT:-thaw}
 # H2_LEASE_HEALTHY=overtake: L, its term released, is elected again and stops
 # with term 2 on its own media and H not asked yet (fail_lease_at persist,
 # 120 s).  In that hold L sends the question its sync thread asks at every
-# poll, and H, its CL unmounted and mounted, registers L's and reads its
-# record.  Neither may raise H to term 2, or H refuses the request that
+# poll, and H, asked to mount read-write, gathers L's record in an election
+# of its own and is refused, L leading.  Neither may raise H to term 2, or H refuses the request that
 # comes after as one already granted.
 # Expected readings in p8-notes/lease32/expected.md.
 HEALTHY=${H2_LEASE_HEALTHY:-tree}
@@ -4188,7 +4188,7 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LL lease.sh ackms 60000 && phase $LH lease.sh ackms 60000 && phase $LL lease.sh snap ls &&
 		    phase $LL lease.sh acks wa 10 && phase $LL lease.sh cro lo remount && phase $LL lease.sh failat fa persist &&
-		    phase $LL lease.sh askrec aq && phase $LH lease.sh cro hr && phase $LL lease.sh askrec ar &&
+		    phase $LL lease.sh askrec aq && phase $LH lease.sh rw hr && phase $LL lease.sh askrec ar &&
 		    phase $LL lease.sh bgwait lr && phase $LL lease.sh acks wc 10
 		else
 		phase $LL lease.sh rw lm && phase $LH lease.sh snap cs && phase $LL lease.sh write lw &&
@@ -4940,8 +4940,8 @@ if [ "$LEASE" != 0 ]; then
 		fi
 		if [ "$HEALTHY" = overtake ]; then
 			case "$(val "$LL" lo-end)" in "term 1 released at data_term 1 cut "*", error 0") true;; *) false;; esac && [ "$(val "$LL" lo-rc)" = 0 ] && [ "$(val "$LL" fa-set)" = persist ] && [ "$(num "$(val "$LL" fa-lines)" 0)" = 1 ] && [ "$(val "$LL" fa-term)" = 2 ]; check "overtake: L releases term 1, and its next election stops with term 2 its own and H not asked" $? "${LL:-?} rc $(val "$LL" lo-rc): $(val "$LL" lo-end); fail_lease_at '$(val "$LL" fa-set)', lines $(val "$LL" fa-lines), term $(val "$LL" fa-term)"
-			for k in "aq:the question L's sync thread asks" "ar:a registration of L's CL by H"; do
-				g=${k%%:*}; [ $g = aq ] || { [ "$(val "$LH" hr-rc)" = 0 ] && [ "$(num "$(val "$LH" hr-reg)" 0)" -ge 1 ]; } && [ "$(val "$LL" $g-rc)" = 0 ] && case "$(val "$LL" $g-line)" in "error 0 answer 0 term 1 data_term 1 held 0 cut "*) true;; *) false;; esac; check "overtake: after ${k#*:} in that hold, H's record is at term 1 and not at the 2 it was shown" $? "H read by L, rc $(val "$LL" $g-rc): $(val "$LL" $g-line); H's mount rc $(val "$LH" hr-rc), registrations $(val "$LH" hr-reg)"
+			for k in "aq:the question L's sync thread asks" "ar:an election of H's own, refused since L leads,"; do
+				g=${k%%:*}; [ $g = aq ] || { [ "$(num "$(val "$LH" hr-rc)" 0)" != 0 ] && [ "$(val "$LH" hr-mode)" = ro ] && case "$(val "$LH" hr-last)" in "another member leads, error 30, "*) true;; *) false;; esac; } && [ "$(val "$LL" $g-rc)" = 0 ] && case "$(val "$LL" $g-line)" in "error 0 answer 0 term 1 data_term 1 held 0 cut "*) true;; *) false;; esac; check "overtake: after ${k#*:} in that hold, H's record is at term 1 and not at the 2 it was shown" $? "H read by L, rc $(val "$LL" $g-rc): $(val "$LL" $g-line); H's election: $(lrw "$LH" hr)"
 			done
 			[ "$(val "$LL" lr-rc)" = 0 ] && [ "$(val "$LL" lr-mode)" = rw ] && [ "$(val "$LL" lr-last)" = "$E2" ] && acked "$LL" wc 10; check "overtake: H grants the request that comes after them: L is elected at term 2, its 10 fsyncs and its syncfs answered 0" $? "$(lrw "$LL" lr); mode $(val "$LL" lr-mode) '$(val "$LL" lr-err)'; $(ackedw "$LL" wc 10)"
 			reca "$LL" 2 2 1 && reca "$LH" 2 2 0; check "overtake: the media carry term 2 held by L, and H's record in it not held" $? "L $(rr "$LL") H $(rr "$LH")"
