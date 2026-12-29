@@ -36,6 +36,9 @@
 #                  the old size or the new bytes, never the new size over zeros
 #          waiter  a file grows on beside a sync that is held: its writer may be
 #                  slowed and must not stand still until the sync ends
+#          line    a file written faster than a disk of 20 MB/s: at most 64 MiB
+#                  of it is on its way at a time, since a write over a block
+#                  that is waits until the disk has it
 #          header  the volume header's block has left the cache and memory for
 #                  it is refused under the commit: the fsync must answer 0 all
 #                  the same (a kernel that can refuse page allocations)
@@ -317,6 +320,23 @@ wait $w && wait $a && [ "$(stat -c %s waiter)" = 113246208 ] || r=2
 rm waiter own1; echo "rc $r"
 G
 	check "waiter: a file grows on beside a held sync" "$rc" "exit $rc"
+	virsh blkdeviotune $GUEST vdb --total-bytes-sec 20000000 --live > /dev/null 2>&1 || cnr "the disk could not be slowed"
+	step line <<'G'
+echo 16777216 > /proc/sys/vm/dirty_background_bytes
+dd if=/dev/urandom of=line bs=1M count=500 2> /dev/null & w=$!
+most=0; seen=0; i=0
+while [ $i -lt 40 ]; do
+	[ $i -lt 24 ] || { k=$(awk '$1 == "Writeback:" {print $2}' /proc/meminfo); [ $k = 0 ] || seen=$((seen+1)); [ $k -le $most ] || most=$k; }
+	sleep 0.5; i=$((i+1))
+done
+wait $w || { echo "no file"; exit 1; }
+rm line; echo 10 > /proc/sys/vm/dirty_background_ratio
+[ $seen -ge 12 ] || { echo "written back at $seen of 16 looks"; exit 1; }
+echo "under way, most: $((most / 1024)) MiB"; [ $most -le 65536 ]; echo "rc $?"
+G
+	virsh blkdeviotune $GUEST vdb --total-bytes-sec 0 --live > /dev/null 2>&1 || cnr "the disk stays slow"
+	sed -n 's/^under way.*/  read  line: &/p' "$W/step"
+	check "line: no more than 64 MiB is on its way to a slow disk" "$rc" "$(sed -n 's/^under way, //p' "$W/step")"
 	step header <<'G'
 x=/sys/kernel/debug/fail_page_alloc
 [ -w $x/probability ] || { echo "no refusals"; echo "rc 0"; exit 0; }

@@ -1209,7 +1209,9 @@ hammer2_direct_init(hammer2_dev_t *hmp)
 	spin_lock_init(&hmp->direct_spin);
 	init_waitqueue_head(&hmp->direct_wq);
 	init_waitqueue_head(&hmp->direct_out[0].wq);
+	hmp->direct_out[0].hmp = hmp->direct_out[1].hmp = hmp;
 	init_waitqueue_head(&hmp->direct_out[1].wq);
+	init_waitqueue_head(&hmp->direct_room);
 	mutex_init(&hmp->direct_lk);
 	init_llist_head(&hmp->direct_done);
 	INIT_WORK(&hmp->direct_work, hammer2_direct_work_fn);
@@ -1235,9 +1237,15 @@ hammer2_sent_join(hammer2_dev_t *hmp)
 void
 hammer2_sent_done(struct hammer2_sent *sent)
 {
+	hammer2_dev_t *hmp = sent->hmp;
+
 	rcu_read_lock();
 	if (atomic_dec_and_test(&sent->count))
 		wake_up_all(&sent->wq);
+	/* the count's barrier pairs with the one of a sleeper's state */
+	if (waitqueue_active(&hmp->direct_room) &&
+	    hammer2_direct_under(hmp) <= READ_ONCE(hmp->direct_low))
+		wake_up_all(&hmp->direct_room);
 	rcu_read_unlock();
 }
 
