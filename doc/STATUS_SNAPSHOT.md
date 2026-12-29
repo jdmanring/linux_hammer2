@@ -276,7 +276,10 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   pieces, and a snapshot that came too late answers the next request,
   where before either left every `fsync` on the holder at `ETIMEDOUT`;
   and a replica's `stat` of a directory the holder is writing in no
-  longer answers `EIO`.
+  longer answers `EIO`. Since 1.0.191 a member raises its term to one
+  short of a term it only read of and nobody has won, where before a
+  question of the candidate's own that overtook its request made the
+  other member refuse it, and the remount failed with `EROFS`.
 - **`O_DIRECT`**: not served yet (P22, `doc/README.roadmap.md`).
 - **Growing a volume**: one device only; a filesystem over several is
   refused, `EOPNOTSUPP` (`doc/README.capabilities.md`, "Growing a volume").
