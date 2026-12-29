@@ -707,8 +707,15 @@ asker's record and whose replies carry the receiver's, and rule 1, rule
    a crash before the next header is harmless and nothing waits on its
    commit. The term a request asks for is never adopted, only the record
    beside it, or the receiver would read its own grant as already made.
-   This is Raft's rule that a server seeing a higher term takes it, with
-   the bound applied.
+   A record whose term is not its data term names one nobody has won, and
+   raises the reader to one short of it (since 1.0.191). Its member may be
+   about to ask the reader for that very term, and a frame it sends between
+   its own grant and that request, such as the question its sync thread
+   asks at every poll, had the reader refuse the request as one already
+   granted: the election ended with no majority and the mount stayed
+   read-only. This is Raft's rule that a server seeing a higher term takes
+   it, with the bound applied; Raft's server records its vote beside the
+   term and needs no such step, and a record here holds no vote.
 
 Why rule 3 is needed: rules 1 and 2 alone let two members of one
 majority drift apart with nobody wrong. A candidate that persists its
@@ -716,8 +723,10 @@ own grant and dies before the other member persists leaves the pair one
 apart; with nothing else, each such crash adds one, and after K of them
 the member behind refuses every request it must grant, which with two
 masters ends elections. Under rule 3 every gather resets the pair: each
-side reads the other's record and raises to it, so two members in
-contact are never more than the crashes since their last frame apart.
+side reads the other's record and raises to it, or to one short of a term
+nobody won, so two members in contact are never more than the crashes
+since their last frame, and one, apart. The gather still counts the full
+term when it chooses the one to ask for.
 A member out of contact for more than K elections, which needs three
 masters electing without it, catches up by K per frame it receives, so
 ceil(lag / K) rounds and no operator. A single wrong value moves every
@@ -748,7 +757,12 @@ on the media, and with the majority test removed its record climbs one a
 try; two members set K + 1 apart and an election between them, which
 rule 3 on the gather's reply completes in one round (the candidate raised
 by K, its own grant then 2 above that) and which is refused `ERANGE` on
-its own grant with that raise removed.
+its own grant with that raise removed. `H2_LEASE=healthy` with
+`H2_LEASE_HEALTHY=overtake` holds an election after the candidate's own
+grant, sends the voter the candidate's question, has the voter try an
+election of its own that gathers the candidate's record, and reads the
+voter's record at the older term after each and its grant of the request
+that follows; with the raise to the full term the request is refused.
 
 ### Still to read
 
@@ -3608,8 +3622,9 @@ while the rows still name that term, and the first pass in a term runs rule
 2 at `C_w` with every inode compared, on every member and not the demoted
 holder alone (section 7).
 
-Among two, a question carries the asker's term and raises the member asked
-(section 3, rule 3). Among three or more it raises nothing, nor does a
+Among two, a question carries the asker's term and raises the member asked,
+in full if the term was won and to one short of it if not (section 3, rule
+3). Among three or more it raises nothing, nor does a
 request refused for a promise or for a record that leads the asker's: the
 term may have been won by nobody, and a member raised to it could no longer
 renew the holder it follows. One refused for asking too far above still

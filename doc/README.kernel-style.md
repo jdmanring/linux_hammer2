@@ -259,7 +259,7 @@ hits, read by line number. No category is new.
 
 1,600 to 1,602 with the refusal of any mount of a pass's source
 snapshot. One more `return (x);`, in `hammer2_remote_is_source()`
-(`hammer2_remote.c:7211`), the same form checkpatch reads at
+(`hammer2_remote.c:7224`), the same form checkpatch reads at
 `hammer2_remote_has_slot()`'s beside it, and one more unnamed prototype
 argument, its declaration in `hammer2.h`. No category is new.
 
@@ -940,7 +940,7 @@ a name, seven lines that begin with spaces, three parenthesized `return`s,
 four arguments of macros that stand in for a function a build leaves out, and
 one macro that holds a list of assembler operands.
 
-2,460 to 2,470 with the sixth series: six prototype arguments without a name,
+2,460 to 2,471 with the sixth series: seven prototype arguments without a name,
 four `__inline` helpers in the header beside the ones already there and one line
 that begins with spaces, less one positive `ENOMEM`.
 

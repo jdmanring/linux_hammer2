@@ -1477,7 +1477,7 @@ rather than from the design document alone.
   (`hammer2_vnops.c:675`, `:866`, `:1024`, `:1252`, `:1766`, `:2266`,
   `:2686`, `:3649`, `:5045`), which a mount sets (`hammer2_vfsops.c:2991`) and only a remount
   (`:4361`, `hammer2_vfsops.c:4398`) or a lease member's grant
-  (`hammer2_remote.c:6436`) rewrites;
+  (`hammer2_remote.c:6448`) rewrites;
   with it set, `fsync` returns 0 before the sync without reading the
   mapping's error (`hammer2_vnops.c:2550-2551`), and with it clear
   `fsync` syncs the inode and commits (`:2561-2602`). ext4 sets
@@ -2127,12 +2127,12 @@ with the lock held; and drops the lock. As built,
 `hammer2_remote_conn_end()` lost its `final` argument, which had meant
 both "closed" and "held", and neither takes nor drops the lock, since
 both callers of the quiesce hold it, `hammer2_iocom_uninit()` and this
-work (`hammer2_remote.c:7530-7541`). Claiming before
+work (`hammer2_remote.c:7543-7554`). Claiming before
 the quiesce means a teardown that unhooks the attempt first leaves the
 old link alone. The rest of the tail takes no `hammer2_mntlk`: a server
 request leaves its try-lock loop once the state is not open (`:1271-1273`)
 and the quiesce has flushed their queue, and registration, the other
-taker (`:7464`), is disabled in `conn_end` (`:7556-7557`) until
+taker (`:7477`), is disabled in `conn_end` (`:7569-7570`) until
 `hammer2_remote_connected()` enables it again. The intake returns once
 the request is submitted or, in plaintext, once the work is queued, so a
 return from `RECLUSTER` no longer means `LNK_CONN` is queued. The
@@ -2452,9 +2452,9 @@ The rules, audited before any code:
    intake that binds no cluster id at all, whose link would admit
    nothing; each refusal is a named line before any handshake is
    requested. `h2service` binds, in either role, the cluster id of the
-   row it dials to each key it passes: `cluster-wire.sh` (`:3855-3856`)
+   row it dials to each key it passes: `cluster-wire.sh` (`:3862-3863`)
    has A hold the key as server and B as client, each dialing for
-   the one cluster id its row names (`:3860-3861`). The binding stays with the intake and off the media:
+   the one cluster id its row names (`:3867-3868`). The binding stays with the intake and off the media:
    `copyinfo`'s reserved bytes are the lease note's to assign.
 3. **On a TLS link the bound set limits both directions.** Each end
    announces only a PFS whose cluster id its record binds, and sends
@@ -2485,7 +2485,7 @@ The rules, audited before any code:
    so a peer bound to X whose PFS is a SLAVE cannot register as X's
    master where the row says otherwise. Every harness that reaches the
    server adds the row first: `cluster-dmsg.sh`'s HM2 arms add none today
-   and gain one, and `cluster-wire.sh`'s rows (`:1293`, `:3424`) take
+   and gain one, and `cluster-wire.sh`'s rows (`:1299`, `:3431`) take
    `h2service`'s default, MASTER (`test/h2service.c:198-199`), but for
    A's outside `H2_LEASE`, typed SLAVE as B's `CL` is, since a MASTER row
    makes A's `CL` a lease member.
@@ -2508,7 +2508,7 @@ The rules, audited before any code:
    (`hammer2_ioctl.c:1589`). The lines naming what each deleted stay as
    they are (`hammer2_remote.c:1042`, `hammer2_synchro.c:2115`, under
    `hammer2_debug` `0x8000`), unlimited, since `cluster-wire.sh` counts
-   them exactly (`:3161-3162`). A PFS of that name of any other subtype is
+   them exactly (`:3168-3169`). A PFS of that name of any other subtype is
    kept, and the SNAPSHOT, or the local pass, is refused with a line
    through the rate-limited `hprintf`, as rule 3's are, since the local
    pass retries every cadence and a peer chooses how many SNAPSHOTs it
@@ -2523,7 +2523,7 @@ The rules, audited before any code:
    its local proxy on the connection device keeps `.h2sync-src`. The
    suffix test splits in two: `.h2sync-src` for the local pass and the
    client's proxy, `.h2sync-peer` for a server's snapshot. The mount
-   gate (`hammer2_remote_is_source()`, `:7204`, called at
+   gate (`hammer2_remote_is_source()`, `:7217`, called at
    `hammer2_vfsops.c:2970`) refuses both, so neither is ever mounted;
    `pfs-create` and the snapshot ioctl (`hammer2_ioctl.c:684`, `:1152`)
    refuse a name ending in either (XXX). What remains is a PFS with such
