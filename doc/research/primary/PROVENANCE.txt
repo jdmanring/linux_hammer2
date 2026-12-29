@@ -8,7 +8,7 @@ in doc/CCMS_REFERENCE.md. Commit message and paths are the DragonFly revision's 
 The research papers, the Microsoft pages, RFC 8881 and Matthew Dillon's message that were
 once captured here were removed from this repository and from its history on 2026-12-26.
 They were other people's text and their notices did not allow public copying. They now
-live in the local, unpublished folder ~/Projects/linux_hammer2-data/doc/research/primary/,
+live in the local, unpublished folder ~/Projects/systems/linux_hammer2-data/doc/research/primary/,
 which keeps the full list with each web address and how it was read.
 
 The HAMMER2 sources

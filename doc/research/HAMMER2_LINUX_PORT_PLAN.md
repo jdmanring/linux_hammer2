@@ -31,7 +31,7 @@ storage program's priority, with OpenZFS holding the root until it qualifies.
 
 | what | path | governed by |
 |---|---|---|
-| the module source | `~/Projects/linux_hammer2/src/`, its own repository since 2026-08-25 (carried core files with their headers, the OS shim, the DIO layer) | `patches/README.md`-style provenance per file, the license audit |
+| the module source | `~/Projects/systems/linux_hammer2/src/`, its own repository since 2026-08-25 (carried core files with their headers, the OS shim, the DIO layer) | `patches/README.md`-style provenance per file, the license audit |
 | the package | `pkgs/by-name/ha/hammer2-linux/package.nix`, exposed as `linuxPackages_cachyos-lto-znver4.hammer2` through the overlay | `test_upstream_status.py` (a package with no consumer is an orphan there) |
 | userspace | already packaged: `scripts/hammer2-toolchain.nix` (makefs, utilities, FUSE) | `test-hammer2-toolchain.nix` |
 | the backend adapter | the storage program's `storage/backends/hammer2/` once S1 to S3 exist | the conformance suite (`tests/storage/`) |
