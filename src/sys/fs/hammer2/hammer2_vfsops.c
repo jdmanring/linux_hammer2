@@ -5687,7 +5687,7 @@ hammer2_devvp_sync(hammer2_dev_t *hmp, hammer2_devvp_t *e)
 	if (hammer2_dev_in_error(hmp))
 		return (-EIO);
 	return (hammer2_devvp_error(hmp, e,
-	    filemap_fdatawait_range(e->bdev_file->f_mapping, 0, LLONG_MAX)));
+	    hammer2_dev_write_wait(e->bdev_file)));
 }
 
 /*

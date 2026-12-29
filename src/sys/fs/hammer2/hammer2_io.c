@@ -513,6 +513,11 @@ hammer2_dev_write_start(hammer2_dev_t *hmp, struct file *bdev_file)
 
 	blk_start_plug(&plug);
 	while ((folio = writeback_iter(mapping, &wbc, folio, &error)) != NULL) {
+		if (folio_test_owner_2(folio)) {	/* hammer2_io_setnow() */
+			folio_redirty_for_writepage(&wbc, folio);
+			folio_unlock(folio);
+			continue;
+		}
 		size = min_t(loff_t, folio_size(folio),
 		    i_size_read(mapping->host) - folio_pos(folio));
 		head = folio_buffers(folio);
@@ -561,6 +566,31 @@ hammer2_dev_write_start(hammer2_dev_t *hmp, struct file *bdev_file)
 	if (bio)
 		submit_bio(bio);
 	blk_finish_plug(&plug);
+}
+
+/*
+ * Linux: filemap_fdatawait_range() on the device for a commit, which does not
+ * wait for the file data that hammer2_dev_write_start() left alone and the
+ * flusher is sending.  Returns the VFS's negative errno.
+ */
+int
+hammer2_dev_write_wait(struct file *bdev_file)
+{
+	struct address_space *mapping = bdev_file->f_mapping;
+	struct folio_batch fbatch;
+	pgoff_t index = 0;
+	unsigned int i;
+
+	folio_batch_init(&fbatch);
+	while (filemap_get_folios_tag(mapping, &index, -1,
+	    PAGECACHE_TAG_WRITEBACK, &fbatch)) {
+		for (i = 0; i < folio_batch_count(&fbatch); i++)
+			if (!folio_test_owner_2(fbatch.folios[i]))
+				folio_wait_writeback(fbatch.folios[i]);
+		folio_batch_release(&fbatch);
+		cond_resched();
+	}
+	return (filemap_check_errors(mapping));
 }
 
 /*
@@ -648,6 +678,7 @@ hammer2_io_buf_put(hammer2_io_t *dio, char *buf, int flush)
 		memcpy(folio_address(folio) + hammer2_io_foff(dio, folio), buf,
 		    dio->psize);
 		folio_mark_uptodate(folio);
+		folio_clear_owner_2(folio);	/* hammer2_io_setnow() */
 		folio_unlock(folio);
 		folio_mark_dirty_lock(folio);
 		if (flush) {	/* the caller's: the last drop has cleared it */
@@ -1152,6 +1183,25 @@ hammer2_io_partsize(uint32_t parts)
 }
 
 /*
+ * Linux: the locked folio is about to be dirty with what no table names.  The
+ * commit that names it sends it, or the flusher.
+ */
+static void
+hammer2_io_later(struct folio *folio)
+{
+	if (!folio_test_dirty(folio) && !folio_test_writeback(folio))
+		folio_set_owner_2(folio);
+}
+
+/* Linux: a new block of this type waits for the commit that names it. */
+static bool
+hammer2_io_waits(int btype)
+{
+	return (btype == HAMMER2_BREF_TYPE_DATA ||
+	    btype == HAMMER2_BREF_TYPE_INODE);
+}
+
+/*
  * Mark the folio dirty where the dio is.  dio->lock is held, and it orders
  * ahead of the folio's lock here as in folio_mark_dirty_lock().
  */
@@ -1161,10 +1211,21 @@ hammer2_io_mark(hammer2_io_t *dio, struct folio *folio)
 	struct buffer_head *bh, *head;
 	uint32_t parts = dio->parts;
 	unsigned int size = hammer2_io_partsize(parts), i = 0, n;
+	bool later = !dio->now && folio_size(folio) == HAMMER2_PBUFSIZE;
 
+	/* Ahead of the dirty mark: a commit that finds that finds this. */
+	if (!later && folio_test_owner_2(folio))
+		folio_clear_owner_2(folio);
 	if (parts == 0 || parts == GENMASK(HAMMER2_DIO_PARTS - 1, 0) ||
 	    folio_size(folio) != HAMMER2_PBUFSIZE ||
 	    bdev_logical_block_size(file_bdev(dio->bdev_file)) > size) {
+		if (later) {
+			folio_lock(folio);
+			hammer2_io_later(folio);
+			folio_mark_dirty(folio);
+			folio_unlock(folio);
+			return;
+		}
 		/* The change, then the test: a writeback clears, then copies. */
 		smp_mb();
 		if (!folio_test_dirty(folio) || folio_buffers(folio))
@@ -1173,6 +1234,8 @@ hammer2_io_mark(hammer2_io_t *dio, struct folio *folio)
 	}
 
 	folio_lock(folio);
+	if (later)
+		hammer2_io_later(folio);
 	head = folio_buffers(folio);
 	if (!folio_test_dirty(folio) && (head == NULL ||
 	    (head->b_size != size && try_to_free_buffers(folio))))
@@ -1191,6 +1254,61 @@ hammer2_io_mark(hammer2_io_t *dio, struct folio *folio)
 		} while (bh != head);
 	}
 	folio_unlock(folio);
+}
+
+/*
+ * Linux: an inode's chain is being flushed, so its block goes with this commit
+ * (hammer2_io_setnow()).  A new file's inode went with every commit there was
+ * before its own, a third of what small saves beside a copied tree wrote.  The
+ * caller's reference keeps dio->now until the block is marked for the last time.
+ */
+void
+hammer2_io_named(hammer2_io_t *dio)
+{
+	struct folio *folio = dio->folio;
+
+	if (READ_ONCE(dio->now) && !(folio && folio_test_owner_2(folio)))
+		return;
+	hammer2_mtx_ex(&dio->lock);
+	dio->now = true;
+	if (folio && folio_test_owner_2(folio))
+		folio_clear_owner_2(folio);
+	hammer2_mtx_unlock(&dio->lock);
+}
+
+/*
+ * Linux: a table takes the address of a data block, so the block goes with
+ * this commit.  A volume header needs on the media what it names and no more,
+ * and file data is named by nothing until the flush of its chain: a commit
+ * leaves it to the flusher, or to the commit of its file.  Without that one
+ * save had to send what every other program had written.
+ *
+ * The folio's owner_2 flag says so, set only on a folio that was clean and
+ * not under writeback: all that is on its way in it is such data.  dio->now is
+ * set by any other change of the block, and takes the flag back at the next
+ * mark.  The buffer layer sets the same flag on a folio it has read, which is
+ * clean.
+ */
+void
+hammer2_io_setnow(hammer2_dev_t *hmp, const hammer2_blockref_t *bref)
+{
+	hammer2_off_t pbase = bref->data_off &
+	    ~(hammer2_off_t)HAMMER2_PBUFMASK64;
+	hammer2_volume_t *vol;
+	struct folio *folio;
+
+	if (hmp->rconn || pbase == 0)
+		return;
+	vol = hammer2_get_volume(hmp, pbase);
+	if (vol == NULL)
+		return;
+	folio = filemap_get_folio(vol->dev->bdev_file->f_mapping,
+	    (pbase - vol->offset) >> PAGE_SHIFT);
+	if (IS_ERR(folio))
+		return;
+	if (folio_test_owner_2(folio))
+		folio_clear_owner_2(folio);
+	folio_put(folio);
 }
 
 /*
@@ -1344,6 +1462,7 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 			fallthrough;
 		case HAMMER2_DOP_NEWNZ:
 			hammer2_io_setpart(dio, lbase, lsize);
+			dio->now |= !hammer2_io_waits(btype);
 			atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
 			break;
 		default:
@@ -1366,6 +1485,7 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 			error = hammer2_getblk_new(dio, op == HAMMER2_DOP_NEW);
 			if (error == 0) {
 				hammer2_io_setpart(dio, lbase, lsize);
+				dio->now |= !hammer2_io_waits(btype);
 				atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
 			}
 			break;
@@ -1384,6 +1504,7 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 				fallthrough;
 			case HAMMER2_DOP_NEWNZ:
 				hammer2_io_setpart(dio, lbase, lsize);
+				dio->now |= !hammer2_io_waits(btype);
 				atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
 				break;
 			default:
@@ -1561,6 +1682,7 @@ hammer2_io_putblk(hammer2_io_t **diop)
 			hammer2_inc_iostat(&dio->hmp->iostat_write, dio->btype,
 			    dio->psize);
 		dio->parts = 0;
+		dio->now = false;
 		if (list_empty_careful(&dio->keep))
 			list_lru_add_obj(&dio->hmp->iokeep, &dio->keep);
 		hammer2_mtx_unlock(&dio->lock);
@@ -1674,6 +1796,7 @@ hammer2_io_putblk(hammer2_io_t **diop)
 	atomic_add_int(&hmp->iofree_count, 1);
 
 	dio->parts = 0;		/* Linux */
+	dio->now = false;
 	KKASSERT(!(READ_ONCE(dio->refs) & HAMMER2_DIO_GOOD));
 	hammer2_mtx_unlock(&dio->lock);
 	/* Another process may come in and get/put this dio. */
@@ -1876,7 +1999,8 @@ hammer2_io_bwrite(hammer2_io_t **diop)
 }
 
 void
-hammer2_io_setdirty(hammer2_io_t *dio, hammer2_off_t lbase, int lsize)
+hammer2_io_setdirty(hammer2_io_t *dio, hammer2_off_t lbase, int lsize,
+    bool now)
 {
 	/*
 	 * Linux: four inodes share a part and sixteen a check mark's 16 KiB.
@@ -1890,12 +2014,14 @@ hammer2_io_setdirty(hammer2_io_t *dio, hammer2_off_t lbase, int lsize)
 
 	if ((READ_ONCE(dio->refs) & HAMMER2_DIO_DIRTY) &&
 	    (READ_ONCE(dio->parts) & parts) == parts &&
+	    (!now || READ_ONCE(dio->now)) &&
 	    READ_ONCE(dio->dead) == 0 && lsize <= 16384 &&
 	    READ_ONCE(dio->good[off >> 14]) == 0)
 		return;
 
 	hammer2_mtx_ex(&dio->lock);
 	hammer2_io_setpart(dio, lbase, lsize);	/* Linux */
+	dio->now |= now;
 	atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
 	hammer2_mtx_unlock(&dio->lock);
 }

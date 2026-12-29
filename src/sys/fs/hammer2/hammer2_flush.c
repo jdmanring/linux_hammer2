@@ -931,7 +931,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 				 */
 				hammer2_io_setdirty(chain->dio,
 				    chain->bref.data_off,
-				    chain->bytes);	/* XXX Linux: which part */
+				    chain->bytes, true);	/* XXX Linux: which part */
 				ipdata = &chain->data->ipdata;
 				if (chain->pmp)
 					ipdata->meta.pfs_inum =
@@ -940,6 +940,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 				/* Can't be mounted as a PFS. */
 			}
 			hammer2_chain_setcheck(chain, chain->data);
+			hammer2_io_named(chain->dio);	/* XXX Linux */
 			break;
 		default:
 			hpanic("bad blockref type %d", chain->bref.type);

@@ -1836,7 +1836,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		    HAMMER2_CHAIN_BLKMAPUPD)) == HAMMER2_CHAIN_BLKMAPPED)
 			atomic_set_int(&chain->flags, HAMMER2_CHAIN_BLKMAPUPD);
 		hammer2_io_setdirty(chain->dio, chain->bref.data_off,
-		    chain->bytes);
+		    chain->bytes, chain->bref.type != HAMMER2_BREF_TYPE_INODE);
 		if (chain->parent)
 			hammer2_chain_setflush(chain->parent);
 		return (0);
@@ -2173,7 +2173,8 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 			KKASSERT(chain->dio != NULL);
 			chain->error = 0;
 			hammer2_io_setdirty(chain->dio, chain->bref.data_off,
-			    chain->bytes);	/* XXX Linux: which part */
+			    chain->bytes, chain->bref.type !=
+			    HAMMER2_BREF_TYPE_INODE);	/* XXX Linux: which part */
 			break;
 		}
 
@@ -2244,7 +2245,8 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		chain->dio = dio;
 		if (dedup_off == 0)
 			hammer2_io_setdirty(dio, chain->bref.data_off,
-			    chain->bytes);	/* XXX Linux: which part */
+			    chain->bytes, chain->bref.type !=
+			    HAMMER2_BREF_TYPE_INODE);	/* XXX Linux: which part */
 		break;
 	default:
 		hpanic("bad blockref type %d", chain->bref.type);
@@ -6255,6 +6257,8 @@ hammer2_base_insert(hammer2_chain_t *parent, hammer2_blockref_t *base,
 		atomic_set_int(&chain->flags, HAMMER2_CHAIN_BLKMAPPED);
 
 	hammer2_base_count_elm(parent, elm);	/* XXX Linux: was in line */
+	if (elm->type == HAMMER2_BREF_TYPE_DATA)	/* XXX Linux */
+		hammer2_io_setnow(parent->hmp, elm);
 
 	/* We can only optimize parent->core.live_zero for live chains. */
 	if (i == count && parent->core.live_zero < count) {

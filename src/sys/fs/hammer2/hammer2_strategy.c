@@ -1422,7 +1422,7 @@ hammer2_write_parts(hammer2_chain_t *chain, const char *data, u32 parts)
 	}
 	off = hammer2_part_span(parts, &len);
 	memcpy(hammer2_io_data(dio, pbase + off), data + off, len);
-	hammer2_io_setdirty(dio, pbase + off, len);
+	hammer2_io_setdirty(dio, pbase + off, len, true);
 	hammer2_io_bawrite(&dio);
 	return (true);
 }

@@ -171,6 +171,7 @@ struct hammer2_io {
 	uint64_t		good[4];	/* Linux: see hammer2_io_good() */
 	uint32_t		counts[4];	/* Linux: see hammer2_io_counts() */
 	uint32_t		parts;		/* Linux: see hammer2_io_mark() */
+	bool			now;		/* Linux: see hammer2_io_setnow() */
 	uint64_t		dead;		/* Linux: see hammer2_io_forget() */
 	struct list_head	keep;		/* Linux: on hmp->iokeep */
 	struct rcu_head		rcu;		/* Linux: see hammer2_io_free() */
@@ -2143,7 +2144,8 @@ uint32_t hammer2_io_counts(hammer2_io_t *, const hammer2_blockref_t *,
     uint32_t);
 void hammer2_io_bdwrite(hammer2_io_t **);
 int hammer2_io_bwrite(hammer2_io_t **);
-void hammer2_io_setdirty(hammer2_io_t *, hammer2_off_t, int);
+void hammer2_io_setdirty(hammer2_io_t *, hammer2_off_t, int, bool);
+void hammer2_io_named(hammer2_io_t *);	/* Linux */
 void hammer2_io_brelse(hammer2_io_t **);
 void hammer2_io_bqrelse(hammer2_io_t **);
 void hammer2_io_inval(hammer2_io_t *, hammer2_off_t, unsigned int);
@@ -2151,6 +2153,8 @@ void hammer2_io_bkvasync(hammer2_io_t *);
 uint64_t hammer2_dedup_mask(hammer2_io_t *, hammer2_off_t, u_int);
 void hammer2_io_dedup_set(hammer2_dev_t *, hammer2_blockref_t *);
 void hammer2_io_forget(hammer2_dev_t *, const hammer2_blockref_t *); /* Linux */
+void hammer2_io_setnow(hammer2_dev_t *, const hammer2_blockref_t *); /* Linux */
+int hammer2_dev_write_wait(struct file *);	/* Linux */
 void hammer2_io_dedup_delete(hammer2_dev_t *, uint8_t, hammer2_off_t,
     unsigned int);
 void hammer2_io_dedup_assert(hammer2_dev_t *, hammer2_off_t, unsigned int);
