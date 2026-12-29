@@ -40427,3 +40427,123 @@ or without `HAMMER2_INVARIANTS`; the analyzer's 24 candidates and smatch's 15 ar
 
 **What these runs do not show.** Times on a quiet host. How much sooner a replica
 answers over a slow link.
+
+## Compression that goes on, tries again and runs side by side, 2026-12-29
+
+The fifth speed series (1.0.190): commits under `src/` from `80beef8a` to `3c2859c7`.
+Each change has a row in `p8-notes/speed/ledger.md`, and its prediction stands in
+`p8-notes/speed/r190/plan.md` above its reading. No format changed: what is written
+is a plain LZ4 or zlib block in a size DragonFly reads.
+
+**What it saves.** Instructions, the median of five rounds in one run of the release
+kernel, the volume in the host's memory (`p8-notes/speed/three/ab22`, at `c9c54ad9`,
+0 kernel reports).
+
+| what | 1.0.189 | this version | ext4 |
+|---|---|---|---|
+| save a growing log (4 KiB and `fdatasync`), the saving program | 439 thousand | 243 | 69 |
+| the same, the whole guest | 509 | 315 | 247 |
+| write a file that compresses, the whole guest | 1,254 million | 1,280 | 303 |
+
+The first two rows are clear of their spread, and so is the third, which is the price
+of compressing side by side. Writing a big file in order (384 and 357 thousand a MiB)
+and the sync after 50,000 scattered overwrites (205 and 186 million) moved inside
+their spread. A small save of data that does not compress is level, where 3 to 6 %
+less had been predicted of `73a7ade8`.
+
+Room: 1,200 of the guest's own programs, left to be written by the driver's own
+round, take 59,617 KiB where they took 66,400 (`p8-notes/speed/r190/spare/`).
+
+Times, in one guest that was given ten to a hundred times the weight of the others,
+the arms taken in turn:
+
+| what | one task or 1.0.189's way | this version | where |
+|---|---|---|---|
+| 128 MiB of programs by zlib | 4,050 to 4,300 ms | 1,155 | `r190/n154/trace-g5.out` |
+| 256 MiB of programs by LZ4, median of nine | 217 ms | 135 | `r190/n154/lz4-g5.out` |
+| the slowest of some 10,000 saves beside the 30-second round, six rounds | 31.0 to 58.6 ms | 11.6 to 17.2 | `r190/spare/lat-g5-g7.out` |
+
+**What changed.**
+
+- A waited save goes on from what the last save compressed of the same block
+  (`e126b852`, `6ffcfb4f`). The kept output counts only up to the first byte that
+  differs from the copy it was made from, so nobody has to tell it of other writes.
+  It does so past the first 64 KiB of a file made by small writes. That first
+  block is cached in smaller folios, which do not say what of it changed, and
+  is compressed whole at each save as before (`p8-notes/speed/r190/join/first.out`:
+  0 of 400 saves of a log of 29 KiB went on, 1,748 of 3,000 of one of 221 KiB).
+- A block that LZ4 leaves a little above a storage size is tried again by LZ4 HC where
+  nobody waits (`3e9b8f5d`). The module needs `lz4hc_compress` where the kernel has it.
+- The blocks of one writeback are compressed by up to eight tasks (`74917142`,
+  `b46fca5c`), the caller among them.
+- The 30-second round writes the files' data ahead of its commits (`3c2859c7`).
+- Eight blocks are checked side by side on a processor without AVX-512 too
+  (`80beef8a`): 11 microseconds where one after the other took 19. With AVX-512 hidden
+  from the guest a cold read of a big file takes 719 thousand instructions a MiB where
+  it took 997 (`p8-notes/speed/three/avx2`); more had been predicted. Its time, 153 and
+  137 microseconds a MiB, moved inside its spread.
+- A write that is on the device lets its block go in the device's completion and not
+  in a worker (`73a7ade8`).
+
+**A fault the series' own test found.** The second try did not reach the round it was
+written for. The round commits what is queued in batches, and a batch wrote its files'
+data by the call an `fsync(2)` makes, so 0 of some 2,284 blocks were tried in six
+rounds of six; the runs that had shown the gain were ones where the kernel's flusher
+came first. `compress.sh` failed its two checks on room on both kernels, and no byte
+was wrong. Asking for the data without waiting inside the batch (`2abefa0c`) gave the
+room and made the slowest save beside the round 67 to 98 ms, the batch holding the lock
+a save waits for. The data now goes ahead of the commits.
+
+**Controls.** Each is the module with one guard taken out, or with one fault put in.
+
+| guard | what failed |
+|---|---|
+| the kept output is compared with the file's bytes | `compress.sh`, a log saved so reads back wrong (`cmp4-stale`, `cmp-stale`) |
+| a block compressed ahead goes to its own write | 6 of 17 (`cmp-neighbor`) |
+| the second try is left out where somebody waits | 3 of 17 (`cmp-spare`) |
+| the sums side by side are right | the trial at the load refuses the form, and the driver goes one by one (`badavx2`) |
+| a page read through the device node is thrown out | 1 of 41 of `big-folio.sh`, its step `node` (`node-ctl`) |
+| the round's data is not waited for | `g5` itself: 2 of 17 of `compress.sh` |
+
+DragonFly 6.4.2 reads what the two new ways of LZ4 make. On the debug kernel at
+`3c2859c7` a log saved 400 times and 300 programs left to the 30-second round were
+written here (`comp_joined` 289, `comp_again` 227) with the exchange's other files:
+DragonFly checked 609 files with 0 mismatches, its `fsck` and the one here found the
+volume clean, and the files it wrote read back whole
+(`p8-notes/speed/r190/dfly/f4.out`). A first run had the same result with
+`comp_joined` 0, its log being too short (`f4-nolog.out`).
+
+The joined blocks were tried outside the kernel as well, with the driver's own code
+over 400,168 saves, 48,278 of them going on from the last: 0 read back wrong, against
+26,536 of 47,234 with the place of the join put one step too far
+(`p8-notes/speed/review15/lz/lz.out`).
+
+The user guide's two shares of the size are worked out outside the driver, over the
+blocks of 1,500 programs and libraries in the driver's power-of-two sizes
+(`p8-notes/speed/comp/ratio.out`).
+
+**The runs.** On one guest, at the last source commit `3c2859c7`, on the debug and
+the KASAN kernel (`p8-notes/refused/par/g7*.out`): `compress.sh` 17 of 17,
+`commit-group.sh` 69 of 69, `refused-writes.sh` whole. The debug run of
+`commit-group.sh` stopped once after its power cuts, before its checks ended: the guest
+took the login ahead of its boot modules, and the driver found no `lz4hc_compress`. Run
+again with the library loaded at the login it read 69 of 69 (`g7-group2`).
+`big-folio.sh` was read whole on both kernels at `c9c54ad9` (`g5-big`, `g5k-big`); the
+two commits since touch the round and the choice of the second try.
+
+On the guests' fleet, 51 jobs at `86bb4a91`, whose `src/` is this
+version's (`p8-notes/speed/r190/fleet/run/`, predictions in
+`p8-notes/speed/r190/fleet/expected.md`): all read as predicted. They hold upstream's
+xfstests on dm-flakey on both kernels and the quick group on the debug kernel, power
+cuts, a full volume, the synchronization and quorum cells, the lease's cells on two and
+three machines, `fuzz-mount.sh`, `storm.sh` and the media exchanged with DragonFly.
+
+**The review** (`p8-notes/speed/review15`). The first round read little and was set
+aside. The second read the series up to `c9c54ad9` and asked for changes: of its six
+findings one held, about a sentence in the documentation; the gravest, about joined
+blocks, is the one the trial above refutes. Neither round saw that the second try did
+not reach the round. The read of `3c2859c7` named no line and was set aside; its
+questions were answered at the lines by the author, who alone has read that commit.
+
+**What these runs do not show.** Times on a quiet host. What the second try costs a
+machine that has no processor to spare in its thirtieth second.
