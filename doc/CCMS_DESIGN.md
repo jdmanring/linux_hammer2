@@ -355,8 +355,8 @@ turned out to be the design, described less precisely; the first and
 third were alternatives invented in the note. The error was writing the
 section from the surviving source files, which contain no such sentence,
 without reading the design document the roadmap cites for the direction.
-The document was one link away, named in the port's own
-`proposals/hammer2-completion-handoff/SOURCE_REFERENCES.md`, and reading
+The document was one link away, named in the list of
+sources in this project's unpublished plan, the handoff (`GLOSSARY.md`), and reading
 it took one fetch.
 
 In the masters, by a quorum vote per grant, which is what the state

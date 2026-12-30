@@ -1,8 +1,9 @@
 # Architecture
 
 How the DragonFly source is carried on Linux: what is carried, what is
-shimmed, and where the boundary is. `doc/IO_MODEL.md` covers the I/O layer specifically; this is the
-shape around it.
+shimmed, and where the boundary is. `doc/IO_MODEL.md` covers
+the I/O layer, and `doc/GLOSSARY.md` explains the words: chain, XOP, PFS,
+freemap.
 
 ## System Topology and Data Flow
 

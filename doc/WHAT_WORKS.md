@@ -1,8 +1,9 @@
 # What works, what works with a caution, and what is missing
 
-The long form of the README's "State" line. `README.status.md` is the
-authority on what exists and what has been verified, and
-[CHANGELOG.md](../CHANGELOG.md) has the version that brought each part.
+What a user can expect of the module: what works, what needs care and what is
+missing. A word that is new to you is in [GLOSSARY.md](GLOSSARY.md).
+[README.status.md](README.status.md) has the evidence for each statement, and
+[CHANGELOG.md](../CHANGELOG.md) the version that brought each part.
 
 ## What the project is
 

@@ -101,6 +101,8 @@ for each refusal.
 | which kernel options and module parameters exist | [doc/PACKAGING_NOTES.md](doc/PACKAGING_NOTES.md) |
 | what does `fsync` guarantee, and what does each error mean | [What a save guarantees](doc/USER_GUIDE.md#what-a-save-guarantees) |
 | a disk answered a write with an error: what now | [When the disk loses a write](doc/USER_GUIDE.md#when-the-disk-loses-a-write) |
+| what does a line of the kernel log mean | [doc/KERNEL_MESSAGES.md](doc/KERNEL_MESSAGES.md): search it for a few words of the line |
+| what does a word mean: PFS, chain, freemap, lease, gate | [doc/GLOSSARY.md](doc/GLOSSARY.md) |
 | how are files that exist already compressed | [Compression and deduplication](doc/USER_GUIDE.md#compression-and-deduplication) |
 | what may a cluster peer do | [doc/SECURITY_MODEL.md](doc/SECURITY_MODEL.md) |
 | what is planned, and what does 1.1 still need | [doc/README.roadmap.md](doc/README.roadmap.md#what-11-still-needs) |

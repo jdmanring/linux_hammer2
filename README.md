@@ -137,6 +137,8 @@ than one disk, copies on a second disk, a full volume.
 | `hammer2 pfs-list` prints nothing | the tool was not told which volume | `sudo hammer2 -s /mnt pfs-list` |
 
 The kernel log has a line for each refusal: `sudo dmesg | grep -i hammer2`.
+[doc/KERNEL_MESSAGES.md](doc/KERNEL_MESSAGES.md) says what each line means and
+what to do.
 
 Something else? [Report it](https://github.com/jdmanring/linux_hammer2/issues)
 with the output of `uname -r`, `git log -1 --format=%h` and the kernel log. If

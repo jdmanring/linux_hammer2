@@ -1,7 +1,7 @@
 # What this port drops, disables or defers, and why
 
 Every behavior this port does not carry, compared with DragonFly's
-HAMMER2, classified the way Rule 12 of the handoff requires: `implemented`,
+HAMMER2, classified in four kinds: `implemented`,
 `limited`, `deferred-with-trigger`, or `unavailable-with-reason`. A
 behavior that is none of those is a defect in this document.
 

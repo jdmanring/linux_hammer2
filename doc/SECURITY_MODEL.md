@@ -1,8 +1,7 @@
 # Security Model
 
 What the port protects, what it assumes, and where the cluster link
-stands. The cluster's security design, with every item of the handoff's
-security list, is the security table of `doc/CLUSTER_PROTOCOL_DESIGN.md`;
+stands. The cluster's security design, item by item, is the security table of `doc/CLUSTER_PROTOCOL_DESIGN.md`;
 this page summarizes the parts an operator meets today.
 
 ## Integrity on the media

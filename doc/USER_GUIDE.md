@@ -6,6 +6,9 @@ the userland is [hammer2-utils](https://github.com/kusumi/hammer2-utils)
 (`newfs_hammer2`, `hammer2`, `fsck_hammer2`). Use scratch media: the
 port is not yet recommended for data you cannot restore.
 
+[GLOSSARY.md](GLOSSARY.md) explains the words, and
+[KERNEL_MESSAGES.md](KERNEL_MESSAGES.md) the lines of the kernel log.
+
 ## Build, load, format, mount
 
 The module builds on Linux 7.4 or newer and refuses an older kernel at
@@ -221,6 +224,8 @@ Before 1.0.182 a directory removed at the moment a pass finished copying
 it could stop the synchronization thread, and with it every `sync` and
 unmount of that cluster until the host was restarted.
 
+## A cluster across hosts
+
 Replication from a master on another host exists, its pass read over a
 plaintext link and, since 1.0.80, over kTLS with a pre-shared key, and
 is driven today by the test harness (`script/cluster-wire.sh`);
@@ -249,6 +254,8 @@ The rest of this section says it for two masters. With more, "the other
 master" is as many others as make a majority with the holder: one of two
 others with three masters.
 
+### Setting up a cluster
+
 Write a cluster's first rows before its PFS is mounted. One mounted
 read-write refuses the row that would make it a member, `EBUSY`, since it
 writes under no term; one mounted read-only takes it.
@@ -270,6 +277,8 @@ member with another value grants no term. Change it with the cluster
 unmounted on every host, since a term keeps the value it was won with,
 and write it in `/etc/modprobe.d` on every host. Set in `/sys` alone it
 is lost at the next boot, and that host then grants no term.
+
+### Adding, removing and replacing a member
 
 Change the members one at a time, and finish one change before the next:
 
@@ -306,6 +315,8 @@ caught up, a majority can form that lacks an acknowledged write. While two
 devices disagree on the number of members no election between them is won.
 Disabling a row stops service to that member and does not take it out.
 
+### After a member has left
+
 A member that has left keeps its files. Mounted read-only it reads its own
 copy; mounted read-write it is a filesystem of its own, which waits for
 nobody, and a pass it had not finished is undone first. The writer cannot
@@ -335,6 +346,8 @@ and its older files then replace the newer ones on every other host. After
 rolling a disk back, and before its links are dialed, delete that host's
 PFS and rows and add it as a blank member.
 
+### A save, and the writer's term
+
 An `fsync` on the holder returns once the other master's pass holds the
 write. It answers `ETIMEDOUT` after `lease_ack_ms` (30 s by default)
 when no pass has verified the write by then while the other master
@@ -357,6 +370,8 @@ or more masters such a holder can answer reads with old data for up to
 the rest of its ten seconds after it resumes, beside a holder elected
 meanwhile. Its `fsync` still waits for a majority. Unmount before pausing
 a machine that holds a lease.
+
+### Moving the writer
 
 To move the writer to the other master, with both mounted:
 
@@ -394,6 +409,8 @@ So a replica's read can be older than the writer's last write, and it can
 show a write that a later change of term discards. Only an `fsync` that
 returned 0 says that a write stays.
 
+### Files left open while the writer changes
+
 What a member holds in memory follows the term since 1.0.182. A replica
 asks again for a name, a file's attributes and its pages once a pass has
 brought something new, and a member remounted read-write reads every file
@@ -417,6 +434,8 @@ append to a file at the length it had before the other master wrote, over
 bytes that master had acknowledged. On those versions unmount and mount
 again to change roles.
 
+### Which calls wait for another member
+
 `syncfs` and `sync(2)` wait the
 same way as `fsync` since 1.0.153; an unmount and a freeze do not. Since 1.0.154 the
 holder refuses a write `ENOSPC` once the other master's device, as its
@@ -429,6 +448,8 @@ write). Each such `fsync` wakes the
 other master's pass, so on a healthy link it costs one pass of the
 changed files and one round trip.
 
+## After a crash or a disk fault
+
 ### A volume that came through a crash before 1.0.182
 
 The map of free space can be older than the files, and the first writable mount
@@ -438,9 +459,9 @@ and a later write could land on them.
 
 An ordinary power cut is not known to cause that: a commit writes the map ahead
 of the header that names it, and in the volumes kept from power cuts here the
-map was whole. The kernel log tells which mount it was, `no recovery needed` or
-`freemap recovery` with two numbers. If a volume was ever mounted with the
-second, or its log is gone, run this once under 1.0.182 or later, before
+map was whole. A mount that brings the map up to date writes `freemap recovery`
+and two numbers to the kernel log; one that had nothing to do writes no such
+line. If a volume was ever mounted with that line, or the log is gone, run this once under 1.0.182 or later, before
 anything large is written:
 
     hammer2 bulkfree /mnt
@@ -490,7 +511,7 @@ directory listed as empty with no error, and a file in it was "No such file",
 though all of it was on the disk. A backup or a mirror that deletes what its
 source no longer shows must not run from a stopped volume of those versions.
 
-### What a save guarantees
+## What a save guarantees
 
 What is still there after a loss, by what the program was told. Two and
 three count the masters of a lease; a SLAVE counts for nothing here, and

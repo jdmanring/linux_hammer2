@@ -21,8 +21,8 @@ written.
 Read against the DragonFly clone at `250a8b4`, with `sys/dev/disk/xdisk`,
 `sbin/hammer2` and `lib/libdmsg` added to its sparse checkout for this
 reading, Dillon's 2015 design document (read from the users-list page,
-not kept here), and the handoff's work
-package and state model under `proposals/hammer2-completion-handoff/`, and
+not kept here), and the work
+package and state model of the handoff, an unpublished plan (`doc/GLOSSARY.md`), and
 this tree at `4659c8b`, on 2026-10-17. The line citations in the
 sections from here to "What the implementation decided" are those of that
 reading, and `script/test-citations.sh` checks them against that tree
