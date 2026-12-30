@@ -582,6 +582,12 @@ is 16, made one random 4 KiB read take 256 KiB from the device: 73 KiB
 after the correction against 256 before, and a median latency of 27.7 to
 28.5 us against 41.9 to 45.0. `doc/history/verification-record.md` has the table.
 
+The wait for that read is not ended by a signal. The kernel's own helper,
+`mapping_read_folio_gfp()`, gives a killed caller `EINTR` while the read
+goes on, and a flush runs in its caller: it took the block for one the
+media had lost, and the volume went into error. `hammer2_bread()` waits
+for the read instead, as `bread(9)` does.
+
 The file mapping has `->readahead` as well: each block of the window,
 4 MiB by the device's bdi as in btrfs, goes to an unbound
 workqueue of at most one worker per CPU, and `hammer2_read_block()`

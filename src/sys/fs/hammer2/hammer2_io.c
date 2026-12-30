@@ -881,9 +881,28 @@ hammer2_bread(hammer2_dev_t *hmp, hammer2_io_t *dio)
 		return (error);
 	}
 	folio = hammer2_io_readahead(dio);	/* in memory: found once */
-	if (folio == NULL)
+	while (folio == NULL) {
 		folio = mapping_read_folio_gfp(hammer2_io_mapping(dio),
 		    hammer2_io_index(dio), hammer2_io_gfp(dio));
+		if (folio != ERR_PTR(-EINTR))
+			break;
+		/*
+		 * Linux: the caller was killed and the read goes on.  It is
+		 * waited for, as bread(9) does: a flush runs in its caller,
+		 * and takes a block it did not get for one the media lost.
+		 */
+		folio = filemap_get_folio(hammer2_io_mapping(dio),
+		    hammer2_io_index(dio));
+		if (IS_ERR(folio)) {
+			folio = NULL;	/* read, and reclaimed since */
+			continue;
+		}
+		folio_wait_locked(folio);
+		if (!folio_test_uptodate(folio)) {
+			folio_put(folio);
+			folio = ERR_PTR(-EIO);
+		}
+	}
 	if (IS_ERR(folio) && PTR_ERR(folio) == -ENOMEM)	/* Linux */
 		error = hammer2_io_buf_get(dio, 1, 0);
 	memalloc_nofs_restore(nofs);
@@ -1732,6 +1751,8 @@ hammer2_io_putblk(hammer2_io_t **diop)
 
 	dio = *diop;
 	*diop = NULL;
+	if (dio == NULL)	/* Linux: a chain whose first read failed */
+		return;
 
 	if (hammer2_io_putfast(dio))	/* Linux */
 		return;

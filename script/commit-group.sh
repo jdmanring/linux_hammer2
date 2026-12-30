@@ -68,6 +68,9 @@
 #                  bytes, whose blocks are therefore the first one's, is
 #                  fsynced: the copy must have them, though no commit has
 #                  been asked for the file that stored them
+#          killed  programs are killed in their save on a slow disk, with the
+#                  caches emptied all the time: a read their save waits for is
+#                  not a failed one, and the saves after them answer 0
 # load   Tasks fsync eight kinds of change beside tasks that only create
 #        (test/commit-group.c), the host destroys the guest at a moment that
 #        moves from round to round, and what was acknowledged is looked for.
@@ -490,6 +493,28 @@ G
 		rm -f "$IMG.$m"
 	done
 	$SSH "$GUEST_SSH" 'mount -t hammer2 /dev/disk/by-id/virtio-H2GRP@ROOT /mnt/r' || cnr "the volume did not mount again"
+	virsh blkdeviotune $GUEST vdb --read-iops-sec 20 --live > /dev/null 2>&1 || cnr "the disk could not be slowed"
+	step killed <<'G'
+mkdir killed && (cd killed && seq -f n%g 4000 | xargs touch) && sync -f . || { echo "no files"; exit 1; }
+n() { dmesg | grep -c 'blockref I/O error'; }
+P=/sys/module/hammer2/parameters/cluster_meta_read
+[ -w $P ] || { echo "the module lacks cluster_meta_read"; exit 1; }
+was=$(n); r=0; k=0; ra=$(cat $P); echo 0 > $P	# as where the read-ahead got no memory: the reader starts the read
+while :; do echo 3 > /proc/sys/vm/drop_caches; done & d=$!
+for i in $(seq 30); do
+	xfs_io -f -c 'pwrite -q 0 4k' -c fsync killed/k$i > /dev/null 2>&1 & p=$!
+	sleep 0.$((i % 4))5; kill -9 $p 2> /dev/null; wait $p 2> /dev/null; [ $? != 137 ] || k=$((k+1))
+	echo $i > killed/s$i && sync killed/s$i 2> /dev/null || r=$((r+1))
+done
+kill $d; wait $d 2> /dev/null; echo $ra > $P
+[ $k -ge 10 ] || { echo "$k of 30 were killed at work, reads given up $(($(n) - was)), refused $r"; exit 1; }
+echo "killed $k of 30, reads given up $(($(n) - was)), saves refused after them $r"
+[ $(n) = $was ] && [ $r = 0 ]; echo "rc $?"
+G
+	virsh blkdeviotune $GUEST vdb --read-iops-sec 0 --live > /dev/null 2>&1 || cnr "the disk stays slow"
+	sed -n 's/^killed .*/  read  killed: &/p' "$W/step"
+	check "killed: a program killed in its save leaves the volume to the others" "$rc" "$(sed -n 's/^killed //p' "$W/step")"
+	whole "$IMG.cut" "killed"
 	down steps
 fi
 
@@ -530,8 +555,9 @@ mkdir /mnt/r/w && /tmp/commit-group prep /mnt/r/w 3000 > /dev/null || { echo "pr
 /tmp/commit-group run /mnt/r/w 3000 8 8 > /tmp/out & p=$!
 # an overwritten block's space is not free before a bulkfree
 i=0; while [ $i -lt $1 ] && [ $(df -B1M --output=avail /mnt/r | tail -n 1) -gt 400 ]; do sleep 1; i=$((i+1)); done
-pkill -9 -x commit-group; wait $p 2> /dev/null; echo "load of $i s"
+pkill -9 -x commit-group; echo "load of $i s"
 i=0; while pidof commit-group > /dev/null; do [ $i -lt 120 ] || { echo "the load does not end"; exit 2; }; sleep 1; i=$((i+1)); done
+wait $p 2> /dev/null
 echo "acknowledged $(grep -c '^ack' /tmp/out) stopped $(grep -c '^stopped' /tmp/out)"
 grep '^stopped' /tmp/out | sed 's/.* at //' | sort | uniq -c; echo "allocation failures $(dmesg | grep -c 'page allocation failure')"
 ! grep -q '^stopped' /tmp/out || dmesg | grep -i 'hammer2\|log-writes\|I/O error\|allocation failure' | tail -n 20

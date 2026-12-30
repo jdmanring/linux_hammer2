@@ -300,12 +300,23 @@ for o in $OPS; do echo "each $o: refused $(grep -cx $o $E/refused) told $(grep -
 mkdir $R/gone; head -c 524288 /dev/urandom > $R/gone/f; umount $R
 modprobe dm_mod 2>/dev/null; sz=$(blockdev --getsz /dev/vdb); echo "0 $sz linear /dev/vdb 0" | dmsetup create h2gone
 mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+dead() { dmsetup suspend --nolockfs h2gone; echo "0 $sz $1" | dmsetup load h2gone; dmsetup resume h2gone; }
+# a new inode whose block holds others is made on a disk that cannot read it: the freemap and the directory are in memory, that block is not
+met() { dmesg | grep -c 'chain_modify(.*inode blockref I/O error'; }
+m=$(cat $P/cluster_meta_read); echo 0 > $P/cluster_meta_read; was=$(met); k=0; r=0
+while [ $k -lt 20 ] && [ $(met) = $was ]; do
+	k=$((k + 1)); (cd $R/gone && seq -f near$k.%g 40 | xargs touch); sync -f $R; echo 2 > /proc/sys/vm/drop_caches
+	xfs_io -c 'fadvise -d 4m 1t' /dev/mapper/h2gone; ls -f $R/gone > /dev/null; dead error
+	( : > $R/gone/new$k ) 2> /dev/null; r=$?; dead "linear /dev/vdb 0"
+done; echo $m > $P/cluster_meta_read
+echo "gone create met $(($(met) - was)) rc $r"
+[ $r -lt 128 ] || { dmesg | grep "BUG:\|exited with"; exit 8; }	# the directory is locked for good
 exec 7<>$R/gone/f; cat <&7 > /dev/null; echo 1 > /proc/sys/vm/drop_caches	# the inodes stay, their blocks go
-dmsetup suspend --nolockfs h2gone; echo "0 $sz error" | dmsetup load h2gone; dmsetup resume h2gone
+dead error
 ( head -c 65536 /dev/zero | tr '\0' z | dd of=/dev/fd/7 bs=64k seek=1 conv=notrunc,fsync 2>/dev/null; echo "gone save rc $?" )
 exec 7>&-; rm -f /tmp/h2umount; ( umount $R; echo $? > /tmp/h2umount ) &
 i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}
-dmsetup suspend --nolockfs h2gone; echo "0 $sz linear /dev/vdb 0" | dmsetup load h2gone; dmsetup resume h2gone; dmsetup remove h2gone
+dead "linear /dev/vdb 0"; dmsetup remove h2gone
 [ "$u" = 0 ] && { mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
 head -c 1048576 /dev/urandom > $R/idx; n=$(printf '0x%016x' $(stat -c %i $R/idx)); sync; umount $R
 o=$(hammer2 show /dev/vdb 2>/dev/null | awk -v n=$n '$1 == "inum" { f = $2 == n } f && /indirect\./ { print $2; exit }')
@@ -351,6 +362,7 @@ want "share: emergency mode was on" 'guest share emergency on 0$'
 want "truncate: a mapped store beside it leaves no folio in a block past the new end" 'guest truncate beside a mapped store: as expected$'
 want "truncate: a block that cannot be read fails it with the size unchanged" 'guest truncate into a block that cannot be read: as expected$'
 want "grow: past a block that cannot be read fails, twice, with the size unchanged" 'guest grow past a block that cannot be read: as expected$'
+want "gone: a file made on a disk that stopped answering is refused and its program not killed" 'guest gone create met [1-9][0-9]* rc 1$'
 want "gone: a save to an open file whose disk stopped answering is told and not killed" 'guest gone save rc 1$'
 want "gone: the index block to fail was found" 'guest index block found 1$'
 want "gone: a save under an index block that cannot be read is told and not killed" 'guest index save rc 1$'
