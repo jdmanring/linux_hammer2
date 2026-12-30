@@ -19,7 +19,7 @@ means to beat, and says which step here answers each place it is behind.
 
 ## At a glance
 
-The driver is at 1.0.191. 1.0 is met, and the work is 1.1: writes
+The driver is at 1.0.192. 1.0 is met, and the work is 1.1: writes
 through a cluster of two or three masters, under a lease one master
 holds. "What 1.1 still needs" below lists each of its criteria with what
 is left.
@@ -71,7 +71,7 @@ changelog has a row for each step.
 ## What 1.1 still needs
 
 1.1's criteria are under "1.1 Cluster writes under a lease" below. This
-is their state at 1.0.191, and the row commit of each increment updates
+is their state at 1.0.192, and the row commit of each increment updates
 the line its work moves.
 
 | # | criterion, short | state | what remains |
@@ -122,7 +122,7 @@ the line its work moves.
    lease note, a volume filled to its last block and the benchmark's own
    files turned up, ten rows from 1.0.176.
 8. Speed, before the maintainer looks at the release, its first versions
-   1.0.185 and 1.0.187 to 1.0.191: the whole
+   1.0.185 and 1.0.187 to 1.0.192: the whole
    driver
    read and profiled by area in several rounds, reads, writes, metadata,
    the cluster, processor time and whole operations. Every reading is on
