@@ -40758,3 +40758,201 @@ difference from leaving the `fsync` out of the line; it rests on the reading.
 driver of its first pass, so a writer is slowed only from its second on. With several
 writers on a slow disk more than an eighth goes to them, since a slowed write sleeps for
 a second at most.
+
+## A save beside programs that fill a slow disk, 2026-12-30
+
+The seventh speed series (1.0.192): commits under `src/` from `7ca0f26b` to `a379f73a`.
+Each change has a row in `p8-notes/speed/ledger.md`; its predictions stand above its
+readings in `p8-notes/speed/r190/n158/ask-expected.md` and
+`p8-notes/speed/three/ab36-expected.md`. No format changed.
+
+**What was wrong.** On a disk of 100 MB/s an `fsync(2)` of a 4 KiB file waited for 7 to
+26 s while other programs wrote (`phase73`, `phase76`). Four causes were found, one behind
+the other:
+
+- A commit sent everything that waited in the device's page cache: the blocks of other
+  programs' small files, compressed blocks, and the inodes of files no commit had yet.
+  30 to 139 MiB went ahead of a small save (`phase10`).
+- New data stood in memory up to the kernel's limit, half a minute of the disk's work,
+  and a commit that took a growing file had to write what it had grown by.
+- A commit took a file that a program wrote as fast as the disk once more each time it had
+  grown: six times, 100 MiB each, 6.1 s (`phase59`).
+- All that is new under one new directory is one group and goes in one commit.
+
+**What changed.** For 30 s after an `fsync(2)` on the volume:
+
+- A block that no table names yet, and one that holds inodes whose chain is not flushed,
+  carries a flag on its folio. A commit passes over it until its address is taken or its
+  inode is flushed (`2499eee0`).
+- Writeback that puts small files' blocks into the device's cache sends them on, in the
+  room every write has. The device keeps their places in a queue (`910e3654`).
+- A write past the size the last sync had waits, a second at most, while more than a
+  second of the disk's work of such data is unwritten; from half of that on it is sent
+  (`d331ee93`). A change below that size does not wait: 50,000 of them took 28 s in place of
+  0.4 in the form that counted them.
+- The files of a group too big for one batch are written ahead of its commit, and a round
+  a writer asked for leaves a small group with a fast growing file to the syncer's own
+  (`d42d364b`).
+- A write to a file waits while a commit takes what that file has grown by, a second at
+  most (`050228de`).
+- One writer at a time reads the disk's speed (`a379f73a`), see the review below.
+
+Without a program that saves nothing of this is in force.
+
+Three smaller changes came first: the flusher's writes say that they are in the background
+and a request somebody waits for passes the kernel's writeback throttle (`7ca0f26b`,
+`1b7dd043`; neither gave more saves in its own reading), less is under way at the disk while
+programs save (`24c18b19`), and the second try of the compression reaches further for text
+(`99bc7742`). `script/hammer2-recompress.py` (`3f72e5c0`) stores files again by zlib under a
+write lease, by writing their own bytes over them: 300 libraries went from 233,788 to
+154,526 KiB and 1,200 source files from 26,192 to 16,465, with the same bytes and times; a
+cold read of what zlib stored takes 9.6 times the processor's work of LZ4's
+(`p8-notes/speed/recomp/`).
+
+**What it does.** Against 1.0.191's driver and ext4, 100 MB/s, three rounds (`phase77`).
+
+| load | | 1.0.191 | 1.0.192 | ext4 |
+|---|---|---|---|---|
+| a big new file and 200,000 small ones | slowest save | 9.6 to 18.7 s | 1.16 to 1.29 s | 3.6 to 6.9 s |
+| | median save, by round | 0.24 ms, 427 ms, 333 ms | 41 ms | 7 to 8 ms |
+| | the small files take | 23.5 to 25.3 s | 13.7 to 14.1 s | 19.5 to 21.9 s |
+| | the big file's rate | 76 to 78 MB/s | 67 to 68 MB/s | 74 to 81 MB/s |
+| | in memory at the end | 426 to 457 MiB | 1 to 2 MiB | 248 to 272 MiB |
+| four programs that make 4 KiB files | slowest save | 4.3 to 5.9 s | 1.30 to 1.51 s | 0.11 to 0.16 s |
+| | files a second, with the sync | 14,640 | 15,330 | 17,630 |
+| | longest wait of a file | 4.1 to 6.1 s | 1.67 to 1.71 s | 0.15 to 0.17 s |
+
+The big file's lower rate is the price a copying program sees: 1.0.191 counts what still
+stands in memory. Of the big file 101 % of 1.0.191's was on the disk at the end. On the
+small files ext4 is ahead in every row.
+
+On a fast disk (`ab44`, eight rounds against the build ahead of the five commits) one row misses its
+bound of 5 %: a `sync(2)` after 20,000 new files takes 44 ms in place of 36 when a program called
+`fsync(2)` in the last 30 s, and making the files with that sync 318 ms in place of 312. Where nothing
+called it the two are level (`ab45`, 119.8 and 119.1 ms). Appends of 4 KiB cost 3.4 % more, 0.06 us
+each. One saved small file, big writes and overwrites are level.
+
+The other slow-disk loads were read against the build ahead of the five commits
+(`j5`, `phase70` to `phase76`); the slowest save was 0.07 to 2.64 s where that build's took
+up to 26. Files of 512 KiB written without a pause are 6.7 % behind it (`phase74`) and stay
+an open item. A program that makes new data beside one that saves can wait up to 1.7 s for a
+single write.
+
+**Forms that were built and refused.** The ledger's entries for N172 hold them with their readings. Thirteen
+were refused by the slowest save alone (`k1` to `w16`); a limit on all new data (`z7`)
+passed there and was refused on a fast disk, where an overwrite took 4.3 times as long; the
+first form with the inodes' blocks held back (`qf`) marked them by a flag that every block of
+the device's cache carries, so that nothing was sent ahead.
+
+**Controls.** Each is the module with one guard taken out.
+
+| guard | what failed |
+|---|---|
+| a block named by a table is sent by the commit | the step `twin`: 3 checks, on KASAN (of 59) and debug (of 57) |
+| the mark is taken back before the volume step | the steps `twin` and `append`: 4 checks, on both |
+| an inode's block goes with its flush | every step that makes or removes a file: 13 on KASAN, 20 on debug |
+| the count of growth after a truncation | `count1`, `count2`: 12 for 4 MiB and 8 for 2, on debug |
+| the write lease of the recompression | 6 of 13 of the step `store` of `compress.sh`, on debug |
+
+**Three faults older than this version.** The test run on the tree before `41ee8e2f` did not end: the
+`record` arm of `commit-group.sh` on KASAN stood until its limit of 90 minutes (`t192-rec`). Its procedure,
+repeated with 500 MiB of the guest's memory locked away, stopped again in the twelfth round (`cyc-a2`), and
+the dump has the cause. Looking for it led to two more:
+
+- `mapping_read_folio_gfp()` answers `EINTR` to a task that was killed, while the read goes on. `hammer2_bread()`
+  gave that to the core as a failed read. A program killed in its `fsync(2)`, on a volume whose metadata
+  memory pressure had taken out, so put the volume in error; the test build stopped there with its locks
+  held. The initial import has it, by `read_mapping_folio()`. The read is waited for now.
+- Behind it, `hammer2_chain_modify()` puts the buffer of a chain that never had one when the block of a new inode
+  cannot be read. The program is killed in the kernel and the directory stays locked, on any read error and, by
+  reading, in a build as it is installed. DragonFly and the BSD ports have the same lines. `hammer2_io_putblk()` takes it.
+
+- `hammer2_chain_modify()` gives a block that is changed its new place, and reads the old one after that. When the
+  read failed the block stayed marked as changed at the new place, where nothing had been written, and the next load
+  took what lay there without its check code. The freemap's leaves go round eight places, so there it was an older map:
+  blocks in use were given out again and written over. One failed read at that moment was enough, and through the first
+  fault so was a killed save. It showed on the run at `41ee8e2f` as one block of a file that fails its check
+  (`kill/n192-refused.fsck`). The block goes back to the place it had now. The initial import, DragonFly and the BSD
+  ports have the lines.
+
+That `t192-rec` was stopped by the first is an inference, and what is left of its console fits it
+(`p8-notes/speed/r192/fleet/rec-stop/artix-s6-h2d.log.*`): from some 170 s on, where the load ended, a save
+and four tasks that reclaim memory spin on the locks of blocks in memory. The kernel is marked as one in which a task
+has died, and none of the other four waits for the lock the save waits for. The part that would show the death itself was turned over.
+
+| what | the module before `41ee8e2f` | one change left out | `41ee8e2f` |
+|---|---|---|---|
+| 30 programs killed in a save, 20 reads a second (`commit-group.sh`, `killed`) | does not end: 2 of 2 debug, 2 of 2 KASAN | without the wait: 28 reads given up, that check alone fails (`kfw5`) | 0 reads given up, 28 and 26 killed at work (`kf5`, `kfk5`) |
+| a file whose inode's block cannot be read (`refused-writes.sh`) | not run | without the test for a missing buffer: exit 137, NULL at 0xc8 (`gn2`) | `EIO`, the volume unmounts and checks clean (`n192-refused`; the part alone `gp1`, `gpk1`) |
+| the procedure that stopped | round 12 (`cyc-a2`) | not run | its whole 90 minutes, no read given up (`cyc-f1`) |
+
+The third, by the step `moved` of `commit-group.sh`: in sixteen rounds the disk fails for the length of one create, and in
+half of them the leaf's new place is what cannot be read (`p8-notes/speed/r192/moved`).
+
+| build | `41ee8e2f` | `20d6e5d9` |
+|---|---|---|
+| debug | does not end, 2 of 2 (`mv8`, `mv9`): no room in an index block, and the test build stops | 8 leaves met, 0 of 104 files wrong, sound: 4 of 4 (`mf1` to `mf4`) |
+| KASAN | does not end, 1 of 1 (`mvk8`) | the same, 1 of 1 (`mfk1`) |
+| debug without assertions | the device in error, two index blocks that fail their check, an unmount that does not end (`mp1`) | the same, 1 of 1 (`mpf2`) |
+| release | does not end, 3 of 3 (`mr1` to `mr3`) | the same, 1 of 1 (`mrf3`) |
+
+Two runs of the release build and one without assertions (`mrf1`, `mrf2`, `mpf1`) are void: the step looked for the error's
+line as only a debug build prints it.
+The unmount that does not end is a fault of its own and is left open (`p8-notes/speed/ledger.md`, N182): a block taken out of
+the tree that is in error and has others under it in memory is flushed and dropped again without end. It was met on
+a volume already damaged. DragonFly and the BSD ports have the same loop.
+
+One review of the first two changes (`p8-notes/speed/r192/kill/review.md`) had two findings called blocking. The first misread the
+lookup of a folio under read; the second, that the wait heeds no signal, is what the change is for, and is how
+ext4 and xfs read metadata. One review of the third (`moved/review.md`) had two as well: the first overlooked that the caller
+tests the error first; the second wants a total of what the freemap gave out to be taken back, and it is right as it is,
+since the block is gone until a bulkfree. No line changed for either (`review-dispositions.md` beside each).
+
+**Power cuts.** `commit-group.sh`, the steps and four rounds of load with a power cut each: 83 checks on the
+debug kernel and 85 on KASAN, 0 failed. Its recorded arm on the KASAN kernel: 46,010 changes were
+acknowledged and no call failed, and the volume was sound after each of the 2,406 volume headers of
+37,564 recorded writes (`p8-notes/refused/par/n192-group.out`, `n192k-group.out`, `n192-rec.out`).
+`rename-cut.sh` on KASAN: 12 cuts, 1,268 acknowledged renames, none missing.
+
+**The runs.** All of them at `20d6e5d9`, the driver as it ships. On single guests (`p8-notes/refused/par/n192*.out`):
+`compress.sh` 28 checks and `growfs.sh` 11 on both kernels, `big-folio.sh` 41 on debug and 42 on
+KASAN, `refused-writes.sh` 77 on debug, 0 failed. Three of the counts differ from those predicted
+(29, 84 and 86, 76): the predictions were added up wrong, and the names of the checks are those of
+the runs before and the new steps'.
+
+On the guests' fleet 53 jobs, 1.0.191's 51 and `overtake` on both kernels, in two halves
+(`p8-notes/speed/r192/fleet/run-a` and `run-b`, predictions in `p8-notes/speed/r192/fleet/expected.md`).
+51 read as predicted. `f4-term` could not run, since the other half had the DragonFly guest.
+`long-kasan` failed 2 of its 39 checks: the kernel printed another line in the middle of the one the
+check reads. Both ran again by themselves and passed (`run-c`: `f4-term` 0 failures, `long-kasan` 39
+checks, 0 failed). The jobs hold upstream's xfstests on dm-flakey on both kernels and the quick group
+on the debug kernel, power cuts, a full volume, the synchronization and quorum cells, the lease's
+cells on two and three machines, `fuzz-mount.sh`, `storm.sh` and the media exchanged with DragonFly.
+
+The runs at `f780e276` and `41ee8e2f`, before the older faults were fixed, are kept beside them under
+those names.
+
+**Each request failed in turn.** `script/fault-sweep.sh` is new. It fails the first disk request of an
+operation, then its second, until none is left, does the same with allocations, and kills the program a
+millisecond later each time. Seventeen operations, on the driver as it ships
+(`p8-notes/speed/r193/sweep/`, predictions in `expected.md` there): 0 checks failed with requests and with
+allocations on the KASAN kernel (`sw3-tip`, `sw4-mem`, `sw5-mem`, `sw7-mount`), and 156 checks, 0 failed, in
+all three arms on a kernel that counts the lines run (`one-fault-sweep`). `sw5-mem` ended as could-not-run at
+its last operation, the mount, which makes more allocations than that script allowed rounds; `sw7-mount` is
+that operation again.
+The module before `20d6e5d9` fails 33 of 104 checks (`sw3-ki1`). The one before `41ee8e2f` loses three files
+it had answered for in the first round of a killed save (`sw6-t192`). The sweep reaches what the operation's
+own task asks for, so a request of the flusher or of another host is not failed.
+
+**The review** (`p8-notes/speed/r192`). One independent reading of the five commits, with
+nine findings called blocking. Each was read at its lines; one of the report's fifteen
+holds: two writers that read the disk's speed at one moment could store a value far too
+high, which stayed until the unmount and switched the limit off. Both readings of that shape
+go under one lock now. No run drives it.
+The five commits ahead of them, `7ca0f26b` to `3f72e5c0`, had a reading of their own
+(`review-five.md`): no fault in the driver, and one sentence for the user guide, that a
+recompression which is killed may leave the file's new setting behind.
+
+**What these runs do not show.** The limit counts data past the last sync's size alone. The
+best speed ever read is kept until the unmount, so a disk that becomes slower for good is
+given more than a second of work.
