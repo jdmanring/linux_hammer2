@@ -55,6 +55,10 @@ harder to keep.
 
 ## Before sending
 
+`sh script/pre-push-check.sh` runs all of these but the two that need a virtual
+machine, `test-fixtures.sh` and `test-enospc.sh`, and says at its end what
+failed and what could not run. One by one:
+
     $ bash script/test-inventory.sh
     $ bash script/test-citations.sh
     $ bash script/test-history.sh
@@ -100,6 +104,13 @@ present or `CHECKPATCH` pointed at one.
 
 Every gate exits 2 when the instrument itself could not run, which is
 not a failure and must not be recorded as one.
+
+## Sending
+
+Open a pull request against `main` at
+<https://github.com/jdmanring/linux_hammer2>. Its template asks which port you
+followed and how the change was checked. One change goes into one pull request.
+A security problem does not go there: see [SECURITY.md](SECURITY.md).
 
 ## Licensing
 

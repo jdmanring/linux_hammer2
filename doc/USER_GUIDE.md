@@ -6,8 +6,9 @@ the userland is [hammer2-utils](https://github.com/kusumi/hammer2-utils)
 (`newfs_hammer2`, `hammer2`, `fsck_hammer2`). Use scratch media: the
 port is not yet recommended for data you cannot restore.
 
-[GLOSSARY.md](GLOSSARY.md) explains the words, and
-[KERNEL_MESSAGES.md](KERNEL_MESSAGES.md) the lines of the kernel log.
+[GLOSSARY.md](GLOSSARY.md) explains the words. For a line of the kernel log,
+search [KERNEL_MESSAGES.md](KERNEL_MESSAGES.md): it says what each one means
+and what to do.
 
 ## Build, load, format, mount
 
@@ -15,20 +16,27 @@ The module builds on Linux 7.4 or newer and refuses an older kernel at
 compile time; 1.0.168 is the last version that builds on 7.3.
 
 ```sh
-make && sudo make install
+make && make install
 sudo modprobe hammer2
 truncate -s 8G scratch.img
 newfs_hammer2 -L TEST scratch.img
-sudo losetup -f --show scratch.img
-sudo mount -t hammer2 /dev/loop0@TEST /mnt
+dev=$(sudo losetup -f --show scratch.img)
+sudo mount -t hammer2 "$dev@TEST" /mnt
 ```
 
-`losetup` prints the device it chose. A PFS is mounted by its label,
-with the source written `<device>@<label>`. A mount that names no PFS asks for `DATA`, which
-`newfs_hammer2` creates only when it is given no `-L`, so after the
-format above name `@TEST`. Add
-`-o ro` to read without writing; `mount -o remount,rw` goes the other
-way. A volume DragonFly made mounts the same way.
+`newfs_hammer2` may print `HAMMER2 VFS not loaded, cannot get version info`. The
+volume is made all the same.
+
+`dev` holds the loop device that `losetup` chose, `/dev/loop0` for example. The
+commands below use it, so keep the same shell. For a disk, use its name in
+place of `$dev` and leave `losetup` out.
+
+What is mounted is a PFS, one file tree of the volume, and the part after `@` is
+its label. Always give the label. A mount without one asks for a PFS named
+`DATA`, which a volume made with `-L` does not have.
+
+`-o ro` mounts for reading alone, and `mount -o remount,rw` turns that into
+read-write. A volume made by DragonFly mounts the same way.
 
 ## The `hammer2` utility
 
@@ -42,20 +50,30 @@ given and needs none.
 ```sh
 sudo hammer2 -s /mnt pfs-list
 sudo hammer2 -s /mnt pfs-create WORK
-sudo mount -t hammer2 /dev/loop0@WORK /mnt/work
+sudo mkdir -p /mnt/work
+sudo mount -t hammer2 "$dev@WORK" /mnt/work
 ```
 
 ## Snapshots
 
 ```sh
 sudo hammer2 -s /mnt snapshot /mnt before-upgrade
-sudo mount -t hammer2 /dev/loop0@before-upgrade /mnt/snap
+sudo mkdir -p /mnt/snap
+sudo mount -t hammer2 "$dev@before-upgrade" /mnt/snap
+```
+
+The snapshot is mounted at `/mnt/snap` now, and can be read and changed. To
+delete it, unmount it first:
+
+```sh
+sudo umount /mnt/snap
 sudo hammer2 -s /mnt pfs-delete before-upgrade
 ```
 
-What a program stored in a file mapped into its memory before the call is in
-the snapshot, and what it stores after the call is not. A program that keeps
-several files in step has to pause around the call itself.
+The snapshot holds everything written before the command, what a program stored
+through a mapped file included, and nothing written after it. The snapshot
+does not wait for a program that is in the middle of changing several files:
+stop such a program, or have it pause, while the command runs.
 
 A snapshot is a PFS of its own and mounts by its label. Deleting one
 returns its space only after the bulkfree scan has run twice:
@@ -108,8 +126,12 @@ Compression is set per directory and applies to what is written below
 it afterwards; there is no mount option for it.
 
 ```sh
-sudo hammer2 setcomp lz4 /mnt/logs      # or zlib, autozero, none
+sudo mkdir -p /mnt/logs
+sudo hammer2 setcomp lz4 /mnt/logs
 ```
+
+The methods are `lz4`, `zlib`, `autozero`, which stores blocks of zeros as
+nothing and leaves the rest as it is, and `none`.
 
 `lz4` is the fast one and the default. `zlib` takes less room and more
 processor time: worked out for 1,500 programs and libraries, `zlib` stores
@@ -120,7 +142,8 @@ way DragonFly reads the result.
 
 What is stored already stays as it is. For files that are read rarely and
 changed never, `script/hammer2-recompress.py` writes a file over itself by
-another method:
+another method. In the folder of this repository, with `/mnt/archive` for the
+folder that holds the files:
 
 ```sh
 sudo find /mnt/archive -type f -exec script/hammer2-recompress.py zlib:6 {} +
@@ -156,13 +179,14 @@ and remove the original before writing to it again.
 
 A second PFS created with the first's cluster id joins its cluster, and
 the synchronization thread keeps a SLAVE equal to its MASTER. This is
-the sequence `script/cluster-sync.sh` runs, with the master on `vdb` and
-the slave on `vdc`:
+the sequence `script/cluster-sync.sh` runs, as root, with the master on `vdb`
+and the slave on `vdc`, each formatted with `newfs_hammer2 -L ROOT`:
 
 ```sh
+mkdir -p /mnt/m /mnt/cl /mnt/s
 mount -t hammer2 /dev/vdb@ROOT /mnt/m
 hammer2 -s /mnt/m pfs-create CL
-clid=$(hammer2 -s /mnt/m pfs-list | awk '$3 == "CL" { print $2 }')
+clid=$(hammer2 -s /mnt/m pfs-clid CL)
 mount -t hammer2 /dev/vdb@CL /mnt/cl
 mount -t hammer2 /dev/vdc@ROOT /mnt/s
 hammer2 -s /mnt/s -t SLAVE -u "$clid" pfs-create CL
@@ -278,36 +302,278 @@ unmounted on every host, since a term keeps the value it was won with,
 and write it in `/etc/modprobe.d` on every host. Set in `/sys` alone it
 is lost at the next boot, and that host then grants no term.
 
+### Connecting two hosts, step by step
+
+For a trial on scratch disks. It ends with a file written on host A and read
+on host B. What you need:
+
+- the module loaded on both hosts, and `/dev/vdb` as an empty scratch disk on
+  each. The first step erases it;
+- on both hosts the `hammer2` programs, `keyctl` from keyutils, and `tlshd`
+  from ktls-utils running, since a lease needs a link with a key.
+  [PACKAGING_NOTES.md](PACKAGING_NOTES.md) says what the kernel needs;
+- two small programs of this repository. `h2service` writes the rows and
+  opens the link. It only calls out and never answers a call, so a relay,
+  `h2loop`, stands between the hosts. It can run on one of them. Both programs
+  were written for the tests, and there is no finished tool yet.
+
+Run everything as root. Each step names the host it runs on, and one shell on
+each host is used from beginning to end. `192.0.2.1` stands for the address of
+host A, and port 7000 has to be open there.
+
+1. Build the two programs in this repository, and copy both to `/root` on both
+   hosts:
+
+   ```sh
+   # in the repository
+   cc -static -O2 -Isrc/sys/fs/hammer2 -o h2service test/h2service.c
+   cc -static -O2 -o h2loop test/h2loop.c
+   ```
+
+2. Make a volume on each host. This erases the disk:
+
+   ```sh
+   # host A and host B
+   newfs_hammer2 -L ROOT /dev/vdb
+   mkdir -p /mnt/root /mnt/cl /root/peers
+   mount -t hammer2 /dev/vdb@ROOT /mnt/root
+   ```
+
+3. Make the PFS that will be shared, on host A. Give it its first file, so that
+   host A is the first writer. The last command prints the cluster id:
+
+   ```sh
+   # host A
+   hammer2 -s /mnt/root pfs-create CL
+   mount -t hammer2 /dev/vdb@CL /mnt/cl
+   echo first > /mnt/cl/first
+   umount /mnt/cl
+   id=$(hammer2 -s /mnt/root pfs-clid CL)
+   echo "$id"
+   ```
+
+4. Make the member on host B, empty, with the id that host A printed:
+
+   ```sh
+   # host B
+   id=THE-ID-FROM-HOST-A
+   hammer2 -s /mnt/root -t MASTER -u "$id" pfs-create CL
+   ```
+
+5. Make the key on host A, and copy the file to the same place on host B over
+   a safe way, `scp` for example:
+
+   ```sh
+   # host A
+   umask 077
+   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /root/h2.key
+   ```
+
+6. Load the key on both hosts:
+
+   ```sh
+   # host A and host B
+   modprobe nvme-keyring
+   ring=$(keyctl newring hammer2-tls @u)
+   keyctl setperm $ring 0x3f1b0000
+   key=$(keyctl padd psk h2-pair $ring < /root/h2.key)
+   keyctl setperm $key 0x3f0b0000
+   ```
+
+7. Write the row that names the other host. Both rows carry the relay's
+   address, which is host A's here. The empty file `peer.pub` admits the peer
+   of that label:
+
+   ```sh
+   # host A and host B
+   touch /root/peers/peer.pub
+   /root/h2service add /mnt/root --clid "$id" --label peer --path span:192.0.2.1:7000
+   sync -f /mnt/root
+   ```
+
+8. Mount the shared PFS read-only on both hosts, which makes both of them
+   replicas:
+
+   ```sh
+   # host A and host B
+   mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
+   ```
+
+9. Start the relay, and call from host A, then from host B within ten
+   seconds:
+
+   ```sh
+   # host A
+   setsid /root/h2loop --relay 7000 --raw 1 > /root/h2loop.log 2>&1 &
+   sleep 1
+   /root/h2service dial /mnt/root --keys /root/peers --tls-role server --tls-keyring $ring --tls-key $key
+   ```
+
+   ```sh
+   # host B
+   /root/h2service dial /mnt/root --keys /root/peers --tls-role client --tls-key $key
+   until dmesg | grep 'remote element CL registered'; do sleep 1; done
+   ```
+
+   The last command waits until host B has found host A, a second or two. The
+   next step fails with `Transport endpoint is not connected` before that. If
+   the line does not come within a minute, look for `cluster link refused` in
+   both logs.
+
+10. Make host A the writer, and write:
+
+    ```sh
+    # host A
+    mount -o remount,rw /mnt/cl
+    echo hello > /mnt/cl/hello
+    sync -f /mnt/cl
+    ```
+
+    `sync` returns when host B has the file.
+
+11. Read it on host B:
+
+    ```sh
+    # host B
+    cat /mnt/cl/first /mnt/cl/hello
+    ```
+
+    It prints `first` and `hello`.
+
+12. End the trial:
+
+    ```sh
+    # host A and host B
+    umount /mnt/cl
+    umount /mnt/root
+    ```
+
+    ```sh
+    # host A
+    pkill h2loop
+    ```
+
+### Connecting two hosts again after a restart
+
+A link does not come back by itself, and the kernel forgets the key at a
+restart. The volume, the rows and the file `peer.pub` stay. These steps are for
+host B restarted, and host A the writer until then. Without its peer host A
+cannot save: ten seconds after the link is gone it loses its turn as the writer,
+and `/mnt/cl` answers `EIO` there until it is mounted again.
+
+1. End what is left of the old link on host A:
+
+   ```sh
+   # host A
+   umount /mnt/cl
+   pkill h2loop
+   ```
+
+2. Load the key on host B, and mount:
+
+   ```sh
+   # host B
+   modprobe nvme-keyring
+   ring=$(keyctl newring hammer2-tls @u)
+   keyctl setperm $ring 0x3f1b0000
+   key=$(keyctl padd psk h2-pair $ring < /root/h2.key)
+   keyctl setperm $key 0x3f0b0000
+   mount -t hammer2 /dev/vdb@ROOT /mnt/root
+   mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
+   ```
+
+3. Mount on host A, start the relay and call. `$ring` and `$key` are from
+   step 6 of the first time; `keyctl show @u` prints both numbers:
+
+   ```sh
+   # host A
+   mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
+   setsid /root/h2loop --relay 7000 --raw 1 > /root/h2loop.log 2>&1 &
+   sleep 1
+   /root/h2service dial /mnt/root --keys /root/peers --tls-role server --tls-keyring $ring --tls-key $key
+   ```
+
+4. Call from host B within ten seconds, and wait for the link:
+
+   ```sh
+   # host B
+   /root/h2service dial /mnt/root --keys /root/peers --tls-role client --tls-key $key
+   until dmesg | grep 'remote element CL registered'; do sleep 1; done
+   ```
+
+5. Make host A the writer again:
+
+   ```sh
+   # host A
+   mount -o remount,rw /mnt/cl
+   echo again > /mnt/cl/again
+   sync -f /mnt/cl
+   ```
+
+If host A was the one that restarted, unmount `/mnt/cl` on host B and mount it
+read-only again. Do step 2 on host A, where it does the mounts of step 3 as
+well, and go on with the relay. The log of host B still has the line of the
+earlier link, so the wait in step 4 ends at once: give the link a few seconds
+before step 5.
+
 ### Adding, removing and replacing a member
 
-Change the members one at a time, and finish one change before the next:
+Change the members one at a time, and finish one change before the next.
+The writer keeps its cluster mounted unless a step says otherwise.
 
-- To add one, write the rows on every device, the writer's host first and
-  the new member's included, then dial the new member's links. Wait for
-  the new member's kernel log to say `holds the tree of term N whole`. An
-  `fsync` on the writer that returns 0 does not show it, since another
-  member may have answered.
-- To take one out of three or more, end its links: on its host unmount
-  every PFS of that volume and mount it again without dialing. Deleting a
-  row or revoking a key ends no link that is up. Then write a new file on
-  the writer and see its `fsync` return 0. An `fsync` with nothing new to
-  commit is no test: the member's own earlier answer can satisfy it. On its own host turn its rows into no master's,
-  which takes its vote away for good:
-  `h2service add MNT --copyid N --type none --clid UUID --label L --path span:HOST:PORT`. Delete its rows on
-  the hosts that stay and revoke its keys there.
-- To replace one of three or more, take the old one out, wait a minute,
-  and then add the new one. A save that was waiting has ended by then, and
-  cannot count the old host and the new one as two.
-- To replace one of two, whichever was the writer, leave the row the
-  other host has for it alone. The one that stays holds every
-  acknowledged write, and no majority forms without it. Unmount the old
-  host's volume first if it still runs: while its link is up it can answer
-  for the new one. Unmount the staying host's cluster and mount it
-  read-only, revoke the old host's key there and install the new one's,
-  give the new host a blank PFS of the cluster and its own row, and dial.
-  Mount the staying host's cluster read-write again, which the new
-  member's vote allows, and wait for the new member's log to say that it
-  holds the tree.
+**To add one:**
+
+1. Write the rows on every device, the writer's host first and the new
+   member's included.
+2. Dial the new member's links.
+3. Wait for the new member's kernel log to say `holds the tree of term N
+   whole`. An `fsync` on the writer that returns 0 does not show it, since
+   another member may have answered.
+
+**To take one out of three or more:**
+
+1. End its links: on its own host unmount every PFS of that volume and
+   mount it again without dialing. Deleting a row or revoking a key ends no
+   link that is up.
+2. Write a new file on the writer and see its `fsync` return 0. An `fsync`
+   with nothing new to commit is no test: the member's own earlier answer
+   can satisfy it.
+3. On its own host turn its rows into no master's, which takes its vote
+   away for good:
+
+   ```sh
+   h2service add MNT --copyid N --type none --clid UUID --label L --path span:HOST:PORT
+   ```
+
+4. Delete its rows on the hosts that stay, and revoke its keys there: remove
+   the file `LABEL.pub` from the folder given with `--keys`, and take its key
+   out of the kernel with `keyctl unlink KEY RING`.
+
+**To take out a host that is dead,** one of three or more. Nothing runs on
+that host, and its links have ended by themselves:
+
+1. Write a new file on the writer and see its `fsync` return 0.
+2. On the hosts that stay, delete the dead host's rows and revoke its keys, as
+   in step 4 above.
+3. Should the host ever start again, do not dial from it. Delete its PFS and
+   its rows first.
+
+**To replace one of three or more,** take the old one out, wait a minute,
+and then add the new one. A save that was waiting has ended by then, and
+cannot count the old host and the new one as two.
+
+**To replace one of two,** whichever was the writer, leave the row the
+other host has for it alone. The one that stays holds every acknowledged
+write, and no majority forms without it.
+
+1. Unmount the old host's volume if it still runs. While its link is up it
+   can answer for the new one.
+2. On the host that stays, unmount the cluster and mount it read-only.
+   Revoke the old host's key there and install the new one's.
+3. Give the new host a blank PFS of the cluster and its own row, and dial.
+4. Mount the staying host's cluster read-write again, which the new
+   member's vote allows.
+5. Wait for the new member's log to say that it holds the tree.
 
 The kernel counts members and cannot tell one from another. With an old
 member's keys still good, or a blank member added before the others had
@@ -464,7 +730,9 @@ and two numbers to the kernel log; one that had nothing to do writes no such
 line. If a volume was ever mounted with that line, or the log is gone, run this once under 1.0.182 or later, before
 anything large is written:
 
-    hammer2 bulkfree /mnt
+```sh
+sudo hammer2 bulkfree /mnt
+```
 
 It reads the whole volume and marks what is in use. On a test volume it saved
 every file, where writing without it lost some. It cannot bring back a file
@@ -478,7 +746,9 @@ program closes it. If the power fails in between, or in the moment after an
 ordinary remove, the file is on the volume with no name, and its blocks count
 as in use. A bulkfree finds such files and removes them:
 
-    hammer2 bulkfree /mnt
+```sh
+sudo hammer2 bulkfree /mnt
+```
 
 The kernel log says how many it removed, and two more runs give their space
 back. It takes them from every filesystem of the volume that is mounted for
@@ -497,6 +767,10 @@ read-write is refused as well. The same step runs, and can refuse, when a
 second filesystem on the volume is the first to be mounted for writing.
 
 ### When the disk loses a write
+
+This is about the line `a write failed`. The line `device in error, see the
+message above` is another case, a fault of the module, and
+[KERNEL_MESSAGES.md](KERNEL_MESSAGES.md#a-disk-fault-or-a-damaged-block) says what to do.
 
 A write the disk answers with an error stops the volume. The kernel log says
 "a write failed", nothing more is saved, and every `fsync` answers `EIO`, one
@@ -584,8 +858,14 @@ accepted.
 ## Checking a volume
 
 ```sh
-sudo umount /mnt
+sudo umount -R /mnt
 fsck_hammer2 scratch.img
+echo $?
 ```
 
-`fsck_hammer2` is offline only; nothing scrubs a mounted volume yet.
+The last line is 0 when the volume is sound. It is 1 when a block is damaged, and
+a line with `Bad` and the name of the check, `HAMMER2_CHECK_XXHASH64` for
+example, stands above it for each such block. `fsck_hammer2` repairs nothing.
+
+`umount -R` takes the other PFSs mounted below `/mnt` with it. `fsck_hammer2`
+works on an unmounted volume only; nothing scrubs a mounted volume yet.

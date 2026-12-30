@@ -21,8 +21,12 @@ means to beat, and says which step here answers each place it is behind.
 
 The driver is at 1.0.192. 1.0 is met, and the work is 1.1: writes
 through a cluster of two or three masters, under a lease one master
-holds. "What 1.1 still needs" below lists each of its criteria with what
-is left.
+holds.
+
+1.1 is not released. The code of its cluster stages is built. Left are
+the speed work, one more run of the failure matrix, the closing audit,
+and the maintainer's own look at the release. "What 1.1 still needs" below lists each
+criterion with what is left of it.
 
 | version | stage | milestone | state |
 |---|---|---|---|

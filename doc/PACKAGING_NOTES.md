@@ -100,9 +100,9 @@ These are this port's own:
 
 A build with a test flag (`doc/ARCHITECTURE.md`, "Build knobs") adds
 the fault and probe parameters the fleet scripts of
-`doc/README.testing.md` set and read, and they are not listed here. No
-gate compares this section with the source:
-`ls /sys/module/hammer2/parameters` on a loaded module is the list.
+`doc/README.testing.md` set and read, and they are not listed here. For the
+list of your own build, run `ls /sys/module/hammer2/parameters` with the module
+loaded.
 
 ## Root on HAMMER2
 

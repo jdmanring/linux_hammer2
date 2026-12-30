@@ -14,7 +14,9 @@ come first, then those of a cluster, of the source and of the tests.
 | copy-on-write | a changed block is written to a new place, and the old one stays until a bulkfree finds that nothing uses it |
 | dedup | a block equal to one that is on the volume already is not written again; both files refer to one block |
 | emergency mode | blocks may be changed in place. For making room on a volume too full to remove a file. A power loss in this mode can damage the volume |
+| `fsck_hammer2` | the program that reads an unmounted volume and names its damaged blocks. It repairs nothing |
 | freemap | the map on the disk of which blocks are free |
+| growfs | `hammer2 growfs`: makes a mounted volume as large as the device it lies on |
 | indirect block | a block that holds block references, where a file or directory has more than its inode can hold |
 | inode | the 1 KiB block that describes one file or directory. It holds the data itself when that is no more than 512 bytes |
 | label | the name of a PFS, the part after `@` in `/dev/sda1@LABEL` |
@@ -34,6 +36,7 @@ come first, then those of a cluster, of the source and of the tests.
 | copyinfo row | an entry in the volume header that names another member and where it is reached. `h2service add` writes one |
 | cut | the point up to which a member's copy is known to be whole |
 | element | one member's PFS as the driver sees it, each at its own index (`clindex`) |
+| `h2service` | the small program of this repository, `test/h2service.c`, that writes copyinfo rows and opens a link |
 | holder | the one master that may write now |
 | lease | the right to write, given for a short time and renewed. It is what keeps two hosts from writing at once |
 | link | the connection between two hosts of a cluster |

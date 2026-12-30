@@ -77,6 +77,7 @@ for each refusal.
 | `special device ... does not exist` | no volume has that label, or an image file was named in place of its loop device | `sudo dmesg` names which; use the device `losetup` printed |
 | `already mounted on` | each label can be mounted once | use the first mount, or mount a snapshot by its own label |
 | `Module hammer2 is in use` | a volume is still mounted | `sudo umount /mnt` first |
+| `HAMMER2 VFS not loaded, cannot get version info` | `newfs_hammer2` asks in a way that Linux does not answer | nothing: the volume is made all the same |
 | `hammer2 pfs-list` prints nothing | the tool was not told which volume | `sudo hammer2 -s /mnt pfs-list` |
 
 ## Do not

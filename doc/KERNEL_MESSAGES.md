@@ -6,13 +6,15 @@ its words, without the numbers and names in it.
 
 ## Reading a line
 
-    sudo dmesg | grep -iE 'hammer2|syncsnap|lease:'
+```sh
+sudo dmesg | grep -iE 'hammer2|syncsnap|lease:'
+```
 
 A line has one of three forms:
 
 - `hammer2: hammer2_recovery: freemap recovery ...`: the module, the function
-  that wrote the line, the text. A debug build adds the program and its process
-  number after the function's name.
+  that wrote the line, the text. A build with `HAMMER2_INVARIANTS=1` adds
+  the program and its process number after the function's name.
 - `hammer2: vda: a write failed ...`: the module and the text, with the device
   where there is one.
 - `HAMMER2: ...`, `syncsnap: ...` or `lease: ...`: the cluster code.
@@ -42,6 +44,8 @@ digits are added:
 | `00020000` | too few masters have the item |
 | `00040000` | timed out |
 | `00080000` | too few masters can be reached |
+
+The rare ones are in `src/sys/fs/hammer2/hammer2.h`, at `HAMMER2_ERROR_EIO`.
 
 ## The mount is refused
 
@@ -115,6 +119,14 @@ digits are added:
 | `remote ... monitored: the link did not prove its cluster` | the key of the link is not bound to that cluster | install the peer's key for this cluster |
 | `remote ... monitored: its PFS is mounted read-write` | a PFS that is written here without a lease takes no member from another host | mount it read-only first |
 | `a MASTER row for a cluster written here with no lease refused` | the same, met when the row is added | the same |
+| `remote ... monitored: no local element of its cluster` | a peer connected, and this volume has no PFS of that cluster | create the PFS with the cluster's id: [Connecting two hosts](USER_GUIDE.md#connecting-two-hosts-step-by-step) |
+| `remote ... monitored: cluster full` | a cluster has room for eight members | take one out first |
+| `remote element ... registered at clindex ...` | the link to another member works | nothing |
+| `remote element ... at clindex ... detached` | another member is gone, for the reason after the colon | see whether its host is up, and call again |
+| `no quorum possible` | too few masters answered for the operation | see which member is gone |
+| `cluster link refused: ... (status ...` | "the handshake failed": with `-13` on one host and `-110` on the other, their keys differ. `-110` alone: the other host did not answer in time | load the same key file on both hosts, and call from both within ten seconds |
+| `cluster link refused: ...` | the link was not taken, for the reason after the colon | with `TLS`, compare the keys of the two hosts and see that `tlshd` runs on both |
+| `cluster descriptor ... refused` | the number given with `cluster_fd=` is not a connected stream socket | give the descriptor of a connected TCP socket, or call with `h2service` |
 | `HM2 peer silent for ... ms, ending the link` | the other host stopped answering | check the host and the network. The link has to be dialed again |
 | `its remote_timeout_ms is ... and this member's ...` | the parameter differs between the hosts, so no writer is elected | set one value on all of them, with the cluster unmounted |
 | `it counts ... members and this device's rows ...` | the rows differ between the hosts, so no writer is elected | write the same rows on every host |
