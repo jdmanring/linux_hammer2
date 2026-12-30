@@ -4635,7 +4635,10 @@ again:
 		hprintf("chains left over after final sync "
 		    "vchain %08x fchain %08x\n",
 		    hmp->vchain.flags, hmp->fchain.flags);
-		KKASSERT(hammer2_dev_in_error(hmp));	/* XXX Linux: was 0 */
+		/*
+		 * XXX Linux: upstream asserts here.  A device in error leaves
+		 * them, and so does a block the flush could not read.
+		 */
 	}
 
 	hammer2_pfsfree_scan(hmp, 1);

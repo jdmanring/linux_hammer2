@@ -1336,6 +1336,14 @@ hammer2_chain_load_data(hammer2_chain_t *chain)
 	 */
 	bdata = hammer2_io_data(chain->dio, bref->data_off);
 
+	/*
+	 * XXX Linux: the block may have left the page cache since the chain
+	 * was tested, and come from the disk again.  DragonFly clears the flag
+	 * for a buffer it read (B_IOISSUED).
+	 */
+	if (chain->tested != chain->dio->birth)
+		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_TESTEDGOOD);
+
 	if (chain->flags & HAMMER2_CHAIN_INITIAL) {
 		/*
 		 * Clear INITIAL.  In this case we used io_new() and the
@@ -1374,11 +1382,11 @@ hammer2_chain_load_data(hammer2_chain_t *chain)
 			    "hammer2: block %016llx changed since its check\n",
 			    (long long)bref->data_off);
 #endif
-			atomic_set_int(&chain->flags, HAMMER2_CHAIN_TESTEDGOOD);
+			hammer2_chain_tested(chain);
 		} else if (hammer2_chain_testcheck(chain, bdata) == 0) {
 			chain->error = HAMMER2_ERROR_CHECK;
 		} else {
-			atomic_set_int(&chain->flags, HAMMER2_CHAIN_TESTEDGOOD);
+			hammer2_chain_tested(chain);
 			if ((chain->flags & HAMMER2_CHAIN_NOTTESTED) == 0)
 				hammer2_io_setgood(chain->dio, bref);
 		}
@@ -1865,6 +1873,15 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		if (chain->error)
 			return (chain->error);
 	}
+
+	/*
+	 * XXX Linux: nor is a block changed that was read and failed its check.
+	 * Upstream copies it, and the copy gets a check code that fits what is
+	 * wrong in it.
+	 */
+	if ((chain->error & (HAMMER2_ERROR_EIO | HAMMER2_ERROR_CHECK)) &&
+	    chain->data && (flags & HAMMER2_MODIFY_OPTDATA) == 0)
+		return (chain->error);
 
 	obref = chain->bref;
 	obytes = chain->bytes;
@@ -4113,8 +4130,8 @@ _hammer2_chain_delete_helper(hammer2_chain_t *parent, hammer2_chain_t *chain,
 		 * to remove the blockmap entry.
 		 */
 		KKASSERT(parent != NULL);
-		KKASSERT(parent->error == 0);
 		KKASSERT((parent->flags & HAMMER2_CHAIN_INITIAL) == 0);
+		/* XXX Linux: refuses a parent in error, upstream's assertion */
 		error = hammer2_chain_modify(parent, mtid, 0, 0);
 		if (error)
 			goto done;

@@ -430,6 +430,16 @@ blocks ahead of it
 - and, `XXX`, a table that takes the address of a data block says so to the
   block's folio (`hammer2_io_setnow()`)
 
+A chain outlives its block in the page cache, and the block read back is
+checked again: a dio draws a new number, `birth`, with each folio it takes in,
+a chain keeps the one it was tested with (`hammer2_chain_tested()`), and
+`hammer2_chain_load_data()` clears `TESTEDGOOD` where the two differ. DragonFly clears the flag for a buffer that came from the disk, by
+`B_IOISSUED`; the FreeBSD port left that out, and so did this one before
+1.0.193. `hammer2_chain_modify()` refuses a block that failed its check, where
+upstream copies it and gives the copy a check code that fits the damage:
+one damaged index block then lost 38 of 200 files, and `fsck_hammer2`, which
+had named the block before, called the volume sound.
+
 ## `hammer2_flush.c`
 
 - FreeBSD port, carried;
@@ -454,6 +464,13 @@ blocks ahead of it
   the parent's lock before it lets the child go;
 - and, `XXX`, the flush of an inode's chain says that its block goes with
   this commit (`hammer2_io_named()`)
+
+A chain that is being torn down and cannot be read, or whose parent cannot,
+is taken out of the flusher's hands by `hammer2_flush_scrap()`: nothing names
+its block any more. Upstream refuses it as it does a live one, it stays under
+its parent with its flags, and `hammer2_chain_lastdrop()` flushes the parent
+again without end. One unreadable index block over changes of a removed file
+was enough to keep a `sync` or an unmount from returning.
 
 ## `hammer2_cluster.c`
 

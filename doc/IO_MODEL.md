@@ -290,7 +290,7 @@ changes the filesystem, not the port.
 | `hammer2_disk.h:1279` | `HAMMER2_VOLUME_ICRCVH_SIZE` 65536 - 4 |
 | `hammer2_disk.h:454` | maximum radix 16, which is 64 KiB |
 | `hammer2_disk.h:236,254` | freemap leaf and node geometry in the 64 KiB slot |
-| `hammer2.h:718` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
+| `hammer2.h:720` | `HAMMER2_DEDUP_HEUR_SIZE`, a multiple of it |
 
 Bootstrap, being this port's page-cache strategy, and a different
 strategy would meet the same format.
@@ -300,7 +300,7 @@ strategy would meet the same format.
 | `hammer2_io.c:43-45` | one folio per `hammer2_io`, via a 64 KiB block size |
 | `hammer2_io.c:84` | the `BLK_MAX_BLOCK_SIZE` static assert |
 | `hammer2_io.c:98-107` | `hammer2_io_index()` assuming the mapping's minimum folio order |
-| `hammer2_io.c:150` | `hammer2_io_folio_check()`, which fails the I/O when a folio is shorter than the physical buffer |
+| `hammer2_io.c:153` | `hammer2_io_folio_check()`, which fails the I/O when a folio is shorter than the physical buffer |
 | `hammer2_os.h:75-87` | the version floor, 7.4, the kernel of record |
 | `test/contract/ctl-shrink-ceiling.h` | the control that shrinks the ceiling |
 

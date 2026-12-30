@@ -475,6 +475,27 @@ hammer2_volhdr_copy(hammer2_volume_data_t *dst,
 }
 
 /*
+ * Linux: takes a chain that is being torn down, and whose content or whose
+ * parent's cannot be read, out of the flusher's hands: nothing names its block
+ * any more, so nothing is written and the drop frees it.
+ */
+static void
+hammer2_flush_scrap(hammer2_chain_t *chain)
+{
+	atomic_set_int(&chain->flags, HAMMER2_CHAIN_DESTROY);
+	if (chain->flags & HAMMER2_CHAIN_MODIFIED) {
+		atomic_set_int(&chain->flags, HAMMER2_CHAIN_UNNAMED);
+		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
+		atomic_add_int(&hammer2_count_chain_modified, -1);
+		hammer2_pfs_memory_wakeup(chain->pmp, -1);
+		hammer2_io_dedup_delete(chain->hmp, chain->bref.type,
+		    chain->bref.data_off, chain->bytes);
+	}
+	atomic_clear_int(&chain->flags, HAMMER2_CHAIN_UPDATE |
+	    HAMMER2_CHAIN_BLKMAPPED | HAMMER2_CHAIN_BLKMAPUPD);
+}
+
+/*
  * This is the core of the chain flushing code.  The chain is locked by the
  * caller and must also have an extra ref on it by the caller, and remains
  * locked and will have an extra ref on return.  info.parent is referenced
@@ -713,6 +734,18 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		hammer2_chain_drop_unhold(chain);
 	}
 
+	/*
+	 * XXX Linux: what is torn down needs no content.  Upstream refuses it
+	 * below, the chain stays under its parent with its flags, and
+	 * hammer2_chain_lastdrop() flushes the parent again without end.
+	 */
+	if (((parent && parent->error) || chain->error) &&
+	    chain->parent == parent && (parent ?
+	    parent->flags : chain->flags) & HAMMER2_CHAIN_DESTROY) {
+		hammer2_flush_scrap(chain);
+		goto skipupdate;
+	}
+
 	/* Can't process if we can't access their content. */
 	if ((parent && parent->error) || chain->error) {
 		hprintf("chain error during flush\n");
@@ -907,6 +940,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 			 */
 			hammer2_chain_setcheck(chain, chain->data);
 			hammer2_io_setgood(chain->dio, &chain->bref);
+			hammer2_chain_tested(chain);
 			break;
 		case HAMMER2_BREF_TYPE_DIRENT:
 			/*
@@ -940,6 +974,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 				/* Can't be mounted as a PFS. */
 			}
 			hammer2_chain_setcheck(chain, chain->data);
+			hammer2_chain_tested(chain);	/* XXX Linux: as above */
 			hammer2_io_named(chain->dio);	/* XXX Linux */
 			break;
 		default:
@@ -1233,7 +1268,7 @@ hammer2_flush_recurse(hammer2_chain_t *child, void *data)
 		hprintf("lost child1\n");
 		goto done;
 	}
-	if (child->error) {
+	if (child->error && (parent->flags & HAMMER2_CHAIN_DESTROY) == 0) {
 		hprintf("child error %d during flush lock\n", child->error);
 		info->error |= child->error;
 		goto done;

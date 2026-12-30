@@ -357,6 +357,11 @@ that changes a name, a size or a count.
 - a file is made whose inode shares its device block with others while that
   block cannot be read, and must be refused with `EIO`, the program not
   killed;
+- an index block is in memory for the changes below it while its bytes have
+  left the page cache, and the disk then answers an error for it, or other
+  bytes, or errors for everything: the `sync` and the unmount must end, and
+  the damaged block must not be written on, so that every file is there once
+  its bytes are put back;
 - on a kernel with fault injection a directory, a file and a link are made
   with no memory for the inode, and must leave no name.
 
@@ -3776,7 +3781,7 @@ The reading the run now takes is a `print_backtrace()` at the
 Those named the producer where two readings of `create_indirect`'s own radix
 prints had cleared it: `hammer2_chain_create_indirect()` builds a new
 indirect block and inserts it into its parent at
-`hammer2_chain_create_indirect()` `hammer2_chain.c:4878` without checking
+`hammer2_chain_create_indirect()` `hammer2_chain.c:4895` without checking
 the block fits the parent's keyspace, and the block's radix is sized to hold
 its own contents with no view of the parent.
 

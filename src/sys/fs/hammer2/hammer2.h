@@ -170,6 +170,7 @@ struct hammer2_io {
 	uint64_t		dedup_valid;	/* valid for dedup operation */
 	uint64_t		dedup_alloc;	/* allocated / de-dupable */
 	uint64_t		good[4];	/* Linux: see hammer2_io_good() */
+	uint64_t		birth;		/* Linux: new with each folio, see hammer2_chain_tested() */
 	uint32_t		counts[4];	/* Linux: see hammer2_io_counts() */
 	uint32_t		parts;		/* Linux: see hammer2_io_mark() */
 	bool			now;		/* Linux: see hammer2_io_setnow() */
@@ -251,6 +252,7 @@ struct hammer2_chain {
 	int			error;		/* on-lock data error state */
 	int			cache_index;	/* heur speeds up lookup */
 	struct list_head	keep;		/* Linux: on hmp->keep */
+	uint64_t		tested;		/* Linux: see hammer2_chain_tested() */
 };
 
 /*
@@ -1843,6 +1845,17 @@ hammer2_fsync_ended(const hammer2_pfs_t *pmp, unsigned int commit)
 
 #define HAMMER2_SYNC_INTERVAL	(30 * HZ)	/* Linux: DragonFly's syncer period */
 #define HAMMER2_SYNC_GROWN	SZ_64M	/* Linux: more is slowed by a sync of all */
+
+/*
+ * Linux: what the chain's buffer holds fits its check value.  Good until the
+ * dio takes in another folio, when the block has come from the disk again.
+ */
+static inline void
+hammer2_chain_tested(hammer2_chain_t *chain)
+{
+	chain->tested = chain->dio->birth;
+	atomic_set_int(&chain->flags, HAMMER2_CHAIN_TESTEDGOOD);
+}
 
 /* Linux: whether a program called fsync(2) within the last round's time. */
 static __inline bool

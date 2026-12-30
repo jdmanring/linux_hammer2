@@ -127,6 +127,9 @@ hammer2_io_mapping(hammer2_io_t *dio)
 	return dio->bdev_file->f_mapping;
 }
 
+/* Linux: numbers what a dio takes in from a disk; 0 is a peer's block */
+static atomic64_t hammer2_io_births = ATOMIC64_INIT(0);
+
 /*
  * The folio must cover the whole physical buffer, because
  * hammer2_io_data() hands the core a folio_address() pointer and the core
@@ -718,6 +721,7 @@ hammer2_io_buf_get(hammer2_io_t *dio, int read, int zero)
 	int error;
 
 	memset(dio->good, 0, sizeof(dio->good));	/* Linux: of the folio it had */
+	dio->birth = atomic64_inc_return(&hammer2_io_births);
 	/* a commit runs in its caller, and a killed one is refused memory */
 	dio->buf = __vmalloc(dio->psize, GFP_NOFS | __GFP_NOFAIL);
 	if (read) {
@@ -916,9 +920,10 @@ hammer2_bread(hammer2_dev_t *hmp, hammer2_io_t *dio)
 		return (error);
 	}
 	dio->folio = folio;
-	if (!folio_test_checked(folio) ||
+	if (!folio_test_checked(folio) || dio->birth == 0 ||
 	    folio_size(folio) != (size_t)dio->psize) {
 		memset(dio->good, 0, sizeof(dio->good));	/* Linux */
+		dio->birth = atomic64_inc_return(&hammer2_io_births);
 		if (folio_size(folio) == (size_t)dio->psize)
 			folio_set_checked(folio);
 	}
@@ -981,6 +986,7 @@ hammer2_getblk_new(hammer2_io_t *dio, int zero)
 	folio_mark_uptodate(folio);
 	if (folio_size(folio) == (size_t)dio->psize)
 		folio_set_checked(folio);	/* dio->good is clear */
+	dio->birth = atomic64_inc_return(&hammer2_io_births);
 	folio_unlock(folio);
 	dio->folio = folio;
 
