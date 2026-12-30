@@ -99,7 +99,11 @@ for each refusal.
 | how is something done: snapshots, compression, a full volume, copies | [doc/USER_GUIDE.md](doc/USER_GUIDE.md) |
 | does feature X work, and where does it stop | [doc/CAPABILITIES_MATRIX.md](doc/CAPABILITIES_MATRIX.md) |
 | which kernel options and module parameters exist | [doc/PACKAGING_NOTES.md](doc/PACKAGING_NOTES.md) |
-| what does a save guarantee, and what may a cluster peer do | [doc/SECURITY_MODEL.md](doc/SECURITY_MODEL.md) |
+| what does `fsync` guarantee, and what does each error mean | [What a save guarantees](doc/USER_GUIDE.md#what-a-save-guarantees) |
+| a disk answered a write with an error: what now | [When the disk loses a write](doc/USER_GUIDE.md#when-the-disk-loses-a-write) |
+| how are files that exist already compressed | [Compression and deduplication](doc/USER_GUIDE.md#compression-and-deduplication) |
+| what may a cluster peer do | [doc/SECURITY_MODEL.md](doc/SECURITY_MODEL.md) |
+| what is planned, and what does 1.1 still need | [doc/README.roadmap.md](doc/README.roadmap.md#what-11-still-needs) |
 | everything else | [doc/README.md](doc/README.md), a table of questions |
 
 ## Change the code
@@ -109,3 +113,11 @@ tests. Two things surprise most people. The files that came from DragonFly
 stay as DragonFly wrote them, so a change for Linux goes into `hammer2_os.h`
 or `hammer2_compat.h` where it can. A test that ends with status 2 could not
 run, which is neither a pass nor a failure.
+
+| looking for | where |
+|---|---|
+| the file and function where something starts, `fsync` or a mount for example | [Where a first reading starts](doc/ARCHITECTURE.md#where-a-first-reading-starts) |
+| what this port changed in a file from DragonFly | [doc/PORT_DIFFERENCES.md](doc/PORT_DIFFERENCES.md), one heading for each file |
+| what a script under `script/` does, step by step | [doc/README.harnesses.md](doc/README.harnesses.md), one heading for each script |
+| what a variable `H2_...` sets | the script's own comment, or [this table](doc/README.testing.md#the-variables-no-other-section-names) |
+| why a design was not taken | [doc/README.porting.md](doc/README.porting.md), and for the cluster [doc/history/cluster-note-reviews.md](doc/history/cluster-note-reviews.md) |

@@ -45,7 +45,8 @@ Do not use it when you:
   kernel module.
 - run a kernel older than 7.4. The build stops there.
 - need access control lists, extended attributes, quotas or `O_DIRECT`. The
-  module has none of them.
+  module has none of them today; [the roadmap](doc/README.roadmap.md) says which
+  are planned.
 
 [doc/WHAT_WORKS.md](doc/WHAT_WORKS.md) has the full list of what works, what
 works with a caution and what is missing. The newest row of

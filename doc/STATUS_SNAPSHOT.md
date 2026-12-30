@@ -61,6 +61,11 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   Since 1.0.171 a synchronization pass refuses a source whose device did
   not commit, and a lease holder's term ends with its device; before it a
   replica could copy and commit what its holder's media never held.
+- **An unmount of a damaged volume may not end**, an open fault. A block in
+  error that left the tree with others under it in memory is flushed and
+  dropped again without end, and only a restart of the machine stops it. It
+  was met on volumes that an older fault, fixed since, had already damaged.
+  DragonFly and the BSD ports have the same loop.
 - **`O_DIRECT`**: not served yet (P22, `doc/README.roadmap.md`).
 - **Growing a volume**: one device only; a filesystem over several is
   refused, `EOPNOTSUPP` (`doc/README.capabilities.md`, "Growing a volume").

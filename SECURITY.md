@@ -16,7 +16,8 @@ Only the newest version is fixed. [doc/RELEASE_POLICY.md](doc/RELEASE_POLICY.md)
 says what a version promises.
 
 Faults that are known and not repaired yet stand in
-[doc/STATUS_SNAPSHOT.md](doc/STATUS_SNAPSHOT.md#known-limits), in the open.
+[doc/STATUS_SNAPSHOT.md](doc/STATUS_SNAPSHOT.md#limits-on-one-machine), in the
+open.
 
 ## What is a security problem here
 
