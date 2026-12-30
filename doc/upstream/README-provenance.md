@@ -1196,3 +1196,14 @@ in local clones, whose code for it is the same. DragonFly's bug tracker was
 not searched, for the reason above. Not reproduced anywhere on released code:
 both crashes on record are of this port's development tree, with a change
 that has not shipped.
+
+## hammer2_chain-unreadable-block
+
+`dragonfly-hammer2_chain-unreadable-block.md`, four findings with their
+repairs in the text, for DragonFly and the three ports. DragonFly's head for
+both files, `827e994bb9f2` and later, was read through the forge API on
+2026-12-30 and holds every line the note names; the three ports' heads are the
+local clones', which were read. DragonFly's bug tracker was not searched, for
+the reason above. Driven on this port alone, by `script/refused-writes.sh`
+("an index block is in memory") and, for the freemap leaf of the first, by
+the step `moved` of `script/commit-group.sh`.
