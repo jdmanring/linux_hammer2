@@ -39,26 +39,25 @@ on it and then failed to install it (`doc/README.testing.md`).
 ## Userland
 
 Formatting, PFS management, snapshots and checking come from
-[hammer2-utils](https://github.com/kusumi/hammer2-utils):
-`newfs_hammer2`, `hammer2` and `fsck_hammer2`. No `mount.hammer2` helper
-is needed: the source is `<device>@LABEL`, or `<dev1>:<dev2>@LABEL` for
-a filesystem across volumes, and the module's own options are `emerg`,
-`cluster_fd=` and the link's TLS inputs `cluster_tls=psk`,
-`cluster_tls_role`, `cluster_tls_keyring`, `cluster_tls_key` and
-`cluster_tls_clid`, which binds a cluster id to the key before it (up to
-ten). A TLS link also needs `tlshd` from ktls-utils running on each
-host; 1.5.0 is the version tested. Three module
-parameters bear on the link: `remote_timeout_ms` (10000, writable)
-bounds a request's wait for the peer and is a lease's length, so every
-member of a lease cluster runs one value (a member with another grants
-no term, so it belongs in `/etc/modprobe.d` and not in `/sys` alone), `cluster_tls_timeout_ms` (10000,
-fixed at load) bounds a handshake, and `cluster_tls_required` (0)
-refuses an intake that asks for no TLS when set to 1. A fourth,
-`lease_ack_ms` (30000, writable), bounds a lease holder's `fsync`
-waiting for a replica to hold its commit; the ask that wakes the
+[hammer2-utils](https://github.com/kusumi/hammer2-utils): `newfs_hammer2`,
+`hammer2` and `fsck_hammer2`. No `mount.hammer2` helper is needed: the
+source is `<device>@LABEL`, or `<dev1>:<dev2>@LABEL` for a filesystem across
+volumes, and the module's own options are `emerg`, `cluster_fd=` and the
+link's TLS inputs `cluster_tls=psk`, `cluster_tls_role`,
+`cluster_tls_keyring`, `cluster_tls_key` and `cluster_tls_clid`, which binds
+a cluster id to the key before it (up to ten). A TLS link also needs `tlshd`
+from ktls-utils running on each host; 1.5.0 is the version tested. Three
+module parameters bear on the link. `remote_timeout_ms` (10000, writable)
+bounds a request's wait for the peer and is a lease's length. Every member
+of a lease cluster runs one value: a member with another grants no term, so
+set it in `/etc/modprobe.d` and not in `/sys` alone.
+`cluster_tls_timeout_ms` (10000, fixed at load) bounds a handshake.
+`cluster_tls_required` (0) refuses an intake that asks for no TLS when set
+to 1. A fourth, `lease_ack_ms` (30000, writable), bounds a lease holder's
+`fsync` waiting for a replica to hold its commit; the ask that wakes the
 replica's pass is inside that bound. A fifth, `lease_p3_ms` (60000,
-writable), bounds the rollback a replica runs before it takes a term
-at its remount.
+writable), bounds the rollback a replica runs before it takes a term at its
+remount.
 
 ## Module parameters
 
@@ -71,7 +70,7 @@ are in `doc/SYNC_DESIGN.md`, the I/O layer's `io_buf_only` and
 `io_large_folios` in `doc/IO_MODEL.md`, and the read-only counters and
 `nofs_scope` in `doc/README.testing.md` and `doc/README.status.md`.
 
-The ones below are carried. All but `debug` are tunables the FreeBSD
+The first table has the carried ones. All but `debug` are tunables the FreeBSD
 port exports under its `vfs.hammer2` sysctl tree, and DragonFly exports
 the same ones but `limit_scan_depth`; `debug` is DragonFly's. Each
 keeps its name less the prefix and its default there, and is writable
@@ -83,16 +82,21 @@ allocation counters, is not exported this way.
 |---|---|---|
 | `cluster_meta_read`, `cluster_data_read` | 1, 4 | `hammer2_io_readahead()`, as the read-ahead hint for a metadata block and for a data block; a value below 1 turns read-ahead off for that kind of block |
 | `dedup_enable` | 1 | `hammer2_dedup_record()` and `hammer2_dedup_lookup()`; 0 stops the write path from looking for an identical block |
-| `folio_radix` | 21 | `hammer2_igetv()`, as the largest folio a regular file is cached in, a power of two between 16 (one block of 64 KiB) and 21 (2 MiB); read when the file's inode is brought into memory |
-| `sync_threads` | 4 | `hammer2_sync_queue_all()`, as the threads one PFS's sync writes its inodes with, the caller among them; at most 16 and the machine's CPUs, and a PFS of several elements keeps to one |
 | `always_compress` | 0 | `hammer2_compress_and_write()`; nonzero tries to compress every block of a file with compression set, past the heuristic that skips most attempts on a file whose blocks have not been shrinking |
-| `comp_tasks` | 8 | `hammer2_compress_ahead()`, as the tasks that compress the blocks of one writeback side by side, the caller among them; 1 leaves it to the caller |
-| `comp_again`, `comp_joined` | read only | counts since the module was loaded: blocks stored smaller by the second try, and blocks whose compression went on from their last save |
 | `dio_limit` | 256 | `hammer2_io_putblk()`, as the count of free buffers a device keeps cached before it cleans them out; read as no less than 256 and no more than 1048576 |
 | `bulkfree_tps` | 5000 | `h2_bulkfree_callback()`, as the chains a bulkfree scan visits in a second before it sleeps the rest of that second |
 | `limit_scan_depth` | 0 | `hammer2_bulkfree_scan()`, as the depth past which the scan defers a subtree once its list of deferred chains is a quarter of `limit_saved_chains` |
 | `limit_saved_chains` | set at load | `hammer2_bulkfree_scan()`, as the length of that list at which the scan logs that it is backing off; `hammer2_init_limits()` sets it from the machine's memory when the module loads, over a value given on the command line |
 | `debug` | 0 | the core's debug prints, as a bit mask |
+
+These are this port's own:
+
+| parameter | default | what reads it |
+|---|---|---|
+| `folio_radix` | 21 | `hammer2_igetv()`, as the largest folio a regular file is cached in, a power of two between 16 (one block of 64 KiB) and 21 (2 MiB); read when the file's inode is brought into memory |
+| `sync_threads` | 4 | `hammer2_sync_queue_all()`, as the threads one PFS's sync writes its inodes with, the caller among them; at most 16 and the machine's CPUs, and a PFS of several elements keeps to one |
+| `comp_tasks` | 8 | `hammer2_compress_ahead()`, as the tasks that compress the blocks of one writeback side by side, the caller among them; 1 leaves it to the caller |
+| `comp_again`, `comp_joined` | read only | counts since the module was loaded: blocks stored smaller by the second try, and blocks whose compression went on from their last save |
 
 A build with a test flag (`doc/ARCHITECTURE.md`, "Build knobs") adds
 the fault and probe parameters the fleet scripts of

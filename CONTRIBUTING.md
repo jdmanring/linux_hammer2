@@ -81,11 +81,12 @@ harder to keep.
 
 Fourteen of the eighteen are POSIX sh over grep, sed and git, and most of
 those need no kernel and no network and take about a second. They are what a
-documentation-only patch breaks: they check that the lists claiming to cover
-`src/` are complete, that every `file:line` citation in `doc/` resolves to
-the line it names, that every changelog row's commit hash resolves with a
-matching subject, that the version every state document names is the newest
-row's, and that a commit taking back recent work says why.
+documentation-only patch breaks. They check that the lists claiming to cover
+`src/` are complete. They check that every `file:line` citation in `doc/`
+resolves to the line it names, that every changelog row's commit hash
+resolves with a matching subject, that the version every state document
+names is the newest row's, and that a commit taking back recent work says
+why.
 
 `test-shim.sh`, `test-ccms-lock.sh`, `test-transport.sh`, `test-syntax.sh` and `test-checkpatch.sh` need a toolchain. `test-syntax.sh` wants the kernel of
 record, pinned as `KERNEL_REF` in that

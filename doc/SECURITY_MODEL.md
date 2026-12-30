@@ -123,98 +123,91 @@ is protected on this port by its mode bits alone.
   is the peer's word: a peer whose key binds the cluster can announce
   another member's element and take its place here, so a key admits its
   holder to the whole cluster and not to one element of it.
-- **What a connected peer can do**: the server serves a PFS whose
-  cluster id a peer names, under the admission above. On a plaintext
-  link the device announces every PFS present when the peer answers the
-  device's own `LNK_CONN`, cluster id included; on a TLS link it
-  announces only the PFSs whose cluster ids the peer's key is bound to.
-  The server refuses every modifying descriptor. Two snapshot commands
-  outside the descriptor table do write the serving side's media,
-  whatever the peer's span type. SNAPSHOT is served only from an
-  admitted source that is mounted and is a MASTER element. The server
-  names the snapshot itself, `<source label>.h2sync-peer`, with the
-  connection's number after the suffix on every connection but the
-  first, so a link holds at most one per source PFS. A source label of 128 bytes or more
-  is refused. Before taking it the server deletes an unmounted PFS of
-  that name only if it is itself a snapshot; one of any other kind is
-  kept and the command refused. SNAPDEL deletes only a snapshot the same
-  link took, found by its cluster id. A link's snapshots are deleted when
-  the link is torn down, at the next intake or the unmount, not when the
-  peer closes its end. `pfs-create`, the snapshot ioctl and every mount
-  refuse a PFS name ending `.h2sync-src` or `.h2sync-peer`; a local
-  pass's own stale delete also takes only a snapshot. Each snapshot
-  costs space until it is deleted and the bulkfree scan has run. The
-  lease commands LEASEREC and LEASETERM also write the
-  serving side's media: a granted term, and a term raised toward the
-  record the asker sends, at most 65,536 a request, go into the cluster's
-  `copyinfo[]` rows and reach the next volume header. VERIFIED also
-  raises the holder's count of acknowledged `fsync`s, credited only in
-  the term the holder holds and at the cut of a snapshot that link took,
-  and releases the holder's `fsync`s waiting on that count; a peer that
-  never sends one holds each such `fsync`, and since 1.0.153 each
-  `syncfs` and `sync(2)`, for `lease_ack_ms` (30 s by default), after
-  which `fsync` and `syncfs` answer `ETIMEDOUT` (`sync(2)` reports no
-  error). Since 1.0.155 the replica's own ping renews the holder's
-  term, counted only over a link that bound the cluster by its key and
-  only from a key serial the election counted, and since 1.0.164 a holder with no
-  renewal for `remote_timeout_ms` (10 s) answers `EIO` to every read
-  and write of the PFS until it is unmounted. So a peer that stops
-  renewing, or whoever can cut the link for that long, takes the
-  holder's PFS out of service, where withholding VERIFIED times out
-  only the calls that wait for it. Since 1.0.154 VERIFIED also carries the replica's free and
-  reserved bytes, which the holder's reserve reads while the link is
-  up: a peer that sends a small figure has the holder refuse writes
-  `ENOSPC`, which adds nothing to what withholding VERIFIED does to its
-  `fsync`s. The fourth, HINT, sent by
-  the holder after each such `fsync`'s commit, writes nothing and asks the
-  receiver's synchronization thread for one more pass, which the thread
-  runs one at a time whatever the number of hints. They are served
-  only over a link that bound the cluster by its key, never over
-  plaintext, to a MASTER span of the cluster on that link with an
-  enabled MASTER row for it. A SLAVE span on such a link is answered one
-  question, whether this member holds the term, which writes nothing and
-  tells it what its snapshot's reply does. A debug build's `lease_plaintext`
-  parameter admits plaintext for the test harness
-  (`doc/LEASE_PROTOCOL_DESIGN.md`, section 12 and "As built"). No
-  snapshot command and no lease command writes a device any mount of
-  which is frozen: the server answers `EAGAIN` or `BUSY` and writes
-  nothing, as the synchronization pass and the writing ioctls refuse
-  such a device too. The election (1.0.140) serves nothing new: it asks a peer with these two
+- **What a connected peer can do**: the server serves a PFS whose cluster id
+  a peer names, under the admission above. On a plaintext link the device
+  announces every PFS present when the peer answers the device's own
+  `LNK_CONN`, cluster id included; on a TLS link it announces only the PFSs
+  whose cluster ids the peer's key is bound to. The server refuses every
+  modifying descriptor. Two snapshot commands outside the descriptor table
+  do write the serving side's media, whatever the peer's span type. SNAPSHOT
+  is served only from an admitted source that is mounted and is a MASTER
+  element. The server names the snapshot itself, `<source
+  label>.h2sync-peer`, with the connection's number after the suffix on
+  every connection but the first, so a link holds at most one per source
+  PFS. A source label of 128 bytes or more is refused. Before taking it the
+  server deletes an unmounted PFS of that name only if it is itself a
+  snapshot; one of any other kind is kept and the command refused. SNAPDEL
+  deletes only a snapshot the same link took, found by its cluster id. A
+  link's snapshots are deleted when the link is torn down, at the next
+  intake or the unmount, not when the peer closes its end. `pfs-create`, the
+  snapshot ioctl and every mount refuse a PFS name ending `.h2sync-src` or
+  `.h2sync-peer`; a local pass's own stale delete also takes only a
+  snapshot. Each snapshot costs space until it is deleted and the bulkfree
+  scan has run. The lease commands LEASEREC and LEASETERM also write the
+  serving side's media: a granted term, and a term raised toward the record
+  the asker sends, at most 65,536 a request, go into the cluster's
+  `copyinfo[]` rows and reach the next volume header. VERIFIED also raises
+  the holder's count of acknowledged `fsync`s, credited only in the term the
+  holder holds and at the cut of a snapshot that link took, and releases the
+  holder's `fsync`s waiting on that count. A peer that never sends one holds
+  each such `fsync`, and since 1.0.153 each `syncfs` and `sync(2)`, for
+  `lease_ack_ms` (30 s by default). After that `fsync` and `syncfs` answer
+  `ETIMEDOUT`; `sync(2)` reports no error. Since 1.0.155 the replica's own
+  ping renews the holder's term, counted only over a link that bound the
+  cluster by its key and only from a key serial the election counted, and
+  since 1.0.164 a holder with no renewal for `remote_timeout_ms` (10 s)
+  answers `EIO` to every read and write of the PFS until it is unmounted. So
+  a peer that stops renewing, or whoever can cut the link for that long,
+  takes the holder's PFS out of service, where withholding VERIFIED times
+  out only the calls that wait for it. Since 1.0.154 VERIFIED also carries
+  the replica's free and reserved bytes, which the holder's reserve reads
+  while the link is up: a peer that sends a small figure has the holder
+  refuse writes `ENOSPC`, which adds nothing to what withholding VERIFIED
+  does to its `fsync`s. The fourth, HINT, sent by the holder after each such
+  `fsync`'s commit, writes nothing and asks the receiver's synchronization
+  thread for one more pass, which the thread runs one at a time whatever the
+  number of hints. They are served only over a link that bound the cluster
+  by its key, never over plaintext, to a MASTER span of the cluster on that
+  link with an enabled MASTER row for it. A SLAVE span on such a link is
+  answered one question, whether this member holds the term, which writes
+  nothing and tells it what its snapshot's reply does. A debug build's
+  `lease_plaintext` parameter admits plaintext for the test harness
+  (`doc/LEASE_PROTOCOL_DESIGN.md`, section 12 and "As built"). No snapshot
+  command and no lease command writes a device any mount of which is frozen:
+  the server answers `EAGAIN` or `BUSY` and writes nothing, as the
+  synchronization pass and the writing ioctls refuse such a device too. The
+  election (1.0.140) serves nothing new: it asks a peer with these two
   commands, writes only its own member's rows, and is started by a
-  read-write mount or remount of a lease member (1.0.141) or a debug
-  build's `lease_elect` parameter. A member that answers can refuse that
-  mount, and one that does not answer delays it by the
-  election's two asks, each bounded by `remote_timeout_ms`, before it
-  fails; no run has read that wait. A member elected with an unfinished
-  pass on its device rolls its element back to its recorded cut before
-  it writes (1.0.165), and a former holder mounted read-only replaces
-  what it wrote past the cut a peer's LEASEREC answer names, once that
-  answer shows a later held term (1.0.166): a peer holding the
-  cluster's key that answers with such a record has that member discard
-  those writes, which is the protocol's demotion and as far as a
-  member's word reaches. A read-only mount of a lease
-  member (1.0.142) opens its device read-write, the upgrade a
-  read-write remount makes, so the member's own term and pass can be
-  written: `mount -o ro` of such a PFS writes its device though the
-  mount itself refuses every write, and a device that refuses the
-  upgrade leaves the mount read-only with one line. Its reads reach
-  the holder's element alone and never its own. Each
-  request holds the host's
-  global mount lock (`hammer2_mntlk`) until it is answered, since a PFS
-  carries no reference count that could hold it instead: up to
-  `remote_timeout_ms` for the request plus the storage call's own run,
-  for a read as long as the inode it names takes and for a snapshot
-  command a flush of the PFS and any stale snapshot's delete, during which a
-  mount, unmount, pfs-delete or bulkfree on the host waits and the
-  synchronization thread skips its pass. On a plaintext link the device
-  also sends a peer every `copyinfo` row with a nonzero copyid as
-  `VOLCONF` (on a TLS link only the rows of its key's bound clusters), its label and
-  `span:HOST:PORT` path included, on the peer's reply to the device's own `LNK_CONN`
-  and again on each `REMOTE_ADD` and `REMOTE_DEL`
-  (`hammer2_volconf_update()`), so a peer learns every cluster peer the
-  host is configured to dial. No kernel reads that message, but
-  DragonFly's `hammer2 service` dials each row it receives. A PFS with a
-  remote master and no lease mounts read-only.
+  read-write mount or remount of a lease member (1.0.141) or a debug build's
+  `lease_elect` parameter. A member that answers can refuse that mount, and
+  one that does not answer delays it by the election's two asks, each
+  bounded by `remote_timeout_ms`, before it fails; no run has read that
+  wait. A member elected with an unfinished pass on its device rolls its
+  element back to its recorded cut before it writes (1.0.165). A former
+  holder mounted read-only replaces what it wrote past the cut a peer's
+  LEASEREC answer names, once that answer shows a later held term (1.0.166).
+  So a peer that holds the cluster's key can make that member discard those
+  writes. This is the protocol's demotion, and as far as a member's word
+  reaches. A read-only mount of a lease member (1.0.142) opens its device
+  read-write, the upgrade a read-write remount makes, so the member's own
+  term and pass can be written: `mount -o ro` of such a PFS writes its
+  device though the mount itself refuses every write, and a device that
+  refuses the upgrade leaves the mount read-only with one line. Its reads
+  reach the holder's element alone and never its own. Each request holds the
+  host's global mount lock (`hammer2_mntlk`) until it is answered, since a
+  PFS carries no reference count that could hold it instead. That is up to
+  `remote_timeout_ms` for the request plus the storage call's own run: for a
+  read as long as the inode it names takes, for a snapshot command a flush
+  of the PFS and any stale snapshot's delete. Meanwhile a mount, unmount,
+  pfs-delete or bulkfree on the host waits, and the synchronization thread
+  skips its pass. On a plaintext link a peer learns every cluster peer the
+  host is configured to dial. The device sends it every `copyinfo` row with
+  a nonzero copyid as `VOLCONF`, the label and the `span:HOST:PORT` path
+  included; on a TLS link only the rows of its key's bound clusters. It does
+  so on the peer's reply to the device's own `LNK_CONN` and again on each
+  `REMOTE_ADD` and `REMOTE_DEL` (`hammer2_volconf_update()`). No kernel
+  reads that message, but DragonFly's `hammer2 service` dials each row it
+  receives. A PFS with a remote master and no lease mounts read-only.
 - **TLS, with a pre-shared key**: an intake can ask for a PSK handshake through
   the kernel's handshake upcall (`cluster_tls=psk`, or `RECLUSTER`'s TLS
   inputs), with `tlshd` holding the keys and the kernel only their
