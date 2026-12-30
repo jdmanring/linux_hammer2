@@ -33,62 +33,51 @@ init on an otherwise empty volume, once, on a guest.
 
 At a glance, on a kernel of 7.4 or newer:
 
-+ works: mount read-write by PFS label, read, write, mmap and exec,
-  snapshots and writes into them, a filesystem across two volumes,
-  PFS create, delete and list through `hammer2-utils`,
-  LZ4 and ZLIB media, deduplication, crash recovery to the same tree as the FreeBSD port,
-  `SEEK_DATA` and `SEEK_HOLE` so a sparse file copies and archives as one, `FIEMAP`
-  so `filefrag` reads the layout, and a freeze `fsfreeze` can drive
-+ works with a caution: a volume filled to capacity refuses the fill and
-  keeps every accepted file whole, after seven defects in that path were
-  found and fixed; read "A full volume" below before trying it. A
-  real Nix closure of two hundred thousand files copies in and reads
-  back beside squashfs, erofs and ext4, identical on a 4 GiB guest with
-  four writers, the write path taking a folio smaller than its block
-  and the device side a buffer of its own when the page cache cannot
-  give a 64 KiB folio; `doc/IO_MODEL.md` has both and the run
-+ new and narrow: a SLAVE PFS on a second device of the same host is kept
-  in step with its MASTER by DragonFly's synchronization thread, and a
-  cluster of two MASTERs on two devices is written and read through the
-  quorum that requires both to agree, every file reading back what was
-  written; both on the debug and the sanitizer kernel. A master on
-  another host is read too: over the transport and message core carried
-  since P5 and P6, a slave's synchronization pass on one guest copies the
-  master's PFS on another through a remote element, from a snapshot the
-  master takes at the slave's request, and P7's five criteria read on
-  two hosts as well as on one (`doc/CLUSTER_PROTOCOL_DESIGN.md`, stages 1
-  and 2). The link between hosts can run over kTLS with a pre-shared
-  key, its peer then admitted by key and held to the cluster ids that
-  key is bound to. The synchronization pass was read over that link between two guests
-  at 1.0.80, the images equal and both volumes clean on the debug and
-  KASAN builds, and P7 is closed at 1.0.84 with that reading and the
-  five criteria mapped to their runs. A lost quorum
-  is read under the lease below, and not yet without one. A PFS with a master on another host
-  mounts read-only unless its masters share P8's lease, built for two
-  masters since 1.0.141 and for up to eight since 1.0.175
-  (`doc/LEASE_PROTOCOL_DESIGN.md`), two to five and eight being what the
-  runs read. Under it the member mounted read-write asks the others for the
-  term and, elected by a majority, writes alone; a member mounted
-  read-only is its replica, whose pass copies the holder's writes and
-  commits them to its own device; the holder's `fsync` returns once a
-  majority of the masters holds the write; the replicas renew the
-  holder's term, and a holder that goes 10 s without
-  a renewal refuses its reads and writes until it is unmounted; and the
-  two change roles by remounting, the new holder first undoing a pass
-  it had not finished and the old one replacing what it wrote past the
-  new holder's start (1.0.165, 1.0.166). `doc/STATUS_SNAPSHOT.md` has each
-  behavior with the version that brought it and the errno it answers
-+ not yet: a package, and any write to media that is not a scratch
-  image
-+ not built: `O_DIRECT`, which is refused by decision. What a root
-  filesystem needs and where each need stands is in
-  `doc/ROOTFS_MILESTONES.md`
-+ measured: small-file create and delete
-  rates, mixed read/write with mmap and fsync storms, and an export
-  served by `nfsd`, by `million-tree.sh`, `storm.sh` and
-  `nfsd-export.sh`; a sustained soak is the same load over
-  `H2_STORM_CYCLES` cycles, each checked and reclaimed on its own, and
-  the readings are in `doc/history/verification-record.md`
+**Works, on one machine**
+
+- a volume mounted read-write by PFS label, and one across two disks
+- read, write, `mmap` and exec; `SEEK_DATA`, `SEEK_HOLE` and `FIEMAP`, so a
+  sparse file is copied and archived as one
+- snapshots, and writes into them; PFS create, delete and list through
+  `hammer2-utils`
+- LZ4 and ZLIB compression, and deduplication
+- recovery after a crash, to the same tree the FreeBSD port recovers
+- `fsfreeze`, and an export through `nfsd`
+
+**Works, with a caution**
+
+- A full volume refuses further writes and keeps every accepted file whole.
+  Read "A full volume" below before filling one.
+- A Nix closure of two hundred thousand files was copied in and read back
+  identical on a 4 GiB guest, with four writers.
+
+**New: a cluster**
+
+- On one machine, a SLAVE PFS on a second disk is kept in step with its
+  MASTER, and two MASTERs on two disks answer by quorum.
+- Across machines, a slave copies a master over a link that can run over
+  kernel TLS with a pre-shared key.
+- Several masters on several machines share one writer, under a lease. The
+  member mounted read-write is elected by a majority and writes alone. The
+  members mounted read-only copy what it writes, and its `fsync` returns
+  once a majority holds the data. A writer that loses contact for 10 s
+  refuses its reads and writes until it is unmounted. The roles change by
+  remounting. It is built for up to eight masters; two to five and eight
+  have been run.
+- Without a lease, a PFS whose master is on another machine mounts
+  read-only.
+
+[STATUS_SNAPSHOT.md](STATUS_SNAPSHOT.md) has each of these with the version
+that brought it and the error it answers.
+
+**Not yet**
+
+- a package
+- any write to a volume that is not a scratch image
+- `O_DIRECT` (P22 in [README.roadmap.md](README.roadmap.md))
+
+What a root filesystem needs, and where each need stands, is in
+[ROOTFS_MILESTONES.md](ROOTFS_MILESTONES.md).
 
 Every write operation has been run on scratch media and read back by
 DragonFly, in both directions of a round trip, and the crash matrix, a

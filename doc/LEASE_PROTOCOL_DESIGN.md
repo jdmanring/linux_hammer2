@@ -2094,7 +2094,7 @@ a second refusal is its caller's `EAGAIN`. A refusal at the gather has
 moved no term (section 17, rule 4); one that came after the candidate's
 own grant has, and the asking after the wait takes the term after it.
 No asker is exempt: the serial a renewal records is the key of the pair
-the link joins (`hammer2_link_stage()` in `hammer2_iocom.c`), so it names
+the link joins (`hammer2_link_proved()` in `hammer2_iocom.c`), so it names
 the replica that renewed and not the holder it renewed with, and a voter
 cannot tell from it that the asker is that holder. With two masters `W` is not what keeps one
 holder, since a candidate needs the holder's own grant and the gather

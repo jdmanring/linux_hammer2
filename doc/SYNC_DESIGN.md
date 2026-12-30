@@ -943,8 +943,7 @@ lease barring the replica's frontend (1.0.163). The audit's interval
 under a rewriting load at K 4, 12 and 48 (1.0.162). Under
 `HAMMER2_LOCKDEBUG` alone an instrument prints what the capture read on
 each snapshot (`hammer2_snap_gen()`, `hammer2_snap_queues()`,
-`hammer2_ioctl.c:1188, 1228`).** The plan review of 2026-11-01 (five rounds, served by Gemini 4
-Argon, transcript kept as
+`hammer2_ioctl.c:1188, 1228`).** The plan review of 2026-11-01 (five rounds, transcript kept as
 `p8-notes/plan-review-20261101-a971c20377d8e83c7.jsonl` in the data
 tree) found the residue veto unsound as the design of 2026-10-30 wrote
 it: `hammer2_pfs_snapshot()` itself calls `hammer2_inode_modify()` on
@@ -965,8 +964,7 @@ every call, and the module-wide dirty count rises by 2 or 3 across the
 copy on every call outside the backlog window, the snapshot root's
 create and modify under the super-root. The amendment below settles both
 legs and the review's other points, and replaces the paragraphs of
-2026-10-30 where they disagree. Its hostile audit, one reviewer resumed
-across seven rounds and served by Claude Opus 5.5 (transcript kept as
+2026-10-30 where they disagree. Its hostile audit, seven rounds (transcript kept as
 `p8-notes/amend-review-20261101-a2a62f84f7ecea8fb.jsonl` in the data
 tree), counted subject findings of 14 (1 blocking, 5 major), 7, 1, 1, 3,
 2 and 0, and signed off on the seventh; every finding was checked on the

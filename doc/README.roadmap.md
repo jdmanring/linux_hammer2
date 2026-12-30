@@ -1130,7 +1130,7 @@ Corrections to the plan as it was written, each checked on 2026-10-06:
   wrapper around one; the chain and inode locks are the shim's own
   `mtx`, under "Decisions taken" below.
 - **Its commit form is not this tree's.** It proposed `hammer2:` subjects
-  and a labeled body. Subjects here stay sentences, as `CLAUDE.md` says,
+  and a labeled body. Subjects here stay sentences
   until the submission conversion settles style for the whole tree.
 
 Mainline submission is an asset to spend once. The BSD license permits it,

@@ -13,6 +13,8 @@ Which file answers which question.
 | What are the milestones, and where is the tree against them? | [README.roadmap.md](README.roadmap.md) |
 | Where is the driver ahead of OpenZFS, Btrfs, bcachefs and the cluster filesystems, and where behind? | [COMPETITIVE_GAP_ANALYSIS.md](COMPETITIVE_GAP_ANALYSIS.md) |
 | How is each gate run, what does it need, what does a fleet script measure? | [README.testing.md](README.testing.md) |
+| What does one script or test program do, step by step? | [README.harnesses.md](README.harnesses.md) |
+| What did this port change in one carried file, and why? | [PORT_DIFFERENCES.md](PORT_DIFFERENCES.md) |
 | Why was a port decision taken the way it was? | [README.porting.md](README.porting.md) |
 | What did Dillon design, and where does this port stand against each part of it? | [DESIGN.md](DESIGN.md) |
 | How is the DragonFly source carried, where is the shim boundary, and which symbols does a first reading start from? | [ARCHITECTURE.md](ARCHITECTURE.md) |
@@ -29,7 +31,7 @@ Which file answers which question.
 | How is the carried core kept in step with upstream after a release? | [README.maintenance.md](README.maintenance.md) |
 | Where did each file under `src/` come from, and is it a byte-for-byte carry? | [provenance.csv](provenance.csv) |
 | What does the stack look like at a glance, from the VFS to the block layer? | [ARCHITECTURE.md](ARCHITECTURE.md) (the diagram), [IO_MODEL.md](IO_MODEL.md) (DIO detail) |
-| What is the short current status (one page, no history)? | [STATUS_SNAPSHOT.md](STATUS_SNAPSHOT.md) |
+| What are the limits today, and which faults did earlier versions have? | [STATUS_SNAPSHOT.md](STATUS_SNAPSHOT.md) |
 | How is a volume made, mounted, snapshotted, replicated and checked? | [USER_GUIDE.md](USER_GUIDE.md) |
 | What does a root filesystem need from the driver, and where does each need stand? | [ROOTFS_MILESTONES.md](ROOTFS_MILESTONES.md) |
 | What can an operator enable today, and what are the limits? | [CAPABILITIES_MATRIX.md](CAPABILITIES_MATRIX.md) |
@@ -43,6 +45,8 @@ Which file answers which question.
 | What did the lockdep report of the full-volume defect look like? | [enospc-lockdep.txt](enospc-lockdep.txt) |
 | What was measured, when, with what, and what did it find? | [history/verification-record.md](history/verification-record.md) |
 | What is not verified, what is not measured, and what is missing before a root filesystem? | [readiness-audit-2026-09-25.md](readiness-audit-2026-09-25.md) |
+| How were the cluster's parts built, and which run read each? | [history/cluster-build-up.md](history/cluster-build-up.md) |
+| Which designs of the cluster protocol were tried and refused, and why? | [history/cluster-note-reviews.md](history/cluster-note-reviews.md) |
 | What was the history rewrite, and how does an old hash map to a new one? | [history/README.md](history/README.md) |
 | What is staged for upstream, and where does each item stand against their head? | [upstream/README-provenance.md](upstream/README-provenance.md) |
 | What did the port plan, API map, license and portability audits say before the import? | [research/README.md](research/README.md) |

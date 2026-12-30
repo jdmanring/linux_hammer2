@@ -88,7 +88,8 @@ two disagree.
 | a PFS made, snapshotted or deleted on the media | `hammer2_ioctl_pfs_create()`; `hammer2_pfs_snapshot()`, which the snapshot ioctl, the synchronization pass and a peer's request all reach; `hammer2_pfs_delete_byname()` | `hammer2_ioctl.c` |
 | a device, and the mount that opens it | `hammer2_dev_t`; `hammer2_get_tree()`, `hammer2_open_devvp()`; `hammer2_unmount_helper()` takes a mount off its PFS and lets go of the devices behind it, at an unmount and for a mount that failed part way | `hammer2.h`, `hammer2_vfsops.c`, `hammer2_ondisk.c` |
 | one operation run on every element and its answers collected | `hammer2_xop_head_t`, which every operation's structure begins with, `hammer2_xop_t`, the union of those structures, and `hammer2_thread_t`, which holds an element's index and the queue of operations waiting for it; `hammer2_xop_alloc()`, `hammer2_xop_start()`, `hammer2_xop_feed()`, `hammer2_xop_collect()`, `hammer2_xop_retire()`; the quorum that judges the answers, `hammer2_cluster_check()` | `hammer2_admin.c`, `hammer2_cluster.c`; the backends are `hammer2_xops.c` |
-| a commit | `hammer2_vfs_sync_pmp()`, whose flush operation, `hammer2_xop_inode_flush()`, runs `hammer2_flush()`; `fsync` reaches it from `hammer2_vop_fsync()` | `hammer2_vfsops.c`, `hammer2_flush.c`, `hammer2_vnops.c` |
+| a commit | `hammer2_vfs_sync_pmp()`, whose flush operation, `hammer2_xop_inode_flush()`, runs `hammer2_flush()`; it runs from the syncer, `sync`, an unmount and a save | `hammer2_vfsops.c`, `hammer2_flush.c` |
+| a save: `fsync`, `fdatasync`, a write under `O_SYNC` | `hammer2_vop_fsync()`, then `hammer2_fsync_file()`, which writes the file's dirty pages, then `hammer2_fsync_commit()`, which runs one `hammer2_vfs_sync_pmp()` for all the callers waiting at that moment and says how much of the PFS it must take in | `hammer2_vnops.c` |
 | a block's bytes meeting Linux memory | `hammer2_io_t`, one 64 KiB buffer of a device; `hammer2_io_getblk()`, `hammer2_io_putblk()` | `hammer2.h`, `hammer2_io.c` |
 | memory, and what an error is inside the module | `hmalloc()` and `hfree()` are the core's allocator over `kvmalloc()`. The core returns `HAMMER2_ERROR_*` bits, `hammer2_error_to_errno()` turns them into a positive errno, and the entry the VFS calls negates it | `hammer2_os.h`, `hammer2.h` |
 | the pass that copies a master to a slave | `hammer2_primary_sync_thread()`, the thread; `hammer2_sync_pass_snap()`, one pass against a snapshot of the master; `hammer2_sync_slaves()`, the compare and copy of one inode | `hammer2_synchro.c` |
@@ -225,19 +226,17 @@ orders a fleet run takes.
 `HAMMER2_INVARIANTS` turns on `KKASSERT` and `KASSERTMSG`.
 `HAMMER2_MALLOC` turns on the allocation leak counters.
 `HAMMER2_ATIME` stores the atime a read stamps and reports it, rather than
-the mtime in its place. HAMMER2 does not maintain atime, DragonFly returns
-mtime for it and has its set path disabled, and all three BSD ports return
-mtime unless this knob is set, which is why the default here does the same;
-the knob here goes one step past theirs, since a build that reported the
+the mtime in its place. HAMMER2 does not maintain atime. DragonFly returns mtime for it, with
+its set path disabled, and all three BSD ports return mtime unless this
+knob is set, so the default here does the same. The knob here goes one
+step past theirs, since a build that reported the
 stored atime without storing a read's read the create's back after every
 remount.
 
 These three are the knobs a user builds with, and all three are
 Kusumi's names from the other ports. Do not add one that none of them
-has without saying why in the same commit. The Makefile also defines
-test builds, whose negative controls' comments say never to install
-them, which nothing enforces, since `make install` installs the last
-module built:
+has without saying why in the same commit. The Makefile also defines test builds. Never install one: nothing stops
+you, since `make install` installs the last module built. They are
 `HAMMER2_LOCKDEBUG` for the fault and probe parameters,
 `HAMMER2_CCMS_LOCKTEST` for two kernel threads taking the CCMS lock,
 `HAMMER2_CONNWAIT` and `HAMMER2_CLOSEWAIT`, two delays, and negative

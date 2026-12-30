@@ -48,7 +48,44 @@ has been read back by DragonFly and the other way round
 the module builds on Linux 7.4 or newer and every reading is taken on
 7.4 kernels; 1.0.168 is the last version that builds on 7.3.
 
-## Known limits
+## Limits on one machine
+
+- **A device that fails a write**: the volume commits nothing after the
+  failed write, tells its writers `EIO`, and mounts again from its last
+  commit, so what was written after that commit is lost
+  (`doc/SECURITY_MODEL.md`). Before 1.0.116 the sync after one failed
+  writeback committed a volume header naming the blocks the device never
+  took, and the volume did not mount again; no run here has tried to
+  recover a volume an older module left that way. A failed cache flush
+  puts the device in error the same way since 1.0.137, and one ahead of
+  the volume header holds the header back, where upstream writes it.
+  Since 1.0.171 a synchronization pass refuses a source whose device did
+  not commit, and a lease holder's term ends with its device; before it a
+  replica could copy and commit what its holder's media never held.
+- **`O_DIRECT`**: not served yet (P22, `doc/README.roadmap.md`).
+- **Growing a volume**: one device only; a filesystem over several is
+  refused, `EOPNOTSUPP` (`doc/README.capabilities.md`, "Growing a volume").
+- **Extended attributes, ACLs**: the format defines no place for them,
+  and file capabilities go with them (P23, `doc/README.roadmap.md`). `script/capabilities.sh` reads what each
+  call answers.
+- **File flags**: DragonFly's `chflags` sets them in the inode, and this
+  port keeps them without acting on them, so a file marked immutable
+  there can be written and removed here.
+- **Swap files**: not supported; the port has no `->swap_activate`.
+- **More than one volume in one filesystem**: a filesystem formatted
+  across two images mounts here by the device pair (`/dev/a:/dev/b@LABEL`)
+  and DragonFly checks it (`script/pfs-domains.sh` with
+  `H2_PFS_VOLUMES=2`); adding a volume to a mounted filesystem has not
+  been run on either side.
+- **Media**: every write so far has been to a scratch image on a guest;
+  nothing is packaged.
+- **Who has run it, and on what**: every reading is this project's own, on
+  virtual machines of one host. A power cut there is a virtual machine
+  killed or a device-mapper target dropping writes. No run has cut power
+  to a physical disk or controller, and nobody outside the project has
+  repeated a reading; `doc/REPRODUCIBILITY.md` says how to.
+
+## A cluster across machines
 
 - **Cluster link**: a PSK handshake can be asked for at the intake. On
   one guest, a link between two volumes over TCP loopback completes it
@@ -92,86 +129,8 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   started one there. P7 is closed at
   1.0.84, its closure mapping the pass's reading over TLS and the five
   criteria to their runs.
-- **A PFS root edited during a sync, on media written before the fix**:
-  upstream's sync, carried until this fix, wrote the root's new entries
-  ahead of the inodes an edit during the sync paired with them, so a
-  snapshot taken at that sync, or from the code a crash after it, kept a
-  name that does not open, a replaced directory named by nothing with
-  the files it held, or a link count its names disagree with. DragonFly
-  does the same on its own media. The port's sync now holds the root's
-  flush until those inodes are written, and `script/sync-root-entry.sh`
-  checks it against upstream's flush as the control; the verification
-  record has the readings ("A sync wrote the PFS root's entries ahead of
-  their inodes"). A snapshot taken while a program `fsync`ed the root
-  directory reached the same name by a second route, the `fsync`'s flush
-  moving the blockset the snapshot copies; the port moves it only on the
-  sync's final flush now ("A root fsync moved the slot a snapshot
-  copies"). Up to 1.0.181 a restarted sync could also commit
-  a directory's move without the earlier move it depended on, and a crash
-  before the next sync then left the tree where no path reaches it.
-  What earlier syncs, or DragonFly, already wrote stays
-  on the media: neither tree's `fsck_hammer2` reports it, and
-  `script/h2-dangling.py` reads it from an unmounted image.
-- **A device that fails a write**: the volume commits nothing after the
-  failed write, tells its writers `EIO`, and mounts again from its last
-  commit, so what was written after that commit is lost
-  (`doc/SECURITY_MODEL.md`). Before 1.0.116 the sync after one failed
-  writeback committed a volume header naming the blocks the device never
-  took, and the volume did not mount again; no run here has tried to
-  recover a volume an older module left that way. A failed cache flush
-  puts the device in error the same way since 1.0.137, and one ahead of
-  the volume header holds the header back, where upstream writes it.
-  Since 1.0.171 a synchronization pass refuses a source whose device did
-  not commit, and a lease holder's term ends with its device; before it a
-  replica could copy and commit what its holder's media never held.
-- **Files the driver itself could damage, up to 1.0.181**, each fixed in
-  1.0.182 and each read by a test that fails without the fix.
-  - Where the free map was older than the files, the first writable mount
-    marked the wrong blocks as in use for half of each 512 KiB, so later
-    writes could land on old files. DragonFly does the same, by a run, and the
-    three ports by their source. The tests make that state by hand; no power
-    cut on record left it. A volume whose log shows such a mount wants one
-    `hammer2 bulkfree` (`doc/USER_GUIDE.md`, "A volume that came through a
-    crash before 1.0.182").
-  - A recovery that failed, or was due at the mount of a second filesystem of
-    the volume, was passed over.
-  - A file of up to 512 bytes grown by `truncate` or `fallocate` beside other
-    work could read back as zeros. One grown by a write lost its first bytes
-    when the volume refused the block they were moving to, and a symbolic link
-    longer than 512 bytes made on such a volume kept its name and lost its
-    target. Neither was told to the program.
-  - A PFS or a snapshot whose delete was refused for room left the list and
-    stayed on the media, holding its blocks, until the next mount, and a
-    second `pfs-delete` answered that there was none. A synchronization pass
-    whose own snapshot met that took a second of the name beside it.
-  - A file with check codes turned off could share a block with another file
-    and then be rewritten in place, over both. In emergency mode a rewrite
-    with bytes another file held was not written, and a rewrite of a file that
-    shared its blocks went over the other file's.
-  - Near a full volume, writes into files that had just been read, and stores
-    through mappings, were accepted beyond what the volume could hold, and the
-    commit that ran out of room kept none of them; `sync` and `fsync` answered
-    `ENOSPC`. Every earlier version has this.
-  - On a volume with no space to give, a refused `rename` could leave a file
-    with no name, or its directory with the name twice, and a refused `link`
-    raised the file's count.
-  - On a volume of several disks the caches of all but the first were not
-    flushed at a commit.
-- **Since then**, each with a test that fails without the fix:
-  - Up to 1.0.182 `stat(2)` answered 0 blocks for a file not yet committed,
-    and for good for one of up to 512 bytes, which `tar --sparse` archives as
-    zeros. A file removed while a program held it open kept its space after a
-    power cut; a bulkfree gives it back since 1.0.183.
-  - Up to 1.0.183 a cluster whose master was deleted and made anew could stop
-    its copy's device, and later writes to the cluster failed with `EIO`.
-  - Up to 1.0.185 a slave could keep blocks of a lost master beside a new one
-    made on another disk, and read as verified. A slave remembers its master
-    since 1.0.186; one that an older version has mounted beside the new
-    master is made again by hand (`doc/USER_GUIDE.md`).
-  - Up to 1.0.186 a volume that had stopped at a failed write could list a
-    directory as empty with no error; the files were there after a new mount.
-- **Writes through a cluster with a remote master**: refused; such a
-  PFS mounts read-only. A member of P8's lease mounted read-write runs
+- **Writes through a cluster with a remote master**: refused
+  without a lease, where such a PFS mounts read-only. A member of P8's lease mounted read-write runs
   the election since 1.0.141 and, elected, detaches every remote
   element before it writes, so it writes alone as the term's holder;
   a refused election fails the mount with `EROFS` or `ENOTCONN`. A
@@ -280,25 +239,72 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   short of a term it only read of and nobody has won, where before a
   question of the candidate's own that overtook its request made the
   other member refuse it, and the remount failed with `EROFS`.
-- **`O_DIRECT`**: not served yet (P22, `doc/README.roadmap.md`).
-- **Growing a volume**: one device only; a filesystem over several is
-  refused, `EOPNOTSUPP` (`doc/README.capabilities.md`, "Growing a volume").
-- **Extended attributes, ACLs**: the format defines no place for them,
-  and file capabilities go with them (P23, `doc/README.roadmap.md`). `script/capabilities.sh` reads what each
-  call answers.
-- **File flags**: DragonFly's `chflags` sets them in the inode, and this
-  port keeps them without acting on them, so a file marked immutable
-  there can be written and removed here.
-- **Swap files**: not supported; the port has no `->swap_activate`.
-- **More than one volume in one filesystem**: a filesystem formatted
-  across two images mounts here by the device pair (`/dev/a:/dev/b@LABEL`)
-  and DragonFly checks it (`script/pfs-domains.sh` with
-  `H2_PFS_VOLUMES=2`); adding a volume to a mounted filesystem has not
-  been run on either side.
-- **Media**: every write so far has been to a scratch image on a guest;
-  nothing is packaged.
-- **Who has run it, and on what**: every reading is this project's own, on
-  virtual machines of one host. A power cut there is a virtual machine
-  killed or a device-mapper target dropping writes. No run has cut power
-  to a physical disk or controller, and nobody outside the project has
-  repeated a reading; `doc/REPRODUCIBILITY.md` says how to.
+
+## Faults of earlier versions, all fixed
+
+- **A PFS root edited during a sync, on media written before the fix**:
+  upstream's sync, carried until this fix, wrote the root's new entries
+  ahead of the inodes an edit during the sync paired with them, so a
+  snapshot taken at that sync, or from the code a crash after it, kept a
+  name that does not open, a replaced directory named by nothing with
+  the files it held, or a link count its names disagree with. DragonFly
+  does the same on its own media. The port's sync now holds the root's
+  flush until those inodes are written, and `script/sync-root-entry.sh`
+  checks it against upstream's flush as the control; the verification
+  record has the readings ("A sync wrote the PFS root's entries ahead of
+  their inodes"). A snapshot taken while a program `fsync`ed the root
+  directory reached the same name by a second route, the `fsync`'s flush
+  moving the blockset the snapshot copies; the port moves it only on the
+  sync's final flush now ("A root fsync moved the slot a snapshot
+  copies"). Up to 1.0.181 a restarted sync could also commit
+  a directory's move without the earlier move it depended on, and a crash
+  before the next sync then left the tree where no path reaches it.
+  What earlier syncs, or DragonFly, already wrote stays
+  on the media: neither tree's `fsck_hammer2` reports it, and
+  `script/h2-dangling.py` reads it from an unmounted image.
+- **Files the driver itself could damage, up to 1.0.181**, each fixed in
+  1.0.182 and each read by a test that fails without the fix.
+  - Where the free map was older than the files, the first writable mount
+    marked the wrong blocks as in use for half of each 512 KiB, so later
+    writes could land on old files. DragonFly does the same, by a run, and the
+    three ports by their source. The tests make that state by hand; no power
+    cut on record left it. A volume whose log shows such a mount wants one
+    `hammer2 bulkfree` (`doc/USER_GUIDE.md`, "A volume that came through a
+    crash before 1.0.182").
+  - A recovery that failed, or was due at the mount of a second filesystem of
+    the volume, was passed over.
+  - A file of up to 512 bytes grown by `truncate` or `fallocate` beside other
+    work could read back as zeros. One grown by a write lost its first bytes
+    when the volume refused the block they were moving to, and a symbolic link
+    longer than 512 bytes made on such a volume kept its name and lost its
+    target. Neither was told to the program.
+  - A PFS or a snapshot whose delete was refused for room left the list and
+    stayed on the media, holding its blocks, until the next mount, and a
+    second `pfs-delete` answered that there was none. A synchronization pass
+    whose own snapshot met that took a second of the name beside it.
+  - A file with check codes turned off could share a block with another file
+    and then be rewritten in place, over both. In emergency mode a rewrite
+    with bytes another file held was not written, and a rewrite of a file that
+    shared its blocks went over the other file's.
+  - Near a full volume, writes into files that had just been read, and stores
+    through mappings, were accepted beyond what the volume could hold, and the
+    commit that ran out of room kept none of them; `sync` and `fsync` answered
+    `ENOSPC`. Every earlier version has this.
+  - On a volume with no space to give, a refused `rename` could leave a file
+    with no name, or its directory with the name twice, and a refused `link`
+    raised the file's count.
+  - On a volume of several disks the caches of all but the first were not
+    flushed at a commit.
+- **Since then**, each with a test that fails without the fix:
+  - Up to 1.0.182 `stat(2)` answered 0 blocks for a file not yet committed,
+    and for good for one of up to 512 bytes, which `tar --sparse` archives as
+    zeros. A file removed while a program held it open kept its space after a
+    power cut; a bulkfree gives it back since 1.0.183.
+  - Up to 1.0.183 a cluster whose master was deleted and made anew could stop
+    its copy's device, and later writes to the cluster failed with `EIO`.
+  - Up to 1.0.185 a slave could keep blocks of a lost master beside a new one
+    made on another disk, and read as verified. A slave remembers its master
+    since 1.0.186; one that an older version has mounted beside the new
+    master is made again by hand (`doc/USER_GUIDE.md`).
+  - Up to 1.0.186 a volume that had stopped at a failed write could list a
+    directory as empty with no error; the files were there after a new mount.
