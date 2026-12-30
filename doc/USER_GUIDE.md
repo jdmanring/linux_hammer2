@@ -128,7 +128,9 @@ files 63 percent. The price is paid by whoever reads: a cold read of programs
 stored by zlib took almost ten times the processor work of the same read under
 LZ4. The bytes and the modification times stay. A file somebody has open is
 passed over, a running program among them, and one that is opened meanwhile
-keeps its old setting, with what was done of it stored the new way. The old
+keeps its old setting, with what was done of it stored the new way. If the
+program itself is killed, the file keeps its bytes but may be left with the new
+setting; `hammer2 setcomp` puts the old one back. The old
 blocks come back at the next bulkfree, and not before a snapshot that holds
 them is gone. It needs Python 3 and the `hammer2` command.
 
