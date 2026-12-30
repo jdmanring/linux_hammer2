@@ -1813,6 +1813,8 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 {
 	hammer2_dev_t *hmp = chain->hmp;
 	hammer2_io_t *dio, *tio;
+	hammer2_blockref_t obref;	/* Linux: what a failed read goes back to */
+	unsigned int obytes, oflags;
 	int wasinitial, setmodified, setupdate, newmod, error = 0;
 	char *bdata;
 
@@ -1863,6 +1865,10 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		if (chain->error)
 			return (chain->error);
 	}
+
+	obref = chain->bref;
+	obytes = chain->bytes;
+	oflags = chain->flags;
 
 	/*
 	 * Set MODIFIED to indicate that the chain has been modified.  A new
@@ -2193,11 +2199,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 			hprintf("%s blockref I/O error %d at %016llx\n",
 			    hammer2_breftype_to_str(chain->bref.type), error,
 			    (long long)chain->bref.data_off);
-			chain->error = HAMMER2_ERROR_EIO;
-			hammer2_io_brelse(&dio);
-			hammer2_io_brelse(&chain->dio);
-			chain->data = NULL;
-			break;
+			goto unread;
 		}
 		chain->error = 0;
 		bdata = hammer2_io_data(dio, chain->bref.data_off);
@@ -2215,12 +2217,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 			hpanic("no CoW data for %s chain %016llx/%d",
 			    hammer2_breftype_to_str(chain->bref.type),
 			    (long long)chain->bref.key, chain->bref.keybits);
-			/* XXX Linux: hpanic returns; as the I/O error above */
-			chain->error = HAMMER2_ERROR_EIO;
-			hammer2_io_brelse(&dio);
-			hammer2_io_brelse(&chain->dio);
-			chain->data = NULL;
-			break;
+			goto unread;	/* XXX Linux: hpanic returns */
 		}
 
 		/*
@@ -2263,6 +2260,39 @@ skip:
 	hammer2_mtx_unlock(&chain->diolk);
 
 	return (chain->error);
+
+	/*
+	 * XXX Linux: the chain goes back to the block it had.  Upstream leaves
+	 * it MODIFIED at the new one, where nothing was written, and the next
+	 * load takes what is there with no check code tested: for a freemap
+	 * leaf an older copy, by which blocks in use were given out again.
+	 * The new block is lost until a bulkfree.
+	 */
+unread:
+	hammer2_io_brelse(&dio);
+	hammer2_io_brelse(&chain->dio);
+	chain->data = NULL;
+	chain->error = HAMMER2_ERROR_EIO;
+	chain->bref = obref;
+	chain->bytes = obytes;
+	hammer2_chain_data_moved(chain);
+	if (wasinitial)
+		atomic_set_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
+	if (oflags & HAMMER2_CHAIN_DEDUPABLE)
+		atomic_set_int(&chain->flags, HAMMER2_CHAIN_DEDUPABLE);
+	else
+		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_DEDUPABLE);
+	if (oflags & HAMMER2_CHAIN_MODIFIED) {
+		hammer2_chain_setmodified(chain);	/* a dedup cleared it */
+	} else if (chain->flags & HAMMER2_CHAIN_MODIFIED) {
+		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
+		atomic_add_int(&hammer2_count_chain_modified, -1);
+		hammer2_pfs_memory_wakeup(chain->pmp, -1);
+	}
+	if (setupdate)
+		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_UPDATE);
+	hammer2_mtx_unlock(&chain->diolk);
+	return (HAMMER2_ERROR_EIO);
 }
 
 /*

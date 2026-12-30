@@ -71,6 +71,9 @@
 #          killed  programs are killed in their save on a slow disk, with the
 #                  caches emptied all the time: a read their save waits for is
 #                  not a failed one, and the saves after them answer 0
+#          moved   the disk fails for the length of one create, in which the
+#                  freemap's leaf is moved to its next place and that place
+#                  cannot be read: the disk back, no block is given out twice
 # load   Tasks fsync eight kinds of change beside tasks that only create
 #        (test/commit-group.c), the host destroys the guest at a moment that
 #        moves from round to round, and what was acknowledged is looked for.
@@ -515,6 +518,31 @@ G
 	sed -n 's/^killed .*/  read  killed: &/p' "$W/step"
 	check "killed: a program killed in its save leaves the volume to the others" "$rc" "$(sed -n 's/^killed //p' "$W/step")"
 	whole "$IMG.cut" "killed"
+	step moved <<'G'
+R=/mnt/r; P=/sys/module/hammer2/parameters; cd /; umount $R; b=$(readlink -f /dev/disk/by-id/virtio-H2GRP)
+modprobe dm_mod 2> /dev/null; sz=$(blockdev --getsz $b); echo "0 $sz linear $b 0" | dmsetup create h2gone
+turn() { dmsetup suspend --nolockfs h2gone; echo "0 $sz $1" | dmsetup load h2gone; dmsetup resume h2gone; }
+on() { mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "no mount in round $k"; exit 1; }; }
+met() { dmesg | grep -c "chain_modify[(:].*$1 blockref I/O error"; }
+f=$(met freemap_leaf); a=$(met ''); k=0; bad=0; on; mkdir $R/moved; : > /tmp/sums
+m=$(cat $P/cluster_meta_read); echo 0 > $P/cluster_meta_read
+while [ $k -lt 26 ]; do	# ten rounds without a fault: every place of the leaf then holds an older copy
+	k=$((k + 1)); for i in 1 2 3 4; do head -c 131072 /dev/urandom > $R/moved/d$k.$i; done
+	sync -f $R || bad=$((bad + 1)); (cd $R/moved && sha256sum d$k.*) >> /tmp/sums; umount $R || { echo "no unmount in round $k"; exit 1; }
+	on; ls -f $R/moved > /dev/null	# the device's cache begins empty; every second of the eight places of the freemap's leaf is read into it
+	for i in 0 2 4 6; do dd if=/dev/mapper/h2gone of=/dev/null bs=64k skip=$((1 + 5 * (i + k / 2 % 2))) count=1 2> /dev/null; done
+	[ $k -gt 10 ] || continue
+	turn error; ( : > $R/moved/e$k ) 2> /dev/null; turn "linear $b 0"	# in half the rounds its present place is there and the next is not
+done; echo $m > $P/cluster_meta_read
+sync -f $R; s=$?; umount $R || { echo "no unmount"; exit 1; }; dmsetup remove h2gone; mount -t hammer2 $b@ROOT $R || { echo "no mount"; exit 1; }
+cd $R/moved; w=$(sha256sum -c /tmp/sums 2> /dev/null | grep -vc ': OK$')
+echo "moved: of a freemap leaf $(($(met freemap_leaf) - f)), of any block $(($(met '') - a)), saves refused $bad last $s, files wrong $w of $(wc -l < /tmp/sums)"
+[ $(($(met freemap_leaf) - f)) -gt 0 ] || { echo "no read of a freemap leaf's new place failed"; exit 1; }
+[ $w = 0 ] && [ $bad$s = 00 ]; echo "rc $?"
+G
+	check "moved: a block that could not be read when it was changed keeps its place" "$rc" "$(sed -n 's/^moved: //p' "$W/step")"
+	sed -n 's/^moved: /  read  moved: /p' "$W/step"
+	whole "$IMG.cut" "moved"
 	down steps
 fi
 

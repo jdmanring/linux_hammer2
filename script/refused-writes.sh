@@ -302,7 +302,7 @@ modprobe dm_mod 2>/dev/null; sz=$(blockdev --getsz /dev/vdb); echo "0 $sz linear
 mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
 dead() { dmsetup suspend --nolockfs h2gone; echo "0 $sz $1" | dmsetup load h2gone; dmsetup resume h2gone; }
 # a new inode whose block holds others is made on a disk that cannot read it: the freemap and the directory are in memory, that block is not
-met() { dmesg | grep -c 'chain_modify(.*inode blockref I/O error'; }
+met() { dmesg | grep -c 'chain_modify[(:].*inode blockref I/O error'; }
 m=$(cat $P/cluster_meta_read); echo 0 > $P/cluster_meta_read; was=$(met); k=0; r=0
 while [ $k -lt 20 ] && [ $(met) = $was ]; do
 	k=$((k + 1)); (cd $R/gone && seq -f near$k.%g 40 | xargs touch); sync -f $R; echo 2 > /proc/sys/vm/drop_caches
