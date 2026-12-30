@@ -2818,7 +2818,7 @@ rollback)
 	echo "$2-tgt $(hammer2 -s $R pfs-list 2>/dev/null | grep -c 'CL\.h2sync-tgt')"
 	;;
 lines)
-	echo "lease-refused $(kl | sed -n '/H2 +RXSPAN.* .CL /,$p' | grep -c 'HM2 lease[a-z]* refused\|HM2 verified refused')"	# one sent ahead of its span is asked again
+	echo "lease-refused $(kl | sed -n '/H2 +RXSPAN.* .CL /,$p' | sed -n '/H2 SPANTAB [1-9]/,$p' | grep -c 'HM2 lease[a-z]* refused\|HM2 verified refused')"	# one sent ahead of its span is asked again
 	echo "lease-credited $(klog 'lease: verified from')"
 	echo "lease-notcounted $(klog 'not counted, holding')"; echo "lease-noterm $(klog 'not counted, holding 0')"
 	echo "lease-bound $(klog 'refused: more than')"
@@ -3450,10 +3450,10 @@ cat > "$W/link.sh" <<'GUEST'
 echo "log-proto2 $(klog 'peer speaks DMSG_SPAN_PROTO_2')"
 echo "log-conn-terminated $(klog 'CONN WAS TERMINATED')"
 echo "spans-rx $(klog 'H2 +RXSPAN')"
-echo "span-cl $(kl | grep 'H2 +RXSPAN' | grep -c "cl=$1 .*type=$2")"
+echo "span-cl $(kl | sed -e '/H2 +RXSPAN/{:a' -e '/type=/!{N;s/\n\[[ 0-9.]*\] //;ba' -e '}' -e '}' | grep 'H2 +RXSPAN' | grep -c "cl=$1 .*type=$2")"
 # +RXSPAN is upstream's print in five calls, the label in the first and the
-# cluster id and type in later ones a concurrent print can split from it,
-# so a zero is read by the label, which no split can take off its line
+# cluster id and type in later ones a concurrent print can split from it: the
+# lines up to its type= are joined, and the label is read off its line alone
 echo "span-cl-label $(kl | grep -c 'H2 +RXSPAN cmd=[0-9a-f]* (CL  *) cl=')"
 echo "spantab $(kl | grep '^\[.*H2 SPANTAB' | tail -1 | sed 's/.*SPANTAB //')"
 echo "threads $(threads)"
