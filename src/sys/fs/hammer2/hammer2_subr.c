@@ -173,7 +173,7 @@ hammer2_guid_to_uuid(struct uuid *uuid, uint32_t guid)
 hammer2_key_t
 hammer2_dirhash(const char *aname, size_t len)
 {
-	uint32_t crcx;
+	uint32_t crcx, whole;	/* Linux: whole */
 	uint64_t key;
 	size_t i, j;
 
@@ -191,8 +191,9 @@ hammer2_dirhash(const char *aname, size_t len)
 			j = i + 1;
 		}
 	}
+	whole = hammer2_icrc32(aname, len);	/* Linux: a name of one run is hashed once */
 	if (i != j)
-		crcx += hammer2_icrc32(aname + j, i - j);
+		crcx += j ? hammer2_icrc32(aname + j, i - j) : whole;
 
 	/*
 	 * The directory hash utilizes the top 32 bits of the 64-bit key.
@@ -205,8 +206,7 @@ hammer2_dirhash(const char *aname, size_t len)
 	 * l16 - crc of entire filename
 	 * This crc reduces degenerate hash collision conditions.
 	 */
-	crcx = hammer2_icrc32(aname, len);
-	crcx = crcx ^ (crcx << 16);
+	crcx = whole ^ (whole << 16);
 	key |= crcx & 0xFFFF0000U;
 
 	/*
