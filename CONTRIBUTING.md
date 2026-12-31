@@ -39,8 +39,7 @@ sending a patch that converts `return (x);` to `return x;`. The whole tree
 converts at once, at submission, or not at all.
 
 **Every new check comes with the run that showed it failing**, named in the
-commit message. A check that nobody has seen fail may not
-test anything.
+commit message. A check that nobody has seen fail may not test anything.
 
 **Every change comes with the gate that would have caught it.** There are
 eighteen gates. Fourteen need no kernel tree and no virtual machine, though some
@@ -51,6 +50,20 @@ what it needs says COULD-NOT-RUN. The first table of `doc/README.testing.md` say
 what each one checks and needs. A patch that
 changes behavior with no way to observe the change is hard to review and
 harder to keep.
+
+## What a change has to touch
+
+| you changed | also change | the check that notices |
+|---|---|---|
+| any file under `src/` | its line count in `doc/README.status.md`, "What is in the tree"; every `file:line` in `doc/` that pointed at a line you moved | `test-inventory.sh`, `test-citations.sh` |
+| a file that came from DragonFly | mark the line `/* Linux */`, or `XXX` where it is a compromise; describe a larger edit in `doc/PORT_DIFFERENCES.md` | `test-provenance.sh` for a file kept byte for byte; none for the description |
+| the number of `XXX` marks in a file | `doc/README.status.md`, "How many places differ from the original" | `test-inventory.sh` |
+| a new `.c` or `.h` file | its row in "What is in the tree", with where it came from; for a `.c`, `hammer2-y` in `src/sys/fs/hammer2/Makefile` and a line in `script/test-syntax.sh` | `test-inventory.sh`, `test-provenance.sh` |
+| a new `DEFER(...)` mark, or its text | the table under "What is left out on purpose" in `doc/README.status.md`, with the same text | `test-inventory.sh` |
+| a new module parameter | the parameter table of `doc/PACKAGING_NOTES.md`. One that only tests use goes inside `#if defined(HAMMER2_LOCKDEBUG)`, and into "Parameters of a debug build" in `doc/README.testing.md` | none, so look twice |
+| a new line in the kernel log that a user can meet | `doc/KERNEL_MESSAGES.md` | none |
+| a new file under `test/` or a new script | its row in `doc/README.testing.md`, and a script that runs it | `test-inventory.sh` |
+| what the driver can do | `README.md`, `doc/WHAT_WORKS.md`, `doc/CAPABILITIES_MATRIX.md`, `doc/README.capabilities.md` | none |
 
 ## Before sending
 
@@ -90,18 +103,18 @@ resolves with a matching subject, that the version every state document
 names is the newest row's, and that a commit taking back recent work says
 why.
 
-`test-shim.sh`, `test-ccms-lock.sh`, `test-transport.sh`, `test-syntax.sh` and `test-checkpatch.sh` need a toolchain. `test-syntax.sh` wants the kernel of
-record, pinned as `KERNEL_REF` in that
-script; anything else is COULD-NOT-RUN rather than a pass, because a
-result from the wrong kernel is not a result about this code. The floor
-is the same version, stated by an `#error` in `hammer2_os.h`, and the two
-move together. Set `KDIR` to point at another tree,
-and `H2_KERNEL_REF` to check another version deliberately. `test-checkpatch.sh`
-finds `checkpatch.pl` by the same search, so it needs the kernel of record
-present or `CHECKPATCH` pointed at one.
+`test-shim.sh`, `test-ccms-lock.sh`, `test-transport.sh`, `test-syntax.sh` and
+`test-checkpatch.sh` need a toolchain. `test-syntax.sh` wants the kernel of
+record, pinned as `KERNEL_REF` in that script. With any other kernel it says
+COULD-NOT-RUN, because a result from the wrong kernel is not a result about this
+code. The oldest kernel the module builds on is the same version, stated by an
+`#error` in `hammer2_os.h`, and the two move together. Set `KDIR` to point at
+another tree, and `H2_KERNEL_REF` to check another version on purpose.
+`test-checkpatch.sh` finds `checkpatch.pl` by the same search, so it needs the
+kernel of record present or `CHECKPATCH` pointed at one.
 
-Every gate exits 2 when the instrument itself could not run, which is
-not a failure and must not be recorded as one.
+Every gate exits 2 when it could not run. That is not a failure and must not be
+recorded as one.
 
 ## Sending
 
