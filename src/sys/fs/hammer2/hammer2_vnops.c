@@ -4052,6 +4052,24 @@ hammer2_file_read_iter(struct kiocb *iocb, struct iov_iter *to)
 	error = hammer2_inode_revalidate(file_inode(iocb->ki_filp), 0);	/* Linux */
 	if (error)
 		return (hammer2_vfs_errno(error));
+	/*
+	 * io_uring asks twice, NOWAIT and then WAITQ, before it gives a read to
+	 * a worker thread, and each time the kernel would read what is missing
+	 * right here, one request after the other.  Where several reads were
+	 * sent at once, which its plug shows, they are left to the workers,
+	 * who read side by side.
+	 */
+	if ((iocb->ki_flags & IOCB_WAITQ) && current->plug &&
+	    !filemap_range_has_page(iocb->ki_filp->f_mapping, iocb->ki_pos,
+	    iocb->ki_pos))
+		return (-EAGAIN);
+	if ((iocb->ki_flags & (IOCB_NOWAIT | IOCB_NOIO)) == IOCB_NOWAIT &&
+	    current->plug) {
+		iocb->ki_flags |= IOCB_NOIO;
+		done = generic_file_read_iter(iocb, to);
+		iocb->ki_flags &= ~IOCB_NOIO;
+		return (done);
+	}
 	if (iocb->ki_flags & (IOCB_NOWAIT | IOCB_NOIO | IOCB_WAITQ))
 		return (generic_file_read_iter(iocb, to));
 
