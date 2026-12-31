@@ -576,7 +576,7 @@ device, though not across the pass that follows
 **When it runs.** The detach runs on a span `DELETE`, on a lost connection
 (`kern_dmsg.c` simulates the `DELETE`s at link loss), and from
 `hammer2_pfsfree_scan()`, under the same lock, for every remote slot of a
-PFS whose last local device is leaving. A remote slot's `pfs_hmps`
+PFS whose last local device is leaving, since a remote slot's `pfs_hmps`
 never equals that device and the `pmp` would otherwise keep a slot and
 outlive its last local element.
 
@@ -718,7 +718,7 @@ freed before its pass writes over the wire.
 
 **An error on a chain.** An error the peer reports on a fed chain is taken
 only from the media errors a chain carries, `EIO`, `CHECK` and `BADBREF`,
-and reads as `EIO` otherwise. The collect and its callers act on the
+and reads as `EIO` otherwise, since the collect and its callers act on the
 other bits as control: the sync pass restarts with no sleep on `EAGAIN`
 (`hammer2_synchro.c:956-1062`), and `ESRCH` and `EDEADLK` are the quorum's
 verdicts. **The element's end is judged the other way round**, by what

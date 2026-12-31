@@ -90,6 +90,10 @@ touched.
    sudo install ~/.cargo/bin/*hammer2* /usr/local/bin/
    ```
 
+   The first line ends with `Installed package` and the names of four tools. A
+   warning about `PATH` may follow; the second line, which prints nothing, takes
+   care of that.
+
 2. Build and install the module:
 
    ```sh
@@ -136,9 +140,16 @@ touched.
    before the subcommand. [The user guide](doc/USER_GUIDE.md#snapshots) mounts
    a snapshot and deletes it.
 
-To undo all of this: `sudo umount /mnt && sudo losetup -d "$dev"`, then
-`sudo rmmod hammer2`, then delete `scratch.img`. `make uninstall` removes the
-installed module.
+To undo all of this, in the folder that holds `scratch.img`:
+
+```sh
+sudo umount /mnt
+sudo losetup -d $(sudo losetup -n -O NAME -j scratch.img)
+sudo rmmod hammer2
+rm scratch.img
+```
+
+`make uninstall` in `linux_hammer2` removes the installed module.
 
 [doc/USER_GUIDE.md](doc/USER_GUIDE.md) covers the rest: compression,
 copies on a second disk or another computer, a full volume, and what to do after
@@ -157,7 +168,7 @@ a crash.
 | `special device ... does not exist` | no volume has that label, or an image file was named in place of its loop device | `sudo dmesg` names which; use the device `losetup` printed |
 | `already mounted on` | each label can be mounted once | use the first mount, or mount a snapshot by its own label |
 | `Module hammer2 is in use` | a volume is still mounted | `sudo umount /mnt` first |
-| `HAMMER2 VFS not loaded, cannot get version info` | `newfs_hammer2` looks for a setting that only the BSD systems have | nothing, the volume is made correctly |
+| `HAMMER2 VFS not loaded, cannot get version info` | not a failure. `newfs_hammer2` looks for a setting that only the BSD systems have, and goes on without it | nothing: the volume is made |
 | `sudo: hammer2: command not found` | the tools are in `~/.cargo/bin`, where `sudo` does not look | the second command of step 1 |
 | `hammer2 pfs-list` prints nothing | the tool was not told which volume | `sudo hammer2 -s /mnt pfs-list` |
 
@@ -214,7 +225,9 @@ file. If you find a fault, report it here first: it may be ours and not theirs.
 
 ## License
 
-[BSD-3-Clause](COPYRIGHT). The module tells the kernel "Dual BSD/GPL", because
+[BSD-3-Clause](COPYRIGHT). You may use, change and sell it, also inside a
+product of your own, as long as you keep the copyright notice, the conditions and
+the disclaimer. The module tells the kernel "Dual BSD/GPL", because
 it uses kernel functions that are open only to GPL-compatible modules. One
 file, `test/xfstests/hammer2.patch`, is GPL-2.0, because it belongs to another
 test suite. It is not part of the module.

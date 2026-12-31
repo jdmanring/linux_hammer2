@@ -17,7 +17,17 @@ One reader, on the pages before the last changes of the day.
 The miss in test 2: asked for the file that holds a behavior, the reader named the page
 that describes the setting and not the source file. [PARAMETERS.md](../PARAMETERS.md#read-and-change-one)
 now says how to find the code behind a setting, and the [index](../README.md) has a row
-for the question. Another reader, on the pages of the same morning, had 4 of 4.
+for the question.
+
+Two other readers took the tests again on the changed pages, and somebody else than
+the maintainer checked their answers line by line: 7 of 8 and 4 of 4. By that check the
+8 of 8 above is too high as well, since the page was the same in both places:
+
+- whether the module may be sold was not said in words. The license section says it now;
+- the first step told what to type and not what appears. It does now.
+
+That reader also found that the way back needed a variable from an earlier step, which
+a new shell does not have. The commands no longer use it.
 
 The reader named three places on the front page as hardest: what a version number
 counts, the `@LABEL` in a mount, and a table of errors with sixteen rows. The sentence on
@@ -31,6 +41,7 @@ made, and the table is searched and not read.
 | 1 | a user, a programmer | 16 of 18 | open faults: the page listed only repaired ones, and has a list of open ones now. Speed: a count of instructions was read as a time, and the table says now that it is none |
 | 2 | two users | 12 of 16 | the stronger one had 8 of 8, the weaker one 4. It gave the longest save for the time of a `sync`, put a relay on every host, did not find how to keep a setting after a restart, and took a setting of the test build for one of the normal build. The times of a `sync` have a heading of their own now, relays are in a table, and the settings of the test build have a page of their own |
 | 3 | one user | 5 of 6 | replacing a lost writer, which the page described as "the same with the names changed over". The steps are now written for the host that stays and the new one |
+| 4 | one user | 6 of 6 | nothing was wrong, three places were hard. What differs between a lost writer and a lost replica is in a table now, the kernel's message about a failed handshake is quoted with its status, and the page says which address goes into the row |
 
 ## Commands run as printed
 
@@ -41,15 +52,18 @@ commands were run on virtual machines, copied from the page by a program:
   missing. The line published before did not mount the volume there, and was replaced;
 - the same line with `mount -a` on a system without systemd;
 - setting up two hosts, adding a third, switching the writer off with three,
-  replacing the replica and the writer of two, and a call that came too late.
+  replacing the replica and the writer of two, and a call that came too late;
+- taking one of three hosts out, after setting up all three: 127 commands, none failed;
+- the same with that host dead, reset without an unmount: 114 commands, none failed;
+- the front page from the new volume to the last command of the way back, in a second
+  shell. `make install` was not part of it.
 
 A review of the new sections against the source and these runs had seven findings. Five
 were applied; two were refuted by the runs.
 
 ## What this does not show
 
-- The last changes to the steps for a lost host were run, but not read by a new reader.
-- The rules for removing a member are covered by the four cells `member`, `leave`,
-  `replace` and `form` of `script/cluster-three.sh`, which passed, and not by commands
-  on the page.
+- The table for a lost host and the steps that take a host out were run or reviewed, but
+  not read by a new reader.
+- The commands for a cluster end at three hosts. For four to eight the page has rules.
 - Every machine was virtual, and one maintainer chose the questions.

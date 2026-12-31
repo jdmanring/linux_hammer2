@@ -692,17 +692,18 @@ before step 5.
 ### Replacing a lost host
 
 One of two hosts is gone for good, or its disk is, and a new computer takes its place.
-The steps are the same whether the writer was lost or the replica, and each names the
-host it runs on:
+The host that stays has the files, and the new one starts empty and gets a copy. The
+steps are the same in both cases, and each names the host it runs on. This differs:
 
-- **the host that stays** has all files that an `fsync` or `sync` had saved. If the lost
-  host was the writer, what it wrote after its last `fsync` or `sync` can be gone;
-- **the new host** starts empty and gets a copy. If host A was lost, give the new one its
-  address;
-- **the relay** runs on host A of the first setup, because the rows on both hosts name
-  its address: on the new host if A was lost, and on the host that stays if B was.
+| | host A was lost, the writer | host B was lost, the replica |
+|---|---|---|
+| the host that stays | B | A |
+| what can be gone | what A wrote after its last `fsync` or `sync` | nothing |
+| address of the new host | the one A had | any; the rows do not name it |
+| the relay runs on | the new host | A, as before |
 
-Names and folders are those of the first setup. Until step 8 nothing can be written, and
+Names, folders and addresses are those of
+[Connecting two hosts, step by step](#connecting-two-hosts-step-by-step). Until step 8 nothing can be written, and
 reading on the host that stays can fail with `Transport endpoint is not connected`.
 
 1. End the old link, mount the shared PFS read-only, and print the cluster id. Leave
@@ -751,7 +752,8 @@ reading on the host that stays can fail with `Transport endpoint is not connecte
    keyctl setperm $key 0x3f0b0000
    ```
 
-5. Write the new host's row, and mount its member read-only:
+5. Write the new host's row, and mount its member read-only. The address in the row is
+   that of the relay, the same in both cases:
 
    ```sh
    # the new host
@@ -782,8 +784,10 @@ reading on the host that stays can fail with `Transport endpoint is not connecte
    until dmesg | grep 'remote element CL registered'; do sleep 1; done
    ```
 
-   A call that comes too late ends with `cluster link refused: the handshake failed`
-   in the kernel log. Nothing is broken: give both calls again.
+   A call that comes too late ends with `cluster link refused: the handshake failed
+   (status ...` in the kernel log, with `-110` on one host and `-13` on the other.
+   Nothing is broken: give both calls again. If they are refused again, the keys of the
+   two hosts may differ: repeat steps 2 and 4.
 
 8. Make the host that stays the writer, and write:
 
@@ -807,10 +811,94 @@ reading on the host that stays can fail with `Transport endpoint is not connecte
 
    It prints `first`, `hello` and `after`.
 
+### Removing one of three hosts
+
+These steps take host C out of the cluster of [Adding a third host](#adding-a-third-host).
+Host A stays the writer and nothing on it is unmounted. Afterwards two hosts are left,
+and the loss of either one stops the writing. Host C must be running; for one that is
+dead, the rules are [below](#adding-removing-and-replacing-a-member). Do not remove the
+host that writes: [move the writer](#moving-the-writer) first.
+
+1. End the links of host C. Unmounting the volume ends them, and mounting it again
+   does not start them:
+
+   ```sh
+   # host C
+   umount /mnt/cl
+   umount /mnt/root
+   mount -t hammer2 /dev/vdb@ROOT /mnt/root
+   ```
+
+2. Write a new file on host A. That `sync` returns shows that host B has everything:
+
+   ```sh
+   # host A
+   echo without-c > /mnt/cl/without-c
+   sync -f /mnt/cl
+   ```
+
+3. Take the vote of host C away for good. `h2service scan` lists its rows. Both are
+   written again under their old number and label, with the type `none`:
+
+   ```sh
+   # host C
+   /root/h2service scan /mnt/root
+   id=$(hammer2 -s /mnt/root pfs-clid CL)
+   rowa=$(/root/h2service scan /mnt/root | sed -n 's/^.*copyid=\([0-9]*\) .*label=a .*/\1/p')
+   rowb=$(/root/h2service scan /mnt/root | sed -n 's/^.*copyid=\([0-9]*\) .*label=b .*/\1/p')
+   /root/h2service add /mnt/root --copyid $rowa --type none --clid "$id" --label a --path span:192.0.2.1:7001
+   /root/h2service add /mnt/root --copyid $rowb --type none --clid "$id" --label b --path span:192.0.2.2:7002
+   sync -f /mnt/root
+   ```
+
+4. On each host that stays, delete the row of host C and take back its key, so that it
+   is not let in again. Then stop the relay that served it, on host A the one of port
+   7001 and on host B the one of port 7002:
+
+   ```sh
+   # host A and host B
+   rowc=$(/root/h2service scan /mnt/root | sed -n 's/^.*copyid=\([0-9]*\) .*label=c .*/\1/p')
+   /root/h2service del /mnt/root --copyid $rowc
+   sync -f /mnt/root
+   rm /root/peers/c.pub
+   ring=$(keyctl search @u keyring hammer2-tls)
+   ```
+
+   ```sh
+   # host A
+   keyctl unlink $(keyctl search $ring psk h2-ac) $ring
+   pkill -f 'relay 7001' || true
+   ```
+
+   ```sh
+   # host B
+   keyctl unlink $(keyctl search $ring psk h2-bc) $ring
+   pkill -f 'relay 7002' || true
+   ```
+
+5. Write on host A and read on host B, to see that the two go on:
+
+   ```sh
+   # host A
+   echo two > /mnt/cl/two
+   sync -f /mnt/cl
+   ```
+
+   ```sh
+   # host B
+   cat /mnt/cl/first /mnt/cl/without-c /mnt/cl/two
+   ```
+
+   It prints `first`, `without-c` and `two`.
+
+Host C keeps the files it had when it left. `mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl`
+reads them, and [After a member has left](#after-a-member-has-left) says what else it can do.
+
 ### Adding, removing and replacing a member
 
-Two cases have their commands above: [Adding a third host](#adding-a-third-host)
-and [Replacing a lost host](#replacing-a-lost-host) of two. This section has the
+Three cases have their commands above: [Adding a third host](#adding-a-third-host),
+[Removing one of three hosts](#removing-one-of-three-hosts) and
+[Replacing a lost host](#replacing-a-lost-host) of two. This section has the
 rules for every case, and the reasons.
 
 Change the members one at a time, and finish one change before the next.
@@ -848,8 +936,9 @@ The writer keeps its cluster mounted unless a step says otherwise.
 that host, and its links have ended by themselves:
 
 1. Write a new file on the writer and see its `fsync` return 0.
-2. On the hosts that stay, delete the dead host's rows and revoke its keys, as
-   in step 4 above.
+2. On the hosts that stay, delete the dead host's rows and revoke its keys. When it
+   is host C, the commands are those of step 4 of
+   [Removing one of three hosts](#removing-one-of-three-hosts).
 3. Should the host ever start again, do not dial from it. Delete its PFS and
    its rows first.
 

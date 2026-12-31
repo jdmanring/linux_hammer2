@@ -107,10 +107,16 @@ for most refusals.
 
 ## Find the answer
 
+Search the long pages for a word of the question and do not load them whole:
+`CHANGELOG.md` has over 600 KB, the three design notes of the cluster
+(`doc/*_PROTOCOL_DESIGN.md`, `doc/SYNC_DESIGN.md`) over 100 KB each.
+`grep -n '^#' doc/USER_GUIDE.md` lists the sections of a page with their lines.
+
 | question | where |
 |---|---|
 | how is something done: snapshots, compression, a full volume, copies | [doc/USER_GUIDE.md](doc/USER_GUIDE.md) |
 | how is a third computer added to a cluster | [Adding a third host](doc/USER_GUIDE.md#adding-a-third-host) |
+| how is one of three computers taken out | [Removing one of three hosts](doc/USER_GUIDE.md#removing-one-of-three-hosts) |
 | one computer of a cluster is gone for good | [Replacing a lost host](doc/USER_GUIDE.md#replacing-a-lost-host) |
 | how is a volume mounted at every start | [In /etc/fstab](doc/USER_GUIDE.md#in-etcfstab) |
 | does feature X work, and where does it stop | [doc/CAPABILITIES_MATRIX.md](doc/CAPABILITIES_MATRIX.md) |
