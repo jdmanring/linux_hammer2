@@ -353,7 +353,7 @@ maintainer's computer: set the variable to yours.
 | `xfstests.sh` | `H2_DM_FLAKEY` | none | a `dm-flakey.ko` for the guest's kernel; without it the 65 tests that cut a volume off from its disk are not run |
 | `xfstests.sh` | `H2_XFSTESTS_TESTS` | the command line | the tests to run, for a group such as `-g quick` |
 | `test-posix.sh` | `H2_DASH`, `H2_BUSYBOX` | the ones on the computer | the two shells it parses the scripts with |
-| `test-provenance.sh` | `H2_CLONE_DIR` | the folder that holds this repository | where the clones of the origin trees are |
+| `test-provenance.sh` | `H2_CLONE_DIR` | `~/Projects/reference` | where the clones of the origin trees are |
 | `test-provenance.sh` | `H2_DOC_CARRIES` | the pin in the script | the document, blob, lines and blocks that the check of DragonFly's design text expects |
 
 Leave these alone; a script sets them for itself: `H2_LAT_COPY`, `H2_NC_COPY`,

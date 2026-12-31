@@ -16,9 +16,8 @@ whether the carry is `identical`, `derived` or `ours`.
 `script/test-provenance.sh` reads that file on every push and every CI
 run, asserts that every file has a row, and compares each `identical` row
 byte for byte against the origin clone when the clone is present; it also
-checks `doc/DESIGN.md`'s carried upstream text against DragonFly's blob. A
-carried file that drifts from its origin without its row being changed
-fails the gate. Today no row is `identical`: this port has edited every file it
+checks `doc/DESIGN.md`'s carried upstream text against DragonFly's blob. An
+`identical` file that no longer matches its origin fails the gate. Today no row is `identical`: this port has edited every file it
 carries. A `derived` row has a note that sums up the edits. The `XXX` marks in the
 file itself are the exact record, counted by `script/test-inventory.sh` against the table
 in `doc/README.status.md`.
