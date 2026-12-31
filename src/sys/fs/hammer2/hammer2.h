@@ -1610,7 +1610,8 @@ struct hammer2_pfs {
 	long			sideq_count;	/* total inodes on depq */
 	long			sync_owed;	/* Linux: inodes the last sync could not write for want of room */
 	int			sync_short;	/* Linux: that sync, or an unmount's, commits nothing */
-	uint32_t		inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */
+	struct percpu_counter	inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */
+	int			memory_waiting;	/* Linux: HAMMER2_DIRTYCHAIN_WAITING */
 	hammer2_lkc_t		memory_cv ____cacheline_aligned_in_smp;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
 	struct delayed_work	sync_work;	/* Linux: the syncer, trigger_syncer() upstream */
 	struct work_struct	save_work;	/* Linux: see hammer2_save_wait() */
@@ -1664,8 +1665,6 @@ struct hammer2_pfs {
 	atomic_t		inum_count;	/* Linux: this PFS's inodes in it */
 };
 
-#define HAMMER2_DIRTYCHAIN_WAITING	0x80000000
-#define HAMMER2_DIRTYCHAIN_MASK		0x7FFFFFFF
 
 #define HAMMER2_PMPF_SPMP	0x00000001
 #define HAMMER2_PMPF_EMERG	0x00000002
@@ -1702,9 +1701,11 @@ extern int hammer2_io_buf_only;		/* Linux */
 extern int hammer2_cluster_meta_read;
 extern int hammer2_cluster_data_read;
 extern int hammer2_dedup_enable;
-extern int hammer2_count_inode_allocated;
-extern int hammer2_count_chain_allocated;
-extern int hammer2_count_chain_modified;
+DECLARE_PER_CPU(int, hammer2_count_inode_allocated);	/* XXX Linux: was int */
+DECLARE_PER_CPU(int, hammer2_count_chain_allocated);	/* XXX Linux: was int */
+DECLARE_PER_CPU(int, hammer2_count_chain_modified);	/* XXX Linux: was int */
+/* Linux: an object is counted on one CPU and may leave on another */
+#define hammer2_count(c)	({ int cpu_, n_ = 0; for_each_possible_cpu(cpu_) n_ += per_cpu(c, cpu_); n_; })
 extern uint64_t hammer2_attach_seq;	/* XXX Linux */
 extern unsigned long hammer2_alloc_data_bytes;	/* Linux */
 extern unsigned long hammer2_alloc_meta_bytes;	/* Linux */
@@ -1813,7 +1814,7 @@ void hammer2_inode_order_check(hammer2_chain_t *, hammer2_tid_t);	/* Linux */
 #else
 #define hammer2_inode_order_check(chain, mtid)	((void)(chain), (void)(mtid))	/* Linux */
 #endif
-extern int hammer2_count_dio_allocated;
+DECLARE_PER_CPU(int, hammer2_count_dio_allocated);	/* XXX Linux: was int */
 extern int hammer2_dio_limit;
 extern int hammer2_bulkfree_tps;
 extern int hammer2_limit_scan_depth;

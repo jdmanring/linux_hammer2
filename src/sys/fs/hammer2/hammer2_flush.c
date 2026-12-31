@@ -96,6 +96,15 @@ hammer2_trans_init(hammer2_pfs_t *pmp, uint32_t flags)
 	uint32_t oflags, nflags;
 	int dowait;
 
+#ifndef INVARIANTS
+	/*
+	 * XXX Linux: nothing waits for a transaction that is no flush, and the
+	 * assertion in hammer2_trans_done() alone reads their count.
+	 */
+	if ((flags & HAMMER2_TRANS_ISFLUSH) == 0)
+		return;
+#endif
+
 	/*
 	 * XXX Linux: the lock is for what waits, a flush, and for the wake of
 	 * it.  The rest is the compare and swap, as in DragonFly.  One that
@@ -210,6 +219,11 @@ hammer2_trans_done(hammer2_pfs_t *pmp, uint32_t flags)
 {
 	uint32_t oflags, nflags;
 	int locked = 0;	/* Linux */
+
+#ifndef INVARIANTS
+	if ((flags & HAMMER2_TRANS_ISFLUSH) == 0)
+		return;		/* XXX Linux: hammer2_trans_init() */
+#endif
 
 	/*
 	 * Clean-up the transaction.  Wakeup any waiters when finishing
@@ -489,7 +503,7 @@ hammer2_flush_scrap(hammer2_chain_t *chain)
 	if (chain->flags & HAMMER2_CHAIN_MODIFIED) {
 		atomic_set_int(&chain->flags, HAMMER2_CHAIN_UNNAMED);
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
-		atomic_add_int(&hammer2_count_chain_modified, -1);
+		this_cpu_add(hammer2_count_chain_modified, -1);
 		hammer2_pfs_memory_wakeup(chain->pmp, -1);
 		hammer2_io_dedup_delete(chain->hmp, chain->bref.type,
 		    chain->bref.data_off, chain->bytes);
@@ -815,7 +829,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		/* XXX Linux: until the parent's table has the block, below */
 		atomic_set_int(&chain->flags, HAMMER2_CHAIN_UNNAMED);
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
-		atomic_add_int(&hammer2_count_chain_modified, -1);
+		this_cpu_add(hammer2_count_chain_modified, -1);
 		hammer2_pfs_memory_wakeup(chain->pmp, -1);  /* XXX Linux: upstream's */
 
 		/*

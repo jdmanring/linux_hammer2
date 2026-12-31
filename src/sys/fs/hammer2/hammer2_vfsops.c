@@ -44,6 +44,7 @@
 #endif
 
 #include <linux/lz4.h>	/* LZ4_MEM_COMPRESS */
+#include <linux/percpu_counter.h>
 #include <linux/prefetch.h>
 #include <linux/fs_context.h>
 #include <linux/pagemap.h>	/* Linux: filemap_write_and_wait */
@@ -99,9 +100,9 @@ int hammer2_debug __read_mostly;
 int hammer2_cluster_meta_read = 1;	/* for physical read-ahead */
 int hammer2_cluster_data_read = 4;	/* for physical read-ahead */
 int hammer2_dedup_enable = 1;
-int hammer2_count_inode_allocated;
-int hammer2_count_chain_allocated;
-int hammer2_count_chain_modified;
+DEFINE_PER_CPU(int, hammer2_count_inode_allocated);
+DEFINE_PER_CPU(int, hammer2_count_chain_allocated);
+DEFINE_PER_CPU(int, hammer2_count_chain_modified);
 /*
  * XXX Linux: lever 2's attachment instance (doc/SYNC_DESIGN.md, the
  * amendment of 2026-11-01, item 4).  Every element a PFS gains draws the
@@ -120,7 +121,7 @@ unsigned long hammer2_data_rewrites;	/* Linux: data blocks given new media */
 unsigned long hammer2_folio_changed;	/* Linux: folios changed under the core */
 #endif
 unsigned long hammer2_io_large_folios;	/* Linux: DIO folios past the block */
-int hammer2_count_dio_allocated;
+DEFINE_PER_CPU(int, hammer2_count_dio_allocated);
 int hammer2_dio_limit;	/* Linux: 0, sized from memory at the load */
 static int hammer2_sync_threads = 4;	/* Linux: of one PFS's sync */
 int hammer2_bulkfree_tps;	/* XXX Linux: no limit, upstream's is 5000 */
@@ -1290,6 +1291,10 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		hammer2_spin_init(&pmp->blockset_spin, "h2mp_bset");
 		hammer2_xspin_init(&pmp->list_spin, "h2mp_list");
 		pmp->soloq = alloc_percpu(struct hammer2_soloq);	/* Linux */
+		/* without memory for it, hammer2_dirty_chains_add() counts here */
+		raw_spin_lock_init(&pmp->inmem_dirty_chains.lock);
+		(void)percpu_counter_init(&pmp->inmem_dirty_chains, 0,
+		    GFP_KERNEL);	/* Linux */
 		hammer2_lk_init(&pmp->trans_lock, "h2mp_tx");
 		hammer2_lkc_init(&pmp->trans_cv, "h2mp_tx_cv");
 		hammer2_lkc_init(&pmp->memory_cv, "h2memw");	/* Linux */
@@ -1733,6 +1738,7 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 		hammer2_spin_destroy(&pmp->blockset_spin);
 		hammer2_spin_destroy(&pmp->list_spin);
 		free_percpu(pmp->soloq);	/* Linux */
+		percpu_counter_destroy(&pmp->inmem_dirty_chains);
 		hammer2_lk_destroy(&pmp->trans_lock);
 		hammer2_lkc_destroy(&pmp->trans_cv);
 		hammer2_lkc_destroy(&pmp->memory_cv);	/* Linux */
@@ -2010,7 +2016,7 @@ hammer2_unmount_scrap(hammer2_chain_t *parent, struct hammer2_scrap_count *sc)
 		    chain->flags);
 		if (chain->flags & HAMMER2_CHAIN_MODIFIED) {
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
-			atomic_add_int(&hammer2_count_chain_modified, -1);
+			this_cpu_add(hammer2_count_chain_modified, -1);
 		}
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_UPDATE);
 		hammer2_chain_drop(chain);
@@ -2033,33 +2039,33 @@ hammer2_assert_clean(void)
 {
 	int error = 0;
 
-	if (hammer2_count_inode_allocated > 0) {
-		hprintf("%d inode left\n", hammer2_count_inode_allocated);
+	if (hammer2_count(hammer2_count_inode_allocated) > 0) {
+		hprintf("%d inode left\n", hammer2_count(hammer2_count_inode_allocated));
 		error = EINVAL;
 	}
-	KKASSERT(hammer2_count_inode_allocated == 0);
+	KKASSERT(hammer2_count(hammer2_count_inode_allocated) == 0);
 
-	if (hammer2_count_chain_allocated > 0) {
-		hprintf("%d chain left\n", hammer2_count_chain_allocated);
+	if (hammer2_count(hammer2_count_chain_allocated) > 0) {
+		hprintf("%d chain left\n", hammer2_count(hammer2_count_chain_allocated));
 #if defined(HAMMER2_LOCKDEBUG)
 		hammer2_chain_dump_live();	/* Linux */
 #endif
 		error = EINVAL;
 	}
-	KKASSERT(hammer2_count_chain_allocated == 0);
+	KKASSERT(hammer2_count(hammer2_count_chain_allocated) == 0);
 
-	if (hammer2_count_chain_modified > 0) {
+	if (hammer2_count(hammer2_count_chain_modified) > 0) {
 		hprintf("%d modified chain left\n",
-		    hammer2_count_chain_modified);
+		    hammer2_count(hammer2_count_chain_modified));
 		error = EINVAL;
 	}
-	KKASSERT(hammer2_count_chain_modified == 0);
+	KKASSERT(hammer2_count(hammer2_count_chain_modified) == 0);
 
-	if (hammer2_count_dio_allocated > 0) {
-		hprintf("%d dio left\n", hammer2_count_dio_allocated);
+	if (hammer2_count(hammer2_count_dio_allocated) > 0) {
+		hprintf("%d dio left\n", hammer2_count(hammer2_count_dio_allocated));
 		error = EINVAL;
 	}
-	KKASSERT(hammer2_count_dio_allocated == 0);
+	KKASSERT(hammer2_count(hammer2_count_dio_allocated) == 0);
 
 	/*
 	 * XXX Linux: upstream asserts each count.  With the assertions
@@ -3695,7 +3701,7 @@ refuse:
 static bool
 hammer2_sync_due(hammer2_pfs_t *pmp)
 {
-	return ((pmp->inmem_dirty_chains & HAMMER2_DIRTYCHAIN_MASK) >
+	return (percpu_counter_read_positive(&pmp->inmem_dirty_chains) >
 	    hammer2_limit_dirty_chains / 2 ||
 	    pmp->sideq_count > hammer2_limit_dirty_inodes / 2 ||
 	    (pmp->sideq_count > HAMMER2_SYNC_ASK &&
@@ -3715,6 +3721,36 @@ hammer2_sync_ask(hammer2_pfs_t *pmp)
 }
 
 /*
+ * Linux: the chains in memory that wait for a sync, counted for each
+ * processor.  Near the limit the exact sum is taken, since what stands on the
+ * processors alone could keep a writer waiting at a small limit.
+ */
+static void
+hammer2_dirty_chains_add(hammer2_pfs_t *pmp, int n)
+{
+	struct percpu_counter *c = &pmp->inmem_dirty_chains;
+	unsigned long flags;
+
+	if (likely(c->counters)) {
+		percpu_counter_add(c, n);
+		return;
+	}
+	raw_spin_lock_irqsave(&c->lock, flags);
+	c->count += n;
+	raw_spin_unlock_irqrestore(&c->lock, flags);
+}
+
+static bool
+hammer2_dirty_chains_over(hammer2_pfs_t *pmp)
+{
+	struct percpu_counter *c = &pmp->inmem_dirty_chains;
+
+	return (percpu_counter_read_positive(c) >= hammer2_limit_dirty_chains &&
+	    (c->counters == NULL ||
+	    percpu_counter_sum_positive(c) >= hammer2_limit_dirty_chains));
+}
+
+/*
  * It is possible for an excessive number of dirty chains or dirty inodes
  * to build up.  When this occurs we start an asynchronous filesystem sync.
  * If the level continues to build up, we stall, waiting for it to drop,
@@ -3729,14 +3765,10 @@ hammer2_sync_ask(hammer2_pfs_t *pmp)
 void
 hammer2_pfs_memory_wait(hammer2_pfs_t *pmp)
 {
-	uint32_t waiting;
-
 	if (pmp == NULL || pmp->mp == NULL)
 		return;
 
 	for (;;) {
-		waiting = pmp->inmem_dirty_chains & HAMMER2_DIRTYCHAIN_MASK;
-
 		/*
 		 * Start the syncer running at 1/2 the limit to try
 		 * to avoid sleeping.
@@ -3749,15 +3781,13 @@ hammer2_pfs_memory_wait(hammer2_pfs_t *pmp)
 		 * This code will typically be woken up once the count
 		 * drops below 3/4 the limit, or in one second.
 		 */
-		if (waiting < hammer2_limit_dirty_chains &&
+		if (!hammer2_dirty_chains_over(pmp) &&
 		    pmp->sideq_count < hammer2_limit_dirty_inodes)
 			break;
 
-		atomic_set_int(&pmp->inmem_dirty_chains,
-		    HAMMER2_DIRTYCHAIN_WAITING);
+		atomic_set_int(&pmp->memory_waiting, 1);
 		if (wait_event_interruptible_timeout(pmp->memory_cv,
-		    (pmp->inmem_dirty_chains & HAMMER2_DIRTYCHAIN_MASK) <
-		     hammer2_limit_dirty_chains &&
+		    !hammer2_dirty_chains_over(pmp) &&
 		    pmp->sideq_count < hammer2_limit_dirty_inodes,
 		    HZ) == -ERESTARTSYS)
 			break;
@@ -3780,18 +3810,14 @@ hammer2_pfs_memory_wait(hammer2_pfs_t *pmp)
 void
 hammer2_pfs_memory_wakeup(hammer2_pfs_t *pmp, int count)
 {
-	uint32_t waiting;
-
 	if (pmp) {
-		waiting = atomic_fetchadd_int(&pmp->inmem_dirty_chains, count);
-		/* don't need --waiting to test flag */
-
-		if ((waiting & HAMMER2_DIRTYCHAIN_WAITING) &&
-		    (pmp->inmem_dirty_chains & HAMMER2_DIRTYCHAIN_MASK) <=
+		if (count)
+			hammer2_dirty_chains_add(pmp, count);
+		if (READ_ONCE(pmp->memory_waiting) &&
+		    percpu_counter_read_positive(&pmp->inmem_dirty_chains) <=
 		    hammer2_limit_dirty_chains * 2 / 3 &&
 		    pmp->sideq_count <= hammer2_limit_dirty_inodes * 2 / 3) {
-			atomic_clear_int(&pmp->inmem_dirty_chains,
-			    HAMMER2_DIRTYCHAIN_WAITING);
+			WRITE_ONCE(pmp->memory_waiting, 0);
 			hammer2_lkc_wakeup(&pmp->memory_cv);
 		}
 	}
@@ -3801,7 +3827,7 @@ void
 hammer2_pfs_memory_inc(hammer2_pfs_t *pmp)
 {
 	if (pmp)
-		atomic_add_int(&pmp->inmem_dirty_chains, 1);
+		hammer2_dirty_chains_add(pmp, 1);
 }
 
 /*
@@ -4658,14 +4684,14 @@ again:
 	 * of these chains.
 	 */
 	if (hmp->vchain.flags & HAMMER2_CHAIN_MODIFIED) {
-		atomic_add_int(&hammer2_count_chain_modified, -1);
+		this_cpu_add(hammer2_count_chain_modified, -1);
 		atomic_clear_int(&hmp->vchain.flags, HAMMER2_CHAIN_MODIFIED);
 	}
 	if (hmp->vchain.flags & HAMMER2_CHAIN_UPDATE)
 		atomic_clear_int(&hmp->vchain.flags, HAMMER2_CHAIN_UPDATE);
 
 	if (hmp->fchain.flags & HAMMER2_CHAIN_MODIFIED) {
-		atomic_add_int(&hammer2_count_chain_modified, -1);
+		this_cpu_add(hammer2_count_chain_modified, -1);
 		atomic_clear_int(&hmp->fchain.flags, HAMMER2_CHAIN_MODIFIED);
 	}
 	if (hmp->fchain.flags & HAMMER2_CHAIN_UPDATE)
@@ -5380,7 +5406,7 @@ hammer2_sync_leave(hammer2_pfs_t *pmp, hammer2_depend_t *depend)
 
 	if (!hammer2_fsync_lately(&pmp->fsync_last) ||
 	    READ_ONCE(pmp->sync_own) || depend->count > HAMMER2_SYNC_TAKE ||
-	    (pmp->inmem_dirty_chains & HAMMER2_DIRTYCHAIN_MASK) >
+	    percpu_counter_read_positive(&pmp->inmem_dirty_chains) >
 	    hammer2_limit_dirty_chains / 2)
 		return (false);
 	TAILQ_FOREACH(ip, &depend->sideq, qentry)
@@ -6199,10 +6225,10 @@ hammer2_kill_sb(struct super_block *sb)
 	 */
 	hprintf("after unmount: %d inode, %d chain, %d modified, "
 	    "%d dio still allocated\n",
-	    hammer2_count_inode_allocated,
-	    hammer2_count_chain_allocated,
-	    hammer2_count_chain_modified,
-	    hammer2_count_dio_allocated);
+	    hammer2_count(hammer2_count_inode_allocated),
+	    hammer2_count(hammer2_count_chain_allocated),
+	    hammer2_count(hammer2_count_chain_modified),
+	    hammer2_count(hammer2_count_dio_allocated));
 }
 
 /*

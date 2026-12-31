@@ -989,7 +989,7 @@ hammer2_inode_drop(hammer2_inode_t *ip)
 				hammer2_spin_destroy(&ip->cluster_spin);
 
 				uma_zfree(hammer2_zone_inode, ip);
-				atomic_add_int(&hammer2_count_inode_allocated,
+				this_cpu_add(hammer2_count_inode_allocated,
 				    -1);
 				ip = NULL; /* Will terminate loop. */
 			} else {
@@ -1799,7 +1799,7 @@ again:
 	 * insert it, handle insertion races.
 	 */
 	nip = uma_zalloc(hammer2_zone_inode, M_WAITOK | M_ZERO);
-	atomic_add_int(&hammer2_count_inode_allocated, 1);
+	this_cpu_add(hammer2_count_inode_allocated, 1);
 	hammer2_spin_init(&nip->cluster_spin, "h2ip_cl");
 
 	nip->cluster.pmp = pmp;

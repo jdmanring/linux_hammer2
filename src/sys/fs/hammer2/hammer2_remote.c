@@ -624,7 +624,7 @@ hammer2_remote_handle(hammer2_pfs_t *pmp, hammer2_chain_t *chain, int clindex)
 	hammer2_inode_t *ip;
 
 	ip = uma_zalloc(hammer2_zone_inode, M_WAITOK | M_ZERO);
-	atomic_add_int(&hammer2_count_inode_allocated, 1);
+	this_cpu_add(hammer2_count_inode_allocated, 1);
 	hammer2_spin_init(&ip->cluster_spin, "h2ip_cl");
 	ip->cluster.pmp = pmp;
 	ip->meta = chain->data->ipdata.meta;

@@ -205,7 +205,7 @@ hammer2_chain_alloc(hammer2_dev_t *hmp, hammer2_pfs_t *pmp,
 	case HAMMER2_BREF_TYPE_FREEMAP:
 	case HAMMER2_BREF_TYPE_VOLUME:
 		chain = uma_zalloc(hammer2_zone_chain, M_WAITOK | M_ZERO); /* XXX Linux: was hmalloc() */
-		atomic_add_int(&hammer2_count_chain_allocated, 1);
+		this_cpu_add(hammer2_count_chain_allocated, 1);
 #if defined(HAMMER2_LOCKDEBUG)
 		/* XXX Linux: the unload names what the count only counts. */
 		spin_lock(&hammer2_dbg_chain_lock);
@@ -850,7 +850,7 @@ hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 			atomic_set_int(&chain->flags,
 			    HAMMER2_CHAIN_UNNAMED);	/* XXX Linux */
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
-			atomic_add_int(&hammer2_count_chain_modified, -1);
+			this_cpu_add(hammer2_count_chain_modified, -1);
 			hammer2_pfs_memory_wakeup(chain->pmp, -1);  /* XXX Linux: upstream's */
 		}
 		/* spinlock still held */
@@ -1073,7 +1073,7 @@ hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 		spin_unlock(&hammer2_dbg_chain_lock);
 #endif
 		uma_zfree(hammer2_zone_chain, chain);	/* XXX Linux */
-		atomic_add_int(&hammer2_count_chain_allocated, -1);
+		this_cpu_add(hammer2_count_chain_allocated, -1);
 	}
 
 	/* Possible chaining loop when parent re-drop needed. */
@@ -1757,12 +1757,12 @@ hammer2_chain_setmodified(hammer2_chain_t *chain)
 
 	if (chain->flags & HAMMER2_CHAIN_MODIFIED)
 		return (0);
-	atomic_add_int(&hammer2_count_chain_modified, 1);
+	this_cpu_add(hammer2_count_chain_modified, 1);
 	do {
 		flags = chain->flags;
 		cpu_ccfence();
 		if (flags & HAMMER2_CHAIN_MODIFIED) {
-			atomic_add_int(&hammer2_count_chain_modified, -1);
+			this_cpu_add(hammer2_count_chain_modified, -1);
 			return (0);
 		}
 	} while (atomic_cmpset_int(&chain->flags, flags,
@@ -2030,7 +2030,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 				chain->error = 0;
 				atomic_clear_int(&chain->flags,
 				    HAMMER2_CHAIN_MODIFIED);
-				atomic_add_int(&hammer2_count_chain_modified,
+				this_cpu_add(hammer2_count_chain_modified,
 				    -1);
 				hammer2_pfs_memory_wakeup(chain->pmp, -1);  /* XXX Linux: upstream's */
 				atomic_set_int(&chain->flags,
@@ -2081,7 +2081,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 	if (error) {
 		if (setmodified) {
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
-			atomic_add_int(&hammer2_count_chain_modified, -1);
+			this_cpu_add(hammer2_count_chain_modified, -1);
 			hammer2_pfs_memory_wakeup(chain->pmp, -1);  /* XXX Linux: upstream's */
 		}
 		if (setupdate)
@@ -2303,7 +2303,7 @@ unread:
 		hammer2_chain_setmodified(chain);	/* a dedup cleared it */
 	} else if (chain->flags & HAMMER2_CHAIN_MODIFIED) {
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_MODIFIED);
-		atomic_add_int(&hammer2_count_chain_modified, -1);
+		this_cpu_add(hammer2_count_chain_modified, -1);
 		hammer2_pfs_memory_wakeup(chain->pmp, -1);
 	}
 	if (setupdate)

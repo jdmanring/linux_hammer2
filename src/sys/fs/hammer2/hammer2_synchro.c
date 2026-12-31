@@ -830,7 +830,7 @@ hammer2_sync_flush(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		    HAMMER2_FLUSH_ALL | HAMMER2_FLUSH_FSSYNC);
 		if (hammer2_debug & 0x8000)
 			kprintf("sync_flush: clindex %d completed flags %08x error %08x modified %d\n",
-			    thr->clindex, chain->flags, error, hammer2_count_chain_modified);
+			    thr->clindex, chain->flags, error, hammer2_count(hammer2_count_chain_modified));
 		if (error) {
 			kprintf("sync_flush: clindex %d chain %p "
 			    "flush error %08x\n",

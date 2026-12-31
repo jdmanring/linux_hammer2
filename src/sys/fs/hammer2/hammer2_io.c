@@ -311,7 +311,7 @@ hammer2_io_alloc(hammer2_dev_t *hmp, hammer2_off_t data_off, uint8_t btype,
 		hammer2_mtx_ex(&dio->lock);
 		xio = hammer2_io_hash_enter(hmp, dio, NULL);
 		if (xio == NULL) {
-			atomic_add_int(&hammer2_count_dio_allocated, 1);
+			this_cpu_add(hammer2_count_dio_allocated, 1);
 		} else {
 			hammer2_mtx_unlock(&dio->lock);
 			hammer2_io_free(dio);
@@ -2326,7 +2326,7 @@ hammer2_io_hash_cleanup(hammer2_dev_t *hmp, int dio_limit)
 			cleanapp = &dio->next;
 			--count;
 			/* diop remains unchanged */
-			atomic_add_int(&hammer2_count_dio_allocated, -1);
+			this_cpu_add(hammer2_count_dio_allocated, -1);
 			atomic_add_int(&hmp->iofree_count, -1);
 		}
 		hammer2_mtx_unlock(&hash->lock);
@@ -2412,7 +2412,7 @@ hammer2_io_hash_cleanup_all(hammer2_dev_t *hmp)
 				hprintf("dirty buffer %016llx/%d\n",
 				    (long long)dio->pbase, dio->psize);
 			hammer2_io_free(dio);
-			atomic_add_int(&hammer2_count_dio_allocated, -1);
+			this_cpu_add(hammer2_count_dio_allocated, -1);
 			atomic_add_int(&hmp->iofree_count, -1);
 		}
 		hammer2_mtx_unlock(&hash->lock);

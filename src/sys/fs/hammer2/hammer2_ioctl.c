@@ -1408,7 +1408,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 		}
 		if (lever2) {
 			hammer2_snap_gen(hmp, gen_s);
-			dirty_s = hammer2_count_chain_modified;
+			dirty_s = hammer2_count(hammer2_count_chain_modified);
 		}
 #endif
 		hammer2_trans_init(pmp, HAMMER2_TRANS_ISFLUSH);
@@ -1423,7 +1423,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 			hammer2_snap_gen(hmp, gen_t);
 			if (hammer2_snap_queued(pmp))
 				veto |= HAMMER2_SNAPGEN_QUEUE;
-			if (hammer2_count_chain_modified != 0)
+			if (hammer2_count(hammer2_count_chain_modified) != 0)
 				veto |= HAMMER2_SNAPGEN_COUNT;
 			if (READ_ONCE(hmp->flush_failed))
 				veto |= HAMMER2_SNAPGEN_LATCH;
@@ -1435,7 +1435,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	if (lever2) {
 		if (veto & HAMMER2_SNAPGEN_NOCUT)
 			hammer2_snap_gen(hmp, gen_t);
-		dirty_t = hammer2_count_chain_modified;
+		dirty_t = hammer2_count(hammer2_count_chain_modified);
 	}
 #endif
 	mtid = hammer2_trans_sub(pmp);
@@ -1749,7 +1749,7 @@ done:
 	if (lever2) {
 		if (sg == NULL || (sg->veto & HAMMER2_SNAPGEN_NOCUT))
 			hammer2_snap_gen(hmp, gen_e);
-		dirty_e = hammer2_count_chain_modified;
+		dirty_e = hammer2_count(hammer2_count_chain_modified);
 		if (sg)
 			snprintf(vbuf, sizeof(vbuf), "%04x", sg->veto);
 		else
