@@ -1,10 +1,13 @@
 # User Guide
 
-How to format, mount, snapshot, compress and replicate with this port.
-The commands below follow the README and the scripts under `script/`;
-the userland is [hammer2-utils](https://github.com/kusumi/hammer2-utils)
-(`newfs_hammer2`, `hammer2`, `fsck_hammer2`). Use scratch media: the
-port is not yet recommended for data you cannot restore.
+How to make a volume, mount it, take snapshots, compress files and keep copies
+on another disk or computer. The programs `newfs_hammer2`, `hammer2` and
+`fsck_hammer2` come from
+[hammer2-utils](https://github.com/kusumi/hammer2-utils). Try this on a disk you
+can erase, and keep a backup of every file you put on a volume.
+
+This page describes the newest version. If you have a volume that an older one
+wrote, read [the last section](#volumes-written-by-an-older-version) too.
 
 [GLOSSARY.md](GLOSSARY.md) explains the words. For a line of the kernel log,
 search [KERNEL_MESSAGES.md](KERNEL_MESSAGES.md): it says what each one means
@@ -13,7 +16,7 @@ and what to do.
 ## Build, load, format, mount
 
 The module builds on Linux 7.4 or newer and refuses an older kernel at
-compile time; 1.0.168 is the last version that builds on 7.3.
+compile time.
 
 The tools come first. They need Rust 1.96 or newer, and the last line puts them
 where `sudo` finds them:
@@ -107,8 +110,7 @@ nothing else. A file's data still goes to new blocks there, unless the file has
 no check codes, so a write to a file can be refused while removals go on.
 
 A `pfs-delete`, of a snapshot too, that is refused for room can be asked again
-once there is room. Before 1.0.182 the second try answered that there was no
-such PFS, and the PFS came back at the next mount with its blocks still held.
+once there is room.
 
 When an `fsync` answers `ENOSPC`, something already accepted had no room: a
 file's blocks, its name, or a directory above it. Every later `fsync` on that
@@ -119,12 +121,8 @@ needs what was left out. Until such a sync completes nothing newer than the
 last good one is on the disk, a power cut takes all of it back to there, and a
 snapshot or a bulkfree scan is refused `ENOSPC`. If the scan stays refused with
 emergency mode on, unmount and mount again: what was not saved is lost, and
-the scan runs. Up to 1.0.192 the scan ran in that state, and two of them could
-free the blocks of a file written since the last good sync. An unmount cannot
-answer an error; the kernel log then says `no room for the last changes`.
-Up to 1.0.192 the rest was written without what had no room, and a power cut
-then could leave a file that had just been moved in neither directory, or in
-both.
+the scan runs. An unmount cannot answer an error; the kernel log then says
+`no room for the last changes`.
 
 Two MASTERs of one cluster on two volumes of one host are both written by
 every write. If one of them has no room for a block and the other takes it,
@@ -190,10 +188,7 @@ protect against a bad sector. Keep it on another disk.
 A file whose check codes are turned off (`hammer2 setcheck none`) is
 rewritten where it lies, in the 4 KiB pieces that changed, so a power cut
 in the middle of a write can leave some pieces new and some old, and
-nothing on the media tells. Since 1.0.182 it neither takes nor offers a
-shared block. One written under an earlier version may still share one, and
-a write to it then goes over the other file's bytes too: copy such a file
-and remove the original before writing to it again.
+nothing on the media tells. It neither takes nor offers a shared block.
 
 ## Replication between two local volumes
 
@@ -216,8 +211,7 @@ Writes go through `/mnt/cl`. Each pass reads a snapshot of the master
 named `<pfs>.h2sync-src`, which refuses any mount, and keeps the slave's
 last verified copy as `<pfs>.h2sync-tgt` until a pass verifies again.
 The pass holds its snapshot from taking it to deleting it at its end,
-and a `pfs-delete` of the snapshot in that time fails with `EBUSY`
-(since 1.0.119). If the pass's own delete finds the mount lock busy,
+and a `pfs-delete` of the snapshot in that time fails with `EBUSY`. If the pass's own delete finds the mount lock busy,
 the snapshot is deleted by whichever comes first: the next pass, a
 `pfs-delete` of the slave element, or the last unmount of either
 volume. On a local master, a snapshot left by a crash is deleted by
@@ -227,20 +221,13 @@ at the slave's unmount.
 
 A master made anew under a lost one's cluster id is another master. On another
 disk, or on the same one after a new format, its files and the lost one's can
-carry the same stamps. Since 1.0.186 a slave knows its master and compares by
-content once when it meets another, with the line `was not copied from this
-master` in the kernel log; before, it kept the old block and was still called
-verified. Delete the slave's PFS and make it again if an older version has
-mounted it beside the new master, or if the master is on another host that runs
-an older version. After the upgrade each slave makes one such comparison, which
-reads the metadata of both sides, and a second pass over every file. A master
-made anew on the same volume could stop the slave's device before 1.0.184, and
-later writes to the cluster failed with `EIO`.
+carry the same stamps. A slave knows its master and compares by content once
+when it meets another, with the line `was not copied from this master` in the
+kernel log.
 
 A slave's trouble is not the master's answer. A block of the slave that
 fails its check code, or a change the slave refuses, leaves the call with
-what the master said (since 1.0.182; before, the read failed with `EIO`,
-and an `rmdir` the master had carried out could fail with `ENOTEMPTY`).
+what the master said.
 The kernel log names a slave's bad block when a read meets it, ten lines
 in five seconds at most. A pass compares transaction ids and does not
 read a block whose id has not moved, so it does not repair one: delete
@@ -254,32 +241,18 @@ reminder, and the slave can then differ from the master while its passes
 report it verified. If either volume was full or failing when the machine
 went down, create the slave again.
 
-Before 1.0.182 a cluster of two volumes could lose files when both volumes
-were mounted, by `ROOT` or another label, for some seconds before the cluster
-was, with a change the slave did not have yet. New files then failed with
-`EEXIST`, and an old file that had been read since the mount was gone after
-the next one, its name still listed. `fsck_hammer2` reports nothing for it.
-1.0.182 writes such a volume safely but cannot bring back a file already lost;
-if creates failed that way, compare the cluster with a backup. In the same
-wait the slave's older mode or owner of the top directory could replace the
-master's.
-
-Before 1.0.182 a directory removed at the moment a pass finished copying
-it could stop the synchronization thread, and with it every `sync` and
-unmount of that cluster until the host was restarted.
-
 ## A cluster across hosts
 
-Replication from a master on another host exists, its pass read over a
-plaintext link and, since 1.0.80, over kTLS with a pre-shared key, and
-is driven today by the test harness (`script/cluster-wire.sh`);
-`doc/STATUS_SNAPSHOT.md` says where it stops. A PFS with a master on
-another host and no lease mounts read-only.
+A PFS can have members on several computers, joined by links that are encrypted
+with a shared key (kTLS). There is no finished program for this yet: the steps
+below use two that were written for the tests.
+[STATUS_SNAPSHOT.md](STATUS_SNAPSHOT.md) says what is missing. A PFS with a
+master on another host and no lease mounts read-only.
 
-Masters on different hosts can share one writer under the lease
-(`doc/LEASE_PROTOCOL_DESIGN.md`), up to eight since 1.0.175, with a link
-and a key between every two; two to five and eight are what the runs read. The
-mount flag picks the role. A member mounted read-write asks the others
+Up to eight masters on different hosts can share one writer under the lease
+([LEASE_PROTOCOL_DESIGN.md](LEASE_PROTOCOL_DESIGN.md)), with a link and a key
+between every two. Two to five and eight have been tested. The mount flag picks
+the role. A member mounted read-write asks the others
 for the term: granted by a majority, itself counted, it is the term's
 holder and the only writer; refused, the mount fails `EROFS`, and
 unanswered, `ENOTCONN`. A member that asks again right after its own
@@ -310,8 +283,7 @@ kernel records that the files came from no other member: the blank ones
 are refused the first term, `EROFS`, and copy the tree once its host is
 elected. Bring files on one host alone. Two hosts that each have some
 elect neither and copy nothing: delete the PFS of one and its rows, and
-make it again, blank. A cluster made before 1.0.182 has no such record,
-and there the first term went by the lower `pfs_fsid`.
+make it again, blank.
 
 Every member runs one version of the driver: unmount the cluster on all
 of them, load the new module on all of them, then mount. A pair upgraded
@@ -643,10 +615,10 @@ master's last verified pass holds returns once that pass is
 acknowledged. The other master renews the holder's term every quarter of
 `remote_timeout_ms` (10 s by default). When no renewal has arrived for
 `remote_timeout_ms`, the other master down or the link cut, the term is
-lost: a waiting `fsync` wakes to `EIO`, and since 1.0.164 every read
+lost: a waiting `fsync` wakes to `EIO`, and every read
 and write of the PFS answers `EIO` until it is unmounted, `stat` still
 answering. A write the holder's own device fails ends the term the same
-way and at once (1.0.171); the other master keeps the last state the
+way and at once; the other master keeps the last state the
 holder committed, and takes no term until the holder is mounted again.
 
 A holder that is suspended loses its term the same way: the lease counts
@@ -682,12 +654,12 @@ steps again, or move the writer to the other.
 
 The roles change by mounting. A replica remounted read-write asks for
 the next term and, elected with a pass unfinished on its device, first
-rolls its element back to the last pass it verified (1.0.165); the
+rolls its element back to the last pass it verified; the
 remount fails `EBUSY` if that rollback does not verify within
 `lease_p3_ms` (60 s by default). A former holder
 mounted read-only becomes a replica, and its first pass replaces what
 it wrote past the new holder's starting point with the new holder's
-tree (1.0.166). A write the old holder took that no pass on the other
+tree. A write the old holder took that no pass on the other
 master had verified is therefore discarded when the term changes
 hands.
 
@@ -697,7 +669,7 @@ returned 0 says that a write stays.
 
 ### Files left open while the writer changes
 
-What a member holds in memory follows the term since 1.0.182. A replica
+What a member holds in memory follows the term. A replica
 asks again for a name, a file's attributes and its pages once a pass has
 brought something new, and a member remounted read-write reads every file
 in use again before the remount returns. Three things follow for a
@@ -714,17 +686,10 @@ program that keeps a file open across a handover:
   mount itself stays reachable, so `umount`, `df` and the remount that
   takes the term work.
 
-Up to 1.0.181 none of this was asked for again. A holder that gave the
-term up by a remount and took it back without an unmount between could
-append to a file at the length it had before the other master wrote, over
-bytes that master had acknowledged. On those versions unmount and mount
-again to change roles.
-
 ### Which calls wait for another member
 
-`syncfs` and `sync(2)` wait the
-same way as `fsync` since 1.0.153; an unmount and a freeze do not. Since 1.0.154 the
-holder refuses a write `ENOSPC` once the other master's device, as its
+`syncfs` and `sync(2)` wait the same way as `fsync`; an unmount and a freeze do
+not. The holder refuses a write `ENOSPC` once the other master's device, as its
 last acknowledgment reported it, has no room for it; with the link down
 it judges by its own space, and `df` on the holder shows its own device
 either way. A write near the reserve does not wait for the other
@@ -735,29 +700,6 @@ other master's pass, so on a healthy link it costs one pass of the
 changed files and one round trip.
 
 ## After a crash or a disk fault
-
-### A volume that came through a crash before 1.0.182
-
-The map of free space can be older than the files, and the first writable mount
-then brings it up to date. Every version before 1.0.182, and DragonFly itself,
-marked the wrong blocks when it did. Blocks of old files could be left as free,
-and a later write could land on them.
-
-An ordinary power cut is not known to cause that: a commit writes the map ahead
-of the header that names it, and in the volumes kept from power cuts here the
-map was whole. A mount that brings the map up to date writes `freemap recovery`
-and two numbers to the kernel log; one that had nothing to do writes no such
-line. If a volume was ever mounted with that line, or the log is gone, run this once under 1.0.182 or later, before
-anything large is written:
-
-```sh
-sudo hammer2 bulkfree /mnt
-```
-
-It reads the whole volume and marks what is in use. On a test volume it saved
-every file, where writing without it lost some. It cannot bring back a file
-already overwritten; a file that no longer reads, or that `fsck_hammer2` names,
-has to come from a backup.
 
 ### Space a crash leaves behind
 
@@ -799,18 +741,13 @@ mount read-only. What the last save that returned 0 covered is on the disk.
 Unmount, look at the disk, and mount again: the volume goes on from that save.
 Only that volume stops.
 
-A damaged or unreadable block stops the volume the same way since 1.0.193, when
+A damaged or unreadable block stops the volume the same way when
 a change that waits to be saved goes into it. The log then says "a block that a
 change goes into cannot be read". Reading such a block stops nothing: the
-program that asks gets an error. Up to 1.0.192 the save left that one file or
-directory out, answered `EIO`, and saved the rest, so files just moved into the
-directory could be in neither place after the next mount.
+program that asks gets an error.
 
 Until that mount, a file or a directory changed since the save may answer `EIO`,
-its newest blocks being the ones the disk refused. Up to 1.0.186 such a
-directory listed as empty with no error, and a file in it was "No such file",
-though all of it was on the disk. A backup or a mirror that deletes what its
-source no longer shows must not run from a stopped volume of those versions.
+its newest blocks being the ones the disk refused.
 
 ## What a save guarantees
 
@@ -865,11 +802,7 @@ clusters, each a PFS of its own with its own rows, term and writer, so
 two hosts can both write at the same time, each its own filesystem, and
 each is the other's replica. One link carries them all when its key is
 bound to every one's cluster id (`cluster_tls_clid`, given once for each,
-ten at most). Up to 1.0.181 a link renewed one cluster alone, and a host
-that wrote two lost one of them after `remote_timeout_ms`: on those
-versions give each cluster a link of its own. A save could also take 5 to
-20 s there while another host copied both, and a link of its own does not
-change that.
+ten at most).
 
 ## Export
 
@@ -879,8 +812,7 @@ either `subtree_check` or `no_subtree_check`, and supports
 file by number and by birth time, so one kept from a lost file, or from
 before the volume was formatted again, answers `ESTALE` and never another
 file. The mount's root directory is the exception: its handle is accepted
-on whatever volume is mounted there. Handles made before 1.0.182 carry the number alone and are still
-accepted.
+on whatever volume is mounted there.
 
 ## Checking a volume
 
@@ -896,3 +828,48 @@ example, stands above it for each such block. `fsck_hammer2` repairs nothing.
 
 `umount -R` takes the other PFSs mounted below `/mnt` with it. `fsck_hammer2`
 works on an unmounted volume only; nothing scrubs a mounted volume yet.
+
+## Volumes written by an older version
+
+Every version reads the volumes of the ones before it, and nothing has to be
+converted. These faults of older versions can have left something behind. Look
+for the versions you have used; each fault is gone in the version named and
+every later one.
+
+| before | what could happen | what to do now |
+|---|---|---|
+| 1.0.182 | a file without check codes (`setcheck none`) can share a block with another file, and a write to it changes both | copy such a file and remove the original before you write to it |
+| 1.0.182 | a cluster of two local volumes could lose files if both volumes were mounted some seconds before the cluster: new files failed with `EEXIST`, and an old file was gone though its name is listed. `fsck_hammer2` does not find this | if creates failed that way, compare the cluster with a backup |
+| 1.0.182 | after a crash, blocks of old files could be marked as free | [the bulkfree below](#after-a-crash-under-a-version-before-10182) |
+| 1.0.182 | a writer that gave up its turn and took it back without an unmount could write over what the other master had saved | compare the files changed at that time with a backup |
+| 1.0.182 | a cluster across hosts has no record of whose files came first | at the first start the host with the lower `pfs_fsid` is the writer |
+| 1.0.186 | a slave kept old blocks after its master had been made again, and was still called verified | delete the slave's PFS and make it again |
+| 1.0.187 | after a disk fault, a directory listed as empty though it was on the disk | unmount and mount again; do not run a mirror that deletes files from such a mount |
+| 1.0.193 | a save on a full volume, or on one with a damaged block, left out what it could not write. After a power cut a file that had just been moved could be in neither directory, or in both | nothing if `fsync` returned 0 afterwards; else look for the files moved last |
+
+After the upgrade to 1.0.186 or later each slave compares itself with its master
+once, which takes longer than an ordinary pass. All hosts of a cluster have to
+run the same version. NFS handles from before 1.0.182 are still accepted.
+
+### After a crash under a version before 1.0.182
+
+The map of free space can be older than the files, and the first writable mount
+then brings it up to date. Every version before 1.0.182, and DragonFly itself,
+marked the wrong blocks when it did. Blocks of old files could be left as free,
+and a later write could land on them.
+
+An ordinary power cut is not known to cause that: a commit writes the map ahead
+of the header that names it, and in the volumes kept from power cuts here the
+map was whole. A mount that brings the map up to date writes `freemap recovery`
+and two numbers to the kernel log; one that had nothing to do writes no such
+line. If a volume was ever mounted with that line, or the log is gone, run this
+once with the newest version, before anything large is written:
+
+```sh
+sudo hammer2 bulkfree /mnt
+```
+
+It reads the whole volume and marks what is in use. On a test volume it saved
+every file, where writing without it lost some. It cannot bring back a file
+already overwritten; a file that no longer reads, or that `fsck_hammer2` names,
+has to come from a backup.
