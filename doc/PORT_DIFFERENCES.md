@@ -335,7 +335,9 @@ through NULL after each of its three.
   takes the mount lock that the server's snapshot for a peer holds while it
   takes `bulklk`;
 - and growfs leaves `total_size` 0 on a version 1 volume, which would not
-  mount again with it, as DragonFly does since 24a9bebad
+  mount again with it, as DragonFly does since 24a9bebad,
+  and it answers the error of the sync it ends with, where 0 was answered
+  with the old size still on the disk
 
 ## `hammer2_bulkfree.c`
 

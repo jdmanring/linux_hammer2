@@ -2371,9 +2371,7 @@ hammer2_ioctl_growfs(hammer2_inode_t *ip, void *data)
 	 * filesystem syncer do it, but this was a sensitive operation
 	 * so don't take any chances.
 	 */
-	hammer2_sync(ip->pmp->mp, MNT_WAIT);
-
-	return (0);
+	return (hammer2_sync(ip->pmp->mp, MNT_WAIT)); /* XXX Linux: was 0 */
 }
 
 /*

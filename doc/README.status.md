@@ -61,7 +61,7 @@ a defect.
 | `hammer2_admin.c` | 1454 | FreeBSD port, carried, with marked changes in how answers of several masters are collected. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_freemap.c` | 1376 | FreeBSD port, carried, with marked changes for a refused allocation and for the recovery pass. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_xops.c` | 2253 | FreeBSD port, carried byte for byte but the marked lines. [Differences](PORT_DIFFERENCES.md). |
-| `hammer2_ioctl.c` | 2553 | FreeBSD port, carried, with the snapshot and delete bodies split out so that the synchronization thread can call them. [Differences](PORT_DIFFERENCES.md). |
+| `hammer2_ioctl.c` | 2551 | FreeBSD port, carried, with the snapshot and delete bodies split out so that the synchronization thread can call them. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_bulkfree.c` | 1292 | FreeBSD port, carried, with a marked note of the inodes no name leads to. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_chain.c` | 6810 | FreeBSD port, carried byte for byte but the marked lines, most of them what happens after a failure that upstream answers with a panic. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_flush.c` | 1804 | FreeBSD port, carried; the device flush and the volume header write are the port's. [Differences](PORT_DIFFERENCES.md). |
@@ -415,7 +415,7 @@ for the device where DragonFly has one per bucket:
 | `hammer2_ondisk.c` | 22 | 1 | 21 |
 | `hammer2_inode.c` | 58 | 6 | 52 |
 | `hammer2_vfsops.c` | 136 | 9 | 127 |
-| `hammer2_ioctl.c` | 94 | 3 | 91 |
+| `hammer2_ioctl.c` | 95 | 3 | 92 |
 | `hammer2_strategy.c` | 56 | 0 | 56 |
 | `hammer2_vnops.c` | 10 | 0 | 10 |
 | `hammer2.h` | 73 | 3 | 70 |
@@ -433,7 +433,7 @@ for the device where DragonFly has one per bucket:
 | `kern_dmsg.c` | 45 | 5 | 40 |
 | `hammer2_iocom.c` | 50 | 3 | 47 |
 | `hammer2_msgops.c` | 1 | 0 | 1 |
-| total | 1274 | 80 | 1194 |
+| total | 1275 | 80 | 1195 |
 
 The right-hand column is this port's own, summed in the table's last
 row. Its per-file figures are not repeated here in words: a list kept
