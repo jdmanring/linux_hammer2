@@ -14,8 +14,8 @@ the one-page account of the same. `RELEASE_POLICY.md` is what a release
 promises the people who install it. The reasoning behind a step lives in
 its design note (`SYNC_DESIGN.md`, `CLUSTER_PROTOCOL_DESIGN.md`,
 `LEASE_PROTOCOL_DESIGN.md`) or in `README.porting.md`.
-`COMPETITIVE_GAP_ANALYSIS.md` sets the driver beside the filesystems it
-means to beat, and says which step here answers each place it is behind.
+`COMPETITIVE_GAP_ANALYSIS.md` compares the driver with other filesystems,
+and says which step here answers each place it is behind.
 
 ## At a glance
 

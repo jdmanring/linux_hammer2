@@ -3,30 +3,33 @@
 A Linux kernel module that reads and writes HAMMER2, the file system of the
 DragonFly BSD operating system.
 
-[![CI](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml)
+[![Source checks](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](COPYRIGHT)
 [![Linux 7.4 or newer](https://img.shields.io/badge/linux-7.4%2B-informational.svg)](#requirements)
 
-- **Snapshots.** Freeze a copy of all your files in an instant, then mount it
-  and even change it.
+- **Snapshots.** Keep a copy of all your files as they are now. It takes a
+  moment, and you can mount the copy and change it.
 - **Checksums.** Every block has one unless you turn them off, so a damaged
   block gives an error instead of wrong data.
-- **Compression and deduplication.** Files can be compressed, and identical
-  blocks are stored once.
+- **Compression and deduplication.** Files can be compressed. A block that
+  matches one written or read recently is not stored again.
 - **One disk, two systems.** DragonFly BSD reads what Linux wrote, and Linux
   reads what DragonFly BSD wrote.
 
 **State:** all of this works in our tests, but those ran only in virtual
 machines. Do not keep your only copy of a file on it. There is no package yet,
-so you build it yourself. This is an independent project, not part of
-DragonFly BSD. [The roadmap](doc/README.roadmap.md#at-a-glance)
-says what version 1.1, for clusters, still needs.
+so you build it yourself. Versions count development steps: 1.0 does not mean
+that it has years of use behind it. This is an independent project, not part of
+DragonFly BSD.
+
+**Next** is version 1.1: two or three computers each keep a copy of a volume,
+and one of them writes. [The roadmap](doc/README.roadmap.md#at-a-glance) says what is left.
 
 | You want to | Go to |
 |---|---|
 | try it | [Start](#start) |
 | know whether it fits | [When to use it](#when-to-use-it) |
-| repair a problem | [If it fails](#if-it-fails) |
+| solve a problem | [If it fails](#if-it-fails) |
 | have an AI assistant set it up | [AGENTS.md](AGENTS.md) |
 | change the code | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
@@ -40,19 +43,19 @@ Use it when you:
 
 Do not use it when you:
 
-- need a file system for files you cannot afford to lose. ext4, XFS and Btrfs come with
-  every Linux kernel and have many users.
+- need a file system for files you cannot afford to lose. ext4, XFS and Btrfs
+  come with Linux and have many users.
 - only want to copy files off a HAMMER2 volume.
   [hammer2-fuse](https://github.com/kusumi/hammer2-fuse) reads one without a
   kernel module.
-- run a kernel older than 7.4. The build stops there.
+- run a kernel older than 7.4. The module does not build on one.
 - need access control lists, extended attributes, quotas or `O_DIRECT`. The
   module has none of them today; [the roadmap](doc/README.roadmap.md) says which
   are planned.
 
 [doc/WHAT_WORKS.md](doc/WHAT_WORKS.md) has the full list of what works, what
-works with a caution and what is missing. The newest row of
-[CHANGELOG.md](CHANGELOG.md) is the version you have, with the tests behind it.
+works with a caution and what is missing. [CHANGELOG.md](CHANGELOG.md) lists every
+version, newest first, with the tests behind it.
 
 ## Requirements
 
@@ -61,7 +64,7 @@ works with a caution and what is missing. The newest row of
 - **The headers of that kernel, a C compiler and `make`.** The headers are
   there when `ls /lib/modules/$(uname -r)/build` lists files.
 - **[hammer2-utils](https://github.com/kusumi/hammer2-utils)**, which makes and
-  manages HAMMER2 volumes. It needs Rust 1.96 or newer to build.
+  manages HAMMER2 volumes. It needs Rust 1.96 or newer. Step 1 installs it.
 - **`sudo`**, since loading a module and mounting need root.
 
 Distribution kernels have the options the module needs. For a kernel of your
@@ -72,7 +75,15 @@ own, [doc/PACKAGING_NOTES.md](doc/PACKAGING_NOTES.md) lists them.
 These steps make a volume inside an ordinary file, so no disk of yours is
 touched.
 
-1. Build and install the module:
+1. Build and install the tools. The second line copies them to where `sudo`
+   finds them:
+
+   ```sh
+   git clone https://github.com/kusumi/hammer2-utils && make -C hammer2-utils install
+   sudo install ~/.cargo/bin/*hammer2* /usr/local/bin/
+   ```
+
+2. Build and install the module:
 
    ```sh
    git clone https://github.com/jdmanring/linux_hammer2
@@ -83,7 +94,7 @@ touched.
    The last line you see is `install success`. `make install` asks for your
    password, because it runs `sudo`.
 
-2. Load it:
+3. Load it:
 
    ```sh
    sudo modprobe hammer2 && grep hammer2 /proc/filesystems
@@ -91,7 +102,7 @@ touched.
 
    You see a line that ends in `hammer2`.
 
-3. Make a volume of 8 GiB in the file `scratch.img`:
+4. Make a volume of 8 GiB in the file `scratch.img`:
 
    ```sh
    truncate -s 8G scratch.img && newfs_hammer2 -L TEST scratch.img
@@ -99,22 +110,22 @@ touched.
 
    You see a description of the new volume, with the label `TEST`.
 
-4. Mount it:
+5. Mount it:
 
    ```sh
    dev=$(sudo losetup -f --show scratch.img) && sudo mount -t hammer2 "$dev@TEST" /mnt && findmnt /mnt
    ```
 
    You see one line with `/mnt` and `hammer2`. `@TEST` is the label from step
-   3 and has to be there.
+   4, and it is required.
 
-5. Make a snapshot, and list what the volume holds:
+6. Make a snapshot, and list what the volume holds:
 
    ```sh
    sudo hammer2 -s /mnt snapshot /mnt before-upgrade && sudo hammer2 -s /mnt pfs-list
    ```
 
-   You see `TEST` and `before-upgrade` in the list. `-s /mnt` has to stand
+   You see `TEST` and `before-upgrade` in the list. `-s /mnt` must come
    before the subcommand. [The user guide](doc/USER_GUIDE.md#snapshots) mounts
    a snapshot and deletes it.
 
@@ -139,6 +150,7 @@ volume is full.
 | `already mounted on` | each label can be mounted once | use the first mount, or mount a snapshot by its own label |
 | `Module hammer2 is in use` | a volume is still mounted | `sudo umount /mnt` first |
 | `HAMMER2 VFS not loaded, cannot get version info` | `newfs_hammer2` looks for a setting that only the BSD systems have | nothing, the volume is made correctly |
+| `sudo: hammer2: command not found` | the tools are in `~/.cargo/bin`, where `sudo` does not look | the second command of step 1 |
 | `hammer2 pfs-list` prints nothing | the tool was not told which volume | `sudo hammer2 -s /mnt pfs-list` |
 
 The kernel log has a line for each refusal: `sudo dmesg | grep -i hammer2`.
@@ -156,7 +168,7 @@ you can share the image, say so.
 | Question | Document |
 |---|---|
 | How do I use it? | [doc/USER_GUIDE.md](doc/USER_GUIDE.md) |
-| What can it do, and where does each feature stop? | [doc/CAPABILITIES_MATRIX.md](doc/CAPABILITIES_MATRIX.md) |
+| What works, and what does not? | [doc/WHAT_WORKS.md](doc/WHAT_WORKS.md) |
 | What comes next? | [doc/README.roadmap.md](doc/README.roadmap.md) |
 
 ## Contributing

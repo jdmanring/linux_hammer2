@@ -27,10 +27,8 @@ in `doc/README.status.md`.
 The origin of every carried file is the FreeBSD port at one commit, and
 the commit is in the CSV rather than here so that it cannot go stale in
 a summary; the NetBSD and OpenBSD ports and DragonFly itself are the
-trees a port decision is read against, not origins. The four clones
-live beside this repository under `~/Projects/` as single-commit
-snapshots, which is enough for `cmp` and not enough for history; history
-is read through the forge.
+trees a port decision is read against, not origins. The maintainer keeps
+a clone of each beside this repository.
 
 ## Noticing that upstream moved
 
@@ -128,39 +126,9 @@ directly. A sync that fails a gate is not merged until the gate passes,
 and a sync that has waited more than one release is a problem to record
 in `doc/README.status.md`, not a reason to skip the gates.
 
-## What a dated document is allowed to say about this tree
+## Old documents
 
-`doc/research/` and `doc/upstream/` are imported deliverables and filing
-drafts, kept as written, and their measurements are left alone on purpose.
-A reference into this tree is not a measurement and must resolve, because
-the import is what invalidated those: the three analysis tools came here
-and live at `script/`, and `script/floor-symbols.py` was deleted on
-2026-09-05 when the floor moved.
-
-The prose gate checks style there and the citations gate parses
-`file:line` table rows, so a path or a present-tense claim in running
-prose is unchecked. Two sweeps on 2026-09-27 found what that costs: five
-citations left at `scripts/hammer2-*.py` after the move, and a filing
-draft still saying the port runs XOPs synchronously, five weeks after
-0.9.19 exempted strategy XOPs from the inode dependency. That second one
-was going to Kusumi as a description of this port.
-
-No gate is proposed for the class, because four were measured and every
-one fails on this corpus. A basename-drift rule returned 33 findings and
-all 33 were false, `sys/tree.h` and `include/linux/blkdev.h` being real
-files in other trees. A near-miss-directory rule returned 17, all 17
-Saxum's. Requiring a cite into a directory this repository owns to
-resolve returned 6, half of them BSD's and libfs's `src/`, and it cannot
-see the five that started this because they read `scripts/` plural. What
-holds is the reading: a path into this tree resolves, or it is a defect.
-
-The other response to the same finding is to lift whatever those
-documents assert about this tree into a governed one, and that was
-measured too: it is unnecessary. The decisions the readings actually
-carry are already in governed documents, not only in them. The lock
-ruling that no region sleeps and `rw_semaphore` is legal at every site is
-in `doc/README.porting.md` and `doc/ARCHITECTURE.md`, the DIO layer's
-completion into a workqueue is in `doc/IO_MODEL.md`, and the reading's
-own contribution is the evidence behind those, which belongs with the
-reading. Lifting it would duplicate a governed claim into a second place
-and give the two a chance to disagree.
+`doc/research/` and `doc/upstream/` keep what was written at the time. Their
+measurements stay as they are. A path in them that points into this repository
+has to resolve, so a change that moves a file corrects it there too. No test
+checks paths in running text.

@@ -5,16 +5,17 @@ This is a port, not a new filesystem. That shapes what is useful here.
 
 ## The most useful thing you can do
 
-Read a port decision and tell us it is wrong. `doc/README.porting.md`
-lists them, each with the reasoning. Several are load-bearing and only one
-person has looked at them: the sleeping locks behind `hammer2_spin_*`, the
-chain and inode lock with a word of its own in place of a kernel lock, the
-folio held for the life of `DIO_GOOD`,
-the positive errnos. An argument against any of those is worth more than a
-patch right now.
+Look for a mistake in how the port was designed. `doc/README.porting.md` lists
+the decisions and the reasons for them. These four carry the most weight, and
+nobody outside the project has reviewed them yet:
 
-Reports of the form "this cannot work because X" are welcome even without
-a fix, and especially from anyone who has ported this filesystem before.
+- the sleeping locks behind `hammer2_spin_*`,
+- the chain and inode lock, which is our own and not one of the kernel's,
+- the folio that is held for as long as `DIO_GOOD` is set,
+- the positive error numbers inside the module.
+
+A report that says "this cannot work, because ..." is welcome without a patch,
+above all from somebody who knows HAMMER2 on another system.
 
 ## Ground rules
 
@@ -26,21 +27,19 @@ which one you followed. The aim is a fourth port that reads like the other
 three, so that fixes travel between them. A cleverer Linux-native approach
 that breaks that symmetry needs to earn it in the commit message.
 
-**Do not edit the carried core to make it Linux-shaped.** The carried
-files exist to be replaceable by the next sync with DragonFly. Anything
-that has to differ goes in `hammer2_os.h` or `hammer2_compat.h`. If a core
-edit is genuinely unavoidable, mark it `XXX` in place, as the BSD ports
-do, so the next sync can find it.
+**Do not edit the core only to make it look like Linux code.** Changes from
+DragonFly have to be merged into it later, and each edit makes that harder. Put
+what has to differ in `hammer2_os.h` or `hammer2_compat.h`. Where the core
+itself has to change, mark the line `XXX`, as the BSD ports do, so that the next
+merge finds it. `doc/PORT_DIFFERENCES.md` lists the edits made so far.
 
 **Style is BSD, deliberately.** See `doc/README.kernel-style.md` before
 sending a patch that converts `return (x);` to `return x;`. The whole tree
 converts at once, at submission, or not at all.
 
 **Every new check comes with the run that showed it failing**, recorded in
-`doc/README.testing.md`. A check nobody has seen fail is not known to test
-anything, and its own green run is not evidence: three fixtures across
-these repositories passed on 2026-08-26 while testing nothing, each caught
-by running it against the defect rather than by reading it.
+`doc/README.testing.md`. A check that nobody has seen fail may not
+test anything.
 
 **Every change comes with the gate that would have caught it.** There are
 eighteen gates. Fourteen are cheap and need nothing but this checkout;
@@ -122,9 +121,7 @@ the same patch if you want to be listed.
 ## Upstream
 
 HAMMER2 is Matthew Dillon's, and the three existing ports are Tomohiro
-Kusumi's. This port exists to be handed over. If it ends up living in one
-of their trees instead of this one, that is the intended outcome and not a
-loss.
+Kusumi's.
 
 Nothing here is filed upstream by anyone but the author, and fixes to
 carried code are staged as patches under `doc/upstream/` rather than
@@ -137,22 +134,7 @@ That note carries three things: whether the code is still that way at
 upstream's current head and how that was checked, what was searched for
 and where, and what could not be searched.
 
-The reason is the failure it was written after. Patches sat here
-describing a fix with no word about whether upstream had already made it,
-already refused it, or already been told, and the first time anyone
-looked, upstream had fixed a sibling of one of them years earlier and
-chosen a different shape of fix. Seven of the eight staged patches had no
-such note that day.
-
-Three things about the trees that are easy to get wrong. Kusumi's three
-port repositories have issues disabled and carry no pull requests, so
-there is no tracker there and silence from it means nothing. DragonFly's
-tracker refuses automated fetches behind a proof of work, so searching it
-is a manual step and has to be recorded as done or not done rather than
-assumed. And a local clone answers what the code is, never what is known
-about it: the clone of DragonFly here is shallow, so its history cannot
-be searched at all and the forge has to be asked instead.
-
-The rule that makes this worth the trouble: absence of a report and
-absence of a problem produce the same silence. Only a record of what was
-looked at tells them apart.
+The note keeps us from sending a fix that upstream has made already or has
+decided against. Kusumi's three repositories take no issues and no pull
+requests, so finding nothing there says nothing. DragonFly's bug tracker has to
+be searched by hand: write down whether you did.
