@@ -76,7 +76,12 @@ media holds. A lease holder's term ends with its device
 since 1.0.171, so its reads answer `EIO` too, and no volume in error is
 copied by a synchronization pass. Before 1.0.116 the sync after a failed
 writeback wrote a volume header naming the blocks that were lost, and
-the volume did not mount again. A failure that belongs to one file, a
+the volume did not mount again. Since 1.0.193 a volume stops at its last
+commit too when a metadata block that a waiting change goes into cannot be
+read or fails its check code, since the halves of a rename lie in different
+inodes and one would be committed without the other. So whoever can damage
+one such block on the device, or on what carries it, can stop the volume's
+writes. A failure that belongs to one file, a
 data block the allocator could not place, is reported on that file's
 descriptors and by `syncfs`, and the volume goes on writing; a data
 block the device refused stops the volume like any other block. What each

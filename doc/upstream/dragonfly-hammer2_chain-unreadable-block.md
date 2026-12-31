@@ -1,8 +1,8 @@
 # What a block that cannot be read back does to the chain above it
 
-Four faults, each met on a sound volume whose disk answers an error, or other
-bytes, for a block the driver has used before. The first three are in DragonFly
-and the three ports, the fourth in the ports alone.
+Five faults, each met on a sound volume whose disk answers an error, or other
+bytes, for a block the driver has used before. The first three and the
+fifth are in DragonFly and the three ports, the fourth in the ports alone.
 
 | place | DragonFly `827e994bb9f2` | FreeBSD `3df307f7db9d` | NetBSD `64095c3947f2` | OpenBSD `a3747df96660` |
 |---|---|---|---|---|
@@ -58,3 +58,16 @@ passes for as long as it is in memory, whatever the disk answers later. With the
 second fault, one index block damaged on the disk under a mounted volume lost 38
 of 200 files on Linux, and `fsck_hammer2`, which had named the block before,
 called the volume sound after.
+
+## 5. A sync commits around an inode it could not flush
+
+`hammer2_vfs_sync_pmp()` ignores what `hammer2_inode_chain_ins()`, `_des()`,
+`_sync()` and `_flush()` return for each inode (DragonFly's
+`hammer2_vfsops.c:2718` to `:2751` at the head of 2026-12-30), and then has the
+volume header written, whose own flush had no error. An inode left out this way
+may hold one half of a change. On Linux, 40 files were moved into a directory
+and one of that directory's index blocks answered an error: after the `sync` and
+a new mount, 14 of them were in neither directory, their removal from the old one
+committed and their entries in the new one not. The repair here is to write no
+header once a flush has met an unreadable block for a chain that is not being
+torn down, so that the volume stays at its last commit.

@@ -472,6 +472,15 @@ its parent with its flags, and `hammer2_chain_lastdrop()` flushes the parent
 again without end. One unreadable index block over changes of a removed file
 was enough to keep a `sync` or an unmount from returning.
 
+A flush that has to leave a change out, because a block the change goes into
+does not read or fails its check, puts the device in error
+(`hammer2_dev_unread()`), and no volume header follows. Upstream drops that
+error in `hammer2_vfs_sync_pmp()` and commits the rest. The halves of a rename
+are in different inodes: of 40 files moved into a directory whose index block
+the disk did not read, 14 were under neither name after the next mount. A chain
+that is being torn down is left out of nothing and stops nothing. A flush
+refused room (`ENOSPC`) is tried again as before.
+
 ## `hammer2_cluster.c`
 
 FreeBSD port, with `hammer2_cluster_check()` restored from DragonFly's, its

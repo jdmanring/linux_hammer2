@@ -5838,6 +5838,28 @@ hammer2_dev_flush_failed(hammer2_dev_t *hmp, const char *when, int error)
 }
 
 /*
+ * Linux: a change could not be put into the tree because a block it goes
+ * into is unreadable or fails its check (error, the core's code).  Upstream
+ * leaves that inode out and commits the rest, and one operation's halves are
+ * different inodes': files moved into a directory whose own flush failed
+ * were gone from the old one and never came to the new.  So the device goes
+ * in error, no header follows, and the media stays at its last commit, as
+ * after a failed write; XFS and btrfs stop a volume there too.  A full
+ * volume is not this case: its flush is tried again.
+ */
+void
+hammer2_dev_unread(hammer2_dev_t *hmp, int error)
+{
+	if ((error & (HAMMER2_ERROR_EIO | HAMMER2_ERROR_CHECK)) == 0 ||
+	    hammer2_dev_in_error(hmp))
+		return;
+	pr_err(KBUILD_MODNAME ": %pg: a block that a change goes into cannot be read (error %08x), nothing more is committed to this volume\n",
+	    file_bdev(hmp->bdev_file), error);
+	WRITE_ONCE(hmp->wrerror, 1);
+	hammer2_lease_dev_error(hmp);
+}
+
+/*
  * Linux: sync a PFS and say whether one device of it committed, EIO when
  * it did not.  hammer2_vfs_sync_pmp() returns 0 whatever happened.  A
  * header or block write that failed is in the device mapping's error

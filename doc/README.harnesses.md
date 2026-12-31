@@ -362,6 +362,10 @@ that changes a name, a size or a count.
   bytes, or errors for everything: the `sync` and the unmount must end, and
   the damaged block must not be written on, so that every file is there once
   its bytes are put back;
+- 40 files are moved into a directory whose index block the disk then does not
+  read: the `sync` must answer `EIO` and stop the volume, and after a mount
+  with the block whole each file must be under one of its two names. A removed
+  file with such a block must not stop the volume;
 - on a kernel with fault injection a directory, a file and a link are made
   with no memory for the inode, and must leave no name.
 

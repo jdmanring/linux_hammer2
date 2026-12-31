@@ -78,7 +78,8 @@ The rare ones are in `src/sys/fs/hammer2/hammer2.h`, at `HAMMER2_ERROR_EIO`.
 |---|---|---|
 | `a write failed (...), nothing more is committed to this volume` | the disk refused a write. The volume has stopped: saves answer `EIO` | [When the disk loses a write](USER_GUIDE.md#when-the-disk-loses-a-write) |
 | `the cache flush ... the volume header failed` | the disk refused to empty its cache. The volume has stopped | the same |
-| `device in error, block ... dropped unwritten` | follows one of the two lines above, or a fault of the module: what was in memory is not written | the same |
+| `device in error, block ... dropped unwritten` | follows one of the lines above that stop the volume, or a fault of the module: what was in memory is not written | the same |
+| `a block that a change goes into cannot be read (...), nothing more is committed to this volume` | a directory, a file or an index had a change waiting, and its block on the disk is damaged or does not read. The volume has stopped at its last save, so that no half of a change is saved without the other | the same. `fsck_hammer2` names the block; a file it belongs to can be removed after the next mount |
 | `blockref I/O error ... at ...` | the disk could not read a block | check the disk. The program that asked got an error |
 | `failed: chain ... meth ... mir ... mod ...` | a block does not match its check code. It is damaged, and the program that asked got an error, not wrong data | run `fsck_hammer2` on the unmounted volume, and restore the file from a backup |
 | `gave up` | a thousand damaged blocks were reported, and no more will be | the same |

@@ -779,6 +779,13 @@ mount read-only. What the last save that returned 0 covered is on the disk.
 Unmount, look at the disk, and mount again: the volume goes on from that save.
 Only that volume stops.
 
+A damaged or unreadable block stops the volume the same way since 1.0.193, when
+a change that waits to be saved goes into it. The log then says "a block that a
+change goes into cannot be read". Reading such a block stops nothing: the
+program that asks gets an error. Up to 1.0.192 the save left that one file or
+directory out, answered `EIO`, and saved the rest, so files just moved into the
+directory could be in neither place after the next mount.
+
 Until that mount, a file or a directory changed since the save may answer `EIO`,
 its newest blocks being the ones the disk refused. Up to 1.0.186 such a
 directory listed as empty with no error, and a file in it was "No such file",

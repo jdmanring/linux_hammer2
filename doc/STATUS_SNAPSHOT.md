@@ -61,6 +61,10 @@ the module builds on Linux 7.4 or newer and every reading is taken on
   Since 1.0.171 a synchronization pass refuses a source whose device did
   not commit, and a lease holder's term ends with its device; before it a
   replica could copy and commit what its holder's media never held.
+- **A metadata block that is damaged or does not read** stops the volume the
+  same way since 1.0.193, once a change that waits to be saved goes into it.
+  What was written since the last commit is lost, other files' too. A block
+  that is only read stops nothing.
 - **`O_DIRECT`**: not served yet (P22, `doc/README.roadmap.md`).
 - **Growing a volume**: one device only; a filesystem over several is
   refused, `EOPNOTSUPP` (`doc/README.capabilities.md`, "Growing a volume").

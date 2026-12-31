@@ -985,7 +985,7 @@ source before it was applied, and no lever-2 code precedes it.
    blockset the copy will take, `pmp->pfs_iroot_blocksets[clindex]`
    (`:1632`), equals the source element's root chain's own blockset,
    both read inside the root chain's lock, which is the lock the flush
-   holds when it refreshes the slot (`hammer2_flush.c:1563-1569`).
+   holds when it refreshes the slot (`hammer2_flush.c:1566-1572`).
    Since that flush writes the slot only under `FSSYNC`, an `fsync` of
    the PFS root directory (`hammer2_vnops.c:2739`) no longer refreshes
    it between the cut and the copy, and the sync whose final flush does
@@ -1014,10 +1014,10 @@ source before it was applied, and no lever-2 code precedes it.
    - still `MODIFIED`: the count sees it (incremented where the flag
      is first set, `hammer2_chain.c:1760`, which a modify and the
      volume chain's mark both reach; decremented as the flush writes
-     the chain, `hammer2_flush.c:805`). Two paths leave a chain changed with
+     the chain, `hammer2_flush.c:808`). Two paths leave a chain changed with
      `MODIFIED` clear and `UPDATE` set: the dedup branch
      (`hammer2_chain.c:2031-2034`) and a rename into a new parent
-     (`:3972-3973`, described at `hammer2_flush.c:1008-1010`). Both run
+     (`:3972-3973`, described at `hammer2_flush.c:1011-1013`). Both run
      under an inode the frontend has queued, which the queue leg sees.
      That rests on a premise: every modify below an inode queues that
      inode. The port's dirty-folio fix made it hold for the write path
@@ -1029,10 +1029,10 @@ source before it was applied, and no lever-2 code precedes it.
      the queues see it.
    - written, `MODIFIED` cleared, with the parent's update failed: a
      parent modify that fails in the flush sets `UPDATE` on the child
-     again and skips the update (`hammer2_flush.c:1106-1116`), and nothing
+     again and skips the update (`hammer2_flush.c:1109-1119`), and nothing
      re-flags the path, since the sync's second stage clears `ONFLUSH`
-     on its way down (`:656`) and stops at inode boundaries without
-     re-flagging (`:619-634`). The chain then waits until its inode is
+     on its way down (`:659`) and stops at inode boundaries without
+     re-flagging (`:622-637`). The chain then waits until its inode is
      next dirtied, while later syncs move the generation past its stamp,
      and the sync still returns 0, unconditionally
      (`hammer2_vfsops.c:5730`), its errors going only to
@@ -1051,7 +1051,7 @@ source before it was applied, and no lever-2 code precedes it.
      `UPDATE`-pending chains by count would be finer and is not built.
    - flushed, but the copied blockset stale: the copy takes the cached
      slot, which is refreshed when the root's inode flush finds a
-     flush flag on the root chain (`hammer2_flush.c:1536-1570`) and,
+     flush flag on the root chain (`hammer2_flush.c:1539-1573`) and,
      since 1.0.84, when the thread's own flush of the element succeeds;
      a stale slot was a recorded candidate (the 1.0.62 idle-test entry,
      "The idle test on two masters") and was read on the wire's second
@@ -1059,8 +1059,8 @@ source before it was applied, and no lever-2 code precedes it.
    The paragraph of this item's first draft that claimed the volume
    flush reaches every flagged path, and proposed the root chain's
    `ONFLUSH` as a third reading, was wrong on both counts: the volume
-   recursion skips mounted PFS roots (`hammer2_flush.c:590-618`), the
-   FREEMAP arm moves the generation too (`:857`), and a mounted PFS's
+   recursion skips mounted PFS roots (`hammer2_flush.c:593-621`), the
+   FREEMAP arm moves the generation too (`:860`), and a mounted PFS's
    sync clears the path it walks (`hammer2_synchro.c:706-712`). It is
    withdrawn.
 
@@ -1143,10 +1143,10 @@ source before it was applied, and no lever-2 code precedes it.
    leave the slave device's volume header unwritten, and that dirt would
    sit in the count at the next cut. It does not keep the slave's root
    slot current by itself: the exempt flush refreshes the slot only
-   inside the flush-flag test (`hammer2_flush.c:1540-1570`) and finds the
+   inside the flush-flag test (`hammer2_flush.c:1543-1573`) and finds the
    root clean after the previous pass's `hammer2_sync_flush()`. Since
    1.0.84 that flush refreshes the slot itself on success, ungated, under
-   the root chain's lock as `hammer2_flush.c:1563-1569` does (the
+   the root chain's lock as `hammer2_flush.c:1566-1572` does (the
    paragraph "Two masters" above; the wire had read every target after a
    link's first copied from an older slave). What stays lever 2's first
    increment, under `sync_prune` or the knob armed so that with both off
@@ -1370,7 +1370,7 @@ source before it was applied, and no lever-2 code precedes it.
     - Count leg: one source chain modified directly before the sync
       under an inode on no queue, so the sync leaves it `MODIFIED`; the
       hook flushes that chain after the vetoed pass, since no stage 2
-      would reach it (`hammer2_flush.c:619-634`), and the next pass must
+      would reach it (`hammer2_flush.c:622-637`), and the next pass must
       then be eligible and still copy the key.
     - Latch: a flush error forced on the source device, after which
       every pass reads the latch until the device is mounted again.
@@ -1431,15 +1431,15 @@ after the snapshot copy before its flush transaction closes. A pass
 prunes only when both read equal. The pre-snapshot PFS sync can itself
 move the generation (`hammer2_vfs_sync_pmp()` stage 2 flushes with
 `VOLHDR`, `hammer2_vfsops.c:5595-5695`, whose volume-root pass flushes
-fchain and vchain when flagged, `hammer2_flush.c:1640-1666`, executing the
-FREEMAP/VOLUME bump arms, `:857`, `:884-886`), which is why no read sits
+fchain and vchain when flagged, `hammer2_flush.c:1643-1669`, executing the
+FREEMAP/VOLUME bump arms, `:860`, `:887-889`), which is why no read sits
 before it: the candidate is the post-sync generation, and any inequality
 across the snapshot window proper, from whatever flusher, runs that pass
 unpruned. The check fails closed; its cost is availability (one unpruned
 pass per syncer volume flush in-window), not correctness. Each read takes
-the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:1088`, declared at `hammer2.h:2452`) and is done
+the voldata lock (`hammer2_voldata_lock()`, `hammer2_vfsops.c:1088`, declared at `hammer2.h:2453`) and is done
 twice requiring equal: the FREEMAP bump runs outside that lock (taken
-only in the VOLUME arm, `hammer2_flush.c:873`), so the reads rest on the counter's
+only in the VOLUME arm, `hammer2_flush.c:876`), so the reads rest on the counter's
 monotonicity and double-read equality, not on exclusion. A subtree prunes only when its root's
 `mirror_tid` is strictly below the adopted generation. Soundness rests on
 one claim: any chain modified after the last verified snapshot's
@@ -1454,11 +1454,11 @@ Source half: a `hammer2_chain_modify` restamps exactly one chain
 the destroy (`:4135`), the indirect create (`:4347`, its parent, and
 `:4609`, the new indirect block that becomes the moved chains'
 parent), and
-the flush-time blockmap update with mtid 0 (`hammer2_flush.c:1106`) each
+the flush-time blockmap update with mtid 0 (`hammer2_flush.c:1109`) each
 restamp the immediate parent, and the collapse (`hammer2_chain.c:5066`)
 likewise. Higher ancestors follow only through flush propagation: every
 modify sets UPDATE (`hammer2_chain.c:1959-1961`), and flushing a child
-modifies its parent with mtid 0 (`hammer2_flush.c:1106`). A below-threshold
+modifies its parent with mtid 0 (`hammer2_flush.c:1109`). A below-threshold
 range root therefore proves no *flushed* structural change below it since
 the generation was adopted; a destroy two levels down in-window does not
 lift the root at modify time, but is stamped above the generation itself
@@ -1473,7 +1473,7 @@ anything still queued or requeued when the sync returns leaves observable
 residue in the PFS queues; anything dirtied with no queue entry still
 keeps the module-wide `hammer2_count_chain_modified` above zero
 (incremented where the flag is first set, `hammer2_chain.c:1760`,
-decremented as the flush clears MODIFIED, `hammer2_flush.c:804-805`). The snapshot
+decremented as the flush clears MODIFIED, `hammer2_flush.c:807-808`). The snapshot
 helper already syncs before it cuts (`hammer2_ioctl.c:1369-1436`); lever 2
 reads every leg at the cut, as absolute values, and prunes nothing on any
 pass that finds a leg set there (amendment, item 1). The counter is
@@ -1613,12 +1613,12 @@ remote slave narrows, and before it no generation was ever adopted
 there.
 
 **The comment conflict.** Upstream says `modify_tid` "is not propagated"
-(`hammer2_flush.c:287-289`) while `hammer2_flush.c:1061-1063, 1118-1119`
+(`hammer2_flush.c:287-289`) while `hammer2_flush.c:1064-1066, 1121-1122`
 propagate it upward at flush time; the lever's dependence on the carried
 flush's ancestor restamp is named and XXX-marked. As built the skip
 reads `mirror_tid`, not `modify_tid`, and the restamp it depends on is
 the parent's modify for each child flushed into it, where the mark sits
-(`hammer2_flush.c:1106`, which sets `mirror_tid` at
+(`hammer2_flush.c:1109`, which sets `mirror_tid` at
 `hammer2_chain.c:2100`). Dillon's "skipping
 elements with matching modify_tids" (design document lines 341-342)
 relies on a syncing node raising `modify_tid` only when the whole

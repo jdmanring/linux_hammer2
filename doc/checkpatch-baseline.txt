@@ -575,7 +575,7 @@
 1 do not initialise statics to 0
 28 do not use assignment in if condition
 3 else is not generally useful after a break or return
-817 function definition argument 'X' should also have an identifier name
+819 function definition argument 'X' should also have an identifier name
 2 need consistent spacing around 'X' (ctx:WxO)
 25 plain inline is preferred over __inline
 5 please, no space before tabs

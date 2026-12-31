@@ -369,7 +369,7 @@ the walk with the scan on one file: one more `return (x);`. No category is
 new.
 
 1,656 to 1,659 with the first audit round's fixes to the seek: the walk's
-depth argument, `hammer2_xops.c:2065`, is a continuation-line indent; the
+depth argument, `hammer2_xops.c:2070`, is a continuation-line indent; the
 debug build's `seek_walked` count gives `hammer2_seek_walks()` a second
 `return (x);`; and the chunked scan's fatal-signal check returns a positive
 `EINTR` at `hammer2_vnops.c:3111`, which is the module's errno convention
@@ -947,6 +947,9 @@ that begins with spaces, less one positive `ENOMEM`.
 2,471 to 2,489 with the save beside a busy disk: nine prototype arguments
 without a name, one `__inline` helper in the header beside the ones already
 there, three lines that begin with spaces and five parenthesized `return`s.
+
+Two unnamed prototype arguments with `hammer2_dev_unread()`, which stops a
+volume whose waiting change cannot be put into the tree. No category is new.
 
 The count reached 894 first, with twelve hits including one `return of an
 errno should typically be negative`. That hit was read as the recorded

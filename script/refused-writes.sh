@@ -309,9 +309,12 @@ dead() { dmsetup suspend --nolockfs h2gone; echo "0 ${2:-$sz} $1" | dmsetup load
 met() { dmesg | grep -c 'chain_modify[(:].*inode blockref I/O error'; }
 m=$(cat $P/cluster_meta_read); echo 0 > $P/cluster_meta_read; was=$(met); k=0; r=0
 while [ $k -lt 20 ] && [ $(met) = $was ]; do
-	k=$((k + 1)); (cd $R/gone && seq -f near$k.%g 40 | xargs touch); sync -f $R; echo 2 > /proc/sys/vm/drop_caches
+	k=$((k + 1)); (cd $R/gone && seq -f near$k.%g 40 | xargs touch) 2> /dev/null
+	# a try whose errors met something else stopped the volume, and it stays so until it is mounted again
+	sync -f $R || { umount $R; mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }; continue; }
+	echo 2 > /proc/sys/vm/drop_caches
 	xfs_io -c 'fadvise -d 4m 1t' /dev/mapper/h2gone; ls -f $R/gone > /dev/null; dead error
-	( : > $R/gone/new$k ) 2> /dev/null; r=$?; dead "linear /dev/vdb 0"
+	( : > $R/gone/new$k ) 2> /dev/null; r=$?; dead "linear /dev/vdb 0"; echo "gone try $k rc $r: $(dmesg | grep -vE 'device-mapper|suppressed' | tail -n 3 | cut -c16-150 | tr '\n' '|')"
 done; echo $m > $P/cluster_meta_read
 echo "gone create met $(($(met) - was)) rc $r"
 [ $r -lt 128 ] || { dmesg | grep "BUG:\|exited with"; exit 8; }	# the directory is locked for good
@@ -332,34 +335,56 @@ i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); do
 [ -n "$o" ] && dd if=/tmp/h2idx of=/dev/vdb bs=64 seek=$(((0x$o & ~63) / 64)) conv=notrunc,fsync 2>/dev/null	# whole again, for the check of the volume
 sz=$(blockdev --getsz /dev/vdb); echo "0 $sz linear /dev/vdb 0" | dmsetup create h2gone; }
 # an index block is in memory for what is below it, its bytes gone from the page cache, and the disk's next answer for it is not what it held
-top() { dmesg | grep -cE 'chain_load_data.*indirect blockref I/O error|testcheck.*failed: chain indirect'; }
+top() { dmesg | grep -cE 'chain_load_data.*(indirect|inode|dirent) blockref I/O error|chain_modify.*blockref I/O error|testcheck.*failed: chain indirect'; }
+drops() { for k in 1 2 3; do echo 2 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/drop_caches; xfs_io -c 'fadvise -d 0 4g' /dev/mapper/h2gone; done; was=$(top) st=$(stopped); }
+stopped() { dmesg | grep -c 'a block that a change goes into cannot be read'; }
+ends() {	# <case>: a sync and the unmount, which has a minute; u is its status
+	rm -f /tmp/h2umount; ( sync -f $R 2>/dev/null; echo "top $1 sync rc $?"; umount $R; echo $? > /tmp/h2umount ) < /dev/null > /tmp/h2top 2>&1 &
+	i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}; cat /tmp/h2top
+	echo "top $1: umount $u, met $([ $(top) -gt $was ] && echo 1 || echo 0)"
+	echo "top $1: stopped the volume $(($(stopped) - st))"
+	[ $st = $(stopped) ] || dmesg | grep hammer2 | grep -B6 'a block that a change goes into cannot be read' | tail -n 7; }
 for w in unreadable damaged dead; do [ "$u" = 0 ] || break
 	mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
-	if [ $w = damaged ]; then f=$R/few/200; mkdir $R/few; for k in $(seq 300); do echo $k > $R/few/$k; done; else f=$R/top; head -c 33554432 /dev/urandom > $f; fi
+	if [ $w = damaged ]; then f=$R/few/200; mkdir $R/few; for k in $(seq 300); do echo $k > $R/few/$k; done; else f=$R/top; head -c 67108864 /dev/urandom > $f; fi
 	n=$(printf '0x%016x' $(stat -c %i $f)); sync -f $R; umount $R; echo 3 > /proc/sys/vm/drop_caches
-	# the block that names the inode of the one, the first of those the other's inode names
-	o=$(hammer2 show /dev/vdb 2>/dev/null | awk -v n=$n -v w=$w '/indirect\./ { if (f) { print $2; exit } l = $2; d = index($0, "i") } /inode\./ && index($0, "i") > d && !/\}/ { p = l }
-		$1 == "inum" && $2 == n { if (w == "damaged") { print p; exit } f = 1 }'); [ -n "$o" ] || { echo "top $w: no index block"; break; }
+	# damaged: the block that names the file's inode.  Else one of the file's own, in 64 KiB that hold no other's: the disk is read by that much
+	o=$(hammer2 show /dev/vdb 2>/dev/null | awk -v n=$n -v w=$w '/(indirect|inode)\./ && $2 ~ /^[0-9a-f]+$/ { d = match($0, /[^ ]/); if (f && d <= fd) f = 0
+			if (/inode\./) { pd = d; p = ""; for (i in at) if (i + 0 >= d) delete at[i]; else if (i + 0 > q || p == "") { q = i + 0; p = at[i] } } else at[d] = $2
+			if (f) own[++m] = $2; else other[substr($2, 1, 12)] = 1 }
+		$1 == "inum" && $2 == n { if (w == "damaged") { print p; exit } f = 1; fd = pd }
+		END { for (i = 1; i <= m; i++) if (!(substr(own[i], 1, 12) in other)) { print own[i]; exit } }'); [ -n "$o" ] || { echo "top $w: no index block"; break; }
 	a=$(((0x$o & ~63) / 512)); b=$(((1 << (0x$o & 63)) / 512)); mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
-	exec 7<> $f; cat <&7 > /dev/null; [ $w = damaged ] && cat $R/few/* > /dev/null || for k in 0 2 4 6 8 10 12 14; do
-		xfs_io -c "pwrite -S 0x5a $((k * 1048576)) 65536" -c "sync_range -b $((k * 1048576)) 65536" -c "sync_range -w 0 33554432" -c "sync_range -a 0 33554432" $f > /dev/null; done
+	exec 7<> $f; cat <&7 > /dev/null; [ $w = damaged ] && cat $R/few/* > /dev/null || for k in 0 8 16 24 32 40 48 56; do
+		xfs_io -c "pwrite -S 0x5a $((k * 1048576)) 65536" -c "sync_range -b $((k * 1048576)) 65536" -c "sync_range -w 0 67108864" -c "sync_range -a 0 67108864" $f > /dev/null; done
 	[ $w != dead ] || rm $f
-	for k in 1 2 3; do echo 2 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/drop_caches; xfs_io -c 'fadvise -d 0 4g' /dev/mapper/h2gone; done; was=$(top)
-	case $w in
+	drops; case $w in
 	unreadable) dead "linear /dev/vdb 0
 $a $b error
 $((a + b)) $((sz - a - b)) linear /dev/vdb $((a + b))" $a; rm $f;;
 	damaged) dd if=/dev/vdb of=/tmp/h2idx bs=512 skip=$a count=$b 2>/dev/null; dd if=/dev/urandom of=/dev/vdb bs=512 seek=$((a + 2)) count=1 conv=notrunc,fsync 2>/dev/null; rm $f;;
 	dead) dead error;;
 	esac; exec 7>&-
-	rm -f /tmp/h2umount; ( sync -f $R 2>/dev/null; echo "top $w sync rc $?"; umount $R; echo $? > /tmp/h2umount ) < /dev/null > /tmp/h2top 2>&1 &
-	i=0; while [ ! -s /tmp/h2umount ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done; u=$(cat /tmp/h2umount); u=${u:-hung}; cat /tmp/h2top
-	echo "top $w: umount $u, met $([ $(top) -gt $was ] && echo 1 || echo 0)"
+	ends $w
 	[ "$u" = 0 ] || break; dead "linear /dev/vdb 0"
 	[ $w != damaged ] || { dd if=/tmp/h2idx of=/dev/vdb bs=512 seek=$a conv=notrunc,fsync 2>/dev/null; echo 3 > /proc/sys/vm/drop_caches
 		mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
 		[ $(cat $R/few/* 2>/dev/null | grep -c .) -ge 299 ] && echo "top damaged whole again: as expected" || echo "top damaged whole again: files lost"; umount $R; }
-done; [ "$u" = 0 ] && dmsetup remove h2gone
+done
+if [ "$u" = 0 ]; then	# files moved into a directory whose index block is then unreadable
+	mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+	mkdir $R/from $R/to; for k in $(seq 300); do echo $k > $R/to/$k; done; for k in $(seq 40); do echo $k > $R/from/$k; done
+	n=$(printf '0x%016x' $(stat -c %i $R/to)); sync -f $R; umount $R; echo 3 > /proc/sys/vm/drop_caches
+	o=$(hammer2 show /dev/vdb 2>/dev/null | awk -v n=$n '/indirect\./ && f { print $2; exit } $1 == "inum" { f = $2 == n }')
+	mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+	cat $R/to/* $R/from/* > /dev/null; for k in $(seq 40); do mv $R/from/$k $R/to/m$k; done; drops
+	if [ -n "$o" ]; then a=$(((0x$o & ~63) / 512)); b=$(((1 << (0x$o & 63)) / 512))
+		dead "linear /dev/vdb 0
+$a $b error
+$((a + b)) $((sz - a - b)) linear /dev/vdb $((a + b))" $a; ends moved; else echo "top moved: no index block"; umount $R; fi
+	if [ "$u" = 0 ]; then dead "linear /dev/vdb 0"; mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+		n=0; for k in $(seq 40); do [ "$(cat $R/from/$k $R/to/m$k 2>/dev/null)" = $k ] && n=$((n + 1)); done; echo "top moved: $n of 40 under one name"; umount $R; fi
+fi; [ "$u" = 0 ] && dmsetup remove h2gone
 [ "$u" = 0 ] && { mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
 l=$(printf 'n%0199d' 0) hung=0 end=0; echo 1500 > $P/noname_hold_ms; dmesg | grep -c 'no name held' > /tmp/h2h0
 rm -f /tmp/h2held	# no redirect round the loop: a stuck child would hold the saved stdout, and with it the connection
@@ -401,10 +426,15 @@ want "gone: a save to an open file whose disk stopped answering is told and not 
 want "gone: the index block to fail was found" 'guest index block found 1$'
 want "gone: a save under an index block that cannot be read is told and not killed" 'guest index save rc 1$'
 want "top: a block that cannot be read, over changes of a removed file: sync and unmount end" 'guest top unreadable: umount 0, met 1$'
+want "top: and as the file is gone the volume goes on" 'guest top unreadable: stopped the volume 0$'
 want "top: a block that comes back damaged is not written on: the sync is told" 'guest top damaged sync rc 1$'
 want "top: and the unmount ends" 'guest top damaged: umount 0, met 1$'
 want "top: with its bytes back every file it names is there" 'guest top damaged whole again: as expected$'
 want "top: a disk dead before the sync of a removal: the unmount ends" 'guest top dead: umount 0, met 1$'
+want "top: a directory's block unreadable after moves into it: the sync is told" 'guest top moved sync rc 1$'
+want "top: and the unmount ends" 'guest top moved: umount 0,'
+want "top: and the volume stops there" 'guest top moved: stopped the volume 1$'
+want "top: each moved file is under one name, the old or the new" 'guest top moved: 40 of 40 under one name$'
 want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: as expected$'
 want "create: one with no memory for its inode leaves no name" 'guest creations with no memory for the inode: (as expected|no fault injection on this kernel)$'
 want "no name: a sync inside a create refused its name, or a link its target, ends with it" 'guest no name beside a sync: ended 12 of 12,'
