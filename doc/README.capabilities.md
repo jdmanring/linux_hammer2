@@ -6,15 +6,14 @@ that the port is never reported as providing a guarantee it cannot
 provide: a level is read off a run, and a level moves only when a run
 moves it.
 
-The page was read whole against the tree at 1.0.173, on Linux 7.4, and its
-lease rows and Reservation again at 1.0.178. The
-answers in "What a program may ask" are compared with a mounted volume by
+The answers in "What a program may ask" are compared with a mounted volume by
 `script/capabilities.sh`, which fails on any that differs. The scripts
-named in the rows are described in `doc/README.testing.md`, and a quoted
-title is a heading of `doc/history/verification-record.md`, where the run
-is. Every script named here has been run on 7.4, except where the row names
-an older kernel: "What a mounted volume answers, read whole at 1.0.173"
-lists the runs made for this page, and the entry of 1.0.169 the rest.
+named in the rows are described in [README.testing.md](README.testing.md), and a
+quoted title is a heading of
+[history/verification-record.md](history/verification-record.md), where the run
+is. All of them ran on Linux 7.4, except where a row names an older kernel. The
+runs made for this page as a whole are in the record under "What a mounted
+volume answers, read whole at 1.0.173".
 
 ## At a glance
 

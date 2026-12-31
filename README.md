@@ -202,7 +202,7 @@ The Linux side was written for this project: mounting, reading and writing
 files, caching, disk access, and the cluster link between two computers. The
 core has been changed here too, and
 [doc/PORT_DIFFERENCES.md](doc/PORT_DIFFERENCES.md) lists the changes file by
-file. So a fault you find may well be ours. Report it here first, not to them.
+file. If you find a fault, report it here first: it may be ours and not theirs.
 
 ## License
 

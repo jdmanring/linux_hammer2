@@ -154,7 +154,8 @@ release is not specific to anything and is present in all four trees.
 `ports-hammer2_chain-repchange-release-reptrack-spin.patch`. DragonFly made
 the same change in `db2e91aaa90d` on 2026-12-11, without having been sent
 this one, after a cluster filling a new SLAVE panicked in it (its issue
-3353), so its patch is retired. The three ports stand as read below.
+3353), so the patch for DragonFly was dropped. The three ports still have the
+fault, and the patch above is for them.
 
 `hammer2_chain_repchange()` takes `reptrack->spin`, links the reptrack
 into the parent, and returns without releasing it. Every pass through the
@@ -524,7 +525,8 @@ patch leaves where it found it.
 `ports-hammer2_xops-chain-sync-keep-pfs-identity.patch`, applying to all
 three BSD ports. DragonFly made the same change in `66c239177576`,
 2026-12-15 on its master, keeping the same four fields, without having
-been sent this one, so its patch is retired. `hammer2_xop_inode_chain_sync()` writes
+been sent this one, so the patch for DragonFly was dropped and the one above is
+for the ports. `hammer2_xop_inode_chain_sync()` writes
 the inode's in-core meta into the chain of every cluster element with one
 assignment, `parent->data->ipdata.meta = xop->meta`. For a PFS root inode
 that meta is the focus element's, so the sync gives every other element

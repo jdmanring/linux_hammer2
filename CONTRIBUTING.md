@@ -24,8 +24,8 @@ above all from somebody who knows HAMMER2 on another system.
 [netbsd_hammer2](https://github.com/kusumi/netbsd_hammer2) or
 [openbsd_hammer2](https://github.com/kusumi/openbsd_hammer2) does, and say
 which one you followed. The aim is a fourth port that reads like the other
-three, so that fixes travel between them. A cleverer Linux-native approach
-that breaks that symmetry needs to earn it in the commit message.
+three, so that fixes travel between them. If a change has to differ
+from all three, give the reason in the commit message.
 
 **Do not edit the core only to make it look like Linux code.** Changes from
 DragonFly have to be merged into it later, and each edit makes that harder. Put
