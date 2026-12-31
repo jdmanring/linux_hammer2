@@ -2943,12 +2943,16 @@ the programs that write to it:
 - Writeback that has put small files' blocks into the device's page cache sends
   them on, a MiB at a time in the room every write has
   (`hammer2_dev_write_ahead()`). The device keeps their places in a queue of
-  fixed size; what finds it full waits for the commit that names it.
+  fixed size; what finds it full waits for the commit that names it. This one
+  holds without a program that saves too, from 4 MiB on, and there for the
+  commit's own tasks and for blocks that commit has named: sent by its last
+  step alone, 46 of the 170 ms of a sync after 80,000 new files were a wait
+  for a disk that had been idle until then.
 - The files of a group too big for one batch are written ahead of its commit
   (`hammer2_sync_files()`), and a round a writer asked for leaves a small group
   with a far grown file to the syncer's own (`hammer2_sync_leave()`).
 
-Without a program that saves none of these is in force. Stores through a mapping
+Without a program that saves none of the others is in force. Stores through a mapping
 are counted and never held.
 
 `script/commit-group.sh` reads the media after a file was cut to nothing,

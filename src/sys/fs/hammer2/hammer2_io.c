@@ -65,6 +65,7 @@
 #include <linux/mm.h>
 #include <linux/pagemap.h>
 #include <linux/sched/mm.h>
+#include <linux/sort.h>
 #include <linux/vmalloc.h>
 #include <linux/writeback.h>
 
@@ -596,58 +597,114 @@ hammer2_dev_write_start(hammer2_dev_t *hmp, struct file *bdev_file)
 	blk_finish_plug(&plug);
 }
 
+#if defined(HAMMER2_LOCKDEBUG)
+/* Linux: one bio at a time is held, so that a commit can overtake it. */
+static struct bio *hammer2_ahead_bio;
+
+static void
+hammer2_ahead_work_fn(struct work_struct *work __maybe_unused)
+{
+	struct bio *bio = xchg(&hammer2_ahead_bio, NULL);
+
+	if (bio) {
+		submit_bio(bio);
+		pr_info("hammer2: write ahead let go\n");
+	}
+}
+static DECLARE_DELAYED_WORK(hammer2_ahead_work, hammer2_ahead_work_fn);
+
+static void
+hammer2_ahead_submit(struct bio *bio)
+{
+	unsigned int ms = READ_ONCE(hammer2_ahead_hold_ms);
+
+	if (ms == 0 || cmpxchg(&hammer2_ahead_bio, NULL, bio) != NULL) {
+		submit_bio(bio);
+		return;
+	}
+	pr_info("hammer2: write ahead held %u ms\n", ms);
+	queue_delayed_work(system_dfl_wq, &hammer2_ahead_work,
+	    msecs_to_jiffies(ms));
+}
+#else
+#define hammer2_ahead_submit(bio)	submit_bio(bio)
+#endif
+
+static int
+hammer2_place_cmp(const void *a, const void *b)
+{
+	return (cmp_int(*(const u64 *)a, *(const u64 *)b));
+}
+
 /*
  * Linux: send the file data blocks no table names ahead of any commit, for ip,
- * a file whose writeback goes on: no more at a time than there is room for,
- * and in no generation.  A commit that names one of them meanwhile finds it
- * under writeback and waits for it (hammer2_dev_write_wait()).
+ * a file whose writeback goes on: no more at a time than there is room for
+ * (without ip, all there is), and in no generation.  A commit that names one of
+ * them meanwhile finds it under writeback and waits for it
+ * (hammer2_dev_write_wait()).
  *
  * hammer2_io_later() left their places in direct_fifo.  Whatever became of a
  * block since shows on its folio, and one still under writeback goes back.
+ * Several tasks fill blocks side by side, so the places are sorted, or each
+ * block is a request of its own: 3,905 for 400 MB, where 150 will do.
+ *
+ * With "named", a block that a commit at work has named since goes as well: its
+ * last step would send it, and waits for it by the folio (its writeback bit).
  */
 void
-hammer2_dev_write_ahead(hammer2_dev_t *hmp, hammer2_inode_t *ip)
+hammer2_dev_write_ahead(hammer2_dev_t *hmp, hammer2_inode_t *ip, bool named)
 {
-	unsigned int left = kfifo_len(&hmp->direct_fifo), n = 0;
+	unsigned int left = kfifo_len(&hmp->direct_fifo), n = 0, m, i;
+	u64 pbase[HAMMER2_SEND_LARGE];
 	hammer2_volume_t *vol;
 	struct bio *bio = NULL;
 	struct blk_plug plug;
 	struct folio *folio;
-	u64 pbase;
+	bool later;
 
 	blk_start_plug(&plug);
-	while (left-- && kfifo_out_spinlocked(&hmp->direct_fifo, &pbase, 1,
-	    &hmp->direct_fifo_spin)) {
-		vol = hammer2_get_volume(hmp, pbase);
-		if (vol == NULL)	/* XXX Linux: hpanic returns */
+	for (; left; left -= m) {
+		m = kfifo_out_spinlocked(&hmp->direct_fifo, pbase,
+		    min_t(unsigned int, left, ARRAY_SIZE(pbase)),
+		    &hmp->direct_fifo_spin);
+		if (m == 0)
 			break;
-		folio = filemap_lock_folio(vol->dev->bdev_file->f_mapping,
-		    (pbase - vol->offset) >> PAGE_SHIFT);
-		if (IS_ERR(folio))
-			continue;
-		if (folio_test_writeback(folio) && folio_test_dirty(folio) &&
-		    folio_test_owner_2(folio))
-			kfifo_in_spinlocked(&hmp->direct_fifo, &pbase, 1,
-			    &hmp->direct_fifo_spin);
-		if (folio_test_writeback(folio) ||
-		    !folio_test_owner_2(folio) ||
-		    !folio_clear_dirty_for_io(folio)) {
-			folio_unlock(folio);
+		sort(pbase, m, sizeof(pbase[0]), hammer2_place_cmp, NULL);
+		for (i = 0; i < m; i++) {
+			vol = hammer2_get_volume(hmp, pbase[i]);
+			if (vol == NULL)	/* XXX Linux: hpanic returns */
+				goto done;
+			folio = filemap_lock_folio(
+			    vol->dev->bdev_file->f_mapping,
+			    (pbase[i] - vol->offset) >> PAGE_SHIFT);
+			if (IS_ERR(folio))
+				continue;
+			later = folio_test_owner_2(folio);
+			if (folio_test_writeback(folio) &&
+			    folio_test_dirty(folio) && later)
+				kfifo_in_spinlocked(&hmp->direct_fifo,
+				    &pbase[i], 1, &hmp->direct_fifo_spin);
+			if (folio_test_writeback(folio) ||
+			    (!later && !named) ||
+			    !folio_clear_dirty_for_io(folio)) {
+				folio_unlock(folio);
+				folio_put(folio);
+				continue;
+			}
+			bio = hammer2_dev_write_folio(hmp, later, bio,
+			    file_bdev(vol->dev->bdev_file), folio);
 			folio_put(folio);
-			continue;
-		}
-		bio = hammer2_dev_write_folio(hmp, true, bio,
-		    file_bdev(vol->dev->bdev_file), folio);
-		folio_put(folio);
-		if (++n % HAMMER2_SEND_LATER == 0) {
-			if (bio)
-				submit_bio(bio);
-			bio = NULL;
-			hammer2_write_room(ip, hmp, NULL, false);
+			if (++n % HAMMER2_SEND_LATER == 0 && ip) {
+				if (bio)
+					hammer2_ahead_submit(bio);
+				bio = NULL;
+				hammer2_write_room(ip, hmp, NULL, false);
+			}
 		}
 	}
+done:
 	if (bio)
-		submit_bio(bio);
+		hammer2_ahead_submit(bio);
 	blk_finish_plug(&plug);
 }
 

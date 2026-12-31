@@ -1187,14 +1187,19 @@ with a file in its hands.
 - `umount` right after the unpack, helpers held 2 s: the unmount takes that
   long, no inode is busy, and the next mount has every file.
 - `syncfs(2)`, and the image copied on the host the moment it answers: the
-  copy, mounted by a module loaded again, has every file.
-- `sync(1)` and `syncfs(2)` at once, five times, so that one ends the
-  helpers while the other starts them.
+  copy, mounted by a module loaded again, has every file. One write that
+  went ahead of the commit is kept from the disk for 5 s meanwhile
+  (`ahead_hold_ms`), and the volume header has to wait for it; three rounds.
+- Two `syncfs(2)` and a `sync(1)` at once, five times, so that one ends the
+  helpers while another starts them.
 - Two unpack beside three that sync, 20 s, without the hold.
 
-A step whose helpers never logged a hold makes the run COULD-NOT-RUN. The
-control is a module whose `hammer2_sync_writers_end()` returns at once: its
-unmount leaves inodes busy.
+A step that never logged its hold makes the run COULD-NOT-RUN. The controls
+are a module whose `hammer2_sync_writers_end()` returns at once, whose
+unmount leaves inodes busy, and one whose volume step waits neither in
+`hammer2_direct_wait()` nor in `hammer2_dev_write_wait()`, whose copy lacks
+files. One of its three rounds may pass, since the commit's pass over the
+dirty blocks waits for a held one that has changed again.
 
 ## `cluster-sync.sh`
 

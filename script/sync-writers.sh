@@ -9,13 +9,20 @@
 #   umount  the volume unmounted at once, the helpers held 2 s: it waits for
 #           them, and mounted again it has every file
 #   sync    syncfs(2), and the image copied on the host the moment it
-#           answers: the copy has every file
-#   pair    sync(1) and syncfs(2) at once, five times, helpers held 200 ms:
-#           one ends the helpers while the other starts them
+#           answers: the copy has every file. One write sent ahead of the
+#           commit (hammer2_dev_write_ahead()) is kept from the disk 5 s
+#           meanwhile, which the header must wait for (ahead_hold_ms);
+#           three rounds, the copy after the last
+#   pair    two syncfs(2) and a sync(1) at once, five times, helpers held
+#           200 ms: one ends the helpers while another starts them. sync(1)
+#           goes last: first, it has the kernel write all ahead of them
 #   load    no hold: two unpack beside three that sync, 20 s, then a mount
 # A step whose helpers never logged their hold reached nothing and is no
-# pass. The module with an empty hammer2_sync_writers_end() is the control:
-# its unmount leaves inodes busy.
+# pass. Two controls: the module with an empty hammer2_sync_writers_end(),
+# whose unmount leaves inodes busy, and the one whose volume step waits neither
+# in hammer2_direct_wait() nor in hammer2_dev_write_wait(), whose copy lacks
+# files. One round of three may pass there: the commit's pass over the dirty
+# blocks waits for a held one that has changed again (writeback_iter()).
 #
 # H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's kernel.
 # Needs the fleet; exits 2 without it, 1 on a failed check.
@@ -70,7 +77,7 @@ echo "sync-writers: module $(sha256sum "$KO" | cut -c1-16) on $(guest 'uname -r'
 cat > "$W/lib" <<'E'
 P=/sys/module/hammer2/parameters
 byid() { n=0; until [ -b /dev/disk/by-id/virtio-h2sw-$1 ] || [ $n -ge 30 ]; do sleep 1; n=$((n + 1)); done; readlink -f /dev/disk/by-id/virtio-h2sw-$1; }
-held() { dmesg | grep -c 'hammer2: sync writers held'; }
+held() { dmesg | grep -c "hammer2: ${1:-sync writers} held"; }
 fresh() { mount -t hammer2 $(byid vdb)@ROOT /mnt/sw || { echo "mount failed"; exit 9; }; }
 gone() { umount /mnt/sw || { echo "umount failed"; exit 9; }; }
 unpack() { mkdir -p /mnt/sw/$1 && tar -C /mnt/sw/$1 -xf /tmp/t.tar || echo "unpack $1 failed"; }
@@ -90,16 +97,21 @@ grep -q '^umount .* busy 0$' "$W/a" && [ "${ms:-0}" -ge 1900 ]; check "umount: i
 grep -q '^files bad 0$' "$W/a"; check "umount: every file is there after it" $? "$(tail -1 "$W/a")"
 
 echo "== the image as syncfs(2) leaves it"
-guest '. /tmp/lib; unpack b; echo 500 > $P/writers_hold_ms; h=$(held); sync -f /mnt/sw; r=$?; echo 0 > $P/writers_hold_ms; echo "syncfs rc $r held $(($(held) - h))"' | tee "$W/b" | sed 's/^/  guest /'
+guest '. /tmp/lib; echo 5000 > $P/ahead_hold_ms; g() { dmesg | grep -c "hammer2: write ahead let go"; }
+for r in 1 2 3; do unpack b$r; w=$(held "write ahead"); t=$(date +%s%3N); sync -f /mnt/sw; rc=$?
+echo "syncfs rc $rc ms $(($(date +%s%3N) - t)) held $(($(held "write ahead") - w)) on its way $(($(held "write ahead") - $(g)))"
+[ $r = 3 ] || until [ $(g) = $(held "write ahead") ]; do sleep 1; done; done; echo 0 > $P/ahead_hold_ms' | tee "$W/b" | sed 's/^/  guest /'
 cp --reflink=auto "$IMG" "$COPY" || void "copy the image"
-h=$(sed -n 's/^syncfs rc 0 held \([0-9]*\)$/\1/p' "$W/b"); [ "${h:-0}" -ge 1 ] || cnr="sync: no helper was held, or syncfs failed"
+# the rounds unpack the same bytes, and a round whose blocks are all found stored has none to hold
+[ "$(grep -c '^syncfs rc 0 .* held 1 ' "$W/b")" -ge 1 ] && [ "$(grep -c '^syncfs rc 0 ' "$W/b")" = 3 ] || cnr="sync: no round held a write sent ahead, or syncfs failed"
+[ "$(grep -c '^syncfs .* on its way 0$' "$W/b")" = 3 ]; check "sync: syncfs(2) answers once the held write is let go" $? "$(grep -c '^syncfs .* on its way 0$' "$W/b") of 3 rounds, $(grep -c ' held 1 ' "$W/b") with a write held"
 
-echo "== two syncs at once"
+echo "== three syncs at once"
 guest '. /tmp/lib; echo 200 > $P/writers_hold_ms; h=$(held)
-for r in 1 2 3 4 5; do unpack p$r; sync & a=$!; sync -f /mnt/sw & b=$!; wait $a; ra=$?; wait $b; echo "pair $r rc $ra $?"; done
+for r in 1 2 3 4 5; do unpack p$r; sync -f /mnt/sw & a=$!; sync -f /mnt/sw & b=$!; sync & c=$!; wait $a; ra=$?; wait $b; rb=$?; wait $c; echo "pair $r rc $ra $rb $?"; done
 echo 0 > $P/writers_hold_ms; echo "pair held $(($(held) - h))"; gone; fresh; for r in 1 2 3 4 5; do echo "files bad $(bad /mnt/sw/p$r)"; done; rm -rf /mnt/sw/p*' > "$W/p"; sed 's/^/  guest /' "$W/p"
 h=$(sed -n 's/^pair held \([0-9]*\)$/\1/p' "$W/p"); [ "${h:-0}" -ge 5 ] || cnr="pair: helpers held ${h:-no} times in five rounds"
-[ "$(grep -c '^pair [1-5] rc 0 0$' "$W/p")" = 5 ] && [ "$(grep -c '^files bad 0$' "$W/p")" = 5 ]; check "pair: both answer 0 and every file is there after a mount" $? "$(grep -c '^files bad 0$' "$W/p") of 5 whole"
+[ "$(grep -c '^pair [1-5] rc 0 0 0$' "$W/p")" = 5 ] && [ "$(grep -c '^files bad 0$' "$W/p")" = 5 ]; check "pair: all three answer 0 and every file is there after a mount" $? "$(grep -c '^files bad 0$' "$W/p") of 5 whole"
 
 echo "== syncs beside a load"
 guest '. /tmp/lib; e=$(($(date +%s) + 20))
@@ -114,7 +126,7 @@ grep -q '^rmmod 0$' "$W/l" && grep -q 'after unmount: 0 inode, 0 chain, 0 modifi
 
 # the copy is read last and by the module loaded anew: two volumes of one id are never mounted at once
 attach "$COPY" vdc || void "attach the copy"
-guest '. /tmp/lib; insmod /tmp/h2.ko && mount -t hammer2 $(byid vdc)@ROOT /mnt/sc && echo "copy bad $(bad /mnt/sc/b)"; umount /mnt/sc; rmmod hammer2
+guest '. /tmp/lib; insmod /tmp/h2.ko && mount -t hammer2 $(byid vdc)@ROOT /mnt/sc && echo "copy bad $(($(bad /mnt/sc/b1) + $(bad /mnt/sc/b2) + $(bad /mnt/sc/b3)))"; umount /mnt/sc; rmmod hammer2
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") ubsan $(dmesg | grep -c "UBSAN") oops $(dmesg | grep -c "Oops") busy $(dmesg | grep -c "Busy inodes") hung $(dmesg | grep -c "INFO: task") cut $(dmesg | grep -c "cut here")"' > "$W/c"; sed 's/^/  guest /' "$W/c"
 grep -q '^copy bad 0$' "$W/c"; check "sync: the image has every file the moment syncfs(2) answers" $? "$(grep '^copy' "$W/c")"

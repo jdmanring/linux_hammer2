@@ -4701,17 +4701,29 @@ hammer2_write_room(hammer2_inode_t *ip, hammer2_dev_t *hmp,
  * put it there sends it on, a MiB at a time in the room there is.  One caller
  * at a time does it, and the others wait: the syncer's round went on past a
  * flusher that was at it, and its commit then sent 430 MiB.
+ *
+ * Where no program saves, a large sync still has its data on the way while it
+ * works: sent by its last step alone, 46 of the 170 ms of one after 80,000 new
+ * files were a wait for the disk, idle until then.  Nobody waits for the
+ * sender there, and a commit's own writes (waited) do not stand for room.
  */
 static void
-hammer2_write_send(hammer2_inode_t *ip, hammer2_dev_t *hmp)
+hammer2_write_send(hammer2_inode_t *ip, hammer2_dev_t *hmp, bool waited)
 {
-	if (hmp == NULL || !hammer2_fsync_lately(&hmp->fsync_last) ||
-	    kfifo_len(&hmp->direct_fifo) < HAMMER2_SEND_LATER ||
-	    hammer2_dev_in_error(hmp))
+	bool saves;
+
+	if (hmp == NULL || hammer2_dev_in_error(hmp))
 		return;
-	wait_on_bit_lock(&hmp->direct_send, 0, TASK_UNINTERRUPTIBLE);
+	saves = hammer2_fsync_lately(&hmp->fsync_last);
+	if ((saves && waited) || kfifo_len(&hmp->direct_fifo) <
+	    (saves ? HAMMER2_SEND_LATER : HAMMER2_SEND_LARGE))
+		return;
+	if (saves)
+		wait_on_bit_lock(&hmp->direct_send, 0, TASK_UNINTERRUPTIBLE);
+	else if (test_and_set_bit_lock(0, &hmp->direct_send))
+		return;
 	if (kfifo_len(&hmp->direct_fifo) >= HAMMER2_SEND_LATER)
-		hammer2_dev_write_ahead(hmp, ip);
+		hammer2_dev_write_ahead(hmp, waited ? NULL : ip, !saves);
 	clear_and_wake_up_bit(0, &hmp->direct_send);
 }
 
@@ -4877,8 +4889,7 @@ hammer2_writepages(struct address_space *mapping,
 		hammer2_chain_drop(batch.cur.index);
 	blk_finish_plug(&plug);
 	atomic_fetch_dec_release(&ip->wb_running);
-	if (!waited || wbc->for_sync)
-		hammer2_write_send(ip, hmp);
+	hammer2_write_send(ip, hmp, waited && !wbc->for_sync);
 	/*
 	 * Linux: the sync reaches an inode's chains through the sync queue
 	 * alone, and the flush stops at an inode it does not find there

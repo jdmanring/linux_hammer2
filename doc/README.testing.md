@@ -98,7 +98,7 @@ move with the probe.
 | `ioctl-race.sh` | the same ioctls beside each other, a remount and an unmount. [In full](README.harnesses.md). |
 | `fsync-errseq.sh` | what `fsync(2)` and `syncfs(2)` tell each open descriptor after the device failed once, with ext4 on the same device as the reference. [In full](README.harnesses.md). |
 | `sync-root-entry.sh` | changes to a PFS root made between the two stages of a sync, with a snapshot taken there read for names without inodes. [In full](README.harnesses.md). |
-| `sync-writers.sh` | the helpers that write a sync's files: what an answered sync left on the image, and an unmount and two syncs beside held helpers. [In full](README.harnesses.md). |
+| `sync-writers.sh` | the helpers that write a sync's files: what an answered sync left on the image, and an unmount and three syncs beside held helpers. [In full](README.harnesses.md). |
 | `cluster-sync.sh` | the synchronization thread on two volumes of one machine: the first copy, later changes, replaced and deleted files, a crash in the middle of a pass, refused allocations, and the pruned pass with its audit. The two volumes are compared by `fsck_hammer2` at the end. [In full](README.harnesses.md). |
 | `cluster-quorum.sh` | a cluster of two MASTERs, where both must agree before a lookup is answered: agreement, disagreement, and one of them gone. [In full](README.harnesses.md). |
 | `cluster-dmsg.sh` | the message core inside the kernel against `test/h2attach.c` playing the daemon: the handshake, the refusals, a silent peer, a broken frame. [In full](README.harnesses.md). |
@@ -151,6 +151,7 @@ needs it. These are the ones no row names; the comment above each in
 | `iblock_hold_ms` | `commit-group.sh`, `share` | a seek sleeps this long, once, with its file's inode locked and that inode's device block in use |
 | `wsize_hold_ms` | `commit-group.sh`, `range`, `under` and `fold`; `refused-writes.sh` | a block's writeback sleeps this long after its folio is marked clean and ahead of the chain that names its place |
 | `writers_hold_ms` | `sync-writers.sh` | each helper of a sync sleeps this long with a file in its hands, once for every 32 files it takes |
+| `ahead_hold_ms` | `sync-writers.sh` | one write that goes ahead of a commit is kept from the device this long, one at a time |
 | `lease_p3_hold_ms` | `cluster-wire.sh`, the `promote` cell's `long` arm | while set, an election's rollback sleeps this long after each round that acted |
 | `lease_renew_hold_ms` | `cluster-wire.sh`'s lease cells | the replica's next renewal sleeps this long, once, ahead of its message, so the holder's bound can pass |
 | `sync_interflush` | `cluster-sync.sh`, `H2_INTERFLUSH` | 1 or 2, spent once: a pass that kept chains runs the flush of a mounted PFS's sync between its scan and its own flush, where an unmount's sync once landed; 2 marks the kept chains ahead of it, which is the control |

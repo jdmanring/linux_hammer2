@@ -377,6 +377,9 @@ module_param_named(wsize_hold_ms, hammer2_wsize_hold_ms, uint, 0644);
 /* Linux: a hold in each of a sync's helpers with a file in its hands */
 unsigned int hammer2_writers_hold_ms;
 module_param_named(writers_hold_ms, hammer2_writers_hold_ms, uint, 0644);
+/* Linux: ms one bio of hammer2_dev_write_ahead() is kept from the device */
+unsigned int hammer2_ahead_hold_ms;
+module_param_named(ahead_hold_ms, hammer2_ahead_hold_ms, uint, 0644);
 /*
  * Linux: a hold in a write, once, past the lock its timestamp takes and
  * ahead of its folio, so its data can land while a sync holds the inode.
