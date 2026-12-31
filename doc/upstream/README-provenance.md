@@ -597,7 +597,7 @@ unreported.
 
 ## hammer2_vnops-fsync-root-topology
 
-`dragonfly-hammer2_vnops-fsync-root-topology.md`, an observation and not
+[`dragonfly-hammer2_vnops-fsync-root-topology.md`](dragonfly-hammer2_vnops-fsync-root-topology.md), an observation and not
 a patch: DragonFly's `fsync` flushes the inode's chain and not the root
 topology, so a file `fsync` returned on is absent after a power cut that
 follows it, five rounds of five on DragonFly 6.4.2. The port's change is
@@ -1050,7 +1050,7 @@ above, so it is not claimed unreported.
 
 ## hammer2_vfsops-recovery-error-ignored
 
-`dragonfly-hammer2_vfsops-recovery-error-ignored.md`, a note and no patch: what
+[`dragonfly-hammer2_vfsops-recovery-error-ignored.md`](dragonfly-hammer2_vfsops-recovery-error-ignored.md), a note and no patch: what
 a mount does when its recovery fails is each system's policy.
 
 Still present at head on 2026-12-24, read through the forge API: DragonFly
@@ -1110,7 +1110,7 @@ above, so it is not claimed unreported.
 
 ## hammer2_vnops-removal-on-a-full-volume
 
-`ports-hammer2_vnops-removal-on-a-full-volume.md`, a question and not a
+[`ports-hammer2_vnops-removal-on-a-full-volume.md`](ports-hammer2_vnops-removal-on-a-full-volume.md), a question and not a
 patch. The BSD ports refuse a removal at the threshold root's own writes
 stop at, where DragonFly refuses none, and a comment there names
 DragonFly's commit, so the difference is a choice. The note says what
@@ -1119,7 +1119,7 @@ and at which heads the lines were read on 2026-12-22.
 
 ## hammer2_chain-data-pointer-publish
 
-`ports-hammer2_chain-data-pointer-publish.md`, a note and not a patch. A
+[`ports-hammer2_chain-data-pointer-publish.md`](ports-hammer2_chain-data-pointer-publish.md), a note and not a patch. A
 chain's data pointer is stored after the check code's verdict with nothing to
 keep the order, and a second shared holder takes the pointer as leave to use
 the block. Harmless on amd64, where DragonFly runs. The note says what the
@@ -1128,7 +1128,7 @@ heads the lines were read on 2026-12-22.
 
 ## hammer2_xops-dropped-statuses
 
-`dragonfly-hammer2_xops-dropped-statuses.md`, a note and no patch, since its eleven
+[`dragonfly-hammer2_xops-dropped-statuses.md`](dragonfly-hammer2_xops-dropped-statuses.md), a note and no patch, since its eleven
 places are eleven small changes and the retry is a policy. Still present at head on
 2026-12-24, read through the forge API: DragonFly `e8d31c975795`, and Kusumi's
 FreeBSD, NetBSD and OpenBSD heads (`3df307f7db9d`, `64095c3947f2`,
@@ -1140,7 +1140,7 @@ reason above, so it is not claimed unreported.
 
 ## hammer2_strategy-dedup-in-place
 
-`dragonfly-hammer2_strategy-dedup-in-place.md`, a note and no patch. Still
+[`dragonfly-hammer2_strategy-dedup-in-place.md`](dragonfly-hammer2_strategy-dedup-in-place.md), a note and no patch. Still
 present at the same four heads: DragonFly's `hammer2_strategy.c:760` and `:782`,
 and the ports' `:441` and `:460`, `:447` and `:466`, `:470` and `:489`, in the
 order FreeBSD, NetBSD, OpenBSD. Reproduced on this port and not on a BSD.
@@ -1197,7 +1197,7 @@ one took 64 of 3,400 small files, and none after one `hammer2 bulkfree`.
 
 ## hammer2_synchro-removed-inode-at-stamp
 
-`dragonfly-hammer2_synchro-removed-inode-at-stamp.md`, a finding without a
+[`dragonfly-hammer2_synchro-removed-inode-at-stamp.md`](dragonfly-hammer2_synchro-removed-inode-at-stamp.md), a finding without a
 patch. DragonFly's head on 2026-12-26 (`2adb8d5c8e34`, `hammer2_synchro.c:692`)
 asserts a parent where an inode removed since the scan has none. The file was
 read there through the forge API; DragonFly's bug tracker answers a script with
@@ -1206,7 +1206,7 @@ a proof of work and was not searched. The three BSD ports carry no
 
 ## hammer2_vfsops-next-inode-number-unmounted
 
-`dragonfly-hammer2_vfsops-next-inode-number-unmounted.md`, a finding with its
+[`dragonfly-hammer2_vfsops-next-inode-number-unmounted.md`](dragonfly-hammer2_vfsops-next-inode-number-unmounted.md), a finding with its
 repair in the text. DragonFly's head on 2026-12-26 (`2adb8d5c8e34`) writes the
 counter at every flush of a PFS root and sets it at the PFS's mount alone; both
 files were read there through the forge API. DragonFly's bug tracker was not
@@ -1216,7 +1216,7 @@ pieces and no `hammer2_synchro.c`. Driven on this port alone, by `script/inode-n
 
 ## hammer2_synchro-table-of-another-inode
 
-`dragonfly-hammer2_synchro-table-of-another-inode.md`, a finding with its
+[`dragonfly-hammer2_synchro-table-of-another-inode.md`](dragonfly-hammer2_synchro-table-of-another-inode.md), a finding with its
 repair in the text. `hammer2_synchro.c` at DragonFly's head on 2026-12-27
 (`e196244f5ce9`) was read through the forge API and is the file the note cites.
 DragonFly's bug tracker was not searched, for the reason above. The ports carry
@@ -1224,7 +1224,7 @@ no such file.
 
 ## hammer2_chain-create-after-failed-lookup
 
-`dragonfly-hammer2_chain-create-after-failed-lookup.md`, a finding without a
+[`dragonfly-hammer2_chain-create-after-failed-lookup.md`](dragonfly-hammer2_chain-create-after-failed-lookup.md), a finding without a
 patch, for DragonFly and the three ports. All four heads were read through the
 forge API on 2026-12-26 and hold every line the note names. DragonFly's bug
 tracker was not searched, for the reason above. Driven on this port alone, by
@@ -1237,7 +1237,7 @@ no such file.
 
 ## hammer2_vnops-move-order-across-restart
 
-`dragonfly-hammer2_vnops-move-order-across-restart.md`, a finding with its
+[`dragonfly-hammer2_vnops-move-order-across-restart.md`](dragonfly-hammer2_vnops-move-order-across-restart.md), a finding with its
 repair in the text, for DragonFly and the three ports. All four heads were read
 through the forge API on 2026-12-26: none of the four renames marks a group,
 and all four restarts pass over a group that is not marked. DragonFly's bug
@@ -1249,7 +1249,7 @@ other trees was read and not run.
 
 ## hammer2_vnops-getattr-zero-bytes
 
-`dragonfly-hammer2_vnops-getattr-zero-bytes.md`, a finding with its repair in
+[`dragonfly-hammer2_vnops-getattr-zero-bytes.md`](dragonfly-hammer2_vnops-getattr-zero-bytes.md), a finding with its repair in
 the text, for DragonFly and the three ports. All four heads were read through
 the forge API on 2026-12-26 and take the count of a file from
 `hammer2_inode_data_count()` alone. DragonFly's bug tracker was not searched,
@@ -1258,7 +1258,7 @@ for the reason above. Driven on this port alone, by `test/hammer2-seek.c` under
 
 ## hammer2_bulkfree-nameless-inodes
 
-`dragonfly-hammer2_bulkfree-nameless-inodes.md`, a finding with its repair in
+[`dragonfly-hammer2_bulkfree-nameless-inodes.md`](dragonfly-hammer2_bulkfree-nameless-inodes.md), a finding with its repair in
 the text, for DragonFly and the three ports. DragonFly's head was read through
 the forge API on 2026-12-26: `hammer2_inode_unlink_finisher()` writes the link
 count of 0 and leaves the inode, and neither `hammer2_bulkfree.c` nor the mount
@@ -1267,7 +1267,7 @@ above. Driven on this port alone, by `script/nameless.sh`.
 
 ## hammer2_chain-last-drop-uncounted-lock
 
-`dragonfly-hammer2_chain-last-drop-uncounted-lock.md`, a finding with its
+[`dragonfly-hammer2_chain-last-drop-uncounted-lock.md`](dragonfly-hammer2_chain-last-drop-uncounted-lock.md), a finding with its
 repair in the text, for DragonFly and the three ports. Read on 2026-12-27
 through the forge API at DragonFly `67ef6765af9f`; the three ports were read
 in local clones, whose code for it is the same. DragonFly's bug tracker was
@@ -1277,7 +1277,7 @@ that has not shipped.
 
 ## hammer2_chain-unreadable-block
 
-`dragonfly-hammer2_chain-unreadable-block.md`, five findings with their
+[`dragonfly-hammer2_chain-unreadable-block.md`](dragonfly-hammer2_chain-unreadable-block.md), five findings with their
 repairs in the text, for DragonFly and the three ports. DragonFly's head for
 the files, `827e994bb9f2` and later, was read through the forge API on
 2026-12-30 and holds every line the note names; the three ports' heads are the

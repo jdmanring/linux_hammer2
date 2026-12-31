@@ -2,6 +2,7 @@ Contributing
 ============
 
 This is a port, not a new filesystem. That shapes what is useful here.
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) says how we treat each other.
 
 ## The most useful thing you can do
 

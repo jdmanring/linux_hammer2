@@ -99,6 +99,25 @@ two disagree.
 | an element on another host | `hammer2_remote_xop()` sends an operation to the peer and feeds its answer to the quorum; `hammer2_remote_rcvmsg()` is where the reader thread hands over a frame the peer sent | `hammer2_remote.c` |
 | the lease | `hammer2_lease_elect()`, called by `hammer2_get_tree()` and `hammer2_reconfigure()`, whose one attempt is `hammer2_lease_elect_once()`; `hammer2_lease_grant()`, the voter's answer; `hammer2_lease_ack_wait()`, called by `hammer2_vop_fsync()` and `hammer2_sync_fs()`; `hammer2_lease_down()`, the test for a lost term | `hammer2_remote.c` |
 
+### Small calls you meet everywhere
+
+These have many callers, and somebody who reads the code for the first time stops at
+each. Most have a comment above them with the detail.
+
+| call | what it does, and when you need it |
+|---|---|
+| `hammer2_voldata_lock()`, `hammer2_voldata_unlock()` | hold the volume header in memory, the rows of a cluster included. Its place in the order of locks is [below](#the-order) |
+| `hammer2_xop_gdata()`, `hammer2_xop_pdata()` | the bytes of the block an operation found, and their release. Between the two the buffer stays; after the second, do not read the pointer |
+| `hammer2_dev_is_conn()` | true for the device that stands for a host at the other end of a link. It has no disk under it, so ask before anything that reads or writes the disk |
+| `hammer2_remote_dev_ref()`, `hammer2_remote_dev_drop()` | count such a device, which is freed at the last drop |
+| `hammer2_chain_setflush()` | marks the way from a changed block up to its inode or volume root, so that the next commit finds it. The commit does not see a change without it |
+| `hammer2_chain_delete()` | takes one block out of its parent. It does not go down into what the block holds |
+| `hammer2_pfs_memory_wait()` | stops a caller while too many changed inodes or blocks wait for a commit. The calls that make, remove or change files use it |
+| `hammer2_pfs_wbegin()`, `hammer2_pfs_wend()` | count in and out a writer that the kernel does not know of, the synchronization thread for example, so that a freeze waits for it. `EBUSY` means that the volume is frozen |
+| `hammer2_nofs_enter()` | every lock of the type `hammer2_mtx` enters it, and the unlock leaves it. An allocation made in between may not call back into a file system |
+| `hammer2_folio_big()` | true for a page-cache folio of several blocks, each of which is read and written by an operation of its own |
+| `hammer2_debug_hold()` | the wait behind every `..._hold_ms` of [PARAMETERS_DEBUG.md](PARAMETERS_DEBUG.md) |
+
 ## The rule the whole port turns on
 
 The filesystem core is DragonFly's and is kept readable as DragonFly's. The
