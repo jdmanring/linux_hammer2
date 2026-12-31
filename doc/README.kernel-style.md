@@ -9,7 +9,7 @@ Much of the code comes from DragonFly BSD and from Tomohiro Kusumi's FreeBSD
 port. Fixes travel between these trees, and that works only while the same
 function looks the same in each. Converting a part would leave two styles in one
 driver. If the driver is ever submitted to the kernel, the whole tree is
-converted at once, by a script.
+converted at once.
 
 ## What differs from Linux
 
@@ -37,8 +37,8 @@ cannot grow unnoticed.
 
 If your change adds a finding, write Linux style where the line is not part of a
 BSD function. Otherwise update the list, and say in a comment there which line it
-is. Use the `checkpatch.pl` that the first two lines of the list name, because
-another version counts differently.
+is. Use the `checkpatch.pl` of the kernel version in the first line of the list,
+because another version counts differently.
 
 Two compilers and `sparse` check the code too: `script/test-syntax.sh` fails on
 any warning in a file of the driver.

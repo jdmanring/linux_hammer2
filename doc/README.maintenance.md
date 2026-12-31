@@ -5,9 +5,8 @@ Kusumi's three BSD ports, and the roadmap's 1.0 bar asks for a credible
 plan to keep it that way after the first release. This is that plan: what
 is pinned, how movement upstream is noticed, how a carried file is brought
 forward, what has to pass before the result is a driver again, and how a
-defect found here reaches the trees it came from. Each step names the
-instrument that checks it, because a plan that rests on somebody
-remembering is not one.
+defect found here reaches the trees it came from. Where a script checks a
+step, the step names it.
 
 ## What is pinned
 
@@ -19,16 +18,14 @@ run, asserts that every file has a row, and compares each `identical` row
 byte for byte against the origin clone when the clone is present; it also
 checks `doc/DESIGN.md`'s carried upstream text against DragonFly's blob. A
 carried file that drifts from its origin without its row being changed
-fails the gate; a row changed to `derived` has to say what the port
-edited, and the `XXX` marks in the file itself are the second record of
-the same edits, counted by `script/test-inventory.sh` against the table
+fails the gate. Today no row is `identical`: this port has edited every file it
+carries. A `derived` row has a note that sums up the edits. The `XXX` marks in the
+file itself are the exact record, counted by `script/test-inventory.sh` against the table
 in `doc/README.status.md`.
 
-The origin of every carried file is the FreeBSD port at one commit, and
-the commit is in the CSV rather than here so that it cannot go stale in
-a summary; the NetBSD and OpenBSD ports and DragonFly itself are the
-trees a port decision is read against, not origins. The maintainer keeps
-a clone of each beside this repository.
+Most carried files come from the FreeBSD port, the cluster files from DragonFly,
+and the list and tree headers from FreeBSD itself. The CSV has the commit for
+each. The NetBSD and OpenBSD ports are read for comparison.
 
 ## Noticing that upstream moved
 
@@ -57,7 +54,7 @@ edit of the port's marked `XXX` in place. That rule is what makes a sync
 mechanical rather than a rewrite:
 
 1. Fetch the origin clone to the new tag and record the new commit.
-2. For every `identical` row, copy the file in. There is nothing of the
+2. For every `identical` row, if there is one, copy the file in. There is nothing of the
    port's in it to preserve, and `test-provenance.sh` confirms the copy.
 3. For every `derived` row, merge three ways with the origin at the old
    pin as the base, the origin at the new pin as theirs, and the file
@@ -83,12 +80,13 @@ catch first.
 
 ## What has to pass before the result is a driver
 
-The gates listed in `README.md`, then the fleet scripts in
+The gates listed in `CONTRIBUTING.md`, then the fleet scripts in
 `doc/README.testing.md` that exercise what the sync touched, and at
 least these three on every sync regardless: `f4-roundtrip.sh`, which
 has DragonFly read what the port wrote and back; `fuzz-mount.sh`, which
 puts mutated images through the mount path; and `nix-closure.sh`, the
-port's largest real write. `test-enospc.sh` runs on every push already.
+port's largest real write. `test-fixtures.sh` and `test-enospc.sh` need a
+virtual machine too, so no push runs them.
 Nothing in a sync is claimed on the gates' silence: the negative
 controls in the syntax and shim gates must still fail, and a gate that
 reports could-not-run is neither pass nor fail.

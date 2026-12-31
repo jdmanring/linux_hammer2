@@ -62,11 +62,11 @@ it does not build the module: `pre-push-check.sh` does that on your computer.
 | `test-syntax.sh` | the files it names compile under clang and gcc at the kernel of record, warnings are failures, every `.c` carrying a `HAMMER2_LOCKDEBUG` block compiled with it too and one that gains a block without a check failing, with a control; sparse over the files `hammer2-y` builds and again over those carrying `HAMMER2_LOCKDEBUG` with it defined, failing on an error from any path and on a nonzero exit, with three controls | that kernel's tree, clang and gcc |
 | `test-checkpatch.sh` | the style deviation set against `doc/checkpatch-baseline.txt` | `checkpatch.pl` from the kernel of record: found by the same search `test-syntax.sh` uses, `KDIR` first, the baseline's checker by `sha256` winning wherever it sits; only `CHECKPATCH` overrides |
 | `test-vectors-contract.sh` | the exit status, output wording and constant spelling of the two vector files a consumer compiles | a C compiler |
-| `test-posix.sh` | the gates declaring `#!/bin/sh` parse under dash and busybox ash | dash and busybox |
+| `test-posix.sh` | the gates declaring `#!/bin/sh` parse under dash and busybox ash, or the one of them that is there | dash or busybox |
 | `test-doc-prose.sh` | vale over every tracked `.md`; any finding is a failure | vale |
 | `test-tools.sh` | every `script/*.py` with a `--selftest` passes it, with the number of them asserted. [steps](README.harnesses.md#test-toolssh) | python3 |
 | `test-report.sh` | every kernel report under `doc/history/kernel-reports/` is a whole capture and is named by a document. [steps](README.harnesses.md#test-reportsh) | sh, grep |
-| `test-reverts.sh` | a commit that takes back eight or more lines another recent commit added to `src/` says why in its message. [steps](README.harnesses.md#test-revertssh) | sh, grep, git |
+| `test-reverts.sh` | a commit that takes back eight or more lines that the commit before it added to `src/` says why in its message. [steps](README.harnesses.md#test-revertssh) | sh, grep, git |
 | `test-fixtures.sh` | every fixture mounted on a guest, every file compared to its manifest. [steps](README.harnesses.md#test-fixturessh) | a guest, the fixture images, `KDIR` matching the guest's kernel |
 | `test-enospc.sh` | a volume filled as root and as a user: what it kept, what each writer was told, and what comes back once files are removed; then two PFSs sharing one volume's reserve. [steps](README.harnesses.md#test-enospcsh) | the same |
 
@@ -419,7 +419,7 @@ explains; the comment above each in `hammer2_vfsops.c` says exactly what it does
 
 ### What each test program is compared with
 
-Every program under `test/` has a row here. `test-inventory.sh` checks that.
+Every C program under `test/` has a row here. `test-inventory.sh` checks that.
 
 | test file | reference control | what it asserts |
 |---|---|---|

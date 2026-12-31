@@ -12,7 +12,7 @@ DragonFly BSD operating system.
 - **Checksums.** Every block has one unless you turn them off, so a damaged
   block gives an error instead of wrong data.
 - **Compression and deduplication.** Files can be compressed. A block that
-  matches one written or read recently is not stored again.
+  matches one written lately is not stored again.
 - **One disk, two systems.** DragonFly BSD reads what Linux wrote, and Linux
   reads what DragonFly BSD wrote.
 
@@ -22,7 +22,7 @@ so you build it yourself. Versions count development steps: 1.0 does not mean
 that it has years of use behind it. This is an independent project, not part of
 DragonFly BSD.
 
-**Next** is version 1.1: two or three computers each keep a copy of a volume,
+**Next** is version 1.1: several computers each keep a copy of a volume,
 and one of them writes. [The roadmap](doc/README.roadmap.md#at-a-glance) says what is left.
 
 | You want to | Go to |
@@ -55,7 +55,7 @@ Do not use it when you:
 
 [doc/WHAT_WORKS.md](doc/WHAT_WORKS.md) has the full list of what works, what
 works with a caution and what is missing. [CHANGELOG.md](CHANGELOG.md) lists every
-version, newest first, with the tests behind it.
+version, newest first, and for nearly all of them the test behind it.
 
 ## Requirements
 
@@ -117,7 +117,7 @@ touched.
    ```
 
    You see one line with `/mnt` and `hammer2`. `@TEST` is the label from step
-   4, and it is required.
+   4. Without it the mount fails.
 
 6. Make a snapshot, and list what the volume holds:
 
@@ -134,8 +134,8 @@ To undo all of this: `sudo umount /mnt && sudo losetup -d "$dev"`, then
 installed module.
 
 [doc/USER_GUIDE.md](doc/USER_GUIDE.md) covers the rest: compression,
-volumes across several disks, copies on a second disk, and what happens when a
-volume is full.
+copies on a second disk or another computer, a full volume, and what to do after
+a crash.
 
 ## If it fails
 
@@ -153,7 +153,7 @@ volume is full.
 | `sudo: hammer2: command not found` | the tools are in `~/.cargo/bin`, where `sudo` does not look | the second command of step 1 |
 | `hammer2 pfs-list` prints nothing | the tool was not told which volume | `sudo hammer2 -s /mnt pfs-list` |
 
-The kernel log has a line for each refusal: `sudo dmesg | grep -i hammer2`.
+The kernel log has a line for most refusals: `sudo dmesg | grep -i hammer2`.
 [doc/KERNEL_MESSAGES.md](doc/KERNEL_MESSAGES.md) says what each line means and
 what to do.
 

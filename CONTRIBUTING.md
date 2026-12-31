@@ -31,7 +31,8 @@ that breaks that symmetry needs to earn it in the commit message.
 DragonFly have to be merged into it later, and each edit makes that harder. Put
 what has to differ in `hammer2_os.h` or `hammer2_compat.h`. Where the core
 itself has to change, mark the line `XXX`, as the BSD ports do, so that the next
-merge finds it. `doc/PORT_DIFFERENCES.md` lists the edits made so far.
+merge finds it. `doc/PORT_DIFFERENCES.md` describes the larger edits,
+file by file.
 
 **The style is BSD, on purpose.** See `doc/README.kernel-style.md` before
 sending a patch that converts `return (x);` to `return x;`. The whole tree
@@ -42,13 +43,12 @@ commit message. A check that nobody has seen fail may not
 test anything.
 
 **Every change comes with the gate that would have caught it.** There are
-eighteen gates. Fourteen are cheap and need nothing but this checkout;
-`test-fixtures.sh` and `test-enospc.sh` need a guest, and `test-syntax.sh`
-and `test-checkpatch.sh` need the kernel of record, and each reports
-COULD-NOT-RUN without what it needs. `test-absence.sh`
-exists because that rule was kept for code and not for prose. `test-shim.sh`, `test-ccms-lock.sh`, `test-transport.sh`, `test-syntax.sh` and
-`test-absence.sh` carry built-in controls that must fail on every run; the others buy the same assurance
-differently, and `doc/README.harnesses.md` says how for each. A patch that
+eighteen gates. Fourteen need no kernel tree and no virtual machine, though some
+want a C compiler, `python3`, `vale`, or `dash` or `busybox`. `test-syntax.sh` and
+`test-checkpatch.sh` need the tree of the kernel of record, and
+`test-fixtures.sh` and `test-enospc.sh` a virtual machine. A gate that lacks
+what it needs says COULD-NOT-RUN. The first table of `doc/README.testing.md` says
+what each one checks and needs. A patch that
 changes behavior with no way to observe the change is hard to review and
 harder to keep.
 
@@ -82,9 +82,8 @@ failed and what could not run. One by one:
     $ bash script/test-doc-prose.sh --selftest
     $ bash script/test-report.sh --selftest
 
-Fourteen of the eighteen are POSIX sh over grep, sed and git, and most of
-those need no kernel and no network and take about a second. They are what a
-documentation-only patch breaks. They check that the lists claiming to cover
+Most of them take a second or two and need no network. The first five are what a
+change of a document alone can break. They check that the lists claiming to cover
 `src/` are complete. They check that every `file:line` citation in `doc/`
 resolves to the line it names, that every changelog row's commit hash
 resolves with a matching subject, that the version every state document

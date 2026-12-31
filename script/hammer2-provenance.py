@@ -96,7 +96,7 @@ VENDORED = {"freebsd-src": {"tree.h", "queue.h"}}
 # copy of the RB_SCAN family, which DragonFly's own sys/tree.h provides
 # natively and FreeBSD's does not; Linux is in FreeBSD's position.
 CARRY_PORT_ONLY = {"hammer2_rb.h"}
-OUT = pathlib.Path(__file__).resolve().parent.parent / "research/hammer2-linux/legal/hammer2-provenance.csv"
+OUT = pathlib.Path(__file__).resolve().parent.parent / "doc/research/hammer2-provenance.csv"
 
 # The audit's OS-SPECIFIC line, and its by-intent overrides. Hand-written
 # input, copied from HAMMER2_PORTABILITY_AUDIT.md "Classification".

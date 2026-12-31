@@ -27,7 +27,7 @@ command -v newfs_hammer2 hammer2 make cc
 The first has to print 7.4 or more. The second has to print the path again; an
 error means that the headers of the running kernel are missing, and the
 package manager of the system has them. The third prints one path for each
-program. `newfs_hammer2` and `hammer2` come from
+program that it finds, four in all. `newfs_hammer2` and `hammer2` come from
 [hammer2-utils](https://github.com/kusumi/hammer2-utils). It needs Rust 1.96 or
 newer. The last line puts the programs where `sudo` finds them:
 
@@ -71,20 +71,20 @@ rm scratch.img
 ## If it fails
 
 Run `sudo dmesg | grep -i hammer2 | tail -n 20` first. The module writes a line
-for each refusal.
+for most refusals.
 
 | you see | why | what to do |
 |---|---|---|
 | `HAMMER2 requires Linux 7.4 or newer` | the build found an older kernel | boot a 7.4 kernel. No version for older kernels gets fixes |
 | `/lib/modules/.../build: No such file or directory` | the headers of the running kernel are missing | install your distribution's header package for that kernel |
 | `Module hammer2 not found in directory` | the module is not installed for the running kernel, which also happens after a kernel update | run `make clean && make && make install` |
-| `Unknown symbol in module` | the module was loaded by `insmod`, which does not load the compressors it needs | `sudo modprobe hammer2` |
+| `Unknown symbol in module` | the module was loaded by `insmod`, which does not load the kernel modules it needs | `sudo modprobe hammer2` |
 | `unknown filesystem type 'hammer2'` | the module is not loaded | `sudo modprobe hammer2` |
 | `fsconfig() failed: No such file or directory` | the label is missing after the device | add it: `/dev/loop0@TEST` |
 | `special device ... does not exist` | no volume has that label, or an image file was named in place of its loop device | `sudo dmesg` names which; use the device `losetup` printed |
 | `already mounted on` | each label can be mounted once | use the first mount, or mount a snapshot by its own label |
 | `Module hammer2 is in use` | a volume is still mounted | `sudo umount /mnt` first |
-| `HAMMER2 VFS not loaded, cannot get version info` | `newfs_hammer2` asks in a way that Linux does not answer | nothing: the volume is made all the same |
+| `HAMMER2 VFS not loaded, cannot get version info` | `newfs_hammer2` looks for a setting that only the BSD systems have | nothing, the volume is made correctly |
 | `hammer2 pfs-list` prints nothing | the tool was not told which volume | `sudo hammer2 -s /mnt pfs-list` |
 
 ## Do not
@@ -127,7 +127,7 @@ run, which is neither a pass nor a failure.
 | looking for | where |
 |---|---|
 | the file and function where something starts, `fsync` or a mount for example | [Where a first reading starts](doc/ARCHITECTURE.md#where-a-first-reading-starts) |
-| what this port changed in a file from DragonFly | [doc/PORT_DIFFERENCES.md](doc/PORT_DIFFERENCES.md), one heading for each file |
-| what a script under `script/` does, step by step | [doc/README.harnesses.md](doc/README.harnesses.md), one heading for each script |
+| what this port changed in a file from DragonFly | [doc/PORT_DIFFERENCES.md](doc/PORT_DIFFERENCES.md), one heading for each file it covers; `grep -n XXX` for the others |
+| what a script under `script/` does, step by step | [doc/README.testing.md](doc/README.testing.md), one row for each test, with a link to its steps where they are written down; else the comment at the head of the script |
 | what a variable `H2_...` sets | the script's own comment, or [this table](doc/README.testing.md#variables) |
 | why a design was not taken | [doc/README.porting.md](doc/README.porting.md), and for the cluster [doc/history/cluster-note-reviews.md](doc/history/cluster-note-reviews.md) |
