@@ -366,6 +366,16 @@ that changes a name, a size or a count.
   read: the `sync` must answer `EIO` and stop the volume, and after a mount
   with the block whole each file must be under one of its two names. A removed
   file with such a block must not stop the volume;
+- the same files are moved with the first to the thirteenth allocation of the
+  `sync` refused and the power cut after it: the `sync` must answer an error
+  and each file be under one name, a snapshot must be refused, and a second
+  `sync` must save them all;
+- the same with two directories 6000 inodes apart and seven refusals in a row
+  close to the end of the sync, where the index blocks go into the PFS root;
+- a file's blocks are written with every allocation of a sync refused: two
+  bulkfree scans must be refused, and the file must read back after as much
+  again has been written. An unmount in that state must say in the log that
+  it saved nothing;
 - on a kernel with fault injection a directory, a file and a link are made
   with no memory for the inode, and must leave no name.
 

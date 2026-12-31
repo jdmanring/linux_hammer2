@@ -104,7 +104,16 @@ file's blocks, its name, or a directory above it. Every later `fsync` on that
 filesystem answers `ENOSPC` as well, for a file that was itself written too,
 until room is made and a sync completes. The commit an `fsync` asks for takes
 in the directories above the file, and the driver does not know which file
-needs what was left out.
+needs what was left out. Until such a sync completes nothing newer than the
+last good one is on the disk, a power cut takes all of it back to there, and a
+snapshot or a bulkfree scan is refused `ENOSPC`. If the scan stays refused with
+emergency mode on, unmount and mount again: what was not saved is lost, and
+the scan runs. Up to 1.0.192 the scan ran in that state, and two of them could
+free the blocks of a file written since the last good sync. An unmount cannot
+answer an error; the kernel log then says `no room for the last changes`.
+Up to 1.0.192 the rest was written without what had no room, and a power cut
+then could leave a file that had just been moved in neither directory, or in
+both.
 
 Two MASTERs of one cluster on two volumes of one host are both written by
 every write. If one of them has no room for a block and the other takes it,
@@ -804,7 +813,7 @@ device alone.
 | `fsync`, `fdatasync`, `msync(MS_SYNC)`, `syncfs`, or a write under `O_SYNC` or `O_DSYNC`, returned 0 | on that host's device: a crash or a power cut keeps it, the loss of the disk does not | on both devices: the loss of either host keeps it, disk included | on two of the three devices, the writer's among them: the loss of any one host keeps it, disk included |
 | `ETIMEDOUT` | not returned | on the writer's device, the other's not known: a later `fsync` that returns 0 covers it, the loss of the writer before that may lose it | the same, until one of the two others has it |
 | `EIO` | not known to be saved: read the kernel log | the term or the device was lost: the write may be discarded when the other master takes over | the same |
-| `ENOSPC` from one of the first row's calls | the commit left something out for want of room, which may be another file's: nothing since the last such call that returned 0 is known to be saved, so make room and call again | the same | the same |
+| `ENOSPC` from one of the first row's calls | the commit found no room for something, which may be another file's, and wrote nothing: nothing since the last such call that returned 0 is known to be saved, so make room and call again | the same | the same |
 | a plain write, `rename` or `close` returned 0 and nothing was synced | in memory: a crash may lose about the last 30 s | the same, and a writer that is replaced after its loss keeps what the other had copied and no more | the same |
 | `umount` returned | on that host's device | on the writer's device; the other has what its last pass copied, so run `sync -f` first | the same |
 

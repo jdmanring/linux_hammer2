@@ -308,12 +308,13 @@ dead() { dmsetup suspend --nolockfs h2gone; echo "0 ${2:-$sz} $1" | dmsetup load
 # a new inode whose block holds others is made on a disk that cannot read it: the freemap and the directory are in memory, that block is not
 met() { dmesg | grep -c 'chain_modify[(:].*inode blockref I/O error'; }
 m=$(cat $P/cluster_meta_read); echo 0 > $P/cluster_meta_read; was=$(met); k=0; r=0
-while [ $k -lt 20 ] && [ $(met) = $was ]; do
-	k=$((k + 1)); (cd $R/gone && seq -f near$k.%g 40 | xargs touch) 2> /dev/null
+while [ $k -lt 60 ] && [ $(met) = $was ]; do	# another number of files each time: with one number the directory's own inode kept the block in memory
+	k=$((k + 1)); (cd $R/gone && seq -f near$k.%g $((25 + k * 7 % 64)) | xargs touch) 2> /dev/null
 	# a try whose errors met something else stopped the volume, and it stays so until it is mounted again
 	sync -f $R || { umount $R; mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }; continue; }
 	echo 2 > /proc/sys/vm/drop_caches
-	xfs_io -c 'fadvise -d 4m 1t' /dev/mapper/h2gone; ls -f $R/gone > /dev/null; dead error
+	xfs_io -c 'fadvise -d 4m 1t' /dev/mapper/h2gone; ls -f $R/gone > /dev/null
+	dd if=/dev/mapper/h2gone of=/dev/null bs=64k count=64 2> /dev/null; dead error	# the freemap, which the drop may have taken
 	( : > $R/gone/new$k ) 2> /dev/null; r=$?; dead "linear /dev/vdb 0"; echo "gone try $k rc $r: $(dmesg | grep -vE 'device-mapper|suppressed' | tail -n 3 | cut -c16-150 | tr '\n' '|')"
 done; echo $m > $P/cluster_meta_read
 echo "gone create met $(($(met) - was)) rc $r"
@@ -384,6 +385,40 @@ $a $b error
 $((a + b)) $((sz - a - b)) linear /dev/vdb $((a + b))" $a; ends moved; else echo "top moved: no index block"; umount $R; fi
 	if [ "$u" = 0 ]; then dead "linear /dev/vdb 0"; mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
 		n=0; for k in $(seq 40); do [ "$(cat $R/from/$k $R/to/m$k 2>/dev/null)" = $k ] && n=$((n + 1)); done; echo "top moved: $n of 40 under one name"; umount $R; fi
+	# the same moves with one allocation of the sync refused, then a power cut; in the last round a second sync comes before the cut
+	# the old directory's names are long, so that they lie in blocks of their own
+	q=$(printf 'n%099d' 0); mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+	rm -rf $R/from $R/to/m*; mkdir $R/long; for j in $(seq 60); do echo $j > $R/long/$q$j; done; umount $R; u=$?
+	lost=0 told=0 again=1; for k in $(seq 13); do [ "$u" = 0 ] || break
+		mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+		for j in $(seq 40); do [ ! -e $R/to/m$j ] || mv $R/to/m$j $R/long/$q$j; done; sync -f $R; umount $R; mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }; sync -f $R; for j in $(seq 40); do mv $R/long/$q$j $R/to/m$j; done
+		echo 0 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo $k > $P/fail_alloc_after; sync -f $R 2> /dev/null || told=$((told + 1)); echo 0 > $P/fail_alloc_after
+		[ $k != 13 ] || { true > $R/to/x; echo 0 > $P/fail_alloc_seen; echo 1 > $P/fail_alloc_count; echo 1 > $P/fail_alloc_after; hammer2 snapshot $R noroom 2> /dev/null; echo "top no room: snapshot rc $?"
+			echo 0 > $P/fail_alloc_after; sync -f $R 2> /dev/null; sync -f $R; again=$?; }	# the first is told of the snapshot's sync
+		dead error; umount $R; u=$?; dead "linear /dev/vdb 0"; [ "$u" = 0 ] || break; mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+		for j in $(seq 40); do [ "$(cat $R/long/$q$j $R/to/m$j 2>/dev/null)" = $j ] || lost=$((lost + 1)); done; new=$(ls $R/to | grep -c m); echo "no room round $k: lost $lost, $new moved"; umount $R
+	done; echo "top no room: umount $u, told $told of 13, not under one name $lost; synced again rc $again, $new of 40 moved"
+	# two directories 6000 inodes apart lie under two index blocks, which the end of the sync puts into the PFS root's.  On a volume made
+	# anew each time, round m counts a sync's allocations and 4 to 2 refuse seven in a row from so far before the last: the flusher asks
+	# four times for each of the two blocks, and the last question alone is answered
+	lost=0 told=0 all=0; for k in m 4 3 2; do [ "$u" = 0 ] || break
+		newfs_hammer2 -L ROOT /dev/mapper/h2gone > /dev/null 2>&1; mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+		mkdir $R/far $R/many; for j in $(seq 150); do seq 100 > $R/far/f$j; done; ( cd $R/many && seq 6000 | xargs touch ); mkdir $R/long; for j in $(seq 60); do echo $j > $R/long/$q$j; done
+		sync -f $R; umount $R; mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }; sync -f $R; for j in $(seq 40); do mv $R/long/$q$j $R/far/m$j; done
+		a=$((all - k)); [ $k != m ] || a=1000000; echo 0 > $P/fail_alloc_seen; echo 7 > $P/fail_alloc_count; echo $a > $P/fail_alloc_after
+		sync -f $R 2> /dev/null || told=$((told + 1)); [ $k != m ] || all=$(cat $P/fail_alloc_seen); echo 0 > $P/fail_alloc_after
+		dead error; umount $R; u=$?; dead "linear /dev/vdb 0"; [ "$u" = 0 ] || break; mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+		n=0; for j in $(seq 40); do [ "$(cat $R/long/$q$j $R/far/m$j 2>/dev/null)" = $j ] || n=$((n + 1)); done; echo "no room late, $k: from $a of $all: lost $n, $(ls $R/far | grep -c m) moved"; lost=$((lost + n)); umount $R
+	done; echo "top no room late: umount $u, told $told of 3, not under one name $lost"
+	# a file's blocks are given out and no sync commits them: two bulkfree passes must not free them under it
+	[ "$u" = 0 ] && { mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+	sync -f $R; for j in a b; do head -c 16777216 /dev/urandom > /tmp/n$j; done; cat /tmp/na > $R/na; xfs_io -c "sync_range -w 0 16777216" -c "sync_range -a 0 16777216" $R/na
+	echo 0 > $P/fail_alloc_seen; echo 1000000 > $P/fail_alloc_count; echo 1 > $P/fail_alloc_after; f=0; for j in 1 2; do hammer2 -s $R bulkfree $R > /dev/null 2>&1 || f=$((f + 1)); done; echo 0 > $P/fail_alloc_after
+	cat /tmp/nb > $R/nb; sync -f $R 2> /dev/null; sync -f $R; w=$?; umount $R; u=$?; mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+	for j in a b; do cmp /tmp/n$j $R/n$j > /dev/null 2>&1; j=$?; w="$w $j"; done; hammer2 -s $R bulkfree $R > /dev/null 2>&1; echo "top no room: bulkfree refused $f of 2, sync and two files $w, with room $?"
+	mkdir $R/unsaved; n=$(dmesg | grep -c 'no room for the last changes'); echo 0 > $P/fail_alloc_seen; echo 1000000 > $P/fail_alloc_count; echo 1 > $P/fail_alloc_after; umount $R; u=$?; echo 0 > $P/fail_alloc_after
+	n=$(($(dmesg | grep -c 'no room for the last changes') - n)); mount -t hammer2 /dev/mapper/h2gone@ROOT $R || { echo "mount failed"; exit 9; }
+	echo "top no room: unmounted $u, said $n, unsaved $(ls $R | grep -c unsaved), saved $(cmp /tmp/na $R/na > /dev/null 2>&1; echo $?)"; umount $R; u=$?; n=$(($(dmesg | grep -c 'no room for the last changes'))); echo "top no room: said $n in all"; rm -f /tmp/na /tmp/nb; }
 fi; [ "$u" = 0 ] && dmsetup remove h2gone
 [ "$u" = 0 ] && { mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
 l=$(printf 'n%0199d' 0) hung=0 end=0; echo 1500 > $P/noname_hold_ms; dmesg | grep -c 'no name held' > /tmp/h2h0
@@ -435,6 +470,13 @@ want "top: a directory's block unreadable after moves into it: the sync is told"
 want "top: and the unmount ends" 'guest top moved: umount 0,'
 want "top: and the volume stops there" 'guest top moved: stopped the volume 1$'
 want "top: each moved file is under one name, the old or the new" 'guest top moved: 40 of 40 under one name$'
+want "top: one allocation of a sync refused, then a power cut: each moved file under one name" 'guest top no room: umount 0, told 13 of 13, not under one name 0;'
+want "top: a snapshot whose sync found no room is refused" 'guest top no room: snapshot rc [1-9][0-9]*$'
+want "top: refusals close to the end of a sync, then a power cut: each moved file under one name" 'guest top no room late: umount 0, told 3 of 3, not under one name 0$'
+want "top: an unmount that finds no room says so, and keeps what was saved" 'guest top no room: unmounted 0, said 1, unsaved 0, saved 0$'
+want "top: and no other unmount says it" 'guest top no room: said 1 in all$'
+want "top: a bulkfree whose sync found no room frees nothing" 'guest top no room: bulkfree refused 2 of 2, sync and two files 0 0 0, with room 0$'
+want "top: and the next sync has them all" 'guest top no room: .* synced again rc 0, 40 of 40 moved$'
 want "symlink: a target written into a page folio takes no lock under the directory's" 'guest symlink in a page folio: as expected$'
 want "create: one with no memory for its inode leaves no name" 'guest creations with no memory for the inode: (as expected|no fault injection on this kernel)$'
 want "no name: a sync inside a create refused its name, or a link its target, ends with it" 'guest no name beside a sync: ended 12 of 12,'

@@ -1292,7 +1292,7 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	hammer2_inode_data_t *wipdata;
 	hammer2_tid_t mtid, starting_inum;
 	hammer2_tid_t gen_t[2] = { 0 }, gen_e[2] = { 0 };
-	u_int veto = HAMMER2_SNAPGEN_NOCUT;
+	u_int failed, veto = HAMMER2_SNAPGEN_NOCUT;	/* Linux */
 	int error = 0;
 #if defined(HAMMER2_LOCKDEBUG)
 	hammer2_tid_t gen_s[2] = { 0 };
@@ -1345,8 +1345,13 @@ hammer2_pfs_snapshot(hammer2_pfs_t *pmp, int clindex, const char *name,
 	 * closed a cycle.  bulklk holds off no frontend writer, so a write
 	 * landing after the sync is the snapshot's or not as it was before.
 	 */
-	if ((flags & (HAMMER2_PFSFLAGS_NOSYNC | HAMMER2_PFSSNAP_PMPSYNC)) == 0)
+	if ((flags & (HAMMER2_PFSFLAGS_NOSYNC | HAMMER2_PFSSNAP_PMPSYNC)) == 0) {
+		failed = READ_ONCE(hmp->volflush_errors);
 		hammer2_sync(pmp->mp, MNT_WAIT);
+		/* Linux: not committed, so the snapshot would be of before */
+		if (READ_ONCE(hmp->volflush_errors) != failed)
+			return (hammer2_dev_in_error(hmp) ? EIO : ENOSPC);
+	}
 
 	hammer2_lk_ex(&hmp->bulklk);
 
@@ -2037,7 +2042,8 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
 			if (pmp->pfs_hmps[i] != hmp)
 				continue;
-			etmp = hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
+			/* XXX Linux: was hammer2_vfs_sync_pmp(), always 0 */
+			etmp = hammer2_vfs_sync_dev(pmp, hmp);
 			if (etmp && (error == 0 || error == ENOSPC))
 				error = etmp;
 			break;
@@ -2045,6 +2051,18 @@ hammer2_ioctl_bulkfree_scan(hammer2_inode_t *ip, void *data)
 	}
 	hammer2_lk_unlock(&hammer2_mntlk);
 
+	/*
+	 * XXX Linux: of a PFS whose sync did not commit, the blocks given out
+	 * since the last one are reached from memory alone.  Two passes freed
+	 * them under a file that then read as EIO.  On a sound device it is
+	 * room that the sync lacked.  The live topology below is no way out,
+	 * an inode that is not in the tree yet is missing from it.
+	 */
+	if (error) {
+		if (!hammer2_dev_in_error(hmp))
+			error = ENOSPC;
+		goto failed;
+	}
 	if (error && error != ENOSPC)
 		goto failed;
 

@@ -1608,6 +1608,7 @@ struct hammer2_pfs {
 	struct hammer2_soloq __percpu *soloq;	/* Linux: and the SOLO ones, NULL without memory for it */
 	long			sideq_count;	/* total inodes on depq */
 	long			sync_owed;	/* Linux: inodes the last sync could not write for want of room */
+	int			sync_short;	/* Linux: that sync, or an unmount's, commits nothing */
 	uint32_t		inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */
 	hammer2_lkc_t		memory_cv ____cacheline_aligned_in_smp;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
 	struct delayed_work	sync_work;	/* Linux: the syncer, trigger_syncer() upstream */

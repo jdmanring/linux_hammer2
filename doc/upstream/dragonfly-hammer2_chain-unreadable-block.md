@@ -71,3 +71,23 @@ a new mount, 14 of them were in neither directory, their removal from the old on
 committed and their entries in the new one not. The repair here is to write no
 header once a flush has met an unreadable block for a chain that is not being
 torn down, so that the volume stays at its last commit.
+
+The same happens without any fault of the disk when the freemap refuses the flush
+of one inode (`ENOSPC`): with one allocation refused and the power cut after the
+`sync`, 40 of 40 moved files were in neither directory, or in both. There the
+repair is to leave the header for the next sync, which has the inode again.
+
+The end of the sync has the same fault. The PFS root's index blocks are flushed
+one after another, and `hammer2_flush_core()` puts the root into its parent although
+one of them was refused, so the next header, this sync's or another PFS's, names
+a root with one half of the change. Seven refusals in a row at the 49th of 51
+allocations took 40 of 40 files whose two directories were 6000 inodes apart. The
+repair is to leave a PFS root alone when anything below it failed.
+
+`hammer2_ioctl_bulkfree_scan()` means to notice that state ("If we have an ENOSPC
+error") and cannot, because `hammer2_vfs_sync_pmp()` returns 0 always. Its scan
+reads `volsync`, the last header written. Two scans while the flush is refused
+room freed 3079 blocks of a file whose data was written and not yet committed,
+and the file read as `EIO` once they had been given to another. The scan is
+refused `ENOSPC` here. The live topology is no way out, since an inode that is not
+in the tree yet is missing from it.

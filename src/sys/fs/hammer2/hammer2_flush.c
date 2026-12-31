@@ -685,6 +685,16 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		 */
 		if (info->error)
 			hammer2_chain_setflush(chain);
+		/*
+		 * XXX Linux: the root of a PFS goes into its parent whole or
+		 * not at all.  With one of its index blocks refused room and
+		 * the next one not, the volume header, this sync's or another
+		 * PFS's, committed one half of a rename.
+		 */
+		if (info->error && (chain->flags & HAMMER2_CHAIN_PFSBOUNDARY) &&
+		    (flags & HAMMER2_FLUSH_TOP) &&
+		    (flags & HAMMER2_FLUSH_FSSYNC))
+			goto done;
 		info->error |= save_error;
 
 		/*
@@ -1570,6 +1580,10 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 				    chain->data->ipdata.u.blockset;
 				hammer2_spin_unex(&pmp->blockset_spin);
 			}
+			/* Linux: a header may follow, without this PFS's sync */
+			if (error && ip == pmp->iroot &&
+			    (xflags & HAMMER2_FLUSH_FSSYNC))
+				atomic_add_int(&hmp->volflush_errors, 1);
 		}
 		if (chain->flags & HAMMER2_CHAIN_PFSBOUNDARY)
 			ispfsroot = 1;

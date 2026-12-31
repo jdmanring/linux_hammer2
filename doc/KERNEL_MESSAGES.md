@@ -93,7 +93,8 @@ The rare ones are in `src/sys/fs/hammer2/hammer2.h`, at `HAMMER2_ERROR_EIO`.
 | line | meaning | what to do |
 |---|---|---|
 | `no block of radix ... for type ..., ... bytes counted free` | no free block of that size was found | the volume is full or nearly. [A full volume](USER_GUIDE.md#a-full-volume) |
-| `bulkfree forced to use live topology due to ENOSPC` | the scan ran on a full volume without a snapshot of it | nothing |
+| `no room for the last changes, the volume stays as the last good sync left it` | an unmount found no room for something, and wrote nothing of what came after the last sync that answered 0 | remove files or grow the volume, then make those changes again |
+| `bulkfree forced to use live topology due to ENOSPC` | upstream's; this driver refuses the scan `ENOSPC` and never prints it | nothing |
 | `bulkfree pass statistics (...% storage processed)` | a bulkfree ended. `transition->staged` counts blocks marked in the first pass, `transition->free` those given back | run it twice to get space back |
 | `bulkfree was aborted`, `pending signal ...` | the scan was interrupted | run it again |
 | `encountered CRC errors`, `encountered errors ... while scanning ...` | the scan met damaged blocks in the PFS it names | run `fsck_hammer2` on the unmounted volume |

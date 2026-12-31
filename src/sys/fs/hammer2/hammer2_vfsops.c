@@ -5105,6 +5105,8 @@ flushed:
 		 * told once and tried at its next change: queued, it would
 		 * fail every fsync(2) of every file from here on.
 		 */
+		if (owed & HAMMER2_ERROR_ENOSPC)
+			WRITE_ONCE(pmp->sync_short, 1);
 		if ((owed & HAMMER2_ERROR_ENOSPC) &&
 		    pmp->mp && (pmp->mp->s_flags & SB_ACTIVE)) {
 			hammer2_inode_delayed_sideq(ip);
@@ -5475,7 +5477,8 @@ hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor)
 	hammer2_inode_t *ip;
 	hammer2_depend_t *depend, *depend_next;
 	long nowed = 0;	/* Linux */
-	int error, dorestart;
+	int i, error, dorestart;	/* Linux: i */
+	hammer2_dev_t *hmp;	/* Linux */
 	int roothold = 0, rootfree = 0;	/* XXX */
 #if defined(HAMMER2_LOCKDEBUG)
 	unsigned long restarts = 0, rootrestarts = 0;
@@ -5512,6 +5515,9 @@ hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor)
 	debug_hprintf("FILESYSTEM SYNC BOUNDARY\n");
 	/* XXX Linux: was 0.  Asked here, where no other sync runs. */
 	dorestart = waitfor == MNT_MARKED && !hammer2_sync_whole(pmp);
+	/* Linux: an unmount does not queue the inode again, so it keeps this */
+	if (pmp->mp == NULL || (pmp->mp->s_flags & SB_ACTIVE))
+		WRITE_ONCE(pmp->sync_short, 0);
 
 	/*
 	 * Move inodes from depq to syncq, releasing the related
@@ -5688,7 +5694,21 @@ restart:
 		 * here is left for the next sync, as a change to any other
 		 * PFS of the device is.
 		 */
-		if (hammer2_sync_whole(pmp)) {
+		if (READ_ONCE(pmp->sync_short)) {
+			/*
+			 * XXX Linux: an inode found no room.  Upstream commits
+			 * the rest, and one change's halves are in different
+			 * inodes: with the old directory of a rename written
+			 * and the new one left out, a power cut took 40 of 40
+			 * moved files.  The next sync has the inode again.
+			 */
+			hammer2_mtx_unlock(&ip->lock);
+			for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
+				hmp = hammer2_pfs_bdev(pmp, i);
+				if (hmp)
+					atomic_add_int(&hmp->volflush_errors, 1);
+			}
+		} else if (hammer2_sync_whole(pmp)) {
 			hammer2_sync_error(pmp, ip,
 			    hammer2_inode_chain_flush(ip,
 			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC |
@@ -6069,6 +6089,8 @@ static void
 hammer2_unmount(struct super_block *sb)
 {
 	hammer2_pfs_t *pmp = MPTOPMP(sb);
+	hammer2_dev_t *hmp = NULL;	/* Linux */
+	int i;	/* Linux */
 
 	/* Still NULL during mount before hammer2_mount_helper() called. */
 	if (pmp == NULL)
@@ -6082,14 +6104,22 @@ hammer2_unmount(struct super_block *sb)
 	 * flush the filesystem (freemap updates lag by one flush, and one
 	 * extra for safety).
 	 *
-	 * hammer2_vfs_sync_pmp() is upstream's sync, carried above.  Both
-	 * call sites here discard the return value, as upstream does.
+	 * hammer2_vfs_sync_pmp() is upstream's sync, carried above, which
+	 * says 0 always.
 	 */
 	if (pmp->iroot) {
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
 		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
 		hammer2_pfs_ahead_return(pmp);	/* Linux */
-		hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
+		for (i = 0; i < HAMMER2_MAXCLUSTER && hmp == NULL; ++i)
+			hmp = hammer2_pfs_bdev(pmp, i);
+		/* XXX Linux: umount(2) has no error to give, so the log has it */
+		if (hmp == NULL)
+			hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
+		else if (hammer2_vfs_sync_dev(pmp, hmp) &&
+		    !hammer2_dev_in_error(hmp))
+			pr_err("hammer2: %s: no room for the last changes, the volume stays as the last good sync left it\n",
+			    sb->s_id);
 	} else {
 		debug_hprintf("no root inode"); /* failed before allocation */
 	}

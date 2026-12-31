@@ -483,7 +483,7 @@ pass tries again for a second (`hammer2_synchro.c:2125`), so a refusal
 does not spin a worker through a bulkfree scan's hold, because every
 caller of
 `hammer2_unmount_helper()` holds `hammer2_mntlk` (`hammer2_vfsops.c:2386`,
-`:6077`) and that helper both tears the connection down
+`:6097`) and that helper both tears the connection down
 (`hammer2_iocom_uninit()` at `:4606`) and may drop a slot's last chain,
 so a wait there on an item blocked in `hammer2_lk_ex()` would hold the
 lock the item needs. The item is one per connection, on the device
@@ -1121,7 +1121,7 @@ replica that needed more than ten seconds for one file began it again on
 every pass, never verified, and every `fsync` on the holder answered
 `ETIMEDOUT`; no data was lost. A timed-out element feeds `HAMMER2_ERROR_ETIMEDOUT`
 (`hammer2.h:337`), which the errno map returns as `ETIMEDOUT`
-(`:2641-2642`), and retires normally; a connection that closes fails every
+(`:2642-2643`), and retires normally; a connection that closes fails every
 request pending on it at once with the same code. The aborted path at
 `hammer2_admin.c:714` is not reused for this: it passes the POSIX
 `ECONNABORTED` where `hammer2_xop_feed()` stores a `HAMMER2_ERROR_*`
@@ -1188,7 +1188,7 @@ way, taking `hammer2_mntlk` around its test and its write of
 `pmp->rdonly`
 (`hammer2_vfsops.c:4475-4493`; the read-only write at `:4452` takes no
 lock, since it only restricts; the order `s_umount` then
-`hammer2_mntlk` is the unmount's at `:6077`),
+`hammer2_mntlk` is the unmount's at `:6097`),
 since without the lock a remount could pass its test, registration
 install a slot, and the remount then clear the flag. That is Linux's
 own refusal: `write(2)`,
@@ -1382,7 +1382,7 @@ rather than from the design document alone.
 
 - **C1. The flush propagates `modify_tid` by maximum, per host.** A
   parent's `modify_tid` is raised to the largest child written back and
-  never lowered (`hammer2_flush.c:1064-1066, 1121-1122`, upstream's lines 1018
+  never lowered (`hammer2_flush.c:1074-1076, 1131-1132`, upstream's lines 1018
   and 1066); two hosts flush on their own schedules, so an inode chain,
   an indirect block or the root reads two tids on a healthy cluster
   between one host's flush and the other's, and a maximum cannot show a
@@ -1423,7 +1423,7 @@ rather than from the design document alone.
   seeded at attach (`hammer2_vfsops.c:1411`) and advanced by
   `hammer2_trans_newinum()` (`hammer2_flush.c:257-261`) from the VOP
   (`hammer2_vnops.c:694`); the flush writes it into the root's
-  `pfs_inum` (`hammer2_flush.c:974-975`). Two coordinators issue the same
+  `pfs_inum` (`hammer2_flush.c:984-985`). Two coordinators issue the same
   inode numbers, and `hammer2_xop_inode_create()` answers the second
   `EEXIST` on every host (`hammer2_xops.c:1297-1300`).
 - **C5. The frontend's inode is not refreshed by a chain commit.** A
@@ -1484,13 +1484,13 @@ rather than from the design document alone.
   `fsync` syncs the inode and commits (`:2720-2762`). ext4 sets
   no `SB_RDONLY` at run time for this reason, keeping its own flag
   (`fs/ext4/super.c:794-801`); the port's one run-time flip sits inside
-  `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:5965`).
+  `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:6003`).
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
   collect (`hammer2_strategy.c:4315-4317`), an inode sync clears
   `MODIFIED` and on error only prints (`hammer2_inode.c:2682-2706`), and
   the unmount's three syncs run on any superblock
-  (`hammer2_vfsops.c:6089-6092`), so what was dirty when the quorum was
+  (`hammer2_vfsops.c:6137-6112`), so what was dirty when the quorum was
   lost is flushed to the local media with no peer agreeing, and C3 says
   it cannot be taken back. Fail-closed on the media under a loss is a
   property of the write path's design, not of a flag.
@@ -1803,7 +1803,7 @@ issues it twice.
 ### C. The errno of fail-closed
 
 The three check codes map to `EINPROGRESS`, `ESRCH` and `EDEADLK`
-(`hammer2.h:2611-2655`), and the collect turned `ESRCH` and `EDEADLK` at
+(`hammer2.h:2612-2656`), and the collect turned `ESRCH` and `EDEADLK` at
 the end of a scan into `ENOENT` (C7). Since 1.0.92 `EDEADLK` fails the
 collect and reads as `EIO`, and only `ESRCH` still ends as `ENOENT`. With fewer than `nquorum` masters
 agreeing the check returns at `hammer2_cluster.c:392-425`, before pass 3,
@@ -1879,7 +1879,7 @@ state, read in the `quorum_loss` cell from `cat` and `ls` after the
 caches are dropped and from a `stat` of an uncached inode, which stage
 2's read-only remote element can already read. The `EIO` of disagreement
 depends on what disagreement is, which is decision A's protocol: the
-errno map has no `pmp` (`hammer2.h:2618-2618`), the collect's skip (C7)
+errno map has no `pmp` (`hammer2.h:2619-2619`), the collect's skip (C7)
 would hide a disputed key and `readdir` would end at it, so where the
 mapping lives and what it must never fire on is the protocol note's.
 **Taken: `ENOTCONN` for an uncached read with no quorum
@@ -2506,7 +2506,7 @@ The rules, audited before any code:
    deletes an unmounted PFS of the name only when its root's
    `pfs_subtype` is SNAPSHOT (the root's `meta`, copied at
    `hammer2_vfsops.c:1325`), as every snapshot this code makes is
-   (`hammer2_ioctl.c:1589`). The lines naming what each deleted stay as
+   (`hammer2_ioctl.c:1594`). The lines naming what each deleted stay as
    they are (`hammer2_remote.c:1042`, `hammer2_synchro.c:2115`, under
    `hammer2_debug` `0x8000`), unlimited, since `cluster-wire.sh` counts
    them exactly (`:3168-3169`). A PFS of that name of any other subtype is

@@ -478,8 +478,17 @@ does not read or fails its check, puts the device in error
 error in `hammer2_vfs_sync_pmp()` and commits the rest. The halves of a rename
 are in different inodes: of 40 files moved into a directory whose index block
 the disk did not read, 14 were under neither name after the next mount. A chain
-that is being torn down is left out of nothing and stops nothing. A flush
-refused room (`ENOSPC`) is tried again as before.
+that is being torn down is left out of nothing and stops nothing.
+
+An inode the flush refuses for want of room (`ENOSPC`) holds the header back
+too, for that sync alone (`pmp->sync_short`), and is taken by the next one with
+all the rest. Upstream commits the rest: with one allocation of a sync refused
+and the power cut after it, 40 of 40 files just moved were in neither directory.
+The root of a PFS goes into its parent whole or not at all (`hammer2_flush_core()`):
+with one of its index blocks refused and the next one not, the header committed
+the same half. A snapshot and a bulkfree scan whose sync ended so are refused `ENOSPC`. The scan
+reads the last header written, so two of them freed blocks that only memory
+reached yet, under a file that then read as `EIO`; upstream does this too.
 
 ## `hammer2_cluster.c`
 
