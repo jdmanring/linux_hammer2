@@ -38,9 +38,7 @@ lists the runs made for this page, and the entry of 1.0.169 the rest.
 
 ## Capabilities
 
-The names and the six levels are the vocabulary of the storage model of
-the first distribution built on this port. Nothing in this tree depends on
-that model, and a consumer maps this table to its own.
+Each row names one capability and gives it one of six levels:
 
 - **native**: provided directly, with documented semantics
 - **composed**: provided through an explicit lower layer

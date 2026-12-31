@@ -239,8 +239,8 @@ has: ISCSI32, XXHASH64, SHA192 and the freemap's CRC (the check switch in
 text describes, here or upstream. The CRC32C reference value and XXH64
 values measured against xxhsum and libxxhash 0.8.3 are held in
 `test/crc32c-vectors.c` and `test/xxh64-vectors.c`; neither is compiled or
-run in this tree, and `script/test-vectors-contract.sh` freezes the
-interface a gate in Saxum reads them through.
+run in this tree. A test of another project does that, and
+`script/test-vectors-contract.sh` keeps the interface it relies on.
 
 ## PFSs and snapshots
 
