@@ -1197,6 +1197,8 @@ with a file in its hands.
   helpers while another starts them.
 - Two unpack beside three that sync, 20 s, without the hold; `fsck_hammer2`
   reads what is left, and must refuse the copy with a header byte changed.
+  A file whose index block another task splits is flushed again under its new
+  one, and the kernel log must not mention it.
 
 A step that never logged its hold makes the run COULD-NOT-RUN. The controls
 are a module whose `hammer2_sync_writers_end()` returns at once, whose

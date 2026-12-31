@@ -130,6 +130,7 @@ grep -q '^rmmod 0$' "$W/l" && grep -q 'after unmount: 0 inode, 0 chain, 0 modifi
 attach "$COPY" vdc || void "attach the copy"
 guest '. /tmp/lib; insmod /tmp/h2.ko && mount -t hammer2 $(byid vdc)@ROOT /mnt/sc && echo "copy bad $(($(bad /mnt/sc/b1) + $(bad /mnt/sc/b2) + $(bad /mnt/sc/b3)))"; umount /mnt/sc; rmmod hammer2
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+echo "moved $(dmesg | grep -c "lost child")"
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") ubsan $(dmesg | grep -c "UBSAN") oops $(dmesg | grep -c "Oops") busy $(dmesg | grep -c "Busy inodes") hung $(dmesg | grep -c "INFO: task") cut $(dmesg | grep -c "cut here")"' > "$W/c"; sed 's/^/  guest /' "$W/c"
 grep -q '^copy bad 0$' "$W/c"; check "sync: the image has every file the moment syncfs(2) answers" $? "$(grep '^copy' "$W/c")"
 down
@@ -141,6 +142,7 @@ grep -q 'ring whole' "$W/c" && ! grep -q 'ring COULD-NOT-READ' "$W/c" || {
 	echo "sync-writers: COULD-NOT-READ: the guest's kernel ring lost its start marker" >&2; exit 2; }
 l=$(grep '^log: ' "$W/c")
 [ "$l" = "log: warn 0 bug 0 kasan 0 ubsan 0 oops 0 busy 0 hung 0 cut 0" ]; check "no warning, BUG, KASAN, UBSAN, oops, busy inode, hung task or cut-here line in the log" $? "${l#log: }"
+grep -q '^moved 0$' "$W/c"; check "load: a file whose index block changed hands under its flush is no line in the log" $? "$(sed -n 's/^moved //p' "$W/c") line(s)"
 rm -f "$COPY"
 echo "sync-writers: $nc check(s), $nf failed"
 [ $nf = 0 ] || exit 1

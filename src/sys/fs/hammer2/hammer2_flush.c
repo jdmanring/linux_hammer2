@@ -354,7 +354,6 @@ hammer2_flush(hammer2_chain_t *chain, int flags)
 		 * additional modifications.
 		 */
 		if (info.parent != chain->parent) {
-			hprintf("lost child4\n");
 			/*
 			 * info.parent is NULL on the first iteration when
 			 * chain had no parent at entry (line 309 above), and
@@ -723,11 +722,13 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		 * inode, so nothing else would flush it.  The sync's helpers
 		 * insert inodes beside this one, and the indirect block made
 		 * for an insert can take it over while it is unlocked for its
-		 * children.  The caller takes up the new parent.
+		 * children.  The caller takes up the new parent, and that is
+		 * not worth a line in the log.
 		 */
 		if (chain->parent != parent) {
-			hprintf("lost child2\n");
 			retry = !!(flags & HAMMER2_FLUSH_TOP);
+			if (!retry)
+				hprintf("lost child2\n");
 			goto done;
 		}
 	}
@@ -786,7 +787,8 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 	}
 
 	if (chain->parent != parent) {
-		hprintf("lost child3\n");
+		if (!(flags & HAMMER2_FLUSH_TOP))	/* Linux: as above */
+			hprintf("lost child3\n");
 		KKASSERT(parent != NULL);
 		if (!held)
 			hammer2_chain_unlock(parent);
