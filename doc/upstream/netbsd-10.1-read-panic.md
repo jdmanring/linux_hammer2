@@ -1,9 +1,7 @@
 # NetBSD port: reading a file's data panics or wedges NetBSD 10.1
 
-A draft for Kusumi's NetBSD tree, staged here until it is filed. Every
-claim below is one this repository can show; the measurements are in
-`/mnt/storage/hammer2-fixtures/netbsd-port-failure.txt` and
-`netbsd-port-read.txt` on the workstation that took them.
+A report for Kusumi's NetBSD port. It has not been sent. The logs of the runs
+are not in this repository; the maintainer keeps them and can send them.
 
 ## What was run
 

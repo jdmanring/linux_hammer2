@@ -21,9 +21,8 @@ so the mount list is always empty, the lookup never runs, and every
 command that routes by mount reports the PFS as missing. The FreeBSD
 implementation beside it calls `getmntinfo(3)` and returns every mount.
 
-Measured 2026-09-05 with hammer2-utils at the checkout in
-`~/.cargo/git/checkouts/libfs-4bceadabbcd60859/74266fe` against the Linux
-port at 0.7.0, on a volume with `TEST`, `SNAP1` and `NEWPFS` present and
+Measured 2026-09-05 with hammer2-utils, whose `libfs` was at `74266fe`,
+against the Linux port at 0.7.0, on a volume with `TEST`, `SNAP1` and `NEWPFS` present and
 listed by `pfs-list`.
 
 ## Suggested change

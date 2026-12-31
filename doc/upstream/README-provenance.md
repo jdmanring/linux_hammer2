@@ -1,20 +1,98 @@
-# Where each staged patch stands against upstream
+# Faults found here that others share
 
-The patches in this folder fix faults in code that DragonFly BSD and Tomohiro
-Kusumi's three ports share with this driver. **None of them has been sent yet**;
-the maintainer sends them. Each section says what the fault is, whether it is
-still in the other tree and how that was checked, and what was searched for an
-earlier report. `script/test-inventory.sh` fails on a patch that no page here
-names.
+Most of this driver is code from DragonFly BSD, and Tomohiro Kusumi's ports to
+FreeBSD, NetBSD and OpenBSD ("the ports") share it. So a fault found in that code
+here is often in the others too. This page lists 44 faults. **None has been sent
+yet**; the maintainer sends them.
 
+| word | meaning |
+|---|---|
+| patch | a change that can be applied to that system. Most have not been compiled there, and the section says so |
+| note, report, question | a text for the developers, without a patch |
+| seen on | where the fault was made to happen. "This driver" means that the others have the same lines, and nobody ran them there |
+
+Each name leads to the details: which versions were read, on which day, and what
+was searched for an earlier report.
+
+## The list
+
+### Can lose or damage files
+
+| name | what goes wrong | in | what is here | seen on |
+|---|---|---|---|---|
+| [freemap-adjust-marks](#hammer2_freemap-adjust-marks) | after a crash, a mount marks the wrong blocks as used, and later writes can go over existing files | DragonFly, 3 ports | 2 patches | this driver, DragonFly 6.4 |
+| [vfsops-recovery-error-ignored](#hammer2_vfsops-recovery-error-ignored) | when that repair after a crash fails, the volume is used all the same | DragonFly, 3 ports | note | this driver |
+| [flush-one-disk-flushed](#hammer2_flush-one-disk-flushed) | a commit empties the write cache of the first disk only, on a volume of several disks | DragonFly, 3 ports | patch for DragonFly | this driver |
+| [flush-skip-header-on-failed-cache-flush](#hammer2_flush-skip-header-on-failed-cache-flush) | when a disk fails to empty its write cache, the new volume header is written anyway | DragonFly, 3 ports | 2 patches | this driver |
+| [vfsops-sync-root-bounded-restart](#hammer2_vfsops-sync-root-bounded-restart) | a sync can save a name before the file it names. A snapshot of that moment keeps names that do not open | DragonFly, 3 ports | 2 patches | this driver, DragonFly 6.4 |
+| [flush-snapshot-slot-fssync-only](#hammer2_flush-snapshot-slot-fssync-only) | a snapshot taken beside an `fsync` of the root directory can keep such names too | DragonFly, 3 ports | 2 patches | this driver |
+| [xops-dropped-statuses](#hammer2_xops-dropped-statuses) | on a full volume, several changes fail and are reported as made | DragonFly, 3 ports | note | this driver |
+| [strategy-dedup-in-place](#hammer2_strategy-dedup-in-place) | writing to a file in place can change a block that another file shares | DragonFly, 3 ports | note | this driver |
+| [vnops-move-order-across-restart](#hammer2_vnops-move-order-across-restart) | a power cut between two moves of directories can leave them out of reach | DragonFly, 3 ports | note | this driver |
+| [chain-unreadable-block](#hammer2_chain-unreadable-block) | five faults around a block that cannot be read: a damaged block is saved again with a check code that fits it, and a `sync` may never end | DragonFly, 3 ports; one of the five in the ports alone | note | this driver |
+| [synchro-table-of-another-inode](#hammer2_synchro-table-of-another-inode) | a synchronized copy can mix up two files that have the same number | DragonFly | note | this driver |
+| [vfsops-next-inode-number-unmounted](#hammer2_vfsops-next-inode-number-unmounted) | in a copy that was never mounted, a new file can get the number of an old one | DragonFly; the ports have the lines but do not reach them | note | this driver |
+| [vnops-fsync-root-topology](#hammer2_vnops-fsync-root-topology) | a file saved with `fsync` can be gone after a power cut | DragonFly, 3 ports | note | DragonFly 6.4.2, five times of five |
+| [chain-resize-one-allocation](#hammer2_chain-resize-one-allocation) | a block saved at another size takes its space twice until the next bulkfree | DragonFly, 3 ports | 2 patches | this driver, which lost writes by it |
+
+### Can stop or crash the kernel
+
+| name | what goes wrong | in | what is here | seen on |
+|---|---|---|---|---|
+| [chain-create-keep-caller-chain](#hammer2_chain-create-keep-caller-chain) | on a full volume, a lock is never given back | DragonFly, 3 ports | 2 patches | this driver |
+| [chain-repchange-release-reptrack-spin](#hammer2_chain-repchange-release-reptrack-spin) | a lock is never given back when an index block is removed | 3 ports; fixed in DragonFly | patch for the ports | DragonFly, its issue 3353 |
+| [vfsops-fixup_pfses-continue-loop](#hammer2_vfsops-fixup_pfses-continue-loop) | the mount of a damaged volume can go round for ever | DragonFly, 3 ports | 2 patches | read in the code |
+| [admin-xop-ipdep-wakeup](#hammer2_admin-xop-ipdep-wakeup) | a waiting task may never be woken | 3 ports | patch | this driver |
+| [io-hash-cleanup-lock-dio](#hammer2_io-hash-cleanup-lock-dio) | a buffer can be freed while it is written | 3 ports | patch | this driver |
+| [freemap-adjust-null-chain-on-recover](#hammer2_freemap-adjust-null-chain-on-recover) | the repair after a crash can follow a null pointer | DragonFly, 3 ports | 2 patches | found by clang's analyzer |
+| [ioctl-pfs-create-mntlk](#hammer2_ioctl-pfs-create-mntlk) | making a PFS beside an unmount can use freed memory | DragonFly, 3 ports | 2 patches | this driver |
+| [ioctl-snapshot-mntlk](#hammer2_ioctl-snapshot-mntlk) | making a snapshot beside an unmount changes a list without its lock | DragonFly, 3 ports | patch for DragonFly | this driver |
+| [vfsops-hole-sync-thread](#hammer2_vfsops-hole-sync-thread) | a synchronization thread can outlive the PFS it works on | DragonFly | patch | this driver |
+| [synchro-removed-inode-at-stamp](#hammer2_synchro-removed-inode-at-stamp) | the synchronization thread stops the kernel when a directory is removed during its pass | DragonFly | note | this driver |
+| [chain-create-after-failed-lookup](#hammer2_chain-create-after-failed-lookup) | a block that cannot be read is taken for a missing one, and a null pointer follows | DragonFly, 3 ports | note | this driver |
+| [chain-last-drop-uncounted-lock](#hammer2_chain-last-drop-uncounted-lock) | the last user of a block can lose its data while still using it | DragonFly, 3 ports | note | a development version of this driver |
+| [ioctl-inode-set-algo](#hammer2_ioctl-inode-set-algo) | an ioctl takes any number as a check or compression method. The ports then panic, and DragonFly writes blocks without a check | DragonFly, 3 ports | 2 patches | this driver |
+| [kern_dmsg-deferred-abort-after-create](#kern_dmsg-deferred-abort-after-create) | a cluster message can be given up twice | DragonFly | patch | this driver |
+| [PFS lifetime](README-pfs-lifetime-provenance.md) | an unmount can use a PFS after it was freed | DragonFly, 3 ports | 2 patches | this driver |
+| [NetBSD read panic](netbsd-10.1-read-panic.md) | reading the data of a file stops NetBSD 10.1 | NetBSD port | report | NetBSD 10.1 |
+
+### Wrong answers, lost space and small faults
+
+| name | what goes wrong | in | what is here | seen on |
+|---|---|---|---|---|
+| [bulkfree-nameless-inodes](#hammer2_bulkfree-nameless-inodes) | a file removed while open keeps its space for good after a crash | DragonFly, 3 ports | note | this driver |
+| [vfsops-unmount-scrap-parked-chains](#hammer2_vfsops-unmount-scrap-parked-chains) | an unmount that finds no room leaves kernel memory behind | DragonFly, 3 ports | 2 patches | this driver, DragonFly 6.4.2, both with allocations made to fail |
+| [xops-chain-sync-keep-pfs-identity](#hammer2_xops-chain-sync-keep-pfs-identity) | a sync writes the identity of the master over that of its copy | 3 ports; fixed in DragonFly | patch for the ports | this driver |
+| [cluster-slave-error](#hammer2_cluster-slave-error) | a bad block in a copy fails a read that the master has answered | DragonFly | patch | this driver |
+| [vnops-getattr-zero-bytes](#hammer2_vnops-getattr-zero-bytes) | `stat` says that a small or a new file uses no space | DragonFly, 3 ports | note | this driver |
+| [ioctl-pfs-get-read-error](#hammer2_ioctl-pfs-get-read-error) | a PFS that cannot be read is reported as missing | DragonFly, 3 ports | 2 patches | this driver |
+| [ioctl-volume-list-string-copy](#hammer2_ioctl-volume-list-string-copy) | an ioctl copies past the end of a string and hands out what lies there | DragonFly, 3 ports | 2 patches | this driver |
+| [vnops-removal-on-a-full-volume](#hammer2_vnops-removal-on-a-full-volume) | on a volume that root has filled, no file can be removed | 3 ports | question | this driver |
+| [chain-modified-count-one-step](#hammer2_chain-modified-count-one-step) | a counter of changed blocks drifts upward | DragonFly, 3 ports | 2 patches | this driver |
+| [admin-xop-place-given-up-once](#hammer2_admin-xop-place-given-up-once) | a rename gives up its place in a queue twice | 3 ports | patch | this driver |
+| [chain-data-pointer-publish](#hammer2_chain-data-pointer-publish) | a pointer is stored with nothing to keep the order; harmless on amd64 | 3 ports | note | this driver |
+| [freemap-bmap-pointer-past-bound](#hammer2_freemap-bmap-pointer-past-bound) | a pointer past the end of an array is formed, and not used | DragonFly, 3 ports | 2 patches | this driver |
+| [bulkfree-bigmask-last-shift](#hammer2_bulkfree-bigmask-last-shift) | a shift by the full width of a number, which C leaves undefined; no effect on amd64 | DragonFly, 3 ports | 2 patches | this driver |
+| [libfs](libfs-linux-get_mnt_info.md) | on Linux, `hammer2 pfs-delete` without `-s` does not find a PFS that exists | libfs, which hammer2-utils uses | report | hammer2-utils on Linux |
+
+### Fixed in DragonFly since
+
+DragonFly made the same change as three patches that were kept here, in December
+2026, without having been sent them. Those patches are gone from this folder.
+
+| name | DragonFly's change |
+|---|---|
+| [chain-repchange-release-reptrack-spin](#hammer2_chain-repchange-release-reptrack-spin) | `db2e91aaa90d` |
+| [synchro-replace-resize-to-focus](#hammer2_synchro-replace-resize-to-focus) | `8c2cea395a7f` |
+| [xops-chain-sync-keep-pfs-identity](#hammer2_xops-chain-sync-keep-pfs-identity) | `66c239177576` |
+
+## How this was checked
+
+`script/test-inventory.sh` fails on a file in this folder that no page here names.
 A path that begins with `linux_hammer2-data/`, `p7-notes/` or `p8-notes/` is a
 file of the maintainer that is not in this repository.
 
-The PFS lifetime pair has its own file,
-`README-pfs-lifetime-provenance.md`, because upstream has fixed a
-sibling of it and that needed room.
-
-## Checked on 2026-09-05, for each section below that gives no later date
+### On 2026-09-05, for each section below that gives no later date
 
 The three port trees are `kusumi/freebsd_hammer2`,
 `kusumi/netbsd_hammer2` and `kusumi/openbsd_hammer2`. Each is at
@@ -25,15 +103,15 @@ tracker on that side and nothing there means anything either way.
 
 DragonFly's tracker at `bugs.dragonflybsd.org` refuses automated
 fetches behind an Anubis proof of work, through a reader proxy as well.
-A search of it for `hammer2 unmount` was read by hand. None of the three
-below were searched for by their own terms, so none of them is claimed
+A search of it for `hammer2 unmount` was read by hand. None of the first
+three below were searched for by their own terms, so none of them is claimed
 to be unreported.
 
 Upstream head content was read through the forge API rather than from
 the local DragonFly clone, which is a shallow clone with one commit and
 no history to search.
 
-## Read again on 2026-12-22
+### Again on 2026-12-22
 
 DragonFly had moved for the first time in the files these patches touch:
 fifteen commits to `sys/vfs/hammer2` between 2026-12-09 and 2026-12-15,
@@ -684,6 +762,7 @@ the output, with each file's hash, is
 each transcribes the port's compiled code without its debug parameters.
 `bugs.dragonflybsd.org` was not searched, for the proof-of-work reason
 above, so the defect is not claimed unreported.
+
 ## hammer2_flush-snapshot-slot-fssync-only
 
 `dragonfly-hammer2_flush-snapshot-slot-fssync-only.patch` and
