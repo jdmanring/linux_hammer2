@@ -40956,3 +40956,100 @@ recompression which is killed may leave the file's new setting behind.
 **What these runs do not show.** The limit counts data past the last sync's size alone. The
 best speed ever read is kept until the unmount, so a disk that becomes slower for good is
 given more than a second of work.
+
+## 1.0.193: a sync commits a change whole or not at all (2026-12-31)
+
+Six faults, none of them new in the last versions; DragonFly has all but the first by reading.
+The first two are of one situation: a chain is in memory, its block has left the page cache, and the disk's next answer is not what
+it held. The first is in the FreeBSD, NetBSD and OpenBSD ports too, the second in DragonFly as well
+(`doc/upstream/dragonfly-hammer2_chain-unreadable-block.md`). Predictions and outputs are in `p8-notes/speed/r193/n182/`.
+
+**Damage was written on under a new check code.** A chain that had passed its check once was not checked again when its block
+was read back. On a volume of 200 files one index block was changed on the disk under the mount and a file below it removed:
+`fsck_hammer2` counted 2 bad blocks before the removal and none after it, no message was printed, and 38 files were gone
+(1.0.192, `launder-plain3.out`). Two earlier tries (`launder-plain.out`, `launder-plain2.out`) are void, since the block was still in memory.
+With the change the sync answers `EIO`, `fsck_hammer2` still names the block, and with its bytes put back every file is there.
+
+**A `sync` did not end.** A file with unwritten changes was removed while one of its index blocks could not be read. On 1.0.192
+the `sync` was still running after 25 s, with 12 s of processor time (`hang-plain2.out`); with the change it ends in the first second.
+This is the unmount 1.0.192's entry left open, and it needs no damaged volume.
+
+**A sync wrote one half of a rename.** Files are moved from one directory to another, which are two inodes, and one of the two cannot go
+into the tree. The sync left it out, committed the other and answered an error. Two causes, each on a sound volume:
+
+- an index block of the new directory that cannot be read. On 1.0.192 29 and 9 of 40 moved files were under neither name afterwards
+  (`p8-notes/speed/r193/bbdetail/moved-n192.out`). The volume stops now, as after a write that failed, and stays at its last commit;
+- no room for one block, then a power cut before the next good sync: 40 of 40 under neither name, or under both
+  (`p8-notes/speed/r194/enospc/try1.out`, cases 8 and 0 of 60). No volume header is written now until a sync has everything.
+
+The end of the sync, which puts the index blocks of a PFS root into it, did the same with seven refusals in a row at the 49th of 51
+allocations: 40 of 40 (`p8-notes/speed/r194/half2/trace/y4.out`, case 1010). The root is left as it was when anything below it failed.
+
+**A bulkfree scan freed blocks in use.** The scan reads the last volume header, and a block it does not find is freed by the second scan.
+With the two scans' own syncs refused room, a file written since that header lost its blocks to the next file and read as `EIO`; once
+the driver stopped at an assertion (`p8-notes/speed/r194/bulkfree/tip193.out`, `t193x-case7.dmesg`). The scan is refused `ENOSPC` then, and so is a snapshot.
+
+**`growfs` said 0 with nothing saved.** Its last step is a sync, whose error was dropped. With each of its three disk requests failed in turn, two were
+answered 0 and the volume had its old size after the next mount (`p8-notes/speed/r194/growfs/tip.out`); all three answer an error now (`fixed.out`).
+
+**A fault of this version's own, found by its closing runs.** The stop at a block that cannot be read took in a slave's too. `bad-copy.sh`
+damages a slave's index block, and its disk then refused the next new PFS: 2 of 37 checks failed (`p8-notes/speed/r193/fleet/run-a-0bbebd57/copy-0bbebd57.out`,
+again in `refused/par/cp1.out`). A slave holds nothing its master does not, and its pass runs again, so it is left out of the rule; 37 of 37 on debug and KASAN
+(`cp2.out`, `cp2k.out`).
+
+`script/refused-writes.sh` has three new cases, for a block that answers an error, one that answers other bytes, and a disk that is
+gone. Outputs in `p8-notes/refused/par/`:
+
+| build | result |
+|---|---|
+| 1.0.192 | 9 of 82 checks fail: the first case does not end, and the rest cannot run after it (`t193bc-refused`) |
+| the change without the new check on read | the second case stops at an assertion of the debug build (`t193m-refused`) |
+| the first two changes | 82 checks, 0 failed, on debug (`n193-refused`) and KASAN (`t193dk-refused`) |
+| without the stop at a block that cannot be read | 2 of 87 fail, 21 of 40 moved files under one name (`j-n193-debug`) |
+| without the changes for a sync that finds no room | 3 of 90 fail, 40 of 40 moved files lost at the fifth allocation (`q-tip193-debug`) |
+| without those for the end of the sync and the scan | 3 of 92 fail: 40 of 40 lost, the scan runs, the volume does not check clean (`y1-t193y-debug`, `y2-t193y-debug`) |
+| all of it | 94 checks, 0 failed, on debug (`h-debug`) and KASAN (`h-kasan`) |
+
+The first form of the three cases did not reach their blocks and is void (`t193-refused`, `t193c-refused`, `t193k-refused`). Its last case
+stopped the debug build at an assertion in the unmount, which held only while every read succeeded; that assertion and one in the
+removal of a chain are gone.
+
+**What it costs.** The first form asked for the check value kept beside the buffer. Inodes have none, so theirs were computed
+again at each lock: 5 to 8 % more instructions for removals and saves (`p8-notes/speed/r193/ab2.log`). As it ships, a buffer draws a number with each
+folio it takes in and the chain keeps the one it was checked with: 0.2 to 0.6 % more in the operations where the five rounds
+agree, and no difference in time that they agree on but one, `readdir`-free lookups by eight threads, 6 % faster and likely noise (`ab3.log`).
+
+**The searches.** Each case makes one fault on a volume of its own, then a sync, an unmount and `fsck_hammer2`, and reads back what was
+answered for. All ran on `d67c5622`'s debug module; "not met" is a case whose block was not read again.
+
+| search | cases | sound | not met | bad |
+|---|---|---|---|---|
+| one block unreadable or changed, thirteen kinds of operation (`speed/r193/badblock/full-tip.out`) | 520 | 403 | 117 | 0; 9 before the third fault was fixed (`full1.out`) |
+| the same with 40 files moved just before (`speed/r193/bbdetail/moved-tip.out`) | 80 | 66 | 14 | 0 |
+| one or more allocations of a sync refused, then a power cut (`speed/r194/enospc/tip.out`) | 60 | 60 | 0 | 0 |
+| the same at the end of the sync (`speed/r194/half2/tip.out`, `tip2.out`) | 93 | 91 | 2 | 0 |
+| two `bulkfree` scans while no sync finds room (`speed/r194/bulkfree/tip.out`) | 18 | 18 | 0 | 0 |
+
+**The runs on the driver as it ships** (`d67c5622`). Predictions in `p8-notes/speed/r193/fleet/expected.md`, outputs in `fleet/run-a/` and `run-b/` for the
+job runner and in `refused/par/` (`z193-*`, `z193k-*`) for the rest:
+
+| set | result |
+|---|---|
+| 53 jobs of the job runner on the debug and KASAN kernels: the fixtures, a full volume, crash cuts, xfstests' crash and quick groups, slaves on one host and over TLS, the lease with two hosts and with three | all as predicted |
+| `refused-writes`, `growfs`, `compress`, `big-folio` on debug; the last three on KASAN | 0 failed |
+| `commit-group.sh`, steps and load | 83 checks on debug, 85 on KASAN, 0 failed |
+| the write recorder, KASAN: 35,696 writes replayed, the volume checked at each of 2,411 headers | 0 not sound |
+| a volume filled as an ordinary user, debug (`fleet/run-c/`) | 0 failures |
+
+The set ran once before on `0bbebd57`, where 51 of 53 read as predicted. One miss was the slave's fault above. The other was a report of the kernel's lock
+checker at a lock's name that another task was just writing, seen once, on a debug build alone; it did not come again (`run-b-0bbebd57/`, job `two`). No change was made for it.
+
+**Any request of the disk.** `script/fault-sweep.sh` failed the requests of the calling task only. Its new arm `disk` fails the n-th request to the volume whoever
+sends it, to the end of the `syncfs`: seventeen operations, 4 to 16 requests failed in each, 52 checks, 0 failed (`refused/par/sa4.out`). The module before
+20d6e5d9 fails it in `append` (`sa4-ki1.out`) and `rewrite` (`sa3-ki1.out`).
+
+**The reviews.** Six independent readings, one for each form of the change; each finding and what was done with it is in
+`p8-notes/speed/r193/*dispositions.md`. Four were right and changed the driver: an insert that is no fault of the tree stopped the volume; a snapshot
+took the state before a sync that had not committed; the scan's first guard saw the first half of a sync only; and an unmount said
+nothing of what it could not save, which the kernel log has now. Following the third led to the fault at the end of the sync. The sixth read
+the slave's exemption and `growfs`; no line changed for it (`speed/r194/copy/review-dispositions.md`). That line of the unmount had no reading.
