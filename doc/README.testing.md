@@ -179,7 +179,7 @@ shows that it can fail.
 | `inode-number.sh` | that a new file never gets the inode number of a file that exists. [steps](README.harnesses.md#inode-numbersh) |
 | `inode-set-algo.sh` | that a file's check or compression setting is used by the blocks written after it, and that an unknown one is refused. [steps](README.harnesses.md#inode-set-algosh) |
 | `seek-matrix.sh` | `SEEK_DATA` and `SEEK_HOLE` across a snapshot, a deduplicated copy and a hard stop, which a test inside one mounted volume cannot reach. [steps](README.harnesses.md#seek-matrixsh) |
-| `capabilities.sh` | every operation a Linux program may ask of a filesystem, about eighty, compared with the answers `doc/README.capabilities.md` gives. [steps](README.harnesses.md#capabilitiessh) |
+| `capabilities.sh` | every operation a Linux program may ask of a filesystem, over a hundred, compared with the answers `doc/README.capabilities.md` gives. [steps](README.harnesses.md#capabilitiessh) |
 | `xfstests.sh` | upstream xfstests on this driver, the tests named on its command line. The clone at `H2_XFSTESTS` is copied and never written to. [steps](README.harnesses.md#xfstestssh) |
 | `growfs.sh` | two mounted volumes grown from 1 GiB to 9 GiB, written past the old size and mounted again. [steps](README.harnesses.md#growfssh) |
 | `nfsd-export.sh` | a volume exported by a running `nfsd` and used through the export, the one path to the file-handle code that no system call takes. [steps](README.harnesses.md#nfsd-exportsh) |
@@ -203,6 +203,7 @@ shows that it can fail.
 | `hpanic-contain.sh` | that a device in error gets no more writes: what was synced before stays, and nothing later reaches the media. [steps](README.harnesses.md#hpanic-containsh) |
 | `sync-io-fault.sh` | one failed disk request during a synced write, by the kernel's own injector. [steps](README.harnesses.md#sync-io-faultsh) |
 | `fuzz-mount.sh` | puts mutated images through the mount path and, with `H2_FUZZ_WRITE=1`, the write path. [steps](README.harnesses.md#fuzz-mountsh) |
+| `header-refusals.sh` | makes each field the mount checks in a volume header wrong, one at a time, with its check codes right: every mount must be refused with the line for that field. [steps](README.harnesses.md#header-refusalssh) |
 | `bulkfree-badmap.sh` | damages one byte of the freemap: `hammer2 bulkfree` and a write there must be told, and the volume must unmount. [steps](README.harnesses.md#bulkfree-badmapsh) |
 
 ### The same volume on DragonFly

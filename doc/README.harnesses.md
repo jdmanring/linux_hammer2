@@ -51,9 +51,10 @@ memory and slab are printed before and after, so that growth shows in a long
 run.
 
 A cycle ends after a set count of writes. Each takes a 64 KiB block, so a cycle
-that ran by the clock would fill the volume. The count is half the volume at `H2_STORM_PEROP` bytes a write; a cycle that used more
-than its budget fails. `H2_STORM_SECS` ends a cycle early on a slow host, and
-`H2_STORM_CYCLES` sets how many are run.
+that ran by the clock would fill the volume. The count is half the volume at
+`H2_STORM_PEROP` bytes a write; a cycle that used more than its budget fails.
+`H2_STORM_SECS` ends a cycle early on a slow host, and `H2_STORM_CYCLES` sets
+how many are run.
 
 The output goes to `H2_STORM_LOG` as it arrives (`storm.log` in
 `H2_FIXTURE_DIR`), with the guest's kernel log beside it as `storm.klog`.
@@ -111,7 +112,7 @@ with `fail_alloc_after`.
 | a changed check setting | the setting is changed inside the write of one block (`check_hold_ms`) |
 | a truncation beside a store | the file is cut while a store through its mapping is held (`blockdirty_hold_ms`); no page past the new end may stay cached |
 | a cut into an unreadable block | the call must fail and the size stay |
-| names, links and counts | every allocation under a create, link, rename, remove and `pfs-delete` is refused in turn |
+| names, links and counts | 21 kinds of create, link, rename, remove and truncate, each with its first twelve allocations refused in turn, alone and with all that follow; a `pfs-delete` that was refused must work when asked again |
 | 300 long symbolic links | made beside a loop of syncs; each must read whole |
 | a device that turns to errors | a program that saves to an open file must be told, not killed, and the `sync` and the unmount must end |
 | a damaged index block | the sync must not write on it, and every file is there once its bytes are put back |
@@ -161,9 +162,11 @@ builds with one part of the fix taken out.
 Sets the check code or the compression of four files through
 `test/hammer2-ioctl-exercise.c -a` and writes 256 KiB to each. Zlib at level 9
 and SHA192 must be stored; compression method 9 and check algorithm 9 do not
-exist and must be refused with `EINVAL`. All files must read back equal after a
-remount. The control is a module without the refusal, which stores both unknown
-values and then puts the device in error.
+exist and must be refused with `EINVAL`. The first three
+files must read back equal after a remount, and a write and a `syncfs(2)` after
+the fourth must work. A fifth file is written while its compression is changed
+over and over, and must read back too. The control is a module without the
+refusal, which stores both unknown values and then puts the device in error.
 
 ### `seek-matrix.sh`
 
@@ -179,7 +182,7 @@ Other modes replace those three:
 |---|---|
 | `H2_SEEK_RACE=1` | truncates and writes back a file while a seek is held inside the driver, then compares the seek's two readers, a walk of the block tree and a scan, over a file of every shape; also damages an index block, which must answer `EIO` |
 | `H2_SEEK_RACE_WANT=inside` or `after` | makes the order of the truncation and the seek a check |
-| `H2_SEEK_TIME=1` | times seeks over sparse, dense, dirty and deep files, `H2_SEEK_TIME_N` of each, `H2_REPEAT` times |
+| `H2_SEEK_TIME=1` | times seeks over sparse, dense, dirty and deep files and one that is a hole, `H2_SEEK_TIME_N` of each, `H2_REPEAT` times |
 | `H2_SEEK_COLD=1` | times one `SEEK_HOLE` over a dense file with nothing cached on the guest or the host |
 | `H2_SEEK_CONTEND=1` or `gap` | times small writes alone and beside a loop of seeks |
 | `H2_SEEK_WINDOW=1` or `plain` | runs `test/hammer2-seek.c` on a mounted volume, with and without a debug build |
@@ -192,7 +195,7 @@ or microseconds. The timing modes belong on a release kernel
 ### `capabilities.sh`
 
 Asks one mounted volume for each operation a Linux program may ask of a
-filesystem, about eighty, and compares the answers with the table in the script.
+filesystem, over a hundred, and compares the answers with the table in the script.
 [README.capabilities.md](README.capabilities.md) is written from that table. An
 answer that differs fails, and so does a name that appears on one side only.
 
@@ -243,9 +246,10 @@ work, and the files must match their hashes. Four changes are synced before the
 last unmount, so that each header copy has been written: the new copies of a
 grown volume are blank until then, and libhammer2 0.5.0 stops on a blank one.
 
-Controls: a module that clears the header copies through the block buffer, whose
-first growth puts the device in error, and one that adds the growth to
-`total_size` whatever the version, whose version 1 volume does not mount again.
+Controls: a module that clears the header copies through the driver's own
+buffers, which end at the old size, so that the first growth puts the device in
+error, and one that adds the growth to `total_size` whatever the version, whose
+version 1 volume does not mount again.
 
 ### `nfsd-export.sh`
 
@@ -292,10 +296,10 @@ writer in one of five ways. FreeBSD's port runs the same cells on the
 
 `fsck_hammer2` reads the image, then each port mounts a copy for writing, reads
 every file, writes one more and syncs, and the results are checked again. The
-`transaction` numbers of all valid headers are printed, so that the `torn` cell
-shows which header was lost. A `sync` cell that never catches a task in the
-flush counts as could-not-run. On FreeBSD that cell always misses, because its
-flush runs in kernel threads.
+transaction number (`mirror_tid`) of every valid header is printed, so that the
+`torn` cell shows which header was lost. A `sync` cell that never catches a task
+in the flush counts as could-not-run. On FreeBSD that cell always misses,
+because its flush runs in kernel threads.
 
 `H2_CRASH_REPS` (2) repeats each cell; `H2_CRASH_CELLS` and `H2_CRASH_WRITERS`
 narrow a run. The FreeBSD guest is reached by the ssh alias `freebsd`, as a user
@@ -322,7 +326,8 @@ the tree that the file depends on, so the script asks whether that part is
 always complete. `H2_ARM` picks the arms, `H2_KO` a debug build.
 
 - **`steps`** makes one chosen change, syncs one file, and reads a copy of the
-  image as it stands at that moment. The table lists the steps.
+  image as it stands at that moment. The table has examples, and the comment at
+  the head of the script lists every step.
 - **`load`** has tasks `fsync` eight kinds of change beside tasks that only
   create files (`test/commit-group.c`), destroys the guest at a moment that
   moves from round to round, and looks for everything that was acknowledged.
@@ -386,8 +391,8 @@ Both PFSes are mounted again, three more files are removed while open, and
 `ROOT` is asked for three bulkfrees. The 26 must be gone and their space free;
 the three open files must still read, also after 200 MiB is written over the
 freed space. The controls are the driver before the change, which leaves the 26,
-and one without the test for an inode in memory, which takes the blocks of the
-open files.
+and one without the two tests for an inode in memory, which takes the blocks of
+the open files.
 
 ### `ahead.sh`
 
@@ -396,9 +401,9 @@ from it, and hands out the rest from memory. This script asks whether that costs
 more than space for a while. The power is cut with segments taken: every file
 saved before must be whole, and a bulkfree must free the rest. After a clean
 unmount, which gives segments back, the next bulkfree must find fewer than 200
-blocks to free. Writing and removing one file six times must not lower the free
-count, and 900 MiB of data and 3,000 small files written afterwards must read as
-written. It takes a debug build.
+blocks to free. Writing and removing one file six times must leave the free
+count within 2 MiB, and 900 MiB of data and 3,000 small files written afterwards
+must read as written. It takes a debug build.
 
 ### `unnamed.sh`
 
@@ -513,6 +518,20 @@ The images are changed under `/var/tmp/hammer2-fuzz`, because libvirt takes
 ownership of a file it attaches. The guest is started only under
 `H2_FIXTURE_START=1`.
 
+### `header-refusals.sh`
+
+Each field that the mount checks in a volume header, made wrong one at a time. A
+random change to a header is stopped by the check code first, so `fuzz-mount.sh`
+never reaches these checks; here the check codes are made anew after each change.
+
+There are four disks: a volume of format version 1, one of version 2, and one of
+version 2 on two disks. For each of the 37 cases the guest writes the changed
+header, mounts, and puts the header back. A case is met only if the mount failed
+and the kernel printed the line that belongs to that field. The unchanged headers
+go through the same steps at the start and at the end, and must mount: a header
+the script got wrong would otherwise be refused each time, and every case would
+look met. `--cases` prints the list and starts nothing.
+
 ### `bulkfree-badmap.sh`
 
 Fills 5 GB of an 8 GiB volume, so that its freemap has an index block, changes
@@ -605,9 +624,9 @@ Removing a file frees nothing in HAMMER2. A bulkfree scan does, in two passes:
 the first marks a block that nothing refers to, the second frees it if it is
 still unreferenced. The script writes `H2_BF_MB` files of 1 MiB, removes them,
 runs `hammer2 bulkfree` twice and reads the free space after each step. The free
-space must not move at the removal, or the scan is not what is measured.
-DragonFly then runs one pass of its own, which should find nothing left to free
-of the first set.
+space must stay as it was at the removal (a quarter of the set is allowed for),
+or the scan is not what is measured. DragonFly then runs one pass of its own,
+which must find less than a quarter of the set left to free.
 
 ### `throughput.sh`
 
@@ -678,7 +697,8 @@ in the root, and `script/h2-dangling.py` reads every snapshot taken there.
 | `snapfsync` | syncs the root while a snapshot copies it (`snapshot_hold_ms`) |
 
 The `tree` kind moves two directories so that the moves are only valid in one
-order; a sync that takes the second alone leaves five inodes nothing leads to.
+order; a sync that takes the second alone leaves a loop of directories that
+no path reaches.
 It takes a debug build.
 
 ### `ioctl-remote.sh`
@@ -730,15 +750,16 @@ both volumes must be clean by `fsck_hammer2`.
 | 1 | a SLAVE alone: its thread runs passes and stops at an unmount and at `pfs-delete` |
 | 2 | a SLAVE is made after its MASTER has files; the first pass copies them |
 | 2c | files are replaced and removed on the MASTER alone while the SLAVE is away |
-| 3 | the MASTER changes with the SLAVE present, and 20,000 files are written through the cluster |
+| 3 | files are changed, made, renamed and removed on the MASTER with the SLAVE present |
 | 3c | the audit of a pruned pass, under `H2_AUDIT` |
-| 4 | 20,000 files are written with the SLAVE away, so that a pass is long enough to interrupt; the MASTER is changed inside that pass, which must copy the state its snapshot holds; then the SLAVE is unmounted in the middle |
+| 4 | 20,000 files are written through the cluster, then 20,000 more with the SLAVE away, so that a pass is long enough to interrupt; the MASTER is changed inside that pass, which must copy the state its snapshot holds; then the SLAVE is unmounted in the middle |
 | 5 | the SLAVE returns; the thread finds its target, copies the rest and deletes the target |
 | 6 | under `H2_CRASH=1`: the guest's power is cut in the middle of a pass, both images are read, and the restarted guest must finish the copy |
 
-Every run also checks that an idle MASTER costs only idle passes, that no pass
-runs out of rounds, that no snapshot of a pass is left over, and that kmemleak
-finds nothing.
+Every run also checks that an idle MASTER costs only idle passes (not after the
+changes `delete` and `rename` below), that no pass runs out of rounds, that no
+snapshot of a pass is left over, and that kmemleak finds nothing. With
+`H2_SYNC_SNAPSHOT=0` the checks of the snapshots are left out.
 
 **Faults and stops**
 
@@ -783,8 +804,8 @@ whose time, scans and memory are printed.
 
 Most of these need `H2_LOCKDEBUG=1`, or an `H2_KO` built that way, and are
 could-not-run without it. `H2_DEBUG` is the module's print mask, `H2_RESUME_SECS`
-the limit of phase 5, and `H2_RUN_TIMEOUT` the limit of the run: at least 3000 s
-for the plain run.
+the limit of phase 5, and `H2_RUN_TIMEOUT` the limit of the run in seconds (600,
+or 14,400 with `H2_PASS_TREE`; four times that on a KASAN kernel).
 
 `--selftest` needs no guest and runs first in every run. It counts each log
 pattern of the script over sample lines and compares each sample with a print in
@@ -807,7 +828,7 @@ its sum was taken and must fail.
 | `H2_QUORUM_SEEKVOTE=1` | builds the debug module and tests the harder cases below |
 | `H2_QUORUM_CONTEND=n` | times a write beside a loop of seeks on a file of n MiB |
 | `H2_QUORUM_RULE_MS=m`, `H2_QUORUM_SPLIT=1` | a limit for that time, and the same with one block the MASTERs disagree on |
-| `H2_QUORUM_REFUSE=1` | refuses one MASTER an allocation where the other has room, for files that grow and files that are removed; needs `H2_KO` |
+| `H2_QUORUM_REFUSE=1` | refuses one MASTER an allocation where the other has room, for files that grow and files that are removed; its control is a module from before the change, named by `H2_KO` |
 | `H2_QUORUM_IDLE=n` | keeps the cluster mounted n seconds more |
 
 The cases under `H2_QUORUM_SEEKVOTE=1`:
@@ -843,8 +864,9 @@ The plain run tests:
 - the remote read: listing a directory, looking up a name, reading and mapping a
   file, each compared with what the guest itself reads, and a peer that stops
   taking answers;
-- what must be refused: a pipe, a changing command, a cluster that is not
-  mounted, and every bad combination of TLS settings.
+- what must be refused: a pipe, an unconnected socket, a command that would
+  change the volume, a cluster that is not mounted, and every bad combination of
+  TLS settings.
 
 | variable | what it does |
 |---|---|
@@ -1070,8 +1092,9 @@ be missing, but the MASTER must go on working and a remount must start it. The
 log line `cannot start thread` proves that the fault landed there.
 
 The fault is aimed by the kernel's `failslab` at the address range of one
-function. Three settings matter: `ignore-gfp-wait=N`, because the default skips
-this allocation; the range taken from the built module's own symbol table; and a
+function. Four settings matter: `ignore-gfp-wait=N`, because the default skips
+this allocation; `task-filter=Y`, so that only the program that starts the
+thread is failed; the range taken from the built module's own symbol table; and a
 large `times`, since a budget of one is used up by other allocations first.
 
 ### `sync-empty-base.sh`
@@ -1292,8 +1315,9 @@ the guest's log and runs one such script:
 
 ## Test programs
 
-[What each test program is compared with](README.testing.md#what-each-test-program-is-compared-with)
-lists the reference for each. A program with a section here needs more than that.
+[What each test program is compared
+with](README.testing.md#what-each-test-program-is-compared-with) lists the
+reference for each. A program with a section here needs more than that.
 
 ### `test/hammer2-seek.c`
 
