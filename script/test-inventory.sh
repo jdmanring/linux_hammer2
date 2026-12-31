@@ -1480,17 +1480,17 @@ rm -f "$leak_forms"
 	echo "       provenance check above read nothing"
 	fail=$((fail + 1)); }
 
-# Every module parameter has its row in doc/PARAMETERS.md, and every name in the
+# Every module parameter has its row in doc/PARAMETERS.md or PARAMETERS_DEBUG.md, and every name in the
 # first cell of a row there is a parameter: 74 of the 137 had none before it.
 params=$(command grep -hoE 'module_param(_named|_named_unsafe|_cb|_string)?\([a-z0-9_]+' src/sys/fs/hammer2/*.c | sed 's/.*(//' | sort -u)
-rows=$(sed -n 's/^| \(`[a-z0-9_`, ]*`\) |.*/\1/p' doc/PARAMETERS.md | tr -d '` ' | tr ',' '\n' | sort -u)
+rows=$(sed -n 's/^| \(`[a-z0-9_`, ]*`\) |.*/\1/p' doc/PARAMETERS.md doc/PARAMETERS_DEBUG.md | tr -d '` ' | tr ',' '\n' | sort -u)
 nparam=$(printf '%s\n' "$params" | command grep -c .)
 [ "$nparam" -gt 0 ] || { echo "  FAIL src/: no module parameter found, so none was checked"; fail=$((fail+1)); }
 for p in $params; do
-	printf '%s\n' "$rows" | command grep -qx "$p" || { echo "  FAIL $p: a module parameter with no row in doc/PARAMETERS.md"; fail=$((fail+1)); }
+	printf '%s\n' "$rows" | command grep -qx "$p" || { echo "  FAIL $p: a module parameter with no row in doc/PARAMETERS.md or doc/PARAMETERS_DEBUG.md"; fail=$((fail+1)); }
 done
 for p in $rows; do
-	printf '%s\n' "$params" | command grep -qx "$p" || { echo "  FAIL doc/PARAMETERS.md: $p is no module parameter of src/"; fail=$((fail+1)); }
+	printf '%s\n' "$params" | command grep -qx "$p" || { echo "  FAIL doc/PARAMETERS*.md: $p is no module parameter of src/"; fail=$((fail+1)); }
 done
 
 # The operator documents exist and doc/README.md, the index, links each. This check sat

@@ -20,8 +20,8 @@ DragonFly BSD operating system.
 
 All of this works in our tests, but those ran only in virtual
 machines. Do not keep your only copy of a file on it. There is no package yet,
-so you build it yourself. Versions count development steps: 1.0 does not mean
-that it has years of use behind it. Use the newest state of `main`, as the steps
+so you build it yourself. The last number of the version goes up with every finished
+change, and 1.0 does not mean that it has years of use behind it. Use the newest state of `main`, as the steps
 below do: the version is in the top row of [CHANGELOG.md](CHANGELOG.md), and tags
 are rare and old. This is an independent project, not part of DragonFly BSD.
 

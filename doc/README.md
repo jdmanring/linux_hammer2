@@ -12,7 +12,7 @@ Making, mounting and repairing volumes.
 |---|---|
 | How is a volume made, mounted, snapshotted, replicated and checked? | [USER_GUIDE.md](USER_GUIDE.md) |
 | What does a line of the kernel log mean, and what is to be done? | [KERNEL_MESSAGES.md](KERNEL_MESSAGES.md) |
-| Which settings does the module have, and what does each do? | [PARAMETERS.md](PARAMETERS.md) |
+| Which settings does the module have, and what does each do? | [PARAMETERS.md](PARAMETERS.md); those that only the tests use: [PARAMETERS_DEBUG.md](PARAMETERS_DEBUG.md) |
 | What does a word mean: PFS, chain, freemap, lease, gate? | [GLOSSARY.md](GLOSSARY.md) |
 | What works, what works with a caution, and what is missing? | [WHAT_WORKS.md](WHAT_WORKS.md) |
 | What can an operator enable today, and what are the limits? | [CAPABILITIES_MATRIX.md](CAPABILITIES_MATRIX.md) |
@@ -33,6 +33,7 @@ Start with ARCHITECTURE.md.
 | question | file |
 |---|---|
 | How is the DragonFly source carried, where is the shim boundary, and which symbols does a first reading start from? | [ARCHITECTURE.md](ARCHITECTURE.md) |
+| In which source file is behavior X, `fsync` for example? | [ARCHITECTURE.md](ARCHITECTURE.md#where-a-first-reading-starts) for an operation, [PARAMETERS.md](PARAMETERS.md#read-and-change-one) for a setting |
 | What does the stack look like at a glance, from the VFS to the block layer? | [ARCHITECTURE.md](ARCHITECTURE.md) (the diagram), [IO_MODEL.md](IO_MODEL.md) (DIO detail) |
 | What does the DIO layer do on Linux, and which sizes are the format's? | [IO_MODEL.md](IO_MODEL.md) |
 | What did this port change in one carried file, and why? | [PORT_DIFFERENCES.md](PORT_DIFFERENCES.md) |
@@ -90,6 +91,7 @@ Kept as it was written. None of these pages says what holds today.
 | question | file |
 |---|---|
 | What was measured, when, with what, and what did it find? | [history/verification-record.md](history/verification-record.md) |
+| Can a stranger work from these pages, and who tried? | [reports/documentation-2026-12-31.md](reports/documentation-2026-12-31.md) |
 | How were the cluster's parts built, and which run read each? | [history/cluster-build-up.md](history/cluster-build-up.md) |
 | How did each test come to be, and what was wrong with it? | [history/testing-notes.md](history/testing-notes.md) |
 | Which counts is each script judged by, and what did it read on the way? | [history/harness-notes.md](history/harness-notes.md) |

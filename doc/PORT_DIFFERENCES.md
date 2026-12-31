@@ -77,11 +77,11 @@ What was added for a cluster:
   `hammer2_link_binds_key()` read it.
 - **Skipping unchanged subtrees** (lever 2): the threshold in the scanall XOP,
   the lookup and next that skip, their count of ranges and
-  `hammer2_sync_prune`; `struct hammer2_snapgen`, which the snapshot fills for
-  the pass, with its refusal bits; the latch on the device that a failed flush
-  sets; `pfs_attach[]` beside `pfs_hmps[]`, the number of each attachment; and
-  the generation a thread adopted last, with the two attachments it was
-  adopted under.
+  `hammer2_sync_prune`. `struct hammer2_snapgen`, which the snapshot fills for
+  the pass, with its refusal bits. The latch on the device that a failed flush
+  sets. `pfs_attach[]` beside `pfs_hmps[]`, the number of each attachment; and
+  the generation a thread adopted last, with the two attachments it was adopted
+  under.
 - **The lease:** the grant, the promise, the client and the election are
   declared, with a flag on the PFS that keeps one election at a time. The PFS
   holds the holder's renewal clock, the key serial on which a member last
@@ -839,7 +839,7 @@ them all):
   `lease_persist_hold_ms`, `lease_elect_hold_ms`, `lease_renew_hold_ms`,
   `lease_p3_hold_ms`, `lease_rec_lost`, `fail_lease_at`; `fail_cache_flush`
   and `inum_seed`.
-  [PARAMETERS.md](PARAMETERS.md#parameters-of-a-debug-build) says what
+  [PARAMETERS_DEBUG.md](PARAMETERS_DEBUG.md) says what
   they do.
 
 ## `hammer2_strategy.c`

@@ -364,7 +364,7 @@ Leave these alone; a script sets them for itself: `H2_LAT_COPY`, `H2_NC_COPY`,
 
 A module built with `HAMMER2_LOCKDEBUG=1` has parameters that stop it at one point or
 make one step fail. The scripts set them.
-[PARAMETERS.md](PARAMETERS.md#parameters-of-a-debug-build) lists each with its default,
+[PARAMETERS_DEBUG.md](PARAMETERS_DEBUG.md) lists each with its default,
 what it does and the scripts that use it.
 
 ## Write a test

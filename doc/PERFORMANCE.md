@@ -70,7 +70,9 @@ On a virtual disk held to 100 MB/s, version 1.0.192, 2026-12-30, three rounds
 | | files a second, with the `sync` | 15,330 | 17,630 |
 | | the longest wait of a file | 1.67 to 1.71 s | 0.15 to 0.17 s |
 
-`syncfs` three times in turn while programs write, version 1.0.191, one run a row; the
+## How long a `sync` takes
+
+Seconds for each of three `syncfs` calls in turn while programs write, version 1.0.191, one run a row; the
 longest single write of the programs is in brackets ("A save that waits for its own file, and a
 `sync` that ends"):
 
