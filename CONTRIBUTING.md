@@ -37,8 +37,8 @@ merge finds it. `doc/PORT_DIFFERENCES.md` lists the edits made so far.
 sending a patch that converts `return (x);` to `return x;`. The whole tree
 converts at once, at submission, or not at all.
 
-**Every new check comes with the run that showed it failing**, recorded in
-`doc/README.testing.md`. A check that nobody has seen fail may not
+**Every new check comes with the run that showed it failing**, named in the
+commit message. A check that nobody has seen fail may not
 test anything.
 
 **Every change comes with the gate that would have caught it.** There are
@@ -48,7 +48,7 @@ and `test-checkpatch.sh` need the kernel of record, and each reports
 COULD-NOT-RUN without what it needs. `test-absence.sh`
 exists because that rule was kept for code and not for prose. `test-shim.sh`, `test-ccms-lock.sh`, `test-transport.sh`, `test-syntax.sh` and
 `test-absence.sh` carry built-in controls that must fail on every run; the others buy the same assurance
-differently, and `doc/README.testing.md` says how for each. A patch that
+differently, and `doc/README.harnesses.md` says how for each. A patch that
 changes behavior with no way to observe the change is hard to review and
 harder to keep.
 

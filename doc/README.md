@@ -88,6 +88,7 @@ Kept as it was written. None of these pages says what holds today.
 |---|---|
 | What was measured, when, with what, and what did it find? | [history/verification-record.md](history/verification-record.md) |
 | How were the cluster's parts built, and which run read each? | [history/cluster-build-up.md](history/cluster-build-up.md) |
+| How did each test come to be, and what was wrong with it? | [history/testing-notes.md](history/testing-notes.md) |
 | Which designs of the cluster protocol were tried and refused, and why? | [history/cluster-note-reviews.md](history/cluster-note-reviews.md) |
 | What is not verified, what is not measured, and what is missing before a root filesystem? | [readiness-audit-2026-09-25.md](readiness-audit-2026-09-25.md) |
 | What did the lockdep report of the full-volume defect look like? | [enospc-lockdep.txt](enospc-lockdep.txt) |

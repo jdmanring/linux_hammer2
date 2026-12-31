@@ -2869,7 +2869,7 @@ two masters' media different, under whatever protocol the later note
 settles, and the controls for that protocol's mechanisms are that
 note's to name. The CRC control is `cluster-dmsg.sh`'s; every stage 2
 control after it is `cluster-wire.sh`'s since 2026-10-26, one per run,
-each mode named in `doc/README.testing.md`.
+each mode named in `doc/README.harnesses.md`.
 
 **The marked lines stages 1 and 2 add to carried files**, so the XXX
 table in `doc/README.status.md` can be read against them: in

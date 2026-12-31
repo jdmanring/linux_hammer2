@@ -1180,7 +1180,7 @@ The decision, split by which half the code is in:
   written file reached the `hpanic` in `hammer2_io_alloc()`, the guest
   printed the panic and sat in it with `kernel.panic` at 0, nothing
   reached its disk, and the message existed only because the serial
-  console had been turned on for that run. `doc/README.testing.md`
+  console had been turned on for that run. `doc/history/testing-notes.md`
   records the capture.
 
 ### The design behind the DEFER
@@ -1208,7 +1208,7 @@ helper's debug hook. Two classes by what can reach them:
   and the dedup data offset are all read from media, so a corrupt
   image reaches them. `fuzz-mount.sh` with `H2_FUZZ_WRITE=1` mounts
   each mutated image read-write and writes into it; the first fifty,
-  read 2026-09-07 in `README.testing.md`, reached none of them, thirty
+  read 2026-09-07 in `README.harnesses.md`, reached none of them, thirty
   of the forty that mounted refusing every write at the freemap check
   before any of these sites.
 - **From memory only.** "no room" after a scan that found room, the
@@ -1283,7 +1283,7 @@ the flush's error, which a fault in a void site cannot set, so the
 unmount's own syncs wrote a header pointing at a freemap leaf whose
 content had been refused, and `fsck_hammer2` reported the check; the
 header write now reads the device bit too. Both are read in the
-runs recorded in `README.testing.md`.
+runs recorded in `README.harnesses.md`.
 
 The deferral this section carried, `DEFER(every hpanic site has an
 error its caller propagates)`, was lifted by that reading on

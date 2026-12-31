@@ -7,7 +7,7 @@ the count each step is judged by, the control that shows the check can fail,
 and the conditions under which a run answers could-not-run. Open it at the
 heading of the script you are changing or whose output you are reading. A
 variable is explained here, in the comment at the head of the script, or in
-the table "The variables no other section names" of README.testing.md.
+the table [Variables](README.testing.md#variables) of README.testing.md.
 
 A name such as `H2_LEASE=<cell>` is an environment variable of the script. A
 name ending in `_hold_ms` is a parameter of the module's debug build that
@@ -307,6 +307,98 @@ control that a message with no reason must fail the vocabulary and one with
 a reason must pass. `H2_REVERT_MIN`, `H2_REVERT_DEPTH`, `H2_REVERT_WINDOW`
 override the threshold, the depth and the window
 
+## `test-fixtures.sh`
+
+`script/test-fixtures.sh` mounts kept images and compares every file on them
+with its checksum. It builds the module, starts the guest
+if it is not already running, attaches each image in `H2_FIXTURE_DIR`
+whose manifest is committed under `test/fixtures/`, mounts it read-only by
+the label the manifest names, and compares every file with `md5sum -c`.
+
+The manifests are here and the images are not, because an image is 2 to 8
+GiB and fully allocated while the manifest is the part that constitutes
+the claim. `f5.manifest` holds the checksums DragonFly itself reported
+before unmounting, which is the only form that measurement can be kept in:
+regenerating them on Linux would compare this module against itself.
+
+Each manifest also records the on-media block count for every file, which
+`i_blocks` carries, and the gate compares those too. A `# link target
+relpath` row records a symlink, which `md5sum` follows and so never reads;
+the gate compares `readlink` against it. That is an assertion
+about the fixture rather than about the code: a set of matching checksums
+cannot tell you that an image still holds compressed blocks, so an image
+regenerated without compression would pass every checksum while the
+compressed path silently stopped being exercised. What the counts do not
+distinguish is one compressor from another, `f3` at LZ4 and `f4` at ZLIB
+reporting the same numbers because both compress below the smallest
+allocation; the floors run before either decoder existed are what
+established which image is which.
+
+It also exercises the ioctl surface on every image that verifies, through
+`test/hammer2-ioctl-exercise.c`, which the gate compiles statically here
+and runs on the guest twice: once as root and once under `setpriv
+--reuid=65534`. The program includes the driver's own `hammer2_ioctl.h`
+rather than copying the command numbers, so a renumbered command breaks
+its build instead of passing against a stale constant, and it prints one
+`label value` line per call which the gate compares literally. Ten
+results per image, a hundred over the fixture set.
+
+It covers the read-only subset and says so in the summary line. The
+fixtures are attached read-only on purpose, so snapshot creation, PFS
+create and delete, growfs and bulkfree cannot be reached from it and
+stay hand-verified on a guest; "the ioctls are gated" would otherwise
+stand for commands nothing here runs. One snapshot create does run, from
+
+module takes from a caller's snapshot flags, below. What it does cover is the version,
+PFS and inode queries, the super-root scan, the volume list, and three
+refusals: an unknown command under HAMMER2's own type letter, a command
+belonging to another driver, and a zero-size command, which is reachable
+only as root because the entry point checks the capability before the
+size.
+
+`test-fixtures.sh` carries a negative control per image rather than only in
+the selftest. After a manifest verifies, one hash in it is altered and the
+same mount is compared again, which must fail. Without that, an empty sums
+file, a silent `md5sum` and a mount that landed somewhere else all read as
+a pass.
+
+It leaves the machine as it found it: what it attached is detached, and
+the guest is shut down only if the gate started it. It will not start one
+unless `H2_FIXTURE_START=1` says so, since a guest takes 4 GiB of memory. `H2_FIXTURE_MODARGS` is handed to the guest's
+`insmod`; `H2_FIXTURE_MODARGS=io_buf_only=1` reads every fixture
+through the block buffer the DIO layer otherwise takes only when the
+page cache cannot make a 64 KiB folio, so that path is read by the same
+manifests as the page cache path rather than waited for.
+
+The module has one build-time control of its own, never installed.
+`make HAMMER2_FOLIO_CONTROL=1` produces a module whose mount-time
+folio-size check asks for twice what the kernel offers, so it must
+refuse every mount and name both numbers. Build, load on the guest,
+run, read `dmesg`. A second control, `HAMMER2_RW_EXPERIMENT`, lifted
+
+and `f11` exists to hold hard links, a setuid bit, an owner and a 0750
+directory. The ten the gate mounts are `f11`, `makefs`
+output, `makefs` at LZ4 and at ZLIB, the boundary tree, media DragonFly
+wrote at its LZ4 default, media DragonFly wrote after `hammer2 setcomp
+zlib` on the mount root, a device carrying two PFSes of which the gate
+mounts `ROOT`, and two copies of the LZ4 image altered on purpose: `f9`
+with one data byte flipped, whose manifest carries `# corrupt
+random128k.bin` and whose other files must still verify. Before the gate
+reads the corrupt file, `hammer2-seekprobe corrupt` asks it SEEK_DATA and
+SEEK_HOLE at every block, each answering that block and the size, and its
+read must fail EIO. Each page of the file is then read alone with the
+cache as those reads left it: a block must refuse on every page or on
+none, and at least one block must refuse, since a read that fails at a
+window's first folio could leave the block's other folios up to date.
+The other is `f10`, with
+one volume-header bit flipped, whose manifest is `# refuse` and no file
+rows. `f8`, the installed DragonFly root, has no manifest here: it is
+
+The gate starts its guest only when no other domain is running, since
+each holds 4 GiB and the host is shared with other sessions' benches;
+`H2_FIXTURE_SHARE=1` overrides that. It attaches one image at a time,
+always as `vdb`, and releases it before the next.
+
 ## `test-enospc.sh`
 
 - a volume filled as root or as a user, what it kept and what each writer
@@ -331,6 +423,134 @@ override the threshold, the depth and the window
   until the volume refuses it, which may leave at most 8 MiB free above
   root's margin, since a refusal judged by the page cache's count of whole
   dirty folios answers that the volume is full with tens of MiB free
+
+### The fill, and the faults it can make
+
+`script/test-enospc.sh` fills a 2 GiB volume until the first write fails,
+calls `sync(2)`, and reads `debug_locks` on both sides of each step. The
+circular lock dependency it was written to reproduce is fixed, so is
+the fault that left the module unremovable after a fill, and so is the
+held lock freed during the fill that it captured whole once it kept its
+log. It records what `fsync(2)` on the last written file and
+`syncfs(2)` on the volume return after the fill, with the error text
+kept, because an exit status of 1 from a missing path and one from a
+failed sync read the same. It hashes every file as it writes it, off
+the volume, drops the page cache after the sync and checks every file
+from the media, printing the intact and damaged counts together so a
+check that read nothing cannot pass as one that found nothing wrong;
+that check is what found a fill losing nearly all of itself.
+Before the fill, on the volume with room, it remounts read-only with
+the folios of a shared mapping dirty: a file made and synced, written
+through the mapping (`test/hammer2-mmap-exercise.c`, mode `nosync`) and
+released with no `msync`, then `mount -o remount,ro`, and the completed
+writes of the guest's device counted over 5 s with the flusher's expiry
+and interval at one second, which must read 0; the same window read
+first on a second file with no remount must see a write, or the zero
+proves nothing.
+`H2_ENOSPC_FILES=n` caps the fill short of full, which is the control:
+a volume with room must read back everything it accepted, or the check
+is what is broken. Free space is read after the sync, because the write
+path refuses a fill while statfs still shows the space its dirty pages
+will take; the free count is printed beside it, since statfs subtracts
+the whole reserve and reads zero for anything under a twentieth of the
+volume. Around that sync it reads the freemap's two allocation
+counters, the bytes handed out for data and for everything else,
+which the module exports as `alloc_data_bytes` and `alloc_meta_bytes`,
+and after it prints the last refusals the write entry put in the
+debug log, each with the free count and the dirty bytes it judged by,
+the module's debug prints being on for the run; what the sync took
+against what the count promised is read from those lines, beside the
+count of data blocks given new media, the blocks filled around a
+folio smaller than the block, the block folios the write entry could
+not allocate, and the guest's free pages by order. The image
+of a failed run is kept beside the next run's as `enospc.img.failed`,
+since its freemap, read on the host with `hammer2 freemap`, is what a
+loss is diagnosed from. After the fill it writes 128 KiB through a shared mapping of
+a file sized while there was room, with `test/hammer2-mmap-exercise.c`
+in its `existing` mode, and 128 KiB through `write(2)` into another
+such file. Each write fault prints its verdict with the folio's size,
+the dirty count it was judged on, the free count and the reserve, and
+the run fails unless every verdict is the reserve's on those numbers,
+the exerciser's exit is the last one's, and a store that completes
+has admitted folios summing to its 128 KiB, since each folio is
+judged once; a refusal at the fault is a `SIGBUS`, 135 from the
+guest's shell. The fill ends in 64 KiB
+pieces, which leaves less than the write's 128 KiB above the
+threshold and can leave more than the single page a fault charges, and
+the cheap dirty count leaves out fewer than `WB_STAT_BATCH` pages per CPU,
+the mapping's own among them. The counter's error is
+`2 * nr_wbs * nr_cpu_ids * WB_STAT_BATCH` pages and grows with the CPU
+count, so on a machine with many CPUs it can exceed root's half reserve
+on a small volume; the gate therefore judges near-threshold verdicts on
+the exact sum, which walks every counter and is taken only near the
+threshold, so an admission inside the error is overturned. Before the
+exact sum, on the one-sided check, the mapping was admitted where
+`write(2)` was refused on some runs: one of the 42 runs kept before the
+check changed, at `05ea2e05`, 62260 bytes above root's threshold, and
+without the sum a pinned burst on every CPU was admitted 527564 bytes
+into root's half reserve in three rounds. The check now requires the
+mapping's refusal wherever `write(2)`'s is, and its admission nowhere
+the exact sum refuses one. The reserve refuses a user with twice
+the free space it refuses root at, so `H2_ENOSPC_USER=1` runs the fill
+and both probes as `nobody` under `setpriv`, `H2_ENOSPC_MODARGS` is
+handed to the guest's `insmod` so `io_buf_only=1` puts the whole fill
+through the DIO layer's block buffer and its bio writes, and, with
+`H2_LOCKDEBUG=1`, `fail_alloc_after=N` has the freemap allocator refuse
+every allocation past the Nth, which is how the paths behind an
+allocation failure are run now that the reserve keeps a fill from
+reaching one, `fail_alloc_count=M` bounds that to M refusals, after
+which the knob clears itself, `fail_alloc_seen` is the allocator's running
+count, which advances only while the knob is set and is written to begin a
+count again, so that a harness refuses the k-th allocation of one call
+alone, `fail_alloc_dev` is the `st_rdev` of the one device that counts and
+refuses, 0 for all, and `limit_dirty_inodes` is the count of unwritten inodes at which a
+call that changes something waits for the syncer, sized from memory at load
+and lowered by `refused-writes.sh` to put that wait beside a refused sync;
+that build prints every chain still allocated at the
+unload, with its type, key, references, flags and parent; `debug_hpanic=1`
+has the mount helper call `hpanic` so the fault path is exercised on
+demand, and `debug_hpanic=2`, on the same debug build and writable
+after loading under `/sys/module/hammer2/parameters/`, has `sync_fs`
+call it on the second call after the knob is set, which is the first
+`sync(2)` once the knob is set after an earlier sync, so what that
+earlier sync wrote is on the media and what comes after the fault is
+not: `script/hpanic-contain.sh` is that reading, twenty files synced,
+the knob set, twenty more written, a hard stop, `fsck_hammer2` on the
+host and the two counts at a remount, run once with the knob and once
+with `H2_KNOB=0` as the control, and on 2026-09-07 it read 20 and 0
+with the knob and 20 and 20 without; `debug_hpanic=3` fires once from
+`hammer2_base_insert` on the next block-table insert, and the same
+script with `H2_KNOB=3` is the acceptance reading for the returning
+`hpanic`: the guest pauses after its first sync so the host can copy
+the image, then the knob, one file, a `sync` that must fail with
+`EIO`, a create that must be refused, the mount options, `umount` and
+`rmmod`, the device hashed through `O_DIRECT` before and after, the
+log counted for `BUG`, oops and `WARNING` after the unload, the one
+warning being `hpanic`'s own and a second failing the run, as one
+does in either hard-stop run on the boot after the stop, and the host
+names each 64 KiB block that differs from its copy; `H2_ACCEPT_CONTROL=1
+H2_KNOB=0` runs that sequence without the fault. On 2026-09-07 the
+reading was `EIO`, refused, `ro`, 0, 0, identical, `fsck_hammer2`
+clean and no block changed, against the control's 0, 0, `rw`, five
+blocks changed; the two runs before it, which read the device
+changed and the freemap leaf's check bad, are what found the block
+device's own writeback and the header write, recorded in
+`README.porting.md`; and every run reads both
+thresholds after the sync with one 64 KiB write as the user and one
+as root: the user is refused in either mode, root is accepted after a
+user's fill and refused after its own, and a run where root reads the
+same either way has one threshold where the driver claims two. The
+readings sit after the sync because the refusal counts dirty pages,
+and writeback between two writes moves that count by more than the
+gap between the thresholds; after the sync the pages are allocated
+blocks and what is free is under the fill's threshold plus one step.
+They take fresh names: the first run reused the name the refused
+user write had left behind, and the guest's `fs.protected_regular`
+had the VFS refuse root that open, `EACCES` on a file another user
+owns in a sticky world-writable directory, which read as the reserve
+refusing root. Every run prints the source hash it was built from,
+with a dirty mark.
+`doc/history/verification-record.md` carries the account.
 
 ## `refused-writes.sh`
 
@@ -382,6 +602,608 @@ that changes a name, a size or a count.
 Last, a create that is refused its name, or a link its target, is held with
 the directory locked (`noname_hold_ms`) while a `sync` starts, twelve times,
 and both must end
+
+### Its first parts, with their controls
+
+`script/refused-writes.sh` takes the same two and a debug module, since it
+turns `fail_alloc_after`. Three parts, each with its control in the module from
+before the change. `test/grow-race.c` grows 5000 small files by `truncate(2)`
+and by `fallocate(2)`, alone and beside a writer, and counts those that read
+back as zeros. Files with no check codes, and files written in emergency mode,
+are rewritten with the bytes of another file and both are read from the media.
+A copy that took no room is rewritten whole in emergency mode after a remount,
+and the file it was copied from must read as before; the control, the module
+before the change, leaves that file failing its check codes.
+A file made with no check codes is then given the bytes of another with the
+debug hold `check_hold_ms` open in its first block's write, and its setting is
+changed to a check inside the hold; the file is written again after a remount
+and the other file must still read. The control, a module that reads the
+setting a second time after the hold, shares the block under a name that says
+it has no check code, and the second write leaves the other file unreadable and
+the volume failing `fsck_hammer2`.
+A second copy is rewritten in emergency mode with every allocation refused
+(`fail_alloc_after`), which is where the rewrite would fall back to writing in
+place: its sync must fail and the file it was copied from must read as before.
+The control, a module with the test for a shared block taken out at that
+fallback alone, reports the sync done and leaves the other file failing its
+check codes. The step before it reads the kernel's count of emergency mode's
+enabling beside what its copy took, so a rewrite made with the mode off cannot
+pass for one made with it on.
+A file of two blocks is then stored into through a mapping, in its second
+block, with the debug hold `blockdirty_hold_ms` open in
+`hammer2_block_dirty()` after it has read the file's size, and the file is
+truncated to a page inside the hold. Afterwards the page cache must hold no
+folio of the second block, read by `mincore` over a mapping longer than the
+file. The control, a module whose write fault does not take the invalidate
+lock, leaves the fifteen its helper made after the cut.
+A file of three blocks then has a sector of its second block overwritten on
+the unmounted device, and is truncated to a size inside that block: the call
+must fail, and `stat` must answer the old size at once and after a remount.
+The control, the module before the change, answers the new size until the
+remount.
+One `ln -s` with a short target is then made in a directory at the level of
+files that have just been read. A file of half a block or less is cached in
+pages, so the target lands in a page folio: the link must be made with its
+target, and the log must hold no lock order report. The control, a module whose
+link write takes the helper's lock under the directory's, gets the report.
+Then allocations are refused under each call that changes a size, a name or a
+count, one call at a time and each allocation of it in turn: a call that failed
+must have changed nothing, one that worked must have done what it does with
+nothing refused, and what the call left in memory must be what a
+remount finds. A file of 100 bytes grown to 5,100 is refused each of the first
+six allocations of the growth and its sync, one a file: whatever the write and
+the sync were told, the first 100 bytes must read back after a remount. The
+control with the put-back taken out loses them at one of the six. Long
+symbolic links made beside a loop of syncs must read whole, which is also
+where lockdep reads the link's flush under its directory's lock. A
+`pfs-delete` is refused room and asked again: the second must delete the PFS
+and a remount must not bring it back. A delete of a name that is no PFS is
+asked between the two; it must be refused, and the second must still delete.
+
+## `fuzz-mount.sh`
+
+`script/fuzz-mount.sh N SEED` is the corpus 0.5 asks for: `N` copies of a
+seed image, each with a few bytes changed at recorded offsets, hot-plugged
+read-only into the running guest one after another, mounted, listed and
+read end to end under the shipped build. A mount may succeed or be
+refused and a file may read or fail with `EIO`; what fails the run is a
+`WARNING`, `BUG`, oops, hung task or lockdep report in the guest's log,
+or a guest that stops answering. The corpus is the generator and the
+seed number: every image's mutations are written to the log as
+`offset:old>new`, so a finding reproduces from its seed and index and no
+image is kept. Two controls run before the corpus, the seed itself which
+must mount with every file readable, and the seed with one bit of its
+volume header crc changed which must be refused; a run whose controls
+fail is a run whose reader or whose refusal detection is broken, and
+its counts mean nothing. The module is unloaded and loaded again after
+every image and the log is counted after the unload, since a refused
+mount reaches no unmount and the unload is where the module warns of an
+object it left allocated. An `rmmod` or a reload that does not return
+0 fails the image, and an image whose line is neither a mount nor a
+refusal, a failed attach among them, makes the run COULD-NOT-RUN.
+
+The seed is a small volume, because the mutator samples until it hits a
+byte that is not zero and a 2 GiB fixture is almost entirely zero. The
+mutator also redraws until the new byte differs from the old, because a
+byte replaced by its own value is no mutation and one recorded mutation
+in five was, over two seeds, before that check; `doc/README.status.md`
+carries the figures and which generator each recorded seed reproduces
+from. It is made on the host by hammer2-utils and populated through the write
+path:
+
+    truncate -s 64M $H2_FIXTURE_DIR/fz-seed.img
+    newfs_hammer2 -L FUZZ $H2_FIXTURE_DIR/fz-seed.img
+    # on the guest, with the module loaded and the image attached:
+    # mount, create a few directories, files at several
+    # sizes, a symlink and a hard link, sync, unmount
+
+`H2_FUZZ_WRITE=1` is the write side of the same corpus: each image is
+attached read-write, mounted read-write, read as above, and then
+written into, a new file, 256 KiB of random data, a directory and one
+unlink, followed by `sync` and `umount`, which is what reaches the
+block-table, freemap and check-method sites a read never does. Since
+`hpanic` marks the device in error and returns, a fault is its own
+count in the verdict rather than a kernel report, the reload after every
+image also clears the mark, which is module-wide, and an `umount` that
+does not return 0 fails the image; a `BUG`, an oops or a hung task is
+still a report. The seed control must take
+every write. Read on 2026-09-07 at `ce59742`, seed 1, fifty images:
+forty mounted and ten were refused, as the read side reads them;
+thirty of the forty refused all four writes with `EIO` and dirtied
+nothing, ten took all four and synced, none faulted, none reported,
+none stuck. A mutation in the first 4 MiB lands in the freemap's
+reserved zone, and a freemap leaf whose check no longer matches is
+refused at the allocation rather than allocated over, which is the
+refusal those thirty read.
+
+The image is copied under `/var/tmp/hammer2-fuzz` for each mutation,
+because libvirt takes ownership of a file it attaches and the next copy
+over it in the fixtures directory is refused. The script builds the
+module against `KDIR`, exits 2 without a guest, a seed or a kernel tree,
+and starts the guest only under `H2_FIXTURE_START=1`, as the fixture
+gate does.
+
+## `f4-roundtrip.sh`
+
+`script/f4-roundtrip.sh` formats a 2 GiB image on
+the host with hammer2-utils' `newfs_hammer2`, builds the
+module, boots the Linux guest to write a tree and its manifest, boots
+the DragonFly guest to check that manifest and write a tree of its own,
+and boots the Linux guest again to check DragonFly's manifest and what
+is left of its own. Every checksum is the writer's, so neither reader
+is compared against itself. It exits 2 when either guest is running or
+missing, or without the tools or a kernel tree, and shuts each
+guest down when its turn is over. `H2_F4_TERM=1` puts a cluster row
+carrying lease term 3 on the volume in the first turn, for a second PFS,
+`ROOT`, made for it, and reads that row from the image after each turn:
+DragonFly has to use the volume as any other and leave the record as it
+found it. The exchanged tree is not in `ROOT`, whose row and term make it
+a lease member that reads through a holder the volume does not have. `KDIR` names the kernel tree, and
+`H2_NEWFS` and `H2_FSCK` name the tools when they are not on `PATH`.
+
+The tree written here has a file under zlib, a log saved line by line and a set
+of programs whose blocks LZ4 tried a second time. DragonFly also rewrites blocks
+and parts of blocks of a large file written here, extends it past a hole and
+cuts a second one inside a block; both are read here afterwards.
+
+## `cut-flush.sh`
+
+`script/cut-flush.sh SECONDS` is the interrupted-flush fixture: DragonFly
+writes small files to a copy of `f5` with a `sync` every two hundred,
+the host destroys the domain after `SECONDS`, and the cut-off image is
+copied. This port mounts one copy read-write, which runs the carried
+`hammer2_recovery()`, reads every file, writes
+one more and syncs; DragonFly mounts that result and then recovers the
+other copy itself. The header's two tids are printed at each stage, so
+a run that cut inside the window where `freemap_tid` lags is visible;
+none has yet. So the script's fourth stage makes that state on purpose:
+DragonFly's recovered copy has its header's `freemap_tid` lowered by
+`H2_CUT_LAG` transactions, four by default, and the sector's two CRC32C
+checksums recomputed, and both recoveries run on it; the run fails
+unless this port's mount announces `freemap recovery` over those
+transactions and both checkers are clean afterwards. The checksum
+routine is checked against the stored values before the rewrite, so a
+wrong header layout stops the stage rather than making a corrupt image
+that would be refused for the wrong reason.
+
+## `recovery-refuse.sh`
+
+`script/recovery-refuse.sh` takes a module (`H2_KO`) and one guest. The guest
+fills a 1 GiB volume, the host sets its header's `freemap_tid` to 0 as
+`cut-flush.sh` lowers it, and copies are mounted: undamaged, with one
+byte of an indirect block changed, and with one byte of the freemap leaf
+changed. The undamaged copy's header names no freemap at all, as after a crash
+ahead of its first flush, so every block it holds reads as free: it must
+announce its recovery, take 128 MiB of new data, and still read back every
+file written before. A module whose scan marks nothing, or marks the wrong
+blocks, announces the recovery too and hands out theirs. A further copy names
+the freemap of the commit before the last three small files, which were
+written when the chunk the inodes share had room for them: 2,000 new small
+files must not land on the three, and a module that leaves the map's offset
+into that chunk alone fails there and nowhere else. The other two
+must be refused, named in the log, equal to what they were, and readable
+through a read-only mount that no remount turns writable. The control is a
+module from before the check, which mounts both and commits a header over the
+damaged tree.
+
+The volume also carries a second PFS, mounted read-write after the first was
+mounted read-only: it must run the same recovery and be refused by the same
+damage, and what is written through it must take no block of the first's.
+
+## `flush-disks.sh`
+
+`script/flush-disks.sh` takes the same two. A 1 GiB pair is filled past its
+first disk, a file is written and fsynced 20 times, and `/sys/block/*/stat`
+gives the writes and the flushes each disk completed. It answers
+could-not-run where a disk reports no write cache or no commit wrote the
+second disk, since neither would show a missing flush. A count cannot say when
+a flush ran, so the block layer's trace is read as well: no header may be
+issued while the second disk has completed a write since its last flush. One
+control is a module from before the change, whose second disk counts none; the
+other flushes that disk after the header, and fails the order alone.
+
+## `rename-cut.sh`
+
+`script/rename-cut.sh` takes the same two and `H2_ROUNDS` (12). It is the
+workload that ended a Btrfs volume on 2026-12-24: a directory just made is
+renamed into another parent and both parents are fsynced at once, by eight
+writers beside a ninth that fills and removes files. What the host has read as
+acknowledged when it destroys the guest is what is asked of the volume after.
+`h2-dangling.py` reads the cut image, so a directory with two names or a link
+count that differs from its names is found on the media, before a mount could
+hide it. `H2_CUT_FAULT=1` gives the image's dump a second name for one
+directory, which that reader must find. A writer that stops on an error fails
+the run.
+
+## `crash-matrix.sh`
+
+`script/crash-matrix.sh SECONDS` is the crash matrix, calibrated against
+Kusumi's FreeBSD port on the `freebsd15` guest. An 8 GiB volume is made
+on the host by `newfs_hammer2`, so all four volume header zones exist, and
+a copy of it is attached to a writer, which mounts it read-write and
+runs the same loop as the cut-flush fixture. After `SECONDS` one of five
+things happens: the writing process is killed and the volume unmounted
+(`kill`), the guest kernel is made to panic through `sysrq` here and
+`debug.kdb.panic` there (`panic`), the host destroys the domain
+(`power`), it destroys the domain and then zeroes the second half of
+the newest valid header, which is a 64 KiB header write that reached
+the media only in part (`torn`), or it waits until the guest reports a
+task blocked in this port's flush path and then destroys the domain, so
+the crash lands while a flush is outstanding rather than between two
+(`sync`, P4's crash-during-sync criterion). The `sync` cell's detector
+is one guest-side `ps` poll; a run whose poll never catches the task
+carries `miss=yes` and is counted as COULD-NOT-RUN rather than as a
+cell that ran, since it did not reach the condition it exists to
+produce. The detector is a Linux-port instrument: this port's flush
+path blocks the writing task, and FreeBSD's runs in kernel threads that
+sit in D state whether or not a flush is outstanding, so its half of
+the cell reports a miss by design. The cut-off image is judged three
+ways: the host's `fsck_hammer2`, this port mounting one copy
+read-write, reading every file, writing one more and syncing, and the
+FreeBSD port doing the same to the other copy and
+running its own `fsck_hammer2`; the host checks both results again.
+The FreeBSD port writes every cell first, so its recovery of its own
+crash is on record before this port is judged against it, and then
+this port writes the same cells. `H2_CRASH_REPS` runs each cell, two
+by default; the summary reports a cell green only when every run of it
+produced the same verdicts, and names one that did not. The FreeBSD
+guest is reached through the `freebsd` ssh alias as a wheel user with
+passwordless `doas`, and needs the port built from
+`freebsd-hammer2-upstream` and installed; `H2_CRASH_CELLS` and
+`H2_CRASH_WRITERS` narrow a run. The mirror_tid of every valid header
+is printed at the cut, so the torn cell shows which header it destroyed
+and which one the recoveries fell back to.
+
+## `pfs-domains.sh`
+
+`script/pfs-domains.sh` mounts each PFS of a volume by its label, on both
+systems. The host formats a 2 GiB image with one root PFS, the Linux guest
+creates three more through this port's own ioctl, `SYSTEM`, `STORE`
+and `CACHE` by default, mounts each by label as a filesystem of its
+own, writes a tree and a manifest in each and unmounts; DragonFly
+mounts each by label, checks every manifest with its own `md5`, lists
+the PFSes from a mounted one and runs its checker; the host's checker
+runs after each side with its negative control. `H2_PFS_DOMAINS`
+names the roots. Between the writes and the unmount the Linux guest
+takes a snapshot of the first root, mounts the snapshot read-write by
+its label, changes one file in it and adds another, and reads the
+live root's file back unchanged; DragonFly then checks the snapshot's
+manifest as it checks the others, and with the live root and the
+snapshot mounted side by side reports the changed file reading apart
+and the added file absent from the live root. `H2_PFS_SNAP` names the
+snapshot. `H2_PFS_VOLUMES=2` formats the filesystem across two 1 GiB
+images instead of one 2 GiB image, attaches both to each guest, mounts
+by the colon-separated device pair on both sides, fills the first
+root with `H2_PFS_FILL` MB, 1200 by default, so the writes cross into
+the second volume, and reads the volume count from `volume-list` on
+each side; the host's checker and its control run over the pair. f7
+covered PFSes DragonFly made; this covers PFSes this port
+made, which nothing had mounted on DragonFly before, and a snapshot
+written into, which the capability declaration's snapshot rows stand on.
+
+## `million-tree.sh`
+
+`script/million-tree.sh` counts a very large tree on both
+systems. The host formats an 8 GiB image; the Linux guest
+writes `H2_TREE_FILES` files, a million by default, under
+`H2_TREE_FANOUT` directories, each file holding its own path so the
+tree is data as well as inodes, with the shell's builtins so the rate
+is the driver's and not `fork`'s; then syncs, unmounts, remounts,
+drops the page cache and counts, spot-checks two hundred files by
+content, and prints the create rate, the sync and unmount times,
+`MemAvailable` at each step, the module's slab, the cold walk time,
+lockdep's state and the kernel warnings since the module loaded.
+DragonFly mounts the same volume, counts it, spot-checks the same two
+hundred files and runs its checker; the host's checker runs after each
+side with its negative control. Every reading is a number, and the count on each side must be
+the count written. `H2_TREE_MODARGS` passes module parameters to the
+guest's `insmod`, which is how a control run loads with
+`nofs_scope=0`, the shim's lock scope off; on a write refusal the
+script keeps the reclaim and compaction counters, the buddy lists, the
+largest slabs and the inode cache size from that moment, which is what
+told the order-4 folio limit apart from the scope and the mask.
+`H2_TREE_GUESTPRE` is a command the guest runs before `insmod`, for a
+control that changes the guest rather than the module; the run records
+the guest's memory size and whether kmemleak is on, read by a write to
+its debugfs node that is refused once it is off. `H2_TREE_WRITERS`
+is the number of shells writing at once, each taking the directories
+congruent to its number, so 1 is the serial tree and more is 0.9's
+parallel build; each reports its own count and its own first refusal.
+`H2_TREE_PERF` names a perf binary on the host, as `latency.sh`'s
+`H2_LAT_PERF` does: the guest's run is recorded from the module's load
+to its unload under `perf record -a -g` on `CLOCK_MONOTONIC`, and the
+data and the guest's kallsyms are kept under `H2_TREE_PERF_OUT`. A
+`tree-phase` line gives the create, sync, unmount and walk in the
+script's seconds, with one instant in both those and `/proc/uptime`'s,
+which is the recording's clock on a guest that never suspends, for
+`perf report --time`. It keeps one run's profile and so refuses
+`H2_REPEAT` above 1, and a profiled run's times are not readings.
+`H2_TREE_CHURN=1` adds three phases: a tenth of the tree deleted and
+written again with `hammer2 snapshot` taken through it, the snapshot
+mounted read-only after the remount, counted and spot-checked by
+content on both sides, since what it caught is whatever the churn had
+written and the reading is that every file in it holds its own path;
+and the whole tree deleted, timed, with the blocks the volume gave
+back, which is the store garbage collection reading. DragonFly then
+expects the live tree empty and the snapshot at the count this side
+found. Every walk on either side writes its errors to a file and fails
+the run on any, since `rm -f` is silent on a name whose inode is not on
+media and `find` only lowers its count for one. A run whose walk met
+such a name keeps the image as `million-tree.img.failed`, as this side
+left it, before DragonFly mounts it, or as DragonFly left it when only
+DragonFly's walks met one; a run whose remount or snapshot walk
+met it skips the delete, so the kept image holds the tree beside the
+snapshot, and DragonFly's count of the deleted tree is not read. The
+delete pass found the directory link-count defect on its
+first run. `H2_REPEAT=n` runs the whole script n times and tallies
+the outcomes as `test-enospc.sh` does, keeping each run's log under
+`H2_LOGDIR`; a lock cycle is a race, so one clean run after a change
+to the shim's locking is a run and the tally is the rate. The tally
+refuses to report if it saw fewer outcomes than it ran.
+
+## `nix-closure.sh`
+
+`script/nix-closure.sh` has a real Nix closure read at a measured cost beside the same read on
+squashfs and erofs. The closure is one the host's store already holds,
+named by its top-level path in `H2_CLOSURE`; the host writes its paths
+into a squashfs image and, where `mkfs.erofs` is found, an erofs
+image, each cached by the store hash since a closure never changes.
+The Linux guest mounts both beside an empty HAMMER2 volume, copies
+the closure in with `cp -a` so hard links, symlinks and modes travel
+through the write path, syncs, unmounts and remounts, and takes three
+cold readings on each filesystem with the page cache dropped between:
+a metadata walk, a full read, and a hashed read that is also the
+content check, every file's SHA-256 in path order compared between
+the copy and its source, with the symlink targets and the hard-linked
+file count compared the same way. DragonFly mounts the volume, counts
+it and runs its checker; the host's checker runs after each side with
+its negative control. Rates are printed and never judged; a run fails
+on a count or hash that differs, a kernel warning, lockdep turning
+itself off during the run (a lockdep report prints no `cut here`, so
+the warning count alone passed one), a checker verdict or a missing
+reading, and a guest whose run times out is read through
+`guest-dmesg.sh` before it is reset. The guest's whole `dmesg` is saved
+beside the log (`H2_CLOSURE_DMESG`), because the second warning of a
+run is the one that says why lockdep went off, and `H2_NC_GUESTPRE`
+runs a command on the guest before the module loads, for the control
+that turns kmemleak off. The same `cp -a` goes into ext4 on a fifth
+disk and ext4 is read cold with the others (`H2_NC_EXT4=0` skips
+it); the two copy times side by side are the reading the XOP pool
+decision turns on. `H2_NC_JOBS=n` deals the store paths round n
+writers that copy at once, for the parallel-build row (a hard link
+across two writers' shares arrives as two files, so that count is
+reported under more than one writer and not judged), and
+`H2_NC_GC=0` skips the collection that otherwise follows the reads:
+every other store path removed while a reader walks the ones that
+stay, what stays hashed against its source, and the count DragonFly
+must then see. The guest kernel needs squashfs
+and erofs as modules.
+
+## `latency.sh`
+
+`script/latency.sh` takes the reading `throughput.sh` cannot: what one
+operation costs, rather than what a large sequential stream averages.
+Every performance number in this tree before it was sequential, which is
+the half where a copy-on-write filesystem with 64 KiB blocks and a
+checksum per block is expected to look good; the cost of a random small
+read and of making one write durable is the other half, and nothing
+measured it. The measurement is `test/hammer2-latency.c`, because
+percentiles over per-operation timings cannot be taken honestly in shell.
+Five passes: random 4 KiB reads of a file filled first (until 2026-11-28 it was read sparse, so the pass timed hole lookups), random reads of a whole block, random 4 KiB writes each followed by
+`fsync`, `fsync` alone over a batch of eight writes, and small files
+in one directory, each created with 4 KiB, then after a cache drop each
+`stat()`ed cold, then each unlinked, ten times the operation count of
+them up to 20000. The two write
+forms are separate because a bare `pwrite` returns when the page cache
+has the bytes, so its latency is the page cache's and would flatter
+every filesystem equally, while a database or an installer pays the
+commit. `O_DIRECT` is not used and cannot be: this port carries no
+`->direct_IO`, so `open(O_DIRECT)` returns `EINVAL`.
+
+The block reads are there because the 4 KiB pass asks the filesystem
+for one folio, and a read of a block asks for a window, which the page
+cache hands over as sixteen page folios on a first read and on every
+`WILLNEED`. Two modes, each from dropped caches: `randread64k`, a `pread`
+of the block, and `willneed64k`, a `posix_fadvise(POSIX_FADV_WILLNEED)`
+of it and then the `pread`, timed as one, with the advisory call's own
+time printed as `advise64k`: advice that waits for its read is a read,
+and a caller advising a list of ranges then gets them one at a time.
+The blocks read are eight
+apart, so none lies in the window another read started. Every block
+read is summed and compared with a sum taken when the file was filled,
+outside the timed span, and a mismatch fails the run: a read that fills
+a folio with the wrong bytes is no slower than one that fills it right,
+so a timing alone would pass it.
+
+It runs on HAMMER2 and on ext4 and btrfs in the same guest, because the
+number is only interesting as a comparison. The failure it is built
+around is a reading served from the page cache: that reports hundreds of
+nanoseconds and would otherwise look like an excellent result, so the
+file is sized above the guest's RAM, the driving side drops the caches
+before the read pass, and the exerciser asserts its own median is above a
+microsecond and prints the raw minimum beside every percentile. The host
+runs the same binary on `tmpfs` first as the cache control, which must
+report cache speed and fail that check, so the check is known to be live
+before the guest's numbers are believed. `H2_LAT_MIB` may not be set
+below 256, since a file smaller than a guest's cache cannot produce a
+media reading whatever else is done.
+
+`H2_LAT_PERF` names a perf binary on the host, and each pass then runs
+under `perf record -a -g` on `CLOCK_MONOTONIC`; the data and the guest's
+kallsyms, copied while the module is still loaded, are kept under
+`H2_LAT_PERF_OUT`. The exerciser prints a `lat-phase` line on the same
+clock as each pass begins, so `perf report --time` reads one pass. The
+sampler runs on every CPU, so a profiled run's latencies are not a
+latency reading. HAMMER2 returns nothing an unlink frees until a
+bulkfree scan, so the volume is sized by `H2_REPEAT`.
+
+## `throughput.sh`
+
+`script/throughput.sh` takes the two readings that decide whether the
+port adds `->readahead` and changes its writeback order, the services
+DragonFly's buffer cache gives HAMMER2 through `cluster_readx()` and
+`cluster_write()`. The Linux guest writes one random file, 512 MiB by
+default (`H2_TP_MIB`), from memory to a HAMMER2 volume, to ext4 and
+to btrfs on two more disks, btrfs being the checksummed copy-on-write
+filesystem a fair comparison needs, times each write with `fsync` and
+two reads at 1 MiB and 64 KiB requests after a remount and a dropped
+cache, and checks the HAMMER2 copy by hash. Each file is read once
+unmeasured first: the images are files on the host, and the first read
+after a write goes to the host's disk while the next hits the host's
+cache, a difference of ten times that was read as the driver's before
+the priming read was added. Every timed read is therefore cold in the
+guest and warm on the host. DragonFly then writes a file of the same
+size to the same volume and reads both files cold the same way, which
+is the reference for the read rate. The host reads both layouts from
+the image with `hammer2 show`, which prints every data blockref in key
+order with its media offset, and reports the count of steps that are
+contiguous, forward or backward, DragonFly's file being the reference
+the core's allocation comment was written against. A name longer than
+the inode's inline field lives in a directory entry, so the parser
+resolves the name to the inode number first. Throughput is printed and
+never judged; the run fails on a hash mismatch, a kernel warning, a
+checker verdict, a wrong block count or a missing reading. The parser
+was checked against a fixture file whose five blocks the tool lists as
+four contiguous steps, and its first two runs found the tool called
+without its subcommand and the name looked up in the wrong block, each
+reading zero blocks for both files and failing on the count.
+
+`H2_TP_PERF` names a perf binary on the host, and the guest's run is
+then recorded from the module's load to its unload under `perf record
+-a -g` on `CLOCK_MONOTONIC`, with the data and the guest's kallsyms
+kept under `H2_TP_PERF_OUT`. perf maps the modules it finds when it
+starts, so a recording begun before the load prints every frame of the
+module as an address. The
+single-writer passes print a `tp-phase` line for each timed write,
+`syncfs` and read from `/proc/uptime`, which is that clock on a guest
+that never suspends, so `perf report --time` reads one pass of one
+filesystem. A profiled run's rates are not rate readings.
+
+When the DragonFly guest stops answering during its leg the run fails,
+and before the guest is reset `script/guest-console.sh` keeps its
+screen and every CPU's registers under the fixture directory, with a
+copy of the volume as it stood. That guest has no agent and stops in
+its debugger on a panic, so its own log ends at the line before and
+says nothing of what stopped it.
+
+`H2_TP_WRITERS=n` splits the same total between n writers running at
+once, each on its own random source and its own file, and times the
+admission, the `syncfs` and the write with `fsync` the same way, for
+all three filesystems. It exists because the single-writer reading does
+not reach what the write path costs when several writers dirty the
+volume together: the flush is where a per-block wait is paid, and one
+writer rarely makes the kernel wait. The file names change with the
+writer count (`big.0` upward rather than one `big`), so the read phase,
+the post-remount hash check, the DragonFly leg and the layout parser
+all walk the list the run actually wrote, and each file is hashed
+against its own source; a run fails on any file read back wrong. Every
+writer's refusal is counted and printed, and the run fails if any
+writer was refused, so a full volume cannot read as a fast one.
+
+The same script carries the race trigger for the write path's one
+invariant that no check code can see, a file folio the core is reading
+must not be modified. `test/hammer2-mmap-exercise.c` takes a `race`
+argument beside the two modes the fixture and full-volume gates
+already use: it opens eight files, maps each shared and writable, and
+stores through the mappings in a loop with no bound while the parent
+drives writeback over the same ranges with
+`sync_file_range(SYNC_FILE_RANGE_WRITE)`, which starts writeback and
+does not wait for it. That is the writer that can reach a folio the
+core holds, since `write(2)` cannot (it takes `i_rwsem` exclusively and
+a second writer waits) and a write fault reaches the folio through
+`->page_mkwrite`, which takes the folio lock and not `i_rwsem`. The
+module counts what changed under the core: the write XOP hashes every
+folio it reads with XXH64 immediately before and after and increments
+the read-only parameter `folio_changed` on any difference. The script
+runs the trigger before it reads the counter and treats a non-zero
+count as a failure, with `unavailable` read as the instrument saying it
+cannot answer rather than a pass, since the counter is on the debug
+kernel's module. A module built with `HAMMER2_LOCKDEBUG` on a kernel
+with lockdep also carries `order_check`, the count of inode chains
+modified without their order; the script prints it with lockdep's own
+`debug_locks`, fails on a count above 0, and fails where lockdep is off
+at the end of the run, since the check answers "held" from then on and a
+lockdep report prints no line the warning count matches.
+
+## `bulkfree.sh`
+
+`script/bulkfree.sh` measures the one thing a store's garbage
+collection depends on that no other run had exercised: on
+HAMMER2 a remove frees nothing. The freemap is rebuilt by a scan,
+`HAMMER2IOC_BULKFREE_SCAN`, which the port carried and answered and no
+run had asked for, and the scan is two passes by design: the first
+moves a block nothing references from allocated to staged, the next
+frees what stayed staged, which is what lets a pass run beside
+writers without a transaction. The Linux guest mounts a fresh 2G
+volume, writes `H2_BF_MB` one-megabyte random files, removes them,
+reads the free count after each step, runs `hammer2 bulkfree` twice
+with a sync between and captures the pass statistics the kernel
+prints for each, then writes the set a second time and removes it.
+The remove leaving the count where it was is the run's own control:
+if the count had moved at the remove, the scan would not be what is
+measured. DragonFly mounts the result and runs one pass, which stages
+the second set and should free nothing if this side's two passes
+were complete; its checker and the host's run after each side with
+the usual negative control. The first run asked for one pass, read
+nothing freed, and watched DragonFly's pass free the set, which is
+the second pass doing its job and the harness's misreading, so the
+script says two passes where it says scan. `README.status.md` has
+the readings.
+
+## `root-boot.sh`
+
+`script/root-boot.sh` boots a system from a HAMMER2 volume. It formats a 4 GiB image
+with `newfs_hammer2`, builds the module, and uses the guest to put a
+static init on the volume and to run two checks the guest is needed for:
+a binary copied onto the volume and executed from it, and a 128 KiB
+file, two of this port's 64 KiB folios, written entirely through a
+shared writable mapping and `msync`ed, then compared on media after
+`drop_caches` and again after a fresh mount. It then boots
+`qemu-system-x86_64` directly, with an initramfs holding the module and
+that same init, which reads `root=` from the kernel command line,
+mounts the volume, moves the mount over `/` and executes `/sbin/init`
+from it. Six lines of the boot's own transcript are required, from the
+module load to PID 1 writing and reading back and remounting read-only.
+
+The control is a second boot against a label the volume does not carry,
+which must fail at the mount and must not reach PID 1. It is placed
+there because every claim the first boot makes rests on that mount, and
+because the boot narrates itself: a check that grepped only for the last
+line would pass against a kernel that mounted nothing.
+
+It exits 2 without `qemu-system-x86_64`, `/dev/kvm`, `cpio`,
+`newfs_hammer2`, a kernel image or the fixture directory, and it names
+which. `KDIR` supplies the kernel image by default, so it wants the
+kernel of record and not the host's headers; `H2_BZIMAGE` overrides.
+
+What it does not show is a distribution. Nothing on the volume but the
+init has ever run: no service manager, no package manager, no
+shared-library loader.
+
+## `dfly-enospc.sh`
+
+`script/dfly-enospc.sh` runs the same fill on the DragonFly guest, against
+the tree the patches under `doc/upstream/` are written for, so a defect
+this port finds in carried code can be shown on the code's own kernel
+before it is filed. It needs a kernel built from DragonFly source with
+two sysctls added to `hammer2_freemap.c`, `vfs.hammer2.fail_alloc_after`
+and `vfs.hammer2.alloc_count`, which `doc/upstream/README-provenance.md`
+describes; on the release kernel the allocator never refuses and the run
+says so. The refusal is lifted after `H2_KNOB_LIFT` seconds, 120 by
+default, because a refusal left in place on DragonFly wedges the syncer
+on the buffers it cannot write and the fill never reaches the unmount.
+The reading is the writers' last error, the file count before and after
+a remount, the kernel messages the fill produced, and fsck; its two runs
+so far are recorded in the provenance document beside the patch they
+verified.
+
+## `bulkfree-badmap.sh`
+
+Fills 5 GB of an 8 GiB volume so that its freemap has a node block, changes one
+byte of that block and runs `hammer2 bulkfree` over it, or with
+`H2_BADMAP=alloc` writes files there. The pass must end, the write must be told,
+and the volume must unmount. A run that never met the failed lookup fails. It
+takes a module (`H2_KO`).
 
 ## `storm.sh`
 
@@ -3936,6 +4758,91 @@ The `lag` arm runs no fleet script: with the reader stopped, a line written
 then must be missing from a count read at once and present in one through
 `--read`, which a copy of the reader without the wait must miss, and a
 reader stopped past the 30 s must leave the lag file, which `--end` refuses
+
+## `test/hammer2-seek.c`
+
+`test/hammer2-seek.c` is run by `test-enospc.sh`, not by the fixture
+gate: it has to write the file whose holes it asks about, and the fixture
+images are attached read-only because the fixture is the claim. It builds
+a file whose shape it knows, one block of data, one block of hole, one
+block of data and a truncate into a fourth, and asks where the data is at
+twelve offsets after an `fsync()` and five before one. The five were added
+after upstream disabled `FIOSEEKHOLE` for answering from a tree that lags
+the file's buffers; they failed all five here, the whole unsynced file
+reading as a hole, until the seek wrote the dirty range back first. Their
+bounds are one-sided, since `lseek(2)` lets a hole be reported as data and
+never the reverse. Eighteen more follow for P1 of the completion plan: one
+byte either side of a block boundary and on it, synced and not, a file
+shrunk into its first block and grown back, and a write through a shared
+mapping with no `msync()`. Later cases added a file small enough to live in
+the inode, compression, a concurrent writer and negative offsets, and at
+1.0.85 a position check after every `SEEK_DATA` and `SEEK_HOLE` probe: the
+position is set to a sentinel past every file first, must sit at the answer
+after a success, with one `read()` there matching `pread()`, and must still
+be the sentinel after `ENXIO`; a two-descriptor case follows, and a file
+of 40 data blocks, a hole and one more, whose SEEK_HOLE answers drain and
+refill the scan's 16-chain feed. A file written back with
+`sync_file_range()` and not flushed, the state `0d0182bdb4`'s message
+names beside the dirty one, is asked the unsynced file's five questions;
+a walk skipping data chains a flush has not cleared fails all five. Four
+more shapes are asked in that state, a block that does not compress, an
+indirect block made in memory, a filled hole beside a punched block and a
+page written into a hole, each with FIEMAP's coverage. On a
+`HAMMER2_LOCKDEBUG` module the `seek_media_only` parameter, which skips
+the data chains a flush has not cleared, is the run's own reading that
+no flush came first: with it set the written-back file must have no data
+and each shape must answer the layout its last flush left, a block
+punched since reading as a hole. 144 checks in all on this port with
+`HAMMER2_LOCKDEBUG` and 139 without; 124 on the host's `tmpfs`, which
+skips compression and has neither FIEMAP nor the parameter, and 101 on
+the guest's `tmpfs` and
+`btrfs` before the 40-block file. On the module before the position was
+set, 46 of 112 failed, every one a position check; on a module whose scan
+stops after 16 chains, the two deep SEEK_HOLE answers and the concurrent
+writer's case fail. A bound taken from HAMMER2's
+64 KiB block failed on `tmpfs` and `btrfs`, which end data at their own
+4 KiB as `lseek(2)` allows, and was corrected to the contract before the
+first run on the port. SEEK_DATA and SEEK_HOLE are the
+one read-path facility whose failure is a wrong answer rather than a
+refusal: a filesystem registering no `->llseek` of its own is answered by
+`generic_file_llseek()`, which treats the whole file as data, so
+`SEEK_HOLE` reports end-of-file for a file whose middle is a hole and a
+sparse file copied with `cp --sparse=always` or archived with `tar -S`
+comes out dense and looks correct. The test asserts the hole is real on
+media first, via the block count, because a file whose middle block was
+written as zeroes is not sparse and the run would be measuring a
+different file from the one it built. Against the module before this
+work it failed six of twelve checks, `SEEK_HOLE` at 0 answering the
+file's size where the hole ends one block in; `doc/history/verification-record.md`
+has both runs.
+
+## `test/hammer2-dedup.c`
+
+`test/hammer2-dedup.c` runs on the same volume, by the same gate and on the
+same terms. Deduplication is on by default, `hammer2_dedup_enable` being 1,
+and the write path asks `hammer2_dedup_lookup()` before allocating every
+data block, so a second copy of a block should point at the first one's
+media. Nothing here had ever written a duplicate block: `throughput.sh` is
+the only script that names dedup and it draws fresh data every pass so a
+run cannot read as a dedup hit, and `README.md`'s opening paragraph names
+block-level deduplication among the format's features. The exerciser is
+black-box: it writes one file, reads `statfs`, writes a second file holding
+the same bytes, and reads `statfs` again, so a shared block shows as a small
+second cost against the first file's. It asserts the first file moved the
+count before it interprets the second, since a duplicate that costs nothing
+and a run that wrote nothing look the same in the difference alone. The
+duplicate itself may cost no whole block, its inode and block table being
+smaller than the 64 KiB the count is in, so that it was written is read from
+the file.
+
+That exerciser's control is a filesystem with no dedup, and there are two
+on any machine that has them: on `tmpfs` the duplicate costs its full
+allocation, and on `btrfs` 1032 blocks against the first file's 1024, so
+both fail the third check. The control needs no guest and is the check that
+says the test can detect the absence of the feature at all. It is run by
+copying the unit out of `statfs` rather than assuming 64 KiB, because
+`btrfs` reports 4 KiB and a test that only runs on this port cannot be
+controlled by a filesystem that is not this port.
 
 ## `test/getdents-resume.c`
 

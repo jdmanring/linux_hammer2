@@ -80,8 +80,7 @@ document lists) drive libvirt guests over ssh as root:
   needs.
 - A script takes more `H2_*` variables than this page names: where its
   images go, how large they are, the labels it formats with.
-  `doc/README.testing.md` lists them under "The variables no other
-  section names". Nearly all are read as `${H2_NAME:-default}`, so
+  `doc/README.testing.md` lists them under "Variables". Nearly all are read as `${H2_NAME:-default}`, so
   one line prints a script's variables with the value each has when
   unset:
 

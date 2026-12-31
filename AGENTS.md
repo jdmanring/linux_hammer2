@@ -122,5 +122,5 @@ run, which is neither a pass nor a failure.
 | the file and function where something starts, `fsync` or a mount for example | [Where a first reading starts](doc/ARCHITECTURE.md#where-a-first-reading-starts) |
 | what this port changed in a file from DragonFly | [doc/PORT_DIFFERENCES.md](doc/PORT_DIFFERENCES.md), one heading for each file |
 | what a script under `script/` does, step by step | [doc/README.harnesses.md](doc/README.harnesses.md), one heading for each script |
-| what a variable `H2_...` sets | the script's own comment, or [this table](doc/README.testing.md#the-variables-no-other-section-names) |
+| what a variable `H2_...` sets | the script's own comment, or [this table](doc/README.testing.md#variables) |
 | why a design was not taken | [doc/README.porting.md](doc/README.porting.md), and for the cluster [doc/history/cluster-note-reviews.md](doc/history/cluster-note-reviews.md) |
