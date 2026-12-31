@@ -33,7 +33,7 @@ what has to differ in `hammer2_os.h` or `hammer2_compat.h`. Where the core
 itself has to change, mark the line `XXX`, as the BSD ports do, so that the next
 merge finds it. `doc/PORT_DIFFERENCES.md` lists the edits made so far.
 
-**Style is BSD, deliberately.** See `doc/README.kernel-style.md` before
+**The style is BSD, on purpose.** See `doc/README.kernel-style.md` before
 sending a patch that converts `return (x);` to `return x;`. The whole tree
 converts at once, at submission, or not at all.
 

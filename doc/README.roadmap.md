@@ -39,7 +39,7 @@ criterion with what is left of it.
 | 0.7 | H4 | Snapshots and checkpoints | met at 0.7.49, 2026-09-06 |
 | 0.8 | H5 | PFS as storage domains | met at 0.7.50, 2026-09-06 |
 | 0.9 | H6 | Nix-scale hardening | met at 0.9.5, 2026-09-07 |
-| 1.0 | qualification | Flagship qualification | met at 1.0.0, 2026-10-05 |
+| 1.0 | qualification | Qualification for the first release | met at 1.0.0, 2026-10-05 |
 | 1.1 | H7, P8 | Cluster writes under a lease | one criterion of seven met, four in part |
 | none yet | H7 | P9 to P36, "What comes after 1.1" | set when 1.1 is met |
 
@@ -407,7 +407,7 @@ no ratio to them (the record, "The write rate re-read"). F6's first
 closure, a KDE desktop of 1978 paths, found eight defects that a million
 one-line files could not reach, all fixed and recorded.
 
-### 1.0 Flagship qualification
+### 1.0 Qualification for the first release
 
 The bar, in this tree's own terms and gated by this tree's own
 instruments: correct crash recovery, the 0.6 matrix; stable metadata
@@ -416,9 +416,7 @@ accounting a consumer can predict, the full-volume gate and the bulkfree
 reading; snapshot semantics that hold on both sides, the PFS domains
 run; sustained performance beside ext4, squashfs and erofs on the same
 guest; reproducible builds; clean provenance; and a credible upstream
-maintenance plan. A distribution that names this port its flagship
-applies its own conformance suite on its own side; passing one is that
-distribution's criterion, never this tree's. No relaxed standard.
+maintenance plan.
 
 On top of that: every milestone from 0.4 through 0.9 claimed with its gate
 green on a clean tree and no milestone carrying a qualifier; the provenance
@@ -550,8 +548,9 @@ carry: the mission is DragonFly parity and then the original design, and
 a file is carried or not on that, not on what the ports chose for their
 own trees.
 
-This does not wait on upstream. Read on the forge on 2026-10-03, the four
-cluster files have had no functional commit since 2018, and DragonFly's
+This does not wait on upstream. When it was decided, on 2026-10-03, the four
+cluster files had seen no functional commit since 2018 (DragonFly took up its
+synchronization thread again in December 2026), and DragonFly's
 own design document lists the network message core and block device as
 operational and the quorum protocol and synchronization as under
 development: the transport exists and the agreement on top of it does
@@ -1149,8 +1148,8 @@ cadence.
 
 ## Open decisions
 
-Each is the maintainer's, and each names what it blocks and what this
-file recommends.
+The maintainer decides these. Each row names what it blocks and what is
+recommended.
 
 | decision | blocks | where it stands |
 |---|---|---|
@@ -1198,9 +1197,9 @@ Each is a risk this file can name today, with what is done about it.
   lease replica since 1.0.163. The acknowledgment's bound, `lease_ack_ms`,
   carries a `DEFER` in the status ledger whose trigger is that reading at a
   user's tree size.
-- **Upstream silence.** DragonFly's cluster files have had no functional
-  commit since 2018, Kusumi's repositories have issues disabled, and the
-  findings staged in `doc/upstream/` are unfiled. So fixes to the carried
+- **Two trees that move apart.** DragonFly took up its synchronization thread
+  again in December 2026, and some of its fixes solve the same faults another
+  way than ours. The findings staged in `doc/upstream/` are unfiled. So fixes to the carried
   core stay here as marked `XXX` lines, counted in `README.status.md`, and
   every sync from the FreeBSD port has to carry them across.
 - **The kernel moves.** The tree has no code for two kernels at once, so
@@ -1233,49 +1232,6 @@ Each is a risk this file can name today, with what is done about it.
   format over libhammer2, which is what makes it useful as a second reader: a
   disagreement between the two is a finding about one of them.
 - Converting the carried core to kernel style piecemeal.
-
-## How this file stays true
-
-What a gate reads here, and what nothing reads:
-
-- `script/test-history.sh` compares the version sentence under "At a
-  glance" with the newest row of `../CHANGELOG.md`, and resolves every
-  commit hash this file names against `HEAD`'s history.
-- `script/test-citations.sh` resolves any `file:line` written into a table
-  here.
-- `script/test-inventory.sh` skips this file in its scan for a stated gate
-  count, so this file states none.
-- `script/test-doc-prose.sh` reads it with vale.
-- No gate reads the ladder's states, the 1.1 table or the order from here.
-  The row commit of each increment updates the 1.1 line its work moves,
-  and a milestone's close rereads the whole file. The tag rule is checked
-  by hand until a gate reads tags, which is due with `v1.1.0`.
-
-## How this file was built
-
-An upstream maintainer receiving this port will ask who decided the shape of
-its roadmap and against what. The answer, once, rather than on request.
-
-The genre is Kusumi's. The `freebsd_hammer2`, `netbsd_hammer2` and
-`openbsd_hammer2` trees are the three working precedents for porting this
-filesystem, and their READMEs and CHANGES files are what a maintainer taking
-this one will read it beside. The shape here is theirs: what is done, what is
-next, what is known broken, in the author's own sentences, with no
-per-milestone template and no reviewed-on dates.
-
-An earlier version of this file was written from a template with seven
-headings per milestone, a revisions list duplicating `git log`, and a section
-explaining its own epistemology. It was rejected on sight by the maintainer on
-2026-08-26 and rewritten at `e1df2ed`. On 2026-12-20 the file was turned to
-put the present first: where the driver stands, what 1.1 still needs and in
-what order, then the contract of each milestone. The milestone narrative and
-the stage-by-stage account of the completion plan it had grown were already
-in the changelog's rows and the record, and the copy here is in `77498d28`.
-
-What this file deliberately does not carry: dates promised for anything,
-progress bars, effort estimates in time, and any milestone marked done that a
-gate cannot show is done. A milestone's state comes from running the gates,
-which cost seconds.
 
 ## Changing this file
 

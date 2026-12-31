@@ -76,7 +76,8 @@ the quorum code selected among the live MASTER elements, and writes into
 the live element at `thr->clindex`. The 2015 status table lists
 "Synchronization - under development" (line 77), and the roadmap's
 2026-10-03 reading of the forge, in its section past 1.0, found no
-functional commit to the four cluster files since 2018. So the fork, the
+functional commit to the four cluster files since 2018 (DragonFly took up
+`hammer2_synchro.c` again in December 2026). So the fork, the
 verify and the replace are not an original to reproduce; they are a
 design to implement from the document's sentences, and the thread as
 carried is the
