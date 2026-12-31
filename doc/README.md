@@ -74,6 +74,7 @@ What exists, what comes next, and how work reaches other trees.
 |---|---|
 | What does the driver do today, and what read it? | [README.status.md](README.status.md) |
 | What are the milestones, and where is the tree against them? | [README.roadmap.md](README.roadmap.md) |
+| What does each step after 1.1 contain? | [ROADMAP_STEPS.md](ROADMAP_STEPS.md) |
 | What landed, in which commit, verified by what? | [../CHANGELOG.md](../CHANGELOG.md) |
 | What does a release promise, and which are tagged? | [RELEASE_POLICY.md](RELEASE_POLICY.md) |
 | How is the carried core kept in step with upstream after a release? | [README.maintenance.md](README.maintenance.md) |
@@ -90,6 +91,7 @@ Kept as it was written. None of these pages says what holds today.
 | How were the cluster's parts built, and which run read each? | [history/cluster-build-up.md](history/cluster-build-up.md) |
 | How did each test come to be, and what was wrong with it? | [history/testing-notes.md](history/testing-notes.md) |
 | How did the count of style findings grow, and why? | [history/style-counts.md](history/style-counts.md) |
+| How was each milestone up to 1.0 met, and why was each decision taken? | [history/roadmap-met.md](history/roadmap-met.md) |
 | Which notes on the port's decisions are out of date? | [history/porting-notes.md](history/porting-notes.md) |
 | What did the status page say about its own numbers? | [history/status-notes.md](history/status-notes.md) |
 | Which designs of the cluster protocol were tried and refused, and why? | [history/cluster-note-reviews.md](history/cluster-note-reviews.md) |

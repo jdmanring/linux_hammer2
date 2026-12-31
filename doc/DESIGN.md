@@ -458,7 +458,7 @@ pays its fan-out across elements serially until it is. The worker pool upstream
 partitions by inode and element is absent, so compression and
 decompression run in the caller too, and a stalled device stalls its
 caller. `hammer2_xop_start_except()` in `hammer2_admin.c` says what the
-synchronous form keeps, and `doc/README.roadmap.md` holds the reading the
+synchronous form keeps, and `doc/history/roadmap-met.md` holds the reading the
 synchronous form was kept on.
 
 ## Pending: a filesystem across nodes

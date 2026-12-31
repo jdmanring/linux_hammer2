@@ -74,8 +74,8 @@ keeps upstream's scan, source and target and does neither:
 cluster's focus, `xop2->head.cluster.focus` at `:649`, which is the chain
 the quorum code selected among the live MASTER elements, and writes into
 the live element at `thr->clindex`. The 2015 status table lists
-"Synchronization - under development" (line 77), and the roadmap's
-2026-10-03 reading of the forge, in its section past 1.0, found no
+"Synchronization - under development" (line 77), and a
+2026-10-03 reading of the forge (`doc/history/roadmap-met.md`) found no
 functional commit to the four cluster files since 2018 (DragonFly took up
 `hammer2_synchro.c` again in December 2026). So the fork, the
 verify and the replace are not an original to reproduce; they are a
@@ -200,7 +200,7 @@ remote. The 2015 status table lists "Network blk device - operational"
   second local device with the master changed under it, interrupted,
   with allocations refused in its insert, replace and destroy arms
   (`H2_FAULT`, `H2_FAULT2`), 22 checks 0 failed on the debug and KASAN
-  kernels by `script/cluster-sync.sh` as the roadmap's P4 entry records,
+  kernels by `script/cluster-sync.sh` as the P4 entry of `doc/history/roadmap-met.md` records,
   the record also holding readings at 23 after a check was added;
   `doc/history/verification-record.md` holds the P4 entries.
 - The two-MASTER local shape, `hammer2_cluster_check()` deciding between
@@ -1730,8 +1730,8 @@ counter.
   and S10, L2, L4 and the reintegration model of
   `HAMMER2_CLUSTER_STATE_MODEL.md`.
 - **The port's own readings**: `cluster-sync.sh`, `cluster-quorum.sh` and
-  `cluster-dmsg.sh` as recorded in `doc/README.roadmap.md`'s P4, P5 and P6
-  rows and `doc/history/verification-record.md`, and the roadmap's
+  `cluster-dmsg.sh` as recorded in the P4, P5 and P6 entries of
+  `doc/history/roadmap-met.md` and in `doc/history/verification-record.md`, and its
   2026-10-03 reading of the forge on the four cluster files' history.
 
 **Audit.** An independent adversarial reading of this note, the 1.0.39

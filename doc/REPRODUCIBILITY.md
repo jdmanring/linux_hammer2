@@ -77,7 +77,7 @@ document lists) drive libvirt guests over ssh as root:
   `bulkfree.sh`, `cut-flush.sh`, `dfly-enospc.sh`, `million-tree.sh`,
   `nix-closure.sh`, `throughput.sh`), and `crash-matrix.sh` runs against
   the FreeBSD port on a guest named by `H2_FBSD_GUEST` and `H2_FBSD_SSH`;
-  `doc/README.roadmap.md`'s guests table lists what each milestone
+  the guests table in `doc/history/roadmap-met.md` lists what each milestone
   needs.
 - A script takes more `H2_*` variables than this page names: where its
   images go, how large they are, the labels it formats with.

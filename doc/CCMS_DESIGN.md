@@ -263,7 +263,7 @@ chose, and a port can follow it. The data half has none, and the port's
 already has a parent, so it is where a range state would go. That is the
 larger change of the two: it puts a state field on a structure the core
 allocates and frees on every block, and the chain is the hottest structure
-in the driver. The churn reading the roadmap records (twenty thousand
+in the driver. The churn reading in `doc/history/roadmap-met.md` (twenty thousand
 files under a hundred directories, four writers, create 12 to 13 s) is
 the control that would move if the field cost anything.
 
@@ -466,7 +466,7 @@ the same file, so the carried file is a lock nothing acquires. The port
 already has a recursive exclusive hold, a shared re-lock and a
 shared-to-exclusive upgrade on DragonFly's `mtx`, carried as a primitive
 of the shim's own, used by `hammer2_inode_lock_temp_release()` and
-`_restore()`, and judged on the churn reading the roadmap records.
+`_restore()`, and judged on the churn reading in `doc/history/roadmap-met.md`.
 A second recursive lock sitting under a coherency layer that does not
 exist yet is a lock with two possible futures and no present use, and the
 `mtx` already here covers what it offers. The carry happened because it
@@ -483,7 +483,7 @@ masters over the transport.
 
 What it would have to prove: that a state field on the chain does not
 cost the paths that never cluster. The chain is allocated and freed on
-every block, and the churn reading the roadmap records (twenty thousand
+every block, and the churn reading in `doc/history/roadmap-met.md` (twenty thousand
 files under a hundred directories, four writers, create 12 to 13 s) is
 the control that would move if the field did. It would also have to prove
 that a per-grant quorum round trip is affordable on the write path, and
@@ -641,7 +641,8 @@ stops at a design note of its own under the same rule.
   and the origin table in `doc/README.status.md`.
 - The state model's invariants S6, S7 and the scenario list, from
   `proposals/hammer2-completion-handoff/HAMMER2_CLUSTER_STATE_MODEL.md`.
-- The roadmap's rules and its P3 entry, in `doc/README.roadmap.md`.
+- The roadmap's rules, in `doc/README.roadmap.md`, and the P3 entry, in
+  `doc/history/roadmap-met.md`.
 
 An earlier version of this note said `ccms_lock_get()` and
 `ccms_lock_put()` had no definition in any revision, which was wrong:

@@ -1,7 +1,7 @@
 # Keeping the carried core current
 
 The port carries DragonFly's HAMMER2 core in the shape of Tomohiro
-Kusumi's three BSD ports, and the roadmap's 1.0 bar asks for a credible
+Kusumi's three BSD ports, and the bar for 1.0 asked for a credible
 plan to keep it that way after the first release. This is that plan: what
 is pinned, how movement upstream is noticed, how a carried file is brought
 forward, what has to pass before the result is a driver again, and how a

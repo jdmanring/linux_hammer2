@@ -409,12 +409,11 @@ done
 # for three days after the tree held eighteen, with every listed document
 # correct. So every document that states the present, the top level and
 # doc/, is read for the same phrase, and one carrying it must be in the set.
-# CHANGELOG.md, doc/history/ and doc/README.roadmap.md hold dated readings
-# of past trees and are not the present; doc/README.roadmap.md's live
-# sections state no count for this reason.
+# CHANGELOG.md and doc/history/ hold dated readings of past trees and are
+# not the present.
 for d in *.md doc/*.md; do
 	[ -f "$d" ] || continue
-	case " $COUNT_DOCS CHANGELOG.md doc/README.roadmap.md " in *" $d "*) continue;; esac
+	case " $COUNT_DOCS CHANGELOG.md " in *" $d "*) continue;; esac
 	stray=$(tr '\n' ' ' < "$d" | tr -s ' ' |
 		command grep -oiE "($pat) gates?" | LC_ALL=C sort -u)
 	[ -z "$stray" ] || {
