@@ -1241,7 +1241,7 @@ the count to have ended it; with the count ignored it fails after 60 s.
 than one long one, each checked and reclaimed on its own.
 
 The guest's output is written to `H2_STORM_LOG`
-(`~/Projects/systems/linux_hammer2-data/fixtures/storm.log`) as it arrives
+(`storm.log` in `H2_FIXTURE_DIR`) as it arrives
 rather than captured into a variable printed when ssh returns, so a soak
 reports progress while it runs and a dropped connection does not take the
 run's output with it. The guest's kernel ring is kept beside it as
@@ -2919,14 +2919,10 @@ raise ahead of the grant the asker whose record holds the term is answered
 STALE, and with the raise unbounded the promise reaches `0xFFFFFFFF` and
 every later arm and the media read it.
 
-- Expected readings were written before the first run, in the data tree's
-  `p7-notes/n9-2-expected.md`, for arms 10 to 14 in
-  `p7-notes/n9-3-expected.md`, and for stage 5.5's controls in
-  `p7-notes/n9-5-controls-expected.md`, `p7-notes/n9-5-holds-expected.md`,
-  `p7-notes/n9-5-keysel-expected.md` and `p7-notes/n9-6-drive-expected.md`,
-  and for the lease arms in `p8-notes/lease3/lease4-expected.md` | the guest
-  fleet with `hammer2` on the guest, `newfs_hammer2` here, and a kernel tree
-  at `KDIR` matching the guest's kernel;
+It needs:
+
+- a guest with `hammer2` on it, `newfs_hammer2` on the host, and a kernel tree at
+  `KDIR` that matches the guest's kernel;
 - `socat` and `bash` on the guest for `H2_DMSG_CLUSTERFD=1`;
 - for `H2_DMSG_TLS=1`, `tlshd` running as a child of `s6-supervise` with
   `[debug] loglevel` of 1 or more, `nvme-keyring`, `tcpdump`, `keyctl`, `cc`

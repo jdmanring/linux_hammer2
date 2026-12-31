@@ -1,8 +1,59 @@
 Porting notes
 =============
 
-The decisions a reader of the source will want justified, in one place so
-the headers can stay terse.
+The decisions behind the code, each with its reason and what was measured. Read
+the section you need; nobody has to read the whole page.
+
+**How the code is divided**
+
+- [The shape](#the-shape)
+- [Locks](#locks)
+- [Sleeping on an address: tsleep, wakeup and the sync thread](#sleeping-on-an-address-tsleep-wakeup-and-the-sync-thread)
+- [Types and conventions](#types-and-conventions)
+- [The module license, and why it is Dual BSD/GPL](#the-module-license-and-why-it-is-dual-bsdgpl)
+- [The module entry, and the four things FreeBSD's vfs_init does that Linux does not](#the-module-entry-and-the-four-things-freebsds-vfs_init-does-that-linux-does-not)
+- [One clock for every time stamp](#one-clock-for-every-time-stamp)
+- [The kernel floor is the kernel of record](#the-kernel-floor-is-the-kernel-of-record)
+
+**Mounting, unmounting and errors**
+
+- [The log a full volume writes](#the-log-a-full-volume-writes)
+- [Crashing the kernel: KKASSERT, hpanic, and what Linux expects](#crashing-the-kernel-kkassert-hpanic-and-what-linux-expects)
+- [The mount options: a numeric hflags becomes one named flag](#the-mount-options-a-numeric-hflags-becomes-one-named-flag)
+- [The teardown path, and the two things kill_anon_super() already did](#the-teardown-path-and-the-two-things-kill_anon_super-already-did)
+- [Why the device is resolved twice, and why the open cannot come first](#why-the-device-is-resolved-twice-and-why-the-open-cannot-come-first)
+- [A loop that never moved on, in the check of the PFS list](#a-loop-that-never-moved-on-in-the-check-of-the-pfs-list)
+- [A recovery that fails refuses the mount](#a-recovery-that-fails-refuses-the-mount)
+
+**Reading and writing**
+
+- [The DIO layer](#the-dio-layer)
+- [The device layer](#the-device-layer)
+- [fsync commits the PFS](#fsync-commits-the-pfs)
+- [A refused change is told, undone or tried again](#a-refused-change-is-told-undone-or-tried-again)
+- [A small file leaves its inode by taking its bytes into a block](#a-small-file-leaves-its-inode-by-taking-its-bytes-into-a-block)
+- [A block is shared only with a write that took it](#a-block-is-shared-only-with-a-write-that-took-it)
+- [A directory is read a FIFO at a time](#a-directory-is-read-a-fifo-at-a-time)
+- [Seeking and mapping a file](#seeking-and-mapping-a-file)
+- [The sync holds the PFS root's entries until their inodes are written](#the-sync-holds-the-pfs-roots-entries-until-their-inodes-are-written)
+- [A root fsync no longer moves the slot a snapshot copies](#a-root-fsync-no-longer-moves-the-slot-a-snapshot-copies)
+- [A commit writes the device's cache itself](#a-commit-writes-the-devices-cache-itself)
+- [What of a file's data a commit writes](#what-of-a-files-data-a-commit-writes)
+- [Which code checks a block](#which-code-checks-a-block)
+- [Whether a block is worth compressing](#whether-a-block-is-worth-compressing)
+- [When a block is compressed again](#when-a-block-is-compressed-again)
+- [How a save compresses a block it has saved before](#how-a-save-compresses-a-block-it-has-saved-before)
+- [Blocks compressed side by side](#blocks-compressed-side-by-side)
+- [The shape of the inode index](#the-shape-of-the-inode-index)
+
+**Copies on other disks and computers**
+
+- [A PFS the media would not unlink is counted by its device](#a-pfs-the-media-would-not-unlink-is-counted-by-its-device)
+- [The cluster transport is a descriptor, and on Linux it must be a socket](#the-cluster-transport-is-a-descriptor-and-on-linux-it-must-be-a-socket)
+- [The message core's threads end themselves, and the shim lets them](#the-message-cores-threads-end-themselves-and-the-shim-lets-them)
+- [The synchronization pass reads a snapshot](#the-synchronization-pass-reads-a-snapshot)
+- [A key the masters disagree on](#a-key-the-masters-disagree-on)
+- [What a cluster member keeps in memory is asked for again](#what-a-cluster-member-keeps-in-memory-is-asked-for-again)
 
 ## The shape
 
@@ -17,17 +68,15 @@ because that port already performs the surgery every port repeats: the
 dmsg/iocom/ccms cluster layer deleted, the XOP thread pool replaced by
 synchronous XOPs, the vnode-lifecycle gates. That is a mapping decision
 and it is the right one for the OS-facing half. It is not a decision
-about what this port carries: the cluster layer is coming back, and the
-XOP thread pool is a decision this project has to make for itself,
-because multi-master needs the fan-out the pool provides and the
-synchronous XOPs the ports substituted do not provide it. One thing is DragonFly's
+about what this port carries: the cluster layer is back, on synchronous XOPs.
+One thing is DragonFly's
 rather than the FreeBSD port's: XOPs run concurrently on one inode, where
 the synchronous ports let one run at a time. It is what lets the
 readahead workers verify one file's blocks on every CPU, and lets tasks
 that look up names in one directory do it side by side.
 
-The cluster layer is coming back a file at a time, beside the synchronous
-XOPs rather than on the pool. `hammer2_synchro.c` is DragonFly's and is
+The cluster layer came back a file at a time, beside the synchronous
+XOPs rather than on DragonFly's thread pool. `hammer2_synchro.c` is DragonFly's and is
 carried; its thread runs for a SLAVE or soft PFS, and a single MASTER,
 which is what `newfs_hammer2` makes, starts none.
 
@@ -929,30 +978,6 @@ the directory `fsync` and not the commit, xfstests generic/065 read five
 links and two files missing after the power cut where it had stopped on
 `EINVAL` before.
 
-## Reading the kernel, not guessing at it
-
-The kernel tree of record on this machine is a headers package: the
-`include/` hierarchy is complete and the `fs/` and `block/` directory
-skeletons are there, but no `.c` file is. Both trees present were checked
-on 2026-08-26 and neither ships one.
-
-That is a fact about the tree and not about the question. Every one of
-those files is published at the tag `KERNEL_REF` names, so a question
-about what a kernel function actually does is answerable in one fetch,
-and the answer is the kernel of record's rather than a nearby version's.
-Three questions were settled that way the same day: whether HAMMER2 can
-mount through `get_tree_bdev()` (`fs/super.c`, `fs/btrfs/super.c`),
-whether `M_WAITOK` can be made not to fail (`mm/slub.c`), and whether
-`bdev_file_open_by_path()` reflects `BLK_OPEN_WRITE` into `f_mode`
-(`block/bdev.c`, `fs/file_table.c`). The last had been a `DEFER` on the
-grounds that the file could not be read.
-
-So: a question about kernel behavior is not a `DEFER` candidate merely
-because the source is not on disk. Compiling proves a field exists and
-never what sets it, and reading a BSD port proves what BSD does. Cite the
-file and the tag in the comment, as those sites do, since a reading from
-an unnamed version is worth about as much as a guess.
-
 ## Types and conventions
 
 Errnos inside the module are **positive**, the BSD convention the carried
@@ -1302,10 +1327,9 @@ entry on 2026-08-26. They were recorded here and left out of the tree
 until then, because a license tag on a module that cannot be built is a
 claim nothing exercises.
 
-What decides the value is not sentiment about the code's origin. The file
-data path this port was heading for was iomap, reversed in
-`README.roadmap.md` on 2026-09-05 for classic address-space operations;
-the license reasoning stands either way. `iomap_read_folio`,
+The value follows from what the module has to link. When it was chosen, the file
+data path was to use iomap, which `README.roadmap.md` reversed on 2026-09-05;
+the reasoning stands either way. `iomap_read_folio`,
 `iomap_file_buffered_write` and `iomap_writepages` are all
 `EXPORT_SYMBOL_GPL`: a module that does not declare a GPL-compatible
 license cannot link them, and the failure is at load time rather than at
@@ -1552,17 +1576,6 @@ way the first time this file used a forward declaration. So the gate is
 silent about a helper that arrives too early and loud about one that
 never arrives at all.
 
-## The gate needed a Kbuild define before a file could include <linux/module.h>
-
-`arch/x86/include/asm/ftrace.h` refuses to compile under
-`CONFIG_FUNCTION_TRACER` unless `CC_USING_FENTRY` is defined, and that
-header is reached the moment a file includes `<linux/module.h>`. Kbuild
-defines it beside `-mfentry` (the kernel `Makefile`, `CC_FLAGS_USING`,
-read at the kernel of record). `script/test-syntax.sh` now passes the
-define and not the flag: `-mfentry` is codegen and the gate is
-`-fsyntax-only`, and gcc rejects `-mfentry` outright without `-pg`, which
-would have taken the second compiler out of the gate to buy nothing.
-
 ## Why the device is resolved twice, and why the open cannot come first
 
 FreeBSD's `hammer2_init_devvp()` calls `namei()` on each device path and
@@ -1608,7 +1621,7 @@ window is the same one FreeBSD has between `namei()` and `g_vfs_open()`,
 and it closes at the open, which is the call that decides what the
 filesystem actually reads.
 
-## An upstream defect was carried rather than fixed
+## A loop that never moved on, in the check of the PFS list
 
 `hammer2_fixup_pfses()` walks the super-root with `hammer2_chain_lookup()`
 and `hammer2_chain_next()`, and its first statement inside the loop is
@@ -1629,12 +1642,8 @@ the walk yields leaves only, and every leaf directly under the super-root
 of a well-formed filesystem is a PFS inode. A `DIRENT` or `DATA` bref there
 is corruption, which is the case mount-time recovery exists to meet.
 
-The code is carried unchanged anyway, because the rule that keeps the four
-trees readable side by side does not have an exception for defects, and
-because the refusals in `hammer2_get_tree()` and `hammer2_reconfigure()`
-mean nothing calls it. The fix is staged in `doc/upstream/` as two patches,
-one against DragonFly and one against the three ports, which is where
-work waiting to be filed upstream goes. They are not applied here.
+The loop is corrected here since 0.2.91, marked `XXX`. A patch for DragonFly and
+one for the three ports are in `doc/upstream/`.
 
 ## A recovery that fails refuses the mount
 
@@ -2097,8 +2106,8 @@ to keep 6.15 and the guards until then so that a released kernel could
 build the tree. That reasoning held until the floor was first compiled.
 CI's build at 6.15 went red on a codec a `defconfig` leaves out, then on
 a config edit `olddefconfig` silently undid, then on the `->write_begin`
-signature, and a day went to a kernel that nothing here runs, nothing in
-Saxum runs, and no fixture has ever been mounted on. The maintainer's
+signature, and a day went to a kernel that no guest here runs and
+no fixture has ever been mounted on. The maintainer's
 ruling on 2026-09-05: a floor two releases below the features the code
 uses is not worth a second tree, so raise it when a newer facility is
 needed and stop carrying the range. 7.3 was at rc1 when this was written

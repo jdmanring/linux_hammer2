@@ -1,17 +1,14 @@
 # Where each staged patch stands against upstream
 
-Every file in `doc/upstream/` has to be named here or in another document
-beside it, and `script/test-inventory.sh` fails if one is not. The reason
-is a defect in how this repository staged patches rather than in any of
-them: three pairs sat here describing a fix without a word about whether
-upstream had already made it, already rejected it, or already been told.
-A patch with no such record invites the reader to assume nobody has
-looked, and for a while nobody had.
+The patches in this folder fix faults in code that DragonFly BSD and Tomohiro
+Kusumi's three ports share with this driver. **None of them has been sent yet**;
+the maintainer sends them. Each section says what the fault is, whether it is
+still in the other tree and how that was checked, and what was searched for an
+earlier report. `script/test-inventory.sh` fails on a patch that no page here
+names.
 
-What each entry has to carry: whether the code is still that way at
-upstream's current head and how that was checked, what was searched for
-and where, and what could not be searched. "Nothing was found" is only
-worth writing next to what was looked at.
+A path that begins with `linux_hammer2-data/`, `p7-notes/` or `p8-notes/` is a
+file of the maintainer that is not in this repository.
 
 The PFS lifetime pair has its own file,
 `README-pfs-lifetime-provenance.md`, because upstream has fixed a

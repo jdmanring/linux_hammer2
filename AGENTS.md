@@ -28,7 +28,14 @@ The first has to print 7.4 or more. The second has to print the path again; an
 error means that the headers of the running kernel are missing, and the
 package manager of the system has them. The third prints one path for each
 program. `newfs_hammer2` and `hammer2` come from
-[hammer2-utils](https://github.com/kusumi/hammer2-utils).
+[hammer2-utils](https://github.com/kusumi/hammer2-utils). It needs Rust 1.96 or
+newer. The last line puts the programs where `sudo` finds them:
+
+```sh
+git clone https://github.com/kusumi/hammer2-utils
+make -C hammer2-utils install
+sudo install ~/.cargo/bin/*hammer2* /usr/local/bin/
+```
 
 ## Steps
 

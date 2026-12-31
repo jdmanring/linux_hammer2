@@ -90,6 +90,7 @@ Kept as it was written. None of these pages says what holds today.
 | How were the cluster's parts built, and which run read each? | [history/cluster-build-up.md](history/cluster-build-up.md) |
 | How did each test come to be, and what was wrong with it? | [history/testing-notes.md](history/testing-notes.md) |
 | How did the count of style findings grow, and why? | [history/style-counts.md](history/style-counts.md) |
+| Which notes on the port's decisions are out of date? | [history/porting-notes.md](history/porting-notes.md) |
 | What did the status page say about its own numbers? | [history/status-notes.md](history/status-notes.md) |
 | Which designs of the cluster protocol were tried and refused, and why? | [history/cluster-note-reviews.md](history/cluster-note-reviews.md) |
 | What is not verified, what is not measured, and what is missing before a root filesystem? | [readiness-audit-2026-09-25.md](readiness-audit-2026-09-25.md) |

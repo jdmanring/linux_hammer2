@@ -15,6 +15,17 @@ and what to do.
 The module builds on Linux 7.4 or newer and refuses an older kernel at
 compile time; 1.0.168 is the last version that builds on 7.3.
 
+The tools come first. They need Rust 1.96 or newer, and the last line puts them
+where `sudo` finds them:
+
+```sh
+git clone https://github.com/kusumi/hammer2-utils
+make -C hammer2-utils install
+sudo install ~/.cargo/bin/*hammer2* /usr/local/bin/
+```
+
+Then, in the folder of this repository:
+
 ```sh
 make && make install
 sudo modprobe hammer2
