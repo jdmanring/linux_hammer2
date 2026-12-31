@@ -184,7 +184,9 @@ hammer2_xop_alloc(hammer2_inode_t *ip, int flags)
 	hammer2_xop_t *xop;
 	int i;
 
-	xop = uma_zalloc(hammer2_zone_xops, M_WAITOK | M_ZERO);
+	xop = uma_zalloc(hammer2_zone_xops, M_WAITOK);
+	memset((char *)xop + offsetof(hammer2_xop_head_t, mtid), 0,
+	    sizeof(*xop) - offsetof(hammer2_xop_head_t, mtid));	/* Linux */
 	KKASSERT(xop->head.cluster.array[0].chain == NULL);
 
 	xop->head.ip1 = ip;
@@ -223,12 +225,13 @@ void
 hammer2_xop_setname(hammer2_xop_head_t *xop, const char *name, size_t name_len)
 {
 	if (name_len < sizeof(xop->name_buf))
-		xop->name1 = xop->name_buf;	/* Linux: zeroed with the XOP */
+		xop->name1 = xop->name_buf;	/* Linux */
 	else
 		xop->name1 = hmalloc(name_len + 1, M_HAMMER2,
 		    M_WAITOK | M_ZERO);
 	xop->name1_len = name_len;
 	bcopy(name, xop->name1, name_len);
+	xop->name1[name_len] = 0;	/* Linux: not zeroed with the XOP */
 }
 
 void

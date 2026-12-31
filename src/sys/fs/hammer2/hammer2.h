@@ -765,6 +765,14 @@ struct hammer2_xop_fifo {
 typedef struct hammer2_xop_fifo hammer2_xop_fifo_t;
 
 struct hammer2_xop_head {
+	/*
+	 * Linux: the first FIFO and a name of ordinary length, which nearly
+	 * every XOP needs and which were three allocations each time.
+	 * Set before they are read, so they are not zeroed: keep them first.
+	 */
+	hammer2_chain_t		*fifo_array[HAMMER2_XOPFIFO];
+	int			fifo_errors[HAMMER2_XOPFIFO];
+	char			name_buf[48];
 	hammer2_tid_t		mtid;
 	hammer2_xop_fifo_t	collect[HAMMER2_MAXCLUSTER];
 	hammer2_cluster_t	cluster;
@@ -785,13 +793,6 @@ struct hammer2_xop_head {
 	char			*name2;
 	size_t			name2_len;
 	void			*scratch;
-	/*
-	 * Linux: the first FIFO and a name of ordinary length, which nearly
-	 * every XOP needs and which were three allocations each time.
-	 */
-	hammer2_chain_t		*fifo_array[HAMMER2_XOPFIFO];
-	int			fifo_errors[HAMMER2_XOPFIFO];
-	char			name_buf[48];
 	hammer2_inode_t		*order_ip;	/* Linux: ordered, no dependency */
 	hammer2_inode_t		*order[5];	/* Linux: xop_sem held, by address */
 	int			norder;		/* Linux */
