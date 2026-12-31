@@ -88,7 +88,7 @@ move with the probe.
 | `inode-number.sh` | that a new file never gets the inode number of a file that exists. [In full](README.harnesses.md). |
 | `names.sh` | names that share one directory hash, and many files created side by side in one directory. [In full](README.harnesses.md). |
 | `commit-group.sh` | what an `fsync(2)` that commits only a part of the tree leaves on the media. `steps` reads a copy of the image after one chosen `fsync`; `load` cuts the power under load; `record` replays every write to each volume header with `dm-log-writes`. [In full](README.harnesses.md). |
-| `fault-sweep.sh` | each of seventeen operations with its first disk request failed, then its second, until none is left; the same for allocations, and for a kill a millisecond later each time. After every round all that was answered for must be there. [In full](README.harnesses.md). |
+| `fault-sweep.sh` | each of seventeen operations with its first disk request failed, then its second, until none is left; the same for the requests of the driver's own workers, for allocations, and for a kill a millisecond later each time. After every round all that was answered for must be there. [In full](README.harnesses.md). |
 | `sync-restart-rescan.sh` | that a key the pass kept on the slave is still known after the synchronization thread restarts. [In full](README.harnesses.md). |
 | `pfs-create-race.sh` | an unmount aimed inside the create of a PFS that joins a cluster on the device being unmounted. [In full](README.harnesses.md). |
 | `capabilities.sh` | every operation a Linux program may ask of a filesystem, about eighty, compared with the answers `doc/README.capabilities.md` gives. [In full](README.harnesses.md). |
@@ -1014,7 +1014,7 @@ when unset, and `$FIXDIR` stands for `H2_FIXTURE_DIR`.
 | `f4-roundtrip.sh` | `H2_F4_IMAGE` | `$FIXDIR/f4-roundtrip.img` | the volume's image |
 | `f4-roundtrip.sh` | `H2_F4_LABEL` | `LINUX` | the label it is formatted with |
 | `f4-roundtrip.sh` | `H2_F4_TERM` | `0` | 1 puts a cluster row carrying lease term 3 on the volume and reads it from the image after each turn; builds the module with `HAMMER2_LOCKDEBUG=1` |
-| `fault-sweep.sh` | `H2_ARM` | `io mem kill` | the arms run: a failed disk request, a failed allocation, a killed program |
+| `fault-sweep.sh` | `H2_ARM` | `io disk mem kill` | the arms run: a failed disk request of the operation's own task, one of any task up to the end of the `syncfs`, a failed allocation, a killed program |
 | `fault-sweep.sh` | `H2_OPS` | all seventeen | the operations run |
 | `fault-sweep.sh` | `H2_ROUNDS` | 900 | the most faults tried in an operation, 250 at most in one that uses up a file a round (45 outside the `mem` arm); one with more to fail makes the run could-not-run |
 | `fault-sweep.sh` | `H2_SWEEP_AHEAD` | 0 | 1 leaves the driver's metadata read-ahead on |

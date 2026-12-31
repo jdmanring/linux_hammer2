@@ -12,7 +12,9 @@
 # read from the wrong place shows. test/fault-sweep.c has the ops and says
 # what is owed after an op that answered an error.
 #
-# Three arms, H2_ARM: "io" as above; "mem", which fails the n-th allocation in
+# Four arms, H2_ARM: "io" as above; "disk", which fails the n-th request to the
+# disk whoever asks for it, the flusher's and the read-ahead's with the op's,
+# and goes on through the syncfs; "mem", which fails the n-th allocation in
 # the same way, those that may sleep too; and "kill", which kills the op's
 # program after n ms on a disk of H2_SWEEP_IOPS requests a second, until it ends
 # ahead of the kill. In all the driver's own metadata read-ahead is off unless
@@ -21,8 +23,9 @@
 # fault, so the kinds an arm does not mean are given a stack nobody has.
 #
 # A round that met no fault proves nothing, so each op has to meet one, and in
-# the arms "io" and "mem" to end with one that did not, or the run is void
-# (exit 2). The controls are the modules before 41ee8e2f ("kill") and before 20d6e5d9 ("io").
+# the arms "io", "disk" and "mem" to end with one that did not, or the run is void
+# (exit 2). The controls are the modules before 41ee8e2f ("kill") and before 20d6e5d9 ("io", and
+# "disk" in rewrite and append: which block is read n-th depends on the syncs before).
 #
 # H2_KO names a module for the guest's kernel, which needs
 # CONFIG_FAULT_INJECTION with CONFIG_FAIL_MAKE_REQUEST for "io", and
@@ -40,8 +43,8 @@ U=$HOME/Projects/reference/hammer2-utils-upstream/target/release
 NEWFS=${H2_NEWFS:-$U/newfs_hammer2} FSCK=${H2_FSCK:-$U/fsck_hammer2} SHOW=${H2_SHOW:-$U/hammer2}
 [ -x "$NEWFS" ] && [ -x "$SHOW" ] && [ -x "$FSCK" ] || { echo "COULD-NOT-RUN: no hammer2-utils"; exit 2; }
 ALL="create save mkdir symlink link rename unlink rmdir rewrite append shrink chmod read readdir syncfs umount mount"
-ARM=${H2_ARM:-io mem kill} OPS=${H2_OPS:-$ALL} MOST=${H2_ROUNDS:-900} IOPS=${H2_SWEEP_IOPS:-300} AHEAD=${H2_SWEEP_AHEAD:-0}
-for x in $ARM; do case $x in io|mem|kill) ;; *) echo "COULD-NOT-RUN: no arm $x"; exit 2 ;; esac; done
+ARM=${H2_ARM:-io disk mem kill} OPS=${H2_OPS:-$ALL} MOST=${H2_ROUNDS:-900} IOPS=${H2_SWEEP_IOPS:-300} AHEAD=${H2_SWEEP_AHEAD:-0}
+for x in $ARM; do case $x in io|disk|mem|kill) ;; *) echo "COULD-NOT-RUN: no arm $x"; exit 2 ;; esac; done
 for x in $OPS; do case " $ALL " in *" $x "*) ;; *) echo "COULD-NOT-RUN: no op $x"; exit 2 ;; esac; done
 case $MOST$IOPS$AHEAD in *[!0-9]*) echo "COULD-NOT-RUN: H2_ROUNDS, H2_SWEEP_IOPS and H2_SWEEP_AHEAD are numbers"; exit 2 ;; esac
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=4 -o BatchMode=yes"
@@ -70,10 +73,10 @@ up() {	# $1 the arm; a volume and a boot of its own, since one report turns lock
 	[ $1 = kill ] || $SSH "$GUEST_SSH" sh -s $1 <<'G' || cnr "the guest's kernel has no fault to inject for the arm $1"
 [ -e /proc/self/fail-nth ] && [ -d /sys/kernel/debug/fail_make_request ] && cd /sys/kernel/debug || exit 1
 echo 1 > /sys/block/$(basename $(readlink -f /dev/disk/by-id/virtio-H2SWEEP))/make-it-fail || exit 1
-[ $1 = io ] || [ -d failslab ] || exit 1
+[ $1 != mem ] || [ -d failslab ] || exit 1
 for d in fail*; do
 	[ -e $d/require-end ] || continue
-	case $1.$d in io.fail_make_request|mem.failslab|mem.fail_page_alloc) [ ! -e $d/ignore-gfp-wait ] || echo N > $d/ignore-gfp-wait ;;
+	case $1.$d in io.fail_make_request|disk.fail_make_request|mem.failslab|mem.fail_page_alloc) [ ! -e $d/ignore-gfp-wait ] || echo N > $d/ignore-gfp-wait ;;
 	*) echo 1 > $d/require-start && echo 1 > $d/require-end || exit 1 ;; esac
 	echo 0 > $d/verbose
 done
@@ -101,10 +104,10 @@ on() { mountpoint -q $R || mount -t hammer2 $SWEEP_DEV $R || stop "no mount"; }
 off() { ! mountpoint -q $R || umount $R || stop "no unmount"; echo 1 > /proc/sys/vm/drop_caches; }
 n=0; met=0; over=0; refused=0; answers=; on
 $S make $files $R $op - $A && sync -f $R || stop "the op's files"
-while [ $n -lt $most ] && [ $over -lt 3 ]; do	# a program may end by chance ahead of one kill
+while [ $n -lt $most ] && [ $over -lt 3 ]; do	# a program may end by chance ahead of one kill, or the flusher write in fewer pieces
 	n=$((n + 1)); off; [ $op = mount ] || on
 	l=$($S $arm $n $R $op $n $A); s=$?
-	case $s in 0) met=$((met + 1)); over=0 ;; 1) [ $arm != kill ] && over=3 || over=$((over + 1)) ;; *) stop "$l" ;; esac
+	case $s in 0) met=$((met + 1)); over=0 ;; 1) case $arm in io|mem) over=3 ;; *) over=$((over + 1)) ;; esac ;; *) stop "$l" ;; esac
 	answers="$answers $(echo "$l" | sed 's/.*answer \([0-9]*\) sync \([0-9]*\) .*/\1.\2/')"; on
 	# what the volume does next; a device in error refuses it until the next mount
 	l=$($S io 0 $R after $op$n $A); case $l in *"answer 0 sync 0 "*) ;; *) refused=$((refused + 1)) ;; esac

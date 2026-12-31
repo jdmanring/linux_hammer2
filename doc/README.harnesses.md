@@ -791,7 +791,9 @@ What is left of a volume after any one of a change's disk requests failed.
 - after each round a new file is saved, the volume is mounted again, and
   every block that was answered for is read back as its own file's.
 
-The `mem` arm fails each allocation in the same way, and the `kill` arm
+The `disk` arm fails the n-th request to the disk whoever sends it, so those
+of the flusher and of the read-ahead too, and counts on through the `syncfs`
+after the operation. The `mem` arm fails each allocation of the operation, and the `kill` arm
 kills the program after 1 ms, 2 ms and on, on a slowed disk. `fsck_hammer2`
 and `h2-dangling.py` read the image after each operation. Its controls are
 the modules before the two fixes it was written after

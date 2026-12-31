@@ -5,6 +5,8 @@
  *
  *	fault-sweep io <n> <dir> <op> <key> <acks>	the op's n-th request fails
  *	fault-sweep mem <n> <dir> <op> <key> <acks>	its n-th allocation fails
+ *	fault-sweep disk <n> <dir> <op> <key> <acks>	the n-th request to the disk fails,
+ *						whoever asks, the syncfs included
  *	fault-sweep kill <ms> <dir> <op> <key> <acks>	the op is killed after ms
  *	fault-sweep make <count> <dir> <op> - <acks>	what the op's rounds use up
  *	fault-sweep check <n> <dir> - - <acks>		read what was answered for: all
@@ -12,7 +14,8 @@
  *
  * The fault is the kernel's /proc/self/fail-nth, which counts what this task
  * asks for of the kinds the script leaves on: requests to a disk marked
- * make-it-fail, or memory.  Every block of a file
+ * make-it-fail, or memory.  For "disk" it is the switch in debugfs, which
+ * counts the requests of every task.  Every block of a file
  * holds the file's number and its own place, so that a block given to two
  * files shows in one of them whatever the order.  <acks> is a log, the last
  * line of a path counts: what an op and the syncfs(2) after it answered 0
@@ -51,6 +54,78 @@ struct ack {
 static const char *top, *acks;
 static struct ack pend[8];
 static int npend;
+
+static void die(const char *);
+
+/* One value of the kernel's switch for failing disk requests. */
+static long
+attr(const char *name, long set)
+{
+	char p[96], v[24] = "";
+	int fd, n;
+
+	snprintf(p, sizeof(p), "/sys/kernel/debug/fail_make_request/%s", name);
+	if (set >= 0) {
+		fd = open(p, O_WRONLY);
+		n = snprintf(v, sizeof(v), "%ld", set);
+		if (fd < 0 || write(fd, v, n) != n)
+			die(name);
+		close(fd);
+	}
+	memset(v, 0, sizeof(v));
+	fd = open(p, O_RDONLY);
+	if (fd < 0 || read(fd, v, sizeof(v) - 1) < 1)
+		die(name);
+	close(fd);
+	return (atol(v));
+}
+
+/*
+ * The kernel counts on and fails a request when the count is a multiple of
+ * the interval, so with the count known the n-th from now fails where the
+ * interval is the count and n.  The count is kept in a file from the boot on.
+ */
+static void
+arm(int n)
+{
+	FILE *f = fopen("/tmp/fault-count", "r");
+	long c = 0;
+
+	if (f && fscanf(f, "%ld", &c) != 1)
+		die("fault-count");
+	if (f)
+		fclose(f);
+	f = fopen("/tmp/fault-count", "w");
+	if (f == NULL || fprintf(f, "%ld\n", c + n) < 1 || fclose(f))
+		die("fault-count");
+	if (attr("probability", -1) != 0 || attr("space", 0) != 0 ||
+	    attr("interval", c + n) != c + n || attr("times", 1) != 1)
+		die("the switch does not take its values");
+	attr("probability", 100);
+}
+
+/* Was it met?  If not, reads of our own bring the count to where it is known. */
+static int
+disarm(const char *dev, int n)
+{
+	char p[128];
+	void *b;
+	int fd, met = attr("times", -1) == 0;
+
+	snprintf(p, sizeof(p), "%.*s", (int)strcspn(dev, "@"), dev);
+	fd = open(p, O_RDONLY | O_DIRECT);
+	if (fd < 0 || posix_memalign(&b, 4096, 4096))
+		die(p);
+	while (!met && attr("times", -1) != 0 && n-- > 0)
+		if (pread(fd, b, 4096, 0) < 0 && errno != EIO)
+			die(p);
+	if (attr("times", -1) != 0)
+		die("the switch counts otherwise");
+	attr("probability", 0);
+	free(b);
+	close(fd);
+	return (met);
+}
 
 static void
 die(const char *what)
@@ -409,6 +484,10 @@ main(int argc, char **argv)
 			die("fail-nth");
 		left = atoi(num);
 		ended = left != 0;		/* past the op's last request */
+	} else if (!strcmp(mode, "disk")) {
+		arm(n);
+		r = run(op, k, dev);
+		e = r ? errno : 0;
 	} else if (!strcmp(mode, "kill")) {
 		pid = fork();
 		if (pid < 0)
@@ -433,6 +512,8 @@ main(int argc, char **argv)
 		fd = open(top, O_RDONLY);
 		r = fd < 0 || syncfs(fd) ? errno : 0;
 	}
+	if (!strcmp(mode, "disk"))
+		ended = !disarm(dev, n);
 	settle(e == 0 && r == 0 && strcmp(op, "umount"));
 	printf("%s %s %d: answer %d sync %d %s\n", mode, op, n, e, r,
 	    ended ? "over" : "met");
