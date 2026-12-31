@@ -90,6 +90,7 @@ Kept as it was written. None of these pages says what holds today.
 | What was measured, when, with what, and what did it find? | [history/verification-record.md](history/verification-record.md) |
 | How were the cluster's parts built, and which run read each? | [history/cluster-build-up.md](history/cluster-build-up.md) |
 | How did each test come to be, and what was wrong with it? | [history/testing-notes.md](history/testing-notes.md) |
+| Which counts is each script judged by, and what did it read on the way? | [history/harness-notes.md](history/harness-notes.md) |
 | How did the count of style findings grow, and why? | [history/style-counts.md](history/style-counts.md) |
 | How was each milestone up to 1.0 met, and why was each decision taken? | [history/roadmap-met.md](history/roadmap-met.md) |
 | Which notes on the port's decisions are out of date? | [history/porting-notes.md](history/porting-notes.md) |

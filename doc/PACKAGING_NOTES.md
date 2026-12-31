@@ -67,8 +67,8 @@ as `name=value`. A parameter is one value for every mount on the
 machine. The link's and the lease's are in "Userland" above. The
 synchronization pass's, `sync_snapshot` and `sync_prune_k` among them,
 are in `doc/SYNC_DESIGN.md`, the I/O layer's `io_buf_only` and
-`io_large_folios` in `doc/IO_MODEL.md`, and the read-only counters and
-`nofs_scope` in `doc/README.harnesses.md` and `doc/README.status.md`.
+`io_large_folios` in `doc/IO_MODEL.md`, and the read-only counters
+in `doc/PORT_DIFFERENCES.md` and the scripts that read them.
 
 The first table has the carried ones. All but `debug` are tunables the FreeBSD
 port exports under its `vfs.hammer2` sysctl tree, and DragonFly exports

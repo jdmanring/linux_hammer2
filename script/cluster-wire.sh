@@ -199,7 +199,7 @@
 # no report as clean. Under H2_WIRE_PASS=1 each of B's snapshot passes is
 # read from its begin to its end line as cluster-sync.sh's tree arm reads
 # a change, and every run reads the keepalive's leg through A from the
-# relay's microsecond us= field; both are described in README.harnesses.md.
+# relay's microsecond us= field; see doc/history/harness-notes.md.
 # H2_WIRE_SRCGATE=1 makes A's image with ZZ.h2sync-src and ZZ.h2sync-peer
 # beside ROOT, at newfs_hammer2, since pfs-create refuses both suffixes,
 # and before any link asks for each read-write, then read-only: a PFS of

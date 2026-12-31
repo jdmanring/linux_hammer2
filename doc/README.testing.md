@@ -200,7 +200,7 @@ shows that it can fail.
 | `flush-disks.sh` | a commit to a volume of two disks flushes the write cache of both, and the second one before the header is written. [steps](README.harnesses.md#flush-diskssh) |
 | `fault-sweep.sh` | each of seventeen operations with its first disk request failed, then its second, until none is left; the same for the requests of the driver's own workers, for allocations, and for a kill a millisecond later each time. After every round all that was answered for must be there. [steps](README.harnesses.md#fault-sweepsh) |
 | `fsync-errseq.sh` | what `fsync(2)` and `syncfs(2)` tell each open descriptor after the device failed once, with ext4 on the same device as the reference. [steps](README.harnesses.md#fsync-errseqsh) |
-| `hpanic-contain.sh` | reads what a device in error keeps off the media |
+| `hpanic-contain.sh` | that a device in error gets no more writes: what was synced before stays, and nothing later reaches the media. [steps](README.harnesses.md#hpanic-containsh) |
 | `sync-io-fault.sh` | one failed disk request during a synced write, by the kernel's own injector. [steps](README.harnesses.md#sync-io-faultsh) |
 | `fuzz-mount.sh` | puts mutated images through the mount path and, with `H2_FUZZ_WRITE=1`, the write path. [steps](README.harnesses.md#fuzz-mountsh) |
 | `bulkfree-badmap.sh` | damages one byte of the freemap: `hammer2 bulkfree` and a write there must be told, and the volume must unmount. [steps](README.harnesses.md#bulkfree-badmapsh) |
@@ -470,5 +470,6 @@ outside this repository. It reads their exit status, the words they print
 ## Older notes
 
 How each test came to be, what was wrong with it and what it found is in
-[history/testing-notes.md](history/testing-notes.md). What the runs measured is
+[history/testing-notes.md](history/testing-notes.md), and, script by script, in
+[history/harness-notes.md](history/harness-notes.md). What the runs measured is
 in [history/verification-record.md](history/verification-record.md).

@@ -3241,7 +3241,7 @@ something else and is redone.
 ### Still to do
 
 Nothing. Which controls are a knob and which a scratch build is in
-`doc/README.harnesses.md`, a control at a time. The row of the cut that the
+`doc/history/harness-notes.md`, a control at a time. The row of the cut that the
 acknowledging pass writes is read by `H2_THREE=lost`, where the pass that
 acknowledged was a pruned one and its cut decides the election. Four rows
 of the table above could not run as written, and stand as follows:
