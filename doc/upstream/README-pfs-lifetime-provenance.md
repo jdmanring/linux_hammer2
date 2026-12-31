@@ -2,9 +2,8 @@
 
 This sits beside
 `dragonfly-hammer2_vfsops-pfsfree-clear-surviving-chain-pmp.patch` and
-`ports-hammer2_vfsops-pfsfree-clear-surviving-chain-pmp.patch`, and it exists because those patches were written
-before anyone checked what upstream had already done. They are not a
-report of something nobody has seen.
+`ports-hammer2_vfsops-pfsfree-clear-surviving-chain-pmp.patch`, and says what DragonFly has already
+fixed of the same kind. The patches have not been sent.
 
 ## The hazard is known, and has been fixed once
 

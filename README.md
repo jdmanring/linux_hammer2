@@ -30,6 +30,8 @@ and one of them writes. [The roadmap](doc/README.roadmap.md#at-a-glance) says wh
 | try it | [Start](#start) |
 | know whether it fits | [When to use it](#when-to-use-it) |
 | solve a problem | [If it fails](#if-it-fails) |
+| read how HAMMER2 is designed | [The design](doc/DESIGN.md), by Matthew Dillon, with notes on this module |
+| find any other page | [All documents](doc/README.md) |
 | have an AI assistant set it up | [AGENTS.md](AGENTS.md) |
 | change the code | [CONTRIBUTING.md](CONTRIBUTING.md) |
 

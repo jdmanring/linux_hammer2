@@ -1,22 +1,15 @@
-# HAMMER2 design, as upstream wrote it, and where this port stands
+# The design of HAMMER2
 
-This is Matthew Dillon's design document for HAMMER2, carried whole, with
-note after each part saying where the Linux port stands against it. The
-upstream text is DragonFly's `sys/vfs/hammer2/DESIGN`, version 6 of
-08-Dec-2018, last changed upstream by `a4cea70ee4` (2023-05-12, a wording
-fix; read from the forge's mirror `DragonFlyBSD/DragonFlyBSD` on
-2026-11-12, since the clone here is shallow, and checked by no gate). It
-sits in the fenced `upstream` blocks below exactly as DragonFly ships it,
-typing errors included. `script/test-provenance.sh` reassembles those 35
-blocks and checks their 999 lines against git blob
-`5570027ee6f50edaa6da82c56b4cf54e920a6fc6`, and fails on a Markdown fence
-that opens a line, behind a blockquote or list marker, and is tagged
-upstream other than on the exact opener line or tagged with anything but
-a plain word, so the text inside them cannot drift; raw HTML is not read.
-Everything outside those blocks is this port's, and is edited here in
-place. The license is DragonFly's
-BSD license, the same as the carried sources'; the upstream file carries no
-notice of its own, and the repository's `COPYRIGHT` covers it.
+Matthew Dillon designed HAMMER2 for DragonFly BSD. This is his design document,
+complete and unchanged, in the blocks marked `upstream`. The text between the
+blocks is ours: it says after each part what this Linux module does.
+
+The original is `sys/vfs/hammer2/DESIGN` in DragonFly BSD, version 6 of
+08-Dec-2018, with the wording fix of 2023-05-12 (`a4cea70ee4`). Its typing errors
+are kept. The document is split into 35 blocks. `script/test-provenance.sh`
+reassembles those 35 blocks and checks their 999 lines against git blob
+`5570027ee6f50edaa6da82c56b4cf54e920a6fc6`, which is DragonFly's file. It is under
+DragonFly's BSD license, see `COPYRIGHT`.
 
 The notes say what is built and which step of the completion plan in
 `doc/README.roadmap.md` ("Beyond 1.0") owns what is not, and they point to
