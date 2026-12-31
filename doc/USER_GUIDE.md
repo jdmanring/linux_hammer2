@@ -52,6 +52,28 @@ its label. Always give the label. A mount without one asks for a PFS named
 `-o ro` mounts for reading alone, and `mount -o remount,rw` turns that into
 read-write. A volume made by DragonFly mounts the same way.
 
+### In `/etc/fstab`
+
+The first column is what `mount` gets, label and all. Name the disk by a path in
+`/dev/disk/by-id/`, since `/dev/sdb` can be another disk after a restart:
+
+    /dev/disk/by-id/<your disk>@TEST  /srv/data  hammer2  defaults,nofail  0  0
+
+`sudo mount -a` then mounts it and loads the module, if `make install` has
+installed it for the running kernel. The last column is 0 because the volume is
+not checked at boot. With `nofail` a missing disk is passed over; without it
+`mount -a` fails.
+
+`findmnt --verify` warns that the source does not exist and that the type of the
+filesystem is unknown. It takes the label for a part of the path, and the module
+is not loaded yet. Neither stops the mount. `LABEL=` and `UUID=` do not work in the
+first column, because `blkid` does not know the format.
+
+This was tested with `mount -a` and `mount /srv/data` on a system without systemd.
+A start of the computer under systemd has not been tested. If it waits for a
+device with `@` in its name, add `noauto` to the line and mount the volume from a
+service of your own.
+
 ## The `hammer2` utility
 
 Give `-s <mount>` before a subcommand that acts on a mounted
@@ -99,7 +121,9 @@ sudo hammer2 -s /mnt bulkfree /mnt
 ## A full volume
 
 A twentieth of the volume is kept back. An ordinary user's writes are
-refused `ENOSPC` when only that is left, and root's when half of it is.
+refused `ENOSPC` ("No space left on device") when only that is left, and root's
+when half of it is. `df` leaves it out of what it calls available. Data that is
+still in memory counts as used already, and `df` does not show it.
 Files can still be removed then, by anybody who may remove them, until a
 quarter of it is left. Removing a file frees nothing by itself: run the
 bulkfree scan twice, as after a snapshot's removal. If even removals are
@@ -667,6 +691,20 @@ So a replica's read can be older than the writer's last write, and it can
 show a write that a later change of term discards. Only an `fsync` that
 returned 0 says that a write stays.
 
+### When the writer's computer is gone
+
+With three or more masters, wait ten seconds and mount one of the others
+read-write: `sudo mount -o remount,rw /mnt`. If it answers `EROFS`, another one
+has newer files, so run it there. What an `fsync` had saved is kept. A write that
+no `fsync` covered is there only if the new writer had copied it.
+
+With two masters the other one cannot take over, because one of two is no
+majority. It stays read-only and its reads fail `ENOTCONN` until the first
+computer is back. If that one is lost for good, put a new one in its place: "To
+replace one of two" under
+[Adding, removing and replacing a member](#adding-removing-and-replacing-a-member).
+The one that stays holds everything an `fsync` had saved.
+
 ### Files left open while the writer changes
 
 What a member holds in memory follows the term. A replica
@@ -700,6 +738,12 @@ other master's pass, so on a healthy link it costs one pass of the
 changed files and one round trip.
 
 ## After a crash or a disk fault
+
+After a crash or a power cut, mount the volume as usual. No check and no repair
+comes first. The volume goes on from its last save, so files are as they were
+then: what an `fsync` or a `sync` saved is there, and other changes of about the
+last 30 s can be gone. ["What a save guarantees"](#what-a-save-guarantees) has
+this in detail.
 
 ### Space a crash leaves behind
 

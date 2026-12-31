@@ -36,6 +36,15 @@ kernel TLS installs, `CRYPTO_GCM`, `CRYPTO_CHACHA20POLY1305` and
 `CRYPTO_CCM`; a build without ChaCha20-Poly1305 completed a handshake
 on it and then failed to install it (`doc/README.testing.md`).
 
+## A kernel that takes only signed modules
+
+A kernel started under Secure Boot, or one that is set to load signed modules
+only, refuses the module that `make` builds: `modprobe` says `Key was rejected by
+service`, or `Operation not permitted`. Sign `hammer2.ko` with a key that kernel
+trusts, as your distribution describes for modules you build yourself, often with
+`mokutil`, or turn Secure Boot off. `make install` signs nothing, and signing has
+not been tested here.
+
 ## Userland
 
 Formatting, PFS management, snapshots and checking come from

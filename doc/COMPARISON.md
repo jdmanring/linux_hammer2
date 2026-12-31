@@ -71,7 +71,7 @@ Each row has one word for this driver:
 | Processors and page sizes | x86-64 with 4 KiB pages | several | several, 4 to 64 KiB pages | three packaged | behind | P27 |
 | Read on another system | DragonFly, FreeBSD's port and Linux, by runs here | FreeBSD and Linux | Linux | Linux | level with OpenZFS | |
 
-Three things in this table are worth keeping, whatever is added.
+Three of these are advantages that later work must not give up:
 
 - **No change is replayed.** A mount after a crash takes the newest volume
   header that checks, and the files are those of that commit. One step is

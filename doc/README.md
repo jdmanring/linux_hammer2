@@ -80,6 +80,7 @@ What exists, what comes next, and how work reaches other trees.
 | How is the carried core kept in step with upstream after a release? | [README.maintenance.md](README.maintenance.md) |
 | How does work found here go back to DragonFly and the BSD ports? | [UPSTREAM_ENGAGEMENT.md](UPSTREAM_ENGAGEMENT.md) |
 | What is staged for upstream, and where does each item stand against their head? | [upstream/README-provenance.md](upstream/README-provenance.md) |
+| What does each write-up for DragonFly and the BSD ports say, one file for each fault? | the folder [upstream/](upstream/) |
 
 ## Look something up in the past
 

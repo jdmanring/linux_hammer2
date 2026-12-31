@@ -16,14 +16,19 @@ DragonFly BSD operating system.
 - **One disk, two systems.** DragonFly BSD reads what Linux wrote, and Linux
   reads what DragonFly BSD wrote.
 
-**State:** all of this works in our tests, but those ran only in virtual
+## State
+
+All of this works in our tests, but those ran only in virtual
 machines. Do not keep your only copy of a file on it. There is no package yet,
 so you build it yourself. Versions count development steps: 1.0 does not mean
-that it has years of use behind it. This is an independent project, not part of
-DragonFly BSD.
+that it has years of use behind it. Use the newest state of `main`, as the steps
+below do: the version is in the top row of [CHANGELOG.md](CHANGELOG.md), and tags
+are rare and old. This is an independent project, not part of DragonFly BSD.
 
-**Next** is version 1.1: several computers each keep a copy of a volume,
+Next is version 1.1: several computers each keep a copy of a volume,
 and one of them writes. [The roadmap](doc/README.roadmap.md#at-a-glance) says what is left.
+
+## Where to go
 
 | You want to | Go to |
 |---|---|
@@ -146,6 +151,7 @@ a crash.
 | `HAMMER2 requires Linux 7.4 or newer` | the build found an older kernel | boot a 7.4 kernel. No version for older kernels gets fixes |
 | `/lib/modules/.../build: No such file or directory` | the headers of the running kernel are missing | install your distribution's header package for that kernel |
 | `Module hammer2 not found in directory` | the module is not installed for the running kernel, which also happens after a kernel update | run `make clean && make && make install` |
+| `Key was rejected by service` | this kernel loads signed modules only, as under Secure Boot | sign the module or turn Secure Boot off: [doc/PACKAGING_NOTES.md](doc/PACKAGING_NOTES.md#a-kernel-that-takes-only-signed-modules) |
 | `unknown filesystem type 'hammer2'` | the module is not loaded | `sudo modprobe hammer2` |
 | `fsconfig() failed: No such file or directory` | the label is missing after the device | add it: `/dev/loop0@TEST` |
 | `special device ... does not exist` | no volume has that label, or an image file was named in place of its loop device | `sudo dmesg` names which; use the device `losetup` printed |
@@ -165,12 +171,14 @@ you can share the image, say so.
 
 ## Documents
 
-[doc/README.md](doc/README.md) lists them all by question. Three to begin with:
+[doc/README.md](doc/README.md) lists them all by question. To begin with:
 
 | Question | Document |
 |---|---|
 | How do I use it? | [doc/USER_GUIDE.md](doc/USER_GUIDE.md) |
 | What works, and what does not? | [doc/WHAT_WORKS.md](doc/WHAT_WORKS.md) |
+| How fast is it? | [doc/PERFORMANCE.md](doc/PERFORMANCE.md) |
+| How does it compare with Btrfs, OpenZFS and others? | [doc/COMPARISON.md](doc/COMPARISON.md) |
 | What comes next? | [doc/README.roadmap.md](doc/README.roadmap.md) |
 
 ## Contributing

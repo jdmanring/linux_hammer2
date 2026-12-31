@@ -159,9 +159,21 @@ then fails.
 
 | option | what it does |
 |---|---|
-| `emerg` | writes over a block where it lies if no snapshot holds it, and over any block, a snapshot's too, once no new one can be allocated. File data with a check code is the exception, since another file may hold its block: it goes to a new block, and its write is refused when there is none. A cut or a crash meanwhile can corrupt the volume. It holds for the device and so for every PFS on it, and only the device's first mount sets it: a later mount succeeds without it and says so in the log. `hammer2 emergency-mode-enable` sets the same on a mounted PFS's device; on that PFS it also refuses creates, links and renames with `EROFS`, and lets attribute changes and truncation through on a full volume, which the option does not |
+| `emerg` | writes over old blocks when a full volume has no new one. A crash meanwhile can corrupt the volume. See below |
 | `cluster_fd=`, `cluster_tls=psk`, `cluster_tls_role=`, `cluster_tls_keyring=`, `cluster_tls_key=`, `cluster_tls_clid=` | hand a connected socket, and its key, to the cluster link (`doc/PACKAGING_NOTES.md`, "Userland"). They count on the device's first mount alone, and a bad descriptor or a link that fails is a line in the log and not a failed mount; `HAMMER2IOC_RECLUSTER` gives a link to a mounted device |
 | `ro`, `noatime`, `nodev` and the kernel's other general options | as on any filesystem |
+
+`emerg` in full:
+
+- It writes over a block where it lies if no snapshot holds it. Once no new block
+  can be allocated it writes over any block, a snapshot's too.
+- File data with a check code is the exception, since another file may hold its
+  block. It goes to a new block, and its write is refused when there is none.
+- It holds for every PFS on the device. Only the device's first mount sets it. A
+  later mount succeeds without it and says so in the log.
+- `hammer2 emergency-mode-enable` sets the same on a mounted PFS's device. On that
+  PFS it also refuses creates, links and renames with `EROFS`, and it lets changes
+  of attributes and truncation through on a full volume, which the option does not.
 
 An option the module does not know fails the mount. A remount applies `ro`,
 `rw` and the kernel's general options; the module's own are accepted at a
