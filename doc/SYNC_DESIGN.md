@@ -83,11 +83,11 @@ explicit that the source is forked and read from the fork, and that the
 target is forked, updated, verified and swapped in (design document lines
 628-662). `hammer2_synchro.c`, carried since 0.9.61 and hardened by P4, 1749
 lines here to upstream's 1069 with 66 `XXX Linux` marks, keeps upstream's
-scan, source and target and does neither: `hammer2_primary_sync_thread()`
+scan, source and target and does neither. `hammer2_primary_sync_thread()`
 (`src/sys/fs/hammer2/hammer2_synchro.c:257`) scans from `pmp->iroot` at
-`:343`, and `hammer2_sync_slaves()` (`:580`) takes its source from the
-cluster's focus, `xop2->head.cluster.focus` at `:649`, which is the chain
-the quorum code selected among the live MASTER elements, and writes into the
+`:343`. `hammer2_sync_slaves()` (`:580`) takes its source from the
+cluster's focus, `xop2->head.cluster.focus` at `:649`. That is the chain
+the quorum code selected among the live MASTER elements. It writes into the
 live element at `thr->clindex`. The 2015 status table lists "Synchronization
 - under development" (line 77), and a 2026-10-03 reading of the forge
 (`doc/history/roadmap-met.md`) found no functional commit to the four
@@ -112,11 +112,11 @@ this tree or upstream, where the branch that would is under `#if 0` with the
 sentence "As a snapshot no further synchronization with the original cluster
 will be done." The cluster is assembled by `pfs_clid`
 (`src/sys/fs/hammer2/hammer2_vfsops.c:313-314`), so a snapshot is not an
-element of the cluster it was taken from, and no line of the assembly, the
+element of the cluster it was taken from. No line of the assembly, the
 thread, the cluster code or the admin code reads `pfs_subtype` (`command
-grep` over `src/`, 2026-10-17: the field appears in `hammer2_disk.h` and
+grep` over `src/`, 2026-10-17). The field appears in `hammer2_disk.h` and
 `hammer2_ioctl.h` as a definition, and in `hammer2_ioctl.c` on five lines
-that report it, bound it and set it). The thread's XOPs address
+that report it, bound it and set it. The thread's XOPs address
 `pmp->iroot->cluster`, so the thread as carried cannot read a snapshot at
 all.
 
@@ -222,12 +222,12 @@ remote. The 2015 status table lists "Network blk device - operational"
 
 - `hammer2_synchro.c` since 0.9.61, hardened by P4: the thread starts for
   every element that is not a lone MASTER (`hammer2_vfsops.c:468-490`),
-  passes every five seconds or on wakeup, and converges a SLAVE on a second
+  and passes every five seconds or on wakeup. It converges a SLAVE on a second
   local device with the master changed under it, interrupted, with
   allocations refused in its insert, replace and destroy arms (`H2_FAULT`,
-  `H2_FAULT2`), 22 checks 0 failed on the debug and KASAN kernels by
+  `H2_FAULT2`): 22 checks 0 failed on the debug and KASAN kernels by
   `script/cluster-sync.sh` as the P4 entry of `doc/history/roadmap-met.md`
-  records, the record also holding readings at 23 after a check was added.
+  records. The record also holds readings at 23 after a check was added.
   `doc/history/verification-record.md` holds the P4 entries.
 - The two-MASTER local shape, `hammer2_cluster_check()` deciding between
   two elements that agree, 22 checks 0 failed by `script/cluster-quorum.sh`.
@@ -345,7 +345,7 @@ AES-256-GCM on the link, CRCs checked in userland. The kernel trusts the
 descriptor it is handed. The port keeps that boundary for the peer's
 identity: a connected socket arrives from whoever can issue the mount's
 ioctl or the mount option, and the kernel verifies nothing about who the
-peer is, though since 1.0.44 it verifies the frames of a peer that announced
+peer is. Since 1.0.44 it does verify the frames of a peer that announced
 `DMSG_SPAN_PROTO_2`, and since 1.0.46 it registers a remote master only
 against an enabled `copyinfo[]` row with its cluster id. Any alternative
 that puts a master on another host inherits this: the remote end's identity
@@ -369,7 +369,7 @@ corruption, so a read-only element is a new mode of `hammer2_dev`, not a
 mount flag, and every write path has to be shown closed. That the slave's
 host sees the master's new roots: a `hammer2_dev` reads its volume header at
 mount, so a read-only remote element would synchronize once and never again
-unless the thread re-reads the remote volume header each pass, which is new
+unless the thread re-reads the remote volume header each pass. That is new
 code in the thread or the device layer, and the page cache of the block
 device has to be dropped or bypassed for it.
 
@@ -405,7 +405,7 @@ through the frontend on the slave's host, over any transport userland likes,
 authenticated by whatever that transport provides. It needs no kernel
 protocol and no cluster element on another host. It is P16 in the plan,
 after P9 and P10, and taking it as P7's answer would need the plan's order
-rewritten with a reason; the reason the order exists is that the distributed
+rewritten with a reason. The reason the order exists is that the distributed
 state machine is to be correct before anything leans on it, and a userland
 copy leans on nothing, so the conflict is one of sequencing rather than
 safety. What it would have to prove is that a receiver writing through the
@@ -441,13 +441,13 @@ says so.
 The recommendation: D, with the second route of decision two for the source,
 the fork and replace on an unmounted or static target first, and the live
 handoff written as its own design question with the dentry and inode cache
-named; then B weighed together with P8's protocol rather than A, because A's
+named. Then B is weighed together with P8's protocol rather than A, because A's
 second and third obligations lead back to the same snapshot and the same
 protocol question, and A's read-only device mode is new semantics the
 original never had either.
 
 The remote reach stopped at this note under the plan's rules, since each of
-A, B and C is a decision they reserve: A changes what a mount does with a
+A, B and C is a decision they reserve. A changes what a mount does with a
 device another host writes, B is a new wire protocol and so an extension
 under the first rule, and either puts a trust boundary in the kernel that no
 Linux daemon holds yet, which is the security model the third rule names.
@@ -470,7 +470,7 @@ the local half's target-side work.
 Nothing in D changes what any byte on the media means: a snapshot keeps its
 private `pfs_clid` and its SNAPSHOT subtype, a forked target is a snapshot
 of the slave, and a replacement is the delete and rename the PFS ioctls
-already perform, so DragonFly and the three BSD ports read a volume that
+already perform. So DragonFly and the three BSD ports read a volume that
 went through a pass exactly as they read one that did not. The first route
 of decision two, a snapshot sharing its cluster's id, is the one change on
 this page that would need the extension rule, and it is not taken. B is a
@@ -577,7 +577,7 @@ and no idle test (1.0.62).
 With a third local element, a slave beside two masters or a third master, a
 thread makes its quorum from masters other than its own element and reads a
 slot whose master's thread may have flushed a frontend change past it, so
-the stale slot was reachable there, a `candidate` argued from the code in
+the stale slot was reachable there. That is a `candidate` argued from the code in
 the verification record's entry for 1.0.62. The refresh of 1.0.84 removes
 the mechanism it rested on for every element a thread flushes; the
 third-element shape itself is still unread.
@@ -649,7 +649,7 @@ metadata of both sides and writes what differs. Its log line is
 
 A snapshot pass for one changed file costs three walks of the PFS root's
 whole inode index, measured at 100,000 and 1,000,000 files (1.0.60) and
-split into feed and merge at 100,000 (1.0.63): each root scan feeds every
+split into feed and merge at 100,000 (1.0.63). Each root scan feeds every
 chain of the root into the FIFO inside the XOP start and then merges, 0.76
 to 0.89 s a scan there and about 11 s at the million.
 
@@ -660,7 +660,7 @@ by what it does.
 
 The design builds on the scan as it is, including five defects found while
 it was audited and recorded as candidates in the verification record
-(1.0.64): the kept-absent arm passes over a source key, a pass with the
+(1.0.64). The kept-absent arm passes over a source key, a pass with the
 whole rescan set asked for never ends, the sweep once destroyed keys the
 first round had just inserted, a pass verifies with its root's stamp failed
 or skipped, and a read-only remount leaves dirty mappings to be written
@@ -693,7 +693,7 @@ only by a scan that did not (`:4625`).
 **When it can go.** On a snapshot pass whose root scan ended at the end of
 both key spaces (`exit` 1; `exit` 2 is the source scan's error,
 `:3875-3878`), with nothing failed and `rescan_now` set or not, the second
-job is the only one: every root key the scan found unequal was replaced,
+job is the only one. Every root key the scan found unequal was replaced,
 inserted, destroyed or deferred, and every deferred inode was scanned and
 stamped by its own call, or left unstamped as newer than the snapshot
 (`:3706-3713`, `:3729`), before the drain removed it. A key the scan found
@@ -704,8 +704,8 @@ changed it after the scan.
 a key the writer deleted (`:4293-4298`) and keep one it wrote, where 1a
 stamps the root over both. The next pass scans the root whatever its tid
 (`:2494`), and a change the master also took is in the next snapshot. One
-the slave took alone is settled only in part, and the same under both forms:
-a key it added is destroyed by the cut rule (`:4042`) once older than the
+the slave took alone is settled only in part, and the same under both forms.
+A key it added is destroyed by the cut rule (`:4042`) once older than the
 cut, but a key it rewrote is kept as newer at the key (`:4167-4192`) and at
 the inode (`:3706-3714`), with no cut test, until the master writes that key
 again. That is carried behavior, which 1a neither causes nor cures.
@@ -801,8 +801,8 @@ detected. While a remote element is registered no frontend can write the
 PFS: a read-write mount and a read-write remount are refused
 (`hammer2_vfsops.c:2955-2962`, `:4477`), and a lease member's, which are
 not, detach every remote element before the PFS turns read-write
-(`hammer2_remote.c:6447`), the vnode operations refuse a write on a
-read-only PFS (`hammer2_vnops.c:676`, `:867`, `:2846`), and the registration
+(`hammer2_remote.c:6447`), and the vnode operations refuse a write on a
+read-only PFS (`hammer2_vnops.c:676`, `:867`, `:2846`). The registration
 itself refuses a PFS mounted read-write (`hammer2_remote.c:6703-6707`).
 
 A mapping a read-write mount dirtied before a read-only remount leaves no
@@ -824,9 +824,9 @@ own snapshot, other threads' syncs and the remote server's snapshot commands
 (`hammer2_remote.c:189-191`) touch the slave's root chain (`:1074`,
 `hammer2_ioctl.c:1449-1454`) and no root key.
 
-Under these a key round 1 found equal is still equal: the source is the
+Under these a key round 1 found equal is still equal. The source is the
 snapshot, and the thread's round-1 writes touch the keys it acted on and the
-indirect blocks and root above them, while a move of a key between indirect
+indirect blocks and root above them. A move of a key between indirect
 blocks keeps the leaf's bref, its `modify_tid` included (the collapse,
 `hammer2_chain.c:5170-5171`; an indirect block's creation, by its rename and
 the deletion ahead of it, `:4854`; the reconnect of an existing chain,
@@ -978,9 +978,9 @@ it, and each control is placed where its change executes:
 
   The design's wire form, a hold point between the rounds at which the
   harness deletes the peer's span with the link up and writes through the
-  opened gate, is not built: `H2_WIRE_CUT=withdraw` deletes the peer's span
+  opened gate, is not built. `H2_WIRE_CUT=withdraw` deletes the peer's span
   with its link left up, but at the close of a `scanall` call and not at a
-  hold between the rounds, and Linux has no single-element `local` mount to
+  hold between the rounds. Linux has no single-element `local` mount to
   write the slave alone from a local cluster (`hammer2_vfsops.c:2127`).
   `DEFER(3.2.7, the first increment where an acknowledgment rests on a
   narrowed pass)`: until then the local control reads the verdict's count on
@@ -1036,7 +1036,7 @@ instance, since a master restored from an older image can move it backwards,
 for the capturing caller to be named, and for the remote veto and the
 harness shape that can produce a pruned pass to be stated. The instrument,
 read on `cluster-sync.sh`'s default shape at `5e125ed` (27 snapshot calls),
-confirmed the queue leg's failure and found the counter leg's the same: the
+confirmed the queue leg's failure and found the counter leg's the same. The
 source root goes from neither queue to the sideq on every call, and the
 module-wide dirty count rises by 2 or 3 across the copy on every call
 outside the backlog window, the snapshot root's create and modify under the
@@ -1062,7 +1062,7 @@ finding.
    device has never failed a flush since its mount (the latch below), and
    the blockset the copy will take, `pmp->pfs_iroot_blocksets[clindex]`
    (`:1637`), equals the source element's root chain's own blockset, both
-   read inside the root chain's lock, which is the lock the flush holds when
+   read inside the root chain's lock. That is the lock the flush holds when
    it refreshes the slot (`hammer2_flush.c:1576-1582`). Since that flush
    writes the slot only under `FSSYNC`, an `fsync` of the PFS root directory
    (`hammer2_vnops.c:2739`) no longer refreshes it between the cut and the
@@ -1217,8 +1217,8 @@ finding.
    nothing to copy. The shape built for the local rates is the plan's
    candidate (i): a `HAMMER2_LOCKDEBUG` knob under which an XOP allocated
    with `HAMMER2_XOP_MODIFYING` skips every element whose `pfs_types[]` is
-   `SLAVE` when its element set is built (`hammer2_admin.c:629-680`), with
-   one exception: the PFS root's own inode flush in the sync's second stage,
+   `SLAVE` when its element set is built (`hammer2_admin.c:629-680`). There is
+   one exception. The PFS root's own inode flush in the sync's second stage,
    the `VOLHDR` call (`hammer2_vfsops.c:5711-5713`), runs on every element
    when the sync is the snapshot body's on the thread
    (`hammer2_ioctl.c:1374`). Without it the target call's sync would leave
@@ -1239,10 +1239,10 @@ finding.
 
    On a mismatch the target call flushes the slave root chain inside the
    body's own flush transaction, already open at the cut
-   (`hammer2_ioctl.c:1414`): `hammer2_sync_setflush()` on the root (static
+   (`hammer2_ioctl.c:1414`). It runs `hammer2_sync_setflush()` on the root (static
    in `hammer2_synchro.c` today, so it gains a prototype in `hammer2.h`),
    then `hammer2_flush()` with `FLUSH_TOP`, `FLUSH_ALL` and `FLUSH_FSSYNC`
-   under the root chain's lock, without calling `hammer2_sync_flush()`,
+   under the root chain's lock. It does not call `hammer2_sync_flush()`,
    whose own `HAMMER2_TRANS_ISFLUSH` (`hammer2_synchro.c:804`) would wait on
    the body's for good, since flush transactions on one PFS do not nest
    (`hammer2_flush.c:112-116`). It then refreshes the slot from the root
@@ -1257,7 +1257,7 @@ finding.
    The exemption is no wider: the sync's first stage on the thread drains
    the frontend's queued inodes through the insert, destroy, sync and flush
    XOPs (`hammer2_inode.c:2763, 2813, 2653, 2849`;
-   `hammer2_vfsops.c:5019-5075`), and run on the slave those would put a
+   `hammer2_vfsops.c:5019-5075`). Run on the slave those would put a
    frontend change's metadata, at the master's transaction id, on a slave
    whose data the knob withheld, an inode the pass would then skip by its
    tid. Under the knob they skip the slave whoever starts them, and the pass
@@ -1354,7 +1354,7 @@ finding.
    The scan's XOP carries the threshold, and `hammer2_xop_scanall()` passes
    it to a lookup and a next variant only the scan calls (it iterates with
    both, `hammer2_xops.c:1056, 1080`, and `hammer2_chain_next()` re-enters
-   the lookup), which return an indirect block whose `mirror_tid` is below
+   the lookup). These return an indirect block whose `mirror_tid` is below
    the threshold as a range record, the way `LOOKUP_MATCHIND` returns one on
    an exact range (`hammer2_chain.c:2943-2953`), instead of recursing into
    it (`hammer2_chain.c:3179-3200`). The record travels through the feed and
@@ -1492,9 +1492,9 @@ corrected where an item above names them.
 
 A snapshot pass that can acknowledge still walks the whole root index once a
 round even when one file changed. Lever 2 prunes subtrees the last verified
-snapshot already compared, keyed on `mirror_tid` rather than the cut: the
+snapshot already compared, keyed on `mirror_tid` rather than the cut. The
 cut is the snapshot flush transaction's id, taken right after the PFS sync
-(`hammer2_ioctl.c:1365-1441`), and a writer that took its tid before cut N
+(`hammer2_ioctl.c:1365-1441`). A writer that took its tid before cut N
 can land in snapshot N+1 under blocks whose propagated `modify_tid` sits
 below cut N, with no fixed slack bounding a stalled writer
 (`hammer2_flush.c:128-131`, `hammer2.h:1347-1356`,
@@ -1652,9 +1652,9 @@ since the snapshot make every such pass act; a round on the snapshot the
 pruned rounds read has nothing to copy unless they skipped it. Every act of
 the audit round, and every key it keeps that the snapshot lacks above the
 cut, is then a skipped difference (`:2528`), unless the frontend wrote the
-slave in the window. A key kept as newer is not one: the slave's own flush
+slave in the window. A key kept as newer is not one. The slave's own flush
 raises a chain over a master chain lagging its children, which every round
-that compares it keeps and only the master's next write settles, so counting
+that compares it keeps and only the master's next write settles. Counting
 it read such a chain as a missed prune, and requiring a pruned round to keep
 none before the audit held the audit off for good while one stayed in view.
 The audit follows a pruned round that would verify.
@@ -1689,9 +1689,9 @@ the slave's media, and the next mount's first pass deletes it once it
 verifies whole. The default of `sync_prune_k`, 12, is ruled (1.0.162).
 
 R3's rule (review of 2026-12-17) took the largest of 4, 12 and 48 whose kept
-target's held space stays under a quarter of the slave's reserve; read under
+target's held space stays under a quarter of the slave's reserve. Read under
 a load that rewrites and deletes, the held space was 9.5 MB at each K,
-bounded by what the load changes after the target is taken and not by K, so
+bounded by what the load changes after the target is taken and not by K. So
 K is chosen for what it does bound: how long a slave key altered under a
 pruned range stands, and the audit's cost.
 
@@ -1778,7 +1778,7 @@ counter.
 - B's design: the commands, the frame check, the flow control and the
   daemon. The ruling of 2026-10-19 chose B, and the joint note with P8's
   quorum protocol, `doc/CLUSTER_PROTOCOL_DESIGN.md`, is where it is
-  designed: the XOP API as the HM2 commands, `DMSG_SPAN_PROTO_2`, CRCs
+  designed. It covers the XOP API as the HM2 commands, `DMSG_SPAN_PROTO_2`, CRCs
   verified by the kernel, a span-derived element whose replies are chains of
   a media-less device, and the quorum protocol's four decisions, the first
   taken in that note as one writer per PFS under a durable lease and the
@@ -1848,9 +1848,9 @@ counter.
 the roadmap and README edits and the two commit messages, before any was
 published, refused sign-off on three counts and raised three more, each
 checked against the sources before it was taken. A count of five lines had
-been written as six; the debug protocol space, whose one command the
-enumeration had left out, made the spaces with commands four and not three;
-and `hammer2_synchro.c` had been called byte-identical to upstream when it
+been written as six. The debug protocol space, whose one command the
+enumeration had left out, made the spaces with commands four and not three.
+And `hammer2_synchro.c` had been called byte-identical to upstream when it
 is 1749 lines to upstream's 1069 with 66 `XXX Linux` marks, the three
 behavioral claims resting on it having been read true independently.
 
