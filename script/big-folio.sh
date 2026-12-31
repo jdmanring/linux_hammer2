@@ -46,6 +46,8 @@
 #            its folio is in the cache (place_hold_ms), once in a hole and
 #            once in a block.  The page is written and leaves the cache in
 #            that time.  The page must read as written after both.
+#   ring     32 cold reads are sent to io_uring in one call, which must not
+#            sleep for each of them, and all must be the file's.
 #   place    a file without check codes is written over in place: 100 small
 #            writes, each into a block of its own, must send less than 3 MiB
 #            where whole blocks are 6, once from the file's own folios and
@@ -89,8 +91,9 @@ NEWFS=${H2_NEWFS:-$HOME/Projects/reference/hammer2-utils-upstream/target/release
 H2=${H2_HAMMER2:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/hammer2}
 FSCK=${H2_FSCK:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2}
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
-T=$(mktemp) || exit 2
-trap 'rm -f "$T"' EXIT
+T=$(mktemp) && U=$(mktemp) || exit 2
+trap 'rm -f "$T" "$U"' EXIT
+cc -static -O2 -o "$U" "$(dirname "$0")/../test/hammer2-uring.c" || { echo "COULD-NOT-RUN: test/hammer2-uring.c did not build"; exit 2; }
 nf=0; nc=0
 want() {	# description, extended regex that a line of the run must match
 	nc=$((nc + 1))
@@ -108,7 +111,7 @@ up() {	# a booted guest with the volume attached and the module copied
 	[ "$kr" = "$vm" ] || { echo "COULD-NOT-RUN: the module is for $vm, $GUEST runs $kr"; down; exit 2; }
 	virsh attach-disk $GUEST "$IMG" vdb --targetbus virtio --serial h2big >/dev/null 2>&1 ||
 	    { echo "COULD-NOT-RUN: attach"; down; exit 2; }
-	scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$FSX" "$GUEST_SSH:/tmp/fsx" && scp -q "$H2" "$GUEST_SSH:/tmp/hammer2" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
+	scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$FSX" "$GUEST_SSH:/tmp/fsx" && scp -q "$H2" "$GUEST_SSH:/tmp/hammer2" && scp -q "$U" "$GUEST_SSH:/tmp/h2uring" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 }
 rm -f "$IMG"; truncate -s 4G "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
 [ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
@@ -224,6 +227,7 @@ for k in 200 8 40; do
 done
 echo "pages written beside a held read $(dmesg | awk '/place held/ { h = 1 } /h2place written/ && h { n++ } /place hold ended/ { h = 0 } END { print n + 0 }'), as written after it $n"
 rm -f $m/f1 /dev/shm/h2w
+head -c 2097152 $r > $m/f1; cold; /tmp/h2uring $m/f1 $r; rm -f $m/f1
 W="4097 65536 65537 200000 262144 300001"; w=/dev/shm/h2win; O="hist:keys=order if s_dev == $(stat -c %d $m) && order == 4"
 for S in $W; do head -c $S $r > $w.$S; for k in 0 1 2 3 4 5 6 7 8 9; do cp $w.$S $m/w$k.$S; done; done
 whole() { bad=0; for S in $W; do for k in 0 1 2 3 4 5 6 7 8 9; do cmp -s $m/w$k.$S $w.$S || bad=$((bad + 1)); done; done; }
@@ -372,6 +376,8 @@ lot "a small file mapped whole is cached a block to a folio" "files mapped whole
 want "files read whole beside cached blocks are as written" 'guest files read beside cached blocks, wrong 0$'
 want "files mapped beside a cached block are as written" 'guest files mapped beside a cached block, wrong 0$'
 want "eight files written and read at once through zlib are as written, and compressed" 'guest eight zlib files at once, wrong 0, stored in [1-6][0-9] per cent$'
+nc=$((nc + 1)); v=$(sed -n 's/^  guest reads sent together: slept \([0-9]*\) times in sending 32, wrong 0$/\1/p' "$T")
+[ "${v:-99}" -lt 16 ] && echo "  ok    cold reads sent together are not made one by one (the sender slept $v times for 32)" || { echo "  FAIL  the sender of 32 cold reads: ${v:-no right reading} sleep(s), 16 at most"; nf=$((nf + 1)); }
 want "a rewritten block reads as rewritten before its commit" 'guest written again and not committed it is same$'
 want "the vector code passed its test at the module's load" 'guest vector code refused 0$'
 want "every fsx seed passed" 'guest fsx ran [0-9]+ seeds, 0 failed, over [1-9][0-9]* large folios$'

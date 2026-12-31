@@ -3090,6 +3090,7 @@ kernel behavior and missing `hammer2-dedup.c` in the same breath.
 | `test/hammer2-fiemap.c` | none, and it says why: the control is the file | `FIEMAP` describes a file whose shape the test made and knows. [In full](README.harnesses.md). |
 | `test/hammer2-fh.c` | none, and it says why: the control is the handle it forges | a file handle opens the object it was taken from and no other; a forged one and one to a removed file are refused. [In full](README.harnesses.md). |
 | `test/hammer2-caps.c` | `tmpfs` on the same guest, which takes thirteen of the calls a volume refuses | none of its own: it makes each call once and prints the answer, and `script/capabilities.sh` holds the table the answers are compared with. The shutdown ioctl goes to a HAMMER2 volume alone, since a filesystem that serves it is ended by it. |
+| `test/hammer2-uring.c` | the driver of 1.0.193 on the same guest, whose sender sleeps for each read | reads sent together through `io_uring` are made side by side. |
 | `test/hammer2-latency.c` | `ext4` and `btrfs` on the same guest | per-operation latency is a property of the port, not of the machine. |
 | `test/hammer2-storm.c` | `tmpfs` on the host | every 4 KiB cell reads back whole and never older than what it has shown, under mixed writers and readers. [In full](README.harnesses.md). |
 | `test/hammer2-mmap-exercise.c` | `tmpfs` on the same guest | a shared writable mapping reaches the media. |

@@ -506,6 +506,9 @@ cached a block at a time.
   whole, with a page then written into each hole;
 - `filled`, a page written while a random read of it is held short of its
   place in the cache (`place_hold_ms`), in a hole and in a block;
+- `ring`, 32 cold reads sent to `io_uring` in one call, which must not sleep
+  for each of them (`test/hammer2-uring.c`; the control is the driver of
+  1.0.193, which made them one by one in the sender);
 - `zlib`, eight files written at once and read cold at once in a directory
   set to zlib, whose working memory is kept from block to block;
 - `fsx`, xfstests' fsx beside a loop that syncs and drops the cache;
