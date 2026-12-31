@@ -110,6 +110,8 @@ for most refusals.
 | question | where |
 |---|---|
 | how is something done: snapshots, compression, a full volume, copies | [doc/USER_GUIDE.md](doc/USER_GUIDE.md) |
+| how is a third computer added to a cluster | [Adding a third host](doc/USER_GUIDE.md#adding-a-third-host) |
+| one computer of a cluster is gone for good | [Replacing a lost host](doc/USER_GUIDE.md#replacing-a-lost-host) |
 | how is a volume mounted at every start | [In /etc/fstab](doc/USER_GUIDE.md#in-etcfstab) |
 | does feature X work, and where does it stop | [doc/CAPABILITIES_MATRIX.md](doc/CAPABILITIES_MATRIX.md) |
 | how fast is it, and under which conditions was that read | [doc/PERFORMANCE.md](doc/PERFORMANCE.md) |

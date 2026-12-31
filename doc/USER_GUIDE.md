@@ -54,25 +54,37 @@ read-write. A volume made by DragonFly mounts the same way.
 
 ### In `/etc/fstab`
 
-The first column is what `mount` gets, label and all. Name the disk by a path in
-`/dev/disk/by-id/`, since `/dev/sdb` can be another disk after a restart:
+Give the disk a name of its own outside `/dev`, and use that name in the line. Take
+the disk's path from `/dev/disk/by-id/`, since `/dev/sdb` can be another disk after
+a restart:
 
-    /dev/disk/by-id/<your disk>@TEST  /srv/data  hammer2  defaults,nofail  0  0
+```sh
+sudo mkdir -p /etc/hammer2 /srv/data
+sudo ln -s /dev/disk/by-id/YOUR-DISK /etc/hammer2/data
+```
 
-`sudo mount -a` then mounts it and loads the module, if `make install` has
-installed it for the running kernel. The last column is 0 because the volume is
-not checked at boot. With `nofail` a missing disk is passed over; without it
-`mount -a` fails.
+Then add this line to `/etc/fstab`, with your label in place of `TEST`:
 
-`findmnt --verify` warns that the source does not exist and that the type of the
-filesystem is unknown. It takes the label for a part of the path, and the module
-is not loaded yet. Neither stops the mount. `LABEL=` and `UUID=` do not work in the
-first column, because `blkid` does not know the format.
+    /etc/hammer2/data@TEST  /srv/data  hammer2  defaults,nofail,x-systemd.requires=/dev/disk/by-id/YOUR-DISK  0  0
 
-This was tested with `mount -a` and `mount /srv/data` on a system without systemd.
-A start of the computer under systemd has not been tested. If it waits for a
-device with `@` in its name, add `noauto` to the line and mount the volume from a
-service of your own.
+`sudo mount -a` mounts it and loads the module, if `make install` has installed it
+for the running kernel.
+
+- **Do not write `/dev/...@TEST` in the line on a system with systemd.** systemd
+  takes any path under `/dev` for a disk and waits 90 seconds for one of that name,
+  which never comes. The volume is then not mounted, though `mount -a` by hand works.
+- `x-systemd.requires=` makes systemd wait for the real disk, so here the path under
+  `/dev` is right, without the label. Other systems ignore it.
+- With `nofail` a missing disk does not stop the start of the computer: systemd looks
+  for it for 90 seconds beside everything else, and gives up. Without it
+  systemd stops in its emergency mode, and `mount -a` fails.
+- The last column is 0 because the volume is not checked at start.
+- `LABEL=` and `UUID=` do not work in the first column, because `blkid` does not know
+  the format. `findmnt --verify` warns of an unreachable source, since a name with
+  a label is not a file. That stops nothing.
+
+The line was tested with systemd 257 on Debian 13, with the disk there and missing, and
+with `mount -a` on a system without systemd.
 
 ## The `hammer2` utility
 
@@ -469,6 +481,151 @@ host A, and port 7000 has to be open there.
     pkill h2loop
     ```
 
+### Adding a third host
+
+With three masters the cluster goes on when any one of them is lost. These steps
+add host C to the running pair of the first setup, after its step 11. Host A stays
+the writer and nothing is unmounted. Every two hosts have their own key, row and
+relay:
+
+| link | its relay runs on | port |
+|---|---|---|
+| A with B, from the first setup | host A | 7000 |
+| A with C, new | host A | 7001 |
+| B with C, new | host B | 7002 |
+
+No relay runs on host C. The third must not run on host A: with host A lost, B and C
+could not reach each other. `192.0.2.1` stands for the address of host A, as before,
+and `192.0.2.2` for that of host B.
+
+1. Load the module on host C, and copy `h2service` to its `/root`. On host A and host
+   B, set the two names that the next steps use, in case this is a new shell, and
+   print the cluster id:
+
+   ```sh
+   # host A and host B
+   id=$(hammer2 -s /mnt/root pfs-clid CL)
+   ring=$(keyctl search @u keyring hammer2-tls)
+   echo "$id"
+   ```
+
+2. Make the volume on host C, which erases the disk, and the member, empty and
+   with that id:
+
+   ```sh
+   # host C
+   newfs_hammer2 -L ROOT /dev/vdb
+   mkdir -p /mnt/root /mnt/cl /root/peers
+   mount -t hammer2 /dev/vdb@ROOT /mnt/root
+   id=THE-ID-FROM-HOST-A
+   hammer2 -s /mnt/root -t MASTER -u "$id" pfs-create CL
+   ```
+
+3. Make two keys on host C. Copy `ac.key` to `/root` on host A and `bc.key` to
+   `/root` on host B:
+
+   ```sh
+   # host C
+   umask 077
+   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /root/ac.key
+   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /root/bc.key
+   ```
+
+4. Load them:
+
+   ```sh
+   # host A
+   keyc=$(keyctl padd psk h2-ac $ring < /root/ac.key)
+   keyctl setperm $keyc 0x3f0b0000
+   ```
+
+   ```sh
+   # host B
+   keyc=$(keyctl padd psk h2-bc $ring < /root/bc.key)
+   keyctl setperm $keyc 0x3f0b0000
+   ```
+
+   ```sh
+   # host C
+   modprobe nvme-keyring
+   ring=$(keyctl newring hammer2-tls @u)
+   keyctl setperm $ring 0x3f1b0000
+   keya=$(keyctl padd psk h2-ac $ring < /root/ac.key)
+   keyb=$(keyctl padd psk h2-bc $ring < /root/bc.key)
+   keyctl setperm $keya 0x3f0b0000
+   keyctl setperm $keyb 0x3f0b0000
+   ```
+
+5. Write the rows, the writer's host first. `h2service add` prints the number of
+   the new row, and the commands keep it for the call:
+
+   ```sh
+   # host A
+   touch /root/peers/c.pub
+   rowc=$(/root/h2service add /mnt/root --clid "$id" --label c --path span:192.0.2.1:7001 | sed 's/.*copyid=//')
+   sync -f /mnt/root
+   ```
+
+   ```sh
+   # host B
+   touch /root/peers/c.pub
+   rowc=$(/root/h2service add /mnt/root --clid "$id" --label c --path span:192.0.2.2:7002 | sed 's/.*copyid=//')
+   sync -f /mnt/root
+   ```
+
+   ```sh
+   # host C
+   touch /root/peers/a.pub /root/peers/b.pub
+   rowa=$(/root/h2service add /mnt/root --clid "$id" --label a --path span:192.0.2.1:7001 | sed 's/.*copyid=//')
+   rowb=$(/root/h2service add /mnt/root --clid "$id" --label b --path span:192.0.2.2:7002 | sed 's/.*copyid=//')
+   sync -f /mnt/root
+   mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
+   ```
+
+6. Start the two relays, and call from host A, from host B and then from host C,
+   all within ten seconds:
+
+   ```sh
+   # host A
+   setsid /root/h2loop --relay 7001 --raw 1 > /root/h2loop-ac.log 2>&1 &
+   sleep 1
+   /root/h2service dial /mnt/root --keys /root/peers --copyid $rowc --tls-role server --tls-keyring $ring --tls-key $keyc
+   ```
+
+   ```sh
+   # host B
+   setsid /root/h2loop --relay 7002 --raw 1 > /root/h2loop-bc.log 2>&1 &
+   sleep 1
+   /root/h2service dial /mnt/root --keys /root/peers --copyid $rowc --tls-role server --tls-keyring $ring --tls-key $keyc
+   ```
+
+   ```sh
+   # host C
+   /root/h2service dial /mnt/root --keys /root/peers --copyid $rowa --tls-role client --tls-key $keya
+   /root/h2service dial /mnt/root --keys /root/peers --copyid $rowb --tls-role client --tls-key $keyb
+   until dmesg | grep 'holds the tree of term'; do sleep 1; done
+   ```
+
+   The last command waits until host C has every file. That takes as long as
+   copying them does. Until then host C is no safety for the others.
+   A call that came too late is given again on both ends of its link.
+
+7. Write on host A and read on host C:
+
+   ```sh
+   # host A
+   echo three > /mnt/cl/three
+   sync -f /mnt/cl
+   ```
+
+   ```sh
+   # host C
+   cat /mnt/cl/first /mnt/cl/hello /mnt/cl/three
+   ```
+
+   It prints `first`, `hello` and `three`. `sync` returns when one of the two
+   others has the file, so host C can be a moment behind.
+
 ### Connecting two hosts again after a restart
 
 A link does not come back by itself, and the kernel forgets the key at a
@@ -532,7 +689,129 @@ well, and go on with the relay. The log of host B still has the line of the
 earlier link, so the wait in step 4 ends at once: give the link a few seconds
 before step 5.
 
+### Replacing a lost host
+
+One of two hosts is gone for good, or its disk is, and a new computer takes its place.
+The steps are the same whether the writer was lost or the replica, and each names the
+host it runs on:
+
+- **the host that stays** has all files that an `fsync` or `sync` had saved. If the lost
+  host was the writer, what it wrote after its last `fsync` or `sync` can be gone;
+- **the new host** starts empty and gets a copy. If host A was lost, give the new one its
+  address;
+- **the relay** runs on host A of the first setup, because the rows on both hosts name
+  its address: on the new host if A was lost, and on the host that stays if B was.
+
+Names and folders are those of the first setup. Until step 8 nothing can be written, and
+reading on the host that stays can fail with `Transport endpoint is not connected`.
+
+1. End the old link, mount the shared PFS read-only, and print the cluster id. Leave
+   this host's row as it is. `pkill` finds nothing if the relay ran on the lost host:
+
+   ```sh
+   # the host that stays
+   umount /mnt/cl
+   pkill h2loop || true
+   mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
+   id=$(hammer2 -s /mnt/root pfs-clid CL)
+   echo "$id"
+   ```
+
+2. Make a new key, so that the old computer is not let in again, and copy the file to
+   `/root` on the new host:
+
+   ```sh
+   # the host that stays
+   umask 077
+   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /root/h2.key
+   ```
+
+3. Load the module on the new host, and copy `h2service` and `h2loop` to its
+   `/root`. Then make its volume, which erases the disk, and the member,
+   empty and with the id that step 1 printed:
+
+   ```sh
+   # the new host
+   newfs_hammer2 -L ROOT /dev/vdb
+   mkdir -p /mnt/root /mnt/cl /root/peers
+   mount -t hammer2 /dev/vdb@ROOT /mnt/root
+   id=THE-ID-FROM-STEP-1
+   hammer2 -s /mnt/root -t MASTER -u "$id" pfs-create CL
+   ```
+
+4. Load the new key on both hosts. On the host that stays, the new ring takes the
+   place of the old one, and the old key goes with it:
+
+   ```sh
+   # both hosts
+   modprobe nvme-keyring
+   ring=$(keyctl newring hammer2-tls @u)
+   keyctl setperm $ring 0x3f1b0000
+   key=$(keyctl padd psk h2-pair $ring < /root/h2.key)
+   keyctl setperm $key 0x3f0b0000
+   ```
+
+5. Write the new host's row, and mount its member read-only:
+
+   ```sh
+   # the new host
+   touch /root/peers/peer.pub
+   /root/h2service add /mnt/root --clid "$id" --label peer --path span:192.0.2.1:7000
+   sync -f /mnt/root
+   mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
+   ```
+
+6. Start the relay:
+
+   ```sh
+   # host A of the first setup, or the new computer in its place
+   setsid /root/h2loop --relay 7000 --raw 1 > /root/h2loop.log 2>&1 &
+   sleep 1
+   ```
+
+7. Call from the host that stays, and within ten seconds from the new one:
+
+   ```sh
+   # the host that stays
+   /root/h2service dial /mnt/root --keys /root/peers --tls-role server --tls-keyring $ring --tls-key $key
+   ```
+
+   ```sh
+   # the new host
+   /root/h2service dial /mnt/root --keys /root/peers --tls-role client --tls-key $key
+   until dmesg | grep 'remote element CL registered'; do sleep 1; done
+   ```
+
+   A call that comes too late ends with `cluster link refused: the handshake failed`
+   in the kernel log. Nothing is broken: give both calls again.
+
+8. Make the host that stays the writer, and write:
+
+   ```sh
+   # the host that stays
+   mount -o remount,rw /mnt/cl
+   echo after > /mnt/cl/after
+   sync -f /mnt/cl
+   ```
+
+   `sync` returns when the new host has the whole tree, so with much data it takes
+   long. After thirty seconds it can answer `Connection timed out`; the copy goes
+   on, and you run it again.
+
+9. Read the old files and the new one on the new host:
+
+   ```sh
+   # the new host
+   cat /mnt/cl/first /mnt/cl/hello /mnt/cl/after
+   ```
+
+   It prints `first`, `hello` and `after`.
+
 ### Adding, removing and replacing a member
+
+Two cases have their commands above: [Adding a third host](#adding-a-third-host)
+and [Replacing a lost host](#replacing-a-lost-host) of two. This section has the
+rules for every case, and the reasons.
 
 Change the members one at a time, and finish one change before the next.
 The writer keeps its cluster mounted unless a step says otherwise.
@@ -582,14 +861,9 @@ cannot count the old host and the new one as two.
 other host has for it alone. The one that stays holds every acknowledged
 write, and no majority forms without it.
 
-1. Unmount the old host's volume if it still runs. While its link is up it
-   can answer for the new one.
-2. On the host that stays, unmount the cluster and mount it read-only.
-   Revoke the old host's key there and install the new one's.
-3. Give the new host a blank PFS of the cluster and its own row, and dial.
-4. Mount the staying host's cluster read-write again, which the new
-   member's vote allows.
-5. Wait for the new member's log to say that it holds the tree.
+[Replacing a lost host](#replacing-a-lost-host) has the commands. If the old host
+still runs, unmount its volume first: while its link is up it can answer for the new
+one.
 
 The kernel counts members and cannot tell one from another. With an old
 member's keys still good, or a blank member added before the others had
@@ -700,9 +974,8 @@ no `fsync` covered is there only if the new writer had copied it.
 
 With two masters the other one cannot take over, because one of two is no
 majority. It stays read-only and its reads fail `ENOTCONN` until the first
-computer is back. If that one is lost for good, put a new one in its place: "To
-replace one of two" under
-[Adding, removing and replacing a member](#adding-removing-and-replacing-a-member).
+computer is back. If that one is lost for good, put a new one in its place:
+[Replacing a lost host](#replacing-a-lost-host).
 The one that stays holds everything an `fsync` had saved.
 
 ### Files left open while the writer changes
