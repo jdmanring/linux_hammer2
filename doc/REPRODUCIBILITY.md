@@ -63,10 +63,10 @@ document lists) drive libvirt guests over ssh as root:
   the relay as its `--delay-max`, `--loss` and `--dup`.
 - `H2_FIXTURE_START=1` lets a gate start a guest that is off;
   `H2_FIXTURE_DIR` is where images and kept reports go.
-- Each script builds the module itself against `KDIR`, which must be the
-  tree of the kernel the guest booted, and copies it in. Two do not:
-  `hpanic-contain.sh` takes a built module in `H2_KO`, and
-  `dfly-enospc.sh` runs on the DragonFly guest alone.
+- `KDIR` must be the tree of the kernel that the guest booted. Some scripts
+  build the module against it and copy it in; many take a built module in
+  `H2_KO`. `doc/README.testing.md` says how to tell. `dfly-enospc.sh` runs on the
+  DragonFly guest alone and needs no module.
 - The maintainer's Linux guests are Artix Linux with 4 GiB and 12 vCPUs
   each, booting debug (lockdep, kmemleak), KASAN and release builds of
   7.4, each also built with kernel TLS; `doc/README.testing.md` records

@@ -85,9 +85,24 @@ The scripts work as root, crash the guest, and keep their files in its `/tmp`.
     export KDIR=/path/to/linux-7.4
     H2_FIXTURE_START=1 bash script/test-enospc.sh
 
-The script builds the module, starts the guest if it is off, makes a new image,
+This one builds the module, starts the guest if it is off, makes a new image,
 runs, and shuts down a guest that it started. Set `H2_FIXTURE_DIR` always: the
 default is a folder on the maintainer's computer. The images take many gigabytes.
+
+Not every script works like that. Read the comment at its head first:
+
+- **Many want a module that is built already.** This lists them:
+
+      grep -l 'KO=${H2_KO:-}' script/*.sh
+
+  Most of these need a debug build:
+
+      make KDIR=$KDIR HAMMER2_LOCKDEBUG=1
+      export H2_KO=$PWD/src/sys/fs/hammer2/hammer2.ko
+
+- **Many start the guest themselves** and want it to be off. Others, such as
+  `storm.sh`, need it running. A script that cannot use the guest as it finds it
+  stops with status 2 and says why.
 
 `cluster-wire.sh` needs two guests and `cluster-three.sh` three.
 [REPRODUCIBILITY.md](REPRODUCIBILITY.md) has their variables, and those of the
@@ -148,7 +163,7 @@ so run a command with `2>&1` through `sh -c`.
 
 ## The scripts
 
-Each builds the module itself unless its row says otherwise. *Steps* opens the
+*Steps* opens the
 description of one script: what it does, how it judges, and the control that
 shows that it can fail.
 
