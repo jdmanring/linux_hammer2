@@ -3868,6 +3868,20 @@ hammer2_sync_hold(struct super_block *sb)
  */
 #define HAMMER2_SYNC_FILES	32
 
+/*
+ * The tasks of a sync: twice sync_threads where a program waits for it, since
+ * more of them beside programs that work take from those.
+ */
+static int
+hammer2_sync_tasks(bool waited)
+{
+	int n = READ_ONCE(hammer2_sync_threads);
+
+	if (n > 1 && waited)
+		n *= 2;
+	return (min3(n, HAMMER2_SYNC_THREADS_MAX, (int)num_online_cpus()));
+}
+
 static int
 hammer2_sync_writers_take(hammer2_pfs_t *pmp, hammer2_inode_t **ips)
 {
@@ -3966,8 +3980,7 @@ hammer2_sync_writers(hammer2_pfs_t *pmp)
 	long queued = READ_ONCE(pmp->sideq_count);
 	int i, n;
 
-	n = min3(READ_ONCE(hammer2_sync_threads), HAMMER2_SYNC_THREADS_MAX,
-	    (int)num_online_cpus()) - 1;
+	n = hammer2_sync_tasks(true) - 1;
 	n = min_t(long, n, queued / (4 * HAMMER2_SYNC_FILES));
 	if (n < 2)
 		return;
@@ -5474,8 +5487,7 @@ hammer2_sync_queue_all(hammer2_pfs_t *pmp, int roothold, long *nowedp)
 	hammer2_inode_t *ip = pmp->iroot;
 	int dorestart = 0, i, n;
 
-	n = min3(READ_ONCE(hammer2_sync_threads), HAMMER2_SYNC_THREADS_MAX,
-	    (int)num_online_cpus());
+	n = hammer2_sync_tasks(hammer2_sync_user(pmp));
 	n = min(n - 1, READ_ONCE(pmp->sideq_count) / HAMMER2_SYNC_SHARE);
 	if (n > 0 && ip && ip->cluster.nchains == 1)
 		h = kcalloc(n, sizeof(*h), GFP_NOFS | __GFP_NOWARN);

@@ -94,7 +94,7 @@ These are this port's own:
 | parameter | default | what reads it |
 |---|---|---|
 | `folio_radix` | 21 | `hammer2_igetv()`, as the largest folio a regular file is cached in, a power of two between 16 (one block of 64 KiB) and 21 (2 MiB); read when the file's inode is brought into memory |
-| `sync_threads` | 4 | `hammer2_sync_queue_all()`, as the threads one PFS's sync writes its inodes with, the caller among them; the same number, less one, writes the files' data ahead of it (`hammer2_sync_writers()`); at most 16 and the machine's CPUs, and a PFS of several elements keeps to one |
+| `sync_threads` | 4 | `hammer2_sync_queue_all()`, as the threads one PFS's sync writes its inodes with, the caller among them, and twice as many while a program waits in `sync(2)` or `syncfs(2)`; the same number, less one, writes the files' data ahead of it (`hammer2_sync_writers()`); at most 16 and the machine's CPUs, and a PFS of several elements keeps to one |
 | `comp_tasks` | 8 | `hammer2_compress_ahead()`, as the tasks that compress the blocks of one writeback side by side, the caller among them; 1 leaves it to the caller |
 | `comp_again`, `comp_joined` | read only | counts since the module was loaded: blocks stored smaller by the second try, and blocks whose compression went on from their last save |
 
