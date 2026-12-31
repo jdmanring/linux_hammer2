@@ -405,7 +405,7 @@ hammer2_flush(hammer2_chain_t *chain, int flags)
 		atomic_set_int(&chain->hmp->flush_failed, 1);
 	/* Linux: what is torn down is not left out of anything */
 	if ((chain->flags & HAMMER2_CHAIN_DESTROY) == 0)
-		hammer2_dev_unread(chain->hmp, info.error);
+		hammer2_dev_unread(chain, info.error);
 #if defined(HAMMER2_LOCKDEBUG)
 	/* Linux: sync_veto_hook 5, the latch as a failed flush sets it */
 	if (READ_ONCE(chain->hmp->dbg_latch_hook) &&

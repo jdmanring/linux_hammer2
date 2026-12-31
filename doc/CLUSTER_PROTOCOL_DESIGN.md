@@ -483,7 +483,7 @@ pass tries again for a second (`hammer2_synchro.c:2125`), so a refusal
 does not spin a worker through a bulkfree scan's hold, because every
 caller of
 `hammer2_unmount_helper()` holds `hammer2_mntlk` (`hammer2_vfsops.c:2386`,
-`:6097`) and that helper both tears the connection down
+`:6113`) and that helper both tears the connection down
 (`hammer2_iocom_uninit()` at `:4606`) and may drop a slot's last chain,
 so a wait there on an item blocked in `hammer2_lk_ex()` would hold the
 lock the item needs. The item is one per connection, on the device
@@ -1188,7 +1188,7 @@ way, taking `hammer2_mntlk` around its test and its write of
 `pmp->rdonly`
 (`hammer2_vfsops.c:4475-4493`; the read-only write at `:4452` takes no
 lock, since it only restricts; the order `s_umount` then
-`hammer2_mntlk` is the unmount's at `:6097`),
+`hammer2_mntlk` is the unmount's at `:6113`),
 since without the lock a remount could pass its test, registration
 install a slot, and the remount then clear the flag. That is Linux's
 own refusal: `write(2)`,
@@ -1484,13 +1484,13 @@ rather than from the design document alone.
   `fsync` syncs the inode and commits (`:2720-2762`). ext4 sets
   no `SB_RDONLY` at run time for this reason, keeping its own flag
   (`fs/ext4/super.c:794-801`); the port's one run-time flip sits inside
-  `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:6003`).
+  `->sync_fs` with `s_umount` held (`hammer2_vfsops.c:6019`).
 - **C13. Dirty data at the moment of a loss reaches the local master's
   media.** A strategy write runs the local storage function before the
   collect (`hammer2_strategy.c:4315-4317`), an inode sync clears
   `MODIFIED` and on error only prints (`hammer2_inode.c:2682-2706`), and
   the unmount's three syncs run on any superblock
-  (`hammer2_vfsops.c:6137-6112`), so what was dirty when the quorum was
+  (`hammer2_vfsops.c:6153-6128`), so what was dirty when the quorum was
   lost is flushed to the local media with no peer agreeing, and C3 says
   it cannot be taken back. Fail-closed on the media under a loss is a
   property of the write path's design, not of a flag.

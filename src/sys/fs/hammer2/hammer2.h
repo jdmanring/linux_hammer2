@@ -2449,7 +2449,7 @@ int hammer2_vfs_sync_dev(hammer2_pfs_t *, hammer2_dev_t *);
 int hammer2_vfs_sync_devs(hammer2_pfs_t *);	/* Linux */
 int hammer2_devvp_sync(hammer2_dev_t *, hammer2_devvp_t *);	/* Linux */
 void hammer2_dev_flush_failed(hammer2_dev_t *, const char *, int);	/* Linux */
-void hammer2_dev_unread(hammer2_dev_t *, int);	/* Linux */
+void hammer2_dev_unread(hammer2_chain_t *, int);	/* Linux */
 int hammer2_sync_error(hammer2_pfs_t *, hammer2_inode_t *, int);	/* Linux */
 void hammer2_voldata_lock(hammer2_dev_t *);
 void hammer2_voldata_unlock(hammer2_dev_t *);

@@ -5865,13 +5865,29 @@ hammer2_dev_flush_failed(hammer2_dev_t *hmp, const char *when, int error)
  * were gone from the old one and never came to the new.  So the device goes
  * in error, no header follows, and the media stays at its last commit, as
  * after a failed write; XFS and btrfs stop a volume there too.  A full
- * volume is not this case: its flush is tried again.
+ * volume is not this case: its flush is tried again.  Nor is a slave,
+ * which holds nothing its master does not: its pass ends unverified and
+ * runs again, and the disk's other PFSs go on.
  */
 void
-hammer2_dev_unread(hammer2_dev_t *hmp, int error)
+hammer2_dev_unread(hammer2_chain_t *chain, int error)
 {
+	hammer2_dev_t *hmp = chain->hmp;
+	hammer2_pfs_t *pmp = chain->pmp;
+	bool slave = false;
+	int i;
+
 	if ((error & (HAMMER2_ERROR_EIO | HAMMER2_ERROR_CHECK)) == 0 ||
 	    hammer2_dev_in_error(hmp))
+		return;
+	for (i = 0; pmp && i < HAMMER2_MAXCLUSTER; ++i) {
+		if (pmp->pfs_hmps[i] != hmp)
+			continue;
+		slave = pmp->pfs_types[i] == HAMMER2_PFSTYPE_SLAVE;
+		if (!slave)	/* or a master of the same disk */
+			break;
+	}
+	if (slave)
 		return;
 	pr_err(KBUILD_MODNAME ": %pg: a block that a change goes into cannot be read (error %08x), nothing more is committed to this volume\n",
 	    file_bdev(hmp->bdev_file), error);

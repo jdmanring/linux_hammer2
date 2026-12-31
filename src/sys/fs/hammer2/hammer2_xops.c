@@ -1436,7 +1436,7 @@ again:
 		goto fail;
 	}
 	if (error) {	/* XXX the lookup stopped short of the insertion point */
-		hammer2_dev_unread(ip->pmp->iroot->cluster.array[clindex].chain->hmp,
+		hammer2_dev_unread(ip->pmp->iroot->cluster.array[clindex].chain,
 		    error);	/* Linux */
 		goto fail;
 	}
@@ -1562,7 +1562,7 @@ done:
 		hammer2_chain_drop(parent);
 	}
 	if (chain) {
-		hammer2_dev_unread(chain->hmp, error);	/* Linux */
+		hammer2_dev_unread(chain, error);	/* Linux */
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
 	}
@@ -1852,7 +1852,7 @@ done:
 		hammer2_chain_drop(chain);
 	}
 	if (parent) {
-		hammer2_dev_unread(parent->hmp, error);	/* Linux */
+		hammer2_dev_unread(parent, error);	/* Linux */
 		hammer2_chain_unlock(parent);
 		hammer2_chain_drop(parent);
 	}
