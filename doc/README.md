@@ -93,6 +93,7 @@ Kept as it was written. None of these pages says what holds today.
 | Which counts is each script judged by, and what did it read on the way? | [history/harness-notes.md](history/harness-notes.md) |
 | How did the count of style findings grow, and why? | [history/style-counts.md](history/style-counts.md) |
 | How was each milestone up to 1.0 met, and why was each decision taken? | [history/roadmap-met.md](history/roadmap-met.md) |
+| What was measured, tried and argued before each decision on the port? | [history/porting-decisions.md](history/porting-decisions.md) |
 | Which notes on the port's decisions are out of date? | [history/porting-notes.md](history/porting-notes.md) |
 | What did the status page say about its own numbers? | [history/status-notes.md](history/status-notes.md) |
 | Which designs of the cluster protocol were tried and refused, and why? | [history/cluster-note-reviews.md](history/cluster-note-reviews.md) |
