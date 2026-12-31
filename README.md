@@ -7,17 +7,19 @@ DragonFly BSD operating system.
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](COPYRIGHT)
 [![Linux 7.4 or newer](https://img.shields.io/badge/linux-7.4%2B-informational.svg)](#requirements)
 
-- **Snapshots.** A named copy of all files, made at once, that you can mount
-  and change.
-- **Damage is noticed.** Every block has a check code. A damaged block gives
-  an error, not wrong data.
-- **Less space.** Files can be compressed, and equal blocks are stored once.
-- **The same disk on both systems.** DragonFly BSD reads what Linux wrote,
-  and the other way round.
+- **Snapshots.** Freeze a copy of all your files in an instant, then mount it
+  and even change it.
+- **Checksums.** Every block has one unless you turn them off, so a damaged
+  block gives an error instead of wrong data.
+- **Compression and deduplication.** Files can be compressed, and identical
+  blocks are stored once.
+- **One disk, two systems.** DragonFly BSD reads what Linux wrote, and Linux
+  reads what DragonFly BSD wrote.
 
-**State:** everything above works. The module has only run on test disks in
-virtual machines, so do not keep the only copy of a file on it. No package
-exists yet: you build it yourself. [The roadmap](doc/README.roadmap.md#at-a-glance)
+**State:** all of this works in our tests, but those ran only in virtual
+machines. Do not keep your only copy of a file on it. There is no package yet,
+so you build it yourself. This is an independent project, not part of
+DragonFly BSD. [The roadmap](doc/README.roadmap.md#at-a-glance)
 says what version 1.1, for clusters, still needs.
 
 | You want to | Go to |
@@ -25,22 +27,22 @@ says what version 1.1, for clusters, still needs.
 | try it | [Start](#start) |
 | know whether it fits | [When to use it](#when-to-use-it) |
 | repair a problem | [If it fails](#if-it-fails) |
-| let an AI assistant do it | [AGENTS.md](AGENTS.md) |
+| have an AI assistant set it up | [AGENTS.md](AGENTS.md) |
 | change the code | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 ## When to use it
 
 Use it when you:
 
-- want to test HAMMER2 on Linux and can restore every file from elsewhere,
+- want to try HAMMER2 on Linux and have a backup of every file you put on it,
 - have a disk or an image from DragonFly BSD and want to work with it on Linux,
-- work on HAMMER2 and want a port to compare with.
+- work on HAMMER2 yourself and want to compare ports.
 
 Do not use it when you:
 
-- need a file system for files you cannot lose. ext4, XFS and Btrfs come with
+- need a file system for files you cannot afford to lose. ext4, XFS and Btrfs come with
   every Linux kernel and have many users.
-- only want to look into a HAMMER2 volume.
+- only want to copy files off a HAMMER2 volume.
   [hammer2-fuse](https://github.com/kusumi/hammer2-fuse) reads one without a
   kernel module.
 - run a kernel older than 7.4. The build stops there.
@@ -116,18 +118,19 @@ touched.
    before the subcommand. [The user guide](doc/USER_GUIDE.md#snapshots) mounts
    a snapshot and deletes it.
 
-To take it away again: `sudo umount /mnt && sudo losetup -d "$dev"`, then
+To undo all of this: `sudo umount /mnt && sudo losetup -d "$dev"`, then
 `sudo rmmod hammer2`, then delete `scratch.img`. `make uninstall` removes the
 installed module.
 
-[doc/USER_GUIDE.md](doc/USER_GUIDE.md) goes on from here: compression, more
-than one disk, copies on a second disk, a full volume.
+[doc/USER_GUIDE.md](doc/USER_GUIDE.md) covers the rest: compression,
+volumes across several disks, copies on a second disk, and what happens when a
+volume is full.
 
 ## If it fails
 
 | you see | why | what to do |
 |---|---|---|
-| `HAMMER2 requires Linux 7.4 or newer` | the build found an older kernel | start a 7.4 kernel, or use version 1.0.168 on 7.3 |
+| `HAMMER2 requires Linux 7.4 or newer` | the build found an older kernel | boot a 7.4 kernel. No version for older kernels gets fixes |
 | `/lib/modules/.../build: No such file or directory` | the headers of the running kernel are missing | install your distribution's header package for that kernel |
 | `Module hammer2 not found in directory` | the module is not installed for the running kernel, which also happens after a kernel update | run `make clean && make && make install` |
 | `unknown filesystem type 'hammer2'` | the module is not loaded | `sudo modprobe hammer2` |
@@ -135,7 +138,7 @@ than one disk, copies on a second disk, a full volume.
 | `special device ... does not exist` | no volume has that label, or an image file was named in place of its loop device | `sudo dmesg` names which; use the device `losetup` printed |
 | `already mounted on` | each label can be mounted once | use the first mount, or mount a snapshot by its own label |
 | `Module hammer2 is in use` | a volume is still mounted | `sudo umount /mnt` first |
-| `HAMMER2 VFS not loaded, cannot get version info` | `newfs_hammer2` asks in a way that Linux does not answer | nothing: the volume is made all the same |
+| `HAMMER2 VFS not loaded, cannot get version info` | `newfs_hammer2` looks for a setting that only the BSD systems have | nothing, the volume is made correctly |
 | `hammer2 pfs-list` prints nothing | the tool was not told which volume | `sudo hammer2 -s /mnt pfs-list` |
 
 The kernel log has a line for each refusal: `sudo dmesg | grep -i hammer2`.
@@ -160,33 +163,39 @@ you can share the image, say so.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the rules and the commands for the
 tests. The most useful thing you can send is the kernel log of the steps above
-from a computer of yours, since every run so far was on the maintainer's
-virtual machines. If you have ported this file system before, tell us where a
-decision in [doc/README.porting.md](doc/README.porting.md) is wrong.
+from real hardware, since every run so far was on the maintainer's virtual
+machines. If you know HAMMER2 from DragonFly BSD or another port, tell us where
+a decision in [doc/README.porting.md](doc/README.porting.md) is wrong.
 
 ## Security
 
-Report a security problem in private: [SECURITY.md](SECURITY.md) says how.
+Please report security problems privately. [SECURITY.md](SECURITY.md) says how.
 
 ## Credit
 
-**Matthew Dillon** designed and wrote HAMMER2 for DragonFly BSD. The format,
-the algorithms and most of the code here are his.
+**Matthew Dillon** designed and wrote HAMMER2 for DragonFly BSD. The disk
+format and the core algorithms are his, and the files that carry them out here
+come from his code.
 
 **Tomohiro Kusumi** ported it to
 [FreeBSD](https://github.com/kusumi/freebsd_hammer2),
 [NetBSD](https://github.com/kusumi/netbsd_hammer2) and
 [OpenBSD](https://github.com/kusumi/openbsd_hammer2), and wrote the Linux tools
-for it. This port follows the method and the layout of those three.
+for it. Most of the core reached this project through his FreeBSD port, and its
+layout follows his three.
 
-The work done here is the part that fits HAMMER2 to Linux, and its tests.
+The Linux side was written for this project: mounting, reading and writing
+files, caching, disk access, and the cluster link between two computers. The
+core has been changed here too, and
+[doc/PORT_DIFFERENCES.md](doc/PORT_DIFFERENCES.md) lists the changes file by
+file. So a fault you find may well be ours. Report it here first, not to them.
 
 ## License
 
-[BSD-3-Clause](COPYRIGHT). You may use it in a product that you sell, if you
-keep the copyright notice. One file, `test/xfstests/hammer2.patch`, is
-GPL-2.0, because it belongs to another test suite. It is not part of the
-module.
+[BSD-3-Clause](COPYRIGHT). The module tells the kernel "Dual BSD/GPL", because
+it uses kernel functions that are open only to GPL-compatible modules. One
+file, `test/xfstests/hammer2.patch`, is GPL-2.0, because it belongs to another
+test suite. It is not part of the module.
 
 Linux HAMMER2 is made with the assistance of AI tools. The maintainer reviews
 the work and makes the decisions.

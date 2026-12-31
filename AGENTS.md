@@ -68,7 +68,7 @@ for each refusal.
 
 | you see | why | what to do |
 |---|---|---|
-| `HAMMER2 requires Linux 7.4 or newer` | the build found an older kernel | start a 7.4 kernel, or use version 1.0.168 on 7.3 |
+| `HAMMER2 requires Linux 7.4 or newer` | the build found an older kernel | boot a 7.4 kernel. No version for older kernels gets fixes |
 | `/lib/modules/.../build: No such file or directory` | the headers of the running kernel are missing | install your distribution's header package for that kernel |
 | `Module hammer2 not found in directory` | the module is not installed for the running kernel, which also happens after a kernel update | run `make clean && make && make install` |
 | `Unknown symbol in module` | the module was loaded by `insmod`, which does not load the compressors it needs | `sudo modprobe hammer2` |
