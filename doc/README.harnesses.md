@@ -1176,6 +1176,26 @@ alone (kind `create`).
 Last, without the hold, a snapshot after one more root `fsync` must list the
 live root's names and keep their inodes
 
+## `sync-writers.sh`
+
+Aims at the tasks that write a sync's files beside the kernel's own
+(`hammer2_sync_writers()`). Files of 1 byte to 100 KiB are made on the host
+with their sums and unpacked on the volume for each step; on a
+`HAMMER2_LOCKDEBUG` module (`H2_KO`), `writers_hold_ms` holds each helper
+with a file in its hands.
+
+- `umount` right after the unpack, helpers held 2 s: the unmount takes that
+  long, no inode is busy, and the next mount has every file.
+- `syncfs(2)`, and the image copied on the host the moment it answers: the
+  copy, mounted by a module loaded again, has every file.
+- `sync(1)` and `syncfs(2)` at once, five times, so that one ends the
+  helpers while the other starts them.
+- Two unpack beside three that sync, 20 s, without the hold.
+
+A step whose helpers never logged a hold makes the run COULD-NOT-RUN. The
+control is a module whose `hammer2_sync_writers_end()` returns at once: its
+unmount leaves inodes busy.
+
 ## `cluster-sync.sh`
 
 Runs the cluster's synchronization thread on two volumes and reads P7's five

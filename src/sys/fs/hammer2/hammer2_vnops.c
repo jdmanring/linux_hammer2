@@ -4770,8 +4770,14 @@ hammer2_writepages(struct address_space *mapping,
 	if (wbc->tagged_writepages && !waited &&
 	    !READ_ONCE(ip->pmp->sync_first) &&
 	    !atomic_read(&ip->pmp->sync_push) &&
-	    !xchg(&ip->pmp->sync_first, 1))
+	    !xchg(&ip->pmp->sync_first, 1)) {
 		atomic_inc(&ip->pmp->sync_gen);
+		hammer2_sync_writers(ip->pmp);
+	} else if (wbc->for_sync && !READ_ONCE(ip->pmp->writers.on) &&
+	    !READ_ONCE(ip->pmp->sync_first) &&
+	    !atomic_read(&ip->pmp->sync_ahead)) {
+		hammer2_sync_writers(ip->pmp);	/* sync(2), which has none */
+	}
 	atomic_inc(&ip->wb_running);
 	smp_mb__after_atomic();		/* hammer2_inode_writing() */
 	/* neighbouring blocks go to the device as one request; a sleep sends them */

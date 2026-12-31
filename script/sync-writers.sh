@@ -1,0 +1,130 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
+# The helpers that write a sync's files beside the kernel's own task
+# (hammer2_sync_writers()): whether anything a sync answered for is missing,
+# and whether a helper outlives the sync or the mount it was started under.
+# H2_FILES files of 1 byte to 100 KiB, made on the host with their sums, are
+# unpacked each time, and writers_hold_ms holds every helper with a file in
+# its hands:
+#   umount  the volume unmounted at once, the helpers held 2 s: it waits for
+#           them, and mounted again it has every file
+#   sync    syncfs(2), and the image copied on the host the moment it
+#           answers: the copy has every file
+#   pair    sync(1) and syncfs(2) at once, five times, helpers held 200 ms:
+#           one ends the helpers while the other starts them
+#   load    no hold: two unpack beside three that sync, 20 s, then a mount
+# A step whose helpers never logged their hold reached nothing and is no
+# pass. The module with an empty hammer2_sync_writers_end() is the control:
+# its unmount leaves inodes busy.
+#
+# H2_KO names a module built with HAMMER2_LOCKDEBUG=1 for the guest's kernel.
+# Needs the fleet; exits 2 without it, 1 on a failed check.
+set -u
+cd "$(dirname "$0")/.." || exit 2
+KO=${H2_KO:-} FILES=${H2_FILES:-3000}
+[ -n "$KO" ] && [ -f "$KO" ] || { echo "COULD-NOT-RUN: H2_KO names no module"; exit 2; }
+case $FILES in ''|*[!0-9]*) echo "COULD-NOT-RUN: H2_FILES is a number"; exit 2 ;; esac
+export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
+command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
+GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
+FIX=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
+NEWFS=${H2_NEWFS:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2}
+SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
+IMG=$FIX/sync-writers.img COPY=$FIX/sync-writers-copy.img
+W=$(mktemp -d) || exit 2
+trap 'rm -rf "$W"' EXIT
+nc=0 nf=0
+check() {	# description, status, detail
+	nc=$((nc + 1))
+	[ "$2" = 0 ] && echo "  ok    $1: $3" || { echo "  FAIL  $1: $3"; nf=$((nf + 1)); }
+}
+down() {
+	for d in vdb vdc; do virsh detach-disk $GUEST $d >/dev/null 2>&1; done
+	virsh shutdown $GUEST >/dev/null 2>&1
+	i=0; while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 2; i=$((i+1)); done
+	[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "guest did not shut down, destroyed"; virsh destroy $GUEST >/dev/null 2>&1; }
+}
+void() { echo "sync-writers: COULD-NOT-RUN: $1" >&2; down; exit 2; }
+guest() { timeout 900 $SSH "$GUEST_SSH" "$1" 2>&1; }
+attach() { virsh attach-disk $GUEST "$1" $2 --targetbus virtio --serial h2sw-$2 >/dev/null 2>&1; }
+python3 -I - "$W" "$FILES" <<'E' || { echo "COULD-NOT-RUN: no files made"; exit 2; }
+import hashlib, os, random, sys
+w, n = sys.argv[1], int(sys.argv[2])
+r = random.Random(1); os.mkdir(w + "/t")
+with open(w + "/t/sums", "w") as sums:
+    for i in range(n):
+        d = f"d{i // 500}"; os.makedirs(f"{w}/t/{d}", exist_ok=True)
+        b = r.randbytes(r.choice((1, 100, 1024, 4096, 5000, 16384, 65536, 100000)))
+        open(f"{w}/t/{d}/f{i}", "wb").write(b)
+        sums.write(f"{hashlib.md5(b).hexdigest()}  {d}/f{i}\n")
+E
+tar -C "$W/t" -cf "$W/t.tar" . || { echo "COULD-NOT-RUN: tar"; exit 2; }
+rm -f "$IMG" "$COPY"; truncate -s 8G "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
+[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
+virsh start $GUEST >/dev/null 2>&1
+i=0; until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 5; i=$((i+1)); [ $i -ge 60 ] && void "no ssh"; done
+[ "$(guest "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")" = 0 ] && void "lockdep is off on $GUEST"
+attach "$IMG" vdb || void "attach"
+scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$W/t.tar" "$GUEST_SSH:/tmp/t.tar" || void "copy"
+echo "sync-writers: module $(sha256sum "$KO" | cut -c1-16) on $(guest 'uname -r'), $FILES files"
+cat > "$W/lib" <<'E'
+P=/sys/module/hammer2/parameters
+byid() { n=0; until [ -b /dev/disk/by-id/virtio-h2sw-$1 ] || [ $n -ge 30 ]; do sleep 1; n=$((n + 1)); done; readlink -f /dev/disk/by-id/virtio-h2sw-$1; }
+held() { dmesg | grep -c 'hammer2: sync writers held'; }
+fresh() { mount -t hammer2 $(byid vdb)@ROOT /mnt/sw || { echo "mount failed"; exit 9; }; }
+gone() { umount /mnt/sw || { echo "umount failed"; exit 9; }; }
+unpack() { mkdir -p /mnt/sw/$1 && tar -C /mnt/sw/$1 -xf /tmp/t.tar || echo "unpack $1 failed"; }
+# how many files of a directory are not as they were made
+bad() { (cd $1 && md5sum -c sums 2>/dev/null | grep -vc ': OK$'; test -s sums || echo 1) | awk '{s += $1} END {print s}'; }
+E
+scp -q "$W/lib" "$GUEST_SSH:/tmp/lib" || void "copy"
+guest '. /tmp/lib; dmesg -C; echo h2ring-start > /dev/kmsg; insmod /tmp/h2.ko || exit 9; test -w $P/writers_hold_ms || exit 9; mkdir -p /mnt/sw /mnt/sc' > "$W/out" ||
+    void "no module with writers_hold_ms: $(tail -1 "$W/out")"
+
+echo "== umount beside held helpers"
+guest '. /tmp/lib; fresh; unpack a; echo 2000 > $P/writers_hold_ms; h=$(held); t=$(date +%s%3N); gone; t=$(($(date +%s%3N) - t))
+echo 0 > $P/writers_hold_ms; echo "umount held $(($(held) - h)) ms $t busy $(dmesg | grep -c "Busy inodes")"; fresh; echo "files bad $(bad /mnt/sw/a)"' | tee "$W/a" | sed 's/^/  guest /'
+h=$(sed -n 's/^umount held \([0-9]*\) .*/\1/p' "$W/a") ms=$(sed -n 's/^umount held .* ms \([0-9]*\) .*/\1/p' "$W/a")
+cnr=; [ "${h:-0}" -ge 1 ] || cnr="umount: no helper was held"
+grep -q '^umount .* busy 0$' "$W/a" && [ "${ms:-0}" -ge 1900 ]; check "umount: it waits for the helpers and leaves no inode busy" $? "$(grep '^umount' "$W/a")"
+grep -q '^files bad 0$' "$W/a"; check "umount: every file is there after it" $? "$(tail -1 "$W/a")"
+
+echo "== the image as syncfs(2) leaves it"
+guest '. /tmp/lib; unpack b; echo 500 > $P/writers_hold_ms; h=$(held); sync -f /mnt/sw; r=$?; echo 0 > $P/writers_hold_ms; echo "syncfs rc $r held $(($(held) - h))"' | tee "$W/b" | sed 's/^/  guest /'
+cp --reflink=auto "$IMG" "$COPY" || void "copy the image"
+h=$(sed -n 's/^syncfs rc 0 held \([0-9]*\)$/\1/p' "$W/b"); [ "${h:-0}" -ge 1 ] || cnr="sync: no helper was held, or syncfs failed"
+
+echo "== two syncs at once"
+guest '. /tmp/lib; echo 200 > $P/writers_hold_ms; h=$(held)
+for r in 1 2 3 4 5; do unpack p$r; sync & a=$!; sync -f /mnt/sw & b=$!; wait $a; ra=$?; wait $b; echo "pair $r rc $ra $?"; done
+echo 0 > $P/writers_hold_ms; echo "pair held $(($(held) - h))"; gone; fresh; for r in 1 2 3 4 5; do echo "files bad $(bad /mnt/sw/p$r)"; done; rm -rf /mnt/sw/p*' > "$W/p"; sed 's/^/  guest /' "$W/p"
+h=$(sed -n 's/^pair held \([0-9]*\)$/\1/p' "$W/p"); [ "${h:-0}" -ge 5 ] || cnr="pair: helpers held ${h:-no} times in five rounds"
+[ "$(grep -c '^pair [1-5] rc 0 0$' "$W/p")" = 5 ] && [ "$(grep -c '^files bad 0$' "$W/p")" = 5 ]; check "pair: both answer 0 and every file is there after a mount" $? "$(grep -c '^files bad 0$' "$W/p") of 5 whole"
+
+echo "== syncs beside a load"
+guest '. /tmp/lib; e=$(($(date +%s) + 20))
+for w in 1 2; do (r=0; while [ $(date +%s) -lt $e ]; do unpack l$w.$r; r=$((r + 1)); done; echo "load $w unpacked $r") & done
+for w in 1 2 3; do (r=0 b=0; while [ $(date +%s) -lt $e ]; do sync -f /mnt/sw || b=$((b + 1)); r=$((r + 1)); done; echo "load syncs $r failed $b") & done
+wait; gone; fresh; n=0 b=0; for d in /mnt/sw/l*; do n=$((n + 1)); b=$((b + $(bad $d))); done; echo "load dirs $n bad $b"; gone
+rmmod hammer2; echo "rmmod $?"
+dmesg | grep "after unmount:" | tail -1' > "$W/l"; sed 's/^/  guest /' "$W/l"
+[ "$(sed -n 's/^load dirs \([0-9]*\) bad 0$/\1/p' "$W/l")" -ge 2 ] 2>/dev/null; check "load: every file is there after a mount" $? "$(grep '^load dirs' "$W/l")"
+[ "$(grep -c '^load syncs [1-9][0-9]* failed 0$' "$W/l")" = 3 ]; check "load: no sync failed" $? "$(grep -c '^load syncs' "$W/l") syncers"
+grep -q '^rmmod 0$' "$W/l" && grep -q 'after unmount: 0 inode, 0 chain, 0 modified, 0 dio' "$W/l"; check "load: nothing is left in memory" $? "$(grep 'after unmount' "$W/l" | sed 's/.*after unmount: //')"
+
+# the copy is read last and by the module loaded anew: two volumes of one id are never mounted at once
+attach "$COPY" vdc || void "attach the copy"
+guest '. /tmp/lib; insmod /tmp/h2.ko && mount -t hammer2 $(byid vdc)@ROOT /mnt/sc && echo "copy bad $(bad /mnt/sc/b)"; umount /mnt/sc; rmmod hammer2
+test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") ubsan $(dmesg | grep -c "UBSAN") oops $(dmesg | grep -c "Oops") busy $(dmesg | grep -c "Busy inodes") hung $(dmesg | grep -c "INFO: task") cut $(dmesg | grep -c "cut here")"' > "$W/c"; sed 's/^/  guest /' "$W/c"
+grep -q '^copy bad 0$' "$W/c"; check "sync: the image has every file the moment syncfs(2) answers" $? "$(grep '^copy' "$W/c")"
+down
+grep -q 'ring whole' "$W/c" && ! grep -q 'ring COULD-NOT-READ' "$W/c" || {
+	echo "sync-writers: COULD-NOT-READ: the guest's kernel ring lost its start marker" >&2; exit 2; }
+l=$(grep '^log: ' "$W/c")
+[ "$l" = "log: warn 0 bug 0 kasan 0 ubsan 0 oops 0 busy 0 hung 0 cut 0" ]; check "no warning, BUG, KASAN, UBSAN, oops, busy inode, hung task or cut-here line in the log" $? "${l#log: }"
+rm -f "$COPY"
+echo "sync-writers: $nc check(s), $nf failed"
+[ $nf = 0 ] || exit 1
+[ -z "$cnr" ] || { echo "sync-writers: COULD-NOT-RUN: $cnr" >&2; exit 2; }
+exit 0

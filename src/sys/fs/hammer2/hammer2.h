@@ -1534,6 +1534,8 @@ struct hammer2_lease_ack {
 	uint32_t		fterm;		/* the term that figure came in */
 };
 
+#define HAMMER2_SYNC_THREADS_MAX	16	/* Linux: of a sync, the caller one of them */
+
 struct hammer2_pfs {
 	TAILQ_ENTRY(hammer2_pfs) mntentry;	/* hammer2_pfslist */
 	hammer2_spin_t          blockset_spin;
@@ -1615,6 +1617,17 @@ struct hammer2_pfs {
 	hammer2_lkc_t		memory_cv ____cacheline_aligned_in_smp;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
 	struct delayed_work	sync_work;	/* Linux: the syncer, trigger_syncer() upstream */
 	struct work_struct	save_work;	/* Linux: see hammer2_save_wait() */
+	struct hammer2_sync_writers {	/* Linux: see hammer2_sync_writers() */
+		struct hammer2_sync_writer {
+			struct work_struct	work;
+			struct hammer2_pfs	*pmp;
+		} work[HAMMER2_SYNC_THREADS_MAX - 1];
+		int			on;	/* list_spin has all of these */
+		int			ending;
+		bool			begun;
+		long			left;
+		hammer2_inode_t		*last;
+	} writers;
 	int			sync_asked;	/* Linux: see hammer2_sync_ask() */
 	int			sync_own;	/* Linux: the syncer's; 2: work waits */
 	unsigned long		fsync_last;	/* Linux: jiffies of the last fsync(2) */
@@ -1735,6 +1748,7 @@ extern unsigned int hammer2_pfsalloc_hold_ms;	/* Linux */
 extern unsigned int hammer2_check_hold_ms;	/* Linux */
 extern unsigned int hammer2_direct_hold_ms;	/* Linux */
 extern unsigned int hammer2_wsize_hold_ms;	/* Linux */
+extern unsigned int hammer2_writers_hold_ms;	/* Linux */
 extern unsigned int hammer2_write_hold_ms;	/* Linux */
 extern unsigned int hammer2_noname_hold_ms;	/* Linux */
 extern unsigned int hammer2_blockdirty_hold_ms;	/* Linux */
@@ -2446,6 +2460,7 @@ void hammer2_pfsfree(hammer2_pfs_t *);
 void hammer2_pfsfree_scan(hammer2_dev_t *, int);
 int hammer2_sync(struct super_block *, int);
 int hammer2_vfs_sync_pmp(hammer2_pfs_t *, int);
+void hammer2_sync_writers(hammer2_pfs_t *); /* Linux */
 long hammer2_sync_mark(hammer2_pfs_t *, hammer2_inode_t *, long); /* Linux */
 int hammer2_sync_whole(hammer2_pfs_t *);	/* Linux */
 int hammer2_vfs_sync_dev(hammer2_pfs_t *, hammer2_dev_t *);

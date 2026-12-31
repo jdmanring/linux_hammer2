@@ -61,6 +61,7 @@ static int hammer2_sync_fs(struct super_block *, int);	/* Linux */
 static int hammer2_sync_filesystem(struct super_block *);	/* Linux */
 static void hammer2_sync_work(struct work_struct *);	/* Linux */
 static void hammer2_save_work(struct work_struct *);	/* Linux */
+static void hammer2_sync_writers_fn(struct work_struct *);	/* Linux */
 #define HAMMER2_SYNC_BATCH	2048	/* Linux: inodes of one commit for room */
 #define HAMMER2_SYNC_ASK	8192	/* files queued when a writer asks */
 #define HAMMER2_SYNC_AHEAD	(SZ_64M >> PAGE_SHIFT)	/* pages ahead of an asked round */
@@ -373,6 +374,9 @@ module_param_named(direct_hold_ms, hammer2_direct_hold_ms, uint, 0644);
  */
 unsigned int hammer2_wsize_hold_ms;
 module_param_named(wsize_hold_ms, hammer2_wsize_hold_ms, uint, 0644);
+/* Linux: a hold in each of a sync's helpers with a file in its hands */
+unsigned int hammer2_writers_hold_ms;
+module_param_named(writers_hold_ms, hammer2_writers_hold_ms, uint, 0644);
 /*
  * Linux: a hold in a write, once, past the lock its timestamp takes and
  * ahead of its folio, so its data can land while a sync holds the inode.
@@ -1307,6 +1311,11 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		init_waitqueue_head(&pmp->lease_ack_wq);	/* Linux */
 		INIT_DELAYED_WORK(&pmp->sync_work, hammer2_sync_work);	/* Linux */
 		INIT_WORK(&pmp->save_work, hammer2_save_work);	/* Linux */
+		for (i = 0; i < ARRAY_SIZE(pmp->writers.work); ++i) {
+			pmp->writers.work[i].pmp = pmp;
+			INIT_WORK(&pmp->writers.work[i].work,
+			    hammer2_sync_writers_fn);	/* Linux */
+		}
 		pmp->fsync_last = jiffies - HAMMER2_SYNC_INTERVAL;
 		pmp->sync_next = jiffies + HAMMER2_SYNC_INTERVAL;
 		TAILQ_INIT(&pmp->syncq);
@@ -3847,12 +3856,173 @@ hammer2_sync_hold(struct super_block *sb)
 	sync_inodes_sb(sb);
 }
 
+/*
+ * Linux: files written ahead of the kernel's writeback, which goes through
+ * a sync's files in one task: after 20,000 new files that was more than half
+ * of the sync.  Several tasks take the changed inodes from depq,
+ * HAMMER2_SYNC_FILES at a time, each from where the last one stopped.  What
+ * they have written the kernel finds clean, and what they have not it writes
+ * itself, so nothing depends on them.  An inode a commit has taken off the
+ * queue meanwhile ends the walk: the commit writes its inodes' data in several
+ * tasks as it is.
+ */
+#define HAMMER2_SYNC_FILES	32
+
+static int
+hammer2_sync_writers_take(hammer2_pfs_t *pmp, hammer2_inode_t **ips)
+{
+	struct hammer2_sync_writers *w = &pmp->writers;
+	hammer2_inode_t *ip = NULL, *last;
+	hammer2_depend_t *depend = NULL;
+	int n = 0;
+
+	hammer2_spin_ex(&pmp->list_spin);
+	last = w->last;
+	if (w->left <= 0) {
+		/* over */
+	} else if (!w->begun) {
+		w->begun = true;
+		hammer2_soloq_settle_locked(pmp);
+		depend = TAILQ_FIRST(&pmp->depq);
+	} else if (last && (last->flags & (HAMMER2_INODE_SIDEQ |
+	    HAMMER2_INODE_SOLO)) == HAMMER2_INODE_SIDEQ) {
+		ip = TAILQ_NEXT(last, qentry);
+		if (ip == NULL)
+			depend = TAILQ_NEXT(last->depend, entry);
+	}
+	while (n < HAMMER2_SYNC_FILES) {
+		if (ip == NULL) {
+			if (depend == NULL)
+				break;
+			ip = TAILQ_FIRST(&depend->sideq);
+			depend = TAILQ_NEXT(depend, entry);
+			continue;
+		}
+		hammer2_inode_ref(ip);
+		ips[n++] = ip;
+		if (n == HAMMER2_SYNC_FILES)
+			break;
+		depend = TAILQ_NEXT(ip->depend, entry);
+		ip = TAILQ_NEXT(ip, qentry);
+	}
+	w->left = n ? w->left - n : 0;
+	w->last = n ? ips[n - 1] : NULL;
+	if (n)
+		hammer2_inode_ref(ips[n - 1]);
+	hammer2_spin_unex(&pmp->list_spin);
+	if (last)
+		hammer2_inode_drop(last);
+	return (n);
+}
+
+static void
+hammer2_sync_writers_run(hammer2_pfs_t *pmp)
+{
+	hammer2_inode_t *ips[HAMMER2_SYNC_FILES];
+	struct inode *vp;
+	int i, n;
+
+	while ((n = hammer2_sync_writers_take(pmp, ips)) != 0) {
+		for (i = 0; i < n; ++i) {
+			rcu_read_lock();
+			vp = READ_ONCE(ips[i]->vp);
+			if (vp && (!S_ISREG(vp->i_mode) ||
+			    !mapping_tagged(vp->i_mapping,
+			    PAGECACHE_TAG_DIRTY) || !igrab(vp)))
+				vp = NULL;
+			rcu_read_unlock();
+			if (vp) {
+				if (i == 0)
+					HAMMER2_DEBUG_HOLD(
+					    hammer2_writers_hold_ms,
+					    "sync writers");
+				filemap_flush(vp->i_mapping);
+				iput(vp);
+			}
+			hammer2_inode_drop(ips[i]);
+		}
+		cond_resched();
+	}
+}
+
+static void
+hammer2_sync_writers_fn(struct work_struct *work)
+{
+	hammer2_sync_writers_run(container_of(work,
+	    struct hammer2_sync_writer, work)->pmp);
+}
+
+/*
+ * Start them, or have them begin again, where there are enough changed inodes.
+ * Only for a sync that somebody waits for: beside programs that create files
+ * they took a quarter of the rate.  Not once its ->sync_fs has begun, which
+ * ends them and then writes data itself (sync_user), nor while they are being
+ * ended.
+ */
+void
+hammer2_sync_writers(hammer2_pfs_t *pmp)
+{
+	struct hammer2_sync_writers *w = &pmp->writers;
+	long queued = READ_ONCE(pmp->sideq_count);
+	int i, n;
+
+	n = min3(READ_ONCE(hammer2_sync_threads), HAMMER2_SYNC_THREADS_MAX,
+	    (int)num_online_cpus()) - 1;
+	n = min_t(long, n, queued / (4 * HAMMER2_SYNC_FILES));
+	if (n < 2)
+		return;
+	hammer2_spin_ex(&pmp->list_spin);
+	if (w->ending == 0 && atomic_read(&pmp->sync_user) == 0) {
+		w->on = 1;
+		w->begun = false;
+		w->left = queued;
+		for (i = 0; i < n; ++i)
+			queue_work(system_dfl_wq, &w->work[i].work);
+	}
+	hammer2_spin_unex(&pmp->list_spin);
+}
+
+/*
+ * End them: ahead of the commit, and of an unmount's eviction, which must not
+ * meet an inode they hold.  One that has not begun is taken back.
+ */
+static void
+hammer2_sync_writers_end(hammer2_pfs_t *pmp)
+{
+	struct hammer2_sync_writers *w = &pmp->writers;
+	hammer2_inode_t *last;
+	int i;
+
+	hammer2_spin_ex(&pmp->list_spin);
+	if (w->on == 0) {
+		hammer2_spin_unex(&pmp->list_spin);
+		return;
+	}
+	w->ending++;
+	w->left = 0;
+	hammer2_spin_unex(&pmp->list_spin);
+	for (i = 0; i < ARRAY_SIZE(w->work); ++i)
+		cancel_work_sync(&w->work[i].work);
+	hammer2_spin_ex(&pmp->list_spin);
+	last = w->last;
+	w->last = NULL;
+	w->ending--;
+	w->on = 0;
+	hammer2_spin_unex(&pmp->list_spin);
+	if (last)
+		hammer2_inode_drop(last);
+}
+
 /* Linux: the port's own first pass, which slows no writer. */
 static void
 hammer2_sync_push(struct super_block *sb, unsigned long nr, enum wb_reason why)
 {
 	atomic_inc(&MPTOPMP(sb)->sync_push);
+	if (why == WB_REASON_SYNC)
+		hammer2_sync_writers(MPTOPMP(sb));
 	writeback_inodes_sb_nr(sb, nr, why);
+	if (why == WB_REASON_SYNC)
+		hammer2_sync_writers_end(MPTOPMP(sb));
 	atomic_dec(&MPTOPMP(sb)->sync_push);
 }
 
@@ -5152,8 +5322,6 @@ flushed:
 	return (dorestart);
 }
 
-#define HAMMER2_SYNC_THREADS_MAX	16
-
 struct hammer2_sync_helper {
 	struct work_struct	work;
 	hammer2_pfs_t		*pmp;
@@ -6058,6 +6226,7 @@ hammer2_sync_fs(struct super_block *sb, int wait)
 	if (!wait && !READ_ONCE(pmp->sync_first))	/* sync(2) has no such pass */
 		atomic_inc(&pmp->sync_gen);
 	atomic_inc(&pmp->sync_user);	/* hammer2_sync_pace() */
+	hammer2_sync_writers_end(pmp);
 	/*
 	 * The kernel calls twice, to start and then to wait, and a commit
 	 * here is one act that waits.  Two were made of each sync(2).  The
@@ -6202,6 +6371,9 @@ hammer2_unmount(struct super_block *sb)
 static void
 hammer2_kill_sb(struct super_block *sb)
 {
+	/* a sync(2) that found the volume gone has left them to this */
+	if (MPTOPMP(sb))
+		hammer2_sync_writers_end(MPTOPMP(sb));
 	kill_anon_super(sb);
 	hammer2_unmount(sb);
 
