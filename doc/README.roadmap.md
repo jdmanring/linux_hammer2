@@ -9,7 +9,7 @@ a step counts as done. There are no dates here, and no estimates.
 | what works today | [WHAT_WORKS.md](WHAT_WORKS.md) |
 | what each release changed | [../CHANGELOG.md](../CHANGELOG.md) |
 | what a version number promises | [RELEASE_POLICY.md](RELEASE_POLICY.md) |
-| how the driver compares with other file systems | [COMPETITIVE_GAP_ANALYSIS.md](COMPETITIVE_GAP_ANALYSIS.md) |
+| how the driver compares with other file systems | [COMPARISON.md](COMPARISON.md) |
 | what one step after 1.1 contains | [ROADMAP_STEPS.md](ROADMAP_STEPS.md) |
 | how 0.2 to 1.0 were met, and by which runs | [history/roadmap-met.md](history/roadmap-met.md) |
 
@@ -126,7 +126,7 @@ these.
 The aim is that someone who chooses a file system for Linux can choose this one
 on its merits: against OpenZFS, Btrfs and bcachefs on one computer, and against
 the cluster file systems on several.
-[COMPETITIVE_GAP_ANALYSIS.md](COMPETITIVE_GAP_ANALYSIS.md) says row by row where
+[COMPARISON.md](COMPARISON.md) says row by row where
 the driver is ahead, level or behind. Each step exists because a row there needs
 it. Four rules set the order:
 
@@ -200,7 +200,7 @@ has each with its runs. "After" names the steps that have to come first, and
 | P17 | observability, and stronger digests as an extension | the counters and events P8, the digests P23's note | open |
 | P18 | erasure coding and failure-domain placement, as extensions | P12, P17 | design review first |
 | P19 | an executable model of the cluster state machine and a full fault campaign | P8, and before P9 or any change to the lease | open; the lease's election and membership have one since 1.0.175 |
-| P20 | production qualification, held to `COMPETITIVE_GAP_ANALYSIS.md`: each row it calls ahead or level has the same workload run on both, on one machine | the rest | open |
+| P20 | production qualification, held to `COMPARISON.md`: each row it calls ahead or level has the same workload run on both, on one machine | the rest | open |
 | P21 | space that comes back by itself, and a full volume that recovers mounted | P8 | open |
 | P22 | what the format already allows and Linux programs ask for | P8 | open |
 | P23 | extended attributes, ACLs, capabilities, labels, project ids, and first the note on how a volume says it carries an extension | P22; the note P8 | design review first |
@@ -210,7 +210,7 @@ has each with its runs. "After" names the steps that have to come first, and
 | P27 | other machines, and two physical hosts in the fleet | P8 | open |
 | P28 | what databases, virtual machines and image tools ask for | P22, P23's note | design review first |
 | P29 | placement across fast, slow and zoned devices | P12 | design review first |
-| P30 | speed: one bench over every rival on one machine, then the costs it ranks | P8 | open |
+| P30 | speed: one bench over all of them on one machine, then the costs it ranks | P8 | open |
 | P31 | a release someone can install, keep and report a fault in | P8 | open |
 | P32 | coherent caches across hosts: Dillon's MESI protocol, with the lease's one writer first | P19, P26 | design review first |
 | P33 | any host may write: Dillon's quorum protocol, a two-phase commit among the masters | P9, P32, P35 | design review first |

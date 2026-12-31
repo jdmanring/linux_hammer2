@@ -1,20 +1,18 @@
-# HAMMER2 on Linux beside its rivals
+# HAMMER2 on Linux beside other file systems
 
-Where this driver stands against the filesystems a user would choose
-instead, item by item, and which step of `README.roadmap.md` answers each
-place it is behind. The roadmap owns the order of work; this page owns the
-comparison, and a row moves only when a run here or a release there moves
-it.
+What this driver does and does not do beside the file systems a user would
+otherwise choose, item by item, and which step of the
+[roadmap](README.roadmap.md) works on it.
 
 ## How it was read
 
 This driver's column is `README.capabilities.md` at 1.0.182, whose rows
 name the run behind them; that page says when each was last read. The
-rivals' columns are their own source and manuals, at the version named,
+other columns come from the source and the manuals of each system, at the version named,
 read on 2026-12-23. Nothing in them was run here.
 
-This driver lives outside mainline Linux as well, and it has no record of
-use beside its rivals: what is known of it comes from its own runs. Every
+This driver lives outside mainline Linux as well, and unlike the others it has
+no record of use: what is known of it comes from its own runs. Every
 row below should be read with that in mind.
 
 | system | version read | where it lives |
@@ -33,9 +31,9 @@ Each row has one word for this driver:
 - **ahead**: it does something the others named do not
 - **level**: a user would not choose by this row
 - **different**: another way to the same end, with its own costs
-- **behind**: a rival does it and this driver does less
-- **absent**: a rival does it and this driver does not
-- **unmeasured**: no reading of this driver and a rival on one machine
+- **behind**: another one does it and this driver does less
+- **absent**: another one does it and this driver does not
+- **unmeasured**: this driver and another one have not been timed on one machine
 
 ## On one host
 
@@ -82,12 +80,7 @@ Three things in this table are worth keeping, whatever is added.
   in that state, but the step had faults too.
   Up to 1.0.181 it marked the wrong blocks in half of each 512 KiB and passed
   over its own errors, and a test that asked for a right map to begin with
-  did not see it. DragonFly does both. In the two years to December 2026
-  Btrfs fixed seven faults of its `fsync` and log replay, four of them
-  not yet in a release (`cdf31e7ac250`, `1dc49a72e437`, `79541ad4ad86`,
-  `f2f4336e8a1c`, `c0c1d820ec64`, `5254d4181add` and `5e85262e542d` in
-  Linux), and OpenZFS fixed two of its intent log in 2.4.5 (its requests
-  19356 and 19481). A log is faster for a small `fsync` on a busy
+  did not see it. DragonFly does both. A log is faster for a small `fsync` on a busy
   volume. How much faster is unmeasured.
 - **No reference counts.** A block may be named from any number of places
   and only `bulkfree` finds out which are free. That makes a snapshot
@@ -147,11 +140,11 @@ not been timed since.
 P30 begins with one bench over all of them on one machine, and then takes
 its costs in the order it ranks them.
 
-## What would make it the better choice
+## When a row may say more
 
 The roadmap's qualification step (P20) is held to this page. For a row to
 read "ahead" or "level" there, the same workload has run on both on one
-machine, the versions and settings are recorded, the rival was configured
+machine, the versions and settings are recorded, the other one was set up
 as its own manual advises, and the result is published when it is the worse
 one too.
 
@@ -164,7 +157,7 @@ No filesystem wins every row, and some of these are choices.
   that distance and do not remove it.
 - **Mainline.** Btrfs comes with every kernel. This driver is built beside
   one, as OpenZFS and bcachefs are.
-- **A small `fsync` on a busy volume.** The rivals write a short log and
+- **A small `fsync` on a busy volume.** The others write a short log and
   replay it after a crash. This one writes a new tree for the file and replays none.
   P15 may close the gap and is built only if that promise stands.
 - **An `fsync` across hosts.** It waits for another host to copy the change,

@@ -90,8 +90,8 @@ sets the criteria, and it may move a line to another step.
   recovery time and what a failure loses. How each grows with the volume, the
   number of files and the number of hosts, how long a failure keeps the
   service away, and how many steps an operator takes to find a fault and undo
-  it. All against rivals given the same redundancy and the same promise of
-  durability. On several hosts the rival is what people run today, a sent
+  it. All against others given the same redundancy and the same promise of
+  durability. On several hosts the comparison is with what people run today, a sent
   stream and a failover script among them: steady writes with `fsync`, a lost
   writer, a network cut two against one, a member's return, and what is there
   afterwards. The time an `fsync` and a takeover may take is published from
@@ -180,7 +180,7 @@ sets the criteria, and it may move a line to another step.
   advises: large and small files, in order and at random, creates and removes,
   a snapshot made and dropped among thousands, `fsync`, a scrub beside work, a
   fast device with every processor writing. The first rounds are 1.1's (the
-  roadmap's "The order from here"); this step sets the driver beside its rivals, and its
+  roadmap's "The order from here"); this step sets the driver beside other file systems, and its
   readings are from then on what a later version is held to. The costs known
   at 1.0.189, in the processor's work against ext4's, are a cold read of a big
   file, four times, whose every block is checked here; a `sync` after many
@@ -246,7 +246,7 @@ done.
 
 ## What the comparison asks of the lease
 
-The lease is the part of this driver no rival on one host has, and the
+The lease is the part of this driver none of the others on one host has, and the
 cluster filesystems have what it lacks.
 
 - **A clock protects its readers.** GFS2 waits for a lost node to

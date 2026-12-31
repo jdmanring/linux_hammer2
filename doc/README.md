@@ -21,7 +21,7 @@ Making, mounting and repairing volumes.
 | What performance should an operator expect, and how was it measured? | [PERFORMANCE.md](PERFORMANCE.md) |
 | How is the module packaged (DKMS, module order, initramfs)? | [PACKAGING_NOTES.md](PACKAGING_NOTES.md) |
 | What does a root filesystem need from the driver, and where does each need stand? | [ROOTFS_MILESTONES.md](ROOTFS_MILESTONES.md) |
-| Where is the driver ahead of OpenZFS, Btrfs, bcachefs and the cluster filesystems, and where behind? | [COMPETITIVE_GAP_ANALYSIS.md](COMPETITIVE_GAP_ANALYSIS.md) |
+| How does the driver compare with OpenZFS, Btrfs, bcachefs and the cluster file systems? | [COMPARISON.md](COMPARISON.md) |
 | How does an AI assistant help somebody use the module? | [../AGENTS.md](../AGENTS.md) |
 | How is a security problem reported? | [../SECURITY.md](../SECURITY.md) |
 
@@ -97,7 +97,7 @@ Kept as it was written. None of these pages says what holds today.
 | Which notes on the port's decisions are out of date? | [history/porting-notes.md](history/porting-notes.md) |
 | What did the status page say about its own numbers? | [history/status-notes.md](history/status-notes.md) |
 | Which designs of the cluster protocol were tried and refused, and why? | [history/cluster-note-reviews.md](history/cluster-note-reviews.md) |
-| What is not verified, what is not measured, and what is missing before a root filesystem? | [readiness-audit-2026-09-25.md](readiness-audit-2026-09-25.md) |
+| What was not verified and not measured in September 2026? | [history/readiness-audit-2026-09-25.md](history/readiness-audit-2026-09-25.md) |
 | What did the lockdep report of the full-volume defect look like? | [enospc-lockdep.txt](enospc-lockdep.txt) |
 | What was the history rewrite, and how does an old hash map to a new one? | [history/README.md](history/README.md) |
 | What did the port plan, API map, license and portability audits say before the import? | [research/README.md](research/README.md) |
