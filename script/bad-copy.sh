@@ -190,7 +190,7 @@ echo "late sync hung $hung"
 timeout 60 sync; echo "index sync $? names $(ls /mnt/h2c/index | wc -l)"; umount /mnt/h2c
 echo 1 > $P/sync_snapshot; echo 32768 > $P/debug; echo h2again-start > /dev/kmsg
 hammer2 -s /mnt/h2m pfs-create CN > /dev/null 2>&1 && id=$(hammer2 -s /mnt/h2m pfs-clid CN 2> /dev/null) && mount -t hammer2 $dm@CN /mnt/h2c &&
-    hammer2 -s /mnt/h2s pfs-create -t SLAVE -u "$id" CN > /dev/null 2>&1 || echo "again no cluster"
+    hammer2 -s /mnt/h2s pfs-create -t SLAVE -u "$id" CN > /dev/null 2>&1 || { echo "again no cluster"; dmesg | grep "nothing more is committed" | sed "s/^/again /"; }
 names() { mkdir $1; echo one > $1/n1; for k in $(seq 2 200); do ln $1/n1 $1/n$k; done; }
 cd /mnt/h2c; names d1; head -c 1048576 /dev/urandom > blocks; names d2; names d3; old=$(stat -c %i d1 blocks d2 d3 | tr '\n' ' '); cd /
 n=0; while :; do	# the first pass compares by content and takes back what was written beside it, the next puts it there
