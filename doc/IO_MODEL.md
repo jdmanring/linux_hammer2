@@ -213,14 +213,13 @@ was given. Nothing in the check code sees that, which is what the
 
 ### The io hash lock, and the mechanism it replaced
 
-A reader comparing this port against the tree it came from will find the
-io lock structurally different, and this section exists so the
-difference is not read as a bug. DragonFly locks nothing in the io
-layer: a dio carries an `INPROG` flag inside its `refs` word and the
-last drop sets it while it disposes of the buffer, so a lookup that
-arrives mid-disposal sleeps on the dio and retries, and the hash bucket
-carries a spinlock taken shared for a lookup and exclusive for an insert
-or a cleanup.
+A reader comparing this port against the tree it came from will find the io
+lock structurally different, and this section exists so the difference is
+not read as a bug. DragonFly locks nothing in the io layer: a dio carries an
+`INPROG` flag inside its `refs` word and the last drop sets it while it
+disposes of the buffer, so a lookup that arrives mid-disposal sleeps on the
+dio and retries, and the hash bucket carries a spinlock taken shared for a
+lookup and exclusive for an insert or a cleanup.
 
 That lockless state machine is DragonFly's alone. The FreeBSD port
 replaced it with a per-dio mutex and a single `iohash_lock` for the
@@ -370,28 +369,28 @@ invoking the OOM killer. The same tree on the same guest with kmemleak
 disabled reached a million files with no refusal, the module unchanged,
 so at that scale the fragmentation was the debug guest's.
 
-A real Nix closure, 11.8 GB in 205871 files copied in with `cp -a`,
-is past that scale, and there the attribution does not hold: with
-kmemleak off the guest refused two order-4 grabs in the copy's third
-minute, as it had with kmemleak on. The allocator's own report at
-the refusal says why: the Normal zone was at its low watermark with
-65 MB free and nothing in it at 64 KiB or above in any migrate type,
-three gigabytes of file cache on the inactive list, 250 MB of it dirty
-and under a megabyte of it in writeback, and compaction failing four
-stalls in ten over a run. That is a 4 GiB guest holding a 12 GB write
-stream beside its source's read stream, and it is the same refusal the
-kernel's own large-block filesystems meet: xfs with a 64 KiB block
-pins the same minimum order on its mapping, `__filemap_get_folio()`
-steps the order down only as far as that minimum, and at the minimum
-a costly order without `__GFP_RETRY_MAYFAIL` leaves the slow path
-after one reclaim and compaction pass. The port keeps the retry bit,
-so it tries longer than xfs would before the same answer. Whether the
-answer stands is 0.9's low-memory row. Lowering the dirty limit to
-128 MB so writeback ran ahead of the grab changed nothing; giving the
-guest 8 GiB and changing nothing else took the copy through in 82 s
-with no refusal once and with one refusal the next time, so the limit
-is the guest's memory against the folio and not the port's writeback,
-and it is a rate that falls with memory rather than a line.
+A real Nix closure, 11.8 GB in 205871 files copied in with `cp -a`, is past
+that scale, and there the attribution does not hold: with kmemleak off the
+guest refused two order-4 grabs in the copy's third minute, as it had with
+kmemleak on. The allocator's own report at the refusal says why: the Normal
+zone was at its low watermark with 65 MB free and nothing in it at 64 KiB or
+above in any migrate type, three gigabytes of file cache on the inactive
+list, 250 MB of it dirty and under a megabyte of it in writeback, and
+compaction failing four stalls in ten over a run. That is a 4 GiB guest
+holding a 12 GB write stream beside its source's read stream, and it is the
+same refusal the kernel's own large-block filesystems meet: xfs with a 64
+KiB block pins the same minimum order on its mapping,
+`__filemap_get_folio()` steps the order down only as far as that minimum,
+and at the minimum a costly order without `__GFP_RETRY_MAYFAIL` leaves the
+slow path after one reclaim and compaction pass.
+
+The port keeps the retry bit, so it tries longer than xfs would before the
+same answer. Whether the answer stands is 0.9's low-memory row. Lowering the
+dirty limit to 128 MB so writeback ran ahead of the grab changed nothing;
+giving the guest 8 GiB and changing nothing else took the copy through in 82
+s with no refusal once and with one refusal the next time, so the limit is
+the guest's memory against the folio and not the port's writeback, and it is
+a rate that falls with memory rather than a line.
 
 The retry flag is on the driver's own grabs. Another program that reads
 the block device of a mounted volume through the page cache gets folios
@@ -399,84 +398,83 @@ of the same size without it, and can be answered `ENOMEM` on a machine
 short of whole 64 KiB pieces, with the volume unharmed: `cat /dev/vdc`
 beside `fsstress` in generic/076, once on the KASAN kernel.
 
-The refusal is gone from the write path since 2026-09-07. The read
-side always took a folio smaller than the block:
-`hammer2_xop_strategy_read()` copies from an offset inside the chain's
-block, since a file folio was one page before the order was pinned.
-The write side now does too. The file mapping's minimum folio order
-is a page and its maximum the block, so `__filemap_get_folio()` steps
-down from the block only when the block allocation fails, and
-`hammer2_write_begin()` asks for the block at the block's own index,
-because the page cache also sizes a new folio by the alignment of the
-index it is asked at and a write inside a block asked at its own page
-would get a page with memory to spare. Handed a folio smaller than
-the block, `hammer2_writepages()` gathers the block's other dirty folios
-under writeback beside it, takes the file's order for write, and fills a
-block-sized buffer once (`hammer2_strategy_fill()`): every page slot
-below the end of the file comes from an uptodate folio in the cache, and
-where one has none the block is first read through the quorum, decoded
-by the decoder the read side uses, a hole as zeros; past the end of the
-file is zeros. Every element of the write XOP then writes that buffer
-(`xop->block`), as upstream's elements all write the frontend's one
-buffer, so two elements cannot write two contents under one tid. The
-order is held from before the fill to after the write XOP, so no ordered
-XOP on the file runs between them. `pr_debug` names each filled block
-and whether the quorum was read, so the count is read with the module's
-`dyndbg=+p` parameter, and the debug build counts fills and fill reads
-in `xop_fills` and `xop_fill_reads`.
+The refusal is gone from the write path since 2026-09-07. The read side
+always took a folio smaller than the block: `hammer2_xop_strategy_read()`
+copies from an offset inside the chain's block, since a file folio was one
+page before the order was pinned. The write side now does too. The file
+mapping's minimum folio order is a page and its maximum the block, so
+`__filemap_get_folio()` steps down from the block only when the block
+allocation fails, and `hammer2_write_begin()` asks for the block at the
+block's own index, because the page cache also sizes a new folio by the
+alignment of the index it is asked at and a write inside a block asked at
+its own page would get a page with memory to spare.
 
-The fill happens only where it is needed. A folio that is the
-whole block, which is every folio a write on a volume with room
-produces, is handed to the core as `folio_address()` and no scratch
-buffer is allocated for it: the copy into one was one of the two full
-copies a block was making, and the core only reads the buffer
-(compressor, check code, dedup probe and the copy into the device
-buffer all take it as a source). That puts the folio's bytes in the
-core's hands while the folio is under writeback and unlocked, so a
-regular file's mapping is marked `mapping_set_stable_writes()` and a
-second writer waits for the writeback to end before dirtying it again,
-which is what btrfs does for an inode carrying a data checksum. Both
-write paths reach that wait, as the section on the file folio above
-says. The fill's buffer, when the
-smaller folio does need one, is allocated by the writeback that needs it
-rather than for every write XOP, and freed once its XOP is retired.
+Handed a folio smaller than the block, `hammer2_writepages()` gathers the
+block's other dirty folios under writeback beside it, takes the file's order
+for write, and fills a block-sized buffer once (`hammer2_strategy_fill()`):
+every page slot below the end of the file comes from an uptodate folio in
+the cache, and where one has none the block is first read through the
+quorum, decoded by the decoder the read side uses, a hole as zeros; past the
+end of the file is zeros. Every element of the write XOP then writes that
+buffer (`xop->block`), as upstream's elements all write the frontend's one
+buffer, so two elements cannot write two contents under one tid.
 
-What the smaller folio costs, read 2026-09-07 from the full-volume
-gate once the freemap counted what it handed out: the page cache asks
-for any order above a mapping's minimum with `__GFP_NORETRY`, so the
-mapping's retry flag never reached the block-sized request, and under
-the fragmentation a 2 GiB fill leaves in a 4 GiB guest the write took
-pages, one folio of 4 KiB after another, for whole blocks of some
-files. Each page's writeback wrote the whole block, and each after the
-first took fresh media, since the core registers a data block for
-dedup as its bytes go out and will not overwrite a registered block:
-sixteen blocks of media for one block of data, the earlier fifteen
-garbage until bulkfree. The reserve counts dirty bytes, so none of it
-was counted, and the one fill in thirty-three that lost four files was
-a final sync with enough such blocks to eat the root slack: on eight
-instrumented fills the sync allocated 15 to 360 data blocks it had
-not counted, one for every rewritten block the debug log named, all
-at offsets written back a page at a time while the file grew.
-Overwriting the block in place is not open to the port, since another
-chain can have deduplicated to it in the meantime. `hammer2_write_begin()`
-now allocates the block folio itself with the mapping's mask, which
-retries reclaim and compaction before it fails, and asks the page
-cache only after that or when a folio already sits in the block. The
-request carries `__GFP_NOWARN` as the page cache's own does: the
-closure run after the change failed it once in two hundred thousand
-files and the kernel printed the allocation failure, which the
-closure counts as a warning; the fallback held and the copy read
-back whole. Read
-on two fills with that alone: the retrying request still failed 22
-and 37 times a fill, in the last seconds, and each failure still cost
-fifteen blocks, 465 and 504 rewritten blocks against a slack of 766.
-So `hammer2_writepages()` gathers a split block's other dirty folios
-under writeback beside the first, and a block goes out once however it
-was split: the write XOP laid them all into the one block write until
-1.0.96, and since then `hammer2_writepages()` fills the block's buffer
-from them itself before the XOP (`hammer2_strategy_fill()`, above);
-a sibling locked or already under writeback at the gather is left to
-its own XOP and costs what it did before.
+The order is held from before the fill to after the write XOP, so no ordered
+XOP on the file runs between them. `pr_debug` names each filled block and
+whether the quorum was read, so the count is read with the module's
+`dyndbg=+p` parameter, and the debug build counts fills and fill reads in
+`xop_fills` and `xop_fill_reads`.
+
+The fill happens only where it is needed. A folio that is the whole block,
+which is every folio a write on a volume with room produces, is handed to
+the core as `folio_address()` and no scratch buffer is allocated for it: the
+copy into one was one of the two full copies a block was making, and the
+core only reads the buffer (compressor, check code, dedup probe and the copy
+into the device buffer all take it as a source). That puts the folio's bytes
+in the core's hands while the folio is under writeback and unlocked, so a
+regular file's mapping is marked `mapping_set_stable_writes()` and a second
+writer waits for the writeback to end before dirtying it again, which is
+what btrfs does for an inode carrying a data checksum. Both write paths
+reach that wait, as the section on the file folio above says. The fill's
+buffer, when the smaller folio does need one, is allocated by the writeback
+that needs it rather than for every write XOP, and freed once its XOP is
+retired.
+
+What the smaller folio costs, read 2026-09-07 from the full-volume gate once
+the freemap counted what it handed out: the page cache asks for any order
+above a mapping's minimum with `__GFP_NORETRY`, so the mapping's retry flag
+never reached the block-sized request, and under the fragmentation a 2 GiB
+fill leaves in a 4 GiB guest the write took pages, one folio of 4 KiB after
+another, for whole blocks of some files. Each page's writeback wrote the
+whole block, and each after the first took fresh media, since the core
+registers a data block for dedup as its bytes go out and will not overwrite
+a registered block: sixteen blocks of media for one block of data, the
+earlier fifteen garbage until bulkfree.
+
+The reserve counts dirty bytes, so none of it was counted, and the one fill
+in thirty-three that lost four files was a final sync with enough such
+blocks to eat the root slack: on eight instrumented fills the sync allocated
+15 to 360 data blocks it had not counted, one for every rewritten block the
+debug log named, all at offsets written back a page at a time while the file
+grew. Overwriting the block in place is not open to the port, since another
+chain can have deduplicated to it in the meantime.
+
+`hammer2_write_begin()` now allocates the block folio itself with the
+mapping's mask, which retries reclaim and compaction before it fails, and
+asks the page cache only after that or when a folio already sits in the
+block. The request carries `__GFP_NOWARN` as the page cache's own does: the
+closure run after the change failed it once in two hundred thousand files
+and the kernel printed the allocation failure, which the closure counts as a
+warning; the fallback held and the copy read back whole. Read on two fills
+with that alone: the retrying request still failed 22 and 37 times a fill,
+in the last seconds, and each failure still cost fifteen blocks, 465 and 504
+rewritten blocks against a slack of 766. So `hammer2_writepages()` gathers a
+split block's other dirty folios under writeback beside the first, and a
+block goes out once however it was split: the write XOP laid them all into
+the one block write until 1.0.96, and since then `hammer2_writepages()`
+fills the block's buffer from them itself before the XOP
+(`hammer2_strategy_fill()`, above); a sibling locked or already under
+writeback at the gather is left to its own XOP and costs what it did before.
 
 The write path was then the one place that made block folios, and the
 reserve still counted a page for a block wherever a write landed in a
@@ -511,60 +509,57 @@ where the two allocations before took 96 and read 151 to 153; blocks that
 went back to full size took 64 against 96. Blocks that keep their size
 took 64 MiB in both.
 
-Measured 2026-09-07 with `script/nix-closure.sh` on the 4 GiB guest
-with kmemleak off and four writers, the configuration that refused
-writes before: the closure went in at 66 s to ext4's 70 beside it,
-1427 blocks were assembled around a smaller folio, no write was
-refused, and the copy's hash list matched its source's and the
-squashfs, erofs and ext4 copies' on every one of 205871 files. The
-page allocation failure moved rather than vanished: three order-4
-grabs failed in `hammer2_bread()`, on the device mapping, whose
-minimum order is still the block because a device block is read and
-written whole through `hammer2_io_data()`'s pointer. One failed at
-251 s in the hashed read of the whole copy, whose list still matched;
-two failed in the collection's reader at 485 and 495 s, and 24 files
-of the 103669 that stayed went unread and uncounted on this side while
-DragonFly counted all 103693. The device mapping has no smaller folio
-to step down to, so its answer is the block buffer described under the
-object above, which is what every BSD port has in its buffer cache.
+Measured 2026-09-07 with `script/nix-closure.sh` on the 4 GiB guest with
+kmemleak off and four writers, the configuration that refused writes before:
+the closure went in at 66 s to ext4's 70 beside it, 1427 blocks were
+assembled around a smaller folio, no write was refused, and the copy's hash
+list matched its source's and the squashfs, erofs and ext4 copies' on every
+one of 205871 files. The page allocation failure moved rather than vanished:
+three order-4 grabs failed in `hammer2_bread()`, on the device mapping,
+whose minimum order is still the block because a device block is read and
+written whole through `hammer2_io_data()`'s pointer. One failed at 251 s in
+the hashed read of the whole copy, whose list still matched; two failed in
+the collection's reader at 485 and 495 s, and 24 files of the 103669 that
+stayed went unread and uncounted on this side while DragonFly counted all
+103693. The device mapping has no smaller folio to step down to, so its
+answer is the block buffer described under the object above, which is what
+every BSD port has in its buffer cache.
 
-Measured 2026-09-07 with the buffer in, the same guest and writers:
-the closure went in at 63 s to ext4's 74, 1157 blocks were assembled
-on the file side, and on the device side 179 blocks were held in
-buffers of the dio's own, 178 read and one new, counted from the
-debug print. Every one of 205871 files hashed as its source on all
-four filesystems, the collection's reader exited 0, its 103693
-survivors hashed as their source, and DragonFly counted the same
-103693; the run's one finding was the allocator's own report at four
-of the failed grabs, printed before the buffer took over and rate
-limited from the 179, which the grab now carries `__GFP_NOWARN`
-against, as the page cache's own step-down loop does for the orders it
-falls through. Before the buffer the same run lost 24 files to `EIO`
-in the collection's reader. The run after that, on the committed
-build with the warning silenced, ended with the harness's exit 0: 285
-buffers, 1579 assembled blocks, no kernel warning, the copy in at 74 s
-to ext4's 84 under a host load near twenty.
+Measured 2026-09-07 with the buffer in, the same guest and writers: the
+closure went in at 63 s to ext4's 74, 1157 blocks were assembled on the file
+side, and on the device side 179 blocks were held in buffers of the dio's
+own, 178 read and one new, counted from the debug print. Every one of 205871
+files hashed as its source on all four filesystems, the collection's reader
+exited 0, its 103693 survivors hashed as their source, and DragonFly counted
+the same 103693; the run's one finding was the allocator's own report at
+four of the failed grabs, printed before the buffer took over and rate
+limited from the 179, which the grab now carries `__GFP_NOWARN` against, as
+the page cache's own step-down loop does for the orders it falls through.
+Before the buffer the same run lost 24 files to `EIO` in the collection's
+reader. The run after that, on the committed build with the warning
+silenced, ended with the harness's exit 0: 285 buffers, 1579 assembled
+blocks, no kernel warning, the copy in at 74 s to ext4's 84 under a host
+load near twenty.
 
-Measured 2026-09-07 on the same guest at 2 GiB, 1.8 GB of memory to
-the kernel and 1.3 GB available at the start, the same closure and
-four writers: the copy went in at 65 s to ext4's 77, 1727 blocks were
-assembled on the file side and 144 held in buffers on the device
-side, no write was refused, every one of 205871 files hashed as its
-source on all four filesystems, the collection's 103693 survivors
-hashed as theirs, and the run ended with no kernel warning and the
-harness's exit 0. The cold read of the copy took 16 s and the hash
-47, to squashfs's 11 and 48, erofs's 7 and 29 and ext4's 11 and 41.
-Half the memory doubled neither count: the twelve gigabyte stream
-runs through a page cache that reclaims in blocks, and what the
-fallbacks answer is fragmentation, which the smaller guest has more
-of only at the margin. The one thing the run could not read is
-lockdep, which was off at the end for a cause the guest's ring
-buffer no longer held, the debug prints that count the fallbacks
-having filled it. The run without them, at 4 GiB with the lockdep
-classes and the scan bookkeeping in, kept lockdep on from the first
-mount to the unload, refused nothing, went in at 97 s to ext4's 113
-and read back hashed at 96 s to squashfs's 71, erofs's 39 and ext4's
-42; the earlier read timings were taken with lockdep already off.
+Measured 2026-09-07 on the same guest at 2 GiB, 1.8 GB of memory to the
+kernel and 1.3 GB available at the start, the same closure and four writers:
+the copy went in at 65 s to ext4's 77, 1727 blocks were assembled on the
+file side and 144 held in buffers on the device side, no write was refused,
+every one of 205871 files hashed as its source on all four filesystems, the
+collection's 103693 survivors hashed as theirs, and the run ended with no
+kernel warning and the harness's exit 0. The cold read of the copy took 16 s
+and the hash 47, to squashfs's 11 and 48, erofs's 7 and 29 and ext4's 11 and
+41. Half the memory doubled neither count: the twelve gigabyte stream runs
+    through a page cache that reclaims in blocks, and what the fallbacks
+    answer is fragmentation, which the smaller guest has more of only at the
+    margin. The one thing the run could not read is lockdep, which was off
+    at the end for a cause the guest's ring buffer no longer held, the debug
+    prints that count the fallbacks having filled it. The run without them,
+    at 4 GiB with the lockdep classes and the scan bookkeeping in, kept
+    lockdep on from the first mount to the unload, refused nothing, went in
+    at 97 s to ext4's 113 and read back hashed at 96 s to squashfs's 71,
+    erofs's 39 and ext4's 42; the earlier read timings were taken with
+    lockdep already off.
 
 The device mapping carries no read-ahead of its own: a folio absent
 from it is one synchronous read of one block, which held a sequential
@@ -588,34 +583,35 @@ goes on, and a flush runs in its caller: it took the block for one the
 media had lost, and the volume went into error. `hammer2_bread()` waits
 for the read instead, as `bread(9)` does.
 
-The file mapping has `->readahead` as well: each block of the window,
-4 MiB by the device's bdi as in btrfs, goes to an unbound
-workqueue of at most one worker per CPU, and `hammer2_read_block()`
-runs there, so the checksum and the copy of one block no longer wait
-for the block before it. A window of one block or less is read in the
-task that asked for it where that task is a read or a fault, which
-waits on it either way. Advice is not waited for: `->fadvise` counts a
-`WILLNEED` on the inode while it runs, which `posix_fadvise()`,
-`readahead()` and `madvise()` all reach through `vfs_fadvise()`, and a
-window made under the count goes to a worker whatever its size, so a
-caller advising a list of ranges has them read side by side. The page cache
-hands a block over as sixteen page folios wherever it allocates at the
-mapping's minimum order, which is every forced window, a `WILLNEED` among
-them. The BSD ports run one
-strategy read per logical buffer, which is the block, and so does this
-path: the read made for a block's first folio in the window fills the
-block's other folios from the same decoded chain, and a hole zeroes
-them. A folio that read does not cover, or any folio of a read that
-failed, is read by itself. Two carried behaviors had to move for that.
-The XOP start gated every XOP on the inode dependency, one per inode
-at a time, which the synchronous ports do and DragonFly does only for
-non-strategy XOPs of an inode with several elements; strategy XOPs were
-exempted here first, and the queue has since gone for every XOP. And
-`hammer2_chain_get()` read and verified a block before inserting its
-chain under the parent, whose generation every sibling's insert
-advances, so with workers filling one parent a lost insert had
-verified a block for nothing, seven times per block when counted; the
+The file mapping has `->readahead` as well: each block of the window, 4 MiB
+by the device's bdi as in btrfs, goes to an unbound workqueue of at most one
+worker per CPU, and `hammer2_read_block()` runs there, so the checksum and
+the copy of one block no longer wait for the block before it. A window of
+one block or less is read in the task that asked for it where that task is a
+read or a fault, which waits on it either way. Advice is not waited for:
+`->fadvise` counts a `WILLNEED` on the inode while it runs, which
+`posix_fadvise()`, `readahead()` and `madvise()` all reach through
+`vfs_fadvise()`, and a window made under the count goes to a worker whatever
+its size, so a caller advising a list of ranges has them read side by side.
+
+The page cache hands a block over as sixteen page folios wherever it
+allocates at the mapping's minimum order, which is every forced window, a
+`WILLNEED` among them. The BSD ports run one strategy read per logical
+buffer, which is the block, and so does this path: the read made for a
+block's first folio in the window fills the block's other folios from the
+same decoded chain, and a hole zeroes them. A folio that read does not
+cover, or any folio of a read that failed, is read by itself.
+
+Two carried behaviors had to move for that. The XOP start gated every XOP on
+the inode dependency, one per inode at a time, which the synchronous ports
+do and DragonFly does only for non-strategy XOPs of an inode with several
+elements; strategy XOPs were exempted here first, and the queue has since
+gone for every XOP. And `hammer2_chain_get()` read and verified a block
+before inserting its chain under the parent, whose generation every
+sibling's insert advances, so with workers filling one parent a lost insert
+had verified a block for nothing, seven times per block when counted; the
 chain is locked without its data for the insert and resolved after.
+
 On the release kernel the read went from 2.8 to 5.3 GiB/s.
 
 A window finds its blocks in the index block. One walk of the file's tree
@@ -685,23 +681,23 @@ refuses by name with both numbers, and `HAMMER2_FOLIO_CONTROL` is its
 negative control, asking for twice what the kernel offers so that a
 module built with it refuses every mount through that branch.
 
-`hammer2_open_devvp()` calls `set_blocksize(bdev_file, HAMMER2_PBUFSIZE)`
-on each device as it opens it, and fails the open on a non-zero return.
+`hammer2_open_devvp()` calls `set_blocksize(bdev_file, HAMMER2_PBUFSIZE)` on
+each device as it opens it, and fails the open on a non-zero return.
 `sb_set_blocksize()` is the call an ordinary Linux filesystem makes here,
 and it is the wrong one for HAMMER2: it acts on `sb->s_bdev_file`, and a
-HAMMER2 filesystem spans up to `HAMMER2_MAX_VOLUMES` devices. This
-paragraph said "of which only the root volume is ever `sb->s_bdev`" until
-2026-08-26, when the mount design settled on an anonymous super following
-btrfs, so no volume is ever `sb->s_bdev` and the field stays NULL. That
-strengthens the conclusion rather than changing it, and it removes the
-other half of the same trap: `get_tree_bdev()` is out for the same
-reason, because what it runs is `setup_bdev_super()`, which opens one
-device itself and ends in `sb_set_blocksize(sb, block_size(bdev))` -- the
-device's block size, not `HAMMER2_PBUFSIZE`. The mount path owed
-`sb->s_blocksize` itself, with nothing underneath to infer it from, and
-`hammer2_get_tree()` now sets it and `sb->s_blocksize_bits` to
-`HAMMER2_PBUFSIZE` and `HAMMER2_PBUFRADIX`; this paragraph said "still
-owes" until 2026-11-12. See the opening comment of `hammer2_vfsops.c`.
+HAMMER2 filesystem spans up to `HAMMER2_MAX_VOLUMES` devices. This paragraph
+said "of which only the root volume is ever `sb->s_bdev`" until 2026-08-26,
+when the mount design settled on an anonymous super following btrfs, so no
+volume is ever `sb->s_bdev` and the field stays NULL. That strengthens the
+conclusion rather than changing it, and it removes the other half of the
+same trap: `get_tree_bdev()` is out for the same reason, because what it
+runs is `setup_bdev_super()`, which opens one device itself and ends in
+`sb_set_blocksize(sb, block_size(bdev))` -- the device's block size, not
+`HAMMER2_PBUFSIZE`. The mount path owed `sb->s_blocksize` itself, with
+nothing underneath to infer it from, and `hammer2_get_tree()` now sets it
+and `sb->s_blocksize_bits` to `HAMMER2_PBUFSIZE` and `HAMMER2_PBUFRADIX`;
+this paragraph said "still owes" until 2026-11-12. See the opening comment
+of `hammer2_vfsops.c`.
 
 `mapping_set_folio_min_order()` and `mapping_set_folio_order_range()`
 (both `static inline` in `include/linux/pagemap.h`) are how a filesystem

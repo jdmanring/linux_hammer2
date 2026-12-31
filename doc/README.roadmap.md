@@ -141,7 +141,7 @@ it. Four rules set the order:
   makes something slower gives the reason, or it is not taken.
 
 The steps fall into seven stretches. At the end of each,
-one more kind of user has no reason left to avoid HAMMER2.
+one more group of people can choose HAMMER2.
 
 | stretch | steps | who can choose it at the end | what shows it |
 |---|---|---|---|

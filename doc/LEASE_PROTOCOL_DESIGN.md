@@ -1,48 +1,67 @@
-# The lease protocol: one writer per PFS, replicated by the pass
+# The lease: one writer among several computers
 
-Status: ruled, and built for two masters and for up to eight: the rows
-of section 16's table name the version that built each (1.0.130 to
-1.0.175), and its row 11, the closing record, is 1.1.0's. What changed
-after them is said where it applies: 1.0.176 (a suspended holder),
-1.0.178 (a full replica) and 1.0.182 (what a member keeps in memory, and
-who counts as a member). What was built
-is recorded in two places: the section "As built" at the end covers rows 2 to 5 and the
-first two increments of row 6, and everything later is recorded in the
-section it belongs to, in a paragraph that begins "As built" or under a
-heading that ends "as built". A
-section's "candidate", "lean" and "still to read" passages are the
-design as it was argued before the ruling; where one of them and an
-as-built paragraph disagree, the as-built paragraph is the tree. Each
-section states the archive's
-obligation (stage 3.1 of the plan archived as
-`p7-notes/plan-archive-to-8c1fe46.md`), what the tree does today at the
-lines cited, the alternatives where a choice exists with a precedent for
-each, a lean, and what is still to read. Every lean in the table below
-was taken as the ruling on 2026-12-07; where a section says "the
-checkpoint", the table is its answer.
+When several computers each keep a master copy of one PFS, only one of them may
+write at a time. The right to write is the lease. The others vote for its
+holder, copy what it writes, and refuse a holder they have not heard from. This
+page specifies how the lease is given, kept, lost and handed over. It is written
+for whoever changes `hammer2_lease_*()` or reviews whether two writers are
+possible.
 
-Audit: three adversarial rounds on 2026-12-07, two briefs a round (the
-header and sections 1 to 6; sections 7 to 17), each round FIX-FIRST.
-Every finding was read at the line it named and either applied or
-refused with the line that refutes it. The fixes from the third round
-were not audited again, since three rounds is the limit for one
-artifact. Two properties the note leaned on had no reading then and have
-one now: the demotion pass reaching a stalled writer's leaf (section 7;
-the `demote` cell at 1.0.166 and the `stale` cell at 1.0.174), and what an
-acknowledged `fsync` costs (section 1; `PERFORMANCE.md`).
+**What is built.** All of it for up to eight masters; two to five and eight
+have been run. The member mounted read-write is the holder.
 
-This note designs decision A's shape 5 (`doc/CLUSTER_PROTOCOL_DESIGN.md`,
-"One writer per PFS under a lease, replicated by P7's pass"): per PFS
-one master holds a write lease with a term; only its host mounts the PFS
-writable; the other masters run the synchronization pass against it in
-the slave direction; an `fsync` on the holder returns once a majority
-counting the holder has verified the commit. It also answers the
-obligations that decision left to "the protocol note".
+**A replica.** A member mounted read-only is a replica. An `fsync` on the
+holder returns when a majority of the masters, itself counted, has the data.
+A holder that loses its majority for 10 seconds answers `EIO` to reads and
+writes until it is unmounted. The roles change by remounting.
 
-Line citations are at `77951990` (`src/` there is the tree of
-`c9d2a7e9`, and is unchanged to the commit that adds this note);
-sections 2, 3, 6 and 7 were read at `435d332b` and their citations
-remapped.
+**What is not built.** Two writers at once, an fsync that waits for one computer
+only, and a daemon for everyday use. Until 1.1.0 all of this is a development
+surface.
+
+To run one, read [the user guide](USER_GUIDE.md#a-cluster-across-hosts).
+
+| question | section |
+|---|---|
+| Which decisions were taken, and what was the other choice? | [The rulings](#the-rulings) |
+| Who can be elected, and what makes a computer lose the vote? | [3. Who may be elected](#3-who-may-be-elected) |
+| Where does the disk keep the term? | [2. Where the term is recorded](#2-where-the-term-is-recorded) |
+| What does an `fsync` wait for, and what does it answer when that does not come? | sections [6](#6-what-an-fsync-on-the-holder-waits-for) and [9](#9-what-each-mount-answers-when-it-cannot-write) |
+| How long until a lost writer is stopped, and another may take over? | [8. The lease's time](#8-the-leases-time) |
+| What happens when the link breaks, a computer dies, or an old writer returns? | [13. The failure matrix](#13-the-failure-matrix-under-the-lease), a heading for each |
+| What becomes of data the lost writer had not passed on? | sections [7](#7-demotion-and-ordering-across-a-term) and [11](#11-what-a-promoted-replicas-element-holds) |
+| What changes with three or more masters? | [17. Three members](#17-three-members-on-one-message-interface) |
+| Which version built which part? | [16. The build order](#16-32-and-4-re-cut-against-the-leans) |
+
+## How to read this note
+
+It was written on 2026-12-07, before the code, as an argument: each section says
+what is needed, what the driver did then, which ways there are, which one is
+preferred (its "lean") and what had to be read first. **Every lean was then taken
+as the ruling**; the table below lists them. What was built is told in the
+paragraphs that begin "As built", under headings that end "as built", and in the
+section "As built" at the end. Where the argument and an as-built paragraph
+disagree, the as-built paragraph is what the driver does. Later changes are told
+where they apply: 1.0.176 (a suspended holder), 1.0.178 (a full replica), 1.0.182
+(what a member keeps in memory, and who counts as a member).
+
+Words: a **term** is one period of one holder, and has a number that only grows.
+The **cut** is the last commit of the holder that a replica has verified. The
+**level** of a member is what an election compares: the term its data is from,
+whether it held that term, and its cut. "The archive" is an unpublished plan
+that set the obligations; each is quoted where it matters. Where a section
+leaves something to "the checkpoint", the table is its answer. "The cluster note" is
+[CLUSTER_PROTOCOL_DESIGN.md](CLUSTER_PROTOCOL_DESIGN.md), whose decision A asks
+for this design.
+
+The note was reviewed three times on that day. Two properties it relied on had
+no test then and have one now: that the first pass after a change of holder
+reaches a block the old one wrote late (section 7; the `demote` cell at 1.0.166
+and the `stale` cell at 1.0.174), and what an acknowledged `fsync` costs (section
+1; [PERFORMANCE.md](PERFORMANCE.md)).
+
+Line citations are at `77951990`; sections 2, 3, 6 and 7 were read at `435d332b`
+and their citations moved to it.
 
 <!-- citations at 77951990 -->
 
@@ -74,7 +93,7 @@ remapped.
 
 ### The archive's obligation
 
-Stage 3.1's section 1 (archive `plan-archive-to-8c1fe46.md:2359-2368`): the acknowledgment latency
+The archive's section 1: the acknowledgment latency
 the pass implies, whether `fsync` signals the thread rather than waiting
 out its sleep, and whether the signal asks for an unpruned pass, since
 the 3.0b exit reads the unpruned pass's time on that assumption. If the
@@ -318,15 +337,14 @@ for peers. Two shapes:
 `struct hammer2_inode_meta` has `reservedE8[3]`, 24 bytes at 0xE8
 (`hammer2_disk.h:999`), per PFS by construction.
 
-Against the three properties: (1) fails. A replica writing its own
-root inode outside the pass modifies its tree at a tid of its own,
-which is the propagated-tid trap the P8 note fell into twice (the
-snapshot does the same at `hammer2_ioctl.c`, the root inode modified at
-a tid of its own); and a demoted holder in the shutdown state has no
-transaction to write it in. (2) fails for the same reason: the pass
-compares the root inode and would either carry the source's term over
-the member's own or see a standing difference, unless the field joins
-the identity fields the pass's inode sync keeps
+Against the three properties: (1) fails. A replica writing its own root
+inode outside the pass modifies its tree at a tid of its own, which is the
+propagated-tid trap the P8 note fell into twice (the snapshot does the same
+at `hammer2_ioctl.c`, the root inode modified at a tid of its own); and a
+demoted holder in the shutdown state has no transaction to write it in. (2)
+fails for the same reason: the pass compares the root inode and would either
+carry the source's term over the member's own or see a standing difference,
+unless the field joins the identity fields the pass's inode sync keeps
 (`doc/upstream/README-provenance.md`,
 "hammer2_xops-chain-sync-keep-pfs-identity"). (3) holds.
 
@@ -354,30 +372,33 @@ A member grants by raising its term, then answering. On this tree:
    `HAMMER2_XOP_VOLHDR` (`:3955-3957`), which writes one of the header
    copies and, since 1.0.102, flushes the device cache after it
    (`hammer2_flush.c:1401-1406`);
-3. the answer is sent only if the flush reported no error and the device
-   is not in error. The first is not a return value today:
-   `hammer2_vfs_sync_pmp()` returns 0 (`hammer2_vfsops.c:3982`, `error
-   = 0; /* XXX */`), and a failed header write or cache flush reaches
-   the PFS's error sequence alone, through the flush's return
+3. the answer is sent only if the flush reported no error and the device is
+   not in error. The first is not a return value today:
+   `hammer2_vfs_sync_pmp()` returns 0 (`hammer2_vfsops.c:3982`, `error = 0;
+   /* XXX */`), and a failed header write or cache flush reaches the PFS's
+   error sequence alone, through the flush's return
    (`hammer2_flush.c:1404-1415`) and `hammer2_sync_error()`
-   (`hammer2_vfsops.c:3533-3546`). `hammer2_fsync_commit()` tests only
-   the device marks (`hammer2_pfs_in_error()`,
-   `hammer2_vnops.c:1557-1565`), and an `fsync` caller learns of the
-   failure from the descriptor's check of that sequence after it
-   (`:1648`). The term write has no descriptor, so it samples the
-   device mapping's error sequence before step 2 and checks it after,
-   beside the device test; either failing withholds the answer. A
-   flush of the device's chains that fails (an allocation refused on a
-   full volume) skips the header and marks neither, so the volume step
-   counts its own failures on the device (`volflush_errors`, in
-   `hammer2_xop_inode_flush()`) and a count that moved across step 2
-   withholds the answer too. Not the PFS's sequence, which also carries the cluster's errors: since
+   (`hammer2_vfsops.c:3533-3546`). `hammer2_fsync_commit()` tests only the
+   device marks (`hammer2_pfs_in_error()`, `hammer2_vnops.c:1557-1565`), and
+   an `fsync` caller learns of the failure from the descriptor's check of
+   that sequence after it (`:1648`).
+
+   The term write has no descriptor, so it samples the device mapping's
+   error sequence before step 2 and checks it after, beside the device test;
+   either failing withholds the answer. A flush of the device's chains that
+   fails (an allocation refused on a full volume) skips the header and marks
+   neither, so the volume step counts its own failures on the device
+   (`volflush_errors`, in `hammer2_xop_inode_flush()`) and a count that
+   moved across step 2 withholds the answer too.
+
+   Not the PFS's sequence, which also carries the cluster's errors: since
    row 8's increment 2 a holder that detached its peer's element and
-   remounted read-only collects `ENOTCONN` from the inode flush while
-   its header is written, and that read answered a committed term `EIO`.
+   remounted read-only collects `ENOTCONN` from the inode flush while its
+   header is written, and that read answered a committed term `EIO`.
+
    Its control is a header write failed under the grant (`dm-flakey`
-   `error_writes` placed as `fsync-errseq.sh` places it) and no grant
-   read by the candidate.
+   `error_writes` placed as `fsync-errseq.sh` places it) and no grant read
+   by the candidate.
 
 So "persisted" in the archive's 3.2.3 means the header copy and the
 cache flush behind it, which finding 3 of the plan asked this note to
@@ -436,7 +457,7 @@ whose only row for the cluster is disabled.
 
 ### The archive's default, and the case it loses a write in
 
-The default (archive `plan-archive-to-8c1fe46.md:2471`): "candidates are the enabled MASTER rows of
+The default: "candidates are the enabled MASTER rows of
 the highest term reachable; level is `update_tid` of the PFS root ...
 the member furthest along wins".
 
@@ -503,62 +524,66 @@ Why each comparison is sound on this tree:
   no root tid (C8), no tid the pass re-stamps (C9).
 
 **A holder's restart is a term change.** A holder that remounts seeds
-`pmp->modify_tid` past the newest tid its media holds (at this tree
-from the root inode's own tid, `hammer2_vfsops.c:2252-2253`, which lags
-the tids below it; since C2's 3.2.1 from the root's block table at each
-element's attach as well), which can be below a cut it handed out
-before the crash, since a cut consumes a tid and its stamp on the root
-inode (`hammer2_ioctl.c:1169-1174`) is in memory until a later flush.
-Section 4 already has the term read before the first write after a
-mount; this adds that the holder does not resume its old term, it asks
-for the next one. Cuts of two terms are then never compared.
+`pmp->modify_tid` past the newest tid its media holds (at this tree from the
+root inode's own tid, `hammer2_vfsops.c:2252-2253`, which lags the tids
+below it; since C2's 3.2.1 from the root's block table at each element's
+attach as well), which can be below a cut it handed out before the crash,
+since a cut consumes a tid and its stamp on the root inode
+(`hammer2_ioctl.c:1169-1174`) is in memory until a later flush. Section 4
+already has the term read before the first write after a mount; this adds
+that the holder does not resume its old term, it asks for the next one. Cuts
+of two terms are then never compared.
 
 ### Where the level lives: two candidates
 
-- **(L1) `update_tid` of the PFS root's blockref**, Dillon's field for
-  it ("clc record updated (propagated upward on verification)",
-  `hammer2_disk.h:597`; the synchronizer's header comment has a quorum
-  of masters agreeing on it, `hammer2_synchro.c:41-47`). Written by no
-  tree today (searched `update_tid` under `src/`: two definitions and
-  three comments). It holds `cut`. It cannot hold `data_term` or
-  `held`, which have no field in a blockref, so L1 needs either those
-  two in the term row anyway, or the term folded into the high bits of
-  the tid counter at each election so that a bare tid orders across
-  terms. Folding changes what every `modify_tid` written after an
-  election looks like to every reader of the media, and the snapshot's
-  copy-on-write test compares `modify_tid` with `pfs_lsnap_tid`, so it
-  is a format-wide change for one field's sake. L1 is also in the tree:
-  stamping it modifies the root's blockref in the super-root's block
-  table, which the cluster note says must first answer C2, C8 and C9
-  (`CLUSTER_PROTOCOL_DESIGN.md:1548-1550`).
-- **(L2) beside the term, in the row section 2 chooses.** `reserved08`
-  is 23 bytes at 0x09 to 0x1F (`hammer2_disk.h:515`): `term` and
-  `data_term` as 32-bit numbers at 0x0C and 0x10, flags with `held` at
-  0x14, `cut` as 64 bits at 0x18. One record, one writer (the member),
-  one header write. It is outside every tree, so C2, C8 and C9 do not
-  arise and the pass compares none of it. The pass's own flush writes
-  no header (section 6, item 1), and the syncer can write one at any
-  time, so the order is what keeps a tear safe: the replica writes
-  `cut` into the row after the verdict and before the commit section 6
-  adds, never before the verdict, and that commit's header carries the
-  tree and the cut together. Any flush's header, the syncer's included,
-  is written from `volsync`, which the flush copies from `voldata` at
-  the volume chain after the tree beneath it is flushed
-  (`hammer2_flush.c:764`, written at `:1396`); the pass's chains are all
-  modified before the verdict, so a header holding the new cut holds a
-  tree with them, whenever the flusher writes that folio back. A cut in the power between the verdict
-  and the commit, with the syncer's header in between, leaves the new
-  tree beside the old cut, which understates the member's level (and a
-  header written between a pass's rounds can name a tree holding an
-  unfinished pass's chains past the cut, which section 7's rule 1
-  counts when that member wins): the
-  election may pass over it, and loses nothing, since every write it
-  could have acknowledged is acknowledged only after that commit. The
-  unsafe tear, a cut above the tree the header reaches, needs the cut
-  written before the verdict, which this order forbids. A cut written by
-  a pass whose later rounds were narrowed rests on 1b's proof, as the
-  archive's stamp did; under the lease the replica takes no frontend
-  write, which is the change to the target that proof guards against.
+- **(L1) `update_tid` of the PFS root's blockref**, Dillon's field for it
+  ("clc record updated (propagated upward on verification)",
+  `hammer2_disk.h:597`; the synchronizer's header comment has a quorum of
+  masters agreeing on it, `hammer2_synchro.c:41-47`). Written by no tree
+  today (searched `update_tid` under `src/`: two definitions and three
+  comments). It holds `cut`. It cannot hold `data_term` or `held`, which
+  have no field in a blockref, so L1 needs either those two in the term row
+  anyway, or the term folded into the high bits of the tid counter at each
+  election so that a bare tid orders across terms.
+
+  Folding changes what every `modify_tid` written after an election looks
+  like to every reader of the media, and the snapshot's copy-on-write test
+  compares `modify_tid` with `pfs_lsnap_tid`, so it is a format-wide change
+  for one field's sake.
+
+  L1 is also in the tree: stamping it modifies the root's blockref in the
+  super-root's block table, which the cluster note says must first answer
+  C2, C8 and C9 (`CLUSTER_PROTOCOL_DESIGN.md:1548-1550`).
+- **(L2) beside the term, in the row section 2 chooses.** `reserved08` is 23
+  bytes at 0x09 to 0x1F (`hammer2_disk.h:515`): `term` and `data_term` as
+  32-bit numbers at 0x0C and 0x10, flags with `held` at 0x14, `cut` as 64
+  bits at 0x18. One record, one writer (the member), one header write. It is
+  outside every tree, so C2, C8 and C9 do not arise and the pass compares
+  none of it.
+
+  The pass's own flush writes no header (section 6, item 1), and the syncer
+  can write one at any time, so the order is what keeps a tear safe: the
+  replica writes `cut` into the row after the verdict and before the commit
+  section 6 adds, never before the verdict, and that commit's header carries
+  the tree and the cut together. Any flush's header, the syncer's included,
+  is written from `volsync`, which the flush copies from `voldata` at the
+  volume chain after the tree beneath it is flushed (`hammer2_flush.c:764`,
+  written at `:1396`); the pass's chains are all modified before the
+  verdict, so a header holding the new cut holds a tree with them, whenever
+  the flusher writes that folio back.
+
+  A cut in the power between the verdict and the commit, with the syncer's
+  header in between, leaves the new tree beside the old cut, which
+  understates the member's level (and a header written between a pass's
+  rounds can name a tree holding an unfinished pass's chains past the cut,
+  which section 7's rule 1 counts when that member wins): the election may
+  pass over it, and loses nothing, since every write it could have
+  acknowledged is acknowledged only after that commit. The unsafe tear, a
+  cut above the tree the header reaches, needs the cut written before the
+  verdict, which this order forbids. A cut written by a pass whose later
+  rounds were narrowed rests on 1b's proof, as the archive's stamp did;
+  under the lease the replica takes no frontend write, which is the change
+  to the target that proof guards against.
 
 Lean: L2 for P8, and `update_tid` left unwritten with the reason
 recorded. The roadmap's rule is to reproduce the original before
@@ -592,28 +617,30 @@ Two replicas at the same cut tie, and the archive's rule takes the
 lowest `pfs_fsid`, which each element already carries on its media, so
 the tie-break needs nothing new written.
 
-A handover with every member alive (the trigger of three cells) is
-started by an ioctl on the holder's mount naming the new holder by its
-element's `pfs_fsid` (the archive's default, `HAMMER2IOC_LEASE_HANDOVER`,
-whose frames are the term commands of section 12); it is a
-grant like any other, made while the holder H can still answer. H shuts
-its frontend first (section 7's state), then runs one acknowledgment
-round: its snapshot sync carries every write the frontend took, and the
-round's cut C_last is the last tid of H's term that names data, since
-nothing on H issues a tid after it but the cut's own stamp of
-`pfs_lsnap_tid` on H's root inode (`hammer2_ioctl.c:1169-1174`). A
-majority verified at C_last grants T+1 to the new holder W, which is
-then at `(T, not held, C_last)` and becomes `(T+1, held)` by section
-2's write order: the row raised under the volume data lock, the
-`VOLHDR` flush, no error from it and the device not in error. Only
-then does W admit a write; a W whose flush fails holds nothing, admits
-nothing, and the next election raises past T+1. H demotes
-with rule 2 of section 7, and on this path the demotion pass has
-nothing of H's to remove: the cut's stamp is at C_last, at or above
-`C_w`, so the root arm replaces it, and below the root the pass should
-act on nothing. That is the cell's expected reading: a planned handover
-whose demotion pass acts below the root means a write reached H's media
-past the shutdown, which is a defect in the state and not in the pass.
+A handover with every member alive (the trigger of three cells) is started
+by an ioctl on the holder's mount naming the new holder by its element's
+`pfs_fsid` (the archive's default, `HAMMER2IOC_LEASE_HANDOVER`, whose frames
+are the term commands of section 12); it is a grant like any other, made
+while the holder H can still answer. H shuts its frontend first (section 7's
+state), then runs one acknowledgment round: its snapshot sync carries every
+write the frontend took, and the round's cut C_last is the last tid of H's
+term that names data, since nothing on H issues a tid after it but the cut's
+own stamp of `pfs_lsnap_tid` on H's root inode
+(`hammer2_ioctl.c:1169-1174`).
+
+A majority verified at C_last grants T+1 to the new holder W, which is then
+at `(T, not held, C_last)` and becomes `(T+1, held)` by section 2's write
+order: the row raised under the volume data lock, the `VOLHDR` flush, no
+error from it and the device not in error. Only then does W admit a write; a
+W whose flush fails holds nothing, admits nothing, and the next election
+raises past T+1.
+
+H demotes with rule 2 of section 7, and on this path the demotion pass has
+nothing of H's to remove: the cut's stamp is at C_last, at or above `C_w`,
+so the root arm replaces it, and below the root the pass should act on
+nothing. That is the cell's expected reading: a planned handover whose
+demotion pass acts below the root means a write reached H's media past the
+shutdown, which is a defect in the state and not in the pass.
 
 As built (1.0.173) there is no ioctl and no frame. The holder's remount
 to read-only already ends its term, and all that kept the replica from
@@ -658,8 +685,7 @@ member that let go is refused until the replica has held a term.
 
 ### The term a candidate asks for, and how far a grant may move
 
-Added after the checkpoint, before 3.2.4, from
-`p8-notes/lease3/term-bound-draft.md`.
+Added after the checkpoint, before step 3.2.4.
 
 The term is 32 bits in the row, and the grant as 3.2.3 built it
 (`hammer2_lease_grant()`) refuses only a term not above the record. One
@@ -698,41 +724,46 @@ asker's record and whose replies carry the receiver's, and rule 1, rule
    record, and the command that carried the request names the asker. The
    requested term is computed and carried in 64 bits, and one above
    `0xFFFFFFFF` is refused, never wrapped to 0.
-3. **A member raises its promise toward a higher term it reads, by at
-   most K per frame.** A record carried in a lease frame from an
-   admitted member of the cluster, request or reply, whose term is above
-   the reader's own raises the reader's term to the smaller of that term
-   and its own plus K. It is a promise, not a vote: the member grants
-   nothing by it, only refuses lower terms from then on, so losing it in
-   a crash before the next header is harmless and nothing waits on its
-   commit. The term a request asks for is never adopted, only the record
-   beside it, or the receiver would read its own grant as already made.
+3. **A member raises its promise toward a higher term it reads, by at most K
+   per frame.** A record carried in a lease frame from an admitted member of
+   the cluster, request or reply, whose term is above the reader's own
+   raises the reader's term to the smaller of that term and its own plus K.
+
+   It is a promise, not a vote: the member grants nothing by it, only
+   refuses lower terms from then on, so losing it in a crash before the next
+   header is harmless and nothing waits on its commit. The term a request
+   asks for is never adopted, only the record beside it, or the receiver
+   would read its own grant as already made.
+
    A record whose term is not its data term names one nobody has won, and
    raises the reader to one short of it (since 1.0.191). Its member may be
    about to ask the reader for that very term, and a frame it sends between
-   its own grant and that request, such as the question its sync thread
-   asks at every poll, had the reader refuse the request as one already
-   granted: the election ended with no majority and the mount stayed
-   read-only. This is Raft's rule that a server seeing a higher term takes
-   it, with the bound applied; Raft's server records its vote beside the
-   term and needs no such step, and a record here holds no vote.
+   its own grant and that request, such as the question its sync thread asks
+   at every poll, had the reader refuse the request as one already granted:
+   the election ended with no majority and the mount stayed read-only. This
+   is Raft's rule that a server seeing a higher term takes it, with the
+   bound applied; Raft's server records its vote beside the term and needs
+   no such step, and a record here holds no vote.
 
-Why rule 3 is needed: rules 1 and 2 alone let two members of one
-majority drift apart with nobody wrong. A candidate that persists its
-own grant and dies before the other member persists leaves the pair one
-apart; with nothing else, each such crash adds one, and after K of them
-the member behind refuses every request it must grant, which with two
-masters ends elections. Under rule 3 every gather resets the pair: each
-side reads the other's record and raises to it, or to one short of a term
-nobody won, so two members in contact are never more than the crashes
-since their last frame, and one, apart. The gather still counts the full
-term when it chooses the one to ask for.
-A member out of contact for more than K elections, which needs three
-masters electing without it, catches up by K per frame it receives, so
-ceil(lag / K) rounds and no operator. A single wrong value moves every
-member it reaches by at most K, and using up the term space takes
-65,536 wrong frames, the looping fault this protocol does not defend
-against. Legitimate traffic reaches `2^32` only after `2^32` elections.
+Why rule 3 is needed: rules 1 and 2 alone let two members of one majority
+drift apart with nobody wrong. A candidate that persists its own grant and
+dies before the other member persists leaves the pair one apart; with
+nothing else, each such crash adds one, and after K of them the member
+behind refuses every request it must grant, which with two masters ends
+elections.
+
+Under rule 3 every gather resets the pair: each side reads the other's
+record and raises to it, or to one short of a term nobody won, so two
+members in contact are never more than the crashes since their last frame,
+and one, apart. The gather still counts the full term when it chooses the
+one to ask for.
+
+A member out of contact for more than K elections, which needs three masters
+electing without it, catches up by K per frame it receives, so ceil(lag / K)
+rounds and no operator. A single wrong value moves every member it reaches
+by at most K, and using up the term space takes 65,536 wrong frames, the
+looping fault this protocol does not defend against. Legitimate traffic
+reaches `2^32` only after `2^32` elections.
 
 At that ceiling, or after a looping fault, a member has no term left,
 and the cluster is formed again under a new cluster id: the term space
@@ -746,23 +777,26 @@ comparison (RFC 1982) and a 64-bit term. Serial-number comparison
 changes every comparison 3.2.3 pushed. A 64-bit term does not fit the
 row's 23 reserved bytes. Neither answers the jump, only exhaustion.
 
-Controls. Built: `R + K + 1` refused with the record unchanged on the
-media, `R + K` granted, and with the comparison removed the reading
-above (`ioctl-remote.sh`, 1.0.138). A record at `0xFFFFFFFF` read in a
-lease frame raises the reader by K and no further
-(`cluster-dmsg.sh H2_DMSG_LEASE=1`, 1.0.139). The election's, in
-`cluster-wire.sh H2_LEASE=down|gap` (1.0.140): a candidate whose one peer
-is down sends no request over three attempts and its record is unchanged
-on the media, and with the majority test removed its record climbs one a
-try; two members set K + 1 apart and an election between them, which
-rule 3 on the gather's reply completes in one round (the candidate raised
-by K, its own grant then 2 above that) and which is refused `ERANGE` on
-its own grant with that raise removed. `H2_LEASE=healthy` with
-`H2_LEASE_HEALTHY=overtake` holds an election after the candidate's own
-grant, sends the voter the candidate's question, has the voter try an
-election of its own that gathers the candidate's record, and reads the
-voter's record at the older term after each and its grant of the request
-that follows; with the raise to the full term the request is refused.
+Controls. Built: `R + K + 1` refused with the record unchanged on the media,
+`R + K` granted, and with the comparison removed the reading above
+(`ioctl-remote.sh`, 1.0.138). A record at `0xFFFFFFFF` read in a lease frame
+raises the reader by K and no further (`cluster-dmsg.sh H2_DMSG_LEASE=1`,
+1.0.139).
+
+The election's, in `cluster-wire.sh H2_LEASE=down|gap` (1.0.140): a
+candidate whose one peer is down sends no request over three attempts and
+its record is unchanged on the media, and with the majority test removed its
+record climbs one a try; two members set K + 1 apart and an election between
+them, which rule 3 on the gather's reply completes in one round (the
+candidate raised by K, its own grant then 2 above that) and which is refused
+`ERANGE` on its own grant with that raise removed.
+
+`H2_LEASE=healthy` with `H2_LEASE_HEALTHY=overtake` holds an election after
+the candidate's own grant, sends the voter the candidate's question, has the
+voter try an election of its own that gathers the candidate's record, and
+reads the voter's record at the older term after each and its grant of the
+request that follows; with the raise to the full term the request is
+refused.
 
 ### Still to read
 
@@ -777,7 +811,7 @@ reads it with the three-master harness.
 
 ### The archive's obligation
 
-Stage 3.1's section 4 (archive `plan-archive-to-8c1fe46.md:2384-2387`): read-write only at the
+The archive's section 4: read-write only at the
 holder, the stage-2 gate generalized; the holder admits no element in
 its term; the term read before any write after a mount; replicas mount
 for the pass alone.
@@ -913,47 +947,48 @@ read-only test (`hammer2_vfsops.c:3549`). The periodic sync work does
 skip a read-only PFS (`:2900`), so a replica's only header writes are
 the pass's and the term's.
 
-That rests on no inode being modified on a read-only mount, since the
-PFS sync writes every inode on the side queue whatever the mount
-(`hammer2_inode_chain_sync()`, a modifying XOP). Read at `77951990`,
-every `hammer2_inode_modify()` site is behind one of four checks: a
-write vnop's `pmp->rdonly` test (the list under M2), the write
-strategy (`hammer2_chain_modify_ip()` from `hammer2_strategy.c`, reached
-only from dirty folios), a frontend XOP (rename's, `hammer2_xops.c:1355`,
-which R1's skip keeps off the replica's slot), or an ioctl that refuses
-on `hammer2_is_rdonly()` (`hammer2_ioctl.c:49-51`, tested at `:898` for
-the snapshot and `:1520` for `inode_set`). Eviction queues an inode
-only once it is marked unlinked (`hammer2_vfsops.c:2724-2728`), which
-only the gated unlink, rename and create-failure vnops do. The ioctls
-read the VFS flag and not `pmp->rdonly`, so the claim holds for a
-replica mounted read-only at the VFS, which M1 and M3 give and M2 does
-not. Each new modifying path added under the lease is read against
-this list.
+That rests on no inode being modified on a read-only mount, since the PFS
+sync writes every inode on the side queue whatever the mount
+(`hammer2_inode_chain_sync()`, a modifying XOP). Read at `77951990`, every
+`hammer2_inode_modify()` site is behind one of four checks: a write vnop's
+`pmp->rdonly` test (the list under M2), the write strategy
+(`hammer2_chain_modify_ip()` from `hammer2_strategy.c`, reached only from
+dirty folios), a frontend XOP (rename's, `hammer2_xops.c:1355`, which R1's
+skip keeps off the replica's slot), or an ioctl that refuses on
+`hammer2_is_rdonly()` (`hammer2_ioctl.c:49-51`, tested at `:898` for the
+snapshot and `:1520` for `inode_set`). Eviction queues an inode only once it
+is marked unlinked (`hammer2_vfsops.c:2724-2728`), which only the gated
+unlink, rename and create-failure vnops do. The ioctls read the VFS flag and
+not `pmp->rdonly`, so the claim holds for a replica mounted read-only at the
+VFS, which M1 and M3 give and M2 does not. Each new modifying path added
+under the lease is read against this list.
 
 ### What a read-write device open writes before any term is read
 
 A replica's device must open read-write for the pass
-(`hammer2_synchro.c:1942-1946`). Today a device takes its read-only
-state from the mount that opens it (`hammer2_vfsops.c:1563`, `:1770`),
-so a replica mounted read-only, as R1 and M3 have it, would open its
-device read-only and every pass would be refused. The lease opens a
-lease member's device read-write whatever its PFS mount's flag, leaving
-`pmp->rdonly` and the VFS flag set (`:2219`): one line of the port's own
-in the mount, with the precedent of ext4, which replays its journal on
-a read-only mount unless told `noload`. Its cost, stated in the
-operator pages: a read-only mount of a lease member writes its device
-(recovery, the fixup, the pass, the term). A read-write open runs recovery and
-the PFS fixup (`hammer2_vfsops.c:1956-1961`) before any PFS mounts.
-Recovery re-scans the topology between the last flushed `freemap_tid`
-and `mirror_tid` and re-marks the blocks it finds as allocated, flushing
-at each PFS boundary (`:2307-2318`, the comment, and `:2480-2485`); the
-fixup restores `HAMMER2_BREF_FLAG_PFSROOT` on a PFS inode that lost it,
-modifying the chain at its own `modify_tid` (`:2492-2530`). Neither adds,
-removes or changes a key of any PFS's tree or issues a tid of its own,
-so neither is a write in the lease's sense: what a member holds after
-them is what its last flush left, which is what its record describes.
-The term is read after them and before the first frontend write, which
-is the order the archive asks for.
+(`hammer2_synchro.c:1942-1946`). Today a device takes its read-only state
+from the mount that opens it (`hammer2_vfsops.c:1563`, `:1770`), so a
+replica mounted read-only, as R1 and M3 have it, would open its device
+read-only and every pass would be refused. The lease opens a lease member's
+device read-write whatever its PFS mount's flag, leaving `pmp->rdonly` and
+the VFS flag set (`:2219`): one line of the port's own in the mount, with
+the precedent of ext4, which replays its journal on a read-only mount unless
+told `noload`.
+
+Its cost, stated in the operator pages: a read-only mount of a lease member
+writes its device (recovery, the fixup, the pass, the term).
+
+A read-write open runs recovery and the PFS fixup
+(`hammer2_vfsops.c:1956-1961`) before any PFS mounts. Recovery re-scans the
+topology between the last flushed `freemap_tid` and `mirror_tid` and
+re-marks the blocks it finds as allocated, flushing at each PFS boundary
+(`:2307-2318`, the comment, and `:2480-2485`); the fixup restores
+`HAMMER2_BREF_FLAG_PFSROOT` on a PFS inode that lost it, modifying the chain
+at its own `modify_tid` (`:2492-2530`). Neither adds, removes or changes a
+key of any PFS's tree or issues a tid of its own, so neither is a write in
+the lease's sense: what a member holds after them is what its last flush
+left, which is what its record describes. The term is read after them and
+before the first frontend write, which is the order the archive asks for.
 
 A read-only mount stores no time either. The VFS asks for no atime on a
 read-only superblock (`IS_NOATIME()` covers `SB_RDONLY`,
@@ -969,7 +1004,7 @@ first obligation.
 
 ### The archive's obligation
 
-Stage 3.1's section 5 (archive `plan-archive-to-8c1fe46.md:2388-2391`): the replica's pass against
+The archive's section 5: the replica's pass against
 the holder in the slave direction, reversing decision B's
 no-thread-for-MASTER for that direction; the late-registration thread;
 the master's free space reaching the replica (the `ENOSPC` obligation).
@@ -1113,45 +1148,42 @@ built, and carrying its record; its free and reserved bytes go in the
 same payload, so "fresh" means "renewed", which is "reachable", and a
 figure ages out only with the link's silence.
 
-As built, F1: a replica's `VERIFIED` carries its device's
-`allocator_free` and `free_reserved` in the request's `key_beg` and
-`key_end`, which only `LEASETERM` reads otherwise. The holder records
-its own device's `allocator_free` when it takes the snapshot for a peer,
-after that snapshot's PFS sync, and a credited `VERIFIED` keeps the
-difference between the two (how much less room the replica had for the
-same tree at that cut), the replica's reserve and the term.
+As built, F1: a replica's `VERIFIED` carries its device's `allocator_free`
+and `free_reserved` in the request's `key_beg` and `key_end`, which only
+`LEASETERM` reads otherwise. The holder records its own device's
+`allocator_free` when it takes the snapshot for a peer, after that
+snapshot's PFS sync, and a credited `VERIFIED` keeps the difference between
+the two (how much less room the replica had for the same tree at that cut),
+the replica's reserve and the term.
+
 `hammer2_vfs_enospace()` folds them into the least free space and the
 largest reserve it already takes over the holder's own elements
 (`hammer2_lease_enospace()`): the difference comes off the holder's free
-space, so bytes the holder flushes after the cut are charged before the
-next `VERIFIED`, which a figure compared absolutely would admit a second
-time. A `VERIFIED` with a reserve of 0, an older replica's, carries no
-figure.
-A write the holder promotes to a data-sync near the reserve, which is
-the filesystem's choice and not the caller's, commits without the
-section 6 wait: the reserve does not need the round, and section 9's
-`ETIMEDOUT` belongs to the caller's `fsync`, `syncfs` and `O_DSYNC`
-alone.
+space, so bytes the holder flushes after the cut are charged before the next
+`VERIFIED`, which a figure compared absolutely would admit a second time. A
+`VERIFIED` with a reserve of 0, an older replica's, carries no figure. A
+write the holder promotes to a data-sync near the reserve, which is the
+filesystem's choice and not the caller's, commits without the section 6
+wait: the reserve does not need the round, and section 9's `ETIMEDOUT`
+belongs to the caller's `fsync`, `syncfs` and `O_DSYNC` alone.
 
-Departure: freshness is the link and not the renewal. A figure holds
-while its term is held and the lease slot's link can carry a request,
-read by the call's own test (`hammer2_rconn_dead()`), and the ping of
-row 8c renews the term and carries no figure.
-The test is that and not the remote state alone: a holder whose relay
-hung up kept the state open until a reconnect, while the call's test
-refused its hint `ENOTCONN` at once: `hammer2_lease_hint()` sends only
-past its test of an open state and a connection, and in the `copy`
-cell's holder log of 1.0.153's batch
+Departure: freshness is the link and not the renewal. A figure holds while
+its term is held and the lease slot's link can carry a request, read by the
+call's own test (`hammer2_rconn_dead()`), and the ping of row 8c renews the
+term and carries no figure. The test is that and not the remote state alone:
+a holder whose relay hung up kept the state open until a reconnect, while
+the call's test refused its hint `ENOTCONN` at once: `hammer2_lease_hint()`
+sends only past its test of an open state and a connection, and in the
+`copy` cell's holder log of 1.0.153's batch
 (`fixtures/wire-run-20261214-080804-a.klog`) it printed `error 107` twice
-after the hang-up.
-One figure is kept a member, and the one read is the `(k - 1)`-th largest
-among the members whose link can carry a request; a member with no figure
-in this term counts as having the holder's own room. `statfs` still
-reports the holder's first device, so `df` on the holder shows room the
-gate refuses, as it does for a local two-master cluster; it moves with
-the next change to `hammer2_statfs()`. A member that sends a small
-figure makes the holder refuse writes with `ENOSPC`, which adds nothing
-to what an admitted member can do by withholding `VERIFIED`.
+after the hang-up. One figure is kept a member, and the one read is the `(k
+- 1)`-th largest among the members whose link can carry a request; a member
+  with no figure in this term counts as having the holder's own room.
+  `statfs` still reports the holder's first device, so `df` on the holder
+  shows room the gate refuses, as it does for a local two-master cluster; it
+  moves with the next change to `hammer2_statfs()`. A member that sends a
+  small figure makes the holder refuse writes with `ENOSPC`, which adds
+  nothing to what an admitted member can do by withholding `VERIFIED`.
 
 ### Still to read
 
@@ -1274,20 +1306,23 @@ What it costs, and has to be read before it is recommended:
 ### Read since, and what each changes above
 
 1. **The pass's flush does not write the replica's volume header.** The
-   comment above the pass-end flush (`hammer2_synchro.c:622-632`) says
-   the thread flushes its element from the slave's PFS root down "and
-   flags the root's parent so the next flush of the device writes the
-   volume header". The verdict (`:1629`) follows that flush and nothing
-   after it writes a header. So step 3's "flushes its own volume to the
-   header with the cache flush" is not what the pass does today: a
-   verified pass is on the replica's device and unreachable from its
-   header until a later sync. The acknowledgment needs the commit an
-   `fsync` runs, `hammer2_vfs_sync_pmp()` then `hammer2_vfs_sync_devs()`
-   (`hammer2_vnops.c:1557-1561`), on the replica between the verdict and
-   the answer, and an error from either withholds the answer. The PFS
-   sync reports a failed header write only in `pmp->fsync_err` (section
-   2's write order, step 3), so the replica samples that sequence before
-   its commit and checks it after, beside the device test; a failure
+   comment above the pass-end flush (`hammer2_synchro.c:622-632`) says the
+   thread flushes its element from the slave's PFS root down "and flags the
+   root's parent so the next flush of the device writes the volume header".
+   The verdict (`:1629`) follows that flush and nothing after it writes a
+   header.
+
+   So step 3's "flushes its own volume to the header with the cache flush"
+   is not what the pass does today: a verified pass is on the replica's
+   device and unreachable from its header until a later sync. The
+   acknowledgment needs the commit an `fsync` runs, `hammer2_vfs_sync_pmp()`
+   then `hammer2_vfs_sync_devs()` (`hammer2_vnops.c:1557-1561`), on the
+   replica between the verdict and the answer, and an error from either
+   withholds the answer.
+
+   The PFS sync reports a failed header write only in `pmp->fsync_err`
+   (section 2's write order, step 3), so the replica samples that sequence
+   before its commit and checks it after, beside the device test; a failure
    there withholds `VERIFIED` as the term write withholds a grant. A new
    obligation; the pass's cost in section 1 gains that commit.
 2. **The snapshot is a sync and returns the holder's own tid.**
@@ -1336,21 +1371,19 @@ What it costs, and has to be read before it is recommended:
    no frontend write, so a kept chain is a demoted holder's and section
    7's.
 
-As built, row 7's first part: item 1's commit runs in the verified arm
-of `hammer2_sync_pass_snap()` on a lease replica, after the level
-record, through `hammer2_fsync_commit()`, the `fsync` path's commit,
-which the replica's read-only frontend never reaches, with
-`pmp->fsync_err` read on the sync thread's own cursor, as each
-descriptor reads it at `fsync`: an error recorded since the last
-verdict fails this one, and a later commit reads as success. A sample
-taken at each commit, the term write's shape, would read an error left
-unseen as new at every verdict after it, since no descriptor of a
-read-only replica advances the sequence; the first build read nothing.
-The `copy` cell
-reads L's files on the replica's device right after the verified pass
-and before any other sync, which the module before it did not; one
-pass's commit read 6.9 ms on the debug build, against section 1's
-estimate of 2.4 ms.
+As built, row 7's first part: item 1's commit runs in the verified arm of
+`hammer2_sync_pass_snap()` on a lease replica, after the level record,
+through `hammer2_fsync_commit()`, the `fsync` path's commit, which the
+replica's read-only frontend never reaches, with `pmp->fsync_err` read on
+the sync thread's own cursor, as each descriptor reads it at `fsync`: an
+error recorded since the last verdict fails this one, and a later commit
+reads as success. A sample taken at each commit, the term write's shape,
+would read an error left unseen as new at every verdict after it, since no
+descriptor of a read-only replica advances the sequence; the first build
+read nothing. The `copy` cell reads L's files on the replica's device right
+after the verified pass and before any other sync, which the module before
+it did not; one pass's commit read 6.9 ms on the debug build, against
+section 1's estimate of 2.4 ms.
 
 As built, row 7's second part: after that commit returns 0 and before
 the snapshot's delete, the replica sends `VERIFIED`, a fifth HM2
@@ -1365,58 +1398,67 @@ acknowledged tickets to those read just before that snapshot's PFS
 sync; anything else is answered `STALE` and logged. Nothing waits on
 the count until the third part.
 
-As built, row 7's third part: `hammer2_vop_fsync()` keeps the ticket
-its commit took and, that commit having returned 0, waits in
-`hammer2_lease_ack_wait()` after the freeze's count ends and under no
-lock, until the acknowledged tickets reach it (0), the holder's term
-ends under it (`EIO`, recorded in `fsync_err`), the bound passes
-(`ETIMEDOUT`, unrecorded), or a fatal signal arrives (`EINTR`). The
-bound is the module parameter `lease_ack_ms`, 30000 by default, above
-one poll and one pass at the cells' sizes; section 1's worst row at a
-user's tree size is what sets it, and that reading is still owed. While
-a descriptor is open the remount to read-only is the one event that
+As built, row 7's third part: `hammer2_vop_fsync()` keeps the ticket its
+commit took and, that commit having returned 0, waits in
+`hammer2_lease_ack_wait()` after the freeze's count ends and under no lock,
+until the acknowledged tickets reach it (0), the holder's term ends under it
+(`EIO`, recorded in `fsync_err`), the bound passes (`ETIMEDOUT`,
+unrecorded), or a fatal signal arrives (`EINTR`). The bound is the module
+parameter `lease_ack_ms`, 30000 by default, above one poll and one pass at
+the cells' sizes; section 1's worst row at a user's tree size is what sets
+it, and that reading is still owed.
+
+While a descriptor is open the remount to read-only is the one event that
 ends a holder's term (an unmount is refused while one is open, and the
 election writes the term only at a mount, read-only throughout), and it
-wakes the waiters. A commit that changed nothing waits for no round:
-each credit keeps the acknowledged snapshot's root blockset, and the
-holder compares its own PFS root with it, at entry and again after every
-credit that does not cover its ticket, since a credit for a lower ticket
-of the same tree can land while it waits. The root's own fields (its mode,
-owner, times and quotas) are in no blockset, where every other inode's
-are in its parent's, so a credit keeps those beside the blockset and the
-compare reads both, by the function the replica's idle test uses; before
-1.0.172 it read the blockset alone, and a change of the root's mode was
-acknowledged up to one poll before the replica held it. Since 1.0.173 the
-compare takes a credit of the term the `fsync` runs in and no other. The
-PFS keeps its last credit while its device is open, so a term taken after
-the replica's media was replaced would have answered an unchanged tree
+wakes the waiters.
+
+A commit that changed nothing waits for no round: each credit keeps the
+acknowledged snapshot's root blockset, and the holder compares its own PFS
+root with it, at entry and again after every credit that does not cover its
+ticket, since a credit for a lower ticket of the same tree can land while it
+waits. The root's own fields (its mode, owner, times and quotas) are in no
+blockset, where every other inode's are in its parent's, so a credit keeps
+those beside the blockset and the compare reads both, by the function the
+replica's idle test uses; before 1.0.172 it read the blockset alone, and a
+change of the root's mode was acknowledged up to one poll before the replica
+held it. Since 1.0.173 the compare takes a credit of the term the `fsync`
+runs in and no other.
+
+The PFS keeps its last credit while its device is open, so a term taken
+after the replica's media was replaced would have answered an unchanged tree
 from the media that is gone. The first `fsync` or `syncfs` of a term
-therefore waits for one round. Two of this section's
-requirements are not in this part and remain row 7's: the hint (W1'),
-so a holder's `fsync` waits for the replica's next 5 s poll and its
-pass, and `syncfs`, whose `->sync_fs` runs under `s_umount` and returns
-without waiting. Decision D's `EINVAL` waits for a second acknowledgment
-mode, since until one exists it has no flag to test. The bound's control is a link hung
-up rather than a held pass: with `lease_ack_ms` at 10000 the `copy`
-cell's third write answers `ETIMEDOUT` in 10 to 20 s, and an `fsync`
-waiting when the holder remounts read-only answers `EIO` before it.
+therefore waits for one round.
+
+Two of this section's requirements are not in this part and remain row 7's:
+the hint (W1'), so a holder's `fsync` waits for the replica's next 5 s poll
+and its pass, and `syncfs`, whose `->sync_fs` runs under `s_umount` and
+returns without waiting. Decision D's `EINVAL` waits for a second
+acknowledgment mode, since until one exists it has no flag to test. The
+bound's control is a link hung up rather than a held pass: with
+`lease_ack_ms` at 10000 the `copy` cell's third write answers `ETIMEDOUT` in
+10 to 20 s, and an `fsync` waiting when the holder remounts read-only
+answers `EIO` before it.
 
 As built, the hint (W1'), as a lease command and not the one-way frame
 sketched above: `HINT`, the index after `VERIFIED`, sent by the holder's
-`fsync` after its commit and before its wait, from its member device's
-link, the connection device counted for the ask as the election's is,
-and served by `hammer2_remote_lease()` under the lease commands'
-admission. The server signals the receiver's own slot thread with a new
-bit, which the thread clears before the pass it asks for, so a hint
-landing during a pass runs exactly one more and any number of hints run
-one pass at a time. The ask's reply is not waited on beyond its own
-bound, and the wait's deadline is taken before the send, so a slow link
-spends the bound and never extends it; a hint that fails (the link down,
-`ENOTCONN`) costs the replica's 5 s poll. Taking the route through the
-lease commands rather than a frame on the open `LNK_CONN` keeps the
-carried receive path and its admission unchanged. On the `copy` cell the
-holder's two `fsync`s returned in 137 and 76 ms on the debug build,
-against 1,713 and 4,930 ms with the debug build's `lease_hint_off` set.
+`fsync` after its commit and before its wait, from its member device's link,
+the connection device counted for the ask as the election's is, and served
+by `hammer2_remote_lease()` under the lease commands' admission. The server
+signals the receiver's own slot thread with a new bit, which the thread
+clears before the pass it asks for, so a hint landing during a pass runs
+exactly one more and any number of hints run one pass at a time.
+
+The ask's reply is not waited on beyond its own bound, and the wait's
+deadline is taken before the send, so a slow link spends the bound and never
+extends it; a hint that fails (the link down, `ENOTCONN`) costs the
+replica's 5 s poll. Taking the route through the lease commands rather than
+a frame on the open `LNK_CONN` keeps the carried receive path and its
+admission unchanged.
+
+On the `copy` cell the holder's two `fsync`s returned in 137 and 76 ms on
+the debug build, against 1,713 and 4,930 ms with the debug build's
+`lease_hint_off` set.
 
 A hinted pass takes no idle test (1.0.172). Until then a replica whose
 source root equaled the one it last verified slept on, and a holder
@@ -1434,24 +1476,25 @@ sends another. The cell is `cluster-wire.sh H2_LEASE=quiet`.
 As built, `syncfs` (1.0.153): `hammer2_sync_fs()` with `wait` set commits
 through `hammer2_fsync_commit()`, as `fsync` does, keeps the ticket that
 commit took and waits on it in `hammer2_lease_ack_wait()` with the same
-bound and errnos, but only while the superblock is active and not
-frozen. Both exceptions are the kernel's own callers of `->sync_fs`
-under conditions where a wait would be wrong: an unmount's sync runs
-after `s_active` has reached 0 (`fs/super.c:556`, `:702`), so an
-unmount with the replica gone does not wait out the bound, and a
-freeze sets `SB_FREEZE_PAGEFAULT` before its sync (`:2245`, `:2249`),
-so a freeze, and a `syncfs` on a frozen filesystem, return at once.
-Without the frozen test the freeze itself waited the bound and failed.
-The port's own callers, the syncer's work, the read-only remount and
-`hammer2_sync()` under the ioctls, go through `hammer2_sync_filesystem()`,
-a copy of the kernel of record's `sync_filesystem()` whose `->sync_fs`
-calls never wait: the remount ends the term, and a sync that waited
-there would wait on the round its own remount ends, and fail it.
-`sync(2)`, suspend and `emergency_sync()` reach `->sync_fs` with `wait`
-and wait on a holder as `syncfs` does, their errno discarded; this is
-accepted, as an NFS client's commit is. Its control is the link hung up,
-as `fsync`'s: the `syncfs` cell's second `syncfs` answers `ETIMEDOUT` at
-the bound.
+bound and errnos, but only while the superblock is active and not frozen.
+
+Both exceptions are the kernel's own callers of `->sync_fs` under conditions
+where a wait would be wrong: an unmount's sync runs after `s_active` has
+reached 0 (`fs/super.c:556`, `:702`), so an unmount with the replica gone
+does not wait out the bound, and a freeze sets `SB_FREEZE_PAGEFAULT` before
+its sync (`:2245`, `:2249`), so a freeze, and a `syncfs` on a frozen
+filesystem, return at once. Without the frozen test the freeze itself waited
+the bound and failed. The port's own callers, the syncer's work, the
+read-only remount and `hammer2_sync()` under the ioctls, go through
+`hammer2_sync_filesystem()`, a copy of the kernel of record's
+`sync_filesystem()` whose `->sync_fs` calls never wait: the remount ends the
+term, and a sync that waited there would wait on the round its own remount
+ends, and fail it.
+
+`sync(2)`, suspend and `emergency_sync()` reach `->sync_fs` with `wait` and
+wait on a holder as `syncfs` does, their errno discarded; this is accepted,
+as an NFS client's commit is. Its control is the link hung up, as `fsync`'s:
+the `syncfs` cell's second `syncfs` answers `ETIMEDOUT` at the bound.
 
 ### The wire, two shapes
 
@@ -1602,26 +1645,29 @@ at cut C_w. Everything the two lines share was written by H below C_w,
 and that is enough to order them with two rules and no new field.
 
 **Rule 1, the winner's counter starts above its cut.** Before its first
-write in T+1, W raises `pmp->modify_tid` to at least C_w + 1. Every tid
-W holds was copied from H's snapshot and is at or below C_w (C_w is the
+write in T+1, W raises `pmp->modify_tid` to at least C_w + 1. Every tid W
+holds was copied from H's snapshot and is at or below C_w (C_w is the
 snapshot's own transaction, which modifies the PFS root's meta,
-`hammer2_ioctl.c:1169-1174`, so a copied tid equal to C_w is not
-excluded; it is the same value the pass records as its next cut,
-`root_tid` at `hammer2_synchro.c:1643`), so this is the
-counter raise the cluster note asks for (`CLUSTER_PROTOCOL_DESIGN.md:1731-1737`) with its bound
-named. That holds for what W verified. It does not hold for a pass W
-began after its last verdict and did not finish: those rounds copy
-chains of a later snapshot of H's, with tids above C_w, and they are in
-W's memory and, once any flush writes W's header between rounds
-(`hammer2_synchro.c:622-632` marks the root for it), on W's media
-beside the old cut. So the raise is to one above the larger of C_w and
-W's PFS root's `modify_tid`, which the flush keeps at or above every tid
-beneath it (C1) and from which a mount already reseeds
-(`hammer2_vfsops.c:2252-2253`). It follows that W issues no tid at or
-below C_w, nor at any tid its tree holds, ever. What the unfinished
-pass left is H's data of a cut past C_w, none of it acknowledged
-through W, and it stays on the line as unacknowledged writes do; the
-demotion pass below compares it on H like any chain at or above C_w.
+`hammer2_ioctl.c:1169-1174`, so a copied tid equal to C_w is not excluded;
+it is the same value the pass records as its next cut, `root_tid` at
+`hammer2_synchro.c:1643`), so this is the counter raise the cluster note
+asks for (`CLUSTER_PROTOCOL_DESIGN.md:1731-1737`) with its bound named.
+
+That holds for what W verified. It does not hold for a pass W began after
+its last verdict and did not finish: those rounds copy chains of a later
+snapshot of H's, with tids above C_w, and they are in W's memory and, once
+any flush writes W's header between rounds (`hammer2_synchro.c:622-632`
+marks the root for it), on W's media beside the old cut.
+
+So the raise is to one above the larger of C_w and W's PFS root's
+`modify_tid`, which the flush keeps at or above every tid beneath it (C1)
+and from which a mount already reseeds (`hammer2_vfsops.c:2252-2253`). It
+follows that W issues no tid at or below C_w, nor at any tid its tree holds,
+ever.
+
+What the unfinished pass left is H's data of a cut past C_w, none of it
+acknowledged through W, and it stays on the line as unacknowledged writes
+do; the demotion pass below compares it on H like any chain at or above C_w.
 
 The PFS's inode allocator is the second counter W must start above. It
 is set from the root's `pfs_inum` as an element joins and written back over that
@@ -1636,19 +1682,18 @@ cluster shares one allocator and is left alone.
 
 **Rule 2, the demotion pass trusts tid equality only below the cut.** A
 member whose record says `held` in a term older than its source's is a
-demoted holder, and its first verified pass in the new term runs with
-two changes: a target chain whose `modify_tid` is at or above C_w is
-treated as different from its source whatever the source's tid, and the
-keep arms are off, so nothing on the target survives for being newer.
-H does not have to have kept C_w; it learns it from W. No frame carries
-it today: the snapshot's closing frame carries the new snapshot's own
-tid, which is W's counter in T+1 and above C_w, and its generation
-(`dmsg.h:615-626`). So the holder's answer to a ping or term request
-that names a higher term than the asker's carries the holder's record
-from its election, `(term, cut)` with the cut C_w (section 12's command
-table), and H's demotion pass refuses to run without one: a demoted
-holder with no C_w runs no pass, since the ordinary compare would keep
-its stray writes.
+demoted holder, and its first verified pass in the new term runs with two
+changes: a target chain whose `modify_tid` is at or above C_w is treated as
+different from its source whatever the source's tid, and the keep arms are
+off, so nothing on the target survives for being newer. H does not have to
+have kept C_w; it learns it from W. No frame carries it today: the
+snapshot's closing frame carries the new snapshot's own tid, which is W's
+counter in T+1 and above C_w, and its generation (`dmsg.h:615-626`). So the
+holder's answer to a ping or term request that names a higher term than the
+asker's carries the holder's record from its election, `(term, cut)` with
+the cut C_w (section 12's command table), and H's demotion pass refuses to
+run without one: a demoted holder with no C_w runs no pass, since the
+ordinary compare would keep its stray writes.
 
 Why that removes H's stray writes and nothing else:
 
@@ -1715,16 +1760,15 @@ is believed, each a cell with a control:
   demotion and the pass (C2's three sites stamp at the transaction's
   tid, which on a shut-down frontend has no transaction to come from;
   to read);
-- that the stamps the pass's own insert and destroy arms leave on a
-  replica, at mtid 0 today (C2, `CLUSTER_PROTOCOL_DESIGN.md:1534-1537`),
-  cannot make a chain of W's compare equal to a stray one of H's in
-  H's demotion pass. Read in
-  the record's entry "A restarted slave kept a key under an inode that read as its master's": the leaves carry
-  the source's tid already, and what the zero stamps leave is an inode
-  reading equal over keys it does not share, which the every-inode
-  compare of each member's first pass in the new term answers; that
-  rescan-all is built for the stage-2 case first, as 3.2.1, before rule
-  2 is believed;
+- that the stamps the pass's own insert and destroy arms leave on a replica,
+  at mtid 0 today (C2, `CLUSTER_PROTOCOL_DESIGN.md:1534-1537`), cannot make
+  a chain of W's compare equal to a stray one of H's in H's demotion pass.
+  Read in the record's entry "A restarted slave kept a key under an inode
+  that read as its master's": the leaves carry the source's tid already, and
+  what the zero stamps leave is an inode reading equal over keys it does not
+  share, which the every-inode compare of each member's first pass in the
+  new term answers; that rescan-all is built for the stage-2 case first, as
+  3.2.1, before rule 2 is believed;
 - that the compare reaches a stalled writer's leaf: a block of H's that
   took its transaction id before the cut and landed after it. Settled.
   The first pass of a member in a new term compares every inode, so no
@@ -1757,27 +1801,30 @@ source's record names, C_w: a target chain at or past C_w compares as
 different whatever its tid, and the keep arms are off. The verified
 pass records the level, which clears `held`, as any replica's does.
 
-One departure from the text above: the keep arms are off in the first
-round only. A chain round 1 replaced carries the holder's tid, which
-is at or past C_w for every write of the holder's term, so a later
-round under the rule would replace it again and the pass would never
-verify; and a later round with the keep arms off would act on every
-chain this element's own flush raised past its source's, the shape
-3.2.1's wire cells read on a directory inode, every round. Round 1 has
-destroyed every key the holder lacks and replaced every chain at or
-past C_w, so the rounds after it are an ordinary replica's.
+One departure from the text above: the keep arms are off in the first round
+only.
+
+A chain round 1 replaced carries the holder's tid, which is at or past C_w
+for every write of the holder's term, so a later round under the rule would
+replace it again and the pass would never verify; and a later round with the
+keep arms off would act on every chain this element's own flush raised past
+its source's, the shape 3.2.1's wire cells read on a directory inode, every
+round. Round 1 has destroyed every key the holder lacks and replaced every
+chain at or past C_w, so the rounds after it are an ordinary replica's.
+
 Among three members C_w is the fork point of a member that was in the term
 before. One that missed a whole term left the line at an earlier cut, and
 between the two cuts its strays and the holders' writes may share a tid
-below C_w. Its first pass therefore also compares, at an equal tid, what
-the two blockrefs say of a data block or a directory entry (method, size,
-check code, or the entry itself) and copies on a difference; a block
-stored without a check code is copied. An inode needs no such test, a
-first pass stamping each from its source whole. A key round
-1 failed ends the pass unverified. The cell is `cluster-wire.sh`
-`H2_LEASE=demote`, with rule 2 and the registration retry each removed
-as a control, and `H2_LEASE_DEMOTE=lost` for the refusal of a holder
-that answers no later term.
+below C_w. Its first pass therefore also compares, at an equal tid, what the
+two blockrefs say of a data block or a directory entry (method, size, check
+code, or the entry itself) and copies on a difference; a block stored
+without a check code is copied.
+
+An inode needs no such test, a first pass stamping each from its source
+whole. A key round 1 failed ends the pass unverified. The cell is
+`cluster-wire.sh` `H2_LEASE=demote`, with rule 2 and the registration retry
+each removed as a control, and `H2_LEASE_DEMOTE=lost` for the refusal of a
+holder that answers no later term.
 
 ### The shutdown state, as far as this goes
 
@@ -1802,9 +1849,8 @@ three things the device mark does for a device:
 3. leave the sync thread's own writes alone, which are chains and not
    frontend state.
 
-Item 2 departs from the archive. Stage 3.1's section 7 asks for "the
-carried inode sync stopped on a demoted mount (a carried line)"
-(archive `plan-archive-to-8c1fe46.md:2393-2396`), and decision C's text says the pass overwrites
+Item 2 departs from the archive. The archive's section 7 asks for "the
+carried inode sync stopped on a demoted mount (a carried line)", and decision C's text says the pass overwrites
 the demoted holder "once that sync is stopped"
 (`CLUSTER_PROTOCOL_DESIGN.md:1806-1809`). Under rule 2 the stop is not
 needed: whatever the carried sync writes after the loss carries a tid
@@ -1822,31 +1868,31 @@ shutdown, with the cost stated: descriptors held by processes on H are
 dead until they reopen.
 
 As built by row 8's first increment (1.0.164), for the bound alone:
-`hammer2_lease_down()` compares its clock with the term's bound under
-the clock's lock and latches `pmp->lease_down` once, recording `EIO`
-in the PFS's `fsync_err` and printing one line; the unmount clears
-it. Nothing sooner sets it, among any number of members: a later term
-needs the grants of a majority, each given only once that member's
-promise to this holder ran out, so the renewals the bound rests on have
-stopped before another term is won. A device in error sets it where
-the failure is read (section 14, "The holder's media failure, as
-built"). The
-modifying entries refuse through `hammer2_pfs_refuses()`, the device
-mark or the state, and `open`, `mmap`, the two reads, `readdir`,
-`llseek`, `fiemap` and `readlink` refuse whatever the mode, as XFS refuses `open`
-(`fs/xfs/xfs_file.c:1831`), `readdir` (`fs/xfs/xfs_dir2_readdir.c:523`)
-and `readlink` (`fs/xfs/xfs_symlink.c:42-43`)
-and ext4 a forced shutdown's `mmap` of either kind
-(`fs/ext4/file.c:912-915`); `stat` still answers. A mapping made before
-the latch faults nothing in after it, cached or not (`->fault` answers
-`SIGBUS`, and `->map_pages` maps nothing so the fault reaches it), where ext4 and XFS
-leave `filemap_fault()` unguarded: a page the process already has
-mapped stays readable until it unmaps. A waiting
-`fsync` wakes at the latch, `->sync_fs` answers `EIO` after its body,
-and a remount that changes the read-only state is refused `EROFS`, as
-ext4 refuses one while shut down (`fs/ext4/super.c:6822-6826`). Item 2 departs: `writepages`
-answers `EIO` and leaves its folios dirty, as ext4's does
-(`fs/ext4/inode.c:3012`), and the unmount's eviction drops them, which
+`hammer2_lease_down()` compares its clock with the term's bound under the
+clock's lock and latches `pmp->lease_down` once, recording `EIO` in the
+PFS's `fsync_err` and printing one line; the unmount clears it. Nothing
+sooner sets it, among any number of members: a later term needs the grants
+of a majority, each given only once that member's promise to this holder ran
+out, so the renewals the bound rests on have stopped before another term is
+won. A device in error sets it where the failure is read (section 14, "The
+holder's media failure, as built").
+
+The modifying entries refuse through `hammer2_pfs_refuses()`, the device
+mark or the state, and `open`, `mmap`, the two reads, `readdir`, `llseek`,
+`fiemap` and `readlink` refuse whatever the mode, as XFS refuses `open`
+(`fs/xfs/xfs_file.c:1831`), `readdir` (`fs/xfs/xfs_dir2_readdir.c:523`) and
+`readlink` (`fs/xfs/xfs_symlink.c:42-43`) and ext4 a forced shutdown's
+`mmap` of either kind (`fs/ext4/file.c:912-915`); `stat` still answers. A
+mapping made before the latch faults nothing in after it, cached or not
+(`->fault` answers `SIGBUS`, and `->map_pages` maps nothing so the fault
+reaches it), where ext4 and XFS leave `filemap_fault()` unguarded: a page
+the process already has mapped stays readable until it unmaps.
+
+A waiting `fsync` wakes at the latch, `->sync_fs` answers `EIO` after its
+body, and a remount that changes the read-only state is refused `EROFS`, as
+ext4 refuses one while shut down (`fs/ext4/super.c:6822-6826`). Item 2
+departs: `writepages` answers `EIO` and leaves its folios dirty, as ext4's
+does (`fs/ext4/inode.c:3012`), and the unmount's eviction drops them, which
 is item 2 at the unmount rather than at the latch.
 
 ### The keep arms, at `77951990`
@@ -1936,7 +1982,7 @@ The demotion cell's reading is in section 13.
 
 ### The archive's obligation
 
-Stage 3.1's section 8 (archive `plan-archive-to-8c1fe46.md:2397-2400`), for S7 and S5: a lease
+The archive's section 8, for S7 and S5: a lease
 duration, renewal over the keepalive, the bound after which a cut-off
 holder stops serving reads and writes, and the rule that no new holder
 is elected before that bound has passed on the old holder's clock as the
@@ -1989,23 +2035,26 @@ clocks are compared, only durations on one clock.
   itself: with two masters the replica's last, with three the newer of
   the two replicas'. At that moment it enters the shutdown state
   (section 7), reads included, which is the bound the archive names.
-- **A replica's promise**: it grants no term above T until `W` has passed
-  on its own clock since its last renewal of T's holder. In real time
-  the holder's lease, `L` on a clock running at least `1 - ρ`, ends no
-  later than `h + L / (1 - ρ)`; the replica's wait, `W` on a clock
-  running at most `1 + ρ`, ends no earlier than `r + W / (1 + ρ)`. With
-  `h` before `r`, the old lease ends before any grant when
-  `W >= L (1 + ρ) / (1 - ρ)`. The argument needs `h` before `r`, which the
-  message order gives, and nothing about the two clocks' readings.
-  That is one replica against its own anchor. For the majority: the
-  holder's lease rests on the `k - 1` replicas with the newest anchors,
-  every one at or after `h_m`, and a new term needs `k` grants from
-  members other than the holder. Two sets of `k` among `n < 2k` members
-  meet, and the holder is not among the grantors, so at least one
-  grantor is a replica whose anchor is at or after `h_m`; it grants
-  only after its own `W` has run from its `r`, which follows its `h`.
-  So no new term is granted before `h_m + L` has passed on the holder's
-  clock, whichever replica renewed last.
+- **A replica's promise**: it grants no term above T until `W` has passed on
+  its own clock since its last renewal of T's holder.
+
+  In real time the holder's lease, `L` on a clock running at least `1 - ρ`,
+  ends no later than `h + L / (1 - ρ)`; the replica's wait, `W` on a clock
+  running at most `1 + ρ`, ends no earlier than `r + W / (1 + ρ)`. With `h`
+  before `r`, the old lease ends before any grant when `W >= L (1 + ρ) / (1
+  - ρ)`. The argument needs `h` before `r`, which the message order gives,
+  and nothing about the two clocks' readings.
+
+  That is one replica against its own anchor. For the majority: the holder's
+  lease rests on the `k - 1` replicas with the newest anchors, every one at
+  or after `h_m`, and a new term needs `k` grants from members other than
+  the holder.
+
+  Two sets of `k` among `n < 2k` members meet, and the holder is not among
+  the grantors, so at least one grantor is a replica whose anchor is at or
+  after `h_m`; it grants only after its own `W` has run from its `r`, which
+  follows its `h`. So no new term is granted before `h_m + L` has passed on
+  the holder's clock, whichever replica renewed last.
 - **A grant is a renewal.** The candidate anchors its first lease at the
   moment it sent the request, before any grant, and each voter anchors
   its promise at the moment it sends its grant.
@@ -2021,37 +2070,42 @@ replica's promise running out, though not at the same instant: `W`
 exceeds `L` by the rate factor, and the replica waits that much longer
 than the holder before it grants.
 
-What it adds to the tree: a payload on `LNK_PING` and a reply-only one
-on its answer, 32 bytes naming the cluster, the term and `L` from the
-holder's renewal clock (the election publishes the clock before its
-grant writes the term, so the record itself would name term 0), which
-adds `CREATE` where its state has none (the carried
-kernel refuses a one-way `PING`, C15, and a reply without `CREATE` on a
-state that never sent one), an anchor on the holder per member by the
-key serial its election counted, and the shutdown test on the holder's
-frontend entries (section 7). No new message, no new link, no change on
-a link with no lease. Row 8c's part (a) builds the exchange and the
-anchors and enforces nothing; part (b) is the holder's bound and part
-(c) the replica's wait.
+What it adds to the tree:
+
+- a payload on `LNK_PING` and a reply-only one on its answer, 32 bytes
+  naming the cluster, the term and `L` from the holder's renewal clock. The
+  election publishes the clock before its grant writes the term, so the
+  record itself would name term 0. The answer adds `CREATE` where its state
+  has none, since the carried kernel refuses a one-way `PING` (C15) and a
+  reply without `CREATE` on a state that never sent one;
+- an anchor on the holder for each member, by the key serial its election
+  counted;
+- the shutdown test on the holder's frontend entries (section 7). No new
+  message, no new link, no change on a link with no lease. Row 8c's part (a)
+  builds the exchange and the anchors and enforces nothing; part (b) is the
+  holder's bound and part (c) the replica's wait.
 
 As built, part (b): the holder's lease ends `L` after `h_m`, the newest
-member anchor that `k - 1` members' anchors, its own included, are at
-or after (with two masters the replica's). The first anchor is the moment the election
-sent its term request, set once the grant has committed and only where
-no renewal anchored later, so a renewal that beat the grant's answer is
-kept. The holder's serve tests the bound before it moves an anchor: a
-renewal at or past it is answered refusing, anchors nothing, and every
-renewal after it in the term is refused the same way; the replica logs
-the refusal and anchors nothing. A delayed work item prints the lapse
-once. At a 10 s delay the timer wheel can run it up to 512 jiffies late,
-so the line is an announcement, and the serve compares its clock with
-the bound itself. The shutdown state at the bound came with row 8
-(1.0.164, section 7), and the refusal at once of a holder whose device
-is in error with 1.0.171 (section 14); `W` is part c's. The
-cell is `cluster-wire.sh H2_LEASE=lapse`: the replica's next renewal
-held 13 s on a live link, or with `H2_LEASE_LAPSE=grant` held 30 s
-from before the remount that elects the holder, so the grant's anchor
-is the only one.
+member anchor that `k - 1` members' anchors, its own included, are at or
+after (with two masters the replica's).
+
+The first anchor is the moment the election sent its term request, set once
+the grant has committed and only where no renewal anchored later, so a
+renewal that beat the grant's answer is kept. The holder's serve tests the
+bound before it moves an anchor: a renewal at or past it is answered
+refusing, anchors nothing, and every renewal after it in the term is refused
+the same way; the replica logs the refusal and anchors nothing.
+
+A delayed work item prints the lapse once. At a 10 s delay the timer wheel
+can run it up to 512 jiffies late, so the line is an announcement, and the
+serve compares its clock with the bound itself. The shutdown state at the
+bound came with row 8 (1.0.164, section 7), and the refusal at once of a
+holder whose device is in error with 1.0.171 (section 14); `W` is part c's.
+
+The cell is `cluster-wire.sh H2_LEASE=lapse`: the replica's next renewal
+held 13 s on a live link, or with `H2_LEASE_LAPSE=grant` held 30 s from
+before the remount that elects the holder, so the grant's anchor is the only
+one.
 
 As built, a member has one anchor and one entry in the table of credits,
 found by its element's id and, for an id not seen before, by the key its
@@ -2076,48 +2130,58 @@ longer than `lease_ack_ms`, so a new member added that long after the old
 one was taken out cannot meet it, which is what the user guide asks.
 
 As built, part (c): the voter's promise lives on its device (`struct
-hammer2_promises`), survives the link's end and dies with the device. Three things anchor it: a serving reply to the
-replica's renewal, with `W` from the reply's `L`; a `LEASETERM` this
-member served and granted, with `W` from the `remote_timeout_ms` the
-candidate named, which is its own (section 8);
-and the device's setup, when the media named a term then, since a voter
-whose device was closed and opened again inside `W` of a renewal has lost
-that anchor. `W` is `L (1 + ρ) / (1 - ρ)` rounded up to a jiffy, 10,012
-ms at the default. `hammer2_lease_grant()` tests it for every caller (the
-served request, the candidate's grant to itself, the debug path): a term
-above the promise's for the same cluster, inside `W` of its anchor, is
-refused `EAGAIN` and answered on the wire as `DMSG_HM2_LEASE_PROMISED`. A
-holder also refuses a served grant above the term it holds while its own
-bound runs. A candidate that a member answered "promised" sleeps `W`
-scaled once more by the rate bound, holding no lock, and asks once more;
-a second refusal is its caller's `EAGAIN`. A refusal at the gather has
-moved no term (section 17, rule 4); one that came after the candidate's
-own grant has, and the asking after the wait takes the term after it.
-No asker is exempt: the serial a renewal records is the key of the pair
-the link joins (`hammer2_link_proved()` in `hammer2_iocom.c`), so it names
-the replica that renewed and not the holder it renewed with, and a voter
-cannot tell from it that the asker is that holder. With two masters `W` is not what keeps one
-holder, since a candidate needs the holder's own grant and the gather
-keeps it from asking (the `mount` cell's `EROFS`). Section 3's compare
-orders records by `data_term`, held, cut and `pfs_fsid`, so a candidate
-reaches a holder's refusal of a served grant only when that order moves
-between its gather and its request by something other than the holder's
-own election, whose gather of the candidate decides the same compare the
-same way: a replica's verified cut. No cell drives that and none of the part (c) batch's
-klogs holds the refusal's line: it is unread, kept for such a sequence
-and for stage 4, where a candidate's majority can leave the holder out.
-With two masters `W` costs a re-election, a holder that lets its term go
-and asks again inside `W` of its last renewal or grant waiting it out
-(the `elect`, `restart` and `join` cells). The cell is `cluster-wire.sh
+hammer2_promises`), survives the link's end and dies with the device. Three
+things anchor it:
+
+- a serving reply to the replica's renewal, with `W` from the reply's `L`;
+- a `LEASETERM` this member served and granted, with `W` from the
+  `remote_timeout_ms` the candidate named, which is its own (section 8);
+- the device's setup, when the media named a term then, since a voter whose
+  device was closed and opened again inside `W` of a renewal has lost that
+  anchor.
+
+`W` is `L (1 + ρ) / (1 - ρ)` rounded up to a jiffy, 10,012 ms at the
+default. `hammer2_lease_grant()` tests it for every caller (the served
+request, the candidate's grant to itself, the debug path): a term above the
+promise's for the same cluster, inside `W` of its anchor, is refused
+`EAGAIN` and answered on the wire as `DMSG_HM2_LEASE_PROMISED`. A holder
+also refuses a served grant above the term it holds while its own bound
+runs.
+
+A candidate that a member answered "promised" sleeps `W` scaled once more by
+the rate bound, holding no lock, and asks once more; a second refusal is its
+caller's `EAGAIN`. A refusal at the gather has moved no term (section 17,
+rule 4); one that came after the candidate's own grant has, and the asking
+after the wait takes the term after it.
+
+No asker is exempt: the serial a renewal records is the key of the pair the
+link joins (`hammer2_link_proved()` in `hammer2_iocom.c`), so it names the
+replica that renewed and not the holder it renewed with, and a voter cannot
+tell from it that the asker is that holder. With two masters `W` is not what
+keeps one holder, since a candidate needs the holder's own grant and the
+gather keeps it from asking (the `mount` cell's `EROFS`).
+
+Section 3's compare orders records by `data_term`, held, cut and `pfs_fsid`,
+so a candidate reaches a holder's refusal of a served grant only when that
+order moves between its gather and its request by something other than the
+holder's own election, whose gather of the candidate decides the same
+compare the same way: a replica's verified cut. No cell drives that and none
+of the part (c) batch's klogs holds the refusal's line: it is unread, kept
+for such a sequence and for stage 4, where a candidate's majority can leave
+the holder out.
+
+With two masters `W` costs a re-election, a holder that lets its term go and
+asks again inside `W` of its last renewal or grant waiting it out (the
+`elect`, `restart` and `join` cells). The cell is `cluster-wire.sh
 H2_LEASE=wait`: the renewal shape for 30 s, then the holder's remount
 read-only and read-write, the voter's refusal and grant read on its own
-clock; `H2_LEASE_WAIT=open` closes and opens the voter's device between
-the two, so its promise is the setup's. A candidate whose gather reads
-the other member's term released drops its promise (section 3, the
-handover). Among three or more members a setup's promise holds whatever
-term the media name, since such a member can have renewed a term it only
-promised and lost that in a crash (section 17, "The lease over N
-members, as built").
+clock; `H2_LEASE_WAIT=open` closes and opens the voter's device between the
+two, so its promise is the setup's. A candidate whose gather reads the other
+member's term released drops its promise (section 3, the handover).
+
+Among three or more members a setup's promise holds whatever term the media
+name, since such a member can have renewed a term it only promised and lost
+that in a crash (section 17, "The lease over N members, as built").
 
 ### Which clock
 
@@ -2151,8 +2215,7 @@ each does:
 `jiffies` over an hour of the fleet's own load, read before a value is
 chosen, beside the 500 ppm slew limit. Read over an hour with one vCPU of
 each guest busy: they ran 27.56 and 27.93 ppm slow against the host and
-0.59 ppm apart, HZ 1000 on both (the run is kept as `lease19/rho-59f4eeb2.out` in
-the data tree). The guests take their clock from one host, so the
+0.59 ppm apart, HZ 1000 on both. The guests take their clock from one host, so the
 reading bounds nothing between two machines, and ρ is the slew limit.
 
 ### How a lost writer is stopped, beside other cluster filesystems
@@ -2210,14 +2273,18 @@ needs. `H2_LEASE=lapse` holds the renewals of a live link,
 `H2_LEASE=outage` powers the peer off, and `H2_THREE=minority` stops the
 relay to both others.
 
-By relay silence, the partition that keeps the socket: silence the
-holder's link; read on the
-holder the time from its last renewal anchor to its shutdown line, which
-must be at most `L` on its clock, and a read after it, `EIO`; read on a
-replica (three masters) that no grant of T+1 is sent before `W` after
-its last renewal; control: the lease test compiled out, under which the
-holder serves reads past `L`. The anchors are printed lines, so the cell
-reads durations on one clock and compares no two.
+By relay silence, the partition that keeps the socket:
+
+- silence the holder's link;
+- read on the holder the time from its last renewal anchor to its shutdown
+  line, which must be at most `L` on its clock, and a read after it, `EIO`;
+- read on a replica (three masters) that no grant of T+1 is sent before `W`
+  after its last renewal;
+- control: the lease test compiled out, under which the holder serves reads
+  past `L`.
+
+The anchors are printed lines, so the cell reads durations on one clock and
+compares no two.
 
 ### Still to read
 
@@ -2250,11 +2317,10 @@ over N members, as built").
 
 ### The archive's obligation and default
 
-Stage 3.1's section 9 (archive `plan-archive-to-8c1fe46.md:2399-2404`): fail-closed writes and
+The archive's section 9: fail-closed writes and
 their errno per mount (the holder's once no majority acknowledges, a
 replica's pass-only mount, the stage-2 shape with `ENOTCONN` for an
-uncached read), and the `EIO` of disagreement re-read. The default
-(archive `plan-archive-to-8c1fe46.md:2473`): a replica's write `EROFS` at the VFS; a holder past
+uncached read), and the `EIO` of disagreement re-read. The default: a replica's write `EROFS` at the VFS; a holder past
 its bound in the shutdown state with `EIO` for reads, writes and
 `fsync`, never 0; `async` and phase 1 `EINVAL`; the stage-2 shape keeps
 `ENOTCONN`.
@@ -2368,25 +2434,28 @@ the non-lease shapes, two local masters with no row among them
 
 ## 10. The cluster note's obligations not placed elsewhere
 
-Stage 3.1's section 10 (archive `plan-archive-to-8c1fe46.md:2405-2414`) lists eight. Each with its
+The archive's section 10 lists eight. Each with its
 answer, where it is decided, and the reading that shows it:
 
-1. **The counter raise.** The mount seeds `pmp->modify_tid` from the
-   root's `modify_tid` plus one (`hammer2_vfsops.c:2252-2253`), and at
-   this tree nothing raises it after; since 3.2.1 each element's attach
-   raises it past the root's block table as well, by compare-and-swap,
-   which rule 1 below reuses. Under the lease only one member issues tids
-   at a time: a replica's frontend writes nothing (section 4) and the
-   pass stamps the replica from the source where it replaces. So the
-   raise is needed once, by the member that wins, before its first
-   write: to its recorded cut plus one (section 7, rule 1), which after
-   section 11's rollback is above every tid on its media. Under M3 the
-   promotion is a remount, which does not reseed (the seed sits in the
-   mount, `hammer2_vfsops.c:2236-2256`), so the raise is an explicit
-   step of the remount's grant path, by compare-and-exchange as the
-   cluster note asks. Reading: the first `modify_tid` the new holder
-   writes, printed, above the cut it was elected at; control: the raise
-   off, and a key written by both lines at one tid.
+1. **The counter raise.** The mount seeds `pmp->modify_tid` from the root's
+   `modify_tid` plus one (`hammer2_vfsops.c:2252-2253`), and at this tree
+   nothing raises it after; since 3.2.1 each element's attach raises it past
+   the root's block table as well, by compare-and-swap, which rule 1 below
+   reuses.
+
+   Under the lease only one member issues tids at a time: a replica's
+   frontend writes nothing (section 4) and the pass stamps the replica from
+   the source where it replaces. So the raise is needed once, by the member
+   that wins, before its first write: to its recorded cut plus one (section
+   7, rule 1), which after section 11's rollback is above every tid on its
+   media.
+
+   Under M3 the promotion is a remount, which does not reseed (the seed sits
+   in the mount, `hammer2_vfsops.c:2236-2256`), so the raise is an explicit
+   step of the remount's grant path, by compare-and-exchange as the cluster
+   note asks. Reading: the first `modify_tid` the new holder writes,
+   printed, above the cut it was elected at; control: the raise off, and a
+   key written by both lines at one tid.
 2. **A replica refuses a source with a lower term**
    (`CLUSTER_PROTOCOL_DESIGN.md:1550-1551`). Section 5: the source is
    named by the term, and a replica whose record is above the source's
@@ -2413,32 +2482,34 @@ answer, where it is decided, and the reading that shows it:
    a protocol and a frontend path of their own. Clients mount at the
    holder (decision A, shape 5). Cost of the decline: a replica host's
    users have read access only, through the holder (section 4, R1).
-6. **The new holder's element as a membership change on a live
-   mount.** On the new holder: the old holder's slot, its source until
-   now, is detached at the grant, since the holder admits no element
-   (section 4); the detach is the existing one under `hammer2_mntlk`.
+6. **The new holder's element as a membership change on a live mount.** On
+   the new holder: the old holder's slot, its source until now, is detached
+   at the grant, since the holder admits no element (section 4); the detach
+   is the existing one under `hammer2_mntlk`.
+
    On the old holder: it is in the shutdown state, and the default of
-   section 7 is unmount and mount again read-only as a replica. The
-   new holder's element registers only once the link is dialed again:
-   the registration work runs when a span arrives or the link comes up
-   (`hammer2_remote_span()`, `hammer2_remote_connected()`) and takes
-   only spans not yet tried (`hammer2_remote_reconcile()`), so a mount
-   after its spans were tried, or a remount to read-only in place, gets
-   none.
-   Row 8's promote cell closes the old holder's device and dials both
-   sides (`cluster-wire.sh` `reopen`); a remount in place left the old
-   holder renewing nothing, and the new holder's term lapsed at its
-   bound (lease23's trial 3). As built by row 8's third increment, a
-   lease member's read-only mount and its read-write to read-only
-   remount call `hammer2_lease_reregister()`: for each local device
-   whose link is open and holds no slot of the PFS, the cluster's
-   spans on that link are marked untried and the link's registration
-   work is queued. A peer sends its spans once, when the link comes
-   up, and an unmount on the other side withdraws none, so the spans
-   are still in the table and only their marks stood in the way. The
-   demote cell drives both routes (`H2_LEASE_DEMOTE=mount` and
-   `remount`), with the retry removed as its control. A demotion with
-   neither an unmount nor a remount is not attempted in P8.
+   section 7 is unmount and mount again read-only as a replica. The new
+   holder's element registers only once the link is dialed again: the
+   registration work runs when a span arrives or the link comes up
+   (`hammer2_remote_span()`, `hammer2_remote_connected()`) and takes only
+   spans not yet tried (`hammer2_remote_reconcile()`), so a mount after its
+   spans were tried, or a remount to read-only in place, gets none.
+
+   Row 8's promote cell closes the old holder's device and dials both sides
+   (`cluster-wire.sh` `reopen`); a remount in place left the old holder
+   renewing nothing, and the new holder's term lapsed at its bound
+   (lease23's trial 3). As built by row 8's third increment, a lease
+   member's read-only mount and its read-write to read-only remount call
+   `hammer2_lease_reregister()`: for each local device whose link is open
+   and holds no slot of the PFS, the cluster's spans on that link are marked
+   untried and the link's registration work is queued.
+
+   A peer sends its spans once, when the link comes up, and an unmount on
+   the other side withdraws none, so the spans are still in the table and
+   only their marks stood in the way. The demote cell drives both routes
+   (`H2_LEASE_DEMOTE=mount` and `remount`), with the retry removed as its
+   control. A demotion with neither an unmount nor a remount is not
+   attempted in P8.
 7. **How modifying commands serialize against the inode dependency.**
    The server takes no inode dependency, because one taken across hosts
    forms a cycle (`CLUSTER_PROTOCOL_DESIGN.md:979-991`). The lease's
@@ -2476,7 +2547,7 @@ answer, where it is decided, and the reading that shows it:
 
 ### The archive's obligation
 
-Stage 3.1's section 11 (archive `plan-archive-to-8c1fe46.md:2415-2419`): a replica whose last pass
+The archive's section 11: a replica whose last pass
 did not verify (kept target, a level from an older verification, the
 element written in place) either rolls back to its target or refuses
 election until verified, and the fork-and-swap `DEFER` is re-read under
@@ -2500,12 +2571,11 @@ it.
   but the replica's root tid differs, the thread runs the live pass
   against the source's live tree (`:1356-1394`), with no target and no
   snapshot of the source. Its comment says it acts on no inode. N8c's
-  first batch read it acting: in the prune arm at `c9d2a7e9`, B's log
-  (`fixtures/wire-run-20261206-232912-b.klog`) has the idle stamp at
+  first batch read it acting: in the prune arm at `c9d2a7e9`, B's log has the idle stamp at
   57.50 s, its root scan ending `acted 26270 failed 1` at 58.42 s, then
   `syncthr: update inode` and `sync_insert` lines to 60.08 s, all
   before the next snapshot pass at 66.20 s, which the harness read as
-  `round 1 acted 0` (`lever2/n8c-prune-debug-b5111aa6.out`, B pass 2).
+  `round 1 acted 0`.
   So a replica can hold content written in place from a moving source
   with no rollback point and no verdict. Under the lease
   the holder writes continuously, and this path is S10 (immutable
@@ -2563,18 +2633,18 @@ Two answers, as the archive frames them, and a third:
   as the holder is exactly a consumer that reads it directly, so the
   `DEFER`'s trigger fires under the lease if P2 is chosen. It changes
   the carried core where the element's root is installed.
-- **(P3) Roll back by a pass from the target.** The member runs one
-  snapshot pass with its own target as the source, on its own device:
-  the local pass already takes a source snapshot on the source element's
-  device, and here source and target are on the same device. It
-  overwrites the live element to equal the target, verifies, and leaves
-  the element at the recorded cut. No root swap, no new primitive; its
-  cost is one pass at promotion, unpruned since the generation of the
-  last verified pass belongs to the old holder's term, and comparing
-  every inode: the unfinished pass replaced inode meta at tid 0 and the
-  flush raised inodes to their newest copied child, so an inode can
-  read equal to the target's while holding the later snapshot's meta
-  and keys (the record's entry "A restarted slave kept a key under an inode that read as its master's").
+- **(P3) Roll back by a pass from the target.** The member runs one snapshot
+  pass with its own target as the source, on its own device: the local pass
+  already takes a source snapshot on the source element's device, and here
+  source and target are on the same device. It overwrites the live element
+  to equal the target, verifies, and leaves the element at the recorded cut.
+  No root swap, no new primitive; its cost is one pass at promotion,
+  unpruned since the generation of the last verified pass belongs to the old
+  holder's term, and comparing every inode: the unfinished pass replaced
+  inode meta at tid 0 and the flush raised inodes to their newest copied
+  child, so an inode can read equal to the target's while holding the later
+  snapshot's meta and keys (the record's entry "A restarted slave kept a key
+  under an inode that read as its master's").
 
 Lean: P3, run between the grant and the first write: under M3
 (section 4) the read-write mount's wait covers it, before the counter
@@ -2584,42 +2654,48 @@ the pass's first write and the target's name reaching the media, which
 `:1520-1531` says the sync after the target's creation prevents): such a
 member is not a candidate.
 
-As built by row 8's second increment (1.0.165). A mount's election that
-won its term, where the element's device lists `<label>.h2sync-tgt`,
-calls `hammer2_lease_rollback()` before the held rows: it raises the
-transaction id past the element root's newest, sets the PFS's rollback
-ticket and slot, signals the slot's thread and waits on a queue of its
-own with `hammer2_mntlk` let go, bounded by `lease_p3_ms` (60 s), finding
-the PFS again by cluster id and ticket at each wake. The thread's
-`hammer2_sync_pass_p3()` runs ahead of the holder's skip: it names the
-target directly, which settles this section's first item to read, and
-runs `hammer2_sync_pass()` rounds from it with every keep arm off, an
-inode the element changed at or past the recorded cut compared, and a
-key at or past the cut replaced, until a round acts on nothing. A pass
-already running on that slot ends at its next round. Verified, the
-election deletes the target under the lock, writes held, commits, and
-raises the id past the larger of the recorded cut and the root (rule 1)
-before it clears the mount's read-only state; a rollback timed out,
-refused or unverified answers `EBUSY` (`EIO` where the device failed)
-and the remount fails. A credited
-verdict deletes the target before it records its level (M1', `(m1')` of
-the design reading), and a refused delete withholds the credit, so no
-header carries a cut beside a target taken below it. An election that
-runs between that delete and the level finds no target and asks no
-rollback; the level then reads the member as the holder, under the
-volume data lock the held record was written under, and is refused
-`ESTALE`, which withholds the pass's commit and `VERIFIED` as well. The
-first build wrote that level over the held record, a holder whose own
-media said it held nothing; the cell's `level` arm holds the pass in that
-window (`sync_level_hold_ms`). When this was built a replica of two was
-elected only when the holder's record was lost, a replaced device: the
-compare runs `data_term`, `held` and the cut, only a replica's level
-clears `held`, and `REMOTE_DEL` refuses a member's last row while it
-holds a term. Since 1.0.173 a holder remounted read-only also marks its
-record released, and the replica is then elected with that record whole
-(section 13, "The planned handover, as built"). The cell models the replaced device with the
-debug build's `lease_rec_lost`, which answers each lease command with a
-zero record.
+As built by row 8's second increment (1.0.165).
+
+A mount's election that won its term, where the element's device lists
+`<label>.h2sync-tgt`, calls `hammer2_lease_rollback()` before the held rows:
+it raises the transaction id past the element root's newest, sets the PFS's
+rollback ticket and slot, signals the slot's thread and waits on a queue of
+its own with `hammer2_mntlk` let go, bounded by `lease_p3_ms` (60 s),
+finding the PFS again by cluster id and ticket at each wake.
+
+The thread's `hammer2_sync_pass_p3()` runs ahead of the holder's skip: it
+names the target directly, which settles this section's first item to read,
+and runs `hammer2_sync_pass()` rounds from it with every keep arm off, an
+inode the element changed at or past the recorded cut compared, and a key at
+or past the cut replaced, until a round acts on nothing. A pass already
+running on that slot ends at its next round.
+
+Verified, the election deletes the target under the lock, writes held,
+commits, and raises the id past the larger of the recorded cut and the root
+(rule 1) before it clears the mount's read-only state; a rollback timed out,
+refused or unverified answers `EBUSY` (`EIO` where the device failed) and
+the remount fails. A credited verdict deletes the target before it records
+its level (M1', `(m1')` of the design reading), and a refused delete
+withholds the credit, so no header carries a cut beside a target taken below
+it.
+
+An election that runs between that delete and the level finds no target and
+asks no rollback; the level then reads the member as the holder, under the
+volume data lock the held record was written under, and is refused `ESTALE`,
+which withholds the pass's commit and `VERIFIED` as well. The first build
+wrote that level over the held record, a holder whose own media said it held
+nothing; the cell's `level` arm holds the pass in that window
+(`sync_level_hold_ms`).
+
+When this was built a replica of two was elected only when the holder's
+record was lost, a replaced device: the compare runs `data_term`, `held` and
+the cut, only a replica's level clears `held`, and `REMOTE_DEL` refuses a
+member's last row while it holds a term. Since 1.0.173 a holder remounted
+read-only also marks its record released, and the replica is then elected
+with that record whole (section 13, "The planned handover, as built").
+
+The cell models the replaced device with the debug build's `lease_rec_lost`,
+which answers each lease command with a zero record.
 
 The target of the next pass is taken at the verdict, between the level and
 the commit (`hammer2_sync_tgt_next()`), so that one header carries the
@@ -2674,11 +2750,11 @@ cases.
 
 ### The archive's obligation
 
-Stage 3.1's section 12 (archive `plan-archive-to-8c1fe46.md:2425-2430`): node-type authorization
+The archive's section 12: node-type authorization
 for the lease commands, `link_verifier` and the abandoned-state rule,
 `REMOTE_DEL` as a membership change made a protocol operation, and
 where the term lives against `REMOTE_ADD`, which copies a whole row
-from userland and so could reset a term. Default 12 (archive `plan-archive-to-8c1fe46.md:2474`).
+from userland and so could reset a term. Default 12.
 
 "The abandoned-state rule" is the security table's freshness row as it
 read before `b442a697` ("a reply after its request aborted matches the
@@ -2739,7 +2815,7 @@ cluster on a network he trusts without keys.
 A1 has a harness cost the archive's 3.2.10 shows: most cells run under
 the plaintext relay because `h2loop`'s knobs act on parsed frames and
 TLS hides them ("one cell per class repeated over TLS as a function
-check, the rest under the plaintext relay", archive `plan-archive-to-8c1fe46.md:2692-2693`). Under
+check, the rest under the plaintext relay"). Under
 A1 every lease command in those cells is refused. Two ways through: a
 `HAMMER2_LOCKDEBUG` knob admitting lease commands on a plaintext link,
 which the A1 control then also reads (refused with the knob off); or a
@@ -2799,16 +2875,15 @@ term in the rows (section 2's (a1)):
   volume header's row read back unchanged after the refusal, and the
   add-delete-add sequence that would reset the term refused at the
   delete.
-- **delete of a row the holder's own term depends on** (the holder's
-  rows name its replicas) is the membership change decision B made
-  local; under the lease the holder's majority is counted over the
-  enabled rows at the term's grant, carried in the grant, and a row
-  deleted mid-term changes nothing until the next term, which then
-  needs a majority of the new set. That is the joint-consensus problem in
-  its smallest form, and P8 takes the smallest answer: membership
-  changes only between terms, by a handover that carries the new set.
-  As built nothing carries the set: rows are the operator's, and section
-  17 has what the driver checks and what it cannot.
+- **delete of a row the holder's own term depends on** (the holder's rows
+  name its replicas) is the membership change decision B made local; under
+  the lease the holder's majority is counted over the enabled rows at the
+  term's grant, carried in the grant, and a row deleted mid-term changes
+  nothing until the next term, which then needs a majority of the new set.
+  That is the joint-consensus problem in its smallest form, and P8 takes the
+  smallest answer: membership changes only between terms, by a handover that
+  carries the new set. As built nothing carries the set: rows are the
+  operator's, and section 17 has what the driver checks and what it cannot.
 
 ### One vote per member, by what the link proved
 
@@ -2848,7 +2923,7 @@ control (section 15) that counts one member's two links once.
 
 ## 13. The failure matrix under the lease
 
-Stage 3.1's section 13 (archive `plan-archive-to-8c1fe46.md:2431-2445`): each cell with the state
+The archive's section 13: each cell with the state
 model's five fields (`HAMMER2_CLUSTER_STATE_MODEL.md:247-253`), its
 topology, fault placement and instrument; the lease messages under the
 state model's network faults; C5, C6 and C11 measured absent; each
@@ -2859,8 +2934,7 @@ replica's wait (section 8), "level" the record's `(data_term, held,
 cut)`.
 
 The instrument is one for every cell, so it is named once here rather
-than in a column: the lease harness, whose form the checkpoint decides
-(archive `plan-archive-to-8c1fe46.md:2571-2573`), on `h2loop`'s relay for every network fault.
+than in a column: the lease harness, whose form the checkpoint decides, on `h2loop`'s relay for every network fault.
 Each column has its reading. The final logical tree: each member's
 image read on the host after the cell, file fingerprints compared and
 `fsck_hammer2` run on every image. The authoritative set: each member's
@@ -2906,36 +2980,42 @@ with `h2loop`'s existing knobs where they exist:
 | replayed | under TLS (section 12, A1) a replayed record fails its integrity check | the link ends; nothing counted |
 | delivered after a peer restart | a restarted holder asks for a new term (section 3), so a frame naming its old term is refused by its term | S2 |
 
-As built, the table splits by who can produce the fault. The link is
-one TCP connection under TLS, so a packet the network loses, repeats or
-reorders reaches the reader late and in order, and nothing else about
-it reaches the reader. `H2_WIRE_DELAY=<ms>` beside `H2_WIRE_TLS=1` makes
-that lateness: the relay holds each read up to that long and passes none
-before an earlier one. A record repeated or altered on the way fails its
-integrity check and ends the link, which `H2_LEASE_RELINK=replay` and
-`=flip` drive with one record each, read by the kernel's own count of
-records it could not decrypt; the rest of that cell is the hang-up's. A
-frame that is well formed and says the wrong thing can come only from
-the peer itself: `cluster-dmsg.sh`'s lease mode asks for a granted term
-again, for one out of range and with a record far ahead, from a program
-that speaks the protocol. A `VERIFIED` that comes twice credits nothing
-new: `hammer2_lease_credit()` keeps one slot per `pfs_fsid`, and the
-second carries the ticket the slot already holds, or finds the snapshot
-gone and is not counted. A link that ends is `relink`'s and `outage`'s.
+As built, the table splits by who can produce the fault. The link is one TCP
+connection under TLS, so a packet the network loses, repeats or reorders
+reaches the reader late and in order, and nothing else about it reaches the
+reader.
+
+`H2_WIRE_DELAY=<ms>` beside `H2_WIRE_TLS=1` makes that lateness: the relay
+holds each read up to that long and passes none before an earlier one. A
+record repeated or altered on the way fails its integrity check and ends the
+link, which `H2_LEASE_RELINK=replay` and `=flip` drive with one record each,
+read by the kernel's own count of records it could not decrypt; the rest of
+that cell is the hang-up's.
+
+A frame that is well formed and says the wrong thing can come only from the
+peer itself: `cluster-dmsg.sh`'s lease mode asks for a granted term again,
+for one out of range and with a record far ahead, from a program that speaks
+the protocol. A `VERIFIED` that comes twice credits nothing new:
+`hammer2_lease_credit()` keeps one slot per `pfs_fsid`, and the second
+carries the ticket the slot already holds, or finds the snapshot gone and is
+not counted. A link that ends is `relink`'s and `outage`'s.
 
 ### C5, C6 and C11, measured absent
 
-C5 (the carried inode sync writing a demoted holder's inode back whole),
-C6 (a check after every element's storage function), C11: each is read
-by a cell that would show it if it arose: C5 by `stale_rejoin` with a
-writer holding a descriptor across the demotion, its inode left
-`MODIFIED` when H's bound ran out and the state was set, so the carried
-sync writes it on H after the state, while H is cut off; the reading, after H returns and its
-demotion pass verifies, is that inode on H equal to W's, C6 by the `replica`
-cell, whose reader finds no element left once L's is detached. C11 does
-not arise: `hammer2_xop_inode_create()` reads the parent of the host that
-runs it, and no peer can ask for it, since a modifying descriptor is served
-to nobody.
+C5 (the carried inode sync writing a demoted holder's inode back whole), C6
+(a check after every element's storage function) and C11 are each read by a
+cell that would show it if it arose.
+
+C5 is read by `stale_rejoin`, with a writer holding a descriptor across the
+demotion. Its inode is left `MODIFIED` when H's bound runs out and the state
+is set, so the carried sync writes it on H after the state, while H is cut
+off. The reading, after H returns and its demotion pass verifies, is that
+inode on H equal to W's.
+
+C6 is read by the `replica` cell, whose reader finds no element left once
+L's is detached. C11 does not arise: `hammer2_xop_inode_create()` reads the
+parent of the host that runs it, and no peer can ask for it, since a
+modifying descriptor is served to nobody.
 
 ### The state model's required scenarios
 
@@ -2963,23 +3043,26 @@ to nobody.
 
 ### The election cut, as built
 
-`fail_lease_at=<phase>` is a `HAMMER2_LOCKDEBUG` parameter naming
-`prepare`, `persist` or `grant`. The next election to reach that phase
-prints its term, clears the parameter and holds 120 s, and the harness
-(`cluster-wire.sh H2_LEASE=elcut`, `H2_LEASE_ELCUT=<phase>`) cuts the
-candidate's power inside the hold, boots it again with its TLS key and
-dials, and reads both images on the host before the recovery. The
-candidate is L, not H as this section first had it. When the cell was
+`fail_lease_at=<phase>` is a `HAMMER2_LOCKDEBUG` parameter naming `prepare`,
+`persist` or `grant`. The next election to reach that phase prints its term,
+clears the parameter and holds 120 s, and the harness (`cluster-wire.sh
+H2_LEASE=elcut`, `H2_LEASE_ELCUT=<phase>`) cuts the candidate's power inside
+the hold, boots it again with its TLS key and dials, and reads both images
+on the host before the recovery.
+
+The candidate is L, not H as this section first had it. When the cell was
 built (1.0.167) a remount to read-only left L's record held, which
 `hammer2_lease_cmp()` ranks first at one data term, so H's election ended
 "another member leads" after its gather and never reached persist. Since
 1.0.173 that remount releases the record and blocks nobody, and the cell
-keeps L. `grant` fires only once a majority's grants are
-counted, so an attempt a promise refuses leaves it set for the retry.
-The control is `H2_LEASE_ELCUT=alone`: L's election held after its gather
-(`lease_elect_hold_ms`) while the relay hangs the pair up, so L's own
-grant is the only one and the remount is refused "no majority granted
-the term"; the module without the majority test elects L at one vote.
+keeps L.
+
+`grant` fires only once a majority's grants are counted, so an attempt a
+promise refuses leaves it set for the retry. The control is
+`H2_LEASE_ELCUT=alone`: L's election held after its gather
+(`lease_elect_hold_ms`) while the relay hangs the pair up, so L's own grant
+is the only one and the remount is refused "no majority granted the term";
+the module without the majority test elects L at one vote.
 
 ### The acknowledgment cut, as built
 
@@ -3033,14 +3116,14 @@ one the candidate asked for where that was already granted, and after the
 wait section 8 gives a promise. The candidate, booted, is refused and
 rejoins by the demotion pass.
 
-These cells found a fault that two masters could not show. A member grants
-a vote by committing its own rows, and one asked for its vote after it
-had let its old source go had no element but its own; its sync counted two
-masters of its own accord and recorded an `ENOTCONN`, which the first
-`fsync` after its own election then answered, for a file that was on its
-media and on the third member's. A frontend XOP carries the rule itself
-now (`HAMMER2_CLUSTER_LEASEONE`), where the rule had been read off a slot
-the XOP left out.
+These cells found a fault that two masters could not show. A member grants a
+vote by committing its own rows, and one asked for its vote after it had let
+its old source go had no element but its own; its sync counted two masters
+of its own accord and recorded an `ENOTCONN`, which the first `fsync` after
+its own election then answered, for a file that was on its media and on the
+third member's. A frontend XOP carries the rule itself now
+(`HAMMER2_CLUSTER_LEASEONE`), where the rule had been read off a slot the
+XOP left out.
 
 ### The reconnect, as built
 
@@ -3145,7 +3228,7 @@ would let a SLAVE follow one that was removed from a lease.
 
 ## 14. The handoff's "must distinguish" list
 
-Stage 3.1's section 14 (archive `plan-archive-to-8c1fe46.md:2446-2451`): each item of
+The archive's section 14: each item of
 `HAMMER2_AGENT_HANDOFF.md:470-481`, one line, the cell that tells it
 apart or out of P8 with the reason. The cells named are the archive's
 cell map as section 13 confirms or corrects it.
@@ -3199,7 +3282,7 @@ written the same names with other bytes, the two images hold one tree.
 
 ## 15. One negative control per mechanism
 
-Stage 3.1's section 15 (archive `plan-archive-to-8c1fe46.md:2452`): one control per mechanism,
+The archive's section 15: one control per mechanism,
 placed where the mechanism executes. Each control is a scratch build or
 a `HAMMER2_LOCKDEBUG` knob that removes the mechanism at its own line,
 and the cell named must then fail on the check named and on no other.
@@ -3280,13 +3363,13 @@ of the table above could not run as written, and stand as follows:
 | 10 | the two-master cells | stands, as section 13 writes them, with the lease expiry cell from 8c; the healthy cell's SLAVE arm (section 14) moves to stage 4, which has the third host a SLAVE needs. Built: the acknowledgment cut (1.0.170), the holder's media failure (1.0.171), the client's cut and the reconnect (1.0.172), the planned handover (1.0.173), the outage and the stale writer (1.0.174, with stage 4's first increment), a late link, a record repeated or altered, and the demotion pass cut (1.0.175) and starved (written at 1.0.175, where it failed; passed since 1.0.178) | 13, 14 |
 | 11 | record, rows, matrix rows | stands | |
 
-Order: 1, 2, 3, 4, 4b, 5, 6, 7, 8c, 7b, 8, 9, 10, 11. 8c moves ahead of
-7b and 8 because both need the bound: 7b's credited pass writes a cut
-under the term, lowering nothing, and 8's shutdown is entered by the bound. 7b stays
-after N8d in any order. 7 before 8c is safe in stage 3.2 because with
-two masters the majority is both: no term changes without the holder's
-own grant, so no second holder can exist while 7 runs without a bound.
-Stage 4's three masters do not start before 8c.
+Order: 1, 2, 3, 4, 4b, 5, 6, 7, 8c, 7b, 8, 9, 10, 11. 8c moves ahead of 7b
+and 8 because both need the bound: 7b's credited pass writes a cut under the
+term, lowering nothing, and 8's shutdown is entered by the bound. 7b stays
+after N8d in any order. 7 before 8c is safe in stage 3.2 because with two
+masters the majority is both: no term changes without the holder's own
+grant, so no second holder can exist while 7 runs without a bound. Stage 4's
+three masters do not start before 8c.
 
 ### Stage 4, three masters
 
@@ -3320,11 +3403,10 @@ through it.
 
 ### The archive's obligation and default
 
-Stage 3.1's section 17 (archive `plan-archive-to-8c1fe46.md:2454-2459`): a device has one message
+The archive's section 17: a device has one message
 interface (`hammer2.h:1068` at this tree, `kdmsg_iocom_t iocom`) and a
 reconnect replaces its descriptor, so three masters need more than one
-connection per device or a hub that forwards spans over one. Default 17
-(archive `plan-archive-to-8c1fe46.md:2476`): a hub, DragonFly's own `hammer2 service` shape, grown
+connection per device or a hub that forwards spans over one. Default 17: a hub, DragonFly's own `hammer2 service` shape, grown
 in P8 from `h2loop`'s relay mode to N peers as a test forwarder, the
 kernel detecting a duplicate registration by `pfs_fsid` (stage 4.2); a
 production forwarder out of scope; more than one iocom per device
@@ -3412,16 +3494,15 @@ Counted before stage 4 began, it is this. The carried message core,
 `hammer2_iocom.c` and 36 functions of `hammer2_remote.c`, both the
 port's own files.
 
-H1 needs most of the same split. Under a hub one link carries two
-replicas, so the renewal record, the ping and the snapshot list become
-per member and are found by circuit. H1 then adds what H3 does not need:
-every request sent under its span's transaction, a liveness per member
-that the hub's own answer cannot stand in for, an identity other than
-the link's key wherever a vote or a renewal is counted, and a forwarder
-of N peers that ends TLS and is a test tool by its own text, so that no
-three-member cluster could be run by a user. H3 keeps section 12's one
-key, one vote, one link as it is, keeps every link's TLS end to end, and
-is run by the dialer that ships.
+H1 needs most of the same split. Under a hub one link carries two replicas,
+so the renewal record, the ping and the snapshot list become per member and
+are found by circuit. H1 then adds what H3 does not need: every request sent
+under its span's transaction, a liveness per member that the hub's own
+answer cannot stand in for, an identity other than the link's key wherever a
+vote or a renewal is counted, and a forwarder of N peers that ends TLS and
+is a test tool by its own text, so that no three-member cluster could be run
+by a user. H3 keeps section 12's one key, one vote, one link as it is, keeps
+every link's TLS end to end, and is run by the dialer that ships.
 
 So H3 is ruled: one connection per other member, no forwarder, nothing
 between two members in the trust base.
@@ -3521,22 +3602,24 @@ tries for up to a second, gives up at once when told to stop, and after a
 refusal runs its next pass without the poll (`hammer2_sync_mntlk()`).
 
 Nor may a thread hold the lock while it waits for another host. A master
-serves a snapshot request under its own mount lock, and up to 1.0.181 a
-pass asked under its. Two hosts that each held one lease and copied the
-other's cluster could ask at once, and then each request stood at a lock
-the other pass held, until the 10 s bound failed both. The KASAN run of
-this cell read an `fsync` of 21.6 s from it. The pass now lets the lock go
-to ask and takes it again to register the snapshot
-(`hammer2_sync_snap_remote()`). The slot, the holder and the lease record
-may have changed in between: each is read again, and a snapshot that no
-longer serves the pass is given back. The snapshot's delete goes over the
-link too, so every end of a pass sends it with the lock let go, and a
-caller that must keep the lock sends none: the master drops what is left
-at the link's end or at the next request. Two busy hosts seldom meet, since
-a pass of one cannot end while the other holds its lock. The cell freezes
-the sync threads of both writers, thaws them together and holds each first
-pass 3 s at its request (`snapreq_hold_ms`); its control keeps the lock over
-the wait.
+serves a snapshot request under its own mount lock, and up to 1.0.181 a pass
+asked under its. Two hosts that each held one lease and copied the other's
+cluster could ask at once, and then each request stood at a lock the other
+pass held, until the 10 s bound failed both. The KASAN run of this cell read
+an `fsync` of 21.6 s from it.
+
+The pass now lets the lock go to ask and takes it again to register the
+snapshot (`hammer2_sync_snap_remote()`). The slot, the holder and the lease
+record may have changed in between: each is read again, and a snapshot that
+no longer serves the pass is given back. The snapshot's delete goes over the
+link too, so every end of a pass sends it with the lock let go, and a caller
+that must keep the lock sends none: the master drops what is left at the
+link's end or at the next request.
+
+Two busy hosts seldom meet, since a pass of one cannot end while the other
+holds its lock. The cell freezes the sync threads of both writers, thaws
+them together and holds each first pass 3 s at its request
+(`snapreq_hold_ms`); its control keeps the lock over the wait.
 
 ### The lease over N members, as built
 
@@ -3600,27 +3683,32 @@ A third member breaks eight things two could not show, and each has a rule:
    `key_end`, and a voter whose rows say another number grants nothing.
    Zero, from a version before the count was sent, reads as two.
 
-The replica's source is the holder, and with three members the other
-element on a link need not be it. A replica registers the member that
-answers it holds the term now (`LEASEREC` with `key_beg` 2), in no earlier
-term than its own tree is of, and while it has none
-asks every link again at each poll, and once as it lets go of a source
-whose term went, in a pass, at a renewal or, for a SLAVE, in its idle test. A holder's first hint often comes ahead of its slot, and
-is what shows the old source to hold nothing; a registration that finds a
-hint not yet answered runs the pass it asked for. Up to 1.0.181 both were
-left to the thread's poll, and a member copied nothing from a new holder
-for up to 10 s. One that has granted a term asks at
-once, and each tenth of the bound after, until the asker holds it: a
+The replica's source is the holder, and with three members the other element
+on a link need not be it.
+
+A replica registers the member that answers it holds the term now
+(`LEASEREC` with `key_beg` 2), in no earlier term than its own tree is of,
+and while it has none asks every link again at each poll, and once as it
+lets go of a source whose term went, in a pass, at a renewal or, for a
+SLAVE, in its idle test. A holder's first hint often comes ahead of its
+slot, and is what shows the old source to hold nothing; a registration that
+finds a hint not yet answered runs the pass it asked for.
+
+Up to 1.0.181 both were left to the thread's poll, and a member copied
+nothing from a new holder for up to 10 s. One that has granted a term asks
+at once, and each tenth of the bound after, until the asker holds it: a
 renewal goes to a registered source alone, so of two members a candidate
 that the other one's record leads has no renewal while it rolls back. It
-asks for the term again where that took more than half the bound. A holder may let its term go between two passes, so a snapshot's
-reply also carries the term its source held as it was taken and that
-holder's `C_w`, both read under the hold of `hammer2_mntlk` that took it. A
-pass from a source that holds nothing, or an older term than the replica's
-rows, copies nothing and drops the element. The level is recorded only
-while the rows still name that term, and the first pass in a term runs rule
-2 at `C_w` with every inode compared, on every member and not the demoted
-holder alone (section 7).
+asks for the term again where that took more than half the bound.
+
+A holder may let its term go between two passes, so a snapshot's reply also
+carries the term its source held as it was taken and that holder's `C_w`,
+both read under the hold of `hammer2_mntlk` that took it. A pass from a
+source that holds nothing, or an older term than the replica's rows, copies
+nothing and drops the element. The level is recorded only while the rows
+still name that term, and the first pass in a term runs rule 2 at `C_w` with
+every inode compared, on every member and not the demoted holder alone
+(section 7).
 
 Among two, a question carries the asker's term and raises the member asked,
 in full if the term was won and to one short of it if not (section 3, rule
@@ -3632,21 +3720,23 @@ raises, which is how a member that lags catches up.
 
 A member can still hold rows that name a term nobody won: a candidate that
 granted it to itself and was refused, a member that granted it to one that
-then failed, or one that read it in a gather. A pass from an older term
-than the rows copies nothing, so up to 1.0.181 such a member copied nothing
-until a later term was won, which on a healthy cluster is never. It now
-follows the holder it finds, and its rows step down to that holder's term
-(`hammer2_lease_follow()`). What allows it is the holder's own answer that
-it serves: it serves while `need` others' renewals to it are fresh, each of
-those promises for W to grant no other member, and a majority for the later
-term would have needed one of them. So the later term was won by nobody,
-and cannot be won now with the votes it had. A member that promised another
-one steps down only once that promise has run out, and one that granted a
-term after it asked, or read of a later one, asks again: the answer it holds
-may be older than a new holder's term. The rows never go below the term of the
-member's own tree. The step waits for no commit: after a power cut the media
-may name the later term again, and the device's setup is then a promise that
-holds the member back for W.
+then failed, or one that read it in a gather. A pass from an older term than
+the rows copies nothing, so up to 1.0.181 such a member copied nothing until
+a later term was won, which on a healthy cluster is never.
+
+It now follows the holder it finds, and its rows step down to that holder's
+term (`hammer2_lease_follow()`). What allows it is the holder's own answer
+that it serves: it serves while `need` others' renewals to it are fresh,
+each of those promises for W to grant no other member, and a majority for
+the later term would have needed one of them. So the later term was won by
+nobody, and cannot be won now with the votes it had.
+
+A member that promised another one steps down only once that promise has run
+out, and one that granted a term after it asked, or read of a later one,
+asks again: the answer it holds may be older than a new holder's term. The
+rows never go below the term of the member's own tree. The step waits for no
+commit: after a power cut the media may name the later term again, and the
+device's setup is then a promise that holds the member back for W.
 
 The election model (40,000 walks each, three members and five) finds no two
 writers and no lost acknowledgment with the step in it. With the holder's
@@ -3679,22 +3769,26 @@ If the releasing host goes away before the election, the candidate waits
 that promise out.
 
 All of it rests on two things a member's device must do. It keeps what it
-acknowledged once a cache flush returned, and its media never goes back
-in time. A member that loses either has forgotten a grant or an
-acknowledged write and votes all the same. One restored from an image of
-an earlier term never wins, since the voters lead it, but its own vote can
-elect a member that lacks the write it forgot. One restored from an image
-taken while it held the cluster's last term does win: its record says held,
-which ranks above a replica's cut (section 3), and the others then copy its
-older tree over writes they acknowledged. The voters cannot tell it from a
-holder that lost its power. The cut a replica records is a transaction id
-the holder draws after the commit its snapshot copies, so a holder's own
-media may name nothing as late, and a test of the candidate's newest id
-against that cut would refuse a sound holder after a power cut. To tell the
-two apart each replica would have to record how far the holder's media had
-come at its last pass, which the record has no room for. So a disk is not
-put back under a member: the operator takes the member out and adds it
-blank (doc/USER_GUIDE.md).
+acknowledged once a cache flush returned, and its media never goes back in
+time. A member that loses either has forgotten a grant or an acknowledged
+write and votes all the same.
+
+One restored from an image of an earlier term never wins, since the voters
+lead it, but its own vote can elect a member that lacks the write it forgot.
+
+One restored from an image taken while it held the cluster's last term does
+win: its record says held, which ranks above a replica's cut (section 3),
+and the others then copy its older tree over writes they acknowledged. The
+voters cannot tell it from a holder that lost its power. The cut a replica
+records is a transaction id the holder draws after the commit its snapshot
+copies, so a holder's own media may name nothing as late, and a test of the
+candidate's newest id against that cut would refuse a sound holder after a
+power cut.
+
+To tell the two apart each replica would have to record how far the holder's
+media had come at its last pass, which the record has no room for. So a disk
+is not put back under a member: the operator takes the member out and adds
+it blank (doc/USER_GUIDE.md).
 
 #### Leaving and replacing, as built
 
@@ -3737,19 +3831,18 @@ delete was refused before it):
   `EBUSY`.
 - A voter whose rows count another number of members than the candidate's
   grants nothing (rule 8).
-- A replica of two copies the other member only while that one holds a
-  term, as a replica among more does, and registers it only where its own
-  record does not lead that one's: data term, held, then cut, a tie
-  registered. Two members that hold one tree go on answering each other
-  across a handover. A member that leads has no source until the other
-  has taken a term, and its reads answer `ENOTCONN`. Until 1.0.182 the
-  other member was registered and copied whatever it held. A blank member
-  in a lost holder's place was then the source of the one member that had
-  the acknowledged writes, whose reads found no such file; a member that
-  ended its term with writes of its own read the older tree; and a copy
-  of a member that had let its term go was recorded at a cut above the
-  one it let go at, so that member was refused the next
-  (`H2_THREE=replace`, `leave`).
+- A replica of two copies the other member only while that one holds a term,
+  as a replica among more does, and registers it only where its own record
+  does not lead that one's: data term, held, then cut, a tie registered. Two
+  members that hold one tree go on answering each other across a handover. A
+  member that leads has no source until the other has taken a term, and its
+  reads answer `ENOTCONN`. Until 1.0.182 the other member was registered and
+  copied whatever it held. A blank member in a lost holder's place was then
+  the source of the one member that had the acknowledged writes, whose reads
+  found no such file; a member that ended its term with writes of its own
+  read the older tree; and a copy of a member that had let its term go was
+  recorded at a cut above the one it let go at, so that member was refused
+  the next (`H2_THREE=replace`, `leave`).
 
 What it cannot check: rows count members and name none, so two devices
 that agree on the number may mean different members. With C replaced by D
@@ -3790,25 +3883,29 @@ So the steps are the operator's, one member at a time:
    leads nothing. One whose term lapsed refuses the remount and is
    unmounted first.
 
-A member that left keeps its tree and is a cluster of one. A read-only
-mount reads its own element. A read-write mount elects it alone, at a term
-past the last it granted, once the promise it last made has run out; the
-election puts an unfinished pass back as any other does, and its `fsync`
-waits for nobody. It does not come back: the term and the record it writes
-alone may lead the cluster's, and would put its tree over writes the
-others acknowledged. To serve that cluster again, its PFS is deleted, its
-rows after it, and a blank one is added as a new member. Of a last
-survivor that is the only copy, so it keeps the cluster and takes new
-members instead (step 4), or leaves and goes on alone, and a cluster made
-later is made around a snapshot of it. That the others are lost is the
-operator's word: two members told so of each other are two writers of two trees. The
-holder leaves from a read-only mount, and its last MASTER row is not
-turned, `EBUSY`, while the PFS holds a term. A peer's renewal is admitted by the link's
-key and not by a row, so a holder that left would keep its term, and no
-write of it could be acknowledged again.
-`H2_THREE=leave` reads this, with the leaving member cut inside a pass, a
-holder that tries to leave, and one of two members replaced beside the
-writer; `H2_THREE=replace` has the writer itself replaced.
+A member that left keeps its tree and is a cluster of one. A read-only mount
+reads its own element.
+
+A read-write mount elects it alone, at a term past the last it granted, once
+the promise it last made has run out; the election puts an unfinished pass
+back as any other does, and its `fsync` waits for nobody. It does not come
+back: the term and the record it writes alone may lead the cluster's, and
+would put its tree over writes the others acknowledged. To serve that
+cluster again, its PFS is deleted, its rows after it, and a blank one is
+added as a new member.
+
+Of a last survivor that is the only copy, so it keeps the cluster and takes
+new members instead (step 4), or leaves and goes on alone, and a cluster
+made later is made around a snapshot of it. That the others are lost is the
+operator's word: two members told so of each other are two writers of two
+trees. The holder leaves from a read-only mount, and its last MASTER row is
+not turned, `EBUSY`, while the PFS holds a term.
+
+A peer's renewal is admitted by the link's key and not by a row, so a holder
+that left would keep its term, and no write of it could be acknowledged
+again. `H2_THREE=leave` reads this, with the leaving member cut inside a
+pass, a holder that tries to leave, and one of two members replaced beside
+the writer; `H2_THREE=replace` has the writer itself replaced.
 
 One operation that carries the member set in the term, as Raft's joint
 configuration does (Ongaro's thesis, chapter 4), would replace the steps,
@@ -3868,91 +3965,103 @@ and refuses one with a byte of it changed. No term was granted at
 fire.
 
 3.2.3, row 3: the term written on grant, in section 2's write order.
-`hammer2_lease_grant()` (`hammer2_remote.c:3748`) refuses a device
-opened read-only with `EROFS` and one already in error with `EIO`, as
-`REMOTE_ADD` does, since neither can commit a term; under the volume
-data lock it answers `ENOENT` when no row of the PFS's device names its
-cluster, `EALREADY` for a term not above the record's and, since
-1.0.138, `ERANGE` for one more than 65,536 above it (section 3, rule
-2), writes the term into every row naming the cluster, then commits it by the PFS
-sync, whose second stage writes a volume header and flushes the device
-cache after it. Since that sync returns no error of its own, the answer
-reads the device's mapping error sequence, sampled before the sync,
-beside the device test; either withholds it with `EIO` (the PFS's
-sequence until row 8's increment 2, step 3 of the write order above).
-A header write that fails in any sync on the device, another PFS's included, is in the block
-device's own error sequence (`mark_buffer_write_io_error()`), which
-the grant's sync reads before its header step and marks the device by
-(`hammer2_devvp_sync()`). A failed cache flush reaches no sequence, and
-since 1.0.137 marks the device instead (`hammer2_dev_flush_failed()`),
-so one in another PFS's sync, or in this PFS's own sync between the
-term's write and the sample, withholds the answer through the device
-test, as it fails an `fsync` on a sibling PFS; one before the header
-also leaves the header unwritten. A withheld term stays in
-memory, so the next header written carries it and this member then
-refuses it; that refusal is safe, since a term only rises. Until row 4's
-lease commands exist the grant is reached from the debug build's
-`lease_grant` parameter, `"<label> <term>"`, which takes `hammer2_mntlk`
-as the synchronization pass does around its own PFS sync;
-`lease_persist_hold_ms` holds between the commit and the answer, the
-placement section 13's `fail_lease_at=persist` names. The record
-lives in the rows, and the rows on the PFS's first local device
-(`hammer2_pfs_first_bdev()`, as every `copyinfo` ioctl reads them), so a
-member whose PFS spans two local devices keeps its record on the first
-and loses it with that device; a lease with such a member needs the
-record on each.
+`hammer2_lease_grant()` (`hammer2_remote.c:3748`) refuses a device opened
+read-only with `EROFS` and one already in error with `EIO`, as `REMOTE_ADD`
+does, since neither can commit a term; under the volume data lock it answers
+`ENOENT` when no row of the PFS's device names its cluster, `EALREADY` for a
+term not above the record's and, since 1.0.138, `ERANGE` for one more than
+65,536 above it (section 3, rule 2), writes the term into every row naming
+the cluster, then commits it by the PFS sync, whose second stage writes a
+volume header and flushes the device cache after it. Since that sync returns
+no error of its own, the answer reads the device's mapping error sequence,
+sampled before the sync, beside the device test; either withholds it with
+`EIO` (the PFS's sequence until row 8's increment 2, step 3 of the write
+order above).
 
-Read by `script/ioctl-remote.sh`: both `EBUSY` refusals keep the row
-and its term, a grant to the volume mounted read-only answers `EROFS`, a second row of the cluster takes the term from the
-record, and the header on the media carries it; a grant whose header
-write failed under `dm-flakey` answers `EIO` with the device unmarked,
-so the error sequence alone withheld it; a grant on the device once a
-write marked it answers `EIO` with the row's term in memory unmoved;
-and with the guest destroyed
-inside the hold (`H2_LEASE_CUT=1`) the media carries the term with no
-answer given, which are section 2's two proofs. Each has a module that
-fails it: the last-row test answering no, the read-only refusal
-removed, the error sequence unread, the refusal on a marked device
-removed, and the hold placed before the commit.
+A header write that fails in any sync on the device, another PFS's included,
+is in the block device's own error sequence
+(`mark_buffer_write_io_error()`), which the grant's sync reads before its
+header step and marks the device by (`hammer2_devvp_sync()`). A failed cache
+flush reaches no sequence, and since 1.0.137 marks the device instead
+(`hammer2_dev_flush_failed()`), so one in another PFS's sync, or in this
+PFS's own sync between the term's write and the sample, withholds the answer
+through the device test, as it fails an `fsync` on a sibling PFS; one before
+the header also leaves the header unwritten. A withheld term stays in
+memory, so the next header written carries it and this member then refuses
+it; that refusal is safe, since a term only rises.
+
+Until row 4's lease commands exist the grant is reached from the debug
+build's `lease_grant` parameter, `"<label> <term>"`, which takes
+`hammer2_mntlk` as the synchronization pass does around its own PFS sync;
+`lease_persist_hold_ms` holds between the commit and the answer, the
+placement section 13's `fail_lease_at=persist` names. The record lives in
+the rows, and the rows on the PFS's first local device
+(`hammer2_pfs_first_bdev()`, as every `copyinfo` ioctl reads them), so a
+member whose PFS spans two local devices keeps its record on the first and
+loses it with that device; a lease with such a member needs the record on
+each.
+
+Read by `script/ioctl-remote.sh`:
+
+- both `EBUSY` refusals keep the row and its term, a grant to the volume
+  mounted read-only answers `EROFS`, a second row of the cluster takes the
+  term from the record, and the header on the media carries it;
+- a grant whose header write failed under `dm-flakey` answers `EIO` with the
+  device unmarked, so the error sequence alone withheld it;
+- a grant on the device once a write marked it answers `EIO` with the row's
+  term in memory unmoved;
+- with the guest destroyed inside the hold (`H2_LEASE_CUT=1`) the media
+  carries the term with no answer given, which are section 2's two proofs.
+
+Each has a module that fails it: the last-row test answering no, the
+read-only refusal removed, the error sequence unread, the refusal on a
+marked device removed, and the hold placed before the commit.
 
 3.2.4's lease commands, part of section 16's row 4: LEASEREC reads a
 member's record and LEASETERM asks it for a term, both in the HM2 space
 after the snapshot commands (`DMSG_HM2_LEASEREC_IDX`,
-`DMSG_HM2_LEASETERM_IDX`). A request is the 128-byte `dmsg_hm2_xop` with
-the cluster in `pfs_clid`, the term in `key_beg`, and the asker's record,
-a whole `hammer2_volconf_t` with the cluster id set, as its aux. The
-reply is one feed frame whose `bref` bytes are the receiver's record
-after the command, then the closing frame, whose new `lease` field
-carries the answer. The answer is a wire code and not an errno, since
-errno values differ by architecture: `DMSG_HM2_LEASE_OK` 0, `STALE` 1,
-`RANGE` 2, `NOROW` 3, `RDONLY` 4 and `EIO` 5, for the grant's 0,
-`EALREADY`, `ERANGE`, `ENOENT`, `EROFS` and `EIO`. `BUSY` 6 answers any
-lease command on a member a mount of whose device is frozen, with the
-record fed and nothing granted, promised or credited; the election reads
-it as no answer, as it reads a member it cannot reach. A refused request is
-closed with `DMSG_ERR_NOSUPP` and a line naming the reason, as every
-unserved command is.
+`DMSG_HM2_LEASETERM_IDX`).
+
+A request is the 128-byte `dmsg_hm2_xop` with the cluster in `pfs_clid`, the
+term in `key_beg`, and the asker's record, a whole `hammer2_volconf_t` with
+the cluster id set, as its aux. The reply is one feed frame whose `bref`
+bytes are the receiver's record after the command, then the closing frame,
+whose new `lease` field carries the answer.
+
+The answer is a wire code and not an errno, since errno values differ by
+architecture: `DMSG_HM2_LEASE_OK` 0, `STALE` 1, `RANGE` 2, `NOROW` 3,
+`RDONLY` 4 and `EIO` 5, for the grant's 0, `EALREADY`, `ERANGE`, `ENOENT`,
+`EROFS` and `EIO`. `BUSY` 6 answers any lease command on a member a mount of
+whose device is frozen, with the record fed and nothing granted, promised or
+credited; the election reads it as no answer, as it reads a member it cannot
+reach.
+
+A refused request is closed with `DMSG_ERR_NOSUPP` and a line naming the
+reason, as every unserved command is.
 
 `hammer2_remote_lease()` serves both under `hammer2_mntlk`, with the PFS
-found and admitted by `hammer2_remote_pfs()`. Its tests, in order: the
-link bound the cluster by its key (`hammer2_link_binds_key()`, true only
-for a PSK record binding the id), which is A1, with the debug build's
-`lease_plaintext` parameter admitting a plaintext link as the knob
-section 12 names; an enabled MASTER row for the cluster
-(`hammer2_remote_admitted()`); a MASTER span of the cluster on the link;
-a record of exactly 128 bytes naming the same cluster. The row test
-answers for the cluster and not for the link, so without the span test
-a peer holding the cluster's key over a SLAVE span would be served;
-section 12's table names the row alone, and the span test is the
+found and admitted by `hammer2_remote_pfs()`. Its tests, in order:
+
+- the link bound the cluster by its key (`hammer2_link_binds_key()`, true
+  only for a PSK record binding the id), which is A1, with the debug build's
+  `lease_plaintext` parameter admitting a plaintext link as the knob section
+  12 names;
+- an enabled MASTER row for the cluster (`hammer2_remote_admitted()`);
+- a MASTER span of the cluster on the link;
+- a record of exactly 128 bytes naming the same cluster.
+
+The row test answers for the cluster and not for the link, so without the
+span test a peer holding the cluster's key over a SLAVE span would be
+served; section 12's table names the row alone, and the span test is the
 addition. A SLAVE span is answered one question since, whether this member
-holds the term, ahead of anything that writes. LEASETERM grants through `hammer2_lease_grant()`, a term above
-`0xFFFFFFFF` answered `RANGE` before it rather than truncated to 32
-bits. Rule 3 (`hammer2_lease_promise()`) is applied after the grant is
-decided, never before: a candidate grants itself before it asks, so the
-record it sends carries the term it asks for, and a raise ahead of the
-grant would answer every election `STALE`. The raise skips a device
-opened read-only or in error and persists nothing of its own. A
-LEASETERM answered anything but `OK` prints the term, the asker's label
+holds the term, ahead of anything that writes. LEASETERM grants through
+`hammer2_lease_grant()`, a term above `0xFFFFFFFF` answered `RANGE` before
+it rather than truncated to 32 bits. Rule 3 (`hammer2_lease_promise()`) is
+applied after the grant is decided, never before: a candidate grants itself
+before it asks, so the record it sends carries the term it asks for, and a
+raise ahead of the grant would answer every election `STALE`. The raise
+skips a device opened read-only or in error and persists nothing of its own.
+A LEASETERM answered anything but `OK` prints the term, the asker's label
 and the receiver's record.
 
 The asking side is `hammer2_lease_ask()`, which sends on a connection
@@ -3968,80 +4077,90 @@ the debug build's `lease_ask` parameter, `"<label> rec"` or
 `hammer2_mntlk` and asks with the lock released, since on one host the
 server at the far end takes it.
 
-3.2.4's election, the rest of row 4. This and the read-write mount below
-it are the form 1.0.140 and 1.0.141 built, for two masters. For the count
-of votes, the gather and what a refusal leaves, the tree is section 17's
-"The lease over N members, as built"; for what a holder that lets go
-leaves, section 13's planned handover. `hammer2_lease_elect()` runs one
-election for the mounted PFS of a cluster with two masters, one link and
-one vote per link. Section 12 counts one vote per `pfs_fsid`; with two
-masters on two hosts the link and the element are one, and the count by
-`pfs_fsid` comes with stage 4's third master, where a member can reach a
-candidate by two routes. Under `hammer2_mntlk` it finds the PFS by cluster id, refuses
-`EBUSY` while another election of that PFS runs, counts the members
-(this one and the cluster's enabled MASTER rows on its first local
-device), and takes a reference on that device's link when the link is
-open and carries a MASTER span of the cluster. With the lock released it
-gathers the peer's record by LEASEREC. With the lock again, and the PFS
-found again by the election's own ticket (`ENOENT`, with the flag
-cleared and the lock released, if it was unmounted meanwhile), it applies rule 3 to the reply,
-refuses with fewer than a majority's records (rule 1, `ENOTCONN`), and
-stops with `EROFS` when the peer leads by the compare, whose last key is
-the lower `pfs_fsid` as the peer's span announced it. Otherwise it takes
-one past the higher of the two terms, refused `ERANGE` above
-`0xFFFFFFFF` (rule 2 at the asker), grants that to itself through
-`hammer2_lease_grant()`, asks the peer by LEASETERM with the lock
-released, applies rule 3 to that reply, and with a majority's grants
-writes `(data_term T, held)` into the rows and commits them by the
-grant's own route (`hammer2_lease_commit()`, which the grant shares). A
-term granted by this member alone stays, and the next election raises
-past it, and so does a held write whose commit failed: it stays in
-memory and the next header written carries it, since a record never
-moves down. One line reports each election: the outcome and its errno, the
-term asked, the members, records and votes, the peer and the record
-after. A grant refused by the member that answered is `EROFS`, one no
-member answered `ENOTCONN` (section 9). The triggers are a read-write
-mount (below) and the debug build's `lease_elect` parameter, the PFS's
-label. `held` is cleared only by a verified pass in a later term
-(section 7), so a holder stays held across its own later elections; since
-1.0.173 a release marks the record beside it, and every compare then
-reads it as not held.
+3.2.4's election, the rest of row 4. This and the read-write mount below it
+are the form 1.0.140 and 1.0.141 built, for two masters. For the count of
+votes, the gather and what a refusal leaves, the tree is section 17's "The
+lease over N members, as built"; for what a holder that lets go leaves,
+section 13's planned handover.
 
-The read-write mount (1.0.141, row 5's first increment; the replica's
-mount with R1 and the local join are its second and third). A PFS is a
-lease member when its element on its first local device is a MASTER and
-its cluster has an enabled MASTER row there, the election's own count. A
-SLAVE is none, beside one remote master, stage 2's shape, or beside a lease
-of several (section 13), and keeps the
-remote-element refusal, as the failure table has it; a SLAVE is never
-asked either, since an election asks only a MASTER span. Membership is
-read from the rows, so a row must name its peer's real type: one typed
-MASTER for a SLAVE peer makes the PFS on its volume a member. Its read-write mount holds
-`pmp->rdonly` set, and once the root dentry exists and `hammer2_mntlk`
-is released, before the superblock is visible, runs the election with a
-mount flag; refused, it unmounts having written nothing through the
-superblock. Its remount to read-write makes the device read-write if it
-is not and runs the same election. From the member's own grant on,
-the term asked is kept in `pmp->lease_holder`, which
-`hammer2_cluster_check()` reads as a count of one master, for the quorum
-and for its test of a master counted and absent: each commit is a PFS
-sync whose flush is a collect, and a slot detached at an earlier
-unmount, with `pfs_nmasters` kept, would otherwise turn the member's own
-device's commit into `ENOTCONN` (the first trial's `restart` cell, its
-term on the media and the grant refused `EIO`). Elected, in the
-election's hold of the lock and before the held commit, every remote
-slot is detached, so the holder's frontend answers from its own element;
-after the commit `pmp->rdonly` is cleared. Any refusal clears
-`lease_holder`, and a refused remount keeps its slots and so its link to
-the holder. An unmount or a remount to read-only clears `lease_holder`
-after its last sync. An attempt refused after its own grant leaves the
-term one higher, one refused at the gather leaves it alone, and
-`mount(8)` makes two attempts. The mount answers `EROFS` when another member leads or the member
-that answered refused, `ENOTCONN` when no majority answered, and
-`EBUSY` while another election of the PFS runs (the debug parameter's).
-Its wait is the election's two asks, each bounded by
-`hammer2_remote_timeout_ms` (10 s by default); since 1.0.157 it also
-waits out a member's promise and asks once more (section 8).
+`hammer2_lease_elect()` runs one election for the mounted PFS of a cluster
+with two masters, one link and one vote per link. Section 12 counts one vote
+per `pfs_fsid`; with two masters on two hosts the link and the element are
+one, and the count by `pfs_fsid` comes with stage 4's third master, where a
+member can reach a candidate by two routes. Under `hammer2_mntlk` it finds
+the PFS by cluster id, refuses `EBUSY` while another election of that PFS
+runs, counts the members (this one and the cluster's enabled MASTER rows on
+its first local device), and takes a reference on that device's link when
+the link is open and carries a MASTER span of the cluster. With the lock
+released it gathers the peer's record by LEASEREC.
+
+With the lock again, and the PFS found again by the election's own ticket
+(`ENOENT`, with the flag cleared and the lock released, if it was unmounted
+meanwhile), it applies rule 3 to the reply, refuses with fewer than a
+majority's records (rule 1, `ENOTCONN`), and stops with `EROFS` when the
+peer leads by the compare, whose last key is the lower `pfs_fsid` as the
+peer's span announced it. Otherwise it takes one past the higher of the two
+terms, refused `ERANGE` above `0xFFFFFFFF` (rule 2 at the asker), grants
+that to itself through `hammer2_lease_grant()`, asks the peer by LEASETERM
+with the lock released, applies rule 3 to that reply, and with a majority's
+grants writes `(data_term T, held)` into the rows and commits them by the
+grant's own route (`hammer2_lease_commit()`, which the grant shares).
+
+A term granted by this member alone stays, and the next election raises past
+it, and so does a held write whose commit failed: it stays in memory and the
+next header written carries it, since a record never moves down. One line
+reports each election: the outcome and its errno, the term asked, the
+members, records and votes, the peer and the record after.
+
+A grant refused by the member that answered is `EROFS`, one no member
+answered `ENOTCONN` (section 9).
+
+The triggers are a read-write mount (below) and the debug build's
+`lease_elect` parameter, the PFS's label. `held` is cleared only by a
+verified pass in a later term (section 7), so a holder stays held across its
+own later elections; since 1.0.173 a release marks the record beside it, and
+every compare then reads it as not held.
+
+The read-write mount (1.0.141, row 5's first increment; the replica's mount
+with R1 and the local join are its second and third). A PFS is a lease
+member when its element on its first local device is a MASTER and its
+cluster has an enabled MASTER row there, the election's own count. A SLAVE
+is none, beside one remote master, stage 2's shape, or beside a lease of
+several (section 13), and keeps the remote-element refusal, as the failure
+table has it; a SLAVE is never asked either, since an election asks only a
+MASTER span.
+
+Membership is read from the rows, so a row must name its peer's real type:
+one typed MASTER for a SLAVE peer makes the PFS on its volume a member.
+
+Its read-write mount holds `pmp->rdonly` set, and once the root dentry
+exists and `hammer2_mntlk` is released, before the superblock is visible,
+runs the election with a mount flag; refused, it unmounts having written
+nothing through the superblock. Its remount to read-write makes the device
+read-write if it is not and runs the same election. From the member's own
+grant on, the term asked is kept in `pmp->lease_holder`, which
+`hammer2_cluster_check()` reads as a count of one master, for the quorum and
+for its test of a master counted and absent: each commit is a PFS sync whose
+flush is a collect, and a slot detached at an earlier unmount, with
+`pfs_nmasters` kept, would otherwise turn the member's own device's commit
+into `ENOTCONN` (the first trial's `restart` cell, its term on the media and
+the grant refused `EIO`). Elected, in the election's hold of the lock and
+before the held commit, every remote slot is detached, so the holder's
+frontend answers from its own element; after the commit `pmp->rdonly` is
+cleared.
+
+Any refusal clears `lease_holder`, and a refused remount keeps its slots and
+so its link to the holder. An unmount or a remount to read-only clears
+`lease_holder` after its last sync. An attempt refused after its own grant
+leaves the term one higher, one refused at the gather leaves it alone, and
+`mount(8)` makes two attempts.
+
+The mount answers `EROFS` when another member leads or the member that
+answered refused, `ENOTCONN` when no majority answered, and `EBUSY` while
+another election of the PFS runs (the debug parameter's). Its wait is the
+election's two asks, each bounded by `hammer2_remote_timeout_ms` (10 s by
+default); since 1.0.157 it also waits out a member's promise and asks once
+more (section 8).
 
 Departures and windows. Section 4's route 1 also asked the registration
 to refuse while the record says held, mounted or not. Under M3 a slot
@@ -4059,27 +4178,31 @@ gather, and with two masters no other member is elected while it stays
 unmounted (rule 1): safe, and live only once it mounts again. Of three,
 the other two are a majority.
 
-Read by `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` on two guests,
-B's CL a MASTER of A's cluster id, both mounted read-only before the
-dial, since a PFS mounted read-write is not registered as a remote
-element (the stage-2 gate), with no snapshot pass; each device stays
-read-write by its ROOT mount, so a grant commits. `elect`: the member with the higher `pfs_fsid` answers
-that the other leads, which then takes term 1 with its grant, is answered
-again that the other leads, now held, and takes term 2; the media carry
-both records. `down`: with the link hung up, three elections are refused
-by rule 1 and the record is unchanged on the media. `gap`: one member
-raised to K + 1 by two grants, the other elected at K + 2 in one round.
+Read by `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=<cell>` on two guests, B's
+CL a MASTER of A's cluster id, both mounted read-only before the dial, since
+a PFS mounted read-write is not registered as a remote element (the stage-2
+gate), with no snapshot pass; each device stays read-write by its ROOT
+mount, so a grant commits.
+
+`elect`: the member with the higher `pfs_fsid` answers that the other leads,
+which then takes term 1 with its grant, is answered again that the other
+leads, now held, and takes term 2; the media carry both records. `down`:
+with the link hung up, three elections are refused by rule 1 and the record
+is unchanged on the media. `gap`: one member raised to K + 1 by two grants,
+the other elected at K + 2 in one round.
+
 `gone`: an election held after its gather by the debug build's
-`lease_elect_hold_ms`, its PFS unmounted in the hold; the election ends
-with `ENOENT`, the PFS mounts again, and the next election elects. Each
-has a module that fails it: the tie-break reversed, the majority test
-removed, rule 3 on the election's replies removed, and for `gone` the
-election before its fix, which returned holding `hammer2_mntlk`.
-`mount`: L's remount to read-write elected at term 1, H's element
-detached, a file written and fsynced as holder, H's remount refused
-`EROFS`. `nolink`: with the link hung up B's remount refused `ENOTCONN`.
-`restart`: L elected, unmounted, H refused `ENOTCONN` since an unmounted
-PFS answers no request, and L's fresh read-write mount elected at term
+`lease_elect_hold_ms`, its PFS unmounted in the hold; the election ends with
+`ENOENT`, the PFS mounts again, and the next election elects. Each has a
+module that fails it: the tie-break reversed, the majority test removed,
+rule 3 on the election's replies removed, and for `gone` the election before
+its fix, which returned holding `hammer2_mntlk`.
+
+`mount`: L's remount to read-write elected at term 1, H's element detached,
+a file written and fsynced as holder, H's remount refused `EROFS`. `nolink`:
+with the link hung up B's remount refused `ENOTCONN`. `restart`: L elected,
+unmounted, H refused `ENOTCONN` since an unmounted PFS answers no request,
+and L's fresh read-write mount elected at term
 2. Their controls: the mount's election removed (B mounts read-write
 with the link down), the detach removed, the holder's quorum of one
 removed (the grant's commit answers `EIO`), and the errnos left at
@@ -4148,42 +4271,47 @@ generation, so a file changed on the holder may read old here, and
 nothing recalls it. A replica is therefore no view of one instant. A read
 that must see the last write is a read on the holder.
 
-The replica's mount (1.0.142, row 5's second increment). A member
-mounted read-only is a replica: `pmp->lease_replica` is set under
-`hammer2_mntlk` once the root dentry exists. Its device opens
-read-write whatever the mount's flag: when the member's device is
-read-only the mount runs the remount's upgrade (`hammer2_remount_impl()`),
-and a device that refuses it leaves the mount read-only with one line.
-`pmp->rdonly` and `SB_RDONLY` stay set, so the VFS refuses every write.
+The replica's mount (1.0.142, row 5's second increment).
+
+**A replica.** A member mounted read-only is a replica: `pmp->lease_replica`
+is set under `hammer2_mntlk` once the root dentry exists.
+
+Its device opens read-write whatever the mount's flag: when the member's
+device is read-only the mount runs the remount's upgrade
+(`hammer2_remount_impl()`), and a device that refuses it leaves the mount
+read-only with one line. `pmp->rdonly` and `SB_RDONLY` stay set, so the VFS
+refuses every write.
+
 A row is added by an ioctl on a mounted PFS, so a read-only mount can
 precede the row that makes it a member: `REMOTE_ADD` and `REMOTE_DEL`
 recompute the flag for every PFS mounted read-only
-(`hammer2_lease_replica_update()`), under `hammer2_mntlk` once the
-volume data lock is released, the order the mount takes the two in. No
-upgrade is needed there, since both ioctls refuse a read-only device and
-an open device does not return to read-only. A remount to read-only sets
-the flag from the rows; the election's success, beside `pmp->rdonly`
-cleared, and the unmount clear it.
+(`hammer2_lease_replica_update()`), under `hammer2_mntlk` once the volume
+data lock is released, the order the mount takes the two in. No upgrade is
+needed there, since both ioctls refuse a read-only device and an open device
+does not return to read-only. A remount to read-only sets the flag from the
+rows; the election's success, beside `pmp->rdonly` cleared, and the unmount
+clear it.
 
 R1 as built: `hammer2_xop_start_except()` leaves each local slot of a
 replica's PFS out of every frontend XOP and marks it
 `HAMMER2_CITEM_LEASESKIP`, whether or not the inode holds a chain there,
-since an inode first resolved through the holder holds none at the
-replica's slot. The PFS sync's chain sync and its two flushes are the
-other way round: their commits, the pass's and the term's, are the
-replica's own writes, so they run the local slots alone and mark the
-holder's. Until row 7 they ran every element, and the chain sync of a
-modified root failed on the holder's proxy at every snapshot a
-replica's pass took, which the PFS's error sequence recorded and
-nothing read until the replica's commit did. The thread's XOPs name
-their own slot and are never marked.
-`hammer2_cluster_check()` passes over a marked element in both its
-passes and takes a base of one when the XOP was started for a member of a
-lease (`HAMMER2_CLUSTER_LEASEONE`; until 1.0.182, when any element was
-marked), so the holder's chain alone is a quorum, and a replica whose holder's slot is
-detached or was never registered reads `ENOTCONN`, never its own
-element's copy. A lookup on such a replica answers the same, so a create
-there fails `ENOTCONN` before the VFS can refuse it `EROFS`.
+since an inode first resolved through the holder holds none at the replica's
+slot. The PFS sync's chain sync and its two flushes are the other way round:
+their commits, the pass's and the term's, are the replica's own writes, so
+they run the local slots alone and mark the holder's.
+
+Until row 7 they ran every element, and the chain sync of a modified root
+failed on the holder's proxy at every snapshot a replica's pass took, which
+the PFS's error sequence recorded and nothing read until the replica's
+commit did. The thread's XOPs name their own slot and are never marked.
+
+`hammer2_cluster_check()` passes over a marked element in both its passes
+and takes a base of one when the XOP was started for a member of a lease
+(`HAMMER2_CLUSTER_LEASEONE`; until 1.0.182, when any element was marked), so
+the holder's chain alone is a quorum, and a replica whose holder's slot is
+detached or was never registered reads `ENOTCONN`, never its own element's
+copy. A lookup on such a replica answers the same, so a create there fails
+`ENOTCONN` before the VFS can refuse it `EROFS`.
 
 Departures. Route 3, the holder's own slot taking no pass, is not
 built. A MASTER slot's thread starts only when `hammer2_pfsalloc()` is
@@ -4212,25 +4340,27 @@ Their controls: the skip removed, the check's pass over marked elements
 removed, the recompute at a row's add removed, the election's clear of the
 flag removed, the upgrade removed, and the exemption removed.
 
-The local join (1.0.143, row 5's third increment). A lease member admits
-no second local element (route 2): once `hammer2_pfsalloc()`'s walk has
-found the PFS by cluster id, a chain that would join a member is left
-unattached with one line, and its element waits for its device to be
-opened again. The member test takes the first local device's volume lock
-with the joining chain held, the order `hammer2_flush_core()` takes, and
-no volume-lock span takes a chain lock. A snapshot's root carries a fresh
-cluster id, so the walk finds no PFS for it. `pfs-create` refuses
-`EBUSY`, before its transaction, a cluster id whose listed PFS is a
-member, mounted or not, as in `hammer2_pfsalloc()`. A member can still
-hold two local masters, joined before the rows that made it one; an
-election refuses it `EBUSY` through its own exit and line, so its remount to read-write fails and it stays a replica.
+The local join (1.0.143, row 5's third increment). A lease member admits no
+second local element (route 2): once `hammer2_pfsalloc()`'s walk has found
+the PFS by cluster id, a chain that would join a member is left unattached
+with one line, and its element waits for its device to be opened again. The
+member test takes the first local device's volume lock with the joining
+chain held, the order `hammer2_flush_core()` takes, and no volume-lock span
+takes a chain lock. A snapshot's root carries a fresh cluster id, so the
+walk finds no PFS for it.
+
+`pfs-create` refuses `EBUSY`, before its transaction, a cluster id whose
+listed PFS is a member, mounted or not, as in `hammer2_pfsalloc()`. A member
+can still hold two local masters, joined before the rows that made it one;
+an election refuses it `EBUSY` through its own exit and line, so its remount
+to read-write fails and it stays a replica.
+
 Route 3 is the test at the pass's head beside the read-only refusal: a
-holder's own slot skips its pass, with one rate-limited line. With the
-join and that election refused, a holder's own slot had a thread only
-where a PFS root's `pfs_nmasters` on media is above one, a field nothing
-in this tree or in DragonFly's userland writes and a foreign image can
-carry, until row 6's first increment, below, gave every member's own
-slot one.
+holder's own slot skips its pass, with one rate-limited line. With the join
+and that election refused, a holder's own slot had a thread only where a PFS
+root's `pfs_nmasters` on media is above one, a field nothing in this tree or
+in DragonFly's userland writes and a foreign image can carry, until row 6's
+first increment, below, gave every member's own slot one.
 
 Departures. Section 4 refuses the join while the PFS holds the term; it
 is refused while the PFS is a member, held or not, since a replica's
@@ -4241,38 +4371,39 @@ masters is not in section 4, and closes the shape a join before the rows
 leaves.
 
 Read by `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE=join|joinpre`, with a third
-disk carrying a MASTER of `CL`, made on B before B's own `CL` and copied
-for A, opened on L. `join`: L elected by its remount, then the disk's
-`ROOT` mounted: the join refused with its line, `pfs-create` of the
-cluster id refused `EBUSY`, a second election elected on one local
-master (at term 2 through the debug parameter until section 8's `W`, at
-term 3 by a read-only and a read-write remount and one wait since), the
-holder writing, and its own slot's one thread skipping
-its passes. `joinpre`:
-the disk opened on L before the dial, so its master joins before the
-rows; L registers its peer at clindex 2 among three masters and its
-remount is refused `EBUSY`. Their controls: the join's refusal removed
-(the second election refused, the holder's slots taking threads that
-skip their passes), the create's refusal removed, and the election's
-count removed, alone (`joinpre` elected, its own slots skipping their
-passes) and with route 3's skip removed as well.
+disk carrying a MASTER of `CL`, made on B before B's own `CL` and copied for
+A, opened on L. `join`: L elected by its remount, then the disk's `ROOT`
+mounted: the join refused with its line, `pfs-create` of the cluster id
+refused `EBUSY`, a second election elected on one local master (at term 2
+through the debug parameter until section 8's `W`, at term 3 by a read-only
+and a read-write remount and one wait since), the holder writing, and its
+own slot's one thread skipping its passes. `joinpre`: the disk opened on L
+before the dial, so its master joins before the rows; L registers its peer
+at clindex 2 among three masters and its remount is refused `EBUSY`. Their
+controls: the join's refusal removed (the second election refused, the
+holder's slots taking threads that skip their passes), the create's refusal
+removed, and the election's count removed, alone (`joinpre` elected, its own
+slots skipping their passes) and with route 3's skip removed as well.
 
 The member's own thread (row 6's first increment, T2). A member's root and
 its one local MASTER count one master, so the thread loop of
 `hammer2_pfsalloc()` leaves its slot without a thread, and registration,
 which raises `pfs_nmasters`, runs on a connection's work item and starts
-none. `hammer2_lease_thr_start()` starts the thread on the slot the member
-test reads, once that slot's device is read-write, under `hammer2_mntlk`:
-at the mount, after its upgrade of a replica's device and its two
-refusals, and at a row's add or delete, beside the replica recompute. A
-member made by a mount after its rows or by a row after its mount has the
-thread either way, and the unmount's freeze and the device's teardown stop
-it as any other. Section 5 puts the start at mount; the thread loop cannot
-hold it, since a read-only mount opens the device read-only there and
-upgrades it afterwards. The holder's thread skips each pass, so route 3 is
-reached on every holder. A replica's thread copies nothing yet: with two
-masters and one remote slot its collect makes no quorum, until row 6's
-second increment finds its source by the term.
+none.
+
+`hammer2_lease_thr_start()` starts the thread on the slot the member test
+reads, once that slot's device is read-write, under `hammer2_mntlk`: at the
+mount, after its upgrade of a replica's device and its two refusals, and at
+a row's add or delete, beside the replica recompute. A member made by a
+mount after its rows or by a row after its mount has the thread either way,
+and the unmount's freeze and the device's teardown stop it as any other.
+Section 5 puts the start at mount; the thread loop cannot hold it, since a
+read-only mount opens the device read-only there and upgrades it afterwards.
+
+The holder's thread skips each pass, so route 3 is reached on every holder.
+A replica's thread copies nothing yet: with two masters and one remote slot
+its collect makes no quorum, until row 6's second increment finds its source
+by the term.
 
 Read by every `cluster-wire.sh H2_WIRE_TLS=1 H2_LEASE` cell: each `CL`'s
 own slot runs one `h2nod-CL` thread, two on L in `joinpre`, and a `CL`
@@ -4282,17 +4413,19 @@ removed (`rodev`, whose B row is the mount step's), the row's start removed
 
 The replica's source (row 6's second increment). The snapshot pass elected
 its source by a collect over every slot but its own, which on a replica
-leaves the holder's element alone against two masters, no quorum, and
-the no-source return: the replica copied nothing. Section 5 names the
-source by the term, and the design reading for row 6 found it by a scan
-of the slots. Built instead on R1: on a replica the election's collect
-is started with no index named, so R1 leaves every local slot out, the
-thread's own with them, and the check counts the holder's root as the
-quorum (`hammer2_synchro.c:1833-1845`). A detach leaves no chain there and
-the no-source return; a redial is found at its new index by the same
-marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
-unchanged and copies nothing on a replica. Read by `cluster-wire.sh
-H2_LEASE=copy`: the replica's verified pass writes the holder's two files
-to its own device, with the link hung up its passes find no source and
-leave the holder's third write off it, and its rows carry its verified
-cut. Control: the election left naming its own slot.
+leaves the holder's element alone against two masters, no quorum, and the
+no-source return: the replica copied nothing.
+
+Section 5 names the source by the term, and the design reading for row 6
+found it by a scan of the slots. Built instead on R1: on a replica the
+election's collect is started with no index named, so R1 leaves every local
+slot out, the thread's own with them, and the check counts the holder's root
+as the quorum (`hammer2_synchro.c:1833-1845`). A detach leaves no chain
+there and the no-source return; a redial is found at its new index by the
+same marking the frontend's reads use. The live pass (`sync_snapshot=0`) is
+unchanged and copies nothing on a replica.
+
+Read by `cluster-wire.sh H2_LEASE=copy`: the replica's verified pass writes
+the holder's two files to its own device, with the link hung up its passes
+find no source and leave the holder's third write off it, and its rows carry
+its verified cut. Control: the election left naming its own slot.

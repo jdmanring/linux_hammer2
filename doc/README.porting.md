@@ -10,7 +10,7 @@ The measurements, the earlier attempts and the longer arguments are in
 headings. What was changed in each file that comes from DragonFly is in
 [PORT_DIFFERENCES.md](PORT_DIFFERENCES.md).
 
-**How the code is divided**
+### How the code is divided
 
 | decision | in short |
 |---|---|
@@ -23,7 +23,7 @@ headings. What was changed in each file that comes from DragonFly is in
 | [One clock](#one-clock-for-every-time-stamp) | every time stamp comes from one function |
 | [The kernel floor](#the-kernel-floor-is-the-kernel-of-record) | one kernel version is supported |
 
-**Mounting, unmounting and errors**
+### Mounting, unmounting and errors
 
 | decision | in short |
 |---|---|
@@ -35,7 +35,7 @@ headings. What was changed in each file that comes from DragonFly is in
 | [A loop that never moved on](#a-loop-that-never-moved-on-in-the-check-of-the-pfs-list) | an inherited hang on a damaged volume, fixed |
 | [A recovery that fails](#a-recovery-that-fails-refuses-the-mount) | the mount for writing is refused and the disk left alone |
 
-**Reading and writing**
+### Reading and writing
 
 | decision | in short |
 |---|---|
@@ -58,7 +58,7 @@ headings. What was changed in each file that comes from DragonFly is in
 | [Blocks compressed side by side](#blocks-compressed-side-by-side) | up to eight at a time |
 | [The shape of the inode index](#the-shape-of-the-inode-index) | new inodes fill their blocks |
 
-**Copies on other disks and computers**
+### Copies on other disks and computers
 
 | decision | in short |
 |---|---|
