@@ -178,6 +178,22 @@ hammer2_inode_settle_locked(hammer2_inode_t *ip)
 }
 
 /*
+ * Linux: mark a group for the sync that takes marked ones alone.  They stand
+ * ahead of the others on depq, so that it stops at the first of those: it
+ * walked them all, tens of thousands, for each fsync(2) and each round of the
+ * syncer.  The caller holds pmp->list_spin and the group is on depq.
+ */
+void
+hammer2_depend_mark_locked(hammer2_pfs_t *pmp, hammer2_depend_t *depend)
+{
+	depend->pass2 = 1;
+	if (TAILQ_FIRST(&pmp->depq) != depend) {
+		TAILQ_REMOVE(&pmp->depq, depend, entry);
+		TAILQ_INSERT_HEAD(&pmp->depq, depend, entry);
+	}
+}
+
+/*
  * Caller holds pmp->list_spin and the inode should be locked.  Merge ip
  * with the specified depend.
  *
@@ -209,7 +225,7 @@ hammer2_inode_setdepend_locked(hammer2_inode_t *ip, hammer2_depend_t *depend)
 	if (ip->flags & HAMMER2_INODE_SYNCQ) {
 		if (depend == (void *)-1 || depend == NULL)
 			return ((void *)-1);
-		depend->pass2 = 1;
+		hammer2_depend_mark_locked(pmp, depend);	/* Linux */
 		hammer2_trans_setflags(pmp, HAMMER2_TRANS_RESCAN);
 		return (depend);
 	}
@@ -276,8 +292,10 @@ hammer2_inode_setdepend_locked(hammer2_inode_t *ip, hammer2_depend_t *depend)
 
 	if (ip->flags & HAMMER2_INODE_SYNCQ_PASS2)
 		depend->pass2 = 1;
-	if (depend->pass2)
+	if (depend->pass2) {
+		hammer2_depend_mark_locked(pmp, depend);	/* Linux */
 		hammer2_trans_setflags(pmp, HAMMER2_TRANS_RESCAN);
+	}
 
 	return (depend);
 }

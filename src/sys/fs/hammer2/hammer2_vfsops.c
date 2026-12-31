@@ -5402,7 +5402,7 @@ hammer2_sync_leave(hammer2_pfs_t *pmp, hammer2_depend_t *depend)
 long
 hammer2_sync_mark(hammer2_pfs_t *pmp, hammer2_inode_t *ip, long max)
 {
-	hammer2_depend_t *depend;
+	hammer2_depend_t *depend, *next;
 	long n = 0;
 
 	hammer2_spin_ex(&pmp->list_spin);
@@ -5411,16 +5411,16 @@ hammer2_sync_mark(hammer2_pfs_t *pmp, hammer2_inode_t *ip, long max)
 		if (ip->flags & HAMMER2_INODE_SIDEQ) {
 			n = ip->depend->count;
 			if (max == 0 || n <= max)
-				ip->depend->pass2 = 1;
+				hammer2_depend_mark_locked(pmp, ip->depend);
 		}
 	} else {
 		hammer2_soloq_settle_locked(pmp);
-		TAILQ_FOREACH(depend, &pmp->depq, entry) {
+		TAILQ_FOREACH_SAFE(depend, &pmp->depq, entry, next) {
 			if (n >= max)
 				break;
 			if (hammer2_sync_leave(pmp, depend))
 				continue;
-			depend->pass2 = 1;
+			hammer2_depend_mark_locked(pmp, depend);
 			n += depend->count;
 		}
 	}
@@ -5538,8 +5538,14 @@ restart:
 
 	while ((depend = depend_next) != NULL) {
 		depend_next = TAILQ_NEXT(depend, entry);
-		if (dorestart && depend->pass2 == 0)
-			continue;
+		if (dorestart && depend->pass2 == 0) {
+			/* XXX Linux: was continue, hammer2_depend_mark_locked() */
+#if defined(HAMMER2_LOCKDEBUG)
+			for (; depend; depend = TAILQ_NEXT(depend, entry))
+				WARN_ONCE(depend->pass2, "hammer2: a marked group stands behind an unmarked one\n");
+#endif
+			break;
+		}
 		TAILQ_FOREACH(ip, &depend->sideq, qentry) {
 			KKASSERT(ip->flags & HAMMER2_INODE_SIDEQ);
 			atomic_set_int(&ip->flags, HAMMER2_INODE_SYNCQ);
@@ -5665,7 +5671,7 @@ restart:
 				TAILQ_REMOVE(&pmp->depq, depend, entry);
 				roothold = 1;
 			} else {
-				depend->pass2 = 1;
+				hammer2_depend_mark_locked(pmp, depend);
 			}
 			hammer2_spin_unex(&pmp->list_spin);
 			hammer2_mtx_unlock(&ip->lock);

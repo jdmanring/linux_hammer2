@@ -2081,6 +2081,7 @@ void hammer2_inum_hash_destroy(void);
 void hammer2_inum_hash_forget(hammer2_pfs_t *);	/* Linux */
 void hammer2_inode_delayed_sideq(hammer2_inode_t *);
 void hammer2_inode_settle_locked(hammer2_inode_t *);	/* Linux */
+void hammer2_depend_mark_locked(hammer2_pfs_t *, hammer2_depend_t *);	/* Linux */
 void hammer2_soloq_settle_locked(hammer2_pfs_t *);	/* Linux */
 void hammer2_inode_unqueue_locked(hammer2_inode_t *);
 int hammer2_inode_discard(hammer2_inode_t *);
