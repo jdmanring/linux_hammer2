@@ -45,7 +45,6 @@
 
 #include <linux/lz4.h>	/* LZ4_MEM_COMPRESS */
 #include <linux/percpu_counter.h>
-#include <linux/prefetch.h>
 #include <linux/fs_context.h>
 #include <linux/pagemap.h>	/* Linux: filemap_write_and_wait */
 #include <linux/fs_parser.h>
@@ -4977,7 +4976,7 @@ again:
 static int
 hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 {
-	hammer2_chain_t *chain, *held = NULL;	/* Linux */
+	hammer2_chain_t *held = NULL;	/* Linux */
 	hammer2_inode_t *ip, *next, *ips[HAMMER2_SYNC_TAKE];	/* Linux */
 	uint32_t flags[HAMMER2_SYNC_TAKE];	/* Linux */
 	struct inode *vp;	/* XXX Linux: was struct vnode * */
@@ -5039,22 +5038,6 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 			hammer2_spin_unex(&pmp->list_spin);
 			if (n == 0)
 				break;
-
-			/*
-			 * Linux: a long queue is more than the caches hold, and
-			 * each inode met its misses one after the other.  A
-			 * prefetch of a chain that has gone since does nothing.
-			 */
-			for (take = 0; n > 1 && take < n; ++take)
-				prefetch_range(&ips[take]->lock,
-				    sizeof(*ips[take]) -
-				    offsetof(hammer2_inode_t, lock));
-			for (take = 0; n > 1 && take < n; ++take) {
-				chain = READ_ONCE(
-				    ips[take]->cluster.array[0].chain);
-				if (chain)
-					prefetch_range(chain, sizeof(*chain));
-			}
 
 			/* Tickle anyone waiting on ip->flags. */
 			for (take = 0; take < n; ++take)
@@ -5400,8 +5383,6 @@ hammer2_sync_insert(hammer2_pfs_t *pmp, hammer2_inode_t *marks,
 			if (error || (ip->flags & (HAMMER2_INODE_CREATING |
 			    HAMMER2_INODE_DELETING)) != HAMMER2_INODE_CREATING)
 				continue;
-			if (next)	/* Linux: fetched while (ip) goes in */
-				prefetch_range(next, sizeof(*next));
 			/* (mark) keeps the place, a helper may take (ip) */
 			TAILQ_INSERT_AFTER(&pmp->syncq, ip, mark, qentry);
 			hammer2_inode_ref(ip);
