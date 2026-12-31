@@ -45,7 +45,6 @@
 
 #include <linux/lz4.h>	/* LZ4_MEM_COMPRESS */
 #include <linux/percpu_counter.h>
-#include <linux/prefetch.h>
 #include <linux/fs_context.h>
 #include <linux/pagemap.h>	/* Linux: filemap_write_and_wait */
 #include <linux/fs_parser.h>
@@ -4978,7 +4977,7 @@ again:
 static int
 hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 {
-	hammer2_chain_t *held = NULL;	/* Linux */
+	hammer2_chain_t *held = NULL, *cursor = NULL;	/* Linux */
 	hammer2_inode_t *ip, *next, *few[HAMMER2_SYNC_TAKE];	/* Linux */
 	uint32_t fewflags[HAMMER2_SYNC_TAKE];	/* Linux */
 	struct {	/* one index block's inodes, see below */
@@ -5006,7 +5005,10 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 * that no thread sits on work the others have run out of.
 		 * Ahead of that a thread takes on to the end of a run of one
 		 * index block, 128 numbers wide at the least where the index
-		 * is full: each inode is flushed under that block's lock.
+		 * is full: each inode is put in, taken out and flushed under
+		 * that block's lock, and new ones have consecutive numbers.
+		 * (cursor) is the block the last new one went into, past the
+		 * way down from the PFS root, where the threads would meet.
 		 */
 		if (i == n) {
 			i = n = 0;
@@ -5014,8 +5016,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 			    HAMMER2_SYNC_SHARE, 1, HAMMER2_SYNC_TAKE);
 			hammer2_spin_ex(&pmp->list_spin);
 			ip = TAILQ_FIRST(&pmp->syncq);
-			/* no PFS: hammer2_sync_insert()'s gate */
-			while (ip && ip->pmp && max > 0 && (n < take ||
+			while (ip && max > 0 && (n < take ||
 			    (take == HAMMER2_SYNC_TAKE && n < room &&
 			    (ip->meta.inum ^ ips[n - 1]->meta.inum) >>
 			    HAMMER2_SYNC_RUN_RADIX == 0))) {
@@ -5247,7 +5248,7 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		} else if (ip->flags & HAMMER2_INODE_CREATING) {
 			debug_hprintf("inum %016llx insert\n",
 			    (long long)ip->meta.inum);
-			owed = hammer2_inode_chain_ins(ip, NULL);	/* Linux */
+			owed = hammer2_inode_chain_ins(ip, &cursor);	/* Linux */
 		}
 
 		/*
@@ -5333,6 +5334,8 @@ flushed:
 	}
 	if (held)	/* Linux: the index block of the last inode */
 		hammer2_chain_drop_unhold(held);
+	if (cursor)
+		hammer2_chain_drop_unhold(cursor);
 	kfree(run);
 
 	return (dorestart);
@@ -5355,111 +5358,6 @@ hammer2_sync_helper_fn(struct work_struct *work)
 }
 
 /*
- * Linux: put the SYNCQ's new inodes into the inode index and let the helpers
- * at the queue, HAMMER2_SYNC_STRETCH inodes at a time, while this goes on with
- * the next.  Returns the bits of hammer2_sync_queue()'s dorestart.
- *
- * New inodes have consecutive numbers, so helpers that each inserted its own
- * waited for one another at the lock of one index block, and spun there.
- * Inserted here in turn, each finds its place at the block of the one before
- * (hammer2_xop_inode_create_ins()), which is past the blocks the helpers are
- * in.  Nothing is written by it: the index is flushed with the PFS root, and
- * leaves out an inode not flushed yet.  One that is refused stays CREATING
- * for its helper, which tries again and records the error.
- *
- * The helpers wait for this task and not the other way round, so it does no
- * more than has to be done in turn, for 32 inodes under one hold of the lock.
- *
- * What stands ahead of the gate, an inode of no PFS, is the helpers'.  A
- * frontend moves the inode it waits for to the head, ahead of the gate as
- * well: such a one is flushed at once, by a helper or here.
- */
-#define HAMMER2_SYNC_STRETCH	(HAMMER2_SYNC_THREADS_MAX <<	\
-				 HAMMER2_SYNC_RUN_RADIX)
-
-static int
-hammer2_sync_insert(hammer2_pfs_t *pmp, hammer2_inode_t *marks,
-    struct hammer2_sync_helper *h, int nh, long *nowedp)
-{
-	hammer2_inode_t *gate = &marks[0], *mark = &marks[1], *ip, *next;
-	hammer2_inode_t *ips[HAMMER2_SYNC_FILES];
-	hammer2_chain_t *cursor = NULL;
-	int dorestart = 0, error = 0, i, k, n;
-	char *cp;
-
-	hammer2_spin_ex(&pmp->list_spin);
-	TAILQ_INSERT_HEAD(&pmp->syncq, gate, qentry);
-	while ((next = TAILQ_NEXT(gate, qentry)) != NULL) {
-		for (n = 0; next && n < HAMMER2_SYNC_STRETCH; ) {
-			for (i = 0; next && n < HAMMER2_SYNC_STRETCH &&
-			    i < (int)ARRAY_SIZE(ips); n++) {
-				ip = next;
-				next = TAILQ_NEXT(ip, qentry);
-				if (error || (ip->flags &
-				    (HAMMER2_INODE_CREATING |
-				    HAMMER2_INODE_DELETING)) !=
-				    HAMMER2_INODE_CREATING)
-					continue;
-				hammer2_inode_ref(ip);
-				ips[i++] = ip;
-			}
-			if (i == 0)
-				continue;
-			/* (mark) keeps the place, a helper may take any of them */
-			if (next)
-				TAILQ_INSERT_BEFORE(next, mark, qentry);
-			else
-				TAILQ_INSERT_TAIL(&pmp->syncq, mark, qentry);
-			hammer2_spin_unex(&pmp->list_spin);
-			/* not prefetch_range(), which is empty on x86-64 */
-			for (k = 0; k < i; k++)
-				for (cp = (char *)&ips[k]->lock;
-				    cp < (char *)(ips[k] + 1);
-				    cp += L1_CACHE_BYTES)
-					prefetch(cp);
-			for (k = 0; k < i; k++) {
-				ip = ips[k];
-				hammer2_mtx_ex(&ip->lock);
-				if (error == 0 &&
-				    (ip->flags & HAMMER2_INODE_DELETING) == 0)
-					error = hammer2_inode_chain_ins(ip,
-					    &cursor);
-				hammer2_mtx_unlock(&ip->lock);
-				hammer2_inode_drop(ip);
-			}
-			hammer2_spin_ex(&pmp->list_spin);
-			while ((ip = TAILQ_FIRST(&pmp->syncq)) != pmp->iroot &&
-			    (ip->flags & HAMMER2_INODE_SYNCQ_WAKEUP)) {
-				hammer2_spin_unex(&pmp->list_spin);
-				dorestart |= hammer2_sync_queue(pmp, 1, 1,
-				    nowedp);
-				hammer2_spin_ex(&pmp->list_spin);
-			}
-			next = TAILQ_NEXT(mark, qentry);
-			TAILQ_REMOVE(&pmp->syncq, mark, qentry);
-		}
-
-		TAILQ_REMOVE(&pmp->syncq, gate, qentry);
-		if (next)
-			TAILQ_INSERT_BEFORE(next, gate, qentry);
-		else
-			TAILQ_INSERT_TAIL(&pmp->syncq, gate, qentry);
-		hammer2_spin_unex(&pmp->list_spin);
-		/* one that still runs looks again, one that ended starts */
-		for (i = 0; i < nh; i++)
-			queue_work(system_dfl_wq, &h[i].work);
-		hammer2_spin_ex(&pmp->list_spin);
-	}
-	TAILQ_REMOVE(&pmp->syncq, gate, qentry);
-	hammer2_spin_unex(&pmp->list_spin);
-
-	if (cursor)
-		hammer2_chain_drop_unhold(cursor);
-
-	return (dorestart);
-}
-
-/*
  * Linux: empty the SYNCQ, with helpers beside the caller where it is long.
  *
  * What a program changes faster than its sync writes out it waits for in
@@ -5469,12 +5367,14 @@ hammer2_sync_insert(hammer2_pfs_t *pmp, hammer2_inode_t *marks,
  * Each inode is one thread's, taken off the queue under list_spin, and a
  * thread holds one inode's lock and no other's.  What two of them meet at is
  * what the sync met the frontends at: the inode index under the PFS root,
- * where a new inode goes in under its parent's lock (hammer2_sync_insert(),
- * and here what that left), and a flushed one lets its own chain go to take
- * its parent's first and looks again whose child it is; and the freemap,
- * under its own chains' locks.  Two PFS of one volume
- * have always synced at once.  All of them are done before the caller goes on
- * to the root and the volume header, so the order on the media is the same.
+ * where a new inode goes in under its parent's lock, and a flushed one lets its
+ * own chain go to take its parent's first and looks again whose child it is;
+ * and the freemap, under its own chains' locks.  So each thread takes a run of
+ * inodes with an index block of their own (hammer2_sync_queue()).  Two PFS of
+ * one volume have always synced at once.  All of them are done before the
+ * caller goes on to the root and the volume header, so the order on the media
+ * is the same: the index is flushed with the root, and leaves out an inode not
+ * flushed yet.
  *
  * The PFS root is flushed by the caller with no helper running, since that
  * flush walks the chain the others insert below.  It goes first, because a
@@ -5510,20 +5410,10 @@ hammer2_sync_queue_all(hammer2_pfs_t *pmp, int roothold, long *nowedp)
 	for (i = 0; h && i < n; i++) {
 		INIT_WORK(&h[i].work, hammer2_sync_helper_fn);
 		h[i].pmp = pmp;
+		queue_work(system_dfl_wq, &h[i].work);
 	}
-	if (h) {
-		hammer2_inode_t *marks = kcalloc(2, sizeof(*marks),
-		    GFP_NOFS | __GFP_NOWARN);
-
-		if (marks)
-			dorestart |= hammer2_sync_insert(pmp, marks, h, n,
-			    nowedp);
-		else
-			for (i = 0; i < n; i++)
-				queue_work(system_dfl_wq, &h[i].work);
-		kfree(marks);
+	if (h)
 		dorestart |= hammer2_sync_queue(pmp, 1, INT_MAX, nowedp);
-	}
 	for (i = 0; h && i < n; i++) {
 		cancel_work_sync(&h[i].work);
 		dorestart |= h[i].dorestart;

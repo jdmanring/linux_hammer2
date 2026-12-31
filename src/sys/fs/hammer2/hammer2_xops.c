@@ -1358,7 +1358,7 @@ fail:
  *
  * XXX Linux: the XOP's body, which hammer2_inode_chain_ins() also calls with
  * no XOP.  The inode's chain is returned locked, NULL where there is none.
- * (cursorp), where not NULL, is hammer2_sync_insert()'s: the block the insert
+ * (cursorp), where not NULL, is hammer2_sync_queue()'s: the block the insert
  * before this one ended at, with a reference and its data held.
  */
 int

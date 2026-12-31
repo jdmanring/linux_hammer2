@@ -16,7 +16,8 @@
 #   pair    two syncfs(2) and a sync(1) at once, five times, helpers held
 #           200 ms: one ends the helpers while another starts them. sync(1)
 #           goes last: first, it has the kernel write all ahead of them
-#   load    no hold: two unpack beside three that sync, 20 s, then a mount
+#   load    no hold: two unpack beside three that sync, 20 s, then a mount,
+#           and fsck_hammer2 on the host at the end
 # A step whose helpers never logged their hold reached nothing and is no
 # pass. Two controls: the module with an empty hammer2_sync_writers_end(),
 # whose unmount leaves inodes busy, and the one whose volume step waits neither
@@ -35,7 +36,7 @@ export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
 command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
 GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 FIX=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
-NEWFS=${H2_NEWFS:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2}
+NEWFS=${H2_NEWFS:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2} FSCK=${H2_FSCK:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/fsck_hammer2}
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
 IMG=$FIX/sync-writers.img COPY=$FIX/sync-writers-copy.img
 W=$(mktemp -d) || exit 2
@@ -67,6 +68,7 @@ with open(w + "/t/sums", "w") as sums:
 E
 tar -C "$W/t" -cf "$W/t.tar" . || { echo "COULD-NOT-RUN: tar"; exit 2; }
 rm -f "$IMG" "$COPY"; truncate -s 8G "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
+[ -x "$FSCK" ] || { echo "COULD-NOT-RUN: no fsck_hammer2"; exit 2; }
 [ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
 virsh start $GUEST >/dev/null 2>&1
 i=0; until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 5; i=$((i+1)); [ $i -ge 60 ] && void "no ssh"; done
@@ -131,6 +133,10 @@ test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-s
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") ubsan $(dmesg | grep -c "UBSAN") oops $(dmesg | grep -c "Oops") busy $(dmesg | grep -c "Busy inodes") hung $(dmesg | grep -c "INFO: task") cut $(dmesg | grep -c "cut here")"' > "$W/c"; sed 's/^/  guest /' "$W/c"
 grep -q '^copy bad 0$' "$W/c"; check "sync: the image has every file the moment syncfs(2) answers" $? "$(grep '^copy' "$W/c")"
 down
+"$FSCK" "$IMG" > "$W/fsck" 2>&1; r=$?; printf '\377' | dd of="$COPY" bs=1 seek=256 conv=notrunc 2>/dev/null
+"$FSCK" "$COPY" > /dev/null 2>&1 && cnr="fsck_hammer2 passes an image whose header is damaged"
+v=$(grep -Eo '\([0-9]+ inode' "$W/fsck" | tr -dc '0-9\n' | sort -n | tail -n 1)	# its running count, the last is the most
+[ $r = 0 ] && [ "${v:-0}" -ge "$FILES" ]; check "load: fsck_hammer2 passes what the load left" $? "rc $r, ${v:-no} inodes read"
 grep -q 'ring whole' "$W/c" && ! grep -q 'ring COULD-NOT-READ' "$W/c" || {
 	echo "sync-writers: COULD-NOT-READ: the guest's kernel ring lost its start marker" >&2; exit 2; }
 l=$(grep '^log: ' "$W/c")

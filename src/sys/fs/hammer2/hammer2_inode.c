@@ -2751,7 +2751,7 @@ hammer2_inode_alone(const hammer2_inode_t *ip)
  * When an inode is flagged INODE_CREATING its chains have not actually
  * been inserting into the on-media tree yet.
  *
- * XXX Linux: (cursorp), where not NULL, is hammer2_sync_insert()'s, the block
+ * XXX Linux: (cursorp), where not NULL, is hammer2_sync_queue()'s, the block
  * the insert before this one ended at.  It is a block of the lone element's.
  * The inode's order is taken without an XOP too: a write of the file's blocks
  * may run, and changes the chain that goes in here.

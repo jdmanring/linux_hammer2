@@ -1192,7 +1192,8 @@ with a file in its hands.
   (`ahead_hold_ms`), and the volume header has to wait for it; three rounds.
 - Two `syncfs(2)` and a `sync(1)` at once, five times, so that one ends the
   helpers while another starts them.
-- Two unpack beside three that sync, 20 s, without the hold.
+- Two unpack beside three that sync, 20 s, without the hold; `fsck_hammer2`
+  reads what is left, and must refuse the copy with a header byte changed.
 
 A step that never logged its hold makes the run COULD-NOT-RUN. The controls
 are a module whose `hammer2_sync_writers_end()` returns at once, whose

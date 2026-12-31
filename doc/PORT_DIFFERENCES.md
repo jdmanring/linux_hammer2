@@ -1052,8 +1052,8 @@ snapshot ioctl between its sync and its flush transaction.
 - and `hammer2_voldata_modify_head()`, for a change of the header ahead of
   its cluster rows, after which the volume step writes the header's two ends
   and not all of its 64 KiB;
-- and `hammer2_sync_insert()`, by which one thread puts a sync's new inodes
-  into the index in the order of their numbers while helpers flush them;
+- and a sync's threads each take a run of inodes that has an index block of
+  its own, and put in, take out and flush those (`hammer2_sync_queue()`);
 - and, for a volume where a program calls `fsync`, `hammer2_save_work()`,
   which sends an eighth of what small files have grown by,
   `hammer2_sync_files()`, which writes the files of a big group ahead of its
