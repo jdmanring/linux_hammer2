@@ -362,46 +362,10 @@ Leave these alone; a script sets them for itself: `H2_LAT_COPY`, `H2_NC_COPY`,
 
 ## Parameters of a debug build
 
-A module built with `HAMMER2_LOCKDEBUG=1` has parameters under
-`/sys/module/hammer2/parameters/` that stop it at one point or make one step
-fail. The scripts set them. These are the ones that no description of a script
-explains; the comment above each in `hammer2_vfsops.c` says exactly what it does.
-
-| parameter | driven by | what it does |
-|---|---|---|
-| `sync_force_rescan` | `cluster-sync.sh`, `H2_FORCE_RESCAN=1` | the next that many passes start as if the rescan set had overflowed, so the pass that compares every inode runs on demand |
-| `sync_fail_stamp` | `cluster-sync.sh`, `H2_FAIL_STAMP=1` | the next that many PFS-root stamps of a round that acted on nothing report `EIO`, as a failed stamp would |
-| `sync_collapse_parent` | `cluster-sync.sh`, `H2_COLLAPSE=1` or `2`, written late under `H2_COLLAPSE_LATE=1` | collapses the synchronization insert's indirect parent into its own at the insert's second or first release of it, as the flusher can, and clears itself |
-| `detach_late` | `cluster-wire.sh`, `H2_WIRE_SNAPHOLD=newkey` | while set, a link's work item leaves a remote slot whose span has gone, as a busy `hammer2_mntlk` does, so the next registration meets the slot |
-| `snaps_leave` | the same cell, on the serving side | while set, a link's end forgets the snapshots it took for its peer without deleting them, as a crash does |
-| `slot_hold_ms` | `cluster-wire.sh`, `H2_WIRE_SLOTHOLD` | a busy wait between a frontend's read of a remote element's slot and its look at the device, so the end of a link can be aimed between the two |
-| `dmsg_abort_hold_ms` | `cluster-wire.sh`, `H2_WIRE_SILENCE=abort` | the next abort of a peer's or this host's HM2 transaction sleeps this long, once, after its state is marked and before its simulated reply is handled, so the call's own time-out writes into the window |
-| `rcall_open_hold_ms` | `cluster-wire.sh`, `H2_WIRE_SILENCE=late` | the next request to a peer sleeps this long, once, between its test of the link and the making of its transaction, so the link's threads can go in between |
-| `rcall_write_hold_ms` | the same run | the next request to have made a transaction sleeps this long, once, before it writes it, so the device carrying the link can be unmounted in between |
-| `send_hold_ms` | `cluster-dmsg.sh` `H2_DMSG_HOLDS=1` | a link's writer sleeps this long before each frame, so an unmount's ten-second bound shuts the socket under one; the unmount must return 0 and not end on `SIGPIPE` as the socket is closed. The control writes without `RWF_NOSIGNAL` |
-| `reread_hold_ms` | `cluster-wire.sh`, `H2_LEASE_HEALTHY=shared` | a PFS root read again sleeps this long between its XOP and the root's lock, while two readers list the root |
-| `mapped_fail` | `cluster-wire.sh`, `H2_LEASE_HEALTHY=shared` | the first file of the next walk over a replica's mapped files answers the errno written, once |
-| `remote_unclosed_max` | `cluster-wire.sh`, `H2_WIRE_UNCLOSED` | how many calls ended here and not by the peer may stand open before the link is ended, 4096 in every build and settable in this one |
-| `lease_verified_skew` | `cluster-wire.sh`'s lease cells | a replica's VERIFIED sent with its term (1) or its cut (2) one past what its pass verified, so a run can show the holder credits neither |
-| `rload_hold_ms` | `cluster-wire.sh`, `H2_LEASE=replica` | a block that came from a peer waits this many milliseconds before it is loaded, so that two versions of one block are held at once; the cell sets 200, and its lookups start 100 ms after they drop the caches, so that the holder's writes come between a read's block and a lookup's |
-| `write_tid_next` | `cluster-three.sh`, `H2_THREE=missed`; `cluster-wire.sh`, `H2_LEASE_DEMOTE=small` | the next file block written goes out at this transaction id, so two holders write one block at one id with different bytes, or a holder writes one below the cut its successor was elected at; clears itself |
-| `near_hold_ms` | `names.sh` | a search of the inode index sleeps this long, once, between finding the block it begins at and locking it, so a sync can fold that block into its parent |
-| `noname_hold_ms` | `refused-writes.sh` | a refused create sleeps this long, once, with its inode made and its directory locked, so a sync meets an inode without a name |
-| `syncq_hold_ms` | `commit-group.sh`, `range`, `append` and `fold` | a sync sleeps this long, once, between a file's writeback and the lock of its inode |
-| `synclk_hold_ms` | `commit-group.sh`, `direct` | a sync sleeps this long, once, between the lock of a file's inode and the flush of its chains |
-| `write_hold_ms` | the same step | a write sleeps this long, once, past the lock its timestamp takes and ahead of its folio |
-| `direct_hold_ms` | the same step; `big-folio.sh` | while set, a block written straight from its file waits this many milliseconds before it goes to the device |
-| `place_hold_ms` | `big-folio.sh`, `filled` | a random read sleeps this long, once, after its block was looked for and before its folio is in the cache |
-| `iblock_hold_ms` | `commit-group.sh`, `share` | a seek sleeps this long, once, with its file's inode locked and that inode's device block in use |
-| `wsize_hold_ms` | `commit-group.sh`, `range`, `under` and `fold`; `refused-writes.sh` | a block's writeback sleeps this long after its folio is marked clean and ahead of the chain that names its place |
-| `lease_p3_hold_ms` | `cluster-wire.sh`, the `promote` cell's `long` arm | while set, an election's rollback sleeps this long after each round that acted |
-| `lease_renew_hold_ms` | `cluster-wire.sh`'s lease cells | the replica's next renewal sleeps this long, once, ahead of its message, so the holder's bound can pass |
-| `sync_interflush` | `cluster-sync.sh`, `H2_INTERFLUSH` | 1 or 2, spent once: a pass that kept chains runs the flush of a mounted PFS's sync between its scan and its own flush, where an unmount's sync once landed; 2 marks the kept chains ahead of it, which is the control |
-| `sync_veto_hook` | `cluster-sync.sh`, `H2_VETO_HOOK` | 1 to 7, spent once: makes one of the conditions true for which a pass must not prune |
-| `kdmsg_debug` | by hand, on every build | the level of the cluster link's messages in the kernel log |
-| `data_rewrites` | `test-enospc.sh` | a counter, not a knob: the data blocks given a new place |
-| `lease_ack_idle_off` | `cluster-wire.sh`'s lease cells | a holder's `fsync` does not credit an unchanged tree, the control of the idle compare |
-| `rootsync_syncs`, `rootsync_restarts`, `rootsync_root_restarts`, `rootsync_root_max`, `rootsync_hold_ns`, `rootsync_hold_max_ns` | `sync-root-entry.sh` | counters, not knobs: syncs, stage 1 restarts, the restarts the root caused and the most in one sync, and the hold's total and longest time; the script writes 0 to each before a run |
+A module built with `HAMMER2_LOCKDEBUG=1` has parameters that stop it at one point or
+make one step fail. The scripts set them.
+[PARAMETERS.md](PARAMETERS.md#parameters-of-a-debug-build) lists each with its default,
+what it does and the scripts that use it.
 
 ## Write a test
 

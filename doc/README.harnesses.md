@@ -1240,7 +1240,7 @@ while writing. Then:
 | `H2_REPEAT=n` | runs it n times and counts the outcomes |
 
 With `H2_LOCKDEBUG=1`, the driver's `fail_alloc_after` can refuse allocations;
-[Parameters of a debug build](README.testing.md#parameters-of-a-debug-build)
+[Parameters of a debug build](PARAMETERS.md#parameters-of-a-debug-build)
 describes it and its relatives. The image of a failed run is kept as
 `enospc.img.failed`.
 

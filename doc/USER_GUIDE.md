@@ -205,7 +205,7 @@ them is gone. It needs Python 3 and the `hammer2` command.
 Deduplication is on by default: the write path looks for an identical
 block before it allocates a new one. The module parameter
 `dedup_enable=0` turns it off for every mount
-(`doc/PACKAGING_NOTES.md`, "Module parameters"). So two copies of a file on
+([PARAMETERS.md](PARAMETERS.md)). So two copies of a file on
 one volume can be one block on the disk, and a second copy kept there does not
 protect against a bad sector. Keep it on another disk.
 

@@ -114,7 +114,8 @@ for most refusals.
 | does feature X work, and where does it stop | [doc/CAPABILITIES_MATRIX.md](doc/CAPABILITIES_MATRIX.md) |
 | how fast is it, and under which conditions was that read | [doc/PERFORMANCE.md](doc/PERFORMANCE.md) |
 | how does it compare with Btrfs, OpenZFS, bcachefs or a cluster file system | [doc/COMPARISON.md](doc/COMPARISON.md) |
-| which kernel options and module parameters exist | [doc/PACKAGING_NOTES.md](doc/PACKAGING_NOTES.md) |
+| which settings exist, their defaults, and what each does | [doc/PARAMETERS.md](doc/PARAMETERS.md) |
+| which options the kernel needs | [doc/WHAT_WORKS.md](doc/WHAT_WORKS.md#what-the-kernel-must-have) |
 | what does `fsync` guarantee, and what does each error mean | [What a save guarantees](doc/USER_GUIDE.md#what-a-save-guarantees) |
 | a disk answered a write with an error: what now | [When the disk loses a write](doc/USER_GUIDE.md#when-the-disk-loses-a-write) |
 | which faults are open today | [Known and not fixed](doc/STATUS_SNAPSHOT.md#known-and-not-fixed) |

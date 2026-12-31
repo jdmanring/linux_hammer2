@@ -1480,6 +1480,19 @@ rm -f "$leak_forms"
 	echo "       provenance check above read nothing"
 	fail=$((fail + 1)); }
 
+# Every module parameter has its row in doc/PARAMETERS.md, and every name in the
+# first cell of a row there is a parameter: 74 of the 137 had none before it.
+params=$(command grep -hoE 'module_param(_named|_named_unsafe|_cb|_string)?\([a-z0-9_]+' src/sys/fs/hammer2/*.c | sed 's/.*(//' | sort -u)
+rows=$(sed -n 's/^| \(`[a-z0-9_`, ]*`\) |.*/\1/p' doc/PARAMETERS.md | tr -d '` ' | tr ',' '\n' | sort -u)
+nparam=$(printf '%s\n' "$params" | command grep -c .)
+[ "$nparam" -gt 0 ] || { echo "  FAIL src/: no module parameter found, so none was checked"; fail=$((fail+1)); }
+for p in $params; do
+	printf '%s\n' "$rows" | command grep -qx "$p" || { echo "  FAIL $p: a module parameter with no row in doc/PARAMETERS.md"; fail=$((fail+1)); }
+done
+for p in $rows; do
+	printf '%s\n' "$params" | command grep -qx "$p" || { echo "  FAIL doc/PARAMETERS.md: $p is no module parameter of src/"; fail=$((fail+1)); }
+done
+
 # The operator documents exist and doc/README.md, the index, links each. This check sat
 # after the summary line and its exit until 2026-11-01, so a missing
 # document printed FAIL and the gate still exited 0.
@@ -1560,5 +1573,5 @@ for fam in HAMMER2_INODE_ HAMMER2_CHAIN_ HAMMER2_PMPF_ HAMMER2_TRANS_; do
 	done
 done
 
-echo "inventory: $nnames $names_from, $nc source file(s), $nh header(s), $nt test file(s), $ngates gate(s), $ndefer DEFER(s), $nxrow XXX row(s), $npatch staged file(s), $nref reference row(s), $nrep report counter(s), $nring ring reader(s), $nstream streaming harness(es), $norph continued filter(s), $nleak kmemleak scanner(s), $nops operator document(s), $ntlsdocs document(s) read for a TLS claim ($ntlsclaim claim(s), $ntlscond conditional, record ${tlsrun:-none}), $nflags flag(s), $fail finding(s)"
+echo "inventory: $nnames $names_from, $nc source file(s), $nh header(s), $nt test file(s), $ngates gate(s), $ndefer DEFER(s), $nxrow XXX row(s), $npatch staged file(s), $nref reference row(s), $nrep report counter(s), $nring ring reader(s), $nstream streaming harness(es), $norph continued filter(s), $nleak kmemleak scanner(s), $nops operator document(s), $nparam module parameter(s), $ntlsdocs document(s) read for a TLS claim ($ntlsclaim claim(s), $ntlscond conditional, record ${tlsrun:-none}), $nflags flag(s), $fail finding(s)"
 [ "$fail" = 0 ] || exit 1

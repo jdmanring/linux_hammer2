@@ -12,6 +12,7 @@ Making, mounting and repairing volumes.
 |---|---|
 | How is a volume made, mounted, snapshotted, replicated and checked? | [USER_GUIDE.md](USER_GUIDE.md) |
 | What does a line of the kernel log mean, and what is to be done? | [KERNEL_MESSAGES.md](KERNEL_MESSAGES.md) |
+| Which settings does the module have, and what does each do? | [PARAMETERS.md](PARAMETERS.md) |
 | What does a word mean: PFS, chain, freemap, lease, gate? | [GLOSSARY.md](GLOSSARY.md) |
 | What works, what works with a caution, and what is missing? | [WHAT_WORKS.md](WHAT_WORKS.md) |
 | What can an operator enable today, and what are the limits? | [CAPABILITIES_MATRIX.md](CAPABILITIES_MATRIX.md) |

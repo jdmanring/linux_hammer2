@@ -839,7 +839,7 @@ them all):
   `lease_persist_hold_ms`, `lease_elect_hold_ms`, `lease_renew_hold_ms`,
   `lease_p3_hold_ms`, `lease_rec_lost`, `fail_lease_at`; `fail_cache_flush`
   and `inum_seed`.
-  [README.testing.md](README.testing.md#parameters-of-a-debug-build) says what
+  [PARAMETERS.md](PARAMETERS.md#parameters-of-a-debug-build) says what
   they do.
 
 ## `hammer2_strategy.c`

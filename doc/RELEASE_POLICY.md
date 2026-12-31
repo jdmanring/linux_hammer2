@@ -47,9 +47,9 @@ its own text and names what moved.
   commands are held to this as well: the cluster item below covers the
   mount options, the lease's parameters and the wire, not these.
 - **Mount options and parameters.** `emerg` and the carried tunables
-  in the table under "Module parameters" in `doc/PACKAGING_NOTES.md`,
-  `cluster_meta_read` through `debug`, keep their names and meanings.
-  The port's own parameters that page points to (the synchronization
+  that `doc/PARAMETERS.md` names as DragonFly's, `cluster_meta_read`
+  through `debug`, keep their names and meanings.
+  The port's own parameters on that page (the synchronization
   pass's, the I/O layer's and the read-only counters) keep their names;
   what one does may change, in a row that says so. A default may
   change, in a row that says so. The parameters built only with
