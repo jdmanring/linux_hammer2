@@ -117,7 +117,7 @@ echo "== syncs beside a load"
 guest '. /tmp/lib; e=$(($(date +%s) + 20))
 for w in 1 2; do (r=0; while [ $(date +%s) -lt $e ]; do unpack l$w.$r; r=$((r + 1)); done; echo "load $w unpacked $r") & done
 for w in 1 2 3; do (r=0 b=0; while [ $(date +%s) -lt $e ]; do sync -f /mnt/sw || b=$((b + 1)); r=$((r + 1)); done; echo "load syncs $r failed $b") & done
-wait; gone; fresh; n=0 b=0; for d in /mnt/sw/l*; do n=$((n + 1)); b=$((b + $(bad $d))); done; echo "load dirs $n bad $b"; gone
+wait; echo "load rounds $(cat $P/rootsync_syncs) again $(cat $P/rootsync_restarts)"; gone; fresh; n=0 b=0; for d in /mnt/sw/l*; do n=$((n + 1)); b=$((b + $(bad $d))); done; echo "load dirs $n bad $b"; gone
 rmmod hammer2; echo "rmmod $?"
 dmesg | grep "after unmount:" | tail -1' > "$W/l"; sed 's/^/  guest /' "$W/l"
 [ "$(sed -n 's/^load dirs \([0-9]*\) bad 0$/\1/p' "$W/l")" -ge 2 ] 2>/dev/null; check "load: every file is there after a mount" $? "$(grep '^load dirs' "$W/l")"
