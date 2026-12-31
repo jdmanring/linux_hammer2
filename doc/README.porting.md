@@ -21,14 +21,14 @@ headings. What was changed in each file that comes from DragonFly is in
 | [The module license](#the-module-license-and-why-it-is-dual-bsdgpl) | Dual BSD/GPL, since the driver needs functions that are exported to GPL modules only |
 | [The module entry](#the-module-entry-and-the-four-things-freebsds-vfs_init-does-that-linux-does-not) | parameters instead of sysctls; the leak check runs at unload |
 | [One clock](#one-clock-for-every-time-stamp) | every time stamp comes from one function |
-| [The kernel floor](#the-kernel-floor-is-the-kernel-of-record) | one kernel version is supported, without version checks in the code |
+| [The kernel floor](#the-kernel-floor-is-the-kernel-of-record) | one kernel version is supported |
 
 **Mounting, unmounting and errors**
 
 | decision | in short |
 |---|---|
 | [The log of a full volume](#the-log-a-full-volume-writes) | the core's messages are rate limited |
-| [Crashing the kernel](#crashing-the-kernel-kkassert-hpanic-and-what-linux-expects) | where DragonFly panics, this driver stops the volume |
+| [Crashing the kernel](#crashing-the-kernel-kkassert-hpanic-and-what-linux-expects) | where DragonFly panics, this driver stops writing |
 | [The mount options](#the-mount-options-a-numeric-hflags-becomes-one-named-flag) | names, not a number |
 | [The teardown path](#the-teardown-path-and-the-two-things-kill_anon_super-already-did) | the kernel's teardown first, then ours |
 | [Why the device is resolved twice](#why-the-device-is-resolved-twice-and-why-the-open-cannot-come-first) | the open needs a superblock that does not exist yet |
@@ -82,24 +82,25 @@ needs: the thread pool that runs operations (XOPs) is replaced by running them
 in the calling task. Two things are taken from DragonFly instead:
 
 - **The cluster code.** The BSD ports removed it. Here it came back a file at a
-  time. Its synchronization thread runs only for a SLAVE; the single MASTER that
-  `newfs_hammer2` makes starts none.
+  time. Its synchronization thread runs for each member of a cluster. The single
+  MASTER that `newfs_hammer2` makes starts none.
 - **Operations on one inode run side by side.** The ports let one run at a time.
   Reading one file on every processor, and looking up names in one directory
   from many tasks, depend on it.
 
-`hammer2_ccms.c`, a lock of the cluster code, needed three edits. `panic()`
-became `hpanic()`, which returns. Two assertion macros were dropped, because
-this port has no vnode lock. And since `hpanic()` returns, the two error paths
-that relied on `panic()` not returning now return too; otherwise the lock would
-have been released twice.
+`hammer2_ccms.c`, a lock of the cluster code, needed three edits. `panic()` became
+`hpanic()`, which returns. Two lockdep notes, `LOCKENTER` and `LOCKEXIT`, were
+dropped: they order this lock against the vnode lock, and this port has none. And
+since `hpanic()` returns, the two error paths that relied on `panic()` not
+returning now return too; otherwise the lock would have been released twice.
 
 ## Locks
 
-**The spin locks are `rw_semaphore`s.** FreeBSD maps them to `sx(9)`, which can
-sleep, and so does this port. All places that take one were checked: none is
-reached from the completion of a disk request. If one ever is, the type has to
-change.
+**The spin locks are spin locks**, as in DragonFly: a `rwlock_t`, or a `spinlock_t`
+where nobody shares it. FreeBSD maps them to `sx(9)`, which can sleep. This port
+did the same at first, until the dozen that one lookup takes showed as a cost. No
+holder sleeps. None is taken from the completion of a disk request, so interrupts
+stay on; if one ever is, that has to change.
 
 **The chain and inode locks are a lock of our own**, `hammer2_mtx`, with the
 layout and rules of DragonFly's `mtx`. The core asks three things that Linux's
@@ -119,11 +120,11 @@ Three answers built on a `rw_semaphore` failed first:
 - Reading the private counter inside `rw_semaphore` worked, and would never be
   accepted by the people who maintain that code.
 
-One rule differs from DragonFly's. A task that has waited 4 ms marks the lock,
-and newcomers then leave it to those that wait; the kernel's `rw_semaphore` uses
-the same bound. lockdep sees the lock as a sleeping lock. The order between the
-lock families is not written down in one place; a section that depends on one
-states it.
+One rule differs from DragonFly's. A task that has waited 4 ms marks the lock, and
+new exclusive requests then leave it to those that wait; the kernel's
+`rw_semaphore` uses the same bound. lockdep sees the lock as a sleeping lock. The
+order between the lock families is not written down in one place; a section that
+depends on one states it.
 
 NetBSD leaves out the flag for small files stored in their inode, to avoid the
 second take of a lock. That is no way out here: the flag is on the disk, and a
@@ -192,7 +193,7 @@ seconds, or at once when a writer waits.
   count is right. Without this 16,000 small changes were accepted on a nearly
   full volume, and none was kept.
 - A removal is still allowed far into the reserve, and always in emergency mode.
-  FreeBSD's port refuses it, and then a full volume cannot be emptied. DragonFly
+  The BSD ports refuse it, and then a full volume cannot be emptied. DragonFly
   has no test at all, and a removal needs a little room too.
 - A block that changes its size on the disk is given new room once. DragonFly
   takes it twice.
@@ -218,8 +219,9 @@ So `hammer2_lookup_device()`, `hammer2_gaccess_devvp()`, `hammer2_getw_devvp()`
 and `hammer2_putw_devvp()` are not carried. `hammer2_access_devvp()` only asks
 whether the device can be written to.
 
-- The superblock is the holder of the device, with the kernel's `fs_holder_ops`,
-  so that a freeze or the loss of the device reaches the filesystem.
+- The device is held in the name of the filesystem type, since several mounts can
+  share it. Each mount registers its superblock with the kernel for that device, so
+  that a freeze or the loss of the device reaches all of them.
 - The volume header is read before the driver's device structure exists, so it
   does not go through the DIO layer.
 - UUIDs are compared as bytes and printed with the kernel's `%pUl`.
@@ -228,8 +230,8 @@ whether the device can be written to.
 the device's page cache, and a failed write is recorded there, where neither
 `fsync(2)` nor `syncfs(2)` looks. `hammer2_vfs_sync_devs()` asks after every
 commit and passes the error on: to every file opened before it, once, and to
-`syncfs`. The cost is that a commit waits for all blocks of the device that the
-new header names, and not for those of one file.
+`syncfs`. The cost is that a commit writes and waits for the changed blocks of the
+whole device, and not for those of one file.
 
 ## fsync commits the PFS
 
@@ -354,7 +356,7 @@ stop that filesystem and leave the rest running.
 | in the source | here |
 |---|---|
 | `KKASSERT`, `KASSERTMSG` | nothing in a normal build; `BUG_ON()` in a build with `HAMMER2_INVARIANTS=1` |
-| `hpanic` | prints a message and one stack trace, marks the device in error, and returns |
+| `hpanic` | prints a message and one stack trace, sets the error mark, and returns |
 
 - **The core keeps its assertions.** They are DragonFly's, and to rewrite
   hundreds of them would be a different project.
@@ -382,7 +384,9 @@ show because of the mode it runs in.
 
 ### The mechanism, in three parts
 
-1. One mark on the device, read before a block becomes dirty.
+1. One mark, read before a block becomes dirty. It is the module's, because `hpanic`
+   does not know its device: every HAMMER2 volume on the machine stops writing. (A
+   failed write marks only its own device.)
 2. `hpanic` sets it and returns.
 3. Each call site leaves its function.
 
@@ -454,8 +458,8 @@ tree, and the third is for safety, as DragonFly's comment says.
 
 The mount has to know which device a path means before it opens it, to see
 whether that device is mounted already. FreeBSD gets that from `namei()`.
-Linux's open would do both at once, but it needs a holder, which must be a
-superblock, and there is none until `sget_fc()` has run. So
+Linux's open would do both at once, but it registers the mount's superblock for
+the device, and there is none until `sget_fc()` has run. So
 `hammer2_init_devvp()` finds the device number with `lookup_bdev()`, and
 `hammer2_open_devvp()` opens it later. btrfs has the same order.
 
@@ -524,7 +528,7 @@ the buffer in memory. A Linux folio whose write failed is gone, and the first
 bytes of the file were gone with it.
 
 So the bytes are moved to a first block of 1 KiB in one step, and are put back if
-that block gets no room. Each copy of a cluster does this for itself. If one of
+that write fails. Each copy of a cluster does this for itself. If one of
 two MASTERs gets the block and the other does not, both keep their bytes, but the
 two then disagree until the file is written again.
 
@@ -561,9 +565,10 @@ this fixes.
 
 DragonFly's kernel never opens a connection. A program, `hammer2 service`, hands
 one end of a pipe to the kernel, and two kernel threads read and write messages
-on it (`sys/kern/kern_dmsg.c`). That code is used here as it is. Only the
-descriptor differs: it must be a connected stream socket, and `holdfp()` refuses
-everything else with `EINVAL` and a line in the log.
+on it (`sys/kern/kern_dmsg.c`). That code is carried, with the additions named
+below. The descriptor must be a connected stream socket; `holdfp()` refuses
+everything else with a line in the log. The ioctl then answers `EINVAL`, and a
+mount with `cluster_fd=` goes on without the link.
 
 A pipe will not do for two reasons. On Linux it carries one direction only. And
 nothing can end a kernel thread that waits in one (`fs/pipe.c:420`), so an unmount
@@ -639,10 +644,11 @@ position starts at the first of them.
 ## The kernel floor is the kernel of record
 
 One kernel version is supported, 7.4 at present. `hammer2_os.h` refuses an older
-one with an `#error`, and there are no version checks in the code. The floor
-moves when a new kernel is released.
+one with an `#error`. No file of the driver checks for a version besides; one old
+check is left in the SHA-256 header, `src/sys/crypto/sha2/sha256.h`. The floor moves
+when a new kernel is released.
 
-It was 6.15 at first, with four version checks for newer features. Building for
+It was 6.15 at first, with version checks for newer features. Building for
 6.15 cost a day for a kernel that nobody ran, and code with version checks is not
 what the kernel accepts. Support for older kernels is planned for after the
 development, as a separate layer; [the roadmap](README.roadmap.md) has that
@@ -670,7 +676,7 @@ What else differs from DragonFly:
   call, though the MASTERs agreed.
 - **A change that only one side got** leaves equal transaction numbers over
   different contents. The driver remembers it for each SLAVE and compares
-  everything twice. A crash forgets that.
+  everything twice. A crash or an unmount before that forgets it.
 - **The next inode number** is read when an element joins, not when the PFS is
   mounted. DragonFly's way wrote 0 after a pass on an unmounted PFS, and new
   files then got the numbers of old ones. A create that meets a used number takes
@@ -696,7 +702,7 @@ the disk that iomap could describe.
 
 - The driver walks the file's block tree itself, from the position asked for, and
   stops at the answer. A `SEEK_HOLE` skips an index block whose counter says that
-  it is full, if nothing under it is changed.
+  it is full, if nothing under it is changed and no other MASTER has to agree.
 - A block that is written and has not reached the tree is only in the page cache,
   so the cache is asked too. For a hole the tree is read again after that. A store
   through a mapping between the two reads can be missed, as with iomap.
@@ -795,8 +801,8 @@ changes.
 A snapshot copies a slot in the root inode that holds the state of the last sync.
 DragonFly also writes that slot when a program syncs the root directory, which
 does not write the inodes of its names. A snapshot at that moment kept names
-without inodes, in 20 of 20 tries. Programs that rename a file into place and sync
-the directory do exactly this.
+without inodes, in 20 of 20 tries on one test kernel and 19 of 20 on another.
+Programs that rename a file into place and sync the directory do exactly this.
 
 Now only the last flush of a whole sync writes the slot, marked `XXX`. The change
 is prepared for DragonFly in `doc/upstream/`.
@@ -883,13 +889,13 @@ halve is missed and stored as it is, which every reader accepts.
 
 ## When a block is compressed again
 
-A block takes a power of two on the disk, so one that LZ4 leaves just above such
-a step takes nearly twice its size. If it is within a fifth of the step below, the
-kernel's LZ4 HC tries again and writes the same format. That takes several times
-the work, so it is done only where nobody waits: when the kernel writes old data
-back, and in the syncer's own round. An `fsync(2)`, a `sync(2)` or a waiting
-writer never starts it, but can meet a round that has begun and then waits for
-the blocks that round has taken.
+A block takes a power of two on the disk, so one that LZ4 leaves just above such a
+step takes nearly twice its size. If it is within two fifths of the step below
+(one fifth where LZ4 did not halve it), the kernel's LZ4 HC tries again and writes
+the same format. That takes several times the work, so it is done only where
+nobody waits: when the kernel writes old data back, and in the syncer's own round.
+An `fsync(2)`, a `sync(2)` or a waiting writer never starts it, but can meet a
+round that has begun and then waits for the blocks that round has taken.
 
 ## How a save compresses a block it has saved before
 
@@ -907,7 +913,8 @@ finished block is not larger than before.
 Writeback gathers up to eight blocks, and the caller and up to seven helpers
 compress them before they are written (`hammer2_compress_ahead()`). DragonFly's
 strategy threads do the same. A helper that has not begun when the blocks are done
-is taken back, so that writeback for freeing memory never waits for a worker.
+is taken back, so that writeback for freeing memory never waits for a worker to be
+found.
 
 ## The shape of the inode index
 

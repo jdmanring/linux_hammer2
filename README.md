@@ -211,5 +211,5 @@ it uses kernel functions that are open only to GPL-compatible modules. One
 file, `test/xfstests/hammer2.patch`, is GPL-2.0, because it belongs to another
 test suite. It is not part of the module.
 
-Linux HAMMER2 is made with the assistance of AI tools. The maintainer reviews
+Linux HAMMER2 is made with the assistance of AI tools. The maintainer directs
 the work and makes the decisions.
