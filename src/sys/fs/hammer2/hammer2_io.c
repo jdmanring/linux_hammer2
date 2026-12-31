@@ -1760,9 +1760,14 @@ hammer2_io_keep_dispose(struct hammer2_iokeep_walk *walk)
 		/* its last drop elsewhere may be listing it again */
 		list_del_init_careful(&dio->keep);
 		hammer2_io_putblk(&dio);
-		/* the folio is what pressure is after; one in use stays */
-		invalidate_mapping_pages(mapping, index,
-		    index + (HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
+		/*
+		 * The folio is what pressure is after; one in use stays.  A
+		 * drain leaves it to the close of the device, or to
+		 * hammer2_io_discard(), which take the mapping whole.
+		 */
+		if (!walk->all)
+			invalidate_mapping_pages(mapping, index, index +
+			    (HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
 	}
 }
 
