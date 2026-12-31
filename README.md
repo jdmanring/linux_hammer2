@@ -1,15 +1,14 @@
 # Linux HAMMER2
 
 A Linux kernel module that reads and writes HAMMER2, the file system of the
-DragonFly BSD operating system. A file system is the part of an operating
-system that keeps files on a disk.
+DragonFly BSD operating system.
 
 [![CI](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml/badge.svg)](https://github.com/jdmanring/linux_hammer2/actions/workflows/ci.yml)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](COPYRIGHT)
 [![Linux 7.4 or newer](https://img.shields.io/badge/linux-7.4%2B-informational.svg)](#requirements)
 
-- **Snapshots.** A named copy of the whole file tree, made at once, that you
-  can mount and change.
+- **Snapshots.** A named copy of all files, made at once, that you can mount
+  and change.
 - **Damage is noticed.** Every block has a check code. A damaged block gives
   an error, not wrong data.
 - **Less space.** Files can be compressed, and equal blocks are stored once.
@@ -18,9 +17,8 @@ system that keeps files on a disk.
 
 **State:** everything above works. The module has only run on test disks in
 virtual machines, so do not keep the only copy of a file on it. No package
-exists yet: you build it yourself. Version 1.1, with several writers in a
-cluster, is not released; [the roadmap](doc/README.roadmap.md#at-a-glance) says
-what it still needs.
+exists yet: you build it yourself. [The roadmap](doc/README.roadmap.md#at-a-glance)
+says what version 1.1, for clusters, still needs.
 
 | You want to | Go to |
 |---|---|

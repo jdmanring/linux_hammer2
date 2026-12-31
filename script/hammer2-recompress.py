@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
 """Store files again by another compression method, their bytes and times unchanged.
 
 usage: hammer2-recompress.py zlib[:level]|lz4 FILE...

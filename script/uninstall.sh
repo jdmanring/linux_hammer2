@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-License-Identifier: BSD-3-Clause
+# After script/uninstall.sh of the BSD ports, Copyright (c) 2022-2025 Tomohiro Kusumi
 
 set -e
 
