@@ -76,12 +76,12 @@ set:
 2. The lease protocol note written and audited to sign-off, with its
    choices that change media meaning or commit semantics put to the
    maintainer and ruled.
-3. Every cell of the failure matrix in `CLUSTER_PROTOCOL_DESIGN.md`
-   rewritten under the lease and read by an automated test on the
-   debug and KASAN kernels, on two masters and on three, each cell
-   stating its expected result before its first run and carrying a
-   negative control placed where its mechanism executes; the MESI row
-   stays deferred under decision D with its trigger.
+3. Every cell of the failure matrix in `CLUSTER_PROTOCOL_DESIGN.md` rewritten
+   under the lease and read by an automated test on the debug and KASAN
+   kernels, on two masters and on three. Each cell states its expected result
+   before its first run and carries a negative control placed where its
+   mechanism executes. The MESI row stays deferred under decision D with its
+   trigger.
 4. Every row of that note's security table answered in code or
    deferred there with a named trigger.
 5. The seven cluster ioctls validated as the note's ioctl section

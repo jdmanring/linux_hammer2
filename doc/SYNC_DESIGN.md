@@ -107,7 +107,7 @@ type MASTER (`:580-581`) and gives it a fresh `pfs_fsid` and a fresh
 
 The comment above it says the same cluster id is used "when snapshotting a
 PFS root, which theoretically allows the snapshot to be used as part of the
-same cluster" (`:544-547`); the code below the comment does not do that, in
+same cluster" (`:544-547`). The code below the comment does not do that, in
 this tree or upstream, where the branch that would is under `#if 0` with the
 sentence "As a snapshot no further synchronization with the original cluster
 will be done." The cluster is assembled by `pfs_clid`
@@ -144,7 +144,7 @@ The four protocols are the quorum protocol between MASTERs, the cache
 sub-protocol under it, the proxy protocol by which every other type reaches
 a MASTER through one adjacent node, and the media protocol (lines 569-626).
 The document also says the cluster connections used to live "in the volume
-header's configuration space" and no longer do (lines 537-539); the
+header's configuration space" and no longer do (lines 537-539). The
 `copyinfo[]` array of 256 `hammer2_volconf` entries is still in the volume
 header (`hammer2_disk.h:1223`, the structure at `:506-519`) and
 `hammer2_iocom.c` still sends each enabled entry as a `VOLCONF` message on
@@ -227,7 +227,7 @@ remote. The 2015 status table lists "Network blk device - operational"
   allocations refused in its insert, replace and destroy arms (`H2_FAULT`,
   `H2_FAULT2`), 22 checks 0 failed on the debug and KASAN kernels by
   `script/cluster-sync.sh` as the P4 entry of `doc/history/roadmap-met.md`
-  records, the record also holding readings at 23 after a check was added;
+  records, the record also holding readings at 23 after a check was added.
   `doc/history/verification-record.md` holds the P4 entries.
 - The two-MASTER local shape, `hammer2_cluster_check()` deciding between
   two elements that agree, 22 checks 0 failed by `script/cluster-quorum.sh`.
@@ -502,7 +502,7 @@ element, since the snapshot's inode holds no element of the cluster.
 first pass after a verified one is the last known-good copy.**
 `<name>.h2sync-tgt` on the slave's own device, deleted when a pass verifies,
 kept across a failed or interrupted pass, a crash and an unmount, and found
-by name on the next mount; the thread runs the PFS sync once more after
+by name on the next mount. The thread runs the PFS sync once more after
 taking it, since the snapshot helper's own flush stops at the new inode and
 a cut before the next volume header would leave the blocks of a target and
 no name. This meets the handoff's "a failed transfer does not destroy the
@@ -524,7 +524,7 @@ and in the ledger of `doc/README.status.md`.
 **Verify is the pass re-run against the same snapshot at the root level.** A
 pass that acted is run again with the root pushed onto the thread's rescan
 set, so the tid gate cannot pass it, until a round acts on nothing or three
-have run; a pass whose last round acted on nothing and failed nothing is
+have run. A pass whose last round acted on nothing and failed nothing is
 verified, unless it kept a slave key the snapshot lacks, which ends it
 `newer`. A round that keeps any key ends the rounds, since no later round
 against that snapshot replaces it; a key kept as newer alone does not stop
@@ -536,7 +536,7 @@ compare by tid is what the rescan set already makes sound.
 its tid.** The sync's final flush of the root rewrites
 `pfs_iroot_blocksets[m]` for any change written back under the root, and
 since the slot stopped moving on an `fsync` of the root, no other flush
-does; the fourteen root fields the PFSROOT arm copies are compared beside
+does. The fourteen root fields the PFSROOT arm copies are compared beside
 it, from the snapshot that last verified, which carries the source root's
 fields rather than a new PFS's defaults. The root's own `modify_tid` moves
 with every snapshot's `pfs_lsnap_tid` write.
@@ -585,7 +585,7 @@ third-element shape itself is still unread.
 **The frontend writes the slave element too.** A frontend write on the
 mounted cluster lands on both elements at once, so a pass whose snapshot
 predates one meets its own staleness: a key the frontend wrote is kept as
-newer and the pass waits for the next snapshot; a key the frontend deleted
+newer and the pass waits for the next snapshot. A key the frontend deleted
 is absent on the slave and present in the snapshot, and the insert arm has
 nothing to compare. That last case is closed one level up (`d766bb7`). An
 inode whose slave chain is newer than the snapshot's is skipped whole and
@@ -723,7 +723,7 @@ the harness's kept readings move with it.
 A scan that stopped at the cap is resumed rather than repeated, from the
 lowest key not yet compared on either cursor, since the cap's `break` comes
 before both cursors advance and the destroy arm advances the local side
-alone; the stamp is taken only when the final segment ends with `exit` 1, or
+alone. The stamp is taken only when the final segment ends with `exit` 1, or
 stops at the cap with neither cursor holding a key, and no segment was
 abandoned. Resuming is scoped to snapshot passes: on the live pass, and with
 `sync_snapshot` 0, the master moves between the segments, and a resumed
@@ -739,7 +739,7 @@ pass takes three.
 
 **1b, the second verify round.** Before each round the snapshot root is put
 on the rescan set (`:2494`), and the rounds end at one that acts on nothing
-(`:2593-2594`); that round, if it also kept no key the snapshot lacks, is
+(`:2593-2594`). That round, if it also kept no key the snapshot lacks, is
 what "verified" means (`:2649-2650`), and on it the target, the slave's last
 known-good copy, is deleted unless that round was pruned (N8d, below). A
 one-file pass acts in round 1 and pays a whole round 2 to show it is done
@@ -905,7 +905,7 @@ find the master idle and run the live pass as the idle stamp
 A shortcut taking the root's stamp without that walk was weighed and
 dropped: of 336 idle stamps in the logs kept since 2026-10-20, 23 deferred
 or acted, 17 of them after a pass that verified while keeping keys, which
-"verified" allowed for any kept key until 1.0.130; a pass that kept a key
+"verified" allowed for any kept key until 1.0.130. A pass that kept a key
 the snapshot lacks no longer verifies (`hammer2_synchro.c:2649-2650`), and
 one that kept a key as newer still does, since a slave inode can read newer
 by its own flush's raise over a master inode that lags its children. On
@@ -1132,7 +1132,7 @@ finding.
    - flushed, but the copied blockset stale: the copy takes the cached slot,
      which is refreshed when the root's inode flush finds a flush flag on
      the root chain (`hammer2_flush.c:1549-1587`) and, since 1.0.84, when
-     the thread's own flush of the element succeeds; a stale slot was a
+     the thread's own flush of the element succeeds. A stale slot was a
      recorded candidate (the 1.0.62 idle-test entry, "The idle test on two
      masters") and was read on the wire's second target before that fix. The
      equality leg sees one. The paragraph of this item's first draft that
@@ -1272,7 +1272,7 @@ finding.
    (`hammer2_synchro.c:1843`), which excludes only its own index, would meet
    the other, and the knob's effect there is not designed. An inode the
    frontend creates under the knob gets its in-memory cluster from the XOP's
-   elements, so its slave index holds no chain; a snapshot pass reaches the
+   elements, so its slave index holds no chain. A snapshot pass reaches the
    slave by inode number (`hammer2_sync_slave_chain()`,
    `hammer2_synchro.c:325`) and is not affected, while the live idle stamp
    pass reaches it through the inode (`:3621`) and finds NULL, which the
@@ -1373,7 +1373,7 @@ finding.
    `hammer2_chain_next_prune()` (`hammer2_chain.c:3245`, `:3343`) are the
    variants. The test reads the bref the lookup chose before it locks the
    chain, so a block below the threshold is locked `RESOLVE_NEVER` and its
-   data is never read (`:3099`); the same test at the recursion returns it
+   data is never read (`:3099`). The same test at the recursion returns it
    with the key after its range (`:3182-3194`), and a chain modified since
    has its `mirror_tid` raised, which the bref comparison after the lock
    catches.
@@ -1571,7 +1571,7 @@ and the root slot's equality. An inode the sync requeues on a failed vget
 (`hammer2_vfsops.c:4885-4910`, setting `dorestart`) or finds re-dirtied
 mid-flush (`:4966-4997`) restarts the flush (`:5571-5588`), and anything
 still queued or requeued when the sync returns leaves observable residue in
-the PFS queues; anything dirtied with no queue entry still keeps the
+the PFS queues. Anything dirtied with no queue entry still keeps the
 module-wide `hammer2_count_chain_modified` above zero (incremented where the
 flag is first set, `hammer2_chain.c:1760`, decremented as the flush clears
 MODIFIED, `hammer2_flush.c:817-818`).
@@ -1622,7 +1622,7 @@ carries `pfs_lsnap_tid`, `hammer2_ioctl.c:1454, 1596`; the next pass's cut
 is set at `hammer2_synchro.c:2669`), so the lever takes the target lifecycle
 of branch K: the target is kept across pruned verifications and retaken at
 an unpruned one every K passes and on any `rescan_all`, with the target's
-staleness and held space stated; only an unpruned full round deletes it.
+staleness and held space stated. Only an unpruned full round deletes it.
 Like branch K's narrowed pass, a pruned pass neither acknowledges an `fsync`
 nor stamps `update_tid`: both wait for the 3.2.7 machinery that can protect
 them, and the 3.0b exit reads the full round's cost for the same reason.
@@ -1753,7 +1753,7 @@ a skip. A segment the 1000-deferral cap stops
 (`hammer2_synchro.c:4481-4487`) resumes from the lowest key not yet compared
 on either cursor past the cap's break, on snapshot passes only (the resume
 consumer is gated on `walks` at `:1056-1062`, and `walks` is snapshot-only
-at `:922-930`); the prune threshold and the resume key travel together per
+at `:922-930`). The prune threshold and the resume key travel together per
 round, and a 1a segment resumed in a round after the first is read with
 pruning on, since no run has produced one.
 

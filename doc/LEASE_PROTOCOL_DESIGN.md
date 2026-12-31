@@ -786,7 +786,7 @@ raises the reader by K and no further (`cluster-dmsg.sh H2_DMSG_LEASE=1`,
 The election's, in `cluster-wire.sh H2_LEASE=down|gap` (1.0.140): a
 candidate whose one peer is down sends no request over three attempts and
 its record is unchanged on the media, and with the majority test removed its
-record climbs one a try; two members set K + 1 apart and an election between
+record climbs one a try. Two members set K + 1 apart and an election between
 them, which rule 3 on the gather's reply completes in one round (the
 candidate raised by K, its own grant then 2 above that) and which is refused
 `ERANGE` on its own grant with that raise removed.
@@ -795,7 +795,7 @@ candidate raised by K, its own grant then 2 above that) and which is refused
 the candidate's own grant, sends the voter the candidate's question, has the
 voter try an election of its own that gathers the candidate's record, and
 reads the voter's record at the older term after each and its grant of the
-request that follows; with the raise to the full term the request is
+request that follows. With the raise to the full term the request is
 refused.
 
 ### Still to read
@@ -1420,7 +1420,7 @@ ticket, since a credit for a lower ticket of the same tree can land while it
 waits. The root's own fields (its mode, owner, times and quotas) are in no
 blockset, where every other inode's are in its parent's, so a credit keeps
 those beside the blockset and the compare reads both, by the function the
-replica's idle test uses; before 1.0.172 it read the blockset alone, and a
+replica's idle test uses. Before 1.0.172 it read the blockset alone, and a
 change of the root's mode was acknowledged up to one poll before the replica
 held it. Since 1.0.173 the compare takes a credit of the term the `fsync`
 runs in and no other.
@@ -1767,7 +1767,7 @@ is believed, each a cell with a control:
   that read as its master's": the leaves carry the source's tid already, and
   what the zero stamps leave is an inode reading equal over keys it does not
   share, which the every-inode compare of each member's first pass in the
-  new term answers; that rescan-all is built for the stage-2 case first, as
+  new term answers. That rescan-all is built for the stage-2 case first, as
   3.2.1, before rule 2 is believed;
 - that the compare reaches a stalled writer's leaf: a block of H's that
   took its transaction id before the cut and landed after it. Settled.
@@ -2638,7 +2638,7 @@ Two answers, as the archive frames them, and a third:
   already takes a source snapshot on the source element's device, and here
   source and target are on the same device. It overwrites the live element
   to equal the target, verifies, and leaves the element at the recorded cut.
-  No root swap, no new primitive; its cost is one pass at promotion,
+  No root swap, no new primitive. Its cost is one pass at promotion,
   unpruned since the generation of the last verified pass belongs to the old
   holder's term, and comparing every inode: the unfinished pass replaced
   inode meta at tid 0 and the flush raised inodes to their newest copied
@@ -2876,7 +2876,7 @@ term in the rows (section 2's (a1)):
   add-delete-add sequence that would reset the term refused at the
   delete.
 - **delete of a row the holder's own term depends on** (the holder's rows
-  name its replicas) is the membership change decision B made local; under
+  name its replicas) is the membership change decision B made local. Under
   the lease the holder's majority is counted over the enabled rows at the
   term's grant, carried in the grant, and a row deleted mid-term changes
   nothing until the next term, which then needs a majority of the new set.
@@ -3118,7 +3118,7 @@ rejoins by the demotion pass.
 
 These cells found a fault that two masters could not show. A member grants a
 vote by committing its own rows, and one asked for its vote after it had let
-its old source go had no element but its own; its sync counted two masters
+its old source go had no element but its own. Its sync counted two masters
 of its own accord and recorded an `ENOTCONN`, which the first `fsync` after
 its own election then answered, for a file that was on its media and on the
 third member's. A frontend XOP carries the rule itself now
@@ -3839,7 +3839,7 @@ delete was refused before it):
   reads answer `ENOTCONN`. Until 1.0.182 the other member was registered and
   copied whatever it held. A blank member in a lost holder's place was then
   the source of the one member that had the acknowledged writes, whose reads
-  found no such file; a member that ended its term with writes of its own
+  found no such file. A member that ended its term with writes of its own
   read the older tree; and a copy of a member that had let its term go was
   recorded at a cut above the one it let go at, so that member was refused
   the next (`H2_THREE=replace`, `leave`).
@@ -3967,7 +3967,7 @@ fire.
 3.2.3, row 3: the term written on grant, in section 2's write order.
 `hammer2_lease_grant()` (`hammer2_remote.c:3748`) refuses a device opened
 read-only with `EROFS` and one already in error with `EIO`, as `REMOTE_ADD`
-does, since neither can commit a term; under the volume data lock it answers
+does, since neither can commit a term. Under the volume data lock it answers
 `ENOENT` when no row of the PFS's device names its cluster, `EALREADY` for a
 term not above the record's and, since 1.0.138, `ERANGE` for one more than
 65,536 above it (section 3, rule 2), writes the term into every row naming

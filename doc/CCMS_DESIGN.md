@@ -337,21 +337,20 @@ the masters grants one of them the term it writes in
 policy is a knob the design explicitly leaves to administration and the
 port can defer. What is *not* open is the protocol's shape.
 
-"Runs under the Quorum protocol" is worth reading precisely, because it is
-the sentence that closes the question. The document's own `QUORUM
-OPERATIONS` section says the quorum is masters voting *amongst themselves*
-for commit, with the client excluded from that path on an explicit argument,
-while the client "must still validate the quorum (and obtain MESI cache
-states)" for reads and ownership is transferred when "cache state ownership
-is shifted from one client to another," which the masters serialize through
-the same two-phase machinery. A cache grant is therefore not a quorum vote;
-it is a state transfer that the commit protocol orders, served by the master
-that owns the object. That is also what every comparable system does:
-`doc/CCMS_REFERENCE.md` surveys GFS, Lustre, Ceph, NFSv4, SMB2/3, GPFS and
-Spanner and finds coherence authority held per object or subtree in all of
-them, with the quorum reserved for leadership and commit. HAMMER2's answer
-is the field's answer, and a per-grant vote would be a design none of them
-uses.
+"Runs under the Quorum protocol" is worth reading precisely, because it is the
+sentence that closes the question. The document's own `QUORUM OPERATIONS`
+section says the quorum is masters voting *amongst themselves* for commit, with
+the client excluded from that path on an explicit argument. The client "must
+still validate the quorum (and obtain MESI cache states)" for reads. Ownership
+is transferred when "cache state ownership is shifted from one client to
+another," which the masters serialize through the same two-phase machinery. A
+cache grant is therefore not a quorum vote; it is a state transfer that the
+commit protocol orders, served by the master that owns the object. That is also
+what every comparable system does: `doc/CCMS_REFERENCE.md` surveys GFS, Lustre,
+Ceph, NFSv4, SMB2/3, GPFS and Spanner and finds coherence authority held per
+object or subtree in all of them, with the quorum reserved for leadership and
+commit. HAMMER2's answer is the field's answer, and a per-grant vote would be a
+design none of them uses.
 
 The version of this section that stood from the note's first commit until
 2026-10-10 said the original "does not make this decision for us, because
@@ -566,13 +565,13 @@ persistent means it survives a mount rather than that it is stored in the
 format. A node that loses its state asks for it again; a node that never
 had it asks for it for the first time.
 
-The format's own cluster vocabulary is already on the media and is already
-read here: a cluster is PFS roots sharing a `pfs_clid`, which the mount path
-matches on (`hammer2_vfsops.c`, where a volume whose PFS root carries the
-same `pfs_clid` joins the mount), and the node type is a `pfs_types[]` entry
-on the PFS root, which `hammer2_cluster_check()` reads to count masters for
-its quorum. So a coherency layer adds no field to the media, and an old
-reader of this port's media sees what it sees now.
+The format's own cluster vocabulary is already on the media and is already read
+here. A cluster is PFS roots sharing a `pfs_clid`, which the mount path matches
+on (`hammer2_vfsops.c`, where a volume whose PFS root carries the same
+`pfs_clid` joins the mount). The node type is a `pfs_types[]` entry on the PFS
+root, which `hammer2_cluster_check()` reads to count masters for its quorum. So
+a coherency layer adds no field to the media, and an old reader of this port's
+media sees what it sees now.
 
 The one place that could change is if a grant had to be durable across a
 crash, which would put it in the format. The original does not do that

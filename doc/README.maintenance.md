@@ -55,14 +55,13 @@ mechanical rather than a rewrite:
 1. Fetch the origin clone to the new tag and record the new commit.
 2. For every `identical` row, if there is one, copy the file in. There is nothing of the
    port's in it to preserve, and `test-provenance.sh` confirms the copy.
-3. For every `derived` row, merge three ways with the origin at the old
-   pin as the base, the origin at the new pin as theirs, and the file
-   here as ours: `git merge-file` on the three does it, and every
-   conflict lands on an `XXX` block or a `/* Linux */` line, which are
-   the only places the port's text and upstream's can both have moved.
-   `script/hammer2-core-diff.py` sizes the port's part of any carried
-   file with the mechanical churn removed, which is the reading to take
-   before a merge that looks large.
+3. For every `derived` row, merge three ways with the origin at the old pin as
+   the base, the origin at the new pin as theirs, and the file here as ours.
+   `git merge-file` on the three does it. Every conflict lands on an `XXX`
+   block or a `/* Linux */` line, which are the only places the port's text and
+   upstream's can both have moved. `script/hammer2-core-diff.py` sizes the
+   port's part of any carried file with the mechanical churn removed, which is
+   the reading to take before a merge that looks large.
 4. Update the row's commit in `doc/provenance.csv`, the line count in
    the origin table, and the `XXX` table's total column, which
    `test-inventory.sh` checks; the "upstream's" column is a subtraction

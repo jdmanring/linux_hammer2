@@ -121,13 +121,13 @@ step of the roadmap. The last section has the faults that are fixed.
   link with a named line, read against a GnuTLS peer on both guest kernels.
 
   **What is served.** The serving side serves a mounted PFS only while the
-  device holds an enabled `copyinfo` row for its cluster id, and an
-  unmounted one only as a snapshot the same link took; a peer's snapshot is
-  named by the server, one per source per link, and a stale one is deleted
-  only if it is itself a snapshot. Neither command, nor any lease command,
-  writes a device any mount of which is frozen. The three lease commands
-  write a term into the cluster's rows, served only over a link that bound
-  the cluster by its key to a MASTER span with an enabled MASTER row.
+  device holds an enabled `copyinfo` row for its cluster id, and an unmounted
+  one only as a snapshot the same link took. A peer's snapshot is named by the
+  server, one per source per link, and a stale one is deleted only if it is
+  itself a snapshot. Neither command, nor any lease command, writes a device
+  any mount of which is frozen. The three lease commands write a term into the
+  cluster's rows, served only over a link that bound the cluster by its key to
+  a MASTER span with an enabled MASTER row.
 
   **Keys.** A TLS key is bound to cluster ids at the intake, and the link
   refuses spans, registrations and requests outside that set.

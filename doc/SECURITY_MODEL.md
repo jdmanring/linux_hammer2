@@ -224,12 +224,12 @@ is protected on this port by its mode bits alone.
   discard those writes. This is the protocol's demotion, and as far as a
   member's word reaches.
 
-  **A read-only member.** A read-only mount of a lease member (1.0.142)
-  opens its device read-write, the upgrade a read-write remount makes, so
-  the member's own term and pass can be written: `mount -o ro` of such a PFS
-  writes its device though the mount itself refuses every write, and a
-  device that refuses the upgrade leaves the mount read-only with one line.
-  Its reads reach the holder's element alone and never its own.
+  **A read-only member.** A read-only mount of a lease member (1.0.142) opens
+  its device read-write, the upgrade a read-write remount makes, so the
+  member's own term and pass can be written. `mount -o ro` of such a PFS writes
+  its device though the mount itself refuses every write. A device that refuses
+  the upgrade leaves the mount read-only with one line. Its reads reach the
+  holder's element alone and never its own.
 
   **The mount lock.** Each request holds the host's global mount lock
   (`hammer2_mntlk`) until it is answered, since a PFS carries no reference
@@ -272,15 +272,14 @@ is protected on this port by its mode bits alone.
   synchronization pass over TLS was read at 1.0.80 on both `-tls` kernels
   (`wire-run-20261103-111156` and `-113404`).
 
-  **What a key is bound to.** Each key an intake admits is bound to the
-  cluster ids the intake names for it (`RECLUSTER`'s key and cluster-id
-  pairs, or `cluster_tls_clid=` after its `cluster_tls_key=` on the mount
-  path); an intake naming a serial twice, binding no cluster id, or
-  admitting a key it binds to no cluster id, is refused before any
-  handshake. A TLS link records the key it proved and that set when its
-  connection is installed, and refuses a span, a registration or a request
-  for a cluster id outside the set, each with a named line (stage 5.5 of
-  `doc/CLUSTER_PROTOCOL_DESIGN.md`).
+  **What a key is bound to.** Each key an intake admits is bound to the cluster
+  ids the intake names for it (`RECLUSTER`'s key and cluster-id pairs, or
+  `cluster_tls_clid=` after its `cluster_tls_key=` on the mount path). An
+  intake naming a serial twice, binding no cluster id, or admitting a key it
+  binds to no cluster id, is refused before any handshake. A TLS link records
+  the key it proved and that set when its connection is installed, and refuses
+  a span, a registration or a request for a cluster id outside the set, each
+  with a named line (stage 5.5 of `doc/CLUSTER_PROTOCOL_DESIGN.md`).
 
   **A key that is revoked.** A revoked key is refused at its next handshake,
   but a link already up stays up, since TLS authenticates once per

@@ -150,17 +150,17 @@ state from that record, and the rest agree with
 
 ```
 
-The format is upstream's, unchanged. Two Linux facts sit under it. The link count is 64 bits
-on the media and 32 in the kernel's `i_nlink`, and the port sets no
-`s_max_links`, so the VFS's own guard is off; the module refuses with
-`EMLINK` itself, in `hammer2_vop_link()` and where a directory's count
-grows, against the literal `U32_MAX` where the FreeBSD port uses
-`HAMMER2_LINK_MAX`, a constant this tree defines and does not use. Those
-guards keep `set_nlink()` from truncating the 64-bit media count. The 64 KiB
-block is the format's, and on Linux a 64 KiB device buffer needs the block
-layer to hold a 64 KiB folio: `doc/IO_MODEL.md` describes the mechanism, and
-`doc/README.roadmap.md` records 6.15 as the hard floor it sets for the
-longterm-kernel shims planned once development is complete.
+The format is upstream's, unchanged. Two Linux facts sit under it. The link count
+is 64 bits on the media and 32 in the kernel's `i_nlink`, and the port sets no
+`s_max_links`, so the VFS's own guard is off. The module refuses with `EMLINK`
+itself, in `hammer2_vop_link()` and where a directory's count grows. It compares
+with the literal `U32_MAX` where the FreeBSD port uses `HAMMER2_LINK_MAX`, a
+constant this tree defines and does not use. Those guards keep `set_nlink()` from
+truncating the 64-bit media count. The 64 KiB block is the format's, and on Linux
+a 64 KiB device buffer needs the block layer to hold a 64 KiB folio:
+`doc/IO_MODEL.md` describes the mechanism, and `doc/README.roadmap.md` records
+6.15 as the hard floor it sets for the longterm-kernel shims planned once
+development is complete.
 
 ## Copy-on-write and the volume headers
 
@@ -299,18 +299,17 @@ DragonFly reads the change apart from the live root, and
 
 ```
 
-The sync groups are carried: `hammer2_vfs_sync_pmp()` walks the depq,
-moves each dependency's sideq onto the syncq and empties the depq, and an
-inode the frontend blocks on is moved to the head of the syncq (`hammer2_inode.c`). Linux reaches it through
-`->sync_fs`, and `->fsync` flushes the one inode. File data reaches chains
-through `->writepages`, which runs the strategy XOPs and queues the inode
-for the next sync (`hammer2_inode_delayed_sideq()`, a line upstream does
-not have: without it a folio dirtied through a mapping reached the
-strategy with its inode on no queue, and the comment at
-`hammer2_writepages()` records what that lost); `script/storm.sh` reads
-every fsynced cell whole after a remount. The text's claim that a `write()` stays atomic across a crash has
-no reading here: the crash runs read what a cut flush leaves, not one
-write cut in half.
+The sync groups are carried: `hammer2_vfs_sync_pmp()` walks the depq, moves each
+dependency's sideq onto the syncq and empties the depq, and an inode the frontend
+blocks on is moved to the head of the syncq (`hammer2_inode.c`). Linux reaches it
+through `->sync_fs`, and `->fsync` flushes the one inode. File data reaches chains
+through `->writepages`, which runs the strategy XOPs and queues the inode for the
+next sync (`hammer2_inode_delayed_sideq()`). Upstream does not have that line:
+without it a folio dirtied through a mapping reached the strategy with its inode
+on no queue, and the comment at `hammer2_writepages()` records what that lost.
+`script/storm.sh` reads every fsynced cell whole after a remount. The text's claim
+that a `write()` stays atomic across a crash has no reading here: the crash runs
+read what a cut flush leaves, not one write cut in half.
 
 The final step is ordered as the text says, but in two calls rather than
 one command: the volume flush sends the device's dirty page cache
@@ -325,16 +324,16 @@ writes a header; DragonFly's and the FreeBSD port's flush the inode alone
 and leave the header to the next sync (`README.porting.md`, "fsync
 commits the PFS").
 
-The cluster's synchronization thread is the one writer outside this
-scheme. Its copies have no `hammer2_inode` on any queue, so nothing above
-reaches them: the thread flags the path from each copy to the volume root
-itself (`hammer2_sync_setflush()`), re-flags each kept copy's path inside
-the pass-end flush's transaction, since a mounted PFS's own sync clears the
-flag above the inodes it stops at (`hammer2_sync_reflag()`), and runs its
-own flush from the element's root with `HAMMER2_FLUSH_ALL`. Upstream's
-thread does none of that; the comments above `hammer2_sync_setflush()` and on
-`hammer2_deferred_list.done` in `hammer2_synchro.c` say what each was
-measured to lose without it.
+The cluster's synchronization thread is the one writer outside this scheme. Its
+copies have no `hammer2_inode` on any queue, so nothing above reaches them. The
+thread flags the path from each copy to the volume root itself
+(`hammer2_sync_setflush()`). It re-flags each kept copy's path inside the
+pass-end flush's transaction (`hammer2_sync_reflag()`), since a mounted PFS's
+own sync clears the flag above the inodes it stops at. Then it runs its own
+flush from the element's root with `HAMMER2_FLUSH_ALL`. Upstream's thread does
+none of that; the comments above `hammer2_sync_setflush()` and on
+`hammer2_deferred_list.done` in `hammer2_synchro.c` say what each was measured
+to lose without it.
 
 ## Memory footprint
 
@@ -345,12 +344,12 @@ measured to lose without it.
 
 ```
 
-A DIO buffer is normally a 64 KiB folio of the block device's page cache,
-held by reference, the page cache owning the memory, its writeback and its
-reclaim; where the mapping yields no such folio the port falls back to a
-`vmalloc()`ed buffer of its own, submitted as a bio, the one place the
-memory is the port's (`doc/IO_MODEL.md`, "The object"). The volume header is held in memory
-apart from them, as upstream holds it.
+A DIO buffer is normally a 64 KiB folio of the block device's page cache, held by
+reference, the page cache owning the memory, its writeback and its reclaim. Where
+the mapping yields no such folio the port falls back to a `vmalloc()`ed buffer of
+its own, submitted as a bio, the one place the memory is the port's
+(`doc/IO_MODEL.md`, "The object"). The volume header is held in memory apart from
+them, as upstream holds it.
 
 ## Compression
 
@@ -1331,16 +1330,16 @@ and the `cluster_fd=` mount option, handed a connected stream socket, and
 synchronization thread starts for every element that is not a lone
 MASTER.
 
-Of the four protocols: the quorum protocol is the local one
-`hammer2_cluster_check()` runs, with the cross-host commit P8's; the cache
-sub-protocol is not built (`doc/CCMS_DESIGN.md`); the proxy protocol is
-not built, and the relay `test/h2loop.c` places between two guests is a
-test instrument, not a proxy; and the media protocol between hosts is the
-port's chain-level protocol, the XOP descriptors carried as commands in
-the message core's reserved space (`doc/CLUSTER_PROTOCOL_DESIGN.md`, "The
-wire format"), in place of DragonFly's network block device. The daemon is
-P26, the cache protocol P32, the quorum with clients writing on any host P33,
-and the proxy, the other node types and the block device P34.
+Of the four protocols, the quorum protocol is the local one
+`hammer2_cluster_check()` runs, with the cross-host commit P8's. The cache
+sub-protocol is not built (`doc/CCMS_DESIGN.md`). The proxy protocol is not
+built, and the relay `test/h2loop.c` places between two guests is a test
+instrument, not a proxy. The media protocol between hosts is the port's
+chain-level protocol, the XOP descriptors carried as commands in the message
+core's reserved space (`doc/CLUSTER_PROTOCOL_DESIGN.md`, "The wire format"), in
+place of DragonFly's network block device. The daemon is P26, the cache
+protocol P32, the quorum with clients writing on any host P33, and the proxy,
+the other node types and the block device P34.
 
 ## Master and slave synchronization
 
@@ -1512,15 +1511,15 @@ The solutions (for modifying transactions):
 ```
 
 Not built across hosts as upstream sketches it.
-`doc/CLUSTER_PROTOCOL_DESIGN.md` records the constraints the carried
-core puts on a cross-host commit and four decisions: one writer per PFS
-under a durable lease, which `doc/LEASE_PROTOCOL_DESIGN.md` designs and
-which is built for two masters since 1.0.141, up to eight since 1.0.175; the
-membership from the volume header's `copyinfo[]` rows; `ENOTCONN` for a
-read no quorum can answer; and the phase-2 acknowledgment alone, so none
-of the four mount modes listed here exists. Without the lease, a PFS with a
-master on another host is mounted read-only. P33 builds what this section
-describes, on P9's log and P32's cache states.
+`doc/CLUSTER_PROTOCOL_DESIGN.md` records the constraints the carried core puts
+on a cross-host commit and four decisions. The first is one writer per PFS
+under a durable lease, which `doc/LEASE_PROTOCOL_DESIGN.md` designs and which
+is built for two masters since 1.0.141, up to eight since 1.0.175. The second
+is the membership from the volume header's `copyinfo[]` rows, and the third
+`ENOTCONN` for a read no quorum can answer. The fourth is the phase-2
+acknowledgment alone, so none of the four mount modes listed here exists.
+Without the lease, a PFS with a master on another host is mounted read-only.
+P33 builds what this section describes, on P9's log and P32's cache states.
 
 ## Transaction log
 

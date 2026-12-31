@@ -63,16 +63,15 @@ sets the criteria, and it may move a line to another step.
   by a majority together. A list of the copies kept, and for each how much a
   restore would lose and how long it would take. A replica is never called a
   backup.
-- **P17, seeing it.** Errors by device and block, a device's own health
-  report, scrub, repair and rebuild progress, operations and bytes a second,
-  what the caches answer, space by kind, what compression and deduplication
-  save, bytes written for each byte asked, latency spread, the holder, the
-  term, each member's lag and last acknowledged change, who votes, and what
-  failed and recovered when. The error counts are read without privilege, a
-  file for each device, so that a disk check needs no root. Machine-readable,
-  an event for each fault, and no
-  assumption about the init system. A report file to attach to a bug, with no
-  name, key or content of the user's in it.
+- **P17, seeing it.** Errors by device and block, a device's own health report,
+  scrub, repair and rebuild progress. Operations and bytes a second, what the
+  caches answer, space by kind, what compression and deduplication save, bytes
+  written for each byte asked, latency spread. The holder, the term, each
+  member's lag and last acknowledged change, who votes, and what failed and
+  recovered when. The error counts are read without privilege, a file for each
+  device, so that a disk check needs no root. Machine-readable, an event for
+  each fault, and no assumption about the init system. A report file to attach
+  to a bug, with no name, key or content of the user's in it.
 - **P18, codes and failure domains.** Erasure coding, and placement that knows
   a controller, an enclosure, a host, a rack and a site. Scrub, repair and
   rebuild from parity come with it.
@@ -136,7 +135,7 @@ sets the criteria, and it may move a line to another step.
   name first.
 - **P24, snapshots.** Held against deletion, read-only by choice, several PFS
   at one moment, a PFS put back in place, kept and dropped by age with the
-  `AUTOSNAP` type the format reserves, a moment for an application to be
+  `AUTOSNAP` type the format reserves. A moment for an application to be
   consistent, an older volume header mounted to fetch what was there, and a
   whole volume held at a moment, every PFS of it, and put back.
 - **P25, less space.** zstd with levels, compression and check codes by mount,
@@ -160,11 +159,11 @@ sets the criteria, and it may move a line to another step.
   image refused.
 - **P27, machines.** arm64 with 16 and 64 KiB pages, RISC-V, a big-endian
   reader or its refusal, a volume on `dm-crypt`, which two pages here advise
-  and no run has read, disks of 4 KiB sectors and those that only say 512,
-  thin devices, a device reached by several paths, suspend, and two physical
-  hosts for the clock the lease rests on. Power pulled from real machines,
-  with disks whose write cache is known, and written beside it what that shows
-  of the disk and what of this driver.
+  and no run has read. Disks of 4 KiB sectors and those that only say 512, thin
+  devices, a device reached by several paths, suspend, and two physical hosts
+  for the clock the lease rests on. Power pulled from real machines, with disks
+  whose write cache is known, and written beside it what that shows of the disk
+  and what of this driver.
 - **P28, databases and machines.** `NOWAIT` and io_uring paths that do not
   block, swap files, fs-verity, and Dillon's files written in place for those
   who give up snapshots of them. A read that goes past the cache is measured
@@ -189,19 +188,18 @@ sets the criteria, and it may move a line to another step.
   ten times one without. Creates did not go faster with more writers at
   1.0.182, which has not been timed since. Mount time after a clean unmount, a scan
   with ten thousand snapshots, and the memory it all takes are read there too.
-- **P31, a release.** Packages for two distributions, modules signed for
-  Secure Boot, an installer, an initramfs and a rescue system, a distribution
-  living on a HAMMER2 root through upgrades and rollbacks, what an upgrade and
-  a downgrade may do to a volume, a library and a command line held stable, a
+- **P31, a release.** Packages for two distributions, modules signed for Secure
+  Boot, an installer, an initramfs and a rescue system. A distribution living
+  on a HAMMER2 root through upgrades and rollbacks, and what an upgrade and a
+  downgrade may do to a volume. A library and a command line held stable. A
   boot loader that reads a volume or the page that says where `/boot` goes
-  instead, a table of what runs on which, the capability table as a file a
-  program can read, the kernel's own fuzzer (syzkaller) run over the driver
-  beside this tree's, the longterm kernels last of all,
-  once development is complete, a private way to report a security fault, a
-  branch for its fix and a notice when it is out, steps for installing,
-  recovering and retiring a volume that holds someone's only copy, users who
-  run it and a place their faults go, a second person who can review and
-  release.
+  instead. A table of what runs on which, and the capability table as a file a
+  program can read. The kernel's own fuzzer (syzkaller) run over the driver
+  beside this tree's. The longterm kernels last of all, once development is
+  complete. A private way to report a security fault, a branch for its fix and
+  a notice when it is out. Steps for installing, recovering and retiring a
+  volume that holds someone's only copy. Users who run it and a place their
+  faults go, a second person who can review and release.
 - **P32, coherent reads.** Every host reads what the writer last wrote, from
   its own cache, until the masters take that right back. A stale read only
   where it is asked for. What a disconnected host loses, and when.
