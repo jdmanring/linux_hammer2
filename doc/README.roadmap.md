@@ -15,7 +15,7 @@ a step counts as done. There are no dates here, and no estimates.
 
 ## At a glance
 
-The driver is at 1.0.193. The next milestone is 1.1: two or three computers each
+The driver is at 1.0.194. The next milestone is 1.1: two or three computers each
 keep a copy of a volume, one of them writes, and `fsync` returns once a majority
 has the data. The code for that is built. Before 1.1 is released, three things
 are left: the speed work, one more run of the failure tests, and a last audit
@@ -56,7 +56,7 @@ The full text of each criterion is [below](#11-cluster-writes-under-a-lease).
    writes, names, the cluster, processor time. A change stays only if repeated
    runs beside the version before it agree that something got faster and nothing
    got slower. None is taken that weakens the order of a flush or what `fsync`
-   promises. The first results are in 1.0.185 and in 1.0.187 to 1.0.193. A fault
+   promises. The first results are in 1.0.185 and in 1.0.187 to 1.0.194. A fault
    found on the way is fixed before 1.1.
 2. **The failure tests again**, after the last change to the code.
 3. **The close.** Each criterion above gets the runs that show it, the documents

@@ -50,7 +50,7 @@ the module builds on Linux 7.4 or newer and every reading is taken on
 ## Known and not fixed
 
 No open fault is known that damages a volume or gives a program wrong data. These
-are open at 1.0.193:
+are open at 1.0.194:
 
 - **About 240 error paths have never run in a test.** Each handles a request to the
   disk or an allocation that fails at one place in the driver, and a fault may

@@ -3,7 +3,7 @@ Status
 
 The driver mounts HAMMER2 volumes read-write on Linux 7.4 and newer, those
 DragonFly wrote included, and DragonFly has read back every operation it
-carries. The tree is at 1.0.193 in `CHANGELOG.md`. Tags are made
+carries. The tree is at 1.0.194 in `CHANGELOG.md`. Tags are made
 for milestones only; the newest is `v1.0.4`.
 
 One machine is the finished half: files, directories, snapshots,

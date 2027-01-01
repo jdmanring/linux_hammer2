@@ -96,6 +96,17 @@ What each open descriptor is told, beside ext4 on the same device, is in
 `doc/README.porting.md` under "fsync commits the PFS", and
 `script/fsync-errseq.sh` is the reading.
 
+## What is left in free space
+
+A removed file's blocks stay on the device as they were until something is
+written over them, as on other file systems, and so do old versions of changed
+blocks. Whoever can read the device or an image of it can read them.
+
+Before 1.0.194 free space could also hold what the computer's memory had held, a
+piece of another program's file for example. The first piece stored in a 64 KiB
+block made the driver write the whole block, and the rest of it had not been
+cleared. No file showed it. `script/stale-memory.sh` looks for it on the disk.
+
 ## Local callers
 
 Every HAMMER2 ioctl wants `CAP_SYS_ADMIN` except the version query and

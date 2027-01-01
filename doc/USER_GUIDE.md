@@ -1242,6 +1242,7 @@ every later one.
 | 1.0.186 | a slave kept old blocks after its master had been made again, and was still called verified | delete the slave's PFS and make it again |
 | 1.0.187 | after a disk fault, a directory listed as empty though it was on the disk | unmount and mount again; do not run a mirror that deletes files from such a mount |
 | 1.0.193 | a save on a full volume, or on one with a damaged block, left out what it could not write. After a power cut a file that had just been moved could be in neither directory, or in both | nothing if `fsync` returned 0 afterwards; else look for the files moved last |
+| 1.0.194 | the free space of the volume could hold pieces of what the computer's memory held before, other programs' files among them. No file shows it, a reader of the disk or of an image of it does | before the disk or an image goes to someone else, copy the files to a new volume on an empty disk and give that |
 
 After the upgrade to 1.0.186 or later each slave compares itself with its master
 once, which takes longer than an ordinary pass. All hosts of a cluster have to
