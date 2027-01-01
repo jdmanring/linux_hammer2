@@ -102,6 +102,23 @@ sudo mkdir -p /mnt/work
 sudo mount -t hammer2 "$dev@WORK" /mnt/work
 ```
 
+## Options for small reads and writes
+
+HAMMER2 stores a file in blocks of 64 KiB, each with a check code over the whole
+of it. Three mount options are for programs that work in smaller pieces, such as
+databases, mail stores and virtual disks. All three are off, and a volume mounted
+without them stays as DragonFly has it.
+
+| option | what gets faster | what it costs |
+|---|---|---|
+| `pagesums` | a read of one page that is not in memory | writing large files takes 3 to 15 % longer |
+| `savelog` | an `fsync` of a file that was saved before | while it is on, DragonFly and older drivers refuse the volume. `nosavelog` takes it off again |
+| `smallblocks` | a `sync` or `fsync` after small changes in large files | DragonFly and older drivers refuse the volume **for good** |
+
+Give them on the first mount of the volume. `savelog` and `smallblocks` are for a
+volume of one disk that is in no cluster. What each does, and with which numbers:
+[README.capabilities.md](README.capabilities.md).
+
 ## Snapshots
 
 ```sh
