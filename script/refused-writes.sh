@@ -176,6 +176,13 @@ hammer2 -s $R emergency-mode-enable $R >/dev/null; echo 1 > $P/fail_alloc_seen; 
 over z $R/b7; sync -f $R 2>/dev/null; s=$?; echo 0 > $P/fail_alloc_after; echo 0 > $P/fail_alloc_seen
 hammer2 -s $R emergency-mode-disable $R >/dev/null; cold; remount
 same "share emergency refused beside its twin" "sync $((s > 0)) $(sum $R/a7)" "sync 1 $(sum /tmp/x)"
+# the option does what the mode set by the utility does: an inode is written where it lies
+echo e > $R/em; i=$(printf '"0x%016x"' $(stat -c %i $R/em)); umount $R
+place() { hammer2 show /dev/vdb 2>/dev/null | awk -v n="$i" '$1 ~ /^inode\./ { at = $2 } $1 == "filename" && $2 == n { print at; exit }'; }
+a=$(place); mount -t hammer2 -o emerg $D $R || { echo "mount failed"; exit 9; }; chmod 600 $R/em; umount $R; b=$(place)
+mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }; chmod 640 $R/em; umount $R; c=$(place); mount -t hammer2 $D $R || { echo "mount failed"; exit 9; }
+echo "emerg option: at ${a:-none} then $b, without it $c"
+same "emerg option writes an inode in its place" "$([ -n "$a" ] && [ "$a" = "$b" ]; echo $?) $([ "$b" != "$c" ]; echo $?) $(stat -c %a $R/em)" "0 0 640"
 head -c 114688 /dev/zero | tr '\0' x > $R/m8; cold; remount	# a whole last block is cached in one folio, and has no others to dirty
 [ -w $P/blockdirty_hold_ms ] && echo 3000 > $P/blockdirty_hold_ms
 ( xfs_io -c "mmap -rw 0 131072" -c "mwrite -S 0x5a 69632 1" $R/m8 >/dev/null ) 2>/dev/null & w=$!; sleep 1
@@ -483,6 +490,7 @@ want "no name: a sync inside a create refused its name, or a link its target, en
 h=$(sed -n 's/.*no name beside a sync: .* held \([0-9][0-9]*\) \([0-9][0-9]*\) \([0-9][0-9]*\) *$/\1 \2 \3/p' "$T"); set -- ${h:-0 0 0}
 [ "$2" -gt "$1" ] && [ "$3" -gt "$2" ] && echo "guest no name held for both" >> "$T"
 want "no name: both were met with the directory locked" 'guest no name held for both$'
+want "emergency: the mount option has an inode written in its place" 'guest emerg option writes an inode in its place: as expected$'
 want "share: a copy takes no space" 'guest share copy took -?[0-9]{1,2} KiB$'
 want "share: nor over smaller blocks" 'guest share smaller blocks took -?[0-9]{1,2} KiB$'
 want "links: 300 long links made beside syncs read whole" 'guest links beside syncs: 300 of 300 read whole$'

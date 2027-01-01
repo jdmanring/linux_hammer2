@@ -1065,7 +1065,10 @@ snapshot ioctl between its sync and its flush transaction.
   which sends an eighth of what small files have grown by,
   `hammer2_sync_files()`, which writes the files of a big group ahead of its
   commit, and `hammer2_sync_leave()`, which leaves a small group with a far
-  grown file to the syncer's own round
+  grown file to the syncer's own round;
+- `-o emerg` sets emergency mode on the device, where upstream's and the BSD
+  ports' `HMNT2_DEVFLAGS` leaves its flag out and the option does nothing
+  (`hammer2_mount.h`, marked `XXX`)
 
 ## `hammer2_strategy.c`
 

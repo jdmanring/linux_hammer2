@@ -336,7 +336,8 @@ override the threshold, the depth and the window
 
 Grows small files beside a writer, shares blocks with files that have no
 check codes and in emergency mode, rewrites in emergency mode a file whose
-blocks another holds, with room and with every allocation refused, truncates
+blocks another holds, with room and with every allocation refused, changes an
+inode under `-o emerg` and reads from the disk that it kept its place, truncates
 a file beside a store through its mapping (`blockdirty_hold_ms`) and into a
 block that cannot be read, writes a symbolic link's target into a page
 folio, changes a file's check setting inside one block's write
