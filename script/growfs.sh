@@ -88,14 +88,14 @@ for v in 1 2; do
 	echo 1 > /proc/sys/vm/drop_caches	# the new header places too, which the mount has read
 	/tmp/h2util growfs /mnt/h2a > /dev/null 2>&1; g=$?
 	echo "v$v growfs $g size $((b)) to $(($(df -B1M --output=size /mnt/h2a | tail -n 1)))"
+	head -c 1610612736 /dev/urandom > /mnt/h2a/beyond; w=$?
+	sync -f /mnt/h2a; echo "v$v beyond write $w syncfs $?"
 	echo "v$v sizes refused $(python3 -c 'import fcntl, os, struct
 f = os.open("/mnt/h2a", os.O_RDONLY)
 for size in 0, 1 << 30, 1 << 50:	# as it is, smaller, larger than the disk
     a = bytearray(struct.pack("=Qii56x", size, 0, 0))
     try: fcntl.ioctl(f, 0xc0000000 | len(a) << 16 | ord("h") << 8 | 96, a); print(0, struct.unpack_from("=i", a, 8)[0], end=" ")
     except OSError as e: print(e.errno, end=" ")')$(($(df -B1M --output=size /mnt/h2a | tail -n 1)))"
-	head -c 1610612736 /dev/urandom > /mnt/h2a/beyond; w=$?
-	sync -f /mnt/h2a; echo "v$v beyond write $w syncfs $?"
 	(cd /mnt/h2a && sha256sum before beyond) > /tmp/h2sums$v
 	umount /mnt/h2a; echo "v$v umount $?"
 	mount -t hammer2 $d@ROOT /mnt/h2a; echo "v$v mount-again $?"

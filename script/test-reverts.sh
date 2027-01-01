@@ -132,7 +132,7 @@ for h in $(git log --no-merges --first-parent --format=%H -n "$REVERT_DEPTH" -- 
 	# A line of the verification record that names the commit counts too: once
 	# kept outputs carry a commit's hash, its message can not be written again.
 	msg=$(git log --format='%s%n%b' -1 "$h"
-		grep -F "$(printf '%.8s' "$h")" doc/history/verification-record.md)
+	grep -F "$(printf '%.8s' "$h")" doc/history/verification-record.md)
 	if printf '%s' "$msg" | grep -Eiq "$REASON"; then
 		continue
 	fi
