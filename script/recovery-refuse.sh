@@ -82,15 +82,18 @@ timeout 600 $SSH "$GUEST_SSH" sh <<"REMOTE" || { echo "COULD-NOT-RUN: the volume
 insmod /tmp/h2.ko && mkdir -p /mnt/r && mount -t hammer2 /dev/disk/by-id/virtio-H2BASE@ROOT /mnt/r || exit 1
 i=0; while [ $i -lt 3000 ]; do echo "file $i" > /mnt/r/f$i || exit 1; i=$((i+1)); done
 dd if=/dev/urandom of=/mnt/r/big bs=1M count=64 2>/dev/null && sha256sum < /mnt/r/big > /tmp/big.sum && hammer2 -s /mnt/r pfs-create SECOND >/dev/null && sync || exit 1
-# The offset of the inodes' map entry (class 0110), low in its chunk.
+# The offset of the inodes' map entry (class 0110), low in its chunk. A mount has
+# whole regions marked as taken, so the map is read after an unmount.
 i=0; while [ $i -lt 60 ]; do
-	echo "file $i" > /mnt/r/g$i && sync || exit 1; i=$((i+1))
+	echo "file $i" > /mnt/r/g$i && umount /mnt/r || exit 1; i=$((i+1))
 	l=$(hammer2 freemap /dev/disk/by-id/virtio-H2BASE 2>/dev/null | awk '/\.0110 linear=/ { sub(/.*linear=/, ""); sub(/ .*/, ""); l = $0 } END { print l }')
 	[ -n "$l" ] || { echo "no offset in the map's dump"; exit 1; }
 	l=$((0x$l & 0x3fff)); [ $l -gt 0 ] && [ $l -le 4096 ] && break
-done
+	mount -t hammer2 /dev/disk/by-id/virtio-H2BASE@ROOT /mnt/r || exit 1
+done; umount /mnt/r 2> /dev/null
 echo "  the inodes' offset is $l into its chunk after $i more files"
 dd if=/dev/disk/by-id/virtio-H2BASE of=/tmp/header bs=64k count=1 iflag=direct 2>/dev/null || exit 1
+mount -t hammer2 /dev/disk/by-id/virtio-H2BASE@ROOT /mnt/r || exit 1
 j=0; while [ $j -lt 3 ]; do echo "file $i" > /mnt/r/g$i || exit 1; i=$((i+1)); j=$((j+1)); done
 echo $((3000 + i + 1)) > /tmp/n.old; sync; umount /mnt/r && sync
 REMOTE
