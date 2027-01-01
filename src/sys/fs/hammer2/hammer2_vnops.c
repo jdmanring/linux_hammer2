@@ -4727,7 +4727,38 @@ hammer2_write_send(hammer2_inode_t *ip, hammer2_dev_t *hmp, bool waited)
 	else if (test_and_set_bit_lock(0, &hmp->direct_send))
 		return;
 	if (kfifo_len(&hmp->direct_fifo) >= HAMMER2_SEND_LATER)
-		hammer2_dev_write_ahead(hmp, waited ? NULL : ip, !saves);
+		hammer2_dev_write_ahead(hmp, &hmp->direct_fifo,
+		    kfifo_len(&hmp->direct_fifo), waited ? NULL : ip, !saves);
+	clear_and_wake_up_bit(0, &hmp->direct_send);
+}
+
+/*
+ * Linux: a large sync's inodes go to the disk while it works, as its data does.
+ * Sent by the volume step alone, the disk stood idle until then and a third of
+ * the sync was the wait for it.  An inode lies beside those its program made
+ * and a task takes them by number, so two or three tasks fill a block, some
+ * time apart: the newest places stay, and the volume step sends what they name
+ * in the end.  One changed after it went goes once more, ahead of the header.
+ * It takes up to three times the requests, so not where each may be a seek.
+ */
+void
+hammer2_sync_send(hammer2_dev_t *hmp, const u64 *places, int n)
+{
+	if (bdev_rot(file_bdev(hmp->bdev_file)))
+		return;
+	kfifo_in_spinlocked(&hmp->sync_fifo, places, n, &hmp->direct_fifo_spin);
+	if (kfifo_len(&hmp->sync_fifo) < 3 * HAMMER2_SEND_LARGE ||
+	    hammer2_dev_in_error(hmp) ||
+	    hammer2_fsync_lately(&hmp->fsync_last) ||
+	    test_and_set_bit_lock(0, &hmp->direct_send))
+		return;
+	if (kfifo_len(&hmp->sync_fifo) >= 3 * HAMMER2_SEND_LARGE) {
+#ifdef HAMMER2_LOCKDEBUG
+		++hammer2_sync_sends;	/* under direct_send */
+#endif
+		hammer2_dev_write_ahead(hmp, &hmp->sync_fifo,
+		    kfifo_len(&hmp->sync_fifo) - HAMMER2_SEND_LARGE, NULL, true);
+	}
 	clear_and_wake_up_bit(0, &hmp->direct_send);
 }
 

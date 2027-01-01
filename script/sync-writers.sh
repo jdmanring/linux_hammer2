@@ -12,7 +12,8 @@
 #           answers: the copy has every file. One write sent ahead of the
 #           commit (hammer2_dev_write_ahead()) is kept from the disk 5 s
 #           meanwhile, which the header must wait for (ahead_hold_ms);
-#           three rounds, the copy after the last
+#           three rounds, the copy after the last. Inodes must have gone
+#           ahead as well (sync_sends), as they do on a disk without seeks
 #   pair    two syncfs(2) and a sync(1) at once, five times, helpers held
 #           200 ms: one ends the helpers while another starts them. sync(1)
 #           goes last: first, it has the kernel write all ahead of them
@@ -29,7 +30,7 @@
 # Needs the fleet; exits 2 without it, 1 on a failed check.
 set -u
 cd "$(dirname "$0")/.." || exit 2
-KO=${H2_KO:-} FILES=${H2_FILES:-3000}
+KO=${H2_KO:-} FILES=${H2_FILES:-6000}
 [ -n "$KO" ] && [ -f "$KO" ] || { echo "COULD-NOT-RUN: H2_KO names no module"; exit 2; }
 case $FILES in ''|*[!0-9]*) echo "COULD-NOT-RUN: H2_FILES is a number"; exit 2 ;; esac
 export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
@@ -80,7 +81,8 @@ cat > "$W/lib" <<'E'
 P=/sys/module/hammer2/parameters
 byid() { n=0; until [ -b /dev/disk/by-id/virtio-h2sw-$1 ] || [ $n -ge 30 ]; do sleep 1; n=$((n + 1)); done; readlink -f /dev/disk/by-id/virtio-h2sw-$1; }
 held() { dmesg | grep -c "hammer2: ${1:-sync writers} held"; }
-fresh() { mount -t hammer2 $(byid vdb)@ROOT /mnt/sw || { echo "mount failed"; exit 9; }; }
+# inodes go ahead of the last step on a disk without seeks only, and virtio says every disk has them
+fresh() { d=$(byid vdb); echo 0 > /sys/block/${d##*/}/queue/rotational; mount -t hammer2 $d@ROOT /mnt/sw || { echo "mount failed"; exit 9; }; }
 gone() { umount /mnt/sw || { echo "umount failed"; exit 9; }; }
 unpack() { mkdir -p /mnt/sw/$1 && tar -C /mnt/sw/$1 -xf /tmp/t.tar || echo "unpack $1 failed"; }
 # how many files of a directory are not as they were made
@@ -99,13 +101,14 @@ grep -q '^umount .* busy 0$' "$W/a" && [ "${ms:-0}" -ge 1900 ]; check "umount: i
 grep -q '^files bad 0$' "$W/a"; check "umount: every file is there after it" $? "$(tail -1 "$W/a")"
 
 echo "== the image as syncfs(2) leaves it"
-guest '. /tmp/lib; echo 5000 > $P/ahead_hold_ms; g() { dmesg | grep -c "hammer2: write ahead let go"; }
+guest '. /tmp/lib; echo 5000 > $P/ahead_hold_ms; s=$(cat $P/sync_sends); g() { dmesg | grep -c "hammer2: write ahead let go"; }
 for r in 1 2 3; do unpack b$r; w=$(held "write ahead"); t=$(date +%s%3N); sync -f /mnt/sw; rc=$?
 echo "syncfs rc $rc ms $(($(date +%s%3N) - t)) held $(($(held "write ahead") - w)) on its way $(($(held "write ahead") - $(g)))"
-[ $r = 3 ] || until [ $(g) = $(held "write ahead") ]; do sleep 1; done; done; echo 0 > $P/ahead_hold_ms' | tee "$W/b" | sed 's/^/  guest /'
+[ $r = 3 ] || until [ $(g) = $(held "write ahead") ]; do sleep 1; done; done; echo 0 > $P/ahead_hold_ms; echo "inodes sent ahead $(($(cat $P/sync_sends) - s)) times"' | tee "$W/b" | sed 's/^/  guest /'
 cp --reflink=auto "$IMG" "$COPY" || void "copy the image"
 # the rounds unpack the same bytes, and a round whose blocks are all found stored has none to hold
 [ "$(grep -c '^syncfs rc 0 .* held 1 ' "$W/b")" -ge 1 ] && [ "$(grep -c '^syncfs rc 0 ' "$W/b")" = 3 ] || cnr="sync: no round held a write sent ahead, or syncfs failed"
+grep -q '^inodes sent ahead [1-9]' "$W/b" || cnr="sync: no inodes went ahead of the volume's last step"
 [ "$(grep -c '^syncfs .* on its way 0$' "$W/b")" = 3 ]; check "sync: syncfs(2) answers once the held write is let go" $? "$(grep -c '^syncfs .* on its way 0$' "$W/b") of 3 rounds, $(grep -c ' held 1 ' "$W/b") with a write held"
 
 echo "== three syncs at once"

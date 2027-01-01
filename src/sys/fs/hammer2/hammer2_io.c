@@ -640,11 +640,12 @@ hammer2_place_cmp(const void *a, const void *b)
 /*
  * Linux: send the file data blocks no table names ahead of any commit, for ip,
  * a file whose writeback goes on: no more at a time than there is room for
- * (without ip, all there is), and in no generation.  A commit that names one of
+ * (without ip, all of them), and in no generation.  A commit that names one of
  * them meanwhile finds it under writeback and waits for it
  * (hammer2_dev_write_wait()).
  *
- * hammer2_io_later() left their places in direct_fifo.  Whatever became of a
+ * The places are the (left) oldest in (fifo), where hammer2_io_later() puts
+ * those of file data and hammer2_sync_send() inodes'.  Whatever became of a
  * block since shows on its folio, and one still under writeback goes back.
  * Several tasks fill blocks side by side, so the places are sorted, or each
  * block is a request of its own: 3,905 for 400 MB, where 150 will do.
@@ -653,10 +654,11 @@ hammer2_place_cmp(const void *a, const void *b)
  * last step would send it, and waits for it by the folio (its writeback bit).
  */
 void
-hammer2_dev_write_ahead(hammer2_dev_t *hmp, hammer2_inode_t *ip, bool named)
+hammer2_dev_write_ahead(hammer2_dev_t *hmp, hammer2_places_t *fifo,
+    unsigned int left, hammer2_inode_t *ip, bool named)
 {
-	unsigned int left = kfifo_len(&hmp->direct_fifo), n = 0, m, i;
-	u64 pbase[HAMMER2_SEND_LARGE];
+	unsigned int n = 0, m, i;
+	u64 *pbase = hmp->send_places;
 	hammer2_volume_t *vol;
 	struct bio *bio = NULL;
 	struct blk_plug plug;
@@ -665,8 +667,8 @@ hammer2_dev_write_ahead(hammer2_dev_t *hmp, hammer2_inode_t *ip, bool named)
 
 	blk_start_plug(&plug);
 	for (; left; left -= m) {
-		m = kfifo_out_spinlocked(&hmp->direct_fifo, pbase,
-		    min_t(unsigned int, left, ARRAY_SIZE(pbase)),
+		m = kfifo_out_spinlocked(fifo, pbase,
+		    min_t(unsigned int, left, ARRAY_SIZE(hmp->send_places)),
 		    &hmp->direct_fifo_spin);
 		if (m == 0)
 			break;
@@ -683,7 +685,7 @@ hammer2_dev_write_ahead(hammer2_dev_t *hmp, hammer2_inode_t *ip, bool named)
 			later = folio_test_owner_2(folio);
 			if (folio_test_writeback(folio) &&
 			    folio_test_dirty(folio) && later)
-				kfifo_in_spinlocked(&hmp->direct_fifo,
+				kfifo_in_spinlocked(fifo,
 				    &pbase[i], 1, &hmp->direct_fifo_spin);
 			if (folio_test_writeback(folio) ||
 			    (!later && !named) ||

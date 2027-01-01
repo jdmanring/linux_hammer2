@@ -1210,6 +1210,7 @@ hammer2_direct_init(hammer2_dev_t *hmp)
 	spin_lock_init(&hmp->rate_spin);
 	init_waitqueue_head(&hmp->direct_wq);
 	INIT_KFIFO(hmp->direct_fifo);
+	INIT_KFIFO(hmp->sync_fifo);
 	spin_lock_init(&hmp->direct_fifo_spin);
 	init_waitqueue_head(&hmp->direct_out[0].wq);
 	hmp->direct_out[0].hmp = hmp->direct_out[1].hmp = hmp;

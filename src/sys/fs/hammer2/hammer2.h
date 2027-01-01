@@ -1220,6 +1220,8 @@ struct hammer2_sent {
 	struct hammer2_dev	*hmp;
 };
 
+typedef STRUCT_KFIFO(u64, 4096) hammer2_places_t;	/* Linux: of blocks */
+
 struct hammer2_dev {
 	TAILQ_ENTRY(hammer2_dev) mntentry;	/* hammer2_mntlist */
 	int			wrerror;	/* Linux: a write to a volume failed, no header after it */
@@ -1272,7 +1274,9 @@ struct hammer2_dev {
 	int			direct_gen;	/* Linux: see hammer2_direct_wait() */
 	struct hammer2_sent	direct_out[3];	/* the last: no commit waits */
 	spinlock_t		direct_fifo_spin;	/* Linux */
-	DECLARE_KFIFO(direct_fifo, u64, 4096);	/* see hammer2_write_send() */
+	hammer2_places_t	direct_fifo;	/* see hammer2_write_send() */
+	hammer2_places_t	sync_fifo;	/* see hammer2_sync_send() */
+	u64			send_places[128];	/* (direct_send) */
 	unsigned long		direct_send;	/* Linux: bit 0, one at a time */
 	wait_queue_head_t	direct_room;	/* Linux: see hammer2_write_room() */
 	int			direct_low;	/* Linux: blocks out that end its wait */
@@ -1750,6 +1754,7 @@ extern unsigned int hammer2_direct_hold_ms;	/* Linux */
 extern unsigned int hammer2_wsize_hold_ms;	/* Linux */
 extern unsigned int hammer2_writers_hold_ms;	/* Linux */
 extern unsigned int hammer2_ahead_hold_ms;	/* Linux */
+extern unsigned long hammer2_sync_sends;	/* Linux */
 extern unsigned int hammer2_write_hold_ms;	/* Linux */
 extern unsigned int hammer2_noname_hold_ms;	/* Linux */
 extern unsigned int hammer2_blockdirty_hold_ms;	/* Linux */
@@ -2171,7 +2176,8 @@ int hammer2_dev_cache_flush(struct file *);	/* Linux */
 struct hammer2_sent *hammer2_sent_join(hammer2_dev_t *);	/* Linux */
 void hammer2_sent_done(struct hammer2_sent *, int);	/* Linux */
 void hammer2_dev_write_start(hammer2_dev_t *, struct file *);	/* Linux */
-void hammer2_dev_write_ahead(hammer2_dev_t *, hammer2_inode_t *, bool);	/* Linux */
+void hammer2_dev_write_ahead(hammer2_dev_t *, hammer2_places_t *, unsigned int,
+    hammer2_inode_t *, bool);	/* Linux */
 bool hammer2_io_ahead(hammer2_dev_t *, hammer2_off_t);	/* Linux */
 hammer2_io_t *hammer2_io_direct(hammer2_dev_t *, int, hammer2_off_t);	/* Linux */
 void hammer2_io_direct_done(hammer2_io_t *);	/* Linux */
@@ -2502,6 +2508,7 @@ void hammer2_folio_wait(struct folio *, size_t, size_t);	/* Linux */
 bool hammer2_inode_writing(hammer2_inode_t *);	/* Linux */
 int hammer2_inode_writeback(struct inode *, loff_t, loff_t);	/* Linux */
 struct hammer2_wbatch;	/* Linux */
+void hammer2_sync_send(hammer2_dev_t *, const u64 *, int);	/* Linux */
 #define HAMMER2_SEND_LATER	16	/* Linux: blocks, a MiB */
 #define HAMMER2_SEND_LARGE	64	/* Linux: where no program saves */
 void hammer2_write_room(hammer2_inode_t *, hammer2_dev_t *,

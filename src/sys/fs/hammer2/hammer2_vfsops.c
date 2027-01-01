@@ -380,6 +380,9 @@ module_param_named(writers_hold_ms, hammer2_writers_hold_ms, uint, 0644);
 /* Linux: ms one bio of hammer2_dev_write_ahead() is kept from the device */
 unsigned int hammer2_ahead_hold_ms;
 module_param_named(ahead_hold_ms, hammer2_ahead_hold_ms, uint, 0644);
+/* Linux: times hammer2_sync_send() sent, a count */
+unsigned long hammer2_sync_sends;
+module_param_named(sync_sends, hammer2_sync_sends, ulong, 0444);
 /*
  * Linux: a hold in a write, once, past the lock its timestamp takes and
  * ahead of its folio, so its data can land while a sync holds the inode.
@@ -4994,6 +4997,10 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 	int dorestart = 0, error, loops = 0;
 	int take, i = 0, n = 0;	/* Linux */
 	hammer2_key_t old;	/* Linux */
+	hammer2_dev_t *hmp = hammer2_pfs_first_bdev(pmp);	/* Linux */
+	hammer2_chain_t *chain;	/* Linux */
+	u64 pbase, places[HAMMER2_AHEAD_LANES];	/* Linux */
+	int np = 0, p;	/* Linux */
 
 	for (;;) {
 		/*
@@ -5011,7 +5018,9 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		 * way down from the PFS root, where the threads would meet.
 		 */
 		if (i == n) {
-			i = n = 0;
+			if (np && n >= HAMMER2_PBUFSIZE / HAMMER2_INODE_BYTES)
+				hammer2_sync_send(hmp, places, np);
+			i = n = np = 0;
 			take = clamp(READ_ONCE(pmp->sideq_count) /
 			    HAMMER2_SYNC_SHARE, 1, HAMMER2_SYNC_TAKE);
 			hammer2_spin_ex(&pmp->list_spin);
@@ -5284,6 +5293,17 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 			owed |= hammer2_inode_chain_flush(ip,
 			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC);
 flushed:
+		chain = ip->cluster.array[0].chain;	/* Linux */
+		if (chain && chain->hmp == hmp && owed == 0 &&
+		    np < ARRAY_SIZE(places) &&
+		    (ip->flags & HAMMER2_INODE_DELETING) == 0) {
+			pbase = READ_ONCE(chain->bref.data_off) &
+			    ~HAMMER2_PBUFMASK64;
+			for (p = 0; p < np && places[p] != pbase; p++)
+				;
+			if (pbase && p == np)
+				places[np++] = pbase;
+		}
 		hammer2_sync_error(pmp, ip, owed);	/* Linux */
 		/*
 		 * XXX Linux: ahead of the queueing below, where upstream has
