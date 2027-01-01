@@ -2182,6 +2182,7 @@ void hammer2_direct_drain(hammer2_dev_t *);	/* Linux */
 char *hammer2_io_data(hammer2_io_t *, hammer2_off_t);
 int hammer2_io_new(hammer2_dev_t *, int, hammer2_off_t, int, hammer2_io_t **);
 int hammer2_io_newnz(hammer2_dev_t *, int, hammer2_off_t, int, hammer2_io_t **);
+void hammer2_io_fresh(hammer2_dev_t *, int, hammer2_off_t);	/* Linux */
 int hammer2_io_bread(hammer2_dev_t *, int, hammer2_off_t, int, hammer2_io_t **);
 hammer2_io_t *hammer2_io_getquick(hammer2_dev_t *, hammer2_off_t, int);
 void hammer2_io_ref(hammer2_io_t *);

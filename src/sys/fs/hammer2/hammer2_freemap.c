@@ -763,7 +763,11 @@ success:
 		while ((pbmmask & bmmask) == 0)
 			pbmmask <<= pbmradix;
 
-		if ((bmap->bitmapq[i] & pbmmask) == 0) {
+		if ((bmap->bitmapq[i] & pbmmask) == 0 &&	/* Linux */
+		    class >> 8 == HAMMER2_BREF_TYPE_INDIRECT && !hmp->rconn) {
+			hammer2_io_fresh(hmp, class >> 8,
+			    *basep + (offset & ~HAMMER2_PBUFMASK));
+		} else if ((bmap->bitmapq[i] & pbmmask) == 0) {
 			/* XXX Linux: cleared, the block is written whole */
 			hammer2_io_new(hmp, class >> 8,
 			    (*basep + (offset & ~HAMMER2_PBUFMASK)) |

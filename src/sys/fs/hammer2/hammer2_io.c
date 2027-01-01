@@ -78,6 +78,7 @@
 #define HAMMER2_DOP_NEW		2
 #define HAMMER2_DOP_NEWNZ	3
 #define HAMMER2_DOP_READQ	4
+#define HAMMER2_DOP_FRESH	5	/* Linux: a new block nobody has filled */
 
 static_assert(HAMMER2_PBUFRADIX >= PAGE_SHIFT,
 	      "a HAMMER2 logical block is smaller than a page, so a file "
@@ -1660,6 +1661,9 @@ hammer2_io_getblk(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 				atomic_set_64(&dio->refs, HAMMER2_DIO_DIRTY);
 			}
 			break;
+		case HAMMER2_DOP_FRESH:		/* Linux */
+			error = hammer2_getblk_new(dio, 1);
+			break;
 		default:
 			error = hammer2_bread(hmp, dio);
 			break;
@@ -2021,6 +2025,21 @@ hammer2_io_newnz(hammer2_dev_t *hmp, int btype, hammer2_off_t lbase, int lsize,
 	if (*diop == NULL)	/* XXX Linux: hpanic returns */
 		return (HAMMER2_ERROR_EIO);
 	return ((*diop)->error);
+}
+
+/*
+ * Linux: a physical block of which nothing is allocated, so that what is put
+ * into it needs no read.  It is not dirty: each piece marks its own part, where
+ * upstream's buffer is written whole for the first 16 KiB table in it.
+ */
+void
+hammer2_io_fresh(hammer2_dev_t *hmp, int btype, hammer2_off_t pbase)
+{
+	hammer2_io_t *dio;
+
+	dio = hammer2_io_getblk(hmp, btype, pbase | HAMMER2_PBUFRADIX,
+	    HAMMER2_PBUFSIZE, HAMMER2_DOP_FRESH);
+	hammer2_io_putblk(&dio);
 }
 
 int
