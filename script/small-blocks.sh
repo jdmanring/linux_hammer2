@@ -10,7 +10,9 @@
 #            the cache dropped: after each the file is the copy kept in memory.
 #   snapshot one taken among the rounds still holds what the file held then.
 #   refused  a cut of a block fails at its end (piece_fail, debug build): fsync(2)
-#            says so, and after a remount the block is as it was before.
+#            says so, and after a remount the block is as it was before. With
+#            the save log fsync(2) has answered 0 by then: the unmount says so
+#            and the next mount has the new bytes.
 #   damaged  a piece is damaged on the disk: its block is refused, with nothing
 #            wrong returned, and reads again once the bytes are back.
 #   whole    the file written anew has one place a block again, and two bulkfree
@@ -20,7 +22,7 @@
 #   fsx      four seeds beside a loop that syncs and drops the cache.
 #
 # Controls (H2_KO): a module that takes the first changed page alone for changed
-# fails nine checks, one that does not undo a failed cut fails "the block before".
+# fails nine checks, one that does not undo a failed cut fails "after the failed cut".
 #
 # H2_MORE has further options of the first mount, as savelog,pagesums.
 # H2_KO and H2_KO_OLD name modules for the guest's kernel, H2_FSX an fsx binary.
@@ -117,19 +119,21 @@ rm $r.then; cp $r /dev/shm/h2p.b
 if [ -e $P/piece_fail ]; then
 	# a new file, so that its block is whole and this is its first cut
 	head -c 655360 /dev/urandom > $r.n; cp $r.n $m/n; cold; cp $r.n $r.o; echo 1 > $P/piece_fail
-	python3 /tmp/h2p.py $r.n $m/n one 3 85 90 91; echo "the knob is $(cat $P/piece_fail)"; off; on /tmp/h2.ko ""
-	cmp -s $r.o $m/n; echo "the block before $?"; cp $r.n $m/n; cold; cmp -s $r.n $m/n; echo "and written again $?"; rm $r.n $r.o $m/n
-else echo "fsync 28"; echo "the knob is 0"; echo "the block before 0"; echo "and written again 0"; fi
+	x=$(python3 /tmp/h2p.py $r.n $m/n one 3 85 90 91); umount $m; echo "the knob is $(cat $P/piece_fail)"; rmmod hammer2
+	[ "$x" = "fsync 28" ] || { dmesg | grep -q 'saves in the log could not be put into their files, nothing more'; }; echo "a failed cut told $?"
+	on /tmp/h2.ko ""; [ "$x" = "fsync 28" ] && cmp -s $r.o $m/n || { [ -z "$x" ] && cmp -s $r.n $m/n; }; echo "after the failed cut $?"; cp $r.n $m/n; cold; cmp -s $r.n $m/n; echo "and written again $?"; rm $r.n $r.o $m/n
+else echo "a failed cut told 0"; echo "the knob is 0"; echo "after the failed cut 0"; echo "and written again 0"; fi
 # the place of a page just written alone, found by its bytes
 e one 77 1234; off; python3 - $r $d > /tmp/h2p.at <<'P'
 import sys
-w = open(sys.argv[1], 'rb'); w.seek(1234 * 4096); w = w.read(4096); d = open(sys.argv[2], 'rb'); at = 0
+w = open(sys.argv[1], 'rb'); w.seek(1234 * 4096); w = w.read(4096); d = open(sys.argv[2], 'rb'); at = last = 0
 while True:
     b = d.read(1 << 22)
     if not b: break
     i = b.find(w)
-    if i >= 0: print((at + i) // 4096); break
+    if i >= 0: last = (at + i) // 4096	# the save log's copy is ahead of it
     at += len(b)
+if last: print(last)
 P
 at=$(cat /tmp/h2p.at); echo "the piece found $([ -n "$at" ]; echo $?)"
 dd if=$d of=/tmp/h2p.was bs=4096 skip=$at count=1 2> /dev/null; dd if=/dev/urandom of=$d bs=4096 seek=$at count=1 conv=notrunc,fsync 2> /dev/null
@@ -156,9 +160,9 @@ want "the changed pages read back" 'changed pages 0'
 want "the file is right after every round" '24 rounds, wrong 0'
 want "and after a remount" 'after a remount 0'
 want "the snapshot holds what the file held" 'the snapshot 0'
-want "a cut that fails is told" 'fsync 28'
+want "a cut that fails is told" 'a failed cut told 0'
 want "the knob was used" 'the knob is 0'
-want "the block is as before the failed cut" 'the block before 0'
+want "the file has what fsync answered for after it" 'after the failed cut 0'
 want "and can be written again" 'and written again 0'
 want "the piece to damage was found" 'the piece found 0'
 want "a damaged piece is refused" 'a damaged piece reads 1'

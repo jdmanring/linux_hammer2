@@ -248,6 +248,7 @@ hammer2_page_lost(struct address_space *mapping, int error)
 		hprintf("save log: inode %llu lost a page, error %d: no more commits until the next mount\n",
 		    (long long)ip->meta.inum, error);
 	atomic_set_int(&ip->flags, HAMMER2_INODE_LOST);
+	WRITE_ONCE(ip->pmp->save_lost, 1);
 	mapping_set_error(mapping, error);
 }
 

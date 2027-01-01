@@ -5020,6 +5020,7 @@ hammer2_unmount_helper(struct super_block *sb, hammer2_pfs_t *pmp,
 		WRITE_ONCE(pmp->own_ok, 0);	/* Linux */
 		pmp->savelog = NULL;	/* Linux */
 		atomic_set(&pmp->save_files, 0);
+		pmp->save_lost = 0;
 		pmp->mp = NULL;
 		WRITE_ONCE(sb->s_fs_info, NULL);	/* Linux: hammer2_d_revalidate() */
 		hammer2_bdiuse_unlink(pmp);	/* Linux */
@@ -6764,8 +6765,23 @@ hammer2_unmount(struct super_block *sb)
 			hammer2_vfs_sync_pmp(pmp, MNT_WAIT);
 		else if (hammer2_vfs_sync_dev(pmp, hmp) &&
 		    !hammer2_dev_in_error(hmp))
-			pr_err("hammer2: %s: no room for the last changes, the volume stays as the last good sync left it\n",
+			pr_err("hammer2: %s: no room for the last changes, some of them may be gone\n",
 			    sb->s_id);
+		/*
+		 * XXX Linux: a page of a file with a record was lost, and the
+		 * record is all there is of it (hammer2_save_paid()).  The
+		 * teardown below commits once more, and so does any other PFS
+		 * of the device, which takes an unmounted one's changes along
+		 * (hammer2_flush_core()).  Either ends the record, so the
+		 * device takes nothing from here on, as after a failed write.
+		 */
+		if (hmp && READ_ONCE(pmp->save_lost) &&
+		    atomic_read(&pmp->save_files) &&
+		    !hammer2_dev_in_error(hmp)) {
+			pr_err("hammer2: %s: saves in the log could not be put into their files, nothing more is committed to this volume until it is mounted anew\n",
+			    sb->s_id);
+			WRITE_ONCE(hmp->wrerror, 1);
+		}
 	} else {
 		debug_hprintf("no root inode"); /* failed before allocation */
 	}
