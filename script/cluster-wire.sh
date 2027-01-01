@@ -787,9 +787,12 @@ LAPSE=${H2_LEASE_LAPSE:-renewal}	# lapse's: the hold after renewals (renewal) or
 # H2_LEASE_PRUNE, prune's and pruneraise's: set (the default) writes H's
 # sync_prune 1 and sync_walks 0; default leaves both as loaded, 0 and 1,
 # and reads a lease replica pruning whatever sync_prune reads (7b), its
-# control the module of a tree before that.
+# control the module of a tree before that.  whole, pruneraise's alone: the
+# held pass is an unpruned one, held between its verdict and its level.  Its
+# level is recorded in the new term's name, which is right: the new term's
+# holder is the peer it copied, and has written nothing before the cut anew.
 PRUNEARM=${H2_LEASE_PRUNE:-set}
-case $PRUNEARM in set|default) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_PRUNE is set or default" >&2; exit 2;; esac
+case $PRUNEARM:$LEASE in set:*|default:*|whole:pruneraise) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_PRUNE is set or default, or whole with pruneraise" >&2; exit 2;; esac
 case $LAPSE in renewal|grant) ;; *) echo "wire: COULD-NOT-RUN: H2_LEASE_LAPSE is renewal or grant" >&2; exit 2;; esac
 SNAPIOC=${H2_LEASE_SNAPIOC:-0}	# idle's: a snapshot ioctl on L's ROOT, nothing frozen, after a remount and the replica's polls
 STALE=${H2_WIRE_STALE:-0}
@@ -2770,6 +2773,24 @@ level)
 	echo "$2-cut $(printf '%s\n' "$l" | sed -n 's/.* cut \([0-9a-f]*\) error [0-9]*$/\1/p')"
 	echo "$2-error $(printf '%s\n' "$l" | sed -n 's/.* error \([0-9]*\)$/\1/p')"
 	;;
+lheld)
+	# lheld <tag> <name>...: as vheld for the hold before a level, which an
+	# unpruned pass takes too; then what it recorded and committed, and the
+	# named files on this device
+	t=$2; shift 2
+	echo "$t-early $(klog 'sync level hold ended')"
+	n=0; until [ "$(klog 'sync level hold ended')" -ge 1 ] || [ $n -ge 240 ]; do sleep 0.5; n=$((n + 1)); done
+	echo 0 > $P/sync_level_hold_ms; echo 0 > $P/sync_prune_missed
+	n=0; until kl | sed -n '/sync level hold ended/,$p' | grep -q 'syncsnap: commit clindex' || [ $n -ge 120 ]; do sleep 0.5; n=$((n + 1)); done
+	kl | sed -n '/sync level hold ended/,$p' > /tmp/h2lh
+	echo "$t-level $(sed -n 's/.*syncsnap: level clindex [0-9]* cut [0-9a-f]* error \([0-9]*\)$/\1/p' /tmp/h2lh | head -1)"
+	echo "$t-commit $(sed -n 's/.*syncsnap: commit clindex [0-9]* error \([0-9]*\)$/\1/p' /tmp/h2lh | head -1)"
+	echo "$t-term $(sed -n 's/.* holds the tree of term \([0-9]*\) whole$/\1/p' /tmp/h2lh | head -1)"
+	echo "$t-pruned $(kl | sed '/sync level hold ended/q' | grep -c 'syncsnap: pruned verification clindex')"
+	hammer2 -v show /dev/vdb > /tmp/h2show 2>/dev/null
+	for f in "$@"; do echo "$t-media-$f $(grep -c "filename \"lease-$f\"" /tmp/h2show)"; done
+	echo "$t-ver1 $(klog "$VF")"; rm -f /tmp/h2lh
+	;;
 tgt)
 	# tgt <tag>: whether the pass's target snapshot is listed on ROOT
 	echo "$2-listed $(hammer2 -s $R pfs-list 2>/dev/null | grep -c 'CL\.h2sync-tgt')"
@@ -4346,10 +4367,14 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LL lease.sh write lw4 && phase $LH lease.sh pass pq "$(num "$(val $LH pt-ver1)" 0)" lw4;;
 	pruneraise) phase $LL lease.sh rw lm && phase $LH lease.sh snap cs &&
 		    phase $LL lease.sh write lw && phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
-		    phase $LH lease.sh pruneon pn $PRUNEARM && phase $LL lease.sh bulk lb 100 &&
+		    if [ "$PRUNEARM" = whole ]; then
+			phase $LH lease.sh param pm sync_prune_missed 1 && phase $LH lease.sh param rh sync_level_hold_ms 60000 &&
+			phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw2 && phase $LH lease.sh held hd level &&
+			phase $LL lease.sh ro lo && phase $LL lease.sh rw lj && phase $LH lease.sh lheld vx lw lw2
+		    else phase $LH lease.sh pruneon pn $PRUNEARM && phase $LL lease.sh bulk lb 100 &&
 		    phase $LH lease.sh pass pb "$(num "$(val $LH cp-ver1)" 0)" &&
 		    phase $LH lease.sh vhold vh 60000 && phase $LL lease.sh ackms 10000 && phase $LL lease.sh write lw2 &&
-		    phase $LL lease.sh ro lo && phase $LL lease.sh rw lj && phase $LH lease.sh vheld vx &&
+		    phase $LL lease.sh ro lo && phase $LL lease.sh rw lj && phase $LH lease.sh vheld vx; fi &&
 		    phase $LL lease.sh write lw3 && phase $LH lease.sh pass px "$(num "$(val $LH vx-ver1)" 0)" lw3;;
 	join)	phase $LL lease.sh ackoff && phase $LL lease.sh rw lm &&phase $LL lease.sh jopen jo $([ "$LL" = A ] && echo h2wireja || echo h2wirej) &&
 		    phase $LL lease.sh jcreate jc "$clid" && phase $LL lease.sh ro lo && phase $LL lease.sh rw lj && phase $LL lease.sh write lw &&
@@ -4789,7 +4814,16 @@ if [ "$LEASE" != 0 ]; then
 		# (so its prune was decided in the old term), and L's second
 		# election, whose majority needs H's grant, ended while the hold
 		# was still on: the term moved between the decision and the verdict
-		if [ "$(val "$LH" pn-prune)" != "$([ "$PRUNEARM" = set ] && echo "1 48 0" || echo "0 48 1")" ] || [ "$(num "$(val "$LH" vx-held)" 0)" != 1 ] || [ "$(num "$(val "$LH" vx-early)" 1)" != 0 ] || [ "$(num "$(val "$LH" vx-newterm-before)" 1)" != 0 ] || [ "$(val "$LL" lo-rc)" != 0 ] || ! elw "$LL" lj "$PR" "$E2"; then
+		if [ "$PRUNEARM" = whole ]; then
+			if [ "$(num "$(val "$LH" hd-held)" 0)" -lt 1 ] || [ "$(num "$(val "$LH" vx-early)" 1)" != 0 ] || [ "$(num "$(val "$LH" vx-pruned)" 1)" != 0 ] || [ "$(val "$LL" lo-rc)" != 0 ] || ! elw "$LL" lj "$PR" "$E2"; then
+				VOID="${VOID:+$VOID; }pruneraise: no term raised between an unpruned verdict on H and its level (held $(val "$LH" hd-held), ended before L's election returned $(val "$LH" vx-early), pruned passes $(val "$LH" vx-pruned); L's read-only rc $(val "$LL" lo-rc), $(lrw "$LL" lj))"
+			else
+				[ "$(val "$LH" vx-level)" = 0 ] && [ "$(val "$LH" vx-commit)" = 0 ] && [ "$(val "$LH" vx-term)" = 2 ] && [ "$(num "$(val "$LH" vx-media-lw)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" vx-media-lw2)" 0)" -ge 1 ]
+				check "pruneraise: the unpruned pass held over the raise records term 2's level, and what L had saved in term 1 is on H" $? "${LH:-?} level error $(val "$LH" vx-level), commit error $(val "$LH" vx-commit), term $(val "$LH" vx-term), lw $(val "$LH" vx-media-lw) and lw2 $(val "$LH" vx-media-lw2) on its device; $(lrw "$LL" lj)"
+				[ "$(val "$LL" lw3-rc)" = 0 ] && [ "$(num "$(val "$LH" px-ack-ok)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" px-media-lw3)" 0)" -ge 1 ]
+				check "pruneraise: L's save in term 2 is answered by a pass after that level, and is on H" $? "${LH:-?} acknowledged $(val "$LH" px-ack-ok), lw3 on its device $(val "$LH" px-media-lw3); lw3 rc $(val "$LL" lw3-rc) in $(val "$LL" lw3-ms) ms"
+			fi
+		elif [ "$(val "$LH" pn-prune)" != "$([ "$PRUNEARM" = set ] && echo "1 48 0" || echo "0 48 1")" ] || [ "$(num "$(val "$LH" vx-held)" 0)" != 1 ] || [ "$(num "$(val "$LH" vx-early)" 1)" != 0 ] || [ "$(num "$(val "$LH" vx-newterm-before)" 1)" != 0 ] || [ "$(val "$LL" lo-rc)" != 0 ] || ! elw "$LL" lj "$PR" "$E2"; then
 			VOID="${VOID:+$VOID; }pruneraise: no term raised inside a held pruned verdict on H (prune $(val "$LH" pn-prune), hold $(val "$LH" vh-vhold) ms, held $(val "$LH" vx-held), ended before L's election returned $(val "$LH" vx-early), new-term passes before the hold $(val "$LH" vx-newterm-before); L's read-only rc $(val "$LL" lo-rc), $(lrw "$LL" lj))"
 		else
 			vv=$(val "$LH" vx-verdict); vk=${vv%% *}; va=${vv#* }
