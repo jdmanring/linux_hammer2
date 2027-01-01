@@ -2788,7 +2788,8 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	struct super_block *sb = inode->i_sb;	/* Linux */
 	hammer2_inode_t *ip = VTOI(inode);
 	errseq_t since;				/* Linux */
-	int error1 = 0, error2, how, gen = 0;
+	int error1 = 0, error2, how;
+	s64 gen = 0;				/* Linux */
 
 	if (ticketp)
 		*ticketp = 0;			/* Linux */
@@ -2810,7 +2811,7 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 		/* the whole file, or its next save is a commit again */
 		start = 0;
 		end = LLONG_MAX;
-		gen = atomic_read(&ip->save_gen);
+		gen = atomic64_read(&ip->save_gen);
 	}
 	hammer2_trans_init(ip->pmp, 0);
 

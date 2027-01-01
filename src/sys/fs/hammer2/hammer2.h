@@ -585,9 +585,9 @@ struct hammer2_inode {
 	unsigned int		cache_gen;	/* Linux: the PFS's when last read */
 	hammer2_tid_t		cache_tid;	/* Linux: the inode's its pages are of */
 	/* Linux: hammer2_savelog.c; the ranges are under i_rwsem and its lock */
-	atomic_t		save_gen;	/* moves with every change */
-	int			save_more;	/* save_gen of the last no record has */
-	int			save_clean;	/* and of the last commit's */
+	atomic64_t		save_gen;	/* moves with every change */
+	s64			save_more;	/* save_gen of the last no record has */
+	s64			save_clean;	/* and of the last commit's */
 	int			save_n;		/* written and not saved: */
 	struct hammer2_save_range {
 		loff_t		pos;
@@ -2590,7 +2590,7 @@ void hammer2_page_sums(hammer2_chain_t *, const char *);	/* Linux */
 /* hammer2_savelog.c (Linux) */
 void hammer2_save_changed(hammer2_inode_t *, bool);
 void hammer2_save_wrote(hammer2_inode_t *, loff_t, size_t);
-void hammer2_save_committed(hammer2_inode_t *, int);
+void hammer2_save_committed(hammer2_inode_t *, s64);
 void hammer2_save_paid(hammer2_inode_t *);
 bool hammer2_savelog_fsync(struct inode *);
 /* Linux: a volume's additions, HAMMER2_VOL_OPT_SAVELOG and so on */

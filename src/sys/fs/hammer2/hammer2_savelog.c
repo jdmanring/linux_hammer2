@@ -189,7 +189,7 @@ hammer2_savelog_restart(struct hammer2_savelog *log)
 void
 hammer2_save_changed(hammer2_inode_t *ip, bool more)
 {
-	int gen = atomic_inc_return(&ip->save_gen);
+	s64 gen = atomic64_inc_return(&ip->save_gen);
 
 	if (more)
 		WRITE_ONCE(ip->save_more, gen);
@@ -222,7 +222,7 @@ hammer2_save_wrote(hammer2_inode_t *ip, loff_t pos, size_t len)
  * i_rwsem is not held: where a write came since, all stays as it is.
  */
 void
-hammer2_save_committed(hammer2_inode_t *ip, int gen)
+hammer2_save_committed(hammer2_inode_t *ip, s64 gen)
 {
 	struct hammer2_savelog *log = ip->pmp->savelog;
 	struct inode *inode = ip->vp;
@@ -230,7 +230,7 @@ hammer2_save_committed(hammer2_inode_t *ip, int gen)
 	if (log == NULL || !inode_trylock(inode))
 		return;
 	mutex_lock(&log->lock);
-	if (atomic_read(&ip->save_gen) == gen) {
+	if (atomic64_read(&ip->save_gen) == gen) {
 		WRITE_ONCE(ip->save_clean, gen);
 		ip->save_n = 0;
 	}
@@ -401,7 +401,7 @@ again:
 	inode_lock_shared(inode);
 	down_read(&pmp->save_gate);
 	base = pmp->save_base;
-	if (base == 0 || READ_ONCE(ip->save_more) - READ_ONCE(ip->save_clean) > 0 ||
+	if (base == 0 || READ_ONCE(ip->save_more) > READ_ONCE(ip->save_clean) ||
 	    (READ_ONCE(ip->flags) & (HAMMER2_INODE_CREATING |
 	    HAMMER2_INODE_DELETING | HAMMER2_INODE_LOST)) ||
 	    inode->i_nlink == 0 ||	/* the replay finds it by its number */
