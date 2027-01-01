@@ -71,7 +71,7 @@
 #             go of one whose term lapsed while the link to it stayed up,
 #             and finds the next.
 #   stale     a member reads, through the link, a file no member copied (it is
-#             held in a pass: between two it reads its own element), and
+#             held in a pass that copies: until then it reads its own), and
 #             the holder's power is cut. Elected, it must not serve the file
 #             from its memory: neither its element nor the other's holds it.
 #   member    a member leaves and comes back. The holder deletes its row with
@@ -914,11 +914,13 @@ steps_stale() {
 	phase $P lease.sh rw lm; phase $P lease.sh write w1
 	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
 	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N")
-	# N is held in its pass: between passes it reads its own element, and
-	# only during one does a file it has not copied come through the link
-	phase $O lease.sh thrfreeze 1; phase $N lease.sh param sh sync_scan_hold_ms 30000
+	# N reads its own element until a pass begins to copy, so it is held
+	# after the round that copied wt.  w2 comes later than that pass's
+	# snapshot, and reaches N through the link alone
+	phase $O lease.sh thrfreeze 1; phase $N lease.sh param sh sync_round_hold_ms 30000
+	phase $P lease.sh bgw bt wt
+	phase $N lease.sh held nh; phase $N lease.sh param sz sync_round_hold_ms 0
 	phase $P lease.sh bgw bu w2; phase $P lease.sh inflight fl bu w2 wu
-	phase $N lease.sh held nh scan; phase $N lease.sh param sz sync_scan_hold_ms 0
 	phase $N lease.sh read nr w2; phase $N lease.sh pin np w2
 	pcut $P c1
 	phase $O lease.sh thrfreeze 0
