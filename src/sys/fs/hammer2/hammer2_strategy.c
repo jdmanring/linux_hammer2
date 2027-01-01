@@ -3472,6 +3472,7 @@ struct hammer2_comp_set {
 	const void		**run;
 	struct hammer2_comp	*comp;
 	unsigned int		n;
+	unsigned int		helpers;
 	int			algo;
 	bool			spare;
 	atomic_t		next;
@@ -3505,42 +3506,63 @@ hammer2_compress_work_fn(struct work_struct *work)
 	    work)->cs);
 }
 
-/* comp[] is cleared by the caller; a NULL in run[] is left to its write */
-void
-hammer2_compress_ahead(hammer2_inode_t *ip, const void **run, unsigned int n,
+/* whether a file's blocks are compressed by helpers as well */
+bool
+hammer2_compress_helps(const hammer2_inode_t *ip)
+{
+	int algo = HAMMER2_DEC_ALGO(READ_ONCE(ip->meta.comp_algo));
+
+	return ((algo == HAMMER2_COMP_LZ4 || algo == HAMMER2_COMP_ZLIB) &&
+	    ip->comp_heuristic < 8 && ip->cluster.nchains == 1);
+}
+
+/*
+ * The helpers begin on blocks that hammer2_compress_end() finishes.  comp[] is
+ * cleared by the caller; a NULL in run[] is left to its write.  NULL where
+ * nobody helps.
+ */
+struct hammer2_comp_set *
+hammer2_compress_begin(hammer2_inode_t *ip, const void **run, unsigned int n,
     bool spare, struct hammer2_comp *comp)
 {
 	struct hammer2_comp_set *cs;
 	unsigned int i, blocks = 0, helpers;
 	int algo = READ_ONCE(ip->meta.comp_algo);
 
-	if ((HAMMER2_DEC_ALGO(algo) != HAMMER2_COMP_LZ4 &&
-	    HAMMER2_DEC_ALGO(algo) != HAMMER2_COMP_ZLIB) ||
-	    ip->comp_heuristic >= 8 || ip->cluster.nchains != 1)
-		return;
+	if (!hammer2_compress_helps(ip))
+		return (NULL);
 	for (i = 0; i < n; i++)
 		blocks += run[i] != NULL;
 	helpers = min3(blocks, num_online_cpus(),
 	    clamp(READ_ONCE(hammer2_comp_tasks), 1U, HAMMER2_COMP_TASKS));
 	if (helpers < 2)
-		return;
+		return (NULL);
 	cs = kmalloc_obj(*cs, GFP_NOFS | __GFP_NOWARN);
 	if (cs == NULL)
-		return;
+		return (NULL);
 	cs->ip = ip;
 	cs->run = run;
 	cs->comp = comp;
 	cs->n = n;
 	cs->algo = algo;
 	cs->spare = spare;
+	cs->helpers = helpers - 1;
 	atomic_set(&cs->next, 0);
-	for (i = 0; i < helpers - 1; i++) {
+	for (i = 0; i < cs->helpers; i++) {
 		cs->task[i].cs = cs;
 		INIT_WORK(&cs->task[i].work, hammer2_compress_work_fn);
 		queue_work(hammer2_ra_wq, &cs->task[i].work);
 	}
+	return (cs);
+}
+
+void
+hammer2_compress_end(struct hammer2_comp_set *cs)
+{
+	unsigned int i;
+
 	hammer2_compress_some(cs);
-	for (i = 0; i < helpers - 1; i++)
+	for (i = 0; i < cs->helpers; i++)
 		cancel_work_sync(&cs->task[i].work);
 	kfree(cs);
 }

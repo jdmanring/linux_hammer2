@@ -962,7 +962,7 @@ struct hammer2_xop_strategy {
 	uint64_t		sum;		/* Linux: XXH64() of the block, or 0 */
 	u32			parts;		/* Linux: hammer2_folio_unmap()'s */
 	struct hammer2_wcursor	*cur;		/* Linux: the writeback's, or NULL */
-	struct hammer2_comp	*comp;		/* Linux: hammer2_compress_ahead()'s */
+	struct hammer2_comp	*comp;		/* Linux: hammer2_compress_begin()'s */
 };
 
 struct hammer2_xop_bmap {
@@ -2363,8 +2363,11 @@ int hammer2_access_devvp(struct file *, int);
  */
 void hammer2_xop_strategy_read(hammer2_xop_t *, void *, int);
 void hammer2_xop_strategy_write(hammer2_xop_t *, void *, int);
-void hammer2_compress_ahead(hammer2_inode_t *, const void **, unsigned int,
-    bool, struct hammer2_comp *);		/* Linux */
+struct hammer2_comp_set;	/* Linux */
+bool hammer2_compress_helps(const hammer2_inode_t *);	/* Linux */
+struct hammer2_comp_set *hammer2_compress_begin(hammer2_inode_t *,
+    const void **, unsigned int, bool, struct hammer2_comp *);	/* Linux */
+void hammer2_compress_end(struct hammer2_comp_set *);	/* Linux */
 void hammer2_compress_drop(struct hammer2_comp *, unsigned int); /* Linux */
 void hammer2_write_sums(hammer2_inode_t *, const void **, unsigned int,
     uint64_t *);	/* Linux */

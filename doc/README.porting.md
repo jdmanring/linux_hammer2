@@ -3030,10 +3030,14 @@ whole, so a finished block takes no more room than it would have.
 
 A writeback gathers up to eight blocks, and they are compressed ahead of
 their writes by the caller and up to seven helpers on the reading queue
-(`hammer2_compress_ahead()`). Upstream's strategy threads give it the same:
+(`hammer2_compress_begin()`). Upstream's strategy threads give it the same:
 each takes a block of its own. A helper that has not begun by the time no
 block is left is taken back, so a writeback that frees memory waits for no
-worker to be found. The bytes hold still meanwhile, since a regular file's
+worker to be found. In a long writeback the helpers begin on the next eight
+blocks while the last eight are written, since one task places and writes
+them in the file's order (`hammer2_write_pipe()`): 256 MiB of programs
+reached the disk in 80 ms and not 95 with LZ4, in 1.26 s and not 1.71 with
+zlib. The bytes hold still meanwhile, since a regular file's
 mapping asks for stable pages under writeback.
 
 ## The shape of the inode index

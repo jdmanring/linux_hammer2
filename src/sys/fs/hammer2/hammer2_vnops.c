@@ -4581,13 +4581,77 @@ hammer2_write_block(hammer2_inode_t *ip, struct folio *folio, loff_t pos,
  * ascending order writeback_iter() asks of a caller that gathers.  A folio is
  * not touched once its last block is sent.
  */
+struct hammer2_wgroup;
 struct hammer2_wbatch {
 	struct folio	*folio[HAMMER2_XXH_LANES];
 	loff_t		pos[HAMMER2_XXH_LANES];
 	u32		parts[HAMMER2_XXH_LANES];
 	unsigned int	n;
 	struct hammer2_wcursor cur;
+	struct hammer2_wgroup *prev;	/* being compressed, not written yet */
 };
+
+/*
+ * Linux: a full batch whose blocks the helpers compress while the one ahead of
+ * it is written, which the caller does alone.
+ */
+struct hammer2_wgroup {
+	struct folio	*folio[HAMMER2_XXH_LANES];
+	loff_t		pos[HAMMER2_XXH_LANES];
+	u32		parts[HAMMER2_XXH_LANES];
+	const void	*run[HAMMER2_XXH_LANES];
+	struct hammer2_comp comp[HAMMER2_XXH_LANES];
+	struct hammer2_comp_set *cs;
+};
+
+static void
+hammer2_write_group(hammer2_inode_t *ip, struct hammer2_wbatch *b, bool waited)
+{
+	struct hammer2_wgroup *g = b->prev;
+	unsigned int i;
+
+	if (g == NULL)
+		return;
+	b->prev = NULL;
+	hammer2_compress_end(g->cs);
+	for (i = 0; i < HAMMER2_XXH_LANES; i++)
+		hammer2_write_block(ip, g->folio[i], g->pos[i],
+		    hammer2_calc_physical(ip, g->pos[i]), NULL, NULL, 0, waited,
+		    0, g->parts[i], &b->cur, &g->comp[i]);
+	hammer2_compress_drop(g->comp, HAMMER2_XXH_LANES);
+	kfree(g);
+}
+
+/* True where the batch became the group being compressed. */
+static bool
+hammer2_write_pipe(hammer2_inode_t *ip, struct hammer2_wbatch *b, bool waited)
+{
+	struct hammer2_wgroup *g;
+	unsigned int i;
+
+	if (!hammer2_compress_helps(ip))
+		return (false);
+	g = kzalloc_obj(*g, GFP_NOFS | __GFP_NOWARN);
+	if (g == NULL)
+		return (false);
+	memcpy(g->folio, b->folio, sizeof(g->folio));
+	memcpy(g->pos, b->pos, sizeof(g->pos));
+	memcpy(g->parts, b->parts, sizeof(g->parts));
+	for (i = 0; i < HAMMER2_XXH_LANES; i++)
+		if (!waited || !g->parts[i])	/* hammer2_write_batch() */
+			g->run[i] = folio_address(g->folio[i]) +
+			    offset_in_folio(g->folio[i], g->pos[i]);
+	g->cs = hammer2_compress_begin(ip, g->run, HAMMER2_XXH_LANES,
+	    b->cur.spare, g->comp);
+	if (g->cs == NULL) {
+		kfree(g);
+		return (false);
+	}
+	hammer2_write_group(ip, b, waited);
+	b->prev = g;
+	b->n = 0;
+	return (true);
+}
 
 static void
 hammer2_write_batch(hammer2_inode_t *ip, struct hammer2_wbatch *b, bool waited)
@@ -4595,8 +4659,10 @@ hammer2_write_batch(hammer2_inode_t *ip, struct hammer2_wbatch *b, bool waited)
 	const void *run[HAMMER2_XXH_LANES];
 	uint64_t sum[HAMMER2_XXH_LANES];
 	struct hammer2_comp comp[HAMMER2_XXH_LANES] = { };
+	struct hammer2_comp_set *cs;
 	unsigned int i;
 
+	hammer2_write_group(ip, b, waited);	/* in the file's order */
 	if (b->n == 0)
 		return;
 	for (i = 0; i < b->n; i++)
@@ -4607,7 +4673,9 @@ hammer2_write_batch(hammer2_inode_t *ip, struct hammer2_wbatch *b, bool waited)
 	for (i = 0; i < b->n; i++)
 		if (waited && b->parts[i])
 			run[i] = NULL;
-	hammer2_compress_ahead(ip, run, b->n, b->cur.spare, comp);
+	cs = hammer2_compress_begin(ip, run, b->n, b->cur.spare, comp);
+	if (cs)
+		hammer2_compress_end(cs);
 	for (i = 0; i < b->n; i++) {
 		HAMMER2_DEBUG_HOLD(hammer2_wsize_hold_ms, "write size");
 		hammer2_write_block(ip, b->folio[i], b->pos[i],
@@ -4626,7 +4694,7 @@ hammer2_write_add(hammer2_inode_t *ip, struct hammer2_wbatch *b,
 	b->folio[b->n] = folio;
 	b->pos[b->n] = pos;
 	b->parts[b->n] = parts;
-	if (++b->n == HAMMER2_XXH_LANES)
+	if (++b->n == HAMMER2_XXH_LANES && !hammer2_write_pipe(ip, b, waited))
 		hammer2_write_batch(ip, b, waited);
 }
 
