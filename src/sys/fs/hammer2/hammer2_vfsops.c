@@ -1325,7 +1325,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		hammer2_lk_init(&pmp->fsync_lock, "h2mp_fsync");	/* Linux */
 		hammer2_xspin_init(&pmp->fsync_spin, "h2mp_fsspin");	/* Linux */
 		init_rwsem(&pmp->save_gate);	/* Linux */
-		INIT_WORK(&pmp->reap_work, hammer2_reap_work);	/* Linux */
+		INIT_DELAYED_WORK(&pmp->reap_work, hammer2_reap_work);	/* Linux */
 		pmp->fsync_next = 1;	/* Linux */
 		init_waitqueue_head(&pmp->fsync_lead);	/* Linux */
 		init_waitqueue_head(&pmp->fsync_wq[0]);	/* Linux */
@@ -3668,16 +3668,21 @@ hammer2_inode_prefetch_chain(const hammer2_inode_t *ip)
  * name, so this runs under save_gate, with no commit under way, and marks the
  * group it takes from: the next commit, of whatever file, has the directory
  * too.  That makes the commit a longer one, so nothing is done here while
- * somebody saves (hammer2_fsync_lately()).  The inode whose depend_static is
- * the group's stays in it.
+ * somebody saves (hammer2_fsync_lately()).  One program loses nothing to it,
+ * but eight lost more time at the queue's lock than their sync gained: where
+ * removals come faster than one program makes them, it waits for a pause.  The
+ * inode whose depend_static is the group's stays in it.
  */
 #define HAMMER2_REAP_START	1024	/* removed inodes that start the work */
 #define HAMMER2_REAP_BATCH	128	/* and as many under one hold of the gate */
+/* START of them sooner than this is more than one program */
+#define HAMMER2_REAP_CROWD	(4 * NSEC_PER_MSEC)
 
 static void
 hammer2_reap_work(struct work_struct *work)
 {
-	hammer2_pfs_t *pmp = container_of(work, hammer2_pfs_t, reap_work);
+	hammer2_pfs_t *pmp = container_of(work, hammer2_pfs_t,
+	    reap_work.work);
 	hammer2_inode_t *ips[HAMMER2_REAP_BATCH], *ip, *next;
 	hammer2_chain_t *held = NULL;
 	hammer2_depend_t *depend;
@@ -3685,6 +3690,8 @@ hammer2_reap_work(struct work_struct *work)
 
 	do {
 		if (hammer2_fsync_lately(&pmp->fsync_last) ||
+		    (READ_ONCE(pmp->reap_fast) && ktime_get_ns() -
+		    READ_ONCE(pmp->reap_when) < HAMMER2_REAP_CROWD) ||
 		    !down_read_trylock(&pmp->save_gate))
 			break;		/* the sync has them */
 		n = 0;
@@ -3738,10 +3745,22 @@ unlock:
 		up_read(&pmp->save_gate);
 		hammer2_pfs_memory_wakeup(pmp, 0);	/* the queue is shorter */
 		cond_resched();
-	} while (error == 0 && n && atomic_sub_return(n, &pmp->reap_ready) > 0);
+	} while (error == 0 && n == HAMMER2_REAP_BATCH);
 	if (held)
 		hammer2_chain_drop_unhold(held);
-	atomic_set(&pmp->reap_ready, 0);
+}
+
+/* Linux: HAMMER2_REAP_START more were removed. */
+static void
+hammer2_reap_soon(hammer2_pfs_t *pmp)
+{
+	uint64_t now = ktime_get_ns();
+
+	WRITE_ONCE(pmp->reap_fast, now - READ_ONCE(pmp->reap_when) <
+	    HAMMER2_REAP_CROWD);
+	WRITE_ONCE(pmp->reap_when, now);
+	mod_delayed_work(system_dfl_wq, &pmp->reap_work,
+	    pmp->reap_fast ? msecs_to_jiffies(10) : 0);
 }
 
 /*
@@ -3781,14 +3800,14 @@ hammer2_evict_inode(struct inode *inode)
 			hammer2_sync_mark(ip->pmp, ip, 1);
 			reap = (inode->i_sb->s_flags & SB_ACTIVE) &&
 			    !hammer2_fsync_lately(&ip->pmp->fsync_last) &&
-			    atomic_inc_return(&ip->pmp->reap_ready) ==
-			    HAMMER2_REAP_START;
+			    atomic_inc_return(&ip->pmp->reap_seen) %
+			    HAMMER2_REAP_START == 0;
 		}
 	}
 	ip->vp = NULL;
 	hammer2_inode_unlock(ip);
 	if (reap)	/* Linux */
-		queue_work(system_dfl_wq, &ip->pmp->reap_work);
+		hammer2_reap_soon(ip->pmp);
 	hammer2_inode_drop(ip);
 }
 
@@ -4580,7 +4599,7 @@ hammer2_freeze_fs(struct super_block *sb)
 
 	cancel_delayed_work_sync(&pmp->sync_work);	/* Linux */
 	cancel_work_sync(&pmp->save_work);	/* Linux */
-	cancel_work_sync(&pmp->reap_work);	/* Linux */
+	cancel_delayed_work_sync(&pmp->reap_work);	/* Linux */
 	smp_mb();	/* Linux: frozen stored before the counts are read */
 	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
 		hmp = hammer2_pfs_bdev(pmp, i);
@@ -4933,7 +4952,7 @@ hammer2_unmount_helper(struct super_block *sb, hammer2_pfs_t *pmp,
 		hammer2_unregister_sb(pmp);	/* Linux: before mp is cleared */
 		cancel_delayed_work_sync(&pmp->sync_work);	/* Linux */
 		cancel_work_sync(&pmp->save_work);	/* Linux */
-		cancel_work_sync(&pmp->reap_work);	/* Linux */
+		cancel_delayed_work_sync(&pmp->reap_work);	/* Linux */
 		hammer2_lease_holder_set(pmp, 0, 0, 0);	/* Linux: after the syncs */
 		WRITE_ONCE(pmp->lease_down, 0);
 		WRITE_ONCE(pmp->lease_replica, 0);

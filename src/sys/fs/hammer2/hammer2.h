@@ -1638,8 +1638,10 @@ struct hammer2_pfs {
 	int			root_names;	/* Linux: the root's own table has lost or gained a name since the last sync of its group */
 	struct hammer2_savelog	*savelog;	/* Linux: the device's, hammer2_savelog.c */
 	struct rw_semaphore	save_gate;	/* Linux: a commit of this PFS, or savers */
-	struct work_struct	reap_work;	/* Linux: hammer2_reap_work() */
-	atomic_t		reap_ready;	/* Linux: removed inodes it may find */
+	struct delayed_work	reap_work;	/* Linux: hammer2_reap_work() */
+	atomic_t		reap_seen;	/* Linux: removed inodes, counted */
+	uint64_t		reap_when;	/* Linux: the last START of them, ns */
+	bool			reap_fast;	/* Linux: and they came quickly */
 	uint64_t		save_base;	/* Linux: what a record lies on, 0 not known */
 	uint64_t		save_last;	/* Linux: the last one known */
 	atomic_t		save_files;	/* Linux: HAMMER2_INODE_LOGGED inodes */
