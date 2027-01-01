@@ -125,8 +125,15 @@ G
 		grep -q '^met [1-9]' "$W/op" || void="$arm $op met no fault"
 		[ $arm = kill ] || grep -q ' over 3,' "$W/op" || void="$arm $op has more requests than rounds"
 		# a task that died in the driver holds the mount for good; the guest ends here and the image is read as a cut leaves it
-		timeout 120 $SSH "$GUEST_SSH" 'umount /mnt/r 2> /dev/null; ! mountpoint -q /mnt/r' || {
+		# the log is read after each op: a few hundred rounds' mounts fill the ring
+		timeout 120 $SSH "$GUEST_SSH" 'umount /mnt/r 2> /dev/null; ! mountpoint -q /mnt/r || exit 1
+			test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+			dmesg | grep "WARNING\|BUG\|UBSAN\|KASAN\|Oops\|left$" | head -n 5
+			echo "reports $(dmesg | grep -v "Emergency mode" | grep -c "WARNING\|BUG\|UBSAN\|KASAN\|Oops\|left$")"
+			dmesg -C; echo h2ring-start > /dev/kmsg' > "$W/ring" 2>&1 || {
 			check "$arm $op: the volume unmounts" 1 "$(timeout 20 $SSH "$GUEST_SSH" 'dmesg | grep -m1 "kernel BUG\|KASAN:\|Oops"')"; virsh destroy $GUEST >/dev/null 2>&1; }
+		[ "$(virsh domstate $GUEST)" = "shut off" ] || { grep -q 'ring whole' "$W/ring"; check "$arm $op: the guest's log was read whole" $? "the kernel ring lost its start marker"
+			grep -qx 'reports 0' "$W/ring"; check "$arm $op: no kernel report" $? "$(grep -v '^ring' "$W/ring" | head -n 3 | tr '\n' ';')"; }
 		cp --reflink=auto "$IMG" "$IMG.cut" || cnr "no copy of the image"
 		"$FSCK" "$IMG.cut" > "$W/fsck" 2>&1; s=$?
 		check "$arm $op: fsck_hammer2 finds the image sound" $s "exit $s, $(grep -i -m1 'fail\|bad\|error' "$W/fsck")"
