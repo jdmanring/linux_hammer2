@@ -2713,6 +2713,10 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 
 	/* Linux: the blocks are named; the commit waits for the device */
 	error1 = hammer2_inode_writeback(inode, start, end);
+	/* one that has to wait for another's commit waits for its data first */
+	if (!hammer2_fsync_ended(ip->pmp, READ_ONCE(ip->pmp->fsync_next) - 1))
+		filemap_fdatawait_range_keep_errors(inode->i_mapping, start,
+		    end);
 	error2 = file_check_and_advance_wb_err(file);
 	if (error1 == 0)
 		error1 = error2;
