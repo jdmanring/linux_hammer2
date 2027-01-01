@@ -2126,6 +2126,10 @@ hammer2_xop_seek_walk(struct hammer2_seek_req *r, hammer2_chain_t *parent,
 			    HAMMER2_RESOLVE_SHARED | HAMMER2_RESOLVE_LOCKAGAIN);
 			hammer2_chain_unlock(chain);
 			error = hammer2_xop_seek_walk(r, chain, depth + 1);
+			if (error == -1 && r->leaf == NULL) {
+				hammer2_chain_ref(chain);
+				r->leaf = chain;
+			}
 			if (error)
 				break;
 			continue;
@@ -2225,8 +2229,10 @@ hammer2_seek_element(hammer2_inode_t *ip, int clindex,
 	r->n = 0;
 	r->full = 0;
 	r->walked = 1;
-	parent = hammer2_inode_chain(ip, clindex,
-	    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
+	r->leaf = NULL;
+	parent = hammer2_xop_name_parent(ip, clindex, HAMMER2_RESOLVE_SHARED,
+	    r->key, r->key);
+again:
 	if (parent == NULL)
 		return (HAMMER2_ERROR_EIO);
 	error = parent->error;
@@ -2235,7 +2241,18 @@ hammer2_seek_element(hammer2_inode_t *ip, int clindex,
 	if (error == 0 && clindex == READ_ONCE(hammer2_seek_fail_elm))
 		error = HAMMER2_ERROR_BADBREF;
 #endif
-	if (error == 0 && (parent->data->ipdata.meta.op_flags &
+	if (error == 0 && parent->bref.type == HAMMER2_BREF_TYPE_INDIRECT) {
+		error = hammer2_xop_seek_walk(r, parent, 1);
+		if (error == 0) {	/* past its end, from the inode */
+			hammer2_chain_unlock(parent);
+			hammer2_chain_drop(parent);
+			parent = hammer2_inode_chain(ip, clindex,
+			    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
+			goto again;
+		}
+		if (error == -1)
+			error = 0;
+	} else if (error == 0 && (parent->data->ipdata.meta.op_flags &
 	    HAMMER2_OPFLAG_DIRECTDATA)) {
 		if (r->mode == HAMMER2_SEEK_MODE_DATA)
 			r->found = 1;
@@ -2248,6 +2265,13 @@ hammer2_seek_element(hammer2_inode_t *ip, int clindex,
 	}
 	hammer2_chain_unlock(parent);
 	hammer2_chain_drop(parent);
+	if (r->leaf) {		/* the next one begins here, as a name does */
+		hammer2_spin_ex(&ip->cluster_spin);
+		swap(ip->name_parent, r->leaf);
+		hammer2_spin_unex(&ip->cluster_spin);
+		if (r->leaf)
+			hammer2_chain_drop(r->leaf);
+	}
 
 	return (error);
 }

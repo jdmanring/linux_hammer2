@@ -571,7 +571,7 @@ struct hammer2_inode {
 	int			ccache_nchains;
 	unsigned long		listed;		/* Linux: jiffies of a listing */
 	unsigned long		fsynced;	/* Linux: jiffies of its fsync(2) */
-	hammer2_chain_t		*name_parent;	/* Linux: hammer2_xop_nresolve() */
+	hammer2_chain_t		*name_parent;	/* Linux: hammer2_xop_nresolve(), hammer2_seek_element() */
 	hammer2_inode_meta_t	meta;		/* copy of meta-data */
 	hammer2_off_t		osize;
 	uint8_t			comp_heuristic;
@@ -1014,6 +1014,7 @@ struct hammer2_seek_req {			/* Linux */
 	int			n;		/* v's entries filled */
 	int			full;		/* HOLE: v filled first */
 	int			walked;		/* this element walked */
+	struct hammer2_chain	*leaf;		/* the index block it ended in */
 };
 
 struct hammer2_xop_seek {			/* Linux */
