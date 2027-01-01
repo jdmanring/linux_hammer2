@@ -41069,7 +41069,7 @@ Its second form waits for as many savers as the last commit had. Without it 8 sa
 - *The `emerg` mount option did nothing* (`86aa5c8a`). `refused-writes.sh` changes an inode under it and reads its place from the disk
   (`p8-notes/refused/par/emergctl.out` without the change, `emerg.out` with it).
 
-**Four faults of this version's own, found before it was published.**
+**Five faults of this version's own, found before it was published.**
 
 - *A flush left changed blocks out.* `f4517e6c` sends a flush to the one child that a block has noted. A second flush among the same children
   found the note taken and went to what the first had put back. The debug build's own check named it in a run of `cluster-sync.sh`.
@@ -41089,6 +41089,10 @@ Its second form waits for as many savers as the last commit had. Without it 8 sa
   met such a block in between held its lock and waited for the write, which was still in the unsent request (`p8-notes/hang-sums/`: the stacks, and the one page that
   all three tasks named, read from the guest's memory). `9dffcf8c` only tries the lock. `sync-writers.sh` waits 2 ms between two blocks: without the
   change its saves never end (`p8-notes/refused/par/gap-ctl.out`), with it they do (`gap-fix.out`, and `gap-kasan.out` on KASAN).
+- *A copy from a peer could read from nowhere.* `c48803f2` asks for the files of a pass ahead and tells the peer what the replica has, so that it sends those blocks
+  by name alone. A pass that compares every block, after a missed change or a change of term, counts on nothing it has, and did not see that such a block had
+  come without its data. The release set met it once in the two runs of the three-host `quorum` cell (`p8-notes/batch194/rc/three-quorum-5dc3f459.console`). `52c77f76` looks at the block itself. The `missed` cell
+  writes two files on the lost holder now: every file but the first of a pass is asked for ahead.
 
 The first two were reviewed by a reader who had not written them (`p8-notes/batch194/review-walk.md`, `review-log.md`). The second review asked that the volume stop
 only when its last PFS is unmounted. It does not, since by reading (`hammer2_flush_core()`) a commit of any other PFS takes an unmounted one's changes along and ends the record too.
