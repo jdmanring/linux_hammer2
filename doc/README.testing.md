@@ -207,7 +207,7 @@ shows that it can fail.
 | `ahead.sh` | that the space the allocator takes ahead of need is given back after a power cut, and that no saved file is lost by it. [steps](README.harnesses.md#aheadsh) |
 | `unnamed.sh` | that a sync leaves out the blocks nothing names any more, and only those. [steps](README.harnesses.md#unnamedsh) |
 | `flush-disks.sh` | a commit to a volume of two disks flushes the write cache of both, and the second one before the header is written. [steps](README.harnesses.md#flush-diskssh) |
-| `fault-sweep.sh` | each of seventeen operations with its first disk request failed, then its second, until none is left; the same for the requests of the driver's own workers, for allocations, and for a kill a millisecond later each time. After every round all that was answered for must be there. [steps](README.harnesses.md#fault-sweepsh) |
+| `fault-sweep.sh` | each of eighteen operations with its first disk request failed, then its second, until none is left; the same for the requests of the driver's own workers, for allocations, and for a kill a millisecond later each time. After every round all that was answered for must be there. [steps](README.harnesses.md#fault-sweepsh) |
 | `fsync-errseq.sh` | what `fsync(2)` and `syncfs(2)` tell each open descriptor after the device failed once, with ext4 on the same device as the reference. [steps](README.harnesses.md#fsync-errseqsh) |
 | `hpanic-contain.sh` | that a device in error gets no more writes: what was synced before stays, and nothing later reaches the media. [steps](README.harnesses.md#hpanic-containsh) |
 | `sync-io-fault.sh` | one failed disk request during a synced write, by the kernel's own injector. [steps](README.harnesses.md#sync-io-faultsh) |
@@ -316,10 +316,11 @@ maintainer's computer: set the variable to yours.
 | `f4-roundtrip.sh` | `H2_F4_LABEL` | `LINUX` | the label it is formatted with |
 | `f4-roundtrip.sh` | `H2_F4_TERM` | `0` | 1 puts a cluster row carrying lease term 3 on the volume and reads it from the image after each turn; builds the module with `HAMMER2_LOCKDEBUG=1` |
 | `fault-sweep.sh` | `H2_ARM` | `io disk mem kill` | the arms run: a failed disk request of the operation's own task, one of any task up to the end of the `syncfs`, a failed allocation, a killed program |
-| `fault-sweep.sh` | `H2_OPS` | all seventeen | the operations run |
+| `fault-sweep.sh` | `H2_OPS` | all eighteen | the operations run |
 | `fault-sweep.sh` | `H2_ROUNDS` | 900 | the most faults tried in an operation, 250 at most in one that uses up a file a round (45 outside the `mem` arm); one with more to fail makes the run could-not-run |
 | `fault-sweep.sh` | `H2_SWEEP_AHEAD` | 0 | 1 leaves the driver's metadata read-ahead on |
 | `fault-sweep.sh` | `H2_SWEEP_IOPS` | 300 | requests a second of the disk in the `kill` arm |
+| `fault-sweep.sh` | `H2_SWEEP_MOUNT` | unset | options of the volume's first mount, `smallblocks,savelog` for example; the volume keeps them |
 | `fuzz-mount.sh` | `H2_FUZZ_LABEL` | `FUZZ` | the label the seed is mounted by |
 | `fuzz-mount.sh` | `H2_FUZZ_LOG` | `fuzz-<seed>.log` under `H2_FUZZ_WORK` | the run's log |
 | `fuzz-mount.sh` | `H2_FUZZ_SEED` | `$FIXDIR/fz-seed.img` | the image each mutation starts from; the script exits 2 without it |

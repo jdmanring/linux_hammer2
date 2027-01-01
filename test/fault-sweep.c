@@ -39,6 +39,8 @@
 #define BLK	4096
 #define SIZE	(65536 + 5 * BLK)	/* a block of the volume and a tail */
 #define SMALL	(2 * BLK)
+#define PATCH	(3 * BLK)	/* the one page "patch" writes again */
+#define PATCHED	3		/* as a version: 2 there and 1 elsewhere */
 
 /* What a path is owed to be; HELD is a file there with blocks of its own. */
 enum kind { GONE, ANY, REG, DIR_, LNK, HELD };
@@ -183,16 +185,17 @@ put(int fd, uint64_t id, uint64_t gen, long from, long to)
 static int
 own(int fd, uint64_t id, uint64_t gen, long size)
 {
-	uint64_t b[BLK / 8];
+	uint64_t b[BLK / 8], want;
 	long o = 0;
 	ssize_t n;
 	int i;
 
 	while ((n = pread(fd, b, BLK, o)) == BLK) {
+		want = gen == PATCHED ? 1 + (o == PATCH) : gen;
 		if (b[0] != 0 || gen != 0)
 			for (i = 0; i < BLK / 8; i += 4)
 				if (b[i] != id || b[i + 1] != (uint64_t)o ||
-				    (gen && b[i + 2] != gen) ||
+				    (want && b[i + 2] != want) ||
 				    b[i + 3] != id * (o + i + b[i + 2])) {
 					errno = EBADMSG;
 					return (-1);
@@ -288,6 +291,8 @@ plan(const char *op, const char *k)
 		owe(p, GONE, ANY, id, 1, SIZE);
 	else if (!strcmp(op, "rewrite"))
 		owe(p, REG, HELD, id, 2, SIZE);
+	else if (!strcmp(op, "patch"))
+		owe(p, REG, HELD, id, PATCHED, SIZE);
 	else if (!strcmp(op, "append"))
 		owe(p, REG, HELD, id, 1, SIZE + SMALL);
 	else if (!strcmp(op, "shrink"))
@@ -358,6 +363,7 @@ run(const char *op, const char *k, const char *dev)
 	else if (!strcmp(op, "read"))
 		r = own(fd, id, 1, SIZE);
 	else if ((r = !strcmp(op, "rewrite") ? put(fd, id, 2, 0, SIZE) :
+	    !strcmp(op, "patch") ? put(fd, id, 2, PATCH, PATCH + BLK) :
 	    put(fd, id, 1, SIZE, SIZE + SMALL)) == 0)
 		r = fsync(fd);
 	e = errno;

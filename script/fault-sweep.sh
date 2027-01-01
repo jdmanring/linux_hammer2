@@ -29,7 +29,8 @@
 #
 # H2_KO names a module for the guest's kernel, which needs
 # CONFIG_FAULT_INJECTION with CONFIG_FAIL_MAKE_REQUEST for "io", and
-# CONFIG_FAILSLAB for "mem". H2_OPS runs some ops alone.
+# CONFIG_FAILSLAB for "mem". H2_OPS runs some ops alone; H2_SWEEP_MOUNT has
+# options for the first mount, which the volume keeps (smallblocks, savelog).
 # Needs one guest; exit 2 is could-not-run, 1 a failure.
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -42,7 +43,7 @@ IMG=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}/fault-
 U=$HOME/Projects/reference/hammer2-utils-upstream/target/release
 NEWFS=${H2_NEWFS:-$U/newfs_hammer2} FSCK=${H2_FSCK:-$U/fsck_hammer2} SHOW=${H2_SHOW:-$U/hammer2}
 [ -x "$NEWFS" ] && [ -x "$SHOW" ] && [ -x "$FSCK" ] || { echo "COULD-NOT-RUN: no hammer2-utils"; exit 2; }
-ALL="create save mkdir symlink link rename unlink rmdir rewrite append shrink chmod read readdir syncfs umount mount"
+ALL="create save mkdir symlink link rename unlink rmdir rewrite patch append shrink chmod read readdir syncfs umount mount"
 ARM=${H2_ARM:-io disk mem kill} OPS=${H2_OPS:-$ALL} MOST=${H2_ROUNDS:-900} IOPS=${H2_SWEEP_IOPS:-300} AHEAD=${H2_SWEEP_AHEAD:-0}
 for x in $ARM; do case $x in io|disk|mem|kill) ;; *) echo "COULD-NOT-RUN: no arm $x"; exit 2 ;; esac; done
 for x in $OPS; do case " $ALL " in *" $x "*) ;; *) echo "COULD-NOT-RUN: no op $x"; exit 2 ;; esac; done
@@ -81,7 +82,7 @@ for d in fail*; do
 	echo 0 > $d/verbose
 done
 G
-	$SSH "$GUEST_SSH" 'mount -t hammer2 /dev/disk/by-id/virtio-H2SWEEP@ROOT /mnt/r && mkdir /mnt/r/after && umount /mnt/r' || cnr "the first mount"
+	$SSH "$GUEST_SSH" "mount -t hammer2 ${H2_SWEEP_MOUNT:+-o $H2_SWEEP_MOUNT} /dev/disk/by-id/virtio-H2SWEEP@ROOT /mnt/r && mkdir /mnt/r/after && umount /mnt/r" || cnr "the first mount"
 	[ $1 != kill ] || virsh blkdeviotune $GUEST vdb --total-iops-sec "$IOPS" --live >/dev/null 2>&1 || cnr "the disk is not slowed"
 }
 [ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
@@ -98,7 +99,7 @@ for arm in $ARM; do
 arm=$1 op=$2 most=$3 R=/mnt/r S=/tmp/fault-sweep A=/tmp/acks
 files=45 all=10; [ $arm != mem ] || { files=250 all=50; }	# an op allocates more often than it reads the disk
 export SWEEP_DEV=$(readlink -f /dev/disk/by-id/virtio-H2SWEEP)@ROOT SWEEP_COUNT=$files
-case $op in re*|link|unlink|rmdir|append|shrink|chmod) [ $most -le $files ] || most=$files ;; esac	# one of the files made ahead goes in a round
+case $op in re*|patch|link|unlink|rmdir|append|shrink|chmod) [ $most -le $files ] || most=$files ;; esac	# one of the files made ahead goes in a round
 stop() { echo "stopped in round $n: $*"; dmesg | grep hammer2 | tail -n 3; exit 1; }
 on() { mountpoint -q $R || mount -t hammer2 $SWEEP_DEV $R || stop "no mount"; }
 off() { ! mountpoint -q $R || umount $R || stop "no unmount"; echo 1 > /proc/sys/vm/drop_caches; }
@@ -141,7 +142,7 @@ G
 		check "$arm $op: every name has its inode and every inode a path from the root" $s "exit $s, $(grep -m1 . "$W/dang")"
 	done
 	[ "$(virsh domstate $GUEST)" != "shut off" ] || continue	# the last op's failure ended the guest
-	timeout 300 $SSH "$GUEST_SSH" 'umount /mnt/r 2> /dev/null; rmmod hammer2; echo "rmmod $?"
+	timeout 300 $SSH "$GUEST_SSH" 'umount /mnt/r 2> /dev/null; echo "pages written alone $(cat /sys/module/hammer2/parameters/pieces_cut)"; rmmod hammer2; echo "rmmod $?"
 		test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 		dmesg | grep "WARNING\|BUG\|UBSAN\|KASAN\|Oops\|left$" | head -n 5
 		echo "reports $(dmesg | grep -v "Emergency mode" | grep -c "WARNING\|BUG\|UBSAN\|KASAN\|Oops\|left$")"' > "$W/down" 2>&1
