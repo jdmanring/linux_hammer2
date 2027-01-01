@@ -2786,10 +2786,10 @@ elected:
 	if (verified && hammer2_dev_is_conn(snap_pmp->pfs_hmps[0])) {
 		/*
 		 * With what it kept as newer: its own flush raised that, and a
-		 * promotion would serve it.
+		 * promotion would serve it.  After what the pass wrote.
 		 */
 		if (replica)
-			smp_store_release(&pmp->own_ok, 1);
+			smp_store_release(&pmp->own_ok, 1); /* see own_enter */
 		atomic_inc_return_release(&pmp->cache_gen);
 	}
 

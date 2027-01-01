@@ -4531,7 +4531,7 @@ hammer2_dedup_make(hammer2_dev_t *hmp)
 {
 	hammer2_dedup_t *dedup;
 
-	if (smp_load_acquire(&hmp->heur_mark))
+	if (smp_load_acquire(&hmp->heur_mark))	/* with the release below */
 		return (true);
 	dedup = kvzalloc(HAMMER2_DEDUP_HEUR_SIZE * (sizeof(*dedup) + 1),
 	    GFP_NOFS | __GFP_NOWARN);
@@ -4539,8 +4539,10 @@ hammer2_dedup_make(hammer2_dev_t *hmp)
 		return (false);
 	if (cmpxchg(&hmp->heur_dedup, NULL, dedup)) {
 		kvfree(dedup);
+		/* with the release below, the other task's */
 		return (smp_load_acquire(&hmp->heur_mark) != NULL);
 	}
+	/* the cleared tables are seen before the pointer to their marks */
 	smp_store_release(&hmp->heur_mark,
 	    (uint8_t *)(dedup + HAMMER2_DEDUP_HEUR_SIZE));
 	return (true);
