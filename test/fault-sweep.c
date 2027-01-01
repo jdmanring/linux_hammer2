@@ -7,6 +7,8 @@
  *	fault-sweep mem <n> <dir> <op> <key> <acks>	its n-th allocation fails
  *	fault-sweep disk <n> <dir> <op> <key> <acks>	the n-th request to the disk fails,
  *						whoever asks, the syncfs included
+ *	fault-sweep work <n> <dir> <op> <key> <acks>	an allocation by the module fails,
+ *						in whatever task: see work()
  *	fault-sweep kill <ms> <dir> <op> <key> <acks>	the op is killed after ms
  *	fault-sweep make <count> <dir> <op> - <acks>	what the op's rounds use up
  *	fault-sweep check <n> <dir> - - <acks>		read what was answered for: all
@@ -15,7 +17,7 @@
  * The fault is the kernel's /proc/self/fail-nth, which counts what this task
  * asks for of the kinds the script leaves on: requests to a disk marked
  * make-it-fail, or memory.  For "disk" it is the switch in debugfs, which
- * counts the requests of every task.  Every block of a file
+ * counts the requests of every task, and for "work" failslab's.  Every block of a file
  * holds the file's number and its own place, so that a block given to two
  * files shows in one of them whatever the order.  <acks> is a log, the last
  * line of a path counts: what an op and the syncfs(2) after it answered 0
@@ -41,6 +43,7 @@
 #define SMALL	(2 * BLK)
 #define PATCH	(3 * BLK)	/* the one page "patch" writes again */
 #define PATCHED	3		/* as a version: 2 there and 1 elsewhere */
+#define MANY	150		/* files of one round: enough that a sync takes helpers */
 
 /* What a path is owed to be; HELD is a file there with blocks of its own. */
 enum kind { GONE, ANY, REG, DIR_, LNK, HELD };
@@ -54,19 +57,20 @@ struct ack {
 };
 
 static const char *top, *acks;
-static struct ack pend[8];
+static struct ack pend[MANY];
 static int npend;
+static const char *knob = "fail_make_request";
 
 static void die(const char *);
 
-/* One value of the kernel's switch for failing disk requests. */
+/* One value of the kernel's switch for what fails. */
 static long
 attr(const char *name, long set)
 {
 	char p[96], v[24] = "";
 	int fd, n;
 
-	snprintf(p, sizeof(p), "/sys/kernel/debug/fail_make_request/%s", name);
+	snprintf(p, sizeof(p), "/sys/kernel/debug/%s/%s", knob, name);
 	if (set >= 0) {
 		fd = open(p, O_WRONLY);
 		n = snprintf(v, sizeof(v), "%ld", set);
@@ -129,6 +133,51 @@ disarm(const char *dev, int n)
 	return (met);
 }
 
+/*
+ * The module's allocations are counted in bytes: the one fails that goes past
+ * "space".  The first round fails none and keeps what the op and its syncfs
+ * took; each after it goes a hundredth of that further.  Was one met?
+ */
+#define WORK_ROUNDS	100
+#define WORK_ALL	(1L << 30)
+
+static void
+work(int n)
+{
+	FILE *f = fopen("/tmp/fault-work", "r");
+	long all = 0, space = WORK_ALL;
+
+	knob = "failslab";
+	if (n > 1) {
+		if (f == NULL || fscanf(f, "%ld", &all) != 1)
+			die("fault-work");
+		space = all * (n - 2) / WORK_ROUNDS;
+	}
+	if (f)
+		fclose(f);
+	if (attr("probability", -1) != 0 || attr("interval", 1) != 1 ||
+	    attr("space", space) != space || attr("times", 1) != 1)
+		die("the switch does not take its values");
+	attr("probability", 100);
+}
+
+static int
+worked(int n)
+{
+	int met = attr("times", -1) == 0;
+	FILE *f;
+
+	attr("probability", 0);
+	attr("times", 0);
+	if (n == 1) {
+		f = fopen("/tmp/fault-work", "w");
+		if (f == NULL || met || fprintf(f, "%ld\n", WORK_ALL - attr("space", -1)) < 1 ||
+		    fclose(f))
+			die("fault-work");
+	}
+	return (met);
+}
+
 static void
 die(const char *what)
 {
@@ -145,6 +194,16 @@ at(const char *op, const char *pre, const char *key)
 
 	snprintf(p, sizeof(buf[0]), "%s/%s/%s%s", top, op, pre, key);
 	return (p);
+}
+
+/* The i-th file of a round of "many". */
+static const char *
+one(const char *op, const char *k, int i)
+{
+	char key[32];
+
+	snprintf(key, sizeof(key), "%s.%d", k, i);
+	return (at(op, "n", key));
 }
 
 static uint64_t
@@ -272,8 +331,12 @@ plan(const char *op, const char *k)
 {
 	uint64_t id = idof(op, k);
 	const char *p = at(op, "p", k), *n = at(op, "n", k);
+	int i;
 
-	if (!strcmp(op, "create"))
+	if (!strcmp(op, "many"))
+		for (i = 0; i < MANY; i++)
+			owe(one(op, k, i), REG, ANY, id + 2 * i, 1, SMALL);
+	else if (!strcmp(op, "create"))
 		owe(n, REG, ANY, id, 1, 0);
 	else if (!strcmp(op, "save") || !strcmp(op, "after"))
 		owe(n, REG, ANY, id, 1, SIZE);
@@ -322,6 +385,12 @@ run(const char *op, const char *k, const char *dev)
 	const char *p = at(op, "p", k), *n = at(op, "n", k);
 	int fd, r, e;
 
+	if (!strcmp(op, "many")) {
+		for (e = 0; e < MANY; e++)
+			if (fresh(one(op, k, e), id + 2 * e, SMALL, 0))
+				return (-1);
+		return (0);
+	}
 	if (!strcmp(op, "create"))
 		return (fresh(n, id, 0, 0));
 	if (!strcmp(op, "save") || !strcmp(op, "after"))
@@ -375,7 +444,7 @@ run(const char *op, const char *k, const char *dev)
 static int
 check(int last)
 {
-	static struct ack a[20000];
+	static struct ack a[40000];
 	int n = 0, i, j, fd, bad = 0, owed = 0, lines = 0;
 	char line[256], path[512], *q;
 	struct stat st;
@@ -393,7 +462,7 @@ check(int last)
 		x.id = id; x.gen = gen; x.line = ++lines;
 		for (j = 0; j < n && strcmp(a[j].path, x.path); j++)
 			;
-		if (j == 20000)
+		if (j == 40000)
 			die("too many paths");
 		a[j] = x;
 		n += j == n;
@@ -490,8 +559,11 @@ main(int argc, char **argv)
 			die("fail-nth");
 		left = atoi(num);
 		ended = left != 0;		/* past the op's last request */
-	} else if (!strcmp(mode, "disk")) {
-		arm(n);
+	} else if (!strcmp(mode, "disk") || !strcmp(mode, "work")) {
+		if (!strcmp(mode, "disk"))
+			arm(n);
+		else
+			work(n);
 		r = run(op, k, dev);
 		e = r ? errno : 0;
 	} else if (!strcmp(mode, "kill")) {
@@ -520,6 +592,8 @@ main(int argc, char **argv)
 	}
 	if (!strcmp(mode, "disk"))
 		ended = !disarm(dev, n);
+	else if (!strcmp(mode, "work"))
+		ended = !worked(n);
 	settle(e == 0 && r == 0 && strcmp(op, "umount"));
 	printf("%s %s %d: answer %d sync %d %s\n", mode, op, n, e, r,
 	    ended ? "over" : "met");

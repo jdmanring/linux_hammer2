@@ -12,10 +12,12 @@
 # read from the wrong place shows. test/fault-sweep.c has the ops and says
 # what is owed after an op that answered an error.
 #
-# Four arms, H2_ARM: "io" as above; "disk", which fails the n-th request to the
+# Five arms, H2_ARM: "io" as above; "disk", which fails the n-th request to the
 # disk whoever asks for it, the flusher's and the read-ahead's with the op's,
 # and goes on through the syncfs; "mem", which fails the n-th allocation in
-# the same way, those that may sleep too; and "kill", which kills the op's
+# the same way, those that may sleep too; "work", which fails an allocation of
+# the module in whatever task asks, its workers with the op's, in a hundred
+# places from the op's start to the end of the syncfs; and "kill", which kills the op's
 # program after n ms on a disk of H2_SWEEP_IOPS requests a second, until it ends
 # ahead of the kill. In all the driver's own metadata read-ahead is off unless
 # H2_SWEEP_AHEAD=1: it starts the reads elsewhere, and a request of its own that
@@ -23,13 +25,13 @@
 # fault, so the kinds an arm does not mean are given a stack nobody has.
 #
 # A round that met no fault proves nothing, so each op has to meet one, and in
-# the arms "io", "disk" and "mem" to end with one that did not, or the run is void
+# every arm but "kill" to end with one that did not, or the run is void
 # (exit 2). The controls are the modules before 41ee8e2f ("kill") and before 20d6e5d9 ("io", and
 # "disk" in rewrite and append: which block is read n-th depends on the syncs before).
 #
 # H2_KO names a module for the guest's kernel, which needs
 # CONFIG_FAULT_INJECTION with CONFIG_FAIL_MAKE_REQUEST for "io", and
-# CONFIG_FAILSLAB for "mem". H2_OPS runs some ops alone; H2_SWEEP_MOUNT has
+# CONFIG_FAILSLAB for "mem" and "work", and that with the stack filter. H2_OPS runs some ops alone; H2_SWEEP_MOUNT has
 # options for the first mount, which the volume keeps (smallblocks, savelog).
 # Needs one guest; exit 2 is could-not-run, 1 a failure.
 set -u
@@ -44,9 +46,9 @@ U=$HOME/Projects/reference/hammer2-utils-upstream/target/release
 NEWFS=${H2_NEWFS:-$U/newfs_hammer2} FSCK=${H2_FSCK:-$U/fsck_hammer2} SHOW=${H2_SHOW:-$U/hammer2}
 [ -x "$NEWFS" ] && [ -x "$SHOW" ] && [ -x "$FSCK" ] || { echo "COULD-NOT-RUN: no hammer2-utils"; exit 2; }
 ALL="create save mkdir symlink link rename unlink rmdir rewrite patch append shrink chmod read readdir syncfs umount mount"
-ARM=${H2_ARM:-io disk mem kill} OPS=${H2_OPS:-$ALL} MOST=${H2_ROUNDS:-900} IOPS=${H2_SWEEP_IOPS:-300} AHEAD=${H2_SWEEP_AHEAD:-0}
-for x in $ARM; do case $x in io|disk|mem|kill) ;; *) echo "COULD-NOT-RUN: no arm $x"; exit 2 ;; esac; done
-for x in $OPS; do case " $ALL " in *" $x "*) ;; *) echo "COULD-NOT-RUN: no op $x"; exit 2 ;; esac; done
+ARM=${H2_ARM:-io disk mem work kill} OPS=${H2_OPS:-$ALL} MOST=${H2_ROUNDS:-900} IOPS=${H2_SWEEP_IOPS:-300} AHEAD=${H2_SWEEP_AHEAD:-0}
+for x in $ARM; do case $x in io|disk|mem|work|kill) ;; *) echo "COULD-NOT-RUN: no arm $x"; exit 2 ;; esac; done
+for x in $OPS; do case " $ALL many " in *" $x "*) ;; *) echo "COULD-NOT-RUN: no op $x"; exit 2 ;; esac; done
 case $MOST$IOPS$AHEAD in *[!0-9]*) echo "COULD-NOT-RUN: H2_ROUNDS, H2_SWEEP_IOPS and H2_SWEEP_AHEAD are numbers"; exit 2 ;; esac
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=4 -o BatchMode=yes"
 W=$(mktemp -d) || exit 2
@@ -74,9 +76,19 @@ up() {	# $1 the arm; a volume and a boot of its own, since one report turns lock
 	[ $1 = kill ] || $SSH "$GUEST_SSH" sh -s $1 <<'G' || cnr "the guest's kernel has no fault to inject for the arm $1"
 [ -e /proc/self/fail-nth ] && [ -d /sys/kernel/debug/fail_make_request ] && cd /sys/kernel/debug || exit 1
 echo 1 > /sys/block/$(basename $(readlink -f /dev/disk/by-id/virtio-H2SWEEP))/make-it-fail || exit 1
-[ $1 != mem ] || [ -d failslab ] || exit 1
+case $1 in mem|work) [ -d failslab ] || exit 1 ;; esac
 for d in fail*; do
 	[ -e $d/require-end ] || continue
+	if [ $1.$d = work.failslab ]; then	# where the module is in memory, and who asked goes to the trace
+		a=$(cat /sys/module/hammer2/sections/.text) z=$(awk '$1 == "hammer2" { print $2 }' /proc/modules)
+		echo $a > $d/require-start && printf '0x%x\n' $((a + z)) > $d/require-end && echo 32 > $d/stacktrace-depth &&
+		    echo N > $d/ignore-gfp-wait && echo 0 > $d/verbose || exit 1
+		# the kernel's own line is left out for the allocations that say they may fail
+		mountpoint -q /sys/kernel/tracing || mount -t tracefs t /sys/kernel/tracing; T=/sys/kernel/tracing
+		echo 'r:h2fail should_failslab ret=$retval:s32' > $T/kprobe_events && echo 'ret != 0' > $T/events/kprobes/h2fail/filter &&
+		    echo 'stacktrace if ret != 0' > $T/events/kprobes/h2fail/trigger && echo 1 > $T/events/kprobes/h2fail/enable || exit 1
+		continue
+	fi
 	case $1.$d in io.fail_make_request|disk.fail_make_request|mem.failslab|mem.fail_page_alloc) [ ! -e $d/ignore-gfp-wait ] || echo N > $d/ignore-gfp-wait ;;
 	*) echo 1 > $d/require-start && echo 1 > $d/require-end || exit 1 ;; esac
 	echo 0 > $d/verbose
@@ -92,12 +104,12 @@ echo "fault-sweep: module $(sha256sum "$KO" | cut -c1-16), arms $ARM, read-ahead
 for arm in $ARM; do
 	up $arm
 	was=$nf
-	for op in $OPS; do
+	for op in $OPS $([ $arm = work ] && [ -z "${H2_OPS:-}" ] && echo many); do	# 150 files, for a sync with helpers
 		# what one op broke is not the next one's
 		[ $was = $nf ] || { was=$nf; virsh destroy $GUEST >/dev/null 2>&1; up $arm; }
 		timeout 1500 $SSH "$GUEST_SSH" sh -s $arm $op "$MOST" > "$W/op" 2>&1 <<'G'
 arm=$1 op=$2 most=$3 R=/mnt/r S=/tmp/fault-sweep A=/tmp/acks
-files=45 all=10; [ $arm != mem ] || { files=250 all=50; }	# an op allocates more often than it reads the disk
+files=45 all=10; case $arm in mem|work) files=250 all=50 ;; esac	# an op allocates more often than it reads the disk
 export SWEEP_DEV=$(readlink -f /dev/disk/by-id/virtio-H2SWEEP)@ROOT SWEEP_COUNT=$files
 case $op in re*|patch|link|unlink|rmdir|append|shrink|chmod) [ $most -le $files ] || most=$files ;; esac	# one of the files made ahead goes in a round
 stop() { echo "stopped in round $n: $*"; dmesg | grep hammer2 | tail -n 3; exit 1; }
@@ -112,16 +124,19 @@ while [ $n -lt $most ] && [ $over -lt 3 ]; do	# a program may end by chance ahea
 	answers="$answers $(echo "$l" | sed 's/.*answer \([0-9]*\) sync \([0-9]*\) .*/\1.\2/')"; on
 	# what the volume does next; a device in error refuses it until the next mount
 	l=$($S io 0 $R after $op$n $A); case $l in *"answer 0 sync 0 "*) ;; *) refused=$((refused + 1)) ;; esac
-	off; on; last=8; [ $((n % all)) != 0 ] || last=0	# all of it now and then and at the end
+	off; on; last=8; [ $op != many ] || last=151; [ $((n % all)) != 0 ] || last=0	# all of it now and then and at the end
 	$S check $last $R - - $A > /tmp/out || { cat /tmp/out; stop "after: $l"; }
 done
 off; on; $S check 0 $R - - $A > /tmp/out || { cat /tmp/out; stop "at the end"; }
 off; echo "met $met of $n rounds, over $over, new files refused $refused, answers (op.sync) $(echo $answers | tr ' ' '\n' | sort | uniq -c | awk '{ printf "%s%s x%d", (NR > 1 ? ", " : ""), $2, $1 }')"
+[ $arm != work ] || { echo "asked by $(awk '/h2fail:/ { c = $1; sub(/-[0-9]+$/, "", c); sub(/[0-9:\/].*/, "", c); w = 1; next }
+	w && / => hammer2_/ { f = $2; sub(/[.+].*/, "", f); print c ":" f; w = 0 }' /sys/kernel/tracing/trace | sort | uniq -c | sort -rn |
+	awk '{ printf "%s%s x%d", (NR > 1 ? ", " : ""), $2, $1 }')"; echo > /sys/kernel/tracing/trace; }
 tail -n 1 /tmp/out; echo ended
 G
 		s=$?
 		[ $s != 124 ] && [ $s != 255 ] || { sh script/guest-dmesg.sh $GUEST > "$IMG.klog" 2>&1; check "$arm $op: every round ends" 1 "not in 1500 s, the guest's log is in $IMG.klog"; cnr "$arm $op hangs"; }
-		sed -n "s/^met /  read  $arm $op: met /p" "$W/op"
+		sed -n "s/^met /  read  $arm $op: met /p; s/^asked by /  read  $arm $op: asked by /p" "$W/op"
 		grep -qx ended "$W/op"; check "$arm $op: all that was answered for is there, each block its file's own" $? "$(grep -v '^ended' "$W/op" | head -n 6 | tr '\n' ';')"
 		grep -q '^met [1-9]' "$W/op" || void="$arm $op met no fault"
 		[ $arm = kill ] || grep -q ' over 3,' "$W/op" || void="$arm $op has more requests than rounds"

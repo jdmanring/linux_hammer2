@@ -133,7 +133,7 @@ and an fsx binary (`H2_FSX`).
 | alone | one page changed in each of 400 blocks sends 8 MiB at most, where the whole blocks are 25 |
 | rounds | 24 rounds of pages, a few bytes, runs, holes, a cut, a growth and stores through a mapping; after each, a `sync` and an empty cache the file is the copy in memory |
 | snapshot | one taken among the rounds still has what the file had then |
-| refused | a cut that fails at its end (`piece_fail`) makes `fsync(2)` fail and leaves the block as it was |
+| refused | a cut that fails at its end (`piece_fail`) makes `fsync(2)` fail and leaves the block as it was. With `savelog` the `fsync` has answered 0 from the log by then: the unmount says so in the kernel log, and the next mount has the new bytes |
 | damaged | a piece damaged on the disk fails its read and nothing wrong is returned |
 | whole | a file written anew takes one request a block again, and is right after two bulkfrees |
 | off | with `nosmallblocks` nothing is cut, and what is in pieces is read |
@@ -142,7 +142,7 @@ and an fsx binary (`H2_FSX`).
 
 Two modules are its controls, each built with one line changed. One that takes only
 the first changed page of a block for changed fails nine checks. One that leaves a
-failed cut as it is fails "the block is as before the failed cut" alone.
+failed cut as it is fails "the file has what fsync answered for after it" alone.
 
 ### `stale-memory.sh`
 
@@ -305,7 +305,9 @@ are the verdict.
 Grows two mounted volumes from 1 GiB to 9 GiB with `hammer2 growfs`, one of
 format version 1 and one of version 2, writes 1.5 GiB past the old size, and
 mounts them again. The new size must show in `df`, every write and sync must
-work, and the files must match their hashes. Four changes are synced before the
+work, and the files must match their hashes. Asked for the size it has, the grown
+volume stays as it is; a smaller size and one past the disk are refused `EINVAL`.
+Four changes are synced before the
 last unmount, so that each header copy has been written: the new copies of a
 grown volume are blank until then, and libhammer2 0.5.0 stops on a blank one.
 
@@ -568,7 +570,7 @@ that flushes it after the header.
 ### `fault-sweep.sh`
 
 What is left of a volume after any one disk request of a change failed.
-Seventeen operations (a file made, saved, linked, renamed, removed, rewritten,
+Eighteen operations (a file made, saved, linked, renamed, removed, rewritten,
 grown, cut short or read, a directory made and removed, a mount, an unmount and
 others) are each run with their first request failed, then the second, until none
 is left. After each round a new file is saved, the volume is mounted again, and
@@ -579,6 +581,7 @@ everything that was answered for is read back.
 | `io` | each disk request of the operation's own task |
 | `disk` | each request to the disk, whoever sends it, up to the end of the `syncfs` that follows |
 | `mem` | each memory allocation of the operation |
+| `work` | one allocation of the driver in whichever task asks, its own workers included, in a hundred places from the start of the operation to the end of the `syncfs`; the report names the tasks and functions that were refused. One operation more, `many`, makes 150 files, so that the sync takes helpers |
 | `kill` | nothing: the program is killed after 1 ms, 2 ms and so on, on a slowed disk |
 
 `fsck_hammer2` and `h2-dangling.py` read the image after each operation. The
@@ -831,7 +834,7 @@ in the root, and `script/h2-dangling.py` reads every snapshot taken there.
 
 | arm (`H2_ROOT_ARM`) | what it does |
 |---|---|
-| the default | with `rootsync_mode` 1, no snapshot may hold a name without an inode; with 0, DragonFly's way, every create round must fail, or the test missed the window |
+| the default | with `rootsync_mode` 1, the driver's own, and 2, which starts the sync again for the root as a cluster does, no snapshot may hold a name without an inode; with 0, DragonFly's way, every create round must fail, or the test missed the window |
 | `measure` | times root changes beside a loop of `syncfs(2)`, and checks only that a sync restarts a limited number of times (`rootsync_free` + 1) |
 | `snapfsync` | syncs the root while a snapshot copies it (`snapshot_hold_ms`) |
 

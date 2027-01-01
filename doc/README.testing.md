@@ -315,7 +315,7 @@ maintainer's computer: set the variable to yours.
 | `f4-roundtrip.sh` | `H2_F4_IMAGE` | `$FIXDIR/f4-roundtrip.img` | the volume's image |
 | `f4-roundtrip.sh` | `H2_F4_LABEL` | `LINUX` | the label it is formatted with |
 | `f4-roundtrip.sh` | `H2_F4_TERM` | `0` | 1 puts a cluster row carrying lease term 3 on the volume and reads it from the image after each turn; builds the module with `HAMMER2_LOCKDEBUG=1` |
-| `fault-sweep.sh` | `H2_ARM` | `io disk mem kill` | the arms run: a failed disk request of the operation's own task, one of any task up to the end of the `syncfs`, a failed allocation, a killed program |
+| `fault-sweep.sh` | `H2_ARM` | `io disk mem work kill` | the arms run: a failed disk request of the operation's own task, one of any task up to the end of the `syncfs`, a failed allocation of that task, one of any task of the driver, a killed program |
 | `fault-sweep.sh` | `H2_OPS` | all eighteen | the operations run |
 | `fault-sweep.sh` | `H2_ROUNDS` | 900 | the most faults tried in an operation, 250 at most in one that uses up a file a round (45 outside the `mem` arm); one with more to fail makes the run could-not-run |
 | `fault-sweep.sh` | `H2_SWEEP_AHEAD` | 0 | 1 leaves the driver's metadata read-ahead on |
@@ -358,7 +358,7 @@ maintainer's computer: set the variable to yours.
 | `sync-root-entry.sh` | `H2_ROOT_FREE` | unset | written to `rootsync_free` when set; unset leaves the module's own value |
 | `sync-root-entry.sh` | `H2_ROOT_GAP` | 5000 | microseconds between a churner's operations; 0, with the `link` kind and more rounds, keeps a frontend queued on the root's lock whenever the sync holds it |
 | `sync-root-entry.sh` | `H2_ROOT_KINDS` | `create unlink rename link tree`, or `fsync create` under the `snapfsync` arm | the churners run |
-| `sync-root-entry.sh` | `H2_ROOT_MODES` | `1 0` | the `rootsync_mode` values of the window arm, each on a volume of its own, three at most |
+| `sync-root-entry.sh` | `H2_ROOT_MODES` | `1 2 0` | the `rootsync_mode` values of the window arm, each on a volume of its own, three at most |
 | `sync-root-entry.sh` | `H2_ROOT_MSPECS` | `1:8 1:0 0` | the measure arm's settings, each a mode or a mode and a `rootsync_free` |
 | `sync-root-entry.sh` | `H2_ROOT_ROUNDS` | 20 | snapshots taken for each kind |
 | `sync-writers.sh` | `H2_FILES` | 6000 | files unpacked in each step |
