@@ -144,6 +144,13 @@ or a snapshot. [How to run it](USER_GUIDE.md#checking-a-volume).
 | `save log: not replayed into files half done, unmount and mount again` | a remount to writable after the line above | unmount, then mount |
 | `save log: inode ... lost a page, error ...` | a page of a saved file could not be written. The record still has its bytes, so nothing more is committed | unmount and mount again; the bytes come from the record |
 
+## Small blocks
+
+| line | meaning | what to do |
+|---|---|---|
+| `small blocks: not for a volume of several devices or with a part in a cluster` | the option was asked for on a volume that cannot have it. The mount goes on without it | mount without `smallblocks` |
+| `... is on a volume with small blocks, or its cluster is: left unattached` | a PFS was to join a cluster, and a volume with small blocks takes no part in one | keep the cluster's PFSs on volumes without the option |
+
 ## A cluster
 
 `clindex` is the number of a member's place in the cluster, counted from 0.

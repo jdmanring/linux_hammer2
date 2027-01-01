@@ -341,6 +341,10 @@ maintainer's computer: set the variable to yours.
 | `rename-cut.sh` | `H2_ROUNDS` | `12` | power cuts in the run |
 | `root-boot.sh` | `H2_QEMU` | `qemu-system-x86_64` | the emulator that boots the kernel on the image |
 | `root-boot.sh` | `H2_ROOT_SIZE` | `4G` | the root volume's size |
+| `save-log.sh` | `H2_CUTS` | 6 | copies of the disk taken in each load |
+| `save-log.sh` | `H2_EDITS` | 30 | logs with random bytes changed, which must not harm the kernel |
+| `save-log.sh` | `H2_LOAD` | 12 | seconds a load lasts |
+| `save-log.sh` | `H2_ROUNDS` | 4 | loads in the run |
 | `smatch.sh` | `H2_SMATCH` | `~/Projects/reference/smatch/smatch` | the smatch binary; the script exits 2 without one |
 | `storm.sh` | `H2_KO` | unset | a module built elsewhere to load instead of building one, a control's |
 | `storm.sh` | `H2_STORM_BOUND` | each cycle at its ceiling, a fifth again, and ten minutes | seconds after which the run is called hung |
