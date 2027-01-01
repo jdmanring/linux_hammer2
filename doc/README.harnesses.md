@@ -514,6 +514,8 @@ cached a block at a time.
 - `fsx`, xfstests' fsx beside a loop that syncs and drops the cache;
 - `place`, a file without check codes sends the 4 KiB pieces that changed
   and not whole blocks;
+- `laid`, a file written behind one that ends inside a 4 MiB segment has no
+  block ahead of the one before it on the disk;
 - `first`, small files read whole, spliced into a pipe, read by their first
   page and through a mapping are cached a block to a folio;
 - `newer`, blocks written again and not yet committed read as written again;

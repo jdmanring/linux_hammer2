@@ -167,6 +167,13 @@ upstream asserts. It places a mark by the 32 blocks an element holds, where
 upstream's mask covers 16, and takes the linear offset back where a marked
 block lies at or past it.
 
+Upstream gives a data block the place in its 4 MiB segment that it has in the
+file, wherever that place is free. Once one chunk of a file begins inside a
+segment, every chunk behind it is then split over two segments, its end ahead
+of its beginning. `hammer2_bmap_alloc()` takes that place only behind a block
+in use, and the first free one otherwise. A file of 512 MiB written behind two
+others lay in 256 pieces with 127 steps back, and lies in 2 with none.
+
 The two allocation sites gain the same null test on `chain->data` on
 2026-10-14: a freemap leaf whose I/O failed is returned with error EIO and
 its data still NULL, and `&chain->data->bmdata[n]` then points into NULL.

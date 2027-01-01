@@ -705,7 +705,16 @@ hammer2_bmap_alloc(hammer2_dev_t *hmp, hammer2_bmap_data_t *bmap,
 			    ((hammer2_bitmap_t)1 << bmradix) - 1;
 			bmmask <<= j;
 
-			if ((bmap->bitmapq[i] & bmmask) == 0)
+			/*
+			 * XXX Linux: only behind a block in use.  A chunk of a
+			 * file that begins inside a segment otherwise goes on
+			 * at its own place in the next one, ahead of room the
+			 * chunk after it then steps back to, and so does every
+			 * chunk behind that.
+			 */
+			if ((bmap->bitmapq[i] & bmmask) == 0 &&
+			    ((i | j) == 0 || (j ? bmap->bitmapq[i] >> (j - 2) :
+			    bmap->bitmapq[i - 1] >> 62) & 3))
 				goto success;
 		}
 

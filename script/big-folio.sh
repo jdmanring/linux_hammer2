@@ -59,6 +59,8 @@
 #   first    small files are read whole, spliced into a pipe, read by their
 #            first page alone and through a mapping, cold: their blocks must be
 #            cached a folio to each, and the first page must bring one block.
+#   laid     a file is written behind one that ends inside a 4 MiB segment: no
+#            block of it may lie ahead of the one before.
 #   zlib     eight files are written at once and read cold at once in a
 #            directory set to zlib, whose working memory is kept from block to
 #            block: every file must be as written, and they must be stored in
@@ -131,6 +133,11 @@ made() { awk "/hitcount:/ {n += \$NF} END {print n + 0}" $ev/hist; }
 cold() { sync; echo 3 > /proc/sys/vm/drop_caches; }
 sectors() { awk "{print \$7}" /sys/block/${d#/dev/}/stat; }
 same() { cmp $r $m/f > /dev/null && echo same || echo DIFFERS; }
+# Behind 29 blocks, so that no chunk of the file begins with a segment; of
+# bytes of their own, since equal blocks are stored once
+head -c 1900544 /dev/urandom > $m/ahead; head -c 67108864 /dev/urandom > $m/laid; sync
+filefrag -v $m/laid | awk "/^ *[0-9]+:/ {gsub(/[.:]/, \" \"); b += n++ && \$4 < p; p = \$5} END {print \"a file behind another lies in \" n + 0 \" pieces, steps back \" b + 0}"
+rm $m/ahead $m/laid
 hist ""; dd if=$r of=$m/f bs=1M 2> /dev/null; echo "the write made $(made) large folios"; hist "!"
 cold; hist ""; echo "read cold it is $(same)"; echo "the read made $(made) large folios"; hist "!"
 huge() { awk "\$1 == \"thp_file_mapped\" {print \$2}" /proc/vmstat; }
@@ -331,6 +338,7 @@ under() {	# description, what sent it, less than how many MiB
 nc=$((nc + 1)); v=$(grep -Ec 'guest (read cold it is|after them it is|and cold|after a remount it is) same$' "$T")
 [ "$v" = 10 ] && echo "  ok    the file held what was written at all 10 looks" || { echo "  FAIL  the file held what was written at $v looks of 10"; nf=$((nf + 1)); }
 out() { sed -n "s/^  guest a write $1 ended after \([0-9]*\) ms$/\1/p" "$T"; }
+want "a file written behind another is laid in order" 'guest a file behind another lies in [1-9][0-9]* pieces, steps back 0$'
 want "one block's write was held on its way to the disk" 'guest held 1 writes$'
 want "a block's place was read from the device node ahead of its write" 'guest the node read ahead of the write is old$'
 want "the write threw out what that read had cached" 'guest the node after it is new, the file is same$'
