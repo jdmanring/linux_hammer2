@@ -495,6 +495,10 @@ it had read as acknowledged. `h2-dangling.py` reads the cut image first, so that
 a directory with two names is found before a mount could hide it. `H2_ROUNDS`
 (12) sets the number of cuts.
 
+A file that was being removed when the power went may leave its inode, with link
+count 0 and no name. That is a line in the report and no failure, since the next
+bulkfree frees it (`nameless.sh`).
+
 `H2_CUT_FAULT=1` is the control: it gives one directory a second name in the
 image's dump, which the reader must find.
 

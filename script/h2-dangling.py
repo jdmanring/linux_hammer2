@@ -167,8 +167,8 @@ def report(pfs, want, out):
         for name, inum, mod, _ in lost[:20]:
             print("  dangling  %s inum %#x dirent mod %s" % (name, inum, mod), file=out)
         for inum in orph[:20]:
-            print("  orphan    inum %#x, %d entr%s under it" % (
-                inum, len(under.get(inum, [])), "y" if len(under.get(inum, [])) == 1 else "ies"), file=out)
+            print("  orphan    inum %#x%s, %d entr%s under it, nlinks %d" % (inum, " (directory)" if inum in d["dirs"] else "",
+                len(under.get(inum, [])), "y" if len(under.get(inum, [])) == 1 else "ies", d["nlinks"][inum]), file=out)
         for inum in skew[:20]:
             print("  links     inum %#x%s, %d name(s), nlinks %d" % (
                 inum, " (directory)" if inum in d["dirs"] else "", names[inum], d["nlinks"][inum]), file=out)

@@ -101,7 +101,11 @@ while [ $r -le "$ROUNDS" ]; do
 	echo "round $r: $a acknowledged"; [ "$a" -gt 0 ] || cnr=$((cnr + 1)); acked=$((acked + a))
 	"$FSCK" "$IMG" >/dev/null 2>&1 || bad "round $r: fsck_hammer2 on the cut image"
 	H2_HAMMER2=$SHOW python3 script/h2-dangling.py "$IMG" ROOT > "$W/dang" 2>&1; s=$?
-	tail -n 3 "$W/dang" | sed 's/^/  /'; [ $s = 0 ] || bad "round $r: h2-dangling.py exit $s"
+	tail -n 3 "$W/dang" | sed 's/^/  /'
+	# the ninth writer's file, cut off between its name and its inode, is a space the next bulkfree finds (nameless.sh)
+	[ $s != 1 ] || ! grep -q ' 0 without an inode, [1-9][0-9]* inode(s) no entry names, 0 more .* reaches, 0 named' "$W/dang" ||
+	    grep '^  ' "$W/dang" | grep -qv '^  orphan    inum 0x[0-9a-f]*, 0 entries under it, nlinks 0$' || { echo "  read  round $r: a removed file's inode is left"; s=0; }
+	[ $s = 0 ] || bad "round $r: h2-dangling.py exit $s"
 	if [ "${H2_CUT_FAULT:-0}" = 1 ]; then
 		"$SHOW" -v show "$IMG" > "$W/dump" 2>/dev/null
 		python3 - "$W/dump" <<'PY' || { echo "COULD-NOT-RUN: no entry to double"; exit 2; }
