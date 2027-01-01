@@ -2106,6 +2106,9 @@ hammer2_io_good_word(const hammer2_blockref_t *bref)
 	case HAMMER2_CHECK_XXHASH64:
 		return (bref->check.xxhash64.value ^
 		    ((place + 1) * GOLDEN_RATIO_64));
+	case HAMMER2_CHECK_ISCSI32:
+		return (bref->check.iscsi32.value ^
+		    ((place + 1) * GOLDEN_RATIO_64));
 	case HAMMER2_CHECK_FREEMAP:
 		return (bref->check.freemap.icrc32 ^
 		    ((place + 1) * GOLDEN_RATIO_64));
