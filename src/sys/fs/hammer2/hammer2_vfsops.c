@@ -1037,9 +1037,11 @@ module_param_named(sync_interflush, hammer2_sync_interflush, int, 0644);
 /*
  * XXX Linux: what stage 2 of hammer2_vfs_sync_pmp() does when the PFS root
  * went back on the SIDEQ after stage 1 processed it.  1, the default,
- * restarts stage 1 rootsync_free times without holding the root and, on
- * the next restart, holds the root on the SYNCQ until stage 2 has flushed
- * it; 0 flushes the root as upstream does, the control.  rootsync_free 0
+ * leaves the root's names to their group where it may
+ * (hammer2_sync_root_leave()); else, and always with 2, it restarts
+ * stage 1 rootsync_free times without holding the root and, on the next
+ * restart, holds the root on the SYNCQ until stage 2 has flushed it; 0
+ * flushes the root as upstream does, the control.  rootsync_free 0
  * holds at the first restart, and a value past any sync's restarts never
  * holds, the two forms the bound was measured against.
  * rootsync_hold_ms holds stage 2 once per sync before it locks the root,
@@ -6042,7 +6044,8 @@ hammer2_sync_whole(hammer2_pfs_t *pmp)
 static bool
 hammer2_sync_root_leave(hammer2_pfs_t *pmp)
 {
-	return (READ_ONCE(pmp->root_names) == 0 && !hammer2_sync_whole(pmp));
+	return (HAMMER2_ROOTSYNC_MODE == 1 &&
+	    READ_ONCE(pmp->root_names) == 0 && !hammer2_sync_whole(pmp));
 }
 
 /*

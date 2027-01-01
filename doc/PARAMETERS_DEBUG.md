@@ -122,7 +122,7 @@ or make one step fail, so that a test can reach a rare moment. The scripts under
 | `sync_live_defer_hold_ms` | 0 | a pass without a snapshot that meets that inode holds its block this long. Works once | `cluster-sync.sh` |
 | `sync_stamp_hold_ms` | 0 | a pass that has read that inode waits before it marks it as copied, so it can be removed there. Works once | `bad-copy.sh` |
 | `sync_lease_live` | 0 | 1 lets a lease member copy without a snapshot, which it refuses otherwise. The control | `cluster-wire.sh` |
-| `rootsync_mode` | 1 | 0 writes the PFS root in a sync as DragonFly does, though it changed meanwhile. The control | `sync-root-entry.sh` |
+| `rootsync_mode` | 1 | 2 starts a sync again for a PFS root that changed meanwhile, and never leaves its new names to the next one. 0 writes the root as DragonFly does, the control | `sync-root-entry.sh` |
 | `rootsync_free` | 8 | how often a sync starts again for a root that changed before it holds the root until it is written | `sync-root-entry.sh` |
 | `rootsync_hold_ms` | 0 | a sync waits before it locks the root for its second stage | `sync-root-entry.sh` |
 | `sync_force_rescan` | 0 | the next that many passes start as if the rescan set had overflowed, so the pass that compares every inode runs on demand | `cluster-sync.sh`, `H2_FORCE_RESCAN=1` |

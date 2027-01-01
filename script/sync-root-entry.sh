@@ -25,11 +25,13 @@
 #           round is aimed when both moves ended inside that hold and no
 #           other sync followed it, which would commit the first move.
 # The host then reads every snapshot on each image with h2-dangling.py.
-# Mode 1 (the fix) must leave 0 snapshots failing and no sync with more
-# root restarts than rootsync_free + 1; mode 0 (upstream's flush, the
+# Mode 1 (the driver's own, which leaves the root's new names to the next
+# sync where it can) and mode 2 (the restart alone, which a cluster takes)
+# must leave 0 snapshots failing and no sync with more root restarts than
+# rootsync_free + 1; mode 0 (upstream's flush, the
 # control) must fail, every create round while the gap is nonzero, or the
 # hold is not opening the window and the run could not judge; so must a
-# kind under mode 1 whose root check never fired. H2_ROOT_GAP
+# kind under mode 1 or 2 whose root check never fired. H2_ROOT_GAP
 # is the us between a churner's operations; 0, with H2_ROOT_KINDS=link and
 # more rounds, keeps a frontend queued on the root's lock whenever the
 # sync holds it.
@@ -75,7 +77,7 @@ GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 FIX=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 NEWFS=${H2_NEWFS:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2}
 ARM=${H2_ROOT_ARM:-window}
-MODES=${H2_ROOT_MODES:-1 0}
+MODES=${H2_ROOT_MODES:-1 2 0}
 case $ARM in snapfsync) KINDS=${H2_ROOT_KINDS:-fsync create} KOK='fsync create' ;;
 *) KINDS=${H2_ROOT_KINDS:-create unlink rename link tree} KOK='create unlink rename link tree' ;; esac
 ROUNDS=${H2_ROOT_ROUNDS:-20} GAP=${H2_ROOT_GAP:-5000} FREE=${H2_ROOT_FREE:-}
@@ -88,7 +90,7 @@ for s in $MSPECS; do case $s in 0|1|1:[0-9]|1:[0-9][0-9]) ;; *) echo "COULD-NOT-
 case $ARM in
 window) DISKS='' SPECS='' i=0; SIZE=2G
 	for m in $MODES; do
-		case $m in 0|1) ;; *) echo "COULD-NOT-RUN: H2_ROOT_MODES holds 0 or 1"; exit 2 ;; esac
+		case $m in 0|1|2) ;; *) echo "COULD-NOT-RUN: H2_ROOT_MODES holds 0, 1 or 2"; exit 2 ;; esac
 		d=vd$(echo bcd | cut -c$((i + 1))); [ "$d" = vd ] && { echo "COULD-NOT-RUN: three modes at most"; exit 2; }
 		DISKS="$DISKS $d" SPECS="$SPECS $m:$d" i=$((i + 1))
 	done ;;
@@ -151,8 +153,8 @@ test -w $P/rootsync_mode && test -w $P/rootsync_free || { echo "no rootsync_mode
 [ -z "$FREE" ] || echo $FREE > $P/rootsync_free
 echo "free $(cat $P/rootsync_free)"
 byid() { n=0; until [ -b /dev/disk/by-id/virtio-h2re-$1 ] || [ $n -ge 30 ]; do sleep 1; n=$((n + 1)); done; [ -b /dev/disk/by-id/virtio-h2re-$1 ] && readlink -f /dev/disk/by-id/virtio-h2re-$1; }
-zero() { for c in syncs restarts root_restarts root_max hold_ns hold_max_ns; do echo 0 > $P/rootsync_$c; done; }
-counters() { echo "syncs $(cat $P/rootsync_syncs) restarts $(cat $P/rootsync_restarts) root_restarts $(cat $P/rootsync_root_restarts) root_max $(cat $P/rootsync_root_max) hold_ns $(cat $P/rootsync_hold_ns) hold_max_ns $(cat $P/rootsync_hold_max_ns)"; }
+zero() { left=$(cat $P/root_left); for c in syncs restarts root_restarts root_max hold_ns hold_max_ns; do echo 0 > $P/rootsync_$c; done; }
+counters() { echo "syncs $(cat $P/rootsync_syncs) restarts $(cat $P/rootsync_restarts) root_restarts $(cat $P/rootsync_root_restarts) root_max $(cat $P/rootsync_root_max) hold_ns $(cat $P/rootsync_hold_ns) hold_max_ns $(cat $P/rootsync_hold_max_ns) left $(($(cat $P/root_left) - ${left:-0}))"; }
 said() { dmesg | grep -c "hammer2: rootsync $1"; }
 mkdir -p /mnt/re
 if [ "$ARM" = window ]; then
@@ -298,6 +300,7 @@ if [ "$ARM" = window ]; then
 				# A clean kind whose check never fired was not aimed,
 				# and says nothing about the check.
 				r=$(sed -n "s/^  guest window mode $mode dev $d kind $kind .* root_restarts \([0-9]*\) .*/\1/p" "$T")
+				[ $mode = 2 ] || r=$((${r:-0} + $(sed -n "s/^  guest window mode $mode dev $d kind $kind .* left \([0-9]*\)$/\1/p" "$T")))
 				[ "${r:-0}" -ge 1 ] || cnr="mode $mode kind $kind: the root check never fired, so the arm did not reach it"
 			fi
 		done
