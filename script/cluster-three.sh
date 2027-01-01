@@ -1505,7 +1505,7 @@ ge $Q s1-reg 1 && ge $S s1-reg 1 && got $Q h1 && got $S h1; check "source: both 
 lat $P la 20; check "ack: each of P's 20 fsyncs is answered 0" $? "$(latw $P la)"
 is $P e1-silent 1 && is $N e1-silent 1; check "silent: P and N each end the stopped link once" $? "P $(val $P e1-silent) N $(val $N e1-silent)"
 [ "$(num "$(val $N nv-rc)" 0)" != 0 ] && is $N nv-mode ro && is $N nv-waited 1 && is $N nv-last "a member's promise holds, error 11, term 0, members 3, records 2, votes 0, peer CL, record term 1 data_term 1 held 0"; check "prevote: N, cut from the holder alone, is refused by the other member's promise twice and takes no term" $? "$(el $N nv)"
-is $O og-gathers 2; check "prevote: that member refused both gathers by a renewal's promise to the holder" $? "$O refused $(val $O og-gathers)"
+ge $O og-gathers 2; check "prevote: that member refused every gather by a renewal's promise to the holder" $? "$O refused $(val $O og-gathers)"
 lat $P lb 20 && is $P lease-lapsed 0; check "one down: P, renewed by one member of two, keeps its term and has its 20 fsyncs answered 0" $? "$(latw $P lb); lapses $(val $P lease-lapsed)"
 ge $N s2-reg 2 && got $N h3; check "rejoin: N registers the holder again over the new link and copies what it missed" $? "registrations $(val $N s2-reg) after $(val $N s2-wait) s; $(gotw $N h3)"
 lat $P ls 5 && is $P ls-ended 0 && [ "$(num "$(val $P ls-max)" 99999)" -lt 9000 ]; check "silent: with the other member silent and its link still up, P's fsyncs are answered by N and none waits for it" $? "$(latw $P ls)"

@@ -340,22 +340,19 @@ on host B. What you need:
 - on both hosts the `hammer2` programs, `keyctl` from keyutils, and `tlshd`
   from ktls-utils running, since a lease needs a link with a key.
   [PACKAGING_NOTES.md](PACKAGING_NOTES.md) says what the kernel needs;
-- two small programs of this repository. `h2service` writes the rows and
-  opens the link. It only calls out and never answers a call, so a relay,
-  `h2loop`, stands between the hosts. It can run on one of them. Both programs
-  were written for the tests, and there is no finished tool yet.
+- one small program of this repository, `h2service`. It writes the rows and
+  opens the link: on one host it waits for the call, on the other it calls. It
+  was written for the tests, and there is no finished tool yet.
 
 Run everything as root. Each step names the host it runs on, and one shell on
 each host is used from beginning to end. `192.0.2.1` stands for the address of
 host A, and port 7000 has to be open there.
 
-1. Build the two programs in this repository, and copy both to `/root` on both
-   hosts:
+1. Build the program in this repository, and copy it to `/root` on both hosts:
 
    ```sh
    # in the repository
    cc -static -O2 -Isrc/sys/fs/hammer2 -o h2service test/h2service.c
-   cc -static -O2 -o h2loop test/h2loop.c
    ```
 
 2. Make a volume on each host. This erases the disk:
@@ -408,9 +405,9 @@ host A, and port 7000 has to be open there.
    keyctl setperm $key 0x3f0b0000
    ```
 
-7. Write the row that names the other host. Both rows carry the relay's
-   address, which is host A's here. The empty file `peer.pub` admits the peer
-   of that label:
+7. Write the row that names the other host. Both rows carry the address of the
+   host that waits for the call, host A here. The empty file `peer.pub` admits
+   the peer of that label:
 
    ```sh
    # host A and host B
@@ -427,14 +424,11 @@ host A, and port 7000 has to be open there.
    mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
    ```
 
-9. Start the relay, and call from host A, then from host B within ten
-   seconds:
+9. Let host A wait for the call, and call from host B:
 
    ```sh
    # host A
-   setsid /root/h2loop --relay 7000 --raw 1 > /root/h2loop.log 2>&1 &
-   sleep 1
-   /root/h2service dial /mnt/root --keys /root/peers --tls-role server --tls-keyring $ring --tls-key $key
+   setsid /root/h2service answer /mnt/root --keys /root/peers --tls-role server --tls-keyring $ring --tls-key $key > /root/answer.log 2>&1 < /dev/null &
    ```
 
    ```sh
@@ -476,26 +470,20 @@ host A, and port 7000 has to be open there.
     umount /mnt/root
     ```
 
-    ```sh
-    # host A
-    pkill h2loop
-    ```
-
 ### Adding a third host
 
 With three masters the cluster goes on when any one of them is lost. These steps
 add host C to the running pair of the first setup, after its step 11. Host A stays
 the writer and nothing is unmounted. Every two hosts have their own key, row and
-relay:
+link:
 
-| link | its relay runs on | port |
+| link | who waits for the call | port |
 |---|---|---|
 | A with B, from the first setup | host A | 7000 |
 | A with C, new | host A | 7001 |
 | B with C, new | host B | 7002 |
 
-No relay runs on host C. The third must not run on host A: with host A lost, B and C
-could not reach each other. `192.0.2.1` stands for the address of host A, as before,
+`192.0.2.1` stands for the address of host A, as before,
 and `192.0.2.2` for that of host B.
 
 1. Load the module on host C, and copy `h2service` to its `/root`. On host A and host
@@ -582,21 +570,11 @@ and `192.0.2.2` for that of host B.
    mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
    ```
 
-6. Start the two relays, and call from host A, from host B and then from host C,
-   all within ten seconds:
+6. Let host A and host B wait for the call, and call both from host C:
 
    ```sh
-   # host A
-   setsid /root/h2loop --relay 7001 --raw 1 > /root/h2loop-ac.log 2>&1 &
-   sleep 1
-   /root/h2service dial /mnt/root --keys /root/peers --copyid $rowc --tls-role server --tls-keyring $ring --tls-key $keyc
-   ```
-
-   ```sh
-   # host B
-   setsid /root/h2loop --relay 7002 --raw 1 > /root/h2loop-bc.log 2>&1 &
-   sleep 1
-   /root/h2service dial /mnt/root --keys /root/peers --copyid $rowc --tls-role server --tls-keyring $ring --tls-key $keyc
+   # host A and host B
+   setsid /root/h2service answer /mnt/root --keys /root/peers --copyid $rowc --tls-role server --tls-keyring $ring --tls-key $keyc > /root/answer-c.log 2>&1 < /dev/null &
    ```
 
    ```sh
@@ -608,7 +586,6 @@ and `192.0.2.2` for that of host B.
 
    The last command waits until host C has every file. That takes as long as
    copying them does. Until then host C is no safety for the others.
-   A call that came too late is given again on both ends of its link.
 
 7. Write on host A and read on host C:
 
@@ -639,7 +616,6 @@ and `/mnt/cl` answers `EIO` there until it is mounted again.
    ```sh
    # host A
    umount /mnt/cl
-   pkill h2loop
    ```
 
 2. Load the key on host B, and mount:
@@ -655,18 +631,16 @@ and `/mnt/cl` answers `EIO` there until it is mounted again.
    mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
    ```
 
-3. Mount on host A, start the relay and call. `$ring` and `$key` are from
+3. Mount on host A, and let it wait for the call. `$ring` and `$key` are from
    step 6 of the first time; `keyctl show @u` prints both numbers:
 
    ```sh
    # host A
    mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
-   setsid /root/h2loop --relay 7000 --raw 1 > /root/h2loop.log 2>&1 &
-   sleep 1
-   /root/h2service dial /mnt/root --keys /root/peers --tls-role server --tls-keyring $ring --tls-key $key
+   setsid /root/h2service answer /mnt/root --keys /root/peers --tls-role server --tls-keyring $ring --tls-key $key > /root/answer.log 2>&1 < /dev/null &
    ```
 
-4. Call from host B within ten seconds, and wait for the link:
+4. Call from host B, and wait for the link:
 
    ```sh
    # host B
@@ -685,7 +659,7 @@ and `/mnt/cl` answers `EIO` there until it is mounted again.
 
 If host A was the one that restarted, unmount `/mnt/cl` on host B and mount it
 read-only again. Do step 2 on host A, where it does the mounts of step 3 as
-well, and go on with the relay. The log of host B still has the line of the
+well, and go on with the last command of step 3. The log of host B still has the line of the
 earlier link, so the wait in step 4 ends at once: give the link a few seconds
 before step 5.
 
@@ -700,19 +674,18 @@ steps are the same in both cases, and each names the host it runs on. This diffe
 | the host that stays | B | A |
 | what can be gone | what A wrote after its last `fsync` or `sync` | nothing |
 | address of the new host | the one A had | any; the rows do not name it |
-| the relay runs on | the new host | A, as before |
+| who waits for the call | the new host | A, as before |
 
 Names, folders and addresses are those of
 [Connecting two hosts, step by step](#connecting-two-hosts-step-by-step). Until step 8 nothing can be written, and
 reading on the host that stays can fail with `Transport endpoint is not connected`.
 
 1. End the old link, mount the shared PFS read-only, and print the cluster id. Leave
-   this host's row as it is. `pkill` finds nothing if the relay ran on the lost host:
+   this host's row as it is:
 
    ```sh
    # the host that stays
    umount /mnt/cl
-   pkill h2loop || true
    mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
    id=$(hammer2 -s /mnt/root pfs-clid CL)
    echo "$id"
@@ -727,9 +700,9 @@ reading on the host that stays can fail with `Transport endpoint is not connecte
    od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > /root/h2.key
    ```
 
-3. Load the module on the new host, and copy `h2service` and `h2loop` to its
-   `/root`. Then make its volume, which erases the disk, and the member,
-   empty and with the id that step 1 printed:
+3. Load the module on the new host, and copy `h2service` to its `/root`. Then make
+   its volume, which erases the disk, and the member, empty and with the id that
+   step 1 printed:
 
    ```sh
    # the new host
@@ -753,7 +726,7 @@ reading on the host that stays can fail with `Transport endpoint is not connecte
    ```
 
 5. Write the new host's row, and mount its member read-only. The address in the row is
-   that of the relay, the same in both cases:
+   host A's in both cases:
 
    ```sh
    # the new host
@@ -763,31 +736,27 @@ reading on the host that stays can fail with `Transport endpoint is not connecte
    mount -t hammer2 -o ro /dev/vdb@CL /mnt/cl
    ```
 
-6. Start the relay:
+6. Let host A, or the new computer in its place, wait for the call:
 
    ```sh
    # host A of the first setup, or the new computer in its place
-   setsid /root/h2loop --relay 7000 --raw 1 > /root/h2loop.log 2>&1 &
-   sleep 1
+   setsid /root/h2service answer /mnt/root --keys /root/peers --tls-role server --tls-keyring $ring --tls-key $key > /root/answer.log 2>&1 < /dev/null &
    ```
 
-7. Call from the host that stays, and within ten seconds from the new one:
+7. Call from the other one, and wait for the link on the new host:
 
    ```sh
-   # the host that stays
-   /root/h2service dial /mnt/root --keys /root/peers --tls-role server --tls-keyring $ring --tls-key $key
+   # host B of the first setup, or the new computer in its place
+   /root/h2service dial /mnt/root --keys /root/peers --tls-role client --tls-key $key
    ```
 
    ```sh
    # the new host
-   /root/h2service dial /mnt/root --keys /root/peers --tls-role client --tls-key $key
    until dmesg | grep 'remote element CL registered'; do sleep 1; done
    ```
 
-   A call that comes too late ends with `cluster link refused: the handshake failed
-   (status ...` in the kernel log, with `-110` on one host and `-13` on the other.
-   Nothing is broken: give both calls again. If they are refused again, the keys of the
-   two hosts differ, most likely: repeat steps 2 and 4.
+   `cluster link refused: the handshake failed (status ...` in the kernel log says,
+   most likely, that the keys of the two hosts differ: repeat steps 2, 4, 6 and 7.
 
 8. Make the host that stays the writer, and write:
 
@@ -854,8 +823,7 @@ host that writes: [move the writer](#moving-the-writer) first.
    ```
 
 4. On each host that stays, delete the row of host C and take back its key, so that it
-   is not let in again. Then stop the relay that served it, on host A the one of port
-   7001 and on host B the one of port 7002:
+   is not let in again:
 
    ```sh
    # host A and host B
@@ -869,13 +837,11 @@ host that writes: [move the writer](#moving-the-writer) first.
    ```sh
    # host A
    keyctl unlink $(keyctl search $ring psk h2-ac) $ring
-   pkill -f 'relay 7001' || true
    ```
 
    ```sh
    # host B
    keyctl unlink $(keyctl search $ring psk h2-bc) $ring
-   pkill -f 'relay 7002' || true
    ```
 
 5. Write on host A and read on host B, to see that the two go on:
@@ -1055,6 +1021,11 @@ hands.
 So a replica's read can be older than the writer's last write, and it can
 show a write that a later change of term discards. Only an `fsync` that
 returned 0 says that a write stays.
+
+Since 1.0.194 a replica reads from its own disk what its last pass brought,
+at the speed of that disk. Only while a pass runs, and for a block its own
+disk cannot read, does it ask the writer over the link. With the link down a
+read that is not answered from memory still fails with `ENOTCONN`.
 
 ### When the writer's computer is gone
 

@@ -166,7 +166,7 @@ or a snapshot. [How to run it](USER_GUIDE.md#checking-a-volume).
 | `remote element ... registered at clindex ...` | the link to another member works | nothing |
 | `remote element ... at clindex ... detached` | another member is gone, for the reason after the colon | see whether its host is up, and call again |
 | `no quorum possible` | too few masters answered for the operation | see which member is gone |
-| `cluster link refused: the handshake failed (status ...` | one host called too late, or the keys of the two differ. The status does not tell which: both give `-110` on one host and `-13` on the other | call again from both within ten seconds. If that is refused too, load the same key file on both and call once more |
+| `cluster link refused: the handshake failed (status ...` | the keys of the two hosts differ, most likely, or one of them took more than ten seconds over its side. The status does not tell which: both give `-110` on one host and `-13` on the other | load the same key file on both hosts, and give `h2service answer` and `h2service dial` once more |
 | `cluster link refused: ...` | the link was not taken, for the reason after the colon | with `TLS`, compare the keys of the two hosts and see that `tlshd` runs on both |
 | `cluster descriptor ... refused` | the number given with `cluster_fd=` is not a connected stream socket | give the descriptor of a connected TCP socket, or call with `h2service` |
 | `HM2 peer silent for ... ms, ending the link` | the other host stopped answering | check the host and the network. The link has to be dialed again |

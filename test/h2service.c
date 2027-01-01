@@ -23,8 +23,9 @@
  * file serves as an AF_UNIX one does, so the connected socket goes to the
  * kernel by HAMMER2IOC_RECLUSTER and this program exits; nothing pumps
  * bytes in userland, and the kernel's threads hold the socket until the
- * next RECLUSTER or the unmount.  The far end is test/h2loop.c's relay,
- * which pairs the two guests' connections.
+ * next RECLUSTER or the unmount.  The far end is this program again, which
+ * answers the call on the other host, or test/h2loop.c's relay, which pairs
+ * two calls and can do to their bytes what a test needs done.
  *
  *   h2service scan MNT                           the rows, one per line
  *   h2service add  MNT --clid UUID --label L --path span:HOST:PORT
@@ -34,6 +35,8 @@
  *   h2service dial MNT [--keys DIR] [--copyid N] [--timeout-ms N]
  *                      [--tls-role server|client [--tls-keyring SERIAL]
  *                       --tls-key SERIAL ...]   dial one admitted row
+ *   h2service answer MNT [as dial]              wait for that row's peer to
+ *                                               dial, on the port of its path
  *
  * The rows are the on-disk hammer2_volconf_t of the volume's header, so
  * `add` is a volume header write and needs a read-write mount of a PFS on
@@ -71,7 +74,8 @@ usage(void)
 	    "       h2service del  MNT (--copyid N | --path P)\n"
 	    "       h2service dial MNT [--keys DIR] [--copyid N] [--timeout-ms N]\n"
 	    "                     [--tls-role server|client [--tls-keyring SERIAL]\n"
-	    "                      --tls-key SERIAL ...]\n");
+	    "                      --tls-key SERIAL ...]\n"
+	    "       h2service answer MNT [the options of dial]\n");
 	exit(2);
 }
 
@@ -254,13 +258,14 @@ admitted(const char *keys, const char *label, int tls)
 }
 
 /* The path names an address, not a name: the program is static and the
- * harness's peer is the host's bridge address. */
+ * harness's peer is the host's bridge address.  A host that refuses is asked
+ * again for timeout_ms: its "answer" may not have begun to listen. */
 static int
 dial_tcp(const char *host, const char *port, int timeout_ms)
 {
 	struct sockaddr_in sin;
 	struct timeval tv = { timeout_ms / 1000, (timeout_ms % 1000) * 1000 };
-	int fd, one = 1;
+	int fd, one = 1, left = timeout_ms / 100;
 
 	memset(&sin, 0, sizeof(sin));
 	sin.sin_family = AF_INET;
@@ -270,6 +275,7 @@ dial_tcp(const char *host, const char *port, int timeout_ms)
 		    host, port);
 		return (-1);
 	}
+again:
 	fd = socket(AF_INET, SOCK_STREAM, 0);
 	if (fd < 0) {
 		perror("socket");
@@ -277,6 +283,11 @@ dial_tcp(const char *host, const char *port, int timeout_ms)
 	}
 	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 	if (connect(fd, (struct sockaddr *)&sin, sizeof(sin)) < 0) {
+		if (errno == ECONNREFUSED && left-- > 0) {
+			close(fd);
+			usleep(100000);
+			goto again;
+		}
 		fprintf(stderr, "h2service: %s:%s: %s\n", host, port, strerror(errno));
 		close(fd);
 		return (-1);
@@ -288,8 +299,47 @@ dial_tcp(const char *host, const char *port, int timeout_ms)
 	return (fd);
 }
 
+/* The one call to port, waited for timeout_ms, or until it comes.
+ * Who calls is not looked at here: the key's handshake says it. */
 static int
-cmd_dial(int mfd, const char *keys, int want, int timeout_ms,
+answer_tcp(const char *port, int timeout_ms)
+{
+	struct sockaddr_in sin;
+	struct timeval tv = { 0, 0 };
+	int lfd, fd, one = 1;
+
+	if (timeout_ms > 0) {
+		tv.tv_sec = timeout_ms / 1000;
+		tv.tv_usec = (timeout_ms % 1000) * 1000;
+	}
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_ANY);
+	sin.sin_port = htons((uint16_t)atoi(port));
+	lfd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (lfd < 0) {
+		perror("socket");
+		return (-1);
+	}
+	setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+	setsockopt(lfd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	if (sin.sin_port == 0 ||
+	    bind(lfd, (struct sockaddr *)&sin, sizeof(sin)) < 0 ||
+	    listen(lfd, 1) < 0 || (fd = accept(lfd, NULL, NULL)) < 0) {
+		fprintf(stderr, "h2service: answer on port %s: %s\n", port,
+		    sin.sin_port == 0 ? "not a port" : strerror(errno));
+		close(lfd);
+		return (-1);
+	}
+	close(lfd);
+	tv.tv_sec = tv.tv_usec = 0;	/* inherited, and the kernel's reader has none */
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+	return (fd);
+}
+
+static int
+cmd_dial(int mfd, int answer, const char *keys, int want, int timeout_ms,
     const struct hammer2_link_tls *tls, const char *also)
 {
 	struct hammer2_ioc_remote r;
@@ -334,7 +384,8 @@ cmd_dial(int mfd, const char *keys, int want, int timeout_ms,
 		return (1);
 	}
 	*colon = 0;
-	fd = dial_tcp(host, colon + 1, timeout_ms);
+	fd = answer ? answer_tcp(colon + 1, timeout_ms) :
+	    dial_tcp(host, colon + 1, timeout_ms < 0 ? 5000 : timeout_ms);
 	if (fd < 0)
 		return (1);
 	memset(&recl, 0, sizeof(recl));
@@ -366,7 +417,8 @@ cmd_dial(int mfd, const char *keys, int want, int timeout_ms,
 		return (1);
 	}
 	close(fd);	/* the kernel holds its own reference */
-	printf("h2service: dialed copyid=%d label=%s %s:%s key=%s tls=%s handed in\n",
+	printf("h2service: %s copyid=%d label=%s %s:%s key=%s tls=%s handed in\n",
+	    answer ? "answered" : "dialed",
 	    r.copy1.copyid, (const char *)r.copy1.label, host, colon + 1, how,
 	    !tls->mode ? "none" : tls->role == HAMMER2_LINK_TLS_SERVER ?
 	    "psk-server" : "psk-client");
@@ -378,7 +430,7 @@ main(int argc, char **argv)
 {
 	const char *cmd, *mnt, *clid = NULL, *label = NULL, *path = NULL;
 	const char *type = NULL, *keys = "/etc/hammer2/remote", *also = NULL;
-	int copyid = -1, timeout_ms = 5000, mfd, rc;
+	int copyid = -1, timeout_ms = -1, mfd, rc;
 	struct hammer2_link_tls tls;
 
 	if (argc < 3)
@@ -413,6 +465,9 @@ main(int argc, char **argv)
 	 * line hammer2_link_check() prints */
 	if ((argc - 3) % 2 || (!tls.mode && (tls.keyring || tls.nkeys)))
 		usage();
+	/* with no key anybody who calls would be the peer */
+	if (!strcmp(cmd, "answer") && !tls.mode)
+		usage();
 	mfd = open_mount(mnt);
 	if (!strcmp(cmd, "scan"))
 		rc = cmd_scan(mfd);
@@ -420,8 +475,8 @@ main(int argc, char **argv)
 		rc = cmd_add(mfd, copyid, clid, label, path, type);
 	else if (!strcmp(cmd, "del"))
 		rc = cmd_del(mfd, copyid, path);
-	else if (!strcmp(cmd, "dial"))
-		rc = cmd_dial(mfd, keys, copyid, timeout_ms, &tls, also);
+	else if (!strcmp(cmd, "dial") || !strcmp(cmd, "answer"))
+		rc = cmd_dial(mfd, !strcmp(cmd, "answer"), keys, copyid, timeout_ms, &tls, also);
 	else
 		usage();
 	close(mfd);
