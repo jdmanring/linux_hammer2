@@ -139,7 +139,7 @@ or a snapshot. [How to run it](USER_GUIDE.md#checking-a-volume).
 | `save log: ... save(s) of an earlier mount are in their files` | the last mount ended in a power cut or a crash, and what it had saved was put back | nothing |
 | `save log: saves are waiting for a writable mount` | the same, on a read-only mount: the files are as the last commit left them | mount it writable once |
 | `save log: write failed ..., saves commit` | the disk refused a write of the log; the saves in it were made by a commit | look for the disk's own errors |
-| `save log: not for this volume` | the volume has more than one device, is a member of a cluster, or its sectors are larger than 4 KiB | mount without `savelog` |
+| `save log: not for this volume` | the volume has more than one device, is of format version 1, is a member of a cluster, or its sectors are larger than 4 KiB | mount without `savelog` |
 | `save log: stays on, ... has saves waiting in it` | `nosavelog` came while records of the PFS named are still to be put back | mount that PFS, unmount, and ask again |
 | `save log: record ... is not one this driver wrote`, `save log: inode ... of a record: error ...`, `save log: not replayed, error ...` | the records could not be put back. The mount is read-only at the last commit and the records stay | copy what you need; then mount with a driver that can read them, or report it |
 | `save log: not replayed into files half done, unmount and mount again` | a remount to writable after the line above | unmount, then mount |
@@ -149,7 +149,7 @@ or a snapshot. [How to run it](USER_GUIDE.md#checking-a-volume).
 
 | line | meaning | what to do |
 |---|---|---|
-| `small blocks: not for a volume of several devices or with a part in a cluster` | the option was asked for on a volume that cannot have it. The mount goes on without it | mount without `smallblocks` |
+| `small blocks: not for a volume of version 1, of several devices or with a part in a cluster` | the option was asked for on a volume that cannot have it. The mount goes on without it | mount without `smallblocks` |
 | `... is on a volume with small blocks, or its cluster is: left unattached` | a PFS was to join a cluster, and a volume with small blocks takes no part in one | keep the cluster's PFSs on volumes without the option |
 
 ## A cluster

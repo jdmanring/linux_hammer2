@@ -116,7 +116,8 @@ without them stays as DragonFly has it.
 | `smallblocks` | a `sync` or `fsync` after small changes in large files | DragonFly and older drivers refuse the volume **for good** |
 
 Give them on the first mount of the volume. `savelog` and `smallblocks` are for a
-volume of one disk that is in no cluster. What each does, and with which numbers:
+volume of one disk that is in no cluster, and not for one made in the first format
+version (`newfs_hammer2 -V 1`). What each does, and with which numbers:
 [README.capabilities.md](README.capabilities.md).
 
 ## Snapshots

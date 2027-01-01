@@ -666,13 +666,17 @@ Each field that the mount checks in a volume header, made wrong one at a time. A
 random change to a header is stopped by the check code first, so `fuzz-mount.sh`
 never reaches these checks; here the check codes are made anew after each change.
 
-There are four disks: a volume of format version 1, one of version 2, and one of
+There are five disks: a volume of format version 1, two of version 2, and one of
 version 2 on two disks. For each of the 37 cases the guest writes the changed
 header, mounts, and puts the header back. A case is met only if the mount failed
 and the kernel printed the line that belongs to that field. The unchanged headers
 go through the same steps at the start and at the end, and must mount: a header
 the script got wrong would otherwise be refused each time, and every case would
 look met. `--cases` prints the list and starts nothing.
+
+Then the mounts that go on without what they were asked for: the save log and the
+small blocks on a volume of version 1, of two disks or in a cluster, and a part of
+a cluster that has to stay out of it or finds all eight places taken.
 
 ### `bulkfree-badmap.sh`
 

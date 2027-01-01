@@ -122,15 +122,15 @@ trap 'rm -rf "$W"' EXIT
 nf=0; nc=0
 check() { nc=$((nc + 1)); if [ "$2" = 0 ]; then echo "  ok    $1"; else echo "  FAIL  $1"; nf=$((nf + 1)); fi; }
 down() {
-	for d in vdb vdc vdd vde; do virsh detach-disk $GUEST $d >/dev/null 2>&1; done
+	for d in vdb vdc vdd vde vdf; do virsh detach-disk $GUEST $d >/dev/null 2>&1; done
 	virsh shutdown $GUEST >/dev/null 2>&1
 	i=0; while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 2; i=$((i+1)); done
 	[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "guest did not shut down, destroyed"; virsh destroy $GUEST >/dev/null 2>&1; }
 }
 I=$FIX/header-refusals
-rm -f "$I-1.img" "$I-2.img" "$I-3.img" "$I-4.img"; truncate -s 1G "$I-1.img" "$I-2.img" "$I-3.img" "$I-4.img" &&
+rm -f "$I-1.img" "$I-2.img" "$I-3.img" "$I-4.img" "$I-5.img"; truncate -s 1G "$I-1.img" "$I-2.img" "$I-3.img" "$I-4.img" "$I-5.img" &&
     "$NEWFS" -V 1 -L ROOT "$I-1.img" >/dev/null 2>&1 && "$NEWFS" -V 2 -L ROOT "$I-2.img" >/dev/null 2>&1 &&
-    "$NEWFS" -L ROOT "$I-3.img" "$I-4.img" >/dev/null 2>&1 && truncate -s 1088M "$I-3.img" ||
+    "$NEWFS" -L ROOT "$I-5.img" >/dev/null 2>&1 && "$NEWFS" -L ROOT "$I-3.img" "$I-4.img" >/dev/null 2>&1 && truncate -s 1088M "$I-3.img" ||
     { echo "COULD-NOT-RUN: newfs"; exit 2; }
 mkdir "$W/in" "$W/h2cases"
 for n in 1 2 3 4; do dd if="$I-$n.img" of="$W/in/$n" bs=64k count=1 2>/dev/null; done
@@ -143,7 +143,7 @@ kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
 # One lockdep report turns lockdep off until the next boot.
 dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
 [ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; down; exit 2; }
-n=1; for d in vdb vdc vdd vde; do
+n=1; for d in vdb vdc vdd vde vdf; do
 	virsh attach-disk $GUEST "$I-$n.img" $d --targetbus virtio --serial hdr$n >/dev/null 2>&1 || { echo "COULD-NOT-RUN: attach"; down; exit 2; }
 	n=$((n + 1)); done
 scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -qr "$W/h2cases" "$GUEST_SSH:/tmp/" || { echo "COULD-NOT-RUN: copy"; down; exit 2; }
@@ -152,9 +152,9 @@ timeout 900 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" > "$T"
 dmesg -C; echo h2ring-start > /dev/kmsg
 insmod /tmp/h2.ko || { echo "insmod failed"; exit 9; }
 mkdir -p /mnt/h2a; cd /tmp/h2cases || exit 9
-for i in 1 2 3 4 5 6 7 8 9 10; do n=0; for k in 1 2 3 4; do [ -b /dev/disk/by-id/virtio-hdr$k ] && n=$((n + 1)); done; [ $n = 4 ] && break; sleep 1; done
-[ $n = 4 ] || { echo "no disks"; exit 9; }
-for k in 1 2 3 4; do eval "d$k=$(readlink -f /dev/disk/by-id/virtio-hdr$k)"; done
+for i in 1 2 3 4 5 6 7 8 9 10; do n=0; for k in 1 2 3 4 5; do [ -b /dev/disk/by-id/virtio-hdr$k ] && n=$((n + 1)); done; [ $n = 5 ] && break; sleep 1; done
+[ $n = 5 ] || { echo "no disks"; exit 9; }
+for k in 1 2 3 4 5; do eval "d$k=$(readlink -f /dev/disk/by-id/virtio-hdr$k)"; done
 while read -r name disks line; do
 	set -- $(echo $disks | tr : ' '); m=
 	for k; do eval "dd if=$name.$k of=\$d$k bs=64k conv=notrunc,fsync 2>/dev/null; m=\$m:\$d$k"; done
@@ -166,13 +166,49 @@ while read -r name disks line; do
 	[ $s = 0 ] || [ $hit -gt 0 ] || dmesg | sed -n "/h2case $name\$/,\$p" | grep hammer2 | head -n 4 | sed 's/^/klog /'
 	for k; do eval "dd if=plain-$(echo $k | sed 's/[34]/34/').$k of=\$d$k bs=64k conv=notrunc,fsync 2>/dev/null"; done
 done < list
+# what a mount names and brings beside the header
+say() {	# <name> <extended regex of its log line> <command>...
+	n=$1 l=$2; shift 2; echo "h2case $n" > /dev/kmsg; "$@" > /dev/null 2>&1; s=$?
+	k=$(dmesg | sed -n "/h2case $n\$/,\$p" | grep hammer2 | grep -cE -- "$l"); echo "odd $n answer $s line $k"
+	[ $k -gt 0 ] || dmesg | sed -n "/h2case $n\$/,\$p" | grep hammer2 | head -n 4 | sed 's/^/klog /'; }
+say no-device 'label "NOSUCH" not found' mount -t hammer2 @NOSUCH /mnt/h2a
+say odd-path 'ignore incomplete path' mount -t hammer2 "$d3::$d4@ROOT" /mnt/h2a
+say grow-pair 'unsupported with multiple volumes' hammer2 -s /mnt/h2a growfs; umount /mnt/h2a
+mkdir -p /mnt/h2b; mount -t hammer2 $d2@ROOT /mnt/h2a && hammer2 -s /mnt/h2a pfs-create SECOND > /dev/null 2>&1
+say late-option 'only be specified on the first mount' mount -t hammer2 -o pagesums $d2@SECOND /mnt/h2b
+umount /mnt/h2b; umount /mnt/h2a; blockdev --setro $d2
+say protected . mount -w -t hammer2 $d2@ROOT /mnt/h2a; umount /mnt/h2a 2> /dev/null; blockdev --setrw $d2
+say save-pair 'save log: not for this volume' mount -t hammer2 -o savelog "$d3:$d4@ROOT" /mnt/h2a; umount /mnt/h2a
+say small-pair 'small blocks: not for a volume of .* several devices' mount -t hammer2 -o smallblocks "$d3:$d4@ROOT" /mnt/h2a; umount /mnt/h2a
+# the same on a volume of format version 1, whose header has no place to say what it was
+say save-old 'save log: not for this volume' mount -t hammer2 -o savelog $d1@ROOT /mnt/h2a; umount /mnt/h2a
+say small-old 'small blocks: not for a volume of' mount -t hammer2 -o smallblocks $d1@ROOT /mnt/h2a; umount /mnt/h2a
+mount -t hammer2 $d1@ROOT /mnt/h2a; echo "old mounts again $?"; umount /mnt/h2a
+# a cluster of disk 2 (MASTER) and disk 5 (SLAVE)
+mkdir -p /mnt/h2c /mnt/h2d
+mount -t hammer2 $d2@ROOT /mnt/h2a && hammer2 -s /mnt/h2a pfs-create CL > /dev/null 2>&1; id=$(hammer2 -s /mnt/h2a pfs-clid CL)
+mount -t hammer2 $d2@CL /mnt/h2b && echo of-disk-2 > /mnt/h2b/who
+mount -t hammer2 $d5@ROOT /mnt/h2c && hammer2 -s /mnt/h2c pfs-create -t SLAVE -u "$id" CLS > /dev/null 2>&1; echo "a part made $? of $id"
+apart() { umount /mnt/h2d 2> /dev/null; umount /mnt/h2b; umount /mnt/h2c; }; apart
+say small-part 'small blocks: not for a volume .* with a part in a cluster' mount -t hammer2 -o smallblocks $d5@ROOT /mnt/h2c; umount /mnt/h2c
+mount -t hammer2 $d2@CL /mnt/h2b
+say read-only-part 'on a device mounted read-only and its cluster is mounted read-write: left unattached' mount -r -t hammer2 $d5@ROOT /mnt/h2c
+apart; umount /mnt/h2a; mount -t hammer2 -o smallblocks $d5@ROOT /mnt/h2c; umount /mnt/h2c; mount -t hammer2 $d2@CL /mnt/h2b
+say small-apart 'on a volume with small blocks, or its cluster is: left unattached' mount -t hammer2 $d5@ROOT /mnt/h2c
+mount -t hammer2 $d5@CLS /mnt/h2d > /dev/null 2>&1; echo "apart mount $? who $(cat /mnt/h2d/who 2>&1 | head -n 1)"; apart
+mount -t hammer2 $d2@ROOT /mnt/h2a; for i in 1 2 3 4 5 6 7; do hammer2 -s /mnt/h2a pfs-create -t SLAVE -u "$id" S$i > /dev/null 2>&1 || echo "part $i not made"; done
+say full 'cluster full' hammer2 -s /mnt/h2a pfs-create -t SLAVE -u "$id" S8; hammer2 -s /mnt/h2a pfs-list | sed 's/^/list /'
+mount -t hammer2 $d2@CL /mnt/h2b; echo more >> /mnt/h2b/who; sync; umount /mnt/h2b; umount /mnt/h2a
+mount -t hammer2 $d2@ROOT /mnt/h2a; for i in 1 2 3 4 5 6 7 8; do x=$(hammer2 -s /mnt/h2a pfs-delete S$i 2>&1) || { echo "part $i not deleted: $x"; dmesg | grep hammer2 | tail -n 3 | sed 's/^/klog /'; }; done
+mount -t hammer2 $d2@CL /mnt/h2b; echo "who $(tr '\n' ' ' < /mnt/h2b/who)"; umount /mnt/h2b; umount /mnt/h2a
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
-echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
+dmesg | grep -v "WARNING: mount flags" | grep -A2 "cut here\|WARNING:\|BUG:" | head -n 12 | sed 's/^/klog /'
+echo "log: warn $(dmesg | grep -v "WARNING: mount flags" | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") oops $(dmesg | grep -c "Oops") circular $(dmesg | grep -c "circular") cut $(dmesg | grep -c "cut here")"
 REMOTE
 down
 v=$(grep -E 'guest (insmod failed|no disks)$' "$T") && { echo "header-refusals: COULD-NOT-RUN: ${v#  guest }" >&2; exit 2; }
-grep -E 'klog|umount failed' "$T"
+grep -E 'klog|umount failed|part |apart |who ' "$T"
 while read -r name disks line; do
 	r=$(sed -n "s/^  guest case $name mount //p" "$T")
 	case $name in
@@ -180,6 +216,25 @@ while read -r name disks line; do
 	*) case $r in ""|"0 line "*|*" line 0") s=1;; *) s=0;; esac; check "$name: refused, \"$line\" ($r)" $s;;
 	esac
 done < "$W/h2cases/list"
+while read -r name want what; do
+	r=$(sed -n "s/^  guest odd $name answer //p" "$T")
+	case $want:$r in refused:"0 line "*|*:""|*" line 0") s=1;; done:"0 line "*|refused:*) s=0;; *) s=1;; esac; check "$what ($r)" $s
+done <<E
+no-device refused a label alone, which no mounted volume has, is refused
+odd-path done an empty place between two devices is passed over, and the pair mounts
+grow-pair refused a volume of two devices is not grown
+late-option done a device's option on its second mount is named as one that does nothing
+protected refused a write-protected disk is not mounted for writing
+save-pair done a volume of two devices mounts without the save log it asked for
+small-pair done and without the small blocks
+save-old done a volume of format version 1 mounts without the save log it asked for
+small-old done and without the small blocks
+small-part done a volume with a part in a cluster mounts without the small blocks it asked for
+read-only-part done a part of a cluster that is mounted for writing stays out of it on a disk mounted read-only
+small-apart done a part on a volume with small blocks stays out of its cluster
+full done a ninth part is made, and the cluster goes on with eight
+E
+grep -q 'guest old mounts again 0$' "$T"; check "the volume of version 1 mounts again afterwards" $?
 for n in 1 2; do "$FSCK" "$I-$n.img" > /dev/null 2>&1; check "fsck_hammer2 accepts disk $n afterwards" $?; done
 "$FSCK" "$I-3.img:$I-4.img" > /dev/null 2>&1; check "fsck_hammer2 accepts the pair afterwards" $?
 grep -q 'guest rmmod 0$' "$T"; check "rmmod returned 0" $?

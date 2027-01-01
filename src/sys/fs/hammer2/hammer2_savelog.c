@@ -552,7 +552,9 @@ hammer2_savelog_alloc(hammer2_dev_t *hmp)
 	struct hammer2_savelog *log;
 	int i;
 
+	/* an old header counts no volumes, and version 4's count is tested */
 	if (hmp->nvolumes != 1 || hammer2_dev_is_conn(hmp) ||
+	    hmp->voldata.version < HAMMER2_VOL_VERSION_MULTI_VOLUMES ||
 	    bdev_logical_block_size(file_bdev(hmp->bdev_file)) >
 	    HAMMER2_SAVELOG_UNIT) {
 		hprintf("save log: not for this volume\n");
@@ -654,8 +656,9 @@ hammer2_savelog_option(hammer2_dev_t *hmp)
 	}
 	if (!(opts & HAMMER2_VOL_OPT_SMALLBLOCKS) &&
 	    (hmp->hflags & HMNT2_SMALLBLOCKS)) {
-		if (hmp->nvolumes != 1 || hammer2_dev_is_conn(hmp) || others)
-			hprintf("small blocks: not for a volume of several devices or with a part in a cluster\n");
+		if (hmp->nvolumes != 1 || hammer2_dev_is_conn(hmp) || others ||
+		    hmp->voldata.version < HAMMER2_VOL_VERSION_MULTI_VOLUMES)
+			hprintf("small blocks: not for a volume of version 1, of several devices or with a part in a cluster\n");
 		else
 			want |= HAMMER2_VOL_OPT_SMALLBLOCKS;
 	}
