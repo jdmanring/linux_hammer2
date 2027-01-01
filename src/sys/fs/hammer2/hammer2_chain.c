@@ -6039,6 +6039,11 @@ static void
 hammer2_base_uncount_elm(hammer2_chain_t *parent,
     const hammer2_blockref_t *scan, hammer2_chain_t *chain)
 {
+	if (parent->bref.type == HAMMER2_BREF_TYPE_INODE && parent->pmp &&
+	    (parent->bref.flags & HAMMER2_BREF_FLAG_PFSROOT) &&
+	    (scan->key & HAMMER2_DIRHASH_VISIBLE))
+		WRITE_ONCE(parent->pmp->root_names, 1);	/* hammer2_sync_root_leave() */
+
 	/*
 	 * Update stats and zero the entry.
 	 * NOTE: Handle radix == 0 (0 bytes) case.

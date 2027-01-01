@@ -12,6 +12,10 @@
 #          tree    X/W/Z moves to q/Z, then X to q/Z/Y/X, and a new file in
 #                  X's old parent is fsynced: the second move alone is a loop
 #                  no path reaches (a directory's own fsync commits everything)
+#          root    names of the volume's root are made, removed and moved, and
+#                  a file elsewhere is fsynced: the root's names hang in the
+#                  tree each commit writes, and must be all there or all not;
+#                  rootfew, a name out of the root's own table, which goes
 #          dir     a file moves from a subdirectory of A to a directory
 #                  elsewhere, and A is fsynced: the media has the new name
 #                  (xfstests generic/335)
@@ -193,6 +197,39 @@ G
 	[ "$n" -gt 0 ] || void="no inode of the step share lay in the held block"
 	whole "$IMG.cut" "share"
 	$SSH "$GUEST_SSH" 'i=0; while pidof xfs_io > /dev/null; do [ $i -lt 60 ] || exit 1; sleep 1; i=$((i+1)); done' || cnr "the held seek did not end"
+	# the root's table holds a few names beside the index itself: one taken out of it goes to the media with its group
+	step rootfew <<'G'
+P=/sys/module/hammer2/parameters
+mkdir rf && echo a > rf/f && echo b > rootfew && sync -f . || exit 1
+n=$(cat $P/root_left 2> /dev/null); rm rootfew && chmod 600 rf/f && sync rf/f; r=$?
+echo "left $(($(cat $P/root_left 2> /dev/null) - n))"; echo "rc $r"
+G
+	check "rootfew: the fsync answers 0" "$rc" "exit $rc"
+	sed -n 's/^left .*/  read  rootfew: commits that left the names: &/p' "$W/step"
+	whole "$IMG.cut" "rootfew"
+	# and a root with many: what changed there has nothing to do with a file elsewhere, and waits
+	step root <<'G'
+P=/sys/module/hammer2/parameters
+mkdir root.else && echo a > root.else/f && for i in $(seq 60); do echo $i > rootold$i || exit 1; done && sync -f . || exit 1
+n=$(cat $P/root_left 2> /dev/null)
+for i in $(seq 200); do echo $i > rootnew$i || exit 1; done
+rm rootold1 rootold2 && mv rootold3 rootnew.3 && mkdir rootnew.d && echo x > rootnew.d/x && mv rootold4 rootnew.d/rootmoved && ln rootold5 rootnew.5 || exit 1
+chmod 600 root.else/f && sync root.else/f; r=$?
+echo "left $(($(cat $P/root_left 2> /dev/null) - n))"; echo "rc $r"
+G
+	check "root: the fsync answers 0" "$rc" "exit $rc"
+	sed -n 's/^left .*/  read  root: commits that left the names: &/p' "$W/step"
+	whole "$IMG.cut" "root"
+	"$SHOW" -v show "$IMG.cut" > "$W/show" 2>/dev/null
+	n=$(grep -c 'filename "rootold' "$W/show"); m=$(grep -c 'filename "root\(new\|moved\)' "$W/show")
+	echo "  read  root: $n old name(s), $m new"
+	case $n.$m in 60.0|56.204) s=0 ;; *) s=1 ;; esac
+	check "root: the change of the root is there whole or not at all" $s "$n old names of 60 or 56, $m new of 0 or 204"
+	step rootafter <<'G'
+ls /mnt/r > /dev/null; sync -f .; echo "rc $?"
+G
+	check "rootafter: a sync answers 0" "$rc" "exit $rc"
+	whole "$IMG.cut" "rootafter"
 	step tree <<'G'
 mkdir -p p/X/W/Z/Y q && echo d > p/X/W/keep && sync -f . || exit 1
 mv p/X/W/Z q/Z && mv p/X q/Z/Y/X || exit 1

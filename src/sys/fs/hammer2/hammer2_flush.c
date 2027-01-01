@@ -1329,8 +1329,11 @@ hammer2_flush_recurse(hammer2_chain_t *child, void *data)
 	if ((parent->bref.flags & HAMMER2_BREF_FLAG_PFSROOT) &&
 	    (child->flags & HAMMER2_CHAIN_DESTROY) == 0 &&
 	    parent->bref.type == HAMMER2_BREF_TYPE_INODE &&
-	    (info->flags & HAMMER2_FLUSH_FSSYNC) == 0)
-		if ((child->bref.key & HAMMER2_DIRHASH_VISIBLE) == 0) {
+	    (info->flags & (HAMMER2_FLUSH_FSSYNC | HAMMER2_FLUSH_NAMES_STOP)) !=
+	    HAMMER2_FLUSH_FSSYNC)
+		/* XXX Linux: and the other way round, for hammer2_sync_root_leave() */
+		if (!(child->bref.key & HAMMER2_DIRHASH_VISIBLE) ==
+		    !(info->flags & HAMMER2_FLUSH_FSSYNC)) {
 			if (child->flags & HAMMER2_CHAIN_FLUSH_MASK)
 				hammer2_chain_setflush(parent);
 			goto done;
@@ -1559,6 +1562,8 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 		xflags |= HAMMER2_FLUSH_INODE_STOP;
 	if (xop->head.flags & HAMMER2_XOP_FSSYNC)
 		xflags |= HAMMER2_FLUSH_FSSYNC;
+	if (xop->head.flags & HAMMER2_XOP_NAMES_STOP)	/* Linux */
+		xflags |= HAMMER2_FLUSH_NAMES_STOP;
 
 	/* Flush core chains. */
 	ip = xop->head.ip1;
@@ -1577,6 +1582,8 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 			 */
 			if (chain->parent)
 				hammer2_chain_setflush(chain->parent);
+			if (ip == pmp->iroot && (xflags & HAMMER2_FLUSH_FSSYNC) == 0)
+				WRITE_ONCE(pmp->root_names, 1);	/* Linux */
 			error = hammer2_flush(chain, xflags);
 			total_error |= error; /* XXX was dropped */
 

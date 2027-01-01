@@ -61,7 +61,7 @@ static int hammer2_sync_filesystem(struct super_block *);	/* Linux */
 static void hammer2_sync_work(struct work_struct *);	/* Linux */
 static void hammer2_save_work(struct work_struct *);	/* Linux */
 static void hammer2_sync_writers_fn(struct work_struct *);	/* Linux */
-static void hammer2_index_flush(hammer2_pfs_t *, hammer2_chain_t *);	/* Linux */
+static void hammer2_index_flush(hammer2_pfs_t *, hammer2_chain_t *, bool);	/* Linux */
 #define HAMMER2_SYNC_BATCH	2048	/* Linux: inodes of one commit for room */
 #define HAMMER2_SYNC_ASK	8192	/* files queued when a writer asks */
 #define HAMMER2_SYNC_AHEAD	(SZ_64M >> PAGE_SHIFT)	/* pages ahead of an asked round */
@@ -387,6 +387,9 @@ module_param_named(sync_sends, hammer2_sync_sends, ulong, 0444);
 /* Linux: times tasks shared hammer2_index_flush(), the PFS root's and a directory's */
 unsigned long hammer2_index_flushes[2];
 module_param_array_named(index_flushes, hammer2_index_flushes, ulong, NULL, 0444);
+/* and the commits that left the PFS root's names behind */
+unsigned long hammer2_root_left;
+module_param_named(root_left, hammer2_root_left, ulong, 0444);
 /*
  * Linux: a hold in a write, once, past the lock its timestamp takes and
  * ahead of its folio, so its data can land while a sync holds the inode.
@@ -5331,7 +5334,8 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		}
 		if (ip->meta.type == HAMMER2_OBJTYPE_DIRECTORY &&
 		    ip != pmp->iroot && ip->cluster.nchains == 1)	/* Linux */
-			hammer2_index_flush(pmp, ip->cluster.array[0].chain);
+			hammer2_index_flush(pmp, ip->cluster.array[0].chain,
+			    false);
 
 		/*
 		 * Because I kinda messed up the design and index the inodes
@@ -5359,10 +5363,12 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		}
 		owed |= hammer2_inode_chain_sync(ip);
 
-		if (ip == pmp->iroot)
+		if (ip == pmp->iroot) {
 			owed |= hammer2_inode_chain_flush(ip,
 			    HAMMER2_XOP_INODE_STOP);
-		else
+			if (owed == 0)
+				WRITE_ONCE(pmp->root_names, 0);	/* Linux */
+		} else
 			owed |= hammer2_inode_chain_flush(ip,
 			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC);
 flushed:
@@ -5598,7 +5604,7 @@ hammer2_index_above(hammer2_chain_t *parent)
 /* Add the index blocks right below (parent) that have something to flush. */
 static int
 hammer2_index_flush_below(struct hammer2_index_flush *w,
-    hammer2_chain_t *parent)
+    hammer2_chain_t *parent, bool leave)
 {
 	hammer2_chain_t *chain;
 	int n = w->n;
@@ -5609,7 +5615,9 @@ hammer2_index_flush_below(struct hammer2_index_flush *w,
 	if (parent->core.chain_count <= HAMMER2_INDEX_MAX - n)
 		RB_FOREACH(chain, hammer2_chain_tree, &parent->core.rbtree)
 			if (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
-			    (chain->flags & HAMMER2_CHAIN_FLUSH_MASK)) {
+			    (chain->flags & HAMMER2_CHAIN_FLUSH_MASK) &&
+			    !(leave && (chain->bref.key &
+			    HAMMER2_DIRHASH_VISIBLE))) {
 				hammer2_chain_ref(chain);
 				w->chains[n++] = chain;
 			}
@@ -5619,8 +5627,9 @@ hammer2_index_flush_below(struct hammer2_index_flush *w,
 	return (w->n - n);
 }
 
+/* (leave) is for the PFS root, see hammer2_sync_root_leave(). */
 static void
-hammer2_index_flush(hammer2_pfs_t *pmp, hammer2_chain_t *root)
+hammer2_index_flush(hammer2_pfs_t *pmp, hammer2_chain_t *root, bool leave)
 {
 	struct hammer2_index_flush *w;
 	hammer2_chain_t *chain;
@@ -5649,10 +5658,10 @@ hammer2_index_flush(hammer2_pfs_t *pmp, hammer2_chain_t *root)
 		goto done;
 	atomic_set(&w->next, 0);
 	w->n = 0;
-	hammer2_index_flush_below(w, root);
+	hammer2_index_flush_below(w, root, leave);
 	for (i = 0; i < w->n; ) {	/* down to the lowest */
 		chain = w->chains[i];
-		if (hammer2_index_flush_below(w, chain)) {
+		if (hammer2_index_flush_below(w, chain, false)) {
 			w->chains[i] = w->chains[--w->n];
 			hammer2_chain_drop(chain);
 		} else {
@@ -5840,6 +5849,23 @@ hammer2_sync_whole(hammer2_pfs_t *pmp)
 }
 
 /*
+ * Linux: whether the changed names of the PFS root stay out of this commit,
+ * with the inodes of the root's group, as another directory's do.  They hang
+ * in the same tree as the index of every inode, which each commit writes, so
+ * a save anywhere took the root's group with it: 1,200 new files for one
+ * line of a log.  The key ranges of names and index part right below the
+ * root, and the flush leaves the names' side alone.  The root's own table is
+ * what goes to the media, so a name taken out of that one, or put into it by
+ * a flush that is not a sync's, has to go with its group (root_names).
+ * (ip) is the root, locked, with a change no sync has taken (SIDEQ).
+ */
+static bool
+hammer2_sync_root_leave(hammer2_pfs_t *pmp)
+{
+	return (READ_ONCE(pmp->root_names) == 0 && !hammer2_sync_whole(pmp));
+}
+
+/*
  * Sync a PFS.  Upstream's hammer2_vfs_sync_pmp() as the FreeBSD port
  * carries it, with the vnode calls translated and nothing else moved:
  *
@@ -5872,6 +5898,7 @@ hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor)
 	hammer2_dev_t *hmp;	/* Linux */
 	int roothold = 0, rootfree = 0;	/* XXX */
 	u_int failed, written;	/* Linux */
+	bool leave = false;	/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)
 	unsigned long restarts = 0, rootrestarts = 0;
 	ktime_t holdstart = 0;
@@ -6058,6 +6085,13 @@ restart:
 			hammer2_spin_unex(&pmp->list_spin);
 			hammer2_inode_drop(ip);		/* the syncq's ref */
 		} else if ((ip->flags & HAMMER2_INODE_SIDEQ) &&
+		    hammer2_sync_root_leave(pmp)) {		/* Linux */
+			leave = true;
+			hammer2_spin_unex(&pmp->list_spin);
+#if defined(HAMMER2_LOCKDEBUG)
+			++hammer2_root_left;
+#endif
+		} else if ((ip->flags & HAMMER2_INODE_SIDEQ) &&
 		    HAMMER2_ROOTSYNC_MODE != 0) {
 			depend = ip->depend;
 			if (rootfree++ >= HAMMER2_ROOTSYNC_FREE) {
@@ -6085,10 +6119,12 @@ restart:
 		} else {
 			hammer2_spin_unex(&pmp->list_spin);
 		}
-		hammer2_sync_error(pmp, ip,
-		    hammer2_inode_chain_sync(ip));	/* Linux */
+		if (!leave)	/* Linux */
+			hammer2_sync_error(pmp, ip,
+			    hammer2_inode_chain_sync(ip));	/* Linux */
 		if (ip->cluster.nchains == 1 && !READ_ONCE(pmp->sync_short))
-			hammer2_index_flush(pmp, ip->cluster.array[0].chain);
+			hammer2_index_flush(pmp, ip->cluster.array[0].chain,
+			    leave);
 		/*
 		 * XXX Linux: on one local element the volume step runs with
 		 * the root unlocked.  It waits for the device, and every
@@ -6122,7 +6158,10 @@ restart:
 		} else {
 			hammer2_sync_error(pmp, ip,
 			    hammer2_inode_chain_flush(ip,
-			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC));
+			    HAMMER2_XOP_INODE_STOP | HAMMER2_XOP_FSSYNC |
+			    (leave ? HAMMER2_XOP_NAMES_STOP : 0)));
+			if (!leave)	/* Linux: the table is as its group's sync left it */
+				WRITE_ONCE(pmp->root_names, 0);
 			hammer2_mtx_unlock(&ip->lock);
 			hammer2_sync_error(pmp, ip,
 			    hammer2_inode_chain_flush(ip, HAMMER2_XOP_VOLHDR));

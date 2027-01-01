@@ -739,6 +739,7 @@ typedef struct hammer2_ahead {
 #define HAMMER2_FLUSH_ALL		0x0002
 #define HAMMER2_FLUSH_INODE_STOP	0x0004	/* stop at sub-inode */
 #define HAMMER2_FLUSH_FSSYNC		0x0008	/* part of filesystem sync */
+#define HAMMER2_FLUSH_NAMES_STOP	0x0010	/* Linux: not the PFS root's names */
 
 /*
  * Support structure for dedup heuristic.
@@ -1079,6 +1080,7 @@ union hammer2_xop {
 #define HAMMER2_XOP_FSSYNC		0x00000010
 #define HAMMER2_XOP_ORDERHOLD		0x00000020	/* Linux: frontend releases */
 #define HAMMER2_XOP_ORDERED		0x00000040	/* Linux: frontend holds it */
+#define HAMMER2_XOP_NAMES_STOP		0x00000080	/* Linux: HAMMER2_FLUSH_NAMES_STOP */
 
 /*
  * Block device management structure.
@@ -1633,6 +1635,7 @@ struct hammer2_pfs {
 	long			sideq_count;	/* total inodes on depq */
 	long			sync_owed;	/* Linux: inodes the last sync could not write for want of room */
 	int			sync_short;	/* Linux: that sync, or an unmount's, commits nothing */
+	int			root_names;	/* Linux: the root's own table has lost or gained a name since the last sync of its group */
 	struct hammer2_savelog	*savelog;	/* Linux: the device's, hammer2_savelog.c */
 	struct rw_semaphore	save_gate;	/* Linux: a commit of this PFS, or savers */
 	uint64_t		save_base;	/* Linux: what a record lies on, 0 not known */
@@ -1781,6 +1784,7 @@ extern unsigned int hammer2_writers_hold_ms;	/* Linux */
 extern unsigned int hammer2_ahead_hold_ms;	/* Linux */
 extern unsigned long hammer2_sync_sends;	/* Linux */
 extern unsigned long hammer2_index_flushes[2];	/* Linux */
+extern unsigned long hammer2_root_left;	/* Linux */
 extern unsigned int hammer2_write_hold_ms;	/* Linux */
 extern unsigned int hammer2_noname_hold_ms;	/* Linux */
 extern unsigned int hammer2_blockdirty_hold_ms;	/* Linux */
