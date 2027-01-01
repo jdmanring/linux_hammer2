@@ -357,7 +357,7 @@ through NULL after each of its three.
 - DragonFly and FreeBSD carry the same line.
 
 `printf` and `tsleep` shimmed; and the scan's lookups ask for the index
-blocks ahead of it
+blocks and the inodes ahead of it
 
 ## `hammer2_chain.c`
 

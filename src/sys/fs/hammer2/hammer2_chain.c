@@ -2781,10 +2781,11 @@ hammer2_chain_repchange(hammer2_chain_t *parent, hammer2_chain_t *chain)
  * stands.
  *
  * With "one" the caller looks up a single key, an inode of a directory just
- * listed.  The entries after it are inodes made next, by whom ever.  Who made
- * this one filled a segment of its own (hammer2_ahead_t), so what follows on
- * the disk in that segment is read, as one request, and half of it again once
- * the walk is half way through.
+ * listed, or is the bulkfree scan at an inode, whose index block names two
+ * blocks of them.  The entries after it are inodes made next, by whom ever.
+ * Who made this one filled a segment of its own (hammer2_ahead_t), so what
+ * follows on the disk in that segment is read, as one request, and half of it
+ * again once the walk is half way through.
  */
 #define HAMMER2_SCAN_AHEAD	16
 
@@ -3533,7 +3534,7 @@ again:
 			if (flags & HAMMER2_LOOKUP_AHEAD)	/* Linux */
 				hammer2_chain_ahead(parent, base,
 				    bref_ptr - base, count, HAMMER2_KEY_MAX,
-				    false);
+				    bref->type == HAMMER2_BREF_TYPE_INODE);
 			chain = hammer2_chain_get(parent, generation, bref,
 			    how);
 			if (chain == NULL)
