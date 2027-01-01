@@ -390,6 +390,9 @@ module_param_array_named(index_flushes, hammer2_index_flushes, ulong, NULL, 0444
 /* and the commits that left the PFS root's names behind */
 unsigned long hammer2_root_left;
 module_param_named(root_left, hammer2_root_left, ulong, 0444);
+/* and those a saver joined under way */
+unsigned long hammer2_sync_joined;
+module_param_named(sync_joined, hammer2_sync_joined, ulong, 0444);
 /*
  * Linux: a hold in a write, once, past the lock its timestamp takes and
  * ahead of its folio, so its data can land while a sync holds the inode.
@@ -5793,6 +5796,21 @@ hammer2_sync_mark(hammer2_pfs_t *pmp, hammer2_inode_t *ip, long max)
 	return (n);
 }
 
+/* Linux: whether a group is marked; those stand first. */
+static bool
+hammer2_sync_marked(hammer2_pfs_t *pmp)
+{
+	hammer2_depend_t *depend;
+	bool marked;
+
+	hammer2_spin_ex(&pmp->list_spin);
+	depend = TAILQ_FIRST(&pmp->depq);
+	marked = depend && depend->pass2;
+	hammer2_spin_unex(&pmp->list_spin);
+
+	return (marked);
+}
+
 static inline void
 hammer2_inode_syncq_locked(hammer2_inode_t *ip)
 {
@@ -6013,6 +6031,16 @@ restart:
 		++restarts;
 #endif
 		goto restart;
+	}
+	/* Linux: the savers that came during the walk, see there */
+	if (READ_ONCE(pmp->fsync_closes) == current) {
+		dorestart = !hammer2_fsync_close(pmp);
+		if (!dorestart || hammer2_sync_marked(pmp)) {
+#if defined(HAMMER2_LOCKDEBUG)
+			++hammer2_sync_joined;
+#endif
+			goto restart;
+		}
 	}
 	debug_hprintf("FILESYSTEM SYNC STAGE 2 BEGIN\n");
 

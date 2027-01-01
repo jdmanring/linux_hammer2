@@ -2574,12 +2574,38 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 }
 
 /*
+ * Linux: close the running commit to newcomers and say whether one of them wants all
+ * of the PFS.  The sync calls it once its first walk over the changed inodes
+ * is done, and walks again over what joined since (hammer2_vfs_sync_pmp()).
+ * Savers that wait for each commit come back together, just after the first of
+ * them began the next: closed at its start, every other one was half of them.
+ * (fsync_closes) is the leader.
+ */
+int
+hammer2_fsync_close(hammer2_pfs_t *pmp)
+{
+	int all;
+
+	hammer2_spin_ex(&pmp->fsync_spin);
+	pmp->fsync_covered = atomic64_read(&pmp->fsync_ticket);
+	all = pmp->fsync_all;
+	pmp->fsync_all = 0;
+	pmp->fsync_led = 0;
+	++pmp->fsync_next;
+	WRITE_ONCE(pmp->fsync_closes, NULL);
+	hammer2_spin_unex(&pmp->fsync_spin);
+
+	return (all);
+}
+
+/*
  * Linux: the commit fsync(2) runs, shared between concurrent callers.  A
  * caller takes a ticket once its own data is written and its inode queued,
  * and the same step joins the next commit, which the first to join leads.
- * The leader waits for the running commit, closes its own to newcomers and
- * runs the sync: every ticket up to then belongs to an inode queued and
- * marked before the sync began, so the sync commits it.
+ * The leader waits for the running commit and runs the sync, which closes the
+ * commit to newcomers after its first walk over the changed inodes and then
+ * walks over those marked meanwhile: every ticket up to there belongs to an
+ * inode queued and marked before the second walk, so the sync commits it.
  * Without this each fsync ran its own sync behind the others, and sixteen
  * writers committed no faster than one.  The others sleep until their
  * commit has ended, on a queue the callers of the one after it do not
@@ -2611,7 +2637,7 @@ int
 hammer2_fsync_commit(hammer2_pfs_t *pmp, int how, uint64_t *ticketp)
 {
 	hammer2_dev_t *hmp;
-	uint64_t ticket = 0, covered;
+	uint64_t ticket = 0;
 	unsigned int commit;
 	int error = 0, hint = 0, all, leader;
 
@@ -2648,22 +2674,22 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp, int how, uint64_t *ticketp)
 	wait_event(pmp->fsync_lead, hammer2_fsync_ended(pmp, commit - 1));
 	hammer2_lk_ex(&pmp->fsync_lock);
 	hammer2_spin_ex(&pmp->fsync_spin);
-	covered = atomic64_read(&pmp->fsync_ticket);
 	all = pmp->fsync_all;
 	pmp->fsync_all = 0;
-	pmp->fsync_led = 0;
-	++pmp->fsync_next;
 	hammer2_spin_unex(&pmp->fsync_spin);
+	WRITE_ONCE(pmp->fsync_closes, current);
 
 	if (!hammer2_pfs_in_error(pmp))
 		error = hammer2_vfs_errno(hammer2_vfs_sync_pmp(pmp,
 		    all ? MNT_WAIT : MNT_MARKED));
+	if (pmp->fsync_closes)		/* no sync ran */
+		hammer2_fsync_close(pmp);
 	if (error == 0)
 		error = hammer2_vfs_sync_devs(pmp);
 	if (hammer2_pfs_in_error(pmp))
 		error = -EIO;
 	if (error == 0)
-		atomic64_set(&pmp->fsync_done, covered);
+		atomic64_set(&pmp->fsync_done, pmp->fsync_covered);
 	hammer2_lk_unlock(&pmp->fsync_lock);
 	smp_store_release(&pmp->fsync_ended, commit); /* hammer2_fsync_ended() */
 	wake_up(&pmp->fsync_lead);
@@ -2745,7 +2771,7 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	/* Linux: the blocks are named; the commit waits for the device */
 	error1 = hammer2_inode_writeback(inode, start, end);
 	/* one that has to wait for another's commit waits for its data first */
-	if (!hammer2_fsync_ended(ip->pmp, READ_ONCE(ip->pmp->fsync_next) - 1))
+	if (hammer2_fsync_running(ip->pmp))
 		filemap_fdatawait_range_keep_errors(inode->i_mapping, start,
 		    end);
 	error2 = file_check_and_advance_wb_err(file);
@@ -2764,8 +2790,7 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	 * failure to this file the same way.  Only while another one runs,
 	 * which this call could but wait for, is it done here, beside it.
 	 */
-	if (!hammer2_fsync_ended(ip->pmp,
-	    READ_ONCE(ip->pmp->fsync_next) - 1)) {
+	if (hammer2_fsync_running(ip->pmp)) {
 		if (error1 == 0 && (ip->flags &
 		    (HAMMER2_INODE_RESIZED | HAMMER2_INODE_MODIFIED)))
 			error1 = hammer2_sync_error(ip->pmp, ip,
