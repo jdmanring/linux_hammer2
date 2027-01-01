@@ -41059,3 +41059,27 @@ the slave's exemption and `growfs`; no line changed for it (`speed/r194/copy/rev
 **Taken back on the way.** Most of the ideas timed for this version did not stay, and those left no trace in the source. One did:
 `5052966b` removes the first way to let savers share a commit because on a quiet host it gained nothing (`p8-notes/speed/r195/save/many2.out`).
 Its second form waits for as many savers as the last commit had. Without it 8 savers take 25.6 % longer and 32 savers 18.4 % (set `g6`).
+
+**Two faults of the versions before this one.** Both are in DragonFly and the three ports by reading.
+
+- *Old memory reached the disk.* The first piece allocated in a 64 KiB block had the whole block written, uncleared. A guest whose
+  memory had been filled with a marker held 6,144 lines of it on the volume after 3,200 small files, and ext4 none
+  (`p8-notes/speed/r194/n202/h2.out`, `ext4.out`); with `e234481e` there are none (`ba202.out`). `script/stale-memory.sh` is the test, and it
+  refuses a kernel that clears the memory it hands out, as the debug one does.
+- *The `emerg` mount option did nothing* (`86aa5c8a`). `refused-writes.sh` changes an inode under it and reads its place from the disk
+  (`p8-notes/refused/par/emergctl.out` without the change, `emerg.out` with it).
+
+**Two faults of this version's own, found by its closing runs** and in no published version.
+
+- *A flush left changed blocks out.* `f4517e6c` sends a flush to the one child that a block has noted. A second flush among the same children
+  found the note taken and went to what the first had put back. The debug build's own check named it in a run of `cluster-sync.sh`.
+  With 2 ms held at each index block the run fails that check and no other, 1 of 67, and `eaf06098` passes all 67
+  (`p8-notes/walk/run/walkold-e18e0512.out`, `walknew-e18e0512.out`).
+- *A save in the log was lost by an unmount.* With `savelog` a page that found no room was given up while its record was the only copy. Three syncs
+  of the unmount rightly committed nothing. It then forgot the files it owed, and the device's last flush committed and so ended the record: the file
+  had its old bytes though `fsync` had answered 0. `small-blocks.sh` under `H2_MORE=savelog,pagesums` fails 2 of 23 checks without the change and none with
+  it, on debug and KASAN (`p8-notes/refused/par/lf-small-more-ctl.out`, `lg-small-more.out`, `lgk-small-more.out`). The first form of the fix also stopped the
+  volume where a later sync would have found room, and was narrowed to a page that was given up.
+
+Each was reviewed by a reader who had not written it (`p8-notes/batch194/review-walk.md`, `review-log.md`). The second review asked that the volume stop
+only when its last PFS is unmounted. It does not, since by reading (`hammer2_flush_core()`) a commit of any other PFS takes an unmounted one's changes along and ends the record too.
