@@ -54,7 +54,7 @@ is no longer true, please report it: that is a bug.
 
 | file | lines | origin |
 |---|---|---|
-| `hammer2.h` | 2943 | DragonFly, in the FreeBSD port's shape: the types that face the OS are rewritten, and the port's own state (the partial commit, the synchronization pass, the lease) is added. [Differences](PORT_DIFFERENCES.md). |
+| `hammer2.h` | 2945 | DragonFly, in the FreeBSD port's shape: the types that face the OS are rewritten, and the port's own state (the partial commit, the synchronization pass, the lease) is added. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_disk.h` | 1350 | DragonFly, carried; `struct uuid` defined locally, and the `LNK_VOLCONF` section the FreeBSD port deleted carried back for `hammer2_iocom.c`, the `copyinfo[]` array taking the 32768 bytes the port had kept as reserved |
 | `hammer2_ioctl.h` | 290 | DragonFly, carried; `<linux/ioctl.h>`, `HAMMER2_MAXPATHLEN` pinned; `HAMMER2IOC_RECLUSTER` restored for the message core, and the six remote ioctls with `hammer2_ioc_remote_t` as upstream declares them, for stage 2b of the cluster protocol note; and the cluster link's TLS inputs, `struct hammer2_link_tls`, which `RECLUSTER` takes from its reserved bytes, the file's one `XXX`, with stage 5.5's pairs binding each key to the cluster ids its link may carry and an assertion that the argument keeps upstream's 256 bytes |
 | `hammer2_admin.c` | 1530 | FreeBSD port, carried, with marked changes in how answers of several masters are collected. [Differences](PORT_DIFFERENCES.md). |
@@ -65,7 +65,7 @@ is no longer true, please report it: that is a bug.
 | `hammer2_chain.c` | 6889 | FreeBSD port, carried byte for byte but the marked lines, most of them what happens after a failure that upstream answers with a panic. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_flush.c` | 1854 | FreeBSD port, carried; the device flush and the volume header write are the port's. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_cluster.c` | 581 | FreeBSD port, with the quorum of `hammer2_cluster_check()` restored from DragonFly. [Differences](PORT_DIFFERENCES.md). |
-| `hammer2_synchro.c` | 5544 | DragonFly, carried, with the most marked lines of any file: the pass that works from a snapshot, its pruning and audit, and the lease's part in it. [Differences](PORT_DIFFERENCES.md). |
+| `hammer2_synchro.c` | 5548 | DragonFly, carried, with the most marked lines of any file: the pass that works from a snapshot, its pruning and audit, and the lease's part in it. [Differences](PORT_DIFFERENCES.md). |
 | `kern_dmsg.c` | 2340 | DragonFly's `sys/kern/kern_dmsg.c`, the message core, carried whole with marked lines. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_iocom.c` | 1211 | DragonFly, carried, with the link's admission and the cluster protocol's first two stages added. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_msgops.c` | 81 | DragonFly, carried whole but for the include block; its two functions have no caller upstream either |
@@ -73,7 +73,7 @@ is no longer true, please report it: that is a bug.
 | `hammer2_ccms.h` | 183 | DragonFly, carried; the `<sys/...>` includes dropped for this port's single `"hammer2.h"`, the guard renamed, and the `#ifdef _KERNEL` wrapper around the API dropped, there being no such split here |
 | `hammer2_subr.c` | 458 | FreeBSD port, carried; the timestamp, the signal check and the two `timespec64` signatures are marked `XXX` in place, and `hammer2_getnewfsid()` is not carried |
 | `hammer2_inode.c` | 2991 | FreeBSD port, carried; `hammer2_igetv()` is this port's, on `iget5_locked()`. [Differences](PORT_DIFFERENCES.md). |
-| `hammer2_vfsops.c` | 7398 | FreeBSD port, with DragonFly's synchronization threads restored; the mount, the options and the sync are written for Linux. [Differences](PORT_DIFFERENCES.md). |
+| `hammer2_vfsops.c` | 7403 | FreeBSD port, with DragonFly's synchronization threads restored; the mount, the options and the sync are written for Linux. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_strategy.c` | 5056 | this port's: reading and writing a file's blocks through the page cache, compression included. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_vnops.c` | 5692 | this port's: the inode, file and address space operations. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_ondisk.c` | 1108 | FreeBSD port; the volume-header verification half carried, the device half rewritten on `lookup_bdev()` and `bdev_file_open_by_path()`, and four functions not carried: `hammer2_lookup_device()` and the three GEOM access helpers |
@@ -81,7 +81,7 @@ is no longer true, please report it: that is a bug.
 | `hammer2_savelog.c` | 924 | this port's; the log for small saves behind `-o savelog`, which no BSD tree has: the record, the gate between savers and commits, and the replay. "The save log" in `doc/README.capabilities.md` |
 | `hammer2_mount.h` | 69 | FreeBSD port, carried, with DragonFly's `cluster_fd` restored; `hammer2_chain.c` includes it |
 | `hammer2_xxhash.h` | 344 | ours: the kernel's `xxh64()` under the core's `XXH64` name and HAMMER2's seed |
-| `hammer2_io.c` | 2689 | the block cache: hash and dedup halves carried, the OS half written on the page cache. [Differences](PORT_DIFFERENCES.md). |
+| `hammer2_io.c` | 2705 | the block cache: hash and dedup halves carried, the OS half written on the page cache. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_remote.c` | 7939 | this port's: the server and the client of an element on another host, and the lease. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_os.h` | 2295 | ours, the OS shim |
 | `hammer2_compat.h` | 225 | ours, kernel look-alikes; the BSD `vtype` enum and the `MNT_WAIT` pair, which no Linux header has |
