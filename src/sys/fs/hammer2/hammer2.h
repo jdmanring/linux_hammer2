@@ -529,15 +529,16 @@ struct hammer2_inode {
 	TAILQ_ENTRY(hammer2_inode) qentry;	/* SYNCQ/SIDEQ */
 	struct llist_node	solo;		/* Linux: SOLO */
 	int			solo_cpu;	/* Linux: whose list it is on */
+	unsigned int		flags;		/* for HAMMER2_INODE_xxx */
 	hammer2_depend_t	*depend;	/* non-NULL if SIDEQ */
 	/*
-	 * XXX Linux: upstream has these four after (meta).  A sync's walk of
-	 * its queue reads them beside the links: one cache line, not three.
+	 * XXX Linux: upstream has these three and (flags) after (meta).  A
+	 * sync's walk of its queue reads them beside the links: one cache
+	 * line, not three.
 	 */
 	hammer2_pfs_t		*pmp;		/* PFS mount */
 	struct inode		*vp;		/* Linux: was struct vnode * */
 	unsigned int		refs;		/* +vpref, +flushref */
-	unsigned int		flags;		/* for HAMMER2_INODE_xxx */
 	hammer2_depend_t	depend_static;	/* (in-place allocation) */
 	hammer2_mtx_t		lock;		/* inode lock */
 	/*
