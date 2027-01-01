@@ -162,6 +162,7 @@ struct hammer2_remote_req {
 	uint64_t		nbytes;		/* data sent in those feeds */
 	unsigned long		deadline;	/* the whole request's bound */
 	hammer2_tid_t		prune_tid;	/* Linux: a scanall's, long form */
+	hammer2_tid_t		have_tid;	/* Linux: a scanall's, its aux */
 	uint32_t		lease;		/* Linux: a lease command's answer */
 	uint32_t		hterm;		/* Linux: a snapshot's, its source's held term */
 	int			btime;		/* Linux: and its root has the source's */
@@ -691,7 +692,8 @@ hammer2_remote_feed(struct hammer2_remote_req *req, hammer2_chain_t *chain,
 	int nodata = req->idx == 6 &&
 	    (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT ||
 	    ((req->req.lookup_flags & HAMMER2_LOOKUP_NODATA) &&
-	    chain->bref.type == HAMMER2_BREF_TYPE_DATA));
+	    chain->bref.type == HAMMER2_BREF_TYPE_DATA) ||
+	    hammer2_scan_have(&chain->bref, req->have_tid));
 
 	if ((req->state->txcmd & DMSGF_CREATE) == 0)
 		cmd |= DMSGF_CREATE;
@@ -1477,6 +1479,12 @@ hammer2_remote_serve(struct work_struct *work)
 		if ((req->req.lookup_flags & HAMMER2_LOOKUP_NODATA) == 0)
 			xop->xop_scanall.lookup_flags |= HAMMER2_LOOKUP_ALWAYS;
 		xop->xop_scanall.prune_tid = hammer2_remote_prune_tid(req, pmp);
+		/* a peer before this field sends no aux, and is sent every block */
+		if (req->aux.aux_data &&
+		    req->aux.aux_size == sizeof(req->have_tid))
+			memcpy(&req->have_tid, req->aux.aux_data,
+			    sizeof(req->have_tid));
+		xop->xop_scanall.have_tid = req->have_tid;
 		xop->xop_scanall.limit = clamp_t(int, req->req.nmax, 0,
 		    HAMMER2_SCAN_LIMIT);
 		break;
@@ -1678,6 +1686,9 @@ static void hammer2_rframe_free_on(struct hammer2_rconn *, struct hammer2_rframe
 /* Linux: the feeds of a scan on their way or waiting to be taken, 4 MiB at most */
 #define HAMMER2_REMOTE_WINDOW	(4 * HAMMER2_XOPFIFO)
 
+/* Linux: what a scan asked ahead may feed, never more than its first window */
+#define HAMMER2_AHEAD_LIMIT	(HAMMER2_XOPFIFO * HAMMER2_SCAN_COST)
+
 /*
  * One request in flight, with two references: the caller's and the
  * transaction's, which the reply callback drops at the peer's DELETE, real
@@ -1707,6 +1718,8 @@ struct hammer2_rcall {
 	uint32_t		lease;		/* a lease command's answer (Linux) */
 	uint32_t		hterm;		/* a snapshot's source's held term (Linux) */
 	int			btime;		/* its root has the source's (Linux) */
+	hammer2_tid_t		prune_tid;	/* of a scan asked ahead (Linux) */
+	hammer2_tid_t		have_tid;	/* and its other threshold (Linux) */
 	uint64_t		hcut;		/* and the cut it was elected at (Linux) */
 };
 
@@ -2092,7 +2105,8 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	call->idx = idx;
 	call->refs = 2;		/* the caller's and the transaction's */
 	call->allowed = HAMMER2_XOPFIFO;
-	call->window = idx == 6 ? HAMMER2_REMOTE_WINDOW : HAMMER2_XOPFIFO;
+	call->window = idx == 6 && nmax != HAMMER2_AHEAD_LIMIT ?
+	    HAMMER2_REMOTE_WINDOW : HAMMER2_XOPFIFO;
 	INIT_LIST_HEAD(&call->frames);
 
 	/*
@@ -2337,7 +2351,8 @@ hammer2_rhandle_check(const hammer2_blockref_t *bref, const char *data,
 
 /*
  * The handle for a fed block: the one this block version already has, or
- * a new one, with the frame's data stashed on it for the first load.
+ * a new one, with the frame's data stashed on it for the first load.  Linux:
+ * a frame sent without its data leaves the load to ask for it.
  * Returns the handle number, or 0.
  */
 static uint32_t
@@ -2409,6 +2424,8 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 			}
 		}
 	}
+	if (f->data == NULL)
+		return (h->id);
 	spin_lock(&rc->hlock);
 	old = h->stash;		/* the same bytes, for a load not made yet */
 	h->stash = f->data;
@@ -2634,11 +2651,12 @@ hammer2_remote_in_range(int idx, const struct hammer2_rframe *f,
 static hammer2_chain_t *
 hammer2_remote_proxy(hammer2_dev_t *cdev, hammer2_pfs_t *pmp,
     struct hammer2_rframe *f, const struct uuid *clid, uint64_t parent_inum,
-    unsigned int level, int nodata, bool frozen)
+    unsigned int level, int nodata, hammer2_tid_t have_tid, bool frozen)
 {
 	hammer2_blockref_t bref = f->bref;
 	hammer2_chain_t *chain;
 	int radix = (int)(bref.data_off & HAMMER2_OFF_MASK_RADIX);
+	bool fed = f->data != NULL;	/* Linux */
 	uint32_t id = 0;
 
 	switch (bref.type) {
@@ -2680,6 +2698,14 @@ hammer2_remote_proxy(hammer2_dev_t *cdev, hammer2_pfs_t *pmp,
 		if (radix < HAMMER2_RADIX_MIN || radix > HAMMER2_PBUFRADIX)
 			return (NULL);
 		bref.data_off = radix;
+	} else if (f->error == 0 && hammer2_scan_have(&bref, have_tid)) {
+		/* Linux: a block this side should hold, loaded if it does not */
+		if (radix < HAMMER2_RADIX_MIN || radix > HAMMER2_PBUFRADIX)
+			return (NULL);
+		id = hammer2_rhandle_get(cdev, f, clid, parent_inum, false);
+		if (id == 0)
+			return (NULL);
+		bref.data_off = ((hammer2_off_t)id << HAMMER2_PBUFRADIX) | radix;
 	} else if (f->error == 0 && bref.type == HAMMER2_BREF_TYPE_INDIRECT) {
 		/*
 		 * Linux: lever 2, a range record, which the merge reads
@@ -2697,13 +2723,13 @@ hammer2_remote_proxy(hammer2_dev_t *cdev, hammer2_pfs_t *pmp,
 	chain = hammer2_chain_alloc(cdev, pmp, &bref);
 	if (chain)
 		hammer2_chain_lockdep_remote(&chain->lock, level);
-	if (chain && id)
+	if (chain && id && fed)
 		hammer2_chain_lock(chain, HAMMER2_RESOLVE_ALWAYS |
 		    HAMMER2_RESOLVE_SHARED);
 	else if (chain)
 		hammer2_chain_lock(chain, HAMMER2_RESOLVE_NEVER |
 		    HAMMER2_RESOLVE_SHARED);
-	if (id)
+	if (id && fed)
 		hammer2_rhandle_loaded(cdev->rconn, id);
 	if (chain && f->error)
 		chain->error = f->error;
@@ -2737,10 +2763,11 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 	hammer2_inode_t *iroot = pmp ? pmp->iroot : NULL;
 	hammer2_dev_t *cdev = NULL;
 	hammer2_chain_t *chain;
-	struct hammer2_rcall *call;
+	struct hammer2_rcall *call = NULL;
 	struct hammer2_rframe *f;
 	hammer2_key_t key_beg = 0, key_end = 0;
 	hammer2_tid_t prune_tid = 0;	/* Linux: lever 2 */
+	hammer2_tid_t have_tid = 0;	/* Linux: hammer2_scan_have() */
 	uint32_t lookup_flags = 0;
 	unsigned long deadline, t0 = jiffies;
 	const char *name = NULL;
@@ -2820,6 +2847,26 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 		    HAMMER2_REMOTE_LOOKUPF;
 		prune_tid = x->xop_scanall.prune_tid;	/* Linux */
 		nmax = x->xop_scanall.limit;		/* Linux */
+		have_tid = x->xop_scanall.have_tid;	/* Linux */
+		/* Linux: a small file's data is in its inode, which is here */
+		if ((ip1->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA) &&
+		    (lookup_flags & HAMMER2_LOOKUP_NODIRECT) && proxy &&
+		    READ_ONCE(pmp->pass_hold) &&
+		    !hammer2_rconn_dead(cdev->rconn)) {
+			hammer2_xop_feed(xop, NULL, clindex, 0);
+			goto done;
+		}
+		if (have_tid) {
+			name = (const char *)&have_tid;
+			name_len = sizeof(have_tid);
+		}
+		if (x->xop_scanall.ahead &&
+		    x->xop_scanall.ahead->cdev == cdev) {
+			call = x->xop_scanall.ahead;
+			x->xop_scanall.ahead = NULL;
+			prune_tid = call->prune_tid;
+			have_tid = call->have_tid;
+		}
 		break;
 	case 7:			/* lookup */
 		key_beg = x->xop_lookup.lhc;
@@ -2863,9 +2910,10 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 	onechain = idx != 1 && idx != 5 && idx != 6;
 
 	deadline = jiffies + msecs_to_jiffies(hammer2_remote_timeout_ms);
-	call = hammer2_rcall_start(cdev, idx, &pmp->pfs_clid, ip1->meta.inum,
-	    key_beg, key_end, lookup_flags, nmax, name, name_len, prune_tid,
-	    &error);
+	if (call == NULL)
+		call = hammer2_rcall_start(cdev, idx, &pmp->pfs_clid,
+		    ip1->meta.inum, key_beg, key_end, lookup_flags, nmax, name,
+		    name_len, prune_tid, &error);
 	if (call == NULL) {
 		hammer2_xop_feed(xop, NULL, clindex, hammer2_remote_end(error));
 		goto done;
@@ -2894,7 +2942,7 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 			chain = hammer2_remote_proxy(cdev, pmp, f,
 			    &pmp->pfs_clid, ip1->meta.inum, level,
 			    idx == 6 && (lookup_flags & HAMMER2_LOOKUP_NODATA),
-			    READ_ONCE(pmp->pass_hold) > 0);
+			    have_tid, READ_ONCE(pmp->pass_hold) > 0);
 		if (chain == NULL) {
 			pr_warn_ratelimited("hammer2: HM2 %s feed of type %d not a proxy\n",
 			    xop->desc->id, f->bref.type);
@@ -2980,6 +3028,46 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 done:
 	hammer2_remote_dev_drop(cdev);
 	return (1);
+}
+
+/*
+ * Linux: the scan that the pass will make of a file, asked for ahead, so that
+ * the small files of a pass do not each wait a round trip.  The peer answers
+ * in order and waits for room under its mount lock, so nothing is asked ahead
+ * that its first window cannot hold: a file of a few blocks, and a directory
+ * never, whose size does not say.  The call goes to the scan as
+ * hammer2_xop_scanall.ahead, or to hammer2_remote_ahead_end().
+ */
+struct hammer2_rcall *
+hammer2_remote_ahead(hammer2_inode_t *ip, hammer2_tid_t prune_tid,
+    hammer2_tid_t have_tid)
+{
+	hammer2_pfs_t *pmp = ip->pmp;
+	hammer2_dev_t *cdev = pmp->pfs_hmps[0];	/* the snapshot's only one */
+	struct hammer2_rcall *call;
+	int error;
+
+	if (ip->meta.type != HAMMER2_OBJTYPE_REGFILE ||
+	    (ip->meta.op_flags & HAMMER2_OPFLAG_DIRECTDATA) ||
+	    ip->meta.size + HAMMER2_PBUFSIZE > HAMMER2_AHEAD_LIMIT)
+		return (NULL);
+	call = hammer2_rcall_start(cdev, 6, &pmp->pfs_clid, ip->meta.inum,
+	    HAMMER2_KEY_MIN, HAMMER2_KEY_MAX, HAMMER2_LOOKUP_NODIRECT,
+	    HAMMER2_AHEAD_LIMIT,
+	    have_tid ? (const char *)&have_tid : NULL,
+	    have_tid ? sizeof(have_tid) : 0, prune_tid, &error);
+	if (call) {
+		call->prune_tid = prune_tid;
+		call->have_tid = have_tid;
+	}
+	return (call);
+}
+
+void
+hammer2_remote_ahead_end(struct hammer2_rcall *call)
+{
+	if (call)
+		hammer2_rcall_end(call);
 }
 
 /*
@@ -3204,7 +3292,7 @@ hammer2_remote_snapshot_take(hammer2_thread_t *thr, int clindex,
 			memcpy(&clid, &((const hammer2_inode_data_t *)f->data)->
 			    meta.pfs_clid, sizeof(clid));
 			chain = hammer2_remote_proxy(cdev, NULL, f, &clid, 1,
-			    1, 0, true);	/* a PFS root's level, hammer2_pfsalloc() */
+			    1, 0, 0, true);	/* a PFS root's level, hammer2_pfsalloc() */
 		}
 		hammer2_rframe_free_on(cdev->rconn, f);
 	}
@@ -6562,7 +6650,7 @@ hammer2_remote_root(hammer2_dev_t *cdev, struct hammer2_rcand *c)
 	while ((error = hammer2_rcall_next(call, deadline, &f)) == 0) {
 		if (chain == NULL && f->bref.type == HAMMER2_BREF_TYPE_INODE)
 			chain = hammer2_remote_proxy(cdev, NULL, f, &c->peer_id,
-			    1, 1, 0, false);	/* a PFS root's level, hammer2_pfsalloc() */
+			    1, 1, 0, 0, false);	/* a PFS root's level, hammer2_pfsalloc() */
 		hammer2_rframe_free_on(cdev->rconn, f);
 	}
 	if (error == HAMMER2_ERROR_EOF)

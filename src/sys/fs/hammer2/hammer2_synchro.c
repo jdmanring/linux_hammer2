@@ -63,11 +63,16 @@ typedef struct hammer2_deferred_ip {
 	 */
 	hammer2_key_t	inum;
 	hammer2_chain_t	*pin;
+	hammer2_chain_t	*src;		/* Linux: a peer's inode, its data held */
+	struct hammer2_rcall *ahead;	/* Linux: hammer2_remote_ahead() */
+	int		asked;		/* Linux: for it, once */
 } hammer2_deferred_ip_t;
 
 typedef struct hammer2_deferred_list {
 	hammer2_deferred_ip_t	*base;
 	int			count;
+	struct hammer2_rcall	*ahead;	/* Linux: of the entry being scanned */
+	int			slice;	/* Linux: hammer2_thread.audit_key's round */
 	/*
 	 * XXX Linux: set when an action on any key of this pass returned
 	 * non-zero, and read at every inode-root stamp.  The list is the one
@@ -527,10 +532,53 @@ hammer2_sync_resume_at(hammer2_deferred_list_t *list, hammer2_chain_t *chain,
 		    (long long)list->root_next, list->root_end);
 }
 
+/*
+ * Linux: holds the data of an inode of a peer's snapshot, which is asked for
+ * again at each lock once it has gone.  NULL for a local one.
+ */
+static hammer2_chain_t *
+hammer2_sync_hold_source(hammer2_chain_t *chain)
+{
+	if (chain == NULL || !hammer2_dev_is_conn(chain->hmp))
+		return (NULL);
+	hammer2_chain_lock(chain, HAMMER2_RESOLVE_ALWAYS |
+	    HAMMER2_RESOLVE_SHARED);
+	hammer2_chain_ref_hold(chain);
+	hammer2_chain_unlock(chain);
+	return (chain);
+}
+
+/* Linux: what an entry holds of the source, done with at its last scan. */
+static void
+hammer2_sync_defer_source(hammer2_deferred_ip_t *defer)
+{
+	hammer2_remote_ahead_end(defer->ahead);
+	defer->ahead = NULL;
+	if (defer->src)
+		hammer2_chain_drop_unhold(defer->src);
+	defer->src = NULL;
+}
+
+/* Linux: asks a peer ahead for the small files next on the list. */
+static void
+hammer2_sync_ahead(hammer2_deferred_list_t *list)
+{
+	hammer2_deferred_ip_t *defer = list->base->next;
+	int i;
+
+	for (i = 0; i < 32 && defer; ++i, defer = defer->next) {
+		if (defer->src && !defer->asked)
+			defer->ahead = hammer2_remote_ahead(defer->ip,
+			    list->prune_tid, defer->pin->bref.modify_tid);
+		defer->asked = 1;
+	}
+}
+
 /* Release a deferral of either kind. */
 static void
 hammer2_sync_defer_free(hammer2_deferred_ip_t *defer)
 {
+	hammer2_sync_defer_source(defer);	/* Linux */
 	if (defer->ip)
 		hammer2_inode_drop(defer->ip);
 	if (defer->pin)
@@ -548,6 +596,7 @@ static void
 hammer2_sync_defer_done(hammer2_deferred_list_t *list,
     hammer2_deferred_ip_t *defer)
 {
+	hammer2_sync_defer_source(defer);	/* Linux */
 	if (defer->ip) {
 		hammer2_inode_drop(defer->ip);
 		defer->ip = NULL;
@@ -945,7 +994,7 @@ hammer2_sync_pass(hammer2_thread_t *thr, hammer2_pfs_t *snap_pmp,
 
 next_key:	/* XXX Linux: 1b */
 	kbeg = list->narrow ? thr->narrow[!thr->narrow_rec][k] :
-	    HAMMER2_KEY_MIN;
+	    list->slice ? thr->audit_key : HAMMER2_KEY_MIN;
 	klast = list->narrow ? kbeg : HAMMER2_KEY_MAX;
 	list->root_beg = kbeg;
 	list->root_last = klast;
@@ -987,9 +1036,16 @@ next_key:	/* XXX Linux: 1b */
 				continue;
 			}
 			defer->scanned = 1;
+			if (!list->failed)	/* Linux */
+				hammer2_sync_ahead(list);
+			list->ahead = defer->ahead;
+			defer->ahead = NULL;
+			defer->asked = 1;
 			error = hammer2_sync_slaves(thr, defer->ip,
 			    defer->inum, defer->pin, list,
 			    (defer->ip == pmp->iroot));
+			hammer2_remote_ahead_end(list->ahead);	/* not scanned */
+			list->ahead = NULL;
 			if (error &&
 			    error != HAMMER2_ERROR_EAGAIN &&
 			    error != HAMMER2_ERROR_ENOENT) {
@@ -1792,6 +1848,7 @@ hammer2_sync_snap_remote(hammer2_thread_t *thr, int m, const char *name,
 static int
 hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 {
+	hammer2_chain_t *root_src;	/* Linux: see hammer2_sync_hold_source() */
 	hammer2_pfs_t *pmp = thr->pmp;
 	hammer2_pfs_t *snap_pmp = NULL;
 	hammer2_pfs_t *tgt;			/* Linux */
@@ -1810,6 +1867,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	int idx, m, n, error, derror, round, verified, idle;
 	int cn0, narrowed, detached;	/* XXX Linux: 1b */
 	int audit, auditing, whole, limit, diff;	/* XXX Linux: N8d */
+	int sliced = 0;		/* Linux: the last round was an audit's piece */
 	int replica, credit;			/* XXX Linux: 7b */
 	int withheld;				/* Linux: M1 */
 	uint32_t lterm;				/* XXX Linux: 7b, and lcut */
@@ -2367,6 +2425,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	}
 	pmp->tgt_touched = 1;	/* Linux: from here the pass writes */
 	hammer2_lk_unlock(&hammer2_mntlk);
+	root_src = hammer2_sync_hold_source(snap_pmp->iroot->cluster.array[0].chain);
 	if (hammer2_debug & 0x8000)
 		kprintf("syncsnap: pass clindex %d src %d tid %016llx\n",
 		    idx, m, (long long)root_tid);
@@ -2505,6 +2564,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			    "failed %d kept %d error %d\n",
 			    idx, round, list->acted, list->failed, list->kept,
 			    error);
+		sliced = list->slice;	/* Linux: later rounds are whole */
+		list->slice = 0;
 		if (thr->p3) {
 			/*
 			 * Linux: rule 2 compares at the cut, keep arms off, in
@@ -2575,6 +2636,7 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 			 */
 			list->prune_tid = 0;
 			list->narrow = 0;
+			list->slice = replica;	/* Linux */
 			auditing = 1;
 			limit = round + 1 + HAMMER2_SYNC_VERIFY_ROUNDS;
 #if defined(HAMMER2_LOCKDEBUG)
@@ -2628,7 +2690,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	}
 	list->narrow = 0;
 	thr->p3 = 0;			/* Linux: rule 2, a loop that erred in round 1 */
-	whole = (list->prune_tid == 0);	/* XXX Linux: N8d, the last round unpruned */
+	/* XXX Linux: N8d, the last round unpruned, and not a piece alone */
+	whole = (list->prune_tid == 0 && !sliced);
 	/*
 	 * XXX Linux: step 7b, choice (b) of doc/LEASE_PROTOCOL_DESIGN.md,
 	 * section 1.  On a lease replica a pruned verification records the
@@ -2885,13 +2948,12 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 		 * deleted as at an unpruned verification, ahead of the level
 		 * (M1, above).
 		 */
-		if (whole) {
+		if (whole || sliced)
 			thr->pruned_since = 0;
-			if (replica)
-				thr->whole_term = (uint64_t)lterm + 1;
-		} else {
+		else
 			++thr->pruned_since;
-		}
+		if (whole && replica)
+			thr->whole_term = (uint64_t)lterm + 1;
 		if (!whole) {
 			if (hammer2_debug & 0x8000) {
 				if (credit)	/* XXX Linux: step 7b */
@@ -2963,6 +3025,8 @@ hammer2_sync_pass_snap(hammer2_thread_t *thr, hammer2_deferred_list_t *list)
 	 * takes the lock, which then finds nothing of the name.
 	 */
 	hmp = snap_pmp->pfs_hmps[0];
+	if (root_src)
+		hammer2_chain_drop_unhold(root_src);
 	atomic_add_int(&snap_pmp->pass_hold, -1);
 	derror = hammer2_sync_pfs_delete(thr, hmp, name, 0);
 	if (derror && (hammer2_debug & 0x8000))
@@ -3083,6 +3147,7 @@ hammer2_primary_sync_thread(void *arg)
 	thr->lock_busy = 0;		/* Linux */
 	thr->pruned_since = 0;		/* XXX Linux: lever 2's audit */
 	thr->whole_term = 0;		/* XXX Linux: 7b */
+	thr->audit_key = HAMMER2_KEY_MIN;	/* Linux */
 	thr->hinted = 0;		/* Linux */
 	thr->born_done = 0;		/* Linux */
 	thr->commit_seen = errseq_sample(&thr->pmp->fsync_err);	/* Linux */
@@ -3492,6 +3557,24 @@ hammer2_sync_scan_collect(hammer2_xop_scanall_t *xop, hammer2_key_t last)
 }
 
 /*
+ * Linux: loads a block that the scan fed by its blockref alone
+ * (hammer2_scan_have()) and holds its data for the copy, which reads it with
+ * no lock.  Called with no chain of its kind locked, since the source's data
+ * and this element's are one lock class.
+ */
+static bool
+hammer2_sync_source(hammer2_chain_t *focus)
+{
+	if (focus->bref.type != HAMMER2_BREF_TYPE_DATA || focus->data)
+		return (false);
+	hammer2_chain_lock(focus, HAMMER2_RESOLVE_ALWAYS |
+	    HAMMER2_RESOLVE_SHARED);
+	hammer2_chain_ref_hold(focus);
+	hammer2_chain_unlock(focus);
+	return (true);
+}
+
+/*
  * XXX Linux: ip is the inode scanned, this PFS's on the live path and the
  * snapshot PFS's on a snapshot pass, and the source is read through its
  * cluster's XOPs either way.  On a snapshot pass the slave is no element of
@@ -3513,6 +3596,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 	hammer2_key_t key_next;
 	hammer2_tid_t sync_tid;
 	hammer2_tid_t slave_tid;	/* XXX Linux: this element's inode chain tid */
+	hammer2_tid_t have_tid;	/* Linux: see hammer2_scan_have() */
 	int needrescan;
 	int want_update;
 	int serror;		/* slave error */
@@ -3747,6 +3831,7 @@ hammer2_sync_slaves(hammer2_thread_t *thr, hammer2_inode_t *ip,
 	 */
 	t_fed = t_first = 0;
 	t_start = ktime_get_ns();
+	have_tid = snap && !isroot ? slave_tid : 0;	/* Linux */
 next_piece:
 	/*
 	 * The inode is left unlocked during the scan.  Issue a XOP
@@ -3772,6 +3857,9 @@ next_piece:
 	 * (doc/CLUSTER_PROTOCOL_DESIGN.md, "Lever 2 over the wire").
 	 */
 	xop->prune_tid = snap ? list->prune_tid : 0;
+	xop->have_tid = have_tid;	/* Linux */
+	xop->ahead = list->ahead;	/* Linux: the first piece's */
+	list->ahead = NULL;
 	/*
 	 * XXX Linux: the storage functions run inline to their end inside
 	 * the start (hammer2_admin.c), so the start's time is the feed's,
@@ -3779,6 +3867,8 @@ next_piece:
 	 */
 	hammer2_xop_start_except(&xop->head, &hammer2_scanall_desc,
 				 snap ? -1 : idx);	/* XXX Linux: see above */
+	hammer2_remote_ahead_end(xop->ahead);	/* Linux: its link has ended */
+	xop->ahead = NULL;
 	end = xop->key_end;	/* XXX Linux: the last key every element covered */
 	if (piece == 0)
 		t_fed = ktime_get_ns();
@@ -3925,6 +4015,14 @@ next_piece:
 		range = (focus != NULL &&
 		    focus->bref.type == HAMMER2_BREF_TYPE_INDIRECT);
 		acted = list->acted;	/* XXX Linux: see list->narrow */
+		/*
+		 * Linux: a block said to be here is not, as after a copy cut
+		 * short, whose flush raised the file's id past what it had.  The
+		 * next pieces come whole, or each block would be asked for.
+		 */
+		if (focus && n >= 0 && hammer2_scan_have(&focus->bref, have_tid) &&
+		    (n > 0 || chain->bref.modify_tid != focus->bref.modify_tid))
+			have_tid = 0;
 		kact = (n < 0 && chain) ? chain->bref.key :
 		    (focus ? focus->bref.key : 0);
 
@@ -4422,6 +4520,7 @@ next_piece:
 				defer->inum = nip->meta.inum;
 				defer->pin = chain;
 				hammer2_chain_ref(chain);
+				defer->src = hammer2_sync_hold_source(focus);	/* Linux */
 			} else {
 				KKASSERT(xop->head.cluster.array[idx].chain ==
 				    NULL);
@@ -4554,6 +4653,10 @@ nodefer:	/* XXX Linux: see the live deferral above */
 	 * more.  chain is NULL by exit 1.  A thread asked to stop ends the scan
 	 * interrupted, or an unmount would wait out a file of any length.
 	 */
+	if (exit_reason == 1 && rootcall && list->slice) {	/* Linux */
+		thr->audit_key = end < last ? end + 1 : HAMMER2_KEY_MIN;
+		last = end;
+	}
 	if (exit_reason == 1 && end < last) {
 		hammer2_chain_unlock(parent);
 		hammer2_chain_drop(parent);
@@ -4781,6 +4884,7 @@ hammer2_sync_insert(hammer2_thread_t *thr,
 	hammer2_chain_t *chain;
 	hammer2_key_t dummy;
 	int error;
+	bool held;		/* Linux */
 
 	/*
 	 * XXX Linux: the held-chain dump, at the site the 2026-10-12 lock
@@ -4849,6 +4953,7 @@ hammer2_sync_insert(hammer2_thread_t *thr,
 		*chainp = NULL;
 	}
 	hammer2_chain_unlock(*parentp);
+	held = hammer2_sync_source(focus);	/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)
 	hammer2_sync_collapse(*parentp, 2);	/* XXX Linux */
 #endif
@@ -4859,6 +4964,11 @@ hammer2_sync_insert(hammer2_thread_t *thr,
 	 */
 	if ((*parentp)->flags & HAMMER2_CHAIN_DELETED) {
 		error = HAMMER2_ERROR_EAGAIN;
+		chain = NULL;
+		goto failed;
+	}
+	if (held && focus->error) {	/* Linux: not to be had after all */
+		error = focus->error;
 		chain = NULL;
 		goto failed;
 	}
@@ -5034,6 +5144,8 @@ hammer2_sync_insert(hammer2_thread_t *thr,
 	}
 
 failed:
+	if (held)
+		hammer2_chain_drop_unhold(focus);	/* Linux */
 	if (chain)
 		hammer2_chain_unlock(chain);	/* unlock, leave ref */
 	*chainp = chain;			/* will be returned locked */
@@ -5214,6 +5326,7 @@ hammer2_sync_replace(hammer2_thread_t *thr,
 	uint8_t otype;
 	int nradix;
 	int error;
+	bool held;		/* Linux */
 
 #if HAMMER2_SYNCHRO_DEBUG
 	if (hammer2_debug & 1)
@@ -5224,8 +5337,9 @@ hammer2_sync_replace(hammer2_thread_t *thr,
 		focus->bref.type, focus->bref.key, mtid);
 #endif
 	hammer2_chain_unlock(chain);
+	held = hammer2_sync_source(focus);	/* Linux */
 	hammer2_chain_lock(chain, HAMMER2_RESOLVE_ALWAYS);
-	error = chain->error;
+	error = held && focus->error ? focus->error : chain->error;
 	/* XXX Linux: a data block's copy ahead of an inode's */
 	if (error == 0 && hammer2_sync_noroom(thr,
 	    focus->bref.type == HAMMER2_BREF_TYPE_DATA ? 6 : 4))
@@ -5368,6 +5482,8 @@ hammer2_sync_replace(hammer2_thread_t *thr,
 	}
 
 failed:
+	if (held)
+		hammer2_chain_drop_unhold(focus);	/* Linux */
 	hammer2_chain_unlock(chain);
 	hammer2_chain_lock(chain, HAMMER2_RESOLVE_SHARED |
 				  HAMMER2_RESOLVE_MAYBE);

@@ -865,8 +865,25 @@ struct hammer2_xop_scanall {
 	int			resolve_flags;
 	int			lookup_flags;
 	hammer2_tid_t		prune_tid;	/* XXX Linux: lever 2, 0 off */
+	hammer2_tid_t		have_tid;	/* Linux: see hammer2_scan_have() */
+	struct hammer2_rcall	*ahead;		/* Linux: the scan, asked already */
 	int			limit;	/* XXX Linux: bytes to feed, 0 for all */
 };
+
+/*
+ * Linux: whether a scan feeds this block by its blockref alone, since the
+ * reader's file was last brought up to have_tid and should hold it.  The
+ * reader compares ids as it does for a block fed whole, and loads the one it
+ * turns out to lack.  A block with no check code has nothing to be told by.
+ */
+static __inline bool
+hammer2_scan_have(const hammer2_blockref_t *bref, hammer2_tid_t have_tid)
+{
+	return (have_tid != 0 && bref->type == HAMMER2_BREF_TYPE_DATA &&
+	    bref->modify_tid <= have_tid &&
+	    HAMMER2_DEC_CHECK(bref->methods) != HAMMER2_CHECK_NONE &&
+	    HAMMER2_DEC_CHECK(bref->methods) != HAMMER2_CHECK_DISABLED);
+}
 
 /*
  * Linux: what the synchronization thread asks a source for at a time, and
@@ -1511,6 +1528,12 @@ struct hammer2_thread {
 	 */
 	int			pruned_since;
 	uint64_t		whole_term;
+	/*
+	 * Linux: where a lease replica's next audit begins.  A save waits for
+	 * the pass, so there an audit is one piece of the root's scan, and the
+	 * audits go round the tree.
+	 */
+	hammer2_key_t		audit_key;
 	/*
 	 * XXX Linux: 1b of doc/SYNC_DESIGN.md.  The PFS-root keys a snapshot
 	 * round replaced, inserted, destroyed or deferred, recorded in the set
@@ -2420,6 +2443,8 @@ void hammer2_remote_detach_pmp(hammer2_pfs_t *);
 void hammer2_remote_detach_why(hammer2_pfs_t *, const char *);
 int hammer2_remote_xop(hammer2_xop_head_t *, int);
 int hammer2_remote_fetch(hammer2_dev_t *, hammer2_off_t, int, char **);
+struct hammer2_rcall *hammer2_remote_ahead(hammer2_inode_t *, hammer2_tid_t, hammer2_tid_t);
+void hammer2_remote_ahead_end(struct hammer2_rcall *);
 int hammer2_remote_snapshot_take(hammer2_thread_t *, int, const char *,
     hammer2_tid_t *, hammer2_pfs_t **, struct hammer2_snapgen *);
 int hammer2_remote_snapshot_del(hammer2_dev_t *, const struct uuid *,

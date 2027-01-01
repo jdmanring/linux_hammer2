@@ -1018,11 +1018,14 @@ hammer2_xop_scanall(hammer2_xop_t *arg, void *scratch, int clindex)
 	hammer2_key_t key_next;
 	hammer2_key_t last;	/* XXX Linux */
 	int cost = 0;		/* XXX Linux: fed so far, see the limit below */
+	int flags = xop->lookup_flags;	/* Linux */
 	int error = 0;
 
 	/* Assert required flags. */
 	KKASSERT(xop->resolve_flags & HAMMER2_RESOLVE_SHARED);
 	KKASSERT(xop->lookup_flags & HAMMER2_LOOKUP_SHARED);
+	if (xop->have_tid)	/* Linux: each loaded below, or not at all */
+		flags = (flags & ~HAMMER2_LOOKUP_ALWAYS) | HAMMER2_LOOKUP_NODATA;
 
 	/*
 	 * The inode's chain is the iterator.  If we cannot acquire it our
@@ -1054,8 +1057,15 @@ hammer2_xop_scanall(hammer2_xop_t *arg, void *scratch, int clindex)
 	 * Zero is the carried scan.
 	 */
 	chain = hammer2_chain_lookup_prune(&parent, &key_next, xop->key_beg,
-	    xop->key_end, &error, xop->lookup_flags, xop->prune_tid);
+	    xop->key_end, &error, flags, xop->prune_tid);
 	while (chain) {
+		if (xop->have_tid &&
+		    chain->bref.type != HAMMER2_BREF_TYPE_INDIRECT &&
+		    !hammer2_scan_have(&chain->bref, xop->have_tid)) {
+			hammer2_chain_unlock(chain);
+			hammer2_chain_lock(chain, HAMMER2_RESOLVE_ALWAYS |
+			    HAMMER2_RESOLVE_SHARED);
+		}
 		error = hammer2_xop_feed(&xop->head, chain, clindex, 0);
 		if (error)
 			goto break2;
@@ -1068,7 +1078,9 @@ hammer2_xop_scanall(hammer2_xop_t *arg, void *scratch, int clindex)
 		 * the scan stops, key_end becomes the last key it covered, and
 		 * a later element scans no further.
 		 */
-		cost += max_t(int, chain->bytes, HAMMER2_SCAN_COST);
+		cost += hammer2_scan_have(&chain->bref, xop->have_tid) ?
+		    HAMMER2_SCAN_COST :
+		    max_t(int, chain->bytes, HAMMER2_SCAN_COST);
 		if (xop->limit && cost >= xop->limit) {
 			last = chain->bref.keybits >= 64 ? HAMMER2_KEY_MAX :
 			    (chain->bref.key |
@@ -1078,7 +1090,7 @@ hammer2_xop_scanall(hammer2_xop_t *arg, void *scratch, int clindex)
 			goto break2;
 		}
 		chain = hammer2_chain_next_prune(&parent, chain, &key_next,
-		    xop->key_end, &error, xop->lookup_flags, xop->prune_tid);
+		    xop->key_end, &error, flags, xop->prune_tid);
 	}
 break2:
 	if (chain) {
