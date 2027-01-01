@@ -13,7 +13,11 @@
 #           commit (hammer2_dev_write_ahead()) is kept from the disk 5 s
 #           meanwhile, which the header must wait for (ahead_hold_ms);
 #           three rounds, the copy after the last. Inodes must have gone
-#           ahead as well (sync_sends), as they do on a disk without seeks
+#           ahead as well (sync_sends), as they do on a disk without seeks.
+#           Before it a directory of 30,000 names loses half and has 3,000
+#           renamed: the copy has the names left, each with its inode, and
+#           tasks shared both the volume's index and the directory's
+#           (index_flushes)
 #   pair    two syncfs(2) and a sync(1) at once, five times, helpers held
 #           200 ms: one ends the helpers while another starts them. sync(1)
 #           goes last: first, it has the kernel write all ahead of them
@@ -85,6 +89,10 @@ held() { dmesg | grep -c "hammer2: ${1:-sync writers} held"; }
 fresh() { d=$(byid vdb); echo 0 > /sys/block/${d##*/}/queue/rotational; mount -t hammer2 $d@ROOT /mnt/sw || { echo "mount failed"; exit 9; }; }
 gone() { umount /mnt/sw || { echo "umount failed"; exit 9; }; }
 unpack() { mkdir -p /mnt/sw/$1 && tar -C /mnt/sw/$1 -xf /tmp/t.tar || echo "unpack $1 failed"; }
+# a directory with an index of its own, what the last sync takes from it, and the names that are left
+big() { mkdir /mnt/sw/big && cd /mnt/sw/big && seq -f n%g 30000 | xargs touch && cd /; }
+thin() { cd /mnt/sw/big && seq -f n%g 1 2 30000 | xargs rm && for i in $(seq 2 10 30000); do mv n$i m$i || return 1; done; cd /; }
+names() { seq 2 2 30000 | awk '{ print ($1 % 10 == 2 ? "m" : "n") $1 }' | sort > /tmp/want; find $1/big -type f -size 0 -printf '%f\n' 2>&1 | sort | comm -3 - /tmp/want | wc -l; }
 # how many files of a directory are not as they were made
 bad() { (cd $1 && md5sum -c sums 2>/dev/null | grep -vc ': OK$'; test -s sums || echo 1) | awk '{s += $1} END {print s}'; }
 E
@@ -102,13 +110,16 @@ grep -q '^files bad 0$' "$W/a"; check "umount: every file is there after it" $? 
 
 echo "== the image as syncfs(2) leaves it"
 guest '. /tmp/lib; echo 5000 > $P/ahead_hold_ms; s=$(cat $P/sync_sends); g() { dmesg | grep -c "hammer2: write ahead let go"; }
-for r in 1 2 3; do unpack b$r; w=$(held "write ahead"); t=$(date +%s%3N); sync -f /mnt/sw; rc=$?
+big || echo "big failed"
+for r in 1 2 3; do unpack b$r; x=$(cat $P/index_flushes); [ $r = 3 ] && { thin || echo "thin failed"; }; w=$(held "write ahead"); t=$(date +%s%3N); sync -f /mnt/sw; rc=$?
 echo "syncfs rc $rc ms $(($(date +%s%3N) - t)) held $(($(held "write ahead") - w)) on its way $(($(held "write ahead") - $(g)))"
-[ $r = 3 ] || until [ $(g) = $(held "write ahead") ]; do sleep 1; done; done; echo 0 > $P/ahead_hold_ms; echo "inodes sent ahead $(($(cat $P/sync_sends) - s)) times"' | tee "$W/b" | sed 's/^/  guest /'
+[ $r = 3 ] || until [ $(g) = $(held "write ahead") ]; do sleep 1; done; done; echo 0 > $P/ahead_hold_ms; echo "inodes sent ahead $(($(cat $P/sync_sends) - s)) times"
+y=$(cat $P/index_flushes); echo "index by tasks: volume $((${y%,*} - ${x%,*})) directory $((${y#*,} - ${x#*,}))"' | tee "$W/b" | sed 's/^/  guest /'
 cp --reflink=auto "$IMG" "$COPY" || void "copy the image"
 # the rounds unpack the same bytes, and a round whose blocks are all found stored has none to hold
 [ "$(grep -c '^syncfs rc 0 .* held 1 ' "$W/b")" -ge 1 ] && [ "$(grep -c '^syncfs rc 0 ' "$W/b")" = 3 ] || cnr="sync: no round held a write sent ahead, or syncfs failed"
 grep -q '^inodes sent ahead [1-9]' "$W/b" || cnr="sync: no inodes went ahead of the volume's last step"
+grep -q '^index by tasks: volume [1-9][0-9]* directory [1-9]' "$W/b" && ! grep -q '^\(big\|thin\) failed' "$W/b" || cnr="sync: the index was one task's"
 [ "$(grep -c '^syncfs .* on its way 0$' "$W/b")" = 3 ]; check "sync: syncfs(2) answers once the held write is let go" $? "$(grep -c '^syncfs .* on its way 0$' "$W/b") of 3 rounds, $(grep -c ' held 1 ' "$W/b") with a write held"
 
 echo "== three syncs at once"
@@ -131,11 +142,11 @@ grep -q '^rmmod 0$' "$W/l" && grep -q 'after unmount: 0 inode, 0 chain, 0 modifi
 
 # the copy is read last and by the module loaded anew: two volumes of one id are never mounted at once
 attach "$COPY" vdc || void "attach the copy"
-guest '. /tmp/lib; insmod /tmp/h2.ko && mount -t hammer2 $(byid vdc)@ROOT /mnt/sc && echo "copy bad $(($(bad /mnt/sc/b1) + $(bad /mnt/sc/b2) + $(bad /mnt/sc/b3)))"; umount /mnt/sc; rmmod hammer2
+guest '. /tmp/lib; insmod /tmp/h2.ko && mount -t hammer2 $(byid vdc)@ROOT /mnt/sc && echo "copy bad $(($(bad /mnt/sc/b1) + $(bad /mnt/sc/b2) + $(bad /mnt/sc/b3))) names $(names /mnt/sc)"; umount /mnt/sc; rmmod hammer2
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 echo "moved $(dmesg | grep -c "lost child")"
 echo "log: warn $(dmesg | grep -c "WARNING:") bug $(dmesg | grep -c "BUG:") kasan $(dmesg | grep -c "KASAN") ubsan $(dmesg | grep -c "UBSAN") oops $(dmesg | grep -c "Oops") busy $(dmesg | grep -c "Busy inodes") hung $(dmesg | grep -c "INFO: task") cut $(dmesg | grep -c "cut here")"' > "$W/c"; sed 's/^/  guest /' "$W/c"
-grep -q '^copy bad 0$' "$W/c"; check "sync: the image has every file the moment syncfs(2) answers" $? "$(grep '^copy' "$W/c")"
+grep -q '^copy bad 0 names 0$' "$W/c"; check "sync: the image has every file the moment syncfs(2) answers" $? "$(grep '^copy' "$W/c")"
 down
 "$FSCK" "$IMG" > "$W/fsck" 2>&1; r=$?; printf '\377' | dd of="$COPY" bs=1 seek=256 conv=notrunc 2>/dev/null
 "$FSCK" "$COPY" > /dev/null 2>&1 && cnr="fsck_hammer2 passes an image whose header is damaged"

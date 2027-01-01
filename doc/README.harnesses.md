@@ -1211,7 +1211,10 @@ with a file in its hands.
   (`ahead_hold_ms`), and the volume header has to wait for it; three rounds.
   On a disk without seeks a large sync sends its inodes ahead as well. The
   test tells its guest that the disk has none, and `sync_sends` has to show
-  that it happened.
+  that it happened. Ahead of the last of them a directory of 30,000 names
+  loses half and has 3,000 renamed. The copy must have exactly the names that
+  are left, and `index_flushes` has to show that several tasks flushed the
+  index blocks of the volume and of that directory.
 - Two `syncfs(2)` and a `sync(1)` at once, five times, so that one ends the
   helpers while another starts them.
 - Two unpack beside three that sync, 20 s, without the hold; `fsck_hammer2`

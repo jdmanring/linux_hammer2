@@ -61,6 +61,7 @@ static int hammer2_sync_filesystem(struct super_block *);	/* Linux */
 static void hammer2_sync_work(struct work_struct *);	/* Linux */
 static void hammer2_save_work(struct work_struct *);	/* Linux */
 static void hammer2_sync_writers_fn(struct work_struct *);	/* Linux */
+static void hammer2_index_flush(hammer2_pfs_t *, hammer2_chain_t *);	/* Linux */
 #define HAMMER2_SYNC_BATCH	2048	/* Linux: inodes of one commit for room */
 #define HAMMER2_SYNC_ASK	8192	/* files queued when a writer asks */
 #define HAMMER2_SYNC_AHEAD	(SZ_64M >> PAGE_SHIFT)	/* pages ahead of an asked round */
@@ -383,6 +384,9 @@ module_param_named(ahead_hold_ms, hammer2_ahead_hold_ms, uint, 0644);
 /* Linux: times hammer2_sync_send() sent, a count */
 unsigned long hammer2_sync_sends;
 module_param_named(sync_sends, hammer2_sync_sends, ulong, 0444);
+/* Linux: times tasks shared hammer2_index_flush(), the PFS root's and a directory's */
+unsigned long hammer2_index_flushes[2];
+module_param_array_named(index_flushes, hammer2_index_flushes, ulong, NULL, 0444);
 /*
  * Linux: a hold in a write, once, past the lock its timestamp takes and
  * ahead of its folio, so its data can land while a sync holds the inode.
@@ -5259,6 +5263,9 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 			    (long long)ip->meta.inum);
 			owed = hammer2_inode_chain_ins(ip, &cursor);	/* Linux */
 		}
+		if (ip->meta.type == HAMMER2_OBJTYPE_DIRECTORY &&
+		    ip != pmp->iroot && ip->cluster.nchains == 1)	/* Linux */
+			hammer2_index_flush(pmp, ip->cluster.array[0].chain);
 
 		/*
 		 * Because I kinda messed up the design and index the inodes
@@ -5445,6 +5452,156 @@ hammer2_sync_queue_all(hammer2_pfs_t *pmp, int roothold, long *nowedp)
 	kfree(h);
 
 	return (dorestart);
+}
+
+/*
+ * Linux: the index blocks above a sync's inodes, flushed by several tasks.
+ *
+ * The flush of the PFS root went through them in one task, 4.6 of 40 ms of the
+ * sync after the removal of 80,000 files.  Two of them side by
+ * side have only the block above in common, whose lock each flush takes for
+ * its own line in it, as the flushes of two inodes do with their index block.
+ * The root's inode is locked and every inode of the sync is in.  The root's
+ * flush follows: it finds these done, and does again those with an error, and
+ * any for which the list had no room.  A large directory's blocks go the same
+ * way, one directory's at a time: several are flushed by a task each.  Every
+ * block in memory is looked at for the ones that changed, which a sync of a few
+ * inodes does not pay for.
+ */
+#define HAMMER2_INDEX_MAX	2048	/* blocks in the list */
+#define HAMMER2_INDEX_SHARE	8	/* blocks that pay for a task */
+
+struct hammer2_index_flush {
+	struct hammer2_index_work {
+		struct work_struct		work;
+		struct hammer2_index_flush	*w;
+	} work[HAMMER2_SYNC_THREADS_MAX - 1];
+	atomic_t	next;
+	int		n;
+	hammer2_chain_t	*chains[HAMMER2_INDEX_MAX];	/* referenced */
+};
+
+static void
+hammer2_index_flush_run(struct hammer2_index_flush *w)
+{
+	hammer2_chain_t *chain;
+	int i;
+
+	while ((i = atomic_inc_return(&w->next) - 1) < w->n) {
+		chain = w->chains[i];
+		hammer2_chain_lock(chain, HAMMER2_RESOLVE_ALWAYS);
+		if (chain->error == 0 && chain->parent)
+			hammer2_flush(chain, HAMMER2_FLUSH_TOP |
+			    HAMMER2_FLUSH_INODE_STOP | HAMMER2_FLUSH_FSSYNC);
+		hammer2_chain_unlock(chain);
+	}
+}
+
+static void
+hammer2_index_flush_fn(struct work_struct *work)
+{
+	hammer2_index_flush_run(container_of(work, struct hammer2_index_work,
+	    work)->w);
+}
+
+/* Whether index blocks are what lies below (parent), by the first of it. */
+static bool
+hammer2_index_above(hammer2_chain_t *parent)
+{
+	hammer2_chain_t *chain;
+	bool above;
+
+	hammer2_spin_sh(&parent->core.spin);
+	chain = RB_MIN(hammer2_chain_tree, &parent->core.rbtree);
+	above = chain && chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT;
+	hammer2_spin_unsh(&parent->core.spin);
+
+	return (above);
+}
+
+/* Add the index blocks right below (parent) that have something to flush. */
+static int
+hammer2_index_flush_below(struct hammer2_index_flush *w,
+    hammer2_chain_t *parent)
+{
+	hammer2_chain_t *chain;
+	int n = w->n;
+
+	if (!hammer2_index_above(parent))
+		return (0);
+	hammer2_spin_sh(&parent->core.spin);
+	if (parent->core.chain_count <= HAMMER2_INDEX_MAX - n)
+		RB_FOREACH(chain, hammer2_chain_tree, &parent->core.rbtree)
+			if (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
+			    (chain->flags & HAMMER2_CHAIN_FLUSH_MASK)) {
+				hammer2_chain_ref(chain);
+				w->chains[n++] = chain;
+			}
+	hammer2_spin_unsh(&parent->core.spin);
+	swap(n, w->n);
+
+	return (w->n - n);
+}
+
+static void
+hammer2_index_flush(hammer2_pfs_t *pmp, hammer2_chain_t *root)
+{
+	struct hammer2_index_flush *w;
+	hammer2_chain_t *chain;
+	int i, t;
+
+	t = hammer2_sync_tasks(hammer2_sync_user(pmp));
+	if (t < 2 || root == NULL || READ_ONCE(pmp->sync_queued) <
+	    HAMMER2_SYNC_SHARE * HAMMER2_INDEX_SHARE ||
+	    (root->flags & HAMMER2_CHAIN_ONFLUSH) == 0)
+		return;
+	/* two levels of them, or there are four at the most */
+	hammer2_spin_sh(&root->core.spin);
+	chain = RB_MIN(hammer2_chain_tree, &root->core.rbtree);
+	if (chain)
+		hammer2_chain_ref(chain);
+	hammer2_spin_unsh(&root->core.spin);
+	if (chain == NULL)
+		return;
+	i = chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT &&
+	    hammer2_index_above(chain);
+	hammer2_chain_drop(chain);
+	if (i == 0 || test_and_set_bit_lock(0, &pmp->index_busy))
+		return;
+	w = kvmalloc(sizeof(*w), GFP_NOFS | __GFP_NOWARN);
+	if (w == NULL)
+		goto done;
+	atomic_set(&w->next, 0);
+	w->n = 0;
+	hammer2_index_flush_below(w, root);
+	for (i = 0; i < w->n; ) {	/* down to the lowest */
+		chain = w->chains[i];
+		if (hammer2_index_flush_below(w, chain)) {
+			w->chains[i] = w->chains[--w->n];
+			hammer2_chain_drop(chain);
+		} else {
+			i++;
+		}
+	}
+	t = min(t, w->n / HAMMER2_INDEX_SHARE) - 1;
+	for (i = 0; i < t; i++) {
+		INIT_WORK(&w->work[i].work, hammer2_index_flush_fn);
+		w->work[i].w = w;
+		queue_work(system_dfl_wq, &w->work[i].work);
+	}
+#if defined(HAMMER2_LOCKDEBUG)
+	if (t > 0)
+		++hammer2_index_flushes[root != pmp->iroot->cluster.array[0].chain];
+#endif
+	if (t > 0)
+		hammer2_index_flush_run(w);
+	for (i = 0; i < t; i++)
+		cancel_work_sync(&w->work[i].work);
+	for (i = 0; i < w->n; i++)
+		hammer2_chain_drop(w->chains[i]);
+	kvfree(w);
+done:
+	clear_bit_unlock(0, &pmp->index_busy);
 }
 
 /*
@@ -5671,6 +5828,7 @@ hammer2_vfs_sync_pmp(hammer2_pfs_t *pmp, int waitfor)
 	debug_hprintf("FILESYSTEM SYNC BOUNDARY\n");
 	/* XXX Linux: was 0.  Asked here, where no other sync runs. */
 	dorestart = waitfor == MNT_MARKED && !hammer2_sync_whole(pmp);
+	WRITE_ONCE(pmp->sync_queued, 0);	/* Linux */
 	/* Linux: an unmount does not queue the inode again, so it keeps this */
 	if (pmp->mp == NULL || (pmp->mp->s_flags & SB_ACTIVE))
 		WRITE_ONCE(pmp->sync_short, 0);
@@ -5723,6 +5881,8 @@ restart:
 	 * Any conflicting frontend operations will block on the inode, but
 	 * may hold a vnode lock while doing so.
 	 */
+	WRITE_ONCE(pmp->sync_queued,	/* Linux: a restart's are fewer */
+	    max(pmp->sync_queued, READ_ONCE(pmp->sideq_count)));
 	dorestart |= hammer2_sync_queue_all(pmp, roothold, &nowed);	/* XXX Linux */
 
 	if (dorestart || (pmp->trans.flags & HAMMER2_TRANS_RESCAN)) {
@@ -5833,6 +5993,8 @@ restart:
 		}
 		hammer2_sync_error(pmp, ip,
 		    hammer2_inode_chain_sync(ip));	/* Linux */
+		if (ip->cluster.nchains == 1 && !READ_ONCE(pmp->sync_short))
+			hammer2_index_flush(pmp, ip->cluster.array[0].chain);
 		/*
 		 * XXX Linux: on one local element the volume step runs with
 		 * the root unlocked.  It waits for the device, and every

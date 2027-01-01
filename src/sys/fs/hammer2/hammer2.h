@@ -1617,6 +1617,8 @@ struct hammer2_pfs {
 	long			sideq_count;	/* total inodes on depq */
 	long			sync_owed;	/* Linux: inodes the last sync could not write for want of room */
 	int			sync_short;	/* Linux: that sync, or an unmount's, commits nothing */
+	unsigned long		index_busy;	/* Linux: bit 0, hammer2_index_flush() */
+	long			sync_queued;	/* Linux: inodes of the sync that runs */
 	struct percpu_counter	inmem_dirty_chains;	/* XXX Linux: upstream's, dropped by the BSD ports */
 	int			memory_waiting;	/* Linux: HAMMER2_DIRTYCHAIN_WAITING */
 	hammer2_lkc_t		memory_cv ____cacheline_aligned_in_smp;	/* Linux: the wakeup for hammer2_pfs_memory_wait() */
@@ -1756,6 +1758,7 @@ extern unsigned int hammer2_wsize_hold_ms;	/* Linux */
 extern unsigned int hammer2_writers_hold_ms;	/* Linux */
 extern unsigned int hammer2_ahead_hold_ms;	/* Linux */
 extern unsigned long hammer2_sync_sends;	/* Linux */
+extern unsigned long hammer2_index_flushes[2];	/* Linux */
 extern unsigned int hammer2_write_hold_ms;	/* Linux */
 extern unsigned int hammer2_noname_hold_ms;	/* Linux */
 extern unsigned int hammer2_blockdirty_hold_ms;	/* Linux */

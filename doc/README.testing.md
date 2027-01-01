@@ -154,6 +154,7 @@ needs it. These are the ones no row names; the comment above each in
 | `writers_hold_ms` | `sync-writers.sh` | each helper of a sync sleeps this long with a file in its hands, once for every 32 files it takes |
 | `ahead_hold_ms` | `sync-writers.sh` | one write that goes ahead of a commit is kept from the device this long, one at a time |
 | `sync_sends` | `sync-writers.sh` | a counter, not a knob: how often a sync sent inodes to the disk ahead of its last step |
+| `index_flushes` | `sync-writers.sh` | two counters, not knobs: how often several tasks flushed the index blocks of the volume, and of one directory |
 | `lease_p3_hold_ms` | `cluster-wire.sh`, the `promote` cell's `long` arm | while set, an election's rollback sleeps this long after each round that acted |
 | `lease_renew_hold_ms` | `cluster-wire.sh`'s lease cells | the replica's next renewal sleeps this long, once, ahead of its message, so the holder's bound can pass |
 | `sync_interflush` | `cluster-sync.sh`, `H2_INTERFLUSH` | 1 or 2, spent once: a pass that kept chains runs the flush of a mounted PFS's sync between its scan and its own flush, where an unmount's sync once landed; 2 marks the kept chains ahead of it, which is the control |
