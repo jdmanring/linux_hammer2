@@ -4977,6 +4977,29 @@ again:
  * dentry is exactly what vflush() was for.
  */
 /*
+ * Linux: what the sync reads of an inode and its chain, asked for two inodes
+ * and one ahead.  The inode is referenced; its chain is only an address here.
+ */
+static inline void
+hammer2_inode_prefetch(const hammer2_inode_t *ip)
+{
+	prefetchw(&ip->lock);
+	prefetch(&ip->cluster);
+	prefetch(&ip->meta);
+}
+
+static inline void
+hammer2_inode_prefetch_chain(const hammer2_inode_t *ip)
+{
+	const hammer2_chain_t *chain = READ_ONCE(ip->cluster.array[0].chain);
+
+	prefetch(chain);
+	prefetchw(&chain->lock);
+	prefetch(&chain->core);
+	prefetchw(&chain->flags);
+}
+
+/*
  * XXX Linux: the loop over the SYNCQ of upstream's hammer2_vfs_sync_pmp(), a
  * function so that more than one thread can run it at once.  Takes (max)
  * inodes off the queue at most and returns the bits of its dorestart.
@@ -5077,6 +5100,11 @@ hammer2_sync_queue(hammer2_pfs_t *pmp, int roothold, int max, long *nowedp)
 		}
 		pass2 = flags[i];
 		ip = ips[i++];
+		/* XXX Linux: after a long run none of them is in a cache */
+		if (i < n)
+			hammer2_inode_prefetch_chain(ips[i]);
+		if (i + 1 < n)
+			hammer2_inode_prefetch(ips[i + 1]);
 
 		/* The hysteresis on the dirty inode count. */
 		if (++loops > hammer2_limit_dirty_inodes / 20) {
