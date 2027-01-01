@@ -319,6 +319,8 @@ hammer2_dedup_clear(hammer2_dev_t *hmp)
 {
 	int i;
 
+	if (smp_load_acquire(&hmp->heur_mark) == NULL)	/* Linux */
+		return;
 	for (i = 0; i < HAMMER2_DEDUP_HEUR_SIZE; ++i) {
 		hmp->heur_dedup[i].data_off = 0;
 		hmp->heur_dedup[i].ticks = getticks() - 1;
@@ -4520,6 +4522,30 @@ hammer2_dedup_mark(const char *data, int bytes)
 	return ((h & HAMMER2_DEDUP_HEUR_MASK) << 8 | (h >> 24 & 0xff) | 1);
 }
 
+/*
+ * Linux: the tables are 6 MiB, which a mount spent more time clearing than on
+ * anything else it does, and a volume that is only read never looks at them.
+ */
+static bool
+hammer2_dedup_make(hammer2_dev_t *hmp)
+{
+	hammer2_dedup_t *dedup;
+
+	if (smp_load_acquire(&hmp->heur_mark))
+		return (true);
+	dedup = kvzalloc(HAMMER2_DEDUP_HEUR_SIZE * (sizeof(*dedup) + 1),
+	    GFP_NOFS | __GFP_NOWARN);
+	if (dedup == NULL)
+		return (false);
+	if (cmpxchg(&hmp->heur_dedup, NULL, dedup)) {
+		kvfree(dedup);
+		return (smp_load_acquire(&hmp->heur_mark) != NULL);
+	}
+	smp_store_release(&hmp->heur_mark,
+	    (uint8_t *)(dedup + HAMMER2_DEDUP_HEUR_SIZE));
+	return (true);
+}
+
 static void
 hammer2_dedup_record(hammer2_chain_t *chain, hammer2_io_t *dio,
     const char *data, u32 mark)	/* XXX Linux: mark, or 0 */
@@ -4535,7 +4561,7 @@ hammer2_dedup_record(hammer2_chain_t *chain, hammer2_io_t *dio,
 	 * remain marked MODIFIED (which might have benefits in special
 	 * situations, though typically it does not).
 	 */
-	if (hammer2_dedup_enable == 0)
+	if (hammer2_dedup_enable == 0 || !hammer2_dedup_make(hmp))
 		return;
 	if (dio == NULL) {
 		dio = chain->dio;
@@ -4619,6 +4645,7 @@ hammer2_dedup_lookup(hammer2_dev_t *hmp, char **datap, int pblksize,
 	hammer2_dedup_t *dedup;
 	hammer2_io_t *dio;
 	hammer2_off_t off;
+	const uint8_t *marks = smp_load_acquire(&hmp->heur_mark); /* Linux */
 	char *data, *dtmp;
 	uint64_t crc, mask;
 	int i;
@@ -4629,7 +4656,7 @@ hammer2_dedup_lookup(hammer2_dev_t *hmp, char **datap, int pblksize,
 	if (data == NULL)
 		return (0);
 	*markp = hammer2_dedup_mark(data, pblksize);	/* Linux */
-	if (READ_ONCE(hmp->heur_mark[*markp >> 8]) != (uint8_t)*markp)
+	if (marks == NULL || READ_ONCE(marks[*markp >> 8]) != (uint8_t)*markp)
 		return (0);
 
 	/*

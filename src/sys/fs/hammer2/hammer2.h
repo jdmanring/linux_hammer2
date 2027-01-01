@@ -1349,8 +1349,9 @@ struct hammer2_dev {
 	hammer2_ahead_t		ahead[HAMMER2_AHEAD_SLOTS]; /* Linux */
 	atomic64_t		ahead_free;	/* Linux: not in allocator_free */
 	int			ahead_on;	/* Linux: set by the recovery */
-	hammer2_dedup_t		heur_dedup[HAMMER2_DEDUP_HEUR_SIZE];
-	uint8_t			heur_mark[HAMMER2_DEDUP_HEUR_SIZE];	/* Linux */
+	/* XXX Linux: HAMMER2_DEDUP_HEUR_SIZE of them, made at the first write */
+	hammer2_dedup_t		*heur_dedup;
+	uint8_t			*heur_mark;	/* Linux: as many, behind them */
 	hammer2_iostat_t	iostat_read;	/* read I/O stat */
 	hammer2_iostat_t	iostat_write;	/* write I/O stat */
 };

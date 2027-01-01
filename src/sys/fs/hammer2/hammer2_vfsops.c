@@ -5179,6 +5179,7 @@ again:
 		bdi_unregister(hmp->bdi);
 		bdi_put(hmp->bdi);
 	}
+	kvfree(hmp->heur_dedup);	/* Linux */
 	/* Linux: after a grace period, hammer2_sent_done() */
 	adjust_malloc_leak(-(int)sizeof(*hmp), M_HAMMER2);
 	kvfree_rcu_mightsleep(hmp);
