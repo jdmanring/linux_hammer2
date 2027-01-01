@@ -141,8 +141,10 @@ hammer2_chain_setflush_child(hammer2_chain_t *child)
 void
 hammer2_chain_flush_note(hammer2_chain_t *parent, hammer2_chain_t *child)
 {
-	hammer2_chain_t *one = READ_ONCE(parent->core.flush_one);
+	hammer2_chain_t *one;
 
+	smp_mb__after_atomic();	/* the child's flag, then the look at the note */
+	one = READ_ONCE(parent->core.flush_one);
 	if (one == NULL)
 		one = cmpxchg(&parent->core.flush_one, NULL, child);
 	if (one && one != child && one != HAMMER2_FLUSH_MANY)

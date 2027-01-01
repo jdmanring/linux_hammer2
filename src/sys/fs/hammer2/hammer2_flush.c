@@ -513,13 +513,18 @@ hammer2_flush_scrap(hammer2_chain_t *chain)
 
 /*
  * Linux: the children of (chain) that want the flush, the only one where one
- * alone was noted (hammer2_chain_flush_note()).  Its core.spin is held.
+ * alone was noted (hammer2_chain_flush_note()).  Its core.spin is held, and is
+ * let go for each child, as the chain's lock is.  So a second flush can come
+ * by, a volume's beside a sync pass's, when the first has taken the note and
+ * put back only the children it has been to: it goes through all of them.
  */
 static void
 hammer2_flush_children(hammer2_chain_t *chain, hammer2_flush_info_t *info)
 {
-	hammer2_chain_t *one = chain->core.flush_one;
+	/* not every writer of the note holds the spin lock */
+	hammer2_chain_t *one = xchg(&chain->core.flush_one, NULL);
 	bool alone = one && one != HAMMER2_FLUSH_MANY &&
+	    chain->core.flush_walks == 0 &&
 	    (chain->flags & HAMMER2_CHAIN_DESTROY) == 0;
 #if defined(HAMMER2_LOCKDEBUG)
 	hammer2_chain_t *c;
@@ -532,18 +537,20 @@ hammer2_flush_children(hammer2_chain_t *chain, hammer2_flush_info_t *info)
 			    (c->flags & HAMMER2_CHAIN_FLUSH_MASK) &&
 			    !hammer2_mtx_islocked(&c->lock) &&
 			    !rwlock_is_contended(&chain->core.spin.lock) &&
+			    READ_ONCE(chain->core.flush_one) == NULL &&
 			    (c->flags & HAMMER2_CHAIN_FLUSH_MASK),
 			    "hammer2: chain %016llx/%d type %d flags %08x wants the flush and was not noted\n",
 			    (long long)c->bref.key, c->bref.keybits,
 			    c->bref.type, c->flags);
 	}
 #endif
-	chain->core.flush_one = NULL;
+	++chain->core.flush_walks;
 	if (alone)
 		hammer2_flush_recurse(one, info);
 	else
 		RB_SCAN(hammer2_chain_tree, &chain->core.rbtree, NULL,
 		    hammer2_flush_recurse, info);
+	--chain->core.flush_walks;
 }
 
 /*

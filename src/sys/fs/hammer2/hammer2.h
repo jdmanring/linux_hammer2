@@ -225,6 +225,7 @@ struct hammer2_chain_core {
 	unsigned int		chain_count;	/* live + deleted chains under core */
 	int			generation;	/* generation number (inserts only) */
 	struct hammer2_chain	*flush_one;	/* Linux: hammer2_chain_flush_note() */
+	unsigned int		flush_walks;	/* Linux: flushes among the children */
 };
 
 typedef struct hammer2_chain_core hammer2_chain_core_t;
