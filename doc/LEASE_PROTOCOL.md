@@ -59,8 +59,9 @@ These hold on five conditions:
 - All members run the same version of the module, with the same
   `remote_timeout_ms`.
 - The rows on all members describe the same set of members. The driver compares
-  the count and cannot compare the names.
-- The links use TLS with a key that is bound to the cluster.
+  the count and cannot compare the names (section 14).
+- The links use TLS with a key that is bound to the cluster. Only a debug build
+  can be told to take a link without TLS (`lease_plaintext`).
 
 ## 2. The record
 
@@ -73,12 +74,13 @@ ignores:
 | `lease_term` | the highest term this member has voted for or learned of | a vote, or a higher term seen |
 | `lease_data_term` | the term this member's tree belongs to | an election won; a pass that verified |
 | `lease_flags`, `HELD` | this member wrote in `lease_data_term` | an election won sets it, a pass that verified clears it |
-| `lease_flags`, `RELEASED` | held, and a majority has the same tree | a planned handover |
-| `lease_cut` | the last cut this member verified | a pass that verified; a release |
+| `lease_flags`, `RELEASED` | held, and a majority has the same tree | a planned handover sets it, an election won or a pass that verified clears it |
+| `lease_cut` | the last cut this member verified | a pass that verified; a release; an election, which raises it to the cut its tree holds (`hammer2_lease_cut_raise()`); the first row of a PFS that has files (1, see below) |
 
-`hammer2_lease_read_locked()` reads the record as the highest term and the
-highest level over the cluster's rows, so a write that was cut between two rows
-does no harm. Every write of it is under the lock of the volume data.
+`hammer2_lease_read_locked()` reads the record as the highest term, and the
+highest data term, flag and cut, over the cluster's rows, so a write that was cut
+between two rows does no harm. It compares the rows of one member, so it has no
+need of the last two rules below. Every write of it is under the lock of the volume data.
 
 The **level** is what two members are compared by. `hammer2_lease_cmp()` compares,
 in this order:
@@ -86,12 +88,16 @@ in this order:
 1. the higher `lease_data_term`;
 2. held before not held, where a released record counts as not held;
 3. the higher `lease_cut`;
-4. at the same cut other than zero, neither leads;
-5. at no cut, the lower `pfs_fsid` leads.
+4. two members that both had files before the first term (see below) lead each
+   other;
+5. at the same cut other than zero, neither leads;
+6. at no cut, the lower `pfs_fsid` leads.
 
 A cut of 1 beside data term 0 means that the member had files before the cluster
 had a holder (`HAMMER2_LEASE_CUT_OWN`). Such a member leads every blank one. Two
-of them lead each other, so neither is elected and neither is copied.
+of them lead each other, so neither is elected and neither is copied, and the
+kernel log of each says that no pass replaces its files. The operator decides:
+the files of one are copied elsewhere, and its PFS is made anew, empty.
 
 ## 3. Members
 
@@ -161,7 +167,9 @@ term (`hammer2_lease_elect()`). One attempt is `hammer2_lease_elect_once()`:
     renewal made when the vote was asked for, let go of the former source, and
     allow writes.
 
-Every stop gives the published term back, and the mount or remount is refused.
+Every stop takes back the term that was published in memory, and the mount or
+remount is refused. What the rows have learned stays: the terms of the members
+that answered (step 2), and this member's vote for itself (step 4).
 
 A voter decides in this order (`hammer2_remote_lease()`, `hammer2_lease_grant()`):
 
@@ -192,7 +200,9 @@ three or more a question raises nothing, and neither does a request that was
 refused for a promise or a level.
 
 If a promise stands in the way, the election waits it out. It asks again every
-half second for up to `W`, and the mount then fails if the answer is the same.
+half second for `W`, lengthened once more by the bound on the clock rates, since
+the promise was made on another clock. If the answer is still the same then, the
+mount fails. A signal ends the wait.
 
 ## 6. Time
 
@@ -228,7 +238,8 @@ the disk names a term. The promise also ends when the member it was made to show
 a released record (`hammer2_lease_promise_end()`).
 
 A holder whose disk fails ends its own bound at once
-(`hammer2_lease_dev_error()`).
+(`hammer2_lease_dev_error()`). The mark of a failed disk is one for the whole
+module, so a host that holds two clusters ends both terms.
 
 ## 7. The holder
 
@@ -259,8 +270,10 @@ the term raises it (`hammer2_lease_need_raise()`), and a row deleted lowers it
 only with the next term.
 
 The holder refuses a write with `ENOSPC` when its own disk or too many of the
-others' have no room for it (`hammer2_lease_enospace()`). Each `VERIFIED` says how
-much room that member has.
+others' have no room for it. Each `VERIFIED` says how much room that member has,
+and `hammer2_lease_enospace()` lowers the room that the holder's own test sees to
+what a majority has. Until enough members have said so, the holder's own room
+counts.
 
 ## 8. The replica
 
@@ -288,8 +301,9 @@ Then, in this order:
    together;
 5. send `VERIFIED`.
 
-If step 1, 2 or 4 fails, the later ones are not done. A target that cannot be taken
-in step 3 is taken as the next pass begins. So a cut on the disk is never beside an
+If step 1 or 4 fails, the later ones are not done. Step 2 withholds the
+acknowledgment when the term has moved. A target that cannot be taken in step 3 is
+taken as the next pass begins. So a cut on the disk is never beside an
 older target, and nothing is acknowledged that the disk does not have.
 
 **Its reads.** After a pass that verified, a replica reads its own disk
@@ -365,6 +379,7 @@ of the others has to be left, before somebody is elected.
 | a mount or remount for writing | another member leads, or a member refused | `EROFS` |
 | the same | no majority answered | `ENOTCONN` |
 | the same | a promise still holds after the wait | `EAGAIN` |
+| the same | a signal during the wait | `EINTR` |
 | the same | another election of this PFS, two masters on this computer, or a tree that could not be put back | `EBUSY` |
 | the same | the disk failed | `EIO` |
 
@@ -390,7 +405,8 @@ The rows are written by the operator, one computer at a time, and the
 - A new PFS of a cluster is refused while the volume has rows with a term for it.
 
 One member is added or removed at a time, and the next change waits until the new
-member's log says that it holds the tree of the term whole.
+member's log says that it holds the tree of the term whole. The driver does not
+enforce this order. Section 14 says what it protects.
 
 ## 13. Locks
 
@@ -412,7 +428,11 @@ member's log says that it holds the tree of the term whole.
   tree over data they acknowledged. Nothing on the disks tells this from a holder
   that lost its power. Take such a member out and add it blank.
 - **Rows that agree in number and differ in names.** Two majorities can then exist
-  that share no member. The steps in the user guide avoid it.
+  that share no member, and with them two holders. A member replaced while the
+  cluster serves passes through such a state, because the rows count the members
+  and name none. Only the order of the steps in the user guide avoids it. The cure
+  is a list of members in the term, and a change of the list that a majority of the
+  old and of the new list grants (`DEFER` at `hammer2_lease_members_locked()`).
 - **A virtual machine that its host paused.** Its clock does not count the pause.
   When it goes on it may serve for the rest of its lease beside a new holder.
 - **A page already mapped** in a process on a stopped holder stays readable until
