@@ -35,7 +35,11 @@ All that need no guest, as they run before a push:
 
     sh script/pre-push-check.sh
 
-At the end it says what failed and what could not run. To have git run it before
+When all is well its last line is this, with the number of selftests there are:
+
+    pre-push: gates and 11 selftest(s) pass, 0 could not run
+
+Otherwise it says what failed and what could not run. To have git run it before
 every push:
 
     ln -sf ../../script/pre-push-check.sh .git/hooks/pre-push

@@ -70,7 +70,7 @@ harder to keep.
 
 `sh script/pre-push-check.sh` runs all of these but the two that need a virtual
 machine, `test-fixtures.sh` and `test-enospc.sh`, and says at its end what
-failed and what could not run. One by one:
+failed and what could not run, or `gates and 11 selftest(s) pass`. One by one:
 
     $ bash script/test-inventory.sh
     $ bash script/test-citations.sh

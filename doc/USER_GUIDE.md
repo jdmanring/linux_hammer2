@@ -787,7 +787,7 @@ reading on the host that stays can fail with `Transport endpoint is not connecte
    A call that comes too late ends with `cluster link refused: the handshake failed
    (status ...` in the kernel log, with `-110` on one host and `-13` on the other.
    Nothing is broken: give both calls again. If they are refused again, the keys of the
-   two hosts may differ: repeat steps 2 and 4.
+   two hosts differ, most likely: repeat steps 2 and 4.
 
 8. Make the host that stays the writer, and write:
 
@@ -838,7 +838,9 @@ host that writes: [move the writer](#moving-the-writer) first.
    ```
 
 3. Take the vote of host C away for good. `h2service scan` lists its rows. Both are
-   written again under their old number and label, with the type `none`:
+   written again under their old number and label, with the type `none`. Without this
+   step host C still counts itself as one of three. It then lists its files, but reading
+   or writing one fails with `Transport endpoint is not connected`:
 
    ```sh
    # host C
