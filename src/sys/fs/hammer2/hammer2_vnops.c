@@ -4739,25 +4739,28 @@ hammer2_write_send(hammer2_inode_t *ip, hammer2_dev_t *hmp, bool waited)
  * and a task takes them by number, so two or three tasks fill a block, some
  * time apart: the newest places stay, and the volume step sends what they name
  * in the end.  One changed after it went goes once more, ahead of the header.
+ * With none to add (n 0) the tasks are done, and all that is left goes.
  * It takes up to three times the requests, so not where each may be a seek.
  */
 void
 hammer2_sync_send(hammer2_dev_t *hmp, const u64 *places, int n)
 {
+	const unsigned int stay = n ? HAMMER2_SEND_LARGE : 0;
+
 	if (bdev_rot(file_bdev(hmp->bdev_file)))
 		return;
 	kfifo_in_spinlocked(&hmp->sync_fifo, places, n, &hmp->direct_fifo_spin);
-	if (kfifo_len(&hmp->sync_fifo) < 3 * HAMMER2_SEND_LARGE ||
+	if (kfifo_len(&hmp->sync_fifo) <= 3 * stay ||
 	    hammer2_dev_in_error(hmp) ||
 	    hammer2_fsync_lately(&hmp->fsync_last) ||
 	    test_and_set_bit_lock(0, &hmp->direct_send))
 		return;
-	if (kfifo_len(&hmp->sync_fifo) >= 3 * HAMMER2_SEND_LARGE) {
+	if (kfifo_len(&hmp->sync_fifo) > 3 * stay) {
 #ifdef HAMMER2_LOCKDEBUG
 		++hammer2_sync_sends;	/* under direct_send */
 #endif
 		hammer2_dev_write_ahead(hmp, &hmp->sync_fifo,
-		    kfifo_len(&hmp->sync_fifo) - HAMMER2_SEND_LARGE, NULL, true);
+		    kfifo_len(&hmp->sync_fifo) - stay, NULL, true);
 	}
 	clear_and_wake_up_bit(0, &hmp->direct_send);
 }

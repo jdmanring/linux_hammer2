@@ -5474,6 +5474,8 @@ hammer2_sync_queue_all(hammer2_pfs_t *pmp, int roothold, long *nowedp)
 		dorestart |= h[i].dorestart;
 		*nowedp += h[i].nowed;
 	}
+	if (h)		/* Linux: the disk has them while the index is flushed */
+		hammer2_sync_send(hammer2_pfs_first_bdev(pmp), NULL, 0);
 	/* The whole queue, or the root where another inode went ahead of it. */
 	dorestart |= hammer2_sync_queue(pmp, roothold, INT_MAX, nowedp);
 	hammer2_pfs_memory_wakeup(pmp, 0);	/* XXX Linux: upstream's */
@@ -5513,6 +5515,7 @@ static void
 hammer2_index_flush_run(struct hammer2_index_flush *w)
 {
 	hammer2_chain_t *chain;
+	u64 pbase;
 	int i;
 
 	while ((i = atomic_inc_return(&w->next) - 1) < w->n) {
@@ -5521,6 +5524,10 @@ hammer2_index_flush_run(struct hammer2_index_flush *w)
 		if (chain->error == 0 && chain->parent)
 			hammer2_flush(chain, HAMMER2_FLUSH_TOP |
 			    HAMMER2_FLUSH_INODE_STOP | HAMMER2_FLUSH_FSSYNC);
+		pbase = chain->bref.data_off & ~HAMMER2_PBUFMASK64;
+		if (pbase && (chain->flags & (HAMMER2_CHAIN_DELETED |
+		    HAMMER2_CHAIN_MODIFIED)) == 0)
+			hammer2_sync_send(chain->hmp, &pbase, 1);
 		hammer2_chain_unlock(chain);
 	}
 }
@@ -5625,6 +5632,8 @@ hammer2_index_flush(hammer2_pfs_t *pmp, hammer2_chain_t *root)
 		hammer2_index_flush_run(w);
 	for (i = 0; i < t; i++)
 		cancel_work_sync(&w->work[i].work);
+	if (t > 0)
+		hammer2_sync_send(root->hmp, NULL, 0);
 	for (i = 0; i < w->n; i++)
 		hammer2_chain_drop(w->chains[i]);
 	kvfree(w);
