@@ -28,6 +28,11 @@
 # check, write and fsck the volume as it does any other and leave the
 # record as it found it. The fresh image is read first and must hold no row.
 #
+# H2_F4_OPTS=pagesums mounts with that option here, and DragonFly reads and
+# writes the volume with the sums on it. A page of each of 100 blocks is then
+# read cold: with the sums the disk gives less than 2 MiB for them, and 6 MiB
+# or more without.
+#
 # It boots each guest in turn, one at a time, and shuts each down.
 # EXIT 2 IS COULD-NOT-RUN AND IS NEVER A PASS, as in test-fixtures.sh.
 set -u
@@ -37,6 +42,7 @@ FIXDIR=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
 IMG=${H2_F4_IMAGE:-$FIXDIR/f4-roundtrip.img}
 TERM3=${H2_F4_TERM:-0}
 LABEL=${H2_F4_LABEL:-LINUX}
+OPTS=${H2_F4_OPTS:-}
 GUEST=${H2_GUEST:-artix-s6-kde}
 GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 DFLY=${H2_DFLY_GUEST:-dragonflybsd642}
@@ -138,7 +144,7 @@ down() {	# down <guest> <ssh>
 cat > "$W/linux-write.sh" <<GUEST
 dev=\$(ls /dev/vd? | tail -1); mkdir -p /mnt/f4
 rmmod hammer2 2>/dev/null; insmod /tmp/hammer2.ko || exit 1; dmesg -C; echo h2ring-start > /dev/kmsg
-mount -t hammer2 \$dev@$LABEL /mnt/f4 || { echo "mount failed"; exit 1; }
+mount -t hammer2 ${OPTS:+-o $OPTS} \$dev@$LABEL /mnt/f4 || { echo "mount failed"; exit 1; }
 cd /mnt/f4
 mkdir -p tree/sub tree/log tree/prog; echo "made on linux" > tree/hello
 P=/sys/module/hammer2/parameters; j=\$(cat \$P/comp_joined); a=\$(cat \$P/comp_again)
@@ -238,6 +244,9 @@ cd /mnt/f4
 md5sum -c --quiet back/dfly.md5 && echo "linux read dragonfly's \$(wc -l < back/dfly.md5) files: all match"
 sed '/sub\/f0\$/d;/sub\/f1\$/d;/tree\/big\$/d;/tree\/cut\$/d' tree/linux.md5 | md5sum -c --quiet && echo "linux's own tree still matches"
 [ -e tree/sub/f1 ] || echo "removed file is gone"
+echo 3 > /proc/sys/vm/drop_caches; s=/sys/block/\${dev##*/}/stat; a=\$(awk '{print \$3}' \$s)
+i=0; while [ \$i -lt 100 ]; do dd if=back/cut bs=4096 skip=\$((i * 16 + i * 7 % 16)) count=1 2>/dev/null; i=\$((i+1)); done | wc -c
+echo "100 pages took \$(((\$(awk '{print \$3}' \$s) - a) / 2)) KiB"
 cd /; umount /mnt/f4
 rmmod hammer2
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
@@ -250,6 +259,11 @@ out=$($RUN "$GUEST_SSH" 'sh /tmp/linux-read.sh' 2>&1)
 printf '%s\n' "$out" | sed 's/^/  linux   /'
 printf '%s\n' "$out" | grep -q "files: all match" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q "own tree still matches" || fail=$((fail + 1))
+k=$(printf '%s\n' "$out" | sed -n 's/^100 pages took \([0-9]*\) KiB$/\1/p'); k=${k:--1}
+case ",$OPTS," in
+*,pagesums,*) [ "$k" -ge 400 ] && [ "$k" -lt 2048 ] ;;
+*) [ "$k" -ge 6144 ] ;;
+esac && echo "  ok    100 pages read alone took $k KiB" || { echo "  FAIL  100 pages read alone took $k KiB"; fail=$((fail + 1)); }
 printf '%s\n' "$out" | grep -q "^debug_locks 1$" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q "^kmsg lines [1-9]" || fail=$((fail + 1))
 printf '%s\n' "$out" | grep -q "^reports 0$" || fail=$((fail + 1))

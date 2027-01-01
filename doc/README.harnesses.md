@@ -691,6 +691,11 @@ Neither side is compared with itself. The tree has a zlib file, a log saved line
 by line and programs that LZ4 compressed twice. DragonFly also rewrites, extends
 and cuts large files written here, which are then read here.
 
+`H2_F4_OPTS=pagesums` mounts with that option here: DragonFly then reads and
+changes blocks that carry a sum for each page. At the end a page of each of 100
+blocks is read, which takes less than 2 MiB from the disk with the sums and more
+than 6 MiB without.
+
 `H2_F4_TERM=1` puts a cluster row with lease term 3 on the volume, which
 DragonFly must leave as it found it. Both guests must be shut down when the
 script starts. `H2_NEWFS` and `H2_FSCK` name the tools when they are not on

@@ -313,6 +313,7 @@ maintainer's computer: set the variable to yours.
 | `dfly-enospc.sh` | `H2_WRITERS` | 4 | concurrent writers of the fill |
 | `dfly-enospc.sh`, `test-enospc.sh` | `H2_ENOSPC_SIZE` | `2G` | the filled volume's size; in `test-enospc.sh` the six volumes of the shared reserve's arm stay at 2 GiB, since its margins are computed for that |
 | `f4-roundtrip.sh` | `H2_F4_IMAGE` | `$FIXDIR/f4-roundtrip.img` | the volume's image |
+| `f4-roundtrip.sh` | `H2_F4_OPTS` | none | mount options of the Linux side, such as `pagesums`, whose blocks DragonFly then reads and changes |
 | `f4-roundtrip.sh` | `H2_F4_LABEL` | `LINUX` | the label it is formatted with |
 | `f4-roundtrip.sh` | `H2_F4_TERM` | `0` | 1 puts a cluster row carrying lease term 3 on the volume and reads it from the image after each turn; builds the module with `HAMMER2_LOCKDEBUG=1` |
 | `fault-sweep.sh` | `H2_ARM` | `io disk mem work kill` | the arms run: a failed disk request of the operation's own task, one of any task up to the end of the `syncfs`, a failed allocation of that task, one of any task of the driver, a killed program |
