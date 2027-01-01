@@ -43,6 +43,8 @@
 #include "hammer2_ccms.h"
 #endif
 
+#include <linux/hashtable.h>
+#include <linux/jhash.h>
 #include <linux/lz4.h>	/* LZ4_MEM_COMPRESS */
 #include <linux/percpu_counter.h>
 #include <linux/fs_context.h>
@@ -397,6 +399,9 @@ module_param_array_named(gathers, hammer2_gathers, ulong, NULL, 0444);
 /* the removed inodes hammer2_reap_work() took out of the index */
 unsigned long hammer2_reaped;
 module_param_named(reaped, hammer2_reaped, ulong, 0444);
+/* the blocks a flush went through by their one changed child */
+unsigned long hammer2_flush_ones;
+module_param_named(flush_ones, hammer2_flush_ones, ulong, 0444);
 /*
  * Linux: a hold in a write, once, past the lock its timestamp takes and
  * ahead of its folio, so its data can land while a sync holds the inode.
@@ -1242,6 +1247,15 @@ hammer2_debug_write_tid(hammer2_inode_t *ip, hammer2_tid_t *tidp)
 }
 #endif
 
+/* Linux: hammer2_pfslist by cluster id, under hammer2_mntlk as it is */
+static DEFINE_HASHTABLE(hammer2_pfshash, 8);
+
+static u32
+hammer2_pfshash_key(const struct uuid *clid)
+{
+	return (jhash(clid, sizeof(*clid), 0));
+}
+
 hammer2_pfs_t *
 hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
     hammer2_dev_t *force_local)
@@ -1258,15 +1272,22 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 	 * If the device is mounted in local mode all PFSs are considered
 	 * independent and not part of any cluster.
 	 */
-	if (ripdata) {
-		TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
-			if (force_local != pmp->force_local)
-				continue;
-			if (force_local == NULL &&
+	if (ripdata && force_local == NULL) {
+		/* XXX Linux: a hash, as a mount asks for every snapshot */
+		HAMMER2_DEBUG_HOLD(hammer2_pfsalloc_walk_hold_ms,
+		    "pfsalloc walk");
+		hash_for_each_possible(hammer2_pfshash, pmp, clid_node,
+		    hammer2_pfshash_key(&ripdata->meta.pfs_clid))
+			if (pmp->force_local == NULL &&
 			    bcmp(&pmp->pfs_clid, &ripdata->meta.pfs_clid,
 			    sizeof(pmp->pfs_clid)) == 0)
 				break;
-			else if (force_local && pmp->pfs_names[0] &&
+		HAMMER2_DEBUG_HOLD(hammer2_pfsalloc_hold_ms, "pfsalloc");
+	} else if (ripdata) {
+		TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+			if (force_local != pmp->force_local)
+				continue;
+			if (pmp->pfs_names[0] &&
 			    strcmp(pmp->pfs_names[0],
 			    (const char *)ripdata->filename) == 0)
 				break;
@@ -1348,6 +1369,8 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		if (ripdata) {
 			pmp->pfs_clid = ripdata->meta.pfs_clid;
 			TAILQ_INSERT_TAIL(&hammer2_pfslist, pmp, mntentry);
+			hash_add(hammer2_pfshash, &pmp->clid_node,
+			    hammer2_pfshash_key(&pmp->pfs_clid)); /* Linux */
 		} else {
 			pmp->flags |= HAMMER2_PMPF_SPMP;
 			TAILQ_INSERT_TAIL(&hammer2_spmplist, pmp, mntentry);
@@ -1716,8 +1739,10 @@ hammer2_pfsfree(hammer2_pfs_t *pmp)
 	/* Cleanup our reference on iroot. */
 	if (pmp->flags & HAMMER2_PMPF_SPMP)
 		TAILQ_REMOVE(&hammer2_spmplist, pmp, mntentry);
-	else
+	else {
 		TAILQ_REMOVE(&hammer2_pfslist, pmp, mntentry);
+		hash_del(&pmp->clid_node);	/* Linux */
+	}
 
 	/* Clean up iroot. */
 	iroot = pmp->iroot;

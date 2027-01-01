@@ -224,6 +224,7 @@ struct hammer2_chain_core {
 	unsigned int		live_count;	/* live (not deleted) chains in tree */
 	unsigned int		chain_count;	/* live + deleted chains under core */
 	int			generation;	/* generation number (inserts only) */
+	struct hammer2_chain	*flush_one;	/* Linux: hammer2_chain_flush_note() */
 };
 
 typedef struct hammer2_chain_core hammer2_chain_core_t;
@@ -1561,6 +1562,7 @@ struct hammer2_lease_ack {
 
 struct hammer2_pfs {
 	TAILQ_ENTRY(hammer2_pfs) mntentry;	/* hammer2_pfslist */
+	struct hlist_node	clid_node;	/* Linux: hammer2_pfshash */
 	hammer2_spin_t          blockset_spin;
 	/*
 	 * Linux: four groups below start a cache line.  Every change writes
@@ -1797,6 +1799,7 @@ extern unsigned long hammer2_index_flushes[2];	/* Linux */
 extern unsigned long hammer2_root_left;	/* Linux */
 extern unsigned long hammer2_gathers[2];	/* Linux */
 extern unsigned long hammer2_reaped;	/* Linux */
+extern unsigned long hammer2_flush_ones;	/* Linux */
 extern unsigned int hammer2_write_hold_ms;	/* Linux */
 extern unsigned int hammer2_noname_hold_ms;	/* Linux */
 extern unsigned int hammer2_blockdirty_hold_ms;	/* Linux */
@@ -2044,7 +2047,11 @@ int hammer2_bulkfree_pass(hammer2_dev_t *, hammer2_chain_t *,
 
 /* hammer2_chain.c */
 int hammer2_chain_cmp(const hammer2_chain_t *, const hammer2_chain_t *);
+/* Linux: more children than one may want the flush, or it is not known */
+#define HAMMER2_FLUSH_MANY	((struct hammer2_chain *)-1L)
 void hammer2_chain_setflush(hammer2_chain_t *);
+void hammer2_chain_setflush_child(hammer2_chain_t *);	/* Linux */
+void hammer2_chain_flush_note(hammer2_chain_t *, hammer2_chain_t *); /* Linux */
 /* Linux: public as DragonFly declares it; the remote element allocates proxies */
 hammer2_chain_t *hammer2_chain_alloc(hammer2_dev_t *, hammer2_pfs_t *,
     hammer2_blockref_t *);

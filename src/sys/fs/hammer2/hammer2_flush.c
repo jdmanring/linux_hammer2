@@ -512,6 +512,41 @@ hammer2_flush_scrap(hammer2_chain_t *chain)
 }
 
 /*
+ * Linux: the children of (chain) that want the flush, the only one where one
+ * alone was noted (hammer2_chain_flush_note()).  Its core.spin is held.
+ */
+static void
+hammer2_flush_children(hammer2_chain_t *chain, hammer2_flush_info_t *info)
+{
+	hammer2_chain_t *one = chain->core.flush_one;
+	bool alone = one && one != HAMMER2_FLUSH_MANY &&
+	    (chain->flags & HAMMER2_CHAIN_DESTROY) == 0;
+#if defined(HAMMER2_LOCKDEBUG)
+	hammer2_chain_t *c;
+
+	/* who has just flagged one and not noted it yet holds a lock of it */
+	if (alone) {
+		++hammer2_flush_ones;
+		RB_FOREACH(c, hammer2_chain_tree, &chain->core.rbtree)
+			WARN_ONCE(c != one &&
+			    (c->flags & HAMMER2_CHAIN_FLUSH_MASK) &&
+			    !hammer2_mtx_islocked(&c->lock) &&
+			    !rwlock_is_contended(&chain->core.spin.lock) &&
+			    (c->flags & HAMMER2_CHAIN_FLUSH_MASK),
+			    "hammer2: chain %016llx/%d type %d flags %08x wants the flush and was not noted\n",
+			    (long long)c->bref.key, c->bref.keybits,
+			    c->bref.type, c->flags);
+	}
+#endif
+	chain->core.flush_one = NULL;
+	if (alone)
+		hammer2_flush_recurse(one, info);
+	else
+		RB_SCAN(hammer2_chain_tree, &chain->core.rbtree, NULL,
+		    hammer2_flush_recurse, info);
+}
+
+/*
  * This is the core of the chain flushing code.  The chain is locked by the
  * caller and must also have an extra ref on it by the caller, and remains
  * locked and will have an extra ref on return.  info.parent is referenced
@@ -630,7 +665,7 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		 */
 		if (chain->flags & (HAMMER2_CHAIN_ONFLUSH |
 		    HAMMER2_CHAIN_DESTROY | HAMMER2_CHAIN_MODIFIED))
-			hammer2_chain_setflush(parent);
+			hammer2_chain_setflush_child(chain);	/* Linux */
 		goto done;
 	} else if (chain->bref.type == HAMMER2_BREF_TYPE_INODE &&
 	    (flags & HAMMER2_FLUSH_INODE_STOP) &&
@@ -680,13 +715,11 @@ hammer2_flush_core(hammer2_flush_info_t *info, hammer2_chain_t *chain,
 		 * block maintenance that occurs.
 		 */
 		hammer2_spin_ex(&chain->core.spin);
-		RB_SCAN(hammer2_chain_tree, &chain->core.rbtree, NULL,
-		    hammer2_flush_recurse, info);
+		hammer2_flush_children(chain, info);	/* XXX Linux: RB_SCAN */
 		if (chain->flags & HAMMER2_CHAIN_ONFLUSH) {
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONFLUSH);
 			smp_mb__after_atomic();		/* XXX Linux */
-			RB_SCAN(hammer2_chain_tree, &chain->core.rbtree, NULL,
-			    hammer2_flush_recurse, info);
+			hammer2_flush_children(chain, info);
 		}
 		hammer2_spin_unex(&chain->core.spin);
 		info->parent = parent;
@@ -1355,6 +1388,8 @@ hammer2_flush_recurse(hammer2_chain_t *child, void *data)
 	}
 
 done:
+	if ((child->flags & HAMMER2_CHAIN_FLUSH_MASK) && child->parent == parent)
+		hammer2_chain_flush_note(parent, child);	/* Linux */
 	/* Relock to continue the loop. */
 	hammer2_chain_unlock(child);
 	if (!held) {
@@ -1581,7 +1616,7 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 			 * leading to that inode.
 			 */
 			if (chain->parent)
-				hammer2_chain_setflush(chain->parent);
+				hammer2_chain_setflush_child(chain); /* Linux */
 			if (ip == pmp->iroot && (xflags & HAMMER2_FLUSH_FSSYNC) == 0)
 				WRITE_ONCE(pmp->root_names, 1);	/* Linux */
 			error = hammer2_flush(chain, xflags);

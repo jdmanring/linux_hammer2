@@ -101,6 +101,8 @@ hammer2_chain_assert_no_data(const hammer2_chain_t *chain)
 		    (long long)chain->bref.key, chain->bref.keybits);
 }
 
+static void hammer2_chain_setflush_up(hammer2_chain_t *);	/* Linux */
+
 /*
  * Make a chain visible to the flusher.  The flusher operates using a top-down
  * recursion based on the ONFLUSH flag.  It locates MODIFIED and UPDATE chains,
@@ -115,6 +117,41 @@ hammer2_chain_assert_no_data(const hammer2_chain_t *chain)
 void
 hammer2_chain_setflush(hammer2_chain_t *chain)
 {
+	/* XXX Linux: which child of it is meant is not said */
+	if (READ_ONCE(chain->core.flush_one) != HAMMER2_FLUSH_MANY)
+		WRITE_ONCE(chain->core.flush_one, HAMMER2_FLUSH_MANY);
+	hammer2_chain_setflush_up(chain);
+}
+
+/* Linux: the same for the parent of (child), on account of (child). */
+void
+hammer2_chain_setflush_child(hammer2_chain_t *child)
+{
+	hammer2_chain_flush_note(child->parent, child);
+	hammer2_chain_setflush_up(child->parent);
+}
+
+/*
+ * Linux: a child that has something for the flush is noted in its parent,
+ * ahead of the parent's ONFLUSH.  Where it is the only one, the flush goes to
+ * it and not through all the children in memory: with a thousand snapshots
+ * each commit stepped over every one.  The child is in the parent's tree, and
+ * what takes it out of there leaves HAMMER2_FLUSH_MANY.
+ */
+void
+hammer2_chain_flush_note(hammer2_chain_t *parent, hammer2_chain_t *child)
+{
+	hammer2_chain_t *one = READ_ONCE(parent->core.flush_one);
+
+	if (one == NULL)
+		one = cmpxchg(&parent->core.flush_one, NULL, child);
+	if (one && one != child && one != HAMMER2_FLUSH_MANY)
+		WRITE_ONCE(parent->core.flush_one, HAMMER2_FLUSH_MANY);
+}
+
+static void
+hammer2_chain_setflush_up(hammer2_chain_t *chain)
+{
 	hammer2_chain_t *parent;
 
 	smp_mb__after_atomic();	/* XXX Linux: hammer2_flush_recurse()'s look */
@@ -122,11 +159,14 @@ hammer2_chain_setflush(hammer2_chain_t *chain)
 		hammer2_spin_sh(&chain->core.spin);
 		while ((chain->flags & HAMMER2_CHAIN_ONFLUSH) == 0) {
 			atomic_set_int(&chain->flags, HAMMER2_CHAIN_ONFLUSH);
-			if (chain->bref.type == HAMMER2_BREF_TYPE_INODE)
-				break;
 			if ((parent = chain->parent) == NULL)
 				break;
 			hammer2_spin_sh(&parent->core.spin);
+			hammer2_chain_flush_note(parent, chain); /* Linux */
+			if (chain->bref.type == HAMMER2_BREF_TYPE_INODE) {
+				hammer2_spin_unsh(&parent->core.spin);
+				break;
+			}
 			hammer2_spin_unsh(&chain->core.spin);
 			chain = parent;
 		}
@@ -997,6 +1037,8 @@ hammer2_chain_lastdrop(hammer2_chain_t *chain, int depth)
 #endif
 			RB_REMOVE(hammer2_chain_tree, &parent->core.rbtree,
 			    chain);
+			if (parent->core.flush_one == chain)	/* Linux */
+				parent->core.flush_one = HAMMER2_FLUSH_MANY;
 			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONRBTREE);
 			--parent->core.chain_count;
 			chain->parent = NULL;
@@ -1848,7 +1890,7 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 		hammer2_io_setdirty(chain->dio, chain->bref.data_off,
 		    chain->bytes, chain->bref.type != HAMMER2_BREF_TYPE_INODE);
 		if (chain->parent)
-			hammer2_chain_setflush(chain->parent);
+			hammer2_chain_setflush_child(chain);	/* Linux */
 		return (0);
 	}
 
@@ -2273,7 +2315,7 @@ skip:
 	 * to us.  Do not call on chain itself which might already have it set.
 	 */
 	if (chain->parent)
-		hammer2_chain_setflush(chain->parent);
+		hammer2_chain_setflush_child(chain);	/* Linux */
 	hammer2_mtx_unlock(&chain->diolk);
 
 	return (chain->error);
@@ -4157,6 +4199,8 @@ _hammer2_chain_delete_helper(hammer2_chain_t *parent, hammer2_chain_t *chain,
 		atomic_add_int(&parent->core.live_count, -1);
 		++parent->core.generation;
 		RB_REMOVE(hammer2_chain_tree, &parent->core.rbtree, chain);
+		if (parent->core.flush_one == chain)	/* Linux */
+			parent->core.flush_one = HAMMER2_FLUSH_MANY;
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONRBTREE);
 		--parent->core.chain_count;
 		chain->parent = NULL;
@@ -4217,6 +4261,8 @@ _hammer2_chain_delete_helper(hammer2_chain_t *parent, hammer2_chain_t *chain,
 		atomic_add_int(&parent->core.live_count, -1);
 		++parent->core.generation;
 		RB_REMOVE(hammer2_chain_tree, &parent->core.rbtree, chain);
+		if (parent->core.flush_one == chain)	/* Linux */
+			parent->core.flush_one = HAMMER2_FLUSH_MANY;
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_ONRBTREE);
 		--parent->core.chain_count;
 		chain->parent = NULL;

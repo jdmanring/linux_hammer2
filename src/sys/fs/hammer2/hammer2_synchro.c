@@ -691,6 +691,7 @@ hammer2_sync_setflush(hammer2_chain_t *chain)
 			break;
 		}
 		hammer2_spin_sh(&parent->core.spin);
+		hammer2_chain_flush_note(parent, chain);
 		hammer2_spin_unsh(&chain->core.spin);
 		chain = parent;
 	}
