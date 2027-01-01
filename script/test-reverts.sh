@@ -40,9 +40,8 @@
 #
 # The subject and the body are both read. The reason is usually in the subject,
 # and reading the body alone missed `b3c3c37`, whose body is empty and whose
-# subject states why. A row of the ledger or a note in the source can carry it
-# instead, which is why the vocabulary is matched against both rather than
-# against one of them.
+# subject states why. A line of doc/history/verification-record.md that names
+# the commit can carry it instead.
 #
 # Exit 2 is COULD-NOT-RUN. Exit 1 is a failed assertion.
 set -u
@@ -130,7 +129,10 @@ for h in $(git log --no-merges --first-parent --format=%H -n "$REVERT_DEPTH" -- 
 	# version read the body alone on the reasoning that the ledger row or the
 	# source note could carry it -- true, but the measured case in this history
 	# is `b3c3c37`, whose body is empty and whose subject states the reason.
-	msg=$(git log --format='%s%n%b' -1 "$h")
+	# A line of the verification record that names the commit counts too: once
+	# kept outputs carry a commit's hash, its message can not be written again.
+	msg=$(git log --format='%s%n%b' -1 "$h"
+		grep -F "$(printf '%.8s' "$h")" doc/history/verification-record.md)
 	if printf '%s' "$msg" | grep -Eiq "$REASON"; then
 		continue
 	fi

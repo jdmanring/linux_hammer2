@@ -1314,8 +1314,9 @@ that says the device is in error.
 ### `test-reverts.sh`
 
 A commit that removes eight or more lines of `src/` that one of the last commits
-added must say why. The gate looks for a reason in the commit message, and
-cannot tell a good reason from a bad one. `H2_REVERT_MIN`, `H2_REVERT_DEPTH` and
+added must say why, in its message or in a line of
+[the verification record](history/verification-record.md) that names it. The
+gate cannot tell a good reason from a bad one. `H2_REVERT_MIN`, `H2_REVERT_DEPTH` and
 `H2_REVERT_WINDOW` set the number of lines, of commits read, and how far back a
 line counts as recent.
 

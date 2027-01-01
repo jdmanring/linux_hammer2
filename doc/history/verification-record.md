@@ -41053,3 +41053,9 @@ sends it, to the end of the `syncfs`: seventeen operations, 4 to 16 requests fai
 took the state before a sync that had not committed; the scan's first guard saw the first half of a sync only; and an unmount said
 nothing of what it could not save, which the kernel log has now. Following the third led to the fault at the end of the sync. The sixth read
 the slave's exemption and `growfs`; no line changed for it (`speed/r194/copy/review-dispositions.md`). That line of the unmount had no reading.
+
+## 1.0.194: the speed work's second group (2027-01-01)
+
+**Taken back on the way.** Most of the ideas timed for this version did not stay, and those left no trace in the source. One did:
+`5052966b` removes the first way to let savers share a commit because on a quiet host it gained nothing (`p8-notes/speed/r195/save/many2.out`).
+Its second form waits for as many savers as the last commit had. Without it 8 savers take 25.6 % longer and 32 savers 18.4 % (set `g6`).
