@@ -48,6 +48,7 @@
  * may be required to resolve discrepancies.
  */
 #include "hammer2.h"
+#include "hammer2_mount.h"	/* Linux: HMNT2_PAGESUMS */
 
 typedef struct hammer2_deferred_ip {
 	struct hammer2_deferred_ip *next;
@@ -4078,7 +4079,8 @@ next_piece:
 		{
 			uint64_t kh = (focus ? focus->bref.key :
 			    (chain ? chain->bref.key : 0));
-			if (!range &&	/* XXX Linux: lever 2, not a key */
+			if ((hammer2_debug & 0x8000) &&
+			    !range &&	/* XXX Linux: lever 2, not a key */
 			    kh > 0x8000000000000000ULL && kh != 0xffffffffffffffffULL) {
 				if (n < 0)
 					atomic_add_int(&h2dbg_file_nlt, 1);
@@ -4903,6 +4905,27 @@ hammer2_sync_collapse(hammer2_chain_t *parent, int at)
 #endif
 
 /*
+ * XXX Linux: the check code of a block just copied.  The source's own stands
+ * where its data has passed it: nothing between the two can differ then, and a
+ * byte that went wrong in the copy is found by the next reader.
+ */
+static void
+hammer2_sync_copycheck(hammer2_chain_t *chain, hammer2_chain_t *focus)
+{
+	if ((focus->flags & (HAMMER2_CHAIN_TESTEDGOOD |
+	    HAMMER2_CHAIN_NOTTESTED | HAMMER2_CHAIN_MODIFIED)) !=
+	    HAMMER2_CHAIN_TESTEDGOOD || focus->bytes != chain->bytes ||
+	    focus->bref.type != HAMMER2_BREF_TYPE_DATA ||
+	    chain->bref.type != HAMMER2_BREF_TYPE_DATA ||
+	    (chain->hmp->hflags & HMNT2_PAGESUMS)) {
+		hammer2_chain_setcheck(chain, chain->data);
+		return;
+	}
+	atomic_clear_int(&chain->flags, HAMMER2_CHAIN_NOTTESTED);
+	chain->bref.check = focus->bref.check;
+}
+
+/*
  * Create a missing chain by copying the focus from another device.
  *
  * On entry *parentp and focus are both locked shared.  The chain will be
@@ -5147,7 +5170,7 @@ hammer2_sync_insert(hammer2_thread_t *thr,
 		case HAMMER2_BREF_TYPE_DATA:
 			data = hammer2_xop_gdata(xop);
 			bcopy(data, chain->data, chain->bytes);
-			hammer2_chain_setcheck(chain, chain->data);
+			hammer2_sync_copycheck(chain, focus);
 			hammer2_xop_pdata(xop);
 			break;
 		case HAMMER2_BREF_TYPE_DIRENT:
@@ -5483,7 +5506,7 @@ hammer2_sync_replace(hammer2_thread_t *thr,
 			/* fall through */
 		case HAMMER2_BREF_TYPE_DATA:
 			bcopy(data, chain->data, chain->bytes);
-			hammer2_chain_setcheck(chain, chain->data);
+			hammer2_sync_copycheck(chain, focus);
 			break;
 		case HAMMER2_BREF_TYPE_DIRENT:
 			/*

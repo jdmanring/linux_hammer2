@@ -750,8 +750,10 @@ hammer2_remote_feed(struct hammer2_remote_req *req, hammer2_chain_t *chain,
 	memcpy(msg->any.hm2_feed.tag, req->req.tag, sizeof(req->req.tag));
 	if (!nodata && chain->bytes && chain->data && chain->error == 0) {
 		abytes = DMSG_DOALIGN(chain->bytes);
-		msg->aux_data = hmalloc(abytes, req->hmp->mmsg, M_WAITOK | M_ZERO);
+		msg->aux_data = hmalloc(abytes, req->hmp->mmsg, M_WAITOK);
 		memcpy(msg->aux_data, chain->data, chain->bytes);
+		memset((char *)msg->aux_data + chain->bytes, 0,
+		    abytes - chain->bytes);
 		msg->aux_size = chain->bytes;
 		msg->flags |= KDMSG_FLAG_AUXALLOC;
 		req->nbytes += chain->bytes;
@@ -1409,6 +1411,9 @@ hammer2_remote_serve(struct work_struct *work)
 		    "the request or the connection ended");
 		goto out;
 	}
+	if (pmp == NULL && req->idx == DMSG_HM2_SNAPDEL_IDX &&
+	    hammer2_remote_snap_taken(rm, &req->req.pfs_clid))
+		goto out;	/* Linux: gone at its VERIFIED, hammer2_lease_credit() */
 	if (pmp == NULL) {
 		pr_warn_ratelimited("hammer2: HM2 %s refused: %s\n",
 		    hammer2_remote_cmd_name(req->idx), why);
@@ -1965,6 +1970,19 @@ hammer2_remote_end(uint32_t error)
 	return (HAMMER2_ERROR_ENOTCONN);
 }
 
+/* the frame's own buffer, kvmalloc()'s, is the feed's from here on */
+static void
+hammer2_rframe_take(struct hammer2_rframe *f, kdmsg_msg_t *msg)
+{
+	kdmsg_data_t aux;
+
+	kdmsg_detach_aux_data(msg, &aux);
+	if (aux.aux_data)
+		adjust_malloc_leak(-(int)DMSG_DOALIGN(aux.aux_size),
+		    aux.iocom->mmsg);
+	f->data = aux.aux_data;
+}
+
 /*
  * The reply callback, on the reader thread, and on the writer thread for
  * the DELETEs the link's end simulates.  A frame is copied and queued; the
@@ -2018,9 +2036,10 @@ hammer2_rcall_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
 			if (f->bytes > HAMMER2_PBUFSIZE || msg->aux_data == NULL ||
 			    msg->aux_size < f->bytes)
 				bad = "sent a feed with no data for its bytes";
+			else if (msg->aux_size > DMSG_DOALIGN(f->bytes))
+				bad = "sent a feed with more data than its bytes";
 			else
-				f->data = kvmemdup(msg->aux_data, f->bytes,
-				    GFP_KERNEL);
+				hammer2_rframe_take(f, msg);
 			if (f->data)
 				atomic_inc(&rc->nb_copied);
 		}
@@ -2092,6 +2111,10 @@ hammer2_rcall_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
 			call->error = HAMMER2_ERROR_ENOTCONN;
 		}
 		call->done = 1;
+		if (call->idx == DMSG_HM2_SNAPDEL_IDX &&
+		    (hammer2_debug & 0x8000))
+			kprintf("syncsnap: remote delete answered, error %08x\n",
+			    call->error);
 		if (call->txclosed)
 			--rc->unclosed;
 		state->any.any = NULL;
@@ -2099,7 +2122,7 @@ hammer2_rcall_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
 		hammer2_rcall_close_locked(call);
 	}
 	mutex_unlock(&rc->mtx);
-	wake_up_all(&rc->waitq);
+	__wake_up(&rc->waitq, TASK_NORMAL, 0, call);
 
 	if (lost) {
 		if (bad)
@@ -2239,6 +2262,22 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	return (call);
 }
 
+/* A reply wakes who waits for its call; the link's end wakes everyone. */
+struct hammer2_rwait {
+	struct wait_queue_entry	entry;
+	struct hammer2_rcall	*call;
+};
+
+static int
+hammer2_rcall_wake(struct wait_queue_entry *entry, unsigned int mode, int sync,
+    void *call)
+{
+	if (call && call != container_of(entry, struct hammer2_rwait,
+	    entry)->call)
+		return (0);
+	return (autoremove_wake_function(entry, mode, sync, call));
+}
+
 /*
  * The next frame of the reply, waiting to the call's deadline.  Returns 0
  * with a frame, or the end: HAMMER2_ERROR_EOF when the transaction closed
@@ -2260,6 +2299,7 @@ hammer2_rcall_next(struct hammer2_rcall *call, unsigned long deadline,
 {
 	struct hammer2_rconn *rc = call->cdev->rconn;
 	struct hammer2_rframe *f;
+	struct hammer2_rwait w;
 	kdmsg_msg_t *msg = NULL;
 	long left;
 
@@ -2311,9 +2351,13 @@ hammer2_rcall_next(struct hammer2_rcall *call, unsigned long deadline,
 		left = (long)(deadline - jiffies);
 		if (left <= 0)
 			return (HAMMER2_ERROR_ETIMEDOUT);
-		wait_event_timeout(rc->waitq,
-		    READ_ONCE(call->done) || READ_ONCE(rc->dead) ||
-		    !list_empty_careful(&call->frames), left);
+		w.call = call;
+		init_wait_func(&w.entry, hammer2_rcall_wake);
+		prepare_to_wait(&rc->waitq, &w.entry, TASK_UNINTERRUPTIBLE);
+		if (!READ_ONCE(call->done) && !READ_ONCE(rc->dead) &&
+		    list_empty_careful(&call->frames))
+			schedule_timeout(left);
+		finish_wait(&rc->waitq, &w.entry);
 	}
 }
 
@@ -3454,35 +3498,27 @@ hammer2_remote_snapshot_take(hammer2_thread_t *thr, int clindex,
  * connection device after it has freed the PFS here, under no lock, by
  * the snapshot's own cluster id, which is how the master finds a PFS it
  * serves unmounted.  A link that has ended sends nothing, and the master
- * deletes what a lost link left at the link's end.  Errnos.
+ * deletes what a lost link left at the link's end.  Errnos, of the sending
+ * alone: the master takes a link's requests in order, and one for a snapshot
+ * deletes what an earlier delete could not, so the next pass, and with it the
+ * next save on the holder, does not wait for the answer.  The transaction's
+ * reference outlives this one and goes at the answer or the link's end.
  */
 int
 hammer2_remote_snapshot_del(hammer2_dev_t *cdev, const struct uuid *clid,
     const char *name)
 {
 	struct hammer2_rcall *call;
-	struct hammer2_rframe *f;
-	unsigned long deadline;
 	int error;
 
 	hammer2_remote_dev_ref(cdev);
-	deadline = jiffies + msecs_to_jiffies(hammer2_remote_timeout_ms);
 	call = hammer2_rcall_start(cdev, DMSG_HM2_SNAPDEL_IDX, clid, 1, 0, 0,
 	    0, 0, name, strlen(name), 0, &error);
-	if (call == NULL) {
-		hammer2_remote_dev_drop(cdev);
-		return (hammer2_error_to_errno(error));
-	}
-	while ((error = hammer2_rcall_next(call, deadline, &f)) == 0)
-		hammer2_rframe_free_on(cdev->rconn, f);	/* a chain no SNAPDEL feeds */
-	if (error == HAMMER2_ERROR_EOF)
-		error = call->error;
-	hammer2_rcall_end(call);
+	if (call)
+		hammer2_rcall_put(call);
 	hammer2_remote_dev_drop(cdev);
-	if (hammer2_debug & 0x8000)
-		kprintf("syncsnap: remote delete %s error %08x\n", name, error);
 
-	return (hammer2_error_to_errno(error));
+	return (call ? 0 : hammer2_error_to_errno(error));
 }
 
 /*
@@ -4986,6 +5022,7 @@ hammer2_lease_credit(struct hammer2_remote *rm, hammer2_pfs_t *pmp,
 	hammer2_inode_meta_t meta;	/* Linux */
 	hammer2_off_t hfree = 0;
 	uint64_t ticket = 0, acked;
+	char name[HAMMER2_INODE_MAXNAME];
 	int found = 0, cl = -1, serial = hammer2_link_serial(rm->peer), i, j, n;
 
 	if (asker->lease_data_term != 0 &&
@@ -5000,6 +5037,7 @@ hammer2_lease_credit(struct hammer2_remote *rm, hammer2_pfs_t *pmp,
 				meta = snap->meta;
 				cl = snap->cl;
 				hfree = snap->hfree;
+				strscpy(name, snap->name, sizeof(name));
 				found = 1;
 				break;
 			}
@@ -5013,6 +5051,15 @@ hammer2_lease_credit(struct hammer2_remote *rm, hammer2_pfs_t *pmp,
 		    (unsigned long long)asker->lease_cut, pmp->lease_holder);
 		return (EALREADY);
 	}
+	/*
+	 * Linux: the replica is done with the snapshot, which goes before the
+	 * savers below are let go, so that the commit of their next save has
+	 * the delete in it.  At the SNAPDEL, which comes after that commit, it
+	 * left the device to be written once more at the next snapshot.  One
+	 * that cannot go now is the SNAPDEL's.
+	 */
+	hammer2_pfs_delete_byname(pmp->pfs_hmps[cl], name,
+	    HAMMER2_PFSDEL_LOCKED | HAMMER2_PFSDEL_SNAPONLY);
 	hammer2_spin_ex(&pmp->blockset_spin);
 	if (a->term == 0 || bcmp(&a->fsid, fsid, sizeof(*fsid))) {
 		bzero(a, sizeof(*a));
@@ -6253,33 +6300,6 @@ struct hammer2_lease_vote {
 };
 
 /*
- * Linux: one round: the command sent on every link that answered the round
- * before, then the answers read one after the other under one deadline, so a
- * member gone silent costs the round its bound once.  l_ms is the bound the
- * candidate would hold the term by.  Under no lock, as hammer2_lease_ask().
- */
-static void
-hammer2_lease_round(struct hammer2_lease_vote *v, int nv, int idx,
-    const struct uuid *clid, uint64_t key, int members, int l_ms,
-    const hammer2_volconf_t *mine, unsigned long wait)
-{
-	unsigned long deadline = jiffies + wait;
-	int i, error;
-
-	for (i = 0; i < nv; ++i) {
-		v[i].call = v[i].got == 0 ? NULL :
-		    hammer2_rcall_start(v[i].cdev, idx, clid, 0, key,
-		    members, 0, l_ms,
-		    (const char *)mine, sizeof(*mine), 0, &error);
-		v[i].got = 0;
-	}
-	for (i = 0; i < nv; ++i)
-		if (v[i].call)
-			v[i].got = hammer2_lease_reply(v[i].cdev, v[i].call,
-			    deadline, &v[i].rec, &v[i].answer) == 0;
-}
-
-/*
  * Linux: how many other members answered the last round, with ok set only
  * those that answered OK, each element once; and in *errorp what too few of
  * them means (section 9): EAGAIN when a promise refused, EROFS when a member
@@ -6311,6 +6331,59 @@ hammer2_lease_count(const struct hammer2_lease_vote *v, int nv, int ok,
 		n += (j == i);
 	}
 	return (n);
+}
+
+/*
+ * Linux: one round: the command sent on every link that answered the round
+ * before, then the answers, in whatever order they come, under one deadline.
+ * A member that says nothing costs the round its bound only where it is
+ * needed: once a majority has answered OK the rest have as long again as that
+ * took, and HAMMER2_LEASE_GRACE_MS at the least.  What is decided then is
+ * what the bound's end would have left.  l_ms is the bound the candidate would
+ * hold the term by.  Under no lock, as hammer2_lease_ask().
+ */
+#define HAMMER2_LEASE_GRACE_MS	250
+
+static void
+hammer2_lease_round(struct hammer2_lease_vote *v, int nv, int idx,
+    const struct uuid *clid, uint64_t key, int members, int l_ms,
+    const hammer2_volconf_t *mine, unsigned long wait)
+{
+	unsigned long begun = jiffies, deadline = begun + wait, grace = 0;
+	int i, error, pending;
+
+	for (i = 0; i < nv; ++i) {
+		v[i].call = v[i].got == 0 ? NULL :
+		    hammer2_rcall_start(v[i].cdev, idx, clid, 0, key,
+		    members, 0, l_ms,
+		    (const char *)mine, sizeof(*mine), 0, &error);
+		v[i].got = 0;
+	}
+	for (;;) {
+		for (i = pending = 0; i < nv; ++i) {
+			if (v[i].call == NULL)
+				continue;
+			if (time_before(jiffies, deadline) &&
+			    !READ_ONCE(v[i].call->done) &&
+			    !READ_ONCE(v[i].cdev->rconn->dead)) {
+				++pending;
+				continue;
+			}
+			v[i].got = hammer2_lease_reply(v[i].cdev, v[i].call,
+			    deadline, &v[i].rec, &v[i].answer) == 0;
+			v[i].call = NULL;
+		}
+		if (pending == 0)
+			break;
+		if (grace == 0 &&
+		    (1 + hammer2_lease_count(v, nv, 1, &error)) * 2 > members) {
+			grace = max(jiffies - begun,
+			    msecs_to_jiffies(HAMMER2_LEASE_GRACE_MS));
+			if (time_before(jiffies + grace, deadline))
+				deadline = jiffies + grace;
+		}
+		schedule_timeout_uninterruptible(1);
+	}
 }
 
 /*
@@ -6626,13 +6699,18 @@ unlocked:
  * Linux: an election a promise refused (section 8, W) waits, with no lock
  * held, for W scaled once more by the rate bound, since the promise was
  * anchored on another clock no later than the refusal, and asks once more;
- * a second refusal is the caller's.  W is this member's from its own L,
+ * a second refusal is the caller's.  It asks meanwhile as well, since most of
+ * a promise may be over by the time a writer's loss is seen, and a question
+ * moves no term (hammer2_lease_willing()).  W is this member's from its own L,
  * the voter's being the same until the parameter differs between members
  * (section 8's open item).  A signal ends the wait with EINTR.
  */
+#define HAMMER2_LEASE_ASK_MS	500U
+
 int
 hammer2_lease_elect(const struct uuid *clid, int flags)
 {
+	unsigned long end;
 	unsigned int ms;
 	int error;
 
@@ -6643,9 +6721,14 @@ hammer2_lease_elect(const struct uuid *clid, int flags)
 	    hammer2_lease_wait(READ_ONCE(hammer2_remote_timeout_ms)))));
 	pr_info("hammer2: lease elect %pUl: a promise holds, waiting %u ms\n",
 	    clid, ms);
-	if (msleep_interruptible(ms))
-		return (EINTR);
-	return (hammer2_lease_elect_once(clid, flags));
+	end = jiffies + msecs_to_jiffies(ms);
+	do {
+		if (msleep_interruptible(min(ms, HAMMER2_LEASE_ASK_MS)))
+			return (EINTR);
+		error = hammer2_lease_elect_once(clid, flags);
+	} while (error == EAGAIN && time_before(jiffies, end));
+
+	return (error);
 }
 
 #if defined(HAMMER2_LOCKDEBUG)

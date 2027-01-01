@@ -4553,7 +4553,7 @@ if [ "$LEASE" != 0 ]; then
 	# c): status 0, three lines, the refusal, the wait, the second asking's
 	# outcome, the first and last matching their patterns
 	elw() {
-		[ -n "$1" ] && [ "$(val $1 $2-rc)" = 0 ] && [ "$(val $1 $2-lines)" = 3 ] && [ "$(val $1 $2-waited)" = 1 ] &&
+		[ -n "$1" ] && [ "$(val $1 $2-rc)" = 0 ] && [ "$(num "$(val $1 $2-lines)" 0)" -ge 3 ] && [ "$(val $1 $2-waited)" = 1 ] &&
 		    [ "$(val $1 $2-clid)" = "$ca" ] && case "$(val $1 $2-line)" in $3) true;; *) false;; esac &&
 		    case "$(val $1 $2-last)" in $4) true;; *) false;; esac
 	}

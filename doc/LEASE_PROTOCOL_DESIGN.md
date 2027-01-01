@@ -2148,11 +2148,18 @@ promise's for the same cluster, inside `W` of its anchor, is refused
 also refuses a served grant above the term it holds while its own bound
 runs.
 
-A candidate that a member answered "promised" sleeps `W` scaled once more by
-the rate bound, holding no lock, and asks once more; a second refusal is its
-caller's `EAGAIN`. A refusal at the gather has moved no term (section 17,
-rule 4); one that came after the candidate's own grant has, and the asking
-after the wait takes the term after it.
+A candidate that a member answered "promised" waits `W` scaled once more by
+the rate bound, holding no lock, and asks again every 500 ms of it: most of a
+promise may be over when the holder's loss is seen, and the gather asks
+without moving a term. A refusal once the wait is over is its caller's
+`EAGAIN`. A refusal at the gather has moved no term (section 17, rule 4);
+one that came after the candidate's own grant has, and the asking after the
+wait takes the term after it.
+
+A round of the election ends before its bound once a majority has answered
+OK and the rest have had as long again as that took, 250 ms at the least. A
+member whose link stands but which says nothing costs that and not `L`. What
+is left then is what the bound's end would have left, a majority without it.
 
 No asker is exempt: the serial a renewal records is the key of the pair the
 link joins (`hammer2_link_proved()` in `hammer2_iocom.c`), so it names the
