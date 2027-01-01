@@ -59,6 +59,7 @@ static void hammer2_mount_helper(struct super_block *, hammer2_pfs_t *);
 static int hammer2_sync_fs(struct super_block *, int);	/* Linux */
 static int hammer2_sync_filesystem(struct super_block *);	/* Linux */
 static void hammer2_sync_work(struct work_struct *);	/* Linux */
+static void hammer2_reap_work(struct work_struct *);	/* Linux */
 static void hammer2_save_work(struct work_struct *);	/* Linux */
 static void hammer2_sync_writers_fn(struct work_struct *);	/* Linux */
 static void hammer2_index_flush(hammer2_pfs_t *, hammer2_chain_t *, bool);	/* Linux */
@@ -393,6 +394,9 @@ module_param_named(root_left, hammer2_root_left, ulong, 0444);
 /* and those a saver joined under way */
 unsigned long hammer2_sync_joined;
 module_param_named(sync_joined, hammer2_sync_joined, ulong, 0444);
+/* the removed inodes hammer2_reap_work() took out of the index */
+unsigned long hammer2_reaped;
+module_param_named(reaped, hammer2_reaped, ulong, 0444);
 /*
  * Linux: a hold in a write, once, past the lock its timestamp takes and
  * ahead of its folio, so its data can land while a sync holds the inode.
@@ -1321,6 +1325,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		hammer2_lk_init(&pmp->fsync_lock, "h2mp_fsync");	/* Linux */
 		hammer2_xspin_init(&pmp->fsync_spin, "h2mp_fsspin");	/* Linux */
 		init_rwsem(&pmp->save_gate);	/* Linux */
+		INIT_WORK(&pmp->reap_work, hammer2_reap_work);	/* Linux */
 		pmp->fsync_next = 1;	/* Linux */
 		init_waitqueue_head(&pmp->fsync_lead);	/* Linux */
 		init_waitqueue_head(&pmp->fsync_wq[0]);	/* Linux */
@@ -3634,6 +3639,112 @@ hammer2_bdiuse_unlink(hammer2_pfs_t *pmp)
 }
 
 /*
+ * Linux: what the sync reads of an inode and its chain, asked for two inodes
+ * and one ahead.  The inode is referenced; its chain is only an address here.
+ */
+static inline void
+hammer2_inode_prefetch(const hammer2_inode_t *ip)
+{
+	prefetchw(&ip->lock);
+	prefetch(&ip->cluster);
+	prefetch(&ip->meta);
+}
+
+static inline void
+hammer2_inode_prefetch_chain(const hammer2_inode_t *ip)
+{
+	const hammer2_chain_t *chain = READ_ONCE(ip->cluster.array[0].chain);
+
+	prefetch(chain);
+	prefetchw(&chain->lock);
+	prefetch(&chain->core);
+	prefetchw(&chain->flags);
+}
+
+/*
+ * Linux: removed inodes are taken out of the index beside the program that
+ * removes them, where the next sync did it for all of them: 20,000 were two
+ * thirds of its work.  A volume header may not lose an inode ahead of its
+ * name, so this runs under save_gate, with no commit under way, and marks the
+ * group it takes from: the next commit, of whatever file, has the directory
+ * too.  That makes the commit a longer one, so nothing is done here while
+ * somebody saves (hammer2_fsync_lately()).  The inode whose depend_static is
+ * the group's stays in it.
+ */
+#define HAMMER2_REAP_START	1024	/* removed inodes that start the work */
+#define HAMMER2_REAP_BATCH	128	/* and as many under one hold of the gate */
+
+static void
+hammer2_reap_work(struct work_struct *work)
+{
+	hammer2_pfs_t *pmp = container_of(work, hammer2_pfs_t, reap_work);
+	hammer2_inode_t *ips[HAMMER2_REAP_BATCH], *ip, *next;
+	hammer2_chain_t *held = NULL;
+	hammer2_depend_t *depend;
+	int error = 0, i, n, looks;
+
+	do {
+		if (hammer2_fsync_lately(&pmp->fsync_last) ||
+		    !down_read_trylock(&pmp->save_gate))
+			break;		/* the sync has them */
+		n = 0;
+		if (pmp->mp == NULL || sb_rdonly(pmp->mp) ||
+		    hammer2_pfs_in_error(pmp) || hammer2_sync_whole(pmp) ||
+		    !hammer2_inode_alone(pmp->iroot))
+			goto unlock;
+
+		hammer2_spin_ex(&pmp->list_spin);
+		TAILQ_FOREACH(depend, &pmp->depq, entry)
+			if (depend->count > HAMMER2_REAP_BATCH)
+				break;
+		looks = depend ? HAMMER2_REAP_BATCH * 2 : 0;
+		for (ip = looks ? TAILQ_FIRST(&depend->sideq) : NULL;
+		    ip && looks-- && n < HAMMER2_REAP_BATCH; ip = next) {
+			next = TAILQ_NEXT(ip, qentry);
+			if (!(ip->flags & HAMMER2_INODE_DELETING) ||
+			    READ_ONCE(ip->vp) || depend == &ip->depend_static) {
+				/* out of the way of the next look */
+				TAILQ_REMOVE(&depend->sideq, ip, qentry);
+				TAILQ_INSERT_TAIL(&depend->sideq, ip, qentry);
+				continue;
+			}
+			hammer2_inode_unqueue_locked(ip);
+			ips[n++] = ip;	/* with the queue's reference */
+		}
+		if (n)
+			hammer2_depend_mark_locked(pmp, depend);
+		hammer2_spin_unex(&pmp->list_spin);
+
+		for (i = 0; i < n; i++) {
+			ip = ips[i];
+			if (i + 1 < n)
+				hammer2_inode_prefetch_chain(ips[i + 1]);
+			hammer2_mtx_ex(&ip->lock);
+			if (error == 0)
+				error = hammer2_inode_chain_des(ip, &held);
+			if (error)	/* the sync tries again, and tells */
+				hammer2_inode_delayed_sideq(ip);
+			else
+				atomic_clear_int(&ip->flags,
+				    HAMMER2_INODE_RESIZED |
+				    HAMMER2_INODE_MODIFIED |
+				    HAMMER2_INODE_DIRTYDATA);
+			hammer2_inode_unlock(ip);	/* unlock+drop */
+		}
+#if defined(HAMMER2_LOCKDEBUG)
+		hammer2_reaped += n;
+#endif
+unlock:
+		up_read(&pmp->save_gate);
+		hammer2_pfs_memory_wakeup(pmp, 0);	/* the queue is shorter */
+		cond_resched();
+	} while (error == 0 && n && atomic_sub_return(n, &pmp->reap_ready) > 0);
+	if (held)
+		hammer2_chain_drop_unhold(held);
+	atomic_set(&pmp->reap_ready, 0);
+}
+
+/*
  * The VFS is done with an inode: upstream's hammer2_inactive() and
  * hammer2_reclaim() in one call.  An inode whose last name was removed
  * carries ISUNLINKED from hammer2_inode_unlink_finisher(); the media
@@ -3648,6 +3759,7 @@ static void
 hammer2_evict_inode(struct inode *inode)
 {
 	hammer2_inode_t *ip = VTOI(inode);
+	bool reap = false;	/* Linux */
 
 	truncate_inode_pages_final(&inode->i_data);
 	clear_inode(inode);
@@ -3667,10 +3779,16 @@ hammer2_evict_inode(struct inode *inode)
 			 * it goes with whatever is committed next.
 			 */
 			hammer2_sync_mark(ip->pmp, ip, 1);
+			reap = (inode->i_sb->s_flags & SB_ACTIVE) &&
+			    !hammer2_fsync_lately(&ip->pmp->fsync_last) &&
+			    atomic_inc_return(&ip->pmp->reap_ready) ==
+			    HAMMER2_REAP_START;
 		}
 	}
 	ip->vp = NULL;
 	hammer2_inode_unlock(ip);
+	if (reap)	/* Linux */
+		queue_work(system_dfl_wq, &ip->pmp->reap_work);
 	hammer2_inode_drop(ip);
 }
 
@@ -4462,6 +4580,7 @@ hammer2_freeze_fs(struct super_block *sb)
 
 	cancel_delayed_work_sync(&pmp->sync_work);	/* Linux */
 	cancel_work_sync(&pmp->save_work);	/* Linux */
+	cancel_work_sync(&pmp->reap_work);	/* Linux */
 	smp_mb();	/* Linux: frozen stored before the counts are read */
 	for (i = 0; i < HAMMER2_MAXCLUSTER; ++i) {
 		hmp = hammer2_pfs_bdev(pmp, i);
@@ -4814,6 +4933,7 @@ hammer2_unmount_helper(struct super_block *sb, hammer2_pfs_t *pmp,
 		hammer2_unregister_sb(pmp);	/* Linux: before mp is cleared */
 		cancel_delayed_work_sync(&pmp->sync_work);	/* Linux */
 		cancel_work_sync(&pmp->save_work);	/* Linux */
+		cancel_work_sync(&pmp->reap_work);	/* Linux */
 		hammer2_lease_holder_set(pmp, 0, 0, 0);	/* Linux: after the syncs */
 		WRITE_ONCE(pmp->lease_down, 0);
 		WRITE_ONCE(pmp->lease_replica, 0);
@@ -5015,29 +5135,6 @@ again:
  * by the time this is called, and evicting every inode and the root
  * dentry is exactly what vflush() was for.
  */
-/*
- * Linux: what the sync reads of an inode and its chain, asked for two inodes
- * and one ahead.  The inode is referenced; its chain is only an address here.
- */
-static inline void
-hammer2_inode_prefetch(const hammer2_inode_t *ip)
-{
-	prefetchw(&ip->lock);
-	prefetch(&ip->cluster);
-	prefetch(&ip->meta);
-}
-
-static inline void
-hammer2_inode_prefetch_chain(const hammer2_inode_t *ip)
-{
-	const hammer2_chain_t *chain = READ_ONCE(ip->cluster.array[0].chain);
-
-	prefetch(chain);
-	prefetchw(&chain->lock);
-	prefetch(&chain->core);
-	prefetchw(&chain->flags);
-}
-
 /*
  * XXX Linux: the loop over the SYNCQ of upstream's hammer2_vfs_sync_pmp(), a
  * function so that more than one thread can run it at once.  Takes (max)

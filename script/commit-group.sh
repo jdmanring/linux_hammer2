@@ -16,6 +16,9 @@
 #                  a file elsewhere is fsynced: the root's names hang in the
 #                  tree each commit writes, and must be all there or all not;
 #                  rootfew, a name out of the root's own table, which goes
+#          reaped  files are removed by the thousand and a helper takes their
+#                  inodes out of the index; a file elsewhere is fsynced: no
+#                  name may be left without its inode
 #          dir     a file moves from a subdirectory of A to a directory
 #                  elsewhere, and A is fsynced: the media has the new name
 #                  (xfstests generic/335)
@@ -230,6 +233,20 @@ ls /mnt/r > /dev/null; sync -f .; echo "rc $?"
 G
 	check "rootafter: a sync answers 0" "$rc" "exit $rc"
 	whole "$IMG.cut" "rootafter"
+	# Nobody has saved for 30 s as the module sees it: the mount is new and the step makes its first save last.
+	step reaped <<'G'
+P=/sys/module/hammer2/parameters
+mkdir reaped reaped.else && echo a > reaped.else/f && for i in $(seq 6000); do : > reaped/f$i; done; sync -f . || exit 1
+cd / && umount /mnt/r && mount -t hammer2 /dev/disk/by-id/virtio-H2GRP@ROOT /mnt/r && cd /mnt/r || exit 1
+n=$(cat $P/reaped 2> /dev/null); ls reaped | sed 's,^,reaped/,' | head -n 5000 | xargs rm
+i=0; while [ "$(cat $P/reaped 2> /dev/null)" = "$n" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+chmod 600 reaped.else/f && sync reaped.else/f; r=$?
+echo "taken $(($(cat $P/reaped 2> /dev/null) - n))"; echo "rc $r"
+G
+	check "reaped: the fsync answers 0" "$rc" "exit $rc"
+	sed -n 's/^taken .*/  read  reaped: removed inodes ahead of the sync: &/p' "$W/step"
+	[ "$(sed -n 's/^taken //p' "$W/step")" != 0 ] || void="no removed inode left the index ahead of a sync"
+	whole "$IMG.cut" "reaped"
 	step tree <<'G'
 mkdir -p p/X/W/Z/Y q && echo d > p/X/W/keep && sync -f . || exit 1
 mv p/X/W/Z q/Z && mv p/X q/Z/Y/X || exit 1

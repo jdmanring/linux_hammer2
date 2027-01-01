@@ -1638,6 +1638,8 @@ struct hammer2_pfs {
 	int			root_names;	/* Linux: the root's own table has lost or gained a name since the last sync of its group */
 	struct hammer2_savelog	*savelog;	/* Linux: the device's, hammer2_savelog.c */
 	struct rw_semaphore	save_gate;	/* Linux: a commit of this PFS, or savers */
+	struct work_struct	reap_work;	/* Linux: hammer2_reap_work() */
+	atomic_t		reap_ready;	/* Linux: removed inodes it may find */
 	uint64_t		save_base;	/* Linux: what a record lies on, 0 not known */
 	uint64_t		save_last;	/* Linux: the last one known */
 	atomic_t		save_files;	/* Linux: HAMMER2_INODE_LOGGED inodes */
@@ -1788,6 +1790,7 @@ extern unsigned long hammer2_sync_sends;	/* Linux */
 extern unsigned long hammer2_index_flushes[2];	/* Linux */
 extern unsigned long hammer2_root_left;	/* Linux */
 extern unsigned long hammer2_sync_joined;	/* Linux */
+extern unsigned long hammer2_reaped;	/* Linux */
 extern unsigned int hammer2_write_hold_ms;	/* Linux */
 extern unsigned int hammer2_noname_hold_ms;	/* Linux */
 extern unsigned int hammer2_blockdirty_hold_ms;	/* Linux */
@@ -2201,6 +2204,7 @@ int hammer2_inode_chain_sync(hammer2_inode_t *);
 int hammer2_inode_chain_sync_flush(hammer2_inode_t *, int, hammer2_chain_t **);	/* Linux */
 int hammer2_inode_chain_ins(hammer2_inode_t *, hammer2_chain_t **);
 int hammer2_inode_chain_des(hammer2_inode_t *, hammer2_chain_t **);
+bool hammer2_inode_alone(const hammer2_inode_t *);	/* Linux */
 int hammer2_inode_chain_flush(hammer2_inode_t *, int);
 int hammer2_checkpath(const hammer2_inode_t *, hammer2_inode_t *);
 

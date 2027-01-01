@@ -2747,7 +2747,7 @@ hammer2_inode_chain_sync_flush(hammer2_inode_t *ip, int flags,
  * hear of a change of its place in the index, so the sync changes that with
  * no XOP around it.
  */
-static bool
+bool
 hammer2_inode_alone(const hammer2_inode_t *ip)
 {
 	hammer2_pfs_t *pmp = ip->pmp;
