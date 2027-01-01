@@ -21,11 +21,16 @@
 #   pair    two syncfs(2) and a sync(1) at once, five times, helpers held
 #           200 ms: one ends the helpers while another starts them. sync(1)
 #           goes last: first, it has the kernel write all ahead of them
+#   gap     saves, an unpack and syncs side by side, 20 s, with a wait
+#           between two blocks sent ahead in one bio (ahead_gap_ms): a save
+#           may hold the second and wait for the first, and all must end.
+#           ahead_busy has to show that one was held
 #   load    no hold: two unpack beside three that sync, 20 s, then a mount,
 #           and fsck_hammer2 on the host at the end
 # A step whose helpers never logged their hold reached nothing and is no
-# pass. Two controls: the module with an empty hammer2_sync_writers_end(),
-# whose unmount leaves inodes busy, and the one whose volume step waits neither
+# pass. Three controls: the module with an empty hammer2_sync_writers_end(),
+# whose unmount leaves inodes busy, the one that waits for a block's lock with
+# its bio unsent, whose saves never end, and the one whose volume step waits neither
 # in hammer2_direct_wait() nor in hammer2_dev_write_wait(), whose copy lacks
 # files. One round of three may pass there: the commit's pass over the dirty
 # blocks waits for a held one that has changed again (writeback_iter()).
@@ -128,6 +133,17 @@ for r in 1 2 3 4 5; do unpack p$r; sync -f /mnt/sw & a=$!; sync -f /mnt/sw & b=$
 echo 0 > $P/writers_hold_ms; echo "pair held $(($(held) - h))"; gone; fresh; for r in 1 2 3 4 5; do echo "files bad $(bad /mnt/sw/p$r)"; done; rm -rf /mnt/sw/p*' > "$W/p"; sed 's/^/  guest /' "$W/p"
 h=$(sed -n 's/^pair held \([0-9]*\)$/\1/p' "$W/p"); [ "${h:-0}" -ge 5 ] || cnr="pair: helpers held ${h:-no} times in five rounds"
 [ "$(grep -c '^pair [1-5] rc 0 0 0$' "$W/p")" = 5 ] && [ "$(grep -c '^files bad 0$' "$W/p")" = 5 ]; check "pair: all three answer 0 and every file is there after a mount" $? "$(grep -c '^files bad 0$' "$W/p") of 5 whole"
+
+echo "== saves beside blocks sent ahead"
+guest '. /tmp/lib; b=$(cat $P/ahead_busy); echo 2 > $P/ahead_gap_ms; rm -f /tmp/gap; e=$(($(date +%s) + 20))
+(for w in 1 2 3; do (r=0; while [ $(date +%s) -lt $e ]; do for k in 1 2 3 4 5 6 7 8; do head -c 3000 /dev/urandom > /mnt/sw/g$w.$k; done
+	dd if=/dev/urandom of=/mnt/sw/s$w bs=4k count=1 conv=fsync 2> /dev/null || echo "gap save failed"; r=$((r + 1)); done; echo "gap saves $r") & done
+(while [ $(date +%s) -lt $e ]; do sync -f /mnt/sw; done) & unpack g; wait; echo over > /tmp/gap) > /tmp/gap.out 2>&1 < /dev/null &
+i=0; until [ -s /tmp/gap ] || [ $i -ge 90 ]; do sleep 1; i=$((i + 1)); done; echo 0 > $P/ahead_gap_ms; cat /tmp/gap.out
+[ -s /tmp/gap ] && echo "gap ended, busy $(($(cat $P/ahead_busy) - b)), files bad $(bad /mnt/sw/g)" || { echo "gap stuck: $(ps -eo stat=,comm= | grep ^D | tr -s " \n" " ")"; for p in $(ps -eo pid=,stat= | awk "\$2 ~ /^D/ { print \$1 }"); do echo "$p $(sed -n 1,6p /proc/$p/stack | tr "\n" " ")"; done; }' > "$W/g"; sed 's/^/  guest /' "$W/g"
+grep -q '^gap ended, busy [0-9]*, files bad 0$' "$W/g" && [ "$(grep -c '^gap saves [1-9]' "$W/g")" = 3 ] && ! grep -q 'save failed' "$W/g"; r=$?; check "gap: every save ends, and the unpacked files are whole" $r "$(grep '^gap \(ended\|stuck\)' "$W/g")"
+[ $r = 0 ] || { virsh destroy $GUEST >/dev/null 2>&1; virsh detach-disk $GUEST vdb --config >/dev/null 2>&1; echo "sync-writers: $nc check(s), $nf failed, the rest not run"; exit 1; }
+grep -q '^gap ended, busy [1-9]' "$W/g" || cnr="gap: no block sent ahead was locked by another"
 
 echo "== syncs beside a load"
 guest '. /tmp/lib; e=$(($(date +%s) + 20))

@@ -1830,6 +1830,8 @@ extern unsigned int hammer2_direct_hold_ms;	/* Linux */
 extern unsigned int hammer2_wsize_hold_ms;	/* Linux */
 extern unsigned int hammer2_writers_hold_ms;	/* Linux */
 extern unsigned int hammer2_ahead_hold_ms;	/* Linux */
+extern unsigned int hammer2_ahead_gap_ms;	/* Linux */
+extern unsigned long hammer2_ahead_busy;	/* Linux */
 extern unsigned long hammer2_sync_sends;	/* Linux */
 extern unsigned long hammer2_index_flushes[2];	/* Linux */
 extern unsigned long hammer2_root_left;	/* Linux */

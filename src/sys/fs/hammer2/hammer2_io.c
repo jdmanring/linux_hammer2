@@ -677,11 +677,27 @@ hammer2_dev_write_ahead(hammer2_dev_t *hmp, hammer2_places_t *fifo,
 			vol = hammer2_get_volume(hmp, pbase[i]);
 			if (vol == NULL)	/* XXX Linux: hpanic returns */
 				goto done;
-			folio = filemap_lock_folio(
+#if defined(HAMMER2_LOCKDEBUG)
+			if (bio && READ_ONCE(hammer2_ahead_gap_ms))
+				msleep(READ_ONCE(hammer2_ahead_gap_ms));
+#endif
+			/*
+			 * Never a wait for the lock: its holder may wait for a
+			 * write that is still in bio, and a place is here once
+			 * for each block written in it.  A busy one is left to
+			 * the commit that names it.
+			 */
+			folio = __filemap_get_folio(
 			    vol->dev->bdev_file->f_mapping,
-			    (pbase[i] - vol->offset) >> PAGE_SHIFT);
-			if (IS_ERR(folio))
+			    (pbase[i] - vol->offset) >> PAGE_SHIFT,
+			    FGP_LOCK | FGP_NOWAIT, 0);
+			if (IS_ERR(folio)) {
+#if defined(HAMMER2_LOCKDEBUG)
+				if (PTR_ERR(folio) == -EAGAIN)
+					++hammer2_ahead_busy;
+#endif
 				continue;
+			}
 			later = folio_test_owner_2(folio);
 			if (folio_test_writeback(folio) &&
 			    folio_test_dirty(folio) && later)

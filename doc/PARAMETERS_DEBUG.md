@@ -43,6 +43,8 @@ or make one step fail, so that a test can reach a rare moment. The scripts under
 |---|---|---|---|
 | `writers_hold_ms` | 0 | each helper of a sync waits with a file in its hands, once for every 32 files it takes | `sync-writers.sh` |
 | `ahead_hold_ms` | 0 | keeps one write that goes ahead of a commit from the disk, one at a time | `sync-writers.sh` |
+| `ahead_gap_ms` | 0 | waits between two blocks that go ahead of a commit in one request | `sync-writers.sh` |
+| `ahead_busy` | 0 | counter: how many such blocks another task had locked, and were left to their commit | `sync-writers.sh` |
 | `sync_sends` | 0 | counter: how often a sync sent inodes to the disk ahead of its last step | `sync-writers.sh` |
 | `index_flushes` | 0,0 | two counters: how often several tasks flushed the index blocks of the volume, and of one directory | `sync-writers.sh` |
 | `root_left` | 0 | counter: how often an `fsync` left the PFS root to the next sync, since none of its names had changed | `commit-group.sh` |

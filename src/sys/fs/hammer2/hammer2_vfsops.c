@@ -393,6 +393,11 @@ module_param_named(writers_hold_ms, hammer2_writers_hold_ms, uint, 0644);
 /* Linux: ms one bio of hammer2_dev_write_ahead() is kept from the device */
 unsigned int hammer2_ahead_hold_ms;
 module_param_named(ahead_hold_ms, hammer2_ahead_hold_ms, uint, 0644);
+/* Linux: ms between two of its blocks, and how many were another's just then */
+unsigned int hammer2_ahead_gap_ms;
+module_param_named(ahead_gap_ms, hammer2_ahead_gap_ms, uint, 0644);
+unsigned long hammer2_ahead_busy;
+module_param_named(ahead_busy, hammer2_ahead_busy, ulong, 0444);
 /* Linux: times hammer2_sync_send() sent, a count */
 unsigned long hammer2_sync_sends;
 module_param_named(sync_sends, hammer2_sync_sends, ulong, 0444);

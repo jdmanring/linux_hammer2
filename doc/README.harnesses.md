@@ -475,18 +475,24 @@ with a file in its hands.
   index blocks of the volume and of that directory.
 - Two `syncfs(2)` and a `sync(1)` at once, five times, so that one ends the
   helpers while another starts them.
+- Saves, unpacked files and syncs side by side, 20 s, with a wait between two blocks
+  that go ahead in one request (`ahead_gap_ms`). A save may hold the next block and
+  wait for the one before it. `ahead_busy` has to show that it did, and all have to end.
 - Two unpack beside three that sync, 20 s, without the hold; `fsck_hammer2`
   reads what is left, and must refuse the copy with a header byte changed.
   A file whose index block another task splits is flushed again under its new
   one, and the kernel log must not mention it.
 
 A step that never logged its hold, or never sent an inode ahead, makes the
-run COULD-NOT-RUN. The controls
-are a module whose `hammer2_sync_writers_end()` returns at once, whose
-unmount leaves inodes busy, and one whose volume step waits neither in
-`hammer2_direct_wait()` nor in `hammer2_dev_write_wait()`, whose copy lacks
-files. One of its three rounds may pass, since the commit's pass over the
-dirty blocks waits for a held one that has changed again.
+run COULD-NOT-RUN. There are three controls:
+
+- `hammer2_sync_writers_end()` returns at once: the unmount leaves inodes busy.
+- The volume step waits neither in `hammer2_direct_wait()` nor in
+  `hammer2_dev_write_wait()`: the copy lacks files. One of its three rounds may
+  pass, since the commit's pass over the dirty blocks waits for a held one that
+  has changed again.
+- `hammer2_dev_write_ahead()` waits for a block's lock with its request unsent:
+  the saves never end.
 
 ### `rename-cut.sh`
 
