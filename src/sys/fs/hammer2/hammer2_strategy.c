@@ -2659,6 +2659,10 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 		looked = looked && found.hole;
 	}
 	if (block && looked && found.hole) {
+#if defined(HAMMER2_LOCKDEBUG)
+		hammer2_debug_hold(xchg(&hammer2_place_hold_ms, 0),
+		    "read's place");
+#endif
 		if (filemap_add_folio(mapping, block, index,
 		    readahead_gfp_mask(mapping)) == 0) {
 			if (atomic_read(&VTOI(mapping->host)->pmp->data_gen) ==
