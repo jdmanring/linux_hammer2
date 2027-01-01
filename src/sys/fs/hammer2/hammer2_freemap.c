@@ -764,7 +764,8 @@ success:
 			pbmmask <<= pbmradix;
 
 		if ((bmap->bitmapq[i] & pbmmask) == 0) {
-			hammer2_io_newnz(hmp, class >> 8,
+			/* XXX Linux: cleared, the block is written whole */
+			hammer2_io_new(hmp, class >> 8,
 			    (*basep + (offset & ~HAMMER2_PBUFMASK)) |
 			    hammer2_getradix(HAMMER2_PBUFSIZE),
 			    HAMMER2_PBUFSIZE, &dio);
