@@ -25,7 +25,8 @@ NEWFS=${H2_NEWFS:-$HOME/Projects/reference/hammer2-utils-upstream/target/release
 SSH="ssh -o ServerAliveInterval=5 -o ServerAliveCountMax=6 -o ConnectTimeout=5 -o BatchMode=yes"
 MARK=H2STALE$$x
 W=$(mktemp -d) || exit 2
-trap 'rm -rf "$W"' EXIT
+# the image may hold what the guest's memory held: the owner's alone, and gone at the end
+trap 'rm -rf "$W" "$IMG"' EXIT
 nc=0 nf=0
 check() {	# description, status, detail
 	nc=$((nc + 1))
@@ -39,7 +40,7 @@ down() {
 }
 void() { echo "stale-memory: COULD-NOT-RUN: $1" >&2; down; exit 2; }
 [ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
-rm -f "$IMG"; truncate -s 4G "$IMG" && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
+rm -f "$IMG"; (umask 077; truncate -s 4G "$IMG") && "$NEWFS" -L ROOT "$IMG" >/dev/null 2>&1 || { echo "COULD-NOT-RUN: newfs"; exit 2; }
 virsh start $GUEST >/dev/null 2>&1
 i=0; until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 5; i=$((i + 1)); [ $i -ge 60 ] && void "no ssh"; done
 $SSH "$GUEST_SSH" 'dmesg' | grep -q 'mem auto-init:.*heap alloc:off' || void "the guest's kernel clears memory as it hands it out"
@@ -69,10 +70,11 @@ sed 's/^/  guest /' "$W/out"
 down
 set -- $(sed -n 's/^marked \([0-9]*\) of \([0-9]*\) MiB$/\1 \2/p' "$W/out")
 [ "${1:-0}" -gt $((${2:-0} / 2)) ] || { echo "stale-memory: COULD-NOT-RUN: under half of the memory was marked" >&2; exit 2; }
-n=$(LC_ALL=C grep -a -o -F "$MARK" "$IMG" | wc -l)
+LC_ALL=C grep -a -o -F "$MARK" "$IMG" > "$W/found"
+[ $? -le 1 ] || { echo "stale-memory: COULD-NOT-RUN: the image was not read" >&2; exit 2; }
+n=$(wc -l < "$W/found")
 [ "$n" = 0 ]; check "what memory held before is not on the disk" $? "$n marker(s) in the image"
 grep -q '^files bad 0$' "$W/out"; check "every file is whole after a mount" $? "$(grep '^files bad' "$W/out")"
 grep -q '^rmmod 0$' "$W/out" && grep -q '^log 0$' "$W/out"; check "the module unloads and the log is clean" $? "$(grep '^log' "$W/out")"
-rm -f "$IMG"
 echo "stale-memory: $nc check(s), $nf failed"
 [ $nf = 0 ]
