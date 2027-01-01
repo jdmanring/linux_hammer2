@@ -41091,7 +41091,7 @@ Its second form waits for as many savers as the last commit had. Without it 8 sa
   change its saves never end (`p8-notes/refused/par/gap-ctl.out`), with it they do (`gap-fix.out`, and `gap-kasan.out` on KASAN).
 - *A copy from a peer could read from nowhere.* `c48803f2` asks for the files of a pass ahead and tells the peer what the replica has, so that it sends those blocks
   by name alone. A pass that compares every block, after a missed change or a change of term, counts on nothing it has, and did not see that such a block had
-  come without its data. The release set met it once in the two runs of the three-host `quorum` cell (`p8-notes/batch194/rc/three-quorum-5dc3f459.console`). `52c77f76` looks at the block itself. The `missed` cell
+  come without its data. The release set met it in both runs of the three-host `quorum` cell, debug and KASAN (`p8-notes/batch194/rc/three-quorum-5dc3f459.console`, `three-quorum-kasan-5dc3f459.console`). `52c77f76` looks at the block itself. The `missed` cell
   writes two files on the lost holder now: every file but the first of a pass is asked for ahead.
 
 The first two were reviewed by a reader who had not written them (`p8-notes/batch194/review-walk.md`, `review-log.md`). The second review asked that the volume stop
