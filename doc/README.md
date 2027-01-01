@@ -63,7 +63,8 @@ that came with the source.
 |---|---|
 | How does the synchronization pass copy a master to a slave, and what did each of its changes measure? | [SYNC_DESIGN.md](SYNC_DESIGN.md) |
 | How is an element on another host reached, what does the wire carry, and what may a peer ask for? | [CLUSTER_PROTOCOL_DESIGN.md](CLUSTER_PROTOCOL_DESIGN.md) |
-| How do two masters share one writer, and which parts of that are built? | [LEASE_PROTOCOL_DESIGN.md](LEASE_PROTOCOL_DESIGN.md) |
+| How do masters on several computers share one writer? | [LEASE_PROTOCOL.md](LEASE_PROTOCOL.md), the rules as built |
+| Why is the lease made that way, and what was turned down? | [LEASE_PROTOCOL_DESIGN.md](LEASE_PROTOCOL_DESIGN.md) |
 | What was the cache coherency protocol, and what would completing it have to prove? | [CCMS_DESIGN.md](CCMS_DESIGN.md) |
 | Where does each CCMS claim come from, and what does the original actually say? | [CCMS_REFERENCE.md](CCMS_REFERENCE.md) |
 | What are the CCMS thread lock's transitions, with pre- and postconditions? | [CCMS_TRANSITIONS.md](CCMS_TRANSITIONS.md) |

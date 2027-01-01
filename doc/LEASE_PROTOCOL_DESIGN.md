@@ -19,7 +19,9 @@ writes until it is unmounted. The roles change by remounting.
 only, and a daemon for everyday use. Until 1.1.0 all of this is a development
 surface.
 
-To run one, read [the user guide](USER_GUIDE.md#a-cluster-across-hosts).
+To run one, read [the user guide](USER_GUIDE.md#a-cluster-across-hosts). The
+rules as they are built, without the argument, are in
+[LEASE_PROTOCOL.md](LEASE_PROTOCOL.md): read that first.
 
 | question | section |
 |---|---|

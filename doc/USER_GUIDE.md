@@ -303,7 +303,7 @@ below use two that were written for the tests.
 master on another host and no lease mounts read-only.
 
 Up to eight masters on different hosts can share one writer under the lease
-([LEASE_PROTOCOL_DESIGN.md](LEASE_PROTOCOL_DESIGN.md)), with a link and a key
+([LEASE_PROTOCOL.md](LEASE_PROTOCOL.md)), with a link and a key
 between every two. Two to five and eight have been tested. The mount flag picks
 the role. A member mounted read-write asks the others
 for the term: granted by a majority, itself counted, it is the term's

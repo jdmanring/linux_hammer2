@@ -65,7 +65,7 @@ shim's wrappers over `kernel_read()` and `vfs_iter_write()`, not through
 `hammer2_io`.
 
 The lease that lets one of a cluster's masters write
-(`doc/LEASE_PROTOCOL_DESIGN.md`) has no file of its own. Its commands,
+(`doc/LEASE_PROTOCOL.md`) has no file of its own. Its commands,
 its election and its clock are in `hammer2_remote.c`, the replica's
 side of it is the synchronization pass in `hammer2_synchro.c`, and the
 VFS half calls in at three places: the mount and the remount ask for

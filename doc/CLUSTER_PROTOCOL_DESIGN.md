@@ -2913,9 +2913,9 @@ The rules, audited before any code:
    named line before any handshake is requested.
 
    `h2service` binds, in either role, the cluster id of the row it dials to
-   each key it passes: `cluster-wire.sh` (`:3880-3881`) has A hold the key
+   each key it passes: `cluster-wire.sh` (`:3901-3902`) has A hold the key
    as server and B as client, each dialing for the one cluster id its row
-   names (`:3885-3886`). The binding stays with the intake and off the
+   names (`:3906-3907`). The binding stays with the intake and off the
    media: `copyinfo`'s reserved bytes are the lease note's to assign.
 3. **On a TLS link the bound set limits both directions.** Each end
    announces only a PFS whose cluster id its record binds, and sends
@@ -2951,7 +2951,7 @@ The rules, audited before any code:
 
    Every harness that reaches the server adds the row first:
    `cluster-dmsg.sh`'s HM2 arms add none today and gain one, and
-   `cluster-wire.sh`'s rows (`:1299`, `:3449`) take `h2service`'s default,
+   `cluster-wire.sh`'s rows (`:1302`, `:3470`) take `h2service`'s default,
    MASTER (`test/h2service.c:202-203`), but for A's outside `H2_LEASE`,
    typed SLAVE as B's `CL` is, since a MASTER row makes A's `CL` a lease
    member.
@@ -2976,7 +2976,7 @@ The rules, audited before any code:
    snapshot this code makes is (`hammer2_ioctl.c:1594`). The lines naming
    what each deleted stay as they are (`hammer2_remote.c:1089`,
    `hammer2_synchro.c:2197`, under `hammer2_debug` `0x8000`), unlimited,
-   since `cluster-wire.sh` counts them exactly (`:3186-3187`). A PFS of that
+   since `cluster-wire.sh` counts them exactly (`:3207-3208`). A PFS of that
    name of any other subtype is kept, and the SNAPSHOT, or the local pass,
    is refused with a line through the rate-limited `hprintf`, as rule 3's
    are, since the local pass retries every cadence and a peer chooses how
