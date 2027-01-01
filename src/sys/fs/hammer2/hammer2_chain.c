@@ -2171,10 +2171,11 @@ hammer2_chain_modify(hammer2_chain_t *chain, hammer2_tid_t mtid,
 	 */
 	if (chain->bref.type == HAMMER2_BREF_TYPE_DATA &&
 	    (flags & HAMMER2_MODIFY_OPTDATA) && chain->data == NULL) {
-		if (dedup_off == 0) {
-			KKASSERT(chain->dio == NULL);
-			goto skip;
-		}
+		/* XXX Linux: nor is a block read to be named a second time */
+		if (dedup_off)
+			atomic_clear_int(&chain->flags, HAMMER2_CHAIN_INITIAL);
+		KKASSERT(chain->dio == NULL);
+		goto skip;
 	}
 
 	/*

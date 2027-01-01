@@ -1338,6 +1338,7 @@ struct hammer2_dev {
 	u_int			volflush_errors; /* XXX Linux: volume steps that failed */
 	u_int			volhdrs_written; /* Linux */
 	struct hammer2_savelog	*savelog;	/* Linux: hammer2_savelog.c */
+	bool			smallblocks;	/* Linux: hammer2_write_pieces() */
 #if defined(HAMMER2_LOCKDEBUG)
 	u_int			dbg_latch_hook;	/* Linux: sync_veto_hook 5 */
 #endif
@@ -1796,6 +1797,7 @@ extern uint64_t hammer2_attach_seq;	/* XXX Linux */
 extern unsigned long hammer2_alloc_data_bytes;	/* Linux */
 extern unsigned long hammer2_alloc_meta_bytes;	/* Linux */
 extern unsigned long hammer2_data_rewrites;	/* Linux */
+extern unsigned long hammer2_pieces_cut;	/* Linux */
 /*
  * Linux: the write path hashes each block before and after the core
  * reads it and counts a difference.  Two hashes a block, so the sample is
@@ -1817,6 +1819,7 @@ extern unsigned int hammer2_near_hold_ms;	/* Linux */
 extern unsigned int hammer2_seek_hold_ms;	/* Linux */
 extern unsigned int hammer2_iblock_hold_ms;	/* Linux */
 extern unsigned int hammer2_place_hold_ms;	/* Linux */
+extern unsigned int hammer2_piece_fail;	/* Linux */
 extern unsigned int hammer2_pfsalloc_hold_ms;	/* Linux */
 extern unsigned int hammer2_check_hold_ms;	/* Linux */
 extern unsigned int hammer2_direct_hold_ms;	/* Linux */
@@ -2587,6 +2590,13 @@ void hammer2_save_wrote(hammer2_inode_t *, loff_t, size_t);
 void hammer2_save_committed(hammer2_inode_t *, int);
 void hammer2_save_paid(hammer2_inode_t *);
 bool hammer2_savelog_fsync(struct inode *);
+/* Linux: a volume's additions, HAMMER2_VOL_OPT_SAVELOG and so on */
+static inline uint64_t
+hammer2_vol_opts(const hammer2_dev_t *hmp)
+{
+	return (hmp->voldata.version == HAMMER2_VOL_VERSION_OPTIONS ?
+	    hmp->voldata.reserved00A0[0] : 0);
+}
 void hammer2_savelog_commit(hammer2_pfs_t *, u_int, u_int);
 int hammer2_savelog_open(hammer2_dev_t *);
 int hammer2_savelog_mount(struct super_block *, int);

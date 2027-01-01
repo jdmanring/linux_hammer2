@@ -301,6 +301,9 @@ module_param_named(cluster_tls_required, hammer2_cluster_tls_required, int,
 module_param_named(alloc_data_bytes, hammer2_alloc_data_bytes, ulong, 0444);
 module_param_named(alloc_meta_bytes, hammer2_alloc_meta_bytes, ulong, 0444);
 module_param_named(data_rewrites, hammer2_data_rewrites, ulong, 0444);
+/* the 4 KiB parts cut out of a larger block (hammer2_piece_cut()) */
+unsigned long hammer2_pieces_cut;
+module_param_named(pieces_cut, hammer2_pieces_cut, ulong, 0444);
 #ifdef HAMMER2_FOLIO_SAMPLE
 module_param_named(folio_changed, hammer2_folio_changed, ulong, 0444);
 #endif
@@ -351,6 +354,9 @@ module_param_named(iblock_hold_ms, hammer2_iblock_hold_ms, uint, 0644);
  */
 unsigned int hammer2_place_hold_ms;
 module_param_named(place_hold_ms, hammer2_place_hold_ms, uint, 0644);
+/* the next cut of a block fails at its end, as on a full volume */
+unsigned int hammer2_piece_fail;
+module_param_named(piece_fail, hammer2_piece_fail, uint, 0644);
 /*
  * XXX Linux: a hold in hammer2_pfsalloc() after its walk of
  * hammer2_pfslist has found or not found the PFS, before the PFS is
@@ -1317,6 +1323,17 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		    (const char *)ripdata->filename);
 		return (pmp);
 	}
+	/* Linux: a block in pieces is read on a PFS of one element alone */
+	for (i = 0; pmp && chain && force_local == NULL &&
+	    i < HAMMER2_MAXCLUSTER; ++i) {
+		if (pmp->pfs_hmps[i] && ((hammer2_vol_opts(pmp->pfs_hmps[i]) |
+		    hammer2_vol_opts(chain->hmp)) &
+		    HAMMER2_VOL_OPT_SMALLBLOCKS)) {
+			hprintf("%s is on a volume with small blocks, or its cluster is: left unattached\n",
+			    (const char *)ripdata->filename);
+			return (pmp);
+		}
+	}
 	/*
 	 * Linux: nor does a device mounted read-only join a PFS that is being
 	 * written, whose next write would reach it with no recovery run.
@@ -2209,6 +2226,8 @@ enum hammer2_param {
 	Opt_pagesums,			/* Linux: hammer2_page_sums() */
 	Opt_savelog,			/* Linux: hammer2_savelog.c */
 	Opt_nosavelog,
+	Opt_smallblocks,		/* Linux: hammer2_write_pieces() */
+	Opt_nosmallblocks,
 	Opt_cluster_fd,
 	Opt_cluster_tls,		/* Linux: the link's TLS, as RECLUSTER's */
 	Opt_cluster_tls_role,
@@ -2233,6 +2252,8 @@ static const struct fs_parameter_spec hammer2_fs_parameters[] = {
 	fsparam_flag("pagesums", Opt_pagesums),
 	fsparam_flag("savelog", Opt_savelog),
 	fsparam_flag("nosavelog", Opt_nosavelog),
+	fsparam_flag("smallblocks", Opt_smallblocks),
+	fsparam_flag("nosmallblocks", Opt_nosmallblocks),
 	fsparam_s32("cluster_fd", Opt_cluster_fd),
 	fsparam_enum("cluster_tls", Opt_cluster_tls, hammer2_param_tls),
 	fsparam_enum("cluster_tls_role", Opt_cluster_tls_role,
@@ -2278,6 +2299,12 @@ hammer2_parse_param(struct fs_context *fc, struct fs_parameter *param)
 		break;
 	case Opt_nosavelog:
 		ctx->hflags |= HMNT2_NOSAVELOG;
+		break;
+	case Opt_smallblocks:
+		ctx->hflags |= HMNT2_SMALLBLOCKS;
+		break;
+	case Opt_nosmallblocks:
+		ctx->hflags |= HMNT2_NOSMALLBLOCKS;
 		break;
 	case Opt_cluster_fd:
 		ctx->cluster_fd = result.int_32;

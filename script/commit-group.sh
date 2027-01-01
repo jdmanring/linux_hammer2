@@ -506,7 +506,7 @@ P=/sys/module/hammer2/parameters
 : > copied && hammer2 setcomp none copied > /dev/null || { echo "setcomp failed"; exit 1; }
 head -c 131072 /dev/zero | tr '\0' O | dd of=copied bs=64k iflag=fullblock conv=notrunc 2> /dev/null && sync -f . || { echo "no file"; exit 1; }
 n() { dmesg | grep -c 'direct write of a copy at .* held'; }
-head -c 4096 /dev/zero | tr '\0' N | dd of=copied bs=4096 seek=2 conv=notrunc 2> /dev/null; was=$(n)
+for s in 2 4 6 8 10 12; do head -c 4096 /dev/zero | tr '\0' N | dd of=copied bs=4096 seek=$s conv=notrunc 2> /dev/null; done; was=$(n)	# more parts than small blocks cut
 echo 8000 > $P/direct_hold_ms; xfs_io -c 'sync_range -w 0 64k' copied > /dev/null 2>&1; echo 0 > $P/direct_hold_ms
 [ $(n) -gt $was ] || { echo "no copy went out"; exit 1; }
 sync copied; r=$?
@@ -543,7 +543,8 @@ G
 		if [ $m = range ]; then grep -qx 'size 131072 first 0 tail 0 .' "$W/copy"
 		elif [ $m = grown ]; then grep -qx 'size 196608 first 0 tail 0 .' "$W/copy"
 		elif [ $m = under ]; then grep -qx 'size 65536 first 0 tail 0 .' "$W/copy"
-		elif [ $m = inplace ] || [ $m = copied ]; then grep -qx 'size 131072 first 61440 tail 0 .' "$W/copy"
+		elif [ $m = inplace ]; then grep -qx 'size 131072 first 61440 tail 0 .' "$W/copy"
+		elif [ $m = copied ]; then grep -qx 'size 131072 first 40960 tail 0 .' "$W/copy"
 		elif [ $m = direct ]; then grep -qx 'size 4194304 first [1-9][0-9]* tail [1-9][0-9]* .' "$W/copy"
 		else grep -qx 'size \(131072\|135168\) first 65536 tail 0 .' "$W/copy"; fi
 		check "$m: the copy holds what the call answered for" $? "$(cat "$W/copy")"

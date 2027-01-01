@@ -2062,7 +2062,9 @@ hammer2_seek_leaf_full(hammer2_chain_t *chain, const hammer2_blockref_t *bref)
 {
 	unsigned int n, mode = HAMMER2_SEEK_LEAF;
 
-	if (mode == 0 || bref->keybits < HAMMER2_PBUFRADIX ||
+	if (mode == 0 || (hammer2_vol_opts(chain->hmp) &
+	    HAMMER2_VOL_OPT_SMALLBLOCKS) ||	/* leaves of less than a block */
+	    bref->keybits < HAMMER2_PBUFRADIX ||
 	    bref->keybits > 31 ||
 	    (bref->key & (((hammer2_key_t)1 << bref->keybits) - 1)) ||
 	    bref->leaf_count != 1U << (bref->keybits - HAMMER2_PBUFRADIX))

@@ -595,7 +595,7 @@ hammer2_savelog_open(hammer2_dev_t *hmp)
 	hammer2_pfs_t *pmp;
 	int error;
 
-	if (hmp->voldata.version != HAMMER2_VOL_VERSION_OPTIONS)
+	if ((hammer2_vol_opts(hmp) & HAMMER2_VOL_OPT_SAVELOG) == 0)
 		return (0);
 	error = hammer2_savelog_alloc(hmp);
 	log = hmp->savelog;
@@ -619,34 +619,57 @@ hammer2_savelog_open(hammer2_dev_t *hmp)
 static int
 hammer2_savelog_option(hammer2_dev_t *hmp)
 {
+	const uint64_t both = HAMMER2_VOL_OPT_SAVELOG |
+	    HAMMER2_VOL_OPT_SMALLBLOCKS;
 	hammer2_volume_data_t *vol = &hmp->voldata;
-	bool on = vol->version == HAMMER2_VOL_VERSION_OPTIONS;
+	uint64_t opts = hammer2_vol_opts(hmp), want = opts;
 	hammer2_pfs_t *pmp;
-	int error;
+	bool used = false, others = false;
+	int error = 0, i;
 
-	if (on && (hmp->hflags & HMNT2_NOSAVELOG)) {
-		TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry)
-			if (hmp->savelog && pmp->savelog == hmp->savelog)
-				return (0);	/* in use, since a mount before */
+	TAILQ_FOREACH(pmp, &hammer2_pfslist, mntentry) {
+		if (hmp->savelog && pmp->savelog == hmp->savelog)
+			used = true;		/* since a mount before */
+		for (i = 0; i < HAMMER2_MAXCLUSTER; ++i)
+			if (pmp->pfs_hmps[i] == hmp && pmp->iroot &&
+			    (pmp->iroot->cluster.nchains > 1 ||
+			    READ_ONCE(pmp->remote_ever)))
+				others = true;
+	}
+	if ((opts & HAMMER2_VOL_OPT_SAVELOG) &&
+	    (hmp->hflags & HMNT2_NOSAVELOG) && !used) {
 		if (hmp->savelog && hmp->savelog->found) {
 			hprintf("save log: stays on, %s has saves waiting in it\n",
 			    hmp->savelog->pmp->pfs_names[0]);
-			return (0);
+		} else {
+			hammer2_savelog_free(hmp);
+			want &= ~HAMMER2_VOL_OPT_SAVELOG;
 		}
-		hammer2_savelog_free(hmp);
-		hammer2_voldata_lock(hmp);
-		vol->version = (vol->reserved00A0[0] >> 8) & 0xff;
-		vol->reserved00A0[0] = 0;
-	} else if (!on && (hmp->hflags & HMNT2_SAVELOG)) {
+	} else if (!(opts & HAMMER2_VOL_OPT_SAVELOG) &&
+	    (hmp->hflags & HMNT2_SAVELOG)) {
 		error = hammer2_savelog_alloc(hmp);
-		if (error || hmp->savelog == NULL)
-			return (error);
-		hammer2_voldata_lock(hmp);
-		vol->reserved00A0[0] = HAMMER2_VOL_OPT_SAVELOG |
-		    (uint64_t)vol->version << 8;
+		if (error == 0 && hmp->savelog)
+			want |= HAMMER2_VOL_OPT_SAVELOG;
+	}
+	if (!(opts & HAMMER2_VOL_OPT_SMALLBLOCKS) &&
+	    (hmp->hflags & HMNT2_SMALLBLOCKS)) {
+		if (hmp->nvolumes != 1 || hammer2_dev_is_conn(hmp) || others)
+			hprintf("small blocks: not for a volume of several devices or with a part in a cluster\n");
+		else
+			want |= HAMMER2_VOL_OPT_SMALLBLOCKS;
+	}
+	if (error || want == opts)
+		return (error);
+
+	hammer2_voldata_lock(hmp);
+	if (want & both) {
+		if (opts == 0)
+			want |= (uint64_t)vol->version << 8;
+		vol->reserved00A0[0] = want & ~(uint64_t)HAMMER2_VOL_OPT_ALL;
 		vol->version = HAMMER2_VOL_VERSION_OPTIONS;
 	} else {
-		return (0);
+		vol->version = (opts >> 8) & 0xff;
+		vol->reserved00A0[0] = 0;
 	}
 	hammer2_voldata_modify_head(hmp);
 	hammer2_voldata_unlock(hmp);
@@ -855,6 +878,9 @@ hammer2_savelog_mount(struct super_block *sb, int rdonly)
 	headers = !rdonly && (hmp->voldata.version != version ||
 	    (version == HAMMER2_VOL_VERSION_OPTIONS &&
 	    (hmp->voldata.reserved00A0[0] & HAMMER2_VOL_OPT_ALL) == 0));
+	hmp->smallblocks = (hammer2_vol_opts(hmp) &
+	    HAMMER2_VOL_OPT_SMALLBLOCKS) &&
+	    (hmp->hflags & HMNT2_NOSMALLBLOCKS) == 0;
 	log = hmp->savelog;
 	if (log) {
 		/* an unmount that could not commit left them */

@@ -1302,7 +1302,14 @@ typedef struct hammer2_volume_data hammer2_volume_data_t;
 #define HAMMER2_VOL_VERSION_OPTIONS	4
 #define HAMMER2_VOL_OPT_SAVELOG		0x01	/* hammer2_savelog.c */
 #define HAMMER2_VOL_OPT_ALL		0x02	/* and so say the other copies */
+/*
+ * A file's 64 KiB block may be named by several DATA blockrefs, each of a
+ * power of two from 4 KiB up, aligned in the file and on the media, which
+ * together cover it (hammer2_write_pieces()).
+ */
+#define HAMMER2_VOL_OPT_SMALLBLOCKS	0x04
 #define HAMMER2_VOL_OPT_KNOWN		(HAMMER2_VOL_OPT_SAVELOG | \
+					 HAMMER2_VOL_OPT_SMALLBLOCKS | \
 					 HAMMER2_VOL_OPT_ALL | 0xff00)
 
 #define HAMMER2_NUM_VOLHDRS		4

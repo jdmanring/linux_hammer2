@@ -192,6 +192,7 @@ then fails.
 |---|---|
 | `emerg` | writes over old blocks when a full volume has no new one. A crash meanwhile can corrupt the volume. See below |
 | `pagesums` | keeps a sum for each 4 KiB of the blocks it writes, so that a cold read of one page reads and checks that page alone. See below |
+| `smallblocks`, `nosmallblocks` | write a changed page of a block alone. **Other drivers then refuse the volume for good.** See below |
 | `savelog`, `nosavelog` | put the save log on the volume, and take it off. Under "The save log" below |
 | `cluster_fd=`, `cluster_tls=psk`, `cluster_tls_role=`, `cluster_tls_keyring=`, `cluster_tls_key=`, `cluster_tls_clid=` | hand a connected socket, and its key, to the cluster link (`doc/PACKAGING_NOTES.md`, "Userland"). They count on the device's first mount alone, and a bad descriptor or a link that fails is a line in the log and not a failed mount; `HAMMER2IOC_RECLUSTER` gives a link to a mounted device |
 | `ro`, `noatime`, `nodev` and the kernel's other general options | as on any filesystem |
@@ -209,6 +210,26 @@ last unmount.
   against 45.6. Writing a big file anew took 179 us a MiB against 156.
 - A sum has 28 bits. A damaged page that is read alone is refused but for one chance
   in 268 million.
+
+`smallblocks` in full:
+
+- Without it a change of 4 KiB in a 64 KiB block writes the whole block to a new
+  place. With it a write of one to four changed pages of a block that is stored as it
+  is, not compressed, writes those pages alone; the rest of the block stays where it
+  lies. 5,000 single pages changed in a file of 512 MiB took a `sync` of 96 to 108 ms
+  on a disk of 500 MB/s, against 427 to 478 without the option.
+- It is for files that are written at random: databases, virtual disks. A file that
+  is read from end to end afterwards takes more requests, since its blocks lie in
+  pieces. Writing a block whole again joins them, and so does a write of more than
+  four of its pages.
+- **It cannot be taken back.** The volume header then carries version 4, and DragonFly,
+  the BSD ports and this driver before 1.0.194 refuse the volume. `nosmallblocks`
+  stops the cutting on that mount; what is in pieces stays so and is read. To go back,
+  copy the files to a new volume.
+- It is for a volume of one device that is in no cluster. Elsewhere the kernel log says
+  so and the option does nothing.
+- `hammer2 bulkfree` and snapshots work as before. The place of a changed page is free
+  again once the whole old block is no longer used.
 
 `emerg` in full:
 

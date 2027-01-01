@@ -3123,6 +3123,10 @@ hammer2_bmap_offset(hammer2_cluster_t *cluster, hammer2_off_t none) /* Linux */
 
 	if (cluster->focus == NULL)
 		return (none);
+	/* a piece of a block says nothing of the rest */
+	if (cluster->focus->bref.type == HAMMER2_BREF_TYPE_DATA &&
+	    cluster->focus->bref.keybits < HAMMER2_PBUFRADIX)
+		return (HAMMER2_BMAP_UNKNOWN);
 	if (!hammer2_dev_is_conn(cluster->focus->hmp))
 		return (cluster->focus->bref.data_off);
 	for (i = 0; i < cluster->nchains; ++i) {

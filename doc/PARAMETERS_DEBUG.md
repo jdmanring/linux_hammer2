@@ -47,6 +47,8 @@ or make one step fail, so that a test can reach a rare moment. The scripts under
 | `index_flushes` | 0,0 | two counters: how often several tasks flushed the index blocks of the volume, and of one directory | `sync-writers.sh` |
 | `root_left` | 0 | counter: how often an `fsync` left the PFS root to the next sync, since none of its names had changed | `commit-group.sh` |
 | `gathers` | 0 | counters: commits that waited for programs saving beside them, and for how many that wait was in vain | read by hand |
+| `pieces_cut` | 0 | counter: blocks out of which changed pages were cut, under `-o smallblocks` | `small-blocks.sh` |
+| `piece_fail` | 0 | 1 makes the next such cut fail at its end, as on a full volume. Works once | `small-blocks.sh` |
 | `reaped` | 0 | counter: removed inodes that a helper took out of the index ahead of the sync | read by hand |
 | `flush_ones` | 0 | counter: index blocks whose one changed child was written without a walk over the others | read by hand |
 

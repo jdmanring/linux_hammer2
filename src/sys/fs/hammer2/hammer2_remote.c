@@ -1332,6 +1332,10 @@ hammer2_remote_pfs(struct hammer2_remote_req *req, int *clindexp,
 		if (bcmp(&pmp->pfs_clid, &req->req.pfs_clid,
 		    sizeof(pmp->pfs_clid)) != 0)
 			continue;
+		if (hammer2_vol_opts(hmp) & HAMMER2_VOL_OPT_SMALLBLOCKS) {
+			*whyp = "its volume has small blocks";
+			break;
+		}
 		for (i = 0; i < pmp->iroot->cluster.nchains; ++i)
 			if (pmp->pfs_hmps[i] == hmp)
 				break;
@@ -6944,6 +6948,12 @@ hammer2_remote_register(hammer2_peer_t *peer, hammer2_dev_t *cdev,
 		kprintf("HAMMER2: remote %s monitored: its PFS is mounted read-write\n",
 		    c->name);
 		return (EROFS);
+	}
+	if (hammer2_vol_opts(hammer2_pfs_first_bdev(pmp)) &
+	    HAMMER2_VOL_OPT_SMALLBLOCKS) {
+		kprintf("HAMMER2: remote %s monitored: the local volume has small blocks\n",
+		    c->name);
+		return (EOPNOTSUPP);
 	}
 	/*
 	 * Linux: the source of a replica among three or more members is the

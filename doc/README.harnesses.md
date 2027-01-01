@@ -121,6 +121,28 @@ Writes an 8 MiB file on a volume mounted with `-o pagesums` and reads it cold.
 The control is a module that takes any sum for right: it returned the 16 damaged
 pages and failed that check alone.
 
+### `small-blocks.sh`
+
+Whether files whose blocks are cut into pieces (`-o smallblocks`) hold what was
+written. It needs a debug build (`H2_KO`), a module without the option (`H2_KO_OLD`)
+and an fsx binary (`H2_FSX`).
+
+| step | what must hold |
+|---|---|
+| alone | one page changed in each of 400 blocks sends 8 MiB at most, where the whole blocks are 25 |
+| rounds | 24 rounds of pages, a few bytes, runs, holes, a cut, a growth and stores through a mapping; after each, a `sync` and an empty cache the file is the copy in memory |
+| snapshot | one taken among the rounds still has what the file had then |
+| refused | a cut that fails at its end (`piece_fail`) makes `fsync(2)` fail and leaves the block as it was |
+| damaged | a piece damaged on the disk fails its read and nothing wrong is returned |
+| whole | a file written anew takes one request a block again, and is right after two bulkfrees |
+| off | with `nosmallblocks` nothing is cut, and what is in pieces is read |
+| older | the module without the option refuses the volume |
+| fsx | four seeds beside a loop that syncs and drops the cache |
+
+Two modules are its controls, each built with one line changed. One that takes only
+the first changed page of a block for changed fails nine checks. One that leaves a
+failed cut as it is fails "the block is as before the failed cut" alone.
+
 ### `stale-memory.sh`
 
 The first piece allocated in a 64 KiB block makes that block in memory without

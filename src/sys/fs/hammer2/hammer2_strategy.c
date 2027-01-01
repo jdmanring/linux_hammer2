@@ -754,12 +754,23 @@ hammer2_release_folio(struct folio *folio, gfp_t gfp __maybe_unused)
 	return (true);
 }
 
-/* Linux: ->invalidate_folio.  Part of a folio is written as it is. */
+/*
+ * Linux: ->invalidate_folio.  The part that goes has been zeroed under the
+ * folio's lock: a dirty folio's map has it from here on, and not only once
+ * hammer2_zero_tail() comes to it.  The kernel of record splits the folio
+ * next, and releases it first, so it goes whole anyway: this is for a folio
+ * that is not split.
+ */
 void
 hammer2_invalidate_folio(struct folio *folio, size_t off, size_t len)
 {
+	unsigned int unit = hammer2_folio_unit(folio);
+
 	if (off == 0 && len == folio_size(folio))
 		hammer2_release_folio(folio, 0);
+	else if (len && (unsigned long)folio->private >> HAMMER2_FOLIO_MAP)
+		hammer2_folio_map(folio, GENMASK((off + len - 1) >> unit,
+		    off >> unit));
 }
 
 /* Linux: the bytes a folio dirty or under writeback has yet to write. */
@@ -993,6 +1004,197 @@ hammer2_read_done(struct folio *folio, loff_t lbase, int error)
 }
 
 /*
+ * Linux: a block in pieces (HAMMER2_VOL_OPT_SMALLBLOCKS).  Each is read from
+ * the disk into its place in the folio, all of them at once, where nothing of
+ * it is in this host's memory, and is copied from there where something is.
+ */
+#define HAMMER2_PIECES	(HAMMER2_PBUFSIZE >> HAMMER2_PARTRADIX)
+
+struct hammer2_piece_rd {
+	struct bio		bio;
+	struct bio_vec		vec;
+	struct hammer2_piece_rds *all;
+	const void		*at;
+	unsigned int		bytes;
+	uint64_t		check;
+};
+
+struct hammer2_piece_rds {
+	atomic_t		out;
+	struct completion	done;
+	unsigned int		n;
+	struct hammer2_piece_rd	r[HAMMER2_PIECES];
+};
+
+static bool
+hammer2_inode_small(const hammer2_inode_t *ip)
+{
+	const hammer2_dev_t *hmp = READ_ONCE(ip->pmp->pfs_hmps[0]);
+
+	return (hmp && (hammer2_vol_opts(hmp) & HAMMER2_VOL_OPT_SMALLBLOCKS));
+}
+
+static bool
+hammer2_chain_piece(const hammer2_chain_t *chain)
+{
+	return (chain->bref.type == HAMMER2_BREF_TYPE_DATA &&
+	    chain->bref.keybits < HAMMER2_PBUFRADIX);
+}
+
+static void
+hammer2_piece_end_io(struct bio *bio)
+{
+	struct hammer2_piece_rds *all =
+	    container_of(bio, struct hammer2_piece_rd, bio)->all;
+
+	if (atomic_dec_and_test(&all->out))
+		complete(&all->done);
+}
+
+/* As hammer2_ra_direct() and hammer2_ra_direct_chain(), for one piece. */
+static bool
+hammer2_piece_direct(struct hammer2_piece_rds *all, hammer2_chain_t *chain,
+    struct folio *folio, size_t off)
+{
+	hammer2_off_t pbase = chain->bref.data_off & ~HAMMER2_OFF_MASK_RADIX;
+	struct hammer2_piece_rd *r;
+	hammer2_volume_t *vol;
+	struct folio *cached;
+
+	if (chain->data || (chain->flags & (HAMMER2_CHAIN_MODIFIED |
+	    HAMMER2_CHAIN_INITIAL)) || pbase == 0 ||
+	    HAMMER2_DEC_COMP(chain->bref.methods) != HAMMER2_COMP_NONE ||
+	    HAMMER2_DEC_CHECK(chain->bref.methods) != HAMMER2_CHECK_XXHASH64 ||
+	    READ_ONCE(chain->hmp->iobuf_count) || hammer2_io_buf_only)
+		return (false);
+	vol = hammer2_get_volume(chain->hmp, pbase);
+	if (vol == NULL || bdev_logical_block_size(file_bdev(
+	    vol->dev->bdev_file)) > chain->bytes)
+		return (false);
+	cached = filemap_get_folio(vol->dev->bdev_file->f_mapping,
+	    (pbase - vol->offset) >> PAGE_SHIFT);
+	if (!IS_ERR(cached)) {
+		folio_put(cached);
+		return (false);
+	}
+
+	r = &all->r[all->n++];
+	r->all = all;
+	r->at = folio_address(folio) + off;
+	r->bytes = chain->bytes;
+	r->check = chain->bref.check.xxhash64.value;
+	bio_init(&r->bio, file_bdev(vol->dev->bdev_file), &r->vec, 1,
+	    REQ_OP_READ);
+	r->bio.bi_iter.bi_sector = (pbase - vol->offset) >> SECTOR_SHIFT;
+	r->bio.bi_end_io = hammer2_piece_end_io;
+	bio_add_folio_nofail(&r->bio, folio, r->bytes, off);
+	hammer2_inc_iostat(&chain->hmp->iostat_read, chain->bref.type,
+	    r->bytes);
+	atomic_inc(&all->out);
+	submit_bio(&r->bio);
+	return (true);
+}
+
+/* Each piece's own sum, once all are here. */
+static bool
+hammer2_pieces_wait(struct hammer2_piece_rds *all)
+{
+	struct hammer2_piece_rd *r;
+	bool good = true;
+
+	if (!atomic_dec_and_test(&all->out))
+		wait_for_completion(&all->done);
+	for (r = all->r; r < all->r + all->n; r++) {
+		if (r->bio.bi_status || XXH64(r->at, r->bytes,
+		    XXH_HAMMER2_SEED) != r->check)
+			good = false;
+		bio_uninit(&r->bio);
+	}
+	return (good);
+}
+
+/*
+ * Linux: fill len bytes of folio, which are the file's at from, if the block
+ * there is in pieces.  Otherwise false, with nothing done.
+ */
+static bool
+hammer2_read_pieces(hammer2_inode_t *ip, struct folio *folio, loff_t from,
+    size_t len, int *errorp)
+{
+	struct hammer2_piece_rds *all;
+	hammer2_chain_t *parent, *chain;
+	hammer2_key_t key_dummy, pos = from;
+	struct blk_plug plug;
+	size_t n, off, skip;
+	bool found = false;
+	int error = 0;
+
+	all = kzalloc_obj(*all, GFP_NOFS);
+again:
+	if (all) {
+		atomic_set(&all->out, 1);
+		init_completion(&all->done);
+	}
+	parent = hammer2_inode_chain(ip, 0,
+	    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
+	blk_start_plug(&plug);
+	while (parent && pos < from + len) {
+		chain = hammer2_chain_lookup(&parent, &key_dummy, pos, pos,
+		    &error, HAMMER2_LOOKUP_NODATA | HAMMER2_LOOKUP_SHARED);
+		if (chain == NULL || error || !hammer2_chain_piece(chain)) {
+			/* the pieces of a block leave no part of it out */
+			if (found && error == 0)
+				error = HAMMER2_ERROR_EIO;
+			if (chain) {
+				hammer2_chain_unlock(chain);
+				hammer2_chain_drop(chain);
+			}
+			break;
+		}
+		found = true;
+		skip = pos - chain->bref.key;
+		n = min_t(size_t, ((size_t)1 << chain->bref.keybits) - skip,
+		    from + len - pos);
+		off = pos - folio_pos(folio);
+		if (chain->error || chain->bytes != 1U << chain->bref.keybits) {
+			error = chain->error ?: HAMMER2_ERROR_EIO;
+		} else if (all == NULL || n != chain->bytes ||
+		    !hammer2_piece_direct(all, chain, folio, off)) {
+			hammer2_chain_lock(chain, HAMMER2_RESOLVE_ALWAYS |
+			    HAMMER2_RESOLVE_SHARED | HAMMER2_RESOLVE_LOCKAGAIN);
+			error = chain->error;
+			if (error == 0)
+				memcpy(folio_address(folio) + off,
+				    chain->data->buf + skip, n);
+			hammer2_chain_unlock(chain);
+		}
+		pos += n;
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+		if (error)
+			break;
+	}
+	if (parent) {
+		hammer2_chain_unlock(parent);
+		hammer2_chain_drop(parent);
+	}
+	blk_finish_plug(&plug);
+	if (all) {
+		bool good = hammer2_pieces_wait(all);
+
+		kfree(all);
+		all = NULL;
+		if (!good && error == 0) {
+			/* through the chains, which try again and report */
+			pos = from;
+			goto again;
+		}
+	}
+	*errorp = error;
+	return (found);
+}
+
+/*
  * Read one folio of a regular file and, where siblings is not NULL, the
  * other folios of its block a readahead window holds, in one XOP.  lbase is
  * the folio's position, or that of the one block wanted of a big folio.
@@ -1030,6 +1232,20 @@ hammer2_read_block(struct folio *folio, loff_t lbase,
 	unsigned int filled, si;
 	int cerror, error;
 
+	if (hammer2_inode_small(ip)) {		/* Linux */
+		bool pieces;
+
+		hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
+		pieces = hammer2_read_pieces(ip, folio, lbase,
+		    min_t(size_t, folio_size(folio), HAMMER2_PBUFSIZE),
+		    &cerror);
+		hammer2_inode_unlock(ip);
+		if (pieces) {
+			filled = 0;
+			error = hammer2_error_to_errno(cerror);
+			goto done;
+		}
+	}
 again:
 	filled = 0;
 	hammer2_inode_lock(ip, HAMMER2_RESOLVE_SHARED);
@@ -1111,6 +1327,7 @@ again:
 		goto again;
 	}
 
+done:
 	if (held)
 		hammer2_chain_drop(held);
 	hammer2_read_done(folio, lbase, error);
@@ -2727,6 +2944,80 @@ hammer2_cursor_set(struct hammer2_wcursor *cur, hammer2_chain_t *chain)
 }
 
 /*
+ * Linux: the pieces from key up to end go.  *parentp is their parent, one for
+ * all: an index block covers whole blocks.  What can fail is done first.
+ */
+static int
+hammer2_pieces_delete(hammer2_chain_t **parentp, hammer2_key_t key,
+    hammer2_key_t end, hammer2_tid_t mtid)
+{
+	hammer2_chain_t *chain;
+	hammer2_key_t key_dummy;
+	int error;
+
+	error = hammer2_chain_modify(*parentp, mtid, 0, 0);
+	while (error == 0 && key < end) {
+		chain = hammer2_chain_lookup(parentp, &key_dummy, key, key,
+		    &error, HAMMER2_LOOKUP_NODATA);
+		if (chain == NULL) {
+			key += (hammer2_key_t)1 << HAMMER2_PARTRADIX;
+			continue;
+		}
+		key = chain->bref.key +
+		    ((hammer2_key_t)1 << chain->bref.keybits);
+		error = hammer2_chain_delete(*parentp, chain, mtid,
+		    HAMMER2_DELETE_PERMANENT);
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+	}
+	return (error);
+}
+
+/*
+ * Linux: a block that is in pieces is written whole again.  Its chain has its
+ * place on the media before the pieces go, so that a full volume refuses the
+ * write with every one of them still there.
+ */
+static hammer2_chain_t *
+hammer2_pieces_join(hammer2_inode_t *ip, hammer2_chain_t **parentp,
+    hammer2_key_t lbase, int pblksize, int methods, hammer2_off_t dedup_off,
+    hammer2_tid_t mtid, int *errorp)
+{
+	hammer2_chain_t *chain = NULL, *none = NULL;
+	int error;
+
+	error = hammer2_chain_create(&none, &chain, (*parentp)->hmp, ip->pmp,
+	    methods, lbase, HAMMER2_PBUFRADIX, HAMMER2_BREF_TYPE_DATA,
+	    pblksize, mtid, dedup_off, 0);
+	if (chain == NULL) {
+		*errorp = error ?: HAMMER2_ERROR_EIO;
+		return (NULL);
+	}
+	hammer2_chain_lockdep_detached(&chain->lock);
+	error = hammer2_pieces_delete(parentp, lbase, lbase + HAMMER2_PBUFSIZE,
+	    mtid);
+	if (error == 0) {
+		hammer2_chain_lockdep_nest(&chain->lock, &(*parentp)->lock);
+		error = hammer2_chain_create(parentp, &chain, NULL, ip->pmp,
+		    methods, lbase, HAMMER2_PBUFRADIX, HAMMER2_BREF_TYPE_DATA,
+		    pblksize, mtid, 0, 0);
+		if (error)	/* the slots of the pieces are free */
+			hpanic("block %016llx of inode %016llx not put in",
+			    (long long)lbase, (long long)ip->meta.inum);
+	}
+	if (error) {
+		if (chain->parent == NULL)
+			hammer2_chain_delete(NULL, chain, mtid,
+			    HAMMER2_DELETE_PERMANENT);
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+		chain = NULL;
+	}
+	*errorp = error;
+	return (chain);
+}
+
+/*
  * Assign physical storage at (cparent, lbase), returning a suitable chain
  * and setting *errorp appropriately.
  *
@@ -2801,7 +3092,18 @@ hammer2_assign_physical(hammer2_inode_t *ip, hammer2_chain_t **parentp,
 
 	if (chain == NULL && *errorp)	/* XXX Linux: no hole, a failed read */
 		goto failed;
-	if (chain == NULL) {
+	if (chain && hammer2_chain_piece(chain)) {	/* XXX Linux */
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+		dedup_off = share ? hammer2_dedup_lookup((*parentp)->hmp,
+		    datap, pblksize, &crc, &mark) : 0;
+		chain = hammer2_pieces_join(ip, parentp, lbase, pblksize,
+		    HAMMER2_ENC_CHECK(check_algo) |
+		    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE), dedup_off, mtid,
+		    errorp);
+		if (chain == NULL)
+			goto failed;
+	} else if (chain == NULL) {
 		/*
 		 * We found a hole, create a new chain entry.
 		 *
@@ -2930,6 +3232,199 @@ hammer2_shared_setcheck(hammer2_chain_t *chain, char *data)
 	}
 }
 
+#if defined(HAMMER2_LOCKDEBUG)
+/* What a cut names again is, by the file's page, what the block holds. */
+static void
+hammer2_piece_look(hammer2_chain_t *chain, const char *data, u32 parts)
+{
+	const size_t part = 1 << HAMMER2_PARTRADIX;
+	hammer2_io_t *dio = NULL;
+	const char *media;
+	size_t at;
+
+	if (hammer2_io_bread(chain->hmp, chain->bref.type, chain->bref.data_off,
+	    chain->bytes, &dio) == 0) {
+		media = hammer2_io_data(dio, chain->bref.data_off);
+		for (at = 0; at < chain->bytes; at += part, parts >>= 1)
+			WARN_ONCE((parts & 1) == 0 &&
+			    memcmp(media + at, data + at, part),
+			    "hammer2: block %016llx changed outside its noted parts\n",
+			    (long long)(chain->bref.key + at));
+	}
+	hammer2_io_brelse(&dio);
+}
+#endif
+
+/* Linux: one piece of a block: written where dedup_off is 0, else named. */
+static int
+hammer2_piece_make(hammer2_inode_t *ip, hammer2_chain_t **parentp,
+    hammer2_key_t key, int keybits, hammer2_off_t dedup_off, char *data,
+    hammer2_tid_t mtid, int check_algo)
+{
+	hammer2_chain_t *chain;
+	hammer2_key_t key_dummy;
+	int error;
+
+	chain = hammer2_chain_lookup(parentp, &key_dummy, key, key, &error,
+	    HAMMER2_LOOKUP_NODATA);
+	if (chain)			/* the block was taken out */
+		error = HAMMER2_ERROR_EEXIST;
+	else if (error == 0)
+		error = hammer2_chain_create(parentp, &chain, NULL, ip->pmp,
+		    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) |
+		    HAMMER2_ENC_CHECK(check_algo), key, keybits,
+		    HAMMER2_BREF_TYPE_DATA, (size_t)1 << keybits, mtid,
+		    dedup_off, 0);
+	if (error == 0 && dedup_off)
+		hammer2_chain_setcheck(chain, data);
+	else if (error == 0)
+		hammer2_write_bp(chain, data, IO_ASYNC, 1 << keybits, mtid,
+		    &error, check_algo, NULL);
+	if (chain) {
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+	}
+	return (error);
+}
+
+/*
+ * Linux: the changed 4 KiB of chain's block, a bit each in parts, leave it;
+ * data has its bytes as the file has them.  Each goes to a place of its own,
+ * and the rest is named where it lies, in the largest pieces that hold no
+ * changed byte.  All of them at once: a piece named with a changed part in it
+ * would have a check code that its bytes on the disk do not, should the cut of
+ * that part then fail.  chain stays the caller's.  Where this fails, what it
+ * made goes and chain is put back, for which the index block has the room.
+ */
+static int
+hammer2_piece_cut(hammer2_inode_t *ip, hammer2_chain_t **parentp,
+    hammer2_chain_t *chain, u32 parts, char *data, hammer2_tid_t mtid,
+    int check_algo)
+{
+	const hammer2_off_t off = chain->bref.data_off &
+	    ~HAMMER2_OFF_MASK_RADIX;
+	const hammer2_key_t from = chain->bref.key;
+	const int keybits = chain->bref.keybits;
+	const unsigned int bytes = chain->bytes;
+	unsigned int at, part, n;
+	int error, undo, kb;
+
+#if defined(HAMMER2_LOCKDEBUG)
+	hammer2_piece_look(chain, data, parts);
+#endif
+	error = hammer2_chain_delete(*parentp, chain, mtid, 0);
+	if (error)
+		return (error);
+	hammer2_chain_lockdep_detached(&chain->lock);
+
+	for (at = 0; error == 0 && at < bytes; at += 1U << kb) {
+		part = at >> HAMMER2_PARTRADIX;
+		kb = at ? __ffs(at) : keybits - 1;
+		for (;; kb--) {
+			n = 1U << (kb - HAMMER2_PARTRADIX);
+			if (n == 1 || (parts & GENMASK(part + n - 1, part)) == 0)
+				break;
+		}
+		error = hammer2_piece_make(ip, parentp, from + at, kb,
+		    (parts & BIT(part)) ? 0 : (off + at) | kb, data + at,
+		    mtid, check_algo);
+	}
+#if defined(HAMMER2_LOCKDEBUG)
+	if (error == 0 && READ_ONCE(hammer2_piece_fail) &&
+	    xchg(&hammer2_piece_fail, 0))
+		error = HAMMER2_ERROR_ENOSPC;
+#endif
+	if (error == 0)
+		return (hammer2_chain_delete(*parentp, chain, mtid,
+		    HAMMER2_DELETE_PERMANENT));
+
+	undo = hammer2_pieces_delete(parentp, from,
+	    from + ((hammer2_key_t)1 << keybits), mtid);
+	if (undo == 0) {
+		hammer2_chain_lockdep_nest(&chain->lock, &(*parentp)->lock);
+		undo = hammer2_chain_create(parentp, &chain, NULL, ip->pmp,
+		    chain->bref.methods, from, keybits, HAMMER2_BREF_TYPE_DATA,
+		    chain->bytes, mtid, 0, 0);
+	}
+	if (undo)
+		hpanic("block %016llx of inode %016llx not put back",
+		    (long long)from, (long long)ip->meta.inum);
+	return (error);
+}
+
+/*
+ * Linux: the changed 4 KiB parts of a block that is stored as it is are
+ * written alone.  False with no error: the block is none for this, or has
+ * too many of them, and goes whole.  More than HAMMER2_PIECES_MAX at a time
+ * sync little faster than the whole and make a read from end to end slower.
+ */
+#define HAMMER2_PIECES_MAX	4
+
+static bool
+hammer2_write_pieces(hammer2_inode_t *ip, hammer2_chain_t **parentp,
+    hammer2_key_t lbase, char *data, u32 parts, hammer2_tid_t mtid,
+    int check_algo, int *errorp)
+{
+	hammer2_dev_t *hmp = (*parentp)->hmp;
+	hammer2_chain_t *chain;
+	hammer2_key_t key, key_dummy;
+	unsigned int first;
+	u32 in;
+	bool good;
+
+	/*
+	 * After a failed write the page is newer than the media in parts that
+	 * nothing names, and this takes the rest for the media's.
+	 */
+	if (!hmp->smallblocks || parts == 0 ||
+	    hweight32(parts) > HAMMER2_PIECES_MAX ||
+	    HAMMER2_DEC_ALGO(check_algo) != HAMMER2_CHECK_XXHASH64 ||
+	    (hmp->hflags & HMNT2_EMERG) ||
+	    (READ_ONCE(ip->flags) & HAMMER2_INODE_LOST) ||
+	    test_block_zeros(data, HAMMER2_PBUFSIZE))	/* a hole */
+		return (false);
+	for (; parts; parts &= ~in) {
+		in = parts & -parts;
+		key = lbase + ((hammer2_key_t)__ffs(parts) <<
+		    HAMMER2_PARTRADIX);
+		chain = hammer2_chain_lookup(parentp, &key_dummy, key, key,
+		    errorp, HAMMER2_LOOKUP_NODATA);
+		good = chain && *errorp == 0 && chain->error == 0 &&
+		    chain->bref.type == HAMMER2_BREF_TYPE_DATA &&
+		    (chain->flags & HAMMER2_CHAIN_INITIAL) == 0 &&
+		    chain->bref.methods ==
+		    HAMMER2_ENC_COMP(HAMMER2_COMP_NONE) +
+		    HAMMER2_ENC_CHECK(HAMMER2_CHECK_XXHASH64) &&
+		    chain->bref.keybits >= HAMMER2_PARTRADIX &&
+		    chain->bytes == 1U << chain->bref.keybits;
+		if (good && chain->bref.keybits == HAMMER2_PARTRADIX) {
+			*errorp = hammer2_chain_modify(chain, mtid, 0,
+			    HAMMER2_MODIFY_OPTDATA);
+			if (*errorp == 0)
+				hammer2_write_bp(chain, data + (key - lbase),
+				    IO_ASYNC, 1 << HAMMER2_PARTRADIX, mtid,
+				    errorp, check_algo, NULL);
+		} else if (good) {
+			first = (chain->bref.key - lbase) >> HAMMER2_PARTRADIX;
+			in = parts & GENMASK(first +
+			    (chain->bytes >> HAMMER2_PARTRADIX) - 1, first);
+			*errorp = hammer2_piece_cut(ip, parentp, chain,
+			    in >> first, data + (chain->bref.key - lbase),
+			    mtid, check_algo);
+			__atomic_fetch_add(&hammer2_pieces_cut, 1,
+			    __ATOMIC_RELAXED);
+		}
+		if (chain) {
+			hammer2_chain_unlock(chain);
+			hammer2_chain_drop(chain);
+		}
+		if (!good || *errorp)
+			return (*errorp != 0);
+		atomic_set_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
+	}
+	return (true);
+}
+
 /*
  * The core write function which determines which path to take
  * depending on compression settings.  We also have to locate the
@@ -2973,6 +3468,14 @@ hammer2_write_file_core(char *data, hammer2_inode_t *ip,
 		}
 	}
 
+	if (comp_size == 0 && wrp && pblksize == HAMMER2_PBUFSIZE &&
+	    hammer2_write_pieces(ip, parentp, lbase, data, wrp->parts, mtid,
+	    check_algo, errorp)) {	/* XXX Linux */
+		/* it did not compress, as in hammer2_compress_and_write() */
+		if (++ip->comp_heuristic > 128)
+			ip->comp_heuristic = 8;
+		return;
+	}
 	switch (HAMMER2_DEC_ALGO(comp_algo)) {
 	case HAMMER2_COMP_NONE:
 		/*
@@ -3867,6 +4370,14 @@ zero_write(char *data, hammer2_inode_t *ip, hammer2_chain_t **parentp,
 
 	chain = hammer2_chain_lookup(parentp, &key_dummy, lbase, lbase, errorp,
 	    HAMMER2_LOOKUP_NODATA);
+	if (chain && hammer2_chain_piece(chain)) {	/* XXX Linux */
+		hammer2_chain_unlock(chain);
+		hammer2_chain_drop(chain);
+		*errorp = hammer2_pieces_delete(parentp, lbase,
+		    lbase + HAMMER2_PBUFSIZE, mtid);
+		atomic_set_int(&ip->flags, HAMMER2_INODE_DIRTYDATA);
+		return;
+	}
 	if (chain) {
 		if (chain->bref.type == HAMMER2_BREF_TYPE_INODE) {
 			if (*errorp == 0)

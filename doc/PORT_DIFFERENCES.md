@@ -875,6 +875,11 @@ This port's, with `hammer2_dedup_clear()` carried.
   block of 64 KiB under XXH64 goes that way.
 - **The check code** comes from a vector form of XXH64 where the processor has
   one and it is faster.
+- **With `-o smallblocks`** the changed pages of a stored block are written alone
+  (`hammer2_write_pieces()`). Several DATA blockrefs then name one 64 KiB block of
+  a file, each of a power of two from 4 KiB up; `hammer2_piece_cut()` makes them in
+  one step or puts the old one back, and `hammer2_read_pieces()` reads them. No
+  other driver reads such a block, so the header has version 4.
 - **With `-o pagesums`** the 56 bytes behind a data block's XXH64, which
   DragonFly leaves 0, hold sixteen sums of 28 bits (`hammer2_page_sums()`; the
   layout is in `hammer2_disk.h`). A cold read of one page then reads that page
