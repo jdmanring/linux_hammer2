@@ -13,8 +13,10 @@
 #
 #   error   dm's error target: every bio fails, reads too. xfstests'
 #           dmerror helpers load this one. The failing fsync fails on a
-#           read its flush needs, no write is lost, and the volume goes
-#           on working. The read is the freemap's, and an allocator that
+#           read its flush needs, and no write is lost. Since 1.0.193 a
+#           change that cannot go into the tree for that stops the volume
+#           at its last commit, as a lost write does and as XFS and btrfs
+#           do (hammer2_dev_unread()). The read is the freemap's, and an allocator that
 #           holds space it took ahead does without it: the write goes out
 #           and fails, which is the flakey arms' case. So each sequence
 #           runs a bulkfree ahead of the failure, which gives that space
@@ -292,13 +294,14 @@ done
 is "error-484: fdatasync EIO, one syncfs EIO, then none" error-484 hammer2 "$E484"
 want "error-484: no write failed" 'guest error-484 hammer2 write-failed-lines 0$'
 want "error-484: the failure was not a data block's" 'guest error-484 hammer2 data-error-lines 0$'
-want "error-484: the volume goes on writing" 'guest error-484 hammer2 later-write 0$'
+want "error-484: the volume stays at its last commit" 'guest error-484 hammer2 later-write 1$'
 want "error-484: mounts again" 'guest error-484 hammer2 mounts again$'
 want "error-484: s holds the bytes of the fsync before the failure" 'guest error-484 hammer2 media s size 4096 first 73 read 0$'
-# The port's own choice in the fifth call: a flush's failure names no file,
-# so a descriptor opened before it is told at its next fsync whichever
-# file it names, where ext4, whose failure was a page of b, answers 0.
-is "error-orig: each older descriptor told once by fsync and once by syncfs" error-orig hammer2 "- - - EIO EIO - EIO EIO - - -"
+# A flush's failure names no file, and the volume stopped at it, so each
+# later fsync answers EIO whichever file it names, where ext4, whose failure
+# was a page of b, answers 0. The second syncfs on C answers 0 as the VFS
+# syncs nothing on a mount that the first one made read-only.
+is "error-orig: every fsync and the older syncfs are told, as the volume stopped" error-orig hammer2 "- - - EIO EIO EIO EIO EIO - EIO EIO"
 want "error-orig: the failure was not a data block's" 'guest error-orig hammer2 data-error-lines 0$'
 # A data block's failed write is its file's: ext4's column.
 want "error-data: the failure was a data block's" 'guest error-data hammer2 data-error-lines [1-9]'

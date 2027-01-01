@@ -596,7 +596,7 @@ run where they are not those of the kernel of record is could-not-run.
 | arm | the failure | what must be answered |
 |---|---|---|
 | dm `error` | every request fails, no write is lost | as on ext4: the file whose write failed, and `syncfs`, are told once |
-| the same, a changed mode alone | the read the flush needs fails, which belongs to no file | the `fsync` fails, and every file opened before it is told once |
+| the same, a changed mode alone | the read the flush needs fails, which belongs to no file | the `fsync` fails and the volume stays at its last commit, so later ones answer `EIO` too; it mounts again with every byte saved before |
 | `seek` | the allocation of a second block fails | `read`, `SEEK_DATA`, `SEEK_HOLE`, `cp` and FIEMAP must all still show the block, which is only in memory |
 | dm-flakey `error_writes` | writes fail and blocks are lost | the device is in error: later syncs, writes and creates answer `EIO`, on a second PFS of the volume too, while another volume goes on; after an unmount the volume mounts with its last commit |
 | the header's block alone | its reads fail during a rewrite | the `fsync` answers 0 and the media holds what it answered for |
