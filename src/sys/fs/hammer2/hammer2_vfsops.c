@@ -4982,6 +4982,7 @@ hammer2_unmount_helper(struct super_block *sb, hammer2_pfs_t *pmp,
 		hammer2_lease_holder_set(pmp, 0, 0, 0);	/* Linux: after the syncs */
 		WRITE_ONCE(pmp->lease_down, 0);
 		WRITE_ONCE(pmp->lease_replica, 0);
+		WRITE_ONCE(pmp->own_ok, 0);	/* Linux */
 		pmp->savelog = NULL;	/* Linux */
 		atomic_set(&pmp->save_files, 0);
 		pmp->mp = NULL;

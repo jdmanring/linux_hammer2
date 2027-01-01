@@ -944,6 +944,7 @@ hammer2_sync_pass(hammer2_thread_t *thr, hammer2_pfs_t *snap_pmp,
 	if (hammer2_debug & 0x8000)
 		kprintf("sync_slaves pfs %s clindex %d\n",
 			pmp->pfs_names[thr->clindex], thr->clindex);
+	hammer2_own_end(pmp);			/* Linux */
 	hammer2_trans_init(pmp, 0);
 
 	hammer2_inode_ref(pmp->iroot);
@@ -2782,8 +2783,11 @@ elected:
 	 * acknowledgment, so a file a holder's fsync returned for is read
 	 * here as it was synced (hammer2_inode_revalidate()).
 	 */
-	if (verified && hammer2_dev_is_conn(snap_pmp->pfs_hmps[0]))
+	if (verified && hammer2_dev_is_conn(snap_pmp->pfs_hmps[0])) {
+		if (replica && list->kept == 0)	/* and equal to it */
+			smp_store_release(&pmp->own_ok, 1);
 		atomic_inc_return_release(&pmp->cache_gen);
+	}
 
 	if (verified && !whole && replica)	/* Linux: see hammer2_vfsops.c */
 		HAMMER2_DEBUG_HOLD(hammer2_sync_verdict_hold_ms, "sync verdict");

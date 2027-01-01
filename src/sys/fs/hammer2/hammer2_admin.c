@@ -195,6 +195,10 @@ hammer2_xop_alloc(hammer2_inode_t *ip, int flags)
 	xop->head.mtid = 0;	/* XXX Linux: drawn at the start, see there */
 
 	xop->head.cluster.nchains = ip->cluster.nchains;
+	/* Linux: an inode read from one side of a replica has no slot past it */
+	if (ip->pmp && ip->pmp->iroot && READ_ONCE(ip->pmp->lease_replica))
+		xop->head.cluster.nchains = max(xop->head.cluster.nchains,
+		    READ_ONCE(ip->pmp->iroot->cluster.nchains));
 	xop->head.cluster.pmp = ip->pmp;
 	/* Linux: before any element reads, see hammer2_inode_revalidate() */
 	xop->head.cache_gen = atomic_read_acquire(&ip->pmp->cache_gen);
@@ -475,6 +479,42 @@ xop_storage_func(hammer2_xop_head_t *xop, hammer2_inode_t *ip, void *scratch,
 #endif
 
 /*
+ * Linux: a replica's read of its own element that could not be answered there
+ * is undone: the XOP is as it was before any element ran, and the source is
+ * asked.
+ */
+static bool
+hammer2_xop_own_failed(hammer2_xop_head_t *xop)
+{
+	hammer2_xop_fifo_t *fifo;
+	hammer2_chain_t *chain;
+	bool failed = false;
+	int i, k;
+
+	for (i = 0; i < xop->cluster.nchains; ++i) {
+		fifo = &xop->collect[i];
+		for (k = fifo->ri; k != fifo->wi; ++k)
+			if (fifo->errors[k & fifo_mask(xop)] &
+			    ~(HAMMER2_ERROR_ENOENT | HAMMER2_ERROR_EOF))
+				failed = true;
+	}
+	if (!failed)
+		return (false);
+	for (i = 0; i < xop->cluster.nchains; ++i) {
+		fifo = &xop->collect[i];
+		for (k = fifo->ri; k != fifo->wi; ++k) {
+			chain = fifo->array[k & fifo_mask(xop)];
+			if (chain)
+				hammer2_chain_drop_unhold(chain);
+		}
+		fifo->ri = fifo->wi = 0;
+	}
+	xop->chk_mask = 0;
+	xop->failed = 0;
+	return (true);
+}
+
+/*
  * Start a XOP on every cluster element except one.
  *
  * This is upstream's hammer2_xop_start_except() reduced to what the port
@@ -512,6 +552,8 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	int i, withdrawn;	/* Linux: withdrawn */
 	int several;	/* Linux */
 	int replica, own;	/* Linux: R1 */
+	hammer2_chain_t *chain;	/* Linux */
+	bool redo = false;	/* Linux */
 #if defined(HAMMER2_LOCKDEBUG)
 	uint32_t skipped = 0;	/* Linux: sync_slave_nofront */
 #endif
@@ -626,18 +668,35 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 	 * Linux: the lock makes the set of several elements one reading.  A
 	 * lone element's is one pointer, and nchains only grows.
 	 */
-	several = READ_ONCE(ip1->cluster.nchains) > 1;
+	several = READ_ONCE(ip1->cluster.nchains) > 1 || replica;
+	/*
+	 * Linux: a replica's read goes to its own element while that is what
+	 * the source had at the last pass, and no pass begins before the retire.
+	 */
+	if (replica && (xop->flags & HAMMER2_XOP_MODIFYING) == 0 &&
+	    desc != &hammer2_readdir_desc && hammer2_own_enter(ip1->pmp))
+		xop->flags |= HAMMER2_XOP_OWN;
+again:
 	if (several)
 		hammer2_spin_sh(&ip1->cluster_spin);
-	for (i = 0; i < ip1->cluster.nchains &&
+	for (i = 0; (i < ip1->cluster.nchains || replica) &&
 	    i < xop->cluster.nchains; ++i) {	/* FIFOs exist to here */
-		if (replica && (own ? hammer2_pfs_bdev(ip1->pmp, i) == NULL :
+		chain = READ_ONCE(ip1->cluster.array[i].chain);
+		if (replica && ((own || (xop->flags & HAMMER2_XOP_OWN)) ?
+		    hammer2_pfs_bdev(ip1->pmp, i) == NULL :
 		    hammer2_pfs_bdev(ip1->pmp, i) != NULL)) {	/* Linux: R1 */
 			xop->cluster.array[i].flags |= HAMMER2_CITEM_LEASESKIP;
 			continue;
 		}
-		if (i == notidx ||
-		    READ_ONCE(ip1->cluster.array[i].chain) == NULL)
+		xop->cluster.array[i].flags &= ~HAMMER2_CITEM_LEASESKIP;
+		if ((xop->flags & HAMMER2_XOP_OWN) && (chain == NULL ||
+		    (chain->flags & HAMMER2_CHAIN_DELETED))) {
+			redo = true;	/* read from the source before */
+			break;
+		}
+		/* Linux: the source is asked by number, with a chain or none */
+		if (i == notidx || (chain == NULL && !(replica && !own &&
+		    hammer2_pfs_slot_is_conn(ip1->pmp, i))))
 			continue;
 #if defined(HAMMER2_LOCKDEBUG)
 		/*
@@ -694,6 +753,13 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 		    xop->cluster.nchains, ip1->cluster.nchains);
 	if (several)
 		hammer2_spin_unsh(&ip1->cluster_spin);
+	if (redo) {			/* Linux */
+		redo = false;
+		xop->chk_mask = 0;
+		xop->flags &= ~HAMMER2_XOP_OWN;
+		hammer2_own_exit(ip1->pmp);
+		goto again;
+	}
 
 	for (todo = xop->chk_mask; todo; todo &= todo - 1) {	/* Linux */
 		i = __ffs(todo);
@@ -719,6 +785,11 @@ hammer2_xop_start_except(hammer2_xop_head_t *xop, hammer2_xop_desc_t *desc,
 		}
 		if (front & mask)	/* Linux */
 			atomic_add_int(&fpmp->slave_front_done, 1);
+	}
+	if ((xop->flags & HAMMER2_XOP_OWN) && hammer2_xop_own_failed(xop)) {
+		xop->flags &= ~HAMMER2_XOP_OWN;		/* Linux */
+		hammer2_own_exit(ip1->pmp);
+		goto again;
 	}
 	/*
 	 * Linux: said once every element has run, so a pass that takes the bit
@@ -856,6 +927,8 @@ cached:
 	 * that took it; a retire can run on another, which must not.
 	 */
 	WARN_ON_ONCE(xop->norder != 0);
+	if (xop->flags & HAMMER2_XOP_OWN)	/* Linux: its chains are let go */
+		hammer2_own_exit(xop->ip1->pmp);
 
 	/* The inode is only held at this point, simply drop it. */
 	if (xop->ip1) {

@@ -923,7 +923,8 @@ A replica's PFS holds its own MASTER element and, once registered, the
 holder's. A frontend read there runs the cluster check across a lagging
 element and the holder's, which is C1. Two answers:
 
-- **(R1) The frontend reaches the holder's element alone.** The replica
+- **(R1) The frontend reaches the holder's element alone.** (Since 1.0.194
+  its own, between passes: "R1 as built" in "As built".) The replica
   host is then a client of the holder over the link, which is the
   stage-2 shape decision C describes: an uncached read returns
   `ENOTCONN` when the link is down
@@ -2403,7 +2404,8 @@ while replies may still arrive and `ESRCH` or `EDEADLK` after
 (`hammer2_cluster.c:349-380`), and the `EIO` left in the check is a
 quorum that agreed and whose chains all failed (`:415-418`). Under the
 lease neither mount's frontend reaches two elements (section 4: the
-holder admits none, a replica's frontend reaches the holder's alone), so
+holder admits none, a replica's frontend reaches the holder's or its own,
+one at a time), so
 disagreement does not arise on a lease mount; it stays where it is for
 the non-lease shapes, two local masters with no row among them
 (`cluster-quorum.sh`).
@@ -4270,13 +4272,15 @@ same reason (`hammer2_encode_fh()`).
 A PFS in no cluster pays one compare per call and has no dentry
 operations, so overlayfs does not take it for a remote filesystem.
 
-What this is not: a lease on cached state. A replica's read that is not
+What this is not: a lease on cached state. Between passes a replica's
+read is answered by its own element (R1 as built, below), and so shows the
+tree its last verified pass brought. While a pass runs, a read that is not
 answered from memory runs on the holder's element as it is at that
 moment, which can include a write no pass has verified and a later
 rollback discards. What is in memory stays until a pass moves the
-generation, so a file changed on the holder may read old here, and
-nothing recalls it. A replica is therefore no view of one instant. A read
-that must see the last write is a read on the holder.
+generation. So a file changed on the holder may read old here, nothing
+recalls it, and a listing that lasts through a pass is no view of one
+instant. A read that must see the last write is a read on the holder.
 
 The replica's mount (1.0.142, row 5's second increment).
 
@@ -4311,6 +4315,30 @@ Until row 7 they ran every element, and the chain sync of a modified root
 failed on the holder's proxy at every snapshot a replica's pass took, which
 the PFS's error sequence recorded and nothing read until the replica's
 commit did. The thread's XOPs name their own slot and are never marked.
+
+A replica's read goes to its own element since 1.0.194. Until then each
+block, name and inode not in memory was asked of the holder, one answer
+after another, though the element beside it held the same: 20,000 small
+files read one by one took 3.7 s where the holder's own disk gives them
+in 0.28. The rule R1 was made for the check, which cannot count a lagging
+element beside the holder's, and a pass whose verdict is that the two are
+equal leaves one that does not lag. So the verdict sets `pmp->own_ok`, and
+a read then runs the local slot alone and marks the holder's
+(`hammer2_own_enter()`). Four rules keep it right:
+
+- The next pass clears `own_ok` before it changes anything, and waits for
+  the reads under way (`hammer2_own_end()`), since they look at blocks and
+  names without a lock. A promotion's rollback is a pass and does the same.
+- No read may stay in one for as long as a program likes, or the program
+  would hold up the holder's `fsync`. A listing whose names have to be
+  copied out one by one goes to the holder; the common one takes them
+  from the index block first (`hammer2_readdir_brefs()`).
+- An inode whose chain at the local slot is missing or deleted, and a read
+  its own element answers with an error, go to the holder as before: a
+  bad sector on a replica costs a round trip and not the file.
+- With the link down the read fails as section 9 has it. `own_ok` also
+  falls when the source's slot is detached, since the next source may
+  hold less.
 
 `hammer2_cluster_check()` passes over a marked element in both its passes
 and takes a base of one when the XOP was started for a member of a lease

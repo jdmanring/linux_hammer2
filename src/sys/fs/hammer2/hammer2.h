@@ -1101,6 +1101,7 @@ union hammer2_xop {
 #define HAMMER2_XOP_ORDERHOLD		0x00000020	/* Linux: frontend releases */
 #define HAMMER2_XOP_ORDERED		0x00000040	/* Linux: frontend holds it */
 #define HAMMER2_XOP_NAMES_STOP		0x00000080	/* Linux: HAMMER2_FLUSH_NAMES_STOP */
+#define HAMMER2_XOP_OWN			0x00000100	/* Linux: counted by hammer2_own_enter() */
 
 /*
  * Block device management structure.
@@ -1724,6 +1725,8 @@ struct hammer2_pfs {
 	unsigned int		lease_electing;	/* Linux: the running election's ticket, under hammer2_mntlk */
 	uint32_t		lease_holder;	/* Linux: the term this mount holds or is taking, 0 if none; under hammer2_mntlk */
 	uint32_t		lease_replica;	/* Linux: a lease member mounted read-only, its frontend reading the holder's element alone (R1); under hammer2_mntlk */
+	int			own_ok;		/* Linux: a replica's own element is what its source had (hammer2_own_enter()) */
+	atomic_t		own_users;	/* Linux: reads of it in flight */
 	struct hammer2_lease_clock *lease_clock;	/* Linux: the holder's renewal anchors, published for the reader thread and the frontend; under hammer2_mntlk */
 	atomic_t		cache_gen ____cacheline_aligned_in_smp;	/* Linux: moves when what is in memory may be older than another host's, see hammer2_inode_revalidate() */
 	bool			sums_seen;	/* Linux: a block had page sums: look for them, see hammer2_block_folio() */
@@ -2476,6 +2479,9 @@ int hammer2_lease_left_locked(hammer2_dev_t *, const struct uuid *);
 int hammer2_lease_replica_rows(hammer2_pfs_t *);
 int hammer2_lease_follower(hammer2_pfs_t *);
 void hammer2_lease_replica_update(void);
+bool hammer2_own_enter(hammer2_pfs_t *);
+void hammer2_own_exit(hammer2_pfs_t *);
+void hammer2_own_end(hammer2_pfs_t *);
 int hammer2_lease_joins_writer(hammer2_dev_t *, const hammer2_volconf_t *);
 int hammer2_lease_slot(hammer2_pfs_t *);	/* Linux */
 int hammer2_lease_members_locked(hammer2_dev_t *, const struct uuid *);

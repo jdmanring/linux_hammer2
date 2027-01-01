@@ -228,8 +228,9 @@ is protected on this port by its mode bits alone.
   its device read-write, the upgrade a read-write remount makes, so the
   member's own term and pass can be written. `mount -o ro` of such a PFS writes
   its device though the mount itself refuses every write. A device that refuses
-  the upgrade leaves the mount read-only with one line. Its reads reach the
-  holder's element alone and never its own.
+  the upgrade leaves the mount read-only with one line. Its reads
+  reach one element at a time: its own between passes, once a pass has found
+  the two equal, and otherwise the holder's.
 
   **The mount lock.** Each request holds the host's global mount lock
   (`hammer2_mntlk`) until it is answered, since a PFS carries no reference

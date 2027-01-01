@@ -106,7 +106,7 @@ an administrator can set it.
 | What stops a lost writer's late write | it reaches the lost writer's own disk alone, and no `fsync` over it is answered once a majority has a later term | power or storage fencing from outside | the reset, by timers | the object store refuses it | the server refuses it | the server refuses it | |
 | Hosts that hold a change when `fsync` returns | a majority, each on its own disk | the shared disk alone | the shared disk alone | the store's replicas | the server's storage | the server's storage | |
 | Takeover when the writer is lost | by a remount, by hand | a survivor replays its journal | a survivor replays its journal | a standby takes over, after 15 s of silence | a failover server, 300 s window at most by default | clients wait up to 90 s and reclaim | P26 |
-| Another host's reads | from the writer's device, and what the reader has cached is as of its last pass; `ENOTCONN` while no writer is reached | current | current | current; shared mappings are not | current | as of its last open | P32 |
+| Another host's reads | from its own device, as of its last pass, and from the writer's while a pass runs; `ENOTCONN` while no writer is reached | current | current | current; shared mappings are not | current | as of its last open | P32 |
 | Adding or removing a member | by hand, in a written order | by its cluster manager | on every node, in one of its modes | by its monitors | by its management server | not a question | P26 |
 | How it is tested | each failure cell with a control that must fail; two and three hosts on one machine | its suite was not read | a multi-node suite | a large suite that kills servers at random | fault injection and long recovery suites | its suite was not read | P19, P27 |
 

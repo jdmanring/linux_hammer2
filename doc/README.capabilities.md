@@ -284,7 +284,8 @@ master, and no pass is promised a time.
 
 No copy is read by itself. A slave's label alone does not mount (`ENOENT`): its reads
 go through a mount that has a majority of the masters, and are `ENOTCONN`
-without one. A lease replica reads from the writer's device, and is
+without one. A lease replica reads from its own device what
+its last pass brought, and from the writer's while a pass runs, and is
 `ENOTCONN` while no writer can be reached. So a copy does not keep a tree
 readable when the master's device or host is lost, and a backup is made
 some other way.

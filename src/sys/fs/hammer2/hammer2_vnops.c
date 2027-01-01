@@ -381,7 +381,8 @@ hammer2_dirpos_get(const struct file *file, const struct dir_context *ctx,
  * in *key_nextp the key to go on from, 0 at the end of the directory.  Returns
  * 0 with the key unmoved where the next entry takes the XOP: a name the
  * blockref does not hold, an error on the way, or a cluster of several
- * elements, whose entries are its quorum's to answer.
+ * elements, whose entries are its quorum's to answer, or a replica's source's
+ * (hammer2_own_enter()).
  */
 static int
 hammer2_readdir_brefs(hammer2_inode_t *ip, hammer2_key_t key,
@@ -389,16 +390,26 @@ hammer2_readdir_brefs(hammer2_inode_t *ip, hammer2_key_t key,
 {
 	hammer2_chain_t *parent, *chain;
 	hammer2_key_t key_dummy;
-	int error, n = 0;
+	int error, i = 0, n = 0;
+	bool own = false;
 
 	*key_nextp = key;
-	if (ip->cluster.nchains != 1)
-		return (0);
-	parent = hammer2_inode_chain(ip, 0,
+	if (ip->cluster.nchains != 1) {
+		/* a replica's own, where that may be read */
+		own = READ_ONCE(ip->pmp->lease_replica) &&
+		    hammer2_own_enter(ip->pmp);
+		if (!own)
+			return (0);
+		while (i < ip->cluster.nchains &&
+		    hammer2_pfs_bdev(ip->pmp, i) == NULL)
+			++i;
+	}
+	parent = hammer2_inode_chain(ip, i,
 	    HAMMER2_RESOLVE_ALWAYS | HAMMER2_RESOLVE_SHARED);
 	if (parent == NULL)
-		return (0);
-	if (parent->hmp->rconn == NULL) {
+		goto done;
+	if (parent->hmp->rconn == NULL && parent->error == 0 &&
+	    (parent->flags & HAMMER2_CHAIN_DELETED) == 0) {
 		chain = hammer2_chain_lookup(&parent, &key_dummy, key,
 		    HAMMER2_KEY_MAX, &error,
 		    HAMMER2_LOOKUP_NODATA | HAMMER2_LOOKUP_SHARED);
@@ -417,6 +428,9 @@ hammer2_readdir_brefs(hammer2_inode_t *ip, hammer2_key_t key,
 	}
 	hammer2_chain_unlock(parent);
 	hammer2_chain_drop(parent);
+done:
+	if (own)
+		hammer2_own_exit(ip->pmp);
 
 	return (n);
 }

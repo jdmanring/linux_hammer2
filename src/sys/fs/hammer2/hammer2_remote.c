@@ -6673,6 +6673,7 @@ ask:
 			 * link to the holder.
 			 */
 			WRITE_ONCE(pmp->lease_replica, 0);
+			WRITE_ONCE(pmp->own_ok, 0);
 			hammer2_remote_detach_why(pmp, "lease holder");
 			pmp->rdonly = 0;
 		}
@@ -7059,6 +7060,7 @@ hammer2_remote_detach(hammer2_pfs_t *pmp, int j, const char *why)
 		iroot->cluster.focus = NULL;
 	pmp->pfs_types[j] = HAMMER2_PFSTYPE_NONE;
 	++pmp->remote_detaches;		/* see hammer2_sync_narrow_cn() */
+	WRITE_ONCE(pmp->own_ok, 0);	/* the next source may have less */
 	name = pmp->pfs_names[j];
 	pmp->pfs_names[j] = NULL;
 	pmp->pfs_hmps[j] = NULL;
@@ -7312,6 +7314,56 @@ hammer2_lease_replica_update(void)
 		hammer2_lease_need_raise(pmp);
 		hammer2_lease_thr_start(pmp);
 	}
+}
+
+/*
+ * Linux: a replica reads its own element while that is what its source had.
+ * The verdict of a pass that the two are equal sets own_ok, just before what is
+ * in memory from earlier is read again (cache_gen), so a block read from this
+ * host's disk is no older than one in its page cache.  The next pass clears it
+ * before it changes anything and waits for the reads under way, which look at
+ * blocks and names with no lock: none may stay in one for as long as a program
+ * likes, so a listing that copies to a program as it reads goes to the source.
+ * With the source gone or silent every read fails as it did (section 9 of
+ * doc/LEASE_PROTOCOL_DESIGN.md) and is not answered from here for ever.
+ */
+bool
+hammer2_own_enter(hammer2_pfs_t *pmp)
+{
+	hammer2_dev_t *hmp;
+	bool live = false;
+	int i;
+
+	if (READ_ONCE(pmp->own_ok) == 0)
+		return (false);
+	atomic_inc(&pmp->own_users);
+	smp_mb__after_atomic();		/* with hammer2_own_end()'s */
+	hammer2_spin_sh(&pmp->iroot->cluster_spin);	/* keeps the slots */
+	for (i = 0; i < pmp->iroot->cluster.nchains; ++i) {
+		hmp = pmp->pfs_hmps[i];
+		if (hmp && hammer2_dev_is_conn(hmp))
+			live = !hammer2_rconn_dead(hmp->rconn);
+	}
+	hammer2_spin_unsh(&pmp->iroot->cluster_spin);
+	if (live && READ_ONCE(pmp->own_ok))
+		return (true);
+	hammer2_own_exit(pmp);
+	return (false);
+}
+
+void
+hammer2_own_exit(hammer2_pfs_t *pmp)
+{
+	if (atomic_dec_and_test(&pmp->own_users) && !READ_ONCE(pmp->own_ok))
+		wake_up_var(&pmp->own_users);
+}
+
+void
+hammer2_own_end(hammer2_pfs_t *pmp)
+{
+	WRITE_ONCE(pmp->own_ok, 0);
+	smp_mb();			/* with hammer2_own_enter()'s */
+	wait_var_event(&pmp->own_users, atomic_read(&pmp->own_users) == 0);
 }
 
 /*
