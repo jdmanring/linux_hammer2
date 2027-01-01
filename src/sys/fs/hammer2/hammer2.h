@@ -1799,6 +1799,7 @@ extern unsigned long hammer2_alloc_data_bytes;	/* Linux */
 extern unsigned long hammer2_alloc_meta_bytes;	/* Linux */
 extern unsigned long hammer2_data_rewrites;	/* Linux */
 extern unsigned long hammer2_pieces_cut;	/* Linux */
+extern unsigned long hammer2_own_reads;	/* Linux */
 /*
  * Linux: the write path hashes each block before and after the core
  * reads it and counts a difference.  Two hashes a block, so the sample is
@@ -1848,6 +1849,7 @@ extern unsigned int hammer2_lease_persist_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_elect_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_p3_hold_ms;	/* Linux */
 extern unsigned int hammer2_sync_level_hold_ms;	/* Linux */
+extern unsigned int hammer2_own_hold_ms;	/* Linux */
 extern int hammer2_lease_rec_lost;	/* Linux */
 extern int hammer2_sync_round_hold_ms;	/* Linux */
 extern unsigned int hammer2_lease_renew_hold_ms;	/* Linux */

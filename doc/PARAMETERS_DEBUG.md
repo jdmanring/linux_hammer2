@@ -50,6 +50,7 @@ or make one step fail, so that a test can reach a rare moment. The scripts under
 | `pieces_cut` | 0 | counter: blocks out of which changed pages were cut, under `-o smallblocks` | `small-blocks.sh` |
 | `piece_fail` | 0 | 1 makes the next such cut fail at its end, as on a full volume. Works once | `small-blocks.sh` |
 | `reaped` | 0 | counter: removed inodes that a helper took out of the index ahead of the sync | read by hand |
+| `own_reads` | 0 | counter: reads of a replica that its own device answered, not the writer's | `cluster-wire.sh` |
 | `flush_ones` | 0 | counter: index blocks whose one changed child was written without a walk over the others | read by hand |
 
 ## Reading and seeking
@@ -115,6 +116,7 @@ or make one step fail, so that a test can reach a rare moment. The scripts under
 | `sync_scan_hold_ms` | 0 | waits between a pass's snapshot and its first round, so a failure can be set for the scan alone | `cluster-sync.sh`, `bad-copy.sh` |
 | `sync_round_hold_ms` | 0 | waits after a round that changed something and before the next | `cluster-wire.sh`, `cluster-three.sh` |
 | `sync_level_hold_ms` | 0 | waits in a verified pass between the delete of its snapshot and the record of its state, so an election can come between | `cluster-wire.sh` |
+| `own_hold_ms` | 0 | waits in a replica's read of its own device, which the next pass has to wait for | `cluster-wire.sh` |
 | `sync_verdict_hold_ms` | 0 | a lease member's shortened pass waits before it records that it verified | `cluster-wire.sh` |
 | `sync_live_defer_inum` | 0 | the number of the inode that the next two parameters mean | `cluster-sync.sh`, `bad-copy.sh` |
 | `sync_live_defer_hold_ms` | 0 | a pass without a snapshot that meets that inode holds its block this long. Works once | `cluster-sync.sh` |

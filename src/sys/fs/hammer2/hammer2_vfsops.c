@@ -304,6 +304,9 @@ module_param_named(data_rewrites, hammer2_data_rewrites, ulong, 0444);
 /* the 4 KiB parts cut out of a larger block (hammer2_piece_cut()) */
 unsigned long hammer2_pieces_cut;
 module_param_named(pieces_cut, hammer2_pieces_cut, ulong, 0444);
+/* a replica's reads that its own element answered (hammer2_own_enter()) */
+unsigned long hammer2_own_reads;
+module_param_named(own_reads, hammer2_own_reads, ulong, 0444);
 #ifdef HAMMER2_FOLIO_SAMPLE
 module_param_named(folio_changed, hammer2_folio_changed, ulong, 0444);
 #endif
@@ -537,6 +540,9 @@ module_param_named(lease_p3_hold_ms, hammer2_lease_p3_hold_ms, uint, 0644);
  */
 unsigned int hammer2_sync_level_hold_ms;
 module_param_named(sync_level_hold_ms, hammer2_sync_level_hold_ms, uint, 0644);
+/* a replica's read of its own element, which the next pass waits for */
+unsigned int hammer2_own_hold_ms;
+module_param_named(own_hold_ms, hammer2_own_hold_ms, uint, 0644);
 /*
  * Linux: nonzero answers every lease command with a zero record, as a
  * member whose device was replaced (the promote cell).  Debug build only.

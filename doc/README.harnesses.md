@@ -1117,7 +1117,7 @@ comment at the head of the script describes each cell in full, with its controls
 | **Copies and acknowledgments** | |
 | `replica` | H reads L's files over the link, while L writes and deletes |
 | `copy` | an `fsync` on L returns once H has the data on its disk, and not before |
-| `idle`, `ackidle`, `quiet`, `rootattr` | an `fsync` or `syncfs` with nothing new, with a change to the root alone, or while H's pass is held. `H2_LEASE_FROZEN` freezes the mounts, `H2_LEASE_SNAPIOC=1` takes a snapshot meanwhile |
+| `idle`, `ackidle`, `quiet`, `rootattr` | an `fsync` or `syncfs` with nothing new, with a change to the root alone, or while H's pass is held. `idle` also reads that H takes a file from its own device between passes, and that a pass waits for such a read. `H2_LEASE_FROZEN` freezes the mounts, `H2_LEASE_SNAPIOC=1` takes a snapshot meanwhile |
 | `syncfs` | `syncfs(2)` under load, with the link gone, on a frozen volume and at an unmount |
 | `full` | H's disk is nearly full. `H2_LEASE_FULL` picks the case: `full`, `flushed`, `oldpeer`, `nolink`, `late`, `long` or `slowsnap` |
 | `prune`, `pruneraise` | the pruned pass on H, and one held across an election (`H2_LEASE_PRUNE=default` leaves the module's settings) |

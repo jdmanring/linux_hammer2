@@ -847,7 +847,8 @@ them all):
 - **Debug build:** `sync_assert_cn`, `sync_narrow_alter`, `sync_veto_hook`,
   `sync_lease_live`, `sync_round_hold_ms`; `rootsync_mode`, `rootsync_free`,
   `rootsync_hold_ms`; `link_hold_ms`, `volconf_hold_ms`, `seek_hold_ms`,
-  `pfsalloc_hold_ms`, `pfsalloc_walk_hold_ms`, `snapshot_hold_ms`;
+  `pfsalloc_hold_ms`, `pfsalloc_walk_hold_ms`, `snapshot_hold_ms`,
+  `own_hold_ms`;
   `lease_grant`, `lease_ask`, `lease_elect`, `lease_plaintext`,
   `lease_persist_hold_ms`, `lease_elect_hold_ms`, `lease_renew_hold_ms`,
   `lease_p3_hold_ms`, `lease_rec_lost`, `fail_lease_at`; `fail_cache_flush`

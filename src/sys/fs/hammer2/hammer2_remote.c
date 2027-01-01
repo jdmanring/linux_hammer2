@@ -7355,8 +7355,11 @@ hammer2_own_enter(hammer2_pfs_t *pmp)
 			live = !hammer2_rconn_dead(hmp->rconn);
 	}
 	hammer2_spin_unsh(&pmp->iroot->cluster_spin);
-	if (live && READ_ONCE(pmp->own_ok))
+	if (live && READ_ONCE(pmp->own_ok)) {
+		__atomic_fetch_add(&hammer2_own_reads, 1, __ATOMIC_RELAXED);
+		HAMMER2_DEBUG_HOLD(hammer2_own_hold_ms, "own read");
 		return (true);
+	}
 	hammer2_own_exit(pmp);
 	return (false);
 }

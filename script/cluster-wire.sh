@@ -2780,6 +2780,24 @@ read)
 	echo "$2-sum $(sha256sum < /tmp/h2rd | cut -c1-16)"
 	rm -f /tmp/h2rd /tmp/h2rd-err
 	;;
+own)
+	# own <tag> <name> [hold ms]: a cold read by the replica of its own
+	# element (own_reads counts them).  Held, it goes on in the background
+	# and ownend reads what became of it
+	[ -w $P/own_hold_ms ] || { echo "wire: COULD-NOT-RUN: the module has no own_hold_ms; it is not a HAMMER2_LOCKDEBUG build"; exit 2; }
+	echo 3 > /proc/sys/vm/drop_caches; n=$(cat $P/own_reads); rm -f /tmp/h2own-$2
+	if [ -n "${4:-}" ]; then
+		# the name is found first, so the read of the data alone is held
+		stat $C/lease-$3 > /dev/null; n=$(cat $P/own_reads)
+		echo "$4" > $P/own_hold_ms; setsid sh -c "sha256sum < $C/lease-$3 | cut -c1-16 > /tmp/h2own-$2" < /dev/null > /dev/null 2>&1 &
+		i=0; while [ "$(cat $P/own_reads)" = "$n" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done; echo 0 > $P/own_hold_ms
+	else echo "$2-sum $(sha256sum < $C/lease-$3 | cut -c1-16)"; fi
+	echo "$2-reads $(($(cat $P/own_reads) - n))"
+	;;
+ownend)
+	# ownend <tag>: the held read, waited for
+	i=0; until [ -s /tmp/h2own-$2 ] || [ $i -ge 300 ]; do sleep 0.1; i=$((i+1)); done; echo "$2-sum $(cat /tmp/h2own-$2)"
+	;;
 param)
 	# param <tag> <name> <value>: a module parameter set, read back
 	echo "$4" > $P/$3 || { echo "wire: COULD-NOT-RUN: the module has no $3; it is not a HAMMER2_LOCKDEBUG build"; exit 2; }
@@ -4062,6 +4080,8 @@ if [ "$LEASE" != 0 ]; then
 		    phase $LH lease.sh pass cp "$(num "$(val $LH cs-ver0)" 0)" lw &&
 		    phase $LH lease.sh idle ci $([ "$LIVE" = 1 ] && echo live) &&
 		    phase $LL lease.sh ackms 10000 && phase $LL lease.sh clean cf lw $([ "$ACKIDLE" = 1 ] && echo idleoff) &&
+		    phase $LH lease.sh own ow lw && phase $LH lease.sh own oh lw 5000 && phase $LL lease.sh write lo &&
+		    phase $LH lease.sh ownend oh && phase $LH lease.sh own on lo &&
 		    { [ "$SNAPIOC" = 0 ] || phase $LL lease.sh iocsnap si; } &&
 		    { [ "$FROZEN" = 0 ] || { phase $LH lease.sh mark fm && { [ "$FROZEN" != ctl ] || phase $LH lease.sh thrfreeze 1; } &&
 		    if [ "$FROZEN" = replica ]; then phase $LL lease.sh dirty fz && phase $LH lease.sh frozen fz nowrite; else phase $LL lease.sh frozen fz; fi &&
@@ -5119,6 +5139,9 @@ if [ "$LEASE" != 0 ]; then
 	idle)
 		el "$LL" lm 0 "elected, error 0, term 1, members 2, records 2, votes 2, peer CL, record term 1 data_term 1 held 1" && [ "$(val "$LL" lm-mode)" = rw ] && [ "$(val "$LL" lw-rc)" = 0 ]; check "idle: L elected by its remount at term 1 writes a file as the holder" $? "$(lr "$LL" lm); mode $(val "$LL" lm-mode); write rc $(val "$LL" lw-rc)"
 		[ "$(val "$LH" cs-snap)" = 1 ] && [ "$(num "$(val "$LH" cp-verified)" 0)" -ge 1 ] && [ "$(num "$(val "$LH" cp-media-lw)" 0)" -ge 1 ] && [ "$(val "$LH" cp-sync-rc)" = 0 ]; check "idle: H's pass verifies and ROOT's sync commits L's file to H's media" $? "${LH:-?} sync_snapshot $(val "$LH" cs-snap), verified $(val "$LH" cp-verified) after $(val "$LH" cp-wait) s, sync rc $(val "$LH" cp-sync-rc), lw $(val "$LH" cp-media-lw)"
+		[ -n "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" ow-sum)" = "$(val "$LL" lw-sum)" ] && [ "$(num "$(val "$LH" ow-reads)" 0)" -ge 1 ]; check "own: between passes H reads L's file from its own element" $? "${LH:-?} sum $(val "$LH" ow-sum), L's $(val "$LL" lw-sum), $(val "$LH" ow-reads) read(s) of its own"
+		[ "$(num "$(val "$LH" oh-reads)" 0)" -ge 1 ] && [ "$(val "$LL" lo-rc)" = 0 ] && [ "$(num "$(val "$LL" lo-ms)" 0)" -ge 3000 ]; check "own: a pass waits for a read of H's own element under way, and L's fsync with it" $? "held $(val "$LH" oh-reads) read(s) for 5000 ms, L's fsync rc $(val "$LL" lo-rc) in $(val "$LL" lo-ms) ms"
+		[ -n "$(val "$LL" lo-sum)" ] && [ "$(val "$LH" oh-sum)" = "$(val "$LL" lw-sum)" ] && [ "$(val "$LH" on-sum)" = "$(val "$LL" lo-sum)" ]; check "own: the held read has the file whole, and the next one L's new file" $? "held $(val "$LH" oh-sum) of $(val "$LL" lw-sum), new $(val "$LH" on-sum) of $(val "$LL" lo-sum)"
 		# the window is the reading's premise; what the polls do is printed,
 		# and judged once increment 3 has a prediction to hold them to
 		[ "$(num "$(val "$LH" ci-idle)" 0)" -ge 3 ]; check "idle: with L quiet and the link up H's thread polls idle three times after its pass" $? "${LH:-?} idle polls $(val "$LH" ci-idle) in $(val "$LH" ci-wait) s, slave tid equal to the master's in $(val "$LH" ci-equal), last master and slave $(val "$LH" ci-tids), idle stamps $(val "$LH" ci-stamps), verified passes $(val "$LH" ci-verified), no-source passes $(val "$LH" ci-noquorum)"
