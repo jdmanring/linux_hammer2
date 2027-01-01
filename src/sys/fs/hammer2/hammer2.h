@@ -2205,7 +2205,7 @@ void hammer2_sent_done(struct hammer2_sent *, int);	/* Linux */
 void hammer2_dev_write_start(hammer2_dev_t *, struct file *);	/* Linux */
 void hammer2_dev_write_ahead(hammer2_dev_t *, hammer2_places_t *, unsigned int,
     hammer2_inode_t *, bool);	/* Linux */
-bool hammer2_io_ahead(hammer2_dev_t *, hammer2_off_t);	/* Linux */
+bool hammer2_io_ahead(hammer2_dev_t *, hammer2_off_t, unsigned int); /* Linux */
 hammer2_io_t *hammer2_io_direct(hammer2_dev_t *, int, hammer2_off_t);	/* Linux */
 void hammer2_io_direct_done(hammer2_io_t *);	/* Linux */
 bool hammer2_io_direct_end(hammer2_io_t *);	/* Linux */

@@ -892,10 +892,13 @@ hammer2_io_readahead(hammer2_io_t *dio)
 
 /*
  * Linux: start the read of the block at data_off, which a scan comes to next,
- * and do not wait for it.  True where the block was not in memory.
+ * and do not wait for it.  True where the block was not in memory, and then
+ * those after it, up to (blocks) in all and the end of the segment, are read
+ * with it.
  */
 bool
-hammer2_io_ahead(hammer2_dev_t *hmp, hammer2_off_t data_off)
+hammer2_io_ahead(hammer2_dev_t *hmp, hammer2_off_t data_off,
+    unsigned int blocks)
 {
 	struct file_ra_state ra = { };	/* this block and no window */
 	hammer2_off_t pbase = data_off & ~(hammer2_off_t)HAMMER2_PBUFMASK64;
@@ -920,7 +923,10 @@ hammer2_io_ahead(hammer2_dev_t *hmp, hammer2_off_t data_off)
 
 	DEFINE_READAHEAD(ractl, NULL, &ra, mapping, index);
 	filemap_invalidate_lock_shared(mapping);
-	page_cache_ra_unbounded(&ractl, HAMMER2_PBUFSIZE >> PAGE_SHIFT, 0);
+	blocks = min_t(u64, blocks, (HAMMER2_SEGSIZE64 -
+	    (pbase & HAMMER2_SEGMASK64)) / HAMMER2_PBUFSIZE);
+	page_cache_ra_unbounded(&ractl,
+	    blocks * (HAMMER2_PBUFSIZE >> PAGE_SHIFT), 0);
 	filemap_invalidate_unlock_shared(mapping);
 
 	return (true);

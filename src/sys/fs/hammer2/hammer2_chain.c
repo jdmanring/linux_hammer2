@@ -2780,8 +2780,11 @@ hammer2_chain_repchange(hammer2_chain_t *parent, hammer2_chain_t *chain)
  * sixty-four inodes do, count once.  The parent is locked, so its table
  * stands.
  *
- * With "one" the caller looks up a single key and no scan came by the entry
- * before it: an inode of a directory just listed.
+ * With "one" the caller looks up a single key, an inode of a directory just
+ * listed.  The entries after it are inodes made next, by whom ever.  Who made
+ * this one filled a segment of its own (hammer2_ahead_t), so what follows on
+ * the disk in that segment is read, as one request, and half of it again once
+ * the walk is half way through.
  */
 #define HAMMER2_SCAN_AHEAD	16
 
@@ -2791,16 +2794,24 @@ hammer2_chain_ahead(hammer2_chain_t *parent, const hammer2_blockref_t *base,
 {
 	const hammer2_off_t mask = ~(hammer2_off_t)HAMMER2_PBUFMASK64;
 	hammer2_off_t last = base[i].data_off & mask;
+	hammer2_off_t half = last + HAMMER2_SCAN_AHEAD / 2 * HAMMER2_PBUFSIZE;
 	struct blk_plug plug;
 	int type = base[i].type, n = 0;
 
-	if (!one && i && (base[i - 1].data_off & mask) == last)
+	if (one) {
+		if (!hammer2_io_ahead(parent->hmp, last, HAMMER2_SCAN_AHEAD) &&
+		    ((last ^ half) & ~HAMMER2_SEGMASK64) == 0)
+			hammer2_io_ahead(parent->hmp, half,
+			    HAMMER2_SCAN_AHEAD / 2);
+		return;
+	}
+	if (i && (base[i - 1].data_off & mask) == last)
 		return;		/* asked for with the entry before */
-	if (!hammer2_io_ahead(parent->hmp, last)) {
+	if (!hammer2_io_ahead(parent->hmp, last, 1)) {
 		i += HAMMER2_SCAN_AHEAD;
 		if (i < count && base[i].type == type &&
 		    base[i].key <= key_end)
-			hammer2_io_ahead(parent->hmp, base[i].data_off);
+			hammer2_io_ahead(parent->hmp, base[i].data_off, 1);
 		return;
 	}
 	blk_start_plug(&plug);
@@ -2809,7 +2820,7 @@ hammer2_chain_ahead(hammer2_chain_t *parent, const hammer2_blockref_t *base,
 		    (base[i].data_off & mask) == last)
 			continue;
 		last = base[i].data_off & mask;
-		if (hammer2_io_ahead(parent->hmp, last))
+		if (hammer2_io_ahead(parent->hmp, last, 1))
 			n++;
 	}
 	blk_finish_plug(&plug);

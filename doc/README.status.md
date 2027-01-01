@@ -63,7 +63,7 @@ a defect.
 | `hammer2_xops.c` | 2253 | FreeBSD port, carried byte for byte but the marked lines. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_ioctl.c` | 2551 | FreeBSD port, carried, with the snapshot and delete bodies split out so that the synchronization thread can call them. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_bulkfree.c` | 1292 | FreeBSD port, carried, with a marked note of the inodes no name leads to. [Differences](PORT_DIFFERENCES.md). |
-| `hammer2_chain.c` | 6811 | FreeBSD port, carried byte for byte but the marked lines, most of them what happens after a failure that upstream answers with a panic. [Differences](PORT_DIFFERENCES.md). |
+| `hammer2_chain.c` | 6822 | FreeBSD port, carried byte for byte but the marked lines, most of them what happens after a failure that upstream answers with a panic. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_flush.c` | 1822 | FreeBSD port, carried; the device flush and the volume header write are the port's. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_cluster.c` | 581 | FreeBSD port, with the quorum of `hammer2_cluster_check()` restored from DragonFly. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_synchro.c` | 5375 | DragonFly, carried, with the most marked lines of any file: the pass that works from a snapshot, its pruning and audit, and the lease's part in it. [Differences](PORT_DIFFERENCES.md). |
@@ -82,7 +82,7 @@ a defect.
 | `hammer2_savelog.c` | 894 | this port's; the log for small saves behind `-o savelog`, which no BSD tree has: the record, the gate between savers and commits, and the replay. "The save log" in `doc/README.capabilities.md` |
 | `hammer2_mount.h` | 66 | FreeBSD port, carried, with DragonFly's `cluster_fd` restored; `hammer2_chain.c` includes it |
 | `hammer2_xxhash.h` | 344 | ours: the kernel's `xxh64()` under the core's `XXH64` name and HAMMER2's seed |
-| `hammer2_io.c` | 2680 | the block cache: hash and dedup halves carried, the OS half written on the page cache. [Differences](PORT_DIFFERENCES.md). |
+| `hammer2_io.c` | 2686 | the block cache: hash and dedup halves carried, the OS half written on the page cache. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_remote.c` | 7635 | this port's: the server and the client of an element on another host, and the lease. [Differences](PORT_DIFFERENCES.md). |
 | `hammer2_os.h` | 2295 | ours, the OS shim |
 | `hammer2_compat.h` | 225 | ours, kernel look-alikes; the BSD `vtype` enum and the `MNT_WAIT` pair, which no Linux header has |
