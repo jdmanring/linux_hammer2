@@ -100,6 +100,7 @@ move with the probe.
 | `sync-root-entry.sh` | changes to a PFS root made between the two stages of a sync, with a snapshot taken there read for names without inodes. [In full](README.harnesses.md). |
 | `sync-writers.sh` | the helpers that write a sync's files: what an answered sync left on the image, and an unmount and three syncs beside held helpers. [In full](README.harnesses.md). |
 | `stale-memory.sh` | what the guest's memory held before, looked for in the image after small files were written. Needs a kernel that does not clear memory as it hands it out. [In full](README.harnesses.md). |
+| `page-sums.sh` | a volume written with `-o pagesums`: single pages read cold must take 4 KiB from the disk and be right, and a damaged one must be refused. [In full](README.harnesses.md). |
 | `cluster-sync.sh` | the synchronization thread on two volumes of one machine: the first copy, later changes, replaced and deleted files, a crash in the middle of a pass, refused allocations, and the pruned pass with its audit. The two volumes are compared by `fsck_hammer2` at the end. [In full](README.harnesses.md). |
 | `cluster-quorum.sh` | a cluster of two MASTERs, where both must agree before a lookup is answered: agreement, disagreement, and one of them gone. [In full](README.harnesses.md). |
 | `cluster-dmsg.sh` | the message core inside the kernel against `test/h2attach.c` playing the daemon: the handshake, the refusals, a silent peer, a broken frame. [In full](README.harnesses.md). |

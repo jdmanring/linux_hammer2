@@ -1095,6 +1095,10 @@ snapshot ioctl between its sync and its flush transaction.
 - `hammer2_write_direct()` is the write that sends a block from its folio,
   and only a whole 64 KiB block under XXH64 takes it;
 - a small block is compressed into a buffer of its own size;
+- with `-o pagesums` the 56 bytes behind a data block's XXH64, which
+  DragonFly leaves 0, hold sixteen sums of 28 bits (`hammer2_page_sums()`,
+  layout in `hammer2_disk.h`), and a cold read of one page reads that page
+  alone (`hammer2_ra_direct()`). Without the option they are written as 0;
 - the blocks of the device's page cache count among the writes under way as
   those sent from their files do
 

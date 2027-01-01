@@ -686,6 +686,16 @@ struct hammer2_blockref {		/* MUST BE EXACTLY 128 BYTES */
 		} iscsi32;
 		struct {
 			uint64_t value;
+			/*
+			 * XXX Linux: in a whole data block, stored as it is,
+			 * sixteen sums of 28 bits, one for each 4 KiB, or all
+			 * 0.  A sum is the low bits of the CRC32C of its 4
+			 * KiB, started from value's low 32 bits plus the
+			 * page's number, not inverted.  Two fill seven
+			 * bytes, little endian, the lower page's first.
+			 * Upstream neither writes nor reads them
+			 * (hammer2_page_sums()).
+			 */
 			uint64_t reserved[7];
 		} xxhash64;
 		struct {

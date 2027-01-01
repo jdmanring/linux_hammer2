@@ -1198,6 +1198,28 @@ fault, so the script refuses them (exit 2) and runs on a release kernel. Its
 control is the module whose `hammer2_bmap_alloc()` calls `hammer2_io_newnz()`:
 it left 9,359 markers where the cleared block leaves none.
 
+## `page-sums.sh`
+
+Writes an 8 MiB file on a volume mounted with `-o pagesums` and reads it cold.
+
+- One page of each of 100 blocks is read, by `read(2)` and through a mapping
+  advised to be read at random. Each must be the file's, and the hundred must
+  take less than 2 MiB from the disk. The same pages of a file written without
+  the option must take 6 MiB or more, which shows that the count tells the two
+  apart.
+- Each of the sixteen pages of a block is damaged on the disk in turn, and every
+  page of the block is read by itself. The damaged one must fail and the other
+  fifteen must be right.
+- A module without the sums (`H2_KO_OLD`) reads the file and writes a page into
+  each of 64 blocks, which leaves the old sums beside a new check code. Every page
+  must read as written. The same writes are made by this module without the
+  option.
+- `fsx` runs four seeds in calls of a page at most beside a loop that syncs and
+  drops the cache.
+
+The control is a module that takes any sum for right: it returned the 16 damaged
+pages and failed that check alone.
+
 ## `sync-writers.sh`
 
 Aims at the tasks that write a sync's files beside the kernel's own

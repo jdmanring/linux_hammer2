@@ -83,6 +83,7 @@
  */
 
 #include "hammer2.h"
+#include "hammer2_mount.h"	/* Linux: HMNT2_PAGESUMS */
 #include "hammer2_xxhash.h"	/* Linux: XXH64 for the dedup heuristic */
 
 #include <linux/highmem.h>
@@ -1153,6 +1154,7 @@ struct hammer2_ra_work {
 	struct block_device *bdev;	/* NULL if not read directly */
 	sector_t sector;		/* where the block starts on it */
 	uint64_t check;			/* the blockref's, of a direct read */
+	u32 sum;			/* and its page's, where one is set */
 	blk_status_t status;		/* its bio's */
 	/*
 	 * Direct reads side by side in a window are checked by one worker:
@@ -1163,6 +1165,7 @@ struct hammer2_ra_work {
 	unsigned int npeer;
 	atomic_t out;
 	bool good;			/* its check code was found equal */
+	bool one;			/* a page that has its own sum */
 	bool			hole;		/* no block: zeroes */
 	struct hammer2_ra_work *on;	/* whose bio reads it: w or a peer */
 	struct bio bio;
@@ -1174,6 +1177,72 @@ unsigned int hammer2_ra_lanes = 1;	/* Linux: blocks checked together */
 static void hammer2_direct_work_fn(struct work_struct *);
 static void hammer2_dedup_record(hammer2_chain_t *, hammer2_io_t *,
     const char *, u32);
+
+/*
+ * Linux: the sums of a block's pages, for a read of one page to check it
+ * without the other fifteen.  Each is 28 bits of a CRC32C that starts from
+ * the block's own check code, and the sixteen fill the 56 bytes of the check
+ * field behind that code.  Nothing else writes or reads those bytes; 0 in all
+ * of them is no sums.  Where a driver without them left an old block's beside
+ * a new code they are wrong, and the read takes the whole block.
+ */
+#define HAMMER2_PAGE_SUMS	16
+#define HAMMER2_PAGE_SUM_MASK	0x0fffffffU
+
+static u32
+hammer2_page_sum(u64 check, unsigned int i, const char *page)
+{
+	return (crc32c(lower_32_bits(check) + i, page, SZ_4K) &
+	    HAMMER2_PAGE_SUM_MASK);
+}
+
+/* Two sums to seven bytes, little endian. */
+static u32
+hammer2_page_sum_get(const hammer2_blockref_t *bref, unsigned int i)
+{
+	__le64 two = 0;
+
+	memcpy(&two, (const char *)bref->check.xxhash64.reserved + i / 2 * 7,
+	    7);
+	return ((le64_to_cpu(two) >> (i & 1 ? 28 : 0)) & HAMMER2_PAGE_SUM_MASK);
+}
+
+static bool
+hammer2_page_sums_there(const hammer2_blockref_t *bref)
+{
+	return (PAGE_SIZE == SZ_4K && bref->type == HAMMER2_BREF_TYPE_DATA &&
+	    HAMMER2_DEC_CHECK(bref->methods) == HAMMER2_CHECK_XXHASH64 &&
+	    HAMMER2_DEC_COMP(bref->methods) == HAMMER2_COMP_NONE &&
+	    (bref->data_off & HAMMER2_OFF_MASK_RADIX) == HAMMER2_PBUFRADIX &&
+	    memchr_inv(bref->check.xxhash64.reserved, 0,
+	    sizeof(bref->check.xxhash64.reserved)) != NULL);
+}
+
+/* data is what the block's check code was just made of. */
+void
+hammer2_page_sums(hammer2_chain_t *chain, const char *data)
+{
+	hammer2_blockref_t *bref = &chain->bref;
+	char *out = (char *)bref->check.xxhash64.reserved;
+	unsigned int i;
+	__le64 two;
+
+	if (bref->type != HAMMER2_BREF_TYPE_DATA)
+		return;
+	if (chain->hmp == NULL || (chain->hmp->hflags & HMNT2_PAGESUMS) == 0 ||
+	    chain->bytes != HAMMER2_PBUFSIZE ||
+	    HAMMER2_DEC_COMP(bref->methods) != HAMMER2_COMP_NONE) {
+		memset(out, 0, sizeof(bref->check.xxhash64.reserved));
+		return;
+	}
+	for (i = 0; i < HAMMER2_PAGE_SUMS; i += 2, out += 7) {
+		two = cpu_to_le64(hammer2_page_sum(bref->check.xxhash64.value,
+		    i, data + i * SZ_4K) |
+		    (u64)hammer2_page_sum(bref->check.xxhash64.value, i + 1,
+		    data + (i + 1) * SZ_4K) << 28);
+		memcpy(out, &two, 7);
+	}
+}
 
 /*
  * Linux: a block written to the device from the file's own folio.
@@ -1516,6 +1585,7 @@ hammer2_write_direct(hammer2_chain_t *chain, char *data, int check_algo,
 #endif
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_NOTTESTED);
 		chain->bref.check.xxhash64.value = wrp->sum;
+		hammer2_page_sums(chain, data);
 	} else {
 		hammer2_chain_setcheck(chain, data);
 	}
@@ -1601,6 +1671,10 @@ hammer2_ra_direct_good(struct hammer2_ra_work *w)
 
 	if (w->status)
 		return (0);
+	if (w->one)
+		return (hammer2_page_sum(w->check, (w->lbase &
+		    HAMMER2_PBUFMASK) >> PAGE_SHIFT,
+		    folio_address(w->folio)) == w->sum);
 	if (folio_size(w->folio) >= HAMMER2_PBUFSIZE)
 		return (XXH64(hammer2_ra_block(w), HAMMER2_PBUFSIZE,
 		    XXH_HAMMER2_SEED) == w->check);
@@ -1718,6 +1792,7 @@ hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_dev_t *hmp,
 {
 	hammer2_volume_t *vol;
 	hammer2_off_t pbase = bref->data_off & ~HAMMER2_OFF_MASK_RADIX;
+	loff_t skip = w->one ? w->lbase & HAMMER2_PBUFMASK : 0;
 	struct address_space *mapping;
 	struct folio *folio;
 	unsigned int i;
@@ -1725,7 +1800,8 @@ hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_dev_t *hmp,
 
 	if (bref->type != HAMMER2_BREF_TYPE_DATA ||
 	    bref->keybits != HAMMER2_PBUFRADIX ||
-	    bref->key != (hammer2_key_t)w->lbase || pbase == 0 ||
+	    bref->key != (hammer2_key_t)(w->lbase & ~skip) || pbase == 0 ||
+	    (w->one && !hammer2_page_sums_there(bref)) ||
 	    (bref->data_off & HAMMER2_OFF_MASK_RADIX) != HAMMER2_PBUFRADIX ||
 	    HAMMER2_DEC_COMP(bref->methods) != HAMMER2_COMP_NONE ||
 	    HAMMER2_DEC_CHECK(bref->methods) != HAMMER2_CHECK_XXHASH64 ||
@@ -1738,11 +1814,12 @@ hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_dev_t *hmp,
 			return;
 		next = folio_next_index(w->siblings.folios[i]);
 	}
-	if (next - w->folio->index < HAMMER2_PBUFSIZE >> PAGE_SHIFT)
+	if (!w->one && next - w->folio->index < HAMMER2_PBUFSIZE >> PAGE_SHIFT)
 		return;
 
 	vol = hammer2_get_volume(hmp, pbase);
-	if (vol == NULL)
+	if (vol == NULL || (w->one && bdev_logical_block_size(file_bdev(
+	    vol->dev->bdev_file)) > PAGE_SIZE))
 		return;
 	mapping = vol->dev->bdev_file->f_mapping;
 	folio = filemap_get_folio(mapping, (pbase - vol->offset) >> PAGE_SHIFT);
@@ -1753,8 +1830,11 @@ hammer2_ra_direct(struct hammer2_ra_work *w, hammer2_dev_t *hmp,
 
 	w->check = bref->check.xxhash64.value;
 	w->bdev = file_bdev(vol->dev->bdev_file);
-	w->sector = (pbase - vol->offset) >> SECTOR_SHIFT;
-	hammer2_inc_iostat(&hmp->iostat_read, bref->type, HAMMER2_PBUFSIZE);
+	w->sector = (pbase - vol->offset + skip) >> SECTOR_SHIFT;
+	if (w->one)
+		w->sum = hammer2_page_sum_get(bref, skip >> PAGE_SHIFT);
+	hammer2_inc_iostat(&hmp->iostat_read, bref->type,
+	    w->one ? PAGE_SIZE : HAMMER2_PBUFSIZE);
 }
 
 /* Is w's block the next on the media after on's bio, with room for it there? */
@@ -1913,6 +1993,7 @@ hammer2_ra_add(struct list_head *blocks, struct hammer2_ra_work *w,
 	w->npeer = 0;
 	w->good = false;
 	w->hole = false;
+	w->one = false;
 	list_add_tail(&w->entry, blocks);
 }
 
@@ -1927,6 +2008,7 @@ struct hammer2_ra_found {
 	hammer2_dev_t		*hmp;
 	int			gen;		/* data_gen ahead of the search */
 	bool			hole;
+	bool			one;		/* the page alone is read */
 };
 
 static void
@@ -1969,6 +2051,7 @@ hammer2_ra_place(hammer2_inode_t *ip, struct list_head *blocks,
 	struct hammer2_ra_work *w;
 
 	w = list_first_entry(blocks, struct hammer2_ra_work, entry);
+	w->one = found->one;
 	w->chain = found->chain;
 	if (w->chain == NULL &&
 	    atomic_read(&ip->pmp->data_gen) == found->gen) {
@@ -2006,6 +2089,8 @@ hammer2_block_others(struct address_space *mapping, pgoff_t index, pgoff_t end)
  * are to stay: they are the whole block already or not all in one, or it may
  * be the short one at the end of the file.  The caller has seen that the
  * block has no others cached.  found->hole is set where a hole was found.
+ * One page of a block that has a sum for each (hammer2_page_sums()) gets a
+ * folio of a page: the next read in that block takes the rest.
  */
 static struct folio *
 hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
@@ -2019,6 +2104,7 @@ hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
 	found->chain = NULL;
 	found->bref.type = HAMMER2_BREF_TYPE_EMPTY;
 	found->hole = false;
+	found->one = false;
 	if (end - index >= per || end > first + per ||
 	    mapping_max_folio_order(mapping) <
 	    HAMMER2_PBUFRADIX - PAGE_SHIFT ||
@@ -2028,8 +2114,9 @@ hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
 	if (found->chain == NULL &&
 	    found->bref.type == HAMMER2_BREF_TYPE_EMPTY)
 		return (NULL);
+	found->one = end - index == 1 && hammer2_page_sums_there(&found->bref);
 	folio = filemap_alloc_folio(readahead_gfp_mask(mapping),
-	    HAMMER2_PBUFRADIX - PAGE_SHIFT, NULL);
+	    found->one ? 0 : HAMMER2_PBUFRADIX - PAGE_SHIFT, NULL);
 	if (folio == NULL && found->chain) {
 		hammer2_chain_drop(found->chain);
 		found->chain = NULL;
@@ -2064,7 +2151,7 @@ hammer2_ra_block_folio(struct readahead_control *rac,
 		folio_unlock(page);
 		folio_put(page);
 	}
-	index &= ~(pgoff_t)((HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
+	index = round_down(index, folio_nr_pages(folio));
 	if (filemap_add_folio(mapping, folio, index,
 	    readahead_gfp_mask(mapping))) {
 		folio_put(folio);
@@ -2329,7 +2416,7 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 	if (!others)
 		block = hammer2_block_folio(mapping, index, end, &found);
 	if (block)
-		index &= ~mask;
+		index = round_down(index, folio_nr_pages(block));
 	else if (end - index == 1 && (others || found.hole))
 		block = filemap_alloc_folio(readahead_gfp_mask(mapping), 0,
 		    NULL);
@@ -2379,7 +2466,7 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 	    hammer2_block_folio(mapping, first, next, &found);
 	w = block ? kmalloc_obj(*w, GFP_NOFS) : NULL;
 	if (w) {
-		first &= ~(pgoff_t)((HAMMER2_PBUFSIZE >> PAGE_SHIFT) - 1);
+		first = round_down(first, folio_nr_pages(block));
 		generic_error_remove_folio(mapping, folio);
 		folio_unlock(folio);
 		if (hammer2_block_read(mapping, block, first, &found, w) ==
@@ -2797,10 +2884,12 @@ failed:
 static void
 hammer2_shared_setcheck(hammer2_chain_t *chain, char *data)
 {
-	if (HAMMER2_DEC_CHECK(chain->bref.methods) == HAMMER2_CHECK_XXHASH64)
+	if (HAMMER2_DEC_CHECK(chain->bref.methods) == HAMMER2_CHECK_XXHASH64) {
 		atomic_clear_int(&chain->flags, HAMMER2_CHAIN_NOTTESTED);
-	else
+		hammer2_page_sums(chain, data);
+	} else {
 		hammer2_chain_setcheck(chain, data);
+	}
 }
 
 /*
@@ -3455,6 +3544,7 @@ hammer2_copy_setcheck(hammer2_chain_t *chain, char *bdata, const char *data,
 		chain->bref.check.xxhash64.value = hammer2_xxh64_copy(bdata,
 		    data, HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED);
 	}
+	hammer2_page_sums(chain, bdata);
 	KKASSERT(chain->bref.check.xxhash64.value ==
 	    xxh64(bdata, HAMMER2_PBUFSIZE, XXH_HAMMER2_SEED));
 }

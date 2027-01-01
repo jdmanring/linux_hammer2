@@ -50,7 +50,7 @@ echo "stale-memory: module $(sha256sum "$KO" | cut -c1-16) on $($SSH "$GUEST_SSH
 
 timeout 900 $SSH "$GUEST_SSH" "M=$MARK; $(cat <<'E2'
 D=/dev/disk/by-id/virtio-h2stale; n=0; until [ -b $D ] || [ $n -ge 30 ]; do sleep 1; n=$((n + 1)); done
-dmesg -C; insmod /tmp/h2.ko && mkdir -p /mnt/st /mnt/stm || exit 9
+dmesg -C; echo h2ring-start > /dev/kmsg; insmod /tmp/h2.ko && mkdir -p /mnt/st /mnt/stm || exit 9
 echo 3 > /proc/sys/vm/drop_caches; mount -t tmpfs -o size=95% t /mnt/stm || exit 9
 set -- $(awk '/^MemTotal/ {t = $2} /^MemAvailable/ {a = $2} END {print int(t / 1024), int(a * 0.85 / 1024)}' /proc/meminfo)
 yes $M | head -c $2M > /mnt/stm/m; echo "marked $(($(stat -c %s /mnt/stm/m) / 1048576)) of $1 MiB"; rm /mnt/stm/m; umount /mnt/stm
@@ -62,6 +62,8 @@ umount /mnt/st && mount -t hammer2 $D@ROOT /mnt/st || exit 9
 b=0 i=0; while [ $i -lt 3000 ]; do read -r x < /mnt/st/s$i; [ "$x" = $i ] || b=$((b + 1)); i=$((i + 1)); done
 i=0; while [ $i -lt 200 ]; do head -c $((3000 + i * 300)) /tmp/st.txt | cmp -s - /mnt/st/c$i || b=$((b + 1)); i=$((i + 1)); done
 echo "files bad $b"; umount /mnt/st && rmmod hammer2; echo "rmmod $?"
+test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
+dl=$(awk '/debug_locks:/ {print $2}' /proc/lockdep_stats 2>/dev/null); echo "debug_locks ${dl:-none}"
 echo "log $(dmesg | grep -c 'WARNING:\|BUG:\|Oops\|cut here\|INFO: task')"
 E2
 )" > "$W/out" 2>&1; r=$?
@@ -75,6 +77,7 @@ LC_ALL=C grep -a -o -F "$MARK" "$IMG" > "$W/found"
 n=$(wc -l < "$W/found")
 [ "$n" = 0 ]; check "what memory held before is not on the disk" $? "$n marker(s) in the image"
 grep -q '^files bad 0$' "$W/out"; check "every file is whole after a mount" $? "$(grep '^files bad' "$W/out")"
-grep -q '^rmmod 0$' "$W/out" && grep -q '^log 0$' "$W/out"; check "the module unloads and the log is clean" $? "$(grep '^log' "$W/out")"
+grep -q '^ring whole$' "$W/out" || void "the guest's kernel ring lost its start marker"
+grep -q '^debug_locks \(1\|none\)$' "$W/out" && grep -q '^rmmod 0$' "$W/out" && grep -q '^log 0$' "$W/out"; check "the module unloads and the log is clean" $? "$(grep '^log' "$W/out")"
 echo "stale-memory: $nc check(s), $nf failed"
 [ $nf = 0 ]

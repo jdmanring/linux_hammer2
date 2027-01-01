@@ -6428,6 +6428,7 @@ hammer2_chain_setcheck(hammer2_chain_t *chain, void *bdata)
 	case HAMMER2_CHECK_XXHASH64:
 		chain->bref.check.xxhash64.value =
 		    XXH64(bdata, chain->bytes, XXH_HAMMER2_SEED);
+		hammer2_page_sums(chain, bdata);	/* XXX Linux */
 		break;
 	case HAMMER2_CHECK_SHA192:
 		{

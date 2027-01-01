@@ -2164,6 +2164,7 @@ hammer2_init_limits(void)
  */
 enum hammer2_param {
 	Opt_emerg,
+	Opt_pagesums,			/* Linux: hammer2_page_sums() */
 	Opt_cluster_fd,
 	Opt_cluster_tls,		/* Linux: the link's TLS, as RECLUSTER's */
 	Opt_cluster_tls_role,
@@ -2185,6 +2186,7 @@ static const struct constant_table hammer2_param_tls_role[] = {
 
 static const struct fs_parameter_spec hammer2_fs_parameters[] = {
 	fsparam_flag("emerg", Opt_emerg),
+	fsparam_flag("pagesums", Opt_pagesums),
 	fsparam_s32("cluster_fd", Opt_cluster_fd),
 	fsparam_enum("cluster_tls", Opt_cluster_tls, hammer2_param_tls),
 	fsparam_enum("cluster_tls_role", Opt_cluster_tls_role,
@@ -2221,6 +2223,9 @@ hammer2_parse_param(struct fs_context *fc, struct fs_parameter *param)
 	switch (opt) {
 	case Opt_emerg:
 		ctx->hflags |= HMNT2_EMERG;
+		break;
+	case Opt_pagesums:
+		ctx->hflags |= HMNT2_PAGESUMS;
 		break;
 	case Opt_cluster_fd:
 		ctx->cluster_fd = result.int_32;
