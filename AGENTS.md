@@ -29,7 +29,9 @@ command -v newfs_hammer2 hammer2 make cc
 The first has to print 7.4 or more. The second has to print the path again; an
 error means that the headers of the running kernel are missing, and the
 package manager of the system has them. The third prints one path for each
-program that it finds, four in all. `newfs_hammer2` and `hammer2` come from
+program that it finds, four in all.
+
+`newfs_hammer2` and `hammer2` come from
 [hammer2-utils](https://github.com/kusumi/hammer2-utils). It needs Rust 1.96 or
 newer. The last line puts the programs where `sudo` finds them:
 

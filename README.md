@@ -20,10 +20,14 @@ DragonFly BSD operating system.
 
 All of this works in our tests, but those ran only in virtual
 machines. Do not keep your only copy of a file on it. There is no package yet,
-so you build it yourself. The last number of the version goes up with every finished
+so you build it yourself.
+
+The last number of the version goes up with every finished
 change, and 1.0 does not mean that it has years of use behind it. Use the newest state of `main`, as the steps
 below do: the version is in the top row of [CHANGELOG.md](CHANGELOG.md), and tags
-are rare and old. This is an independent project, not part of DragonFly BSD.
+are rare and old.
+
+This is an independent project, not part of DragonFly BSD.
 
 Next is version 1.1: several computers each keep a copy of a volume,
 and one of them writes. [The roadmap](doc/README.roadmap.md#at-a-glance) says what is left.
@@ -227,7 +231,9 @@ file. If you find a fault, report it here first: it may be ours and not theirs.
 
 [BSD-3-Clause](COPYRIGHT). You may use, change and sell it, also inside a
 product of your own, as long as you keep the copyright notice, the conditions and
-the disclaimer. The module tells the kernel "Dual BSD/GPL", because
+the disclaimer.
+
+The module tells the kernel "Dual BSD/GPL", because
 it uses kernel functions that are open only to GPL-compatible modules. One
 file, `test/xfstests/hammer2.patch`, is GPL-2.0, because it belongs to another
 test suite. It is not part of the module.
