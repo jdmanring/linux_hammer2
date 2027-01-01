@@ -5219,8 +5219,13 @@ static u64
 hammer2_file_blocks(struct inode *inode)
 {
 	hammer2_inode_t *ip = VTOI(inode);
-	u64 bytes = hammer2_tagged_bytes(inode);
+	u64 count = hammer2_inode_data_count(ip);
+	u64 bytes;
 
+	/* The sum below is at most the file's size: nothing to add up for it. */
+	if (count >= round_up((u64)i_size_read(inode), 512))
+		return (count >> 9);
+	bytes = hammer2_tagged_bytes(inode);
 	smp_rmb();	/* with folio_end_writeback(), after wb_bytes' add */
 	bytes += atomic64_read(&ip->wb_bytes);
 	if (S_ISREG(inode->i_mode) &&
