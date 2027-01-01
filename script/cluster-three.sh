@@ -59,7 +59,9 @@
 #             next holder writes the same block at the same transaction id,
 #             the third member copies it and is elected in turn. The first
 #             comes back two terms later: its demotion pass must take the
-#             block, whose id is the source's and whose content is not.
+#             block, whose id is the source's and whose content is not. A
+#             second file is written beside it, since a pass asks its source
+#             ahead for every file but the first.
 #   vote      a candidate is held between its gather and its request while the
 #             old holder is elected again, has an fsync acknowledged by the
 #             third member and lets the term go. Both refuse the candidate,
@@ -417,10 +419,11 @@ rows)	# rows <tag>: whether this member left a term nobody won
 gather)
 	echo "$2-gathers $(klog 'lease gather by .*: no term granted for .*, promised by a renewal')"
 	;;
-over)
+over)	# over <tag> <file> [file]: a block of the file written again, and one of the other in the same moment
 	t0=$(date +%s%N)
+	[ -z "$4" ] || dd if=/dev/urandom of=$C/lease-$4 bs=64k count=1 conv=notrunc,fsync 2> /dev/null &
 	dd if=/dev/urandom of=$C/lease-$3 bs=64k count=1 conv=notrunc,fsync 2> /tmp/h2three.err; echo "$2-rc $?"
-	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"; echo "$2-err $(grep '^dd:' /tmp/h2three.err | head -1 | sed 's/.*: //')"
+	echo "$2-ms $(( ($(date +%s%N) - t0) / 1000000 ))"; echo "$2-err $(grep '^dd:' /tmp/h2three.err | head -1 | sed 's/.*: //')"; wait
 	;;
 tid)
 	echo "$2-tid $(hammer2 -v show /dev/vdb 2>/dev/null | awk -v want="$(printf %x "$(stat -c %i $C/lease-$3)")" '
@@ -859,11 +862,11 @@ steps_quorum() {
 	H=$P FT=2
 }
 steps_missed() {
-	phase $P lease.sh rw lm; phase $P lease.sh write w1; phase $P three.sh over ow mb
+	phase $P lease.sh rw lm; phase $P lease.sh write w1; phase $P three.sh over oc mc; phase $P three.sh over ow mb
 	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 mb; phase $g three.sh cut c2; done
 	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N")
 	relaysig STOP $P $N; relaysig STOP $P $O
-	phase $P three.sh over os mb; phase $P lease.sh lapsew lp; phase $P three.sh tid pt mb
+	phase $P three.sh over os mb mc; phase $P lease.sh lapsew lp; phase $P three.sh tid pt mb
 	X=$(val $P pt-tid); X=${X%% *}; [ -n "$X" ] || cnr "the stray's transaction id is unread"
 	phase $N lease.sh rw nn; phase $N lease.sh param wt write_tid_next $((0x$X)); phase $N three.sh over on mb
 	phase $N three.sh tid nt mb; phase $N lease.sh write wn; phase $O three.sh has h2 wn
@@ -872,7 +875,7 @@ steps_missed() {
 	relaysig CONT $P $N; relaysig CONT $P $O; sleep 1
 	link d1 $P $N; link d1 $P $O
 	phase $O lease.sh write wo; for g in $P $N; do phase $g three.sh has h3 wo; done
-	phase $P three.sh tid pf mb; phase $P three.sh left dm
+	phase $P three.sh tid pf mb; phase $P three.sh tid pc mc; phase $O three.sh tid oc mc; phase $P three.sh left dm
 	H=$O FT=3
 }
 steps_elcut() {
@@ -1350,8 +1353,9 @@ checks_missed() {
 	got $O h2 && [ "$ot" = "$nt" ] && won $O oo 3 2 2; check "elect: the third member holds that block and is elected at term 3" $? "$(gotw $O h2); block $ot; $(el $O oo)"
 	got $P h3 && dem $P dm "term 3: data term 1 held 1"; check "rejoin: P's demotion pass copies the holder's file" $? "$(gotw $P h3); $(demw $P dm)"
 	[ -n "$pf" ] && [ "$pf" = "$ot" ] && is $P pf-twice 1; check "missed: the pass took the block whose transaction id its source shared" $? "P's block $pf, the holder's $ot; found by content $(val $P pf-twice)"
+	pc=$(val $P pc-tid) oc=$(val $O oc-tid); [ -n "$pc" ] && [ "${pc##* }" = "${oc##* }" ]; check "missed: the other file P wrote alone has the holder's block again" $? "P's block $pc, the holder's $oc"
 	got $N h3; check "rejoin: the second holder copies it too" $? "$(gotw $N h3)"
-	want=4 what="w1, mb, wn and wo"
+	want=5 what="w1, mb, mc, wn and wo"
 }
 checks_elcut() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"

@@ -4040,12 +4040,16 @@ next_piece:
 		 * into all the same.  Its data is held for the arms, which read
 		 * it with no lock.  After a copy cut short, whose flush raised
 		 * the file's id past what it had, each block would be asked for
-		 * like this, so the next pieces come whole.
+		 * like this, so the next pieces come whole.  A scan asked ahead
+		 * named what it had by itself (hammer2_sync_ahead()), so a pass
+		 * that compares every block finds some it did not say it had.
 		 */
 		held = NULL;
 		if (focus && n >= 0 && focus->data == NULL &&
-		    hammer2_scan_have(&focus->bref, xop->have_tid) &&
-		    (n > 0 || chain->bref.modify_tid != focus->bref.modify_tid ||
+		    (focus->bref.type == HAMMER2_BREF_TYPE_DATA ||
+		    focus->bref.type == HAMMER2_BREF_TYPE_INODE) &&
+		    (!hammer2_scan_have(&focus->bref, xop->have_tid) ||
+		    n > 0 || chain->bref.modify_tid != focus->bref.modify_tid ||
 		    (focus->bref.type == HAMMER2_BREF_TYPE_INODE &&
 		    hammer2_sync_rescan_wanted(thr, focus->bref.key)))) {
 			held = focus;

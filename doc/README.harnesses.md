@@ -1183,7 +1183,7 @@ each pair with a link, a key and a relay of its own. `H2_THREE` picks the cell:
 | `minority` | the holder is cut off from both others and must stop, while they elect one and write |
 | `suspend` | the holder's guest is suspended to memory while the others go on; on waking it must refuse its first read and write |
 | `quorum` | both others lose their power, and one returns with an old image |
-| `missed` | two holders wrote one block at the same transaction number with different bytes; the pass must compare contents |
+| `missed` | two holders wrote one block at the same transaction number with different bytes; the pass must compare contents, and take back a second file the lost holder wrote alone |
 | `vote` | a candidate's request arrives late, and both voters know more than it does |
 | `slave` | a third guest with a SLAVE follows each holder |
 | `prepare`, `persist`, `grant` | the candidate loses its power at that step of its election |
