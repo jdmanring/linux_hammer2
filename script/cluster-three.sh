@@ -68,7 +68,8 @@
 #             vote, it copies each holder in turn through a handover, lets
 #             go of one whose term lapsed while the link to it stayed up,
 #             and finds the next.
-#   stale     a member reads, through the link, a file no member copied, and
+#   stale     a member reads, through the link, a file no member copied (it is
+#             held in a pass: between two it reads its own element), and
 #             the holder's power is cut. Elected, it must not serve the file
 #             from its memory: neither its element nor the other's holds it.
 #   member    a member leaves and comes back. The holder deletes its row with
@@ -910,11 +911,14 @@ steps_stale() {
 	phase $P lease.sh rw lm; phase $P lease.sh write w1
 	for g in $Q $S; do phase $g three.sh src s1 1; phase $g three.sh has h1 w1; phase $g three.sh cut c2; done
 	N=$(higher c2 "$Q" "$S"); O=$(other "$P" "$N")
-	for g in $N $O; do phase $g lease.sh thrfreeze 1; done
+	# N is held in its pass: between passes it reads its own element, and
+	# only during one does a file it has not copied come through the link
+	phase $O lease.sh thrfreeze 1; phase $N lease.sh param sh sync_scan_hold_ms 30000
 	phase $P lease.sh bgw bu w2; phase $P lease.sh inflight fl bu w2 wu
+	phase $N lease.sh held nh scan; phase $N lease.sh param sz sync_scan_hold_ms 0
 	phase $N lease.sh read nr w2; phase $N lease.sh pin np w2
 	pcut $P c1
-	for g in $N $O; do phase $g lease.sh thrfreeze 0; done
+	phase $O lease.sh thrfreeze 0
 	phase $N lease.sh rw nn; phase $N lease.sh read n2 w2; phase $N lease.sh unpin nq; phase $N lease.sh write wn; phase $O three.sh has h2 wn
 	boot $P bp; link d1 $P $N; link d1 $P $O
 	phase $P three.sh has h3 wn
@@ -1378,7 +1382,7 @@ checks_client() {
 }
 checks_stale() {
 	copied $Q $S; check "source: both others register the holder and copy its first file" $? "$(gotw $Q h1); $(gotw $S h1)"
-	ge $P fl-own 1 && is $P fl-returned 0 && is $N nr-rc 0; check "waiting: P's fsync of w2 has not returned, and N has read the file from P" $? "P's own $(val $P fl-own), returned $(val $P fl-returned); $N read rc $(val $N nr-rc) sum $(val $N nr-sum)"
+	ge $P fl-own 1 && is $P fl-returned 0 && ge $N nh-held 1 && is $N nr-rc 0; check "waiting: P's fsync of w2 has not returned, and N, held in its pass, has read the file from P" $? "P's own $(val $P fl-own), returned $(val $P fl-returned); $N held $(val $N nh-held), read rc $(val $N nr-rc) sum $(val $N nr-sum)"
 	won $N nn 2 2 2; check "majority: with P down N is elected at term 2 by the other's vote" $? "$(el $N nn)"
 	[ "$(num "$(val $N n2-rc)" 0)" != 0 ] && is $N n2-err "No such file or directory" && is $N nq-err "Stale file handle"; check "stale: the new holder no longer has the file it read and keeps open, which no member that is up holds" $? "by name rc $(val $N n2-rc) '$(val $N n2-err)' sum $(val $N n2-sum); by the descriptor rc $(val $N nq-rc) '$(val $N nq-err)' sum $(val $N nq-sum)"
 	is $N wn-rc 0 && got $O h2 && got $P h3; check "return: the next holder's fsync is answered and both others hold its file" $? "$(wrote $N wn); $(gotw $O h2); $(gotw $P h3)"

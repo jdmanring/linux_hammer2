@@ -169,6 +169,11 @@ printf '%s\n' "$out" | grep -q '^debug_locks 1$' ||
 mkdir -p "$W/irfs/proc" "$W/irfs/sys" "$W/irfs/dev" "$W/irfs/root"
 cp "$W/init" "$W/irfs/init"
 cp "$KO" "$W/irfs/hammer2.ko"
+# The init loads one module more: insmod does not look for what a module needs.
+for need in $(modinfo -F depends "$KO" | tr , ' '); do
+	[ "$need" = lz4hc_compress ] && cp "$KDIR/lib/lz4/$need.ko" "$W/irfs/needs.ko" ||
+		{ echo "root-boot: COULD-NOT-RUN: the module needs $need, which is not at hand" >&2; exit 2; }
+done
 ( cd "$W/irfs" && find . | cpio -o -H newc 2>/dev/null | gzip -9 > "$W/initramfs.gz" ) ||
 	{ echo "root-boot: COULD-NOT-RUN: could not build the initramfs" >&2; exit 2; }
 

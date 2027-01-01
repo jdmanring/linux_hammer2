@@ -89,7 +89,7 @@ echo nop > $T/current_tracer
 printf "%s\n" hammer2_fh_to_dentry hammer2_fh_to_parent hammer2_get_parent hammer2_vop_fsync > $T/set_ftrace_filter || { echo "SETUP the decode functions cannot be traced"; exit 0; }
 echo function > $T/current_tracer
 count() { grep -c "$1" $T/trace; }
-modprobe nfsd || { echo "SETUP no nfsd module"; exit 0; }
+grep -qw nfsd /proc/filesystems || modprobe nfsd || { echo "SETUP no nfsd in the kernel"; exit 0; }
 mountpoint -q /proc/fs/nfsd || mount -t nfsd nfsd /proc/fs/nfsd
 pgrep -x rpcbind >/dev/null || rpcbind
 rpc.nfsd 4 || { echo "SETUP rpc.nfsd failed"; exit 0; }

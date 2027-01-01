@@ -117,6 +117,9 @@ main(void)
 	mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
 	SAY("initramfs up\n");
 
+	/* what hammer2.ko needs, when this kernel has it as a module */
+	if (access("/needs.ko", F_OK) == 0 && load_module("/needs.ko") != 0)
+		SAY("needed module load failed\n");
 	if (load_module("/hammer2.ko") != 0) {
 		SAY("module load failed\n");
 		goto out;
