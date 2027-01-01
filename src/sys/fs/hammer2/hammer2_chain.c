@@ -149,27 +149,39 @@ hammer2_chain_flush_note(hammer2_chain_t *parent, hammer2_chain_t *child)
 		WRITE_ONCE(parent->core.flush_one, HAMMER2_FLUSH_MANY);
 }
 
+/*
+ * Linux: flags (chain), whose core.spin is held, and what is above it, from the
+ * top down and with the parent's lock kept, so a chain that has ONFLUSH is
+ * noted in a parent that a flush comes down to.  Flagged from below, a second
+ * task found the bit that a first one had just set, and returned, and a commit
+ * that began then left the block out while the first was between the two.
+ */
+static void
+hammer2_chain_setflush_locked(hammer2_chain_t *chain)
+{
+	hammer2_chain_t *parent = chain->parent;
+
+	if (chain->flags & HAMMER2_CHAIN_ONFLUSH)
+		return;
+	if (parent == NULL) {
+		atomic_set_int(&chain->flags, HAMMER2_CHAIN_ONFLUSH);
+		return;
+	}
+	hammer2_spin_sh(&parent->core.spin);
+	if (chain->bref.type != HAMMER2_BREF_TYPE_INODE)
+		hammer2_chain_setflush_locked(parent);
+	hammer2_chain_flush_note(parent, chain);
+	atomic_set_int(&chain->flags, HAMMER2_CHAIN_ONFLUSH);
+	hammer2_spin_unsh(&parent->core.spin);
+}
+
 static void
 hammer2_chain_setflush_up(hammer2_chain_t *chain)
 {
-	hammer2_chain_t *parent;
-
 	smp_mb__after_atomic();	/* XXX Linux: hammer2_flush_recurse()'s look */
 	if ((chain->flags & HAMMER2_CHAIN_ONFLUSH) == 0) {
 		hammer2_spin_sh(&chain->core.spin);
-		while ((chain->flags & HAMMER2_CHAIN_ONFLUSH) == 0) {
-			atomic_set_int(&chain->flags, HAMMER2_CHAIN_ONFLUSH);
-			if ((parent = chain->parent) == NULL)
-				break;
-			hammer2_spin_sh(&parent->core.spin);
-			hammer2_chain_flush_note(parent, chain); /* Linux */
-			if (chain->bref.type == HAMMER2_BREF_TYPE_INODE) {
-				hammer2_spin_unsh(&parent->core.spin);
-				break;
-			}
-			hammer2_spin_unsh(&chain->core.spin);
-			chain = parent;
-		}
+		hammer2_chain_setflush_locked(chain);	/* Linux */
 		hammer2_spin_unsh(&chain->core.spin);
 	}
 }
