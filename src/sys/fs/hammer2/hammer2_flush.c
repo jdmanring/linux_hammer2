@@ -1522,8 +1522,7 @@ hammer2_volhdr_start(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
  * the drive has no such command, or does neither where it has no write cache.
  */
 static int
-hammer2_volhdr_end(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io,
-    blk_opf_t preflush)
+hammer2_volhdr_end(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io)
 {
 	const blk_opf_t opf = REQ_OP_WRITE | REQ_SYNC | REQ_IDLE | REQ_META |
 	    REQ_FUA;
@@ -1535,7 +1534,7 @@ hammer2_volhdr_end(hammer2_dev_t *hmp, struct hammer2_volhdr_io *io,
 	int error;
 
 	folio_lock(io->folio);
-	bio_init(&bio, bdev, &bvec, 1, opf | preflush);
+	bio_init(&bio, bdev, &bvec, 1, opf);
 	bio.bi_iter.bi_sector = io->blkoff >> SECTOR_SHIFT;
 	bio_add_folio_nofail(&bio, io->folio,
 	    io->part ? HAMMER2_VOLHDR_END : HAMMER2_VOLUME_BYTES, off);
@@ -1590,7 +1589,6 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 	int flush_error = 0, fsync_error = 0, total_error = 0, vol_error = 0;
 	int error;	/* XXX Linux */
 	int j, xflags, ispfsroot = 0;
-	blk_opf_t preflush = 0;	/* Linux */
 
 	xflags = HAMMER2_FLUSH_TOP;
 	if (xop->head.flags & HAMMER2_XOP_INODE_STOP)
@@ -1795,22 +1793,12 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 		 *
 		 * XXX Linux: every device, where upstream flushes the root
 		 * volume's alone.  The header names blocks on all of them.
-		 *
-		 * XXX Linux: a volume of one device sends the flush with a
-		 * header written whole, which the block layer issues after it
-		 * and not at all where it failed.  That is the rule of a request queue
-		 * (blk_flush_complete_seq()); a stacked device has its own.
 		 */
-		if (hmp->nvolumes == 1 && !io.part &&
-		    queue_is_mq(bdev_get_queue(file_bdev(hmp->bdev_file))))
-			preflush = REQ_PREFLUSH;
-		else
-			TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
-				fsync_error = hammer2_dev_cache_flush(
-				    e->bdev_file);
-				if (fsync_error)
-					break;
-			}
+		TAILQ_FOREACH(e, &hmp->devvp_list, entry) {
+			fsync_error = hammer2_dev_cache_flush(e->bdev_file);
+			if (fsync_error)
+				break;
+		}
 		if (fsync_error == 0)	/* Linux */
 			fsync_error = HAMMER2_DEBUG_CACHE_FLUSH(1);
 		if (fsync_error) {	/* XXX Linux: no header over it */
@@ -1822,18 +1810,13 @@ hammer2_xop_inode_flush_chain(hammer2_xop_t *arg, hammer2_chain_t *chain,
 		 * Then we can safely flush the version of the
 		 * volume header synchronized by the flush code.
 		 *
-		 * XXX Linux: where the flush went with it, the two failures
-		 * cannot be told apart, and either marks the device as a
-		 * failed flush does.  A header that got no memory for its
-		 * block was not sent at all, and the next sync owes it.
+		 * XXX Linux: a header that got no memory for its block was
+		 * not sent at all, and the next sync owes it.
 		 */
 		if (vol_error == 0) {
 			atomic_clear_int(&hmp->vchain.flags,
 			    HAMMER2_CHAIN_VOLUMESYNC);
-			vol_error = hammer2_volhdr_end(hmp, &io, preflush);
-			if (vol_error && preflush)
-				hammer2_dev_flush_failed(hmp, "or the write of",
-				    vol_error);
+			vol_error = hammer2_volhdr_end(hmp, &io);
 		}
 		if (vol_error == 0) {	/* Linux */
 			vol_error = HAMMER2_DEBUG_CACHE_FLUSH(2);

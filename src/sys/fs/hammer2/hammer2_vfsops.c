@@ -5798,7 +5798,7 @@ hammer2_index_flush(hammer2_pfs_t *pmp, hammer2_chain_t *root, bool leave)
 	hammer2_chain_drop(chain);
 	if (i == 0 || test_and_set_bit_lock(0, &pmp->index_busy))
 		return;
-	w = kvmalloc(sizeof(*w), GFP_NOFS | __GFP_NOWARN);
+	w = kvmalloc_obj(*w, GFP_NOFS | __GFP_NOWARN);
 	if (w == NULL)
 		goto done;
 	atomic_set(&w->next, 0);

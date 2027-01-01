@@ -232,6 +232,7 @@ hammer2_attr_revalidate(struct inode *inode)
 
 	/* its own first test, for a stat(2) of what is in memory */
 	if ((READ_ONCE(ip->flags) & HAMMER2_INODE_STALE) == 0 &&
+	    /* hammer2_inode_revalidate() stores it behind what it read */
 	    smp_load_acquire(&ip->cache_gen) ==
 	    atomic_read_acquire(&ip->pmp->cache_gen))
 		return (0);
