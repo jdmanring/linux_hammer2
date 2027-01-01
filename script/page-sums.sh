@@ -3,9 +3,9 @@
 # A volume mounted with pagesums keeps a sum for each 4 KiB of a block, so that
 # a cold read of one page reads and checks that page alone.
 #
-#   alone    a page of each of 100 blocks is read cold, by read(2) and through a
-#            mapping advised to be read at random: each must be the file's, and
-#            the hundred must read less than 2 MiB from the disk.  Of a file
+#   alone    a page of each of 100 blocks is read cold by read(2), and three of
+#            each through a mapping advised to be read at random: each must be
+#            the file's, and the disk may give less than 2 MiB for it.  Of a file
 #            written without the option they must read 6 MiB or more, which
 #            shows that the count sees the difference.
 #   damaged  each of the sixteen pages of a block is damaged on the disk in
@@ -57,7 +57,8 @@ echo "page-sums: module $(sha256sum "$KO" | cut -c1-16), older $(sha256sum "$OLD
 
 timeout 1800 $SSH "$GUEST_SSH" sh -s <<'E2' > "$W/out" 2>&1; r=$?
 l=/dev/disk/by-id/virtio-h2sums; n=0; until [ -b $l ] || [ $n -ge 30 ]; do sleep 1; n=$((n + 1)); done
-d=$(readlink -f $l); m=/mnt/h2s; r=/dev/shm/h2sums; mkdir -p $m; dmesg -C; echo h2ring-start > /dev/kmsg
+d=$(readlink -f $l); echo never > /sys/kernel/mm/transparent_hugepage/enabled	# khugepaged reads a mapped file whole
+m=/mnt/h2s; r=/dev/shm/h2sums; mkdir -p $m; dmesg -C; echo h2ring-start > /dev/kmsg
 on() { insmod $1 && mount -t hammer2 $2 $d@ROOT $m || { echo "no mount with $1 $2"; exit 9; }; }
 off() { umount $m && rmmod hammer2 || { echo "no unmount"; exit 9; }; }
 cold() { sync; echo 3 > /proc/sys/vm/drop_caches; }
@@ -68,8 +69,8 @@ hundred() {	# file, what
 	cold; a=$(KiB) b=0 k=0
 	while [ $k -lt 100 ]; do p=$((k * 16 + k * 7 % 16)); [ "$(page $m/$1 $p)" = "$(page $r $p)" ] || b=$((b + 1)); k=$((k + 1)); done
 	echo "$2 reads took $(($(KiB) - a)) KiB, wrong $b"
-	cold; a=$(KiB) c= k=0
-	while [ $k -lt 100 ]; do c="$c -c 'mread -v $(((k * 16 + k * 7 % 16) * 4096)) 4096'"; k=$((k + 1)); done
+	cold; a=$(KiB) c= k=0	# three pages of each, so that two find another one cached
+	while [ $k -lt 300 ]; do c="$c -c 'mread -v $(((k % 100 * 16 + k * 7 % 16) * 4096)) 4096'"; k=$((k + 1)); done
 	eval "xfs_io -r -c 'mmap -r 0 8388608' -c 'madvise -r' $c $m/$1" > /tmp/h2s.m; a=$(($(KiB) - a))
 	eval "xfs_io -r -c 'mmap -r 0 8388608' $c $r" | cmp -s - /tmp/h2s.m; echo "$2 faults took $a KiB, differ $? in $(wc -l < /tmp/h2s.m) lines"
 }
@@ -118,9 +119,9 @@ took() {	# description, line, least, most, end of the line
 	[ "${v:--1}" -ge $3 ] && [ "${v:--1}" -le $4 ] && echo "  ok    $1 ($v KiB)" || { echo "  FAIL  $1: ${v:-no right reading} KiB, expected $3 to $4"; nf=$((nf + 1)); }
 }
 took "100 single pages are read alone" "with sums reads" 400 2047 "wrong 0"
-took "and so they are through a mapping" "with sums faults" 400 2047 "differ 0 in 25600 lines"
+took "and so they are through a mapping" "with sums faults" 400 2047 "differ 0 in 76800 lines"
 took "without sums their blocks are read" "without sums reads" 6144 20000 "wrong 0"
-took "and so they are through a mapping" "without sums faults" 6144 20000 "differ 0 in 25600 lines"
+took "and so they are through a mapping" "without sums faults" 6144 20000 "differ 0 in 76800 lines"
 want "the file is whole" 'with sums whole 0'
 want "every page read by itself is the file's" 'with sums pages wrong 0'
 want "the block to damage was found" 'the block found 0'

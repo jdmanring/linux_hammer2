@@ -1685,6 +1685,7 @@ struct hammer2_pfs {
 	uint32_t		lease_replica;	/* Linux: a lease member mounted read-only, its frontend reading the holder's element alone (R1); under hammer2_mntlk */
 	struct hammer2_lease_clock *lease_clock;	/* Linux: the holder's renewal anchors, published for the reader thread and the frontend; under hammer2_mntlk */
 	atomic_t		cache_gen ____cacheline_aligned_in_smp;	/* Linux: moves when what is in memory may be older than another host's, see hammer2_inode_revalidate() */
+	bool			sums_seen;	/* Linux: a block had page sums: look for them, see hammer2_block_folio() */
 	int			cache_anymap;	/* Linux: a file of it was mapped in this mount or an earlier one */
 	unsigned int		cache_mapped;	/* Linux: the cache_gen mapped files were last read again at */
 	unsigned int		cache_own;	/* Linux: what was read before this one may be a lost term's */

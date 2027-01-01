@@ -2090,11 +2090,13 @@ hammer2_block_others(struct address_space *mapping, pgoff_t index, pgoff_t end)
  * be the short one at the end of the file.  The caller has seen that the
  * block has no others cached.  found->hole is set where a hole was found.
  * One page of a block that has a sum for each (hammer2_page_sums()) gets a
- * folio of a page: the next read in that block takes the rest.
+ * folio of a page, or have, which is its caller's in the cache: the next read
+ * in that block takes the rest.  One that is known to be random does not, and
+ * comes here with others.
  */
 static struct folio *
 hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
-    struct hammer2_ra_found *found)
+    bool others, struct folio *have, struct hammer2_ra_found *found)
 {
 	struct folio *folio;
 	const unsigned int per = HAMMER2_PBUFSIZE >> PAGE_SHIFT;
@@ -2115,6 +2117,17 @@ hammer2_block_folio(struct address_space *mapping, pgoff_t index, pgoff_t end,
 	    found->bref.type == HAMMER2_BREF_TYPE_EMPTY)
 		return (NULL);
 	found->one = end - index == 1 && hammer2_page_sums_there(&found->bref);
+	if (found->one && !READ_ONCE(VTOI(mapping->host)->pmp->sums_seen))
+		WRITE_ONCE(VTOI(mapping->host)->pmp->sums_seen, true);
+	if (found->one && have && folio_nr_pages(have) == 1) {
+		folio_get(have);
+		return (have);
+	}
+	if (others && !found->one) {
+		if (found->chain)
+			hammer2_chain_drop(found->chain);
+		return (NULL);
+	}
 	folio = filemap_alloc_folio(readahead_gfp_mask(mapping),
 	    found->one ? 0 : HAMMER2_PBUFRADIX - PAGE_SHIFT, NULL);
 	if (folio == NULL && found->chain) {
@@ -2141,7 +2154,8 @@ hammer2_ra_block_folio(struct readahead_control *rac,
 	    index, index + readahead_count(rac)))
 		return (NULL);
 	folio = hammer2_block_folio(mapping, index,
-	    index + readahead_count(rac), found);	/* a hole: looks again */
+	    index + readahead_count(rac), false, NULL,
+	    found);	/* a hole: looks again */
 	if (folio == NULL)
 		return (NULL);
 
@@ -2180,7 +2194,7 @@ hammer2_block_read(struct address_space *mapping, struct folio *block,
 #if defined(HAMMER2_LOCKDEBUG)
 	hammer2_debug_hold(xchg(&hammer2_place_hold_ms, 0), "read's place");
 #endif
-	error = filemap_add_folio(mapping, block, first,
+	error = block->mapping ? 0 : filemap_add_folio(mapping, block, first,
 	    readahead_gfp_mask(mapping));
 	if (error == 0) {
 		folio_batch_init(&w->siblings);
@@ -2391,7 +2405,7 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 	struct hammer2_ra_found found;
 	struct folio *block = NULL;
 	unsigned int nofs;
-	bool stream, others;
+	bool stream, others, looked;
 
 	others = filemap_range_has_page(mapping,
 	    pos & ~(loff_t)HAMMER2_PBUFMASK, pos | HAMMER2_PBUFMASK);
@@ -2413,20 +2427,37 @@ hammer2_read_random(struct file *file, loff_t pos, size_t count)
 		hammer2_read_window(file, index, end, stream);
 		goto done;
 	}
-	if (!others)
-		block = hammer2_block_folio(mapping, index, end, &found);
+	looked = !others || ((file->f_mode & FMODE_RANDOM) &&
+	    READ_ONCE(VTOI(mapping->host)->pmp->sums_seen));
+	if (looked)
+		block = hammer2_block_folio(mapping, index, end, others, NULL,
+		    &found);
 	if (block)
 		index = round_down(index, folio_nr_pages(block));
-	else if (end - index == 1 && (others || found.hole))
+	else if (end - index == 1 && (others || found.hole)) {
 		block = filemap_alloc_folio(readahead_gfp_mask(mapping), 0,
 		    NULL);
-	if (block) {
+		looked = looked && found.hole;
+	}
+	if (block && looked && found.hole) {
+		if (filemap_add_folio(mapping, block, index,
+		    readahead_gfp_mask(mapping)) == 0) {
+			if (atomic_read(&VTOI(mapping->host)->pmp->data_gen) ==
+			    found.gen) {
+				folio_zero_range(block, 0, folio_size(block));
+				hammer2_read_done(block, folio_pos(block), 0);
+			} else {
+				folio_unlock(block);	/* read as a page */
+			}
+		}
+		folio_put(block);
+	} else if (block) {
 		w = kmalloc_obj(*w, GFP_NOFS);
 		if (w) {
 			hammer2_block_read(mapping, block, index,
-			    others ? NULL : &found, w);
+			    looked ? &found : NULL, w);
 		} else {
-			if (!others && found.chain)
+			if (looked && found.chain)
 				hammer2_chain_drop(found.chain);
 			folio_put(block);
 		}
@@ -2443,7 +2474,7 @@ done:
  * bad one are read and it alone fails.
  */
 int
-hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
+hammer2_read_folio(struct file *file, struct folio *folio)
 {
 	struct address_space *mapping = folio->mapping;
 	pgoff_t first = folio->index, next = folio_next_index(folio);
@@ -2451,6 +2482,7 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 	struct folio *block;
 	struct hammer2_ra_found found;	/* a hole is read as a page */
 	unsigned int nofs;
+	bool others = hammer2_block_others(mapping, first, next);
 
 	/*
 	 * A fault under MADV_RANDOM comes here with its one page, and so does
@@ -2462,9 +2494,15 @@ hammer2_read_folio(struct file *file __maybe_unused, struct folio *folio)
 	 * one of this file, or the two would go on in turns.
 	 */
 	nofs = memalloc_nofs_save();
-	block = hammer2_block_others(mapping, first, next) ? NULL :
-	    hammer2_block_folio(mapping, first, next, &found);
+	block = others && (file == NULL ||
+	    !READ_ONCE(VTOI(mapping->host)->pmp->sums_seen)) ? NULL :
+	    hammer2_block_folio(mapping, first, next, others, folio, &found);
 	w = block ? kmalloc_obj(*w, GFP_NOFS) : NULL;
+	if (w && block == folio) {
+		hammer2_block_read(mapping, block, first, &found, w);
+		memalloc_nofs_restore(nofs);
+		return (0);
+	}
 	if (w) {
 		first = round_down(first, folio_nr_pages(block));
 		generic_error_remove_folio(mapping, folio);
