@@ -155,7 +155,7 @@ step(struct file *f, int fd, int t, long n)
 	} else if (what < 97) {
 		f->mode = 0600 + rnd(&s) % 64;
 		if (fd >= 0 && fchmod(fd, f->mode))
-			err(1, "fchmod");
+			refused("fchmod");
 	} else {
 		len = 1 + rnd(&s) % PIECE;
 		if (pos + len > f->size)
