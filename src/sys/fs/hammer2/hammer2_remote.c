@@ -163,6 +163,8 @@ struct hammer2_remote_req {
 	unsigned long		deadline;	/* the whole request's bound */
 	hammer2_tid_t		prune_tid;	/* Linux: a scanall's, long form */
 	hammer2_tid_t		have_tid;	/* Linux: a scanall's, its aux */
+	hammer2_blockref_t	*pack;		/* Linux: feeds with no data, not sent yet */
+	int			npack;
 	uint32_t		lease;		/* Linux: a lease command's answer */
 	uint32_t		hterm;		/* Linux: a snapshot's, its source's held term */
 	int			btime;		/* Linux: and its root has the source's */
@@ -668,6 +670,36 @@ hammer2_remote_setcheck(hammer2_blockref_t *bref, void *data, unsigned int bytes
 }
 
 /*
+ * Linux: what a reader that said what it has is fed by blockref alone goes
+ * many to a frame, each a feed in its place.  The reader that sends have_tid
+ * takes them.
+ */
+#define HAMMER2_REMOTE_NPACK	256
+
+static void
+hammer2_remote_feed_pack(struct hammer2_remote_req *req)
+{
+	kdmsg_msg_t *msg;
+	uint32_t cmd = DMSG_HM2_FEED | DMSGF_REPLY;
+
+	if (req->npack == 0)
+		return;
+	if ((req->state->txcmd & DMSGF_CREATE) == 0)
+		cmd |= DMSGF_CREATE;
+	msg = kdmsg_msg_alloc(req->state, cmd, NULL, NULL);
+	msg->any.hm2_feed.bytes = req->npack * sizeof(*req->pack);
+	msg->any.hm2_feed.flags = DMSG_HM2_FEEDF_PACK;
+	msg->any.hm2_feed.seq = req->nsent++;
+	memcpy(msg->any.hm2_feed.tag, req->req.tag, sizeof(req->req.tag));
+	msg->aux_data = (char *)req->pack;
+	msg->aux_size = req->npack * sizeof(*req->pack);
+	msg->flags |= KDMSG_FLAG_AUXALLOC;
+	req->pack = NULL;
+	req->npack = 0;
+	kdmsg_msg_write(msg);
+}
+
+/*
  * One reply frame: the fed chain's blockref, bytes and error, its data as
  * aux.  The chain is held, so its data is resident; it is locked shared
  * for the copy so a writer on this host cannot change the block under it.
@@ -692,8 +724,19 @@ hammer2_remote_feed(struct hammer2_remote_req *req, hammer2_chain_t *chain,
 	int nodata = req->idx == 6 &&
 	    (chain->bref.type == HAMMER2_BREF_TYPE_INDIRECT ||
 	    ((req->req.lookup_flags & HAMMER2_LOOKUP_NODATA) &&
-	    chain->bref.type == HAMMER2_BREF_TYPE_DATA) ||
-	    hammer2_scan_have(&chain->bref, req->have_tid));
+	    chain->bref.type == HAMMER2_BREF_TYPE_DATA));
+
+	if (error == 0 && chain->error == 0 &&
+	    hammer2_scan_have(&chain->bref, req->have_tid)) {
+		if (req->npack == 0)
+			req->pack = hmalloc(HAMMER2_REMOTE_NPACK *
+			    sizeof(*req->pack), req->hmp->mmsg, M_WAITOK);
+		req->pack[req->npack++] = chain->bref;	/* a snapshot's: it stands */
+		if (req->npack == HAMMER2_REMOTE_NPACK)
+			hammer2_remote_feed_pack(req);
+		return;
+	}
+	hammer2_remote_feed_pack(req);	/* the keys go in order */
 
 	if ((req->state->txcmd & DMSGF_CREATE) == 0)
 		cmd |= DMSGF_CREATE;
@@ -1518,8 +1561,10 @@ hammer2_remote_serve(struct work_struct *work)
 			eof = 1;
 			break;
 		}
-		if (fed >= READ_ONCE(req->window)) {
-			error = hammer2_remote_window(req, fed);
+		/* Linux: a pack held back has its place, and a chain behind it */
+		if (req->nsent + !!req->npack >= READ_ONCE(req->window)) {
+			error = hammer2_remote_window(req,
+			    req->nsent + !!req->npack);
 			if (error) {
 				hammer2_chain_drop_unhold(chain);
 				eof = 1;
@@ -1531,6 +1576,7 @@ hammer2_remote_serve(struct work_struct *work)
 		++fed;
 		error = nerror;
 	}
+	hammer2_remote_feed_pack(req);	/* Linux */
 	chain = NULL;
 out:
 	if (chain) {
@@ -1679,6 +1725,7 @@ struct hammer2_rframe {
 	uint32_t		bytes;
 	uint32_t		error;
 	char			*data;		/* kvmalloc(bytes) or NULL */
+	int			npack;		/* Linux: it is so many blockrefs */
 };
 
 static void hammer2_rframe_free_on(struct hammer2_rconn *, struct hammer2_rframe *);
@@ -1718,6 +1765,7 @@ struct hammer2_rcall {
 	uint32_t		lease;		/* a lease command's answer (Linux) */
 	uint32_t		hterm;		/* a snapshot's source's held term (Linux) */
 	int			btime;		/* its root has the source's (Linux) */
+	int			packs;		/* it may be sent packed feeds (Linux) */
 	hammer2_tid_t		prune_tid;	/* of a scan asked ahead (Linux) */
 	hammer2_tid_t		have_tid;	/* and its other threshold (Linux) */
 	uint64_t		hcut;		/* and the cut it was elected at (Linux) */
@@ -1960,6 +2008,12 @@ hammer2_rcall_reply(kdmsg_state_t *state, kdmsg_msg_t *msg)
 			f->bytes = msg->any.hm2_feed.bytes;
 			f->error = hammer2_remote_error(msg->any.hm2_feed.error);
 		}
+		if (f && (msg->any.hm2_feed.flags & DMSG_HM2_FEEDF_PACK)) {
+			f->npack = f->bytes / sizeof(f->bref);
+			if (!call->packs || f->error || f->npack == 0 ||
+			    f->bytes % sizeof(f->bref))
+				bad = "sent packed feeds not asked for";
+		}
 		if (f && f->error == 0 && f->bytes) {
 			if (f->bytes > HAMMER2_PBUFSIZE || msg->aux_data == NULL ||
 			    msg->aux_size < f->bytes)
@@ -2107,6 +2161,7 @@ hammer2_rcall_start(hammer2_dev_t *cdev, int idx, const struct uuid *clid,
 	call->allowed = HAMMER2_XOPFIFO;
 	call->window = idx == 6 && nmax != HAMMER2_AHEAD_LIMIT ?
 	    HAMMER2_REMOTE_WINDOW : HAMMER2_XOPFIFO;
+	call->packs = idx == 6 && name_len;	/* Linux: it says what it has */
 	INIT_LIST_HEAD(&call->frames);
 
 	/*
@@ -2374,7 +2429,8 @@ hammer2_rhandle_get(hammer2_dev_t *cdev, struct hammer2_rframe *f,
 	want.key = f->bref.key;
 	if (f->bref.type == HAMMER2_BREF_TYPE_INODE) {
 		want.cmd = 0;	/* ipcluster, by its own number */
-		want.inum = ((hammer2_inode_data_t *)f->data)->meta.inum;
+		want.inum = f->data ?	/* Linux: an inode's key is its number */
+		    ((hammer2_inode_data_t *)f->data)->meta.inum : f->bref.key;
 	} else {
 		want.cmd = 7;	/* lookup, by key beneath its inode */
 		want.inum = parent_inum;
@@ -2764,7 +2820,7 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 	hammer2_dev_t *cdev = NULL;
 	hammer2_chain_t *chain;
 	struct hammer2_rcall *call = NULL;
-	struct hammer2_rframe *f;
+	struct hammer2_rframe *f, *frame, one;	/* Linux: one of a pack */
 	hammer2_key_t key_beg = 0, key_end = 0;
 	hammer2_tid_t prune_tid = 0;	/* Linux: lever 2 */
 	hammer2_tid_t have_tid = 0;	/* Linux: hammer2_scan_have() */
@@ -2773,6 +2829,7 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 	const char *name = NULL;
 	size_t name_len = 0;
 	int proxy, idx, nmax = 0, fed = 0, cap, error, onechain;
+	int npack;		/* Linux */
 	unsigned int level;
 	hammer2_key_t maxkey = 0;
 
@@ -2918,7 +2975,16 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 		hammer2_xop_feed(xop, NULL, clindex, hammer2_remote_end(error));
 		goto done;
 	}
-	while ((error = hammer2_rcall_next(call, deadline, &f)) == 0) {
+	while ((error = hammer2_rcall_next(call, deadline, &frame)) == 0) {
+		npack = 0;
+next_feed:	/* Linux: a packed frame is many feeds without data */
+		if (frame->npack) {
+			one = (struct hammer2_rframe){ .bref =
+			    ((hammer2_blockref_t *)frame->data)[npack++] };
+			f = &one;
+		} else {
+			f = frame;
+		}
 		/*
 		 * ipcluster feeds the inode's own chain and the rest its
 		 * children, except an inode, which lives under the PFS root
@@ -2946,7 +3012,7 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 		if (chain == NULL) {
 			pr_warn_ratelimited("hammer2: HM2 %s feed of type %d not a proxy\n",
 			    xop->desc->id, f->bref.type);
-			hammer2_rframe_free_on(cdev->rconn, f);
+			hammer2_rframe_free_on(cdev->rconn, frame);
 			error = HAMMER2_ERROR_EIO;
 			break;
 		}
@@ -2967,8 +3033,10 @@ hammer2_remote_xop(hammer2_xop_head_t *xop, int clindex)
 		error = hammer2_xop_feed(xop, chain, clindex, f->error);
 		hammer2_chain_unlock(chain);
 		hammer2_chain_drop(chain);
-		hammer2_rframe_free_on(cdev->rconn, f);
 		++fed;
+		if (error == 0 && npack < frame->npack)
+			goto next_feed;
+		hammer2_rframe_free_on(cdev->rconn, frame);
 		if (error)	/* the frontend has gone; the call is cancelled */
 			break;
 	}

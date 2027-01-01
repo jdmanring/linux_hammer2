@@ -871,16 +871,17 @@ struct hammer2_xop_scanall {
 };
 
 /*
- * Linux: whether a scan feeds this block by its blockref alone, since the
- * reader's file was last brought up to have_tid and should hold it.  The
- * reader compares ids as it does for a block fed whole, and loads the one it
+ * Linux: whether a scan feeds this block or inode by its blockref alone, since
+ * what the reader scans was last brought up to have_tid and should hold it.
+ * The reader compares ids as it does for one fed whole, and loads the one it
  * turns out to lack.  A block with no check code has nothing to be told by.
  */
 static __inline bool
 hammer2_scan_have(const hammer2_blockref_t *bref, hammer2_tid_t have_tid)
 {
-	return (have_tid != 0 && bref->type == HAMMER2_BREF_TYPE_DATA &&
-	    bref->modify_tid <= have_tid &&
+	return (have_tid != 0 && bref->modify_tid <= have_tid &&
+	    (bref->type == HAMMER2_BREF_TYPE_DATA ||
+	    bref->type == HAMMER2_BREF_TYPE_INODE) &&
 	    HAMMER2_DEC_CHECK(bref->methods) != HAMMER2_CHECK_NONE &&
 	    HAMMER2_DEC_CHECK(bref->methods) != HAMMER2_CHECK_DISABLED);
 }
@@ -1534,6 +1535,7 @@ struct hammer2_thread {
 	 * audits go round the tree.
 	 */
 	hammer2_key_t		audit_key;
+	hammer2_tid_t		have_tid;	/* Linux: the last verified cut, less one */
 	/*
 	 * XXX Linux: 1b of doc/SYNC_DESIGN.md.  The PFS-root keys a snapshot
 	 * round replaced, inserted, destroyed or deferred, recorded in the set

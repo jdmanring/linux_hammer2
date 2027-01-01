@@ -312,6 +312,33 @@ flag at 0 and its snapshot has a birth time of its own, new at each pass,
 so the SLAVE then goes by transaction ids alone, as it did before; an
 older SLAVE does not read the flag.
 
+**What the reader has already.** A `scanall` may carry eight bytes of
+aux, a transaction id up to which the reader's copy of the scanned inode
+was last brought (`have_tid`). A data block or an inode whose
+`modify_tid` is no higher is then fed by its blockref alone
+(`hammer2_scan_have()`), except one with no check code, since nothing
+would tell a wrong copy from a right one. Such feeds are packed: a frame
+with `DMSG_HM2_FEEDF_PACK` carries up to 256 blockrefs as its aux, each
+standing for one feed in its place, so the keys still rise, and the frame
+takes one place in the window. The client refuses a pack it did not ask
+for, one that is empty, and one whose size is no whole number of
+blockrefs. Each blockref in it passes the checks a single feed passes.
+
+The id is a claim about the reader's own copy and is not relied on. The
+reader compares ids as it does for a chain fed whole, and where it turns
+out to lack one, as after a copy that was cut short, it loads that chain
+from the peer before it copies it. After eight such chains in one scan
+the following pieces are asked for whole. A peer older than this field
+sends no aux and is sent every block. An older server does not read the
+aux and sends every block, which the client takes.
+
+The pass also asks for the scan of a small file ahead
+(`hammer2_remote_ahead()`), so that many small files do not each wait for
+a round trip. The server answers one request at a time and waits for room
+in the window while it holds its mount lock. So nothing is asked ahead
+that the first window of 16 feeds might not hold: a directory never, whose
+size does not say, and no file of more than a few blocks.
+
 **Lever 2 over the wire** (`doc/SYNC_DESIGN.md`, items 6 and 7). Three
 additions, each in space only this port speaks and each failing closed
 between mixed builds, by the rule the tag and sequence fields followed

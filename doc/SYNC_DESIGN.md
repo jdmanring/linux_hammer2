@@ -1723,6 +1723,19 @@ unnarrowed one does (`:2018`, item 2 above): with `sync_walks` at its
 default every small pass on a remote slave narrows, and before it no
 generation was ever adopted there.
 
+**The audit on a lease replica goes round by pieces.** An `fsync` on the
+holder waits for the replica's pass, and every twelfth pass compared the
+whole tree: with 20,000 files present that one save waited for all of
+them. On a lease replica the audit round now compares one piece of the
+PFS root's scan, as much as one request returns, and the next audit begins
+where it ended (`audit_key` in `hammer2_thread`), so the audits go round
+the tree. A piece sets `pruned_since` back as a whole audit does, and it
+does not set `whole_term`, for which the term's first verification still
+compares everything. What this gives up is time: a slave key altered under
+a pruned range stands until the round reaches it, which is as many audits
+as the root's index has pieces, in place of one. Off a lease replica
+nobody waits for the pass and the audit compares the whole tree as before.
+
 **The comment conflict.** Upstream says `modify_tid` "is not propagated"
 (`hammer2_flush.c:301-303`) while `hammer2_flush.c:1123-1125, 1180-1181`
 propagate it upward at flush time; the lever's dependence on the carried

@@ -638,6 +638,7 @@ typedef struct dmsg_hm2_feed dmsg_hm2_feed_t;
  * neither, a message being allocated zeroed, and its slave never prunes.
  */
 #define DMSG_HM2_FEEDF_GEN	0x00000002
+#define DMSG_HM2_FEEDF_PACK	0x00000008	/* Linux: the data is blockrefs, each a feed with none */
 /* Linux: the fed snapshot's root has its source root's birth time */
 #define DMSG_HM2_FEEDF_BTIME	0x00000004
 
