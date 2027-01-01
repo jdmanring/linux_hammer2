@@ -309,6 +309,12 @@ work, and the files must match their hashes. Four changes are synced before the
 last unmount, so that each header copy has been written: the new copies of a
 grown volume are blank until then, and libhammer2 0.5.0 stops on a blank one.
 
+Then a third volume is grown from 2 GiB with each request of the growth failed in
+turn, by the kernel's fault injection (`CONFIG_FAIL_MAKE_REQUEST`; without it this
+part is not run and says so). Where `growfs` answers 0, the next mount must show
+the new size. Its control is a module that does not look at what the sync at the
+end of `growfs` answers: it answers 0 for a size that was not saved.
+
 Controls: a module that clears the header copies through the driver's own
 buffers, which end at the old size, so that the first growth puts the device in
 error, and one that adds the growth to `total_size` whatever the version, whose

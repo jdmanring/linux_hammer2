@@ -11,7 +11,12 @@
 # unmounted, mounted, and its files compared with their hashes; the host runs
 # fsck_hammer2 on the image.
 #
-# Two controls, each a module without one half of the fix. One clears the
+# A volume of 2 GiB on a third disk is then grown with each request of the
+# growth failed in turn, by the kernel's own fault injection: where growfs
+# answers 0 the new size must be there after the next mount.
+#
+# Three controls. The last is a module that does not look at what the sync at
+# the end of growfs answers, as upstream does not. The others are each a module without one half of the fix. One clears the
 # header copies through the DIO layer, which knows no volume past the old
 # size: the first growth puts the module's devices in error and nothing after
 # it is written on either volume. The other adds the growth to total_size whatever the version: a
@@ -26,7 +31,7 @@ export LIBVIRT_DEFAULT_URI=${H2_LIBVIRT_URI:-qemu:///system}
 command -v virsh >/dev/null 2>&1 || { echo "COULD-NOT-RUN: no virsh"; exit 2; }
 GUEST=${H2_GUEST:-artix-s6-kde}; GUEST_SSH=${H2_GUEST_SSH:-root@192.168.122.16}
 FIX=${H2_FIXTURE_DIR:-$HOME/Projects/systems/linux_hammer2-data/fixtures}
-I1=$FIX/growfs-v1.img I2=$FIX/growfs-v2.img
+I1=$FIX/growfs-v1.img I2=$FIX/growfs-v2.img I3=$FIX/growfs-fail.img
 NEWFS=${H2_NEWFS:-$HOME/Projects/reference/hammer2-utils-upstream/target/release/newfs_hammer2}
 HAMMER2=${H2_HAMMER2:-$(dirname "$NEWFS")/hammer2} FSCK=${H2_FSCK:-$(dirname "$NEWFS")/fsck_hammer2}
 [ -x "$HAMMER2" ] && [ -x "$FSCK" ] || { echo "COULD-NOT-RUN: no hammer2 or fsck_hammer2"; exit 2; }
@@ -40,6 +45,7 @@ want() {	# description, extended regex that a line of the run must match
 }
 down() {
 	virsh detach-disk $GUEST vdb >/dev/null 2>&1; virsh detach-disk $GUEST vdc >/dev/null 2>&1
+	virsh detach-disk $GUEST vdd >/dev/null 2>&1; rm -f "$I3"
 	virsh shutdown $GUEST >/dev/null 2>&1
 	i=0; while [ "$(virsh domstate $GUEST)" != "shut off" ] && [ $i -lt 45 ]; do sleep 2; i=$((i+1)); done
 	[ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "guest did not shut down, destroyed"; virsh destroy $GUEST >/dev/null 2>&1; }
@@ -49,6 +55,7 @@ for v in 1 2; do
 	truncate -s 9G "$i" && "$NEWFS" -V $v -s 1G -L ROOT "$i" >/dev/null 2>&1 ||
 	    { echo "COULD-NOT-RUN: newfs, version $v"; exit 2; }
 done
+rm -f "$I3"; truncate -s 4G "$I3" || exit 2
 [ "$(virsh domstate $GUEST)" = "shut off" ] || { echo "COULD-NOT-RUN: $GUEST is $(virsh domstate $GUEST)"; exit 2; }
 virsh start $GUEST >/dev/null 2>&1
 i=0; until $SSH "$GUEST_SSH" true 2>/dev/null; do sleep 5; i=$((i+1)); [ $i -ge 60 ] && { echo "COULD-NOT-RUN: no ssh"; down; exit 2; }; done
@@ -58,9 +65,11 @@ kr=$($SSH "$GUEST_SSH" uname -r) vm=$(modinfo -F vermagic "$KO" | cut -d' ' -f1)
 dl=$($SSH "$GUEST_SSH" "awk '/debug_locks:/ {print \$2}' /proc/lockdep_stats 2>/dev/null")
 [ "$dl" = 0 ] && { echo "COULD-NOT-RUN: lockdep is off on $GUEST since an earlier report"; down; exit 2; }
 virsh attach-disk $GUEST "$I1" vdb --targetbus virtio --serial growv1 >/dev/null 2>&1 &&
-    virsh attach-disk $GUEST "$I2" vdc --targetbus virtio --serial growv2 >/dev/null 2>&1 ||
+    virsh attach-disk $GUEST "$I2" vdc --targetbus virtio --serial growv2 >/dev/null 2>&1 &&
+    virsh attach-disk $GUEST "$I3" vdd --targetbus virtio --serial growfail >/dev/null 2>&1 ||
     { echo "COULD-NOT-RUN: attach"; down; exit 2; }
-scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$HAMMER2" "$GUEST_SSH:/tmp/h2util" ||
+scp -q "$KO" "$GUEST_SSH:/tmp/h2.ko" && scp -q "$HAMMER2" "$GUEST_SSH:/tmp/h2util" &&
+    scp -q "$NEWFS" "$GUEST_SSH:/tmp/h2newfs" ||
     { echo "COULD-NOT-RUN: copy"; down; exit 2; }
 echo "growfs: module $(sha256sum "$KO" | cut -c1-16) on $kr"
 timeout 900 $SSH "$GUEST_SSH" sh <<"REMOTE" 2>&1 | sed "s/^/  guest /" | tee -a "$T"
@@ -89,6 +98,28 @@ for v in 1 2; do
 	for n in 1 2 3 4; do echo $n > /mnt/h2a/turn; sync -f /mnt/h2a; done 2> /dev/null
 	umount /mnt/h2a 2>/dev/null
 done
+# Each request of one growfs failed in turn: the kernel counts this disk's
+# requests from its boot on, and "times" reads 0 once the fault was met.
+F=/sys/kernel/debug/fail_make_request d=$(readlink -f /dev/disk/by-id/virtio-growfail) n=0 c=0 over=0
+mib() { stat -f -c '%b*%S' /mnt/h2a | awk -F'*' '{ printf "%d", $1 * $2 / 1048576 }'; }
+chmod 755 /tmp/h2newfs
+if [ -d $F ]; then
+	echo 1 > /sys/block/${d##*/}/make-it-fail; echo 0 > $F/verbose; echo 0 > $F/space
+	while [ $n -lt 60 ] && [ $over -lt 2 ]; do
+		for s in 0 2048; do dd if=/dev/zero of=$d bs=1M seek=$s count=8 2> /dev/null; done
+		/tmp/h2newfs -s 2G -L ROOT $d > /dev/null 2>&1 && mount -t hammer2 $d@ROOT /mnt/h2a || { echo "fail-round could not start"; break; }
+		n=$((n + 1)); echo keep$n > /mnt/h2a/f; sync; o=$(mib); echo 1 > /proc/sys/vm/drop_caches
+		c=$((c + n)); echo $c > $F/interval; echo 1 > $F/times; echo 100 > $F/probability
+		/tmp/h2util growfs /mnt/h2a > /dev/null 2>&1; g=$?; m=$(cat $F/times)
+		while [ $(cat $F/times) != 0 ]; do dd if=$d of=/dev/null bs=4k count=1 iflag=direct 2> /dev/null; done
+		echo 0 > $F/probability; umount /mnt/h2a
+		mount -t hammer2 $d@ROOT /mnt/h2a; b=$(mib); grep -q keep$n /mnt/h2a/f; k=$?; umount /mnt/h2a
+		[ $m = 0 ] && over=0 || over=$((over + 1))
+		echo "fail-round $n met $((1 - m)) growfs $g grown $([ $b -gt $((o + 1000)) ] && echo yes || echo no) file $k"
+	done
+else
+	echo "fail-rounds not run: the kernel has no fail_make_request"
+fi
 rmmod hammer2; echo "rmmod $?"
 test -x /var/lib/h2ring-flood && /var/lib/h2ring-flood; dmesg | grep -q h2ring-start && echo ring whole || echo ring COULD-NOT-READ
 dmesg | grep -E "growfs|illegal base|must be 0|cut here|WARNING:|BUG:" | head -n 40 | sed "s/^/klog /"
@@ -106,6 +137,14 @@ for v in 1 2; do
 	"$FSCK" "$i" > /dev/null 2>&1; echo "  host v$v fsck $?" | tee -a "$T"
 	want "version $v: fsck_hammer2 accepts the image" "host v$v fsck 0\$"
 done
+if grep -q 'guest fail-rounds not run' "$T"; then
+	echo "  not run: a growth whose requests fail, which needs CONFIG_FAIL_MAKE_REQUEST"
+else
+	want "two or more requests of a growth were failed, each in its turn" 'guest fail-round 2 met 1 '
+	want "a growth with no request failed succeeds" 'guest fail-round [0-9]+ met 0 growfs 0 grown yes file 0$'
+	echo "answered 0 and not grown: $(grep -Ec 'guest fail-round [0-9]+ met . growfs 0 grown no ' "$T"), file lost: $(grep -Ec 'guest fail-round [0-9]+ met .* file [1-9]' "$T"), not started: $(grep -c 'guest fail-round could not' "$T")" | tee -a "$T"
+	want "a growth that was not saved says so, and no file is lost" '^answered 0 and not grown: 0, file lost: 0, not started: 0$'
+fi
 want "rmmod returned 0" 'guest rmmod 0$'
 echo "growfs: $nc check(s), $nf failed"
 [ $nf = 0 ] || exit 1
