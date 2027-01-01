@@ -2784,7 +2784,11 @@ elected:
 	 * here as it was synced (hammer2_inode_revalidate()).
 	 */
 	if (verified && hammer2_dev_is_conn(snap_pmp->pfs_hmps[0])) {
-		if (replica && list->kept == 0)	/* and equal to it */
+		/*
+		 * With what it kept as newer: its own flush raised that, and a
+		 * promotion would serve it.
+		 */
+		if (replica)
 			smp_store_release(&pmp->own_ok, 1);
 		atomic_inc_return_release(&pmp->cache_gen);
 	}
