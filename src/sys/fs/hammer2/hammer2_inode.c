@@ -36,6 +36,7 @@
  */
 
 #include "hammer2.h"
+#include <linux/posix_acl.h>
 /* XXX Linux: <sys/priv.h> is FreeBSD's priv_check(9); the one call that
  * needed it is in hammer2_igetv(), which this port rewrote on
  * iget5_locked() and which does not make it.
@@ -1271,6 +1272,8 @@ hammer2_igetv(hammer2_inode_t *ip, int flags __maybe_unused,
 	inode->i_mode = ifmt | (ip->meta.mode & 07777);
 
 	hammer2_vinode_attr(inode, ip);	/* Linux */
+	/* Linux: there are none here, and a walk through a directory asks. */
+	cache_no_acl(inode);
 
 	/*
 	 * XXX Linux: the operations tables, which have no BSD counterpart
