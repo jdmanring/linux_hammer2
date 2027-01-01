@@ -2574,38 +2574,59 @@ hammer2_vop_setattr(const struct mnt_idmap *idmap, struct dentry *dentry,
 }
 
 /*
- * Linux: close the running commit to newcomers and say whether one of them wants all
- * of the PFS.  The sync calls it once its first walk over the changed inodes
- * is done, and walks again over what joined since (hammer2_vfs_sync_pmp()).
- * Savers that wait for each commit come back together, just after the first of
- * them began the next: closed at its start, every other one was half of them.
- * (fsync_closes) is the leader.
+ * Linux: the leader waits for the savers of the last commit, which come back
+ * with their next save as soon as it has let them go.  Without it those that
+ * waited behind that commit run the next one while the others write, and the
+ * two halves take turns: each of eight programs waited for two commits a save.
+ * As many tickets as that commit had are waited for, and no longer than it
+ * took, as jbd2_journal_stop() has it.  Programs that do something else between
+ * their saves do not come: unless two in three waits succeed, more and more
+ * commits go without.  One saver waits for nobody.
  */
-int
-hammer2_fsync_close(hammer2_pfs_t *pmp)
+#define HAMMER2_GATHER_MAX	NSEC_PER_MSEC
+#define HAMMER2_GATHER_MISSES	14
+
+static void
+hammer2_fsync_gather(hammer2_pfs_t *pmp)
 {
-	int all;
+	uint64_t now, expect = pmp->fsync_expect;
+	bool came;
 
-	hammer2_spin_ex(&pmp->fsync_spin);
-	pmp->fsync_covered = atomic64_read(&pmp->fsync_ticket);
-	all = pmp->fsync_all;
-	pmp->fsync_all = 0;
-	pmp->fsync_led = 0;
-	++pmp->fsync_next;
-	WRITE_ONCE(pmp->fsync_closes, NULL);
-	hammer2_spin_unex(&pmp->fsync_spin);
-
-	return (all);
+	if (atomic64_read(&pmp->fsync_ticket) >= expect)
+		return;
+	if (pmp->fsync_skip) {
+		--pmp->fsync_skip;
+		return;
+	}
+	now = ktime_get_ns();
+	if (now >= pmp->fsync_until)
+		return;
+	WRITE_ONCE(pmp->fsync_gather, expect);
+	smp_mb();	/* a saver draws its ticket, and then reads this */
+	wait_event_hrtimeout(pmp->fsync_fill,
+	    atomic64_read(&pmp->fsync_ticket) >= expect,
+	    ns_to_ktime(pmp->fsync_until - now));
+	WRITE_ONCE(pmp->fsync_gather, 0);
+	came = atomic64_read(&pmp->fsync_ticket) >= expect;
+	if (came && pmp->fsync_missed) {
+		--pmp->fsync_missed;
+	} else if (!came) {
+		pmp->fsync_missed = min(pmp->fsync_missed + 2,
+		    HAMMER2_GATHER_MISSES);
+		pmp->fsync_skip = 1U << pmp->fsync_missed / 2;
+	}
+#if defined(HAMMER2_LOCKDEBUG)
+	++hammer2_gathers[!came];
+#endif
 }
 
 /*
  * Linux: the commit fsync(2) runs, shared between concurrent callers.  A
  * caller takes a ticket once its own data is written and its inode queued,
  * and the same step joins the next commit, which the first to join leads.
- * The leader waits for the running commit and runs the sync, which closes the
- * commit to newcomers after its first walk over the changed inodes and then
- * walks over those marked meanwhile: every ticket up to there belongs to an
- * inode queued and marked before the second walk, so the sync commits it.
+ * The leader waits for the running commit, closes its own to newcomers and
+ * runs the sync: every ticket up to then belongs to an inode queued and
+ * marked before the sync began, so the sync commits it.
  * Without this each fsync ran its own sync behind the others, and sixteen
  * writers committed no faster than one.  The others sleep until their
  * commit has ended, on a queue the callers of the one after it do not
@@ -2637,7 +2658,7 @@ int
 hammer2_fsync_commit(hammer2_pfs_t *pmp, int how, uint64_t *ticketp)
 {
 	hammer2_dev_t *hmp;
-	uint64_t ticket = 0;
+	uint64_t ticket = 0, covered, before, began, now;
 	unsigned int commit;
 	int error = 0, hint = 0, all, leader;
 
@@ -2646,6 +2667,8 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp, int how, uint64_t *ticketp)
 		hammer2_spin_ex(&pmp->fsync_spin);
 		if (ticket == 0) {
 			ticket = atomic64_inc_return(&pmp->fsync_ticket);
+			if (ticket == READ_ONCE(pmp->fsync_gather))
+				wake_up(&pmp->fsync_fill);
 			hint = how & HAMMER2_COMMIT_HINT;
 			if (hint)
 				WRITE_ONCE(pmp->fsync_last, jiffies);
@@ -2672,25 +2695,33 @@ hammer2_fsync_commit(hammer2_pfs_t *pmp, int how, uint64_t *ticketp)
 	}
 
 	wait_event(pmp->fsync_lead, hammer2_fsync_ended(pmp, commit - 1));
+	hammer2_fsync_gather(pmp);
 	hammer2_lk_ex(&pmp->fsync_lock);
+	began = ktime_get_ns();
+	before = atomic64_read(&pmp->fsync_done);
 	hammer2_spin_ex(&pmp->fsync_spin);
+	covered = atomic64_read(&pmp->fsync_ticket);
 	all = pmp->fsync_all;
 	pmp->fsync_all = 0;
+	pmp->fsync_led = 0;
+	++pmp->fsync_next;
 	hammer2_spin_unex(&pmp->fsync_spin);
-	WRITE_ONCE(pmp->fsync_closes, current);
 
 	if (!hammer2_pfs_in_error(pmp))
 		error = hammer2_vfs_errno(hammer2_vfs_sync_pmp(pmp,
 		    all ? MNT_WAIT : MNT_MARKED));
-	if (pmp->fsync_closes)		/* no sync ran */
-		hammer2_fsync_close(pmp);
 	if (error == 0)
 		error = hammer2_vfs_sync_devs(pmp);
 	if (hammer2_pfs_in_error(pmp))
 		error = -EIO;
 	if (error == 0)
-		atomic64_set(&pmp->fsync_done, pmp->fsync_covered);
+		atomic64_set(&pmp->fsync_done, covered);
 	hammer2_lk_unlock(&pmp->fsync_lock);
+	now = ktime_get_ns();
+	pmp->fsync_until = now + min_t(uint64_t, now - began,
+	    HAMMER2_GATHER_MAX);
+	pmp->fsync_expect = atomic64_read(&pmp->fsync_ticket) +
+	    covered - before;
 	smp_store_release(&pmp->fsync_ended, commit); /* hammer2_fsync_ended() */
 	wake_up(&pmp->fsync_lead);
 	wake_up_all(&pmp->fsync_wq[commit & 1]);
@@ -2771,7 +2802,7 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	/* Linux: the blocks are named; the commit waits for the device */
 	error1 = hammer2_inode_writeback(inode, start, end);
 	/* one that has to wait for another's commit waits for its data first */
-	if (hammer2_fsync_running(ip->pmp))
+	if (!hammer2_fsync_ended(ip->pmp, READ_ONCE(ip->pmp->fsync_next) - 1))
 		filemap_fdatawait_range_keep_errors(inode->i_mapping, start,
 		    end);
 	error2 = file_check_and_advance_wb_err(file);
@@ -2790,7 +2821,9 @@ hammer2_fsync_file(struct file *file, loff_t start, loff_t end,
 	 * failure to this file the same way.  Only while another one runs,
 	 * which this call could but wait for, is it done here, beside it.
 	 */
-	if (hammer2_fsync_running(ip->pmp)) {
+	if (!hammer2_fsync_ended(ip->pmp,
+	    READ_ONCE(ip->pmp->fsync_next) - 1) ||
+	    READ_ONCE(ip->pmp->fsync_gather)) {
 		if (error1 == 0 && (ip->flags &
 		    (HAMMER2_INODE_RESIZED | HAMMER2_INODE_MODIFIED)))
 			error1 = hammer2_sync_error(ip->pmp, ip,

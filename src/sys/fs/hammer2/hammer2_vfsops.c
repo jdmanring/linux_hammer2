@@ -391,9 +391,9 @@ module_param_array_named(index_flushes, hammer2_index_flushes, ulong, NULL, 0444
 /* and the commits that left the PFS root's names behind */
 unsigned long hammer2_root_left;
 module_param_named(root_left, hammer2_root_left, ulong, 0444);
-/* and those a saver joined under way */
-unsigned long hammer2_sync_joined;
-module_param_named(sync_joined, hammer2_sync_joined, ulong, 0444);
+/* commits whose leader waited for more savers: they came, they did not */
+unsigned long hammer2_gathers[2];
+module_param_array_named(gathers, hammer2_gathers, ulong, NULL, 0444);
 /* the removed inodes hammer2_reap_work() took out of the index */
 unsigned long hammer2_reaped;
 module_param_named(reaped, hammer2_reaped, ulong, 0444);
@@ -1328,6 +1328,7 @@ hammer2_pfsalloc(hammer2_chain_t *chain, const hammer2_inode_data_t *ripdata,
 		INIT_DELAYED_WORK(&pmp->reap_work, hammer2_reap_work);	/* Linux */
 		pmp->fsync_next = 1;	/* Linux */
 		init_waitqueue_head(&pmp->fsync_lead);	/* Linux */
+		init_waitqueue_head(&pmp->fsync_fill);	/* Linux */
 		init_waitqueue_head(&pmp->fsync_wq[0]);	/* Linux */
 		init_waitqueue_head(&pmp->fsync_wq[1]);	/* Linux */
 		init_waitqueue_head(&pmp->lease_ack_wq);	/* Linux */
@@ -5912,21 +5913,6 @@ hammer2_sync_mark(hammer2_pfs_t *pmp, hammer2_inode_t *ip, long max)
 	return (n);
 }
 
-/* Linux: whether a group is marked; those stand first. */
-static bool
-hammer2_sync_marked(hammer2_pfs_t *pmp)
-{
-	hammer2_depend_t *depend;
-	bool marked;
-
-	hammer2_spin_ex(&pmp->list_spin);
-	depend = TAILQ_FIRST(&pmp->depq);
-	marked = depend && depend->pass2;
-	hammer2_spin_unex(&pmp->list_spin);
-
-	return (marked);
-}
-
 static inline void
 hammer2_inode_syncq_locked(hammer2_inode_t *ip)
 {
@@ -6147,16 +6133,6 @@ restart:
 		++restarts;
 #endif
 		goto restart;
-	}
-	/* Linux: the savers that came during the walk, see there */
-	if (READ_ONCE(pmp->fsync_closes) == current) {
-		dorestart = !hammer2_fsync_close(pmp);
-		if (!dorestart || hammer2_sync_marked(pmp)) {
-#if defined(HAMMER2_LOCKDEBUG)
-			++hammer2_sync_joined;
-#endif
-			goto restart;
-		}
 	}
 	debug_hprintf("FILESYSTEM SYNC STAGE 2 BEGIN\n");
 

@@ -915,6 +915,20 @@ that their request is on its way while the commit runs. This is the group commit
 journaling filesystem runs, kept in the OS half: the carried sync
 serializes on its flush transaction, and without the ticket each waiter
 ran a whole commit of its own after the one that had already covered it.
+
+Programs that save one file after another come back together, just after
+the commit that let them go. Those that had waited behind it lead the next
+one at once, so the others miss it, and the two halves take turns: a save
+by eight programs waited for two commits. The leader therefore waits for as
+many tickets as the last commit had, no longer than that commit took and
+never over a millisecond (`hammer2_fsync_gather()`), which is what
+`jbd2_journal_stop()` does for its handles. Programs that pause between
+their saves do not come back in time. Each wait that fails makes more of
+the following commits go without one, up to 128, and a lone program never
+waits. On a disk that takes 200 us a request, eight programs saving
+without a pause went from 5,876 to 10,380 saves a second, and eight that
+pause for up to 2 ms kept their 3,800.
+
 On the release guest, sixteen threads each writing 4 KiB and calling
 `fsync` on their own file committed 254 times a second before and 1344
 after, one thread 263 and 272, ext4 beside them 2036 and 289; one

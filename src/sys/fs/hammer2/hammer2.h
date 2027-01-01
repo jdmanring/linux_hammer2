@@ -1681,12 +1681,16 @@ struct hammer2_pfs {
 	atomic64_t		fsync_done;	/* Linux: tickets the last commit covered */
 	int			fsync_all;	/* Linux: a ticket wants more than its group */
 	hammer2_xspin_t		fsync_spin;	/* Linux: the tickets, fsync_all and the next two */
-	struct task_struct	*fsync_closes;	/* Linux: the leader, until hammer2_fsync_close(); fsync_lock */
-	uint64_t		fsync_covered;	/* Linux: the last ticket its commit has; fsync_lock */
 	int			fsync_led;	/* Linux: commit fsync_next has its leader */
 	unsigned int		fsync_next;	/* Linux: the commit a caller joins */
 	unsigned int		fsync_ended;	/* Linux: the last one that ended */
 	wait_queue_head_t	fsync_lead;	/* Linux: the next one's leader */
+	wait_queue_head_t	fsync_fill;	/* Linux: and while it waits for more, hammer2_fsync_gather() */
+	uint64_t		fsync_gather;	/* Linux: the ticket it waits for, or 0 */
+	uint64_t		fsync_expect;	/* Linux: what the last commit's savers will have reached; this and the next three are the leader's */
+	uint64_t		fsync_until;	/* Linux: the longest wait for it, a time in ns */
+	unsigned int		fsync_skip;	/* Linux: commits that wait for nobody */
+	unsigned int		fsync_missed;	/* Linux: rises where the savers do not come */
 	wait_queue_head_t	fsync_wq[2];	/* Linux: the others of an even and of an odd one */
 	errseq_t		fsync_err;	/* Linux: write errors as ->fsync reads them */
 	unsigned int		lease_electing;	/* Linux: the running election's ticket, under hammer2_mntlk */
@@ -1791,7 +1795,7 @@ extern unsigned int hammer2_ahead_hold_ms;	/* Linux */
 extern unsigned long hammer2_sync_sends;	/* Linux */
 extern unsigned long hammer2_index_flushes[2];	/* Linux */
 extern unsigned long hammer2_root_left;	/* Linux */
-extern unsigned long hammer2_sync_joined;	/* Linux */
+extern unsigned long hammer2_gathers[2];	/* Linux */
 extern unsigned long hammer2_reaped;	/* Linux */
 extern unsigned int hammer2_write_hold_ms;	/* Linux */
 extern unsigned int hammer2_noname_hold_ms;	/* Linux */
@@ -1892,7 +1896,6 @@ extern const struct inode_operations hammer2_special_iops;	/* Linux */
 extern const struct file_operations hammer2_dir_fops;	/* Linux */
 extern const struct file_operations hammer2_file_fops;	/* Linux */
 extern const struct address_space_operations hammer2_file_aops;	/* Linux */
-int hammer2_fsync_close(hammer2_pfs_t *);	/* Linux */
 int hammer2_fsync_commit(hammer2_pfs_t *, int, uint64_t *);	/* Linux */
 #define HAMMER2_COMMIT_ALL	1	/* Linux: more than the marked groups */
 #define HAMMER2_COMMIT_HINT	2	/* Linux: a lease's replicas are asked with the ticket */
@@ -1903,14 +1906,6 @@ hammer2_fsync_ended(const hammer2_pfs_t *pmp, unsigned int commit)
 {
 	/* pairs with the release at the end of hammer2_fsync_commit() */
 	return ((int)(smp_load_acquire(&pmp->fsync_ended) - commit) >= 0);
-}
-
-/* Linux: a commit runs or has its leader; a guess, with no lock held. */
-static inline bool
-hammer2_fsync_running(const hammer2_pfs_t *pmp)
-{
-	return (!hammer2_fsync_ended(pmp, READ_ONCE(pmp->fsync_next) -
-	    !READ_ONCE(pmp->fsync_led)));
 }
 
 #define HAMMER2_SYNC_INTERVAL	(30 * HZ)	/* Linux: DragonFly's syncer period */
